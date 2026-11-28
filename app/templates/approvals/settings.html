@@ -158,6 +158,18 @@
   </form>
 </div>
 
+<!-- Weekly management digest (app/approvals/digest.py): a copy to the admin, now -->
+<div class="panel mt-3">
+  <form method="post" action="{{ url_for('approvals.digest_test') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="panel-head"><h3 data-i18n="digest.title">Weekly management digest</h3></div>
+    <div class="panel-pad flex gap center wrap">
+      <span class="muted" style="font-size:12.5px;flex:1 1 260px" data-i18n="digest.sub">Emailed every Sunday at 08:00 (Cairo time) to Purchasing, Finance, the CFO and the procurement admins: open and stuck requests, the oldest waits, time per stage and this week's approvals.</span>
+      <button class="btn btn-ghost" type="submit" data-i18n="digest.test_btn">Send me a test digest now</button>
+    </div>
+  </form>
+</div>
+
 <!-- Add a new department -->
 <div class="panel mt-3">
   <form method="post">

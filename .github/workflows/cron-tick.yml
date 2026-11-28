@@ -1,0 +1,36 @@
+name: procurement-cron-tick
+# Runs one procurement background pass (overdue escalations + reminder emails,
+# aging bells, quotes-needed and late-delivery alerts, the Sunday digest) on the
+# live platform every 15 minutes, even while the Render free instance sleeps.
+#
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   TC_CRON_URL    the platform's base URL, e.g. https://<your-service>.onrender.com
+#   TC_CRON_TOKEN  the same value as TC_CRON_TOKEN in the Render environment
+# Until both are set the job skips. Scheduled workflows run only from the
+# repository's DEFAULT branch.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch: {}
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: POST /api/cron/tick
+        env:
+          TC_CRON_URL: ${{ secrets.TC_CRON_URL }}
+          TC_CRON_TOKEN: ${{ secrets.TC_CRON_TOKEN }}
+        run: |
+          if [ -z "$TC_CRON_URL" ] || [ -z "$TC_CRON_TOKEN" ]; then
+            echo "TC_CRON_URL / TC_CRON_TOKEN secrets not set - skipping"; exit 0
+          fi
+          for i in 1 2 3; do
+            code=$(curl -s -o /tmp/tick.json -w "%{http_code}" --max-time 90 -X POST \
+              -H "X-TC-Cron-Token: $TC_CRON_TOKEN" "${TC_CRON_URL%/}/api/cron/tick" || echo "000")
+            echo "attempt $i -> HTTP $code"
+            if [ "$code" = "200" ]; then cat /tmp/tick.json; echo; exit 0; fi
+            sleep 20
+          done
+          echo "cron tick failed"; exit 1

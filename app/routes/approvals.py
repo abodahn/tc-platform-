@@ -2249,6 +2249,22 @@ def escalate_now():
     return redirect(url_for("approvals.index"))
 
 
+@bp.route("/jobs/digest-test", methods=["POST"])
+@login_required
+@permission_required("proc_admin")
+def digest_test():
+    """The weekly management digest, now, to the admin who asked (their language,
+    their money rule). Not stamped: the Sunday send is unaffected."""
+    from app.approvals import digest
+    user = _u() or {}
+    try:
+        sent = digest.send([user])
+    except Exception:  # noqa: BLE001
+        sent = 0
+    flash("digest.test_sent" if sent else "digest.test_not_sent", "success" if sent else "warning")
+    return redirect(url_for("approvals.settings"))
+
+
 # act_on_step's refusals, in the words the approve route flashes. Shared with
 # the bulk-sign summary (approvals_porev.py) so both read the same sentence.
 APPROVE_REFUSALS = {

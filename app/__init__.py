@@ -281,6 +281,20 @@ def create_app():
         except Exception:  # noqa: BLE001 — push must never break a request
             pass
 
+    # Procurement background pass (app/approvals/scheduler.py): same once-per-
+    # worker start as the push dispatcher, for the same fork reason. Production
+    # only unless TC_SCHEDULER=1; the thread waits for the schema bootstrap.
+    from app.approvals import scheduler as _sched
+
+    @app.before_request
+    def _start_proc_scheduler():
+        if request.endpoint == "static" or not _sched.enabled(app):
+            return
+        try:
+            _sched.start(app)
+        except Exception:  # noqa: BLE001 — the scheduler must never break a request
+            pass
+
     # Cross-cutting surfaces: the shared reporting hub (every module's reports are
     # served by these six generic routes) and the governance matrix. Both import
     # cleanly with no database work, so they add nothing to boot time — which

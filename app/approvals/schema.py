@@ -1191,6 +1191,20 @@ _IMPORTS_MIGRATIONS = [
     ("agreement_drawn_at", "ALTER TABLE pr_items ADD COLUMN agreement_drawn_at TEXT"),
 ]
 
+# ===== Background jobs (app/approvals/scheduler.py, digest.py) =============
+# One row per job name. 'sweep' is the cross-process lease: a pass runs only
+# after an atomic UPDATE ... WHERE expires_at < now wins it. 'digest:YYYY-Www'
+# rows are once-per-week stamps: the INSERT that creates one IS the claim.
+_JOBS_DDL = """
+CREATE TABLE IF NOT EXISTS proc_job_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job TEXT UNIQUE NOT NULL,
+    holder TEXT,
+    expires_at TEXT,
+    ran_at TEXT
+);
+"""
+
 
 def create_and_seed(conn):
     """Create procurement tables, run column migrations, and seed sample data."""
@@ -1202,6 +1216,7 @@ def create_and_seed(conn):
     conn.executescript(_VENDOR_DDL)
     conn.executescript(_IMPORTS_DDL)
     conn.executescript(_ANALYTICS_DDL)
+    conn.executescript(_JOBS_DDL)
     conn.commit()
     # Idempotent column migrations (safe on already-deployed databases).
     for _col, _ddl in (_STEP_MIGRATIONS + _PR_MIGRATIONS + _ITEM_MIGRATIONS
