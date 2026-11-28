@@ -1782,7 +1782,12 @@
                 {% if ps_queries is not none %}
                 <button type="button" class="btn btn-ghost btn-sm ps-btn ps-line-btn" data-ps-line="{{ it.id }}"
                         data-ps-q="{{ ps_queries[it.id] }}" data-ps-item="{{ it.item }}"
-                        data-ps-qty="{{ '%g'|format(it.qty or 0) }}" data-ps-unit="{{ it.unit or '' }}">
+                        data-ps-qty="{{ '%g'|format(it.qty or 0) }}" data-ps-unit="{{ it.unit or '' }}"
+                        {#- The request's own price to compare against: the same
+                            rule as the Unit price column (the JSON repeats it
+                            under the same rule, server side). -#}
+                        {% if show_commercial %}data-ps-ref="{{ '%.2f'|format(it.unit_price) if (it.unit_price or 0) > 0 else '' }}"
+                        data-ps-cur="{{ pr.currency or 'EGP' }}"{% endif %}>
                   <svg class="ico" aria-hidden="true"><use href="#i-search"></use></svg>
                   <span data-i18n="ps.compare">Compare prices online</span></button>
                 {% endif %}</td>

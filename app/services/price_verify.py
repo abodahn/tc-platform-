@@ -42,10 +42,12 @@ from urllib3.util import parse_url
 MAX_BYTES = 1_500_000
 TIMEOUT = (4, 8)            # connect, read (per socket operation)
 DEADLINE = 15.0             # seconds per offer: every hop and the body together
-BATCH_WAIT = 35.0           # seconds verify_offers waits before giving up on stragglers
+# The web search itself takes up to ~45 s, so the page checks get 25 s: the whole
+# answer stays near a minute. 20 offers on 10 workers = two rounds of DEADLINE.
+BATCH_WAIT = 25.0           # seconds verify_offers waits before giving up on stragglers
 MAX_REDIRECTS = 4
-MAX_OFFERS = 12
-WORKERS = 6
+MAX_OFFERS = 20
+WORKERS = 10
 MAX_DEPTH = 30              # JSON-LD nesting walked
 HEADERS = {
     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "

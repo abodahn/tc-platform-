@@ -21,6 +21,8 @@ import re
 import statistics
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
+from itertools import zip_longest
 from urllib.parse import urlsplit
 
 import requests
@@ -508,8 +510,31 @@ _PS_SYS = (
     "page. Fewer real offers beat many invented ones. Answer with JSON only."
 )
 _PS_STORES_EG = (
-    "Amazon.eg, Noon, Jumia, Carrefour Egypt, Spinneys, Talabat Mart, Breadfast, "
-    "B.TECH, 2B, Dubizzle/OLX, official brand stores, and B2B / wholesale suppliers")
+    "Amazon.eg, Noon Egypt, Jumia Egypt, Kenz (كنز), Carrefour Egypt, B.TECH, 2B, "
+    "Raneen, Spinneys, Talabat Mart, Breadfast, Dubizzle/OLX, official brand stores, "
+    "price-comparison sites (Yaoota, Kanbkam) and B2B / wholesale suppliers")
+# Each search angle is one web-search call; they run in parallel and are merged.
+# general = the whole market; market = the big marketplaces by name; b2b =
+# industrial / wholesale / price-comparison sites (and import when stock is short).
+_PS_ANGLES = {
+    "general": None,
+    "market": {
+        "Egypt": ("Search EACH of these marketplaces for this product, one by one: "
+                  "Amazon.eg, Noon Egypt, Jumia Egypt, Kenz (كنز), Carrefour Egypt, "
+                  "B.TECH, 2B, Raneen, Dubizzle / OLX Egypt."),
+        "": "Search each of the biggest online marketplaces and retailers in %(c)s."},
+    "b2b": {
+        "Egypt": ("Search industrial, B2B and wholesale suppliers and distributors in "
+                  "Egypt, and the Egyptian price-comparison sites Yaoota and Kanbkam. "
+                  "If no local stock is listed, also Alibaba, AliExpress and "
+                  "Made-in-China (keep their own currency)."),
+        "": ("Search industrial, B2B and wholesale suppliers and price-comparison "
+             "sites in %(c)s; if no local stock is listed, also Alibaba / AliExpress.")},
+}
+_PS_RESULTS = 12        # web results per angle
+_PS_CALL_S = 40         # seconds per web-search call (all angles run at once)
+_PS_POOL = 4            # threads per line: the angles + SerpAPI
+_PS_KEY_V = 2           # bump when a result's shape or search changes
 _PS_TTL = 2 * 3600      # prices move: a result is reused for two hours at most
 _PS_MAX = 200
 # shortcut: per-process cache, lost on restart and not shared across workers;
@@ -623,20 +648,21 @@ def _cite_rank(o):
 
 
 def _rank(offers, currency):
-    """Sort (page-checked first by price, then unconfirmed by citation strength),
-    flag the lowest checked offer, and compute stats in `currency`."""
-    offers.sort(key=lambda o: (o["status"] not in _GOOD,
-                               0 if o["status"] in _GOOD else _cite_rank(o),
-                               o["currency"] != currency, o["price"]))
-    good = [o for o in offers if o["status"] in _GOOD and o["currency"] == currency]
+    """Sort cheapest -> dearest (`currency` first, other currencies after), flag
+    the true lowest `currency` offer whether or not its page confirmed it, and
+    compute stats over every `currency` offer. The status chips say what was
+    confirmed; "Lowest" only ever means the smallest number."""
+    offers.sort(key=lambda o: (o["currency"] != currency, o["price"]))
+    pool = [o for o in offers if o["currency"] == currency]
+    good = [o for o in pool if o["status"] in _GOOD]
     for o in offers:
         o["lowest"] = False
-    if good:
-        min(good, key=lambda o: o["price"])["lowest"] = True
-    pool = good or [o for o in offers if o["currency"] == currency]
-    prices = sorted(o["price"] for o in pool)
+    if pool:
+        pool[0]["lowest"] = True          # pool is already price-ascending
+    prices = [o["price"] for o in pool]
     return {
         "currency": currency, "count": len(pool), "confirmed": len(good),
+        "low_confirmed": bool(pool) and pool[0]["status"] in _GOOD,
         "estimate": not good,             # only unchecked claims behind these numbers
         "low": prices[0] if prices else None,
         "median": round(statistics.median(prices), 2) if prices else None,
@@ -665,14 +691,16 @@ def _serpapi_offers(q, lang, currency):
     return _clean_offers(raw, currency, engine="serpapi")
 
 
-def _ps_prompt(q, country, currency, lang):
+def _ps_prompt(q, country, currency, lang, angle="general"):
     stores = _PS_STORES_EG if country == "Egypt" else "major online stores and retailers"
     say = {"ar": " Write summary in Arabic.", "tr": " Write summary in Turkish."}.get(lang, "")
+    hint = _PS_ANGLES.get(angle)
+    focus = ((hint.get(country) or hint[""] % {"c": country}) + "\n") if hint else ""
     return (
         f"Product: {q}\n"
         f"Find current prices in {country} ({currency}) across e-commerce sites and "
-        f"retailers, e.g. {stores}. Search in English AND in Arabic (translate the "
-        "product name).\n\n"
+        f"retailers, e.g. {stores}.\n{focus}Search in English AND in Arabic (translate "
+        "the product name and run both queries).\n\n"
         "Respond ONLY with JSON of this shape:\n"
         '{"query": string, "currency": "' + currency + '", "offers": [{"title": product '
         'name as listed, "store": site or store name, "price": number, "currency": ISO '
@@ -681,6 +709,43 @@ def _ps_prompt(q, country, currency, lang):
         "Up to 12 offers. price is the plain number shown on that page (no symbols or "
         "separators). url is the product page where that price appears, copied exactly "
         "from the search results. No real offer found -> an empty offers list." + say)
+
+
+def _ps_search_angles(q, country, currency, lang):
+    """Every search angle (+ SerpAPI) at once, each bounded by its own timeout and
+    the whole by one wall-clock wait. Returns (answers, first_error, serp_offers);
+    answers is empty only when every angle failed."""
+    def one(angle):
+        messages = [{"role": "system", "content": _PS_SYS},
+                    {"role": "user", "content": _ps_prompt(q, country, currency, lang, angle)}]
+        return _web_call(messages, temperature=0.1, max_tokens=1800, timeout=_PS_CALL_S,
+                         full=True,
+                         extra={"plugins": [{"id": "web", "max_results": _PS_RESULTS}]})
+    pool = ThreadPoolExecutor(max_workers=_PS_POOL)
+    try:
+        futs = [pool.submit(one, a) for a in _PS_ANGLES]
+        sfut = pool.submit(_serpapi_offers, q, lang, currency)
+        wait(futs + [sfut], timeout=_PS_CALL_S + 5)
+        answers, err = [], None
+        for f in futs:
+            try:
+                msg, e = f.result(timeout=0) if f.done() else (None, None)
+            except Exception:  # noqa: BLE001 — one angle never sinks the others
+                msg, e = None, None
+            if e is None and msg is None:
+                e = {"ok": False, "error": "timeout",
+                     "message": "The web was slow to answer — try once more?"}
+            if e:
+                err = err or e
+            else:
+                answers.append(msg if isinstance(msg, dict) else {})
+        try:
+            serp = sfut.result(timeout=0) if sfut.done() else []
+        except Exception:  # noqa: BLE001
+            serp = []
+        return answers, err, serp
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def price_search(query, lang="en", country="Egypt", currency="EGP", fresh=False):
@@ -692,7 +757,7 @@ def price_search(query, lang="en", country="Egypt", currency="EGP", fresh=False)
         return {"ok": False, "error": "bad_query",
                 "message": "Type at least two characters to search."}
     currency = (currency or "EGP").strip().upper()[:8]
-    key = (q.lower(), lang, country)
+    key = (_PS_KEY_V, q.lower(), lang, country)
     now = time.time()
     if not fresh:
         with _PS_LOCK:
@@ -700,27 +765,31 @@ def price_search(query, lang="en", country="Egypt", currency="EGP", fresh=False)
         if hit and now - hit[0] < _PS_TTL:
             return dict(hit[1], cached=True, age_s=int(now - hit[0]))
 
-    messages = [{"role": "system", "content": _PS_SYS},
-                {"role": "user", "content": _ps_prompt(q, country, currency, lang)}]
-    msg, err = _web_call(messages, temperature=0.1, max_tokens=1800, timeout=60, full=True,
-                         extra={"plugins": [{"id": "web", "max_results": 10}]})
-    if err:
+    answers, err, serp = _ps_search_angles(q, country, currency, lang)
+    if not answers:
         return err
-    msg = msg if isinstance(msg, dict) else {}
-    data = _extract_json(msg.get("content") or "") or {}
-    sources = _citations(msg)
-    offers = _clean_offers(data.get("offers"), currency)
-    serp = _serpapi_offers(q, lang, currency)
+    sources, seen_src, raw, summary = [], set(), [], ""
+    for msg in answers:
+        data = _extract_json(msg.get("content") or "") or {}
+        summary = summary or str(data.get("summary") or "")
+        raw.append(data.get("offers") if isinstance(data.get("offers"), list) else [])
+        for s in _citations(msg):
+            if _norm_url(s["url"]) not in seen_src:
+                seen_src.add(_norm_url(s["url"]))
+                sources.append(s)
+    # interleave the angles so the live-check cap keeps some of each; one per URL
+    offers = _clean_offers([o for row in zip_longest(*raw) for o in row if o is not None],
+                           currency)
     seen = {_norm_url(o["url"]) for o in offers}
     offers += [o for o in serp if _norm_url(o["url"]) not in seen]
     # an engine result's link came from the search engine, not the model
     _mark_cited(offers, [s["url"] for s in sources] + [o["url"] for o in serp])
-    offers.sort(key=_cite_rank)          # the live check keeps the best-cited 12
+    offers.sort(key=_cite_rank)          # the live check keeps the best-cited ones
     from app.services import price_verify
     offers = price_verify.verify_offers(offers)
     stats = _rank(offers, currency)
     res = {"ok": True, "query": q, "currency": currency, "offers": offers, "stats": stats,
-           "sources": sources, "summary": str(data.get("summary") or "")[:300],
+           "sources": sources[:40], "summary": summary[:300],
            "cached": False, "age_s": 0}
     if offers:                            # never pin an empty answer for two hours
         with _PS_LOCK:

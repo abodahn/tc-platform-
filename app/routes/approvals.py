@@ -1422,7 +1422,7 @@ def detail(pr_id):
                      and pr["status"] in ("draft", "rejected", "pending"))
     # Requesters don't see commercial figures until Purchasing has priced the PR.
     money = svc.money_view(user, pr, bundle["steps"])
-    show_commercial = (is_priced or can_purchasing) and bool(money)
+    show_commercial = _shows_commercial(pr, money)
     vendors = svc.list_vendors()
     # The competitive-quote rule, with its numbers, from the SAME function the
     # Purchasing sign-off is gated on — the badge used the pre-DOAM flat rule
@@ -1556,6 +1556,28 @@ _PS_COUNT_UNITS = {"pcs", "pc", "piece", "pieces", "ea", "each", "unit", "units"
 _PS_MAX_LINES = 25
 
 
+def _shows_commercial(pr, money):
+    """THE rule for the request page's Unit price column (and every other
+    commercial figure there): requesters see none until Purchasing has priced
+    the request, and only a reader with a money view sees any."""
+    is_priced = (pr.get("pricing_status") or "priced") == "priced"
+    return (is_priced or user_can("proc_purchasing")) and bool(money)
+
+
+def _ps_refs(bundle):
+    """{line_id: {"unit_price", "currency"}} — the request's own price for each
+    line, to compare the store offers against — or None when this reader may
+    not see the request's prices (same rule as the Unit price column, decided
+    here on the server). unit_price is None while the line is not priced."""
+    pr = bundle["pr"]
+    if not _shows_commercial(pr, svc.money_view(_u(), pr, bundle["steps"])):
+        return None
+    cur = (pr.get("currency") or "EGP").upper()
+    return {it["id"]: {"unit_price": (float(it["unit_price"])
+                                      if (it.get("unit_price") or 0) > 0 else None),
+                       "currency": cur} for it in bundle["items"]}
+
+
 def _ps_line_query(it):
     """The search text for a line, built from what the request already says:
     item + description (when it adds something) + a unit that means something."""
@@ -1609,7 +1631,8 @@ def price_search(pr_id):
                           fresh=bool(data.get("fresh")))
     _ps_audit(pr_id, [res])
     status = 400 if res.get("error") == "bad_query" else 200
-    return jsonify(dict(res, line_id=it["id"])), status
+    refs = _ps_refs(bundle)
+    return jsonify(dict(res, line_id=it["id"], ref=(refs or {}).get(it["id"]))), status
 
 
 @bp.route("/pr/<int:pr_id>/price-search-all", methods=["POST"])
@@ -1628,13 +1651,16 @@ def price_search_all(pr_id):
         want = {str(x) for x in want}
         items = [it for it in items if str(it["id"]) in want]
     fresh, lang = bool(data.get("fresh")), (_u() or {}).get("lang_pref") or "en"
-    # 3 at a time: each search already fans out 6 page checks of its own.
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    # 2 at a time (the page asks for 2 per call): each search already runs 3 web
+    # searches + SerpAPI and up to 10 page checks of its own.
+    with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda it: gm.price_search(_ps_line_query(it), lang=lang,
                                                            fresh=fresh), items))
     _ps_audit(pr_id, results)
+    refs = _ps_refs(bundle)
     lines = [{"line_id": it["id"], "item": it.get("item") or "", "qty": it.get("qty"),
-              "unit": it.get("unit") or "", "result": r} for it, r in zip(items, results)]
+              "unit": it.get("unit") or "", "result": dict(r, ref=(refs or {}).get(it["id"]))}
+             for it, r in zip(items, results)]
     return jsonify(ok=True, lines=lines, truncated=len(bundle["items"]) > _PS_MAX_LINES)
 
 

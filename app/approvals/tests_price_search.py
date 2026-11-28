@@ -77,7 +77,15 @@ PAGES = {}           # url -> FakeResp factory
 DNS = {}             # host -> ip
 GETS = []            # urls actually requested by the page checker
 POSTS = []           # OpenRouter payloads
-MODEL = {"offers": [], "annotations": []}
+# by / fail: per search angle ("general", "market", "b2b") — offers that angle
+# returns instead of MODEL["offers"], and angles whose call times out.
+MODEL = {"offers": [], "annotations": [], "by": {}, "fail": ()}
+
+
+def angle_of(payload):
+    p = payload["messages"][1]["content"]
+    return ("market" if "Search EACH of these marketplaces" in p
+            else "b2b" if "wholesale suppliers and distributors" in p else "general")
 
 
 def ld_page(price, cur="EGP"):
@@ -91,7 +99,8 @@ def fake_get(url):
     GETS.append(url)
     f = PAGES.get(url)
     if f is None:          # default: the page states exactly what the model claimed
-        claim = next((o["price"] for o in MODEL["offers"] if o.get("url") == url), None)
+        every = MODEL["offers"] + [o for v in MODEL["by"].values() for o in v]
+        claim = next((o["price"] for o in every if o.get("url") == url), None)
         return FakeResp(200, ld_page(claim)) if claim else FakeResp(403, "blocked")
     return f()
 
@@ -109,9 +118,14 @@ def fake_resolve(host, port):
 def fake_post(url, headers=None, json=None, timeout=None):   # noqa: A002 — requests' own name
     POSTS.append(json)
     import json as _j
+    angle = angle_of(json)
+    if angle in MODEL["fail"]:
+        import requests
+        raise requests.exceptions.Timeout("stub: %s angle timed out" % angle)
+    offers = MODEL["by"].get(angle, MODEL["offers"])
     msg = {"role": "assistant",
            "content": "```json\n" + _j.dumps({"query": "q", "currency": "EGP",
-                                               "offers": MODEL["offers"], "summary": "ok"}) + "\n```",
+                                               "offers": offers, "summary": "ok"}) + "\n```",
            "annotations": [{"type": "url_citation", "url_citation": {"url": u, "title": "t"}}
                            for u in MODEL["annotations"]]}
     return FakeResp(200, payload={"choices": [{"message": msg}]})
@@ -339,14 +353,25 @@ def engine():
     r = gm.price_search("  Mineral   water 1.5L  ")
     chk("ok", r.get("ok"), r.get("message", ""))
     chk("query cleaned", r["query"] == "Mineral water 1.5L", r["query"])
-    chk("the web plugin was asked for", POSTS[0].get("plugins") == [{"id": "web", "max_results": 10}])
+    n_ang = len(gm._PS_ANGLES)
+    chk("one web search per angle, each with the web plugin",
+        len(POSTS) == n_ang == 3
+        and all(p.get("plugins") == [{"id": "web", "max_results": gm._PS_RESULTS}] for p in POSTS),
+        len(POSTS))
+    chk("the angles are general, marketplaces, B2B",
+        sorted(angle_of(p) for p in POSTS) == ["b2b", "general", "market"])
+    mk = next(p for p in POSTS if angle_of(p) == "market")["messages"][1]["content"]
+    chk("the marketplace angle names Amazon, Noon, Jumia and Kenz",
+        all(s in mk for s in ("Amazon.eg", "Noon", "Jumia", "Kenz")), mk[:200])
     titles = [o["title"] for o in r["offers"]]
     chk("javascript:/data:, zero, non-numeric, NaN/Infinity and duplicate URLs dropped", sorted(titles) == ["A", "B", "C"], titles)
     lv = {o["title"]: (o["verified"], o["verified_level"]) for o in r["offers"]}
     chk("URL = citation -> verified page", lv["A"] == (True, "page"), lv)
     chk("same store as a citation -> verified site", lv["B"] == (True, "site"), lv)
     chk("uncited host -> unverified", lv["C"] == (False, ""), lv)
-    chk("unconfirmed sorted by citation strength", titles == ["A", "B", "C"], titles)
+    chk("sorted by price, cheapest first", titles == ["C", "B", "A"], titles)
+    chk("the cheapest is 'lowest' though nothing confirmed it",
+        [o["title"] for o in r["offers"] if o["lowest"]] == ["C"])
     chk("stats flagged as estimate (nothing confirmed)", r["stats"]["estimate"] and r["stats"]["confirmed"] == 0)
     chk("sources returned, a malformed citation dropped",
         [s["url"] for s in r["sources"]] == MODEL["annotations"][:1], r["sources"])
@@ -364,17 +389,50 @@ def engine():
     POSTS.clear()
     r = gm.price_search("SKF 6204 bearing")
     st = r["stats"]
-    chk("stats over confirmed only: low/median/high",
-        (st["low"], st["median"], st["high"], st["count"], st["estimate"]) == (100, 120, 150, 3, False), st)
-    chk("confirmed first by price, unconfirmed last",
-        [o["title"] for o in r["offers"]] == ["100", "120", "150", "u50"])
-    chk("the cheapest confirmed offer is 'lowest'",
-        [o["title"] for o in r["offers"] if o["lowest"]] == ["100"])
+    chk("stats over every offer: low = the true minimum, confirmed or not",
+        (st["low"], st["median"], st["high"], st["count"], st["confirmed"], st["estimate"])
+        == (50, 110, 150, 4, 3, False), st)
+    chk("and it says the lowest was not confirmed", st["low_confirmed"] is False, st)
+    chk("price ascending, whatever the status",
+        [o["title"] for o in r["offers"]] == ["u50", "100", "120", "150"])
+    chk("the cheaper unconfirmed offer is 'lowest', not the cheapest confirmed",
+        [o["title"] for o in r["offers"] if o["lowest"]] == ["u50"]
+        and r["offers"][0]["status"] == "unconfirmed")
     r2 = gm.price_search("skf 6204   BEARING")
-    chk("second search is served from cache", r2["cached"] and len(POSTS) == 1, len(POSTS))
+    chk("second search is served from cache", r2["cached"] and len(POSTS) == n_ang, len(POSTS))
     r3 = gm.price_search("SKF 6204 bearing", fresh=True)
-    chk("fresh=1 bypasses the cache", not r3["cached"] and len(POSTS) == 2, len(POSTS))
+    chk("fresh=1 bypasses the cache", not r3["cached"] and len(POSTS) == 2 * n_ang, len(POSTS))
+    chk("the cache key is versioned (no single-search result is reused)",
+        all(k[0] == gm._PS_KEY_V for k in gm._PS_CACHE) and gm._PS_KEY_V >= 2, list(gm._PS_CACHE))
     chk("1-character query refused", gm.price_search(" x ")["error"] == "bad_query")
+    gm._PS_CACHE[("skf 6204 bearing", "en", "Egypt")] = (__import__("time").time(), {"ok": True, "old": 1})
+    chk("an old unversioned cache entry is ignored", not gm.price_search("SKF 6204 bearing").get("old"))
+
+    print("several search angles, merged")
+    gm._PS_CACHE.clear()
+    PAGES.clear()
+    MODEL["offers"] = []
+    MODEL["by"] = {
+        "general": [{"title": "g", "store": "G", "price": 90, "url": "https://g.example.com/1"},
+                    {"title": "same", "store": "S", "price": 70, "url": "https://same.example.com/p?utm_source=x"}],
+        "market": [{"title": "same", "store": "S", "price": 70, "url": "https://www.same.example.com/p/"},
+                   {"title": "amz", "store": "Amazon", "price": 80, "url": "https://amazon.example.com/dp/1"}],
+        "b2b": [{"title": "whole", "store": "W", "price": 60, "url": "https://w.example.com/b"}],
+    }
+    r = gm.price_search("cable ties 300mm")
+    t = sorted(o["title"] for o in r["offers"])
+    chk("offers of every angle merged, the same URL once", t == ["amz", "g", "same", "whole"], t)
+    chk("merged list still cheapest first", [o["price"] for o in r["offers"]] == [60, 70, 80, 90])
+    gm._PS_CACHE.clear()
+    MODEL["fail"] = ("market",)
+    r = gm.price_search("cable ties 300mm")
+    t = sorted(o["title"] for o in r["offers"])
+    chk("one angle failing keeps the others", r.get("ok") and t == ["g", "same", "whole"], r.get("message") or t)
+    gm._PS_CACHE.clear()
+    MODEL["fail"] = ("general", "market", "b2b")
+    r = gm.price_search("cable ties 300mm")
+    chk("every angle failing -> the error", r.get("ok") is False and r.get("error") == "timeout", r)
+    MODEL["fail"], MODEL["by"] = (), {}
 
     print("SerpAPI, when its key is set")
     import requests
@@ -497,6 +555,36 @@ def routes(app):
     r = cfo.post("/procurement/pr/%d/price-search-all" % pr3, json={}, headers=H).get_json()
     chk("capped at 25 lines", len(r["lines"]) == 25 and r["truncated"] is True, len(r["lines"]))
 
+    print("the request's own price beside the offers (money rule)")
+    with app.app_context():
+        c = get_db()
+        c.execute("UPDATE pr_requests SET pricing_status='priced', currency='EGP' WHERE id=?", (pr1,))
+        c.execute("UPDATE pr_items SET unit_price=1250 WHERE id=?", (lines1[0],))
+        c.execute("UPDATE pr_items SET unit_price=0 WHERE id=?", (lines1[1],))
+        c.commit()
+        c.close()
+    from app.security import user_has_permission
+    chk("the ceo may search but holds no money permission",
+        user_has_permission({"role": "ceo"}, "proc_price_search")
+        and not any(user_has_permission({"role": "ceo"}, p) for p in ("proc_purchasing", "proc_pay", "proc_admin")))
+    gm._PS_CACHE.clear()
+    j = cfo.post(url1, json={"line_id": lines1[0]}, headers=H).get_json()
+    chk("cfo (sees prices): ref = the line's unit price", j.get("ref") == {"unit_price": 1250.0, "currency": "EGP"}, j.get("ref"))
+    j = cfo.post(url1, json={"line_id": lines1[1]}, headers=H).get_json()
+    chk("an unpriced line: ref with no price", j.get("ref") == {"unit_price": None, "currency": "EGP"}, j.get("ref"))
+    j = cfo.post(url1 + "-all", json={}, headers=H).get_json()
+    chk("compare all carries ref per line", [x["result"].get("ref", {}).get("unit_price") for x in j["lines"]]
+        == [1250.0, None], [x["result"].get("ref") for x in j["lines"]])
+    html = cfo.get("/procurement/pr/%d" % pr1).get_data(as_text=True)
+    chk("cfo's page puts the price on the line button", 'data-ps-ref="1250.00"' in html and 'data-ps-cur="EGP"' in html)
+    ceo = client("ceo")
+    j = ceo.post(url1, json={"line_id": lines1[0]}, headers=H).get_json()
+    chk("ceo (no money view): ref is null in the JSON", j.get("ok") and "ref" in j and j["ref"] is None, j.get("ref"))
+    j = ceo.post(url1 + "-all", json={}, headers=H).get_json()
+    chk("ceo: compare all has no ref either", all(x["result"].get("ref") is None for x in j["lines"]))
+    html = ceo.get("/procurement/pr/%d" % pr1).get_data(as_text=True)
+    chk("ceo's page carries no request price", "data-ps-ref" not in html and "data-ps-line=" in html)
+
     print("procurement-only scope and offline")
     for key in ("cfo", "financial_controller"):
         page = client(key).get("/procurement/pr/%d" % pr1)
@@ -554,6 +642,11 @@ def run():
         chk("%s holds it" % role, user_has_permission({"role": role}, "proc_price_search"))
     for role in ("normal_user", "storekeeper", "purchasing_manager", "finance_manager", "warehouse_manager"):
         chk("%s does not" % role, not user_has_permission({"role": role}, "proc_price_search"))
+    print("the request price shown beside the offers")
+    import app.routes.approvals as ra
+    chk("the price-search JSON gate is the Unit price column's rule",
+        ra._shows_commercial({"pricing_status": "priced"}, "") is False
+        and ra._shows_commercial({"pricing_status": "priced"}, "full") is True)
     page_check()
     engine()
     routes(app)

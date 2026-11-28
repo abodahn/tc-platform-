@@ -87,6 +87,22 @@
     }
   }
 
+  /* The request's own unit price, as the server sent it (null when this reader
+     may not see the request's prices). Usable only when it is a real price. */
+  function refOf(r) {
+    var x = r && r.ref;
+    return x && Number(x.unit_price) > 0 ? { p: Number(x.unit_price), cur: x.currency || "" } : null;
+  }
+  /* "18% cheaper than the request" — only for an offer in the request currency. */
+  function delta(price, cur, ref) {
+    if (!ref || cur !== ref.cur || !(Number(price) > 0)) return null;
+    var pct = Math.round((Number(price) - ref.p) / ref.p * 100);
+    if (pct === 0) return el("span", "ps-delta", t("ps.vs_same", "Same as the request"));
+    return el("span", "ps-delta " + (pct < 0 ? "ps-delta-ok" : "ps-delta-warn"),
+      fmt(pct < 0 ? t("ps.vs_less", "%(n)s cheaper than the request")
+                  : t("ps.vs_more", "%(n)s dearer than the request"), { n: Math.abs(pct) + "%" }));
+  }
+
   function chip(o) {
     var k = o.status === "confirmed" ? ["ps.st.confirmed", "Price confirmed on site", "ok"]
           : o.status === "price_changed" ? ["ps.st.changed", "Price on site now: %(p)s (changed)", "warn"]
@@ -94,7 +110,7 @@
     return el("span", "ps-chip ps-chip-" + k[2], fmt(t(k[0], k[1]), { p: money(o.price, o.currency) }));
   }
 
-  function offerRow(o) {
+  function offerRow(o, ref) {
     var li = el("li", "ps-item"), h = safeHref(o.url);
     var row = el(h ? "a" : "div", "ps-offer");
     if (h) link(row, h);
@@ -113,6 +129,8 @@
     main.appendChild(chips);
     var side = el("div", "ps-side");
     side.appendChild(el("div", "ps-price", money(o.price, o.currency)));
+    var d = delta(o.price, o.currency, ref);
+    if (d) side.appendChild(d);
     if (o.status === "price_changed" && o.claimed_price != null)
       side.appendChild(el("div", "ps-was", fmt(t("ps.ai_said", "Search said %(p)s"), { p: nf(o.claimed_price) })));
     if (h) side.appendChild(el("span", "ps-open", t("ps.open", "Open store ↗")));
@@ -122,10 +140,11 @@
     return li;
   }
 
-  function stat(key, fb, val) {
+  function stat(key, fb, val, sub) {
     var d = el("div", "ps-stat");
     d.appendChild(el("span", "ps-stat-k", t(key, fb)));
     d.appendChild(el("b", null, val));
+    if (sub) d.appendChild(sub);
     return d;
   }
 
@@ -134,7 +153,7 @@
     target.removeAttribute("aria-busy");
     target.textContent = "";
     if (!r || r.ok === false) { showError(target, r || {}, function () { rerun(false); }); return; }
-    var offers = r.offers || [], st = r.stats || {}, cur = r.currency || "EGP";
+    var offers = r.offers || [], st = r.stats || {}, cur = r.currency || "EGP", ref = refOf(r);
     if (!offers.length) {
       var box = el("div", "ps-state");
       box.appendChild(el("p", null, t("ps.empty", "No store offers were found for this text. Try a shorter or more general name.")));
@@ -142,7 +161,8 @@
       target.appendChild(box);
     } else {
       var strip = el("div", "ps-stats");
-      strip.appendChild(stat("ps.low", "Lowest", st.low == null ? "—" : money(st.low, cur)));
+      strip.appendChild(stat("ps.low", "Lowest", st.low == null ? "—" : money(st.low, cur),
+        st.low == null ? null : delta(st.low, cur, ref)));
       strip.appendChild(stat("ps.median", "Median", st.median == null ? "—" : money(st.median, cur)));
       strip.appendChild(stat("ps.high", "Highest", st.high == null ? "—" : money(st.high, cur)));
       strip.appendChild(stat("ps.n_confirmed", "Confirmed", String(st.confirmed || 0)));
@@ -155,7 +175,7 @@
         target.appendChild(el("p", "ps-note", fmt(t("ps.line_total", "Line total at the lowest price: %(q)s × %(p)s = %(t)s"),
           { q: nf(qty), p: money(low.price, low.currency), t: money(low.price * qty, low.currency) })));
       var ul = el("ul", "ps-list");
-      offers.forEach(function (o) { ul.appendChild(offerRow(o)); });
+      offers.forEach(function (o) { ul.appendChild(offerRow(o, ref)); });
       target.appendChild(ul);
     }
     if (r.cached) {
@@ -182,16 +202,26 @@
   }
 
   function lineOf(b) {
+    // data-ps-ref is on the button only when this reader may see the request's
+    // prices; empty = allowed, but the line is not priced yet.
+    var has = b.hasAttribute("data-ps-ref"), p = parseFloat(b.getAttribute("data-ps-ref"));
     return { id: b.getAttribute("data-ps-line"), q: b.getAttribute("data-ps-q") || "",
              item: b.getAttribute("data-ps-item") || "", unit: b.getAttribute("data-ps-unit") || "",
-             qty: parseFloat(b.getAttribute("data-ps-qty")) || 0 };
+             qty: parseFloat(b.getAttribute("data-ps-qty")) || 0,
+             ref: has ? { p: p > 0 ? p : null, cur: b.getAttribute("data-ps-cur") || "" } : null };
   }
   function setLine(l) {
     line = l;
     form.hidden = !l;
     input.value = l ? l.q : "";
-    ctx.textContent = l ? fmt(t("ps.ctx", "%(item)s · quantity %(qty)s %(unit)s"),
-      { item: l.item, qty: nf(l.qty), unit: l.unit }) : "";
+    ctx.textContent = "";
+    if (!l) return;
+    ctx.appendChild(el("div", null, fmt(t("ps.ctx", "%(item)s · quantity %(qty)s %(unit)s"),
+      { item: l.item, qty: nf(l.qty), unit: l.unit })));
+    if (l.ref) ctx.appendChild(l.ref.p
+      ? el("div", "ps-ref", fmt(t("ps.ref", "Price on this request: %(p)s per %(u)s"),
+          { p: money(l.ref.p, l.ref.cur), u: l.unit || t("ps.unit", "unit") }))
+      : el("div", "ps-ref ps-ref-none", t("ps.ref_none", "No price on the request yet")));
   }
   function show() {
     if (dlg.open) return;
@@ -238,9 +268,15 @@
   function summaryOf(r) {
     if (!r || r.ok === false) return { text: errText(r || {}), href: null };
     var low = (r.offers || []).filter(function (o) { return o.lowest; })[0];
-    if (low) return { text: fmt(t("ps.all_low", "Lowest confirmed: %(p)s at %(s)s"),
-      { p: money(low.price, low.currency), s: low.store || hostOf(low.url) }), href: safeHref(low.url) };
-    if ((r.offers || []).length) return { text: fmt(t("ps.all_none_conf", "%(n)s offers, none confirmed on site"), { n: r.offers.length }), href: null };
+    if (low) {
+      var sure = low.status === "confirmed" || low.status === "price_changed";
+      return { text: fmt(sure ? t("ps.all_low", "Lowest: %(p)s at %(s)s")
+                              : t("ps.all_low_unconf", "Lowest: %(p)s at %(s)s — not confirmed on site"),
+        { p: money(low.price, low.currency), s: low.store || hostOf(low.url) }),
+        href: safeHref(low.url), delta: delta(low.price, low.currency, refOf(r)) };
+    }
+    if ((r.offers || []).length) return { text: fmt(t("ps.all_other_cur", "%(n)s offers, none priced in %(c)s"),
+      { n: r.offers.length, c: r.currency || "" }), href: null };
     return { text: t("ps.all_empty", "No store offers found"), href: null };
   }
   /* (Re)write a line's row in the "compare all" list, e.g. after a re-search. */
@@ -250,6 +286,7 @@
     allRes[id] = r;
     var s = summaryOf(r);
     row.sum.textContent = s.text;
+    if (s.delta) { row.sum.appendChild(document.createTextNode(" ")); row.sum.appendChild(s.delta); }
     row.btn.disabled = false;
     if (row.link) { row.li.removeChild(row.link); row.link = null; }
     if (s.href) {
