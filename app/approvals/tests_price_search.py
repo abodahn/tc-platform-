@@ -432,7 +432,7 @@ def engine():
     MODEL["fail"] = ("general", "market", "b2b")
     r = gm.price_search("cable ties 300mm")
     chk("every angle failing -> the error", r.get("ok") is False and r.get("error") == "timeout", r)
-    MODEL["fail"], MODEL["by"] = (), {}
+    MODEL["by"] = {}
 
     print("SerpAPI, when its key is set")
     import requests
@@ -447,6 +447,17 @@ def engine():
     requests.get = serp_get
     config.Config.SERPAPI_API_KEY = "test-serp"
     gm._PS_CACHE.clear()
+    try:
+        r = gm.price_search("water")
+    finally:
+        requests.get = real_get
+        config.Config.SERPAPI_API_KEY = ""
+    chk("every web angle failing but SerpAPI answering -> its offers, not the error",
+        r.get("ok") is True and [o["engine"] for o in r["offers"]] == ["serpapi"], r.get("message") or r.get("offers"))
+    MODEL["fail"] = ()
+    gm._PS_CACHE.clear()
+    requests.get = serp_get
+    config.Config.SERPAPI_API_KEY = "test-serp"
     try:
         r = gm.price_search("water")
     finally:
@@ -558,9 +569,10 @@ def routes(app):
     print("the request's own price beside the offers (money rule)")
     with app.app_context():
         c = get_db()
-        c.execute("UPDATE pr_requests SET pricing_status='priced', currency='EGP' WHERE id=?", (pr1,))
-        c.execute("UPDATE pr_items SET unit_price=1250 WHERE id=?", (lines1[0],))
-        c.execute("UPDATE pr_items SET unit_price=0 WHERE id=?", (lines1[1],))
+        c.execute("UPDATE pr_requests SET pricing_status='priced', currency='EGP', tax_rate=14 WHERE id=?", (pr1,))
+        # 4 cartons at 1,000 less a 100 line discount: 900 a carton net, 1,026 with VAT
+        c.execute("UPDATE pr_items SET unit_price=1000, est_cost=3600, net_price=NULL WHERE id=?", (lines1[0],))
+        c.execute("UPDATE pr_items SET unit_price=0, est_cost=0 WHERE id=?", (lines1[1],))
         c.commit()
         c.close()
     from app.security import user_has_permission
@@ -569,14 +581,25 @@ def routes(app):
         and not any(user_has_permission({"role": "ceo"}, p) for p in ("proc_purchasing", "proc_pay", "proc_admin")))
     gm._PS_CACHE.clear()
     j = cfo.post(url1, json={"line_id": lines1[0]}, headers=H).get_json()
-    chk("cfo (sees prices): ref = the line's unit price", j.get("ref") == {"unit_price": 1250.0, "currency": "EGP"}, j.get("ref"))
+    chk("cfo (sees prices): ref = what one unit really costs (net, VAT in), like a store price",
+        j.get("ref") == {"unit_price": 1026.0, "currency": "EGP", "vat": 14.0}, j.get("ref"))
     j = cfo.post(url1, json={"line_id": lines1[1]}, headers=H).get_json()
-    chk("an unpriced line: ref with no price", j.get("ref") == {"unit_price": None, "currency": "EGP"}, j.get("ref"))
+    chk("an unpriced line: ref with no price", j.get("ref") == {"unit_price": None, "currency": "EGP", "vat": 14.0}, j.get("ref"))
     j = cfo.post(url1 + "-all", json={}, headers=H).get_json()
     chk("compare all carries ref per line", [x["result"].get("ref", {}).get("unit_price") for x in j["lines"]]
-        == [1250.0, None], [x["result"].get("ref") for x in j["lines"]])
+        == [1026.0, None], [x["result"].get("ref") for x in j["lines"]])
     html = cfo.get("/procurement/pr/%d" % pr1).get_data(as_text=True)
-    chk("cfo's page puts the price on the line button", 'data-ps-ref="1250.00"' in html and 'data-ps-cur="EGP"' in html)
+    chk("cfo's page puts the same price on the line button",
+        'data-ps-ref="1026.00"' in html and 'data-ps-cur="EGP"' in html and 'data-ps-vat="14"' in html)
+    from app.routes.approvals import _ps_unit_cost
+    chk("unit cost: a store price of unit x 1.14 is the request's own price (no discount)",
+        _ps_unit_cost({"unit_price": 1000, "qty": 2, "est_cost": 2000, "net_price": None}, 14) == 1140.0)
+    chk("unit cost: net_price (request discount) wins, est_cost/qty next, unit_price last",
+        (_ps_unit_cost({"unit_price": 1000, "qty": 2, "est_cost": 1900, "net_price": 800}, 0),
+         _ps_unit_cost({"unit_price": 1000, "qty": 2, "est_cost": 1900, "net_price": None}, 0),
+         _ps_unit_cost({"unit_price": 1000, "qty": 0, "est_cost": 0, "net_price": None}, 0),
+         _ps_unit_cost({"unit_price": 0, "qty": 2, "est_cost": 0, "net_price": None}, 14))
+        == (800.0, 950.0, 1000.0, None))
     ceo = client("ceo")
     j = ceo.post(url1, json={"line_id": lines1[0]}, headers=H).get_json()
     chk("ceo (no money view): ref is null in the JSON", j.get("ok") and "ref" in j and j["ref"] is None, j.get("ref"))

@@ -1786,8 +1786,9 @@
                         {#- The request's own price to compare against: the same
                             rule as the Unit price column (the JSON repeats it
                             under the same rule, server side). -#}
-                        {% if show_commercial %}data-ps-ref="{{ '%.2f'|format(it.unit_price) if (it.unit_price or 0) > 0 else '' }}"
-                        data-ps-cur="{{ pr.currency or 'EGP' }}"{% endif %}>
+                        {% set psr = ps_refs.get(it.id) if ps_refs else none %}
+                        {% if psr %}data-ps-ref="{{ '%.2f'|format(psr.unit_price) if psr.unit_price else '' }}"
+                        data-ps-cur="{{ psr.currency }}" data-ps-vat="{{ '%g'|format(psr.vat) }}"{% endif %}>
                   <svg class="ico" aria-hidden="true"><use href="#i-search"></use></svg>
                   <span data-i18n="ps.compare">Compare prices online</span></button>
                 {% endif %}</td>

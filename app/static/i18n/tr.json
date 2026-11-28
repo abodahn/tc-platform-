@@ -5351,6 +5351,8 @@
   "ps.vs_less": "Talepten %(n)s ucuz",
   "ps.vs_more": "Talepten %(n)s pahalı",
   "ps.vs_same": "Taleple aynı",
+  "ps.ref_vat": "indirim sonrası, %%(v)s KDV dahil",
+  "ps.line_total_unconf": "En düşük fiyatla satır toplamı: %(q)s × %(p)s = %(t)s — sitede doğrulanmadı",
   "ps.all_empty": "Mağaza teklifi bulunamadı",
   "ps.all_wait": "Aranıyor…",
   "ps.all_done": "Bitti: %(n)s kalem kontrol edildi.",

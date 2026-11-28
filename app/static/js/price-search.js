@@ -96,11 +96,13 @@
   /* "−18% vs request" — only for an offer in the request currency. */
   function delta(price, cur, ref) {
     if (!ref || cur !== ref.cur || !(Number(price) > 0)) return null;
-    var pct = Math.round((Number(price) - ref.p) / ref.p * 100);
-    if (pct === 0) return el("span", "ps-delta", t("ps.vs_same", "Same as request"));
+    // "Same" only for the same money; under 1% still shows which way (0.4%).
+    if (Math.abs(Number(price) - ref.p) < 0.005) return el("span", "ps-delta", t("ps.vs_same", "Same as request"));
+    var pct = (Number(price) - ref.p) / ref.p * 100, a = Math.abs(pct);
+    a = a >= 1 ? Math.round(a) : Math.max(0.1, Math.round(a * 10) / 10);
     return el("span", "ps-delta " + (pct < 0 ? "ps-delta-ok" : "ps-delta-warn"),
       fmt(pct < 0 ? t("ps.vs_less", "−%(n)s vs request")
-                  : t("ps.vs_more", "+%(n)s vs request"), { n: Math.abs(pct) + "%" }));
+                  : t("ps.vs_more", "+%(n)s vs request"), { n: a + "%" }));
   }
 
   function chip(o) {
@@ -161,8 +163,12 @@
       target.appendChild(box);
     } else {
       var strip = el("div", "ps-stats");
-      strip.appendChild(stat("ps.low", "Lowest", st.low == null ? "—" : money(st.low, cur),
-        st.low == null ? null : delta(st.low, cur, ref)));
+      var lowTile = stat("ps.low", "Lowest", st.low == null ? "—" : money(st.low, cur),
+        st.low == null ? null : delta(st.low, cur, ref));
+      // The lowest is the smallest number, checked or not: say when it was not.
+      if (st.low != null && st.low_confirmed === false)
+        lowTile.appendChild(el("span", "ps-stat-sub", t("ps.st.unconfirmed", "Not confirmed — check on site")));
+      strip.appendChild(lowTile);
       strip.appendChild(stat("ps.median", "Median", st.median == null ? "—" : money(st.median, cur)));
       strip.appendChild(stat("ps.high", "Highest", st.high == null ? "—" : money(st.high, cur)));
       strip.appendChild(stat("ps.n_confirmed", "Confirmed", String(st.confirmed || 0)));
@@ -171,8 +177,11 @@
         target.appendChild(el("p", "ps-note ps-note-warn", t("ps.estimate",
           "No price could be confirmed on a store page. These figures are what the search reported — check on the site before buying.")));
       var low = offers.filter(function (o) { return o.lowest; })[0];
+      var lowSure = low && (low.status === "confirmed" || low.status === "price_changed");
       if (low && qty > 1)
-        target.appendChild(el("p", "ps-note", fmt(t("ps.line_total", "Line total at the lowest price: %(q)s × %(p)s = %(t)s"),
+        target.appendChild(el("p", "ps-note", fmt(lowSure
+          ? t("ps.line_total", "Line total at the lowest price: %(q)s × %(p)s = %(t)s")
+          : t("ps.line_total_unconf", "Line total at the lowest price: %(q)s × %(p)s = %(t)s — not confirmed on site"),
           { q: nf(qty), p: money(low.price, low.currency), t: money(low.price * qty, low.currency) })));
       var ul = el("ul", "ps-list");
       offers.forEach(function (o) { ul.appendChild(offerRow(o, ref)); });
@@ -208,7 +217,8 @@
     return { id: b.getAttribute("data-ps-line"), q: b.getAttribute("data-ps-q") || "",
              item: b.getAttribute("data-ps-item") || "", unit: b.getAttribute("data-ps-unit") || "",
              qty: parseFloat(b.getAttribute("data-ps-qty")) || 0,
-             ref: has ? { p: p > 0 ? p : null, cur: b.getAttribute("data-ps-cur") || "" } : null };
+             ref: has ? { p: p > 0 ? p : null, cur: b.getAttribute("data-ps-cur") || "",
+                          vat: parseFloat(b.getAttribute("data-ps-vat")) || 0 } : null };
   }
   function setLine(l) {
     line = l;
@@ -218,10 +228,14 @@
     if (!l) return;
     ctx.appendChild(el("div", null, fmt(t("ps.ctx", "%(item)s · quantity %(qty)s %(unit)s"),
       { item: l.item, qty: nf(l.qty), unit: l.unit })));
-    if (l.ref) ctx.appendChild(l.ref.p
-      ? el("div", "ps-ref", fmt(t("ps.ref", "Price on this request: %(p)s per %(u)s"),
-          { p: money(l.ref.p, l.ref.cur), u: l.unit || t("ps.unit", "unit") }))
-      : el("div", "ps-ref ps-ref-none", t("ps.ref_none", "No price on the request yet")));
+    if (!l.ref) return;
+    if (!l.ref.p) { ctx.appendChild(el("div", "ps-ref ps-ref-none", t("ps.ref_none", "No price on the request yet"))); return; }
+    // Net of discounts and with VAT, as store prices are: like for like.
+    var rd = el("div", "ps-ref", fmt(t("ps.ref", "Price on this request: %(p)s per %(u)s"),
+      { p: money(l.ref.p, l.ref.cur), u: l.unit || t("ps.unit", "unit") }));
+    if (l.ref.vat > 0)
+      rd.appendChild(el("span", "ps-ref-basis", " · " + fmt(t("ps.ref_vat", "after discount, incl. %(v)s% VAT"), { v: nf(l.ref.vat) })));
+    ctx.appendChild(rd);
   }
   function show() {
     if (dlg.open) return;

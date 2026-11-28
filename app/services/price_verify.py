@@ -41,9 +41,10 @@ from urllib3.util import parse_url
 
 MAX_BYTES = 1_500_000
 TIMEOUT = (4, 8)            # connect, read (per socket operation)
-DEADLINE = 15.0             # seconds per offer: every hop and the body together
-# The web search itself takes up to ~45 s, so the page checks get 25 s: the whole
-# answer stays near a minute. 20 offers on 10 workers = two rounds of DEADLINE.
+DEADLINE = 12.5             # seconds per offer: every hop and the body together
+# The web search itself takes up to ~52 s, so the page checks get 25 s: the whole
+# answer stays under ~80 s (gunicorn times out at 120). 20 offers on 10 workers =
+# two rounds of DEADLINE = 25 s, so even the second round gets its full DEADLINE.
 BATCH_WAIT = 25.0           # seconds verify_offers waits before giving up on stragglers
 MAX_REDIRECTS = 4
 MAX_OFFERS = 20

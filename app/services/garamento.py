@@ -532,7 +532,7 @@ _PS_ANGLES = {
              "sites in %(c)s; if no local stock is listed, also Alibaba / AliExpress.")},
 }
 _PS_RESULTS = 12        # web results per angle
-_PS_CALL_S = 40         # seconds per web-search call (all angles run at once)
+_PS_CALL_S = 50         # seconds per web-search call (all angles run at once)
 _PS_POOL = 4            # threads per line: the angles + SerpAPI
 _PS_KEY_V = 2           # bump when a result's shape or search changes
 _PS_TTL = 2 * 3600      # prices move: a result is reused for two hours at most
@@ -725,7 +725,7 @@ def _ps_search_angles(q, country, currency, lang):
     try:
         futs = [pool.submit(one, a) for a in _PS_ANGLES]
         sfut = pool.submit(_serpapi_offers, q, lang, currency)
-        wait(futs + [sfut], timeout=_PS_CALL_S + 5)
+        wait(futs + [sfut], timeout=_PS_CALL_S + 2)
         answers, err = [], None
         for f in futs:
             try:
@@ -766,7 +766,7 @@ def price_search(query, lang="en", country="Egypt", currency="EGP", fresh=False)
             return dict(hit[1], cached=True, age_s=int(now - hit[0]))
 
     answers, err, serp = _ps_search_angles(q, country, currency, lang)
-    if not answers:
+    if not answers and not serp:         # SerpAPI is a source of its own
         return err
     sources, seen_src, raw, summary = [], set(), [], ""
     for msg in answers:
@@ -791,7 +791,7 @@ def price_search(query, lang="en", country="Egypt", currency="EGP", fresh=False)
     res = {"ok": True, "query": q, "currency": currency, "offers": offers, "stats": stats,
            "sources": sources[:40], "summary": summary[:300],
            "cached": False, "age_s": 0}
-    if offers:                            # never pin an empty answer for two hours
+    if offers and answers:                # never pin an empty or SerpAPI-only (outage) answer
         with _PS_LOCK:
             _PS_CACHE[key] = (now, res)
             while len(_PS_CACHE) > _PS_MAX:

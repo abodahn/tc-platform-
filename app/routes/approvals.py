@@ -1546,6 +1546,8 @@ def detail(pr_id):
                            # The search text is prefilled from the line itself.
                            ps_queries=({it["id"]: _ps_line_query(it) for it in bundle["items"]}
                                        if user_can("proc_price_search") else None),
+                           ps_refs=(_ps_refs(bundle, show_commercial)
+                                    if user_can("proc_price_search") else None),
                            is_owner=(pr["requester"] == (user or {}).get("username")))
 
 
@@ -1564,18 +1566,38 @@ def _shows_commercial(pr, money):
     return (is_priced or user_can("proc_purchasing")) and bool(money)
 
 
-def _ps_refs(bundle):
-    """{line_id: {"unit_price", "currency"}} — the request's own price for each
-    line, to compare the store offers against — or None when this reader may
-    not see the request's prices (same rule as the Unit price column, decided
-    here on the server). unit_price is None while the line is not priced."""
+def _ps_unit_cost(it, vat):
+    """What one unit of the line really costs, quoted the way a store quotes it:
+    after the line's and the request's discounts (net_price, else est_cost / qty)
+    and with VAT. None while the line is not priced."""
+    if float(it.get("unit_price") or 0) <= 0:
+        return None
+    net, qty, est = it.get("net_price"), float(it.get("qty") or 0), float(it.get("est_cost") or 0)
+    if net is None:
+        net = est / qty if qty > 0 and est > 0 else it["unit_price"]
+    net = float(net or 0)
+    return round(net * (1 + vat / 100.0), 2) if net > 0 else None
+
+
+def _ps_refs(bundle, shown=None):
+    """{line_id: {"unit_price", "currency", "vat"}} — what the request pays per
+    unit of each line (net, VAT included, as store prices are), to compare the
+    offers against — or None when this reader may not see the request's prices
+    (same rule as the Unit price column, decided here on the server; `shown` is
+    that rule when the caller already has it). unit_price is None while the
+    line is not priced."""
     pr = bundle["pr"]
-    if not _shows_commercial(pr, svc.money_view(_u(), pr, bundle["steps"])):
+    if shown is None:
+        shown = _shows_commercial(pr, svc.money_view(_u(), pr, bundle["steps"]))
+    if not shown:
         return None
     cur = (pr.get("currency") or "EGP").upper()
-    return {it["id"]: {"unit_price": (float(it["unit_price"])
-                                      if (it.get("unit_price") or 0) > 0 else None),
-                       "currency": cur} for it in bundle["items"]}
+    try:
+        vat = max(float(pr.get("tax_rate") or 0), 0.0)
+    except (TypeError, ValueError):
+        vat = 0.0
+    return {it["id"]: {"unit_price": _ps_unit_cost(it, vat), "currency": cur, "vat": vat}
+            for it in bundle["items"]}
 
 
 def _ps_line_query(it):
