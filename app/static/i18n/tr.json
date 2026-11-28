@@ -5541,6 +5541,9 @@
   "pk.err.blocked": "Bu hesap şu anda giriş yapamıyor. Yöneticinize başvurun.",
   "pk.err.too_many_attempts": "Çok fazla deneme. Lütfen birkaç dakika bekleyin.",
   "pk.err.expired": "Bu çok uzun sürdü. Lütfen tekrar deneyin.",
+  "pk.err.too_many": "10 cihaz sınırına ulaştınız. Aşağıdan birini kaldırın ve tekrar deneyin.",
+  "pk.err.setup": "Parmak iziyle giriş bu adreste kurulamadı. Yöneticinize başvurun.",
+  "pk.err.reauth": "Güvenliğiniz için oturumu kapatıp şifrenizle yeniden giriş yapın, ardından parmak iziyle girişi etkinleştirin.",
   "pk.err.already": "Bu cihazda parmak iziyle giriş zaten etkin.",
   "pk.err.failed": "Bir şeyler ters gitti. Lütfen tekrar deneyin."
 }

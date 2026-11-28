@@ -471,7 +471,10 @@ def edit_user(uid):
                 "UPDATE users SET full_name=?, email=?, role=?, extra_perms=?, password_hash=?, "
                 "session_epoch=COALESCE(session_epoch,0)+1 WHERE id=?",
                 (full_name, email, role, extra_json, generate_password_hash(new_password), uid))
-            # the reset ends that user's live sessions; keep the admin's own session if they reset themselves
+            # the reset ends that user's live sessions and removes their fingerprint sign-ins;
+            # keep the admin's own session if they reset themselves
+            from app.services import passkey as _pk
+            _pk.revoke_all(uid)
             if row["username"] == current_user()["username"]:
                 session["ep"] = conn.execute("SELECT session_epoch FROM users WHERE id=?",
                                              (uid,)).fetchone()["session_epoch"]

@@ -68,6 +68,7 @@ def start_session(row, remember=False, method="password"):
     except Exception:  # noqa: BLE001
         ep = 0
     session["ep"] = ep if ep is not None else 0
+    session["auth_at"] = int(time.time())     # fresh sign-in: passkey enrolment needs one
     if remember:
         session["rm"] = 1
     g.pop("user", None)
@@ -93,7 +94,8 @@ def login():
             log_audit(username or "(blank)", "login_locked",
                       "Too many failed attempts", request.remote_addr or "")
             flash("too_many_attempts", "error")
-            return render_template("login.html", next=request.values.get("next", ""))
+            return render_template("login.html", next=request.values.get("next", ""),
+                                   remember=request.form.get("remember"))
 
         # Accept email OR username OR employee id (existing username logins unchanged).
         row = svc.find_login_user(username)
@@ -110,7 +112,8 @@ def login():
                     pass
                 flash(reason, "error")
                 return render_template("login.html", next=request.values.get("next", ""),
-                                       blocked=reason, ident=username)
+                                       blocked=reason, ident=username,
+                                       remember=request.form.get("remember"))
             _clear(key)
             start_session(row, remember=request.form.get("remember") == "1")
             return redirect(safe_next(nxt))
@@ -120,7 +123,8 @@ def login():
                   request.remote_addr or "")
         flash("invalid_credentials", "error")
 
-    return render_template("login.html", next=request.values.get("next", ""))
+    return render_template("login.html", next=request.values.get("next", ""),
+                           remember=request.form.get("remember"))
 
 
 @bp.route("/logout")

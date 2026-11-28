@@ -5541,6 +5541,9 @@
   "pk.err.blocked": "This account cannot sign in right now. Contact your administrator.",
   "pk.err.too_many_attempts": "Too many attempts. Please wait a few minutes.",
   "pk.err.expired": "That took too long. Please try again.",
+  "pk.err.too_many": "You have reached the limit of 10 devices. Remove one below, then try again.",
+  "pk.err.setup": "Fingerprint sign-in could not be set up on this address. Contact your administrator.",
+  "pk.err.reauth": "For your security, sign out and sign in with your password again, then enable fingerprint sign-in.",
   "pk.err.already": "This device already has fingerprint sign-in.",
   "pk.err.failed": "Something went wrong. Please try again."
 }

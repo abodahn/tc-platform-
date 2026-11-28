@@ -93,8 +93,9 @@
           </div>
           <div class="acc-caps" data-caps>⇪ <span data-i18n="acc.pw.caps">Caps Lock is on</span></div>
         </div>
-        <label class="flex gap center" style="cursor:pointer;margin:2px 0 10px;font-size:14px">
-          <input type="checkbox" name="remember" value="1" id="rememberMe" style="width:auto;height:auto">
+        <label class="flex gap center" style="cursor:pointer;min-height:44px;padding:10px 0;margin:0 0 4px;font-size:14px">
+          <input type="checkbox" name="remember" value="1" id="rememberMe" {{ 'checked' if remember }}
+                 style="width:20px;height:20px;flex:none;margin:0;accent-color:var(--tc-red)">
           <span data-i18n="login.remember">Keep me signed in</span>
         </label>
         <button class="btn btn-primary btn-block" type="submit" data-submit style="height:46px;margin-top:6px">
@@ -139,10 +140,5 @@
 <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 <script src="{{ url_for('static', filename='js/accounts.js') }}"></script>
 <script src="{{ url_for('static', filename='js/passkey.js') }}"></script>
-<script>
-  // Phones: "Keep me signed in" starts ticked (still the user's choice).
-  (function () { var c = document.getElementById("rememberMe");
-    if (c && window.matchMedia && matchMedia("(max-width: 767.98px)").matches) c.checked = true; })();
-</script>
 </body>
 </html>

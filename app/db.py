@@ -958,8 +958,8 @@ def _report_published_passwords(conn):
     if rotate:
         for r in hit:
             try:
-                conn.execute("UPDATE users SET password_hash=? WHERE id=?",
-                             (generate_password_hash(secrets.token_urlsafe(24)), r["id"]))
+                conn.execute("UPDATE users SET password_hash=?, session_epoch=COALESCE(session_epoch,0)+1 "
+                             "WHERE id=?", (generate_password_hash(secrets.token_urlsafe(24)), r["id"]))
             except Exception:
                 continue
         try:
@@ -1036,8 +1036,8 @@ def _ensure_demo_users(conn):
                 _pw_matches(row["password_hash"], old) for old in _OLD_DEMO_PASSWORDS):
             # Still on a password this repository once published: rotate it off,
             # to TC_DEMO_PASSWORD if set, otherwise to an unguessable random one.
-            conn.execute("UPDATE users SET password_hash=? WHERE id=?",
-                         (generate_password_hash(_new_demo_password()), row["id"]))
+            conn.execute("UPDATE users SET password_hash=?, session_epoch=COALESCE(session_epoch,0)+1 "
+                         "WHERE id=?", (generate_password_hash(_new_demo_password()), row["id"]))
 
 
 def _pw_matches(pw_hash, plain):
@@ -1321,9 +1321,14 @@ def init_db():
         # keep the super-admin's password in sync with it so you can rotate it via
         # the Render env var + a redeploy (no DB access needed).
         import os as _os
+        # Only a real change rewrites it, and that ends the admin's live sessions
+        # (a rotation after a suspected compromise must sign the old cookie out).
         if _os.getenv("TC_ADMIN_PASSWORD"):
-            conn.execute("UPDATE users SET password_hash=? WHERE username=?",
-                         (generate_password_hash(Config.ADMIN_PASSWORD), Config.ADMIN_USER))
+            _adm = conn.execute("SELECT password_hash FROM users WHERE username=?",
+                                (Config.ADMIN_USER,)).fetchone()
+            if _adm and not _pw_matches(_adm["password_hash"], Config.ADMIN_PASSWORD):
+                conn.execute("UPDATE users SET password_hash=?, session_epoch=COALESCE(session_epoch,0)+1 "
+                             "WHERE username=?", (generate_password_hash(Config.ADMIN_PASSWORD), Config.ADMIN_USER))
         conn.commit()
         # Maintenance & Spare Parts (CMMS) module — create + seed if empty
         from app.maintenance.schema import create_and_seed as _mnt_create_and_seed

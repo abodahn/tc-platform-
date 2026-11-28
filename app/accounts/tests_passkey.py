@@ -105,7 +105,7 @@ def client(uid=None):
 def arm(c, uid=None):
     with c.session_transaction() as s:
         if uid:
-            s["uid"], s["ep"] = uid, ep_of(uid)
+            s["uid"], s["ep"], s["auth_at"] = uid, ep_of(uid), int(time.time())
         s["_csrf_token"] = "tok"
 
 
@@ -136,7 +136,7 @@ def register(c, fa, origin=ORIGIN, rp=RP, flags=0x05, challenge=None, drop_pk=Fa
 
 
 def login(c, fa, uid, origin=ORIGIN, rp=RP, flags=0x05, challenge=None, counter=None,
-          bad_sig=False, user_handle=None, nxt="/profile", body_only=False):
+          bad_sig=False, user_handle=None, nxt="/profile", body_only=False, remember=True):
     arm(c)
     o = c.post("/passkey/login/options", headers=H).get_json()["publicKey"]
     if counter is None:
@@ -148,7 +148,8 @@ def login(c, fa, uid, origin=ORIGIN, rp=RP, flags=0x05, challenge=None, counter=
     if bad_sig:
         sig = sig[:-1] + bytes([sig[-1] ^ 1])
     body = {"id": b64u(fa.cred_id), "clientDataJSON": b64u(cdj), "authenticatorData": b64u(ad),
-            "signature": b64u(sig), "userHandle": b64u((user_handle or str(uid)).encode()), "next": nxt}
+            "signature": b64u(sig), "userHandle": b64u((user_handle or str(uid)).encode()), "next": nxt,
+            "remember": remember}
     if body_only:
         return body
     r = c.post("/passkey/login", json=body, headers=H)
@@ -188,6 +189,12 @@ def main():
     ok("register options need a login", anon.post("/passkey/register/options", headers=H).status_code == 302)
     ca = client(alice)
     ok("register options without CSRF -> 400", ca.post("/passkey/register/options").status_code == 400)
+    stale = client(alice)
+    with stale.session_transaction() as s:
+        s["auth_at"] = int(time.time()) - 3600
+    r = stale.post("/passkey/register/options", headers=H)
+    ok("enrolment needs a recent sign-in (stale session -> 403 reauth)",
+       r.status_code == 403 and r.get_json()["error"] == "reauth", r.status_code)
     o = ca.post("/passkey/register/options", headers=H).get_json()["publicKey"]
     ok("options: rp localhost, platform, UV + resident key required",
        o["rp"]["id"] == RP and o["authenticatorSelection"]["authenticatorAttachment"] == "platform"
@@ -234,6 +241,9 @@ def main():
     c2 = client()
     st, j = login(c2, rsa_fa, bob)
     ok("RS256 login -> ok (bob)", st == 200 and j.get("ok") and sess(c2).get("uid") == bob, (st, j))
+    c5 = client()
+    st, j = login(c5, ec_fa, alice, remember=False)
+    ok("fingerprint login with 'Keep me signed in' unticked -> no rm", st == 200 and "rm" not in sess(c5), sess(c5))
 
     def neg(label, uid=alice, fa=ec_fa, want=400, **kw):
         A._fails.clear()
@@ -247,6 +257,7 @@ def main():
     neg("UV flag missing refused", flags=0x01)
     neg("bad signature refused", bad_sig=True)
     neg("counter regression refused", counter=1)
+    neg("counter reset to 0 after a stored non-zero counter refused", counter=0)
     neg("userHandle of another account refused", user_handle=str(bob))
     A._fails.clear()
     c3 = client()
@@ -255,6 +266,17 @@ def main():
     arm(c3)
     st2 = c3.post("/passkey/login", json=body, headers=H).status_code
     ok("a replayed assertion (challenge already used) is refused", st1 == 200 and st2 == 400, (st1, st2))
+    A._fails.clear()
+    victim = client()
+    body = login(victim, ec_fa, alice, body_only=True)
+    cname = app.config.get("SESSION_COOKIE_NAME", "session")
+    copied = victim.get_cookie(cname).value              # the pre-login cookie, with the challenge
+    st1 = victim.post("/passkey/login", json=body, headers=H).status_code
+    thief = app.test_client()
+    thief.set_cookie(cname, copied)
+    st2 = thief.post("/passkey/login", json=body, headers=H).status_code
+    ok("a copied pre-login cookie + assertion cannot be replayed by another client",
+       st1 == 200 and st2 == 400 and "uid" not in sess(thief), (st1, st2))
     c4 = client()
     st, j = login(c4, ec_fa, alice, nxt="//evil.example/x")
     with app.test_request_context():
@@ -297,8 +319,11 @@ def main():
     ok("another user cannot remove alice's device", r.get_json()["removed"] is False and len(pk_rows(alice)) == 1)
     ok("delete without CSRF -> 400", ca.post("/passkey/%d/delete" % pid).status_code == 400)
     arm(ca, alice)
+    ok("alice's passkey session is signed in before the removal", c.get("/profile").status_code == 200)
     r = ca.post("/passkey/%d/delete" % pid, headers=H)
     ok("alice removes her own device", r.get_json()["removed"] is True and pk_rows(alice) == [])
+    ok("removing the device ends the session it made", c.get("/profile").status_code == 302)
+    ok("...but the session that removed it stays signed in", ca.get("/profile").status_code == 200)
     neg("a removed device can no longer sign in")
 
     print("\n--- 5. keep me signed in / idle timeout ---------------------------")
@@ -315,6 +340,10 @@ def main():
     ok("no remember: cookie lives ~%d minutes (as before)" % mins, r.status_code == 302 and exp
        and abs((exp - now).total_seconds() - mins * 60) < 120, exp)
     ok("no remember: session has no rm", "rm" not in sess(cp) and sess(cp).get("uid") == carol)
+    r = client().post("/login", data={"username": "carol", "password": "wrong", "_csrf": "tok", "remember": "1"})
+    ok("a wrong password keeps the 'Keep me signed in' tick", r.status_code == 200
+       and b'id="rememberMe" checked' in r.data)
+    A._fails.clear()
 
     import itsdangerous.timed as _timed
     ser = app.session_interface.get_signing_serializer(app)
@@ -341,12 +370,15 @@ def main():
     print("\n--- 6. password change ends the other sessions --------------------")
     c_other = client(carol)
     c_me = client(carol)
+    st, j, _ = register(c_me, FakeAuthenticator("ec"))
+    ok("carol enrols a device before changing her password", st == 200 and len(pk_rows(carol)) == 1, j)
     ep0 = ep_of(carol)
     r = c_me.post("/profile/password", data={"_csrf": "tok", "current_password": "Old-Passw0rd!x9",
                                              "new_password": "N3w-Passw0rd!2026x", "confirm_password": "N3w-Passw0rd!2026x"})
     ok("password changed", r.status_code == 302 and ep_of(carol) == ep0 + 1, (r.status_code, ep_of(carol)))
     ok("this session stays signed in", c_me.get("/profile").status_code == 200)
     ok("the other session is signed out", c_other.get("/profile").status_code == 302)
+    ok("a new password removes the account's fingerprint sign-ins", pk_rows(carol) == [])
 
     print("\n%d/%d passed" % (sum(PASS), len(PASS)))
     for f in FAIL:

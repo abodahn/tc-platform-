@@ -6,9 +6,9 @@ No library: the browser hands us the credential public key as SPKI DER
 needed, and `cryptography` checks the ES256 (-7) / RS256 (-257) signatures.
 Attestation is "none": we trust the device the user enrols, not its maker.
 
-Challenges live in the (signed) session, single-use, 5 minutes.
-shortcut: a captured cookie + assertion could be replayed inside those 5 minutes
-when the authenticator's counter stays 0; move challenges to a DB table if that matters.
+Challenges live in the (signed) session for 5 minutes and are burnt in
+passkey_challenges when used: the old cookie still carries a used challenge, and
+synced phone passkeys keep their counter at 0, so the server must remember it.
 """
 import base64
 import hashlib
@@ -46,6 +46,10 @@ CREATE TABLE IF NOT EXISTS passkey_credentials (
     last_used_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_passkey_user ON passkey_credentials(user_id);
+CREATE TABLE IF NOT EXISTS passkey_challenges (
+    challenge  TEXT PRIMARY KEY,           -- a used challenge; a replay hits the key
+    expires_at INTEGER NOT NULL
+);
 """
 
 
@@ -101,11 +105,27 @@ def new_challenge(kind):
 
 
 def take_challenge(kind):
-    """The pending challenge for `kind`, removed from the session (single use)."""
+    """The pending challenge for `kind`, removed from the session and burnt
+    server side (single use across workers, even from a copied cookie), or None."""
     rec = session.pop("pk_" + kind, None)
     if not isinstance(rec, dict) or time.time() - rec.get("t", 0) > CHALLENGE_TTL:
         return None
-    return rec.get("c")
+    ch = rec.get("c")
+    if not isinstance(ch, str) or not ch:
+        return None
+    now = int(time.time())
+    conn = get_db()
+    try:
+        conn.execute("DELETE FROM passkey_challenges WHERE expires_at<?", (now,))
+        conn.execute("INSERT INTO passkey_challenges (challenge, expires_at) VALUES (?,?)",
+                     (ch, now + CHALLENGE_TTL))
+        conn.commit()
+    except Exception:  # noqa: BLE001 — already used (UNIQUE) or unreadable: refuse, never allow
+        conn.rollback()
+        return None
+    finally:
+        conn.close()
+    return ch
 
 
 # --- verification ---------------------------------------------------------------
@@ -190,7 +210,7 @@ def verify_assertion(row, body, challenge, rp, origin):
     _check_signature(key, int(row["alg"]), ad + hashlib.sha256(cdj).digest(),
                      unb64u(body.get("signature")))
     stored = int(row["sign_count"] or 0)
-    if count and stored and count <= stored:     # a cloned authenticator
+    if (count or stored) and count <= stored:     # a cloned authenticator (WebAuthn 7.2 step 21)
         raise PasskeyError("not_recognised", "counter regression")
     return count
 
@@ -260,6 +280,21 @@ def mark_used(pk_id, count):
         conn.execute("UPDATE passkey_credentials SET sign_count=?, last_used_at=? WHERE id=?",
                      (count, utcnow(), pk_id))
         conn.commit()
+    finally:
+        conn.close()
+
+
+def revoke_all(uid):
+    """Remove every passkey of `uid` (password change / reset: recovery must lock a
+    stolen or attacker-enrolled device out). Never raises: the reset already happened."""
+    conn = get_db()
+    try:
+        cur = conn.execute("DELETE FROM passkey_credentials WHERE user_id=?", (uid,))
+        conn.commit()
+        return cur.rowcount or 0
+    except Exception:  # noqa: BLE001
+        conn.rollback()
+        return 0
     finally:
         conn.close()
 

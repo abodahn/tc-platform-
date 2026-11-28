@@ -14,6 +14,9 @@
     blocked: "This account cannot sign in right now. Contact your administrator.",
     too_many_attempts: "Too many attempts. Please wait a few minutes.",
     expired: "That took too long. Please try again.",
+    too_many: "You have reached the limit of 10 devices. Remove one below, then try again.",
+    setup: "Fingerprint sign-in could not be set up on this address. Contact your administrator.",
+    reauth: "For your security, sign out and sign in with your password again, then enable fingerprint sign-in.",
     already: "This device already has fingerprint sign-in.",
     failed: "Something went wrong. Please try again."
   };
@@ -44,19 +47,26 @@
     var c = e && e.code;
     return FALLBACK[c] ? c : "failed";
   }
-  function fail(j) { var e = new Error(j.error || "failed"); e.code = j.error === "invalid" ? "not_recognised" : j.error; throw e; }
+  // `invalid` is a bad assertion when signing in, but a setup/config problem when enrolling
+  function fail(j, invalidAs) {
+    var e = new Error(j.error || "failed");
+    e.code = j.error === "invalid" ? invalidAs : j.error;
+    e.reason = j.reason;          // blocked: the same acc.login.* message the password login shows
+    throw e;
+  }
   function setFlag(v) { try { v ? localStorage.setItem(FLAG, "1") : localStorage.removeItem(FLAG); } catch (e) {} }
   function hasFlag() { try { return localStorage.getItem(FLAG) === "1"; } catch (e) { return false; } }
-  function say(el, k, bad) {
+  function say(el, k, bad, key) {
     if (!el) return;
-    el.setAttribute("data-i18n", "pk.err." + k);
-    el.textContent = k ? T("pk.err." + k, FALLBACK[k] || "") : "";
+    key = key || "pk.err." + k;
+    el.setAttribute("data-i18n", key);
+    el.textContent = k ? T(key, T("pk.err." + k, FALLBACK[k] || "")) : "";
     el.style.color = bad ? "var(--crit)" : "";
   }
 
   function enrol() {
     return post("/passkey/register/options").then(function (j) {
-      if (!j.ok) fail(j);
+      if (!j.ok) fail(j, "setup");
       var o = j.publicKey;
       o.challenge = unb64u(o.challenge);
       o.user.id = unb64u(o.user.id);
@@ -70,12 +80,12 @@
         authenticatorData: b64u(r.getAuthenticatorData()), publicKey: b64u(r.getPublicKey()),
         publicKeyAlgorithm: r.getPublicKeyAlgorithm()
       });
-    }).then(function (j) { if (!j.ok) fail(j); setFlag(true); return j; });
+    }).then(function (j) { if (!j.ok) fail(j, "setup"); setFlag(true); return j; });
   }
 
-  function signIn(next) {
+  function signIn(next, remember) {
     return post("/passkey/login/options").then(function (j) {
-      if (!j.ok) fail(j);
+      if (!j.ok) fail(j, "not_recognised");
       var o = j.publicKey;
       o.challenge = unb64u(o.challenge);
       return navigator.credentials.get({ publicKey: o });
@@ -84,9 +94,9 @@
       return post("/passkey/login", {
         id: b64u(cred.rawId), clientDataJSON: b64u(r.clientDataJSON),
         authenticatorData: b64u(r.authenticatorData), signature: b64u(r.signature),
-        userHandle: r.userHandle ? b64u(r.userHandle) : "", next: next || ""
+        userHandle: r.userHandle ? b64u(r.userHandle) : "", next: next || "", remember: !!remember
       });
-    }).then(function (j) { if (!j.ok) fail(j); return j; });
+    }).then(function (j) { if (!j.ok) fail(j, "not_recognised"); return j; });
   }
 
   // ---- login page ----
@@ -96,15 +106,20 @@
     capable().then(function (ok) {
       if (!ok) return;
       btn.style.display = "";
-      if (hasFlag()) { btn.classList.remove("btn-ghost"); btn.classList.add("btn-primary"); }
+      if (!hasFlag()) return;     // enrolled here: fingerprint is the one primary action
+      btn.classList.remove("btn-ghost"); btn.classList.add("btn-primary");
+      var sub = document.querySelector("[data-submit]");
+      if (sub) { sub.classList.remove("btn-primary"); sub.classList.add("btn-ghost"); }
     });
     btn.addEventListener("click", function () {
       btn.disabled = true; say(msg, "");
-      signIn(btn.getAttribute("data-next")).then(function (j) { location.href = j.next || "/"; })
+      var rm = document.getElementById("rememberMe");
+      signIn(btn.getAttribute("data-next"), rm && rm.checked).then(function (j) { location.href = j.next || "/"; })
         .catch(function (e) {
           var c = code(e);
           if (c === "not_recognised") setFlag(false);
-          say(msg, c, c !== "cancelled"); btn.disabled = false;
+          say(msg, c, c !== "cancelled", c === "blocked" && /^acc\.login\.\w+$/.test(e.reason || "") ? e.reason : "");
+          btn.disabled = false;
         });
     });
   }

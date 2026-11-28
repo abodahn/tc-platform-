@@ -1014,6 +1014,8 @@ def change_password():
         session["ep"] = conn.execute("SELECT session_epoch FROM users WHERE id=?",
                                      (user["id"],)).fetchone()["session_epoch"]
         g.pop("user", None)
+        from app.services import passkey as _pk
+        _pk.revoke_all(user["id"])     # fingerprint sign-in must be enabled again
         log_audit(user["username"], "password_change", "User changed own password",
                   request.remote_addr or "")
         flash("pw_changed", "success")

@@ -633,6 +633,8 @@ def reset_password(raw, pw, pw2):
         conn.commit()
     finally:
         conn.close()
+    from app.services import passkey as _pk
+    _pk.revoke_all(u["id"])     # a reset is recovery: a stolen or planted passkey must stop working
     try:
         emails.send(u["email"], emails.password_changed(u, u.get("lang_pref") or "en"))
     except Exception:  # noqa: BLE001
