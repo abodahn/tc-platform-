@@ -690,6 +690,19 @@ MESSAGES = {
         "ar": "تم تسجيل استلام جزئي.",
         "tr": "Kısmi teslim alma kaydedildi.",
     },
+    # --- Delivery-note photo on the receive form (rcvscan) ---
+    "Delivery-note photo attached to the request's documents.": {
+        "ar": "تم إرفاق صورة إذن التسليم بمستندات الطلب.",
+        "tr": "İrsaliye fotoğrafı talebin belgelerine eklendi.",
+    },
+    "The receipt is recorded, but the photo was not attached: it is larger than 3 MB.": {
+        "ar": "تم تسجيل الاستلام، لكن الصورة لم تُرفق: حجمها أكبر من 3 ميجابايت.",
+        "tr": "Teslim alma kaydedildi, ancak fotoğraf eklenmedi: 3 MB'tan büyük.",
+    },
+    "The receipt is recorded, but the photo was not attached: the file is not a JPEG, PNG or WebP photo.": {
+        "ar": "تم تسجيل الاستلام، لكن الصورة لم تُرفق: الملف ليس صورة JPEG أو PNG أو WebP.",
+        "tr": "Teslim alma kaydedildi, ancak fotoğraf eklenmedi: dosya JPEG, PNG veya WebP fotoğrafı değil.",
+    },
     "Payment recorded (": {
         "ar": "تم تسجيل الدفعة (",
         "tr": "Ödeme kaydedildi (",
