@@ -9,10 +9,12 @@ signed through act_on_step. The only thing faked is the passage of time
 (first_open / activated_at wound back), which is exactly what the clock would
 have left behind.
 
-Covered: one tracking row per signer per rung (throttled last_seen, first_open
-never moves), nothing recorded for a reader who cannot sign, seconds measured,
+Covered: one tracking row per signer per rung (first_open never moves; a
+rung sent back / reopened is timed afresh), nothing recorded for a reader who cannot sign, seconds measured,
 the value and seconds thresholds as Workflow & Governance knobs, "not opened"
-and "not tracked" handling, files opened before signing, CEO/Board filter,
+and "not tracked" handling, files opened before signing (and files that only
+arrived after the signature not held against the signer), CSV formula guard,
+CEO/Board filter,
 signer drill-down, management-only permission (ordinary signer 403, CSV too),
 no bell, trilingual copy, and SQL that the PostgreSQL shim accepts.
 """
@@ -161,14 +163,9 @@ def main():
         GET(c_store, "/procurement/pr/%d" % pa)
         rows = views(pa)
         ok("reloading adds no row", len(rows) == 1, len(rows))
-        ok("...and last_seen is not rewritten within a minute",
-           rows[0]["last_seen"] == first, rows[0]["last_seen"])
-        conn.execute("UPDATE pr_step_views SET last_seen=? WHERE pr_id=?", (_ago(120), pa))
-        conn.commit()
-        GET(c_store, "/procurement/pr/%d" % pa)
-        rows = views(pa)
-        ok("after a minute last_seen moves; first_open never does",
-           rows[0]["last_seen"] > _ago(30) and rows[0]["first_open"] == first, rows[0])
+        ok("...and first_open never moves", rows[0]["first_open"] == first, rows[0])
+        ok("no last_seen column to keep current (one INSERT OR IGNORE per view)",
+           "last_seen" not in rows[0], sorted(rows[0]))
         GET(client_as(requester), "/procurement/pr/%d" % pa)
         GET(client_as(mkuser("fs_viewer", "executive_viewer")), "/procurement/pr/%d" % pa)
         ok("readers who sign no rung of it leave no row", len(views(pa)) == 1, views(pa))
@@ -263,6 +260,47 @@ def main():
         ok("...and can be left out", row(report(top="exclude"), pe) is None)
         conn.execute("UPDATE pr_steps SET stage='warehouse' WHERE pr_id=? AND stage='ceo'", (pe,))
         conn.commit()
+
+        print("\n--- 3b. files that arrived after the signature ---------------")
+        pf, no_f = new_pr("Later quote F", 60_000)
+        GET(c_store, "/procurement/pr/%d" % pf)
+        conn.execute("UPDATE pr_step_views SET first_open=? WHERE pr_id=?", (_ago(65), pf))
+        conn.commit()
+        sign(pf)
+        conn.execute("UPDATE pr_steps SET acted_at=? WHERE pr_id=? AND status='approved'",
+                     (_ago(60), pf))
+        conn.commit()
+        svc.add_attachment(pf, "quote.pdf", "application/pdf", "JVBERi0xLjQK", 9, buyer)
+        rf = row(report(signer="fs_store"), pf)
+        ok("F: a quotation uploaded after the signature is not 'files not opened'",
+           rf and not rf["has_files"] and not rf["files_seen"], rf and (rf["has_files"], rf["first_file"]))
+
+        print("\n--- 3c. a rung sent back is timed from the re-open -----------")
+        pg, no_g = new_pr('=HYPERLINK("http://x") Resign G', 60_000)
+        GET(c_store, "/procurement/pr/%d" % pg)
+        conn.execute("UPDATE pr_step_views SET first_open=? WHERE pr_id=?", (_ago(2 * 86400), pg))
+        conn.commit()
+        sign(pg)
+        nxt = cur_step(pg)
+        sender = next((u for u in (mkuser("fs_" + r_, r_) for r_ in
+                                   ("warehouse_manager", "factory_manager", "general_manager",
+                                    "finance_manager", "cfo"))
+                       if svc.can_act_step(u, nxt)), None)
+        ok("the next rung (%s) has someone who can send it back" % nxt["stage"], sender is not None)
+        good, msg = svc.send_back(pg, 1, "check again", sender)
+        ok("sent back to the warehouse rung", good, msg)
+        ok("...and the round-one open is forgotten", not views(pg), views(pg))
+        GET(c_store, "/procurement/pr/%d" % pg)
+        sign(pg)
+        rg = row(report(signer="fs_store"), pg)
+        ok("G: re-signed at once after the send-back is fast (%s s), not two days"
+           % (rg or {}).get("secs"), rg and rg["state"] == "tracked" and rg["fast"]
+           and rg["secs"] is not None and rg["secs"] < 20)
+        with app.test_request_context():
+            cells = [c_ for r_ in FS.csv_rows(report()) for c_ in r_]
+        ok("CSV: a title that starts with '=' is neutralised for Excel",
+           any(str(c_).startswith("'=HYPERLINK") for c_ in cells)
+           and not any(str(c_).startswith("=") for c_ in cells))
 
         print("\n--- 4. management only ---------------------------------------")
         ok("an ordinary signer is refused (403)",

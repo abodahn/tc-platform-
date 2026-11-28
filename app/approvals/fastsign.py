@@ -6,11 +6,12 @@ THE QUESTION. "Someone signs large requests in seconds without opening the
 details." Nothing in the ladder could answer it: pr_steps.acted_at says WHEN a
 rung was signed, but nothing said when the signer first LOOKED at the request.
 
-WHAT IS RECORDED (pr_step_views, one row per signer per rung, ever):
+WHAT IS RECORDED (pr_step_views, one row per signer per rung per round):
   * first_open — the first time the person opened the request page while a rung
-    they may sign was pending (current or queued). Written once, never moved.
-  * last_seen  — refreshed at most once a minute (THROTTLE_SECS), so a phone
-    that reloads the page does not turn every view into a write.
+    they may sign was pending (current or queued). Written once (a plain INSERT
+    OR IGNORE, no read first), never moved. When a rung is put back to pending
+    (send-back, withdrawn signatures, reopened request) services drops its rows,
+    so the re-signature is timed from the re-open, not from round one.
   * files_at   — the first time they opened one of the request's attachments or
     quotation files (the two existing download routes stamp it).
 The person sees nothing different, is never notified, and nothing here is on
@@ -37,10 +38,10 @@ from datetime import datetime, timedelta, timezone
 from app.db import get_db
 from app.approvals import constants as C
 from app.approvals import services as svc
+from app.services import reports
 
 log = logging.getLogger("tc.procurement.fastsign")
 
-THROTTLE_SECS = 60
 TOP_STAGES = ("ceo", "bod")      # the owner may want these left out of the report
 DEFAULT_DAYS = 90
 LIST_MAX = 300                   # rows on screen; the CSV carries all of them
@@ -52,7 +53,6 @@ CREATE TABLE IF NOT EXISTS pr_step_views (
     pr_id INTEGER NOT NULL,
     username TEXT NOT NULL,
     first_open TEXT,
-    last_seen TEXT,
     files_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_pr_step_views ON pr_step_views(step_id, username);
@@ -85,20 +85,11 @@ def record_open(username, pr_id, step_ids):
     now = svc._now()
     conn = get_db()
     try:
-        for sid in step_ids:
-            row = conn.execute(
-                "SELECT id, last_seen FROM pr_step_views WHERE step_id=? AND username=?",
-                (sid, username)).fetchone()
-            if row is None:
-                conn.execute(
-                    "INSERT OR IGNORE INTO pr_step_views (step_id, pr_id, username, "
-                    "first_open, last_seen) VALUES (?,?,?,?,?)",
-                    (sid, int(pr_id), username, now, now))
-            else:
-                seen = _ts(row["last_seen"])
-                if seen is None or (_ts(now) - seen).total_seconds() >= THROTTLE_SECS:
-                    conn.execute("UPDATE pr_step_views SET last_seen=? WHERE id=?",
-                                 (now, row["id"]))
+        # one statement, one round trip: the unique index keeps the first open
+        conn.execute(
+            "INSERT OR IGNORE INTO pr_step_views (step_id, pr_id, username, first_open) "
+            "VALUES " + ",".join(["(?,?,?,?)"] * len(step_ids)),
+            tuple(v for sid in step_ids for v in (sid, int(pr_id), username, now)))
         conn.commit()
     except Exception:                                        # noqa: BLE001
         conn.rollback()
@@ -164,20 +155,26 @@ def _judge(r, since, max_secs):
         r["fast"] = r["secs"] is not None and r["secs"] < max_secs
     files = _ts(r.get("files_at"))
     r["files_seen"] = bool(files and acted and files <= acted)
+    # Only files that existed when they signed: quotations land at pricing,
+    # after the demand rungs, and must not count against those signers.
+    first_file = _ts(r.get("first_file"))
+    r["has_files"] = bool(first_file and acted and first_file <= acted)
     return r
 
 
-def _files_by_pr(conn, pr_ids):
-    """{pr_id: True} for requests that carry at least one attachment or quote file."""
+def _first_file_by_pr(conn, pr_ids):
+    """{pr_id: earliest created_at} over the request's attachments and quote files."""
     out, ids = {}, sorted(set(pr_ids))
     for i in range(0, len(ids), 500):
         chunk = ids[i:i + 500]
         ph = ",".join("?" * len(chunk))
-        for sql in ("SELECT DISTINCT pr_id FROM pr_attachments WHERE pr_id IN (%s)",
-                    "SELECT DISTINCT pr_id FROM pr_quotes WHERE pr_id IN (%s) "
-                    "AND content_b64 IS NOT NULL AND content_b64 <> ''"):
+        for sql in ("SELECT pr_id, MIN(created_at) AS m FROM pr_attachments "
+                    "WHERE pr_id IN (%s) GROUP BY pr_id",
+                    "SELECT pr_id, MIN(created_at) AS m FROM pr_quotes WHERE pr_id IN (%s) "
+                    "AND content_b64 IS NOT NULL AND content_b64 <> '' GROUP BY pr_id"):
             for row in conn.execute(sql % ph, tuple(chunk)).fetchall():
-                out[row["pr_id"]] = True
+                if row["m"] and (row["pr_id"] not in out or row["m"] < out[row["pr_id"]]):
+                    out[row["pr_id"]] = row["m"]
     return out
 
 
@@ -202,15 +199,15 @@ def report(args=None, lang="en"):
         rows = [dict(r) for r in conn.execute(
             _SQL, (d_from.isoformat(), (d_to + timedelta(days=1)).isoformat())).fetchall()]
         rows = [r for r in rows if svc.egp_commitment(r) >= min_value]
-        has_files = _files_by_pr(conn, [r["pr_id"] for r in rows])
+        first_file = _first_file_by_pr(conn, [r["pr_id"] for r in rows])
     finally:
         conn.close()
 
     labels = svc.labels(lang if lang in ("en", "ar", "tr") else "en")["stage"]
     for r in rows:
+        r["first_file"] = first_file.get(r["pr_id"])
         _judge(r, since, max_secs)
         r["value_egp"] = svc.egp_commitment(r)
-        r["has_files"] = bool(has_files.get(r["pr_id"]))
         r["stage_label"] = labels.get(r["stage"], svc.stage_label(r["stage"]))
 
     # Signer options from everything in range, so picking one never hides the rest.
@@ -275,7 +272,9 @@ CSV_HEADERS = ["PR number", "Title", "Stage", "Signer", "Signed at (UTC)",
 
 
 def csv_rows(v):
-    return [[r["pr_no"], r["title"] or "", svc.stage_label(r["stage"]), r["signer_name"] or r["signer"],
+    cell = reports._cell                       # requester-typed text: no formulas in Excel
+    return [[r["pr_no"], cell(r["title"] or ""), svc.stage_label(r["stage"]),
+             cell(r["signer_name"] or r["signer"]),
              r["acted_at"], "%.2f" % r["value_egp"],
              "" if r["secs"] is None else r["secs"], r["state"],
              "yes" if r["fast"] else "no", "yes" if r["has_files"] else "no",
