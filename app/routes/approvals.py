@@ -2060,12 +2060,18 @@ def _newvendor_context(pr, bundle, actionable, money):
             a = NV.assess(conn, pr, items=bundle["items"])
             if not a["new"]:
                 return None
-            open_a = NV.open_review(conn, pr, a)
+            revs = NV.reviews(conn, pr["id"])
+            fps = {r["fingerprint"] for r in revs}
+            open_a = NV.open_review(conn, pr, a, done=fps, steps=bundle["steps"])
             return {"new": a["new"], "flagged": bool(a["flagged"]), "threshold": a["threshold"],
                     "open": bool(open_a),
+                    # Done for THESE suppliers, not a review of an earlier one
+                    # (or nothing left to sign after a vendor-master edit).
+                    "done": bool(a["flagged"]) and (a["fingerprint"] in fps
+                                                    or bool(fps and not open_a)),
                     "required_here": bool(open_a and actionable
                                           and actionable["stage"] in NV.FINANCE_STAGES),
-                    "reviews": NV.reviews(conn, pr["id"]), "checks": NV.CHECKS,
+                    "reviews": revs, "checks": NV.CHECKS,
                     "show_value": bool(money)}
         finally:
             conn.close()
@@ -3269,9 +3275,11 @@ def download_attachment(att_id):
 @permission_required("proc_view")
 def vendors():
     from app.approvals import vendors as V
+    money_full = svc.money_view(_u()) == "full"
     return render_template("approvals/vendors.html", active="proc_vendors",
-                           money_full=(svc.money_view(_u()) == "full"),
-                           first_orders=_first_orders(),
+                           money_full=money_full,
+                           # The flag says "at or above the review amount": money.
+                           first_orders=_first_orders() if money_full else {},
                            can_manage=user_can("proc_purchasing"),
                            **V.page_context(svc.list_vendors(active_only=False),
                                             request.args, _u()))

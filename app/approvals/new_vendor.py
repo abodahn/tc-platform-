@@ -6,8 +6,8 @@ requires an extra review."
 NEW: no OTHER request with that supplier is approved or later (approved, on
 order, on the way, received, closed), counting the header vendor, per-line
 vendors and issued purchase orders, matched on the normalised name or on the
-vendor-master id. Rejected, cancelled, draft, pending and retired requests are
-not history.
+vendor-master id. Rejected, cancelled, draft and pending requests are not
+history; a closed order retired after its retention period still is.
 
 LARGE: that supplier's share of the request's committed EGP value (VAT and FX
 included, egp_commitment, the figure approvals route on) is at least the
@@ -49,18 +49,47 @@ def _key(name):
     return " ".join(C.vendor_key(name).split())
 
 
-def known_suppliers(conn, exclude_pr_id=None):
-    """(name keys, vendor ids) with an approved-or-later order on another request."""
+def _like(word):
+    """A LIKE 'contains' pattern for `word`, its wildcards escaped (ESCAPE '!')."""
+    return "%" + word.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+
+
+def known_suppliers(conn, exclude_pr_id=None, keys=None, vids=None):
+    """(name keys, vendor ids) with an approved-or-later order on another request.
+    keys / vids: look only for these suppliers (one request's page); None = all.
+    Retired rows (is_active=0) count: dispose_pr only retires closed orders."""
     ph = ",".join("?" * len(HISTORY_STATUSES))
-    live = f"r.status IN ({ph}) AND COALESCE(r.is_active,1)<>0 AND r.id<>?"
-    args = (*HISTORY_STATUSES, exclude_pr_id or 0)
+    live = f"r.status IN ({ph}) AND r.id<>?"
+    args = [*HISTORY_STATUSES, exclude_pr_id or 0]
+    cols, extra = ("r.vendor", "i.vendor", "o.vendor"), [[], [], []]
+    where = ["", "", ""]
+    # SQL LOWER() folds only ASCII the way Python does on SQLite: a non-ASCII
+    # first word ('İpek') scans everything rather than miss its history.
+    if keys is not None and not all(k.split()[0].isascii() for k in keys if k):
+        keys = None
+    if keys is not None:
+        # Prefilter on the first word; _key() below makes the exact match, so
+        # 'Nile  Tex' history still matches 'Nile Tex'.
+        likes = sorted({_like(k.split()[0]) for k in keys if k})
+        vids = sorted({v for v in (vids or ()) if v is not None})
+        if not likes and not vids:
+            return set(), set()
+        for n, col in enumerate(cols):
+            conds = [f"LOWER({col}) LIKE ? ESCAPE '!'"] * len(likes)
+            extra[n] = list(likes)
+            if n == 0 and vids:
+                conds.append("r.vendor_id IN (%s)" % ",".join("?" * len(vids)))
+                extra[n] += vids
+            where[n] = " AND (%s)" % " OR ".join(conds) if conds else " AND 1=0"
     names, ids = set(), set()
     # One round trip: the web and database tiers are far apart in production.
     for r in conn.execute(
-            f"SELECT r.vendor AS v, r.vendor_id AS vid FROM pr_requests r WHERE {live} "
-            f"UNION SELECT i.vendor, NULL FROM pr_items i JOIN pr_requests r ON r.id=i.pr_id WHERE {live} "
+            f"SELECT r.vendor AS v, r.vendor_id AS vid FROM pr_requests r WHERE {live}{where[0]} "
+            f"UNION SELECT i.vendor, NULL FROM pr_items i JOIN pr_requests r ON r.id=i.pr_id "
+            f"WHERE {live}{where[1]} "
             f"UNION SELECT o.vendor, NULL FROM pr_purchase_orders o JOIN pr_requests r ON r.id=o.pr_id "
-            f"WHERE {live} AND COALESCE(o.status,'issued')<>'cancelled'", args * 3).fetchall():
+            f"WHERE {live} AND COALESCE(o.status,'issued')<>'cancelled'{where[2]}",
+            args + extra[0] + args + extra[1] + args + extra[2]).fetchall():
         names.add(_key(r["v"]))
         ids.add(r["vid"])
     names.discard("")
@@ -82,11 +111,15 @@ def assess(conn, pr, items=None, known=None, masters=None, threshold=None):
     if items is None:
         items = conn.execute("SELECT * FROM pr_items WHERE pr_id=? ORDER BY seq, id",
                              (pr["id"],)).fetchall()
-    names, ids = known if known is not None else known_suppliers(conn, pr["id"])
+    groups = {n: g for n, g in svc.po_groups(items, pr).items() if _key(n)}
     masters = masters if masters is not None else _masters(conn)
+    if known is None:
+        known = known_suppliers(conn, pr["id"], keys=[_key(n) for n in groups],
+                                vids=[pr.get("vendor_id")] + [
+                                    (masters.get(_key(n)) or {}).get("id") for n in groups])
+    names, ids = known
     if threshold is None:
         threshold = float(svc.num_setting(conn, "newvendor_review_egp"))
-    groups = {n: g for n, g in svc.po_groups(items, pr).items() if _key(n)}
     total = svc.egp_commitment(pr)
 
     def net(lines):
@@ -115,14 +148,17 @@ def reviews(conn, pr_id):
         "SELECT * FROM pr_newvendor_reviews WHERE pr_id=? ORDER BY id", (pr_id,)).fetchall()]
 
 
-def _fin_signed_sql(n):
-    return ("SELECT DISTINCT pr_id FROM pr_steps WHERE status='approved' AND stage IN (%s) "
-            "AND pr_id IN (%s)" % (",".join("?" * len(FINANCE_STAGES)), ",".join("?" * n)))
+def _fin_steps_sql(n):
+    return ("SELECT pr_id, stage, status FROM pr_steps WHERE stage IN (%s) AND pr_id IN (%s)"
+            % (",".join("?" * len(FINANCE_STAGES)), ",".join("?" * n)))
 
 
-def open_review(conn, pr, a=None, done=None, fin_signed=None):
+def open_review(conn, pr, a=None, done=None, steps=None):
     """The assessment while this request still owes the review, else None.
-    done / fin_signed: prefetched fingerprints and "a finance rung is signed"."""
+    done: prefetched review fingerprints; steps: prefetched steps of this
+    request (stage + status; only the finance rungs are read)."""
+    if dict(pr).get("status") != "pending":
+        return None
     a = a or assess(conn, pr)
     if not a["flagged"]:
         return None
@@ -130,10 +166,14 @@ def open_review(conn, pr, a=None, done=None, fin_signed=None):
         done = {r["fingerprint"] for r in reviews(conn, pr["id"])}
     if a["fingerprint"] in done:
         return None
-    if fin_signed is None:
-        fin_signed = bool(conn.execute(_fin_signed_sql(1), (*FINANCE_STAGES, pr["id"])).fetchone())
+    if steps is None:
+        steps = conn.execute(_fin_steps_sql(1), (*FINANCE_STAGES, pr["id"])).fetchall()
+    fin = [s["status"] for s in steps if s["stage"] in FINANCE_STAGES]
+    # No finance rung left to sign: nobody could give the review any more.
+    if "pending" not in fin:
+        return None
     # Not retroactive: a finance rung already signed with no review on record.
-    if not done and fin_signed:
+    if not done and "approved" in fin:
         return None
     return a
 
@@ -192,12 +232,13 @@ def pending_first_orders(conn):
     for r in conn.execute("SELECT pr_id, fingerprint FROM pr_newvendor_reviews WHERE pr_id IN (%s)"
                           % ph, ids).fetchall():
         done.setdefault(r["pr_id"], set()).add(r["fingerprint"])
-    signed = {r["pr_id"] for r in conn.execute(_fin_signed_sql(len(ids)),
-                                                (*FINANCE_STAGES, *ids)).fetchall()}
+    fin = {}
+    for r in conn.execute(_fin_steps_sql(len(ids)), (*FINANCE_STAGES, *ids)).fetchall():
+        fin.setdefault(r["pr_id"], []).append(r)
     for pr in prs:
         a = open_review(conn, pr, assess(conn, pr, items=items.get(pr["id"], []), known=known,
                                          masters=masters, threshold=threshold),
-                        done=done.get(pr["id"], set()), fin_signed=pr["id"] in signed)
+                        done=done.get(pr["id"], set()), steps=fin.get(pr["id"], []))
         for s in (a or {}).get("flagged", []):
             out.setdefault(s["key"], []).append(pr["pr_no"])
     return out
