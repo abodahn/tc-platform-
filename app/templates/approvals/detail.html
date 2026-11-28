@@ -275,6 +275,32 @@
 </div>
 {% endif %}
 
+{#- Reasons kept in the audit trail, which only the super admin sees: a send-back
+    wipes the rung's comment, so its reason would otherwise be nowhere. -#}
+{% if reasons and reasons.sent_back %}{% set sb = reasons.sent_back %}
+<div class="panel accent mt-2" id="prSentBack" style="border-color:var(--warn)">
+  <div class="panel-pad flex gap center">
+    <svg class="ico" style="color:var(--warn);flex:none"><use href="#i-alert"></use></svg>
+    <div style="flex:1 1 0;min-width:0;overflow-wrap:anywhere">
+      <b data-i18n="proc.sentback_label">Sent back.</b> {{ sb.reason }}
+      <div class="muted" style="font-size:12px">{{ stage_label(sb.frm) }} &rarr; {{ stage_label(sb.to) }} ·
+        <span data-i18n="proc.sentback_by">Sent back by</span> {{ sb.actor }} · {{ sb.at }}</div>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% if reasons and reasons.wh_revised %}
+<div class="panel mt-2" id="prWhRevised" style="border-color:var(--warn)">
+  <div class="panel-pad">
+    <b data-i18n="proc.whrev_label">Revised by the warehouse</b>
+    {% for w in reasons.wh_revised %}
+    <div class="mt-1" style="font-size:13px;overflow-wrap:anywhere">{{ w.lines|join(' · ') }}
+      <span class="muted" style="font-size:12px">— {{ w.actor }} · {{ w.at }}</span></div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
 {# DOAM Table 4 — budgeted or unbudgeted, and if unbudgeted, by how much. The
    panel now renders for a department with NO budget row too: "nothing is set"
    is the fact the CFO and CEO rungs are signing against. #}
@@ -352,6 +378,7 @@
           <span class="tag" title="{{ s.esc_why }}">{{ L.ui.esc_tag if s.esc_role else L.ui.esc_stuck }}</span>
           {% endif %}
           <span class="sname">{{ s.approver_name or ((itemctl_assignee(s) or '…') if s.stage == 'item_control' and s.status == 'pending' else ('…' if s.status=='pending' else '—')) }}</span>
+          {% if s.comment %}<span class="sname scomment" style="white-space:normal;overflow-wrap:anywhere;font-style:italic">&ldquo;{{ s.comment }}&rdquo;</span>{% endif %}
           {% if s.in_place_of %}
           <span class="badge b-pending" title="{{ s.in_place_of }}">&#9888;
             <span data-i18n="proc.in_place_tag">Super admin signed in place of</span>: {{ s.in_place_of }}</span>
@@ -2698,7 +2725,8 @@
 
 {% with cm_where = 'bottom' %}{% include "approvals/_comments.html" %}{% endwith %}
 
-<!-- Audit timeline -->
+<!-- Audit timeline: the super admin's alone (owner, 2026-11-29) -->
+{% if cu and cu.role == 'super_admin' %}
 <div class="panel mt-4">
   <details>
     <summary class="panel-head" style="cursor:pointer">
@@ -2717,6 +2745,7 @@
     </div>
   </details>
 </div>
+{% endif %}
 {#- Phone sign dock: the approver reads the line items and quotations below the
     decision box, so the sign button follows them down the page. It submits the
     SAME approve form (form="prApprove", same data-advance confirm); the full

@@ -25,20 +25,26 @@ bp = Blueprint("admin", __name__, url_prefix="/admin")
 @bp.route("/")
 @permission_required("access_admin")
 def index():
+    # The audit trail is the super admin's alone (owner, 2026-11-29): for anyone
+    # else the rows, the action list and the count are never read.
+    sees_audit = (current_user() or {}).get("role") == "super_admin"
     conn = get_db()
     try:
         users = conn.execute(
             "SELECT id, username, full_name, email, role, is_active, extra_perms, "
             "(sig_png IS NOT NULL AND sig_png<>'') AS has_sig FROM users ORDER BY id").fetchall()
         systems = conn.execute("SELECT * FROM systems ORDER BY sort_order").fetchall()
-        audit = conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 300").fetchall()
+        audit = (conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 300").fetchall()
+                 if sees_audit else [])
         audit_actions = [r["action"] for r in conn.execute(
-            "SELECT DISTINCT action FROM audit_logs ORDER BY action").fetchall() if r["action"]]
+            "SELECT DISTINCT action FROM audit_logs ORDER BY action").fetchall()
+            if r["action"]] if sees_audit else []
         counts = {
             "users": conn.execute("SELECT COUNT(*) c FROM users").fetchone()["c"],
             "systems": conn.execute("SELECT COUNT(*) c FROM systems").fetchone()["c"],
             "integrated": conn.execute("SELECT COUNT(*) c FROM systems WHERE is_integrated=1").fetchone()["c"],
-            "audit": conn.execute("SELECT COUNT(*) c FROM audit_logs").fetchone()["c"],
+            "audit": (conn.execute("SELECT COUNT(*) c FROM audit_logs").fetchone()["c"]
+                      if sees_audit else 0),
         }
         user_by_role = {r["role"]: r["c"] for r in conn.execute(
             "SELECT role, COUNT(*) c FROM users GROUP BY role").fetchall()}
@@ -62,7 +68,8 @@ def index():
     return render_template("admin.html", users=users, systems=systems, audit=audit,
                            roles=all_role_choices(), counts=counts, active="admin",
                            roles_list=roles_list, perm_groups=permission_catalogue(),
-                           audit_actions=audit_actions, test_cast=test_cast)
+                           audit_actions=audit_actions, test_cast=test_cast,
+                           sees_audit=sees_audit)
 
 
 # ==========================================================================
@@ -88,6 +95,8 @@ def registration_mail_log():
     tested to find out who has an account. This is the other half of that: an
     administrator can see the real reason, behind users_view.
     """
+    if (current_user() or {}).get("role") != "super_admin":
+        abort(404)      # it lists auth_events rows: the audit trail is the super admin's alone
     only_problems = request.args.get("filter", "problems") != "all"
     q = (request.args.get("q") or "").strip() or None
     rows = accsvc.registration_mail_log(only_problems=only_problems, q=q)
@@ -101,8 +110,11 @@ def registration_detail(uid):
     acc = accsvc.get_account(uid)
     if not acc:
         abort(404)
+    # Security history is audit trail: the super admin's alone (owner, 2026-11-29).
+    sees_audit = (current_user() or {}).get("role") == "super_admin"
     return render_template("admin_registration_detail.html", active="registrations", acc=acc,
-                           history=accsvc.security_history(uid), roles=all_role_choices(),
+                           history=accsvc.security_history(uid) if sees_audit else [],
+                           roles=all_role_choices(),
                            org=accsvc.org_options(), AccountStatus=AccountStatus)
 
 

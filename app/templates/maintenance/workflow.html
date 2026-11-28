@@ -256,7 +256,7 @@
 {# Governance changes were audited from the day this page shipped and read by
    nothing, so "who switched the engineering gate on?" had no answer. A RESET
    deletes its override row, which makes the audit entry the ONLY record. #}
-{% if changes %}
+{% if changes and cu and cu.role == 'super_admin' %}
 <div class="panel mt-4">
   <div class="panel-head"><h3 data-i18n="mwf.changelog">Change log</h3>
     <div class="sub muted" style="font-size:12.5px" data-i18n="mwf.changelog_sub">The last 25 changes to the rules on this page.</div></div>

@@ -32,6 +32,18 @@
   </div>
 </div>
 
+{#- HR's reason for returning the evaluation: the evaluator has to read it here,
+    the workflow timeline that also holds it is the super admin's alone. -#}
+{% if ev and ev.status == Status.RETURNED and ev.hr_rejection_reason %}
+<div class="panel accent" id="probReturned" style="border-color:var(--warn);margin-bottom:16px">
+  <div class="panel-pad flex gap center">
+    <svg class="ico" style="color:var(--warn);flex:none"><use href="#i-alert"></use></svg>
+    <div style="flex:1 1 0;min-width:0;overflow-wrap:anywhere"><b data-i18n="prob.returned_by_hr">Returned by HR.</b> {{ ev.hr_rejection_reason }}
+      <div class="muted" style="font-size:12px">{{ ev.hr_reviewer_name or '' }}{% if ev.returned_at %} · {{ (ev.returned_at or '')[:16] }}{% endif %}</div></div>
+  </div>
+</div>
+{% endif %}
+
 {# ---- Employee context ---- #}
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="prob.section.profile">Employee profile</h3><span class="tag mono">{{ case.employee.employee_code }}</span></div>
@@ -195,8 +207,9 @@
 </div>
 {% endif %}
 
-{# ---- Timeline + comments ---- #}
-<div class="grid cols-2 mt-4">
+{# ---- Timeline (super admin only, owner 2026-11-29) + comments ---- #}
+<div class="grid {{ 'cols-2' if cu and cu.role == 'super_admin' else '' }} mt-4">
+  {% if cu and cu.role == 'super_admin' %}
   <div class="panel">
     <div class="panel-head"><h3 data-i18n="prob.section.timeline">Workflow timeline</h3></div>
     <div class="panel-pad">
@@ -208,6 +221,7 @@
       </ul>
     </div>
   </div>
+  {% endif %}
   <div class="panel">
     <div class="panel-head"><h3 data-i18n="prob.section.comments">Comments</h3></div>
     <div class="panel-pad">

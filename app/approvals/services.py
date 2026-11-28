@@ -1355,6 +1355,40 @@ def get_pr(pr_id):
 
 
 
+def pr_reasons(events, pr, show_money):
+    """The reasons the request page must keep showing although only the super
+    admin sees the audit trail they live in (owner, 2026-11-29): the latest
+    send-back while the request is pending (send_back wipes the step comment, so
+    the 'sent_back' row is the only copy), and every warehouse correction.
+    `events` newest first, as get_pr() returns them. A last-order price is
+    dropped from a correction unless the reader may see prices (`show_money`)."""
+    by_label = {stage_label(k): k for k in C.STAGE_LABELS}
+    back, wh, since_submit = None, [], True
+    for e in events or []:
+        act, detail = e.get("action"), e.get("detail") or ""
+        if act == "submitted":
+            since_submit = False      # an older send-back belongs to a past round
+        elif (act == "sent_back" and since_submit and back is None
+              and (pr or {}).get("status") == "pending"):
+            head, _, reason = detail.partition(" — ")
+            frm, _, to = head[len("Sent back from "):].partition(" to ")
+            back = {"frm": by_label.get(frm, frm), "to": by_label.get(to, to),
+                    "reason": reason.rsplit(" | withdrawn: ", 1)[0],
+                    "actor": e.get("actor"), "at": (e.get("created_at") or "")[:16]}
+        elif act == "warehouse_revised":
+            lines = []
+            for part in detail.split(" | "):
+                item, _, notes = part.partition(": ")
+                keep = [n for n in notes.split("; ")
+                        if n and (show_money or not n.startswith("last order price"))]
+                if keep:
+                    lines.append("%s: %s" % (item, "; ".join(keep)))
+            if lines:
+                wh.append({"lines": lines, "actor": e.get("actor"),
+                           "at": (e.get("created_at") or "")[:16]})
+    return {"sent_back": back, "wh_revised": wh}
+
+
 # --- RFQ editing (Procurement & Warehouse spec §4) --------------------------
 def rfq_excluded(conn, rfq_id):
     """pr_items.id dropped from this RFQ. Empty = the whole request, which is
@@ -9434,7 +9468,7 @@ def _stage_gates(stage, is_last):
     return gates
 
 
-def workflow_view(department=None, lang="en"):
+def workflow_view(department=None, lang="en", with_log=True):
     """Everything the Workflow & Governance page renders, read from the database
     so the page can never drift from the engine that enforces it.
 
@@ -9567,7 +9601,8 @@ def workflow_view(department=None, lang="en"):
         "match_tolerance_pct": C.MATCH_TOLERANCE_PCT if C.DOAM_IN_FORCE else 1.0,
         "match_tolerance_abs": C.MATCH_TOLERANCE_ABS if C.DOAM_IN_FORCE else 1.0,
         "match_qty_tolerance_pct": C.MATCH_QTY_TOLERANCE_PCT if C.DOAM_IN_FORCE else 0.0,
-        "log": governance_log(),
+        # the change log is audit trail: the super admin's alone (owner, 2026-11-29)
+        "log": governance_log() if with_log else [],
     }
 
 

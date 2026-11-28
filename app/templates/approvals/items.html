@@ -178,7 +178,7 @@
   </div>
 </div>
 
-{% if editing %}
+{% if editing and cu and cu.role == 'super_admin' %}
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="items.history">Change history</h3></div>
   <div class="panel-pad">

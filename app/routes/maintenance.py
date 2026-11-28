@@ -483,7 +483,17 @@ def ticket_detail(tid):
     try:
         diag = conn.execute("SELECT * FROM mnt_diagnosis WHERE ticket_id=? ORDER BY id DESC", (tid,)).fetchall()
         comments = conn.execute("SELECT * FROM mnt_comments WHERE ticket_id=? ORDER BY id", (tid,)).fetchall()
-        audit = conn.execute("SELECT * FROM mnt_audit WHERE entity_type='ticket' AND entity_id=? ORDER BY id", (tid,)).fetchall()
+        # the timeline is audit trail: the super admin's alone (owner, 2026-11-29)
+        audit = conn.execute("SELECT * FROM mnt_audit WHERE entity_type='ticket' AND entity_id=? ORDER BY id",
+                             (tid,)).fetchall() if (_u() or {}).get("role") == "super_admin" else []
+        # ...but why the last test failed stays on the ticket for everyone: it is
+        # written nowhere else. The newest test verdict decides whether it still applies.
+        last_test = conn.execute(
+            "SELECT action, comment, username, created_at FROM mnt_audit WHERE entity_type='ticket' "
+            "AND entity_id=? AND action IN ('test_failed','test_record') ORDER BY id DESC LIMIT 1",
+            (tid,)).fetchone()
+        test_failed = (last_test if last_test and last_test["action"] == "test_failed"
+                       and t["status"] in ("repair", "testing") else None)
         reqs = conn.execute("SELECT * FROM mnt_requests WHERE ticket_id=? ORDER BY id DESC", (tid,)).fetchall()
         issued_parts = conn.execute(
             "SELECT s.id spare_id,s.code,s.name,-SUM(m.qty) qty FROM mnt_stock_movements m "
@@ -515,7 +525,8 @@ def ticket_detail(tid):
                            audit=audit, reqs=reqs, req_items=req_items, approvals=approvals,
                            machine=machine, spares=spares, attachments=attachments,
                            rc_suggest=rc_suggest, tech_rec=tech_rec, mttr=mttr, sla_risk=sla_risk,
-                           proc_prs=proc_prs, issued_parts=issued_parts, can_test=_can_test(), active="maint_tickets")
+                           proc_prs=proc_prs, issued_parts=issued_parts, can_test=_can_test(),
+                           test_failed=test_failed, active="maint_tickets")
 
 
 @bp.route("/tickets/<int:tid>/assign", methods=["POST"])
@@ -2324,7 +2335,8 @@ def workflow():
         d = wf.page_data(conn, lang=(_u().get("lang_pref") or "en"))
         # who changed a rule, and when. Written since the page was built,
         # readable by nothing until now.
-        changes = wf.change_log(conn)
+        # ...and only the super admin reads it (owner, 2026-11-29: audit trail)
+        changes = wf.change_log(conn) if (_u() or {}).get("role") == "super_admin" else []
     finally:
         conn.close()
     return render_template("maintenance/workflow.html", d=d, wf=wf, changes=changes,

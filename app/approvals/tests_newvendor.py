@@ -296,7 +296,15 @@ def run():
                     data={"nv_check": ["registration", "contact", "price"], "nv_note": "ok", "_csrf": "tok"})
         chk("and signs a ticked one", look(pg)[1][step["seq"] - 1]["status"] == "approved", r.status_code)
         html = get(cl, "/procurement/pr/%d" % pg).get_data(as_text=True)
-        chk("the trail shows the review", "newvendor.audit" in html)
+        # owner 2026-11-29: the audit trail is the super admin's alone
+        chk("the signer is not shown the audit trail", "newvendor.audit" not in html)
+        with cl.session_transaction() as session:
+            _c = get_db()
+            session["uid"] = _c.execute("SELECT id FROM users WHERE role='super_admin' AND is_active=1 "
+                                          "ORDER BY id LIMIT 1").fetchone()["id"]
+            _c.close()
+        html = get(cl, "/procurement/pr/%d" % pg).get_data(as_text=True)
+        chk("the super admin's trail shows the review", "newvendor.audit" in html)
         conn = get_db()
         fo = NV.pending_first_orders(conn)
         conn.close()

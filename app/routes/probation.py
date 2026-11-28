@@ -154,6 +154,9 @@ def case_detail(case_id):
     # Hide confidential HR-only comments from non-HR viewers
     if not svc.is_hr(_u()):
         case["comments"] = [c for c in case["comments"] if not c.get("is_confidential")]
+    # The workflow timeline is audit trail: the super admin's alone (owner, 2026-11-29).
+    if (_u() or {}).get("role") != "super_admin":
+        case["actions"] = []
     return render_template("probation/case_detail.html", active="prob_cases", case=case,
                            Status=Status, Outcome=Outcome, Recommendation=Recommendation,
                            CATEGORIES=CATEGORIES, RATING_SCALE=RATING_SCALE,

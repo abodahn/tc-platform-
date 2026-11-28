@@ -1077,7 +1077,9 @@ def items():
         cats = IA.categories(conn)
         edit_id = request.args.get("edit", type=int)
         editing = IA.get_item(conn, edit_id) if edit_id else None
-        history = IA.item_history(conn, edit_id) if edit_id else []
+        # change history is audit trail: the super admin's alone (owner, 2026-11-29)
+        history = (IA.item_history(conn, edit_id)
+                   if edit_id and (_u() or {}).get("role") == "super_admin" else [])
     finally:
         conn.close()
     return render_template("approvals/items.html", active="procurement",
@@ -1510,6 +1512,11 @@ def detail(pr_id):
     # only for someone who may sign the current rung now; anyone else gets the page.
     sign_now = (request.args.get("sign") == "1" and bool(actionable)
                 and not (pr.get("hold_reason") or "").strip())
+    # The audit trail is the super admin's alone (owner, 2026-11-29). The reasons
+    # it carried are lifted out first, then the rows are not sent to anyone else.
+    reasons = svc.pr_reasons(bundle["events"], pr, show_commercial)
+    if (user or {}).get("role") != "super_admin":
+        bundle["events"] = []
     # "Where is my request?" — a broken estimate must never cost the page.
     try:
         trk = (_track.tracker(pr, bundle["steps"])      # super admin only, for now
@@ -1517,7 +1524,7 @@ def detail(pr_id):
     except Exception:
         trk = None
     return render_template("approvals/detail.html", active="proc_list", sign_now=sign_now,
-                           trk=trk,
+                           trk=trk, reasons=reasons,
                            req_users=(svc.active_users_brief() if (user or {}).get("role") == "super_admin" else []),
                            stock_issues=svc.stock_posting_issues(pr_id),
                            stock_skipped=svc.stock_posting_issues(pr_id, ("skipped",)),
@@ -3451,7 +3458,8 @@ def workflow():
     # client-side data-i18n pass — the reader's own language picks the column here.
     lang = (_u() or {}).get("lang_pref") or "en"
     return render_template("approvals/workflow.html", active="proc_workflow",
-                           v=svc.workflow_view(request.args.get("department"), lang),
+                           v=svc.workflow_view(request.args.get("department"), lang,
+                                               with_log=(_u() or {}).get("role") == "super_admin"),
                            can_edit=user_can("proc_admin"))
 
 

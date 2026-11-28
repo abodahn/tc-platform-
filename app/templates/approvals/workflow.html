@@ -451,7 +451,8 @@
   </div>
 </div>
 
-<!-- Change log -->
+<!-- Change log: audit trail, the super admin's alone (owner, 2026-11-29) -->
+{% if cu and cu.role == 'super_admin' %}
 <div class="panel mt-3">
   <div class="panel-head"><h3 data-i18n="pwf.log">Change log</h3></div>
   <div class="panel-pad" style="overflow-x:auto">
@@ -473,5 +474,6 @@
     {% endif %}
   </div>
 </div>
+{% endif %}
 
 {% endblock %}

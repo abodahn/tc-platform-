@@ -89,7 +89,7 @@
   </div>
 </div>
 
-{% if can('users_view_security_audit') %}
+{% if cu and cu.role == 'super_admin' %}
 <div class="panel mt-4">
   <div class="panel-head"><h3 data-i18n="acc.admin.history">Security history</h3><span class="tag">{{ history|length }}</span></div>
   <div class="panel-pad" style="padding:0">
