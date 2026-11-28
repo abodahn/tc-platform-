@@ -8003,7 +8003,8 @@ def maybe_run_quote_wait_sweep():
     if now - _QW_LAST[0] < _QW_SWEEP_EVERY:
         return 0
     _QW_LAST[0] = now
-    return run_quote_wait_sweep()
+    from app.approvals import scheduler
+    return scheduler.exclusive(run_quote_wait_sweep) or 0   # 0 while a pass runs
 
 
 def attach_ejr(pr_id, ejr_id, user, ip=None):

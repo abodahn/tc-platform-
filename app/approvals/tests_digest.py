@@ -174,6 +174,33 @@ def run():
         S.release("D")
         S._sweeps = real
 
+        # a sweep module that cannot even be imported (no tz database) costs only itself
+        real_import = S.importlib.import_module
+        def no_digest(name, *a):
+            if name == "app.approvals.digest":
+                raise ImportError("no tz database")
+            return real_import(name, *a)
+        S.importlib.import_module = no_digest
+        out = S.run_pass()
+        S.importlib.import_module = real_import
+        ok("an unimportable digest does not stop the other four sweeps",
+           out and out["weekly_digest"] == "error"
+           and all(out[k] != "error" for k in out if k != "weekly_digest"), out)
+
+        # the page / poller triggers share the lease, so they never overlap a pass
+        from app.approvals import delivery as DLV, services as SV
+        S.claim("busy")
+        DLV._LAST[0] = SV._QW_LAST[0] = float("-inf")
+        ran_x = []
+        ok("exclusive() does not run fn while the lease is held",
+           S.exclusive(lambda: ran_x.append(1)) is None and not ran_x)
+        ok("overdue-delivery trigger skips while a pass runs", DLV.maybe_run_overdue_alerts() == 0)
+        ok("quote-wait trigger skips while a pass runs", SV.maybe_run_quote_wait_sweep() == 0)
+        S.release("busy")
+        ok("exclusive() runs fn when the lease is free", S.exclusive(lambda: 5) == 5)
+        ok("...and frees it afterwards", S.claim("E"))
+        S.release("E")
+
         ok("thread off in development by default", not S.enabled(app))
         os.environ["TC_SCHEDULER"] = "1"
         ok("TC_SCHEDULER=1 turns it on", S.enabled(app))

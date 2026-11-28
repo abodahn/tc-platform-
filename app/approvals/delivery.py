@@ -339,7 +339,8 @@ def maybe_run_overdue_alerts():
         return 0
     _LAST[0] = now
     try:
-        return run_overdue_alerts()
+        from app.approvals import scheduler
+        return scheduler.exclusive(run_overdue_alerts) or 0   # 0 while a pass runs
     except Exception:                                        # noqa: BLE001
         return 0
 

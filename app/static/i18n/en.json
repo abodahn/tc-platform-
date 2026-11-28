@@ -708,6 +708,7 @@
   "dash.today_focus": "Today's Focus",
   "dash.transformation": "Digital Transformation Progress",
   "dash.view_all": "View all",
+  "digest.pass_busy": "A background pass is already running these checks. Try again in a minute.",
   "digest.sub": "Emailed every Sunday at 08:00 (Cairo time) to Purchasing, Finance, the CFO and the procurement admins: open and stuck requests, the oldest waits, time per stage and this week's approvals.",
   "digest.test_btn": "Send me a test digest now",
   "digest.test_not_sent": "No test digest was sent: your account has no email address, email is switched off for you, or email is not configured on this server.",

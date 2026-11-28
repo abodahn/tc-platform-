@@ -10,14 +10,19 @@ the notification poller of a signed-in browser). Now one pass runs:
   * on POST /api/cron/tick (routes/api.py), because a free Render instance
     sleeps and its thread sleeps with it — .github/workflows/cron-tick.yml.
 
-Every sweep is already idempotent on its own DB stamp; the 'sweep' lease in
-proc_job_runs (atomic UPDATE ... WHERE expires_at < now) only stops two
-processes running a pass AT THE SAME TIME. A sweep that fails is logged and the
-pass moves on; nothing here may raise into a request or kill the thread.
+Every sweep is already idempotent on its own DB stamp, but those stamps are
+committed only at the end of a sweep, so two copies of one sweep running at the
+same time can both send. The 'sweep' lease in proc_job_runs (atomic UPDATE ...
+WHERE expires_at < now) is what stops that: the pass takes it, and so does every
+opportunistic trigger (landing page, aging board, notification poller, admin
+"escalate now") through exclusive(). A sweep that fails — even on import — is
+logged and the pass moves on; nothing here may raise into a request or kill the
+thread.
 
 On in production; off in tests / TC_ENV=development unless TC_SCHEDULER=1.
 TC_SCHEDULER=0 turns the thread off everywhere (the tick endpoint still works).
 """
+import importlib
 import logging
 import os
 import socket
@@ -32,18 +37,26 @@ log = logging.getLogger("tc.procurement.scheduler")
 
 INTERVAL = 900          # 15 min between passes per process
 FIRST_DELAY = 60        # let the schema bootstrap finish first
-LEASE_SECONDS = 600     # a crashed pass frees the lease after this
+# Well above a worst-case pass (synchronous SMTP, 15 s timeout, up to 3 mails per
+# overdue request); release() frees it as soon as the pass ends. A crashed
+# holder blocks passes for at most this long.
+LEASE_SECONDS = 3600
 JOB = "sweep"
 _FMT = "%Y-%m-%d %H:%M:%S"
 
 
+def _lazy(module, fn):
+    # imported inside the sweep, so one module that fails to import (e.g. no IANA
+    # tz database for the digest) cannot stop the other sweeps
+    return lambda: getattr(importlib.import_module("app.approvals." + module), fn)()
+
+
 def _sweeps():
-    from app.approvals import services as svc, aging, delivery, digest
-    return (("escalations", svc.run_escalations),
-            ("aging_alerts", aging.run_aging_alerts),
-            ("quote_wait", svc.run_quote_wait_sweep),
-            ("overdue_deliveries", delivery.run_overdue_alerts),
-            ("weekly_digest", digest.maybe_send_weekly))
+    return (("escalations", _lazy("services", "run_escalations")),
+            ("aging_alerts", _lazy("aging", "run_aging_alerts")),
+            ("quote_wait", _lazy("services", "run_quote_wait_sweep")),
+            ("overdue_deliveries", _lazy("delivery", "run_overdue_alerts")),
+            ("weekly_digest", _lazy("digest", "maybe_send_weekly")))
 
 
 def _stamp(dt):
@@ -75,30 +88,40 @@ def release(holder):
         conn.close()
 
 
-def run_pass():
-    """One pass of every sweep under the lease. {sweep: result} or None when
-    another process holds the lease."""
+def exclusive(fn):
+    """fn() under the lease; None (fn not run) while anyone else holds it. Every
+    caller of a sweep goes through here, so no two copies of a sweep overlap."""
     holder = "%s:%d:%s" % (socket.gethostname(), os.getpid(), uuid.uuid4().hex[:8])
     if not claim(holder):
         return None
-    out = {}
     try:
-        for name, fn in _sweeps():
-            try:
-                out[name] = fn()
-            except Exception:                                # noqa: BLE001
-                log.warning("scheduled sweep %s failed", name, exc_info=True)
-                out[name] = "error"
-                try:   # PostgreSQL: an aborted transaction must not poison the next sweep
-                    get_db().rollback()
-                except Exception:                            # noqa: BLE001
-                    pass
+        return fn()
     finally:
         try:
             release(holder)
         except Exception:                                    # noqa: BLE001
             log.warning("scheduler lease release failed", exc_info=True)
+
+
+def _all_sweeps():
+    out = {}
+    for name, fn in _sweeps():
+        try:
+            out[name] = fn()
+        except Exception:                                    # noqa: BLE001
+            log.warning("scheduled sweep %s failed", name, exc_info=True)
+            out[name] = "error"
+            try:   # PostgreSQL: an aborted transaction must not poison the next sweep
+                get_db().rollback()
+            except Exception:                                # noqa: BLE001
+                pass
     return out
+
+
+def run_pass():
+    """One pass of every sweep under the lease. {sweep: result} or None when
+    another process holds the lease."""
+    return exclusive(_all_sweeps)
 
 
 def enabled(app):

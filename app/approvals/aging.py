@@ -306,7 +306,8 @@ def index():
     # screen is the scheduler, so the bell works on a host with no cron. Failure
     # to notify must never cost the reader the page they asked for.
     try:
-        run_aging_alerts()
+        from app.approvals import scheduler
+        scheduler.exclusive(run_aging_alerts)   # skipped while a pass runs
     except Exception:                                        # noqa: BLE001
         log.warning("aging alerts skipped", exc_info=True)
     v = aging_view(department=(request.args.get("dept") or "").strip() or None,
