@@ -195,6 +195,8 @@
   </div>
 </div>
 
+{% include "approvals/_track.html" %}
+
 {#- Waiting for Purchasing (quotes): the current rung is past a signed Purchasing
     rung and the quote rule fails. The numbers come from svc.quote_wait — the
     same check act_on_step refuses on — so this and the refusal never disagree. -#}

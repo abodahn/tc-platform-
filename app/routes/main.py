@@ -1308,7 +1308,7 @@ def search():
 def my_work():
     user = current_user()
     data = {"wh_counts": [], "wh_issues": [], "sign_queue": [], "maint_approvals": [], "prob_pending": [],
-            "my_prs": [], "my_wait": {}, "my_prs_action": [], "my_tickets": [], "my_pm": [], "alerts": [],
+            "my_prs": [], "my_wait": {}, "my_track": {}, "my_prs_action": [], "my_tickets": [], "my_pm": [], "alerts": [],
             "cmp_caps": [], "cmp_expiring": [], "late_milestones": [],
             "recv_queue": [], "store_issue": [], "po_queue": [],
             "stuck_postings": [], "pay_queue": [], "rev_queue": []}
@@ -1335,10 +1335,13 @@ def my_work():
             data["rev_queue"] = porev.rev_queue(user)
             data["my_prs"] = [p for p in proc.list_prs(requester=user["username"], limit=10)
                               if p.get("status") not in ("closed", "cancelled")][:8]
-            data["my_wait"] = proc.waiting_on(data["my_prs"])
+            _steps = {}
+            data["my_wait"] = proc.waiting_on(data["my_prs"], steps_out=_steps)
             # Draft or rejected: the requester is the one who must act.
             data["my_prs_action"] = [p for p in data["my_prs"]
                                      if data["my_wait"].get(p["id"], {}).get("kind") == "requester"]
+            from app.approvals import track as _track   # last: a failure here keeps the rest
+            data["my_track"] = _track.row_status(data["my_prs"], steps=_steps)
         except Exception:
             pass
 

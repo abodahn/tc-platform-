@@ -391,6 +391,7 @@
 .content.proc .pl-wait .tag{color:var(--ink);display:inline-block;margin:0;margin-inline-end:4px;margin-block-end:4px}
 .content.proc .pl-wlbl{display:none}
 .content.proc .pl-nobody{display:block;color:var(--crit);font-weight:700}
+.content.proc .pl-trk{margin-top:2px;font-size:12px;line-height:1.4}
 /* --crit (#be123c) is ~2.9:1 on the dark panel; a lighter red keeps this alert readable */
 :root[data-theme="dark"] .content.proc .pl-nobody{color:#fb7185}
 .content.proc .pl-date{color:var(--muted)}
@@ -571,6 +572,41 @@
 @media (max-width: 767.98px) {
   .porev-bulkbar > .btn { flex: 1 1 100%; min-height: 44px; }
   .porev .grid.cols-2 { grid-template-columns: 1fr; }
+}
+/* "Where is my request?" tracker (approvals/_track.html). A vertical list on a
+   phone or tablet, one row of steps on a desktop (a ladder never wraps mid-line); state = marker + words, never colour alone. */
+.trk-top{display:grid;gap:4px;margin-bottom:12px}
+.trk-title{margin:0;font-size:15px}
+.trk-now{margin:0;font-size:14px;line-height:1.5}
+.trk-wait.is-warn{color:var(--warn);font-weight:600}
+.trk-wait.is-crit{color:var(--crit);font-weight:700}
+.trk-note{margin:0;font-size:12.5px;color:var(--muted)}
+.trk-steps{list-style:none;margin:0;padding:0;display:grid;gap:0}
+.trk-step{position:relative;display:flex;gap:10px;align-items:flex-start;padding-block:0 14px;min-width:0}
+.trk-step:last-child{padding-block-end:0}
+.trk-step:not(:last-child)::after{content:"";position:absolute;inset-inline-start:11px;top:24px;bottom:2px;width:2px;background:var(--line)}
+.trk-step.is-done:not(:last-child)::after{background:var(--ok)}
+.trk-dot{flex:none;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;font-size:12px;font-weight:700;border:2px solid var(--line);background:var(--panel);color:var(--muted);font-variant-numeric:tabular-nums}
+.trk-step.is-done .trk-dot{background:var(--ok);border-color:var(--ok);color:#fff}
+.trk-step.is-current .trk-dot{border-color:var(--ink);color:var(--ink);background:var(--panel-2,var(--panel))}
+.trk-step.is-current.is-warn .trk-dot{border-color:var(--warn);color:var(--warn);background:var(--warn-bg)}
+.trk-step.is-current.is-crit .trk-dot{border-color:var(--crit);color:var(--crit);background:var(--crit-bg)}
+.trk-step.is-rejected .trk-dot{border-color:var(--crit);background:var(--crit);color:#fff}
+.trk-body{display:grid;gap:1px;min-width:0;padding-top:2px}
+.trk-stage{font-size:13.5px;font-weight:600;overflow-wrap:anywhere}
+.trk-step.is-upcoming .trk-stage{font-weight:500;color:var(--ink-2,var(--ink))}
+.trk-meta{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.trk-step.is-current.is-warn .trk-meta{color:var(--warn)}
+.trk-step.is-current.is-crit .trk-meta{color:var(--crit)}
+/* same dark-panel contrast fix as .pl-nobody */
+:root[data-theme="dark"] .trk-wait.is-warn,:root[data-theme="dark"] .trk-step.is-current.is-warn .trk-meta{color:#fbbf24}
+:root[data-theme="dark"] .trk-wait.is-crit,:root[data-theme="dark"] .trk-step.is-current.is-crit .trk-meta{color:#fb7185}
+:root[data-theme="dark"] .trk-step.is-current.is-warn .trk-dot{border-color:#fbbf24;color:#fbbf24}
+:root[data-theme="dark"] .trk-step.is-current.is-crit .trk-dot{border-color:#fb7185;color:#fb7185}
+@media (min-width:1024px){
+  .trk-steps{grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
+  .trk-step{flex-direction:column;gap:6px;padding-block-end:0}
+  .trk-step:not(:last-child)::after{top:11px;bottom:auto;inset-inline-start:30px;inset-inline-end:-6px;width:auto;height:2px}
 }
 /* English-only request form */
 .content.proc .en-only-note{display:flex;gap:10px;align-items:center;margin:0 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font-size:13.5px;font-weight:600;color:var(--ink,inherit);background:var(--panel-2,transparent)}

@@ -1,0 +1,9 @@
+{#- One line for a requester's list row: "At Warehouse · 3 days · expected ≈ 4 Dec".
+    `t` is one entry of track.row_status(); `no_stage` drops "At <stage>" where
+    the row already names it (the register's Waiting-for column). -#}
+{% if t %}<span class="trk-line">
+  {% if not no_stage %}<span data-i18n="track.at">At</span>
+  {% for key, label in t.stages %}{{ ' + ' if not loop.first }}<span{% if proc_i18n_has('proc.analytics.stg.' ~ key) %} data-i18n="proc.analytics.stg.{{ key }}"{% endif %}>{{ label }}</span>{% endfor %}
+  · {% endif %}<span{% if t.tone in ('warn', 'crit') %} class="trk-l-{{ t.tone }}"{% endif %}><bdi>{{ t.days }}</bdi> <span data-i18n="{{ 'track.day' if t.days == 1 else 'track.days' }}">{{ 'day' if t.days == 1 else 'days' }}</span></span>
+  {%- if t.eta %} · <span data-i18n="track.expected_l">expected</span> ≈ <time datetime="{{ t.eta.isoformat() }}" data-trk-date>{{ t.eta.isoformat() }}</time>{% endif %}
+</span>{% endif %}

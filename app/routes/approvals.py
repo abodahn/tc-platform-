@@ -57,6 +57,7 @@ from app.approvals import pdf as pdfgen
 from app.approvals import xlsx as xlsxgen
 from app.approvals import constants as C
 from app.approvals import market_check
+from app.approvals import track as _track
 from app.approvals.delivery import req_date_refusal as _req_date_refusal
 
 bp = Blueprint("approvals", __name__, url_prefix="/procurement")
@@ -296,6 +297,13 @@ def listing():
                               ("sort", f["sort"] if f["sort"] != "new" else ""),
                               ("status", status if status != "all" else ""),
                               ("mine", "1" if mine else "")) if v}
+    steps = {}
+    waiting = svc.waiting_on(prs, steps_out=steps)
+    # The requester's own view: where each request is and when. Never costs the page.
+    try:
+        trk = _track.row_status(prs, steps=steps) if mine else {}
+    except Exception:
+        trk = {}
     return render_template("approvals/list.html", active="proc_list",
                            f=f, keep=keep, depts=svc.list_departments(),
                            value_sort=svc.money_view(user) == "full",
@@ -304,7 +312,7 @@ def listing():
                            prs=prs, status=status, mine=mine, own_only=own_only, statuses=C.PR_STATUSES,
                            money=svc.money_views(user, prs),
                            items=svc.items_preview(prs),
-                           waiting=svc.waiting_on(prs))
+                           waiting=waiting, trk=trk)
 
 
 # --------------------------------------------------------------------------
@@ -1442,7 +1450,13 @@ def detail(pr_id):
     # only for someone who may sign the current rung now; anyone else gets the page.
     sign_now = (request.args.get("sign") == "1" and bool(actionable)
                 and not (pr.get("hold_reason") or "").strip())
+    # "Where is my request?" — a broken estimate must never cost the page.
+    try:
+        trk = _track.tracker(pr, bundle["steps"])
+    except Exception:
+        trk = None
     return render_template("approvals/detail.html", active="proc_list", sign_now=sign_now,
+                           trk=trk,
                            req_users=(svc.active_users_brief() if (user or {}).get("role") == "super_admin" else []),
                            stock_issues=svc.stock_posting_issues(pr_id),
                            stock_skipped=svc.stock_posting_issues(pr_id, ("skipped",)),

@@ -1661,3 +1661,9 @@ table.tbl .badge, .nw { white-space: nowrap; }
   .content form[class*="grid"] > div > label + select,
   .content form[class*="grid"] > div > label + input:not([type=checkbox]):not([type=radio]) { width: 100%; min-height: 44px; }
 }
+/* "Where is my request?" one-line status (approvals/_track_line.html): list + /my-work */
+.trk-l-warn{color:var(--warn);font-weight:600}
+.trk-l-crit{color:var(--crit);font-weight:600}
+/* --warn/--crit are ~3:1 on the dark panel; lighter tones keep the ageing cue readable */
+:root[data-theme="dark"] .trk-l-warn{color:#fbbf24}
+:root[data-theme="dark"] .trk-l-crit{color:#fb7185}
