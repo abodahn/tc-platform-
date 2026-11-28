@@ -797,6 +797,8 @@ def ladder_rungs(total):
 # Drives the aging badge on the ladder and the escalation job. Tunable here.
 SLA_HOURS_PER_STAGE = 48       # a stage older than this is overdue
 SLA_WARN_HOURS = 24            # amber "due soon" threshold
+# Owner rule (2026-11-28): the top signatures are never chased by overdue emails.
+NO_REMINDER_STAGES = frozenset({"ceo", "bod"})
 
 
 # --- Segregation of Duties (SoD) --------------------------------------------

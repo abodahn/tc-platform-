@@ -48,7 +48,7 @@ def _shell(lang, heading, body_html, cta_label=None, cta_url=None, footnote=None
 </td></tr>
 <tr><td style="padding:28px" align="{align}">
   <h1 style="margin:0 0 12px;font-size:20px;color:{INK}">{escape(heading)}</h1>
-  <table role="presentation" width="100%"><tr><td align="{align}" style="font-size:14.5px;line-height:1.65;color:{INK}">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="{align}" style="font-size:14.5px;line-height:1.65;color:{INK}">
   {body_html}
   </td></tr>
   {cta}
@@ -56,7 +56,7 @@ def _shell(lang, heading, body_html, cta_label=None, cta_url=None, footnote=None
   {fn}
 </td></tr>
 <tr><td style="padding:16px 28px;border-top:1px solid {LINE};color:{MUTED};font-size:12px" align="{align}">
-  {BRAND} — Secure access to the unified digital workplace.<br>
+  <bdi>{BRAND}</bdi> — {_i(lang,'Secure access to the unified digital workplace.','وصول آمن إلى مساحة العمل الرقمية الموحدة.','Birleşik dijital çalışma alanına güvenli erişim.')}<br>
   {_i(lang,'This is an automated message. If you did not expect it, please contact %s.','هذه رسالة تلقائية. إذا لم تكن تتوقعها، يرجى التواصل مع %s.','Bu otomatik bir mesajdır. Beklemiyorduysanız lütfen %s ile iletişime geçin.') % SUPPORT}
 </td></tr>
 </table></td></tr></table></body></html>"""
