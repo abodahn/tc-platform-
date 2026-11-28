@@ -639,7 +639,9 @@ SETTING_LABEL = {
            "show_cost_center": "Show ‘Cost centre’ on requests",
            "show_delivery_condition": "Show ‘Delivery condition’ on requests",
            "allow_self_approval": "Allow approving your own request (temporary)",
-           "landed_cost_to_stock": "Post landed cost into stock average cost"},
+           "landed_cost_to_stock": "Post landed cost into stock average cost",
+           "fastsign_min_value": "Fast-signature report: requests from (EGP)",
+           "fastsign_max_seconds": "Fast-signature report: signed within (seconds)"},
     "ar": {"rfq_quote_min": "عدد عروض الأسعار المتنافسة المطلوبة",
            "rfq_value_threshold": "عروض الأسعار مطلوبة من (EGP)",
            "sod_admin_exempt": "استثناء المسؤولين من الفصل بين المهام",
@@ -651,7 +653,9 @@ SETTING_LABEL = {
            "show_cost_center": "إظهار «مركز التكلفة» في الطلبات",
            "show_delivery_condition": "إظهار «شرط التسليم» في الطلبات",
            "allow_self_approval": "السماح بالموافقة على طلبك الخاص (مؤقت)",
-           "landed_cost_to_stock": "تحميل التكلفة الكاملة للاستيراد على متوسط تكلفة المخزون"},
+           "landed_cost_to_stock": "تحميل التكلفة الكاملة للاستيراد على متوسط تكلفة المخزون",
+           "fastsign_min_value": "تقرير التوقيع السريع: الطلبات من (EGP)",
+           "fastsign_max_seconds": "تقرير التوقيع السريع: وُقّع خلال (ثانية)"},
     "tr": {"rfq_quote_min": "Gereken rekabetçi teklif sayısı",
            "rfq_value_threshold": "Tekliflerin gerekli olduğu tutar (EGP)",
            "sod_admin_exempt": "Yöneticiler görevler ayrılığından muaf",
@@ -663,7 +667,9 @@ SETTING_LABEL = {
            "show_cost_center": "Taleplerde ‘Masraf merkezi’ göster",
            "show_delivery_condition": "Taleplerde ‘Teslim koşulu’ göster",
            "allow_self_approval": "Kendi talebini onaylamaya izin ver (geçici)",
-           "landed_cost_to_stock": "Varış maliyetini stok ortalama maliyetine yansıt"}
+           "landed_cost_to_stock": "Varış maliyetini stok ortalama maliyetine yansıt",
+           "fastsign_min_value": "Hızlı imza raporu: şu tutardan itibaren talepler (EGP)",
+           "fastsign_max_seconds": "Hızlı imza raporu: şu süre içinde imzalanan (saniye)"}
 }
 
 
