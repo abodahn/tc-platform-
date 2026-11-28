@@ -149,6 +149,16 @@ BODIES = [
     (r"(\S+): an advance of ([\d.]+)% was authorised by (.+) — it can now be paid\.",
      r"\g<1>: تم اعتماد دفعة مقدمة \g<2>% بواسطة \g<3> — ممكن تتصرف دلوقتي.",
      r"\g<1>: %\g<2> avans \g<3> tarafından onaylandı — artık ödenebilir."),
+    # "On leave" self-service (services.start_leave)
+    (r"(.+) is on leave from (\S+) to (\S+) and handed their procurement signing to you\. "
+     r"(\d+) request\(s\) are waiting on their rungs now\.",
+     r"\g<1> في إجازة من \g<2> لحد \g<3> وحوّل لك توقيع المشتريات بتاعه. "
+     r"فيه \g<4> طلب مستني على مراحله دلوقتي.",
+     r"\g<1>, \g<2> - \g<3> arasında izinde ve satın alma imzasını size devretti. "
+     r"Şu an basamaklarında \g<4> talep bekliyor."),
+    (r"(.+) may sign for you from (\S+) to (\S+)\.",
+     r"\g<1> يقدر يوقّع بالنيابة عنك من \g<2> لحد \g<3>.",
+     r"\g<1>, \g<2> - \g<3> arasında sizin yerinize imzalayabilir."),
 ]
 
 _LANG_COL = {"ar": 1, "tr": 2}
