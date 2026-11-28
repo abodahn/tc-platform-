@@ -3393,9 +3393,13 @@ def send_back(pr_id, to_seq, reason, user, ip=None):
             "ORDER BY seq", (pr_id, to_seq)).fetchall()
         conn.execute(
             "UPDATE pr_steps SET status='pending', approver_user=NULL, "
-            "approver_role=NULL, acted_at=NULL, comment=NULL "
+            "approver_role=NULL, acted_at=NULL, comment=NULL, "
+            "escalated=0, escalated_at=NULL, escalated2_at=NULL "
             "WHERE pr_id=? AND seq >= ?", (pr_id, to_seq))
         conn.execute("UPDATE pr_requests SET current_seq=? WHERE id=?", (to_seq, pr_id))
+        # the overdue clock restarts: it has only just landed back on this desk
+        conn.execute("UPDATE pr_steps SET activated_at=? WHERE pr_id=? AND seq=?",
+                     (_now(), pr_id, to_seq))
         _clear_sign_prompts(conn, pr, cur)
         _alert_no_signer(conn, pr, [r["stage"] for r in conn.execute(
             "SELECT * FROM pr_steps WHERE pr_id=? AND seq=?", (pr_id, to_seq)).fetchall()
@@ -3523,6 +3527,10 @@ def resume_request(pr_id, note, user, ip=None):
         uname = (user or {}).get("username") or "system"
         conn.execute("UPDATE pr_requests SET hold_reason=NULL, held_by=NULL, "
                      "held_at=NULL WHERE id=?", (pr_id,))
+        # the overdue clock (and its day-2 / day-4 reminders) restarts on release
+        conn.execute("UPDATE pr_steps SET activated_at=?, escalated=0, escalated_at=NULL, "
+                     "escalated2_at=NULL WHERE pr_id=? AND seq=? AND status='pending'",
+                     (_now(), pr_id, pr["current_seq"]))
         audit(conn, pr_id, uname, "resumed",
               "Hold lifted — was: %s%s"
               % (held, (" | " + note.strip()) if (note or "").strip() else ""), ip)
@@ -8457,8 +8465,8 @@ def run_escalations():
     Level 1: the active step is older than SLA_HOURS_PER_STAGE ->
       flag it (escalated / escalated_at) and warn the stage's approvers.
     Reminder emails (owner request 2026-11-28) ride on the same stamps: day 2
-      one high-importance HTML email to whose turn it is; day 4 the rung's
-      signers (high importance) + a heads-up to the next rung. None while on
+      one high-importance HTML email to whose turn it is; day 4 whose turn
+      it is (high importance) + a heads-up to the next rung. None while on
       hold, none to C.NO_REMINDER_STAGES (CEO / Board).
     Level 2: the same step is older than 2x the SLA and escalated2_at is not
       set yet -> stamp escalated2_at and notify (CRITICAL) the stage's
@@ -8558,7 +8566,8 @@ def run_escalations():
                     heads = set()
                     for s in nxt:
                         heads |= _step_signers(conn, pr, s, cache)
-                    heads -= signers
+                    turn = _step_notify(conn, pr, step, cache)
+                    heads -= turn
                     told = list(dict.fromkeys(s["stage"] for s in nxt)) if heads else []
                     if heads:
                         notify_users(conn, heads, "info", f"Coming to you: {pr['pr_no']}",
@@ -8567,7 +8576,7 @@ def run_escalations():
                                      link=link, email=False)
                         _remind_email(conn, heads, lambda lang, url: RE.heads_up(
                             lang, pr["pr_no"], pr["title"], step["stage"], days, url), link=link)
-                    _remind_email(conn, signers, lambda lang, url: RE.day4(
+                    _remind_email(conn, turn, lambda lang, url: RE.day4(
                         lang, pr["pr_no"], pr["title"], step["stage"], days, told, url),
                         important=True, link=link)
                 n += 1
@@ -9566,7 +9575,8 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
             for st in above:
                 conn.execute(
                     "UPDATE pr_steps SET status='pending', approver_user=NULL, "
-                    "approver_role=NULL, acted_at=NULL, comment=NULL WHERE id=?",
+                    "approver_role=NULL, acted_at=NULL, comment=NULL, "
+                    "escalated=0, escalated_at=NULL, escalated2_at=NULL WHERE id=?",
                     (st["id"],))
             requoted = len(above)
             if requoted:
@@ -9826,14 +9836,17 @@ def reverse_stock_issue(pr_id, line_id, user, ip=None):
         reopened = False
         if (pr["status"] or "") == "closed":
             conn.execute(
-                "UPDATE pr_steps SET status='pending' WHERE pr_id=? AND status='skipped'",
-                (pr_id,))
+                "UPDATE pr_steps SET status='pending', escalated=0, escalated_at=NULL, "
+                "escalated2_at=NULL WHERE pr_id=? AND status='skipped'", (pr_id,))
             first = conn.execute(
                 "SELECT MIN(seq) AS s FROM pr_steps WHERE pr_id=? AND status='pending'",
-                (pr_id,)).fetchone()
+                (pr_id,)).fetchone()["s"] or 1
             conn.execute(
                 "UPDATE pr_requests SET status='pending', closed_at=NULL, "
-                "current_seq=? WHERE id=?", (first["s"] or 1, pr_id))
+                "current_seq=? WHERE id=?", (first, pr_id))
+            # back in circulation now: the overdue clock starts today, not at submit
+            conn.execute("UPDATE pr_steps SET activated_at=? WHERE pr_id=? AND seq=?",
+                         (_now(), pr_id, first))
             reopened = True
         still = conn.execute(
             "SELECT COALESCE(SUM(issued_qty),0) AS n FROM pr_items WHERE pr_id=?",

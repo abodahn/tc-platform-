@@ -5,7 +5,7 @@ Overdue-approval reminder emails (owner request 2026-11-28), EN / AR / TR.
 services.run_escalations() sends these on its existing level-1 (48h) and
 level-2 (96h) stamps:
   day2()     the person whose turn it is: waiting > 2 days, holding up the rest
-  day4()     the rung's signers: 4 days, the next rung has been told
+  day4()     whose turn it is: 4 days, the next rung has been told
   heads_up() the NEXT rung's signers: it is held before you
 Each builder returns (subject, html, text) and reuses the branded shell of the
 account emails. Stage names come from the ladder's own translations.

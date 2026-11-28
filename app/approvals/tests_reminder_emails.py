@@ -2,8 +2,8 @@
 """Overdue-approval reminder emails (owner request 2026-11-28).
 
 Day 2 (level 1): the person whose turn it is gets ONE high-importance HTML email,
-key sentence in bold, the people after him named. Day 4 (level 2): the rung's
-signers get a high-importance email, the NEXT rung's signers a heads-up (email +
+key sentence in bold, the people after him named. Day 4 (level 2): whose turn it
+is gets a high-importance email, the NEXT rung's signers a heads-up (email +
 bell), the admins their critical bell. Never the CEO / Board; never on hold;
 never twice; nothing for steps escalated before the deploy. SMTP is stubbed:
 no connection is ever opened.
@@ -255,6 +255,40 @@ def run():
         ok("nothing approved or skipped", cur(p3)["stage"] == "warehouse_manager")
         ok("second run sends nothing", escalate() == [])
 
+        print("\n--- day 4 on the warehouse rung: turn vs next rung ---------")
+        pw = new_pr("Shrink film")
+        prw = q("SELECT * FROM pr_requests WHERE id=?", (pw,))[0]
+        age(pw, 100, escalated=1)
+        sent = escalate()
+        urgent = [x for x in sent if x["Importance"] == "High"]
+        ok("urgent 4-day email only to whose turn it is (storekeeper)",
+           [to(x) for x in urgent] == [{"rm_warehouse@example.test"}], [x["To"] for x in urgent])
+        ok("...and it names the next rung as told", urgent and
+           "(Warehouse Manager) have been informed" in html_of(urgent[0]))
+        ok("Warehouse Manager gets the heads-up instead",
+           any(to(x) == {"rm_warehouse_manager@example.test"} and x["Importance"] is None
+               for x in sent), [x["To"] for x in sent])
+        ok("...and the heads-up bell", bells(pw, f"Coming to you: {prw['pr_no']}",
+                                            "rm_warehouse_manager"))
+        ok("...while the critical bell still reaches every rung signer",
+           bells(pw, "Approval overdue (level 2)", "rm_warehouse_manager"))
+
+        print("\n--- send back restarts the clock ----------------------------")
+        pb = new_pr("Sewing needles")
+        old = cur(pb)
+        sign_until(pb, "warehouse_manager")
+        ex("UPDATE pr_steps SET activated_at=?, escalated=1, escalated_at=?, escalated2_at=? "
+           "WHERE id=?", (_ago(100), _ago(52), _ago(4), old["id"]))
+        good, msg = svc.send_back(pb, old["seq"], "recount the stock", signer["warehouse_manager"])
+        assert good, msg
+        ok("sent back: rung stamps cleared", cur(pb)["escalated"] == 0
+           and cur(pb)["escalated2_at"] is None, cur(pb))
+        ok("sent back: nothing fires right away", escalate() == [])
+        age(pb, 50)
+        sent = escalate()
+        ok("...and the day-2 reminder works again later",
+           [to(x) for x in sent] == [{"rm_warehouse@example.test"}], [x["To"] for x in sent])
+
         print("\n--- CEO excluded --------------------------------------------")
         p4 = new_pr("Generator overhaul")
         sign_until(p4, "ceo")
@@ -296,6 +330,14 @@ def run():
         sent = escalate()
         ok("held request: no reminder email", not any("rm_warehouse@example.test" in to(x)
                                                        for x in sent), [x["To"] for x in sent])
+        good, msg = svc.resume_request(p7, "sample arrived", signer["warehouse"])
+        assert good, msg
+        ok("resume restarts the clock (stamps cleared)", cur(p7)["escalated"] == 0)
+        ok("...nothing fires on the run right after", escalate() == [])
+        age(p7, 50)
+        sent = escalate()
+        ok("...day-2 reminder fires once it is late again",
+           [to(x) for x in sent] == [{"rm_warehouse@example.test"}], [x["To"] for x in sent])
 
         p8 = new_pr("Helmets")
         age(p8, 100, escalated=1, escalated2=_ago(2))
