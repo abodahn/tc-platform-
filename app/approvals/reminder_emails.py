@@ -104,16 +104,27 @@ def heads_up(lang, pr_no, title, stage, days, url):
     return _build(lang, subject, heading, sentence, url)
 
 def leave_deputy(lang, name, start, end, waiting, note, url):
-    """To the deputy when a signer sets their leave (services.start_leave)."""
-    sentence = _i(lang,
-        f"{name} is on leave from {start} to {end} and has handed their procurement "
-        f"approvals to you. Requests waiting on {name} now come to you.",
-        f"{name} في إجازة من {start} لحد {end} وحوّل لك موافقات المشتريات بتاعته. "
-        f"الطلبات اللي مستنية {name} هتوصلك إنت.",
-        f"{name}, {start} - {end} tarihleri arasında izinde ve satın alma onaylarını "
-        f"size devretti. {name} adına bekleyen talepler artık size gelecek.")
-    extra = _i(lang, f"Waiting now: {waiting}.", f"المستني دلوقتي: {waiting}.",
-               f"Şu an bekleyen: {waiting}.") + (f" — {note}" if note else "")
+    """To the deputy when a signer sets their leave (services.start_leave).
+    waiting=None means the leave starts later: no "now", no count."""
+    if waiting is None:
+        sentence = _i(lang,
+            f"{name} will be on leave from {start} to {end} and has handed their procurement "
+            f"approvals to you. From {start}, requests waiting on {name} come to you.",
+            f"{name} هيكون في إجازة من {start} لحد {end} وحوّل لك موافقات المشتريات بتاعته. "
+            f"من {start} الطلبات اللي مستنية {name} هتوصلك إنت.",
+            f"{name}, {start} - {end} tarihleri arasında izinde olacak ve satın alma onaylarını "
+            f"size devretti. {start} tarihinden itibaren {name} adına bekleyen talepler size gelecek.")
+        extra = note or ""
+    else:
+        sentence = _i(lang,
+            f"{name} is on leave from {start} to {end} and has handed their procurement "
+            f"approvals to you. Requests waiting on {name} now come to you.",
+            f"{name} في إجازة من {start} لحد {end} وحوّل لك موافقات المشتريات بتاعته. "
+            f"الطلبات اللي مستنية {name} هتوصلك إنت.",
+            f"{name}, {start} - {end} tarihleri arasında izinde ve satın alma onaylarını "
+            f"size devretti. {name} adına bekleyen talepler artık size gelecek.")
+        extra = _i(lang, f"Waiting now: {waiting}.", f"المستني دلوقتي: {waiting}.",
+                   f"Şu an bekleyen: {waiting}.") + (f" — {note}" if note else "")
     subject = _i(lang, f"You are covering approvals for {name} until {end}",
                  f"إنت بتغطي موافقات {name} لحد {end}",
                  f"{end} tarihine kadar {name} adına onay veriyorsunuz")

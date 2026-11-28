@@ -176,6 +176,15 @@ def run():
            "lv_dep" in names and "lv_warehouse" not in names and "lv_req" not in names
            and "lv_gone" not in names, sorted(names))
         ok("requester who signs nothing is not eligible", not svc.leave_state(req)["eligible"])
+        for u in ("lv_twin1", "lv_twin2"):          # same name + role: picker must tell them apart
+            ex("INSERT INTO users (username, password_hash, full_name, role, is_active, email, "
+               "lang_pref, created_at) VALUES (?,?,?,?,1,?,'en','2026-01-01')",
+               (u, "x", "Twin Name", "purchasing_manager", u + "@example.test"))
+        tw = [d for d in svc.leave_state(store)["deputies"] if d["label"] == "Twin Name"]
+        ok("namesakes get distinct picker text",
+           len(tw) == 2 and len({d["label"] + d["hint"] for d in tw}) == 2
+           and all(d["username"] in d["hint"] for d in tw), tw)
+        ex("UPDATE users SET is_active=0 WHERE username LIKE 'lv_twin%'")
 
         print("\n--- validation ---------------------------------------------")
         cases = [
@@ -196,6 +205,21 @@ def run():
         ok("60 days exactly is the limit, not refused as too long",
            svc.start_leave(store, "lv_req", _day(0), _day(59))[1] != "too_long")
         ok("nothing was saved", not q("SELECT 1 FROM proc_delegations"))
+
+        print("\n--- admin-made open-ended delegation does not break the pages ---")
+        cl_dep2 = client(dep2)
+        for f_, t_, label in (("", "", "no dates"), (_day(0), "", "no end date")):
+            ok("admin adds %s" % label, svc.add_delegation("lv_dep2", "lv_dep", f_, t_, "admin")[0])
+            for page in ("/my-work", "/profile"):
+                g.pop("user", None)
+                r = cl_dep2.get(page)
+                h = r.get_data(as_text=True)
+                ok("%s renders with %s (banner, no 'None')" % (page, label),
+                   r.status_code == 200 and "leave.active" in h and "leave.banner_until" not in h
+                   and ">None<" not in h, r.status_code)
+            ex("DELETE FROM proc_delegations")
+        SENT.clear()
+        ex("DELETE FROM notifications")
 
         print("\n--- before the leave: the deputy cannot sign the store rung ---")
         p1 = new_pr("Printer toner")
@@ -258,6 +282,32 @@ def run():
         ok("someone else cannot pick an away person as deputy",
            svc.start_leave(dep2, "lv_warehouse", _day(1), _day(2)) == (False, "deputy_away"))
 
+        # double tap: the second request slipped past the clash check before the
+        # first one committed (simulated by blinding that one SELECT)
+        class Blind:
+            def __init__(self, c):
+                self._c = c
+
+            def __getattr__(self, k):
+                return getattr(self._c, k)
+
+            def execute(self, sql, args=()):
+                if sql.startswith("SELECT 1 FROM proc_delegations") and "d.from_user=?" in sql:
+                    return types.SimpleNamespace(fetchone=lambda: None)
+                return self._c.execute(sql, args)
+        bells = len(q("SELECT 1 FROM notifications WHERE target_user='lv_dep2'"))
+        real = svc.get_db
+        svc.get_db = lambda: Blind(real())
+        try:
+            res = svc.start_leave(store, "lv_dep2", _day(1), _day(2))
+        finally:
+            svc.get_db = real
+        ok("racing duplicate refused as already_away", res == (False, "already_away"), res)
+        act = q("SELECT id FROM proc_delegations WHERE from_user='lv_warehouse' AND is_active=1")
+        ok("only the first leave stays active", [a["id"] for a in act] == [lid], act)
+        ok("racing duplicate told nobody",
+           len(q("SELECT 1 FROM notifications WHERE target_user='lv_dep2'")) == bells)
+
         print("\n--- during the window: the deputy signs, and is reminded ----")
         ok("deputy may sign the store rung now", svc.can_act(dep, "warehouse"))
         c = get_db()
@@ -302,10 +352,22 @@ def run():
         ex("UPDATE proc_delegations SET from_date=?, to_date=? WHERE id=?", (_day(-5), _day(-1), lid2))
         ok("window over -> deputy may not sign", not svc.can_act(dep, "warehouse"))
         ok("an expired leave is not shown as a banner", svc.leave_state(store)["leave"] is None)
+        SENT.clear()
+        ex("DELETE FROM notifications")
         good, _ = svc.start_leave(store, "lv_dep", _day(3), _day(4))
         ok("future leave shows as scheduled, not yet signing",
            good and svc.leave_state(store)["leave"]["from_date"] == _day(3)
            and not svc.can_act(dep, "warehouse"))
+        bell = q("SELECT message FROM notifications WHERE target_user='lv_dep'")
+        ok("scheduled leave: deputy bell says 'from <date>', no 'waiting now'",
+           len(bell) == 1 and ("from %s." % _day(3)) in bell[0]["message"]
+           and "now" not in bell[0]["message"], bell)
+        dm = [m for m in SENT if to(m) == {"lv_dep@example.test"}]
+        body = dm[0].get_body(("plain",)).get_content() if dm else ""
+        ok("scheduled leave: deputy email says 'From <date>', no count",
+           len(dm) == 1 and ("From " + _day(3)) in body and "Waiting now" not in body, body[:300])
+        h = get(cl, "/my-work")
+        ok("/my-work shows 'Leave scheduled' with Cancel", "leave.scheduled" in h and "leave.cancel" in h)
 
         print("\n--- i18n: every leave.* key in en / ar / tr -----------------")
         import json, re

@@ -12,6 +12,7 @@ import logging
 import math
 import secrets
 import time
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from app.db import get_db
@@ -8506,6 +8507,11 @@ def leave_state(user):
                      "AND COALESCE(account_status,'active')='active' AND username<>?",
                      (user["username"],)).fetchall() if _may_sign(r)),
                 key=lambda d: d["label"].lower())
+            # the picker matches on the visible text, so twins need telling apart
+            seen = Counter((d["label"], d["hint"]) for d in out["deputies"])
+            for d in out["deputies"]:
+                if seen[(d["label"], d["hint"])] > 1:
+                    d["hint"] = (d["hint"] + " " if d["hint"] else "") + "(" + d["username"] + ")"
     finally:
         conn.close()
     return out
@@ -8556,19 +8562,28 @@ def start_leave(user, deputy, from_date, to_date, note="", ip=""):
             "INSERT INTO proc_delegations (from_user, to_user, from_date, to_date, note, created_at) "
             "VALUES (?,?,?,?,?,?)", (me, deputy, f, t, note or "On leave (self-service)", _now())).lastrowid
         conn.commit()
+        # a double tap can race past the clash check: the oldest overlapping row wins
+        first = conn.execute("SELECT MIN(d.id) AS m FROM proc_delegations d WHERE d.is_active=1 "
+                             "AND d.from_user=? AND " + _OVERLAP, (me, t, f)).fetchone()["m"]
+        if first != new_id:
+            conn.execute("UPDATE proc_delegations SET is_active=0 WHERE id=?", (new_id,))
+            conn.commit()
+            return False, "already_away"
     finally:
         conn.close()
     from app.db import log_audit
     log_audit(me, "proc_leave_start", f"delegation {new_id}: to {deputy}, {f} to {t}", ip or "")
-    # own rungs only: delegation does not chain, so the deputy cannot sign the rest
-    waiting = len(my_queue(user, own_only=True))
+    # own rungs only: delegation does not chain, so the deputy cannot sign the rest.
+    # A scheduled leave gives no "waiting now" count: the deputy cannot sign until f.
+    waiting = None if d0 > today else len(my_queue(user, own_only=True))
     name = user.get("full_name") or me
     dep_name = dep["full_name"] or deputy
     conn = get_db()
     try:
-        notify_users(conn, [deputy], "info", "You can now sign for " + name,
-                     f"{name} is on leave from {f} to {t} and handed their procurement "
-                     f"signing to you. {waiting} request(s) are waiting on their rungs now.",
+        body = (f"{name} is on leave from {f} to {t} and handed their procurement signing to you. "
+                + (f"You can sign for them from {f}." if waiting is None
+                   else f"{waiting} request(s) are waiting on their rungs now."))
+        notify_users(conn, [deputy], "info", "You can now sign for " + name, body,
                      link="/procurement/", email=False)
         notify_users(conn, [me], "info", "Signing delegated to " + dep_name,
                      f"{dep_name} may sign for you from {f} to {t}.", link="/my-work", email=False)

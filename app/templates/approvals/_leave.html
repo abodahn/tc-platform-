@@ -26,19 +26,21 @@
 {% set lv = leave.leave %}
 {% set lv_gap = "lv-top" if leave_next == "/my-work" else "mt-4" %}
 {% if lv %}
+{# admin-made delegations may have NULL dates (open-ended) #}
+{% set lv_future = lv.from_date and lv.from_date > leave.today %}
 <section class="panel lv-on {{ lv_gap }}" id="leave" aria-labelledby="lvHead">
   <div class="panel-pad lv-row">
     <svg class="ico lv-ico" aria-hidden="true"><use href="#i-clock"></use></svg>
     <div class="lv-text">
-      <h3 id="lvHead">{% if lv.from_date > leave.today %}<span data-i18n="leave.scheduled">Leave scheduled</span>{% else %}<span data-i18n="leave.active">You are on leave</span>{% endif %}</h3>
+      <h3 id="lvHead">{% if lv_future %}<span data-i18n="leave.scheduled">Leave scheduled</span>{% else %}<span data-i18n="leave.active">You are on leave</span>{% endif %}</h3>
       <p><span data-i18n="leave.banner_to">Your approvals go to</span> <b>{{ lv.deputy_name }}</b>
-        {% if lv.from_date > leave.today %}<span data-i18n="leave.banner_from">from</span> <b class="nw" dir="ltr">{{ lv.from_date }}</b>{% endif %}
-        <span data-i18n="leave.banner_until">until</span> <b class="nw" dir="ltr">{{ lv.to_date }}</b>.</p>
+        {%- if lv_future %} <span data-i18n="leave.banner_from">from</span> <b class="nw" dir="ltr">{{ lv.from_date }}</b>{% endif %}
+        {%- if lv.to_date %} <span data-i18n="leave.banner_until">until</span> <b class="nw" dir="ltr">{{ lv.to_date }}</b>{% endif %}.</p>
     </div>
     <form method="post" action="{{ url_for('approvals.end_leave', deleg_id=lv.id) }}" class="lv-end">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="next" value="{{ leave_next }}">
-      <button class="btn btn-ghost" type="submit">{% if lv.from_date > leave.today %}<span data-i18n="leave.cancel">Cancel leave</span>{% else %}<span data-i18n="leave.end_early">End early</span>{% endif %}</button>
+      <button class="btn btn-ghost" type="submit">{% if lv_future %}<span data-i18n="leave.cancel">Cancel leave</span>{% else %}<span data-i18n="leave.end_early">End early</span>{% endif %}</button>
     </form>
   </div>
 </section>
@@ -51,7 +53,8 @@
         <span class="muted" data-i18n="leave.sub">Hand your procurement approvals to a deputy while you are away.</span></span>
       <span class="btn btn-ghost btn-sm lv-open" data-i18n="leave.open">Set my leave</span>
     </summary>
-    <form class="panel-pad lv-form" method="post" action="{{ url_for('approvals.start_leave') }}">
+    <form class="panel-pad lv-form" method="post" action="{{ url_for('approvals.start_leave') }}"
+          onsubmit="this.querySelector('[type=submit]').disabled=true">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="next" value="{{ leave_next }}">
       <input type="hidden" name="deputy" id="lvDeputy">
