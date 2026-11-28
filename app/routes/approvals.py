@@ -56,6 +56,7 @@ from app.approvals import services as svc
 from app.approvals import pdf as pdfgen
 from app.approvals import xlsx as xlsxgen
 from app.approvals import constants as C
+from app.approvals import rcvscan
 from app.approvals.delivery import req_date_refusal as _req_date_refusal
 
 bp = Blueprint("approvals", __name__, url_prefix="/procurement")
@@ -1432,6 +1433,8 @@ def detail(pr_id):
         rfq = svc.rfq_requirement(_c, pr)
         # A rung past Purchasing that the quote rule blocks: banner + no Approve.
         quote_wait = svc.quote_wait(_c, pr)
+        # Codes a scan / typed code may match, per receivable line.
+        rcv_codes = rcvscan.line_codes(_c, bundle["items"]) if can_receive else {}
     finally:
         _c.close()
     return render_template("approvals/detail.html", active="proc_list",
@@ -1471,6 +1474,7 @@ def detail(pr_id):
                            budget=svc.budget_status(pr.get("department")) if money == "full" and C.BUDGET_CONTROL else None,
                            budget_on=C.BUDGET_CONTROL,
                            can_purchasing=can_purchasing, can_receive=can_receive, is_priced=is_priced,
+                           rcv_codes=rcv_codes,
                            # Offering a form the viewer cannot submit is worse
                            # than hiding it: Purchasing no longer releases payment.
                            can_pay=user_can("proc_pay"),
@@ -2539,7 +2543,34 @@ def receive(pr_id):
           + (" Rejected goods returned to the supplier under a debit note." if rejects else "")
           if ok else _RECEIVE_ERR.get(msg, f"Could not record receipt ({msg})."),
           "success" if ok else "error")
+    photo = request.files.get("delivery_photo")
+    if ok and photo and photo.filename:
+        _attach_receipt_photo(pr_id, photo)
     return redirect(url_for("approvals.detail", pr_id=pr_id))
+
+
+def _attach_receipt_photo(pr_id, photo):
+    """The delivery note / invoice photo taken on the receive form, filed with the
+    request's documents under the GRN it came with. Only real JPEG/PNG/WebP bytes
+    within the attachment limit; the receipt itself is already booked, so a refused
+    photo is a warning, never a lost receipt."""
+    raw = photo.read(_MAX_ATTACH + 1)
+    kind = rcvscan.photo_kind(raw)
+    if not kind or len(raw) > _MAX_ATTACH:
+        flash("The receipt is recorded, but the photo was not attached: it is larger than 3 MB."
+              if kind else "The receipt is recorded, but the photo was not attached: "
+              "the file is not a JPEG, PNG or WebP photo.", "warning")
+        return
+    conn = get_db()
+    try:
+        g = conn.execute("SELECT grn_no FROM pr_grn WHERE pr_id=? ORDER BY id DESC",
+                         (pr_id,)).fetchone()
+    finally:
+        conn.close()
+    name = "%s delivery note%s" % ((g and g["grn_no"]) or "Receipt", kind[0])
+    svc.add_attachment(pr_id, name, kind[1], base64.b64encode(raw).decode("ascii"),
+                       len(raw), _u(), ip=_ip())
+    flash("Delivery-note photo attached to the request's documents.", "success")
 
 
 @bp.route("/pr/<int:pr_id>/invoice", methods=["POST"])

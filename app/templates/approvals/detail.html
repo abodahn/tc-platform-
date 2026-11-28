@@ -1243,15 +1243,39 @@
 
     {% if pr.status in ('po_issued','in_transit','partially_received','received') and can_receive %}
     {% set dead = delivery_dead(pr.id) %}
-    <form method="post" action="{{ url_for('approvals.receive', pr_id=pr.id) }}" style="overflow-x:auto">
+    <form method="post" action="{{ url_for('approvals.receive', pr_id=pr.id) }}" enctype="multipart/form-data">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      {# Phone-first receiving: scan or type a line's code to count it in, and
+         photograph the delivery note. rcvscan.js drives it; the Scan button stays
+         hidden where the browser has no BarcodeDetector (iOS Safari). -#}
+      <div class="rcv-box" data-rcv-box>
+        <div class="rcv-row">
+          <button type="button" class="btn btn-primary btn-sm" data-rcv-scan aria-pressed="false" hidden>
+            <svg class="ico" aria-hidden="true"><use href="#i-target"></use></svg><span data-i18n="rcvscan.scan">Scan</span></button>
+          <input class="input rcv-code" data-rcv-code type="text" inputmode="text" autocomplete="off" autocapitalize="characters"
+                 enterkeyhint="search" dir="ltr" maxlength="120" title="Item code or barcode"
+                 data-i18n-ph="rcvscan.code_ph" data-i18n-title="rcvscan.code_ph" placeholder="Item code or barcode">
+          <button type="button" class="btn btn-ghost btn-sm" data-rcv-find data-i18n="rcvscan.find">Find</button>
+        </div>
+        <video class="rcv-video" data-rcv-video playsinline muted hidden></video>
+        <div class="rcv-msg" data-rcv-msg role="status" aria-live="polite"></div>
+        <div class="rcv-row">
+          <label class="btn btn-ghost btn-sm rcv-photo">
+            <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></svg><span data-i18n="rcvscan.photo">Photo of delivery note / invoice</span>
+            <input type="file" name="delivery_photo" accept="image/*" capture="environment" data-rcv-photo>
+          </label>
+          <img class="rcv-thumb" data-rcv-thumb alt="" hidden>
+          <button type="button" class="btn btn-ghost btn-sm" data-rcv-photo-clear data-i18n="rcvscan.photo_remove" hidden>Remove</button>
+        </div>
+        <div class="rcv-msg" data-rcv-photo-msg role="status" aria-live="polite"></div>
+      </div>
       <table class="tbl" style="margin-bottom:10px">
         <thead><tr><th data-i18n="proc.item">Item</th><th data-i18n="proc.ordered_qty">Ordered</th>
           <th data-i18n="proc.recd">Received</th><th data-i18n="proc.accept_now">Accept now</th>
           <th data-i18n="proc.reject_now">Reject now</th></tr></thead>
         <tbody>
         {% for it in b['items'] %}
-          <tr>
+          <tr data-rcv-codes="{{ (rcv_codes.get(it.id) or [])|join(' ') }}" data-rcv-left="{{ '%g'|format([(it.qty or 0) - (it.received_qty or 0), 0]|max) }}">
             <td>{{ it.item }}{% if it.id in dead %} <span class="badge b-cancelled" data-i18n="proc.delivery.cancelled">Cancelled</span>{% endif %}</td>
             <td>{{ '%g'|format(it.qty or 0) }} {{ it.unit }}</td>
             <td>{{ '%g'|format(it.received_qty or 0) }}</td>
@@ -2637,6 +2661,9 @@
   <div class="ps-out" data-ps-out aria-live="polite"></div>
 </dialog>
 <script src="{{ url_for('static', filename='js/price-search.js') }}?v={{ static_v('js/price-search.js') }}" defer></script>
+{% endif %}
+{% if pr.status in ('po_issued','in_transit','partially_received','received') and can_receive %}
+<script src="{{ url_for('static', filename='js/rcvscan.js') }}?v={{ static_v('js/rcvscan.js') }}" defer></script>
 {% endif %}
 
 {% endblock %}
