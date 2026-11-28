@@ -94,7 +94,9 @@ def login():
             # Only allow internal redirects. "//evil.com" and "/\evil.com" both
             # start with "/" and both leave the site, so a prefix test alone is not
             # enough — the second character decides it.
-            if not nxt.startswith("/") or nxt[:2] in ("//", "/\\"):
+            # Control characters too: browsers drop tab/newline, so "/<TAB>/evil.com" is "//evil.com".
+            if (not nxt.startswith("/") or nxt[:2] in ("//", "/\\")
+                    or any(ord(c) < 32 for c in nxt)):
                 nxt = url_for("main.dashboard")
             return redirect(nxt)
 

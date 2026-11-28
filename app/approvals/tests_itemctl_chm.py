@@ -127,12 +127,12 @@ with app.app_context():
         return conn.execute(
             "SELECT COUNT(*) FROM notifications WHERE target_user=? AND link=? AND "
             "title='New request to sign' AND COALESCE(is_read,0)=0",
-            (user, "/procurement/pr/%d" % pid)).fetchone()[0]
+            (user, "/procurement/pr/%d?sign=1" % pid)).fetchone()[0]
 
     def ic_told(user, pid):
         return conn.execute(
             "SELECT COUNT(*) FROM notifications WHERE target_user=? AND link=? AND "
-            "message LIKE '%Item control approval%'", (user, "/procurement/pr/%d" % pid)).fetchone()[0]
+            "message LIKE '%Item control approval%'", (user, "/procurement/pr/%d?sign=1" % pid)).fetchone()[0]
 
     def client(u):
         cli = app.test_client()

@@ -125,13 +125,13 @@ def main():
         def alerts_for(pr_id):
             return {r["target_user"] for r in conn.execute(
                 "SELECT target_user FROM notifications WHERE link=? "
-                "AND title LIKE 'Approval waiting%'", (svc._pr_link(pr_id),)).fetchall()}
+                "AND title LIKE 'Approval waiting%'", (svc._sign_link(pr_id),)).fetchall()}
 
         def alert_rows(pr_id):
             return conn.execute(
                 "SELECT COUNT(*) c FROM notifications WHERE link=? "
                 "AND title LIKE 'Approval waiting%'",
-                (svc._pr_link(pr_id),)).fetchone()["c"]
+                (svc._sign_link(pr_id),)).fetchone()["c"]
 
         requester = mkuser("ag_req", "production_manager")
         reader = mkuser("ag_reader", "purchasing_manager")     # has proc_view
@@ -226,7 +226,7 @@ def main():
         ok("nor did the one nobody has waited on", alert_rows(pr_c) == 0)
         sev = {r["severity"] for r in conn.execute(
             "SELECT severity FROM notifications WHERE link=? AND title LIKE 'Approval waiting%'",
-            (svc._pr_link(pr_a),)).fetchall()}
+            (svc._sign_link(pr_a),)).fetchall()}
         ok("severity is the platform's warn level (sev-warning is a real style)",
            sev == {"warning"}, sev)
 

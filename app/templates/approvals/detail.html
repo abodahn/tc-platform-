@@ -420,7 +420,7 @@
 
 <!-- Action box (only when the current user can act on the active step) -->
 {% if actionable and not pr.hold_reason %}
-<div class="panel accent mt-4" id="prDecision">
+<div class="panel accent mt-4" id="prDecision"{% if sign_now %} data-sign-now style="scroll-margin-top:calc(var(--topbar-h) + 12px)"{% endif %}>
   <div class="panel-head"><h3><span data-i18n="proc.your_action">Your decision</span> — {{ stage_label(actionable.stage) }}
     <span class="tag" data-i18n="proc.act.{{ actionable.action }}">{{ actionable.action_label }}</span></h3></div>
   <div class="panel-pad">
@@ -449,6 +449,22 @@
            data-i18n="proc.quotewait.cant_sign">You cannot sign yet — this request is waiting for Purchasing to complete the quotes (see above).</div>
       {% endif %}
     </form>
+    {% if sign_now %}
+    <script>
+    (function () {
+      // Sign now link: land on the decision box and put focus on the sign button
+      // (a button, not the comment field, so a phone keyboard does not pop up).
+      // On load, not inline: content above still reflows (images, translations).
+      var box = document.getElementById('prDecision');
+      var btn = box && box.querySelector('#prApprove [data-advance]');
+      if (!box) return;
+      window.addEventListener('load', function () {
+        box.scrollIntoView({block: 'start'});
+        if (btn) btn.focus({preventScroll: true});
+      });
+    })();
+    </script>
+    {% endif %}
     {#- SEND BACK. Between holding and rejecting, because it is the move for
         "somebody below got this wrong" — which rejection answers far too
         bluntly: it tears the whole ladder down and lands on the requester's

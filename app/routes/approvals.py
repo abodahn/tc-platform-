@@ -1434,7 +1434,11 @@ def detail(pr_id):
         quote_wait = svc.quote_wait(_c, pr)
     finally:
         _c.close()
-    return render_template("approvals/detail.html", active="proc_list",
+    # ?sign=1 (the Sign now link of a sign prompt) opens at the decision box, but
+    # only for someone who may sign the current rung now; anyone else gets the page.
+    sign_now = (request.args.get("sign") == "1" and bool(actionable)
+                and not (pr.get("hold_reason") or "").strip())
+    return render_template("approvals/detail.html", active="proc_list", sign_now=sign_now,
                            req_users=(svc.active_users_brief() if (user or {}).get("role") == "super_admin" else []),
                            stock_issues=svc.stock_posting_issues(pr_id),
                            stock_skipped=svc.stock_posting_issues(pr_id, ("skipped",)),

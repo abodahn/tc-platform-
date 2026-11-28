@@ -104,10 +104,10 @@ with app.app_context():
     ok("...followed by the warehouse rung", [s["stage"] for s in steps(pr1)][1] == "warehouse")
     ok("the HR director got 'New request to sign'", conn.execute(
         "SELECT COUNT(*) FROM notifications WHERE target_user='hrh_director' "
-        "AND title='New request to sign' AND link=?", ("/procurement/pr/%d" % pr1,)).fetchone()[0] == 1)
+        "AND title='New request to sign' AND link=?", ("/procurement/pr/%d?sign=1" % pr1,)).fetchone()[0] == 1)
     ok("...and the storekeeper did not (yet)", conn.execute(
-        "SELECT COUNT(*) FROM notifications WHERE target_user='hrh_store' AND link=?",
-        ("/procurement/pr/%d" % pr1,)).fetchone()[0] == 0)
+        "SELECT COUNT(*) FROM notifications WHERE target_user='hrh_store' AND link IN (?,?)",
+        ("/procurement/pr/%d" % pr1, "/procurement/pr/%d?sign=1" % pr1)).fetchone()[0] == 0)
     w = svc.waiting_on([p for p in svc.list_prs() if p["id"] == pr1]).get(pr1) or {}
     ok("waiting_on names the HR director (%s)" % w,
        w.get("kind") == "sign" and w.get("stage") == "HR Director"

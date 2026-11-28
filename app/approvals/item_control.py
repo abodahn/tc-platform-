@@ -596,9 +596,8 @@ def _repoint(conn, group, username, actor, ip=None):
         svc.audit(conn, p["pr_id"], actor, "item_control_reassigned",
                   "Item control moved from %s to %s." % (p["assignee"] or "—", username), ip)
         if p["seq"] == p["current_seq"]:
-            svc.notify_users(conn, [username], "warning", "New request to sign",
-                             "%s (%s) needs your Item control approval."
-                             % (p["pr_no"], p["title"] or ""), link=svc._pr_link(p["pr_id"]))
+            svc._sign_prompt(conn, [username], "%s (%s) needs your Item control approval."
+                             % (p["pr_no"], p["title"] or ""), p["pr_id"])
 
 
 def preview_names(username=None):
