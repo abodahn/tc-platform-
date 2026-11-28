@@ -8457,6 +8457,149 @@ def revoke_delegation(deleg_id):
 
 
 # --------------------------------------------------------------------------
+# "On leave" - self-service delegation (owner request 2026-11-28).
+# A signer hands their OWN signature to a deputy for a dated window. It is an
+# ordinary proc_delegations row, so can_act / role_holders / _step_notify (and
+# with it every reminder email) pick the deputy up with no other change.
+# --------------------------------------------------------------------------
+LEAVE_MAX_DAYS = 60
+
+# overlapping-window test on a delegation row `d` (NULL dates = open-ended)
+_OVERLAP = "(d.from_date IS NULL OR d.from_date<=?) AND (d.to_date IS NULL OR d.to_date>=?)"
+
+
+def my_leave(username, conn=None):
+    """The user's own active delegation that has not ended yet (today or later),
+    with the deputy's display name, or None."""
+    own = conn is None
+    conn = conn or get_db()
+    try:
+        r = conn.execute(
+            "SELECT d.*, COALESCE(u.full_name, d.to_user) AS deputy_name FROM proc_delegations d "
+            "LEFT JOIN users u ON u.username=d.to_user WHERE d.from_user=? AND d.is_active=1 "
+            "AND (d.to_date IS NULL OR d.to_date>=?) ORDER BY d.from_date, d.id",
+            (username, _now()[:10])).fetchone()
+        return dict(r) if r else None
+    finally:
+        if own:
+            conn.close()
+
+
+def leave_state(user):
+    """What the leave card shows: {eligible, leave, deputies, today}. Only signers
+    are eligible; deputies (active accounts that may sign procurement, never the
+    user) are listed only when there is no leave to show."""
+    out = {"eligible": bool(user) and _may_sign(user), "leave": None, "deputies": [],
+           "today": _now()[:10]}
+    if not out["eligible"]:
+        return out
+    from app.security import role_label
+    conn = get_db()
+    try:
+        out["leave"] = my_leave(user["username"], conn)
+        if not out["leave"]:
+            out["deputies"] = sorted(
+                ({"username": r["username"], "label": r["full_name"] or r["username"],
+                  "hint": role_label(r["role"] or "")}
+                 for r in conn.execute(
+                     "SELECT username, full_name, role, extra_perms FROM users WHERE is_active=1 "
+                     "AND COALESCE(account_status,'active')='active' AND username<>?",
+                     (user["username"],)).fetchall() if _may_sign(r)),
+                key=lambda d: d["label"].lower())
+    finally:
+        conn.close()
+    return out
+
+
+def start_leave(user, deputy, from_date, to_date, note="", ip=""):
+    """The signed-in signer sets their OWN leave. Returns (ok, code); code is the
+    reason on failure (leave.err_<code> on screen) or the new delegation id."""
+    me = (user or {}).get("username")
+    if not me or not _may_sign(user):
+        return False, "not_signer"
+    deputy = (deputy or "").strip()
+    if not deputy:
+        return False, "no_deputy"
+    if deputy == me:
+        return False, "self_deputy"
+    try:
+        d0 = datetime.strptime((from_date or "").strip(), "%Y-%m-%d").date()
+        d1 = datetime.strptime((to_date or "").strip(), "%Y-%m-%d").date()
+    except ValueError:
+        return False, "bad_dates"
+    today = datetime.now(timezone.utc).date()
+    if d0 < today:
+        return False, "past_start"
+    if d1 < d0:
+        return False, "bad_dates"
+    if (d1 - d0).days + 1 > LEAVE_MAX_DAYS:
+        return False, "too_long"
+    f, t = d0.isoformat(), d1.isoformat()
+    note = (note or "").strip()[:300]
+    conn = get_db()
+    try:
+        dep = conn.execute("SELECT * FROM users WHERE username=? AND is_active=1 "
+                           "AND COALESCE(account_status,'active')='active'", (deputy,)).fetchone()
+        if not dep or not _may_sign(dep):
+            return False, "deputy_cannot_sign"
+        # one leave at a time; delegation does not chain, so neither the deputy
+        # nor anyone I am covering for may be away in the same window (this also
+        # rules out a cycle: the deputy handing their signature back to me)
+        clash = "SELECT 1 FROM proc_delegations d WHERE d.is_active=1 AND d.{}=? AND " + _OVERLAP
+        if conn.execute(clash.format("from_user"), (me, t, f)).fetchone():
+            return False, "already_away"
+        if conn.execute(clash.format("from_user"), (deputy, t, f)).fetchone():
+            return False, "deputy_away"
+        if conn.execute(clash.format("to_user"), (me, t, f)).fetchone():
+            return False, "covering"
+        new_id = conn.execute(
+            "INSERT INTO proc_delegations (from_user, to_user, from_date, to_date, note, created_at) "
+            "VALUES (?,?,?,?,?,?)", (me, deputy, f, t, note or "On leave (self-service)", _now())).lastrowid
+        conn.commit()
+    finally:
+        conn.close()
+    from app.db import log_audit
+    log_audit(me, "proc_leave_start", f"delegation {new_id}: to {deputy}, {f} to {t}", ip or "")
+    # own rungs only: delegation does not chain, so the deputy cannot sign the rest
+    waiting = len(my_queue(user, own_only=True))
+    name = user.get("full_name") or me
+    dep_name = dep["full_name"] or deputy
+    conn = get_db()
+    try:
+        notify_users(conn, [deputy], "info", "You can now sign for " + name,
+                     f"{name} is on leave from {f} to {t} and handed their procurement "
+                     f"signing to you. {waiting} request(s) are waiting on their rungs now.",
+                     link="/procurement/", email=False)
+        notify_users(conn, [me], "info", "Signing delegated to " + dep_name,
+                     f"{dep_name} may sign for you from {f} to {t}.", link="/my-work", email=False)
+        from app.approvals import reminder_emails as RE
+        _remind_email(conn, [deputy], lambda lang, url: RE.leave_deputy(
+            lang, name, f, t, waiting, note, url), link="/procurement/")
+        conn.commit()
+    finally:
+        conn.close()
+    return True, new_id
+
+
+def end_leave(user, deleg_id, ip=""):
+    """End (or cancel, if not started) the user's OWN leave. Someone else's
+    delegation is refused: only admins revoke those, on their own screen."""
+    me = (user or {}).get("username")
+    conn = get_db()
+    try:
+        d = conn.execute("SELECT * FROM proc_delegations WHERE id=? AND is_active=1",
+                         (deleg_id,)).fetchone()
+    finally:
+        conn.close()
+    if not me or not d or d["from_user"] != me:
+        return False, "not_yours"
+    revoke_delegation(deleg_id)
+    from app.db import log_audit
+    log_audit(me, "proc_leave_end", f"delegation {deleg_id}: to {d['to_user']} ended early", ip or "")
+    return True, ""
+
+
+# --------------------------------------------------------------------------
 # SLA escalation job (call from a scheduler / admin action)
 # --------------------------------------------------------------------------
 def run_escalations():

@@ -862,6 +862,15 @@ def api_registry_search():
 # --------------------------------------------------------------------------
 # Profile + self-service password change
 # --------------------------------------------------------------------------
+def _leave_state(user):
+    """The "On leave" card (approvals/_leave.html); never breaks the page."""
+    try:
+        from app.approvals.services import leave_state
+        return leave_state(user)
+    except Exception:
+        return {}
+
+
 @bp.route("/profile")
 @login_required
 def profile():
@@ -874,7 +883,7 @@ def profile():
             u["sig_png"] = row["sig_png"] if row else None
         finally:
             conn.close()
-    return render_template("profile.html", active="profile")
+    return render_template("profile.html", active="profile", leave=_leave_state(u))
 
 
 # --------------------------------------------------------------------------
@@ -1499,4 +1508,5 @@ def my_work():
                      + len(data["rev_queue"])
                      + len(data.get("agr_queue") or []))
     return render_template("my_work.html", user=user, total_actions=total_actions,
-                           active="my_work", today=_date.today().isoformat(), **data)
+                           active="my_work", today=_date.today().isoformat(),
+                           leave=_leave_state(user), **data)

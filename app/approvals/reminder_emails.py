@@ -102,3 +102,20 @@ def heads_up(lang, pr_no, title, stage, days, url):
     heading = _i(lang, "A request coming to you is held up", "طلب جاي لك متأخر",
                  "Size gelecek bir talep bekliyor")
     return _build(lang, subject, heading, sentence, url)
+
+def leave_deputy(lang, name, start, end, waiting, note, url):
+    """To the deputy when a signer sets their leave (services.start_leave)."""
+    sentence = _i(lang,
+        f"{name} is on leave from {start} to {end} and has handed their procurement "
+        f"approvals to you. Requests waiting on {name} now come to you.",
+        f"{name} في إجازة من {start} لحد {end} وحوّل لك موافقات المشتريات بتاعته. "
+        f"الطلبات اللي مستنية {name} هتوصلك إنت.",
+        f"{name}, {start} - {end} tarihleri arasında izinde ve satın alma onaylarını "
+        f"size devretti. {name} adına bekleyen talepler artık size gelecek.")
+    extra = _i(lang, f"Waiting now: {waiting}.", f"المستني دلوقتي: {waiting}.",
+               f"Şu an bekleyen: {waiting}.") + (f" — {note}" if note else "")
+    subject = _i(lang, f"You are covering approvals for {name} until {end}",
+                 f"إنت بتغطي موافقات {name} لحد {end}",
+                 f"{end} tarihine kadar {name} adına onay veriyorsunuz")
+    heading = _i(lang, "You are the deputy", "إنت النائب", "Vekil sizsiniz")
+    return _build(lang, subject, heading, sentence, url, extra)
