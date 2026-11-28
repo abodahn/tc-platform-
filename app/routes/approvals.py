@@ -327,7 +327,9 @@ def listing():
     waiting = svc.waiting_on(prs, steps_out=steps)
     # The requester's own view: where each request is and when. Never costs the page.
     try:
-        trk = _track.row_status(prs, steps=steps) if mine else {}
+        # owner 2026-11-28: the tracker is shown to the super admin only, for now
+        trk = (_track.row_status(prs, steps=steps)
+               if mine and (_u() or {}).get("role") == "super_admin" else {})
     except Exception:
         trk = {}
     return render_template("approvals/list.html", active="proc_list",
@@ -1510,7 +1512,8 @@ def detail(pr_id):
                 and not (pr.get("hold_reason") or "").strip())
     # "Where is my request?" — a broken estimate must never cost the page.
     try:
-        trk = _track.tracker(pr, bundle["steps"])
+        trk = (_track.tracker(pr, bundle["steps"])      # super admin only, for now
+               if (user or {}).get("role") == "super_admin" else None)
     except Exception:
         trk = None
     return render_template("approvals/detail.html", active="proc_list", sign_now=sign_now,

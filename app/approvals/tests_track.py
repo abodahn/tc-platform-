@@ -213,6 +213,13 @@ def main():
 
         print("\n--- 4. the pages -------------------------------------------------")
         pid, pno = made[0]
+        # owner 2026-11-28: the tracker is for the super admin only (for now)
+        plain = [GET(requester, u).get_data(as_text=True) for u in
+                 ("/procurement/pr/%d" % pid, "/procurement/list?mine=1", "/my-work")]
+        ok("non-super-admin sees no tracker (detail / list / my-work)",
+           'id="prTrack"' not in plain[0] and all('class="trk-line"' not in h for h in plain[1:]))
+        conn.execute("UPDATE users SET role='super_admin' WHERE username IN ('trk_req','trk_ar')")
+        conn.commit()
         r = GET(requester, "/procurement/pr/%d" % pid)
         html = r.get_data(as_text=True)
         ok("detail 200", r.status_code == 200, r.status_code)

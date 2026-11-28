@@ -1341,7 +1341,8 @@ def my_work():
             data["my_prs_action"] = [p for p in data["my_prs"]
                                      if data["my_wait"].get(p["id"], {}).get("kind") == "requester"]
             from app.approvals import track as _track   # last: a failure here keeps the rest
-            data["my_track"] = _track.row_status(data["my_prs"], steps=_steps)
+            data["my_track"] = (_track.row_status(data["my_prs"], steps=_steps)   # super admin only, for now
+                                if user.get("role") == "super_admin" else {})
         except Exception:
             pass
 
