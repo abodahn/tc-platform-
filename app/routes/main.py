@@ -1294,7 +1294,7 @@ def search():
 def my_work():
     user = current_user()
     data = {"wh_counts": [], "wh_issues": [], "sign_queue": [], "maint_approvals": [], "prob_pending": [],
-            "my_prs": [], "my_wait": {}, "my_prs_action": [], "my_tickets": [], "my_pm": [], "alerts": [],
+            "my_prs": [], "my_wait": {}, "my_track": {}, "my_prs_action": [], "my_tickets": [], "my_pm": [], "alerts": [],
             "cmp_caps": [], "cmp_expiring": [], "late_milestones": [],
             "recv_queue": [], "store_issue": [], "po_queue": [],
             "stuck_postings": [], "pay_queue": [], "rev_queue": []}
@@ -1325,6 +1325,8 @@ def my_work():
             # Draft or rejected: the requester is the one who must act.
             data["my_prs_action"] = [p for p in data["my_prs"]
                                      if data["my_wait"].get(p["id"], {}).get("kind") == "requester"]
+            from app.approvals import track as _track   # last: a failure here keeps the rest
+            data["my_track"] = _track.row_status(data["my_prs"])
         except Exception:
             pass
 

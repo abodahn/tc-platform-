@@ -1,0 +1,23 @@
+{#- Dates the tracker prints as ISO, shown as "4 Dec" in the reader's language.
+    Once per page; the ISO text stays if the browser has no Intl. -#}
+<script>
+(function () {
+  if (window.__trkDates || !window.Intl) return;
+  window.__trkDates = 1;
+  var lang = (document.documentElement.lang || "en").slice(0, 2);
+  var loc = {ar: "ar-EG", tr: "tr-TR"}[lang] || "en-GB";
+  var yr = new Date().getUTCFullYear();
+  function run() {
+    document.querySelectorAll("time[data-trk-date]").forEach(function (t) {
+      var p = (t.getAttribute("datetime") || "").split("-");
+      if (p.length !== 3) return;
+      var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
+      var o = {day: "numeric", month: "short", timeZone: "UTC"};
+      if (+p[0] !== yr) o.year = "numeric";
+      try { t.textContent = new Intl.DateTimeFormat(loc, o).format(d); } catch (e) {}
+    });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", run);
+  else run();
+})();
+</script>

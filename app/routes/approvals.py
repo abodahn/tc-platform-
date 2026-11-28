@@ -56,6 +56,7 @@ from app.approvals import services as svc
 from app.approvals import pdf as pdfgen
 from app.approvals import xlsx as xlsxgen
 from app.approvals import constants as C
+from app.approvals import track as _track
 from app.approvals.delivery import req_date_refusal as _req_date_refusal
 
 bp = Blueprint("approvals", __name__, url_prefix="/procurement")
@@ -303,7 +304,9 @@ def listing():
                            prs=prs, status=status, mine=mine, own_only=own_only, statuses=C.PR_STATUSES,
                            money=svc.money_views(user, prs),
                            items=svc.items_preview(prs),
-                           waiting=svc.waiting_on(prs))
+                           waiting=svc.waiting_on(prs),
+                           # The requester's own view: where each request is and when.
+                           trk=_track.row_status(prs) if mine else {})
 
 
 # --------------------------------------------------------------------------
@@ -1434,7 +1437,13 @@ def detail(pr_id):
         quote_wait = svc.quote_wait(_c, pr)
     finally:
         _c.close()
+    # "Where is my request?" — a broken estimate must never cost the page.
+    try:
+        trk = _track.tracker(pr, bundle["steps"])
+    except Exception:
+        trk = None
     return render_template("approvals/detail.html", active="proc_list",
+                           trk=trk,
                            req_users=(svc.active_users_brief() if (user or {}).get("role") == "super_admin" else []),
                            stock_issues=svc.stock_posting_issues(pr_id),
                            stock_skipped=svc.stock_posting_issues(pr_id, ("skipped",)),

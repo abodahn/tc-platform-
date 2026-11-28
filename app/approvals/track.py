@@ -78,7 +78,12 @@ def stats(conn=None, now=None, refresh=False):
             "WHERE s.status = 'approved' AND s.activated_at IS NOT NULL "
             "AND s.acted_at IS NOT NULL AND s.acted_at >= ? "
             "AND p.status IN (%s)" % ph, (cutoff,) + tuple(_DONE_STATUSES)).fetchall()
-        knobs = svc._settings_rows(conn)
+        try:
+            knobs = {r["key"]: r["value"] for r in conn.execute(
+                "SELECT key, value FROM proc_settings WHERE key IN (?, ?)",
+                ("aging_warn_days", "aging_overdue_days")).fetchall()}
+        except Exception:       # settings table not created yet: the defaults
+            knobs = {}
     finally:
         if own:
             conn.close()
@@ -143,16 +148,16 @@ def tracker(pr, steps, st=None, now=None):
             r["took_h"] = max(took) if took else None
         elif status == "pending" and seq == pr.get("current_seq"):
             r["state"] = "current"
-            start = min((s.get("activated_at") or pr.get("submitted_at") or "")
-                        for s in grp if s.get("status") == "pending")
+            start = min(((s.get("activated_at") or pr.get("submitted_at") or "")
+                         for s in grp if s.get("status") == "pending"), default="")
             started = _parse(start)
             waited = max(0.0, (now - started).total_seconds() / 3600.0) if started else 0.0
             r["waited_h"] = waited
             r["days"] = int(waited // 24)
             r["tone"] = ("crit" if waited >= st["overdue"] * 24 else
                          "warn" if waited >= st["warn"] * 24 else "ok")
-            ahead_h += max(max(stage_hours(s["stage"], st) for s in grp
-                               if s.get("status") == "pending") - waited, 0.0)
+            ahead_h += max(max((stage_hours(s["stage"], st) for s in grp
+                                if s.get("status") == "pending"), default=0.0) - waited, 0.0)
         else:
             r["state"] = "upcoming"
             ahead_h += max(stage_hours(s["stage"], st) for s in grp)
@@ -169,7 +174,7 @@ def tracker(pr, steps, st=None, now=None):
 
 
 def row_status(prs, now=None):
-    """{pr_id: {"stages": [keys], "days": n, "tone", "eta": date}} for the pending,
+    """{pr_id: {"stages": [(key, label)], "days": n, "tone", "eta": date}} for the pending,
     not-held requests in `prs` — the one-line status on the requester's lists.
     One query for the whole list (plus the cached stats)."""
     live = [p for p in prs if p.get("status") == "pending" and not p.get("hold_reason")]
@@ -193,6 +198,7 @@ def row_status(prs, now=None):
         t = tracker(p, by_pr.get(p["id"], []), st, now)
         cur = next((r for r in t["rungs"] if r["state"] == "current"), None)
         if cur:
-            out[p["id"]] = {"stages": cur["stages"], "days": cur["days"],
+            out[p["id"]] = {"stages": [(k, C.stage_label(k)) for k in cur["stages"]],
+                            "days": cur["days"],
                             "tone": cur["tone"], "eta": t["eta"]}
     return out

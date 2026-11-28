@@ -195,6 +195,7 @@
               {% else %}
                 {% for key, label in w.stages %}<span class="tag"{% if proc_i18n_has('proc.analytics.stg.' ~ key) %} data-i18n="proc.analytics.stg.{{ key }}"{% endif %}>{{ label }}</span>{% endfor %}
                 {% if w.kind == 'nobody' %}<span class="pl-nobody" data-i18n="proc.waiting_nobody">No signer — admin must assign</span>{% endif %}
+                {% if trk.get(pr.id) %}<div class="pl-trk muted">{% with t = trk[pr.id], no_stage = 1 %}{% include "approvals/_track_line.html" %}{% endwith %}</div>{% endif %}
               {% endif %}
             {% endif %}
           </td>
@@ -204,6 +205,7 @@
       {% endfor %}
       </tbody>
     </table>
+    {% if trk %}{% include "approvals/_track_js.html" %}{% endif %}
     {% else %}
     {% if filtered or status != 'all' %}<div class="muted" data-i18n="proc.flt.none">No requests match these filters.</div>
     {% else %}<div class="muted" data-i18n="proc.none">No requests yet.</div>{% endif %}

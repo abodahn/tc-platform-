@@ -1,0 +1,62 @@
+{#- "Where is my request?" — the ladder as steps, with an estimate of when it
+    will be signed off. Built by app/approvals/track.py from the request's own
+    steps; this only renders. No names: the ladder panel below says who. -#}
+{%- macro trk_dur(h) -%}
+{%- if h is none -%}
+{%- elif h < 24 -%}<bdi>{{ [h|round|int, 1]|max }}</bdi>&nbsp;<span data-i18n="track.hours">h</span>
+{%- else -%}{% set d = (h / 24)|round(1) %}<bdi>{{ '%g'|format(d) }}</bdi>&nbsp;<span data-i18n="{{ 'track.day' if d == 1 else 'track.days' }}">{{ 'day' if d == 1 else 'days' }}</span>
+{%- endif -%}
+{%- endmacro -%}
+{%- macro trk_date(d) -%}<time datetime="{{ d.isoformat() }}" data-trk-date>{{ d.isoformat() }}</time>{%- endmacro -%}
+{% if trk and trk.rungs %}
+{% set cur = trk.rungs|selectattr('state', 'equalto', 'current')|first %}
+<section class="panel mt-2 trk" id="prTrack" aria-labelledby="trkTitle">
+  <div class="panel-pad">
+    <div class="trk-top">
+      <h2 class="trk-title" id="trkTitle" data-i18n="track.title">Where is my request?</h2>
+      <p class="trk-now" role="status">
+      {% if trk.state == 'complete' %}
+        <span data-i18n="track.complete">Fully approved</span>{% if trk.approved_on %} · {{ trk_date(trk.approved_on) }}{% endif %}
+      {% elif cur %}
+        <span data-i18n="track.at">At</span>
+        <b>{% for k in cur.stages %}{{ ' + ' if not loop.first }}{{ stage_label(k) }}{% endfor %}</b>
+        · <span class="trk-wait is-{{ cur.tone }}">{{ trk_dur(cur.waited_h) }}{% if cur.tone == 'crit' %} <span data-i18n="track.overdue">overdue</span>{% endif %}</span>
+        {% if trk.eta %}<span class="trk-eta">· <span data-i18n="track.eta">Expected approval</span> ≈ <b>{{ trk_date(trk.eta) }}</b></span>{% endif %}
+      {% endif %}
+      </p>
+      {% if trk.eta %}
+      <p class="trk-note" data-i18n="track.estimate">Estimate, from how long each step took on requests approved in the last 90 days.</p>
+      {% elif trk.state in ('draft', 'held', 'rejected', 'cancelled') %}
+      <p class="trk-note" data-i18n="track.why_{{ trk.state }}">{{ {'draft': 'Not submitted yet — the estimate starts once it is submitted.',
+          'held': 'On hold — the clock is stopped until it is resumed, so there is no estimate.',
+          'rejected': 'Sent back to the requester — no estimate until it is resubmitted.',
+          'cancelled': 'Cancelled — there is nothing left to wait for.'}[trk.state] }}</p>
+      {% endif %}
+    </div>
+    <ol class="trk-steps">
+    {% for r in trk.rungs %}
+      <li class="trk-step is-{{ r.state }}{{ ' is-' ~ r.tone if r.state == 'current' }}"{% if r.state == 'current' %} aria-current="step"{% endif %}>
+        <span class="trk-dot" aria-hidden="true">{% if r.state == 'done' %}✓{% elif r.state == 'rejected' %}✕{% else %}{{ loop.index }}{% endif %}</span>
+        <span class="trk-body">
+          <span class="trk-stage">{% for k in r.stages %}{{ ' + ' if not loop.first }}{{ stage_label(k) }}{% endfor %}</span>
+          <span class="trk-meta">
+          {%- if r.state == 'done' -%}
+            <span data-i18n="track.signed">Signed</span>{% if r.signed %} {{ trk_date(r.signed) }}{% endif %}{% if r.took_h is not none %} · <span data-i18n="track.took">took</span> {{ trk_dur(r.took_h) }}{% endif %}
+          {%- elif r.state == 'current' -%}
+            <span data-i18n="track.waiting">Waiting</span> {{ trk_dur(r.waited_h) }}
+          {%- elif r.state == 'rejected' -%}
+            <span data-i18n="track.sent_back">Sent back</span>
+          {%- elif r.expected -%}
+            <span data-i18n="track.expected">Expected</span> ≈ {{ trk_date(r.expected) }}
+          {%- else -%}
+            <span data-i18n="track.upcoming">Upcoming</span>
+          {%- endif -%}
+          </span>
+        </span>
+      </li>
+    {% endfor %}
+    </ol>
+  </div>
+</section>
+{% include "approvals/_track_js.html" %}
+{% endif %}
