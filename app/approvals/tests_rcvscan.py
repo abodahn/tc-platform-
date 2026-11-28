@@ -62,6 +62,10 @@ def test_pure():
     check(rcvscan.photo_kind(b"%PDF-1.7 not a photo") is None, "a PDF is not a photo")
     check(rcvscan.photo_kind(b"<svg onload=x>") is None, "an SVG is not a photo")
     check(rcvscan.photo_kind(b"") is None and rcvscan.photo_kind(None) is None, "empty is not a photo")
+    heads = [rcvscan.norm(h) for h in rcvscan._heads("Bearing 6204")]
+    check("BEARING" not in heads, "a generic first word is not a line code: %r" % heads)
+    check("SPR77" in [rcvscan.norm(h) for h in rcvscan._heads("SPR77 Needle bearing")],
+          "a first word with a digit still is")
 
 
 def test_js_mirror():
@@ -75,8 +79,13 @@ def test_js_mirror():
     rows = [{"codes": ["BRG6204"], "left": 0, "locked": False},
             {"codes": ["BRG6204", "B-2"], "left": 4, "locked": False},
             {"codes": ["DEAD1"], "left": 3, "locked": True},
-            {"codes": ["X1"], "left": 0, "locked": False}]
-    picks = ["brg 6204", "b-2", "dead1", "x1", "nope", ""]
+            {"codes": ["X1"], "left": 0, "locked": False},
+            {"codes": ["SPARE#12"], "left": 2, "locked": False},
+            {"codes": ["DUP"], "left": 1, "locked": False},
+            {"codes": ["DUP"], "left": 2, "locked": False}]
+    picks = ["brg 6204", "b-2", "dead1", "x1", "nope", "",
+             "https://lan-host:7000/maintenance/spares/12", "http://cloud.example/maintenance/spares/123",
+             "dup"]
     script = ("const m=require(%s);const V=%s;const R=%s;const P=%s;"
               "process.stdout.write(JSON.stringify({n:V.map(v=>m.rcvNorm(v)),"
               "p:P.map(p=>m.rcvPick(R,p))}));") % (
@@ -91,6 +100,9 @@ def test_js_mirror():
     check(p[2] == {"locked": True}, "a code only on a cancelled line is reported, not bumped")
     check(p[3] == {"index": 3}, "a fully received line still matches (over-delivery is recordable)")
     check(p[4] is None and p[5] is None, "an unknown or empty code matches nothing")
+    check(p[6] == {"index": 4}, "a spare's printed QR (profile URL, any host) matches its line")
+    check(p[7] is None, "spare 123's QR does not match spare 12")
+    check(p[8] == {"ambiguous": True}, "two outstanding lines with one code: ambiguous, nothing bumped")
 
 
 def _app():
@@ -182,6 +194,16 @@ def test_http():
             conn.close()
         check(codes[0] == "CAT-9001", "the catalogue item code comes first: %r" % codes)
         check("SPR-77" in codes, "the code at the head of the item text is matched too")
+
+        run("INSERT INTO mnt_spare_parts (code, name, qr_token) VALUES ('SP-0042','Belt','PQRSP-0042')")
+        sid = one("SELECT id FROM mnt_spare_parts WHERE code='SP-0042'")["id"]
+        conn = get_db()
+        try:
+            sc = rcvscan.line_codes(conn, [{"id": -1, "item": "Belt", "spare_id": sid}])[-1]
+        finally:
+            conn.close()
+        check("SP-0042" in sc and "PQRSP-0042" in sc and rcvscan.spare_key(sid) in sc,
+              "a spare line answers to its code, QR token and label key: %r" % sc)
 
         check(login("store") == "storekeeper", "logged in as the seeded storekeeper")
         html = cl.get("/procurement/pr/%s" % pr_id).get_data(as_text=True)

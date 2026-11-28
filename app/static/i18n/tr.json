@@ -3428,6 +3428,7 @@
   "qc.panel.plan": "AQL örnekleme kararı",
   "qc.panel.top_defects": "En çok hata — Pareto",
   "qc.panel.trend": "Son denetimler",
+  "rcvscan.ambiguous": "{code} birden fazla satırda var. Miktarı doğru satıra elle girin.",
   "rcvscan.cancelled": "{code} iptal edilmiş bir satırda, bu yüzden teslim alınamaz.",
   "rcvscan.code_ph": "Ürün kodu veya barkod",
   "rcvscan.denied": "Kamera erişimi engellendi. Tarayıcı ayarlarından bu site için kameraya izin verin veya kodu aşağıya yazın.",

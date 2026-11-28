@@ -3428,6 +3428,7 @@
   "qc.panel.plan": "AQL sampling decision",
   "qc.panel.top_defects": "Top defects — Pareto",
   "qc.panel.trend": "Recent inspections",
+  "rcvscan.ambiguous": "{code} is on more than one line. Enter the quantity on the right line by hand.",
   "rcvscan.cancelled": "{code} is on a cancelled line, so it cannot be received.",
   "rcvscan.code_ph": "Item code or barcode",
   "rcvscan.denied": "Camera access is blocked. Allow the camera for this site in your browser settings, or type the code below.",

@@ -23,32 +23,47 @@ def norm(code):
 
 def _heads(text):
     """The code at the head of a line's text, the '<code> — <name>' convention
-    the warehouse matcher also reads (warehouse.services._match_material)."""
+    the warehouse matcher also reads (warehouse.services._match_material). A
+    bare first word counts only when it has a digit: 'Bearing' or 'Oil' would
+    match every line that starts with it."""
     s = str(text or "").strip()
-    return (s, s.split("—")[0], s.split(" - ")[0], s.split(" ")[0])
+    w = s.split(" ")[0]
+    return (s, s.split("—")[0], s.split(" - ")[0], w if re.search(r"\d", w) else "")
+
+
+def spare_key(sid):
+    """The code a spare line answers to when its printed QR label is scanned: the
+    label holds the spare-profile URL (routes/maintenance.py qr), and rcvPick in
+    rcvscan.js turns any URL with /maintenance/spares/<id> into this key (the host
+    differs between LAN and cloud, so only the path counts)."""
+    return "SPARE#%s" % sid
 
 
 def line_codes(conn, items):
     """{line id: [normalised codes]}: the catalogue item code, the maintenance
-    spare code and the code at the head of the item text."""
+    spare code, QR token and label key, and the code at the head of the item text."""
     cat = {it.get("item_id") for it in items if it.get("item_id")}
     spr = {it.get("spare_id") for it in items if it.get("spare_id")}
 
-    def _codes(table, ids):
+    def _codes(table, ids, cols):
         if not ids:
             return {}
         ph = ",".join("?" for _ in ids)
         try:
-            return {r["id"]: r["code"] for r in conn.execute(
-                f"SELECT id, code FROM {table} WHERE id IN ({ph})", tuple(ids)).fetchall()}
+            return {r["id"]: [r[c] for c in cols] for r in conn.execute(
+                f"SELECT id, {', '.join(cols)} FROM {table} WHERE id IN ({ph})",
+                tuple(ids)).fetchall()}
         except Exception:      # noqa: BLE001 - module absent: no codes from it
             return {}
 
-    cat, spr = _codes("proc_items", cat), _codes("mnt_spare_parts", spr)
+    cat = _codes("proc_items", cat, ("code",))
+    spr = _codes("mnt_spare_parts", spr, ("code", "qr_token"))
     out = {}
     for it in items:
         seen = []
-        for c in (cat.get(it.get("item_id")), spr.get(it.get("spare_id")), *_heads(it.get("item"))):
+        sid = it.get("spare_id")
+        for c in (*cat.get(it.get("item_id"), ()), *spr.get(sid, ()),
+                  spare_key(sid) if sid else "", *_heads(it.get("item"))):
             c = norm(c)
             if c and c not in seen:
                 seen.append(c)

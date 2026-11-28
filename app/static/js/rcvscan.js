@@ -16,18 +16,26 @@
       .replace(GAP, "").toUpperCase();
   }
 
+  /* A spare's printed QR label holds its profile URL; any host, same path.
+     Mirrors rcvscan.spare_key on the server. */
+  var SPARE_URL = /\/MAINTENANCE\/SPARES\/(\d+)(?:[\/?#]|$)/;
+
   /* rows: [{codes: [...normalised], left: qty still to accept, locked: bool}].
      Returns {index} of the line to bump, {locked: true} when only a cancelled
-     line carries the code, or null when no line does. Two lines with one code:
-     the first that still has quantity outstanding wins. */
+     line carries the code, {ambiguous: true} when two lines still to receive
+     both carry it (guessing would book the wrong line), or null when no line
+     does. A fully received line only wins when no other line is outstanding. */
   function rcvPick(rows, value) {
     var v = rcvNorm(value), hits = [];
     if (!v) return null;
+    var spare = SPARE_URL.exec(v);
+    if (spare) v = "SPARE#" + spare[1];
     rows.forEach(function (r, i) { if (r.codes.indexOf(v) !== -1) hits.push(i); });
     if (!hits.length) return null;
     var open = hits.filter(function (i) { return !rows[i].locked; });
     if (!open.length) return { locked: true };
     var todo = open.filter(function (i) { return rows[i].left > 0; });
+    if (todo.length > 1 || (!todo.length && open.length > 1)) return { ambiguous: true };
     return { index: (todo.length ? todo : open)[0] };
   }
 
@@ -78,6 +86,7 @@
       var hit = rcvPick(rows(), code);
       if (!hit) { say(tr("rcvscan.unknown", "No line on this order has the code {code}.", { code: code }), "crit"); return; }
       if (hit.locked) { say(tr("rcvscan.cancelled", "{code} is on a cancelled line, so it cannot be received.", { code: code }), "warn"); return; }
+      if (hit.ambiguous) { trs.forEach(function (t) { t.classList.remove("rcv-hit"); }); say(tr("rcvscan.ambiguous", "{code} is on more than one line. Enter the quantity on the right line by hand.", { code: code }), "warn"); return; }
       var row = trs[hit.index], q = row.querySelector('input[name="recv_qty[]"]');
       q.value = String((parseFloat(q.value) || 0) + 1);
       trs.forEach(function (t) { t.classList.toggle("rcv-hit", t === row); });
@@ -100,7 +109,8 @@
     if (canScan) {
       btn.hidden = false;
     } else {
-      say(tr("rcvscan.manual_only", "Live scanning is not available in this browser. Type or paste the code."), "");
+      // static, data-i18n hint: app.js translates it once its dictionary loads
+      box.querySelector("[data-rcv-manual]").hidden = false;
     }
 
     function stop() {
@@ -163,6 +173,10 @@
       pmsg.className = "rcv-msg" + (tone ? " rcv-" + tone : "");
     }
 
+    var submits = Array.prototype.slice.call(form.querySelectorAll('button[type="submit"], input[type="submit"], button:not([type])'));
+    // While the photo shrinks the input still holds the full-size original: no submit.
+    function busy(on) { submits.forEach(function (b) { b.disabled = on; }); }
+
     function reset() {
       file.value = "";
       thumb.hidden = true;
@@ -202,13 +216,16 @@
       if (!f) { reset(); return; }
       if (!/^image\//.test(f.type)) { reset(); pSay(tr("rcvscan.photo_bad", "That file is not a photo. Choose a JPEG, PNG or WebP image."), "crit"); return; }
       pSay(tr("rcvscan.photo_busy", "Preparing the photo…"), "");
+      busy(true);
       shrink(f).then(function (b) {
+        busy(false);
         var out = new File([b], "delivery-note.jpg", { type: "image/jpeg" });
         var dt = new DataTransfer();
         dt.items.add(out);
         file.files = dt.files;
         ready(out);
       }).catch(function () {
+        busy(false);
         // Could not re-encode (old browser): send the original if it fits the limit.
         if (f.size <= MAX_BYTES && /^image\/(jpeg|png|webp)$/.test(f.type)) { ready(f); return; }
         reset();
