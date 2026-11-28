@@ -3166,6 +3166,7 @@
   "proc.sort.requester": "Talep eden (A–Z)",
   "proc.sort.dept": "Departman (A–Z)",
   "proc.sort.status": "Durum",
+  "proc.sort.waiting": "Bekleyen (aşamaya göre)",
   "proc.rfq.count_rule": "Yalnızca farklı tedarikçilerden, dosyası ekli teklifler sayılır.",
   "proc.waiting_for": "Bekleyen",
   "proc.waiting_hold": "Beklemede",

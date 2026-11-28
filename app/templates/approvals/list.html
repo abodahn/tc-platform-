@@ -101,7 +101,8 @@
                             ('date_desc', 'Request date — newest'), ('date_asc', 'Request date — oldest'),
                             ('value_desc', 'Highest value'), ('value_asc', 'Lowest value'),
                             ('priority', 'Most urgent first'), ('requester', 'Requester (A–Z)'),
-                            ('dept', 'Department (A–Z)'), ('status', 'Status')] %}
+                            ('dept', 'Department (A–Z)'), ('status', 'Status'),
+                            ('waiting', 'Waiting for (by stage)')] %}
           {% if value_sort or not k.startswith('value') %}
           <option value="{{ k }}" {{ 'selected' if f.sort == k }} data-i18n="proc.sort.{{ k }}">{{ lbl }}</option>
           {% endif %}
@@ -157,7 +158,7 @@
         {{ sorth('proc.requester', 'Requester', 'requester') }}
         {{ sorth('proc.dept', 'Department', 'dept') }}
         {{ sorth('proc.status', 'Status', 'status') }}
-        <th data-i18n="proc.waiting_for">Waiting for</th>
+        {{ sorth('proc.waiting_for', 'Waiting for', 'waiting') }}
         {% if value_sort %}{{ sorth('proc.total', 'Total', 'value_desc', 'value_asc', cls='pl-num') }}
         {% else %}<th class="pl-num" data-i18n="proc.total">Total</th>{% endif %}
         {{ sorth('proc.date', 'Date', 'date_desc', 'date_asc') }}

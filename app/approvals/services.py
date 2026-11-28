@@ -1418,6 +1418,14 @@ LIST_SORTS = {
     "requester": "LOWER(COALESCE(NULLIF(requester_name, ''), requester, '')) ASC, id DESC",
     "dept": "LOWER(COALESCE(department, '')) ASC, id DESC",
     "status": "status ASC, id DESC",
+    # Where the request waits: pending rungs in ladder order (the earliest stage
+    # of the current rung), then on hold, back with the requester, the rest.
+    "waiting": ("CASE WHEN status = 'pending' AND COALESCE(hold_reason, '') <> '' THEN 100 "
+                "WHEN status = 'pending' THEN COALESCE((SELECT MIN(CASE s.stage "
+                + " ".join("WHEN '%s' THEN %d" % (st, n) for n, st in enumerate(C.LADDER_RANK))
+                + " ELSE 50 END) FROM pr_steps s WHERE s.pr_id = pr_requests.id "
+                "AND s.status = 'pending' AND s.seq = pr_requests.current_seq), 99) "
+                "WHEN status IN ('draft', 'rejected') THEN 200 ELSE 300 END, id DESC"),
 }
 
 

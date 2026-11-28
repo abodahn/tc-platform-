@@ -85,6 +85,13 @@ def run():
                 w.get(ids["hold"], {}).get("kind") == "hold"
                 and w.get(ids["requester"], {}).get("kind") == "requester")
             stage_key = ws["stages"][0][0]
+            # Sort by "Waiting for": pending in ladder order, then hold, requester, the rest.
+            from app.approvals import constants as C
+            got = [p["id"] for p in svc.list_prs(sort="waiting") if p["id"] in ids.values()]
+            pend = sorted(("sign", "nobody"), key=lambda k: (
+                C.LADDER_RANK.index(stage_key if k == "sign" else "item_control"), -ids[k]))
+            want = [ids[k] for k in pend + ["hold", "requester", "approved"]]
+            chk("sort by waiting: ladder order, then hold, requester, closed", got == want, (got, want))
 
         def row(html, pid):
             i = html.find('class="pl-link nw" href="/procurement/pr/%d"' % pid)
@@ -108,6 +115,7 @@ def run():
             chk("%s nobody state in the critical colour" % who,
                 'class="pl-nobody" data-i18n="proc.waiting_nobody"' in row(html, ids["nobody"])
                 and 'data-i18n="proc.analytics.stg.item_control"' in row(html, ids["nobody"]))
+            chk("%s Waiting-for header sorts" % who, "sort=waiting" in html)
             chk("%s on hold" % who, 'data-i18n="proc.waiting_hold"' in row(html, ids["hold"]))
             chk("%s back with the requester, no name in the chip" % who,
                 '<span class="tag" data-i18n="proc.waiting_requester">Requester</span>'
