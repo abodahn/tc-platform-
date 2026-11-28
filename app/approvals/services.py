@@ -484,14 +484,26 @@ def _prompt_rung(conn, pr, rows, message, exclude=(), alerted=()):
         targets |= people
         if not people and r["stage"] not in alerted:
             orphan.append(r["stage"])
-    notify_users(conn, targets - set(exclude), "warning", "New request to sign", message,
-                 link=_pr_link(pr["id"]))
+    targets -= set(exclude)
+    _sign_prompt(conn, targets, message, pr["id"])
     _alert_no_signer(conn, pr, orphan)
     try:   # a Finance rung is now current: tell it about a cheaper market offer
         from app.approvals import market_check
         market_check.on_rung(conn, pr, rows)
     except Exception:
         pass
+    return targets
+
+
+def _sign_prompt(conn, users, message, pr_id):
+    """'New request to sign': the bell row plus ONE branded HTML email per reader
+    language, both opening the signature panel (?sign=1). Signing still needs the
+    login and the normal signature step; the link only scrolls to it."""
+    users = {u for u in users if u}
+    link = _sign_link(pr_id)
+    notify_users(conn, users, "warning", "New request to sign", message, link=link, email=False)
+    from app.approvals import reminder_emails as RE
+    _remind_email(conn, users, lambda lang, url: RE.sign_prompt(lang, message, url), link=link)
 
 
 def _alert_no_signer(conn, pr, stages):
@@ -536,13 +548,18 @@ def _clear_sign_prompts(conn, pr, steps, keep=()):
         return
     ph = ",".join(["?"] * len(users))
     conn.execute(
-        f"UPDATE notifications SET is_read=1 WHERE module='procurement' AND link=? "
+        f"UPDATE notifications SET is_read=1 WHERE module='procurement' AND link IN (?,?) "
         f"AND COALESCE(is_read,0)=0 AND title IN (?,?,?) AND target_user IN ({ph})",
-        (_pr_link(pr["id"]),) + _SIGN_PROMPTS + tuple(users))
+        (_pr_link(pr["id"]), _sign_link(pr["id"])) + _SIGN_PROMPTS + tuple(users))
 
 
 def _pr_link(pr_id):
     return f"/procurement/pr/{pr_id}"
+
+
+def _sign_link(pr_id):
+    """A sign prompt's link: the detail page opened at the signature panel."""
+    return _pr_link(pr_id) + "?sign=1"
 
 
 def _requester_people(conn, pr):
@@ -2882,7 +2899,7 @@ def _withdraw_signatures_on_changed_terms(conn, pr, before, uname, ip, why):
     notify_users(conn, reapproval_users, "warning",
                  "Re-approval needed on %s" % (pr["pr_no"] or "a request"),
                  "The commercial terms changed after you approved, so your approval "
-                 "was withdrawn and is needed again.", link=_pr_link(pr["id"]))
+                 "was withdrawn and is needed again.", link=_sign_link(pr["id"]))
     return len(steps)
 
 
@@ -3411,11 +3428,14 @@ def send_back(pr_id, to_seq, reason, user, ip=None):
         conn.execute("UPDATE pr_steps SET activated_at=? WHERE pr_id=? AND seq=?",
                      (_now(), pr_id, to_seq))
         _clear_sign_prompts(conn, pr, cur)
-        _alert_no_signer(conn, pr, [r["stage"] for r in conn.execute(
-            "SELECT * FROM pr_steps WHERE pr_id=? AND seq=?", (pr_id, to_seq)).fetchall()
-            if not _step_signers(conn, pr, r)])
 
         uname = (user or {}).get("username") or "system"
+        # the reopened rung is a sign prompt (Sign now, ?sign=1) — also alerts a signerless rung
+        prompted = _prompt_rung(conn, pr, conn.execute(
+            "SELECT * FROM pr_steps WHERE pr_id=? AND seq=?", (pr_id, to_seq)).fetchall(),
+            "%s was sent back to you for %s by %s: %s" % (
+                pr["pr_no"] or "A request", stage_label(target["stage"]), uname, reason),
+            exclude=(uname,))
         lost = [r for r in reopened if r["approver_user"]]
         audit(conn, pr_id, uname, "sent_back",
               "Sent back from %s to %s — %s%s"
@@ -3424,8 +3444,9 @@ def send_back(pr_id, to_seq, reason, user, ip=None):
                   " | withdrawn: " + ", ".join("%s (%s)" % (stage_label(r["stage"]),
                                                            r["approver_user"])
                                                for r in lost))), ip)
-        notify_users(conn, [r["approver_user"] for r in lost if r["approver_user"]]
-                     + list(_requester_people(conn, pr)), "warning",
+        # one notice per person: whoever got the sign prompt above is not told twice
+        notify_users(conn, {r["approver_user"] for r in lost if r["approver_user"]}
+                     .union(_requester_people(conn, pr)) - prompted, "warning",
                      "Sent back: %s" % (pr["pr_no"] or "a request"),
                      "%s sent this back to %s: %s" % (uname, stage_label(target["stage"]),
                                                       reason),
@@ -8522,7 +8543,7 @@ def run_escalations():
             if hrs is None:
                 continue
             from app.approvals import reminder_emails as RE
-            link = _pr_link(pr["id"])
+            link, sign = _pr_link(pr["id"]), _sign_link(pr["id"])
             lvl1 = not step["escalated"] and hrs > C.SLA_HOURS_PER_STAGE
             lvl2 = step["escalated2_at"] is None and hrs > 2 * C.SLA_HOURS_PER_STAGE
             # signer reminder emails: never while ON HOLD (the wait is deliberate)
@@ -8543,14 +8564,14 @@ def run_escalations():
                 turn = _step_notify(conn, pr, step, cache)
                 notify_users(conn, turn or _proc_admins(conn), "warning", "Approval overdue",
                              f"{pr['pr_no']} has waited {round(hrs)}h at {stage_label(step['stage'])}.",
-                             link=link, email=not turn)
+                             link=sign if turn else link, email=not turn)
                 # the signer gets ONE email for this event: the HTML reminder (none
                 # when day 4 fires in this same run — that email supersedes it)
                 if turn and mail_ok and not lvl2:
                     chain = list(dict.fromkeys(s["stage"] for s in later))
                     _remind_email(conn, turn, lambda lang, url: RE.day2(
                         lang, pr["pr_no"], pr["title"], step["stage"], chain, url),
-                        important=True, link=link)
+                        important=True, link=sign)
                 n += 1
             # ---- level 2: > 2x SLA (once, keyed on escalated2_at) ----
             if lvl2:
@@ -8565,7 +8586,7 @@ def run_escalations():
                 msg = (f"{pr['pr_no']} has waited {round(hrs)}h at "
                        f"{stage_label(step['stage'])} — management attention needed.")
                 notify_users(conn, signers, "critical", "Approval overdue (level 2)", msg,
-                             link=link, email=False)
+                             link=sign, email=False)
                 notify_users(conn, set(_proc_admins(conn)) - signers, "critical",
                              "Approval overdue (level 2)", msg, link=link)
                 if mail_ok:
@@ -8588,7 +8609,7 @@ def run_escalations():
                             lang, pr["pr_no"], pr["title"], step["stage"], days, url), link=link)
                     _remind_email(conn, turn, lambda lang, url: RE.day4(
                         lang, pr["pr_no"], pr["title"], step["stage"], days, told, url),
-                        important=True, link=link)
+                        important=True, link=sign)
                 n += 1
         conn.commit()
     finally:

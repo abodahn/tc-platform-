@@ -61,11 +61,16 @@ def current_user():
     return g.user
 
 
+def _here():
+    """This page as a login `next`, query kept (a ?sign=1 link lands back on it)."""
+    return request.full_path if request.query_string else request.path
+
+
 def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
         if not current_user():
-            return redirect(url_for("auth.login", next=request.path))
+            return redirect(url_for("auth.login", next=_here()))
         return view(*args, **kwargs)
     return wrapped
 
@@ -76,7 +81,7 @@ def permission_required(*permissions):
         def wrapped(*args, **kwargs):
             user = current_user()
             if not user:
-                return redirect(url_for("auth.login", next=request.path))
+                return redirect(url_for("auth.login", next=_here()))
             if not any(user_has_permission(user, permission) for permission in permissions):
                 abort(403)
             return view(*args, **kwargs)

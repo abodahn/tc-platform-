@@ -100,7 +100,7 @@ def run():
                        (since,)):
                 assert r["target_user"], r
                 if pid is not None:
-                    assert r["link"] == svc._pr_link(pid), r
+                    assert r["link"] in (svc._pr_link(pid), svc._sign_link(pid)), r
                 key = (r["title"], r["target_user"])
                 assert key not in seen, ("duplicate", key)
                 seen.add(key)
@@ -250,14 +250,14 @@ def run():
         pd, _ = new_pr("Cancel pending")
         prompted = {r["target_user"] for r in q(
             "SELECT target_user FROM notifications WHERE link=? AND title='New request to sign'",
-            (svc._pr_link(pd),))}
+            (svc._sign_link(pd),))}
         assert {"n2_warehouse", "n2_store2"} <= prompted, prompted
         m = mark()
         ok, msg = svc.cancel_pr(pd, buyer, is_purchasing=True)
         assert ok, msg
         assert event(m, pd) == {"Request cancelled": (req | prompted) - {buyer["username"]}}
         assert not q("SELECT id FROM notifications WHERE link=? AND title='New request to sign' "
-                     "AND COALESCE(is_read,0)=0", (svc._pr_link(pd),))
+                     "AND COALESCE(is_read,0)=0", (svc._sign_link(pd),))
         pd2, _ = new_pr("Cancel own")
         m = mark()
         assert svc.cancel_pr(pd2, reqr) == (True, "")

@@ -181,7 +181,7 @@ def run():
             return {a.strip() for a in str(m["To"]).split(",")}
 
         def bells(pid, title, user=None):
-            sql, a = "SELECT * FROM notifications WHERE link=? AND title=?", [svc._pr_link(pid), title]
+            sql, a = "SELECT * FROM notifications WHERE link IN (?,?) AND title=?", [svc._pr_link(pid), svc._sign_link(pid), title]
             if user:
                 sql, a = sql + " AND target_user=?", a + [user]
             return q(sql, a)
@@ -208,8 +208,8 @@ def run():
                f"at Warehouse. Every day it waits holds up the people after you: ")
         ok("bold key sentence in the HTML", "<b>" + key in h, h[:400])
         ok("next stages listed in order", "Warehouse Manager → Procurement Manager → " in h)
-        ok("Open the request button with the public link",
-           "Open the request" in h and f"https://portal.example.test{svc._pr_link(p1)}" in h)
+        ok("Sign now button with the public ?sign=1 link",
+           "Sign now" in h and f"https://portal.example.test{svc._sign_link(p1)}" in h)
         ok("plain-text fallback carries the sentence", key in text_of(m))
         ok("bell still created for the signer", bells(p1, "Approval overdue", "rm_warehouse"))
         ok("requester never emailed", not any("rm_req@example.test" in to(x) for x in sent))

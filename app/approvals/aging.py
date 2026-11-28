@@ -286,7 +286,7 @@ def run_aging_alerts():
                 conn, fresh, "warning", "Approval waiting %d days" % days,
                 "%s has been waiting %d days for your %s signature — %s."
                 % (r["pr_no"], days, label, r["title"] or "no title"),
-                link=svc._pr_link(r["pr_id"]))
+                link=svc._sign_link(r["pr_id"]))
             for u in fresh:
                 svc.audit(conn, r["pr_id"], "system", "aging_alert",
                           _alert_stamp(r["step_id"], u))

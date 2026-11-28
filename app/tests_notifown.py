@@ -169,8 +169,8 @@ def run():
 
         def prompted(pid, title="New request to sign"):
             return {r["target_user"] for r in c.execute(
-                "SELECT target_user FROM notifications WHERE link=? AND title=?",
-                (svc._pr_link(pid), title)).fetchall()}
+                "SELECT target_user FROM notifications WHERE link IN (?,?) AND title=?",
+                (svc._pr_link(pid), svc._sign_link(pid), title)).fetchall()}
 
         def stage(pid):
             return c.execute("SELECT s.stage FROM pr_steps s JOIN pr_requests p ON p.id=s.pr_id "

@@ -29,8 +29,12 @@ def _chain(stages, lang):
     return (" ← " if lang == "ar" else " → ").join(names)
 
 
-def _build(lang, subject, heading, sentence, url, extra=""):
-    cta = _i(lang, "Open the request", "افتح الطلب", "Talebi aç")
+def _sign_cta(lang):
+    return _i(lang, "Sign now", "وقّع الآن", "Şimdi imzala")
+
+
+def _build(lang, subject, heading, sentence, url, extra="", cta=None):
+    cta = cta or _i(lang, "Open the request", "افتح الطلب", "Talebi aç")
     body = (f'<p style="font-size:16px;line-height:1.6;margin:0 0 12px"><b>{escape(sentence)}</b></p>'
             + (f"<p>{escape(extra)}</p>" if extra else ""))
     if not url:
@@ -64,7 +68,7 @@ def day2(lang, pr_no, title, stage, later_stages, url):
                  f"İşlem gerekli: {pr_no} 2 günden fazladır sizde bekliyor")
     heading = _i(lang, "Approval waiting for more than 2 days", "موافقة متأخرة أكتر من يومين",
                  "Onay 2 günden fazladır bekliyor")
-    return _build(lang, subject, heading, sentence, url)
+    return _build(lang, subject, heading, sentence, url, cta=_sign_cta(lang))
 
 
 def day4(lang, pr_no, title, stage, days, informed_stages, url):
@@ -89,7 +93,7 @@ def day4(lang, pr_no, title, stage, days, informed_stages, url):
                  f"Acil: {pr_no} {days} gündür sizde bekliyor")
     heading = _i(lang, f"Approval waiting {days} days", f"موافقة متأخرة {days} أيام",
                  f"Onay {days} gündür bekliyor")
-    return _build(lang, subject, heading, sentence, url)
+    return _build(lang, subject, heading, sentence, url, cta=_sign_cta(lang))
 
 
 def heads_up(lang, pr_no, title, stage, days, url):
@@ -102,3 +106,11 @@ def heads_up(lang, pr_no, title, stage, days, url):
     heading = _i(lang, "A request coming to you is held up", "طلب جاي لك متأخر",
                  "Size gelecek bir talep bekliyor")
     return _build(lang, subject, heading, sentence, url)
+
+
+def sign_prompt(lang, message, url):
+    """'New request to sign' (whose turn it is): the bell's own text in `lang`,
+    with a Sign now button to the signature panel."""
+    from app.approvals.notif_text import localise
+    title, msg = localise("New request to sign", message, lang)
+    return _build(lang, "[TC Platform] " + title, title, msg, url, cta=_sign_cta(lang))

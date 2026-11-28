@@ -205,7 +205,7 @@ with app.app_context():
     ok("now at item_control", current(pm)["stage"] == "item_control")
     ok("controller is told 'New request to sign'", conn.execute(
         "SELECT 1 FROM notifications WHERE target_user='ic.ctl_m' AND title='New request to sign' "
-        "AND link=?", ("/procurement/pr/%d" % pm,)).fetchone() is not None)
+        "AND link=?", ("/procurement/pr/%d?sign=1" % pm,)).fetchone() is not None)
     ok("it is in the controller's queue",
        [p["id"] for p in svc.my_queue(ctl_m)] == [pm] and svc.my_queue(ctl_m)[0]["_stage"] == "item_control")
     ok("...not in the warehouse manager's", pm not in [p["id"] for p in svc.my_queue(whm)])
@@ -343,7 +343,7 @@ with app.app_context():
         s for s in steps(pm) if s["stage"] == "item_control")["approver_user"] == "ic.ctl_m")
     ok("...the new person is told and can sign", conn.execute(
         "SELECT 1 FROM notifications WHERE target_user='ic.ctl_x' AND link=?",
-        ("/procurement/pr/%d" % pr_,)).fetchone() is not None
+        ("/procurement/pr/%d?sign=1" % pr_,)).fetchone() is not None
        and svc.act_on_step(pr_, ctl_x, "approve") == (True, "advanced"))
     ok("...the old one no longer can (new request)", (lambda p: (
         svc.act_on_step(p, store, "approve"),

@@ -74,7 +74,7 @@ def run():
                 c.close()
 
         def rows(pid, title=None, user=None):
-            sql, a = "SELECT * FROM notifications WHERE link=?", [svc._pr_link(pid)]
+            sql, a = "SELECT * FROM notifications WHERE link IN (?,?)", [svc._pr_link(pid), svc._sign_link(pid)]
             if title:
                 sql, a = sql + " AND title=?", a + [title]
             if user:
