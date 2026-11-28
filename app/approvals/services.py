@@ -3591,9 +3591,11 @@ def _reescalate_dual_role(conn, pr_id, pr, seq):
     return escalated
 
 
-def act_on_step(pr_id, user, decision, comment=None, ip=None):
+def act_on_step(pr_id, user, decision, comment=None, ip=None, nv_review=None):
     """Approve or reject the PR's current pending step.
-    decision in {'approve','reject'}. Returns (ok, msg)."""
+    decision in {'approve','reject'}. Returns (ok, msg).
+    nv_review: {"checks": [...], "note": str}, the new-supplier checklist
+    (new_vendor.py), required only where that control asks for it."""
     conn = get_db()
     try:
         pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
@@ -3765,6 +3767,18 @@ def act_on_step(pr_id, user, decision, comment=None, ip=None):
             if not ok_bc:
                 return False, bc_msg
 
+        # Control D: a first order from a new supplier at or above
+        # newvendor_review_egp is signed at the first finance rung only with the
+        # new-supplier checklist ticked (new_vendor.py).
+        nv = nv_note = None
+        if decision == "approve":
+            from app.approvals import new_vendor as NV
+            nv = NV.required_at(conn, pr, step)
+            if nv:
+                ok_nv, _nv_keys, nv_note = NV.parse_answers(nv_review)
+                if not ok_nv:
+                    return False, "newvendor_review_required"
+
         sig_png, sig_name = _user_sig(uname)
         now = _now()
         # lock the request row before any pr_steps row: the order backfill takes
@@ -3813,6 +3827,9 @@ def act_on_step(pr_id, user, decision, comment=None, ip=None):
             return False, "not_pending"
         _record_sign_event(conn, pr, step, act, uname,
                            sig_name or user.get("full_name") or uname, now, ip)
+        if nv:
+            NV.record(conn, pr, step, nv, uname, sig_name or user.get("full_name") or uname,
+                      nv_note, now, ip)
         audit(conn, pr_id, uname, C.STEP_ACTION_PAST[act],
               f"{stage_label(step['stage'])} {C.STEP_ACTION_PAST[act]} "
               f"({C.STEP_ACTION_CODE[act]}) — {C.STEP_ACTION_WHY[act]}"

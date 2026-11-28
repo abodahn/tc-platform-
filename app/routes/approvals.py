@@ -1525,6 +1525,8 @@ def detail(pr_id):
                            # price / stock ceiling. Fails soft — a grading error
                            # must never take the request page down with it.
                            deviation=_deviation_context(pr_id, pr),
+                           # Control D: new supplier + large first order.
+                           newvendor=_newvendor_context(pr, bundle, actionable, money),
                            # Audit 3.4-b9b: the record's own retention date, and
                            # whether it has passed. Shown on every request, not
                            # only the eligible ones — "kept until 2031" is the
@@ -1920,6 +1922,31 @@ def delete_quote(pr_id, quote_id):
     return redirect(url_for("approvals.detail", pr_id=pr_id))
 
 
+def _newvendor_context(pr, bundle, actionable, money):
+    """Control D (new_vendor.py) for the request page, or None when every
+    supplier has history. Fails soft: act_on_step still enforces the control."""
+    from app.approvals import new_vendor as NV
+    try:
+        conn = get_db()
+        try:
+            a = NV.assess(conn, pr, items=bundle["items"])
+            if not a["new"]:
+                return None
+            open_a = NV.open_review(conn, pr, a)
+            return {"new": a["new"], "flagged": bool(a["flagged"]), "threshold": a["threshold"],
+                    "open": bool(open_a),
+                    "required_here": bool(open_a and actionable
+                                          and actionable["stage"] in NV.FINANCE_STAGES),
+                    "reviews": NV.reviews(conn, pr["id"]), "checks": NV.CHECKS,
+                    "show_value": bool(money)}
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001 — fail soft, but never in silence
+        current_app.logger.warning("new-supplier panel unavailable for PR %s: %s",
+                                   pr.get("id"), exc)
+        return None
+
+
 def _deviation_context(pr_id, pr):
     """DOAM §4.4 grading for one request, or None when there is nothing to show
     (an unpriced request, or every line on plan)."""
@@ -2281,6 +2308,10 @@ APPROVE_REFUSALS = {
                                "requires a written justification memo before it "
                                "is signed — record it in the Coverage check / "
                                "Deviation from plan panel.",
+    "newvendor_review_required": "This is the first order from a new supplier and "
+                                 "it is above the review amount. Tick every check "
+                                 "in the New supplier review box above the sign "
+                                 "button, then sign.",
     "business_case_required": "Above 10,000,000 EGP the DOAM requires a written "
                               "business case before this request is signed. "
                               "Record it first.",
@@ -2321,7 +2352,9 @@ APPROVE_REFUSALS = {
 def approve(pr_id):
     ok, msg = svc.act_on_step(pr_id, _u(), "approve",
                               comment=request.form.get("comment", "").strip() or None,
-                              ip=_ip())
+                              ip=_ip(),
+                              nv_review={"checks": request.form.getlist("nv_check"),
+                                         "note": request.form.get("nv_note", "")})
     if not ok:
         flash(APPROVE_REFUSALS.get(_code(msg), f"Could not approve ({msg})."),
               "error")
@@ -3036,9 +3069,24 @@ def vendors():
     from app.approvals import vendors as V
     return render_template("approvals/vendors.html", active="proc_vendors",
                            money_full=(svc.money_view(_u()) == "full"),
+                           first_orders=_first_orders(),
                            can_manage=user_can("proc_purchasing"),
                            **V.page_context(svc.list_vendors(active_only=False),
                                             request.args, _u()))
+
+
+def _first_orders():
+    """Control D: {supplier name key: [pr_no]} still owing the new-supplier review."""
+    from app.approvals import new_vendor as NV
+    try:
+        conn = get_db()
+        try:
+            return NV.pending_first_orders(conn)
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001
+        current_app.logger.warning("first-order flags unavailable: %s", exc)
+        return {}
 
 
 @bp.route("/vendors", methods=["POST"])

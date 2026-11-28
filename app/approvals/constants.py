@@ -1554,6 +1554,10 @@ WORKFLOW_SETTINGS = {
     # its LANDED unit cost (price + its share of freight, duty, clearance ...)
     # instead of the purchase price. OFF by default: stock valuation is unchanged.
     "landed_cost_to_stock": {"kind": "bool", "default": False},
+    # Control D (new_vendor.py): a first order from a new supplier at or above
+    # this committed EGP value (VAT + FX included) needs the first finance
+    # signer's extra review. 0 = every first order.
+    "newvendor_review_egp": {"kind": "num", "min": 0, "default": 50000.0},
 }
 
 # All rungs are always required; governance offers no amount-threshold knobs.

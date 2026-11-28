@@ -417,6 +417,7 @@
 
 {% with cm_where = 'top' %}{% include "approvals/_comments.html" %}{% endwith %}
 {% include "approvals/_vendor_flags.html" %}
+{% include "approvals/_newvendor.html" %}
 
 <!-- Action box (only when the current user can act on the active step) -->
 {% if actionable and not pr.hold_reason %}
@@ -435,6 +436,21 @@
     {% endif %}
     <form method="post" action="{{ url_for('approvals.approve', pr_id=pr.id) }}" id="prApprove">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      {#- Control D: required ticks, so the browser stops an unticked press
+          (the phone dock submits this same form); act_on_step refuses it too. -#}
+      {% if newvendor and newvendor.required_here %}
+      <fieldset class="qf-grp nv-review" id="nvReview">
+        <legend data-i18n="newvendor.review_title">New supplier review</legend>
+        <p class="muted nv-why" data-i18n="newvendor.review_why">This is the first order with this supplier and it is above the review amount. Confirm each check before you sign.</p>
+        {% for key, label in newvendor.checks %}
+        <label class="nv-check"><input type="checkbox" name="nv_check" value="{{ key }}" required>
+          <span data-i18n="newvendor.check_{{ key }}">{{ label }}</span></label>
+        {% endfor %}
+        <div class="field"><label for="nvNote" data-i18n="newvendor.note">Review note (optional)</label>
+          <textarea id="nvNote" name="nv_note" rows="2" maxlength="500"
+                    placeholder="What did you check, and with whom?" data-i18n-ph="newvendor.note_ph"></textarea></div>
+      </fieldset>
+      {% endif %}
       <div class="field"><label data-i18n="proc.comment">Comment (optional)</label>
         <input name="comment" autocomplete="off" placeholder="Add a note to your approval…"></div>
       <div class="flex gap wrap">
@@ -2579,7 +2595,7 @@
     <ul class="tl">
       {% for e in b.events %}
       <li{% if e.action == 'signed_in_place' %} style="color:var(--warn)"{% endif %}>
-        <div class="tl-act">{% if e.action == 'signed_in_place' %}&#9888; <span data-i18n="proc.in_place_tag">Super admin signed in place of</span>{% elif proc_i18n_has('proc.audit.' ~ e.action) %}<span data-i18n="proc.audit.{{ e.action }}">{{ e.action|replace('_',' ')|title }}</span>{% else %}{{ e.action|replace('_',' ')|title }}{% endif %}{% if e.detail and (money_full or (money and e.action not in ('invoice_added','payment','debit_note_settled'))) %} — <span style="font-weight:400">{{ e.detail }}</span>{% endif %}</div>
+        <div class="tl-act">{% if e.action == 'signed_in_place' %}&#9888; <span data-i18n="proc.in_place_tag">Super admin signed in place of</span>{% elif e.action == 'newvendor_review' %}<span data-i18n="newvendor.audit">New supplier review</span>{% elif proc_i18n_has('proc.audit.' ~ e.action) %}<span data-i18n="proc.audit.{{ e.action }}">{{ e.action|replace('_',' ')|title }}</span>{% else %}{{ e.action|replace('_',' ')|title }}{% endif %}{% if e.detail and (money_full or (money and e.action not in ('invoice_added','payment','debit_note_settled'))) %} — <span style="font-weight:400">{{ e.detail }}</span>{% endif %}</div>
         <div class="tl-meta">{{ e.actor }} · {{ (e.created_at or '')[:16] }}</div>
       </li>
       {% endfor %}

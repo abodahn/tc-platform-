@@ -112,7 +112,9 @@ def run():
             st = stage_now(pr_id)
             if st is None:
                 break
-            ok, msg = svc.act_on_step(pr_id, signer[st], "approve")
+            # a first order from a new supplier: the finance rung ticks the checklist (new_vendor.py)
+            ok, msg = svc.act_on_step(pr_id, signer[st], "approve", nv_review={
+                "checks": ["registration", "contact", "price"]})
             if not ok and msg == "needs_quotes":
                 if quoted[0]:
                     break            # quotes added and still refused: report it

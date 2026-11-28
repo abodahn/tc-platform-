@@ -289,6 +289,10 @@ MESSAGES = {
         "ar": "فوق 10,000,000 EGP يطلب الـ DOAM دراسة جدوى مكتوبة قبل توقيع هذا الطلب. سجّلها أولًا.",
         "tr": "10.000.000 EGP üzerinde DOAM, bu talep imzalanmadan önce yazılı bir iş gerekçesi ister. Önce kaydedin.",
     },
+    "This is the first order from a new supplier and it is above the review amount. Tick every check in the New supplier review box above the sign button, then sign.": {
+        "ar": "ده أول طلب من مورد جديد وقيمته فوق مبلغ المراجعة. علّم على كل البنود في خانة «مراجعة المورد الجديد» اللي فوق زرار التوقيع، وبعدين وقّع.",
+        "tr": "Bu, yeni bir tedarikçiden ilk sipariş ve inceleme tutarının üzerinde. İmza düğmesinin üstündeki Yeni tedarikçi incelemesi kutusundaki her maddeyi işaretleyin, sonra imzalayın.",
+    },
     "Added. %d request line(s) now point at it.": {
         "ar": "تمت الإضافة. %d من بنود الطلب مرتبطة به الآن.",
         "tr": "Eklendi. %d talep satırı artık buna bağlı.",
