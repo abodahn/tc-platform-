@@ -315,6 +315,81 @@ def run():
         chk("the threshold is on the Workflow & Governance screen", "newvendor_review_egp" in html
             and "New supplier: extra Finance review from (EGP)" in html)
 
+        # ---- 8. review fixes --------------------------------------------------------------
+        print("8. no false alarms")
+        ret, _ = make("Retired Co", 1000)
+        set_status(ret, "closed")
+        conn = get_db()
+        conn.execute("UPDATE pr_requests SET is_active=0 WHERE id=?", (ret,))   # dispose_pr
+        conn.commit()
+        conn.close()
+        rn, _ = make("Retired Co", 80000)
+        chk("a closed order retired after retention still counts", not assess(rn)["new"])
+        tr, _ = make("İpek Tekstil", 1000)
+        set_status(tr, "closed")
+        tr2, _ = make("İPEK  tekstil", 80000)
+        chk("non-ASCII first word ('İpek') still finds its history", not assess(tr2)["new"])
+        conn = get_db()
+        kn, _ids = NV.known_suppliers(conn, a, keys=["nile tex", "nobody here co"])
+        conn.close()
+        chk("history looked up for this request's suppliers only",
+            kn == {"nile tex"}, sorted(kn))
+
+        # a vendor-master edit once no finance rung is left to sign
+        conn = get_db()
+        conn.execute("INSERT INTO proc_vendors (name, phone, status, is_active, created_at) "
+                     "VALUES ('Edit Late Co','0100','approved',1,'2026-01-01')")
+        conn.commit()
+        conn.close()
+        el, _ = make("Edit Late Co", 70000)
+        for _ in range(20):
+            pr, steps = look(el)
+            if pr["status"] != "pending" or not any(
+                    s["stage"] in NV.FINANCE_STAGES and s["status"] == "pending" for s in steps):
+                break
+            s = next(s for s in steps if s["seq"] == pr["current_seq"] and s["status"] == "pending")
+            ok, msg = svc.act_on_step(el, signer[s["stage"]], "approve", nv_review=ALL)
+            assert ok, (s["stage"], msg)
+
+        def owes(pid):
+            conn = get_db()
+            try:
+                conn.execute("UPDATE proc_vendors SET phone=phone||'9' WHERE name='Edit Late Co'")
+                conn.commit()
+                pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pid,)).fetchone()
+                return bool(NV.open_review(conn, pr)), "edit late co" in NV.pending_first_orders(conn)
+            finally:
+                conn.close()
+        if look(el)[0]["status"] == "pending":
+            chk("master edit after every finance rung signed: no review owed",
+                owes(el) == (False, False), look(el)[0]["current_seq"])
+        set_status(el, "approved")
+        chk("...nor on an approved request", owes(el) == (False, False))
+
+        # 'Done' belongs to the supplier that was reviewed
+        sw, sw_line = make("Switch A Co", 70000)
+        step = sign_until(sw, first_fin["stage"])
+        ok, msg = svc.act_on_step(sw, signer[step["stage"]], "approve", nv_review=ALL)
+        chk("Switch A Co reviewed", ok, msg)
+        ok, msg = svc.price_pr(sw, {sw_line: 30000}, {"vendor": "Switch B Co", "currency": "EGP",
+                                                      "tax_rate": 0, "payment_condition": "Net 30"},
+                               signer["purchasing"])
+        chk("switched to Switch B Co at 30,000", ok, msg)
+        fin_cl = app.test_client()
+        with fin_cl.session_transaction() as session:
+            session["uid"], session["ep"] = signer[step["stage"]]["id"], 0
+        html = get(fin_cl, "/procurement/pr/%d" % sw).get_data(as_text=True)
+        chk("B below the amount: 'Not needed', not A's 'Done'",
+            "newvendor.st_below" in html and "newvendor.st_done" not in html)
+
+        # Vendors page money gate
+        out_cl = app.test_client()
+        with out_cl.session_transaction() as session:
+            session["uid"], session["ep"] = outsider["id"], 0
+        r = get(out_cl, "/procurement/vendors")
+        chk("no-money viewer: no first-order flag on the Vendors page",
+            'data-i18n="newvendor.first_pending"' not in r.get_data(as_text=True), r.status_code)
+
     print("PASS" if OK[0] else "FAIL")
     return OK[0]
 

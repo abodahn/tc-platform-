@@ -24,7 +24,7 @@
       <div><dt data-i18n="newvendor.review_from">Extra review from</dt>
         <dd><bdi dir="ltr">{{ '{:,.0f}'.format(newvendor.threshold) }} EGP</bdi></dd></div>
       <div><dt data-i18n="newvendor.status">Extra review</dt>
-        <dd>{% if newvendor.reviews and not newvendor.open %}
+        <dd>{% if newvendor.done %}
           <span class="badge b-approved" data-i18n="newvendor.st_done">Done</span>
           {% set r = newvendor.reviews|last %}
           <span class="muted">{{ r.reviewer_name or r.reviewer }} · {{ stage_label(r.stage) }} · {{ (r.created_at or '')[:16] }}</span>
