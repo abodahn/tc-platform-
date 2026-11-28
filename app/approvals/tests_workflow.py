@@ -147,6 +147,10 @@ with app.app_context():
     okk, msg = svc.act_on_step(pr_id, signer["factory_manager"], "approve")
     ok("factory manager signs: %s" % msg, okk)
     okk, msg = svc.act_on_step(pr_id, signer["control"], "approve")
+    ok("first order from a new supplier: control needs the checklist (new_vendor.py)",
+       (okk, msg) == (False, "newvendor_review_required"))
+    okk, msg = svc.act_on_step(pr_id, signer["control"], "approve",
+                               nv_review={"checks": ["registration", "contact", "price"]})
     ok("financial control signs: %s" % msg, okk)
     okk, msg = svc.act_on_step(pr_id, signer["cfo"], "approve")
     ok("cfo signs: %s" % msg, okk)

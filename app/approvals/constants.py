@@ -1580,6 +1580,10 @@ WORKFLOW_SETTINGS = {
     "qtyflag_median_x": {"kind": "num", "min": 1, "max": 100, "default": 3.0},
     "qtyflag_month_x": {"kind": "num", "min": 1, "max": 100, "default": 2.0},
     "qtyflag_min_samples": {"kind": "int", "min": 2, "max": 100, "default": 3},
+    # Control D (new_vendor.py): a first order from a new supplier at or above
+    # this committed EGP value (VAT + FX included) needs the first finance
+    # signer's extra review. 0 = every first order.
+    "newvendor_review_egp": {"kind": "num", "min": 0, "default": 50000.0},
 }
 
 # All rungs are always required; governance offers no amount-threshold knobs.

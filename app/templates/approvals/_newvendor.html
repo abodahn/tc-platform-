@@ -1,0 +1,43 @@
+{#- Control D (app/approvals/new_vendor.py): a supplier with no earlier approved
+    order on the platform. Everyone sees the badge and the rule; only a viewer
+    who may see this request's money sees its value against the review amount
+    and whether the review is due or done (that state tells the value's side of
+    the threshold). The checklist itself sits in the sign form (detail.html). -#}
+{% if newvendor %}
+<div class="panel mt-4" id="prNewVendor">
+  <div class="panel-head"><h3 data-i18n="newvendor.title">New supplier</h3>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.vendors') }}" data-i18n="proc.vendors_title">Vendors</a></div>
+  <div class="panel-pad">
+    <ul class="vflag-list">
+      {% for s in newvendor.new %}
+      <li><b>{{ s.name }}</b>
+        <span class="badge b-warning" data-i18n="newvendor.badge">New supplier · first order</span>
+        {% if newvendor.show_value %}
+        <span class="muted nv-val"><span data-i18n="newvendor.this_order">This order</span>:
+          <bdi dir="ltr">{{ '{:,.0f}'.format(s.egp) }} EGP</bdi></span>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% if newvendor.show_value %}
+    <dl class="nv-facts">
+      <div><dt data-i18n="newvendor.review_from">Extra review from</dt>
+        <dd><bdi dir="ltr">{{ '{:,.0f}'.format(newvendor.threshold) }} EGP</bdi></dd></div>
+      <div><dt data-i18n="newvendor.status">Extra review</dt>
+        <dd>{% if newvendor.reviews and not newvendor.open %}
+          <span class="badge b-approved" data-i18n="newvendor.st_done">Done</span>
+          {% set r = newvendor.reviews|last %}
+          <span class="muted">{{ r.reviewer_name or r.reviewer }} · {{ stage_label(r.stage) }} · {{ (r.created_at or '')[:16] }}</span>
+        {% elif newvendor.open %}
+          <span class="badge b-pending" data-i18n="{{ 'newvendor.st_yours' if newvendor.required_here else 'newvendor.st_due' }}">{{ 'Needed for your signature' if newvendor.required_here else 'Due at the first Finance signature' }}</span>
+        {% elif newvendor.flagged %}
+          <span class="muted" data-i18n="newvendor.st_legacy">Not asked: Finance signed before this check existed</span>
+        {% else %}
+          <span class="muted" data-i18n="newvendor.st_below">Not needed: below the review amount</span>
+        {% endif %}</dd></div>
+    </dl>
+    {% endif %}
+    <p class="muted nv-rule" data-i18n="newvendor.rule">No earlier approved order with this supplier on the platform. A large first order gets an extra review by the first Finance signer (commercial registration, contact, price) before it is signed. The CEO is never asked.</p>
+  </div>
+</div>
+{% endif %}

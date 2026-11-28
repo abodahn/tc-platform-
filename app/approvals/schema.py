@@ -470,6 +470,27 @@ CREATE TABLE IF NOT EXISTS pr_sign_events (
 CREATE INDEX IF NOT EXISTS ix_sign_events_pr ON pr_sign_events(pr_id);
 """
 
+# Control D (new_vendor.py): the extra review a finance signer completes on a
+# first order from a new supplier above newvendor_review_egp. One row per
+# review; `fingerprint` binds it to the suppliers it vouched for, so a supplier
+# change asks for it again. `checks` is the JSON list of ticked check keys.
+_NEWVENDOR_DDL = """
+CREATE TABLE IF NOT EXISTS pr_newvendor_reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pr_id INTEGER,
+    step_id INTEGER,
+    stage TEXT,
+    suppliers TEXT,
+    fingerprint TEXT,
+    checks TEXT,
+    note TEXT,
+    reviewer TEXT,
+    reviewer_name TEXT,
+    created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_pr_newvendor_reviews_pr ON pr_newvendor_reviews(pr_id);
+"""
+
 # PO revision history: one immutable row per revision. `snapshot_json` freezes
 # the order lines + total + PO number as they stood when the revision was
 # opened, so what changed between Rev N-1 and Rev N is always reconstructable.
@@ -1210,6 +1231,7 @@ def create_and_seed(conn):
     """Create procurement tables, run column migrations, and seed sample data."""
     conn.executescript(SCHEMA)
     conn.executescript(_SIGN_EVENTS_DDL)
+    conn.executescript(_NEWVENDOR_DDL)
     conn.executescript(_PO_REV_DDL)
     conn.executescript(_GRN_DDL)
     conn.executescript(_RFQ_DDL)

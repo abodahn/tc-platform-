@@ -127,7 +127,9 @@ def run():
             if not nxt:
                 break
             st = nxt["stage"]
-            ok, msg = svc.act_on_step(pid, signer[st], "approve")
+            # a first order from a new supplier: the finance rung ticks the checklist (new_vendor.py)
+            ok, msg = svc.act_on_step(pid, signer[st], "approve", nv_review={
+                "checks": ["registration", "contact", "price"]})
             if not ok and msg == "needs_quotes":
                 for n, mult in (("A", 1.0), ("B", 1.06), ("C", 1.11)):
                     svc.add_quote(pid, {"payment_terms": "30 days", "vendor": "RACI Quote %s" % n,

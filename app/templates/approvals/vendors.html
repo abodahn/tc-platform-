@@ -95,6 +95,8 @@
             <div class="vnd-head">
               <div class="vnd-name">{{ v.name }}</div>
               <div class="vnd-badges">{{ vstatus_badge(vs) }}
+                {% set fo = first_orders.get((v.name or '').lower().split()|join(' ')) if first_orders else none %}
+                {% if fo %}<span class="badge b-warning" title="{{ fo|join(', ') }}" data-i18n="newvendor.first_pending">First order pending review</span>{% endif %}
                 {% for w in v.warnings or [] %}{{ doc_warn(w) }}{% endfor %}</div>
             </div>
             <div class="muted vnd-sub">{{ v.category or '' }}{% if v.email %}{% if v.category %} · {% endif %}<bdi>{{ v.email }}</bdi>{% endif %}</div>
