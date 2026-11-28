@@ -284,6 +284,19 @@
 /* Pack-size read-out under a request line ("2 x 12 = 24 Pcs"). */
 .content.proc .li-row .li-pack{grid-column:1/-1;font-size:12.5px;font-weight:600;color:var(--ok,#1f7a4a);font-variant-numeric:tabular-nums;margin-top:-2px}
 .content.proc .li-row .li-pack[hidden]{display:none}
+/* Unusual quantity (qtyflag.py): a soft hint on the form line, a chip with a
+   native <details> disclosure on the request line. Warn tokens only; it never
+   blocks, so it never borrows the error colour. */
+.content.proc .li-row .li-qtyflag{grid-column:1/-1;font-size:12.5px;font-weight:600;color:var(--warn);line-height:1.45;margin-top:-2px}
+.content.proc .li-row .li-qtyflag[hidden]{display:none}
+.qf{margin-top:6px;font-variant-numeric:tabular-nums}
+.qf>summary{list-style:none;cursor:pointer;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-height:32px}
+.qf>summary::-webkit-details-marker{display:none}
+.qf>summary:focus-visible{outline:2px solid var(--tc-red);outline-offset:2px;border-radius:var(--r-md)}
+.qf-why{font-size:12.5px;color:var(--ink);white-space:normal}
+.qf-body{margin-top:6px;padding:8px 10px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--panel-2);font-size:12.5px;display:grid;gap:6px;max-width:44ch;white-space:normal}
+.qf-list{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.qf-list li{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
 
 /* ===== Vendor quotes (full width, below the two columns) ===================
    The quotes table reads without sideways scroll on a desktop; on phones each

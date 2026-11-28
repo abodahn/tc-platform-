@@ -1,0 +1,26 @@
+{#- Unusual quantity on one request line (app/approvals/qtyflag.py). Shown only
+    when flagged; the numbers say why. Quantities, dates and request numbers
+    only — never a price, whoever is reading. The earlier-request list is for
+    signers and procurement (qty_flag_recent): a plain requester may not open
+    other people's requests, so they get the figures without the list. -#}
+{% set qf = (qty_flags or {}).get(it.id) %}
+{% if qf and qf.status == 'flag' %}
+<details class="qf">
+  <summary><span class="badge b-warning">&#9888; <span data-i18n="qtyflag.chip">Unusual quantity</span></span>
+    <span class="qf-why"><bdi>{{ '%g'|format(qf.qty) }}</bdi> —
+      <span data-i18n="qtyflag.usual">usual ≈</span> <bdi>{{ '%g'|format(qf.median) }}</bdi>
+      <span data-i18n="qtyflag.per_request">per request</span>
+      (<bdi>{{ qf.n }}</bdi> <span data-i18n="qtyflag.requests_12m">requests in 12 months</span>)</span></summary>
+  <div class="qf-body">
+    <div><span data-i18n="qtyflag.limit">Marked above</span> <b><bdi>{{ '%g'|format(qf.threshold) }}</bdi></b>
+      · <span data-i18n="qtyflag.busiest">busiest month</span> <b><bdi>{{ '%g'|format(qf.max_month) }}</bdi></b> {{ it.unit }}</div>
+    <div class="muted" data-i18n="qtyflag.basis">This department, same item and unit, approved requests only. For information — it does not block the request.</div>
+    {% if qty_flag_recent and qf.recent %}
+    <div class="muted" data-i18n="qtyflag.recent">Earlier requests</div>
+    <ul class="qf-list">{% for h in qf.recent %}
+      <li><bdi>{{ h.pr_no }}</bdi> <span class="muted"><bdi dir="ltr">{{ h.date }}</bdi></span> <b><bdi>{{ '%g'|format(h.qty) }}</bdi></b> {{ it.unit }}</li>
+    {% endfor %}</ul>
+    {% endif %}
+  </div>
+</details>
+{% endif %}

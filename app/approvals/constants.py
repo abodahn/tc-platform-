@@ -1554,6 +1554,14 @@ WORKFLOW_SETTINGS = {
     # its LANDED unit cost (price + its share of freight, duty, clearance ...)
     # instead of the purchase price. OFF by default: stock valuation is unchanged.
     "landed_cost_to_stock": {"kind": "bool", "default": False},
+    # --- unusual quantity (app/approvals/qtyflag.py) -------------------------
+    # A line is flagged when its qty is above BOTH median_x x the department's
+    # median per-request qty for the item AND month_x x its highest monthly
+    # total, with at least min_samples prior requests. Informs only, never
+    # blocks. Floors keep a fat-fingered 0 from flagging every line.
+    "qtyflag_median_x": {"kind": "num", "min": 1, "max": 100, "default": 3.0},
+    "qtyflag_month_x": {"kind": "num", "min": 1, "max": 100, "default": 2.0},
+    "qtyflag_min_samples": {"kind": "int", "min": 2, "max": 100, "default": 3},
 }
 
 # All rungs are always required; governance offers no amount-threshold knobs.
