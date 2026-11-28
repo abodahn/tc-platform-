@@ -8454,8 +8454,12 @@ def revoke_delegation(deleg_id):
 def run_escalations():
     """Escalate stuck approvals, once per level per step (P7).
 
-    Level 1 (unchanged): the active step is older than SLA_HOURS_PER_STAGE ->
+    Level 1: the active step is older than SLA_HOURS_PER_STAGE ->
       flag it (escalated / escalated_at) and warn the stage's approvers.
+    Reminder emails (owner request 2026-11-28) ride on the same stamps: day 2
+      one high-importance HTML email to whose turn it is; day 4 the rung's
+      signers (high importance) + a heads-up to the next rung. None while on
+      hold, none to C.NO_REMINDER_STAGES (CEO / Board).
     Level 2: the same step is older than 2x the SLA and escalated2_at is not
       set yet -> stamp escalated2_at and notify (CRITICAL) the stage's
       approvers plus every active proc admin — one row each, no broadcast.
