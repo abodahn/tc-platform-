@@ -61,7 +61,7 @@ def login():
             log_audit(username or "(blank)", "login_locked",
                       "Too many failed attempts", request.remote_addr or "")
             flash("too_many_attempts", "error")
-            return render_template("login.html", next=request.args.get("next", ""))
+            return render_template("login.html", next=request.values.get("next", ""))
 
         # Accept email OR username OR employee id (existing username logins unchanged).
         row = svc.find_login_user(username)
@@ -77,7 +77,7 @@ def login():
                 except Exception:  # noqa: BLE001
                     pass
                 flash(reason, "error")
-                return render_template("login.html", next=request.args.get("next", ""),
+                return render_template("login.html", next=request.values.get("next", ""),
                                        blocked=reason, ident=username)
             _clear(key)
             session.clear()
@@ -105,7 +105,7 @@ def login():
                   request.remote_addr or "")
         flash("invalid_credentials", "error")
 
-    return render_template("login.html", next=request.args.get("next", ""))
+    return render_template("login.html", next=request.values.get("next", ""))
 
 
 @bp.route("/logout")

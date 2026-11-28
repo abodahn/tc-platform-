@@ -484,8 +484,10 @@ def _prompt_rung(conn, pr, rows, message, exclude=(), alerted=()):
         targets |= people
         if not people and r["stage"] not in alerted:
             orphan.append(r["stage"])
-    _sign_prompt(conn, targets - set(exclude), message, pr["id"])
+    targets -= set(exclude)
+    _sign_prompt(conn, targets, message, pr["id"])
     _alert_no_signer(conn, pr, orphan)
+    return targets
 
 
 def _sign_prompt(conn, users, message, pr_id):
@@ -3416,11 +3418,14 @@ def send_back(pr_id, to_seq, reason, user, ip=None):
         conn.execute("UPDATE pr_steps SET activated_at=? WHERE pr_id=? AND seq=?",
                      (_now(), pr_id, to_seq))
         _clear_sign_prompts(conn, pr, cur)
-        _alert_no_signer(conn, pr, [r["stage"] for r in conn.execute(
-            "SELECT * FROM pr_steps WHERE pr_id=? AND seq=?", (pr_id, to_seq)).fetchall()
-            if not _step_signers(conn, pr, r)])
 
         uname = (user or {}).get("username") or "system"
+        # the reopened rung is a sign prompt (Sign now, ?sign=1) — also alerts a signerless rung
+        prompted = _prompt_rung(conn, pr, conn.execute(
+            "SELECT * FROM pr_steps WHERE pr_id=? AND seq=?", (pr_id, to_seq)).fetchall(),
+            "%s was sent back to you for %s by %s: %s" % (
+                pr["pr_no"] or "A request", stage_label(target["stage"]), uname, reason),
+            exclude=(uname,))
         lost = [r for r in reopened if r["approver_user"]]
         audit(conn, pr_id, uname, "sent_back",
               "Sent back from %s to %s — %s%s"
@@ -3429,8 +3434,9 @@ def send_back(pr_id, to_seq, reason, user, ip=None):
                   " | withdrawn: " + ", ".join("%s (%s)" % (stage_label(r["stage"]),
                                                            r["approver_user"])
                                                for r in lost))), ip)
-        notify_users(conn, [r["approver_user"] for r in lost if r["approver_user"]]
-                     + list(_requester_people(conn, pr)), "warning",
+        # one notice per person: whoever got the sign prompt above is not told twice
+        notify_users(conn, {r["approver_user"] for r in lost if r["approver_user"]}
+                     .union(_requester_people(conn, pr)) - prompted, "warning",
                      "Sent back: %s" % (pr["pr_no"] or "a request"),
                      "%s sent this back to %s: %s" % (uname, stage_label(target["stage"]),
                                                       reason),

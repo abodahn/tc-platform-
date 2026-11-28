@@ -11,7 +11,7 @@ SMTP is stubbed: no connection is ever opened.
     python -m app.approvals.tests_sign_now
 """
 import sys
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from app.approvals.tests_reminder_emails import (SENT, _app, _ago, html_of, text_of)
 
@@ -159,6 +159,7 @@ def run():
         body = r.get_data(as_text=True)
         ok("signer + ?sign=1: hook rendered", r.status_code == 200 and "data-sign-now" in body
            and "scrollIntoView" in body, r.status_code)
+        ok("...and it stands down once the reader has moved", "if (moved) return;" in body)
         body = client("sn_warehouse").get(page).get_data(as_text=True)
         ok("signer without ?sign=1: no hook", "data-sign-now" not in body and 'id="prDecision"' in body)
         r = client("sn_purchasing").get(page + "?sign=1")   # warehouse_manager may sign Warehouse too
@@ -179,6 +180,29 @@ def run():
                  ("/procurement/pr/%d?sign=1" % p3,))
         ok("the signer's own prompt is marked read", not left)
 
+        print("\n--- send-back: the reopened rung gets Sign now ---------------")
+        here = q("SELECT stage FROM pr_steps WHERE pr_id=? AND status='pending' ORDER BY seq "
+                 "LIMIT 1", (p3,))[0]["stage"]
+        wseq = q("SELECT seq FROM pr_steps WHERE pr_id=? AND stage='warehouse'", (p3,))[0]["seq"]
+        SENT.clear()
+        good, msg = svc.send_back(p3, wseq, "wrong quantity", signer[here])
+        assert good, msg
+        mine = [m for m in SENT if "sn_warehouse@example.test" in to(m)]
+        ok("one email to the reopened rung, with Sign now -> ?sign=1", len(mine) == 1
+           and ">Sign now</a>" in html_of(mine[0])
+           and "/procurement/pr/%d?sign=1" % p3 in html_of(mine[0])
+           and "wrong quantity" in html_of(mine[0]), [(m["Subject"], m["To"]) for m in SENT])
+        ok("...bell is a sign prompt (?sign=1), not a second 'Sent back'", q(
+            "SELECT 1 FROM notifications WHERE title='New request to sign' AND target_user="
+            "'sn_warehouse' AND link=?", ("/procurement/pr/%d?sign=1" % p3,)) and not q(
+            "SELECT 1 FROM notifications WHERE title LIKE 'Sent back%%' AND target_user="
+            "'sn_warehouse' AND link LIKE ?", ("/procurement/pr/%d%%" % p3,)))
+        ok("requester still told 'Sent back' (plain link)", q(
+            "SELECT 1 FROM notifications WHERE title LIKE 'Sent back%%' AND target_user='sn_req' "
+            "AND link=?", ("/procurement/pr/%d" % p3,)))
+        ok("the sender gets no sign prompt", not any(
+            signer[here]["username"] + "@example.test" in to(m) for m in SENT), here)
+
         print("\n--- login keeps ?sign=1, refuses an external next ------------")
         r = client().get(page + "?sign=1")
         loc = r.headers.get("Location", "")
@@ -197,6 +221,15 @@ def run():
             return cl, cl.post("/login", data={"username": "sn_warehouse",
                                                "password": "sn-test-pass",
                                                "next": nxt, "_csrf": tok})
+        cl = app.test_client()
+        cl.get("/login?next=" + quote(page + "?sign=1"))
+        with cl.session_transaction() as s:
+            tok = s.get("_csrf_token")
+        body = cl.post("/login", data={"username": "sn_warehouse", "password": "wrong",
+                                       "next": page + "?sign=1", "_csrf": tok}
+                       ).get_data(as_text=True)
+        ok("a mistyped password keeps next (with ?sign=1) for the retry",
+           'value="%s?sign=1"' % page in body, body[body.find('name="next"') - 80:][:200])
         cl, r = login(page + "?sign=1")
         loc = r.headers.get("Location", "")
         ok("after login: back on the same page with ?sign=1",

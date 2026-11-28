@@ -458,7 +458,13 @@
       var box = document.getElementById('prDecision');
       var btn = box && box.querySelector('#prApprove [data-advance]');
       if (!box) return;
+      // a slow phone may paint long before load: if the reader already moved, leave them be
+      var moved = false;
+      ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach(function (e) {
+        window.addEventListener(e, function () { moved = true; }, {once: true, passive: true});
+      });
       window.addEventListener('load', function () {
+        if (moved) return;
         box.scrollIntoView({block: 'start'});
         if (btn) btn.focus({preventScroll: true});
       });
