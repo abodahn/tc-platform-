@@ -1,0 +1,178 @@
+{% extends "base.html" %}
+{% block content_class %}proc{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+<style>
+  /* Stacked rows on a phone lose the column headers, so each cell names itself there. */
+  .fs-lbl { display: none; }
+  @media (max-width: 767.98px) { .fs-lbl { display: inline; color: var(--muted); font-size: 12px; } }
+  .fs-num { font-variant-numeric: tabular-nums; }
+</style>{% endblock %}
+{% block title %}Fast signatures{% endblock %}
+{% block content %}
+{% set qs = {'from': v['from'], 'to': v['to'], 'stage': v.stage, 'top': v.top} %}
+
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="proc.settings_eyebrow">Procurement</div>
+    <h1 data-i18n="fastsign.title">Fast signatures</h1>
+    <div class="sub" data-i18n="fastsign.sub">Large requests signed within seconds of being opened. For management only: signers are not told and do not see this page.</div>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="btn btn-ghost" href="{{ url_for('approvals.fastsign_csv', signer=v.signer, **qs) }}" data-i18n="fastsign.csv">Download CSV</a>
+  </div>
+</div>
+
+<div class="grid cols-3">
+  <div class="kpi{{ ' warn' if v.n_fast else '' }}">
+    <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-clock"></use></svg></div></div>
+    <div class="kval fs-num">{{ v.n_fast }}</div>
+    <div class="klabel" data-i18n="fastsign.k_fast">Fast signatures</div>
+  </div>
+  <div class="kpi">
+    <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-check"></use></svg></div></div>
+    <div class="kval fs-num">{{ v.n_tracked }}</div>
+    <div class="klabel" data-i18n="fastsign.k_tracked">Signatures measured</div>
+  </div>
+  <div class="kpi">
+    <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-report"></use></svg></div></div>
+    <div class="kval fs-num">{{ v.n_untracked }}</div>
+    <div class="klabel" data-i18n="fastsign.k_untracked">Not tracked (before tracking started)</div>
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-pad">
+    <form method="get" action="{{ url_for('approvals.fastsign_report') }}" class="grid cols-4" style="gap:10px;align-items:end">
+      <div>
+        <label for="fs-from" data-i18n="fastsign.from">From</label>
+        <input id="fs-from" type="date" name="from" value="{{ v['from'] }}">
+      </div>
+      <div>
+        <label for="fs-to" data-i18n="fastsign.to">To</label>
+        <input id="fs-to" type="date" name="to" value="{{ v.to }}">
+      </div>
+      <div>
+        <label for="fs-stage" data-i18n="fastsign.stage">Rung</label>
+        <select id="fs-stage" name="stage">
+          <option value="" data-i18n="fastsign.all_stages">All rungs</option>
+          {% for s in v.stages %}
+          <option value="{{ s.key }}" {% if s.key == v.stage %}selected{% endif %}>{{ s.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="fs-signer" data-i18n="fastsign.signer">Signer</label>
+        <select id="fs-signer" name="signer">
+          <option value="" data-i18n="fastsign.all_signers">All signers</option>
+          {% for s in v.signers %}
+          <option value="{{ s.key }}" {% if s.key == v.signer %}selected{% endif %}>{{ s.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="fs-top" data-i18n="fastsign.top">CEO and Board signatures</label>
+        <select id="fs-top" name="top">
+          <option value="" data-i18n="fastsign.top_in">Include</option>
+          <option value="exclude" {% if v.top %}selected{% endif %} data-i18n="fastsign.top_out">Leave out</option>
+        </select>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-primary" type="submit" data-i18n="fastsign.apply">Apply</button>
+        <a class="btn btn-ghost" href="{{ url_for('approvals.fastsign_report') }}" data-i18n="fastsign.clear">Clear</a>
+      </div>
+    </form>
+    {#- The two thresholds are read from the database, so the sentence that
+        explains them is built server-side with the live numbers in it. -#}
+    <p class="muted" style="font-size:12.5px;margin:12px 0 0;max-width:75ch">{{ v.rule }}</p>
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head">
+    <h3 data-i18n="fastsign.by_signer">By signer</h3>
+    <span class="tag fs-num">{{ v.summary|length }}</span>
+  </div>
+  <div class="panel-pad" style="overflow-x:auto">
+    {% if v.summary %}
+    <table class="tbl tbl-stack">
+      <thead><tr>
+        <th data-i18n="fastsign.signer">Signer</th>
+        <th data-i18n="fastsign.c_fast">Fast</th>
+        <th data-i18n="fastsign.c_share">Share of their signatures</th>
+        <th data-i18n="fastsign.c_median">Median time to sign</th>
+        <th data-i18n="fastsign.c_untracked">Not tracked</th>
+      </tr></thead>
+      <tbody>
+      {% for p in v.summary %}
+        <tr>
+          <td><a href="{{ url_for('approvals.fastsign_report', signer=p.signer, **qs) }}" style="font-weight:600">{{ p.name }}</a></td>
+          <td class="fs-num"><span class="badge b-warning">{{ p.fast }}</span> <span class="fs-lbl" data-i18n="fastsign.c_fast">Fast</span></td>
+          <td class="fs-num">{{ p.share }}% <span class="muted">({{ p.fast }}/{{ p.n }})</span></td>
+          <td class="fs-num"><span class="fs-lbl" data-i18n="fastsign.c_median">Median time to sign</span>
+            {% if p.median is not none %}{{ p.median }} <span data-i18n="fastsign.secs">s</span>{% else %}—{% endif %}</td>
+          <td class="fs-num muted"><span class="fs-lbl" data-i18n="fastsign.c_untracked">Not tracked</span> {{ p.untracked }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="muted" data-i18n="fastsign.none">No fast signatures in this period.</div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head">
+    {% if v.signer %}
+    <h3><span data-i18n="fastsign.sigs_of">Signatures by</span> {{ v.signer_name }}</h3>
+    {% else %}
+    <h3 data-i18n="fastsign.fast_list">Fast signatures</h3>
+    {% endif %}
+    <span class="tag fs-num">{{ v.rows|length }}</span>
+  </div>
+  <div class="panel-pad" style="overflow-x:auto">
+    {% if v.shown %}
+    <table class="tbl tbl-stack">
+      <thead><tr>
+        <th data-i18n="fastsign.c_request">Request</th>
+        <th data-i18n="fastsign.stage">Rung</th>
+        {% if not v.signer %}<th data-i18n="fastsign.signer">Signer</th>{% endif %}
+        <th data-i18n="fastsign.c_value">Value (EGP)</th>
+        <th data-i18n="fastsign.c_secs">Opened to signed</th>
+        <th data-i18n="fastsign.c_files">Files</th>
+        <th data-i18n="fastsign.c_signed">Signed</th>
+      </tr></thead>
+      <tbody>
+      {% for r in v.shown %}
+        <tr>
+          <td><a href="{{ url_for('approvals.detail', pr_id=r.pr_id) }}" style="font-weight:600">{{ r.pr_no }}</a>
+              <div class="muted clamp-2" style="font-size:12px">{{ r.title }}</div></td>
+          <td>{{ r.stage_label }}</td>
+          {% if not v.signer %}<td>{{ r.signer_name or r.signer }}</td>{% endif %}
+          <td class="fs-num">{{ '{:,.0f}'.format(r.value_egp or 0) }} <span class="fs-lbl" data-i18n="fastsign.egp">EGP</span></td>
+          <td class="fs-num">
+            {% if r.state == 'untracked' %}<span class="badge" data-i18n="fastsign.untracked">Not tracked</span>
+            {% elif r.state == 'not_opened' %}<span class="badge b-critical" data-i18n="fastsign.not_opened">Signed without opening</span>
+            {% else %}<span class="badge {{ 'b-warning' if r.fast else 'b-approved' }}">{{ r.secs }} <span data-i18n="fastsign.secs">s</span></span>{% endif %}
+          </td>
+          <td>
+            {% if r.has_files %}<span class="fs-lbl" data-i18n="fastsign.c_files">Files</span>{% endif %}
+            {% if not r.has_files %}<span class="muted" data-i18n="fastsign.no_files">No files</span>
+            {% elif r.files_seen %}<span data-i18n="fastsign.files_yes">Opened</span>
+            {% else %}<span style="color:var(--crit)" data-i18n="fastsign.files_no">Not opened</span>{% endif %}
+          </td>
+          <td class="muted fs-num" style="font-size:12px">{{ (r.acted_at or '')[:16] }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if v.rows|length > v.shown|length %}
+    <div class="muted" style="font-size:12px;margin-top:8px" data-i18n="fastsign.more">Showing the first 300 rows. The CSV has all of them.</div>
+    {% endif %}
+    {% else %}
+    <div class="muted" data-i18n="fastsign.none">No fast signatures in this period.</div>
+    {% endif %}
+  </div>
+</div>
+
+{% endblock %}

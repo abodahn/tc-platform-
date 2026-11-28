@@ -59,6 +59,7 @@ from app.approvals import constants as C
 from app.approvals import market_check
 from app.approvals import track as _track
 from app.approvals import rcvscan
+from app.approvals import fastsign
 from app.approvals.delivery import req_date_refusal as _req_date_refusal
 
 bp = Blueprint("approvals", __name__, url_prefix="/procurement")
@@ -142,6 +143,29 @@ def index():
 def analytics():
     from app.routes.approvals_analytics import dashboard_page
     return dashboard_page()
+
+
+@bp.route("/fast-signatures")
+@bp.route("/fast-signatures.csv", endpoint="fastsign_csv")
+@login_required
+@permission_required("proc_pay", "proc_admin")
+def fastsign_report():
+    """Management only (finance / CFO level and procurement admins): large
+    requests signed seconds after they were opened. The signer is never told."""
+    user = _u()
+    if svc.money_view(user) != "full":          # values on every row
+        abort(403)
+    v = fastsign.report(request.args, lang=(user or {}).get("lang_pref") or "en")
+    if request.endpoint == "approvals.fastsign_csv":
+        import csv
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(fastsign.CSV_HEADERS)
+        writer.writerows(fastsign.csv_rows(v))
+        data = ("﻿" + buf.getvalue()).encode("utf-8")
+        return send_file(io.BytesIO(data), mimetype="text/csv", as_attachment=True,
+                         download_name="procurement_fast_signatures.csv")
+    return render_template("approvals/fastsign.html", active="proc_fastsign", v=v)
 
 
 @bp.route("/export/<key>.csv")
@@ -1382,8 +1406,13 @@ def detail(pr_id):
         for s in bundle["steps"]:
             if s["status"] == "pending" and s["seq"] != pr["current_seq"] \
                and svc.can_act_step(user, s):
-                queued = True
+                queued = s
                 break
+    # Management-only fast-signature report: note when a signer first opened a
+    # rung they may sign (current or queued). Invisible to them; never raises.
+    fastsign.record_open((user or {}).get("username"), pr_id,
+                         [s["id"] for s in (actionable, queued) if s])
+    queued = bool(queued)
     has_sig = bool((user or {}).get("has_sig") or (user or {}).get("sig_png"))
     # DOAM Table 5 — the English source wording behind the proc.act.* i18n keys,
     # so the action box says what THIS signature is before the client swaps in
@@ -2200,6 +2229,7 @@ def quote_file(quote_id):
         abort(404)
     if not svc.money_view(_u(), bundle["pr"], bundle["steps"]):
         abort(403)
+    fastsign.record_files((_u() or {}).get("username"), q["pr_id"])
     try:
         raw = base64.b64decode(q["content_b64"])
     except Exception:
@@ -3169,6 +3199,7 @@ def download_attachment(att_id):
     bundle = svc.get_pr(row["pr_id"])
     if not bundle or not svc.money_view(_u(), bundle["pr"], bundle["steps"]):
         abort(403)
+    fastsign.record_files((_u() or {}).get("username"), row["pr_id"])
     try:
         raw = base64.b64decode(row["content_b64"])
     except Exception:

@@ -644,7 +644,9 @@ SETTING_LABEL = {
            "market_check_cheaper_pct": "Warn Finance when a store is cheaper by (%)",
            "qtyflag_median_x": "Unusual quantity — times the usual per-request quantity",
            "qtyflag_month_x": "Unusual quantity — times the busiest month",
-           "qtyflag_min_samples": "Unusual quantity — minimum earlier requests"},
+           "qtyflag_min_samples": "Unusual quantity — minimum earlier requests",
+           "fastsign_min_value": "Fast-signature report: requests from (EGP)",
+           "fastsign_max_seconds": "Fast-signature report: signed within (seconds)"},
     "ar": {"rfq_quote_min": "عدد عروض الأسعار المتنافسة المطلوبة",
            "rfq_value_threshold": "عروض الأسعار مطلوبة من (EGP)",
            "sod_admin_exempt": "استثناء المسؤولين من الفصل بين المهام",
@@ -661,7 +663,9 @@ SETTING_LABEL = {
            "market_check_cheaper_pct": "تنبيه المالية لما متجر يكون أرخص بنسبة (%)",
            "qtyflag_median_x": "كمية غير معتادة — أضعاف الكمية المعتادة للطلب",
            "qtyflag_month_x": "كمية غير معتادة — أضعاف أعلى شهر",
-           "qtyflag_min_samples": "كمية غير معتادة — أقل عدد من الطلبات السابقة"},
+           "qtyflag_min_samples": "كمية غير معتادة — أقل عدد من الطلبات السابقة",
+           "fastsign_min_value": "تقرير التوقيع السريع: الطلبات من (EGP)",
+           "fastsign_max_seconds": "تقرير التوقيع السريع: وُقّع خلال (ثانية)"},
     "tr": {"rfq_quote_min": "Gereken rekabetçi teklif sayısı",
            "rfq_value_threshold": "Tekliflerin gerekli olduğu tutar (EGP)",
            "sod_admin_exempt": "Yöneticiler görevler ayrılığından muaf",
@@ -678,7 +682,9 @@ SETTING_LABEL = {
            "market_check_cheaper_pct": "Bir mağaza şu oranda ucuzsa Finans'ı uyar (%)",
            "qtyflag_median_x": "Olağandışı miktar — talep başına olağan miktarın katı",
            "qtyflag_month_x": "Olağandışı miktar — en yoğun ayın katı",
-           "qtyflag_min_samples": "Olağandışı miktar — en az önceki talep sayısı"}
+           "qtyflag_min_samples": "Olağandışı miktar — en az önceki talep sayısı",
+           "fastsign_min_value": "Hızlı imza raporu: şu tutardan itibaren talepler (EGP)",
+           "fastsign_max_seconds": "Hızlı imza raporu: şu süre içinde imzalanan (saniye)"}
 }
 
 

@@ -2842,6 +2842,15 @@ def _commercial_terms(conn, pr_id):
     }
 
 
+def _forget_step_views(conn, step_ids):
+    """Rungs put back to pending: their next signature is timed from the next
+    open, not the first round's (fast-signature report, app/approvals/fastsign.py)."""
+    ids = [int(i) for i in step_ids]
+    if ids:
+        conn.execute("DELETE FROM pr_step_views WHERE step_id IN (%s)"
+                     % ",".join("?" * len(ids)), tuple(ids))
+
+
 def _withdraw_signatures_on_changed_terms(conn, pr, before, uname, ip, why):
     after = _commercial_terms(conn, pr["id"])
     changed = []
@@ -2882,6 +2891,7 @@ def _withdraw_signatures_on_changed_terms(conn, pr, before, uname, ip, why):
             "approver_role=NULL, sig_png=NULL, acted_at=NULL, comment=NULL, "
             "escalated=0, escalated_at=NULL, escalated2_at=NULL WHERE id=?",
             (step["id"],))
+    _forget_step_views(conn, [step["id"] for step in steps])
     reapproval_users = {s["approver_user"] for s in steps if s["approver_user"]} | _requester_people(conn, pr)
     new_seq = min(step["seq"] for step in steps)
     if new_seq < (pr["current_seq"] or 0):
@@ -3430,6 +3440,7 @@ def send_back(pr_id, to_seq, reason, user, ip=None):
             "approver_role=NULL, acted_at=NULL, comment=NULL, "
             "escalated=0, escalated_at=NULL, escalated2_at=NULL "
             "WHERE pr_id=? AND seq >= ?", (pr_id, to_seq))
+        _forget_step_views(conn, [r["id"] for r in reopened])
         conn.execute("UPDATE pr_requests SET current_seq=? WHERE id=?", (to_seq, pr_id))
         # the overdue clock restarts: it has only just landed back on this desk
         conn.execute("UPDATE pr_steps SET activated_at=? WHERE pr_id=? AND seq=?",
@@ -9773,6 +9784,7 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
                     "approver_role=NULL, acted_at=NULL, comment=NULL, "
                     "escalated=0, escalated_at=NULL, escalated2_at=NULL WHERE id=?",
                     (st["id"],))
+            _forget_step_views(conn, [st["id"] for st in above])
             requoted = len(above)
             if requoted:
                 who = ", ".join(
@@ -10030,6 +10042,8 @@ def reverse_stock_issue(pr_id, line_id, user, ip=None):
         # again — the need is back, and nobody has bought anything.
         reopened = False
         if (pr["status"] or "") == "closed":
+            _forget_step_views(conn, [r["id"] for r in conn.execute(
+                "SELECT id FROM pr_steps WHERE pr_id=? AND status='skipped'", (pr_id,))])
             conn.execute(
                 "UPDATE pr_steps SET status='pending', escalated=0, escalated_at=NULL, "
                 "escalated2_at=NULL WHERE pr_id=? AND status='skipped'", (pr_id,))
