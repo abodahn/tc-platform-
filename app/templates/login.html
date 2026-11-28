@@ -93,11 +93,23 @@
           </div>
           <div class="acc-caps" data-caps>⇪ <span data-i18n="acc.pw.caps">Caps Lock is on</span></div>
         </div>
+        <label class="flex gap center" style="cursor:pointer;margin:2px 0 10px;font-size:14px">
+          <input type="checkbox" name="remember" value="1" id="rememberMe" style="width:auto;height:auto">
+          <span data-i18n="login.remember">Keep me signed in</span>
+        </label>
         <button class="btn btn-primary btn-block" type="submit" data-submit style="height:46px;margin-top:6px">
           <svg class="ico"><use href="#i-logout"></use></svg>
           <span data-i18n="login.signin">Sign in</span>
         </button>
       </form>
+
+      {# Shown by passkey.js only where the phone/computer has a fingerprint, face or
+         screen-lock sign-in and the page is HTTPS (never on the http LAN copy). #}
+      <button type="button" id="pkLogin" class="btn btn-ghost btn-block" data-next="{{ next }}" style="display:none;height:46px;margin-top:10px">
+        <svg class="ico"><use href="#i-shield"></use></svg>
+        <span data-i18n="pk.signin">Sign in with fingerprint</span>
+      </button>
+      <div class="muted" id="pkMsg" role="status" aria-live="polite" style="font-size:13px;margin-top:6px;text-align:center"></div>
 
       <div class="acc-links">
         <a href="{{ url_for('accounts.forgot_password') }}" data-i18n="acc.link.forgot">Forgot Password?</a>
@@ -126,5 +138,11 @@
 </script>
 <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 <script src="{{ url_for('static', filename='js/accounts.js') }}"></script>
+<script src="{{ url_for('static', filename='js/passkey.js') }}"></script>
+<script>
+  // Phones: "Keep me signed in" starts ticked (still the user's choice).
+  (function () { var c = document.getElementById("rememberMe");
+    if (c && window.matchMedia && matchMedia("(max-width: 767.98px)").matches) c.checked = true; })();
+</script>
 </body>
 </html>

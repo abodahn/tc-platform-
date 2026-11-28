@@ -110,7 +110,7 @@ def _brand_logo_file():
 # goes through main/sso (self-gated). Feature blueprints are bounced. `api` and
 # `garamento` stay open so the global header polling / assistant widget keep
 # working on the pages they CAN see.
-_SCOPE_OK_BLUEPRINTS = {None, "main", "auth", "sso", "accounts", "api", "garamento", "push"}
+_SCOPE_OK_BLUEPRINTS = {None, "main", "auth", "sso", "accounts", "api", "garamento", "push", "passkey"}
 
 
 @bp.before_app_request
@@ -883,7 +883,12 @@ def profile():
             u["sig_png"] = row["sig_png"] if row else None
         finally:
             conn.close()
-    return render_template("profile.html", active="profile", leave=_leave_state(u))
+    from app.services import passkey
+    try:
+        passkeys = passkey.list_for_user(u["id"])
+    except Exception:  # noqa: BLE001 — the profile (password change) must always open
+        passkeys = []
+    return render_template("profile.html", active="profile", leave=_leave_state(u), passkeys=passkeys)
 
 
 # --------------------------------------------------------------------------
@@ -1000,10 +1005,14 @@ def change_password():
         if check_password_hash(row["password_hash"], new):
             flash("pw_same_as_old", "error")
             return redirect(url_for("main.profile"))
+        # a new password ends the account's other sessions (other devices, a
+        # remembered 30-day cookie); this one stays signed in
         conn.execute("UPDATE users SET password_hash=?, must_change_password=0, "
-                     "last_password_change_at=? WHERE id=?",
+                     "last_password_change_at=?, session_epoch=COALESCE(session_epoch,0)+1 WHERE id=?",
                      (generate_password_hash(new), utcnow(), user["id"]))
         conn.commit()
+        session["ep"] = conn.execute("SELECT session_epoch FROM users WHERE id=?",
+                                     (user["id"],)).fetchone()["session_epoch"]
         g.pop("user", None)
         log_audit(user["username"], "password_change", "User changed own password",
                   request.remote_addr or "")

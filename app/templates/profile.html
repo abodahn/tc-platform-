@@ -178,8 +178,41 @@
   </div>
 </div>
 
+{# Fingerprint sign-in: a passkey on this phone/computer (app/static/js/passkey.js). #}
+<div class="panel mt-4" id="passkeys">
+  <div class="panel-head flex between center wrap gap">
+    <h3 class="flex gap center"><svg class="ico" style="width:18px;height:18px;color:var(--tc-red)"><use href="#i-shield"></use></svg>
+      <span data-i18n="pk.title">Fingerprint sign-in</span></h3>
+    {% if passkeys %}<span class="badge b-online"><span class="dot"></span><span data-i18n="push.status.on">On</span></span>{% endif %}
+  </div>
+  <div class="panel-pad">
+    <p class="muted" style="font-size:13px;margin:0 0 12px" data-i18n="pk.hint">Sign in with your fingerprint, face or screen lock instead of typing your password. Your fingerprint never leaves your device.</p>
+    <p class="muted" id="pkUnsupported" style="display:none;font-size:13px;margin:0 0 12px" data-i18n="pk.err.not_supported">Fingerprint sign-in is not available on this device or browser.</p>
+    <button class="btn btn-primary" type="button" id="pkEnable" style="display:none"><svg class="ico"><use href="#i-shield"></use></svg><span data-i18n="pk.enable">Enable on this device</span></button>
+    <div class="muted" id="pkPanelMsg" role="status" style="font-size:12.5px;margin-top:8px"></div>
+    {% if passkeys %}
+    <div style="margin-top:12px">
+      <div class="muted" style="font-size:12.5px;font-weight:700;margin-bottom:6px" data-i18n="pk.devices">Devices that can sign in</div>
+      {% for d in passkeys %}
+      <div class="flex between center gap" data-pk-row style="padding:10px 0;border-top:1px solid var(--line)">
+        <div style="min-width:0">
+          <b style="font-size:14px">{{ d.label or 'Device' }}</b>
+          <div class="muted" style="font-size:12.5px">
+            <span data-i18n="pk.added">Added</span> {{ (d.created_at or '')[:10] }}
+            · <span data-i18n="pk.last_used">Last used</span> {% if d.last_used_at %}{{ d.last_used_at[:10] }}{% else %}<span data-i18n="pk.never">never</span>{% endif %}
+          </div>
+        </div>
+        <button class="btn btn-ghost" type="button" data-pk-remove="{{ d.id }}"><span data-i18n="pk.remove">Remove</span></button>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+
 {% endblock %}
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/passkey.js') }}"></script>
 <script>
 (function () {
   var CSRF = document.querySelector('meta[name="csrf-token"]').content;

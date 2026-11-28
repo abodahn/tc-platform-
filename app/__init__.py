@@ -19,7 +19,9 @@ def create_app():
     app = Flask(__name__, static_folder="static", template_folder="templates")
     app.config.from_object(Config)
     app.secret_key = Config.SECRET_KEY
-    app.permanent_session_lifetime = Config.SESSION_MINUTES * 60
+    # The cookie may live REMEMBER_DAYS; a session without "Keep me signed in" (no "rm")
+    # is still held to SESSION_MINUTES idle, in the cookie AND server side (below).
+    app.permanent_session_lifetime = Config.REMEMBER_DAYS * 86400
 
     # TC_REDIRECT_TO=https://new-host  turns this instance into a pointer to the new one
     # (e.g. an old Render service kept alive so its URL still works). Registered first so
@@ -171,9 +173,33 @@ def create_app():
     # A logged-in session is permanent and refreshed on every response, so static files
     # would carry Set-Cookie + Vary: Cookie and the browser would revalidate them on every
     # page despite the year-long cache. Static requests never change the session.
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
     from flask.sessions import SecureCookieSessionInterface
+    from itsdangerous import BadSignature
 
     class _NoStaticSession(SecureCookieSessionInterface):
+        def open_session(self, app_, request_):
+            s = self.get_signing_serializer(app_)
+            if s is None:
+                return None
+            val = request_.cookies.get(self.get_cookie_name(app_))
+            if not val:
+                return self.session_class()
+            try:
+                data, signed_at = s.loads(val, max_age=int(app_.permanent_session_lifetime.total_seconds()),
+                                          return_timestamp=True)
+            except BadSignature:
+                return self.session_class()
+            # No "Keep me signed in": the old idle timeout, even for a cookie a client kept.
+            if not data.get("rm") and time.time() - signed_at.timestamp() > Config.SESSION_MINUTES * 60:
+                return self.session_class()
+            return self.session_class(data)
+
+        def get_expiration_time(self, app_, session_):
+            if session_.permanent and not session_.get("rm"):
+                return _dt.now(_tz.utc) + _td(minutes=Config.SESSION_MINUTES)
+            return super().get_expiration_time(app_, session_)
+
         def save_session(self, app_, session_, response):
             if request.endpoint == "static":
                 return
@@ -270,6 +296,9 @@ def create_app():
     # set PUSH_DISPATCHER, so test suites never start it; TC_PUSH_DISABLED=1 = off.
     from app.routes.push import bp as push_bp
     app.register_blueprint(push_bp)
+    # /passkey — fingerprint / face sign-in (WebAuthn platform passkeys)
+    from app.routes.passkey import bp as passkey_bp
+    app.register_blueprint(passkey_bp)
 
     @app.before_request
     def _start_push_dispatcher():

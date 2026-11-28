@@ -29,6 +29,8 @@ tzdata==2026.2           # IANA time zones for zoneinfo (weekly digest: Africa/C
 pywebpush==2.5.0         # Web Push (VAPID) to installed-app devices: app/services/push.py.
                          # Pulls cryptography/py-vapid/http-ece (all wheels). If it is
                          # missing the app still runs; only push is reported unavailable.
+cryptography>=42,<51     # already installed by pywebpush; pinned because app/services/passkey.py
+                         # (fingerprint sign-in: ES256/RS256 WebAuthn signatures) imports it directly.
 
 # --- Production WSGI servers ---
 waitress==3.0.0          # local Windows production (serve.py)

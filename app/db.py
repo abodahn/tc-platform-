@@ -1367,6 +1367,12 @@ def init_db():
             _push_schema(conn)
         except Exception:
             conn.rollback()
+        # Fingerprint sign-in — passkey_credentials
+        try:
+            from app.services.passkey import ensure_schema as _passkey_schema
+            _passkey_schema(conn)
+        except Exception:
+            conn.rollback()
         # Compliance & social-audit — cmp_* tables + demo audits/CAPs/certificates
         try:
             from app.compliance.schema import create_and_seed as _cmp_create_and_seed

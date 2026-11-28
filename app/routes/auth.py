@@ -46,6 +46,38 @@ def _clear(key):
     _fails.pop(key, None)
 
 
+def safe_next(nxt):
+    r"""Only allow internal redirects. "//evil.com" and "/\evil.com" both start
+    with "/" and both leave the site, so a prefix test alone is not enough — the
+    second character decides it. Control characters too: browsers drop
+    tab/newline, so "/<TAB>/evil.com" is "//evil.com"."""
+    if (not nxt or not nxt.startswith("/") or nxt[:2] in ("//", "/\\")
+            or any(ord(c) < 32 for c in nxt)):
+        return url_for("main.dashboard")
+    return nxt
+
+
+def start_session(row, remember=False, method="password"):
+    """Sign `row` in (password and passkey logins). remember -> REMEMBER_DAYS
+    instead of the SESSION_MINUTES idle timeout (see app/__init__.py)."""
+    session.clear()
+    session.permanent = True
+    session["uid"] = row["id"]
+    try:
+        ep = row["session_epoch"]
+    except Exception:  # noqa: BLE001
+        ep = 0
+    session["ep"] = ep if ep is not None else 0
+    if remember:
+        session["rm"] = 1
+    g.pop("user", None)
+    svc.on_login_success(row["id"])
+    log_audit(row["username"], "login",
+              "Successful login" + ("" if method == "password" else " (%s)" % method)
+              + (" (keep signed in)" if remember and method == "password" else ""),
+              request.remote_addr or "")
+
+
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     if current_user():
@@ -80,25 +112,8 @@ def login():
                 return render_template("login.html", next=request.values.get("next", ""),
                                        blocked=reason, ident=username)
             _clear(key)
-            session.clear()
-            session.permanent = True
-            session["uid"] = row["id"]
-            try:
-                ep = row["session_epoch"]
-            except Exception:  # noqa: BLE001
-                ep = 0
-            session["ep"] = ep if ep is not None else 0
-            g.pop("user", None)
-            svc.on_login_success(row["id"])
-            log_audit(row["username"], "login", "Successful login", request.remote_addr or "")
-            # Only allow internal redirects. "//evil.com" and "/\evil.com" both
-            # start with "/" and both leave the site, so a prefix test alone is not
-            # enough — the second character decides it.
-            # Control characters too: browsers drop tab/newline, so "/<TAB>/evil.com" is "//evil.com".
-            if (not nxt.startswith("/") or nxt[:2] in ("//", "/\\")
-                    or any(ord(c) < 32 for c in nxt)):
-                nxt = url_for("main.dashboard")
-            return redirect(nxt)
+            start_session(row, remember=request.form.get("remember") == "1")
+            return redirect(safe_next(nxt))
 
         _record_fail(key)
         log_audit(username or "(blank)", "login_failed", "Invalid credentials",

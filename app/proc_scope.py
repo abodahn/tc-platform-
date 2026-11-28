@@ -49,11 +49,11 @@ NAV_KEYS = frozenset(
 
 # Everything a procurement-only user may still reach. Procurement itself, their
 # own account (profile, password, signature, prefs, sign-in/out), and the shell
-# the page needs (static, bell feed, search box, type-ahead, push, assistant).
+# the page needs (static, bell feed, search box, type-ahead, push, fingerprint sign-in, assistant).
 # reports_hub gates every report on its module's own permission, so such a user
 # only ever finds the procurement (and, with wh_view, warehouse) reports there.
 _OK_BLUEPRINTS = frozenset({"approvals", "proc_aging", "reports_hub", "auth", "accounts",
-                            "push", "garamento"})
+                            "push", "passkey", "garamento"})
 _OK_ENDPOINTS = frozenset({
     "static", "api.health", "main.service_worker", "main.my_work", "main.search",
     "main.notifications_feed", "main.mark_notifications_read", "main.prefs",

@@ -98,6 +98,9 @@ class Config:
     DATABASE_URL = (os.getenv("DATABASE_URL") or os.getenv("TC_DATABASE_URL") or "").strip()
 
     SESSION_MINUTES = int(os.getenv("TC_SESSION_MINUTES", "120"))
+    # "Keep me signed in" (and fingerprint/passkey sign-in): the session lasts this many
+    # days instead of the SESSION_MINUTES idle timeout. Without it nothing changes.
+    REMEMBER_DAYS = int(os.getenv("TC_REMEMBER_DAYS", "30"))
 
     # The factory's wall clock. Render runs the process in UTC; dates the plant
     # reads ("13 days ago", "2 days late") must be counted in plant-local time.
