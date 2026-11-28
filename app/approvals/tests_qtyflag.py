@@ -130,7 +130,31 @@ def run():
            one("Sewing", "Chalk", 10 ** 6)["status"] == "flag")
         svc.reset_setting("qtyflag_median_x")
         svc.reset_setting("qtyflag_min_samples")
+
+        class Counting:                     # counts round trips through assess()
+            def __init__(self, conn):
+                self.conn, self.n = conn, 0
+
+            def execute(self, *a):
+                self.n += 1
+                return self.conn.execute(*a)
+        cc = Counting(c)
+        QF.assess(cc, "Sewing", [{"item": "Nitrile gloves", "unit": "Pcs", "qty": 500},
+                                 {"item": "Chalk", "unit": "Pcs", "qty": 9}])
+        ok("two queries per assess, however many lines (%d)" % cc.n, cc.n == 2)
         c.close()
+
+        from flask import render_template_string
+        with app.test_request_context():
+            big = render_template_string(
+                "{% include 'approvals/_qtyflag_line.html' %}", it={"id": 1, "unit": "Pcs"},
+                qty_flag_recent=True, qty_flags={1: {
+                    "status": "flag", "qty": 1500000.0, "median": 1234567.0, "n": 4,
+                    "threshold": 3703701.0, "max_month": 2500000.5,
+                    "recent": [{"pr_no": "PR-X", "date": "2026-01-01", "qty": 250000.0}]}})
+        ok("large quantities print as plain digits",
+           "1,500,000" in big and "1,234,567" in big and "2,500,000.5" in big
+           and "250,000" in big and "e+" not in big)
 
         # The request under review: raised by a plain requester, Sewing, 500 gloves.
         c = get_db()
@@ -182,6 +206,7 @@ def run():
                    "&unit=Box+(24)&qty=20").get_json()
         ok("endpoint: pack unit converted to pieces before comparing",
            d["status"] == "flag" and d["qty"] == 480)
+        ok("endpoint: says which unit it compared in", d.get("unit") == "Pcs")
         ok("endpoint: no history -> no flag",
            cl.get("/procurement/api/qty-check?department=Sewing&item=Nope&unit=Pcs&qty=9").get_json()
            ["status"] == "none")
@@ -206,6 +231,7 @@ def run():
         ok("signer page: no price inside the qtyflag block", qf_html and "98765" not in qf_html)
         new = cl.get("/procurement/new").get_data(as_text=True)
         ok("form wires the check", "api/qty-check" in new and "li-qtyflag" in new)
+        ok("form note shows the compared unit", "d.unit" in new and "fmtN(d.median)" in new)
 
     import json
     root = Path(__file__).resolve().parents[2]

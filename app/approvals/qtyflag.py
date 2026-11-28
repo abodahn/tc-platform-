@@ -60,7 +60,8 @@ def assess(conn, department, lines, *, exclude_pr_id=None, before=None):
     result = {"status": flag|ok|none|few|unit_mismatch, "qty", "median",
               "max_month", "threshold", "n", "recent": [{pr_no, date, qty}]}
     `before` (a "YYYY-MM-DD HH:MM:SS" string) closes the window, so an old
-    request is judged against what came BEFORE it, not after. One query."""
+    request is judged against what came BEFORE it, not after. Two queries
+    (history + the three knobs)."""
     dept = _norm(department)
     keys = [_line_key(it) for it in lines]
     blank = {"status": "none", "n": 0, "recent": []}
@@ -95,8 +96,13 @@ def assess(conn, department, lines, *, exclude_pr_id=None, before=None):
         (dept,) + COUNTED + (int(exclude_pr_id or 0), start, end) + tuple(params)
     ).fetchall()
 
-    s = {k: svc.num_setting(conn, k) for k in
-         ("qtyflag_median_x", "qtyflag_month_x", "qtyflag_min_samples")}
+    knobs = ("qtyflag_median_x", "qtyflag_month_x", "qtyflag_min_samples")
+    try:                                # one round trip for all three knobs
+        stored = {r["key"]: r["value"] for r in conn.execute(
+            "SELECT key, value FROM proc_settings WHERE key IN (?,?,?)", knobs)}
+    except Exception:                   # pre-migration: constants, as _raw_setting
+        stored = {}
+    s = {k: svc.num_setting(conn, k, rows=stored) for k in knobs}
     out = []
     for it, key in zip(lines, keys):
         if not key:

@@ -712,6 +712,7 @@ def api_qty_check():
     finally:
         conn.close()
     r.pop("recent", None)
+    r["unit"] = unit        # the unit compared in (a pack unit becomes Pcs)
     return jsonify(r)
 
 
