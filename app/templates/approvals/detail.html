@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content_class %}proc{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}?v={{ static_v('css/procurement.css') }}">
 {% if ps_queries is not none %}<link rel="stylesheet" href="{{ url_for('static', filename='css/price-search.css') }}?v={{ static_v('css/price-search.css') }}">{% endif %}{% endblock %}
 {% block title %}{{ pr.pr_no }}{% endblock %}
 {% block content %}
@@ -1736,6 +1736,49 @@
         <svg class="ico" aria-hidden="true"><use href="#i-search"></use></svg>
         <span data-i18n="ps.compare_all">Compare all items online</span></button>
       {% endif %}</div>
+    {#- Silent market check (market_check.py): searched in the background after
+        pricing. `market` is None for a reader without a money view, so nothing
+        priced is rendered for them. Prominent while a Finance rung this reader
+        signs is current; informational for everyone else who sees prices. -#}
+    {% if market and market.alerts %}
+    <div class="mkt {{ 'mkt-act' if market.prominent else 'mkt-info' }}" id="prMarket"
+         role="{{ 'alert' if market.prominent else 'status' }}" aria-labelledby="prMarketT">
+      <div class="mkt-head">
+        <svg class="ico" aria-hidden="true"><use href="#i-{{ 'alert' if market.prominent else 'trend' }}"></use></svg>
+        <div>
+          <h4 class="mkt-t" id="prMarketT" data-i18n="mktcheck.title">Cheaper in the market</h4>
+          {% if market.prominent %}<p class="mkt-why" data-i18n="mktcheck.why_act">Before you sign: an online search found a lower store price for this request.</p>
+          {% else %}<p class="mkt-why" data-i18n="mktcheck.why_info">An online search after pricing found a lower store price.</p>{% endif %}
+        </div>
+      </div>
+      <ul class="mkt-list">
+      {% for a in market.alerts %}
+        <li class="mkt-row">
+          <div class="mkt-item">{{ a.item }}</div>
+          <div class="mkt-fig">
+            <span><span class="mkt-k" data-i18n="mktcheck.request">Request</span>
+              <b><bdi>{{ '{:,.2f}'.format(a.ref) }} {{ a.currency }}</bdi></b></span>
+            <span><bdi class="mkt-k">{{ a.store }}</bdi>
+              <b><bdi>{{ '{:,.2f}'.format(a.price) }} {{ a.currency }}</bdi></b></span>
+            <b class="mkt-pct"><bdi>−{{ '%.0f'|format(a.pct) if a.pct >= 1 else '%g'|format(a.pct) }}%</bdi></b>
+            {% if a.confirmed %}<span class="mkt-chip mkt-chip-ok" data-i18n="mktcheck.confirmed">Confirmed on the store page</span>
+            {% else %}<span class="mkt-chip" data-i18n="mktcheck.unconfirmed">Not confirmed — check on the site</span>{% endif %}
+          </div>
+          <div class="mkt-meta">
+            {% if a.url %}<a class="mkt-link" href="{{ a.url }}" target="_blank" rel="noopener noreferrer nofollow"><span data-i18n="mktcheck.open">Open store</span> ↗</a>{% endif %}
+            {% if ps_queries is not none %}<button type="button" class="mkt-link mkt-btn" data-mkt-line="{{ a.line_id }}"
+                    data-i18n="mktcheck.see_all">See all offers</button>{% endif %}
+          </div>
+        </li>
+      {% endfor %}
+      </ul>
+      <p class="mkt-foot"><span data-i18n="mktcheck.basis">Like for like: the request's unit price after discounts, with VAT, against store prices. Shown when a store is cheaper by at least</span>
+        <bdi>{{ '%g'|format(market.threshold) }}%</bdi>.</p>
+    </div>
+    {% if ps_queries is not none %}
+    <script type="application/json" id="mktData">{{ market.results|tojson }}</script>
+    {% endif %}
+    {% endif %}
     <div class="panel-pad" style="overflow-x:auto">
       <table class="tbl pr-items">
         <thead><tr>
@@ -1779,6 +1822,15 @@
                   <span class="muted" data-i18n="proc.live_stock_hint">available</span></div>
                 {% endif %}
                 {{ item_history(it) }}
+                {% set ma = market.by_line.get(it.id) if market else none %}
+                {% if ma %}
+                {% set mpct = '%.0f'|format(ma.pct) if ma.pct >= 1 else '%g'|format(ma.pct) %}
+                <div class="mkt-chipline">
+                  {% if ps_queries is not none %}<button type="button" class="mkt-chip mkt-chip-line" data-mkt-line="{{ it.id }}">
+                  {%- else %}<span class="mkt-chip mkt-chip-line">{% endif %}
+                    <bdi>−{{ mpct }}%</bdi> <span data-i18n="mktcheck.chip">cheaper online</span>
+                  {%- if ps_queries is not none %}</button>{% else %}</span>{% endif %}</div>
+                {% endif %}
                 {% if ps_queries is not none %}
                 <button type="button" class="btn btn-ghost btn-sm ps-btn ps-line-btn" data-ps-line="{{ it.id }}"
                         data-ps-q="{{ ps_queries[it.id] }}" data-ps-item="{{ it.item }}"

@@ -74,6 +74,8 @@ TITLES = [
     (r"Item (\S+) retired", r"الصنف \g<1> اتوقف", r"\g<1> ürünü kullanımdan kaldırıldı"),
     (r"Item (\S+) restored", r"الصنف \g<1> رجع تاني", r"\g<1> ürünü geri alındı"),
     (r"Item (\S+) changed", r"الصنف \g<1> اتغيّر", r"\g<1> ürünü değişti"),
+    # silent market check (market_check.py)
+    (r"Cheaper in the market: (\S+)", r"أرخص في السوق: \g<1>", r"Piyasada daha ucuz: \g<1>"),
 ]
 
 BODIES = [
@@ -149,6 +151,9 @@ BODIES = [
     (r"(\S+): an advance of ([\d.]+)% was authorised by (.+) — it can now be paid\.",
      r"\g<1>: تم اعتماد دفعة مقدمة \g<2>% بواسطة \g<3> — ممكن تتصرف دلوقتي.",
      r"\g<1>: %\g<2> avans \g<3> tarafından onaylandı — artık ödenebilir."),
+    (r"(\S+): (\d+) line\(s\) cheaper online by up to ([\d.]+)%\. Check the offers before you sign\.",
+     r"\g<1>: \g<2> بند أرخص أونلاين لحد \g<3>%. راجع العروض قبل ما توقّع.",
+     r"\g<1>: \g<2> kalem çevrimiçi %\g<3> kadar daha ucuz. İmzalamadan önce teklifleri kontrol edin."),
 ]
 
 _LANG_COL = {"ar": 1, "tr": 2}

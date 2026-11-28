@@ -378,11 +378,30 @@
     if (opener && opener.focus) opener.focus();
   });
 
+  /* The background market check's stored search for a line (market_check.py),
+     shown as a saved result: no new search unless the reader asks for one. */
+  var stored = null;
+  function storedFor(id) {
+    if (stored === null) {
+      var s = document.getElementById("mktData");
+      try { stored = s ? JSON.parse(s.textContent) || {} : {}; } catch (err) { stored = {}; }
+    }
+    return stored[id] || null;
+  }
+
   document.addEventListener("click", function (e) {
-    var b = e.target.closest && e.target.closest("[data-ps-line], [data-ps-all]");
+    var b = e.target.closest && e.target.closest("[data-ps-line], [data-ps-all], [data-mkt-line]");
     if (!b || dlg.contains(b)) return;
     opener = b;
-    if (b.hasAttribute("data-ps-all")) {
+    if (b.hasAttribute("data-mkt-line")) {
+      var id = b.getAttribute("data-mkt-line"),
+          lb = document.querySelector('[data-ps-line="' + id + '"]'), r = storedFor(id);
+      if (!lb) return;
+      allView = null;
+      setLine(lineOf(lb));
+      show();
+      if (r) renderLine(r); else search(false);
+    } else if (b.hasAttribute("data-ps-all")) {
       setLine(null);
       allRes = {};
       show();

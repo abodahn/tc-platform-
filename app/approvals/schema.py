@@ -1217,6 +1217,8 @@ def create_and_seed(conn):
     backfill_vendor_status(conn)
     from app.approvals import item_control as _item_control
     _item_control.ensure_schema(conn)          # Item control rung assignments
+    from app.approvals import market_check as _market_check
+    _market_check.ensure_schema(conn)          # background market-price checks
     # The DOAM authority roles used to be seeded into custom_roles here. They
     # are now registered in code (constants.PROC_ROLE_PERMS -> security's RBAC
     # merge), which is the registry can_act() reads: a role that exists only as

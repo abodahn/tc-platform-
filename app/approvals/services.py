@@ -487,6 +487,11 @@ def _prompt_rung(conn, pr, rows, message, exclude=(), alerted=()):
     notify_users(conn, targets - set(exclude), "warning", "New request to sign", message,
                  link=_pr_link(pr["id"]))
     _alert_no_signer(conn, pr, orphan)
+    try:   # a Finance rung is now current: tell it about a cheaper market offer
+        from app.approvals import market_check
+        market_check.on_rung(conn, pr, rows)
+    except Exception:
+        pass
 
 
 def _alert_no_signer(conn, pr, stages):
@@ -3263,6 +3268,8 @@ def price_pr(pr_id, prices, meta, user, ip=None, vendors=None, line_fields=None,
                      f"{pr['pr_no']} has been priced by Purchasing and is moving "
                      f"through the approval ladder.", link=_pr_link(pr_id))
         conn.commit()
+        from app.approvals import market_check
+        market_check.enqueue_pr(pr_id)     # background market check; never raises
         return True, "priced"
     finally:
         conn.close()

@@ -1103,6 +1103,11 @@ def _notification_background_pass():
         except Exception:
             pass
         try:
+            from app.approvals.market_check import kick
+            kick()   # background market-price checks left queued (own thread, DB lease)
+        except Exception:
+            pass
+        try:
             from app.services.auto_ticket import auto_create_tickets
             if has_targets:
                 auto_create_tickets(systems)   # open ITSM tickets for new critical alerts (if enabled)

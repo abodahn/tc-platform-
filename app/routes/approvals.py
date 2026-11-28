@@ -56,6 +56,7 @@ from app.approvals import services as svc
 from app.approvals import pdf as pdfgen
 from app.approvals import xlsx as xlsxgen
 from app.approvals import constants as C
+from app.approvals import market_check
 from app.approvals.delivery import req_date_refusal as _req_date_refusal
 
 bp = Blueprint("approvals", __name__, url_prefix="/procurement")
@@ -1423,6 +1424,9 @@ def detail(pr_id):
     # Requesters don't see commercial figures until Purchasing has priced the PR.
     money = svc.money_view(user, pr, bundle["steps"])
     show_commercial = _shows_commercial(pr, money)
+    # Silent market check: what it found, for a reader who may see prices only
+    # (None otherwise — nothing priced reaches the page).
+    market = market_check.page_view(pr, bundle["items"], actionable, show_commercial)
     vendors = svc.list_vendors()
     # The competitive-quote rule, with its numbers, from the SAME function the
     # Purchasing sign-off is gated on — the badge used the pre-DOAM flat rule
@@ -1548,13 +1552,13 @@ def detail(pr_id):
                                        if user_can("proc_price_search") else None),
                            ps_refs=(_ps_refs(bundle, show_commercial)
                                     if user_can("proc_price_search") else None),
+                           market=market,
                            is_owner=(pr["requester"] == (user or {}).get("username")))
 
 
 # --------------------------------------------------------------------------
 # Online price comparison for a request's lines (proc_price_search)
 # --------------------------------------------------------------------------
-_PS_COUNT_UNITS = {"pcs", "pc", "piece", "pieces", "ea", "each", "unit", "units", "no", "nos"}
 _PS_MAX_LINES = 25
 
 
@@ -1566,17 +1570,8 @@ def _shows_commercial(pr, money):
     return (is_priced or user_can("proc_purchasing")) and bool(money)
 
 
-def _ps_unit_cost(it, vat):
-    """What one unit of the line really costs, quoted the way a store quotes it:
-    after the line's and the request's discounts (net_price, else est_cost / qty)
-    and with VAT. None while the line is not priced."""
-    if float(it.get("unit_price") or 0) <= 0:
-        return None
-    net, qty, est = it.get("net_price"), float(it.get("qty") or 0), float(it.get("est_cost") or 0)
-    if net is None:
-        net = est / qty if qty > 0 and est > 0 else it["unit_price"]
-    net = float(net or 0)
-    return round(net * (1 + vat / 100.0), 2) if net > 0 else None
+# One definition, shared with the background market check (market_check.py).
+_ps_unit_cost = market_check.unit_cost
 
 
 def _ps_refs(bundle, shown=None):
@@ -1600,17 +1595,7 @@ def _ps_refs(bundle, shown=None):
             for it in bundle["items"]}
 
 
-def _ps_line_query(it):
-    """The search text for a line, built from what the request already says:
-    item + description (when it adds something) + a unit that means something."""
-    name = (it.get("item") or "").strip()
-    desc = (it.get("description") or "").strip()
-    unit = (it.get("unit") or "").strip()
-    parts = [name] + ([desc] if desc and desc != name else [])
-    if unit and unit.lower().rstrip(".") not in _PS_COUNT_UNITS:
-        parts.append(unit)
-    from app.services.garamento import clean_query
-    return clean_query(" ".join(parts)) or name[:120]
+_ps_line_query = market_check.line_query
 
 
 def _ps_line_bundle(pr_id):

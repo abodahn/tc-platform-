@@ -578,3 +578,39 @@
 .content.proc .en-only-bad{border-color:var(--crit)!important;outline:1px solid var(--crit)}
 .content.proc .en-only-tip{color:var(--crit);font-size:12px;margin-top:4px}
 .content.proc .li-row > .en-only-tip{grid-column:1/-1;margin-top:-2px}
+
+/* Silent market check on the request page (market_check.py). Mobile first;
+   logical properties so Arabic mirrors. Prominent (.mkt-act) only while a
+   Finance rung the reader signs is current; neutral for everyone else. */
+.mkt { margin: 0 16px 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-2); }
+.mkt-act { border-color: var(--warn); background: var(--warn-bg); }
+.mkt-head { display: flex; align-items: flex-start; gap: 10px; }
+.mkt-head .ico { flex: none; width: 18px; height: 18px; margin-block-start: 1px; color: var(--muted); }
+.mkt-act .mkt-head .ico { color: var(--warn); }
+.mkt-t { margin: 0; font-size: 14px; font-weight: 700; color: var(--ink); }
+.mkt-why { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+.mkt-act .mkt-why { color: var(--ink-2); }
+.mkt-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.mkt-row { padding-block: 10px; border-block-start: 1px solid var(--line); }
+.mkt-item { font-size: 13.5px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.mkt-fig { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-block-start: 4px;
+  font-size: 13px; font-variant-numeric: tabular-nums; }
+.mkt-k { color: var(--ink-2); font-weight: 400; overflow-wrap: anywhere; }
+.mkt-pct { color: var(--ok); }
+.mkt-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; font-size: 13px; }
+.mkt-chip { display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 11.5px; padding: 2px 8px;
+  border-radius: var(--r-pill); border: 1px solid var(--line); color: var(--ink-2); background: var(--panel); }
+.mkt-chip-ok { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.mkt-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0; background: none; border: 0;
+  font: inherit; color: var(--info); text-decoration: underline; cursor: pointer; }
+.mkt-link:focus-visible, .mkt-chip-line:focus-visible { outline: 2px solid var(--tc-red); outline-offset: 2px; }
+.mkt-foot { margin: 6px 0 0; font-size: 11.5px; color: var(--muted); }
+.mkt-act .mkt-foot { color: var(--ink-2); }
+/* the line's own marker: points at the offer above */
+.mkt-chipline { margin-block-start: 6px; }
+.mkt-chip-line { min-height: 32px; background: var(--ok-bg); color: var(--ok); border-color: transparent; font-weight: 600; }
+button.mkt-chip-line { cursor: pointer; }
+@media (min-width: 641px) {
+  .mkt-link { min-height: 0; padding-block: 4px; }
+  .mkt-chip-line { min-height: 0; }
+}

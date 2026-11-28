@@ -1554,6 +1554,13 @@ WORKFLOW_SETTINGS = {
     # its LANDED unit cost (price + its share of freight, duty, clearance ...)
     # instead of the purchase price. OFF by default: stock valuation is unchanged.
     "landed_cost_to_stock": {"kind": "bool", "default": False},
+    # --- silent market-price check (app/approvals/market_check.py) -----------
+    # After pricing, each priced line is searched online in the background; a
+    # store offer at least this many % under the request's like-for-like unit
+    # price is shown to money viewers and told to the Finance signer whose turn
+    # it is. Floored at 1 (0 would flag every rounding difference), capped at 90.
+    "market_check_enabled": {"kind": "bool", "default": True},
+    "market_check_cheaper_pct": {"kind": "num", "min": 1, "max": 90, "default": 10.0},
 }
 
 # All rungs are always required; governance offers no amount-threshold knobs.
