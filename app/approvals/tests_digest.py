@@ -183,7 +183,7 @@ def run():
         S.importlib.import_module = no_digest
         out = S.run_pass()
         S.importlib.import_module = real_import
-        ok("an unimportable digest does not stop the other four sweeps",
+        ok("an unimportable digest does not stop the other sweeps",
            out and out["weekly_digest"] == "error"
            and all(out[k] != "error" for k in out if k != "weekly_digest"), out)
 
@@ -233,7 +233,7 @@ def run():
         S._sweeps = real
         ok("the real pass includes the digest and the overdue sweeps",
            [n for n, _ in S._sweeps()] == ["escalations", "aging_alerts", "quote_wait",
-                                          "overdue_deliveries", "weekly_digest"])
+                                          "overdue_deliveries", "weekly_digest", "market_checks"])
 
         # ---------------- schedule boundary ----------------
         print("schedule")

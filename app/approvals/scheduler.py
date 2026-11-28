@@ -56,7 +56,10 @@ def _sweeps():
             ("aging_alerts", _lazy("aging", "run_aging_alerts")),
             ("quote_wait", _lazy("services", "run_quote_wait_sweep")),
             ("overdue_deliveries", _lazy("delivery", "run_overdue_alerts")),
-            ("weekly_digest", _lazy("digest", "maybe_send_weekly")))
+            ("weekly_digest", _lazy("digest", "maybe_send_weekly")),
+            # queued / retryable market checks: drained in their own thread + lease,
+            # so a slow web search never holds this pass
+            ("market_checks", _lazy("market_check", "kick")))
 
 
 def _stamp(dt):
