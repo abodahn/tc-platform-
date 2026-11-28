@@ -93,14 +93,14 @@
     var x = r && r.ref;
     return x && Number(x.unit_price) > 0 ? { p: Number(x.unit_price), cur: x.currency || "" } : null;
   }
-  /* "18% cheaper than the request" — only for an offer in the request currency. */
+  /* "−18% vs request" — only for an offer in the request currency. */
   function delta(price, cur, ref) {
     if (!ref || cur !== ref.cur || !(Number(price) > 0)) return null;
     var pct = Math.round((Number(price) - ref.p) / ref.p * 100);
-    if (pct === 0) return el("span", "ps-delta", t("ps.vs_same", "Same as the request"));
+    if (pct === 0) return el("span", "ps-delta", t("ps.vs_same", "Same as request"));
     return el("span", "ps-delta " + (pct < 0 ? "ps-delta-ok" : "ps-delta-warn"),
-      fmt(pct < 0 ? t("ps.vs_less", "%(n)s cheaper than the request")
-                  : t("ps.vs_more", "%(n)s dearer than the request"), { n: Math.abs(pct) + "%" }));
+      fmt(pct < 0 ? t("ps.vs_less", "−%(n)s vs request")
+                  : t("ps.vs_more", "+%(n)s vs request"), { n: Math.abs(pct) + "%" }));
   }
 
   function chip(o) {
