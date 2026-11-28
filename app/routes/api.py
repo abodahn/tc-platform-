@@ -8,8 +8,11 @@ TC Platform — JSON API.
                                by GO_ONLINE.ps1 to push fresh tunnel URLs)
   POST /api/maintenance/machine-event  one TC Terminal machine event, from the LAN
                                bridge (X-TC-Token = TC_MACHINE_EVENT_TOKEN)
+  POST /api/cron/tick          one procurement background pass (X-TC-Cron-Token =
+                               TC_CRON_TOKEN; 404 while that is unset)
 """
 import hmac
+import os
 import sys
 from flask import Blueprint, jsonify, request, current_app
 from werkzeug.security import check_password_hash
@@ -97,6 +100,24 @@ def health():
         "python": sys.version.split()[0],
         "env": Config.ENV,
     })
+
+
+@bp.route("/cron/tick", methods=["POST"])
+def cron_tick():
+    """One procurement background pass (app/approvals/scheduler.py) for an outside
+    cron, since a sleeping free instance runs no thread. Shared-secret header, no
+    session, so CSRF-exempt. Does not exist (404) until TC_CRON_TOKEN is set."""
+    token = (os.getenv("TC_CRON_TOKEN") or "").strip()
+    if not token:
+        return jsonify({"ok": False, "error": "not_found"}), 404
+    sent = request.headers.get("X-TC-Cron-Token") or ""
+    if not hmac.compare_digest(sent.encode(), token.encode()):
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+    from app.approvals import scheduler
+    out = scheduler.run_pass()
+    return jsonify({"ok": True, "ran": out is not None,
+                    "result": {k: (v if isinstance(v, (int, str)) or v is None else str(v))
+                               for k, v in (out or {}).items()}})
 
 
 @bp.route("/maintenance/machine-event", methods=["POST"])

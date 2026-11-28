@@ -17,7 +17,7 @@ _SAFE = {"GET", "HEAD", "OPTIONS", "TRACE"}
 # credential-authenticated integrations sync used by GO_ONLINE.ps1, and the
 # token-authenticated TC Terminal machine events).
 _EXEMPT = {"api.health", "api.status", "api.status_one", "api.integrations_sync",
-           "api.machine_event"}
+           "api.machine_event", "api.cron_tick"}
 
 
 def get_token():

@@ -120,7 +120,8 @@ def index():
         now = time.monotonic()
         if now - _LAST_SWEEP[0] >= _SWEEP_INTERVAL:
             _LAST_SWEEP[0] = now
-            svc.run_escalations()
+            from app.approvals import scheduler
+            scheduler.exclusive(svc.run_escalations)   # skipped while a pass runs
             # Overdue-delivery alerts are NOT run here: they may send email, so
             # they ride the notification feed's background pass instead.
     except Exception:
@@ -2397,9 +2398,29 @@ def end_leave(deleg_id):
 @login_required
 @permission_required("proc_admin")
 def escalate_now():
-    n = svc.run_escalations()
+    from app.approvals import scheduler
+    n = scheduler.exclusive(svc.run_escalations)
+    if n is None:
+        flash("digest.pass_busy", "warning")
+        return redirect(url_for("approvals.index"))
     flash(f"{n} overdue approval(s) escalated." if n else "No overdue approvals.", "success")
     return redirect(url_for("approvals.index"))
+
+
+@bp.route("/jobs/digest-test", methods=["POST"])
+@login_required
+@permission_required("proc_admin")
+def digest_test():
+    """The weekly management digest, now, to the admin who asked (their language,
+    their money rule). Not stamped: the Sunday send is unaffected."""
+    user = _u() or {}
+    try:
+        from app.approvals import digest
+        sent = digest.send([user])
+    except Exception:  # noqa: BLE001
+        sent = 0
+    flash("digest.test_sent" if sent else "digest.test_not_sent", "success" if sent else "warning")
+    return redirect(url_for("approvals.settings"))
 
 
 # act_on_step's refusals, in the words the approve route flashes. Shared with
