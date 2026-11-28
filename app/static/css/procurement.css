@@ -371,6 +371,60 @@
 .content.proc .pl-q{grid-column:1/-1}
 @media (max-width:719.98px){.content.proc .pl-act .btn{flex:1 1 0}}
 @media (min-width:720px){.content.proc .pl-q{grid-column:span 2}}
+/* Request list (.pl-tbl). Desktop/tablet: the table, rows top-aligned so the
+   status and stage chips sit on the request-number line, money right-aligned.
+   Phones: every row becomes one card; the request number's link covers it. */
+.content.proc .pl-tbl td{vertical-align:top}
+@media (min-width:1024px){.content.proc .pl-tbl :is(th,td){padding-inline:12px}}
+.content.proc .pl-tbl :is(th,td).pl-num{text-align:end;white-space:nowrap}
+.content.proc .pl-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+.content.proc .pl-link{font-weight:700;color:var(--ink);text-decoration:none}
+@media (hover:hover){.content.proc .pl-link:hover{color:var(--tc-red)}}
+.content.proc .pl-link:focus-visible{outline:2px solid var(--tc-red);outline-offset:2px;border-radius:4px}
+.content.proc .pl-title{font-size:13px;color:var(--ink-2,var(--ink));margin-top:3px}
+.content.proc .pl-tbl .pr-items-line{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-height:3em}
+.content.proc .pl-wait{min-width:124px}
+.content.proc .pl-wait,.content.proc .pl-date{font-size:12.5px}
+.content.proc .pl-wait .tag{color:var(--ink);display:inline-block;margin:0;margin-inline-end:4px;margin-block-end:4px}
+.content.proc .pl-wlbl{display:none}
+.content.proc .pl-nobody{display:block;color:var(--crit);font-weight:700}
+.content.proc .pl-date{color:var(--muted)}
+.content.proc .pl-total{font-weight:600}
+@media (max-width:767.98px){
+  .content.proc .pl-list{background:none;border:0;box-shadow:none}
+  .content.proc .pl-list>.panel-pad{padding:0}
+  .content.proc .pl-list .pl-cap{margin:0 0 10px}
+  .content.proc table.pl-tbl tbody{display:flex;flex-direction:column;gap:10px}
+  .content.proc table.pl-tbl tr{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:8px 8px;
+    padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-md);
+    transition:background-color .15s ease-out,border-color .15s ease-out}
+  .content.proc table.pl-tbl tr:active{background:var(--panel-2);border-color:var(--muted)}
+  .content.proc table.pl-tbl td.pl-main{display:contents}
+  .content.proc table.pl-tbl .pl-head{order:1;flex:1 1 auto;min-width:0}
+  .content.proc table.pl-tbl .pl-link{font-size:15px}
+  .content.proc table.pl-tbl .pl-link::after{content:"";position:absolute;inset:0;border-radius:inherit}
+  .content.proc table.pl-tbl .pl-link:focus-visible{outline:none}
+  .content.proc table.pl-tbl .pl-link:focus-visible::after{outline:2px solid var(--tc-red);outline-offset:-2px;border-radius:var(--r-md)}
+  .content.proc table.pl-tbl td.pl-total{order:2;margin-inline-start:auto;font-size:15px}
+  .content.proc table.pl-tbl td.pl-total.is-nil,.content.proc table.pl-tbl td.pl-wait.is-none{display:none}
+  .content.proc table.pl-tbl .pl-title{order:3;flex:1 1 100%;margin:0;font-size:15px;font-weight:600;overflow-wrap:anywhere}
+  .content.proc table.pl-tbl .pr-items-line{order:4;flex:1 1 100%;max-width:none;margin:0;max-height:3em}
+  .content.proc table.pl-tbl td.pl-status{order:5}
+  .content.proc table.pl-tbl td.pl-wait{order:6;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;font-size:13px}
+  .content.proc table.pl-tbl .pl-wait .tag{margin:0}
+  .content.proc .pl-wlbl{display:inline;color:var(--muted)}
+  .content.proc table.pl-tbl .pl-nobody{display:inline;font-size:13px}
+  /* line break before the muted footer: requester · department · date */
+  .content.proc table.pl-tbl tr::after{content:"";order:7;flex-basis:100%;height:0}
+  .content.proc table.pl-tbl td:is(.pl-req,.pl-dept,.pl-date){font-size:13px !important;color:var(--muted)}
+  .content.proc table.pl-tbl td.pl-req{order:8}
+  .content.proc table.pl-tbl td.pl-dept{order:9}
+  .content.proc table.pl-tbl td.pl-date{order:10}
+  /* flex, so the dot is a flex item and lands on the correct side in RTL too */
+  .content.proc table.pl-tbl td:is(.pl-dept,.pl-date){display:flex;align-items:center;gap:8px}
+  .content.proc table.pl-tbl td:is(.pl-dept,.pl-date)::before{content:"·"}
+}
+@media (prefers-reduced-motion:reduce){.content.proc table.pl-tbl tr{transition:none}}
 /* Keeps the per-line Choose buttons' screen-reader text inside the scrolling matrix:
    an absolute .sr-only with no positioned cell escaped it and widened the page on phones. */
 .content.proc .qt-mx td.qt-num{position:relative}

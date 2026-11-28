@@ -1506,8 +1506,9 @@ def list_departments():
 
 
 def waiting_on(prs):
-    """{pr_id: {"stage": label or None, "who": [full names], "kind": ...}} for the
-    list's "Waiting for" column. kind: 'sign' (a pending rung: who may sign it,
+    """{pr_id: {"stage": label or None, "stages": [(key, label)], "who": [full
+    names], "kind": ...}}. The list shows `stages` only (no names); /my-work and
+    tests read `who`, and `who` is what tells 'sign' from 'nobody'. kind: 'sign' (a pending rung: who may sign it,
     delegates included, never the requester), 'nobody' (a pending rung nobody
     may sign), 'requester' (draft / sent back), 'hold'. Others are absent.
     Signer sets are computed once per (stage, escalated roles), so a long list
@@ -1558,8 +1559,10 @@ def waiting_on(prs):
             continue
         who = sorted({names.get(u, u) for _, ppl in rungs for u in ppl
                       if u != p.get("requester")})
+        stages = list(dict.fromkeys(st for st, _ in rungs))   # parallel rungs: each stage once
         out[p["id"]] = {"kind": "sign" if who else "nobody",
-                        "stage": " + ".join(dict.fromkeys(stage_label(st) for st, _ in rungs)),
+                        "stage": " + ".join(stage_label(st) for st in stages),
+                        "stages": [(st, stage_label(st)) for st in stages],
                         "who": who}
     return out
 

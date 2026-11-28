@@ -9,10 +9,10 @@
     on a two-way column (date, value, request) flips the direction. On phones
     the header row is hidden, so the "Sort by" list in the filter bar is the
     same control for them. -#}
-{% macro sorth(key, label, first, second=None) -%}
+{% macro sorth(key, label, first, second=None, cls='') -%}
   {%- set on = f.sort in (first, second) -%}
   {%- set nxt = second if (second and f.sort == first) else first -%}
-  <th {% if on %}aria-sort="{{ 'ascending' if f.sort.endswith('asc') or f.sort == 'old' else 'descending' }}"{% endif %}>
+  <th {% if cls %}class="{{ cls }}" {% endif %}{% if on %}aria-sort="{{ 'ascending' if f.sort.endswith('asc') or f.sort == 'old' else 'descending' }}"{% endif %}>
     <a class="pl-sort{{ ' on' if on }}" href="{{ url_for('approvals.listing', **dict(keep, sort=(nxt if nxt != 'new' else None))) }}">
       <span data-i18n="{{ key }}">{{ label }}</span>
       {%- if on %}<span aria-hidden="true">{{ ' ↑' if f.sort.endswith('asc') or f.sort == 'old' else ' ↓' }}</span>{% endif %}
@@ -139,58 +139,66 @@
   </div>
 </div>
 
-<div class="panel mt-4">
+{#- One row per request. On phones (< 768px) the same row is restyled into a
+    card (procurement.css, .pl-tbl): the request number is a real link whose
+    hit area covers the whole card, so it opens with a tap or with Enter. The
+    "Waiting for" cell names the STAGE only, never the people who may sign it:
+    a list of every eligible signer was a wall of names on a phone. -#}
+<div class="panel mt-4 pl-list">
   <div class="panel-pad" style="overflow-x:auto">
     {% if prs|length >= 500 %}
     <p class="muted pl-cap" data-i18n="proc.flt.cap">Showing the first 500 — narrow the filters to see the rest.</p>
     {% endif %}
     {% if prs %}
     {% set late = delivery_late() %}
-    <table class="tbl tbl-stack">
+    <table class="tbl tbl-stack pl-tbl">
       <thead><tr>
         {{ sorth('proc.pr', 'Request', 'new', 'old') }}
         {{ sorth('proc.requester', 'Requester', 'requester') }}
         {{ sorth('proc.dept', 'Department', 'dept') }}
         {{ sorth('proc.status', 'Status', 'status') }}
         <th data-i18n="proc.waiting_for">Waiting for</th>
-        {% if value_sort %}{{ sorth('proc.total', 'Total', 'value_desc', 'value_asc') }}
-        {% else %}<th data-i18n="proc.total">Total</th>{% endif %}
+        {% if value_sort %}{{ sorth('proc.total', 'Total', 'value_desc', 'value_asc', cls='pl-num') }}
+        {% else %}<th class="pl-num" data-i18n="proc.total">Total</th>{% endif %}
         {{ sorth('proc.date', 'Date', 'date_desc', 'date_asc') }}
       </tr></thead>
       <tbody>
       {% for pr in prs %}
-        <tr onclick="location.href='{{ url_for('approvals.detail', pr_id=pr.id) }}'" style="cursor:pointer">
-          <td><div class="flex gap center" style="gap:7px">
-                <span class="nw" style="font-weight:600">{{ pr.pr_no }}</span>
-                {#- Only the two that mean "move this up the queue" get a badge.
-                    Tagging every normal request as well would make the colour
-                    stop meaning anything, which is the whole point of it. -#}
-                {% if pr.priority and pr.priority != 'normal' %}
-                <span class="badge b-{{ 'rejected' if pr.priority == 'top_urgent' else 'pending' }}"
-                      data-i18n="proc.prio_{{ 'top' if pr.priority == 'top_urgent' else 'urgent' }}">
-                  {{ '🔴 Top urgent' if pr.priority == 'top_urgent' else '🟠 Urgent' }}</span>
-                {% endif %}
-                {% if late.get(pr.id, {}).get('days') %}<span class="badge b-rejected nw"><span data-i18n="proc.delivery.overdue">Overdue</span> {{ late[pr.id].days }} <span data-i18n="proc.delivery.days">days</span></span>{% endif %}
-              </div>
-              <div class="muted" style="font-size:12px">{{ pr.title }}</div>
-              {{ items_line(items.get(pr.id)) }}</td>
-          <td>{{ pr.requester_name or pr.requester }}</td>
-          <td>{{ pr.department or '—' }}</td>
-          <td><span class="badge b-{{ pr.status }}"{% if proc_i18n_has('proc.status.' ~ pr.status) %} data-i18n="proc.status.{{ pr.status }}"{% endif %}>{{ pr.status|replace('_',' ')|title }}</span></td>
+        {% set href = url_for('approvals.detail', pr_id=pr.id) %}
+        <tr onclick="if(!event.target.closest('a'))location.href='{{ href }}'">
+          <td class="pl-main">
+            <div class="pl-head">
+              <a class="pl-link nw" href="{{ href }}">{{ pr.pr_no }}</a>
+              {#- Only the two that mean "move this up the queue" get a badge.
+                  Tagging every normal request as well would make the colour
+                  stop meaning anything, which is the whole point of it. -#}
+              {% if pr.priority and pr.priority != 'normal' %}
+              <span class="badge b-{{ 'rejected' if pr.priority == 'top_urgent' else 'pending' }}"
+                    data-i18n="proc.prio_{{ 'top' if pr.priority == 'top_urgent' else 'urgent' }}">
+                {{ '🔴 Top urgent' if pr.priority == 'top_urgent' else '🟠 Urgent' }}</span>
+              {% endif %}
+              {% if late.get(pr.id, {}).get('days') %}<span class="badge b-rejected nw"><span data-i18n="proc.delivery.overdue">Overdue</span> {{ late[pr.id].days }} <span data-i18n="proc.delivery.days">days</span></span>{% endif %}
+            </div>
+            {% if pr.title %}<div class="pl-title">{{ pr.title }}</div>{% endif %}
+            {{ items_line(items.get(pr.id)) }}
+          </td>
+          <td class="pl-req">{{ pr.requester_name or pr.requester }}</td>
+          <td class="pl-dept">{{ pr.department or '—' }}</td>
+          <td class="pl-status"><span class="badge b-{{ pr.status }}"{% if proc_i18n_has('proc.status.' ~ pr.status) %} data-i18n="proc.status.{{ pr.status }}"{% endif %}>{{ pr.status|replace('_',' ')|title }}</span></td>
           {% set w = waiting.get(pr.id) %}
-          <td style="font-size:12.5px;min-width:160px">
+          <td class="pl-wait{{ ' is-none' if not w }}">
             {% if not w %}<span class="muted">—</span>
-            {% elif w.kind == 'hold' %}<span class="badge b-pending" data-i18n="proc.waiting_hold">On hold</span>
-            {% elif w.kind == 'requester' %}<span class="muted" data-i18n="proc.waiting_requester">Requester</span>:
-              <b>{{ w.who[0] }}</b>
-            {% else %}
-              <div class="muted">{{ w.stage }}</div>
-              {% if w.kind == 'nobody' %}<b style="color:var(--crit)" data-i18n="proc.waiting_nobody">No signer — admin must assign</b>
-              {% else %}<b>{{ w.who|join(', ') }}</b>{% endif %}
+            {% else %}<span class="pl-wlbl"><span data-i18n="proc.waiting_for">Waiting for</span>:</span>
+              {% if w.kind == 'hold' %}<span class="badge b-pending" data-i18n="proc.waiting_hold">On hold</span>
+              {% elif w.kind == 'requester' %}<span class="tag" data-i18n="proc.waiting_requester">Requester</span>
+              {% else %}
+                {% for key, label in w.stages %}<span class="tag"{% if proc_i18n_has('proc.analytics.stg.' ~ key) %} data-i18n="proc.analytics.stg.{{ key }}"{% endif %}>{{ label }}</span>{% endfor %}
+                {% if w.kind == 'nobody' %}<span class="pl-nobody" data-i18n="proc.waiting_nobody">No signer — admin must assign</span>{% endif %}
+              {% endif %}
             {% endif %}
           </td>
-          <td style="font-variant-numeric:tabular-nums">{% if money.get(pr.id) %}{{ '{:,.0f}'.format(pr.total or 0) }} {{ pr.currency }}{% else %}—{% endif %}</td>
-          <td class="muted nw" style="font-size:12px">{{ pr.request_date or (pr.created_at or '')[:10] }}</td>
+          <td class="pl-num pl-total{{ ' is-nil' if not money.get(pr.id) }}">{% if money.get(pr.id) %}<bdi dir="ltr">{{ '{:,.0f}'.format(pr.total or 0) }} {{ pr.currency }}</bdi>{% else %}—{% endif %}</td>
+          <td class="pl-date nw">{{ pr.request_date or (pr.created_at or '')[:10] }}</td>
         </tr>
       {% endfor %}
       </tbody>
