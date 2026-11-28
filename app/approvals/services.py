@@ -71,14 +71,18 @@ def audit(conn, pr_id, actor, action, detail="", ip=None):
         "VALUES (?,?,?,?,?,?)", (pr_id, actor, action, detail, ip, _now()))
 
 
-def notify_users(conn, usernames, severity, title, message, link=None, module="procurement"):
+def notify_users(conn, usernames, severity, title, message, link=None, module="procurement",
+                 email=True):
     """Send a per-user bell notification to each username (deduped, skips blanks),
-    and, when SMTP is configured, an email to those who allow it."""
+    and, when SMTP is configured, an email to those who allow it (email=False:
+    the caller sends its own email for this event, e.g. _remind_email)."""
     targets = {u for u in usernames if u}
     for u in targets:
         conn.execute(
             "INSERT INTO notifications (severity, module, title, message, target_user, link, created_at) "
             "VALUES (?,?,?,?,?,?,?)", (severity, module, title, message, u, link, _now()))
+    if not email:
+        return
     try:
         _email_targets(conn, targets, title, message, link, module)
     except Exception:
@@ -121,6 +125,32 @@ def _email_targets(conn, usernames, title, message, link, module="procurement"):
         t, m = localise(title, message, lang)
         body = f"{m}\n\n{('Open: ' + url) if url else 'Open the TC Platform to review.'}\n\n— TC Platform"
         send_email_to(recips, f"[TC Platform] {t}", body)
+
+
+def _remind_email(conn, usernames, build, important=False, link=None):
+    """One branded HTML email per reader language (reminder_emails builders):
+    build(lang, url) -> (subject, html, text). Same audience rules as
+    _email_targets: active accounts with an address whose email pref is on."""
+    from config import Config
+    if not getattr(Config, "SMTP_HOST", "") or not usernames:
+        return
+    try:
+        ph = ",".join(["?"] * len(usernames))
+        rows = conn.execute(
+            f"SELECT email, notif_prefs, lang_pref FROM users WHERE username IN ({ph}) AND is_active=1",
+            tuple(usernames)).fetchall()
+        by_lang = {}
+        for r in rows:
+            if r["email"] and _email_enabled(r["notif_prefs"]):
+                by_lang.setdefault(r["lang_pref"] or "en", []).append(r["email"])
+        base = (getattr(Config, "PUBLIC_URL", "") or "").rstrip("/")
+        url = (base + link) if (base and link) else None
+        from app.services.alerts import send_html_to
+        for lang, recips in by_lang.items():
+            subject, html, text = build(lang, url)
+            send_html_to(recips, subject, html, text, important=important)
+    except Exception:
+        pass  # email is best-effort; never block the workflow
 
 
 # --------------------------------------------------------------------------
@@ -8469,20 +8499,39 @@ def run_escalations():
             hrs = _age_hours(step["activated_at"] or pr["submitted_at"])
             if hrs is None:
                 continue
+            from app.approvals import reminder_emails as RE
+            link = _pr_link(pr["id"])
+            lvl1 = not step["escalated"] and hrs > C.SLA_HOURS_PER_STAGE
+            lvl2 = step["escalated2_at"] is None and hrs > 2 * C.SLA_HOURS_PER_STAGE
+            # signer reminder emails: never while ON HOLD (the wait is deliberate)
+            # and never to the top signatures (owner rule)
+            mail_ok = (not (_pr_field(pr, "hold_reason") or "").strip()
+                       and step["stage"] not in C.NO_REMINDER_STAGES)
+            later = conn.execute(
+                "SELECT * FROM pr_steps WHERE pr_id=? AND status='pending' AND seq>? "
+                "ORDER BY seq, id", (pr["id"], pr["current_seq"])).fetchall() \
+                if mail_ok and (lvl1 or lvl2) else []
             # ---- level 1: overdue (once, keyed on escalated/escalated_at) ----
-            if not step["escalated"] and hrs > C.SLA_HOURS_PER_STAGE:
+            if lvl1:
                 conn.execute("UPDATE pr_steps SET escalated=1, escalated_at=? WHERE id=?",
                              (_now(), step["id"]))
                 audit(conn, pr["id"], "system", "escalated",
                       f"{stage_label(step['stage'])} overdue ({round(hrs)}h)")
                 # nobody may sign it (parked / unstaffed): the admins, never the requester
-                targets = _step_notify(conn, pr, step, cache) or _proc_admins(conn)
-                notify_users(conn, targets, "warning", "Approval overdue",
+                turn = _step_notify(conn, pr, step, cache)
+                notify_users(conn, turn or _proc_admins(conn), "warning", "Approval overdue",
                              f"{pr['pr_no']} has waited {round(hrs)}h at {stage_label(step['stage'])}.",
-                             link=_pr_link(pr["id"]))
+                             link=link, email=not turn)
+                # the signer gets ONE email for this event: the HTML reminder (none
+                # when day 4 fires in this same run — that email supersedes it)
+                if turn and mail_ok and not lvl2:
+                    chain = list(dict.fromkeys(s["stage"] for s in later))
+                    _remind_email(conn, turn, lambda lang, url: RE.day2(
+                        lang, pr["pr_no"], pr["title"], step["stage"], chain, url),
+                        important=True, link=link)
                 n += 1
             # ---- level 2: > 2x SLA (once, keyed on escalated2_at) ----
-            if step["escalated2_at"] is None and hrs > 2 * C.SLA_HOURS_PER_STAGE:
+            if lvl2:
                 conn.execute("UPDATE pr_steps SET escalated2_at=? WHERE id=?",
                              (_now(), step["id"]))
                 audit(conn, pr["id"], "system", "escalated2",
@@ -8490,11 +8539,33 @@ def run_escalations():
                 # critically late: EVERYONE who may sign it (not only whose turn it
                 # is — the storekeeper may be away), plus the admins; one set, so a
                 # signer who is also an admin gets one row
-                targets = _step_signers(conn, pr, step, cache) | set(_proc_admins(conn))
-                notify_users(conn, targets, "critical", "Approval overdue (level 2)",
-                             f"{pr['pr_no']} has waited {round(hrs)}h at "
-                             f"{stage_label(step['stage'])} — management attention needed.",
-                             link=_pr_link(pr["id"]))
+                signers = _step_signers(conn, pr, step, cache) | _step_notify(conn, pr, step, cache)
+                msg = (f"{pr['pr_no']} has waited {round(hrs)}h at "
+                       f"{stage_label(step['stage'])} — management attention needed.")
+                notify_users(conn, signers, "critical", "Approval overdue (level 2)", msg,
+                             link=link, email=False)
+                notify_users(conn, set(_proc_admins(conn)) - signers, "critical",
+                             "Approval overdue (level 2)", msg, link=link)
+                if mail_ok:
+                    days = int(hrs // 24)
+                    # the NEXT rung (all parallel rungs at that seq) hears it is held
+                    nxt = [s for s in later if s["seq"] == later[0]["seq"]
+                           and s["stage"] not in C.NO_REMINDER_STAGES] if later else []
+                    heads = set()
+                    for s in nxt:
+                        heads |= _step_signers(conn, pr, s, cache)
+                    heads -= signers
+                    told = list(dict.fromkeys(s["stage"] for s in nxt)) if heads else []
+                    if heads:
+                        notify_users(conn, heads, "info", f"Coming to you: {pr['pr_no']}",
+                                     f"{pr['pr_no']} is held at {stage_label(step['stage'])} "
+                                     f"for {days} days; it will reach you after that signature.",
+                                     link=link, email=False)
+                        _remind_email(conn, heads, lambda lang, url: RE.heads_up(
+                            lang, pr["pr_no"], pr["title"], step["stage"], days, url), link=link)
+                    _remind_email(conn, signers, lambda lang, url: RE.day4(
+                        lang, pr["pr_no"], pr["title"], step["stage"], days, told, url),
+                        important=True, link=link)
                 n += 1
         conn.commit()
     finally:

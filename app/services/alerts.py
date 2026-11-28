@@ -103,10 +103,12 @@ def _html_to_text(html):
     return _re.sub(r"\n{3,}", "\n\n", t).strip()
 
 
-def send_html_to(recipients, subject: str, html: str, text: str = None) -> bool:
+def send_html_to(recipients, subject: str, html: str, text: str = None,
+                 important: bool = False) -> bool:
     """Send a branded HTML email (with a plain-text fallback) to specific recipients.
     Reuses the platform SMTP config. Header-injection safe. No-op when SMTP isn't
-    configured. Never logs the body or any token/secret it may contain."""
+    configured. Never logs the body or any token/secret it may contain.
+    important=True flags it High importance in Outlook / Gmail / Apple Mail."""
     recips = [r for r in (recipients or []) if r and "@" in r and "\n" not in r and "\r" not in r]
     if not (Config.SMTP_HOST and recips):
         log.info("EMAIL (skipped — SMTP not configured / no recipients): %s", _safe_header(subject))
@@ -116,6 +118,10 @@ def send_html_to(recipients, subject: str, html: str, text: str = None) -> bool:
         msg["Subject"] = _safe_header(subject)
         msg["From"] = Config.SMTP_FROM
         msg["To"] = ", ".join(recips)
+        if important:
+            msg["Importance"] = "High"
+            msg["X-Priority"] = "1 (Highest)"
+            msg["Priority"] = "urgent"
         msg.set_content(text or _html_to_text(html))
         msg.add_alternative(html, subtype="html")
         with smtplib.SMTP(Config.SMTP_HOST, Config.SMTP_PORT, timeout=15) as s:
