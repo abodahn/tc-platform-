@@ -3155,6 +3155,7 @@
   "proc.flt.apply": "Apply",
   "proc.flt.clear": "Clear filters",
   "proc.flt.cap": "Showing the first 500 — narrow the filters to see the rest.",
+  "proc.flt.none": "No requests match these filters.",
   "proc.sort.new": "Newest first",
   "proc.sort.old": "Oldest first",
   "proc.sort.date_desc": "Request date — newest",

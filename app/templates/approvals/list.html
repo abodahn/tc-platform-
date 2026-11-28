@@ -179,11 +179,11 @@
               {% endif %}
               {% if late.get(pr.id, {}).get('days') %}<span class="badge b-rejected nw"><span data-i18n="proc.delivery.overdue">Overdue</span> {{ late[pr.id].days }} <span data-i18n="proc.delivery.days">days</span></span>{% endif %}
             </div>
-            {% if pr.title %}<div class="pl-title">{{ pr.title }}</div>{% endif %}
+            {% if pr.title %}<div class="pl-title" dir="auto">{{ pr.title }}</div>{% endif %}
             {{ items_line(items.get(pr.id)) }}
           </td>
-          <td class="pl-req">{{ pr.requester_name or pr.requester }}</td>
-          <td class="pl-dept">{{ pr.department or '—' }}</td>
+          <td class="pl-req"><bdi>{{ pr.requester_name or pr.requester }}</bdi></td>
+          <td class="pl-dept"><bdi>{{ pr.department or '—' }}</bdi></td>
           <td class="pl-status"><span class="badge b-{{ pr.status }}"{% if proc_i18n_has('proc.status.' ~ pr.status) %} data-i18n="proc.status.{{ pr.status }}"{% endif %}>{{ pr.status|replace('_',' ')|title }}</span></td>
           {% set w = waiting.get(pr.id) %}
           <td class="pl-wait{{ ' is-none' if not w }}">
@@ -204,7 +204,8 @@
       </tbody>
     </table>
     {% else %}
-    <div class="muted" data-i18n="proc.none">No requests match this filter.</div>
+    {% if filtered or status != 'all' %}<div class="muted" data-i18n="proc.flt.none">No requests match these filters.</div>
+    {% else %}<div class="muted" data-i18n="proc.none">No requests yet.</div>{% endif %}
     {% endif %}
   </div>
 </div>

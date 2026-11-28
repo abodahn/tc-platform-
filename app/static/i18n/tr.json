@@ -3155,6 +3155,7 @@
   "proc.flt.apply": "Uygula",
   "proc.flt.clear": "Filtreleri temizle",
   "proc.flt.cap": "İlk 500 gösteriliyor — kalanı görmek için filtreleri daraltın.",
+  "proc.flt.none": "Bu filtrelere uyan talep yok.",
   "proc.sort.new": "En yeni önce",
   "proc.sort.old": "En eski önce",
   "proc.sort.date_desc": "Talep tarihi — en yeni",

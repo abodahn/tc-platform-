@@ -121,6 +121,12 @@ def run():
                 chk("%s money gate row %d (%s)" % (who, pid, bool(gate.get(pid))),
                     seen == bool(gate.get(pid))
                     and (("is-nil" in row(html, pid)) != seen))
+            # A filter that matches nothing says so; it must not claim the register is empty.
+            html = cl.get("/procurement/list?q=zzznomatch").get_data(as_text=True)
+            chk("%s filtered empty state" % who,
+                'data-i18n="proc.flt.none"' in html and 'data-i18n="proc.none"' not in html)
+            chk("%s title is a bidi island" % who,
+                'class="pl-title" dir="auto"' in row(cl.get("/procurement/list").get_data(as_text=True), ids["sign"]))
         print("\n" + ("RESULT: ALL GREEN" if OK[0] else "RESULT: FAILURES ABOVE"))
         return OK[0]
 
