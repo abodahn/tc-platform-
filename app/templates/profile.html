@@ -85,6 +85,8 @@
   </div>
 </div>
 
+{% with leave_next = "/profile" %}{% include "approvals/_leave.html" %}{% endwith %}
+
 <div class="panel mt-4" id="sigPanel">
   <div class="panel-head flex between center">
     <h3 class="flex gap center">{# no #i-edit symbol exists; the empty svg only left a gap #}

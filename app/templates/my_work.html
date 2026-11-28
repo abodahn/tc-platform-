@@ -34,6 +34,8 @@
   {% endif %}
 </div>
 
+{% with leave_next = "/my-work" %}{% include "approvals/_leave.html" %}{% endwith %}
+
 <div class="grid cols-2">
   {% if wh_issues %}
   <div class="panel"><div class="panel-head"><h3 data-i18n="wh.issues.pending">Internal issues awaiting approval</h3><span class="badge-count">{{ wh_issues|length }}</span></div>

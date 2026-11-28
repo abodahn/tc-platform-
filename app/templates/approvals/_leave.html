@@ -1,0 +1,97 @@
+{# "On leave" self-service (services.leave_state / start_leave / end_leave).
+   Included by /my-work and /profile with `leave` and `leave_next` set. Shows the
+   active-leave banner, or the "Going on leave?" form for a signer. #}
+{% if leave and leave.eligible %}
+<style>
+  #leave .lv-row, #leave .lv-sum { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  #leave.lv-top { margin-bottom:16px; }
+  #leave.lv-on { background:var(--warn-bg); border-color:color-mix(in srgb, var(--warn) 35%, var(--line)); }
+  #leave .lv-ico { width:20px; height:20px; flex:none; color:var(--muted); }
+  #leave.lv-on .lv-ico { color:var(--warn); }
+  #leave .lv-text { flex:1 1 240px; min-width:0; }
+  #leave .lv-text h3 { margin:0 0 2px; font-size:15px; }
+  #leave .lv-text p { margin:0; }
+  #leave .lv-sum { cursor:pointer; list-style:none; }
+  #leave .lv-sum::-webkit-details-marker { display:none; }
+  #leave .lv-sum .lv-text > * { display:block; }
+  #leave details[open] .lv-open { display:none; }
+  #leave .lv-form { border-top:1px solid var(--line); }
+  #leave .lv-hint { font-size:12.5px; margin:6px 0 0; }
+  #leave .lv-form > .lv-hint { margin:0 0 14px; }
+  #leave .lv-dates { gap:0 16px; }  /* the fields' own margin sets the vertical rhythm */
+  @media (max-width: 767.98px) {
+    #leave .lv-end, #leave .btn { width:100%; justify-content:center; min-height:44px; }
+  }
+</style>
+{% set lv = leave.leave %}
+{% set lv_gap = "lv-top" if leave_next == "/my-work" else "mt-4" %}
+{% if lv %}
+{# admin-made delegations may have NULL dates (open-ended) #}
+{% set lv_future = lv.from_date and lv.from_date > leave.today %}
+<section class="panel lv-on {{ lv_gap }}" id="leave" aria-labelledby="lvHead">
+  <div class="panel-pad lv-row">
+    <svg class="ico lv-ico" aria-hidden="true"><use href="#i-clock"></use></svg>
+    <div class="lv-text">
+      <h3 id="lvHead">{% if lv_future %}<span data-i18n="leave.scheduled">Leave scheduled</span>{% else %}<span data-i18n="leave.active">You are on leave</span>{% endif %}</h3>
+      <p><span data-i18n="leave.banner_to">Your approvals go to</span> <b>{{ lv.deputy_name }}</b>
+        {%- if lv_future %} <span data-i18n="leave.banner_from">from</span> <b class="nw" dir="ltr">{{ lv.from_date }}</b>{% endif %}
+        {%- if lv.to_date %} <span data-i18n="leave.banner_until">until</span> <b class="nw" dir="ltr">{{ lv.to_date }}</b>{% endif %}.</p>
+    </div>
+    <form method="post" action="{{ url_for('approvals.end_leave', deleg_id=lv.id) }}" class="lv-end">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="next" value="{{ leave_next }}">
+      <button class="btn btn-ghost" type="submit">{% if lv_future %}<span data-i18n="leave.cancel">Cancel leave</span>{% else %}<span data-i18n="leave.end_early">End early</span>{% endif %}</button>
+    </form>
+  </div>
+</section>
+{% else %}
+<section class="panel {{ lv_gap }}" id="leave">
+  <details class="lv-box">
+    <summary class="panel-pad lv-sum">
+      <svg class="ico lv-ico" aria-hidden="true"><use href="#i-clock"></use></svg>
+      <span class="lv-text"><b data-i18n="leave.title">Going on leave?</b>
+        <span class="muted" data-i18n="leave.sub">Hand your procurement approvals to a deputy while you are away.</span></span>
+      <span class="btn btn-ghost btn-sm lv-open" data-i18n="leave.open">Set my leave</span>
+    </summary>
+    <form class="panel-pad lv-form" method="post" action="{{ url_for('approvals.start_leave') }}"
+          onsubmit="this.querySelector('[type=submit]').disabled=true">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="next" value="{{ leave_next }}">
+      <input type="hidden" name="deputy" id="lvDeputy">
+      <div class="field">
+        <label for="lvDeputyPick" data-i18n="leave.deputy">Deputy</label>
+        <input id="lvDeputyPick" list="lvDeputies" autocomplete="off" required
+               data-i18n-ph="leave.deputy_ph" placeholder="Search by name" aria-describedby="lvDeputyHint">
+        <datalist id="lvDeputies">{% for d in leave.deputies %}<option value="{{ d.label }}{% if d.hint %} · {{ d.hint }}{% endif %}" data-u="{{ d.username }}"></option>{% endfor %}</datalist>
+        <div class="muted lv-hint" id="lvDeputyHint" data-i18n="leave.deputy_hint">Only colleagues who can sign procurement are listed.</div>
+      </div>
+      <div class="grid cols-2 lv-dates">
+        <div class="field"><label for="lvFrom" data-i18n="leave.from">First day away</label>
+          <input id="lvFrom" name="from_date" type="date" required min="{{ leave.today }}" value="{{ leave.today }}"></div>
+        <div class="field"><label for="lvTo" data-i18n="leave.to">Last day away</label>
+          <input id="lvTo" name="to_date" type="date" required min="{{ leave.today }}"></div>
+      </div>
+      <div class="field"><label for="lvNote" data-i18n="leave.note">Note for your deputy (optional)</label>
+        <input id="lvNote" name="note" maxlength="300" autocomplete="off"></div>
+      <p class="muted lv-hint" data-i18n="leave.rules">Up to 60 days. Your deputy signs only your own rungs, only between these dates, and gets a notification and an email now.</p>
+      <button class="btn btn-primary" type="submit" data-i18n="leave.submit">Hand over my approvals</button>
+    </form>
+  </details>
+</section>
+<script>
+(function () {
+  var pick = document.getElementById("lvDeputyPick"), hid = document.getElementById("lvDeputy");
+  var from = document.getElementById("lvFrom"), to = document.getElementById("lvTo");
+  if (!pick) return;
+  // the visible field shows a name; the form posts the username of the chosen option
+  pick.addEventListener("input", function () {
+    var o = Array.prototype.find.call(document.getElementById("lvDeputies").options,
+                                      function (x) { return x.value === pick.value; });
+    hid.value = o ? o.getAttribute("data-u") : "";
+    pick.setCustomValidity(o || !pick.value ? "" : (window.tcT ? tcT("leave.deputy_pick") : "Pick a name from the list"));
+  });
+  from.addEventListener("change", function () { to.min = from.value; if (to.value && to.value < from.value) to.value = from.value; });
+})();
+</script>
+{% endif %}
+{% endif %}

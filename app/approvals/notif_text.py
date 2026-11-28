@@ -154,6 +154,22 @@ BODIES = [
     (r"(\S+): (\d+) line\(s\) cheaper online by up to ([\d.]+)%\. Check the offers before you sign\.",
      r"\g<1>: \g<2> بند أرخص أونلاين لحد \g<3>%. راجع العروض قبل ما توقّع.",
      r"\g<1>: \g<2> kalem çevrimiçi %\g<3> kadar daha ucuz. İmzalamadan önce teklifleri kontrol edin."),
+    # "On leave" self-service (services.start_leave)
+    (r"(.+) is on leave from (\S+) to (\S+) and handed their procurement signing to you\. "
+     r"(\d+) request\(s\) are waiting on their rungs now\.",
+     r"\g<1> في إجازة من \g<2> لحد \g<3> وحوّل لك توقيع المشتريات بتاعه. "
+     r"فيه \g<4> طلب مستني على مراحله دلوقتي.",
+     r"\g<1>, \g<2> - \g<3> arasında izinde ve satın alma imzasını size devretti. "
+     r"Şu an basamaklarında \g<4> talep bekliyor."),
+    (r"(.+) is on leave from (\S+) to (\S+) and handed their procurement signing to you\. "
+     r"You can sign for them from (\S+)\.",
+     r"\g<1> في إجازة من \g<2> لحد \g<3> وحوّل لك توقيع المشتريات بتاعه. "
+     r"تقدر توقّع بالنيابة عنه من \g<4>.",
+     r"\g<1>, \g<2> - \g<3> arasında izinde ve satın alma imzasını size devretti. "
+     r"\g<4> tarihinden itibaren onun yerine imzalayabilirsiniz."),
+    (r"(.+) may sign for you from (\S+) to (\S+)\.",
+     r"\g<1> يقدر يوقّع بالنيابة عنك من \g<2> لحد \g<3>.",
+     r"\g<1>, \g<2> - \g<3> arasında sizin yerinize imzalayabilir."),
 ]
 
 _LANG_COL = {"ar": 1, "tr": 2}

@@ -2277,6 +2277,31 @@ def revoke_delegation(deleg_id):
     return redirect(url_for("approvals.delegations"))
 
 
+# "On leave": a signer hands their OWN signature to a deputy (any signer, not
+# only admins). The card lives on /my-work and /profile; it posts here.
+def _leave_back():
+    nxt = request.form.get("next") or ""
+    return redirect(nxt if nxt in ("/my-work", "/profile") else url_for("main.my_work"))
+
+
+@bp.route("/leave", methods=["POST"])
+@login_required
+def start_leave():
+    f = request.form
+    ok, code = svc.start_leave(_u(), f.get("deputy"), f.get("from_date"), f.get("to_date"),
+                               f.get("note", ""), ip=request.remote_addr or "")
+    flash("leave.flash_started" if ok else "leave.err_" + code, "success" if ok else "error")
+    return _leave_back()
+
+
+@bp.route("/leave/<int:deleg_id>/end", methods=["POST"])
+@login_required
+def end_leave(deleg_id):
+    ok, _code = svc.end_leave(_u(), deleg_id, ip=request.remote_addr or "")
+    flash("leave.flash_ended" if ok else "leave.err_not_yours", "success" if ok else "error")
+    return _leave_back()
+
+
 @bp.route("/jobs/escalate", methods=["POST"])
 @login_required
 @permission_required("proc_admin")
