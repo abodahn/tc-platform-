@@ -641,7 +641,10 @@ SETTING_LABEL = {
            "allow_self_approval": "Allow approving your own request (temporary)",
            "landed_cost_to_stock": "Post landed cost into stock average cost",
            "market_check_enabled": "Check request prices online in the background",
-           "market_check_cheaper_pct": "Warn Finance when a store is cheaper by (%)"},
+           "market_check_cheaper_pct": "Warn Finance when a store is cheaper by (%)",
+           "qtyflag_median_x": "Unusual quantity — times the usual per-request quantity",
+           "qtyflag_month_x": "Unusual quantity — times the busiest month",
+           "qtyflag_min_samples": "Unusual quantity — minimum earlier requests"},
     "ar": {"rfq_quote_min": "عدد عروض الأسعار المتنافسة المطلوبة",
            "rfq_value_threshold": "عروض الأسعار مطلوبة من (EGP)",
            "sod_admin_exempt": "استثناء المسؤولين من الفصل بين المهام",
@@ -655,7 +658,10 @@ SETTING_LABEL = {
            "allow_self_approval": "السماح بالموافقة على طلبك الخاص (مؤقت)",
            "landed_cost_to_stock": "تحميل التكلفة الكاملة للاستيراد على متوسط تكلفة المخزون",
            "market_check_enabled": "مراجعة أسعار الطلبات أونلاين في الخلفية",
-           "market_check_cheaper_pct": "تنبيه المالية لما متجر يكون أرخص بنسبة (%)"},
+           "market_check_cheaper_pct": "تنبيه المالية لما متجر يكون أرخص بنسبة (%)",
+           "qtyflag_median_x": "كمية غير معتادة — أضعاف الكمية المعتادة للطلب",
+           "qtyflag_month_x": "كمية غير معتادة — أضعاف أعلى شهر",
+           "qtyflag_min_samples": "كمية غير معتادة — أقل عدد من الطلبات السابقة"},
     "tr": {"rfq_quote_min": "Gereken rekabetçi teklif sayısı",
            "rfq_value_threshold": "Tekliflerin gerekli olduğu tutar (EGP)",
            "sod_admin_exempt": "Yöneticiler görevler ayrılığından muaf",
@@ -669,7 +675,10 @@ SETTING_LABEL = {
            "allow_self_approval": "Kendi talebini onaylamaya izin ver (geçici)",
            "landed_cost_to_stock": "Varış maliyetini stok ortalama maliyetine yansıt",
            "market_check_enabled": "Talep fiyatlarını arka planda çevrimiçi kontrol et",
-           "market_check_cheaper_pct": "Bir mağaza şu oranda ucuzsa Finans'ı uyar (%)"}
+           "market_check_cheaper_pct": "Bir mağaza şu oranda ucuzsa Finans'ı uyar (%)",
+           "qtyflag_median_x": "Olağandışı miktar — talep başına olağan miktarın katı",
+           "qtyflag_month_x": "Olağandışı miktar — en yoğun ayın katı",
+           "qtyflag_min_samples": "Olağandışı miktar — en az önceki talep sayısı"}
 }
 
 
@@ -685,6 +694,7 @@ SETTING_WARN = {
         "show_delivery_condition": "Prints on the purchase order. Nothing routes on it.",
         "allow_self_approval": "On: the person who raised a request can also approve it, so one account can authorise its own purchase. Use only while there are not enough staff, then switch it off.",
         "landed_cost_to_stock": "On: goods received on an import order enter stock at their landed unit cost (price plus their share of freight, insurance, duty, clearance and port charges recorded BEFORE the receipt). Off: stock is valued at the purchase price only, as today.",
+        "qtyflag_median_x": "A request line is marked “Unusual quantity” for its signers when it is above this many times the department’s usual (median) quantity per request for the same item, AND above the busiest-month multiple — over the last 12 months, same unit only. It informs; it never blocks.",
     },
     "ar": {
         "show_expenditure_kind": "عندئذٍ يُعامَل كل طلب على أنه مصروف تشغيلي. أما المصروف الرأسمالي فيمرّ بسلسلة موافقات أشدّ (البند 4.2)، لذا فإخفاء هذا الحقل يمنح الإنفاق الرأسمالي السلسلة الأضعف.",
@@ -694,6 +704,7 @@ SETTING_WARN = {
         "show_delivery_condition": "يُطبع على أمر الشراء. ولا يُبنى عليه أي توجيه للموافقات.",
         "allow_self_approval": "عند التشغيل: من قدّم الطلب يمكنه أيضًا الموافقة عليه، أي أن حسابًا واحدًا يعتمد مشترياته بنفسه. استخدمه فقط مؤقتًا لحين توفر عدد كافٍ من الموظفين، ثم أوقفه.",
         "landed_cost_to_stock": "عند التشغيل: البضاعة المستلمة على أمر استيراد تدخل المخزن بتكلفة الوحدة الكاملة (السعر + نصيبها من الشحن والتأمين والجمارك والتخليص ورسوم الميناء المسجلة قبل الاستلام). عند الإيقاف: المخزون يتقيّم بسعر الشراء فقط زي دلوقتي.",
+        "qtyflag_median_x": "يُعلَّم سطر الطلب بـ«كمية غير معتادة» للموقّعين عندما يزيد عن هذا العدد من أضعاف الكمية المعتادة (الوسيط) للطلب الواحد لنفس الصنف في القسم، وأيضًا عن مضاعف أعلى شهر — خلال آخر 12 شهرًا وبنفس الوحدة فقط. هو تنبيه فقط ولا يوقف الطلب.",
     },
     "tr": {
         "show_expenditure_kind": "O zaman her talep işletme gideri sayılır. Sermaye harcaması daha katı bir onay zincirinden geçer (DOAM 4.2); bunu gizlemek sermaye harcamasına zayıf olanı verir.",
@@ -703,6 +714,7 @@ SETTING_WARN = {
         "show_delivery_condition": "Satın alma emrinde yazdırılır. Hiçbir yönlendirme buna bağlı değildir.",
         "allow_self_approval": "Açıkken talebi açan kişi onu onaylayabilir de; tek bir hesap kendi satın almasını yetkilendirebilir. Yalnızca yeterli personel yokken kullanın, sonra kapatın.",
         "landed_cost_to_stock": "Açıkken ithalat siparişiyle teslim alınan mal stoğa varış birim maliyetiyle girer (fiyat + teslim almadan ÖNCE kaydedilen navlun, sigorta, gümrük, gümrükleme ve liman masraflarından payı). Kapalıyken stok bugünkü gibi yalnızca alış fiyatıyla değerlenir.",
+        "qtyflag_median_x": "Bir talep satırı, aynı kalem için departmanın talep başına olağan (medyan) miktarının bu katından VE en yoğun ay katından fazlaysa imzacılara “Olağandışı miktar” olarak gösterilir — son 12 ay, yalnızca aynı birim. Yalnızca bilgilendirir, asla durdurmaz.",
     },
 }
 

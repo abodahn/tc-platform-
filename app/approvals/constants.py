@@ -1561,6 +1561,14 @@ WORKFLOW_SETTINGS = {
     # it is. Floored at 1 (0 would flag every rounding difference), capped at 90.
     "market_check_enabled": {"kind": "bool", "default": True},
     "market_check_cheaper_pct": {"kind": "num", "min": 1, "max": 90, "default": 10.0},
+    # --- unusual quantity (app/approvals/qtyflag.py) -------------------------
+    # A line is flagged when its qty is above BOTH median_x x the department's
+    # median per-request qty for the item AND month_x x its highest monthly
+    # total, with at least min_samples prior requests. Informs only, never
+    # blocks. Floors keep a fat-fingered 0 from flagging every line.
+    "qtyflag_median_x": {"kind": "num", "min": 1, "max": 100, "default": 3.0},
+    "qtyflag_month_x": {"kind": "num", "min": 1, "max": 100, "default": 2.0},
+    "qtyflag_min_samples": {"kind": "int", "min": 2, "max": 100, "default": 3},
 }
 
 # All rungs are always required; governance offers no amount-threshold knobs.

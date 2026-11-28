@@ -378,6 +378,7 @@
       + '<input name="qty[]" type="number" min="0" step="any" value="1" class="js-calc">'
       + '<button type="button" class="li-del" title="Remove">✕</button>'
       + '<output class="li-pack" hidden></output>'
+      + '<output class="li-qtyflag" hidden role="status"></output>'
       + '</div>';
   }
   // tcApplyI18n: a cloned row carries data-i18n-ph attributes that were never
@@ -951,6 +952,58 @@
     }
     hideAll();
   });
+})();
+</script>
+
+<script>
+(function () {
+  // Unusual quantity (app/approvals/qtyflag.py): a soft, non-blocking note on a
+  // line whose quantity is far above what this department usually asks for.
+  // Debounced per line; the endpoint returns aggregates only, never a price.
+  var rows = document.getElementById('rows');
+  if (!rows || !window.fetch) return;
+  var URL_ = {{ url_for('approvals.api_qty_check') | tojson }};
+  var EXCLUDE = {{ (editing.id if editing else 0) | tojson }};
+  var dept = document.getElementById('deptSel');
+  function T(k, en){ var v = window.tcT ? window.tcT(k) : k; return (v && v !== k) ? v : en; }
+  function fmtN(x){ return Number(x).toLocaleString('en-US', {maximumFractionDigits: 3}); }
+  function val(r, n){ var el = r.querySelector('[name="' + n + '"]'); return el ? el.value.trim() : ''; }
+  function check(r){
+    var out = r.querySelector('.li-qtyflag'), qEl = r.querySelector('[name="qty[]"]');
+    var item = val(r, 'item[]') || val(r, 'description[]');
+    var qty = parseFloat(val(r, 'qty[]'));
+    if (!out || !qEl) return;
+    if (!item || !(qty > 0) || !dept || !dept.value) { out.hidden = true; qEl.removeAttribute('title'); return; }
+    var p = new URLSearchParams({department: dept.value, item: item, item_id: val(r, 'item_id[]'),
+                                 unit: val(r, 'unit[]'), qty: String(qty), exclude: String(EXCLUDE || '')});
+    var seq = (r._qfSeq = (r._qfSeq || 0) + 1);
+    fetch(URL_ + '?' + p.toString(), {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
+      .then(function(res){ return res.ok ? res.json() : null; })
+      .then(function(d){
+        if (!d || seq !== r._qfSeq) return;          // a newer keystroke won
+        var tip = {none: T('qtyflag.tip_none', 'No earlier requests for this item in this department — nothing to compare.'),
+                   few: T('qtyflag.tip_few', 'Too few earlier requests for this item to compare.'),
+                   unit_mismatch: T('qtyflag.tip_unit', 'Earlier requests used a different unit — not compared.')}[d.status];
+        if (tip) qEl.title = tip; else qEl.removeAttribute('title');
+        if (d.status !== 'flag') { out.hidden = true; out.textContent = ''; return; }
+        var u = d.unit ? ' ' + d.unit : '';
+        out.textContent = '⚠ ' + T('qtyflag.chip', 'Unusual quantity') + ': ⁨' + fmtN(d.qty) + u + '⁩ — '
+          + T('qtyflag.usual', 'usual ≈') + ' ⁨' + fmtN(d.median) + u + '⁩ ' + T('qtyflag.per_request', 'per request')
+          + ' (⁨' + d.n + '⁩ ' + T('qtyflag.requests_12m', 'requests in 12 months') + '). '
+          + T('qtyflag.form_note', 'You can still submit — the signers will see this note.');
+        out.hidden = false;
+      })
+      .catch(function(){ /* a hint, not a gate: stay silent offline */ });
+  }
+  function soon(r){ clearTimeout(r._qfT); r._qfT = setTimeout(function(){ check(r); }, 450); }
+  function onEdit(e){
+    var r = e.target.closest && e.target.closest('.li-row');
+    if (r && /^(qty|unit|description|item)\[\]$/.test(e.target.name || '')) soon(r);
+  }
+  rows.addEventListener('input', onEdit);
+  rows.addEventListener('change', onEdit);
+  if (dept) dept.addEventListener('change', function(){ rows.querySelectorAll('.li-row').forEach(soon); });
+  rows.querySelectorAll('.li-row').forEach(soon);    // edit / copy: judge what is already there
 })();
 </script>
 

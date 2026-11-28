@@ -176,6 +176,12 @@
             data-i18n="proc.prio_{{ 'top' if pr.priority == 'top_urgent' else 'urgent' }}">
         {{ '🔴 Top urgent' if pr.priority == 'top_urgent' else '🟠 Urgent' }}</span>
       {% endif %}
+      {#- Unusual quantity (qtyflag.py): a count here, the reason on the line. -#}
+      {% set qf_n = (qty_flags or {}).values()|selectattr('status','equalto','flag')|list|length %}
+      {% if qf_n %}
+      <a class="badge b-warning" href="#prItems" style="text-decoration:none">&#9888; <bdi>{{ qf_n }}</bdi>
+        <span data-i18n="qtyflag.head_{{ 'one' if qf_n == 1 else 'many' }}">{{ 'line has an unusual quantity' if qf_n == 1 else 'lines have an unusual quantity' }}</span></a>
+      {% endif %}
     </div>
     <div class="sub">{{ pr.title }}{% if pr.request_for %} · {{ pr.request_for }}{% endif %}
       {% if source_link %} · <a href="{{ source_link.url }}" class="tag" style="text-decoration:none">🔗 {{ source_link.label }}</a>{% endif %}</div>
@@ -1777,7 +1783,7 @@
 
 <div class="grid cols-2 mt-4" style="align-items:start">
   <!-- Items + details -->
-  <div class="panel">
+  <div class="panel" id="prItems">
     <div class="panel-head"><h3 data-i18n="proc.items">Line items</h3>
       <span class="muted">{{ pr.vendor or '' }}</span>
       {% if ps_queries is not none and b['items'] %}
@@ -1880,6 +1886,7 @@
                     <bdi>−{{ mpct }}%</bdi> <span data-i18n="mktcheck.chip">cheaper online</span>
                   {%- if ps_queries is not none %}</button>{% else %}</span>{% endif %}</div>
                 {% endif %}
+                {% include "approvals/_qtyflag_line.html" %}
                 {% if ps_queries is not none %}
                 <button type="button" class="btn btn-ghost btn-sm ps-btn ps-line-btn" data-ps-line="{{ it.id }}"
                         data-ps-q="{{ ps_queries[it.id] }}" data-ps-item="{{ it.item }}"

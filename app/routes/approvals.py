@@ -701,6 +701,31 @@ def api_items():
     return jsonify({"results": results, "has_more": has_more})
 
 
+@bp.route("/api/qty-check")
+@login_required
+@permission_required("proc_create")
+def api_qty_check():
+    """Unusual-quantity hint for ONE line of the request form (qtyflag.py).
+
+    Aggregates only — median, busiest month, how many earlier requests. No
+    request numbers, no requesters and no prices: a plain requester calls this
+    while typing, and may not open other people's requests. Never blocks."""
+    from app.approvals import qtyflag
+    a = request.args
+    unit, qty, _ = _unpack(a.get("unit"), a.get("qty"))   # the server stores pieces
+    conn = get_db()
+    try:
+        r = qtyflag.assess(conn, a.get("department"), [{
+            "item_id": a.get("item_id"), "item": a.get("item"),
+            "unit": unit, "qty": qty}],
+            exclude_pr_id=a.get("exclude", type=int))[0]
+    finally:
+        conn.close()
+    r.pop("recent", None)
+    r["unit"] = unit        # the unit compared in (a pack unit becomes Pcs)
+    return jsonify(r)
+
+
 # --------------------------------------------------------------------------
 # New-item requests — the missing door into the catalogue
 #
@@ -1551,6 +1576,10 @@ def detail(pr_id):
                            # price / stock ceiling. Fails soft — a grading error
                            # must never take the request page down with it.
                            deviation=_deviation_context(pr_id, pr),
+                           # Unusual quantity against the department's own
+                           # history (qtyflag.py). Informs only; fails soft.
+                           qty_flags=_qty_flags(pr, bundle["items"]),
+                           qty_flag_recent=bool(svc.sees_all_prs(user) or actionable),
                            # Audit 3.4-b9b: the record's own retention date, and
                            # whether it has passed. Shown on every request, not
                            # only the eligible ones — "kept until 2031" is the
@@ -1973,6 +2002,20 @@ def delete_quote(pr_id, quote_id):
           else _QUOTE_ERRORS.get(msg, "Could not remove the quotation (%s)." % msg),
           "success" if ok else "error")
     return redirect(url_for("approvals.detail", pr_id=pr_id))
+
+
+def _qty_flags(pr, items):
+    """{line id: qtyflag result} — {} when the check cannot run."""
+    from app.approvals import qtyflag
+    try:
+        conn = get_db()
+        try:
+            return qtyflag.for_pr(conn, pr, items)
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001 — a hint must not take the page down
+        current_app.logger.warning("qty flags unavailable for PR %s: %s", pr.get("id"), exc)
+        return {}
 
 
 def _deviation_context(pr_id, pr):
