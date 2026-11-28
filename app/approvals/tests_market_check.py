@@ -86,6 +86,7 @@ OFFERS = {
               "url": "https://bolts.example/m8", "status": "confirmed"}],
 }
 SLOW = [0.0]
+FAIL = [False]      # every search answers like a rate limit / timeout
 
 
 def fake_search(query, lang="en", country="Egypt", currency="EGP", fresh=False):
@@ -95,6 +96,8 @@ def fake_search(query, lang="en", country="Egypt", currency="EGP", fresh=False):
     try:
         if SLOW[0]:
             time.sleep(SLOW[0])
+        if FAIL[0]:
+            return {"ok": False, "error": "rate limited"}
         key = next((k for k in OFFERS if k.lower() in query.lower()), None)
         offers = [dict(o) for o in OFFERS.get(key, [])]
         return {"ok": True, "query": query, "currency": currency, "offers": offers,
@@ -220,6 +223,13 @@ def run():
             return q(sql, a)
 
         svc.set_budget("IT", 10000000)
+
+        print("\n--- PostgreSQL-safe DDL ----------------------------------------")
+        import re as _re
+        from app import db as DB
+        bad = [t for t, body in _re.findall(r"CREATE TABLE IF NOT EXISTS (\w+) \((.*?)\);", mc.DDL, _re.S)
+               if "id INTEGER PRIMARY KEY" not in body and t not in DB._NO_ID_TABLES]
+        ok("every new table has an id (db.py adds RETURNING id on PostgreSQL)", not bad, bad)
 
         print("\n--- pricing queues the check, quietly -------------------------")
         p1 = new_pr("Printer toner")
@@ -374,6 +384,40 @@ def run():
         mc.process_queue()                 # the dead runner's rows are requeued and run
         ok("worker tells Financial Control when it finds the offer", len(bells(p4, ctl)) == 1, bells(p4))
 
+        print("\n--- a failed search is retried after a short backoff --------")
+        p8 = new_pr("Failing toner")
+        sign_until(p8, "purchasing")
+        FAIL[0] = True
+        price(p8, toner=1257, bolt=5.07)
+        mc.process_queue()
+        FAIL[0] = False
+        ok("rate-limited search ends as 'error'", {r["status"] for r in checks(p8)} == {"error"}, checks(p8))
+        price(p8, toner=1257, bolt=5.07)
+        ok("error < 30 min ago -> not hammered again", len(checks(p8)) == 2, len(checks(p8)))
+        old = (datetime.now(timezone.utc) - timedelta(minutes=31)).strftime("%Y-%m-%d %H:%M:%S")
+        ex("UPDATE pr_market_checks SET created_at=? WHERE pr_id=?", (old, p8))
+        price(p8, toner=1257, bolt=5.07)
+        rows = checks(p8)
+        ok("error older than 30 min -> retried (not blocked 24 h)",
+           len(rows) == 4 and [r["status"] for r in rows[2:]] == ["queued", "queued"], rows)
+        mc.process_queue()
+
+        print("\n--- raised already priced: queued at submit -------------------")
+        p7, _ = svc.create_pr({"title": "Priced toner", "department": "IT", "currency": "EGP"},
+                              [{"item": "Toner cartridge", "unit": "Pcs", "qty": 10, "unit_price": 1256},
+                               {"item": "Bolt M8", "unit": "Pcs", "qty": 100, "unit_price": 5.06}],
+                              reqr, submit=True)
+        rows = checks(p7)
+        ok("priced at creation -> both lines queued on submit (no price_pr)",
+           len(rows) == 2 and {r["status"] for r in rows} == {"queued"}, rows)
+        mc.process_queue()
+        ex("UPDATE pr_steps SET esc_role='ceo' WHERE pr_id=? AND stage='cfo'", (p7,))
+        sign_until(p7, "cfo")
+        ok("control rung told for the submitted-priced request", len(bells(p7, ctl)) == 1, bells(p7))
+        ok("CFO rung escalated to the CEO -> CEO never told, nobody else either",
+           not bells(p7, signer["ceo"]["username"]) and not bells(p7, signer["cfo"]["username"])
+           and len(bells(p7)) == 1, bells(p7))
+
         print("\n--- offline: OpenRouter not configured ------------------------")
         config.Config.OPENROUTER_API_KEY = ""
         CALLS.clear()
@@ -387,6 +431,11 @@ def run():
         code, html = page(ctl, p5)
         ok("offline -> no alert, no bell", 'id="prMarket"' not in html and not bells(p5))
         config.Config.OPENROUTER_API_KEY = "test-key-not-real"
+        page(ctl, p5)
+        rows = checks(p5)
+        ok("search configured again -> the page re-queues the offline lines at once",
+           len(rows) == 4 and [r["status"] for r in rows[2:]] == ["queued", "queued"], rows)
+        mc.process_queue()
 
         print("\n--- switched off ---------------------------------------------")
         svc.set_setting("market_check_enabled", "0", user=admin)

@@ -2717,6 +2717,9 @@ def submit_pr(pr_id, user, ip=None):
                      f"{pr['pr_no']} ({pr['title'] or ''}) needs your {first_label} approval.",
                      alerted=blocked)
         conn.commit()
+        # A request raised already priced never passes price_pr: queue it here.
+        from app.approvals import market_check
+        market_check.enqueue_pr(pr_id)     # background market check; never raises
         return True, ""
     finally:
         conn.close()

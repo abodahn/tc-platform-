@@ -31,6 +31,7 @@ from app.approvals import constants as C
 FIN_STAGES = ("finance", "control", "cfo")   # the Finance family; CEO / BOD never
 MAX_LINES = 15           # lines searched per request (cost)
 FRESH_HOURS = 24         # an identical check younger than this is not repeated
+ERROR_RETRY_MIN = 30     # ...but a failed one (rate limit, timeout) is retried after this
 WORKERS = 2              # searches at once, across the whole deployment (one lease holder)
 LEASE_S = 600            # a runner that died frees the queue after this
 MAX_ATTEMPTS = 3         # a row that keeps dying with its runner ends as 'error'
@@ -71,7 +72,8 @@ CREATE TABLE IF NOT EXISTS pr_market_alerts (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_pr_market_alerts ON pr_market_alerts(pr_id, seq, stage);
 CREATE TABLE IF NOT EXISTS proc_job_leases (
-    name TEXT PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,   -- app/db.py appends RETURNING id on PostgreSQL
+    name TEXT UNIQUE NOT NULL,
     holder TEXT,
     expires_at TEXT
 );
@@ -197,6 +199,7 @@ def _enqueue(conn, pr, items, checks, backfill=False):
     status = "queued" if _online() else "offline"
     vat, now = _vat(pr), datetime.now(timezone.utc)
     cutoff = _ts(now - timedelta(hours=FRESH_HOURS))
+    err_cut = _ts(now - timedelta(minutes=ERROR_RETRY_MIN))
     last_of = {c["line_id"]: c for c in checks}          # ordered by id: the latest wins
     n = wrote = 0
     priced = [(it, unit_cost(it, vat)) for it in items]
@@ -209,9 +212,12 @@ def _enqueue(conn, pr, items, checks, backfill=False):
                              "WHERE id=? AND status='queued'", (q, ref, last["id"]))
                 wrote += 1
             continue
-        # an offline or failed check is tried again once older than FRESH_HOURS
-        if same and (last["status"] == "running" or (last["created_at"] or "") >= cutoff
-                     or (backfill and last["status"] == "done")):
+        # A finished check stays good for FRESH_HOURS; a failed one is retried
+        # after ERROR_RETRY_MIN; an offline one as soon as search is configured.
+        st = last["status"] if last else ""
+        fresh = bool(last) and (last["created_at"] or "") >= (err_cut if st == "error" else cutoff) \
+            and not (st == "offline" and status == "queued")
+        if same and (st == "running" or fresh or (backfill and st == "done")):
             continue
         conn.execute(
             "INSERT INTO pr_market_checks (pr_id, line_id, query, ref_unit_price, "
@@ -496,9 +502,12 @@ def page_view(pr, items, actionable, show):
             return None
         checks = _checks(conn, pr["id"])
         try:
-            if _enqueue(conn, pr, items, checks, backfill=True)[1]:
+            queued, wrote = _enqueue(conn, pr, items, checks, backfill=True)
+            if wrote:
                 conn.commit()
                 checks = _checks(conn, pr["id"])
+            if queued:
+                kick()
         except Exception:                                    # noqa: BLE001
             conn.rollback()
         if not show:
@@ -528,16 +537,21 @@ def maybe_alert(conn, pr_id):
     pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
     if not pr or pr["status"] != "pending" or not enabled(conn):
         return 0
+    svc = _svc()
+    # A Finance rung escalated to the CEO / Board (esc_role) is theirs: never told.
+    rmap = svc.stage_roles_map(conn)
+    top_roles = set(C.NO_REMINDER_STAGES).union(*(rmap.get(st) or () for st in C.NO_REMINDER_STAGES))
     steps = [s for s in conn.execute(
         "SELECT * FROM pr_steps WHERE pr_id=? AND seq=? AND status='pending'",
         (pr_id, pr["current_seq"])).fetchall()
-        if s["stage"] in FIN_STAGES and s["stage"] not in C.NO_REMINDER_STAGES]
+        if s["stage"] in FIN_STAGES and s["stage"] not in C.NO_REMINDER_STAGES
+        and not (svc._csv_set(s["esc_role"]) & top_roles)]
     if not steps:
         return 0
     found = alerts(conn, pr)[0]
     if not found:
         return 0
-    svc, told = _svc(), 0
+    told = 0
     link = svc._pr_link(pr_id)
     top = max(a["pct"] for a in found)
     for s in steps:
