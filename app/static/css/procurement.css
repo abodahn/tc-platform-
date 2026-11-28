@@ -598,6 +598,11 @@
 .trk-meta{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
 .trk-step.is-current.is-warn .trk-meta{color:var(--warn)}
 .trk-step.is-current.is-crit .trk-meta{color:var(--crit)}
+/* same dark-panel contrast fix as .pl-nobody */
+:root[data-theme="dark"] .trk-wait.is-warn,:root[data-theme="dark"] .trk-step.is-current.is-warn .trk-meta{color:#fbbf24}
+:root[data-theme="dark"] .trk-wait.is-crit,:root[data-theme="dark"] .trk-step.is-current.is-crit .trk-meta{color:#fb7185}
+:root[data-theme="dark"] .trk-step.is-current.is-warn .trk-dot{border-color:#fbbf24;color:#fbbf24}
+:root[data-theme="dark"] .trk-step.is-current.is-crit .trk-dot{border-color:#fb7185;color:#fb7185}
 @media (min-width:1024px){
   .trk-steps{grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
   .trk-step{flex-direction:column;gap:6px;padding-block-end:0}

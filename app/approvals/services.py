@@ -1543,14 +1543,16 @@ def list_departments():
         conn.close()
 
 
-def waiting_on(prs):
+def waiting_on(prs, steps_out=None):
     """{pr_id: {"stage": label or None, "stages": [(key, label)], "who": [full
     names], "kind": ...}}. The list shows `stages` only (no names); /my-work and
     tests read `who`, and `who` is what tells 'sign' from 'nobody'. kind: 'sign' (a pending rung: who may sign it,
     delegates included, never the requester), 'nobody' (a pending rung nobody
     may sign), 'requester' (draft / sent back), 'hold'. Others are absent.
     Signer sets are computed once per (stage, escalated roles), so a long list
-    costs a handful of queries, not one per row."""
+    costs a handful of queries, not one per row. `steps_out`, if given, is filled
+    with {pr_id: [every step row]} of the live pending requests, from the same
+    query, for track.row_status()."""
     out = {}
     pend = [p for p in prs if p.get("status") == "pending"]
     for p in prs:
@@ -1566,13 +1568,17 @@ def waiting_on(prs):
     try:
         ph = ",".join("?" * len(pend))
         steps = conn.execute(
-            "SELECT s.pr_id, s.stage, s.esc_role, s.assignee FROM pr_steps s JOIN pr_requests r "
-            "ON r.id=s.pr_id WHERE s.pr_id IN (%s) AND s.status='pending' "
-            "AND s.seq=r.current_seq ORDER BY s.pr_id, s.id" % ph,
+            "SELECT s.pr_id, s.seq, s.stage, s.status, s.esc_role, s.assignee, s.activated_at, "
+            "s.acted_at, r.current_seq FROM pr_steps s JOIN pr_requests r "
+            "ON r.id=s.pr_id WHERE s.pr_id IN (%s) ORDER BY s.pr_id, s.id" % ph,
             tuple(p["id"] for p in pend)).fetchall()
         cache, names = {}, {}
         by_pr = {}
         for st in steps:
+            if steps_out is not None:
+                steps_out.setdefault(st["pr_id"], []).append(dict(st))
+            if st["status"] != "pending" or st["seq"] != st["current_seq"]:
+                continue
             key = (st["stage"], st["esc_role"], st["assignee"])
             if key not in cache:
                 esc = st["esc_role"]

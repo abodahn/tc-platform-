@@ -86,6 +86,8 @@ def main():
     ok("waited 50h with warn=2d -> amber", t["rungs"][1]["tone"] == "warn")
     steps[1]["activated_at"] = at(100)
     ok("waited 100h with overdue=4d -> red", T.tracker(pr, steps, st, NOW)["rungs"][1]["tone"] == "crit")
+    ok("held 100h -> no ageing colour (the clock is stopped)",
+       T.tracker(dict(pr, hold_reason="spec"), steps, st, NOW)["rungs"][1]["tone"] == "ok")
     ok("parallel rung: the slower stage counts",
        T.tracker(pr, steps[:2] + [{"seq": 2, "stage": "finance", "status": "pending",
                                    "activated_at": at(100)}], st, NOW)["eta"] == NOW.date())
@@ -198,6 +200,16 @@ def main():
             T.get_db = orig
         ok("every pending request gets a line with a stage and an ETA",
            len(rs) == 5 and all(v["stages"] and v["eta"] for v in rs.values()), rs)
+        steps_seen = {}
+        svc.waiting_on(prs, steps_out=steps_seen)
+        T.get_db = lambda: Counting(orig())
+        try:
+            del calls[:]
+            rs2 = T.row_status(prs, steps=steps_seen)
+            ok("row_status() on waiting_on's steps = 0 queries", len(calls) == 0, len(calls))
+        finally:
+            T.get_db = orig
+        ok("... and gives the same lines", rs2 == rs)
 
         print("\n--- 4. the pages -------------------------------------------------")
         pid, pno = made[0]
@@ -211,10 +223,18 @@ def main():
         # The state hold_request leaves behind (who may hold is tests_workflow's job).
         conn.execute("UPDATE pr_requests SET hold_reason='waiting for the spec', held_by='x', "
                      "held_at=? WHERE id=?", (ago(0), pid))
+        conn.execute("UPDATE pr_steps SET activated_at=? WHERE pr_id=? AND status='pending'", (ago(130), pid))
         conn.commit()
         held = GET(requester, "/procurement/pr/%d" % pid).get_data(as_text=True)
         ok("held request: no ETA, says why", 'data-i18n="track.why_held"' in held
            and 'data-i18n="track.eta"' not in held)
+        ok("held 130h: not called overdue, no red", 'data-i18n="track.overdue"' not in held
+           and "is-crit" not in held)
+        dpid, _ = svc.create_pr({"title": "Tracker draft", "department": "Production", "currency": "EGP"},
+                                [{"item": "Gloves", "qty": 1, "unit_price": 10}], requester, submit=False)
+        dr = GET(requester, "/procurement/pr/%d" % dpid).get_data(as_text=True)
+        ok("draft (no ladder yet): the panel says why there is no estimate",
+           'id="prTrack"' in dr and 'data-i18n="track.why_draft"' in dr and 'class="trk-steps"' not in dr)
         conn.execute("UPDATE pr_requests SET status='approved', hold_reason=NULL, approved_at=? WHERE id=?",
                      (ago(1), made[1][0]))
         conn.execute("UPDATE pr_steps SET status='approved', acted_at=? WHERE pr_id=?", (ago(1), made[1][0]))
@@ -230,6 +250,17 @@ def main():
         lst = GET(requester, "/procurement/list?mine=1").get_data(as_text=True)
         ok("requester's list rows carry the one-line status", lst.count('class="trk-line"') >= 2,
            lst.count('class="trk-line"'))
+        real_rs = T.row_status
+
+        def boom(*a, **k):
+            raise RuntimeError("tracker broke")
+        T.row_status = boom
+        try:
+            r = GET(requester, "/procurement/list?mine=1")
+            ok("a broken tracker never 500s the list", r.status_code == 200
+               and 'class="trk-line"' not in r.get_data(as_text=True), r.status_code)
+        finally:
+            T.row_status = real_rs
         mw = GET(requester, "/my-work").get_data(as_text=True)
         ok("/my-work rows carry the one-line status", 'class="trk-line"' in mw)
 

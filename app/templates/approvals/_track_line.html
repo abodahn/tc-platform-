@@ -4,6 +4,6 @@
 {% if t %}<span class="trk-line">
   {% if not no_stage %}<span data-i18n="track.at">At</span>
   {% for key, label in t.stages %}{{ ' + ' if not loop.first }}<span{% if proc_i18n_has('proc.analytics.stg.' ~ key) %} data-i18n="proc.analytics.stg.{{ key }}"{% endif %}>{{ label }}</span>{% endfor %}
-  · {% endif %}<span style="{{ 'color:var(--crit);font-weight:600' if t.tone == 'crit' else 'color:var(--warn);font-weight:600' if t.tone == 'warn' else '' }}"><bdi>{{ t.days }}</bdi> <span data-i18n="{{ 'track.day' if t.days == 1 else 'track.days' }}">{{ 'day' if t.days == 1 else 'days' }}</span></span>
+  · {% endif %}<span{% if t.tone in ('warn', 'crit') %} class="trk-l-{{ t.tone }}"{% endif %}><bdi>{{ t.days }}</bdi> <span data-i18n="{{ 'track.day' if t.days == 1 else 'track.days' }}">{{ 'day' if t.days == 1 else 'days' }}</span></span>
   {%- if t.eta %} · <span data-i18n="track.expected_l">expected</span> ≈ <time datetime="{{ t.eta.isoformat() }}" data-trk-date>{{ t.eta.isoformat() }}</time>{% endif %}
 </span>{% endif %}

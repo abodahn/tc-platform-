@@ -23,7 +23,8 @@ is finished.
 COST. The medians and the two aging knobs are ONE query each, cached per process
 for CACHE_SECONDS: they move by a signature or two a day, and the request page is
 the hottest read in the module. The per-request part reads only rows the page
-already has. row_status() for a list costs one query for the whole list.
+already has. row_status() for a list costs one query for the whole list, or none
+when it is handed the steps svc.waiting_on() already read.
 
 Times are the UTC stamps the engine writes; a date shown is the UTC date. The
 output carries no text, only stage keys, numbers and dates, so the template
@@ -154,7 +155,9 @@ def tracker(pr, steps, st=None, now=None):
             waited = max(0.0, (now - started).total_seconds() / 3600.0) if started else 0.0
             r["waited_h"] = waited
             r["days"] = int(waited // 24)
-            r["tone"] = ("crit" if waited >= st["overdue"] * 24 else
+            # On hold the clock is stopped (reminders paused, resume resets it): no ageing colour.
+            r["tone"] = ("ok" if held else
+                         "crit" if waited >= st["overdue"] * 24 else
                          "warn" if waited >= st["warn"] * 24 else "ok")
             ahead_h += max(max((stage_hours(s["stage"], st) for s in grp
                                 if s.get("status") == "pending"), default=0.0) - waited, 0.0)
@@ -173,26 +176,30 @@ def tracker(pr, steps, st=None, now=None):
             "approved_on": approved.date() if approved and state == "complete" else None}
 
 
-def row_status(prs, now=None):
+def row_status(prs, now=None, steps=None):
     """{pr_id: {"stages": [(key, label)], "days": n, "tone", "eta": date}} for the pending,
     not-held requests in `prs` — the one-line status on the requester's lists.
-    One query for the whole list (plus the cached stats)."""
+    One query for the whole list (plus the cached stats); none when `steps` is the
+    {pr_id: [step rows]} that svc.waiting_on(prs, steps_out=...) already read."""
     live = [p for p in prs if p.get("status") == "pending" and not p.get("hold_reason")]
     if not live:
         return {}
-    conn = get_db()
-    try:
-        st = stats(conn)
-        ph = ",".join("?" * len(live))
-        rows = conn.execute(
-            "SELECT pr_id, seq, stage, status, activated_at, acted_at FROM pr_steps "
-            "WHERE pr_id IN (%s) ORDER BY pr_id, seq, id" % ph,
-            tuple(p["id"] for p in live)).fetchall()
-    finally:
-        conn.close()
-    by_pr = {}
-    for r in rows:
-        by_pr.setdefault(r["pr_id"], []).append(dict(r))
+    if steps is not None:
+        st, by_pr = stats(), steps
+    else:
+        conn = get_db()
+        try:
+            st = stats(conn)
+            ph = ",".join("?" * len(live))
+            rows = conn.execute(
+                "SELECT pr_id, seq, stage, status, activated_at, acted_at FROM pr_steps "
+                "WHERE pr_id IN (%s) ORDER BY pr_id, seq, id" % ph,
+                tuple(p["id"] for p in live)).fetchall()
+        finally:
+            conn.close()
+        by_pr = {}
+        for r in rows:
+            by_pr.setdefault(r["pr_id"], []).append(dict(r))
     out = {}
     for p in live:
         t = tracker(p, by_pr.get(p["id"], []), st, now)
