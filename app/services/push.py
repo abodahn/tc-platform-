@@ -3,10 +3,11 @@ TC Platform — Web Push (installed-app notifications while the app is closed).
 
 Standard Web Push + VAPID through pywebpush; no third-party account. The bell
 stays the source of truth: a background dispatcher reads NEW rows from the
-`notifications` table and pushes the ones ADDRESSED to a person (target_user
-set) to that person's registered devices. Broadcast rows (target_user NULL:
-integration/health alerts pulled from the four systems, seed rows) are never
-pushed — they would go to everybody.
+`notifications` table and pushes each one to the registered devices of every
+person whose bell shows it — bell_scope.visible_where, the bell's own rule:
+an addressed row (target_user) goes to that person; a broadcast row (target_user
+NULL) goes to its module's owners + super_admin; procurement-only and
+scope-locked accounts get only what their bell lists.
 
 Duplicate safety across gunicorn workers/instances: every cycle CLAIMS its rows
 with one `UPDATE ... SET push_claim=<unique token> WHERE push_claim IS NULL`,
@@ -292,8 +293,9 @@ def _lang(code):
     return code if code in ("en", "ar", "tr") else "en"
 
 
-def deliver(sub, payload, keys):
-    """One push. Returns 'ok', 'gone' (404/410: drop the subscription) or 'fail'."""
+def _send(sub, payload, keys):
+    """One push -> (result, http status or None). result: 'ok', 'gone' (404/410:
+    drop the subscription) or 'fail'."""
     try:
         import pywebpush
         pywebpush.webpush(
@@ -302,14 +304,25 @@ def deliver(sub, payload, keys):
             data=json.dumps(payload, ensure_ascii=False),
             vapid_private_key=keys["private"],
             vapid_claims={"sub": vapid_sub()},   # fresh dict: pywebpush mutates it
+            # high = FCM/APNs high priority: a normal one waits out Android Doze
+            headers={"Urgency": "high"},
             timeout=TIMEOUT, ttl=86400)
-        return "ok"
+        return "ok", 201
     except Exception as exc:  # noqa: BLE001
-        status = getattr(getattr(exc, "response", None), "status_code", None)
+        resp = getattr(exc, "response", None)
+        status = getattr(resp, "status_code", None)
         if status in (404, 410):
-            return "gone"
-        log.warning("web push failed (%s)", status or type(exc).__name__)
-        return "fail"
+            return "gone", status
+        # host + the push service's reason (e.g. BadJwtToken, VapidPkHashMismatch);
+        # neither carries the private key
+        log.warning("web push failed (%s) host=%s reason=%s", status or type(exc).__name__,
+                    urlsplit(sub["endpoint"]).hostname, (getattr(resp, "text", "") or "")[:200])
+        return "fail", status
+
+
+def deliver(sub, payload, keys):
+    """One push. Returns 'ok', 'gone' (404/410: drop the subscription) or 'fail'."""
+    return _send(sub, payload, keys)[0]
 
 
 def _record(conn, sub_id, result):
@@ -326,32 +339,28 @@ def _record(conn, sub_id, result):
 
 
 def send_test(username, lang="en"):
-    """Push a test to the user's OWN devices, off the request thread."""
+    """Push a test to the user's OWN devices and wait for the answers, so the page
+    can say what really happened. Returns [{'result', 'status'}] per device ([] =
+    no device). At most MAX_DEVICES x TIMEOUT s, inside gunicorn's 120 s."""
     conn = get_db()
     try:
         subs = user_subscriptions(conn, username)
-        keys = vapid_keys(conn) if subs else None
+        if not subs:
+            return []
+        keys = vapid_keys(conn)
+        conn.commit()   # no read transaction held during the network sends
+        payload = {"title": APP_TITLE, "body": _TEXT["test"][_lang(lang)],
+                   "url": DEFAULT_URL, "tag": "tc-test"}
+        out = []
+        for s in subs:
+            res, status = _send(s, payload, keys)
+            out.append({"id": s["id"], "result": res, "status": status})
+        for o in out:
+            _record(conn, o.pop("id"), o["result"])
+        conn.commit()
+        return out
     finally:
         conn.close()
-    if not subs:
-        return 0
-    payload = {"title": APP_TITLE, "body": _TEXT["test"][_lang(lang)],
-               "url": DEFAULT_URL, "tag": "tc-test"}
-
-    def run():
-        results = [(s["id"], deliver(s, payload, keys)) for s in subs]
-        c = get_db()
-        try:
-            for sid, res in results:
-                _record(c, sid, res)
-            c.commit()
-        except Exception as exc:  # noqa: BLE001
-            log.warning("web push test bookkeeping failed: %s", type(exc).__name__)
-        finally:
-            c.close()
-
-    threading.Thread(target=run, name="tc-push-test", daemon=True).start()
-    return len(subs)
 
 
 # --------------------------------------------------------------------------
@@ -398,33 +407,35 @@ def dispatch_once():
             "FROM notifications WHERE push_claim=? ORDER BY id", (token,)).fetchall()]
 
         now = datetime.now(timezone.utc)
-        by_user = {}
-        for r in rows:
-            # addressed to a person + still fresh; broadcast rows are never pushed
-            if r["target_user"] and _fresh(r["created_at"], now):
-                by_user.setdefault(r["target_user"], []).append(r)
-        if not by_user:
+        fresh = {r["id"]: r for r in rows if _fresh(r["created_at"], now)}
+        if not fresh:
             return 0
-        names = list(by_user)
+        subs = conn.execute("SELECT * FROM push_subscriptions").fetchall()
+        names = sorted({s["username"] for s in subs})
         ph = ",".join("?" * len(names))
-        users = {u["username"]: u for u in conn.execute(
-            "SELECT username, role, lang_pref FROM users WHERE is_active=1 "
-            "AND username IN (%s)" % ph, tuple(names)).fetchall()}
-        subs = conn.execute("SELECT * FROM push_subscriptions WHERE username IN (%s)" % ph,
-                            tuple(names)).fetchall()
-        if not subs:
+        # the full row: the bell rule needs role + extra_perms (DB roles, proc-only)
+        users = {u["username"]: dict(u) for u in conn.execute(
+            "SELECT * FROM users WHERE is_active=1 AND username IN (%s)" % ph,
+            tuple(names)).fetchall()}
+        from app.services.bell_scope import visible_where
+        idph = ",".join("?" * len(fresh))
+        by_user = {}
+        for name, user in users.items():
+            # exactly the rows this person's bell lists (addressed, owned broadcasts,
+            # procurement-only and system-scope filters)
+            vis, params = visible_where(user)
+            got = conn.execute("SELECT id FROM notifications WHERE id IN (%s) AND %s ORDER BY id"
+                               % (idph, vis), [*fresh, *params]).fetchall()
+            by_user[name] = [fresh[g["id"]] for g in got]
+        if not any(by_user.values()):
             return 0
         keys = vapid_keys(conn)
-        from app.security import system_scope
         sent, results, work = 0, [], []
         for sub in subs:
             user = users.get(sub["username"])
             if not user:
                 continue
-            scope = system_scope({"role": user["role"]})
-            # same rule the bell applies: scope-locked roles only see their systems
-            mine = [r for r in by_user[sub["username"]] if r["id"] > (sub["since_id"] or 0)
-                    and (scope is None or not r["module"] or r["module"] in scope)]
+            mine = [r for r in by_user[sub["username"]] if r["id"] > (sub["since_id"] or 0)]
             if not mine:
                 continue
             if len(mine) > PER_USER:

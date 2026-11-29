@@ -407,6 +407,11 @@
       bTest.disabled = true;
       post("/push/test").then(function (j) {
         if (j.ok) say("push.test_sent", "Test sent. It should arrive in a few seconds.");
+        else if (j.error === "delivery_failed") {
+          say("push.test_failed", "The push service refused the test. Disable, then enable again; if it still fails, tell IT.", true);
+          var st = (j.results || []).map(function (x) { return x.status || x.result; }).join(", ");
+          if (st) msgEl.textContent += " (" + st + ")";
+        }
         else say("push.no_devices", "This device is not registered yet. Disable, then enable again.", true);
       }).catch(function () { say("push.failed", "Could not change notifications on this device. Please retry.", true); })
         .then(function () { bTest.disabled = false; });

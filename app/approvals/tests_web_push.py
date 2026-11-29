@@ -9,8 +9,12 @@ The network send (pywebpush.webpush) is mocked: nothing leaves this machine.
 Proves: routes need a login + CSRF and validate input; an endpoint re-registered
 by another account moves to it; VAPID keys are generated once and reused (env
 wins); a notification addressed to A reaches only A's devices; a role-targeted
-notification reaches the role holders; broadcast rows are never pushed; no
-history on first run; two dispatch runs push once; 404/410 drop the device;
+notification reaches the role holders; a broadcast row reaches exactly the
+people whose bell shows it (module owners incl. extra_perms, never others); a
+procurement-only user is pushed only procurement rows; pushes carry Urgency:
+high; /push/test reports the push service's real answer; failures log host +
+reason; every table push writes has an id column or is in db._NO_ID_TABLES;
+the open-tab alert shares the push tag (no duplicate); no history on first run; two dispatch runs push once; 404/410 drop the device;
 >5 new rows -> one summary; the payload url is same-origin only; the app and the
 bell keep working when pywebpush is missing or the dispatcher raises.
 """
@@ -45,9 +49,10 @@ def fake_webpush(subscription_info, data=None, vapid_private_key=None, vapid_cla
     ep = subscription_info["endpoint"]
     with SENT_LOCK:
         SENT.append((ep, json.loads(data), dict(vapid_claims or {}), kw))
-    for marker, code in (("gone", 410), ("nf", 404), ("boom", 500)):
+    for marker, code in (("gone", 410), ("nf", 404), ("boom", 500), ("deny", 403)):
         if marker in ep:
-            resp = type("R", (), {"status_code": code, "text": "", "reason": "x", "headers": {}})()
+            resp = type("R", (), {"status_code": code, "text": "VapidPkHashMismatch" if code == 403 else "",
+                                  "reason": "x", "headers": {}})()
             raise pywebpush.WebPushException("push failed", response=resp)
     return type("R", (), {"status_code": 201})()
 
@@ -78,9 +83,12 @@ def run():
     conn = get_db()
     for name, role in (("alice", "normal_user"), ("bob", "normal_user"),
                        ("mm1", "maintenance_manager"), ("mm2", "maintenance_manager"),
-                       ("itsmu", "itsm_user"), ("gone_user", "normal_user")):
+                       ("itsmu", "itsm_user"), ("gone_user", "normal_user"),
+                       ("whown", "normal_user"), ("pm1", "purchasing_manager"), ("denied", "normal_user")):
         conn.execute("INSERT INTO users (username, password_hash, full_name, role, lang_pref, "
-                     "created_at) VALUES (?,?,?,?,?,?)", (name, "x", name, role, "en", utcnow()))
+                     "created_at, extra_perms) VALUES (?,?,?,?,?,?,?)",
+                     (name, "x", name, role, "en", utcnow(),
+                      '["wh_manage"]' if name == "whown" else None))   # owner via extra_perms only
     conn.commit()
     ids = {r["username"]: r["id"] for r in conn.execute("SELECT id, username FROM users")}
     conn.close()
@@ -170,12 +178,32 @@ def run():
     b.post("/push/subscribe", json=sub_body(EB), headers=H)
     chk("test push without CSRF is refused", a.post("/push/test").status_code == 400)
     r = a.post("/push/test", headers=H)
-    chk("send-test answers at once with the device count", r.status_code == 200
-        and r.get_json()["devices"] == 1, r.get_json())
-    for t in [t for t in threading.enumerate() if t.name == "tc-push-test"]:
-        t.join(5)
+    chk("send-test answers with the push service's per-device result", r.status_code == 200
+        and r.get_json()["devices"] == 1 and r.get_json()["results"] == [{"result": "ok", "status": 201}],
+        r.get_json())
     chk("the test push went to alice's device only",
         len(sent_to(EA)) == 1 and not sent_to(EB) and sent_to(EA)[0]["tag"] == "tc-test", SENT)
+    chk("pushes carry Urgency: high (FCM/APNs high priority, not held by Doze)",
+        SENT and SENT[-1][3].get("headers") == {"Urgency": "high"}, SENT[-1][3] if SENT else None)
+    ED = "https://push.example.test/deny-1"
+    dn = client_for("denied")
+    dn.post("/push/subscribe", json=sub_body(ED), headers=H)
+    import logging
+    seen = []
+    hd = logging.Handler()
+    hd.emit = lambda rec: seen.append(rec.getMessage())
+    push.log.addHandler(hd)
+    r = dn.post("/push/test", headers=H)
+    push.log.removeHandler(hd)
+    j = r.get_json() or {}
+    chk("a refused test is NOT reported as sent (502 delivery_failed + status)",
+        r.status_code == 502 and j.get("ok") is False and j.get("error") == "delivery_failed"
+        and j.get("results") == [{"result": "fail", "status": 403}], (r.status_code, j))
+    chk("the failure log names the push host and its reason, never the key",
+        any("push.example.test" in m and "VapidPkHashMismatch" in m for m in seen)
+        and not any(push.vapid_keys()["private"] in m for m in seen), seen)
+    dn.post("/push/unsubscribe", json={"endpoint": ED}, headers=H)
+    chk("the profile shows the failure message", "push.test_failed" in a.get("/profile").get_data(as_text=True))
     c3 = client_for("mm2")
     chk("send-test with no device -> 404 no_devices",
         c3.post("/push/test", headers=H).status_code == 404)
@@ -239,8 +267,8 @@ def run():
         pa and pa[0]["body"] == "Please sign PR-7 now" and pa[0]["url"] == "/procurement/pr/7"
         and pa[0]["tag"] == "tc-n-%d" % na, pa)
     chk("B's notification reaches only B", [p["title"] for p in sent_to(EB)] == ["Bob only"])
-    chk("the broadcast row is pushed to nobody", all(p["title"] != "Monitoring: host down"
-                                                     for _e, p, _c, _k in SENT))
+    chk("an IT broadcast is pushed to nobody without the IT permission",
+        all(p["title"] != "Monitoring: host down" for _e, p, _c, _k in SENT))
     chk("exactly two pushes", len(SENT) == 2, len(SENT))
     claims = SENT[0][2]
     chk("VAPID claims carry an https sub, sends have a timeout",
@@ -282,6 +310,31 @@ def run():
     chk("the role holder with a device gets it", [p["title"] for p in sent_to(EM)] == ["Machine down"]
         and sent_to(EM)[0]["url"] == "/maintenance/tickets/1", SENT)
     chk("nobody outside the role gets it", not sent_to(EA) and not sent_to(EB), SENT)
+
+    print("\n--- 4b. broadcasts follow the bell; procurement-only filter -----------")
+    EW, EP = "https://push.example.test/wh-owner", "https://push.example.test/pm1-phone"
+    client_for("whown").post("/push/subscribe", json=sub_body(EW), headers=H)
+    client_for("pm1").post("/push/subscribe", json=sub_body(EP), headers=H)
+    notify(None, "Low stock: THREAD-01", "broadcast", module="warehouse")
+    notify("pm1", "Probation review due", module="hr")
+    notify("pm1", "PR-9 needs your signature", module="procurement")
+    SENT.clear()
+    push.dispatch_once()
+    chk("a warehouse broadcast reaches its owner (wh_manage via extra_perms)",
+        [p["title"] for p in sent_to(EW)] == ["Low stock: THREAD-01"], SENT)
+    chk("...and nobody who does not own warehouse",
+        not sent_to(EA) and not sent_to(EB) and not sent_to(EM)
+        and all(x["title"] != "Low stock: THREAD-01" for x in sent_to(EP)), SENT)
+    chk("procurement-only user: only the procurement row (the bell hides the hr one)",
+        [p["title"] for p in sent_to(EP)] == ["PR-9 needs your signature"], sent_to(EP))
+    from app.services import bell_scope
+    c = get_db()
+    whown = dict(c.execute("SELECT * FROM users WHERE username='whown'").fetchone())
+    bell = [r["title"] for r in bell_scope.bell_rows(c, whown)]
+    c.close()
+    chk("...the same row is in that owner's bell (one rule)", "Low stock: THREAD-01" in bell, bell)
+    for ep, who in ((EW, "whown"), (EP, "pm1")):
+        client_for(who).post("/push/unsubscribe", json={"endpoint": ep}, headers=H)
 
     print("\n--- 5. payload url, stale, scope, inactive ----------------------------")
     for bad in ("https://evil.example/x", "//evil.example/x", "javascript:alert(1)", "/\\evil",
@@ -409,13 +462,31 @@ def run():
     chk("sw.js: push + notificationclick + pushsubscriptionchange, cache bumped",
         all(x in sw for x in ('addEventListener("push"', '"notificationclick"',
                               '"pushsubscriptionchange"', '"tcp-v3"', "renotify")))
+    js = (Path(__file__).resolve().parents[1] / "static" / "js" / "app.js").read_text(encoding="utf-8")
+    dsk = js[js.index("function desktop(n)"):js.index("function markAndGo")]
+    chk("open-tab alert uses the push tag (tc-n-<id>) via the service worker, so no duplicate",
+        '"tc-n-" + n.id' in dsk and "showNotification" in dsk and '"tc-" + n.id' not in dsk
+        and "tc-n-%s" in Path(push.__file__).read_text(encoding="utf-8"))
     root = Path(__file__).resolve().parents[1] / "static" / "i18n"
     keys = ("push.title", "push.enable", "push.disable", "push.test", "push.status.on",
             "push.status.off", "push.status.blocked", "push.status.unsupported",
-            "push.ios_hint", "push.cta")
+            "push.ios_hint", "push.cta", "push.test_failed")
     for lang in ("en", "ar", "tr"):
         d = json.loads((root / ("%s.json" % lang)).read_text(encoding="utf-8"))
         chk("i18n %s has the push keys" % lang, all(d.get(k) for k in keys))
+
+    import re
+    from app import db as dbmod
+    src = "".join(Path(f).read_text(encoding="utf-8") for f in (push.__file__,
+                  Path(__file__).resolve().parents[1] / "routes" / "push.py"))
+    tables = set(re.findall(r"INSERT(?: OR IGNORE)? INTO (\w+)", src))
+    c = get_db()
+    bad = [t for t in tables if t not in dbmod._NO_ID_TABLES
+           and "id" not in {r["name"] for r in c.execute("PRAGMA table_info(%s)" % t).fetchall()}]
+    c.close()
+    chk("every table push inserts into has an id column or is in db._NO_ID_TABLES "
+        "(Postgres appends RETURNING id)", tables >= {"push_subscriptions", "push_kv"} and not bad,
+        (sorted(tables), bad))
 
     print("\n--- 10. disabled under tests / by env; failures stay contained ---------")
     chk("no dispatcher thread was started by requests under app.testing",

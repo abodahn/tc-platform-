@@ -583,8 +583,20 @@
     function desktop(n) {
       try {
         if (!("Notification" in window) || Notification.permission !== "granted") return;
-        const dn = new Notification(n.title || "TC Platform", { body: n.message || "", tag: "tc-" + n.id, requireInteraction: n.severity === "critical" });
-        dn.onclick = () => { window.focus(); markAndGo(n.id, hrefFor(n.module)); dn.close(); };
+        const own = typeof n.link === "string" && /^\/(?!\/)/.test(n.link) && n.link.indexOf("\\") < 0;
+        const title = n.title || "TC Platform", href = own ? n.link : hrefFor(n.module);
+        // tag = the Web Push one for this row (push.py payload_for): the two replace
+        // each other instead of stacking. Via the service worker: phones refuse new Notification().
+        const opts = { body: n.message || "", tag: "tc-n-" + n.id, icon: "/static/img/icon-192.png",
+                       requireInteraction: n.severity === "critical", data: { url: href } };
+        const plain = () => {
+          try {
+            const dn = new Notification(title, opts);
+            dn.onclick = () => { window.focus(); markAndGo(n.id, href); dn.close(); };
+          } catch (e) {}
+        };
+        if (!navigator.serviceWorker) return plain();
+        navigator.serviceWorker.getRegistration().then((r) => (r ? r.showNotification(title, opts) : plain()), plain);
       } catch (e) {}
     }
 

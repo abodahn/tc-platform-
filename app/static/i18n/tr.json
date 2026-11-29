@@ -3294,6 +3294,7 @@
   "push.enabled": "Bu cihaz için bildirimler açık.",
   "push.test_sent": "Test gönderildi. Birkaç saniye içinde gelmesi gerekir.",
   "push.no_devices": "Bu cihaz henüz kayıtlı değil. Devre dışı bırakıp yeniden etkinleştirin.",
+  "push.test_failed": "Bildirim servisi testi reddetti. Devre dışı bırakıp yeniden etkinleştirin; hâlâ olmuyorsa BT'ye bildirin.",
   "push.failed": "Bu cihazdaki bildirimler değiştirilemedi. Lütfen tekrar deneyin.",
   "push.cta": "Bu cihazda bildirim alın",
   "proc.subtotal": "Ara toplam",

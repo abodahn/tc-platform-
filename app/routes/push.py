@@ -70,7 +70,10 @@ def send_test():
     if not push.available():
         return _unavailable()
     user = current_user()
-    n = push.send_test(user["username"], user.get("lang_pref") or "en")
-    if not n:
+    results = push.send_test(user["username"], user.get("lang_pref") or "en")
+    if not results:
         return jsonify(ok=False, error="no_devices"), 404
-    return jsonify(ok=True, devices=n)
+    # ok only when a push service accepted it; per-device result + status either way
+    if any(r["result"] == "ok" for r in results):
+        return jsonify(ok=True, devices=len(results), results=results)
+    return jsonify(ok=False, error="delivery_failed", devices=len(results), results=results), 502

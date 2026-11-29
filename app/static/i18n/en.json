@@ -3294,6 +3294,7 @@
   "push.enabled": "Notifications are on for this device.",
   "push.test_sent": "Test sent. It should arrive in a few seconds.",
   "push.no_devices": "This device is not registered yet. Disable, then enable again.",
+  "push.test_failed": "The push service refused the test. Disable, then enable again; if it still fails, tell IT.",
   "push.failed": "Could not change notifications on this device. Please retry.",
   "push.cta": "Get notifications on this device",
   "proc.subtotal": "Subtotal",
