@@ -40,6 +40,11 @@ MESSAGES = {
     "Ticket closed": {"ar": "تم إغلاق التذكرة", "tr": "Talep kapatıldı"},
     "Spare part arrived": {"ar": "وصلت قطعة الغيار", "tr": "Yedek parça geldi"},
     "Parts arrived": {"ar": "وصلت قطع الغيار", "tr": "Parçalar geldi"},
+    "Suggested spare-part pre-orders": {"ar": "طلبات مسبقة مقترحة لقطع الغيار", "tr": "Önerilen yedek parça ön siparişleri"},
+    "Pre-order suggestions to review: %s (high-risk machines: %s).": {
+        "ar": "اقتراحات طلب مسبق للمراجعة: %s (ماكينات عالية الخطورة: %s).",
+        "tr": "İncelenecek ön sipariş önerisi: %s (yüksek riskli makine: %s).",
+    },
     "%s assigned to you": {"ar": "تم إسناد %s إليك", "tr": "%s size atandı"},
     "%s needs your approval": {"ar": "%s يحتاج إلى موافقتك", "tr": "%s onayınızı bekliyor"},
     "%s returned for clarification": {"ar": "تمت إعادة %s للتوضيح", "tr": "%s açıklama için iade edildi"},

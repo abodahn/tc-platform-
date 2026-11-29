@@ -172,6 +172,9 @@ def inject_globals():
         # Company-wide procurement pages are not for a plain requester.
         from app.approvals.services import sees_all_prs
         _hide = () if sees_all_prs(user) else ("proc_analytics", "proc_agreements")
+        from app.maintenance.preorders import can_review as _pp_review
+        if not _pp_review(user):   # nav perm is maint_approve; the page also needs maint_manage
+            _hide += ("maint_preorders",)
         from app import proc_scope
         _only = proc_scope.NAV_KEYS if proc_scope.is_procurement_only(user) else None
         for section in NAV:
@@ -1233,6 +1236,14 @@ def search():
                 if fuzzy(f"{t['ticket_no']} {t['machine_code']} {t['description']}"):
                     results.append({"type": "ticket", "name": f"{t['ticket_no']} · {t['machine_code']}",
                                     "sub": "Ticket", "url": url_for("maintenance.ticket_detail", tid=t["id"])})
+        from app.maintenance.preorders import can_review as _pp_review
+        if _pp_review(user):
+            from app.approvals.guide import t as _gt
+            if fuzzy(" ".join(_gt(x, k) for x in ("en", "ar", "tr")
+                              for k in ("pp.nav", "pp.title", "pp.search_terms"))):
+                lg = user.get("lang_pref") or "en"
+                results.append({"type": "module", "name": _gt(lg, "pp.nav"),
+                                "sub": _gt(lg, "nav.maintenance"), "url": url_for("maintenance.preorders")})
         if user_has_permission(user, "proc_view"):
             from app.approvals.guide import t as _gt
             lg = user.get("lang_pref") or "en"
@@ -1459,6 +1470,18 @@ def my_work():
         except Exception:
             pass
 
+    # Suggested spare pre-orders: a count, for the managers who review them.
+    from app.maintenance import preorders as _po
+    if _po.can_review(user):
+        try:
+            conn = get_db()
+            try:
+                data["preorders_n"] = _po.pending_count(conn)   # cached 10 min per process
+            finally:
+                conn.close()
+        except Exception:
+            pass
+
     if user_has_permission(user, "maint_view"):
         try:
             conn = get_db()
@@ -1548,6 +1571,7 @@ def my_work():
                      + len(data["po_queue"]) + len(data["stuck_postings"])
                      + len(data["pay_queue"]) + len(data["my_prs_action"])
                      + len(data["rev_queue"])
+                     + (1 if data.get("preorders_n") else 0)
                      + len(data.get("agr_queue") or []))
     return render_template("my_work.html", user=user, total_actions=total_actions,
                            active="my_work", today=_date.today().isoformat(),

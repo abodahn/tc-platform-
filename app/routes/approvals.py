@@ -1556,6 +1556,9 @@ def detail(pr_id):
             elif kind == "spare":
                 source_link = {"label": f"Spare part #{sid} (auto-reorder)",
                                "url": url_for("maintenance.spare_profile", sid=int(sid))}
+            elif kind == "preorder":
+                source_link = {"label": f"Machine #{sid} (predictive pre-order)",
+                               "url": url_for("maintenance.machine_profile", mid=int(sid))}
     # Catalogue cost REFERENCE for the pricing gate — Purchasing only. Built
     # solely when the reader holds proc_purchasing, so it never reaches a
     # requester's render context at all.

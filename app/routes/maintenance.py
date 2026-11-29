@@ -270,6 +270,8 @@ def dashboard():
         # which on external PostgreSQL is what 502'd every authenticated page.
         kpis["ai_at_risk"] = sum(1 for r in ai_engine.risk_ranking(conn, candidates_only=True)
                                  if r["band"] == "high")
+        from app.maintenance import preorders as _po
+        _po.weekly_bell(conn)   # one bell per week at most; throttled, never raises
     finally:
         conn.close()
     return render_template("maintenance/dashboard.html", kpis=kpis, by_status=by_status,
@@ -2426,3 +2428,6 @@ def qr(kind, eid):
     img.save(buf, format="PNG")
     buf.seek(0)
     return Response(buf.getvalue(), mimetype="image/png")
+
+
+from app.routes import maintenance_preorders  # noqa: E402,F401  suggested pre-orders (routes on bp)

@@ -53,6 +53,9 @@ SETTINGS = {
     # so an existing site must turn it on deliberately, not discover it on
     # upgrade morning. eng_justification.gate_enabled reads it through flag().
     "ejr_gate":                (False, "bool", None, None),
+    # Suggested pre-orders: machines at/above this failure-risk score (0-100) get
+    # spare-part suggestions. 66 = the "high" band of ai.predict_machine_risk.
+    "preorder_risk_threshold": (66.0, "num", 1.0, 100.0),
 }
 
 # Where each knob's default comes from, and who reads it (shown on the page).
@@ -70,6 +73,7 @@ SETTING_SOURCE = {
     "auto_reorder_pr": ("on", "procure_bridge._enabled"),
     "duplicate_ticket_guard": ("on", "services.create_ticket"),
     "ejr_gate": ("off", "eng_justification.ejr_gate_check"),
+    "preorder_risk_threshold": ("ai.predict_machine_risk (66)", "preorders.suggestions"),
 }
 
 RULE_KEYS = ("std", "crit")
@@ -467,6 +471,9 @@ LABEL_I18N = {
         "ejr_gate": ("Engineering justification gate (DOAM §6)",
                      "بوابة التبرير الهندسي (DOAM §6)",
                      "Mühendislik gerekçe kontrolü (DOAM §6)"),
+        "preorder_risk_threshold": ("Pre-order risk threshold (%)",
+                                    "حد خطر العطل لاقتراح الطلب المسبق (%)",
+                                    "Ön sipariş risk eşiği (%)"),
     },
     "role": {
         "maintenance_manager": (None, "مدير الصيانة", "Bakım Müdürü"),
