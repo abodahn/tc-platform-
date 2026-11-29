@@ -237,8 +237,10 @@ def user_permissions(user):
                 perms |= {p for p in e if isinstance(p, str)}
         except Exception:
             pass
-    if str(user.get("employee_id") or "").strip():
-        perms.add("hrm_self")          # a user linked to an employee gets HR self-service
+    # HR self-service needs an HR-verified employee link (users.employee_id is typed at
+    # signup, never trusted); a scope-locked role (itsm_user) stays inside its scope.
+    if user.get("hrm_link_verified") and system_scope(user) is None:
+        perms.add("hrm_self")
     return perms
 
 
@@ -282,8 +284,6 @@ from app.probation.constants import (  # noqa: E402
     HR_PERMISSIONS, HR_ROLE_PERMS, HR_ROLE_LABELS)
 from app.accounts.constants import (  # noqa: E402
     USERS_PERMISSIONS, USERS_ROLE_PERMS, USERS_ROLE_LABELS)
-from app.people.constants import (  # noqa: E402
-    PPL_PERMISSIONS, PPL_ROLE_PERMS, PPL_ROLE_LABELS)
 from app.hrm.constants import (  # noqa: E402
     HRM_PERMISSIONS, HRM_ROLE_PERMS, HRM_ROLE_LABELS, HRM_PERMISSION_LABELS)
 
@@ -292,9 +292,7 @@ _merge_module_rbac(PROC_PERMISSIONS, PROC_ROLE_PERMS, PROC_ROLE_LABELS)
 _merge_module_rbac(WH_PERMISSIONS, WH_ROLE_PERMS, WH_ROLE_LABELS)
 _merge_module_rbac(HR_PERMISSIONS, HR_ROLE_PERMS, HR_ROLE_LABELS)
 _merge_module_rbac(USERS_PERMISSIONS, USERS_ROLE_PERMS, USERS_ROLE_LABELS)
-# PPL_ROLE_PERMS was defined but never merged, so only hr_user / executive_viewer
-# (hand-written above) ever held ppl_*. After HR so the probation roles exist.
-_merge_module_rbac(PPL_PERMISSIONS, PPL_ROLE_PERMS, PPL_ROLE_LABELS)
+# PPL_ROLE_PERMS is deliberately NOT merged: it would hand factory-wide /people access to existing line-manager roles (today's behaviour wins).
 # After procurement: factory_manager / ceo are reused, not re-created.
 _merge_module_rbac(HRM_PERMISSIONS, HRM_ROLE_PERMS, HRM_ROLE_LABELS)
 

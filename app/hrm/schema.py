@@ -9,7 +9,9 @@ people (it extends prob_employees, the platform employee master).
   * hrm_settings (key PK -> listed in db._NO_ID_TABLES).
   * Backfill: departments / sections from the free text already on
     prob_employees and users, then prob_employees.dept_id / section_id.
-    Idempotent: matching is case-insensitive on the trimmed name.
+    One key (_norm) for dedup and linking; each created row keeps the text it
+    came from (source_key), so a department HR renamed or deactivated is never
+    re-created on the next boot.
 """
 from .constants import DEFAULT_SETTINGS
 
@@ -19,9 +21,9 @@ _ORG_COLS = """id INTEGER PRIMARY KEY AUTOINCREMENT,
 
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS hrm_departments ({_ORG_COLS},
-    parent_id INTEGER, head_employee_id INTEGER);
+    parent_id INTEGER, head_employee_id INTEGER, source_key TEXT);
 CREATE TABLE IF NOT EXISTS hrm_sections ({_ORG_COLS},
-    department_id INTEGER, head_employee_id INTEGER);
+    department_id INTEGER, head_employee_id INTEGER, source_key TEXT);
 CREATE TABLE IF NOT EXISTS hrm_jobs ({_ORG_COLS},
     department_id INTEGER, grade_id INTEGER);
 CREATE TABLE IF NOT EXISTS hrm_grades ({_ORG_COLS},
@@ -129,43 +131,64 @@ def _texts(conn, sql):
         return []
 
 
+def _norm(t):
+    """The one matching key: trim, collapse any whitespace (tab, NBSP), casefold."""
+    return " ".join(str(t or "").split()).casefold()
+
+
+def _keymap(rows, *scope):
+    """{(scope..., key): id} from both the source text and the current name, lowest id wins."""
+    out = {}
+    for r in sorted(rows, key=lambda r: r["id"]):
+        sc = tuple(r[c] for c in scope)
+        for k in (r["source_key"], _norm(r["name_en"])):
+            if k:
+                out.setdefault(sc + (k,), r["id"])
+    return out
+
+
 def backfill_org(conn, now):
     """Departments from prob_employees + users, sections from prob_employees,
-    then the employee FK columns. Safe to run any number of times."""
-    have = {(n or "").strip().lower() for n in _texts(conn, "SELECT name_en FROM hrm_departments")}
-    names = _texts(conn, "SELECT DISTINCT department FROM prob_employees") + \
-        _texts(conn, "SELECT DISTINCT department FROM users")
+    then the employee FK columns (in Python, by exact raw text, with the same key
+    that built the rows). Safe to run any number of times."""
+    dept = _keymap(conn.execute("SELECT id, name_en, source_key FROM hrm_departments").fetchall())
+    names = _texts(conn, "SELECT DISTINCT department FROM prob_employees") +         _texts(conn, "SELECT DISTINCT department FROM users")
     for n in names:
-        n = (n or "").strip()
-        if n and n.lower() not in have:
-            have.add(n.lower())
-            conn.execute("INSERT INTO hrm_departments (name_en, active, created_at, updated_at) "
-                         "VALUES (?,1,?,?)", (n, now, now))
+        k = _norm(n)
+        if k and (k,) not in dept:
+            cur = conn.execute("INSERT INTO hrm_departments (name_en, source_key, active, created_at, updated_at) "
+                               "VALUES (?,?,1,?,?)", (" ".join(n.split()), k, now, now))
+            dept[(k,)] = cur.lastrowid
     conn.commit()
-    dept = {(r["name_en"] or "").strip().lower(): r["id"]
-            for r in conn.execute("SELECT id, name_en FROM hrm_departments").fetchall()}
-    sect = {(r["department_id"], (r["name_en"] or "").strip().lower())
-            for r in conn.execute("SELECT department_id, name_en FROM hrm_sections").fetchall()}
+    sect = _keymap(conn.execute("SELECT id, department_id, name_en, source_key FROM hrm_sections").fetchall(),
+                   "department_id")
     try:
         pairs = conn.execute("SELECT DISTINCT department, section FROM prob_employees").fetchall()
     except Exception:
         conn.rollback()
         pairs = []
     for p in pairs:
-        d, s = (p["department"] or "").strip(), (p["section"] or "").strip()
-        did = dept.get(d.lower())
-        if s and did and (did, s.lower()) not in sect:
-            sect.add((did, s.lower()))
-            conn.execute("INSERT INTO hrm_sections (name_en, department_id, active, created_at, updated_at) "
-                         "VALUES (?,?,1,?,?)", (s, did, now, now))
+        did, k = dept.get((_norm(p["department"]),)), _norm(p["section"])
+        if k and did and (did, k) not in sect:
+            cur = conn.execute("INSERT INTO hrm_sections (name_en, department_id, source_key, active, created_at, "
+                               "updated_at) VALUES (?,?,?,1,?,?)", (" ".join(p["section"].split()), did, k, now, now))
+            sect[(did, k)] = cur.lastrowid
     conn.commit()
-    _try(conn, "UPDATE prob_employees SET dept_id = (SELECT d.id FROM hrm_departments d "
-               "WHERE LOWER(TRIM(d.name_en)) = LOWER(TRIM(prob_employees.department))) "
-               "WHERE dept_id IS NULL AND department IS NOT NULL")
-    _try(conn, "UPDATE prob_employees SET section_id = (SELECT s.id FROM hrm_sections s "
-               "WHERE s.department_id = prob_employees.dept_id "
-               "AND LOWER(TRIM(s.name_en)) = LOWER(TRIM(prob_employees.section))) "
-               "WHERE section_id IS NULL AND section IS NOT NULL AND dept_id IS NOT NULL")
+    for d in _texts(conn, "SELECT DISTINCT department FROM prob_employees WHERE dept_id IS NULL"):
+        did = dept.get((_norm(d),))
+        if did:
+            _try(conn, "UPDATE prob_employees SET dept_id=? WHERE dept_id IS NULL AND department=?", (did, d))
+    try:
+        pairs = conn.execute("SELECT DISTINCT dept_id, section FROM prob_employees "
+                             "WHERE section_id IS NULL AND dept_id IS NOT NULL").fetchall()
+    except Exception:
+        conn.rollback()
+        pairs = []
+    for p in pairs:
+        sid = sect.get((p["dept_id"], _norm(p["section"])))
+        if sid:
+            _try(conn, "UPDATE prob_employees SET section_id=? WHERE section_id IS NULL AND dept_id=? "
+                       "AND section=?", (sid, p["dept_id"], p["section"]))
 
 
 def create_and_seed(conn):
@@ -173,6 +196,12 @@ def create_and_seed(conn):
     now = utcnow()
     conn.executescript(SCHEMA)
     conn.commit()
+    for table, col, typ in (("hrm_departments", "source_key", "TEXT"), ("hrm_sections", "source_key", "TEXT"),
+                            # set only by services.link_user (HR): the one employee link the engine trusts
+                            ("users", "hrm_link_verified", "INTEGER DEFAULT 0")):
+        cols = _columns(conn, table)
+        if cols is not None and col not in cols:
+            _try(conn, f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
     have = _columns(conn, "prob_employees")
     if have is not None:
         for col, typ in EMPLOYEE_COLUMNS:

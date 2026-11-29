@@ -1,4 +1,4 @@
-"""HR module — org-structure CRUD helpers (phase 0 only)."""
+"""HR module — org-structure CRUD helpers + the verified user<->employee link (phase 0)."""
 from app.db import get_db, log_audit, utcnow
 
 from .constants import ORG_KINDS
@@ -81,6 +81,42 @@ def save_org(kind, form, user, row_id=None):
     try:
         log_audit(user.get("username"), "hrm_org_" + ("update" if row_id else "create"),
                   f"{kind}: {name}")
+    except Exception:
+        pass
+    return True, None
+
+
+# HR personnel (job changes / records) and HR admin may confirm who an employee's account is.
+LINK_PERMS = ("hrm_core_manage", "hrm_changes_manage")
+
+
+def link_user(emp_id, user_id, actor):
+    """Set (user_id) or clear (None) the one employee link the workflow engine and
+    hrm_self trust. users.employee_id stays what the user typed; it is never used."""
+    from app.security import user_has_permission
+    if not user_has_permission(actor, LINK_PERMS):
+        return False, "forbidden"
+    conn = get_db()
+    try:
+        e = conn.execute("SELECT id, user_id FROM prob_employees WHERE id=?", (emp_id,)).fetchone()
+        if not e:
+            return False, "not_found"
+        if user_id and not conn.execute("SELECT id FROM users WHERE id=?", (user_id,)).fetchone():
+            return False, "not_found"
+        for old in {e["user_id"], user_id} - {None}:      # one employee per account, one account per employee
+            conn.execute("UPDATE prob_employees SET user_id=NULL WHERE user_id=?", (old,))
+            conn.execute("UPDATE users SET hrm_link_verified=0 WHERE id=?", (old,))
+        if user_id:
+            conn.execute("UPDATE prob_employees SET user_id=? WHERE id=?", (user_id, emp_id))
+            conn.execute("UPDATE users SET hrm_link_verified=1 WHERE id=?", (user_id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        return False, "save_failed"
+    finally:
+        conn.close()
+    try:
+        log_audit(actor.get("username"), "hrm_user_link", f"employee {emp_id} -> user {user_id}")
     except Exception:
         pass
     return True, None

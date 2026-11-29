@@ -53,7 +53,9 @@ def run():
         emp = {}
         for code, dept, sect in (("HT-1", "Demo Sewing", "Line A"), ("HT-2", "demo sewing ", "Line A"),
                                  ("HT-3", "Demo Cutting", None), ("HT-4", "Demo Cutting", "Table 1"),
-                                 ("HT-5", None, None)):
+                                 ("HT-5", None, None),
+                                 # Excel-style whitespace: tab / NBSP / double space must still link
+                                 ("HT-6", "Demo Sewing\t", "Line A"), ("HT-7", "Demo  Cutting ", "Table 1")):
             c.execute("INSERT INTO prob_employees (employee_code, employee_name, department, section, "
                       "active, is_deleted) VALUES (?,?,?,?,1,0)", (code, "Demo " + code, dept, sect))
             emp[code] = c.execute("SELECT id FROM prob_employees WHERE employee_code=?", (code,)).fetchone()["id"]
@@ -65,7 +67,10 @@ def run():
                 ("ht.ceo", "ceo", None, None), ("ht.pers", "hr_personnel", None, None),
                 ("ht.rec", "hr_recruiter", None, None), ("ht.deleg", "normal_user", None, None),
                 ("ht.plain", "normal_user", None, None), ("ht.admin", "hr_admin", None, None),
-                ("ht.it", "it_onboarding", None, None), ("ht.trn", "hr_training", None, None)):
+                ("ht.it", "it_onboarding", None, None), ("ht.trn", "hr_training", None, None),
+                # ht.hrm2: an HR manager who is also employee HT-4; ht.typo typed HT-3 at signup (unverified)
+                ("ht.hrm2", "hr_manager", "HT-4", None), ("ht.typo", "normal_user", "HT-3", None),
+                ("ht.ta", "hr_ta_officer", None, None), ("ht.itsm", "itsm_user", "HT-5", None)):
             c.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, employee_id, "
                       "department, created_at) VALUES (?, 'x', ?, ?, 1, ?, ?, '2026-01-01')",
                       (un, un, role, emp_code, dept))
@@ -93,9 +98,42 @@ def run():
         cols = {d[0] for d in c.execute("SELECT * FROM prob_employees WHERE 1=0").description}
         check("prob_employees gained the plan 5.3 columns",
               all(col in cols for col, _ in schema.EMPLOYEE_COLUMNS))
+        d_of = {r["employee_code"]: r["dept_id"] for r in rows}
+        check("backfill: tab / NBSP / double-space text links to the same department",
+              d_of["HT-6"] == d_of["HT-1"] and d_of["HT-7"] == d_of["HT-3"], d_of)
+        # HR renames a backfilled department; a reboot must not bring the old name back
+        c.execute("UPDATE hrm_departments SET name_en='Demo Sewing Hall' WHERE id=?", (d_of["HT-1"],))
+        c.execute("INSERT INTO prob_employees (employee_code, employee_name, department, active, is_deleted) "
+                  "VALUES ('HT-8', 'Demo HT-8', ' demo SEWING', 1, 0)")
+        c.commit()
+        n_dept = c.execute("SELECT COUNT(*) AS n FROM hrm_departments").fetchone()["n"]
+        schema.create_and_seed(c)
+        check("backfill after an HR rename: no resurrected department",
+              c.execute("SELECT COUNT(*) AS n FROM hrm_departments").fetchone()["n"] == n_dept)
+        check("backfill after an HR rename: new text still links to the renamed department",
+              c.execute("SELECT dept_id FROM prob_employees WHERE employee_code='HT-8'").fetchone()["dept_id"]
+              == d_of["HT-1"])
         # HT-1's manager is HT-2 (ht.mgr); HT-5 has no manager at all
         c.execute("UPDATE prob_employees SET manager_employee_id=? WHERE id=?", (emp["HT-2"], emp["HT-1"]))
+        c.execute("UPDATE prob_employees SET manager_employee_id=? WHERE id=?", (emp["HT-2"], emp["HT-3"]))
         c.commit()
+
+        # ---- identity: only an HR-verified link counts -----------------------
+        from app.hrm import services as hsvc
+
+        def U(name):
+            return dict(c.execute("SELECT * FROM users WHERE username=?", (name,)).fetchone())
+
+        check("a plain user cannot set an employee link",
+              hsvc.link_user(emp["HT-1"], uid["ht.req"], U("ht.plain")) == (False, "forbidden"))
+        check("a typed employee_id alone links nobody (no hrm_self, no resolution)",
+              wf._user_of_employee(c, emp["HT-3"]) is None and not sec.user_has_permission(U("ht.typo"), "hrm_self"))
+        for code, un in (("HT-1", "ht.req"), ("HT-2", "ht.mgr"), ("HT-4", "ht.hrm2"), ("HT-5", "ht.itsm")):
+            ok = hsvc.link_user(emp[code], uid[un], U("ht.admin"))
+            check(f"HR admin links {code} -> {un}", ok == (True, None), ok)
+        check("the verified link resolves", wf._user_of_employee(c, emp["HT-1"]) == uid["ht.req"])
+        check("a scope-locked itsm_user gets no hrm_self even when linked",
+              not sec.user_has_permission(U("ht.itsm"), "hrm_self"))
 
         # ---- 2. definitions ----------------------------------------------------
         v = validate_all()
@@ -109,9 +147,6 @@ def run():
         bad["steps"][0]["on_reject"] = None
         check("validator catches a loop that never reaches end",
               any("cannot reach end" in e for e in validate(bad)), validate(bad))
-
-        def U(name):
-            return dict(c.execute("SELECT * FROM users WHERE username=?", (name,)).fetchone())
 
         def open_steps(inst_id):
             return sorted(t["step_key"] for t in wf.state(inst_id)["open_tasks"])
@@ -159,8 +194,8 @@ def run():
         check("reject with notify_end closes the request", r["ok"] and s["status"] == "rejected", s)
         bell = c.execute("SELECT target_user FROM notifications WHERE ext_key LIKE ?",
                          (f"hrm:end:{i4}:%",)).fetchall()
-        check("notify_end rings the requester and the employee",
-              {b["target_user"] for b in bell} == {"ht.mgr", "ht.req"}, [dict(b) for b in bell])
+        check("P2.4 notify_end rings the manager only (deck R8), never the employee",
+              {b["target_user"] for b in bell} == {"ht.mgr"}, [dict(b) for b in bell])
 
         # parallel group: before_day1 has three recruiter tasks
         i5 = wf.start("p14_onboarding", "employee", emp["HT-1"], U("ht.rec"), {})["id"]
@@ -178,7 +213,7 @@ def run():
         for step, who in (("equipment", "ht.it"), ("contract_fingerprint", "ht.pers"), ("orientation", "ht.trn")):
             act(i5, step, who)
         t = wf.state(i5)["open_tasks"][0]
-        check("manager_of:subject resolves through manager_employee_id -> users.employee_id",
+        check("manager_of:subject resolves through manager_employee_id -> verified link",
               t["step_key"] == "buddy_plan" and t["assignee_user_id"] == uid["ht.mgr"], t)
 
         # condition skip: P1.1 'match' skips the whole approval chain
@@ -211,9 +246,14 @@ def run():
                   "created_at) VALUES (?,?,?,?,1,'2026-01-01')",
                   (uid["ht.hrm"], uid["ht.deleg"], str(today - timedelta(days=1)), str(today + timedelta(days=1))))
         c.commit()
+        i8b = wf.start("p24_job_change", "employee", emp["HT-3"], U("ht.mgr"), promo)["id"]
+        act(i8b, "eligibility", "ht.pers")
         mine = [t["instance_id"] for t in wf.pending_for(U("ht.deleg"))]
-        check("pending_for includes tasks delegated to me", i8 in mine, mine)
-        tid = task(i8, "hr_manager")
+        check("pending_for includes tasks delegated to me", i8b in mine, mine)
+        check("... but not the delegator's own request", i8 not in mine, mine)
+        r = act(i8, "hr_manager", "ht.deleg")
+        check("a delegate cannot approve the delegator's own request", r == {"ok": False, "error": "self_approval"}, r)
+        tid = task(i8b, "hr_manager")
         r = wf.act(tid, U("ht.deleg"), "approve")
         check("an active delegate may act", r["ok"], r)
         row = c.execute("SELECT delegated_from, acted_by FROM hrm_wf_tasks WHERE id=?", (tid,)).fetchone()
@@ -228,7 +268,7 @@ def run():
 
         # pending_for + history + bell
         fm_pending = {t["instance_id"] for t in wf.pending_for(U("ht.fm"))}
-        check("pending_for(factory manager) = the instances at the FM step", fm_pending == {i8}, fm_pending)
+        check("pending_for(factory manager) = the instances at the FM step", fm_pending == {i8b}, fm_pending)
         acts = [h["action"] for h in wf.history(i2)]
         check("history records every transition in order",
               acts[:2] == ["start", "enter"] and acts.count("reject") == 2, acts)
@@ -246,15 +286,96 @@ def run():
         check("overdue() lists it after the SLA",
               i9 in {t["instance_id"] for t in wf.overdue("2999-01-01 00:00:00")})
 
+        # subject self-approval: HR manager ht.hrm2 is employee HT-4; his own promotion
+        i10 = wf.start("p24_job_change", "employee", emp["HT-4"], U("ht.mgr"), {"kind": "promotion", "change_pct": 5})["id"]
+        act(i10, "eligibility", "ht.pers")
+        r = act(i10, "hr_manager", "ht.hrm2")
+        check("the subject employee cannot approve his own promotion", r == {"ok": False, "error": "self_approval"}, r)
+        check("... and it is not in his inbox", i10 not in {t["instance_id"] for t in wf.pending_for(U("ht.hrm2"))})
+        check("another HR manager can", act(i10, "hr_manager", "ht.hrm")["ok"])
+
+        # a person-resolved decision that lands on the requester routes to role:hr_manager
+        i11 = wf.start("p22_attendance", "employee", emp["HT-1"], U("ht.mgr"), {})["id"]
+        r = act(i11, "capture", "ht.ta", data={"exception": "1", "change_pct": 99})
+        ctx11 = wf.state(i11)["context"]
+        check("act() data: only the step's own flags are taken",
+              ctx11.get("exception") is True and "change_pct" not in ctx11, ctx11)
+        act(i11, "justification", "ht.req")
+        t = wf.state(i11)["open_tasks"][0]
+        check("manager_review on the requester's own team falls back to role:hr_manager (no dead lock)",
+              t["step_key"] == "manager_review" and t["assignee_user_id"] is None
+              and t["assignee_role"] == "hr_manager", t)
+        check("... and the reroute is logged", any(h["action"] == "assignee_fallback" and "requester" in (h["reason"] or "")
+                                                   for h in wf.history(i11)))
+        act(i11, "manager_review", "ht.hrm", "reject", "not justified")
+        bell = {b["target_user"] for b in c.execute("SELECT target_user FROM notifications WHERE ext_key LIKE ?",
+                                                     (f"hrm:end:{i11}:%",)).fetchall()}
+        check("P2.2 reject rings the employee (deck: notify employee)", "ht.req" in bell, bell)
+
+        # P2.4 threshold rules (owner decision 2026-11-29)
+        th = {"p24_fm_threshold_pct": "10"}
+        cases = [({"kind": "transfer"}, False), ({"kind": "transfer", "change_pct": 0}, False),
+                 ({"kind": "transfer", "change_pct": 30}, True), ({"change_pct": 30}, True), ({}, True),
+                 ({"kind": "other", "change_pct": 1}, True), ({"kind": "promotion", "change_pct": 5}, False),
+                 ({"kind": "salary", "change_pct": 25}, True), ({"kind": "promotion", "change_pct": "x"}, True)]
+        bad_th = [cx for cx, want in cases if wf._above_threshold(cx, th) != want]
+        check("above_threshold: unpaid transfer stops at HR, missing/unknown kind goes to the FM", not bad_th, bad_th)
+        check("notice_served unset runs the notice deduction (stricter side)",
+              wf.CONDITIONS["not_notice_served"]({}, {}))
+        check("a definition with a bad notify is caught",
+              any("bad notify" in e for e in validate({"version": 1, "start": "a", "steps": [
+                  {"key": "a", "assignee": "role:x", "kind": "task", "on_approve": "end",
+                   "on_reject": "notify_end", "notify": ["boss"]}]})))
+
+        # _settings never touches the caller's transaction
+        c.execute("INSERT INTO hrm_locations (name_en, active) VALUES ('Demo pending row', 1)")
+        st_before = wf._settings()
+        c.commit()
+        check("_settings reads on its own connection and leaves the caller's write in place",
+              st_before.get("p24_fm_threshold_pct") == "10" and c.execute(
+                  "SELECT COUNT(*) AS n FROM hrm_locations WHERE name_en='Demo pending row'").fetchone()["n"] == 1)
+        c.execute("DELETE FROM hrm_locations")
+        c.commit()
+
+        # parallel group: the last two members completed at the same moment -> exactly one advance
+        import threading
+        i13 = wf.start("p14_onboarding", "employee", emp["HT-1"], U("ht.rec"), {})["id"]
+        for stp in ("welcome_email", "email_transport", "email_hiring_manager", "doc_review"):
+            act(i13, stp, "ht.rec")
+        act(i13, "orientation", "ht.trn")
+        pair = [(task(i13, "equipment"), U("ht.it")), (task(i13, "contract_fingerprint"), U("ht.pers"))]
+        res = []
+
+        def _go(tid_, who_):
+            with app.app_context():
+                res.append(wf.act(tid_, who_, "approve"))
+
+        ths = [threading.Thread(target=_go, args=p) for p in pair]
+        for th_ in ths:
+            th_.start()
+        for th_ in ths:
+            th_.join()
+        check("parallel double-complete: both acts succeed", all(x["ok"] for x in res), res)
+        check("parallel double-complete: the group advances exactly once", open_steps(i13) == ["buddy_plan"],
+              open_steps(i13))
+        check("parallel double-complete: a repeat on a done member is refused",
+              wf.act(pair[0][0], pair[0][1], "approve") == {"ok": False, "error": "closed"})
+
         # ---- 4. RBAC -----------------------------------------------------------
         R = sec.ROLES
         check("factory_manager / ceo reused, still procurement signers",
               "proc_approve" in R["factory_manager"]["perms"] and "hrm_changes_approve" in R["factory_manager"]["perms"]
               and "proc_approve" in R["ceo"]["perms"])
         check("new HR roles exist", all(k in R for k in ("hr_manager", "payroll_maker", "hr_admin", "hr_auditor")))
-        check("PPL_ROLE_PERMS merged (hr_officer gets ppl_approve)", "ppl_approve" in R["hr_officer"]["perms"])
-        check("PPL merge did not widen production_manager past ppl_manage",
-              "ppl_manage" in R["production_manager"]["perms"] and "ppl_approve" not in R["production_manager"]["perms"])
+        widened = {r: [p for p in R[r]["perms"] if p.startswith("ppl_")] for r in
+                   ("section_head", "department_manager", "production_manager", "hr_officer", "hr_probation_admin")}
+        check("existing line-manager / probation roles gained no /people access",
+              not any(widened.values()), widened)
+        from app.hrm.constants import HRM_ROLE_LABELS
+        old_with_hrm = {k for k, v in R.items() if k not in HRM_ROLE_LABELS
+                        and any(p.startswith("hrm_") for p in v["perms"])}
+        check("only factory_manager / ceo among existing roles hold hrm_* (their HR approvals)",
+              old_with_hrm == {"factory_manager", "ceo"}, old_with_hrm)
         check("every hrm permission is registered", all(p in sec.PERMISSIONS for p in
                                                         sum((v["perms"] for v in R.values()), []) if p != "*"))
         check("an employee link grants hrm_self", sec.user_has_permission(U("ht.req"), "hrm_self")
@@ -292,10 +413,21 @@ def run():
         check("... and their HR bell rows", "HR request rejected" in mine, mine)
         r = client("ht.fm").get("/hr/approvals")
         check("/hr/approvals lists my tasks", r.status_code == 200 and "hrm.proc.p24_job_change" in r.get_data(as_text=True))
-        tid = next(t["id"] for t in wf.pending_for(U2(app, "ht.fm")) if t["instance_id"] == i8)
-        r = client("ht.fm").post(f"/hr/approvals/{tid}", data={"_csrf": "tok", "decision": "approve"})
+        tid = next(t["id"] for t in wf.pending_for(U2(app, "ht.fm")) if t["instance_id"] == i8b)
+        r = client("ht.fm").post(f"/hr/approvals/{tid}", data={"_csrf": "tok", "decision": "approve",
+                                                               "change_pct": "0"})
         check("approve via the inbox (POST + CSRF)", r.status_code == 302
-              and wf.state(i8)["open_tasks"][0]["step_key"] == "update_record")
+              and wf.state(i8b)["open_tasks"][0]["step_key"] == "update_record")
+        check("the inbox cannot write context outside the step's flags",
+              wf.state(i8b)["context"]["change_pct"] == 25, wf.state(i8b)["context"])
+        i12 = wf.start("p11_requisition", "requisition", 3, U2(app, "ht.mgr"), {})["id"]
+        tid = wf.state(i12)["open_tasks"][0]["id"]
+        r = client("ht.rec").get("/hr/approvals")
+        check("the inbox shows the step's yes/no flag", 'data-i18n="hrm.flag.match"' in r.get_data(as_text=True))
+        client("ht.rec").post(f"/hr/approvals/{tid}", data={"_csrf": "tok", "decision": "approve",
+                                                            "sets": "match", "match": "1"})
+        check("a ticked flag from the inbox reaches the engine (P1.1 match ends it)",
+              wf.state(i12)["status"] == "completed", wf.state(i12))
         r = client("ht.fm").post(f"/hr/approvals/{tid}", data={"decision": "approve"})
         check("POST without CSRF is refused", r.status_code in (400, 403), r.status_code)
         check("/my-work lists HR tasks", "hrm.mywork.tasks" in client("ht.pers").get("/my-work").get_data(as_text=True))

@@ -12,7 +12,9 @@ read_pptx-payroll.md, with the plan's section-7 defaults applied:
 Step fields (see workflow.py):
   key, assignee, kind ('task' | 'decision'), on_approve (step | 'end'),
   on_reject (None | 'end' | 'notify_end' | 'goto:<step>'), parallel_group,
-  sla_hours, requires_signature, condition (workflow.CONDITIONS), end_status.
+  sla_hours, requires_signature, condition (workflow.CONDITIONS), end_status,
+  sets (context flags this step's actor may set, e.g. ["match"]; nothing else is taken),
+  notify (who a notify_end reject rings: "requester" and/or "subject"; default requester).
 A 'task' is work by the assignee (it may still report a negative outcome when it
 has on_reject); a 'decision' is an approval gate: the requester can never act on it.
 Later phases attach behaviour to these keys; P0 only defines and validates them.
@@ -32,7 +34,7 @@ HM = "manager_of:subject"   # the hiring / direct manager of the employee concer
 PROCESSES = {
     # 1.1 Employment requisition — requester = the hiring manager
     "p11_requisition": {"version": 1, "title": "Employment requisition", "start": "check", "steps": [
-        S("check", "role:hr_recruiter", "justify", sla_hours=24),     # sets context.match
+        S("check", "role:hr_recruiter", "justify", sla_hours=24, sets=["match"]),
         S("justify", "requester", "recruiter_review", condition="not_match"),
         S("recruiter_review", "role:hr_recruiter", "hr_manager", condition="not_match"),
         S("hr_manager", "role:hr_manager", "budget", "decision", "notify_end", condition="not_match"),
@@ -44,7 +46,7 @@ PROCESSES = {
     ]},
     # 1.2 Sourcing — requester = the hiring manager of the approved requisition
     "p12_sourcing": {"version": 1, "title": "Sourcing", "start": "plan", "steps": [
-        S("plan", "role:hr_recruiter", "source_local"),                # sets context.local_hiring
+        S("plan", "role:hr_recruiter", "source_local", sets=["local_hiring"]),
         S("source_local", "role:hr_recruiter", "source_agency", condition="local_hiring"),
         S("source_agency", "role:hr_recruiter", "screening", condition="not_local_hiring"),
         S("screening", "role:hr_recruiter", "shortlist_review"),
@@ -97,9 +99,10 @@ PROCESSES = {
     ]},
     # 2.2 Attendance exception / leave / overtime — subject = the employee
     "p22_attendance": {"version": 1, "title": "Attendance, leave & overtime", "start": "capture", "steps": [
-        S("capture", "role:hr_ta_officer", "justification", sla_hours=24),   # sets context.exception
+        S("capture", "role:hr_ta_officer", "justification", sla_hours=24, sets=["exception"]),
         S("justification", "subject_employee", "manager_review", condition="exception"),
-        S("manager_review", HM, "update_records", "decision", "notify_end", condition="exception"),
+        S("manager_review", HM, "update_records", "decision", "notify_end", condition="exception",
+          notify=["requester", "subject"]),                          # deck: notify the employee
         S("update_records", "role:hr_ta_officer", "overtime", condition="exception"),
         S("overtime", "role:hr_ta_officer", "close_cycle"),
         S("close_cycle", "role:hr_ta_officer", "end", end_status="closed"),
@@ -128,7 +131,7 @@ PROCESSES = {
     # 2.5 End of service — subject = the employee
     "p25_exit": {"version": 1, "title": "End of service", "start": "confirm_lwd", "steps": [
         S("confirm_lwd", HM, "clearance"),
-        S("clearance", "role:hr_personnel", "notice_deduction"),       # sets context.notice_served
+        S("clearance", "role:hr_personnel", "notice_deduction", sets=["notice_served"]),
         S("notice_deduction", "role:finance_payroll", "settlement", condition="not_notice_served"),
         S("settlement", "role:finance_payroll", "assets_access"),
         S("assets_access", "role:hr_personnel", "hr_manager"),
@@ -164,6 +167,8 @@ def validate(definition):
             errs.append(f"{s['key']}: bad assignee {a}")
         if s["kind"] not in ("task", "decision"):
             errs.append(f"{s['key']}: bad kind")
+        if set(s.get("notify") or ()) - {"requester", "subject"}:
+            errs.append(f"{s['key']}: bad notify {s['notify']}")
         if s.get("condition") and s["condition"] not in CONDITIONS:
             errs.append(f"{s['key']}: unknown condition {s['condition']}")
         r = s.get("on_reject")

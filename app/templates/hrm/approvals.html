@@ -40,6 +40,11 @@
         {% if t.due_at %}<span><span data-i18n="hrm.ap.due">Due</span>: {{ t.due_at|lt }}</span>{% endif %}
         {% if t.requires_signature %}<span data-i18n="hrm.ap.signature">Signature required</span>{% endif %}
       </div>
+      {% for k in t.sets %}
+      <input type="hidden" name="sets" value="{{ k }}">
+      <label class="flex gap center"><input type="checkbox" name="{{ k }}" value="1">
+        <span data-i18n="hrm.flag.{{ k }}">{{ k|replace('_', ' ')|capitalize }}</span></label>
+      {% endfor %}
       <textarea name="reason" rows="2" maxlength="1000" aria-label="Reason"
                 data-i18n-ph="hrm.ap.reason_ph" placeholder="Reason (required to reject)"></textarea>
       <div class="acts">

@@ -69,7 +69,9 @@ def approvals():
 @login_required
 @permission_required(*HUB_PERMS)
 def approvals_act(task_id):
-    res = wf.act(task_id, current_user(), request.form.get("decision"), request.form.get("reason"))
+    # the step's own yes/no flags (an unticked box posts nothing = no); act() takes only the step's `sets`
+    data = {k: k in request.form for k in request.form.getlist("sets")}
+    res = wf.act(task_id, current_user(), request.form.get("decision"), request.form.get("reason"), data)
     if res["ok"]:
         flash("hrm.msg.approved" if request.form.get("decision") == "approve" else "hrm.msg.rejected",
               "success")

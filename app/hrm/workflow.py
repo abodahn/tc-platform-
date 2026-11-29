@@ -6,7 +6,8 @@ HR workflow engine — small, generic, driven by the definitions in processes.py
   pending_for(user) / overdue(now) / history(instance_id)
 
 Fixed controls: only the assignee, a holder of the task's role, or an active
-delegate may act; nobody acts on a 'decision' step of their own request; a reject
+delegate may act; the requester and the subject employee (or a delegate of either)
+never act on a 'decision' step of their case; a reject
 needs a reason; a closed task cannot be acted on twice (atomic status flip). Every
 transition is written to hrm_wf_log. A running instance keeps the definition it
 started with (definition_json). Bell rows go to the next assignees after the
@@ -15,25 +16,32 @@ commit, deduplicated on notifications.ext_key, and never raise into the caller.
 import json
 from datetime import datetime, timedelta
 
-from app.db import get_db, utcnow
+from app.db import get_db, utcnow, _open_db
 
 
-def _settings(conn):
+def _settings():
+    """Read on its own connection, before any write: a failed read can never abort
+    or roll back the caller's (possibly request-shared) transaction."""
+    c = _open_db()
     try:
-        return {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM hrm_settings")}
+        return {r["key"]: r["value"] for r in c.execute("SELECT key, value FROM hrm_settings")}
     except Exception:
-        conn.rollback()
         return {}
+    finally:
+        c.close()
 
 
 def _above_threshold(ctx, st):
-    """P2.4: promotion / salary change above the configured % goes to the FM.
-    A transfer with no money impact stops at the HR Manager. Bad numbers route
-    to the FM (the stricter side)."""
-    if ctx.get("kind") not in ("promotion", "salary"):
+    """P2.4 (owner decision 2026-11-29): a transfer with no pay impact stops at the
+    HR Manager; a promotion / raise / paid transfer above the configured % goes to
+    the FM. A missing or unknown kind, or a bad number, routes to the FM (stricter)."""
+    kind, pct = ctx.get("kind"), ctx.get("change_pct")
+    if kind == "transfer" and not pct:
         return False
+    if kind not in ("promotion", "salary", "transfer"):
+        return True
     try:
-        return float(ctx.get("change_pct") or 0) > float(st.get("p24_fm_threshold_pct") or 0)
+        return float(pct or 0) > float(st.get("p24_fm_threshold_pct") or 0)
     except (TypeError, ValueError):
         return True
 
@@ -45,7 +53,7 @@ CONDITIONS = {
     "local_hiring": lambda c, s: bool(c.get("local_hiring", True)),
     "not_local_hiring": lambda c, s: not c.get("local_hiring", True),
     "exception": lambda c, s: bool(c.get("exception")),
-    "not_notice_served": lambda c, s: not c.get("notice_served", True),
+    "not_notice_served": lambda c, s: not c.get("notice_served", False),   # unset -> deduction runs
     "above_threshold": _above_threshold,
 }
 
@@ -70,32 +78,32 @@ def _log(conn, inst_id, action, actor, from_step=None, to_step=None, reason=None
 
 
 # --- who is who ------------------------------------------------------------
+# Only the HR-verified link counts (prob_employees.user_id + users.hrm_link_verified,
+# both set by services.link_user). users.employee_id is self-typed at signup: never trusted.
+_LINK = ("FROM prob_employees e JOIN users u ON u.id = e.user_id "
+         "WHERE u.is_active=1 AND u.hrm_link_verified=1 ")
+
+
 def _user_of_employee(conn, emp_id):
     if not emp_id:
         return None
-    e = conn.execute("SELECT user_id, employee_code FROM prob_employees WHERE id=?", (emp_id,)).fetchone()
-    if not e:
-        return None
-    if e["user_id"]:
-        u = conn.execute("SELECT id FROM users WHERE id=? AND is_active=1", (e["user_id"],)).fetchone()
-        if u:
-            return u["id"]
-    if e["employee_code"]:      # users.employee_id holds the employee code
-        u = conn.execute("SELECT id FROM users WHERE employee_id=? AND is_active=1 ORDER BY id LIMIT 1",
-                         (e["employee_code"],)).fetchone()
-        if u:
-            return u["id"]
-    return None
+    r = conn.execute("SELECT u.id " + _LINK + "AND e.id=?", (emp_id,)).fetchone()
+    return r["id"] if r else None
 
 
 def _employee_of_user(conn, uid):
-    r = conn.execute("SELECT id FROM prob_employees WHERE user_id=? ORDER BY id LIMIT 1", (uid,)).fetchone()
-    if r:
-        return r["id"]
-    r = conn.execute("SELECT e.id FROM prob_employees e JOIN users u ON u.employee_id = e.employee_code "
-                     "WHERE u.id=? AND u.employee_id IS NOT NULL AND u.employee_id <> '' "
-                     "ORDER BY e.id LIMIT 1", (uid,)).fetchone()
+    r = conn.execute("SELECT e.id " + _LINK + "AND u.id=? ORDER BY e.id LIMIT 1", (uid,)).fetchone()
     return r["id"] if r else None
+
+
+def _subject_employee(inst, ctx):
+    return inst["subject_id"] if inst["subject_type"] == "employee" else ctx.get("employee_id")
+
+
+def _blocked(conn, inst, ctx):
+    """Users who may never decide this case: the requester and the subject employee."""
+    return {u for u in (inst["requester_user_id"],
+                        _user_of_employee(conn, _subject_employee(inst, ctx))) if u}
 
 
 def _manager_of(conn, emp_id):
@@ -108,7 +116,7 @@ def _manager_of(conn, emp_id):
 def _resolve(conn, inst, ctx, assignee):
     """(assignee_user_id, assignee_role). A person nobody can be found for falls
     back to role hr_manager — the caller logs it."""
-    subj_emp = inst["subject_id"] if inst["subject_type"] == "employee" else ctx.get("employee_id")
+    subj_emp = _subject_employee(inst, ctx)
     if assignee.startswith("role:"):
         return None, assignee[5:]
     uid = None
@@ -132,14 +140,16 @@ def _delegators(conn, uid):
         (uid, d, d)).fetchall()]
 
 
-def _may_act(conn, task, user):
-    """(allowed, delegated_from_user_id)."""
+def _may_act(conn, task, user, blocked=(), delegators=None):
+    """(allowed, delegated_from_user_id). A delegator in `blocked` lends no authority."""
     roles = set((task["assignee_role"] or "").split("|")) - {""}
     if task["assignee_user_id"] and task["assignee_user_id"] == user["id"]:
         return True, None
     if roles and user.get("role") in roles:
         return True, None
-    for frm, frole in _delegators(conn, user["id"]):
+    for frm, frole in (_delegators(conn, user["id"]) if delegators is None else delegators):
+        if frm in blocked:
+            continue
         if (task["assignee_user_id"] and frm == task["assignee_user_id"]) or (roles and frole in roles):
             return True, frm
     return False, None
@@ -157,9 +167,8 @@ def _close(conn, inst, status, outcome, actor, from_step):
     _log(conn, inst["id"], "end:" + status, actor, from_step, "end", outcome)
 
 
-def _enter(conn, inst, defn, ctx, key, actor, from_step, outbox):
+def _enter(conn, inst, defn, ctx, key, actor, from_step, outbox, st):
     steps = _steps(defn)
-    st = _settings(conn)
     last = steps.get(from_step) if from_step else None
     while True:
         if key == "end":
@@ -177,9 +186,16 @@ def _enter(conn, inst, defn, ctx, key, actor, from_step, outbox):
             continue
         due_max = None
         now = utcnow()
+        blocked = None
         for m in live:
             uid, role = _resolve(conn, inst, ctx, m["assignee"])
-            if role == "hr_manager" and not m["assignee"].startswith("role:"):
+            if uid and m["kind"] == "decision":
+                blocked = _blocked(conn, inst, ctx) if blocked is None else blocked
+                if uid in blocked:     # the requester / subject cannot decide: never a dead lock
+                    _log(conn, inst["id"], "assignee_fallback", "system", m["key"], m["key"],
+                         f"{m['assignee']} is the requester or subject; routed to role:hr_manager")
+                    uid, role = None, "hr_manager"
+            elif role == "hr_manager" and not m["assignee"].startswith("role:"):
                 _log(conn, inst["id"], "assignee_fallback", "system", m["key"], m["key"],
                      f"no user for {m['assignee']}; routed to role:hr_manager")
             due = _plus_hours(m.get("sla_hours"))
@@ -258,6 +274,7 @@ def start(process_key, subject_type, subject_id, requester_user, context=None):
     from .processes import PROCESSES
     defn = PROCESSES[process_key]
     ctx = dict(context or {})
+    st = _settings()
     conn = get_db()
     outbox = []
     try:
@@ -269,7 +286,7 @@ def start(process_key, subject_type, subject_id, requester_user, context=None):
              requester_user["id"], json.dumps(ctx), now, now))
         inst = _load(conn, cur.lastrowid)
         _log(conn, inst["id"], "start", requester_user.get("username"), None, defn["start"])
-        _enter(conn, inst, defn, ctx, defn["start"], requester_user.get("username"), None, outbox)
+        _enter(conn, inst, defn, ctx, defn["start"], requester_user.get("username"), None, outbox, st)
         conn.commit()
     except Exception:
         conn.rollback()
@@ -280,14 +297,21 @@ def start(process_key, subject_type, subject_id, requester_user, context=None):
     return state(inst["id"])
 
 
+def _flag(v):
+    """Form values arrive as text: '1' / 'true' / 'on' / 'yes' mean yes."""
+    return v.strip().lower() in ("1", "true", "on", "yes") if isinstance(v, str) else bool(v)
+
+
 def act(task_id, user, decision, reason=None, data=None):
     """Returns {"ok": True, "instance": state} or {"ok": False, "error": code}.
     Error codes: not_found, closed, not_assignee, self_approval,
-    reject_not_allowed, reason_required, bad_decision."""
+    reject_not_allowed, reason_required, bad_decision.
+    `data` may only set the step's own `sets` flags; anything else is ignored."""
     decision = {"done": "approve"}.get(decision, decision)
     if decision not in ("approve", "reject"):
         return {"ok": False, "error": "bad_decision"}
     reason = (reason or "").strip()
+    st = _settings()
     conn = get_db()
     outbox, notify_end_to = [], []
     try:
@@ -298,11 +322,15 @@ def act(task_id, user, decision, reason=None, data=None):
         inst = _load(conn, t["instance_id"])
         if t["status"] != "open" or inst["status"] != "open":
             return {"ok": False, "error": "closed"}
-        allowed, via = _may_act(conn, t, user)
-        if not allowed:
-            return {"ok": False, "error": "not_assignee"}
-        if t["kind"] == "decision" and inst["requester_user_id"] == user["id"]:
+        ctx = json.loads(inst["context_json"] or "{}")
+        # requester, subject, and anyone acting on their delegation never decide their own case
+        blocked = _blocked(conn, inst, ctx) if t["kind"] == "decision" else set()
+        if user["id"] in blocked:
             return {"ok": False, "error": "self_approval"}
+        allowed, via = _may_act(conn, t, user, blocked)
+        if not allowed:
+            laundered = blocked and _may_act(conn, t, user)[0]
+            return {"ok": False, "error": "self_approval" if laundered else "not_assignee"}
         defn = json.loads(inst["definition_json"])
         step = _steps(defn)[t["step_key"]]
         if decision == "reject":
@@ -311,6 +339,14 @@ def act(task_id, user, decision, reason=None, data=None):
             if not reason:
                 return {"ok": False, "error": "reason_required"}
         now = utcnow()
+        # Serialise acts on one instance: a row lock on PostgreSQL (READ COMMITTED), the
+        # writer lock on SQLite. A parallel member approved at the same moment waits here,
+        # so its group count below sees this commit and exactly one actor advances.
+        if not (conn.execute("UPDATE hrm_wf_instances SET updated_at=? WHERE id=? AND status='open'",
+                             (now, inst["id"])).rowcount or 0):
+            return {"ok": False, "error": "closed"}
+        inst = _load(conn, inst["id"])                  # re-read after the lock
+        ctx = json.loads(inst["context_json"] or "{}")
         cur = conn.execute(
             "UPDATE hrm_wf_tasks SET status=?, decision=?, reason=?, acted_by=?, acted_at=?, delegated_from=? "
             "WHERE id=? AND status='open'",
@@ -319,7 +355,7 @@ def act(task_id, user, decision, reason=None, data=None):
         if not (cur.rowcount or 0):
             conn.rollback()
             return {"ok": False, "error": "closed"}       # someone else got there first
-        ctx = json.loads(inst["context_json"] or "{}")
+        data = {k: _flag(v) for k, v in (data or {}).items() if k in (step.get("sets") or ())}
         if data:
             ctx.update(data)
             conn.execute("UPDATE hrm_wf_instances SET context_json=?, updated_at=? WHERE id=?",
@@ -333,18 +369,20 @@ def act(task_id, user, decision, reason=None, data=None):
                 "SELECT COUNT(*) AS c FROM hrm_wf_tasks WHERE instance_id=? AND parallel_group=? "
                 "AND status='open'", (inst["id"], grp)).fetchone()["c"]
             if not left:
-                _enter(conn, inst, defn, ctx, step["on_approve"], actor, t["step_key"], outbox)
+                _enter(conn, inst, defn, ctx, step["on_approve"], actor, t["step_key"], outbox, st)
         else:
             conn.execute("UPDATE hrm_wf_tasks SET status='cancelled' WHERE instance_id=? AND status='open'",
                          (inst["id"],))
             r = step["on_reject"]
             if r.startswith("goto:"):
-                _enter(conn, inst, defn, ctx, r[5:], actor, t["step_key"], outbox)
+                _enter(conn, inst, defn, ctx, r[5:], actor, t["step_key"], outbox, st)
             else:
                 _close(conn, inst, "rejected", "rejected", actor, t["step_key"])
-                if r == "notify_end":
-                    subj = inst["subject_id"] if inst["subject_type"] == "employee" else ctx.get("employee_id")
-                    notify_end_to = [u for u in {inst["requester_user_id"], _user_of_employee(conn, subj)} if u]
+                if r == "notify_end":       # per step: the deck names who hears of a rejection
+                    who = step.get("notify") or ("requester",)
+                    notify_end_to = {inst["requester_user_id"] if w == "requester"
+                                     else _user_of_employee(conn, _subject_employee(inst, ctx)) for w in who}
+                    notify_end_to = [u for u in notify_end_to if u]
         conn.commit()
     except Exception:
         conn.rollback()
@@ -355,7 +393,7 @@ def act(task_id, user, decision, reason=None, data=None):
     return {"ok": True, "instance": state(inst["id"])}
 
 
-_TASK_SQL = ("SELECT t.*, i.process_key, i.subject_type, i.subject_id, i.requester_user_id, "
+_TASK_SQL = ("SELECT t.*, i.process_key, i.subject_type, i.subject_id, i.requester_user_id, i.context_json, "
              "i.created_at AS started_at, u.full_name AS requester_name, u.username AS requester_username "
              "FROM hrm_wf_tasks t JOIN hrm_wf_instances i ON i.id = t.instance_id "
              "LEFT JOIN users u ON u.id = i.requester_user_id "
@@ -367,25 +405,29 @@ def _with_titles(rows):
     out = []
     for r in rows:
         d = dict(r)
-        d["process_title"] = PROCESSES.get(d["process_key"], {}).get("title", d["process_key"])
+        defn = PROCESSES.get(d["process_key"], {})
+        d["process_title"] = defn.get("title", d["process_key"])
+        d["sets"] = next((st.get("sets") or [] for st in defn.get("steps", ()) if st["key"] == d["step_key"]), [])
         out.append(d)
     return out
 
 
 def pending_for(user):
-    """Open tasks this user may act on now (own, role, or by delegation)."""
+    """Open tasks this user may act on now (own, role, or by delegation) — the same
+    rules as act(), so a decision on my own case never shows up as mine to sign."""
     conn = get_db()
     try:
-        ids = {user["id"]}
-        roles = {user.get("role")}
-        for frm, frole in _delegators(conn, user["id"]):
-            ids.add(frm)
-            roles.add(frole)
+        dl = _delegators(conn, user["id"])
+        ids = {user["id"]} | {frm for frm, _ in dl}
         ph = ",".join("?" * len(ids))
         rows = conn.execute(_TASK_SQL + f"AND (t.assignee_user_id IN ({ph}) OR t.assignee_role IS NOT NULL) "
                             "ORDER BY t.due_at, t.id", tuple(ids)).fetchall()
-        keep = [r for r in rows if r["assignee_user_id"] in ids
-                or (r["assignee_role"] and set(r["assignee_role"].split("|")) & roles)]
+        keep = []
+        for r in rows:
+            blocked = (_blocked(conn, r, json.loads(r["context_json"] or "{}"))
+                       if r["kind"] == "decision" else set())
+            if user["id"] not in blocked and _may_act(conn, r, user, blocked, dl)[0]:
+                keep.append(r)
         return _with_titles(keep)
     except Exception:
         conn.rollback()
