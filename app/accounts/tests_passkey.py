@@ -186,6 +186,9 @@ def main():
 
     print("\n--- 1. enrolment ---------------------------------------------------")
     anon = client()
+    from app import db as _dbmod
+    ok("Postgres: passkey_challenges never gets RETURNING id (its PK is the challenge)",
+       "passkey_challenges" in _dbmod._NO_ID_TABLES)
     ok("register options need a login", anon.post("/passkey/register/options", headers=H).status_code == 302)
     ca = client(alice)
     ok("register options without CSRF -> 400", ca.post("/passkey/register/options").status_code == 400)

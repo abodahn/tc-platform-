@@ -5545,5 +5545,6 @@
   "pk.err.setup": "Parmak iziyle giriş bu adreste kurulamadı. Yöneticinize başvurun.",
   "pk.err.reauth": "Güvenliğiniz için oturumu kapatıp şifrenizle yeniden giriş yapın, ardından parmak iziyle girişi etkinleştirin.",
   "pk.err.already": "Bu cihazda parmak iziyle giriş zaten etkin.",
+  "pk.err.first": "İlk kez mi? Şifrenizle giriş yapın, ardından Profil sayfasından parmak izi ile girişi açın.",
   "pk.err.failed": "Bir şeyler ters gitti. Lütfen tekrar deneyin."
 }

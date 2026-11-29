@@ -18,6 +18,7 @@
     setup: "Fingerprint sign-in could not be set up on this address. Contact your administrator.",
     reauth: "For your security, sign out and sign in with your password again, then enable fingerprint sign-in.",
     already: "This device already has fingerprint sign-in.",
+    first: "First time? Sign in with your password, then turn on fingerprint sign-in from your Profile.",
     failed: "Something went wrong. Please try again."
   };
 
@@ -106,7 +107,7 @@
     capable().then(function (ok) {
       if (!ok) return;
       btn.style.display = "";
-      if (!hasFlag()) return;     // enrolled here: fingerprint is the one primary action
+      if (!hasFlag()) { say(msg, "first"); return; }   // not set up here yet: say how, before the phone says "no passkeys"
       btn.classList.remove("btn-ghost"); btn.classList.add("btn-primary");
       var sub = document.querySelector("[data-submit]");
       if (sub) { sub.classList.remove("btn-primary"); sub.classList.add("btn-ghost"); }
@@ -118,6 +119,7 @@
         .catch(function (e) {
           var c = code(e);
           if (c === "not_recognised") setFlag(false);
+          if (c === "cancelled" && !hasFlag()) c = "first";   // usually "no passkeys on this device"
           say(msg, c, c !== "cancelled", c === "blocked" && /^acc\.login\.\w+$/.test(e.reason || "") ? e.reason : "");
           btn.disabled = false;
         });

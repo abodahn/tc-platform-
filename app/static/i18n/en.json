@@ -5545,5 +5545,6 @@
   "pk.err.setup": "Fingerprint sign-in could not be set up on this address. Contact your administrator.",
   "pk.err.reauth": "For your security, sign out and sign in with your password again, then enable fingerprint sign-in.",
   "pk.err.already": "This device already has fingerprint sign-in.",
+  "pk.err.first": "First time? Sign in with your password, then turn on fingerprint sign-in from your Profile.",
   "pk.err.failed": "Something went wrong. Please try again."
 }
