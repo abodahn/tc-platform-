@@ -1,0 +1,57 @@
+{# Sign-in left panel (login + accounts pages): the T&C sewing floor in brand black and red, a copper
+   topstitch that sews itself, the platform in one line per job. Video only on wide
+   screens and only when motion is welcome (accounts.js). #}
+<div class="login-art" data-scenes='{{ [
+    {"src": url_for("static", filename="img/login/s1-sew.mp4"), "k": "lg2.sc1"},
+    {"src": url_for("static", filename="img/login/s2-finish.mp4"), "k": "lg2.sc2"},
+    {"src": url_for("static", filename="img/login/s3-maint.mp4"), "k": "lg2.sc3"},
+    {"src": url_for("static", filename="img/login/s4-approve.mp4"), "k": "lg2.sc4"},
+    {"src": url_for("static", filename="img/login/s5-ship.mp4"), "k": "lg2.sc5"}]|tojson|forceescape }}'>
+  <div class="la-media" aria-hidden="true">
+    {# five scenes, floor to shipment, cross-faded by accounts.js (wide screens only) #}
+    <video class="la-video" muted playsinline preload="none"></video>
+    <video class="la-video" muted playsinline preload="none"></video>
+  </div>
+  <svg class="la-stitch" viewBox="0 0 600 220" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <mask id="laSew"><path class="la-sew-path" d="M-10 200 C 140 40, 420 40, 610 150" pathLength="1"/>
+        <path class="la-sew-path" d="M-10 214 C 140 56, 420 56, 610 166" pathLength="1"/></mask>
+    </defs>
+    <g mask="url(#laSew)">
+      <path class="la-thread" d="M-10 200 C 140 40, 420 40, 610 150"/>
+      <path class="la-thread" d="M-10 214 C 140 56, 420 56, 610 166"/>
+    </g>
+  </svg>
+
+  <div class="la-top">
+    <div class="brand" style="padding:0;border:0">
+      <div class="brand-logo" style="width:46px;height:46px" role="img" aria-label="T&amp;C">
+        <span class="logo-draw" aria-hidden="true"><img class="ld-bar" src="{{ url_for('static', filename=brand_logo) }}" alt=""><img class="ld-rib" src="{{ url_for('static', filename=brand_logo) }}" alt=""></span>
+      </div>
+      <div class="brand-text"><b style="font-size:18px">TC Platform</b><span>T&amp;C Garments</span></div>
+    </div>
+  </div>
+
+  <div class="la-mid">
+    <div class="la-kicker" data-i18n="lg2.kicker">Made on our floor, run on one platform</div>
+    <h1 data-i18n="lg2.title">From the first thread to the last shipment.</h1>
+    <p data-i18n="lg2.lead">Purchasing, maintenance, the production lines and every approval, in one place you can open from your phone.</p>
+    <ul class="la-facts">
+      <li><i class="rivet" aria-hidden="true"></i><span data-i18n="lg2.f1">Sign approvals wherever you are</span></li>
+      <li><i class="rivet" aria-hidden="true"></i><span data-i18n="lg2.f2">Know a machine needs parts before it stops</span></li>
+      <li><i class="rivet" aria-hidden="true"></i><span data-i18n="lg2.f3">Arabic, English or Turkish: your language</span></li>
+    </ul>
+  </div>
+
+  <div class="la-bot">
+    <div class="seg" style="background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.16);width:max-content">
+      <button data-lang-btn="en">EN</button>
+      <button data-lang-btn="ar">ع</button>
+      <button data-lang-btn="tr">TR</button>
+    </div>
+    <div class="la-scene" aria-hidden="true">
+      <span class="la-scene-name" data-i18n="lg2.sc1">The sewing line</span>
+      <span class="la-scene-bars"><i></i><i></i><i></i><i></i><i></i></span>
+    </div>
+  </div>
+</div>

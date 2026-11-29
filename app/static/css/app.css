@@ -1670,3 +1670,343 @@ table.tbl .badge, .nw { white-space: nowrap; }
 /* --warn/--crit are ~3:1 on the dark panel; lighter tones keep the ageing cue readable */
 :root[data-theme="dark"] .trk-l-warn{color:#fbbf24}
 :root[data-theme="dark"] .trk-l-crit{color:#fb7185}
+
+/* ---------- Sign-in: denim atelier (owner, 2026-11-29) ----------
+   T&C makes denim, so the sign-in IS the floor: the left half runs five short clips
+   of our own floor (sewing, finishing, maintenance, approvals, shipping) in the
+   brand black and red, a copper topstitch sews itself across it, and a seam joins it to the card
+   side. The card carries a leather patch, rivets and a woven label tab with the
+   version. One screen, no scroll.
+   Every animation is scoped to body.login-anim (set only when the page loads
+   visible) and dropped by body.login-done once the one-shots are over, so a paused
+   timeline can never leave the card blank; all of it is off under reduced motion. */
+.login-wrap { --lg-ground: #07080b; --lg-ground-2: #16181d; --lg-accent: #c8102e; --lg-accent-2: #ed1c24;
+  --thread: #d7a052; --leather: #7d4f2c; --leather-2: #9a6439;
+  position: relative; height: 100vh; height: 100dvh; min-height: 0; overflow: hidden;
+  grid-template-columns: minmax(0, 1.12fr) minmax(460px, .88fr); grid-template-rows: 1fr; }
+
+/* the floor, full bleed */
+.login-wrap .login-art { grid-column: 1; grid-row: 1; isolation: isolate; background: var(--lg-ground); padding: 44px 56px; }
+.login-art .la-media { position: absolute; inset: 0; z-index: 0; overflow: hidden;
+  background: url("../img/login/floor.jpg") center / cover no-repeat;
+  filter: grayscale(1) contrast(1.08) brightness(1.18); }
+.la-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+  opacity: 0; transition: opacity 1.2s ease; }
+.la-video.on { opacity: 1; }
+.login-art::before { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: #74777f; mix-blend-mode: multiply; }
+.login-art::after { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: 1;
+  background:
+    radial-gradient(110% 80% at 100% 0%, rgba(237,28,36,.42), transparent 55%),
+    repeating-linear-gradient(63deg, rgba(255,255,255,.035) 0 1px, transparent 1px 5px),
+    linear-gradient(180deg, rgba(7,8,11,.45) 0%, rgba(7,8,11,0) 26%, rgba(7,8,11,.5) 44%, rgba(7,8,11,.86) 72%, rgba(7,8,11,.97) 100%); }
+[dir="rtl"] .login-art::after {
+  background:
+    radial-gradient(110% 80% at 0% 0%, rgba(237,28,36,.42), transparent 55%),
+    repeating-linear-gradient(-63deg, rgba(255,255,255,.035) 0 1px, transparent 1px 5px),
+    linear-gradient(180deg, rgba(7,8,11,.45) 0%, rgba(7,8,11,0) 26%, rgba(7,8,11,.5) 44%, rgba(7,8,11,.86) 72%, rgba(7,8,11,.97) 100%); }
+.la-stitch { position: absolute; left: 0; right: 0; top: 16%; height: 26%; width: 100%; z-index: 3; pointer-events: none; }
+[dir="rtl"] .la-stitch { transform: scaleX(-1); }
+.la-thread { fill: none; stroke: var(--thread); stroke-width: 2.2; stroke-dasharray: 9 7; stroke-linecap: round;
+  vector-effect: non-scaling-stroke; opacity: .9; }
+.la-sew-path { fill: none; stroke: #fff; stroke-width: 40; stroke-dasharray: 1 1; stroke-dashoffset: 0; }
+.login-art .la-top, .login-art .la-mid, .login-art .la-bot { z-index: 4; }
+.login-art .la-mid { margin-top: auto; margin-bottom: 28px; }
+.la-kicker { display: flex; align-items: center; gap: 10px; color: var(--thread); font-size: 13.5px; font-weight: 700; margin-bottom: 14px;
+  text-shadow: 0 1px 8px rgba(7,8,11,.8); }
+.la-kicker::before { content: ""; width: 34px; height: 0; border-top: 2px dashed var(--thread); flex: none; }
+.login-art h1 { font-size: clamp(34px, 3.4vw, 50px); line-height: 1.05; letter-spacing: -.02em; font-weight: 800;
+  max-width: 15ch; margin: 0 0 16px; text-wrap: balance; }
+.login-art p { color: rgba(255,255,255,.8); font-size: 16px; line-height: 1.55; max-width: 44ch; margin: 0; }
+.la-facts { list-style: none; margin: 24px 0 0; padding: 0; display: grid; gap: 11px; }
+.la-facts li { display: flex; align-items: center; gap: 12px; color: rgba(255,255,255,.92); font-size: 14.5px; }
+.rivet { width: 13px; height: 13px; border-radius: 50%; flex: none;
+  background: radial-gradient(circle at 35% 32%, #f6cf98 0 18%, #c47d3d 45%, #7a4318 100%);
+  box-shadow: 0 0 0 2px rgba(7,8,11,.6), 0 2px 4px rgba(0,0,0,.4); }
+.login-art .brand-text span { color: rgba(255,255,255,.7) !important; }
+.login-art .seg button { color: rgba(255,255,255,.78); }
+.login-art .seg button.on { background: var(--thread); color: #20140a; }
+
+/* the card's side: a pressed cotton surface, joined to the floor by a copper seam */
+.login-wrap .login-form-side { grid-column: 2; grid-row: 1; z-index: 5; position: relative;
+  padding: 24px 48px 34px; place-items: center; min-height: 0; overflow-y: auto;
+  background-color: #eef0f3;
+  background-image: repeating-linear-gradient(63deg, rgba(16,17,20,.06) 0 1px, transparent 1px 6px),
+                    radial-gradient(90% 60% at 50% 45%, rgba(255,255,255,.75), transparent 70%),
+                    linear-gradient(180deg, rgba(237,28,36,.035), rgba(7,8,11,.06)); }
+:root[data-theme="dark"] .login-wrap .login-form-side { background-color: var(--bg);
+  background-image: repeating-linear-gradient(63deg, rgba(255,255,255,.05) 0 1px, transparent 1px 6px),
+                    radial-gradient(120% 70% at 50% 0%, rgba(237,28,36,.08), transparent 60%); }
+.login-wrap .login-form-side::before { content: ""; position: absolute; top: 0; bottom: 0; inset-inline-start: 7px;
+  border-inline-start: 2px dashed var(--thread); opacity: .85; pointer-events: none; }
+.login-wrap .login-form-side::after { content: ""; position: absolute; top: 0; bottom: 0; inset-inline-start: 0; width: 4px;
+  background: linear-gradient(180deg, var(--tc-red), var(--tc-red-dark)); pointer-events: none; }
+.login-card { position: relative; width: 100%; max-width: 436px; padding: 30px 32px 32px; background: var(--panel);
+  border-radius: 22px; border: 1px solid rgba(16,17,20,.14);
+  box-shadow: 0 1px 0 rgba(255,255,255,.9) inset, 0 1px 2px rgba(7,8,11,.06), 0 14px 28px -14px rgba(7,8,11,.22),
+              0 50px 80px -44px rgba(7,8,11,.5); }
+:root[data-theme="dark"] .login-card { border-color: rgba(255,255,255,.14);
+  box-shadow: 0 1px 0 rgba(255,255,255,.05) inset, 0 30px 70px -30px rgba(0,0,0,.8); }
+.lc-stitch { position: absolute; inset: 9px; border: 1.6px dashed rgba(215,160,82,.72); border-radius: 14px; pointer-events: none; }
+.login-card .lc-patch { position: relative; display: inline-flex; gap: 11px; margin-bottom: 18px;
+  padding: 8px 16px 8px 8px; border-radius: 11px; color: #fbeee0;
+  background: linear-gradient(135deg, var(--leather-2), var(--leather) 60%, #5e3a1f);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 8px 18px -8px rgba(70,35,10,.55); }
+.login-card .lc-patch .brand-logo { width: 36px; height: 36px; flex-basis: 36px; border-radius: 9px; }
+[dir="rtl"] .login-card .lc-patch { padding: 8px 8px 8px 16px; }
+.login-card .lc-patch::after { content: ""; position: absolute; inset: 4px; border: 1.3px dashed rgba(246,214,170,.6);
+  border-radius: 8px; pointer-events: none; }
+.lc-patch .brand-text b { color: #fff4e6; font-size: 15.5px; text-shadow: 0 1px 0 rgba(0,0,0,.35); }
+.lc-patch .brand-text span { color: #fff4e6; text-transform: none; letter-spacing: .2px; font-size: 12px;
+  text-shadow: 0 1px 0 rgba(0,0,0,.3); }
+.lc-head { margin-bottom: 18px; }
+.login-card .lc-head h2 { font-size: 26px; font-weight: 800; letter-spacing: -.01em; margin: 0; }
+.login-card .lc-head .muted { font-size: 14px; margin: 4px 0 0; }
+.lc-form .field { margin-bottom: 12px; }
+.lc-forgot, .lc-create { color: var(--lg-accent); font-weight: 700; text-decoration: none; }
+.lc-forgot { font-size: 13.5px; white-space: nowrap; }
+.lc-forgot:hover, .lc-create:hover { text-decoration: underline; text-underline-offset: 3px; }
+:root[data-theme="dark"] .lc-forgot, :root[data-theme="dark"] .lc-create { color: #ff7a7f; }
+.login-card .field :is(input, select) { height: 46px; }
+.login-card .field :is(input, select, textarea):focus { border-color: var(--lg-accent-2); box-shadow: 0 0 0 4px rgba(237,28,36,.15); }
+/* the account pages (signup, forgot, reset, verify) share the card: same red and black as the app */
+.login-wrap :is(a, button, .btn, input, select, textarea, .seg button):focus-visible { outline-color: var(--lg-accent-2); }
+.login-card input[type="checkbox"], .login-card input[type="radio"] { accent-color: var(--lg-accent); }
+.login-card h2 { font-size: 26px; font-weight: 800; letter-spacing: -.01em; margin: 0 0 4px; text-wrap: balance; }
+.login-card h2 + .muted { font-size: 14px; margin-bottom: 18px; }
+.login-card .acc-links a { color: var(--lg-accent); font-weight: 700; }
+.login-card .acc-links a:hover { text-underline-offset: 3px; }
+:root[data-theme="dark"] .login-card .acc-links a { color: #ff7a7f; }
+.lc-remember { display: flex; align-items: center; gap: 10px; min-height: 40px; margin: 0 0 10px; cursor: pointer; font-size: 14px; }
+.lc-remember input { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--lg-accent); }
+.login-card .lg-go { height: 48px; gap: 10px; font-weight: 700; font-size: 15.5px; }
+.login-card .btn-primary { border: 0; color: #fff;
+  background: linear-gradient(180deg, var(--tc-red), var(--tc-red-deep)); box-shadow: 0 12px 24px -12px rgba(200,16,46,.75);
+  outline: 1.5px dashed rgba(215,160,82,.8); outline-offset: -6px; transition: filter .18s ease, transform .18s ease; }
+.login-card .btn-primary:hover { filter: brightness(1.04) saturate(1.05); }
+.login-card .btn-primary:active { transform: translateY(1px); }
+.login-card .btn-primary:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; box-shadow: 0 0 0 4px rgba(237,28,36,.35); }
+.lg-arrow { width: 18px; height: 18px; transform: rotate(-90deg); transition: transform .2s cubic-bezier(.16,1,.3,1); }
+.lg-go:hover .lg-arrow { transform: translateX(3px) rotate(-90deg); }
+[dir="rtl"] .lg-arrow { transform: rotate(90deg); }
+[dir="rtl"] .lg-go:hover .lg-arrow { transform: translateX(-3px) rotate(90deg); }
+/* remember me + forgot on one line; sign in and the fingerprint key side by side */
+.lc-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 2px 0 16px; }
+.lc-row .lc-remember { margin: 0; }
+.lc-go { display: flex; gap: 10px; }
+.lc-go .lg-go { flex: 1; min-width: 0; }
+.lc-fp { position: relative; flex: none; width: 48px; height: 48px; display: grid; place-items: center; cursor: pointer;
+  border-radius: var(--r-md); border: 1px solid var(--line); background: var(--panel); color: var(--ink-2);
+  transition: border-color .2s ease, color .2s ease, transform .15s ease; }
+.lc-fp .ico { width: 24px; height: 24px; }
+.lc-fp:hover { border-color: var(--lg-accent-2); color: var(--lg-accent); }
+.lc-fp:active { transform: scale(.96); }
+.lc-fp:disabled { opacity: .6; cursor: wait; }
+.lc-fp.is-ready { color: var(--lg-accent); border-color: rgba(237,28,36,.45); }
+.lc-fp.is-ready::after { content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+  border: 2px solid var(--tc-red); opacity: 0; animation: fpPulse 2.6s cubic-bezier(.16,1,.3,1) 1.6s infinite; }
+@keyframes fpPulse { 0% { opacity: .55; transform: scale(1); } 100% { opacity: 0; transform: scale(1.3); } }
+:root[data-theme="dark"] .lc-fp { color: #e6e7ea; }
+:root[data-theme="dark"] .lc-fp.is-ready, :root[data-theme="dark"] .lc-fp:hover { color: #ff7a7f; }
+.login-card .lc-pkmsg { font-size: 12.5px; margin: 10px 0 0; text-align: center; line-height: 1.45; }
+.login-card .lc-pkmsg:empty { display: none; }
+.lc-foot { margin-top: 20px; padding-top: 16px; border-top: 1px dashed var(--line); font-size: 14px; color: var(--muted);
+  display: flex; justify-content: center; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+
+/* a copper thread sews itself under the field you are typing in */
+/* the red border + thread already mark the field; the global double ring was too heavy here */
+.login-card .field :is(input, select, textarea):focus-visible { outline: none; }
+.login-card .field input:not([type="checkbox"]):not([type="radio"]) {
+  background-image: repeating-linear-gradient(90deg, var(--thread) 0 7px, transparent 7px 12px);
+  background-repeat: no-repeat; background-position: 14px calc(100% - 6px); background-size: 0 1.6px;
+  transition: background-size .6s cubic-bezier(.65,0,.35,1), border-color .2s ease, box-shadow .2s ease; }
+[dir="rtl"] .login-card .field input:not([type="checkbox"]):not([type="radio"]) { background-position: calc(100% - 14px) calc(100% - 6px); }
+.login-card .field input:not([type="checkbox"]):not([type="radio"]):focus { background-size: calc(100% - 28px) 1.6px; }
+/* the sign-in button: a glint runs across it on hover */
+.login-card .lg-go { position: relative; overflow: hidden; }
+.login-card .lg-go::before { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(110deg, transparent 35%, rgba(255,255,255,.3) 50%, transparent 65%);
+  transform: translateX(-120%); transition: transform .8s cubic-bezier(.16,1,.3,1); }
+.login-card .lg-go:hover::before { transform: translateX(120%); }
+[dir="rtl"] .login-card .lg-go::before { transform: translateX(120%); }
+[dir="rtl"] .login-card .lg-go:hover::before { transform: translateX(-120%); }
+
+/* theme + app sit outside the card, so the card holds only signing in */
+/* status colours inside the card: the defaults are ~3:1 on the dark panel */
+:root[data-theme="dark"] .login-card :is(.acc-alert.crit, .acc-err) { color: #fb7185; }
+:root[data-theme="dark"] .login-card :is(.acc-alert.warn, .acc-caps), :root[data-theme="dark"] .login-card .acc-alert.warn a { color: #fbbf24 !important; }
+:root[data-theme="dark"] .login-card :is(.acc-alert.ok, .acc-state-ico.ok, .pw-checklist li.ok) { color: #34d399; }
+:root[data-theme="dark"] .login-card .acc-state-ico.crit { color: #fb7185; }
+:root[data-theme="dark"] .login-card .acc-state-ico.warn { color: #fbbf24; }
+.login-card .pw-meter[data-score="3"] { color: var(--thread); }
+:root[data-theme="dark"] .login-card .pw-meter i { background: rgba(255,255,255,.12); }
+:root[data-theme="dark"] .login-card .pw-meter[data-score="1"] i:nth-child(-n+1),
+:root[data-theme="dark"] .login-card .pw-meter[data-score="2"] i:nth-child(-n+2),
+:root[data-theme="dark"] .login-card .pw-meter[data-score="3"] i:nth-child(-n+3),
+:root[data-theme="dark"] .login-card .pw-meter[data-score="4"] i:nth-child(-n+4) { background: currentColor; }
+.lc-corner { position: absolute; top: 18px; inset-inline-end: 22px; z-index: 2; display: flex; align-items: center; gap: 8px; }
+.lc-app { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; line-height: 1; cursor: pointer; }
+.lc-app:hover { border-color: var(--lg-accent-2); }
+.lc-app .ico { width: 15px; height: 15px; }
+.lc-theme { padding: 2px; background: var(--panel); }
+.lc-theme button { min-height: 30px; min-width: 30px; padding: 0 8px; display: grid; place-items: center; }
+.lc-theme .ico { width: 14px; height: 14px; }
+.lc-corner .seg button.on { background: var(--lg-accent); color: #fff; }
+/* woven label tab, sewn into the card's bottom seam */
+.lc-label { position: absolute; left: 50%; bottom: 0; transform: translate(-50%, 50%); z-index: 1;
+  display: flex; align-items: center; gap: 8px; white-space: nowrap; padding: 6px 13px;
+  font-size: 11.5px; color: var(--muted); background-color: var(--panel-2); border-radius: 2px;
+  box-shadow: 0 4px 10px -4px rgba(0,0,0,.35);
+  background-image: repeating-linear-gradient(90deg, rgba(215,160,82,.9) 0 4px, transparent 4px 7px),
+                    repeating-linear-gradient(90deg, rgba(215,160,82,.9) 0 4px, transparent 4px 7px);
+  background-size: 100% 1px; background-position: 0 3px, 0 calc(100% - 3px); background-repeat: no-repeat; }
+.lc-label-v { font-weight: 800; color: var(--lg-accent); font-variant-numeric: tabular-nums; }
+:root[data-theme="dark"] .lc-label-v { color: #ff7a7f; }
+
+/* the T&C mark, drawn in two strokes */
+.logo-draw { display: grid; width: 66%; height: 66%; }
+.logo-draw img { grid-area: 1 / 1; width: 100%; height: 100%; object-fit: contain; display: block; }
+.ld-bar { clip-path: inset(0 0 71% 0); }
+@property --ldr { syntax: "<percentage>"; inherits: false; initial-value: 101%; }
+.ld-rib { clip-path: inset(29% 0 0 0);
+  -webkit-mask-image: radial-gradient(circle at 100% 40%, #000 var(--ldr), transparent calc(var(--ldr) + 3%));
+          mask-image: radial-gradient(circle at 100% 40%, #000 var(--ldr), transparent calc(var(--ldr) + 3%)); }
+.login-card .brand-logo, .login-art .brand-logo { overflow: hidden; }
+@property --sew { syntax: "<angle>"; inherits: false; initial-value: 360deg; }
+
+/* motion */
+.login-anim .login-art .la-media { animation: laZoom 2.4s cubic-bezier(.16,1,.3,1) both; }
+@keyframes laZoom { from { transform: scale(1.08); } }
+.login-anim .la-sew-path { animation: laSew 1.8s cubic-bezier(.65,0,.35,1) .45s both; }
+.login-anim .la-sew-path + .la-sew-path { animation-delay: .6s; }
+@keyframes laSew { from { stroke-dashoffset: 1; } }
+.login-anim .ld-bar { animation: ldBar .55s cubic-bezier(.16,1,.3,1) .2s both; }
+@keyframes ldBar { from { clip-path: inset(0 100% 71% 0); } }
+.login-anim .ld-rib { animation: ldRib .8s cubic-bezier(.65,0,.35,1) .5s both; }
+@keyframes ldRib { from { --ldr: 0%; } to { --ldr: 101%; } }
+.login-anim .login-card .brand-logo, .login-anim .login-art .brand-logo { animation: ldTile .6s cubic-bezier(.16,1,.3,1) both; }
+@keyframes ldTile { from { opacity: 0; transform: scale(.7) rotate(-8deg); } }
+.login-anim .login-card .brand-logo::after, .login-anim .login-art .brand-logo::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(110deg, transparent 38%, rgba(255,255,255,.7) 50%, transparent 62%) no-repeat;
+  background-size: 260% 100%; background-position: 130% 0; animation: ldSheen .9s ease 1.3s both; }
+@keyframes ldSheen { from { background-position: 130% 0; } to { background-position: -40% 0; } }
+.login-anim .login-card { animation: lcRise .7s cubic-bezier(.16,1,.3,1) .05s both; }
+@keyframes lcRise { from { opacity: 0; transform: translateY(18px) scale(.985); } }
+.login-anim .login-card > * { animation: lcIn .5s cubic-bezier(.16,1,.3,1) both; }
+.login-anim .login-card > :nth-child(3) { animation-delay: .16s; }
+.login-anim .login-card > :nth-child(4) { animation-delay: .2s; }
+.login-anim .login-card > :nth-child(5) { animation-delay: .24s; }
+.login-anim .login-card > :nth-child(6) { animation-delay: .28s; }
+.login-anim .login-card > :nth-child(n+7) { animation-delay: .32s; }
+@keyframes lcIn { from { opacity: 0; transform: translateY(8px); } }
+.login-anim .login-card > .lc-stitch {
+  -webkit-mask-image: conic-gradient(#000 var(--sew), transparent 0);
+          mask-image: conic-gradient(#000 var(--sew), transparent 0);
+  animation: lcSew 1.5s cubic-bezier(.65,0,.35,1) .5s both; }
+@keyframes lcSew { from { --sew: 0deg; } }
+.login-anim .login-wrap .login-form-side::before { animation: seamDown 1.3s cubic-bezier(.65,0,.35,1) .2s both; }
+@keyframes seamDown { from { clip-path: inset(0 0 100% 0); } }
+.login-anim .login-card > .lc-label { animation: lcTab .5s cubic-bezier(.16,1,.3,1) 1.5s both; }
+@keyframes lcTab { from { opacity: 0; transform: translate(-50%, 10%); } }
+.login-anim .login-card.lc-shake { animation: lcShake .42s cubic-bezier(.36,.07,.19,.97) .35s both; }
+@keyframes lcShake { 20% { transform: translateX(-8px); } 40% { transform: translateX(7px); }
+  60% { transform: translateX(-5px); } 80% { transform: translateX(3px); } }
+.login-anim .login-art .la-mid > * { animation: lcIn .6s cubic-bezier(.16,1,.3,1) both; }
+.login-anim .login-art .la-mid > :nth-child(2) { animation-delay: .08s; }
+.login-anim .login-art .la-mid > :nth-child(3) { animation-delay: .16s; }
+.login-anim .la-facts li { animation: laFeat .5s cubic-bezier(.16,1,.3,1) both; }
+.login-anim .la-facts li:nth-child(1) { animation-delay: .32s; }
+.login-anim .la-facts li:nth-child(2) { animation-delay: .4s; }
+.login-anim .la-facts li:nth-child(3) { animation-delay: .48s; }
+@keyframes laFeat { from { opacity: 0; transform: translateX(-14px); } }
+[dir="rtl"] .login-anim .la-facts li { animation-name: laFeatRtl; }
+@keyframes laFeatRtl { from { opacity: 0; transform: translateX(14px); } }
+/* one-shots over: drop them (their final frame equals the static styles); the clip keeps playing */
+.login-done .login-card > *, .login-done .login-card, .login-done .la-media, .login-done .la-sew-path,
+.login-done .ld-bar, .login-done .ld-rib, .login-done .brand-logo, .login-done .la-mid > *, .login-done .la-facts li {
+  animation: none !important; }
+.login-done .login-card > .lc-stitch { -webkit-mask-image: none; mask-image: none; }
+.login-done .login-wrap .login-form-side::before { animation: none; }
+.login-done .brand-logo::after { display: none; }
+
+.btn.is-loading { position: relative; color: transparent !important; pointer-events: none; }
+.btn.is-loading::after { content: ""; position: absolute; inset: 0; margin: auto; width: 18px; height: 18px;
+  border: 2px solid rgba(255,255,255,.45); border-top-color: #fff; border-radius: 50%; animation: lcSpin .7s linear infinite; }
+.btn-ghost.is-loading::after { border-color: var(--line-2); border-top-color: var(--ink); }
+@keyframes lcSpin { to { transform: rotate(360deg); } }
+.acc-pw-toggle .ico { width: 18px; height: 18px; }
+.acc-pw-toggle .i-hide, .acc-pw-toggle.is-shown .i-show { display: none; }
+.acc-pw-toggle.is-shown .i-hide { display: block; }
+
+/* which scene is playing: name + five thin bars, the current one fills as it plays */
+.login-art .la-bot { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.la-scene { display: none; align-items: center; gap: 12px; color: rgba(255,255,255,.86); font-size: 13px; font-weight: 600; }
+.login-art.has-scenes .la-scene { display: flex; }
+.la-scene-name { min-width: 9ch; text-align: end; transition: opacity .35s ease; }
+.la-scene-name.swap { opacity: 0; }
+.la-scene-bars { display: flex; gap: 5px; }
+.la-scene-bars i { position: relative; width: 22px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.22); overflow: hidden; }
+.la-scene-bars i::after { content: ""; position: absolute; inset: 0; background: var(--thread);
+  transform: scaleX(0); transform-origin: left; }
+[dir="rtl"] .la-scene-bars i::after { transform-origin: right; }
+.la-scene-bars i.done::after { transform: none; }
+.la-scene-bars i.on::after { animation: laBar var(--dur, 5.5s) linear both; }
+@keyframes laBar { to { transform: none; } }
+
+/* short laptop screens: tighten so the card still fits without scrolling */
+@media (min-width: 921px) and (max-height: 760px) {
+  .login-card { padding: 22px 26px 26px; }
+  .login-card .lc-patch { margin-bottom: 12px; }
+  .lc-head { margin-bottom: 12px; }
+  .login-card .lc-head h2 { font-size: 23px; }
+  .login-card .field :is(input, select) { height: 42px; }
+  .lc-form .field { margin-bottom: 10px; }
+  .lc-row { margin-bottom: 10px; }
+  .lc-foot { margin-top: 14px; padding-top: 12px; }
+  .la-facts { display: none; }
+}
+
+/* phones and narrow tablets: a slim black bar on top, the card straight after */
+@media (max-width: 920px) {
+  .login-wrap { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; min-height: 100vh; min-height: 100dvh; overflow: visible; }
+  .login-wrap .login-art { grid-row: 1; grid-column: 1; padding: max(12px, env(safe-area-inset-top)) 16px 12px; }
+  .login-art .la-media, .la-stitch, .la-video, .la-scene { display: none; }
+  .login-art::before { display: none; }
+  .login-art { background: linear-gradient(120deg, var(--lg-ground-2), var(--lg-ground)) !important; }
+  .login-art::after, [dir="rtl"] .login-art::after { background: repeating-linear-gradient(63deg, rgba(255,255,255,.04) 0 1px, transparent 1px 5px); }
+  .login-wrap .login-form-side { grid-row: 2; grid-column: 1; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); place-items: start center; align-content: start; overflow: visible; }
+  .login-wrap .login-form-side::before { top: 0; bottom: auto; left: 0; right: 0; inset-inline-start: 0; height: 0; width: auto;
+    border-inline-start: 0; border-top: 2px dashed var(--thread); }
+  .login-wrap .login-form-side::after { display: none; }
+  .login-card { max-width: 460px; padding: 22px 18px 20px; }
+  .login-wrap .login-card .lc-patch { display: none; }
+  .lc-label { position: static; transform: none; margin: 12px auto 0; box-shadow: none; }
+  .login-anim .login-card > .lc-label { animation: none; }
+  .lc-foot { margin-top: 14px; padding-top: 12px; }
+  .lc-corner { position: static; justify-content: center; margin-top: 16px; }
+}
+@media (max-width: 920px) and (max-height: 700px) {
+  .login-wrap .login-art .la-mid { display: none; }
+  .login-wrap .login-art { padding-top: max(8px, env(safe-area-inset-top)); padding-bottom: 8px; }
+  .login-wrap .login-form-side { padding-top: 12px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .login-card { padding: 18px 16px 16px; }
+  .login-card .field :is(input, select) { height: 42px; }
+  .lc-form .field { margin-bottom: 8px; }
+  .lc-row { margin-bottom: 10px; }
+  .lc-remember { min-height: 34px; }
+  .login-card .lc-pkmsg { font-size: 12px; }
+  .lc-foot { margin-top: 10px; padding-top: 10px; }
+  .lc-corner { margin-top: 10px; }
+  .lc-head { margin-bottom: 12px; }
+  .login-card .lc-head h2 { font-size: 22px; }
+  .lc-label { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-anim *, .login-anim .login-card, .login-anim .brand-logo::after,
+  .login-anim .login-wrap .login-form-side::before, .lc-fp.is-ready::after { animation: none !important; }
+  .login-card .field input, .login-card .lg-go::before { transition: none !important; }
+  .login-anim .login-card > .lc-stitch { -webkit-mask-image: none; mask-image: none; }
+  .btn.is-loading::after { animation: lcSpin 1.6s linear infinite !important; }
+}
