@@ -36,7 +36,9 @@ config.Config.DB_PATH = TMP / "platform.db"
 from flask import g                                         # noqa: E402
 
 from app import create_app                                  # noqa: E402
+from app.approvals import services as _whs                  # noqa: E402
 
+_whs.wh_fields_missing = lambda items: []  # fixtures leave lines unclassified; the gate: tests_whclass
 app = create_app()
 PASS, FAIL = [], []
 

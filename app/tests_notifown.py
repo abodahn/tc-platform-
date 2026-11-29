@@ -32,6 +32,8 @@ def _app():
     config.Config.DATABASE_URL = ""
     os.environ.pop("DATABASE_URL", None)
     from app import create_app
+    from app.approvals import services as _whs
+    _whs.wh_fields_missing = lambda items: []  # fixtures leave lines unclassified; the gate: tests_whclass
     return create_app()
 
 
