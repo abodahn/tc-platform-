@@ -1,0 +1,365 @@
+"""HR lane D — onboarding to day 90 (PPTX P1.4) self-test.
+
+    python -m app.hrm.onboard.tests_onboard
+
+Throw-away SQLite DB, synthetic demo data only. Covers: the deck's five phases in
+the default template (and the phase/step guard), the before-day-one and day-one
+parallel groups, every step's evidence gate, the checklist owners, the induction
+witness rules, the probation form opening a /hr/probation case, the day-90
+reminder, the not-match path (HM no -> 360 -> appeal -> decision -> written
+termination) and the confirm path, IDOR on plans and /hr/me/onboarding, the
+`next` redirect guard, and a render of every onboarding page.
+"""
+import os
+import re
+import sys
+import tempfile
+from datetime import timedelta
+from pathlib import Path
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+FAIL = []
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def check(label, cond, detail=""):
+    print(("ok   " if cond else "FAIL ") + label + ("" if cond else f"  {detail}"))
+    if not cond:
+        FAIL.append(label)
+
+
+def _app():
+    sys.path.insert(0, str(ROOT))
+    os.environ.setdefault("TC_ENV", "development")
+    os.environ["TC_AUTO_TICKET_ENABLED"] = "false"
+    for k in ("TC_SMTP_HOST", "SMTP_HOST", "MAIL_SERVER"):
+        os.environ.pop(k, None)
+    import config
+    config.Config.DB_PATH = os.path.join(tempfile.mkdtemp(prefix="hrm_onb_"), "o.db")
+    config.Config.DATABASE_URL = ""
+    os.environ.pop("DATABASE_URL", None)
+    from app import create_app
+    return create_app()
+
+
+def run():
+    app = _app()
+    from flask import g
+    app.before_request_funcs.setdefault(None, []).insert(0, lambda: g.pop("user", None) and None)
+    import app.routes.main as main_routes
+    main_routes._kick_notification_sync = lambda: None
+    with app.app_context():
+        from app.db import get_db
+        from app.hrm.recruit import common as rc
+        from app.hrm.onboard import services as ob
+        from app.hrm.onboard.schema import PHASES
+
+        c = get_db()
+        emp = {}
+        for code in ("ON-HM", "ON-NEW", "ON-NEW2"):
+            c.execute("INSERT INTO prob_employees (employee_code, employee_name, department, active, is_deleted) "
+                      "VALUES (?,?,'Demo Cutting',1,0)", (code, "Demo " + code))
+            emp[code] = c.execute("SELECT id FROM prob_employees WHERE employee_code=?", (code,)).fetchone()["id"]
+        for code in ("ON-NEW", "ON-NEW2"):
+            c.execute("UPDATE prob_employees SET manager_employee_id=? WHERE id=?", (emp["ON-HM"], emp[code]))
+        uid = {}
+        for un, role, code in (("on.rec", "hr_recruiter", None), ("on.it", "it_onboarding", None),
+                               ("on.pers", "hr_personnel", None), ("on.trn", "hr_training", None),
+                               ("on.od", "hr_od", None), ("on.hrm", "hr_manager", None),
+                               ("on.plain", "normal_user", None), ("on.buddy", "normal_user", None),
+                               ("on.hm", "normal_user", "ON-HM"), ("on.emp", "normal_user", "ON-NEW")):
+            c.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, employee_id, created_at) "
+                      "VALUES (?, 'x', ?, ?, 1, ?, '2026-01-01')", (un, un, role, code))
+            uid[un] = c.execute("SELECT id FROM users WHERE username=?", (un,)).fetchone()["id"]
+        for un, code in (("on.hm", "ON-HM"), ("on.emp", "ON-NEW")):
+            c.execute("UPDATE prob_employees SET user_id=? WHERE id=?", (uid[un], emp[code]))
+            c.execute("UPDATE users SET hrm_link_verified=1 WHERE id=?", (uid[un],))
+        c.commit()
+        c.close()
+        by_uid = {v: k for k, v in uid.items()}
+        role_user = {"hr_recruiter": "on.rec", "it_onboarding": "on.it", "hr_personnel": "on.pers",
+                     "hr_training": "on.trn", "hr_od": "on.od", "hr_manager": "on.hrm"}
+
+        def U(n):
+            conn = get_db()
+            try:
+                return dict(conn.execute("SELECT * FROM users WHERE id=?", (uid[n],)).fetchone())
+            finally:
+                conn.close()
+
+        def q1(sql, *a):
+            conn = get_db()
+            try:
+                r = conn.execute(sql, a).fetchone()
+                return dict(r) if r else None
+            finally:
+                conn.close()
+
+        def plan(pid):
+            conn = get_db()
+            try:
+                return ob.get_plan(conn, pid)
+            finally:
+                conn.close()
+
+        def open_steps(pid):
+            return sorted(t["step_key"] for t in rc.wf_open_tasks(plan(pid)["wf_instance_id"])[0])
+
+        def task(pid, step):
+            return next((t for t in rc.wf_open_tasks(plan(pid)["wf_instance_id"])[0] if t["step_key"] == step), None)
+
+        def actor(t):
+            return by_uid.get(t["assignee_user_id"]) or role_user.get(t["assignee_role"])
+
+        def act(pid, step, decision="approve", reason=None, who=None):
+            t = task(pid, step)
+            if not t:
+                return False, "no_task"
+            return ob.plan_act(pid, t["id"], U(who or actor(t)), decision, reason, {})
+
+        def tick(pid, step, who="on.rec"):
+            conn = get_db()
+            ids = [r["id"] for r in conn.execute("SELECT id FROM hrm_onb_tasks WHERE plan_id=? AND step_key=? AND "
+                                                 "status='open'", (pid, step))]
+            conn.close()
+            for i in ids:
+                ob.task_set(pid, i, U(who), True)
+
+        # ---- template: exactly the deck's phases -------------------------------------
+        conn = get_db()
+        tpl = conn.execute("SELECT id FROM hrm_onb_templates WHERE is_default=1").fetchone()
+        items = [dict(r) for r in conn.execute("SELECT * FROM hrm_onb_template_tasks WHERE template_id=?", (tpl["id"],))]
+        conn.close()
+        check("default template seeded", bool(items))
+        check("template phases are exactly the deck's five",
+              {i["phase"] for i in items} == set(PHASES) and all(i["step_key"] in ob.PHASE_STEPS[i["phase"]]
+                                                                 for i in items))
+        check("before day one: welcome/documents, hiring-manager and transport emails",
+              {i["step_key"] for i in items if i["phase"] == "before_day1"}
+              == {"welcome_email", "email_hiring_manager", "email_transport"})
+        check("a line in the wrong phase is refused", ob.template_add_task(
+            tpl["id"], {"phase": "day1", "step_key": "kpis", "owner": "hr_od", "title_en": "x"}, U("on.rec"))
+              == (False, "bad_phase_step"))
+
+        # ---- plan -------------------------------------------------------------------
+        start = (rc.today() + timedelta(days=3)).isoformat()
+        ok, pid = ob.plan_create_manual({"employee_id": emp["ON-NEW"], "start_date": start}, U("on.rec"))
+        check("plan started for the new joiner", ok, pid)
+        p = plan(pid)
+        check("day 90 = first day + 89", p["day90_date"] == (rc.as_date(start) + timedelta(days=89)).isoformat())
+        check("hiring manager taken from the reporting line", p["hiring_manager_user_id"] == uid["on.hm"])
+        check("one active plan per employee", ob.plan_create_manual(
+            {"employee_id": emp["ON-NEW"], "start_date": start}, U("on.rec")) == (False, "plan_exists"))
+        check("before day one runs in parallel (3 emails)", open_steps(pid)
+              == ["email_hiring_manager", "email_transport", "welcome_email"], open_steps(pid))
+
+        # ---- before day one -----------------------------------------------------------
+        check("email without a relay/address is not sent and ticks nothing",
+              ob.send_plan_email(pid, "welcome", U("on.rec")) == (True, "skipped")
+              and q1("SELECT status FROM hrm_onb_tasks WHERE plan_id=? AND step_key='welcome_email' AND "
+                     "owner='hr_recruiter'", pid)["status"] == "open")
+        check("step blocked while its checklist lines are open", act(pid, "welcome_email") == (False, "tasks_open"))
+        rec_line = q1("SELECT id FROM hrm_onb_tasks WHERE plan_id=? AND step_key='welcome_email' AND "
+                      "owner='hr_recruiter'", pid)["id"]
+        emp_line = q1("SELECT id FROM hrm_onb_tasks WHERE plan_id=? AND step_key='welcome_email' AND owner='employee'",
+                      pid)["id"]
+        check("a plain user cannot tick the recruiter's line", ob.task_set(pid, rec_line, U("on.plain"), True)
+              == (False, "forbidden"))
+        check("'not applicable' needs a note", ob.task_set(pid, rec_line, U("on.rec"), "na") == (False, "reason_required"))
+        check("the new joiner ticks their own line", ob.task_set(pid, emp_line, U("on.emp"), True)[0])
+        check("the new joiner cannot tick the recruiter's line", ob.task_set(pid, rec_line, U("on.emp"), True)
+              == (False, "forbidden"))
+        for s in ("welcome_email", "email_hiring_manager", "email_transport"):
+            tick(pid, s)
+        check("first email closed, the group still waits", act(pid, "welcome_email")[0] and "doc_review"
+              not in open_steps(pid))
+        act(pid, "email_hiring_manager")
+        act(pid, "email_transport")
+        check("after all three -> documents review", open_steps(pid) == ["doc_review"])
+
+        # ---- day one -------------------------------------------------------------------
+        tick(pid, "doc_review")
+        act(pid, "doc_review")
+        check("day one: IT/admin, contract + fingerprint, training induction in parallel",
+              open_steps(pid) == ["contract_fingerprint", "equipment", "orientation"], open_steps(pid))
+        hm_line = q1("SELECT id FROM hrm_onb_tasks WHERE plan_id=? AND step_key='equipment' AND owner='hiring_manager'",
+                     pid)["id"]
+        check("the hiring manager ticks their line", ob.task_set(pid, hm_line, U("on.hm"), True)[0])
+        tick(pid, "equipment", "on.it")
+        check("IT closes the equipment step", act(pid, "equipment")[0])
+        tick(pid, "contract_fingerprint", "on.pers")
+        check("Personnel closes contract + fingerprint", act(pid, "contract_fingerprint")[0])
+        tick(pid, "orientation", "on.trn")
+        check("induction step needs a recorded induction", act(pid, "orientation") == (False, "induction_missing"))
+        today = rc.today()
+        base = {"employee_id": emp["ON-NEW"], "trainer": "Demo Trainer", "delivered_on": today.isoformat(),
+                "language": "ar"}
+        check("induction cannot be in the future", ob.record_induction(
+            {**base, "delivered_on": (today + timedelta(days=1)).isoformat(), "acknowledgement": "signed"},
+            U("on.trn")) == (False, "future_date"))
+        check("refusal to sign needs a witness", ob.record_induction(
+            {**base, "acknowledgement": "refused_to_sign"}, U("on.trn")) == (False, "witness_required"))
+        check("the witness cannot be the trainer", ob.record_induction(
+            {**base, "acknowledgement": "refused_to_sign", "witness": " demo  trainer "}, U("on.trn"))
+              == (False, "witness_is_party"))
+        check("the witness cannot be the employee", ob.record_induction(
+            {**base, "acknowledgement": "unable_to_sign", "witness": "Demo ON-NEW"}, U("on.trn"))
+              == (False, "witness_is_party"))
+        check("signed induction recorded", ob.record_induction({**base, "acknowledgement": "signed"}, U("on.trn"))[0])
+        check("Training closes the induction step", act(pid, "orientation")[0])
+        check("day one done -> buddy and 3-month plan", open_steps(pid) == ["buddy_plan"])
+
+        # ---- week one ----------------------------------------------------------------
+        tick(pid, "buddy_plan", "on.hm")
+        check("buddy step needs the buddy and the plan", act(pid, "buddy_plan") == (False, "buddy_plan_missing"))
+        check("plain user cannot set the buddy", ob.plan_save(pid, {"buddy_user_id": uid["on.buddy"],
+                                                                   "three_month_plan": "x"}, U("on.plain"))
+              == (False, "forbidden"))
+        check("the employee cannot be their own buddy", ob.plan_save(
+            pid, {"buddy_user_id": uid["on.emp"], "three_month_plan": "x"}, U("on.hm")) == (False, "bad_buddy"))
+        check("hiring manager sets buddy + 3-month plan", ob.plan_save(
+            pid, {"buddy_user_id": uid["on.buddy"], "three_month_plan": "Month 1: demo line basics"}, U("on.hm"))[0])
+        check("buddy is told in the bell", q1("SELECT id FROM notifications WHERE target_user='on.buddy' AND "
+                                              "module='hrm'") is not None)
+        check("hiring manager closes the buddy step", act(pid, "buddy_plan")[0] and open_steps(pid) == ["kpis"])
+        tick(pid, "kpis")
+        check("KPIs step needs the KPIs", act(pid, "kpis") == (False, "kpis_missing"))
+        check("only OD (or onboarding managers) write the KPIs", ob.plan_save(pid, {"kpis": "x"}, U("on.hm"))
+              == (False, "forbidden"))
+        ob.plan_save(pid, {"kpis": "Demo KPI: 90% line efficiency"}, U("on.od"))
+        check("OD turns the plan into KPIs", act(pid, "kpis")[0])
+        tick(pid, "training_plan")
+        check("training step needs the plan", act(pid, "training_plan") == (False, "training_plan_missing"))
+        ob.plan_save(pid, {"training_plan": "Demo sewing basics"}, U("on.trn"))
+        act(pid, "training_plan")
+        check("months 1-2: OD and HM follow-ups in parallel", open_steps(pid) == ["followup_hm", "followup_od"])
+        tick(pid, "followup_od")
+        tick(pid, "followup_hm")
+        act(pid, "followup_od")
+        act(pid, "followup_hm")
+        check("last week before day 90 -> probation form", open_steps(pid) == ["probation_form"])
+
+        # ---- day 90 -------------------------------------------------------------------
+        conn = get_db()
+        n = ob.remind_day90(conn, rc.as_date(plan(pid)["day90_date"]) - timedelta(days=3))
+        conn.close()
+        check("day-90 reminder rings recruitment", n >= 1 and q1(
+            "SELECT id FROM notifications WHERE target_user='on.rec' AND ext_key LIKE ?", f"hrm:onb:d90:{pid}:%"))
+        tick(pid, "probation_form")
+        check("probation form step closes", act(pid, "probation_form")[0])
+        p = plan(pid)
+        check("the probation form is a /hr/probation case", p["probation_case_id"] and q1(
+            "SELECT id FROM prob_cases WHERE id=? AND employee_id=?", p["probation_case_id"], emp["ON-NEW"]))
+        th = task(pid, "hm_decision")
+        check("HM decision goes to the hiring manager", th and th["assignee_user_id"] == uid["on.hm"])
+        check("the employee cannot decide their own probation", act(pid, "hm_decision", who="on.emp")[0] is False)
+        check("HM 'no' needs a reason", act(pid, "hm_decision", "reject", "")[0] is False)
+        act(pid, "hm_decision", "reject", "targets not met")
+        check("HM 'no' -> 360 review", open_steps(pid) == ["eval_360"])
+        check("360 step needs a rating", act(pid, "eval_360", "reject", "low") == (False, "no_360"))
+        check("plain user cannot rate", ob.add_360(pid, {"relation": "peer", "score": "2"}, U("on.plain"))
+              == (False, "forbidden"))
+        check("OD records a 360 rating", ob.add_360(pid, {"relation": "manager", "score": "2", "rater_user_id":
+                                                          uid["on.hm"]}, U("on.od"))[0])
+        act(pid, "eval_360", "reject", "360 confirms")
+        check("360 'no' -> the employee's appeal", open_steps(pid) == ["appeal"])
+        check("appeal step needs the appeal text", act(pid, "appeal", who="on.emp") == (False, "no_appeal"))
+
+        # routes: IDOR + appeal + next guard
+        def client(n):
+            cli = app.test_client()
+            with cli.session_transaction() as ss:
+                ss["uid"], ss["ep"], ss["_csrf_token"] = uid[n], 0, "tok"
+            return cli
+
+        plain, me, buddy, hm, rec, hrm = (client(n) for n in ("on.plain", "on.emp", "on.buddy", "on.hm", "on.rec",
+                                                               "on.hrm"))
+        check("plain user: someone's plan 403", plain.get(f"/hr/onboarding/plans/{pid}").status_code == 403)
+        check("buddy sees the plan they are named on", buddy.get(f"/hr/onboarding/plans/{pid}").status_code == 200)
+        r = plain.post(f"/hr/onboarding/plans/{pid}/appeal", data={"_csrf": "tok", "appeal_text": "not mine"})
+        check("plain user cannot appeal for someone (IDOR)", r.status_code == 403 and q1(
+            "SELECT id FROM prob_appeals WHERE plan_id=?", pid) is None)
+        mine = me.get("/hr/me/onboarding").get_data(as_text=True)
+        check("/hr/me/onboarding shows my own plan", "Demo KPI: 90% line efficiency" in mine)
+        check("/hr/me/onboarding shows nothing for someone without a plan", "Demo KPI" not in plain.get(
+            "/hr/me/onboarding").get_data(as_text=True))
+        r = me.post(f"/hr/onboarding/plans/{pid}/appeal", data={"_csrf": "tok", "appeal_text": "Please reconsider",
+                                                                "next": "https://example.invalid/x"})
+        check("the employee appeals from self-service", q1("SELECT id FROM prob_appeals WHERE plan_id=?", pid))
+        check("`next` cannot redirect off-site", "example.invalid" not in (r.headers.get("Location") or ""))
+        check("the employee closes the appeal step", act(pid, "appeal", who="on.emp")[0])
+        check("appeal decision goes to the hiring manager", task(pid, "appeal_decision")["assignee_user_id"]
+              == uid["on.hm"])
+        act(pid, "appeal_decision", "reject", "appeal not upheld")
+        check("appeal decision recorded", q1("SELECT decision FROM prob_appeals WHERE plan_id=?", pid)["decision"]
+              == "rejected")
+        check("appeal 'no' -> written termination", open_steps(pid) == ["dismissal"])
+        check("termination needs the letter", act(pid, "dismissal") == (False, "letter_missing"))
+        check("only Personnel (or onboarding managers) write the letter",
+              ob.plan_save(pid, {"letter_text": "x"}, U("on.hm")) == (False, "forbidden"))
+        ob.plan_save(pid, {"letter_text": "Demo termination letter"}, U("on.pers"))
+        check("Personnel issues the written termination", act(pid, "dismissal")[0])
+        p = plan(pid)
+        check("plan ends dismissed", p["status"] == "completed" and p["outcome"] == "dismissed", (p["status"],
+                                                                                                    p["outcome"]))
+
+        # ---- confirm path (second joiner, no linked account) -------------------------
+        ok, p2 = ob.plan_create_manual({"employee_id": emp["ON-NEW2"], "start_date": start}, U("on.rec"))
+        ob.record_induction({**base, "employee_id": emp["ON-NEW2"], "acknowledgement": "signed"}, U("on.trn"))
+        ob.plan_save(p2, {"buddy_user_id": uid["on.buddy"], "three_month_plan": "p", "kpis": "k", "training_plan": "t"},
+                     U("on.rec"))
+        guard = 0
+        while open_steps(p2) and open_steps(p2) != ["hm_decision"] and guard < 30:
+            for s in open_steps(p2):
+                tick(p2, s)
+                act(p2, s)
+            guard += 1
+        check("second plan reaches the HM decision", open_steps(p2) == ["hm_decision"], open_steps(p2))
+        act(p2, "hm_decision")
+        check("HM 'yes' -> inform the employee", open_steps(p2) == ["inform_employee"])
+        act(p2, "inform_employee")
+        p = plan(p2)
+        check("plan ends confirmed", p["status"] == "completed" and p["outcome"] == "confirmed")
+
+        # ---- my tasks / my-work / pages -------------------------------------------------
+        ok, p3 = ob.plan_create_manual({"employee_id": emp["ON-HM"], "start_date": start}, U("on.rec"))
+        conn = get_db()
+        it_rows = ob.my_tasks(conn, U("on.it"))
+        conn.close()
+        check("my tasks: IT sees its checklist lines only", it_rows and all(r["owner"] == "it_onboarding"
+                                                                           for r in it_rows))
+        check("/my-work rows for the role", any(w["kind"] == "onboarding_task" for w in ob.work_items(U("on.rec"))))
+        r = plain.post("/hr/onboarding/plans/new", data={"_csrf": "tok", "employee_id": emp["ON-HM"],
+                                                         "start_date": start})
+        check("plain user cannot start a plan (route)", r.status_code == 403)
+        check("plain user: onboarding console redirects or 403",
+              plain.get("/hr/onboarding").status_code in (302, 403))
+        ids = {"pid": pid, "tid": tpl["id"]}
+        bad = []
+        for rule in app.url_map.iter_rules():
+            if not rule.endpoint.startswith("hrm_onboard.") or "GET" not in rule.methods:
+                continue
+            if any(a not in ids for a in rule.arguments):
+                continue
+            url = rule.rule
+            for a in rule.arguments:
+                url = re.sub(r"<(?:int:)?%s>" % a, str(ids[a]), url)
+            for who, cli in (("rec", rec), ("hrm", hrm), ("emp", me)):
+                code = cli.get(url).status_code
+                ok_codes = (200, 302) if who == "rec" else (200, 302, 403)
+                if code not in ok_codes:
+                    bad.append((who, url, code))
+        check("every onboarding page renders (recruiter all, others no 5xx)", not bad, bad)
+        check("probation module untouched: its dashboard still renders", rec.get("/hr/probation/").status_code
+              in (200, 302, 403))
+
+    print(f"\n{'ALL GREEN' if not FAIL else str(len(FAIL)) + ' FAILED'}")
+    return not FAIL
+
+
+if __name__ == "__main__":
+    sys.exit(0 if run() else 1)
