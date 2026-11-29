@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% from "hrm/time/_m.html" import css, tag, csrf %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Attendance devices{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ css() }}{{ lv_head('hrt-dev-map', 'hrt-dev-un') }}{% endblock %}
+{% block content %}
+<div class="hrt">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.time.nav.devices">Attendance devices</h1>
+    <div class="sub" data-i18n="hrm.time.dev.sub">Punch clocks, who each clock user is, and punch imports. A punch is stored once, however many times it is sent.</div>
+  </div>
+</div>
+
+<div class="kpis">
+  <div class="kpi"><b>{{ devs|length }}</b><span data-i18n="hrm.time.dev.k_devices">Devices</span></div>
+  <div class="kpi"><b>{{ maps|length }}</b><span data-i18n="hrm.time.dev.k_mapped">Mapped users</span></div>
+  <div class="kpi"><b>{{ unmapped|length }}</b><span data-i18n="hrm.time.dev.k_unmapped">Unmapped users</span></div>
+  <div class="kpi"><b>{% if token_set %}<span data-i18n="hrm.time.dev.on">On</span>{% else %}<span data-i18n="hrm.time.dev.off">Off</span>{% endif %}</b><span data-i18n="hrm.time.dev.k_api">Agent API</span></div>
+</div>
+{% if not token_set %}<div class="blocked mt-4" role="note"><b data-i18n="hrm.time.dev.api_off_t">Agent API off</b> — <span data-i18n="hrm.time.dev.api_off">The on-site agent cannot send punches until IT sets the TC_HRM_PUNCH_TOKEN environment variable. File import works meanwhile.</span></div>{% endif %}
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.dev.devices">Devices</h3></div>
+  <div class="panel-pad">
+    <ul class="tl">
+    {% for d in devs %}
+      <li><b>{{ d.code }} · {{ d.name }}</b>
+        <span class="muted-s">{{ d.kind }}{% if d.host %} · <bdi dir="ltr">{{ d.host }}:{{ d.port or 4370 }}</bdi>{% endif %} ·
+          <span data-i18n="hrm.time.dev.last_sync">Last sync</span> {{ d.last_sync_at|lt if d.last_sync_at else '—' }}
+          {% if not d.active %} · <span data-i18n="hrm.time.inactive">Inactive</span>{% endif %}</span>
+        {% if can_manage and d.kind == 'zkteco' %}
+        <form method="post" action="{{ url_for('hrm_time.device_sync', dev_id=d.id) }}" class="acts">{{ csrf() }}
+          <button class="btn btn-ghost btn-sm">{% if zk_mode == 'mock' %}<span data-i18n="hrm.time.dev.sync_mock">Pull (mock data)</span>{% else %}<span data-i18n="hrm.time.dev.sync">Pull from device</span>{% endif %}</button></form>
+        {% endif %}</li>
+    {% else %}<li class="muted" data-i18n="hrm.time.dev.none">No devices yet.</li>{% endfor %}
+    </ul>
+    {% if zk_mode == 'mock' %}<p class="muted-s" data-i18n="hrm.time.dev.mock_note">Device pulls are in mock mode (synthetic punches, no network). The cloud cannot reach the factory network; real punches come from the on-site agent or a file.</p>{% endif %}
+    {% if can_manage %}
+    <details class="more"><summary data-i18n="hrm.time.dev.add">Add or edit a device</summary>
+      <form method="post" action="{{ url_for('hrm_time.device_save') }}">{{ csrf() }}
+        <div class="forms">
+          <div class="field"><label for="d-c" data-i18n="hrm.time.col.code">Code</label><input id="d-c" name="code" maxlength="20" required></div>
+          <div class="field"><label for="d-n" data-i18n="hrm.time.dev.name">Name</label><input id="d-n" name="name" maxlength="80" required></div>
+          <div class="field"><label for="d-k" data-i18n="hrm.time.dev.kind">Kind</label><select id="d-k" name="kind">
+            <option value="zkteco">ZKTeco</option><option value="file" data-i18n="hrm.time.dev.kind_file">File only</option><option value="api" data-i18n="hrm.time.dev.kind_api">Agent API</option></select></div>
+          <div class="field"><label for="d-h" data-i18n="hrm.time.dev.host">IP address</label><input id="d-h" name="host" maxlength="80" inputmode="decimal"></div>
+          <div class="field"><label for="d-p" data-i18n="hrm.time.dev.port">Port</label><input id="d-p" type="number" name="port" min="1" max="65535" value="4370"></div>
+        </div>
+        <div class="acts"><button class="btn btn-primary" data-i18n="hrm.time.save">Save</button></div>
+      </form>
+    </details>
+    {% endif %}
+  </div>
+</div>
+
+{% if can_manage and devs %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.dev.import">Import punches from a file</h3></div>
+  <form class="panel-pad" method="post" action="{{ url_for('hrm_time.device_import') }}" enctype="multipart/form-data">{{ csrf() }}
+    <div class="forms">
+      <div class="field"><label for="i-d" data-i18n="hrm.time.dev.device">Device</label><select id="i-d" name="device_id">{% for d in devs %}<option value="{{ d.id }}">{{ d.code }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="i-f" data-i18n="hrm.time.dev.file">File (CSV or Excel)</label><input id="i-f" type="file" name="file" accept=".csv,.xlsx,.xls,.txt" required></div>
+      <div class="field"><button class="btn btn-primary" data-i18n="hrm.time.dev.import_btn">Import</button></div>
+    </div>
+    <p class="muted-s" data-i18n="hrm.time.dev.import_note">Columns: a user (user / enroll / badge / code) and a time (timestamp, or date + time). Times are Cairo time. Days touched are rebuilt.</p>
+  </form>
+</div>
+{% endif %}
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.dev.unmapped">Clock users with no employee</h3><span class="badge-count">{{ unmapped|length }}</span></div>
+  {% if unmapped %}{{ lv_bar('hrt-dev-un', saved=False) }}{% endif %}
+  <div class="panel-pad">
+    {% if unmapped %}
+    <table class="tbl" data-lv-key="hrt-dev-un">
+      <thead><tr><th data-i18n="hrm.time.dev.device">Device</th><th data-i18n="hrm.time.dev.user">Clock user</th>
+        <th data-i18n="hrm.time.dev.punches">Punches</th><th data-i18n="hrm.time.dev.last">Last punch</th><th data-lv-label="Map"></th></tr></thead>
+      <tbody>
+      {% for u in unmapped %}
+      <tr><td>{{ u.device_code }}</td><td data-lv-primary><b>{{ u.device_user }}</b></td><td>{{ u.n }}</td><td>{{ u.last_ts|lt }}</td>
+        <td>{% if can_manage %}<form method="post" action="{{ url_for('hrm_time.device_map') }}" class="acts">{{ csrf() }}
+          <input type="hidden" name="device_id" value="{{ u.device_id }}"><input type="hidden" name="device_user" value="{{ u.device_user }}">
+          <select name="employee_id" required aria-label="Employee"><option value=""></option>{% for e in emps %}<option value="{{ e.id }}">{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select>
+          <button class="btn btn-ghost btn-sm" data-i18n="hrm.time.dev.map">Map</button></form>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<div class="muted" data-i18n="hrm.time.dev.all_mapped">Every clock user is mapped.</div>{% endif %}
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.dev.mapping">Mapping</h3><span class="badge-count">{{ maps|length }}</span></div>
+  {% if maps %}{{ lv_bar('hrt-dev-map', saved=False) }}{% endif %}
+  <div class="panel-pad">
+    {% if maps %}
+    <table class="tbl" data-lv-key="hrt-dev-map">
+      <thead><tr><th data-i18n="hrm.time.dev.device">Device</th><th data-i18n="hrm.time.dev.user">Clock user</th><th data-i18n="hrm.time.col.employee">Employee</th></tr></thead>
+      <tbody>{% for m in maps %}<tr><td>{{ m.device_code }}</td><td data-lv-primary>{{ m.device_user }}</td><td>{{ m.employee_code }} · {{ m.employee_name }}</td></tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="muted" data-i18n="hrm.time.dev.no_map">No clock users mapped yet.</div>{% endif %}
+    {% if can_manage and devs %}
+    <details class="more"><summary data-i18n="hrm.time.dev.map_one">Map a clock user</summary>
+      <form method="post" action="{{ url_for('hrm_time.device_map') }}">{{ csrf() }}
+        <div class="forms">
+          <div class="field"><label for="m-d" data-i18n="hrm.time.dev.device">Device</label><select id="m-d" name="device_id">{% for d in devs %}<option value="{{ d.id }}">{{ d.code }}</option>{% endfor %}</select></div>
+          <div class="field"><label for="m-u" data-i18n="hrm.time.dev.user">Clock user</label><input id="m-u" name="device_user" maxlength="40" required></div>
+          <div class="field"><label for="m-e" data-i18n="hrm.time.col.employee">Employee</label><select id="m-e" name="employee_id" required><option value=""></option>{% for e in emps %}<option value="{{ e.id }}">{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select></div>
+        </div>
+        <div class="acts"><button class="btn btn-primary" data-i18n="hrm.time.dev.map">Map</button></div>
+      </form>
+    </details>
+    {% endif %}
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.dev.batches">Recent batches</h3></div>
+  <div class="panel-pad"><ul class="tl">
+    {% for b in batches %}<li><b>#{{ b.id }} · {{ b.device_code or '—' }} · {{ b.source }}</b>
+      <span class="muted-s">{{ b.created_at|lt }} · {{ b.filename or '' }}</span>
+      <span class="muted-s"><span data-i18n="hrm.time.dev.b_rows">Rows</span> {{ b.rows_total }} · <span data-i18n="hrm.time.dev.b_new">New</span> {{ b.inserted }} ·
+        <span data-i18n="hrm.time.dev.b_dup">Duplicates</span> {{ b.duplicates }} · <span data-i18n="hrm.time.dev.b_unmapped">Unmapped</span> {{ b.unmapped }} · <span data-i18n="hrm.time.dev.b_rejected">Rejected</span> {{ b.rejected }}</span></li>
+    {% else %}<li class="muted" data-i18n="hrm.time.dev.no_batches">No punches received yet.</li>{% endfor %}
+  </ul></div>
+</div>
+</div>
+{% endblock %}

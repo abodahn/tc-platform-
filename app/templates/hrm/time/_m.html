@@ -1,0 +1,66 @@
+{#- Lane B (time & leave) shared bits. -#}
+{% macro css() -%}
+<style>
+  .hrt input, .hrt select, .hrt textarea { font-size: 16px; min-height: 40px; max-width: 100%; }
+  .hrt .btn { min-height: 40px; }
+  .hrt .field textarea { width: 100%; }
+  .hrt .forms { display: grid; gap: 0 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); align-items: end; }
+  .hrt .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .hrt .acts .btn { flex: 0 1 auto; justify-content: center; }
+  .hrt .kpis { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr)); }
+  .hrt .kpi { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); }
+  .hrt .kpi b { display: block; font-size: 22px; line-height: 1.2; }
+  .hrt .kpi span { color: var(--muted); font-size: 13px; }
+  .hrt .blocked { border: 1px solid #b4530940; background: #b4530912; color: var(--ink); border-radius: var(--r-md);
+                  padding: 12px 14px; margin-bottom: 14px; font-size: 14px; }
+  .hrt .blocked b { color: #b45309; }
+  .hrt .tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 14px; }
+  .hrt .tabs a { white-space: nowrap; min-height: 40px; display: inline-flex; align-items: center; padding: 0 14px;
+                 border: 1px solid var(--line); border-radius: 999px; color: var(--ink-2); text-decoration: none; }
+  .hrt .tabs a.on { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  .hrt .tag.t-open, .hrt .tag.t-pending, .hrt .tag.t-late, .hrt .tag.t-blocked { background: #b4530918; color: #b45309; }
+  .hrt .tag.t-rejected, .hrt .tag.t-absent, .hrt .tag.t-absence, .hrt .tag.t-missing_punch { background: #be123c18; color: #be123c; }
+  .hrt .tag.t-approved, .hrt .tag.t-justified, .hrt .tag.t-present, .hrt .tag.t-confirmed, .hrt .tag.t-closed { background: #04785718; color: #047857; }
+  .hrt .tbl-wrap { overflow-x: auto; }
+  .hrt .roster td, .hrt .roster th { white-space: nowrap; text-align: center; }
+  .hrt .roster td:first-child, .hrt .roster th:first-child { text-align: start; position: sticky; inset-inline-start: 0; background: var(--panel); }
+  .hrt details.more > summary { min-height: 40px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+  .hrt .tl { list-style: none; margin: 0; padding: 0; }
+  .hrt .tl li { padding: 10px 0; border-bottom: 1px solid var(--line-2); display: grid; gap: 2px; }
+  .hrt .tl li:last-child { border-bottom: 0; }
+  .hrt .muted-s { color: var(--muted); font-size: 13px; }
+  @media (max-width: 767.98px) {
+    .hrt .acts .btn { flex: 1 1 140px; }
+    .hrt .roster-wrap { display: none; }
+    .hrt .roster-cards { display: block; }
+  }
+  @media (min-width: 768px) { .hrt .roster-cards { display: none; } }
+</style>
+{%- endmacro %}
+
+{% macro tag(prefix, v) -%}
+<span class="tag t-{{ v }}" data-i18n="{{ prefix }}.{{ v }}">{{ (v or '')|replace('_', ' ')|capitalize }}</span>
+{%- endmacro %}
+
+{% macro lname(t, code='') -%}
+{%- if t -%}<span data-loc-en="{{ t.name_en }}" data-loc-ar="{{ t.name_ar or t.name_en }}" data-loc-tr="{{ t.name_tr or t.name_en }}">{{ t.name_en }}</span>
+{%- else -%}{{ code }}{%- endif -%}
+{%- endmacro %}
+
+{% macro blocked(key, text) -%}
+<div class="blocked" role="note"><b data-i18n="hrm.time.blocked.label">Needs HR / Finance confirmation</b> —
+  <span data-i18n="{{ key }}">{{ text }}</span></div>
+{%- endmacro %}
+
+{% macro csrf() -%}<input type="hidden" name="_csrf" value="{{ csrf_token }}">{%- endmacro %}
+
+{% macro nolink() -%}
+<div class="panel"><div class="panel-pad">
+  <p data-i18n="hrm.time.me.nolink">Your sign-in is not linked to a verified employee record yet, so there is nothing to show here. Ask HR to verify your link.</p>
+</div></div>
+{%- endmacro %}
+
+{% macro req_label(r, types) -%}
+{%- if r.kind == 'leave' -%}{{ lname(types.get(r.leave_type), r.leave_type) }}
+{%- else -%}<span data-i18n="hrm.leave.kind.{{ r.kind }}">{{ r.kind|capitalize }}</span>{%- endif -%}
+{%- endmacro %}

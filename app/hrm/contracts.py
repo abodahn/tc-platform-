@@ -77,7 +77,7 @@ def closed_totals(conn, period):
     """Lane C: {employee_id: totals} for a CLOSED period, or None when the period
     is missing or still open (payroll must not run on an open month).
     totals = worked_days, absent_days, unpaid_leave_days, penalties_days (Decimal),
-    late_minutes (int), ot_minutes {category: int}."""
+    late_minutes, early_minutes (int), ot_minutes {category: int}."""
     p = conn.execute("SELECT status FROM hrm_att_periods WHERE period=?", (period,)).fetchone()
     if not p or p["status"] != "closed":
         return None
@@ -86,6 +86,7 @@ def closed_totals(conn, period):
         out[r["employee_id"]] = {
             **{k: days(r[k]) for k in ("worked_days", "absent_days", "unpaid_leave_days", "penalties_days")},
             "late_minutes": int(r["late_minutes"] or 0),
+            "early_minutes": int(dict(r).get("early_minutes") or 0),     # lane B: additive column
             "ot_minutes": {k: int(v) for k, v in json.loads(r["ot_minutes_json"] or "{}").items()},
         }
     return out

@@ -1,0 +1,1394 @@
+"""HR time & leave pages (lane B, plan P2 / deck P2.2), all under /hr.
+
+Self-service (hrm_self, own verified employee only)
+  GET  /hr/me/attendance              my days, roster, exceptions to justify
+  GET  /hr/me/leave                   balances + request + my leave
+  GET  /hr/me/catalogue               the time & leave services
+  GET/POST /hr/me/time-requests/new   one request (leave / permission / justification)
+  GET  /hr/me/time-requests           my requests
+  GET  /hr/me/time-requests/<id>      detail + timeline (owner, their manager, hrm_time_view)
+  POST /hr/me/time-requests/<id>/cancel | /decide
+Direct manager (derived from manager_employee_id, not a role)
+  GET  /hr/team/attendance            today, last 7 days, exceptions, requests waiting for me
+Time & attendance (hrm_time_view; writes hrm_time_manage; confirming BLOCKED values hrm_time_approve)
+  /hr/time/console  /hr/time/roster  /hr/time/devices  /hr/time/overtime  /hr/time/periods  /hr/time/leave-admin
+  exports gated by hrm_data_export and audited
+Device agent
+  POST /hr/api/punches                X-HRM-Punch-Token = env TC_HRM_PUNCH_TOKEN (503 when unset)
+"""
+import csv
+import hmac
+import io
+import json
+import os
+from datetime import date, datetime, timedelta
+
+from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_template, request, url_for
+
+from app import csrf as _csrf
+from app.auth import current_user, login_required, permission_required
+from app.db import get_db, log_audit, utcnow
+from app.hrm import contracts as k, workflow as wf
+from app.hrm.constants import HUB_PERMS
+from app.hrm.time import constants as C, devices as DV, engine as E, ledger as L, requests as R
+from app.security import user_has_permission
+
+bp = Blueprint("hrm_time", __name__, url_prefix="/hr")
+_csrf._EXEMPT.add("hrm_time.api_punches")       # token-authenticated device agent, no session
+
+VIEW, MANAGE, APPROVE, EXPORT = "hrm_time_view", "hrm_time_manage", "hrm_time_approve", "hrm_data_export"
+_WF_ERR = {"not_found": "hrm.msg.not_found", "closed": "hrm.msg.closed", "not_assignee": "hrm.msg.not_assignee",
+           "self_approval": "hrm.msg.self_approval", "reject_not_allowed": "hrm.msg.reject_not_allowed",
+           "reason_required": "hrm.msg.reason_required", "bad_decision": "hrm.msg.bad_decision"}
+
+
+def _need(*perms):
+    if not any(user_has_permission(current_user(), p) for p in perms):
+        abort(403)
+
+
+def _err(code):
+    return f"hrm.leave.err.{code}"
+
+
+def _audit(action, detail):
+    try:
+        log_audit((current_user() or {}).get("username"), action, detail, request.remote_addr or "")
+    except Exception:
+        pass
+
+
+def _date_arg(name, default):
+    return E.as_date(request.values.get(name)) or default
+
+
+def _period_arg(default=None):
+    p = (request.values.get("period") or "").strip()
+    return p if E.valid_period(p) else (default or E.period_of(E.today()))
+
+
+def _ctx(conn):
+    return {"leave_types": R.leave_types(conn), "today": E.today(),
+            "can_manage": user_has_permission(current_user(), MANAGE),
+            "can_approve": user_has_permission(current_user(), APPROVE),
+            "can_export": user_has_permission(current_user(), EXPORT)}
+
+
+def _names(types):
+    return {t["code"]: t for t in types}
+
+
+def _me_or_none():
+    return R.my_employee(current_user())
+
+
+def _is_self(emp_id):
+    """Segregation of duties: T&A never decides about their own employee record."""
+    me = _me_or_none()
+    return bool(me and emp_id is not None and me["id"] == emp_id)
+
+
+# =============================================================================================
+# Self-service
+# =============================================================================================
+@bp.route("/me/attendance")
+@login_required
+@permission_required("hrm_self", VIEW)
+def me_attendance():
+    me = _me_or_none()
+    conn = get_db()
+    try:
+        ctx = _ctx(conn)
+        if not me:
+            return render_template("hrm/time/me_attendance.html", me=None, active="hrm_me_attendance", **ctx)
+        t = E.today()
+        days = [dict(r) for r in conn.execute(
+            "SELECT * FROM ppl_attendance WHERE employee_id=? AND work_date>=? ORDER BY work_date DESC",
+            (me["id"], (t - timedelta(days=31)).isoformat())).fetchall()]
+        excs = [dict(r) for r in conn.execute(
+            "SELECT * FROM hrm_att_exceptions WHERE employee_id=? AND work_date>=? ORDER BY work_date DESC",
+            (me["id"], (t - timedelta(days=62)).isoformat())).fetchall()]
+        shs = E.shifts(conn)
+        plan = []
+        for i in range(14):
+            d = t + timedelta(days=i)
+            st, sh = E.day_plan(conn, d, [me], shs=shs)[me["id"]]
+            plan.append({"date": d, "status": st, "shift": sh})
+        reqs = [r for r in R.list_requests(conn, [me["id"]]) if r["kind"] != "leave"][:30]
+        return render_template("hrm/time/me_attendance.html", me=me, days=days, excs=excs, plan=plan,
+                               reqs=reqs, active="hrm_me_attendance", **ctx)
+    finally:
+        conn.close()
+
+
+@bp.route("/me/leave")
+@login_required
+@permission_required("hrm_self", VIEW)
+def me_leave():
+    me = _me_or_none()
+    conn = get_db()
+    try:
+        ctx = _ctx(conn)
+        if not me:
+            return render_template("hrm/time/me_leave.html", me=None, active="hrm_me_leave", **ctx)
+        year = request.args.get("year", type=int) or E.today().year
+        return render_template("hrm/time/me_leave.html", me=me, year=year,
+                               balances=R.balances(conn, me["id"], year),
+                               reqs=[r for r in R.list_requests(conn, [me["id"]]) if r["kind"] == "leave"],
+                               types=_names(ctx["leave_types"]), active="hrm_me_leave", **ctx)
+    finally:
+        conn.close()
+
+
+@bp.route("/me/catalogue")
+@login_required
+@permission_required("hrm_self", VIEW)
+def catalogue():
+    conn = get_db()
+    try:
+        return render_template("hrm/time/catalogue.html", items=R.catalogue(conn), me=_me_or_none(),
+                               active="hrm_me_requests", **_ctx(conn))
+    finally:
+        conn.close()
+
+
+@bp.route("/me/time-requests")
+@login_required
+@permission_required("hrm_self", VIEW)
+def my_requests():
+    me = _me_or_none()
+    conn = get_db()
+    try:
+        ctx = _ctx(conn)
+        rows = R.list_requests(conn, [me["id"]]) if me else []
+        return render_template("hrm/time/requests.html", me=me, rows=rows, types=_names(ctx["leave_types"]),
+                               active="hrm_me_requests", **ctx)
+    finally:
+        conn.close()
+
+
+@bp.route("/me/time-requests/new", methods=["GET", "POST"])
+@login_required
+@permission_required("hrm_self", MANAGE)
+def request_new():
+    user = current_user()
+    conn = get_db()
+    try:
+        ctx = _ctx(conn)
+        on_behalf = None
+        emp_id = request.values.get("employee_id", type=int)
+        me = _me_or_none()
+        if emp_id and (not me or emp_id != me["id"]):
+            _need(MANAGE)                           # T&A records for someone else
+            r = conn.execute("SELECT * FROM prob_employees WHERE id=? AND COALESCE(is_deleted,0)=0",
+                             (emp_id,)).fetchone()
+            if not r:
+                abort(404)
+            on_behalf = dict(r)
+        emp = on_behalf or me
+        exc = None
+        if request.values.get("exception_id", type=int) and emp:
+            exc = conn.execute("SELECT * FROM hrm_att_exceptions WHERE id=? AND employee_id=?",
+                               (request.values.get("exception_id", type=int), emp["id"])).fetchone()
+        balances = R.balances(conn, emp["id"], E.today().year) if emp else []
+    finally:
+        conn.close()
+    if request.method == "POST":
+        if not emp:
+            abort(403)
+        rid, err = R.submit(user, emp, request.form, on_behalf=bool(on_behalf))
+        if err:
+            flash(_err(err), "error")
+        else:
+            flash("hrm.leave.msg.submitted", "success")
+            return redirect(url_for("hrm_time.request_detail", rid=rid))
+    kind = request.values.get("kind") or ("justification" if exc else "leave")
+    return render_template("hrm/time/request_new.html", me=me, emp=emp, on_behalf=on_behalf, exc=exc,
+                           kind=kind if kind in C.REQ_KINDS else "leave",
+                           leave_type=request.values.get("leave_type") or "annual", balances=balances,
+                           form=request.form, active="hrm_me_requests", **ctx)
+
+
+def _load_visible(rid):
+    conn = get_db()
+    try:
+        r = R.get_request(conn, rid)
+        # an active delegate (hrm_delegations) holds the task: they may open what they decide
+        if not r or not (R.can_see_employee(conn, current_user(), r["employee_id"])
+                         or R.open_task_for(current_user(), r["wf_instance_id"])):
+            abort(404)                      # someone else's request does not exist for you
+        return r
+    finally:
+        conn.close()
+
+
+@bp.route("/me/time-requests/<int:rid>")
+@login_required
+@permission_required(*HUB_PERMS)
+def request_detail(rid):
+    r = _load_visible(rid)
+    user = current_user()
+    conn = get_db()
+    try:
+        ctx = _ctx(conn)
+        exc = conn.execute("SELECT * FROM hrm_att_exceptions WHERE id=?", (r["exception_id"],)).fetchone() \
+            if r["exception_id"] else None
+        hist = wf.history(r["wf_instance_id"]) if r["wf_instance_id"] else []
+        task = R.open_task_for(user, r["wf_instance_id"])
+        open_tasks = [dict(t) for t in conn.execute(
+            "SELECT t.*, u.full_name FROM hrm_wf_tasks t LEFT JOIN users u ON u.id=t.assignee_user_id "
+            "WHERE t.instance_id=? AND t.status='open'", (r["wf_instance_id"] or 0,)).fetchall()]
+        return render_template("hrm/time/request_detail.html", r=r, exc=exc, hist=hist, task=task,
+                               open_tasks=open_tasks, types=_names(ctx["leave_types"]),
+                               mine=r["requested_by"] == user["id"], active="hrm_me_requests", **ctx)
+    finally:
+        conn.close()
+
+
+@bp.route("/me/time-requests/<int:rid>/cancel", methods=["POST"])
+@login_required
+@permission_required(*HUB_PERMS)
+def request_cancel(rid):
+    _load_visible(rid)
+    err = R.cancel(current_user(), rid)
+    flash(_err(err) if err else "hrm.leave.msg.cancelled", "error" if err else "success")
+    return redirect(url_for("hrm_time.request_detail", rid=rid))
+
+
+@bp.route("/me/time-requests/<int:rid>/shorten", methods=["POST"])
+@login_required
+@permission_required(*HUB_PERMS)
+def request_shorten(rid):
+    _load_visible(rid)
+    err = R.shorten(current_user(), rid, request.form.get("end_date"), request.form.get("reason"))
+    flash(_err(err) if err else "hrm.leave.msg.shortened", "error" if err else "success")
+    return redirect(url_for("hrm_time.request_detail", rid=rid))
+
+
+@bp.route("/me/time-requests/<int:rid>/revoke", methods=["POST"])
+@login_required
+@permission_required(*HUB_PERMS)
+def request_revoke(rid):
+    _load_visible(rid)
+    err = R.revoke(current_user(), rid, request.form.get("reason"))
+    flash(_err(err) if err else "hrm.leave.msg.revoked", "error" if err else "success")
+    return redirect(url_for("hrm_time.request_detail", rid=rid))
+
+
+@bp.route("/me/time-requests/<int:rid>/decide", methods=["POST"])
+@login_required
+@permission_required(*HUB_PERMS)
+def request_decide(rid):
+    r = _load_visible(rid)
+    task = R.open_task_for(current_user(), r["wf_instance_id"])
+    if not task:
+        flash("hrm.msg.not_assignee", "error")
+    else:
+        dec = request.form.get("decision")
+        res = wf.act(task["id"], current_user(), dec, request.form.get("reason"))
+        flash(("hrm.msg.approved" if dec == "approve" else "hrm.msg.rejected") if res["ok"]
+              else _WF_ERR.get(res["error"], "hrm.msg.save_failed"), "success" if res["ok"] else "error")
+    nxt = request.form.get("next")
+    return redirect(url_for("hrm_time.team") if nxt == "team" else url_for("hrm_time.request_detail", rid=rid))
+
+
+# =============================================================================================
+# Direct manager
+# =============================================================================================
+@bp.route("/team/attendance")  # /hr/team is lane A's direct-reports page
+@login_required
+@permission_required(*HUB_PERMS)
+def team():
+    me = _me_or_none()
+    user = current_user()
+    conn = get_db()
+    try:
+        ctx = _ctx(conn)
+        members = R.team(conn, me["id"]) if me else []
+        ids = [m["id"] for m in members]
+        t = E.today()
+        today_rows, counts = [], {"in": 0, "late": 0, "absent": 0, "leave": 0, "off": 0, "waiting": 0}
+        week, excs, waiting = {}, [], []
+        if members:
+            st = E.settings(conn)
+            plan = E.day_plan(conn, t, members)
+            leave = E.approved_leave(conn, t, t, set(ids))
+            pun = E.punches_between(conn, datetime(t.year, t.month, t.day) - timedelta(hours=12),
+                                    datetime(t.year, t.month, t.day) + timedelta(hours=36), set(ids))
+            perms = E.permissions_on(conn, t)
+            for m in members:
+                status, sh = plan[m["id"]]
+                ev = E.evaluate(t, status, sh, pun.get(m["id"], []), st, leave.get((m["id"], t.isoformat())),
+                                perms.get(m["id"], ()))
+                s = ev["status"] or ("waiting" if status == "planned" else status)
+                key = {"present": "in", "late": "late", "absent": "absent", "leave": "leave",
+                       "off": "off", "holiday": "off"}.get(s, "waiting")
+                counts[key] += 1
+                today_rows.append({"e": m, "status": s, "shift": sh, "ev": ev})
+            ph = ",".join("?" * len(ids))
+            for r in conn.execute(f"SELECT employee_id, work_date, status FROM ppl_attendance WHERE employee_id IN ({ph}) "
+                                  "AND work_date>=? AND work_date<?",
+                                  ids + [(t - timedelta(days=7)).isoformat(), t.isoformat()]).fetchall():
+                week[(r["employee_id"], r["work_date"])] = r["status"]
+            excs = [dict(r) for r in conn.execute(
+                f"SELECT x.*, e.employee_code, e.employee_name FROM hrm_att_exceptions x JOIN prob_employees e "
+                f"ON e.id=x.employee_id WHERE x.employee_id IN ({ph}) AND x.status IN ('open','requested','rejected') "
+                "AND x.work_date>=? ORDER BY x.work_date DESC LIMIT 100",
+                ids + [(t - timedelta(days=31)).isoformat()]).fetchall()]
+        mine = {tk["instance_id"]: tk for tk in wf.pending_for(user) if tk["process_key"] == R.PROCESS}
+        if mine:
+            ph2 = ",".join("?" * len(mine))
+            waiting = [dict(r) for r in conn.execute(R._REQ_SQL + f"WHERE r.wf_instance_id IN ({ph2}) ORDER BY r.id",
+                                                     list(mine)).fetchall()]
+            for w in waiting:
+                w["task"] = mine[w["wf_instance_id"]]
+        days7 = [t - timedelta(days=i) for i in range(7, 0, -1)]
+        return render_template("hrm/time/team.html", me=me, members=members, today_rows=today_rows, counts=counts,
+                               week=week, days7=days7, excs=excs, waiting=waiting,
+                               types=_names(ctx["leave_types"]), active="hrm_team", **ctx)
+    finally:
+        conn.close()
+
+
+# =============================================================================================
+# Time & attendance console
+# =============================================================================================
+@bp.route("/time/console")
+@login_required
+@permission_required(VIEW)
+def console():
+    d = _date_arg("d", E.today() - timedelta(days=1))
+    status = request.args.get("status") or "open"
+    kind = request.args.get("kind") or ""
+    conn = get_db()
+    try:
+        ctx = _ctx(conn)
+        counts = {r["status"]: r["c"] for r in conn.execute(
+            "SELECT status, COUNT(*) AS c FROM ppl_attendance WHERE work_date=? GROUP BY status",
+            (d.isoformat(),)).fetchall()}
+        sql = ("SELECT x.*, e.employee_code, e.employee_name, e.department FROM hrm_att_exceptions x "
+               "JOIN prob_employees e ON e.id=x.employee_id WHERE x.work_date>=? AND x.work_date<=?")
+        args = [(d - timedelta(days=6)).isoformat(), d.isoformat()]
+        if status in C.EXC_STATUSES:
+            sql += " AND x.status=?"
+            args.append(status)
+        if kind in C.EXC_KINDS:
+            sql += " AND x.kind=?"
+            args.append(kind)
+        excs = [dict(r) for r in conn.execute(sql + " ORDER BY x.work_date DESC, e.employee_code LIMIT 300", args)]
+        days = [dict(r) for r in conn.execute(
+            "SELECT a.*, e.employee_code, e.employee_name, e.department FROM ppl_attendance a JOIN prob_employees e "
+            "ON e.id=a.employee_id WHERE a.work_date=? ORDER BY e.employee_code LIMIT 500", (d.isoformat(),))]
+        pending = R.list_requests(conn, status="pending", limit=100)
+        emps = E.employees(conn)
+        closed = E.is_closed(conn, E.period_of(d))
+        return render_template("hrm/time/console.html", d=d, counts=counts, excs=excs, days=days, pending=pending,
+                               emps=emps, f_status=status, f_kind=kind, closed=closed, export_from=d - timedelta(days=30),
+                               types=_names(ctx["leave_types"]), active="hrm_time_console", **ctx)
+    finally:
+        conn.close()
+
+
+@bp.route("/time/console/build", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def console_build():
+    a = E.as_date(request.form.get("from_date")) or (E.today() - timedelta(days=1))
+    b = E.as_date(request.form.get("to_date")) or a
+    if b < a or (b - a).days > 62:
+        flash(_err("range_too_long"), "error")
+        return redirect(url_for("hrm_time.console", d=a.isoformat()))
+    conn = get_db()
+    try:
+        out = E.build_range(conn, a, b, by=current_user().get("username"))
+        R.bell_new_exceptions(conn, out["new_exceptions"])
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    _audit("hrm_time_build", f"{a}..{b}: {out['days']} days, {out['exceptions']} new exceptions")
+    flash("hrm.time.msg.built_closed" if out["closed_days"] else "hrm.time.msg.built", "success")
+    return redirect(url_for("hrm_time.console", d=b.isoformat()))
+
+
+@bp.route("/time/exceptions/<int:xid>/waive", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def exception_waive(xid):
+    reason = (request.form.get("reason") or "").strip()[:500]
+    conn = get_db()
+    try:
+        x = conn.execute("SELECT * FROM hrm_att_exceptions WHERE id=?", (xid,)).fetchone()
+        if not x:
+            abort(404)
+        if not reason:
+            flash(_err("reason_required"), "error")
+        elif _is_self(x["employee_id"]):
+            flash("hrm.msg.self_approval", "error")
+        elif E.is_closed(conn, E.period_of(x["work_date"])):
+            flash(_err("period_closed"), "error")
+        elif x["status"] not in ("open", "rejected"):
+            flash(_err("exception_handled"), "error")
+        else:
+            conn.execute("UPDATE hrm_att_exceptions SET status='waived', note=?, decided_by=?, updated_at=? WHERE id=?",
+                         (reason, current_user().get("username"), utcnow(), xid))
+            conn.commit()
+            _audit("hrm_time_exception_waive", f"exception {xid}: {reason}")
+            flash("hrm.time.msg.waived", "success")
+        return redirect(url_for("hrm_time.console", d=x["work_date"]))
+    finally:
+        conn.close()
+
+
+@bp.route("/time/attendance.csv")
+@login_required
+@permission_required(VIEW)
+def attendance_csv():
+    _need(EXPORT)
+    a = _date_arg("from_date", E.today() - timedelta(days=30))
+    b = _date_arg("to_date", E.today())
+    conn = get_db()
+    try:
+        rows = conn.execute("SELECT e.employee_code, e.employee_name, a.work_date, a.status, a.check_in, a.check_out, "
+                            "a.worked_minutes, a.late_minutes, a.early_minutes, a.ot_hours FROM ppl_attendance a "
+                            "JOIN prob_employees e ON e.id=a.employee_id WHERE a.work_date>=? AND a.work_date<=? "
+                            "ORDER BY a.work_date, e.employee_code", (a.isoformat(), b.isoformat())).fetchall()
+    finally:
+        conn.close()
+    _audit("hrm_data_export", f"attendance {a}..{b}: {len(rows)} rows")
+    return _csv("attendance_%s_%s.csv" % (a, b),
+                ["employee_code", "employee_name", "work_date", "status", "check_in", "check_out",
+                 "worked_minutes", "late_minutes", "early_minutes", "ot_hours"], [list(r.values()) if isinstance(r, dict)
+                                                                                    else list(r) for r in rows])
+
+
+def _csv(name, head, rows):
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(head)
+    for r in rows:
+        w.writerow(["'" + str(v) if isinstance(v, str) and v[:1] in "=+-@" else v for v in r])
+    return Response("﻿" + buf.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f"attachment; filename={name}"})
+
+
+# =============================================================================================
+# Roster: shifts, patterns, assignments
+# =============================================================================================
+@bp.route("/time/roster")
+@login_required
+@permission_required(VIEW)
+def roster():
+    start = _date_arg("week", E.today())
+    start = start - timedelta(days=(start.weekday() - 5) % 7)       # weeks start on Saturday
+    days = [start + timedelta(days=i) for i in range(7)]
+    dept = request.args.get("dept") or ""
+    conn = get_db()
+    try:
+        ctx = _ctx(conn)
+        emps = [e for e in E.employees(conn) if not dept or (e["department"] or "") == dept]
+        shs = E.shifts(conn)
+        grid = {}
+        for r in conn.execute("SELECT * FROM hrm_roster WHERE work_date>=? AND work_date<=?",
+                              (days[0].isoformat(), days[-1].isoformat())).fetchall():
+            grid[(r["employee_id"], r["work_date"])] = dict(r)
+        pats = [dict(r) for r in conn.execute("SELECT * FROM hrm_shift_patterns ORDER BY code").fetchall()]
+        for p in pats:
+            p["cycle"] = json.loads(p["cycle_json"] or "[]")
+        depts = sorted({e["department"] for e in E.employees(conn) if e["department"]})
+        edit = shs.get(request.args.get("edit", type=int))
+        return render_template("hrm/time/roster.html", days=days, emps=emps[:300], more=len(emps) > 300,
+                               shifts=list(shs.values()), shift_map=shs, grid=grid, patterns=pats, depts=depts,
+                               dept=dept, edit=edit, prev=days[0] - timedelta(days=7),
+                               purge_n=request.args.get("purge_n", type=int),
+                               nxt=days[0] + timedelta(days=7), active="hrm_time_roster", **ctx)
+    finally:
+        conn.close()
+
+
+@bp.route("/time/shifts", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def shift_save():
+    f = request.form
+    code = (f.get("code") or "").strip().upper()[:20]
+    name = (f.get("name_en") or "").strip()[:80]
+    try:
+        E.hhmm(f.get("start_time"))
+        E.hhmm(f.get("end_time"))
+        brk = max(0, int(f.get("break_minutes") or 0))
+        gl = int(f["grace_late"]) if (f.get("grace_late") or "").strip() else None
+        ge = int(f["grace_early"]) if (f.get("grace_early") or "").strip() else None
+    except (ValueError, TypeError):
+        flash(_err("bad_time"), "error")
+        return redirect(url_for("hrm_time.roster"))
+    if not code or not name:
+        flash("hrm.msg.name_required", "error")
+        return redirect(url_for("hrm_time.roster"))
+    sid = f.get("id", type=int)
+    conn = get_db()
+    try:
+        dup = conn.execute("SELECT id FROM hrm_shifts WHERE code=?", (code,)).fetchone()
+        if dup and dup["id"] != sid:
+            flash("hrm.msg.duplicate", "error")
+            return redirect(url_for("hrm_time.roster"))
+        vals = (code, name, (f.get("name_ar") or "").strip()[:80] or None, (f.get("name_tr") or "").strip()[:80] or None,
+                f.get("start_time")[:5], f.get("end_time")[:5], brk, 1 if f.get("is_night") else 0, gl, ge,
+                0 if f.get("active") == "0" else 1, utcnow())
+        if sid:
+            conn.execute("UPDATE hrm_shifts SET code=?, name_en=?, name_ar=?, name_tr=?, start_time=?, end_time=?, "
+                         "break_minutes=?, is_night=?, grace_late=?, grace_early=?, active=?, updated_at=? WHERE id=?",
+                         vals + (sid,))
+        else:
+            conn.execute("INSERT INTO hrm_shifts (code, name_en, name_ar, name_tr, start_time, end_time, break_minutes, "
+                         "is_night, grace_late, grace_early, active, updated_at, created_at) VALUES "
+                         "(?,?,?,?,?,?,?,?,?,?,?,?,?)", vals + (utcnow(),))
+        conn.commit()
+    finally:
+        conn.close()
+    _audit("hrm_time_shift_save", code)
+    flash("hrm.msg.saved", "success")
+    return redirect(url_for("hrm_time.roster"))
+
+
+@bp.route("/time/patterns", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def pattern_save():
+    f = request.form
+    code = (f.get("code") or "").strip().upper()[:20]
+    anchor = E.as_date(f.get("anchor_date"))
+    cycle = [c.strip().upper() for c in (f.get("cycle") or "").replace(";", ",").split(",") if c.strip()]
+    conn = get_db()
+    try:
+        known = {s["code"] for s in E.shifts(conn).values()}
+        if not code or not anchor or not cycle or len(cycle) > 62 or any(c not in known and c != "OFF" for c in cycle):
+            flash(_err("bad_pattern"), "error")
+            return redirect(url_for("hrm_time.roster"))
+        if conn.execute("SELECT id FROM hrm_shift_patterns WHERE code=?", (code,)).fetchone():
+            conn.execute("UPDATE hrm_shift_patterns SET name_en=?, cycle_json=?, anchor_date=? WHERE code=?",
+                         ((f.get("name_en") or code)[:80], json.dumps(cycle), anchor.isoformat(), code))
+        else:
+            conn.execute("INSERT INTO hrm_shift_patterns (code, name_en, cycle_json, anchor_date, active, created_at) "
+                         "VALUES (?,?,?,?,1,?)", (code, (f.get("name_en") or code)[:80], json.dumps(cycle),
+                                                  anchor.isoformat(), utcnow()))
+        conn.commit()
+    finally:
+        conn.close()
+    _audit("hrm_time_pattern_save", code)
+    flash("hrm.msg.saved", "success")
+    return redirect(url_for("hrm_time.roster"))
+
+
+def _assign(conn, emp_ids, a, b, value_for, policy, by):
+    """value_for(day) -> (status, shift_id) | None. policy: skip / overwrite. Closed months refused."""
+    n = {"written": 0, "skipped": 0, "closed": 0}
+    now = utcnow()
+    d = a
+    while d <= b:
+        if E.is_closed(conn, E.period_of(d)):
+            n["closed"] += 1
+            d += timedelta(days=1)
+            continue
+        v = value_for(d)
+        if v:
+            have = {r["employee_id"] for r in conn.execute("SELECT employee_id FROM hrm_roster WHERE work_date=?",
+                                                           (d.isoformat(),)).fetchall()}
+            for e in emp_ids:
+                if e in have:
+                    if policy != "overwrite":
+                        n["skipped"] += 1
+                        continue
+                    conn.execute("UPDATE hrm_roster SET shift_id=?, status=?, source=?, updated_at=? "
+                                 "WHERE employee_id=? AND work_date=?", (v[1], v[0], v[2], now, e, d.isoformat()))
+                else:
+                    conn.execute("INSERT INTO hrm_roster (employee_id, work_date, shift_id, status, source, created_by, "
+                                 "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                                 (e, d.isoformat(), v[1], v[0], v[2], by, now, now))
+                n["written"] += 1
+        d += timedelta(days=1)
+    return n
+
+
+def _target_emps(conn, form):
+    ids = [int(x) for x in form.getlist("employee_id") if str(x).isdigit()]
+    dept = form.get("dept") or ""
+    emps = E.employees(conn)
+    if ids:
+        ok = {e["id"] for e in emps}
+        return [i for i in ids if i in ok]
+    return [e["id"] for e in emps if not dept or (e["department"] or "") == dept]
+
+
+@bp.route("/time/roster/assign", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def roster_assign():
+    f = request.form
+    a, b = E.as_date(f.get("from_date")), E.as_date(f.get("to_date") or f.get("from_date"))
+    if not a or not b or b < a or (b - a).days > 92:
+        flash(_err("dates_required"), "error")
+        return redirect(url_for("hrm_time.roster"))
+    conn = get_db()
+    try:
+        shs = E.shifts(conn)
+        emp_ids = _target_emps(conn, f)
+        if f.get("mode") == "pattern":
+            p = conn.execute("SELECT * FROM hrm_shift_patterns WHERE id=?", (f.get("pattern_id", type=int),)).fetchone()
+            if not p:
+                flash(_err("bad_pattern"), "error")
+                return redirect(url_for("hrm_time.roster"))
+            cycle, anchor = json.loads(p["cycle_json"]), E.as_date(p["anchor_date"])
+            by_code = {s["code"]: s["id"] for s in shs.values()}
+            wk, hol = E.calendar(conn)
+
+            def value_for(d):
+                c = cycle[(d - anchor).days % len(cycle)]
+                if d.isoformat() in hol:
+                    return ("holiday", None, "pattern")
+                return ("off", None, "pattern") if c == "OFF" else ("planned", by_code.get(c), "pattern")
+        else:
+            sid = f.get("shift_id", type=int)
+            off = f.get("shift_id") == "off"
+            if not off and sid not in shs:
+                flash(_err("bad_pattern"), "error")
+                return redirect(url_for("hrm_time.roster"))
+
+            def value_for(d):
+                return ("off", None, "manual") if off else ("planned", sid, "manual")
+        n = _assign(conn, emp_ids, a, b, value_for, f.get("policy") or "skip", current_user().get("username"))
+        conn.commit()
+    finally:
+        conn.close()
+    _audit("hrm_time_roster_assign", f"{a}..{b} {len(emp_ids)} employees: {n}")
+    flash("hrm.time.msg.roster_closed" if n["closed"] else "hrm.time.msg.roster_saved", "success")
+    return redirect(url_for("hrm_time.roster", week=a.isoformat(), dept=f.get("dept") or None))
+
+
+@bp.route("/time/roster/purge", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def roster_purge():
+    a, b = E.as_date(request.form.get("from_date")), E.as_date(request.form.get("to_date"))
+    if not a or not b or b < a or (b - a).days > 366:
+        flash(_err("dates_required"), "error")
+        return redirect(url_for("hrm_time.roster"))
+    commit = bool(request.form.get("commit"))
+    conn = get_db()
+    try:
+        n = E.purge_roster_outside_employment(conn, a, b, dry_run=not commit)
+        conn.commit()
+    finally:
+        conn.close()
+    if commit:
+        _audit("hrm_time_roster_purge", f"{a}..{b}: {n} rows outside employment removed")
+    flash("hrm.time.msg.purge_done" if commit else "hrm.time.msg.purge_preview", "success")
+    return redirect(url_for("hrm_time.roster", week=a.isoformat(), purge_n=n))
+
+
+# =============================================================================================
+# Devices, mapping, file import, the agent API
+# =============================================================================================
+@bp.route("/time/devices")
+@login_required
+@permission_required(VIEW)
+def devices():
+    conn = get_db()
+    try:
+        devs = [dict(r) for r in conn.execute("SELECT * FROM hrm_devices ORDER BY code").fetchall()]
+        maps = [dict(r) for r in conn.execute(
+            "SELECT m.*, d.code AS device_code, e.employee_code, e.employee_name FROM hrm_device_users m "
+            "JOIN hrm_devices d ON d.id=m.device_id LEFT JOIN prob_employees e ON e.id=m.employee_id "
+            "ORDER BY d.code, m.device_user LIMIT 1000").fetchall()]
+        unmapped = [dict(r) for r in conn.execute(
+            "SELECT p.device_id, d.code AS device_code, p.device_user, COUNT(*) AS n, MAX(p.ts) AS last_ts "
+            "FROM hrm_punches p JOIN hrm_devices d ON d.id=p.device_id WHERE p.employee_id IS NULL "
+            "GROUP BY p.device_id, d.code, p.device_user ORDER BY d.code, p.device_user LIMIT 300").fetchall()]
+        batches = [dict(r) for r in conn.execute(
+            "SELECT b.*, d.code AS device_code FROM hrm_punch_batches b LEFT JOIN hrm_devices d ON d.id=b.device_id "
+            "ORDER BY b.id DESC LIMIT 20").fetchall()]
+        return render_template("hrm/time/devices.html", devs=devs, maps=maps, unmapped=unmapped, batches=batches,
+                               emps=E.employees(conn), token_set=bool(os.environ.get("TC_HRM_PUNCH_TOKEN")),
+                               zk_mode="mock" if DV.ZKTecoAdapter().mock else "device", active="hrm_time_devices",
+                               **_ctx(conn))
+    finally:
+        conn.close()
+
+
+@bp.route("/time/devices/save", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def device_save():
+    f = request.form
+    code = (f.get("code") or "").strip().upper()[:20]
+    name = (f.get("name") or "").strip()[:80]
+    kind = f.get("kind") if f.get("kind") in C.DEVICE_KINDS else "zkteco"
+    if not code or not name:
+        flash("hrm.msg.name_required", "error")
+        return redirect(url_for("hrm_time.devices"))
+    conn = get_db()
+    try:
+        port = f.get("port", type=int)
+        if conn.execute("SELECT id FROM hrm_devices WHERE code=?", (code,)).fetchone():
+            conn.execute("UPDATE hrm_devices SET name=?, kind=?, host=?, port=?, active=? WHERE code=?",
+                         (name, kind, (f.get("host") or "").strip()[:80] or None, port,
+                          0 if f.get("active") == "0" else 1, code))
+        else:
+            conn.execute("INSERT INTO hrm_devices (code, name, kind, host, port, active, created_at) "
+                         "VALUES (?,?,?,?,?,1,?)", (code, name, kind, (f.get("host") or "").strip()[:80] or None,
+                                                    port, utcnow()))
+        conn.commit()
+    finally:
+        conn.close()
+    _audit("hrm_time_device_save", code)
+    flash("hrm.msg.saved", "success")
+    return redirect(url_for("hrm_time.devices"))
+
+
+@bp.route("/time/devices/map", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def device_map():
+    f = request.form
+    conn = get_db()
+    try:
+        dev = conn.execute("SELECT id FROM hrm_devices WHERE id=?", (f.get("device_id", type=int),)).fetchone()
+        emp = conn.execute("SELECT id FROM prob_employees WHERE id=? AND COALESCE(is_deleted,0)=0",
+                           (f.get("employee_id", type=int),)).fetchone()
+        if not dev or not emp or not DV.map_user(conn, dev["id"], f.get("device_user"), emp["id"],
+                                                 current_user().get("username")):
+            flash(_err("map_failed"), "error")
+        else:
+            # the punches stored while unmapped now belong to someone: rebuild those days
+            linked = {(r["employee_id"], r["ts"]) for r in conn.execute(
+                "SELECT employee_id, ts FROM hrm_punches WHERE device_id=? AND device_user=?",
+                (dev["id"], str(f.get("device_user") or "").strip()[:40])).fetchall()}
+            _rebuild_after_ingest(conn, {"days": linked}, current_user().get("username"))
+            conn.commit()
+            _audit("hrm_time_device_map", f"device {dev['id']} user {f.get('device_user')} -> employee {emp['id']}")
+            flash("hrm.time.msg.mapped", "success")
+    finally:
+        conn.close()
+    return redirect(url_for("hrm_time.devices"))
+
+
+def _rebuild_after_ingest(conn, c, by):
+    """Rebuild the Cairo days the new punches touch (the day before too: a night shift)."""
+    days = {}
+    for emp, ts in c["days"]:
+        d = E.utc_to_local(ts).date()
+        for dd in (d - timedelta(days=1), d):
+            if dd <= E.today():
+                days.setdefault(dd, set()).add(emp)
+    new = []
+    for d in sorted(days):              # every touched day (a closed month answers 'closed' at once)
+        r = E.build_day(conn, d, days[d], by)
+        new += r.get("new_exceptions") or []
+    R.bell_new_exceptions(conn, new)
+
+
+@bp.route("/time/devices/import", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def device_import():
+    from app import tabular
+    f = request.files.get("file")
+    conn = get_db()
+    try:
+        dev = conn.execute("SELECT * FROM hrm_devices WHERE id=?", (request.form.get("device_id", type=int),)).fetchone()
+        if not dev or not f:
+            flash(_err("file_required"), "error")
+            return redirect(url_for("hrm_time.devices"))
+        try:
+            rows = DV.rows_from_grid(tabular.read_grid(f)[0])
+        except Exception:
+            rows = None
+        if rows is None:
+            flash(_err("file_unreadable"), "error")
+            return redirect(url_for("hrm_time.devices"))
+        c = DV.ingest(conn, dict(dev), rows, "import", current_user().get("username"), (f.filename or "")[:120])
+        _rebuild_after_ingest(conn, c, current_user().get("username"))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    _audit("hrm_time_punch_import", f"device {dev['code']}: {c['inserted']} new, {c['duplicates']} dup, "
+                                    f"{c['unmapped']} unmapped, {c['rejected']} rejected")
+    flash("hrm.time.msg.imported", "success")
+    return redirect(url_for("hrm_time.devices"))
+
+
+@bp.route("/time/devices/<int:dev_id>/sync", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def device_sync(dev_id):
+    conn = get_db()
+    try:
+        dev = conn.execute("SELECT * FROM hrm_devices WHERE id=?", (dev_id,)).fetchone()
+        if not dev:
+            abort(404)
+        ad = DV.ZKTecoAdapter(mapped_users=list(DV.mapping(conn, dev_id)))
+        try:
+            rows = ad.fetch(dict(dev))
+        except Exception:
+            flash(_err("device_unreachable"), "error")
+            return redirect(url_for("hrm_time.devices"))
+        c = DV.ingest(conn, dict(dev), rows, "mock" if ad.mock else "device", current_user().get("username"))
+        _rebuild_after_ingest(conn, c, current_user().get("username"))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    _audit("hrm_time_device_sync", f"device {dev_id}: {c['inserted']} new")
+    flash("hrm.time.msg.imported", "success")
+    return redirect(url_for("hrm_time.devices"))
+
+
+@bp.route("/api/punches", methods=["POST"])
+def api_punches():
+    """{"device": "CODE", "punches": [{"user": "17", "ts": "2026-11-29 07:58:00"}, ...]}.
+    Idempotent: a re-sent punch counts as a duplicate. 503 until TC_HRM_PUNCH_TOKEN is set."""
+    token = os.environ.get("TC_HRM_PUNCH_TOKEN") or ""
+    if not token:
+        return jsonify({"ok": False, "error": "disabled"}), 503
+    sent = request.headers.get("X-HRM-Punch-Token") or ""
+    if not hmac.compare_digest(sent.encode(), token.encode()):
+        return jsonify({"ok": False, "error": "forbidden"}), 401
+    data = request.get_json(silent=True) or {}
+    items = data.get("punches")
+    if not isinstance(items, list) or len(items) > DV.MAX_ROWS:
+        return jsonify({"ok": False, "error": "bad_payload"}), 400
+    conn = get_db()
+    try:
+        dev = conn.execute("SELECT * FROM hrm_devices WHERE code=? AND active=1",
+                           (str(data.get("device") or "").strip().upper(),)).fetchone()
+        if not dev:
+            return jsonify({"ok": False, "error": "unknown_device"}), 400
+        rows = [(i.get("user"), i.get("ts")) for i in items if isinstance(i, dict)]
+        c = DV.ingest(conn, dict(dev), rows, "api", "agent:" + dev["code"])
+        _rebuild_after_ingest(conn, c, "agent")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        return jsonify({"ok": False, "error": "failed"}), 500
+    finally:
+        conn.close()
+    c.pop("days", None)
+    return jsonify({"ok": True, **c})
+
+
+# =============================================================================================
+# Overtime
+# =============================================================================================
+@bp.route("/time/overtime")
+@login_required
+@permission_required(VIEW)
+def overtime():
+    period = _period_arg()
+    status = request.args.get("status") or "pending"
+    first, last = E.period_range(period)
+    conn = get_db()
+    try:
+        ctx = _ctx(conn)
+        sql = ("SELECT o.*, e.employee_code, e.employee_name, e.department FROM hrm_overtime o "
+               "JOIN prob_employees e ON e.id=o.employee_id WHERE o.work_date>=? AND o.work_date<=?")
+        args = [first.isoformat(), last.isoformat()]
+        if status in C.OT_STATUSES:
+            sql += " AND o.status=?"
+            args.append(status)
+        rows = [dict(r) for r in conn.execute(sql + " ORDER BY o.work_date DESC, e.employee_code LIMIT 500", args)]
+        st = E.settings(conn)
+        cap_d, cap_m = st.get("time.ot_daily_cap_minutes"), st.get("time.ot_monthly_cap_minutes")
+        month = {}
+        for r in conn.execute("SELECT employee_id, SUM(minutes) AS m FROM hrm_overtime WHERE work_date>=? AND "
+                              "work_date<=? AND status<>'rejected' GROUP BY employee_id",
+                              (first.isoformat(), last.isoformat())).fetchall():
+            month[r["employee_id"]] = int(r["m"] or 0)
+        by_cat = {r["category"]: int(r["m"] or 0) for r in conn.execute(
+            "SELECT category, SUM(minutes) AS m FROM hrm_overtime WHERE work_date>=? AND work_date<=? "
+            "AND status='approved' GROUP BY category", (first.isoformat(), last.isoformat())).fetchall()}
+        for r in rows:
+            r["month_total"] = month.get(r["employee_id"], 0)
+            r["over_day"] = bool(cap_d) and r["minutes"] > E._int(cap_d)
+            r["over_month"] = bool(cap_m) and r["month_total"] > E._int(cap_m)
+        hr_emp, hr_day = request.args.get("h_emp", type=int), E.as_date(request.args.get("h_date"))
+        headroom = E.ot_headroom(conn, hr_emp, hr_day, request.args.get("h_min", type=int) or 0) \
+            if hr_emp and hr_day else None
+        return render_template("hrm/time/overtime.html", period=period, rows=rows, f_status=status, st=st,
+                               headroom=headroom, emps=E.employees(conn), h_emp=hr_emp, h_date=hr_day,
+                               by_cat=by_cat, closed=E.is_closed(conn, period), cats=C.OT_CATEGORIES,
+                               active="hrm_time_overtime", **ctx)
+    finally:
+        conn.close()
+
+
+@bp.route("/time/overtime/decide", methods=["POST"])
+@login_required
+@permission_required(MANAGE, APPROVE)
+def overtime_decide():
+    dec = request.form.get("decision")
+    ids = [int(x) for x in request.form.getlist("ot_id") if str(x).isdigit()]
+    period = _period_arg()
+    if dec not in ("approve", "reject") or not ids:
+        flash("hrm.msg.bad_decision", "error")
+        return redirect(url_for("hrm_time.overtime", period=period))
+    note = (request.form.get("reason") or "").strip()[:300]
+    if dec == "reject" and not note:
+        flash("hrm.msg.reason_required", "error")
+        return redirect(url_for("hrm_time.overtime", period=period))
+    conn = get_db()
+    n = mine = 0
+    try:
+        for i in ids:
+            o = conn.execute("SELECT * FROM hrm_overtime WHERE id=?", (i,)).fetchone()
+            if not o or o["status"] != "pending" or E.is_closed(conn, E.period_of(o["work_date"])):
+                continue
+            if _is_self(o["employee_id"]):
+                mine += 1
+                continue
+            n += conn.execute("UPDATE hrm_overtime SET status=?, decided_by=?, decided_at=?, note=?, updated_at=? "
+                              "WHERE id=? AND status='pending'",
+                              ("approved" if dec == "approve" else "rejected", current_user().get("username"),
+                               utcnow(), note or None, utcnow(), i)).rowcount or 0
+        conn.commit()
+    finally:
+        conn.close()
+    _audit("hrm_time_ot_" + dec, f"{n} rows {ids[:50]}")
+    flash("hrm.msg.self_approval" if mine else "hrm.time.msg.ot_decided", "error" if mine else "success")
+    return redirect(url_for("hrm_time.overtime", period=period))
+
+
+@bp.route("/time/overtime/record", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def overtime_record():
+    """Record overtime by hand: planned and authorised in advance (pre_approved -> approved now)
+    or reported after the fact (pending, decided like computed OT). A manual row replaces a
+    pending computed one for the same day and category; a decided row stands."""
+    f = request.form
+    emp, d = f.get("employee_id", type=int), E.as_date(f.get("work_date"))
+    cat, auth = f.get("category"), f.get("authorisation")
+    mins, reason = f.get("minutes", type=int), (f.get("reason") or "").strip()[:300]
+    period = E.period_of(d) if d else _period_arg()
+    if not emp or not d or cat not in C.OT_CATEGORIES or auth not in C.OT_AUTH or not mins or not 0 < mins <= 1440:
+        flash(_err("bad_ot"), "error")
+        return redirect(url_for("hrm_time.overtime", period=period))
+    if not reason:
+        flash(_err("reason_required"), "error")
+        return redirect(url_for("hrm_time.overtime", period=period))
+    if _is_self(emp):
+        flash("hrm.msg.self_approval", "error")
+        return redirect(url_for("hrm_time.overtime", period=period))
+    who, now = current_user().get("username"), utcnow()
+    status = "approved" if auth == "pre_approved" else "pending"
+    conn = get_db()
+    try:
+        if not conn.execute("SELECT id FROM prob_employees WHERE id=? AND COALESCE(is_deleted,0)=0", (emp,)).fetchone():
+            abort(404)
+        if E.is_closed(conn, period):
+            flash(_err("period_closed"), "error")
+            return redirect(url_for("hrm_time.overtime", period=period))
+        o = conn.execute("SELECT * FROM hrm_overtime WHERE employee_id=? AND work_date=? AND category=?",
+                         (emp, d.isoformat(), cat)).fetchone()
+        if o and not (o["status"] == "pending" and o["source"] == "computed"):
+            flash(_err("ot_exists"), "error")
+            return redirect(url_for("hrm_time.overtime", period=period))
+        vals = (mins, status, auth, who if status == "approved" else None, now if status == "approved" else None,
+                reason, now)
+        if o:
+            conn.execute("UPDATE hrm_overtime SET minutes=?, status=?, source='manual', authorisation=?, decided_by=?, "
+                         "decided_at=?, note=?, updated_at=? WHERE id=?", vals + (o["id"],))
+        else:
+            conn.execute("INSERT INTO hrm_overtime (minutes, status, source, authorisation, decided_by, decided_at, note, "
+                         "updated_at, employee_id, work_date, category, created_at) VALUES (?,?,'manual',?,?,?,?,?,?,?,?,?)",
+                         vals + (emp, d.isoformat(), cat, now))
+        conn.commit()
+    finally:
+        conn.close()
+    _audit("hrm_time_ot_record", f"employee {emp} {d} {cat} {mins} min {auth}: {reason}")
+    flash("hrm.time.msg.ot_recorded", "success")
+    return redirect(url_for("hrm_time.overtime", period=period))
+
+
+@bp.route("/time/settings", methods=["POST"])
+@login_required
+@permission_required(MANAGE, APPROVE)
+def settings_save():
+    """Edit the time.* settings (hrm_time_manage): they go back to BLOCKED until an HR manager
+    confirms them (hrm_time_approve, a separate post)."""
+    back = request.form.get("back") if request.form.get("back") in ("overtime", "leave_admin") else "overtime"
+    conn = get_db()
+    try:
+        now, who = utcnow(), current_user().get("username")
+        if request.form.get("confirm"):
+            _need(APPROVE)
+            conn.execute("UPDATE hrm_settings SET value='confirmed', updated_at=?, updated_by=? "
+                         "WHERE key='time.settings_status'", (now, who))
+            _audit("hrm_time_settings_confirm", "time.* settings confirmed")
+        else:
+            routing_only = {x for x in C.SETTING_KEYS if x in request.form} == {"time.leave_hr_days"}
+            _need(APPROVE) if routing_only else _need(MANAGE)   # the HR routing knob is the HR manager's
+            hr_mgr = user_has_permission(current_user(), APPROVE)
+            changed = []
+            for key in C.SETTING_KEYS:
+                if key == "time.settings_status" or key not in request.form:
+                    continue
+                if key == "time.leave_hr_days" and not hr_mgr:     # applied at once: never by T&A
+                    continue
+                v = (request.form.get(key) or "").strip()[:20]
+                if v and wf._num(v) is None:
+                    flash(_err("bad_number"), "error")
+                    return redirect(url_for("hrm_time." + back))
+                conn.execute("UPDATE hrm_settings SET value=?, updated_at=?, updated_by=? WHERE key=?", (v, now, who, key))
+                changed.append(f"{key}={v}")
+            if any(not c.startswith("time.leave_hr_days=") for c in changed):   # the routing knob is not a rate
+                conn.execute("UPDATE hrm_settings SET value='blocked', updated_at=?, updated_by=? "
+                             "WHERE key='time.settings_status'", (now, who))
+            _audit("hrm_time_settings_save", "; ".join(changed))
+        conn.commit()
+    finally:
+        conn.close()
+    flash("hrm.msg.saved", "success")
+    return redirect(url_for("hrm_time." + back))
+
+
+# =============================================================================================
+# Monthly close
+# =============================================================================================
+@bp.route("/time/periods")
+@login_required
+@permission_required(VIEW)
+def periods():
+    t = E.today()
+    sel = _period_arg(E.period_of(date(t.year, t.month, 1) - timedelta(days=1)))
+    conn = get_db()
+    try:
+        ctx = _ctx(conn)
+        stored = {r["period"]: dict(r) for r in conn.execute("SELECT * FROM hrm_att_periods").fetchall()}
+        plist, y, m = [], t.year, t.month
+        for _ in range(12):
+            p = f"{y:04d}-{m:02d}"
+            plist.append({"period": p, "row": stored.get(p), "closed": (stored.get(p) or {}).get("status") == "closed"})
+            y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+        closed = E.is_closed(conn, sel)
+        totals = k.closed_totals(conn, sel) if closed else E.month_totals(conn, sel)
+        emps = {e["id"]: e for e in E.employees(conn)}
+        if closed:
+            for r in conn.execute("SELECT id, employee_code, employee_name FROM prob_employees WHERE id IN "
+                                  "(SELECT employee_id FROM hrm_att_month_totals WHERE period=?)", (sel,)).fetchall():
+                emps.setdefault(r["id"], dict(r))
+        rows = sorted(({"e": emps.get(i, {"employee_code": i, "employee_name": ""}), **t2} for i, t2 in totals.items()),
+                      key=lambda x: str(x["e"].get("employee_code")))
+        return render_template("hrm/time/periods.html", plist=plist, sel=sel, closed=closed, rows=rows[:500],
+                               more=len(rows) > 500, blockers=E.close_blockers(conn, sel), cats=C.OT_CATEGORIES,
+                               row=stored.get(sel), active="hrm_time_periods", **ctx)
+    finally:
+        conn.close()
+
+
+@bp.route("/time/periods/close", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def period_close():
+    p = _period_arg("")
+    conn = get_db()
+    try:
+        res = E.close_period(conn, p, current_user())
+        if res.get("ok"):
+            R.bell_role(conn, "payroll_maker", f"hrm:attclose:{p}", "Attendance month closed for payroll", p,
+                        url_for("hrm_time.periods", period=p))
+            conn.commit()
+        elif res["error"] == "new_exceptions":     # keep the rebuild: the employees explain first
+            R.bell_new_exceptions(conn, res["new"])
+            conn.commit()
+        else:
+            conn.rollback()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    if res.get("ok"):
+        _audit("hrm_time_period_close", f"{p}: {res['employees']} employees")
+        flash("hrm.time.msg.closed", "success")
+    else:
+        flash("hrm.time.err." + res["error"], "error")
+    return redirect(url_for("hrm_time.periods", period=p or None))
+
+
+@bp.route("/time/periods/<period>/totals.csv")
+@login_required
+@permission_required(VIEW)
+def period_csv(period):
+    _need(EXPORT)
+    if not E.valid_period(period):
+        abort(404)
+    conn = get_db()
+    try:
+        totals = k.closed_totals(conn, period)
+        if totals is None:
+            abort(404)
+        codes = {r["id"]: (r["employee_code"], r["employee_name"]) for r in conn.execute(
+            "SELECT id, employee_code, employee_name FROM prob_employees").fetchall()}
+    finally:
+        conn.close()
+    rows = []
+    for emp, t in sorted(totals.items(), key=lambda x: str(codes.get(x[0], ("",))[0])):
+        c = codes.get(emp, ("", ""))
+        rows.append([c[0], c[1], str(t["worked_days"]), str(t["absent_days"]), str(t["unpaid_leave_days"]),
+                     str(t["penalties_days"]), t["late_minutes"], t.get("early_minutes", 0)]
+                    + [t["ot_minutes"].get(x, 0) for x in C.OT_CATEGORIES])
+    _audit("hrm_data_export", f"attendance totals {period}: {len(rows)} rows")
+    return _csv(f"attendance_totals_{period}.csv",
+                ["employee_code", "employee_name", "worked_days", "absent_days", "unpaid_leave_days",
+                 "penalties_days", "late_minutes", "early_minutes"] + [f"ot_{x}_minutes" for x in C.OT_CATEGORIES], rows)
+
+
+# =============================================================================================
+# Leave administration
+# =============================================================================================
+@bp.route("/time/leave-admin")
+@login_required
+@permission_required(VIEW)
+def leave_admin():
+    conn = get_db()
+    try:
+        ctx = _ctx(conn)
+        rules = [dict(r) for r in conn.execute("SELECT * FROM hrm_leave_rules ORDER BY leave_type, min_service_months")]
+        cal = conn.execute("SELECT * FROM hrm_calendars ORDER BY is_default DESC, id LIMIT 1").fetchone()
+        hols = [dict(r) for r in conn.execute("SELECT * FROM hrm_holidays WHERE calendar_id=? ORDER BY holiday_date",
+                                              (cal["id"] if cal else 0,)).fetchall()]
+        emp_id = request.args.get("employee_id", type=int)
+        ledger = []
+        if emp_id:
+            ledger = [dict(r) for r in conn.execute(
+                "SELECT * FROM hrm_leave_ledger WHERE employee_id=? ORDER BY entry_date DESC, id DESC LIMIT 300",
+                (emp_id,)).fetchall()]
+        run = None
+        if request.args.get("preview_year", type=int):
+            run = L.accrual_run(conn, request.args.get("preview_year", type=int), dry_run=True)
+        return render_template("hrm/time/leave_admin.html", rules=rules, cal=dict(cal) if cal else None, hols=hols,
+                               emps=E.employees(conn), emp_id=emp_id, ledger=ledger, run=run,
+                               st=E.settings(conn), year=E.today().year, tab=request.args.get("tab") or "types",
+                               types=_names(ctx["leave_types"]), all_types=R.leave_types(conn, active=False),
+                               active="hrm_time_leave_admin", **ctx)
+    finally:
+        conn.close()
+
+
+def _la(tab, **kw):
+    return redirect(url_for("hrm_time.leave_admin", tab=tab, **kw))
+
+
+@bp.route("/time/leave-admin/type", methods=["POST"])
+@login_required
+@permission_required(MANAGE, APPROVE)
+def leave_type_save():
+    f = request.form
+    conn = get_db()
+    try:
+        t = conn.execute("SELECT * FROM hrm_leave_types WHERE id=?", (f.get("id", type=int),)).fetchone()
+        if not t:
+            abort(404)
+        who, now = current_user().get("username"), utcnow()
+        if f.get("confirm"):
+            _need(APPROVE)
+            conn.execute("UPDATE hrm_leave_types SET status='confirmed', confirmed_by=?, confirmed_at=? WHERE id=?",
+                         (who, now, t["id"]))
+            _audit("hrm_leave_type_confirm", t["code"])
+        else:
+            _need(MANAGE)
+            mx, carry = (f.get("max_days_per_request") or "").strip(), (f.get("carry_max_days") or "").strip()
+            if (mx and wf._num(mx) is None) or (carry and wf._num(carry) is None):
+                flash(_err("bad_number"), "error")
+                return _la("types")
+            conn.execute("UPDATE hrm_leave_types SET name_ar=?, name_tr=?, is_paid=?, balance_tracked=?, "
+                         "requires_document=?, count_basis=?, max_days_per_request=?, carry_max_days=?, active=?, "
+                         "status='blocked' WHERE id=?",
+                         ((f.get("name_ar") or "").strip()[:80] or t["name_ar"],
+                          (f.get("name_tr") or "").strip()[:80] or t["name_tr"],
+                          1 if f.get("is_paid") else 0, 1 if f.get("balance_tracked") else 0,
+                          1 if f.get("requires_document") else 0,
+                          f.get("count_basis") if f.get("count_basis") in ("working", "calendar") else "working",
+                          mx or None, carry or None, 0 if f.get("active") == "0" else 1, t["id"]))
+            _audit("hrm_leave_type_save", t["code"])
+        conn.commit()
+    finally:
+        conn.close()
+    flash("hrm.msg.saved", "success")
+    return _la("types")
+
+
+@bp.route("/time/leave-admin/rule", methods=["POST"])
+@login_required
+@permission_required(MANAGE, APPROVE)
+def leave_rule_save():
+    f = request.form
+    conn = get_db()
+    try:
+        who, now = current_user().get("username"), utcnow()
+        rid = f.get("id", type=int)
+        if f.get("confirm") and rid:
+            _need(APPROVE)
+            conn.execute("UPDATE hrm_leave_rules SET status='confirmed', confirmed_by=?, confirmed_at=? WHERE id=?",
+                         (who, now, rid))
+            _audit("hrm_leave_rule_confirm", str(rid))
+        elif f.get("delete") and rid:
+            _need(MANAGE)
+            conn.execute("UPDATE hrm_leave_rules SET effective_to=?, status='blocked' WHERE id=?",
+                         ((E.today() - timedelta(days=1)).isoformat(), rid))
+            _audit("hrm_leave_rule_end", str(rid))
+        else:
+            _need(MANAGE)
+            lt = (f.get("leave_type") or "").strip()
+            ef = E.as_date(f.get("effective_from"))
+            try:
+                lo = int(f.get("min_service_months") or 0)
+                hi = int(f["max_service_months"]) if (f.get("max_service_months") or "").strip() else None
+            except ValueError:
+                lo, hi = -1, None
+            d = (f.get("days") or "").strip()
+            if (not conn.execute("SELECT id FROM hrm_leave_types WHERE code=?", (lt,)).fetchone() or not ef
+                    or lo < 0 or (hi is not None and hi <= lo) or wf._num(d) is None or wf._num(d) < 0):
+                flash(_err("bad_rule"), "error")
+                return _la("rules")
+            conn.execute("INSERT INTO hrm_leave_rules (leave_type, min_service_months, max_service_months, days, "
+                         "effective_from, status, created_by, created_at) VALUES (?,?,?,?,?,'blocked',?,?)",
+                         (lt, lo, hi, str(k.days(d)), ef.isoformat(), who, now))
+            _audit("hrm_leave_rule_add", f"{lt} {lo}-{hi} {d}")
+        conn.commit()
+    finally:
+        conn.close()
+    flash("hrm.msg.saved", "success")
+    return _la("rules")
+
+
+@bp.route("/time/leave-admin/calendar", methods=["POST"])
+@login_required
+@permission_required(MANAGE, APPROVE)
+def calendar_save():
+    f = request.form
+    conn = get_db()
+    try:
+        cal = conn.execute("SELECT * FROM hrm_calendars ORDER BY is_default DESC, id LIMIT 1").fetchone()
+        if not cal:
+            abort(404)
+        who, now = current_user().get("username"), utcnow()
+        act = f.get("action")
+        if act == "confirm_calendar":
+            _need(APPROVE)
+            conn.execute("UPDATE hrm_calendars SET status='confirmed' WHERE id=?", (cal["id"],))
+        elif act == "weekend":
+            _need(MANAGE)
+            wk = sorted({int(x) for x in f.getlist("weekend") if str(x).isdigit() and 0 <= int(x) <= 6})
+            conn.execute("UPDATE hrm_calendars SET weekend_days=?, status='blocked' WHERE id=?",
+                         (",".join(map(str, wk)), cal["id"]))
+        elif act == "holiday_add":
+            _need(MANAGE)
+            d = E.as_date(f.get("holiday_date"))
+            name = (f.get("name_en") or "").strip()[:80]
+            if not d or not name:
+                flash(_err("dates_required"), "error")
+                return _la("calendar")
+            conn.execute("INSERT OR IGNORE INTO hrm_holidays (calendar_id, holiday_date, name_en, name_ar, name_tr, "
+                         "status, created_at) VALUES (?,?,?,?,?,'blocked',?)",
+                         (cal["id"], d.isoformat(), name, (f.get("name_ar") or "").strip()[:80] or None,
+                          (f.get("name_tr") or "").strip()[:80] or None, now))
+        elif act in ("holiday_confirm", "holiday_delete"):
+            h = conn.execute("SELECT * FROM hrm_holidays WHERE id=?", (f.get("holiday_id", type=int),)).fetchone()
+            if not h:
+                abort(404)
+            if E.is_closed(conn, E.period_of(h["holiday_date"])):
+                flash(_err("period_closed"), "error")
+                return _la("calendar")
+            if act == "holiday_confirm":
+                _need(APPROVE)
+                conn.execute("UPDATE hrm_holidays SET status='confirmed', confirmed_by=? WHERE id=?", (who, h["id"]))
+            else:
+                _need(MANAGE)
+                conn.execute("DELETE FROM hrm_holidays WHERE id=?", (h["id"],))
+        _audit("hrm_leave_calendar_" + str(act), json.dumps({k2: f.get(k2) for k2 in ("holiday_date", "holiday_id")}))
+        conn.commit()
+    finally:
+        conn.close()
+    flash("hrm.msg.saved", "success")
+    return _la("calendar")
+
+
+@bp.route("/time/leave-admin/accrual", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def accrual_run():
+    year = request.form.get("year", type=int) or E.today().year
+    if not request.form.get("commit"):
+        return _la("accrual", preview_year=year)
+    conn = get_db()
+    try:
+        out = L.accrual_run(conn, year, dry_run=False, by=current_user().get("username"))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    _audit("hrm_leave_accrual_run", f"{year}: {out['granted']} grants, {out['days']} days")
+    flash("hrm.leave.msg.accrued", "success")
+    return _la("accrual")
+
+
+@bp.route("/time/leave-admin/carry", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def carry_run():
+    year = request.form.get("year", type=int) or (E.today().year - 1)
+    lt = request.form.get("leave_type") or "annual"
+    conn = get_db()
+    try:
+        out = L.carry_over(conn, year, lt, dry_run=not request.form.get("commit"), by=current_user().get("username"))
+        if out.get("error"):
+            flash(_err(out["error"]), "error")
+            conn.rollback()
+            return _la("accrual")
+        conn.commit()
+    finally:
+        conn.close()
+    _audit("hrm_leave_carry", f"{lt} {year}: {out}")
+    flash("hrm.leave.msg.carried" if request.form.get("commit") else "hrm.leave.msg.carry_preview", "success")
+    return _la("accrual")
+
+
+@bp.route("/time/leave-admin/adjust", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def ledger_adjust():
+    f = request.form
+    emp = f.get("employee_id", type=int)
+    lt = f.get("leave_type") or ""
+    d = E.as_date(f.get("entry_date")) or E.today()
+    reason = (f.get("reason") or "").strip()[:200]
+    n = wf._num(f.get("days"))
+    conn = get_db()
+    try:
+        ok = (conn.execute("SELECT id FROM prob_employees WHERE id=?", (emp,)).fetchone()
+              and conn.execute("SELECT id FROM hrm_leave_types WHERE code=?", (lt,)).fetchone())
+        if not ok or n is None or n == 0 or abs(n) > 400 or not reason:
+            flash(_err("bad_adjust"), "error")
+            return _la("ledger", employee_id=emp or None)
+        if _is_self(emp):
+            flash("hrm.msg.self_approval", "error")
+            return _la("ledger", employee_id=emp)
+        L.entry(conn, emp, lt, "adjust", str(n), d, "manual:" + reason, current_user().get("username"))
+        conn.commit()
+    finally:
+        conn.close()
+    _audit("hrm_leave_adjust", f"employee {emp} {lt} {n} on {d}: {reason}")
+    flash("hrm.msg.saved", "success")
+    return _la("ledger", employee_id=emp)
+
+

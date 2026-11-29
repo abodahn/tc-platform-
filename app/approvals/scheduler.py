@@ -61,7 +61,10 @@ def _sweeps():
             # so a slow web search never holds this pass
             ("market_checks", _lazy("market_check", "kick")),
             # --- HR lane A: effective-dated job changes + contract expiry / reminders ---
-            ("hrm_lifecycle", lambda: importlib.import_module("app.hrm.core.services").lifecycle_sweep()))
+            ("hrm_lifecycle", lambda: importlib.import_module("app.hrm.core.services").lifecycle_sweep()),
+            # --- lane B: HR daily attendance build (once per Cairo day; absences -> exceptions) ---
+            ("hrm_time_daily_build",
+             lambda: importlib.import_module("app.hrm.time.requests").run_daily_build()))
 
 
 def _stamp(dt):

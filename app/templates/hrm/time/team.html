@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% from "hrm/time/_m.html" import css, tag, req_label, csrf %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}My team{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ css() }}{{ lv_head('hrt-team-today', 'hrt-team-exc') }}{% endblock %}
+{% block content %}
+<div class="hrt">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.time.nav.team">My team</h1>
+    <div class="sub" data-i18n="hrm.time.team.sub">The people who report to you directly: today, the last week, and what waits for your decision.</div>
+  </div>
+</div>
+
+{% if waiting %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.time.team.waiting">Waiting for your decision</h3><span class="badge-count">{{ waiting|length }}</span></div>
+  <div class="panel-pad">
+    {% for w in waiting %}
+    <form method="post" action="{{ url_for('hrm_time.request_decide', rid=w.id) }}" class="tl" style="padding:12px 0;border-bottom:1px solid var(--line-2)">
+      {{ csrf() }}<input type="hidden" name="next" value="team">
+      <div><a href="{{ url_for('hrm_time.request_detail', rid=w.id) }}"><b>{{ w.ref }}</b></a> · {{ w.employee_code }} · {{ w.employee_name }}</div>
+      <div class="muted-s">{{ req_label(w, types) }} · {{ w.from_date }}{% if w.to_date and w.to_date != w.from_date %} → {{ w.to_date }}{% endif %}
+        {% if w.days %} · {{ w.days|replace('.000', '') }} <span data-i18n="hrm.time.col.days">Days</span>{% endif %}
+        {% if w.from_time %} · <bdi dir="ltr">{{ w.from_time }}–{{ w.to_time }}</bdi>{% endif %}</div>
+      {% if w.reason %}<div>{{ w.reason }}</div>{% endif %}
+      <div class="field" style="margin:8px 0"><textarea name="reason" rows="2" maxlength="1000" aria-label="Reason"
+        data-i18n-ph="hrm.time.det.reason_reject" placeholder="Reason (required to reject)"></textarea></div>
+      <div class="acts"><button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="hrm.ap.approve">Approve</button>
+        <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.ap.reject">Reject</button></div>
+    </form>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{% if not members %}
+<div class="panel mt-4"><div class="panel-pad"><p class="muted" data-i18n="hrm.time.team.none">Nobody reports to you on record. Managers are set on each employee record (direct manager).</p></div></div>
+{% else %}
+<div class="kpis mt-4">
+  {% for key, label in [('in', 'In'), ('late', 'Late'), ('absent', 'Absent'), ('leave', 'On leave'), ('off', 'Off'), ('waiting', 'Not in yet')] %}
+  <div class="kpi"><b>{{ counts[key] }}</b><span data-i18n="hrm.time.team.k_{{ key }}">{{ label }}</span></div>
+  {% endfor %}
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3><span data-i18n="hrm.time.team.today">Today</span> · {{ today.isoformat() }}</h3><span class="badge-count">{{ members|length }}</span></div>
+  {{ lv_bar('hrt-team-today', saved=False) }}
+  <div class="panel-pad">
+    <table class="tbl" data-lv-key="hrt-team-today">
+      <thead><tr><th data-i18n="hrm.time.col.employee">Employee</th><th data-i18n="hrm.time.col.shift">Shift</th>
+        <th data-i18n="hrm.time.col.status">Status</th><th data-i18n="hrm.time.col.in">In</th><th data-i18n="hrm.time.col.late">Late (min)</th>
+        <th data-i18n="hrm.time.team.week">Last 7 days</th></tr></thead>
+      <tbody>
+      {% for t in today_rows %}
+      <tr data-lv-board="{{ t.status }}|{{ t.status|capitalize }}|hrm.time.st.{{ t.status }}">
+        <td data-lv-primary>{{ t.e.employee_code }} · {{ t.e.employee_name }}</td>
+        <td>{% if t.shift %}<bdi dir="ltr">{{ t.shift.start_time }}–{{ t.shift.end_time }}</bdi>{% else %}—{% endif %}</td>
+        <td>{{ tag('hrm.time.st', t.status) }}</td>
+        <td><bdi dir="ltr">{{ t.ev.check_in.strftime('%H:%M') if t.ev.check_in else '—' }}</bdi></td>
+        <td>{{ t.ev.late or 0 }}</td>
+        <td>{% for d in days7 %}{% set s = week.get((t.e.id, d.isoformat())) %}<span class="tag t-{{ s or 'none' }}" title="{{ d.isoformat() }}" data-i18n-title="hrm.time.st.{{ s or 'none' }}">{{ (s or '·')[:1]|upper }}</span>{% endfor %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.team.exceptions">Open exceptions (31 days)</h3><span class="badge-count">{{ excs|length }}</span></div>
+  {% if excs %}{{ lv_bar('hrt-team-exc', saved=False) }}{% endif %}
+  <div class="panel-pad">
+    {% if excs %}
+    <table class="tbl" data-lv-key="hrt-team-exc">
+      <thead><tr><th data-i18n="hrm.time.col.employee">Employee</th><th data-i18n="hrm.time.col.date">Date</th>
+        <th data-i18n="hrm.time.col.exception">Exception</th><th data-i18n="hrm.time.col.minutes">Minutes</th><th data-i18n="hrm.time.col.status">Status</th></tr></thead>
+      <tbody>
+      {% for x in excs %}
+      <tr data-lv-board="{{ x.kind }}|{{ x.kind }}|hrm.time.exc.{{ x.kind }}"><td data-lv-primary>{{ x.employee_code }} · {{ x.employee_name }}</td><td>{{ x.work_date }}</td>
+        <td>{{ tag('hrm.time.exc', x.kind) }}</td><td>{{ x.minutes or '—' }}</td><td>{{ tag('hrm.time.xs', x.status) }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<div class="muted" data-i18n="hrm.time.team.no_exc">No open exceptions.</div>{% endif %}
+  </div>
+</div>
+{% endif %}
+</div>
+{% endblock %}

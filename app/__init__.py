@@ -261,6 +261,7 @@ def create_app():
     from app.routes.shipping import bp as shipping_bp
     from app.routes.people import bp as people_bp
     from app.routes.hrm import bp as hrm_bp
+    from app.routes.hrm_time import bp as hrm_time_bp      # lane B: time & leave
     from app.routes.lookup import bp as lookup_bp
 
     app.register_blueprint(auth_bp)
@@ -299,6 +300,7 @@ def create_app():
     app.register_blueprint(hrm_changes_bp)
     app.register_blueprint(hrm_exit_bp)
     # --- end HR lane A ---
+    app.register_blueprint(hrm_time_bp)  # lane B: /hr/time/*, /hr/me/*, /hr/team/attendance, /hr/api/punches
     # /api/lookup — type-ahead sources behind the searchable dropdowns.
     app.register_blueprint(lookup_bp)
 

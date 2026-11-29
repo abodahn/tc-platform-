@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "hrm/time/_m.html" import css, tag, nolink, lname %}
+{% block title %}Time & leave services{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ css() }}
+<style>
+  .hrt .cat { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
+  .hrt .cat a { display: grid; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-md);
+                background: var(--panel); color: var(--ink); text-decoration: none; min-height: 72px; }
+  .hrt .cat a:hover, .hrt .cat a:focus-visible { border-color: var(--tc-red); }
+</style>{% endblock %}
+{% block content %}
+<div class="hrt">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.time.nav.catalogue">Time &amp; leave services</h1>
+    <div class="sub" data-i18n="hrm.time.cat.sub">Pick what you need. Your direct manager decides; you are told either way.</div>
+  </div>
+  <div class="acts"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_time.my_requests') }}" data-i18n="hrm.time.nav.my_requests">My requests</a></div>
+</div>
+{% if not me %}{{ nolink() }}{% else %}
+<div class="cat">
+  {% for i in items %}
+    {% if i.kind == 'leave' %}
+    <a href="{{ url_for('hrm_time.request_new', kind='leave', leave_type=i.leave_type) }}">
+      <b>{{ lname(i.type) }}</b>
+      <span class="muted-s">{% if i.type.balance_tracked %}<span data-i18n="hrm.time.cat.tracked">Uses your balance</span>{% else %}<span data-i18n="hrm.time.cat.untracked">No balance needed</span>{% endif %}
+        {% if i.type.requires_document %} · <span data-i18n="hrm.time.cat.document">Document needed</span>{% endif %}
+        {% if not i.type.is_paid %} · <span data-i18n="hrm.time.cat.unpaid">Unpaid</span>{% endif %}</span>
+      {% if i.type.status != 'confirmed' %}<span>{{ tag('hrm.time.blk', 'blocked') }}</span>{% endif %}
+    </a>
+    {% else %}
+    <a href="{{ url_for('hrm_time.request_new', kind=i.kind) }}">
+      <b data-i18n="hrm.leave.kind.{{ i.kind }}">{{ i.kind|capitalize }}</b>
+      <span class="muted-s" data-i18n="hrm.time.cat.{{ i.kind }}_d">{{ 'Leave for a few hours on one day' if i.kind == 'permission' else 'Explain a late arrival, early leave, absence or missing punch' }}</span>
+    </a>
+    {% endif %}
+  {% endfor %}
+</div>
+{% endif %}
+</div>
+{% endblock %}

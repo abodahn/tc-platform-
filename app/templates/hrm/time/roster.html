@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% from "hrm/time/_m.html" import css, tag, csrf %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Shifts & roster{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ css() }}{{ lv_head('hrt-shifts') }}{% endblock %}
+{% macro cell(r) -%}
+{%- if not r -%}<span class="muted-s">·</span>
+{%- elif r.status == 'planned' -%}{% set s = shift_map.get(r.shift_id) %}<b title="{{ s.name_en if s }}">{{ s.code if s else '?' }}</b>
+{%- else -%}{{ tag('hrm.time.ros', r.status) }}{%- endif -%}
+{%- endmacro %}
+{% block content %}
+<div class="hrt">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.time.nav.roster">Shifts &amp; roster</h1>
+    <div class="sub" data-i18n="hrm.time.ros.sub">Who works which shift on which day. A day with no roster entry uses the employee's default shift, the weekend and confirmed holidays.</div>
+  </div>
+</div>
+
+<form class="panel" method="get" action="{{ url_for('hrm_time.roster') }}">
+  <div class="panel-pad forms">
+    <div class="field"><label for="f-w" data-i18n="hrm.time.ros.week">Week of</label><input id="f-w" type="date" name="week" value="{{ days[0].isoformat() }}"></div>
+    <div class="field"><label for="f-dp" data-i18n="hrm.time.col.department">Department</label>
+      <select id="f-dp" name="dept"><option value="" data-i18n="hrm.time.all">All</option>
+      {% for d in depts %}<option value="{{ d }}" {{ 'selected' if d == dept }}>{{ d }}</option>{% endfor %}</select></div>
+    <div class="field acts"><button class="btn btn-ghost" data-i18n="hrm.time.show">Show</button>
+      <a class="btn btn-ghost" href="{{ url_for('hrm_time.roster', week=prev.isoformat(), dept=dept or None) }}" aria-label="Previous week">‹</a>
+      <a class="btn btn-ghost" href="{{ url_for('hrm_time.roster', week=nxt.isoformat(), dept=dept or None) }}" aria-label="Next week">›</a></div>
+  </div>
+</form>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3><span data-i18n="hrm.time.ros.grid">Roster</span> · {{ days[0].isoformat() }} → {{ days[-1].isoformat() }}</h3><span class="badge-count">{{ emps|length }}</span></div>
+  <div class="panel-pad">
+    {% if emps %}
+    <div class="tbl-wrap roster-wrap">
+      <table class="tbl roster">
+        <thead><tr><th data-i18n="hrm.time.col.employee">Employee</th>
+          {% for d in days %}<th><span data-i18n="hrm.time.wd.{{ d.weekday() }}">{{ d.strftime('%a') }}</span><br><span class="muted-s">{{ d.strftime('%d/%m') }}</span></th>{% endfor %}</tr></thead>
+        <tbody>
+        {% for e in emps %}
+        <tr><td>{{ e.employee_code }} · {{ e.employee_name }}</td>
+          {% for d in days %}<td>{{ cell(grid.get((e.id, d.isoformat()))) }}</td>{% endfor %}</tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="roster-cards">
+      {% for e in emps %}
+      <details class="more" style="border-bottom:1px solid var(--line-2)"><summary>{{ e.employee_code }} · {{ e.employee_name }}</summary>
+        <ul class="tl">{% for d in days %}<li><span class="muted-s"><span data-i18n="hrm.time.wd.{{ d.weekday() }}">{{ d.strftime('%a') }}</span> {{ d.strftime('%d/%m') }}</span>{{ cell(grid.get((e.id, d.isoformat()))) }}</li>{% endfor %}</ul>
+      </details>
+      {% endfor %}
+    </div>
+    {% if more %}<p class="muted-s" data-i18n="hrm.time.ros.more">Showing the first 300 people — filter by department to see the rest.</p>{% endif %}
+    <p class="muted-s" data-i18n="hrm.time.ros.legend">A dot means no roster entry: the default shift, the weekend and holidays apply.</p>
+    {% else %}<div class="muted" data-i18n="hrm.time.ros.no_emps">No active employees.</div>{% endif %}
+  </div>
+</div>
+
+{% if can_manage %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.ros.assign">Assign</h3></div>
+  <form class="panel-pad" method="post" action="{{ url_for('hrm_time.roster_assign') }}">{{ csrf() }}
+    <div class="forms">
+      <div class="field"><label for="a-m" data-i18n="hrm.time.ros.mode">By</label>
+        <select id="a-m" name="mode"><option value="shift" data-i18n="hrm.time.ros.mode_shift">One shift (or day off)</option>
+          <option value="pattern" data-i18n="hrm.time.ros.mode_pattern">A rotating pattern</option></select></div>
+      <div class="field"><label for="a-s" data-i18n="hrm.time.col.shift">Shift</label>
+        <select id="a-s" name="shift_id">{% for s in shifts if s.active %}<option value="{{ s.id }}">{{ s.code }} · {{ s.start_time }}–{{ s.end_time }}</option>{% endfor %}
+          <option value="off" data-i18n="hrm.time.ros.off">Day off</option></select></div>
+      <div class="field"><label for="a-p" data-i18n="hrm.time.ros.pattern">Pattern</label>
+        <select id="a-p" name="pattern_id"><option value=""></option>{% for p in patterns %}<option value="{{ p.id }}">{{ p.code }} · {{ p.cycle|join(' ') }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="a-d" data-i18n="hrm.time.col.department">Department</label>
+        <select id="a-d" name="dept"><option value="" data-i18n="hrm.time.all">All</option>{% for d in depts %}<option value="{{ d }}" {{ 'selected' if d == dept }}>{{ d }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="a-f" data-i18n="hrm.time.col.from">From</label><input id="a-f" type="date" name="from_date" value="{{ days[0].isoformat() }}" required></div>
+      <div class="field"><label for="a-t" data-i18n="hrm.time.col.to">To</label><input id="a-t" type="date" name="to_date" value="{{ days[-1].isoformat() }}" required></div>
+      <div class="field"><label for="a-po" data-i18n="hrm.time.ros.policy">Days already planned</label>
+        <select id="a-po" name="policy"><option value="skip" data-i18n="hrm.time.ros.skip">Keep them</option>
+          <option value="overwrite" data-i18n="hrm.time.ros.overwrite">Replace them</option></select></div>
+    </div>
+    <details class="more"><summary data-i18n="hrm.time.ros.pick_people">Only some people…</summary>
+      <select name="employee_id" multiple size="8" style="width:100%" aria-label="Employees">{% for e in emps %}<option value="{{ e.id }}">{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select>
+    </details>
+    <div class="acts mt-4"><button class="btn btn-primary" data-i18n="hrm.time.ros.assign_btn">Assign</button></div>
+    <p class="muted-s" data-i18n="hrm.time.ros.assign_note">Up to 92 days. Closed months are never changed.</p>
+  </form>
+  <form class="panel-pad" method="post" action="{{ url_for('hrm_time.roster_purge') }}" style="border-top:1px solid var(--line-2)">{{ csrf() }}
+    <h4 style="margin:0 0 8px" data-i18n="hrm.time.ros.purge">Remove roster days outside employment</h4>
+    <div class="forms">
+      <div class="field"><label for="pu-f" data-i18n="hrm.time.col.from">From</label><input id="pu-f" type="date" name="from_date" value="{{ days[0].isoformat() }}" required></div>
+      <div class="field"><label for="pu-t" data-i18n="hrm.time.col.to">To</label><input id="pu-t" type="date" name="to_date" value="{{ days[-1].isoformat() }}" required></div>
+      <div class="field acts"><button class="btn btn-ghost" data-i18n="hrm.leave.adm.preview">Preview</button>
+        <button class="btn btn-ghost" name="commit" value="1" data-i18n="hrm.leave.adm.remove">Remove</button></div>
+    </div>
+    {% if purge_n is not none %}<p><b>{{ purge_n }}</b> <span data-i18n="hrm.time.ros.purge_n">roster days before the hire date or after the exit</span></p>{% endif %}
+  </form>
+</div>
+{% endif %}
+
+<div class="grid cols-2 mt-4">
+  <div class="panel">
+    <div class="panel-head"><h3 data-i18n="hrm.time.ros.shifts">Shifts</h3><span class="badge-count">{{ shifts|length }}</span></div>
+    {% if shifts %}{{ lv_bar('hrt-shifts', saved=False) }}{% endif %}
+    <div class="panel-pad">
+      {% if shifts %}
+      <table class="tbl" data-lv-key="hrt-shifts">
+        <thead><tr><th data-i18n="hrm.time.col.code">Code</th><th data-i18n="hrm.time.col.hours">Hours</th>
+          <th data-i18n="hrm.time.ros.break">Break (min)</th><th data-i18n="hrm.time.ros.grace">Grace late / early</th><th data-lv-label="Action"></th></tr></thead>
+        <tbody>
+        {% for s in shifts %}
+        <tr><td data-lv-primary><b>{{ s.code }}</b> · <span data-loc-en="{{ s.name_en }}" data-loc-ar="{{ s.name_ar or s.name_en }}" data-loc-tr="{{ s.name_tr or s.name_en }}">{{ s.name_en }}</span>
+            {% if s.is_night %}<span class="tag" data-i18n="hrm.time.ros.night">Night</span>{% endif %}{% if not s.active %}<span class="tag" data-i18n="hrm.time.inactive">Inactive</span>{% endif %}</td>
+          <td><bdi dir="ltr">{{ s.start_time }}–{{ s.end_time }}</bdi></td><td>{{ s.break_minutes or 0 }}</td>
+          <td>{{ s.grace_late if s.grace_late is not none else '—' }} / {{ s.grace_early if s.grace_early is not none else '—' }}</td>
+          <td>{% if can_manage %}<a href="{{ url_for('hrm_time.roster', edit=s.id, week=days[0].isoformat()) }}#shift-form" data-i18n="hrm.time.edit">Edit</a>{% endif %}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<div class="muted" data-i18n="hrm.time.ros.no_shifts">No shifts yet — add the factory's shifts first.</div>{% endif %}
+      <p class="muted-s" data-i18n="hrm.time.ros.grace_note">Empty grace uses the setting (minutes) from the overtime page.</p>
+    </div>
+  </div>
+
+  {% if can_manage %}
+  <div class="panel" id="shift-form">
+    <div class="panel-head"><h3 data-i18n="{{ 'hrm.time.ros.edit_shift' if edit else 'hrm.time.ros.add_shift' }}">{{ 'Edit shift' if edit else 'Add a shift' }}</h3></div>
+    <form class="panel-pad" method="post" action="{{ url_for('hrm_time.shift_save') }}">{{ csrf() }}
+      {% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
+      <div class="forms">
+        <div class="field"><label for="s-c" data-i18n="hrm.time.col.code">Code</label><input id="s-c" name="code" maxlength="20" required value="{{ edit.code if edit }}"></div>
+        <div class="field"><label for="s-n" data-i18n="hrm.time.ros.name_en">Name (English)</label><input id="s-n" name="name_en" maxlength="80" required value="{{ edit.name_en if edit }}"></div>
+        <div class="field"><label for="s-na" data-i18n="hrm.time.ros.name_ar">Name (Arabic)</label><input id="s-na" name="name_ar" maxlength="80" dir="rtl" value="{{ (edit.name_ar or '') if edit }}"></div>
+        <div class="field"><label for="s-nt" data-i18n="hrm.time.ros.name_tr">Name (Turkish)</label><input id="s-nt" name="name_tr" maxlength="80" value="{{ (edit.name_tr or '') if edit }}"></div>
+        <div class="field"><label for="s-st" data-i18n="hrm.time.ros.start">Starts</label><input id="s-st" type="time" name="start_time" required value="{{ edit.start_time if edit else '08:00' }}"></div>
+        <div class="field"><label for="s-en" data-i18n="hrm.time.ros.end">Ends</label><input id="s-en" type="time" name="end_time" required value="{{ edit.end_time if edit else '17:00' }}"></div>
+        <div class="field"><label for="s-b" data-i18n="hrm.time.ros.break">Break (min)</label><input id="s-b" type="number" min="0" max="240" name="break_minutes" value="{{ edit.break_minutes if edit else 60 }}"></div>
+        <div class="field"><label for="s-gl" data-i18n="hrm.time.ros.grace_late">Grace late (min)</label><input id="s-gl" type="number" min="0" max="120" name="grace_late" value="{{ edit.grace_late if edit and edit.grace_late is not none }}"></div>
+        <div class="field"><label for="s-ge" data-i18n="hrm.time.ros.grace_early">Grace early (min)</label><input id="s-ge" type="number" min="0" max="120" name="grace_early" value="{{ edit.grace_early if edit and edit.grace_early is not none }}"></div>
+        <div class="field"><label class="flex gap center"><input type="checkbox" name="is_night" value="1" {{ 'checked' if edit and edit.is_night }}> <span data-i18n="hrm.time.ros.is_night">Night shift (OT counts as night)</span></label></div>
+        {% if edit %}<div class="field"><label for="s-a" data-i18n="hrm.time.col.status">Status</label><select id="s-a" name="active">
+          <option value="1" data-i18n="hrm.time.active">Active</option><option value="0" {{ 'selected' if not edit.active }} data-i18n="hrm.time.inactive">Inactive</option></select></div>{% endif %}
+      </div>
+      <div class="acts"><button class="btn btn-primary" data-i18n="hrm.time.save">Save</button>
+        {% if edit %}<a class="btn btn-ghost" href="{{ url_for('hrm_time.roster') }}" data-i18n="hrm.time.cancel">Cancel</a>{% endif %}</div>
+    </form>
+  </div>
+  {% endif %}
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.ros.patterns">Rotating patterns</h3><span class="badge-count">{{ patterns|length }}</span></div>
+  <div class="panel-pad">
+    <ul class="tl">{% for p in patterns %}<li><b>{{ p.code }} · {{ p.name_en }}</b><span class="muted-s"><bdi dir="ltr">{{ p.cycle|join(' → ') }}</bdi> · <span data-i18n="hrm.time.ros.anchor">from</span> {{ p.anchor_date }}</span></li>
+      {% else %}<li class="muted" data-i18n="hrm.time.ros.no_patterns">No patterns yet.</li>{% endfor %}</ul>
+    {% if can_manage %}
+    <form method="post" action="{{ url_for('hrm_time.pattern_save') }}" class="mt-4">{{ csrf() }}
+      <div class="forms">
+        <div class="field"><label for="p-c" data-i18n="hrm.time.col.code">Code</label><input id="p-c" name="code" maxlength="20" required></div>
+        <div class="field"><label for="p-n" data-i18n="hrm.time.ros.name_en">Name (English)</label><input id="p-n" name="name_en" maxlength="80"></div>
+        <div class="field"><label for="p-cy" data-i18n="hrm.time.ros.cycle">Cycle (shift codes or OFF, comma separated)</label><input id="p-cy" name="cycle" required placeholder="A, A, B, B, OFF"></div>
+        <div class="field"><label for="p-a" data-i18n="hrm.time.ros.anchor_date">Day 1 of the cycle</label><input id="p-a" type="date" name="anchor_date" required value="{{ days[0].isoformat() }}"></div>
+      </div>
+      <div class="acts"><button class="btn btn-ghost" data-i18n="hrm.time.ros.save_pattern">Save pattern</button></div>
+    </form>
+    {% endif %}
+  </div>
+</div>
+</div>
+{% endblock %}

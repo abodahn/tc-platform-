@@ -69,7 +69,26 @@ CONDITIONS = {
     "not_notice_served": lambda c, s: c.get("kind", "resignation") == "resignation"
     and not c.get("notice_served", False),
     "above_threshold": _above_threshold,
+    # lane B (P2.2 requests): decision 7 — leave longer than time.leave_hr_days also goes to the
+    # HR manager. Unset (the default, until HR decides) = the direct manager alone, as in the deck.
+    "leave_above_hr_days": lambda c, s: (c.get("kind") == "leave" and _num(s.get("time.leave_hr_days")) is not None
+                                         and _num(c.get("days")) is not None
+                                         and _num(c.get("days")) > _num(s.get("time.leave_hr_days"))),
 }
+
+
+def _num(v):
+    from decimal import Decimal, InvalidOperation
+    try:
+        return Decimal(str(v).strip()) if str(v or "").strip() else None
+    except InvalidOperation:
+        return None
+
+
+# --- lane B: close hooks + cancel --------------------------------------------
+# ON_CLOSE[process_key](conn, inst, status, outcome) runs inside the closing transaction
+# (completed / rejected / cancelled), so a request's side effects commit with the decision.
+ON_CLOSE = {}
 
 
 def _today():
@@ -186,6 +205,9 @@ def _close(conn, inst, status, outcome, actor, from_step):
     conn.execute("UPDATE hrm_wf_instances SET status=?, outcome=?, current_step='end', closed_at=?, "
                  "updated_at=? WHERE id=?", (status, outcome, now, now, inst["id"]))
     _log(conn, inst["id"], "end:" + status, actor, from_step, "end", outcome)
+    hook = ON_CLOSE.get(inst["process_key"])          # lane B
+    if hook:
+        hook(conn, inst, status, outcome)
 
 
 def _enter(conn, inst, defn, ctx, key, actor, from_step, outbox, st):
@@ -316,6 +338,36 @@ def start(process_key, subject_type, subject_id, requester_user, context=None):
         conn.close()
     _flush(outbox, inst["id"], defn["title"])
     return state(inst["id"])
+
+
+def cancel(instance_id, user, reason=None):
+    """Lane B: withdraw an open instance (the requester, before anyone decided). Open tasks are
+    cancelled, the close hook runs. Returns {"ok": bool, "error": code}."""
+    conn = get_db()
+    try:
+        inst = _load(conn, instance_id)
+        if not inst:
+            return {"ok": False, "error": "not_found"}
+        if inst["status"] != "open":
+            return {"ok": False, "error": "closed"}
+        if inst["requester_user_id"] != user["id"]:
+            return {"ok": False, "error": "not_requester"}
+        now = utcnow()
+        if not (conn.execute("UPDATE hrm_wf_instances SET updated_at=? WHERE id=? AND status='open'",
+                             (now, instance_id)).rowcount or 0):
+            return {"ok": False, "error": "closed"}
+        conn.execute("UPDATE hrm_wf_tasks SET status='cancelled' WHERE instance_id=? AND status='open'",
+                     (instance_id,))
+        _close(conn, inst, "cancelled", "cancelled", user.get("username"), inst["current_step"])
+        if reason:
+            _log(conn, instance_id, "cancel_reason", user.get("username"), None, None, reason)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return {"ok": True}
 
 
 def _flag(v):

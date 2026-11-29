@@ -109,6 +109,15 @@ PROCESSES = {
         S("overtime", "role:hr_ta_officer", "close_cycle"),
         S("close_cycle", "role:hr_ta_officer", "end", end_status="closed"),
     ]},
+    # 2.2 (lane B) one employee request: justification / leave / permission. The deck's
+    # "Direct Manager reviews"; reject = notify the employee and end. T&A's "update attendance
+    # record & leave balance" is the close hook (app/hrm/time/requests.py), not a manual task.
+    "p22_request": {"version": 1, "title": "Attendance / leave request", "start": "manager_review", "steps": [
+        S("manager_review", HM, "hr_review", "decision", "notify_end", sla_hours=24,
+          notify=["requester", "subject"], end_status="approved"),
+        S("hr_review", "role:hr_manager", "end", "decision", "notify_end", sla_hours=24,
+          condition="leave_above_hr_days", notify=["requester", "subject"], end_status="approved"),
+    ]},
     # 2.3 Monthly payroll — subject = the pay period
     "p23_payroll": {"version": 1, "title": "Monthly payroll", "start": "calculate", "steps": [
         S("calculate", "role:payroll_maker", "payroll_manager"),        # gross, deductions, draft
