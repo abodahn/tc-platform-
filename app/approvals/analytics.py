@@ -231,6 +231,16 @@ def _pr_where(f, rng, with_cat):
     if with_cat and f.get("cat"):
         w.append(_CAT_EXISTS)
         a.append(f["cat"])
+    # Programmatic only (garamento_tools), never from a query string: a requester's
+    # own requests (services.can_view_pr's rule), "submitted" (no drafts) and
+    # "committed" (approved-or-later, the set the spend measure counts).
+    if f.get("owner"):
+        w.append("(LOWER(COALESCE(p.requester, '')) = ? OR p.requester_user_id = ?)")
+        a += [str(f["owner"][0] or "").lower(), f["owner"][1]]
+    if f.get("exclude_draft"):
+        w.append("COALESCE(p.status, '') <> 'draft'")
+    if f.get("committed"):
+        w.append("p.status IN (%s)" % _COMMITTED_SQL)
     return " AND ".join(w), a
 
 
@@ -314,7 +324,7 @@ _MAT_TABLE = "an_facts_s"
 
 
 def _fkey(f, rng, today):
-    return (tuple((k, f.get(k) or "") for k in FILTER_KEYS), tuple(rng), today)
+    return (tuple((k, f.get(k) or "") for k in FILTER_KEYS + ("owner", "exclude_draft", "committed")), tuple(rng), today)
 
 
 @contextmanager
