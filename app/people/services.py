@@ -185,6 +185,12 @@ def save_attendance_day(work_date, rows, user):
     who = (user or {}).get("username")
     conn = get_db()
     try:
+        try:                    # lane B: a closed attendance month is frozen (payroll has it)
+            if conn.execute("SELECT id FROM hrm_att_periods WHERE period=? AND status='closed'",
+                            (wd[:7],)).fetchone():
+                return 0
+        except Exception:
+            conn.rollback()
         valid = _employee_ids(conn)
         n = 0
         for r in rows or []:
@@ -389,27 +395,37 @@ def leave_days(from_date, to_date):
     return float((b - a).days + 1)
 
 
+# --- lane B (HR time & leave): the balance lives in hrm_leave_ledger; ppl_leave_balance
+# is the derived copy app.hrm.time.ledger rewrites after every entry.
 def _balance_row(conn, employee_id, leave_type, year):
-    """Fetch-or-create the ledger row for (employee, type, year)."""
-    sql = "SELECT * FROM ppl_leave_balance WHERE employee_id=? AND leave_type=? AND year=?"
-    r = conn.execute(sql, (employee_id, leave_type, year)).fetchone()
-    if r:
-        return dict(r)
-    conn.execute("INSERT INTO ppl_leave_balance (employee_id,leave_type,year,entitled,taken,updated_at) "
-                 "VALUES (?,?,?,?,?,?)",
-                 (employee_id, leave_type, year, DEFAULT_ENTITLEMENT.get(leave_type, 0.0), 0.0, _now()))
-    return dict(conn.execute(sql, (employee_id, leave_type, year)).fetchone())
+    """The derived (employee, type, year) row. A year with no ledger entry yet opens with
+    the /people default entitlement, posted as an accrual (ref 'ppl_default:<year>')."""
+    from app.hrm.time import ledger as _lg
+    if not conn.execute("SELECT id FROM hrm_leave_ledger WHERE employee_id=? AND leave_type=? AND year=? "
+                        "LIMIT 1", (employee_id, leave_type, int(year))).fetchone():
+        _lg.entry(conn, employee_id, leave_type, "accrual",
+                  str(DEFAULT_ENTITLEMENT.get(leave_type, 0.0)), f"{int(year)}-01-01",
+                  f"ppl_default:{int(year)}", "people")
+    _lg.sync_ppl(conn, employee_id, leave_type, int(year))
+    return dict(conn.execute("SELECT * FROM ppl_leave_balance WHERE employee_id=? AND leave_type=? AND year=?",
+                             (employee_id, leave_type, int(year))).fetchone())
 
 
-def _apply_balance(conn, employee_id, leave_type, year, delta):
-    """The ONLY writer of ppl_leave_balance.taken. `delta` is signed: +days when an
-    approval consumes entitlement, -days when an approved leave is reversed.
+def _apply_balance(conn, employee_id, leave_type, year, delta, leave_id=None, on=None):
+    """The ONLY /people writer of the balance, as ledger entries. `delta` is signed:
+    +days when an approval consumes entitlement, -days when an approved leave is
+    reversed (a reversal adjust, once per leave: the balance_applied latch).
     INVARIANT: taken never goes below 0 (a double-restore cannot mint days)."""
+    from app.hrm.time import ledger as _lg
     b = _balance_row(conn, employee_id, leave_type, year)
-    taken = round(max(0.0, (b["taken"] or 0.0) + delta), 2)
-    conn.execute("UPDATE ppl_leave_balance SET taken=?, updated_at=? WHERE id=?",
-                 (taken, _now(), b["id"]))
-    return taken
+    day = str(on or f"{int(year)}-01-01")[:10]
+    ref = f"ppl_leave:{leave_id}" if leave_id else f"ppl_adjust:{_now()}"
+    if delta > 0:
+        _lg.entry(conn, employee_id, leave_type, "taken", str(round(delta, 3)), day, ref, "people")
+    elif delta < 0 and (b["taken"] or 0) > 0:
+        back = min(-delta, float(b["taken"] or 0))
+        _lg.entry(conn, employee_id, leave_type, "adjust", str(round(back, 3)), day, ref + _lg.REVERSE, "people")
+    return round(float(_lg.year_summary(conn, employee_id, leave_type, int(year))["taken"]), 2)
 
 
 def get_balance(employee_id, leave_type, year=None):
@@ -534,6 +550,8 @@ def decide_leave(leave_id, action, user):
         if not lv:
             return False, "not_found"
         lv = dict(lv)
+        if lv.get("hrm_request_id"):        # lane B: decided by the direct manager in the HR workflow
+            return False, "hrm.leave.msg.managed_in_hr"
         days = float(lv["days"] or 0)
         lt = lv["leave_type"] or "annual"
         year = (_d(lv["from_date"]) or date.today()).year
@@ -551,7 +569,7 @@ def decide_leave(leave_id, action, user):
                 if days > remaining:
                     conn.commit()
                     return False, "insufficient_balance"
-                _apply_balance(conn, lv["employee_id"], lt, year, days)
+                _apply_balance(conn, lv["employee_id"], lt, year, days, lv["id"], lv["from_date"])
                 applied = 1
             conn.execute("UPDATE ppl_leave SET status='approved', approver=?, decided_at=?, "
                          "balance_applied=? WHERE id=?", (who, _now(), applied, lv["id"]))
@@ -562,7 +580,7 @@ def decide_leave(leave_id, action, user):
             if lv["status"] == target:
                 return False, "already_decided"
             if lv["balance_applied"]:
-                _apply_balance(conn, lv["employee_id"], lt, year, -days)   # restore, once
+                _apply_balance(conn, lv["employee_id"], lt, year, -days, lv["id"], lv["from_date"])   # restore, once
             conn.execute("UPDATE ppl_leave SET status=?, approver=?, decided_at=?, balance_applied=0 "
                          "WHERE id=?", (target, who, _now(), lv["id"]))
             conn.commit()

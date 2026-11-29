@@ -1,0 +1,405 @@
+"""Employee requests (deck P2.2): leave, permission, justification of an attendance exception.
+
+submit() validates, reserves leave days in the ledger, then starts workflow p22_request
+(direct manager; > time.leave_hr_days also the HR manager). The close hook (_on_close, run by
+the engine inside the deciding transaction) applies the outcome:
+  approved  -> leave mirrored into ppl_leave (approved), exception justified, punches added
+               for a missing-punch fix, the day rebuilt;
+  rejected / cancelled -> the reservation is released; the exception is open again
+               (rejected) and the employee is told.
+Who may see what: own requests (verified employee link), the direct manager's team, or
+hrm_time_view. Functions that take `conn` never commit.
+"""
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+
+from app.db import get_db, log_audit, utcnow
+from app.hrm import contracts as k, workflow as wf
+from app.security import user_has_permission
+
+from . import constants as C
+from . import engine as E
+from . import ledger as L
+
+PROCESS = "p22_request"
+MAX_DAYS = 365
+
+
+# ---- who is who ------------------------------------------------------------------------
+def my_employee(user):
+    """The HR-verified employee row of this user, or None."""
+    if not user or not user.get("hrm_link_verified"):
+        return None
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT * FROM prob_employees WHERE user_id=? AND COALESCE(is_deleted,0)=0 "
+                         "ORDER BY id LIMIT 1", (user["id"],)).fetchone()
+        return dict(r) if r else None
+    finally:
+        conn.close()
+
+
+def team(conn, mgr_emp_id):
+    return E.employees(conn, manager_emp=mgr_emp_id) if mgr_emp_id else []
+
+
+def can_see_employee(conn, user, emp_id):
+    if user_has_permission(user, "hrm_time_view"):
+        return True
+    me = my_employee(user)
+    if not me:
+        return False
+    if me["id"] == emp_id:
+        return True
+    r = conn.execute("SELECT manager_employee_id FROM prob_employees WHERE id=?", (emp_id,)).fetchone()
+    return bool(r and r["manager_employee_id"] == me["id"])
+
+
+# ---- catalogue ---------------------------------------------------------------------------
+def leave_types(conn, active=True):
+    sql = "SELECT * FROM hrm_leave_types" + (" WHERE active=1" if active else "") + " ORDER BY id"
+    return [dict(r) for r in conn.execute(sql).fetchall()]
+
+
+def catalogue(conn):
+    """The self-service items of this module (the HR product's /catalogue, time & leave part)."""
+    items = [{"kind": "leave", "leave_type": t["code"], "type": t} for t in leave_types(conn) if t["code"] != "other"]
+    items += [{"kind": "permission", "leave_type": None, "type": None},
+              {"kind": "justification", "leave_type": None, "type": None}]
+    return items
+
+
+# ---- validation ----------------------------------------------------------------------------
+def count_days(conn, lt, d_from, d_to, half=False):
+    """Days a leave consumes: working days (weekend + confirmed holidays excluded) or calendar
+    days, per the type's basis. A half day is 0.5 of a single day."""
+    wk, hol = E.calendar(conn)
+    if lt and lt.get("count_basis") == "working":
+        n = E._working_days(d_from, d_to, wk, hol)
+    else:
+        n = (d_to - d_from).days + 1
+    if half:
+        return Decimal("0.5") if n >= 1 and d_from == d_to else Decimal("0")
+    return Decimal(n)
+
+
+def _overlap(conn, emp, a, b, skip_id=None):
+    q = conn.execute("SELECT id FROM hrm_time_requests WHERE employee_id=? AND kind='leave' "
+                     "AND status IN ('pending','approved') AND from_date<=? AND to_date>=?"
+                     + (" AND id<>?" if skip_id else ""),
+                     (emp, b.isoformat(), a.isoformat()) + ((skip_id,) if skip_id else ())).fetchone()
+    if q:
+        return True
+    return bool(conn.execute("SELECT id FROM ppl_leave WHERE employee_id=? AND status IN ('pending','approved') "
+                             "AND from_date<=? AND to_date>=?", (emp, b.isoformat(), a.isoformat())).fetchone())
+
+
+def _ref(conn):
+    n = conn.execute("SELECT COUNT(*) AS c FROM hrm_time_requests").fetchone()["c"] or 0
+    return f"TR-{E.today().year}-{int(n) + 1:05d}"
+
+
+def validate(conn, emp, form, on_behalf=False):
+    """-> (clean dict, None) or (None, error code). error codes are hrm.leave.err.* keys."""
+    kind = (form.get("kind") or "").strip()
+    if kind not in C.REQ_KINDS:
+        return None, "bad_kind"
+    reason = (form.get("reason") or "").strip()[:1000]
+    today = E.today()
+    out = {"kind": kind, "reason": reason, "employee_id": emp["id"], "leave_type": None, "half_day": 0,
+           "from_time": None, "to_time": None, "minutes": None, "exception_id": None, "days": None}
+    exc = None
+    if form.get("exception_id"):
+        try:
+            exc = conn.execute("SELECT * FROM hrm_att_exceptions WHERE id=? AND employee_id=?",
+                               (int(form.get("exception_id")), emp["id"])).fetchone()
+        except (TypeError, ValueError):
+            exc = None
+        if not exc:
+            return None, "exception_not_found"
+        if exc["status"] not in ("open", "rejected"):
+            return None, "exception_handled"
+        out["exception_id"] = exc["id"]
+    if kind == "justification":
+        if not exc:
+            return None, "exception_required"
+        if not reason:
+            return None, "reason_required"
+        d = E.as_date(exc["work_date"])
+        out["from_date"] = out["to_date"] = d
+        if exc["kind"] == "missing_punch":
+            for f in ("from_time", "to_time"):
+                v = (form.get(f) or "").strip()
+                if v:
+                    try:
+                        E.hhmm(v)
+                    except (ValueError, TypeError):
+                        return None, "bad_time"
+                    out[f] = v[:5]
+            if not (out["from_time"] or out["to_time"]):
+                return None, "time_required"
+    else:
+        a, b = E.as_date(form.get("from_date")), E.as_date(form.get("to_date") or form.get("from_date"))
+        if not a or not b:
+            return None, "dates_required"
+        if b < a:
+            return None, "end_before_start"
+        if (b - a).days + 1 > MAX_DAYS:
+            return None, "range_too_long"
+        # the past is open only to cover an exception, or for HR recording on someone's behalf
+        if a < today and not exc and not on_behalf:
+            return None, "start_in_past"
+        if not reason and (a < today or kind == "permission"):
+            return None, "reason_required"
+        out["from_date"], out["to_date"] = a, b
+        if kind == "permission":
+            if a != b:
+                return None, "permission_one_day"
+            try:
+                fh, th = E.hhmm(form.get("from_time")), E.hhmm(form.get("to_time"))
+            except (ValueError, TypeError, AttributeError):
+                return None, "bad_time"
+            m = (th[0] * 60 + th[1]) - (fh[0] * 60 + fh[1])
+            if m <= 0:
+                return None, "bad_time"
+            out["from_time"], out["to_time"], out["minutes"] = form.get("from_time")[:5], form.get("to_time")[:5], m
+        else:
+            lt = conn.execute("SELECT * FROM hrm_leave_types WHERE code=? AND active=1",
+                              ((form.get("leave_type") or "").strip(),)).fetchone()
+            if not lt:
+                return None, "type_unknown"
+            lt = dict(lt)
+            half = 1 if form.get("half_day") in ("1", "on", "true") else 0
+            n = count_days(conn, lt, a, b, bool(half))
+            if n <= 0:
+                return None, "no_working_days"
+            if lt.get("max_days_per_request") not in (None, "") and n > k.days(lt["max_days_per_request"]):
+                return None, "max_days"
+            if _overlap(conn, emp["id"], a, b):
+                return None, "overlap"
+            if lt["balance_tracked"]:
+                left = L.year_balance(conn, emp["id"], lt["code"], a.year)
+                if n > left:
+                    return None, "insufficient_balance"
+                if b.year != a.year:
+                    return None, "one_year"
+            out.update(leave_type=lt["code"], half_day=half, days=n)
+    for d in {out["from_date"], out["to_date"]}:
+        if E.is_closed(conn, E.period_of(d)):
+            return None, "period_closed"
+    return out, None
+
+
+# ---- submit / cancel -------------------------------------------------------------------------
+def submit(user, emp, form, on_behalf=False):
+    """-> (request_id, None) or (None, error code)."""
+    conn = get_db()
+    try:
+        v, err = validate(conn, emp, form, on_behalf)
+        if err:
+            return None, err
+        now = utcnow()
+        cur = conn.execute(
+            "INSERT INTO hrm_time_requests (ref, employee_id, kind, leave_type, from_date, to_date, half_day, days, "
+            "from_time, to_time, minutes, exception_id, reason, status, requested_by, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?,?)",
+            (_ref(conn), emp["id"], v["kind"], v["leave_type"], v["from_date"].isoformat(), v["to_date"].isoformat(),
+             v["half_day"], str(v["days"]) if v["days"] is not None else None, v["from_time"], v["to_time"],
+             v["minutes"], v["exception_id"], v["reason"] or None, user["id"], now, now))
+        rid = cur.lastrowid
+        if v["kind"] == "leave" and v["days"] and conn.execute(
+                "SELECT balance_tracked FROM hrm_leave_types WHERE code=?", (v["leave_type"],)).fetchone()["balance_tracked"]:
+            L.reserve(conn, emp["id"], v["leave_type"], v["days"], v["from_date"], f"treq:{rid}", user.get("username"))
+        if v["exception_id"]:
+            conn.execute("UPDATE hrm_att_exceptions SET status='requested', request_id=?, updated_at=? WHERE id=?",
+                         (rid, now, v["exception_id"]))
+        conn.commit()            # SQLite: one writer — the engine opens its own connection next
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    ctx = {"employee_id": emp["id"], "kind": v["kind"], "days": str(v["days"] or ""),
+           "leave_type": v["leave_type"], "request_id": rid}
+    try:
+        inst = wf.start(PROCESS, "time_request", rid, user, ctx)
+    except Exception:
+        _undo_submit(rid, user)
+        return None, "save_failed"
+    conn = get_db()
+    try:
+        conn.execute("UPDATE hrm_time_requests SET wf_instance_id=? WHERE id=?", (inst["id"], rid))
+        conn.commit()
+    finally:
+        conn.close()
+    _audit(user, "hrm_time_request_submit", f"request {rid} {v['kind']} employee {emp['id']}")
+    return rid, None
+
+
+def _undo_submit(rid, user):
+    conn = get_db()
+    try:
+        _finish(conn, rid, "cancelled", user.get("username"))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def cancel(user, rid):
+    """The requester withdraws a pending request (the engine closes it; the hook releases)."""
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT * FROM hrm_time_requests WHERE id=?", (rid,)).fetchone()
+    finally:
+        conn.close()
+    if not r:
+        return "not_found"
+    if r["status"] != "pending":
+        return "not_pending"
+    if r["requested_by"] != user["id"]:
+        return "not_requester"
+    if not r["wf_instance_id"]:
+        _undo_submit(rid, user)
+        return None
+    res = wf.cancel(r["wf_instance_id"], user, "withdrawn")
+    if not res["ok"]:
+        return res["error"]
+    _audit(user, "hrm_time_request_cancel", f"request {rid}")
+    return None
+
+
+# ---- the close hook --------------------------------------------------------------------------
+def _finish(conn, rid, status, actor):
+    r = conn.execute("SELECT * FROM hrm_time_requests WHERE id=?", (rid,)).fetchone()
+    if not r or r["status"] != "pending":
+        return None
+    r = dict(r)
+    now = utcnow()
+    conn.execute("UPDATE hrm_time_requests SET status=?, decided_at=?, updated_at=? WHERE id=?",
+                 (status, now, now, rid))
+    ref = f"treq:{rid}"
+    if status == "approved":
+        if r["kind"] == "leave":
+            n = k.days(r["days"] or 0)
+            cur = conn.execute(
+                "INSERT INTO ppl_leave (employee_id, leave_type, from_date, to_date, days, reason, status, approver, "
+                "decided_at, balance_applied, hrm_request_id, created_by, created_at) "
+                "VALUES (?,?,?,?,?,?,'approved',?,?,0,?,?,?)",
+                (r["employee_id"], r["leave_type"], r["from_date"], r["to_date"], float(n), r["reason"], actor,
+                 now, rid, actor, now))
+            conn.execute("UPDATE hrm_time_requests SET ppl_leave_id=? WHERE id=?", (cur.lastrowid, rid))
+        if r["kind"] == "justification" and (r["from_time"] or r["to_time"]):
+            d = E.as_date(r["from_date"])
+            for t in (r["from_time"], r["to_time"]):
+                if t:
+                    h, m = E.hhmm(t)
+                    conn.execute("INSERT OR IGNORE INTO hrm_punches (device_id, device_user, employee_id, ts, source, ref, "
+                                 "created_at) VALUES (NULL, ?, ?, ?, 'regularisation', ?, ?)",
+                                 (f"reg:{rid}", r["employee_id"],
+                                  E.local_to_utc(datetime(d.year, d.month, d.day, h, m)), ref, now))
+        if r["exception_id"]:
+            conn.execute("UPDATE hrm_att_exceptions SET status='justified', decided_by=?, updated_at=? WHERE id=?",
+                         (actor, now, r["exception_id"]))
+        # past days already built are rebuilt (leave / permission / fixed punches change them)
+        a, b = E.as_date(r["from_date"]), min(E.as_date(r["to_date"]), E.today())
+        d = a
+        while d <= b:
+            E.build_day(conn, d, [r["employee_id"]], actor)
+            d += timedelta(days=1)
+        _bell_employee(conn, r, "hrm.leave.bell.approved", now)
+    else:
+        L.release(conn, ref, actor)
+        if r["exception_id"]:
+            conn.execute("UPDATE hrm_att_exceptions SET status=?, updated_at=? WHERE id=?",
+                         ("rejected" if status == "rejected" else "open", now, r["exception_id"]))
+    return r
+
+
+def _on_close(conn, inst, status, outcome):
+    if inst["subject_type"] != "time_request":
+        return
+    actor = conn.execute("SELECT actor FROM hrm_wf_log WHERE instance_id=? ORDER BY id DESC LIMIT 1",
+                         (inst["id"],)).fetchone()
+    _finish(conn, inst["subject_id"], {"completed": "approved"}.get(status, status),
+            actor["actor"] if actor else "system")
+
+
+wf.ON_CLOSE[PROCESS] = _on_close
+
+
+# ---- bells -----------------------------------------------------------------------------------
+def _bell_employee(conn, r, title_key, now):
+    u = conn.execute("SELECT u.username FROM prob_employees e JOIN users u ON u.id=e.user_id "
+                     "WHERE e.id=? AND u.is_active=1", (r["employee_id"],)).fetchone()
+    if u:
+        bell(conn, u["username"], f"hrm:treq:{r['id']}:{title_key}", title_key,
+             f"{r.get('ref') or ''} {r['kind']} {r['from_date']}", f"/hr/me/time-requests/{r['id']}")
+
+
+def bell(conn, username, ext_key, title, message, link):
+    """One addressed bell row (module hrm), deduplicated on ext_key."""
+    if conn.execute("SELECT id FROM notifications WHERE ext_key=?", (ext_key,)).fetchone():
+        return
+    conn.execute("INSERT INTO notifications (severity, module, title, message, target_user, link, ext_key, created_at) "
+                 "VALUES ('info','hrm',?,?,?,?,?,?)", (title, message, username, link, ext_key, utcnow()))
+
+
+def bell_new_exceptions(conn, new):
+    """After a build: tell each linked employee about each new exception (once)."""
+    for e, kind, xid in new:
+        u = conn.execute("SELECT username FROM users WHERE id=? AND is_active=1 AND hrm_link_verified=1",
+                         (e.get("user_id"),)).fetchone() if e.get("user_id") else None
+        if u:
+            bell(conn, u["username"], f"hrm:exc:{xid}", "hrm.time.bell.exception", kind, "/hr/me/attendance")
+
+
+def bell_role(conn, role, ext_key, title, message, link):
+    for r in conn.execute("SELECT username FROM users WHERE is_active=1 AND role=?", (role,)).fetchall():
+        bell(conn, r["username"], f"{ext_key}:{r['username']}", title, message, link)
+
+
+def _audit(user, action, detail):
+    try:
+        log_audit(user.get("username"), action, detail)
+    except Exception:
+        pass
+
+
+# ---- reads -----------------------------------------------------------------------------------
+_REQ_SQL = ("SELECT r.*, e.employee_code, e.employee_name, e.department, e.manager_employee_id "
+            "FROM hrm_time_requests r JOIN prob_employees e ON e.id = r.employee_id ")
+
+
+def list_requests(conn, emp_ids=None, status=None, limit=200):
+    sql, args = _REQ_SQL + "WHERE 1=1", []
+    if emp_ids is not None:
+        if not emp_ids:
+            return []
+        sql += " AND r.employee_id IN (%s)" % ",".join("?" * len(emp_ids))
+        args += list(emp_ids)
+    if status:
+        sql += " AND r.status=?"
+        args.append(status)
+    return [dict(r) for r in conn.execute(sql + " ORDER BY r.id DESC LIMIT ?", args + [limit]).fetchall()]
+
+
+def get_request(conn, rid):
+    r = conn.execute(_REQ_SQL + "WHERE r.id=?", (rid,)).fetchone()
+    return dict(r) if r else None
+
+
+def open_task_for(user, wf_instance_id):
+    """The open workflow task on this request that `user` may act on now (or None)."""
+    if not wf_instance_id:
+        return None
+    return next((t for t in wf.pending_for(user) if t["instance_id"] == wf_instance_id), None)
+
+
+def balances(conn, emp_id, year):
+    out = []
+    for t in leave_types(conn):
+        if not t["balance_tracked"]:
+            continue
+        s = L.year_summary(conn, emp_id, t["code"], year)
+        out.append({"type": t, **s})
+    return out
