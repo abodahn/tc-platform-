@@ -168,6 +168,60 @@
   }
 
   /* =========================================================
+     "Ask the system" — the rows a data answer was built from.
+     Everything here comes from the server (garamento_tools), escaped.
+     ========================================================= */
+  function T(k) { var v = window.tcT ? window.tcT(k) : k; return v || k; }
+  function cell(v, kind) {
+    if (v === null || v === undefined || v === "") return "—";
+    if (kind === "text") return esc(v);
+    var n = Number(v);
+    return isFinite(n) ? n.toLocaleString("en-US", { maximumFractionDigits: kind === "money" ? 0 : 1 }) : esc(v);
+  }
+  var FILTER_COL = { cat: "ask.col.category", dept: "ask.col.department", vendor: "ask.col.supplier", status: "ask.col.status" };
+  function dataBlock(d) {
+    if (!d) return "";
+    var h = '<div class="gm-data">';
+    (d.notes || []).forEach(function (n) { h += '<p class="gm-dnote">' + esc(T(n)) + "</p>"; });
+    if (d.cols && d.rows) {
+      var per = d.period ? (d.period.from ? d.period.from + " → " + d.period.to : T("ask.ui.all_time")) : T("ask.ui.now");
+      h += '<div class="gm-dhead"><b>' + esc(T("ask.ui.title")) + '</b><span dir="ltr">' + esc(per) + "</span></div>";
+      if (!d.rows.length) {
+        h += '<p class="gm-dnote">' + esc(T("ask.ui.none")) + "</p>";
+      } else {
+        var kinds = d.kinds || [];
+        h += '<div class="gm-dscroll"><table class="gm-dtable"><thead><tr>' + d.cols.map(function (c, i) {
+          return '<th scope="col"' + (kinds[i] !== "text" ? ' class="num"' : "") + ">" + esc(T(c)) + "</th>";
+        }).join("") + "</tr></thead><tbody>";
+        d.rows.forEach(function (r) {
+          h += "<tr>" + r.map(function (v, i) {
+            return (i ? "<td" : '<th scope="row"') + (kinds[i] !== "text" ? ' class="num"' : "") + ">" +
+              cell(v, kinds[i] || "text") + (i ? "</td>" : "</th>");
+          }).join("") + "</tr>";
+        });
+        h += "</tbody>";
+        if (d.total !== null && d.total !== undefined && d.cols.length > 1) {
+          h += '<tfoot><tr><th scope="row">' + esc(T("ask.ui.total")) + '</th><td class="num">' +
+            cell(d.total, kinds[1]) + "</td>" + new Array(d.cols.length - 1).join("<td></td>") + "</tr></tfoot>";
+        }
+        h += "</table></div>";
+      }
+      var f = Object.keys(d.filters || {}).map(function (k) {
+        return esc(T(FILTER_COL[k] || k)) + ": " + esc(d.filters[k]);
+      }).join(" · ");
+      h += '<details class="gm-how"><summary>' + esc(T("ask.ui.how")) + "</summary><p>" + esc(T(d.how)) + "</p>" +
+        (f ? "<p>" + f + "</p>" : "") + "</details>";
+    }
+    var links = (d.links || []).filter(function (l) { return /^\/[^\/]/.test(l.url || ""); });
+    if (links.length) {
+      h += '<div class="gm-dlinks">' + links.map(function (l) {
+        return '<a href="' + esc(l.url) + '">' + esc(T(l.key)) + "</a>";
+      }).join("") + "</div>";
+    }
+    return h + "</div>";
+  }
+
+  /* =========================================================
      Chat widget
      ========================================================= */
   function initChat() {
@@ -193,10 +247,10 @@
 
     function scrollDown() { body.scrollTop = body.scrollHeight; }
 
-    function addMsg(role, text) {
+    function addMsg(role, text, data) {
       var wrap = document.createElement("div");
       wrap.className = "gm-msg " + (role === "user" ? "me" : "bot");
-      var bubble = '<div class="gm-bubble">' + mdRender(text) + "</div>";
+      var bubble = '<div class="gm-bubble">' + mdRender(text) + (data ? dataBlock(data) : "") + "</div>";
       wrap.innerHTML = (role === "user" ? "" : '<div class="gm-mava">' + MASCOT + "</div>") + bubble;
       body.appendChild(wrap);
       scrollDown();
@@ -218,10 +272,11 @@
       "What fabric suits a durable summer polo?",
       "Estimate the cost of a cotton T-shirt"
     ];
+    var askChips = [];
     function addChips() {
       var box = document.createElement("div");
       box.className = "gm-chips";
-      CHIPS.forEach(function (c) {
+      askChips.map(T).concat(CHIPS).slice(0, 5).forEach(function (c) {
         var b = document.createElement("button");
         b.type = "button"; b.className = "gm-chip"; b.textContent = c;
         b.addEventListener("click", function () { box.remove(); ask(c); });
@@ -232,7 +287,7 @@
 
     function renderHistory() {
       body.innerHTML = "";
-      history.forEach(function (m) { addMsg(m.role, m.content); });
+      history.forEach(function (m) { addMsg(m.role, m.content, m.data); });
     }
 
     function firstOpen() {
@@ -242,6 +297,7 @@
         .then(function (r) { return r.json(); })
         .then(function (d) {
           enabled = !!d.enabled;
+          askChips = d.ask_chips || [];
           dot.classList.toggle("off", !enabled);
           dot.parentElement && dot.parentElement.setAttribute("title", enabled ? "Online" : "Offline — API key not set");
           if (history.length) { renderHistory(); }
@@ -259,19 +315,21 @@
       text = (text || input.value || "").trim();
       if (!text || busy) return;
       input.value = ""; autoGrow();
+      Array.prototype.forEach.call(body.querySelectorAll(".gm-chips"), function (c) { c.remove(); });
       addMsg("user", text);
       Sfx.send();
       history.push({ role: "user", content: text }); save();
       var typing = addTyping();
       setBusy(true);
-      jpost("/garamento/chat", { messages: history })
+      jpost("/garamento/chat", { lang: document.documentElement.lang || "en",
+                                 messages: history.map(function (m) { return { role: m.role, content: m.content }; }) })
         .then(function (r) { return r.json(); })
         .then(function (d) {
           typing.remove();
           var reply = d.reply || "…";
-          addMsg("assistant", reply);
+          addMsg("assistant", reply, d.data);
           Sfx.receive();
-          if (d.ok) { history.push({ role: "assistant", content: reply }); save(); }
+          if (d.ok) { history.push(d.data ? { role: "assistant", content: reply, data: d.data } : { role: "assistant", content: reply }); save(); }
         })
         .catch(function () {
           typing.remove();
@@ -351,6 +409,18 @@
     window.Garamento = window.Garamento || {};
     window.Garamento.open = open;
     window.Garamento.ask = function (q) { open(); setTimeout(function () { ask(q); }, 200); };
+
+    // Global search / command palette: "#gm-ask=<question>" opens Garamento and asks it.
+    function fromHash() {
+      var m = /^#gm-ask=(.+)$/.exec(location.hash || "");
+      if (!m) return;
+      var q = "";
+      try { q = decodeURIComponent(m[1]); } catch (e) { return; }
+      if (window.history.replaceState) window.history.replaceState(null, "", location.pathname + location.search);
+      if (q.trim()) window.Garamento.ask(q.slice(0, 500));
+    }
+    window.addEventListener("hashchange", fromHash);
+    fromHash();
   }
 
   /* =========================================================

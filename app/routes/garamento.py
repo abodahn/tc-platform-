@@ -19,7 +19,9 @@ bp = Blueprint("garamento", __name__, url_prefix="/garamento")
 @bp.get("/hello")
 @login_required
 def hello():
-    return jsonify({"enabled": g.is_enabled(), "greeting": g.greeting()})
+    from app.services import garamento_tools as gt
+    return jsonify({"enabled": g.is_enabled(), "greeting": g.greeting(),
+                    "ask_chips": gt.chips(current_user()) if g.is_enabled() and gt.available(current_user()) else []})
 
 
 @bp.post("/chat")
@@ -29,7 +31,9 @@ def chat():
     history = data.get("messages") or []
     if not isinstance(history, list):
         history = []
-    result = g.chat(history, user=current_user())
+    user = current_user()
+    lang = data.get("lang") if data.get("lang") in ("en", "ar", "tr") else (user or {}).get("lang_pref")
+    result = g.chat(history, user=user, lang=lang or "en")
     return jsonify(result)
 
 

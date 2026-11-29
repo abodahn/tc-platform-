@@ -1310,6 +1310,18 @@ def search():
                              "url": url_for("compliance.audit_detail", audit_id=r["id"])})
     finally:
         conn.close()
+    # A question (3+ words, or a '?') -> "Ask Garamento" on top: it opens the widget with
+    # the question (garamento.js reads #gm-ask=), answered from the user's own data scope.
+    raw_q = (request.args.get("q") or "").strip()
+    if len(raw_q.split()) >= 3 or "?" in raw_q or "؟" in raw_q:
+        try:
+            from urllib.parse import quote
+            from app.services import garamento as _gm, garamento_tools as _gt
+            if _gm.is_enabled() and _gt.available(user):
+                results.insert(0, {"type": "ask", "name": _gt.text("ask.search", user.get("lang_pref") or "en"),
+                                   "sub": "Garamento", "url": "#gm-ask=" + quote(raw_q[:300], safe="")})
+        except Exception:                                          # noqa: BLE001
+            pass
     return jsonify({"q": q, "results": results[:25]})
 
 
