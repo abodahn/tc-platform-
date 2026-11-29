@@ -90,7 +90,7 @@ def run():
         fake_pii = types.ModuleType("app.hrm.core.pii")
         fake_pii.enc = lambda v: "f1:" + base64.b64encode(v.encode()).decode()
         fake_pii.dec = lambda v: (base64.b64decode(v[3:]).decode() if str(v).startswith("f1:") else None) if v else ""
-        sys.modules.setdefault("app.hrm.core.pii", fake_pii)
+        fake_pii = sys.modules.setdefault("app.hrm.core.pii", fake_pii)   # lane A's real cipher once merged
         c.execute("CREATE TABLE IF NOT EXISTS hrm_bank_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, "
                   "employee_id INTEGER NOT NULL, channel TEXT NOT NULL, bank_code TEXT, account_enc TEXT, "
                   "account_last4 TEXT, valid_from TEXT, valid_to TEXT, created_by TEXT, created_at TEXT)")
