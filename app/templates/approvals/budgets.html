@@ -1,6 +1,8 @@
 {% extends "base.html" %}
+{% from "_views.html" import lv_head, lv_bar, lvv %}
 {% block content_class %}proc{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+{{ lv_head('proc-budgets') }}{% endblock %}
 {% block title %}Budgets{% endblock %}
 {% block content %}
 
@@ -9,62 +11,78 @@
     <h1 data-i18n="proc.budgets_title">Department Budgets</h1>
     <div class="sub" data-i18n="proc.budgets_sub">Annual budgets and how much each department has committed so far.</div>
   </div>
+  {% if can_manage %}<a class="btn btn-primary btn-sm" href="#bud-add" data-i18n="proc.set_budget">Set a budget</a>{% endif %}
 </div>
 
-<div class="grid cols-2" style="align-items:start">
-  <div class="panel">
-    <div class="panel-head"><h3 data-i18n="proc.budget_list">Budgets</h3></div>
-    <div class="panel-pad" style="overflow-x:auto">
-      {% if budgets %}
-      <table class="tbl">
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="proc.budget_list">Budgets</h3>
+    <span class="muted">{{ budgets|length }}</span></div>
+  {% if budgets %}{{ lv_bar('proc-budgets') }}{% endif %}
+  <div class="panel-pad">
+    {% if budgets %}
+    <div class="tbl-wrap">
+      {#- Table views contract (static/js/table-views.js). Usage (spent / pct) is
+          full-money only, so only full-money readers get the usage board and a
+          header total; everyone else boards by year and sees counts only. -#}
+      <table class="tbl" data-lv-key="proc-budgets"
+             data-lv-groups="period|Year|proc.period,dept|Department|proc.dept,ccy|Currency|proc.currency"
+             data-lv-order="over,near,under" data-lv-open="over,near">
         <thead><tr>
-          <th data-i18n="proc.dept">Department</th>
-          <th data-i18n="proc.period">Year</th>
-          <th data-i18n="proc.budget_amt">Budget</th>
-          <th data-i18n="proc.spent">Spent</th>
-          <th data-i18n="proc.usage">Usage</th>
+          <th data-i18n="proc.dept" data-lv-col="dept">Department</th>
+          <th data-i18n="proc.period" data-lv-col="period">Year</th>
+          <th data-i18n="proc.budget_amt" data-lv-col="amount">Budget</th>
+          <th data-i18n="proc.spent" data-lv-col="spent">Spent</th>
+          <th data-i18n="proc.usage" data-lv-col="usage">Usage</th>
         </tr></thead>
         <tbody>
         {% for b in budgets %}
-          <tr>
-            <td style="font-weight:600">{{ b.department }}</td>
-            <td>{{ b.period }}</td>
-            <td style="font-variant-numeric:tabular-nums">{{ '{:,.0f}'.format(b.amount or 0) }} {{ b.currency }}</td>
+          {% set pct = b.pct or 0 %}
+          <tr data-lv-board="{{ (lvv('over', 'Over budget', 'proc.over_budget') if pct > 100
+                                 else (lvv('near', '80–100% used', 'lv.b.near_budget') if pct >= 80
+                                 else lvv('under', 'Under 80% used', 'lv.b.under_budget')))
+                                if money_full else lvv(b.period or 'none', b.period or '—', '' if b.period else 'lv.no_period') }}"
+              data-lv-group-period="{{ lvv(b.period or 'none', b.period or '—', '' if b.period else 'lv.no_period') }}"
+              data-lv-group-dept="{{ lvv(b.department, b.department) }}"
+              data-lv-group-ccy="{{ lvv(b.currency or 'EGP', b.currency or 'EGP') }}"
+              {%- if money_full %} data-lv-amount="{{ '%.2f'|format(b.amount or 0) }}" data-lv-ccy="{{ b.currency or 'EGP' }}"{% endif %}>
+            <td data-lv-primary style="font-weight:600">{{ b.department }}</td>
+            <td data-lv-card>{{ b.period }}</td>
+            <td data-lv-card style="font-variant-numeric:tabular-nums">{{ '{:,.0f}'.format(b.amount or 0) }} {{ b.currency }}</td>
             <td style="font-variant-numeric:tabular-nums">{{ '{:,.0f}'.format(b.spent or 0) if money_full else '—' }}</td>
-            <td style="min-width:130px">
+            <td data-lv-card style="min-width:130px">
               {% if money_full %}
-              <div style="height:7px;border-radius:5px;background:var(--line-2);overflow:hidden">
-                <div style="height:100%;width:{{ [b.pct or 0, 100]|min }}%;background:{{ 'var(--crit)' if (b.pct or 0) > 100 else ('var(--warn)' if (b.pct or 0) >= 80 else 'var(--ok)') }}"></div>
+              <div style="height:7px;min-width:96px;border-radius:5px;background:var(--line-2);overflow:hidden">
+                <div style="height:100%;width:{{ [pct, 100]|min }}%;background:{{ 'var(--crit)' if pct > 100 else ('var(--warn)' if pct >= 80 else 'var(--ok)') }}"></div>
               </div>
-              <div class="muted" style="font-size:11px;margin-top:3px">{{ b.pct or 0 }}%</div>
+              <div class="muted" style="font-size:11px;margin-top:3px">{{ pct }}%</div>
               {% else %}—{% endif %}
             </td>
           </tr>
         {% endfor %}
         </tbody>
       </table>
-      {% else %}
-      <div class="muted" data-i18n="proc.no_budgets">No budgets set yet.</div>
-      {% endif %}
     </div>
+    {% else %}
+    <div class="muted" data-i18n="proc.no_budgets">No budgets set yet.</div>
+    {% endif %}
   </div>
-
-  {% if can_manage %}
-  <div class="panel">
-    <div class="panel-head"><h3 data-i18n="proc.set_budget">Set a budget</h3></div>
-    <div class="panel-pad">
-      <form method="post" action="{{ url_for('approvals.save_budget') }}">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <div class="field"><label data-i18n="proc.dept">Department *</label><input name="department" required autocomplete="off"></div>
-        <div class="grid cols-2">
-          <div class="field"><label data-i18n="proc.period">Year</label><input name="period" placeholder="e.g. 2026" autocomplete="off"></div>
-          <div class="field"><label data-i18n="proc.budget_amt">Amount *</label><input name="amount" type="number" step="any" min="0" required></div>
-        </div>
-        <button class="btn btn-primary" type="submit" data-i18n="proc.save_budget">Save budget</button>
-      </form>
-    </div>
-  </div>
-  {% endif %}
 </div>
+
+{% if can_manage %}
+<div class="panel mt-4" id="bud-add" style="max-width:640px">
+  <div class="panel-head"><h3 data-i18n="proc.set_budget">Set a budget</h3></div>
+  <div class="panel-pad">
+    <form method="post" action="{{ url_for('approvals.save_budget') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="field"><label data-i18n="proc.dept">Department *</label><input name="department" required autocomplete="off"></div>
+      <div class="grid cols-2">
+        <div class="field"><label data-i18n="proc.period">Year</label><input name="period" placeholder="e.g. 2026" autocomplete="off"></div>
+        <div class="field"><label data-i18n="proc.budget_amt">Amount *</label><input name="amount" type="number" step="any" min="0" required></div>
+      </div>
+      <button class="btn btn-primary" type="submit" data-i18n="proc.save_budget">Save budget</button>
+    </form>
+  </div>
+</div>
+{% endif %}
 
 {% endblock %}

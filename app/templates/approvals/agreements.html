@@ -1,6 +1,8 @@
 {% extends "base.html" %}
+{% from "_views.html" import lv_head, lv_bar, lvv %}
 {% block content_class %}proc{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+{{ lv_head('proc-agreements') }}{% endblock %}
 {% block title %}Framework agreements{% endblock %}
 {%- macro state_badge(s) -%}
   {%- if s == 'active' %}<span class="badge b-approved" data-i18n="proc.imports.st_active">Active</span>
@@ -54,27 +56,40 @@
 <div class="panel mt-4">
   <div class="panel-head"><h3 data-i18n="proc.imports.register">Agreement register</h3>
     <span class="muted">{{ rows|length }}</span></div>
+  {% if rows %}{{ lv_bar('proc-agreements') }}{% endif %}
   <div class="panel-pad">
     {% if rows %}
     <div class="tbl-wrap">
-      <table class="tbl">
+      {#- Table views contract (static/js/table-views.js). The used value is an
+          amount only where the table prints it (full money view and a ceiling). -#}
+      <table class="tbl" data-lv-key="proc-agreements" data-lv-total="Used|lv.t.used"
+             data-lv-groups="vendor|Supplier|proc.imports.supplier,expiry|Expiry|lv.g.expiry,ccy|Currency|proc.imports.currency"
+             data-lv-order="draft,active,scheduled,expired,closed,soon,later"
+             data-lv-open="draft,soon" data-lv-collapsed="closed">
         <thead><tr>
-          <th data-i18n="proc.imports.ref_l">Reference</th>
-          <th data-i18n="proc.imports.supplier">Supplier</th>
-          <th data-i18n="proc.imports.validity">Valid</th>
-          <th data-i18n="proc.imports.status">Status</th>
-          <th data-i18n="proc.imports.used">Used</th>
+          <th data-i18n="proc.imports.ref_l" data-lv-col="ref">Reference</th>
+          <th data-i18n="proc.imports.supplier" data-lv-col="vendor">Supplier</th>
+          <th data-i18n="proc.imports.validity" data-lv-col="valid">Valid</th>
+          <th data-i18n="proc.imports.status" data-lv-col="state">Status</th>
+          <th data-i18n="proc.imports.used" data-lv-col="used">Used</th>
         </tr></thead>
         <tbody>
         {% for a in rows %}
-          <tr>
-            <td><a href="{{ url_for('approvals.agreement_detail', agr_id=a.id) }}"><b>{{ a.ref }}</b></a>
+          {% set href = url_for('approvals.agreement_detail', agr_id=a.id) %}
+          <tr data-lv-href="{{ href }}"
+              data-lv-board="{{ lvv(a.state, a.state|title, 'proc.imports.st_' ~ a.state) }}"
+              data-lv-group-vendor="{{ lvv(a.vendor, a.vendor, '' if a.vendor else 'lv.no_vendor') }}"
+              data-lv-group-expiry="{{ lvv('soon', 'Expiring within 30 days', 'proc.imports.expiring') if a.expiring
+                                       else lvv('later', 'Not expiring soon', 'lv.b.not_expiring') }}"
+              data-lv-group-ccy="{{ lvv(a.currency, a.currency) }}"
+              {%- if money_full and a.ceiling_value %} data-lv-amount="{{ '%.2f'|format(a.used_value or 0) }}" data-lv-ccy="{{ a.currency }}"{% endif %}>
+            <td data-lv-primary><a href="{{ href }}"><b>{{ a.ref }}</b></a>
               {% if a.title %}<div class="muted imp-small">{{ a.title }}</div>{% endif %}</td>
-            <td>{{ a.vendor }}</td>
+            <td data-lv-card>{{ a.vendor }}</td>
             <td class="nw"><bdi>{{ a.valid_from }}</bdi> – <bdi>{{ a.valid_to }}</bdi>
               {% if a.expiring %}<div class="imp-small imp-warn-t"><span data-i18n="proc.imports.days_left">Days left</span>: {{ a.days_left }}</div>{% endif %}</td>
-            <td>{{ state_badge(a.state) }}</td>
-            <td class="imp-used">
+            <td data-lv-card>{{ state_badge(a.state) }}</td>
+            <td class="imp-used" data-lv-card>
               <div class="imp-bar{{ ' is-high' if a.used_pct >= 90 }}" role="img" aria-label="{{ a.used_pct }}%">
                 <span style="width:{{ [a.used_pct, 100]|min }}%"></span></div>
               <span class="num imp-small">{{ a.used_pct }}%{% if money_full and a.ceiling_value %} · {{ '{:,.0f}'.format(a.used_value) }} / {{ '{:,.0f}'.format(a.ceiling_value) }} {{ a.currency }}{% endif %}</span>

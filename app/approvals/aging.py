@@ -313,4 +313,14 @@ def index():
     v = aging_view(department=(request.args.get("dept") or "").strip() or None,
                    stage=(request.args.get("stage") or "").strip() or None,
                    lang=user.get("lang_pref") or "en")
-    return render_template("approvals/aging.html", active="proc_aging", v=v)
+    # Money follows the request list's rule (it was shown to every proc_view
+    # reader): a row's value only with a money view on that request, the
+    # all-requests total only for a reader who sees all money.
+    money = svc.money_views(user, [{"id": r["pr_id"], "requester": r["requester"],
+                                    "current_seq": r["seq"], "status": "pending"}
+                                   for r in v["rows"]])
+    return render_template("approvals/aging.html", active="proc_aging", v=v, money=money,
+                           money_all=svc.money_view(user) == "full", ladder=C.LADDER_RANK,
+                           # owner 2026-11-28: days-in-stage is the super admin's only, so
+                           # only they get a Board built from it; everyone else boards by rung
+                           days_board=user.get("role") == "super_admin")

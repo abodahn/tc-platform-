@@ -1,6 +1,8 @@
 {% extends "base.html" %}
+{% from "_views.html" import lv_head, lv_bar, lvv %}
 {% block content_class %}proc{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+{{ lv_head('proc-forecasts') }}{% endblock %}
 {% block title %}Agreed Forecasts{% endblock %}
 {% block content %}
 
@@ -9,34 +11,47 @@
     <h1 data-i18n="proc.fc_title">Agreed Production Forecasts</h1>
     <div class="sub" data-i18n="proc.fc_sub">DOAM §3.4 lets direct production material be bought against a valid client sales order OR an agreed forecast. This is the forecast register: a forecast only counts once the Supply Chain Director has agreed it, and only while it is in date.</div>
   </div>
+  {% if can_add %}<a class="btn btn-primary btn-sm" href="#fc-add" data-i18n="proc.fc_new">Record a forecast</a>{% endif %}
 </div>
 
-<div class="grid cols-2" style="align-items:start">
-  <div class="panel">
-    <div class="panel-head"><h3 data-i18n="proc.fc_list">Forecast register</h3></div>
-    <div class="panel-pad" style="overflow-x:auto">
-      {% if forecasts %}
-      <table class="tbl">
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="proc.fc_list">Forecast register</h3>
+    <span class="muted">{{ forecasts|length }}</span></div>
+  {% if forecasts %}{{ lv_bar('proc-forecasts') }}{% endif %}
+  <div class="panel-pad">
+    {% if forecasts %}
+    <div class="tbl-wrap">
+      {#- Table views contract (static/js/table-views.js). No money on this page;
+          a draft is the row that needs action (agreeing). -#}
+      <table class="tbl" data-lv-key="proc-forecasts"
+             data-lv-groups="period|Period covered|proc.fc_period,agreed|Agreed by|proc.fc_agreed_by,ends|Month it ends|lv.g.ends_month"
+             data-lv-order="draft,active,lapsed,none" data-lv-open="draft,none" data-lv-collapsed="lapsed">
         <thead><tr>
-          <th data-i18n="proc.fc_ref">Reference</th>
-          <th data-i18n="proc.fc_desc">Description</th>
-          <th data-i18n="proc.fc_period">Period covered</th>
-          <th data-i18n="proc.fc_valid">Valid</th>
-          <th data-i18n="proc.fc_agreed_by">Agreed by</th>
-          <th data-i18n="proc.fc_status">Status</th>
+          <th data-i18n="proc.fc_ref" data-lv-col="ref">Reference</th>
+          <th data-i18n="proc.fc_desc" data-lv-col="desc">Description</th>
+          <th data-i18n="proc.fc_period" data-lv-col="period">Period covered</th>
+          <th data-i18n="proc.fc_valid" data-lv-col="valid">Valid</th>
+          <th data-i18n="proc.fc_agreed_by" data-lv-col="agreed">Agreed by</th>
+          <th data-i18n="proc.fc_status" data-lv-col="status">Status</th>
         </tr></thead>
         <tbody>
         {% for f in forecasts %}
-          <tr>
-            <td style="font-weight:600">{{ f.ref }}</td>
-            <td>{{ f.description or '' }}</td>
+          {% set who = f.agreed_by_name or f.agreed_by %}
+          <tr data-lv-board="{{ lvv('active', 'Active', 'proc.fc_active') if f.active
+                                else (lvv('lapsed', 'Out of date', 'proc.fc_expired') if f.status == 'agreed'
+                                else lvv('draft', 'Draft', 'proc.fc_draft')) }}"
+              data-lv-group-period="{{ lvv(f.period or 'none', f.period or '—', '' if f.period else 'lv.no_period') }}"
+              data-lv-group-agreed="{{ lvv(f.agreed_by, who, '') if f.agreed_by else lvv('none', 'Not agreed', 'proc.fc_not_agreed') }}"
+              data-lv-group-ends="{{ lvv((f.valid_to or '')[:7] or 'none', (f.valid_to or '')[:7] or '—', '' if f.valid_to else 'lv.no_period') }}">
+            <td data-lv-primary style="font-weight:600">{{ f.ref }}</td>
+            <td data-lv-card>{{ f.description or '' }}</td>
             <td>{{ f.period or '' }}</td>
-            <td style="white-space:nowrap">{{ f.valid_from or '' }} → {{ f.valid_to or '' }}</td>
+            <td data-lv-card><span class="nw"><bdi>{{ f.valid_from or '' }}</bdi> – <bdi>{{ f.valid_to or '' }}</bdi></span></td>
             <td>
-              {% if f.agreed_by %}{{ f.agreed_by_name or f.agreed_by }}<div class="muted" style="font-size:11px">{{ (f.agreed_at or '')[:10] }}</div>
+              {% if f.agreed_by %}{{ who }}<div class="muted" style="font-size:11px">{{ (f.agreed_at or '')[:10] }}</div>
               {% else %}<span class="muted" data-i18n="proc.fc_not_agreed">Not agreed</span>{% endif %}
             </td>
-            <td>
+            <td data-lv-card>
               {% if f.active %}<span class="tag" style="color:var(--ok)" data-i18n="proc.fc_active">Active — satisfies the gate</span>
               {% elif f.status == 'agreed' %}<span class="tag" style="color:var(--warn)" data-i18n="proc.fc_expired">Out of date</span>
               {% else %}<span class="tag" data-i18n="proc.fc_draft">Draft</span>{% endif %}
@@ -51,39 +66,39 @@
         {% endfor %}
         </tbody>
       </table>
-      {% else %}
-      <div class="muted" data-i18n="proc.fc_none">No forecasts recorded yet. Until one is recorded and agreed, direct production material must name a client sales order.</div>
-      {% endif %}
     </div>
+    {% else %}
+    <div class="muted" data-i18n="proc.fc_none">No forecasts recorded yet. Until one is recorded and agreed, direct production material must name a client sales order.</div>
+    {% endif %}
   </div>
-
-  {% if can_add %}
-  <div class="panel">
-    <div class="panel-head"><h3 data-i18n="proc.fc_new">Record a forecast</h3></div>
-    <div class="panel-pad">
-      <form method="post" action="{{ url_for('approvals.add_forecast') }}">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <div class="field"><label data-i18n="proc.fc_ref">Reference *</label>
-          <input name="ref" required autocomplete="off" placeholder="e.g. FC-2026-Q1"></div>
-        <div class="field"><label data-i18n="proc.fc_desc">Description</label>
-          <input name="description" autocomplete="off" placeholder="What the forecast covers"></div>
-        <div class="field"><label data-i18n="proc.fc_period">Period covered</label>
-          <input name="period" autocomplete="off" placeholder="e.g. 2026 Q1"></div>
-        <div class="grid cols-2">
-          <div class="field"><label data-i18n="proc.fc_from">Valid from</label>
-            <input type="date" name="valid_from"></div>
-          <div class="field"><label data-i18n="proc.fc_to">Valid to</label>
-            <input type="date" name="valid_to"></div>
-        </div>
-        <span class="muted" style="font-size:12px" data-i18n="proc.fc_hint_dates">Leave the dates blank and the forecast runs from today for 90 days — one production quarter. It stops satisfying the gate the day it ends.</span>
-        <div style="margin-top:10px">
-          <button class="btn btn-primary" type="submit" data-i18n="proc.fc_save">Save as draft</button>
-        </div>
-        <div class="muted" style="font-size:12px;margin-top:8px" data-i18n="proc.fc_hint_agree">A draft forecast buys nothing. Table 4 L2 of the DOAM puts operational and inventory replenishment with the Supply Chain Director, so only the Supply Chain Director (or a Procurement admin) can agree one.</div>
-      </form>
-    </div>
-  </div>
-  {% endif %}
 </div>
+
+{% if can_add %}
+<div class="panel mt-4" id="fc-add" style="max-width:640px">
+  <div class="panel-head"><h3 data-i18n="proc.fc_new">Record a forecast</h3></div>
+  <div class="panel-pad">
+    <form method="post" action="{{ url_for('approvals.add_forecast') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="field"><label data-i18n="proc.fc_ref">Reference *</label>
+        <input name="ref" required autocomplete="off" placeholder="e.g. FC-2026-Q1"></div>
+      <div class="field"><label data-i18n="proc.fc_desc">Description</label>
+        <input name="description" autocomplete="off" placeholder="What the forecast covers"></div>
+      <div class="field"><label data-i18n="proc.fc_period">Period covered</label>
+        <input name="period" autocomplete="off" placeholder="e.g. 2026 Q1"></div>
+      <div class="grid cols-2">
+        <div class="field"><label data-i18n="proc.fc_from">Valid from</label>
+          <input type="date" name="valid_from"></div>
+        <div class="field"><label data-i18n="proc.fc_to">Valid to</label>
+          <input type="date" name="valid_to"></div>
+      </div>
+      <span class="muted" style="font-size:12px" data-i18n="proc.fc_hint_dates">Leave the dates blank and the forecast runs from today for 90 days — one production quarter. It stops satisfying the gate the day it ends.</span>
+      <div style="margin-top:10px">
+        <button class="btn btn-primary" type="submit" data-i18n="proc.fc_save">Save as draft</button>
+      </div>
+      <div class="muted" style="font-size:12px;margin-top:8px" data-i18n="proc.fc_hint_agree">A draft forecast buys nothing. Table 4 L2 of the DOAM puts operational and inventory replenishment with the Supply Chain Director, so only the Supply Chain Director (or a Procurement admin) can agree one.</div>
+    </form>
+  </div>
+</div>
+{% endif %}
 
 {% endblock %}

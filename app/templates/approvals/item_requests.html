@@ -1,6 +1,8 @@
 {% extends "base.html" %}
+{% from "_views.html" import lv_head, lv_bar, lvv %}
 {% block content_class %}proc{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+{{ lv_head('proc-items') }}{% endblock %}
 {% block title %}New-item requests{% endblock %}
 {% block content %}
 
@@ -40,24 +42,33 @@
   </div>
   {% endif %}
 
+  {% if requests %}{{ lv_bar('proc-items') }}{% endif %}
   <div class="panel-pad" style="overflow-x:auto">
     {% if not requests %}
       <div class="muted" data-i18n="nir.empty">Nothing waiting. Requests raised from the purchase-request form land here.</div>
     {% else %}
-    <table class="tbl">
+    {#- Table views contract (static/js/table-views.js). A request has no page of
+        its own: List + preview shows the row itself, decide-forms included. -#}
+    <table class="tbl" data-lv-key="proc-items"
+           data-lv-groups="cat|Category|nir.category,by|Requested by|nir.requested_by,unit|Unit|nir.unit"
+           data-lv-order="pending,approved,rejected" data-lv-open="pending" data-lv-collapsed="rejected">
       <thead><tr>
-        <th data-i18n="nir.name">Item name</th>
-        <th data-i18n="nir.unit">Unit</th>
-        <th data-i18n="nir.category">Category</th>
-        <th data-i18n="nir.reason">Why it is needed</th>
-        <th data-i18n="nir.requested_by">Requested by</th>
-        <th data-i18n="nir.status">Status</th>
-        <th></th>
+        <th data-i18n="nir.name" data-lv-col="name">Item name</th>
+        <th data-i18n="nir.unit" data-lv-col="unit">Unit</th>
+        <th data-i18n="nir.category" data-lv-col="cat">Category</th>
+        <th data-i18n="nir.reason" data-lv-col="reason">Why it is needed</th>
+        <th data-i18n="nir.requested_by" data-lv-col="by">Requested by</th>
+        <th data-i18n="nir.status" data-lv-col="status">Status</th>
+        <th data-lv-col="decide"></th>
       </tr></thead>
       <tbody>
       {% for r in requests %}
-        <tr>
-          <td>
+        {% set cat = ((r.category_code or '') ~ ' ' ~ (r.category_name or ''))|trim %}
+        <tr data-lv-board="{{ lvv(r.status, r.status|title, 'nir.' ~ r.status) }}"
+            data-lv-group-cat="{{ lvv(cat, cat, '' if cat else 'lv.no_category') }}"
+            data-lv-group-by="{{ lvv(r.requested_by, r.requested_by) }}"
+            data-lv-group-unit="{{ lvv(r.unit, r.unit, '' if r.unit else 'lv.no_unit') }}">
+          <td data-lv-primary>
             <b>{{ r.name }}</b>
             {% if r.also and r.also > 0 %}
               <div class="muted" style="font-size:12px" data-i18n="nir.also_asked">Also requested by someone else — decide once.</div>
@@ -70,9 +81,9 @@
             {% endif %}
           </td>
           <td>{{ r.unit or '' }}</td>
-          <td>{{ r.category_code or '' }} {{ r.category_name or '' }}</td>
+          <td data-lv-card>{{ cat }}</td>
           <td class="muted">{{ r.reason or '' }}</td>
-          <td>{{ r.requested_by or '' }}<div class="muted" style="font-size:12px">{{ (r.requested_at or '')[:10] }}</div></td>
+          <td data-lv-card><span>{{ r.requested_by or '' }}</span><div class="muted" style="font-size:12px">{{ (r.requested_at or '')[:10] }}</div></td>
           <td><span class="tag" data-i18n="nir.{{ r.status }}">{{ r.status }}</span>
             {% if r.assigned_code %}<div style="font-size:12px">{{ r.assigned_code }}</div>{% endif %}
             {% if r.status == 'rejected' and r.decision_note %}<div class="muted" style="font-size:12px">{{ r.decision_note }}</div>{% endif %}

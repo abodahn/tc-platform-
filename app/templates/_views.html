@@ -1,0 +1,85 @@
+{#- Table views — ONE component for every table: a "View" dropdown (Table /
+    Board / Grouped / List + preview) above a server-rendered <table>. The other
+    views are built in the browser from the rows the server already rendered, so
+    they can never show more than the table does. The data-attribute contract is
+    documented at the top of static/js/table-views.js.
+
+    {% from "_views.html" import lv_head, lv_bar %}
+    {% block head %}{{ lv_head('proc-list') }}{% endblock %}   (one call, any number of keys)
+    {{ lv_bar('proc-list') }}                                  (directly above the table) -#}
+
+{#- One "key|Label|i18n.key" value for data-lv-board / data-lv-group-* ("|" and ","
+    may not appear inside; the i18n key is emitted only when it exists). -#}
+{% macro lvv(key, label, i18n='') -%}
+{{ (key or '')|replace('|', '/')|replace(',', ' ') }}|{{ (label or '—')|replace('|', '/') }}|{{ i18n if i18n and proc_i18n_has(i18n) }}
+{%- endmacro %}
+
+{% macro lv_head() -%}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/table-views.css') }}">
+<script src="{{ url_for('static', filename='js/table-views.js') }}" defer></script>
+{#- Picks the view before first paint: a remembered Board must not flash the table first.
+    The 2.5 s release is the safety net if the script never runs. -#}
+<script>(function(){try{var ks={{ varargs|list|tojson }},q=new URLSearchParams(location.search).get("view");
+for(var i=0;i<ks.length;i++){var v=q||localStorage.getItem("lv:"+ks[i]+":view");
+if(v==="board"||v==="grouped"||v==="preview"){var h=document.documentElement;h.classList.add("lv-boot");
+setTimeout(function(){h.classList.remove("lv-boot")},2500);break}}}catch(e){}})();</script>
+{%- endmacro %}
+
+{#- saved=False drops the device-only "Saved views" menu (pages with their own, server-side). -#}
+{% macro lv_bar(key, saved=True) -%}
+{#- The view links keep the query as it came (repeated keys too) and only swap ?view.
+    Never through url_for(**request.args): ?_method= / ?endpoint= would break the build. -#}
+{%- set keep = request.args.items(multi=True)|rejectattr('0', 'equalto', 'view')|list -%}
+<div class="lv-bar" data-lv-bar="{{ key }}" hidden>
+  <details class="lv-menu">
+    <summary class="lv-menu-btn" aria-haspopup="menu">
+      <svg class="lv-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+      <span class="lv-menu-k" data-i18n="lv.view">View</span>
+      <b class="lv-cur" data-i18n="lv.v.table">Table</b>
+      <svg class="lv-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    </summary>
+    <div class="lv-pop lv-views" role="menu">
+      {% for v, label, desc, icon in [
+          ('table', 'Table', 'Every column; hide columns, save views', 'M3 5h18v14H3zM3 10h18M3 15h18M9 5v14'),
+          ('board', 'Board', 'Cards in columns, with a count per column', 'M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v7h-4z'),
+          ('grouped', 'Grouped', 'Collapsible groups — choose what to group by', 'M4 5h16M7 10h13M7 14h13M4 19h16'),
+          ('preview', 'List + preview', 'A compact list with the selected row beside it', 'M3 4h7v16H3zM13 4h8v16h-8zM5 8h3M5 12h3')] %}
+      <a role="menuitemradio" aria-checked="false" data-lv-view="{{ v }}"
+         {%- set qs = (keep + ([('view', v)] if v != 'table' else []))|urlencode %}
+         href="{{ request.script_root ~ request.path ~ ('?' ~ qs if qs else '') }}">
+        <svg class="lv-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ icon }}"/></svg>
+        <span><b data-i18n="lv.v.{{ v }}">{{ label }}</b><small data-i18n="lv.v.{{ v }}_d">{{ desc }}</small></span>
+        <svg class="lv-tick" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>
+      </a>
+      {% endfor %}
+    </div>
+  </details>
+  <div class="lv-tools" data-lv-tools="table">
+    <details class="lv-menu lv-sub">
+      <summary class="lv-menu-btn lv-small"><span data-i18n="lv.columns">Columns</span> <span class="lv-badge" data-lv-hidden-n hidden></span></summary>
+      <div class="lv-pop lv-cols-pop">
+        <div class="lv-pop-list" data-lv-colpick></div>
+        <button type="button" class="btn btn-ghost btn-sm" data-lv-showall data-i18n="lv.show_all">Show all columns</button>
+      </div>
+    </details>
+    {% if saved %}
+    <details class="lv-menu lv-sub">
+      <summary class="lv-menu-btn lv-small" data-i18n="lv.saved">Saved views</summary>
+      <div class="lv-pop lv-saved-pop">
+        <div class="lv-pop-list" data-lv-saved><p class="muted lv-empty" data-i18n="lv.saved_none">No saved views yet. Set filters and a view, then save them here.</p></div>
+        <form class="lv-save" data-lv-saveform>
+          <label class="sr-only" for="lv-save-{{ key }}" data-i18n="lv.save_ph">Name this view</label>
+          <input id="lv-save-{{ key }}" maxlength="40" autocomplete="off" required placeholder="Name this view" data-i18n-ph="lv.save_ph">
+          <button class="btn btn-primary btn-sm" type="submit" data-i18n="lv.save">Save</button>
+        </form>
+      </div>
+    </details>
+    {% endif %}
+  </div>
+  <div class="lv-tools" data-lv-tools="grouped" hidden>
+    <span class="lv-tools-k" data-i18n="lv.group_by">Group by</span>
+    <div class="seg lv-seg" role="group" data-lv-groupseg></div>
+  </div>
+  <p class="lv-hint" data-lv-tools="preview" hidden data-i18n="lv.preview_hint">↑ ↓ to move · Enter to open</p>
+</div>
+{%- endmacro %}

@@ -2,44 +2,65 @@
     Needs: queue, money, items (from the index route). Every ticked request is
     still signed one by one through act_on_step on the server. -#}
 {% from "approvals/_items_line.html" import items_line %}
+{% from "_views.html" import lv_bar, lvv %}
 {% set can_bulk = cu and (cu.has_sig or cu.sig_png) %}
 <div class="panel" id="my-queue">
   <div class="panel-head">
     <h3 data-i18n="proc.my_queue">Waiting for my approval</h3>
     <span class="badge b-warning">{{ queue|length }}</span>
   </div>
+  {% if queue %}{{ lv_bar('proc-queue') }}{% endif %}
   <div class="panel-pad">
     {% if queue %}
+    {#- The View bar sits OUTSIDE the bulk-sign form: it holds its own little
+        "save view" form, and a form inside a form would submit the signatures. -#}
     <form method="post" action="{{ url_for('approvals.bulk_sign') }}" data-once data-porev-bulk>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <div class="tbl-wrap">
-      <table class="tbl">
+      {#- Table views contract (static/js/table-views.js). The tick boxes and the
+          Sign bar are Table-only (data-lv-tableonly): no other view can submit a
+          request the reader cannot see ticked. Amounts ride only where the Total
+          cell shows one. -#}
+      <table class="tbl" data-lv-key="proc-queue"
+             data-lv-groups="stage|Stage|lv.g.stage,dept|Department|proc.dept,priority|Priority|proc.prio_l,cur|Currency|proc.currency"
+             data-lv-order="{{ (ladder + ['quote_wait', 'top_urgent', 'urgent', 'normal'])|join(',') }}"
+             data-lv-open="{{ (ladder + ['top_urgent', 'urgent'])|join(',') }}">
         <thead><tr>
-          {% if can_bulk %}<th class="porev-tick"><label class="porev-chk"><input type="checkbox" data-porev-all>
+          {% if can_bulk %}<th class="porev-tick" data-lv-tableonly="proc-queue"><label class="porev-chk"><input type="checkbox" data-porev-all>
             <span class="sr-only" data-i18n="proc.porev.select_all">Select all</span></label></th>{% endif %}
-          <th data-i18n="proc.pr">Request</th>
-          <th data-i18n="proc.stage">My stage</th>
-          <th data-i18n="proc.total">Total</th>
-          <th></th>
+          <th data-i18n="proc.pr" data-lv-col="pr">Request</th>
+          <th data-i18n="proc.stage" data-lv-col="stage">My stage</th>
+          <th data-i18n="proc.total" data-lv-col="total">Total</th>
+          <th data-lv-col="open"></th>
         </tr></thead>
         <tbody>
         {% for pr in queue %}
-          <tr>
-            {% if can_bulk %}<td class="porev-tick"><label class="porev-chk"><input type="checkbox" name="pr_id" value="{{ pr.id }}"{% if pr._quote_wait %} disabled{% endif %}>
+          {% set href = url_for('approvals.detail', pr_id=pr.id) %}
+          {% set stg = lvv(pr._stage, pr._stage_label, 'proc.analytics.stg.' ~ pr._stage) %}
+          {% set prio = pr.priority or 'normal' %}
+          <tr data-lv-href="{{ href }}" data-lv-preview="{{ url_for('approvals.preview', pr_id=pr.id) }}"
+              data-lv-board="{{ lvv('quote_wait', 'Waiting for Purchasing (quotes)', 'lv.b.quote_wait') if pr._quote_wait else stg }}"
+              data-lv-group-stage="{{ stg }}"
+              data-lv-group-dept="{{ lvv(pr.department, pr.department, '' if pr.department else 'lv.no_dept') }}"
+              data-lv-group-priority="{{ lvv(prio, {'top_urgent': 'Top urgent', 'urgent': 'Urgent'}.get(prio, 'Normal'), 'proc.prio_' ~ ({'top_urgent': 'top'}.get(prio, prio))) }}"
+              data-lv-group-cur="{{ lvv(pr.currency or 'EGP', pr.currency or 'EGP') }}"
+              {%- if money.get(pr.id) %} data-lv-amount="{{ '%.2f'|format(pr.total or 0) }}" data-lv-ccy="{{ pr.currency or 'EGP' }}"{% endif %}>
+            {% if can_bulk %}<td class="porev-tick" data-lv-tableonly="proc-queue"><label class="porev-chk"><input type="checkbox" name="pr_id" value="{{ pr.id }}"{% if pr._quote_wait %} disabled{% endif %}>
               <span class="sr-only">{{ pr.pr_no }}</span></label></td>{% endif %}
-            <td><div style="font-weight:600">{{ pr.pr_no }}</div>
+            <td data-lv-primary><div style="font-weight:600">{{ pr.pr_no }}</div>
                 <div class="muted" style="font-size:12px">{{ pr.title }}</div>
                 {{ items_line(items.get(pr.id)) }}</td>
             <td><span class="badge b-pending">{{ pr._stage_label }}</span>
               {% if pr._quote_wait %}<span class="badge b-warning" data-i18n="proc.quotewait.badge">⏳ Waiting for Purchasing (quotes)</span>{% endif %}</td>
-            <td style="font-variant-numeric:tabular-nums">{% if money.get(pr.id) %}{{ '{:,.0f}'.format(pr.total or 0) }} {{ pr.currency }}{% else %}—{% endif %}</td>
-            <td style="text-align:end"><a class="btn btn-primary btn-sm" href="{{ url_for('approvals.detail', pr_id=pr.id) }}" data-i18n="proc.review">Review</a></td>
+            <td style="font-variant-numeric:tabular-nums" data-lv-card>{% if money.get(pr.id) %}{{ '{:,.0f}'.format(pr.total or 0) }} {{ pr.currency }}{% else %}—{% endif %}</td>
+            <td style="text-align:end"><a class="btn btn-primary btn-sm" href="{{ href }}" data-i18n="proc.review">Review</a></td>
           </tr>
         {% endfor %}
         </tbody>
       </table>
       </div>
       {% if can_bulk %}
+      <div data-lv-tableonly="proc-queue">
       <div class="porev-bulkbar">
         <div class="field" style="margin:0;flex:1 1 220px">
           <label for="porevBulkNote" data-i18n="proc.comment">Comment (optional)</label>
@@ -50,6 +71,7 @@
           (<span data-porev-n>0</span>)</button>
       </div>
       <div class="muted" style="font-size:12px;margin-top:6px" data-i18n="proc.porev.bulk_hint">Each request is still checked on its own — anything that cannot be signed is listed with the reason, and the rest are signed with your saved signature.</div>
+      </div>
       {% else %}
       <div class="muted" style="font-size:12.5px;margin-top:8px">
         <span data-i18n="proc.porev.bulk_needs_sig">To sign several requests at once, save your digital signature first.</span>

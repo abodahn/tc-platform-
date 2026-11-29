@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_views.html" import lv_head, lv_bar, lvv %}
 {% block content_class %}proc{% endblock %}
 {% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
 <style>
@@ -6,7 +7,8 @@
   .fs-lbl { display: none; }
   @media (max-width: 767.98px) { .fs-lbl { display: inline; color: var(--muted); font-size: 12px; } }
   .fs-num { font-variant-numeric: tabular-nums; }
-</style>{% endblock %}
+</style>
+{{ lv_head('proc-fastsign') }}{% endblock %}
 {% block title %}Fast signatures{% endblock %}
 {% block content %}
 {% set qs = {'from': v['from'], 'to': v['to'], 'stage': v.stage, 'top': v.top} %}
@@ -130,33 +132,51 @@
     {% endif %}
     <span class="tag fs-num">{{ v.rows|length }}</span>
   </div>
+  {% if v.shown %}{{ lv_bar('proc-fastsign') }}{% endif %}
   <div class="panel-pad" style="overflow-x:auto">
     {% if v.shown %}
-    <table class="tbl tbl-stack">
+    <div class="tbl-wrap">
+    {#- Table views contract (static/js/table-views.js). The whole page is
+        full-money only (the route refuses anyone else), so every row's EGP value
+        is an amount; on a phone the generic cards label every cell. -#}
+    <table class="tbl" data-lv-key="proc-fastsign"
+           data-lv-groups="rung|Rung|lv.g.rung{% if not v.signer %},signer|Signer|fastsign.signer{% endif %},files|Files|fastsign.c_files"
+           data-lv-order="not_opened,fast,normal,untracked,unseen,seen,nofiles"
+           data-lv-open="not_opened,fast,unseen" data-lv-collapsed="untracked">
       <thead><tr>
-        <th data-i18n="fastsign.c_request">Request</th>
-        <th data-i18n="fastsign.stage">Rung</th>
-        {% if not v.signer %}<th data-i18n="fastsign.signer">Signer</th>{% endif %}
-        <th data-i18n="fastsign.c_value">Value (EGP)</th>
-        <th data-i18n="fastsign.c_secs">Opened to signed</th>
-        <th data-i18n="fastsign.c_files">Files</th>
-        <th data-i18n="fastsign.c_signed">Signed</th>
+        <th data-i18n="fastsign.c_request" data-lv-col="pr">Request</th>
+        <th data-i18n="fastsign.stage" data-lv-col="rung">Rung</th>
+        {% if not v.signer %}<th data-i18n="fastsign.signer" data-lv-col="signer">Signer</th>{% endif %}
+        <th data-i18n="fastsign.c_value" data-lv-col="value">Value (EGP)</th>
+        <th data-i18n="fastsign.c_secs" data-lv-col="secs">Opened to signed</th>
+        <th data-i18n="fastsign.c_files" data-lv-col="files">Files</th>
+        <th data-i18n="fastsign.c_signed" data-lv-col="signed">Signed</th>
       </tr></thead>
       <tbody>
       {% for r in v.shown %}
-        <tr>
-          <td><a href="{{ url_for('approvals.detail', pr_id=r.pr_id) }}" style="font-weight:600">{{ r.pr_no }}</a>
+        {% set href = url_for('approvals.detail', pr_id=r.pr_id) %}
+        <tr data-lv-href="{{ href }}" data-lv-preview="{{ url_for('approvals.preview', pr_id=r.pr_id) }}"
+            data-lv-board="{{ lvv('untracked', 'Not tracked', 'fastsign.untracked') if r.state == 'untracked'
+                              else (lvv('not_opened', 'Signed without opening', 'fastsign.not_opened') if r.state == 'not_opened'
+                              else (lvv('fast', 'Fast', 'fastsign.c_fast') if r.fast
+                              else lvv('normal', 'Not fast', 'lv.b.not_fast'))) }}"
+            data-lv-group-rung="{{ lvv(r.stage, r.stage_label) }}"
+            {%- if not v.signer %} data-lv-group-signer="{{ lvv(r.signer, r.signer_name or r.signer) }}"{% endif %}
+            data-lv-group-files="{{ lvv('nofiles', 'No files', 'fastsign.no_files') if not r.has_files
+                                    else (lvv('seen', 'Files opened', 'lv.b.files_seen') if r.files_seen
+                                    else lvv('unseen', 'Files not opened', 'lv.b.files_unseen')) }}"
+            data-lv-amount="{{ '%.2f'|format(r.value_egp or 0) }}" data-lv-ccy="EGP">
+          <td data-lv-primary><a href="{{ href }}" style="font-weight:600">{{ r.pr_no }}</a>
               <div class="muted clamp-2" style="font-size:12px">{{ r.title }}</div></td>
-          <td>{{ r.stage_label }}</td>
-          {% if not v.signer %}<td>{{ r.signer_name or r.signer }}</td>{% endif %}
-          <td class="fs-num">{{ '{:,.0f}'.format(r.value_egp or 0) }} <span class="fs-lbl" data-i18n="fastsign.egp">EGP</span></td>
-          <td class="fs-num">
+          <td data-lv-card>{{ r.stage_label }}</td>
+          {% if not v.signer %}<td data-lv-card>{{ r.signer_name or r.signer }}</td>{% endif %}
+          <td class="fs-num">{{ '{:,.0f}'.format(r.value_egp or 0) }}</td>
+          <td class="fs-num" data-lv-card>
             {% if r.state == 'untracked' %}<span class="badge" data-i18n="fastsign.untracked">Not tracked</span>
             {% elif r.state == 'not_opened' %}<span class="badge b-critical" data-i18n="fastsign.not_opened">Signed without opening</span>
             {% else %}<span class="badge {{ 'b-warning' if r.fast else 'b-approved' }}">{{ r.secs }} <span data-i18n="fastsign.secs">s</span></span>{% endif %}
           </td>
           <td>
-            {% if r.has_files %}<span class="fs-lbl" data-i18n="fastsign.c_files">Files</span>{% endif %}
             {% if not r.has_files %}<span class="muted" data-i18n="fastsign.no_files">No files</span>
             {% elif r.files_seen %}<span data-i18n="fastsign.files_yes">Opened</span>
             {% else %}<span style="color:var(--crit)" data-i18n="fastsign.files_no">Not opened</span>{% endif %}
@@ -166,6 +186,7 @@
       {% endfor %}
       </tbody>
     </table>
+    </div>
     {% if v.rows|length > v.shown|length %}
     <div class="muted" style="font-size:12px;margin-top:8px" data-i18n="fastsign.more">Showing the first 300 rows. The CSV has all of them.</div>
     {% endif %}

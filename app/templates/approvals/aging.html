@@ -1,6 +1,8 @@
 {% extends "base.html" %}
+{% from "_views.html" import lv_head, lv_bar, lvv %}
 {% block content_class %}proc{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+{{ lv_head('proc-aging') }}{% endblock %}
 {% block title %}Approval aging{% endblock %}
 {% block content %}
 
@@ -34,7 +36,7 @@
   </div>
   <div class="kpi">
     <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-wallet"></use></svg></div></div>
-    <div class="kval">{{ '{:,.0f}'.format(v.value_egp or 0) }}</div>
+    <div class="kval">{{ '{:,.0f}'.format(v.value_egp or 0) if money_all else '—' }}</div>
     <div class="klabel" data-i18n="aging.k_value">Value held up (EGP)</div>
   </div>
 </div>
@@ -78,25 +80,41 @@
     <h3 data-i18n="aging.stuck">What is stuck</h3>
     <span class="tag">{{ v.n }}</span>
   </div>
+  {% if v.rows %}{{ lv_bar('proc-aging') }}{% endif %}
   <div class="panel-pad" style="overflow-x:auto">
     {% if v.rows %}
-    <table class="tbl tbl-stack">
+    {#- Table views contract (static/js/table-views.js). The value is the EGP
+        commitment, shown (and carried in data-lv-amount) only where the reader has
+        a money view on that request, as on the request list. -#}
+    <table class="tbl" data-lv-key="proc-aging"
+           data-lv-groups="rung|Rung|lv.g.rung,dept|Department|proc.dept,signers|Who can sign|lv.g.signers"
+           data-lv-order="{{ ((['overdue', 'warn', 'ok'] if days_board else []) + ladder)|join(',') }}"
+           {%- if days_board %} data-lv-open="overdue,warn"{% endif %}>
       <thead><tr>
-        <th data-i18n="aging.request">Request</th>
-        <th data-i18n="proc.dept">Department</th>
-        <th data-i18n="aging.value">Value</th>
-        <th data-i18n="aging.rung">Rung</th>
-        <th data-i18n="aging.signers">Who can sign</th>
-        <th data-i18n="aging.on_rung">On this rung</th>
-        <th data-i18n="aging.since_submit">Since submitted</th>
+        <th data-i18n="aging.request" data-lv-col="pr">Request</th>
+        <th data-i18n="proc.dept" data-lv-col="dept">Department</th>
+        <th data-i18n="aging.value" data-lv-col="value">Value</th>
+        <th data-i18n="aging.rung" data-lv-col="rung">Rung</th>
+        <th data-i18n="aging.signers" data-lv-col="signers">Who can sign</th>
+        <th data-i18n="aging.on_rung" data-lv-col="on_rung">On this rung</th>
+        <th data-i18n="aging.since_submit" data-lv-col="since">Since submitted</th>
       </tr></thead>
       <tbody>
       {% for r in v.rows %}
-        <tr onclick="location.href='{{ url_for('approvals.detail', pr_id=r.pr_id) }}'" style="cursor:pointer">
-          <td><div style="font-weight:600">{{ r.pr_no }}</div>
+        {% set href = url_for('approvals.detail', pr_id=r.pr_id) %}
+        {% set lvl = {'overdue': ('Overdue', 'lv.b.overdue'), 'warn': ('Due soon', 'lv.b.due_soon')}.get(r.level, ('On time', 'lv.b.on_time')) %}
+        <tr onclick="if(!event.target.closest('a'))location.href='{{ href }}'" style="cursor:pointer"
+            data-lv-href="{{ href }}" data-lv-preview="{{ url_for('approvals.preview', pr_id=r.pr_id) }}"
+            data-lv-board="{{ lvv(r.level, lvl[0], lvl[1]) if days_board else lvv(r.stage, r.seq ~ '. ' ~ r.stage_label) }}"
+            data-lv-group-rung="{{ lvv(r.stage, r.seq ~ '. ' ~ r.stage_label) }}"
+            data-lv-group-dept="{{ lvv(r.department, r.department, '' if r.department else 'lv.no_dept') }}"
+            data-lv-group-signers="{{ lvv(r.signers.role_names or 'none', r.signers.role_names or 'No signer', '' if r.signers.role_names else 'lv.qf.nosigner') }}"
+            {%- if money.get(r.pr_id) %} data-lv-amount="{{ '%.2f'|format(r.value_egp or 0) }}" data-lv-ccy="EGP"{% endif %}>
+          <td data-lv-primary><div style="font-weight:600">{{ r.pr_no }}</div>
               <div class="muted" style="font-size:12px">{{ r.title }}</div></td>
-          <td>{{ r.department or '—' }}</td>
-          <td style="font-variant-numeric:tabular-nums">{{ '{:,.0f}'.format(r.value_egp or 0) }} {{ r.currency }}</td>
+          <td data-lv-card>{{ r.department or '—' }}</td>
+          {#- value_egp is the EGP equivalent, so it is labelled EGP (it used to print the request's own currency). -#}
+          <td style="font-variant-numeric:tabular-nums" data-lv-card>{% if money.get(r.pr_id) %}<bdi dir="ltr">{{ '{:,.0f}'.format(r.value_egp or 0) }} EGP</bdi>{% else %}—{% endif %}</td>
           <td>{{ r.seq }}. {{ r.stage_label }}</td>
           <td>
             <div>{{ r.signers.role_names or '—' }}</div>
@@ -106,13 +124,13 @@
             <div style="font-size:12px;color:var(--crit)" data-i18n="aging.nobody">No role holder can sign this — the super admin can sign it in place, or delegate the authority or add a role holder.</div>
             {% endif %}
           </td>
-          <td style="font-variant-numeric:tabular-nums">
+          <td style="font-variant-numeric:tabular-nums" data-lv-card>
             <span class="badge {{ 'b-critical' if r.level == 'overdue' else ('b-warning' if r.level == 'warn' else 'b-approved') }}">
               {{ '%g'|format(r.days_on_rung) }} <span data-i18n="aging.days">days</span>
             </span>
           </td>
           <td class="muted" style="font-variant-numeric:tabular-nums">
-            {{ '%g'|format(r.days_since_submit) }} <span data-i18n="aging.days">days</span>
+            <span>{{ '%g'|format(r.days_since_submit) }} <span data-i18n="aging.days">days</span></span>
           </td>
         </tr>
       {% endfor %}

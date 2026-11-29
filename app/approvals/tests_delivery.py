@@ -265,9 +265,9 @@ def run():
         assert late4["DLV Alpha"]["promised_date"] == day(-6) and late4["DLV Alpha"]["days_late"] == 6
         assert late4["DLV Beta"]["promised_date"] is None      # nothing to date it from
 
-        # -- open-orders page: translated title, labelled cells for the phone layout
+        # -- open-orders page: translated title; the table views label phone cards from the heads
         dv = b_cli.get("/procurement/deliveries").get_data(as_text=True)
-        assert "<title>Open orders &amp; late deliveries" in dv and "dl-lbl" in dv
+        assert "<title>Open orders &amp; late deliveries" in dv and 'data-lv-key="proc-deliveries"' in dv
 
         # -- every new sentence exists in Arabic and Turkish
         from app.approvals.tests_messages_i18n import user_facing_strings

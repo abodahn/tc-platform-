@@ -1,6 +1,8 @@
 {% extends "base.html" %}
+{% from "_views.html" import lv_head, lv_bar, lvv %}
 {% block content_class %}proc{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+{{ lv_head('proc-offcat') }}{% endblock %}
 {% block title %}Off-catalogue lines{% endblock %}
 {% block content %}
 
@@ -22,26 +24,38 @@
     <h3 data-i18n="offc.title">Typed, not in the catalogue</h3>
     <span class="tag">{{ rows|length }}</span>
   </div>
+  {% if rows %}{{ lv_bar('proc-offcat') }}{% endif %}
   <div class="panel-pad">
     {% if not rows %}
       <div class="muted" data-i18n="offc.empty">Nothing waiting. Every line on every request is linked to a catalogue item.</div>
     {% else %}
-    <div style="overflow-x:auto">
-      <table class="tbl">
+    <div class="tbl-wrap">
+      {#- Table views contract (static/js/table-views.js). A typed text has no page
+          of its own: List + preview shows the row itself, its decide-forms included.
+          Quantities only, no money on this page. -#}
+      <table class="tbl" data-lv-key="proc-offcat"
+             data-lv-groups="who|Typed by|offc.who,unit|Unit|offc.unit,month|Month last typed|lv.g.month_typed"
+             data-lv-order="match,pending,decided" data-lv-open="match,pending" data-lv-collapsed="decided">
         <thead>
           <tr>
-            <th data-i18n="offc.text">What was typed</th>
-            <th data-i18n="offc.lines">Lines</th>
-            <th data-i18n="offc.requests">Requests</th>
-            <th data-i18n="offc.qty">Total quantity</th>
-            <th data-i18n="offc.last_seen">Last typed</th>
-            <th></th>
+            <th data-i18n="offc.text" data-lv-col="text">What was typed</th>
+            <th data-i18n="offc.lines" data-lv-col="lines">Lines</th>
+            <th data-i18n="offc.requests" data-lv-col="requests">Requests</th>
+            <th data-i18n="offc.qty" data-lv-col="qty">Total quantity</th>
+            <th data-i18n="offc.last_seen" data-lv-col="last">Last typed</th>
+            <th data-lv-col="decide"></th>
           </tr>
         </thead>
         <tbody>
           {% for r in rows %}
-          <tr>
-            <td>
+          {% set mon = (r.last_seen or '')[:7] %}
+          <tr data-lv-board="{{ lvv('decided', 'Decided', 'offc.decided') if r.decision
+                                else (lvv('match', 'Already in the catalogue', 'offc.match') if r.match
+                                else lvv('pending', 'Waiting for a decision', 'lv.b.waiting')) }}"
+              data-lv-group-who="{{ lvv(r.who or 'none', r.who or '—') }}"
+              data-lv-group-unit="{{ lvv(r.unit or 'none', r.unit, '' if r.unit else 'lv.no_unit') }}"
+              data-lv-group-month="{{ lvv(mon or 'none', mon or '—') }}">
+            <td data-lv-primary>
               <b>{{ r.item_text }}</b>
               <div class="muted" style="font-size:12px">
                 <span data-i18n="offc.who">Typed by</span> {{ r.who or '—' }}{% if r.unit %} · {{ r.unit }}{% endif %}
@@ -57,7 +71,7 @@
             <td style="text-align:right;font-variant-numeric:tabular-nums">{{ r.lines }}</td>
             <td style="text-align:right;font-variant-numeric:tabular-nums">{{ r.requests }}</td>
             <td style="text-align:right;font-variant-numeric:tabular-nums">{{ '{:,.0f}'.format(r.qty or 0) }}</td>
-            <td class="muted" style="white-space:nowrap">{{ (r.last_seen or '')[:10] }}</td>
+            <td class="muted" style="white-space:nowrap" data-lv-card>{{ (r.last_seen or '')[:10] }}</td>
             <td>
               {% if r.decision %}
               <form method="post" action="{{ url_for('approvals.off_catalogue_reopen') }}">

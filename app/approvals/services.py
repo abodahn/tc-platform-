@@ -1539,9 +1539,55 @@ LIST_SORTS = {
 }
 
 
+# The list's quick-filter chips (?qf=), honoured by /list and /list.xlsx alike.
+# "overdue" (days on the current rung) is super-admin only: the route drops it for
+# anyone else (owner rule 2026-11-28 — the tracker figures are not for everyone).
+QUICK_FILTERS = ("urgent", "hold", "nosigner", "chm", "late", "overdue")
+_QUICK_SQL = {
+    "urgent": " AND COALESCE(priority, 'normal') IN ('urgent', 'top_urgent')",
+    "hold": " AND status = 'pending' AND COALESCE(hold_reason, '') <> ''",
+    "nosigner": " AND status = 'pending' AND COALESCE(hold_reason, '') = ''",
+    "overdue": " AND status = 'pending' AND COALESCE(hold_reason, '') = ''",
+    # a superset; the CHM token rule (item_control.is_chm) is applied after the fetch
+    "chm": (" AND EXISTS (SELECT 1 FROM pr_items i LEFT JOIN proc_items p ON p.id = i.item_id"
+            " WHERE i.pr_id = pr_requests.id AND (UPPER(COALESCE(p.code, '')) LIKE ?"
+            " OR UPPER(COALESCE(i.item, '')) LIKE ?))"),
+}
+
+
+def _quick_keep(conn, rows, quick):
+    """The rows a quick filter keeps that SQL alone cannot decide."""
+    if not rows or quick not in ("nosigner", "overdue", "chm"):
+        return rows
+    ids = [r["id"] for r in rows]
+    ph = ",".join("?" * len(ids))
+    if quick == "nosigner":
+        w = waiting_on(rows)
+        return [r for r in rows if (w.get(r["id"]) or {}).get("kind") == "nobody"]
+    if quick == "chm":
+        from app.approvals import item_control as IC
+        hit = {x["pr_id"] for x in conn.execute(
+            "SELECT i.pr_id, i.item, p.code FROM pr_items i LEFT JOIN proc_items p ON p.id = i.item_id "
+            "WHERE i.pr_id IN (%s)" % ph, ids).fetchall() if IC.is_chm(x["code"]) or IC.is_chm(x["item"])}
+        return [r for r in rows if r["id"] in hit]
+    # overdue: the aging screen's rule — days on the current rung >= aging_overdue_days
+    days = float(num_setting(conn, "aging_overdue_days"))
+    since = {}
+    for s in conn.execute(
+            "SELECT s.pr_id, s.activated_at FROM pr_steps s JOIN pr_requests r ON r.id = s.pr_id "
+            "WHERE s.pr_id IN (%s) AND s.status = 'pending' AND s.seq = r.current_seq" % ph, ids).fetchall():
+        since.setdefault(s["pr_id"], s["activated_at"])
+    out = []
+    for r in rows:
+        hrs = _age_hours(since.get(r["id"]) or r.get("submitted_at"))
+        if hrs is not None and hrs / 24.0 >= days:
+            out.append(r)
+    return out
+
+
 def list_prs(status=None, requester=None, limit=500, q="", dept="", priority="",
              date_from="", date_to="", sort="new", vendor="", cat="", cc="", kind="",
-             committed="", cur=""):
+             committed="", cur="", quick=""):
     """The request register. Every filter is optional; `sort` is a LIST_SORTS
     key (anything else = newest first). `q` matches the PR number, title,
     requester, department or any line's item / description. vendor / cat / cc /
@@ -1605,9 +1651,21 @@ def list_prs(status=None, requester=None, limit=500, q="", dept="", priority="",
         if kind in ("opex", "capex"):
             sql += " AND LOWER(COALESCE(NULLIF(TRIM(expenditure_kind), ''), 'opex')) = ?"
             args.append(kind)
+        if quick in _QUICK_SQL:
+            sql += _QUICK_SQL[quick]
+            if quick == "chm":
+                args += ["%CHM%", "%CHM%"]
+        elif quick == "late":
+            from app.approvals import delivery as _dl
+            late = [k for k, m in _dl.late_map(conn).items() if (m or {}).get("days")]   # late_map lists every open order
+            sql += (" AND id IN (%s)" % ",".join("?" * len(late))) if late else " AND 1=0"
+            args += late
         sql += " ORDER BY " + LIST_SORTS.get(sort, LIST_SORTS["new"]) + " LIMIT ?"
         args.append(limit)
-        return [dict(r) for r in conn.execute(sql, args).fetchall()]
+        rows = [dict(r) for r in conn.execute(sql, args).fetchall()]
+        # shortcut: nosigner/overdue/chm are decided after the 500-row LIMIT; fine while
+        # the open (pending) queue is far below 500 — move into SQL if it ever is not.
+        return _quick_keep(conn, rows, quick)
     finally:
         conn.close()
 

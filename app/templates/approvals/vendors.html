@@ -1,6 +1,8 @@
 {% extends "base.html" %}
+{% from "_views.html" import lv_head, lv_bar, lvv %}
 {% block content_class %}proc{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+{{ lv_head('proc-vendors') }}{% endblock %}
 {% block title %}Vendors{% endblock %}
 
 {# The MEASURED scorecard (app/approvals/vendor_score.py) rendered for one
@@ -59,6 +61,7 @@
     <h1 data-i18n="proc.vendors_title">Vendors</h1>
     <div class="sub" data-i18n="proc.vendors_sub">Suppliers used across purchase requests and orders.</div>
   </div>
+  {% if can_manage %}<a class="btn btn-primary btn-sm" href="#vnd-add" data-i18n="proc.add_vendor">Add a vendor</a>{% endif %}
 </div>
 
 {#- Filter: status chips + search. GET, so a filtered view can be bookmarked. -#}
@@ -81,47 +84,63 @@
   </div>
 </form>
 
-<div class="grid cols-2 split-main" style="align-items:start">
-  <div class="panel">
+<div class="panel">
     <div class="panel-head"><h3 data-i18n="proc.vendor_list">Supplier directory</h3>
       <span class="badge b-info">{{ vendors|length }}</span></div>
+    {% if vendors %}{{ lv_bar('proc-vendors') }}{% endif %}
     <div class="panel-pad">
       {% if vendors %}
-      <ul class="vnd-list">
+      <div class="tbl-wrap">
+      {#- Table views contract (static/js/table-views.js). A supplier has no page of
+          its own: List + preview shows the row itself, its edit / documents / block
+          forms included. Dues stay a full-money column; no row carries an amount. -#}
+      <table class="tbl vnd-tbl" data-lv-key="proc-vendors"
+             data-lv-groups="status|Status|proc.status,category|Category|proc.category,docs|Documents|proc.vendors.docs,terms|Payment terms|proc.terms"
+             data-lv-order="pending,approved,blocked,warn,docs_ok" data-lv-open="pending,warn" data-lv-collapsed="blocked">
+        <thead><tr>
+          <th data-i18n="proc.vendor_name" data-lv-col="name">Vendor name</th>
+          <th data-i18n="proc.contact" data-lv-col="contact">Contact person</th>
+          <th data-i18n="proc.terms" data-lv-col="terms">Payment terms</th>
+          <th data-i18n="vsc.manual" data-lv-col="rating">Manual rating</th>
+          {% if money_full %}<th data-i18n="proc.rtv.dues" data-lv-col="dues">Outstanding dues</th>{% endif %}
+          <th data-i18n="proc.vendors.reg" data-lv-col="reg">Registration</th>
+          <th data-i18n="vsc.title" data-lv-col="score">Measured performance</th>
+          <th data-lv-col="manage"></th>
+        </tr></thead>
+        <tbody>
         {% for v in vendors %}
           {% set s = scores.get(v.name|trim|lower) %}
           {% set vs = v.vstatus or ('approved' if v.is_active else 'blocked') %}
-          <li class="vnd-item">
-            <div class="vnd-head">
-              <div class="vnd-name">{{ v.name }}</div>
-              <div class="vnd-badges">{{ vstatus_badge(vs) }}
-                {% set fo = first_orders.get((v.name or '').lower().split()|join(' ')) if first_orders else none %}
-                {% if fo %}<span class="badge b-warning" title="{{ fo|join(', ') }}" data-i18n="newvendor.first_pending">First order pending review</span>{% endif %}
-                {% for w in v.warnings or [] %}{{ doc_warn(w) }}{% endfor %}</div>
-            </div>
-            <div class="muted vnd-sub">{{ v.category or '' }}{% if v.email %}{% if v.category %} · {% endif %}<bdi>{{ v.email }}</bdi>{% endif %}</div>
-            {% if vs == 'blocked' and v.block_reason %}
-            <div class="vnd-reason"><b data-i18n="proc.vendors.block_reason">Blocked because</b>: {{ v.block_reason }}
-              {% if v.status_by %}<span class="muted">· {{ v.status_by }} · {{ (v.status_at or '')[:10] }}</span>{% endif %}</div>
-            {% endif %}
-
-            <dl class="vnd-facts">
-              <div><dt data-i18n="proc.contact">Contact</dt>
-                <dd>{{ v.contact_person or '—' }}{% if v.phone %} · <bdi dir="ltr">{{ v.phone }}</bdi>{% endif %}</dd></div>
-              <div><dt data-i18n="proc.terms">Terms</dt><dd>{{ v.payment_terms or '—' }}</dd></div>
-              <div><dt data-i18n="vsc.manual">Manual rating</dt>
-                <dd>{% if v.rating %}<span class="tag">★ {{ '%.1f'|format(v.rating) }}</span>{% else %}—{% endif %}</dd></div>
-              {% if money_full %}<div><dt data-i18n="proc.rtv.dues">Outstanding dues</dt>
-                <dd>{% if v.dues %}<span style="color:var(--crit);font-weight:600">{{ '{:,.2f}'.format(v.dues) }}</span>
-                  <span class="muted" style="font-size:12px">· {{ v.dues_count }} <span data-i18n="proc.rtv.open_dn">open debit note(s)</span></span>
-                  {% else %}—{% endif %}</dd></div>{% endif %}
-              {% if v.tax_id or v.cr_no %}<div><dt data-i18n="proc.vendors.reg">Registration</dt>
-                <dd>{% if v.cr_no %}<span data-i18n="proc.vendors.cr_short">CR</span> <bdi dir="ltr">{{ v.cr_no }}</bdi>{% endif %}
-                  {% if v.tax_id %}{% if v.cr_no %} · {% endif %}<span data-i18n="proc.vendors.tax_short">Tax</span> <bdi dir="ltr">{{ v.tax_id }}</bdi>{% endif %}</dd></div>{% endif %}
-            </dl>
-
-            <div class="vnd-score">
-              <div class="muted" style="font-size:12px;margin-bottom:4px" data-i18n="vsc.title">Measured performance</div>
+          {% set st = lvv(vs, vs|title, 'proc.vendors.st_' ~ vs) %}
+          <tr data-lv-board="{{ st }}" data-lv-group-status="{{ st }}"
+              data-lv-group-category="{{ lvv(v.category or 'none', v.category, '' if v.category else 'lv.no_category') }}"
+              data-lv-group-docs="{{ lvv('warn', 'Documents expiring', 'proc.vendors.f_warn') if v.warnings
+                                     else lvv('docs_ok', 'Documents in order', 'lv.b.docs_ok') }}"
+              data-lv-group-terms="{{ lvv(v.payment_terms or 'none', v.payment_terms, '' if v.payment_terms else 'lv.no_terms') }}">
+            <td data-lv-primary>
+              <div class="vnd-head">
+                <div class="vnd-name">{{ v.name }}</div>
+                <div class="vnd-badges">{{ vstatus_badge(vs) }}
+                  {% set fo = first_orders.get((v.name or '').lower().split()|join(' ')) if first_orders else none %}
+                  {% if fo %}<span class="badge b-warning" title="{{ fo|join(', ') }}" data-i18n="newvendor.first_pending">First order pending review</span>{% endif %}
+                  {% for w in v.warnings or [] %}{{ doc_warn(w) }}{% endfor %}</div>
+              </div>
+              <div class="muted vnd-sub">{{ v.category or '' }}{% if v.email %}{% if v.category %} · {% endif %}<bdi>{{ v.email }}</bdi>{% endif %}</div>
+              {% if vs == 'blocked' and v.block_reason %}
+              <div class="vnd-reason"><b data-i18n="proc.vendors.block_reason">Blocked because</b>: {{ v.block_reason }}
+                {% if v.status_by %}<span class="muted">· {{ v.status_by }} · {{ (v.status_at or '')[:10] }}</span>{% endif %}</div>
+              {% endif %}
+            </td>
+            <td data-lv-card>{{ v.contact_person or '—' }}{% if v.phone %} · <bdi dir="ltr">{{ v.phone }}</bdi>{% endif %}</td>
+            <td data-lv-card>{{ v.payment_terms or '—' }}</td>
+            <td>{% if v.rating %}<span class="tag">★ {{ '%.1f'|format(v.rating) }}</span>{% else %}—{% endif %}</td>
+            {% if money_full %}<td class="nw">{% if v.dues %}<span style="color:var(--crit);font-weight:600">{{ '{:,.2f}'.format(v.dues) }}</span>
+              <div class="muted" style="font-size:12px">{{ v.dues_count }} <span data-i18n="proc.rtv.open_dn">open debit note(s)</span></div>
+              {% else %}—{% endif %}</td>{% endif %}
+            <td>{% if v.cr_no %}<div><span data-i18n="proc.vendors.cr_short">CR</span> <bdi dir="ltr">{{ v.cr_no }}</bdi></div>{% endif %}
+              {% if v.tax_id %}<div><span data-i18n="proc.vendors.tax_short">Tax</span> <bdi dir="ltr">{{ v.tax_id }}</bdi></div>{% endif %}
+              {% if not v.cr_no and not v.tax_id %}—{% endif %}</td>
+            <td class="vnd-score">
               {% if s and s.score is not none %}
                 <div style="margin-bottom:4px">
                   <span class="badge {{ 'b-approved' if s.score >= 85 else ('b-warning' if s.score >= 65 else 'b-rejected') }}"
@@ -131,115 +150,120 @@
               {% elif s %}
                 <div style="margin-bottom:4px"><span class="badge b-pending" data-i18n="vsc.thin">Not enough history</span></div>
               {% endif %}
-              {{ scorecard(s) }}
-            </div>
-
-            {#- Approval: Finance / admin approves; never whoever created it or
-                changed its name / tax / register no. / email / bank details (the service
-                enforces it too). -#}
-            {% if can_approve_vendor and vs != 'approved' %}
-              {% set mine = me and me in (v.created_by, v.submitted_by) and cu and cu.role != 'super_admin' %}
-              <form method="post" action="{{ url_for('approvals.approve_vendor', vendor_id=v.id) }}" class="vnd-act">
-                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                <button class="btn btn-primary btn-sm" type="submit" {% if mine %}disabled aria-describedby="vndSelf{{ v.id }}"{% endif %}>
-                  <span data-i18n="proc.vendors.{{ 'unblock' if vs == 'blocked' else 'approve' }}">{{ 'Unblock & approve' if vs == 'blocked' else 'Approve supplier' }}</span></button>
-                {% if mine %}<span class="muted" id="vndSelf{{ v.id }}" style="font-size:12px" data-i18n="proc.vendors.self_note">You created or changed this supplier — someone else approves it.</span>{% endif %}
-              </form>
-            {% elif vs == 'pending' %}
-              <div class="muted vnd-act" style="font-size:12px" data-i18n="proc.vendors.pending_note">Waiting for Finance or a procurement admin to approve. It can receive RFQs and quote, but cannot be chosen, awarded or ordered from yet.</div>
-            {% endif %}
-
-            {% if can_manage or can_see_bank %}
-            <div class="vnd-more">
-              {% if can_manage %}
-              <details><summary data-i18n="proc.vendor.edit">Edit vendor</summary>
-                <form method="post" action="{{ url_for('approvals.update_vendor', vendor_id=v.id) }}" class="vnd-form">
+              {#- the four metrics fold away so a directory row stays one glance tall -#}
+              {% if s %}<details class="vnd-sc"><summary data-i18n="lv.details">Details</summary>{{ scorecard(s) }}</details>
+              {% else %}{{ scorecard(s) }}{% endif %}
+            </td>
+            <td class="vnd-manage">
+              {#- Approval: Finance / admin approves; never whoever created it or
+                  changed its name / tax / register no. / email / bank details (the service
+                  enforces it too). -#}
+              {% if can_approve_vendor and vs != 'approved' %}
+                {% set mine = me and me in (v.created_by, v.submitted_by) and cu and cu.role != 'super_admin' %}
+                <form method="post" action="{{ url_for('approvals.approve_vendor', vendor_id=v.id) }}" class="vnd-act">
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                  <div class="field"><label data-i18n="proc.vendor.name">Name</label><input name="name" value="{{ v.name or '' }}" required></div>
-                  <div class="vnd-grid">
-                    <div class="field"><label data-i18n="proc.vendor.contact_person">Contact person</label><input name="contact_person" value="{{ v.contact_person or '' }}"></div>
-                    <div class="field"><label data-i18n="proc.vendor.phone">Phone</label><input name="phone" value="{{ v.phone or '' }}" inputmode="tel" dir="ltr"></div>
-                    <div class="field"><label data-i18n="proc.vendor.email">Email</label><input name="email" value="{{ v.email or '' }}" type="email" dir="ltr"></div>
-                    <div class="field"><label data-i18n="proc.vendor.category">Category</label><input name="category" value="{{ v.category or '' }}"></div>
-                  </div>
-                  <div class="field"><label data-i18n="proc.vendor.address">Address</label><input name="address" value="{{ v.address or '' }}"></div>
-                  <div class="vnd-grid">
-                    <div class="field"><label data-i18n="proc.vendor.payment_terms">Payment terms</label><input name="payment_terms" value="{{ v.payment_terms or '' }}"></div>
-                    <div class="field"><label data-i18n="proc.vendor.rating">Rating (0–5)</label><input name="rating" value="{{ v.rating or '' }}" type="number" min="0" max="5" step="0.1"></div>
-                  </div>
-                  <div class="field"><label data-i18n="proc.vendor.notes">Notes</label><input name="notes" value="{{ v.notes or '' }}"></div>
-                  <fieldset class="vnd-set"><legend data-i18n="proc.vendors.reg_docs">Registration</legend>
-                    <div class="vnd-grid">
-                      <div class="field"><label data-i18n="proc.vendors.cr_no">Commercial register no.</label><input name="cr_no" value="{{ v.cr_no or '' }}" dir="ltr"></div>
-                      <div class="field"><label data-i18n="proc.vendors.cr_expiry">Register expiry</label><input name="cr_expiry" value="{{ v.cr_expiry or '' }}" type="date"></div>
-                      <div class="field"><label data-i18n="proc.vendors.tax_card_no">Tax ID / tax card no.</label><input name="tax_id" value="{{ v.tax_id or '' }}" dir="ltr"></div>
-                      <div class="field"><label data-i18n="proc.vendors.tax_card_expiry">Tax card expiry</label><input name="tax_card_expiry" value="{{ v.tax_card_expiry or '' }}" type="date"></div>
-                    </div>
-                  </fieldset>
-                  <fieldset class="vnd-set"><legend data-i18n="proc.vendors.bank">Bank details</legend>
-                    <div class="vnd-grid">
-                      <div class="field"><label data-i18n="proc.vendors.bank_name">Bank name</label><input name="bank_name" value="{{ v.bank_name or '' }}"></div>
-                      <div class="field"><label data-i18n="proc.vendors.bank_account_name">Account name</label><input name="bank_account_name" value="{{ v.bank_account_name or '' }}"></div>
-                    </div>
-                    <div class="field"><label data-i18n="proc.vendors.bank_account_no">IBAN / account number</label><input name="bank_account_no" value="{{ v.bank_account_no or '' }}" dir="ltr" autocomplete="off" spellcheck="false"></div>
-                    <div class="muted" style="font-size:12px" data-i18n="proc.vendors.resubmit_note">Changing the email or bank details sends an approved supplier back for approval.</div>
-                  </fieldset>
-                  <button class="btn btn-ghost btn-sm" type="submit" data-i18n="proc.vendor.save">Save vendor</button>
+                  <button class="btn btn-primary btn-sm" type="submit" {% if mine %}disabled aria-describedby="vndSelf{{ v.id }}"{% endif %}>
+                    <span data-i18n="proc.vendors.{{ 'unblock' if vs == 'blocked' else 'approve' }}">{{ 'Unblock & approve' if vs == 'blocked' else 'Approve supplier' }}</span></button>
+                  {% if mine %}<span class="muted" id="vndSelf{{ v.id }}" style="font-size:12px" data-i18n="proc.vendors.self_note">You created or changed this supplier — someone else approves it.</span>{% endif %}
                 </form>
-              </details>
+              {% elif vs == 'pending' %}
+                <div class="muted vnd-act" style="font-size:12px" data-i18n="proc.vendors.pending_note">Waiting for Finance or a procurement admin to approve. It can receive RFQs and quote, but cannot be chosen, awarded or ordered from yet.</div>
               {% endif %}
 
-              {% if can_see_bank %}
-              <details><summary><span data-i18n="proc.vendors.docs">Documents</span> <span class="tag">{{ (v.docs or [])|length }}</span></summary>
-                <div class="vnd-form">
-                  {% if v.bank_name or v.bank_account_no %}
-                  <div class="vnd-bank"><b data-i18n="proc.vendors.bank">Bank details</b>:
-                    {{ v.bank_name or '—' }}{% if v.bank_account_name %} · {{ v.bank_account_name }}{% endif %}
-                    {% if v.bank_account_no %} · <bdi dir="ltr">{{ v.bank_account_no }}</bdi>{% endif %}</div>
-                  {% endif %}
-                  {% if v.docs %}
-                  <ul class="vnd-docs">
-                    {% for d in v.docs %}
-                    <li><a href="{{ url_for('approvals.vendor_doc', doc_id=d.id, view=1) }}" data-file-view><bdi>{{ d.filename }}</bdi></a>
-                      <span class="tag" data-i18n="proc.vendors.dt_{{ d.doc_type or 'other' }}">{{ (d.doc_type or 'other')|replace('_',' ') }}</span>
-                      <span class="muted" style="font-size:12px">{{ d.uploaded_by }} · {{ (d.created_at or '')[:10] }}</span></li>
-                    {% endfor %}
-                  </ul>
-                  {% else %}
-                  <div class="muted" style="font-size:12.5px" data-i18n="proc.vendors.no_docs">No documents uploaded yet.</div>
-                  {% endif %}
-                  <form method="post" enctype="multipart/form-data" action="{{ url_for('approvals.add_vendor_doc', vendor_id=v.id) }}" class="vnd-upload">
+              {% if can_manage or can_see_bank %}
+              <div class="vnd-more">
+                {% if can_manage %}
+                <details><summary data-i18n="proc.vendor.edit">Edit vendor</summary>
+                  <form method="post" action="{{ url_for('approvals.update_vendor', vendor_id=v.id) }}" class="vnd-form">
                     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                    <div class="field"><label for="vdt{{ v.id }}" data-i18n="proc.vendors.doc_type">Document</label>
-                      <select id="vdt{{ v.id }}" name="doc_type" data-no-search>
-                        <option value="cr" data-i18n="proc.vendors.dt_cr">Commercial register</option>
-                        <option value="tax_card" data-i18n="proc.vendors.dt_tax_card">Tax card</option>
-                        <option value="bank_letter" data-i18n="proc.vendors.dt_bank_letter">Bank letter</option>
-                        <option value="other" data-i18n="proc.vendors.dt_other">Other</option>
-                      </select></div>
-                    <div class="field"><label for="vdf{{ v.id }}" data-i18n="proc.vendors.file">File (PDF or image, max 3 MB)</label>
-                      <input id="vdf{{ v.id }}" type="file" name="file" accept=".pdf,.png,.jpg,.jpeg,.webp" required></div>
-                    <button class="btn btn-ghost btn-sm" type="submit" data-i18n="proc.vendors.upload">Upload</button>
+                    <div class="field"><label data-i18n="proc.vendor.name">Name</label><input name="name" value="{{ v.name or '' }}" required></div>
+                    <div class="vnd-grid">
+                      <div class="field"><label data-i18n="proc.vendor.contact_person">Contact person</label><input name="contact_person" value="{{ v.contact_person or '' }}"></div>
+                      <div class="field"><label data-i18n="proc.vendor.phone">Phone</label><input name="phone" value="{{ v.phone or '' }}" inputmode="tel" dir="ltr"></div>
+                      <div class="field"><label data-i18n="proc.vendor.email">Email</label><input name="email" value="{{ v.email or '' }}" type="email" dir="ltr"></div>
+                      <div class="field"><label data-i18n="proc.vendor.category">Category</label><input name="category" value="{{ v.category or '' }}"></div>
+                    </div>
+                    <div class="field"><label data-i18n="proc.vendor.address">Address</label><input name="address" value="{{ v.address or '' }}"></div>
+                    <div class="vnd-grid">
+                      <div class="field"><label data-i18n="proc.vendor.payment_terms">Payment terms</label><input name="payment_terms" value="{{ v.payment_terms or '' }}"></div>
+                      <div class="field"><label data-i18n="proc.vendor.rating">Rating (0–5)</label><input name="rating" value="{{ v.rating or '' }}" type="number" min="0" max="5" step="0.1"></div>
+                    </div>
+                    <div class="field"><label data-i18n="proc.vendor.notes">Notes</label><input name="notes" value="{{ v.notes or '' }}"></div>
+                    <fieldset class="vnd-set"><legend data-i18n="proc.vendors.reg_docs">Registration</legend>
+                      <div class="vnd-grid">
+                        <div class="field"><label data-i18n="proc.vendors.cr_no">Commercial register no.</label><input name="cr_no" value="{{ v.cr_no or '' }}" dir="ltr"></div>
+                        <div class="field"><label data-i18n="proc.vendors.cr_expiry">Register expiry</label><input name="cr_expiry" value="{{ v.cr_expiry or '' }}" type="date"></div>
+                        <div class="field"><label data-i18n="proc.vendors.tax_card_no">Tax ID / tax card no.</label><input name="tax_id" value="{{ v.tax_id or '' }}" dir="ltr"></div>
+                        <div class="field"><label data-i18n="proc.vendors.tax_card_expiry">Tax card expiry</label><input name="tax_card_expiry" value="{{ v.tax_card_expiry or '' }}" type="date"></div>
+                      </div>
+                    </fieldset>
+                    <fieldset class="vnd-set"><legend data-i18n="proc.vendors.bank">Bank details</legend>
+                      <div class="vnd-grid">
+                        <div class="field"><label data-i18n="proc.vendors.bank_name">Bank name</label><input name="bank_name" value="{{ v.bank_name or '' }}"></div>
+                        <div class="field"><label data-i18n="proc.vendors.bank_account_name">Account name</label><input name="bank_account_name" value="{{ v.bank_account_name or '' }}"></div>
+                      </div>
+                      <div class="field"><label data-i18n="proc.vendors.bank_account_no">IBAN / account number</label><input name="bank_account_no" value="{{ v.bank_account_no or '' }}" dir="ltr" autocomplete="off" spellcheck="false"></div>
+                      <div class="muted" style="font-size:12px" data-i18n="proc.vendors.resubmit_note">Changing the email or bank details sends an approved supplier back for approval.</div>
+                    </fieldset>
+                    <button class="btn btn-ghost btn-sm" type="submit" data-i18n="proc.vendor.save">Save vendor</button>
                   </form>
-                </div>
-              </details>
-              {% endif %}
+                </details>
+                {% endif %}
 
-              {% if can_block_vendor and vs != 'blocked' %}
-              <details><summary data-i18n="proc.vendors.block">Block supplier</summary>
-                <form method="post" action="{{ url_for('approvals.block_vendor', vendor_id=v.id) }}" class="vnd-form">
-                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                  <div class="field"><label for="vbr{{ v.id }}" data-i18n="proc.vendors.block_reason_l">Why is it being blocked?</label>
-                    <input id="vbr{{ v.id }}" name="reason" required maxlength="500" autocomplete="off"></div>
-                  <button class="btn btn-ghost btn-sm" type="submit" data-advance data-i18n="proc.vendors.block_btn">Block</button>
-                </form>
-              </details>
+                {% if can_see_bank %}
+                <details><summary><span data-i18n="proc.vendors.docs">Documents</span> <span class="tag">{{ (v.docs or [])|length }}</span></summary>
+                  <div class="vnd-form">
+                    {% if v.bank_name or v.bank_account_no %}
+                    <div class="vnd-bank"><b data-i18n="proc.vendors.bank">Bank details</b>:
+                      {{ v.bank_name or '—' }}{% if v.bank_account_name %} · {{ v.bank_account_name }}{% endif %}
+                      {% if v.bank_account_no %} · <bdi dir="ltr">{{ v.bank_account_no }}</bdi>{% endif %}</div>
+                    {% endif %}
+                    {% if v.docs %}
+                    <ul class="vnd-docs">
+                      {% for d in v.docs %}
+                      <li><a href="{{ url_for('approvals.vendor_doc', doc_id=d.id, view=1) }}" data-file-view><bdi>{{ d.filename }}</bdi></a>
+                        <span class="tag" data-i18n="proc.vendors.dt_{{ d.doc_type or 'other' }}">{{ (d.doc_type or 'other')|replace('_',' ') }}</span>
+                        <span class="muted" style="font-size:12px">{{ d.uploaded_by }} · {{ (d.created_at or '')[:10] }}</span></li>
+                      {% endfor %}
+                    </ul>
+                    {% else %}
+                    <div class="muted" style="font-size:12.5px" data-i18n="proc.vendors.no_docs">No documents uploaded yet.</div>
+                    {% endif %}
+                    <form method="post" enctype="multipart/form-data" action="{{ url_for('approvals.add_vendor_doc', vendor_id=v.id) }}" class="vnd-upload">
+                      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                      <div class="field"><label for="vdt{{ v.id }}" data-i18n="proc.vendors.doc_type">Document</label>
+                        <select id="vdt{{ v.id }}" name="doc_type" data-no-search>
+                          <option value="cr" data-i18n="proc.vendors.dt_cr">Commercial register</option>
+                          <option value="tax_card" data-i18n="proc.vendors.dt_tax_card">Tax card</option>
+                          <option value="bank_letter" data-i18n="proc.vendors.dt_bank_letter">Bank letter</option>
+                          <option value="other" data-i18n="proc.vendors.dt_other">Other</option>
+                        </select></div>
+                      <div class="field"><label for="vdf{{ v.id }}" data-i18n="proc.vendors.file">File (PDF or image, max 3 MB)</label>
+                        <input id="vdf{{ v.id }}" type="file" name="file" accept=".pdf,.png,.jpg,.jpeg,.webp" required></div>
+                      <button class="btn btn-ghost btn-sm" type="submit" data-i18n="proc.vendors.upload">Upload</button>
+                    </form>
+                  </div>
+                </details>
+                {% endif %}
+
+                {% if can_block_vendor and vs != 'blocked' %}
+                <details><summary data-i18n="proc.vendors.block">Block supplier</summary>
+                  <form method="post" action="{{ url_for('approvals.block_vendor', vendor_id=v.id) }}" class="vnd-form">
+                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                    <div class="field"><label for="vbr{{ v.id }}" data-i18n="proc.vendors.block_reason_l">Why is it being blocked?</label>
+                      <input id="vbr{{ v.id }}" name="reason" required maxlength="500" autocomplete="off"></div>
+                    <button class="btn btn-ghost btn-sm" type="submit" data-advance data-i18n="proc.vendors.block_btn">Block</button>
+                  </form>
+                </details>
+                {% endif %}
+              </div>
               {% endif %}
-            </div>
-            {% endif %}
-          </li>
+            </td>
+          </tr>
         {% endfor %}
-      </ul>
+        </tbody>
+      </table>
+      </div>
       <div class="muted" style="font-size:11px;margin-top:6px" data-i18n="vsc.manual_note">Manual rating is a person's judgement typed on this screen. The measured score is computed from goods receipts, returns and invoices — the two are shown side by side and are never mixed.</div>
       <div class="muted" style="font-size:11px;margin-top:4px" data-i18n="vsc.legend">On-time is measured per goods receipt against the promised delivery date. Quantity accuracy is measured per order line that is already past that date. Rejection covers goods refused on receipt or held in quarantine. Price variance is invoiced against ordered, per purchase order — a positive figure means the supplier billed above the order. Every figure states how many observations it rests on; below {n} the platform reports no number.</div>
       <div class="muted" style="font-size:11px;margin-top:4px">
@@ -255,7 +279,7 @@
   </div>
 
   {% if can_manage %}
-  <div class="panel">
+  <div class="panel mt-4" id="vnd-add">
     <div class="panel-head"><h3 data-i18n="proc.add_vendor">Add a vendor</h3></div>
     <div class="panel-pad">
       <form method="post" action="{{ url_for('approvals.create_vendor') }}">
@@ -295,6 +319,5 @@
     </div>
   </div>
   {% endif %}
-</div>
 
 {% endblock %}
