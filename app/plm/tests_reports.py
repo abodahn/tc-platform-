@@ -14,7 +14,7 @@ from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="plmrpt_"))
 os.chdir(TMP)
-sys.path.insert(0, r"D:\TC platform\tc-platform-render")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # this checkout
 os.environ["TC_ENV"] = "development"
 os.environ.pop("DATABASE_URL", None)
 os.environ["TC_HEALTH_TIMEOUT"] = "1"
@@ -32,7 +32,7 @@ from app.db import get_db                                # noqa: E402
 from app.routes import reports_hub                       # noqa: E402
 from app.services import reporting as R                  # noqa: E402
 
-REPO = Path(r"D:\TC platform\tc-platform-render")
+REPO = Path(__file__).resolve().parents[2]   # this checkout, never a fixed path
 KEYS = ["plm_sample_pass", "plm_style_pipeline"]
 PASS, FAIL = [], []
 
