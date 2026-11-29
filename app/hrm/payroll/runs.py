@@ -29,6 +29,11 @@ from .constants import INPUT_CODES, OT_CATEGORIES, VARIANCE_FLAG_PCT
 ZERO = Decimal("0")
 
 
+def now_cairo():
+    from app.timefmt import now_local
+    return now_local().date()
+
+
 # ---- periods --------------------------------------------------------------------
 def bounds(period):
     y, m = (int(x) for x in period.split("-"))
@@ -277,6 +282,7 @@ def _calculate(conn, run_id, user):
     used = R.used_keys(r[8] for r in lines if r[11])
     tot = {key: (str(k.money(v)) if isinstance(v, Decimal) else v) for key, v in tot.items()}
     tot["blocked_rules"] = R.blocked_used(snap, used) if lines else []
+    tot["used_rules"] = sorted(used) if lines else []
     tot["critical"] = sum(1 for i in issues if i["severity"] == "Critical")
     conn.execute("UPDATE hrm_pay_runs SET version=?, rules_json=?, totals_json=?, issues_json=?, calculated_at=?, "
                  "sha256=NULL WHERE id=?",
@@ -319,7 +325,15 @@ def lock_check(conn, run):
     tot = json.loads(run["totals_json"] or "{}")
     if tot.get("critical"):
         out.append("critical_issues")
-    if tot.get("blocked_rules"):
+    snap = json.loads(run["rules_json"] or "{}")
+    # a used version blocked since the calculation counts too (status read live, by key + version)
+    blocked = set(tot.get("blocked_rules") or [])
+    for key in tot.get("used_rules") or []:
+        v = (snap.get(key) or {}).get("version")
+        r = conn.execute("SELECT status FROM hrm_pay_rules WHERE rule_key=? AND version=?", (key, v)).fetchone()
+        if r and r["status"] == "blocked":
+            blocked.add(key)
+    if blocked:
         out.append("blocked_rules")
     return out
 
@@ -365,13 +379,14 @@ def lock(run_id, user):
 
 
 def cancel(run_id, user):
-    """A draft run can be withdrawn (a new one may then be created for the period)."""
+    """A draft run, or an approved one that can no longer be locked (a rule it used was
+    blocked afterwards), is withdrawn; a new run may then be created for the period."""
     conn = get_db()
     try:
         run = conn.execute("SELECT * FROM hrm_pay_runs WHERE id=?", (run_id,)).fetchone()
         if not run:
             return "not_found"
-        if run["status"] != "draft":
+        if run["status"] not in ("draft", "approved"):
             return "not_draft"
         now = utcnow()
         conn.execute("UPDATE hrm_pay_runs SET status='cancelled' WHERE id=?", (run_id,))
@@ -418,7 +433,19 @@ def _p23_hook(conn, inst, task, decision, user):
     if step == "calculate":
         if not run["calculated_at"] or run["status"] != "draft":
             return "hrm.pay.err.not_calculated"
+        tot = json.loads(run["totals_json"] or "{}")
+        if tot.get("critical"):                    # never send up a run that could not be locked
+            return "hrm.pay.err.critical_issues"
+        if tot.get("blocked_rules"):
+            return "hrm.pay.err.blocked_rules"
         conn.execute("UPDATE hrm_pay_runs SET status='in_approval' WHERE id=?", (run["id"],))
+    elif step == "finance_budget":                 # budget check: a budget is set and the run fits it
+        b = conn.execute("SELECT budget_amount FROM hrm_pay_periods WHERE period=?", (run["period"],)).fetchone()
+        if not b or b["budget_amount"] in (None, ""):
+            return "hrm.pay.err.no_budget"
+        net = Decimal(json.loads(run["totals_json"] or "{}").get("net") or "0")
+        if net > Decimal(b["budget_amount"]):
+            return "hrm.pay.err.over_budget"
     elif step == "fm_ceo":
         conn.execute("UPDATE hrm_pay_runs SET status='approved' WHERE id=?", (run["id"],))
     elif step == "disburse":

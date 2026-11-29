@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Bank file{% endblock %}
+{% set back_parent = url_for('hrm_pay.run_view', run_id=run.id) %}
+{% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow"><bdi>{{ run.period }}</bdi> · #{{ run.id }} v{{ run.version }}</div>
+    <h1 data-i18n="hrm.pay.bank.title">Bank file &amp; cash sheet</h1>
+    <div class="sub" data-i18n="hrm.pay.bank.sub">Built only from the locked run. Bank + cash + held must equal the net pay total.</div>
+  </div>
+</div>
+<div class="pay-stack">
+<div class="panel">
+  <div class="panel-pad pay-kpis">
+    <div class="k"><b>{{ money(pf.total) }}</b><span><span data-i18n="hrm.pay.bank.bank">Bank</span> · {{ pf.count }}</span></div>
+    <div class="k"><b>{{ money(pf.cash_total) }}</b><span><span data-i18n="hrm.pay.bank.cash">Cash</span> · {{ pf.cash_count }}</span></div>
+    <div class="k"><b>{{ money(pf.blocked_total) }}</b><span><span data-i18n="hrm.pay.bank.held">Held</span> · {{ pf.blocked_count }}</span></div>
+    <div class="k"><b>{{ money(pf.net_total) }}</b><span data-i18n="hrm.pay.k.net">Net pay</span></div>
+  </div>
+  <div class="panel-pad pay-inline">
+    {% if pf.reconciled %}<span class="tag" data-i18n="hrm.pay.bank.reconciled">Reconciled to net pay</span>
+    {% else %}<span class="tag pay-bad" data-i18n="hrm.pay.err.not_reconciled">Totals do not reconcile to net pay</span>{% endif %}
+    {% if can('hrm_data_export') and show_amounts and pf.reconciled %}
+    <a class="btn btn-primary" href="{{ url_for('hrm_pay.run_bank_xlsx', run_id=run.id) }}" data-i18n="hrm.pay.bank.download">Download bank Excel</a>
+    {% endif %}
+    {% if not sensitive %}<span class="sub" data-i18n="hrm.pay.bank.masked">Account and ID numbers are masked for you.</span>{% endif %}
+  </div>
+</div>
+
+{% for title_key, title, rows, kind in [('hrm.pay.bank.bank', 'Bank', pf.lines, 'bank'), ('hrm.pay.bank.cash', 'Cash', pf.cash, 'cash'), ('hrm.pay.bank.held', 'Held', pf.blocked, 'held')] %}
+{% if rows %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="{{ title_key }}">{{ title }}</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-pad">
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr>
+        <th data-i18n="hrm.pay.c.employee">Employee</th>
+        {% if kind == 'bank' %}<th data-i18n="hrm.pay.c.channel">Channel</th><th data-i18n="hrm.pay.c.payee">Account / ID</th>{% endif %}
+        {% if kind == 'held' %}<th data-i18n="hrm.pay.c.reason">Reason</th>{% endif %}
+        <th class="pay-num" data-i18n="hrm.pay.c.amount">Amount</th>
+      </tr></thead>
+      <tbody>
+      {% for l in rows[:500] %}
+      <tr>
+        <td data-lv-primary><bdi>{{ l.employee_id }}</bdi> {{ l.name or '' }}</td>
+        {% if kind == 'bank' %}<td>{{ l.channel }}</td><td class="pay-mono">{{ l.payee_ref if sensitive else mask(l.payee_ref) }}</td>{% endif %}
+        {% if kind == 'held' %}<td>{{ l.reason }}</td>{% endif %}
+        <td class="pay-num">{{ money(l.amount) }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endfor %}
+</div>
+{% include "hrm/payroll/_cards.html" %}
+{% endblock %}

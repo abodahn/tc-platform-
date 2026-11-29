@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Payroll trace{% endblock %}
+{% set back_parent = url_for('hrm_pay.run_view', run_id=run.id) %}
+{% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow"><bdi>{{ run.period }}</bdi> · #{{ run.id }} v{{ run.version }}</div>
+    <h1>{{ emp.employee_name }} <span class="muted"><bdi>{{ emp.employee_code }}</bdi></span></h1>
+    <div class="sub" data-i18n="hrm.pay.emp.sub">Every line with the rule and inputs that produced it. Lines not counted in the net are shown greyed.</div>
+  </div>
+</div>
+<div class="pay-stack">
+<div class="panel">
+  <div class="panel-pad pay-kpis">
+    <div class="k"><b>{{ money(emp.gross) }}</b><span data-i18n="hrm.pay.k.gross">Gross</span></div>
+    <div class="k"><b>{{ money(emp.deductions) }}</b><span data-i18n="hrm.pay.k.deductions">Deductions</span></div>
+    <div class="k"><b>{{ money(emp.net) }}</b><span data-i18n="hrm.pay.k.net">Net pay</span></div>
+    <div class="k"><b>{{ money(emp.prev_net) }}</b><span data-i18n="hrm.pay.k.prev">Previous month net</span></div>
+  </div>
+</div>
+{% if emp.issues %}
+<div class="panel"><div class="panel-pad pay-stack">
+  {% for i in emp.issues %}<div class="pay-warn"><b class="{{ 'pay-bad' if i.severity == 'Critical' }}">{{ i.severity }}</b> <bdi>{{ i.code }}</bdi> — {{ i.message }}</div>{% endfor %}
+</div></div>
+{% endif %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.emp.lines">Calculation lines</h3></div>
+  <div class="panel-pad">
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr>
+        <th data-i18n="hrm.pay.c.line">Line</th>
+        <th data-i18n="hrm.pay.c.category">Type</th>
+        <th class="pay-num" data-i18n="hrm.pay.c.amount">Amount</th>
+        <th data-i18n="hrm.pay.c.rule">Rule</th>
+        <th data-i18n="hrm.pay.c.trace">Trace</th>
+      </tr></thead>
+      <tbody>
+      {% for l in lines %}
+      <tr {% if not l.counts_to_net %}style="opacity:.55"{% endif %}>
+        <td data-lv-primary><b>{{ l.label_en }}</b> <span lang="ar" dir="rtl">{{ l.label_ar }}</span> <span class="muted"><bdi>{{ l.code }}</bdi></span>
+          {% if l.blocked_by %}<span class="tag pay-bad"><span data-i18n="hrm.pay.emp.blocked_by">blocked by</span> <bdi>{{ l.blocked_by }}</bdi></span>{% endif %}</td>
+        <td><span data-i18n="hrm.pay.cat.{{ l.category }}">{{ l.category }}</span></td>
+        <td class="pay-num">{{ money(l.amount) }}</td>
+        <td><bdi>{{ l.rule_id }}</bdi> {% if l.param_refs %}<span class="pay-trace"><bdi>{{ l.param_refs }}</bdi></span>{% endif %}</td>
+        <td class="pay-trace">{% if show_amounts %}{% for k, v in l.trace.items() %}<bdi>{{ k }}</bdi>={{ v }}{% if not loop.last %}; {% endif %}{% endfor %}{% else %}•••{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+</div>
+{% include "hrm/payroll/_cards.html" %}
+{% endblock %}

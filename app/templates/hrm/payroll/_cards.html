@@ -1,0 +1,14 @@
+<script>
+/* Phone cards (table-views.css .lv-cards): label each cell with its column head, again after i18n. */
+document.querySelectorAll("table.pay-cards").forEach(function (t) {
+  function lab() {
+    if (!t.tHead || !t.tBodies[0]) return;
+    var hs = [].map.call(t.tHead.rows[0].cells, function (th) { return th.textContent.replace(/\s+/g, " ").trim(); });
+    [].forEach.call(t.tBodies[0].rows, function (r) {
+      [].forEach.call(r.cells, function (td, i) { if (!td.hasAttribute("data-lv-primary")) td.setAttribute("data-label", hs[i] || ""); });
+    });
+  }
+  lab();
+  if (window.MutationObserver) new MutationObserver(lab).observe(t.tHead, { subtree: true, childList: true, characterData: true });
+});
+</script>

@@ -49,7 +49,8 @@ SENIOR_ROLES = frozenset({"ceo", "managing_director", "board", "plant_director"}
 NAV_KEYS = frozenset(
     [it[0] for sec in NAV if sec["section"] == "nav.procurement_cycle" for it in sec["items"]]
     + [it[0] for sec in NAV for it in sec["items"] if it[4] in COMPANION_PERMS]
-    + ["my_work", "itsm", "hrm_hub"])
+    + ["my_work", "itsm", "hrm_hub"]
+    + ["hrm_my_payslips"])          # lane C: an employee's own payslips
 
 # Everything a procurement-only user may still reach. Procurement itself, their
 # own account (profile, password, signature, prefs, sign-in/out), and the shell
@@ -58,7 +59,8 @@ NAV_KEYS = frozenset(
 # only ever finds the procurement (and, with wh_view, warehouse) reports there.
 _OK_BLUEPRINTS = frozenset({"approvals", "proc_aging", "proc_bottleneck", "reports_hub", "hrm",
                             "auth", "accounts",
-                            "push", "passkey", "garamento"})
+                            "push", "passkey", "garamento",
+                            "hrm_pay"})     # lane C: payroll pages gate on their own permissions
 _OK_ENDPOINTS = frozenset({
     "static", "api.health", "main.service_worker", "main.my_work", "main.search",
     "main.notifications_feed", "main.mark_notifications_read", "main.prefs",

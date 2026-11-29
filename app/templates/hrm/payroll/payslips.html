@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Payslips{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
+{% block content %}
+{% set h_key, h_text, s_key, s_text = 'hrm.pay.ps.title', 'Payslips', 'hrm.pay.ps.sub', 'Issued at the last step of a paid run. Each employee sees only their own under My payslips.' %}
+{% include "hrm/payroll/_head_block.html" %}
+{% include "hrm/payroll/_tabs.html" %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.ps.issued">Issued payslips</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-pad">
+    {% if rows %}
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.employee">Employee</th><th data-i18n="hrm.pay.c.period">Month</th><th class="pay-num" data-i18n="hrm.pay.c.net">Net pay</th><th data-i18n="hrm.pay.c.ref">Reference</th><th></th></tr></thead>
+      <tbody>{% for s in rows %}<tr>
+        <td data-lv-primary><b>{{ s.employee_name }}</b> <span class="muted"><bdi>{{ s.employee_code }}</bdi></span></td>
+        <td><bdi>{{ s.period }}</bdi></td>
+        <td class="pay-num">{{ money(s.net) }}</td>
+        <td class="pay-mono">{{ s.verify_ref }}</td>
+        <td>{% if show_amounts %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_pay.payslip_pdf', slip_id=s.id) }}" data-i18n="hrm.pay.ps.pdf">PDF</a>{% endif %}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.pay.ps.empty">No payslips issued yet.</div>{% endif %}
+  </div>
+</div>
+{% include "hrm/payroll/_cards.html" %}
+{% endblock %}

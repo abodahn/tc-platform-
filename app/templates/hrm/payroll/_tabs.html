@@ -1,0 +1,8 @@
+<nav class="pay-tabs" aria-label="Payroll">
+  {% for key, ep, lbl in [('periods','hrm_pay.payroll_index','Periods & runs'), ('inputs','hrm_pay.inputs','Input batches'),
+      ('adjustments','hrm_pay.adjustments','Adjustments'), ('advances','hrm_pay.advances','Advances & loans'),
+      ('penalties','hrm_pay.penalties','Penalties'), ('payslips','hrm_pay.payslips','Payslips'),
+      ('statutory','hrm_pay.statutory','Statutory'), ('rules','hrm_pay.rules','Rules')] %}
+  <a href="{{ url_for(ep) }}" {% if tab == key %}aria-current="page"{% endif %} data-i18n="hrm.pay.tab.{{ key }}">{{ lbl }}</a>
+  {% endfor %}
+</nav>

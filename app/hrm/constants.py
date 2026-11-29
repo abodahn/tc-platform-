@@ -50,6 +50,12 @@ HRM_ROLE_PERMS = {
     "hr_admin": _VIEWS + ["hrm_core_manage"],      # HR settings, never amounts or sensitive data
 }
 
+# --- lane C (payroll): finance files the bank / statutory exports (sensitive, audited);
+# the payroll manager exports the register and GL. ---
+HRM_ROLE_PERMS["finance_payroll"] = HRM_ROLE_PERMS["finance_payroll"] + ["hrm_data_export", "hrm_sensitive_view"]
+HRM_ROLE_PERMS["payroll_manager"] = HRM_ROLE_PERMS["payroll_manager"] + ["hrm_data_export"]
+# --- end lane C ---
+
 HRM_ROLE_LABELS = {
     "hr_manager": "HR Manager",
     "hr_personnel": "HR Personnel Officer",

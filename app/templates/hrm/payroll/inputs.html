@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Payroll inputs{% endblock %}
+{% set back_parent = url_for('hrm_pay.payroll_index') %}
+{% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
+{% block content %}
+{% set h_key, h_text, s_key, s_text = 'hrm.pay.in.title', 'Input batches', 'hrm.pay.in.sub', 'Incentives, meals, overtime and other monthly inputs. A batch is checked (checksum, duplicates, control total) and must be approved by a second person before it counts.' %}
+{% include "hrm/payroll/_head_block.html" %}
+{% include "hrm/payroll/_tabs.html" %}
+<div class="pay-stack">
+{% if can('hrm_payroll_manage') %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.in.upload">Upload a batch</h3>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_pay.inputs_template') }}" data-i18n="hrm.pay.in.template">Template CSV</a></div>
+  <div class="panel-pad">
+    {% if open_periods %}
+    <form class="pay-form" method="post" enctype="multipart/form-data" action="{{ url_for('hrm_pay.inputs_upload') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field"><span data-i18n="hrm.pay.f.period">Month (YYYY-MM)</span>
+        <select name="period">{% for p in open_periods %}<option>{{ p }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.pay.f.source">Source</span>
+        <select name="source">{% for s in sources %}<option value="{{ s }}" data-i18n="hrm.pay.src.{{ s }}">{{ s }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.pay.f.declared">Control total (EGP, optional)</span><input name="declared_total" inputmode="decimal"></label>
+      <label class="field"><span data-i18n="hrm.pay.f.file">File (.csv or .xlsx)</span><input type="file" name="file" accept=".csv,.xlsx" required></label>
+      <button class="btn btn-primary" data-i18n="hrm.pay.in.stage">Check and stage</button>
+    </form>
+    {% else %}<div class="muted" data-i18n="hrm.pay.in.no_open">Open a payroll month first.</div>{% endif %}
+  </div>
+</div>
+{% endif %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.in.batches">Batches</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-pad">
+    {% if rows %}
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.batch">Batch</th><th data-i18n="hrm.pay.c.period">Month</th><th data-i18n="hrm.pay.c.status">Status</th><th data-i18n="hrm.pay.c.rows">Rows ok / rejected</th><th class="pay-num" data-i18n="hrm.pay.c.total">Amount total</th><th data-i18n="hrm.pay.c.by">By</th></tr></thead>
+      <tbody>{% for b in rows %}<tr>
+        <td data-lv-primary><a href="{{ url_for('hrm_pay.input_batch', batch_id=b.id) }}"><b>#{{ b.id }}</b> <span data-i18n="hrm.pay.src.{{ b.source }}">{{ b.source }}</span></a> <span class="muted">{{ b.filename }}</span></td>
+        <td><bdi>{{ b.period }}</bdi></td>
+        <td><span class="tag {{ 'pay-bad' if b.status == 'failed' }}" data-i18n="hrm.pay.bst.{{ b.status }}">{{ b.status }}</span></td>
+        <td>{{ b.accepted }} / {{ b.rejected }}</td>
+        <td class="pay-num">{{ money(b.computed_total) }}</td>
+        <td>{{ b.created_by }} {{ b.created_at|lt }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.pay.in.empty">No batches yet.</div>{% endif %}
+  </div>
+</div>
+</div>
+{% include "hrm/payroll/_cards.html" %}
+{% endblock %}

@@ -291,6 +291,10 @@ def create_app():
     app.register_blueprint(shipping_bp)
     app.register_blueprint(people_bp)
     app.register_blueprint(hrm_bp)      # /hr hub; /hr/probation stays its own blueprint
+    # --- lane C: HR payroll (/hr/payroll, /hr/me/payslips) ---
+    from app.routes.hrm_pay import bp as hrm_pay_bp
+    app.register_blueprint(hrm_pay_bp)
+    # --- end lane C ---
     # /api/lookup — type-ahead sources behind the searchable dropdowns.
     app.register_blueprint(lookup_bp)
 
