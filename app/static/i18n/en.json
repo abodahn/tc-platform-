@@ -5581,5 +5581,14 @@
   "lv.b.not_expiring": "Not expiring soon",
   "lv.b.docs_ok": "Documents in order",
   "lv.no_terms": "No payment terms",
-  "lv.details": "Details"
+  "lv.details": "Details",
+  "lv.b.near_budget": "80–100% used",
+  "lv.b.under_budget": "Under 80% used",
+  "lv.no_period": "No period",
+  "lv.g.ends_month": "Month it ends",
+  "lv.g.starts_month": "Month it starts",
+  "lv.b.revoked": "Revoked",
+  "lv.b.not_fast": "Not fast",
+  "lv.b.files_seen": "Files opened",
+  "lv.b.files_unseen": "Files not opened"
 }

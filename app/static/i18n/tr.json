@@ -5581,5 +5581,14 @@
   "lv.b.not_expiring": "Yakında bitmiyor",
   "lv.b.docs_ok": "Belgeler tamam",
   "lv.no_terms": "Ödeme koşulu yok",
-  "lv.details": "Ayrıntılar"
+  "lv.details": "Ayrıntılar",
+  "lv.b.near_budget": "%80–100 kullanıldı",
+  "lv.b.under_budget": "%80'in altında kullanıldı",
+  "lv.no_period": "Dönem yok",
+  "lv.g.ends_month": "Bittiği ay",
+  "lv.g.starts_month": "Başladığı ay",
+  "lv.b.revoked": "İptal edildi",
+  "lv.b.not_fast": "Hızlı değil",
+  "lv.b.files_seen": "Dosyalar açıldı",
+  "lv.b.files_unseen": "Dosyalar açılmadı"
 }

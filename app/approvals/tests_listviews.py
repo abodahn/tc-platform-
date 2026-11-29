@@ -3,7 +3,8 @@
 Table views on the procurement tables — throwaway database. Sections 1-6: the
 request list (/procurement/list); section 7: the approval queue (/procurement/),
 aging, open orders and new-item requests; section 8: the item master, off-catalogue
-lines, the vendor directory and the framework-agreement register.
+lines, the vendor directory and the framework-agreement register; section 9:
+budgets, forecasts, delegations and the fast-signature list.
     python -m app.approvals.tests_listviews
 
 Covered: every view (table / board / grouped / preview, and no ?view) answers 200
@@ -395,6 +396,94 @@ def main():
            gr.status_code == 200 and svc.money_view(U["lv.keeper"]) != "full" and "data-lv-amount" not in ga and "98,765" not in ga and "98765" not in ga)
         ok("agreements: the Excel export link is untouched", "/procurement/agreements.xlsx" in gh)
         refused("/procurement/agreements", "lv.desk")
+
+        print("\n--- 9. budgets, forecasts, delegations, fast signatures ---------------")
+
+        # budgets (proc_view): usage board + header total for full-money readers only
+        svc.set_budget("IT", 1000, period="2026")
+        views_ok("proc-budgets", "/procurement/budgets", "lv.super")
+        views_ok("proc-budgets", "/procurement/budgets", "lv.keeper")
+        bs = [x for x in trs(GET("lv.super", "/procurement/budgets").get_data(as_text=True)) if 'data-lv-group-dept="IT|' in x]
+        bk_html = GET("lv.keeper", "/procurement/budgets").get_data(as_text=True)
+        bk = [x for x in trs(bk_html) if 'data-lv-group-dept="IT|' in x]
+        ok("budgets: super admin boards by usage band, grouped by year / department / currency",
+           bs and re.search(r'data-lv-board="(over|near|under)\|', bs[0]) and 'data-lv-group-period="2026|' in bs[0]
+           and 'data-lv-group-dept="IT|' in bs[0] and 'data-lv-group-ccy="EGP|' in bs[0], bs[:1])
+        ok("budgets: super admin row carries the budget in its currency",
+           bs and 'data-lv-amount="1000.00" data-lv-ccy="EGP"' in bs[0], bs[:1])
+        ok("budgets: the store (not full money) boards by year, no amount, no usage band",
+           bk and 'data-lv-board="2026|' in bk[0] and "data-lv-amount" not in bk_html
+           and not re.search(r'data-lv-board="(over|near|under)\|', bk_html), bk[:1])
+        refused("/procurement/budgets", "lv.desk")
+
+        # forecasts (proc_view): draft / active / out of date; no money
+        ok("forecasts: a draft is recorded", svc.create_forecast({"ref": "FC-LV-1", "period": "2026 Q4"}, U["lv.buyer"])[0])
+        ok("forecasts: a second one is recorded", svc.create_forecast({"ref": "FC-LV-2", "period": "2026 Q1"}, U["lv.buyer"])[0])
+        conn = get_db()
+        conn.execute("UPDATE proc_forecasts SET status='agreed', agreed_by='lv.super', agreed_at='2026-01-02 09:00:00', "
+                     "valid_from='2026-01-01', valid_to='2026-01-31' WHERE ref='FC-LV-2'")
+        conn.commit()
+        conn.close()
+        views_ok("proc-forecasts", "/procurement/forecasts", "lv.super")
+        views_ok("proc-forecasts", "/procurement/forecasts", "lv.alice")
+        ft = trs(GET("lv.super", "/procurement/forecasts").get_data(as_text=True))
+        ok("forecasts: the draft is on the Draft column, not agreed",
+           any('data-lv-board="draft|' in x and 'data-lv-group-agreed="none|' in x and 'data-lv-group-period="2026 Q4|' in x for x in ft), ft[:2])
+        ok("forecasts: the lapsed agreed one is Out of date, grouped by who agreed and the month it ends",
+           any('data-lv-board="lapsed|' in x and 'data-lv-group-agreed="lv.super|' in x and 'data-lv-group-ends="2026-01|' in x for x in ft), ft[:2])
+        fh = GET("lv.super", "/procurement/forecasts").get_data(as_text=True)
+        ok("forecasts: no money, the Agree form is still in the row", "data-lv-amount" not in fh and "/agree" in fh)
+        refused("/procurement/forecasts", "lv.desk")
+
+        # delegations (proc_view): active / revoked; the status label is translated now
+        conn = get_db()
+        conn.execute("INSERT INTO proc_delegations (from_user, to_user, from_date, to_date, note, is_active, created_at) "
+                     "VALUES ('lv.super', 'lv.buyer', '2026-11-01', '2026-11-30', '', 1, '2026-11-01 09:00:00')")
+        conn.execute("INSERT INTO proc_delegations (from_user, to_user, from_date, to_date, note, is_active, created_at) "
+                     "VALUES ('lv.buyer', 'lv.super', NULL, NULL, '', 0, '2026-10-01 09:00:00')")
+        conn.commit()
+        conn.close()
+        views_ok("proc-delegations", "/procurement/delegations", "lv.super")
+        views_ok("proc-delegations", "/procurement/delegations", "lv.keeper")
+        dt_ = trs(GET("lv.super", "/procurement/delegations").get_data(as_text=True))
+        ok("delegations: active / revoked board, grouped by from / to / start month",
+           any('data-lv-board="active|' in x and 'data-lv-group-from="lv.super|' in x and 'data-lv-group-to="lv.buyer|' in x
+               and 'data-lv-group-month="2026-11|' in x for x in dt_)
+           and any('data-lv-board="revoked|' in x and 'data-lv-group-month="none|' in x for x in dt_), dt_[:2])
+        dh_ = GET("lv.super", "/procurement/delegations").get_data(as_text=True)
+        ok("delegations: status label is an i18n key, Revoke form still there",
+           'data-i18n="lv.b.revoked"' in dh_ and "/revoke" in dh_ and "data-lv-amount" not in dh_)
+        refused("/procurement/delegations", "lv.desk")
+
+        # fast signatures (proc_pay / proc_admin and full money): every row's EGP value is an amount
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        stamp = lambda d: (now - d).strftime("%Y-%m-%d %H:%M:%S")
+        conn = get_db()
+        conn.execute("DELETE FROM proc_settings WHERE key='fastsign_min_value'")
+        conn.execute("INSERT INTO proc_settings (key, value) VALUES ('fastsign_min_value', '1000')")
+        for pid, opened in ((b2, True), (b3, False)):
+            sid = conn.execute("SELECT id FROM pr_steps WHERE pr_id=? ORDER BY seq LIMIT 1", (pid,)).fetchone()["id"]
+            conn.execute("UPDATE pr_steps SET status='approved', approver_user='lv.buyer', approver_name='LV Buyer', "
+                         "activated_at=?, acted_at=? WHERE id=?", (stamp(timedelta(seconds=60)), stamp(timedelta(seconds=55)), sid))
+            if opened:
+                conn.execute("INSERT INTO pr_step_views (step_id, pr_id, username, first_open) VALUES (?,?,?,?)",
+                             (sid, pid, "lv.buyer", stamp(timedelta(seconds=60))))
+        conn.commit()
+        conn.close()
+        views_ok("proc-fastsign", "/procurement/fast-signatures", "lv.super")
+        views_ok("proc-fastsign", "/procurement/fast-signatures?signer=lv.buyer", "lv.super")
+        sh9 = GET("lv.super", "/procurement/fast-signatures").get_data(as_text=True)
+        st9 = trs(sh9)
+        ok("fastsign: a fast and a not-opened signature, by rung / signer / files",
+           any('data-lv-board="fast|' in x and "data-lv-group-rung=" in x and 'data-lv-group-signer="lv.buyer|' in x
+               and 'data-lv-group-files="nofiles|' in x for x in st9)
+           and any('data-lv-board="not_opened|' in x for x in st9), st9[:2])
+        ok("fastsign: every row carries its EGP value", st9 and all('data-lv-ccy="EGP"' in x and "data-lv-amount=" in x for x in st9))
+        ok("fastsign: rows open the request and preview it",
+           st9 and all('data-lv-href="/procurement/pr/' in x and "/preview" in x for x in st9))
+        ok("fastsign: filter form and CSV link untouched", 'name="signer"' in sh9 and "/fast-signatures.csv" in sh9)
+        refused("/procurement/fast-signatures", "lv.alice")
+        refused("/procurement/fast-signatures", "lv.keeper")
 
     print("\n%d/%d passed" % (sum(PASS), len(PASS)))
     if FAIL:

@@ -5581,5 +5581,14 @@
   "lv.b.not_expiring": "لا ينتهي قريبًا",
   "lv.b.docs_ok": "المستندات سليمة",
   "lv.no_terms": "بلا شروط دفع",
-  "lv.details": "التفاصيل"
+  "lv.details": "التفاصيل",
+  "lv.b.near_budget": "مستخدم 80–100%",
+  "lv.b.under_budget": "مستخدم أقل من 80%",
+  "lv.no_period": "بلا فترة",
+  "lv.g.ends_month": "شهر الانتهاء",
+  "lv.g.starts_month": "شهر البدء",
+  "lv.b.revoked": "ملغى",
+  "lv.b.not_fast": "ليس سريعًا",
+  "lv.b.files_seen": "فُتحت الملفات",
+  "lv.b.files_unseen": "لم تُفتح الملفات"
 }
