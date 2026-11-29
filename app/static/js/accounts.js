@@ -12,7 +12,8 @@
       if (!inp) return;
       var showing = inp.type === "password";
       inp.type = showing ? "text" : "password";
-      btn.textContent = showing ? "🙈" : "👁";
+      if (btn.querySelector("svg")) btn.classList.toggle("is-shown", showing);   // icon pair swaps in CSS
+      else btn.textContent = showing ? "🙈" : "👁";
       btn.setAttribute("aria-label", showing ? "Hide password" : "Show password");
     });
   });
@@ -64,13 +65,66 @@
     update();
   }
 
+  // --- sign-in panel: five floor clips cross-faded in turn (phones play them in the top band); never
+  //     under reduced motion or data saver (the poster frame stays the background) ---
+  (function () {
+    var art = document.querySelector(".login-art[data-scenes]");
+    if (!art || !window.matchMedia) return;
+    if (!window.matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
+    var net = navigator.connection;   // phones too, but never on data saver or a 2G line
+    if (net && (net.saveData || /2g/.test(net.effectiveType || ""))) return;
+    var scenes;
+    try { scenes = JSON.parse(art.getAttribute("data-scenes")); } catch (e) { return; }
+    var vids = art.querySelectorAll(".la-video"), bars = art.querySelectorAll(".la-scene-bars i"),
+        name = art.querySelector(".la-scene-name");
+    if (!scenes || !scenes.length || vids.length < 2) return;
+    var cur = -1, front = 1;
+
+    function caption(i, dur) {
+      bars.forEach(function (b, n) {
+        b.classList.toggle("done", n < i);
+        b.classList.remove("on");
+      });
+      if (bars[i]) {
+        bars[i].style.setProperty("--dur", (dur || 5.5) + "s");
+        void bars[i].offsetWidth;            // restart the fill on the same bar
+        bars[i].classList.add("on");
+      }
+      if (!name) return;
+      name.classList.add("swap");
+      setTimeout(function () {
+        name.setAttribute("data-i18n", scenes[i].k);
+        if (window.tcApplyI18n) window.tcApplyI18n();
+        name.classList.remove("swap");
+      }, 300);
+    }
+
+    function play(i) {
+      var v = vids[1 - front];
+      v.onplaying = function () {
+        v.onplaying = null;
+        cur = i; front = 1 - front;
+        vids[1 - front].classList.remove("on");
+        v.classList.add("on");
+        art.classList.add("has-scenes");
+        caption(i, v.duration);
+      };
+      v.onended = function () { play((i + 1) % scenes.length); };
+      v.onerror = function () { if (cur < 0 && i + 1 < scenes.length) play(i + 1); };
+      v.src = scenes[i].src;
+      var p = v.play();
+      if (p && p.catch) p.catch(function () {});
+    }
+    play(0);
+  })();
+
   // --- prevent accidental double submission ---
   document.querySelectorAll("form").forEach(function (f) {
     f.addEventListener("submit", function () {
       var b = f.querySelector("[data-submit]");
       if (b && !b.disabled) {
         // defer so the value still posts, then lock the button
-        setTimeout(function () { b.disabled = true; b.style.opacity = ".7"; b.style.cursor = "wait"; }, 0);
+        setTimeout(function () { b.disabled = true; b.classList.add("is-loading"); b.style.cursor = "wait"; }, 0);
       }
     });
   });

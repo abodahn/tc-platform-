@@ -266,6 +266,8 @@ def run():
     chk("payload: trimmed body, same-origin url, tag",
         pa and pa[0]["body"] == "Please sign PR-7 now" and pa[0]["url"] == "/procurement/pr/7"
         and pa[0]["tag"] == "tc-n-%d" % na, pa)
+    chk("payload carries the reader's unread count for the app icon",
+        pa and isinstance(pa[0].get("badge"), int) and pa[0]["badge"] >= 1, pa)
     chk("B's notification reaches only B", [p["title"] for p in sent_to(EB)] == ["Bob only"])
     chk("an IT broadcast is pushed to nobody without the IT permission",
         all(p["title"] != "Monitoring: host down" for _e, p, _c, _k in SENT))

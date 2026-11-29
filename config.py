@@ -149,6 +149,7 @@ class Config:
     # so they raise no "offline" alert, pull nothing into the bell and send no email.
     # Set TC_MUTED_SYSTEMS="" (empty) to unmute all, e.g. on the on-prem copy.
     MUTED_SYSTEMS = {k.strip() for k in os.getenv("TC_MUTED_SYSTEMS", "itsm,monitoring").split(",") if k.strip()}
+    APP_VERSION = "1.001"   # shown on the sign-in page (owner, 2026-11-29)
     # Sentry error tracking (optional). Set TC_SENTRY_DSN to enable.
     SENTRY_DSN = (os.getenv("TC_SENTRY_DSN", "") or "").strip()
     # Public URL of the platform (used in alert emails so links are clickable).

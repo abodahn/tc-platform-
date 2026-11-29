@@ -97,7 +97,7 @@
       <label data-i18n="acc.field.password">Password <span class="req">*</span></label>
       <div class="acc-pw-wrap">
         <input name="password" id="pw" type="password" autocomplete="new-password" required aria-describedby="pwlist">
-        <button type="button" class="acc-pw-toggle" data-pw-toggle="pw" aria-label="Show password">👁</button>
+        <button type="button" class="acc-pw-toggle" data-pw-toggle="pw" aria-label="Show password"><svg class="ico i-show"><use href="#i-eye"></use></svg><svg class="ico i-hide"><use href="#i-eye-off"></use></svg></button>
       </div>
       <div class="acc-caps" data-caps>⇪ <span data-i18n="acc.pw.caps">Caps Lock is on</span></div>
       <div class="pw-meter" data-score="0"><i></i><i></i><i></i><i></i></div>
@@ -115,7 +115,7 @@
       <label data-i18n="acc.field.confirm_password">Confirm password <span class="req">*</span></label>
       <div class="acc-pw-wrap">
         <input name="confirm_password" id="pw2" type="password" autocomplete="new-password" required>
-        <button type="button" class="acc-pw-toggle" data-pw-toggle="pw2" aria-label="Show password">👁</button>
+        <button type="button" class="acc-pw-toggle" data-pw-toggle="pw2" aria-label="Show password"><svg class="ico i-show"><use href="#i-eye"></use></svg><svg class="ico i-hide"><use href="#i-eye-off"></use></svg></button>
       </div>
       {% if errors.confirm_password %}<span class="acc-err" data-i18n="{{ errors.confirm_password }}"></span>{% endif %}
     </div>

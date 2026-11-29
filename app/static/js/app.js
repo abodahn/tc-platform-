@@ -645,6 +645,10 @@
         if (!badge) { badge = document.createElement("span"); badge.className = "badge-count"; bell.appendChild(badge); }
         badge.textContent = unread < 100 ? String(unread) : "99+";
       } else if (badge) { badge.remove(); }
+      // the same count on the installed app's icon (cleared once everything is read)
+      try {
+        if (navigator.setAppBadge) (unread > 0 ? navigator.setAppBadge(unread) : navigator.clearAppBadge()).catch(() => {});
+      } catch (_) { /* unsupported */ }
     }
 
     async function poll() {

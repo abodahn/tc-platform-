@@ -51,7 +51,13 @@ self.addEventListener("push", (e) => {
     data: { url: tcSameOriginPath(d.url) },
   };
   if (d.tag) { opts.tag = d.tag; opts.renotify = true; }   // a replaced summary/test still alerts
-  e.waitUntil(self.registration.showNotification(d.title || "TC Platform", opts));
+  const jobs = [self.registration.showNotification(d.title || "TC Platform", opts)];
+  // unread count on the app icon, where the platform supports it (iOS home screen,
+  // installed desktop apps); Android launchers show their own dot for the notification
+  if (typeof d.badge === "number" && self.navigator.setAppBadge) {
+    jobs.push((d.badge > 0 ? self.navigator.setAppBadge(d.badge) : self.navigator.clearAppBadge()).catch(() => {}));
+  }
+  e.waitUntil(Promise.all(jobs));
 });
 
 self.addEventListener("notificationclick", (e) => {

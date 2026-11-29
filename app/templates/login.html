@@ -32,45 +32,25 @@
 <body>
 <div id="tcbar" aria-hidden="true"></div>
 <script>(function(){var b=document.getElementById('tcbar');if(b)b.classList.add('run');})();</script>
+<script>if(document.visibilityState==='visible'){document.body.classList.add('login-anim');setTimeout(function(){document.body.classList.add('login-done');},2900);}</script>
 {% include "_icons.html" %}
 <div class="login-wrap">
 
-  <div class="login-art">
-    <div class="la-top">
-      <div class="brand" style="padding:0;border:0">
-        <div class="brand-logo" style="width:46px;height:46px"><img src="{{ url_for('static', filename=brand_logo) }}" alt="T&amp;C"></div>
-        <div class="brand-text"><b style="font-size:18px">TC Platform</b><span style="color:rgba(255,255,255,.6)">T&amp;C Garments</span></div>
-      </div>
-    </div>
-    <div class="la-mid">
-      <h1 data-i18n="dash.hero_title">Unified Digital<br>Operations Platform</h1>
-      <p data-i18n="login.tagline">One ecosystem for IT, operations, finance and transformation.</p>
-      <div style="margin-top:26px">
-        <div class="feat"><svg class="ico" style="width:18px;height:18px;color:var(--tc-red-2)"><use href="#i-check"></use></svg><span data-i18n="login.f1">Unified executive command center</span></div>
-        <div class="feat"><svg class="ico" style="width:18px;height:18px;color:var(--tc-red-2)"><use href="#i-check"></use></svg><span data-i18n="login.f2">Service desk, assets, monitoring & work in one place</span></div>
-        <div class="feat"><svg class="ico" style="width:18px;height:18px;color:var(--tc-red-2)"><use href="#i-check"></use></svg><span data-i18n="login.f3">Trilingual • Secure • Enterprise-grade</span></div>
-      </div>
-    </div>
-    <div class="la-bot">
-      <div class="seg" style="background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.16);width:max-content">
-        <button data-lang-btn="en">EN</button>
-        <button data-lang-btn="ar">ع</button>
-        <button data-lang-btn="tr">TR</button>
-      </div>
-    </div>
-  </div>
+  {% include "_login_art.html" %}
 
   <div class="login-form-side">
-    <div class="login-card">
-      <div class="lc-brand">
-        <div class="brand-logo"><img src="{{ url_for('static', filename=brand_logo) }}" alt="T&amp;C"></div>
-        <div class="brand-text"><b style="color:var(--ink);font-size:17px">TC Platform</b><span data-i18n="app.subtitle">Digital Operations</span></div>
+    <div class="login-card" id="loginCard">
+      <span class="lc-stitch" aria-hidden="true"></span>
+      {% include "_login_patch.html" %}
+      <div class="lc-head">
+        <h2 id="lcHello" data-i18n="lg2.morning">Good morning</h2>
+        <script>(function(){var h=new Date().getHours(),k=h<5?'lg2.evening':h<12?'lg2.morning':h<17?'lg2.afternoon':'lg2.evening';
+          document.getElementById('lcHello').setAttribute('data-i18n',k);})();</script>
+        <div class="muted" data-i18n="lg2.sub">Sign in and carry on where you left off.</div>
       </div>
-      <h2 data-i18n="login.welcome">Welcome back</h2>
-      <div class="muted" data-i18n="login.sub">Sign in to the T&amp;C Digital Operations Platform</div>
 
       {% if blocked %}
-      <div class="acc-alert warn" role="alert" style="margin-bottom:14px">
+      <div class="acc-alert warn" role="alert" style="margin-bottom:12px">
         <span data-i18n="{{ blocked }}"></span>
         {% if blocked == 'acc.login.unverified' %}
         <div style="margin-top:6px"><a href="{{ url_for('accounts.resend_verification') }}" style="color:var(--warn);font-weight:700" data-i18n="acc.action.resend">Resend verification</a></div>
@@ -78,61 +58,67 @@
       </div>
       {% endif %}
 
-      <form method="post" action="{{ url_for('auth.login') }}">
+      <form method="post" action="{{ url_for('auth.login') }}" class="lc-form">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="next" value="{{ next }}">
         <div class="field">
-          <label data-i18n="login.identifier">Email or username</label>
-          <input name="username" autofocus autocomplete="username" value="{{ ident or '' }}" required>
+          <label for="lgId" data-i18n="lg2.id">Email or username</label>
+          <input id="lgId" name="username" autofocus autocomplete="username" value="{{ ident or '' }}" required>
         </div>
         <div class="field">
-          <label data-i18n="login.password">Password</label>
+          <label for="pw" data-i18n="lg2.pw">Password</label>
           <div class="acc-pw-wrap">
             <input name="password" id="pw" type="password" autocomplete="current-password" required>
-            <button type="button" class="acc-pw-toggle" data-pw-toggle="pw" aria-label="Show password">👁</button>
+            <button type="button" class="acc-pw-toggle" data-pw-toggle="pw" aria-label="Show password"><svg class="ico i-show"><use href="#i-eye"></use></svg><svg class="ico i-hide"><use href="#i-eye-off"></use></svg></button>
           </div>
           <div class="acc-caps" data-caps>⇪ <span data-i18n="acc.pw.caps">Caps Lock is on</span></div>
         </div>
-        <label class="flex gap center" style="cursor:pointer;min-height:44px;padding:10px 0;margin:0 0 4px;font-size:14px">
-          <input type="checkbox" name="remember" value="1" id="rememberMe" {{ 'checked' if remember }}
-                 style="width:20px;height:20px;flex:none;margin:0;accent-color:var(--tc-red)">
-          <span data-i18n="login.remember">Keep me signed in</span>
-        </label>
-        <button class="btn btn-primary btn-block" type="submit" data-submit style="height:46px;margin-top:6px">
-          <svg class="ico"><use href="#i-logout"></use></svg>
-          <span data-i18n="login.signin">Sign in</span>
-        </button>
-      </form>
-
-      {# Shown by passkey.js only where the phone/computer has a fingerprint, face or
-         screen-lock sign-in and the page is HTTPS (never on the http LAN copy). #}
-      <button type="button" id="pkLogin" class="btn btn-ghost btn-block" data-next="{{ next }}" style="display:none;height:46px;margin-top:10px">
-        <svg class="ico"><use href="#i-shield"></use></svg>
-        <span data-i18n="pk.signin">Sign in with fingerprint</span>
-      </button>
-      <div class="muted" id="pkMsg" role="status" aria-live="polite" style="font-size:13px;margin-top:6px;text-align:center"></div>
-
-      <div class="acc-links">
-        <a href="{{ url_for('accounts.forgot_password') }}" data-i18n="acc.link.forgot">Forgot Password?</a>
-        <a href="{{ url_for('accounts.signup') }}" data-i18n="acc.action.create">Create Account</a>
-      </div>
-
-      <button type="button" id="pwaInstall" class="btn btn-ghost btn-block pwa-install" style="margin-top:16px">
-        <span style="font-size:18px;line-height:1">📲</span>
-        <span data-i18n="pwa.install">Install app</span>
-      </button>
-
-      <div class="flex center gap" style="justify-content:center;margin-top:18px">
-        <div class="seg">
-          <button data-theme-btn="light"><svg class="ico" style="width:15px;height:15px"><use href="#i-sun"></use></svg></button>
-          <button data-theme-btn="dark"><svg class="ico" style="width:15px;height:15px"><use href="#i-moon"></use></svg></button>
-          <button data-theme-btn="auto"><svg class="ico" style="width:15px;height:15px"><use href="#i-monitor"></use></svg></button>
+        <div class="lc-row">
+          <label class="lc-remember">
+            <input type="checkbox" name="remember" value="1" id="rememberMe" {{ 'checked' if remember }}>
+            <span data-i18n="lg2.remember">Keep me signed in</span>
+          </label>
+          <a href="{{ url_for('accounts.forgot_password') }}" class="lc-forgot" data-i18n="lg2.forgot">Forgot it?</a>
         </div>
+        <div class="lc-go">
+          <button class="btn btn-primary lg-go" type="submit" data-submit>
+            <span data-i18n="lg2.signin">Sign in</span>
+            <svg class="ico lg-arrow"><use href="#i-chevron"></use></svg>
+          </button>
+          {# Shown by passkey.js only where the phone/computer has a fingerprint, face or
+             screen-lock sign-in and the page is HTTPS (never on the http LAN copy). #}
+          <button type="button" id="pkLogin" class="lc-fp" data-next="{{ next }}" data-i18n-title="lg2.fp" title="Sign in with fingerprint" style="display:none">
+            <svg class="ico" aria-hidden="true"><use href="#i-fingerprint"></use></svg>
+            <span class="sr-only" data-i18n="lg2.fp">Sign in with fingerprint</span>
+          </button>
+        </div>
+      </form>
+      <div class="muted lc-pkmsg" id="pkMsg" role="status" aria-live="polite"></div>
+
+      <div class="lc-foot">
+        <span data-i18n="lg2.new">New here?</span>
+        <a href="{{ url_for('accounts.signup') }}" class="lc-create" data-i18n="lg2.create">Create an account</a>
+      </div>
+      <div class="lc-label" title="TC Platform v{{ config.APP_VERSION }}">
+        <span class="lc-label-v">v{{ config.APP_VERSION }}</span>
+        <span class="lc-label-t" data-i18n="lg2.label">Made in-house by T&amp;C IT</span>
+      </div>
+    </div>
+    <div class="lc-corner">
+      <button type="button" id="pwaInstall" class="lc-app pwa-install">
+        <svg class="ico"><use href="#i-download"></use></svg><span data-i18n="lg2.app">Get the app</span>
+      </button>
+      <div class="seg lc-theme">
+        <button data-theme-btn="light" aria-label="Light"><svg class="ico"><use href="#i-sun"></use></svg></button>
+        <button data-theme-btn="dark" aria-label="Dark"><svg class="ico"><use href="#i-moon"></use></svg></button>
+        <button data-theme-btn="auto" aria-label="System"><svg class="ico"><use href="#i-monitor"></use></svg></button>
       </div>
     </div>
   </div>
 </div>
 <script>
+  (function(){var c=document.getElementById('loginCard');
+    if(c&&(window.TC_FLASH||[]).some(function(f){return f.cat==='error'||f.cat==='danger';}))c.classList.add('lc-shake');})();
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
   }

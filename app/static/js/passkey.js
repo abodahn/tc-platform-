@@ -107,10 +107,9 @@
     capable().then(function (ok) {
       if (!ok) return;
       btn.style.display = "";
-      if (!hasFlag()) { say(msg, "first"); return; }   // not set up here yet: say how, before the phone says "no passkeys"
-      btn.classList.remove("btn-ghost"); btn.classList.add("btn-primary");
-      var sub = document.querySelector("[data-submit]");
-      if (sub) { sub.classList.remove("btn-primary"); sub.classList.add("btn-ghost"); }
+      // set up on this device: the fingerprint key glows; otherwise it stays quiet and the
+      // "first time?" hint only appears if a tap finds nothing (handled on click below)
+      if (hasFlag()) btn.classList.add("is-ready");
     });
     btn.addEventListener("click", function () {
       btn.disabled = true; say(msg, "");
