@@ -29,6 +29,18 @@
       </ul>
       {% if open_tasks %}<p class="muted-s"><span data-i18n="hrm.time.det.waiting_for">Waiting for</span>:
         {% for t in open_tasks %}{{ t.full_name or '—' }}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+      {% if r.kind == 'leave' and r.status == 'approved' and (mine or can_manage) and (r.to_date or '') > r.from_date %}
+      <details class="more"><summary data-i18n="hrm.time.det.shorten">Came back early? Shorten this leave</summary>
+        <form method="post" action="{{ url_for('hrm_time.request_shorten', rid=r.id) }}">{{ csrf() }}
+          <div class="forms">
+            <div class="field"><label for="sh-e" data-i18n="hrm.time.det.new_end">New last day of leave</label>
+              <input id="sh-e" type="date" name="end_date" required min="{{ r.from_date }}" value="{{ today.isoformat() if today.isoformat() < r.to_date else r.from_date }}"></div>
+            <div class="field"><label for="sh-r" data-i18n="hrm.time.new.reason">Reason</label><input id="sh-r" name="reason" maxlength="500" required></div>
+          </div>
+          <div class="acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.time.det.shorten_btn">Shorten and return the days</button></div>
+          <p class="muted-s" data-i18n="hrm.time.det.shorten_note">Days already taken cannot be returned here; HR corrects past records.</p>
+        </form></details>
+      {% endif %}
       {% if mine and r.status == 'pending' %}
       <form method="post" action="{{ url_for('hrm_time.request_cancel', rid=r.id) }}" class="acts">{{ csrf() }}
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.time.det.cancel">Cancel this request</button></form>

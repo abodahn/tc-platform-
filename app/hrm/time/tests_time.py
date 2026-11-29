@@ -403,6 +403,36 @@ def run():
         check("the manager's task is gone", not [t for t in wf.pending_for(U("t.mgr")) if t["subject_id"] == t3["id"]])
         c.close()
 
+        # shorten an approved leave (came back early): untaken days credited back once
+        d5 = next_workday(d2 + timedelta(days=7))
+        d6 = next_workday(d5 + timedelta(days=1))
+        if d6.year == y:
+            post(req, "/hr/me/time-requests/new", {"kind": "leave", "leave_type": "annual", "from_date": d5.isoformat(),
+                                                   "to_date": d6.isoformat()})
+            c = get_db()
+            ts = dict(c.execute("SELECT * FROM hrm_time_requests ORDER BY id DESC LIMIT 1").fetchone())
+            c.close()
+            post(mgr, f"/hr/me/time-requests/{ts['id']}/decide", {"decision": "approve"})
+            check("shorten needs a reason", post(req, f"/hr/me/time-requests/{ts['id']}/shorten",
+                                                 {"end_date": d5.isoformat()}).status_code == 302
+                  and get_db().execute("SELECT to_date FROM hrm_time_requests WHERE id=?", (ts["id"],)).fetchone()["to_date"] == d6.isoformat())
+            check("IDOR: another employee cannot shorten it", post(other, f"/hr/me/time-requests/{ts['id']}/shorten",
+                                                                  {"end_date": d5.isoformat(), "reason": "x"}).status_code == 404)
+            post(req, f"/hr/me/time-requests/{ts['id']}/shorten", {"end_date": d5.isoformat(), "reason": "back early"})
+            c = get_db()
+            ts2 = dict(c.execute("SELECT * FROM hrm_time_requests WHERE id=?", (ts["id"],)).fetchone())
+            check("shorten: end moved, days and ppl_leave follow", ts2["to_date"] == d5.isoformat()
+                  and Decimal(ts2["days"]) == 1 and c.execute("SELECT to_date FROM ppl_leave WHERE id=?",
+                                                              (ts2["ppl_leave_id"],)).fetchone()["to_date"] == d5.isoformat(), ts2)
+            check("shorten credits back the untaken day", L.year_balance(c, emp["TT-1"], "annual", y) == Decimal("8"))
+            c.close()
+            post(req, f"/hr/me/time-requests/{ts['id']}/shorten", {"end_date": d5.isoformat(), "reason": "again"})
+            c = get_db()
+            check("shorten cannot lengthen or repeat", L.year_balance(c, emp["TT-1"], "annual", y) == Decimal("8"))
+            c.close()
+            check("a past end needs T&A", R.shorten(U("t.req"), ts["id"], (E.today() - timedelta(days=1)).isoformat(), "x")
+                  in ("shorten_past", "end_before_start"))
+
         # validations
         c = get_db()
         bad = [R.validate(c, {"id": emp["TT-1"]}, f)[1] for f in (
@@ -427,6 +457,7 @@ def run():
         check("leave_hr_days saved without blocking the rates",
               E.settings(c)["time.leave_hr_days"] == "0.5")
         c.close()
+        bal_before = L.year_balance(get_db(), emp["TT-1"], "annual", y)
         post(req, "/hr/me/time-requests/new", {"kind": "leave", "leave_type": "annual", "from_date": d2.isoformat(),
                                                "to_date": d2.isoformat()})
         c = get_db()
@@ -443,7 +474,7 @@ def run():
         c = get_db()
         check("HR reject at step 2 -> rejected + released", c.execute(
             "SELECT status FROM hrm_time_requests WHERE id=?", (t4["id"],)).fetchone()["status"] == "rejected"
-              and L.year_balance(c, emp["TT-1"], "annual", y) == Decimal("9"))
+              and L.year_balance(c, emp["TT-1"], "annual", y) == bal_before)
         c.close()
         post(hr, "/hr/time/settings", {"back": "leave_admin", "time.leave_hr_days": ""})
 
@@ -551,6 +582,13 @@ def run():
         check("the HR manager confirms the rates", E.settings(c)["time.settings_status"] == "confirmed")
         c.close()
 
+        h = E.ot_headroom(get_db(), emp["TT-2"], day, 30)
+        check("OT headroom: used minutes per window, unset caps reported as unset",
+              h["windows"]["daily"]["used"] == 120 and h["windows"]["daily"]["status"] == "unset"
+              and h["category"] == "ordinary" and h["scheduled"] == 480, h)
+        rr = hr.get(f"/hr/time/overtime?period={E.period_of(day)}&h_emp={emp['TT-2']}&h_date={day}&h_min=30")
+        check("OT headroom shows on the overtime page", rr.status_code == 200 and b"hrm.time.ot.h_daily" in rr.data)
+
         # ---- 9. monthly close ------------------------------------------------------------------
         first_this = E.today().replace(day=1)
         lastm = first_this - timedelta(days=1)
@@ -632,6 +670,21 @@ def run():
         c.close()
         check("roster page renders the grid", "ROT" in hr.get(f"/hr/time/roster?week={nd}").get_data(as_text=True))
 
+        c = get_db()
+        c.execute("INSERT INTO hrm_roster (employee_id, work_date, shift_id, status, source, created_at, updated_at) "
+                  "VALUES (?, '2019-06-03', ?, 'planned', 'manual', '2026-01-01', '2026-01-01')", (emp["TT-3"], sid))
+        c.commit()
+        c.close()
+        post(ta, "/hr/time/roster/purge", {"from_date": "2019-01-01", "to_date": "2019-12-31"})
+        c = get_db()
+        check("purge preview deletes nothing", c.execute("SELECT id FROM hrm_roster WHERE work_date='2019-06-03'").fetchone())
+        c.close()
+        post(ta, "/hr/time/roster/purge", {"from_date": "2019-01-01", "to_date": "2019-12-31", "commit": "1"})
+        c = get_db()
+        check("roster days before the hire date are purged",
+              not c.execute("SELECT id FROM hrm_roster WHERE work_date='2019-06-03'").fetchone())
+        c.close()
+
         # ---- 10. accrual -----------------------------------------------------------------------
         c = get_db()
         out = L.accrual_run(c, y, dry_run=True)
@@ -689,8 +742,11 @@ def run():
     tdir = ROOT / "app" / "templates"
     for f in list((tdir / "hrm" / "time").glob("*.html")) + [tdir / "my_work.html"]:
         used |= set(re.findall(r'data-i18n(?:-ph|-title)?="((?:hrm\.time|hrm\.leave)\.[a-z0-9_.]+)"', f.read_text(encoding="utf-8")))
-    for f in (ROOT / "app" / "routes" / "hrm_time.py", ROOT / "app" / "navigation.py", ROOT / "app" / "routes" / "hrm.py"):
-        used |= set(re.findall(r'"((?:hrm\.time|hrm\.leave)\.[a-z0-9_.]+)"', f.read_text(encoding="utf-8")))
+    for f in (ROOT / "app" / "routes" / "hrm_time.py", ROOT / "app" / "navigation.py", ROOT / "app" / "routes" / "hrm.py",
+              ROOT / "app" / "people" / "services.py", ROOT / "app" / "hrm" / "time" / "requests.py"):
+        txt = f.read_text(encoding="utf-8")
+        used |= set(re.findall(r'"((?:hrm\.time|hrm\.leave)\.[a-z0-9_.]+)"', txt))
+        used |= {"hrm.leave.err." + x for x in re.findall(r'_err\("([a-z_]+)"\)', txt)}
     dyn = {"hrm.time.exc.": C.EXC_KINDS, "hrm.time.xs.": C.EXC_STATUSES, "hrm.leave.rs.": C.REQ_STATUSES,
            "hrm.leave.kind.": C.REQ_KINDS, "hrm.time.ot.": C.OT_CATEGORIES, "hrm.time.os.": C.OT_STATUSES,
            "hrm.time.ros.": C.ROSTER_STATUSES, "hrm.time.blk.": ("blocked", "confirmed"),

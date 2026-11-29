@@ -495,3 +495,52 @@ def close_period(conn, period, user):
         conn.execute("INSERT INTO hrm_att_periods (period, status, closed_by, closed_at) VALUES (?,'closed',?,?)",
                      (period, user.get("username"), now))
     return {"ok": True, "employees": len(totals)}
+
+
+# ---- overtime headroom (asked BEFORE the hours are worked) ---------------------------------
+def ot_headroom(conn, emp_id, d, adding=0):
+    """Minutes used / cap / left for the day and the month, plus the day's scheduled shift and
+    OT category. A cap that is not set is reported as unset, never as 'within limits'."""
+    d = as_date(d)
+    st = settings(conn)
+    first, last = period_range(period_of(d))
+
+    def used(a, b):
+        r = conn.execute("SELECT COALESCE(SUM(minutes),0) AS m FROM hrm_overtime WHERE employee_id=? AND "
+                         "work_date>=? AND work_date<=? AND status<>'rejected'", (emp_id, a.isoformat(), b.isoformat())).fetchone()
+        return int(r["m"] or 0)
+    out = {"windows": {}, "adding": max(0, int(adding or 0))}
+    for name, a, b, key in (("daily", d, d, "time.ot_daily_cap_minutes"), ("monthly", first, last, "time.ot_monthly_cap_minutes")):
+        u = used(a, b)
+        cap = _int(st.get(key), None) if (st.get(key) or "").strip() else None
+        left = None if cap is None else cap - u
+        out["windows"][name] = {"used": u, "cap": cap, "left": left,
+                                "status": "unset" if cap is None else ("over" if u + out["adding"] > cap else "ok")}
+    e = employees(conn, [emp_id])
+    status, sh = day_plan(conn, d, e)[emp_id] if e else ("planned", None)
+    out["status"], out["shift"] = status, sh
+    out["category"] = ("public_holiday" if status == "holiday" else "rest_day" if status == "off"
+                       else "night" if sh and sh.get("is_night") else "ordinary")
+    out["scheduled"] = shift_minutes(sh) if sh and status == "planned" else 0
+    out["rate"] = st.get(f"time.ot_rate.{out['category']}") or None
+    return out
+
+
+def purge_roster_outside_employment(conn, d_from, d_to, dry_run=True):
+    """Roster rows for days nobody owed work: before the hire date or after the exit (lane A
+    events). Open months only. -> number of rows (deleted unless dry_run)."""
+    rows = conn.execute("SELECT r.id, r.employee_id, r.work_date, e.hire_date, e.joining_date FROM hrm_roster r "
+                        "JOIN prob_employees e ON e.id=r.employee_id WHERE r.work_date>=? AND r.work_date<=?",
+                        (as_date(d_from).isoformat(), as_date(d_to).isoformat())).fetchall()
+    gone = exited_on(conn, {r["employee_id"] for r in rows})
+    ids = []
+    for r in rows:
+        wd = as_date(r["work_date"])
+        hire = as_date((r["hire_date"] or r["joining_date"] or "")[:10])
+        if ((hire and wd < hire) or (gone.get(r["employee_id"]) and wd > gone[r["employee_id"]])) \
+                and not is_closed(conn, period_of(wd)):
+            ids.append(r["id"])
+    if not dry_run:
+        for i in ids:
+            conn.execute("DELETE FROM hrm_roster WHERE id=?", (i,))
+    return len(ids)

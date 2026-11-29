@@ -424,3 +424,67 @@ def my_work_items(user):
     finally:
         conn.close()
     return out
+
+
+def shorten(user, rid, new_end, reason):
+    """Bring an approved leave's end forward (came back early) and credit back the untaken days
+    as one ledger entry. Self-service cannot reach back past today; T&A (hrm_time_manage) can.
+    -> error code or None."""
+    reason = (reason or "").strip()[:500]
+    if not reason:
+        return "reason_required"
+    new_end = E.as_date(new_end)
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT * FROM hrm_time_requests WHERE id=?", (rid,)).fetchone()
+        if not r:
+            return "not_found"
+        r = dict(r)
+        manage = user_has_permission(user, "hrm_time_manage")
+        me = my_employee(user)
+        if not (manage or (me and me["id"] == r["employee_id"]) or r["requested_by"] == user["id"]):
+            return "not_requester"
+        if r["kind"] != "leave" or r["status"] != "approved":
+            return "not_approved"
+        a, b = E.as_date(r["from_date"]), E.as_date(r["to_date"])
+        if not new_end or new_end < a:
+            return "end_before_start"
+        if new_end >= b:
+            return "shorten_only"
+        if new_end < E.today() and not manage:
+            return "shorten_past"
+        d = new_end + timedelta(days=1)
+        while d <= b:
+            if E.is_closed(conn, E.period_of(d)):
+                return "period_closed"
+            d += timedelta(days=1)
+        lt = dict(conn.execute("SELECT * FROM hrm_leave_types WHERE code=?", (r["leave_type"],)).fetchone())
+        old_n = k.days(r["days"] or 0)
+        new_n = count_days(conn, lt, a, new_end, bool(r["half_day"]))
+        if new_n <= 0:
+            return "no_working_days"
+        back = old_n - new_n
+        if back <= 0:
+            return "no_change"
+        now = utcnow()
+        if lt["balance_tracked"]:
+            L.entry(conn, r["employee_id"], r["leave_type"], "adjust", back, a,
+                    f"treq:{rid}:shorten:{new_end.isoformat()}{L.REVERSE}", user.get("username"))
+        conn.execute("UPDATE hrm_time_requests SET to_date=?, days=?, updated_at=? WHERE id=?",
+                     (new_end.isoformat(), str(new_n), now, rid))
+        if r["ppl_leave_id"]:
+            conn.execute("UPDATE ppl_leave SET to_date=?, days=? WHERE id=?", (new_end.isoformat(), float(new_n),
+                                                                               r["ppl_leave_id"]))
+        d = new_end + timedelta(days=1)
+        while d <= min(b, E.today()):
+            E.build_day(conn, d, [r["employee_id"]], user.get("username"))
+            d += timedelta(days=1)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    _audit(user, "hrm_time_request_shorten", f"request {rid} to {new_end} (+{back} day(s) back){': ' + reason}"
+           + (" — back-dated by T&A" if new_end < E.today() else ""))
+    return None

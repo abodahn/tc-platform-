@@ -87,6 +87,16 @@
     <div class="acts mt-4"><button class="btn btn-primary" data-i18n="hrm.time.ros.assign_btn">Assign</button></div>
     <p class="muted-s" data-i18n="hrm.time.ros.assign_note">Up to 92 days. Closed months are never changed.</p>
   </form>
+  <form class="panel-pad" method="post" action="{{ url_for('hrm_time.roster_purge') }}" style="border-top:1px solid var(--line-2)">{{ csrf() }}
+    <h4 style="margin:0 0 8px" data-i18n="hrm.time.ros.purge">Remove roster days outside employment</h4>
+    <div class="forms">
+      <div class="field"><label for="pu-f" data-i18n="hrm.time.col.from">From</label><input id="pu-f" type="date" name="from_date" value="{{ days[0].isoformat() }}" required></div>
+      <div class="field"><label for="pu-t" data-i18n="hrm.time.col.to">To</label><input id="pu-t" type="date" name="to_date" value="{{ days[-1].isoformat() }}" required></div>
+      <div class="field acts"><button class="btn btn-ghost" data-i18n="hrm.leave.adm.preview">Preview</button>
+        <button class="btn btn-ghost" name="commit" value="1" data-i18n="hrm.leave.adm.remove">Remove</button></div>
+    </div>
+    {% if purge_n is not none %}<p><b>{{ purge_n }}</b> <span data-i18n="hrm.time.ros.purge_n">roster days before the hire date or after the exit</span></p>{% endif %}
+  </form>
 </div>
 {% endif %}
 

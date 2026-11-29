@@ -63,6 +63,35 @@
 </div>
 
 <div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.ot.headroom">Headroom before asking someone to stay</h3></div>
+  <form class="panel-pad" method="get" action="{{ url_for('hrm_time.overtime') }}">
+    <input type="hidden" name="period" value="{{ period }}">
+    <div class="forms">
+      <div class="field"><label for="h-e" data-i18n="hrm.time.col.employee">Employee</label><select id="h-e" name="h_emp" required><option value=""></option>
+        {% for e in emps %}<option value="{{ e.id }}" {{ 'selected' if e.id == h_emp }}>{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="h-d" data-i18n="hrm.time.col.date">Date</label><input id="h-d" type="date" name="h_date" required value="{{ h_date.isoformat() if h_date else today.isoformat() }}"></div>
+      <div class="field"><label for="h-m" data-i18n="hrm.time.ot.h_minutes">Extra minutes asked</label><input id="h-m" type="number" name="h_min" min="0" max="1440" value="{{ request.args.get('h_min') or 0 }}"></div>
+      <div class="field"><button class="btn btn-ghost" data-i18n="hrm.time.show">Show</button></div>
+    </div>
+    {% if headroom %}
+    <div class="kpis">
+      {% for name, w in headroom.windows.items() %}
+      <div class="kpi"><b>{% if w.cap is none %}—{% else %}{{ w.left }}{% endif %}</b>
+        <span data-i18n="hrm.time.ot.h_{{ name }}">{{ name|capitalize }}</span>
+        <div class="muted-s"><span data-i18n="hrm.time.ot.h_used">Used</span> {{ w.used }}{% if w.cap is not none %} / {{ w.cap }}{% endif %}</div>
+        {% if w.status == 'unset' %}<span class="tag t-blocked" data-i18n="hrm.time.ot.no_cap">No overtime ceiling is configured.</span>
+        {% elif w.status == 'over' %}<span class="tag t-rejected" data-i18n="hrm.time.ot.h_over">Over the ceiling</span>{% endif %}</div>
+      {% endfor %}
+      <div class="kpi"><b>{{ headroom.scheduled }}</b><span data-i18n="hrm.time.ot.h_scheduled">Scheduled minutes that day</span>
+        <div>{{ tag('hrm.time.ot', headroom.category) }}</div>
+        <div class="muted-s"><span data-i18n="hrm.time.ot.h_rate">Rate</span>: {{ headroom.rate or '—' }}</div></div>
+    </div>
+    <p class="muted-s" data-i18n="hrm.time.ot.h_note">An unset ceiling is an unset control, not a sign the hours are within limits. Labour law sets the limit; HR and Finance must enter it.</p>
+    {% endif %}
+  </form>
+</div>
+
+<div class="panel mt-4">
   <div class="panel-head"><h3 data-i18n="hrm.time.ot.settings">Rules and rates</h3>{{ tag('hrm.time.blk', st.get('time.settings_status') or 'blocked') }}</div>
   <form class="panel-pad" method="post" action="{{ url_for('hrm_time.settings_save') }}">{{ csrf() }}
     <input type="hidden" name="back" value="overtime">

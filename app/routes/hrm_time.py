@@ -247,6 +247,16 @@ def request_cancel(rid):
     return redirect(url_for("hrm_time.request_detail", rid=rid))
 
 
+@bp.route("/me/time-requests/<int:rid>/shorten", methods=["POST"])
+@login_required
+@permission_required(*HUB_PERMS)
+def request_shorten(rid):
+    _load_visible(rid)
+    err = R.shorten(current_user(), rid, request.form.get("end_date"), request.form.get("reason"))
+    flash(_err(err) if err else "hrm.leave.msg.shortened", "error" if err else "success")
+    return redirect(url_for("hrm_time.request_detail", rid=rid))
+
+
 @bp.route("/me/time-requests/<int:rid>/decide", methods=["POST"])
 @login_required
 @permission_required(*HUB_PERMS)
@@ -472,6 +482,7 @@ def roster():
         return render_template("hrm/time/roster.html", days=days, emps=emps[:300], more=len(emps) > 300,
                                shifts=list(shs.values()), shift_map=shs, grid=grid, patterns=pats, depts=depts,
                                dept=dept, edit=edit, prev=days[0] - timedelta(days=7),
+                               purge_n=request.args.get("purge_n", type=int),
                                nxt=days[0] + timedelta(days=7), active="hrm_time_roster", **ctx)
     finally:
         conn.close()
@@ -634,6 +645,27 @@ def roster_assign():
     _audit("hrm_time_roster_assign", f"{a}..{b} {len(emp_ids)} employees: {n}")
     flash("hrm.time.msg.roster_closed" if n["closed"] else "hrm.time.msg.roster_saved", "success")
     return redirect(url_for("hrm_time.roster", week=a.isoformat(), dept=f.get("dept") or None))
+
+
+@bp.route("/time/roster/purge", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def roster_purge():
+    a, b = E.as_date(request.form.get("from_date")), E.as_date(request.form.get("to_date"))
+    if not a or not b or b < a or (b - a).days > 366:
+        flash(_err("dates_required"), "error")
+        return redirect(url_for("hrm_time.roster"))
+    commit = bool(request.form.get("commit"))
+    conn = get_db()
+    try:
+        n = E.purge_roster_outside_employment(conn, a, b, dry_run=not commit)
+        conn.commit()
+    finally:
+        conn.close()
+    if commit:
+        _audit("hrm_time_roster_purge", f"{a}..{b}: {n} rows outside employment removed")
+    flash("hrm.time.msg.purge_done" if commit else "hrm.time.msg.purge_preview", "success")
+    return redirect(url_for("hrm_time.roster", week=a.isoformat(), purge_n=n))
 
 
 # =============================================================================================
@@ -860,7 +892,11 @@ def overtime():
             r["month_total"] = month.get(r["employee_id"], 0)
             r["over_day"] = bool(cap_d) and r["minutes"] > E._int(cap_d)
             r["over_month"] = bool(cap_m) and r["month_total"] > E._int(cap_m)
+        hr_emp, hr_day = request.args.get("h_emp", type=int), E.as_date(request.args.get("h_date"))
+        headroom = E.ot_headroom(conn, hr_emp, hr_day, request.args.get("h_min", type=int) or 0) \
+            if hr_emp and hr_day else None
         return render_template("hrm/time/overtime.html", period=period, rows=rows, f_status=status, st=st,
+                               headroom=headroom, emps=E.employees(conn), h_emp=hr_emp, h_date=hr_day,
                                by_cat=by_cat, closed=E.is_closed(conn, period), cats=C.OT_CATEGORIES,
                                active="hrm_time_overtime", **ctx)
     finally:
