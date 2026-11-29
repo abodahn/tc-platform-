@@ -79,6 +79,7 @@ NAV = [
         ("proc_analytics", "nav.proc_analytics", "chart", "approvals.analytics", "proc_view", "nav.b_insight"),
         # Management only: never an ordinary signer's menu (or bell, or My Work).
         ("proc_fastsign", "fastsign.nav", "clock", "approvals.fastsign_report", ("proc_pay", "proc_admin"), "nav.b_insight"),
+        ("proc_savings", "sav.nav", "wallet", "approvals.savings", ("proc_pay", "proc_admin"), "nav.b_insight"),
         ("proc_workflow", "nav.proc_workflow", "map", "approvals.workflow", "proc_view", "nav.b_setup"),
         ("proc_guide", "nav.proc_guide", "book", "approvals.guide", "proc_view", "nav.b_setup"),
         ("proc_settings", "nav.proc_settings", "settings", "approvals.settings", "proc_admin", "nav.b_setup"),

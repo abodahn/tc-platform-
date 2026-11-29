@@ -1,0 +1,328 @@
+{% extends "base.html" %}
+{% from "_views.html" import lv_head, lv_bar, lvv %}
+{% block content_class %}proc{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+<style>
+  .sav-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .sav-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+  .sav-filters > div { flex: 1 1 220px; max-width: 340px; }
+  .sav-filters .sav-go { flex: 0 0 auto; min-width: 0; }
+  @media (max-width: 480px) { .sav-filters > div { flex-basis: 100%; max-width: none; } }
+  .sav-filters label { display: block; margin-bottom: 4px; }
+  .sav-filters select { width: 100%; }
+  .sav-filters select, .sav-filters .btn, .sav-chips .btn { min-height: 44px; }
+  .sav-nodata { display: block; margin-top: 6px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+  .sav-chart { position: relative; height: 240px; }
+  .sav-list { list-style: none; margin: 0; padding: 0; }
+  .sav-list li + li { border-top: 1px solid var(--line-2); }
+  .sav-list a, .sav-list .sav-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px;
+    align-items: center; padding: 10px 0; min-height: 44px; color: inherit; text-decoration: none; }
+  .sav-list a:hover .sav-name { text-decoration: underline; }
+  .sav-list a[aria-current="true"] .sav-name { font-weight: 700; }
+  .sav-name { min-width: 0; overflow-wrap: anywhere; }
+  .sav-sub { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+  .sav-meter { grid-column: 1 / -1; height: 6px; border-radius: 999px; background: var(--line-2); overflow: hidden; }
+  .sav-meter > span { display: block; height: 100%; background: var(--ok); border-radius: inherit; }
+  .sav-how { margin: 0; padding-inline-start: 1.3em; display: grid; gap: 14px; max-width: 80ch; }
+  .sav-how li::marker { font-weight: 700; color: var(--muted); }
+  .sav-how p { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+  .sav-how .badge { margin-top: 6px; }
+  .sav-more { display: flex; align-items: center; min-height: 44px; font-size: 12.5px; border-top: 1px solid var(--line-2); }
+  .sav-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .sav-months { width: 100%; font-size: 13px; }
+  .sav-months td, .sav-months th { padding: 6px 4px; text-align: start; }
+  .sav-months td:last-child, .sav-months th:last-child { text-align: end; }
+  details.sav-tbl > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--muted); font-size: 13px; }
+</style>
+{{ lv_head('proc-savings') }}{% endblock %}
+{% block title %}Savings{% endblock %}
+{% block content %}
+{%- set ML = {'competition': 'Competition (quotes)', 'agreement': 'Framework agreement',
+              'discount': 'Discounts', 'market': 'Market check', 'negotiation': 'Negotiation'} -%}
+{%- set base = {'year': v.year, 'vs': v.vs} -%}
+{%- macro egp(x) %}<bdi class="sav-num">{{ '{:,.0f}'.format(x or 0) }} <span data-i18n="sav.egp">EGP</span></bdi>{% endmacro -%}
+
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="proc.settings_eyebrow">Procurement</div>
+    <h1 data-i18n="sav.title">Savings</h1>
+    <div class="sub" data-i18n="sav.sub">What competition, agreements, discounts, the market check and negotiation saved, worked out from approved requests. Each line counts once.</div>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="btn btn-ghost" data-file-download href="{{ url_for('approvals.savings_xlsx', **v.xlsx_args) }}" data-i18n="sav.xlsx">Download Excel</a>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-pad">
+    <form method="get" action="{{ url_for('approvals.savings') }}" class="sav-filters">
+      <div>
+        <label for="sav-year" data-i18n="sav.year">Year</label>
+        <select id="sav-year" name="year">
+          {% for y in v.years %}<option value="{{ y }}" {% if y == v.year %}selected{% endif %}>{{ y }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="sav-vs" data-i18n="sav.vs">Compare the chosen quote with</label>
+        <select id="sav-vs" name="vs">
+          <option value="avg" data-i18n="sav.vs_avg">The average of the other quotes</option>
+          <option value="max" {% if v.vs == 'max' %}selected{% endif %} data-i18n="sav.vs_max">The highest other quote</option>
+        </select>
+      </div>
+      <div class="sav-go"><button class="btn btn-primary" type="submit" data-i18n="sav.apply">Apply</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="grid cols-3 mt-4">
+  {% if v.is_current %}
+  <div class="kpi good">
+    <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-wallet"></use></svg></div></div>
+    <div class="kval sav-num">{{ '{:,.0f}'.format(v.kpi_month) }}</div>
+    <div class="klabel"><span data-i18n="sav.k_month">Saved this month</span> · <span data-i18n="sav.egp">EGP</span></div>
+  </div>
+  {% endif %}
+  <div class="kpi{{ '' if v.is_current else ' good' }}">
+    <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-chart"></use></svg></div></div>
+    <div class="kval sav-num">{{ '{:,.0f}'.format(v.ytd) }}</div>
+    <div class="klabel">{% if v.is_current %}<span data-i18n="sav.k_ytd">Year to date</span>{% else %}<span data-i18n="sav.k_year">Saved in</span> {{ v.year }}{% endif %} · <span data-i18n="sav.egp">EGP</span></div>
+  </div>
+  <div class="kpi info">
+    <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-report"></use></svg></div></div>
+    <div class="kval sav-num">{{ v.n }}</div>
+    <div class="klabel" data-i18n="sav.k_n">Requests with a saving</div>
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head">
+    <h3 id="sav-trend-h" data-i18n="sav.trend">By month</h3>
+    <span class="muted" data-i18n="sav.trend_hint">Tap a month to see its requests</span>
+  </div>
+  <div class="panel-pad">
+    <div class="sav-chart"><canvas id="sav-chart" role="img" aria-labelledby="sav-trend-h"></canvas></div>
+    <details class="sav-tbl">
+      <summary data-i18n="sav.as_table">Show as a table</summary>
+      <table class="sav-months">
+        <thead><tr><th data-i18n="sav.c_month">Month</th><th data-i18n="sav.c_n">Requests</th><th data-i18n="sav.c_saved">Saved (EGP)</th></tr></thead>
+        <tbody>
+        {% for m in v.months %}
+          <tr><td><a href="{{ url_for('approvals.savings', month=m.key, **base) }}#requests">{{ m.key }}</a></td>
+              <td class="sav-num">{{ m.n }}</td><td class="sav-num">{{ '{:,.0f}'.format(m.total) }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </details>
+  </div>
+</div>
+
+<div class="grid cols-3 mt-4">
+  <div class="panel">
+    <div class="panel-head"><h3 data-i18n="sav.by_method">By method</h3></div>
+    <div class="panel-pad">
+      <ul class="sav-list">
+      {% for m in v.by_method %}
+        <li><a href="{{ url_for('approvals.savings', method=m.key, **base) }}#requests" {% if v.method == m.key %}aria-current="true"{% endif %}>
+          <span class="sav-name" data-i18n="sav.m.{{ m.key }}">{{ ML[m.key] }}</span>
+          <span>{{ egp(m.total) }}</span>
+          <span class="sav-meter" aria-hidden="true"><span style="width:{{ m.share }}%"></span></span>
+          <span class="sav-sub sav-num">{{ m.share }}% · {{ m.n }} <span data-i18n="sav.reqs">requests</span></span>
+        </a></li>
+      {% endfor %}
+      </ul>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="panel-head"><h3 data-i18n="sav.by_dept">By department</h3></div>
+    <div class="panel-pad">
+      {% if v.by_dept %}
+      <ul class="sav-list">
+      {% for d in v.by_dept[:8] %}
+        <li><a href="{{ url_for('approvals.savings', dept=d.key, **base) }}#requests" {% if v.dept == d.key %}aria-current="true"{% endif %}>
+          <span class="sav-name">{% if d.key %}{{ d.key }}{% else %}<span data-i18n="sav.none_dept">No department</span>{% endif %}</span>
+          <span>{{ egp(d.total) }}</span>
+          <span class="sav-sub sav-num">{{ d.n }} <span data-i18n="sav.reqs">requests</span></span>
+        </a></li>
+      {% endfor %}
+      </ul>
+      {% if v.by_dept|length > 8 %}<a class="sav-more muted" href="{{ url_for('approvals.savings', all=1, **base) }}#requests">+<bdi>{{ v.by_dept|length - 8 }}</bdi> <span data-i18n="sav.more_n">more — see all requests</span></a>{% endif %}
+      {% else %}<p class="muted" data-i18n="sav.empty_short">Nothing saved yet this year.</p>{% endif %}
+    </div>
+  </div>
+  <div class="panel">
+    <div class="panel-head"><h3 data-i18n="sav.by_buyer">By buyer</h3></div>
+    <div class="panel-pad">
+      {% if v.by_buyer %}
+      <ul class="sav-list">
+      {% for b in v.by_buyer[:8] %}
+        <li><a href="{{ url_for('approvals.savings', buyer=b.key, **base) }}#requests" {% if v.buyer == b.key %}aria-current="true"{% endif %}>
+          <span class="sav-name">{% if b.key %}{{ b.name }}{% else %}<span data-i18n="sav.none_buyer">Not recorded</span>{% endif %}</span>
+          <span>{{ egp(b.total) }}</span>
+          <span class="sav-sub sav-num">{{ b.n }} <span data-i18n="sav.reqs">requests</span></span>
+        </a></li>
+      {% endfor %}
+      </ul>
+      {% if v.by_buyer|length > 8 %}<a class="sav-more muted" href="{{ url_for('approvals.savings', all=1, **base) }}#requests">+<bdi>{{ v.by_buyer|length - 8 }}</bdi> <span data-i18n="sav.more_n">more — see all requests</span></a>{% endif %}
+      {% else %}<p class="muted" data-i18n="sav.empty_short">Nothing saved yet this year.</p>{% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="panel mt-4" id="requests">
+  <div class="panel-head">
+    {% if v.filtered %}<h3 data-i18n="sav.list">Requests</h3>{% else %}<h3 data-i18n="sav.top">Top 10 savings</h3>{% endif %}
+    <span class="tag sav-num">{{ v.shown|length }}{% if v.filtered and v.rows|length > v.shown|length %} / {{ v.rows|length }}{% endif %}</span>
+  </div>
+  <div class="panel-pad" style="padding-bottom:0">
+    <div class="sav-chips">
+      {% if v.month %}<span class="badge">{{ v.month }}</span>{% endif %}
+      {% if v.method %}<span class="badge" data-i18n="sav.m.{{ v.method }}">{{ ML[v.method] }}</span>{% endif %}
+      {% if v.dept %}<span class="badge">{{ v.dept }}</span>{% endif %}
+      {% if v.buyer %}<span class="badge">{{ v.buyer_name }}</span>{% endif %}
+      {% if v.filtered %}
+        <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.savings', **base) }}#requests" data-i18n="sav.clear">Clear</a>
+      {% elif v.n > 10 %}
+        <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.savings', all=1, **base) }}#requests" data-i18n="sav.all">Show all requests</a>
+      {% endif %}
+    </div>
+  </div>
+  {% if v.shown %}{{ lv_bar('proc-savings') }}{% endif %}
+  <div class="panel-pad">
+    {% if v.shown %}
+    <div class="tbl-wrap">
+    {#- Table views contract (static/js/table-views.js). The route refuses anyone
+        without a full money view, so every row may carry its EGP amount. -#}
+    <table class="tbl" data-lv-key="proc-savings"
+           data-lv-groups="method|Method|sav.c_method,dept|Department|sav.c_dept,buyer|Buyer|sav.c_buyer"
+           data-lv-order="{{ v.methods|join(',') }}" data-lv-total="Saved|sav.c_saved">
+      <thead><tr>
+        <th data-lv-col="pr" data-i18n="sav.c_request">Request</th>
+        <th data-lv-col="method" data-i18n="sav.c_method">Method</th>
+        <th data-lv-col="dept" data-i18n="sav.c_dept">Department</th>
+        <th data-lv-col="buyer" data-i18n="sav.c_buyer">Buyer</th>
+        <th data-lv-col="value" data-i18n="sav.c_value">Value (EGP)</th>
+        <th data-lv-col="saved" data-i18n="sav.c_saved">Saved (EGP)</th>
+        <th data-lv-col="approved" data-i18n="sav.c_approved">Approved</th>
+      </tr></thead>
+      <tbody>
+      {% for r in v.shown %}
+        {% set href = url_for('approvals.detail', pr_id=r.id) %}
+        {% set ns = namespace(top=v.methods[0], amt=-1) %}
+        {% for m in v.methods %}{% if r.saving[m] > ns.amt %}{% set ns.top = m %}{% set ns.amt = r.saving[m] %}{% endif %}{% endfor %}
+        <tr data-lv-href="{{ href }}" data-lv-preview="{{ url_for('approvals.preview', pr_id=r.id) }}"
+            data-lv-board="{{ lvv(ns.top, ML[ns.top], 'sav.m.' ~ ns.top) }}"
+            data-lv-group-method="{{ lvv(ns.top, ML[ns.top], 'sav.m.' ~ ns.top) }}"
+            data-lv-group-dept="{{ lvv(r.dept or '-', r.dept or '—') }}"
+            data-lv-group-buyer="{{ lvv(r.priced_by or '-', r.buyer_name or '—') }}"
+            data-lv-amount="{{ '%.2f'|format(r.saving[v.method] if v.method else r.total) }}" data-lv-ccy="EGP">
+          <td data-lv-primary><a href="{{ href }}" style="font-weight:600"><bdi>{{ r.pr_no }}</bdi></a>
+              <div class="muted clamp-2" style="font-size:12px">{{ r.title }}</div></td>
+          <td data-lv-card>
+            {% for m in v.methods if r.saving[m] > 0 %}
+              <div style="font-size:12.5px"><span data-i18n="sav.m.{{ m }}">{{ ML[m] }}</span>
+                <bdi class="muted sav-num">{{ '{:,.0f}'.format(r.saving[m]) }}</bdi>{% if m == 'competition' and r.quotes %}
+                <span class="muted">· <bdi>{{ r.quotes }}</bdi> <span data-i18n="sav.quotes">quotes</span></span>{% endif %}</div>
+            {% endfor %}
+          </td>
+          <td>{{ r.dept or '—' }}</td>
+          <td>{{ r.buyer_name or '—' }}</td>
+          <td class="sav-num">{{ '{:,.0f}'.format(r.value_egp) }}</td>
+          <td class="sav-num" data-lv-card><b style="color:var(--ok)">{{ '{:,.0f}'.format(r.saving[v.method] if v.method else r.total) }}</b></td>
+          <td class="muted sav-num" style="font-size:12px">{{ (r.approved_at or '')[:10] }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% if v.rows|length > v.shown|length and v.filtered %}
+    <p class="muted" style="font-size:12px;margin-top:8px" data-i18n="sav.more">Showing the first 300 requests. The Excel file has all of them.</p>
+    {% endif %}
+    {% else %}
+    <p class="muted" style="max-width:65ch" data-i18n="sav.empty">No saving found for this selection. Savings appear once requests with competing quotes, agreements, discounts or a recorded price drop are approved.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="panel mt-4" id="how">
+  <div class="panel-head"><h3 data-i18n="sav.how">How we count</h3></div>
+  <div class="panel-pad">
+    <p style="max-width:75ch;margin:0 0 16px;line-height:1.55" data-i18n="sav.how_unit">Every request line is counted once, in EGP before VAT, in the month the request was approved. Cancelled and rejected requests never count. Foreign amounts use the exchange rate stored on the request or the quotation; an amount without a rate is left out. The methods are tried in this order, and the first one with evidence takes the line:</p>
+    <ol class="sav-how">
+      <li><b data-i18n="sav.m.competition">Competition (quotes)</b>
+        <p data-i18n="sav.d.competition">The line was awarded from a quotation and other suppliers priced the same line. Saving = their average price (or the highest, if chosen above) minus what the line costs. A second quote from the same supplier is not competition, single-source requests are skipped, and a dearer supplier chosen on purpose lowers the figure instead of being ignored.</p>
+        {% if v.src.quotes %}<span class="badge b-approved"><span data-i18n="sav.ev">Evidence on</span> <bdi>{{ v.src.competition }}</bdi> <span data-i18n="sav.reqs">requests</span></span>
+        {% else %}<span class="sav-nodata" data-i18n="sav.no_quotes">No data: no approved request this year had two or more quotations.</span>{% endif %}</li>
+      <li><b data-i18n="sav.m.agreement">Framework agreement</b>
+        <p data-i18n="sav.d.agreement">The line was drawn against a framework agreement. Saving = the last price paid for the same item without an agreement, minus the agreement price. Store prices are not used as the comparison for agreements.</p>
+        {% if v.src.agreement_lines %}<span class="badge b-approved"><span data-i18n="sav.ev">Evidence on</span> <bdi>{{ v.src.agreement }}</bdi> <span data-i18n="sav.reqs">requests</span></span>
+        {% else %}<span class="sav-nodata" data-i18n="sav.no_agreements">No data: no line was drawn against an agreement this year.</span>{% endif %}</li>
+      <li><b data-i18n="sav.m.discount">Discounts</b>
+        <p data-i18n="sav.d.discount">List price minus the final cost of the line: the line's own discount and its share of the request discount, as stored at pricing.</p>
+        <span class="badge b-approved"><span data-i18n="sav.ev">Evidence on</span> <bdi>{{ v.src.discount }}</bdi> <span data-i18n="sav.reqs">requests</span></span></li>
+      <li><b data-i18n="sav.m.market">Market check</b>
+        <p data-i18n="sav.d.market">Counted only when the background market check found an offer cheaper by the set percentage before the final price was entered, and the price then fell. Only the fall down to that offer is counted here; anything a discount already explains is not.</p>
+        {% if not v.market_on %}<span class="sav-nodata" data-i18n="sav.mc_off">No data: the market check is switched off.</span>
+        {% elif v.src.market_checks %}<span class="badge b-approved"><span data-i18n="sav.ev">Evidence on</span> <bdi>{{ v.src.market }}</bdi> <span data-i18n="sav.reqs">requests</span></span>
+        {% else %}<span class="sav-nodata" data-i18n="sav.no_mc">No data yet: market checks are recorded for EGP requests priced since 28 Nov 2026.</span>{% endif %}</li>
+      <li><b data-i18n="sav.m.negotiation">Negotiation</b>
+        <p data-i18n="sav.d.negotiation">What is left of the fall from the first price recorded for the line to its final cost. The first price comes from the market check's record or from the PO before a revision lowered it.</p>
+        {% if v.src.market_checks or v.src.revisions %}<span class="badge b-approved"><span data-i18n="sav.ev">Evidence on</span> <bdi>{{ v.src.negotiation }}</bdi> <span data-i18n="sav.reqs">requests</span></span>
+        {% else %}<span class="sav-nodata" data-i18n="sav.no_history">No data: these requests have no recorded first price.</span>{% endif %}</li>
+    </ol>
+    <p class="muted" style="max-width:75ch;margin:16px 0 0;font-size:12.5px;line-height:1.55" data-i18n="sav.guards">A first price more than twice the final price is treated as a typing or unit correction and is not counted, and differences under 0.01 per unit are rounding. Months and years follow Cairo time.</p>
+    {% if v.src.no_fx %}<p class="muted" style="max-width:75ch;margin:8px 0 0;font-size:12.5px"><span data-i18n="sav.no_fx">Left out, foreign-currency requests with no exchange rate:</span> <bdi class="sav-num">{{ v.src.no_fx }}</bdi></p>{% endif %}
+    <p class="muted" style="max-width:75ch;margin:8px 0 0;font-size:12.5px;line-height:1.55" data-i18n="sav.limits">Not available from the data the system keeps: the first price of lines priced before 28 Nov 2026 and of non-EGP lines (so negotiation is under-counted for them), and a market comparison for agreement prices.</p>
+  </div>
+</div>
+
+<script type="application/json" id="sav-data">{{ {'months': v.months|map(attribute='key')|list,
+  'totals': v.months|map(attribute='total')|list,
+  'href': url_for('approvals.savings', **base)}|tojson }}</script>
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script>
+(function () {
+  var el = document.getElementById("sav-chart");
+  if (!el || !window.Chart) return;
+  var d = JSON.parse(document.getElementById("sav-data").textContent);
+  var lang = document.documentElement.lang || "en";
+  var rtl = document.documentElement.dir === "rtl";
+  var nf = new Intl.NumberFormat("en", { maximumFractionDigits: 0 });
+  var labels = d.months.map(function (k) {
+    try { return new Date(k + "-15").toLocaleString(lang, { month: "short" }); } catch (e) { return k; }
+  });
+  var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+  var chart = new Chart(el, {
+    type: "bar",
+    data: { labels: labels, datasets: [{ data: d.totals,
+            borderRadius: 4, maxBarThickness: 36 }] },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: reduce ? false : { duration: 250 },
+      plugins: { legend: { display: false },
+                 tooltip: { rtl: rtl, callbacks: { label: function (c) { return nf.format(c.raw) + " " + (window.tcT ? tcT("sav.egp") : "EGP"); } } } },
+      scales: { x: { reverse: rtl, grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true } },
+                y: { position: rtl ? "right" : "left", beginAtZero: true,
+                     ticks: { callback: function (v) { return nf.format(v); } },
+                     grid: {} } },
+      onClick: function (e, els) {
+        if (els.length) location.href = d.href + (d.href.indexOf("?") < 0 ? "?" : "&") + "month=" + d.months[els[0].index] + "#requests";
+      },
+      onHover: function (e, els) { e.native.target.style.cursor = els.length ? "pointer" : "default"; }
+    }
+  });
+  // app.js resolves data-theme (auto -> light/dark) after this runs, and the header
+  // toggle changes it without a reload: re-read the tokens whenever it changes
+  function paint() {
+    var cs = getComputedStyle(document.documentElement);
+    var css = function (k, f) { return (cs.getPropertyValue(k) || "").trim() || f; };
+    var ink = css("--muted", "#667085");
+    chart.data.datasets[0].backgroundColor = css("--ok", "#12a150");
+    chart.options.scales.x.ticks.color = chart.options.scales.y.ticks.color = ink;
+    chart.options.scales.y.grid.color = css("--line-2", "#e6e8ec");
+    chart.update("none");
+  }
+  paint();
+  new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+})();
+</script>
+{% endblock %}
