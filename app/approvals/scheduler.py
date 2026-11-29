@@ -59,7 +59,10 @@ def _sweeps():
             ("weekly_digest", _lazy("digest", "maybe_send_weekly")),
             # queued / retryable market checks: drained in their own thread + lease,
             # so a slow web search never holds this pass
-            ("market_checks", _lazy("market_check", "kick")))
+            ("market_checks", _lazy("market_check", "kick")),
+            # --- lane B: HR daily attendance build (once per Cairo day; absences -> exceptions) ---
+            ("hrm_time_daily_build",
+             lambda: importlib.import_module("app.hrm.time.requests").run_daily_build()))
 
 
 def _stamp(dt):

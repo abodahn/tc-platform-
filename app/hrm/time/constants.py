@@ -25,21 +25,28 @@ LEAVE_TYPES = [
     ("casual", "Casual leave", "إجازة عارضة", "Mazeret izni", 1, 1, 0, "working", None),
     ("sick", "Sick leave", "إجازة مرضية", "Hastalık izni", 1, 0, 1, "calendar", None),
     ("unpaid", "Unpaid leave", "إجازة بدون أجر", "Ücretsiz izin", 0, 0, 0, "calendar", None),
-    ("maternity", "Maternity leave", "إجازة وضع", "Doğum izni", 1, 1, 1, "calendar", None),
-    ("hajj", "Hajj leave", "إجازة حج", "Hac izni", 1, 1, 1, "calendar", None),
+    # per event / once in service, granted on request with a document: never accrued as a balance
+    ("maternity", "Maternity leave", "إجازة وضع", "Doğum izni", 1, 0, 1, "calendar", None),
+    ("hajj", "Hajj leave", "إجازة حج", "Hac izni", 1, 0, 1, "calendar", None),
     # the legacy /people type, kept so old ppl_leave rows still resolve
     ("other", "Other leave", "إجازة أخرى", "Diğer izin", 1, 1, 0, "calendar", None),
 ]
 
 # PLACEHOLDER entitlement bands, seeded BLOCKED: never posted to a balance until an HR
 # manager confirms them (leave-admin). (leave_type, min_service_months, max_service_months, days)
+# OPEN DECISIONS for HR (shown on the rules tab, hrm.leave.adm.open_decisions): casual leave
+# drawn from the annual balance or on top of it; the first-year rule (after 6 months); the
+# age-50 band; pro-rating for a mid-year hire (today the full band is granted on 1 January or
+# the hire date). Casual, maternity and Hajj have no seeded band on purpose.
 LEAVE_RULES = [
     ("annual", 0, 120, "21"),
     ("annual", 120, None, "30"),
-    ("casual", 0, None, "6"),
-    ("maternity", 0, None, "90"),
-    ("hajj", 0, None, "30"),
 ]
+
+CLOSE_EXC_GRACE_DAYS = 2        # an exception younger than this blocks the month close
+DAILY_BUILD_KEY = "hrm_time.daily_build_day"   # hrm_settings: the last Cairo day the daily build ran
+DAILY_BUILD_DAYS = 7            # the daily build re-checks this many past days (late punches)
+OT_AUTH = ("pre_approved", "after_the_fact")
 
 # Fixed-date Egyptian public holidays, seeded BLOCKED (moving religious holidays are added
 # by HR each year). A blocked holiday changes nothing until it is confirmed.

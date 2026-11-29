@@ -70,6 +70,8 @@
   <div class="panel-head"><h3 data-i18n="hrm.leave.adm.tab_rules">Entitlement rules</h3><span class="badge-count">{{ rules|length }}</span></div>
   {% if rules %}{{ lv_bar('hrt-rules', saved=False) }}{% endif %}
   <div class="panel-pad">
+    <div class="blocked" role="note"><b data-i18n="hrm.leave.adm.open_title">Open decisions for HR before confirming</b>
+      <p class="muted-s" data-i18n="hrm.leave.adm.open_decisions">Casual leave: taken from the annual balance or on top of it? Maternity and Hajj are per event / once in service and are never accrued. The first-year rule (leave after 6 months of service), the age-50 band and pro-rating for a mid-year hire are not modelled yet: today a confirmed band is granted in full on 1 January or the hire date.</p></div>
     <table class="tbl" data-lv-key="hrt-rules">
       <thead><tr><th data-i18n="hrm.time.col.type">Type</th><th data-i18n="hrm.leave.adm.service">Service (months)</th>
         <th data-i18n="hrm.time.col.days">Days</th><th data-i18n="hrm.leave.adm.effective">In force</th><th data-i18n="hrm.time.col.status">Status</th><th data-lv-label="Action"></th></tr></thead>

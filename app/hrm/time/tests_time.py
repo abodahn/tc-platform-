@@ -156,6 +156,8 @@ def run():
         check("one punch = missing punch", "missing_punch" in r["exceptions"], r)
         r = ev([at(8), at(19)])
         check("2h after the shift = ordinary OT 120", r["ot"] == {"ordinary": 120}, r)
+        r = ev([at(8), at(17, 5)])
+        check("badging out 5 min late (inside the grace) is not overtime", r["ot"] == {}, r)
         r = ev([at(8), at(19)], stt={**st0, "time.ot_min_minutes": "150"})
         check("OT under the minimum is not counted", r["ot"] == {}, r)
         r = ev([at(8), at(19)], s={**sh, "is_night": 1})
@@ -231,6 +233,23 @@ def run():
         for du, code in (("101", "TT-1"), ("102", "TT-2"), ("103", "TT-3")):
             post(ta, "/hr/time/devices/map", {"device_id": dev["id"], "device_user": du, "employee_id": emp[code]})
         check("device users mapped", len(DV.mapping(c, dev["id"])) == 3)
+        c.close()
+
+        # leave types are BLOCKED until the HR manager confirms them: nothing can be requested
+        c = get_db()
+        check("a BLOCKED leave type cannot be requested", R.validate(c, {"id": emp["TT-1"]}, {
+            "kind": "leave", "leave_type": "annual", "from_date": (E.today() + timedelta(days=40)).isoformat()})[1]
+              == "type_blocked")
+        check("... and is not offered in the catalogue", not [i for i in R.catalogue(c) if i["kind"] == "leave"])
+        tids = {r["code"]: r["id"] for r in c.execute("SELECT id, code FROM hrm_leave_types").fetchall()}
+        c.close()
+        check("T&A cannot confirm a leave type", post(ta, "/hr/time/leave-admin/type",
+                                                     {"id": tids["annual"], "confirm": "1"}).status_code == 403)
+        for code in ("annual", "casual", "unpaid"):
+            post(hr, "/hr/time/leave-admin/type", {"id": tids[code], "confirm": "1"})
+        c = get_db()
+        check("the HR manager confirms leave types", {r["code"] for r in c.execute(
+            "SELECT code FROM hrm_leave_types WHERE status='confirmed'").fetchall()} == {"annual", "casual", "unpaid"})
         c.close()
 
         # ---- 6. punches API: 503 unset, token, idempotent -------------------------------------
@@ -617,6 +636,20 @@ def run():
         c.close()
         rr = post(ta, "/hr/time/periods/close", {"period": P})
         c = get_db()
+        check("close refused when the final rebuild surfaces new exceptions (the rebuild is kept)",
+              k.closed_totals(c, P) is None and c.execute(
+                  "SELECT COUNT(*) AS n FROM hrm_att_exceptions WHERE work_date LIKE ? AND kind='absence' AND status='open'",
+                  (P + "%",)).fetchone()["n"] > 1)
+        check("... those employees are told", c.execute(
+            "SELECT COUNT(*) AS n FROM notifications WHERE target_user='t.other' AND title LIKE 'New attendance%'").fetchone()["n"] > 0)
+        check("... and fresh exceptions block the close until they could be explained",
+              E.close_blockers(c, P)["young_exceptions"] > 0 and E.close_period(c, P, U("t.ta")).get("error") == "young_exceptions")
+        c.rollback()
+        c.execute("UPDATE hrm_att_exceptions SET created_at='2026-01-01 00:00:00' WHERE work_date LIKE ?", (P + "%",))
+        c.commit()
+        c.close()
+        rr = post(ta, "/hr/time/periods/close", {"period": P})
+        c = get_db()
         tot = k.closed_totals(c, P)
         check("T&A closes the month", rr.status_code == 302 and tot is not None, rr.status_code)
         t1tot = (tot or {}).get(emp["TT-1"]) or {}
@@ -688,7 +721,7 @@ def run():
         # ---- 10. accrual -----------------------------------------------------------------------
         c = get_db()
         out = L.accrual_run(c, y, dry_run=True)
-        check("accrual ignores BLOCKED rules", out["granted"] == 0 and out["blocked_rules"] >= 5, out)
+        check("accrual ignores BLOCKED rules", out["granted"] == 0 and out["blocked_rules"] >= 2, out)
         rid = c.execute("SELECT id FROM hrm_leave_rules WHERE leave_type='annual' AND min_service_months=0").fetchone()["id"]
         c.close()
         check("T&A cannot confirm a rule", post(ta, "/hr/time/leave-admin/rule", {"id": rid, "confirm": "1"}).status_code == 403)
@@ -732,6 +765,8 @@ def run():
             rr = hr.get(p)
             check(f"{p} renders with data", rr.status_code == 200, rr.status_code)
 
+        review_fixes(app, get_db, k, wf, C, DV, E, L, R, emp, uid, U, client, post, sid, dev)
+
     # ---- 13. i18n: identical key sets, every lane-B key used is defined -------------------------
     i18n = ROOT / "app" / "static" / "i18n"
     d = {lang: json.loads((i18n / f"{lang}.json").read_text(encoding="utf-8")) for lang in ("en", "ar", "tr")}
@@ -761,9 +796,11 @@ def run():
     import app.hrm.time.requests as _rq   # noqa
     src = (ROOT / "app" / "hrm" / "time" / "requests.py").read_text(encoding="utf-8")
     codes = set(re.findall(r'return None, "([a-z_]+)"', src)) | {"not_pending", "not_requester", "not_found", "closed",
-                                                                  "carry_unset", "save_failed"}
+                                                                  "carry_unset", "save_failed", "carry_year_open",
+                                                                  "type_blocked", "revoke_started"}
     used |= {"hrm.leave.err." + x for x in codes}
-    used |= {"hrm.time.err." + x for x in ("bad_period", "already_closed", "not_ended", "pending_requests", "pending_ot")}
+    used |= {"hrm.time.err." + x for x in ("bad_period", "already_closed", "not_ended", "pending_requests", "pending_ot",
+                                           "young_exceptions", "no_shift", "settings_blocked", "new_exceptions")}
     used |= {"hrm.time.set." + x.replace("time.", "").replace(".", "_") for x in C.SETTING_KEYS if x != "time.settings_status"}
     used = {u for u in used if not u.endswith(".")}
     missing = sorted(u for u in used if u not in d["en"])
@@ -773,6 +810,300 @@ def run():
     print()
     print("FAILED: %d" % len(FAIL) if FAIL else "ALL PASSED")
     return not FAIL
+
+
+def review_fixes(app, get_db, k, wf, C, DV, E, L, R, emp, uid, U, client, post, sid, dev):
+    """Regression checks for the lane-B review findings (2026-11-30). Synthetic people only.
+    June 2025 is an open past month the main run never closes."""
+    import importlib.util
+    from app.hrm import services as hsvc
+    from app.people import services as psvc
+    from config import Config
+
+    print("\n== 14. review fixes ==")
+    c = get_db()
+
+    def new_emp(code, hire, shift=sid, mgr=None):
+        c.execute("INSERT INTO prob_employees (employee_code, employee_name, department, active, is_deleted, hire_date, "
+                  "shift_id, manager_employee_id) VALUES (?,?,?,1,0,?,?,?)", (code, "Demo " + code, "Demo Sewing", hire,
+                                                                            shift, mgr))
+        return c.execute("SELECT id FROM prob_employees WHERE employee_code=?", (code,)).fetchone()["id"]
+
+    def exc(e, d, kind):
+        return c.execute("SELECT * FROM hrm_att_exceptions WHERE employee_id=? AND work_date=? AND kind=?",
+                         (e, d.isoformat(), kind)).fetchone()
+
+    def att(e, d):
+        return c.execute("SELECT * FROM ppl_attendance WHERE employee_id=? AND work_date=?", (e, d.isoformat())).fetchone()
+
+    def build(*days):
+        for d in days:
+            E.build_day(c, d)
+        c.commit()
+
+    J = lambda n: date(2025, 6, n)          # noqa: E731  (Tue 10, Wed 11, Thu 12, Sun 15, Tue 17, Tue 24 ...)
+    h = new_emp("TT-H", None)
+    x = new_emp("TT-X", "2020-01-05")
+    c.commit()
+
+    # hire date
+    build(J(10))
+    check("with no hire date known, a no-show is an absence", exc(h, J(10), "absence") is not None)
+    c.execute("UPDATE prob_employees SET hire_date='2025-06-22' WHERE id=?", (h,))
+    c.commit()
+    build(J(10), J(24))
+    check("no absence before the hire date (the old open one is cleared)", exc(h, J(10), "absence") is None
+          and att(h, J(10)) is None)
+    check("... but one after it", exc(h, J(24), "absence") is not None)
+    check("the day plan is 'off' before joining",
+          E.day_plan(c, J(10), [{"id": h, "hire_date": "2025-06-22", "shift_id": sid}])[h][0] == "off")
+
+    # exit mid-month
+    k.add_event(c, x, "exited", "2025-06-15", "exit:test", "test")
+    c.execute("UPDATE prob_employees SET employment_status='exited', active=0 WHERE id=?", (x,))
+    c.commit()
+    build(J(12), J(17))
+    check("an exited employee's days before the exit are still built", exc(x, J(12), "absence") is not None)
+    check("... and none after the exit", exc(x, J(17), "absence") is None)
+    tot = E.month_totals(c, "2025-06")
+    check("month totals include someone who left mid-month", x in tot and tot[x]["absent_days"] >= 1, tot.get(x))
+    check("month totals: nothing counted before the hire date", tot[h]["absent_days"] == 1, tot.get(h))
+    check("the roster / UI list still leaves the exited out", x not in {e["id"] for e in E.employees(c)})
+
+    # a /people correction reaches payroll
+    n = psvc.save_attendance_day("2025-06-24", [{"employee_id": h, "status": "present", "check_in": "08:00",
+                                                 "check_out": "17:00"}], U("t.hrm"))
+    build(J(24))
+    tot = E.month_totals(c, "2025-06")
+    check("a /people 'present' correction clears the open absence (never worked AND absent)",
+          n == 1 and exc(h, J(24), "absence") is None and tot[h]["worked_days"] == 1 and tot[h]["absent_days"] == 0, tot[h])
+    psvc.save_attendance_day("2025-06-24", [{"employee_id": h, "status": "absent"}], U("t.hrm"))
+    build(J(24))
+    check("a /people 'absent' becomes the payroll absence", exc(h, J(24), "absence") is not None)
+    check("a /people edit is marked manual (a same-second build cannot take it over)",
+          att(h, J(24))["source"] == "manual")
+
+    # a linked exception must be the one the request's dates cover
+    xa = exc(h, J(24), "absence")
+    me = {"id": h}
+    bad1 = R.validate(c, me, {"kind": "leave", "leave_type": "unpaid", "from_date": "2025-06-26",
+                              "exception_id": xa["id"], "reason": "x"})[1]
+    bad2 = R.validate(c, me, {"kind": "permission", "from_date": "2025-06-24", "from_time": "08:00",
+                              "to_time": "09:00", "exception_id": xa["id"], "reason": "x"})[1]
+    good = R.validate(c, me, {"kind": "leave", "leave_type": "unpaid", "from_date": "2025-06-24",
+                              "exception_id": xa["id"], "reason": "x"})[1]
+    check("a leave cannot clear an exception on another day", bad1 == "exception_not_found", bad1)
+    check("a permission cannot clear a full-day absence", bad2 == "exception_not_found", bad2)
+    check("a leave covering the exception's day may link it", good is None, good)
+    check("a BLOCKED type is refused with a 'needs HR' code", R.validate(c, me, {
+        "kind": "leave", "leave_type": "sick", "from_date": (E.today() + timedelta(days=30)).isoformat()})[1] == "type_blocked")
+
+    # night shift: times after midnight belong to the next calendar day
+    c.execute("INSERT INTO hrm_shifts (code, name_en, start_time, end_time, break_minutes, is_night, active, created_at, "
+              "updated_at) VALUES ('NGT', 'Night', '22:00', '06:00', 0, 1, 1, '2026-01-01', '2026-01-01')")
+    nsid = c.execute("SELECT id FROM hrm_shifts WHERE code='NGT'").fetchone()["id"]
+    ngt = new_emp("TT-N", "2020-01-05", nsid, emp["TT-2"])
+    sh = E.shifts(c)[nsid]
+    check("06:00 on a night shift is the next morning", E.at_on_shift(J(11), "06:00", sh) == datetime(2025, 6, 12, 6, 0))
+    check("21:30 on a night shift is the same evening", E.at_on_shift(J(11), "21:30", sh) == datetime(2025, 6, 11, 21, 30))
+    check("a 05:00-06:00 permission on a night shift is the next morning",
+          E.interval_on_shift(J(11), "05:00", "06:00", sh) == (datetime(2025, 6, 12, 5), datetime(2025, 6, 12, 6)))
+    c.execute("INSERT INTO hrm_punches (device_id, device_user, employee_id, ts, source, created_at) "
+              "VALUES (?, 'n1', ?, ?, 'api', '2026-01-01')", (dev["id"], ngt, E.local_to_utc(datetime(2025, 6, 11, 21, 58))))
+    c.commit()
+    build(J(11))
+    xm = exc(ngt, J(11), "missing_punch")
+    check("a night shift with no check-out = missing punch", xm is not None)
+    erow = dict(c.execute("SELECT * FROM prob_employees WHERE id=?", (ngt,)).fetchone())
+    c.close()
+    rid, err = R.submit(U("t.ta"), erow, {"kind": "justification", "exception_id": xm["id"], "reason": "forgot",
+                                          "to_time": "06:00"}, on_behalf=True)
+    task = [t for t in wf.pending_for(U("t.mgr")) if t["subject_id"] == rid and t["process_key"] == R.PROCESS]
+    res = wf.act(task[0]["id"], U("t.mgr"), "approve", None) if task else {"ok": False}
+    c = get_db()
+    a11 = att(ngt, J(11))
+    check("the approved 06:00 check-out lands on the next morning and closes the night",
+          err is None and res["ok"] and c.execute("SELECT id FROM hrm_punches WHERE employee_id=? AND ts=? AND source='regularisation'",
+                                                  (ngt, E.local_to_utc(datetime(2025, 6, 12, 6, 0)))).fetchone() is not None
+          and a11 is not None and a11["check_out"] == "06:00" and a11["worked_minutes"] == 482, dict(a11) if a11 else err)
+
+    # carry-over guards
+    check("carry-over refused for a year still running", L.carry_over(c, E.today().year, "annual").get("error") == "carry_year_open")
+    check("carry-over refused for a type HR has not confirmed",
+          L.carry_over(c, E.today().year - 1, "sick").get("error") == "type_blocked")
+
+    # mapping a clock user rebuilds the days their stored punches cover
+    DV.ingest(c, dev, [("777", "2025-06-25 08:00:00"), ("777", "2025-06-25 17:00:00")], "import", "test")
+    c.commit()
+    build(J(25))
+    check("unmapped punches: the day is still an absence", exc(h, J(25), "absence") is not None)
+    c.close()
+    ta = client("t.ta")
+    post(ta, "/hr/time/devices/map", {"device_id": dev["id"], "device_user": "777", "employee_id": h})
+    c = get_db()
+    check("mapping rebuilds those days (absence gone, day present)", exc(h, J(25), "absence") is None
+          and att(h, J(25)) is not None and att(h, J(25))["status"] == "present")
+
+    # early leave reaches the payroll hand-off
+    DV.ingest(c, dev, [("777", "2025-06-26 08:00:00"), ("777", "2025-06-26 16:00:00")], "import", "test")
+    c.commit()
+    build(J(26))
+    check("early-leave minutes are in the month totals", E.month_totals(c, "2025-06")[h]["early_minutes"] == 60,
+          E.month_totals(c, "2025-06")[h])
+
+    # nobody without a shift slips through the close
+    z = new_emp("TT-Z", "2020-01-05", None)
+    c.commit()
+    check("an employee with working days and no shift blocks the close",
+          E.no_shift_count(c, "2025-06") >= 1 and E.close_blockers(c, "2025-06")["no_shift"] >= 1)
+    c.execute("UPDATE prob_employees SET shift_id=? WHERE id=?", (sid, z))
+    c.commit()
+
+    # the device adapter is never mock by default, and never in production
+    old = os.environ.pop("TC_HRM_ZK_MODE", None)
+    check("the device adapter is real unless mock is asked for", DV.ZKTecoAdapter().mock is False)
+    os.environ["TC_HRM_ZK_MODE"] = "mock"
+    was = Config.IS_PRODUCTION
+    Config.IS_PRODUCTION = True
+    try:
+        check("mock mode is refused in production", DV.ZKTecoAdapter().mock is False)
+        DV.ingest(c, dev, [("101", "2025-06-27 08:00:00")], "mock", "test")
+        c.commit()
+        check("mock punches never count in production",
+              not E.punches_between(c, datetime(2025, 6, 27), datetime(2025, 6, 28), {emp["TT-1"]}))
+    finally:
+        Config.IS_PRODUCTION = was
+        os.environ["TC_HRM_ZK_MODE"] = old or "mock"
+
+    # manual overtime: pre-authorised or after the fact
+    post(ta, "/hr/time/overtime/record", {"employee_id": h, "work_date": "2025-06-24", "minutes": "60",
+                                          "category": "ordinary", "authorisation": "pre_approved", "reason": "planned order"})
+    o = c.execute("SELECT * FROM hrm_overtime WHERE employee_id=? AND work_date='2025-06-24' AND category='ordinary'",
+                  (h,)).fetchone()
+    check("pre-authorised OT is recorded approved, source manual", o is not None and o["status"] == "approved"
+          and o["source"] == "manual" and o["authorisation"] == "pre_approved", dict(o) if o else None)
+    post(ta, "/hr/time/overtime/record", {"employee_id": h, "work_date": "2025-06-24", "minutes": "90",
+                                          "category": "ordinary", "authorisation": "after_the_fact", "reason": "again"})
+    check("a decided OT row is not overwritten", c.execute("SELECT minutes FROM hrm_overtime WHERE id=?",
+                                                           (o["id"],)).fetchone()["minutes"] == 60)
+    post(ta, "/hr/time/overtime/record", {"employee_id": h, "work_date": "2025-06-24", "minutes": "30",
+                                          "category": "night", "authorisation": "after_the_fact", "reason": "stayed"})
+    build(J(24))
+    o2 = c.execute("SELECT * FROM hrm_overtime WHERE employee_id=? AND work_date='2025-06-24' AND category='night'",
+                   (h,)).fetchone()
+    check("OT reported after the fact waits for a decision (and survives a rebuild)",
+          o2 is not None and o2["status"] == "pending" and o2["source"] == "manual")
+
+    # the HR routing knob is the HR manager's
+    check("T&A cannot change time.leave_hr_days", post(ta, "/hr/time/settings", {
+        "back": "leave_admin", "time.leave_hr_days": "999"}).status_code == 403)
+    post(ta, "/hr/time/settings", {"back": "overtime", "time.leave_hr_days": "999", "time.ot_min_minutes": "0"})
+    check("... not even alongside other settings", E.settings(c)["time.leave_hr_days"] == "")
+
+    # a delegate opens and decides what they hold
+    c.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at) "
+              "VALUES ('t.del', 'x', 't.del', 'normal_user', 1, '2026-01-01')")
+    uid["t.del"] = c.execute("SELECT id FROM users WHERE username='t.del'").fetchone()["id"]
+    d_emp = new_emp("TT-D", "2020-01-05")
+    c.execute("INSERT INTO hrm_delegations (from_user_id, to_user_id, start_date, end_date, active, created_by, created_at) "
+              "VALUES (?,?,?,?,1,'test','2026-01-01')", (uid["t.mgr"], uid["t.del"], (E.today() - timedelta(days=1)).isoformat(),
+                                                         (E.today() + timedelta(days=5)).isoformat()))
+    c.commit()
+    hsvc.link_user(d_emp, uid["t.del"], U("t.admin"))
+    req = client("t.req")
+    fd = E.today() + timedelta(days=45)
+    post(req, "/hr/me/time-requests/new", {"kind": "leave", "leave_type": "unpaid", "from_date": fd.isoformat(),
+                                           "to_date": fd.isoformat(), "reason": "trip"})
+    tr = dict(c.execute("SELECT * FROM hrm_time_requests ORDER BY id DESC LIMIT 1").fetchone())
+    dl = client("t.del")
+    check("a delegate opens the request they hold", tr["employee_id"] == emp["TT-1"]
+          and dl.get(f"/hr/me/time-requests/{tr['id']}").status_code == 200)
+    post(dl, f"/hr/me/time-requests/{tr['id']}/decide", {"decision": "approve"})
+    check("... and decides it", c.execute("SELECT status FROM hrm_time_requests WHERE id=?",
+                                          (tr["id"],)).fetchone()["status"] == "approved")
+
+    # an approved future leave can be withdrawn
+    post(req, f"/hr/me/time-requests/{tr['id']}/revoke", {"reason": "trip cancelled"})
+    tr2 = dict(c.execute("SELECT * FROM hrm_time_requests WHERE id=?", (tr["id"],)).fetchone())
+    check("the employee withdraws an approved future leave (ppl_leave cancelled too)", tr2["status"] == "cancelled"
+          and c.execute("SELECT status FROM ppl_leave WHERE id=?", (tr2["ppl_leave_id"],)).fetchone()["status"] == "cancelled")
+    other = client("t.other")
+    ad = E.today() + timedelta(days=60)
+    while ad.weekday() == 4:
+        ad += timedelta(days=1)
+    L.entry(c, emp["TT-3"], "annual", "adjust", "2", date(ad.year, 1, 1), "test:opening-revoke", "test")
+    c.commit()
+    b0 = L.year_balance(c, emp["TT-3"], "annual", ad.year)
+    post(other, "/hr/me/time-requests/new", {"kind": "leave", "leave_type": "annual", "from_date": ad.isoformat(),
+                                             "to_date": ad.isoformat(), "reason": "x"})
+    ta3 = dict(c.execute("SELECT * FROM hrm_time_requests ORDER BY id DESC LIMIT 1").fetchone())
+    ok, why = psvc.request_leave({"employee_id": emp["TT-3"], "leave_type": "unpaid", "from_date": ad.isoformat(),
+                                  "to_date": ad.isoformat()}, U("t.hrm"))
+    check("/people refuses days a pending HR request holds", ok is False and why == "overlaps_existing", why)
+    hrc = client("t.hrm")
+    post(hrc, f"/hr/me/time-requests/{ta3['id']}/decide", {"decision": "approve"})
+    b1 = L.year_balance(c, emp["TT-3"], "annual", ad.year)
+    post(other, f"/hr/me/time-requests/{ta3['id']}/revoke", {"reason": "not needed"})
+    b2 = L.year_balance(c, emp["TT-3"], "annual", ad.year)
+    check("withdrawing returns every held day, once", b1 == b0 - 1 and b2 == b0, (b0, b1, b2))
+    post(other, f"/hr/me/time-requests/{ta3['id']}/revoke", {"reason": "again"})
+    check("... a second withdraw changes nothing", L.year_balance(c, emp["TT-3"], "annual", ad.year) == b0)
+
+    # /people: no default entitlement, no leave in a closed month
+    b = psvc.get_balance(emp["TT-4"], "annual", 2031)
+    check("/people never opens a default entitlement", b["entitled"] == 0 and not c.execute(
+        "SELECT id FROM hrm_leave_ledger WHERE employee_id=? AND year=2031", (emp["TT-4"],)).fetchone(), b)
+    pfirst = E.today().replace(day=1) - timedelta(days=1)
+    ok, why = psvc.request_leave({"employee_id": emp["TT-4"], "leave_type": "unpaid", "from_date": pfirst.isoformat(),
+                                  "to_date": pfirst.isoformat()}, U("t.hrm"))
+    check("/people refuses leave in a closed attendance month", ok is False and why == "hrm.leave.err.period_closed", why)
+
+    # segregation of duties: T&A never decides about their own record
+    me_ta = new_emp("TT-T", "2020-01-05")
+    c.commit()
+    hsvc.link_user(me_ta, uid["t.ta"], U("t.admin"))
+    c.execute("INSERT INTO hrm_att_exceptions (employee_id, work_date, kind, minutes, status, created_at, updated_at) "
+              "VALUES (?, '2025-06-10', 'absence', 480, 'open', '2026-01-01', '2026-01-01')", (me_ta,))
+    c.execute("INSERT INTO hrm_overtime (employee_id, work_date, category, minutes, status, source, created_at, updated_at) "
+              "VALUES (?, '2025-06-10', 'ordinary', 60, 'pending', 'computed', '2026-01-01', '2026-01-01')", (me_ta,))
+    c.commit()
+    xs = exc(me_ta, J(10), "absence")
+    os_ = c.execute("SELECT id FROM hrm_overtime WHERE employee_id=?", (me_ta,)).fetchone()["id"]
+    ta = client("t.ta")
+    post(ta, f"/hr/time/exceptions/{xs['id']}/waive", {"reason": "mine"})
+    post(ta, "/hr/time/overtime/decide", {"decision": "approve", "ot_id": os_, "period": "2025-06"})
+    post(ta, "/hr/time/leave-admin/adjust", {"employee_id": me_ta, "leave_type": "annual", "days": "30", "reason": "mine"})
+    post(ta, "/hr/time/overtime/record", {"employee_id": me_ta, "work_date": "2025-06-11", "minutes": "60",
+                                          "category": "ordinary", "authorisation": "pre_approved", "reason": "mine"})
+    check("T&A cannot waive their own exception", exc(me_ta, J(10), "absence")["status"] == "open")
+    check("T&A cannot approve their own overtime", c.execute("SELECT status FROM hrm_overtime WHERE id=?",
+                                                             (os_,)).fetchone()["status"] == "pending")
+    check("T&A cannot grant themselves leave days", not c.execute(
+        "SELECT id FROM hrm_leave_ledger WHERE employee_id=?", (me_ta,)).fetchone())
+    check("T&A cannot record their own overtime", not c.execute(
+        "SELECT id FROM hrm_overtime WHERE employee_id=? AND work_date='2025-06-11'", (me_ta,)).fetchone())
+
+    # the daily build: once per Cairo day, whoever triggers it
+    R.run_daily_build()
+    again = R.run_daily_build()
+    check("the daily build runs once per Cairo day", again == 0 and c.execute(
+        "SELECT value FROM hrm_settings WHERE key=?", (C.DAILY_BUILD_KEY,)).fetchone()["value"] == E.today().isoformat())
+
+    # PostgreSQL float4 hours do not force a rewrite
+    cur = {"status": "present", "check_in": "08:00", "check_out": "17:00", "worked_hours": 7.829999923706055,
+           "ot_hours": 0.0, "late_minutes": 0, "early_minutes": 0, "worked_minutes": 470, "shift_id": 1}
+    check("a float4 hours value compares equal", E._same_day_row(cur, ("present", "08:00", "17:00", 7.83, 0.0, 0, 0, 470, 1)))
+
+    # the on-prem punch agent
+    spec = importlib.util.spec_from_file_location("hrm_punch_agent", ROOT / "scripts" / "hrm_punch_agent.py")
+    ag = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ag)
+    check("agent: device list parsed", ag.parse_devices("gate1=10.0.0.5:4371, GATE2=10.0.0.6") == [
+        {"code": "GATE1", "host": "10.0.0.5", "port": 4371}, {"code": "GATE2", "host": "10.0.0.6", "port": 4370}])
+    bodies = ag.payloads("GATE1", [("17", datetime(2026, 1, 1, 8, 0))] * 5001)
+    check("agent: batches stay under the API limit", len(bodies) == 2 and len(bodies[0]["punches"]) == 5000
+          and bodies[0]["punches"][0] == {"user": "17", "ts": "2026-01-01 08:00:00"})
+    c.close()
 
 
 if __name__ == "__main__":

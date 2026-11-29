@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from app.db import utcnow
+from config import Config
 from app.hrm import contracts as k
 from app.timefmt import TZ, now_local
 
@@ -95,11 +96,14 @@ def is_closed(conn, period):
                              (period,)).fetchone())
 
 
-def employees(conn, ids=None, manager_emp=None):
-    """Active employees (not exited / draft / deleted)."""
+def employees(conn, ids=None, manager_emp=None, since=None):
+    """Active employees (not exited / draft / deleted). With `since` (a date) also the exited
+    ones whose exit date is on or after it: the build and the month totals still owe them the
+    days up to the exit (the roster and the UI lists leave `since` out)."""
     sql = ("SELECT id, employee_code, employee_name, department, dept_id, manager_employee_id, shift_id, "
-           "hire_date, joining_date, user_id FROM prob_employees WHERE COALESCE(is_deleted,0)=0 "
-           "AND COALESCE(active,1)=1 AND COALESCE(employment_status,'active') NOT IN ('exited','draft')")
+           "hire_date, joining_date, user_id, employment_status FROM prob_employees WHERE COALESCE(is_deleted,0)=0 "
+           + ("AND COALESCE(employment_status,'active')<>'draft' AND (COALESCE(active,1)=1 OR employment_status='exited')"
+              if since else "AND COALESCE(active,1)=1 AND COALESCE(employment_status,'active') NOT IN ('exited','draft')"))
     args = []
     if manager_emp is not None:
         sql += " AND manager_employee_id=?"
@@ -108,7 +112,20 @@ def employees(conn, ids=None, manager_emp=None):
     if ids is not None:
         ids = set(ids)
         rows = [r for r in rows if r["id"] in ids]
+    if since:
+        gone = exited_on(conn, {r["id"] for r in rows})
+        rows = [r for r in rows if r["employment_status"] != "exited" or (gone.get(r["id"]) and gone[r["id"]] >= since)]
     return rows
+
+
+def hired_on(e):
+    return as_date(e.get("hire_date") or e.get("joining_date"))
+
+
+def employed_on(e, d, gone):
+    """False before the hire date and after the exit (lane A event)."""
+    h = hired_on(e)
+    return not ((h and d < h) or (gone.get(e["id"]) and d > gone[e["id"]]))
 
 
 def exited_on(conn, ids):
@@ -165,7 +182,10 @@ def day_plan(conn, d, emps, wk=None, hol=None, shs=None):
     out = {}
     for e in emps:
         r = ros.get(e["id"])
-        if r is not None:
+        h = hired_on(e)
+        if h and d < h:                     # nobody owes work before joining
+            out[e["id"]] = ("off", None)
+        elif r is not None:
             st = r["status"] or "planned"
             out[e["id"]] = (st, shs.get(r["shift_id"]) if st == "planned" else None)
         elif d.isoformat() in hol:
@@ -192,25 +212,50 @@ def approved_leave(conn, d_from, d_to, ids=None):
     return out
 
 
+def at_on_shift(d, t, sh):
+    """Local datetime of wall-clock 'HH:MM' t on the shift worked on day d. On a shift over
+    midnight the time goes on d or d+1, whichever is nearer the shift (06:00 out = d+1)."""
+    h, m = hhmm(t)
+    dt = datetime(d.year, d.month, d.day, h, m)
+    if not sh:
+        return dt
+    start, end = shift_window(sh, d)
+    if end.date() == d:
+        return dt
+    return min((dt, dt + timedelta(days=1)), key=lambda x: max(start - x, x - end, timedelta(0)))
+
+
+def interval_on_shift(d, t_from, t_to, sh):
+    """(from, to) of a permission on day d; on a shift over midnight 23:00-01:00 is 2 hours."""
+    a, b = at_on_shift(d, t_from, sh), at_on_shift(d, t_to, sh)
+    if b <= a and sh and shift_window(sh, d)[1].date() > d:
+        b += timedelta(days=1)
+    return a, b
+
+
 def permissions_on(conn, d):
     """{emp_id: [(from, to) local datetimes]} of approved permission requests on day d."""
     out = {}
-    for r in conn.execute("SELECT employee_id, from_time, to_time FROM hrm_time_requests WHERE kind='permission' "
-                          "AND status='approved' AND from_date=?", (d.isoformat(),)).fetchall():
+    rows = conn.execute("SELECT employee_id, from_time, to_time FROM hrm_time_requests WHERE kind='permission' "
+                        "AND status='approved' AND from_date=?", (d.isoformat(),)).fetchall()
+    if not rows:
+        return out
+    plan = day_plan(conn, d, employees(conn, {r["employee_id"] for r in rows}, since=d))
+    for r in rows:
         try:
-            a, b = hhmm(r["from_time"]), hhmm(r["to_time"])
+            a, b = interval_on_shift(d, r["from_time"], r["to_time"], plan.get(r["employee_id"], (None, None))[1])
         except (ValueError, TypeError):
             continue
-        out.setdefault(r["employee_id"], []).append(
-            (datetime(d.year, d.month, d.day, *a), datetime(d.year, d.month, d.day, *b)))
+        out.setdefault(r["employee_id"], []).append((a, b))
     return out
 
 
 def punches_between(conn, lo, hi, ids=None):
-    """{emp_id: [local datetimes]} for local [lo, hi)."""
+    """{emp_id: [local datetimes]} for local [lo, hi). Synthetic (mock) punches never count in production."""
     out = {}
-    for r in conn.execute("SELECT employee_id, ts FROM hrm_punches WHERE employee_id IS NOT NULL AND ts>=? AND ts<? "
-                          "ORDER BY ts", (local_to_utc(lo), local_to_utc(hi))).fetchall():
+    mock = "" if not Config.IS_PRODUCTION else " AND COALESCE(source,'')<>'mock'"
+    for r in conn.execute("SELECT employee_id, ts FROM hrm_punches WHERE employee_id IS NOT NULL AND ts>=? AND ts<?"
+                          + mock + " ORDER BY ts", (local_to_utc(lo), local_to_utc(hi))).fetchall():
         if ids is None or r["employee_id"] in ids:
             out.setdefault(r["employee_id"], []).append(utc_to_local(r["ts"]))
     return out
@@ -283,7 +328,9 @@ def evaluate(d, status, sh, punches, st, on_leave=None, perms=(), now=None):
         if early > int(g_early or 0) and not covered(ps[-1], end):
             res["early"] = early
             res["exceptions"]["early_leave"] = early
-        ot("night" if sh.get("is_night") else "ordinary", int((ps[-1] - end).total_seconds() // 60))
+        after = int((ps[-1] - end).total_seconds() // 60)
+        if after > int(g_early or 0):        # badging out a few minutes late is not overtime
+            ot("night" if sh.get("is_night") else "ordinary", after)
     res["status"] = "late" if res["late"] else "present"
     return res
 
@@ -297,10 +344,11 @@ def build_day(conn, d, employee_ids=None, by="system"):
     if is_closed(conn, period_of(d)):
         return {"error": "closed"}
     st = settings(conn)
-    emps = employees(conn, employee_ids)
+    emps = employees(conn, employee_ids, since=d - timedelta(days=62))
     ids = {e["id"] for e in emps}
     gone = exited_on(conn, ids)
-    emps = [e for e in emps if not (gone.get(e["id"]) and d > gone[e["id"]])]
+    out_of = {e["id"] for e in emps if not employed_on(e, d, gone)}
+    emps = [e for e in emps if e["id"] not in out_of]
     wk, hol = calendar(conn)
     shs = shifts(conn)
     plan = day_plan(conn, d, emps, wk, hol, shs)
@@ -319,13 +367,24 @@ def build_day(conn, d, employee_ids=None, by="system"):
         ots.setdefault(r["employee_id"], {})[r["category"]] = dict(r)
     now = utcnow()
     n = {"employees": len(emps), "written": 0, "exceptions": 0, "ot": 0, "kept_manual": 0, "new_exceptions": []}
+    for i in out_of:          # outside employment: the open computed traces of that day go
+        conn.execute("DELETE FROM hrm_att_exceptions WHERE employee_id=? AND work_date=? AND status='open'", (i, day))
+        conn.execute("DELETE FROM hrm_overtime WHERE employee_id=? AND work_date=? AND status='pending' "
+                     "AND source='computed'", (i, day))
+        cur = att.get(i)
+        if cur and cur.get("source") == "punch" and cur.get("built_at") and (cur.get("updated_at") or "") <= cur["built_at"]:
+            conn.execute("DELETE FROM ppl_attendance WHERE id=?", (cur["id"],))
     for e in emps:
         status, sh = plan[e["id"]]
         r = evaluate(d, status, sh, pun.get(e["id"], []), st, leave.get((e["id"], day)), perms.get(e["id"], ()))
         cur = att.get(e["id"])
-        manual = cur is not None and (not cur.get("built_at") or (cur.get("updated_at") or "") > cur["built_at"])
+        manual = cur is not None and (cur.get("source") == "manual" or not cur.get("built_at")
+                                      or (cur.get("updated_at") or "") > cur["built_at"])
         if manual:
             n["kept_manual"] += 1
+            # the hand-edited day is the record and payroll reads the exceptions: derive them from it
+            r["exceptions"] = {"absence": shift_minutes(sh) if sh else 0} if cur.get("status") == "absent" else {}
+            r["ot"] = {}
         elif r["status"]:
             hours = round(r["worked"] / 60.0, 2)
             oth = round(sum(r["ot"].values()) / 60.0, 2)
@@ -337,9 +396,7 @@ def build_day(conn, d, employee_ids=None, by="system"):
                              "built_at, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'punch',?,?,?,?)",
                              (e["id"], day) + vals + (now, by, now, now))
                 n["written"] += 1
-            elif (cur["status"], cur["check_in"], cur["check_out"], cur["worked_hours"], cur["ot_hours"],
-                  cur.get("late_minutes"), cur.get("early_minutes"), cur.get("worked_minutes"),
-                  cur.get("shift_id")) != vals:
+            elif not _same_day_row(cur, vals):
                 conn.execute("UPDATE ppl_attendance SET status=?, check_in=?, check_out=?, worked_hours=?, ot_hours=?, "
                              "late_minutes=?, early_minutes=?, worked_minutes=?, shift_id=?, source='punch', "
                              "built_at=?, updated_at=? WHERE id=?", vals + (now, now, cur["id"]))
@@ -376,6 +433,14 @@ def build_day(conn, d, employee_ids=None, by="system"):
     return n
 
 
+def _same_day_row(cur, vals):
+    """REAL hours come back as float4 on PostgreSQL (7.83 -> 7.8299999): compare with a tolerance."""
+    have = (cur["status"], cur["check_in"], cur["check_out"], cur.get("late_minutes"), cur.get("early_minutes"),
+            cur.get("worked_minutes"), cur.get("shift_id"))
+    return have == vals[:3] + vals[5:] and all(abs(float(cur[c] or 0) - v) < 0.005
+                                              for c, v in (("worked_hours", vals[3]), ("ot_hours", vals[4])))
+
+
 def build_range(conn, d_from, d_to, employee_ids=None, by="system"):
     d, out = as_date(d_from), {"days": 0, "written": 0, "exceptions": 0, "ot": 0, "closed_days": 0,
                                "new_exceptions": []}
@@ -405,16 +470,16 @@ def _working_days(d_from, d_to, wk, hol):
 
 def month_totals(conn, period):
     """{emp_id: {worked_days, absent_days, unpaid_leave_days, penalties_days (Decimal),
-    late_minutes (int), ot_minutes {cat: int}}} computed from the built days.
-    penalties_days is 0 here: the payroll core turns late minutes into penalties."""
+    late_minutes, early_minutes (int), ot_minutes {cat: int}}} computed from the built days, for
+    everyone employed on at least one day of the month (an exit mid-month included).
+    penalties_days is 0 here: the payroll core turns late / early minutes into penalties."""
     first, last = period_range(period)
     a, b = first.isoformat(), last.isoformat()
-    emps = employees(conn)
-    ids = {e["id"] for e in emps}
+    emps = [e for e in employees(conn, since=first) if not (hired_on(e) and hired_on(e) > last)]
     wk, hol = calendar(conn)
     zero = Decimal("0")
     out = {e["id"]: {"worked_days": zero, "absent_days": zero, "unpaid_leave_days": zero,
-                     "penalties_days": zero, "late_minutes": 0, "ot_minutes": {}} for e in emps}
+                     "penalties_days": zero, "late_minutes": 0, "early_minutes": 0, "ot_minutes": {}} for e in emps}
     for r in conn.execute("SELECT employee_id, COUNT(*) AS c FROM ppl_attendance WHERE work_date>=? AND work_date<=? "
                           "AND status IN ('present','late') GROUP BY employee_id", (a, b)).fetchall():
         if r["employee_id"] in out:
@@ -430,6 +495,8 @@ def month_totals(conn, period):
             t["absent_days"] = k.days(r["c"])
         elif r["kind"] == "late":
             t["late_minutes"] = int(r["m"] or 0)
+        elif r["kind"] == "early_leave":
+            t["early_minutes"] = int(r["m"] or 0)
     types = {r["code"]: dict(r) for r in conn.execute("SELECT code, is_paid, count_basis FROM hrm_leave_types").fetchall()}
     for r in conn.execute("SELECT employee_id, leave_type, from_date, to_date, days FROM ppl_leave WHERE status='approved' "
                           "AND from_date<=? AND to_date>=?", (b, a)).fetchall():
@@ -449,6 +516,22 @@ def month_totals(conn, period):
     return out
 
 
+def no_shift_count(conn, period):
+    """Employees with working days in the month but no shift to judge them by (no default shift
+    and no shifted roster day, or a planned roster day with no shift): their absences, late
+    arrivals and missing punches are never flagged.
+    shortcut: per employee, not per day; upgrade to a day_plan walk if partial gaps matter."""
+    first, last = period_range(period)
+    shs = shifts(conn)
+    ros = {}
+    for r in conn.execute("SELECT employee_id, shift_id FROM hrm_roster WHERE work_date>=? AND work_date<=? "
+                          "AND status='planned'", (first.isoformat(), last.isoformat())).fetchall():
+        ros.setdefault(r["employee_id"], set()).add(r["shift_id"])
+    emps = [e for e in employees(conn, since=first) if not (hired_on(e) and hired_on(e) > last)]
+    return sum(1 for e in emps if any(x not in shs for x in ros.get(e["id"], ()))
+               or (e.get("shift_id") not in shs and not ros.get(e["id"])))
+
+
 def close_blockers(conn, period):
     first, last = period_range(period)
     a, b = first.isoformat(), last.isoformat()
@@ -456,12 +539,22 @@ def close_blockers(conn, period):
                         "AND COALESCE(to_date, from_date)>=?", (b, a)).fetchone()["c"]
     ot = conn.execute("SELECT COUNT(*) AS c FROM hrm_overtime WHERE status='pending' AND work_date>=? "
                       "AND work_date<=?", (a, b)).fetchone()["c"]
-    return {"not_ended": last >= today(), "pending_requests": int(pend or 0), "pending_ot": int(ot or 0)}
+    # the employee must have had the chance to explain (deck P2.2 step 2) before the month freezes
+    cut = (datetime.now(timezone.utc) - timedelta(days=C.CLOSE_EXC_GRACE_DAYS)).strftime(_FMT)
+    young = conn.execute("SELECT COUNT(*) AS c FROM hrm_att_exceptions WHERE status='open' AND work_date>=? "
+                         "AND work_date<=? AND created_at>?", (a, b, cut)).fetchone()["c"]
+    return {"not_ended": last >= today(), "pending_requests": int(pend or 0), "pending_ot": int(ot or 0),
+            "young_exceptions": int(young or 0), "no_shift": no_shift_count(conn, period),
+            "settings_blocked": settings(conn).get("time.settings_status") != "confirmed"}
 
 
 def close_period(conn, period, user):
     """Freeze the month. Refused while the month is running, a request is waiting for its
-    manager, or overtime is undecided. Returns {'ok': True, 'employees': n} or {'error': code}."""
+    manager, overtime is undecided, an exception is too new to have been explained, someone
+    has no shift, or the time rules are not confirmed. A rebuild that surfaces new exceptions
+    is refused too: {'error': 'new_exceptions', 'new': [...]} — the caller keeps the rebuild
+    (commits it, rings the employees) so they can explain before the next attempt.
+    Returns {'ok': True, 'employees': n} or {'error': code}."""
     if not valid_period(period):
         return {"error": "bad_period"}
     if is_closed(conn, period):
@@ -471,10 +564,13 @@ def close_period(conn, period, user):
         return {"error": "not_ended"}
     if bl["pending_requests"]:
         return {"error": "pending_requests"}
-    if bl["pending_ot"]:
-        return {"error": "pending_ot"}
+    for key in ("pending_ot", "young_exceptions", "no_shift", "settings_blocked"):
+        if bl[key]:
+            return {"error": key}
     first, last = period_range(period)
-    build_range(conn, first, last, by=user.get("username"))
+    built = build_range(conn, first, last, by=user.get("username"))
+    if built["new_exceptions"]:
+        return {"error": "new_exceptions", "new": built["new_exceptions"]}
     bl = close_blockers(conn, period)            # the rebuild can surface new overtime
     if bl["pending_ot"]:
         return {"error": "pending_ot"}
@@ -483,11 +579,11 @@ def close_period(conn, period, user):
     conn.execute("DELETE FROM hrm_att_month_totals WHERE period=?", (period,))
     for emp, t in totals.items():
         conn.execute("INSERT INTO hrm_att_month_totals (employee_id, period, worked_days, absent_days, "
-                     "unpaid_leave_days, penalties_days, late_minutes, ot_minutes_json, created_at) "
-                     "VALUES (?,?,?,?,?,?,?,?,?)",
+                     "unpaid_leave_days, penalties_days, late_minutes, early_minutes, ot_minutes_json, created_at) "
+                     "VALUES (?,?,?,?,?,?,?,?,?,?)",
                      (emp, period, str(t["worked_days"]), str(t["absent_days"]), str(t["unpaid_leave_days"]),
-                      str(t["penalties_days"]), int(t["late_minutes"]), json.dumps(t["ot_minutes"], sort_keys=True),
-                      now))
+                      str(t["penalties_days"]), int(t["late_minutes"]), int(t["early_minutes"]),
+                      json.dumps(t["ot_minutes"], sort_keys=True), now))
     if conn.execute("SELECT id FROM hrm_att_periods WHERE period=?", (period,)).fetchone():
         conn.execute("UPDATE hrm_att_periods SET status='closed', closed_by=?, closed_at=? WHERE period=?",
                      (user.get("username"), now, period))

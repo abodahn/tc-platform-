@@ -22,13 +22,18 @@
     <h3 style="margin:0 0 6px">{{ sel }} · {{ tag('hrm.time.per', 'closed' if closed else 'open') }}</h3>
     {% if closed and row %}<p class="muted-s"><span data-i18n="hrm.time.per.closed_by">Closed by</span> {{ row.closed_by or '—' }} · {{ row.closed_at|lt }}</p>{% endif %}
     {% if not closed %}
-      {% if blockers.not_ended or blockers.pending_requests or blockers.pending_ot %}
+      {% if blockers.not_ended or blockers.pending_requests or blockers.pending_ot or blockers.young_exceptions or blockers.no_shift or blockers.settings_blocked %}
       <div class="blocked" role="note"><b data-i18n="hrm.time.per.cannot">Cannot close yet</b>
         <ul style="margin:6px 0 0">
           {% if blockers.not_ended %}<li data-i18n="hrm.time.err.not_ended">The month has not ended yet.</li>{% endif %}
           {% if blockers.pending_requests %}<li><span data-i18n="hrm.time.err.pending_requests">Requests are still waiting for a decision.</span> ({{ blockers.pending_requests }})</li>{% endif %}
           {% if blockers.pending_ot %}<li><span data-i18n="hrm.time.err.pending_ot">Overtime is still waiting for a decision.</span> ({{ blockers.pending_ot }})
             <a href="{{ url_for('hrm_time.overtime', period=sel) }}" data-i18n="hrm.time.nav.overtime">Overtime</a></li>{% endif %}
+          {% if blockers.young_exceptions %}<li><span data-i18n="hrm.time.err.young_exceptions">Some exceptions are too new: the employees have not had time to explain them.</span> ({{ blockers.young_exceptions }})</li>{% endif %}
+          {% if blockers.no_shift %}<li><span data-i18n="hrm.time.err.no_shift">Some employees have working days but no shift, so their absences cannot be detected. Roster them first.</span> ({{ blockers.no_shift }})
+            <a href="{{ url_for('hrm_time.roster') }}" data-i18n="hrm.time.nav.roster">Roster</a></li>{% endif %}
+          {% if blockers.settings_blocked %}<li><span data-i18n="hrm.time.err.settings_blocked">The grace and overtime rules need HR manager confirmation first.</span>
+            <a href="{{ url_for('hrm_time.overtime', period=sel) }}" data-i18n="hrm.time.ot.settings">Rules and rates</a></li>{% endif %}
         </ul></div>
       {% elif can_manage %}
       <form method="post" action="{{ url_for('hrm_time.period_close') }}" class="acts">{{ csrf() }}<input type="hidden" name="period" value="{{ sel }}">
@@ -49,13 +54,13 @@
     <table class="tbl" data-lv-key="hrt-totals">
       <thead><tr><th data-i18n="hrm.time.col.employee">Employee</th><th data-i18n="hrm.time.per.worked">Worked days</th>
         <th data-i18n="hrm.time.per.absent">Absent days</th><th data-i18n="hrm.time.per.unpaid">Unpaid leave days</th>
-        <th data-i18n="hrm.time.col.late">Late (min)</th>
+        <th data-i18n="hrm.time.col.late">Late (min)</th><th data-i18n="hrm.time.col.early">Early (min)</th>
         {% for c in cats %}<th><span data-i18n="hrm.time.ot.{{ c }}">{{ c }}</span> OT</th>{% endfor %}</tr></thead>
       <tbody>
       {% for r in rows %}
       <tr><td data-lv-primary>{{ r.e.employee_code }} · {{ r.e.employee_name }}</td>
         <td>{{ r.worked_days|string|replace('.000', '') }}</td><td>{{ r.absent_days|string|replace('.000', '') }}</td>
-        <td>{{ r.unpaid_leave_days|string|replace('.000', '') }}</td><td>{{ r.late_minutes }}</td>
+        <td>{{ r.unpaid_leave_days|string|replace('.000', '') }}</td><td>{{ r.late_minutes }}</td><td>{{ r.early_minutes or 0 }}</td>
         {% for c in cats %}<td>{{ r.ot_minutes.get(c, 0) }}</td>{% endfor %}</tr>
       {% endfor %}
       </tbody>

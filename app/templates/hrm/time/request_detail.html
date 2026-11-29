@@ -41,6 +41,15 @@
           <p class="muted-s" data-i18n="hrm.time.det.shorten_note">Days already taken cannot be returned here; HR corrects past records.</p>
         </form></details>
       {% endif %}
+      {% if r.kind == 'leave' and r.status == 'approved' and ((mine and r.from_date > today.isoformat()) or can_manage) %}
+      <details class="more"><summary data-i18n="hrm.time.det.revoke">No longer needed? Withdraw this leave</summary>
+        <form method="post" action="{{ url_for('hrm_time.request_revoke', rid=r.id) }}">{{ csrf() }}
+          <div class="forms">
+            <div class="field"><label for="rv-r" data-i18n="hrm.time.new.reason">Reason</label><input id="rv-r" name="reason" maxlength="500" required></div>
+          </div>
+          <div class="acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.time.det.revoke_btn">Withdraw and return all days</button></div>
+        </form></details>
+      {% endif %}
       {% if mine and r.status == 'pending' %}
       <form method="post" action="{{ url_for('hrm_time.request_cancel', rid=r.id) }}" class="acts">{{ csrf() }}
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.time.det.cancel">Cancel this request</button></form>

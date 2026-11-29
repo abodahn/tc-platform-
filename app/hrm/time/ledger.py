@@ -16,6 +16,11 @@ from app.hrm import contracts as k
 REVERSE = ":reverse"
 
 
+def today_year():
+    from .engine import today
+    return today().year
+
+
 def year_balance(conn, emp, lt, year):
     """Days left in the leave year (Decimal): reservations included, carry-over is explicit."""
     rows = conn.execute("SELECT days FROM hrm_leave_ledger WHERE employee_id=? AND leave_type=? AND year=?",
@@ -121,7 +126,7 @@ def accrual_run(conn, year, dry_run=True, employee_ids=None, by=None):
     default counts). Blocked rules are never applied — they are reported."""
     year = int(year)
     types = {r["code"]: dict(r) for r in conn.execute(
-        "SELECT * FROM hrm_leave_types WHERE active=1 AND balance_tracked=1").fetchall()}
+        "SELECT * FROM hrm_leave_types WHERE active=1 AND balance_tracked=1 AND status='confirmed'").fetchall()}
     rules = {}
     for r in conn.execute("SELECT * FROM hrm_leave_rules").fetchall():
         rules.setdefault(r["leave_type"], []).append(dict(r))
@@ -158,11 +163,17 @@ def accrual_run(conn, year, dry_run=True, employee_ids=None, by=None):
 
 def carry_over(conn, year, leave_type, dry_run=True, by=None):
     """Close `year` for one type: the year's remainder is zeroed on 31 Dec and up to the type's
-    carry_max_days re-opens on 1 Jan. Refused while carry_max_days is not set. Idempotent by ref."""
+    carry_max_days re-opens on 1 Jan. Refused while carry_max_days is not set or not confirmed
+    by HR, and for a year that has not ended (it would zero balances still being used).
+    Idempotent by ref."""
     year = int(year)
     lt = conn.execute("SELECT * FROM hrm_leave_types WHERE code=?", (leave_type,)).fetchone()
     if not lt:
         return {"error": "not_found"}
+    if year >= today_year():
+        return {"error": "carry_year_open"}
+    if lt["status"] != "confirmed":
+        return {"error": "type_blocked"}
     if lt["carry_max_days"] in (None, ""):
         return {"error": "carry_unset"}
     cap = k.days(lt["carry_max_days"])

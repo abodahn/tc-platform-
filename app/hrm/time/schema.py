@@ -152,6 +152,8 @@ ALTERS = [
     ("ppl_attendance", "source", "TEXT"),
     ("ppl_attendance", "built_at", "TEXT"),     # set only by the daily build: a later updated_at = a manual edit
     ("ppl_leave", "hrm_request_id", "INTEGER"),
+    ("hrm_overtime", "authorisation", "TEXT"),           # manual OT: pre_approved / after_the_fact
+    ("hrm_att_month_totals", "early_minutes", "INTEGER DEFAULT 0"),   # payroll hand-off (contracts.closed_totals)
 ]
 
 

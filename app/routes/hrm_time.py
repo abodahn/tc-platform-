@@ -82,6 +82,12 @@ def _me_or_none():
     return R.my_employee(current_user())
 
 
+def _is_self(emp_id):
+    """Segregation of duties: T&A never decides about their own employee record."""
+    me = _me_or_none()
+    return bool(me and emp_id is not None and me["id"] == emp_id)
+
+
 # =============================================================================================
 # Self-service
 # =============================================================================================
@@ -207,7 +213,9 @@ def _load_visible(rid):
     conn = get_db()
     try:
         r = R.get_request(conn, rid)
-        if not r or not R.can_see_employee(conn, current_user(), r["employee_id"]):
+        # an active delegate (hrm_delegations) holds the task: they may open what they decide
+        if not r or not (R.can_see_employee(conn, current_user(), r["employee_id"])
+                         or R.open_task_for(current_user(), r["wf_instance_id"])):
             abort(404)                      # someone else's request does not exist for you
         return r
     finally:
@@ -254,6 +262,16 @@ def request_shorten(rid):
     _load_visible(rid)
     err = R.shorten(current_user(), rid, request.form.get("end_date"), request.form.get("reason"))
     flash(_err(err) if err else "hrm.leave.msg.shortened", "error" if err else "success")
+    return redirect(url_for("hrm_time.request_detail", rid=rid))
+
+
+@bp.route("/me/time-requests/<int:rid>/revoke", methods=["POST"])
+@login_required
+@permission_required(*HUB_PERMS)
+def request_revoke(rid):
+    _load_visible(rid)
+    err = R.revoke(current_user(), rid, request.form.get("reason"))
+    flash(_err(err) if err else "hrm.leave.msg.revoked", "error" if err else "success")
     return redirect(url_for("hrm_time.request_detail", rid=rid))
 
 
@@ -407,6 +425,8 @@ def exception_waive(xid):
             abort(404)
         if not reason:
             flash(_err("reason_required"), "error")
+        elif _is_self(x["employee_id"]):
+            flash("hrm.msg.self_approval", "error")
         elif E.is_closed(conn, E.period_of(x["work_date"])):
             flash(_err("period_closed"), "error")
         elif x["status"] not in ("open", "rejected"):
@@ -691,7 +711,7 @@ def devices():
             "ORDER BY b.id DESC LIMIT 20").fetchall()]
         return render_template("hrm/time/devices.html", devs=devs, maps=maps, unmapped=unmapped, batches=batches,
                                emps=E.employees(conn), token_set=bool(os.environ.get("TC_HRM_PUNCH_TOKEN")),
-                               zk_mode=(os.environ.get("TC_HRM_ZK_MODE") or "mock"), active="hrm_time_devices",
+                               zk_mode="mock" if DV.ZKTecoAdapter().mock else "device", active="hrm_time_devices",
                                **_ctx(conn))
     finally:
         conn.close()
@@ -741,6 +761,11 @@ def device_map():
                                                  current_user().get("username")):
             flash(_err("map_failed"), "error")
         else:
+            # the punches stored while unmapped now belong to someone: rebuild those days
+            linked = {(r["employee_id"], r["ts"]) for r in conn.execute(
+                "SELECT employee_id, ts FROM hrm_punches WHERE device_id=? AND device_user=?",
+                (dev["id"], str(f.get("device_user") or "").strip()[:40])).fetchall()}
+            _rebuild_after_ingest(conn, {"days": linked}, current_user().get("username"))
             conn.commit()
             _audit("hrm_time_device_map", f"device {dev['id']} user {f.get('device_user')} -> employee {emp['id']}")
             flash("hrm.time.msg.mapped", "success")
@@ -758,7 +783,7 @@ def _rebuild_after_ingest(conn, c, by):
             if dd <= E.today():
                 days.setdefault(dd, set()).add(emp)
     new = []
-    for d in sorted(days)[-62:]:
+    for d in sorted(days):              # every touched day (a closed month answers 'closed' at once)
         r = E.build_day(conn, d, days[d], by)
         new += r.get("new_exceptions") or []
     R.bell_new_exceptions(conn, new)
@@ -918,11 +943,14 @@ def overtime_decide():
         flash("hrm.msg.reason_required", "error")
         return redirect(url_for("hrm_time.overtime", period=period))
     conn = get_db()
-    n = 0
+    n = mine = 0
     try:
         for i in ids:
             o = conn.execute("SELECT * FROM hrm_overtime WHERE id=?", (i,)).fetchone()
             if not o or o["status"] != "pending" or E.is_closed(conn, E.period_of(o["work_date"])):
+                continue
+            if _is_self(o["employee_id"]):
+                mine += 1
                 continue
             n += conn.execute("UPDATE hrm_overtime SET status=?, decided_by=?, decided_at=?, note=?, updated_at=? "
                               "WHERE id=? AND status='pending'",
@@ -932,7 +960,59 @@ def overtime_decide():
     finally:
         conn.close()
     _audit("hrm_time_ot_" + dec, f"{n} rows {ids[:50]}")
-    flash("hrm.time.msg.ot_decided", "success")
+    flash("hrm.msg.self_approval" if mine else "hrm.time.msg.ot_decided", "error" if mine else "success")
+    return redirect(url_for("hrm_time.overtime", period=period))
+
+
+@bp.route("/time/overtime/record", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def overtime_record():
+    """Record overtime by hand: planned and authorised in advance (pre_approved -> approved now)
+    or reported after the fact (pending, decided like computed OT). A manual row replaces a
+    pending computed one for the same day and category; a decided row stands."""
+    f = request.form
+    emp, d = f.get("employee_id", type=int), E.as_date(f.get("work_date"))
+    cat, auth = f.get("category"), f.get("authorisation")
+    mins, reason = f.get("minutes", type=int), (f.get("reason") or "").strip()[:300]
+    period = E.period_of(d) if d else _period_arg()
+    if not emp or not d or cat not in C.OT_CATEGORIES or auth not in C.OT_AUTH or not mins or not 0 < mins <= 1440:
+        flash(_err("bad_ot"), "error")
+        return redirect(url_for("hrm_time.overtime", period=period))
+    if not reason:
+        flash(_err("reason_required"), "error")
+        return redirect(url_for("hrm_time.overtime", period=period))
+    if _is_self(emp):
+        flash("hrm.msg.self_approval", "error")
+        return redirect(url_for("hrm_time.overtime", period=period))
+    who, now = current_user().get("username"), utcnow()
+    status = "approved" if auth == "pre_approved" else "pending"
+    conn = get_db()
+    try:
+        if not conn.execute("SELECT id FROM prob_employees WHERE id=? AND COALESCE(is_deleted,0)=0", (emp,)).fetchone():
+            abort(404)
+        if E.is_closed(conn, period):
+            flash(_err("period_closed"), "error")
+            return redirect(url_for("hrm_time.overtime", period=period))
+        o = conn.execute("SELECT * FROM hrm_overtime WHERE employee_id=? AND work_date=? AND category=?",
+                         (emp, d.isoformat(), cat)).fetchone()
+        if o and not (o["status"] == "pending" and o["source"] == "computed"):
+            flash(_err("ot_exists"), "error")
+            return redirect(url_for("hrm_time.overtime", period=period))
+        vals = (mins, status, auth, who if status == "approved" else None, now if status == "approved" else None,
+                reason, now)
+        if o:
+            conn.execute("UPDATE hrm_overtime SET minutes=?, status=?, source='manual', authorisation=?, decided_by=?, "
+                         "decided_at=?, note=?, updated_at=? WHERE id=?", vals + (o["id"],))
+        else:
+            conn.execute("INSERT INTO hrm_overtime (minutes, status, source, authorisation, decided_by, decided_at, note, "
+                         "updated_at, employee_id, work_date, category, created_at) VALUES (?,?,'manual',?,?,?,?,?,?,?,?,?)",
+                         vals + (emp, d.isoformat(), cat, now))
+        conn.commit()
+    finally:
+        conn.close()
+    _audit("hrm_time_ot_record", f"employee {emp} {d} {cat} {mins} min {auth}: {reason}")
+    flash("hrm.time.msg.ot_recorded", "success")
     return redirect(url_for("hrm_time.overtime", period=period))
 
 
@@ -953,10 +1033,13 @@ def settings_save():
             _audit("hrm_time_settings_confirm", "time.* settings confirmed")
         else:
             routing_only = {x for x in C.SETTING_KEYS if x in request.form} == {"time.leave_hr_days"}
-            _need(MANAGE, APPROVE) if routing_only else _need(MANAGE)   # the HR routing knob is the HR manager's
+            _need(APPROVE) if routing_only else _need(MANAGE)   # the HR routing knob is the HR manager's
+            hr_mgr = user_has_permission(current_user(), APPROVE)
             changed = []
             for key in C.SETTING_KEYS:
                 if key == "time.settings_status" or key not in request.form:
+                    continue
+                if key == "time.leave_hr_days" and not hr_mgr:     # applied at once: never by T&A
                     continue
                 v = (request.form.get(key) or "").strip()[:20]
                 if v and wf._num(v) is None:
@@ -1021,6 +1104,9 @@ def period_close():
             R.bell_role(conn, "payroll_maker", f"hrm:attclose:{p}", "Attendance month closed for payroll", p,
                         url_for("hrm_time.periods", period=p))
             conn.commit()
+        elif res["error"] == "new_exceptions":     # keep the rebuild: the employees explain first
+            R.bell_new_exceptions(conn, res["new"])
+            conn.commit()
         else:
             conn.rollback()
     except Exception:
@@ -1056,11 +1142,12 @@ def period_csv(period):
     for emp, t in sorted(totals.items(), key=lambda x: str(codes.get(x[0], ("",))[0])):
         c = codes.get(emp, ("", ""))
         rows.append([c[0], c[1], str(t["worked_days"]), str(t["absent_days"]), str(t["unpaid_leave_days"]),
-                     str(t["penalties_days"]), t["late_minutes"]] + [t["ot_minutes"].get(x, 0) for x in C.OT_CATEGORIES])
+                     str(t["penalties_days"]), t["late_minutes"], t.get("early_minutes", 0)]
+                    + [t["ot_minutes"].get(x, 0) for x in C.OT_CATEGORIES])
     _audit("hrm_data_export", f"attendance totals {period}: {len(rows)} rows")
     return _csv(f"attendance_totals_{period}.csv",
                 ["employee_code", "employee_name", "worked_days", "absent_days", "unpaid_leave_days",
-                 "penalties_days", "late_minutes"] + [f"ot_{x}_minutes" for x in C.OT_CATEGORIES], rows)
+                 "penalties_days", "late_minutes", "early_minutes"] + [f"ot_{x}_minutes" for x in C.OT_CATEGORIES], rows)
 
 
 # =============================================================================================
@@ -1293,6 +1380,9 @@ def ledger_adjust():
         if not ok or n is None or n == 0 or abs(n) > 400 or not reason:
             flash(_err("bad_adjust"), "error")
             return _la("ledger", employee_id=emp or None)
+        if _is_self(emp):
+            flash("hrm.msg.self_approval", "error")
+            return _la("ledger", employee_id=emp)
         L.entry(conn, emp, lt, "adjust", str(n), d, "manual:" + reason, current_user().get("username"))
         conn.commit()
     finally:

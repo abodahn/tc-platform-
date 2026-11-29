@@ -233,6 +233,15 @@ with app.app_context():
 
     print("\n== 7. leave: balance, double-apply and overlap ==")
     y = TODAY.year
+    # lane B: entitlement is the HR ledger's (no /people default for a new year) — post a
+    # synthetic HR accrual for the later years the probes book into
+    from app.hrm.time import ledger as _lg
+    c = get_db()
+    for e in (e0, e1):
+        for yy in (y + 1, y + 2):
+            _lg.entry(c, e, "annual", "accrual", "21", f"{yy}-01-01", f"test:accrual:{yy}", "test")
+    c.commit()
+    c.close()
     b = svc.get_balance(e1, "annual", y)
     check("balance auto-creates with the default entitlement",
           b["entitled"] == K.DEFAULT_ENTITLEMENT["annual"], b)

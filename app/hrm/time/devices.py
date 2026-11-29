@@ -9,6 +9,7 @@ import os
 from datetime import datetime, timedelta, timezone
 
 from app.db import utcnow
+from config import Config
 from app.timefmt import TZ
 
 from .engine import local_to_utc
@@ -24,10 +25,13 @@ class DeviceAdapter:
 
 
 class ZKTecoAdapter(DeviceAdapter):
-    """pyzk (`zk` package) on a reachable device. mock=True (or TC_HRM_ZK_MODE=mock, the default)
-    returns a deterministic synthetic day for the device's mapped users instead — no network."""
+    """pyzk (`zk` package) on a reachable device (the default). mock=True (or TC_HRM_ZK_MODE=mock,
+    honoured only outside production) returns a deterministic synthetic day for the device's
+    mapped users instead — no network. Never the default: it would write fabricated days."""
     def __init__(self, mock=None, mapped_users=()):
-        mode = (os.environ.get("TC_HRM_ZK_MODE") or "mock").strip().lower()
+        mode = (os.environ.get("TC_HRM_ZK_MODE") or "device").strip().lower()
+        if Config.IS_PRODUCTION:
+            mode, mock = "device", False
         self.mock = (mode == "mock") if mock is None else mock
         self.mapped_users = list(mapped_users)
 

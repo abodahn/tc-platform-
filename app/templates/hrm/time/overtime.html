@@ -91,6 +91,28 @@
   </form>
 </div>
 
+{% if can_manage and not closed %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.ot.record">Record overtime</h3></div>
+  <form class="panel-pad" method="post" action="{{ url_for('hrm_time.overtime_record') }}">{{ csrf() }}
+    <div class="forms">
+      <div class="field"><label for="r-e" data-i18n="hrm.time.col.employee">Employee</label><select id="r-e" name="employee_id" required><option value=""></option>
+        {% for e in emps %}<option value="{{ e.id }}">{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="r-d" data-i18n="hrm.time.col.date">Date</label><input id="r-d" type="date" name="work_date" required value="{{ today.isoformat() }}"></div>
+      <div class="field"><label for="r-m" data-i18n="hrm.time.col.minutes">Minutes</label><input id="r-m" type="number" name="minutes" min="1" max="1440" required inputmode="numeric"></div>
+      <div class="field"><label for="r-c" data-i18n="hrm.time.col.category">Category</label><select id="r-c" name="category">
+        {% for c in cats %}<option value="{{ c }}" data-i18n="hrm.time.ot.{{ c }}">{{ c }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="r-a" data-i18n="hrm.time.ot.auth">Authorisation</label><select id="r-a" name="authorisation">
+        <option value="pre_approved" data-i18n="hrm.time.ot.auth_pre_approved">Approved in advance</option>
+        <option value="after_the_fact" data-i18n="hrm.time.ot.auth_after_the_fact">Reported after the fact (needs a decision)</option></select></div>
+      <div class="field"><label for="r-r" data-i18n="hrm.time.new.reason">Reason</label><input id="r-r" name="reason" maxlength="300" required></div>
+    </div>
+    <div class="acts"><button class="btn btn-ghost" data-i18n="hrm.time.ot.record_btn">Record</button></div>
+    <p class="muted-s" data-i18n="hrm.time.ot.record_note">A recorded row replaces computed overtime still waiting for the same day and category; a decided row stands. You cannot record your own.</p>
+  </form>
+</div>
+{% endif %}
+
 <div class="panel mt-4">
   <div class="panel-head"><h3 data-i18n="hrm.time.ot.settings">Rules and rates</h3>{{ tag('hrm.time.blk', st.get('time.settings_status') or 'blocked') }}</div>
   <form class="panel-pad" method="post" action="{{ url_for('hrm_time.settings_save') }}">{{ csrf() }}

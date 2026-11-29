@@ -63,7 +63,9 @@ def leave_types(conn, active=True):
 
 def catalogue(conn):
     """The self-service items of this module (the HR product's /catalogue, time & leave part)."""
-    items = [{"kind": "leave", "leave_type": t["code"], "type": t} for t in leave_types(conn) if t["code"] != "other"]
+    # a type HR has not confirmed cannot be requested (validate refuses it): it is not offered
+    items = [{"kind": "leave", "leave_type": t["code"], "type": t} for t in leave_types(conn)
+             if t["code"] != "other" and t["status"] == "confirmed"]
     items += [{"kind": "permission", "leave_type": None, "type": None},
               {"kind": "justification", "leave_type": None, "type": None}]
     return items
@@ -146,6 +148,11 @@ def validate(conn, emp, form, on_behalf=False):
             return None, "end_before_start"
         if (b - a).days + 1 > MAX_DAYS:
             return None, "range_too_long"
+        # a linked exception must be the one these dates cover (it is what the approval clears)
+        if exc and kind == "leave" and not (a <= E.as_date(exc["work_date"]) <= b):
+            return None, "exception_not_found"
+        if exc and kind == "permission" and (E.as_date(exc["work_date"]) != a or exc["kind"] not in ("late", "early_leave")):
+            return None, "exception_not_found"
         # the past is open only to cover an exception, or for HR recording on someone's behalf
         if a < today and not exc and not on_behalf:
             return None, "start_in_past"
@@ -156,10 +163,11 @@ def validate(conn, emp, form, on_behalf=False):
             if a != b:
                 return None, "permission_one_day"
             try:
-                fh, th = E.hhmm(form.get("from_time")), E.hhmm(form.get("to_time"))
+                sh = E.day_plan(conn, a, [emp])[emp["id"]][1]
+                fa, fb = E.interval_on_shift(a, form.get("from_time"), form.get("to_time"), sh)
             except (ValueError, TypeError, AttributeError):
                 return None, "bad_time"
-            m = (th[0] * 60 + th[1]) - (fh[0] * 60 + fh[1])
+            m = int((fb - fa).total_seconds() // 60)
             if m <= 0:
                 return None, "bad_time"
             out["from_time"], out["to_time"], out["minutes"] = form.get("from_time")[:5], form.get("to_time")[:5], m
@@ -169,6 +177,8 @@ def validate(conn, emp, form, on_behalf=False):
             if not lt:
                 return None, "type_unknown"
             lt = dict(lt)
+            if lt["status"] != "confirmed":         # its basis, cap and pay status wait for HR
+                return None, "type_blocked"
             half = 1 if form.get("half_day") in ("1", "on", "true") else 0
             n = count_days(conn, lt, a, b, bool(half))
             if n <= 0:
@@ -290,13 +300,13 @@ def _finish(conn, rid, status, actor):
             conn.execute("UPDATE hrm_time_requests SET ppl_leave_id=? WHERE id=?", (cur.lastrowid, rid))
         if r["kind"] == "justification" and (r["from_time"] or r["to_time"]):
             d = E.as_date(r["from_date"])
+            emps = E.employees(conn, [r["employee_id"]], since=d)
+            sh = E.day_plan(conn, d, emps)[r["employee_id"]][1] if emps else None
             for t in (r["from_time"], r["to_time"]):
-                if t:
-                    h, m = E.hhmm(t)
+                if t:               # a night shift's 06:00 check-out is the next calendar day
                     conn.execute("INSERT OR IGNORE INTO hrm_punches (device_id, device_user, employee_id, ts, source, ref, "
                                  "created_at) VALUES (NULL, ?, ?, ?, 'regularisation', ?, ?)",
-                                 (f"reg:{rid}", r["employee_id"],
-                                  E.local_to_utc(datetime(d.year, d.month, d.day, h, m)), ref, now))
+                                 (f"reg:{rid}", r["employee_id"], E.local_to_utc(E.at_on_shift(d, t, sh)), ref, now))
         if r["exception_id"]:
             conn.execute("UPDATE hrm_att_exceptions SET status='justified', decided_by=?, updated_at=? WHERE id=?",
                          (actor, now, r["exception_id"]))
@@ -424,6 +434,84 @@ def my_work_items(user):
     finally:
         conn.close()
     return out
+
+
+def revoke(user, rid, reason):
+    """Withdraw an APPROVED leave that is no longer needed: every day still held comes back
+    (net of any shorten), the ppl_leave mirror is cancelled and past days are rebuilt.
+    The employee / requester may do it before the first day; T&A (hrm_time_manage) at any
+    time while every month it touches is open. -> error code or None."""
+    reason = (reason or "").strip()[:500]
+    if not reason:
+        return "reason_required"
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT * FROM hrm_time_requests WHERE id=?", (rid,)).fetchone()
+        if not r:
+            return "not_found"
+        r = dict(r)
+        manage = user_has_permission(user, "hrm_time_manage")
+        me = my_employee(user)
+        if not (manage or (me and me["id"] == r["employee_id"]) or r["requested_by"] == user["id"]):
+            return "not_requester"
+        if r["kind"] != "leave" or r["status"] != "approved":
+            return "not_approved"
+        a, b = E.as_date(r["from_date"]), E.as_date(r["to_date"])
+        if a <= E.today() and not manage:
+            return "revoke_started"
+        d = date(a.year, a.month, 1)
+        while d <= b:
+            if E.is_closed(conn, E.period_of(d)):
+                return "period_closed"
+            d = (d + timedelta(days=32)).replace(day=1)
+        held = -sum((Decimal(x["days"]) for x in conn.execute(
+            "SELECT days FROM hrm_leave_ledger WHERE ref=? OR ref LIKE ?", (f"treq:{rid}", f"treq:{rid}:%")).fetchall()),
+            Decimal("0"))
+        if held > 0:
+            L.entry(conn, r["employee_id"], r["leave_type"], "adjust", held, a, f"treq:{rid}:revoke{L.REVERSE}",
+                    user.get("username"))
+        now = utcnow()
+        conn.execute("UPDATE hrm_time_requests SET status='cancelled', updated_at=? WHERE id=? AND status='approved'",
+                     (now, rid))
+        if r["ppl_leave_id"]:
+            conn.execute("UPDATE ppl_leave SET status='cancelled', decided_at=? WHERE id=?", (now, r["ppl_leave_id"]))
+        d = a
+        while d <= min(b, E.today()):
+            E.build_day(conn, d, [r["employee_id"]], user.get("username"))
+            d += timedelta(days=1)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    _audit(user, "hrm_time_request_revoke", f"request {rid}: {held} day(s) back: {reason}")
+    return None
+
+
+def run_daily_build(day=None):
+    """Once per Cairo day (the background pass / cron tick, any worker): rebuild the last
+    DAILY_BUILD_DAYS days for everyone, so a no-show becomes an exception the employee can
+    explain the next morning instead of surfacing at the month close. -> days built (0 = done)."""
+    t = day or E.today()
+    conn = get_db()
+    try:
+        conn.execute("INSERT OR IGNORE INTO hrm_settings (key, value, updated_at, updated_by) VALUES (?, '', ?, 'system')",
+                     (C.DAILY_BUILD_KEY, utcnow()))
+        got = conn.execute("UPDATE hrm_settings SET value=?, updated_at=? WHERE key=? AND COALESCE(value,'')<>?",
+                           (t.isoformat(), utcnow(), C.DAILY_BUILD_KEY, t.isoformat())).rowcount
+        if not got:              # already ran today (or another worker holds it)
+            conn.commit()
+            return 0
+        out = E.build_range(conn, t - timedelta(days=C.DAILY_BUILD_DAYS), t - timedelta(days=1), by="daily")
+        bell_new_exceptions(conn, out["new_exceptions"])
+        conn.commit()            # the claim and the build land together, or neither
+        return out["days"]
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def shorten(user, rid, new_end, reason):
