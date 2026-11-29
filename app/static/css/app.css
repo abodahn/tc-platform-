@@ -1968,15 +1968,29 @@ table.tbl .badge, .nw { white-space: nowrap; }
   .la-facts { display: none; }
 }
 
-/* phones and narrow tablets: a slim black bar on top, the card straight after */
+/* phones and narrow tablets: the floor clips play in a band on top (logo, language,
+   the headline, the scene bars), the card straight after. The band takes whatever
+   height the card leaves, so the page still never scrolls. */
 @media (max-width: 920px) {
-  .login-wrap { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; min-height: 100vh; min-height: 100dvh; overflow: visible; }
-  .login-wrap .login-art { grid-row: 1; grid-column: 1; padding: max(12px, env(safe-area-inset-top)) 16px 12px; }
-  .login-art .la-media, .la-stitch, .la-video, .la-scene { display: none; }
-  .login-art::before { display: none; }
-  .login-art { background: linear-gradient(120deg, var(--lg-ground-2), var(--lg-ground)) !important; }
-  .login-art::after, [dir="rtl"] .login-art::after { background: repeating-linear-gradient(63deg, rgba(255,255,255,.04) 0 1px, transparent 1px 5px); }
-  .login-wrap .login-form-side { grid-row: 2; grid-column: 1; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); place-items: start center; align-content: start; overflow: visible; }
+  .login-wrap { display: flex; flex-direction: column; height: auto; min-height: 100vh; min-height: 100dvh; overflow: visible; }
+  .login-wrap .login-art { flex: 4 1 auto; min-height: 150px; max-height: 42vh;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto 1fr auto auto;
+    align-items: start; gap: 0 12px; padding: max(12px, env(safe-area-inset-top)) 16px 12px; }
+  .login-art .la-top { grid-column: 1; grid-row: 1; align-self: center; }
+  .login-art .la-bot { display: contents; }
+  .login-art .la-bot > * { position: relative; z-index: 4; }
+  .login-art .la-bot > .seg { grid-column: 2; grid-row: 1; align-self: center; }
+  .login-wrap .login-art .la-mid { display: block; grid-column: 1 / -1; grid-row: 3; margin: 0; max-width: none; }
+  .login-art .la-mid .la-kicker, .login-art .la-mid p, .login-art .la-mid .la-facts { display: none; }
+  .login-art h1 { font-size: clamp(22px, 6.4vw, 28px); max-width: 16ch; margin: 0 0 8px; }
+  .login-art .la-scene { grid-column: 1 / -1; grid-row: 4; justify-content: space-between; font-size: 12px; }
+  .login-art .la-scene-name { min-width: 0; text-align: start; }
+  .la-stitch { top: 30%; height: 34%; }
+  .login-art::after, [dir="rtl"] .login-art::after {
+    background: repeating-linear-gradient(63deg, rgba(255,255,255,.035) 0 1px, transparent 1px 5px),
+      radial-gradient(120% 90% at 100% 0%, rgba(237,28,36,.38), transparent 60%),
+      linear-gradient(180deg, rgba(7,8,11,.55) 0%, rgba(7,8,11,.1) 35%, rgba(7,8,11,.55) 70%, rgba(7,8,11,.92) 100%); }
+  .login-wrap .login-form-side { flex: 1 0 auto; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); place-items: start center; align-content: start; overflow: visible; }
   .login-wrap .login-form-side::before { top: 0; bottom: auto; left: 0; right: 0; inset-inline-start: 0; height: 0; width: auto;
     border-inline-start: 0; border-top: 2px dashed var(--thread); }
   .login-wrap .login-form-side::after { display: none; }
@@ -1988,8 +2002,8 @@ table.tbl .badge, .nw { white-space: nowrap; }
   .lc-corner { position: static; justify-content: center; margin-top: 16px; }
 }
 @media (max-width: 920px) and (max-height: 700px) {
-  .login-wrap .login-art .la-mid { display: none; }
-  .login-wrap .login-art { padding-top: max(8px, env(safe-area-inset-top)); padding-bottom: 8px; }
+  .login-wrap .login-art .la-mid, .login-art .la-scene-name { display: none; }
+  .login-wrap .login-art { min-height: 96px; padding-top: max(8px, env(safe-area-inset-top)); padding-bottom: 8px; }
   .login-wrap .login-form-side { padding-top: 12px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   .login-card { padding: 18px 16px 16px; }
   .login-card .field :is(input, select) { height: 42px; }

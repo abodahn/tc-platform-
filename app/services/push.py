@@ -417,7 +417,7 @@ def dispatch_once():
         users = {u["username"]: dict(u) for u in conn.execute(
             "SELECT * FROM users WHERE is_active=1 AND username IN (%s)" % ph,
             tuple(names)).fetchall()}
-        from app.services.bell_scope import visible_where
+        from app.services.bell_scope import visible_where, unread_count
         idph = ",".join("?" * len(fresh))
         by_user = {}
         for name, user in users.items():
@@ -446,6 +446,11 @@ def dispatch_once():
                 # procurement rows are stored in English: pushed in the reader's language
                 from app.approvals.notif_text import localise_rows
                 payloads = [payload_for(r) for r in localise_rows(mine, user["lang_pref"])]
+            # the number on the installed app's icon (iOS home screen, desktop PWAs)
+            if "badge" not in user:
+                user["badge"] = unread_count(conn, user)
+            for p in payloads:
+                p["badge"] = user["badge"]
             work.append((sub, payloads))
         conn.commit()   # end the read transaction: no table locks held during network sends
         for sub, payloads in work:

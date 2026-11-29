@@ -65,13 +65,14 @@
     update();
   }
 
-  // --- sign-in panel: five floor clips cross-faded in turn, wide screens only; never
+  // --- sign-in panel: five floor clips cross-faded in turn (phones play them in the top band); never
   //     under reduced motion or data saver (the poster frame stays the background) ---
   (function () {
     var art = document.querySelector(".login-art[data-scenes]");
     if (!art || !window.matchMedia) return;
-    if (!window.matchMedia("(min-width: 921px) and (prefers-reduced-motion: no-preference)").matches) return;
-    if (navigator.connection && navigator.connection.saveData) return;
+    if (!window.matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
+    var net = navigator.connection;   // phones too, but never on data saver or a 2G line
+    if (net && (net.saveData || /2g/.test(net.effectiveType || ""))) return;
     var scenes;
     try { scenes = JSON.parse(art.getAttribute("data-scenes")); } catch (e) { return; }
     var vids = art.querySelectorAll(".la-video"), bars = art.querySelectorAll(".la-scene-bars i"),
