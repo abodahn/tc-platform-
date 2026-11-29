@@ -1233,6 +1233,11 @@ def search():
                 if fuzzy(f"{t['ticket_no']} {t['machine_code']} {t['description']}"):
                     results.append({"type": "ticket", "name": f"{t['ticket_no']} · {t['machine_code']}",
                                     "sub": "Ticket", "url": url_for("maintenance.ticket_detail", tid=t["id"])})
+        if user_has_permission(user, "maint_approve") and fuzzy(
+                "pre-orders preorder pre-order suggested spare parts predictive "
+                "طلبات مسبقة قطع غيار ön sipariş yedek parça"):
+            results.append({"type": "module", "name": "Suggested pre-orders",
+                            "sub": "Maintenance", "url": url_for("maintenance.preorders")})
         if user_has_permission(user, "proc_view"):
             from app.approvals.guide import t as _gt
             lg = user.get("lang_pref") or "en"
@@ -1443,6 +1448,18 @@ def my_work():
         except Exception:
             pass
 
+    # Suggested spare pre-orders: a count, for the managers who review them.
+    if user_has_permission(user, "maint_approve") and user_has_permission(user, "maint_manage"):
+        try:
+            conn = get_db()
+            try:
+                from app.maintenance import preorders as _po
+                data["preorders_n"] = _po.pending_count(conn)   # cached 10 min per process
+            finally:
+                conn.close()
+        except Exception:
+            pass
+
     if user_has_permission(user, "maint_view"):
         try:
             conn = get_db()
@@ -1532,6 +1549,7 @@ def my_work():
                      + len(data["po_queue"]) + len(data["stuck_postings"])
                      + len(data["pay_queue"]) + len(data["my_prs_action"])
                      + len(data["rev_queue"])
+                     + (1 if data.get("preorders_n") else 0)
                      + len(data.get("agr_queue") or []))
     return render_template("my_work.html", user=user, total_actions=total_actions,
                            active="my_work", today=_date.today().isoformat(),

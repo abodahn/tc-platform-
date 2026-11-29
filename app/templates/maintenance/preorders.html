@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% from "_views.html" import lv_head, lv_bar, lvv %}
+{% block title %}Suggested pre-orders{% endblock %}
+{% block head %}{% include "maintenance/_mobile.html" %}{{ lv_head('mnt-preorders') }}
+<style>
+.pp-sum { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
+.pp-sum b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.pp-how { max-width: 72ch; font-size: 13px; color: var(--muted); margin: 8px 0 0; text-wrap: pretty; }
+.pp-tbl td { vertical-align: top; }
+.pp-tbl .num { font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+.pp-tick { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; margin: -10px -8px; cursor: pointer; }
+.pp-tick input { width: 18px; height: 18px; accent-color: var(--tc-red); }
+.pp-qty { width: 8ch; min-height: 44px; text-align: end; font-variant-numeric: tabular-nums; }
+.pp-sub { display: block; font-size: 12px; color: var(--muted); }
+.pp-late { color: var(--crit); font-weight: 600; }
+.pp-reason { font-size: 12.5px; max-width: 32ch; }
+.pp-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--line); }
+.pp-bar .btn { min-height: 44px; }
+.pp-bar .pp-note { font-size: 12px; color: var(--muted); margin-inline-start: auto; }
+@media (max-width: 767.98px) {
+  .pp-tick { margin: 0; }
+  .pp-reason { max-width: none; }
+  .pp-bar { position: sticky; bottom: 0; z-index: 20; background: var(--panel);
+            padding-bottom: calc(12px + env(safe-area-inset-bottom)); padding-inline-end: 84px;
+            box-shadow: 0 -6px 18px rgba(2,6,23,.08); }
+  .pp-bar .btn { flex: 1 1 auto; justify-content: center; }
+  .pp-bar .pp-note { flex-basis: 100%; margin: 0; }
+}
+</style>
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="nav.maintenance">Maintenance</div>
+    <h1 data-i18n="pp.title">Suggested pre-orders</h1>
+    <div class="sub" data-i18n="pp.sub">Spare parts that high-risk machines used in their past failures — order them before the next one.</div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-pad">
+    <ul class="pp-sum">
+      <li><b>{{ data.at_risk }}</b> <span data-i18n="pp.sum_at_risk">machines at or above</span> <b>{{ '%g'|format(data.threshold) }}%</b> <span data-i18n="pp.sum_risk">failure risk</span></li>
+      <li><b>{{ data.rows|length }}</b> <span data-i18n="pp.sum_rows">suggestions</span></li>
+      <li><b>{{ data.covered }}</b> <span data-i18n="pp.sum_covered">covered by stock or open requests</span></li>
+      {% if data.hidden %}<li><b>{{ data.hidden }}</b> <span data-i18n="pp.sum_hidden">snoozed or dismissed</span></li>{% endif %}
+      {% if data.no_history %}<li><b>{{ data.no_history }}</b> <span data-i18n="pp.sum_no_history">machines with no spare-part history</span></li>{% endif %}
+    </ul>
+    <p class="pp-how" data-i18n="pp.how">Quantities are net of available stock and of every open purchase request for the same part, drafts included, so nothing is ordered twice. Creating a draft never submits it: it opens in Procurement for you to check and send through the normal approvals.</p>
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="pp.list">Suggestions</h3><span class="muted">{{ data.rows|length }}</span></div>
+  {% if data.rows %}
+  {{ lv_bar('mnt-preorders') }}
+  <form method="post" action="{{ url_for('maintenance.preorders_act') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="tbl-wrap">
+      {#- Table views contract (static/js/table-views.js). Quantities only — no money on this page. -#}
+      <table class="tbl pp-tbl" data-lv-key="mnt-preorders"
+             data-lv-groups="machine|Machine|m.machine,part|Spare part|pp.part,basis|Based on|pp.basis"
+             data-lv-order="high,medium,low">
+        <thead><tr>
+          <th data-lv-tableonly="mnt-preorders" data-lv-col="pick"><span class="sr-only" data-i18n="pp.pick">Select</span></th>
+          <th data-lv-col="machine" data-i18n="m.machine">Machine</th>
+          <th data-lv-col="part" data-i18n="pp.part">Spare part</th>
+          <th data-lv-col="qty" class="num" data-i18n="pp.suggested">Suggested qty</th>
+          <th data-lv-col="onhand" class="num" data-i18n="pp.on_hand">On hand</th>
+          <th data-lv-col="onorder" class="num" data-i18n="pp.on_order">Already on order</th>
+          <th data-lv-col="lead" data-i18n="pp.lead">Lead time</th>
+          <th data-lv-col="reason" data-i18n="pp.reason">Why</th>
+        </tr></thead>
+        <tbody>
+        {% for r in data.rows %}
+          {%- set key = r.machine_id ~ ':' ~ r.spare_id -%}
+          <tr data-lv-board="{{ lvv(r.band, r.band, 'm.ai_band_' ~ r.band) }}"
+              data-lv-group-machine="{{ lvv(r.machine_code, r.machine_code) }}"
+              data-lv-group-part="{{ lvv(r.spare_code, r.spare_code) }}"
+              data-lv-group-basis="{{ lvv(r.basis, r.basis, 'pp.basis_' ~ r.basis) }}"
+              data-lv-href="{{ url_for('maintenance.machine_profile', mid=r.machine_id) }}">
+            <td data-lv-tableonly="mnt-preorders"><label class="pp-tick"><input type="checkbox" name="pick" value="{{ key }}" checked>
+              <span class="sr-only">{{ r.machine_code }} {{ r.spare_code }}</span></label></td>
+            <td data-lv-primary><a href="{{ url_for('maintenance.machine_profile', mid=r.machine_id) }}"><b><bdi>{{ r.machine_code }}</bdi></b></a>
+              <span class="badge {{ 'b-critical' if r.band == 'high' else ('b-warning' if r.band == 'medium' else 'b-live') }}"><bdi>{{ r.risk }}%</bdi></span>
+              <span class="pp-sub">{{ r.machine_name or '' }}</span></td>
+            <td data-lv-card><a href="{{ url_for('maintenance.spare_profile', sid=r.spare_id) }}"><bdi>{{ r.spare_code }}</bdi></a>
+              <span class="pp-sub">{{ r.spare_name or '' }}</span></td>
+            <td class="num" data-lv-card>
+              <label class="sr-only" for="q{{ loop.index }}" data-i18n="pp.suggested">Suggested qty</label>
+              <input id="q{{ loop.index }}" class="pp-qty" name="qty_{{ r.machine_id }}_{{ r.spare_id }}" type="number"
+                     inputmode="decimal" min="0.01" step="any" value="{{ '%g'|format(r.suggested) }}">
+              <span class="pp-sub"><bdi>{{ r.uom }}</bdi></span></td>
+            <td class="num"><bdi>{{ '%g'|format(r.on_hand) }}</bdi></td>
+            <td class="num"><bdi>{{ '%g'|format(r.on_order) }}</bdi></td>
+            <td>{% if r.lead_late and r.predicted_days <= 0 %}<span class="pp-late">{{ pp_t('pp.lead_overdue').format(d=r.lead_days) }}</span>
+                {% elif r.lead_late %}<span class="pp-late">{{ pp_t('pp.lead_late').format(d=r.lead_days, p=r.predicted_days) }}</span>
+                {% elif r.lead_days %}{{ pp_t('pp.lead_days').format(d=r.lead_days) }}
+                {% else %}<span class="muted" data-i18n="pp.lead_none">Not set</span>{% endif %}</td>
+            <td class="pp-reason" data-lv-card>{{ pp_t('pp.reason_' ~ r.basis).format(k=r.k, n=r.n) }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="pp-bar">
+      {% if can_draft %}<button class="btn btn-primary" type="submit" name="do" value="draft" data-i18n="pp.draft">Create draft request</button>{% endif %}
+      <button class="btn btn-ghost" type="submit" name="do" value="snooze" data-i18n="pp.snooze">Snooze 7 days</button>
+      <button class="btn btn-ghost" type="submit" name="do" value="dismiss" data-i18n="pp.dismiss">Dismiss</button>
+      <span class="pp-note" data-i18n="{{ 'pp.bar_note' if can_draft else 'pp.bar_note_nodraft' }}">{{ 'Ticked rows become one draft request.' if can_draft else 'Raising the request needs Procurement access.' }}</span>
+    </div>
+  </form>
+  {% else %}
+  <div class="panel-pad muted">
+    {% if not data.at_risk %}<span data-i18n="pp.empty_risk">No machine is at or above the risk threshold right now.</span>
+    {% else %}<span data-i18n="pp.empty_covered">Every part the at-risk machines are likely to need is already in stock or on order.</span>{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

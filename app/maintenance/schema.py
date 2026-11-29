@@ -329,6 +329,14 @@ CREATE TABLE IF NOT EXISTS mnt_ext_map (
     ext_key TEXT UNIQUE NOT NULL, ext_name TEXT, local_value TEXT, notes TEXT,
     is_active INTEGER DEFAULT 1, created_at TEXT
 );
+-- Suggested pre-orders (app/maintenance/preorders.py): a manager snoozed (until) or
+-- dismissed (until the machine fails again) one machine/part suggestion. Latest row wins.
+CREATE TABLE IF NOT EXISTS mnt_preorder_dismissals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id INTEGER, spare_id INTEGER, action TEXT, until TEXT,
+    by_user TEXT, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_mnt_preorder_dis ON mnt_preorder_dismissals(machine_id);
 """
 
 

@@ -116,6 +116,7 @@ NAV = [
         ("maint_stock", "nav.maint_stock", "server", "maintenance.stock", "maint_view", "nav.b_parts"),
         ("maint_requests", "nav.maint_requests", "cart", "maintenance.requests", "maint_view", "nav.b_parts"),
         ("maint_approvals", "nav.maint_approvals", "check", "maintenance.approvals", "maint_approve", "nav.b_parts"),
+        ("maint_preorders", "pp.nav", "sparkles", "maintenance.preorders", "maint_approve", "nav.b_parts"),
         ("maint_machines", "nav.maint_machines", "factory", "maintenance.machines", "maint_view", "nav.b_assets"),
         ("maint_locations", "nav.maint_locations", "map", "maintenance.locations", "maint_view", "nav.b_assets"),
         ("maint_needle", "nav.maint_needle", "wallet", "maintenance.needle_costs", "maint_view", "nav.b_assets"),

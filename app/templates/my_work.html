@@ -174,6 +174,23 @@
   </div>
   {% endif %}
 
+  {# ── Suggested spare pre-orders (predicted failures): one line, a count ── #}
+  {% if preorders_n %}
+  <div class="panel">
+    <div class="panel-head">
+      <h3 data-i18n="pp.title">Suggested pre-orders</h3>
+      <span class="badge-count">{{ preorders_n }}</span>
+    </div>
+    <div class="panel-pad">
+      <a class="row-line" href="{{ url_for('maintenance.preorders') }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;min-height:44px;padding:8px 4px;text-decoration:none;color:inherit">
+        <span><b>{{ preorders_n }}</b> <span data-i18n="pp.mywork_line">spare parts suggested before predicted failures</span></span>
+        <span class="tag" data-i18n="pp.review">Review</span>
+      </a>
+    </div>
+  </div>
+  {% endif %}
+
   {# ── Time & Action slippage: the earliest warning a ship date will move ── #}
   {% if late_milestones %}
   <div class="panel">
@@ -325,7 +342,7 @@
 
 </div>
 
-{% if not (wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or prob_pending or alerts or my_prs or my_tickets or my_pm
+{% if not (wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or preorders_n or prob_pending or alerts or my_prs or my_tickets or my_pm
            or late_milestones or cmp_caps or cmp_expiring
            or recv_queue or store_issue or po_queue or stuck_postings or pay_queue or agr_queue) %}
 <div class="panel"><div class="panel-pad muted" data-i18n="mywork.empty">
