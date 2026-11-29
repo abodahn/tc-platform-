@@ -91,6 +91,53 @@ CREATE INDEX IF NOT EXISTS ix_hrm_deleg_to ON hrm_delegations(to_user_id, active
 CREATE TABLE IF NOT EXISTS hrm_settings (
     key TEXT PRIMARY KEY, value TEXT, updated_at TEXT, updated_by TEXT
 );
+
+-- Cross-lane contracts (who writes / who reads: app/hrm/contracts.py).
+-- Money and day counts are Decimal strings (TEXT); dates are Cairo 'YYYY-MM-DD'.
+CREATE TABLE IF NOT EXISTS hrm_salaries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL, component TEXT NOT NULL,
+    amount TEXT NOT NULL, currency TEXT DEFAULT 'EGP',
+    valid_from TEXT NOT NULL, valid_to TEXT,  -- inclusive; NULL = open-ended
+    change_id INTEGER, source TEXT, created_by TEXT, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_hrm_sal_emp ON hrm_salaries(employee_id, component, valid_from);
+
+CREATE TABLE IF NOT EXISTS hrm_att_periods (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    period TEXT NOT NULL,                    -- 'YYYY-MM'
+    status TEXT DEFAULT 'open',              -- open / closed
+    closed_by TEXT, closed_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_attp_period ON hrm_att_periods(period);
+
+CREATE TABLE IF NOT EXISTS hrm_att_month_totals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL, period TEXT NOT NULL,
+    worked_days TEXT, absent_days TEXT, unpaid_leave_days TEXT, penalties_days TEXT,
+    late_minutes INTEGER DEFAULT 0,
+    ot_minutes_json TEXT,                    -- JSON object: ot category -> minutes
+    created_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_attt_emp ON hrm_att_month_totals(employee_id, period);
+
+CREATE TABLE IF NOT EXISTS hrm_leave_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL, leave_type TEXT NOT NULL, year INTEGER,
+    entry_kind TEXT NOT NULL,                -- accrual / taken / adjust / payout
+    days TEXT NOT NULL,                      -- signed: accrual +, taken/payout -
+    entry_date TEXT NOT NULL, ref TEXT, created_by TEXT, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_hrm_lvl_emp ON hrm_leave_ledger(employee_id, leave_type, entry_date);
+
+CREATE TABLE IF NOT EXISTS hrm_employee_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,                      -- hired / activated / changed / exited
+    effective_date TEXT NOT NULL, ref TEXT, created_by TEXT, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_hrm_evt_emp ON hrm_employee_events(employee_id, effective_date);
+CREATE INDEX IF NOT EXISTS ix_hrm_evt_kind ON hrm_employee_events(kind, effective_date);
 """
 
 # plan 5.3 — HR master data on the existing employee record.

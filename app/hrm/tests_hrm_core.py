@@ -453,8 +453,76 @@ def run():
         r = staff.get("/search?q=Demo%20Cutting")
         check("department search is perm-gated", '"department"' not in r.get_data(as_text=True))
 
+    _contracts(app, emp["HT-1"], emp["HT-2"])
     print("\n%s — %d failure(s)" % ("PASS" if not FAIL else "FAIL", len(FAIL)))
     return 0 if not FAIL else 1
+
+
+def _contracts(app, e1, e2):
+    """Shared lane contracts (app/hrm/contracts.py)."""
+    from decimal import Decimal as D
+    from app.db import get_db
+    from app.hrm import contracts as k
+    with app.app_context():
+        c = get_db()
+        k.set_salary(c, e1, "basic", "5000", "2026-01-01", source="import")
+        k.set_salary(c, e1, "allow_transport", 300, "2026-01-01", source="import")
+        k.set_salary(c, e1, "basic", "5500.005", "2026-07-01", change_id=7, source="change")
+        c.commit()
+        check("salary_on before the raise", k.salary_on(c, e1, "2026-06-30")["basic"]["amount"] == D("5000.00"))
+        s = k.salary_on(c, e1, date(2026, 7, 1))
+        check("salary_on after the raise, ROUND_HALF_UP", s["basic"]["amount"] == D("5500.01"), s)
+        check("salary_on keeps untouched components", s["allow_transport"]["amount"] == D("300.00"))
+        check("salary_on before hire is empty", k.salary_on(c, e1, "2025-12-31") == {})
+        check("set_salary closed the old row the day before",
+              c.execute("SELECT valid_to FROM hrm_salaries WHERE employee_id=? AND component='basic' "
+                        "AND valid_from='2026-01-01'", (e1,)).fetchone()["valid_to"] == "2026-06-30")
+        try:
+            k.set_salary(c, e1, "basic", 1.1, "2026-08-01")
+            check("money refuses float", False)
+        except TypeError:
+            check("money refuses float", True)
+
+        c.execute("INSERT INTO hrm_att_periods (period, status) VALUES ('2026-07', 'open')")
+        c.execute("INSERT INTO hrm_att_month_totals (employee_id, period, worked_days, absent_days, "
+                  "unpaid_leave_days, penalties_days, late_minutes, ot_minutes_json) "
+                  "VALUES (?, '2026-07', '24.5', '1', '0', '0.5', 35, '{\"ot_normal\": 120}')", (e1,))
+        c.commit()
+        check("closed_totals is None while the period is open", k.closed_totals(c, "2026-07") is None)
+        check("closed_totals is None for an unknown period", k.closed_totals(c, "2026-08") is None)
+        c.execute("UPDATE hrm_att_periods SET status='closed', closed_by='ht.ta' WHERE period='2026-07'")
+        c.commit()
+        t = k.closed_totals(c, "2026-07")
+        check("closed_totals after close", t and t[e1]["worked_days"] == D("24.5")
+              and t[e1]["ot_minutes"] == {"ot_normal": 120} and t[e1]["late_minutes"] == 35, t)
+
+        k.leave_entry(c, e1, "annual", "accrual", "21", "2026-01-01")
+        k.leave_entry(c, e1, "annual", "taken", "3", "2026-03-10", ref="leave:1")
+        k.leave_entry(c, e1, "annual", "adjust", "-1.5", "2026-05-01")
+        k.leave_entry(c, e2, "annual", "accrual", "15", "2026-01-01")
+        c.commit()
+        check("leave_balance: accrual - taken + adjust", k.leave_balance(c, e1, "annual", "2026-12-31") == D("16.5"))
+        check("leave_balance honours on_date", k.leave_balance(c, e1, "annual", "2026-02-01") == D("21"))
+        check("leave_balance: other employee / type isolated",
+              k.leave_balance(c, e2, "annual", "2026-12-31") == D("15")
+              and k.leave_balance(c, e1, "sick", "2026-12-31") == 0)
+        k.leave_entry(c, e1, "annual", "payout", "16.5", "2026-12-31", ref="exit:1")
+        check("payout is stored negative", k.leave_balance(c, e1, "annual", "2026-12-31") == 0)
+
+        k.add_event(c, e1, "hired", "2026-01-01", ref="import")
+        k.add_event(c, e1, "exited", "2026-12-31", ref="exit:1")
+        k.add_event(c, e2, "changed", "2026-07-01", ref="change:7")
+        c.commit()
+        check("events by employee", [e["kind"] for e in k.events(c, employee_id=e1)] == ["hired", "exited"])
+        check("events by kind + date range",
+              len(k.events(c, kind="exited", date_from="2026-12-01", date_to="2026-12-31")) == 1
+              and k.events(c, kind="exited", date_to="2026-11-30") == [])
+        try:
+            k.add_event(c, e1, "promoted", "2026-07-01")
+            check("unknown event kind refused", False)
+        except ValueError:
+            check("unknown event kind refused", True)
+        c.close()
 
 
 def U2(app, name):
