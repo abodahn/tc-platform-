@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Onboarding{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.onb.eyebrow">Onboarding</div>
+  <h1 data-i18n="hrm.onb.con.title">Onboarding to day 90</h1>
+  <div class="sub" data-i18n="hrm.onb.con.sub">From the welcome email before day one to the probation decision at day 90.</div>
+</div>
+  {% if can('hrm_onboard_manage') %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_onboard.plan_new') }}" data-i18n="hrm.onb.plan.new">Start a plan</a>{% endif %}
+</div>
+{{ m.onb_tabs('console') }}
+{% if not pol or not pol.confirmed %}<div class="hrm-note" data-i18n="hrm.onb.ind.unconfirmed">The induction policy (validity, pass mark, grace days) is not confirmed by HR yet.</div>{% endif %}
+<div class="grid cols-4">
+  <a class="kpi kpi-link" href="{{ url_for('hrm_onboard.plans', status='active') }}" style="text-decoration:none;color:inherit"><div class="kval">{{ d.active }}</div><div class="klabel" data-i18n="hrm.onb.con.active">Active plans</div></a>
+  <div class="kpi"><div class="kval">{{ d.avg_progress }}%</div><div class="klabel" data-i18n="hrm.onb.con.progress">Average checklist done</div></div>
+  <div class="kpi {{ 'warn' if d.overdue_tasks }}"><div class="kval">{{ d.overdue_tasks }}</div><div class="klabel" data-i18n="hrm.onb.con.overdue">Overdue checklist lines</div></div>
+  <a class="kpi kpi-link" href="{{ url_for('hrm_onboard.induction') }}" style="text-decoration:none;color:inherit"><div class="kval">{{ due|length }}</div><div class="klabel" data-i18n="hrm.onb.con.induction_due">Waiting for induction</div></a>
+</div>
+<div class="grid cols-2 hrm-sec">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.con.upcoming">Starting soon</h3></div>
+    <div class="panel-pad">{% for p in d.upcoming %}
+      <a href="{{ url_for('hrm_onboard.plan', pid=p.id) }}" class="flex gap center wrap" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2);min-height:40px">
+        <span><b>{{ p.employee_name }}</b> · {{ p.designation or '—' }}</span><span class="tag">{{ p.start_date }}</span></a>
+      {% else %}{{ m.empty('hrm.onb.con.none_upcoming', 'Nobody is due to start.') }}{% endfor %}</div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.con.day90">Day 90 within a week</h3></div>
+    <div class="panel-pad">{% for p in d.day90_soon %}
+      <a href="{{ url_for('hrm_onboard.plan', pid=p.id) }}" class="flex gap center wrap" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2);min-height:40px">
+        <span><b>{{ p.employee_name }}</b></span><span>{{ p.day90_date }}{% if not p.probation_case_id %} <span class="tag hrm-bad" data-i18n="hrm.onb.con.form_due">Form not sent</span>{% endif %}</span></a>
+      {% else %}{{ m.empty('hrm.onb.con.none_day90', 'No probation decision is due this week.') }}{% endfor %}</div></div>
+</div>
+<div class="panel hrm-sec"><div class="panel-head"><h3 data-i18n="hrm.onb.con.outcomes">Probation outcomes</h3></div>
+  <div class="panel-pad"><dl class="hrm-dl">
+    {% for k in ('confirmed', 'dismissed') %}<dt>{{ m.st(k, 'onb') }}</dt><dd>{{ d.outcomes.get(k, 0) }}</dd>{% endfor %}</dl></div></div>
+{% endblock %}

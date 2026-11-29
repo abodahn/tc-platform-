@@ -1412,6 +1412,13 @@ def init_db():
         except Exception:
             conn.rollback()
         # --- end HR lane A ---
+        # ---- HR lane D: recruitment + onboarding tables (after app.hrm.schema) ----
+        for _mod in ("app.hrm.recruit.schema", "app.hrm.onboard.schema"):
+            try:
+                __import__(_mod, fromlist=["create_and_seed"]).create_and_seed(conn)
+            except Exception:
+                conn.rollback()
+        # ---- end lane D ----
         # PostgreSQL REAL is float4 (~7 significant digits): 500000.01 was stored as
         # 500000.0, enough to slip a value threshold. Widen every REAL column to
         # DOUBLE PRECISION using a text cast to keep the value the user saw (shortest

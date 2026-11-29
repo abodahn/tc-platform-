@@ -239,6 +239,26 @@ for _sec in NAV:
         _i = next(n for n, it in enumerate(_sec["items"]) if it[0] == "hrm_hub") + 1
         _sec["items"][_i:_i] = _HRA_ITEMS
 # --- end HR lane A ---
+# ---- HR lane D: recruitment + onboarding entries, placed before the probation band ----
+for _sec in NAV:
+    if _sec["section"] == "nav.hr":
+        _at = next((n for n, it in enumerate(_sec["items"]) if it[0] == "prob_dashboard"), len(_sec["items"]))
+        _sec["items"][_at:_at] = [
+            ("hrm_rec", "hrm.rec.nav.home", "report", "hrm_recruit.analytics", "hrm_recruit_view", "hrm.rec.band"),
+            ("hrm_rec_req", "hrm.rec.nav.requisitions", "check", "hrm_recruit.requisitions", "hrm_recruit_view", "hrm.rec.band"),
+            ("hrm_rec_cand", "hrm.rec.nav.candidates", "users", "hrm_recruit.candidates", "hrm_recruit_view", "hrm.rec.band"),
+            ("hrm_rec_board", "hrm.rec.nav.board", "grid", "hrm_recruit.board", "hrm_recruit_view", "hrm.rec.band"),
+            ("hrm_rec_iv", "hrm.rec.nav.interviews", "clock", "hrm_recruit.interviews", "hrm_recruit_view", "hrm.rec.band"),
+            ("hrm_rec_off", "hrm.rec.nav.offers", "report", "hrm_recruit.offers", "hrm_recruit_view", "hrm.rec.band"),
+            ("hrm_onb", "hrm.onb.nav.home", "trend", "hrm_onboard.console", "hrm_onboard_view", "hrm.onb.band"),
+            ("hrm_onb_plans", "hrm.onb.nav.plans", "check", "hrm_onboard.plans", "hrm_onboard_view", "hrm.onb.band"),
+            ("hrm_onb_ind", "hrm.onb.nav.induction", "users", "hrm_onboard.induction", "hrm_onboard_view", "hrm.onb.band"),
+            ("hrm_onb_mine", "hrm.onb.nav.mine", "check", "hrm_onboard.mine", "hrm_self", "hrm.onb.band"),
+            # line managers (no HR role): shown only to a reporting-line manager (routes.main hides them otherwise)
+            ("hrm_rec_mine", "hrm.rec.nav.my_requisitions", "check", "hrm_recruit.requisitions", "hrm_self", "hrm.rec.band"),
+            ("hrm_onb_hires", "hrm.onb.nav.my_hires", "users", "hrm_onboard.plans", "hrm_self", "hrm.onb.band"),
+        ]
+# ---- end lane D ----
 
 # Modules that are still placeholders (a "coming soon" landing page, not built
 # out). Hidden from the sidebar for EVERYONE, admins included — six dead entries

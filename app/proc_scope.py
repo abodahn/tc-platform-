@@ -67,6 +67,12 @@ _OK_BLUEPRINTS = frozenset({"approvals", "proc_aging", "proc_bottleneck", "repor
 _OK_BLUEPRINTS = _OK_BLUEPRINTS | {"hrm_core", "hrm_changes", "hrm_exit"}
 NAV_KEYS = NAV_KEYS | {"hrm_me"}
 # --- end HR lane A ---
+# ---- HR lane D: recruitment + onboarding pages carry their own permission checks ----
+_OK_BLUEPRINTS = _OK_BLUEPRINTS | {"hrm_recruit", "hrm_onboard"}
+# a line manager raises requisitions / follows their new hires; a new joiner sees their own plan
+# (each entry still needs its own permission, and routes.main hides the manager ones from non-managers)
+NAV_KEYS = NAV_KEYS | {"hrm_rec_mine", "hrm_onb_hires", "hrm_onb_mine"}
+# ---- end lane D ----
 _OK_ENDPOINTS = frozenset({
     "static", "api.health", "main.service_worker", "main.my_work", "main.search",
     "main.notifications_feed", "main.mark_notifications_read", "main.prefs",

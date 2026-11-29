@@ -427,14 +427,23 @@ def run():
               and wf.state(i8b)["open_tasks"][0]["step_key"] == "update_record")
         check("the inbox cannot write context outside the step's flags",
               wf.state(i8b)["context"]["change_pct"] == 25, wf.state(i8b)["context"])
-        i12 = wf.start("p11_requisition", "requisition", 3, U2(app, "ht.mgr"), {})["id"]
+        # HR lane D: P1.1-P1.4 steps are acted on their record page (their gates), so the inbox
+        # flags are exercised on P2.2 'exception', and P1.1 is checked to be refused here
+        i12 = wf.start("p22_attendance", "employee", emp["HT-1"], U2(app, "ht.mgr"), {})["id"]
         tid = wf.state(i12)["open_tasks"][0]["id"]
-        r = client("ht.rec").get("/hr/approvals")
-        check("the inbox shows the step's yes/no flag", 'data-i18n="hrm.flag.match"' in r.get_data(as_text=True))
-        client("ht.rec").post(f"/hr/approvals/{tid}", data={"_csrf": "tok", "decision": "approve",
-                                                            "sets": "match", "match": "1"})
-        check("a ticked flag from the inbox reaches the engine (P1.1 match ends it)",
-              wf.state(i12)["status"] == "completed", wf.state(i12))
+        r = client("ht.ta").get("/hr/approvals")
+        check("the inbox shows the step's yes/no flag", 'data-i18n="hrm.flag.exception"' in r.get_data(as_text=True))
+        client("ht.ta").post(f"/hr/approvals/{tid}", data={"_csrf": "tok", "decision": "approve",
+                                                           "sets": "exception", "exception": "1"})
+        check("a ticked flag from the inbox reaches the engine (P2.2 exception -> justification)",
+              wf.state(i12)["context"].get("exception") is True
+              and wf.state(i12)["current_step"] == "justification", wf.state(i12))
+        i13 = wf.start("p11_requisition", "requisition", 3, U2(app, "ht.mgr"), {})["id"]
+        t13 = wf.state(i13)["open_tasks"][0]["id"]
+        r = client("ht.rec").post(f"/hr/approvals/{t13}", data={"_csrf": "tok", "decision": "approve",
+                                                                "sets": "match", "match": "1"})
+        check("the inbox refuses P1.1 (acted on the requisition page)", r.status_code == 302
+              and wf.state(i13)["status"] == "open", wf.state(i13))
         r = client("ht.fm").post(f"/hr/approvals/{tid}", data={"decision": "approve"})
         check("POST without CSRF is refused", r.status_code in (400, 403), r.status_code)
         check("/my-work lists HR tasks", "hrm.mywork.tasks" in client("ht.pers").get("/my-work").get_data(as_text=True))

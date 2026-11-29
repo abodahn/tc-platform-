@@ -65,6 +65,18 @@ _HRA_LINKS = {
 HUB_SECTIONS = [(k, i, (0 if k in ("self", "team", "people") else ph), _HRA_LINKS.get(k, []) + links)
                 for k, i, ph, links in HUB_SECTIONS]
 # --- end HR lane A ---
+# ---- HR lane D: recruitment (phase 5) + onboarding (phase 6) links on the hub ----
+for _row in HUB_SECTIONS:
+    if _row[0] == "recruit":
+        _row[3][:0] = [("hrm.rec.nav.home", "hrm_recruit.analytics", "hrm_recruit_view"),
+                       ("hrm.rec.nav.requisitions", "hrm_recruit.requisitions", "hrm_recruit_view"),
+                       ("hrm.rec.nav.board", "hrm_recruit.board", "hrm_recruit_view"),
+                       ("hrm.rec.nav.my_interviews", "hrm_recruit.interviews", "hrm_self")]
+    elif _row[0] == "onboard":
+        _row[3][:0] = [("hrm.onb.nav.home", "hrm_onboard.console", "hrm_onboard_view"),
+                       ("hrm.onb.nav.plans", "hrm_onboard.plans", "hrm_onboard_view"),
+                       ("hrm.onb.nav.mine", "hrm_onboard.mine", "hrm_self")]
+# ---- end lane D ----
 
 _ERR = {"not_found": "hrm.msg.not_found", "closed": "hrm.msg.closed",
         "not_assignee": "hrm.msg.not_assignee", "self_approval": "hrm.msg.self_approval",
@@ -93,14 +105,26 @@ def hub():
 @permission_required(*HUB_PERMS)
 def approvals():
     from app.db import utcnow
-    return render_template("hrm/approvals.html", tasks=wf.pending_for(current_user()),
-                           now=utcnow(), active="hrm_hub")
+    tasks = wf.pending_for(current_user())
+    # ---- HR lane D: recruitment / onboarding steps open on their own page ----
+    from app.hrm.recruit.common import record_url
+    for t in tasks:
+        t["open_url"] = record_url(t)
+    # ---- end lane D ----
+    return render_template("hrm/approvals.html", tasks=tasks, now=utcnow(), active="hrm_hub")
 
 
 @bp.route("/approvals/<int:task_id>", methods=["POST"])
 @login_required
 @permission_required(*HUB_PERMS)
 def approvals_act(task_id):
+    # ---- HR lane D: P1.1-P1.4 are acted on their record page, never here (it would skip their gates) ----
+    from app.hrm.recruit.common import task_record_url
+    url = task_record_url(task_id)
+    if url:
+        flash("hrm.rec.wf.use_record", "error")
+        return redirect(url)
+    # ---- end lane D ----
     # the step's own yes/no flags (an unticked box posts nothing = no); act() takes only the step's `sets`
     data = {k: k in request.form for k in request.form.getlist("sets")}
     res = wf.act(task_id, current_user(), request.form.get("decision"), request.form.get("reason"), data)

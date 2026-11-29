@@ -305,6 +305,12 @@ def create_app():
     from app.routes.hrm_pay import bp as hrm_pay_bp
     app.register_blueprint(hrm_pay_bp)
     # --- end lane C ---
+    # ---- HR lane D: recruitment (/hr/recruit) + onboarding (/hr/onboarding, /hr/me/onboarding) ----
+    from app.routes.hrm_recruit import bp as hrm_recruit_bp
+    from app.routes.hrm_onboard import bp as hrm_onboard_bp
+    app.register_blueprint(hrm_recruit_bp)
+    app.register_blueprint(hrm_onboard_bp)
+    # ---- end lane D ----
     # /api/lookup — type-ahead sources behind the searchable dropdowns.
     app.register_blueprint(lookup_bp)
 

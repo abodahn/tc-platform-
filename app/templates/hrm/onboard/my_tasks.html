@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}My onboarding tasks{% endblock %}
+{% set back_parent = url_for('main.my_work') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.onb.eyebrow">Onboarding</div>
+  <h1 data-i18n="hrm.onb.tab.tasks">My tasks</h1>
+  <div class="sub" data-i18n="hrm.onb.tasks.sub">Checklist lines waiting for you: for your role, or as a hiring manager or buddy.</div>
+</div></div>
+{{ m.onb_tabs('tasks') }}
+<div class="panel"><div class="panel-pad">
+  {% for t in rows %}
+  <div class="hrm-step">
+    <div class="flex gap center wrap" style="justify-content:space-between">
+      <span><b>{{ m.loc(t.title_en, t.title_ar, t.title_tr) }}</b> · <a href="{{ url_for('hrm_onboard.plan', pid=t.plan_id) }}">{{ t.employee_name }}</a></span>
+      <span class="muted" style="font-size:13px"><span data-i18n="hrm.onb.ph.{{ t.phase }}">{{ t.phase|replace('_', ' ') }}</span> · {{ t.due_date }}
+        {% if t.due_date and t.due_date < today %}<span class="tag hrm-bad" data-i18n="hrm.onb.f.overdue">Overdue</span>{% endif %}</span></div>
+    <form method="post" action="{{ url_for('hrm_onboard.plan_post', pid=t.plan_id, what='task') }}" class="hrm-acts">{{ m.csrf() }}
+      <input type="hidden" name="task_id" value="{{ t.id }}"><input type="hidden" name="next" value="/hr/onboarding/tasks">
+      <button class="btn btn-primary btn-sm" name="done" value="1" data-i18n="hrm.onb.f.done">Done</button>
+      <input name="note" maxlength="500" aria-label="Note" data-i18n-ph="hrm.onb.f.na_ph" placeholder="Note (required for not applicable)">
+      <button class="btn btn-ghost btn-sm" name="done" value="na" data-i18n="hrm.onb.f.na">Not applicable</button></form>
+  </div>
+  {% else %}{{ m.empty('hrm.onb.tasks.empty', 'Nothing is waiting for you.') }}{% endfor %}
+</div></div>
+{% endblock %}

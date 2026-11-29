@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Onboarding templates{% endblock %}
+{% set back_parent = url_for('hrm_onboard.console') %}
+{% set mgr = can('hrm_onboard_manage') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.onb.eyebrow">Onboarding</div>
+  <h1 data-i18n="hrm.onb.tab.templates">Templates</h1>
+  <div class="sub" data-i18n="hrm.onb.tpl.sub">Checklists in the five phases: before day one, day one, week one, months one and two, the last week before day 90.</div>
+</div></div>
+{{ m.onb_tabs('templates') }}
+<div class="panel">
+  <table class="tbl" data-lv-key="hrm-tpl">
+    <thead><tr><th data-i18n="hrm.rec.f.code">Code</th><th data-i18n="hrm.rec.f.name">Name</th><th data-i18n="hrm.onb.tpl.lines">Lines</th><th data-i18n="hrm.rec.f.status">Status</th></tr></thead>
+    <tbody>{% for t in rows %}
+      <tr data-lv-href="{{ url_for('hrm_onboard.template', tid=t.id) }}"><td>{{ t.code }}</td>
+        <td data-lv-primary><a href="{{ url_for('hrm_onboard.template', tid=t.id) }}">{{ m.loc(t.name_en, t.name_ar, t.name_tr) }}</a></td>
+        <td>{{ t.tasks }}</td><td>{% if t.is_default %}<span class="tag hrm-ok" data-i18n="hrm.onb.tpl.default">Default</span>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="4">{{ m.empty('hrm.onb.tpl.empty', 'No templates.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+<div class="grid cols-2 hrm-sec">
+  {% if mgr %}
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.tpl.add">New template</h3></div>
+    <form method="post" class="panel-pad">{{ m.csrf() }}
+      <div class="hrm-form">
+        <div class="field"><label for="t_code" data-i18n="hrm.rec.f.code">Code</label><input id="t_code" name="code" maxlength="20" required></div>
+        <div class="field"><label for="t_en" data-i18n="hrm.rec.f.name">Name</label><input id="t_en" name="name_en" maxlength="160" required></div>
+        <div class="field"><label for="t_ar" data-i18n="hrm.rec.f.name_ar">Name (Arabic)</label><input id="t_ar" name="name_ar" maxlength="160" dir="rtl"></div>
+        <div class="field"><label for="t_tr" data-i18n="hrm.rec.f.name_tr">Name (Turkish)</label><input id="t_tr" name="name_tr" maxlength="160"></div>
+        <div class="field"><label for="t_copy" data-i18n="hrm.onb.tpl.copy">Copy lines from</label>
+          <select id="t_copy" name="copy_from"><option value=""></option>{% for t in rows %}<option value="{{ t.id }}">{{ t.code }}</option>{% endfor %}</select></div>
+      </div>
+      <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.save">Save</button></form></div>
+  {% endif %}
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.tpl.settings">Email settings</h3></div>
+    {% if not st.onb_documents_ar and not st.onb_documents_en %}<div class="panel-pad" style="padding-bottom:0"><div class="hrm-note" data-i18n="hrm.onb.tpl.docs_missing">HR must set the documents list before the welcome email is useful.</div></div>{% endif %}
+    {% if mgr %}
+    <form method="post" class="panel-pad">{{ m.csrf() }}<input type="hidden" name="settings" value="1">
+      <div class="field"><label for="d_ar" data-i18n="hrm.onb.tpl.docs_ar">Documents list (Arabic)</label><textarea id="d_ar" name="onb_documents_ar" dir="rtl" maxlength="3000">{{ st.onb_documents_ar }}</textarea></div>
+      <div class="field"><label for="d_en" data-i18n="hrm.onb.tpl.docs_en">Documents list (English)</label><textarea id="d_en" name="onb_documents_en" maxlength="3000">{{ st.onb_documents_en }}</textarea></div>
+      <div class="field"><label for="tr_mail" data-i18n="hrm.onb.tpl.transport_email">Transportation team email</label><input id="tr_mail" name="onb_transport_email" type="email" maxlength="160" value="{{ st.onb_transport_email }}"></div>
+      <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.save">Save</button></form>
+    {% else %}<div class="panel-pad"><dl class="hrm-dl"><dt data-i18n="hrm.onb.tpl.transport_email">Transportation team email</dt><dd>{{ st.onb_transport_email or '—' }}</dd></dl></div>{% endif %}
+  </div>
+</div>
+{% endblock %}

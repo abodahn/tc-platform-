@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Vacancies{% endblock %}
+{% set back_parent = url_for('hrm_recruit.analytics') %}
+{% block head %}{{ m.style() }}{{ lv_head('hrm-vac') }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.vac.title">Vacancies</h1>
+  <div class="sub" data-i18n="hrm.rec.vac.sub">Openings from approved requisitions, where they are published and how many candidates are in play.</div>
+</div></div>
+{{ m.rec_tabs('vacancies') }}
+<form method="get" class="hrm-acts" style="margin-bottom:12px">
+  <div class="field" style="margin:0;min-width:200px"><label for="status" class="sr-only" data-i18n="hrm.rec.f.status">Status</label>
+    <select id="status" name="status" onchange="this.form.submit()"><option value="" data-i18n="hrm.rec.f.all">All</option>
+      {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s == status }} data-i18n="hrm.rec.st.{{ s }}">{{ s|replace('_', ' ') }}</option>{% endfor %}</select></div>
+  <noscript><button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.show">Show</button></noscript>
+</form>
+<div class="panel">
+  {{ lv_bar('hrm-vac') }}
+  <table class="tbl" data-lv-key="hrm-vac">
+    <thead><tr><th data-i18n="hrm.rec.f.ref">Ref</th><th data-i18n="hrm.rec.f.position">Position</th>
+      <th data-i18n="hrm.rec.f.department">Department</th><th data-i18n="hrm.rec.req.one">Requisition</th>
+      <th data-i18n="hrm.rec.vac.filled">Filled</th><th data-i18n="hrm.rec.vac.active_apps">Active applicants</th>
+      <th data-i18n="hrm.rec.f.status">Status</th></tr></thead>
+    <tbody>
+    {% for v in rows %}
+    <tr data-lv-board="{{ v.status }}|{{ v.status }}|hrm.rec.st.{{ v.status }}" data-lv-href="{{ url_for('hrm_recruit.vacancy', vid=v.id) }}">
+      <td data-lv-primary><a href="{{ url_for('hrm_recruit.vacancy', vid=v.id) }}">{{ v.ref }}</a></td>
+      <td>{{ v.title_en }}{% if v.is_internal %} <span class="tag" data-i18n="hrm.rec.vac.internal">Internal only</span>{% endif %}</td>
+      <td>{{ v.dept_name or '—' }}</td><td>{{ v.req_ref or '—' }}</td>
+      <td>{{ v.filled or 0 }}/{{ v.openings }}</td><td>{{ v.active_apps }}</td><td>{{ m.st(v.status) }}</td>
+    </tr>
+    {% else %}<tr><td colspan="7">{{ m.empty('hrm.rec.vac.empty', 'No vacancy opened yet.') }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

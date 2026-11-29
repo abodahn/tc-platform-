@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}{{ o.ref }}{% endblock %}
+{% set back_parent = url_for('hrm_recruit.offers') %}
+{% set mgr = can('hrm_recruit_manage') %}
+{% set appr = can('hrm_recruit_approve') %}
+{% set amt = can('hrm_pay_amounts_view') %}
+{% set act = url_for('hrm_recruit.offer_post', oid=o.id, what='X') %}
+{% set outstanding = o.checks|selectattr('required')|rejectattr('status', 'in', ['passed', 'waived'])|list %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow"><span data-i18n="hrm.rec.off.one">Offer</span> · {{ o.ref }} v{{ o.version }}</div>
+  <h1>{{ o.full_name }}</h1>
+  <div class="sub">{{ o.position or '—' }} · <a href="{{ url_for('hrm_recruit.application', aid=o.application_id) }}">{{ o.app_ref }}</a> · {{ m.st(o.status) }}</div>
+</div></div>
+{% if o.employee_id %}<div class="hrm-note"><span data-i18n="hrm.rec.off.draft_employee">A draft employee file was opened and onboarding started.</span>
+  <a href="{{ url_for('hrm_onboard.plans') }}" data-i18n="hrm.onb.tab.plans">Plans</a></div>{% endif %}
+
+<div class="grid cols-2">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.off.terms">Terms</h3></div>
+    <div class="panel-pad"><dl class="hrm-dl">
+      <dt data-i18n="hrm.rec.f.employment_type">Employment type</dt><dd data-i18n="hrm.rec.et.{{ o.employment_type }}">{{ (o.employment_type or '')|replace('_', ' ') }}</dd>
+      <dt data-i18n="hrm.rec.off.joining">Joining date</dt><dd>{{ o.joining_date or '—' }}</dd>
+      <dt data-i18n="hrm.rec.off.probation">Probation (months)</dt><dd>{{ o.probation_months }}</dd>
+      <dt data-i18n="hrm.rec.off.valid_until">Valid until</dt><dd>{{ o.valid_until or '—' }}</dd>
+      {% if amt %}
+      <dt data-i18n="hrm.rec.off.basic">Basic salary</dt><dd>{{ o.basic_salary or '—' }} {{ o.currency }}</dd>
+      <dt data-i18n="hrm.rec.off.allowances">Allowances</dt><dd>{{ o.allowances or '—' }}</dd>
+      <dt data-i18n="hrm.rec.off.band">Grade band</dt><dd>{{ o.band_min or '—' }} – {{ o.band_max or '—' }}</dd>
+      {% if o.exception_reason %}<dt data-i18n="hrm.rec.off.exception">Band exception</dt><dd>{{ o.exception_reason }}</dd>{% endif %}
+      {% else %}<dt data-i18n="hrm.rec.off.basic">Basic salary</dt><dd class="muted" data-i18n="hrm.rec.f.hidden">Hidden</dd>{% endif %}
+      <dt data-i18n="hrm.rec.off.conditions">Conditions</dt><dd>{{ o.conditions or '—' }}</dd>
+      <dt data-i18n="hrm.rec.off.approved">Approved</dt><dd>{{ o.approved_at|lt if o.approved_at else '—' }}</dd>
+      <dt data-i18n="hrm.rec.off.sent">Sent</dt><dd>{{ o.sent_at|lt if o.sent_at else '—' }}</dd>
+      <dt data-i18n="hrm.rec.off.answered">Answered</dt><dd>{{ o.responded_at|lt if o.responded_at else '—' }}</dd>
+    </dl></div></div>
+
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.f.actions">Actions</h3></div>
+    <div class="panel-pad">
+      {% if o.status == 'draft' and mgr %}
+      <form method="post" action="{{ act|replace('X', 'submit') }}">{{ m.csrf() }}
+        <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.off.submit">Send for approval</button></form>
+      {% elif o.status == 'hr_review' and appr %}
+      <form method="post" action="{{ act|replace('X', 'approve') }}">{{ m.csrf() }}
+        {% if amt %}<div class="hrm-form">
+          <div class="field"><label for="a_bs" data-i18n="hrm.rec.off.basic">Basic salary</label><input id="a_bs" name="basic_salary" inputmode="decimal" value="{{ o.basic_salary or '' }}"></div>
+          <div class="field"><label for="a_al" data-i18n="hrm.rec.off.allowances">Allowances</label><input id="a_al" name="allowances" inputmode="decimal" value="{{ o.allowances or '' }}"></div>
+          <div class="field"><label for="a_bmin" data-i18n="hrm.rec.off.band_min">Grade band from</label><input id="a_bmin" name="band_min" inputmode="decimal" value="{{ o.band_min or '' }}"></div>
+          <div class="field"><label for="a_bmax" data-i18n="hrm.rec.off.band_max">Grade band to</label><input id="a_bmax" name="band_max" inputmode="decimal" value="{{ o.band_max or '' }}"></div></div>{% endif %}
+        <div class="field"><label for="a_exc" data-i18n="hrm.rec.off.exception">Band exception</label>
+          <input id="a_exc" name="exception_reason" maxlength="1000" data-i18n-ph="hrm.rec.off.exception_ph" placeholder="Required when the salary is outside the band"></div>
+        <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.wf.approve">Approve</button></form>
+      <form method="post" action="{{ act|replace('X', 'return') }}" class="hrm-acts hrm-sec">{{ m.csrf() }}
+        <input name="reason" maxlength="500" required aria-label="Reason" data-i18n-ph="hrm.rec.f.reason" placeholder="Reason">
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.off.return">Return to draft</button></form>
+      {% elif o.status == 'approved' and mgr %}
+      <form method="post" action="{{ act|replace('X', 'send') }}">{{ m.csrf() }}
+        {% if outstanding %}<div class="field"><label for="s_ov" data-i18n="hrm.rec.off.override">Override open checks (approvers only)</label>
+          <input id="s_ov" name="override_reason" maxlength="500"></div>{% endif %}
+        <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.off.send">Send offer email</button></form>
+      {% elif o.status == 'sent' and mgr %}
+      <form method="post" action="{{ act|replace('X', 'accept') }}">{{ m.csrf() }}
+        {% if outstanding %}<div class="field"><label for="c_ov" data-i18n="hrm.rec.off.override">Override open checks (approvers only)</label>
+          <input id="c_ov" name="override_reason" maxlength="500"></div>{% endif %}
+        <div class="field"><label for="c_over" data-i18n="hrm.rec.off.over_reason">Reason if above the approved headcount</label><input id="c_over" name="over_reason" maxlength="500"></div>
+        <p class="muted" style="font-size:12.5px" data-i18n="hrm.rec.off.accept_note">Recorded by someone other than the person who sent it.</p>
+        <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.off.accept">Candidate accepted</button></form>
+      <form method="post" action="{{ act|replace('X', 'reject') }}" class="hrm-acts hrm-sec">{{ m.csrf() }}
+        <input name="reason" maxlength="500" required aria-label="Reason" data-i18n-ph="hrm.rec.f.reason" placeholder="Reason">
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.off.reject">Candidate declined</button></form>
+      {% endif %}
+      {% if o.override_by_user_id %}<div class="hrm-note hrm-sec"><b data-i18n="hrm.rec.off.override_done">Approver's written override</b>: {{ o.override_reason }} <span class="muted">({{ o.override_at|lt }})</span></div>{% endif %}
+      {% if o.status in ('approved', 'sent') and appr %}
+      <form method="post" action="{{ act|replace('X', 'override') }}" class="hrm-sec">{{ m.csrf() }}
+        <div class="field"><label for="ov_r" data-i18n="hrm.rec.off.override_approve">Override in writing (open checks / above the approved headcount)</label>
+          <input id="ov_r" name="override_reason" maxlength="500" required></div>
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.off.override_btn">Record the override</button></form>
+      {% endif %}
+      {% if o.status in ('draft', 'hr_review', 'approved', 'sent') and mgr %}
+      <form method="post" action="{{ act|replace('X', 'withdraw') }}" class="hrm-acts hrm-sec">{{ m.csrf() }}
+        <input name="reason" maxlength="500" required aria-label="Reason" data-i18n-ph="hrm.rec.f.reason" placeholder="Reason">
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.off.withdraw">Withdraw</button>
+        <button class="btn btn-ghost btn-sm" formaction="{{ act|replace('X', 'expire') }}" data-i18n="hrm.rec.off.expire">Mark expired</button></form>
+      {% endif %}
+    </div></div>
+</div>
+
+{% if o.status == 'draft' and mgr %}
+<div class="panel hrm-sec"><div class="panel-head"><h3 data-i18n="hrm.rec.f.edit">Edit</h3></div>
+  <form method="post" action="{{ act|replace('X', 'update') }}" class="panel-pad">{{ m.csrf() }}
+    <div class="hrm-form">
+      <div class="field"><label for="u_pos" data-i18n="hrm.rec.f.position">Position</label><input id="u_pos" name="position" maxlength="160" value="{{ o.position or '' }}"></div>
+      <div class="field"><label for="u_grade" data-i18n="hrm.rec.f.grade">Grade</label>
+        <select id="u_grade" name="grade_id"><option value=""></option>{% for g in grades %}<option value="{{ g.id }}" {{ 'selected' if o.grade_id == g.id }}>{{ g.name_en }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="u_et" data-i18n="hrm.rec.f.employment_type">Employment type</label>
+        <select id="u_et" name="employment_type">{% for e in etypes %}<option value="{{ e }}" {{ 'selected' if o.employment_type == e }} data-i18n="hrm.rec.et.{{ e }}">{{ e|replace('_', ' ') }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="u_jd" data-i18n="hrm.rec.off.joining">Joining date</label><input id="u_jd" name="joining_date" type="date" value="{{ o.joining_date or '' }}" required></div>
+      <div class="field"><label for="u_pm" data-i18n="hrm.rec.off.probation">Probation (months)</label><input id="u_pm" name="probation_months" type="number" min="1" max="12" value="{{ o.probation_months }}"></div>
+      <div class="field"><label for="u_vu" data-i18n="hrm.rec.off.valid_until">Valid until</label><input id="u_vu" name="valid_until" type="date" value="{{ o.valid_until or '' }}"></div>
+      {% if amt %}
+      <div class="field"><label for="u_bs" data-i18n="hrm.rec.off.basic">Basic salary</label><input id="u_bs" name="basic_salary" inputmode="decimal" value="{{ o.basic_salary or '' }}"></div>
+      <div class="field"><label for="u_al" data-i18n="hrm.rec.off.allowances">Allowances</label><input id="u_al" name="allowances" inputmode="decimal" value="{{ o.allowances or '' }}"></div>
+      <div class="field"><label for="u_bmin" data-i18n="hrm.rec.off.band_min">Grade band from</label><input id="u_bmin" name="band_min" inputmode="decimal" value="{{ o.band_min or '' }}"></div>
+      <div class="field"><label for="u_bmax" data-i18n="hrm.rec.off.band_max">Grade band to</label><input id="u_bmax" name="band_max" inputmode="decimal" value="{{ o.band_max or '' }}"></div>
+      {% endif %}
+      <div class="field wide"><label for="u_cond" data-i18n="hrm.rec.off.conditions">Conditions</label><textarea id="u_cond" name="conditions" maxlength="2000">{{ o.conditions or '' }}</textarea></div>
+    </div>
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.save">Save</button></form></div>
+{% endif %}
+
+<div class="grid cols-2 hrm-sec">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.off.checks">Pre-employment checks</h3>
+    {% if outstanding %}<span class="tag hrm-bad">{{ outstanding|length }}</span>{% endif %}</div>
+    <div class="panel-pad">
+      {% for x in o.checks %}
+      <div class="hrm-step">
+        <div class="flex gap center wrap" style="justify-content:space-between">
+          <b data-i18n="hrm.rec.chk.{{ x.check_type }}">{{ x.check_type|replace('_', ' ') }}</b>
+          <span>{% if x.required %}<span class="tag" data-i18n="hrm.rec.off.required">Required</span>{% endif %} {{ m.st(x.status) }}</span></div>
+        {% if x.result or x.comment %}<div class="muted" style="font-size:13px">{{ x.result or '' }} {{ x.comment or '' }}</div>{% endif %}
+        {% if mgr and o.status in ('draft', 'hr_review', 'approved', 'sent') %}
+        <form method="post" action="{{ act|replace('X', 'check') }}" class="hrm-acts">{{ m.csrf() }}<input type="hidden" name="check_id" value="{{ x.id }}">
+          <select name="status" aria-label="Status">{% for s in check_statuses %}<option value="{{ s }}" {{ 'selected' if x.status == s }} data-i18n="hrm.rec.st.{{ s }}">{{ s }}</option>{% endfor %}</select>
+          <input name="comment" maxlength="500" aria-label="Comment" data-i18n-ph="hrm.rec.off.check_comment" placeholder="Comment (required to waive)">
+          <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.save">Save</button></form>{% endif %}
+      </div>{% endfor %}
+      {% if mgr and o.status in ('draft', 'hr_review', 'approved', 'sent') %}
+      <form method="post" action="{{ act|replace('X', 'check') }}" class="hrm-acts hrm-sec">{{ m.csrf() }}
+        <input name="check_type" maxlength="40" required aria-label="Check" data-i18n-ph="hrm.rec.off.check_add" placeholder="Another check">
+        <label class="hrm-check"><input type="checkbox" name="required" value="1" checked><span data-i18n="hrm.rec.off.required">Required</span></label>
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.add">Add</button></form>{% endif %}
+    </div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.off.refs">Reference checks</h3></div>
+    <div class="panel-pad">
+      {% for x in o.refs %}
+      <div class="hrm-step"><div class="flex gap center wrap" style="justify-content:space-between">
+        <b>{{ x.ref_name }}</b><span>{{ x.company or '' }} {{ m.st(x.status) }}</span></div>
+        {% if x.feedback %}<div class="muted" style="font-size:13px">{{ x.feedback }}</div>{% endif %}
+        {% if mgr %}<form method="post" action="{{ act|replace('X', 'ref') }}" class="hrm-acts">{{ m.csrf() }}<input type="hidden" name="ref_id" value="{{ x.id }}">
+          <select name="status" aria-label="Status">{% for s in ref_statuses %}<option value="{{ s }}" {{ 'selected' if x.status == s }} data-i18n="hrm.rec.st.{{ s }}">{{ s|replace('_', ' ') }}</option>{% endfor %}</select>
+          <input name="feedback" maxlength="1000" aria-label="Feedback" value="{{ x.feedback or '' }}">
+          <label class="hrm-check"><input type="checkbox" name="employment_confirmed" value="1" {{ 'checked' if x.employment_confirmed }}><span data-i18n="hrm.rec.off.confirmed">Employment confirmed</span></label>
+          <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.save">Save</button></form>{% endif %}
+      </div>{% else %}{{ m.empty('hrm.rec.off.no_refs', 'No referees recorded.') }}{% endfor %}
+      {% if mgr %}<form method="post" action="{{ act|replace('X', 'ref') }}" class="hrm-sec">{{ m.csrf() }}
+        <div class="hrm-form">
+          <div class="field"><label for="rf_n" data-i18n="hrm.rec.f.name">Name</label><input id="rf_n" name="ref_name" maxlength="160" required></div>
+          <div class="field"><label for="rf_c" data-i18n="hrm.rec.off.company">Company</label><input id="rf_c" name="company" maxlength="160"></div>
+          <div class="field"><label for="rf_p" data-i18n="hrm.rec.f.position">Position</label><input id="rf_p" name="position" maxlength="160"></div>
+          <div class="field"><label for="rf_r" data-i18n="hrm.rec.off.relationship">Relationship</label><input id="rf_r" name="relationship" maxlength="80"></div>
+        </div>
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.add">Add</button></form>{% endif %}
+    </div></div>
+</div>
+
+<div class="panel hrm-sec"><div class="panel-head"><h3 data-i18n="hrm.rec.f.events">Events</h3></div>
+  <div class="panel-pad"><ol class="hrm-hist">
+    {% for e in o.events %}<li>{{ e.at|lt }} · <b>{{ e.kind|replace('_', ' ') }}</b> · {{ e.actor or '—' }}{% if e.detail %} — {{ e.detail }}{% endif %}</li>{% else %}<li class="muted">—</li>{% endfor %}
+  </ol></div></div>
+{% endblock %}

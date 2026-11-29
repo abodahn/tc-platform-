@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Schedule interview{% endblock %}
+{% set back_parent = url_for('hrm_recruit.interviews') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.iv.schedule">Schedule interview</h1>
+  <div class="sub" data-i18n="hrm.rec.iv.schedule_sub">Pick the application and the step. The panel is notified in the bell.</div>
+</div></div>
+{{ m.rec_tabs('interviews') }}
+<form method="post" class="panel">{{ m.csrf() }}
+  <div class="panel-pad hrm-form">
+    <div class="field wide"><label for="app" data-i18n="hrm.rec.app.one">Application</label>
+      <select id="app" name="application_id" required><option value=""></option>
+        {% for a in apps %}<option value="{{ a.id }}" {{ 'selected' if a.id == sel }}>{{ a.ref }} · {{ a.full_name }} · {{ a.title_en }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="stage" data-i18n="hrm.rec.f.stage">Stage</label>
+      <select id="stage" name="stage_key">{% for s in iv_stages %}<option value="{{ s }}" data-i18n="hrm.rec.st.{{ s }}">{{ s|replace('_', ' ') }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="at" data-i18n="hrm.rec.iv.when">Date and time (Cairo)</label><input id="at" name="scheduled_at" type="datetime-local" required></div>
+    <div class="field"><label for="mode" data-i18n="hrm.rec.iv.mode">Mode</label>
+      <select id="mode" name="mode">{% for x in modes %}<option value="{{ x }}" data-i18n="hrm.rec.mode.{{ x }}">{{ x }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="loc" data-i18n="hrm.rec.f.location">Location</label><input id="loc" name="location" maxlength="160"></div>
+    <div class="field"><label for="link" data-i18n="hrm.rec.iv.link">Meeting link</label><input id="link" name="meeting_link" type="url" maxlength="300"></div>
+    <div class="field wide"><label for="panel" data-i18n="hrm.rec.iv.panel">Panel</label>
+      <select id="panel" name="panel" multiple size="6">{% for u in users %}<option value="{{ u.id }}">{{ u.full_name or u.username }}</option>{% endfor %}</select>
+      <div class="muted" style="font-size:12.5px" data-i18n="hrm.rec.iv.panel_note">The hiring manager is added to the technical interview automatically.</div></div>
+  </div>
+  <div class="panel-pad"><button class="btn btn-primary btn-sm" data-i18n="hrm.rec.iv.schedule">Schedule interview</button></div>
+</form>
+{% endblock %}

@@ -172,6 +172,10 @@ def inject_globals():
         from app.maintenance.preorders import can_review as _pp_review
         if not _pp_review(user):   # nav perm is maint_approve; the page also needs maint_manage
             _hide += ("maint_preorders",)
+        # ---- HR lane D: the line-manager entries only for a reporting-line manager ----
+        from app.hrm.recruit.common import nav_hidden as _hrm_d_hidden
+        _hide += _hrm_d_hidden(user)
+        # ---- end lane D ----
         from app import proc_scope
         _only = proc_scope.NAV_KEYS if proc_scope.is_procurement_only(user) else None
         for section in NAV:
@@ -1367,6 +1371,27 @@ def search():
                   lambda r: {"type": "advance", "name": f"{r['ref']} · {r['employee_name'] or ''}",
                              "sub": r["status"], "url": url_for("hrm_pay.advance_view", adv_id=r["id"])})
         # --- end lane C ---
+        # ---- HR lane D: candidates (never the national ID), requisitions, vacancies, onboarding plans ----
+        if user_has_permission(user, "hrm_recruit_view"):
+            _scan("SELECT id,ref,full_name,name_ar,email,mobile FROM hrm_candidates ORDER BY id DESC LIMIT 500",
+                  lambda r: f"{r['ref']} {r['full_name']} {r['name_ar'] or ''} {r['email'] or ''} {r['mobile'] or ''}",
+                  lambda r: {"type": "candidate", "name": f"{r['ref']} · {r['full_name']}", "sub": "Candidate",
+                             "url": url_for("hrm_recruit.candidate", cid=r["id"])})
+            _scan("SELECT id,ref,title,status FROM hrm_requisitions ORDER BY id DESC LIMIT 300",
+                  lambda r: f"{r['ref']} {r['title'] or ''}",
+                  lambda r: {"type": "requisition", "name": f"{r['ref']} · {r['title'] or ''}", "sub": "Hiring requisition",
+                             "url": url_for("hrm_recruit.requisition", rid=r["id"])})
+            _scan("SELECT id,ref,title_en,title_ar FROM hrm_vacancies ORDER BY id DESC LIMIT 300",
+                  lambda r: f"{r['ref']} {r['title_en']} {r['title_ar'] or ''}",
+                  lambda r: {"type": "vacancy", "name": f"{r['ref']} · {r['title_en']}", "sub": "Vacancy",
+                             "url": url_for("hrm_recruit.vacancy", vid=r["id"])})
+        if user_has_permission(user, "hrm_onboard_view"):
+            _scan("SELECT p.id,p.ref,e.employee_name,e.employee_code FROM hrm_onb_plans p JOIN prob_employees e "
+                  "ON e.id=p.employee_id ORDER BY p.id DESC LIMIT 300",
+                  lambda r: f"{r['ref']} {r['employee_name']} {r['employee_code']}",
+                  lambda r: {"type": "onboarding", "name": f"{r['ref']} · {r['employee_name']}", "sub": "Onboarding plan",
+                             "url": url_for("hrm_onboard.plan", pid=r["id"])})
+        # ---- end lane D ----
         if user_has_permission(user, "cmp_view"):
             _scan("SELECT id,ref,scheme,site FROM cmp_audits ORDER BY id DESC LIMIT 200",
                   lambda r: f"{r['ref']} {r['scheme']} {r['site'] or ''}",
@@ -1597,6 +1622,15 @@ def my_work():
         data["hrm_pay_items"] = []
     # --- end lane C ---
 
+    # ---- HR lane D: interviews I still have to evaluate + onboarding checklist lines that are mine ----
+    data["hrm_d_items"] = []
+    try:
+        from app.hrm.onboard.services import work_items as _hrm_d_work
+        data["hrm_d_items"] = _hrm_d_work(user)[:10]
+    except Exception:
+        pass
+    # ---- end lane D ----
+
     # Compliance: corrective actions that are open past their due date, and
     # certificates about to lapse — both are "act now or a shipment is at risk".
     if user_has_permission(user, "cmp_view"):
@@ -1650,6 +1684,7 @@ def my_work():
                      + len(data["hrm_tasks"])
                      + len(data["hrm_time"].get("excs") or []) + (data["hrm_time"].get("queue_n") or 0)   # lane B
                      + len(data.get("hrm_pay_items") or [])     # lane C
+                     + len(data.get("hrm_d_items") or [])   # lane D
                      + len(data["cmp_caps"]) + len(data["cmp_expiring"])
                      + len(data["recv_queue"]) + len(data["store_issue"])
                      + len(data["po_queue"]) + len(data["stuck_postings"])

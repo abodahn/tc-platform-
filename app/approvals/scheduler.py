@@ -64,7 +64,9 @@ def _sweeps():
             ("hrm_lifecycle", lambda: importlib.import_module("app.hrm.core.services").lifecycle_sweep()),
             # --- lane B: HR daily attendance build (once per Cairo day; absences -> exceptions) ---
             ("hrm_time_daily_build",
-             lambda: importlib.import_module("app.hrm.time.requests").run_daily_build()))
+             lambda: importlib.import_module("app.hrm.time.requests").run_daily_build()),
+            # ---- HR lane D: day-90 probation-form reminder (P1.4) ----
+            ("hrm_day90", lambda: importlib.import_module("app.hrm.onboard.services").remind_day90_sweep()))
 
 
 def _stamp(dt):

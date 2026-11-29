@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Candidates{% endblock %}
+{% set back_parent = url_for('hrm_recruit.analytics') %}
+{% block head %}{{ m.style() }}{{ lv_head('hrm-cand') }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.cand.title">Candidates</h1>
+  <div class="sub" data-i18n="hrm.rec.cand.sub">One file per person. A shared email or mobile is flagged; the same national ID is refused. The ID itself is never stored, only a fingerprint and its last four digits.</div>
+</div></div>
+{{ m.rec_tabs('candidates') }}
+<form method="get" class="hrm-acts" style="margin-bottom:12px">
+  <div class="field" style="margin:0;flex:1 1 220px"><label for="q" class="sr-only" data-i18n="hrm.rec.f.search">Search</label>
+    <input id="q" name="q" value="{{ q }}" data-i18n-ph="hrm.rec.cand.search_ph" placeholder="Name, email, mobile or ref"></div>
+  <div class="field" style="margin:0;min-width:160px"><label for="status" class="sr-only" data-i18n="hrm.rec.f.status">Status</label>
+    <select id="status" name="status"><option value="" data-i18n="hrm.rec.f.all">All</option>
+      {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if request.args.get('status') == s }} data-i18n="hrm.rec.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.show">Show</button>
+</form>
+<div class="panel">
+  {{ lv_bar('hrm-cand') }}
+  <table class="tbl" data-lv-key="hrm-cand">
+    <thead><tr><th data-i18n="hrm.rec.f.ref">Ref</th><th data-i18n="hrm.rec.f.name">Name</th>
+      <th data-i18n="hrm.rec.f.email">Email</th><th data-i18n="hrm.rec.f.mobile">Mobile</th>
+      <th data-i18n="hrm.rec.f.current_title">Current title</th><th data-i18n="hrm.rec.f.source">Source</th>
+      <th data-i18n="hrm.rec.f.status">Status</th></tr></thead>
+    <tbody>
+    {% for k in rows %}
+    <tr data-lv-board="{{ k.status }}|{{ k.status }}|hrm.rec.st.{{ k.status }}" data-lv-href="{{ url_for('hrm_recruit.candidate', cid=k.id) }}">
+      <td data-lv-primary><a href="{{ url_for('hrm_recruit.candidate', cid=k.id) }}">{{ k.ref }}</a></td>
+      <td>{{ k.full_name }}{% if k.name_ar %}<div class="muted" dir="rtl">{{ k.name_ar }}</div>{% endif %}</td>
+      <td>{{ k.email or '—' }}</td><td dir="ltr">{{ k.mobile or '—' }}</td><td>{{ k.current_title or '—' }}</td>
+      <td data-i18n="hrm.rec.ch.{{ k.source or 'direct' }}">{{ (k.source or 'direct')|replace('_', ' ') }}</td>
+      <td>{{ m.st(k.status) }}</td>
+    </tr>
+    {% else %}<tr><td colspan="7">{{ m.empty('hrm.rec.cand.empty', 'No candidates found.') }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if can('hrm_recruit_manage') %}
+<div class="panel hrm-sec" id="new"><div class="panel-head"><h3 data-i18n="hrm.rec.cand.new">New candidate</h3></div>
+  <form method="post" class="panel-pad">{{ m.csrf() }}
+    {% if dups %}
+    <div class="hrm-note"><b data-i18n="hrm.rec.cand.dups">Possible duplicates</b>
+      <ul style="margin:6px 0 0;padding-inline-start:18px">
+        {% for d in dups %}<li><a href="{{ url_for('hrm_recruit.candidate', cid=d.id) }}">{{ d.ref }} · {{ d.full_name }}</a>
+          {% if d.on_nid %}<span class="tag hrm-bad" data-i18n="hrm.rec.cand.on_nid">Same national ID</span>{% endif %}
+          {% if d.on_email %}<span class="tag" data-i18n="hrm.rec.cand.on_email">Same email</span>{% endif %}
+          {% if d.on_mobile %}<span class="tag" data-i18n="hrm.rec.cand.on_mobile">Same mobile</span>{% endif %}</li>{% endfor %}
+      </ul>
+      {% if not dups|selectattr('on_nid')|list %}<label class="hrm-check"><input type="checkbox" name="confirm_new" value="1">
+        <span data-i18n="hrm.rec.cand.confirm_new">This is a different person; create anyway</span></label>{% endif %}
+    </div>
+    {% endif %}
+    <div class="hrm-form">
+      <div class="field"><label for="full_name" data-i18n="hrm.rec.f.name">Name</label>
+        <input id="full_name" name="full_name" maxlength="160" value="{{ form.get('full_name', '') }}" required></div>
+      <div class="field"><label for="name_ar" data-i18n="hrm.rec.f.name_ar">Name (Arabic)</label>
+        <input id="name_ar" name="name_ar" maxlength="160" dir="rtl" value="{{ form.get('name_ar', '') }}"></div>
+      <div class="field"><label for="email" data-i18n="hrm.rec.f.email">Email</label>
+        <input id="email" name="email" type="email" maxlength="160" value="{{ form.get('email', '') }}"></div>
+      <div class="field"><label for="mobile" data-i18n="hrm.rec.f.mobile">Mobile</label>
+        <input id="mobile" name="mobile" type="tel" maxlength="30" dir="ltr" value="{{ form.get('mobile', '') }}"></div>
+      <div class="field"><label for="national_id" data-i18n="hrm.rec.f.national_id">National ID</label>
+        <input id="national_id" name="national_id" inputmode="numeric" maxlength="20" autocomplete="off" dir="ltr">
+        {% if form.get('full_name') %}<div class="muted" style="font-size:12.5px" data-i18n="hrm.rec.cand.retype_nid">The national ID is never shown again: type it once more before saving.</div>{% endif %}</div>
+      <div class="field"><label for="birth_date" data-i18n="hrm.rec.f.birth_date">Birth date</label>
+        <input id="birth_date" name="birth_date" type="date" value="{{ form.get('birth_date', '') }}"></div>
+      <div class="field"><label for="lang" data-i18n="hrm.rec.f.lang">Email language</label>
+        <select id="lang" name="lang"><option value="ar" data-i18n="hrm.rec.f.lang_ar">Arabic</option>
+          <option value="en" {{ 'selected' if form.get('lang') == 'en' }} data-i18n="hrm.rec.f.lang_en">English</option></select></div>
+      <div class="field"><label for="city" data-i18n="hrm.rec.f.city">City / area</label>
+        <input id="city" name="city" maxlength="80" value="{{ form.get('city', '') }}"></div>
+      <div class="field"><label for="current_title" data-i18n="hrm.rec.f.current_title">Current title</label>
+        <input id="current_title" name="current_title" maxlength="160" value="{{ form.get('current_title', '') }}"></div>
+      <div class="field"><label for="current_employer" data-i18n="hrm.rec.f.current_employer">Current employer</label>
+        <input id="current_employer" name="current_employer" maxlength="160" value="{{ form.get('current_employer', '') }}"></div>
+      <div class="field"><label for="experience_years" data-i18n="hrm.rec.f.experience">Years of experience</label>
+        <input id="experience_years" name="experience_years" inputmode="decimal" value="{{ form.get('experience_years', '') }}"></div>
+      <div class="field"><label for="notice_days" data-i18n="hrm.rec.f.notice">Notice period (days)</label>
+        <input id="notice_days" name="notice_days" type="number" min="0" max="365" value="{{ form.get('notice_days', '') }}"></div>
+      <div class="field"><label for="source" data-i18n="hrm.rec.f.source">Source</label>
+        <select id="source" name="source">{% for ch in ('direct', 'walk_in', 'careers_site', 'linkedin', 'referral', 'internal') %}
+          <option value="{{ ch }}" {{ 'selected' if form.get('source') == ch }} data-i18n="hrm.rec.ch.{{ ch }}">{{ ch|replace('_', ' ') }}</option>{% endfor %}</select></div>
+      {% if can('hrm_pay_amounts_view') %}
+      <div class="field"><label for="salary_expectation" data-i18n="hrm.rec.f.salary_expectation">Expected salary</label>
+        <input id="salary_expectation" name="salary_expectation" inputmode="decimal" value="{{ form.get('salary_expectation', '') }}"></div>
+      {% endif %}
+      <div class="field wide"><label for="education" data-i18n="hrm.rec.f.education">Education</label>
+        <input id="education" name="education" maxlength="300" value="{{ form.get('education', '') }}"></div>
+      <label class="hrm-check wide"><input type="checkbox" name="consent" value="1" {{ 'checked' if form.get('consent') }}>
+        <span data-i18n="hrm.rec.cand.consent">The candidate agreed that we keep their details for recruitment</span></label>
+    </div>
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.save">Save</button>
+  </form></div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}{{ iv.ref }}{% endblock %}
+{% set back_parent = url_for('hrm_recruit.interviews') %}
+{% set mgr = can('hrm_recruit_manage') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow"><span data-i18n="hrm.rec.iv.one">Interview</span> · {{ iv.ref }}</div>
+  <h1>{{ iv.full_name }}</h1>
+  <div class="sub"><span data-i18n="hrm.rec.st.{{ iv.stage_key }}">{{ iv.stage_key|replace('_', ' ') }}</span> · {{ iv.vac_ref }} · {{ iv.title_en }} · {{ m.st(iv.status) }}</div>
+</div>
+  {% if can('hrm_recruit_view') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_recruit.application', aid=iv.application_id) }}" data-i18n="hrm.rec.app.one">Application</a>{% endif %}
+</div>
+<div class="grid cols-2">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.f.details">Details</h3></div>
+    <div class="panel-pad"><dl class="hrm-dl">
+      <dt data-i18n="hrm.rec.iv.when">Date and time (Cairo)</dt><dd>{{ iv.scheduled_at|lt }}</dd>
+      <dt data-i18n="hrm.rec.iv.mode">Mode</dt><dd data-i18n="hrm.rec.mode.{{ iv.mode }}">{{ iv.mode }}</dd>
+      <dt data-i18n="hrm.rec.f.location">Location</dt><dd>{{ iv.location or '—' }}</dd>
+      {% if iv.meeting_link %}<dt data-i18n="hrm.rec.iv.link">Meeting link</dt><dd>{% if iv.meeting_link.startswith('https://') or iv.meeting_link.startswith('http://') %}<a href="{{ iv.meeting_link }}" rel="noopener noreferrer" target="_blank">{{ iv.meeting_link }}</a>{% else %}{{ iv.meeting_link }}{% endif %}</dd>{% endif %}
+      <dt data-i18n="hrm.rec.iv.score">Score</dt><dd><b>{{ iv.overall_score if iv.overall_score is not none else '—' }}</b> <span class="muted" data-i18n="hrm.rec.iv.weighted">weighted average of the panel, 1 to 5</span></dd>
+    </dl>
+    {% if iv.status == 'scheduled' and (mgr or panelist) %}
+    <form method="post" action="{{ url_for('hrm_recruit.interview_post', iid=iv.id, what='state') }}" class="hrm-acts hrm-sec">{{ m.csrf() }}
+      <button class="btn btn-primary btn-sm" name="action" value="complete" data-i18n="hrm.rec.iv.complete">Mark completed</button>
+      {% if mgr %}<button class="btn btn-ghost btn-sm" name="action" value="no_show" data-i18n="hrm.rec.iv.no_show">No show</button>
+      <button class="btn btn-ghost btn-sm" name="action" value="cancel" data-i18n="hrm.rec.iv.cancel">Cancel interview</button>{% endif %}
+    </form>{% endif %}
+    {% if mgr and iv.status == 'scheduled' %}
+    <form method="post" action="{{ url_for('hrm_recruit.interview_post', iid=iv.id, what='reschedule') }}" class="hrm-acts hrm-sec">{{ m.csrf() }}
+      <div class="field" style="margin:0"><label for="rs_at" data-i18n="hrm.rec.iv.when">Date and time (Cairo)</label><input id="rs_at" name="scheduled_at" type="datetime-local" required></div>
+      <div class="field" style="margin:0"><label for="rs_loc" data-i18n="hrm.rec.f.location">Location</label><input id="rs_loc" name="location" maxlength="160" value="{{ iv.location or '' }}"></div>
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.iv.reschedule">Reschedule</button></form>{% endif %}
+    </div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.iv.panel">Panel</h3></div>
+    <div class="panel-pad">
+      {% for p in iv.panel %}
+      <div class="flex gap center wrap" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2)">
+        <span>{{ p.full_name or p.username }}{% if p.role == 'hiring_manager' %} <span class="tag" data-i18n="hrm.rec.role.hiring_manager">hiring manager</span>{% endif %} <span class="muted">×{{ p.weight }}</span></span>
+        {% if mgr and iv.status == 'scheduled' %}<form method="post" action="{{ url_for('hrm_recruit.interview_post', iid=iv.id, what='unpanel') }}">{{ m.csrf() }}
+          <input type="hidden" name="panel_id" value="{{ p.id }}"><button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.remove">Remove</button></form>{% endif %}
+      </div>{% endfor %}
+      {% if mgr and iv.status == 'scheduled' %}
+      <form method="post" action="{{ url_for('hrm_recruit.interview_post', iid=iv.id, what='panel') }}" class="hrm-acts hrm-sec">{{ m.csrf() }}
+        <div class="field" style="margin:0;flex:1 1 200px"><label for="pu" data-i18n="hrm.rec.iv.add_panel">Add panel member</label>
+          <select id="pu" name="user_id" required><option value=""></option>{% for u in users %}<option value="{{ u.id }}">{{ u.full_name or u.username }}</option>{% endfor %}</select></div>
+        <div class="field" style="margin:0;width:110px"><label for="pw" data-i18n="hrm.rec.iv.weight">Weight</label><input id="pw" name="weight" type="number" min="1" max="10" value="1"></div>
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.add">Add</button></form>{% endif %}
+    </div></div>
+</div>
+
+<div class="grid cols-2 hrm-sec">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.iv.evaluations">Evaluations</h3></div>
+    <div class="panel-pad">
+      {% for e in iv.evaluations %}<div style="padding:8px 0;border-bottom:1px solid var(--line-2)">
+        <b>{{ e.full_name or e.username }}</b> · {{ e.section }} · <b>{{ e.score }}</b>/5 <span class="muted">{{ e.submitted_at|lt }}</span>
+        {% if e.evidence %}<div>{{ e.evidence }}</div>{% endif %}{% if e.comment %}<div class="muted">{{ e.comment }}</div>{% endif %}</div>
+      {% else %}{{ m.empty('hrm.rec.iv.no_evals', 'No evaluations yet.') }}{% endfor %}
+    </div></div>
+  {% if panelist and iv.status not in ('cancelled', 'no_show') %}
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.iv.evaluate">My evaluation</h3></div>
+    <form method="post" action="{{ url_for('hrm_recruit.interview_post', iid=iv.id, what='evaluate') }}" class="panel-pad">{{ m.csrf() }}
+      <div class="field"><label for="sec" data-i18n="hrm.rec.iv.section">Section</label><input id="sec" name="section" maxlength="80" value="overall"></div>
+      <div class="field"><label for="score" data-i18n="hrm.rec.iv.score">Score</label>
+        <select id="score" name="score" required>{% for n in range(1, 6) %}<option value="{{ n }}" {{ 'selected' if n == 3 }}>{{ n }}</option>{% endfor %}</select>
+        <div class="muted" style="font-size:12.5px" data-i18n="hrm.rec.iv.extreme_note">A score of 1 or 5 needs a comment.</div></div>
+      <div class="field"><label for="ev" data-i18n="hrm.rec.iv.evidence">Evidence</label><textarea id="ev" name="evidence" maxlength="2000"></textarea></div>
+      <div class="field"><label for="cm" data-i18n="hrm.rec.iv.comment">Comment</label><textarea id="cm" name="comment" maxlength="2000"></textarea></div>
+      <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.submit">Submit</button></form></div>
+  {% endif %}
+  {% if qs %}
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.tab.questions">Question bank</h3></div>
+    <div class="panel-pad"><ol class="hrm-hist">{% for q in qs[:12] %}<li>{{ q.question }}{% if q.comp_name %} <span class="muted">· {{ q.comp_name }}</span>{% endif %}</li>{% endfor %}</ol></div></div>
+  {% endif %}
+</div>
+{% endblock %}
