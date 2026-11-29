@@ -211,6 +211,31 @@ def main():
            month="%d-06" % (now.year - 1))
         # L — requester-typed title that would be a formula in Excel
         pr("=HYPERLINK(\"http://x\")", [{"qty": 1, "unit": 100, "dt": "val", "dv": 5}])
+        # M — the same rival quoted twice (200, then a revised 110): one price per supplier
+        m_, (m1,) = pr("Revised rival", [{"qty": 1, "unit": 100}], dept="Packing")
+        qm = quote(m_, "Winner", [(m1, 1, 100)], chosen=True)
+        quote(m_, "Beta", [(m1, 1, 200)])
+        quote(m_, "beta", [(m1, 1, 110)])
+        conn.execute("UPDATE pr_items SET quote_id=? WHERE pr_id=?", (qm, m_))
+
+        def mc_ref(pid, line, ref):
+            conn.execute("INSERT INTO pr_market_checks (pr_id, line_id, query, ref_unit_price, "
+                         "currency, status, created_at) VALUES (?,?,?,?,?,?,?)",
+                         (pid, line, "q", ref, "EGP", "offline", "%s-08 10:00:00" % this_m))
+        # N — checked at 14% (ref 114), request made VAT-free later; price never moved
+        n_, (n1,) = pr("VAT dropped later", [{"qty": 10, "unit": 100}], vat=0.0)
+        mc_ref(n_, n1, 114.0)
+        # O — a typo of 1000 corrected to 100 before approval: not a negotiation
+        o_, (o1,) = pr("Typo corrected", [{"qty": 10, "unit": 100}])
+        mc_ref(o_, o1, 1140.0)
+        # P — piastre rounding of the ref on a cheap, high-quantity line
+        p_, (p1,) = pr("Buttons rounding", [{"qty": 100000, "unit": 0.329}])
+        mc_ref(p_, p1, 0.38)
+        # Q — USD request with the unset rate 1: unknown EGP value, never 1:1
+        q_, (q1,) = pr("USD no rate", [{"qty": 1, "unit": 100}], cur="USD", fx=1.0)
+        qq = quote(q_, "Abroad Co", [(q1, 1, 100)], chosen=True, cur="USD", fx=None)
+        quote(q_, "Local Co", [(q1, 1, 5200)])
+        conn.execute("UPDATE pr_items SET quote_id=? WHERE pr_id=?", (qq, q_))
         conn.commit()
         ok("fixtures written", True)
 
@@ -244,8 +269,25 @@ def main():
            all(near(r["total"], sum(r["saving"].values())) for r in rows))
         ok("source counts: quotes on %d requests, %d agreement line(s), %d market checks, %d revision(s)"
            % (src["quotes"], src["agreement_lines"], src["market_checks"], src["revisions"]),
-           src["quotes"] >= 4 and src["agreement_lines"] == 1 and src["market_checks"] == 2
+           src["quotes"] >= 4 and src["agreement_lines"] == 1 and src["market_checks"] == 5
            and src["revisions"] == 1)
+
+        ok("M a revised rival quote counts once (its lowest): 110 - 100 = 10",
+           near(by[m_]["saving"]["competition"], 10), by.get(m_, {}).get("saving"))
+        ok("M ...also vs the highest = 10, not 100",
+           near({r["id"]: r for r in rows_max}[m_]["saving"]["competition"], 10))
+        ok("N VAT dropped after the check: no negotiation booked", n_ not in by,
+           by.get(n_, {}).get("saving"))
+        ok("O a 10x typo corrected before approval is not a negotiation", o_ not in by
+           and src["capped"] >= 1, by.get(o_, {}).get("saving"))
+        ok("P piastre rounding of the reference is not a saving", p_ not in by,
+           by.get(p_, {}).get("saving"))
+        ok("Q a foreign request with no rate is left out and counted as such",
+           q_ not in by and src["no_fx"] >= 1, src.get("no_fx"))
+        ok("months follow Cairo: 23:30 UTC on 31 Oct is November",
+           S._month_of("2026-10-31 23:30:00") == "2026-11" and S._month_of("2026-10-31 20:00:00") == "2026-10")
+        ok("the year starts at Cairo midnight", S._year_bounds(2026) == ("2025-12-31 22:00:00",
+                                                                         "2026-12-31 22:00:00"))
 
         print("\n--- 3. roll-ups and drill-down --------------------------------")
         v = S.report({})
@@ -303,7 +345,16 @@ def main():
            "PR-T%03d" % 2 in page and 'id="how"' in page and "chart.umd.min.js" in page)
         ok("drill-down page renders", GET(client_as(cfo), "/procurement/savings?method=competition&vs=max")
            .status_code == 200)
+        page = GET(client_as(cfo), "/procurement/savings?dept=Maintenance").get_data(as_text=True)
+        ok("drill-down links land on the list (#requests)",
+           page.count("#requests") >= 8 and "dept=Maintenance" in page.split("savings.xlsx", 1)[1][:120])
+        page = GET(client_as(cfo), "/procurement/savings?method=discount").get_data(as_text=True)
+        ok("the method filter is a chip", '<span class="badge" data-i18n="sav.m.discount">' in page)
         import openpyxl
+        wbf = openpyxl.load_workbook(io.BytesIO(GET(client_as(cfo),
+                                     "/procurement/savings.xlsx?dept=Maintenance").data))
+        depts = {c.value for c in wbf["Requests"]["D"][1:]}
+        ok("the workbook follows the on-screen filter", depts == {"Maintenance"}, depts)
         wb = openpyxl.load_workbook(io.BytesIO(GET(client_as(cfo), "/procurement/savings.xlsx").data))
         ok("workbook sheets", wb.sheetnames == ["By month", "Requests", "How we count"], wb.sheetnames)
         titles = [c.value for c in wb["Requests"]["B"][1:]]

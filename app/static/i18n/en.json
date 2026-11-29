@@ -5704,5 +5704,8 @@
   "sav.vs_avg": "The average of the other quotes",
   "sav.vs_max": "The highest other quote",
   "sav.xlsx": "Download Excel",
-  "sav.year": "Year"
+  "sav.year": "Year",
+  "sav.more_n": "more — see all requests",
+  "sav.guards": "A first price more than twice the final price is treated as a typing or unit correction and is not counted, and differences under 0.01 per unit are rounding. Months and years follow Cairo time.",
+  "sav.no_fx": "Left out, foreign-currency requests with no exchange rate:"
 }

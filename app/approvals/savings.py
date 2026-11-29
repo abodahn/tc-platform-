@@ -50,6 +50,7 @@ import io
 import json
 import math
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from app.db import get_db
 from app.approvals import constants as C
@@ -59,6 +60,10 @@ METHODS = ("competition", "agreement", "discount", "market", "negotiation")
 COMMITTED = svc._HISTORY_STATUSES
 LIST_MAX = 300
 _CHUNK = 500
+TZ = ZoneInfo("Africa/Cairo")       # months and years follow the company's clock
+STD_VAT = C.QUOTE_VAT_RATE * 100    # 14: the most VAT a market-check reference can carry
+MAX_FALL = 2.0                      # a first price above 2x the final one is a slip, not a saving
+ROUND_TOL = 0.01                    # market-check refs are rounded to the piastre
 
 
 def _f(v):
@@ -183,6 +188,16 @@ def _ref(values, vs):
     return (max(values) if vs == "max" else sum(values) / len(values)) if values else None
 
 
+def _per_vendor(pairs):
+    """[(vendor, EGP)] -> one figure per supplier, its lowest: a replaced or
+    revised quote never weighs in twice, nor becomes the 'highest' on its own."""
+    best = {}
+    for v, x in pairs:
+        k = C.vendor_key(v)
+        best[k] = min(x, best.get(k, x))
+    return list(best.values())
+
+
 def _vat_out(price, vat):
     return _f(price) / (1 + vat / 100.0)
 
@@ -192,7 +207,9 @@ def _first_unit(it, mc_rows, rev_items, cur, vat):
     'mc' | 'rev'), or (None, None)."""
     for c in mc_rows:                                    # ordered by id: the first
         if (c.get("currency") or "EGP").upper() == cur and _f(c.get("ref_unit_price")) > 0:
-            return _vat_out(c["ref_unit_price"], vat), "mc"
+            # the ref carries the VAT of the day it was queued; take out at least the
+            # standard rate so a request made VAT-free later never looks cheaper
+            return _vat_out(c["ref_unit_price"], max(vat, STD_VAT)), "mc"
     for snap in rev_items:
         for s in snap:
             if s.get("id") == it["id"] and _f(s.get("unit_price")) > 0:
@@ -244,10 +261,15 @@ def compute(conn, d_from, d_to, vs="avg"):
     src["agreement_lines"] = sum(1 for it in items if it.get("agreement_line_id"))
     src["market_checks"] = len(checks)
     src["revisions"] = len(revs)
+    src["no_fx"] = 0
+    src["capped"] = 0
     out = []
     for pr in prs:
-        fx = svc._fx_of(pr)
         cur = (C.currency_code(pr.get("currency") or "EGP") or "EGP")
+        if cur != "EGP" and svc._valid_fx(pr.get("fx_rate")) is None:
+            src["no_fx"] += 1                  # unknown EGP value: never counted 1:1
+            continue
+        fx = svc._fx_of(pr)
         vat = max(_f(pr.get("tax_rate")), 0.0)
         its = sorted(by_pr_items.get(pr["id"], []), key=lambda i: (i.get("seq") or 0, i["id"]))
         qs = by_pr_quotes.get(pr["id"], [])
@@ -267,10 +289,10 @@ def compute(conn, d_from, d_to, vs="avg"):
         # 1a. competition, request to request (total-only quotations)
         if (not single and chosen and chosen["rate"] and _f(chosen.get("amount")) > 0
                 and not lines_of.get(chosen["id"])):
-            others = [_f(q["amount"]) * q["rate"] for q in qs
-                      if q["id"] != chosen["id"] and q["rate"] and _f(q.get("amount")) > 0
-                      and not lines_of.get(q["id"])
-                      and C.vendor_key(q.get("vendor")) != C.vendor_key(chosen.get("vendor"))]
+            others = _per_vendor([(q.get("vendor"), _f(q["amount"]) * q["rate"]) for q in qs
+                                  if q["id"] != chosen["id"] and q["rate"] and _f(q.get("amount")) > 0
+                                  and not lines_of.get(q["id"])
+                                  and C.vendor_key(q.get("vendor")) != C.vendor_key(chosen.get("vendor"))])
             if others:
                 s["competition"] = _ref(others, vs) - _f(chosen["amount"]) * chosen["rate"]
                 ev["quotes"] = len(others) + 1
@@ -300,7 +322,8 @@ def compute(conn, d_from, d_to, vs="avg"):
                 lq = _f(ln.get("qty"))
                 unit = (_f(ln["line_total"]) / lq) if (ln.get("line_total") is not None and lq > 0) \
                     else _f(ln["unit_price"])
-                others.append(unit * factor(q) * q["rate"])
+                others.append((q.get("vendor"), unit * factor(q) * q["rate"]))
+            others = _per_vendor(others)
             if not others or qty <= 0:
                 continue
             s["competition"] += _ref(others, vs) * qty - _final(it) * fx
@@ -325,6 +348,11 @@ def compute(conn, d_from, d_to, vs="avg"):
             mc = mc_of.get(it["id"], [])
             first, how = _first_unit(it, mc, revs_of.get(pr["id"], []), cur, vat)
             gross = qty * _f(it.get("unit_price"))
+            if first and abs(first - final / qty) < ROUND_TOL:
+                first = final / qty                # piastre rounding of the ref, not a saving
+            if first and first * qty > MAX_FALL * final:
+                first, how = None, None            # a typo or unit correction, not a negotiation
+                src["capped"] += 1
             first_t = first * qty if first else 0.0
             total = max(0.0, max(first_t, gross) - final)
             if total <= 0:
@@ -347,7 +375,7 @@ def compute(conn, d_from, d_to, vs="avg"):
             src[m] += 1 if s[m] > 0 else 0
         if total <= 0:
             continue
-        out.append(dict(pr, month=str(pr["approved_at"])[:7], saving=s, total=total,
+        out.append(dict(pr, month=_month_of(pr["approved_at"]), saving=s, total=total,
                         quotes=ev["quotes"],
                         value_egp=round(svc.egp_total(pr), 2)))
     return out, src
@@ -356,15 +384,34 @@ def compute(conn, d_from, d_to, vs="avg"):
 # --------------------------------------------------------------------------
 # the page
 # --------------------------------------------------------------------------
+def _utc(y, m):
+    """Midnight on the 1st of a Cairo month, as the stored UTC timestamp text."""
+    return datetime(y, m, 1, tzinfo=TZ).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _month_of(ts):
+    """The Cairo month (YYYY-MM) of a stored UTC timestamp."""
+    try:
+        d = datetime.strptime(str(ts)[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return str(ts)[:7]
+    return d.replace(tzinfo=timezone.utc).astimezone(TZ).strftime("%Y-%m")
+
+
+def _local_now(now=None):
+    now = now or datetime.now(timezone.utc)
+    return (now if now.tzinfo else now.replace(tzinfo=timezone.utc)).astimezone(TZ)
+
+
 def _year_bounds(year):
-    return "%04d-01-01" % year, "%04d-01-01" % (year + 1)
+    return _utc(year, 1), _utc(year + 1, 1)
 
 
 def month_total(now=None, vs="avg"):
-    """EGP saved in the calendar month of `now` (UTC) so far — the digest line."""
-    now = now or datetime.now(timezone.utc)
-    start = now.strftime("%Y-%m-01")
-    end = "%04d-%02d-01" % ((now.year + 1, 1) if now.month == 12 else (now.year, now.month + 1))
+    """EGP saved in the Cairo calendar month of `now` so far — the digest line."""
+    now = _local_now(now)
+    start = _utc(now.year, now.month)
+    end = _utc(*((now.year + 1, 1) if now.month == 12 else (now.year, now.month + 1)))
     conn = get_db()
     try:
         rows, _src = compute(conn, start, end, vs)
@@ -385,7 +432,7 @@ def _names(conn, usernames):
 def report(args=None):
     """Everything the page and the workbook need. `args` is request.args-like."""
     args = args or {}
-    now = datetime.now(timezone.utc)
+    now = _local_now()
     try:
         year = int(args.get("year") or now.year)
     except (TypeError, ValueError):
@@ -464,6 +511,9 @@ def report(args=None):
         "by_method": by_method, "by_dept": group("dept"), "by_buyer": by_buyer,
         "rows": listing, "shown": listing[:LIST_MAX] if filtered else listing[:10],
         "src": src, "market_on": mc_on, "methods": METHODS,
+        "xlsx_args": {k: x for k, x in (("year", year), ("vs", vs), ("month", f_month),
+                                        ("method", f_method), ("dept", f_dept), ("buyer", f_buyer),
+                                        ("all", 1 if args.get("all") else "")) if x},
     }
 
 
@@ -487,6 +537,10 @@ HOW = [
                      "percentage before the final price, and only the fall down to that offer."),
     ("Negotiation", "The rest of the fall from the first price recorded for the line "
                     "(market-check reference or PO-revision snapshot)."),
+    ("Safeguards", "A first price more than twice the final price is treated as a typing or "
+                   "unit correction and not counted. Differences under 0.01 per unit are "
+                   "rounding. Foreign-currency requests without an exchange rate are left out."),
+    ("Months", "Months and years follow Cairo time."),
     ("Not available", "Lines priced before 2026-11-28 and non-EGP lines have no first-price "
                       "history, so negotiation and market check show nothing for them."),
 ]

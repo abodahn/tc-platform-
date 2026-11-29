@@ -5704,5 +5704,8 @@
   "sav.vs_avg": "Diğer tekliflerin ortalaması",
   "sav.vs_max": "En yüksek diğer teklif",
   "sav.xlsx": "Excel indir",
-  "sav.year": "Yıl"
+  "sav.year": "Yıl",
+  "sav.more_n": "daha — tüm talepleri gör",
+  "sav.guards": "Son fiyatın iki katından fazla olan ilk fiyat bir yazım ya da birim düzeltmesi sayılır ve hesaba katılmaz; birim başına 0,01'in altındaki farklar yuvarlamadır. Aylar ve yıllar Kahire saatine göredir.",
+  "sav.no_fx": "Döviz kuru olmayan yabancı para birimli talepler, hesaba katılmadı:"
 }
