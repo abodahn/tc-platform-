@@ -5560,5 +5560,16 @@
   "lv.qf.nosigner": "No signer",
   "lv.qf.chm": "Chemicals (CHM)",
   "lv.qf.late": "Late delivery",
-  "lv.qf.overdue": "Overdue in stage"
+  "lv.qf.overdue": "Overdue in stage",
+  "lv.b.quote_wait": "Waiting for Purchasing (quotes)",
+  "lv.b.overdue": "Overdue",
+  "lv.b.due_soon": "Due soon",
+  "lv.b.on_time": "On time",
+  "lv.b.on_schedule": "On schedule",
+  "lv.g.rung": "Rung",
+  "lv.g.signers": "Who can sign",
+  "lv.g.month": "Promised month",
+  "lv.no_vendor": "No supplier",
+  "lv.no_category": "No category",
+  "lv.no_unit": "No unit"
 }

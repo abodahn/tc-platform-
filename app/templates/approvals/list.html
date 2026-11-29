@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "approvals/_items_line.html" import items_line %}
-{% from "_views.html" import lv_head, lv_bar %}
+{% from "_views.html" import lv_head, lv_bar, lvv %}
 {% block content_class %}proc{% endblock %}
 {% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
 {{ lv_head('proc-list') }}{% endblock %}
@@ -20,11 +20,6 @@
       {%- if on %}<span aria-hidden="true">{{ ' ↑' if f.sort.endswith('asc') or f.sort == 'old' else ' ↓' }}</span>{% endif %}
     </a>
   </th>
-{%- endmacro %}
-
-{#- One "key|Label|i18n.key" value for the table views ("|" may not appear inside). -#}
-{% macro lvv(key, label, i18n='') -%}
-{{ (key or '')|replace('|', '/')|replace(',', ' ') }}|{{ (label or '—')|replace('|', '/') }}|{{ i18n if i18n and proc_i18n_has(i18n) }}
 {%- endmacro %}
 
 <div class="page-head">

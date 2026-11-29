@@ -1,6 +1,8 @@
 {% extends "base.html" %}
+{% from "_views.html" import lv_head, lv_bar, lvv %}
 {% block content_class %}proc{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+{{ lv_head('proc-deliveries') }}{% endblock %}
 {% block title %}{{ page_title }}{% endblock %}
 {% block content %}
 
@@ -23,23 +25,37 @@
 <div class="panel mt-4">
   <div class="panel-pad">
     {% if rows %}
+    {{ lv_bar('proc-deliveries') }}
     <div class="tbl-wrap">
-    <table class="tbl tbl-stack">
+    {#- Table views contract (static/js/table-views.js); on a phone the generic
+        cards label every cell from its column head. No money on this page. -#}
+    <table class="tbl" data-lv-key="proc-deliveries"
+           data-lv-groups="vendor|Vendor|proc.vendor_l,status|Status|proc.status,month|Promised month|lv.g.month"
+           data-lv-order="overdue,due,nodate,po_issued,in_transit,partially_received,none"
+           data-lv-open="overdue">
       <thead><tr>
-        <th data-i18n="proc.pr">Request</th>
-        <th data-i18n="proc.vendor_l">Vendor</th>
-        <th data-i18n="proc.delivery.promised">Promised delivery</th>
-        <th data-i18n="proc.status">Status</th>
+        <th data-i18n="proc.pr" data-lv-col="pr">Request</th>
+        <th data-i18n="proc.vendor_l" data-lv-col="vendor">Vendor</th>
+        <th data-i18n="proc.delivery.promised" data-lv-col="promised">Promised delivery</th>
+        <th data-i18n="proc.status" data-lv-col="state">Status</th>
       </tr></thead>
       <tbody>
       {% for r in rows %}
-        <tr>
-          <td><a href="{{ url_for('approvals.detail', pr_id=r.pr_id) }}#delivery" style="font-weight:600">{{ r.pr_no }}</a>
+        {% set href = url_for('approvals.detail', pr_id=r.pr_id) ~ '#delivery' %}
+        {% set vend = r.vendor or r.head_vendor %}
+        <tr data-lv-href="{{ href }}" data-lv-preview="{{ url_for('approvals.preview', pr_id=r.pr_id) }}"
+            data-lv-board="{{ lvv('overdue', 'Overdue', 'proc.delivery.overdue') if r.days_late
+                              else (lvv('due', 'On schedule', 'lv.b.on_schedule') if r.days_left is not none
+                              else lvv('nodate', 'No date', 'proc.delivery.no_date_short')) }}"
+            data-lv-group-vendor="{{ lvv(vend, vend, '' if vend else 'lv.no_vendor') }}"
+            data-lv-group-status="{{ lvv(r.pr_status, r.pr_status|replace('_', ' ')|title, 'proc.status.' ~ r.pr_status) }}"
+            data-lv-group-month="{{ lvv((r.promised_date or '')[:7] or 'none', (r.promised_date or '')[:7] or 'No date', '' if r.promised_date else 'proc.delivery.no_date_short') }}">
+          <td data-lv-primary><a href="{{ href }}" style="font-weight:600">{{ r.pr_no }}</a>
             <span class="muted nw" style="font-variant-numeric:tabular-nums">{{ r.po_no }}</span>
             <div class="muted" style="font-size:12px;overflow-wrap:anywhere">{{ r.title or '' }}</div></td>
-          <td><span class="muted dl-lbl" data-i18n="proc.vendor_l">Vendor</span> {{ r.vendor or r.head_vendor or '—' }}</td>
-          <td class="nw"><span class="muted dl-lbl" data-i18n="proc.delivery.promised">Promised delivery</span> {{ r.promised_date or '—' }}</td>
-          <td>
+          <td data-lv-card>{{ vend or '—' }}</td>
+          <td class="nw" data-lv-card>{{ r.promised_date or '—' }}</td>
+          <td data-lv-card>
             {% if r.days_late %}<span class="badge b-rejected nw"><span data-i18n="proc.delivery.overdue">Overdue</span> {{ r.days_late }} <span data-i18n="proc.delivery.days">days</span></span>
             {% elif r.days_left is not none %}<span class="badge b-pending nw"><span data-i18n="proc.delivery.due_in">Due in</span> {{ r.days_left }} <span data-i18n="proc.delivery.days">days</span></span>
             {% else %}<span class="muted" data-i18n="proc.delivery.no_date_short">No date</span>{% endif %}

@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-Table views on the request list (/procurement/list) — throwaway database.
+Table views on the procurement tables — throwaway database. Sections 1-6: the
+request list (/procurement/list); section 7: the approval queue (/procurement/),
+aging, open orders and new-item requests.
     python -m app.approvals.tests_listviews
 
 Covered: every view (table / board / grouped / preview, and no ?view) answers 200
@@ -65,7 +67,8 @@ def main():
         conn = get_db()
         ids, roles = {}, {}
         for un, role in (("lv.super", "super_admin"), ("lv.buyer", "purchasing_manager"),
-                         ("lv.keeper", "storekeeper"), ("lv.alice", "normal_user"), ("lv.bob", "normal_user")):
+                         ("lv.keeper", "storekeeper"), ("lv.alice", "normal_user"), ("lv.bob", "normal_user"),
+                         ("lv.desk", "itsm_user")):
             conn.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at) "
                          "VALUES (?, 'x', ?, ?, 1, '2026-01-01')", (un, un.title(), role))
             ids[un] = conn.execute("SELECT id FROM users WHERE username=?", (un,)).fetchone()["id"]
@@ -215,12 +218,103 @@ def main():
         used = set(re.findall(r'(lv\.[a-z_]+(?:\.[a-z_]+)?)', "\n".join(
             (REPO / p).read_text(encoding="utf-8") for p in (
                 "app/templates/_views.html", "app/templates/approvals/list.html",
-                "app/templates/approvals/_preview.html", "app/routes/approvals.py"))))
+                "app/templates/approvals/_preview.html", "app/routes/approvals.py",
+                "app/templates/approvals/_porev_queue.html", "app/templates/approvals/aging.html",
+                "app/templates/approvals/deliveries.html", "app/templates/approvals/item_requests.html"))))
         used |= {"lv.v.%s%s" % (v, s) for v in ("table", "board", "grouped", "preview") for s in ("", "_d")}
         used |= {"lv.step.%s" % s for s in ("done", "stop", "now", "next")} | {"lv.qf." + q for q in svc.QUICK_FILTERS}
         used = {k for k in used if not any(x.startswith(k + ".") for x in used)}   # "lv.qf.{{ q }}" stems
         missing = [(lang, k) for lang in dicts for k in sorted(used) if k not in dicts[lang]]
         ok("every lv.* key exists in en / ar / tr", not missing, missing[:8])
+
+        print("\n--- 7. the other procurement tables --------------------------------")
+
+        def tag_of(html, href_re):
+            m = re.search(r'<tr[^>]*data-lv-href="%s"[^>]*>' % href_re, html, re.S)
+            return m.group(0) if m else ""
+
+        def views_ok(key, url, who):
+            for v in VIEWS:
+                r = GET(who, url + ("&" if "?" in url else "?") + ("view=" + v if v else ""))
+                h = r.get_data(as_text=True)
+                ok("%s %s %s view=%s -> 200 with the bar and the table contract" % (key, url, who, v or "(none)"),
+                   r.status_code == 200 and ('data-lv-bar="%s"' % key) in h and ('data-lv-key="%s"' % key) in h
+                   and "table-views.js" in h, r.status_code)
+
+        def refused(url, who):
+            r = GET(who, url)
+            ok("%s is still refused %s" % (who, url), r.status_code in (302, 403)
+               and "data-lv-key" not in r.get_data(as_text=True), r.status_code)
+
+        # approval queue (home): bulk-sign tick boxes + Sign bar are Table-only, the bar is outside the form
+        conn = get_db()
+        conn.execute("UPDATE users SET sig_png='data:image/png;base64,AA==' WHERE username='lv.super'")
+        conn.commit()
+        conn.close()
+        views_ok("proc-queue", "/procurement/", "lv.super")
+        qh = GET("lv.super", "/procurement/?view=board").get_data(as_text=True).replace("\r\n", "\n")
+        qrows = re.findall(r'<tr[^>]*data-lv-href="/procurement/pr/(\d+)"[^>]*>', qh, re.S)
+        ok("queue: the super admin's queue has rows", len(qrows) >= 3, qrows)
+        ok("queue: every tick box sits in a Table-only cell",
+           qh.count('<input type="checkbox" name="pr_id"') == qh.count('<td class="porev-tick" data-lv-tableonly="proc-queue">') > 0)
+        ok("queue: the Sign bar is Table-only",
+           '<div data-lv-tableonly="proc-queue">\n      <div class="porev-bulkbar">' in qh)
+        ok("queue: the View bar (and its save form) is outside the bulk-sign form",
+           qh.index('data-lv-bar="proc-queue"') < qh.index("data-porev-bulk"))
+        ok("queue: every row has a board column",
+           all('data-lv-board="' in tag_of(qh, "/procurement/pr/%s" % i) for i in qrows))
+        ok("queue: super admin rows carry amount + currency",
+           all("data-lv-amount=" in tag_of(qh, "/procurement/pr/%s" % i) for i in qrows))
+        refused("/procurement/", "lv.desk")
+
+        # aging: values follow the money rule now (they were shown to every proc_view reader)
+        views_ok("proc-aging", "/procurement/aging", "lv.super")
+        views_ok("proc-aging", "/procurement/aging", "lv.alice")
+        sh = GET("lv.super", "/procurement/aging").get_data(as_text=True)
+        ah = GET("lv.alice", "/procurement/aging").get_data(as_text=True)
+        ok("aging: super admin rows carry an EGP amount",
+           'data-lv-amount="3333.00" data-lv-ccy="EGP"' in tag_of(sh, "/procurement/pr/%d" % b1),
+           tag_of(sh, "/procurement/pr/%d" % b1)[-200:])
+        ok("aging: board = overdue / due soon / on time",
+           'data-lv-board="overdue|' in tag_of(sh, "/procurement/pr/%d" % b3)
+           and 'data-lv-board="ok|' in tag_of(sh, "/procurement/pr/%d" % b2))
+        ok("aging: a requester sees bob's row but not its amount",
+           tag_of(ah, "/procurement/pr/%d" % b2) and "data-lv-amount" not in tag_of(ah, "/procurement/pr/%d" % b2))
+        ok("aging: ...nor bob's figures anywhere on the page",
+           not any(x in ah for x in ("3,333", "3333", "4,444", "4444", "6,666", "6666")))
+        ok("aging: ...but her own request's amount", 'data-lv-amount="1111.00"' in tag_of(ah, "/procurement/pr/%d" % a1))
+        ok("aging: the all-requests value KPI is hidden from her", "1,111" not in ah.split("data-lv-bar")[0])
+        refused("/procurement/aging", "lv.desk")
+
+        # open orders: one late PO
+        o1, o1no = mk("lv.bob", "LV bob ordered", 7777)
+        conn = get_db()
+        conn.execute("UPDATE pr_requests SET status='po_issued', vendor='LV Supplier' WHERE id=?", (o1,))
+        conn.execute("INSERT INTO pr_purchase_orders (pr_id, po_no, vendor, status, issued_at, promised_date) "
+                     "VALUES (?, 'PO-LV-1', 'LV Supplier', 'issued', '2026-10-01 09:00:00', '2026-10-15')", (o1,))
+        conn.commit()
+        conn.close()
+        views_ok("proc-deliveries", "/procurement/deliveries", "lv.buyer")
+        views_ok("proc-deliveries", "/procurement/deliveries?late=1", "lv.buyer")
+        dh = GET("lv.buyer", "/procurement/deliveries").get_data(as_text=True)
+        dt = tag_of(dh, "/procurement/pr/%d#delivery" % o1)
+        ok("deliveries: the late order is on the Overdue board column", 'data-lv-board="overdue|' in dt, dt[:300])
+        ok("deliveries: grouped by supplier / status / month", 'data-lv-group-vendor="LV Supplier|' in dt
+           and 'data-lv-group-status="po_issued|' in dt and 'data-lv-group-month="2026-10|' in dt, dt[:600])
+        ok("deliveries: no money on the page", "data-lv-amount" not in dh)
+        refused("/procurement/deliveries", "lv.alice")
+
+        # new-item requests: no row page, so no data-lv-href
+        from app.approvals import item_requests as IR
+        IR.create_item_request({"name": "LV gizmo", "unit": "Pcs", "category_name": "Spares",
+                                "reason": "line stop"}, U["lv.alice"])
+        views_ok("proc-items", "/procurement/item-requests", "lv.buyer")
+        views_ok("proc-items", "/procurement/item-requests?status=all", "lv.buyer")
+        ih = GET("lv.buyer", "/procurement/item-requests").get_data(as_text=True)
+        ok("item requests: board by status, grouped by category",
+           'data-lv-board="pending|' in ih and 'data-lv-group-cat="Spares|' in ih)
+        ok("item requests: the decide forms are still in the table", "/approve" in ih and "/reject" in ih)
+        refused("/procurement/item-requests", "lv.alice")
 
     print("\n%d/%d passed" % (sum(PASS), len(PASS)))
     if FAIL:

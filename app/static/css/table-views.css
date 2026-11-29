@@ -3,8 +3,8 @@
    the View dropdown and the Board / Grouped / List + preview views.
    Tokens only (tokens.css), so light, dark and RTL come for free.
    ============================================================ */
-html.lv-boot table[data-lv-key]{visibility:hidden}   /* no flash of the table before a remembered view */
-.lv-bar[hidden],.lv-host[hidden],[data-lv-tools][hidden],table[data-lv-key][hidden]{display:none!important}
+html.lv-boot table[data-lv-key],html.lv-boot [data-lv-tableonly]{visibility:hidden}   /* no flash of the table before a remembered view */
+[data-lv-tableonly][hidden],.lv-bar[hidden],.lv-host[hidden],[data-lv-tools][hidden],table[data-lv-key][hidden]{display:none!important}
 /* a view's own scrollers do the scrolling: the table's wrapper must not become a scroll
    container, or sticky headers / the sticky preview pane pin to it instead of the page */
 :has(> .lv-host:not([hidden])){overflow:visible!important}
@@ -162,8 +162,13 @@ div.lv-pv-title{font-size:15px}
   table.lv-cards,table.lv-cards tbody{display:block;width:100%}
   table.lv-cards thead{display:none}
   table.lv-cards tr{display:grid;gap:4px;margin-bottom:10px;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-md)}
-  table.lv-cards td{display:flex;justify-content:space-between;gap:12px;padding:0!important;border:0!important;font-size:13.5px;overflow-wrap:anywhere}
-  table.lv-cards td::before{content:attr(data-label);color:var(--muted);font-weight:600;flex:none;max-width:45%}
+  /* label at the start, the cell's content (one or several blocks) stacked at the end */
+  table.lv-cards td{display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr);column-gap:12px;row-gap:0;
+    justify-items:end;text-align:end;padding:0!important;border:0!important;font-size:13.5px;overflow-wrap:anywhere;white-space:normal}
+  table.lv-cards td::before{content:attr(data-label);grid-row:1/span 9;justify-self:start;text-align:start;color:var(--muted);font-weight:600;max-width:16ch}
+  table.lv-cards td>*{grid-column:2}
+  table.lv-cards td[data-label=""],table.lv-cards td:not([data-label]){display:block;text-align:start}
+  table.lv-cards td:empty{display:none}
   table.lv-cards td[data-lv-primary]{display:block;font-size:15px;font-weight:700}
   table.lv-cards td[data-lv-primary]::before{content:none}
 

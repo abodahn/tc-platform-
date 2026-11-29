@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% from "approvals/_items_line.html" import items_line %}
 {% block content_class %}proc{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">{% endblock %}
+{% from "_views.html" import lv_head %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+{{ lv_head('proc-queue') }}{% endblock %}
 {% block title %}Procurement{% endblock %}
 {% block content %}
 

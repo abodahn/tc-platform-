@@ -5560,5 +5560,16 @@
   "lv.qf.nosigner": "بلا موقّع",
   "lv.qf.chm": "كيماويات (CHM)",
   "lv.qf.late": "تأخر التوريد",
-  "lv.qf.overdue": "متأخر في المرحلة"
+  "lv.qf.overdue": "متأخر في المرحلة",
+  "lv.b.quote_wait": "بانتظار المشتريات (عروض الأسعار)",
+  "lv.b.overdue": "متأخر",
+  "lv.b.due_soon": "يقترب من التأخر",
+  "lv.b.on_time": "في الموعد",
+  "lv.b.on_schedule": "في الموعد",
+  "lv.g.rung": "المرحلة",
+  "lv.g.signers": "من يستطيع التوقيع",
+  "lv.g.month": "شهر التسليم الموعود",
+  "lv.no_vendor": "بدون مورد",
+  "lv.no_category": "بدون فئة",
+  "lv.no_unit": "بدون وحدة"
 }

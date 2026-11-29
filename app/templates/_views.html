@@ -8,6 +8,12 @@
     {% block head %}{{ lv_head('proc-list') }}{% endblock %}   (one call, any number of keys)
     {{ lv_bar('proc-list') }}                                  (directly above the table) -#}
 
+{#- One "key|Label|i18n.key" value for data-lv-board / data-lv-group-* ("|" and ","
+    may not appear inside; the i18n key is emitted only when it exists). -#}
+{% macro lvv(key, label, i18n='') -%}
+{{ (key or '')|replace('|', '/')|replace(',', ' ') }}|{{ (label or '—')|replace('|', '/') }}|{{ i18n if i18n and proc_i18n_has(i18n) }}
+{%- endmacro %}
+
 {% macro lv_head() -%}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/table-views.css') }}">
 <script src="{{ url_for('static', filename='js/table-views.js') }}" defer></script>

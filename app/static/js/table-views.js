@@ -33,6 +33,11 @@
                                                pane (else the row's own cells)
        <td data-lv-primary>                    the title cell: card title, never hidden
        <td data-lv-card>                       more cells to show on board/list cards
+   data-lv-tableonly="my-key"                  on a cell / <th>: left out of every other view
+                                               (e.g. a bulk-select tick box inside a form);
+                                               on any element outside the table: shown only
+                                               while the Table view is on (e.g. its submit bar),
+                                               so nothing hidden can be submitted from a view
    "key|Label|i18n.key": Label is the server's text (shown until app.js swaps the
    i18n key, which is optional). Keys and labels may not contain "|" or ",".
    A view with no data (no data-lv-board / no data-lv-groups) is not offered.
@@ -237,6 +242,7 @@
       var tb = document.createElement("tbody");
       g.rows.forEach(function (r) { tb.append(r.cloneNode(true)); });
       tbl.append(tb);
+      tbl.querySelectorAll("[data-lv-tableonly]").forEach(function (n) { n.remove(); });
       var box = el("div", "lv-grp-b");
       box.append(tbl);
       d.append(s, box);
@@ -262,7 +268,14 @@
       c.setAttribute("role", "option");
       c.removeAttribute("tabindex");
       c.addEventListener("click", function (e) {
-        if (PHONE.matches || e.target.closest("a")) return;   // phone: the card opens the row
+        if (e.target.closest("a,button,summary,input,select,textarea,label,form,.lv-pv")) return;
+        if (PHONE.matches) {   // phone: the card opens the row; a row with no page of its own unfolds in place
+          if (r.getAttribute("data-lv-href")) return;
+          var open = c.querySelector(".lv-pv");
+          if (open) open.remove(); else { c.append(own(r)); relocalize(); }
+          c.setAttribute("aria-expanded", open ? "false" : "true");
+          return;
+        }
         select(i, true);
       });
       lst.append(c);
@@ -276,7 +289,7 @@
       art.append(head);
       var dl = el("dl", "lv-pv-facts");
       Array.from(r.cells).forEach(function (td, j) {
-        if (td === prim) return;
+        if (td === prim || td.hasAttribute("data-lv-tableonly")) return;
         var th = T.heads[j];
         var row = el("div");
         var dt = el("dt", null, th ? th.textContent.trim() : "");
@@ -351,7 +364,7 @@
     if (!box) return;
     box.replaceChildren();
     T.heads.forEach(function (th, i) {
-      if (i === T.primary) return;
+      if (i === T.primary || th.hasAttribute("data-lv-tableonly")) return;
       var id = T.colIds[i];
       var lab = el("label", "lv-check");
       var cb = el("input");
@@ -465,6 +478,9 @@
     if (cur) { cur.setAttribute("data-i18n", "lv.v." + v); cur.textContent = tr("lv.v." + v, T.names[v]); }
     T.bar.querySelectorAll("[data-lv-tools]").forEach(function (n) { n.hidden = n.getAttribute("data-lv-tools") !== v; });
     T.table.hidden = v !== "table";
+    document.querySelectorAll('[data-lv-tableonly="' + T.key + '"]').forEach(function (n) {
+      if (!T.table.contains(n)) n.hidden = v !== "table";
+    });
     var node = null;
     if (v === "board") node = T.built.board || (T.built.board = buildBoard(T));
     else if (v === "grouped") node = T.built["g:" + T.group] || (T.built["g:" + T.group] = buildGrouped(T, T.group));

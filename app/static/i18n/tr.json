@@ -5560,5 +5560,16 @@
   "lv.qf.nosigner": "İmzalayan yok",
   "lv.qf.chm": "Kimyasallar (CHM)",
   "lv.qf.late": "Geciken teslimat",
-  "lv.qf.overdue": "Aşamada gecikmiş"
+  "lv.qf.overdue": "Aşamada gecikmiş",
+  "lv.b.quote_wait": "Satın Alma bekleniyor (teklifler)",
+  "lv.b.overdue": "Gecikmiş",
+  "lv.b.due_soon": "Gecikmek üzere",
+  "lv.b.on_time": "Zamanında",
+  "lv.b.on_schedule": "Takvimde",
+  "lv.g.rung": "Basamak",
+  "lv.g.signers": "Kim imzalayabilir",
+  "lv.g.month": "Söz verilen ay",
+  "lv.no_vendor": "Tedarikçi yok",
+  "lv.no_category": "Kategori yok",
+  "lv.no_unit": "Birim yok"
 }

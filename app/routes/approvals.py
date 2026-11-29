@@ -135,7 +135,7 @@ def index():
         money=svc.money_views(user, queue + recent),
         items=svc.items_preview(queue + recent),
         show_value=(svc.money_view(user) == "full"),
-        can_create=user_can("proc_create"))
+        can_create=user_can("proc_create"), ladder=C.LADDER_RANK)
 
 
 @bp.route("/analytics")

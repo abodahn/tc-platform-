@@ -576,11 +576,11 @@
 .content.proc .dl-row:last-child { border-bottom: 0; }
 .content.proc .dl-form { position: relative; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .content.proc .dl-form input[type="date"] { max-width: 100%; }
-.content.proc .dl-lbl { display: none; font-size: 12px; }
-@media (max-width: 767.98px) { .content.proc .dl-lbl { display: inline; } }
 
 /* ---- PO lane (porev): bulk signing, PO revisions ---- */
 .porev-tick { width: 44px; }
+/* Board / Grouped / Preview of the approval queue need the page's full width, not half the home grid */
+#my-queue:has(.lv-host:not([hidden])) { grid-column: 1 / -1; }
 .porev-chk { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; min-width: 32px; cursor: pointer; }
 .porev-chk input { width: 20px; height: 20px; margin: 0; }
 .porev-bulkbar { position: relative; display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-top: 12px; }
