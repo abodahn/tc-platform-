@@ -164,12 +164,12 @@ div.lv-pv-title{font-size:15px}
   table.lv-cards tr{display:grid;gap:4px;margin-bottom:10px;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-md)}
   /* label at the start, the cell's content (one or several blocks) stacked at the end */
   table.lv-cards td{display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr);column-gap:12px;row-gap:0;
-    justify-items:end;text-align:end;padding:0!important;border:0!important;font-size:13.5px;overflow-wrap:anywhere;white-space:normal}
+    justify-items:end;text-align:end;padding:0!important;border:0!important;background:none!important;font-size:13.5px;overflow-wrap:anywhere;white-space:normal}
   table.lv-cards td::before{content:attr(data-label);grid-row:1/span 9;justify-self:start;text-align:start;color:var(--muted);font-weight:600;max-width:16ch}
   table.lv-cards td>*{grid-column:2}
-  table.lv-cards td[data-label=""],table.lv-cards td:not([data-label]){display:block;text-align:start}
+  table.lv-cards td[data-label=""],table.lv-cards td:not([data-label]){display:block;justify-items:normal;text-align:start}
   table.lv-cards td:empty{display:none}
-  table.lv-cards td[data-lv-primary]{display:block;font-size:15px;font-weight:700}
+  table.lv-cards td[data-lv-primary]{display:block;justify-items:normal;text-align:start;font-size:15px}
   table.lv-cards td[data-lv-primary]::before{content:none}
 
   .lv-bar{gap:8px;margin:14px 0 10px}

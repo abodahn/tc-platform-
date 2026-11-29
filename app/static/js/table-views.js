@@ -487,6 +487,7 @@
     else if (v === "preview") node = T.built.preview || (T.built.preview = buildPreview(T));
     T.host.replaceChildren();
     if (node) T.host.append(node);
+    relabel(T);
     T.host.hidden = !node;
     T.host.setAttribute("data-view", v);
     if (T.seg) Array.from(T.seg.children).forEach(function (b) {
@@ -496,6 +497,15 @@
     });
     syncUrl(T);
     relocalize();
+  }
+
+  // Grouped views clone rows; their phone-card labels follow the heads once app.js translates them
+  function relabel(T) {
+    if (!T.host) return;
+    T.host.querySelectorAll("td[data-lv-ci]").forEach(function (td) {
+      var th = T.heads[td.getAttribute("data-lv-ci")];
+      if (th) td.setAttribute("data-label", th.textContent.trim());
+    });
   }
 
   function init(table) {
@@ -526,6 +536,7 @@
           if (T.heads[i]) td.setAttribute("data-label", T.heads[i].textContent.trim());
         });
       });
+      relabel(T);
     };
     labelCells();
     if (window.MutationObserver) new MutationObserver(labelCells).observe(T.thead, { subtree: true, childList: true, characterData: true });
