@@ -92,7 +92,7 @@
 </div></div>
 {% endmacro %}
 
-{% macro documents(f, edit=False) %}
+{% macro documents(f, edit=False, self_upload=False) %}
 <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tab.documents">Documents</h3></div><div class="panel-pad">
   <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.doc.sub">The file is complete when every required document is received (or waived with a note) — the workflow loops back while any is missing.</p>
   <table class="tbl tbl-stack">
@@ -100,7 +100,14 @@
     <tbody>
     {% for d in f.docs %}
       <tr><td><b data-i18n="hrm.core.doc.t_{{ d.doc_type }}">{{ d.doc_type|replace('_', ' ')|capitalize }}</b>{% if not d.required %} <span class="muted" data-i18n="hrm.core.doc.optional">(optional)</span>{% endif %}
-          {% if d.file_name %}<div><a href="{{ url_for('hrm_core.employee_doc_file', emp_id=f.emp.id, doc_id=d.id) }}" dir="ltr">{{ d.file_name }}</a></div>{% endif %}</td>
+          {% if d.can_download %}<div><a href="{{ url_for('hrm_core.employee_doc_file', emp_id=f.emp.id, doc_id=d.id) }}" dir="ltr">{{ d.file_name }}</a></div>
+          {% elif d.file_name %}<div class="muted" style="font-size:14px" data-i18n="hrm.core.doc.restricted">Scan on file (restricted)</div>{% endif %}
+          {% if self_upload and d.status in ('missing', 'received') %}
+          <form method="post" enctype="multipart/form-data" action="{{ url_for('hrm_core.me_doc_upload', doc_id=d.id) }}" class="flex gap wrap center mt-4">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="file" name="file" required accept=".pdf,.png,.jpg,.jpeg" aria-label="File" style="flex:1 1 180px">
+            <button class="btn btn-primary btn-sm" data-i18n="hrm.core.doc.upload">Upload</button></form>
+          {% endif %}</td>
         <td>{{ ui.status('hrm.core.ds.', d.status) }}</td><td>{{ d.note or '' }}</td>
         {% if edit %}<td>
           <form method="post" enctype="multipart/form-data" action="{{ url_for('hrm_core.employee_doc', emp_id=f.emp.id, doc_id=d.id) }}" class="flex gap wrap center">

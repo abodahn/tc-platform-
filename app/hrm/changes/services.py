@@ -11,7 +11,7 @@ master fields move on the effective date (apply_due).
 import io
 import json
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from app.db import get_db, utcnow
 from app.hrm import contracts as k
@@ -21,7 +21,7 @@ from app.security import user_has_permission
 
 KINDS = ("transfer", "promotion", "salary")
 DIMS = ("dept_id", "section_id", "job_id", "grade_id", "location_id", "cost_center_id", "manager_employee_id")
-STATUSES = ("in_review", "rejected", "approved", "applied")
+STATUSES = ("in_review", "rejected", "approved", "applied", "cancelled")
 PCT_Q = Decimal("0.01")
 
 
@@ -31,21 +31,25 @@ def can_request(user, emp, conn):
     me = wf._employee_of_user(conn, user["id"])
     if me and me == emp["id"]:
         return False                       # nobody raises their own change
-    return user_has_permission(user, "hrm_changes_manage") or bool(me and emp.get("manager_employee_id") == me)
+    if bool(me and emp.get("manager_employee_id") == me):
+        return True
+    return user_has_permission(user, "hrm_changes_manage") and S.access(user, emp, conn) == "hr"   # dept scope
 
 
 def _visible_sql(user, conn):
     """(sql, params) on hrm_changes c JOIN prob_employees e."""
     if user_has_permission(user, ("hrm_changes_view", "hrm_changes_manage", "hrm_changes_approve")):
-        return "1=1", []
+        return S.dept_scope_sql(user, "e")         # users.scope_department, as on employee files
     me = wf._employee_of_user(conn, user["id"])
     return "(c.requested_by_id=? OR e.manager_employee_id=?)", [user["id"], me or -1]
 
 
-def _pct(old, new):
+def _pct(old, new, exact=False):
+    """Change in %. The FM route is decided on the exact ratio; 2 decimals are for display."""
     if old is None or old == 0 or new is None:
         return None
-    return ((Decimal(new) - Decimal(old)) / Decimal(old) * 100).quantize(PCT_Q)
+    r = (Decimal(new) - Decimal(old)) / Decimal(old) * 100
+    return r if exact else r.quantize(PCT_Q, rounding=ROUND_HALF_UP)
 
 
 def create(user, form):
@@ -94,6 +98,7 @@ def create(user, form):
             if old is None:
                 return None, "hrm.chg.err.no_salary"     # a raise must be measurable for the FM threshold
             to["salary"] = {"basic": str(new_basic)}
+            exact = _pct(old, new_basic, exact=True)
             pct = _pct(old, new_basic)
         if kind == "salary" and "salary" not in to:
             return None, "hrm.chg.err.salary_required"
@@ -105,6 +110,7 @@ def create(user, form):
         frm["salary"] = {"basic": str(old)} if old is not None else {}
         # no pay impact = 0% -> stops at the HR Manager (owner rule); a transfer without pay carries none
         pct_ctx = str(pct) if "salary" in to else (None if kind == "transfer" else "0.00")
+        route_pct = str(exact) if "salary" in to else pct_ctx       # unrounded: 10.004% is above 10
         now = utcnow()
         cid = conn.execute(
             "INSERT INTO hrm_changes (employee_id, kind, effective_date, from_json, to_json, change_pct, amount_delta, "
@@ -121,7 +127,7 @@ def create(user, form):
     finally:
         conn.close()
     inst = wf.start("p24_job_change", "job_change", cid, user,
-                    {"employee_id": emp["id"], "kind": kind, "change_pct": pct_ctx})
+                    {"employee_id": emp["id"], "kind": kind, "change_pct": route_pct})
     conn = get_db()
     try:
         conn.execute("UPDATE hrm_changes SET wf_instance_id=? WHERE id=?", (inst["id"], cid))
@@ -170,8 +176,8 @@ def apply_change(conn, ch, user):
 def apply_due(conn):
     """Approved changes whose effective date has arrived: move the master fields. Idempotent."""
     n = 0
-    for ch in conn.execute("SELECT * FROM hrm_changes WHERE status='approved' AND effective_date<=?",
-                           (S.today().isoformat(),)).fetchall():
+    for ch in conn.execute("SELECT * FROM hrm_changes WHERE status='approved' AND effective_date<=? "
+                           "ORDER BY effective_date, id", (S.today().isoformat(),)).fetchall():
         _move_master(conn, ch["employee_id"], json.loads(ch["to_json"] or "{}"))
         conn.execute("UPDATE hrm_changes SET status='applied', applied_at=?, updated_at=? WHERE id=?",
                      (utcnow(), utcnow(), ch["id"]))
@@ -185,6 +191,8 @@ def p24_hook(conn, inst, ctx, step, decision, user, data):
     ch = conn.execute("SELECT * FROM hrm_changes WHERE id=?", (inst["subject_id"],)).fetchone()
     if not ch:
         return None
+    if wf._employee_of_user(conn, user["id"]) == ch["employee_id"]:
+        return "hrm.chg.err.self"       # segregation of duties on task steps too (update record)
     if inst["status"] == "completed":
         apply_change(conn, dict(ch), user)
     elif inst["status"] == "rejected":
@@ -239,7 +247,9 @@ def listing(user, f, lang="en"):
         conn.close()
 
 
-def detail(user, cid, lang="en"):
+def detail(user, cid, lang="en", letter=False):
+    """`letter`: the subject employee may fetch their own letter once the change is decided
+    (never the record itself, its trail or the amounts)."""
     conn = get_db()
     try:
         apply_due(conn)
@@ -247,16 +257,20 @@ def detail(user, cid, lang="en"):
         sql, args = _visible_sql(user, conn)
         r = conn.execute("SELECT c.* FROM hrm_changes c JOIN prob_employees e ON e.id=c.employee_id "
                          f"WHERE c.id=? AND {sql}", [cid] + args).fetchone()
+        subject = False
         if not r:
-            # an assignee of one of its open steps may always open it
+            # an assignee of one of its open steps may always open it; the employee, once decided
             r = conn.execute("SELECT * FROM hrm_changes WHERE id=?", (cid,)).fetchone()
-            if not r or not any(t["instance_id"] == r["wf_instance_id"] for t in wf.pending_for(user)):
+            subject = bool(letter and r and r["status"] in ("approved", "applied")
+                           and wf._employee_of_user(conn, user["id"]) == r["employee_id"])
+            if not r or not (subject or any(t["instance_id"] == r["wf_instance_id"] for t in wf.pending_for(user))):
                 return None
         ch = dict(r)
+        ch["is_subject"] = subject
         ch["from"], ch["to"] = json.loads(ch["from_json"] or "{}"), json.loads(ch["to_json"] or "{}")
         ch["from_names"], ch["to_names"] = _names(conn, ch["from"], lang), _names(conn, ch["to"], lang)
         ch["emp"] = S.get_employee(conn, ch["employee_id"], lang)
-        ch["show_amounts"] = user_has_permission(user, "hrm_pay_amounts_view")
+        ch["show_amounts"] = user_has_permission(user, "hrm_pay_amounts_view") and not subject
         ch["threshold"] = S.setting("p24_fm_threshold_pct", "")
         return ch
     finally:

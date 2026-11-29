@@ -59,7 +59,9 @@ def _sweeps():
             ("weekly_digest", _lazy("digest", "maybe_send_weekly")),
             # queued / retryable market checks: drained in their own thread + lease,
             # so a slow web search never holds this pass
-            ("market_checks", _lazy("market_check", "kick")))
+            ("market_checks", _lazy("market_check", "kick")),
+            # --- HR lane A: effective-dated job changes + contract expiry / reminders ---
+            ("hrm_lifecycle", lambda: importlib.import_module("app.hrm.core.services").lifecycle_sweep()))
 
 
 def _stamp(dt):

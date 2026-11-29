@@ -10,7 +10,8 @@
 {{ sec.personal(f) }}
 <div class="mt-4">{{ sec.time(f) }}</div>
 <div class="mt-4">{{ sec.contracts(f) }}</div>
-<div class="mt-4">{{ sec.documents(f) }}</div>
+{% if emp.file_status == 'pending_docs' %}<p class="hra-blocked mt-4" data-i18n="hrm.core.doc.self_note">HR is waiting for some of your papers. Upload a clear photo or PDF of each missing one below.</p>{% endif %}
+<div class="mt-4">{{ sec.documents(f, self_upload=(emp.file_status == 'pending_docs')) }}</div>
 <div class="mt-4">{{ sec.bank(f) }}</div>
 <form method="post" action="{{ url_for('hrm_core.me_correction') }}" class="panel mt-4">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">

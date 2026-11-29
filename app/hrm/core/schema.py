@@ -132,6 +132,7 @@ DEFAULT_SETTINGS = {
     "p25_rules_status": "blocked",         # blocked / confirmed (EOS, notice deduction, leave payout)
     "p25_rules_confirmed_by": "",
     "contract_reminder_days": "60",        # operational reminder window, not statutory
+    "letter_salary_amounts": "",           # 'yes' = the salary certificate shows the basic (HR policy)
 }
 
 

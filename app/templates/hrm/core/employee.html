@@ -6,7 +6,8 @@
 {% block head %}{{ ui.style() }}{% endblock %}
 {% block content %}
 {% set TAB_EN = {'personal': 'Personal', 'assignments': 'Assignments', 'contracts': 'Contracts', 'documents': 'Documents',
-                 'statutory': 'SI & labour office', 'bank': 'Bank', 'time': 'Leave & attendance', 'account': 'Account', 'history': 'History'} %}
+                 'statutory': 'SI & labour office', 'bank': 'Bank', 'time': 'Leave & attendance', 'account': 'Account', 'history': 'History',
+                 'advances': 'Advances & loans', 'cases': 'Cases', 'training': 'Training'} %}
 <div class="hra">
 <div class="page-head">
   {{ ui.emp_head(emp) }}
@@ -45,6 +46,11 @@
       <a href="{{ url_for('hrm_exit.exit_detail', xid=x.id) }}" dir="ltr">{{ x.reference }}</a><span data-i18n="hrm.exit.k.{{ x.kind }}">{{ x.kind }}</span>{{ ui.status('hrm.exit.st.', x.status) }}</div>{% endfor %}
   </div></div>
   {% endif %}
+{% elif tab in ('advances', 'cases', 'training') %}
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tabs.{{ tab }}">{{ TAB_EN[tab] }}</h3></div><div class="panel-pad">
+    {% if linked[tab] %}<a class="btn btn-ghost btn-sm" href="{{ linked[tab] }}?employee_id={{ emp.id }}" data-i18n="hrm.core.tab.open_module">Open in its module</a>
+    {% else %}<p class="muted" style="margin:0" data-i18n="hrm.core.tab.not_connected">This part of the file is kept by another HR module and shows here once that module is connected.</p>{% endif %}
+  </div></div>
 {% elif tab == 'account' %}
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.acc.title">Linked user account</h3></div><div class="panel-pad">
     <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.acc.sub">A verified link lets this person use self-service and makes them the subject of their own HR requests. Only HR sets it.</p>
@@ -73,6 +79,21 @@
   </div></div>
 {% endif %}
 </div>
+
+{% if it_task or (can_edit and emp.status == 'draft') %}
+<form method="post" action="{{ url_for('hrm_core.employee_it', emp_id=emp.id) }}" class="panel mt-4">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="panel-head"><h3 data-i18n="hrm.core.it.title">Fingerprint &amp; card</h3></div>
+  <div class="panel-pad">
+    <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.it.sub">IT records the attendance fingerprint and the staff card, then marks the IT step done. The step also needs a linked user account, or tick “No system account”.</p>
+    <div class="grid cols-2">
+      <div class="field"><label for="fp" data-i18n="hrm.core.it.fingerprint">Fingerprint ID</label><input id="fp" name="fingerprint_id" maxlength="40" dir="ltr" value="{{ emp.fingerprint_id or '' }}"></div>
+      <div class="field"><label for="card" data-i18n="hrm.core.it.card">Card number</label><input id="card" name="card_no" maxlength="40" dir="ltr" value="{{ emp.card_no or '' }}"></div>
+    </div>
+    <button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.core.c.save">Save</button>
+  </div>
+</form>
+{% endif %}
 
 {{ ui.wf(panel, request.full_path.rstrip('?')) }}
 </div>

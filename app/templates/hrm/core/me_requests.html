@@ -17,7 +17,8 @@
     {% for r in rows %}
       <tr><td><b data-i18n="hrm.proc.{{ r.process_key }}">{{ r.process_key }}</b></td>
         <td>{% if r.open_step %}<span data-i18n="{{ ui.step_key(r.process_key) }}{{ r.open_step }}">{{ r.open_step|replace('_', ' ')|capitalize }}</span>{% else %}—{% endif %}</td>
-        <td><span class="tag" data-i18n="hrm.core.wf.st_{{ r.status }}">{{ r.status|capitalize }}</span></td>
+        <td><span class="tag" data-i18n="hrm.core.wf.st_{{ r.status }}">{{ r.status|capitalize }}</span>
+          {% if r.process_key == 'p24_job_change' and r.status == 'completed' %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_changes.change_letter', cid=r.subject_id) }}" data-i18n="hrm.core.req.letter">Letter (PDF)</a>{% endif %}</td>
         <td class="muted">{{ r.created_at|lt }}</td></tr>
     {% else %}<tr><td colspan="4" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.me.no_requests">No requests yet.</td></tr>{% endfor %}
     </tbody>

@@ -94,7 +94,8 @@ PROCESSES = {
         S("docs_check", "role:hr_personnel", "it_account", on_reject="goto:missing_docs"),
         # the new hire rarely has an account yet: Personnel collects the papers then
         S("missing_docs", "subject_employee", "master_data", fallback_role="hr_personnel"),
-        S("it_account", "role:it_onboarding", "pm_approval"),
+        # lane A: IT records fingerprint / card; a linked account is required unless ticked 'no system account'
+        S("it_account", "role:it_onboarding", "pm_approval", sets=["no_account"]),
         S("pm_approval", "role:hr_personnel_manager", "social_insurance", "decision", "goto:master_data"),
         S("social_insurance", "role:hr_personnel", "end", end_status="activated"),
     ]},

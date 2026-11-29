@@ -77,8 +77,17 @@ def exit_detail(xid):
     if not x:
         abort(404)
     return render_template("hrm/exit/detail.html", x=x, panel=wf_panel(user, x["wf_instance_id"]),
-                           reasons=X.REASONS, rejoin=X.REJOIN, can_manage=user_has_permission(user, "hrm_exit_manage"),
+                           reasons=X.REASONS, rejoin=X.REJOIN, can_manage=X.can_cancel(user) and not x["revoked"],
                            active="hrm_exits")
+
+
+@bp.route("/exits/<int:xid>/lwd", methods=["POST"])
+@login_required
+def exit_lwd(xid):
+    """The direct manager moves the last working day on their 'confirm' step."""
+    err = X.set_lwd(current_user(), xid, request.form.get("lwd"))
+    flash(err or "hrm.msg.saved", "error" if err else "success")
+    return redirect(url_for("hrm_exit.exit_detail", xid=xid))
 
 
 @bp.route("/exits/<int:xid>/interview", methods=["POST"])

@@ -69,7 +69,7 @@ def change(cid):
 @login_required
 def change_letter(cid):
     user = current_user()
-    ch = CH.detail(user, cid, lang(user))
+    ch = CH.detail(user, cid, lang(user), letter=True)      # the employee gets their own letter
     if not ch or ch["status"] not in ("approved", "applied"):
         abort(404)
     conn = get_db()

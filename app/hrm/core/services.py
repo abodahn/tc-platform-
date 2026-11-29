@@ -34,6 +34,8 @@ EMP_STATUSES = ("draft", "active", "exited")
 DOC_TYPES = (("national_id", 1), ("birth_certificate", 1), ("qualification", 1),
              ("military_status", 1), ("criminal_record", 1), ("photos", 1),
              ("work_stub", 1), ("medical", 0))
+# scans carrying the national ID / criminal / medical / military data: hrm_sensitive_view (or self)
+SENSITIVE_DOCS = {"national_id", "criminal_record", "medical", "military_status"}
 DOC_MAX_BYTES = 4 * 1024 * 1024
 DOC_MIME = {"application/pdf", "image/png", "image/jpeg"}
 # current P2.1 step -> prob_employees.file_status
@@ -142,14 +144,19 @@ def can_edit(user):
     return user_has_permission(user, EDIT_PERMS)
 
 
+def dept_scope_sql(user, alias="e"):
+    """(sql, params): users.scope_department on prob_employees `alias` ('1=1' when unscoped)."""
+    dept = (user.get("scope_department") or "").strip()
+    if dept and "*" not in user_permissions(user):
+        return (f"(LOWER(TRIM({alias}.department))=LOWER(?) OR {alias}.dept_id IN "
+                "(SELECT id FROM hrm_departments WHERE LOWER(TRIM(name_en))=LOWER(?)))", [dept, dept])
+    return "1=1", []
+
+
 def scope_sql(user, alias="e", me=None):
     """(sql, params, level) limiting prob_employees rows to what `user` may list."""
     if user_has_permission(user, "hrm_core_view") or can_edit(user):
-        dept = (user.get("scope_department") or "").strip()
-        if dept and "*" not in user_permissions(user):
-            return (f"(LOWER(TRIM({alias}.department))=LOWER(?) OR {alias}.dept_id IN "
-                    "(SELECT id FROM hrm_departments WHERE LOWER(TRIM(name_en))=LOWER(?)))", [dept, dept], "hr")
-        return "1=1", [], "hr"
+        return dept_scope_sql(user, alias) + ("hr",)
     if me:
         return f"{alias}.manager_employee_id=?", [me], "team"
     return "1=0", [], None
@@ -473,7 +480,7 @@ def file_instance(conn, emp_id):
 
 
 # ---- P2.1 workflow hook --------------------------------------------------------------
-def _p21_check(conn, emp, step):
+def _p21_check(conn, emp, step, ctx=None):
     if step == "master_data":
         if not (emp["employee_name"] and emp["employee_code"] and emp.get("dept_id") and emp.get("hire_date")):
             return "hrm.core.err.master_incomplete"
@@ -484,6 +491,8 @@ def _p21_check(conn, emp, step):
     elif step == "it_account":
         if not (emp.get("fingerprint_id") or emp.get("card_no")):
             return "hrm.core.err.fingerprint_required"
+        if not (ctx or {}).get("no_account") and not wf._user_of_employee(conn, emp["id"]):
+            return "hrm.core.err.account_required"      # or tick 'no system account' on the step
     elif step == "social_insurance":
         kinds = {r["kind"] for r in conn.execute(
             "SELECT kind FROM hrm_statutory_registrations WHERE employee_id=? AND cancelled_on IS NULL",
@@ -511,7 +520,7 @@ def p21_hook(conn, inst, ctx, step, decision, user, data):
     if not emp:
         return None
     if decision == "approve":
-        err = _p21_check(conn, emp, step)
+        err = _p21_check(conn, emp, step, ctx)
         if err:
             return err
     if inst["status"] == "completed":
@@ -541,10 +550,19 @@ def ensure_docs(conn, emp_id):
                          "updated_at) VALUES (?,?,?,'missing',?,?)", (emp_id, t, req, now, now))
 
 
-def docs(conn, emp_id):
-    return [dict(r) for r in conn.execute(
+def docs(conn, emp_id, user=None, level=None):
+    rows = [dict(r) for r in conn.execute(
         "SELECT id, employee_id, doc_type, required, status, note, file_name, content_type, file_size, "
         "updated_by, updated_at FROM hrm_employee_docs WHERE employee_id=? ORDER BY id", (emp_id,))]
+    for d in rows:
+        d["can_download"] = bool(d["file_name"]) and can_download_doc(user, level, d["doc_type"])
+    return rows
+
+
+def can_download_doc(user, level, doc_type):
+    if level == "self":
+        return True
+    return level == "hr" and (doc_type not in SENSITIVE_DOCS or user_has_permission(user, "hrm_sensitive_view"))
 
 
 def _guard_hr_write(conn, user, emp_id, sensitive=False):
@@ -618,11 +636,124 @@ def doc_file(user, emp_id, doc_id):
             return None
         d = conn.execute("SELECT * FROM hrm_employee_docs WHERE id=? AND employee_id=? AND content_b64 IS NOT NULL",
                          (doc_id, emp_id)).fetchone()
-        if not d:
+        if not d or not can_download_doc(user, lvl, d["doc_type"]):
             return None
         audit(conn, user, "hrm_doc_download", f"{emp['employee_code']}: {d['doc_type']}")
         conn.commit()
         return d["file_name"], d["content_type"], base64.b64decode(d["content_b64"])
+    finally:
+        conn.close()
+
+
+def self_doc_upload(user, doc_id, upload):
+    """P2.1 'missing documents' step: the new hire uploads their own paper while the file is
+    pending documents. Upload only (status -> received); verifying / waiving stays with HR."""
+    def go(conn):
+        me = my_employee_id(user, conn)
+        emp = get_employee(conn, me or 0)
+        if not emp or emp.get("file_status") != "pending_docs":
+            raise Err("hrm.core.err.forbidden")
+        d = conn.execute("SELECT * FROM hrm_employee_docs WHERE id=? AND employee_id=?", (doc_id, me)).fetchone()
+        if not d or d["status"] not in ("missing", "received"):
+            raise Err("hrm.core.err.not_found")
+        if upload is None or not getattr(upload, "filename", ""):
+            raise Err("hrm.core.err.file_required")
+        raw = upload.read(DOC_MAX_BYTES + 1)
+        if len(raw) > DOC_MAX_BYTES:
+            raise Err("hrm.core.err.file_big")
+        mime = (upload.mimetype or "").lower()
+        if mime not in DOC_MIME:
+            raise Err("hrm.core.err.file_type")
+        import base64
+        conn.execute("UPDATE hrm_employee_docs SET status='received', file_name=?, content_type=?, file_size=?, "
+                     "content_b64=?, updated_by=?, updated_at=? WHERE id=?",
+                     (upload.filename[:120], mime, len(raw), base64.b64encode(raw).decode(), user.get("username"),
+                      utcnow(), doc_id))
+        audit(conn, user, "hrm_doc_self_upload", f"{emp['employee_code']}: {d['doc_type']}")
+    return _run(go)
+
+
+def it_task_for(user, emp_id):
+    """The open P2.1 'IT account' task this user may act on for this employee, or None."""
+    conn = get_db()
+    try:
+        inst = file_instance(conn, emp_id)
+    finally:
+        conn.close()
+    return next((t for t in wf.pending_for(user) if t["instance_id"] == inst and t["step_key"] == "it_account"),
+                None) if inst else None
+
+
+def set_it_ids(emp_id, form, user):
+    """IT (on its own 'IT account' step) or HR records the fingerprint / card IDs."""
+    def go(conn):
+        emp = get_employee(conn, emp_id)
+        if not emp:
+            raise Err("hrm.core.err.not_found")
+        if not (it_task_for(user, emp_id) or (can_edit(user) and access(user, emp, conn) == "hr")):
+            raise Err("hrm.core.err.forbidden")
+        if my_employee_id(user, conn) == emp_id:
+            raise Err("hrm.core.err.self_edit")
+        vals = {c: (form.get(c) or "").strip()[:40] or None for c in ("fingerprint_id", "card_no")}
+        for c, v in vals.items():
+            if v and conn.execute(f"SELECT 1 FROM prob_employees WHERE {c}=? AND id<>? AND "
+                                  "COALESCE(employment_status,'active')<>'exited'", (v, emp_id)).fetchone():
+                raise Err("hrm.core.err.it_duplicate")
+        conn.execute("UPDATE prob_employees SET fingerprint_id=?, card_no=?, updated_at=? WHERE id=?",
+                     (vals["fingerprint_id"], vals["card_no"], utcnow(), emp_id))
+        audit(conn, user, "hrm_it_ids", "%s: fingerprint=%s, card=%s" % (
+            emp["employee_code"], "set" if vals["fingerprint_id"] else "-", "set" if vals["card_no"] else "-"))
+    return _run(go)
+
+
+def salary_letter_basic(conn, emp_id):
+    """The basic for the salary certificate, only when HR policy allows it (else None)."""
+    if setting("letter_salary_amounts", "") != "yes":
+        return None
+    cur = k.salary_on(conn, emp_id, today()).get("basic")
+    return cur["amount"] if cur else None
+
+
+def statutory_export_rows(user):
+    """NOSI / labour-office hand-over file: registrations in this user's scope. National IDs
+    in full only for hrm_sensitive_view. Audited; the route gates hrm_data_export."""
+    from app.services.reports import _cell
+    sql, params, level = scope_sql(user, "e")
+    if level != "hr":
+        return None
+    show_s = user_has_permission(user, "hrm_sensitive_view")
+    out = [["employee_code", "employee_name", "name_ar", "national_id", "kind", "number", "office",
+            "registered_on", "cancelled_on"]]
+    conn = get_db()
+    try:
+        rows = conn.execute("SELECT r.*, e.employee_code, e.employee_name, e.name_ar, e.national_id_enc "
+                            "FROM hrm_statutory_registrations r JOIN prob_employees e ON e.id=r.employee_id "
+                            f"WHERE {sql} ORDER BY e.employee_code, r.kind, r.id", params).fetchall()
+        for r in rows:
+            out.append([_cell(v) for v in (r["employee_code"], r["employee_name"], r["name_ar"] or "",
+                                           pii.mask(pii.dec(r["national_id_enc"]), show_s) or "", r["kind"],
+                                           r["number"] or "", r["office"] or "", r["registered_on"] or "",
+                                           r["cancelled_on"] or "")])
+        audit(conn, user, "hrm_data_export", f"statutory: {len(rows)} rows, sensitive={'yes' if show_s else 'no'}")
+        conn.commit()
+    finally:
+        conn.close()
+    return out
+
+
+def lifecycle_sweep():
+    """Effective-dated lane A work for the background pass (approvals/scheduler.py):
+    approved job changes whose date has come, contract expiry + reminders."""
+    from app.hrm.changes import services as CH
+    conn = get_db()
+    try:
+        n = CH.apply_due(conn)
+        expired, reminded = contract_sweep(conn)
+        conn.commit()
+        return {"changes_applied": n, "contracts_expired": expired, "reminded": reminded}
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -862,7 +993,7 @@ def employee_file(user, emp_id, lang="en"):
                "leave": leave_summary(conn, emp_id), "attendance": attendance_summary(conn, emp_id),
                "events": k.events(conn, employee_id=emp_id)}
         if lvl in ("hr", "self"):
-            out["docs"] = docs(conn, emp_id)
+            out["docs"] = docs(conn, emp_id, user, lvl)
             out["bank"] = bank(conn, emp_id, show_s)
             out["statutory"] = statutory(conn, emp_id)
         if out["show_amounts"]:
@@ -993,7 +1124,8 @@ ME_TILES = (("/hr/me/profile", "hrm.core.me.t_profile", "user"),
             ("/hr/me/exit", "hrm.core.me.t_exit", "logout"),
             ("/hr/directory", "hrm.core.me.t_directory", "search"),
             ("/hr/org", "hrm.core.me.t_org", "map"),
-            ("/hr/me/letter.pdf", "hrm.core.me.t_letter", "book"))
+            ("/hr/me/letter.pdf", "hrm.core.me.t_letter", "book"),
+            ("/hr/me/salary-letter.pdf", "hrm.core.me.t_salary_letter", "wallet"))
 
 
 def my_requests(user):
@@ -1085,6 +1217,7 @@ def unlinked_suggestions(lang="en"):
 
 # ---- export (gated by hrm_data_export, audited) ------------------------------------------------
 def export_rows(user, f, lang="en"):
+    from app.services.reports import _cell        # spreadsheet formula-injection guard
     rows, _, level = list_employees(user, f, lang, limit=100000)
     show_s = user_has_permission(user, "hrm_sensitive_view")
     head = ["code", "name", "name_ar", "department", "section", "job", "grade", "location", "status",
@@ -1096,6 +1229,7 @@ def export_rows(user, f, lang="en"):
                     e["sect"] or "", e["job"] or "", e["grade"] or "", e["loc"] or "", e["status"],
                     e.get("file_status") or "", e.get("hire_date") or e.get("joining_date") or "",
                     e.get("gender") or "", pii.mask(nid, show_s) or ""])
+        out[-1] = [_cell(v) for v in out[-1]]
     conn = get_db()
     try:
         audit(conn, user, "hrm_data_export", f"employees: {len(rows)} rows, sensitive={'yes' if show_s else 'no'}")

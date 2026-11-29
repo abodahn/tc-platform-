@@ -33,6 +33,12 @@
   <div class="panel-pad">
     <div class="field"><label data-i18n="hrm.core.rules.reminder">Remind HR this many days before a contract ends</label>
       <input name="contract_reminder_days" inputmode="numeric" dir="ltr" value="{{ st.contract_reminder_days or '' }}" style="max-width:220px"></div>
+  </div>
+  <div class="panel-head"><h3 data-i18n="hrm.core.rules.letters">Self-service letters</h3>
+    {% if st.letter_salary_amounts != 'yes' %}<span class="tag" data-i18n="hrm.core.rules.blocked">Needs confirmation</span>{% endif %}</div>
+  <div class="panel-pad">
+    <label class="chk"><input type="checkbox" name="letter_salary_amounts" value="yes" {{ 'checked' if st.letter_salary_amounts == 'yes' }}> <span data-i18n="hrm.core.rules.letter_amounts">The salary certificate shows the basic salary (HR policy)</span></label>
+    <p class="muted" style="font-size:14px" data-i18n="hrm.core.rules.letter_amounts_note">Off: the certificate says Payroll confirms the amount on request.</p>
     <button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.core.c.save">Save</button>
   </div>
 </form>

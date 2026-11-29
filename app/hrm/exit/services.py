@@ -36,7 +36,7 @@ REJOIN = ("yes", "no", "unsure")
 
 def _visible_sql(user, conn):
     if user_has_permission(user, ("hrm_exit_view", "hrm_exit_manage")):
-        return "1=1", []
+        return S.dept_scope_sql(user, "e")         # users.scope_department, as on employee files
     me = wf._employee_of_user(conn, user["id"])
     return "(x.employee_id=? OR e.manager_employee_id=? OR x.requested_by_id=?)", [me or -1, me or -1, user["id"]]
 
@@ -57,7 +57,8 @@ def create(user, form, self_service=False):
         if self_service:
             if emp_id != me:
                 return None, "hrm.exit.err.forbidden"
-        elif not user_has_permission(user, "hrm_exit_manage") or me == emp_id:
+        elif not user_has_permission(user, "hrm_exit_manage") or me == emp_id \
+                or not _in_dept_scope(conn, user, emp_id):
             return None, "hrm.exit.err.forbidden"
         if S.status_of(emp) != "active":
             return None, "hrm.exit.err.not_active"
@@ -65,7 +66,9 @@ def create(user, form, self_service=False):
                         (emp_id,)).fetchone():
             return None, "hrm.exit.err.open"
         try:
-            notice = S.iso(form.get("notice_date")) or S.today().isoformat()
+            # an employee cannot backdate their own notice: self-service notice is today
+            notice = S.today().isoformat() if self_service else (S.iso(form.get("notice_date"))
+                                                                 or S.today().isoformat())
             lwd = S.iso(form.get("lwd"), required=True)
         except S.Err as e:
             return None, e.code
@@ -107,13 +110,17 @@ def notice_rule():
 
 
 def notice_info(x):
-    """Days the employee gave vs the rule. 'short' is None while the rule is BLOCKED."""
+    """Days the employee gave vs the rule. 'required' / 'short' are None while the rule is
+    BLOCKED or not yet in force on the notice date; Personnel's 'notice served' tick wins."""
     rule = notice_rule()
     given = (date.fromisoformat(x["lwd"]) - date.fromisoformat(x["notice_date"])).days if x.get("lwd") else None
+    in_force = (rule["status"] == "confirmed" and rule["days"] is not None
+                and (not rule["effective_from"] or (x.get("notice_date") or "") >= rule["effective_from"]))
+    required = rule["days"] if in_force else None
     short = None
-    if rule["days"] is not None and given is not None and x["kind"] == "resignation":
-        short = max(rule["days"] - given, 0)
-    return {"given": given, "required": rule["days"], "short": short, "rule": rule,
+    if required is not None and given is not None and x["kind"] == "resignation":
+        short = 0 if x.get("notice_served") else max(required - given, 0)
+    return {"given": given, "required": required, "short": short, "rule": rule,
             "served": None if short is None else short == 0}
 
 
@@ -172,10 +179,18 @@ def complete(conn, x, user):
                  (lwd, emp["id"], lwd))                     # payroll stops after the last day
     conn.execute("UPDATE hrm_contracts SET status='ended', updated_at=? WHERE employee_id=? AND status='active'",
                  (utcnow(), emp["id"]))
-    bal = k.leave_balance(conn, emp["id"], "annual", lwd)
+    # pay the days on the worksheet the HR Manager approved, not a fresh balance
+    approved = json.loads(x["settlement_json"]).get("leave_days") if x.get("settlement_json") else None
+    bal = k.days(approved) if approved not in (None, "") else k.leave_balance(conn, emp["id"], "annual", lwd)
     if bal > 0:
         k.leave_entry(conn, emp["id"], "annual", "payout", bal, lwd, ref=f"exit:{x['id']}", by=by)
     k.add_event(conn, emp["id"], "exited", lwd, ref=f"exit:{x['id']}", by=by)
+    # a job change still in review (or approved for a later date) must not move an exited employee
+    for ch in conn.execute("SELECT id, wf_instance_id FROM hrm_changes WHERE employee_id=? AND "
+                           "status IN ('in_review','approved')", (emp["id"],)).fetchall():
+        conn.execute("UPDATE hrm_changes SET status='cancelled', updated_at=? WHERE id=?", (utcnow(), ch["id"]))
+        if ch["wf_instance_id"]:
+            _cancel_instance(conn, ch["wf_instance_id"], by, f"employee exited ({x['reference']})")
     if emp.get("user_id"):          # access ends with the employment (session epoch ends open sessions)
         conn.execute("UPDATE users SET is_active=0, session_epoch=COALESCE(session_epoch,0)+1 WHERE id=?",
                      (emp["user_id"],))
@@ -184,11 +199,22 @@ def complete(conn, x, user):
     S.audit(conn, user, "hrm_exit_completed", f"{emp['employee_code']}: lwd {lwd}")
 
 
+def _cancel_instance(conn, inst_id, by, reason):
+    now = utcnow()
+    conn.execute("UPDATE hrm_wf_tasks SET status='cancelled' WHERE instance_id=? AND status='open'", (inst_id,))
+    conn.execute("UPDATE hrm_wf_instances SET status='cancelled', outcome='cancelled', current_step='end', "
+                 "closed_at=?, updated_at=? WHERE id=? AND status='open'", (now, now, inst_id))
+    wf._log(conn, inst_id, "end:cancelled", by, None, "end", reason)
+
+
 def p25_hook(conn, inst, ctx, step, decision, user, data):
     x = _exit_row(conn, inst)
     if not x:
         return None
+    if wf._employee_of_user(conn, user["id"]) == x["employee_id"]:
+        return "hrm.exit.err.self"      # segregation of duties on every step, not only decisions
     now = utcnow()
+    today = S.today().isoformat()
     if decision == "approve":
         if step == "confirm_lwd" and not x.get("lwd"):
             return "hrm.exit.err.lwd"
@@ -200,6 +226,8 @@ def p25_hook(conn, inst, ctx, step, decision, user, data):
             conn.execute("UPDATE hrm_clearance_items SET status=?, cleared_by=?, cleared_at=? WHERE exit_id=? "
                          "AND area=?", ("not_applicable" if na else "cleared", user.get("username"), now,
                                         x["id"], STEP_AREA[step]))
+        if step == "settlement" and x["lwd"] > today:
+            return "hrm.exit.err.settle_before_lwd"   # the worksheet is final only after the last day
         if step in ("notice_deduction", "settlement"):
             conn.execute("UPDATE hrm_exits SET settlement_json=?, updated_at=? WHERE id=?",
                          (json.dumps(settlement(conn, dict(x, notice_served=1 if ctx.get("notice_served") else 0)),
@@ -208,19 +236,22 @@ def p25_hook(conn, inst, ctx, step, decision, user, data):
             if conn.execute("SELECT 1 FROM hrm_clearance_items WHERE exit_id=? AND status='pending'",
                             (x["id"],)).fetchone():
                 return "hrm.exit.err.clearance_open"
-            n = S.cancel_statutory(conn, x["employee_id"], x["lwd"], user)
-            emp = conn.execute("SELECT fingerprint_id, card_no FROM prob_employees WHERE id=?",
-                               (x["employee_id"],)).fetchone()
-            conn.execute("UPDATE prob_employees SET fingerprint_id=NULL, card_no=NULL, updated_at=? WHERE id=?",
-                         (now, x["employee_id"]))
-            conn.execute("UPDATE hrm_exits SET revoked_json=?, updated_at=? WHERE id=?",
-                         (json.dumps({"statutory_cancelled": n, "fingerprint": bool(emp and emp["fingerprint_id"]),
-                                      "card": bool(emp and emp["card_no"]), "by": user.get("username"), "at": now}),
-                          now, x["id"]))
+            if x["lwd"] > today:
+                return "hrm.exit.err.lwd_future"      # the employee still clocks in until the last day
+            if not x.get("revoked_json"):              # a second pass (HR Manager sent back) keeps the record
+                n = S.cancel_statutory(conn, x["employee_id"], x["lwd"], user)
+                emp = conn.execute("SELECT fingerprint_id, card_no FROM prob_employees WHERE id=?",
+                                   (x["employee_id"],)).fetchone()
+                conn.execute("UPDATE prob_employees SET fingerprint_id=NULL, card_no=NULL, updated_at=? WHERE id=?",
+                             (now, x["employee_id"]))
+                conn.execute("UPDATE hrm_exits SET revoked_json=?, updated_at=? WHERE id=?",
+                             (json.dumps({"statutory_cancelled": n, "fingerprint": bool(emp and emp["fingerprint_id"]),
+                                          "card": bool(emp and emp["card_no"]), "by": user.get("username"),
+                                          "at": now}), now, x["id"]))
         if step == "hr_manager":
             conn.execute("UPDATE hrm_exits SET status='approved', updated_at=? WHERE id=?", (now, x["id"]))
         if step == "final_payment":
-            if x["lwd"] > S.today().isoformat():
+            if x["lwd"] > today:
                 return "hrm.exit.err.lwd_future"
             complete(conn, x, user)
             rq = conn.execute("SELECT username FROM users WHERE id=?", (inst["requester_user_id"],)).fetchone()
@@ -235,27 +266,63 @@ def p25_hook(conn, inst, ctx, step, decision, user, data):
 wf.HOOKS["p25_exit"] = p25_hook
 
 
+def can_cancel(user):
+    """Withdrawing is an HR act (Finance holds hrm_exit_manage for its own steps only)."""
+    return user_has_permission(user, "hrm_exit_manage") and user_has_permission(user, "hrm_core_view")
+
+
 def cancel(user, xid, reason):
-    """HR withdraws an exit (e.g. resignation taken back) before it completes."""
+    """HR withdraws an exit (e.g. resignation taken back) before access is revoked. After
+    'Revoke access' the SI, fingerprint and card are gone, so the exit runs to its end."""
     reason = (reason or "").strip()
     if not reason:
         return "hrm.exit.err.reason"
-    if not user_has_permission(user, "hrm_exit_manage"):
+    if not can_cancel(user):
         return "hrm.exit.err.forbidden"
     conn = get_db()
     try:
         x = conn.execute("SELECT * FROM hrm_exits WHERE id=?", (xid,)).fetchone()
         if not x or x["status"] not in ("in_progress", "approved"):
             return "hrm.exit.err.closed"
+        if x["revoked_json"]:
+            return "hrm.exit.err.revoked"
+        if not _in_dept_scope(conn, user, x["employee_id"]) or \
+                wf._employee_of_user(conn, user["id"]) == x["employee_id"]:
+            return "hrm.exit.err.forbidden"
         now = utcnow()
         conn.execute("UPDATE hrm_exits SET status='cancelled', updated_at=? WHERE id=?", (now, xid))
         if x["wf_instance_id"]:
-            conn.execute("UPDATE hrm_wf_tasks SET status='cancelled' WHERE instance_id=? AND status='open'",
-                         (x["wf_instance_id"],))
-            conn.execute("UPDATE hrm_wf_instances SET status='cancelled', outcome='cancelled', current_step='end', "
-                         "closed_at=?, updated_at=? WHERE id=?", (now, now, x["wf_instance_id"]))
-            wf._log(conn, x["wf_instance_id"], "end:cancelled", user.get("username"), None, "end", reason)
+            _cancel_instance(conn, x["wf_instance_id"], user.get("username"), reason)
         S.audit(conn, user, "hrm_exit_cancel", f"{x['reference']}: {reason[:200]}")
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
+def _in_dept_scope(conn, user, emp_id):
+    sql, args = S.dept_scope_sql(user, "e")
+    return bool(conn.execute(f"SELECT 1 FROM prob_employees e WHERE e.id=? AND {sql}", [emp_id] + args).fetchone())
+
+
+def set_lwd(user, xid, lwd):
+    """The direct manager, on their open 'confirm last working day' step, may move the date."""
+    try:
+        lwd = S.iso(lwd, required=True)
+    except S.Err as e:
+        return e.code
+    conn = get_db()
+    try:
+        x = conn.execute("SELECT * FROM hrm_exits WHERE id=?", (xid,)).fetchone()
+        if not x or x["status"] != "in_progress":
+            return "hrm.exit.err.closed"
+        if wf._employee_of_user(conn, user["id"]) == x["employee_id"] or not any(
+                t["instance_id"] == x["wf_instance_id"] and t["step_key"] == "confirm_lwd" for t in wf.pending_for(user)):
+            return "hrm.exit.err.forbidden"
+        if lwd < x["notice_date"]:
+            return "hrm.exit.err.lwd_before_notice"
+        conn.execute("UPDATE hrm_exits SET lwd=?, updated_at=? WHERE id=?", (lwd, utcnow(), xid))
+        S.audit(conn, user, "hrm_exit_lwd", f"{x['reference']}: {x['lwd']} -> {lwd}")
         conn.commit()
         return None
     finally:
@@ -307,7 +374,10 @@ def detail(user, xid, lang="en"):
                                                     (xid,))]
         x["notice"] = notice_info(x)
         x["is_self"] = wf._employee_of_user(conn, user["id"]) == x["employee_id"]
-        hr_view = user_has_permission(user, ("hrm_exit_view", "hrm_exit_manage"))
+        x["my_tasks"] = [t for t in wf.pending_for(user) if t["instance_id"] == x["wf_instance_id"]]
+        # whoever acts on a step (Payroll's final payment) sees the worksheet; the leaver never does
+        hr_view = (user_has_permission(user, ("hrm_exit_view", "hrm_exit_manage")) or bool(x["my_tasks"])) \
+            and not x["is_self"]
         x["settlement"] = (json.loads(x["settlement_json"]) if x.get("settlement_json") else settlement(conn, x)) \
             if hr_view else None
         x["show_amounts"] = user_has_permission(user, "hrm_pay_amounts_view")

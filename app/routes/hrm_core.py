@@ -4,12 +4,18 @@ HR lane A pages (employee file P2.1, self-service, directory, org, contracts, im
   /hr/me/profile                 my HR record (+ POST correction request)
   /hr/me/requests                my HR requests (every process)
   /hr/me/letter.pdf              employment certificate (Arabic)
+  /hr/me/salary-letter.pdf       salary certificate (basic shown only when HR policy allows)
+  /hr/me/docs/<doc_id>           POST: the new hire uploads a missing paper (file pending documents)
+  /hr/queue                      the HR work queue = /hr/approvals (one inbox for every HR step)
   /hr/team                       my direct reports (direct manager)
   /hr/directory  /hr/org         colleague directory + org chart (work data only)
   /hr/employees                  list (department / section / status / search), export, data quality
   /hr/employees/new              P2.1: open the file -> workflow
   /hr/employees/<id>             tabs: personal, assignments, contracts, documents, statutory,
-                                 bank (masked), leave & attendance, account
+                                 bank (masked), leave & attendance, account, history, and
+                                 advances / cases / training (filled by the lanes that own them)
+  /hr/employees/<id>/it          POST: IT (on its P2.1 step) records fingerprint / card IDs
+  /hr/statutory/export.csv       SI / labour-office registrations hand-over file (NOSI), audited
   /hr/employees/links            HR links / unlinks user accounts (services.link_user)
   /hr/contracts                  contracts of record + expiry reminders
   /hr/import                     USoft / Excel import: stage -> preview (dry run) -> apply
@@ -18,8 +24,10 @@ HR lane A pages (employee file P2.1, self-service, directory, org, contracts, im
 """
 import csv
 import io
+import json
 
-from flask import Blueprint, Response, abort, current_app, flash, redirect, render_template, request, url_for
+from flask import (Blueprint, Response, abort, current_app, flash, redirect, render_template, request, send_file,
+                   url_for)
 
 from app.auth import current_user, login_required, permission_required
 from app.db import get_db, utcnow
@@ -31,7 +39,10 @@ from app.security import user_has_permission
 
 bp = Blueprint("hrm_core", __name__, url_prefix="/hr")
 
-TABS = ("personal", "assignments", "contracts", "documents", "statutory", "bank", "time", "account", "history")
+TABS = ("personal", "assignments", "contracts", "documents", "statutory", "bank", "time", "account", "history",
+        "advances", "cases", "training")
+# tabs whose data other HR lanes own: shown with a link once their page exists (path prefix)
+LINKED_TABS = {"advances": "/hr/advances", "cases": "/hr/cases", "training": "/hr/training"}
 TEAM_TABS = ("personal", "assignments", "time")
 _LINK_ERR = {"forbidden": "hrm.core.err.forbidden", "not_found": "hrm.core.err.not_found",
              "self_link": "hrm.core.err.self_link", "save_failed": "hrm.msg.save_failed"}
@@ -56,6 +67,9 @@ def wf_panel(user, inst_id):
     if not st:
         return None
     mine = [t for t in wf.pending_for(user) if t["instance_id"] == inst_id]
+    steps = {s["key"]: s for s in json.loads(st.get("definition_json") or "{}").get("steps", ())}
+    for t in mine:          # 'Send back' only where the step has somewhere to go back to
+        t["can_reject"] = bool(steps.get(t["step_key"], {}).get("on_reject"))
     return {"state": st, "history": wf.history(inst_id), "mine": mine}
 
 
@@ -90,10 +104,23 @@ def _my_emp_or_none(user):
         conn.close()
 
 
+@bp.route("/queue")
+@login_required
+def queue():
+    """The HR product's work queue: every open HR step lives in the one inbox."""
+    return redirect(url_for("hrm.approvals"))
+
+
 @bp.route("/me")
 @login_required
 def me():
     user = current_user()
+    easy = request.args.get("easy")
+    if easy in ("0", "1"):          # Easy Mode: a per-browser display preference
+        resp = redirect(url_for("hrm_core.me"))
+        resp.set_cookie("hr_easy", easy, max_age=365 * 86400, samesite="Lax", httponly=True)
+        return resp
+    easy = request.cookies.get("hr_easy") == "1"
     emp = _my_emp_or_none(user)
     paths = {r.rule for r in current_app.url_map.iter_rules()}
     tiles = [(p, key, icon) for p, key, icon in S.ME_TILES if p in paths]
@@ -109,8 +136,10 @@ def me():
                        "attendance": S.attendance_summary(conn, emp["id"], 1)}
         finally:
             conn.close()
-    return render_template("hrm/core/me.html", emp=emp, tiles=tiles, summary=summary,
-                           pending=len(wf.pending_for(user)), birthdays=S.birthdays(n_days=7, lang=lang(user)),
+    # colleagues' birthdays only for linked staff / HR, never for an unlinked account
+    bdays = S.birthdays(n_days=7, lang=lang(user)) if user_has_permission(user, _DIR_PERMS) and not easy else []
+    return render_template("hrm/core/me.html", emp=emp, tiles=tiles[:6] if easy else tiles, summary=summary,
+                           pending=len(wf.pending_for(user)), birthdays=bdays, easy=easy,
                            requests=S.my_requests(user)[:5], active="hrm_me")
 
 
@@ -155,6 +184,33 @@ def me_letter():
         conn.close()
     return Response(letters.employment_certificate(emp), mimetype="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="certificate-{emp["employee_code"]}.pdf"'})
+
+
+@bp.route("/me/salary-letter.pdf")
+@login_required
+def me_salary_letter():
+    user = current_user()
+    emp = _my_emp_or_none(user)
+    if not emp or emp["status"] != "active":
+        abort(404)
+    from app.hrm.core import letters
+    conn = get_db()
+    try:
+        basic = S.salary_letter_basic(conn, emp["id"])
+        S.audit(conn, user, "hrm_letter_salary", f"{emp['employee_code']}: amount={'yes' if basic is not None else 'no'}")
+        conn.commit()
+    finally:
+        conn.close()
+    return Response(letters.salary_certificate(emp, basic), mimetype="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="salary-{emp["employee_code"]}.pdf"',
+                             "Cache-Control": "private, no-store"})
+
+
+@bp.route("/me/docs/<int:doc_id>", methods=["POST"])
+@login_required
+def me_doc_upload(doc_id):
+    _done(S.self_doc_upload(current_user(), doc_id, request.files.get("file")), "hrm.core.msg.doc_uploaded")
+    return redirect(url_for("hrm_core.me_profile"))
 
 
 @bp.route("/team")
@@ -264,6 +320,8 @@ def employee(emp_id):
     if not f:
         abort(404)
     tabs = TABS if f["level"] == "hr" else TEAM_TABS
+    paths = {r.rule for r in current_app.url_map.iter_rules()}
+    linked = {t: (p if any(r.startswith(p) for r in paths) else None) for t, p in LINKED_TABS.items()}
     tab = request.args.get("tab") if request.args.get("tab") in tabs else "personal"
     conn = get_db()
     try:
@@ -276,7 +334,8 @@ def employee(emp_id):
         conn.close()
     return render_template("hrm/core/employee.html", f=f, emp=f["emp"], tab=tab, tabs=tabs,
                            panel=wf_panel(user, f["file_instance"]), can_edit=S.can_edit(user) and f["level"] == "hr",
-                           exits=exits, changes=changes, can_change=can_change,
+                           exits=exits, changes=changes, can_change=can_change, linked=linked,
+                           it_task=S.it_task_for(user, emp_id) if f["emp"]["status"] == "draft" else None,
                            can_link=user_has_permission(user, p0.LINK_PERMS),
                            users=S.link_candidates(request.args.get("uq", "")) if tab == "account" else [],
                            opts=S.org_options(lang(user)) if tab == "personal" else None,
@@ -323,8 +382,32 @@ def employee_doc_file(emp_id, doc_id):
     if not got:
         abort(404)
     name, mime, raw = got
-    return Response(raw, mimetype=mime, headers={"Content-Disposition": f'inline; filename="{name}"',
-                                                 "X-Content-Type-Options": "nosniff"})
+    # send_file encodes a non-latin (Arabic) name per RFC 5987; type was checked at upload (pdf/png/jpg)
+    resp = send_file(io.BytesIO(raw), mimetype=mime, as_attachment=False, download_name=name or "document")
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "private, no-store"
+    return resp
+
+
+@bp.route("/employees/<int:emp_id>/it", methods=["POST"])
+@login_required
+def employee_it(emp_id):
+    _done(S.set_it_ids(emp_id, request.form, current_user()))
+    return redirect(url_for("hrm_core.employee", emp_id=emp_id))
+
+
+@bp.route("/statutory/export.csv")
+@login_required
+@permission_required("hrm_data_export")
+def statutory_export():
+    rows = S.statutory_export_rows(current_user())
+    if rows is None:
+        abort(403)
+    out = io.StringIO()
+    csv.writer(out).writerows(rows)
+    return Response("\ufeff" + out.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="hr-statutory-registrations.csv"',
+                             "Cache-Control": "private, no-store"})
 
 
 @bp.route("/employees/<int:emp_id>/statutory", methods=["POST"])
@@ -474,7 +557,8 @@ def import_discard(bid):
 
 
 # ---- lane A rules (BLOCKED until confirmed) ---------------------------------------------
-RULE_KEYS = ("p24_fm_threshold_pct", "p25_notice_days", "p25_notice_effective_from", "contract_reminder_days")
+RULE_KEYS = ("p24_fm_threshold_pct", "p25_notice_days", "p25_notice_effective_from", "contract_reminder_days",
+             "letter_salary_amounts")
 
 
 @bp.route("/settings/lifecycle", methods=["GET", "POST"])
@@ -492,13 +576,14 @@ def rules():
             bad.append("p25_notice_effective_from")
         if vals["p25_notice_days"] and not vals["p25_notice_days"].isdigit():
             bad.append("p25_notice_days")
+        vals["letter_salary_amounts"] = "yes" if vals["letter_salary_amounts"] == "yes" else ""
         if bad:
             flash("hrm.core.err.rules", "error")
             return redirect(url_for("hrm_core.rules"))
         # confirming is a named, dated act; any edit of the notice rule puts it back to blocked
         st = wf._settings()
         confirm = request.form.get("confirm") == "1" and vals["p25_notice_days"]
-        changed = vals["p25_notice_days"] != (st.get("p25_notice_days") or "")
+        changed = any(vals[k_] != (st.get(k_) or "") for k_ in ("p25_notice_days", "p25_notice_effective_from"))
         vals["p25_rules_status"] = "confirmed" if confirm else ("blocked" if changed else st.get("p25_rules_status", "blocked"))
         vals["p25_rules_confirmed_by"] = f"{user.get('username')} {S.today().isoformat()}" if confirm else \
             ("" if changed else st.get("p25_rules_confirmed_by", ""))
@@ -518,3 +603,7 @@ def rules():
         flash("hrm.msg.saved", "success")
         return redirect(url_for("hrm_core.rules"))
     return render_template("hrm/core/rules.html", st=wf._settings(), active="hrm_rules")
+
+
+# HR reports for the shared hub (/reports): declarations only, no DB work at import.
+from app.hrm.core import reports as _reports    # noqa: E402,F401

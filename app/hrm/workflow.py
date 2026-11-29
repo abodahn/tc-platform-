@@ -15,6 +15,7 @@ commit, deduplicated on notifications.ext_key, and never raise into the caller.
 """
 import json
 from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
 
 from app.db import get_db, utcnow, _open_db
 
@@ -34,7 +35,9 @@ def _settings():
 def _above_threshold(ctx, st):
     """P2.4 (owner decision 2026-11-29): a transfer with no pay impact stops at the
     HR Manager; a promotion / raise / paid transfer above the configured % goes to
-    the FM. A missing or unknown kind, or a bad number, routes to the FM (stricter)."""
+    the FM. A missing or unknown kind, or a bad number, routes to the FM (stricter).
+    Lane A: compared in Decimal on the unrounded %, and a pay cut beyond the threshold
+    (abs) goes to the FM too — the largest pay impact is never decided below it."""
     kind, pct = ctx.get("kind"), ctx.get("change_pct")
     if kind == "transfer" and not pct:
         return False
@@ -43,8 +46,8 @@ def _above_threshold(ctx, st):
     if pct in (None, ""):          # a promotion / raise with no % given: the stricter side
         return True
     try:
-        return float(pct or 0) > float(st.get("p24_fm_threshold_pct") or 0)
-    except (TypeError, ValueError):
+        return abs(Decimal(str(pct or 0))) > Decimal(str(st.get("p24_fm_threshold_pct") or 0))
+    except (TypeError, ValueError, InvalidOperation):
         return True
 
 
@@ -62,7 +65,9 @@ CONDITIONS = {
     "local_hiring": lambda c, s: bool(c.get("local_hiring", True)),
     "not_local_hiring": lambda c, s: not c.get("local_hiring", True),
     "exception": lambda c, s: bool(c.get("exception")),
-    "not_notice_served": lambda c, s: not c.get("notice_served", False),   # unset -> deduction runs
+    # unset -> deduction runs; only a resignation owes notice (lane A: not for an employer-side exit)
+    "not_notice_served": lambda c, s: c.get("kind", "resignation") == "resignation"
+    and not c.get("notice_served", False),
     "above_threshold": _above_threshold,
 }
 

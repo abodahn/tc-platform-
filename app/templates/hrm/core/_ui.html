@@ -25,6 +25,9 @@
               color: inherit; text-decoration: none; font-weight: 600; font-size: 16px; }
   .hra-tile:hover, .hra-tile:focus-visible { border-color: var(--accent, var(--line)); }
   .hra-tile .ico { width: 30px; height: 30px; }
+  .hra-easy { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+  .hra-easy .hra-tile { min-height: 140px; font-size: 20px; }
+  .hra-easy .hra-tile .ico { width: 44px; height: 44px; }
   .hra-tree ul { list-style: none; margin: 0; padding-inline-start: 18px; border-inline-start: 1px solid var(--line-2); }
   .hra-tree > ul { padding-inline-start: 0; border: 0; }
   .hra-tree li { padding: 6px 0; }
@@ -65,12 +68,12 @@
       {% for k in t.sets %}
       <input type="hidden" name="sets" value="{{ k }}">
       <label class="chk"><input type="checkbox" name="{{ k }}" value="1">
-        <span data-i18n="hrm.exit.flag.{{ k }}">{{ k|replace('_', ' ')|capitalize }}</span></label>
+        <span data-i18n="hrm.flag.{{ k }}">{{ k|replace('_', ' ')|capitalize }}</span></label>
       {% endfor %}
-      <textarea name="reason" rows="2" maxlength="1000" aria-label="Reason" data-i18n-ph="hrm.core.wf.reason_ph" placeholder="Note (required to reject)"></textarea>
+      <textarea name="reason" rows="2" maxlength="1000" aria-label="Reason" data-i18n-ph="{{ 'hrm.core.wf.reason_ph' if t.can_reject else 'hrm.core.wf.note_ph' }}" placeholder="{{ 'Note (required to reject)' if t.can_reject else 'Note (optional)' }}"></textarea>
       <div class="acts">
         <button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="{{ 'hrm.core.wf.approve' if t.kind == 'decision' else 'hrm.core.wf.done' }}">{{ 'Approve' if t.kind == 'decision' else 'Mark done' }}</button>
-        <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="{{ 'hrm.core.wf.reject' if t.kind == 'decision' else 'hrm.core.wf.send_back' }}">{{ 'Reject' if t.kind == 'decision' else 'Send back' }}</button>
+        {% if t.can_reject %}<button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="{{ 'hrm.core.wf.reject' if t.kind == 'decision' else 'hrm.core.wf.send_back' }}">{{ 'Reject' if t.kind == 'decision' else 'Send back' }}</button>{% endif %}
       </div>
     </form>
     {% endfor %}

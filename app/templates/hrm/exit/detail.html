@@ -60,7 +60,11 @@
 
 {% if x.revoked %}
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.exit.revoked">Access revoked</h3></div><div class="panel-pad"><dl class="hra-kv">
-  {% for k, v in x.revoked.items() %}<dt data-i18n="hrm.exit.rv.{{ k }}">{{ k|replace('_', ' ') }}</dt><dd>{{ v }}</dd>{% endfor %}
+  <dt data-i18n="hrm.exit.rv.statutory_cancelled">Statutory registrations cancelled</dt><dd dir="ltr">{{ x.revoked.statutory_cancelled or 0 }}</dd>
+  <dt data-i18n="hrm.exit.rv.fingerprint">Fingerprint</dt><dd data-i18n="{{ 'hrm.exit.rv.removed' if x.revoked.fingerprint else 'hrm.exit.rv.none' }}">{{ 'Removed' if x.revoked.fingerprint else 'None on file' }}</dd>
+  <dt data-i18n="hrm.exit.rv.card">Card</dt><dd data-i18n="{{ 'hrm.exit.rv.removed' if x.revoked.card else 'hrm.exit.rv.none' }}">{{ 'Removed' if x.revoked.card else 'None on file' }}</dd>
+  <dt data-i18n="hrm.exit.rv.by">By</dt><dd dir="ltr">{{ x.revoked.by or '—' }}</dd>
+  <dt data-i18n="hrm.exit.rv.at">At</dt><dd>{{ x.revoked.at|lt if x.revoked.at else '—' }}</dd>
 </dl></div></div>
 {% endif %}
 
@@ -78,6 +82,20 @@
     </div>
     <div class="field mt-4"><label data-i18n="hrm.exit.iv.comment">Comment</label><textarea name="comment" maxlength="1000">{{ x.interview.comment if x.interview and x.interview.comment else '' }}</textarea></div>
     <button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.core.c.save">Save</button>
+  </div>
+</form>
+{% endif %}
+
+{% if x.status == 'in_progress' and x.my_tasks|selectattr('step_key', 'equalto', 'confirm_lwd')|list %}
+<form method="post" action="{{ url_for('hrm_exit.exit_lwd', xid=x.id) }}" class="panel mt-4">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="panel-head"><h3 data-i18n="hrm.exit.lwd_change">Change the last working day</h3></div>
+  <div class="panel-pad">
+    <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.exit.lwd_change_sub">Set the new date here first if it should move (for a hand-over), then mark your step done below.</p>
+    <div class="flex gap wrap center">
+      <input type="date" name="lwd" required min="{{ x.notice_date }}" value="{{ x.lwd }}" aria-label="Last working day" style="flex:1 1 180px">
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.c.save">Save</button>
+    </div>
   </div>
 </form>
 {% endif %}

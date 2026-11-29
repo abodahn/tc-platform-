@@ -4,7 +4,13 @@ USoft stays the reference until payroll is live (owner decision 2026-11-29), so 
 re-import overwrites the fields it carries. Idempotent: apply recomputes the diff
 against the live master, so applying the same file twice changes nothing the second
 time; a batch applies once. Salary columns (basic, insurance wage) are read only for
-hrm_pay_amounts_view holders and go to hrm_salaries (Decimal, effective-dated).
+hrm_pay_amounts_view holders and go to hrm_salaries (Decimal, effective-dated); a batch
+that carries salaries is applied by a second person (maker-checker).
+
+What an import never does: change an existing employee's employment status (exits run
+through P2.5, activation through P2.1), touch the uploader's own record, reach an employee
+outside the uploader's department scope, or reuse a national ID already on someone else.
+Those rows are error rows, re-checked at apply.
 """
 import hashlib
 import json
@@ -39,7 +45,8 @@ HEADERS = {
     "status": ("status", "الحالة", "durum"),
     "contract_type": ("contract type", "نوع العقد"),
     "usoft_ref": ("usoft ref", "usoft id", "usoft"),
-    "basic": ("basic", "basic salary", "الأساسي", "الاساسي", "المرتب الأساسي", "brüt"),
+    # never 'brüt' (gross = basic + allowances): it is not the basic
+    "basic": ("basic", "basic salary", "الأساسي", "الاساسي", "المرتب الأساسي", "temel maaş"),
     "insurance_wage": ("insurance wage", "الأجر التأميني", "الاجر التاميني", "sgk matrahı"),
 }
 ORG_COLS = {"department": ("hrm_departments", "dept_id"), "section": ("hrm_sections", "section_id"),
@@ -72,10 +79,13 @@ def _gender(v):
 
 
 def _status(v):
+    """'active' / 'exited', or None for a word we do not know (an error row, never 'active')."""
     v = _h(v)
     if v in ("exited", "terminated", "resigned", "left", "inactive", "منتهي", "ترك", "مستقيل", "ayrıldı"):
         return "exited"
-    return "active"
+    if v in ("active", "working", "on duty", "نشط", "يعمل", "قائم", "على رأس العمل", "aktif", "çalışıyor"):
+        return "active"
+    return None
 
 
 def parse_row(raw, with_salary):
@@ -108,7 +118,11 @@ def parse_row(raw, with_salary):
         d["national_id"] = nid
     if raw.get("manager_code") not in (None, ""):
         d["manager_code"] = str(raw["manager_code"]).strip()[:40]
-    d["status"] = _status(raw.get("status")) if raw.get("status") not in (None, "") else None
+    d["status"] = None
+    if raw.get("status") not in (None, ""):
+        d["status"] = _status(raw["status"])
+        if d["status"] is None:
+            return None, "hrm.core.imp.err_status"
     if with_salary:
         for c in SALARY:
             if raw.get(c) not in (None, ""):
@@ -201,6 +215,27 @@ def diff(conn, d, salary_from, create_org=False):
     return ("create" if not emp else "update" if ch else "unchanged"), ch, emp
 
 
+def row_error(conn, user, d, ch, emp, me=None, scope=None):
+    """The lifecycle / scope rules an import row must not break (see the module doc)."""
+    if emp and me and emp["id"] == me:
+        return "hrm.core.imp.err_self"
+    if emp and scope and not conn.execute(f"SELECT 1 FROM prob_employees e WHERE e.id=? AND {scope[0]}",
+                                          [emp["id"]] + list(scope[1])).fetchone():
+        return "hrm.core.imp.err_scope"
+    if emp and "employment_status" in ch:
+        old, new = ch["employment_status"]
+        if old == "exited":
+            return "hrm.core.imp.err_exited"          # exit completed in the portal: never reactivated
+        return "hrm.core.imp.err_use_exit" if new == "exited" else "hrm.core.imp.err_status_change"
+    if not emp and d.get("status") == "exited":
+        return "hrm.core.imp.err_use_exit"
+    if d.get("national_id") and conn.execute(
+            "SELECT 1 FROM prob_employees WHERE national_id_hash=? AND employee_code<>?",
+            (pii.keyed_hash(d["national_id"]), d["employee_code"])).fetchone():
+        return "hrm.core.err.nid_duplicate"
+    return None
+
+
 def stage(upload, user, salary_from=None):
     if not S.can_edit(user):
         return None, "hrm.core.err.forbidden"
@@ -222,6 +257,8 @@ def stage(upload, user, salary_from=None):
         return None, "hrm.core.err.date"
     conn = get_db()
     try:
+        me = S.my_employee_id(user, conn)
+        scope = S.scope_sql(user, "e")[:2]
         now = utcnow()
         cur = conn.execute("INSERT INTO hrm_import_batches (file_name, checksum, status, salary_from, with_salary, "
                            "created_by, created_at) VALUES (?,?, 'staged', ?,?,?,?)",
@@ -229,7 +266,7 @@ def stage(upload, user, salary_from=None):
                             salary_from, 1 if with_salary else 0, user.get("username"), now))
         bid = cur.lastrowid
         counts = {"create": 0, "update": 0, "unchanged": 0, "error": 0}
-        seen = set()
+        seen, seen_nid = set(), set()
         for n, row in enumerate(body, start=hi + 2):
             if not any(str(c or "").strip() for c in row):
                 continue
@@ -237,13 +274,20 @@ def stage(upload, user, salary_from=None):
             d, err = parse_row(mapped, with_salary)
             if not err and d["employee_code"] in seen:
                 err = "hrm.core.imp.err_dup_row"
+            if not err and d.get("national_id") and d["national_id"] in seen_nid:
+                err = "hrm.core.err.nid_duplicate"         # two rows of one file share an ID
             if err:
                 act, ch = "error", {}
             else:
                 seen.add(d["employee_code"])
+                if d.get("national_id"):
+                    seen_nid.add(d["national_id"])
                 act, ch, emp = diff(conn, d, salary_from)
-                if act == "create" and not d.get("employee_name"):
-                    act, err = "error", "hrm.core.imp.err_name"
+                err = row_error(conn, user, d, ch, emp, me, scope)
+                if not err and act == "create" and not d.get("employee_name"):
+                    err = "hrm.core.imp.err_name"
+                if err:
+                    act, ch = "error", {}
             counts[act] += 1
             stored = dict(d or {}, national_id=None) if d else {}
             if d and d.get("national_id"):
@@ -309,10 +353,7 @@ def _write(conn, d, emp, batch_id, salary_from, user):
             vals["national_id_enc"], vals["national_id_hash"] = pii.enc(nid), pii.keyed_hash(nid)
     if d.get("hire_date"):
         vals["joining_date"] = d["hire_date"]
-    st = d.get("status")
-    if st:
-        vals["employment_status"], vals["active"] = st, 1 if st == "active" else 0
-    now = utcnow()
+    now = utcnow()           # employment_status: only a new employee is created 'active' (row_error)
     if emp is None:
         vals.update({"employee_code": d["employee_code"], "file_status": "activated", "is_deleted": 0,
                      "created_at": now, "updated_at": now, "source_file": f"hrm_import:{batch_id}"})
@@ -354,7 +395,11 @@ def apply(bid, user):
             return None, "hrm.core.imp.err_done"
         if b["with_salary"] and not user_has_permission(user, "hrm_pay_amounts_view"):
             return None, "hrm.core.err.forbidden"
-        done = {"created": 0, "updated": 0, "unchanged": 0}
+        if b["with_salary"] and b["created_by"] == user.get("username"):
+            return None, "hrm.core.imp.err_four_eyes"   # salaries: a second person applies the batch
+        me = S.my_employee_id(user, conn)
+        scope = S.scope_sql(user, "e")[:2]
+        done = {"created": 0, "updated": 0, "unchanged": 0, "skipped": 0}
         managers = []
         for r in conn.execute("SELECT * FROM hrm_import_rows WHERE batch_id=? AND action<>'error' ORDER BY row_no",
                               (bid,)).fetchall():
@@ -362,6 +407,9 @@ def apply(bid, user):
             if d.get("national_id_enc"):
                 d["national_id"] = pii.dec(d["national_id_enc"])
             act, ch, emp = diff(conn, d, b["salary_from"])       # recomputed: idempotent
+            if row_error(conn, user, d, ch, emp, me, scope):    # the live master changed since staging
+                done["skipped"] += 1
+                continue
             if act == "unchanged":
                 done["unchanged"] += 1
                 continue

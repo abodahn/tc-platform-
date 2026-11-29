@@ -29,7 +29,7 @@
       <div class="field"><label for="kind" data-i18n="hrm.exit.kind">Type</label>
         <select id="kind" name="kind" required>{% for k in kinds %}<option value="{{ k }}" {{ 'selected' if form.get('kind') == k }} data-i18n="hrm.exit.k.{{ k }}">{{ k }}</option>{% endfor %}</select></div>
       {% endif %}
-      <div class="field"><label for="nd" data-i18n="hrm.exit.notice_date">Notice given on</label><input id="nd" type="date" name="notice_date" value="{{ form.get('notice_date', '') }}"></div>
+      {% if not self_service %}<div class="field"><label for="nd" data-i18n="hrm.exit.notice_date">Notice given on</label><input id="nd" type="date" name="notice_date" value="{{ form.get('notice_date', '') }}"></div>{% endif %}
       <div class="field"><label for="lwd" data-i18n="hrm.exit.lwd">Last working day</label><input id="lwd" type="date" name="lwd" required value="{{ form.get('lwd', '') }}"></div>
     </div>
     <p class="hra-blocked mt-4">{% if rule.status == 'confirmed' and rule.days is not none %}<span data-i18n="hrm.exit.notice_rule">Notice period (days)</span>: <b>{{ rule.days }}</b>{% else %}<span data-i18n="hrm.exit.notice_blocked">The notice period is not confirmed yet (needs HR / Legal). Any notice deduction is decided at settlement.</span>{% endif %}</p>
