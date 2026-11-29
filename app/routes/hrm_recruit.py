@@ -731,6 +731,7 @@ def offer_post(oid, what):
         "reject": lambda: pl.respond_offer(oid, "rejected", f, user),
         "withdraw": lambda: pl.withdraw_offer(oid, f, user, "withdrawn"),
         "expire": lambda: pl.withdraw_offer(oid, f, user, "expired"),
+        "override": lambda: pl.approve_override(oid, f, user),
         "check": lambda: (pl.check_update(oid, f.get("check_id", type=int), f, user) if f.get("check_id")
                           else pl.check_add(oid, f, user)),
         "ref": lambda: (pl.ref_update(oid, f.get("ref_id", type=int), f, user) if f.get("ref_id")

@@ -172,6 +172,10 @@ def inject_globals():
         from app.maintenance.preorders import can_review as _pp_review
         if not _pp_review(user):   # nav perm is maint_approve; the page also needs maint_manage
             _hide += ("maint_preorders",)
+        # ---- HR lane D: the line-manager entries only for a reporting-line manager ----
+        from app.hrm.recruit.common import nav_hidden as _hrm_d_hidden
+        _hide += _hrm_d_hidden(user)
+        # ---- end lane D ----
         from app import proc_scope
         _only = proc_scope.NAV_KEYS if proc_scope.is_procurement_only(user) else None
         for section in NAV:

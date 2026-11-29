@@ -3,8 +3,9 @@
 {% block title %}{{ p.ref }}{% endblock %}
 {% set back_parent = url_for('hrm_onboard.plans') %}
 {% set mgr = can('hrm_onboard_manage') %}
+{% set adm = can('hrm_onboard_approve') %}{# HR-manager override; otherwise each block's own actor #}
 {% set uid = cu.id if cu else None %}
-{% set is_hm = uid == p.hiring_manager_user_id %}
+{% set is_hm = uid in p.hm_ids or (mgr and not p.hm_ids) %}
 {% set role = cu.role if cu else '' %}
 {% set live = p.status == 'active' %}
 {% block head %}{{ m.style() }}{% endblock %}
@@ -51,10 +52,12 @@
   {% endif %}
 </div>
 
-{% call(t) m.wf(wtasks, history, my_ids, url_for('hrm_onboard.plan_post', pid=p.id, what='act'), 'onb') %}
+{% call(t) m.wf(wtasks, history if conf else [], my_ids, url_for('hrm_onboard.plan_post', pid=p.id, what='act'), 'onb',
+                {'eval_360': ('hrm.onb.wf.r360_retain', 'hrm.onb.wf.r360_fail')}) %}
   {% if t.step_key == 'probation_form' %}<div class="hrm-note" data-i18n="hrm.onb.wf.probation_note">Mark done to open the probation evaluation form in the probation module.</div>
   {% elif t.step_key == 'hm_decision' %}<div class="muted" style="font-size:13px" data-i18n="hrm.onb.wf.hm_note">Approve when the probation result matches expectations. Reject starts the 360 review.</div>
-  {% elif t.step_key == 'eval_360' %}<div class="muted" style="font-size:13px" data-i18n="hrm.onb.wf.r360_note">Record at least one 360 rating below first. Approve confirms; reject lets the employee appeal.</div>
+  <div class="muted" style="font-size:13px" data-i18n="hrm.onb.wf.hm_case_note">Available once HR has decided the probation evaluation; your decision must agree with its outcome.</div>
+  {% elif t.step_key == 'eval_360' %}<div class="muted" style="font-size:13px" data-i18n="hrm.onb.wf.r360_note">Record at least one 360 rating below first. 'Retain' confirms the employee; 'Supports the failing result' lets the employee appeal before any dismissal. (The deck's 'Match' wording here awaits HR's confirmation.)</div>
   {% elif t.step_key == 'appeal_decision' %}<div class="muted" style="font-size:13px" data-i18n="hrm.onb.wf.appeal_note">Approve upholds the appeal (the employee is confirmed); reject leads to the written termination.</div>
   {% elif t.step_key == 'dismissal' %}<div class="muted" style="font-size:13px" data-i18n="hrm.onb.wf.dismissal_note">Write the termination letter below before marking this done.</div>
   {% endif %}
@@ -92,7 +95,7 @@
 <div class="grid cols-2 hrm-sec">
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.f.week1">Buddy and 3-month plan</h3></div>
     <div class="panel-pad">
-      {% if live and (mgr or is_hm) %}
+      {% if live and (adm or is_hm) %}
       <form method="post" action="{{ url_for('hrm_onboard.plan_post', pid=p.id, what='save') }}">{{ m.csrf() }}
         <div class="field"><label for="buddy" data-i18n="hrm.onb.f.buddy">Buddy</label>
           <select id="buddy" name="buddy_user_id"><option value=""></option>{% for u in users if u.id != p.employee_user_id %}<option value="{{ u.id }}" {{ 'selected' if u.id == p.buddy_user_id }}>{{ u.full_name or u.username }}</option>{% endfor %}</select></div>
@@ -102,7 +105,7 @@
     </div></div>
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.f.kpis">KPIs (OD)</h3></div>
     <div class="panel-pad">
-      {% if live and (mgr or role == 'hr_od') %}
+      {% if live and (adm or role == 'hr_od') %}
       <form method="post" action="{{ url_for('hrm_onboard.plan_post', pid=p.id, what='save') }}">{{ m.csrf() }}
         <div class="field"><label for="kpis" class="sr-only" data-i18n="hrm.onb.f.kpis">KPIs (OD)</label><textarea id="kpis" name="kpis" maxlength="4000">{{ p.kpis or '' }}</textarea></div>
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.save">Save</button></form>
@@ -110,7 +113,7 @@
     </div></div>
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.f.training">Tailored training</h3></div>
     <div class="panel-pad">
-      {% if live and (mgr or role == 'hr_training') %}
+      {% if live and (adm or role == 'hr_training') %}
       <form method="post" action="{{ url_for('hrm_onboard.plan_post', pid=p.id, what='save') }}">{{ m.csrf() }}
         <div class="field"><label for="tp" class="sr-only" data-i18n="hrm.onb.f.training">Tailored training</label><textarea id="tp" name="training_plan" maxlength="4000">{{ p.training_plan or '' }}</textarea></div>
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.save">Save</button></form>
@@ -131,14 +134,15 @@
     </div></div>
 </div>
 
-{% if r360 or p.current_step == 'eval_360' or appeals or p.current_step in ('appeal', 'appeal_decision', 'dismissal') or p.letter_text %}
+{% if (conf or uid == p.employee_user_id) and (r360 or p.current_step == 'eval_360' or appeals or p.current_step in ('appeal', 'appeal_decision', 'dismissal') or p.letter_text) %}
 <div class="grid cols-2 hrm-sec">
+  {% if conf %}{# rater names and comments: never the buddy or the employee #}
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.r360.title">360 review</h3></div>
     <div class="panel-pad">
       {% for x in r360 %}<div style="padding:6px 0;border-bottom:1px solid var(--line-2)"><b>{{ x.full_name or x.username or '—' }}</b> · <span data-i18n="hrm.onb.rel.{{ x.relation }}">{{ x.relation }}</span> · <b>{{ x.score }}</b>/5
         {% if x.strengths %}<div>{{ x.strengths }}</div>{% endif %}{% if x.improvements %}<div class="muted">{{ x.improvements }}</div>{% endif %}</div>
       {% else %}<div class="muted" data-i18n="hrm.onb.r360.none">No ratings yet.</div>{% endfor %}
-      {% if p.current_step == 'eval_360' and (mgr or role == 'hr_od') %}
+      {% if p.current_step == 'eval_360' and (adm or role == 'hr_od') %}
       <form method="post" action="{{ url_for('hrm_onboard.plan_post', pid=p.id, what='360') }}" class="hrm-sec">{{ m.csrf() }}
         <div class="hrm-form">
           <div class="field"><label for="rr" data-i18n="hrm.onb.r360.rater">Rater</label>
@@ -152,21 +156,29 @@
         </div>
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.add">Add</button></form>{% endif %}
     </div></div>
+  {% endif %}
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.appeal.title">Appeal and decision</h3></div>
     <div class="panel-pad">
-      {% for a in appeals %}<div style="padding:6px 0;border-bottom:1px solid var(--line-2)"><div style="white-space:pre-line">{{ a.appeal_text }}</div>
+      {% for a in appeals %}<div style="padding:6px 0;border-bottom:1px solid var(--line-2)">{% if a.waived %}<span class="tag" data-i18n="hrm.onb.appeal.waived">No appeal made</span>{% endif %}<div style="white-space:pre-line">{{ a.appeal_text }}</div>
         <div class="muted" style="font-size:12.5px">{{ a.submitted_by }} · {{ a.submitted_at|lt }}{% if a.decision %} · {{ m.st(a.decision, 'onb') }} {{ a.decided_by }} {{ a.decided_at|lt }}{% endif %}</div></div>
       {% else %}<div class="muted" data-i18n="hrm.onb.appeal.none">No appeal.</div>{% endfor %}
-      {% if p.current_step == 'appeal' and (mgr or uid == p.employee_user_id) %}
+      {% if p.current_step == 'appeal' and (uid == p.employee_user_id or (mgr and not p.employee_user_id)) %}
       <form method="post" action="{{ url_for('hrm_onboard.plan_post', pid=p.id, what='appeal') }}" class="hrm-sec">{{ m.csrf() }}
         <div class="field"><label for="ap" data-i18n="hrm.onb.appeal.text">Appeal to the manager</label><textarea id="ap" name="appeal_text" maxlength="6000" required></textarea></div>
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.submit">Submit</button></form>{% endif %}
+      {% if p.current_step == 'appeal' and mgr and not appeals %}
+      <form method="post" action="{{ url_for('hrm_onboard.plan_post', pid=p.id, what='appeal') }}" class="hrm-sec">{{ m.csrf() }}
+        <input type="hidden" name="waived" value="1">
+        <div class="field"><label for="apw" data-i18n="hrm.onb.appeal.waive">No appeal (declined or the deadline passed): record why</label><textarea id="apw" name="appeal_text" maxlength="2000" required></textarea></div>
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.onb.appeal.waive_btn">Record no appeal</button></form>{% endif %}
+      {% if conf %}
       <h4 class="hrm-sec" data-i18n="hrm.onb.letter.title">Termination letter</h4>
-      {% if live and p.current_step == 'dismissal' and (mgr or role == 'hr_personnel') %}
+      {% if live and p.current_step == 'dismissal' and (adm or role == 'hr_personnel') %}
       <form method="post" action="{{ url_for('hrm_onboard.plan_post', pid=p.id, what='save') }}">{{ m.csrf() }}
         <div class="field"><label for="lt" class="sr-only" data-i18n="hrm.onb.letter.title">Termination letter</label><textarea id="lt" name="letter_text" maxlength="6000" style="min-height:160px">{{ p.letter_text or '' }}</textarea></div>
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.save">Save</button></form>
       {% else %}<div style="white-space:pre-line">{{ p.letter_text or '—' }}</div>{% if p.letter_date %}<div class="muted">{{ p.letter_date }}</div>{% endif %}{% endif %}
+      {% endif %}
     </div></div>
 </div>
 {% endif %}

@@ -74,14 +74,26 @@ def hub():
 @permission_required(*HUB_PERMS)
 def approvals():
     from app.db import utcnow
-    return render_template("hrm/approvals.html", tasks=wf.pending_for(current_user()),
-                           now=utcnow(), active="hrm_hub")
+    tasks = wf.pending_for(current_user())
+    # ---- HR lane D: recruitment / onboarding steps open on their own page ----
+    from app.hrm.recruit.common import record_url
+    for t in tasks:
+        t["open_url"] = record_url(t)
+    # ---- end lane D ----
+    return render_template("hrm/approvals.html", tasks=tasks, now=utcnow(), active="hrm_hub")
 
 
 @bp.route("/approvals/<int:task_id>", methods=["POST"])
 @login_required
 @permission_required(*HUB_PERMS)
 def approvals_act(task_id):
+    # ---- HR lane D: P1.1-P1.4 are acted on their record page, never here (it would skip their gates) ----
+    from app.hrm.recruit.common import task_record_url
+    url = task_record_url(task_id)
+    if url:
+        flash("hrm.rec.wf.use_record", "error")
+        return redirect(url)
+    # ---- end lane D ----
     # the step's own yes/no flags (an unticked box posts nothing = no); act() takes only the step's `sets`
     data = {k: k in request.form for k in request.form.getlist("sets")}
     res = wf.act(task_id, current_user(), request.form.get("decision"), request.form.get("reason"), data)

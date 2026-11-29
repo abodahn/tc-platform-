@@ -70,6 +70,13 @@
         <input name="reason" maxlength="500" required aria-label="Reason" data-i18n-ph="hrm.rec.f.reason" placeholder="Reason">
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.off.reject">Candidate declined</button></form>
       {% endif %}
+      {% if o.override_by_user_id %}<div class="hrm-note hrm-sec"><b data-i18n="hrm.rec.off.override_done">Approver's written override</b>: {{ o.override_reason }} <span class="muted">({{ o.override_at|lt }})</span></div>{% endif %}
+      {% if o.status in ('approved', 'sent') and appr %}
+      <form method="post" action="{{ act|replace('X', 'override') }}" class="hrm-sec">{{ m.csrf() }}
+        <div class="field"><label for="ov_r" data-i18n="hrm.rec.off.override_approve">Override in writing (open checks / above the approved headcount)</label>
+          <input id="ov_r" name="override_reason" maxlength="500" required></div>
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.off.override_btn">Record the override</button></form>
+      {% endif %}
       {% if o.status in ('draft', 'hr_review', 'approved', 'sent') and mgr %}
       <form method="post" action="{{ act|replace('X', 'withdraw') }}" class="hrm-acts hrm-sec">{{ m.csrf() }}
         <input name="reason" maxlength="500" required aria-label="Reason" data-i18n-ph="hrm.rec.f.reason" placeholder="Reason">

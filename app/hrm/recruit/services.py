@@ -8,6 +8,8 @@ services; the approval chain itself is the engine (processes.p11_requisition).
 Every function opens its own connection and returns (ok, value_or_error_code)
 unless it only reads. Error codes are i18n keys under hrm.rec.err.*.
 """
+import hashlib
+
 from app.db import get_db, utcnow
 
 from . import common as c
@@ -56,16 +58,22 @@ def mpp_rows(conn, period=None):
     return rows
 
 
+def _plan_year(req):
+    """The plan year a requisition counts against: its target date's year, else the
+    Cairo year it was raised in (created_at is UTC), else this Cairo year."""
+    if req.get("target_date"):
+        return str(req["target_date"])[:4]
+    d = c.local_date(req.get("created_at"))
+    return str((d or c.today()).year)
+
+
 def _mpp_used(conn, m, exclude_req=None):
     """Seats of this plan line already asked for by a live (or filled) requisition."""
-    sql = ("SELECT COALESCE(SUM(headcount),0) AS n FROM hrm_requisitions WHERE dept_id=? AND job_id=? "
-           "AND SUBSTR(COALESCE(target_date, created_at),1,4)=? AND status IN (%s)"
-           % ",".join("?" * (len(REQ_LIVE) + 1)))
-    params = [m["dept_id"], m["job_id"], m["period"], *REQ_LIVE, "filled"]
-    if exclude_req:
-        sql += " AND id<>?"
-        params.append(exclude_req)
-    return int(conn.execute(sql, params).fetchone()["n"] or 0)
+    sql = ("SELECT id, headcount, target_date, created_at FROM hrm_requisitions WHERE dept_id=? AND job_id=? "
+           "AND status IN (%s)" % ",".join("?" * (len(REQ_LIVE) + 1)))
+    rows = conn.execute(sql, [m["dept_id"], m["job_id"], *REQ_LIVE, "filled"]).fetchall()
+    return sum(int(r["headcount"] or 0) for r in rows
+               if r["id"] != exclude_req and _plan_year(dict(r)) == str(m["period"]))
 
 
 def mpp_save(form, user, row_id=None):
@@ -131,7 +139,7 @@ def mpp_approve(row_id, user):
 def mpp_check(conn, req):
     """(match, mpp_id, note). Match (owner decision, plan section 7 #2) = an APPROVED
     plan line for the department + job + year still has the seats AND it is budgeted."""
-    year = (req.get("target_date") or c.today().isoformat())[:4]
+    year = _plan_year(req)
     if not req.get("dept_id") or not req.get("job_id"):
         return False, None, "no_mpp"
     m = conn.execute("SELECT * FROM hrm_mpp WHERE period=? AND dept_id=? AND job_id=? AND status='approved'",
@@ -326,13 +334,43 @@ def req_act(rid, task_id, user, decision, reason, form):
         ok, err = req_save_justification(rid, user, just)
         if not ok:
             return ok, err
-    data = {"match": form.get("match")} if t["step_key"] == "check" else None
+    data, extra = None, None
+    if t["step_key"] == "check":
+        # the match is the server's MPP check, never the tick alone: a tick on a non-match is refused
+        conn = get_db()
+        try:
+            match, mpp_id, note = mpp_check(conn, r)
+            conn.execute("UPDATE hrm_requisitions SET mpp_id=?, mpp_match=?, mpp_note=? WHERE id=?",
+                         (mpp_id, 1 if match else 0, note, rid))
+            conn.commit()
+        finally:
+            conn.close()
+        want = c.wf._flag(form.get("match") or "")
+        if want and not match and decision == "approve":
+            return False, "not_match"
+        data = {"match": want and match}
+    if t["step_key"] == "budget" and decision == "approve":
+        extra = c.text(form.get("budget_note"), 1000)
+        if not extra:
+            return False, "budget_note_required"
+    if t.get("requires_signature") and decision == "approve":
+        conn = get_db()
+        try:
+            sig = (c.user_row(conn, user["id"]) or {}).get("sig_png")
+        finally:
+            conn.close()
+        if not sig:
+            return False, "signature_required"      # the saved users.sig_* signature (/profile)
+        extra = "signed sha256:" + hashlib.sha256(sig.encode("utf-8")).hexdigest()[:16]
     res = c.wf_act(r["wf_instance_id"], task_id, user, decision, reason, data)
     if not res["ok"]:
         return False, res["error"]
     conn = get_db()
     try:
-        _event(conn, rid, f"{t['step_key']}:{decision}", reason, user)
+        _event(conn, rid, f"{t['step_key']}:{decision}", " · ".join(x for x in (reason, extra) if x) or None, user)
+        if t["step_key"] == "budget" and decision == "approve":
+            conn.execute("UPDATE hrm_requisitions SET budget_status='budgeted', updated_at=? WHERE id=?",
+                         (utcnow(), rid))
         conn.commit()
         sync_requisition(conn, r)
     finally:
@@ -400,6 +438,9 @@ def amend_headcount(rid, user, n, reason):
             "SELECT * FROM hrm_vacancies WHERE requisition_id=?", (rid,))])
         if n is None or n < led["hc_hired"] + led["hc_reserved"]:
             return False, "headcount_below_used"
+        # a decrease is direct; an increase only inside an approved, budgeted plan line (else a new requisition)
+        if n > (r["headcount"] or 0) and not mpp_check(conn, {**r, "headcount": n})[0]:
+            return False, "increase_outside_plan"
         conn.execute("UPDATE hrm_requisitions SET headcount=?, updated_at=? WHERE id=?", (n, utcnow(), rid))
         if r["status"] == "filled" and n > led["hc_hired"]:
             conn.execute("UPDATE hrm_requisitions SET status='partially_filled' WHERE id=?", (rid,))
@@ -562,7 +603,7 @@ def vacancy_act(vid, task_id, user, decision, reason, form):
     return True, vid
 
 
-def consume_headcount(conn, vac_id, user, over_reason=None, dry_run=False):
+def consume_headcount(conn, vac_id, user, over_reason=None, dry_run=False, approver=None):
     """Spend ONE approved seat for an accepted offer (HR package consume_headcount):
     fills the vacancy (closes it when full) and rolls the requisition to
     partially_filled / filled. Past the approved establishment it is refused unless
@@ -588,7 +629,7 @@ def consume_headcount(conn, vac_id, user, over_reason=None, dry_run=False):
     if breaches:
         if not reason:
             return False, "over_establishment"
-        if not c.can(user, c.RA):
+        if not c.can(approver or user, c.RA):      # approver: the RA holder whose written override this is
             c.audit(user, "hrm_rec_over_establishment_refused", f"vacancy {vac_id}: {','.join(breaches)}")
             return False, "over_establishment_forbidden"
     if dry_run:
@@ -621,7 +662,7 @@ def find_duplicates(conn, email=None, mobile=None, nid=None, exclude_id=None):
     if mobile:
         conds.append("mobile=?")
         p.append(mobile)
-    if nid:
+    if nid and c.nid_hash(nid):
         conds.append("nid_hash=?")
         p.append(c.nid_hash(nid))
     if not conds:
@@ -677,6 +718,8 @@ def create_candidate(form, user, conn=None):
         nid = c.norm_nid(form.get("national_id"))
         if form.get("national_id") and not nid:
             return False, "bad_nid", []
+        if nid and not c.nid_hash(nid):
+            return False, "nid_key_missing", []
         dups = find_duplicates(conn, vals["email"], vals["mobile"], nid)
         if any(d["on_nid"] for d in dups):
             return False, "duplicate_nid", dups
@@ -720,6 +763,8 @@ def update_candidate(cid, form, user):
         nid = c.norm_nid(form.get("national_id")) if form.get("national_id") else None
         if form.get("national_id") and not nid:
             return False, "bad_nid"
+        if nid and not c.nid_hash(nid):
+            return False, "nid_key_missing"
         if nid:
             if any(d["on_nid"] for d in find_duplicates(conn, nid=nid, exclude_id=cid)):
                 return False, "duplicate_nid"

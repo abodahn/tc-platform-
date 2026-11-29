@@ -12,7 +12,7 @@ import os
 import re
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from app.db import get_db, log_audit, utcnow
 from app.hrm import contracts as k
@@ -81,7 +81,7 @@ def money_in(v):
         m = k.money(s)
     except (InvalidOperation, ValueError):
         raise ValueError("bad_amount")
-    if m < 0 or not m.is_finite():
+    if not m.is_finite() or m < 0:          # NaN / Infinity first: comparing NaN raises
         raise ValueError("bad_amount")
     return str(m)
 
@@ -135,16 +135,42 @@ def norm_mobile(raw):
 
 
 def _pepper():
-    try:
-        from flask import current_app
-        key = current_app.secret_key
-    except Exception:
-        key = None
-    return str(os.getenv("TC_HRM_ID_PEPPER") or key or "tc-hrm").encode()
+    """The national-ID HMAC key: TC_HRM_ID_PEPPER only (never derived from SECRET_KEY, so a
+    session-secret rotation cannot silently break duplicate detection). Production without
+    it -> None: no ID hash is made and the candidate form refuses the ID (nid_key_missing)."""
+    key = os.getenv("TC_HRM_ID_PEPPER")
+    if key:
+        return key.encode()
+    if os.getenv("TC_ENV", "development").lower() == "production":
+        import logging
+        logging.getLogger("tc.hrm").error("TC_HRM_ID_PEPPER is not set: candidate national IDs are refused")
+        return None
+    return b"tc-hrm-dev-only"
 
 
 def nid_hash(n):
-    return hmac.new(_pepper(), n.encode("utf-8"), hashlib.sha256).hexdigest() if n else None
+    key = _pepper() if n else None
+    return hmac.new(key, n.encode("utf-8"), hashlib.sha256).hexdigest() if key else None
+
+
+def pct(num, den):
+    """Whole percent, Decimal ROUND_HALF_UP (the house rule; Python round() is half-even)."""
+    return int((Decimal(num) * 100 / Decimal(den)).quantize(Decimal(1), rounding=ROUND_HALF_UP)) if den else None
+
+
+def half_up(v):
+    return int(Decimal(v).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def local_date(ts):
+    """Naive-UTC timestamp text -> its Cairo calendar date (None when blank / bad)."""
+    if not ts:
+        return None
+    try:
+        from app.timefmt import local
+        return as_date(local(ts, clt=False))
+    except Exception:
+        return as_date(ts)
 
 
 def mask_tail(last4):
@@ -231,18 +257,17 @@ def user_of_employee(conn, emp_id):
 
 def is_line_manager(conn, user):
     """A direct manager is known from the reporting line, never from a role."""
-    emp = employee_of(conn, user)
-    if not emp:
+    if not (user or {}).get("id"):
         return False
-    for sql in ("SELECT 1 FROM prob_employees WHERE manager_employee_id=? LIMIT 1",
-                "SELECT 1 FROM hrm_departments WHERE head_employee_id=? LIMIT 1",
-                "SELECT 1 FROM hrm_sections WHERE head_employee_id=? LIMIT 1"):
-        try:
-            if conn.execute(sql, (emp,)).fetchone():
-                return True
-        except Exception:
-            conn.rollback()
-    return False
+    try:      # one round trip: it also runs for the sidebar on every page
+        return bool(conn.execute(
+            "SELECT 1 " + wf._LINK + "AND u.id=? AND (EXISTS (SELECT 1 FROM prob_employees x WHERE "
+            "x.manager_employee_id=e.id) OR EXISTS (SELECT 1 FROM hrm_departments d WHERE d.head_employee_id=e.id) "
+            "OR EXISTS (SELECT 1 FROM hrm_sections s WHERE s.head_employee_id=e.id)) LIMIT 1",
+            (user["id"],)).fetchone())
+    except Exception:
+        conn.rollback()
+        return False
 
 
 def org_names(conn, table):
@@ -305,3 +330,54 @@ def wf_history(inst_id):
 
 def jdump(v):
     return json.dumps(v, ensure_ascii=False)
+
+
+# ---- the /hr/approvals inbox never acts on lane-D steps --------------------------
+LANE_D_PROCESSES = ("p11_requisition", "p12_sourcing", "p13_selection", "p14_onboarding")
+
+
+def record_url(task):
+    """The page that owns this engine task, for the lane-D processes (their evidence
+    gates live there: MPP match, shortlist, interviews, offer, checklist...); else None."""
+    pk = (task or {}).get("process_key")
+    if pk not in LANE_D_PROCESSES:
+        return None
+    sid = task.get("subject_id")
+    if pk == "p14_onboarding":
+        pid = json.loads(task.get("context_json") or "{}").get("plan_id")
+        return f"/hr/onboarding/plans/{int(pid)}" if pid else "/hr/onboarding/plans"
+    return {"p11_requisition": "/hr/recruit/requisitions/%d", "p12_sourcing": "/hr/recruit/vacancies/%d",
+            "p13_selection": "/hr/recruit/applications/%d"}[pk] % int(sid)
+
+
+def task_record_url(task_id):
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT i.process_key, i.subject_id, i.context_json FROM hrm_wf_tasks t JOIN "
+                         "hrm_wf_instances i ON i.id=t.instance_id WHERE t.id=?", (task_id,)).fetchone()
+    finally:
+        conn.close()
+    return record_url(dict(r)) if r else None
+
+
+def nav_hidden(user):
+    """Sidebar keys to hide: 'My requisitions' / 'My hires' are for a reporting-line
+    manager who has no HR recruitment / onboarding view (that view has its own entries)."""
+    out = []
+    if not can(user, "hrm_self"):
+        return ()
+    rv, ov = can(user, RV), can(user, OV)
+    mgr = False
+    if not (rv and ov):
+        conn = get_db()
+        try:
+            mgr = is_line_manager(conn, user)
+        except Exception:
+            conn.rollback()
+        finally:
+            conn.close()
+    if rv or not mgr:
+        out.append("hrm_rec_mine")
+    if ov or not mgr:
+        out.append("hrm_onb_hires")
+    return tuple(out)

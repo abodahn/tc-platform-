@@ -62,6 +62,11 @@ services:
       # value in the Render dashboard; never committed (this repo is public).
       - key: TC_SSO_SECRET
         sync: false
+      # HR lane D: HMAC key for candidate national IDs (duplicate detection). Set a long
+      # random value ONCE and never rotate it (a new key no longer matches stored hashes).
+      # Unset in production = national IDs are refused on the candidate form.
+      - key: TC_HRM_ID_PEPPER
+        sync: false
       # DATABASE_URL is set MANUALLY to the database's *External Database URL*
       # (Render ▸ tc-platform-db ▸ Info ▸ External Database URL). The external
       # host resolves over the public internet regardless of region, which avoids

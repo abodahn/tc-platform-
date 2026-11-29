@@ -65,7 +65,8 @@
       <div class="field"><label for="mobile" data-i18n="hrm.rec.f.mobile">Mobile</label>
         <input id="mobile" name="mobile" type="tel" maxlength="30" dir="ltr" value="{{ form.get('mobile', '') }}"></div>
       <div class="field"><label for="national_id" data-i18n="hrm.rec.f.national_id">National ID</label>
-        <input id="national_id" name="national_id" inputmode="numeric" maxlength="20" autocomplete="off" dir="ltr"></div>
+        <input id="national_id" name="national_id" inputmode="numeric" maxlength="20" autocomplete="off" dir="ltr">
+        {% if form.get('full_name') %}<div class="muted" style="font-size:12.5px" data-i18n="hrm.rec.cand.retype_nid">The national ID is never shown again: type it once more before saving.</div>{% endif %}</div>
       <div class="field"><label for="birth_date" data-i18n="hrm.rec.f.birth_date">Birth date</label>
         <input id="birth_date" name="birth_date" type="date" value="{{ form.get('birth_date', '') }}"></div>
       <div class="field"><label for="lang" data-i18n="hrm.rec.f.lang">Email language</label>

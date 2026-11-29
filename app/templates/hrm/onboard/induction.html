@@ -37,8 +37,9 @@
     </div></div>
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.ind.due">Waiting for induction</h3><span class="badge-count">{{ due|length }}</span></div>
     <div class="panel-pad">{% for d in due %}
-      <a href="{{ url_for('hrm_onboard.plan', pid=d.plan_id) }}" class="flex gap center wrap" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2);min-height:40px">
-        <span>{{ d.employee_code }} · <b>{{ d.employee_name }}</b></span><span>{{ d.start_date }}{% if d.overdue %} <span class="tag hrm-bad" data-i18n="hrm.onb.f.overdue">Overdue</span>{% endif %}</span></a>
+      {% set row %}<span>{{ d.employee_code }} · <b>{{ d.employee_name }}</b></span><span>{{ d.start_date or '' }}{% if d.reason %} <span class="tag" data-i18n="hrm.onb.ind.why_{{ d.reason }}">{{ d.reason }}</span>{% endif %}{% if d.overdue %} <span class="tag hrm-bad" data-i18n="hrm.onb.f.overdue">Overdue</span>{% endif %}</span>{% endset %}
+      {% if d.plan_id %}<a href="{{ url_for('hrm_onboard.plan', pid=d.plan_id) }}" class="flex gap center wrap" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2);min-height:40px">{{ row }}</a>
+      {% else %}<div class="flex gap center wrap" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2);min-height:40px">{{ row }}</div>{% endif %}
       {% else %}{{ m.empty('hrm.onb.ind.none_due', 'Everyone has had their induction.') }}{% endfor %}</div></div>
 </div>
 {% if mgr %}

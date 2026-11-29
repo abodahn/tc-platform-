@@ -82,7 +82,7 @@
 
 {#- The engine steps of one record: open steps (a form on the ones that are
     mine), then the history. caller(t) adds step-specific fields. -#}
-{% macro wf(tasks, history, my_ids, action, ns='rec') -%}
+{% macro wf(tasks, history, my_ids, action, ns='rec', labels={}) -%}
 <div class="panel hrm-sec">
   <div class="panel-head"><h3 data-i18n="hrm.rec.wf.title">Workflow</h3>
     <span class="badge-count">{{ tasks|length }}</span></div>
@@ -107,10 +107,11 @@
         <textarea name="reason" rows="2" maxlength="1000" aria-label="Reason" data-i18n-ph="hrm.rec.f.reason_ph"
                   placeholder="Comment (required to reject)"></textarea>
         <div class="hrm-acts">
+          {% set lb = labels.get(t.step_key) %}
           <button class="btn btn-primary btn-sm" name="decision" value="approve"
-                  data-i18n="{{ 'hrm.rec.wf.approve' if t.kind == 'decision' else 'hrm.rec.wf.done' }}">{{ 'Approve' if t.kind == 'decision' else 'Mark done' }}</button>
+                  data-i18n="{{ lb[0] if lb else ('hrm.rec.wf.approve' if t.kind == 'decision' else 'hrm.rec.wf.done') }}">{{ 'Approve' if t.kind == 'decision' else 'Mark done' }}</button>
           {% if t.can_reject %}
-          <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.rec.wf.reject">Reject</button>
+          <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="{{ lb[1] if lb else 'hrm.rec.wf.reject' }}">Reject</button>
           {% endif %}
         </div>
       </form>

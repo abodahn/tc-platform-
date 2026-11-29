@@ -44,8 +44,13 @@
     <textarea id="just{{ t.id }}" name="justification" maxlength="2000" required>{{ r.justification or '' }}</textarea></div>
   {% elif t.step_key == 'check' %}
   <div class="hrm-note"><span data-i18n="hrm.rec.req.suggest">System suggestion</span>:
-    <b data-i18n="hrm.rec.mpp.n.{{ r.mpp_note or 'no_mpp' }}">{{ (r.mpp_note or 'no_mpp')|replace('_', ' ') }}</b></div>
+    <b data-i18n="hrm.rec.mpp.n.{{ r.mpp_note or 'no_mpp' }}">{{ (r.mpp_note or 'no_mpp')|replace('_', ' ') }}</b>
+    <div class="muted" style="font-size:12.5px" data-i18n="hrm.rec.req.match_rule">'Match' is accepted only when the system check finds an approved, budgeted plan line with seats left.</div></div>
+  {% elif t.step_key == 'budget' %}
+  <div class="field" style="margin:0"><label for="bud{{ t.id }}" data-i18n="hrm.rec.req.budget_note">Allocated budget (line / note)</label>
+    <textarea id="bud{{ t.id }}" name="budget_note" maxlength="1000"></textarea></div>
   {% endif %}
+  {% if t.requires_signature %}<div class="muted" style="font-size:13px" data-i18n="hrm.rec.req.sig_note">Approving applies your saved digital signature (set it on your profile).</div>{% endif %}
 {% endcall %}
 
 <div class="panel hrm-sec"><div class="panel-head"><h3 data-i18n="hrm.rec.vac.title">Vacancies</h3></div>

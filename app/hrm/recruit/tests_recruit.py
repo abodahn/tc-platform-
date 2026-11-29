@@ -120,6 +120,24 @@ def run():
         check("age on a date", rc.age_on("2000-06-15", date(2026, 6, 14)) == 25
               and rc.age_on("2000-06-15", date(2026, 6, 15)) == 26)
         check("money is Decimal text, never float", rc.money_in("1,234.005") == "1234.01" and rc.money_in("") is None)
+        for bad in ("NaN", "Infinity", "-5"):
+            try:
+                rc.money_in(bad)
+                check(f"money_in refuses {bad}", False)
+            except ValueError:
+                check(f"money_in refuses {bad} with bad_amount (no 500)", True)
+        check("percentages round half-up (1/8 = 13%, 3/8 = 38%)", rc.pct(1, 8) == 13 and rc.pct(3, 8) == 38)
+        check("a UTC timestamp is bucketed on its Cairo day", str(rc.local_date("2026-11-30 22:30:00")) == "2026-12-01")
+        _env = (os.environ.get("TC_ENV"), os.environ.pop("TC_HRM_ID_PEPPER", None))
+        os.environ["TC_ENV"] = "production"
+        check("production without TC_HRM_ID_PEPPER: no ID hash (never derived from SECRET_KEY)",
+              rc.nid_hash("29501011234567") is None)
+        check("production without the pepper: a candidate's national ID is refused",
+              rs.create_candidate({"full_name": "Demo P", "national_id": "29501011234567"}, U("rd.rec"))[1]
+              == "nid_key_missing")
+        os.environ["TC_ENV"] = _env[0] or "development"
+        if _env[1]:
+            os.environ["TC_HRM_ID_PEPPER"] = _env[1]
 
         # ---- P1.1 manpower plan + requisition (match skip) -------------------------
         ok, mpp = rs.mpp_save({"period": year, "dept_id": dept, "job_id": jobs[0], "planned_hc": "2",
@@ -160,7 +178,26 @@ def run():
             rs.req_act(rid, task(r["wf_instance_id"], "check")["id"], U("rd.rec"), "approve", None, {"match": ""})
             return rid, r["wf_instance_id"]
 
+        ok, rx = rs.create_requisition({**base, "job_id": jobs[7], "headcount": "40", "budget_status": "unbudgeted"},
+                                       U("rd.hm"))
+        rxi = q1("SELECT wf_instance_id FROM hrm_requisitions WHERE id=?", rx)["wf_instance_id"]
+        check("P1.1: a tick cannot force 'match' on a request with no plan line (server MPP check)",
+              rs.req_act(rx, task(rxi, "check")["id"], U("rd.rec"), "approve", None, {"match": "1"})
+              == (False, "not_match") and cur(rxi) == "check")
+        hrm_c = app.test_client()
+        with hrm_c.session_transaction() as ss:
+            ss["uid"], ss["ep"], ss["_csrf_token"] = uid["rd.rec"], 0, "tok"
+        r = hrm_c.post(f"/hr/approvals/{task(rxi, 'check')['id']}", data={"_csrf": "tok", "decision": "approve",
+                                                                          "sets": "match", "match": "1"})
+        check("the /hr/approvals inbox refuses P1.1 steps and sends to the requisition page",
+              r.status_code == 302 and f"/hr/recruit/requisitions/{rx}" in r.headers.get("Location", "")
+              and cur(rxi) == "check")
+        check("the inbox lists the step with a link to its record",
+              f"/hr/recruit/requisitions/{rx}" in hrm_c.get("/hr/approvals").get_data(as_text=True))
+        rs.req_set_state(rx, U("rd.hm"), "cancel", "demo over")
+
         r2, i2 = raise_req(jobs[1])
+        BUD = {"budget_note": "demo budget line"}
         check("no plan line -> 'no_mpp' and the justify step", q1("SELECT mpp_note FROM hrm_requisitions WHERE id=?",
                                                                    r2)["mpp_note"] == "no_mpp" and cur(i2) == "justify")
         tj = task(i2, "justify")
@@ -175,16 +212,35 @@ def run():
         for step, who in chain:
             seen.append(cur(i2))
             tk = task(i2, step)
+            if step == "budget":
+                check("budget approval needs the allocated budget",
+                      rs.req_act(r2, tk["id"], U(who), "approve", None, {}) == (False, "budget_note_required"))
             if step == "factory_manager":
                 check("CEO cannot take the factory manager's step",
-                      not rs.req_act(r2, tk["id"], U("rd.ceo"), "approve", None, {})[0])
-            rs.req_act(r2, tk["id"], U(who), "approve", None, {})
+                      not rs.req_act(r2, tk["id"], U("rd.ceo"), "approve", None, BUD)[0])
+                check("factory manager's approval needs a saved digital signature",
+                      rs.req_act(r2, tk["id"], U(who), "approve", None, BUD) == (False, "signature_required"))
+                conn = get_db()
+                conn.execute("UPDATE users SET sig_png='data:image/png;base64,ZGVtbw==' WHERE username IN "
+                             "('rd.fm','rd.ceo')")
+                conn.commit()
+                conn.close()
+            rs.req_act(r2, tk["id"], U(who), "approve", None, BUD)
         check("not-match chain in PPTX order: recruiter -> HR mgr -> budget -> factory mgr -> CEO",
               seen == [s for s, _ in chain], seen)
         conn = get_db()
         rs.sync_requisition(conn, q1("SELECT * FROM hrm_requisitions WHERE id=?", r2))
         conn.close()
         check("full chain approved", q1("SELECT status FROM hrm_requisitions WHERE id=?", r2)["status"] == "approved")
+        check("budget step marks the requisition budgeted, with the note",
+              q1("SELECT budget_status FROM hrm_requisitions WHERE id=?", r2)["budget_status"] == "budgeted"
+              and q1("SELECT id FROM hrm_req_events WHERE requisition_id=? AND kind='budget:approve' AND detail LIKE "
+                     "'%demo budget line%'", r2))
+        check("signed approvals carry the signature reference",
+              q1("SELECT id FROM hrm_req_events WHERE requisition_id=? AND kind='ceo:approve' AND detail LIKE "
+                 "'signed sha256:%'", r2))
+        check("an increase outside an approved plan line is refused",
+              rs.amend_headcount(r2, U("rd.hrm"), "3", "more") == (False, "increase_outside_plan"))
 
         for n, (step, who) in enumerate(chain[1:]):
             rid, inst = raise_req(jobs[2 + n])
@@ -192,7 +248,7 @@ def run():
             for s2, w2 in chain:
                 if s2 == step:
                     break
-                rs.req_act(rid, task(inst, s2)["id"], U(w2), "approve", None, {})
+                rs.req_act(rid, task(inst, s2)["id"], U(w2), "approve", None, BUD)
             tk = task(inst, step)
             check(f"reject at {step} needs a reason", rs.req_act(rid, tk["id"], U(who), "reject", "", {})[0] is False)
             rs.req_act(rid, tk["id"], U(who), "reject", "not this year", {})
@@ -253,6 +309,13 @@ def run():
         # ---- P1.2 shortlist review ----------------------------------------------------
         ok, a1 = pl.create_application(ca, v1, U("rd.rec"))
         check("application created", ok, a1)
+        a1i = q1("SELECT wf_instance_id FROM hrm_applications WHERE id=?", a1)["wf_instance_id"]
+        when0 = (rc.today() + timedelta(days=2)).isoformat() + "T10:00"
+        check("P1.3 waits for P1.2: no interview step before the HM's shortlist review",
+              pl.app_act(a1, task(a1i, "application_form")["id"], U("rd.rec"), "approve", None, {})
+              == (False, "shortlist_not_reviewed")
+              and pl.schedule(a1, {"stage_key": "initial_interview", "scheduled_at": when0, "panel": [uid["rd.rec"]]},
+                              U("rd.rec")) == (False, "shortlist_not_reviewed"))
         check("same candidate twice in one vacancy refused", pl.create_application(ca, v1, U("rd.rec"))
               == (False, "duplicate"))
         rs.vacancy_act(v1, task(vi, "screening")["id"], U("rd.rec"), "approve", None, {})
@@ -294,13 +357,23 @@ def run():
                 check("no evaluation -> cannot complete", pl.iv_set_state(iv, U("rd.rec"), "complete")
                       == (False, "no_evaluation"))
                 pl.panel_add(iv, {"user_id": uid["rd.od"], "weight": "3"}, U("rd.rec"))
+                pl.evaluate(iv, {"score": "3"}, U("rd.rec"))
                 pl.evaluate(iv, {"score": "4"}, U("rd.rec"))
+                check("one evaluation per panelist: a second one replaces the first",
+                      q1("SELECT COUNT(*) AS n FROM hrm_evaluations WHERE interview_id=? AND user_id=?", iv,
+                         uid["rd.rec"])["n"] == 1)
+                check("a required panelist without an evaluation blocks completion",
+                      pl.iv_set_state(iv, U("rd.rec"), "complete") == (False, "panel_not_evaluated"))
                 pl.evaluate(iv, {"score": "2"}, U("rd.od"))
                 check("weighted panel score (4x1 + 2x3)/4 = 2.5 rounds half-up to 3",
                       q1("SELECT overall_score FROM hrm_interviews WHERE id=?", iv)["overall_score"] == 3)
             else:
                 pl.evaluate(iv, {"score": "4"}, U(evaluator))
             pl.iv_set_state(iv, U("rd.rec"), "complete")
+            if stage == "initial_interview":
+                check("no evaluation after the interview is completed (the score the step passed on stays)",
+                      pl.evaluate(iv, {"score": "4"}, U("rd.od")) == (False, "bad_state")
+                      and q1("SELECT overall_score FROM hrm_interviews WHERE id=?", iv)["overall_score"] == 3)
             check(f"{stage}: passes after the completed interview",
                   pl.app_act(a1, tk["id"], U(actor[stage]), "approve", None, {})[0])
         check("interview steps run in the fixed order", order == list(pl.INTERVIEW_STAGES), order)
@@ -313,8 +386,11 @@ def run():
         join = (rc.today() + timedelta(days=10)).isoformat()
         check("plain user cannot draft an offer", pl.create_offer(a1, {"joining_date": join}, U("rd.plain"))
               == (False, "forbidden"))
-        ok, o1 = pl.create_offer(a1, {"joining_date": join, "basic_salary": "123"}, U("rd.rec"))
+        ok, o1 = pl.create_offer(a1, {"joining_date": join, "basic_salary": "123", "probation_months": "6"},
+                                 U("rd.rec"))
         check("recruiter drafts the offer", ok, o1)
+        check("probation capped at the legal 3 months", q1("SELECT probation_months FROM hrm_offers WHERE id=?",
+                                                          o1)["probation_months"] == 3)
         off = q1("SELECT * FROM hrm_offers WHERE id=?", o1)
         check("recruiter without the amounts permission cannot set pay", off["basic_salary"] is None)
         check("checklist created with the offer", q1("SELECT COUNT(*) AS n FROM hrm_offer_checks WHERE offer_id=?",
@@ -338,8 +414,13 @@ def run():
         check("override needs an approver", pl.send_offer(o1, {"override_reason": "urgent"}, U("rd.rec"))
               == (False, "override_forbidden"))
         for ch in get_db().execute("SELECT id, check_type FROM hrm_offer_checks WHERE offer_id=? AND required=1 "
-                                   "AND status='pending'", (o1,)).fetchall():
+                                   "AND status='pending' AND check_type<>'medical'", (o1,)).fetchall():
             pl.check_update(o1, ch["id"], {"status": "passed"}, U("rd.rec"))
+        check("the recruiter cannot record the approver's override", pl.approve_override(
+            o1, {"override_reason": "x"}, U("rd.rec")) == (False, "forbidden"))
+        check("the HR manager records a written override of the open check (no role holds send + approve)",
+              pl.approve_override(o1, {"override_reason": "medical booked for day one"}, U("rd.hrm"))[0]
+              and q1("SELECT override_scope FROM hrm_offers WHERE id=?", o1)["override_scope"] == '["medical"]')
         check("waiving a check needs a comment", pl.check_update(
             o1, q1("SELECT id FROM hrm_offer_checks WHERE offer_id=? AND check_type='work_permit'", o1)["id"],
             {"status": "waived"}, U("rd.rec")) == (False, "reason_required"))
@@ -347,8 +428,18 @@ def run():
         check("offer sent once the checks are cleared", ok, val)
         check("the sender cannot record the answer", pl.respond_offer(o1, "accepted", {}, U("rd.rec"))
               == (False, "same_as_sender"))
+        conn = get_db()
+        conn.execute("UPDATE hrm_offers SET valid_until=? WHERE id=?", ((rc.today() - timedelta(days=1)).isoformat(), o1))
+        conn.commit()
+        conn.close()
+        check("an expired offer cannot be accepted", pl.respond_offer(o1, "accepted", {}, U("rd.rec2"))
+              == (False, "offer_expired"))
+        conn = get_db()
+        conn.execute("UPDATE hrm_offers SET valid_until=NULL WHERE id=?", (o1,))
+        conn.commit()
+        conn.close()
         ok, val = pl.respond_offer(o1, "accepted", {}, U("rd.rec2"))
-        check("another recruiter records the acceptance", ok, val)
+        check("another recruiter records the acceptance (the approver's override honoured)", ok, val)
 
         # ---- accepted -> DRAFT employee + onboarding ---------------------------------
         off = q1("SELECT * FROM hrm_offers WHERE id=?", o1)
@@ -366,6 +457,18 @@ def run():
         check("onboarding plan started from the offer (P1.4)", plan and plan["employee_id"] == off["employee_id"]
               and plan["wf_instance_id"])
         check("preboarding case opened", q1("SELECT id FROM hrm_onb_preboarding WHERE offer_id=?", o1) is not None)
+        check("plan day 90 = the employee's probation end (one date for plan and probation case)",
+              plan["day90_date"] == e["probation_end_date"])
+        check("plan hiring manager = the engine's HM (reporting line)", plan["hiring_manager_user_id"] == uid["rd.hm"])
+        check("the draft file is handed to P2.1 (employee-file workflow started)",
+              q1("SELECT id FROM hrm_wf_instances WHERE process_key='p21_employee_file' AND subject_id=?",
+                 off["employee_id"]) is not None)
+        check("no early 'hired' event (P2.1 activation writes it)",
+              q1("SELECT id FROM hrm_employee_events WHERE employee_id=? AND kind='hired'", off["employee_id"]) is None)
+        check("an increase inside the approved, budgeted plan line is allowed",
+              rs.amend_headcount(r1, U("rd.hrm"), "2", "second shift")[0]
+              and rs.amend_headcount(r1, U("rd.hrm"), "3", "x") == (False, "increase_outside_plan"))
+        rs.amend_headcount(r1, U("rd.hrm"), "1", "back to one")
 
         # ---- over-establishment --------------------------------------------------------
         conn = get_db()
@@ -376,6 +479,8 @@ def run():
               == (False, "over_establishment_forbidden"))
         check("past the approved seats: an approver's written reason passes",
               rs.consume_headcount(conn, v1, U("rd.hrm"), "seasonal peak", dry_run=True)[0])
+        check("past the approved seats: the recruiter may act on an approver's recorded reason",
+              rs.consume_headcount(conn, v1, U("rd.rec"), "seasonal peak", dry_run=True, approver=U("rd.hrm"))[0])
         conn.close()
 
         # ---- apology path --------------------------------------------------------------
@@ -384,6 +489,11 @@ def run():
         ok, pool = rs.pool_save({"name": "Demo silver medallists"}, U("rd.rec"))
         ok, a2 = pl.create_application(cb, v2, U("rd.rec"))
         a2i = q1("SELECT wf_instance_id FROM hrm_applications WHERE id=?", a2)["wf_instance_id"]
+        v2i = q1("SELECT wf_instance_id FROM hrm_vacancies WHERE id=?", v2)["wf_instance_id"]
+        for st, who in (("plan", "rd.rec"), ("source_local", "rd.rec"), ("screening", "rd.rec")):
+            rs.vacancy_act(v2, task(v2i, st)["id"], U(who), "approve", None, {"local_hiring": "1"})
+        pl.shortlist(a2, U("rd.rec"), True)
+        rs.vacancy_act(v2, task(v2i, "shortlist_review")["id"], U("rd.hm"), "approve", None, {})
         pl.app_act(a2, task(a2i, "application_form")["id"], U("rd.rec"), "approve", None, {})
         check("interview reject needs a reason",
               not pl.app_act(a2, task(a2i, "initial_interview")["id"], U("rd.rec"), "reject", "", {})[0])
@@ -439,6 +549,9 @@ def run():
                     bad.append((who, url, code))
         check("every recruitment page renders (recruiter all, HR manager no 5xx)", not bad, bad)
         check("my-work renders with the lane-D panel", hm.get("/my-work").status_code == 200)
+        check("a line manager gets 'My requisitions' in the sidebar; a plain user does not",
+              "hrm.rec.nav.my_requisitions" in hm.get("/my-work").get_data(as_text=True)
+              and "hrm.rec.nav.my_requisitions" not in plain.get("/my-work").get_data(as_text=True))
         check("search finds a candidate by ref (never by ID)", rec.get("/search?q=CAN-").status_code in (200, 302))
 
         # ---- i18n ---------------------------------------------------------------------

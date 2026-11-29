@@ -59,7 +59,9 @@ def _sweeps():
             ("weekly_digest", _lazy("digest", "maybe_send_weekly")),
             # queued / retryable market checks: drained in their own thread + lease,
             # so a slow web search never holds this pass
-            ("market_checks", _lazy("market_check", "kick")))
+            ("market_checks", _lazy("market_check", "kick")),
+            # ---- HR lane D: day-90 probation-form reminder (P1.4) ----
+            ("hrm_day90", lambda: importlib.import_module("app.hrm.onboard.services").remind_day90_sweep()))
 
 
 def _stamp(dt):

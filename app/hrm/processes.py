@@ -81,6 +81,10 @@ PROCESSES = {
         S("followup_hm", HM, "probation_form", parallel_group="month1_2", sla_hours=1440),
         S("probation_form", "role:hr_recruiter", "hm_decision"),
         S("hm_decision", HM, "inform_employee", "decision", "goto:eval_360"),
+        # 360 'Match?' is ambiguous in the deck (plan section 7, owner decision open): read literally
+        # Yes -> written dismissal, No -> appeal. Until the owner decides, approve = RETAIN (confirm)
+        # and reject = the 360 supports the failing result -> the employee's appeal (never a dismissal
+        # without an appeal); the plan page labels the buttons that way (lane D).
         S("eval_360", "role:hr_od", "inform_employee", "decision", "goto:appeal"),
         S("appeal", "subject_employee", "appeal_decision"),
         S("appeal_decision", HM, "inform_employee", "decision", "goto:dismissal"),

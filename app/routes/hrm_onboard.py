@@ -125,9 +125,11 @@ def plan(pid):
         tasks = ob.plan_tasks(conn, pid)
         for t in tasks:
             t["may"] = p["status"] == "active" and ob._may_tick(conn, user, p, t)
-        data = {"p": p, "tasks": tasks, "r360": ob.reviews_360(conn, pid), "appeals": ob.appeals(conn, pid),
+        conf = ob.can_see_confidential(user, p)
+        data = {"p": p, "tasks": tasks, "conf": conf, "r360": ob.reviews_360(conn, pid) if conf else [],
+                "appeals": ob.appeals(conn, pid) if conf or user["id"] == p["employee_user_id"] else [],
                 "surveys": ob.surveys(conn, pid), "inductions": ob.inductions(conn, p["employee_id"]),
-                "users": c.active_users(conn) if (c.can(user, OM) or user["id"] == p["hiring_manager_user_id"]) else []}
+                "users": c.active_users(conn) if (c.can(user, OM) or user["id"] in p["hm_ids"]) else []}
     finally:
         conn.close()
     wtasks, _ = c.wf_open_tasks(p["wf_instance_id"])

@@ -130,6 +130,10 @@ DEFAULT_TASKS = [
      "اجتماع متابعة الشهر الأول (OD)", "Birinci ay geri bildirim toplantısı (OD)"),
     ("month1_2", "followup_od", "hr_od", 60, "Second-month feedback meeting (OD)",
      "اجتماع متابعة الشهر الثاني (OD)", "İkinci ay geri bildirim toplantısı (OD)"),
+    ("month1_2", "followup_od", "employee", 30, "Attend the first-month feedback meeting",
+     "حضور اجتماع متابعة الشهر الأول", "Birinci ay geri bildirim toplantısına katıl"),
+    ("month1_2", "followup_od", "employee", 60, "Attend the second-month feedback meeting",
+     "حضور اجتماع متابعة الشهر الثاني", "İkinci ay geri bildirim toplantısına katıl"),
     ("month1_2", "followup_hm", "hiring_manager", 30, "First-month feedback meeting (hiring manager)",
      "اجتماع متابعة الشهر الأول (مدير التوظيف)", "Birinci ay geri bildirim toplantısı (işe alım yöneticisi)"),
     ("month1_2", "followup_hm", "hiring_manager", 60, "Second-month feedback meeting (hiring manager)",
@@ -141,8 +145,10 @@ DEFAULT_TASKS = [
 
 def create_and_seed(conn):
     from app.db import utcnow
+    from app.hrm.recruit.schema import add_columns
     conn.executescript(SCHEMA)
     conn.commit()
+    add_columns(conn, (("prob_appeals", "waived", "INTEGER DEFAULT 0"),))   # 'no appeal' recorded by HR
     now = utcnow()
     try:
         if not conn.execute("SELECT id FROM hrm_onb_templates WHERE code='STD'").fetchone():

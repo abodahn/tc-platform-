@@ -236,10 +236,24 @@ CREATE TABLE IF NOT EXISTS hrm_jd_skills (
 SETTINGS = {"rec_min_age_years": "18", "rec_min_age_confirmed": "0"}
 
 
+# additive columns (existing databases get them by ALTER; never dropped)
+COLUMNS = (("hrm_offers", "override_reason", "TEXT"), ("hrm_offers", "override_scope", "TEXT"),
+           ("hrm_offers", "override_by_user_id", "INTEGER"), ("hrm_offers", "override_at", "TEXT"))
+
+
+def add_columns(conn, cols):
+    from app.hrm.schema import _columns, _try
+    for table, col, typ in cols:
+        have = _columns(conn, table)
+        if have is not None and col not in have:
+            _try(conn, f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+
+
 def create_and_seed(conn):
     from app.db import utcnow
     conn.executescript(SCHEMA)
     conn.commit()
+    add_columns(conn, COLUMNS)
     for k, v in SETTINGS.items():
         try:
             conn.execute("INSERT OR IGNORE INTO hrm_settings (key, value, updated_at, updated_by) "

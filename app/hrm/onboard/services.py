@@ -136,7 +136,7 @@ def _plan_sql():
 def _progress(conn, pid):
     r = conn.execute("SELECT COUNT(*) AS n, SUM(CASE WHEN status IN ('done','na') THEN 1 ELSE 0 END) AS d "
                      "FROM hrm_onb_tasks WHERE plan_id=?", (pid,)).fetchone()
-    return round((r["d"] or 0) * 100 / r["n"]) if r["n"] else 0
+    return c.pct(r["d"] or 0, r["n"]) or 0
 
 
 def sync_plan(conn, p):
@@ -162,6 +162,9 @@ def get_plan(conn, pid):
     p = sync_plan(conn, dict(r))
     p["progress"] = _progress(conn, pid)
     p["employee_user_id"] = c.user_of_employee(conn, p["employee_id"])
+    # the hiring manager is the employee's reporting-line manager, the same person the engine
+    # gives the HM steps to (manager_of:subject); the plan's stored one is kept for history
+    p["hm_ids"] = {u for u in (p["hiring_manager_user_id"], c.wf._manager_of(conn, p["employee_id"])) if u}
     return p
 
 
@@ -180,8 +183,15 @@ def list_plans(conn, status=None, hm_user=None):
 def can_see_plan(conn, user, p):
     if not p:
         return False
-    return (c.can(user, c.OV) or user["id"] in (p["hiring_manager_user_id"], p["buddy_user_id"])
+    return (c.can(user, c.OV) or user["id"] in p["hm_ids"] or user["id"] == p["buddy_user_id"]
             or user["id"] == p.get("employee_user_id"))
+
+
+def can_see_confidential(user, p):
+    """The 360 ratings (rater names, comments), the appeal file, the termination letter and
+    the workflow history: onboarding roles and the hiring manager only, never the buddy
+    (a peer) and never the employee (who sees their own appeal and the outcome)."""
+    return c.can(user, c.OV) or user["id"] in p["hm_ids"]
 
 
 def plan_tasks(conn, pid):
@@ -197,11 +207,15 @@ def create_plan(conn, employee_id, template_id, start_date, hm_user_id, user, of
     if not t:
         return None
     sd = c.as_date(start_date)
+    # day 90 = the employee's probation end (the /hr/probation case uses the same date), else first day + 89
+    e = conn.execute("SELECT probation_end_date FROM prob_employees WHERE id=?", (employee_id,)).fetchone()
+    pe = c.as_date(e["probation_end_date"]) if e else None
+    day90 = pe if pe and sd <= pe <= sd + c.timedelta(days=92) else sd + c.timedelta(days=89)
     now = utcnow()
     pid = conn.execute("INSERT INTO hrm_onb_plans (employee_id, offer_id, template_id, hiring_manager_user_id, start_date, "
                        "day90_date, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,'active',?,?,?)",
                        (employee_id, offer_id, t["id"], hm_user_id, sd.isoformat(),
-                        (sd + c.timedelta(days=89)).isoformat(), user.get("username"), now, now)).lastrowid
+                        day90.isoformat(), user.get("username"), now, now)).lastrowid
     conn.execute("UPDATE hrm_onb_plans SET ref=? WHERE id=?", (f"ONB-{pid:05d}", pid))
     for x in conn.execute("SELECT * FROM hrm_onb_template_tasks WHERE template_id=? ORDER BY sort, id",
                           (t["id"],)).fetchall():
@@ -232,9 +246,8 @@ def start_from_offer(offer_id, emp_id, user):
     conn = get_db()
     try:
         o = conn.execute("SELECT * FROM hrm_offers WHERE id=?", (offer_id,)).fetchone()
-        hm = conn.execute("SELECT r.requester_user_id FROM hrm_vacancies v JOIN hrm_requisitions r ON r.id=v.requisition_id "
-                          "WHERE v.id=?", (o["vacancy_id"],)).fetchone()
-        pid = create_plan(conn, emp_id, None, o["joining_date"], hm["requester_user_id"] if hm else None, user, offer_id)
+        # one hiring manager: the draft file's reporting line (set from the requester), as the engine resolves it
+        pid = create_plan(conn, emp_id, None, o["joining_date"], c.wf._manager_of(conn, emp_id), user, offer_id)
         if not pid:
             conn.rollback()
             return None
@@ -262,9 +275,8 @@ def plan_create_manual(form, user):
             return False, "not_found"
         if conn.execute("SELECT id FROM hrm_onb_plans WHERE employee_id=? AND status='active'", (emp,)).fetchone():
             return False, "plan_exists"
-        hm = c.int_in(form.get("hiring_manager_user_id")) or c.user_of_employee(conn, conn.execute(
-            "SELECT manager_employee_id FROM prob_employees WHERE id=?", (emp,)).fetchone()["manager_employee_id"])
-        pid = create_plan(conn, emp, c.int_in(form.get("template_id")), sd, hm, user)
+        # never a free choice: the HM steps go to the reporting-line manager, so the plan names the same person
+        pid = create_plan(conn, emp, c.int_in(form.get("template_id")), sd, c.wf._manager_of(conn, emp), user)
         if not pid:
             conn.rollback()
             return False, "no_template"
@@ -277,15 +289,18 @@ def plan_create_manual(form, user):
 
 
 def _may_tick(conn, user, p, t):
-    if c.can(user, c.OM):
+    """The line's owner ticks it (the deck's split of who does what). The HR-manager
+    override is hrm_onboard_approve; onboarding staff (hrm_onboard_manage) stand in only
+    for an owner who has no account (no linked HM / buddy / employee)."""
+    if c.can(user, c.OA):
         return True
-    o = t["owner"]
+    o, om = t["owner"], c.can(user, c.OM)
     if o == "hiring_manager":
-        return user["id"] == p["hiring_manager_user_id"]
+        return user["id"] in p["hm_ids"] or (om and not p["hm_ids"])
     if o == "buddy":
-        return user["id"] == p["buddy_user_id"]
+        return user["id"] == p["buddy_user_id"] or (om and not p["buddy_user_id"])
     if o == "employee":
-        return user["id"] == p.get("employee_user_id")
+        return user["id"] == p.get("employee_user_id") or (om and not p.get("employee_user_id"))
     return user.get("role") == o
 
 
@@ -314,8 +329,8 @@ def task_set(pid, task_id, user, done, note=None):
 
 def plan_save(pid, form, user):
     """Each field belongs to its deck actor: buddy + 3-month plan (hiring manager),
-    KPIs (OD), training (Training), the written termination (Personnel);
-    onboarding managers may fill any of them."""
+    KPIs (OD), training (Training), the written termination (Personnel); the HR
+    manager (hrm_onboard_approve) may fill any of them."""
     conn = get_db()
     try:
         p = get_plan(conn, pid)
@@ -323,8 +338,8 @@ def plan_save(pid, form, user):
             return False, "not_found"
         if p["status"] != "active":
             return False, "bad_state"
-        mgr = c.can(user, c.OM)
-        hm = user["id"] == p["hiring_manager_user_id"]
+        mgr = c.can(user, c.OA)               # HR-manager override; otherwise each field's own actor
+        hm = user["id"] in p["hm_ids"] or (c.can(user, c.OM) and not p["hm_ids"])
         sets = {}
         if "buddy_user_id" in form or "three_month_plan" in form:
             if not (mgr or hm):
@@ -360,13 +375,27 @@ def plan_save(pid, form, user):
     return True, pid
 
 
+def _valid_induction_sql():
+    # passed (or not scored) and not expired: a failed check or a lapsed induction is no induction
+    return "COALESCE(passed, 1)<>0 AND (valid_to IS NULL OR valid_to>=?)"
+
+
 def _ready(conn, p, step):
-    """(ok, error) — the deck's evidence each step needs before it can be closed."""
+    """(ok, error) — the deck's evidence (and timeline) each step needs before it can be closed."""
     if conn.execute("SELECT 1 FROM hrm_onb_tasks WHERE plan_id=? AND step_key=? AND required=1 AND status='open'",
                     (p["id"], step)).fetchone():
         return False, "tasks_open"
-    if step == "orientation" and not conn.execute("SELECT 1 FROM hrm_inductions WHERE employee_id=?",
-                                                  (p["employee_id"],)).fetchone():
+    today = c.today()
+    if step in ("followup_od", "followup_hm"):        # the month-1 and month-2 meetings, not before month 2
+        due = conn.execute("SELECT MAX(due_date) AS d FROM hrm_onb_tasks WHERE plan_id=? AND step_key=?",
+                           (p["id"], step)).fetchone()["d"]
+        if due and today < c.as_date(due):
+            return False, "too_early"
+    if step == "probation_form" and today < c.as_date(p["day90_date"]) - c.timedelta(days=DAY90_LEAD):
+        return False, "too_early"                     # the deck: the last week before day 90
+    if step == "orientation" and not conn.execute(
+            "SELECT 1 FROM hrm_inductions WHERE employee_id=? AND plan_id=? AND " + _valid_induction_sql(),
+            (p["employee_id"], p["id"], today.isoformat())).fetchone():
         return False, "induction_missing"
     if step == "buddy_plan" and not (p["buddy_user_id"] and p["three_month_plan"]):
         return False, "buddy_plan_missing"
@@ -391,8 +420,19 @@ def plan_act(pid, task_id, user, decision, reason, form):
         if not t:
             return False, "not_found"
         step = t["step_key"]
+        if not any(x["id"] == task_id for x in c.wf.pending_for(user)):
+            return False, "not_assignee"          # before any side effect (the probation case below)
         if step == "eval_360" and not conn.execute("SELECT 1 FROM prob_360 WHERE plan_id=?", (pid,)).fetchone():
             return False, "no_360"
+        if step == "hm_decision":
+            # the day-90 decision follows the 8-criterion /hr/probation case, once HR has decided it
+            case = conn.execute("SELECT status, final_outcome FROM prob_cases WHERE id=?",
+                                (p["probation_case_id"],)).fetchone() if p["probation_case_id"] else None
+            if not case or case["status"] not in ("approved", "rejected"):
+                return False, "probation_case_open"
+            confirm = case["status"] == "approved" and case["final_outcome"] == "confirm"
+            if (decision == "approve") != confirm:
+                return False, "case_outcome_mismatch"
         if decision == "approve":
             ok, err = _ready(conn, p, step)
             if not ok:
@@ -522,7 +562,7 @@ def add_360(pid, form, user):
     rel, score = form.get("relation"), c.int_in(form.get("score"), 1, 5)
     if rel not in RELATIONS or score is None:
         return False, "bad_score"
-    if not (c.can(user, c.OM) or user.get("role") == "hr_od"):
+    if not (c.can(user, c.OA) or user.get("role") == "hr_od"):
         return False, "forbidden"
     conn = get_db()
     try:
@@ -547,23 +587,28 @@ def appeals(conn, pid):
 
 
 def submit_appeal(pid, form, user):
-    """The employee's appeal to the manager. Written by the employee; HR may record
-    it on their behalf when the new hire has no linked account yet."""
+    """The employee's appeal to the manager. Written by the employee; onboarding HR may
+    record it on their behalf only when the new hire has no linked account. With
+    `waived`, onboarding HR records in writing that no appeal was made (declined or the
+    deadline passed), so the flow can go on to the manager's decision."""
     txt = c.text(form.get("appeal_text"), 6000)
     if not txt:
         return False, "appeal_required"
+    waived = bool(form.get("waived"))
     conn = get_db()
     try:
         p = get_plan(conn, pid)
         if not p or p.get("current_step") != "appeal":
             return False, "bad_state"
-        if not (user["id"] == p.get("employee_user_id") or c.can(user, c.OM)):
+        own = user["id"] == p.get("employee_user_id")
+        hr = c.can(user, c.OM)
+        if not (own and not waived or hr and (waived or not p.get("employee_user_id"))):
             return False, "forbidden"
         if conn.execute("SELECT 1 FROM prob_appeals WHERE plan_id=? AND decision IS NULL", (pid,)).fetchone():
             return False, "duplicate"
-        conn.execute("INSERT INTO prob_appeals (plan_id, employee_id, case_id, appeal_text, submitted_by, submitted_at) "
-                     "VALUES (?,?,?,?,?,?)", (pid, p["employee_id"], p["probation_case_id"], txt, user.get("username"),
-                                              utcnow()))
+        conn.execute("INSERT INTO prob_appeals (plan_id, employee_id, case_id, appeal_text, submitted_by, submitted_at, "
+                     "waived) VALUES (?,?,?,?,?,?,?)", (pid, p["employee_id"], p["probation_case_id"], txt,
+                                                         user.get("username"), utcnow(), 1 if waived else 0))
         conn.commit()
     finally:
         conn.close()
@@ -677,19 +722,34 @@ def inductions(conn, employee_id=None):
 
 
 def induction_due(conn):
-    """New joiners with an active plan and no induction yet; overdue once past the
-    policy's grace window after the first day."""
+    """Who is (or will be) on the line without a valid induction: new joiners whose active
+    plan has none yet (overdue past the policy's grace window after the first day), and
+    any active worker whose latest induction failed its check or has expired (overdue)."""
     pol = policy(conn)
     grace = (pol or {}).get("grace_days") or 0
-    out = []
+    today = c.today().isoformat()
+    out, seen = [], set()
     for r in conn.execute("SELECT p.id AS plan_id, p.ref, p.start_date, e.id AS employee_id, e.employee_name, "
                           "e.employee_code FROM hrm_onb_plans p JOIN prob_employees e ON e.id=p.employee_id "
                           "WHERE p.status='active' AND NOT EXISTS (SELECT 1 FROM hrm_inductions i "
-                          "WHERE i.employee_id=p.employee_id) ORDER BY p.start_date").fetchall():
+                          "WHERE i.employee_id=p.employee_id AND i.plan_id=p.id AND " + _valid_induction_sql() + ") "
+                          "ORDER BY p.start_date", (today,)).fetchall():
         d = dict(r)
         sd = c.as_date(d["start_date"])
         d["overdue"] = bool(sd and c.today() > sd + c.timedelta(days=grace))
         out.append(d)
+        seen.add(d["employee_id"])
+    for r in conn.execute("SELECT i.employee_id, i.passed, i.valid_to, e.employee_name, e.employee_code "
+                          "FROM hrm_inductions i JOIN prob_employees e ON e.id=i.employee_id "
+                          "WHERE COALESCE(e.is_deleted,0)=0 AND (e.active=1 OR e.employment_status='draft') "
+                          "ORDER BY i.employee_id, i.delivered_on DESC, i.id DESC").fetchall():
+        if r["employee_id"] in seen:
+            continue
+        seen.add(r["employee_id"])           # the latest record per worker decides
+        if r["passed"] == 0 or (r["valid_to"] and r["valid_to"] < today):
+            out.append({"plan_id": None, "ref": None, "start_date": None, "employee_id": r["employee_id"],
+                        "employee_name": r["employee_name"], "employee_code": r["employee_code"], "overdue": True,
+                        "reason": "failed" if r["passed"] == 0 else "expired"})
     return out
 
 
@@ -734,15 +794,31 @@ def remind_day90(conn, today=None):
     """Last week before day 90: ring recruitment once per plan to send the probation
     form (the deck's trigger). Returns how many plans were due."""
     t = today or c.today()
-    due = conn.execute("SELECT id, ref, day90_date FROM hrm_onb_plans WHERE status='active' AND probation_case_id IS NULL "
-                       "AND day90_date<=?", ((t + c.timedelta(days=DAY90_LEAD)).isoformat(),)).fetchall()
+    due = conn.execute("SELECT id, ref, day90_date, created_by FROM hrm_onb_plans WHERE status='active' AND "
+                       "probation_case_id IS NULL AND day90_date<=?",
+                       ((t + c.timedelta(days=DAY90_LEAD)).isoformat(),)).fetchall()
     if due:
-        names = [u["username"] for u in c.users_with_role(conn, "hr_recruiter")]
+        rec = [u["username"] for u in c.users_with_role(conn, "hr_recruiter")]
+        if not rec:                          # nobody holds the role: every onboarding manager hears it
+            rec = [u["username"] for u in c.users_with_perm(conn, c.OM)]
         for p in due:
-            c.bell(conn, names, "Probation form due", f"{p['ref']} · day 90 = {p['day90_date']}",
+            c.bell(conn, rec + [p["created_by"]], "Probation form due", f"{p['ref']} · day 90 = {p['day90_date']}",
                    f"/hr/onboarding/plans/{p['id']}", ext_key=f"hrm:onb:d90:{p['id']}")
         conn.commit()
     return len(due)
+
+
+def remind_day90_sweep():
+    """The platform scheduler's pass (app/approvals/scheduler._sweeps, /api/cron/tick):
+    the day-90 reminder rings even when nobody opens the onboarding pages."""
+    conn = get_db()
+    try:
+        return remind_day90(conn)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def console(conn):
@@ -751,7 +827,7 @@ def console(conn):
     plans = list_plans(conn, "active")
     return {
         "active": len(plans),
-        "avg_progress": round(sum(p["progress"] for p in plans) / len(plans)) if plans else 0,
+        "avg_progress": c.pct(sum(p["progress"] for p in plans), len(plans) * 100) or 0,
         "overdue_tasks": conn.execute("SELECT COUNT(*) AS n FROM hrm_onb_tasks t JOIN hrm_onb_plans p ON p.id=t.plan_id "
                                       "WHERE p.status='active' AND t.status='open' AND t.due_date<?",
                                       (today,)).fetchone()["n"],

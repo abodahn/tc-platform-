@@ -217,6 +217,9 @@ for _sec in NAV:
             ("hrm_onb_plans", "hrm.onb.nav.plans", "check", "hrm_onboard.plans", "hrm_onboard_view", "hrm.onb.band"),
             ("hrm_onb_ind", "hrm.onb.nav.induction", "users", "hrm_onboard.induction", "hrm_onboard_view", "hrm.onb.band"),
             ("hrm_onb_mine", "hrm.onb.nav.mine", "check", "hrm_onboard.mine", "hrm_self", "hrm.onb.band"),
+            # line managers (no HR role): shown only to a reporting-line manager (routes.main hides them otherwise)
+            ("hrm_rec_mine", "hrm.rec.nav.my_requisitions", "check", "hrm_recruit.requisitions", "hrm_self", "hrm.rec.band"),
+            ("hrm_onb_hires", "hrm.onb.nav.my_hires", "users", "hrm_onboard.plans", "hrm_self", "hrm.onb.band"),
         ]
 # ---- end lane D ----
 

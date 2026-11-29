@@ -5,6 +5,7 @@ checklist gate, offer / apology emails, and the hand-over of an accepted offer t
 a DRAFT employee file (P2.1, lane A) and onboarding (P1.4, app.hrm.onboard).
 Ported from the HR package's recruit_applications / recruit_interviews / recruit_offers.
 """
+import json
 from decimal import ROUND_HALF_UP, Decimal
 
 from app.db import get_db, utcnow
@@ -227,6 +228,17 @@ def send_apology(conn, a, user):
     return res
 
 
+def _shortlist_cleared(conn, a):
+    """P1.2 gates P1.3: interviews start only for a shortlisted applicant once the hiring
+    manager has passed the vacancy's shortlist review (sourcing at 'schedule_interview' or done)."""
+    if not a.get("shortlisted"):
+        return False
+    v = conn.execute("SELECT wf_instance_id FROM hrm_vacancies WHERE id=?", (a["vacancy_id"],)).fetchone()
+    i = conn.execute("SELECT status, current_step FROM hrm_wf_instances WHERE id=?",
+                     (v["wf_instance_id"],)).fetchone() if v and v["wf_instance_id"] else None
+    return bool(i and (i["status"] == "completed" or i["current_step"] == "schedule_interview"))
+
+
 def app_act(aid, task_id, user, decision, reason, form):
     """One P1.3 step on this application. Interview steps need a completed
     interview to pass; the offer steps move only through the offer itself; the
@@ -242,6 +254,8 @@ def app_act(aid, task_id, user, decision, reason, form):
         step = t["step_key"]
         if step in ("job_offer", "offer_answer"):
             return False, "use_offer"
+        if step == "application_form" and decision == "approve" and not _shortlist_cleared(conn, a):
+            return False, "shortlist_not_reviewed"
         if step in INTERVIEW_STAGES and decision == "approve" and not conn.execute(
                 "SELECT 1 FROM hrm_interviews WHERE application_id=? AND stage_key=? AND status='completed'",
                 (aid, step)).fetchone():
@@ -338,6 +352,8 @@ def schedule(aid, form, user):
         a = get_application(conn, aid)
         if not a or a["status"] != "active":
             return False, "bad_state"
+        if not _shortlist_cleared(conn, a):
+            return False, "shortlist_not_reviewed"
         panel = _panel_ids(form)
         if stage == "technical_interview" and a["requester_user_id"] and a["requester_user_id"] not in panel:
             panel.insert(0, a["requester_user_id"])
@@ -447,11 +463,16 @@ def evaluate(iid, form, user):
             return False, "not_found"
         if not is_panelist(iv, user):
             return False, "not_panelist"
-        if iv["status"] in ("cancelled", "no_show"):
+        if iv["status"] != "scheduled":       # a completed interview's score is what the step was passed on
             return False, "bad_state"
-        conn.execute("INSERT INTO hrm_evaluations (interview_id, user_id, section, score, evidence, comment, submitted_at) "
-                     "VALUES (?,?,?,?,?,?,?)", (iid, user["id"], c.text(form.get("section"), 80) or "overall", score,
-                                                c.text(form.get("evidence"), 2000), comment, utcnow()))
+        section = c.text(form.get("section"), 80) or "overall"
+        vals = (score, c.text(form.get("evidence"), 2000), comment, utcnow())
+        # one evaluation per panelist and section: a second one replaces the first
+        if not (conn.execute("UPDATE hrm_evaluations SET score=?, evidence=?, comment=?, submitted_at=? WHERE "
+                             "interview_id=? AND user_id=? AND section=?", vals + (iid, user["id"], section)).rowcount
+                or 0):
+            conn.execute("INSERT INTO hrm_evaluations (interview_id, user_id, section, score, evidence, comment, "
+                         "submitted_at) VALUES (?,?,?,?,?,?,?)", (iid, user["id"], section) + vals)
         conn.execute("UPDATE hrm_interviews SET overall_score=?, updated_at=? WHERE id=?",
                      (overall(conn, iid), utcnow(), iid))
         conn.commit()
@@ -473,6 +494,9 @@ def iv_set_state(iid, user, action, reason=None):
                 return False, "forbidden"
             if not iv["evaluations"]:
                 return False, "no_evaluation"
+            done = {e["user_id"] for e in iv["evaluations"]}
+            if any(p["is_required"] and p["user_id"] not in done for p in iv["panel"]):
+                return False, "panel_not_evaluated"
             new = "completed"
         elif action in ("cancel", "no_show"):
             if not c.can(user, c.RM):
@@ -542,7 +566,8 @@ def _terms(form, vac=None, o=None):
             "grade_id": c.int_in(form.get("grade_id")),
             "employment_type": form.get("employment_type") if form.get("employment_type") in rs.EMPLOYMENT_TYPES
             else "full_time",
-            "probation_months": c.int_in(form.get("probation_months"), 1, 12, 3), "joining_date": jd,
+            # Egyptian labour law: probation at most 3 months (shared by the plan's day 90 and the probation case)
+            "probation_months": c.int_in(form.get("probation_months"), 1, 3, 3), "joining_date": jd,
             "valid_until": vu, "conditions": c.text(form.get("conditions"), 2000)}
 
 
@@ -708,6 +733,11 @@ def _gate(conn, o, user, form, action):
     out = _outstanding(o)
     if not out:
         return None
+    still = {x["check_type"] for x in o["checks"] if x["required"] and x["status"] not in CLEARED}
+    if o.get("override_by_user_id") and still <= set(json.loads(o.get("override_scope") or "[]")):
+        _oevent(conn, o["id"], "override", "%s over [%s] — approver's override: %s"
+                % (action, ", ".join(out), o["override_reason"]), user)
+        return None
     reason = c.text(form.get("override_reason"), 500)
     if not reason:
         return "checks_outstanding"
@@ -765,14 +795,16 @@ def send_offer(oid, form, user):
 
 
 def respond_offer(oid, outcome, form, user):
-    """The candidate's answer. Accepted: never recorded by the sender; checklist gate;
-    one approved seat spent (refused past the establishment without an approver's
-    reason); the engine ends 'hired'; a DRAFT employee file and onboarding start.
+    """The candidate's answer. Accepted: never recorded by the sender; not after the
+    offer's valid-until date; checklist gate; one approved seat spent (refused past the
+    establishment without an approver's written reason) together with the DRAFT employee
+    file in ONE transaction; only then does the engine end 'hired' (undone if it cannot).
     Rejected: the engine goes to the apology step."""
     if not c.can(user, c.RM):
         return False, "forbidden"
     if outcome not in ("accepted", "rejected"):
         return False, "bad_state"
+    over_reason, approver = form.get("over_reason"), None
     conn = get_db()
     try:
         o = get_offer(conn, oid)
@@ -787,11 +819,16 @@ def respond_offer(oid, outcome, form, user):
         if outcome == "accepted":
             if o["sent_by_user_id"] == user["id"]:
                 return False, "same_as_sender"
+            vu = c.as_date(o.get("valid_until"))
+            if vu and vu < c.today():
+                return False, "offer_expired"          # withdraw it as 'expired' and send a new one
             err = _gate(conn, o, user, form, "accepted")
             if err:
                 conn.rollback()
                 return False, err
-            ok, err = rs.consume_headcount(conn, o["vacancy_id"], user, form.get("over_reason"), dry_run=True)
+            if "establishment" in json.loads(o.get("override_scope") or "[]"):
+                over_reason, approver = o["override_reason"], c.user_row(conn, o["override_by_user_id"])
+            ok, err = rs.consume_headcount(conn, o["vacancy_id"], user, over_reason, dry_run=True, approver=approver)
             if not ok:
                 conn.rollback()
                 return False, err
@@ -800,34 +837,111 @@ def respond_offer(oid, outcome, form, user):
         conn.commit()
     finally:
         conn.close()
-    res = c.wf_act(o["wf_instance_id"], t["id"], user, "approve" if outcome == "accepted" else "reject",
-                   reason or "offer accepted")
-    if not res["ok"]:
-        return False, res["error"]
-    emp_id = None
+    if outcome == "rejected":
+        res = c.wf_act(o["wf_instance_id"], t["id"], user, "reject", reason)
+        if not res["ok"]:
+            return False, res["error"]
+        conn = get_db()
+        try:
+            now = utcnow()
+            conn.execute("UPDATE hrm_offers SET status='rejected', response='rejected', responded_by_user_id=?, "
+                         "responded_at=?, updated_at=? WHERE id=?", (user["id"], now, now, oid))
+            _oevent(conn, oid, "rejected", reason, user)
+            conn.commit()
+            sync_application(conn, get_application(conn, o["application_id"]))
+        finally:
+            conn.close()
+        c.audit(user, "hrm_rec_offer_rejected", f"offer {oid}")
+        return True, oid
+    # accepted: seat + draft employee + answer, all or nothing, BEFORE the engine moves
     conn = get_db()
     try:
         now = utcnow()
-        if outcome == "accepted":
-            rs.consume_headcount(conn, o["vacancy_id"], user, form.get("over_reason"))
-            emp_id = create_draft_employee(conn, o, user)
-            conn.execute("UPDATE hrm_candidates SET status='hired', updated_at=? WHERE id=?", (now, o["candidate_id"]))
-            conn.execute("UPDATE hrm_referrals SET status='hired', updated_at=? WHERE candidate_id=? AND status IN "
-                         "('submitted','under_review')", (now, o["candidate_id"]))
-        conn.execute("UPDATE hrm_offers SET status=?, response=?, responded_by_user_id=?, responded_at=?, employee_id=?, "
-                     "updated_at=? WHERE id=?", (outcome, outcome, user["id"], now, emp_id, now, oid))
-        _oevent(conn, oid, outcome, reason, user)
+        v0 = rs.get_vacancy(conn, o["vacancy_id"])
+        r0 = conn.execute("SELECT status FROM hrm_requisitions WHERE id=?", (v0["requisition_id"],)).fetchone() \
+            if v0 and v0["requisition_id"] else None
+        if not (conn.execute("UPDATE hrm_offers SET status='accepted', response='accepted', responded_by_user_id=?, "
+                             "responded_at=?, updated_at=? WHERE id=? AND status='sent'",
+                             (user["id"], now, now, oid)).rowcount or 0):
+            conn.rollback()
+            return False, "bad_state"                  # answered by someone else meanwhile
+        ok, err = rs.consume_headcount(conn, o["vacancy_id"], user, over_reason, approver=approver)
+        if not ok:                                     # e.g. the last seat went to another offer meanwhile
+            conn.rollback()
+            return False, err
+        emp_id = create_draft_employee(conn, o, user)
+        conn.execute("UPDATE hrm_offers SET employee_id=? WHERE id=?", (emp_id, oid))
+        _oevent(conn, oid, "accepted", reason, user)
         conn.commit()
-        sync_application(conn, get_application(conn, o["application_id"]))
     except Exception:
         conn.rollback()
         raise
     finally:
         conn.close()
-    if emp_id:
-        from app.hrm.onboard import services as onb
-        onb.start_from_offer(oid, emp_id, user)
-    c.audit(user, "hrm_rec_offer_" + outcome, f"offer {oid} employee={emp_id}")
+    res = c.wf_act(o["wf_instance_id"], t["id"], user, "approve", reason or "offer accepted")
+    if not res["ok"]:
+        conn = get_db()
+        try:       # undo the seat, the draft file and the answer: the offer can be answered again
+            conn.execute("UPDATE hrm_vacancies SET filled=?, status=? WHERE id=?",
+                         (v0["filled"], v0["status"], v0["id"]))
+            if r0:
+                conn.execute("UPDATE hrm_requisitions SET status=? WHERE id=?", (r0["status"], v0["requisition_id"]))
+            conn.execute("DELETE FROM prob_employees WHERE id=? AND employment_status='draft'", (emp_id,))
+            conn.execute("UPDATE hrm_offers SET status='sent', response=NULL, responded_by_user_id=NULL, "
+                         "responded_at=NULL, employee_id=NULL WHERE id=?", (oid,))
+            _oevent(conn, oid, "accept_undone", res["error"], user)
+            conn.commit()
+        finally:
+            conn.close()
+        return False, res["error"]
+    conn = get_db()
+    try:
+        now = utcnow()
+        conn.execute("UPDATE hrm_candidates SET status='hired', updated_at=? WHERE id=?", (now, o["candidate_id"]))
+        conn.execute("UPDATE hrm_referrals SET status='hired', updated_at=? WHERE candidate_id=? AND status IN "
+                     "('submitted','under_review')", (now, o["candidate_id"]))
+        conn.commit()
+        sync_application(conn, get_application(conn, o["application_id"]))
+    finally:
+        conn.close()
+    open_employee_file(emp_id, user)
+    from app.hrm.onboard import services as onb
+    onb.start_from_offer(oid, emp_id, user)
+    c.audit(user, "hrm_rec_offer_accepted", f"offer {oid} employee={emp_id}")
+    return True, oid
+
+
+def approve_override(oid, form, user):
+    """An offer approver (hrm_recruit_approve) overrides IN WRITING what is still open on
+    this offer: required pre-employment checks and / or hiring past the approved
+    establishment. The recruiter's send / accept then honour it (recruiters hold
+    hrm_recruit_manage, approvers hrm_recruit_approve: no shipped role holds both)."""
+    if not c.can(user, c.RA):
+        return False, "forbidden"
+    reason = c.text(form.get("override_reason"), 500)
+    if not reason:
+        return False, "reason_required"
+    conn = get_db()
+    try:
+        o = get_offer(conn, oid)
+        if not o or o["status"] not in ("approved", "sent"):
+            return False, "bad_state"
+        if o["created_by_user_id"] == user["id"]:
+            return False, "self_approval"
+        scope = sorted({x["check_type"] for x in o["checks"] if x["required"] and x["status"] not in CLEARED})
+        ok, breaches = rs.consume_headcount(conn, o["vacancy_id"], user, reason, dry_run=True)
+        if ok and breaches:
+            scope.append("establishment")
+        if not scope:
+            return False, "nothing_to_override"
+        now = utcnow()
+        conn.execute("UPDATE hrm_offers SET override_reason=?, override_scope=?, override_by_user_id=?, override_at=?, "
+                     "updated_at=? WHERE id=?", (reason, c.jdump(scope), user["id"], now, now, oid))
+        _oevent(conn, oid, "override_approved", "[" + ", ".join(scope) + "] — " + reason, user)
+        conn.commit()
+    finally:
+        conn.close()
+    c.audit(user, "hrm_rec_offer_override", "offer %s: %s" % (oid, ", ".join(scope)))
     return True, oid
 
 
@@ -960,8 +1074,31 @@ def create_draft_employee(conn, o, user):
          jd.isoformat(), (c.add_months(jd, o["probation_months"] or 3) - c.timedelta(days=1)).isoformat(),
          o.get("dept_id"), v.get("job_id"), o.get("grade_id"), hm_emp, jd.isoformat(), None,
          k.get("birth_date"), k.get("nationality"), now, now)).lastrowid
-    c.k.add_event(conn, emp_id, "hired", jd, ref=f"offer:{o['id']}", by=user.get("username"))
+    # no 'hired' lifecycle event here: P2.1 activation (lane A) writes it once the file is activated
     return emp_id
+
+
+def open_employee_file(emp_id, user):
+    """Hand the DRAFT employee to P2.1: the document checklist (lane A's ensure_docs when
+    present) and one p21_employee_file instance, so Personnel can take it to activation."""
+    conn = get_db()
+    try:
+        try:
+            from app.hrm.core import services as core
+            if hasattr(core, "ensure_docs"):
+                core.ensure_docs(conn, emp_id)
+                conn.commit()
+        except ImportError:
+            pass
+        have = conn.execute("SELECT id FROM hrm_wf_instances WHERE process_key='p21_employee_file' AND "
+                            "subject_type='employee' AND subject_id=? AND status='open'", (emp_id,)).fetchone()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    if not have:
+        c.wf.start("p21_employee_file", "employee", emp_id, user, {"employee_id": emp_id})
 
 
 # ======================================================================= analytics
@@ -981,9 +1118,11 @@ def analytics(conn):
     fills = []
     for r in conn.execute("SELECT r.created_at, o.responded_at FROM hrm_offers o JOIN hrm_vacancies v ON v.id=o.vacancy_id "
                           "JOIN hrm_requisitions r ON r.id=v.requisition_id WHERE o.status='accepted'").fetchall():
-        a, b = c.as_date(r["created_at"]), c.as_date(r["responded_at"])
+        a, b = c.local_date(r["created_at"]), c.local_date(r["responded_at"])     # Cairo days, not UTC
         if a and b:
             fills.append((b - a).days)
+    hires = sum(1 for r in conn.execute("SELECT responded_at FROM hrm_offers WHERE status='accepted'").fetchall()
+                if str(c.local_date(r["responded_at"]))[:7] == month)
     by_stage = {s: 0 for s in STAGES[:-1]}
     for r in conn.execute("SELECT a.*, a.id AS aid FROM hrm_applications a WHERE status='active'").fetchall():
         by_stage[r["stage"]] = by_stage.get(r["stage"], 0) + 1
@@ -994,10 +1133,9 @@ def analytics(conn):
                                     "('submitted','needs_justification','in_approval')"),
         "open_vacancies": one("SELECT COUNT(*) FROM hrm_vacancies WHERE status IN ('open','published')"),
         "candidates": one("SELECT COUNT(*) FROM hrm_candidates"),
-        "hires_this_month": one("SELECT COUNT(*) FROM hrm_offers WHERE status='accepted' AND SUBSTR(responded_at,1,7)=?",
-                                (month,)),
-        "time_to_fill_days": round(sum(fills) / len(fills)) if fills else None,
-        "offer_acceptance_pct": round(acc * 100 / sent) if sent else None,
+        "hires_this_month": hires,
+        "time_to_fill_days": c.half_up(Decimal(sum(fills)) / len(fills)) if fills else None,
+        "offer_acceptance_pct": c.pct(acc, sent),
         "by_stage": by_stage, "offers_by_status": offers,
         "upcoming_joiners": [dict(r) for r in conn.execute(
             "SELECT o.ref, o.joining_date, o.position, k.full_name FROM hrm_offers o JOIN hrm_candidates k "
