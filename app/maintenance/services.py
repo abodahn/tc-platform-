@@ -14,6 +14,7 @@ from werkzeug.utils import secure_filename
 
 from config import Config
 from app.db import get_db
+from app.timefmt import now_local
 from app.maintenance.constants import TICKET_TRANSITIONS, PM_FREQUENCY_DAYS
 from app.maintenance import workflow as wf
 
@@ -84,7 +85,7 @@ def complete_pm_wo(wid, notes, user, ip=None):
             interval = plan["interval_days"]
             if interval is None or interval <= 0:
                 interval = PM_FREQUENCY_DAYS.get(plan["frequency"], 30)
-            completed = _parse_dt(now).date()
+            completed = now_local().date()   # the company's day, not the UTC one
             next_due = (completed + timedelta(days=interval)).isoformat()
             conn.execute("UPDATE mnt_pm_plans SET last_done=?, next_due=? WHERE id=?",
                          (completed.isoformat(), next_due, plan["id"]))
@@ -1364,7 +1365,8 @@ def machine_health_bulk(conn, machines):
         tickets[r["machine_id"]] = (r["c"] or 0, r["crit"] or 0)
     for r in conn.execute(
             "SELECT machine_id, COUNT(*) c FROM mnt_pm_plans "
-            "WHERE active=1 AND next_due < date('now') GROUP BY machine_id").fetchall():
+            "WHERE active=1 AND next_due < ? GROUP BY machine_id",
+            (now_local().date().isoformat(),)).fetchall():
         overdue[r["machine_id"]] = r["c"] or 0
     out = {}
     for m in machines:
@@ -1389,8 +1391,8 @@ def machine_health(conn, machine):
     score -= min((row["crit"] or 0) * 12, 24)
     score -= min((machine["breakdowns"] or 0) * 2, 20)
     pm_overdue = conn.execute(
-        "SELECT COUNT(*) c FROM mnt_pm_plans WHERE machine_id=? AND active=1 AND next_due < date('now')",
-        (machine["id"],)).fetchone()["c"]
+        "SELECT COUNT(*) c FROM mnt_pm_plans WHERE machine_id=? AND active=1 AND next_due < ?",
+        (machine["id"], now_local().date().isoformat())).fetchone()["c"]
     score -= min(pm_overdue * 10, 20)
     score = max(0, min(100, score))
     band = "good" if score >= 75 else ("warn" if score >= 45 else "crit")

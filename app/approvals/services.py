@@ -17,7 +17,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from app.db import get_db
-from app.timefmt import local
+from app.timefmt import local, now_local
 from app.security import has_permission, user_has_permission, effective_roles
 from app.approvals import constants as C
 from app.approvals.constants import (
@@ -44,6 +44,12 @@ I18N = {
 
 def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _today():
+    """Today's calendar date in company time (Config.TC_TZ), "YYYY-MM-DD": what a
+    person picking a date on a form means by "today" (UTC is yesterday 00:00-02:00 Cairo)."""
+    return now_local().date().isoformat()
 
 
 def _year():
@@ -286,7 +292,7 @@ def role_holders(conn, roles):
         f"SELECT username, role, extra_perms FROM users WHERE is_active=1 "
         f"AND COALESCE(account_status,'active')='active' AND role IN ({ph})",
         tuple(roles)).fetchall() if _may_sign(r)}
-    today = _now()[:10]
+    today = _today()
     sql = (f"SELECT d.to_user u, tu.role, tu.extra_perms FROM proc_delegations d "
            f"JOIN users usr ON usr.username=d.from_user JOIN users tu ON tu.username=d.to_user "
            f"WHERE d.is_active=1 AND usr.role IN ({ph}) "
@@ -463,7 +469,7 @@ def _step_notify(conn, pr, step, cache=None):
         # another person who may sign this rung -> tell the delegate instead, even
         # one the narrowing above left out. A delegation to the requester (who never
         # signs their own request) or an expired one changes nothing.
-        today = _now()[:10]
+        today = _today()
         frm, to = sorted(people), sorted(signers)
         pairs = _memo(cache, ("away", tuple(frm), tuple(to)), lambda: [
             (r["from_user"], r["to_user"]) for r in conn.execute(
@@ -607,7 +613,7 @@ def active_delegator_roles(username):
         return set()
     conn = get_db()
     try:
-        today = _now()[:10]
+        today = _today()
         rows = conn.execute(
             """SELECT d.from_user, u.role FROM proc_delegations d
                JOIN users u ON u.username = d.from_user
@@ -2183,7 +2189,7 @@ def create_pr(header, items, user, ip=None, submit=True, priced=None):
              header.get("request_for_kind"), uname,
              user.get("full_name") or uname if user else uname,
              user.get("id") if user else None,
-             header.get("department"), header.get("request_date") or now[:10],
+             header.get("department"), header.get("request_date") or _today(),
              header.get("currency") or "EGP", header.get("vendor"),
              header.get("payment_condition"), header.get("delivery_condition"),
              header.get("req_del_date"), header.get("asset_code"),
@@ -5261,13 +5267,13 @@ def add_invoice(pr_id, data, user, filename=None, content_type=None, content_b64
                currency, status, filename, content_type, content_b64, notes, created_by, created_at)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (pr_id, (po or {}).get("id"),
-             data.get("invoice_no"), data.get("invoice_date") or now[:10],
+             data.get("invoice_no"), data.get("invoice_date") or _today(),
              float(data.get("amount") or 0), float(data.get("tax") or 0),
              data.get("currency") or pr["currency"] or "EGP", "received",
              filename, content_type, content_b64, data.get("notes"),
              user.get("username") if user else "system", now))
         # set a due date from the payment terms if not already set
-        due = _due_date(pr["payment_condition"], data.get("invoice_date") or now[:10])
+        due = _due_date(pr["payment_condition"], data.get("invoice_date") or _today())
         if due and not pr["due_date"]:
             conn.execute("UPDATE pr_requests SET due_date=? WHERE id=?", (due, pr_id))
         audit(conn, pr_id, user.get("username") if user else "system", "invoice_added",
@@ -5546,7 +5552,7 @@ def forecast_state(ref):
         return "unknown"
     if str(row["status"] or "").strip().lower() != "agreed":
         return "unapproved"
-    today = _now()[:10]
+    today = _today()
     if not (str(row["valid_from"] or "0000-01-01") <= today
             <= str(row["valid_to"] or "9999-12-31")):
         return "expired"
@@ -5564,7 +5570,7 @@ def list_forecasts(active_only=False):
         return []
     finally:
         conn.close()
-    today = _now()[:10]
+    today = _today()
     for f in rows:
         f["active"] = (str(f.get("status") or "").lower() == "agreed"
                        and str(f.get("valid_from") or "0000-01-01") <= today
@@ -5585,7 +5591,7 @@ def create_forecast(data, user):
     # The dates decide when this stops being a cost object, so they are parsed,
     # not trusted: the form posts <input type="date">, a hand-rolled POST can
     # post anything, and a date the gate cannot compare is a hole.
-    vf = str(data.get("valid_from") or "").strip() or _now()[:10]
+    vf = str(data.get("valid_from") or "").strip() or _today()
     vt = str(data.get("valid_to") or "").strip()
     try:
         start = datetime.strptime(vf, "%Y-%m-%d")
@@ -5651,7 +5657,7 @@ def agree_forecast(fc_id, user):
             return False, "already_agreed"
         # Signing a window that has already closed produces a row marked
         # 'agreed' that can never satisfy the gate — a signature meaning nothing.
-        if str(row["valid_to"] or "9999-12-31") < _now()[:10]:
+        if str(row["valid_to"] or "9999-12-31") < _today():
             return False, "fc_expired"
         if str(row["created_by"] or "") == (user or {}).get("username"):
             return False, "own_forecast"
@@ -6309,7 +6315,7 @@ def add_payment(pr_id, data, user, ip=None, force=False):
                VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
             (pr_id, (po or {}).get("id"),
              data.get("invoice_id") or None, amount, pr["currency"] or "EGP",
-             data.get("method"), data.get("reference"), data.get("paid_at") or now[:10],
+             data.get("method"), data.get("reference"), data.get("paid_at") or _today(),
              data.get("notes"), user.get("username") if user else "system", now))
         paid = float(pr["paid_amount"] or 0) + amount
         grand = pr_amounts(pr)["grand"] - _cancelled_grand(conn, pr_id)
@@ -6545,7 +6551,7 @@ def retention_state(pr):
     return {"until": until, "years": C.retention_years(kind),
             # `until` is the last day KEPT, as the page words it, so the record
             # only becomes disposable the day AFTER. ISO dates compare as text.
-            "expired": until < _now()[:10]}
+            "expired": until < _today()}
 
 
 def retention_guard(conn, pr_id):
@@ -8673,7 +8679,7 @@ def my_leave(username, conn=None):
             "SELECT d.*, COALESCE(u.full_name, d.to_user) AS deputy_name FROM proc_delegations d "
             "LEFT JOIN users u ON u.username=d.to_user WHERE d.from_user=? AND d.is_active=1 "
             "AND (d.to_date IS NULL OR d.to_date>=?) ORDER BY d.from_date, d.id",
-            (username, _now()[:10])).fetchone()
+            (username, _today())).fetchone()
         return dict(r) if r else None
     finally:
         if own:
@@ -8685,7 +8691,7 @@ def leave_state(user):
     are eligible; deputies (active accounts that may sign procurement, never the
     user) are listed only when there is no leave to show."""
     out = {"eligible": bool(user) and _may_sign(user), "leave": None, "deputies": [],
-           "today": _now()[:10]}
+           "today": _today()}
     if not out["eligible"]:
         return out
     from app.security import role_label
@@ -8727,7 +8733,7 @@ def start_leave(user, deputy, from_date, to_date, note="", ip=""):
         d1 = datetime.strptime((to_date or "").strip(), "%Y-%m-%d").date()
     except ValueError:
         return False, "bad_dates"
-    today = datetime.now(timezone.utc).date()
+    today = now_local().date()
     if d0 < today:
         return False, "past_start"
     if d1 < d0:
@@ -10629,7 +10635,7 @@ def reverse_payment(pay_id, reason, user, ip=None):
         conn.execute("INSERT INTO pr_payments (pr_id,po_id,invoice_id,amount,currency,method,reference,"
                      "paid_at,notes,reversal_of,created_by,created_at) VALUES (?,?,?,?,?,'reversal',?,?,?,?,?,?)",
                      (pr_id, pay["po_id"], pay["invoice_id"], -float(pay["amount"] or 0), pay["currency"],
-                      pay["reference"], now[:10], reason, pay_id, (user or {}).get("username"), now))
+                      pay["reference"], _today(), reason, pay_id, (user or {}).get("username"), now))
         paid = float(pr["paid_amount"] or 0) - float(pay["amount"] or 0)
         status = _payment_status(paid, match, pr_amounts(pr)["grand"] - _cancelled_grand(conn, pr_id))
         conn.execute("UPDATE pr_requests SET paid_amount=?, payment_status=? WHERE id=?", (round(paid, 2), status, pr_id))

@@ -169,7 +169,7 @@
             {% if prefill.department and prefill.department not in departments %}<option value="{{ prefill.department }}" selected>{{ prefill.department }}</option>{% endif %}
           </select></div>
         <div class="field"><label data-i18n="proc.date_l">Request date</label>
-          <input type="date" name="request_date" value="{{ '' }}"></div>
+          <input type="date" name="request_date" value="{{ delivery_today() }}"></div>
         {#- No supplier on a request form. Choosing one is a sourcing decision
             Purchasing take at the pricing gate, beside the price that supplier
             quoted — asking for it here only produced a guess made before anyone
@@ -343,10 +343,6 @@
   var rows = document.getElementById('rows');
   var totalVal = document.getElementById('totalVal');   // absent in requester view
   var ladderPrev = document.getElementById('ladderPreview');
-
-  // default date = today
-  var d = document.querySelector('input[name=request_date]');
-  try { d.value = new Date().toISOString().slice(0,10); } catch(e){}
 
   function unitOpts(){ return UNITS.map(function(u){return '<option>'+u+'</option>';}).join(''); }
 

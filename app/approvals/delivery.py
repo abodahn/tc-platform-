@@ -50,7 +50,7 @@ def _d(value):
 
 
 def _today():
-    return _d(svc._now())
+    return _d(svc._today())
 
 
 # --------------------------------------------------------------------------
@@ -109,7 +109,7 @@ def stamp_promised(conn, pr, pos):
         if not p.get("id") or p.get("promised_date"):
             continue
         days = _lead_days(conn, pr, p.get("vendor"), single)
-        base = _d(p.get("issued_at")) or _today()
+        base = _d(svc.local(p.get("issued_at"), 10)) or _today()   # the Cairo day it was issued
         due = base + timedelta(days=days) if days is not None \
             else _d(svc._pr_field(pr, "req_del_date"))
         if due:
@@ -303,7 +303,7 @@ def run_overdue_alerts():
         for p in open_orders(conn):
             if p["days_late"] <= 0:
                 continue
-            last = _d(p.get("overdue_notified_at"))
+            last = _d(svc.local(p.get("overdue_notified_at"), 10))
             if last and (today - last).days < RENOTIFY_DAYS:
                 continue
             # Compare-and-set: two workers sweeping at once alert once.

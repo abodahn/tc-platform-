@@ -8,6 +8,7 @@ A machine's line_no joins production_lines by name (case/space-insensitive);
 no match means show-only, no MES row.
 """
 from app.db import get_db
+from app.timefmt import local
 
 
 def down_machines(limit=200):
@@ -68,7 +69,7 @@ def record_ticket_downtime(ticket_id):
         if not p:
             return
         minutes = min(float(t["total_downtime_min"]), MAX_DOWNTIME_MIN)
-        work_date = t["created_at"][:10]
+        work_date = local(t["created_at"], 10)   # the Cairo work day, not the UTC one
         claim = conn.execute(
             "UPDATE mnt_tickets SET mes_downtime_id=0 WHERE id=? AND mes_downtime_id IS NULL",
             (ticket_id,))

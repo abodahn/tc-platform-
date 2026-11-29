@@ -14,7 +14,7 @@ from flask import (Blueprint, render_template, request, redirect, url_for,
 
 from config import Config
 from app.db import get_db
-from app.timefmt import local
+from app.timefmt import local, now_local
 from app.tabular import read_grid, TableError, ACCEPT, to_number
 from app.auth import login_required, current_user
 from app.security import user_has_permission, system_scope
@@ -217,8 +217,10 @@ def dashboard():
 
         def c(sql, a=()):
             return conn.execute(sql, a).fetchone()["c"]
-        from datetime import datetime, timezone
-        month_start = datetime.now(timezone.utc).strftime("%Y-%m-01 00:00:00")
+        from datetime import timezone
+        # the 1st at 00:00 company time, as the UTC instant the rows are stored in
+        month_start = (now_local().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+                       .astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
         kpis = {
             "open_tickets": c("SELECT COUNT(*) c FROM mnt_tickets WHERE status NOT IN ('closed','cancelled','rejected')"),
             "critical": c("SELECT COUNT(*) c FROM mnt_tickets WHERE priority='critical' AND status NOT IN ('closed','cancelled')"),
@@ -228,8 +230,9 @@ def dashboard():
             "pending_appr": c("SELECT COUNT(*) c FROM mnt_approvals WHERE status='pending'"),
             "low_stock": c("SELECT COUNT(*) c FROM mnt_spare_parts WHERE stock_qty <= reorder_level AND stock_qty > 0"),
             "out_stock": c("SELECT COUNT(*) c FROM mnt_spare_parts WHERE stock_qty <= 0"),
-            "pm_overdue": c("SELECT COUNT(*) c FROM mnt_pm_plans WHERE active=1 AND next_due < date('now')"),
-            # "this month" = since the 1st (UTC); these used to sum ALL time under a monthly label
+            "pm_overdue": c("SELECT COUNT(*) c FROM mnt_pm_plans WHERE active=1 AND next_due < ?",
+                            (now_local().date().isoformat(),)),
+            # "this month" = since the 1st (company time); these used to sum ALL time under a monthly label
             "downtime_month": c("SELECT COALESCE(SUM(total_downtime_min),0) c FROM mnt_tickets "
                                 "WHERE status='closed' AND closed_at >= ?", (month_start,)),
             "cost_month": c("SELECT COALESCE(SUM(cost),0) c FROM mnt_tickets "
@@ -1351,8 +1354,8 @@ def approval_decide(aid):
 @login_required
 def pm():
     _require("maint_view")
-    from datetime import datetime, timezone, timedelta
-    today = datetime.now(timezone.utc).date()
+    from datetime import datetime, timedelta
+    today = now_local().date()
     soon = today + timedelta(days=7)
 
     def _pm_status(next_due):
@@ -1437,7 +1440,7 @@ def pm_plan_new():
                     if due.isoformat() != raw_due:
                         raise ValueError
                 else:
-                    due = svc._parse_dt(svc._now()).date() + timedelta(days=interval)
+                    due = now_local().date() + timedelta(days=interval)
             except (ValueError, OverflowError):
                 flash("m_pm_schedule_invalid", "error")
             else:
@@ -1528,9 +1531,9 @@ def calendar():
     # Local imports: this view is itself named `calendar`, so a module-level
     # `import calendar` would be shadowed by the def.
     import calendar as _cal
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    today = datetime.now(timezone.utc).date()
+    today = now_local().date()
     try:
         anchor = datetime.strptime((request.args.get("month") or "")[:7], "%Y-%m").date()
         if not 1970 <= anchor.year <= 2999:      # keep prev/next arithmetic in range

@@ -55,7 +55,7 @@ DRAFT_HOLD_DAYS = 30
 
 
 def _today():
-    return svc._now()[:10]
+    return svc._today()
 
 
 def _uname(user):

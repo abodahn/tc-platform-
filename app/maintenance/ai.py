@@ -17,6 +17,7 @@ on a factory server or even an offline laptop.
 from datetime import datetime, timezone
 
 from app import ai_core
+from app.timefmt import now_local
 from app.maintenance.services import machine_health, machine_health_bulk
 
 _FMT = "%Y-%m-%d %H:%M:%S"
@@ -60,7 +61,8 @@ def _risk_prefetch(conn, machines):
     overdue = {}
     for r in conn.execute(
             "SELECT machine_id, COUNT(*) c FROM mnt_pm_plans "
-            "WHERE active=1 AND next_due < date('now') GROUP BY machine_id").fetchall():
+            "WHERE active=1 AND next_due < ? GROUP BY machine_id",
+            (now_local().date().isoformat(),)).fetchall():
         overdue[r["machine_id"]] = r["c"] or 0
     return {"tickets": tickets, "pm_overdue": overdue,
             "health": machine_health_bulk(conn, machines)}
@@ -119,7 +121,7 @@ def predict_machine_risk(conn, machine, prefetch=None):
     else:
         pm_overdue = conn.execute(
             "SELECT COUNT(*) c FROM mnt_pm_plans WHERE machine_id=? AND active=1 "
-            "AND next_due < date('now')", (mid,)).fetchone()["c"]
+            "AND next_due < ?", (mid, now_local().date().isoformat())).fetchone()["c"]
     if pm_overdue:
         risk += 10
         drivers.append(("pm_overdue", pm_overdue))
@@ -193,7 +195,7 @@ def risk_ranking(conn, limit=None, candidates_only=False):
         if r["machine_id"] is not None}
     with_overdue = {r["machine_id"] for r in conn.execute(
         "SELECT DISTINCT machine_id FROM mnt_pm_plans "
-        "WHERE active=1 AND next_due < date('now')").fetchall()
+        "WHERE active=1 AND next_due < ?", (now_local().date().isoformat(),)).fetchall()
         if r["machine_id"] is not None}
     rows = conn.execute("SELECT * FROM mnt_machines WHERE is_active=1").fetchall()
     if candidates_only:

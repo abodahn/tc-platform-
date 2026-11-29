@@ -24,6 +24,7 @@ from app import create_app                                      # noqa: E402
 from app.db import get_db                                       # noqa: E402
 from app.maintenance import services as svc                     # noqa: E402
 from app.maintenance.mes_bridge import down_machines             # noqa: E402
+from app.timefmt import local                                   # noqa: E402
 from app.mes.constants import MAX_DOWNTIME_MIN                   # noqa: E402
 from app.services import registry                               # noqa: E402
 
@@ -85,7 +86,7 @@ with app.app_context():
     ck("one MES row linked to the ticket", len(rows) == 1 and t["mes_downtime_id"] == rows[0]["id"])
     ck("MES date, reason and daily cap", len(rows) == 1
        and rows[0]["minutes"] == MAX_DOWNTIME_MIN
-       and rows[0]["work_date"] == t["created_at"][:10]
+       and rows[0]["work_date"] == local(t["created_at"], 10)
        and rows[0]["reason"] == "machine_breakdown")
     first = dict(rows[0]) if rows else None
     ck("ticket reopens", svc.reopen_ticket(tid, ADMIN) == (True, ""))
@@ -100,6 +101,21 @@ with app.app_context():
     t, rows = exported(tid)
     ck("reclose preserves exactly one unchanged MES row", len(rows) == 1
        and dict(rows[0]) == first and t["mes_downtime_id"] == rows[0]["id"])
+
+    # Cairo midnight: 23:30 UTC on a winter day (UTC+2) and 21:30 UTC on a summer
+    # day (UTC+3) are both 00:xx/01:xx the NEXT Cairo day, which is the work day.
+    for created, day in (("2026-01-15 23:30:00", "2026-01-16"), ("2026-07-15 21:30:00", "2026-07-16")):
+        tid = ticket(mid, True)
+        conn = get_db()
+        try:
+            conn.execute("UPDATE mnt_tickets SET created_at=? WHERE id=?", (created, tid))
+            conn.commit()
+        finally:
+            conn.close()
+        ck("stop closes", svc.close_ticket(tid, ADMIN) == (True, ""))
+        t, rows = exported(tid)
+        ck("%s UTC books to Cairo day %s" % (created, day),
+           len(rows) == 1 and rows[0]["work_date"] == day)
 
     tid = ticket(mid, False)
     ck("non-stopping ticket closes", svc.close_ticket(tid, ADMIN) == (True, ""))

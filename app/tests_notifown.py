@@ -254,6 +254,35 @@ def run():
                       "VALUES ('info', 'warehouse', ?, 'x', ?)", ("Bulk %d" % i, now))
         c.commit()
         assert bell_scope.unread_count(c, u("no.whm")) == bell_scope.UNREAD_CAP
+
+        # ---- D: external created_at is stored as naive UTC (Cairo midnight) ----
+        it = notify._ingest_ts
+        assert it("2026-01-15T23:30:00.123456Z") == "2026-01-15 23:30:00"      # Monitoring: UTC+Z
+        assert it("2026-01-15T23:30:00+02:00") == "2026-01-15 21:30:00"
+        assert it("2026-01-16 01:30:00") == "2026-01-15 23:30:00"              # naive = Cairo, winter +2
+        assert it("2026-07-16 02:30:00") == "2026-07-15 23:30:00"              # summer +3
+        assert it("2026-01-15") == "2026-01-15"                               # Assets: calendar date
+        assert it("garbage") == "garbage" and len(it(None)) == 19
+        assert it("0001-01-01 01:00:00") == "0001-01-01 01:00:00"               # overflow: kept, no raise
+        assert it("2026-04-24 00:30:00") == "2026-04-23 22:30:00"              # DST-start gap night
+
+        class _R:
+            status_code = 200
+            def json(self):
+                return {"items": [{"id": 1, "title": "Disk", "created_at": "2026-01-15T23:30:00Z"},
+                                  {"id": 2, "title": "Ticket", "created_at": "2026-01-16 01:45:00"}]}
+        real_get, notify.requests.get = notify.requests.get, lambda url, timeout=None: _R()
+        try:
+            row = {"is_integrated": 1, "base_url": "http://x", "key": "tzsys", "name_en": "TZ"}
+            assert notify.sync_system_notifications([row], force=True) == 2
+            assert notify.sync_system_notifications([row], force=True) == 0  # dedup by ext_key
+        finally:
+            notify.requests.get = real_get
+        got = [r["created_at"] for r in c.execute(
+            "SELECT created_at FROM notifications WHERE module='tzsys' ORDER BY created_at DESC")]
+        assert got == ["2026-01-15 23:45:00", "2026-01-15 23:30:00"], got
+        from app.timefmt import local
+        assert local(got[1]) == "2026-01-16 01:30:00 CLT"                      # next Cairo day
         c.close()
     print("tests_notifown: all checks passed")
 

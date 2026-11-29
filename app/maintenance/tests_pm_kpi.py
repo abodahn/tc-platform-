@@ -25,6 +25,7 @@ config.Config.DB_PATH = TMP / "platform.db"
 from app import create_app                                      # noqa: E402
 from app.db import get_db                                       # noqa: E402
 from app.maintenance import services as svc                     # noqa: E402
+from app.timefmt import TZ, now_local                           # noqa: E402
 
 app = create_app()
 FAIL = []
@@ -75,7 +76,7 @@ def main():
       "VALUES ('PM-T-1',?,?,'2000-01-01','scheduled',datetime('now'))", (plan["id"], mid))
     wid = q("SELECT id FROM mnt_pm_work_orders WHERE pm_no='PM-T-1'")["id"]
     ok, _ = svc.complete_pm_wo(wid, "done", ADMIN)
-    today = datetime.now(timezone.utc).date()
+    today = now_local().date()
     p = q("SELECT last_done,next_due FROM mnt_pm_plans WHERE id=?", (plan["id"],))
     ck("completed", ok)
     ck("last_done = today", p["last_done"] == today.isoformat(), p["last_done"])
@@ -85,6 +86,44 @@ def main():
     ck("double submit refused and plan untouched",
        not ok2 and q("SELECT next_due FROM mnt_pm_plans WHERE id=?", (plan["id"],))["next_due"] == "2000-01-01",
        msg2)
+
+    print("1b. the PM day is the Cairo day, not the UTC one")
+    real = svc.now_local
+    try:
+        for utc, day in ((datetime(2026, 1, 15, 23, 30), "2026-01-16"),     # winter, UTC+2
+                         (datetime(2026, 7, 15, 21, 30), "2026-07-16")):    # summer, UTC+3
+            svc.now_local = lambda u=utc: u.replace(tzinfo=timezone.utc).astimezone(TZ)
+            x("UPDATE mnt_pm_work_orders SET status='scheduled' WHERE id=?", (wid,))
+            svc.complete_pm_wo(wid, "midnight", ADMIN)
+            p = q("SELECT last_done,next_due FROM mnt_pm_plans WHERE id=?", (plan["id"],))
+            ck("%s UTC completes on Cairo day %s" % (utc, day), p["last_done"] == day, p["last_done"])
+            conn = get_db()
+            try:
+                x("UPDATE mnt_pm_plans SET next_due=? WHERE id=?", (day, plan["id"]))
+                due_today = svc.machine_health(conn, conn.execute(
+                    "SELECT * FROM mnt_machines WHERE id=?", (mid,)).fetchone())
+                x("UPDATE mnt_pm_plans SET next_due=? WHERE id=?",
+                  ((datetime.strptime(day, "%Y-%m-%d") - timedelta(days=1)).date().isoformat(), plan["id"]))
+                due_yday = svc.machine_health(conn, conn.execute(
+                    "SELECT * FROM mnt_machines WHERE id=?", (mid,)).fetchone())
+            finally:
+                conn.close()
+            ck("due on the Cairo day is not overdue, the day before is",
+               due_yday[0] < due_today[0], (due_today, due_yday))
+    finally:
+        svc.now_local = real
+    import app.routes.maintenance as mroutes
+    real = mroutes.now_local
+    try:
+        x("UPDATE mnt_pm_plans SET next_due='2026-01-20' WHERE id=?", (plan["id"],))   # month not empty
+        mroutes.now_local = lambda: datetime(2026, 1, 15, 23, 30, tzinfo=timezone.utc).astimezone(TZ)
+        page = client(1).get("/maintenance/calendar?month=2026-01").get_data(as_text=True)
+        ck("calendar marks the Cairo day as today",
+           'data-date="2026-01-16" aria-current="date"' in page
+           and 'data-date="2026-01-15" aria-current' not in page)
+    finally:
+        mroutes.now_local = real
+    x("UPDATE mnt_pm_plans SET next_due='2000-01-01' WHERE id=?", (plan["id"],))
 
     print("2. maintenance manager maintains day-to-day master data")
     conn = get_db()

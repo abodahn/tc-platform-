@@ -20,6 +20,7 @@ the paperwork this control exists to stop.
 from datetime import datetime, timedelta, timezone
 
 from app.db import get_db, utcnow
+from app.timefmt import TZ
 from app.maintenance import workflow
 
 # DOAM Table 14 — "Request type"
@@ -70,15 +71,27 @@ def emergency_deadline(created_at, supplied=None):
     # PARSED, not string-compared: the browser sends "2026-08-19T10:00" and a
     # hand-typed "1" used to sort below every date and become the deadline.
     # Anything unparseable falls back to the cap.
-    supplied = str(supplied or "").strip().replace("T", " ")[:19]
-    sup = None
+    sup = _parse(supplied)
+    return sup.strftime("%Y-%m-%d %H:%M:%S") if sup and sup < limit else cap
+
+
+def _parse(value):
+    value = str(value or "").strip().replace("T", " ")[:19]
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
         try:
-            sup = datetime.strptime(supplied, fmt)
-            break
+            return datetime.strptime(value, fmt)
         except ValueError:
             pass
-    return sup.strftime("%Y-%m-%d %H:%M:%S") if sup and sup < limit else cap
+    return None
+
+
+def wall_to_utc(value):
+    """The form's datetime-local is company wall time; deadlines are stored and
+    compared in UTC. Unparseable input passes through so the cap still applies."""
+    dt = _parse(value)
+    if dt is None:
+        return value
+    return dt.replace(tzinfo=TZ).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def emergency_overdue(row, now=None):
@@ -231,7 +244,7 @@ def create(conn, data, user):
          data.get("stock_checked_with"), data.get("alternatives"),
          1 if data.get("is_emergency") else 0,
          # DOAM §7.4.2 grace period, applied rather than merely written down.
-         emergency_deadline(now, data.get("emergency_due_at"))
+         emergency_deadline(now, wall_to_utc(data.get("emergency_due_at")))
          if data.get("is_emergency") else None,
          (user or {}).get("username"), now))
     return cur.lastrowid, ejr_no

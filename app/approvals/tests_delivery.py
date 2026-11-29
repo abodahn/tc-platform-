@@ -34,7 +34,7 @@ def run():
         from app.approvals.messages import MESSAGES
         from app.db import get_db
 
-        today = datetime.now(timezone.utc).date()
+        today = svc.now_local().date()          # the Cairo day the module counts in
         day = lambda n: (today + timedelta(days=n)).isoformat()     # noqa: E731
 
         c = get_db()
@@ -105,6 +105,28 @@ def run():
         row = q("SELECT req_del_date FROM pr_requests ORDER BY id DESC LIMIT 1")[0]
         assert row["req_del_date"] == day(10), row
         assert "proc.delivery.req_by" in r_cli.get("/procurement/new").get_data(as_text=True)
+
+        # -- "today" is the Cairo calendar day, not UTC's: just after Cairo midnight
+        #    (winter UTC+2, summer UTC+3) the form defaults and the past-date refusal
+        #    already count the new day; late evening still counts the same day.
+        from app import timefmt
+        real = svc.now_local
+        try:
+            for utc, cairo in (("2026-01-15 23:30", "2026-01-16"),     # winter, after midnight
+                               ("2026-07-15 21:30", "2026-07-16"),     # summer, after midnight
+                               ("2026-01-15 21:30", "2026-01-15")):    # winter, before midnight
+                at = datetime.strptime(utc, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+                svc.now_local = lambda at=at: at.astimezone(timefmt.TZ)
+                assert svc._today() == cairo and dl._today().isoformat() == cairo, (utc, svc._today())
+                prev = (dl._today() - timedelta(days=1)).isoformat()
+                assert dl.req_date_refusal(prev) == "The required-by date cannot be in the past.", utc
+                assert dl.req_date_refusal(cairo) is None, utc
+                page = r_cli.get("/procurement/new").get_data(as_text=True)
+                assert 'name="request_date" value="%s"' % cairo in page, utc     # request date default
+                assert 'min="%s"' % cairo in page, utc                          # required-by limit
+                assert "toISOString" not in page                                # no browser-UTC default
+        finally:
+            svc.now_local = real
 
         # -- promised date at issue: quote lead time, else the required-by date
         pid, pos = split_pr("Split one", due=day(20), lead=5)

@@ -125,8 +125,13 @@
       wrap.style.display = box.checked ? '' : 'none';
       var input = wrap.querySelector('input');
       if (box.checked && input && !input.value) {
-        var d = new Date(Date.now() + 24 * 3600 * 1000);
-        input.value = d.toISOString().slice(0, 19).replace('T', ' ');
+        // Company wall time (the server reads it as such), not the browser's UTC.
+        // sv-SE formats as "YYYY-MM-DD HH:MM:SS"; datetime-local needs "YYYY-MM-DDTHH:MM".
+        try {
+          input.value = new Date(Date.now() + 24 * 3600 * 1000)
+            .toLocaleString('sv-SE', {timeZone: {{ config.TC_TZ|tojson }}})
+            .slice(0, 16).replace(' ', 'T');
+        } catch (e) { /* left blank: the server applies the 24-hour cap */ }
       }
     });
   }());

@@ -6,10 +6,12 @@ is offline, raise a single (deduplicated) critical notification; when it comes
 back online, auto-resolve it. Keeps the notification bell honest.
 """
 import time
+from datetime import datetime, timezone
 
 import requests
 
 from app.db import get_db, utcnow
+from app.timefmt import TZ
 
 _MARKER = "System offline:"  # title prefix used to find/dedupe auto-notifications
 
@@ -71,6 +73,25 @@ def sync_health_notifications(system_rows, statuses, force=False):
         conn.close()
 
 
+def _ingest_ts(value):
+    """A sender's created_at -> stored naive UTC "YYYY-MM-DD HH:MM:SS".
+    Offset/Z (Monitoring: utcnow + "Z") is converted; a naive time is the sender's
+    datetime.now() on its on-prem host (ITSM, CommandTrack), i.e. company time.
+    A bare date (Assets: date.today()) is a calendar date and stays as sent."""
+    s = str(value or "").strip()
+    if not s:
+        return utcnow()
+    if len(s) == 10:
+        return s
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=TZ)
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    except (ValueError, OverflowError):   # one bad sender value must not abort the whole batch
+        return s[:40]          # unknown shape: keep it as sent, as before
+
+
 def sync_system_notifications(system_rows, timeout=2.5, force=False):
     """Pull each integrated system's own notifications into the platform feed.
 
@@ -126,7 +147,7 @@ def sync_system_notifications(system_rows, timeout=2.5, force=False):
                     sev = "info"
                 title = (str(it.get("title") or "Notification")).strip()[:200]
                 msg = (str(it.get("message") or "")).strip()[:1000]
-                created = str(it.get("created_at") or utcnow())[:40]
+                created = _ingest_ts(it.get("created_at"))
                 src_id = it.get("id")
                 src_id = str(src_id) if src_id not in (None, "") else (title + "|" + msg)[:120]
                 ext = f"{key}:{src_id}"

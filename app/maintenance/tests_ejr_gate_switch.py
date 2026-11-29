@@ -251,6 +251,21 @@ def run():
         # as the date it obviously is.
         chk("an unpadded date is parsed, not mis-sorted",
             E.emergency_deadline(base, "2026-8-19 09:00") == "2026-08-19 09:00:00")
+        # the form's datetime-local is Cairo wall time; it is stored as UTC
+        chk("Cairo 01:30 on a winter day is 23:30 UTC the day before",
+            E.wall_to_utc("2026-01-16T01:30") == "2026-01-15 23:30:00")
+        chk("Cairo 00:30 on a summer day is 21:30 UTC the day before",
+            E.wall_to_utc("2026-07-16T00:30") == "2026-07-15 21:30:00")
+        chk("junk passes through to the cap", E.wall_to_utc("1") == "1"
+            and E.emergency_deadline(base, E.wall_to_utc("1")) == cap)
+        conn = get_db()
+        jid, _ = E.create(conn, {"request_type": "breakdown", "is_emergency": True,
+                                 "emergency_due_at": "2099-01-01T01:30"}, {"username": "tech"})
+        conn.commit()
+        row = E.get(conn, jid)
+        conn.close()
+        chk("a typed deadline beyond the cap is still capped (UTC)",
+            row["emergency_due_at"] == E.emergency_deadline(row["created_at"]))
 
         # ---- 9. and something actually READS that deadline -------------------
         conn = get_db()

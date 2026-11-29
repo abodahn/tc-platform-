@@ -52,6 +52,7 @@ import time
 from datetime import datetime, timezone
 
 from app.db import get_db
+from app.timefmt import now_local
 from app.approvals import constants as C
 
 STAGE = C.ITEM_CONTROL_STAGE
@@ -308,7 +309,7 @@ def delegates(conn, username):
     """Active accounts the controller delegated their signing to, today."""
     if not username:
         return set()
-    today = _now()[:10]
+    today = now_local().date().isoformat()   # leave dates are Cairo calendar days
     return {r["to_user"] for r in conn.execute(
         "SELECT d.to_user FROM proc_delegations d JOIN users u ON u.username=d.to_user "
         "WHERE LOWER(d.from_user)=LOWER(?) AND d.is_active=1 AND u.is_active=1 "
@@ -322,7 +323,7 @@ def delegators(username):
     one query, so a queue can test every item-control rung without a lookup each."""
     if not username:
         return set()
-    today = _now()[:10]
+    today = now_local().date().isoformat()   # leave dates are Cairo calendar days
     conn = get_db()
     try:
         return {str(r["from_user"]).lower() for r in conn.execute(

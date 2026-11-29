@@ -68,7 +68,8 @@ def _ago(hours):
 
 
 def _day(n):
-    return (datetime.now(timezone.utc).date() + timedelta(days=n)).isoformat()
+    from app.timefmt import now_local          # leave dates count in the Cairo day
+    return (now_local().date() + timedelta(days=n)).isoformat()
 
 
 PASS = []
@@ -370,6 +371,32 @@ def run():
            len(dm) == 1 and ("From " + _day(3)) in body and "Waiting now" not in body, body[:300])
         h = get(cl, "/my-work")
         ok("/my-work shows 'Leave scheduled' with Cancel", "leave.scheduled" in h and "leave.cancel" in h)
+
+        print("\n--- leave dates are Cairo days: a deputy covers from Cairo midnight ---")
+        from app import timefmt
+        from app.approvals import item_control as ic
+        ex("UPDATE proc_delegations SET is_active=0")
+        ex("INSERT INTO proc_delegations (from_user,to_user,from_date,to_date,is_active) "
+           "VALUES ('lv_warehouse','lv_dep','2026-01-16','2026-01-16',1)")
+        real = (svc.now_local, ic.now_local)
+        try:
+            for utc, on, shown in (("2026-01-15 21:30", False, True),    # 23:30 Cairo the day before (leave still scheduled)
+                            ("2026-01-15 23:30", True, True),     # 01:30 Cairo on the day (UTC still the 15th)
+                            ("2026-01-16 22:30", False, False)):  # 00:30 Cairo the day after (UTC still the 16th)
+                at = datetime.strptime(utc, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+                svc.now_local = ic.now_local = lambda at=at: at.astimezone(timefmt.TZ)
+                c2 = get_db()
+                try:
+                    got = ("lv_dep" in ic.delegates(c2, "lv_warehouse"),
+                           "lv_warehouse" in ic.delegators("lv_dep"),
+                           bool(svc.active_delegator_roles("lv_dep")),
+                           bool(svc.my_leave("lv_warehouse")))
+                finally:
+                    c2.close()
+                ok("%s UTC: deputy covering = %s" % (utc, on), got == (on, on, on, shown), got)
+        finally:
+            svc.now_local, ic.now_local = real
+            ex("DELETE FROM proc_delegations WHERE from_date='2026-01-16'")
 
         print("\n--- i18n: every leave.* key in en / ar / tr -----------------")
         import json, re
