@@ -1,0 +1,51 @@
+{#- "List + preview" pane of the request list (GET /procurement/pr/<id>/preview).
+    A fragment, not a page: table-views.js drops it into the preview pane and
+    re-runs the i18n swap. Shows LESS than the request page, never more: header,
+    lines (name / qty / unit — no prices), the signing ladder, and the total only
+    for a reader with a money view (the same rule as the list row). -#}
+<article class="lv-pv" aria-labelledby="lv-pv-h">
+  <div class="lv-pv-top">
+    <span class="lv-pv-no"><bdi dir="ltr">{{ pr.pr_no }}</bdi></span>
+    <span class="badge b-{{ pr.status }}"{% if proc_i18n_has('proc.status.' ~ pr.status) %} data-i18n="proc.status.{{ pr.status }}"{% endif %}>{{ pr.status|replace('_',' ')|title }}</span>
+    {% if pr.priority and pr.priority != 'normal' %}
+    <span class="badge b-{{ 'rejected' if pr.priority == 'top_urgent' else 'pending' }}" data-i18n="proc.prio_{{ 'top' if pr.priority == 'top_urgent' else 'urgent' }}">{{ 'Top urgent' if pr.priority == 'top_urgent' else 'Urgent' }}</span>
+    {% endif %}
+    {% if waiting and waiting.kind == 'hold' %}<span class="badge b-pending" data-i18n="proc.waiting_hold">On hold</span>
+    {% elif waiting and waiting.kind == 'nobody' %}<span class="pl-nobody" data-i18n="proc.waiting_nobody">No signer — admin must assign</span>{% endif %}
+  </div>
+  <h2 id="lv-pv-h" class="lv-pv-title" dir="auto">{{ pr.title or pr.pr_no }}</h2>
+  {% if money %}<div class="lv-pv-total"><bdi dir="ltr">{{ '{:,.0f}'.format(pr.total or 0) }} {{ pr.currency or 'EGP' }}</bdi></div>{% endif %}
+  <dl class="lv-pv-facts">
+    <div><dt data-i18n="proc.requester">Requester</dt><dd><bdi>{{ pr.requester_name or pr.requester }}</bdi></dd></div>
+    <div><dt data-i18n="proc.dept">Department</dt><dd><bdi>{{ pr.department or '—' }}</bdi></dd></div>
+    <div><dt data-i18n="proc.date">Date</dt><dd><bdi dir="ltr">{{ pr.request_date or (pr.created_at or '')[:10] }}</bdi></dd></div>
+    {% if waiting and waiting.stages %}<div><dt data-i18n="proc.waiting_for">Waiting for</dt><dd>{% for key, label in waiting.stages %}<span class="tag"{% if proc_i18n_has('proc.analytics.stg.' ~ key) %} data-i18n="proc.analytics.stg.{{ key }}"{% endif %}>{{ label }}</span> {% endfor %}</dd></div>{% endif %}
+  </dl>
+  {% if steps %}
+  <h3 class="lv-pv-h" data-i18n="lv.pv.ladder">Approval ladder</h3>
+  <ol class="lv-pv-ladder">
+    {% for s in steps %}
+    {% set state = 'done' if s.status == 'approved' else ('stop' if s.status == 'rejected' else ('now' if s.status == 'pending' and pr.status == 'pending' and s.seq == pr.current_seq else 'next')) %}
+    <li class="is-{{ state }}">
+      <span class="lv-pv-dot" aria-hidden="true"></span>
+      <span class="lv-pv-stage"{% if proc_i18n_has('proc.analytics.stg.' ~ s.stage) %} data-i18n="proc.analytics.stg.{{ s.stage }}"{% endif %}>{{ stage_labels.get(s.stage, s.stage|replace('_',' ')|title) }}</span>
+      <span class="lv-pv-meta">
+        <span data-i18n="lv.step.{{ state }}">{{ {'done': 'Signed', 'stop': 'Rejected', 'now': 'Waiting now', 'next': 'Next'}[state] }}</span>
+        {%- if s.approver_name and state in ('done', 'stop') %} · <bdi>{{ s.approver_name }}</bdi>{% endif %}
+        {%- if s.acted_at and state in ('done', 'stop') %} · <bdi dir="ltr">{{ s.acted_at[:10] }}</bdi>{% endif %}
+      </span>
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+  {% if items %}
+  <h3 class="lv-pv-h"><span data-i18n="lv.pv.items">Items</span> <span class="muted">({{ items|length }})</span></h3>
+  <ul class="lv-pv-items">
+    {% for it in items[:12] %}
+    <li><bdi dir="auto">{{ it.item or it.description or '—' }}</bdi><span class="muted"><bdi dir="ltr">×{{ '{:,.3f}'.format(it.qty or 0).rstrip('0').rstrip('.') }}</bdi>{% if it.unit %} <bdi dir="auto">{{ it.unit }}</bdi>{% endif %}</span></li>
+    {% endfor %}
+    {% if items|length > 12 %}<li class="muted"><bdi dir="ltr">+{{ items|length - 12 }}</bdi> <span data-i18n="proc.items_more">more</span></li>{% endif %}
+  </ul>
+  {% endif %}
+  <a class="btn btn-primary btn-sm lv-pv-open" href="{{ url_for('approvals.detail', pr_id=pr.id) }}"><span data-i18n="lv.pv.open">Open full request</span></a>
+</article>

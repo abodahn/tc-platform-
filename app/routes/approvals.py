@@ -302,7 +302,29 @@ def _list_filters(user):
             "cc": a.get("cc", "").strip()[:120],
             "kind": a.get("kind", "") if a.get("kind") in ("opex", "capex") else "",
             "committed": a.get("committed", "") if a.get("committed") in ("1", "open") else "",
-            "cur": a.get("cur", "").strip().upper() if re.match(r"^[A-Za-z]{3}$", a.get("cur", "").strip()) else ""}
+            "cur": a.get("cur", "").strip().upper() if re.match(r"^[A-Za-z]{3}$", a.get("cur", "").strip()) else "",
+            # quick-filter chip; "overdue in stage" is the super admin's only (owner 2026-11-28)
+            "quick": a.get("qf", "") if a.get("qf") in svc.QUICK_FILTERS and (
+                a.get("qf") != "overdue" or (user or {}).get("role") == "super_admin") else ""}
+
+
+def _lv_board(pr, w):
+    """(key, English label, i18n key) of a request's Board column: the stage it
+    waits on (the earliest in ladder order when rungs run in parallel), on hold,
+    back with the requester, or past approval."""
+    st = pr.get("status")
+    if st == "pending" and w and w.get("kind") == "hold":
+        return "hold", "On hold", "proc.waiting_hold"
+    if st == "pending" and w and w.get("stages"):
+        key, label = min(w["stages"], key=lambda s: C.ladder_rank(s[0]))
+        return key, label, "proc.analytics.stg." + key
+    if st == "pending":
+        return "pending", "Pending approval", "proc.status.pending"
+    if st in ("draft", "rejected"):
+        return "requester", "With requester", "lv.b.requester"
+    if st == "cancelled":
+        return "cancelled", "Cancelled", "proc.status.cancelled"
+    return "after", "After approval", "lv.b.after"
 
 
 @bp.route("/list")
@@ -320,6 +342,12 @@ def listing():
                               ("from", f["date_from"]), ("to", f["date_to"]),
                               ("vendor", f["vendor"]), ("cat", f["cat"]), ("cc", f["cc"]),
                               ("kind", f["kind"]), ("committed", f["committed"]), ("cur", f["cur"]),
+                              ("qf", f["quick"]),
+                              # the chosen table view rides along too (table-views.js does the same in-page)
+                              ("view", request.args.get("view") if request.args.get("view")
+                               in ("board", "grouped", "preview") else ""),
+                              ("group", request.args.get("group") if request.args.get("group")
+                               in ("stage", "dept", "priority") else ""),
                               ("sort", f["sort"] if f["sort"] != "new" else ""),
                               ("status", status if status != "all" else ""),
                               ("mine", "1" if mine else "")) if v}
@@ -336,11 +364,16 @@ def listing():
                            f=f, keep=keep, depts=svc.list_departments(),
                            value_sort=svc.money_view(user) == "full",
                            filtered=any(f[k] for k in ("q", "dept", "priority", "date_from", "date_to",
-                                                       "vendor", "cat", "cc", "kind", "committed", "cur")),
+                                                       "vendor", "cat", "cc", "kind", "committed", "cur", "quick")),
+                           quick=[q for q in svc.QUICK_FILTERS
+                                  if q != "overdue" or (user or {}).get("role") == "super_admin"],
+                           ladder=C.LADDER_RANK,
                            prs=prs, status=status, mine=mine, own_only=own_only, statuses=C.PR_STATUSES,
                            money=svc.money_views(user, prs),
                            items=svc.items_preview(prs),
-                           waiting=waiting, trk=trk)
+                           waiting=waiting, trk=trk,
+                           board={p["id"]: _lv_board(p, waiting.get(p["id"])) for p in prs},
+                           status_label=C.status_label)
 
 
 # --------------------------------------------------------------------------
@@ -1373,6 +1406,27 @@ def edit_save(pr_id):
 # --------------------------------------------------------------------------
 # Detail + actions
 # --------------------------------------------------------------------------
+@bp.route("/pr/<int:pr_id>/preview")
+@login_required
+@permission_required("proc_view")
+def preview(pr_id):
+    """The request list's "List + preview" pane: a slim read-only fragment.
+
+    Never more than the request page shows this reader, and less: no audit trail,
+    no tracker, no prices — the total only with a money view, as on the list. No
+    side effects either (no stock-posting retry, no fast-signature stamp): a row
+    glanced at in a list is not a request opened. _requester_scope 404s a plain
+    requester on anyone else's request before this runs."""
+    bundle = svc.get_pr(pr_id)
+    if not bundle:
+        abort(404)
+    pr = bundle["pr"]
+    return render_template("approvals/_preview.html", pr=pr, items=bundle["items"],
+                           steps=[s for s in bundle["steps"] if s.get("status") != "skipped"],
+                           money=svc.money_view(_u(), pr, bundle["steps"]),
+                           waiting=svc.waiting_on([pr]).get(pr["id"]), stage_labels=C.STAGE_LABELS)
+
+
 @bp.route("/pr/<int:pr_id>")
 @login_required
 @permission_required("proc_view")

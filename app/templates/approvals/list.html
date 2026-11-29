@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% from "approvals/_items_line.html" import items_line %}
+{% from "_views.html" import lv_head, lv_bar %}
 {% block content_class %}proc{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+{{ lv_head('proc-list') }}{% endblock %}
 {% block title %}Requests{% endblock %}
 {% block content %}
 
@@ -18,6 +20,11 @@
       {%- if on %}<span aria-hidden="true">{{ ' ↑' if f.sort.endswith('asc') or f.sort == 'old' else ' ↓' }}</span>{% endif %}
     </a>
   </th>
+{%- endmacro %}
+
+{#- One "key|Label|i18n.key" value for the table views ("|" may not appear inside). -#}
+{% macro lvv(key, label, i18n='') -%}
+{{ (key or '')|replace('|', '/')|replace(',', ' ') }}|{{ (label or '—')|replace('|', '/') }}|{{ i18n if i18n and proc_i18n_has(i18n) }}
 {%- endmacro %}
 
 <div class="page-head">
@@ -38,6 +45,7 @@
     <form method="get" action="{{ url_for('approvals.listing') }}" class="pl-filters" role="search">
       {% if status != 'all' %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
       {% if mine %}<input type="hidden" name="mine" value="1">{% endif %}
+      {% if f.quick %}<input type="hidden" name="qf" value="{{ f.quick }}">{% endif %}
       {#- Drill-down filters from the analytics charts: kept by Apply, shown as
           removable chips so the reader knows why the list is short. -#}
       {% for k, lbl in [('vendor', 'Supplier'), ('cat', 'Item category'), ('cc', 'Cost centre'), ('kind', 'OPEX / CAPEX'), ('committed', ''), ('cur', '')] %}{% if f[k] %}
@@ -118,6 +126,23 @@
       </div>
     </form>
 
+    {#- Quick filters: one at a time, server-side (?qf=), so the Excel export and
+        every view below see the same rows. "Overdue in stage" is the super
+        admin's only (owner 2026-11-28). -#}
+    <nav class="lv-qf" aria-labelledby="lv-qf-k">
+      <span class="lv-qf-k" id="lv-qf-k" data-i18n="lv.qf.label">Quick filters</span>
+      <div class="lv-qf-row">
+      {% for q, lbl in [('urgent', 'Urgent'), ('hold', 'On hold'), ('nosigner', 'No signer'), ('chm', 'Chemicals (CHM)'),
+                        ('late', 'Late delivery'), ('overdue', 'Overdue in stage')] if q in quick %}
+        {% set on = f.quick == q %}
+        <a class="lv-qf-chip{{ ' on' if on }}"{% if on %} aria-current="true"{% endif %}
+           href="{{ url_for('approvals.listing', **dict(keep, qf=(None if on else q))) }}">
+          <span data-i18n="lv.qf.{{ q }}">{{ lbl }}</span>{% if on %}<span class="lv-qf-x" aria-hidden="true">×</span><span class="sr-only" data-i18n="proc.analytics.remove">Remove filter</span>{% endif %}
+        </a>
+      {% endfor %}
+      </div>
+    </nav>
+
     <div class="flex gap center wrap pl-chips">
       <a class="btn btn-sm {{ 'btn-primary' if status=='all' else 'btn-ghost' }}" href="{{ url_for('approvals.listing', **dict(keep, status=None)) }}" data-i18n="proc.f_all">All</a>
       {% for s in statuses %}
@@ -145,14 +170,22 @@
     hit area covers the whole card, so it opens with a tap or with Enter. The
     "Waiting for" cell names the STAGE only, never the people who may sign it:
     a list of every eligible signer was a wall of names on a phone. -#}
-<div class="panel mt-4 pl-list">
+{% if prs %}{{ lv_bar('proc-list') }}{% endif %}
+<div class="panel{{ ' mt-4' if not prs }} pl-list">
   <div class="panel-pad" style="overflow-x:auto">
     {% if prs|length >= 500 %}
     <p class="muted pl-cap" data-i18n="proc.flt.cap">Showing the first 500 — narrow the filters to see the rest.</p>
     {% endif %}
     {% if prs %}
     {% set late = delivery_late() %}
-    <table class="tbl tbl-stack pl-tbl">
+    {#- data-lv-*: the table views' contract (static/js/table-views.js). Amounts
+        ride on a row only when the viewer may see them — the same money rule
+        as the Total cell, so no view or header total can show more. -#}
+    <table class="tbl tbl-stack pl-tbl" data-lv-key="proc-list" data-lv-cards="own"
+           data-lv-groups="status|Status|proc.status,stage|Stage|lv.g.stage,dept|Department|proc.dept,priority|Priority|proc.prio_l"
+           data-lv-order="{{ (ladder + ['pending', 'hold', 'requester', 'after', 'cancelled'] + statuses + ['top_urgent', 'urgent', 'normal'])|join(',') }}"
+           data-lv-open="{{ (ladder + ['pending', 'hold', 'requester', 'draft', 'rejected', 'top_urgent', 'urgent'])|join(',') }}"
+           data-lv-collapsed="after,cancelled">
       <thead><tr>
         {{ sorth('proc.pr', 'Request', 'new', 'old') }}
         {{ sorth('proc.requester', 'Requester', 'requester') }}
@@ -166,8 +199,16 @@
       <tbody>
       {% for pr in prs %}
         {% set href = url_for('approvals.detail', pr_id=pr.id) %}
-        <tr onclick="if(!event.target.closest('a'))location.href='{{ href }}'">
-          <td class="pl-main">
+        {% set bk = board[pr.id] %}
+        {% set prio = pr.priority or 'normal' %}
+        <tr onclick="if(!event.target.closest('a'))location.href='{{ href }}'"
+            data-lv-href="{{ href }}" data-lv-preview="{{ url_for('approvals.preview', pr_id=pr.id) }}"
+            data-lv-board="{{ lvv(*bk) }}" data-lv-group-stage="{{ lvv(*bk) }}"
+            data-lv-group-status="{{ lvv(pr.status, status_label(pr.status), 'proc.status.' ~ pr.status) }}"
+            data-lv-group-dept="{{ lvv(pr.department, pr.department, '' if pr.department else 'lv.no_dept') }}"
+            data-lv-group-priority="{{ lvv(prio, {'top_urgent': 'Top urgent', 'urgent': 'Urgent'}.get(prio, 'Normal'), 'proc.prio_' ~ ({'top_urgent': 'top'}.get(prio, prio))) }}"
+            {%- if money.get(pr.id) %} data-lv-amount="{{ '%.2f'|format(pr.total or 0) }}" data-lv-ccy="{{ pr.currency or 'EGP' }}"{% endif %}>
+          <td class="pl-main" data-lv-primary>
             <div class="pl-head">
               <a class="pl-link nw" href="{{ href }}">{{ pr.pr_no }}</a>
               {#- Only the two that mean "move this up the queue" get a badge.
@@ -183,7 +224,7 @@
             {% if pr.title %}<div class="pl-title" dir="auto">{{ pr.title }}</div>{% endif %}
             {{ items_line(items.get(pr.id)) }}
           </td>
-          <td class="pl-req"><bdi>{{ pr.requester_name or pr.requester }}</bdi></td>
+          <td class="pl-req" data-lv-card><bdi>{{ pr.requester_name or pr.requester }}</bdi></td>
           <td class="pl-dept"><bdi>{{ pr.department or '—' }}</bdi></td>
           <td class="pl-status"><span class="badge b-{{ pr.status }}"{% if proc_i18n_has('proc.status.' ~ pr.status) %} data-i18n="proc.status.{{ pr.status }}"{% endif %}>{{ pr.status|replace('_',' ')|title }}</span></td>
           {% set w = waiting.get(pr.id) %}
@@ -199,7 +240,7 @@
               {% endif %}
             {% endif %}
           </td>
-          <td class="pl-num pl-total{{ ' is-nil' if not money.get(pr.id) }}">{% if money.get(pr.id) %}<bdi dir="ltr">{{ '{:,.0f}'.format(pr.total or 0) }} {{ pr.currency }}</bdi>{% else %}—{% endif %}</td>
+          <td class="pl-num pl-total{{ ' is-nil' if not money.get(pr.id) }}" data-lv-card>{% if money.get(pr.id) %}<bdi dir="ltr">{{ '{:,.0f}'.format(pr.total or 0) }} {{ pr.currency }}</bdi>{% else %}—{% endif %}</td>
           <td class="pl-date nw">{{ pr.request_date or (pr.created_at or '')[:10] }}</td>
         </tr>
       {% endfor %}
