@@ -15,6 +15,7 @@ commit, deduplicated on notifications.ext_key, and never raise into the caller.
 """
 import json
 from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
 
 from app.db import get_db, utcnow, _open_db
 
@@ -34,7 +35,9 @@ def _settings():
 def _above_threshold(ctx, st):
     """P2.4 (owner decision 2026-11-29): a transfer with no pay impact stops at the
     HR Manager; a promotion / raise / paid transfer above the configured % goes to
-    the FM. A missing or unknown kind, or a bad number, routes to the FM (stricter)."""
+    the FM. A missing or unknown kind, or a bad number, routes to the FM (stricter).
+    Lane A: compared in Decimal on the unrounded %, and a pay cut beyond the threshold
+    (abs) goes to the FM too — the largest pay impact is never decided below it."""
     kind, pct = ctx.get("kind"), ctx.get("change_pct")
     if kind == "transfer" and not pct:
         return False
@@ -43,9 +46,16 @@ def _above_threshold(ctx, st):
     if pct in (None, ""):          # a promotion / raise with no % given: the stricter side
         return True
     try:
-        return float(pct or 0) > float(st.get("p24_fm_threshold_pct") or 0)
-    except (TypeError, ValueError):
+        return abs(Decimal(str(pct or 0))) > Decimal(str(st.get("p24_fm_threshold_pct") or 0))
+    except (TypeError, ValueError, InvalidOperation):
         return True
+
+
+# Per-process behaviour: HOOKS[process_key](conn, inst, ctx, step_key, decision, user, data)
+# runs inside act()'s transaction after the transition (inst re-read, so status /
+# current_step are the new ones). Returning an error code vetoes the act: the whole
+# transition is rolled back and act() returns {"ok": False, "error": code}.
+HOOKS = {}
 
 
 # Named predicates usable as a step `condition`; a false condition skips the step.
@@ -55,7 +65,9 @@ CONDITIONS = {
     "local_hiring": lambda c, s: bool(c.get("local_hiring", True)),
     "not_local_hiring": lambda c, s: not c.get("local_hiring", True),
     "exception": lambda c, s: bool(c.get("exception")),
-    "not_notice_served": lambda c, s: not c.get("notice_served", False),   # unset -> deduction runs
+    # unset -> deduction runs; only a resignation owes notice (lane A: not for an employer-side exit)
+    "not_notice_served": lambda c, s: c.get("kind", "resignation") == "resignation"
+    and not c.get("notice_served", False),
     "above_threshold": _above_threshold,
 }
 
@@ -122,9 +134,9 @@ def _manager_of(conn, emp_id):
     return _user_of_employee(conn, r["manager_employee_id"]) if r else None
 
 
-def _resolve(conn, inst, ctx, assignee):
+def _resolve(conn, inst, ctx, assignee, fallback=None):
     """(assignee_user_id, assignee_role). A person nobody can be found for falls
-    back to role hr_manager — the caller logs it."""
+    back to role hr_manager (or the step's own `fallback_role`) — the caller logs it."""
     subj_emp = _subject_employee(inst, ctx)
     if assignee.startswith("role:"):
         return None, assignee[5:]
@@ -137,7 +149,7 @@ def _resolve(conn, inst, ctx, assignee):
         uid = _manager_of(conn, subj_emp)
     elif assignee == "manager_of:requester":
         uid = _manager_of(conn, _employee_of_user(conn, inst["requester_user_id"]))
-    return (uid, None) if uid else (None, "hr_manager")
+    return (uid, None) if uid else (None, fallback or "hr_manager")
 
 
 def _delegators(conn, uid):
@@ -197,16 +209,16 @@ def _enter(conn, inst, defn, ctx, key, actor, from_step, outbox, st):
         now = utcnow()
         blocked = None
         for m in live:
-            uid, role = _resolve(conn, inst, ctx, m["assignee"])
+            uid, role = _resolve(conn, inst, ctx, m["assignee"], m.get("fallback_role"))
             if uid and m["kind"] == "decision":
                 blocked = _blocked(conn, inst, ctx) if blocked is None else blocked
                 if uid in blocked:     # the requester / subject cannot decide: never a dead lock
                     _log(conn, inst["id"], "assignee_fallback", "system", m["key"], m["key"],
                          f"{m['assignee']} is the requester or subject; routed to role:hr_manager")
                     uid, role = None, "hr_manager"
-            elif role == "hr_manager" and not m["assignee"].startswith("role:"):
+            elif not uid and not m["assignee"].startswith("role:"):
                 _log(conn, inst["id"], "assignee_fallback", "system", m["key"], m["key"],
-                     f"no user for {m['assignee']}; routed to role:hr_manager")
+                     f"no user for {m['assignee']}; routed to role:{role}")
             due = _plus_hours(m.get("sla_hours"))
             due_max = max(due_max or due, due)
             cur = conn.execute(
@@ -392,6 +404,12 @@ def act(task_id, user, decision, reason=None, data=None):
                     notify_end_to = {inst["requester_user_id"] if w == "requester"
                                      else _user_of_employee(conn, _subject_employee(inst, ctx)) for w in who}
                     notify_end_to = [u for u in notify_end_to if u]
+        hook = HOOKS.get(inst["process_key"])
+        if hook:
+            err = hook(conn, _load(conn, inst["id"]), ctx, t["step_key"], decision, user, data)
+            if err:
+                conn.rollback()
+                return {"ok": False, "error": err}
         conn.commit()
     except Exception:
         conn.rollback()

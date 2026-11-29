@@ -291,6 +291,14 @@ def create_app():
     app.register_blueprint(shipping_bp)
     app.register_blueprint(people_bp)
     app.register_blueprint(hrm_bp)      # /hr hub; /hr/probation stays its own blueprint
+    # --- HR lane A: employee file, self-service, job change, end of service ---
+    from app.routes.hrm_core import bp as hrm_core_bp
+    from app.routes.hrm_changes import bp as hrm_changes_bp
+    from app.routes.hrm_exit import bp as hrm_exit_bp
+    app.register_blueprint(hrm_core_bp)
+    app.register_blueprint(hrm_changes_bp)
+    app.register_blueprint(hrm_exit_bp)
+    # --- end HR lane A ---
     # /api/lookup — type-ahead sources behind the searchable dropdowns.
     app.register_blueprint(lookup_bp)
 

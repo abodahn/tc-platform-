@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Request a job change{% endblock %}
+{% set back_parent = url_for('hrm_changes.changes') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% macro sel(items, name, cur) %}
+<option value="" data-i18n="hrm.chg.no_change">No change</option>{% for o in items %}<option value="{{ o.id }}" {{ 'selected' if form.get(name) == o.id|string }}>{{ o.label }}{{ ' ✓' if cur == o.id }}</option>{% endfor %}
+{% endmacro %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.chg.new">Request a job change</h1>
+  <div class="sub">{% if emp %}{{ emp.display_name }} · {{ emp.employee_code }}{% if emp.dept %} · {{ emp.dept }}{% endif %}{% if emp.job %} · {{ emp.job }}{% endif %}{% else %}<span data-i18n="hrm.chg.pick_sub">Pick the employee first.</span>{% endif %}</div>
+</div></div>
+
+{% if not emp %}
+<form method="get" class="panel"><div class="panel-pad">
+  <div class="field"><label for="employee_id" data-i18n="hrm.chg.employee">Employee</label>
+    <select id="employee_id" name="employee_id" required><option value="">—</option>
+      {% for c in choices %}<option value="{{ c.id }}">{{ c.employee_code }} — {{ c.display_name }}</option>{% endfor %}</select></div>
+  <button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.core.c.next">Next</button>
+</div></form>
+{% else %}
+<form method="post" class="panel">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <input type="hidden" name="employee_id" value="{{ emp.id }}">
+  <div class="panel-pad">
+    <div class="grid cols-2">
+      <div class="field"><label for="kind" data-i18n="hrm.chg.kind">Change</label>
+        <select id="kind" name="kind" required>{% for k in kinds %}<option value="{{ k }}" {{ 'selected' if form.get('kind') == k }} data-i18n="hrm.chg.k.{{ k }}">{{ k }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="eff" data-i18n="hrm.chg.effective">Effective</label><input id="eff" type="date" name="effective_date" required value="{{ form.get('effective_date', '') }}"></div>
+    </div>
+    <h4 class="mt-4" data-i18n="hrm.chg.to">Move to (leave “No change” where nothing changes)</h4>
+    <div class="grid cols-3">
+      <div class="field"><label data-i18n="hrm.core.c.department">Department</label><select name="dept_id">{{ sel(opts.departments, 'dept_id', emp.dept_id) }}</select></div>
+      <div class="field"><label data-i18n="hrm.core.c.section">Section</label><select name="section_id">{{ sel(opts.sections, 'section_id', emp.section_id) }}</select></div>
+      <div class="field"><label data-i18n="hrm.core.c.job">Job</label><select name="job_id">{{ sel(opts.jobs, 'job_id', emp.job_id) }}</select></div>
+      <div class="field"><label data-i18n="hrm.core.f.grade">Grade</label><select name="grade_id">{{ sel(opts.grades, 'grade_id', emp.grade_id) }}</select></div>
+      <div class="field"><label data-i18n="hrm.core.f.location">Location</label><select name="location_id">{{ sel(opts.locations, 'location_id', emp.location_id) }}</select></div>
+      <div class="field"><label data-i18n="hrm.core.f.cost_center">Cost centre</label><select name="cost_center_id">{{ sel(opts.cost_centers, 'cost_center_id', emp.cost_center_id) }}</select></div>
+      <div class="field"><label data-i18n="hrm.core.f.manager">Direct manager</label><select name="manager_employee_id"><option value="" data-i18n="hrm.chg.no_change">No change</option>
+        {% for m in opts.managers %}{% if m.id != emp.id %}<option value="{{ m.id }}" {{ 'selected' if form.get('manager_employee_id') == m.id|string }}>{{ m.employee_code }} — {{ m.employee_name }}</option>{% endif %}{% endfor %}</select></div>
+    </div>
+    <h4 class="mt-4" data-i18n="hrm.chg.pay">Pay</h4>
+    <div class="grid cols-2">
+      <div class="field"><label data-i18n="hrm.chg.pct">Raise (%)</label><input name="pct" inputmode="decimal" dir="ltr" value="{{ form.get('pct', '') }}"></div>
+      {% if amounts %}<div class="field"><label data-i18n="hrm.chg.new_basic">Or the new basic salary (EGP)</label><input name="new_basic" inputmode="decimal" dir="ltr" value="{{ form.get('new_basic', '') }}"></div>{% endif %}
+    </div>
+    <p class="muted" style="font-size:14px">{% if threshold %}<span data-i18n="hrm.chg.threshold">Above this raise the Factory Manager also approves (%)</span>: <b dir="ltr">{{ threshold }}</b>{% endif %}</p>
+    <div class="field"><label data-i18n="hrm.chg.reason">Why</label><textarea name="reason" maxlength="500" required>{{ form.get('reason', '') }}</textarea></div>
+    <div class="flex gap wrap mt-4">
+      <button class="btn btn-primary btn-sm" data-i18n="hrm.chg.submit">Send for approval</button>
+      <a class="btn btn-ghost btn-sm" href="{{ back_parent }}" data-i18n="hrm.core.c.cancel">Cancel</a>
+    </div>
+  </div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

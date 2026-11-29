@@ -1,0 +1,212 @@
+{# Employee-file sections shared by /hr/employees/<id> (one per tab) and /hr/me/profile (all, read only).
+   Import with context. `f` is services.employee_file(); edit=True shows the HR forms. #}
+{% import "hrm/core/_ui.html" as ui with context %}
+
+{% macro personal(f, edit=False) %}
+{% set e = f.emp %}
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tab.personal">Personal &amp; job</h3>
+  {% if edit %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.employee_edit', emp_id=e.id) }}" data-i18n="hrm.core.c.edit">Edit</a>{% endif %}</div>
+<div class="panel-pad"><dl class="hra-kv">
+  <dt data-i18n="hrm.core.f.employee_name">Name (English)</dt><dd>{{ e.employee_name }}</dd>
+  <dt data-i18n="hrm.core.f.name_ar">Name (Arabic)</dt><dd dir="rtl">{{ e.name_ar or '—' }}</dd>
+  <dt data-i18n="hrm.core.c.code">Code</dt><dd>{{ e.employee_code }}</dd>
+  <dt data-i18n="hrm.core.f.file_status">File status</dt><dd>{{ ui.status('hrm.core.fs.', e.file_status or 'activated') }}</dd>
+  <dt data-i18n="hrm.core.c.department">Department</dt><dd>{{ e.dept or '—' }}</dd>
+  <dt data-i18n="hrm.core.c.section">Section</dt><dd>{{ e.sect or '—' }}</dd>
+  <dt data-i18n="hrm.core.c.job">Job</dt><dd>{{ e.job or '—' }}</dd>
+  <dt data-i18n="hrm.core.f.grade">Grade</dt><dd>{{ e.grade or '—' }}</dd>
+  <dt data-i18n="hrm.core.f.location">Location</dt><dd>{{ e.loc or '—' }}</dd>
+  <dt data-i18n="hrm.core.f.cost_center">Cost centre</dt><dd>{{ e.cc or '—' }}</dd>
+  <dt data-i18n="hrm.core.f.manager">Direct manager</dt><dd>{% if e.mgr_code %}{{ e.mgr_code }} — {{ e.mgr_name }}{% else %}—{% endif %}</dd>
+  <dt data-i18n="hrm.core.f.hire_date">Hire date</dt><dd>{{ e.hire_date or e.joining_date or '—' }}</dd>
+  {% if f.level in ('hr', 'self') %}
+  <dt data-i18n="hrm.core.f.birth_date">Birth date</dt><dd>{{ e.birth_date or '—' }}</dd>
+  <dt data-i18n="hrm.core.f.gender">Gender</dt><dd>{% if e.gender %}<span data-i18n="hrm.core.g.{{ e.gender }}">{{ e.gender }}</span>{% else %}—{% endif %}</dd>
+  <dt data-i18n="hrm.core.f.marital_status">Marital status</dt><dd>{% if e.marital_status %}<span data-i18n="hrm.core.ms.{{ e.marital_status }}">{{ e.marital_status }}</span>{% else %}—{% endif %}</dd>
+  <dt data-i18n="hrm.core.f.nationality">Nationality</dt><dd>{{ e.nationality or '—' }}</dd>
+  <dt data-i18n="hrm.core.f.national_id">National ID</dt><dd>{{ e.national_id or '—' }}{% if e.national_id_enc and e.nid_unreadable %} <span class="tag" data-i18n="hrm.core.f.nid_unreadable">Stored, cannot be read with this key</span>{% endif %}</dd>
+  <dt data-i18n="hrm.core.f.phone">Phone</dt><dd dir="ltr">{{ e.phone or '—' }}</dd>
+  <dt data-i18n="hrm.core.f.email">Email</dt><dd dir="ltr">{{ e.email or '—' }}</dd>
+  <dt data-i18n="hrm.core.f.address">Address</dt><dd>{{ e.address or '—' }}{% if e.governorate %}, {{ e.governorate }}{% endif %}</dd>
+  <dt data-i18n="hrm.core.f.emergency_contact">Emergency contact</dt><dd>{{ e.emergency_contact or '—' }}</dd>
+  <dt data-i18n="hrm.core.f.contract_type">Contract type</dt><dd>{% if e.contract_type %}<span data-i18n="hrm.core.ct.{{ e.contract_type }}">{{ e.contract_type }}</span>{% else %}—{% endif %}</dd>
+  <dt data-i18n="hrm.core.f.card_no">Card number</dt><dd>{{ e.card_no or '—' }}</dd>
+  <dt data-i18n="hrm.core.f.fingerprint_id">Fingerprint ID</dt><dd>{{ e.fingerprint_id or '—' }}</dd>
+  {% endif %}
+  {% if e.exit_date %}<dt data-i18n="hrm.core.f.exit_date">Exit date</dt><dd>{{ e.exit_date }}</dd>{% endif %}
+</dl></div></div>
+{% endmacro %}
+
+{% macro assignments(f) %}
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tab.assignments">Assignments</h3></div><div class="panel-pad">
+  <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.asg.sub">Every department, section, job and manager this person held, by the date it took effect.</p>
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.core.asg.from">From</th><th data-i18n="hrm.core.c.department">Department</th><th data-i18n="hrm.core.c.section">Section</th><th data-i18n="hrm.core.c.job">Job</th><th data-i18n="hrm.core.f.manager">Direct manager</th><th data-i18n="hrm.core.asg.reason">Why</th></tr></thead>
+    <tbody>
+    {% for a in f.assignments %}
+      <tr><td><b>{{ a.valid_from }}</b>{% if a.valid_to %} → {{ a.valid_to }}{% endif %}</td><td>{{ a.d_en or '—' }}</td><td>{{ a.s_en or '—' }}</td><td>{{ a.j_en or '—' }}</td><td>{{ a.mgr_code or '—' }}</td>
+        <td><span class="tag" data-i18n="hrm.core.asg.r_{{ a.reason }}">{{ (a.reason or '')|replace('_', ' ') }}</span></td></tr>
+    {% else %}<tr><td colspan="6" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.c.none">Nothing recorded yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% if f.salaries is defined %}
+  <h4 class="mt-4" data-i18n="hrm.core.sal.title">Pay history</h4>
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.core.asg.from">From</th><th data-i18n="hrm.core.sal.component">Component</th><th data-i18n="hrm.core.sal.amount">Amount (EGP)</th></tr></thead>
+    <tbody>{% for s in f.salaries %}<tr><td>{{ s.valid_from }}{% if s.valid_to %} → {{ s.valid_to }}{% endif %}</td><td><span data-i18n="hrm.core.sal.c_{{ s.component }}">{{ s.component }}</span></td><td dir="ltr">{{ s.amount }}</td></tr>
+    {% else %}<tr><td colspan="3" class="muted" data-i18n="hrm.core.c.none">Nothing recorded yet.</td></tr>{% endfor %}</tbody>
+  </table>
+  {% endif %}
+</div></div>
+{% endmacro %}
+
+{% macro contracts(f, edit=False) %}
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tab.contracts">Contracts</h3></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.core.ctr.no">Contract</th><th data-i18n="hrm.core.f.contract_type">Contract type</th><th data-i18n="hrm.core.ctr.period">Period</th><th data-i18n="hrm.core.c.status">Status</th></tr></thead>
+    <tbody>
+    {% for c in f.contracts %}
+      <tr><td><b dir="ltr">{{ c.contract_no }}</b></td><td><span data-i18n="hrm.core.ct.{{ c.contract_type }}">{{ c.contract_type }}</span></td>
+        <td>{{ c.start_date }} → {{ c.end_date or '∞' }}{% if c.days_left is not none and c.status == 'active' %} <span class="tag">{{ c.days_left }} <span data-i18n="hrm.core.c.days_left">days left</span></span>{% endif %}</td>
+        <td>{{ ui.status('hrm.core.cst.', c.status) }}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.c.none">Nothing recorded yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% if edit %}
+  {% set live = f.contracts and f.contracts[0].status == 'active' %}
+  <form method="post" action="{{ url_for('hrm_core.employee_contract', emp_id=f.emp.id) }}" class="mt-4">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {% if live %}<input type="hidden" name="renew" value="1">{% endif %}
+    <h4 data-i18n="{{ 'hrm.core.ctr.renew' if live else 'hrm.core.ctr.add' }}">{{ 'Renew the contract' if live else 'Add a contract' }}</h4>
+    <div class="grid cols-4">
+      <div class="field"><label data-i18n="hrm.core.f.contract_type">Contract type</label>
+        <select name="contract_type" required>{% for t in ('fixed_term', 'indefinite', 'probationary') %}<option value="{{ t }}" data-i18n="hrm.core.ct.{{ t }}">{{ t }}</option>{% endfor %}</select></div>
+      <div class="field"><label data-i18n="hrm.core.ctr.start">Starts</label><input type="date" name="start_date" required></div>
+      <div class="field"><label data-i18n="hrm.core.ctr.end">Ends (empty for indefinite)</label><input type="date" name="end_date"></div>
+      <div class="field"><label data-i18n="hrm.core.ctr.signed">Signed on</label><input type="date" name="signed_on"></div>
+    </div>
+    <div class="field mt-4"><label data-i18n="hrm.core.c.note">Note</label><input name="note" maxlength="300"></div>
+    <button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.core.c.save">Save</button>
+  </form>
+  {% endif %}
+</div></div>
+{% endmacro %}
+
+{% macro documents(f, edit=False, self_upload=False) %}
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tab.documents">Documents</h3></div><div class="panel-pad">
+  <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.doc.sub">The file is complete when every required document is received (or waived with a note) — the workflow loops back while any is missing.</p>
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.core.doc.type">Document</th><th data-i18n="hrm.core.c.status">Status</th><th data-i18n="hrm.core.c.note">Note</th>{% if edit %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for d in f.docs %}
+      <tr><td><b data-i18n="hrm.core.doc.t_{{ d.doc_type }}">{{ d.doc_type|replace('_', ' ')|capitalize }}</b>{% if not d.required %} <span class="muted" data-i18n="hrm.core.doc.optional">(optional)</span>{% endif %}
+          {% if d.can_download %}<div><a href="{{ url_for('hrm_core.employee_doc_file', emp_id=f.emp.id, doc_id=d.id) }}" dir="ltr">{{ d.file_name }}</a></div>
+          {% elif d.file_name %}<div class="muted" style="font-size:14px" data-i18n="hrm.core.doc.restricted">Scan on file (restricted)</div>{% endif %}
+          {% if self_upload and d.status in ('missing', 'received') %}
+          <form method="post" enctype="multipart/form-data" action="{{ url_for('hrm_core.me_doc_upload', doc_id=d.id) }}" class="flex gap wrap center mt-4">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="file" name="file" required accept=".pdf,.png,.jpg,.jpeg" aria-label="File" style="flex:1 1 180px">
+            <button class="btn btn-primary btn-sm" data-i18n="hrm.core.doc.upload">Upload</button></form>
+          {% endif %}</td>
+        <td>{{ ui.status('hrm.core.ds.', d.status) }}</td><td>{{ d.note or '' }}</td>
+        {% if edit %}<td>
+          <form method="post" enctype="multipart/form-data" action="{{ url_for('hrm_core.employee_doc', emp_id=f.emp.id, doc_id=d.id) }}" class="flex gap wrap center">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <select name="status" aria-label="Status" style="flex:1 1 130px">{% for s in ('received', 'verified', 'waived', 'missing') %}<option value="{{ s }}" {{ 'selected' if s == d.status }} data-i18n="hrm.core.ds.{{ s }}">{{ s }}</option>{% endfor %}</select>
+            <input type="file" name="file" accept=".pdf,.png,.jpg,.jpeg" aria-label="File" style="flex:1 1 180px">
+            <input name="note" maxlength="300" aria-label="Note" data-i18n-ph="hrm.core.doc.note_ph" placeholder="Note (required to waive)" style="flex:1 1 160px">
+            <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.c.save">Save</button>
+          </form></td>{% endif %}</tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div></div>
+{% endmacro %}
+
+{% macro statutory(f, edit=False) %}
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tab.statutory">Social insurance &amp; labour office</h3></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.core.stat.kind">Registration</th><th data-i18n="hrm.core.stat.ref">Number</th><th data-i18n="hrm.core.stat.office">Office</th><th data-i18n="hrm.core.ctr.period">Period</th>{% if edit %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for s in f.statutory %}
+      <tr><td><b data-i18n="hrm.core.stat.k_{{ s.kind }}">{{ s.kind }}</b>{% if s.cancelled_on %} {{ ui.status('hrm.core.sst.', 'cancelled') }}{% endif %}</td><td dir="ltr">{{ s.number or '—' }}</td><td>{{ s.office or '—' }}</td>
+        <td>{{ s.registered_on or '—' }} → {{ s.cancelled_on or '' }}</td>
+        {% if edit %}<td>{% if not s.cancelled_on %}
+          <form method="post" action="{{ url_for('hrm_core.employee_statutory_cancel', emp_id=f.emp.id, reg_id=s.id) }}" class="flex gap wrap center">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="date" name="cancelled_on" required aria-label="Cancelled on" style="flex:1 1 150px">
+            <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.stat.cancel">Cancel registration</button></form>{% endif %}</td>{% endif %}</tr>
+    {% else %}<tr><td colspan="5" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.stat.none">Not registered yet. Registration happens after the Personnel Manager approves the file.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% if edit %}
+  <form method="post" action="{{ url_for('hrm_core.employee_statutory', emp_id=f.emp.id) }}" class="mt-4">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <h4 data-i18n="hrm.core.stat.add">Record a registration</h4>
+    <div class="grid cols-4">
+      <div class="field"><label data-i18n="hrm.core.stat.kind">Registration</label>
+        <select name="kind" required>{% for k in ('si', 'labour_office') %}<option value="{{ k }}" data-i18n="hrm.core.stat.k_{{ k }}">{{ k }}</option>{% endfor %}</select></div>
+      <div class="field"><label data-i18n="hrm.core.stat.ref">Number</label><input name="number" required maxlength="40" dir="ltr"></div>
+      <div class="field"><label data-i18n="hrm.core.stat.office">Office</label><input name="office" maxlength="80"></div>
+      <div class="field"><label data-i18n="hrm.core.stat.on">Registered on</label><input type="date" name="registered_on"></div>
+    </div>
+    <button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.core.c.save">Save</button>
+  </form>
+  {% endif %}
+</div></div>
+{% endmacro %}
+
+{% macro bank(f, edit=False) %}
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tab.bank">Bank &amp; payment</h3></div><div class="panel-pad">
+  {% if not f.show_sensitive %}<p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.bank.masked">Account numbers are masked. Only HR with sensitive-data access sees them in full.</p>{% endif %}
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.core.bank.channel">Paid by</th><th data-i18n="hrm.core.bank.bank">Bank</th><th data-i18n="hrm.core.bank.account">Account</th><th data-i18n="hrm.core.asg.from">From</th><th data-i18n="hrm.core.c.status">Status</th></tr></thead>
+    <tbody>
+    {% for b in f.bank %}
+      <tr><td><b data-i18n="hrm.core.bank.ch_{{ b.channel }}">{{ b.channel }}</b></td><td>{{ b.bank_code or '—' }}</td><td dir="ltr">{{ b.account or '—' }}</td><td>{{ b.valid_from or '—' }}{% if b.valid_to %} → {{ b.valid_to }}{% endif %}</td>
+        <td>{{ ui.status('hrm.core.bst.', 'ended' if b.valid_to else 'current') }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.c.none">Nothing recorded yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% if edit and f.show_sensitive %}
+  <form method="post" action="{{ url_for('hrm_core.employee_bank', emp_id=f.emp.id) }}" class="mt-4" autocomplete="off">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <h4 data-i18n="hrm.core.bank.add">Set the payment account</h4>
+    <div class="grid cols-4">
+      <div class="field"><label data-i18n="hrm.core.bank.channel">Paid by</label>
+        <select name="channel" required>{% for c in ('bank', 'nbe_card', 'cash') %}<option value="{{ c }}" data-i18n="hrm.core.bank.ch_{{ c }}">{{ c }}</option>{% endfor %}</select></div>
+      <div class="field"><label data-i18n="hrm.core.bank.bank">Bank</label><input name="bank_code" maxlength="20"></div>
+      <div class="field"><label data-i18n="hrm.core.bank.account">Account</label><input name="account" maxlength="40" dir="ltr" inputmode="numeric"></div>
+      <div class="field"><label data-i18n="hrm.core.asg.from">From</label><input type="date" name="valid_from" required></div>
+    </div>
+    <button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.core.c.save">Save</button>
+  </form>
+  {% endif %}
+</div></div>
+{% endmacro %}
+
+{% macro time(f) %}
+<div class="grid cols-2">
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tab.leave">Leave balance</h3></div><div class="panel-pad">
+  {% for l in f.leave %}
+  <div class="flex gap center" style="justify-content:space-between;min-height:40px"><span data-i18n="hrm.core.leave.{{ l.leave_type }}">{{ l.leave_type|replace('_', ' ')|capitalize }}</span><b dir="ltr">{{ l.balance }}</b></div>
+  {% else %}<div class="muted" data-i18n="hrm.core.me.no_leave">No leave balance recorded yet.</div>{% endfor %}
+</div></div>
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tab.attendance">Attendance (closed months)</h3></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.core.att.period">Closed month</th><th data-i18n="hrm.core.att.worked">Worked days</th><th data-i18n="hrm.core.att.absent">Absent</th><th data-i18n="hrm.core.att.unpaid">Unpaid leave</th><th data-i18n="hrm.core.att.ot">Overtime (min)</th></tr></thead>
+    <tbody>{% for a in f.attendance %}<tr><td><b>{{ a.period }}</b></td><td>{{ a.worked_days }}</td><td>{{ a.absent_days }}</td><td>{{ a.unpaid_leave_days }}</td><td>{{ a.ot_total }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted" data-i18n="hrm.core.att.none">No closed month yet.</td></tr>{% endfor %}</tbody>
+  </table>
+</div></div>
+</div>
+{% endmacro %}
+
+{% macro history(f) %}
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tab.history">History</h3></div><div class="panel-pad">
+  <ul class="hra-steps">
+    {% for ev in f.events %}<li><b>{{ ev.effective_date }}</b><span data-i18n="hrm.core.ev.{{ ev.kind }}">{{ ev.kind }}</span><span class="muted" dir="ltr">{{ ev.ref or '' }}</span></li>
+    {% else %}<li class="muted" data-i18n="hrm.core.c.none">Nothing recorded yet.</li>{% endfor %}
+  </ul>
+</div></div>
+{% endmacro %}

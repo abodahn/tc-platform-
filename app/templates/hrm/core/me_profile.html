@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% import "hrm/core/_sections.html" as sec with context %}
+{% block title %}My profile{% endblock %}
+{% set back_parent = url_for('hrm_core.me') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head">{{ ui.emp_head(emp) }}</div>
+{{ sec.personal(f) }}
+<div class="mt-4">{{ sec.time(f) }}</div>
+<div class="mt-4">{{ sec.contracts(f) }}</div>
+{% if emp.file_status == 'pending_docs' %}<p class="hra-blocked mt-4" data-i18n="hrm.core.doc.self_note">HR is waiting for some of your papers. Upload a clear photo or PDF of each missing one below.</p>{% endif %}
+<div class="mt-4">{{ sec.documents(f, self_upload=(emp.file_status == 'pending_docs')) }}</div>
+<div class="mt-4">{{ sec.bank(f) }}</div>
+<form method="post" action="{{ url_for('hrm_core.me_correction') }}" class="panel mt-4">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="panel-head"><h3 data-i18n="hrm.core.me.correct">Something wrong?</h3></div>
+  <div class="panel-pad">
+    <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.me.correct_sub">Tell HR what to correct. They check it against your documents and update your file.</p>
+    <textarea name="text" required maxlength="500" aria-label="Correction" data-i18n-ph="hrm.core.me.correct_ph" placeholder="For example: my phone number changed to …"></textarea>
+    <button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.core.me.send">Send to HR</button>
+  </div>
+</form>
+</div>
+{% endblock %}

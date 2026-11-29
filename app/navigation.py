@@ -202,6 +202,26 @@ NAV = [
     ]},
 ]
 
+# --- HR lane A: employee file, self-service, job change, end of service (after the hub) ---
+_HRA_EDIT = ("hrm_core_manage", "hrm_changes_manage")
+_HRA_ITEMS = [
+    ("hrm_me", "hrm.core.nav.me", "user", "hrm_core.me", HUB_PERMS, "nav.b_workforce"),
+    ("hrm_directory", "hrm.core.nav.directory", "search", "hrm_core.directory", ("hrm_self", "hrm_core_view"), "nav.b_workforce"),
+    ("hrm_org", "hrm.core.nav.org", "map", "hrm_core.org", ("hrm_self", "hrm_core_view"), "nav.b_workforce"),
+    ("hrm_employees", "hrm.core.nav.employees", "users", "hrm_core.employees", ("hrm_core_view",) + _HRA_EDIT, "nav.b_workforce"),
+    ("hrm_contracts", "hrm.core.nav.contracts", "book", "hrm_core.contracts", "hrm_core_view", "nav.b_workforce"),
+    ("hrm_changes", "hrm.core.nav.changes", "trend", "hrm_changes.changes", ("hrm_changes_view", "hrm_changes_manage", "hrm_changes_approve"), "nav.b_workforce"),
+    ("hrm_exits", "hrm.core.nav.exits", "logout", "hrm_exit.exits", ("hrm_exit_view", "hrm_exit_manage"), "nav.b_workforce"),
+    ("hrm_import", "hrm.core.nav.import", "boxes", "hrm_core.import_page", _HRA_EDIT, "nav.b_setup"),
+    ("hrm_links", "hrm.core.nav.links", "user", "hrm_core.links", _HRA_EDIT, "nav.b_setup"),
+    ("hrm_rules", "hrm.core.nav.rules", "settings", "hrm_core.rules", "hrm_core_manage", "nav.b_setup"),
+]
+for _sec in NAV:
+    if _sec["section"] == "nav.hr":
+        _i = next(n for n, it in enumerate(_sec["items"]) if it[0] == "hrm_hub") + 1
+        _sec["items"][_i:_i] = _HRA_ITEMS
+# --- end HR lane A ---
+
 # Modules that are still placeholders (a "coming soon" landing page, not built
 # out). Hidden from the sidebar for EVERYONE, admins included — six dead entries
 # mixed in with working modules was a large part of why the menu felt confusing.

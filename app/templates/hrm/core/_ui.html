@@ -1,0 +1,101 @@
+{# HR lane A shared bits. Import with: {% import "hrm/core/_ui.html" as ui with context %} #}
+{% macro style() %}
+<style>
+  .hra input:not([type=checkbox]):not([type=radio]), .hra select, .hra textarea { font-size: 16px; min-height: 40px; width: 100%; }
+  .hra textarea { min-height: 64px; }
+  .hra .btn { min-height: 40px; }
+  .hra .chk { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+  .hra .chk input { width: 20px; height: 20px; }
+  .hra-tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+  .hra-tabs a { white-space: nowrap; min-height: 40px; display: inline-flex; align-items: center; }
+  .hra-kv { display: grid; grid-template-columns: minmax(120px, 34%) 1fr; gap: 8px 16px; margin: 0; }
+  .hra-kv dt { color: var(--muted); font-size: 14px; }
+  .hra-kv dd { margin: 0; overflow-wrap: anywhere; }
+  .hra-steps { list-style: none; margin: 0; padding: 0; }
+  .hra-steps li { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 8px 0; border-bottom: 1px solid var(--line-2); font-size: 14px; }
+  .hra-steps li:last-child { border-bottom: 0; }
+  .hra-act { display: flex; flex-direction: column; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--line-2); }
+  .hra-act:last-child { border-bottom: 0; }
+  .hra-act .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .hra-act .acts .btn { flex: 1 1 140px; justify-content: center; }
+  .hra-blocked { border: 1px solid var(--warn); padding: 10px 14px; background: var(--panel-2); border-radius: 8px; font-size: 14px; }
+  .hra-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .hra-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 112px;
+              padding: 16px 10px; text-align: center; border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
+              color: inherit; text-decoration: none; font-weight: 600; font-size: 16px; }
+  .hra-tile:hover, .hra-tile:focus-visible { border-color: var(--accent, var(--line)); }
+  .hra-tile .ico { width: 30px; height: 30px; }
+  .hra-easy { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+  .hra-easy .hra-tile { min-height: 140px; font-size: 20px; }
+  .hra-easy .hra-tile .ico { width: 44px; height: 44px; }
+  .hra-tree ul { list-style: none; margin: 0; padding-inline-start: 18px; border-inline-start: 1px solid var(--line-2); }
+  .hra-tree > ul { padding-inline-start: 0; border: 0; }
+  .hra-tree li { padding: 6px 0; }
+  .hra-bar { height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; }
+  .hra-bar > span { display: block; height: 100%; background: var(--accent, #2563eb); }
+  @media (max-width: 767.98px) {
+    .hra-kv { grid-template-columns: 1fr; gap: 2px; }
+    .hra-kv dd { margin-bottom: 8px; }
+    .hra-tiles { grid-template-columns: repeat(2, 1fr); }
+    .hra .page-head .btn { flex: 1 1 auto; justify-content: center; }
+  }
+</style>
+{% endmacro %}
+
+{% macro step_key(process_key) %}{{ {'p21_employee_file': 'hrm.core.step.', 'p24_job_change': 'hrm.chg.step.', 'p25_exit': 'hrm.exit.step.'}.get(process_key, 'hrm.core.step.') }}{% endmacro %}
+
+{% macro status(prefix, value) %}<span class="tag" data-i18n="{{ prefix }}{{ value }}">{{ (value or '—')|replace('_', ' ')|capitalize }}</span>{% endmacro %}
+
+{# workflow panel: where the record is, what I can do now, and the trail #}
+{% macro wf(panel, next_url) %}
+{% if panel %}
+{% set st = panel.state %}
+{% set pfx = step_key(st.process_key) %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.core.wf.title">Workflow</h3>
+    <span class="tag" data-i18n="hrm.core.wf.st_{{ st.status }}">{{ st.status|capitalize }}</span></div>
+  <div class="panel-pad">
+    {% if st.open_tasks %}
+    <div class="muted" style="font-size:14px"><span data-i18n="hrm.core.wf.now">Now at</span>:
+      {% for t in st.open_tasks %}<b data-i18n="{{ pfx }}{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</b>{{ ', ' if not loop.last }}{% endfor %}</div>
+    {% endif %}
+    {% for t in panel.mine %}
+    <form class="hra-act" method="post" action="{{ url_for('hrm_core.act', task_id=t.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="next" value="{{ next_url }}">
+      <b><span data-i18n="hrm.core.wf.your_step">Your step</span>: <span data-i18n="{{ pfx }}{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</span></b>
+      <div class="muted" style="font-size:14px" data-i18n="{{ pfx }}help.{{ t.step_key }}"></div>
+      {% for k in t.sets %}
+      <input type="hidden" name="sets" value="{{ k }}">
+      <label class="chk"><input type="checkbox" name="{{ k }}" value="1">
+        <span data-i18n="hrm.flag.{{ k }}">{{ k|replace('_', ' ')|capitalize }}</span></label>
+      {% endfor %}
+      <textarea name="reason" rows="2" maxlength="1000" aria-label="Reason" data-i18n-ph="{{ 'hrm.core.wf.reason_ph' if t.can_reject else 'hrm.core.wf.note_ph' }}" placeholder="{{ 'Note (required to reject)' if t.can_reject else 'Note (optional)' }}"></textarea>
+      <div class="acts">
+        <button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="{{ 'hrm.core.wf.approve' if t.kind == 'decision' else 'hrm.core.wf.done' }}">{{ 'Approve' if t.kind == 'decision' else 'Mark done' }}</button>
+        {% if t.can_reject %}<button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="{{ 'hrm.core.wf.reject' if t.kind == 'decision' else 'hrm.core.wf.send_back' }}">{{ 'Reject' if t.kind == 'decision' else 'Send back' }}</button>{% endif %}
+      </div>
+    </form>
+    {% endfor %}
+    <details class="mt-4"><summary class="muted" style="min-height:40px;display:flex;align-items:center" data-i18n="hrm.core.wf.trail">History</summary>
+      <ul class="hra-steps">
+        {% for h in panel.history %}
+        <li><span>{{ h.at|lt }}</span>
+          <b>{% if h.to_step and h.to_step != 'end' %}<span data-i18n="{{ pfx }}{{ h.to_step }}">{{ h.to_step|replace('_', ' ')|capitalize }}</span>{% else %}{{ h.action }}{% endif %}</b>
+          <span class="muted">{{ h.actor or '' }}</span>{% if h.reason %}<span>“{{ h.reason }}”</span>{% endif %}</li>
+        {% endfor %}
+      </ul>
+    </details>
+  </div>
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro emp_head(emp, sub_key=None, sub_text=None) %}
+<div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1>{{ emp.display_name or emp.employee_name }}</h1>
+  <div class="sub">{{ emp.employee_code }}{% if emp.dept %} · {{ emp.dept }}{% endif %}{% if emp.job %} · {{ emp.job }}{% endif %}
+    · {{ status('hrm.core.st.', emp.status) }}</div>
+</div>
+{% endmacro %}

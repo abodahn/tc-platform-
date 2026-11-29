@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Lifecycle rules{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.core.rules.title">Lifecycle rules</h1>
+  <div class="sub" data-i18n="hrm.core.rules.sub">The numbers the job-change and end-of-service workflows use. Values marked as needing confirmation are placeholders until HR / Finance / Legal confirm them.</div>
+</div></div>
+<form method="post" class="panel">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="panel-head"><h3 data-i18n="hrm.core.rules.change">Job change (P2.4)</h3></div>
+  <div class="panel-pad">
+    <div class="field"><label data-i18n="hrm.core.rules.threshold">A raise above this percent also needs the Factory Manager</label>
+      <input name="p24_fm_threshold_pct" inputmode="decimal" dir="ltr" value="{{ st.p24_fm_threshold_pct or '' }}" style="max-width:220px"></div>
+    <p class="muted" style="font-size:14px" data-i18n="hrm.core.rules.threshold_note">A transfer without a pay change always stops at the HR Manager (owner decision).</p>
+  </div>
+  <div class="panel-head"><h3 data-i18n="hrm.core.rules.exit">End of service (P2.5)</h3>
+    {% if st.p25_rules_status == 'confirmed' %}<span class="tag" data-i18n="hrm.core.rules.confirmed">Confirmed</span>{% else %}<span class="tag" data-i18n="hrm.core.rules.blocked">Needs confirmation</span>{% endif %}</div>
+  <div class="panel-pad">
+    {% if st.p25_rules_status != 'confirmed' %}<p class="hra-blocked" data-i18n="hrm.core.rules.blocked_note">BLOCKED: the notice period and the settlement formulas are not confirmed by Legal / Finance. Until they are, exits show the days only and no notice deduction or end-of-service amount is calculated.</p>{% endif %}
+    <div class="grid cols-2">
+      <div class="field"><label data-i18n="hrm.core.rules.notice_days">Notice period (days)</label><input name="p25_notice_days" inputmode="numeric" dir="ltr" value="{{ st.p25_notice_days or '' }}"></div>
+      <div class="field"><label data-i18n="hrm.core.rules.effective">Effective from</label><input type="date" name="p25_notice_effective_from" value="{{ st.p25_notice_effective_from or '' }}"></div>
+    </div>
+    <label class="chk mt-4"><input type="checkbox" name="confirm" value="1"> <span data-i18n="hrm.core.rules.confirm">I confirm this notice period was approved by Legal / Finance</span></label>
+    {% if st.p25_rules_confirmed_by %}<p class="muted" style="font-size:14px"><span data-i18n="hrm.core.rules.by">Confirmed by</span>: {{ st.p25_rules_confirmed_by }}</p>{% endif %}
+  </div>
+  <div class="panel-head"><h3 data-i18n="hrm.core.ctr.title">Contracts</h3></div>
+  <div class="panel-pad">
+    <div class="field"><label data-i18n="hrm.core.rules.reminder">Remind HR this many days before a contract ends</label>
+      <input name="contract_reminder_days" inputmode="numeric" dir="ltr" value="{{ st.contract_reminder_days or '' }}" style="max-width:220px"></div>
+  </div>
+  <div class="panel-head"><h3 data-i18n="hrm.core.rules.letters">Self-service letters</h3>
+    {% if st.letter_salary_amounts != 'yes' %}<span class="tag" data-i18n="hrm.core.rules.blocked">Needs confirmation</span>{% endif %}</div>
+  <div class="panel-pad">
+    <label class="chk"><input type="checkbox" name="letter_salary_amounts" value="yes" {{ 'checked' if st.letter_salary_amounts == 'yes' }}> <span data-i18n="hrm.core.rules.letter_amounts">The salary certificate shows the basic salary (HR policy)</span></label>
+    <p class="muted" style="font-size:14px" data-i18n="hrm.core.rules.letter_amounts_note">Off: the certificate says Payroll confirms the amount on request.</p>
+    <button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.core.c.save">Save</button>
+  </div>
+</form>
+</div>
+{% endblock %}

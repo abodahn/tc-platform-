@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}{{ 'Resign' if self_service else 'Start an exit' }}{% endblock %}
+{% set back_parent = url_for('hrm_core.me') if self_service else url_for('hrm_exit.exits') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.exit.title">End of service</div>
+  <h1 data-i18n="{{ 'hrm.exit.resign' if self_service else 'hrm.exit.new' }}">{{ 'Resign' if self_service else 'Start an exit' }}</h1>
+  <div class="sub" data-i18n="{{ 'hrm.exit.resign_sub' if self_service else 'hrm.exit.new_sub' }}">{{ 'Your manager confirms your last working day; then each department clears you and HR prepares your final settlement.' if self_service else 'Opens the clearance with every department and the final settlement.' }}</div>
+</div></div>
+
+{% if self_service and mine %}
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.exit.mine">My exit requests</h3></div><div class="panel-pad">
+  {% for m in mine %}<div class="flex gap center wrap" style="min-height:40px;justify-content:space-between"><a href="{{ url_for('hrm_exit.exit_detail', xid=m.id) }}" dir="ltr">{{ m.reference }}</a><span>{{ m.lwd }}</span>{{ ui.status('hrm.exit.st.', m.status) }}</div>{% endfor %}
+</div></div>
+{% endif %}
+
+{% if not (self_service and mine and mine[0].status in ('in_progress', 'approved')) %}
+<form method="post" class="panel mt-4">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="panel-pad">
+    <div class="grid cols-2">
+      {% if not self_service %}
+      <div class="field"><label for="employee_id" data-i18n="hrm.chg.employee">Employee</label>
+        <select id="employee_id" name="employee_id" required><option value="">—</option>
+          {% for c in choices %}<option value="{{ c.id }}" {{ 'selected' if (form.get('employee_id') or pre)|string == c.id|string }}>{{ c.employee_code }} — {{ c.display_name }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="kind" data-i18n="hrm.exit.kind">Type</label>
+        <select id="kind" name="kind" required>{% for k in kinds %}<option value="{{ k }}" {{ 'selected' if form.get('kind') == k }} data-i18n="hrm.exit.k.{{ k }}">{{ k }}</option>{% endfor %}</select></div>
+      {% endif %}
+      {% if not self_service %}<div class="field"><label for="nd" data-i18n="hrm.exit.notice_date">Notice given on</label><input id="nd" type="date" name="notice_date" value="{{ form.get('notice_date', '') }}"></div>{% endif %}
+      <div class="field"><label for="lwd" data-i18n="hrm.exit.lwd">Last working day</label><input id="lwd" type="date" name="lwd" required value="{{ form.get('lwd', '') }}"></div>
+    </div>
+    <p class="hra-blocked mt-4">{% if rule.status == 'confirmed' and rule.days is not none %}<span data-i18n="hrm.exit.notice_rule">Notice period (days)</span>: <b>{{ rule.days }}</b>{% else %}<span data-i18n="hrm.exit.notice_blocked">The notice period is not confirmed yet (needs HR / Legal). Any notice deduction is decided at settlement.</span>{% endif %}</p>
+    <div class="field mt-4"><label for="reason" data-i18n="hrm.chg.reason">Why</label><textarea id="reason" name="reason" maxlength="500">{{ form.get('reason', '') }}</textarea></div>
+    <div class="flex gap wrap mt-4">
+      <button class="btn btn-primary btn-sm" data-i18n="{{ 'hrm.exit.resign_submit' if self_service else 'hrm.exit.open' }}">{{ 'Submit my resignation' if self_service else 'Open the exit' }}</button>
+      <a class="btn btn-ghost btn-sm" href="{{ back_parent }}" data-i18n="hrm.core.c.cancel">Cancel</a>
+    </div>
+  </div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

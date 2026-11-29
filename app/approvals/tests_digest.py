@@ -233,7 +233,8 @@ def run():
         S._sweeps = real
         ok("the real pass includes the digest and the overdue sweeps",
            [n for n, _ in S._sweeps()] == ["escalations", "aging_alerts", "quote_wait",
-                                          "overdue_deliveries", "weekly_digest", "market_checks"])
+                                          "overdue_deliveries", "weekly_digest", "market_checks",
+                                          "hrm_lifecycle"])      # HR lane A
 
         # ---------------- schedule boundary ----------------
         print("schedule")

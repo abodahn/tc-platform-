@@ -92,8 +92,10 @@ PROCESSES = {
         S("open_file", "role:hr_personnel", "master_data", sla_hours=24),
         S("master_data", "role:hr_personnel", "docs_check"),
         S("docs_check", "role:hr_personnel", "it_account", on_reject="goto:missing_docs"),
-        S("missing_docs", "subject_employee", "master_data"),
-        S("it_account", "role:it_onboarding", "pm_approval"),
+        # the new hire rarely has an account yet: Personnel collects the papers then
+        S("missing_docs", "subject_employee", "master_data", fallback_role="hr_personnel"),
+        # lane A: IT records fingerprint / card; a linked account is required unless ticked 'no system account'
+        S("it_account", "role:it_onboarding", "pm_approval", sets=["no_account"]),
         S("pm_approval", "role:hr_personnel_manager", "social_insurance", "decision", "goto:master_data"),
         S("social_insurance", "role:hr_personnel", "end", end_status="activated"),
     ]},
@@ -128,10 +130,22 @@ PROCESSES = {
           condition="above_threshold", requires_signature=True),
         S("update_record", "role:hr_personnel", "end", end_status="changed"),
     ]},
-    # 2.5 End of service — subject = the employee
-    "p25_exit": {"version": 1, "title": "End of service", "start": "confirm_lwd", "steps": [
+    # 2.5 End of service — subject = the exit case (context employee_id). v2 (lane A):
+    # the deck's "notify departments" is a parallel sign-off, one task per area
+    # (app/hrm/exit: each task clears its checklist item, or marks it not applicable).
+    "p25_exit": {"version": 2, "title": "End of service", "start": "confirm_lwd", "steps": [
         S("confirm_lwd", HM, "clearance"),
-        S("clearance", "role:hr_personnel", "notice_deduction", sets=["notice_served"]),
+        S("clearance", "role:hr_personnel", "clr_it", sets=["notice_served"]),
+        S("clr_it", "role:it_onboarding", "notice_deduction", parallel_group="clearance_depts",
+          sets=["not_applicable"]),
+        S("clr_assets", "role:hr_personnel", "notice_deduction", parallel_group="clearance_depts",
+          sets=["not_applicable"]),
+        S("clr_finance", "role:finance_payroll", "notice_deduction", parallel_group="clearance_depts",
+          sets=["not_applicable"]),
+        S("clr_production", HM, "notice_deduction", parallel_group="clearance_depts",
+          sets=["not_applicable"]),
+        S("clr_hr", "role:hr_personnel", "notice_deduction", parallel_group="clearance_depts",
+          sets=["not_applicable"]),
         S("notice_deduction", "role:finance_payroll", "settlement", condition="not_notice_served"),
         S("settlement", "role:finance_payroll", "assets_access"),
         S("assets_access", "role:hr_personnel", "hr_manager"),

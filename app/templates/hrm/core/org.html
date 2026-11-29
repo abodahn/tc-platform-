@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Organisation chart{% endblock %}
+{% set back_parent = url_for('hrm_core.me') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% macro node(d) %}
+<li><details open><summary style="min-height:40px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;cursor:pointer">
+  <b>{{ d.label }}</b><span class="badge-count">{{ d.count }}</span>
+  {% if d.head_name %}<span class="muted" style="font-size:14px"><span data-i18n="hrm.core.org.head">Head</span>: {{ d.head_name }}</span>{% endif %}</summary>
+  {% if d.sections or d.children %}<ul>
+    {% for s in d.sections %}<li class="flex gap center" style="min-height:36px"><span>{{ s.label }}</span><span class="muted">{{ s.count }}</span></li>{% endfor %}
+    {% for c in d.children %}{{ node(c) }}{% endfor %}
+  </ul>{% endif %}
+</details></li>
+{% endmacro %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.core.org.title">Organisation chart</h1>
+  <div class="sub"><span data-i18n="hrm.core.org.sub">Departments, their sections and the number of active people in each.</span> <b>{{ tree.total }}</b></div>
+</div></div>
+<div class="panel"><div class="panel-pad hra-tree">
+  <ul>{% for d in tree.roots %}{{ node(d) }}{% else %}<li class="muted" data-i18n="hrm.core.org.empty">No departments are set up yet.</li>{% endfor %}</ul>
+  {% if tree.unassigned %}<p class="muted mt-4"><span data-i18n="hrm.core.org.unassigned">Without a department</span>: {{ tree.unassigned }}</p>{% endif %}
+</div></div>
+</div>
+{% endblock %}

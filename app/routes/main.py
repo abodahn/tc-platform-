@@ -1332,6 +1332,14 @@ def search():
                   lambda r: {"type": "department", "name": r["name_en"], "sub": "HR department",
                              "url": url_for("hrm.settings_org", kind="departments", edit=r["id"])
                              if user_has_permission(user, "hrm_core_manage") else url_for("hrm.hub")})
+        # --- HR lane A: employees (in scope), job changes, exits ---
+        if not proc_only:
+            try:
+                from app.hrm.core import services as _hra
+                results.extend(_hra.search_entities(user, q, user.get("lang_pref") or "en"))
+            except Exception:
+                pass
+        # --- end HR lane A ---
         if user_has_permission(user, "cmp_view"):
             _scan("SELECT id,ref,scheme,site FROM cmp_audits ORDER BY id DESC LIMIT 200",
                   lambda r: f"{r['ref']} {r['scheme']} {r['site'] or ''}",
@@ -1540,6 +1548,13 @@ def my_work():
         data["hrm_tasks"] = hrm_wf.pending_for(user)[:10]
     except Exception:
         pass
+    # --- HR lane A: contracts expiring, files being opened, open exits ---
+    try:
+        from app.hrm.core import services as _hra
+        data["hra_items"] = _hra.my_work_items(user)
+    except Exception:
+        data["hra_items"] = []
+    # --- end HR lane A ---
 
     # Compliance: corrective actions that are open past their due date, and
     # certificates about to lapse — both are "act now or a shipment is at risk".
