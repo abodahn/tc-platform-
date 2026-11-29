@@ -30,6 +30,7 @@ def _app():
     import config
     config.Config.DB_PATH = os.path.join(tempfile.mkdtemp(prefix="notifown_"), "n.db")
     config.Config.DATABASE_URL = ""
+    config.Config.MUTED_SYSTEMS = set()            # section E mutes on purpose
     os.environ.pop("DATABASE_URL", None)
     from app import create_app
     from app.approvals import services as _whs
@@ -283,6 +284,44 @@ def run():
         assert got == ["2026-01-15 23:45:00", "2026-01-15 23:30:00"], got
         from app.timefmt import local
         assert local(got[1]) == "2026-01-16 01:30:00 CLT"                      # next Cairo day
+
+        # ---- E: a muted system (run locally by the owner) raises, pulls and emails nothing ----
+        from config import Config as _C
+        from app.services import alerts as _alerts
+        _C.MUTED_SYSTEMS = {"monitoring", "tzsys"}
+        try:
+            notify.sync_health_notifications(sysrow, {"monitoring": {"status": "offline"}}, force=True)
+            assert not [t for t in unread("no.it") if "Monitoring" in t]            # no new offline alert
+            _C.MUTED_SYSTEMS = set()
+            notify.sync_health_notifications(sysrow, {"monitoring": {"status": "offline"}}, force=True)
+            assert [t for t in unread("no.it") if "Monitoring" in t]                # raised while unmuted
+            _C.MUTED_SYSTEMS = {"monitoring", "tzsys"}
+            notify.sync_health_notifications(sysrow, {"monitoring": {"status": "offline"}}, force=True)
+            assert not [t for t in unread("no.it") if "Monitoring" in t]            # muting clears it
+            r = c.execute("SELECT alerted FROM notifications WHERE module='monitoring' "
+                          "ORDER BY id DESC LIMIT 1").fetchone()
+            assert r["alerted"] == 1                                               # and it never emails
+            notify.requests.get = lambda url, timeout=None: (_ for _ in ()).throw(AssertionError(url))
+            assert notify.sync_system_notifications([row], force=True) == 0        # nothing pulled
+            notify.requests.get = real_get
+            c.execute("INSERT INTO notifications (severity, module, title, message, created_at) "
+                      "VALUES ('critical', 'tzsys', 'queued', 'x', ?)", (now,))
+            c.execute("INSERT INTO notifications (severity, module, title, message, created_at) "
+                      "VALUES ('critical', 'warehouse', 'real one', 'x', ?)", (now,))
+            c.commit()
+            sent_titles = []
+            real_ext, real_hook = _alerts.notify_external, _C.ALERT_WEBHOOK_URL
+            _alerts.notify_external = lambda d: sent_titles.append(d["title"]) or True
+            _C.ALERT_WEBHOOK_URL = "http://hook.invalid"
+            try:
+                _alerts.dispatch_pending_alerts()
+            finally:
+                _alerts.notify_external, _C.ALERT_WEBHOOK_URL = real_ext, real_hook
+            assert "real one" in sent_titles and "queued" not in sent_titles, sent_titles
+            assert c.execute("SELECT alerted FROM notifications WHERE title='queued'").fetchone()["alerted"] == 1
+        finally:
+            notify.requests.get = real_get
+            _C.MUTED_SYSTEMS = set()
         c.close()
     print("tests_notifown: all checks passed")
 

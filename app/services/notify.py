@@ -12,6 +12,7 @@ import requests
 
 from app.db import get_db, utcnow
 from app.timefmt import TZ
+from config import Config
 
 _MARKER = "System offline:"  # title prefix used to find/dedupe auto-notifications
 
@@ -53,6 +54,12 @@ def sync_health_notifications(system_rows, statuses, force=False):
             if not row["is_integrated"]:
                 continue
             key = row["key"]
+            if key in Config.MUTED_SYSTEMS:
+                # muted: clear any offline alert it already raised, and never email it
+                conn.execute("UPDATE notifications SET is_read=1, alerted=1 WHERE module=? "
+                             "AND severity='critical' AND title LIKE ? AND is_read=0",
+                             (key, _MARKER + "%"))
+                continue
             status = (statuses.get(key) or {}).get("status")
             existing = conn.execute(
                 "SELECT id FROM notifications WHERE module=? AND severity='critical' "
@@ -118,6 +125,8 @@ def sync_system_notifications(system_rows, timeout=2.5, force=False):
         except Exception:
             continue
         key = row["key"]
+        if key in Config.MUTED_SYSTEMS:
+            continue
         name = row["name_en"] or key
         url = str(row["base_url"]).rstrip("/") + "/api/integration/notifications"
         try:

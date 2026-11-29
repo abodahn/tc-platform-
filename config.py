@@ -145,6 +145,10 @@ class Config:
     ALERT_WEBHOOK_URL = (os.getenv("TC_ALERT_WEBHOOK_URL", "") or "").strip()
     # Only alert at/above this severity (info < warning < critical).
     ALERT_MIN_SEVERITY = (os.getenv("TC_ALERT_MIN_SEVERITY", "critical") or "critical").strip().lower()
+    # Systems the owner runs locally for now (2026-11-29): the cloud cannot reach them,
+    # so they raise no "offline" alert, pull nothing into the bell and send no email.
+    # Set TC_MUTED_SYSTEMS="" (empty) to unmute all, e.g. on the on-prem copy.
+    MUTED_SYSTEMS = {k.strip() for k in os.getenv("TC_MUTED_SYSTEMS", "itsm,monitoring").split(",") if k.strip()}
     # Sentry error tracking (optional). Set TC_SENTRY_DSN to enable.
     SENTRY_DSN = (os.getenv("TC_SENTRY_DSN", "") or "").strip()
     # Public URL of the platform (used in alert emails so links are clickable).

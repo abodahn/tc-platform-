@@ -191,6 +191,9 @@ def dispatch_pending_alerts() -> int:
             f"WHERE alerted = 0 AND severity IN ({placeholders}) "
             f"ORDER BY id DESC LIMIT 20", tuple(sevs)).fetchall()
         for r in rows:
+            if (r["module"] or "") in Config.MUTED_SYSTEMS:   # a muted system never emails
+                conn.execute("UPDATE notifications SET alerted = 1 WHERE id = ?", (r["id"],))
+                continue
             ok = notify_external({"severity": r["severity"], "module": r["module"],
                                   "title": r["title"], "message": r["message"]})
             # mark as handled regardless, so we don't spam on transient failures
