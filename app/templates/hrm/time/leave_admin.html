@@ -1,0 +1,216 @@
+{% extends "base.html" %}
+{% from "hrm/time/_m.html" import css, tag, csrf, blocked, lname %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Leave administration{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ css() }}{{ lv_head('hrt-rules', 'hrt-ledger') }}{% endblock %}
+{% block content %}
+<div class="hrt">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.time.nav.leave_admin">Leave administration</h1>
+    <div class="sub" data-i18n="hrm.leave.adm.sub">Leave types, entitlement by service, the work calendar and public holidays, and the leave ledger every balance comes from.</div>
+  </div>
+</div>
+
+{% if all_types|selectattr('status', 'ne', 'confirmed')|list or rules|selectattr('status', 'ne', 'confirmed')|list %}
+{{ blocked('hrm.leave.adm.blocked', 'The Egyptian leave types, day counts and entitlement days here are placeholders. Nothing blocked is used until an HR manager confirms it.') }}
+{% endif %}
+
+<div class="tabs" role="tablist">
+  {% for t, label in [('types', 'Leave types'), ('rules', 'Entitlement rules'), ('calendar', 'Calendar & holidays'), ('accrual', 'Yearly accrual'), ('ledger', 'Ledger')] %}
+  <a role="tab" class="{{ 'on' if tab == t }}" aria-selected="{{ 'true' if tab == t else 'false' }}" href="{{ url_for('hrm_time.leave_admin', tab=t) }}" data-i18n="hrm.leave.adm.tab_{{ t }}">{{ label }}</a>
+  {% endfor %}
+</div>
+
+{% if tab == 'types' %}
+<div class="panel">
+  <div class="panel-pad">
+    {% for t in all_types %}
+    <details class="more" style="border-bottom:1px solid var(--line-2)">
+      <summary>{{ lname(t) }}&nbsp;{{ tag('hrm.time.blk', t.status) }}{% if not t.active %}&nbsp;<span class="tag" data-i18n="hrm.time.inactive">Inactive</span>{% endif %}</summary>
+      <form method="post" action="{{ url_for('hrm_time.leave_type_save') }}" style="padding-bottom:14px">{{ csrf() }}
+        <input type="hidden" name="id" value="{{ t.id }}">
+        <div class="forms">
+          <div class="field"><label data-i18n="hrm.time.ros.name_ar">Name (Arabic)</label><input name="name_ar" dir="rtl" maxlength="80" value="{{ t.name_ar or '' }}"></div>
+          <div class="field"><label data-i18n="hrm.time.ros.name_tr">Name (Turkish)</label><input name="name_tr" maxlength="80" value="{{ t.name_tr or '' }}"></div>
+          <div class="field"><label data-i18n="hrm.leave.adm.basis">Counts</label><select name="count_basis">
+            <option value="working" {{ 'selected' if t.count_basis == 'working' }} data-i18n="hrm.leave.adm.working">Working days</option>
+            <option value="calendar" {{ 'selected' if t.count_basis == 'calendar' }} data-i18n="hrm.leave.adm.calendar">Calendar days</option></select></div>
+          <div class="field"><label data-i18n="hrm.leave.adm.max">Most days per request</label><input name="max_days_per_request" inputmode="decimal" maxlength="10" value="{{ t.max_days_per_request or '' }}" data-i18n-ph="hrm.time.set.unset" placeholder="Not set"></div>
+          <div class="field"><label data-i18n="hrm.leave.adm.carry">Carry to next year (days)</label><input name="carry_max_days" inputmode="decimal" maxlength="10" value="{{ t.carry_max_days or '' }}" data-i18n-ph="hrm.time.set.unset" placeholder="Not set"></div>
+          <div class="field"><label class="flex gap center"><input type="checkbox" name="is_paid" value="1" {{ 'checked' if t.is_paid }}> <span data-i18n="hrm.leave.adm.paid">Paid</span></label>
+            <label class="flex gap center"><input type="checkbox" name="balance_tracked" value="1" {{ 'checked' if t.balance_tracked }}> <span data-i18n="hrm.leave.adm.tracked">Uses a balance</span></label>
+            <label class="flex gap center"><input type="checkbox" name="requires_document" value="1" {{ 'checked' if t.requires_document }}> <span data-i18n="hrm.leave.adm.document">Needs a document</span></label></div>
+          <div class="field"><label data-i18n="hrm.time.col.status">Status</label><select name="active">
+            <option value="1" data-i18n="hrm.time.active">Active</option><option value="0" {{ 'selected' if not t.active }} data-i18n="hrm.time.inactive">Inactive</option></select></div>
+        </div>
+        <div class="acts">{% if can_manage %}<button class="btn btn-ghost btn-sm" data-i18n="hrm.time.save">Save</button>{% endif %}
+          {% if can_approve and t.status != 'confirmed' %}<button class="btn btn-primary btn-sm" name="confirm" value="1" data-i18n="hrm.time.confirm">Confirm (HR manager)</button>{% endif %}</div>
+        {% if t.confirmed_by %}<p class="muted-s"><span data-i18n="hrm.leave.adm.confirmed_by">Confirmed by</span> {{ t.confirmed_by }} · {{ t.confirmed_at|lt }}</p>{% endif %}
+      </form>
+    </details>
+    {% endfor %}
+    <p class="muted-s" data-i18n="hrm.leave.adm.types_note">Saving a type puts it back to “needs confirmation”.</p>
+  </div>
+</div>
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.leave.adm.hr_days">Leave that also needs HR</h3></div>
+  <form class="panel-pad" method="post" action="{{ url_for('hrm_time.settings_save') }}">{{ csrf() }}<input type="hidden" name="back" value="leave_admin">
+    <div class="forms"><div class="field"><label for="hd" data-i18n="hrm.leave.adm.hr_days_l">Requests longer than (days) go to the HR manager after the direct manager</label>
+      <input id="hd" name="time.leave_hr_days" inputmode="decimal" maxlength="10" value="{{ st.get('time.leave_hr_days') or '' }}" data-i18n-ph="hrm.time.set.unset" placeholder="Not set" {{ 'disabled' if not (can_manage or can_approve) }}></div></div>
+    {% if can_manage or can_approve %}<div class="acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.time.save">Save</button></div>{% endif %}
+    <p class="muted-s" data-i18n="hrm.leave.adm.hr_days_n">Empty: the direct manager's decision is final.</p>
+  </form>
+</div>
+
+{% elif tab == 'rules' %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.leave.adm.tab_rules">Entitlement rules</h3><span class="badge-count">{{ rules|length }}</span></div>
+  {% if rules %}{{ lv_bar('hrt-rules', saved=False) }}{% endif %}
+  <div class="panel-pad">
+    <table class="tbl" data-lv-key="hrt-rules">
+      <thead><tr><th data-i18n="hrm.time.col.type">Type</th><th data-i18n="hrm.leave.adm.service">Service (months)</th>
+        <th data-i18n="hrm.time.col.days">Days</th><th data-i18n="hrm.leave.adm.effective">In force</th><th data-i18n="hrm.time.col.status">Status</th><th data-lv-label="Action"></th></tr></thead>
+      <tbody>
+      {% for r in rules %}
+      <tr><td data-lv-primary>{{ lname(types.get(r.leave_type), r.leave_type) }}</td>
+        <td>{{ r.min_service_months }} – {{ r.max_service_months if r.max_service_months is not none else '∞' }}</td>
+        <td>{{ r.days|replace('.000', '') }}</td><td>{{ r.effective_from }}{% if r.effective_to %} → {{ r.effective_to }}{% endif %}</td>
+        <td>{{ tag('hrm.time.blk', r.status) }}</td>
+        <td><form method="post" action="{{ url_for('hrm_time.leave_rule_save') }}" class="acts">{{ csrf() }}<input type="hidden" name="id" value="{{ r.id }}">
+          {% if can_approve and r.status != 'confirmed' and not r.effective_to %}<button class="btn btn-primary btn-sm" name="confirm" value="1" data-i18n="hrm.time.confirm">Confirm (HR manager)</button>{% endif %}
+          {% if can_manage and not r.effective_to %}<button class="btn btn-ghost btn-sm" name="delete" value="1" data-i18n="hrm.leave.adm.end_rule">End</button>{% endif %}</form></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="muted-s" data-i18n="hrm.leave.adm.rules_note">The narrowest band that covers an employee's service on 1 January (or the hire date) applies. Only confirmed rules are posted.</p>
+    {% if can_manage %}
+    <form method="post" action="{{ url_for('hrm_time.leave_rule_save') }}" class="mt-4">{{ csrf() }}
+      <div class="forms">
+        <div class="field"><label for="r-t" data-i18n="hrm.time.col.type">Type</label><select id="r-t" name="leave_type">{% for t in all_types if t.balance_tracked %}<option value="{{ t.code }}">{{ t.name_en }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="r-lo" data-i18n="hrm.leave.adm.min_m">From month of service</label><input id="r-lo" type="number" min="0" name="min_service_months" value="0" required></div>
+        <div class="field"><label for="r-hi" data-i18n="hrm.leave.adm.max_m">Up to month (empty = no end)</label><input id="r-hi" type="number" min="1" name="max_service_months"></div>
+        <div class="field"><label for="r-d" data-i18n="hrm.time.col.days">Days</label><input id="r-d" name="days" inputmode="decimal" maxlength="10" required></div>
+        <div class="field"><label for="r-e" data-i18n="hrm.leave.adm.effective_from">In force from</label><input id="r-e" type="date" name="effective_from" value="{{ year }}-01-01" required></div>
+      </div>
+      <div class="acts"><button class="btn btn-ghost" data-i18n="hrm.leave.adm.add_rule">Add rule</button></div>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% elif tab == 'calendar' %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.leave.adm.weekend">Weekend</h3>{% if cal %}{{ tag('hrm.time.blk', cal.status) }}{% endif %}</div>
+  {% if cal %}
+  <form class="panel-pad" method="post" action="{{ url_for('hrm_time.calendar_save') }}">{{ csrf() }}
+    {% set wk = (cal.weekend_days or '').split(',') %}
+    <div class="acts">{% for i in range(7) %}<label class="flex gap center" style="min-height:40px"><input type="checkbox" name="weekend" value="{{ i }}" {{ 'checked' if i|string in wk }} {{ 'disabled' if not can_manage }}> <span data-i18n="hrm.time.wd.{{ i }}">{{ ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][i] }}</span></label>{% endfor %}</div>
+    <div class="acts mt-4">{% if can_manage %}<button class="btn btn-ghost btn-sm" name="action" value="weekend" data-i18n="hrm.time.save">Save</button>{% endif %}
+      {% if can_approve and cal.status != 'confirmed' %}<button class="btn btn-primary btn-sm" name="action" value="confirm_calendar" data-i18n="hrm.time.confirm">Confirm (HR manager)</button>{% endif %}</div>
+  </form>
+  {% endif %}
+</div>
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.leave.adm.holidays">Public holidays</h3><span class="badge-count">{{ hols|length }}</span></div>
+  <div class="panel-pad">
+    <ul class="tl">
+    {% for h in hols %}
+      <li><b>{{ h.holiday_date }} · <span data-loc-en="{{ h.name_en }}" data-loc-ar="{{ h.name_ar or h.name_en }}" data-loc-tr="{{ h.name_tr or h.name_en }}">{{ h.name_en }}</span> {{ tag('hrm.time.blk', h.status) }}</b>
+        <form method="post" action="{{ url_for('hrm_time.calendar_save') }}" class="acts">{{ csrf() }}<input type="hidden" name="holiday_id" value="{{ h.id }}">
+          {% if can_approve and h.status != 'confirmed' %}<button class="btn btn-primary btn-sm" name="action" value="holiday_confirm" data-i18n="hrm.time.confirm">Confirm (HR manager)</button>{% endif %}
+          {% if can_manage %}<button class="btn btn-ghost btn-sm" name="action" value="holiday_delete" data-i18n="hrm.leave.adm.remove">Remove</button>{% endif %}</form></li>
+    {% else %}<li class="muted" data-i18n="hrm.leave.adm.no_holidays">No holidays yet.</li>{% endfor %}
+    </ul>
+    <p class="muted-s" data-i18n="hrm.leave.adm.hol_note">Religious holidays move every year — add them once the dates are announced. A blocked holiday is a normal working day.</p>
+    {% if can_manage %}
+    <form method="post" action="{{ url_for('hrm_time.calendar_save') }}" class="mt-4">{{ csrf() }}<input type="hidden" name="action" value="holiday_add">
+      <div class="forms">
+        <div class="field"><label for="h-d" data-i18n="hrm.time.col.date">Date</label><input id="h-d" type="date" name="holiday_date" required></div>
+        <div class="field"><label for="h-n" data-i18n="hrm.time.ros.name_en">Name (English)</label><input id="h-n" name="name_en" maxlength="80" required></div>
+        <div class="field"><label for="h-a" data-i18n="hrm.time.ros.name_ar">Name (Arabic)</label><input id="h-a" name="name_ar" maxlength="80" dir="rtl"></div>
+        <div class="field"><label for="h-t" data-i18n="hrm.time.ros.name_tr">Name (Turkish)</label><input id="h-t" name="name_tr" maxlength="80"></div>
+      </div>
+      <div class="acts"><button class="btn btn-ghost" data-i18n="hrm.leave.adm.add_holiday">Add holiday</button></div>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% elif tab == 'accrual' %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.leave.adm.tab_accrual">Yearly accrual</h3></div>
+  <div class="panel-pad">
+    <p data-i18n="hrm.leave.adm.accrual_note">Posts each employee's confirmed entitlement for the year to the ledger. Running it again posts only what is missing; it never takes days back.</p>
+    {% if can_manage %}
+    <form method="post" action="{{ url_for('hrm_time.accrual_run') }}" class="forms">{{ csrf() }}
+      <div class="field"><label for="ay" data-i18n="hrm.leave.adm.year">Year</label><input id="ay" type="number" name="year" min="2000" max="2100" value="{{ run.year if run else year }}"></div>
+      <div class="field acts"><button class="btn btn-ghost" data-i18n="hrm.leave.adm.preview">Preview</button>
+        {% if run %}<button class="btn btn-primary" name="commit" value="1" data-i18n="hrm.leave.adm.post">Post to the ledger</button>{% endif %}</div>
+    </form>
+    {% endif %}
+    {% if run %}
+    <div class="kpis mt-4">
+      <div class="kpi"><b>{{ run.granted }}</b><span data-i18n="hrm.leave.adm.r_granted">Grants to post</span></div>
+      <div class="kpi"><b>{{ run.days|string|replace('.000', '') }}</b><span data-i18n="hrm.leave.adm.r_days">Days</span></div>
+      <div class="kpi"><b>{{ run.unchanged }}</b><span data-i18n="hrm.leave.adm.r_unchanged">Already posted</span></div>
+      <div class="kpi"><b>{{ run.no_rule }}</b><span data-i18n="hrm.leave.adm.r_no_rule">No confirmed rule</span></div>
+      <div class="kpi"><b>{{ run.blocked_rules }}</b><span data-i18n="hrm.leave.adm.r_blocked">Rules waiting for confirmation</span></div>
+    </div>
+    <ul class="tl mt-4">{% for l in run.lines[:100] %}<li>{{ l.employee.employee_code }} · {{ l.employee.employee_name }} · {{ lname(types.get(l.leave_type), l.leave_type) }} · +{{ l.days|string|replace('.000', '') }}</li>{% endfor %}</ul>
+    {% endif %}
+  </div>
+</div>
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.leave.adm.carry_t">Year-end carry-over</h3></div>
+  <div class="panel-pad">
+    <p data-i18n="hrm.leave.adm.carry_note">Closes a year for one leave type: the remainder is cleared on 31 December and up to the type's carry limit re-opens on 1 January. Refused while the limit is not set.</p>
+    {% if can_manage %}
+    <form method="post" action="{{ url_for('hrm_time.carry_run') }}" class="forms">{{ csrf() }}
+      <div class="field"><label for="cy" data-i18n="hrm.leave.adm.year">Year</label><input id="cy" type="number" name="year" min="2000" max="2100" value="{{ year - 1 }}"></div>
+      <div class="field"><label for="ct" data-i18n="hrm.time.col.type">Type</label><select id="ct" name="leave_type">{% for t in all_types if t.balance_tracked %}<option value="{{ t.code }}">{{ t.name_en }}</option>{% endfor %}</select></div>
+      <div class="field acts"><button class="btn btn-ghost" data-i18n="hrm.leave.adm.preview">Preview</button>
+        <button class="btn btn-primary" name="commit" value="1" data-i18n="hrm.leave.adm.carry_btn">Close the year</button></div>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% else %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.leave.adm.tab_ledger">Ledger</h3></div>
+  <div class="panel-pad">
+    <form method="get" action="{{ url_for('hrm_time.leave_admin') }}" class="forms"><input type="hidden" name="tab" value="ledger">
+      <div class="field"><label for="le" data-i18n="hrm.time.col.employee">Employee</label><select id="le" name="employee_id"><option value=""></option>
+        {% for e in emps %}<option value="{{ e.id }}" {{ 'selected' if e.id == emp_id }}>{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select></div>
+      <div class="field"><button class="btn btn-ghost" data-i18n="hrm.time.show">Show</button></div>
+    </form>
+    {% if emp_id %}
+      {% if ledger %}{{ lv_bar('hrt-ledger', saved=False) }}
+      <table class="tbl" data-lv-key="hrt-ledger">
+        <thead><tr><th data-i18n="hrm.time.col.date">Date</th><th data-i18n="hrm.time.col.type">Type</th><th data-i18n="hrm.leave.adm.entry">Entry</th>
+          <th data-i18n="hrm.time.col.days">Days</th><th data-i18n="hrm.time.col.ref">Ref</th><th data-i18n="hrm.leave.adm.by">By</th></tr></thead>
+        <tbody>{% for l in ledger %}<tr><td data-lv-primary>{{ l.entry_date }}</td><td>{{ lname(types.get(l.leave_type), l.leave_type) }}</td>
+          <td><span data-i18n="hrm.leave.entry.{{ l.entry_kind }}">{{ l.entry_kind }}</span></td><td><bdi dir="ltr">{{ l.days|replace('.000', '') }}</bdi></td>
+          <td>{{ l.ref or '' }}</td><td>{{ l.created_by or '' }}</td></tr>{% endfor %}</tbody>
+      </table>
+      {% else %}<div class="muted" data-i18n="hrm.leave.adm.no_ledger">No ledger entries for this employee.</div>{% endif %}
+      {% if can_manage %}
+      <form method="post" action="{{ url_for('hrm_time.ledger_adjust') }}" class="mt-4">{{ csrf() }}<input type="hidden" name="employee_id" value="{{ emp_id }}">
+        <div class="forms">
+          <div class="field"><label for="a-t" data-i18n="hrm.time.col.type">Type</label><select id="a-t" name="leave_type">{% for t in all_types %}<option value="{{ t.code }}">{{ t.name_en }}</option>{% endfor %}</select></div>
+          <div class="field"><label for="a-n" data-i18n="hrm.leave.adm.adjust_days">Days (+ adds, − removes)</label><input id="a-n" name="days" inputmode="decimal" maxlength="10" required></div>
+          <div class="field"><label for="a-d" data-i18n="hrm.time.col.date">Date</label><input id="a-d" type="date" name="entry_date" value="{{ today.isoformat() }}"></div>
+          <div class="field"><label for="a-r" data-i18n="hrm.time.new.reason">Reason</label><input id="a-r" name="reason" maxlength="200" required></div>
+        </div>
+        <div class="acts"><button class="btn btn-ghost" data-i18n="hrm.leave.adm.adjust">Adjust the balance</button></div>
+      </form>
+      {% endif %}
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+</div>
+{% endblock %}

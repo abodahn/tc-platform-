@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "hrm/time/_m.html" import css, tag, nolink, lname, csrf %}
+{% block title %}New request{% endblock %}
+{% set back_parent = url_for('hrm_time.catalogue') %}
+{% block head %}{{ css() }}{% endblock %}
+{% block content %}
+<div class="hrt">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.time.new.title_{{ kind }}">{{ {'leave': 'Request leave', 'permission': 'Ask for a permission', 'justification': 'Justify an exception'}[kind] }}</h1>
+    <div class="sub" data-i18n="hrm.time.new.sub">Your direct manager decides. If you have no manager on record, HR does.</div>
+  </div>
+</div>
+{% if not emp %}{{ nolink() }}{% else %}
+{% if on_behalf %}<div class="blocked" role="note"><b data-i18n="hrm.time.new.on_behalf">Recorded by T&amp;A for</b> {{ on_behalf.employee_code }} · {{ on_behalf.employee_name }}</div>{% endif %}
+
+<div class="panel">
+  <div class="panel-pad">
+    <div class="tabs" role="tablist">
+      {% for k2 in ('leave', 'permission', 'justification') %}
+      <a role="tab" class="{{ 'on' if k2 == kind }}" aria-selected="{{ 'true' if k2 == kind else 'false' }}"
+         href="{{ url_for('hrm_time.request_new', kind=k2, employee_id=on_behalf.id if on_behalf else None) }}" data-i18n="hrm.leave.kind.{{ k2 }}">{{ k2|capitalize }}</a>
+      {% endfor %}
+    </div>
+    <form method="post" action="{{ url_for('hrm_time.request_new') }}">
+      {{ csrf() }}
+      <input type="hidden" name="kind" value="{{ kind }}">
+      {% if on_behalf %}<input type="hidden" name="employee_id" value="{{ on_behalf.id }}">{% endif %}
+      <div class="forms">
+      {% if kind == 'leave' %}
+        <div class="field"><label for="f-lt" data-i18n="hrm.time.col.type">Type</label>
+          <select id="f-lt" name="leave_type" required>
+          {% for t in leave_types if t.code != 'other' %}
+            <option value="{{ t.code }}" {{ 'selected' if (form.leave_type or leave_type) == t.code }} data-loc-en="{{ t.name_en }}" data-loc-ar="{{ t.name_ar or t.name_en }}" data-loc-tr="{{ t.name_tr or t.name_en }}">{{ t.name_en }}</option>
+          {% endfor %}
+          </select></div>
+        <div class="field"><label for="f-from" data-i18n="hrm.time.col.from">From</label>
+          <input id="f-from" type="date" name="from_date" required value="{{ form.from_date or today.isoformat() }}"></div>
+        <div class="field"><label for="f-to" data-i18n="hrm.time.col.to">To</label>
+          <input id="f-to" type="date" name="to_date" required value="{{ form.to_date or today.isoformat() }}"></div>
+        <div class="field"><label class="flex gap center"><input type="checkbox" name="half_day" value="1" {{ 'checked' if form.half_day }}>
+          <span data-i18n="hrm.time.new.half_day">Half day (one day only)</span></label></div>
+      {% elif kind == 'permission' %}
+        <div class="field"><label for="f-day" data-i18n="hrm.time.col.date">Date</label>
+          <input id="f-day" type="date" name="from_date" required value="{{ form.from_date or today.isoformat() }}"></div>
+        <div class="field"><label for="f-ft" data-i18n="hrm.time.new.from_time">From time</label>
+          <input id="f-ft" type="time" name="from_time" required value="{{ form.from_time }}"></div>
+        <div class="field"><label for="f-tt" data-i18n="hrm.time.new.to_time">To time</label>
+          <input id="f-tt" type="time" name="to_time" required value="{{ form.to_time }}"></div>
+      {% else %}
+        {% if exc %}
+        <input type="hidden" name="exception_id" value="{{ exc.id }}">
+        <div class="field"><label data-i18n="hrm.time.col.exception">Exception</label>
+          <div>{{ exc.work_date }} · {{ tag('hrm.time.exc', exc.kind) }}{% if exc.minutes %} · {{ exc.minutes }} <span data-i18n="hrm.time.min">min</span>{% endif %}</div></div>
+          {% if exc.kind == 'missing_punch' %}
+          <div class="field"><label for="f-ft" data-i18n="hrm.time.new.real_in">Real time in</label>
+            <input id="f-ft" type="time" name="from_time" value="{{ form.from_time }}"></div>
+          <div class="field"><label for="f-tt" data-i18n="hrm.time.new.real_out">Real time out</label>
+            <input id="f-tt" type="time" name="to_time" value="{{ form.to_time }}"></div>
+          {% endif %}
+        {% else %}
+        <p class="muted" data-i18n="hrm.time.new.pick_exception">Open the exception from My attendance and press Justify.</p>
+        {% endif %}
+      {% endif %}
+      </div>
+      {% if kind != 'justification' or exc %}
+      <div class="field"><label for="f-reason" data-i18n="hrm.time.new.reason">Reason</label>
+        <textarea id="f-reason" name="reason" rows="3" maxlength="1000" {{ 'required' if kind != 'leave' }}>{{ form.reason }}</textarea></div>
+      <div class="acts"><button class="btn btn-primary" data-i18n="hrm.time.new.send">Send to my manager</button>
+        <a class="btn btn-ghost" href="{{ url_for('hrm_time.catalogue') }}" data-i18n="hrm.time.cancel">Cancel</a></div>
+      {% endif %}
+    </form>
+  </div>
+</div>
+
+{% if kind == 'leave' and balances %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.leave.me.balances">Balances</h3></div>
+  <div class="panel-pad"><div class="kpis">
+    {% for b in balances %}<div class="kpi"><b>{{ b.remaining|string|replace('.000', '') }}</b><span>{{ lname(b.type) }}</span></div>{% endfor %}
+  </div></div>
+</div>
+{% endif %}
+{% endif %}
+</div>
+{% endblock %}

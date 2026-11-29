@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% from "hrm/time/_m.html" import css, tag, csrf %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Monthly close{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ css() }}{{ lv_head('hrt-totals') }}{% endblock %}
+{% block content %}
+<div class="hrt">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.time.nav.periods">Monthly close</h1>
+    <div class="sub" data-i18n="hrm.time.per.sub">Closing a month rebuilds it, freezes it and hands each employee's totals to payroll. A closed month cannot be reopened here.</div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-pad">
+    <div class="tabs">
+      {% for p in plist %}<a class="{{ 'on' if p.period == sel }}" href="{{ url_for('hrm_time.periods', period=p.period) }}">{{ p.period }}{% if p.closed %} ✓{% endif %}</a>{% endfor %}
+    </div>
+    <h3 style="margin:0 0 6px">{{ sel }} · {{ tag('hrm.time.per', 'closed' if closed else 'open') }}</h3>
+    {% if closed and row %}<p class="muted-s"><span data-i18n="hrm.time.per.closed_by">Closed by</span> {{ row.closed_by or '—' }} · {{ row.closed_at|lt }}</p>{% endif %}
+    {% if not closed %}
+      {% if blockers.not_ended or blockers.pending_requests or blockers.pending_ot %}
+      <div class="blocked" role="note"><b data-i18n="hrm.time.per.cannot">Cannot close yet</b>
+        <ul style="margin:6px 0 0">
+          {% if blockers.not_ended %}<li data-i18n="hrm.time.err.not_ended">The month has not ended yet.</li>{% endif %}
+          {% if blockers.pending_requests %}<li><span data-i18n="hrm.time.err.pending_requests">Requests are still waiting for a decision.</span> ({{ blockers.pending_requests }})</li>{% endif %}
+          {% if blockers.pending_ot %}<li><span data-i18n="hrm.time.err.pending_ot">Overtime is still waiting for a decision.</span> ({{ blockers.pending_ot }})
+            <a href="{{ url_for('hrm_time.overtime', period=sel) }}" data-i18n="hrm.time.nav.overtime">Overtime</a></li>{% endif %}
+        </ul></div>
+      {% elif can_manage %}
+      <form method="post" action="{{ url_for('hrm_time.period_close') }}" class="acts">{{ csrf() }}<input type="hidden" name="period" value="{{ sel }}">
+        <button class="btn btn-primary" data-i18n="hrm.time.per.close">Close and hand to payroll</button></form>
+      {% endif %}
+      <p class="muted-s" data-i18n="hrm.time.per.preview">Totals below are a live preview from the days built so far.</p>
+    {% elif can_export %}
+      <div class="acts"><a class="btn btn-ghost btn-sm" data-file-download href="{{ url_for('hrm_time.period_csv', period=sel) }}" data-i18n="hrm.time.con.export">Export CSV</a></div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.per.totals">Totals per employee</h3><span class="badge-count">{{ rows|length }}</span></div>
+  {% if rows %}{{ lv_bar('hrt-totals', saved=False) }}{% endif %}
+  <div class="panel-pad">
+    {% if rows %}
+    <table class="tbl" data-lv-key="hrt-totals">
+      <thead><tr><th data-i18n="hrm.time.col.employee">Employee</th><th data-i18n="hrm.time.per.worked">Worked days</th>
+        <th data-i18n="hrm.time.per.absent">Absent days</th><th data-i18n="hrm.time.per.unpaid">Unpaid leave days</th>
+        <th data-i18n="hrm.time.col.late">Late (min)</th>
+        {% for c in cats %}<th><span data-i18n="hrm.time.ot.{{ c }}">{{ c }}</span> OT</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for r in rows %}
+      <tr><td data-lv-primary>{{ r.e.employee_code }} · {{ r.e.employee_name }}</td>
+        <td>{{ r.worked_days|string|replace('.000', '') }}</td><td>{{ r.absent_days|string|replace('.000', '') }}</td>
+        <td>{{ r.unpaid_leave_days|string|replace('.000', '') }}</td><td>{{ r.late_minutes }}</td>
+        {% for c in cats %}<td>{{ r.ot_minutes.get(c, 0) }}</td>{% endfor %}</tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if more %}<p class="muted-s" data-i18n="hrm.time.per.more">Showing the first 500 — export for the full list.</p>{% endif %}
+    {% else %}<div class="muted" data-i18n="hrm.time.per.empty">No days built for this month.</div>{% endif %}
+    <p class="muted-s" data-i18n="hrm.time.per.note">OT columns are minutes of approved overtime. Penalties are worked out by payroll from late minutes and absences.</p>
+  </div>
+</div>
+</div>
+{% endblock %}

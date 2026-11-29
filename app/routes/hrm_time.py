@@ -21,7 +21,7 @@ import hmac
 import io
 import json
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_template, request, url_for
 
@@ -285,8 +285,8 @@ def team():
             st = E.settings(conn)
             plan = E.day_plan(conn, t, members)
             leave = E.approved_leave(conn, t, t, set(ids))
-            pun = E.punches_between(conn, E.datetime(t.year, t.month, t.day) - timedelta(hours=12),
-                                    E.datetime(t.year, t.month, t.day) + timedelta(hours=36), set(ids))
+            pun = E.punches_between(conn, datetime(t.year, t.month, t.day) - timedelta(hours=12),
+                                    datetime(t.year, t.month, t.day) + timedelta(hours=36), set(ids))
             perms = E.permissions_on(conn, t)
             for m in members:
                 status, sh = plan[m["id"]]
@@ -355,7 +355,7 @@ def console():
         emps = E.employees(conn)
         closed = E.is_closed(conn, E.period_of(d))
         return render_template("hrm/time/console.html", d=d, counts=counts, excs=excs, days=days, pending=pending,
-                               emps=emps, f_status=status, f_kind=kind, closed=closed,
+                               emps=emps, f_status=status, f_kind=kind, closed=closed, export_from=d - timedelta(days=30),
                                types=_names(ctx["leave_types"]), active="hrm_time_console", **ctx)
     finally:
         conn.close()
@@ -916,19 +916,21 @@ def settings_save():
                          "WHERE key='time.settings_status'", (now, who))
             _audit("hrm_time_settings_confirm", "time.* settings confirmed")
         else:
-            _need(MANAGE)
+            routing_only = {x for x in C.SETTING_KEYS if x in request.form} == {"time.leave_hr_days"}
+            _need(MANAGE, APPROVE) if routing_only else _need(MANAGE)   # the HR routing knob is the HR manager's
             changed = []
             for key in C.SETTING_KEYS:
                 if key == "time.settings_status" or key not in request.form:
                     continue
                 v = (request.form.get(key) or "").strip()[:20]
-                if v and E._num(v) is None:
+                if v and wf._num(v) is None:
                     flash(_err("bad_number"), "error")
                     return redirect(url_for("hrm_time." + back))
                 conn.execute("UPDATE hrm_settings SET value=?, updated_at=?, updated_by=? WHERE key=?", (v, now, who, key))
                 changed.append(f"{key}={v}")
-            conn.execute("UPDATE hrm_settings SET value='blocked', updated_at=?, updated_by=? "
-                         "WHERE key='time.settings_status'", (now, who))
+            if any(not c.startswith("time.leave_hr_days=") for c in changed):   # the routing knob is not a rate
+                conn.execute("UPDATE hrm_settings SET value='blocked', updated_at=?, updated_by=? "
+                             "WHERE key='time.settings_status'", (now, who))
             _audit("hrm_time_settings_save", "; ".join(changed))
         conn.commit()
     finally:
@@ -980,7 +982,7 @@ def period_close():
     try:
         res = E.close_period(conn, p, current_user())
         if res.get("ok"):
-            R.bell_role(conn, "payroll_maker", f"hrm:attclose:{p}", "hrm.time.bell.closed", p,
+            R.bell_role(conn, "payroll_maker", f"hrm:attclose:{p}", "Attendance month closed for payroll", p,
                         url_for("hrm_time.periods", period=p))
             conn.commit()
         else:
@@ -1080,7 +1082,7 @@ def leave_type_save():
         else:
             _need(MANAGE)
             mx, carry = (f.get("max_days_per_request") or "").strip(), (f.get("carry_max_days") or "").strip()
-            if (mx and E._num(mx) is None) or (carry and E._num(carry) is None):
+            if (mx and wf._num(mx) is None) or (carry and wf._num(carry) is None):
                 flash(_err("bad_number"), "error")
                 return _la("types")
             conn.execute("UPDATE hrm_leave_types SET name_ar=?, name_tr=?, is_paid=?, balance_tracked=?, "
@@ -1130,7 +1132,7 @@ def leave_rule_save():
                 lo, hi = -1, None
             d = (f.get("days") or "").strip()
             if (not conn.execute("SELECT id FROM hrm_leave_types WHERE code=?", (lt,)).fetchone() or not ef
-                    or lo < 0 or (hi is not None and hi <= lo) or E._num(d) is None or E._num(d) < 0):
+                    or lo < 0 or (hi is not None and hi <= lo) or wf._num(d) is None or wf._num(d) < 0):
                 flash(_err("bad_rule"), "error")
                 return _la("rules")
             conn.execute("INSERT INTO hrm_leave_rules (leave_type, min_service_months, max_service_months, days, "
@@ -1247,7 +1249,7 @@ def ledger_adjust():
     lt = f.get("leave_type") or ""
     d = E.as_date(f.get("entry_date")) or E.today()
     reason = (f.get("reason") or "").strip()[:200]
-    n = E._num(f.get("days"))
+    n = wf._num(f.get("days"))
     conn = get_db()
     try:
         ok = (conn.execute("SELECT id FROM prob_employees WHERE id=?", (emp,)).fetchone()
@@ -1264,4 +1266,3 @@ def ledger_adjust():
     return _la("ledger", employee_id=emp)
 
 
-from app.hrm.time import reports as _reports   # noqa: E402,F401  (registers the reports)

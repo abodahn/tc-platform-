@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% from "hrm/time/_m.html" import css, tag, nolink, lname %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}My leave{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ css() }}{{ lv_head('hrt-my-leave') }}{% endblock %}
+{% block content %}
+<div class="hrt">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.leave.me.title">My leave</h1>
+    <div class="sub" data-i18n="hrm.leave.me.sub">Your balances come from the leave ledger. A request holds its days until your manager decides.</div>
+  </div>
+  {% if me %}<div class="acts"><a class="btn btn-primary btn-sm" href="{{ url_for('hrm_time.request_new', kind='leave') }}" data-i18n="hrm.leave.me.request">Request leave</a></div>{% endif %}
+</div>
+{% if not me %}{{ nolink() }}{% else %}
+
+<div class="panel">
+  <div class="panel-head"><h3><span data-i18n="hrm.leave.me.balances">Balances</span> · {{ year }}</h3>
+    <span class="acts"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_time.me_leave', year=year - 1) }}">{{ year - 1 }}</a>
+      {% if year < today.year %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_time.me_leave', year=year + 1) }}">{{ year + 1 }}</a>{% endif %}</span></div>
+  <div class="panel-pad">
+    <div class="kpis">
+    {% for b in balances %}
+      <div class="kpi"><b>{{ b.remaining|string|replace('.000', '') }}</b>
+        <span>{{ lname(b.type) }}</span>
+        <div class="muted-s"><span data-i18n="hrm.leave.me.entitled">Entitled</span> {{ b.entitled|string|replace('.000', '') }} ·
+          <span data-i18n="hrm.leave.me.taken">Taken</span> {{ b.taken|string|replace('.000', '') }}</div>
+        {% if b.type.status != 'confirmed' %}<div>{{ tag('hrm.time.blk', 'blocked') }}</div>{% endif %}</div>
+    {% else %}<div class="muted" data-i18n="hrm.leave.me.no_balances">No leave types are tracked yet.</div>{% endfor %}
+    </div>
+    {% if balances|selectattr('entries', 'equalto', 0)|list %}
+    <p class="muted-s mt-4" data-i18n="hrm.leave.me.no_entitlement">A zero balance with no entries means HR has not posted this year's entitlement yet (the rules wait for confirmation).</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.leave.me.requests">My leave requests</h3><span class="badge-count">{{ reqs|length }}</span></div>
+  {% if reqs %}{{ lv_bar('hrt-my-leave', saved=False) }}{% endif %}
+  <div class="panel-pad">
+    {% if reqs %}
+    <table class="tbl" data-lv-key="hrt-my-leave">
+      <thead><tr><th data-i18n="hrm.time.col.ref">Ref</th><th data-i18n="hrm.time.col.type">Type</th>
+        <th data-i18n="hrm.time.col.from">From</th><th data-i18n="hrm.time.col.to">To</th>
+        <th data-i18n="hrm.time.col.days">Days</th><th data-i18n="hrm.time.col.status">Status</th></tr></thead>
+      <tbody>
+      {% for r in reqs %}
+      <tr data-lv-href="{{ url_for('hrm_time.request_detail', rid=r.id) }}">
+        <td data-lv-primary><a href="{{ url_for('hrm_time.request_detail', rid=r.id) }}">{{ r.ref }}</a></td>
+        <td>{{ lname(types.get(r.leave_type), r.leave_type) }}</td><td>{{ r.from_date }}</td><td>{{ r.to_date }}</td>
+        <td>{{ (r.days or '')|replace('.000', '') }}</td><td>{{ tag('hrm.leave.rs', r.status) }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<div class="muted" data-i18n="hrm.leave.me.no_requests">You have not requested leave yet.</div>{% endif %}
+  </div>
+</div>
+{% endif %}
+</div>
+{% endblock %}

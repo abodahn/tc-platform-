@@ -135,6 +135,18 @@ NAV = [
     {"section": "nav.hr", "items": [
         # perm = HUB_PERMS: any HR grant, or an employee link (hrm_self, added in security.user_permissions)
         ("hrm_hub", "nav.hrm_hub", "users", "hrm.hub", HUB_PERMS, "nav.b_workforce"),
+        # --- lane B: time & leave (self-service, direct manager, T&A) ---
+        ("hrm_me_attendance", "hrm.time.nav.my_attendance", "clock", "hrm_time.me_attendance", "hrm_self", "hrm.time.nav.b_me"),
+        ("hrm_me_leave", "hrm.time.nav.my_leave", "book", "hrm_time.me_leave", "hrm_self", "hrm.time.nav.b_me"),
+        ("hrm_me_requests", "hrm.time.nav.my_requests", "report", "hrm_time.my_requests", "hrm_self", "hrm.time.nav.b_me"),
+        ("hrm_team", "hrm.time.nav.team", "users", "hrm_time.team", "hrm_self", "hrm.time.nav.b_me"),
+        ("hrm_time_console", "hrm.time.nav.console", "check", "hrm_time.console", "hrm_time_view", "hrm.time.nav.b_time"),
+        ("hrm_time_roster", "hrm.time.nav.roster", "grid", "hrm_time.roster", "hrm_time_view", "hrm.time.nav.b_time"),
+        ("hrm_time_overtime", "hrm.time.nav.overtime", "trend", "hrm_time.overtime", "hrm_time_view", "hrm.time.nav.b_time"),
+        ("hrm_time_periods", "hrm.time.nav.periods", "wallet", "hrm_time.periods", "hrm_time_view", "hrm.time.nav.b_time"),
+        ("hrm_time_devices", "hrm.time.nav.devices", "server", "hrm_time.devices", "hrm_time_view", "hrm.time.nav.b_time"),
+        ("hrm_time_leave_admin", "hrm.time.nav.leave_admin", "settings", "hrm_time.leave_admin", "hrm_time_view", "hrm.time.nav.b_time"),
+        # --- end lane B ---
         ("people", "nav.people", "users", "people.index", "ppl_view", "nav.b_workforce"),
         ("ppl_attendance", "nav.ppl_attendance", "check", "people.attendance", "ppl_view", "nav.b_workforce"),
         ("ppl_leave", "nav.ppl_leave", "clock", "people.leave", "ppl_view", "nav.b_workforce"),

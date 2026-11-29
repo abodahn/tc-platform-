@@ -49,7 +49,8 @@ SENIOR_ROLES = frozenset({"ceo", "managing_director", "board", "plant_director"}
 NAV_KEYS = frozenset(
     [it[0] for sec in NAV if sec["section"] == "nav.procurement_cycle" for it in sec["items"]]
     + [it[0] for sec in NAV for it in sec["items"] if it[4] in COMPANION_PERMS]
-    + ["my_work", "itsm", "hrm_hub"])
+    + ["my_work", "itsm", "hrm_hub"]
+    + ["hrm_me_attendance", "hrm_me_leave", "hrm_me_requests", "hrm_team"])   # lane B: HR self-service
 
 # Everything a procurement-only user may still reach. Procurement itself, their
 # own account (profile, password, signature, prefs, sign-in/out), and the shell
@@ -57,6 +58,7 @@ NAV_KEYS = frozenset(
 # reports_hub gates every report on its module's own permission, so such a user
 # only ever finds the procurement (and, with wh_view, warehouse) reports there.
 _OK_BLUEPRINTS = frozenset({"approvals", "proc_aging", "proc_bottleneck", "reports_hub", "hrm",
+                            "hrm_time",   # lane B: own attendance / leave + a manager's team decisions
                             "auth", "accounts",
                             "push", "passkey", "garamento"})
 _OK_ENDPOINTS = frozenset({

@@ -306,7 +306,7 @@ def _finish(conn, rid, status, actor):
         while d <= b:
             E.build_day(conn, d, [r["employee_id"]], actor)
             d += timedelta(days=1)
-        _bell_employee(conn, r, "hrm.leave.bell.approved", now)
+        _bell_employee(conn, r, "Your HR request was approved", now)
     else:
         L.release(conn, ref, actor)
         if r["exception_id"]:
@@ -350,7 +350,7 @@ def bell_new_exceptions(conn, new):
         u = conn.execute("SELECT username FROM users WHERE id=? AND is_active=1 AND hrm_link_verified=1",
                          (e.get("user_id"),)).fetchone() if e.get("user_id") else None
         if u:
-            bell(conn, u["username"], f"hrm:exc:{xid}", "hrm.time.bell.exception", kind, "/hr/me/attendance")
+            bell(conn, u["username"], f"hrm:exc:{xid}", "New attendance exception to explain", kind.replace("_", " "), "/hr/me/attendance")
 
 
 def bell_role(conn, role, ext_key, title, message, link):
@@ -402,4 +402,25 @@ def balances(conn, emp_id, year):
             continue
         s = L.year_summary(conn, emp_id, t["code"], year)
         out.append({"type": t, **s})
+    return out
+
+
+def my_work_items(user):
+    """/my-work: my open exceptions (verified employee only) + the T&A queue size."""
+    out = {"excs": [], "queue_n": 0}
+    me = my_employee(user)
+    conn = get_db()
+    try:
+        if me:
+            out["excs"] = [dict(r) for r in conn.execute(
+                "SELECT id, kind, work_date FROM hrm_att_exceptions WHERE employee_id=? AND status IN ('open','rejected') "
+                "AND work_date>=? ORDER BY work_date DESC LIMIT 8",
+                (me["id"], (E.today() - timedelta(days=31)).isoformat())).fetchall()]
+        if user_has_permission(user, "hrm_time_manage"):
+            since = (E.today() - timedelta(days=31)).isoformat()
+            out["queue_n"] = int(conn.execute("SELECT COUNT(*) AS c FROM hrm_att_exceptions WHERE status='open' "
+                                              "AND work_date>=?", (since,)).fetchone()["c"] or 0) \
+                + int(conn.execute("SELECT COUNT(*) AS c FROM hrm_overtime WHERE status='pending'").fetchone()["c"] or 0)
+    finally:
+        conn.close()
     return out

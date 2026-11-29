@@ -1332,6 +1332,20 @@ def search():
                   lambda r: {"type": "department", "name": r["name_en"], "sub": "HR department",
                              "url": url_for("hrm.settings_org", kind="departments", edit=r["id"])
                              if user_has_permission(user, "hrm_core_manage") else url_for("hrm.hub")})
+        # --- lane B: time & leave requests and shifts ---
+        if user_has_permission(user, "hrm_time_view"):
+            _scan("SELECT r.id, r.ref, r.kind, r.status, e.employee_code, e.employee_name FROM hrm_time_requests r "
+                  "JOIN prob_employees e ON e.id = r.employee_id ORDER BY r.id DESC LIMIT 300",
+                  lambda r: f"{r['ref']} {r['employee_code'] or ''} {r['employee_name'] or ''}",
+                  lambda r: {"type": "time request", "name": f"{r['ref']} · {r['employee_name'] or ''}",
+                             "sub": f"{r['kind']} · {r['status']}",
+                             "url": url_for("hrm_time.request_detail", rid=r["id"])})
+            _scan("SELECT id, code, name_en, start_time, end_time FROM hrm_shifts ORDER BY code LIMIT 100",
+                  lambda r: f"{r['code']} {r['name_en']}",
+                  lambda r: {"type": "shift", "name": f"{r['code']} · {r['name_en']}",
+                             "sub": f"{r['start_time']}–{r['end_time']}",
+                             "url": url_for("hrm_time.roster", edit=r["id"])})
+        # --- end lane B ---
         if user_has_permission(user, "cmp_view"):
             _scan("SELECT id,ref,scheme,site FROM cmp_audits ORDER BY id DESC LIMIT 200",
                   lambda r: f"{r['ref']} {r['scheme']} {r['site'] or ''}",
@@ -1368,7 +1382,7 @@ def search():
 def my_work():
     user = current_user()
     data = {"wh_counts": [], "wh_issues": [], "sign_queue": [], "maint_approvals": [], "prob_pending": [],
-            "hrm_tasks": [],
+            "hrm_tasks": [], "hrm_time": {},   # hrm_time: lane B
             "my_prs": [], "my_wait": {}, "my_track": {}, "my_prs_action": [], "my_tickets": [], "my_pm": [], "alerts": [],
             "cmp_caps": [], "cmp_expiring": [], "late_milestones": [],
             "recv_queue": [], "store_issue": [], "po_queue": [],
@@ -1540,6 +1554,13 @@ def my_work():
         data["hrm_tasks"] = hrm_wf.pending_for(user)[:10]
     except Exception:
         pass
+    # --- lane B: my exceptions to justify + the T&A queue ---
+    try:
+        from app.hrm.time import requests as _hrt
+        data["hrm_time"] = _hrt.my_work_items(user)
+    except Exception:
+        pass
+    # --- end lane B ---
 
     # Compliance: corrective actions that are open past their due date, and
     # certificates about to lapse — both are "act now or a shipment is at risk".
@@ -1592,6 +1613,7 @@ def my_work():
     total_actions = (len(data["wh_issues"]) + len(data["wh_counts"]) + len(data["sign_queue"]) + len(data["maint_approvals"])
                      + len(data["prob_pending"]) + len(data["late_milestones"])
                      + len(data["hrm_tasks"])
+                     + len(data["hrm_time"].get("excs") or []) + (data["hrm_time"].get("queue_n") or 0)   # lane B
                      + len(data["cmp_caps"]) + len(data["cmp_expiring"])
                      + len(data["recv_queue"]) + len(data["store_issue"])
                      + len(data["po_queue"]) + len(data["stuck_postings"])

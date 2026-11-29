@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "hrm/time/_m.html" import css, tag, csrf, blocked %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Overtime{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ css() }}{{ lv_head('hrt-ot') }}{% endblock %}
+{% block content %}
+<div class="hrt">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.time.nav.overtime">Overtime</h1>
+    <div class="sub" data-i18n="hrm.time.ot.sub">Overtime minutes counted from punches, by category. Only approved minutes go to payroll; payroll prices them.</div>
+  </div>
+</div>
+
+{% if st.get('time.settings_status') != 'confirmed' %}{{ blocked('hrm.time.ot.blocked', 'The overtime rates, caps and grace below are not confirmed. Minutes are still counted; payroll must not price them until HR and Finance confirm the rates.') }}{% endif %}
+
+<form class="panel" method="get" action="{{ url_for('hrm_time.overtime') }}">
+  <div class="panel-pad forms">
+    <div class="field"><label for="f-p" data-i18n="hrm.time.col.month">Month</label><input id="f-p" type="month" name="period" value="{{ period }}"></div>
+    <div class="field"><label for="f-s" data-i18n="hrm.time.col.status">Status</label>
+      <select id="f-s" name="status"><option value="all" data-i18n="hrm.time.all">All</option>
+      {% for s in ('pending', 'approved', 'rejected') %}<option value="{{ s }}" {{ 'selected' if f_status == s }} data-i18n="hrm.time.os.{{ s }}">{{ s|capitalize }}</option>{% endfor %}</select></div>
+    <div class="field"><button class="btn btn-ghost" data-i18n="hrm.time.show">Show</button></div>
+  </div>
+</form>
+
+<div class="kpis mt-4">
+  {% for c in cats %}<div class="kpi"><b>{{ (by_cat.get(c, 0) / 60)|round(1) }}</b><span><span data-i18n="hrm.time.ot.{{ c }}">{{ c|replace('_', ' ')|capitalize }}</span> · <span data-i18n="hrm.time.ot.approved_h">approved h</span></span></div>{% endfor %}
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.ot.list">Overtime</h3><span class="badge-count">{{ rows|length }}</span></div>
+  {% if rows %}{{ lv_bar('hrt-ot', saved=False) }}{% endif %}
+  <form class="panel-pad" method="post" action="{{ url_for('hrm_time.overtime_decide') }}">{{ csrf() }}
+    <input type="hidden" name="period" value="{{ period }}">
+    {% if rows %}
+    <table class="tbl" data-lv-key="hrt-ot" data-lv-groups="cat|Category|hrm.time.col.category">
+      <thead><tr><th data-lv-label="Pick"></th><th data-i18n="hrm.time.col.employee">Employee</th><th data-i18n="hrm.time.col.date">Date</th>
+        <th data-i18n="hrm.time.col.category">Category</th><th data-i18n="hrm.time.col.minutes">Minutes</th>
+        <th data-i18n="hrm.time.ot.month_total">Month so far</th><th data-i18n="hrm.time.col.status">Status</th></tr></thead>
+      <tbody>
+      {% for o in rows %}
+      <tr data-lv-board="{{ o.status }}|{{ o.status }}|hrm.time.os.{{ o.status }}" data-lv-group-cat="{{ o.category }}|{{ o.category }}|hrm.time.ot.{{ o.category }}">
+        <td>{% if o.status == 'pending' and not closed and (can_manage or can_approve) %}<input type="checkbox" name="ot_id" value="{{ o.id }}" aria-label="Pick" style="width:22px;height:22px">{% endif %}</td>
+        <td data-lv-primary>{{ o.employee_code }} · {{ o.employee_name }}</td><td>{{ o.work_date }}</td>
+        <td>{{ tag('hrm.time.ot', o.category) }}</td>
+        <td>{{ o.minutes }}{% if o.over_day %} <span class="tag t-rejected" data-i18n="hrm.time.ot.over_day">Over daily cap</span>{% endif %}</td>
+        <td>{{ o.month_total }}{% if o.over_month %} <span class="tag t-rejected" data-i18n="hrm.time.ot.over_month">Over monthly cap</span>{% endif %}</td>
+        <td>{{ tag('hrm.time.os', o.status) }}{% if o.note %}<div class="muted-s">{{ o.note }}</div>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if not closed and (can_manage or can_approve) %}
+    <div class="field mt-4"><input name="reason" maxlength="300" aria-label="Reason" data-i18n-ph="hrm.time.det.reason_reject" placeholder="Reason (required to reject)" style="width:100%"></div>
+    <div class="acts"><button class="btn btn-primary" name="decision" value="approve" data-i18n="hrm.time.ot.approve">Approve picked</button>
+      <button class="btn btn-ghost" name="decision" value="reject" data-i18n="hrm.time.ot.reject">Reject picked</button></div>
+    {% endif %}
+    {% else %}<div class="muted" data-i18n="hrm.time.ot.none">No overtime matches.</div>{% endif %}
+    {% if not st.get('time.ot_daily_cap_minutes') and not st.get('time.ot_monthly_cap_minutes') %}<p class="muted-s" data-i18n="hrm.time.ot.no_cap">No overtime ceiling is configured.</p>{% endif %}
+  </form>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.ot.settings">Rules and rates</h3>{{ tag('hrm.time.blk', st.get('time.settings_status') or 'blocked') }}</div>
+  <form class="panel-pad" method="post" action="{{ url_for('hrm_time.settings_save') }}">{{ csrf() }}
+    <input type="hidden" name="back" value="overtime">
+    <div class="forms">
+      {% for key, label in [('time.ot_rate.ordinary', 'Rate — ordinary (× hourly)'), ('time.ot_rate.night', 'Rate — night (× hourly)'),
+                            ('time.ot_rate.rest_day', 'Rate — rest day (× hourly)'), ('time.ot_rate.public_holiday', 'Rate — public holiday (× hourly)'),
+                            ('time.ot_daily_cap_minutes', 'Daily cap (minutes)'), ('time.ot_monthly_cap_minutes', 'Monthly cap (minutes)'),
+                            ('time.ot_min_minutes', 'Count OT from (minutes)'), ('time.late_grace_minutes', 'Late / early grace (minutes)')] %}
+      <div class="field"><label for="k{{ loop.index }}" data-i18n="hrm.time.set.{{ key|replace('time.', '')|replace('.', '_') }}">{{ label }}</label>
+        <input id="k{{ loop.index }}" name="{{ key }}" inputmode="decimal" maxlength="20" value="{{ st.get(key) or '' }}" {{ 'disabled' if not can_manage }}
+               data-i18n-ph="hrm.time.set.unset" placeholder="Not set"></div>
+      {% endfor %}
+    </div>
+    <div class="acts">
+      {% if can_manage %}<button class="btn btn-ghost" data-i18n="hrm.time.save">Save</button>{% endif %}
+      {% if can_approve and st.get('time.settings_status') != 'confirmed' %}<button class="btn btn-primary" name="confirm" value="1" data-i18n="hrm.time.confirm">Confirm (HR manager)</button>{% endif %}
+    </div>
+    <p class="muted-s" data-i18n="hrm.time.set.note">Saving puts the rules back to “needs confirmation”. Rates are shown to payroll only; nothing is priced here.</p>
+  </form>
+</div>
+</div>
+{% endblock %}
