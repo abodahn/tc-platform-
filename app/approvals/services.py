@@ -9676,7 +9676,8 @@ def _qty_moved(changes):
 
 def attach_consumption(pr, items):
     """Hint beside Proposed safety stock: what the store issued of each line's
-    spare part in the last 3 and 6 months (mnt_stock_movements, type 'issue').
+    spare part in the last 3 and 6 months (mnt_stock_movements): issues net of
+    returns, as maintenance counts it (issue qty is negative, return positive).
 
     ONE query for every line of the request. Only lines linked to a spare part
     (pr_items.spare_id) have consumption on record; the others get no hint.
@@ -9693,15 +9694,18 @@ def attach_consumption(pr, items):
     try:
         rows = conn.execute(
             "SELECT spare_id, "
-            "COALESCE(SUM(CASE WHEN created_at >= ? THEN ABS(qty) ELSE 0 END),0) c3, "
-            "COALESCE(SUM(ABS(qty)),0) c6 FROM mnt_stock_movements "
-            "WHERE type='issue' AND created_at >= ? AND spare_id IN (%s) GROUP BY spare_id"
+            "COALESCE(SUM(CASE WHEN created_at >= ? THEN -qty ELSE 0 END),0) c3, "
+            "COALESCE(SUM(-qty),0) c6 FROM mnt_stock_movements "
+            "WHERE type IN ('issue','return') AND created_at >= ? AND spare_id IN (%s) "
+            "GROUP BY spare_id"
             % ",".join("?" * len(sids)), [d3, d6] + sids).fetchall()
     except Exception:                                   # noqa: BLE001 - a hint, never the page
         return items
     finally:
         conn.close()
-    got = {r["spare_id"]: (float(r["c3"] or 0), float(r["c6"] or 0)) for r in rows}
+    # a return of something issued before the window can push it below 0
+    got = {r["spare_id"]: (max(0.0, float(r["c3"] or 0)), max(0.0, float(r["c6"] or 0)))
+           for r in rows}
     window = 6 if _pr_field(pr, "order_type") == "export" else 3
     for it in items:
         if it.get("spare_id"):
@@ -9813,9 +9817,11 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
                     continue
                 sets.append("%s=?" % col)
                 args.append(val)
+                # the class is stored as a key; people read its label
+                lbl = C.ITEM_CLASS_LABELS if col == "item_class" else {}
                 note.append("%s %s → %s" % (col.replace("_", " "),
-                                            was if was not in (None, "") else "—",
-                                            val if val not in (None, "") else "—"))
+                                            lbl.get(was, was) if was not in (None, "") else "—",
+                                            lbl.get(val, val) if val not in (None, "") else "—"))
             if sets:
                 conn.execute("UPDATE pr_items SET %s WHERE id=?" % ", ".join(sets),
                              tuple(args) + (row["id"],))

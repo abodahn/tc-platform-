@@ -83,13 +83,14 @@ def main():
                              {"username": req["username"], "id": req["id"]}, priced=False)
     line = q("SELECT id FROM pr_items WHERE pr_id=?", pr_id)["id"]
 
-    # A spare with issues 1 and 4 months ago -> 3m = 5, 6m = 5 + 7 = 12.
+    # Issues 1 and 4 months ago, 2 returned 20 days ago -> 3m = 5 - 2 = 3, 6m = 3 + 7 = 10.
     sid = q("INSERT INTO mnt_spare_parts (code, name, is_active) VALUES ('SP-FAKE-1','Fake',1)")
     q("UPDATE pr_items SET spare_id=? WHERE id=?", sid, line)
     now = datetime.now(timezone.utc)
-    for days, qty in ((30, -5), (120, -7), (300, -50)):
+    for typ, days, qty in (("issue", 30, -5), ("issue", 120, -7), ("issue", 300, -50),
+                           ("return", 20, 2)):
         q("INSERT INTO mnt_stock_movements (type, spare_id, qty, created_at) VALUES "
-          "('issue',?,?,?)", sid, qty, (now - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S"))
+          "(?,?,?,?)", typ, sid, qty, (now - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S"))
 
     def client(uid):
         g.pop("user", None)
@@ -118,9 +119,9 @@ def main():
     page = wc.get("/procurement/pr/%d" % pr_id).get_data(as_text=True)
     ok("the WH panel offers the classification dropdown", "whitem_class_%d" % line in page)
     ok("and the safety stock box", "whsafety_stock_%d" % line in page)
-    ok("with the consumption hint (local -> 3 months)",
-       'class="wh-use"><span data-i18n="whc.cons_3m">' in page and "<b>5</b>" in page
-       and "<b>12</b>" in page)
+    ok("with the consumption hint, returns netted off (local -> 3 months)",
+       'class="wh-use"><span data-i18n="whc.cons_3m">' in page and "<b>3</b>" in page
+       and "<b>10</b>" in page)
     r = wc.post("/procurement/pr/%d/warehouse" % pr_id,
                 data={"whitem_class_%d" % line: "new_stock",
                       "whsafety_stock_%d" % line: "12.5"})
@@ -132,6 +133,9 @@ def main():
            "ORDER BY id DESC LIMIT 1", pr_id)
     ok("the edit is on the audit trail", ev and "item class" in ev["detail"]
        and "safety stock" in ev["detail"], ev and ev["detail"])
+    nt = q("SELECT message FROM notifications WHERE message LIKE '%item class%' ORDER BY id DESC LIMIT 1")
+    ok("the requester's notice names the class, not its key",
+       nt and "New stock item" in nt["message"] and "new_stock" not in nt["message"], nt and nt["message"])
 
     print("\n--- 2. validation -------------------------------------------------")
     for data, why in (({"whitem_class_%d" % line: "bogus"}, "bad classification"),
@@ -174,18 +178,19 @@ def main():
     wc.post("/procurement/pr/%d/warehouse" % pr_id,
             data={"whitem_class_%d" % line: "non_stock", "whsafety_stock_%d" % line: "37"})
     b = svc.get_pr(pr_id)
-    ok("PDF has both columns", any(c[1] == "Item class" for c in P._PR_COLS)
+    ok("PDF has the Safety stock column", any(c[1] == "Safety stock" for c in P._PR_COLS)
        and any(c[1] == "Safety stock" for c in P._PR_COLS_DISC))
     raw = P.pr_pdf(b)
     raw = raw if isinstance(raw, (bytes, bytearray)) else raw.getvalue()
     ok("the PR PDF still generates", raw[:4] == b"%PDF")
     try:
         from pypdf import PdfReader
-        # the 6 pt column wraps "Non-stock item", so compare without whitespace
-        text = "".join("".join(pg.extract_text() or "" for pg in
-                               PdfReader(io.BytesIO(raw)).pages).split())
-        ok("PDF prints the classification and safety stock",
-           "Itemclass" in text and "Non-stockitem37" in text, text[-400:])
+        words = " ".join(pg.extract_text() or "" for pg in PdfReader(io.BytesIO(raw)).pages)
+        ok("the Safety stock heading prints whole", "Safety" in words.split()
+           and "stock" in words.split() and "Sa…" not in words)
+        text = "".join(words.split())
+        ok("PDF prints the classification (in Description) and safety stock",
+           "Non-stockitem" in text and "37" in text)
     except ImportError:
         print("  note  pypdf not installed - PDF text not read back")
     xb = X.pr_xlsx(b)
@@ -199,7 +204,7 @@ def main():
     q("UPDATE pr_requests SET order_type='export' WHERE id=?", pr_id)
     its = svc.attach_consumption(svc.get_pr(pr_id)["pr"], svc.get_pr(pr_id)["items"])
     ok("an import request uses the 6-month figure", its[0].get("cons_window") == 6
-       and its[0]["cons_6m"] == 12 and its[0]["cons_3m"] == 5, its[0].get("cons_window"))
+       and its[0]["cons_6m"] == 10 and its[0]["cons_3m"] == 3, its[0].get("cons_window"))
     ar = json.loads((REPO / "app/static/i18n/ar.json").read_text(encoding="utf-8"))
     tr = json.loads((REPO / "app/static/i18n/tr.json").read_text(encoding="utf-8"))
     keys = ("whc.class", "whc.class.stock", "whc.class.new_stock", "whc.class.non_stock",
