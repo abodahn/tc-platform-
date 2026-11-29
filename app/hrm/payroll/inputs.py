@@ -15,7 +15,9 @@ from app.db import utcnow
 from app.hrm import contracts as k
 from app.hrm.payroll_engine import importing
 
+from . import bell
 from .constants import INPUT_CODES, INPUT_SOURCES
+from .ledgers import after_cutoff
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 20000
@@ -73,6 +75,8 @@ def stage(conn, period, source, filename, raw_rows, declared_total, user):
         return None, "no_period"
     if p["status"] != "open":
         return None, "period_locked"
+    if after_cutoff(conn, period):
+        return None, "after_cutoff"
     if not raw_rows:
         return None, "empty_file"
     known = {importing._key(h) for h in raw_rows[0]}
@@ -129,6 +133,10 @@ def stage(conn, period, source, filename, raw_rows, declared_total, user):
     conn.executemany("INSERT INTO hrm_pay_inputs (batch_id, period, row_no, employee_code, employee_id, code, "
                      "value, status, error) VALUES (?,?,?,?,?,?,?,?,?)",
                      [(bid, period) + r for r in rows])
+    if status == "staged":
+        bell.to_perm(conn, "hrm_payroll_approve", f"hrm:pay:batch:{bid}", "Payroll input batch to check",
+                     f"{source} batch for {period} waiting for a checker", f"/hr/payroll/inputs/{bid}",
+                     exclude=(user["username"],))
     return bid, None
 
 

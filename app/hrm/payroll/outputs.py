@@ -3,9 +3,13 @@ statutory files, payslip PDF. Every function rebuilds the kernel's PayrollRun
 objects from the stored lines under the run's own rule snapshot, so all outputs
 reconcile to the same component ledger (and to the run's SHA-256).
 
-Destinations: bank details belong to the employee file (lane A). They are read
-defensively from hrm_bank_accounts when that table exists; an employee without a
-valid destination is HELD (never dropped), pay_group 'cash' goes to the cash sheet.
+Destinations: bank details belong to the employee file (lane A): hrm_bank_accounts
+(channel bank / nbe_card / cash, account_enc Fernet ciphertext, valid_from / valid_to)
+and prob_employees.national_id_enc, both decrypted through lane A's app.hrm.core.pii.
+An employee without a readable, valid destination is HELD (never dropped); without any
+destination row, pay_group 'cash' goes to the cash sheet.
+
+Every text cell of an export goes through the house formula-injection guard.
 """
 import csv
 import io
@@ -14,7 +18,9 @@ import re
 from decimal import Decimal
 
 from app.hrm.payroll_engine import eta_export, finance, gl_export, params, statutory_reports, tax
+from app.hrm.payroll_engine.calculator import ATTENDANCE_CODES, NON_TAXABLE_EARNINGS
 from app.hrm.payroll_engine.ledger import Component, PayrollRun
+from app.services.reports import _cell
 
 from . import rules as R
 
@@ -67,35 +73,57 @@ def _table_cols(conn, table):
         return None
 
 
+def _dec(v):
+    """Lane A's PII decryption: plain text, or None when it cannot be read (no key / lane A
+    not installed). Imported at call time, so this lane works before the merge."""
+    if not v:
+        return ""
+    try:
+        from app.hrm.core import pii
+    except ImportError:
+        return None
+    return pii.dec(v)
+
+
+def _destination(conn, emp_id, bank_cols, today):
+    """The destination row valid today (valid_from <= today, valid_to open or later)."""
+    if not {"employee_id", "channel"} <= bank_cols:
+        return None
+    r = conn.execute("SELECT * FROM hrm_bank_accounts WHERE employee_id=? AND COALESCE(valid_from,'')<=? "
+                     "AND (valid_to IS NULL OR valid_to='' OR valid_to>=?) ORDER BY valid_from DESC, id DESC",
+                     (emp_id, today, today)).fetchone()
+    return dict(r) if r else None
+
+
 def employees_info(conn, run):
     """{employee_code: finance/statutory dict} — destinations validated, never guessed."""
+    from app.timefmt import now_local
     out = {}
     bank_cols = _table_cols(conn, "hrm_bank_accounts") or set()
+    today = now_local().date().isoformat()
     for e in conn.execute("SELECT p.* FROM prob_employees p JOIN hrm_pay_run_emps x ON x.employee_id=p.id "
                           "WHERE x.run_id=?", (run["id"],)).fetchall():
         e = dict(e)
-        nid = str(e.get("national_id_enc") or "").strip()
+        nid = (_dec(e.get("national_id_enc")) or "").strip()
         info = {"name_ar": e.get("employee_name") or "", "name_en": e.get("employee_name") or "",
                 "national_id": nid if _NID.match(nid) else "", "insurance_salary": e.get("insurance_wage") or 0,
                 "hiring_date": e.get("hire_date"), "insurance_no": ""}
-        if (e.get("pay_group") or "").lower() == "cash":
+        dest = _destination(conn, e["id"], bank_cols, today)
+        channel = (dest or {}).get("channel") or ("cash" if (e.get("pay_group") or "").lower() == "cash" else None)
+        if channel == "cash":
             info["payment_method"] = "cash"
-        else:
-            acct = None
-            if {"employee_id"} <= bank_cols:
-                col = next((c for c in ("account_no", "account_enc", "iban") if c in bank_cols), None)
-                if col:
-                    order = " ORDER BY is_primary DESC" if "is_primary" in bank_cols else ""
-                    r = conn.execute(f"SELECT * FROM hrm_bank_accounts WHERE employee_id=?{order}",
-                                     (e["id"],)).fetchone()
-                    if r and _ACCT.match(str(r[col] or "").strip().upper()):
-                        acct = dict(r)
-                        acct["_no"] = str(r[col]).strip().upper()
-            if acct:
-                info.update(payment_method="bank", account_no=acct["_no"],
-                            bank_code=str(acct.get("bank_code") or ""), bank_name=str(acct.get("bank_name") or ""))
+        elif channel in ("bank", "nbe_card"):
+            acct = (_dec(dest.get("account_enc")) or "").strip().upper()
+            if channel == "nbe_card":                   # an NBE salary card routes on the national ID
+                info.update(payment_method="card", account_no=acct, bank_code=str(dest.get("bank_code") or ""),
+                            bank_name="")
+            elif _ACCT.match(acct):
+                info.update(payment_method="bank", account_no=acct, bank_code=str(dest.get("bank_code") or ""),
+                            bank_name="")
             else:
-                info.update(payment_blocked=True, payment_block_reason="no bank account on file")
+                info.update(payment_blocked=True, payment_block_reason="bank account unreadable or invalid")
+        else:
+            info.update(payment_blocked=True, payment_block_reason="no bank account on file")
         out[e["employee_code"]] = info
     return out
 
@@ -121,18 +149,19 @@ def bank_xlsx(pf, sensitive):
                "Payee_Reference", "Amount"])
     m = (lambda v: v) if sensitive else mask
     for l in pf["lines"]:
-        ws.append([l["employee_id"], l["name"], l["channel"], l["bank_code"], l["bank_name"], m(l["account"]),
-                   m(l["national_id"]), m(l["payee_ref"]), Decimal(l["amount"])])
+        ws.append([_cell(l["employee_id"]), _cell(l["name"]), l["channel"], _cell(l["bank_code"]),
+                   _cell(l["bank_name"]), m(l["account"]), m(l["national_id"]), m(l["payee_ref"]),
+                   Decimal(l["amount"])])
     ws.append(["TOTAL", "", "", "", "", "", "", "", pf["total"]])
     ws2 = wb.create_sheet("Cash")
     ws2.append(["Emp_ID", "Name", "Amount", "Signature"])
     for c in pf["cash"]:
-        ws2.append([c["employee_id"], c["name"], Decimal(c["amount"]), ""])
+        ws2.append([_cell(c["employee_id"]), _cell(c["name"]), Decimal(c["amount"]), ""])
     ws2.append(["TOTAL", "", pf["cash_total"], ""])
     ws3 = wb.create_sheet("Held")
     ws3.append(["Emp_ID", "Amount", "Reason"])
     for b in pf["blocked"]:
-        ws3.append([b["employee_id"], Decimal(b["amount"]), b["reason"]])
+        ws3.append([_cell(b["employee_id"]), Decimal(b["amount"]), b["reason"]])
     ws3.append(["TOTAL", pf["blocked_total"], ""])
     ws4 = wb.create_sheet("Control")
     for row in (("Bank total", pf["total"]), ("Cash total", pf["cash_total"]), ("Held total", pf["blocked_total"]),
@@ -172,8 +201,8 @@ def gl_csv(entries):
     w.writerow(["account", "account_name", "debit", "credit", "cost_center", "employee_id", "component", "memo"])
     for e in entries:
         d = e.as_dict()
-        w.writerow([d[c] for c in ("account", "account_name", "debit", "credit", "cost_center", "employee_id",
-                                   "component", "memo")])
+        w.writerow([_cell(d[c]) for c in ("account", "account_name", "debit", "credit", "cost_center",
+                                          "employee_id", "component", "memo")])
     return out.getvalue()
 
 
@@ -187,8 +216,9 @@ def register_csv(conn, run):
                           "JOIN hrm_pay_run_emps x ON x.run_id=l.run_id AND x.employee_id=l.employee_id "
                           "JOIN prob_employees p ON p.id=l.employee_id WHERE l.run_id=? "
                           "ORDER BY x.employee_code, l.id", (run["id"],)).fetchall():
-        w.writerow([r["employee_code"], r["employee_name"], r["code"], r["label_en"], r["category"], r["amount"],
-                    r["counts_to_net"], r["rule_id"], r["blocked_by"] or ""])
+        w.writerow([_cell(r["employee_code"]), _cell(r["employee_name"]), _cell(r["code"]), _cell(r["label_en"]),
+                    r["category"], Decimal(r["amount"]), r["counts_to_net"], _cell(r["rule_id"]),
+                    _cell(r["blocked_by"] or "")])
     return out.getvalue()
 
 
@@ -208,6 +238,8 @@ def _eta_rows(conn, run, emps, runs):
             h["months"].add(pr["period"])
             if r["taxable"]:
                 h["taxable"] += Decimal(r["amount"])
+            if r["code"] in ATTENDANCE_CODES:         # the kernel's withholding base nets these off
+                h["taxable"] -= Decimal(r["amount"])
             if r["code"] == "EMP_SI":
                 h["si"] += Decimal(r["amount"])
             if r["code"] == "INCOME_TAX":
@@ -216,11 +248,13 @@ def _eta_rows(conn, run, emps, runs):
     for seq, (code, kr) in enumerate(sorted(runs.items()), 1):
         comps = {c.code: c.amount for c in kr.components if c.counts_to_net}
         taxable = sum((c.amount for c in kr.components if c.counts_to_net and c.category in ("EARNING", "ADJUSTMENT")
-                       and c.code not in ("TRANSPORT_ALLOW", "OTHER_ALLOW", "TAX_ALLOWANCE")), ZERO)
+                       and c.code not in NON_TAXABLE_EARNINGS), ZERO)
+        taxable -= sum((c.amount for c in kr.components if c.counts_to_net and c.category == "DEDUCTION"
+                        and c.code in ATTENDANCE_CODES), ZERO)    # as calculator step 12
         comps["__taxable__"] = taxable
         h = hist.get(code, {"taxable": ZERO, "si": ZERO, "prior": ZERO, "months": set()})
         months = len(h["months"]) + 1
-        exempt_m = eta_export.EXEMPT_MONTHLY
+        exempt_m = eta_export.exempt_monthly()
         cum = (h["taxable"] + taxable) - (h["si"] + comps.get("EMP_SI", ZERO)) - exempt_m * months
         rows.append(eta_export.row_for(seq, code, emps.get(code, {}), comps, kr.net,
                                        {"cum_base": max(cum, ZERO), "months": months, "prior": h["prior"]},
@@ -238,8 +272,8 @@ def statutory(conn, run, code, sensitive):
     with _overlay(run):
         runs = kernel_runs(conn, run)
         if code == "ETA_109":
-            return eta_export.to_csv(_eta_rows(conn, run, emps, runs)), {
-                "rows": len(runs), "needs_official_template": True}
+            rows = [{h: _cell(v) for h, v in r.items()} for r in _eta_rows(conn, run, emps, runs)]
+            return eta_export.to_csv(rows), {"rows": len(runs), "needs_official_template": True}
         rep = statutory_reports.generate(code, runs, run["period"], emps)
     out = io.StringIO()
     w = csv.writer(out)
@@ -248,7 +282,7 @@ def statutory(conn, run, code, sensitive):
         heads = list(rep["rows"][0].keys())
         w.writerow(heads)
         for r in rep["rows"]:
-            w.writerow([r[h] for h in heads])
+            w.writerow([_cell(r[h]) for h in heads])
     w.writerow([])
     for key, v in rep["totals"].items():
         w.writerow(["TOTAL " + key, v])
@@ -272,13 +306,20 @@ def payslip_pdf(conn, slip, show_amounts=True):
     from reportlab.lib.pagesizes import A5
     from reportlab.pdfgen import canvas
     from app.approvals import arabic_pdf as ar
-    run = dict(conn.execute("SELECT * FROM hrm_pay_runs WHERE id=?", (slip["run_id"],)).fetchone())
-    emp = conn.execute("SELECT employee_code, employee_name FROM prob_employees WHERE id=?",
-                       (slip["employee_id"],)).fetchone()
-    lines = conn.execute("SELECT * FROM hrm_pay_lines WHERE run_id=? AND employee_id=? AND counts_to_net=1 "
-                         "ORDER BY id", (slip["run_id"], slip["employee_id"])).fetchall()
-    x = conn.execute("SELECT gross, deductions, net FROM hrm_pay_run_emps WHERE run_id=? AND employee_id=?",
-                     (slip["run_id"], slip["employee_id"])).fetchone()
+    snap = json.loads(slip.get("snapshot_json") or "null")
+    if snap:      # archived at issue: what was printed then is what is printed now
+        run = {"id": snap["run_id"], "version": snap["run_version"], "sha256": snap["sha256"]}
+        emp = {"employee_code": snap["employee_code"], "employee_name": snap["employee_name"]}
+        lines = [dict(zip(("code", "label_ar", "label_en", "category", "amount"), ln)) for ln in snap["lines"]]
+        x = {"gross": snap["gross"], "deductions": snap["deductions"], "net": snap["net"]}
+    else:         # slips issued before the archive column existed
+        run = dict(conn.execute("SELECT * FROM hrm_pay_runs WHERE id=?", (slip["run_id"],)).fetchone())
+        emp = conn.execute("SELECT employee_code, employee_name FROM prob_employees WHERE id=?",
+                           (slip["employee_id"],)).fetchone()
+        lines = conn.execute("SELECT * FROM hrm_pay_lines WHERE run_id=? AND employee_id=? AND counts_to_net=1 "
+                             "ORDER BY id", (slip["run_id"], slip["employee_id"])).fetchall()
+        x = conn.execute("SELECT gross, deductions, net FROM hrm_pay_run_emps WHERE run_id=? AND employee_id=?",
+                         (slip["run_id"], slip["employee_id"])).fetchone()
     buf = io.BytesIO()
     w, h = A5
     c = ar.wrap(canvas.Canvas(buf, pagesize=A5))

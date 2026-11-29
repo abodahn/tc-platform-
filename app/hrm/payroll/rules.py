@@ -1,7 +1,9 @@
 """Payroll rules (hrm_pay_rules): effective-dated versions with an active/blocked flag.
 
 A new version is always created BLOCKED; a different person holding
-hrm_payroll_approve activates it with a decision reference (maker-checker, audited).
+hrm_payroll_approve activates it with a decision reference (maker-checker, audited)
+or rejects it. Calculations use the latest ACTIVE version, so a proposal never
+replaces the value in force before it is approved.
 A run calculates with blocked values (the capability is built and tested) but
 cannot be locked while any line it produced depends on one (blocked_used).
 """
@@ -19,15 +21,26 @@ def _parse(v):
 
 
 def in_force(conn, on_date):
-    """{rule_key: row dict (+ 'value')} — latest effective_from <= on_date, then the
-    highest version."""
+    """{rule_key: row dict (+ 'value', 'pending')} — per key the latest ACTIVE version
+    effective on or before on_date; a key with no active version (a seeded placeholder,
+    a statutory figure still waiting for Finance) resolves to its latest blocked one.
+    A newer proposal never shadows the active value: it is reported in 'pending'.
+    Rejected versions are skipped everywhere."""
     d = k._d(on_date)
-    out = {}
-    for r in conn.execute("SELECT * FROM hrm_pay_rules WHERE effective_from<=? "
+    best, latest = {}, {}
+    for r in conn.execute("SELECT * FROM hrm_pay_rules WHERE effective_from<=? AND status!='rejected' "
                           "ORDER BY rule_key, effective_from, version", (d,)).fetchall():
         row = dict(r)
         row["value"] = _parse(row["value_json"])
-        out[row["rule_key"]] = row
+        latest[row["rule_key"]] = row
+        if row["status"] == "active":
+            best[row["rule_key"]] = row
+    out = {}
+    for key, row in latest.items():
+        chosen = best.get(key, row)
+        chosen["pending"] = None if row is chosen else {"id": row["id"], "version": row["version"],
+                                                        "value": row["value"], "status": row["status"]}
+        out[key] = chosen
     return out
 
 
@@ -110,16 +123,23 @@ def new_version(conn, rule_key, raw_value, effective_from, note, user):
         "created_by, created_at) VALUES (?,?,?,?,?,'blocked',?,?,?)",
         (rule_key, ver + 1, json.dumps(value), cur["unit"], eff, (note or "").strip()[:300] or None,
          user["username"], utcnow())).lastrowid
+    from . import bell
+    bell.to_perm(conn, "hrm_payroll_approve", f"hrm:pay:rule:{rid}", "Payroll rule version to decide",
+                 f"{rule_key} v{ver + 1} proposed (blocked until activated)", "/hr/payroll/rules",
+                 exclude=(user["username"],))
     return rid, None
 
 
 def decide(conn, rule_id, status, decision_ref, user):
-    """Activate (needs a decision reference; never by its own maker) or block a version."""
+    """Activate (needs a decision reference; never by its own maker), block, or reject a
+    proposal that was never active (rejected versions are never used again)."""
     r = conn.execute("SELECT * FROM hrm_pay_rules WHERE id=?", (rule_id,)).fetchone()
     if not r:
         return "not_found"
-    if status not in ("active", "blocked"):
+    if status not in ("active", "blocked", "rejected"):
         return "bad_status"
+    if status == "rejected" and (r["status"] != "blocked" or r["decided_at"] or r["created_by"] == "system"):
+        return "bad_status"                            # only an undecided proposal is withdrawn
     if status == "active":
         if not (decision_ref or "").strip():
             return "decision_required"

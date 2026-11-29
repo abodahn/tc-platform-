@@ -14,8 +14,9 @@ from app.db import get_db, log_audit, utcnow
 from app.hrm import contracts as k, workflow as wf
 from app.timefmt import now_local
 
-from . import rules as R
+from . import bell, rules as R
 from .constants import ADV_KINDS
+from .signing import sign_task
 
 ZERO = Decimal("0")
 
@@ -50,6 +51,33 @@ def policy(conn):
     return out
 
 
+def _closed_period(conn, period):
+    r = conn.execute("SELECT status FROM hrm_pay_periods WHERE period=?", (period,)).fetchone()
+    return bool(r and r["status"] in ("locked", "paid"))
+
+
+def earliest_open_period(conn):
+    """The first month a new deduction can still reach: the oldest open payroll month,
+    else the month after the last one opened, else last month (its payroll may still be
+    prepared in the first days of this one)."""
+    r = conn.execute("SELECT MIN(period) AS p FROM hrm_pay_periods WHERE status='open'").fetchone()
+    if r and r["p"]:
+        return r["p"]
+    r = conn.execute("SELECT MAX(period) AS p FROM hrm_pay_periods").fetchone()
+    if r and r["p"]:
+        return _add_months(r["p"], 1)
+    return _add_months(now_local().date().strftime("%Y-%m"), -1)
+
+
+def next_open_period(conn, period):
+    """`period`, moved forward to the earliest month a run can still deduct in and past
+    any month already locked / paid (a schedule never starts in the past)."""
+    period = max(period, earliest_open_period(conn))
+    while _closed_period(conn, period):
+        period = _add_months(period, 1)
+    return period
+
+
 def outstanding(conn, adv_id):
     tot = ZERO
     for r in conn.execute("SELECT amount FROM hrm_advance_ledger WHERE advance_id=?", (adv_id,)).fetchall():
@@ -75,10 +103,13 @@ def request(user, emp_id, kind, principal, installments, reason, first_period=No
         try:
             y, m = (int(x) for x in first_period.split("-"))
             date(y, m, 1)
+            first_period = f"{y:04d}-{m:02d}"
         except Exception:
             return None, "bad_period"
     conn = get_db()
     try:
+        if first_period and next_open_period(conn, first_period) != first_period:
+            return None, "first_period_past"            # a past or already-locked month
         if not conn.execute("SELECT id FROM prob_employees WHERE id=? AND COALESCE(is_deleted,0)=0",
                             (emp_id,)).fetchone():
             return None, "not_found"
@@ -119,12 +150,19 @@ def _hook(conn, inst, task, decision, user):
     a = conn.execute("SELECT * FROM hrm_advances WHERE wf_instance_id=?", (inst["id"],)).fetchone()
     if not a:
         return None
+    err = sign_task(conn, task, decision, user, f"advance:{a['id']}:{a['principal']}:{a['installments']}")
+    if err:
+        return err
+    notify = [bell.username_of(conn, a["requested_by"]), bell.user_of_employee(conn, a["employee_id"])]
     if decision == "reject":
         conn.execute("UPDATE hrm_advances SET status='rejected', closed_at=? WHERE id=?", (utcnow(), a["id"]))
     elif task["step_key"] == "payroll_manager":
         conn.execute("UPDATE hrm_advances SET status='approved' WHERE id=?", (a["id"],))
+        bell.to_users(conn, notify, f"hrm:pay:adv:{a['id']}:approved", "Advance approved",
+                      f"{a['ref'] or a['id']} approved, waiting for Finance to disburse", "/hr/me/advances")
     elif task["step_key"] == "disburse":
-        first = a["first_period"] or _add_months(now_local().date().strftime("%Y-%m"), 1)
+        # a stale first month (typo, or a month locked meanwhile) moves forward: never a lump catch-up
+        first = next_open_period(conn, a["first_period"] or _add_months(now_local().date().strftime("%Y-%m"), 1))
         now = utcnow()
         conn.executemany("INSERT INTO hrm_advance_installments (advance_id, seq, period, amount) VALUES (?,?,?,?)",
                          [(a["id"], s, p, str(v)) for s, p, v in
@@ -134,6 +172,8 @@ def _hook(conn, inst, task, decision, user):
                      (a["id"], a["principal"], first, user["username"], now))
         conn.execute("UPDATE hrm_advances SET status='disbursed', first_period=?, disbursed_by=?, disbursed_at=? "
                      "WHERE id=?", (first, user["username"], now, a["id"]))
+        bell.to_users(conn, notify, f"hrm:pay:adv:{a['id']}:disbursed", "Advance disbursed",
+                      f"{a['ref'] or a['id']} disbursed; repayments from {first}", "/hr/me/advances")
     return None
 
 
@@ -169,11 +209,15 @@ def due_for_period(conn, period):
     return out
 
 
-def apply_repayment(conn, emp_id, period, amount, run_id, username):
-    """At lock: spread the LOAN line over the employee's due advances (oldest first)."""
+def apply_repayment(conn, emp_id, period, amount, run_id, username, items=None):
+    """At lock: spread the LOAN line over the advances the run deducted (oldest first) —
+    `items` = the [(advance_id, amount)] stored at calculation, so what is posted is what
+    was deducted."""
     left = k.money(amount)
     now = utcnow()
-    for adv_id, amt in due_for_period(conn, period).get(emp_id, {}).get("items", []):
+    if items is None:
+        items = due_for_period(conn, period).get(emp_id, {}).get("items", [])
+    for adv_id, amt in ((int(i), Decimal(str(a))) for i, a in items):
         if left <= 0:
             break
         pay = min(amt, left)

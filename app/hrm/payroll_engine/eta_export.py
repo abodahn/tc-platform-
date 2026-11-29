@@ -21,11 +21,16 @@ import io
 from decimal import Decimal as D, ROUND_FLOOR, ROUND_HALF_UP
 
 from .money import money
+from .params import value
 
 CENT = D("0.01")
-EXEMPT_MONTHLY = D("1666.67")     # 20,000 ÷ 12 — عمود الإعفاء الشخصي
+EXEMPT_MONTHLY = D("1666.67")     # 20,000 ÷ 12 — عمود الإعفاء الشخصي (default; rows read P-TAX-EXEMPT)
 WORK_DAYS = 30                    # «مدة العمل» كما تسجّلها المصلحة
-EMPLOYER_RATE = D("0.1875")
+EMPLOYER_RATE = D("0.1875")       # default; rows read P-SI-EMPLOYER-RATE (the run's rule in force)
+
+
+def exempt_monthly():
+    return money(D(str(value("P-TAX-EXEMPT"))) / 12)
 
 # ترتيب أعمدة النموذج كما تستقبله المصلحة. لا يُغيَّر ترتيبٌ ولا يُترجَم رأس:
 # الملف يُقرأ آلياً عندهم، وعمودٌ في غير موضعه يُرفض الإقرار كلّه.
@@ -138,7 +143,7 @@ def row_for(seq, code, emp, comps, net, hist, annual_tax_fn):
     # وهو ما يجعل إجمالينا أقل من إجمالي كشف الصرف — بحقّ لا بسهو.
     allow = comps["__taxable__"]
     other = money(allow - basic)
-    exempt = min(EXEMPT_MONTHLY, allow - si) if allow > si else D(0)
+    exempt = min(exempt_monthly(), allow - si) if allow > si else D(0)
     if exempt < 0:
         exempt = D(0)
     ded = money(si + exempt)
@@ -187,7 +192,7 @@ def row_for(seq, code, emp, comps, net, hist, annual_tax_fn):
       "و7 و8"] = prior
     r["الضريبة المحتسبة عن الفترة للمعاملات الضريبية 1 و4 و5 و6 و7 و8"] = tax
     r["صافي الأجر النهائي"] = net
-    r["حصة الشركة في التأمينات الاجتماعية"] = money(ins * EMPLOYER_RATE)
+    r["حصة الشركة في التأمينات الاجتماعية"] = money(ins * D(str(value("P-SI-EMPLOYER-RATE"))))
     return {k.strip(): v for k, v in r.items()}
 
 

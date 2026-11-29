@@ -92,6 +92,15 @@ def _export_gate():
         abort(403)
 
 
+def _locked_run(conn, run_id):
+    """A locked run whose stored lines still match its SHA-256 — the only source of an
+    export. 409 when it is not locked or the tamper check fails."""
+    run = _run_or_404(conn, run_id)
+    if run["status"] not in outputs.LOCKED or run["sha_ok"] is not True:
+        abort(409)
+    return run
+
+
 # ---- periods & runs ------------------------------------------------------------------
 @bp.route("/payroll")
 @login_required
@@ -279,9 +288,7 @@ def run_bank_xlsx(run_id):
     _export_gate()
     conn = get_db()
     try:
-        run = _run_or_404(conn, run_id)
-        if run["status"] not in outputs.LOCKED:
-            abort(409)
+        run = _locked_run(conn, run_id)
         pf = outputs.payment(conn, run)
         if not pf["reconciled"]:
             _err("not_reconciled")
@@ -318,9 +325,7 @@ def run_gl_csv(run_id):
     _export_gate()
     conn = get_db()
     try:
-        run = _run_or_404(conn, run_id)
-        if run["status"] not in outputs.LOCKED:
-            abort(409)
+        run = _locked_run(conn, run_id)
         entries, tb, payable, net = outputs.gl(conn, run)
     finally:
         conn.close()
@@ -338,9 +343,7 @@ def run_register_csv(run_id):
     _export_gate()
     conn = get_db()
     try:
-        run = _run_or_404(conn, run_id)
-        if run["status"] not in outputs.LOCKED:
-            abort(409)
+        run = _locked_run(conn, run_id)
         data = outputs.register_csv(conn, run)
     finally:
         conn.close()
@@ -353,12 +356,26 @@ def run_register_csv(run_id):
 @login_required
 @permission_required(*VIEW)
 def payslips():
+    q = (request.args.get("q") or "").strip()
+    period = (request.args.get("period") or "").strip()
+    page = max(1, request.args.get("page", 1, type=int))
+    sql = ("SELECT s.id, s.run_id, s.employee_id, s.period, s.net, s.verify_ref, s.issued_by, s.issued_at, "
+           "p.employee_code, p.employee_name FROM hrm_payslips s JOIN prob_employees p ON p.id=s.employee_id "
+           "WHERE 1=1")
+    args = []
+    if period:
+        sql += " AND s.period=?"
+        args.append(period)
+    if q:
+        sql += " AND (LOWER(p.employee_name) LIKE ? OR LOWER(p.employee_code) LIKE ?)"
+        args += [f"%{q.lower()}%"] * 2
     conn = get_db()
     try:
-        rows = [dict(r) for r in conn.execute(
-            "SELECT s.*, p.employee_code, p.employee_name FROM hrm_payslips s JOIN prob_employees p "
-            "ON p.id=s.employee_id ORDER BY s.period DESC, p.employee_code LIMIT 300").fetchall()]
-        return _render("hrm/payroll/payslips.html", rows=rows, tab="payslips")
+        rows = [dict(r) for r in conn.execute(sql + " ORDER BY s.period DESC, p.employee_code LIMIT 101 OFFSET ?",
+                                              args + [(page - 1) * 100]).fetchall()]
+        pers = [r["period"] for r in conn.execute("SELECT DISTINCT period FROM hrm_payslips ORDER BY period DESC")]
+        return _render("hrm/payroll/payslips.html", rows=rows[:100], more=len(rows) > 100, q=q, period=period,
+                       page=page, periods=pers, tab="payslips")
     finally:
         conn.close()
 
@@ -382,8 +399,7 @@ def _slip_pdf(slip_id, own_emp=None):
 @login_required
 @permission_required(*VIEW)
 def payslip_pdf(slip_id):
-    if not _can("hrm_pay_amounts_view"):
-        abort(403)
+    _export_gate()                       # HR downloading anyone's slip is an export
     return _slip_pdf(slip_id)
 
 
@@ -698,9 +714,7 @@ def statutory_csv(run_id, code):
         abort(404)
     conn = get_db()
     try:
-        run = _run_or_404(conn, run_id)
-        if run["status"] not in outputs.LOCKED:
-            abort(409)
+        run = _locked_run(conn, run_id)
         data, meta = outputs.statutory(conn, run, code, _can("hrm_sensitive_view"))
     finally:
         conn.close()

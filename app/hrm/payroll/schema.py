@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS hrm_pay_rules (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     rule_key TEXT NOT NULL, version INTEGER NOT NULL,
     value_json TEXT, unit TEXT, effective_from TEXT NOT NULL,
-    status TEXT DEFAULT 'blocked',           -- active / blocked
+    status TEXT DEFAULT 'blocked',           -- active / blocked / rejected (a withdrawn proposal)
     decision_ref TEXT, note TEXT,
     created_by TEXT, created_at TEXT, decided_by TEXT, decided_at TEXT
 );
@@ -143,10 +143,27 @@ def seed_rules(conn, now):
     conn.commit()
 
 
+# Additive columns on tables above (ALTER ADD COLUMN once; existing rows keep NULL).
+COLUMNS = (("hrm_pay_periods", "budget_set_by", "TEXT"), ("hrm_pay_periods", "budget_set_at", "TEXT"),
+           ("hrm_payslips", "snapshot_json", "TEXT"))
+
+
+def _add_columns(conn):
+    for table, col, typ in COLUMNS:
+        try:
+            have = {c[0] for c in conn.execute(f"SELECT * FROM {table} WHERE 1=0").description}
+            if col not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+
+
 def create_and_seed(conn):
     from app.db import utcnow
     conn.executescript(SCHEMA)
     conn.commit()
+    _add_columns(conn)
     try:
         seed_rules(conn, utcnow())
     except Exception:

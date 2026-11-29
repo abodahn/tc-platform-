@@ -83,13 +83,28 @@ def run():
         for code, basic in (("PT-0", "9000"), ("PT-1", "6000"), ("PT-2", "4500"), ("PT-3", "4000")):
             k.set_salary(c, emp[code], "basic", basic, "2025-01-01")
         k.set_salary(c, emp["PT-1"], "housing", "300", "2025-01-01")
-        # lane A's bank table, simulated (synthetic numbers): PT-0 and PT-1 have accounts, PT-2 none
+        # lane A's real bank schema (app/hrm/core/schema.py) and its PII module, simulated with a
+        # reversible TEST cipher (synthetic numbers): PT-0 and PT-1 have accounts, PT-2 none.
+        import base64
+        import types
+        fake_pii = types.ModuleType("app.hrm.core.pii")
+        fake_pii.enc = lambda v: "f1:" + base64.b64encode(v.encode()).decode()
+        fake_pii.dec = lambda v: (base64.b64decode(v[3:]).decode() if str(v).startswith("f1:") else None) if v else ""
+        sys.modules.setdefault("app.hrm.core.pii", fake_pii)
         c.execute("CREATE TABLE IF NOT EXISTS hrm_bank_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, "
-                  "employee_id INTEGER, bank_code TEXT, bank_name TEXT, account_no TEXT, is_primary INTEGER)")
-        c.execute("INSERT INTO hrm_bank_accounts (employee_id, bank_code, bank_name, account_no, is_primary) "
-                  "VALUES (?, 'DB01', 'Demo Bank', '1000200030004000', 1)", (emp["PT-0"],))
-        c.execute("INSERT INTO hrm_bank_accounts (employee_id, bank_code, bank_name, account_no, is_primary) "
-                  "VALUES (?, 'DB01', 'Demo Bank', '1000200030005000', 1)", (emp["PT-1"],))
+                  "employee_id INTEGER NOT NULL, channel TEXT NOT NULL, bank_code TEXT, account_enc TEXT, "
+                  "account_last4 TEXT, valid_from TEXT, valid_to TEXT, created_by TEXT, created_at TEXT)")
+
+        def bank(code, channel, acct, vf="2025-01-01", vt=None):
+            c.execute("INSERT INTO hrm_bank_accounts (employee_id, channel, bank_code, account_enc, account_last4, "
+                      "valid_from, valid_to) VALUES (?,?,?,?,?,?,?)",
+                      (emp[code], channel, "DB01", acct and fake_pii.enc(acct), acct and acct[-4:], vf, vt))
+        bank("PT-0", "bank", "1000200030004000")
+        bank("PT-1", "bank", "9999888877776666", "2024-01-01", "2024-12-31")     # expired: never paid to
+        bank("PT-1", "bank", "1000200030005000")
+        c.execute("UPDATE prob_employees SET national_id_enc=? WHERE id=?", (fake_pii.enc("29901010100015"),
+                                                                            emp["PT-0"]))
+        c.execute("UPDATE users SET sig_png='data:image/png;base64,ZGVtbw==' WHERE username LIKE 'pt.%'")
         c.commit()
 
         def U(name):
@@ -136,13 +151,25 @@ def run():
         check("bad rule value refused", R.new_version(c, "P-TAX-BRACKETS", "[1,2", "2026-12-01", "", U("pt.maker"))[1]
               == "bad_value")
         check("checker activates with a reference", R.decide(c, rid, "active", "D-1", U("pt.pmgr")) is None)
+        rid31, _e = R.new_version(c, "P-DAYS-MONTH", "31", "2026-10-01", "typo", U("pt.maker"))
+        f = R.in_force(c, "2026-10-31")["P-DAYS-MONTH"]
+        check("a proposed version never replaces the active value", f["value"] == "30" and f["status"] == "active"
+              and f["pending"] and f["pending"]["value"] == "31", f)
+        check("approvers are belled about a proposal", c.execute(
+            "SELECT id FROM notifications WHERE ext_key=?", (f"hrm:pay:rule:{rid31}:pt.pmgr",)).fetchone()
+              and not c.execute("SELECT id FROM notifications WHERE ext_key=?",
+                                (f"hrm:pay:rule:{rid31}:pt.maker",)).fetchone())
+        check("checker rejects a proposal", R.decide(c, rid31, "rejected", "", U("pt.pmgr")) is None
+              and R.in_force(c, "2026-10-31")["P-DAYS-MONTH"]["pending"] is None)
+        check("a seeded rule cannot be 'rejected'", R.decide(c, rules0["P-SI-RATE"]["id"], "rejected", "",
+                                                             U("pt.pmgr")) == "bad_status")
         check("effective dating: Oct uses v1, Dec uses v2",
               R.in_force(c, "2026-10-31")["P-MEAL-BASE"]["value"] == "30"
               and R.in_force(c, "2026-12-31")["P-MEAL-BASE"]["value"] == "35")
         c.commit()
 
         # ---- 2. periods ----------------------------------------------------------------------
-        r = post("pt.maker", "/hr/payroll/periods", period=P1, cutoff="2026-10-25")
+        r = post("pt.maker", "/hr/payroll/periods", period=P1, cutoff="2099-12-31")
         check("maker opens a month", r.status_code == 302 and c.execute(
             "SELECT status FROM hrm_pay_periods WHERE period=?", (P1,)).fetchone()["status"] == "open")
         post("pt.maker", "/hr/payroll/periods", period=P1)
@@ -224,6 +251,15 @@ def run():
         check("manual penalty approved", c.execute("SELECT status FROM hrm_penalty_ledger WHERE id=?",
                                                    (pen["id"],)).fetchone()["status"] == "approved")
 
+        c.execute("UPDATE hrm_pay_periods SET cutoff_date='2000-01-01' WHERE period=?", (P1,))
+        check("no input after the cut-off date", ledgers.add_penalty(c, emp["PT-1"], P1, "1", "late", U("pt.maker"))[1]
+              == "after_cutoff" and ledgers.add_adjustment(c, emp["PT-1"], P1, None, "EARNING", "x", "1", "r", "",
+                                                         U("pt.maker"))[1] == "after_cutoff")
+        c.execute("UPDATE hrm_pay_periods SET cutoff_date='2099-12-31' WHERE period=?", (P1,))
+        c.commit()
+        check("the periods page shows the cut-off", "2099-12-31" in cl["pt.maker"].get("/hr/payroll").get_data(
+            as_text=True))
+
         # ---- 6. advances (p23a_advance) ------------------------------------------------------------
         def task_of(inst_id):
             t = c.execute("SELECT * FROM hrm_wf_tasks WHERE instance_id=? AND status='open' ORDER BY id",
@@ -233,6 +269,8 @@ def run():
         post("pt.maker", "/hr/payroll/advances", employee_code="PT-1", kind="loan", principal="600",
              installments="3", reason="demo", first_period=P1)
         A = dict(c.execute("SELECT * FROM hrm_advances ORDER BY id DESC").fetchone())
+        check("a first installment month in the past is refused", adv.request(
+            U("pt.maker"), emp["PT-1"], "loan", "12000", "12", "typo", "2026-01")[1] == "first_period_past")
         t = task_of(A["wf_instance_id"])
         check("advance starts at the direct manager", t and t["step_key"] == "manager"
               and t["assignee_user_id"] == uid["pt.mgr"], t)
@@ -240,8 +278,18 @@ def run():
               wf.act(t["id"], U("pt.e1"), "approve")["error"] in ("self_approval", "not_assignee"))
         check("manager approves", wf.act(t["id"], U("pt.mgr"), "approve")["ok"])
         t = task_of(A["wf_instance_id"])
+        c.execute("UPDATE users SET sig_png=NULL WHERE username='pt.pmgr'")
+        c.commit()
+        check("a signature step is refused without a saved signature",
+              wf.act(t["id"], U("pt.pmgr"), "approve")["error"] == "hrm.pay.err.signature_required")
+        c.execute("UPDATE users SET sig_png='data:image/png;base64,ZGVtbw==' WHERE username='pt.pmgr'")
+        c.commit()
         check("payroll manager approves", t["step_key"] == "payroll_manager"
               and wf.act(t["id"], U("pt.pmgr"), "approve")["ok"])
+        check("the signed step stores a signature reference", (c.execute(
+            "SELECT sig_ref FROM hrm_wf_tasks WHERE id=?", (t["id"],)).fetchone()["sig_ref"] or "").startswith("SIG-"))
+        check("the employee is belled when the advance is approved", c.execute(
+            "SELECT id FROM notifications WHERE ext_key=?", (f"hrm:pay:adv:{A['id']}:approved:pt.e1",)).fetchone())
         check("advance approved", c.execute("SELECT status FROM hrm_advances WHERE id=?",
                                             (A["id"],)).fetchone()["status"] == "approved")
         t = task_of(A["wf_instance_id"])
@@ -250,6 +298,8 @@ def run():
         check("schedule frozen: 3 x 200 from the first month", [s["amount"] for s in d["schedule"]] ==
               ["200.00", "200.00", "200.00"] and d["schedule"][0]["period"] == P1, d["schedule"])
         check("ledger opened with the principal", d["outstanding"] == Decimal("600.00") and d["status"] == "disbursed")
+        check("the employee is belled when the advance is disbursed", c.execute(
+            "SELECT id FROM notifications WHERE ext_key=?", (f"hrm:pay:adv:{A['id']}:disbursed:pt.e1",)).fetchone())
         check("uneven split: the last installment absorbs the remainder",
               [x[2] for x in adv.build_schedule(Decimal("100"), 3, P1)] ==
               [Decimal("33.33"), Decimal("33.33"), Decimal("33.34")])
@@ -273,6 +323,10 @@ def run():
         check("bad advance amount refused", adv.request(U("pt.e2"), emp["PT-2"], "advance", "-5", "1", "x")[1]
               == "bad_amount")
 
+        k.add_event(c, emp["PT-3"], "exited", "2025-06-30")
+        k.add_event(c, emp["PT-3"], "hired", "2026-03-01")      # rehired: paid again
+        c.commit()
+
         # ---- 7. run: calculate --------------------------------------------------------------------
         r = post("pt.maker", "/hr/payroll/runs", period=P1)
         run = c.execute("SELECT * FROM hrm_pay_runs WHERE period=? ORDER BY id DESC", (P1,)).fetchone()
@@ -295,6 +349,10 @@ def run():
         l1 = lines("PT-1")
         check("salary of record: basic line", l1.get("BASIC") == Decimal("6000.00"), l1)
         check("extra component becomes an earning line", any(c_.startswith("ADJ_ALW_HOUSING") for c_ in l1), l1)
+        check("allowance prorated like the basic (1 absent day: 300 x 29/30)",
+              l1.get("ADJ_ALW_HOUSING") == Decimal("290.00") and "P-ALW-PRORATE" in tot["blocked_rules"], l1)
+        check("a rehired employee is paid", c.execute("SELECT id FROM hrm_pay_run_emps WHERE run_id=? AND "
+                                                      "employee_id=?", (RID, emp["PT-3"])).fetchone())
         check("closed attendance absence deducts", "ABSENCE" in l1 and l1["ABSENCE"] == Decimal("200.00"), l1)
         check("overtime from attendance minutes (120 day minutes)", l1.get("OT_DAY", 0) > 0, l1)
         check("approved batch incentive reaches the run", any("PROD" in c_ for c_ in l1), l1)
@@ -315,6 +373,18 @@ def run():
         check("run total net = sum of employee nets", Decimal(tot["net"]) == s_net, (tot["net"], s_net))
         check("first month: no variance", c.execute("SELECT variance FROM hrm_pay_run_emps WHERE run_id=?",
                                                     (RID,)).fetchone()["variance"] is None)
+
+        from app.hrm.payroll_engine import params as kparams
+        from app.hrm.payroll_engine.calculator import EmployeeRunInput, calculate as kcalc
+
+        def breastfeed(factor):
+            with kparams.overlay({"P-BREASTFEED-FACTOR": factor}, reset=True):
+                r_ = kcalc(EmployeeRunInput(employee_id="X", period=P1, basic_salary=Decimal("2100"),
+                                            breastfeeding_hours=Decimal("10")))
+            return next(c_.amount for c_ in r_.components if c_.code == "BREASTFEED")
+        check("breastfeeding factor read from the rule (10 h x 10/h x factor)",
+              breastfeed("1.00") == Decimal("100.00") and breastfeed("1.35") == Decimal("135.00"),
+              (breastfeed("1.00"), breastfeed("1.35")))
 
         # ---- 8. P2.3 workflow: guards, each reject -> calculate, approve path ---------------------------
         def cur(run_id=RID):
@@ -342,6 +412,24 @@ def run():
         check("recalculation bumps the version and clears blocked rules", run["version"] == 2
               and tot["blocked_rules"] == [], tot["blocked_rules"])
         check("statutory lines appear once the rules are active", "EMP_SI" in lines("PT-1"), lines("PT-1"))
+        er = c.execute("SELECT amount, counts_to_net FROM hrm_pay_lines WHERE run_id=? AND employee_id=? AND "
+                       "code='EMPLOYER_SI'", (RID, emp["PT-1"])).fetchone()
+        check("employer SI share calculated on engine 210 (3000 x 0.1875), outside net",
+              er and Decimal(er["amount"]) == Decimal("562.50") and not er["counts_to_net"]
+              and Decimal(tot["employer_cost"]) > 0, (er and dict(er), tot.get("employer_cost")))
+        # an input approved after the calculation: the run may not go up until recalculated
+        post("pt.maker", "/hr/payroll/adjustments", employee_code="PT-0", target_period=P1, origin_period="",
+             category="EARNING", label="=1+1 demo", amount="50", reason="late demo", evidence="")
+        a2 = c.execute("SELECT * FROM hrm_pay_adjustments ORDER BY id DESC").fetchone()
+        check("checkers are belled about a new adjustment", c.execute(
+            "SELECT id FROM notifications WHERE ext_key=?", (f"hrm:pay:adj:{a2['id']}:pt.pmgr",)).fetchone())
+        ledgers.decide_adjustment(c, a2["id"], "approve", "", U("pt.pmgr"))
+        c.commit()
+        check("inputs approved after the calculation block sending it up",
+              wf.act(cur()["id"], U("pt.maker"), "approve")["error"] == "hrm.pay.err.inputs_changed")
+        post("pt.maker", f"/hr/payroll/runs/{RID}/recalc")
+        check("after recalculation the late adjustment is in the run", any(
+            c_.startswith("ADJ_MANUAL") for c_ in lines("PT-0")), lines("PT-0"))
 
         def to_step(step):
             """Drive the run from calculate to `step` along the approve path."""
@@ -354,7 +442,9 @@ def run():
                 assert res["ok"], (s, res)
                 assert order.index(cur()["step_key"]) > order.index(s) or cur()["step_key"] == "disburse"
 
-        runs.set_budget(P1, "1000000", U("pt.fin"))
+        post("pt.hrm", f"/hr/payroll/runs/{RID}/budget", budget="1000000")
+        check("budget setter recorded", c.execute("SELECT budget_set_by FROM hrm_pay_periods WHERE period=?",
+                                                  (P1,)).fetchone()["budget_set_by"] == "pt.hrm")
         to_step("payroll_manager")
         check("calculate done -> in approval", status() == "in_approval")
         check("the run's maker never approves it", wf.act(cur()["id"], U("pt.maker"), "approve")["error"]
@@ -370,14 +460,22 @@ def run():
               (to_step("hr_manager") or True) and wf.act(cur()["id"], U("pt.fin"), "approve")["error"]
               == "not_assignee")
         wf.act(cur()["id"], U("pt.hrm"), "approve")
-        runs.set_budget(P1, "1", U("pt.fin"))
-        check("finance budget check: over budget is refused",
+        check("the budget is frozen at the Finance step", runs.set_budget(P1, "1", U("pt.hrm")) == "budget_frozen")
+        tot = json.loads(c.execute("SELECT totals_json FROM hrm_pay_runs WHERE id=?", (RID,)).fetchone()["totals_json"])
+        c.execute("UPDATE hrm_pay_periods SET budget_amount=? WHERE period=?", (tot["net"], P1))
+        c.commit()
+        check("finance budget check compares cost (gross + employer SI), not net",
               wf.act(cur()["id"], U("pt.fin"), "approve")["error"] == "hrm.pay.err.over_budget")
         c.execute("UPDATE hrm_pay_periods SET budget_amount=NULL WHERE period=?", (P1,))
         c.commit()
         check("finance budget check: no budget is refused",
               wf.act(cur()["id"], U("pt.fin"), "approve")["error"] == "hrm.pay.err.no_budget")
-        post("pt.fin", f"/hr/payroll/runs/{RID}/budget", budget="1000000")
+        c.execute("UPDATE hrm_pay_periods SET budget_amount='1000000', budget_set_by='pt.fin' WHERE period=?", (P1,))
+        c.commit()
+        check("finance cannot certify a budget it set itself",
+              wf.act(cur()["id"], U("pt.fin"), "approve")["error"] == "hrm.pay.err.self_budget")
+        c.execute("UPDATE hrm_pay_periods SET budget_set_by='pt.hrm' WHERE period=?", (P1,))
+        c.commit()
         check("finance approves within budget", wf.act(cur()["id"], U("pt.fin"), "approve")["ok"])
         check("factory manager OR ceo signs the last step", "factory_manager" in cur()["assignee_role"]
               and "ceo" in cur()["assignee_role"])
@@ -386,6 +484,14 @@ def run():
         post("pt.ceo", f"/hr/payroll/runs/{RID}/act", task_id=cur()["id"], decision="approve")
         check("ceo approval -> approved, waiting at disburse", status() == "approved" and cur()["step_key"]
               == "disburse")
+        check("approvers are belled to lock the approved run", c.execute(
+            "SELECT id FROM notifications WHERE ext_key LIKE ?", (f"hrm:pay:lock:{RID}:%:pt.pmgr",)).fetchone())
+        c.execute("INSERT INTO hrm_pay_adjustments (employee_id, target_period, code, label, category, amount, reason, "
+                  "status, maker, checker) VALUES (?,?,'MANUAL','late','EARNING','9','late','approved','x','y')",
+                  (emp["PT-2"], P1))
+        check("lock refused when approved inputs changed since the calculation", "inputs_changed" in runs.lock_check(
+            c, dict(c.execute("SELECT * FROM hrm_pay_runs WHERE id=?", (RID,)).fetchone())))
+        c.rollback()
         check("disburse refused while not locked", wf.act(cur()["id"], U("pt.fin"), "approve")["error"]
               == "hrm.pay.err.not_locked")
 
@@ -398,6 +504,17 @@ def run():
         c.execute("UPDATE hrm_pay_lines SET amount='1.00' WHERE id=?", (lid["id"],))
         check("a tampered line breaks the SHA check", runs.get_run(c, RID)["sha_ok"] is False)
         c.execute("UPDATE hrm_pay_lines SET amount=? WHERE id=?", (lid["amount"], lid["id"]))
+        net0 = c.execute("SELECT net FROM hrm_pay_run_emps WHERE run_id=? AND employee_id=?",
+                         (RID, emp["PT-0"])).fetchone()["net"]
+        c.execute("UPDATE hrm_pay_run_emps SET net='1.00' WHERE run_id=? AND employee_id=?", (RID, emp["PT-0"]))
+        c.commit()
+        check("a tampered employee total breaks the SHA check", runs.get_run(c, RID)["sha_ok"] is False)
+        check("no export from a run that fails the SHA check",
+              cl["pt.fin"].get(f"/hr/payroll/runs/{RID}/bank.xlsx").status_code == 409
+              and cl["pt.pmgr"].get(f"/hr/payroll/runs/{RID}/register.csv").status_code == 409)
+        check("no disbursement from a run that fails the SHA check",
+              wf.act(cur()["id"], U("pt.fin"), "approve")["error"] == "hrm.pay.err.sha_mismatch")
+        c.execute("UPDATE hrm_pay_run_emps SET net=? WHERE run_id=? AND employee_id=?", (net0, RID, emp["PT-0"]))
         c.commit()
         check("period locked with the run", c.execute("SELECT status FROM hrm_pay_periods WHERE period=?",
                                                       (P1,)).fetchone()["status"] == "locked")
@@ -421,6 +538,11 @@ def run():
         check("cash pay group goes to the cash sheet", [x["employee_id"] for x in pf["cash"]] == ["PT-3"])
         check("no bank account -> held, never dropped", [x["employee_id"] for x in pf["blocked"]] == ["PT-2"])
         check("bank lines carry the account", {x["employee_id"] for x in pf["lines"]} == {"PT-0", "PT-1"})
+        acc = {x["employee_id"]: x["account"] for x in pf["lines"]}
+        check("lane A ciphertext is decrypted and the expired account is ignored",
+              acc.get("PT-1") == "1000200030005000", acc)
+        info = outputs.employees_info(c, runs.get_run(c, RID))
+        check("national ID decrypted from lane A's national_id_enc", info["PT-0"]["national_id"] == "29901010100015")
         n_audit = c.execute("SELECT COUNT(*) AS n FROM audit_logs WHERE action='hrm_pay_export_bank'").fetchone()["n"]
         r = cl["pt.fin"].get(f"/hr/payroll/runs/{RID}/bank.xlsx")
         check("finance downloads the bank Excel", r.status_code == 200 and r.data[:2] == b"PK")
@@ -444,7 +566,23 @@ def run():
         r = cl["pt.pmgr"].get(f"/hr/payroll/runs/{RID}/gl.csv")
         check("GL CSV export", r.status_code == 200 and b"account" in r.data and c.execute(
             "SELECT id FROM audit_logs WHERE action='hrm_pay_export_gl'").fetchone())
-        check("register CSV export", cl["pt.pmgr"].get(f"/hr/payroll/runs/{RID}/register.csv").status_code == 200)
+        r = cl["pt.pmgr"].get(f"/hr/payroll/runs/{RID}/register.csv")
+        check("register CSV export", r.status_code == 200)
+        check("register CSV neutralises a formula in a typed label", "'=1+1 demo" in r.get_data(as_text=True)
+              and ",=1+1" not in r.get_data(as_text=True))
+        import csv as _csv
+        rows109 = list(_csv.reader(io.StringIO(cl["pt.fin"].get(f"/hr/payroll/statutory/{RID}/ETA_109.csv")
+                                               .get_data(as_text=True).lstrip("\ufeff"))))
+        hdr = [h.strip() for h in rows109[0]]
+        r1 = next(x for x in rows109[1:] if x[hdr.index("كود الموظف")] == "PT-1")
+        from app.hrm.payroll_engine.calculator import ATTENDANCE_CODES
+        exp = sum((Decimal(x["amount"]) for x in c.execute(
+            "SELECT code, category, amount, taxable FROM hrm_pay_lines WHERE run_id=? AND employee_id=? AND "
+            "counts_to_net=1", (RID, emp["PT-1"])) if x["taxable"]), Decimal(0)) - sum((Decimal(x["amount"]) for x in
+            c.execute("SELECT code, amount FROM hrm_pay_lines WHERE run_id=? AND employee_id=? AND counts_to_net=1 "
+                      "AND category='DEDUCTION'", (RID, emp["PT-1"])) if x["code"] in ATTENDANCE_CODES), Decimal(0))
+        check("ETA 109 base nets the attendance deductions off (as the withholding does)",
+              Decimal(r1[hdr.index("اجمالى الاستحقاقات")]) == exp, (r1[hdr.index("اجمالى الاستحقاقات")], exp))
         for code in outputs.STATUTORY:
             r = cl["pt.fin"].get(f"/hr/payroll/statutory/{RID}/{code}.csv")
             body = r.get_data(as_text=True)
@@ -454,6 +592,10 @@ def run():
         check("statutory page renders", cl["pt.fin"].get("/hr/payroll/statutory").status_code == 200)
 
         # ---- 11. disburse + payslips -------------------------------------------------------------------
+        check("disbursement refused while someone is held",
+              wf.act(cur()["id"], U("pt.fin"), "approve")["error"] == "hrm.pay.err.held_payments")
+        bank("PT-2", "bank", "1000200030006000")
+        c.commit()
         post("pt.fin", f"/hr/payroll/runs/{RID}/act", task_id=cur()["id"], decision="approve")
         check("finance disburses the locked run", status() == "disbursed" and cur()["step_key"] == "payslips")
         post("pt.maker", f"/hr/payroll/runs/{RID}/act", task_id=cur()["id"], decision="approve")
@@ -473,9 +615,28 @@ def run():
               cl["pt.e1"].get(f"/hr/me/payslips/{slips[emp['PT-2']]}.pdf").status_code == 404)
         check("IDOR: an unlinked user has no self-service",
               cl["pt.plain"].get(f"/hr/me/payslips/{slips[emp['PT-1']]}.pdf").status_code == 403)
-        check("admin payslip PDF needs amounts permission",
+        check("admin payslip PDF needs amounts + export permission",
               cl["pt.aud"].get(f"/hr/payroll/payslips/{slips[emp['PT-1']]}.pdf").status_code == 403
+              and cl["pt.ceo"].get(f"/hr/payroll/payslips/{slips[emp['PT-1']]}.pdf").status_code == 403
               and cl["pt.hrm"].get(f"/hr/payroll/payslips/{slips[emp['PT-1']]}.pdf").status_code == 200)
+        from reportlab import rl_config
+        rl_config.invariant = 1                          # byte-identical PDFs for the same content
+        pdf0 = cl["pt.e1"].get(f"/hr/me/payslips/{slips[emp['PT-1']]}.pdf").data
+        n_e1 = c.execute("SELECT net FROM hrm_pay_run_emps WHERE run_id=? AND employee_id=?",
+                         (RID, emp["PT-1"])).fetchone()["net"]
+        c.execute("UPDATE prob_employees SET employee_code='PT-1X', employee_name='Renamed' WHERE id=?",
+                  (emp["PT-1"],))
+        c.execute("UPDATE hrm_pay_run_emps SET net='1.00' WHERE run_id=? AND employee_id=?", (RID, emp["PT-1"]))
+        c.commit()
+        pdf1 = cl["pt.e1"].get(f"/hr/me/payslips/{slips[emp['PT-1']]}.pdf").data
+        check("an issued payslip is archived (later edits to the file / run rows do not change it)",
+              pdf0[:4] == b"%PDF" and pdf0 == pdf1)
+        c.execute("UPDATE hrm_pay_run_emps SET net=? WHERE run_id=? AND employee_id=?", (n_e1, RID, emp["PT-1"]))
+        c.execute("UPDATE prob_employees SET employee_name='Demo PT-1' WHERE id=?", (emp["PT-1"],))
+        c.execute("UPDATE prob_employees SET employee_code='PT-1' WHERE id=?", (emp["PT-1"],))
+        c.commit()
+        check("payslip list filters by month and name", "PT-1" in cl["pt.hrm"].get(
+            f"/hr/payroll/payslips?period={P1}&q=pt-1").get_data(as_text=True))
 
         # ---- 12. masking, pages -----------------------------------------------------------------------
         r = cl["pt.aud"].get(f"/hr/payroll/runs/{RID}")
@@ -484,6 +645,8 @@ def run():
                          (RID, emp["PT-1"])).fetchone()["net"]
         check("viewer without hrm_pay_amounts_view sees masked amounts", r.status_code == 200 and "•••" in html
               and f"{Decimal(net1):,.2f}" not in html)
+        check("issue details are masked for that viewer too", "on the period end" not in html
+              and "on the period end" in cl["pt.hrm"].get(f"/hr/payroll/runs/{RID}").get_data(as_text=True))
         html = cl["pt.hrm"].get(f"/hr/payroll/runs/{RID}").get_data(as_text=True)
         check("HR manager sees amounts", f"{Decimal(net1):,.2f}" in html)
         pages = ["/hr/payroll", "/hr/payroll/inputs", f"/hr/payroll/inputs/{b2['id']}", f"/hr/payroll/runs/{RID}",
@@ -506,7 +669,14 @@ def run():
         # ---- 13. next month: carry-in, variance, next installment, my-work ---------------------------------
         post("pt.maker", "/hr/payroll/periods", period=P2)
         close_att(P2, [("PT-0", "0", "0", 0, {}), ("PT-1", "0", "0", 0, {}), ("PT-2", "0", "0", 0, {}),
-                       ("PT-3", "0", "0", 0, {})])
+                       ("PT-3", "0", "0", 0, {}), ("PT-4", "0", "0", 0, {})])
+        k.add_event(c, emp["PT-0"], "exited", "2026-11-30")    # leaves on the last day: a full month
+        c.commit()
+        check("a loan's stale first month moves forward to the next open month",
+              adv.next_open_period(c, "2026-01") == P2 and adv.next_open_period(c, P1) == P2)
+        post("pt.maker", "/hr/payroll/periods", period="2026-12")
+        check("months are paid in order (no run while an earlier month is open)",
+              runs.create_run("2026-12", U("pt.maker"))[1] == "previous_open")
         upload("pt.maker", "employee_code,premium_card\r\nPT-0,50\r\n", source="premium", declared="50", period=P2)
         items = runs.work_items(U("pt.pmgr"))
         check("/my-work lists the batch waiting for a checker", any(i["key"] == "hrm.pay.mw.batches" for i in items),
@@ -514,6 +684,11 @@ def run():
         check("/my-work page renders with the payroll block", "hrm.pay.mw.title" in
               cl["pt.pmgr"].get("/my-work").get_data(as_text=True))
         check("the maker's own batch is not in the maker's queue", not runs.work_items(U("pt.maker")))
+        bid2 = c.execute("SELECT id FROM hrm_pay_batches ORDER BY id DESC").fetchone()["id"]
+        check("checkers are belled about a staged batch (not the maker)", c.execute(
+            "SELECT id FROM notifications WHERE ext_key=?", (f"hrm:pay:batch:{bid2}:pt.pmgr",)).fetchone()
+              and not c.execute("SELECT id FROM notifications WHERE ext_key=?",
+                                (f"hrm:pay:batch:{bid2}:pt.maker",)).fetchone())
         rid2, err = runs.create_run(P2, U("pt.maker"))
         check("second month run created", err is None, err)
         tr2 = c.execute("SELECT trace_json FROM hrm_pay_lines WHERE run_id=? AND employee_id=? AND code='PENALTY'",
@@ -521,6 +696,10 @@ def run():
         check("carried penalty days come in next month", tr2 and Decimal(json.loads(tr2["trace_json"])
                                                                         ["total_days"]) == 2, tr2 and tr2[0])
         check("next installment deducted", lines("PT-1", rid2).get("LOAN") == Decimal("200.00"))
+        check("a last-day leaver has no proration", "PRORATION" not in lines("PT-0", rid2), lines("PT-0", rid2))
+        iss2 = json.loads(c.execute("SELECT issues_json FROM hrm_pay_runs WHERE id=?", (rid2,)).fetchone()["issues_json"])
+        check("an employee who worked but has no salary is Critical (cannot lock)", any(
+            i["code"] == "NO-SALARY" and i["employee_code"] == "PT-4" and i["severity"] == "Critical" for i in iss2))
         v = c.execute("SELECT prev_net, variance, net FROM hrm_pay_run_emps WHERE run_id=? AND employee_id=?",
                       (rid2, emp["PT-1"])).fetchone()
         check("variance vs the previous locked month", v["prev_net"] == net1 and Decimal(v["variance"]) ==

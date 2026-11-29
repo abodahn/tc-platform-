@@ -9,6 +9,12 @@
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="hrm.pay.ps.issued">Issued payslips</h3><span class="badge-count">{{ rows|length }}</span></div>
   <div class="panel-pad">
+    <form method="get" class="pay-inline" style="margin-bottom:12px">
+      <input name="q" value="{{ q }}" aria-label="Search" data-i18n-ph="hrm.pay.run.search_ph" placeholder="Search name or code">
+      <select name="period" aria-label="Month"><option value="" data-i18n="hrm.pay.ps.all_months">All months</option>
+        {% for p in periods %}<option value="{{ p }}" {% if p == period %}selected{% endif %}>{{ p }}</option>{% endfor %}</select>
+      <button class="btn btn-ghost" data-i18n="hrm.pay.run.search">Search</button>
+    </form>
     {% if rows %}
     <table class="tbl lv-cards pay-cards">
       <thead><tr><th data-i18n="hrm.pay.c.employee">Employee</th><th data-i18n="hrm.pay.c.period">Month</th><th class="pay-num" data-i18n="hrm.pay.c.net">Net pay</th><th data-i18n="hrm.pay.c.ref">Reference</th><th></th></tr></thead>
@@ -17,9 +23,13 @@
         <td><bdi>{{ s.period }}</bdi></td>
         <td class="pay-num">{{ money(s.net) }}</td>
         <td class="pay-mono">{{ s.verify_ref }}</td>
-        <td>{% if show_amounts %}<a data-file-download class="btn btn-ghost btn-sm" href="{{ url_for('hrm_pay.payslip_pdf', slip_id=s.id) }}" data-i18n="hrm.pay.ps.pdf">PDF</a>{% endif %}</td>
+        <td>{% if show_amounts and can('hrm_data_export') %}<a data-file-download class="btn btn-ghost btn-sm" href="{{ url_for('hrm_pay.payslip_pdf', slip_id=s.id) }}" data-i18n="hrm.pay.ps.pdf">PDF</a>{% endif %}</td>
       </tr>{% endfor %}</tbody>
     </table>
+    <div class="pay-inline" style="margin-top:10px">
+      {% if page > 1 %}<a class="btn btn-ghost btn-sm" href="?q={{ q|urlencode }}&amp;period={{ period|urlencode }}&amp;page={{ page - 1 }}" data-i18n="hrm.pay.prev">Previous</a>{% endif %}
+      {% if more %}<a class="btn btn-ghost btn-sm" href="?q={{ q|urlencode }}&amp;period={{ period|urlencode }}&amp;page={{ page + 1 }}" data-i18n="hrm.pay.next">Next</a>{% endif %}
+    </div>
     {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.pay.ps.empty">No payslips issued yet.</div>{% endif %}
   </div>
 </div>

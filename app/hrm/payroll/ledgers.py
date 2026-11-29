@@ -14,6 +14,7 @@ from decimal import Decimal
 from app.db import utcnow
 from app.hrm import contracts as k
 
+from . import bell
 from .constants import ADJ_CATEGORIES
 
 ZERO = Decimal("0")
@@ -22,6 +23,13 @@ ZERO = Decimal("0")
 def _period_status(conn, period):
     r = conn.execute("SELECT status FROM hrm_pay_periods WHERE period=?", (period,)).fetchone()
     return r["status"] if r else None
+
+
+def after_cutoff(conn, period):
+    """True once the period's input cut-off date (a Cairo calendar day) has passed."""
+    from app.timefmt import now_local
+    r = conn.execute("SELECT cutoff_date FROM hrm_pay_periods WHERE period=?", (period,)).fetchone()
+    return bool(r and r["cutoff_date"] and now_local().date().isoformat() > r["cutoff_date"])
 
 
 def _emp_ok(conn, emp_id):
@@ -35,6 +43,8 @@ def add_adjustment(conn, emp_id, target, origin, category, label, amount, reason
         return None, "bad_category"
     if _period_status(conn, target) != "open":
         return None, "period_locked"
+    if after_cutoff(conn, target):
+        return None, "after_cutoff"
     if origin:
         if _period_status(conn, origin) not in ("locked", "paid"):
             return None, "origin_not_locked"
@@ -57,6 +67,9 @@ def add_adjustment(conn, emp_id, target, origin, category, label, amount, reason
                        "VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?)",
                        (emp_id, target, origin or None, code, label[:120], category, str(amt), reason[:300],
                         (evidence or "").strip()[:200] or None, user["username"], utcnow())).lastrowid
+    bell.to_perm(conn, "hrm_payroll_approve", f"hrm:pay:adj:{aid}", "Payroll adjustment to check",
+                 f"Adjustment for {target} waiting for a checker", "/hr/payroll/adjustments",
+                 exclude=(user["username"],))
     return aid, None
 
 
@@ -107,6 +120,8 @@ def adjustments(conn, status=None):
 def add_penalty(conn, emp_id, period, days, reason, user):
     if _period_status(conn, period) != "open":
         return None, "period_locked"
+    if after_cutoff(conn, period):
+        return None, "after_cutoff"
     if not _emp_ok(conn, emp_id):
         return None, "not_found"
     try:
@@ -120,6 +135,9 @@ def add_penalty(conn, emp_id, period, days, reason, user):
     pid = conn.execute("INSERT INTO hrm_penalty_ledger (employee_id, period, kind, days, reason, status, maker, "
                        "created_at) VALUES (?,?,'manual',?,?,'pending',?,?)",
                        (emp_id, period, str(d), reason.strip()[:300], user["username"], utcnow())).lastrowid
+    bell.to_perm(conn, "hrm_payroll_approve", f"hrm:pay:pen:{pid}", "Penalty days to check",
+                 f"Manual penalty for {period} waiting for a checker", "/hr/payroll/penalties",
+                 exclude=(user["username"],))
     return pid, None
 
 

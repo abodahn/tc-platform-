@@ -32,6 +32,7 @@
       <thead><tr>
         <th data-i18n="hrm.pay.c.period">Month</th>
         <th data-i18n="hrm.pay.c.status">Status</th>
+        <th data-i18n="hrm.pay.c.cutoff">Input cut-off</th>
         <th data-i18n="hrm.pay.c.attendance">Attendance</th>
         <th data-i18n="hrm.pay.c.runs">Run</th>
         <th class="pay-num" data-i18n="hrm.pay.c.net">Net pay</th>
@@ -43,6 +44,7 @@
       <tr>
         <td data-lv-primary><b><bdi>{{ p.period }}</bdi></b></td>
         <td><span class="tag" data-i18n="hrm.pay.pst.{{ p.status }}">{{ p.status }}</span></td>
+        <td><bdi>{{ p.cutoff_date or '—' }}</bdi></td>
         <td>{% if p.attendance_closed %}<span data-i18n="hrm.pay.idx.att_closed">Closed</span>{% else %}<span class="pay-bad" data-i18n="hrm.pay.idx.att_open">Still open</span>{% endif %}</td>
         <td>{% if live %}<a href="{{ url_for('hrm_pay.run_view', run_id=live[0].id) }}">#{{ live[0].id }} v{{ live[0].version }}</a>
             · <span data-i18n="hrm.pay.st.{{ live[0].status }}">{{ live[0].status }}</span>{% else %}—{% endif %}</td>

@@ -22,15 +22,19 @@
     <div class="k"><b>{{ money(t.deductions) }}</b><span data-i18n="hrm.pay.k.deductions">Deductions</span></div>
     <div class="k"><b>{{ money(t.net) }}</b><span data-i18n="hrm.pay.k.net">Net pay</span></div>
     <div class="k"><b>{{ money(t.prev_net) }}</b><span data-i18n="hrm.pay.k.prev">Previous month net</span></div>
-    <div class="k"><b>{{ money(run.period_row.budget_amount) }}</b><span data-i18n="hrm.pay.k.budget">Budget</span></div>
+    <div class="k"><b>{{ money(run.period_row.budget_amount) }}</b><span data-i18n="hrm.pay.k.budget">Budget</span>
+      {% if run.period_row.budget_set_by %}<span class="pay-trace"><span data-i18n="hrm.pay.run.budget_by">set by</span> {{ run.period_row.budget_set_by }} {{ run.period_row.budget_set_at|lt }}</span>{% endif %}</div>
+    <div class="k"><b>{{ money(t.employer_cost) }}</b><span data-i18n="hrm.pay.k.employer">Employer SI</span></div>
   </div>
 </div>
 
-{% if t.excluded or t.critical or t.blocked_rules %}
+{% if t.excluded or t.critical or t.blocked_rules or t.pending_rules %}
 <div class="panel"><div class="panel-pad pay-stack">
   {% if t.critical %}<div class="pay-warn"><b>{{ t.critical }}</b> <span data-i18n="hrm.pay.run.critical">critical issues — the run cannot be locked until they are fixed.</span></div>{% endif %}
   {% if t.blocked_rules %}<div class="pay-warn"><span data-i18n="hrm.pay.run.blocked">Uses rules still waiting for HR/Finance confirmation — the calculation is shown, locking is refused:</span>
     {% for k in t.blocked_rules %}<a class="tag" href="{{ url_for('hrm_pay.rules') }}#{{ k }}"><bdi>{{ k }}</bdi></a> {% endfor %}</div>{% endif %}
+  {% if t.pending_rules %}<div class="pay-warn"><span data-i18n="hrm.pay.run.pending">A newer rule version is proposed but not active — this run uses the active value:</span>
+    {% for k in t.pending_rules %}<a class="tag" href="{{ url_for('hrm_pay.rules') }}#{{ k }}"><bdi>{{ k }}</bdi></a> {% endfor %}</div>{% endif %}
   {% if t.excluded %}<div class="pay-warn"><b>{{ t.excluded }}</b> <span data-i18n="hrm.pay.run.excluded">employees have no salary of record and were not paid.</span></div>{% endif %}
 </div></div>
 {% endif %}
@@ -46,8 +50,9 @@
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="task_id" value="{{ task.id }}">
       {% if task.step_key == 'finance_budget' %}
-      <div class="sub" data-i18n="hrm.pay.run.budget_hint">Finance checks the net against the month's budget. Over budget: reject back to calculation.</div>
+      <div class="sub" data-i18n="hrm.pay.run.budget_hint">Finance checks the cost (gross + employer SI) against the month's budget. Over budget: reject back to calculation.</div>
       {% endif %}
+      {% if task.requires_signature %}<div class="sub" data-i18n="hrm.pay.run.sign_hint">Approving signs this step with your saved digital signature (Profile).</div>{% endif %}
       {% if task.kind == 'decision' %}
       <textarea name="reason" rows="2" maxlength="1000" style="width:100%;font-size:16px" aria-label="Reason"
                 data-i18n-ph="hrm.pay.run.reason_ph" placeholder="Reason (required to reject)"></textarea>
@@ -122,7 +127,7 @@
         <td class="pay-num">{{ money(e.deductions) }}</td>
         <td class="pay-num"><b>{{ money(e.net) }}</b></td>
         <td class="pay-num {{ 'pay-bad' if e.flag }}">{{ money(e.variance) }}</td>
-        <td>{% for i in e.issues %}<span class="tag {{ 'pay-bad' if i.severity == 'Critical' }}" title="{{ i.message }}"><bdi>{{ i.code }}</bdi></span> {% endfor %}</td>
+        <td>{% for i in e.issues %}<span class="tag {{ 'pay-bad' if i.severity == 'Critical' }}" {% if show_amounts %}title="{{ i.message }}"{% endif %}><bdi>{{ i.code }}</bdi></span> {% endfor %}</td>
       </tr>
       {% else %}
       <tr><td colspan="6" class="muted" data-i18n="hrm.pay.run.no_emps">No employees in this run.</td></tr>
@@ -142,7 +147,7 @@
   <div class="panel-pad">
     <table class="tbl lv-cards pay-cards">
       <thead><tr><th data-i18n="hrm.pay.c.employee">Employee</th><th data-i18n="hrm.pay.c.severity">Severity</th><th data-i18n="hrm.pay.c.code">Code</th><th data-i18n="hrm.pay.c.message">Detail</th></tr></thead>
-      <tbody>{% for i in run.issues[:300] %}<tr><td data-lv-primary><bdi>{{ i.employee_code }}</bdi></td><td class="{{ 'pay-bad' if i.severity == 'Critical' }}">{{ i.severity }}</td><td><bdi>{{ i.code }}</bdi></td><td class="pay-trace">{{ i.message }}</td></tr>{% endfor %}</tbody>
+      <tbody>{% for i in run.issues[:300] %}<tr><td data-lv-primary><bdi>{{ i.employee_code }}</bdi></td><td class="{{ 'pay-bad' if i.severity == 'Critical' }}">{{ i.severity }}</td><td><bdi>{{ i.code }}</bdi></td><td class="pay-trace">{{ i.message if show_amounts else '•••' }}</td></tr>{% endfor %}</tbody>
     </table>
   </div>
 </div>

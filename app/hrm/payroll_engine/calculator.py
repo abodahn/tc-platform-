@@ -372,10 +372,10 @@ def calculate(inp: EmployeeRunInput, run_version: int = 1) -> PayrollRun:
     if D(inp.breastfeeding_hours) > 0:
         add("BREASTFEED", "ساعة الرضاعة / احتياجات خاصة",
             "Breastfeeding / special needs", EARNING,
-            D(inp.breastfeeding_hours) * rates.breastfeeding_hourly_rate(basic) * D("1.35"),
+            D(inp.breastfeeding_hours) * rates.breastfeeding_hourly_rate(basic) * D(value("P-BREASTFEED-FACTOR")),
             "PF-004", ("P-BREASTFEED-FACTOR", "P-BREASTFEED-HOURS-DAY"),
-            {"hours": str(D(inp.breastfeeding_hours)),
-             "note": "hours x hourly x 1.35 — confirmed on Jan-2026 production"})
+            {"hours": str(D(inp.breastfeeding_hours)), "factor": str(D(value("P-BREASTFEED-FACTOR"))),
+             "note": "hours x hourly x P-BREASTFEED-FACTOR (1.35 confirmed on Jan-2026 production)"})
     elif inp.breastfeeding_eligible:
         add("BREASTFEED", "ساعة الرضاعة", "Breastfeeding hour", EARNING,
             breastfeeding.breastfeeding_earning(basic, breastfeeding.EARNING),
@@ -505,8 +505,10 @@ def calculate(inp: EmployeeRunInput, run_version: int = 1) -> PayrollRun:
                      inp.insurance_salary, si_floor, si_ceil)),
                  "rate": str(value("P-SI-RATE")), "note": si_note})
 
-            # Employer SI share (Engine 240): employer cost, NOT part of net pay.
-            er_rate = param_get("P-SI-EMPLOYER-RATE", None) if labor240 else None
+            # Employer SI share: employer cost, NOT part of net pay. Emitted whenever the
+            # rate has a value (platform port: engine 210 runs in production, and the GL
+            # / NOSI files / employer cost need the share; its rule status governs it).
+            er_rate = param_get("P-SI-EMPLOYER-RATE", None)
             if er_rate is not None:
                 add("EMPLOYER_SI", "حصة صاحب العمل بالتأمينات",
                     "Employer social insurance",

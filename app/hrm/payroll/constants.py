@@ -36,6 +36,10 @@ RULE_SEED = [
     ("P-ROUND-NET", "2", "decimals", "blocked", "OP-012", "Final net rounding"),
     ("P-TRANSPORT-ALLOWANCE", "0", "EGP", "active", "BR-TRANSPORT", "Fixed transport allowance (0 = off)"),
     ("P-FIXED-DEDUCTION", "0", "EGP", "active", "BR-FIXED-DED", "Fixed deduction (0 = off)"),
+    # Salary-of-record allowances follow the basic's entitled days (join/leave, absence,
+    # unpaid) unless HR decides they are fixed (0). Policy not given yet: blocked.
+    ("P-ALW-PRORATE", "1", "flag", "blocked", "HR to confirm allowance proration",
+     "1 = allowances x (30 - non-entitled days) / 30; 0 = fixed full-month allowances"),
     # Never given a value: placeholders so the page says what is missing.
     ("P-MARTYRS-FUND", None, "ratio", "blocked", "open — no rate given",
      "Martyrs' fund deduction/contribution: not calculated"),
