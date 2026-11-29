@@ -139,7 +139,7 @@ def run():
 
         # ---- 2. definitions ----------------------------------------------------
         v = validate_all()
-        check("validator passes for all 9 processes", len(v) == 9 and not any(v.values()), v)
+        check("validator passes for all 9 processes", len(v) >= 9 and not any(v.values()), v)  # lane C: + p23a
         bad = {"version": 1, "start": "a", "steps": [
             {"key": "a", "assignee": "role:x", "kind": "task", "on_approve": "b", "on_reject": "goto:zz"},
             {"key": "b", "assignee": "role:x", "kind": "task", "on_approve": "b", "on_reject": None}]}

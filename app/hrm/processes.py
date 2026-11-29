@@ -120,6 +120,15 @@ PROCESSES = {
         S("disburse", "role:finance_payroll", "payslips"),
         S("payslips", "role:payroll_maker", "end", end_status="paid"),
     ]},
+    # --- lane C: salary advance / loan (HR package IN-17) feeding P2.3 deductions.
+    # requester = the employee (or HR for them), subject = the employee.
+    "p23a_advance": {"version": 1, "title": "Salary advance", "start": "manager", "steps": [
+        S("manager", HM, "payroll_manager", "decision", "notify_end"),
+        S("payroll_manager", "role:payroll_manager", "disburse", "decision", "notify_end",
+          requires_signature=True),
+        S("disburse", "role:finance_payroll", "end", end_status="disbursed"),
+    ]},
+    # --- end lane C ---
     # 2.4 Job change — requester = the direct manager, subject = the employee
     "p24_job_change": {"version": 1, "title": "Job change", "start": "eligibility", "steps": [
         S("eligibility", "role:hr_personnel", "hr_manager", "decision", "notify_end"),

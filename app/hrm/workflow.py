@@ -306,6 +306,13 @@ def start(process_key, subject_type, subject_id, requester_user, context=None):
     return state(inst["id"])
 
 
+# --- lane C: process_key -> hook(conn, inst, task, decision, user) -> error code | None.
+# Runs inside act() before the transition; it must not commit. Registered by the
+# owning package (app/hrm/payroll/runs.py, advances.py) on import.
+HOOKS = {}
+# --- end lane C ---
+
+
 def _flag(v):
     """Form values arrive as text: '1' / 'true' / 'on' / 'yes' mean yes."""
     return v.strip().lower() in ("1", "true", "on", "yes") if isinstance(v, str) else bool(v)
@@ -364,6 +371,14 @@ def act(task_id, user, decision, reason=None, data=None):
         if not (cur.rowcount or 0):
             conn.rollback()
             return {"ok": False, "error": "closed"}       # someone else got there first
+        # --- lane C: per-process side effects in the same transaction (payroll) ---
+        hook = HOOKS.get(inst["process_key"])
+        if hook:
+            err = hook(conn, inst, t, decision, user)
+            if err:
+                conn.rollback()
+                return {"ok": False, "error": err}
+        # --- end lane C ---
         data = {k: _flag(v) for k, v in (data or {}).items() if k in (step.get("sets") or ())}
         if data:
             ctx.update(data)
