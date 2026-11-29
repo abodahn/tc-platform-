@@ -429,6 +429,7 @@
 @media (max-width:767.98px){
   .content.proc .pl-list{background:none;border:0;box-shadow:none}
   .content.proc .pl-list>.panel-pad{padding:0}
+  .content.proc .pl-list>.lv-bar{padding:0}
   .content.proc .pl-list .pl-cap{margin:0 0 10px}
   .content.proc table.pl-tbl tbody{display:flex;flex-direction:column;gap:10px}
   .content.proc table.pl-tbl tr{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:8px 8px;
@@ -589,7 +590,7 @@
 /* ---- PO lane (porev): bulk signing, PO revisions ---- */
 .porev-tick { width: 44px; }
 /* Board / Grouped / Preview of the approval queue need the page's full width, not half the home grid */
-#my-queue:has(.lv-host:not([hidden])) { grid-column: 1 / -1; }
+#my-queue:has(.lv-host:not([hidden])), #my-queue:has(.lv-host:not([hidden])) ~ .panel { grid-column: 1 / -1; }
 .porev-chk { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; min-width: 32px; cursor: pointer; }
 .porev-chk input { width: 20px; height: 20px; margin: 0; }
 .porev-bulkbar { position: relative; display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-top: 12px; }

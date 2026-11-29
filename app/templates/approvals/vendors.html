@@ -87,9 +87,9 @@
 <div class="panel">
     <div class="panel-head"><h3 data-i18n="proc.vendor_list">Supplier directory</h3>
       <span class="badge b-info">{{ vendors|length }}</span></div>
+    {% if vendors %}{{ lv_bar('proc-vendors') }}{% endif %}
     <div class="panel-pad">
       {% if vendors %}
-      {{ lv_bar('proc-vendors') }}
       <div class="tbl-wrap">
       {#- Table views contract (static/js/table-views.js). A supplier has no page of
           its own: List + preview shows the row itself, its edit / documents / block

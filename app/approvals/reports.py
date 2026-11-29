@@ -125,6 +125,9 @@ def _views(board, groups, amount=None, ccy="EGP", ccy_col=None,
                 "empty": empty, "fn": fn}
     return {"board": f(board), "groups": [f(k) for k in groups],
             "amount": amount, "ccy": ccy, "ccy_col": ccy_col,
+            # names a header total that is not the row's plain value ("Paid: 86,300" read as paid)
+            "total": {"remaining": "Remaining|lv.t.remaining",
+                      "outstanding": "Outstanding|lv.t.outstanding"}.get(amount),
             "order": list(order), "open": list(open_), "cards": list(cards),
             # numbers shown like the totals row (1,234.50), not as raw floats on cards
             "fmt": R._fmt}

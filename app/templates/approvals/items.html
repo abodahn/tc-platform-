@@ -56,12 +56,12 @@
     <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.items') }}" data-i18n="items.clear">Clear</a>
     {% endif %}
   </div>
+  {% if rows %}{{ lv_bar('proc-catalogue') }}{% endif %}
   <div class="panel-pad">
 
     {% if not rows %}
       <div class="muted" data-i18n="items.none">Nothing matched. Check the spelling, widen the status filter, or add the item below if the ERP has issued a code for it.</div>
     {% else %}
-    {{ lv_bar('proc-catalogue') }}
     <div class="tbl-wrap">
       {#- Table views contract (static/js/table-views.js). Board / Grouped see this
           page of results only (60), the same rows as the table. A unit cost is not

@@ -9,11 +9,11 @@
     <h3 data-i18n="proc.my_queue">Waiting for my approval</h3>
     <span class="badge b-warning">{{ queue|length }}</span>
   </div>
+  {% if queue %}{{ lv_bar('proc-queue') }}{% endif %}
   <div class="panel-pad">
     {% if queue %}
     {#- The View bar sits OUTSIDE the bulk-sign form: it holds its own little
         "save view" form, and a form inside a form would submit the signatures. -#}
-    {{ lv_bar('proc-queue') }}
     <form method="post" action="{{ url_for('approvals.bulk_sign') }}" data-once data-porev-bulk>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <div class="tbl-wrap">

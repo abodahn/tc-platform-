@@ -17,9 +17,9 @@
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="proc.deleg_list">Delegations</h3>
     <span class="muted">{{ delegations|length }}</span></div>
+  {% if delegations %}{{ lv_bar('proc-delegations') }}{% endif %}
   <div class="panel-pad">
     {% if delegations %}
-    {{ lv_bar('proc-delegations') }}
     <div class="tbl-wrap">
       {#- Table views contract (static/js/table-views.js). No money on this page. -#}
       <table class="tbl" data-lv-key="proc-delegations"

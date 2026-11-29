@@ -80,16 +80,16 @@
     <h3 data-i18n="aging.stuck">What is stuck</h3>
     <span class="tag">{{ v.n }}</span>
   </div>
+  {% if v.rows %}{{ lv_bar('proc-aging') }}{% endif %}
   <div class="panel-pad" style="overflow-x:auto">
     {% if v.rows %}
-    {{ lv_bar('proc-aging') }}
     {#- Table views contract (static/js/table-views.js). The value is the EGP
         commitment, shown (and carried in data-lv-amount) only where the reader has
         a money view on that request, as on the request list. -#}
     <table class="tbl" data-lv-key="proc-aging"
            data-lv-groups="rung|Rung|lv.g.rung,dept|Department|proc.dept,signers|Who can sign|lv.g.signers"
-           data-lv-order="{{ (['overdue', 'warn', 'ok'] + ladder)|join(',') }}"
-           data-lv-open="overdue,warn">
+           data-lv-order="{{ ((['overdue', 'warn', 'ok'] if days_board else []) + ladder)|join(',') }}"
+           {%- if days_board %} data-lv-open="overdue,warn"{% endif %}>
       <thead><tr>
         <th data-i18n="aging.request" data-lv-col="pr">Request</th>
         <th data-i18n="proc.dept" data-lv-col="dept">Department</th>
@@ -105,7 +105,7 @@
         {% set lvl = {'overdue': ('Overdue', 'lv.b.overdue'), 'warn': ('Due soon', 'lv.b.due_soon')}.get(r.level, ('On time', 'lv.b.on_time')) %}
         <tr onclick="if(!event.target.closest('a'))location.href='{{ href }}'" style="cursor:pointer"
             data-lv-href="{{ href }}" data-lv-preview="{{ url_for('approvals.preview', pr_id=r.pr_id) }}"
-            data-lv-board="{{ lvv(r.level, lvl[0], lvl[1]) }}"
+            data-lv-board="{{ lvv(r.level, lvl[0], lvl[1]) if days_board else lvv(r.stage, r.seq ~ '. ' ~ r.stage_label) }}"
             data-lv-group-rung="{{ lvv(r.stage, r.seq ~ '. ' ~ r.stage_label) }}"
             data-lv-group-dept="{{ lvv(r.department, r.department, '' if r.department else 'lv.no_dept') }}"
             data-lv-group-signers="{{ lvv(r.signers.role_names or 'none', r.signers.role_names or 'No signer', '' if r.signers.role_names else 'lv.qf.nosigner') }}"

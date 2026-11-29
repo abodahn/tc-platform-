@@ -100,7 +100,8 @@ def main():
         conn.execute("UPDATE pr_steps SET activated_at=? WHERE pr_id=? AND status='pending'", (old, b3))
         conn.commit()
         conn.close()
-        DL.late_map = lambda conn=None: {b1: {"days": 3, "promised": "2026-11-01"}}
+        # b3 has an open order that is on time (days 0): late_map lists it, the Late chip must not
+        DL.late_map = lambda conn=None: {b1: {"days": 3, "promised": "2026-11-01"}, b3: {"days": 0, "promised": "2099-01-01"}}
 
         def GET(who, url):
             c = app.test_client()
@@ -527,6 +528,33 @@ def main():
             oh = GET("lv.super", "/reporting/" + other["key"]).get_data(as_text=True)
             ok("other modules' reports are untouched (%s: no view bar)" % other["key"],
                "data-lv-key" not in oh and "table-views.js" not in oh)
+
+        print("\n--- 11. review fixes ---------------------------------------------------")
+        def vlinks(html):
+            return dict(re.findall(r'data-lv-view="(\w+)"\s*href="([^"]*)"', html))
+        for url in ("/procurement/list", "/procurement/", "/procurement/aging", "/procurement/vendors",
+                    "/reporting/proc_requests"):
+            for qs in ("_method=BOGUS", "endpoint=x", "_external=1&_anchor=x"):
+                r = GET("lv.super", url + "?" + qs)
+                lk = vlinks(r.get_data(as_text=True))
+                ok("%s?%s -> 200, view links stay relative" % (url, qs),
+                   r.status_code == 200 and lk.get("board", "").startswith(url + "?")
+                   and "#" not in lk.get("board", "#") and "://" not in lk.get("board", ""),
+                   (r.status_code, lk.get("board")))
+        lk = vlinks(GET("lv.super", "/procurement/list?status=pending&prio=1&prio=2&view=grouped").get_data(as_text=True))
+        ok("view links keep repeated query keys and swap only ?view",
+           lk.get("board") == "/procurement/list?status=pending&amp;prio=1&amp;prio=2&amp;view=board"
+           and lk.get("table") == "/procurement/list?status=pending&amp;prio=1&amp;prio=2", lk)
+        ah = GET("lv.alice", "/procurement/aging").get_data(as_text=True)
+        sh = GET("lv.super", "/procurement/aging").get_data(as_text=True)
+        ok("aging: only the super admin boards by days on the rung (owner 2026-11-28)",
+           not re.search(r'data-lv-board="(overdue|warn|ok)\|', ah) and 'data-lv-open="overdue,warn"' not in ah
+           and re.search(r'data-lv-board="(overdue|warn|ok)\|', sh) is not None)
+        bd = re.findall(r'data-lv-board="([^"]*)"', ah)
+        ok("aging: everyone else boards by rung", bd and all(re.match(r"[^|]+\|\d+\. ", x) for x in bd), bd[:3])
+        ok("report pages keep their server saved views only (no device Saved views menu)",
+           "data-lv-saved" not in GET("lv.super", "/reporting/proc_requests").get_data(as_text=True)
+           and "data-lv-saved" in GET("lv.super", "/procurement/list").get_data(as_text=True))
 
     print("\n%d/%d passed" % (sum(PASS), len(PASS)))
     if FAIL:

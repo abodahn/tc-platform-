@@ -24,11 +24,11 @@
     <h3 data-i18n="offc.title">Typed, not in the catalogue</h3>
     <span class="tag">{{ rows|length }}</span>
   </div>
+  {% if rows %}{{ lv_bar('proc-offcat') }}{% endif %}
   <div class="panel-pad">
     {% if not rows %}
       <div class="muted" data-i18n="offc.empty">Nothing waiting. Every line on every request is linked to a catalogue item.</div>
     {% else %}
-    {{ lv_bar('proc-offcat') }}
     <div class="tbl-wrap">
       {#- Table views contract (static/js/table-views.js). A typed text has no page
           of its own: List + preview shows the row itself, its decide-forms included.

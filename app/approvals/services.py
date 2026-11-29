@@ -1600,7 +1600,7 @@ def list_prs(status=None, requester=None, limit=500, q="", dept="", priority="",
                 args += ["%CHM%", "%CHM%"]
         elif quick == "late":
             from app.approvals import delivery as _dl
-            late = list(_dl.late_map(conn))
+            late = [k for k, m in _dl.late_map(conn).items() if (m or {}).get("days")]   # late_map lists every open order
             sql += (" AND id IN (%s)" % ",".join("?" * len(late))) if late else " AND 1=0"
             args += late
         sql += " ORDER BY " + LIST_SORTS.get(sort, LIST_SORTS["new"]) + " LIMIT ?"

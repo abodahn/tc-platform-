@@ -165,8 +165,8 @@
     hit area covers the whole card, so it opens with a tap or with Enter. The
     "Waiting for" cell names the STAGE only, never the people who may sign it:
     a list of every eligible signer was a wall of names on a phone. -#}
-{% if prs %}{{ lv_bar('proc-list') }}{% endif %}
-<div class="panel{{ ' mt-4' if not prs }} pl-list">
+<div class="panel mt-4 pl-list">
+  {% if prs %}{{ lv_bar('proc-list') }}{% endif %}
   <div class="panel-pad" style="overflow-x:auto">
     {% if prs|length >= 500 %}
     <p class="muted pl-cap" data-i18n="proc.flt.cap">Showing the first 500 — narrow the filters to see the rest.</p>

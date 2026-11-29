@@ -320,4 +320,7 @@ def index():
                                     "current_seq": r["seq"], "status": "pending"}
                                    for r in v["rows"]])
     return render_template("approvals/aging.html", active="proc_aging", v=v, money=money,
-                           money_all=svc.money_view(user) == "full", ladder=C.LADDER_RANK)
+                           money_all=svc.money_view(user) == "full", ladder=C.LADDER_RANK,
+                           # owner 2026-11-28: days-in-stage is the super admin's only, so
+                           # only they get a Board built from it; everyone else boards by rung
+                           days_board=user.get("role") == "super_admin")

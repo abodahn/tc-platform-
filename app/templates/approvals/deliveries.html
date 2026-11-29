@@ -23,9 +23,9 @@
 </div>
 
 <div class="panel mt-4">
+  {% if rows %}{{ lv_bar('proc-deliveries') }}{% endif %}
   <div class="panel-pad">
     {% if rows %}
-    {{ lv_bar('proc-deliveries') }}
     <div class="tbl-wrap">
     {#- Table views contract (static/js/table-views.js); on a phone the generic
         cards label every cell from its column head. No money on this page. -#}

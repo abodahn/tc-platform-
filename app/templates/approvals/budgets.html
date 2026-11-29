@@ -17,9 +17,9 @@
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="proc.budget_list">Budgets</h3>
     <span class="muted">{{ budgets|length }}</span></div>
+  {% if budgets %}{{ lv_bar('proc-budgets') }}{% endif %}
   <div class="panel-pad">
     {% if budgets %}
-    {{ lv_bar('proc-budgets') }}
     <div class="tbl-wrap">
       {#- Table views contract (static/js/table-views.js). Usage (spent / pct) is
           full-money only, so only full-money readers get the usage board and a

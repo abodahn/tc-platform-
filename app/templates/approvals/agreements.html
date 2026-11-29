@@ -56,13 +56,13 @@
 <div class="panel mt-4">
   <div class="panel-head"><h3 data-i18n="proc.imports.register">Agreement register</h3>
     <span class="muted">{{ rows|length }}</span></div>
+  {% if rows %}{{ lv_bar('proc-agreements') }}{% endif %}
   <div class="panel-pad">
     {% if rows %}
-    {{ lv_bar('proc-agreements') }}
     <div class="tbl-wrap">
       {#- Table views contract (static/js/table-views.js). The used value is an
           amount only where the table prints it (full money view and a ceiling). -#}
-      <table class="tbl" data-lv-key="proc-agreements"
+      <table class="tbl" data-lv-key="proc-agreements" data-lv-total="Used|lv.t.used"
              data-lv-groups="vendor|Supplier|proc.imports.supplier,expiry|Expiry|lv.g.expiry,ccy|Currency|proc.imports.currency"
              data-lv-order="draft,active,scheduled,expired,closed,soon,later"
              data-lv-open="draft,soon" data-lv-collapsed="closed">

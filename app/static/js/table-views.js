@@ -21,9 +21,13 @@
                                                the rest collapsed (a grouping with none
                                                of these keys opens every group)
           data-lv-collapsed="k1,…"             board columns drawn collapsed (click opens)
-          data-lv-cards="own">                 the table has its own phone-card CSS;
+          data-lv-cards="own"                  the table has its own phone-card CSS;
                                                otherwise generic cards (cell + data-label)
-     <th data-lv-col="name">                   optional stable column id (else its index)
+          data-lv-total="Label|i18n.key">      what the header total adds up (e.g. "Used")
+     <th data-lv-col="name"                    optional stable column id (else its index)
+         data-lv-label="Actions">              optional name when the head shows no text;
+                                               a head with no visible text is no card label
+                                               and no Columns entry
      <tr data-lv-board="key|Label|i18n.key"    the Board column of this row
          data-lv-group-<name>="key|Label|i18n.key"   one per data-lv-groups name
          data-lv-amount="1234.5" data-lv-ccy="EGP"   ONLY when this viewer may see the
@@ -135,12 +139,30 @@
     }
     return Object.keys(by).sort().map(function (c) { return fmt(by[c]) + (c ? " " + c : ""); }).join(" + ");
   }
-  function stats(rows, cls) {
+  function stats(T, rows, cls) {
     var s = el("span", "lv-stat" + (cls ? " " + cls : ""));
     s.append(el("span", "lv-count", String(rows.length)));
     var t = totals(rows);
-    if (t) { var b = el("bdi", "lv-total", t); b.dir = "ltr"; s.append(b); }
+    if (t) {
+      var w = el("span", "lv-total");
+      if (T.totalLabel) w.append(label(T.totalLabel, "span", "lv-total-k"), " ");
+      var b = el("bdi", null, t); b.dir = "ltr";
+      w.append(b);
+      s.append(w);
+    }
     return s;
+  }
+  // A head's visible name: sr-only text ("Select all" over a tick box) is no label.
+  function headText(th) {
+    if (!th) return "";
+    if (th.hasAttribute("data-lv-label")) return th.getAttribute("data-lv-label");
+    var c = th.cloneNode(true);
+    c.querySelectorAll(".sr-only,.visually-hidden").forEach(function (n) { n.remove(); });
+    return c.textContent.replace(/\s+/g, " ").trim();
+  }
+  function setLabel(td, text) {
+    var t = td.hasAttribute("data-lv-tableonly") ? "" : text;
+    if (t) td.setAttribute("data-label", t); else td.removeAttribute("data-label");
   }
 
   /* ---------- cards (board + list) ---------- */
@@ -208,14 +230,14 @@
         var btn = el("button", "lv-col-toggle");
         btn.type = "button";
         btn.setAttribute("aria-expanded", "false");
-        btn.append(name, stats(g.rows));
+        btn.append(name, stats(T, g.rows));
         btn.addEventListener("click", function () {
           var open = col.classList.toggle("is-collapsed") === false;
           btn.setAttribute("aria-expanded", open ? "true" : "false");
         });
         h.append(btn);
       } else {
-        h.append(name, stats(g.rows));
+        h.append(name, stats(T, g.rows));
       }
       var body = el("div", "lv-col-b");
       g.rows.forEach(function (r) { body.append(card(T, r)); });
@@ -245,7 +267,7 @@
       var d = el("details", "lv-grp");
       d.open = !any || open.indexOf(g.key) > -1;
       var s = el("summary", "lv-grp-h");
-      s.append(el("span", "lv-grp-chev"), label(g, "span", "lv-grp-l"), stats(g.rows, "lv-grp-s"));
+      s.append(el("span", "lv-grp-chev"), label(g, "span", "lv-grp-l"), stats(T, g.rows, "lv-grp-s"));
       var tbl = T.table.cloneNode(false);
       tbl.removeAttribute("data-lv-key");
       tbl.removeAttribute("id");
@@ -305,7 +327,7 @@
         if (td === prim || td.hasAttribute("data-lv-tableonly") || !td.innerHTML.trim()) return;   // an empty cell is no fact
         var th = T.heads[j];
         var row = el("div");
-        var dt = el("dt", null, th ? th.textContent.trim() : "");
+        var dt = el("dt", null, headText(th));
         var dd = el("dd");
         dd.innerHTML = td.innerHTML;
         row.append(dt, dd);
@@ -378,7 +400,7 @@
     if (!box) return;
     box.replaceChildren();
     T.heads.forEach(function (th, i) {
-      if (i === T.primary || th.hasAttribute("data-lv-tableonly")) return;
+      if (i === T.primary || th.hasAttribute("data-lv-tableonly") || !headText(th)) return;   // action columns stay
       var id = T.colIds[i];
       var lab = el("label", "lv-check");
       var cb = el("input");
@@ -390,7 +412,7 @@
         store.set("lv:" + T.key + ":cols", JSON.stringify(T.hidden));
         applyCols(T);
       });
-      lab.append(cb, el("span", null, th.textContent.trim() || "#" + (i + 1)));
+      lab.append(cb, el("span", null, headText(th)));
       box.append(lab);
     });
     var all = T.bar.querySelector("[data-lv-showall]");
@@ -516,9 +538,9 @@
   // Grouped views clone rows; their phone-card labels follow the heads once app.js translates them
   function relabel(T) {
     if (!T.host) return;
+    var hs = T.heads.map(headText);
     T.host.querySelectorAll("td[data-lv-ci]").forEach(function (td) {
-      var th = T.heads[td.getAttribute("data-lv-ci")];
-      if (th) td.setAttribute("data-label", th.textContent.trim());
+      setLabel(td, hs[td.getAttribute("data-lv-ci")] || "");
     });
   }
 
@@ -534,6 +556,7 @@
       order: list(table.getAttribute("data-lv-order")),
       open: list(table.getAttribute("data-lv-open")),
       groups: list(table.getAttribute("data-lv-groups")).map(parse),
+      totalLabel: table.getAttribute("data-lv-total") ? parse("|" + table.getAttribute("data-lv-total")) : null,
       built: {}, names: { table: "Table", board: "Board", grouped: "Grouped", preview: "List + preview" }
     };
     T.colIds = T.heads.map(function (th, i) { return th.getAttribute("data-lv-col") || String(i); });
@@ -544,10 +567,11 @@
     // column ids on every cell (column picker), labels on every cell (generic phone cards)
     var labelCells = function () {
       T.heads.forEach(function (th, i) { th.setAttribute("data-lv-ci", i); });
+      var hs = T.heads.map(headText);
       T.rows.forEach(function (r) {
         Array.from(r.cells).forEach(function (td, i) {
           td.setAttribute("data-lv-ci", i);
-          if (T.heads[i]) td.setAttribute("data-label", T.heads[i].textContent.trim());
+          setLabel(td, hs[i] || "");
         });
       });
       relabel(T);

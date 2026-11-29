@@ -25,8 +25,11 @@ if(v==="board"||v==="grouped"||v==="preview"){var h=document.documentElement;h.c
 setTimeout(function(){h.classList.remove("lv-boot")},2500);break}}}catch(e){}})();</script>
 {%- endmacro %}
 
-{% macro lv_bar(key) -%}
-{%- set args = request.args.to_dict() -%}
+{#- saved=False drops the device-only "Saved views" menu (pages with their own, server-side). -#}
+{% macro lv_bar(key, saved=True) -%}
+{#- The view links keep the query as it came (repeated keys too) and only swap ?view.
+    Never through url_for(**request.args): ?_method= / ?endpoint= would break the build. -#}
+{%- set keep = request.args.items(multi=True)|rejectattr('0', 'equalto', 'view')|list -%}
 <div class="lv-bar" data-lv-bar="{{ key }}" hidden>
   <details class="lv-menu">
     <summary class="lv-menu-btn" aria-haspopup="menu">
@@ -37,12 +40,13 @@ setTimeout(function(){h.classList.remove("lv-boot")},2500);break}}}catch(e){}})(
     </summary>
     <div class="lv-pop lv-views" role="menu">
       {% for v, label, desc, icon in [
-          ('table', 'Table', 'Every column; sort, hide columns, save views', 'M3 5h18v14H3zM3 10h18M3 15h18M9 5v14'),
-          ('board', 'Board', 'One column per stage, with counts and totals', 'M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v7h-4z'),
-          ('grouped', 'Grouped', 'Collapsible groups by status, stage and more', 'M4 5h16M7 10h13M7 14h13M4 19h16'),
+          ('table', 'Table', 'Every column; hide columns, save views', 'M3 5h18v14H3zM3 10h18M3 15h18M9 5v14'),
+          ('board', 'Board', 'Cards in columns, with a count per column', 'M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v7h-4z'),
+          ('grouped', 'Grouped', 'Collapsible groups — choose what to group by', 'M4 5h16M7 10h13M7 14h13M4 19h16'),
           ('preview', 'List + preview', 'A compact list with the selected row beside it', 'M3 4h7v16H3zM13 4h8v16h-8zM5 8h3M5 12h3')] %}
       <a role="menuitemradio" aria-checked="false" data-lv-view="{{ v }}"
-         href="{{ url_for(request.endpoint, **dict(request.view_args or {}, **dict(args, view=(v if v != 'table' else None)))) }}">
+         {%- set qs = (keep + ([('view', v)] if v != 'table' else []))|urlencode %}
+         href="{{ request.script_root ~ request.path ~ ('?' ~ qs if qs else '') }}">
         <svg class="lv-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ icon }}"/></svg>
         <span><b data-i18n="lv.v.{{ v }}">{{ label }}</b><small data-i18n="lv.v.{{ v }}_d">{{ desc }}</small></span>
         <svg class="lv-tick" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>
@@ -58,6 +62,7 @@ setTimeout(function(){h.classList.remove("lv-boot")},2500);break}}}catch(e){}})(
         <button type="button" class="btn btn-ghost btn-sm" data-lv-showall data-i18n="lv.show_all">Show all columns</button>
       </div>
     </details>
+    {% if saved %}
     <details class="lv-menu lv-sub">
       <summary class="lv-menu-btn lv-small" data-i18n="lv.saved">Saved views</summary>
       <div class="lv-pop lv-saved-pop">
@@ -69,6 +74,7 @@ setTimeout(function(){h.classList.remove("lv-boot")},2500);break}}}catch(e){}})(
         </form>
       </div>
     </details>
+    {% endif %}
   </div>
   <div class="lv-tools" data-lv-tools="grouped" hidden>
     <span class="lv-tools-k" data-i18n="lv.group_by">Group by</span>

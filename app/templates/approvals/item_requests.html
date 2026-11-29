@@ -42,11 +42,11 @@
   </div>
   {% endif %}
 
+  {% if requests %}{{ lv_bar('proc-items') }}{% endif %}
   <div class="panel-pad" style="overflow-x:auto">
     {% if not requests %}
       <div class="muted" data-i18n="nir.empty">Nothing waiting. Requests raised from the purchase-request form land here.</div>
     {% else %}
-    {{ lv_bar('proc-items') }}
     {#- Table views contract (static/js/table-views.js). A request has no page of
         its own: List + preview shows the row itself, decide-forms included. -#}
     <table class="tbl" data-lv-key="proc-items"

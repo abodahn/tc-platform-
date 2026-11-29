@@ -132,9 +132,9 @@
     {% endif %}
     <span class="tag fs-num">{{ v.rows|length }}</span>
   </div>
+  {% if v.shown %}{{ lv_bar('proc-fastsign') }}{% endif %}
   <div class="panel-pad" style="overflow-x:auto">
     {% if v.shown %}
-    {{ lv_bar('proc-fastsign') }}
     <div class="tbl-wrap">
     {#- Table views contract (static/js/table-views.js). The whole page is
         full-money only (the route refuses anyone else), so every row's EGP value
