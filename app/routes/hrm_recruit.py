@@ -520,9 +520,8 @@ def application(aid):
         if not pl.can_see_app(conn, user, a):
             abort(404 if not a else 403)
         k = rs.get_candidate(conn, a["candidate_id"])
-        ivs = [r for r in pl.list_interviews(conn, {**user, "role": user.get("role")}) if r["application_id"] == aid] \
-            if c.can(user, RV) else [dict(r) for r in conn.execute(
-                "SELECT * FROM hrm_interviews WHERE application_id=? ORDER BY scheduled_at", (aid,))]
+        ivs = [dict(r) for r in conn.execute("SELECT * FROM hrm_interviews WHERE application_id=? ORDER BY scheduled_at",
+                                             (aid,))]
         offers = [dict(r) for r in conn.execute("SELECT * FROM hrm_offers WHERE application_id=? ORDER BY id DESC", (aid,))]
         data = {"a": a, "k": k, "el": rs.eligibility(conn, k), "ivs": ivs, "offers": offers,
                 "timeline": pl.app_timeline(conn, aid), "screening": pl.screening(conn, aid),

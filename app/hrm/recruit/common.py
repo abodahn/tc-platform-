@@ -256,7 +256,13 @@ def org_names(conn, table):
 # ---- workflow glue ---------------------------------------------------------------
 def wf_open_tasks(inst_id):
     st = wf.state(inst_id) if inst_id else None
-    return (st or {}).get("open_tasks", []), st
+    tasks = (st or {}).get("open_tasks", [])
+    if tasks:
+        steps = {s["key"]: s for s in json.loads(st.get("definition_json") or "{}").get("steps", [])}
+        for t in tasks:     # what the step's form may offer: a reject button, its yes/no flags
+            s = steps.get(t["step_key"], {})
+            t["can_reject"], t["sets"] = bool(s.get("on_reject")), list(s.get("sets") or [])
+    return tasks, st
 
 
 def wf_act(inst_id, task_id, user, decision, reason=None, data=None):

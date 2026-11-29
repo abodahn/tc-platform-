@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Offers{% endblock %}
+{% set back_parent = url_for('hrm_recruit.analytics') %}
+{% block head %}{{ m.style() }}{{ lv_head('hrm-off') }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.tab.offers">Offers</h1>
+  <div class="sub" data-i18n="hrm.rec.off.sub">Drafted by recruitment, approved by someone else, sent by email, answered by the candidate. An accepted offer opens a draft employee file and the onboarding plan.</div>
+</div>
+  {% if can('hrm_recruit_manage') %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_recruit.offer_new') }}" data-i18n="hrm.rec.off.new">New offer</a>{% endif %}
+</div>
+{{ m.rec_tabs('offers') }}
+<form method="get" class="hrm-acts" style="margin-bottom:12px">
+  <div class="field" style="margin:0;min-width:180px"><label for="status" class="sr-only" data-i18n="hrm.rec.f.status">Status</label>
+    <select id="status" name="status" onchange="this.form.submit()"><option value="" data-i18n="hrm.rec.f.all">All</option>
+      {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s == status }} data-i18n="hrm.rec.st.{{ s }}">{{ s|replace('_', ' ') }}</option>{% endfor %}</select></div>
+  <noscript><button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.show">Show</button></noscript>
+</form>
+<div class="panel">
+  {{ lv_bar('hrm-off') }}
+  <table class="tbl" data-lv-key="hrm-off">
+    <thead><tr><th data-i18n="hrm.rec.f.ref">Ref</th><th data-i18n="hrm.rec.f.candidate">Candidate</th>
+      <th data-i18n="hrm.rec.f.position">Position</th><th data-i18n="hrm.rec.off.joining">Joining date</th>
+      <th data-i18n="hrm.rec.off.valid_until">Valid until</th><th data-i18n="hrm.rec.f.status">Status</th></tr></thead>
+    <tbody>{% for o in rows %}
+      <tr data-lv-board="{{ o.status }}|{{ o.status }}|hrm.rec.st.{{ o.status }}" data-lv-href="{{ url_for('hrm_recruit.offer', oid=o.id) }}">
+        <td data-lv-primary><a href="{{ url_for('hrm_recruit.offer', oid=o.id) }}">{{ o.ref }}</a> <span class="muted">v{{ o.version }}</span></td>
+        <td>{{ o.full_name }}</td><td>{{ o.position or '—' }}</td><td>{{ o.joining_date or '—' }}</td>
+        <td>{{ o.valid_until or '—' }}</td><td>{{ m.st(o.status) }}</td></tr>
+    {% else %}<tr><td colspan="6">{{ m.empty('hrm.rec.off.empty', 'No offers yet.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% endblock %}

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Recruitment{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.an.title">Recruitment overview</h1>
+  <div class="sub" data-i18n="hrm.rec.an.sub">Open demand, the candidate pipeline and who is joining next. Totals only, no salaries or IDs.</div>
+</div>
+  {% if can('hrm_recruit_manage') %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_recruit.requisition_new') }}" data-i18n="hrm.rec.req.new">New requisition</a>{% endif %}
+</div>
+{{ m.rec_tabs('analytics') }}
+<div class="grid cols-4">
+  {% for key, label, val, href in [
+      ('pending_requisitions', 'Requisitions in approval', d.pending_requisitions, url_for('hrm_recruit.requisitions', status='in_approval')),
+      ('open_requisitions', 'Approved requisitions', d.open_requisitions, url_for('hrm_recruit.requisitions')),
+      ('open_vacancies', 'Open vacancies', d.open_vacancies, url_for('hrm_recruit.vacancies')),
+      ('candidates', 'Candidates', d.candidates, url_for('hrm_recruit.candidates')),
+      ('hires_this_month', 'Hires this month', d.hires_this_month, url_for('hrm_recruit.offers', status='accepted')),
+      ('time_to_fill_days', 'Average days to fill', d.time_to_fill_days if d.time_to_fill_days is not none else '—', None),
+      ('offer_acceptance_pct', 'Offer acceptance %', d.offer_acceptance_pct if d.offer_acceptance_pct is not none else '—', None),
+      ('active_onboarding', 'In onboarding', d.active_onboarding, url_for('hrm_onboard.console'))] %}
+  {% if href %}<a class="kpi kpi-link" href="{{ href }}" style="text-decoration:none;color:inherit">{% else %}<div class="kpi">{% endif %}
+    <div class="kval">{{ val }}</div>
+    <div class="klabel" data-i18n="hrm.rec.an.{{ key }}">{{ label }}</div>
+  {% if href %}</a>{% else %}</div>{% endif %}
+  {% endfor %}
+</div>
+<div class="grid cols-2 hrm-sec">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.an.by_stage">Active applications by stage</h3></div>
+    <div class="panel-pad"><dl class="hrm-dl">
+      {% for s in stages %}<dt data-i18n="hrm.rec.st.{{ s }}">{{ s|replace('_', ' ') }}</dt>
+      <dd><a href="{{ url_for('hrm_recruit.applications', stage=s) }}">{{ d.by_stage.get(s, 0) }}</a></dd>{% endfor %}
+    </dl></div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.an.joiners">Joining next</h3></div>
+    <div class="panel-pad">
+      {% for j in d.upcoming_joiners %}
+      <div class="flex gap center wrap" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2)">
+        <span><b>{{ j.full_name }}</b> · {{ j.position or '—' }}</span><span class="tag">{{ j.joining_date }}</span></div>
+      {% else %}{{ m.empty('hrm.rec.an.no_joiners', 'Nobody is due to join yet.') }}{% endfor %}
+    </div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.an.offers">Offers by status</h3></div>
+    <div class="panel-pad"><dl class="hrm-dl">
+      {% for k, n in d.offers_by_status.items() %}<dt>{{ m.st(k) }}</dt><dd>{{ n }}</dd>{% else %}<dt>—</dt><dd>0</dd>{% endfor %}
+    </dl></div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.an.sources">Applications by source</h3></div>
+    <div class="panel-pad"><dl class="hrm-dl">
+      {% for k, n in d.sources.items() %}<dt data-i18n="hrm.rec.ch.{{ k }}">{{ k|replace('_', ' ') }}</dt><dd>{{ n }}</dd>{% else %}<dt>—</dt><dd>0</dd>{% endfor %}
+    </dl></div></div>
+</div>
+{% endblock %}

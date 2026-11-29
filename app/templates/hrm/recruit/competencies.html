@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Competencies{% endblock %}
+{% set back_parent = url_for('hrm_recruit.analytics') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.tab.competencies">Competencies</h1>
+  <div class="sub" data-i18n="hrm.rec.comp.sub">The skills a job description asks for and candidates are rated on. The match score compares them.</div>
+</div></div>
+{{ m.rec_tabs('competencies') }}
+<div class="panel">
+  <table class="tbl" data-lv-key="hrm-comp">
+    <thead><tr><th data-i18n="hrm.rec.f.code">Code</th><th data-i18n="hrm.rec.f.name">Name</th><th data-i18n="hrm.rec.f.name_ar">Name (Arabic)</th>
+      <th data-i18n="hrm.rec.f.category">Category</th><th data-i18n="hrm.rec.f.status">Status</th><th data-lv-label="Actions"></th></tr></thead>
+    <tbody>{% for q in rows %}
+      <tr data-lv-board="{{ q.category }}|{{ q.category }}|hrm.rec.cat.{{ q.category }}"><td>{{ q.code or '—' }}</td><td data-lv-primary>{{ q.name_en }}</td>
+        <td dir="rtl">{{ q.name_ar or '—' }}</td><td data-i18n="hrm.rec.cat.{{ q.category }}">{{ q.category }}</td>
+        <td>{% if q.active %}<span data-i18n="hrm.rec.st.active">active</span>{% else %}<span data-i18n="hrm.rec.st.archived">archived</span>{% endif %}</td>
+        <td>{% if can('hrm_recruit_manage') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_recruit.competencies', edit=q.id) }}" data-i18n="hrm.rec.f.edit">Edit</a>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="6">{{ m.empty('hrm.rec.comp.empty', 'No competencies yet.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% if can('hrm_recruit_manage') %}
+<div class="panel hrm-sec"><div class="panel-head"><h3>{% if edit %}<span data-i18n="hrm.rec.f.edit">Edit</span>{% else %}<span data-i18n="hrm.rec.comp.add">Add competency</span>{% endif %}</h3></div>
+  <form method="post" class="panel-pad">{{ m.csrf() }}{% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
+    <div class="hrm-form">
+      <div class="field"><label for="c_code" data-i18n="hrm.rec.f.code">Code</label><input id="c_code" name="code" maxlength="30" value="{{ edit.code if edit and edit.code else '' }}"></div>
+      <div class="field"><label for="c_en" data-i18n="hrm.rec.f.name">Name</label><input id="c_en" name="name_en" maxlength="120" required value="{{ edit.name_en if edit else '' }}"></div>
+      <div class="field"><label for="c_ar" data-i18n="hrm.rec.f.name_ar">Name (Arabic)</label><input id="c_ar" name="name_ar" maxlength="120" dir="rtl" value="{{ edit.name_ar if edit and edit.name_ar else '' }}"></div>
+      <div class="field"><label for="c_tr" data-i18n="hrm.rec.f.name_tr">Name (Turkish)</label><input id="c_tr" name="name_tr" maxlength="120" value="{{ edit.name_tr if edit and edit.name_tr else '' }}"></div>
+      <div class="field"><label for="c_cat" data-i18n="hrm.rec.f.category">Category</label>
+        <select id="c_cat" name="category">{% for x in cats %}<option value="{{ x }}" {{ 'selected' if edit and edit.category == x }} data-i18n="hrm.rec.cat.{{ x }}">{{ x }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="c_act" data-i18n="hrm.rec.f.status">Status</label>
+        <select id="c_act" name="active"><option value="1" data-i18n="hrm.rec.st.active">active</option><option value="0" {{ 'selected' if edit and not edit.active }} data-i18n="hrm.rec.st.archived">archived</option></select></div>
+    </div>
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.save">Save</button></form></div>
+{% endif %}
+{% endblock %}

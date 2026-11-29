@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Talent pools{% endblock %}
+{% set back_parent = url_for('hrm_recruit.analytics') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.tab.pools">Talent pools</h1>
+  <div class="sub" data-i18n="hrm.rec.pool.sub">Groups of candidates to call back for future openings, for example people who were not selected this time.</div>
+</div></div>
+{{ m.rec_tabs('pools') }}
+<div class="grid cols-2">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.pool.list">Pools</h3></div>
+    <div class="panel-pad">
+      {% for p in rows %}
+      <a href="{{ url_for('hrm_recruit.pools', pool=p.id) }}" class="flex gap center wrap" style="justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line-2);min-height:40px;{{ 'font-weight:700' if p.id == pid }}">
+        <span>{{ p.name }}{% if p.category %} <span class="muted">· {{ p.category }}</span>{% endif %}</span><span class="badge-count">{{ p.members }}</span></a>
+      {% else %}{{ m.empty('hrm.rec.pool.empty', 'No pools yet.') }}{% endfor %}
+      {% if can('hrm_recruit_manage') %}
+      <form method="post" class="hrm-sec">{{ m.csrf() }}
+        <div class="hrm-form">
+          <div class="field"><label for="p_name" data-i18n="hrm.rec.f.name">Name</label><input id="p_name" name="name" maxlength="120" required></div>
+          <div class="field"><label for="p_code" data-i18n="hrm.rec.f.code">Code</label><input id="p_code" name="code" maxlength="30"></div>
+          <div class="field"><label for="p_cat" data-i18n="hrm.rec.f.category">Category</label><input id="p_cat" name="category" maxlength="60"></div>
+        </div>
+        <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.pool.add">Add pool</button></form>
+      {% endif %}
+    </div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.pool.members">Members</h3></div>
+    <div class="panel-pad">
+      {% if not pid %}{{ m.empty('hrm.rec.pool.pick', 'Choose a pool to see its members.') }}{% else %}
+      {% for x in members %}
+      <div class="flex gap center wrap" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2)">
+        <a href="{{ url_for('hrm_recruit.candidate', cid=x.candidate_id) }}">{{ x.ref }} · {{ x.full_name }}</a>
+        <span class="flex gap center">{% if x.consent_expiry %}<span class="tag">{{ x.consent_expiry }}</span>{% endif %}
+        {% if can('hrm_recruit_manage') %}<form method="post" action="{{ url_for('hrm_recruit.pool_post', pid=pid, what='remove') }}">{{ m.csrf() }}
+          <input type="hidden" name="member_id" value="{{ x.id }}"><button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.remove">Remove</button></form>{% endif %}</span></div>
+      {% else %}{{ m.empty('hrm.rec.pool.no_members', 'Nobody in this pool yet.') }}{% endfor %}
+      {% if can('hrm_recruit_manage') %}
+      <form method="post" action="{{ url_for('hrm_recruit.pool_post', pid=pid, what='add') }}" class="hrm-sec">{{ m.csrf() }}
+        <div class="field"><label for="m_cand" data-i18n="hrm.rec.f.candidate">Candidate</label>
+          <select id="m_cand" name="candidate_id" required><option value=""></option>
+            {% for k in cands %}<option value="{{ k.id }}">{{ k.ref }} · {{ k.full_name }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="m_exp" data-i18n="hrm.rec.pool.consent_expiry">Keep until</label><input id="m_exp" name="consent_expiry" type="date"></div>
+        <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.add">Add</button></form>
+      {% endif %}{% endif %}
+    </div></div>
+</div>
+{% endblock %}

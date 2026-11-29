@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Recruitment rules{% endblock %}
+{% set back_parent = url_for('hrm_recruit.analytics') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.set.title">Recruitment rules</h1>
+  <div class="sub" data-i18n="hrm.rec.set.sub">Values the offer checks use. A changed value waits for HR to confirm it.</div>
+</div></div>
+{{ m.rec_tabs('settings') }}
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.set.min_age">Minimum working age</h3>
+  {% if st.confirmed %}<span class="tag hrm-ok" data-i18n="hrm.rec.set.confirmed">Confirmed by HR</span>
+  {% else %}<span class="tag hrm-bad" data-i18n="hrm.rec.set.unconfirmed">Not confirmed</span>{% endif %}</div>
+  <div class="panel-pad">
+    {% if not st.confirmed %}<div class="hrm-note" data-i18n="hrm.rec.set.placeholder">Placeholder value. HR must confirm the legal minimum age before offers rely on it.</div>{% endif %}
+    {% if can('hrm_recruit_manage') %}
+    <form method="post" class="hrm-acts">{{ m.csrf() }}
+      <div class="field" style="margin:0;min-width:160px"><label for="min_age" data-i18n="hrm.rec.set.years">Years</label>
+        <input id="min_age" name="min_age" type="number" min="14" max="70" value="{{ st.min_age }}" required></div>
+      <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.save">Save</button>
+    </form>
+    {% else %}<b>{{ st.min_age }}</b>{% endif %}
+    {% if not st.confirmed and can('hrm_recruit_approve') %}
+    <form method="post" class="hrm-sec">{{ m.csrf() }}<input type="hidden" name="confirm" value="1">
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.set.confirm">Confirm this value</button></form>
+    {% endif %}
+  </div></div>
+{% endblock %}

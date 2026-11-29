@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}{{ j.name_en }}{% endblock %}
+{% set back_parent = url_for('hrm_recruit.jobs') %}
+{% set mgr = can('hrm_recruit_manage') %}
+{% set labels = {'purpose': 'Purpose', 'responsibilities': 'Responsibilities', 'education': 'Education',
+                 'experience_years': 'Years of experience', 'kpis': 'KPIs', 'working_conditions': 'Working conditions',
+                 'effective_from': 'Effective from', 'change_summary': 'What changed'} %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow"><span data-i18n="hrm.rec.f.job">Job</span> · {{ j.code or '—' }}</div>
+  <h1>{{ j.name_en }}</h1>
+  <div class="sub">{{ j.dept_name or '—' }}</div>
+</div>
+  {% if mgr and not j.versions|selectattr('status', 'equalto', 'draft')|list %}
+  <form method="post" action="{{ url_for('hrm_recruit.job_version', jid=j.id) }}">{{ m.csrf() }}
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.job.new_version">New JD version</button></form>{% endif %}
+</div>
+{% for v in j.versions %}
+<div class="panel hrm-sec"><div class="panel-head"><h3><span data-i18n="hrm.rec.job.version">Version</span> {{ v.version }}</h3>{{ m.st(v.status) }}</div>
+  <div class="panel-pad">
+    {% if v.status == 'draft' and mgr %}
+    <form method="post" action="{{ url_for('hrm_recruit.jd_post', jd_id=v.id, what='save') }}">{{ m.csrf() }}
+      <div class="hrm-form">
+        {% for f in fields %}
+        <div class="field {{ 'wide' if f in ('purpose', 'responsibilities', 'kpis', 'working_conditions', 'change_summary') }}">
+          <label for="{{ f }}{{ v.id }}" data-i18n="hrm.rec.jd.{{ f }}">{{ labels[f] }}</label>
+          {% if f == 'effective_from' %}<input id="{{ f }}{{ v.id }}" name="{{ f }}" type="date" value="{{ v[f] or '' }}">
+          {% elif f in ('education', 'experience_years') %}<input id="{{ f }}{{ v.id }}" name="{{ f }}" maxlength="300" value="{{ v[f] or '' }}">
+          {% else %}<textarea id="{{ f }}{{ v.id }}" name="{{ f }}" maxlength="4000">{{ v[f] or '' }}</textarea>{% endif %}
+        </div>{% endfor %}
+      </div>
+      <div class="hrm-acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.save">Save</button></div>
+    </form>
+    <form method="post" action="{{ url_for('hrm_recruit.jd_post', jd_id=v.id, what='activate') }}" class="hrm-sec">{{ m.csrf() }}
+      <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.job.activate">Activate this version</button></form>
+    {% else %}
+    <dl class="hrm-dl">{% for f in fields %}<dt data-i18n="hrm.rec.jd.{{ f }}">{{ labels[f] }}</dt><dd style="white-space:pre-line">{{ v[f] or '—' }}</dd>{% endfor %}</dl>
+    {% endif %}
+    <h4 class="hrm-sec" data-i18n="hrm.rec.cand.skills">Skills</h4>
+    {% for s in v.skills %}
+    <div class="flex gap center wrap" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line-2)">
+      <span>{{ s.name_en }} · <span data-i18n="hrm.rec.req_lvl.{{ s.requirement }}">{{ s.requirement }}</span> · ≥{{ s.min_level }} · ×{{ s.weight }}</span>
+      {% if v.status == 'draft' and mgr %}<form method="post" action="{{ url_for('hrm_recruit.jd_post', jd_id=v.id, what='unskill') }}">{{ m.csrf() }}
+        <input type="hidden" name="skill_id" value="{{ s.id }}"><button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.remove">Remove</button></form>{% endif %}
+    </div>{% else %}<div class="muted">—</div>{% endfor %}
+    {% if v.status == 'draft' and mgr and comps %}
+    <form method="post" action="{{ url_for('hrm_recruit.jd_post', jd_id=v.id, what='skill') }}" class="hrm-acts hrm-sec">{{ m.csrf() }}
+      <div class="field" style="margin:0;flex:1 1 180px"><label for="sk{{ v.id }}" data-i18n="hrm.rec.f.competency">Competency</label>
+        <select id="sk{{ v.id }}" name="competency_id" required>{% for q in comps %}<option value="{{ q.id }}">{{ q.name_en }}</option>{% endfor %}</select></div>
+      <div class="field" style="margin:0;min-width:140px"><label for="rq{{ v.id }}" data-i18n="hrm.rec.jd.requirement">Requirement</label>
+        <select id="rq{{ v.id }}" name="requirement">{% for r in reqs %}<option value="{{ r }}" data-i18n="hrm.rec.req_lvl.{{ r }}">{{ r }}</option>{% endfor %}</select></div>
+      <div class="field" style="margin:0;width:100px"><label for="ml{{ v.id }}" data-i18n="hrm.rec.f.level">Level (1-5)</label><input id="ml{{ v.id }}" name="min_level" type="number" min="1" max="5" value="1"></div>
+      <div class="field" style="margin:0;width:100px"><label for="wt{{ v.id }}" data-i18n="hrm.rec.iv.weight">Weight</label><input id="wt{{ v.id }}" name="weight" type="number" min="1" max="10" value="1"></div>
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.add">Add</button></form>{% endif %}
+  </div></div>
+{% endfor %}
+{% endblock %}
