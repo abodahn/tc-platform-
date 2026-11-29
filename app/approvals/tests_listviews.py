@@ -4,7 +4,8 @@ Table views on the procurement tables — throwaway database. Sections 1-6: the
 request list (/procurement/list); section 7: the approval queue (/procurement/),
 aging, open orders and new-item requests; section 8: the item master, off-catalogue
 lines, the vendor directory and the framework-agreement register; section 9:
-budgets, forecasts, delegations and the fast-signature list.
+budgets, forecasts, delegations and the fast-signature list; section 10: the
+procurement reports in the reporting hub.
     python -m app.approvals.tests_listviews
 
 Covered: every view (table / board / grouped / preview, and no ?view) answers 200
@@ -484,6 +485,48 @@ def main():
         ok("fastsign: filter form and CSV link untouched", 'name="signer"' in sh9 and "/fast-signatures.csv" in sh9)
         refused("/procurement/fast-signatures", "lv.alice")
         refused("/procurement/fast-signatures", "lv.keeper")
+
+        print("\n--- 10. procurement reports in the reporting hub ---------------------")
+        from app.services import reporting as RP
+        conn = get_db()
+        conn.execute("UPDATE pr_requests SET status='po_issued', payment_status='unpaid', currency='USD' WHERE id=?", (b3,))
+        conn.execute("UPDATE pr_requests SET retention_until='2000-01-01' WHERE id=?", (a1,))
+        conn.commit()
+        conn.close()
+        money = ("proc_requests", "proc_budget", "proc_waiting", "proc_payables", "proc_retention")
+        for k in money + ("proc_off_catalogue",):
+            ok("report %s declares views" % k, bool(RP.get(k).get("views")))
+            views_ok("rpt-" + k, "/reporting/" + k, "lv.super")
+        views_ok("rpt-proc_off_catalogue", "/reporting/proc_off_catalogue", "lv.alice")
+        for k in money:
+            r = GET("lv.alice", "/reporting/" + k)
+            ok("requester still refused the money report %s" % k,
+               r.status_code == 403 and "data-lv-key" not in r.get_data(as_text=True), r.status_code)
+            refused("/reporting/" + k, "lv.desk")
+        rq = trs(GET("lv.super", "/reporting/proc_requests").get_data(as_text=True))
+        ok("proc_requests: board by status, grouped by status/department/vendor, EGP amount on every row",
+           rq and all('data-lv-ccy="EGP"' in x and "data-lv-amount=" in x for x in rq)
+           and any('data-lv-group-department="IT|' in x for x in rq)
+           and any('data-lv-board="pending|pending|proc.status.pending"' in x for x in rq), rq[:2])
+        py = trs(GET("lv.super", "/reporting/proc_payables").get_data(as_text=True))
+        ok("proc_payables: board by payment status, outstanding in the order's own currency",
+           any('data-lv-board="unpaid|' in x and 'data-lv-ccy="USD"' in x for x in py), py[:2])
+        rt = trs(GET("lv.super", "/reporting/proc_retention").get_data(as_text=True))
+        ok("proc_retention: disposal-due and still-kept columns",
+           any('data-lv-board="1|1|lv.b.ret_due_1"' in x for x in rt) and any('data-lv-board="0|' in x for x in rt), rt[:2])
+        oc = GET("lv.alice", "/reporting/proc_off_catalogue").get_data(as_text=True)
+        ok("proc_off_catalogue: never-asked bucket, no money on rows",
+           'data-lv-board="never|' in oc and "data-lv-amount" not in oc, trs(oc)[:2])
+        sv = GET("lv.super", "/reporting/proc_requests?view=board&sort=title&dir=asc").get_data(as_text=True)
+        ok("report: sort links and exports keep ?view", "view=board" in sv and ".csv?" in sv)
+        for fmt in ("csv", "xlsx"):
+            ok("report export %s still works with ?view" % fmt,
+               GET("lv.super", "/reporting/proc_requests.%s?view=board" % fmt).status_code == 200)
+        other = next((s for s in RP.all_reports() if s["module"] != RP.get("proc_requests")["module"]), None)
+        if other:
+            oh = GET("lv.super", "/reporting/" + other["key"]).get_data(as_text=True)
+            ok("other modules' reports are untouched (%s: no view bar)" % other["key"],
+               "data-lv-key" not in oh and "table-views.js" not in oh)
 
     print("\n%d/%d passed" % (sum(PASS), len(PASS)))
     if FAIL:

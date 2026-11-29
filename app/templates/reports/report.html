@@ -1,5 +1,13 @@
 {% extends "base.html" %}
+{% from "_views.html" import lv_head, lv_bar, lvv %}
 {% block title %}{{ spec.title }}{% endblock %}
+{#- Table views (Board / Grouped / List + preview) only for a spec that declares
+    `views`: built in the browser from the rows below, so they show nothing more. -#}
+{% block head %}{% if spec.views %}{{ lv_head('rpt-' ~ spec.key) }}{% endif %}{% endblock %}
+{% macro lv_val(f, row) -%}
+{%- set v = ((f.fn(row) if f.fn else row[f.key]) ~ '')|trim -%}
+{{ lvv(v or 'none', v or '—', (f.prefix ~ v) if (v and f.prefix) else ('' if v else f.empty)) }}
+{%- endmacro %}
 {% block content %}
 {% set r = result %}
 
@@ -127,6 +135,9 @@
 {% endif %}
 
 {# ---------- table ---------- #}
+{#- the bar sits outside the panel: its menus must not be clipped by the
+    table's sideways-scroll box -#}
+{% if spec.views and r.rows %}<div class="mt-3">{{ lv_bar('rpt-' ~ spec.key) }}</div>{% endif %}
 <div class="panel mt-3">
   <div class="panel-head">
     <h3 data-i18n="rpt.results">Results</h3>
@@ -139,10 +150,13 @@
   </div>
   <div class="panel-pad" style="overflow-x:auto">
     {% if r.rows %}
-    <table class="tbl">
+    {% set lv = spec.views %}
+    <table class="tbl"{% if lv %} data-lv-key="rpt-{{ spec.key }}"
+           data-lv-groups="{% for g in lv.groups %}{{ g.key }}|{{ g.en }}|{{ g.head }}{{ ',' if not loop.last }}{% endfor %}"
+           data-lv-order="{{ lv.order|join(',') }}" data-lv-open="{{ lv.open|join(',') }}"{% endif %}>
       <thead><tr>
         {% for c in r.columns %}
-        <th{% if c.kind == 'num' %} style="text-align:end"{% endif %}>
+        <th{% if c.kind == 'num' %} style="text-align:end"{% endif %}{% if lv %} data-lv-col="{{ c.key }}"{% endif %}>
           <a href="?{{ c.sort_qs }}" class="muted" style="text-decoration:none">
             <span data-loc-en="{{ c.en }}" data-loc-ar="{{ c.ar }}" data-loc-tr="{{ c.tr }}">{{ c.en }}</span>{% if c.sorted == 'asc' %} ▲{% elif c.sorted == 'desc' %} ▼{% endif %}
           </a>
@@ -151,9 +165,18 @@
       </tr></thead>
       <tbody>
         {% for row in r.rows %}
+        {% if lv %}
+        {#- data-lv-amount only when the cell holds a number: every money report is
+            gated by C.MONEY_PERMS as a whole, so a viewer here sees these cells. -#}
+        {% set amt = row[lv.amount] if lv.amount else '' %}
+        <tr data-lv-board="{{ lv_val(lv.board, row) }}"
+            {%- for g in lv.groups %} data-lv-group-{{ g.key }}="{{ lv_val(g, row) }}"{% endfor %}
+            {%- if amt is number %} data-lv-amount="{{ amt }}" data-lv-ccy="{{ (row[lv.ccy_col] if lv.ccy_col else lv.ccy) or 'EGP' }}"{% endif %}>
+        {% else %}
         <tr>
+        {% endif %}
           {% for c in r.columns %}
-          <td{% if c.kind == 'num' %} dir="ltr" style="text-align:end"{% elif c.kind == 'date' %} dir="ltr"{% endif %}>{{ row[c.key] }}</td>
+          <td{% if c.kind == 'num' %} dir="ltr" style="text-align:end"{% elif c.kind == 'date' %} dir="ltr"{% endif %}{% if lv %}{% if loop.first %} data-lv-primary{% elif c.key in lv.cards %} data-lv-card{% endif %}{% endif %}>{{ row[c.key] }}</td>
           {% endfor %}
         </tr>
         {% endfor %}

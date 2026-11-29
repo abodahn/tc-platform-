@@ -131,7 +131,7 @@ def register(key, module, module_label, title, title_ar, title_tr, perm,
              module_label_ar="", module_label_tr="",
              filters=None, date_col=None, kpis=None, chart=None,
              group=None, order=None, base_where=None, row_cap=ROW_CAP,
-             icon="i-report"):
+             icon="i-report", views=None):
     """Declare a report. Call at MODULE IMPORT time from a file your blueprint
     already imports (e.g. the bottom of app/routes/<module>.py, or
     app/<module>/reports.py imported from there) — the hub reads the registry per
@@ -163,6 +163,8 @@ def register(key, module, module_label, title, title_ar, title_tr, perm,
     order        — default ORDER BY body, e.g. "p.id DESC"
     base_where   — [str] always-on SQL conditions (no user input, no params)
     row_cap      — HTML row cap for this report (default 500)
+    views        — optional Table/Board/Grouped/Preview switcher config for the
+                   page (see app/approvals/reports.py _views); None = plain table
 
     Returns the spec dict. Re-registering the same key replaces it (module reload
     under the reloader must not raise).
@@ -179,7 +181,7 @@ def register(key, module, module_label, title, title_ar, title_tr, perm,
         "columns": list(columns or []), "filters": list(filters or []),
         "date_col": date_col, "kpis": list(kpis or []), "chart": chart,
         "group": group, "order": order, "base_where": list(base_where or []),
-        "row_cap": int(row_cap), "icon": icon,
+        "row_cap": int(row_cap), "icon": icon, "views": views,
     }
     if key not in _REGISTRY:
         _ORDER.append(key)

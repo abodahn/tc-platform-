@@ -5590,5 +5590,12 @@
   "lv.b.revoked": "Revoked",
   "lv.b.not_fast": "Not fast",
   "lv.b.files_seen": "Files opened",
-  "lv.b.files_unseen": "Files not opened"
+  "lv.b.files_unseen": "Files not opened",
+  "lv.g.payment": "Payment",
+  "lv.g.disposal": "Disposal due",
+  "lv.g.asked": "Asked about",
+  "lv.b.ret_due_1": "Disposal due",
+  "lv.b.ret_due_0": "Still kept",
+  "lv.b.offc_never": "Never asked about",
+  "lv.b.offc_asked": "Asked about"
 }

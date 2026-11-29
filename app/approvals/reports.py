@@ -94,6 +94,44 @@ _PAY_OPTS = [
 ]
 
 
+# --- table views (templates/_views.html + static/js/table-views.js) ----------
+# Board / Grouped / List + preview are built in the browser from the rows this
+# report ALREADY rendered, so they can show nothing the table does not (every
+# money report is already gated by C.MONEY_PERMS as a whole). Per field: English
+# header, header i18n, i18n prefix for a value, i18n for an empty value, and an
+# optional row -> value function for a derived bucket.
+_LV_FIELDS = {
+    "status": ("Status", "proc.status", "proc.status.", "", None),
+    "payment_status": ("Payment", "lv.g.payment", "proc.status.", "", None),
+    "stage": ("Stage", "lv.g.stage", "proc.analytics.stg.", "", None),
+    "department": ("Department", "proc.dept", "", "lv.no_dept", None),
+    "vendor": ("Supplier", "proc.vendor_l", "", "lv.no_vendor", None),
+    "kind": ("Expenditure", "proc.kind_l", "proc.analytics.kind.", "", None),
+    "due": ("Disposal due", "lv.g.disposal", "lv.b.ret_due_", "", None),
+    "period": ("Year", "proc.period", "", "lv.no_period", None),
+    "unit": ("Unit", "proc.unit", "", "lv.no_unit", None),
+    "asked": ("Asked about", "lv.g.asked", "lv.b.offc_", "",
+              lambda r: "asked" if (R._num(r.get("raised")) or 0) > 0 else "never"),
+}
+
+
+def _views(board, groups, amount=None, ccy="EGP", ccy_col=None,
+           order=(), open_=(), cards=()):
+    """`amount`: the column summed in board/group headers, in `ccy` (or the
+    row's own `ccy_col`) — never two currencies in one number."""
+    def f(k):
+        en, head, prefix, empty, fn = _LV_FIELDS[k]
+        return {"key": k, "en": en, "head": head, "prefix": prefix,
+                "empty": empty, "fn": fn}
+    return {"board": f(board), "groups": [f(k) for k in groups],
+            "amount": amount, "ccy": ccy, "ccy_col": ccy_col,
+            "order": list(order), "open": list(open_), "cards": list(cards)}
+
+
+_ST_ORDER = [o[0] for o in _STATUS_OPTS]
+_PAY_ORDER = [o[0] for o in _PAY_OPTS]
+
+
 def _common(**kw):
     kw.setdefault("module", MODULE)
     kw.setdefault("module_label", LABEL_EN)
@@ -165,6 +203,8 @@ R.register(**_common(
     chart=R.chart("pareto", "p.vendor", f"SUM({_EGP})", "p.vendor",
                   "Spend by supplier (EGP)", "الإنفاق حسب المورد (ج.م)",
                   "Tedarikçiye göre harcama (EGP)"),
+    views=_views("status", ["status", "department", "vendor"], amount="egp",
+                 order=_ST_ORDER, open_=["pending"], cards=["title", "egp"]),
 ))
 
 
@@ -268,6 +308,8 @@ R.register(**_common(
     chart=R.chart("bar", "k.department", _COMMIT_SUM, "k.department",
                   "Committed by department (EGP)", "المرتبط حسب الإدارة (ج.م)",
                   "Departmana göre taahhüt (EGP)"),
+    views=_views("period", ["period", "department"], amount="remaining",
+                 cards=["department", "remaining"]),
 ))
 
 
@@ -326,6 +368,8 @@ R.register(**_common(
     chart=R.chart("bar", "s.stage", "COUNT(*)", "s.stage",
                   "Waiting steps by stage", "الخطوات المعلقة حسب المرحلة",
                   "Aşamaya göre bekleyen adım"),
+    views=_views("stage", ["stage", "department"], amount="egp",
+                 order=[o[0] for o in _STAGE_OPTS], cards=["title", "egp"]),
 ))
 
 
@@ -473,6 +517,10 @@ R.register(**_common(
     chart=R.chart("pareto", "p.vendor", f"SUM({_EXPOSURE})", "p.vendor",
                   "Outstanding by supplier", "المتبقي حسب المورد",
                   "Tedarikçiye göre bakiye"),
+    views=_views("payment_status", ["payment_status", "status", "vendor", "department"],
+                 amount="outstanding", ccy_col="currency",
+                 order=_PAY_ORDER + _ST_ORDER, open_=["unpaid", "partial"],
+                 cards=["vendor", "outstanding"]),
 ))
 
 
@@ -556,6 +604,8 @@ R.register(**_common(
     chart=R.chart("bar", "MAX(i.item)", "COUNT(*)", _OFF_KEY,
                   "Most-typed off-catalogue items", "أكثر الأصناف كتابةً خارج الكتالوج",
                   "En çok yazılan katalog dışı kalemler"),
+    views=_views("asked", ["asked", "unit"], order=["never", "asked"],
+                 open_=["never"], cards=["lines", "requests"]),
 ))
 
 
@@ -642,4 +692,6 @@ R.register(**_common(
                   "substr(COALESCE(p.retention_until,'—'),1,4)",
                   "Records falling due by year", "السجلات المستحقة حسب السنة",
                   "Yıla göre süresi dolan kayıtlar"),
+    views=_views("due", ["due", "status", "kind", "department"], amount="egp",
+                 order=["1", "0"] + _ST_ORDER, open_=["1"], cards=["title", "egp"]),
 ))

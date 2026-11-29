@@ -5590,5 +5590,12 @@
   "lv.b.revoked": "İptal edildi",
   "lv.b.not_fast": "Hızlı değil",
   "lv.b.files_seen": "Dosyalar açıldı",
-  "lv.b.files_unseen": "Dosyalar açılmadı"
+  "lv.b.files_unseen": "Dosyalar açılmadı",
+  "lv.g.payment": "Ödeme",
+  "lv.g.disposal": "İmha zamanı",
+  "lv.g.asked": "Hakkında talep",
+  "lv.b.ret_due_1": "İmha zamanı geldi",
+  "lv.b.ret_due_0": "Saklanıyor",
+  "lv.b.offc_never": "Hiç talep açılmamış",
+  "lv.b.offc_asked": "Talep açılmış"
 }

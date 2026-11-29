@@ -5590,5 +5590,12 @@
   "lv.b.revoked": "ملغى",
   "lv.b.not_fast": "ليس سريعًا",
   "lv.b.files_seen": "فُتحت الملفات",
-  "lv.b.files_unseen": "لم تُفتح الملفات"
+  "lv.b.files_unseen": "لم تُفتح الملفات",
+  "lv.g.payment": "السداد",
+  "lv.g.disposal": "حان التخلص",
+  "lv.g.asked": "طلبات الإضافة",
+  "lv.b.ret_due_1": "حان التخلص",
+  "lv.b.ret_due_0": "ما زال محفوظاً",
+  "lv.b.offc_never": "لم يُطلب إضافته",
+  "lv.b.offc_asked": "طُلب إضافته"
 }
