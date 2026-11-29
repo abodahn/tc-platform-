@@ -2764,9 +2764,14 @@
 {% if actionable and not pr.hold_reason %}
 <div class="sticky-actions pr-dock" id="prDock">
   <a class="btn btn-ghost" href="#prDecision"><span data-i18n="proc.your_action">Your decision</span></a>
-  <button class="btn btn-primary" type="submit" form="prApprove" data-advance{% if quote_wait %} disabled aria-describedby="prQwNote"{% elif wh_missing %} disabled aria-describedby="prWhNote"{% endif %}>
+  {#- blocked: a greyed button says nothing on a phone, so the dock links to the note instead -#}
+  {% if quote_wait or wh_missing %}
+  <a class="btn btn-primary" href="#{{ 'prQwNote' if quote_wait else 'prWhNote' }}"><span data-i18n="proc.dock.why_cant_sign">Why can't I sign?</span></a>
+  {% else %}
+  <button class="btn btn-primary" type="submit" form="prApprove" data-advance>
     <svg class="ico"><use href="#i-check"></use></svg>
     <span data-i18n="proc.act.{{ actionable.action }}_sign">{{ act_sign }}</span></button>
+  {% endif %}
 </div>
 <script>
 (function () {

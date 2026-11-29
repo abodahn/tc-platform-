@@ -138,6 +138,7 @@ def test_full_cycle_create_sign_po(app_client):
         target = [p for p in prs if p["title"] == "Repair battery"]
         assert target, "PR was not created/submitted"
         pr_id = target[0]["id"]
+        _classify(a, pr_id)
         bundle = svc.get_pr(pr_id)
         # the requester price lockout: nothing commercial survived the POST
         assert bundle["pr"]["pricing_status"] == "unpriced"
@@ -431,9 +432,21 @@ _USERS = {
 }
 
 
+def _classify(a, pid):
+    """The warehouse rungs sign only classified lines (app/approvals/tests_whclass.py)."""
+    with a.app_context():
+        from app.approvals import services as svc
+        conn = svc.get_db()
+        conn.execute("UPDATE pr_items SET item_class='non_stock' WHERE pr_id=?", (pid,))
+        conn.commit()
+        conn.close()
+
+
 def _make_pr(a, c, title="Seq"):
     _new_pr(c, title=title)
-    return _pr_id(a, title)
+    pid = _pr_id(a, title)
+    _classify(a, pid)
+    return pid
 
 
 def test_out_of_turn_approver_is_blocked(app_client):

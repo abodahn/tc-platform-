@@ -5534,5 +5534,6 @@
   "whc.cons": "Tüketim",
   "whc.cons_3m": "son 3 ay",
   "whc.cons_6m": "son 6 ay",
+  "proc.dock.why_cant_sign": "Neden imzalayamıyorum?",
   "whc.cant_sign": "Henüz imzalayamazsınız — her kaleme bir Ürün sınıflandırması, her stok veya yeni stok kalemine bir Önerilen emniyet stoğu girin, ardından miktarları kaydedin. Eksik olan kalem:"
 }

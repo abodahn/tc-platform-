@@ -142,8 +142,8 @@ def run():
         assert "<bdi>3</bdi>" in html and "<bdi>1</bdi>" in html, "banner numbers"
         assert 'id="prQwNote"' in html and 'disabled aria-describedby="prQwNote"' in html, \
             "the approver's Approve must say why"
-        assert 'form="prApprove" data-advance disabled aria-describedby="prQwNote"' in html, \
-            "the phone sign dock must be disabled too"
+        assert 'href="#prQwNote"' in html and 'form="prApprove" data-advance' not in html, \
+            "the phone sign dock must link to the reason, not sign"
         assert 'href="#prQuotes" data-i18n="proc.quotewait.fix"' not in html, "fix link for a non-buyer"
         html = page("purchasing", pid)
         assert 'href="#prQuotes" data-i18n="proc.quotewait.fix"' in html, "Purchasing gets the jump link"

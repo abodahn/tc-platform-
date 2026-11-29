@@ -251,6 +251,8 @@ def main():
     ok("sign-now page: sign button disabled with the reason",
        'disabled aria-describedby="prWhNote"' in page and 'id="prWhNote"' in page
        and "1 (GLOVES)" in page and "OIL-5L)" not in page.split('id="prWhNote"')[1][:600])
+    ok("the phone dock links to the reason instead of a greyed button",
+       'href="#prWhNote"' in page and 'form="prApprove" data-advance' not in page)
     import re
     ok("the empty safety stock box is marked, the non-stock one is not",
        re.search(r'id="whsafety_stock_%d"[^>]*wh-missing' % l1, page)
@@ -293,16 +295,58 @@ def main():
             ok("and the manager signs once complete",
                svc.act_on_step(pr2, user(whm["id"]), "approve")[0])
         if sa and rung()["stage"] not in ("warehouse", "warehouse_manager"):
+            # Priced and single-sourced, so no earlier gate answers first: the
+            # signature itself proves the WH gate does not fire on this rung.
+            q("UPDATE pr_requests SET pricing_status='priced', single_source_reason='sole maker' "
+              "WHERE id=?", pr2)
             fill(None, None, None, None)
+            st = rung()["stage"]
             r = svc.act_on_step(pr2, user(sa["id"]), "approve")
-            ok("a non-warehouse rung is unaffected (%s)" % rung()["stage"],
-               not str(r[1]).startswith("wh_fields_missing"), r)
+            ok("a non-warehouse rung signs with the lines unclassified (%s)" % st,
+               r[0] and rung()["stage"] != st, r)
 
     pr3, _ = svc.create_pr({"title": "WH reject", "department": "Maintenance"},
                            [{"item": "X", "qty": 1, "unit": "pcs", "unit_price": 0}],
                            {"username": req["username"], "id": req["id"]}, priced=False)
     r = svc.act_on_step(pr3, whu, "reject", comment="not needed")
     ok("reject is not blocked by missing data", r == (True, "rejected"), r)
+
+    print("\n--- 7. an escalated WH rung: the superior fills the fields, then signs --")
+    sk = q("SELECT * FROM users WHERE role='storekeeper' AND is_active=1 ORDER BY id LIMIT 1")
+    wm = q("SELECT * FROM users WHERE role='warehouse_manager' AND is_active=1 ORDER BY id LIMIT 1")
+    fm = q("SELECT * FROM users WHERE role='factory_manager' AND is_active=1 ORDER BY id LIMIT 1")
+    if not (sk and wm and fm):
+        print("  SKIP  no storekeeper / warehouse manager / factory manager on this database")
+        return
+    # a second factory manager, so the climb has a free superior
+    cols = [k for k in fm.keys() if k != "id"]
+    vals = dict(dict(fm), username="fm2_whc", email="fm2_whc@x.test", full_name="FM Two")
+    q("INSERT INTO users (%s) VALUES (%s)" % (",".join(cols), ",".join("?" * len(cols))),
+      *[vals[k] for k in cols])
+    pr4, _ = svc.create_pr({"title": "WH esc", "department": "Maintenance"},
+                           [{"item": "GLOVES", "qty": 2, "unit": "pcs", "unit_price": 0}],
+                           {"username": sk["username"], "id": sk["id"]}, priced=False)
+    l4 = q("SELECT id FROM pr_items WHERE pr_id=?", pr4)["id"]
+    q("UPDATE pr_items SET item_class='stock', safety_stock=1 WHERE id=?", l4)
+    ok("the warehouse manager signs the store rung", svc.act_on_step(pr4, dict(wm), "approve")[0])
+    q("UPDATE pr_items SET item_class=NULL, safety_stock=NULL WHERE id=?", l4)
+    cur = q("SELECT * FROM pr_steps WHERE pr_id=? AND status='pending' AND "
+            "seq=(SELECT current_seq FROM pr_requests WHERE id=?)", pr4, pr4)
+    sup = next((dict(u) for u in q("SELECT * FROM users WHERE is_active=1 AND role<>'super_admin' "
+                                   "ORDER BY id", one=False)
+                if svc.can_act_step(dict(u), cur)), None)
+    ok("the WH manager rung is escalated to a superior",
+       cur["stage"] == "warehouse_manager" and cur["esc_role"] and sup
+       and sup["role"] != "warehouse_manager", dict(cur))
+    if sup:
+        r = svc.act_on_step(pr4, sup, "approve")
+        ok("the superior is refused while the line is empty",
+           r == (False, "wh_fields_missing:1 (GLOVES)"), r)
+        r = svc.warehouse_revise(pr4, {}, {}, sup,
+                                 fields={l4: {"item_class": "stock", "safety_stock": "3"}})
+        ok("the superior can save the fields (no deadlock)", r == (True, "revised"), r)
+        r = svc.act_on_step(pr4, sup, "approve")
+        ok("and then sign", r[0], r)
 
 
 if __name__ == "__main__":

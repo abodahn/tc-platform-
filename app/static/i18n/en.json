@@ -5534,5 +5534,6 @@
   "whc.cons": "Consumption",
   "whc.cons_3m": "last 3 months",
   "whc.cons_6m": "last 6 months",
+  "proc.dock.why_cant_sign": "Why can't I sign?",
   "whc.cant_sign": "You cannot sign yet — give every line an Item classification, and every stock or new stock line a Proposed safety stock, then Save quantities. Missing on line:"
 }

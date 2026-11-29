@@ -9765,7 +9765,7 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
             return False, "not_pending"
         was_priced = (_pr_field(pr, "pricing_status") or "unpriced") == "priced"
         rung = conn.execute(
-            "SELECT id, stage FROM pr_steps WHERE pr_id=? AND seq=? AND status='pending'",
+            "SELECT * FROM pr_steps WHERE pr_id=? AND seq=? AND status='pending'",
             (pr_id, pr["current_seq"])).fetchall()
         # EITHER warehouse rung. The store records what is on the shelf and
         # issues against it; the Warehouse Manager reviews and corrects on the
@@ -9774,10 +9774,13 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
         # for both. Restricting it to the store rung would also mean nothing
         # could be issued once the request moved up, which is a capability the
         # store has today.
-        here = next((r["stage"] for r in rung if r["stage"] in C.WAREHOUSE_STAGES), None)
-        if not here:
+        here_step = next((r for r in rung if r["stage"] in C.WAREHOUSE_STAGES), None)
+        if not here_step:
             return False, "not_warehouse_rung"
-        if not can_act_step(user, {"stage": here, "pr_id": pr_id}):
+        here = here_step["stage"]
+        # The real row, like act_on_step: an escalated rung (esc_role) is worked
+        # by the superior, who must be able to fill what the sign gate asks for.
+        if not can_act_step(user, here_step):
             return False, "not_eligible"
 
         # Refused, not silently dropped like the older figures: these two are new
@@ -9945,7 +9948,7 @@ def issue_from_stock(pr_id, issues, user, ip=None):
         if (_pr_field(pr, "pricing_status") or "unpriced") == "priced":
             return False, "already_priced"
         rung = conn.execute(
-            "SELECT stage FROM pr_steps WHERE pr_id=? AND seq=? AND status='pending'",
+            "SELECT * FROM pr_steps WHERE pr_id=? AND seq=? AND status='pending'",
             (pr_id, pr["current_seq"])).fetchall()
         # EITHER warehouse rung. The store records what is on the shelf and
         # issues against it; the Warehouse Manager reviews and corrects on the
@@ -9954,10 +9957,12 @@ def issue_from_stock(pr_id, issues, user, ip=None):
         # for both. Restricting it to the store rung would also mean nothing
         # could be issued once the request moved up, which is a capability the
         # store has today.
-        here = next((r["stage"] for r in rung if r["stage"] in C.WAREHOUSE_STAGES), None)
-        if not here:
+        here_step = next((r for r in rung if r["stage"] in C.WAREHOUSE_STAGES), None)
+        if not here_step:
             return False, "not_warehouse_rung"
-        if not can_act_step(user, {"stage": here, "pr_id": pr_id}):
+        # The real row, like act_on_step: an escalated rung (esc_role) is worked
+        # by the superior, the signer the page shows this panel to.
+        if not can_act_step(user, here_step):
             return False, "not_eligible"
 
         lines = [dict(r) for r in conn.execute(
