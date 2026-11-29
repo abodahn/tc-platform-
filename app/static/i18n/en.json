@@ -5580,5 +5580,6 @@
   "lv.g.expiry": "Expiry",
   "lv.b.not_expiring": "Not expiring soon",
   "lv.b.docs_ok": "Documents in order",
-  "lv.no_terms": "No payment terms"
+  "lv.no_terms": "No payment terms",
+  "lv.details": "Details"
 }

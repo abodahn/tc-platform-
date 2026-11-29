@@ -5580,5 +5580,6 @@
   "lv.g.expiry": "Bitiş",
   "lv.b.not_expiring": "Yakında bitmiyor",
   "lv.b.docs_ok": "Belgeler tamam",
-  "lv.no_terms": "Ödeme koşulu yok"
+  "lv.no_terms": "Ödeme koşulu yok",
+  "lv.details": "Ayrıntılar"
 }

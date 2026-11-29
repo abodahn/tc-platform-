@@ -117,7 +117,7 @@ html.lv-boot table[data-lv-key],html.lv-boot [data-lv-tableonly]{visibility:hidd
 .lv-grp-s{flex:1;justify-content:space-between}
 .lv-grp-s .lv-total{color:var(--ink);font-size:14px;font-weight:700}
 .lv-grp[open]>.lv-grp-h{border-bottom:1px solid var(--line-2);border-end-start-radius:0;border-end-end-radius:0}
-.lv-grp-b{overflow-x:auto;padding:0 6px 6px}
+.lv-grp-b{overflow-x:auto;padding:0 6px 6px;contain:inline-size}   /* a wide group scrolls inside itself, never widens the page */
 
 /* ---- List + preview ---- */
 .lv-split{display:grid;grid-template-columns:minmax(280px,380px) minmax(0,1fr);gap:16px;align-items:start}

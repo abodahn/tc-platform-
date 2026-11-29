@@ -5580,5 +5580,6 @@
   "lv.g.expiry": "الانتهاء",
   "lv.b.not_expiring": "لا ينتهي قريبًا",
   "lv.b.docs_ok": "المستندات سليمة",
-  "lv.no_terms": "بلا شروط دفع"
+  "lv.no_terms": "بلا شروط دفع",
+  "lv.details": "التفاصيل"
 }

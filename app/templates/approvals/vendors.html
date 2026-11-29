@@ -150,7 +150,9 @@
               {% elif s %}
                 <div style="margin-bottom:4px"><span class="badge b-pending" data-i18n="vsc.thin">Not enough history</span></div>
               {% endif %}
-              {{ scorecard(s) }}
+              {#- the four metrics fold away so a directory row stays one glance tall -#}
+              {% if s %}<details class="vnd-sc"><summary data-i18n="lv.details">Details</summary>{{ scorecard(s) }}</details>
+              {% else %}{{ scorecard(s) }}{% endif %}
             </td>
             <td class="vnd-manage">
               {#- Approval: Finance / admin approves; never whoever created it or
