@@ -176,7 +176,7 @@
         <tr>
         {% endif %}
           {% for c in r.columns %}
-          <td{% if c.kind == 'num' %} dir="ltr" style="text-align:end"{% elif c.kind == 'date' %} dir="ltr"{% endif %}{% if lv %}{% if loop.first %} data-lv-primary{% elif c.key in lv.cards %} data-lv-card{% endif %}{% endif %}>{{ row[c.key] }}</td>
+          <td{% if c.kind == 'num' %} dir="ltr" style="text-align:end"{% elif c.kind == 'date' %} dir="ltr"{% endif %}{% if lv %}{% if loop.first %} data-lv-primary{% elif c.key in lv.cards %} data-lv-card{% endif %}{% endif %}>{{ lv.fmt(row[c.key]) if (lv and c.kind == 'num') else row[c.key] }}</td>
           {% endfor %}
         </tr>
         {% endfor %}

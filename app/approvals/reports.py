@@ -125,7 +125,9 @@ def _views(board, groups, amount=None, ccy="EGP", ccy_col=None,
                 "empty": empty, "fn": fn}
     return {"board": f(board), "groups": [f(k) for k in groups],
             "amount": amount, "ccy": ccy, "ccy_col": ccy_col,
-            "order": list(order), "open": list(open_), "cards": list(cards)}
+            "order": list(order), "open": list(open_), "cards": list(cards),
+            # numbers shown like the totals row (1,234.50), not as raw floats on cards
+            "fmt": R._fmt}
 
 
 _ST_ORDER = [o[0] for o in _STATUS_OPTS]
