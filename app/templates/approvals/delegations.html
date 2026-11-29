@@ -40,14 +40,14 @@
               data-lv-group-month="{{ lvv((d.from_date or '')[:7] or 'none', (d.from_date or '')[:7] or '—', '' if d.from_date else 'lv.no_period') }}">
             <td data-lv-primary style="font-weight:600">{{ d.from_user }}</td>
             <td data-lv-card>{{ d.to_user }}</td>
-            <td data-lv-card class="muted" style="font-size:12px"><bdi>{{ d.from_date or '—' }}</bdi> → <bdi>{{ d.to_date or '—' }}</bdi></td>
+            <td data-lv-card class="muted" style="font-size:12px"><span class="nw"><bdi>{{ d.from_date or '—' }}</bdi> – <bdi>{{ d.to_date or '—' }}</bdi></span></td>
             <td><span class="badge {{ 'b-approved' if d.is_active else 'b-cancelled' }}">{% if d.is_active %}<span data-i18n="proc.imports.st_active">Active</span>{% else %}<span data-i18n="lv.b.revoked">Revoked</span>{% endif %}</span></td>
             <td style="text-align:end">
-              {% if can_manage and d.is_active %}
+              {%- if can_manage and d.is_active %}
               <form method="post" action="{{ url_for('approvals.revoke_delegation', deleg_id=d.id) }}" style="display:inline">
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <button class="btn btn-ghost btn-sm" type="submit" data-i18n="proc.revoke">Revoke</button>
-              </form>{% endif %}
+              </form>{% endif -%}
             </td>
           </tr>
         {% endfor %}

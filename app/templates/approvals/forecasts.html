@@ -46,7 +46,7 @@
             <td data-lv-primary style="font-weight:600">{{ f.ref }}</td>
             <td data-lv-card>{{ f.description or '' }}</td>
             <td>{{ f.period or '' }}</td>
-            <td data-lv-card style="white-space:nowrap"><bdi>{{ f.valid_from or '' }}</bdi> → <bdi>{{ f.valid_to or '' }}</bdi></td>
+            <td data-lv-card><span class="nw"><bdi>{{ f.valid_from or '' }}</bdi> – <bdi>{{ f.valid_to or '' }}</bdi></span></td>
             <td>
               {% if f.agreed_by %}{{ who }}<div class="muted" style="font-size:11px">{{ (f.agreed_at or '')[:10] }}</div>
               {% else %}<span class="muted" data-i18n="proc.fc_not_agreed">Not agreed</span>{% endif %}

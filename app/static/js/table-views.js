@@ -302,7 +302,7 @@
       art.append(head);
       var dl = el("dl", "lv-pv-facts");
       Array.from(r.cells).forEach(function (td, j) {
-        if (td === prim || td.hasAttribute("data-lv-tableonly")) return;
+        if (td === prim || td.hasAttribute("data-lv-tableonly") || !td.innerHTML.trim()) return;   // an empty cell is no fact
         var th = T.heads[j];
         var row = el("div");
         var dt = el("dt", null, th ? th.textContent.trim() : "");
