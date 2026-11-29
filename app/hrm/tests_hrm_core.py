@@ -132,6 +132,8 @@ def run():
             ok = hsvc.link_user(emp[code], uid[un], U("ht.admin"))
             check(f"HR admin links {code} -> {un}", ok == (True, None), ok)
         check("the verified link resolves", wf._user_of_employee(c, emp["HT-1"]) == uid["ht.req"])
+        check("nobody links their own account",
+              hsvc.link_user(emp["HT-3"], uid["ht.admin"], U("ht.admin")) == (False, "self_link"))
         check("a scope-locked itsm_user gets no hrm_self even when linked",
               not sec.user_has_permission(U("ht.itsm"), "hrm_self"))
 
@@ -293,6 +295,10 @@ def run():
         check("the subject employee cannot approve his own promotion", r == {"ok": False, "error": "self_approval"}, r)
         check("... and it is not in his inbox", i10 not in {t["instance_id"] for t in wf.pending_for(U("ht.hrm2"))})
         check("another HR manager can", act(i10, "hr_manager", "ht.hrm")["ok"])
+        i10b = wf.start("p24_job_change", "employee", emp["HT-3"], U("ht.mgr"), {"kind": "promotion", "change_pct": 5})["id"]
+        inst10b = c.execute("SELECT * FROM hrm_wf_instances WHERE id=?", (i10b,)).fetchone()
+        check("an unverified typed claim on the subject still blocks that user",
+              uid["ht.typo"] in wf._blocked(c, inst10b, {}))
 
         # a person-resolved decision that lands on the requester routes to role:hr_manager
         i11 = wf.start("p22_attendance", "employee", emp["HT-1"], U("ht.mgr"), {})["id"]
@@ -317,7 +323,8 @@ def run():
         cases = [({"kind": "transfer"}, False), ({"kind": "transfer", "change_pct": 0}, False),
                  ({"kind": "transfer", "change_pct": 30}, True), ({"change_pct": 30}, True), ({}, True),
                  ({"kind": "other", "change_pct": 1}, True), ({"kind": "promotion", "change_pct": 5}, False),
-                 ({"kind": "salary", "change_pct": 25}, True), ({"kind": "promotion", "change_pct": "x"}, True)]
+                 ({"kind": "salary", "change_pct": 25}, True), ({"kind": "promotion", "change_pct": "x"}, True),
+                 ({"kind": "promotion"}, True), ({"kind": "salary", "change_pct": ""}, True)]
         bad_th = [cx for cx, want in cases if wf._above_threshold(cx, th) != want]
         check("above_threshold: unpaid transfer stops at HR, missing/unknown kind goes to the FM", not bad_th, bad_th)
         check("notice_served unset runs the notice deduction (stricter side)",

@@ -40,6 +40,8 @@ def _above_threshold(ctx, st):
         return False
     if kind not in ("promotion", "salary", "transfer"):
         return True
+    if pct in (None, ""):          # a promotion / raise with no % given: the stricter side
+        return True
     try:
         return float(pct or 0) > float(st.get("p24_fm_threshold_pct") or 0)
     except (TypeError, ValueError):
@@ -101,9 +103,16 @@ def _subject_employee(inst, ctx):
 
 
 def _blocked(conn, inst, ctx):
-    """Users who may never decide this case: the requester and the subject employee."""
-    return {u for u in (inst["requester_user_id"],
-                        _user_of_employee(conn, _subject_employee(inst, ctx))) if u}
+    """Users who may never decide this case: the requester and the subject employee.
+    An unverified self-typed users.employee_id never grants authority, but it may
+    safely remove it, so a claim on the subject's code also blocks."""
+    emp = _subject_employee(inst, ctx)
+    out = {inst["requester_user_id"], _user_of_employee(conn, emp)}
+    if emp:
+        out |= {r["id"] for r in conn.execute(
+            "SELECT u.id FROM users u JOIN prob_employees e ON e.employee_code = u.employee_id "
+            "WHERE e.id=?", (emp,)).fetchall()}
+    return {u for u in out if u}
 
 
 def _manager_of(conn, emp_id):

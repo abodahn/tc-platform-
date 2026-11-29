@@ -101,6 +101,8 @@ def link_user(emp_id, user_id, actor):
         e = conn.execute("SELECT id, user_id FROM prob_employees WHERE id=?", (emp_id,)).fetchone()
         if not e:
             return False, "not_found"
+        if actor.get("id") in (user_id, e["user_id"]):
+            return False, "self_link"      # nobody confirms or removes their own identity link
         if user_id and not conn.execute("SELECT id FROM users WHERE id=?", (user_id,)).fetchone():
             return False, "not_found"
         for old in {e["user_id"], user_id} - {None}:      # one employee per account, one account per employee
