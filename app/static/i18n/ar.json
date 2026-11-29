@@ -5571,5 +5571,14 @@
   "lv.g.month": "شهر التسليم الموعود",
   "lv.no_vendor": "بدون مورد",
   "lv.no_category": "بدون فئة",
-  "lv.no_unit": "بدون وحدة"
+  "lv.no_unit": "بدون وحدة",
+  "lv.b.waiting": "بانتظار قرار",
+  "lv.g.month_typed": "شهر آخر كتابة",
+  "lv.g.pricing": "التسعير",
+  "lv.b.priced": "مُسعَّر",
+  "lv.b.not_priced": "غير مُسعَّر",
+  "lv.g.expiry": "الانتهاء",
+  "lv.b.not_expiring": "لا ينتهي قريبًا",
+  "lv.b.docs_ok": "المستندات سليمة",
+  "lv.no_terms": "بلا شروط دفع"
 }

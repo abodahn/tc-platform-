@@ -506,6 +506,12 @@
 .content.proc .vnd-docs{list-style:none;margin:0 0 10px;padding:0;display:grid;gap:6px}
 .content.proc .vnd-docs li{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .content.proc .vnd-bank{font-size:13px;margin-bottom:10px}
+/* the directory as a table (Table views): top-aligned rows, room for the inline forms */
+.content.proc .vnd-tbl td{vertical-align:top}
+.content.proc .vnd-tbl .vnd-score{min-width:200px}
+.content.proc .vnd-tbl .vnd-manage{min-width:min(260px,100%)}
+.content.proc .vnd-tbl .vnd-act{margin-top:0}
+.content.proc .vnd-tbl .vnd-more{margin-top:6px;gap:2px}
 .content.proc .vnd-form :is(input,select){width:100%;min-width:0}
 .content.proc .vflag-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .content.proc .vflag-list li{display:flex;flex-wrap:wrap;gap:6px;align-items:center;overflow-wrap:anywhere}

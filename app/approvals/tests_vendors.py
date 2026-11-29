@@ -444,7 +444,7 @@ def run():
         # wrapper classes is what a server-side test can check)
         for path in ("/procurement/vendors", "/procurement/vendors?status=warn&q=a"):
             r = client(admin["id"]).get(path)
-            assert r.status_code == 200 and "vnd-list" in r.get_data(as_text=True), path
+            assert r.status_code == 200 and 'data-lv-key="proc-vendors"' in r.get_data(as_text=True), path
     print("vendors lane: OK")
 
 

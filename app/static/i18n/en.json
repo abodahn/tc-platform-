@@ -5571,5 +5571,14 @@
   "lv.g.month": "Promised month",
   "lv.no_vendor": "No supplier",
   "lv.no_category": "No category",
-  "lv.no_unit": "No unit"
+  "lv.no_unit": "No unit",
+  "lv.b.waiting": "Waiting for a decision",
+  "lv.g.month_typed": "Month last typed",
+  "lv.g.pricing": "Pricing",
+  "lv.b.priced": "Priced",
+  "lv.b.not_priced": "Not priced",
+  "lv.g.expiry": "Expiry",
+  "lv.b.not_expiring": "Not expiring soon",
+  "lv.b.docs_ok": "Documents in order",
+  "lv.no_terms": "No payment terms"
 }

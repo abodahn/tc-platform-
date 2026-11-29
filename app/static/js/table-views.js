@@ -92,6 +92,18 @@
     return n;
   }
   function lang() { return document.documentElement.lang || "en"; }
+  // A copied row keeps its forms; its ids (and the labels / descriptions that point at
+  // them) get a suffix so they never clash with the hidden table's originals.
+  function unid(root, sfx) {
+    var ids = {};
+    root.querySelectorAll("[id]").forEach(function (n) { ids[n.id] = 1; n.id += sfx; });
+    root.querySelectorAll("label[for]").forEach(function (l) { if (ids[l.htmlFor]) l.htmlFor += sfx; });
+    root.querySelectorAll("[aria-describedby]").forEach(function (n) {
+      n.setAttribute("aria-describedby", n.getAttribute("aria-describedby").split(/\s+/)
+        .map(function (x) { return ids[x] ? x + sfx : x; }).join(" "));
+    });
+    return root;
+  }
   function fmt(n) {
     var l = lang() === "ar" ? "ar-u-nu-latn" : lang();
     try { return n.toLocaleString(l, { maximumFractionDigits: 0 }); } catch (e) { return String(Math.round(n)); }
@@ -243,6 +255,7 @@
       g.rows.forEach(function (r) { tb.append(r.cloneNode(true)); });
       tbl.append(tb);
       tbl.querySelectorAll("[data-lv-tableonly]").forEach(function (n) { n.remove(); });
+      unid(tb, "-g-" + name);
       var box = el("div", "lv-grp-b");
       box.append(tbl);
       d.append(s, box);
@@ -299,6 +312,7 @@
         dl.append(row);
       });
       art.append(dl);
+      unid(art, "-pv");
       var href = r.getAttribute("data-lv-href");
       if (href) {
         var a = el("a", "btn btn-primary btn-sm lv-pv-open");

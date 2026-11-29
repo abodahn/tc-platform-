@@ -5571,5 +5571,14 @@
   "lv.g.month": "Söz verilen ay",
   "lv.no_vendor": "Tedarikçi yok",
   "lv.no_category": "Kategori yok",
-  "lv.no_unit": "Birim yok"
+  "lv.no_unit": "Birim yok",
+  "lv.b.waiting": "Karar bekliyor",
+  "lv.g.month_typed": "Son yazıldığı ay",
+  "lv.g.pricing": "Fiyatlandırma",
+  "lv.b.priced": "Fiyatlı",
+  "lv.b.not_priced": "Fiyatsız",
+  "lv.g.expiry": "Bitiş",
+  "lv.b.not_expiring": "Yakında bitmiyor",
+  "lv.b.docs_ok": "Belgeler tamam",
+  "lv.no_terms": "Ödeme koşulu yok"
 }

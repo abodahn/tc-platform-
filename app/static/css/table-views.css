@@ -169,7 +169,7 @@ div.lv-pv-title{font-size:15px}
   table.lv-cards td>*{grid-column:2}
   table.lv-cards td[data-label=""],table.lv-cards td:not([data-label]){display:block;justify-items:normal;text-align:start}
   table.lv-cards td:empty{display:none}
-  table.lv-cards td[data-lv-primary]{display:block;justify-items:normal;text-align:start;font-size:15px}
+  table.lv-cards td[data-lv-primary]{display:block;justify-items:normal;text-align:start;font-size:15px;order:-1}   /* the title leads even when it is not the first column */
   table.lv-cards td[data-lv-primary]::before{content:none}
 
   .lv-bar{gap:8px;margin:14px 0 10px}

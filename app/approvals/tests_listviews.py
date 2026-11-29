@@ -2,7 +2,8 @@
 """
 Table views on the procurement tables — throwaway database. Sections 1-6: the
 request list (/procurement/list); section 7: the approval queue (/procurement/),
-aging, open orders and new-item requests.
+aging, open orders and new-item requests; section 8: the item master, off-catalogue
+lines, the vendor directory and the framework-agreement register.
     python -m app.approvals.tests_listviews
 
 Covered: every view (table / board / grouped / preview, and no ?view) answers 200
@@ -220,7 +221,9 @@ def main():
                 "app/templates/_views.html", "app/templates/approvals/list.html",
                 "app/templates/approvals/_preview.html", "app/routes/approvals.py",
                 "app/templates/approvals/_porev_queue.html", "app/templates/approvals/aging.html",
-                "app/templates/approvals/deliveries.html", "app/templates/approvals/item_requests.html"))))
+                "app/templates/approvals/deliveries.html", "app/templates/approvals/item_requests.html",
+                "app/templates/approvals/off_catalogue.html", "app/templates/approvals/items.html",
+                "app/templates/approvals/vendors.html", "app/templates/approvals/agreements.html"))))
         used |= {"lv.v.%s%s" % (v, s) for v in ("table", "board", "grouped", "preview") for s in ("", "_d")}
         used |= {"lv.step.%s" % s for s in ("done", "stop", "now", "next")} | {"lv.qf." + q for q in svc.QUICK_FILTERS}
         used = {k for k in used if not any(x.startswith(k + ".") for x in used)}   # "lv.qf.{{ q }}" stems
@@ -315,6 +318,83 @@ def main():
            'data-lv-board="pending|' in ih and 'data-lv-group-cat="Spares|' in ih)
         ok("item requests: the decide forms are still in the table", "/approve" in ih and "/reject" in ih)
         refused("/procurement/item-requests", "lv.alice")
+
+        print("\n--- 8. item master, off-catalogue, vendors, agreements ---------------")
+
+        def trs(html):
+            return re.findall(r"<tr[^>]*data-lv-board=[^>]*>", html.replace("\r\n", "\n"), re.S)
+
+        conn = get_db()
+        for code, name, cost, has in (("LV-1", "LV priced bolt", 12.5, 1), ("LV-2", "LV unpriced nut", None, 0)):
+            conn.execute("INSERT INTO proc_items (code, name, unit, category_name, cost_price, has_cost, source, "
+                         "active, updated_by, updated_at) VALUES (?, ?, 'Pcs', 'LV Spares', ?, ?, 'manual', 1, "
+                         "'lv.super', '2026-11-01 09:00:00')", (code, name, cost, has))
+        conn.execute("INSERT INTO proc_agreements (ref, vendor, title, valid_from, valid_to, currency, ceiling_value, "
+                     "status, created_by, created_at) VALUES ('FA-LV-1', 'LV Supplier', 'LV frame', '2026-01-01', "
+                     "'2027-12-31', 'USD', 98765, 'active', 'lv.super', '2026-01-01 09:00:00')")
+        conn.commit()
+        conn.close()
+
+        # item master (proc_catalogue): the store and Purchasing; no amounts in any view
+        views_ok("proc-catalogue", "/procurement/items?q=LV", "lv.keeper")
+        views_ok("proc-catalogue", "/procurement/items?active=all", "lv.buyer")
+        ch = GET("lv.keeper", "/procurement/items?q=LV").get_data(as_text=True)
+        ok("items: board priced / not priced, grouped by category / unit / pricing",
+           any('data-lv-board="priced|' in t and 'data-lv-group-cat="LV Spares|' in t for t in trs(ch))
+           and any('data-lv-board="unpriced|' in t and 'data-lv-group-priced="unpriced|' in t for t in trs(ch)),
+           trs(ch)[:2])
+        ok("items: every row links to its edit form", all("edit=" in t and "#edit" in t for t in trs(ch)) and trs(ch))
+        ok("items: a unit cost is never a header total", "data-lv-amount" not in ch)
+        ok("items: search / pagination form still there", 'name="q"' in ch and 'name="active"' in ch)
+        refused("/procurement/items", "lv.alice")
+
+        # off-catalogue (proc_purchasing): the typed texts of the requests above
+        views_ok("proc-offcat", "/procurement/off-catalogue", "lv.buyer")
+        views_ok("proc-offcat", "/procurement/off-catalogue?all=1", "lv.buyer")
+        oh = GET("lv.buyer", "/procurement/off-catalogue").get_data(as_text=True)
+        ok("off-catalogue: rows carry a decision board column and the three groupings",
+           trs(oh) and all(re.search(r'data-lv-board="(pending|match|decided)\|', t) and "data-lv-group-who=" in t
+                           and "data-lv-group-unit=" in t and "data-lv-group-month=" in t for t in trs(oh)), trs(oh)[:1])
+        ok("off-catalogue: the add / reject forms are still in the table",
+           "/off-catalogue/add" in oh and "/off-catalogue/reject" in oh)
+        ok("off-catalogue: no money", "data-lv-amount" not in oh)
+        refused("/procurement/off-catalogue", "lv.keeper")
+        refused("/procurement/off-catalogue", "lv.alice")
+
+        # vendors (proc_view): the card list is a table now; dues stay full-money only
+        ok("vendors: a supplier is recorded", svc.create_vendor(
+            {"name": "LV Vendor Co", "category": "LV Fabric", "payment_terms": "30 days"}, U["lv.buyer"]) is not None)
+        views_ok("proc-vendors", "/procurement/vendors", "lv.super")
+        views_ok("proc-vendors", "/procurement/vendors?status=pending&q=LV", "lv.alice")
+        vh = GET("lv.super", "/procurement/vendors?q=LV").get_data(as_text=True)
+        va = GET("lv.alice", "/procurement/vendors?q=LV").get_data(as_text=True)
+        vt = [t for t in trs(vh)]
+        ok("vendors: board by status, grouped by status / category / documents / terms",
+           any('data-lv-board="pending|' in t and 'data-lv-group-category="LV Fabric|' in t
+               and 'data-lv-group-docs="docs_ok|' in t and 'data-lv-group-terms="30 days|' in t for t in vt), vt[:1])
+        ok("vendors: the dues column is the super admin's (full money) only",
+           'data-lv-col="dues"' in vh and 'data-lv-col="dues"' not in va)
+        ok("vendors: no row carries an amount", "data-lv-amount" not in vh and "data-lv-amount" not in va)
+        ok("vendors: the edit form is only for Purchasing", "/vendors/" in vh and "proc.vendor.edit" in vh
+           and "proc.vendor.edit" not in va)
+        refused("/procurement/vendors", "lv.desk")
+
+        # agreements (proc_view): the used value is an amount for full-money readers only
+        views_ok("proc-agreements", "/procurement/agreements", "lv.super")
+        views_ok("proc-agreements", "/procurement/agreements?status=active", "lv.keeper")
+        gh = GET("lv.super", "/procurement/agreements").get_data(as_text=True)
+        gr = GET("lv.keeper", "/procurement/agreements")
+        ga = gr.get_data(as_text=True)
+        gt = [t for t in trs(gh) if "/procurement/agreements/" in t]
+        ok("agreements: board by state, grouped by supplier / expiry / currency",
+           gt and 'data-lv-board="active|' in gt[0] and 'data-lv-group-vendor="LV Supplier|' in gt[0]
+           and 'data-lv-group-expiry="later|' in gt[0] and 'data-lv-group-ccy="USD|' in gt[0], gt[:1])
+        ok("agreements: super admin row carries the used value in its currency",
+           gt and 'data-lv-amount="0.00" data-lv-ccy="USD"' in gt[0], gt[:1])
+        ok("agreements: the store (not full money) gets no amount and no ceiling",
+           gr.status_code == 200 and svc.money_view(U["lv.keeper"]) != "full" and "data-lv-amount" not in ga and "98,765" not in ga and "98765" not in ga)
+        ok("agreements: the Excel export link is untouched", "/procurement/agreements.xlsx" in gh)
+        refused("/procurement/agreements", "lv.desk")
 
     print("\n%d/%d passed" % (sum(PASS), len(PASS)))
     if FAIL:
