@@ -242,7 +242,8 @@ def pr_xlsx(bundle, money=True):
                if money else [])
             + [("CUR.", None)] + ([("LAST ORDER PRICE", MONEY)] if money else [])
             + [("P.O#", None), ("Last Stock", "General"), ("PAY. COND.", None),
-               ("DEL. COND.", None), ("ETA", None), ("LEAD Time (days)", "General")])
+               ("DEL. COND.", None), ("ETA", None), ("LEAD Time (days)", "General"),
+               ("Item class", None), ("Safety stock", "General")])
     rows = []
     for i, it in enumerate(items, 1):
         net = P._line_net(it)
@@ -261,7 +262,9 @@ def pr_xlsx(bundle, money=True):
             + [cur] + ([_num(it.get("last_order_price"))] if money else [])
             + [pr.get("po_no") or "", _num(it.get("last_stock")),
                pr.get("payment_condition") or "", pr.get("delivery_condition") or "",
-               _date(it.get("eta") or pr.get("req_del_date")), _lead_days(bundle, it)])
+               _date(it.get("eta") or pr.get("req_del_date")), _lead_days(bundle, it),
+               C.ITEM_CLASS_LABELS.get(it.get("item_class") or "", ""),
+               _num(it.get("safety_stock"))])
     sh.table(cols, rows, wrap=("ITEM", "Description", "VENDOR", "PAY. COND.", "DEL. COND."))
 
     if money:

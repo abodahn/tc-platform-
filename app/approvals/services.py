@@ -3885,6 +3885,15 @@ def act_on_step(pr_id, user, decision, comment=None, ip=None, nv_review=None):
                 if not ok_nv:
                     return False, "newvendor_review_required"
 
+        # Owner rule: a warehouse rung signs only once every line is classified
+        # and every stock / new stock line has a proposed safety stock.
+        if decision == "approve" and step["stage"] in C.WAREHOUSE_STAGES:
+            miss = wh_fields_missing(conn.execute(
+                "SELECT item, item_class, safety_stock FROM pr_items WHERE pr_id=? "
+                "ORDER BY seq, id", (pr_id,)).fetchall())
+            if miss:
+                return False, "wh_fields_missing:" + ", ".join(miss)
+
         sig_png, sig_name = _user_sig(uname)
         now = _now()
         # lock the request row before any pr_steps row: the order backfill takes
@@ -9671,6 +9680,8 @@ _WH_FIELDS = (
     ("last_order_price", "num"),
     ("last_stock", "num"),
     ("eta", "text"),
+    ("item_class", "text"),        # one of C.ITEM_CLASSES, checked in warehouse_revise
+    ("safety_stock", "num"),
 )
 
 
@@ -9730,6 +9741,54 @@ def _qty_moved(changes):
     """
     return any("qty " in c for c in changes)
 
+def attach_consumption(pr, items):
+    """Hint beside Proposed safety stock: what the store issued of each line's
+    spare part in the last 3 and 6 months (mnt_stock_movements): issues net of
+    returns, as maintenance counts it (issue qty is negative, return positive).
+
+    ONE query for every line of the request. Only lines linked to a spare part
+    (pr_items.spare_id) have consumption on record; the others get no hint.
+    cons_window says which figure applies: 6 months for an import request
+    (order_type 'export' = imports.is_import), otherwise 3.
+    """
+    sids = sorted({it["spare_id"] for it in items if it.get("spare_id")})
+    if not sids:
+        return items
+    now = datetime.now(timezone.utc)
+    d3 = (now - timedelta(days=91)).strftime("%Y-%m-%d")
+    d6 = (now - timedelta(days=182)).strftime("%Y-%m-%d")
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT spare_id, "
+            "COALESCE(SUM(CASE WHEN created_at >= ? THEN -qty ELSE 0 END),0) c3, "
+            "COALESCE(SUM(-qty),0) c6 FROM mnt_stock_movements "
+            "WHERE type IN ('issue','return') AND created_at >= ? AND spare_id IN (%s) "
+            "GROUP BY spare_id"
+            % ",".join("?" * len(sids)), [d3, d6] + sids).fetchall()
+    except Exception:                                   # noqa: BLE001 - a hint, never the page
+        return items
+    finally:
+        conn.close()
+    # a return of something issued before the window can push it below 0
+    got = {r["spare_id"]: (max(0.0, float(r["c3"] or 0)), max(0.0, float(r["c6"] or 0)))
+           for r in rows}
+    window = 6 if _pr_field(pr, "order_type") == "export" else 3
+    for it in items:
+        if it.get("spare_id"):
+            it["cons_3m"], it["cons_6m"] = got.get(it["spare_id"], (0.0, 0.0))
+            it["cons_window"] = window
+    return items
+
+
+def wh_fields_missing(items):
+    """'n (item)' for each line (1-based, page order) a warehouse rung may not sign
+    over: no classification, or stock / new stock with no safety stock (0 counts)."""
+    return ["%d (%s)" % (n, (it["item"] or "")[:40]) for n, it in enumerate(items, 1)
+            if not it["item_class"]
+            or (it["item_class"] != "non_stock" and it["safety_stock"] is None)]
+
+
 def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
     """The warehouse rung corrects the QUANTITY and records what is on the shelf.
 
@@ -9764,7 +9823,7 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
             return False, "not_pending"
         was_priced = (_pr_field(pr, "pricing_status") or "unpriced") == "priced"
         rung = conn.execute(
-            "SELECT id, stage FROM pr_steps WHERE pr_id=? AND seq=? AND status='pending'",
+            "SELECT * FROM pr_steps WHERE pr_id=? AND seq=? AND status='pending'",
             (pr_id, pr["current_seq"])).fetchall()
         # EITHER warehouse rung. The store records what is on the shelf and
         # issues against it; the Warehouse Manager reviews and corrects on the
@@ -9773,11 +9832,29 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
         # for both. Restricting it to the store rung would also mean nothing
         # could be issued once the request moved up, which is a capability the
         # store has today.
-        here = next((r["stage"] for r in rung if r["stage"] in C.WAREHOUSE_STAGES), None)
-        if not here:
+        here_step = next((r for r in rung if r["stage"] in C.WAREHOUSE_STAGES), None)
+        if not here_step:
             return False, "not_warehouse_rung"
-        if not can_act_step(user, {"stage": here, "pr_id": pr_id}):
+        here = here_step["stage"]
+        # The real row, like act_on_step: an escalated rung (esc_role) is worked
+        # by the superior, who must be able to fill what the sign gate asks for.
+        if not can_act_step(user, here_step):
             return False, "not_eligible"
+
+        # Refused, not silently dropped like the older figures: these two are new
+        # and a bad value must reach the store as an error, before anything is written.
+        for posted in (fields or {}).values():
+            cls = str(posted.get("item_class") or "").strip()
+            if cls and cls not in C.ITEM_CLASSES:
+                return False, "bad_item_class"
+            ss = str(posted.get("safety_stock") or "").strip()
+            if ss:
+                try:
+                    ok_ss = math.isfinite(float(ss)) and float(ss) >= 0
+                except ValueError:
+                    ok_ss = False
+                if not ok_ss:
+                    return False, "bad_safety_stock"
 
         changed = []
         for row in conn.execute("SELECT * FROM pr_items WHERE pr_id=?",
@@ -9818,9 +9895,11 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
                     continue
                 sets.append("%s=?" % col)
                 args.append(val)
+                # the class is stored as a key; people read its label
+                lbl = C.ITEM_CLASS_LABELS if col == "item_class" else {}
                 note.append("%s %s → %s" % (col.replace("_", " "),
-                                            was if was not in (None, "") else "—",
-                                            val if val not in (None, "") else "—"))
+                                            lbl.get(was, was) if was not in (None, "") else "—",
+                                            lbl.get(val, val) if val not in (None, "") else "—"))
             if sets:
                 conn.execute("UPDATE pr_items SET %s WHERE id=?" % ", ".join(sets),
                              tuple(args) + (row["id"],))
@@ -9931,7 +10010,7 @@ def issue_from_stock(pr_id, issues, user, ip=None):
         if (_pr_field(pr, "pricing_status") or "unpriced") == "priced":
             return False, "already_priced"
         rung = conn.execute(
-            "SELECT stage FROM pr_steps WHERE pr_id=? AND seq=? AND status='pending'",
+            "SELECT * FROM pr_steps WHERE pr_id=? AND seq=? AND status='pending'",
             (pr_id, pr["current_seq"])).fetchall()
         # EITHER warehouse rung. The store records what is on the shelf and
         # issues against it; the Warehouse Manager reviews and corrects on the
@@ -9940,10 +10019,12 @@ def issue_from_stock(pr_id, issues, user, ip=None):
         # for both. Restricting it to the store rung would also mean nothing
         # could be issued once the request moved up, which is a capability the
         # store has today.
-        here = next((r["stage"] for r in rung if r["stage"] in C.WAREHOUSE_STAGES), None)
-        if not here:
+        here_step = next((r for r in rung if r["stage"] in C.WAREHOUSE_STAGES), None)
+        if not here_step:
             return False, "not_warehouse_rung"
-        if not can_act_step(user, {"stage": here, "pr_id": pr_id}):
+        # The real row, like act_on_step: an escalated rung (esc_role) is worked
+        # by the superior, the signer the page shows this panel to.
+        if not can_act_step(user, here_step):
             return False, "not_eligible"
 
         lines = [dict(r) for r in conn.execute(

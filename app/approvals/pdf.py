@@ -641,6 +641,9 @@ _PR_COLS = [
     (8.8, "CUR.", "l"), (16.0, "LAST ORDER PRICE", "r"), (16.0, "P.O#", "l"),
     (11.0, "Last Stock", "r"), (16.6, "PAY. COND.", "l"), (16.0, "DEL. COND.", "l"),
     (14.0, "ETA", "l"), (12.0, "LEAD Time", "l"),
+    # 16 wide is all an 8-line request can spare and still print full size
+    # (tests_pr_one_page); the item class prints under the description instead.
+    (16.0, "Safety stock", "r"),
 ]
 # A discounted request adds DISC. after UNIT PRICE; the width comes off the
 # figure columns, so a request with no discount prints exactly as before.
@@ -654,6 +657,7 @@ _PR_COLS_DISC = [
     (8.8, "CUR.", "l"), (14.5, "LAST ORDER PRICE", "r"), (14.0, "P.O#", "l"),
     (9.5, "Last Stock", "r"), (16.6, "PAY. COND.", "l"), (16.0, "DEL. COND.", "l"),
     (12.5, "ETA", "l"), (12.0, "LEAD Time", "l"),
+    (16.0, "Safety stock", "r"),
 ]
 
 
@@ -762,7 +766,7 @@ def _pr_body(c, w, h, cm, bundle, money=True):
 
     disc = money and _has_disc(pr, items)
 
-    rows = [[str(i), it.get("item") or "", _line_desc(it),
+    rows = [[str(i), it.get("item") or "", _desc_with_class(it),
              it.get("unit") or "", _qty_cell(it),
              _fmt(it.get("current_stock"), 0),
              "" if it.get("stock_days") is None else str(it["stock_days"]),
@@ -783,7 +787,8 @@ def _pr_body(c, w, h, cm, bundle, money=True):
              # answer — one number for a request however many suppliers it is
              # split across.
              ("%g days" % float(it["lead_time_days"])
-              if it.get("lead_time_days") is not None else lead)]
+              if it.get("lead_time_days") is not None else lead),
+             "" if it.get("safety_stock") is None else _fmt(it.get("safety_stock"), 0)]
             for i, it in enumerate(items, 1)]
     # VENDOR / PAY. COND. / DEL. COND. wrap: they are the only place those three
     # contract terms appear, and an Incoterm without its named place ("DDP C…")
@@ -886,6 +891,14 @@ def _line_desc(it):
     # part actually is, and a vendor must quote the part. Spec §4.
     d = (it.get("master_description") or it.get("description") or "").strip()
     return "" if d and d == (it.get("item") or "").strip() else d
+
+
+def _desc_with_class(it):
+    """PR form Description cell: the warehouse's item class leads it, so a long
+    description that runs out of lines loses its tail, never the class."""
+    cls = C.ITEM_CLASS_LABELS.get(it.get("item_class") or "", "")
+    d = _line_desc(it)
+    return "%s · %s" % (cls, d) if cls and d else (cls or d)
 
 
 def _step_action(s):

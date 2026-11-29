@@ -898,6 +898,11 @@ _ITEM_MIGRATIONS = [
     ("pending_qty", "ALTER TABLE pr_items ADD COLUMN pending_qty REAL"),
     ("last_stock", "ALTER TABLE pr_items ADD COLUMN last_stock REAL"),
     ("eta", "ALTER TABLE pr_items ADD COLUMN eta TEXT"),
+    # Warehouse / Warehouse Manager: what kind of item this is (stock | new_stock
+    # | non_stock, see constants.ITEM_CLASSES) and the safety stock the store
+    # proposes after reviewing 3 months of consumption (6 when imported).
+    ("item_class", "ALTER TABLE pr_items ADD COLUMN item_class TEXT"),
+    ("safety_stock", "ALTER TABLE pr_items ADD COLUMN safety_stock REAL"),
     ("received_qty", "ALTER TABLE pr_items ADD COLUMN received_qty REAL DEFAULT 0"),
     # How much of this line the store handed over off the shelf, and from which
     # stock row. Kept SEPARATE from qty: qty falls to what still has to be bought,

@@ -5555,5 +5555,17 @@
   "pk.err.reauth": "Güvenliğiniz için oturumu kapatıp şifrenizle yeniden giriş yapın, ardından parmak iziyle girişi etkinleştirin.",
   "pk.err.already": "Bu cihazda parmak iziyle giriş zaten etkin.",
   "pk.err.first": "İlk kez mi? Şifrenizle giriş yapın, ardından Profil sayfasından parmak izi ile girişi açın.",
-  "pk.err.failed": "Bir şeyler ters gitti. Lütfen tekrar deneyin."
+  "pk.err.failed": "Bir şeyler ters gitti. Lütfen tekrar deneyin.",
+  "whc.class": "Ürün sınıflandırması",
+  "whc.class.none": "— Seçin —",
+  "whc.class.stock": "Stok ürünü",
+  "whc.class.new_stock": "Yeni stok ürünü",
+  "whc.class.non_stock": "Stok dışı ürün",
+  "whc.safety": "Önerilen emniyet stoğu",
+  "whc.safety_hint": "Son 3 ayın tüketimini, ithal ürünse son 6 ayı inceleyin.",
+  "whc.cons": "Tüketim",
+  "whc.cons_3m": "son 3 ay",
+  "whc.cons_6m": "son 6 ay",
+  "proc.dock.why_cant_sign": "Neden imzalayamıyorum?",
+  "whc.cant_sign": "Henüz imzalayamazsınız — her kaleme bir Ürün sınıflandırması, her stok veya yeni stok kalemine bir Önerilen emniyet stoğu girin, ardından miktarları kaydedin. Eksik olan kalem:"
 }

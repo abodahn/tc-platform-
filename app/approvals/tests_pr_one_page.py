@@ -141,6 +141,11 @@ def run():
         chk("4 lines / 6 signers: full size (scale %.3f)" % sc, sc == 1.0)
         sc = shrink(P.pr_pdf(bundle(8, 8)))
         chk("8 lines / 8 signers: full size (scale %.3f)" % sc, sc == 1.0)
+        b = bundle(8, 8)                 # the store classifies every line (whc.*)
+        for it in b["items"]:
+            it.update(item_class="new_stock", safety_stock=120)
+        sc = shrink(P.pr_pdf(b))
+        chk("8 lines / 8 signers, all classified: full size (scale %.3f)" % sc, sc == 1.0)
         sc = shrink(P.pr_pdf(bundle(10, 8)))
         chk("10 lines / 8 signers: at most a light shrink (scale %.3f)" % sc, sc >= 0.9)
         sc = shrink(P.pr_pdf(bundle(120, 14, True, True)))
