@@ -86,7 +86,7 @@
     {% if run.status in ('locked', 'disbursed', 'paid') %}
     <a class="btn btn-ghost" href="{{ url_for('hrm_pay.run_bank', run_id=run.id) }}" data-i18n="hrm.pay.run.bank">Bank &amp; cash</a>
     <a class="btn btn-ghost" href="{{ url_for('hrm_pay.run_gl', run_id=run.id) }}" data-i18n="hrm.pay.run.gl">GL journal</a>
-    {% if can('hrm_data_export') and show_amounts %}<a class="btn btn-ghost" href="{{ url_for('hrm_pay.run_register_csv', run_id=run.id) }}" data-i18n="hrm.pay.run.register">Register CSV</a>{% endif %}
+    {% if can('hrm_data_export') and show_amounts %}<a data-file-download class="btn btn-ghost" href="{{ url_for('hrm_pay.run_register_csv', run_id=run.id) }}" data-i18n="hrm.pay.run.register">Register CSV</a>{% endif %}
     <a class="btn btn-ghost" href="{{ url_for('hrm_pay.statutory', run=run.id) }}" data-i18n="hrm.pay.tab.statutory">Statutory</a>
     {% endif %}
   </div>

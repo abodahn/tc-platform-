@@ -22,7 +22,7 @@
     {% if tb.balanced and payable == net %}<span class="tag" data-i18n="hrm.pay.gl.balanced">Balanced</span>
     {% else %}<span class="tag pay-bad" data-i18n="hrm.pay.err.unbalanced">The journal does not balance</span>{% endif %}
     {% if can('hrm_data_export') and show_amounts and tb.balanced and payable == net %}
-    <a class="btn btn-primary" href="{{ url_for('hrm_pay.run_gl_csv', run_id=run.id) }}" data-i18n="hrm.pay.gl.download">Download GL CSV</a>{% endif %}
+    <a data-file-download class="btn btn-primary" href="{{ url_for('hrm_pay.run_gl_csv', run_id=run.id) }}" data-i18n="hrm.pay.gl.download">Download GL CSV</a>{% endif %}
   </div>
 </div>
 <div class="panel">

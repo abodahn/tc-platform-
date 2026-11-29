@@ -10,7 +10,7 @@
 {% if can('hrm_payroll_manage') %}
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="hrm.pay.in.upload">Upload a batch</h3>
-    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_pay.inputs_template') }}" data-i18n="hrm.pay.in.template">Template CSV</a></div>
+    <a data-file-download class="btn btn-ghost btn-sm" href="{{ url_for('hrm_pay.inputs_template') }}" data-i18n="hrm.pay.in.template">Template CSV</a></div>
   <div class="panel-pad">
     {% if open_periods %}
     <form class="pay-form" method="post" enctype="multipart/form-data" action="{{ url_for('hrm_pay.inputs_upload') }}">

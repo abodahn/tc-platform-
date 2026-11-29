@@ -32,7 +32,7 @@
         <td data-lv-primary><b><bdi>{{ c }}</bdi></b> {% if spec %}{{ spec.name_en }}{% elif c == 'ETA_109' %}<span data-i18n="hrm.pay.stat.eta109">ETA monthly salary-tax sheet (109 columns)</span>{% endif %}</td>
         <td>{{ spec.authority if spec else 'ETA' }}</td>
         <td><span class="tag pay-bad" data-i18n="hrm.pay.stat.needs">needs official template</span></td>
-        <td>{% if can('hrm_data_export') and show_amounts %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_pay.statutory_csv', run_id=run.id, code=c) }}" data-i18n="hrm.pay.stat.csv">CSV</a>{% endif %}</td>
+        <td>{% if can('hrm_data_export') and show_amounts %}<a data-file-download class="btn btn-ghost btn-sm" href="{{ url_for('hrm_pay.statutory_csv', run_id=run.id, code=c) }}" data-i18n="hrm.pay.stat.csv">CSV</a>{% endif %}</td>
       </tr>
       {% endfor %}
       </tbody>

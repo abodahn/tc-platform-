@@ -17,7 +17,7 @@
         <td><bdi>{{ s.period }}</bdi></td>
         <td class="pay-num">{{ money(s.net) }}</td>
         <td class="pay-mono">{{ s.verify_ref }}</td>
-        <td>{% if show_amounts %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_pay.payslip_pdf', slip_id=s.id) }}" data-i18n="hrm.pay.ps.pdf">PDF</a>{% endif %}</td>
+        <td>{% if show_amounts %}<a data-file-download class="btn btn-ghost btn-sm" href="{{ url_for('hrm_pay.payslip_pdf', slip_id=s.id) }}" data-i18n="hrm.pay.ps.pdf">PDF</a>{% endif %}</td>
       </tr>{% endfor %}</tbody>
     </table>
     {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.pay.ps.empty">No payslips issued yet.</div>{% endif %}
