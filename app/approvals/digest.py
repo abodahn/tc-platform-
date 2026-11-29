@@ -10,7 +10,9 @@ ticks still send it exactly once.
 
 Content: open requests, how many sit > 2 and > 4 days on their rung (by stage),
 the five oldest (no signer names), average days per stage this week vs last,
-approvals this week (value only for readers money_view() lets see money).
+approvals this week (value only for readers money_view() lets see money), and —
+for the bottleneck report's readers only (proc_admin / super admin) — one line:
+the slowest stage this week and its median hours (bottleneck.slowest_stage).
 """
 import logging
 from datetime import datetime, timedelta, timezone
@@ -106,7 +108,17 @@ def collect(conn, now=None):
                 for s in sorted(set(this) | set(last), key=lambda s: order.get(s, len(order)))],
         "approved_n": len(approved),
         "approved_egp": round(sum(svc.egp_commitment(dict(p)) for p in approved), 2),
+        "slowest": _slowest(conn, now),
     }
+
+
+def _slowest(conn, now):
+    try:
+        from app.approvals.bottleneck import slowest_stage
+        return slowest_stage(conn, now)
+    except Exception:                       # never cost the digest its other lines
+        log.warning("digest: slowest stage skipped", exc_info=True)
+        return None
 
 
 _TD = 'style="padding:6px 8px;border-bottom:1px solid #e6e8ec"'
@@ -130,8 +142,9 @@ def _d(v):
     return "—" if v is None else "%.1f" % v
 
 
-def build(lang, data, money, url):
-    """(subject, html, text) for one reader language; `money` adds the approved value."""
+def build(lang, data, money, url, bottleneck=False):
+    """(subject, html, text) for one reader language; `money` adds the approved value,
+    `bottleneck` (proc_admin readers) the slowest-stage line."""
     L = lambda en, ar, tr: _i(lang, en, ar, tr)    # noqa: E731
     n2, n4 = sum(s[0] for _, s in data["stuck"]), sum(s[1] for _, s in data["stuck"])
     days = L("days", "يوم", "gün")
@@ -146,10 +159,16 @@ def build(lang, data, money, url):
           f"Bu hafta onaylanan: {data['approved_n']}"),
     ]
     value = f"{data['approved_egp']:,.0f} EGP" if money else ""
+    slow = data.get("slowest") if bottleneck else None
+    if slow:
+        sn, sh = stage_name(slow[0], lang), "%.0f" % slow[1] if slow[1] >= 10 else "%.1f" % slow[1]
+        lines.append(L(f"Slowest stage this week: {sn}, median {sh} h",
+                       f"أبطأ مرحلة هذا الأسبوع: {sn}، الوسيط {sh} ساعة",
+                       f"Bu haftanın en yavaş aşaması: {sn}, medyan {sh} sa"))
     html_lines = [escape(x) for x in lines]
     if value:   # <bdi>: the figure keeps its order inside an Arabic sentence
-        lines[-1] += " · " + value
-        html_lines[-1] += f" · <bdi>{escape(value)}</bdi>"
+        lines[2] += " · " + value
+        html_lines[2] += f" · <bdi>{escape(value)}</bdi>"
     body = "".join(f'<p style="font-size:16px;margin:0 0 6px"><b>{x}</b></p>' for x in html_lines)
     if data["stuck"]:
         body += _h2(L("Stuck by stage", "المتوقف حسب المرحلة", "Aşamaya göre bekleyen"))
@@ -193,11 +212,12 @@ def send(users, now=None):
     groups = {}
     for u in users:
         if u.get("email") and svc._email_enabled(u.get("notif_prefs")):
-            key = (u.get("lang_pref") or "en", svc.money_view(u) == "full")
+            key = (u.get("lang_pref") or "en", svc.money_view(u) == "full",
+                   svc.user_has_permission(u, "proc_admin"))
             groups.setdefault(key, []).append(u["email"])
     n = 0
-    for (lang, money), emails in groups.items():
-        subject, html, text = build(lang, data, money, url)
+    for (lang, money, bn), emails in groups.items():
+        subject, html, text = build(lang, data, money, url, bottleneck=bn)
         if send_html_to(emails, subject, html, text):
             n += len(emails)
     return n

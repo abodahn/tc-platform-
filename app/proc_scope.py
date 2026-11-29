@@ -52,7 +52,8 @@ NAV_KEYS = frozenset(
 # the page needs (static, bell feed, search box, type-ahead, push, fingerprint sign-in, assistant).
 # reports_hub gates every report on its module's own permission, so such a user
 # only ever finds the procurement (and, with wh_view, warehouse) reports there.
-_OK_BLUEPRINTS = frozenset({"approvals", "proc_aging", "reports_hub", "auth", "accounts",
+_OK_BLUEPRINTS = frozenset({"approvals", "proc_aging", "proc_bottleneck", "reports_hub",
+                            "auth", "accounts",
                             "push", "passkey", "garamento"})
 _OK_ENDPOINTS = frozenset({
     "static", "api.health", "main.service_worker", "main.my_work", "main.search",
