@@ -1593,6 +1593,8 @@ def detail(pr_id):
                            # arrival — the service now allows the correction and
                            # rebuilds the ladder, so the screen must offer it.
                            wh_review=_wh_review,
+                           # act_on_step refuses the WH rung while lines lack these
+                           wh_missing=svc.wh_fields_missing(bundle["items"]) if _wh_review else [],
                            item_classes=C.ITEM_CLASSES, item_class_labels=C.ITEM_CLASS_LABELS,
                            currencies=C.CURRENCIES, payments=C.PAYMENT_CONDITIONS,
                            quote_wait=quote_wait,
@@ -2533,7 +2535,18 @@ APPROVE_REFUSALS = {
                       "so it cannot be relied on. Open the report to see "
                       "what is still needed.",
     "retired": "This record has already been retired.",
+    # Ends in ": " so the route appends the lines (refusal_text); the prefix
+    # still translates, see messages.translate.
+    "wh_fields_missing": "Before you sign, give every line an Item classification, "
+                         "and every stock or new stock line a Proposed safety stock, "
+                         "then Save quantities. Missing on line: ",
 }
+
+
+def refusal_text(msg, table=None):
+    """act_on_step's refusal in words; a sentence ending in ': ' takes the detail."""
+    text = (table or APPROVE_REFUSALS).get(_code(msg), "Could not approve (%s)." % msg)
+    return text + str(msg).split(":", 1)[1].strip() if text.endswith(": ") else text
 
 
 @bp.route("/pr/<int:pr_id>/approve", methods=["POST"])
@@ -2546,8 +2559,7 @@ def approve(pr_id):
                               nv_review={"checks": request.form.getlist("nv_check"),
                                          "note": request.form.get("nv_note", "")})
     if not ok:
-        flash(APPROVE_REFUSALS.get(_code(msg), f"Could not approve ({msg})."),
-              "error")
+        flash(refusal_text(msg), "error")
     else:
         flash({"advanced": "Approved — routed to the next approver.",
                "partial": "Approved & signed. Waiting on the co-approver at this stage.",

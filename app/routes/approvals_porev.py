@@ -8,7 +8,7 @@ from flask import abort, redirect, render_template, request, url_for
 from app.auth import current_user, login_required, permission_required, user_can
 from app.approvals import porev
 from app.approvals.messages import translate as _translate_msg
-from app.routes.approvals import APPROVE_REFUSALS, _code, _ip, _u, bp, flash
+from app.routes.approvals import APPROVE_REFUSALS, _code, _ip, _u, bp, flash, refusal_text
 
 # Refusals of a revision, keyed by porev's codes. English is the MESSAGES key.
 _REV_ERR = {
@@ -153,7 +153,7 @@ def bulk_sign():
     for r in results:
         r["text"] = _translate_msg(
             _BULK_OK.get(r["code"], "Approved.") if r["ok"] else
-            _BULK_ERR.get(_code(r["code"]), "Could not approve (%s)." % r["code"]), lang)
+            refusal_text(r["code"], _BULK_ERR), lang)
     return render_template("approvals/porev_bulk_result.html", active="procurement",
                            results=results, signed=sum(1 for r in results if r["ok"]))
 

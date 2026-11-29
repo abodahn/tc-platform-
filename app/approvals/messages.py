@@ -1089,6 +1089,10 @@ MESSAGES = {
         "ar": "تصنيف الصنف لازم يكون صنف مخزني، أو صنف مخزني جديد، أو صنف غير مخزني. مفيش حاجة اتحفظت.",
         "tr": "Ürün sınıflandırması Stok ürünü, Yeni stok ürünü veya Stok dışı ürün olmalıdır. Hiçbir şey kaydedilmedi.",
     },
+    "Before you sign, give every line an Item classification, and every stock or new stock line a Proposed safety stock, then Save quantities. Missing on line: ": {
+        "ar": "قبل ما توقّع، حدّد تصنيف الصنف لكل بند، ومخزون الأمان المقترح لكل بند مخزني أو مخزني جديد، وبعدين احفظ الكميات. ناقص في البند: ",
+        "tr": "İmzalamadan önce her kaleme bir Ürün sınıflandırması, her stok veya yeni stok kalemine bir Önerilen emniyet stoğu girin, ardından miktarları kaydedin. Eksik olan kalem: ",
+    },
     "Proposed safety stock must be a number of 0 or more. Nothing was saved.": {
         "ar": "مخزون الأمان المقترح لازم يكون رقم 0 أو أكتر. مفيش حاجة اتحفظت.",
         "tr": "Önerilen emniyet stoğu 0 veya daha büyük bir sayı olmalıdır. Hiçbir şey kaydedilmedi.",

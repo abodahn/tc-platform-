@@ -47,6 +47,8 @@ import config                                          # noqa: E402
 config.Config.DB_PATH = TMP / "platform.db"
 
 from app import create_app                             # noqa: E402
+from app.approvals import services as _whs  # noqa: E402
+_whs.wh_fields_missing = lambda items: []  # fixtures leave lines unclassified; the gate: tests_whclass
 from app.approvals.catalogue import (parse_workbook, upsert_items, norm_unit,  # noqa: E402
                                      catalogue_stats, I18N)
 

@@ -3828,6 +3828,15 @@ def act_on_step(pr_id, user, decision, comment=None, ip=None, nv_review=None):
                 if not ok_nv:
                     return False, "newvendor_review_required"
 
+        # Owner rule: a warehouse rung signs only once every line is classified
+        # and every stock / new stock line has a proposed safety stock.
+        if decision == "approve" and step["stage"] in C.WAREHOUSE_STAGES:
+            miss = wh_fields_missing(conn.execute(
+                "SELECT item, item_class, safety_stock FROM pr_items WHERE pr_id=? "
+                "ORDER BY seq, id", (pr_id,)).fetchall())
+            if miss:
+                return False, "wh_fields_missing:" + ", ".join(miss)
+
         sig_png, sig_name = _user_sig(uname)
         now = _now()
         # lock the request row before any pr_steps row: the order backfill takes
@@ -9712,6 +9721,14 @@ def attach_consumption(pr, items):
             it["cons_3m"], it["cons_6m"] = got.get(it["spare_id"], (0.0, 0.0))
             it["cons_window"] = window
     return items
+
+
+def wh_fields_missing(items):
+    """'n (item)' for each line (1-based, page order) a warehouse rung may not sign
+    over: no classification, or stock / new stock with no safety stock (0 counts)."""
+    return ["%d (%s)" % (n, (it["item"] or "")[:40]) for n, it in enumerate(items, 1)
+            if not it["item_class"]
+            or (it["item_class"] != "non_stock" and it["safety_stock"] is None)]
 
 
 def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):

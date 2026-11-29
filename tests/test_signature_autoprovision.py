@@ -77,6 +77,11 @@ def test_approval_stamps_user_signature(app_client):
     with a.app_context():
         from app.approvals import services as svc
         pid = [p for p in svc.list_prs(status="pending") if p["title"] == "Sig stamp"][0]["id"]
+        # the warehouse rung signs only classified lines (tests_whclass)
+        conn = svc.get_db()
+        conn.execute("UPDATE pr_items SET item_class='non_stock' WHERE pr_id=?", (pid,))
+        conn.commit()
+        conn.close()
     # admin approves the current (warehouse) step
     login_admin(c)
     c.post(f"/procurement/pr/{pid}/approve", data={"_csrf": get_csrf(c)}, follow_redirects=True)

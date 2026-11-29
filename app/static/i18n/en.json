@@ -5533,5 +5533,6 @@
   "whc.safety_hint": "Review consumption of the last 3 months, or the last 6 months if imported.",
   "whc.cons": "Consumption",
   "whc.cons_3m": "last 3 months",
-  "whc.cons_6m": "last 6 months"
+  "whc.cons_6m": "last 6 months",
+  "whc.cant_sign": "You cannot sign yet — give every line an Item classification, and every stock or new stock line a Proposed safety stock, then Save quantities. Missing on line:"
 }

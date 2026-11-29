@@ -52,6 +52,8 @@ def _app():
     config.Config.DB_PATH = os.path.join(tempfile.mkdtemp(prefix="leave_"), "l.db")
     os.environ.pop("DATABASE_URL", None)
     from app import create_app
+    from app.approvals import services as _whs  # noqa: E402
+    _whs.wh_fields_missing = lambda items: []  # fixtures leave lines unclassified; the gate: tests_whclass
     app = create_app()
     from app.services import alerts as AL
     AL.smtplib = types.SimpleNamespace(SMTP=FakeSMTP)

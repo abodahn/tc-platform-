@@ -212,6 +212,97 @@ def main():
     ok("Arabic labels present", all(ar.get(k) for k in keys)
        and ar["whc.class.non_stock"] == "صنف غير مخزني")
     ok("Turkish labels present", all(tr.get(k) for k in keys))
+    ok("the cannot-sign note is in all three", all(d.get("whc.cant_sign") for d in (ar, tr)))
+
+    print("\n--- 6. the WH rungs cannot sign until both fields are filled -------")
+    from app.approvals import porev, messages as M
+    from app.routes.approvals import refusal_text
+    from app.routes.approvals_porev import _BULK_ERR
+    pr2, _ = svc.create_pr({"title": "WH gate", "department": "Maintenance"},
+                           [{"item": "GLOVES", "qty": 2, "unit": "pcs", "unit_price": 0},
+                            {"item": "OIL-5L", "qty": 1, "unit": "pcs", "unit_price": 0}],
+                           {"username": req["username"], "id": req["id"]}, priced=False)
+    l1, l2 = [r["id"] for r in q("SELECT id FROM pr_items WHERE pr_id=? ORDER BY seq, id",
+                                  pr2, one=False)]
+
+    def user(uid):
+        return dict(q("SELECT * FROM users WHERE id=?", uid))
+
+    def rung():
+        return q("SELECT seq, stage FROM pr_steps WHERE pr_id=? AND status='pending' AND "
+                 "seq=(SELECT current_seq FROM pr_requests WHERE id=?)", pr2, pr2)
+
+    def fill(c1, s1, c2, s2):
+        q("UPDATE pr_items SET item_class=?, safety_stock=? WHERE id=?", c1, s1, l1)
+        q("UPDATE pr_items SET item_class=?, safety_stock=? WHERE id=?", c2, s2, l2)
+
+    whu = user(wh["id"])
+    ok("the request sits at a warehouse rung", rung()["stage"] in ("warehouse", "warehouse_manager"))
+    r = svc.act_on_step(pr2, whu, "approve")
+    ok("refused with no classification, naming both lines",
+       r == (False, "wh_fields_missing:1 (GLOVES), 2 (OIL-5L)"), r)
+    fill("stock", None, "non_stock", None)
+    r = svc.act_on_step(pr2, whu, "approve")
+    ok("refused: a stock line has no safety stock (the non-stock line needs none)",
+       r == (False, "wh_fields_missing:1 (GLOVES)"), r)
+
+    w2 = client(wh["id"])
+    page = w2.get("/procurement/pr/%d?sign=1" % pr2).get_data(as_text=True)
+    ok("sign-now page: sign button disabled with the reason",
+       'disabled aria-describedby="prWhNote"' in page and 'id="prWhNote"' in page
+       and "1 (GLOVES)" in page and "OIL-5L)" not in page.split('id="prWhNote"')[1][:600])
+    import re
+    ok("the empty safety stock box is marked, the non-stock one is not",
+       re.search(r'id="whsafety_stock_%d"[^>]*wh-missing' % l1, page)
+       and not re.search(r'id="whsafety_stock_%d"[^>]*wh-missing' % l2, page))
+    page = w2.post("/procurement/pr/%d/approve" % pr2,
+                   follow_redirects=True).get_data(as_text=True)
+    ok("the approve route refuses and names the line",
+       "Missing on line: 1 (GLOVES)" in page, page.count("Missing on line"))
+    ok("still unsigned", rung()["stage"] == whu["role"].replace("storekeeper", "warehouse"))
+    res = porev.bulk_sign([pr2], whu)
+    ok("bulk sign is refused the same way", res and not res[0]["ok"]
+       and res[0]["code"].startswith("wh_fields_missing")
+       and refusal_text(res[0]["code"], _BULK_ERR).endswith("Missing on line: 1 (GLOVES)"), res)
+    ar_txt = M.translate(refusal_text(res[0]["code"], _BULK_ERR), "ar")
+    ok("the refusal translates and keeps the line", ar_txt.startswith("قبل ما توقّع")
+       and ar_txt.endswith("1 (GLOVES)"), ar_txt)
+    ok("Turkish too", M.translate(refusal_text(res[0]["code"]), "tr").startswith("İmzalamadan"))
+
+    fill("stock", 0, "non_stock", None)
+    r = svc.act_on_step(pr2, whu, "approve")
+    ok("allowed once complete (0 is a safety stock; non-stock needs none)", r[0], r)
+
+    # Warehouse-manager rung: the same rule, for the manager and for super admin in place.
+    if rung()["stage"] == "warehouse_manager":
+        whm = q("SELECT id FROM users WHERE role='warehouse_manager' AND is_active=1 AND id<>? "
+                "ORDER BY id LIMIT 1", wh["id"])
+        sa = q("SELECT id FROM users WHERE role='super_admin' AND is_active=1 ORDER BY id LIMIT 1")
+        fill("new_stock", None, "non_stock", None)
+        if sa:
+            r = svc.act_on_step(pr2, user(sa["id"]), "approve")
+            ok("super admin signing in place is refused too", r[1].startswith("wh_fields_missing"), r)
+        if whm:
+            r = svc.act_on_step(pr2, user(whm["id"]), "approve")
+            ok("the warehouse manager is refused", r == (False, "wh_fields_missing:1 (GLOVES)"), r)
+            seq = rung()["seq"]
+            r = svc.send_back(pr2, seq - 1, "recount", user(whm["id"]))
+            ok("send back is still allowed", r[0], r)
+            fill("new_stock", 5, "non_stock", None)
+            ok("store re-signs", svc.act_on_step(pr2, whu, "approve")[0])
+            ok("and the manager signs once complete",
+               svc.act_on_step(pr2, user(whm["id"]), "approve")[0])
+        if sa and rung()["stage"] not in ("warehouse", "warehouse_manager"):
+            fill(None, None, None, None)
+            r = svc.act_on_step(pr2, user(sa["id"]), "approve")
+            ok("a non-warehouse rung is unaffected (%s)" % rung()["stage"],
+               not str(r[1]).startswith("wh_fields_missing"), r)
+
+    pr3, _ = svc.create_pr({"title": "WH reject", "department": "Maintenance"},
+                           [{"item": "X", "qty": 1, "unit": "pcs", "unit_price": 0}],
+                           {"username": req["username"], "id": req["id"]}, priced=False)
+    r = svc.act_on_step(pr3, whu, "reject", comment="not needed")
+    ok("reject is not blocked by missing data", r == (True, "rejected"), r)
 
 
 if __name__ == "__main__":

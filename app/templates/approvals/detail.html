@@ -472,13 +472,18 @@
       <div class="flex gap wrap">
         {#- Waiting on Purchasing for quotes: say why instead of a refusal after
             the press. act_on_step still refuses it — this is only the screen. -#}
-        <button class="btn btn-primary" type="submit" data-advance{% if quote_wait %} disabled aria-describedby="prQwNote"{% endif %}>
+        <button class="btn btn-primary" type="submit" data-advance{% if quote_wait %} disabled aria-describedby="prQwNote"{% elif wh_missing %} disabled aria-describedby="prWhNote"{% endif %}>
           <svg class="ico"><use href="#i-check"></use></svg>
           <span data-i18n="proc.act.{{ actionable.action }}_sign">{{ act_sign }}</span></button>
       </div>
       {% if quote_wait %}
       <div class="mt-2" id="prQwNote" style="font-size:12.5px;color:var(--warn)"
            data-i18n="proc.quotewait.cant_sign">You cannot sign yet — this request is waiting for Purchasing to complete the quotes (see above).</div>
+      {% endif %}
+      {% if wh_missing %}
+      <div class="mt-2" id="prWhNote" style="font-size:12.5px;color:var(--warn)">
+        <span data-i18n="whc.cant_sign">You cannot sign yet — give every line an Item classification, and every stock or new stock line a Proposed safety stock, then Save quantities. Missing on line:</span>
+        <bdi>{{ wh_missing|join(', ') }}</bdi></div>
       {% endif %}
     </form>
     {% if sign_now %}
@@ -698,7 +703,8 @@
                          type="date" value="{{ it.eta or '' }}"></div>
                 <div class="field"><label for="whitem_class_{{ it.id }}"
                      data-i18n="whc.class">Item classification</label>
-                  <select id="whitem_class_{{ it.id }}" name="whitem_class_{{ it.id }}">
+                  <select id="whitem_class_{{ it.id }}" name="whitem_class_{{ it.id }}"
+                          {%- if not it.item_class %} class="wh-missing" aria-invalid="true"{% endif %}>
                     <option value="" data-i18n="whc.class.none">— Choose —</option>
                     {% for k in item_classes %}
                     <option value="{{ k }}"{% if it.item_class == k %} selected{% endif %}
@@ -710,6 +716,7 @@
                   <input id="whsafety_stock_{{ it.id }}" name="whsafety_stock_{{ it.id }}"
                          type="number" step="any" min="0" inputmode="decimal"
                          aria-describedby="whsafety_hint_{{ it.id }}"
+                         {%- if it.item_class and it.item_class != 'non_stock' and it.safety_stock is none %} class="wh-missing" aria-invalid="true"{% endif %}
                          value="{{ '' if it.safety_stock is none else '%g'|format(it.safety_stock) }}">
                   <div class="muted wh-hint" id="whsafety_hint_{{ it.id }}">
                     {%- if it.cons_window %}
@@ -2757,7 +2764,7 @@
 {% if actionable and not pr.hold_reason %}
 <div class="sticky-actions pr-dock" id="prDock">
   <a class="btn btn-ghost" href="#prDecision"><span data-i18n="proc.your_action">Your decision</span></a>
-  <button class="btn btn-primary" type="submit" form="prApprove" data-advance{% if quote_wait %} disabled aria-describedby="prQwNote"{% endif %}>
+  <button class="btn btn-primary" type="submit" form="prApprove" data-advance{% if quote_wait %} disabled aria-describedby="prQwNote"{% elif wh_missing %} disabled aria-describedby="prWhNote"{% endif %}>
     <svg class="ico"><use href="#i-check"></use></svg>
     <span data-i18n="proc.act.{{ actionable.action }}_sign">{{ act_sign }}</span></button>
 </div>

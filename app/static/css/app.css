@@ -818,6 +818,7 @@ table.tbl tr:last-child td { border-bottom: 0; }
 .wh-fields .field input, .wh-fields .field select { height: 38px; }  /* denser: ten boxes per item */
 .wh-fields .wh-hint { font-size: 12px; margin-top: 4px; overflow-wrap: anywhere; }
 .wh-fields .wh-use { color: var(--ink); font-weight: 600; }   /* the window that applies */
+.wh-fields .wh-missing { border-color: var(--warn); box-shadow: 0 0 0 2px var(--warn-bg); }  /* needed before the WH rung signs */
 .wh-detail > td { background: var(--panel-2); border-top: 0; }
 /* The description earns two tracks — but only once there are two to earn. On a
    single-column grid `span 2` invents a second column and overflows. */

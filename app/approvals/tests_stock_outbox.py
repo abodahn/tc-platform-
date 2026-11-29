@@ -14,6 +14,8 @@ def run():
     config.Config.DATABASE_URL = ""
     config.Config.DB_PATH = os.path.join(tempfile.mkdtemp(prefix="stock_outbox_"), "stock.db")
     from app import create_app
+    from app.approvals import services as _whs  # noqa: E402
+    _whs.wh_fields_missing = lambda items: []  # fixtures leave lines unclassified; the gate: tests_whclass
     app = create_app()
     with app.app_context():
         checks()
