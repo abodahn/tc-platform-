@@ -1397,7 +1397,9 @@ def init_db():
         # guarded so one failing seed can never abort the rest of boot.
         for _mod in ("plm", "warehouse", "costing", "planning", "cutroom",
                      "mes", "quality", "wash", "trace", "shipping", "people", "hrm",
-                     "hrm.time"):  # lane B: time & leave (after hrm: it uses hrm_settings)
+                     "hrm.time",  # lane B: time & leave (after hrm: it uses hrm_settings)
+                     "hrm.payroll",   # lane C (HR payroll)
+                     ):
             try:
                 _m = __import__(f"app.{_mod}.schema", fromlist=["create_and_seed"])
                 _m.create_and_seed(conn)

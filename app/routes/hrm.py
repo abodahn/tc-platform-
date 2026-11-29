@@ -19,7 +19,8 @@ bp = Blueprint("hrm", __name__, url_prefix="/hr")
 # (key, icon, phase it fully arrives in (0 = now), [(label i18n key, endpoint, perm)])
 HUB_SECTIONS = [
     ("approvals", "check", 0, [("hrm.hub.open_inbox", "hrm.approvals", HUB_PERMS)]),
-    ("self", "user", 1, []),
+    ("self", "user", 1, [("hrm.pay.nav.my_payslips", "hrm_pay.my_payslips", "hrm_self"),   # lane C
+                         ("hrm.pay.myadv.title", "hrm_pay.my_advances", "hrm_self")]),
     ("team", "users", 1, []),
     ("people", "users", 1, [("nav.people", "people.index", "ppl_view")]),
     # lane B: time & leave
@@ -35,7 +36,10 @@ HUB_SECTIONS = [
                           ("hrm.time.nav.leave_admin", "hrm_time.leave_admin", "hrm_time_view"),
                           ("nav.ppl_attendance", "people.attendance", "ppl_view"),
                           ("nav.ppl_leave", "people.leave", "ppl_view")]),
-    ("payroll", "wallet", 3, []),
+    ("payroll", "wallet", 0, [("hrm.pay.nav.payroll", "hrm_pay.payroll_index",   # lane C
+                              ("hrm_payroll_view", "hrm_payroll_manage", "hrm_payroll_approve")),
+                             ("hrm.pay.tab.advances", "hrm_pay.advances", "hrm_payroll_view"),
+                             ("hrm.pay.tab.rules", "hrm_pay.rules", "hrm_payroll_view")]),
     ("recruit", "target", 5, []),
     ("onboard", "rocket", 6, [("nav.prob_dashboard", "probation.dashboard", "prob_view")]),
     ("perf", "trend", 7, [("nav.ppl_skills", "people.skills", "ppl_view")]),
@@ -104,7 +108,7 @@ def approvals_act(task_id):
         flash("hrm.msg.approved" if request.form.get("decision") == "approve" else "hrm.msg.rejected",
               "success")
     else:
-        e = res["error"]          # lane A: workflow hooks veto with their own i18n key
+        e = res["error"]          # lanes A/C: workflow hooks veto with their own i18n key (hrm.*)
         flash(_ERR.get(e, e if e.startswith("hrm.") else "hrm.msg.save_failed"), "error")
     return redirect(url_for("hrm.approvals"))
 

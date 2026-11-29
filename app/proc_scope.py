@@ -50,7 +50,8 @@ NAV_KEYS = frozenset(
     [it[0] for sec in NAV if sec["section"] == "nav.procurement_cycle" for it in sec["items"]]
     + [it[0] for sec in NAV for it in sec["items"] if it[4] in COMPANION_PERMS]
     + ["my_work", "itsm", "hrm_hub"]
-    + ["hrm_me_attendance", "hrm_me_leave", "hrm_me_requests", "hrm_team"])   # lane B: HR self-service
+    + ["hrm_me_attendance", "hrm_me_leave", "hrm_me_requests", "hrm_team"]   # lane B: HR self-service
+    + ["hrm_my_payslips"])          # lane C: an employee's own payslips
 
 # Everything a procurement-only user may still reach. Procurement itself, their
 # own account (profile, password, signature, prefs, sign-in/out), and the shell
@@ -60,7 +61,8 @@ NAV_KEYS = frozenset(
 _OK_BLUEPRINTS = frozenset({"approvals", "proc_aging", "proc_bottleneck", "reports_hub", "hrm",
                             "hrm_time",   # lane B: own attendance / leave + a manager's team decisions
                             "auth", "accounts",
-                            "push", "passkey", "garamento"})
+                            "push", "passkey", "garamento",
+                            "hrm_pay"})     # lane C: payroll pages gate on their own permissions
 # --- HR lane A: self-service lives in these blueprints too (each page checks its own grant) ---
 _OK_BLUEPRINTS = _OK_BLUEPRINTS | {"hrm_core", "hrm_changes", "hrm_exit"}
 NAV_KEYS = NAV_KEYS | {"hrm_me"}

@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Payroll adjustments{% endblock %}
+{% set back_parent = url_for('hrm_pay.payroll_index') %}
+{% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
+{% block content %}
+{% set h_key, h_text, s_key, s_text = 'hrm.pay.adj.title', 'Adjustments & retro', 'hrm.pay.adj.sub', 'One-off earnings or deductions for an open month. A retro correction names the locked month it fixes — the locked run itself is never edited. A second person approves.' %}
+{% include "hrm/payroll/_head_block.html" %}
+{% include "hrm/payroll/_tabs.html" %}
+<div class="pay-stack">
+{% if can('hrm_payroll_manage') %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.adj.new">New adjustment</h3></div>
+  <div class="panel-pad">
+    <form class="pay-form" method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field"><span data-i18n="hrm.pay.f.employee_code">Employee code</span><input name="employee_code" required></label>
+      <label class="field"><span data-i18n="hrm.pay.f.target">Pay in month</span>
+        <select name="target_period">{% for p in periods %}<option>{{ p }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.pay.f.origin">Corrects month (retro, optional)</span>
+        <select name="origin_period"><option value="">—</option>{% for p in periods %}<option>{{ p }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.pay.f.category">Type</span>
+        <select name="category">{% for c in cats %}<option value="{{ c }}" data-i18n="hrm.pay.cat.{{ c }}">{{ c }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.pay.f.label">Label on payslip</span><input name="label" required maxlength="120"></label>
+      <label class="field"><span data-i18n="hrm.pay.f.amount">Amount (EGP)</span><input name="amount" inputmode="decimal" required></label>
+      <label class="field"><span data-i18n="hrm.pay.f.evidence">Evidence reference</span><input name="evidence" maxlength="200"></label>
+      <label class="field" style="grid-column:1/-1"><span data-i18n="hrm.pay.f.reason">Reason</span><textarea name="reason" rows="2" required maxlength="300"></textarea></label>
+      <button class="btn btn-primary" data-i18n="hrm.pay.adj.add">Send for approval</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.adj.list">Adjustments</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-pad">
+    {% if rows %}
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.employee">Employee</th><th data-i18n="hrm.pay.c.period">Month</th><th data-i18n="hrm.pay.c.line">Line</th><th class="pay-num" data-i18n="hrm.pay.c.amount">Amount</th><th data-i18n="hrm.pay.c.status">Status</th><th></th></tr></thead>
+      <tbody>{% for a in rows %}<tr>
+        <td data-lv-primary><b>{{ a.employee_name }}</b> <span class="muted"><bdi>{{ a.employee_code }}</bdi></span></td>
+        <td><bdi>{{ a.target_period }}</bdi>{% if a.origin_period %} <span class="tag"><span data-i18n="hrm.pay.adj.retro">retro</span> <bdi>{{ a.origin_period }}</bdi></span>{% endif %}</td>
+        <td>{{ a.label }} · <span data-i18n="hrm.pay.cat.{{ a.category }}">{{ a.category }}</span><div class="pay-trace">{{ a.reason }}</div></td>
+        <td class="pay-num">{{ money(a.amount) }}</td>
+        <td><span class="tag" data-i18n="hrm.pay.adst.{{ a.status }}">{{ a.status }}</span><div class="pay-trace">{{ a.maker }}{% if a.checker %} → {{ a.checker }}{% endif %}</div></td>
+        <td>{% if a.status == 'pending' and can('hrm_payroll_approve') and a.maker != me %}
+          <form method="post" class="pay-inline" action="{{ url_for('hrm_pay.adjustment_decide', adj_id=a.id) }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input name="reason" aria-label="Reason" data-i18n-ph="hrm.pay.run.reason_ph" placeholder="Reason (required to reject)">
+            <button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="hrm.pay.run.approve">Approve</button>
+            <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.pay.run.reject_short">Reject</button>
+          </form>{% endif %}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.pay.adj.empty">No adjustments yet.</div>{% endif %}
+  </div>
+</div>
+</div>
+{% include "hrm/payroll/_cards.html" %}
+{% endblock %}

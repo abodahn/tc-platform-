@@ -1354,6 +1354,19 @@ def search():
                              "sub": f"{r['start_time']}–{r['end_time']}",
                              "url": url_for("hrm_time.roster", edit=r["id"])})
         # --- end lane B ---
+        # --- lane C: payroll runs (by month) and advances (by reference) ---
+        if user_has_permission(user, ("hrm_payroll_view", "hrm_payroll_manage", "hrm_payroll_approve")):
+            _scan("SELECT id,period,version,status FROM hrm_pay_runs WHERE status!='cancelled' "
+                  "ORDER BY id DESC LIMIT 60",
+                  lambda r: f"payroll {r['period']} {r['status']}",
+                  lambda r: {"type": "payroll", "name": f"Payroll {r['period']} v{r['version']}",
+                             "sub": r["status"], "url": url_for("hrm_pay.run_view", run_id=r["id"])})
+            _scan("SELECT a.id,a.ref,a.status,p.employee_code,p.employee_name FROM hrm_advances a "
+                  "JOIN prob_employees p ON p.id=a.employee_id ORDER BY a.id DESC LIMIT 300",
+                  lambda r: f"{r['ref']} {r['employee_code']} {r['employee_name'] or ''}",
+                  lambda r: {"type": "advance", "name": f"{r['ref']} · {r['employee_name'] or ''}",
+                             "sub": r["status"], "url": url_for("hrm_pay.advance_view", adv_id=r["id"])})
+        # --- end lane C ---
         if user_has_permission(user, "cmp_view"):
             _scan("SELECT id,ref,scheme,site FROM cmp_audits ORDER BY id DESC LIMIT 200",
                   lambda r: f"{r['ref']} {r['scheme']} {r['site'] or ''}",
@@ -1576,6 +1589,13 @@ def my_work():
     except Exception:
         pass
     # --- end lane B ---
+    # --- lane C: payroll maker-checker queues (batches, adjustments, penalties, rules, lock) ---
+    try:
+        from app.hrm.payroll import runs as hrm_pay_runs
+        data["hrm_pay_items"] = hrm_pay_runs.work_items(user)
+    except Exception:
+        data["hrm_pay_items"] = []
+    # --- end lane C ---
 
     # Compliance: corrective actions that are open past their due date, and
     # certificates about to lapse — both are "act now or a shipment is at risk".
@@ -1629,6 +1649,7 @@ def my_work():
                      + len(data["prob_pending"]) + len(data["late_milestones"])
                      + len(data["hrm_tasks"])
                      + len(data["hrm_time"].get("excs") or []) + (data["hrm_time"].get("queue_n") or 0)   # lane B
+                     + len(data.get("hrm_pay_items") or [])     # lane C
                      + len(data["cmp_caps"]) + len(data["cmp_expiring"])
                      + len(data["recv_queue"]) + len(data["store_issue"])
                      + len(data["po_queue"]) + len(data["stuck_postings"])

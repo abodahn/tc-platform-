@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}GL journal{% endblock %}
+{% set back_parent = url_for('hrm_pay.run_view', run_id=run.id) %}
+{% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow"><bdi>{{ run.period }}</bdi> · #{{ run.id }} v{{ run.version }}</div>
+    <h1 data-i18n="hrm.pay.gl.title">GL journal</h1>
+    <div class="sub" data-i18n="hrm.pay.gl.sub">Double entry from the locked run's lines: debits equal credits, and net salaries payable equals net pay.</div>
+  </div>
+</div>
+<div class="pay-stack">
+<div class="panel">
+  <div class="panel-pad pay-kpis">
+    <div class="k"><b>{{ money(tb.total_debit) }}</b><span data-i18n="hrm.pay.gl.debit">Debit</span></div>
+    <div class="k"><b>{{ money(tb.total_credit) }}</b><span data-i18n="hrm.pay.gl.credit">Credit</span></div>
+    <div class="k"><b>{{ money(payable) }}</b><span data-i18n="hrm.pay.gl.payable">Net salaries payable</span></div>
+    <div class="k"><b>{{ money(net) }}</b><span data-i18n="hrm.pay.k.net">Net pay</span></div>
+  </div>
+  <div class="panel-pad pay-inline">
+    {% if tb.balanced and payable == net %}<span class="tag" data-i18n="hrm.pay.gl.balanced">Balanced</span>
+    {% else %}<span class="tag pay-bad" data-i18n="hrm.pay.err.unbalanced">The journal does not balance</span>{% endif %}
+    {% if can('hrm_data_export') and show_amounts and tb.balanced and payable == net %}
+    <a data-file-download class="btn btn-primary" href="{{ url_for('hrm_pay.run_gl_csv', run_id=run.id) }}" data-i18n="hrm.pay.gl.download">Download GL CSV</a>{% endif %}
+  </div>
+</div>
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.gl.accounts">By account</h3></div>
+  <div class="panel-pad">
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.account">Account</th><th class="pay-num" data-i18n="hrm.pay.gl.debit">Debit</th><th class="pay-num" data-i18n="hrm.pay.gl.credit">Credit</th><th class="pay-num" data-i18n="hrm.pay.c.balance">Balance</th></tr></thead>
+      <tbody>{% for a in tb.accounts %}<tr><td data-lv-primary><bdi>{{ a.account }}</bdi> {{ a.account_name }}</td><td class="pay-num">{{ money(a.debit) }}</td><td class="pay-num">{{ money(a.credit) }}</td><td class="pay-num">{{ money(a.balance) }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</div>
+</div>
+{% include "hrm/payroll/_cards.html" %}
+{% endblock %}

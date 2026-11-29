@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Input batch #{{ b.id }}{% endblock %}
+{% set back_parent = url_for('hrm_pay.inputs') %}
+{% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow"><bdi>{{ b.period }}</bdi> · <span data-i18n="hrm.pay.src.{{ b.source }}">{{ b.source }}</span></div>
+    <h1><span data-i18n="hrm.pay.c.batch">Batch</span> #{{ b.id }}</h1>
+    <div class="sub"><span class="tag {{ 'pay-bad' if b.status == 'failed' }}" data-i18n="hrm.pay.bst.{{ b.status }}">{{ b.status }}</span> {{ b.filename }}</div>
+  </div>
+</div>
+<div class="pay-stack">
+<div class="panel">
+  <div class="panel-pad pay-kpis">
+    <div class="k"><b>{{ b.row_count }}</b><span data-i18n="hrm.pay.in.k_rows">Rows in file</span></div>
+    <div class="k"><b>{{ b.accepted }}</b><span data-i18n="hrm.pay.in.k_ok">Accepted</span></div>
+    <div class="k"><b class="{{ 'pay-bad' if b.rejected }}">{{ b.rejected }}</b><span data-i18n="hrm.pay.in.k_bad">Rejected</span></div>
+    <div class="k"><b>{{ money(b.computed_total) }}</b><span data-i18n="hrm.pay.in.k_total">Amount total</span></div>
+    <div class="k"><b>{{ money(b.declared_total) }}</b><span data-i18n="hrm.pay.in.k_declared">Declared control total</span></div>
+  </div>
+  <div class="panel-pad"><span data-i18n="hrm.pay.in.checksum">Checksum</span>: <span class="pay-mono">{{ b.checksum }}</span></div>
+  {% if b.checked_by %}<div class="panel-pad"><span data-i18n="hrm.pay.in.checked">Checked by</span> {{ b.checked_by }} {{ b.checked_at|lt }} {% if b.reason %}— {{ b.reason }}{% endif %}</div>{% endif %}
+</div>
+{% if can('hrm_payroll_approve') and b.status in ('staged', 'failed', 'approved') %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.in.decide">Checker decision</h3></div>
+  <div class="panel-pad">
+    {% if b.created_by == me %}<div class="sub" data-i18n="hrm.pay.err.self_approval">You prepared this — a different person must check it.</div>{% else %}
+    <form method="post" action="{{ url_for('hrm_pay.input_decide', batch_id=b.id) }}" class="pay-stack">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <textarea name="reason" rows="2" maxlength="300" style="width:100%;font-size:16px" aria-label="Reason" data-i18n-ph="hrm.pay.run.reason_ph" placeholder="Reason (required to reject)"></textarea>
+      <div class="pay-inline">
+        {% if b.status == 'staged' %}<button class="btn btn-primary" name="decision" value="approve" data-i18n="hrm.pay.run.approve">Approve</button>{% endif %}
+        {% if b.status in ('staged', 'failed') %}<button class="btn btn-ghost" name="decision" value="reject" data-i18n="hrm.pay.in.reject">Reject batch</button>{% endif %}
+        {% if b.status == 'approved' %}<button class="btn btn-ghost" name="decision" value="void" data-i18n="hrm.pay.in.void">Void batch</button>{% endif %}
+      </div>
+    </form>{% endif %}
+  </div>
+</div>
+{% endif %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.in.rows">Rows</h3></div>
+  <div class="panel-pad">
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.row">Row</th><th data-i18n="hrm.pay.c.employee">Employee</th><th data-i18n="hrm.pay.c.code">Code</th><th class="pay-num" data-i18n="hrm.pay.c.value">Value</th><th data-i18n="hrm.pay.c.message">Detail</th></tr></thead>
+      <tbody>{% for r in rows %}<tr>
+        <td data-lv-primary>{{ r.row_no }}</td><td><bdi>{{ r.employee_code }}</bdi></td><td><bdi>{{ r.code or '' }}</bdi></td>
+        <td class="pay-num">{{ (money(r.value) if r.code in ('prod_incentive','piece_incentive','additional_incentive','premium_card','medical_exam') else r.value) if r.value else '' }}</td>
+        <td class="{{ 'pay-bad' if r.status == 'error' }}">{{ r.error or '' }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</div>
+</div>
+{% include "hrm/payroll/_cards.html" %}
+{% endblock %}

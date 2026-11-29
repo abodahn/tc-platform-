@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}{{ a.ref }}{% endblock %}
+{% set back_parent = url_for('hrm_pay.advances') %}
+{% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow"><span data-i18n="hrm.pay.kind.{{ a.kind }}">{{ a.kind }}</span></div>
+    <h1><bdi>{{ a.ref }}</bdi> · {{ a.employee_name }} <span class="muted"><bdi>{{ a.employee_code }}</bdi></span></h1>
+    <div class="sub"><span class="tag" data-i18n="hrm.pay.ast.{{ a.status }}">{{ a.status }}</span> {{ a.reason }}</div>
+  </div>
+  {% if a.status in ('in_approval', 'approved') %}<a class="btn btn-ghost" href="{{ url_for('hrm.approvals') }}" data-i18n="hrm.pay.adv.to_inbox">Open HR approvals</a>{% endif %}
+</div>
+<div class="pay-stack">
+<div class="panel">
+  <div class="panel-pad pay-kpis">
+    <div class="k"><b>{{ money(a.principal) }}</b><span data-i18n="hrm.pay.c.principal">Amount</span></div>
+    <div class="k"><b>{{ a.installments }}</b><span data-i18n="hrm.pay.c.installments">Installments</span></div>
+    <div class="k"><b>{{ money(a.outstanding) }}</b><span data-i18n="hrm.pay.c.outstanding">Outstanding</span></div>
+    <div class="k"><b><bdi>{{ a.first_period or '—' }}</bdi></b><span data-i18n="hrm.pay.f.first">First deduction month</span></div>
+  </div>
+</div>
+{% if a.schedule %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.adv.schedule">Installment schedule</h3></div>
+  <div class="panel-pad">
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th>#</th><th data-i18n="hrm.pay.c.period">Month</th><th class="pay-num" data-i18n="hrm.pay.c.amount">Amount</th></tr></thead>
+      <tbody>{% for s in a.schedule %}<tr><td data-lv-primary>{{ s.seq }}</td><td><bdi>{{ s.period }}</bdi></td><td class="pay-num">{{ money(s.amount) }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</div>
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.adv.ledger">Ledger</h3></div>
+  <div class="panel-pad">
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.action">Action</th><th data-i18n="hrm.pay.c.period">Month</th><th class="pay-num" data-i18n="hrm.pay.c.amount">Amount</th><th data-i18n="hrm.pay.c.when">When</th></tr></thead>
+      <tbody>{% for l in a.ledger %}<tr><td data-lv-primary><span data-i18n="hrm.pay.led.{{ l.entry_type }}">{{ l.entry_type }}</span>{% if l.run_id %} · <a href="{{ url_for('hrm_pay.run_view', run_id=l.run_id) }}">#{{ l.run_id }}</a>{% endif %}</td><td><bdi>{{ l.period }}</bdi></td><td class="pay-num">{{ money(l.amount) }}</td><td>{{ l.created_at|lt }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% if log %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.run.history">History</h3></div>
+  <div class="panel-pad">
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.when">When</th><th data-i18n="hrm.pay.c.action">Action</th><th data-i18n="hrm.pay.c.by">By</th><th data-i18n="hrm.pay.c.reason">Reason</th></tr></thead>
+      <tbody>{% for l in log %}<tr><td data-lv-primary>{{ l.at|lt }}</td><td><bdi>{{ l.action }}</bdi> <bdi>{{ l.from_step or '' }}</bdi></td><td>{{ l.actor or '' }}</td><td>{{ l.reason or '' }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+</div>
+{% include "hrm/payroll/_cards.html" %}
+{% endblock %}

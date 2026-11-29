@@ -368,6 +368,12 @@ def cancel(instance_id, user, reason=None):
     finally:
         conn.close()
     return {"ok": True}
+# --- lane C: process_key -> hook(conn, inst, task, decision, user) -> error code | None.
+# Runs inside act() before the transition; it must not commit. Registered by the
+# owning package (app/hrm/payroll/runs.py, advances.py) on import. Named PRE_HOOKS: lane A's
+# HOOKS (after the transition, other signature) shares this module.
+PRE_HOOKS = {}
+# --- end lane C ---
 
 
 def _flag(v):
@@ -428,6 +434,14 @@ def act(task_id, user, decision, reason=None, data=None):
         if not (cur.rowcount or 0):
             conn.rollback()
             return {"ok": False, "error": "closed"}       # someone else got there first
+        # --- lane C: per-process side effects in the same transaction (payroll) ---
+        hook = PRE_HOOKS.get(inst["process_key"])
+        if hook:
+            err = hook(conn, inst, t, decision, user)
+            if err:
+                conn.rollback()
+                return {"ok": False, "error": err}
+        # --- end lane C ---
         data = {k: _flag(v) for k, v in (data or {}).items() if k in (step.get("sets") or ())}
         if data:
             ctx.update(data)

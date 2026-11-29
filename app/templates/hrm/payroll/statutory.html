@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Statutory files{% endblock %}
+{% set back_parent = url_for('hrm_pay.payroll_index') %}
+{% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
+{% block content %}
+{% set h_key, h_text, s_key, s_text = 'hrm.pay.stat.title', 'Statutory files (ETA / NOSI)', 'hrm.pay.stat.sub', 'Tax withholding and social-insurance files from a locked run. Every layout still needs the authority\'s official template before filing.' %}
+{% include "hrm/payroll/_head_block.html" %}
+{% include "hrm/payroll/_tabs.html" %}
+<div class="pay-stack">
+<div class="pay-warn" data-i18n="hrm.pay.stat.template">needs_official_template — the column layout must be confirmed against the official ETA / NOSI form by Finance/Legal before any file is submitted.</div>
+<div class="panel">
+  <div class="panel-pad">
+    {% if locked %}
+    <form method="get" class="pay-inline">
+      <select name="run" aria-label="Run" onchange="this.form.submit()">
+        {% for r in locked %}<option value="{{ r.id }}" {% if run and r.id == run.id %}selected{% endif %}>{{ r.period }} · #{{ r.id }} v{{ r.version }}</option>{% endfor %}
+      </select>
+    </form>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.pay.stat.none">No locked run yet.</div>{% endif %}
+  </div>
+</div>
+{% if run %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.stat.files">Files</h3></div>
+  <div class="panel-pad">
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.report">Report</th><th data-i18n="hrm.pay.c.authority">Authority</th><th data-i18n="hrm.pay.c.template">Template</th><th></th></tr></thead>
+      <tbody>
+      {% for c in codes %}
+      {% set spec = (catalog|selectattr('code', 'equalto', c)|list or [none])[0] %}
+      <tr>
+        <td data-lv-primary><b><bdi>{{ c }}</bdi></b> {% if spec %}{{ spec.name_en }}{% elif c == 'ETA_109' %}<span data-i18n="hrm.pay.stat.eta109">ETA monthly salary-tax sheet (109 columns)</span>{% endif %}</td>
+        <td>{{ spec.authority if spec else 'ETA' }}</td>
+        <td><span class="tag pay-bad" data-i18n="hrm.pay.stat.needs">needs official template</span></td>
+        <td>{% if can('hrm_data_export') and show_amounts %}<a data-file-download class="btn btn-ghost btn-sm" href="{{ url_for('hrm_pay.statutory_csv', run_id=run.id, code=c) }}" data-i18n="hrm.pay.stat.csv">CSV</a>{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+</div>
+{% include "hrm/payroll/_cards.html" %}
+{% endblock %}

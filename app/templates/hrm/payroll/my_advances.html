@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}My advances{% endblock %}
+{% set back_parent = url_for('hrm_pay.my_payslips') %}
+{% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.pay.myadv.title">My advances</h1>
+    <div class="sub" data-i18n="hrm.pay.myadv.sub">Ask for a salary advance or loan. Your manager, then the payroll manager approve it; installments come off your salary.</div>
+  </div>
+</div>
+<div class="pay-stack">
+{% if linked %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.myadv.new">New request</h3></div>
+  <div class="panel-pad">
+    <form class="pay-form" method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field"><span data-i18n="hrm.pay.f.kind">Type</span>
+        <select name="kind">{% for k in kinds %}<option value="{{ k }}" data-i18n="hrm.pay.kind.{{ k }}">{{ k }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.pay.f.principal">Amount (EGP)</span><input name="principal" inputmode="decimal" required></label>
+      <label class="field"><span data-i18n="hrm.pay.f.installments">Installments (months)</span><input name="installments" type="number" min="1" max="120" value="1" required></label>
+      <label class="field" style="grid-column:1/-1"><span data-i18n="hrm.pay.f.reason">Reason</span><textarea name="reason" rows="2" required maxlength="300"></textarea></label>
+      <button class="btn btn-primary" data-i18n="hrm.pay.myadv.send">Send request</button>
+    </form>
+    {% if pol['ADV-MAX-PRINCIPAL'] is none %}<div class="sub" style="margin-top:10px" data-i18n="hrm.pay.adv.no_policy">Advance limits are not set yet (needs HR/Finance confirmation); each request is reviewed on its own.</div>{% endif %}
+  </div>
+</div>
+{% endif %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.myadv.mine">My requests</h3></div>
+  <div class="panel-pad">
+    {% if not linked %}
+    <div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.pay.my.not_linked">Your account is not linked to an employee file yet. Ask HR to link it.</div>
+    {% elif rows %}
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.ref">Reference</th><th data-i18n="hrm.pay.c.status">Status</th><th class="pay-num" data-i18n="hrm.pay.c.principal">Amount</th><th data-i18n="hrm.pay.c.installments">Installments</th><th class="pay-num" data-i18n="hrm.pay.c.outstanding">Outstanding</th></tr></thead>
+      <tbody>{% for a in rows %}<tr>
+        <td data-lv-primary><b><bdi>{{ a.ref }}</bdi></b> <span data-i18n="hrm.pay.kind.{{ a.kind }}">{{ a.kind }}</span></td>
+        <td><span class="tag" data-i18n="hrm.pay.ast.{{ a.status }}">{{ a.status }}</span></td>
+        <td class="pay-num">{{ money(a.principal) }}</td>
+        <td>{{ a.installments }}</td>
+        <td class="pay-num">{{ money(a.outstanding) }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.pay.adv.empty">No advances yet.</div>{% endif %}
+  </div>
+</div>
+</div>
+{% include "hrm/payroll/_cards.html" %}
+{% endblock %}

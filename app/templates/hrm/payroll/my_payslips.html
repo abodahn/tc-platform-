@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}My payslips{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.pay.my.title">My payslips</h1>
+    <div class="sub" data-i18n="hrm.pay.my.sub">Your monthly payslips. Only you can open them.</div>
+  </div>
+  <a class="btn btn-ghost" href="{{ url_for('hrm_pay.my_advances') }}" data-i18n="hrm.pay.myadv.title">My advances</a>
+</div>
+<div class="panel">
+  <div class="panel-pad">
+    {% if not linked %}
+    <div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.pay.my.not_linked">Your account is not linked to an employee file yet. Ask HR to link it.</div>
+    {% elif rows %}
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.period">Month</th><th class="pay-num" data-i18n="hrm.pay.c.net">Net pay</th><th data-i18n="hrm.pay.c.ref">Reference</th><th></th></tr></thead>
+      <tbody>{% for s in rows %}<tr>
+        <td data-lv-primary><b><bdi>{{ s.period }}</bdi></b></td>
+        <td class="pay-num">{{ money(s.net) }}</td>
+        <td class="pay-mono">{{ s.verify_ref }}</td>
+        <td><a data-file-download class="btn btn-primary btn-sm" href="{{ url_for('hrm_pay.my_payslip_pdf', slip_id=s.id) }}" data-i18n="hrm.pay.my.open">Open PDF</a></td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.pay.ps.empty">No payslips issued yet.</div>{% endif %}
+  </div>
+</div>
+{% include "hrm/payroll/_cards.html" %}
+{% endblock %}

@@ -151,6 +151,12 @@ NAV = [
         ("ppl_attendance", "nav.ppl_attendance", "check", "people.attendance", "ppl_view", "nav.b_workforce"),
         ("ppl_leave", "nav.ppl_leave", "clock", "people.leave", "ppl_view", "nav.b_workforce"),
         ("ppl_skills", "nav.ppl_skills", "trend", "people.skills", "ppl_view", "nav.b_workforce"),
+        # --- lane C: payroll (P2.3) + the employee's own payslips ---
+        ("hrm_payroll", "hrm.pay.nav.payroll", "wallet", "hrm_pay.payroll_index",
+         ("hrm_payroll_view", "hrm_payroll_manage", "hrm_payroll_approve"), "hrm.pay.nav.band"),
+        ("hrm_my_payslips", "hrm.pay.nav.my_payslips", "wallet", "hrm_pay.my_payslips", "hrm_self",
+         "hrm.pay.nav.band"),
+        # --- end lane C ---
         ("prob_dashboard", "nav.prob_dashboard", "grid", "probation.dashboard", "prob_view", "nav.b_probation"),
         ("prob_mine", "nav.prob_mine", "check", "probation.mine", "prob_view", "nav.b_probation"),
         ("prob_cases", "nav.prob_cases", "users", "probation.cases", "prob_view", "nav.b_probation"),
