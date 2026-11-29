@@ -6,7 +6,11 @@
   "use strict";
 
   var CSRF = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
-  var LS_KEY = "tc.garamento.history.v1";
+  // History is per signed-in user (a shared factory PC / phone must not show the last
+  // person's chat), text only: a data answer's rows are never stored.
+  var GM_USER = ((document.getElementById("gmPanel") || {}).dataset || {}).u || "";
+  var LS_KEY = "tc.garamento.history.v2." + GM_USER;
+  try { localStorage.removeItem("tc.garamento.history.v1"); } catch (e) {}   // the old shared key
 
   function jpost(url, body) {
     return fetch(url, {
@@ -242,8 +246,18 @@
     var greeted = false;
     var busy = false;
 
-    function load() { try { return JSON.parse(localStorage.getItem(LS_KEY)) || []; } catch (e) { return []; } }
-    function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(history.slice(-24))); } catch (e) {} }
+    function load() { try { return GM_USER ? (JSON.parse(localStorage.getItem(LS_KEY)) || []) : []; } catch (e) { return []; } }
+    function save() {
+      if (!GM_USER) return;
+      try {
+        localStorage.setItem(LS_KEY, JSON.stringify(history.slice(-24).map(function (m) {
+          return { role: m.role, content: m.content };
+        })));
+      } catch (e) {}
+    }
+    // Signing out wipes this user's Garamento history from the device.
+    var logoutLink = document.getElementById("tcLogout");
+    if (logoutLink) logoutLink.addEventListener("click", function () { try { localStorage.removeItem(LS_KEY); } catch (e) {} });
 
     function scrollDown() { body.scrollTop = body.scrollHeight; }
 
@@ -266,17 +280,12 @@
       return wrap;
     }
 
-    var CHIPS = [
-      "How do I open a maintenance ticket?",
-      "How do I raise a purchase request?",
-      "What fabric suits a durable summer polo?",
-      "Estimate the cost of a cotton T-shirt"
-    ];
+    var CHIPS = ["ask.chip.g1", "ask.chip.g2", "ask.chip.g3", "ask.chip.g4"];
     var askChips = [];
     function addChips() {
       var box = document.createElement("div");
       box.className = "gm-chips";
-      askChips.map(T).concat(CHIPS).slice(0, 5).forEach(function (c) {
+      askChips.concat(CHIPS).slice(0, 5).map(T).forEach(function (c) {
         var b = document.createElement("button");
         b.type = "button"; b.className = "gm-chip"; b.textContent = c;
         b.addEventListener("click", function () { box.remove(); ask(c); });
@@ -287,7 +296,7 @@
 
     function renderHistory() {
       body.innerHTML = "";
-      history.forEach(function (m) { addMsg(m.role, m.content, m.data); });
+      history.forEach(function (m) { addMsg(m.role, m.content); });
     }
 
     function firstOpen() {
@@ -329,7 +338,7 @@
           var reply = d.reply || "…";
           addMsg("assistant", reply, d.data);
           Sfx.receive();
-          if (d.ok) { history.push(d.data ? { role: "assistant", content: reply, data: d.data } : { role: "assistant", content: reply }); save(); }
+          if (d.ok) { history.push({ role: "assistant", content: reply }); save(); }
         })
         .catch(function () {
           typing.remove();
@@ -410,14 +419,18 @@
     window.Garamento.open = open;
     window.Garamento.ask = function (q) { open(); setTimeout(function () { ask(q); }, 200); };
 
-    // Global search / command palette: "#gm-ask=<question>" opens Garamento and asks it.
+    // Global search / command palette: "#gm-ask=<question>" opens Garamento with the
+    // question in the box. Never sent from the URL: a link anyone can craft must not
+    // ask in the viewer's name; the user presses Send.
     function fromHash() {
       var m = /^#gm-ask=(.+)$/.exec(location.hash || "");
       if (!m) return;
       var q = "";
       try { q = decodeURIComponent(m[1]); } catch (e) { return; }
       if (window.history.replaceState) window.history.replaceState(null, "", location.pathname + location.search);
-      if (q.trim()) window.Garamento.ask(q.slice(0, 500));
+      if (!q.trim()) return;
+      open();
+      input.value = q.slice(0, 500); autoGrow();
     }
     window.addEventListener("hashchange", fromHash);
     fromHash();

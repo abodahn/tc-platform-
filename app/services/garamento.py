@@ -189,20 +189,21 @@ def chat(history, user=None, lang="en"):
     try:
         from app.services import garamento_tools
         if user and garamento_tools.available(user):
-            if garamento_tools.rate_ok(user.get("username")):
-                gt = garamento_tools
-                sys += "\n\n" + _ASK_RULES.format(today=time.strftime("%Y-%m-%d"),
-                                                    scope=gt.scope_note(user) or "full")
-            else:
-                sys += "\n\n" + _ASK_LIMIT
+            # Every message of a tool-eligible user takes a slot BEFORE any model call
+            # (call 1 carries the tool definitions); at the cap, no model call at all.
+            if not garamento_tools.rate_ok(user.get("username")):
+                return {"ok": True, "reply": garamento_tools.text("ask.reply.limit", lang)}
+            gt = garamento_tools
+            sys += "\n\n" + _ASK_RULES.format(today=gt.factory_today().isoformat(),
+                                                scope=gt.scope_note(user) or "full")
     except Exception:  # noqa: BLE001 — tools are best-effort, plain chat still works
         gt = None
 
     messages = [{"role": "system", "content": sys}] + turns
     try:
         if gt is not None:
-            if re.search("[؀-ۿ]", last_q):
-                lang = "ar"
+            # Row labels follow the UI language, like the column headers; the model
+            # answers in the question's language (_ANSWER_RULES).
             out = _ask(messages, turns, user, last_q, lang)
             if out is not None:
                 return out
@@ -231,8 +232,6 @@ _ASK_RULES = (
     "normally, no tool. This user's access: {scope}. If a question needs data no tool covers or "
     "that this user cannot see, say so briefly and offer what you CAN answer."
 )
-_ASK_LIMIT = ("DATA QUESTIONS are paused for this user: they reached the hourly limit. If they ask "
-              "for platform figures, say they can ask again within the hour; never guess numbers.")
 _ANSWER_RULES = (
     "You are Garamento, the T&C Garments platform assistant. Answer the user's last question in "
     "THEIR language (Arabic -> clear Egyptian-friendly Arabic, Turkish -> Turkish, else English) "
@@ -269,7 +268,6 @@ def _ask(messages, turns, user, question, lang):
     fn = call.get("function") or {}
     name, raw = str(fn.get("name") or "")[:64], fn.get("arguments")
     res = gt.run(name, raw, user, question=question, lang=lang)
-    gt.note_use(user.get("username"))
     raw_s = raw if isinstance(raw, str) else json.dumps(raw or {})
     cid = str(call.get("id") or "call_0")[:64]
     follow = ([{"role": "system", "content": _ANSWER_RULES}] + turns[-6:]
@@ -292,7 +290,7 @@ def _ask(messages, turns, user, question, lang):
              "rows": len((res["ui"] or {}).get("rows") or []), "tokens": used}, default=str)[:900])
     except Exception:  # noqa: BLE001
         pass
-    return {"ok": True, "reply": reply or ("…" if res["ok"] else "I can't answer that one from the data I can see."),
+    return {"ok": True, "reply": reply or gt.text("ask.reply.rows" if res["ok"] else "ask.reply.refused", lang),
             "data": res["ui"]}
 
 

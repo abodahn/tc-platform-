@@ -136,6 +136,8 @@
 .gm-bubble p { margin: 0 0 7px; } .gm-bubble p:last-child { margin: 0; }
 .gm-bubble ul, .gm-bubble ol { margin: 4px 0; padding-inline-start: 18px; }
 .gm-bubble li { margin: 2px 0; }
+/* An Arabic answer in an EN/TR UI (or the reverse): each line takes its own direction. */
+.gm-bubble p, .gm-bubble li { unicode-bidi: plaintext; }
 .gm-bubble code { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 5px; padding: 1px 5px; font-size: 12px; }
 .gm-bubble strong { font-weight: 700; }
 .gm-bubble a { color: var(--tc-red); text-decoration: underline; }

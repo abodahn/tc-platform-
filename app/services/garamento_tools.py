@@ -37,7 +37,7 @@ from app.security import user_has_permission
 # periods
 # --------------------------------------------------------------------------
 PERIODS = ("this_month", "last_month", "this_quarter", "last_quarter", "this_year",
-           "last_year", "last_30_days", "last_90_days", "last_12_months", "all_time")
+           "last_year", "last_30_days", "last_90_days", "last_6_months", "last_12_months", "all_time")
 DEFAULT_PERIOD = "last_12_months"
 
 _AR_MARKS = re.compile("[ً-ْـ]")       # tashkeel + tatweel
@@ -51,11 +51,24 @@ def _norm(s):
     return re.sub(r"\s+", " ", s)
 
 
+# A clitic glued to the article: "بالشهر" / "للربع" / "والسنه" -> "الشهر" / "الربع" / "السنه".
+_AR_CLITIC = re.compile(r"(?<!\w)(?:[وف]?(?:بال|كال|لل)|[وف]ال)")
+
+
+def _norm_q(s, turkish=False):
+    """_norm for matching a question; `turkish` lower-cases I -> ı, İ -> i first."""
+    if turkish:
+        s = (s or "").replace("I", "ı").replace("İ", "i")
+    return _AR_CLITIC.sub("ال", _norm(s))
+
+
 # First match wins, so longer / more specific phrases sit above shorter ones.
 _PHRASES = (
     ("last_90_days", ("last 90 days", "last 3 months", "past 3 months", "last three months",
                       "اخر 3 شهور", "اخر تلات شهور", "اخر ثلاث شهور", "اخر 90 يوم",
                       "son 3 ay", "son 90 gün")),
+    ("last_6_months", ("last 6 months", "past 6 months", "last six months", "past six months",
+                       "اخر 6 شهور", "اخر سته شهور", "اخر ست شهور", "اخر سته اشهر", "son 6 ay", "son altı ay")),
     ("last_12_months", ("last 12 months", "past 12 months", "past year", "اخر 12 شهر",
                         "اخر سنه", "son 12 ay", "son bir yıl")),
     ("last_30_days", ("last 30 days", "past 30 days", "اخر 30 يوم", "اخر شهر", "son 30 gün")),
@@ -80,16 +93,23 @@ _PERIOD_RX = tuple((key, re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(re.escape(
 
 def parse_period(text):
     """The period a question names, or None (then the model's pick is used)."""
-    t = _norm(text)
+    forms = (_norm_q(text), _norm_q(text, turkish=True))
     for key, rx in _PERIOD_RX:
-        if rx.search(t):
+        if any(rx.search(t) for t in forms):
             return key
     return None
 
 
+def factory_today():
+    """The plant's date (Config.TC_TZ), not the UTC host's: around midnight on the
+    1st, "this month" must already be the new month."""
+    from app.routes.main import _today
+    return _today()
+
+
 def period_range(key, today=None):
     """(from, to) ISO dates, inclusive; ('', '') for all time."""
-    t = today or date.today()
+    t = today or factory_today()
     if key == "all_time":
         return "", ""
     q0 = date(t.year, 3 * ((t.month - 1) // 3) + 1, 1)
@@ -108,7 +128,7 @@ def period_range(key, today=None):
     elif key == "last_year":
         lo, hi = date(t.year - 1, 1, 1), date(t.year - 1, 12, 31)
     else:
-        days = {"last_30_days": 30, "last_90_days": 90}.get(key, 365)
+        days = {"last_30_days": 30, "last_90_days": 90, "last_6_months": 182}.get(key, 365)
         lo, hi = t - timedelta(days=days - 1), t
     return lo.isoformat(), hi.isoformat()
 
@@ -121,18 +141,18 @@ _USES, _LOCK = {}, threading.Lock()
 
 
 def rate_ok(username, now=None):
+    """Take one of the user's hourly slots (check + reserve under one lock, so
+    parallel requests cannot all slip past the cap). False = cap reached."""
     # shortcut: in-process counter; render.yaml runs ONE gunicorn worker. Move it
     # to a table if that ever becomes several workers or hosts.
     now = now or time.time()
     with _LOCK:
         hits = [t for t in _USES.get(username, []) if now - t < 3600]
-        _USES[username] = hits
-        return len(hits) < RATE_PER_HOUR
-
-
-def note_use(username, now=None):
-    with _LOCK:
-        _USES.setdefault(username, []).append(now or time.time())
+        if len(hits) >= RATE_PER_HOUR:
+            _USES[username] = hits
+            return False
+        _USES[username] = hits + [now]
+        return True
 
 
 # --------------------------------------------------------------------------
@@ -148,7 +168,7 @@ def text(key, lang="en"):
         try:
             p = Path(__file__).resolve().parents[1] / "static" / "i18n" / ("%s.json" % lang)
             _TXT[lang] = {k: v for k, v in json.loads(p.read_text(encoding="utf-8")).items()
-                          if k.startswith("ask.")}
+                          if k.startswith(("ask.", "mx."))}
         except Exception:                                    # noqa: BLE001
             _TXT[lang] = {}
     return _TXT[lang].get(key) or (text(key) if lang != "en" else key)
@@ -156,6 +176,12 @@ def text(key, lang="en"):
 
 def en(key):
     return text(key, "en")
+
+
+def _val(key, code, lang):
+    """A stored code as a reader sees it (ask.* key), else the code itself."""
+    v = text(key, lang)
+    return code if v == key else v
 
 
 # --------------------------------------------------------------------------
@@ -202,7 +228,10 @@ def _resolve(kind, value, sees_all):
     exact = [o for o in opts if _norm(o) == v]
     if exact:
         return exact[0], None
-    near = [o for o in opts if v and (v in _norm(o) or _norm(o) in v)]
+    # Only "what was typed starts a word of a stored value" ("chemical" -> "Chemicals"),
+    # never a short stored value inside the typed word ("IT" inside "Quality").
+    rx = re.compile(r"(?<!\w)" + re.escape(v)) if len(v) >= 3 else None
+    near = [o for o in opts if rx and rx.search(_norm(o))]
     if len(near) == 1:
         return near[0], None
     if near and sees_all:
@@ -256,9 +285,28 @@ def _proc_links(ctx, f=None):
 
 
 def _by_value(rows, top, label_sort=False):
+    if label_sort:                   # months: the LATEST `top`, oldest first
+        return sorted(rows, key=lambda r: r[0])[-top:]
     rows = [r for r in rows if any(r[1:])]
-    rows.sort(key=(lambda r: r[0]) if label_sort else (lambda r: -(r[1] or 0)))
+    rows.sort(key=lambda r: -(r[1] or 0))
     return rows[:top]
+
+
+def _months(raw, ctx):
+    """Month rows with every month of the period present (0 when nothing)."""
+    from app.approvals import analytics as an
+    got = {d0: (v, n) for d0, _d1, v, n in raw}
+    keys = an._periods("month", (ctx["from"], ctx["to"]), list(got)) or sorted(got)
+    return [(k, None, (got.get(k) or (0, 0))[0], (got.get(k) or (0, 0))[1]) for k in keys]
+
+
+def _others(rows, full, lang):
+    """Append an 'Others' row when `top` cut rows off a measure that adds up, so the
+    visible rows and the total agree."""
+    rest = round(sum(r[1] or 0 for r in full) - sum(r[1] or 0 for r in rows), 2)
+    if len(full) > len(rows) and rest:
+        rows.append([text("ask.others", lang), rest] + [None] * (len(rows[0]) - 2 if rows else 0))
+    return rows
 
 
 def t_spend_by(a, ctx):
@@ -270,19 +318,26 @@ def t_spend_by(a, ctx):
     money = ctx["money"]
     f = _an_filters(ctx, **flt)
     if not money:
-        f["exclude_draft"] = True
+        f["committed"] = True        # the same approved-or-later set the spend figure covers
     cfg = {"d1": group, "d2": "", "m": "spend" if money else "requests",
            "agg": "sum" if money else "count"}
     raw = an.query(cfg, f, today=ctx["today"])
-    rows = [[an.label(group, d0, ctx["lang"]), v or 0, n] for d0, _d1, v, n in raw]
-    total = round(sum(r[1] for r in rows), 2)
-    rows = _by_value(rows, _top(a), label_sort=group == "month")
+    if group == "month":
+        raw = _months(raw, ctx)
+    full = [[an.label(group, d0, ctx["lang"]), v or 0, n] for d0, _d1, v, n in raw]
+    rows = _by_value(list(full), _top(a, 13 if group == "month" else 10), label_sort=group == "month")
+    # Money splits across groups and adds up. A request COUNT does not where one request
+    # spans several groups (lines in two categories, orders with two suppliers).
+    adds_up = money or group in ("department", "month")
+    total = round(sum(r[1] for r in full), 2) if adds_up else None
+    if adds_up and group != "month":
+        rows = _others(rows, full, ctx["lang"])
     if money:
         cols = [("ask.col." + group, "text"), ("ask.col.spend_egp", "money"), ("ask.col.requests", "int")]
         how = "ask.how.spend"
     else:
         cols = [("ask.col." + group, "text"), ("ask.col.requests", "int")]
-        rows = [[r[0], r[1]] for r in rows]
+        rows = [[r[0], int(r[1] or 0)] for r in rows]
         how = "ask.how.spend_hidden"
     return {"cols": cols, "rows": rows, "total": total, "how": how,
             "filters": {k: v for k, v in flt.items()}, "links": _proc_links(ctx, f)}
@@ -300,13 +355,20 @@ def t_requests_count(a, ctx):
     f["exclude_draft"] = a.get("status") != "draft"
     d1 = "status" if group == "none" else group
     raw = an.query({"d1": d1, "d2": "", "m": "requests", "agg": "count"}, f, today=ctx["today"])
-    rows = [[an.label(d1, d0, ctx["lang"]), int(v or 0)] for d0, _d1, v, _n in raw]
-    total = sum(r[1] for r in rows)
-    if group == "none":
-        rows = [[en("ask.all"), total]]
-    rows = _by_value(rows, _top(a), label_sort=group == "month")
+    if group == "month":
+        raw = _months(raw, ctx)
+    full = [[an.label(d1, d0, ctx["lang"]), int(v or 0)] for d0, _d1, v, _n in raw]
+    total = sum(r[1] for r in full)
+    if group == "none":              # one number: no 'Total' footer repeating it
+        return {"cols": [("ask.col.group", "text"), ("ask.col.requests", "int")],
+                "rows": [[text("ask.all", ctx["lang"]), total]], "total": None,
+                "how": "ask.how.requests", "filters": flt, "links": _proc_links(ctx, f)}
+    rows = _by_value(list(full), _top(a, 13 if group == "month" else 10), label_sort=group == "month")
+    adds_up = group != "category"    # a request with lines in two categories counts in both
+    if adds_up and group != "month":
+        rows = _others(rows, full, ctx["lang"])
     return {"cols": [("ask.col." + d1, "text"), ("ask.col.requests", "int")],
-            "rows": rows, "total": total if group != "category" else None,
+            "rows": rows, "total": total if adds_up else None,
             "how": "ask.how.requests", "filters": flt, "links": _proc_links(ctx, f)}
 
 
@@ -407,8 +469,11 @@ def t_avg_approval_time(a, ctx):
         rows = _by_value([[an.label("department", d0, ctx["lang"]), round(v, 1) if v is not None else None, n]
                           for d0, _d1, v, n in raw if v is not None], _top(a, 15))
     else:
-        k = an.kpis(f, today=ctx["today"])
-        rows = [[en("ask.all"), k["cycle"], k["requests"]]] if k["cycle"] is not None else []
+        # n = the requests that HAVE a cycle time (the set averaged), as in the department mode
+        raw = [(v, n) for _d0, _d1, v, n in an.query({"d1": "status", "d2": "", "m": "cycle", "agg": "avg"},
+                                                      f, today=ctx["today"]) if v is not None and n]
+        n = sum(x[1] for x in raw)
+        rows = [[text("ask.all", ctx["lang"]), round(sum(v * c for v, c in raw) / n, 1), n]] if n else []
     return {"cols": [("ask.col." + ("department" if group == "department" else "group"), "text"),
                      ("ask.col.avg_days", "num"), ("ask.col.requests", "int")],
             "rows": rows, "how": "ask.how.cycle", "filters": flt, "links": _proc_links(ctx, f)}
@@ -436,8 +501,11 @@ def t_maintenance_open(a, ctx):
     finally:
         conn.close()
     raw.sort(key=lambda r: (-(r["n"] or 0), -(r["crit"] or 0)))
-    rows = [[(r["k"] + (" · " + r["nm"] if group == "machine" and r["nm"] else "")) or "—",
-             int(r["n"] or 0), int(r["crit"] or 0), int(r["stopped"] or 0)] for r in raw]
+    def lab(r):
+        if group in ("priority", "status") and r["k"]:
+            return _val("mx." + r["k"], r["k"], ctx["lang"])
+        return (r["k"] + (" · " + r["nm"] if group == "machine" and r["nm"] else "")) or "—"
+    rows = [[lab(r), int(r["n"] or 0), int(r["crit"] or 0), int(r["stopped"] or 0)] for r in raw]
     return {"cols": [("ask.col." + group, "text"), ("ask.col.open", "int"),
                      ("ask.col.critical", "int"), ("ask.col.stopped", "int")],
             "rows": rows[:_top(a)], "total": sum(r[1] for r in rows), "how": "ask.how.maint",
@@ -448,7 +516,8 @@ def t_warehouse_low_stock(a, ctx):
     from app.warehouse import services as wh
     mats = wh.list_materials(kind=a.get("kind") or None, low_only=True)
     mats.sort(key=lambda m: (m["available"] / m["reorder_level"]) if m.get("reorder_level") else 0)
-    rows = [["%s · %s" % (m["code"], m.get("name") or ""), m.get("kind") or "", m["available"],
+    rows = [["%s · %s" % (m["code"], m.get("name") or ""),
+             _val("ask.val." + (m.get("kind") or ""), m.get("kind") or "", ctx["lang"]), m["available"],
              m.get("reorder_level") or 0, m.get("uom") or ""] for m in mats[:_top(a)]]
     return {"cols": [("ask.col.material", "text"), ("ask.col.kind", "text"), ("ask.col.available", "num"),
                      ("ask.col.reorder", "num"), ("ask.col.uom", "text")],
@@ -562,13 +631,15 @@ def _schema(rule):
 def specs(user):
     """OpenAI-style tool definitions for the areas this user may read."""
     s = _scope(user)
+    # Only the item master's categories (admin-controlled: catalogue import / approved
+    # item requests) are named here. Department / supplier text is typed on requests, so
+    # it never enters the instructions; _resolve matches those server-side instead.
     hint = ""
     if s["proc"]:
         try:
             cats = [c[:40] for c in (_options().get("cat") or [])[:40]]
-            depts = [d[:40] for d in (_options().get("dept") or [])[:40]]
-            hint = (" Known categories: %s. Known departments: %s."
-                    % (", ".join(cats) or "-", ", ".join(depts) or "-"))
+            hint = (" Category / department / supplier: pass the English name as stored. Known "
+                    "categories (data): %s." % json.dumps(cats, ensure_ascii=False))
         except Exception:                                    # noqa: BLE001
             pass
     out = []
@@ -587,9 +658,9 @@ def chips(user):
     """Starter questions (ask.chip.* keys) this user can actually get answered."""
     s = _scope(user)
     out = []
-    if s["proc"]:
-        out += (["ask.chip.spend"] if s["money"] else []) + (
-            ["ask.chip.pending", "ask.chip.dept", "ask.chip.late"] if s["sees_all"] else ["ask.chip.mine"])
+    if s["proc"]:                    # at most 2 procurement chips, so maintenance / stock still show
+        out += ((["ask.chip.spend"] if s["money"] else []) + (
+            ["ask.chip.pending", "ask.chip.dept"] if s["sees_all"] else ["ask.chip.mine"]))[:2]
     if s["maint"]:
         out.append("ask.chip.maint")
     if s["wh"]:
@@ -628,6 +699,7 @@ def run(name, raw_args, user, question="", lang="en", today=None):
                 "model": {"denied": "This user has no access to %s data." % spec["area"]}}
     period = None
     lo = hi = ""
+    today = today or factory_today()
     if spec["period"]:
         period = parse_period(question) or args.get("period") or DEFAULT_PERIOD
         lo, hi = period_range(period, today)

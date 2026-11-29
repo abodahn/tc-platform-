@@ -87,6 +87,9 @@ def main():
                     ("How much did we spend last quarter?", "last_quarter"),
                     ("spend in the last 3 months", "last_90_days"), ("Geçen ay ne kadar?", "last_month"),
                     ("السنة اللي فاتت", "last_year"), ("every supplier this year", "this_year"),
+                    ("بالشهر ده صرفنا كام", "this_month"), ("للربع اللي فات", "last_quarter"),
+                    ("GEÇEN YIL", "last_year"), ("THIS MONTH", "this_month"),
+                    ("spend over the last 6 months", "last_6_months"), ("اخر 6 شهور", "last_6_months"),
                     ("which supplier is late", None)):
         ok("parse %r -> %s" % (q, want), gt.parse_period(q) == want, gt.parse_period(q))
     d = date(2026, 11, 29)
@@ -98,6 +101,13 @@ def main():
        gt.period_range("this_month", d) == ("2026-11-01", "2026-11-29")
        and gt.period_range("last_month", d) == ("2026-10-01", "2026-10-31")
        and gt.period_range("all_time", d) == ("", ""))
+
+    ok("last 6 months = 182 days", gt.period_range("last_6_months", d) == ("2026-06-01", "2026-11-29"))
+    gt._USES.clear()
+    took = [gt.rate_ok("rl_probe") for _ in range(gt.RATE_PER_HOUR + 3)]
+    ok("rate limit: check + reserve in one step (30 slots, then refused)",
+       took.count(True) == gt.RATE_PER_HOUR and took[-3:] == [False] * 3)
+    gt._USES.clear()
 
     print("\n--- 2. whitelist --------------------------------------------------")
     ok("unknown tool refused", gt.validate("run_sql", {"q": "DROP TABLE users"}) == (None, "unknown_tool"))
@@ -181,7 +191,9 @@ def main():
             Q = "صرفنا كام على الكيماويات الربع اللي فات؟"
             r = gt.run("spend_by", {"group_by": "category", "category": "chemicals"}, req, question=Q)
             ok("requester: spend_by answers (counts only)", r["ok"], r["model"])
-            ok("requester: only OWN requests (their 3 of 7, drafts excluded)", r["ui"]["total"] == 3, r["ui"]["rows"])
+            ok("requester: only OWN committed requests (their 2 approved; pending / others' not)",
+               r["ui"]["rows"] == [["Chemicals", 2]], r["ui"]["rows"])
+            ok("requester: a by-category count has no summed 'Total'", r["ui"]["total"] is None)
             ok("requester: no amount column, no amounts", r["ui"]["kinds"] == ["text", "int"]
                and "HIDDEN" in r["model"]["amounts"] and "ask.note.hidden" in r["ui"]["notes"])
             ok("requester: told it is own requests only", "ask.note.own" in r["ui"]["notes"]
@@ -192,6 +204,8 @@ def main():
                [x["key"] for x in r["ui"]["links"]] == ["ask.link.my_requests"])
             r = gt.run("requests_count", {"group_by": "none", "period": "all_time"}, req, question="how many")
             ok("requester: requests_count counts only their 3", r["ui"]["rows"][0][1] == 3, r["ui"]["rows"])
+            ok("one total: no 'Total' footer repeating it, 'Group' header",
+               r["ui"]["total"] is None and r["ui"]["cols"][0] == "ask.col.group")
             r = gt.run("pending_by_stage", {}, req)
             ok("requester: pending = their 1, no value column",
                r["ui"]["total"] == 1 and r["ui"]["kinds"] == ["text", "int", "num"], r["ui"])
@@ -204,10 +218,38 @@ def main():
             ok("requester: no maintenance permission -> denied", not r["ok"] and r["ui"]["denied"])
 
             r = gt.run("spend_by", {"group_by": "department"}, ceo, question="last quarter")
-            ok("approver without money: company-wide counts (7), no amounts",
-               r["ui"]["total"] == 7 and r["ui"]["kinds"] == ["text", "int"] and "ask.note.own" not in r["ui"]["notes"])
+            ok("approver without money: company-wide COMMITTED counts (5 approved of 7), no amounts",
+               r["ui"]["total"] == 5 and r["ui"]["kinds"] == ["text", "int"] and "ask.note.own" not in r["ui"]["notes"])
             ok("... and no amount anywhere in the model payload",
                "30000" not in json.dumps(r["model"]) and "31500" not in json.dumps(r["model"]))
+            r = gt.run("spend_by", {"group_by": "category"}, ceo, question="last quarter")
+            ok("approver without money: rejected / pending not counted as spend, no double-count total",
+               r["ui"]["rows"][0] == ["Chemicals", 4] and r["ui"]["total"] is None, r["ui"])
+            r = gt.run("requests_count", {"group_by": "month", "period": "last_12_months"}, boss)
+            today_m = gt.factory_today().isoformat()[:7]
+            ok("by month: the LATEST months kept (current month last), empty months shown as 0",
+               r["ui"]["rows"][-1][0] == today_m and len(r["ui"]["rows"]) == 13
+               and day[:7] in [x[0] for x in r["ui"]["rows"]] and r["ui"]["total"] == 7
+               and sum(x[1] for x in r["ui"]["rows"]) == 7, r["ui"]["rows"])
+            r = gt.run("avg_approval_time", {}, boss, question="last quarter")
+            ok("approval time overall: count = the requests averaged (5 approved), not all 7",
+               r["ui"]["rows"] == [["All", 0.5, 5]], r["ui"]["rows"])
+            r = gt.run("requests_count", {"group_by": "none"}, boss, lang="ar")
+            ok("Arabic UI: 'All' row label translated", r["ui"]["rows"][0][0] == "الكل", r["ui"]["rows"])
+            r = gt.run("maintenance_open", {"group_by": "priority"}, boss, lang="ar")
+            ok("Arabic UI: maintenance priority codes translated",
+               "critical" not in json.dumps(r["ui"]["rows"]), r["ui"]["rows"])
+            conn.execute("INSERT INTO pr_requests (pr_no, title, status, is_active, department, requester, "
+                         "created_at) VALUES ('D-IT','t','draft',1,'IT','someone_else',?)", (day,))
+            conn.commit()
+            gt._OPTS["v"] = None
+            ok("filter: 'Quality' / 'Knitting' never silently become 'IT'",
+               gt._resolve("dept", "Quality", True)[0] is None and gt._resolve("dept", "Knitting", True)[0] is None)
+            ok("filter: a word start still resolves ('sew' -> Sewing, 'chemical' -> Chemicals)",
+               gt._resolve("dept", "sew", True)[0] == "Sewing" and gt._resolve("cat", "chemical", True)[0] == "Chemicals")
+            hint = json.dumps(gt.specs(boss))
+            ok("tool descriptions never carry request-typed department text",
+               "Washing" not in hint and "Sewing" not in hint and "Chemicals" in hint)
             r = gt.run("pending_by_stage", {}, ceo)
             ok("approver: pending company-wide = 2, no value", r["ui"]["total"] == 2 and len(r["ui"]["cols"]) == 3)
 
@@ -302,17 +344,35 @@ def main():
 
         gt._USES["ask_req"] = [__import__("time").time()] * gt.RATE_PER_HOUR
         del CALLS[:]
-        SCRIPT[:] = [{"content": "Try again within the hour."}]
+        r = client(req).post("/garamento/chat", headers=H, json={"lang": "ar", "messages": [
+            {"role": "user", "content": "how many requests"}]}).get_json()
+        ok("rate limit: at the hourly cap NO model call is made, localized notice",
+           len(CALLS) == 0 and r["reply"] == gt.text("ask.reply.limit", "ar"), r)
+        gt._USES.clear()
+        del CALLS[:]
+        SCRIPT[:] = [{"content": "Denim is a twill weave."}]
         client(req).post("/garamento/chat", headers=H, json={"messages": [
-            {"role": "user", "content": "how many requests"}]})
-        ok("rate limit: no tools offered once the hourly cap is reached",
-           len(CALLS) == 1 and "tools" not in CALLS[0]
-           and "hourly limit" in CALLS[0]["messages"][0]["content"])
+            {"role": "user", "content": "what is denim"}]})
+        ok("rate limit: a plain (no-tool) message also takes a slot", len(gt._USES.get("ask_req") or []) == 1)
+        gt._USES.clear()
+        del CALLS[:]
+        SCRIPT[:] = [{"tool": "requests_count", "args": '{"group_by":"none"}'}, {"status": 500}]
+        r = client(req).post("/garamento/chat", headers=H, json={"lang": "tr", "messages": [
+            {"role": "user", "content": "kaç talep"}]}).get_json()
+        ok("answer call fails: localized fallback over the rows, not a bare '...'",
+           r["reply"] == gt.text("ask.reply.rows", "tr") and r["data"]["rows"], r)
         gt._USES.clear()
 
         h = client(req).get("/garamento/hello").get_json()
         ok("hello: requester's starter question is about their own requests",
            h["ask_chips"] == ["ask.chip.mine"], h)
+        h = client(boss).get("/garamento/hello").get_json()
+        ok("hello: a full-access user also gets maintenance + stock chips",
+           "ask.chip.maint" in h["ask_chips"] and "ask.chip.stock" in h["ask_chips"], h)
+        js = (REPO / "app/static/js/garamento.js").read_text(encoding="utf-8")
+        ok("widget: history keyed per user, rows never stored, URL hash only prefills",
+           'history.v2." + GM_USER' in js and "m.data" not in js and "data: d.data" not in js
+           and "Garamento.ask(q" not in js.split("function fromHash")[1].split("}")[0])
 
         print("\n--- 5. global search + i18n ------------------------------------")
         s = client(buyer).get("/search?q=" + "كام طلب مستني المالية؟").get_json()
@@ -330,7 +390,9 @@ def main():
         used |= set(re.findall(r'"(ask\.[a-z_.]+)"', src))
         used |= {"ask.col." + k for k in ("category", "department", "supplier", "item", "month", "status",
                                          "requester", "machine", "priority")}
-        used |= set(re.findall(r'"(ask\.[a-z_.]+)"', (REPO / "app/static/js/garamento.js").read_text(encoding="utf-8")))
+        for rel in ("app/static/js/garamento.js", "app/services/garamento.py"):
+            used |= set(re.findall(r'"(ask\.[a-z0-9_.]+)"', (REPO / rel).read_text(encoding="utf-8")))
+        used |= {"ask.val." + k for k in ("fabric", "trim", "accessory")}
         for lang in ("en", "ar", "tr"):
             d = json.loads((REPO / ("app/static/i18n/%s.json" % lang)).read_text(encoding="utf-8"))
             missing = sorted(k for k in used if not k.endswith(".") and not d.get(k))
