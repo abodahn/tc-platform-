@@ -54,6 +54,7 @@ MODULE_OWNERS = {
     "wash": ("wsh_manage",),
     "compliance": ("cmp_manage",),
     "people": ("ppl_manage",),
+    "hrm": ("hrm_core_manage",),                      # engine rows are addressed; a broadcast goes to HR admins
     # addressed-row modules: only a legacy broadcast row would ever need this
     "procurement": ("proc_admin",),
     "accounts": ("users_approve",),
@@ -98,7 +99,7 @@ def visible_where(user, alias="notifications"):
     # alerts only — the bell, the count, the feed, /my-work and mark-read alike.
     from app.proc_scope import is_procurement_only
     if user and is_procurement_only(user):
-        sql += f" AND {alias}.module = 'procurement'"
+        sql += f" AND {alias}.module IN ('procurement', 'hrm')"   # hrm: their HR approvals
     scope = system_scope(user) if user else None
     if scope is not None:
         keys = sorted(scope)

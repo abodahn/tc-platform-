@@ -33,6 +33,7 @@ TWO RULES, learned from the mess this replaces:
   2. Smart Factory is ONE entry, not thirteen. Its sub-pages duplicated the
      native modules and are reachable from its own command center.
 """
+from app.hrm.constants import HUB_PERMS
 
 NAV = [
     # ---- Where a shift starts -----------------------------------------
@@ -132,6 +133,8 @@ NAV = [
 
     # ---- The people who do the work ----------------------------------
     {"section": "nav.hr", "items": [
+        # perm = HUB_PERMS: any HR grant, or an employee link (hrm_self, added in security.user_permissions)
+        ("hrm_hub", "nav.hrm_hub", "users", "hrm.hub", HUB_PERMS, "nav.b_workforce"),
         ("people", "nav.people", "users", "people.index", "ppl_view", "nav.b_workforce"),
         ("ppl_attendance", "nav.ppl_attendance", "check", "people.attendance", "ppl_view", "nav.b_workforce"),
         ("ppl_leave", "nav.ppl_leave", "clock", "people.leave", "ppl_view", "nav.b_workforce"),

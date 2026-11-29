@@ -1326,6 +1326,12 @@ def search():
                              "name": f"{r['order_no']} · {r['buyer'] or ''}",
                              "sub": r["style_name"] or "Order",
                              "url": url_for("orders.detail", order_id=r["id"])})
+        if user_has_permission(user, ("hrm_core_view", "hrm_core_manage")):
+            _scan("SELECT id,code,name_en,name_ar FROM hrm_departments ORDER BY id LIMIT 300",
+                  lambda r: f"{r['name_en']} {r['name_ar'] or ''} {r['code'] or ''}",
+                  lambda r: {"type": "department", "name": r["name_en"], "sub": "HR department",
+                             "url": url_for("hrm.settings_org", kind="departments", edit=r["id"])
+                             if user_has_permission(user, "hrm_core_manage") else url_for("hrm.hub")})
         if user_has_permission(user, "cmp_view"):
             _scan("SELECT id,ref,scheme,site FROM cmp_audits ORDER BY id DESC LIMIT 200",
                   lambda r: f"{r['ref']} {r['scheme']} {r['site'] or ''}",
@@ -1362,6 +1368,7 @@ def search():
 def my_work():
     user = current_user()
     data = {"wh_counts": [], "wh_issues": [], "sign_queue": [], "maint_approvals": [], "prob_pending": [],
+            "hrm_tasks": [],
             "my_prs": [], "my_wait": {}, "my_track": {}, "my_prs_action": [], "my_tickets": [], "my_pm": [], "alerts": [],
             "cmp_caps": [], "cmp_expiring": [], "late_milestones": [],
             "recv_queue": [], "store_issue": [], "po_queue": [],
@@ -1526,6 +1533,14 @@ def my_work():
         except Exception:
             pass
 
+    # HR workflow tasks waiting on me (own, role, or delegated). Not perm-gated:
+    # a direct manager is assigned by the employee link, not by a role.
+    try:
+        from app.hrm import workflow as hrm_wf
+        data["hrm_tasks"] = hrm_wf.pending_for(user)[:10]
+    except Exception:
+        pass
+
     # Compliance: corrective actions that are open past their due date, and
     # certificates about to lapse — both are "act now or a shipment is at risk".
     if user_has_permission(user, "cmp_view"):
@@ -1576,6 +1591,7 @@ def my_work():
 
     total_actions = (len(data["wh_issues"]) + len(data["wh_counts"]) + len(data["sign_queue"]) + len(data["maint_approvals"])
                      + len(data["prob_pending"]) + len(data["late_milestones"])
+                     + len(data["hrm_tasks"])
                      + len(data["cmp_caps"]) + len(data["cmp_expiring"])
                      + len(data["recv_queue"]) + len(data["store_issue"])
                      + len(data["po_queue"]) + len(data["stuck_postings"])

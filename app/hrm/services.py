@@ -1,0 +1,86 @@
+"""HR module — org-structure CRUD helpers (phase 0 only)."""
+from app.db import get_db, log_audit, utcnow
+
+from .constants import ORG_KINDS
+
+# kind -> (table, extra integer columns the form may set)
+ORG_TABLES = {
+    "departments": ("hrm_departments", ("parent_id",)),
+    "sections": ("hrm_sections", ("department_id",)),
+    "jobs": ("hrm_jobs", ("department_id", "grade_id")),
+    "grades": ("hrm_grades", ("level",)),
+    "cost_centers": ("hrm_cost_centers", ()),
+    "locations": ("hrm_locations", ()),
+}
+assert set(ORG_TABLES) == set(ORG_KINDS)
+
+
+def list_org(kind):
+    table, _ = ORG_TABLES[kind]
+    conn = get_db()
+    try:
+        return [dict(r) for r in conn.execute(
+            f"SELECT * FROM {table} ORDER BY active DESC, name_en").fetchall()]
+    finally:
+        conn.close()
+
+
+def all_org():
+    return {k: list_org(k) for k in ORG_KINDS}
+
+
+def _int(v):
+    try:
+        return int(v) if str(v).strip() != "" else None
+    except (TypeError, ValueError):
+        return None
+
+
+def save_org(kind, form, user, row_id=None):
+    """Insert (row_id None) or update one org row. Returns (ok, error_code)."""
+    if kind not in ORG_TABLES:
+        return False, "bad_kind"
+    table, extras = ORG_TABLES[kind]
+    name = (form.get("name_en") or "").strip()[:120]
+    if not name:
+        return False, "name_required"
+    vals = {"code": (form.get("code") or "").strip()[:30] or None, "name_en": name,
+            "name_ar": (form.get("name_ar") or "").strip()[:120] or None,
+            "name_tr": (form.get("name_tr") or "").strip()[:120] or None,
+            "active": 0 if form.get("active") in ("0", "off") else 1}
+    for c in extras:
+        vals[c] = _int(form.get(c))
+    conn = get_db()
+    try:
+        sql, params = f"SELECT id FROM {table} WHERE LOWER(TRIM(name_en))=LOWER(?)", (name,)
+        if kind == "sections":         # a section name is unique within its department
+            if vals["department_id"] is None:
+                sql += " AND department_id IS NULL"
+            else:
+                sql, params = sql + " AND department_id=?", params + (vals["department_id"],)
+        dup = conn.execute(sql, params).fetchone()
+        if dup and dup["id"] != row_id:
+            return False, "duplicate"
+        now = utcnow()
+        if row_id:
+            if not conn.execute(f"SELECT id FROM {table} WHERE id=?", (row_id,)).fetchone():
+                return False, "not_found"
+            sets = ", ".join(f"{c}=?" for c in vals)
+            conn.execute(f"UPDATE {table} SET {sets}, updated_at=? WHERE id=?",
+                         tuple(vals.values()) + (now, row_id))
+        else:
+            cols = ", ".join(vals)
+            conn.execute(f"INSERT INTO {table} ({cols}, created_at, updated_at) VALUES "
+                         f"({','.join('?' * len(vals))},?,?)", tuple(vals.values()) + (now, now))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        return False, "save_failed"
+    finally:
+        conn.close()
+    try:
+        log_audit(user.get("username"), "hrm_org_" + ("update" if row_id else "create"),
+                  f"{kind}: {name}")
+    except Exception:
+        pass
+    return True, None

@@ -148,6 +148,10 @@ MODULE_PREFIXES = [
     ("cost_", "Costing"), ("plm_", "PLM"), ("cut_", "Cut room"),
     ("mes_", "Shop floor"), ("wsh_", "Wash"), ("qc_", "Quality"),
     ("cmp_", "Compliance"),
+    ("hrm_core_", "HR · Employee records"), ("hrm_time_", "HR · Time & leave"),
+    ("hrm_payroll_", "HR · Payroll"), ("hrm_recruit_", "HR · Recruitment"),
+    ("hrm_onboard_", "HR · Onboarding"), ("hrm_changes_", "HR · Job changes"),
+    ("hrm_exit_", "HR · End of service"), ("hrm_", "HR · General"),
 ]
 
 # The convention the platform actually follows.
@@ -165,6 +169,7 @@ SUFFIX_EXCEPTIONS = {
     "initiate_password_reset": "change",
     "reject": "approve", "hr_review": "approve",
     "reports": "view", "view_security_audit": "view",
+    "sensitive_view": "view", "pay_amounts_view": "view", "data_export": "view", "self": "view",
 }
 
 

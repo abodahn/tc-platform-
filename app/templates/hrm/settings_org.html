@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}HR organisation{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}
+<style>
+  .hrm-kinds { display: flex; flex-wrap: wrap; gap: 8px; }
+  .hrm-kinds a { min-height: 40px; display: inline-flex; align-items: center; }
+  .hrm-org input, .hrm-org select { font-size: 16px; min-height: 40px; width: 100%; }
+  .hrm-org .btn { min-height: 40px; }
+</style>
+{% endblock %}
+{% macro opts(items, sel) %}<option value="">—</option>{% for o in items %}<option value="{{ o.id }}" {{ 'selected' if sel == o.id }}>{{ o.name_en }}</option>{% endfor %}{% endmacro %}
+{% block content %}
+{% set EN = {'departments': 'Departments', 'sections': 'Sections', 'jobs': 'Jobs', 'grades': 'Grades',
+             'cost_centers': 'Cost centres', 'locations': 'Locations'} %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.org.title">Organisation structure</h1>
+    <div class="sub" data-i18n="hrm.org.sub">The lists every HR record picks from. Names already used on employee records were imported automatically.</div>
+  </div>
+</div>
+
+<nav class="hrm-kinds" aria-label="Lists">
+  {% for k in kinds %}
+  <a class="btn btn-sm {{ 'btn-primary' if k == kind else 'btn-ghost' }}" href="{{ url_for('hrm.settings_org', kind=k) }}"
+     data-i18n="hrm.org.{{ k }}">{{ EN[k] }}</a>
+  {% endfor %}
+</nav>
+
+<form class="panel mt-4 hrm-org" method="post" action="{{ url_for('hrm.settings_org') }}">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <input type="hidden" name="kind" value="{{ kind }}">
+  {% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
+  <div class="panel-head"><h3 data-i18n="{{ 'hrm.org.edit' if edit else 'hrm.org.add' }}">{{ 'Edit' if edit else 'Add' }}</h3>
+    {% if edit %}<a class="tag" href="{{ url_for('hrm.settings_org', kind=kind) }}" data-i18n="hrm.org.cancel">Cancel</a>{% endif %}</div>
+  <div class="panel-pad">
+    <div class="grid cols-4">
+      <div class="field"><label data-i18n="hrm.org.name_en">Name (English)</label>
+        <input name="name_en" required maxlength="120" value="{{ edit.name_en if edit else '' }}"></div>
+      <div class="field"><label data-i18n="hrm.org.name_ar">Name (Arabic)</label>
+        <input name="name_ar" maxlength="120" dir="rtl" value="{{ (edit.name_ar or '') if edit else '' }}"></div>
+      <div class="field"><label data-i18n="hrm.org.name_tr">Name (Turkish)</label>
+        <input name="name_tr" maxlength="120" value="{{ (edit.name_tr or '') if edit else '' }}"></div>
+      <div class="field"><label data-i18n="hrm.org.code">Code</label>
+        <input name="code" maxlength="30" value="{{ (edit.code or '') if edit else '' }}"></div>
+      {% if kind == 'departments' %}
+      <div class="field"><label data-i18n="hrm.org.parent">Parent department</label>
+        <select name="parent_id">{{ opts(org.departments, edit.parent_id if edit else None) }}</select></div>
+      {% endif %}
+      {% if kind in ('sections', 'jobs') %}
+      <div class="field"><label data-i18n="hrm.org.department">Department</label>
+        <select name="department_id">{{ opts(org.departments, edit.department_id if edit else None) }}</select></div>
+      {% endif %}
+      {% if kind == 'jobs' %}
+      <div class="field"><label data-i18n="hrm.org.grade">Grade</label>
+        <select name="grade_id">{{ opts(org.grades, edit.grade_id if edit else None) }}</select></div>
+      {% endif %}
+      {% if kind == 'grades' %}
+      <div class="field"><label data-i18n="hrm.org.level">Level</label>
+        <input type="number" name="level" min="0" max="99" inputmode="numeric" value="{{ (edit.level if edit.level is not none else '') if edit else '' }}"></div>
+      {% endif %}
+      <div class="field"><label data-i18n="hrm.org.status">Status</label>
+        <select name="active">
+          <option value="1" data-i18n="hrm.org.active">Active</option>
+          <option value="0" {{ 'selected' if edit and not edit.active }} data-i18n="hrm.org.inactive">Inactive</option>
+        </select></div>
+    </div>
+    <button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.org.save">Save</button>
+  </div>
+</form>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.org.{{ kind }}">{{ EN[kind] }}</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-pad">
+    <table class="tbl">
+      <thead><tr><th data-i18n="hrm.org.name">Name</th><th data-i18n="hrm.org.code">Code</th>
+        <th data-i18n="hrm.org.status">Status</th><th></th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr><td>{{ r.name_en }}{% if r.name_ar %}<div class="muted" dir="rtl">{{ r.name_ar }}</div>{% endif %}</td>
+          <td>{{ r.code or '—' }}</td>
+          <td>{% if r.active %}<span class="tag" data-i18n="hrm.org.active">Active</span>{% else %}<span class="tag" data-i18n="hrm.org.inactive">Inactive</span>{% endif %}</td>
+          <td><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm.settings_org', kind=kind, edit=r.id) }}" data-i18n="hrm.org.edit">Edit</a></td></tr>
+      {% else %}<tr><td colspan="4" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.org.empty">Nothing here yet.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

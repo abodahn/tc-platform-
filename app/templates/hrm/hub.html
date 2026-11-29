@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Human Resources{% endblock %}
+{% block head %}
+<style>
+  .hrm-hub .app-card { min-height: 0; }
+  .hrm-hub .app-card.soon { box-shadow: none; background: var(--panel-2); }
+  .hrm-hub .app-card.soon:hover { transform: none; border-color: var(--line); }
+  .hrm-hub .app-card.soon .ac-icon { background: var(--panel); color: var(--muted); }
+  .hrm-hub .ac-actions { flex-wrap: wrap; }
+  .hrm-hub .ac-actions .btn { min-height: 40px; flex: 1 1 auto; justify-content: center; }
+  @media (max-width: 767.98px) { .hrm-hub .app-card .ac-desc { font-size: 14px; } }
+</style>
+{% endblock %}
+{% block content %}
+{% set EN = {
+  'approvals': ('Approvals', 'Every HR request waiting for you, in one inbox.'),
+  'self': ('My HR', 'Your attendance, leave, payslips and requests.'),
+  'team': ('My team', 'Your team’s attendance, leave and requests.'),
+  'people': ('People', 'Employee files, documents and the org chart.'),
+  'time': ('Time & leave', 'Shifts, attendance exceptions, leave and overtime.'),
+  'payroll': ('Payroll', 'Monthly payroll, approvals, bank file and payslips.'),
+  'recruit': ('Recruitment', 'Requisitions, candidates, interviews and offers.'),
+  'onboard': ('Onboarding & probation', 'From the welcome email to the day-90 decision.'),
+  'perf': ('Performance & learning', 'Reviews, skills and training.'),
+  'relations': ('Relations & safety', 'Cases, safety and compliance.'),
+  'engage': ('Communication', 'Announcements, policies and surveys.'),
+  'settings': ('HR settings', 'Departments, sections, jobs, grades, cost centres and locations.'),
+  'reports': ('HR reports', 'Standard reports and workforce analytics.'),
+} %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.hub.title">HR</h1>
+    <div class="sub" data-i18n="hrm.hub.sub">Every HR area in one place. Areas still being built show the phase they arrive in.</div>
+  </div>
+  <div class="flex gap center">
+    <a class="btn btn-primary btn-sm" href="{{ url_for('hrm.approvals') }}">
+      <span data-i18n="hrm.hub.open_inbox">Open approvals</span>{% if pending %} <span class="badge-count">{{ pending }}</span>{% endif %}</a>
+  </div>
+</div>
+
+<div class="grid cols-3 hrm-hub">
+  {% for c in cards %}
+  {% set live = c.links|length > 0 %}
+  <div class="app-card{{ '' if live else ' soon' }}">
+    <div class="ac-top">
+      <div class="ac-icon"><svg class="ico" style="width:24px;height:24px"><use href="#i-{{ c.icon }}"></use></svg></div>
+      {% if c.phase %}<span class="tag"><span data-i18n="hrm.hub.phase">Phase</span> {{ c.phase }}</span>{% endif %}
+    </div>
+    <h3 data-i18n="hrm.sec.{{ c.key }}">{{ EN[c.key][0] }}</h3>
+    <div class="ac-desc" data-i18n="hrm.sec.{{ c.key }}_desc">{{ EN[c.key][1] }}</div>
+    {% if live %}
+    <div class="ac-actions">
+      {% for lbl, href in c.links %}
+      <a class="btn {{ 'btn-primary' if loop.first else 'btn-ghost' }} btn-sm" href="{{ href }}" data-i18n="{{ lbl }}">{{ lbl }}</a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="ac-meta"><span data-i18n="hrm.hub.coming">Coming in phase</span> <b>{{ c.phase }}</b></div>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

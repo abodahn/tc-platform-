@@ -1,0 +1,204 @@
+"""
+The nine company processes from the two USoft workflow decks, as DATA.
+
+Step order, actor and reject target follow HR_RESEARCH/read_pptx-hr.md and
+read_pptx-payroll.md, with the plan's section-7 defaults applied:
+  * P1.1 'match' (inside the approved MPP and budget) skips the approval chain.
+  * P2.1 Personnel Manager approves BEFORE social-insurance registration.
+  * P2.2 the 'no exception' path still runs the overtime calculation.
+  * P2.3 chain: maker -> payroll manager -> HR manager -> finance budget -> FM/CEO.
+  * P2.4 Factory Manager only when 'above_threshold' (hrm_settings).
+
+Step fields (see workflow.py):
+  key, assignee, kind ('task' | 'decision'), on_approve (step | 'end'),
+  on_reject (None | 'end' | 'notify_end' | 'goto:<step>'), parallel_group,
+  sla_hours, requires_signature, condition (workflow.CONDITIONS), end_status.
+A 'task' is work by the assignee (it may still report a negative outcome when it
+has on_reject); a 'decision' is an approval gate: the requester can never act on it.
+Later phases attach behaviour to these keys; P0 only defines and validates them.
+"""
+
+
+def S(key, assignee, on_approve, kind="task", on_reject=None, **kw):
+    d = {"key": key, "assignee": assignee, "kind": kind, "on_approve": on_approve,
+         "on_reject": on_reject, "parallel_group": None, "sla_hours": 48,
+         "requires_signature": False, "condition": None, "end_status": None}
+    d.update(kw)
+    return d
+
+
+HM = "manager_of:subject"   # the hiring / direct manager of the employee concerned
+
+PROCESSES = {
+    # 1.1 Employment requisition — requester = the hiring manager
+    "p11_requisition": {"version": 1, "title": "Employment requisition", "start": "check", "steps": [
+        S("check", "role:hr_recruiter", "justify", sla_hours=24),     # sets context.match
+        S("justify", "requester", "recruiter_review", condition="not_match"),
+        S("recruiter_review", "role:hr_recruiter", "hr_manager", condition="not_match"),
+        S("hr_manager", "role:hr_manager", "budget", "decision", "notify_end", condition="not_match"),
+        S("budget", "role:hr_manager", "factory_manager", "decision", "notify_end", condition="not_match"),
+        S("factory_manager", "role:factory_manager", "ceo", "decision", "notify_end",
+          condition="not_match", requires_signature=True),
+        S("ceo", "role:ceo", "end", "decision", "notify_end", condition="not_match",
+          requires_signature=True),
+    ]},
+    # 1.2 Sourcing — requester = the hiring manager of the approved requisition
+    "p12_sourcing": {"version": 1, "title": "Sourcing", "start": "plan", "steps": [
+        S("plan", "role:hr_recruiter", "source_local"),                # sets context.local_hiring
+        S("source_local", "role:hr_recruiter", "source_agency", condition="local_hiring"),
+        S("source_agency", "role:hr_recruiter", "screening", condition="not_local_hiring"),
+        S("screening", "role:hr_recruiter", "shortlist_review"),
+        # rejection = justify and search again (the deck's implicit loop)
+        S("shortlist_review", "requester", "schedule_interview", on_reject="goto:source_local"),
+        S("schedule_interview", "requester", "end"),
+    ]},
+    # 1.3 Interviews & selection — fixed order; any 'no' -> apology + candidate DB
+    "p13_selection": {"version": 1, "title": "Interviews & selection", "start": "application_form", "steps": [
+        S("application_form", "role:hr_recruiter", "initial_interview"),
+        S("initial_interview", "role:hr_recruiter", "personality_test", on_reject="goto:apology"),
+        S("personality_test", "role:hr_od", "technical_interview"),
+        S("technical_interview", "requester", "final_interview", on_reject="goto:apology"),
+        S("final_interview", "role:hr_manager", "job_offer", "decision", "goto:apology"),
+        S("job_offer", "role:hr_recruiter", "offer_answer"),
+        S("offer_answer", "role:hr_recruiter", "end", on_reject="goto:apology", end_status="hired"),
+        S("apology", "role:hr_recruiter", "end", end_status="not_selected"),
+    ]},
+    # 1.4 Onboarding to day 90 — subject = the new employee
+    "p14_onboarding": {"version": 1, "title": "Onboarding to day 90", "start": "welcome_email", "steps": [
+        S("welcome_email", "role:hr_recruiter", "doc_review", parallel_group="before_day1"),
+        S("email_hiring_manager", "role:hr_recruiter", "doc_review", parallel_group="before_day1"),
+        S("email_transport", "role:hr_recruiter", "doc_review", parallel_group="before_day1"),
+        S("doc_review", "role:hr_recruiter", "equipment"),             # + facility tour
+        S("equipment", "role:it_onboarding", "buddy_plan", parallel_group="day1"),
+        S("contract_fingerprint", "role:hr_personnel", "buddy_plan", parallel_group="day1"),
+        S("orientation", "role:hr_training", "buddy_plan", parallel_group="day1"),
+        S("buddy_plan", HM, "kpis", sla_hours=120),
+        S("kpis", "role:hr_od", "training_plan", sla_hours=120),
+        S("training_plan", "role:hr_training", "followup_od", sla_hours=120),
+        S("followup_od", "role:hr_od", "probation_form", parallel_group="month1_2", sla_hours=1440),
+        S("followup_hm", HM, "probation_form", parallel_group="month1_2", sla_hours=1440),
+        S("probation_form", "role:hr_recruiter", "hm_decision"),
+        S("hm_decision", HM, "inform_employee", "decision", "goto:eval_360"),
+        S("eval_360", "role:hr_od", "inform_employee", "decision", "goto:appeal"),
+        S("appeal", "subject_employee", "appeal_decision"),
+        S("appeal_decision", HM, "inform_employee", "decision", "goto:dismissal"),
+        S("inform_employee", HM, "end", end_status="confirmed"),
+        S("dismissal", "role:hr_personnel", "end", end_status="dismissed"),
+    ]},
+    # 2.1 New employee file — subject = the employee, requester = recruitment
+    "p21_employee_file": {"version": 1, "title": "Employee file", "start": "open_file", "steps": [
+        S("open_file", "role:hr_personnel", "master_data", sla_hours=24),
+        S("master_data", "role:hr_personnel", "docs_check"),
+        S("docs_check", "role:hr_personnel", "it_account", on_reject="goto:missing_docs"),
+        S("missing_docs", "subject_employee", "master_data"),
+        S("it_account", "role:it_onboarding", "pm_approval"),
+        S("pm_approval", "role:hr_personnel_manager", "social_insurance", "decision", "goto:master_data"),
+        S("social_insurance", "role:hr_personnel", "end", end_status="activated"),
+    ]},
+    # 2.2 Attendance exception / leave / overtime — subject = the employee
+    "p22_attendance": {"version": 1, "title": "Attendance, leave & overtime", "start": "capture", "steps": [
+        S("capture", "role:hr_ta_officer", "justification", sla_hours=24),   # sets context.exception
+        S("justification", "subject_employee", "manager_review", condition="exception"),
+        S("manager_review", HM, "update_records", "decision", "notify_end", condition="exception"),
+        S("update_records", "role:hr_ta_officer", "overtime", condition="exception"),
+        S("overtime", "role:hr_ta_officer", "close_cycle"),
+        S("close_cycle", "role:hr_ta_officer", "end", end_status="closed"),
+    ]},
+    # 2.3 Monthly payroll — subject = the pay period
+    "p23_payroll": {"version": 1, "title": "Monthly payroll", "start": "calculate", "steps": [
+        S("calculate", "role:payroll_maker", "payroll_manager"),        # gross, deductions, draft
+        S("payroll_manager", "role:payroll_manager", "hr_manager", "decision", "goto:calculate",
+          requires_signature=True),
+        S("hr_manager", "role:hr_manager", "finance_budget", "decision", "goto:calculate",
+          requires_signature=True),
+        S("finance_budget", "role:finance_payroll", "fm_ceo", "decision", "goto:calculate"),
+        S("fm_ceo", "role:factory_manager|ceo", "disburse", "decision", "goto:calculate",
+          requires_signature=True),
+        S("disburse", "role:finance_payroll", "payslips"),
+        S("payslips", "role:payroll_maker", "end", end_status="paid"),
+    ]},
+    # 2.4 Job change — requester = the direct manager, subject = the employee
+    "p24_job_change": {"version": 1, "title": "Job change", "start": "eligibility", "steps": [
+        S("eligibility", "role:hr_personnel", "hr_manager", "decision", "notify_end"),
+        S("hr_manager", "role:hr_manager", "factory_manager", "decision", "goto:eligibility"),
+        S("factory_manager", "role:factory_manager", "update_record", "decision", "goto:hr_manager",
+          condition="above_threshold", requires_signature=True),
+        S("update_record", "role:hr_personnel", "end", end_status="changed"),
+    ]},
+    # 2.5 End of service — subject = the employee
+    "p25_exit": {"version": 1, "title": "End of service", "start": "confirm_lwd", "steps": [
+        S("confirm_lwd", HM, "clearance"),
+        S("clearance", "role:hr_personnel", "notice_deduction"),       # sets context.notice_served
+        S("notice_deduction", "role:finance_payroll", "settlement", condition="not_notice_served"),
+        S("settlement", "role:finance_payroll", "assets_access"),
+        S("assets_access", "role:hr_personnel", "hr_manager"),
+        S("hr_manager", "role:hr_manager", "final_payment", "decision", "goto:settlement"),
+        S("final_payment", "role:payroll_maker", "end", end_status="exit_completed"),
+    ]},
+}
+
+
+def validate(definition):
+    """List of problems (empty = valid): every target exists, every assignee /
+    condition / kind is known, parallel members agree on where they go next,
+    and from every step reachable from the start 'end' can still be reached."""
+    from .workflow import CONDITIONS
+    errs = []
+    steps = {s["key"]: s for s in definition["steps"]}
+    if len(steps) != len(definition["steps"]):
+        errs.append("duplicate step key")
+    if definition.get("start") not in steps:
+        errs.append("start step missing")
+
+    def targets(s):
+        out = [s["on_approve"]]
+        r = s.get("on_reject")
+        if r and r.startswith("goto:"):
+            out.append(r[5:])
+        return out
+
+    for s in steps.values():
+        a = s["assignee"]
+        if not (a in ("requester", "subject_employee", "manager_of:requester", "manager_of:subject")
+                or (a.startswith("role:") and all(a[5:].split("|")))):
+            errs.append(f"{s['key']}: bad assignee {a}")
+        if s["kind"] not in ("task", "decision"):
+            errs.append(f"{s['key']}: bad kind")
+        if s.get("condition") and s["condition"] not in CONDITIONS:
+            errs.append(f"{s['key']}: unknown condition {s['condition']}")
+        r = s.get("on_reject")
+        if r not in (None, "end", "notify_end") and not (r or "").startswith("goto:"):
+            errs.append(f"{s['key']}: bad on_reject {r}")
+        for t in targets(s):
+            if t != "end" and t not in steps:
+                errs.append(f"{s['key']}: target {t} does not exist")
+        g = s.get("parallel_group")
+        if g:
+            nxt = {m["on_approve"] for m in steps.values() if m.get("parallel_group") == g}
+            if len(nxt) != 1:
+                errs.append(f"group {g}: members disagree on on_approve")
+    if errs:
+        return errs
+    seen, todo = set(), [definition["start"]]
+    while todo:
+        k = todo.pop()
+        if k == "end" or k in seen:
+            continue
+        seen.add(k)
+        todo.extend(targets(steps[k]))
+    ends = {"end"}
+    changed = True
+    while changed:                     # fixpoint: steps that can reach 'end'
+        changed = False
+        for k in seen - ends:
+            s = steps[k]
+            # rejects that end the instance are a way out too
+            if any(t in ends for t in targets(s)) or s.get("on_reject") in ("end", "notify_end"):
+                ends.add(k)
+                changed = True
+    errs += [f"{k}: cannot reach end" for k in sorted(seen - ends)]
+    return errs
+
+
+def validate_all():
+    return {k: validate(d) for k, d in PROCESSES.items()}

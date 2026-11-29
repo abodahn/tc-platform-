@@ -255,6 +255,25 @@
   </div>
   {% endif %}
 
+  {# ── HR workflow tasks ── #}
+  {% if hrm_tasks %}
+  <div class="panel">
+    <div class="panel-head">
+      <h3 data-i18n="hrm.mywork.tasks">HR requests waiting for me</h3>
+      <span class="badge-count">{{ hrm_tasks|length }}</span>
+    </div>
+    <div class="panel-pad">
+      {% for t in hrm_tasks %}
+      <a class="row-line" href="{{ url_for('hrm.approvals') }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
+        <span><b data-i18n="hrm.proc.{{ t.process_key }}">{{ t.process_title }}</b> · {{ t.step_key|replace('_', ' ') }}</span>
+        {% if t.due_at %}<span class="tag">{{ t.due_at|lt(16) }}</span>{% endif %}
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
   {# ── Latest unread alerts ── #}
   {% if alerts %}
   <div class="panel">
@@ -342,7 +361,7 @@
 
 </div>
 
-{% if not (wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or preorders_n or prob_pending or alerts or my_prs or my_tickets or my_pm
+{% if not (wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or preorders_n or prob_pending or hrm_tasks or alerts or my_prs or my_tickets or my_pm
            or late_milestones or cmp_caps or cmp_expiring
            or recv_queue or store_issue or po_queue or stuck_postings or pay_queue or agr_queue) %}
 <div class="panel"><div class="panel-pad muted" data-i18n="mywork.empty">

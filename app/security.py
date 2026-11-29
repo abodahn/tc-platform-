@@ -237,6 +237,8 @@ def user_permissions(user):
                 perms |= {p for p in e if isinstance(p, str)}
         except Exception:
             pass
+    if str(user.get("employee_id") or "").strip():
+        perms.add("hrm_self")          # a user linked to an employee gets HR self-service
     return perms
 
 
@@ -280,12 +282,21 @@ from app.probation.constants import (  # noqa: E402
     HR_PERMISSIONS, HR_ROLE_PERMS, HR_ROLE_LABELS)
 from app.accounts.constants import (  # noqa: E402
     USERS_PERMISSIONS, USERS_ROLE_PERMS, USERS_ROLE_LABELS)
+from app.people.constants import (  # noqa: E402
+    PPL_PERMISSIONS, PPL_ROLE_PERMS, PPL_ROLE_LABELS)
+from app.hrm.constants import (  # noqa: E402
+    HRM_PERMISSIONS, HRM_ROLE_PERMS, HRM_ROLE_LABELS, HRM_PERMISSION_LABELS)
 
 _merge_module_rbac(MAINT_PERMISSIONS, MAINT_ROLE_PERMS, MAINT_ROLE_LABELS)
 _merge_module_rbac(PROC_PERMISSIONS, PROC_ROLE_PERMS, PROC_ROLE_LABELS)
 _merge_module_rbac(WH_PERMISSIONS, WH_ROLE_PERMS, WH_ROLE_LABELS)
 _merge_module_rbac(HR_PERMISSIONS, HR_ROLE_PERMS, HR_ROLE_LABELS)
 _merge_module_rbac(USERS_PERMISSIONS, USERS_ROLE_PERMS, USERS_ROLE_LABELS)
+# PPL_ROLE_PERMS was defined but never merged, so only hr_user / executive_viewer
+# (hand-written above) ever held ppl_*. After HR so the probation roles exist.
+_merge_module_rbac(PPL_PERMISSIONS, PPL_ROLE_PERMS, PPL_ROLE_LABELS)
+# After procurement: factory_manager / ceo are reused, not re-created.
+_merge_module_rbac(HRM_PERMISSIONS, HRM_ROLE_PERMS, HRM_ROLE_LABELS)
 
 
 # --- The manufacturing modules' permissions ---------------------------------
@@ -459,6 +470,10 @@ for _p, _d in _MODULE_PERM_DESC.items():
     PERMISSION_DESC.setdefault(_p, _d)
 
 
+for _p, _l in HRM_PERMISSION_LABELS.items():
+    PERMISSION_LABELS.setdefault(_p, _l)
+
+
 def permission_label(p):
     return PERMISSION_LABELS.get(p, p.replace("_", " ").capitalize())
 
@@ -476,6 +491,7 @@ _PERM_GROUPS = [
     ("prob_", "HR / Probation"),
     ("users_", "Accounts / Users"),
     ("ppl_", "HR / Probation"),
+    ("hrm_", "HR / Probation"),
     ("wh_", "Warehouse & Shipping"),
     ("shp_", "Warehouse & Shipping"),
     ("trc_", "Warehouse & Shipping"),

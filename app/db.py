@@ -107,7 +107,7 @@ def _pg_candidates():
 
 # Tables whose primary key is NOT `id` (so we never append RETURNING id).
 _NO_ID_TABLES = {"mnt_settings", "ai_system_settings", "prob_settings", "auth_settings",
-                  "wh_settings", "notification_reads",
+                  "wh_settings", "notification_reads", "hrm_settings",
                   "passkey_challenges"}   # PK is the challenge itself: RETURNING id would fail every burn
 
 
@@ -1396,7 +1396,7 @@ def init_db():
         # whose demo seeds reference orders/material. Each is independently
         # guarded so one failing seed can never abort the rest of boot.
         for _mod in ("plm", "warehouse", "costing", "planning", "cutroom",
-                     "mes", "quality", "wash", "trace", "shipping", "people"):
+                     "mes", "quality", "wash", "trace", "shipping", "people", "hrm"):
             try:
                 _m = __import__(f"app.{_mod}.schema", fromlist=["create_and_seed"])
                 _m.create_and_seed(conn)
