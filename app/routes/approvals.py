@@ -169,6 +169,23 @@ def fastsign_report():
     return render_template("approvals/fastsign.html", active="proc_fastsign", v=v)
 
 
+@bp.route("/savings")
+@bp.route("/savings.xlsx", endpoint="savings_xlsx")
+@login_required
+@permission_required("proc_pay", "proc_admin")
+def savings():
+    """Management only (super admin, procurement admin, finance / CFO level): the
+    money the procurement cycle saved, worked out from what it already stores."""
+    from app.approvals import savings as sav
+    if svc.money_view(_u()) != "full":          # amounts on every row
+        abort(403)
+    v = sav.report(request.args)
+    if request.endpoint == "approvals.savings_xlsx":
+        return send_file(io.BytesIO(sav.xlsx(v)), mimetype=xlsxgen.MIME, as_attachment=True,
+                         download_name="procurement_savings_%s.xlsx" % v["year"])
+    return render_template("approvals/savings.html", active="proc_savings", v=v)
+
+
 @bp.route("/export/<key>.csv")
 @login_required
 @permission_required("proc_view")

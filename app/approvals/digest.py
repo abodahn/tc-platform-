@@ -130,8 +130,9 @@ def _d(v):
     return "—" if v is None else "%.1f" % v
 
 
-def build(lang, data, money, url):
-    """(subject, html, text) for one reader language; `money` adds the approved value."""
+def build(lang, data, money, url, saved=None):
+    """(subject, html, text) for one reader language; `money` adds the approved value,
+    `saved` (EGP, management readers only) the savings tracker's figure for the month."""
     L = lambda en, ar, tr: _i(lang, en, ar, tr)    # noqa: E731
     n2, n4 = sum(s[0] for _, s in data["stuck"]), sum(s[1] for _, s in data["stuck"])
     days = L("days", "يوم", "gün")
@@ -150,6 +151,11 @@ def build(lang, data, money, url):
     if value:   # <bdi>: the figure keeps its order inside an Arabic sentence
         lines[-1] += " · " + value
         html_lines[-1] += f" · <bdi>{escape(value)}</bdi>"
+    if saved is not None:
+        sv = f"{saved:,.0f} EGP"
+        lines.append(L(f"Saved this month: {sv}", f"التوفير هذا الشهر: {sv}", f"Bu ay tasarruf: {sv}"))
+        html_lines.append(escape(L("Saved this month:", "التوفير هذا الشهر:", "Bu ay tasarruf:"))
+                          + f" <bdi>{escape(sv)}</bdi>")
     body = "".join(f'<p style="font-size:16px;margin:0 0 6px"><b>{x}</b></p>' for x in html_lines)
     if data["stuck"]:
         body += _h2(L("Stuck by stage", "المتوقف حسب المرحلة", "Aşamaya göre bekleyen"))
@@ -193,11 +199,21 @@ def send(users, now=None):
     groups = {}
     for u in users:
         if u.get("email") and svc._email_enabled(u.get("notif_prefs")):
-            key = (u.get("lang_pref") or "en", svc.money_view(u) == "full")
+            full = svc.money_view(u) == "full"
+            # the savings line: the savings page's own gate (management, full money view)
+            mgmt = full and svc.user_has_permission(u, ("proc_pay", "proc_admin"))
+            key = (u.get("lang_pref") or "en", full, mgmt)
             groups.setdefault(key, []).append(u["email"])
+    saved = None
+    if any(k[2] for k in groups):
+        try:
+            from app.approvals import savings
+            saved = savings.month_total(now)
+        except Exception:                                    # noqa: BLE001
+            log.warning("savings figure left out of the digest", exc_info=True)
     n = 0
-    for (lang, money), emails in groups.items():
-        subject, html, text = build(lang, data, money, url)
+    for (lang, money, mgmt), emails in groups.items():
+        subject, html, text = build(lang, data, money, url, saved if mgmt else None)
         if send_html_to(emails, subject, html, text):
             n += len(emails)
     return n

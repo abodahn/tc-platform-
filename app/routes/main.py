@@ -1241,6 +1241,15 @@ def search():
                 results.append({"type": "module", "name": _gt(lg, "nav.proc_guide"),
                                 "sub": _gt(lg, "nav.proc_home"),
                                 "url": url_for("approvals.guide")})
+            # The savings tracker: the same gate as its route (management, full money view).
+            if (user_has_permission(user, ("proc_pay", "proc_admin"))
+                    and fuzzy(" ".join(_gt(x, k) for x in ("en", "ar", "tr")
+                                       for k in ("sav.nav", "sav.search_terms")))):
+                from app.approvals import services as _sav_svc
+                if _sav_svc.money_view(user) == "full":
+                    results.append({"type": "module", "name": _gt(lg, "sav.nav"),
+                                    "sub": _gt(lg, "nav.proc_home"),
+                                    "url": url_for("approvals.savings")})
         if user_has_permission(user, "proc_view"):
             from app.approvals import services as _proc_svc
             _all_prs = _proc_svc.sees_all_prs(user)   # a requester finds only their own
