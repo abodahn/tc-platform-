@@ -191,6 +191,11 @@ def main():
                               [{"item": "Gloves", "qty": 2, "unit_price": 100}], requester, submit=True)
                 for i in range(5)]
         prs = [dict(conn.execute("SELECT * FROM pr_requests WHERE id=?", (p,)).fetchone()) for p, _ in made]
+        nd, _ = svc.create_pr({"title": "No department", "department": "", "currency": "EGP"},
+                              [{"item": "Gloves", "qty": 1, "unit_price": 10}], requester, submit=False)
+        good, why = svc.submit_pr(nd, requester)
+        ok("a request without a department cannot be submitted (owner, 2026-11-29)",
+           not good and why == "dept_required", why)
         T.get_db = lambda: Counting(orig())
         try:
             del calls[:]

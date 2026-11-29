@@ -2607,6 +2607,9 @@ def submit_pr(pr_id, user, ip=None):
             return False, "not_found"
         if pr["status"] not in ("draft", "rejected"):
             return False, "not_submittable"
+        # the department is mandatory to submit (owner, 2026-11-29); a draft may wait
+        if not (pr["department"] or "").strip():
+            return False, "dept_required"
         # DOAM §5 — direct materials must name the sales order they are for,
         # before they enter the ladder. Without it the spend has no cost object
         # and the order's margin can never be closed out.

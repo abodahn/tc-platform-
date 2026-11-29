@@ -160,17 +160,17 @@ def main():
         ok("(b) requester sees the approver's rung comment", "zz recounted, three is right" in r_html
            and 'class="sname scomment"' in r_html)
         if first["stage"] in C.WAREHOUSE_STAGES:
-            ok("(c) requester sees the warehouse correction", 'id="prWhRevised"' in r_html
-               and "qty 2 → 3" in r_html)
-            ok("(c) ...but not the last-order price (no money view yet)",
-               "987.5" not in r_html.split('id="prWhRevised"', 1)[-1].split("Approval ladder", 1)[0])
+            ok("(c) requester does NOT see the warehouse correction (super admin only)",
+               'id="prWhRevised"' not in r_html and 'data-i18n="proc.whrev_label"' not in r_html)
+            ok("(c) the super admin sees the warehouse correction", 'id="prWhRevised"' in s_html
+               and "qty 2 → 3" in s_html)
             ok("(c) the super admin does see the price in the correction",
                "last order price" in s_html.split('id="prWhRevised"', 1)[-1].split("Approval ladder", 1)[0])
         conn.execute("UPDATE pr_requests SET requester=? WHERE id=?", (req_ar["username"], pid))
         conn.commit()
         a_html = html(req_ar, page)
-        ok("Arabic requester: RTL page with the warehouse correction, no trail",
-           'dir="rtl"' in a_html and 'id="prWhRevised"' in a_html
+        ok("Arabic requester: RTL page, no warehouse correction, no trail",
+           'dir="rtl"' in a_html and 'id="prWhRevised"' not in a_html
            and 'data-i18n="proc.timeline"' not in a_html)
         # a later submission makes an older send-back history, not a banner
         conn.execute("UPDATE pr_requests SET requester=? WHERE id=?", (req["username"], pid))

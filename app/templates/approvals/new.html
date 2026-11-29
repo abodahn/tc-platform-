@@ -162,8 +162,8 @@
         <div class="field"><label data-i18n="proc.cc_l">Cost centre</label>
           <input name="cost_center" autocomplete="off" value="{{ prefill.cost_center or '' }}" placeholder="For MRO, facility, IT and utilities"></div>
         {% endif %}
-        <div class="field"><label data-i18n="proc.dept_l">Department</label>
-          <select name="department" id="deptSel">
+        <div class="field"><label data-i18n="proc.dept_l">Department</label> <span style="color:var(--crit)" aria-hidden="true">*</span>
+          <select name="department" id="deptSel" required>
             <option value=""></option>
             {% for d in departments %}<option value="{{ d }}" {{ 'selected' if prefill.department==d }}>{{ d }}</option>{% endfor %}
             {% if prefill.department and prefill.department not in departments %}<option value="{{ prefill.department }}" selected>{{ prefill.department }}</option>{% endif %}
@@ -265,7 +265,7 @@
 
   <div class="flex gap wrap mt-4 sticky-actions">
     <button class="btn btn-primary" type="submit" data-advance name="action" value="submit" data-i18n="proc.submit">Submit for approval</button>
-    <button class="btn btn-ghost" type="submit" name="action" value="draft" data-i18n="proc.save_draft">Save as draft</button>
+    <button class="btn btn-ghost" type="submit" name="action" value="draft" formnovalidate data-i18n="proc.save_draft">Save as draft</button>
   </div>
 </form>
 

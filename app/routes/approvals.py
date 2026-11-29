@@ -1320,7 +1320,7 @@ def _submit_error(msg):
     ui = svc.labels((_u() or {}).get("lang_pref") or "en")["ui"]
     if msg == "no_eligible_approver":
         return ui["esc_blocked_flash"]
-    if msg in ("cost_object_required", "so_unknown", "so_closed",
+    if msg in ("dept_required", "cost_object_required", "so_unknown", "so_closed",
                "fc_unknown", "fc_expired", "fc_unapproved"):
         return ui[msg + "_flash"]
     return f"Could not submit ({msg})."
@@ -1575,6 +1575,7 @@ def detail(pr_id):
     reasons = svc.pr_reasons(bundle["events"], pr, show_commercial, bundle["steps"])
     if (user or {}).get("role") != "super_admin":
         bundle["events"] = []
+        reasons["wh_revised"] = []   # "Revised by the warehouse": super admin only (owner, 2026-11-29)
     # "Where is my request?" — a broken estimate must never cost the page.
     try:
         trk = (_track.tracker(pr, bundle["steps"])      # super admin only, for now

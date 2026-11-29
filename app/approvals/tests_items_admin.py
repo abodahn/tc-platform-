@@ -77,6 +77,18 @@ def run():
     html = r.get_data(as_text=True)
     chk("and the existing item is listed", "EXIST-1" in html)
     chk("the screen offers an add form", "items.add" in html or "Add an item" in html)
+    # cost: Purchasing and management only (owner, 2026-11-29)
+    chk("the store does NOT see the cost column or value",
+        "250.00" not in html and 'data-lv-col="cost"' not in html
+        and "data-lv-group-priced" not in html)
+    with app.app_context():
+        from app.db import get_db
+        conn = get_db()
+        buyer_id = conn.execute("SELECT id FROM users WHERE username='st_buyer'").fetchone()["id"]
+        conn.close()
+    html_sa = client_as("st_buyer", "purchasing_manager", buyer_id).get("/procurement/items").get_data(as_text=True)
+    chk("Purchasing sees the cost", "250.00" in html_sa
+        and 'data-lv-col="cost"' in html_sa)
 
     print("\nand somebody with no catalogue right cannot")
     c_req = client_as("st_req", "production_manager", 3)

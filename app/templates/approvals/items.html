@@ -67,15 +67,18 @@
           page of results only (60), the same rows as the table. A unit cost is not
           a total, so no row carries data-lv-amount. -#}
       <table class="tbl" data-lv-key="proc-catalogue"
-             data-lv-groups="cat|Category|items.category,unit|Unit|items.unit,priced|Pricing|lv.g.pricing"
-             data-lv-order="unpriced,priced,retired" data-lv-open="unpriced" data-lv-collapsed="retired">
+             {#- cost and the priced/unpriced split: Purchasing and management only (owner, 2026-11-29) -#}
+             {% if can_cost %}data-lv-groups="cat|Category|items.category,unit|Unit|items.unit,priced|Pricing|lv.g.pricing"
+             data-lv-order="unpriced,priced,retired" data-lv-open="unpriced"
+             {% else %}data-lv-groups="cat|Category|items.category,unit|Unit|items.unit"
+             data-lv-order="active,retired" data-lv-open="active"{% endif %} data-lv-collapsed="retired">
         <thead>
           <tr>
             <th data-i18n="items.code" data-lv-col="code">Code</th>
             <th data-i18n="items.name" data-lv-col="name">Name</th>
             <th data-i18n="items.unit" data-lv-col="unit">Unit</th>
             <th data-i18n="items.category" data-lv-col="cat">Category</th>
-            <th data-i18n="items.cost" data-lv-col="cost">Cost</th>
+            {% if can_cost %}<th data-i18n="items.cost" data-lv-col="cost">Cost</th>{% endif %}
             <th data-i18n="items.updated" data-lv-col="updated">Last change</th>
             <th data-lv-col="actions"></th>
           </tr>
@@ -84,10 +87,11 @@
           {% for r in rows %}
           {% set catn = r.category_name or r.category_code %}
           {% set st = lvv('retired', 'Retired', 'items.retired') if not r.active
-                      else (lvv('priced', 'Priced', 'lv.b.priced') if r.has_cost
+                      else (lvv('active', 'Active', 'admin.active') if not can_cost
+                      else lvv('priced', 'Priced', 'lv.b.priced') if r.has_cost
                       else lvv('unpriced', 'Not priced', 'lv.b.not_priced')) %}
           <tr {% if not r.active %}style="opacity:.55"{% endif %}
-              data-lv-board="{{ st }}" data-lv-group-priced="{{ st }}"
+              data-lv-board="{{ st }}"{% if can_cost %} data-lv-group-priced="{{ st }}"{% endif %}
               data-lv-group-cat="{{ lvv(catn or 'none', catn, '' if catn else 'lv.no_category') }}"
               data-lv-group-unit="{{ lvv(r.unit or 'none', r.unit, '' if r.unit else 'lv.no_unit') }}"
               data-lv-href="{{ url_for('approvals.items', q=q, cat=cat, active=active_filter, page=page, edit=r.id) }}#edit">
@@ -97,10 +101,10 @@
             <td>{{ r.unit or '—' }}</td>
             <td data-lv-card>{{ catn or '—' }}</td>
             {#- Cost is SHOWN, never edited here: value enters at the pricing gate. -#}
-            <td style="text-align:right;font-variant-numeric:tabular-nums">
+            {% if can_cost %}<td style="text-align:right;font-variant-numeric:tabular-nums">
               {% if r.has_cost %}{{ "{:,.2f}".format(r.cost_price or 0) }}
               {% else %}<span class="muted" data-i18n="items.no_cost">not priced</span>{% endif %}
-            </td>
+            </td>{% endif %}
             <td class="muted" style="font-size:12.5px">
               {{ (r.updated_at or '')[:10] }}{% if r.updated_by %}<br>{{ r.updated_by }}{% endif %}
             </td>
@@ -180,11 +184,11 @@
                  value="{{ editing.category_name if editing else '' }}">
           <datalist id="catList">{% for c in cats %}<option value="{{ c }}"></option>{% endfor %}</datalist>
         </div>
-        <div>
+        {% if can_cost %}<div>
           <label data-i18n="items.cost">Cost</label>
           <input value="{% if editing and editing.has_cost %}{{ '{:,.2f}'.format(editing.cost_price or 0) }}{% endif %}"
                  disabled data-i18n-ph="items.cost_locked" placeholder="Set at the pricing gate">
-        </div>
+        </div>{% endif %}
       </div>
       <div class="mt-3">
         <button class="btn btn-primary" type="submit"

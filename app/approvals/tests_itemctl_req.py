@@ -233,7 +233,10 @@ with app.app_context():
     a = raise_pr(chemreq, "Production", title="a-prod")
     ok("listed, Production: chemicals rung before the manager",
        stages(a)[:3] == HEAD and ics(a) == [CH])
-    ok("listed, no department: chemicals rung", ics(raise_pr(chemreq, "", title="a-nodept")) == [CH])
+    nd = raise_pr(chemreq, "", title="a-nodept")
+    ok("no department: not submitted at all (department is mandatory, 2026-11-29)",
+       ics(nd) == [] and conn.execute("SELECT status FROM pr_requests WHERE id=?",
+                                      (nd,)).fetchone()["status"] == "draft")
     ok("listed AND a CHM line: still exactly one chemicals rung",
        ics(raise_pr(chemreq, "Production", chm=True, title="a-chm")) == [CH])
     ok("not listed: unchanged (no rung)", not ics(raise_pr(req, "Production", title="a-other")))

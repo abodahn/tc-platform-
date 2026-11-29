@@ -341,7 +341,11 @@ def main():
         # item master (proc_catalogue): the store and Purchasing; no amounts in any view
         views_ok("proc-catalogue", "/procurement/items?q=LV", "lv.keeper")
         views_ok("proc-catalogue", "/procurement/items?active=all", "lv.buyer")
-        ch = GET("lv.keeper", "/procurement/items?q=LV").get_data(as_text=True)
+        kh = GET("lv.keeper", "/procurement/items?q=LV").get_data(as_text=True)
+        ok("items: the store sees no cost, no priced split (Purchasing + management only)",
+           "12.50" not in kh and 'data-lv-col="cost"' not in kh and "data-lv-group-priced" not in kh
+           and any('data-lv-board="active|' in t for t in trs(kh)))
+        ch = GET("lv.buyer", "/procurement/items?q=LV").get_data(as_text=True)
         ok("items: board priced / not priced, grouped by category / unit / pricing",
            any('data-lv-board="priced|' in t and 'data-lv-group-cat="LV Spares|' in t for t in trs(ch))
            and any('data-lv-board="unpriced|' in t and 'data-lv-group-priced="unpriced|' in t for t in trs(ch)),

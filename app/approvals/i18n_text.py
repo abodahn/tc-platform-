@@ -934,6 +934,8 @@ UI = {
         # "pick one from the lists" without naming the boxes, and never mentioned
         # the third answer, the cost centre, which is the right one for
         # maintenance, IT, facility and utility spend.
+        "dept_required_flash":
+            "Not sent yet — choose the department this request is for, then submit again.",
         "cost_object_required_flash":
             "Not sent yet — this request needs one more thing. It buys direct "
             "materials (fabric, yarn, trims, thread, labels, packaging, wash or "
@@ -1075,6 +1077,8 @@ UI = {
                              "الدور متفرّغ للتوقيع بدلًا منك. وقد أُبلِغ مسؤولو المشتريات "
                              "— المطلوب تفويض أو إضافة شخص ثانٍ لهذا الدور أو تدخّل من "
                              "مسؤول.",
+        "dept_required_flash":
+            "لم يُرسَل بعد — اختر القسم الخاص بهذا الطلب ثم أرسله مرة أخرى.",
         "cost_object_required_flash":
             "لم يُرسَل بعد — ينقص هذا الطلب شيء واحد. فهو يشتري خامات إنتاج "
             "مباشرة (أقمشة أو خيوط أو إكسسوارات أو ليبل أو مواد تغليف أو غسيل "
@@ -1210,6 +1214,8 @@ UI = {
                              "yerine imzalayabilecek uygun kimse yok. Satın Alma "
                              "yöneticileri bilgilendirildi — bir vekâlet, rolü taşıyan "
                              "ikinci bir kişi ya da yönetici müdahalesi gerekiyor.",
+        "dept_required_flash":
+            "Henüz gönderilmedi — bu talebin ait olduğu departmanı seçin ve tekrar gönderin.",
         "cost_object_required_flash":
             "Henüz gönderilmedi — bu talepte bir şey eksik. Doğrudan üretim malzemesi satın alıyor (kumaş, iplik, aksesuar, etiket, ambalaj, yıkama veya baskı), bu yüzden maliyetin hangi işe ait olduğunu belirtmesi gerekir. Talepte şu üçünden YALNIZCA birini doldurup tekrar gönderin — Satış siparişi: bunun ait olduğu müşteri siparişi. Onaylı tahmin: onaylanmış bir sipariş öncesinde alım yapıyorsanız. Masraf merkezi: bu aslında bakım, BT, tesis veya işletme gideriyse ve bir müşteri siparişi için değilse.",
         "so_unknown_flash":
