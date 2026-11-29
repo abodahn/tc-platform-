@@ -60,8 +60,8 @@ def main():
     def sign(h, seq, stage, action="sign", key=None):
         return {"t": T(h), "seq": seq, "stage": stage, "action": action, "key": key or (seq, stage, h)}
 
-    def mark(h, action):
-        return {"t": T(h), "action": action}
+    def mark(h, action, detail=""):
+        return {"t": T(h), "action": action, "detail": detail}
 
     print("\n--- 1. the wait timeline on fixtures ------------------------------")
     pr = {"status": "approved", "current_seq": 3, "submitted_at": None}
@@ -94,10 +94,56 @@ def main():
     ok("legacy row with no trail: its own activated_at (5h)", round(w[0]["hours"]) == 5, w[0]["hours"])
     w = B._waits(dict(pr, submitted_at=T(100).strftime(TS)), [sign(90, 1, "warehouse")], [], {})
     ok("no trail, no activated_at: from submitted_at (10h)", round(w[0]["hours"]) == 10)
+    from app.approvals import constants as C
+    lad = {1: {"warehouse"}, 2: {"purchasing"}, 3: {"finance"}}
+    w = B._waits(dict(pr, id=1), [sign(90, 1, "warehouse"), sign(80, 2, "purchasing"),
+                                  sign(50, 2, "purchasing"), sign(40, 3, "finance")],
+                 [mark(100, "submitted"),
+                  mark(60, "sent_back", "Sent back from %s to %s — fix the spec"
+                       % (C.stage_label("finance"), C.stage_label("purchasing")))], {}, lad)
+    fin = [x for x in w if x["stage"] == "finance"]
+    ok("send-back: the sender's wait counts too (finance 20h + 10h = 30h, 2 waits)",
+       len(fin) == 2 and round(sum(x["hours"] for x in fin)) == 30
+       and fin[0]["action"] == "sent_back" and fin[0]["user"] == "",
+       [(x["stage"], x["action"], x["hours"]) for x in w])
+    w = B._waits(dict(pr, id=1, status="cancelled"), [sign(90, 1, "warehouse")],
+                 [mark(100, "submitted"), mark(70, "cancelled", "x")], {}, lad)
+    ok("cancel: the open rung's 20h is a wait of that rung",
+       [(x["stage"], round(x["hours"])) for x in w] == [("warehouse", 10), ("purchasing", 20)],
+       [(x["stage"], x["hours"]) for x in w])
+    ic = C.ITEM_CONTROL_STAGE
+    w = B._waits(dict(pr, id=1), [sign(95, 1, "warehouse"), sign(60, 2, ic), sign(50, 3, "warehouse_manager")],
+                 [mark(100, "submitted"), mark(70, "item_control_added",
+                                               "Item control ...; the request now waits for their signature.")],
+                 {}, {1: {"warehouse"}, 2: {ic}, 3: {"warehouse_manager"}})
+    ok("item control put in front of the live rung: IC 10h, WHM 25h + 10h = 35h",
+       [(x["stage"], round(x["hours"])) for x in w] == [("warehouse", 5), (ic, 10), ("warehouse_manager", 35)],
+       [(x["stage"], x["hours"]) for x in w])
+    w = B._waits(dict(pr, id=1), [sign(95, 1, "warehouse"), sign(80, 2, "finance"), sign(60, 2, "finance"),
+                                  sign(50, 2, "cfo")],
+                 [mark(100, "submitted"), mark(70, "signatures_recollected", "x")], {},
+                 {1: {"warehouse"}, 2: {"finance", "cfo"}})
+    ok("recollection of a co-signer on the live rung: the rung keeps waiting (cfo 45h)",
+       round(w[-1]["hours"]) == 45 and w[-1]["stage"] == "cfo", [(x["stage"], x["hours"]) for x in w])
+    w = B._waits(dict(pr, id=1), [sign(95, 1, "warehouse"), sign(80, 2, "finance"), sign(60, 2, "finance"),
+                                  sign(50, 3, "cfo")],
+                 [mark(100, "submitted"), mark(70, "signatures_recollected", "x")], {},
+                 {1: {"warehouse"}, 2: {"finance"}, 3: {"cfo"}})
+    ok("recollection below the live rung: it re-lands (finance re-sign 10h, cfo 10h)",
+       [round(x["hours"]) for x in w] == [5, 15, 10, 10], [(x["stage"], x["hours"]) for x in w])
     f, t = B.period({}, NOW)
     ok("default period = last 90 days ending today", (t - f).days == 89 and t == NOW.date())
     f, t = B.period({"from": "2020-01-01", "to": "2030-01-01"}, NOW)
     ok("period: never past today, at most 400 days", t == NOW.date() and (t - f).days == 399)
+    for bad in ({"to": "0001-01-01"}, {"to": "0001-01-05"}, {"from": "9999-12-31"},
+                {"from": "0001-01-01", "to": "9999-12-31"}, {"from": "2027-06-01"}):
+        try:
+            f, t = B.period(bad, NOW)
+            B.datetime(t.year, t.month, t.day) + timedelta(days=1)
+            good = f <= t <= NOW.date() and f.year >= 2000
+        except (OverflowError, ValueError) as e:
+            good, f, t = False, e, None
+        ok("period %s: no crash, ends no later than today" % bad, good, (f, t))
     ok("hours(): 7.5 / 31 / —", (B.hours(7.46), B.hours(31.4), B.hours(None)) == ("7.5", "31", "—"))
 
     with app.app_context():
@@ -229,8 +275,21 @@ def main():
         ok("a past period: only the old sign, and no open waits in the distribution",
            old["n"] == 1 and old["stages"][0]["key"] == "warehouse", old["n"])
         ss = B.slowest_stage(conn)
-        ok("slowest_stage(): finance, median 80h over the last 7 days (A 100h + B 60h open)",
-           ss is not None and ss[0] == "finance" and round(ss[1]) == 80, ss)
+        ok("slowest_stage(): finance 100h — waits that ENDED this week only (B's open 60h is not one)",
+           ss is not None and ss[0] == "finance" and round(ss[1]) == 100, ss)
+        # a request idle on the CEO rung for 60 days must not become "this week's slowest stage"
+        z = mkpr("BN-Z", "pending", "Sewing", "normal", 1, 24 * 60)
+        step(z, 1, "ceo", "pending", 24 * 60)
+        conn.commit()
+        ss = B.slowest_stage(conn)
+        ok("slowest_stage(): a stale open request does not win the digest line", ss and ss[0] != "ceo", ss)
+        conn.execute("DELETE FROM pr_steps WHERE pr_id=?", (z,))
+        conn.execute("DELETE FROM pr_events WHERE pr_id=?", (z,))
+        conn.execute("DELETE FROM pr_requests WHERE id=?", (z,))
+        conn.commit()
+        empty = B.report({"from": (real - timedelta(days=120)).date().isoformat(),
+                          "to": (real - timedelta(days=110)).date().isoformat()})
+        ok("an empty past period: no completed waits in it", empty["n"] == 0, empty["n"])
 
         print("\n--- 3. query budget ----------------------------------------------")
         calls = []
@@ -267,8 +326,26 @@ def main():
         html = r.get_data(as_text=True)
         ok("proc_admin: 200, no per-person table", r.status_code == 200 and "proc-bn-people" not in html)
         ok("page: headline, stage table, trend, slowest link",
-           "bn.where" in html and 'data-lv-key="proc-bn-stages"' in html and "bn-bars" in html
+           "bn.where" in html and "bn-stat" in html and "bn-bars" in html
            and "/procurement/pr/%d" % a in html)
+        ok("one view switcher only (Slowest): the aggregate tables do not share ?view",
+           html.count("data-lv-bar=") == 1 and html.count("data-lv-key=") == 1
+           and 'data-lv-bar="proc-bn-slow"' in html)
+        ok("hour unit is translatable, no bare ' h<'", 'data-i18n="track.hours"' in html
+           and " h</bdi>" not in html)
+        ok("trend: row LTR like the axis, per-week values for screen readers",
+           'class="bn-tr" dir="ltr"' in html and 'class="sr-only"' in html)
+        r = GET(pa, "/procurement/bottlenecks?to=0001-01-05")
+        ok("?to=0001-01-05: 200, not a 500", r.status_code == 200, r.status_code)
+        r = GET(pa, "/procurement/bottlenecks.xlsx?from=9999-12-31")
+        ok("Excel ?from=9999-12-31: 200, not a 500", r.status_code == 200, r.status_code)
+        conn.execute("UPDATE pr_requests SET is_active=0")     # nothing open, nothing signed
+        conn.commit()
+        eh = GET(pa, "/procurement/bottlenecks").get_data(as_text=True)
+        conn.execute("UPDATE pr_requests SET is_active=1")
+        conn.commit()
+        ok("empty period: one empty state, no KPIs or empty tables",
+           'data-i18n="bn.empty"' in eh and "bn.none" not in eh and 'class="kpi' not in eh)
         ok("page carries no money", "data-lv-amount" not in html)
         ok("sidebar: Bottlenecks for proc_admin", 'data-navkey="proc_bottleneck"' in html)
         r = GET(pa_ar, "/procurement/bottlenecks")
@@ -298,6 +375,10 @@ def main():
         hits = GET(pa, "/search?q=bottleneck").get_json() or {}
         ok("global search finds the page for proc_admin",
            any(x.get("url") == "/procurement/bottlenecks" for x in hits.get("results", [])), hits)
+        hits = GET(pa_ar, "/search?q=" + "اختناقات").get_json() or {}
+        hit = [x for x in hits.get("results", []) if x.get("url") == "/procurement/bottlenecks"]
+        ok("global search result is in the reader's language (Arabic)",
+           hit and re.search("[؀-ۿ]", hit[0]["name"]) and re.search("[؀-ۿ]", hit[0]["sub"]), hit)
         hits = GET(req, "/search?q=bottleneck").get_json() or {}
         ok("... and not for a requester",
            not any(x.get("url") == "/procurement/bottlenecks" for x in hits.get("results", [])))
@@ -310,7 +391,7 @@ def main():
         _s, html_en, text_en = D.build("en", data, False, None, bottleneck=True)
         from app.approvals.reminder_emails import stage_name
         ok("EN line for the report's readers",
-           "Slowest stage this week: %s, median 80 h" % stage_name("finance", "en") in text_en,
+           "Slowest stage this week: %s, median 100 h" % stage_name("finance", "en") in text_en,
            text_en[:300])
         _s, html_ar, _t = D.build("ar", data, True, None, bottleneck=True)
         ok("AR line", "أبطأ مرحلة هذا الأسبوع" in html_ar)
@@ -326,11 +407,13 @@ def main():
     tpl = (REPO / "app/templates/approvals/bottleneck.html").read_text(encoding="utf-8")
     used = set(re.findall(r'data-i18n="([a-z][\w.]*)"', tpl)) | {"bn.nav", "bn.role", "bn.role_note",
                                                                "bn.person", "bn.person_note"}
-    used |= {"bn.p." + p for p in B._PRIO}
+    used |= {"bn.p." + p for p in B._PRIO} | {"bn.d", "bn.d1", "bn.d2", "bn.d11"}
     missing = [(l, k) for l in dicts for k in used if k not in dicts[l]]
     ok("every key the page uses exists in EN / AR / TR", not missing, missing[:5])
     bn = [k for k in dicts["en"] if k.startswith("bn.")]
     ok("bn.* keys translated (AR differs from EN)", all(dicts["ar"][k] != dicts["en"][k] for k in bn))
+    ok("Arabic day counts agree with the number (يومين / أيام)",
+       dicts["ar"]["bn.d2"] == "يومين" and dicts["ar"]["bn.d"] == "أيام")
     raw = (REPO / "app/static/i18n/en.json").read_bytes()
     ok("i18n JSON stays CRLF", b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""))
 

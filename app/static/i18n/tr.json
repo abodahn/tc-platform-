@@ -5655,7 +5655,7 @@
   "bn.last90": "Son 90 gün",
   "bn.method": "Bir basamağın masaya geldiği andan imzasına kadar takvim saati. Taslak ve beklemeye alınma süresi sayılmaz; her geri gönderme yeni bir bekleme başlatır.",
   "bn.bands": "Sarı / kırmızı:",
-  "bn.days_on_rung": "gün bir basamakta (İş Akışı ve Yönetişim ayarları).",
+  "bn.days_on_rung": "bir basamakta (İş Akışı ve Yönetişim ayarları).",
   "bn.where": "Talepler en çok nerede bekliyor",
   "bn.h_total": "saat toplam bekleme",
   "bn.of_all": "tüm beklemenin",
@@ -5686,5 +5686,11 @@
   "bn.p.normal": "Normal",
   "bn.slowest": "En yavaş talepler",
   "bn.longest_at": "En uzun bekleme",
-  "bn.d": "g"
+  "bn.d": "g",
+  "bn.d1": "1 g",
+  "bn.d2": "2 g",
+  "bn.d11": "g",
+  "bn.empty": "Bu dönemde imza beklenmedi ve şu an bekleyen talep yok.",
+  "bn.empty_hint": "Daha geniş bir tarih aralığı deneyin.",
+  "bn.latest": "son hafta"
 }

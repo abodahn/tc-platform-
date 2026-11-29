@@ -5655,7 +5655,7 @@
   "bn.last90": "Last 90 days",
   "bn.method": "Calendar hours from the moment a rung lands on a desk to its signature. Draft and on-hold time are not counted; every send-back starts a new wait.",
   "bn.bands": "Amber / red:",
-  "bn.days_on_rung": "days on a rung (Workflow & Governance settings).",
+  "bn.days_on_rung": "on a rung (Workflow & Governance settings).",
   "bn.where": "Where requests wait most",
   "bn.h_total": "hours waited in total",
   "bn.of_all": "of all waiting",
@@ -5686,5 +5686,11 @@
   "bn.p.normal": "Normal",
   "bn.slowest": "Slowest requests",
   "bn.longest_at": "Longest at",
-  "bn.d": "d"
+  "bn.d": "d",
+  "bn.d1": "1 d",
+  "bn.d2": "2 d",
+  "bn.d11": "d",
+  "bn.empty": "Nothing was waited on in this period and nothing is waiting now.",
+  "bn.empty_hint": "Try a wider date range.",
+  "bn.latest": "latest week"
 }

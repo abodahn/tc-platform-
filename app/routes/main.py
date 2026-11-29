@@ -1244,8 +1244,10 @@ def search():
         if user_has_permission(user, "proc_admin"):
             from app.approvals.bottleneck import SEARCH_TERMS as _bn_terms
             if fuzzy(_bn_terms):
-                results.append({"type": "module", "name": "Approval bottlenecks",
-                                "sub": "Procurement", "url": url_for("proc_bottleneck.index")})
+                lg = user.get("lang_pref") or "en"
+                from app.approvals.guide import t as _gt
+                results.append({"type": "module", "name": _gt(lg, "bn.title"),
+                                "sub": _gt(lg, "nav.proc_home"), "url": url_for("proc_bottleneck.index")})
         if user_has_permission(user, "proc_view"):
             from app.approvals import services as _proc_svc
             _all_prs = _proc_svc.sees_all_prs(user)   # a requester finds only their own

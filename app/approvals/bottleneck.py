@@ -15,14 +15,23 @@ rejection deletes every row, and a resume restarts activated_at. So completed
 waits are rebuilt per request from the immutable trails, in time order:
   * pr_sign_events (seq < 1000 — porev uses 1000+ for PO revisions): every
     signature / rejection ever given = the END of one wait;
-  * pr_events 'submitted' / 'sent_back' / 'signatures_recollected': a rung
-    (re)lands -> the clock restarts; 'held' stops it, 'resumed' restarts it
-    (the pre-hold part is kept, the held time is not) — so on-hold time and
-    draft time (before 'submitted') are never counted, and every send-back loop
-    is its own wait;
-  * a sign closes its rung when the NEXT sign is on another rung (or, for the
-    last one, the request has moved on) — so parallel signers on one rung each
-    wait from when the rung opened.
+  * pr_events 'submitted' / 'sent_back': a rung (re)lands -> the clock
+    restarts; 'held' stops it, 'resumed' restarts it (the pre-hold part is
+    kept, the held time is not) — so on-hold time and draft time (before
+    'submitted') are never counted, and every send-back loop is its own wait.
+    A send-back (or a cancel) also ENDS the sender's wait: that one counts too
+    (stage from the "Sent back from X" detail), with no signer;
+  * 'signatures_recollected' restarts the clock only when it drops the request
+    BELOW the live rung (the next sign is on a lower rung); a co-signer
+    withdrawn on the live rung leaves the rung's clock running (that co-signer's
+    re-sign is then measured from when the rung opened);
+  * 'item_control_added' that becomes the current rung ("now waits for their
+    signature"): the displaced rung's wait so far is parked and resumes after
+    the Item control signature, so each rung keeps its own hours;
+  * a sign closes its rung when every stage pr_steps lists on that seq has
+    signed, or the NEXT sign is on another rung (or, for the last one, the
+    request has moved on) — so parallel signers on one rung each wait from
+    when the rung opened.
 pr_steps rows signed before pr_sign_events existed (no matching event) join the
 same timeline as signs. A wait with no start in the trail (legacy request) falls
 back to the row's activated_at, else the request's submitted_at.
@@ -31,6 +40,8 @@ OPEN waits (the rung a pending request is on right now) come straight from
 pr_steps.activated_at -> now, or -> held_at while it is on hold (the clock is
 stopped). A resume restarts activated_at, so the pre-hold part of an open,
 resumed rung is not in that figure.
+
+A wait reopened by a stock-issue reversal is not a clock event (rare).
 
 COST. Five queries for the whole report, whatever the period: requests, sign
 events (+ signer role via a users join), trail markers, steps, the two aging knobs.
@@ -55,8 +66,9 @@ SLOWEST_N = 10
 TREND_STAGES = 6
 _TS = "%Y-%m-%d %H:%M:%S"
 _SIGN_SEQ_MAX = 1000                        # porev.py: PO revision signs are 1000+
-_RESET = ("submitted", "sent_back", "signatures_recollected")
-_MARKS = _RESET + ("held", "resumed")
+_MARKS = ("submitted", "sent_back", "signatures_recollected", "held", "resumed",
+          "item_control_added", "cancelled")
+_FLOOR = date(2000, 1, 1)                   # ?from / ?to below this are typos (and overflow)
 _PRIO = ("top_urgent", "urgent", "normal")
 # Global search (routes/main.py search()), every reader language.
 SEARCH_TERMS = ("approval bottlenecks bottleneck slowest stage time in stage waiting "
@@ -66,6 +78,8 @@ SEARCH_TERMS = ("approval bottlenecks bottleneck slowest stage time in stage wai
 # Requests the period touches: a wait ended in it, or one is open now.
 _REL = ("SELECT pr_id FROM pr_sign_events WHERE created_at >= ? AND created_at < ? AND seq < %d "
         "UNION SELECT pr_id FROM pr_steps WHERE acted_at >= ? AND acted_at < ? "
+        "UNION SELECT pr_id FROM pr_events WHERE action IN ('sent_back', 'cancelled') "
+        "AND created_at >= ? AND created_at < ? "
         "UNION SELECT id FROM pr_requests WHERE status = 'pending'" % _SIGN_SEQ_MAX)
 
 
@@ -91,25 +105,58 @@ def period(args, now):
     """(from_date, to_date) from ?from=&to=, default the last 90 days, at most 400."""
     args = args or {}
     today = now.date()
-    to = min(_day(args.get("to"), today), today)
-    frm = _day(args.get("from"), to - timedelta(days=DEFAULT_DAYS - 1))
-    if frm > to:
+    to = min(max(_day(args.get("to"), today), _FLOOR), today)
+    frm = _day(args.get("from"), None)
+    frm = to - timedelta(days=DEFAULT_DAYS - 1) if frm is None else min(max(frm, _FLOOR), today)
+    if frm > to:                                # both already within [_FLOOR, today]
         frm, to = to, frm
-    frm = max(frm, to - timedelta(days=MAX_DAYS - 1))
+    frm = max(frm, to - timedelta(days=MAX_DAYS - 1), _FLOOR)
     return frm, to
 
 
-def _waits(pr, signs, marks, legacy_start):
-    """Completed waits of one request, rebuilt from its trail (see module doc)."""
+def _sender(detail, stages):
+    """The stage a send-back came FROM, read off "Sent back from <label> to ..."."""
+    d = detail or ""
+    hit = [st for st in stages if d.startswith("Sent back from %s to " % C.stage_label(st))]
+    return max(hit, key=lambda st: len(C.stage_label(st))) if hit else None
+
+
+def _waits(pr, signs, marks, legacy_start, rungs=None):
+    """Completed waits of one request, rebuilt from its trail (see module doc).
+    `rungs`: {seq: {stage, ...}} from the request's pr_steps."""
+    rungs = rungs or {}
+    seqs = sorted(rungs)
+    stages = set().union(*rungs.values()) if rungs else set()
     evs = sorted([(s["t"], 0, i, "sign", s) for i, s in enumerate(signs)]
-                 + [(m["t"], 1, i, m["action"], None) for i, m in enumerate(marks)],
+                 + [(m["t"], 1, i, m["action"], m) for i, m in enumerate(marks)],
                  key=lambda e: e[:3])
-    sign_pos = [k for k, e in enumerate(evs) if e[3] == "sign"]
-    nxt = {sign_pos[j]: evs[sign_pos[j + 1]][4]["seq"] for j in range(len(sign_pos) - 1)}
-    start, accum, running, out = None, 0.0, False, []
+    nseq, upcoming = [None] * len(evs), None    # seq of the next sign after each event
+    for k in range(len(evs) - 1, -1, -1):
+        nseq[k] = upcoming
+        if evs[k][3] == "sign":
+            upcoming = evs[k][4]["seq"]
+    start, accum, running, live, got, carry, out = None, 0.0, False, None, set(), 0.0, []
     for k, (t, _o, _i, act, s) in enumerate(evs):
-        if act in _RESET:
-            start, accum, running = t, 0.0, True
+        if act == "submitted":
+            start, accum, running, live, got, carry = t, 0.0, True, (seqs[0] if seqs else None), set(), 0.0
+        elif act in ("sent_back", "cancelled"):
+            st = _sender(s.get("detail"), stages) if act == "sent_back" else None
+            st = st or min(rungs.get(live) or [""])
+            if running and start and st:        # the sender's (or cancelled rung's) wait ends here
+                out.append({"t": t, "key": None, "pr_id": pr.get("id"), "seq": live, "stage": st,
+                            "action": act, "user": "", "name": "", "role": "",
+                            "hours": accum + _h(start, t)})
+            if act == "sent_back":
+                start, accum, running, live, got, carry = t, 0.0, True, None, set(), 0.0
+            else:
+                start, accum, running = None, 0.0, False
+        elif act == "signatures_recollected":
+            n = nseq[k]
+            if live is None or n is None or n < live:   # dropped below the live rung: it re-lands
+                start, accum, running, live, got, carry = t, 0.0, True, n, set(), 0.0
+        elif act == "item_control_added":
+            if "now waits for their signature" in (s.get("detail") or "") and running and start:
+                carry, start, accum = accum + _h(start, t), t, 0.0
         elif act == "held":
             if running and start:
                 accum += _h(start, t)
@@ -121,16 +168,26 @@ def _waits(pr, signs, marks, legacy_start):
                 start = legacy_start.get(s["key"]) or _parse(pr.get("submitted_at")) or t
                 running = True
             out.append(dict(s, hours=accum + (_h(start, t) if running else 0.0)))
-            after = nxt.get(k, pr.get("current_seq") if pr.get("status") == "pending" else None)
             if s["action"] == "reject":         # back with the requester: no clock till resubmit
-                start, accum, running = None, 0.0, False
-            elif after != s["seq"]:             # rung complete: the next one opens now
-                start, accum, running = t, 0.0, True
+                start, accum, running, live, got = None, 0.0, False, None, set()
+                continue
+            if live != s["seq"]:
+                got = set()
+            live = s["seq"]
+            got.add(s["stage"])
+            after = nseq[k]
+            if after is None and pr.get("status") == "pending":
+                after = pr.get("current_seq")
+            need = rungs.get(s["seq"])
+            if (need and need <= got) or after != s["seq"]:     # rung complete: the next opens now
+                start, running, got = t, True, set()
+                accum, carry = (carry, 0.0) if s["stage"] == C.ITEM_CONTROL_STAGE else (0.0, carry)
+                live = next((q for q in seqs if q > s["seq"]), None)
     return out
 
 
 def _load(conn, frm_ts, to_ts):
-    p = (frm_ts, to_ts, frm_ts, to_ts)
+    p = (frm_ts, to_ts) * 3
     prs = {r["id"]: dict(r) for r in conn.execute(
         "SELECT id, pr_no, title, department, priority, status, current_seq, submitted_at, "
         "hold_reason, held_at FROM pr_requests WHERE COALESCE(is_active, 1) = 1 "
@@ -142,7 +199,7 @@ def _load(conn, frm_ts, to_ts):
         "WHERE e.seq < %d AND e.pr_id IN (%s)" % (_SIGN_SEQ_MAX, _REL), p).fetchall()
     ph = ",".join("?" * len(_MARKS))
     marks = conn.execute(
-        "SELECT pr_id, action, created_at FROM pr_events WHERE action IN (%s) "
+        "SELECT pr_id, action, detail, created_at FROM pr_events WHERE action IN (%s) "
         "AND pr_id IN (%s)" % (ph, _REL), _MARKS + p).fetchall()
     steps = conn.execute(
         "SELECT s.pr_id, s.seq, s.stage, s.status, s.activated_at, s.acted_at, "
@@ -169,9 +226,10 @@ def _stats(hours, warn_h, over_h):
             "total": sum(s)}
 
 
-def report(args=None, lang="en", now=None, people=False, conn=None):
+def report(args=None, lang="en", now=None, people=False, conn=None, open_waits=True):
     """Everything the page, the Excel export and the digest line need. Language
-    resolved server-side only for stage / role names; the rest is numbers + keys."""
+    resolved server-side only for stage / role names; the rest is numbers + keys.
+    open_waits=False keeps waits still running out of the distributions."""
     now = now or datetime.now(timezone.utc)
     frm, to = period(args, now)
     frm_ts = datetime(frm.year, frm.month, frm.day, tzinfo=timezone.utc)
@@ -201,10 +259,11 @@ def report(args=None, lang="en", now=None, people=False, conn=None):
              "action": "reject" if r["action"] == "reject" else "sign",
              "user": r["signer"] or "", "name": r["full_name"] or r["signer_name"] or r["signer"] or "",
              "role": r["role"] or ""})
-    step_role, legacy_start, open_steps = {}, {}, []
+    step_role, legacy_start, open_steps, rungs = {}, {}, [], {}
     for r in steps:
         if r["pr_id"] not in prs:
             continue
+        rungs.setdefault(r["pr_id"], {}).setdefault(r["seq"], set()).add(r["stage"])
         acted = _parse(r["acted_at"])
         if acted and r["status"] in ("approved", "rejected"):
             key = (r["pr_id"], r["seq"], r["stage"], str(r["acted_at"])[:19])
@@ -224,11 +283,11 @@ def report(args=None, lang="en", now=None, people=False, conn=None):
     for r in marks:
         t = _parse(r["created_at"])
         if t is not None and r["pr_id"] in by_pr:
-            by_pr[r["pr_id"]]["m"].append({"t": t, "action": r["action"]})
+            by_pr[r["pr_id"]]["m"].append({"t": t, "action": r["action"], "detail": r["detail"]})
 
     waits = []
     for pid, tr in by_pr.items():
-        for w in _waits(prs[pid], tr["s"], tr["m"], legacy_start):
+        for w in _waits(dict(prs[pid], id=pid), tr["s"], tr["m"], legacy_start, rungs.get(pid)):
             if frm_ts <= w["t"] < to_ex:
                 # the role the signer held WHEN signing (pr_steps), else today's
                 w["role"] = step_role.get(w["key"]) or w["role"]
@@ -247,7 +306,7 @@ def report(args=None, lang="en", now=None, people=False, conn=None):
                       "hours": _h(a, end), "held": held, "open": True,
                       "user": "", "name": "", "role": "", "t": now})
     # open waits count in the distributions only while the period reaches today
-    live = opens if to_ex > now else []
+    live = opens if to_ex > now and open_waits else []
     every = waits + live
 
     # ---- tables --------------------------------------------------------------
@@ -286,7 +345,8 @@ def report(args=None, lang="en", now=None, people=False, conn=None):
         rows = [dict(v, key=k, label=label(k)) for k, v in stats.items()]
         return sorted(rows, key=lambda r: (-r["total"], r["label"]))
 
-    roles = table(group(waits, lambda w: w["role"] or "—"),
+    signed = [w for w in waits if w["action"] in ("sign", "reject")]   # a send-back wait has no signer
+    roles = table(group(signed, lambda w: w["role"] or "—"),
                   lambda k: svc.role_names(k, lang) if k != "—" else "—")
     depts = table(group(every, lambda w: w["dept"] or "—"), lambda k: k)
     prios = sorted(table(group(every, lambda w: w["prio"]), lambda k: k),
@@ -294,9 +354,9 @@ def report(args=None, lang="en", now=None, people=False, conn=None):
     person = []
     if people:
         names = {}
-        for w in waits:
+        for w in signed:
             names.setdefault(w["user"] or "—", w["name"] or w["user"] or "—")
-        person = table(group(waits, lambda w: w["user"] or "—"), lambda k: names.get(k, k))
+        person = table(group(signed, lambda w: w["user"] or "—"), lambda k: names.get(k, k))
 
     # ---- weekly trend: median hours per stage, by the week the wait ended ------
     wk0 = frm - timedelta(days=frm.weekday())
@@ -352,10 +412,11 @@ def report(args=None, lang="en", now=None, people=False, conn=None):
 
 def slowest_stage(conn, now=None):
     """(stage, median hours) of the slowest rung over the last 7 days, or None —
-    the weekly digest's one line. Completed and open waits alike."""
+    the weekly digest's one line. Only waits that ENDED this week: a request
+    sitting untouched for months is the aging page's alert, not this week's figure."""
     now = now or datetime.now(timezone.utc)
     v = report({"from": (now - timedelta(days=6)).date().isoformat(),
-                "to": now.date().isoformat()}, now=now, conn=conn)
+                "to": now.date().isoformat()}, now=now, conn=conn, open_waits=False)
     rows = [r for r in v["stages"] if r["median"] is not None]
     if not rows:
         return None
