@@ -1402,6 +1402,13 @@ def init_db():
                 _m.create_and_seed(conn)
             except Exception:
                 conn.rollback()
+        # --- HR lane A: employee file / job change / exit tables (after app.hrm.schema) ---
+        try:
+            from app.hrm.core.schema import create_and_seed as _hra_create_and_seed
+            _hra_create_and_seed(conn)
+        except Exception:
+            conn.rollback()
+        # --- end HR lane A ---
         # PostgreSQL REAL is float4 (~7 significant digits): 500000.01 was stored as
         # 500000.0, enough to slip a value threshold. Widen every REAL column to
         # DOUBLE PRECISION using a text cast to keep the value the user saw (shortest

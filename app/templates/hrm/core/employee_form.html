@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}{{ 'Edit employee' if emp else 'New employee file' }}{% endblock %}
+{% set back_parent = url_for('hrm_core.employee', emp_id=emp.id) if emp else url_for('hrm_core.employees') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% macro v(name) %}{{ form.get(name) if form.get(name) is not none else ((emp[name] if emp and emp[name] is not none else '')) }}{% endmacro %}
+{% macro sel(items, name, labelkey='label') %}
+{% set cur = (form.get(name) or (emp[name] if emp else '') or '')|string %}
+<option value="">—</option>{% for o in items %}<option value="{{ o.id }}" {{ 'selected' if cur == o.id|string }}>{{ o[labelkey] }}</option>{% endfor %}
+{% endmacro %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  {% if emp %}<h1>{{ emp.display_name }}</h1><div class="sub">{{ emp.employee_code }}</div>
+  {% else %}<h1 data-i18n="hrm.core.new.title">New employee file</h1>
+  <div class="sub" data-i18n="hrm.core.new.sub">Step 1 of the employee-file workflow: open the file and assign the code. Documents, IT account, Personnel Manager approval and registration follow before the file is activated.</div>{% endif %}
+</div></div>
+
+<form method="post" class="panel" autocomplete="off">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="panel-head"><h3 data-i18n="hrm.core.form.basic">Basic data</h3></div>
+  <div class="panel-pad">
+    <div class="grid cols-3">
+      {% if not emp %}<div class="field"><label data-i18n="hrm.core.c.code">Code</label><input name="employee_code" required maxlength="40" dir="ltr" value="{{ form.get('employee_code', '') }}"></div>{% endif %}
+      <div class="field"><label data-i18n="hrm.core.f.employee_name">Name (English)</label><input name="employee_name" required maxlength="200" value="{{ v('employee_name') }}"></div>
+      <div class="field"><label data-i18n="hrm.core.f.name_ar">Name (Arabic)</label><input name="name_ar" maxlength="200" dir="rtl" value="{{ v('name_ar') }}"></div>
+      <div class="field"><label data-i18n="hrm.core.f.hire_date">Hire date</label><input type="date" name="hire_date" value="{{ v('hire_date') }}"></div>
+      <div class="field"><label data-i18n="hrm.core.f.birth_date">Birth date</label><input type="date" name="birth_date" value="{{ v('birth_date') }}"></div>
+      <div class="field"><label data-i18n="hrm.core.f.gender">Gender</label><select name="gender"><option value="">—</option>
+        {% for g in ('m', 'f') %}<option value="{{ g }}" {{ 'selected' if v('gender') == g }} data-i18n="hrm.core.g.{{ g }}">{{ g }}</option>{% endfor %}</select></div>
+      <div class="field"><label data-i18n="hrm.core.f.marital_status">Marital status</label><select name="marital_status"><option value="">—</option>
+        {% for m in ('single', 'married', 'divorced', 'widowed') %}<option value="{{ m }}" {{ 'selected' if v('marital_status') == m }} data-i18n="hrm.core.ms.{{ m }}">{{ m }}</option>{% endfor %}</select></div>
+      <div class="field"><label data-i18n="hrm.core.f.nationality">Nationality</label><input name="nationality" maxlength="60" value="{{ v('nationality') }}"></div>
+      {% if sensitive %}<div class="field"><label data-i18n="hrm.core.f.national_id">National ID</label>
+        <input name="national_id" maxlength="20" dir="ltr" inputmode="numeric" data-i18n-ph="hrm.core.f.nid_ph" placeholder="{{ 'Leave empty to keep the stored one' if emp else '14 digits, or passport number' }}"></div>{% endif %}
+      <div class="field"><label data-i18n="hrm.core.f.phone">Phone</label><input name="phone" type="tel" maxlength="30" dir="ltr" value="{{ v('phone') }}"></div>
+      <div class="field"><label data-i18n="hrm.core.f.email">Email</label><input name="email" type="email" maxlength="120" dir="ltr" value="{{ v('email') }}"></div>
+      <div class="field"><label data-i18n="hrm.core.f.governorate">Governorate</label><input name="governorate" maxlength="60" value="{{ v('governorate') }}"></div>
+      <div class="field"><label data-i18n="hrm.core.f.address">Address</label><input name="address" maxlength="200" value="{{ v('address') }}"></div>
+      <div class="field"><label data-i18n="hrm.core.f.emergency_contact">Emergency contact</label><input name="emergency_contact" maxlength="200" value="{{ v('emergency_contact') }}"></div>
+      <div class="field"><label data-i18n="hrm.core.f.contract_type">Contract type</label><select name="contract_type"><option value="">—</option>
+        {% for t in ('fixed_term', 'indefinite', 'probationary') %}<option value="{{ t }}" {{ 'selected' if v('contract_type') == t }} data-i18n="hrm.core.ct.{{ t }}">{{ t }}</option>{% endfor %}</select></div>
+      <div class="field"><label data-i18n="hrm.core.f.card_no">Card number</label><input name="card_no" maxlength="40" dir="ltr" value="{{ v('card_no') }}"></div>
+      <div class="field"><label data-i18n="hrm.core.f.fingerprint_id">Fingerprint ID</label><input name="fingerprint_id" maxlength="40" dir="ltr" value="{{ v('fingerprint_id') }}"></div>
+      <div class="field"><label data-i18n="hrm.core.f.usoft_ref">USoft reference</label><input name="usoft_ref" maxlength="40" dir="ltr" value="{{ v('usoft_ref') }}"></div>
+    </div>
+  </div>
+  <div class="panel-head"><h3 data-i18n="hrm.core.form.job">Department &amp; job</h3></div>
+  <div class="panel-pad">
+    {% if locked %}
+    <p class="hra-blocked" data-i18n="hrm.core.form.locked">This file is active: department, section, job, grade and manager change only through a job change, so the history and approvals are kept.</p>
+    {% else %}
+    <div class="grid cols-3">
+      <div class="field"><label data-i18n="hrm.core.c.department">Department</label><select name="dept_id">{{ sel(opts.departments, 'dept_id') }}</select></div>
+      <div class="field"><label data-i18n="hrm.core.c.section">Section</label><select name="section_id">{{ sel(opts.sections, 'section_id') }}</select></div>
+      <div class="field"><label data-i18n="hrm.core.c.job">Job</label><select name="job_id">{{ sel(opts.jobs, 'job_id') }}</select></div>
+      <div class="field"><label data-i18n="hrm.core.f.grade">Grade</label><select name="grade_id">{{ sel(opts.grades, 'grade_id') }}</select></div>
+      <div class="field"><label data-i18n="hrm.core.f.location">Location</label><select name="location_id">{{ sel(opts.locations, 'location_id') }}</select></div>
+      <div class="field"><label data-i18n="hrm.core.f.cost_center">Cost centre</label><select name="cost_center_id">{{ sel(opts.cost_centers, 'cost_center_id') }}</select></div>
+      <div class="field"><label data-i18n="hrm.core.f.manager">Direct manager</label><select name="manager_employee_id">
+        {% set cur = (form.get('manager_employee_id') or (emp.manager_employee_id if emp else '') or '')|string %}
+        <option value="">—</option>{% for m in opts.managers %}{% if not emp or m.id != emp.id %}<option value="{{ m.id }}" {{ 'selected' if cur == m.id|string }}>{{ m.employee_code }} — {{ m.employee_name }}</option>{% endif %}{% endfor %}</select></div>
+    </div>
+    {% endif %}
+    <div class="flex gap wrap mt-4">
+      <button class="btn btn-primary btn-sm" data-i18n="{{ 'hrm.core.c.save' if emp else 'hrm.core.new.open' }}">{{ 'Save' if emp else 'Open the file' }}</button>
+      <a class="btn btn-ghost btn-sm" href="{{ back_parent }}" data-i18n="hrm.core.c.cancel">Cancel</a>
+    </div>
+  </div>
+</form>
+</div>
+{% endblock %}

@@ -635,6 +635,8 @@ def add_statutory(emp_id, form, user):
         number = (form.get("number") or "").strip()[:40]
         if kind not in STAT_KINDS or not number:
             raise Err("hrm.core.err.statutory")
+        if status_of(emp) == "draft" and emp.get("file_status") != "pending_registration":
+            raise Err("hrm.core.err.statutory_before_pm")     # PPTX P2.1: Personnel Manager approves first
         if conn.execute("SELECT 1 FROM hrm_statutory_registrations WHERE employee_id=? AND kind=? "
                         "AND cancelled_on IS NULL", (emp_id, kind)).fetchone():
             raise Err("hrm.core.err.statutory_open")
@@ -1101,3 +1103,56 @@ def export_rows(user, f, lang="en"):
     finally:
         conn.close()
     return out
+
+
+# ---- cross-surface: platform search + /my-work (lane A) -----------------------------------------
+def search_entities(user, q, lang="en"):
+    """Employees (in this user's scope), job changes and exits the user may open, for /search."""
+    out = []
+    rows, _, level = list_employees(user, {"q": q}, lang, limit=8)
+    if level:
+        for e in rows:
+            out.append({"type": "employee", "name": f"{e['employee_code']} · {e['display_name']}",
+                        "sub": e.get("dept") or "Employee", "url": f"/hr/employees/{e['id']}"})
+    from app.hrm.changes import services as CH
+    from app.hrm.exit import services as X
+    if user_has_permission(user, ("hrm_changes_view", "hrm_changes_manage", "hrm_changes_approve")):
+        for c in CH.listing(user, {"q": q}, lang)[:5]:
+            out.append({"type": "job_change", "name": f"{c['employee_code']} · {c['kind']}",
+                        "sub": "Job change", "url": f"/hr/changes/{c['id']}"})
+    if user_has_permission(user, ("hrm_exit_view", "hrm_exit_manage")):
+        for x in X.listing(user, {"q": q}, lang)[:5]:
+            out.append({"type": "exit", "name": f"{x['reference']} · {x['employee_code']}",
+                        "sub": "End of service", "url": f"/hr/exits/{x['id']}"})
+    return out
+
+
+def my_work_items(user):
+    """(i18n key, count, url) rows for /my-work: what HR lane A wants this user to look at."""
+    out = []
+    conn = get_db()
+    try:
+        if user_has_permission(user, "hrm_core_view"):
+            soon = (today() + timedelta(days=reminder_days())).isoformat()
+            n = conn.execute("SELECT COUNT(*) AS n FROM hrm_contracts WHERE status='active' AND end_date IS NOT NULL "
+                             "AND end_date<=?", (soon,)).fetchone()["n"]
+            if n:
+                out.append(("hrm.core.mw.contracts", n, "/hr/contracts"))
+            n = conn.execute("SELECT COUNT(*) AS n FROM prob_employees WHERE employment_status='draft' "
+                             "AND COALESCE(is_deleted,0)=0").fetchone()["n"]
+            if n:
+                out.append(("hrm.core.mw.drafts", n, "/hr/employees?status=draft"))
+        if user_has_permission(user, ("hrm_exit_view", "hrm_exit_manage")):
+            n = conn.execute("SELECT COUNT(*) AS n FROM hrm_exits WHERE status IN ('in_progress','approved')").fetchone()["n"]
+            if n:
+                out.append(("hrm.core.mw.exits", n, "/hr/exits?status=in_progress"))
+        me = wf._employee_of_user(conn, user["id"])
+        if me and conn.execute("SELECT 1 FROM hrm_exits WHERE employee_id=? AND status IN ('in_progress','approved')",
+                               (me,)).fetchone():
+            out.append(("hrm.core.mw.my_exit", 1, "/hr/me/exit"))
+        return out
+    except Exception:
+        conn.rollback()
+        return []
+    finally:
+        conn.close()

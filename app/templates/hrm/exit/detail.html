@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}{{ x.reference }}{% endblock %}
+{% set back_parent = url_for('hrm_exit.exits') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+{% set AREA_EN = {'it': 'IT (account & fingerprint)', 'assets': 'Assets & custody', 'finance': 'Finance (advances & loans)', 'production': 'Production / department', 'hr': 'HR file'} %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.exit.title">End of service</div>
+    <h1>{{ x.emp.display_name }}</h1>
+    <div class="sub"><span dir="ltr">{{ x.reference }}</span> · <span data-i18n="hrm.exit.k.{{ x.kind }}">{{ x.kind }}</span> · {{ ui.status('hrm.exit.st.', x.status) }}</div>
+  </div>
+  {% if can_manage and x.status in ('in_progress', 'approved') %}
+  <form method="post" action="{{ url_for('hrm_exit.exit_cancel', xid=x.id) }}" class="flex gap wrap center">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input name="reason" required maxlength="300" aria-label="Reason" data-i18n-ph="hrm.exit.cancel_ph" placeholder="Why it is withdrawn" style="flex:1 1 200px">
+    <button class="btn btn-ghost btn-sm" data-i18n="hrm.exit.cancel">Withdraw</button></form>
+  {% endif %}
+</div>
+
+<div class="grid cols-2">
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.exit.dates">Dates &amp; notice</h3></div><div class="panel-pad"><dl class="hra-kv">
+  <dt data-i18n="hrm.exit.notice_date">Notice given on</dt><dd>{{ x.notice_date }}</dd>
+  <dt data-i18n="hrm.exit.lwd">Last working day</dt><dd><b>{{ x.lwd }}</b></dd>
+  <dt data-i18n="hrm.exit.given">Notice given (days)</dt><dd>{{ x.notice.given if x.notice.given is not none else '—' }}</dd>
+  <dt data-i18n="hrm.exit.notice_rule">Notice period (days)</dt><dd>{% if x.notice.required is not none %}{{ x.notice.required }}{% if x.notice.rule.status != 'confirmed' %} <span class="tag" data-i18n="hrm.core.rules.blocked">Needs confirmation</span>{% endif %}{% else %}<span class="tag" data-i18n="hrm.core.rules.blocked">Needs confirmation</span>{% endif %}</dd>
+  {% if x.notice.short is not none %}<dt data-i18n="hrm.exit.short">Days short</dt><dd>{{ x.notice.short }}</dd>{% endif %}
+  {% if x.notice_served is not none %}<dt data-i18n="hrm.exit.flag.notice_served">Notice period served</dt><dd data-i18n="{{ 'hrm.exit.yes' if x.notice_served else 'hrm.exit.no' }}">{{ 'Yes' if x.notice_served else 'No' }}</dd>{% endif %}
+  {% if x.reason %}<dt data-i18n="hrm.chg.reason">Why</dt><dd>{{ x.reason }}</dd>{% endif %}
+</dl></div></div>
+
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.exit.clearance">Clearance</h3></div><div class="panel-pad">
+  <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.exit.clearance_sub">Every department clears in parallel; the settlement starts when all are done.</p>
+  {% for i in x['items'] %}
+  <div class="flex gap center wrap" style="min-height:40px;justify-content:space-between">
+    <span data-i18n="hrm.exit.area.{{ i.area }}">{{ AREA_EN[i.area] }}</span>{{ ui.status('hrm.exit.cs.', i.status) }}</div>
+  {% endfor %}
+</div></div>
+</div>
+
+{% if x.settlement %}
+{% set s = x.settlement %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.exit.settlement">Final settlement</h3>
+  {% if s.source == 'placeholder' %}<span class="tag" data-i18n="hrm.core.rules.blocked">Needs confirmation</span>{% endif %}</div>
+<div class="panel-pad">
+  {% if s.source == 'placeholder' %}<p class="hra-blocked" data-i18n="hrm.exit.settle_blocked">BLOCKED: end-of-service, leave payout and notice-deduction formulas need Legal / Finance confirmation, and the payroll engine is not connected yet. Days are shown; amounts are not calculated.</p>{% endif %}
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.exit.line">Line</th><th data-i18n="hrm.exit.days">Days</th><th data-i18n="hrm.core.sal.amount">Amount (EGP)</th></tr></thead>
+    <tbody>
+    {% for l in s.lines %}
+      <tr><td><b data-i18n="hrm.exit.sl.{{ l.code }}">{{ l.code|replace('_', ' ')|capitalize }}</b></td><td dir="ltr">{{ l.days if l.days is not none else '—' }}</td>
+        <td dir="ltr">{% if l.amount is not none %}{{ l.amount if x.show_amounts else '•••' }}{% else %}<span class="muted" data-i18n="hrm.exit.not_calc">Not calculated</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div></div>
+{% endif %}
+
+{% if x.revoked %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.exit.revoked">Access revoked</h3></div><div class="panel-pad"><dl class="hra-kv">
+  {% for k, v in x.revoked.items() %}<dt data-i18n="hrm.exit.rv.{{ k }}">{{ k|replace('_', ' ') }}</dt><dd>{{ v }}</dd>{% endfor %}
+</dl></div></div>
+{% endif %}
+
+{% if x.can_interview %}
+<form method="post" action="{{ url_for('hrm_exit.exit_interview', xid=x.id) }}" class="panel mt-4">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="panel-head"><h3 data-i18n="hrm.exit.iv.title">Exit interview</h3><span class="tag" data-i18n="hrm.exit.iv.confidential">Confidential</span></div>
+  <div class="panel-pad">
+    {% if x.interview %}<p class="muted" style="font-size:14px;margin-top:0"><span data-i18n="hrm.exit.iv.last">Last recorded</span>: <span data-i18n="hrm.exit.r.{{ x.interview.reason_code }}">{{ x.interview.reason_code }}</span> · {{ x.interview.created_at|lt }}</p>{% endif %}
+    <div class="grid cols-2">
+      <div class="field"><label data-i18n="hrm.exit.iv.reason">Main reason</label><select name="reason_code" required><option value="">—</option>
+        {% for r in reasons %}<option value="{{ r }}" {{ 'selected' if x.interview and x.interview.reason_code == r }} data-i18n="hrm.exit.r.{{ r }}">{{ r }}</option>{% endfor %}</select></div>
+      <div class="field"><label data-i18n="hrm.exit.iv.rejoin">Would rejoin</label><select name="would_rejoin"><option value="">—</option>
+        {% for r in rejoin %}<option value="{{ r }}" {{ 'selected' if x.interview and x.interview.would_rejoin == r }} data-i18n="hrm.exit.rj.{{ r }}">{{ r }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="field mt-4"><label data-i18n="hrm.exit.iv.comment">Comment</label><textarea name="comment" maxlength="1000">{{ x.interview.comment if x.interview and x.interview.comment else '' }}</textarea></div>
+    <button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.core.c.save">Save</button>
+  </div>
+</form>
+{% endif %}
+
+{{ ui.wf(panel, request.path) }}
+</div>
+{% endblock %}

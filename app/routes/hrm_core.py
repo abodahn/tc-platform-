@@ -271,7 +271,7 @@ def employee(emp_id):
                                                "employee_id=? ORDER BY id DESC", (emp_id,))]
         changes = [dict(r) for r in conn.execute("SELECT id, kind, status, effective_date FROM hrm_changes WHERE "
                                                  "employee_id=? ORDER BY id DESC", (emp_id,))]
-        can_change = __import__("app.hrm.changes.services", fromlist=["x"]).can_request(user, f["emp"], conn)
+        can_change = CH.can_request(user, f["emp"], conn)
     finally:
         conn.close()
     return render_template("hrm/core/employee.html", f=f, emp=f["emp"], tab=tab, tabs=tabs,

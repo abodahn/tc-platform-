@@ -34,6 +34,23 @@ HUB_SECTIONS = [
     ("reports", "report", 10, []),
 ]
 
+# --- HR lane A: the hub cards its pages make live (label i18n key, endpoint, perm) ---
+_HRA_LINKS = {
+    "self": [("hrm.core.nav.me", "hrm_core.me", HUB_PERMS), ("hrm.core.nav.directory", "hrm_core.directory", ("hrm_self", "hrm_core_view")),
+             ("hrm.core.nav.org", "hrm_core.org", ("hrm_self", "hrm_core_view"))],
+    "team": [("hrm.core.me.t_team", "hrm_core.team", "hrm_self")],
+    "people": [("hrm.core.nav.employees", "hrm_core.employees", ("hrm_core_view", "hrm_core_manage", "hrm_changes_manage")),
+               ("hrm.core.nav.contracts", "hrm_core.contracts", "hrm_core_view"),
+               ("hrm.core.nav.changes", "hrm_changes.changes", ("hrm_changes_view", "hrm_changes_manage", "hrm_changes_approve")),
+               ("hrm.core.nav.exits", "hrm_exit.exits", ("hrm_exit_view", "hrm_exit_manage")),
+               ("hrm.core.nav.import", "hrm_core.import_page", ("hrm_core_manage", "hrm_changes_manage"))],
+    "settings": [("hrm.core.nav.rules", "hrm_core.rules", "hrm_core_manage"),
+                 ("hrm.core.nav.links", "hrm_core.links", ("hrm_core_manage", "hrm_changes_manage"))],
+}
+HUB_SECTIONS = [(k, i, (0 if k in ("self", "team", "people") else ph), _HRA_LINKS.get(k, []) + links)
+                for k, i, ph, links in HUB_SECTIONS]
+# --- end HR lane A ---
+
 _ERR = {"not_found": "hrm.msg.not_found", "closed": "hrm.msg.closed",
         "not_assignee": "hrm.msg.not_assignee", "self_approval": "hrm.msg.self_approval",
         "reject_not_allowed": "hrm.msg.reject_not_allowed", "reason_required": "hrm.msg.reason_required",
@@ -76,7 +93,8 @@ def approvals_act(task_id):
         flash("hrm.msg.approved" if request.form.get("decision") == "approve" else "hrm.msg.rejected",
               "success")
     else:
-        flash(_ERR.get(res["error"], "hrm.msg.save_failed"), "error")
+        e = res["error"]          # lane A: workflow hooks veto with their own i18n key
+        flash(_ERR.get(e, e if e.startswith("hrm.") else "hrm.msg.save_failed"), "error")
     return redirect(url_for("hrm.approvals"))
 
 

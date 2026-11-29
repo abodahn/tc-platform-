@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Contracts{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+{% set VIEW_EN = {'expiring': 'Expiring', 'active': 'Active', 'expired': 'Expired', 'superseded': 'Renewed', 'all': 'All'} %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.core.ctr.title">Contracts</h1>
+    <div class="sub"><span data-i18n="hrm.core.ctr.sub">Contracts of record and their renewal chain. HR is reminded in the bell this many days before a contract ends:</span> <b>{{ lead }}</b></div>
+  </div>
+  {% if can('hrm_core_manage') or can('hrm_changes_manage') %}
+  <form method="post" action="{{ url_for('hrm_core.contracts_remind') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.ctr.remind">Send reminders now</button></form>
+  {% endif %}
+</div>
+
+<nav class="hra-tabs" aria-label="View">
+  {% for v in ('expiring', 'active', 'expired', 'superseded', 'all') %}
+  <a class="btn btn-sm {{ 'btn-primary' if (f.view or 'expiring') == v else 'btn-ghost' }}" href="{{ url_for('hrm_core.contracts', view=v) }}" data-i18n="hrm.core.ctr.v_{{ v }}">{{ VIEW_EN[v] }}</a>
+  {% endfor %}
+</nav>
+
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.core.ctr.v_{{ f.view or 'expiring' }}">{{ VIEW_EN[f.view or 'expiring'] }}</h3><span class="badge-count">{{ total }}</span></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.core.c.name">Name</th><th data-i18n="hrm.core.c.department">Department</th><th data-i18n="hrm.core.f.contract_type">Contract type</th><th data-i18n="hrm.core.ctr.period">Period</th><th data-i18n="hrm.core.c.status">Status</th></tr></thead>
+    <tbody>
+    {% for c in rows %}
+      <tr><td><a href="{{ url_for('hrm_core.employee', emp_id=c.employee_id, tab='contracts') }}"><b>{{ c.name_ar if cu.lang_pref == 'ar' and c.name_ar else c.employee_name }}</b></a> <span class="muted" dir="ltr">{{ c.employee_code }}</span></td>
+        <td>{{ c.dept or '—' }}</td><td><span data-i18n="hrm.core.ct.{{ c.contract_type }}">{{ c.contract_type }}</span></td>
+        <td>{{ c.start_date }} → {{ c.end_date or '∞' }}{% if c.days_left is not none and c.status == 'active' %} <span class="tag">{{ c.days_left }} <span data-i18n="hrm.core.c.days_left">days left</span></span>{% endif %}</td>
+        <td>{{ ui.status('hrm.core.cst.', c.status) }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.c.no_match">Nothing matches.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div></div>
+</div>
+{% endblock %}
