@@ -179,7 +179,7 @@
     <table class="tbl tbl-stack pl-tbl" data-lv-key="proc-list" data-lv-cards="own"
            data-lv-groups="status|Status|proc.status,stage|Stage|lv.g.stage,dept|Department|proc.dept,priority|Priority|proc.prio_l"
            data-lv-order="{{ (ladder + ['pending', 'hold', 'requester', 'after', 'cancelled'] + statuses + ['top_urgent', 'urgent', 'normal'])|join(',') }}"
-           data-lv-open="{{ (ladder + ['pending', 'hold', 'requester', 'draft', 'rejected', 'top_urgent', 'urgent'])|join(',') }}"
+           data-lv-shut{# owner 2026-11-29: every group starts closed; open the ones you want #}
            data-lv-collapsed="after,cancelled">
       <thead><tr>
         {{ sorth('proc.pr', 'Request', 'new', 'old') }}

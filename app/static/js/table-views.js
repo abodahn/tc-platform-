@@ -20,6 +20,8 @@
           data-lv-open="k1,k2,…"               groups that need action: open by default,
                                                the rest collapsed (a grouping with none
                                                of these keys opens every group)
+          data-lv-shut                         every group starts collapsed; the viewer
+                                               opens the ones they want (wins over -open)
           data-lv-collapsed="k1,…"             board columns drawn collapsed (click opens)
           data-lv-cards="own"                  the table has its own phone-card CSS;
                                                otherwise generic cards (cell + data-label)
@@ -265,7 +267,7 @@
     wrap.setAttribute("data-lv-for", T.key);
     groups.forEach(function (g) {
       var d = el("details", "lv-grp");
-      d.open = !any || open.indexOf(g.key) > -1;
+      d.open = !T.shut && (!any || open.indexOf(g.key) > -1);
       var s = el("summary", "lv-grp-h");
       s.append(el("span", "lv-grp-chev"), label(g, "span", "lv-grp-l"), stats(T, g.rows, "lv-grp-s"));
       var tbl = T.table.cloneNode(false);
@@ -555,6 +557,7 @@
       heads: Array.from(table.tHead.rows[0].cells),
       order: list(table.getAttribute("data-lv-order")),
       open: list(table.getAttribute("data-lv-open")),
+      shut: table.hasAttribute("data-lv-shut"),
       groups: list(table.getAttribute("data-lv-groups")).map(parse),
       totalLabel: table.getAttribute("data-lv-total") ? parse("|" + table.getAttribute("data-lv-total")) : null,
       built: {}, names: { table: "Table", board: "Board", grouped: "Grouped", preview: "List + preview" }
