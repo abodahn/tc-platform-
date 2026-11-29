@@ -5,16 +5,22 @@ it fails.
 Inputs (all existing data, read in a fixed number of queries, never per machine):
   * failure risk      ai.risk_ranking(candidates_only=True); a machine is in
                       scope at/above the `preorder_risk_threshold` setting.
-  * failures          mnt_tickets (not cancelled/rejected) — each ticket is one
-                      failure of its machine.
+  * failures          mnt_tickets (not draft/cancelled/rejected) — each ticket
+                      is one failure of its machine.
   * parts per failure mnt_stock_movements issue + return rows on a ticket
                       (net of returns), joined to the ticket's machine.
   * cover             mnt_spare_parts available (stock - reserved) + the open
                       quantity of every open PR line for that spare (pr_items,
                       qty - received_qty), drafts included, so nothing already
-                      requested is ordered twice.
+                      requested is ordered twice. A legacy bridge PR (header
+                      'spare:<id>', no line links) counts every line as that
+                      spare; lines left only on a cancelled PO count as nothing.
   * hidden            mnt_preorder_dismissals (snooze = 7 days; dismiss = until
-                      the machine fails again).
+                      the machine fails again; restore = shown again).
+
+Who: can_review() — maint_approve AND maint_manage (maintenance / factory
+managers). The page, its actions, the sidebar, search, /my-work and the weekly
+bell all use that one gate.
 
 Basis, first that has evidence: the machine's own last LAST_N failures; else the
 last PEER_N failures of machines of the same brand+model; else of the same type.
@@ -30,6 +36,7 @@ import math
 import time
 from datetime import datetime, timedelta, timezone
 
+from app.approvals.constants import vendor_key
 from app.maintenance import ai
 from app.maintenance import workflow as wf
 from app.maintenance.procure_bridge import _CLOSED_STATUSES
@@ -65,14 +72,68 @@ def _key(text):
     return (text or "").strip().lower()
 
 
-def suggestions(conn, threshold=None):
-    """{"rows": [...], "threshold", "at_risk", "covered", "hidden", "no_history"}.
+def can_review(user):
+    """Reviews pre-orders: holds maint_approve AND maint_manage. maint_approve alone
+    also reaches storekeepers and production managers, who must not hide a
+    maintenance suggestion for the whole fleet."""
+    from app.security import user_has_permission as has
+    return bool(user) and has(user, "maint_approve") and has(user, "maint_manage")
 
-    rows: one per (machine, part) still short after cover, highest risk first."""
+
+def _open_on_order(conn, sids):
+    """{spare_id: open qty} on open PRs, in two queries whatever the PR count.
+
+    Spare-linked lines, plus every line of a legacy bridge PR (header 'spare:<id>',
+    no line links), read the way services._queue_stock_postings posts them. A line
+    whose vendor's only POs are cancelled (delivery.cancelled_item_ids) is dead:
+    nothing is coming, so it covers nothing."""
+    ph = ",".join("?" for _ in _CLOSED_STATUSES)
+    lines = conn.execute(
+        "SELECT i.id, i.pr_id, i.spare_id, i.qty, i.received_qty, i.vendor, p.vendor pvendor, "
+        "p.source_module, p.source_ref FROM pr_items i JOIN pr_requests p ON p.id=i.pr_id "
+        f"WHERE p.is_active=1 AND p.status NOT IN ({ph}) AND (i.spare_id IS NOT NULL OR "
+        "(p.source_module='maintenance' AND p.source_ref LIKE 'spare:%'))",
+        _CLOSED_STATUSES).fetchall()
+    if not lines:
+        return {}
+    pos = {}
+    for o in _in(conn, "SELECT pr_id, vendor, status FROM pr_purchase_orders WHERE pr_id IN ({})",
+                 sorted({ln["pr_id"] for ln in lines})):
+        pos.setdefault(o["pr_id"], []).append(o)
+    dead = {}
+    for pid, orders in pos.items():
+        gone = {vendor_key(o["vendor"]) for o in orders if o["status"] == "cancelled"}
+        gone -= {vendor_key(o["vendor"]) for o in orders if o["status"] != "cancelled"}
+        if gone:
+            dead[pid] = gone
+    linked = {ln["pr_id"] for ln in lines if ln["spare_id"]}
+    want, out = set(sids), {}
+    for ln in lines:
+        if vendor_key(ln["vendor"] or ln["pvendor"]) in dead.get(ln["pr_id"], ()):
+            continue
+        sid = ln["spare_id"]
+        if not sid:
+            ref = str(ln["source_ref"] or "")[6:]
+            if ln["pr_id"] in linked or not ref.isdigit():
+                continue
+            sid = int(ref)
+        if sid in want:
+            out[sid] = out.get(sid, 0.0) + max(0.0, float(ln["qty"] or 0) - float(ln["received_qty"] or 0))
+    return out
+
+
+def suggestions(conn, threshold=None):
+    """{"rows": [...], "hidden_rows": [...], "threshold", "at_risk", "covered",
+    "hidden", "no_history"}.
+
+    rows: one per (machine, part) still short after cover, highest risk first.
+    on_hand / on_order on a row are what is LEFT for it once higher-risk machines
+    took theirs (so need - on_hand - on_order = suggested); *_total are the fleet
+    figures."""
     if threshold is None:
         threshold = wf.num(conn, "preorder_risk_threshold")
     risks = [r for r in ai.risk_ranking(conn, candidates_only=True) if r["risk"] >= threshold]
-    out = {"rows": [], "threshold": threshold, "at_risk": len(risks),
+    out = {"rows": [], "hidden_rows": [], "threshold": threshold, "at_risk": len(risks),
            "covered": 0, "hidden": 0, "no_history": 0}
     if not risks:
         return out
@@ -85,7 +146,7 @@ def suggestions(conn, threshold=None):
     for t in conn.execute(
             "SELECT t.id, t.machine_id, t.created_at, m.brand, m.model, m.type "
             "FROM mnt_tickets t JOIN mnt_machines m ON m.id=t.machine_id "
-            "WHERE t.status NOT IN ('cancelled','rejected') "
+            "WHERE t.status NOT IN ('draft','cancelled','rejected') "
             "ORDER BY t.created_at DESC, t.id DESC").fetchall():
         mid = t["machine_id"]
         mk = (_key(t["brand"]), _key(t["model"])) if _key(t["model"]) else None
@@ -139,28 +200,31 @@ def suggestions(conn, threshold=None):
     spares = {s["id"]: s for s in _in(
         conn, "SELECT id, code, name, uom, stock_qty, reserved_qty, lead_time_days, vendor, "
               "spec, description, is_active FROM mnt_spare_parts WHERE id IN ({})", sids)}
-    ph = ",".join("?" for _ in _CLOSED_STATUSES)
-    on_order = {r["spare_id"]: float(r["q"] or 0) for r in _in(
-        conn, "SELECT i.spare_id, SUM(CASE WHEN i.qty > COALESCE(i.received_qty,0) "
-              "THEN i.qty - COALESCE(i.received_qty,0) ELSE 0 END) q "
-              "FROM pr_items i JOIN pr_requests p ON p.id=i.pr_id "
-              f"WHERE p.is_active=1 AND p.status NOT IN ({ph}) AND i.spare_id IN ({{}}) "
-              "GROUP BY i.spare_id", sids, _CLOSED_STATUSES)}
+    on_order = _open_on_order(conn, sids)
     hidden = _hidden(conn, list(risk_by), last_fail)
 
-    cover = {sid: max(0.0, float((s["stock_qty"] or 0) - (s["reserved_qty"] or 0)))
-             + on_order.get(sid, 0.0) for sid, s in spares.items()}
-    need.sort(key=lambda n: (-n[0]["risk"], n[1]))
+    stock = {sid: max(0.0, float((s["stock_qty"] or 0) - (s["reserved_qty"] or 0)))
+             for sid, s in spares.items()}
+    stock_left, order_left = dict(stock), {sid: on_order.get(sid, 0.0) for sid in spares}
+    need.sort(key=lambda n: (-n[0]["risk"], n[0]["machine_id"], n[1]))
     for r, sid, qty, k, n, basis in need:
         s = spares.get(sid)
         if not s or not s["is_active"]:
             continue
-        if (r["machine_id"], sid) in hidden:
+        h = hidden.get((r["machine_id"], sid))
+        if h:
             out["hidden"] += 1
+            out["hidden_rows"].append({
+                "machine_id": r["machine_id"], "machine_code": r["code"], "spare_id": sid,
+                "spare_code": s["code"], "action": h["action"], "until": (h["until"] or "")[:10],
+                "by_user": h["by_user"] or "", "at": (h["created_at"] or "")[:10]})
             continue
-        take = min(cover[sid], qty)
-        cover[sid] -= take
-        short = qty - take
+        s_av, o_av = stock_left[sid], order_left[sid]
+        take_s = min(s_av, qty)
+        take_o = min(o_av, qty - take_s)
+        stock_left[sid] -= take_s
+        order_left[sid] -= take_o
+        short = qty - take_s - take_o
         if short <= 0:
             out["covered"] += 1
             continue
@@ -171,8 +235,8 @@ def suggestions(conn, threshold=None):
             "risk": r["risk"], "band": r["band"], "predicted_days": days,
             "spare_id": sid, "spare_code": s["code"], "spare_name": s["name"], "uom": s["uom"] or "pcs",
             "need": qty, "suggested": short,
-            "on_hand": round(float((s["stock_qty"] or 0) - (s["reserved_qty"] or 0)), 2),
-            "on_order": round(on_order.get(sid, 0.0), 2),
+            "on_hand": round(s_av, 2), "on_order": round(o_av, 2),
+            "on_hand_total": round(stock[sid], 2), "on_order_total": round(on_order.get(sid, 0.0), 2),
             "lead_days": lead,
             # lead time at/after the predicted failure: the part cannot arrive in time
             "lead_late": bool(lead and days is not None and lead >= days),
@@ -182,32 +246,56 @@ def suggestions(conn, threshold=None):
 
 
 def _hidden(conn, machine_ids, last_fail):
-    """{(machine_id, spare_id)} currently snoozed or dismissed. Latest row wins."""
+    """{(machine_id, spare_id): row} currently snoozed or dismissed. Latest row wins
+    (a 'restore' row shows the suggestion again)."""
     latest = {}
-    for d in _in(conn, "SELECT machine_id, spare_id, action, until, created_at "
+    for d in _in(conn, "SELECT machine_id, spare_id, action, until, by_user, created_at "
                        "FROM mnt_preorder_dismissals WHERE machine_id IN ({}) ORDER BY id",
                  machine_ids):
         latest[(d["machine_id"], d["spare_id"])] = d
     now = _now()
-    out = set()
+    out = {}
     for key, d in latest.items():
         if d["action"] == "snooze" and (d["until"] or "") > now:
-            out.add(key)
+            out[key] = d
         elif d["action"] == "dismiss" and (last_fail.get(key[0]) or "") <= (d["created_at"] or ""):
-            out.add(key)   # until the machine fails again
+            out[key] = d   # until the machine fails again
     return out
 
 
+def _insert_many(conn, table, cols, rows):
+    """One multi-row INSERT per 100 rows: a loop of single INSERTs is ~156 ms each
+    on the production database."""
+    one = "(" + ",".join("?" for _ in cols) + ")"
+    for part in _chunks(rows, 100):
+        conn.execute(f"INSERT INTO {table} ({','.join(cols)}) VALUES " + ",".join(one for _ in part),
+                     tuple(v for r in part for v in r))
+
+
 def hide(conn, pairs, action, user):
-    """Snooze / dismiss (machine_id, spare_id) pairs. One row each; latest wins."""
-    if action not in ("snooze", "dismiss") or not pairs:
+    """Snooze / dismiss current suggestions, or restore hidden ones. Pairs that are
+    not a current suggestion (restore: not currently hidden) are dropped, so a
+    forged post cannot grow the table or pre-hide a future suggestion. Each pair
+    gets one dismissal row (latest wins) and one mnt_audit row."""
+    if action not in ("snooze", "dismiss", "restore") or not pairs:
+        return 0
+    data = suggestions(conn)
+    allowed = {(r["machine_id"], r["spare_id"])
+               for r in data["hidden_rows" if action == "restore" else "rows"]}
+    pairs = sorted({p for p in pairs if p in allowed})
+    if not pairs:
         return 0
     now = datetime.now(timezone.utc)
+    ts = now.strftime(_TS)
     until = (now + timedelta(days=SNOOZE_DAYS)).strftime(_TS) if action == "snooze" else None
-    for mid, sid in pairs:
-        conn.execute("INSERT INTO mnt_preorder_dismissals (machine_id, spare_id, action, until, "
-                     "by_user, created_at) VALUES (?,?,?,?,?,?)",
-                     (mid, sid, action, until, (user or {}).get("username"), now.strftime(_TS)))
+    u = user or {}
+    _insert_many(conn, "mnt_preorder_dismissals",
+                 ("machine_id", "spare_id", "action", "until", "by_user", "created_at"),
+                 [(m, s, action, until, u.get("username"), ts) for m, s in pairs])
+    _insert_many(conn, "mnt_audit",
+                 ("username", "role", "action", "entity_type", "entity_id", "comment", "created_at"),
+                 [(u.get("username") or "system", u.get("role") or "", "preorder_" + action,
+                   "machine", m, f"spare {s}", ts) for m, s in pairs])
     conn.commit()
     _CACHE.pop("n", None)
     return len(pairs)
@@ -308,14 +396,17 @@ def weekly_bell(conn):
         if not (cur.rowcount or 0) > 0:
             return False          # another worker sent it
         from app.maintenance import services as msvc
-        users = (msvc._role_usernames(conn, "maintenance_manager")
+        # same audience as /my-work: everyone can_review() lets in
+        users = ([u["username"] for u in conn.execute(
+                    "SELECT username, role, extra_perms FROM users WHERE is_active=1").fetchall()
+                  if can_review(dict(u))]
                  or msvc._role_usernames(conn, "super_admin"))
         if not users:
             return False
         machines = len({r["machine_id"] for r in rows})
         msvc._PENDING_NOTES.setdefault(conn, []).append(
             (users, "Suggested spare-part pre-orders",
-             "%s parts suggested for %s high-risk machines — review before they fail.",
+             "Pre-order suggestions to review: %s (high-risk machines: %s).",
              (len(rows), machines), "/maintenance/pre-orders", "warning", False))
         msvc._flush_notes(conn)
         return True

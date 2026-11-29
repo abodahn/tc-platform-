@@ -11,6 +11,10 @@ never submitted, maintenance + preorder:<machine> source, spare-linked lines,
 forged picks dropped, suggestion gone afterwards), a constant query count as the
 fleet grows, the Postgres RETURNING-id trap, the page (EN + AR, permissions),
 /my-work, global search, the sidebar, the PR's back-link and the weekly bell.
+Review fixes: manager-only gate (maint_approve AND maint_manage) on page + act +
+nav + search, audited hide, forged / malformed picks, restore, legacy header-ref
+PRs and cancelled-PO lines in "on order", draft tickets, per-row allocation,
+Table-only action bar, no pre-ticked rows, data-once.
 """
 import os
 import sys
@@ -317,8 +321,11 @@ def main():
         x("DELETE FROM notifications WHERE link='/maintenance/pre-orders'")
         sent = P.weekly_bell(conn)
         n1 = conn.execute("SELECT COUNT(*) c FROM notifications WHERE link='/maintenance/pre-orders'").fetchone()["c"]
-        mgrs = conn.execute("SELECT COUNT(*) c FROM users WHERE role='maintenance_manager' AND is_active=1").fetchone()["c"]
-        ok("bell sent once to each maintenance manager", sent and n1 == mgrs, (n1, mgrs))
+        mgrs = sum(1 for u in conn.execute("SELECT * FROM users WHERE is_active=1").fetchall()
+                   if P.can_review(dict(u)))
+        ok("bell sent once to each reviewer (/my-work audience)", sent and n1 == mgrs, (n1, mgrs))
+        ok("bell does not reach the storekeeper", not conn.execute(
+            "SELECT 1 FROM notifications WHERE link='/maintenance/pre-orders' AND target_user='po_store'").fetchone())
         ar_note = conn.execute("SELECT title FROM notifications WHERE link='/maintenance/pre-orders' "
                                "AND target_user='po_ar'").fetchone()
         ok("bell in the reader's language", ar_note and "طلبات" in ar_note["title"], ar_note and ar_note["title"])
@@ -326,6 +333,120 @@ def main():
         ok("second call in the same week sends nothing", P.weekly_bell(conn) is False
            and conn.execute("SELECT COUNT(*) c FROM notifications WHERE link='/maintenance/pre-orders'")
            .fetchone()["c"] == n1)
+
+        print("\n--- 10. review fixes ---------------------------------------------")
+        prod = mkuser("po_prod", "production_manager")
+        ok("production manager (maint_approve only): page 403",
+           client(prod).get("/maintenance/pre-orders").status_code == 403)
+        ok("storekeeper: page 403", client(store).get("/maintenance/pre-orders").status_code == 403)
+        cp = client(prod)
+        with cp.session_transaction() as s_:
+            s_.setdefault("_csrf_token", "tok")
+            ptok = s_["_csrf_token"]
+        P._CACHE.clear()
+        before_n = len(P.suggestions(conn)["rows"])
+        one = P.suggestions(conn)["rows"][0]
+        r = cp.post("/maintenance/pre-orders/act", data={"_csrf": ptok, "do": "dismiss",
+                                                          "pick": f"{one['machine_id']}:{one['spare_id']}"})
+        ok("production manager: dismiss 403, nothing hidden", r.status_code == 403
+           and len(P.suggestions(conn)["rows"]) == before_n, r.status_code)
+        ok("sidebar hides the page from the production manager", 'href="/maintenance/pre-orders"'
+           not in client(prod).get("/my-work").get_data(as_text=True))
+        sj = client(prod).get("/search?q=pre-order").get_json() or {}
+        ok("search hides it from the production manager",
+           not any("/maintenance/pre-orders" in (h.get("url") or "") for h in sj.get("results", [])))
+        sj = client(ar).get("/search?q=" + "طلبات مسبقة").get_json() or {}
+        hit = [h for h in sj.get("results", []) if "/maintenance/pre-orders" in (h.get("url") or "")]
+        ok("search result is in the reader's language", hit and hit[0]["name"] != "Suggested pre-orders", hit)
+
+        # audit + forged pairs
+        n_dis = conn.execute("SELECT COUNT(*) c FROM mnt_preorder_dismissals").fetchone()["c"]
+        n_aud = conn.execute("SELECT COUNT(*) c FROM mnt_audit WHERE action LIKE 'preorder_%'").fetchone()["c"]
+        forged = [(900000 + i, 900000 + i) for i in range(50)]
+        ok("forged pairs are dropped by hide()", P.hide(conn, forged, "dismiss", mgr) == 0
+           and conn.execute("SELECT COUNT(*) c FROM mnt_preorder_dismissals").fetchone()["c"] == n_dis)
+        ok("hide() writes one audit row per pair", P.hide(conn, [(one["machine_id"], one["spare_id"])], "snooze", mgr) == 1
+           and conn.execute("SELECT COUNT(*) c FROM mnt_audit WHERE action='preorder_snooze' AND username='po_mgr'")
+           .fetchone()["c"] >= 1
+           and conn.execute("SELECT COUNT(*) c FROM mnt_audit WHERE action LIKE 'preorder_%'").fetchone()["c"] == n_aud + 1)
+        d = P.suggestions(conn)
+        hr = [h for h in d["hidden_rows"] if (h["machine_id"], h["spare_id"]) == (one["machine_id"], one["spare_id"])]
+        ok("hidden list shows who and when", hr and hr[0]["by_user"] == "po_mgr" and hr[0]["action"] == "snooze", hr)
+        page = client(mgr).get("/maintenance/pre-orders").get_data(as_text=True)
+        ok("page lists the hidden row with Restore", 'value="restore"' in page and "po_mgr" in page)
+        r = c.post("/maintenance/pre-orders/act", data={"_csrf": tok, "do": "restore",
+                                                         "pick": f"{one['machine_id']}:{one['spare_id']}"})
+        ok("restore shows it again (audited)", r.status_code == 302
+           and any((x_["machine_id"], x_["spare_id"]) == (one["machine_id"], one["spare_id"])
+                   for x_ in P.suggestions(conn)["rows"])
+           and conn.execute("SELECT COUNT(*) c FROM mnt_audit WHERE action='preorder_restore'").fetchone()["c"] == 1)
+
+        # malformed picks: dropped, never a 500
+        for bad in ("1:\u00b2", "9999999999999999999999999:1", "x:1", ":", "1:-2"):
+            r = c.post("/maintenance/pre-orders/act", data={"_csrf": tok, "do": "dismiss", "pick": bad})
+            ok("malformed pick %r -> 302, no 500" % bad, r.status_code == 302, r.status_code)
+
+        # page contract: Table-only bar, nothing pre-ticked, one submit, qty max = cap
+        page = client(mgr).get("/maintenance/pre-orders").get_data(as_text=True)
+        ok("action bar is Table-only", 'class="pp-bar" data-lv-tableonly="mnt-preorders"' in page)
+        ok("order cell (tick + qty) is Table-only, nothing pre-ticked",
+           page.count('<td data-lv-tableonly="mnt-preorders"><div class="pp-ord">') == len(P.suggestions(conn)["rows"])
+           and 'name="pick" value' in page and " checked>" not in page)
+        ok("draft form has data-once", "data-once data-pp-form" in page)
+        ok("qty input carries the 10x cap as max", 'max="' in page)
+
+        # a fresh, isolated machine for the cover rules
+        def lone(code):
+            mid = machine(code, model="M-" + code, mtype="T-" + code)
+            ts = failures(mid, code)
+            return mid, ts
+        ma, ta = lone("PL-A")
+        sx = spare("SX-LEGACY", stock=0)
+        for t in ta[:3]:
+            issue(t, ma, sx, 2)
+        P._CACHE.clear()
+        ok("PL-A: SX suggested before any PR", sx in rows_for(P.suggestions(conn), ma))
+        pl = x("INSERT INTO pr_requests (pr_no,title,status,is_active,current_seq,source_module,source_ref,created_at) "
+               "VALUES ('PR-LEG','legacy','pending',1,1,'maintenance',?,?)", ("spare:%d" % sx, ago(1)))
+        x("INSERT INTO pr_items (pr_id,seq,item,qty) VALUES (?,1,'SX',10)", (pl,))
+        ok("legacy bridge PR (header spare:<id>, no line link) counts as on order",
+           sx not in rows_for(P.suggestions(conn), ma))
+
+        mb, tb = lone("PL-B")
+        sy = spare("SY-DEADPO", stock=0)
+        for t in tb[:3]:
+            issue(t, mb, sy, 1)
+        pd = x("INSERT INTO pr_requests (pr_no,title,status,is_active,current_seq,created_at) "
+               "VALUES ('PR-DEAD','dead po','po_issued',1,1,?)", (ago(1),))
+        x("INSERT INTO pr_items (pr_id,seq,item,qty,vendor,spare_id) VALUES (?,1,'SY',5,'VendDead',?)", (pd, sy))
+        x("INSERT INTO pr_items (pr_id,seq,item,qty,vendor) VALUES (?,2,'other',1,'VendLive')", (pd,))
+        x("INSERT INTO pr_purchase_orders (pr_id,po_no,vendor,status) VALUES (?,'PO-D1','VendDead','cancelled')", (pd,))
+        x("INSERT INTO pr_purchase_orders (pr_id,po_no,vendor,status) VALUES (?,'PO-D2','VendLive','issued')", (pd,))
+        ry = rows_for(P.suggestions(conn), mb).get(sy)
+        ok("a line left only on a cancelled PO is not 'on order'", ry and ry["on_order"] == 0, ry)
+
+        # draft tickets are not failures
+        P.hide(conn, [(mb, sy)], "dismiss", mgr)
+        x("UPDATE mnt_preorder_dismissals SET created_at=? WHERE machine_id=?", (ago(2), mb))
+        x("INSERT INTO mnt_tickets (ticket_no,machine_id,machine_code,priority,status,is_active,created_at) "
+          "VALUES ('T-PL-B-draft',?,'PL-B','medium','draft',1,?)", (mb, ago(0)))
+        ok("a draft ticket does not lift a dismissal", sy not in rows_for(P.suggestions(conn), mb))
+
+        # per-row allocation: on hand / on order are what is left for THIS row
+        mc, tc = lone("PL-C")
+        md, td = lone("PL-D")
+        sz = spare("SZ-SHARED", stock=2)
+        for t in tc[:3]:
+            issue(t, mc, sz, 2)
+        for t in td[:3]:
+            issue(t, md, sz, 2)
+        d = P.suggestions(conn)
+        both = [r_ for r_ in d["rows"] if r_["spare_id"] == sz]
+        ok("shared stock: one row, and need - on_hand - on_order = suggested on it",
+           len(both) == 1 and both[0]["need"] - both[0]["on_hand"] - both[0]["on_order"] == both[0]["suggested"]
+           and both[0]["on_hand"] == 0 and both[0]["on_hand_total"] == 2, both)
+        page = client(mgr).get("/maintenance/pre-orders").get_data(as_text=True)
+        ok("row explains stock held for higher-risk machines", "2 in total; the rest covers higher-risk machines" in page)
         conn.close()
 
     print("\n%d/%d passed" % (sum(PASS), len(PASS)))
