@@ -1,0 +1,286 @@
+{% extends "base.html" %}
+{% from "_views.html" import lv_head, lv_bar, lvv %}
+{% block content_class %}proc{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+<style>
+  .bn-form .btn, .bn-head .btn { min-height: 44px; display: inline-flex; align-items: center; }
+  .bn-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .bn-top { display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: baseline; }
+  .bn-top-stage { font-size: 26px; font-weight: 800; letter-spacing: -.5px; line-height: 1.15; }
+  .bn-top-facts { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--ink-2); font-size: 14px; }
+  .bn-top-facts b { color: var(--ink); }
+  .bn-note { color: var(--muted); font-size: 12.5px; margin-top: 10px; line-height: 1.5; }
+  /* share of all waiting: a bar under the total, so the eye finds the heavy rung */
+  .bn-share { height: 4px; border-radius: 2px; background: var(--line); margin-top: 4px; min-width: 60px; }
+  .bn-share > i { display: block; height: 100%; border-radius: 2px; background: var(--tc-red); }
+  .bn-trend { display: grid; gap: 14px; }
+  .bn-tr { display: grid; grid-template-columns: minmax(110px, 180px) 1fr 68px; gap: 12px; align-items: end; position: relative; }
+  .bn-tr-l { font-weight: 600; font-size: 13.5px; align-self: center; }
+  .bn-bars { display: flex; align-items: flex-end; gap: 2px; height: 44px; border-bottom: 1px solid var(--line); }
+  .bn-bars > span { flex: 1 1 0; min-width: 2px; background: var(--ink-2); opacity: .55; border-radius: 2px 2px 0 0; }
+  .bn-bars > span.none { background: transparent; }
+  .bn-bars > span:last-child { opacity: 1; }
+  .bn-tr-v { text-align: end; font-size: 13px; align-self: center; }
+  .bn-tr-v small { display: block; color: var(--muted); font-size: 11px; line-height: 1.2; }
+  /* the row is LTR (newest bar on the right); the figure itself still reads in the page's direction */
+  [dir="rtl"] .bn-tr-v { direction: rtl; text-align: right; }
+  .bn-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 11.5px; margin-top: 6px; }
+  @media (max-width: 767.98px) {
+    .bn-tr { grid-template-columns: 1fr 64px; }
+    .bn-tr-l { grid-column: 1 / -1; }
+    .bn-top-stage { font-size: 22px; }
+  }
+</style>
+{{ lv_head('proc-bn-slow') }}{% endblock %}
+{% block title %}Approval bottlenecks{% endblock %}
+{#- hours with a translated unit (none after "—"); day counts with Arabic number agreement -#}
+{% macro hrs(x) %}<bdi dir="ltr" class="bn-num">{{ fmt(x) }}</bdi>{% if x is not none %} <span data-i18n="track.hours">h</span>{% endif %}{% endmacro %}
+{% macro days(n) %}{% if n == 1 %}<span data-i18n="bn.d1">1 d</span>{% elif n == 2 %}<span data-i18n="bn.d2">2 d</span>{% else %}<bdi dir="ltr" class="bn-num">{{ n }}</bdi> <span data-i18n="{{ 'bn.d' if n <= 10 else 'bn.d11' }}">d</span>{% endif %}{% endmacro %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="proc.settings_eyebrow">Procurement</div>
+    <h1 data-i18n="bn.title">Approval bottlenecks</h1>
+    <div class="sub" data-i18n="bn.sub">Where requests wait for a signature, and for how long — by stage, signer role, department and priority. For management only.</div>
+  </div>
+  <div class="bn-head" style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="btn btn-ghost" href="{{ url_for('proc_bottleneck.export', **{'from': v['from'], 'to': v.to}) }}" data-i18n="bn.excel">Download Excel</a>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-pad">
+    <form method="get" action="{{ url_for('proc_bottleneck.index') }}" class="grid cols-4 bn-form" style="gap:10px;align-items:end">
+      <div>
+        <label for="bn-from" data-i18n="bn.from">From</label>
+        <input id="bn-from" type="date" name="from" value="{{ v['from'] }}">
+      </div>
+      <div>
+        <label for="bn-to" data-i18n="bn.to">To</label>
+        <input id="bn-to" type="date" name="to" value="{{ v.to }}">
+      </div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-primary" type="submit" data-i18n="bn.apply">Apply</button>
+        <a class="btn btn-ghost" href="{{ url_for('proc_bottleneck.index') }}" data-i18n="bn.last90">Last 90 days</a>
+      </div>
+    </form>
+    <div class="bn-note">
+      <span data-i18n="bn.method">Calendar hours from the moment a rung lands on a desk to its signature. Draft and on-hold time are not counted; every send-back starts a new wait.</span>
+      <span data-i18n="bn.bands">Amber / red:</span> {{ days(v.warn_days) }} / {{ days(v.overdue_days) }} <span data-i18n="bn.days_on_rung">on a rung (Workflow & Governance settings).</span>
+    </div>
+  </div>
+</div>
+
+{% if not v.n and not v.n_open %}
+<div class="panel mt-4">
+  <div class="panel-pad">
+    <div style="font-weight:600" data-i18n="bn.empty">Nothing was waited on in this period and nothing is waiting now.</div>
+    <div class="muted" style="margin-top:4px" data-i18n="bn.empty_hint">Try a wider date range.</div>
+  </div>
+</div>
+{% else %}
+
+{% if v.top %}
+<div class="panel mt-4">
+  <div class="panel-pad">
+    <div class="muted" style="font-size:13px;font-weight:600;margin-bottom:6px" data-i18n="bn.where">Where requests wait most</div>
+    <div class="bn-top">
+      <div class="bn-top-stage">{{ v.top.label }}</div>
+      <div class="bn-top-facts">
+        <span><b class="bn-num"><bdi dir="ltr">{{ fmt(v.top.total) }}</bdi></b> <span data-i18n="bn.h_total">hours waited in total</span></span>
+        <span><b class="bn-num"><bdi dir="ltr">{{ v.top.share }}%</bdi></b> <span data-i18n="bn.of_all">of all waiting</span></span>
+        <span><b>{{ hrs(v.top.median) }}</b> <span data-i18n="bn.median_wait">median wait</span></span>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<div class="grid cols-4 mt-4">
+  <div class="kpi">
+    <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-check"></use></svg></div></div>
+    <div class="kval bn-num">{{ v.n }}</div>
+    <div class="klabel" data-i18n="bn.k_waits">Waits measured</div>
+  </div>
+  <div class="kpi">
+    <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-clock"></use></svg></div></div>
+    <div class="kval bn-num">{{ hrs(v.median) }}</div>
+    <div class="klabel" data-i18n="bn.k_median">Median wait</div>
+  </div>
+  <div class="kpi{{ ' warn' if v.over_pct >= 20 else '' }}">
+    <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-alert"></use></svg></div></div>
+    <div class="kval bn-num"><bdi dir="ltr">{{ v.over_pct }}%</bdi></div>
+    <div class="klabel"><span data-i18n="bn.k_over">Past the red line</span> ({{ days(v.overdue_days) }})</div>
+  </div>
+  <div class="kpi">
+    <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-bell"></use></svg></div>
+      {% if v.n_held %}<span class="ktrend b-warning"><bdi dir="ltr">{{ v.n_held }}</bdi> <span data-i18n="bn.held">on hold</span></span>{% endif %}</div>
+    <div class="kval bn-num">{{ v.n_open }}</div>
+    <div class="klabel" data-i18n="bn.k_open">Waiting right now</div>
+  </div>
+</div>
+
+{#- Stage table: ladder order, the heaviest rung carries the longest share bar. -#}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="bn.by_stage">By stage</h3><span class="tag">{{ v.stages|length }}</span></div>
+  <div class="panel-pad" style="overflow-x:auto">
+    {% if v.stages %}
+    <table class="tbl lv-cards bn-stat">
+      <thead><tr>
+        <th data-i18n="bn.stage" data-lv-col="stage">Stage</th>
+        <th data-i18n="bn.waits" data-lv-col="n">Waits</th>
+        <th data-i18n="bn.median_h" data-lv-col="median">Median h</th>
+        <th data-i18n="bn.p90_h" data-lv-col="p90">P90 h</th>
+        <th data-lv-col="warn"><span data-i18n="bn.over">Over</span> {{ days(v.warn_days) }}</th>
+        <th data-lv-col="over"><span data-i18n="bn.over">Over</span> {{ days(v.overdue_days) }}</th>
+        <th data-i18n="bn.total_h" data-lv-col="total">Total h</th>
+        <th data-i18n="bn.open_now" data-lv-col="open">Waiting now</th>
+        <th data-i18n="bn.oldest_h" data-lv-col="oldest">Oldest now, h</th>
+      </tr></thead>
+      <tbody>
+      {% for r in v.stages %}
+        <tr>
+          <td data-lv-primary style="font-weight:600">{{ r.label }}</td>
+          <td class="bn-num" data-lv-card>{{ r.n }}</td>
+          <td class="bn-num" data-lv-card><b>{{ fmt(r.median) }}</b></td>
+          <td class="bn-num">{{ fmt(r.p90) }}</td>
+          <td class="bn-num">{{ r.warn_pct }}%</td>
+          <td class="bn-num"><span class="{{ 'badge b-critical' if r.over_pct >= 20 else '' }}">{{ r.over_pct }}%</span></td>
+          <td class="bn-num" data-lv-card>{{ fmt(r.total) }} <span class="muted">· {{ r.share }}%</span>
+            <div class="bn-share" aria-hidden="true"><i style="width:{{ r.share }}%"></i></div></td>
+          <td class="bn-num" data-lv-card>{{ r.open_n }}{% if r.open_held %} <span class="muted">(<bdi dir="ltr">{{ r.open_held }}</bdi> <span data-i18n="bn.held">on hold</span>)</span>{% endif %}</td>
+          <td class="bn-num">{% if r.open_oldest is not none %}<span class="badge {{ 'b-critical' if r.open_oldest >= v.overdue_days * 24 else ('b-warning' if r.open_oldest >= v.warn_days * 24 else 'b-approved') }}">{{ fmt(r.open_oldest) }}</span>{% else %}—{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="muted" data-i18n="bn.none">No signature was waited on in this period.</div>
+    {% endif %}
+  </div>
+</div>
+
+{% if v.trend %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="bn.trend">Median wait by week</h3></div>
+  <div class="panel-pad">
+    <div class="bn-trend">
+      {% for t in v.trend %}
+      <div class="bn-tr" dir="ltr">
+        <div class="bn-tr-l" dir="auto">{{ t.label }}</div>
+        <div class="bn-bars" aria-hidden="true">
+          {%- for p in t.points %}<span class="{{ 'none' if p.median is none }}" style="height:{{ p.pct }}%"
+            title="{{ p.week.isoformat() }}: {{ fmt(p.median) }} h ({{ p.n }})"></span>{% endfor -%}
+        </div>
+        <div class="bn-tr-v bn-num">{{ hrs(t.last) }}<small dir="auto" data-i18n="bn.latest">latest week</small></div>
+        <ul class="sr-only">
+          {%- for p in t.points if p.median is not none %}<li><bdi>{{ p.week.isoformat() }}</bdi>: {{ hrs(p.median) }}</li>{% endfor -%}
+        </ul>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="bn-axis" dir="ltr"><bdi>{{ v.weeks[0].isoformat() }}</bdi><bdi>{{ v.weeks[-1].isoformat() }}</bdi></div>
+    <div class="bn-note" data-i18n="bn.trend_note">One bar per week, by the week the wait ended; the right-hand figure is the latest week with a signature. Busiest stages only.</div>
+  </div>
+</div>
+{% endif %}
+
+{% macro stat_table(key, rows, head, i18n_head, note_key='', note='') %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="{{ i18n_head }}">{{ head }}</h3><span class="tag">{{ rows|length }}</span></div>
+  <div class="panel-pad" style="overflow-x:auto">
+    {% if rows %}
+    <table class="tbl lv-cards bn-stat" id="{{ key }}">
+      <thead><tr>
+        <th data-lv-col="name" data-i18n="{{ i18n_head }}">{{ head }}</th>
+        <th data-i18n="bn.waits" data-lv-col="n">Waits</th>
+        <th data-i18n="bn.median_h" data-lv-col="median">Median h</th>
+        <th data-i18n="bn.p90_h" data-lv-col="p90">P90 h</th>
+        <th data-lv-col="over"><span data-i18n="bn.over">Over</span> {{ days(v.overdue_days) }}</th>
+        <th data-i18n="bn.total_h" data-lv-col="total">Total h</th>
+      </tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr>
+          <td data-lv-primary style="font-weight:600">{% if key == 'proc-bn-prios' %}<span data-i18n="bn.p.{{ r.key }}">{{ r.label }}</span>{% else %}{{ r.label }}{% endif %}</td>
+          <td class="bn-num" data-lv-card>{{ r.n }}</td>
+          <td class="bn-num" data-lv-card><b>{{ fmt(r.median) }}</b></td>
+          <td class="bn-num">{{ fmt(r.p90) }}</td>
+          <td class="bn-num" data-lv-card>{{ r.over_pct }}%</td>
+          <td class="bn-num">{{ fmt(r.total) }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if note_key %}<div class="bn-note" data-i18n="{{ note_key }}">{{ note }}</div>{% endif %}
+    {% else %}
+    <div class="muted" data-i18n="bn.none">No signature was waited on in this period.</div>
+    {% endif %}
+  </div>
+</div>
+{% endmacro %}
+
+{{ stat_table('proc-bn-roles', v.roles, 'Signer role', 'bn.role', 'bn.role_note', 'Completed waits only: a wait still open has no signer yet.') }}
+{{ stat_table('proc-bn-depts', v.depts, 'Department', 'proc.dept') }}
+{{ stat_table('proc-bn-prios', v.prios, 'Priority', 'proc.prio_l') }}
+{% if people %}
+{{ stat_table('proc-bn-people', v.people, 'Signer', 'bn.person', 'bn.person_note', 'Super admin only. Completed waits, by the person who signed.') }}
+{% endif %}
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="bn.slowest">Slowest requests</h3><span class="tag">{{ v.slowest|length }}</span></div>
+  {% if v.slowest %}{{ lv_bar('proc-bn-slow', saved=False) }}{% endif %}
+  <div class="panel-pad" style="overflow-x:auto">
+    {% if v.slowest %}
+    <table class="tbl" data-lv-key="proc-bn-slow"
+           data-lv-groups="stage|Longest at|bn.longest_at,dept|Department|proc.dept"
+           data-lv-order="{{ ladder|join(',') }}">
+      <thead><tr>
+        <th data-i18n="aging.request" data-lv-col="pr">Request</th>
+        <th data-i18n="proc.dept" data-lv-col="dept">Department</th>
+        <th data-i18n="bn.total_h" data-lv-col="total">Total h</th>
+        <th data-i18n="bn.waits" data-lv-col="n">Waits</th>
+        <th data-i18n="bn.longest_at" data-lv-col="worst">Longest at</th>
+      </tr></thead>
+      <tbody>
+      {% for r in v.slowest %}
+        {% set href = url_for('approvals.detail', pr_id=r.pr_id) %}
+        <tr onclick="if(!event.target.closest('a'))location.href='{{ href }}'" style="cursor:pointer"
+            data-lv-href="{{ href }}" data-lv-preview="{{ url_for('approvals.preview', pr_id=r.pr_id) }}"
+            data-lv-board="{{ lvv(r.worst, r.worst_label) }}"
+            data-lv-group-stage="{{ lvv(r.worst, r.worst_label) }}"
+            data-lv-group-dept="{{ lvv(r.dept, r.dept, '' if r.dept else 'lv.no_dept') }}">
+          <td data-lv-primary><a href="{{ href }}" style="font-weight:600"><bdi>{{ r.pr_no }}</bdi></a>
+            {% if r.held %}<span class="badge b-warning" data-i18n="bn.held">on hold</span>{% endif %}
+            <div class="muted clamp-2" style="font-size:12px">{{ r.title }}</div></td>
+          <td data-lv-card>{{ r.dept or '—' }}</td>
+          <td class="bn-num" data-lv-card><b>{{ fmt(r.hours) }}</b></td>
+          <td class="bn-num">{{ r.waits }}</td>
+          <td data-lv-card>{{ r.worst_label }} <span class="muted">· {{ hrs(r.worst_hours) }}</span></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="muted" data-i18n="bn.none">No signature was waited on in this period.</div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+<script>
+/* Phone cards for the plain stat tables (table-views.css .lv-cards): each cell is
+   labelled with its column head, again after the i18n pass translates the heads. */
+document.querySelectorAll("table.bn-stat").forEach(function (t) {
+  function lab() {
+    var hs = [].map.call(t.tHead.rows[0].cells, function (th) { return th.textContent.replace(/\s+/g, " ").trim(); });
+    [].forEach.call(t.tBodies[0].rows, function (r) {
+      [].forEach.call(r.cells, function (td, i) { if (!td.hasAttribute("data-lv-primary")) td.setAttribute("data-label", hs[i] || ""); });
+    });
+  }
+  lab();
+  if (window.MutationObserver) new MutationObserver(lab).observe(t.tHead, { subtree: true, childList: true, characterData: true });
+});
+</script>
+
+{% endblock %}

@@ -10,7 +10,9 @@ ticks still send it exactly once.
 
 Content: open requests, how many sit > 2 and > 4 days on their rung (by stage),
 the five oldest (no signer names), average days per stage this week vs last,
-approvals this week (value only for readers money_view() lets see money).
+approvals this week (value only for readers money_view() lets see money), and —
+for the bottleneck report's readers only (proc_admin / super admin) — one line:
+the slowest stage this week and its median hours (bottleneck.slowest_stage).
 """
 import logging
 from datetime import datetime, timedelta, timezone
@@ -106,7 +108,17 @@ def collect(conn, now=None):
                 for s in sorted(set(this) | set(last), key=lambda s: order.get(s, len(order)))],
         "approved_n": len(approved),
         "approved_egp": round(sum(svc.egp_commitment(dict(p)) for p in approved), 2),
+        "slowest": _slowest(conn, now),
     }
+
+
+def _slowest(conn, now):
+    try:
+        from app.approvals.bottleneck import slowest_stage
+        return slowest_stage(conn, now)
+    except Exception:                       # never cost the digest its other lines
+        log.warning("digest: slowest stage skipped", exc_info=True)
+        return None
 
 
 _TD = 'style="padding:6px 8px;border-bottom:1px solid #e6e8ec"'
@@ -130,9 +142,10 @@ def _d(v):
     return "—" if v is None else "%.1f" % v
 
 
-def build(lang, data, money, url, saved=None):
+def build(lang, data, money, url, saved=None, bottleneck=False):
     """(subject, html, text) for one reader language; `money` adds the approved value,
-    `saved` (EGP, management readers only) the savings tracker's figure for the month."""
+    `saved` (EGP, management readers only) the savings tracker's figure for the month,
+    `bottleneck` (proc_admin readers) the slowest-stage line."""
     L = lambda en, ar, tr: _i(lang, en, ar, tr)    # noqa: E731
     n2, n4 = sum(s[0] for _, s in data["stuck"]), sum(s[1] for _, s in data["stuck"])
     days = L("days", "يوم", "gün")
@@ -147,10 +160,16 @@ def build(lang, data, money, url, saved=None):
           f"Bu hafta onaylanan: {data['approved_n']}"),
     ]
     value = f"{data['approved_egp']:,.0f} EGP" if money else ""
+    slow = data.get("slowest") if bottleneck else None
+    if slow:
+        sn, sh = stage_name(slow[0], lang), "%.0f" % slow[1] if slow[1] >= 10 else "%.1f" % slow[1]
+        lines.append(L(f"Slowest stage this week: {sn}, median {sh} h",
+                       f"أبطأ مرحلة هذا الأسبوع: {sn}، الوسيط {sh} ساعة",
+                       f"Bu haftanın en yavaş aşaması: {sn}, medyan {sh} sa"))
     html_lines = [escape(x) for x in lines]
     if value:   # <bdi>: the figure keeps its order inside an Arabic sentence
-        lines[-1] += " · " + value
-        html_lines[-1] += f" · <bdi>{escape(value)}</bdi>"
+        lines[2] += " · " + value
+        html_lines[2] += f" · <bdi>{escape(value)}</bdi>"
     if saved is not None:
         sv = f"{saved:,.0f} EGP"
         lines.append(L(f"Saved this month: {sv}", f"التوفير هذا الشهر: {sv}", f"Bu ay tasarruf: {sv}"))
@@ -202,7 +221,8 @@ def send(users, now=None):
             full = svc.money_view(u) == "full"
             # the savings line: the savings page's own gate (management, full money view)
             mgmt = full and svc.user_has_permission(u, ("proc_pay", "proc_admin"))
-            key = (u.get("lang_pref") or "en", full, mgmt)
+            key = (u.get("lang_pref") or "en", full, mgmt,
+                   svc.user_has_permission(u, "proc_admin"))
             groups.setdefault(key, []).append(u["email"])
     saved = None
     if any(k[2] for k in groups):
@@ -212,8 +232,9 @@ def send(users, now=None):
         except Exception:                                    # noqa: BLE001
             log.warning("savings figure left out of the digest", exc_info=True)
     n = 0
-    for (lang, money, mgmt), emails in groups.items():
-        subject, html, text = build(lang, data, money, url, saved if mgmt else None)
+    for (lang, money, mgmt, bn), emails in groups.items():
+        subject, html, text = build(lang, data, money, url, saved if mgmt else None,
+                                    bottleneck=bn)
         if send_html_to(emails, subject, html, text):
             n += len(emails)
     return n

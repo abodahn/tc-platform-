@@ -78,6 +78,8 @@ NAV = [
         ("proc_delegations", "nav.proc_delegations", "users", "approvals.delegations", "proc_view", "nav.b_suppliers"),
         ("proc_analytics", "nav.proc_analytics", "chart", "approvals.analytics", "proc_view", "nav.b_insight"),
         # Management only: never an ordinary signer's menu (or bell, or My Work).
+        # Time-in-stage is management data (owner rule): super_admin ("*") and proc_admin only.
+        ("proc_bottleneck", "bn.nav", "chart", "proc_bottleneck.index", "proc_admin", "nav.b_insight"),
         ("proc_fastsign", "fastsign.nav", "clock", "approvals.fastsign_report", ("proc_pay", "proc_admin"), "nav.b_insight"),
         ("proc_savings", "sav.nav", "wallet", "approvals.savings", ("proc_pay", "proc_admin"), "nav.b_insight"),
         ("proc_workflow", "nav.proc_workflow", "map", "approvals.workflow", "proc_view", "nav.b_setup"),

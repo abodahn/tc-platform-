@@ -341,6 +341,9 @@ def create_app():
     # the app into a BuildError — base.html resolves nav endpoints unguarded.
     from app.approvals.aging import bp as proc_aging_bp
     app.register_blueprint(proc_aging_bp)
+    # Approval bottlenecks (/procurement/bottlenecks) — sidebar-linked, same rule as above.
+    from app.approvals.bottleneck import bp as proc_bottleneck_bp
+    app.register_blueprint(proc_bottleneck_bp)
     # Procurement-only users see /procurement and nothing else (app/proc_scope.py).
     from app.proc_scope import init_app as _proc_scope_init
     _proc_scope_init(app)
