@@ -27,7 +27,7 @@
       <tbody>{% for t in tickets %}<tr><td><a href="{{ url_for('maintenance.ticket_detail', tid=t.id) }}">{{ t.ticket_no }}</a></td>
         <td><span class="badge {{ mbadge(t.priority) }}">{{ t.priority|mhuman }}</span></td>
         <td><span class="badge {{ mbadge(t.status) }}">{{ t.status|mhuman }}</span></td>
-        <td>{{ t.total_downtime_min }}m</td><td class="muted">{{ t.created_at }}</td></tr>
+        <td>{{ t.total_downtime_min }}m</td><td class="muted">{{ t.created_at|lt }}</td></tr>
       {% else %}<tr><td colspan="5"><div class="empty muted" data-i18n="m.no_records">No records</div></td></tr>{% endfor %}</tbody></table></div>
   </div>
   <div>

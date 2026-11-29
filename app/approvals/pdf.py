@@ -13,6 +13,7 @@ import os
 
 from app.approvals import constants as C
 from app.approvals import arabic_pdf as _ar
+from app.timefmt import local
 
 _IMG_DIR = os.path.join(os.path.dirname(__file__), "..", "static", "img")
 
@@ -989,9 +990,10 @@ def _signature_grid(c, w, h, cm, y, pr, steps, pn):
         c.setFillColorRGB(0, 0, 0)
         y -= 0.28 * cm
 
+    # company-clock date, unlabelled: " CLT" would squeeze the verification code beside it
     blocks = [{"rung": "Requester", "letter": "P",
                "name": pr.get("requester_name") or pr.get("requester"),
-               "sig": None, "date": (pr.get("submitted_at") or pr.get("request_date") or "")[:10],
+               "sig": None, "date": local(pr.get("submitted_at") or pr.get("request_date"), 10, clt=False),
                "status": "originator", "esc": False}]
     for s in steps:
         # DOAM Table 5 — the box says WHAT the signature is (Review / Approve /
@@ -1000,7 +1002,7 @@ def _signature_grid(c, w, h, cm, y, pr, steps, pn):
         blocks.append({"rung": C.stage_label(s.get("stage") or "") or s.get("stage") or "",
                        "letter": C.STEP_ACTION_CODE[_step_action(s)],
                        "name": s.get("approver_name"), "sig": s.get("sig_png"),
-                       "date": (s.get("acted_at") or "")[:10], "status": s.get("status"),
+                       "date": local(s.get("acted_at"), 10, clt=False), "status": s.get("status"),
                        "code": s.get("verify_code"), "esc": bool(s.get("esc_from"))})
 
     rows = ceil(len(blocks) / 8.0)
@@ -1243,7 +1245,7 @@ def po_meta_pairs(pr):
         ("Vendor", pr.get("vendor")), ("Department", pr.get("department")),
         ("Payment terms", pr.get("payment_condition")),
         ("Delivery", pr.get("delivery_condition")),
-        ("Approved on", (pr.get("approved_at") or "")[:10]),
+        ("Approved on", local(pr.get("approved_at"), 10)),
         ("Currency", pr.get("currency")),
     ]
     if pr.get("po_delivery_date"):          # set by a PO revision (porev.py)
@@ -1397,7 +1399,7 @@ def rfq_meta_pairs(pr, rfq, vendor):
     pairs = [
         ("To (supplier)", vendor or "—"),
         ("Reply by", rfq.get("reply_by") or "—"),
-        ("Issued on", (rfq.get("sent_at") or "")[:10]),
+        ("Issued on", local(rfq.get("sent_at"), 10)),
         ("Issued by", rfq.get("created_by")),
         ("Delivery", pr.get("delivery_condition")),
         # The terms this RFQ asks for; RFQs issued before that field fall back
@@ -1500,11 +1502,11 @@ def grn_pdf(bundle, grn=None):
 
     # received_at is only stamped on the PR once FULLY received; for a partial
     # receipt fall back to the latest goods-receipt entry in the audit trail.
-    received_at = ((grn or {}).get("created_at") or pr.get("received_at") or "")[:10]
+    received_at = local((grn or {}).get("created_at") or pr.get("received_at"), 10)
     if not received_at:
         for ev in bundle.get("events") or []:      # newest first
             if ev.get("action") in ("goods_received", "received"):
-                received_at = (ev.get("created_at") or "")[:10]
+                received_at = local(ev.get("created_at"), 10)
                 break
 
     # WHICH suppliers this delivery came from. A requisition may buy from
@@ -1649,7 +1651,7 @@ def debit_note_pdf(bundle, ret):
         ("PO No", po_ref),
         ("Department", pr.get("department")),
         ("Raised by", ret.get("created_by")),
-        ("Date", (ret.get("created_at") or "")[:10]),
+        ("Date", local(ret.get("created_at"), 10)),
         ("Status", "Settled by supplier" if ret.get("status") == "settled"
          else "Open — awaiting supplier credit"),
     ]
@@ -1657,7 +1659,7 @@ def debit_note_pdf(bundle, ret):
     if ret.get("reason"):
         pairs.append(("Reason for rejection", ret.get("reason")))
     if ret.get("settled_at"):
-        pairs.append(("Settled", "%s · %s" % ((ret.get("settled_at") or "")[:10],
+        pairs.append(("Settled", "%s · %s" % (local(ret.get("settled_at"), 10),
                                               ret.get("settled_by") or "")))
     y = _meta_grid(c, w, cm, y, pairs)
 
@@ -1720,7 +1722,7 @@ def debit_note_pdf(bundle, ret):
     y -= 0.35 * cm
     _grn_sign_strip(c, w, cm, y, [
         ("Rejected by (Warehouse)", ret.get("created_by"),
-         (ret.get("created_at") or "")[:10]),
+         local(ret.get("created_at"), 10)),
         ("Raised by (Purchasing)", None, None),
         ("Acknowledged by (Supplier)", None, None),
     ])

@@ -50,8 +50,8 @@
     <div class="panel-head"><h3 data-i18n="wsh.detail.version">Version v{{ sel.version }}</h3>{{ st(sel.status) }}</div>
     <div class="panel-pad">
       <table class="tbl">
-        <tr><td class="muted" data-i18n="wsh.field.created_by">Created by</td><td>{{ sel.created_by or '—' }} · {{ (sel.created_at or '')[:10] }}</td></tr>
-        <tr><td class="muted" data-i18n="wsh.field.approved_by">Approved by</td><td>{{ sel.approved_by or '—' }} {{ (sel.approved_at or '')[:10] }}</td></tr>
+        <tr><td class="muted" data-i18n="wsh.field.created_by">Created by</td><td>{{ sel.created_by or '—' }} · {{ sel.created_at|lt(10) }}</td></tr>
+        <tr><td class="muted" data-i18n="wsh.field.approved_by">Approved by</td><td>{{ sel.approved_by or '—' }} {{ sel.approved_at|lt(10) }}</td></tr>
       </table>
       {% if can('wsh_approve') %}
       <form method="post" action="{{ url_for('wash.version_status', version_id=sel.id) }}" class="flex gap center mt-2">

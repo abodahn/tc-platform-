@@ -11,6 +11,7 @@ from flask import (Blueprint, render_template, request, redirect, url_for,
 from werkzeug.security import generate_password_hash
 
 from app.db import get_db, log_audit, utcnow
+from app.timefmt import local
 from app.auth import permission_required, current_user
 from app.security import (all_role_choices, ROLES, validate_password,
                           has_permission, role_label, PERMISSIONS,
@@ -201,7 +202,7 @@ def registrations_export():
     for r in rows:
         w.writerow([cell(r.get("full_name")), cell(r.get("email")), cell(r.get("employee_id")),
                     cell(r.get("company")), cell(r.get("department")), cell(r.get("job_title")),
-                    cell(r.get("account_status")), cell(r.get("role")), cell(r.get("created_at"))])
+                    cell(r.get("account_status")), cell(r.get("role")), cell(local(r.get("created_at")))])
     return Response(buf.getvalue().encode("utf-8-sig"), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=registrations.csv"})
 

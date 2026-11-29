@@ -9,6 +9,7 @@ import math
 from datetime import date, datetime, timezone
 
 from app.db import get_db
+from app.timefmt import local
 from .constants import (VERSION_STATUS, LABDIP_VERDICT, BATCH_STATUS, WASH_TYPES,
                         OPERATIONS, AMBIENT_C,
                         REF_WATER_L_PER_KG, REF_HEAT_LK_PER_KG, REF_CHEM_G_PER_KG,
@@ -678,7 +679,7 @@ def export_dataset(key):
                  "Latest Version", "Latest Status", "Notes", "Created By", "Created At"],
                 [[_c(r["code"]), _c(r["name"]), _c(r["wash_type"]), _c(r["style_ref"]),
                   r["versions"], _c(r["approved_version"]), r["latest"], r["latest_status"],
-                  _c(r["notes"]), _c(r["created_by"]), _c(r["created_at"])]
+                  _c(r["notes"]), _c(r["created_by"]), local(r["created_at"])]
                  for r in list_recipes()])
 
     if key == "batches":
@@ -700,7 +701,7 @@ def export_dataset(key):
                 [[_c(d["reference"]), _c(d["code"]), _c(d["name"]), _c(d["version"]),
                   _c(d["batch_no"]), _c(d["verdict"]), _c(d["approver"]),
                   _c(d["verdict_date"]), _c(d["notes"]), _c(d["created_by"]),
-                  _c(d["created_at"])]
+                  local(d["created_at"])]
                  for d in list_labdips(None, 5000)])
 
     if key not in ("recipe-steps", "version-impact"):
@@ -762,7 +763,7 @@ def export_dataset(key):
                         t["heat_lk"], t["load_kg"], t["max_temp_c"],
                         im["water"], im["energy"], im["chem"], _c(im["score"]), im["band"],
                         nb.get(v["id"], 0), nd.get(v["id"], 0),
-                        _c(v["approved_by"]), _c(v["approved_at"])])
+                        _c(v["approved_by"]), local(v["approved_at"])])
         return (["Code", "Recipe", "Version", "Status", "Steps", "Baths", "Cycle Minutes",
                  "Water L", "Chemical g", "Heat LK", "Load kg", "Peak Bath Temp C",
                  "Water Index", "Energy Index", "Chemical Index", "Impact Score",

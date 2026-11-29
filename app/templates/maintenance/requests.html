@@ -10,7 +10,7 @@
   <div class="panel">
     <div class="panel-head">
       <h3>{{ r.request_no }} <span class="badge {{ mbadge(r.status) }}">{{ r.status|mhuman }}</span></h3>
-      <span class="muted">{{ r.technician }} · {{ r.urgency|mhuman }} · {{ r.created_at }}</span>
+      <span class="muted">{{ r.technician }} · {{ r.urgency|mhuman }} · {{ r.created_at|lt }}</span>
     </div>
     <div class="tbl-wrap"><table class="tbl">
       <thead><tr><th data-i18n="m.part">Part</th><th data-i18n="m.qty">Requested</th>

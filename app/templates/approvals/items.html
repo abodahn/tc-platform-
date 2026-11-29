@@ -106,7 +106,7 @@
               {% else %}<span class="muted" data-i18n="items.no_cost">not priced</span>{% endif %}
             </td>{% endif %}
             <td class="muted" style="font-size:12.5px">
-              {{ (r.updated_at or '')[:10] }}{% if r.updated_by %}<br>{{ r.updated_by }}{% endif %}
+              {{ r.updated_at|lt(10) }}{% if r.updated_by %}<br>{{ r.updated_by }}{% endif %}
             </td>
             <td style="text-align:end;white-space:nowrap">
               <a class="btn btn-ghost btn-sm"
@@ -215,7 +215,7 @@
         <tbody>
           {% for h in history %}
           <tr>
-            <td class="muted" style="white-space:nowrap">{{ (h.created_at or '')[:16] }}</td>
+            <td class="muted" style="white-space:nowrap">{{ h.created_at|lt(16) }}</td>
             <td>{{ h.username }}</td>
             <td>{{ h.detail.split('—', 1)[1] if '—' in h.detail else h.detail }}</td>
           </tr>

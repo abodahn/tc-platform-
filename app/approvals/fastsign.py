@@ -39,6 +39,7 @@ from app.db import get_db
 from app.approvals import constants as C
 from app.approvals import services as svc
 from app.services import reports
+from app.timefmt import local
 
 log = logging.getLogger("tc.procurement.fastsign")
 
@@ -266,7 +267,7 @@ def report(args=None, lang="en"):
     }
 
 
-CSV_HEADERS = ["PR number", "Title", "Stage", "Signer", "Signed at (UTC)",
+CSV_HEADERS = ["PR number", "Title", "Stage", "Signer", "Signed at",
                "Value (EGP)", "Seconds from first open", "State", "Fast",
                "Has files", "Opened files before signing"]
 
@@ -275,7 +276,7 @@ def csv_rows(v):
     cell = reports._cell                       # requester-typed text: no formulas in Excel
     return [[r["pr_no"], cell(r["title"] or ""), svc.stage_label(r["stage"]),
              cell(r["signer_name"] or r["signer"]),
-             r["acted_at"], "%.2f" % r["value_egp"],
+             local(r["acted_at"]), "%.2f" % r["value_egp"],
              "" if r["secs"] is None else r["secs"], r["state"],
              "yes" if r["fast"] else "no", "yes" if r["has_files"] else "no",
              ("yes" if r["files_seen"] else "no") if r["has_files"] else ""]

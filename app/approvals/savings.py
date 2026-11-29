@@ -55,6 +55,7 @@ from zoneinfo import ZoneInfo
 from app.db import get_db
 from app.approvals import constants as C
 from app.approvals import services as svc
+from app.timefmt import local
 
 METHODS = ("competition", "agreement", "discount", "market", "negotiation")
 COMMITTED = svc._HISTORY_STATUSES
@@ -564,7 +565,7 @@ def xlsx(v):
     ws2.append(["PR number", "Title", "Approved", "Department", "Buyer", "Value (EGP)"]
                + [METHOD_LABEL[m] for m in METHODS] + ["Saved (EGP)", "Quotes compared"])
     for r in v["rows"]:
-        ws2.append([cell(r["pr_no"] or ""), cell(r["title"] or ""), str(r["approved_at"])[:10],
+        ws2.append([cell(r["pr_no"] or ""), cell(r["title"] or ""), local(r["approved_at"], 10, clt=False),
                     cell(r["dept"]), cell(r["buyer_name"] or ""), r["value_egp"]]
                    + [r["saving"][m] for m in METHODS] + [r["total"], r["quotes"] or None])
     ws3 = wb.create_sheet("How we count")

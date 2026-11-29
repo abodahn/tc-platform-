@@ -21,7 +21,7 @@
     <ol class="porev-steps">
       {% for s in pend.steps %}
       <li><span>{{ stage_label(s.stage) }}</span>
-        {% if s.status == 'approved' %}<span class="badge b-approved" data-i18n="proc.porev.signed">Signed</span> <span class="muted">{{ s.approver_name or '' }} · {{ (s.acted_at or '')[:16] }}</span>
+        {% if s.status == 'approved' %}<span class="badge b-approved" data-i18n="proc.porev.signed">Signed</span> <span class="muted">{{ s.approver_name or '' }} · {{ s.acted_at|lt(16) }}</span>
         {% elif s.status == 'rejected' %}<span class="badge b-rejected" data-i18n="proc.porev.st_rejected">Rejected</span>
         {% elif pend.current and s.id == pend.current.id %}<span class="badge b-pending" data-i18n="proc.porev.now">Now</span>
         {% else %}<span class="muted" data-i18n="proc.porev.waiting">Waiting</span>{% endif %}</li>
@@ -109,7 +109,7 @@
         <span class="badge b-{{ 'approved' if rev.status == 'applied' else 'rejected' if rev.status == 'rejected' else 'draft' }}"
               data-i18n="proc.porev.st_{{ rev.status }}">{{ rev.status|title }}</span>
       </div>
-      <div class="muted" style="font-size:12px">{{ (rev.created_at or '')[:16] }} · {{ rev.created_by or '' }}</div>
+      <div class="muted" style="font-size:12px">{{ rev.created_at|lt(16) }} · {{ rev.created_by or '' }}</div>
       <div style="margin-top:4px">{{ rev.reason or '' }}</div>
       {% if show_commercial and rev.old_grand is not none and rev.new_grand is not none %}
       <div class="porev-grand"><span data-i18n="proc.grand_total">Grand total</span>:

@@ -128,7 +128,7 @@
               <div class="muted vnd-sub">{{ v.category or '' }}{% if v.email %}{% if v.category %} · {% endif %}<bdi>{{ v.email }}</bdi>{% endif %}</div>
               {% if vs == 'blocked' and v.block_reason %}
               <div class="vnd-reason"><b data-i18n="proc.vendors.block_reason">Blocked because</b>: {{ v.block_reason }}
-                {% if v.status_by %}<span class="muted">· {{ v.status_by }} · {{ (v.status_at or '')[:10] }}</span>{% endif %}</div>
+                {% if v.status_by %}<span class="muted">· {{ v.status_by }} · {{ v.status_at|lt(10) }}</span>{% endif %}</div>
               {% endif %}
             </td>
             <td data-lv-card>{{ v.contact_person or '—' }}{% if v.phone %} · <bdi dir="ltr">{{ v.phone }}</bdi>{% endif %}</td>
@@ -223,7 +223,7 @@
                       {% for d in v.docs %}
                       <li><a href="{{ url_for('approvals.vendor_doc', doc_id=d.id, view=1) }}" data-file-view><bdi>{{ d.filename }}</bdi></a>
                         <span class="tag" data-i18n="proc.vendors.dt_{{ d.doc_type or 'other' }}">{{ (d.doc_type or 'other')|replace('_',' ') }}</span>
-                        <span class="muted" style="font-size:12px">{{ d.uploaded_by }} · {{ (d.created_at or '')[:10] }}</span></li>
+                        <span class="muted" style="font-size:12px">{{ d.uploaded_by }} · {{ d.created_at|lt(10) }}</span></li>
                       {% endfor %}
                     </ul>
                     {% else %}

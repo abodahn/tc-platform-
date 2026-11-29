@@ -69,7 +69,7 @@
           <td><span class="badge {{ {'approved':'b-live','rejected':'b-critical',
                                      'submitted':'b-warning'}.get(r.status,'b-unknown') }}"
                     data-i18n="m.ejr_st_{{ r.status }}">{{ r.status|title }}</span></td>
-          <td>{{ (r.created_at or '')[:16] }}<br><span class="muted" style="font-size:12px">{{ r.created_by or '' }}</span></td>
+          <td>{{ r.created_at|lt(16) }}<br><span class="muted" style="font-size:12px">{{ r.created_by or '' }}</span></td>
           <td><a class="btn btn-ghost" href="{{ url_for('maintenance.justification', jid=r.id) }}"
                  data-i18n="m.ejr_open">Open</a></td>
         </tr>

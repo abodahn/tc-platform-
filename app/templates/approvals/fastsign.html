@@ -181,7 +181,7 @@
             {% elif r.files_seen %}<span data-i18n="fastsign.files_yes">Opened</span>
             {% else %}<span style="color:var(--crit)" data-i18n="fastsign.files_no">Not opened</span>{% endif %}
           </td>
-          <td class="muted fs-num" style="font-size:12px">{{ (r.acted_at or '')[:16] }}</td>
+          <td class="muted fs-num" style="font-size:12px">{{ r.acted_at|lt(16) }}</td>
         </tr>
       {% endfor %}
       </tbody>

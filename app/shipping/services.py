@@ -19,6 +19,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
 from app.db import get_db
+from app.timefmt import local
 
 log = logging.getLogger("tc.shipping")
 from .constants import (SHIPPED_STATUS, LOCKED_STATUS, QTY_TOLERANCE_PCT, ETD_SOON_DAYS,
@@ -675,7 +676,7 @@ def export_dataset(key):
                   s["destination"] or "", s["port_loading"] or "", s["incoterm"] or "",
                   s["mode"] or "", s["carrier"] or "", s["container_no"] or "",
                   s["etd"] or "", s["eta"] or "", s["status"] or "",
-                  s["dispatched_at"] or "", s["invoice_no"] or "", s["invoice_date"] or "",
+                  local(s["dispatched_at"]), s["invoice_no"] or "", s["invoice_date"] or "",
                   s["currency"] or "", round(_f(s["unit_price"]), 2), s["lc_ref"] or "",
                   _i(s["cartons"]), round(_f(s["pieces"]), 3), round(_f(s["cbm"]), 3)]
                  for s in list_shipments()])

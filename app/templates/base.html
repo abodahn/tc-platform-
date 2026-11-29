@@ -190,7 +190,7 @@
             <div>
               <div class="ntitle">{{ n.title }}</div>
               <div class="nmsg">{{ n.message }}</div>
-              <div class="ntime">{{ n.module }} · {{ n.created_at }}</div>
+              <div class="ntime">{{ n.module }} · {{ n.created_at|lt }}</div>
             </div>
             {% if not n.is_read %}<span class="ndot" aria-hidden="true"></span>{% endif %}
           </a>

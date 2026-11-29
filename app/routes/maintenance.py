@@ -14,6 +14,7 @@ from flask import (Blueprint, render_template, request, redirect, url_for,
 
 from config import Config
 from app.db import get_db
+from app.timefmt import local
 from app.tabular import read_grid, TableError, ACCEPT, to_number
 from app.auth import login_required, current_user
 from app.security import user_has_permission, system_scope
@@ -1721,7 +1722,7 @@ def report_export(key):
     w = csv.writer(buf)
     w.writerow(headers)
     for r in rows:
-        w.writerow([r[h] for h in headers])
+        w.writerow([local(r[h]) if h.endswith("_at") else r[h] for h in headers])
     return Response(buf.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": f"attachment; filename=mnt_{key}.csv"})
 
@@ -1746,7 +1747,8 @@ def report_pdf(key):
     doc = SimpleDocTemplate(buf, pagesize=landscape(A4), title=f"TC Platform - {label}")
     styles = getSampleStyleSheet()
     elems = [Paragraph(f"TC Platform &mdash; {label}", styles["Title"]), Spacer(1, 8)]
-    data = [headers] + [[("" if r[h] is None else str(r[h])) for h in headers] for r in rows[:500]]
+    data = [headers] + [[local(r[h]) if h.endswith("_at") else ("" if r[h] is None else str(r[h]))
+                         for h in headers] for r in rows[:500]]
     table = Table(data, repeatRows=1)
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#07080b")),

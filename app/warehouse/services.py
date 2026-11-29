@@ -17,6 +17,7 @@ from datetime import date, datetime, timedelta
 from math import isfinite
 
 from app.db import get_db
+from app.timefmt import local
 from app.tabular import to_number
 from .constants import SIZES, WIDTH_TOLERANCE_CM, IMPORT_COLUMNS, MATERIAL_KINDS, UOMS, COUNT_REASONS, WH_SETTING_DEFAULTS, DEST_KINDS
 
@@ -1564,7 +1565,7 @@ def export_dataset(key):
         return (["Movement No", "Date", "Type", "Material Code", "Roll No", "Order",
                  "Quantity", "Balance Before", "Balance After", "UoM", "Unit Cost",
                  "Value", "Reference", "Performed By", "Notes"],
-                [[_txt(r["movement_no"]), _txt(r["created_at"]), _txt(r["type"]),
+                [[_txt(r["movement_no"]), local(r["created_at"]), _txt(r["type"]),
                   _txt(r["mat_code"]), _txt(r["roll_no"]),
                   _txt(labels.get(r["order_id"]) or r["order_id"]),
                   round(_f(r["qty"]), 3), round(_f(r["before_qty"]), 3),
@@ -1592,7 +1593,7 @@ def export_dataset(key):
                   _txt(r["style_code"]), _txt(r["color"]), _txt(r["size"]),
                   round(_f(r["packed_qty"]), 3), round(_f(r["shipped_qty"]), 3),
                   round(_f(r["packed_qty"]) - _f(r["shipped_qty"]), 3), _txt(r["uom"]),
-                  _txt(r["warehouse"]), _txt(r["bin"]), _txt(r["updated_at"])]
+                  _txt(r["warehouse"]), _txt(r["bin"]), local(r["updated_at"])]
                  for r in rows])
 
     if key == "issues-by-order":

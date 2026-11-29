@@ -14,6 +14,6 @@
     <tr><td>{{ mv.movement_no }}</td><td><span class="tag">{{ mv.type|mhuman }}</span></td>
       <td>{{ mv.part_code or '—' }} {{ ('· '+mv.part_name) if mv.part_name }}</td>
       <td><b style="color:var(--{{ 'ok' if mv.qty>=0 else 'crit' }})">{{ '%+g'|format(mv.qty) }}</b></td>
-      <td>{{ mv.before_qty }}</td><td>{{ mv.after_qty }}</td><td>{{ mv.performed_by }}</td><td class="muted">{{ mv.created_at }}</td></tr>
+      <td>{{ mv.before_qty }}</td><td>{{ mv.after_qty }}</td><td>{{ mv.performed_by }}</td><td class="muted">{{ mv.created_at|lt }}</td></tr>
   {% else %}<tr><td colspan="8"><div class="empty" data-i18n="m.no_records">No movements</div></td></tr>{% endfor %}</tbody></table></div></div>
 {% endblock %}

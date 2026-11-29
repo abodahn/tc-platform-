@@ -12,6 +12,7 @@ import re
 
 from app.approvals import constants as C
 from app.approvals import pdf as P
+from app.timefmt import local
 
 MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 COMPANY = "TC Garments"
@@ -33,6 +34,8 @@ def _date(v):
     if not s:
         return None
     if _ISO_DT.match(s):
+        if len(s) > 10:
+            s = local(s, clt=False)        # stored UTC instant -> company clock (parsed below)
         try:
             d = _dt.datetime.fromisoformat(s.replace(" ", "T"))
             return d.date() if len(s) == 10 else d.replace(microsecond=0)

@@ -18,7 +18,7 @@
   <dl class="lv-pv-facts">
     <div><dt data-i18n="proc.requester">Requester</dt><dd><bdi>{{ pr.requester_name or pr.requester }}</bdi></dd></div>
     <div><dt data-i18n="proc.dept">Department</dt><dd><bdi>{{ pr.department or '—' }}</bdi></dd></div>
-    <div><dt data-i18n="proc.date">Date</dt><dd><bdi dir="ltr">{{ pr.request_date or (pr.created_at or '')[:10] }}</bdi></dd></div>
+    <div><dt data-i18n="proc.date">Date</dt><dd><bdi dir="ltr">{{ pr.request_date or pr.created_at|lt(10) }}</bdi></dd></div>
     {% if waiting and waiting.stages %}<div><dt data-i18n="proc.waiting_for">Waiting for</dt><dd>{% for key, label in waiting.stages %}<span class="tag"{% if proc_i18n_has('proc.analytics.stg.' ~ key) %} data-i18n="proc.analytics.stg.{{ key }}"{% endif %}>{{ label }}</span> {% endfor %}</dd></div>{% endif %}
   </dl>
   {% if steps %}
@@ -32,7 +32,7 @@
       <span class="lv-pv-meta">
         <span data-i18n="lv.step.{{ state }}">{{ {'done': 'Signed', 'stop': 'Rejected', 'now': 'Waiting now', 'next': 'Next'}[state] }}</span>
         {%- if s.approver_name and state in ('done', 'stop') %} · <bdi>{{ s.approver_name }}</bdi>{% endif %}
-        {%- if s.acted_at and state in ('done', 'stop') %} · <bdi dir="ltr">{{ s.acted_at[:10] }}</bdi>{% endif %}
+        {%- if s.acted_at and state in ('done', 'stop') %} · <bdi dir="ltr">{{ s.acted_at|lt(10) }}</bdi>{% endif %}
       </span>
     </li>
     {% endfor %}

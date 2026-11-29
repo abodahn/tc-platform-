@@ -35,7 +35,7 @@
       <th data-i18n="m.qty_change">Qty</th><th data-i18n="m.before">Before</th><th data-i18n="m.after">After</th><th data-i18n="m.created">When</th></tr></thead>
       <tbody>{% for mv in moves %}<tr><td>{{ mv.movement_no }}</td><td><span class="tag">{{ mv.type|mhuman }}</span></td>
         <td><b style="color:var(--{{ 'ok' if mv.qty>=0 else 'crit' }})">{{ '%+g'|format(mv.qty) }}</b></td>
-        <td>{{ mv.before_qty }}</td><td>{{ mv.after_qty }}</td><td class="muted">{{ mv.created_at }}</td></tr>
+        <td>{{ mv.before_qty }}</td><td>{{ mv.after_qty }}</td><td class="muted">{{ mv.created_at|lt }}</td></tr>
       {% else %}<tr><td colspan="6"><div class="empty muted" data-i18n="m.no_records">No records</div></td></tr>{% endfor %}</tbody></table></div></div>
 
   <div>

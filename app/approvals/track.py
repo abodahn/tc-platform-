@@ -37,6 +37,7 @@ from datetime import datetime, timedelta, timezone
 from app.db import get_db
 from app.approvals import constants as C
 from app.approvals import services as svc
+from app.timefmt import TZ as _TZ
 
 WINDOW_DAYS = 90
 MIN_SAMPLES = 5
@@ -54,6 +55,11 @@ def _parse(ts):
         return datetime.strptime(str(ts)[:19], _TS).replace(tzinfo=timezone.utc)
     except (TypeError, ValueError):
         return None
+
+
+def _day(dt):
+    """The company-clock calendar day of a UTC instant (a 00:30 Cairo signature is today)."""
+    return dt.astimezone(_TZ).date()
 
 
 def _hours(a, b):
@@ -143,7 +149,7 @@ def tracker(pr, steps, st=None, now=None):
         elif all(s.get("status") == "approved" for s in grp):
             r["state"] = "done"
             acted = max((s.get("acted_at") or "") for s in grp)
-            r["signed"] = _parse(acted).date() if _parse(acted) else None
+            r["signed"] = _day(_parse(acted)) if _parse(acted) else None
             took = [_hours(s.get("activated_at"), s.get("acted_at")) for s in grp]
             took = [h for h in took if h is not None]
             r["took_h"] = max(took) if took else None
@@ -164,16 +170,16 @@ def tracker(pr, steps, st=None, now=None):
         else:
             r["state"] = "upcoming"
             ahead_h += max(stage_hours(s["stage"], st) for s in grp)
-            r["expected"] = (now + timedelta(hours=ahead_h)).date()
+            r["expected"] = _day(now + timedelta(hours=ahead_h))
         rungs.append(r)
     has_current = any(r["state"] == "current" for r in rungs)
-    eta = (now + timedelta(hours=ahead_h)).date() if state == "pending" and has_current else None
+    eta = _day(now + timedelta(hours=ahead_h)) if state == "pending" and has_current else None
     if state != "pending":      # no dates promised for a stopped clock
         for r in rungs:
             r["expected"] = None
     approved = _parse(pr.get("approved_at"))
     return {"state": state, "rungs": rungs, "eta": eta,
-            "approved_on": approved.date() if approved and state == "complete" else None}
+            "approved_on": _day(approved) if approved and state == "complete" else None}
 
 
 def row_status(prs, now=None, steps=None):

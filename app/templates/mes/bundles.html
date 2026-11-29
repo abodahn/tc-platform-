@@ -125,7 +125,7 @@
           <td data-i18n="mes.section.{{ m.to_section }}">{{ m.to_section }}</td>
           <td style="text-align:right">{{ m.qty }}</td>
           <td class="muted">{{ m.operator or '—' }}</td>
-          <td class="muted">{{ m.moved_at }}</td></tr>
+          <td class="muted">{{ m.moved_at|lt }}</td></tr>
       {% else %}<tr><td colspan="6" class="muted" style="text-align:center;padding:16px" data-i18n="mes.empty.moves">No scans recorded yet.</td></tr>{% endfor %}
       </tbody>
     </table>

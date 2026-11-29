@@ -69,6 +69,7 @@ def health():
     return jsonify({
         "ok": True,
         "service": "tc-platform",
+        "tz": Config.TC_TZ,
         # Never anything but 200/online for the boot window itself: a service that
         # is up but still bootstrapping is starting, not broken, and failing the
         # check here is what took the deploys down.

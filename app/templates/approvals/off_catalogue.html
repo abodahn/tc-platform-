@@ -48,7 +48,7 @@
         </thead>
         <tbody>
           {% for r in rows %}
-          {% set mon = (r.last_seen or '')[:7] %}
+          {% set mon = r.last_seen|lt(7, false) %}
           <tr data-lv-board="{{ lvv('decided', 'Decided', 'offc.decided') if r.decision
                                 else (lvv('match', 'Already in the catalogue', 'offc.match') if r.match
                                 else lvv('pending', 'Waiting for a decision', 'lv.b.waiting')) }}"
@@ -64,14 +64,14 @@
               <div class="mt-2">
                 <span class="badge b-pending" data-i18n="offc.decided">Decided</span>
                 <span class="muted" style="font-size:12px">{{ r.decision.decision }} · {{ r.decision.note }}
-                  · {{ r.decision.decided_by }} {{ (r.decision.decided_at or '')[:10] }}</span>
+                  · {{ r.decision.decided_by }} {{ r.decision.decided_at|lt(10) }}</span>
               </div>
               {% endif %}
             </td>
             <td style="text-align:right;font-variant-numeric:tabular-nums">{{ r.lines }}</td>
             <td style="text-align:right;font-variant-numeric:tabular-nums">{{ r.requests }}</td>
             <td style="text-align:right;font-variant-numeric:tabular-nums">{{ '{:,.0f}'.format(r.qty or 0) }}</td>
-            <td class="muted" style="white-space:nowrap" data-lv-card>{{ (r.last_seen or '')[:10] }}</td>
+            <td class="muted" style="white-space:nowrap" data-lv-card>{{ r.last_seen|lt(10) }}</td>
             <td>
               {% if r.decision %}
               <form method="post" action="{{ url_for('approvals.off_catalogue_reopen') }}">

@@ -38,10 +38,7 @@ _BG_MIN_INTERVAL = 20
 # The factory's clock, not the process's. Render runs UTC and the plant does not,
 # so between 21:00 local and midnight every "days ago" / "days late" figure on the
 # front page was a day short. Resolved once at import.
-try:
-    _TZ = ZoneInfo(Config.TC_TZ)
-except Exception:      # host with no IANA database (bare Windows) — Türkiye is UTC+3, no DST
-    _TZ = _timezone(_timedelta(hours=3))
+from app.timefmt import TZ as _TZ     # noqa: E402  (Config.TC_TZ, with a no-tzdata fallback)
 
 
 def _today():
@@ -1176,12 +1173,13 @@ def notifications_feed():
         _kick_notification_sync()
     except Exception:
         pass
+    from app.timefmt import local as _local_ts   # company clock, same text the bell's |lt shows
     user = current_user()
     notifs, unread = _unread_notifications(user)   # scope applied in bell_scope
     items = [{
         "id": n["id"], "severity": n["severity"], "module": n["module"],
         "title": n["title"], "message": n["message"],
-        "created_at": n["created_at"], "is_read": n["is_read"],
+        "created_at": _local_ts(n["created_at"]), "is_read": n["is_read"],
         "link": (n["link"] if "link" in n.keys() else None),
     } for n in notifs]
     max_id = max((it["id"] for it in items), default=0)

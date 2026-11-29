@@ -34,7 +34,7 @@
 
 {% macro stamp(by, at) %}
   {% if by or at %}<span class="muted" style="font-size:11px">
-    <span data-i18n="pwf.updated_by">Changed by</span> {{ by or '—' }} · {{ (at or '')[:16] }}</span>{% endif %}
+    <span data-i18n="pwf.updated_by">Changed by</span> {{ by or '—' }} · {{ at|lt(16) }}</span>{% endif %}
 {% endmacro %}
 
 <div class="page-head">
@@ -465,7 +465,7 @@
       </tr></thead>
       <tbody>
       {% for e in v.log %}
-        <tr><td>{{ (e.created_at or '')[:16] }}</td><td>{{ e.actor }}</td><td>{{ e.detail }}</td></tr>
+        <tr><td>{{ e.created_at|lt(16) }}</td><td>{{ e.actor }}</td><td>{{ e.detail }}</td></tr>
       {% endfor %}
       </tbody>
     </table>

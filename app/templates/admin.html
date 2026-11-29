@@ -381,7 +381,7 @@
           <tr data-audit data-text="{{ ((a.username or '') ~ ' ' ~ (a.action or '') ~ ' ' ~ (a.detail or ''))|lower }}" data-action="{{ a.action }}">
             <td>{{ a.id }}</td><td><b>{{ a.username }}</b></td>
             <td><span class="tag">{{ a.action }}</span></td>
-            <td>{{ a.detail }}</td><td class="muted">{{ a.ip }}</td><td class="muted">{{ a.created_at }}</td>
+            <td>{{ a.detail }}</td><td class="muted">{{ a.ip }}</td><td class="muted">{{ a.created_at|lt }}</td>
           </tr>
           {% else %}
           <tr><td colspan="6"><div class="empty">No audit entries yet.</div></td></tr>

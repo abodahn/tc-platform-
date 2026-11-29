@@ -69,7 +69,7 @@
       </div>
       {% if techpack %}
       <div class="muted" style="font-size:11.5px;margin-bottom:8px">{{ techpack.change_note or '—' }}
-        · <span data-i18n="plm.field.published">Published</span> {{ techpack.published_at or '—' }} {{ techpack.published_by or '' }}</div>
+        · <span data-i18n="plm.field.published">Published</span> {{ techpack.published_at|lt or '—' }} {{ techpack.published_by or '' }}</div>
       {% endif %}
       <table class="tbl">
         <thead><tr><th data-i18n="plm.field.title">Section</th><th data-i18n="plm.field.body">Detail</th></tr></thead>
@@ -194,7 +194,7 @@
             <td style="text-align:right">{{ s.round_no }}{% if s.revision_no %} <span class="muted">(rev {{ s.revision_no }})</span>{% endif %}</td>
             <td style="font-variant-numeric:tabular-nums">{{ s.sent_date or '—' }}</td>
             <td class="muted">{{ (s.comments or '—')[:70] }}</td>
-            <td>{{ vd(s.verdict) }}{% if s.decided_at %}<div class="muted" style="font-size:11px">{{ s.decided_at[:10] }}</div>{% endif %}</td>
+            <td>{{ vd(s.verdict) }}{% if s.decided_at %}<div class="muted" style="font-size:11px">{{ s.decided_at|lt(10) }}</div>{% endif %}</td>
             {% if can('plm_manage') %}
             <td><form method="post" action="{{ url_for('plm.sample_verdict', sample_id=s.id) }}" class="flex gap center">
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">

@@ -51,7 +51,7 @@
       <tbody>
       {% for r in rows %}
         <tr>
-          <td class="muted" style="white-space:nowrap;font-size:12.5px">{{ r.created_at }}</td>
+          <td class="muted" style="white-space:nowrap;font-size:12.5px">{{ r.created_at|lt }}</td>
           <td>
             {% if r.target_user_id %}
               <a href="{{ url_for('admin.registration_detail', uid=r.target_user_id) }}">{{ r.target_ref }}</a>

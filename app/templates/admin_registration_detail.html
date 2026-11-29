@@ -20,8 +20,8 @@
         ('acc.field.mobile', acc.mobile), ('acc.field.company', acc.company),
         ('acc.field.department', acc.department), ('acc.field.job_title', acc.job_title),
         ('acc.field.location', acc.location), ('acc.field.manager', acc.manager),
-        ('acc.admin.source', acc.registration_source), ('acc.admin.registered', (acc.created_at or '')[:16]),
-        ('acc.admin.verified', (acc.email_verified_at or '—')[:16]), ('acc.admin.role', acc.role) ] %}
+        ('acc.admin.source', acc.registration_source), ('acc.admin.registered', acc.created_at|lt(16)),
+        ('acc.admin.verified', (acc.email_verified_at|lt(16) or '—')), ('acc.admin.role', acc.role) ] %}
       <div><div class="muted" style="font-size:11.5px" data-i18n="{{ label }}">{{ label }}</div><b>{{ val or '—' }}</b></div>
       {% endfor %}
       {% if acc.rejection_reason %}<div style="grid-column:span 2"><div class="muted" style="font-size:11.5px" data-i18n="acc.admin.reject_reason">Rejection reason</div><b style="color:var(--crit)">{{ acc.rejection_reason }}</b></div>{% endif %}
@@ -98,7 +98,7 @@
         <th data-i18n="acc.admin.actor">By</th><th data-i18n="acc.admin.result">Result</th><th>IP</th></tr></thead>
       <tbody>
       {% for h in history %}
-        <tr><td class="mono" style="font-size:11.5px">{{ (h.created_at or '')[:19] }}</td>
+        <tr><td class="mono" style="font-size:11.5px">{{ h.created_at|lt(19) }}</td>
           <td><span class="tag">{{ h.event }}</span></td><td>{{ h.actor_name or '—' }}</td>
           <td class="muted">{{ h.result or '' }}</td><td class="mono" style="font-size:11px">{{ h.ip or '' }}</td></tr>
       {% else %}<tr><td colspan="5" class="muted" style="text-align:center;padding:18px" data-i18n="acc.admin.no_history">No security events yet.</td></tr>{% endfor %}

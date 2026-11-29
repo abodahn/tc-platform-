@@ -30,7 +30,7 @@
       <table class="tbl"><thead><tr><th>Run</th><th>Finished</th><th>Health</th><th>Alerts</th><th>Note</th></tr></thead>
       <tbody>
       {% for r in runs %}
-        <tr><td>{{ r.run_uid }}</td><td>{{ r.finished_at }}</td>
+        <tr><td>{{ r.run_uid }}</td><td>{{ r.finished_at|lt }}</td>
           <td><span class="ai-score {{ 'ok' if r.health_score>=80 else ('warn' if r.health_score>=40 else 'crit') }}">{{ r.health_score|round(0)|int if r.health_score is not none else '–' }}</span></td>
           <td>{{ r.n_alerts }}</td><td class="muted" style="font-size:12px">{{ r.note }}</td></tr>
       {% else %}<tr><td colspan="5" class="muted" style="text-align:center;padding:18px" data-i18n="ai.no_run_title">No runs yet.</td></tr>{% endfor %}

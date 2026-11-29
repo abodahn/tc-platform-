@@ -43,7 +43,7 @@
           <td><b>{{ r.full_name or r.username }}</b><div class="muted" style="font-size:11.5px">{{ r.employee_id or '' }} · {{ r.company or '' }}</div></td>
           <td class="mono" style="font-size:12px">{{ r.email or '—' }}</td>
           <td>{{ r.department or '—' }}<div class="muted" style="font-size:11.5px">{{ r.job_title or '' }}</div></td>
-          <td class="mono" style="font-size:11.5px">{{ (r.created_at or '')[:16] }}</td>
+          <td class="mono" style="font-size:11.5px">{{ r.created_at|lt(16) }}</td>
           <td><span class="pb-badge pb-{{ AccountStatus.TONE.get(r.account_status,'muted') }}" data-i18n="{{ AccountStatus.I18N.get(r.account_status, r.account_status) }}">{{ AccountStatus.LABEL_EN.get(r.account_status, r.account_status) }}</span></td>
           <td style="text-align:end"><a class="btn btn-ghost btn-sm" href="{{ url_for('admin.registration_detail', uid=r.id) }}" data-i18n="acc.admin.review">Review</a></td>
         </tr>

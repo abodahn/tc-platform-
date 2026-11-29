@@ -70,7 +70,7 @@
         </label>
         <button class="btn btn-primary ictl-save" type="submit" data-i18n="proc.itemctl.save">Save</button>
         {% if g.updated_by %}
-        <div class="muted ictl-hint"><span data-i18n="proc.itemctl.updated">Last changed by</span> {{ g.updated_by }} · {{ (g.updated_at or '')[:16] }}</div>
+        <div class="muted ictl-hint"><span data-i18n="proc.itemctl.updated">Last changed by</span> {{ g.updated_by }} · {{ g.updated_at|lt(16) }}</div>
         {% endif %}
       </form>
       {% if g.bf_n is not none %}

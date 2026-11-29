@@ -10,7 +10,7 @@
   {% for a in approvals %}
   <div class="panel accent">
     <div class="panel-head"><h3>{{ a.request_no }} · L{{ a.level }} {{ a.approver_role|mhuman }}</h3>
-      <span class="muted">{{ a.machine_code }} · {{ a.created_at }}</span></div>
+      <span class="muted">{{ a.machine_code }} · {{ a.created_at|lt }}</span></div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th data-i18n="m.part">Part</th><th data-i18n="m.qty">Qty</th><th>Avail</th></tr></thead>
       <tbody>{% for it in items[a.request_id] %}<tr><td>{{ it.part_code }} · {{ it.part_name }}</td>
         <td>{{ it.qty_requested }} {{ it.uom }}</td><td>{{ it.available_at_request }}</td></tr>{% endfor %}</tbody></table></div>
@@ -32,6 +32,6 @@
     <th>Approver</th><th data-i18n="m.comment">Comment</th><th>When</th></tr></thead>
     <tbody>{% for h in history %}<tr><td>{{ h.request_no }}</td><td>L{{ h.level }}</td>
       <td><span class="badge {{ mbadge(h.status) }}">{{ h.status|mhuman }}</span></td>
-      <td>{{ h.approver_user or '—' }}</td><td>{{ h.comment or '' }}</td><td class="muted">{{ h.decided_at }}</td></tr>{% endfor %}</tbody></table></div></div>
+      <td>{{ h.approver_user or '—' }}</td><td>{{ h.comment or '' }}</td><td class="muted">{{ h.decided_at|lt }}</td></tr>{% endfor %}</tbody></table></div></div>
 {% endif %}
 {% endblock %}

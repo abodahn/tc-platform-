@@ -46,7 +46,7 @@
     {% if a.impact %}<span><b data-i18n="ai.impact_l">Impact:</b> {{ a.impact }}</span>{% endif %}
     <span><b data-i18n="ai.owner">Owner:</b> {{ a.responsible or 'Unassigned' }}</span>
     {% if a.due_date %}<span><b data-i18n="ai.due">Due:</b> {{ a.due_date }}</span>{% endif %}
-    <span><b data-i18n="ai.created">Created:</b> {{ a.created_at }}</span>
+    <span><b data-i18n="ai.created">Created:</b> {{ a.created_at|lt }}</span>
     {% if a.escalation_level %}<span><b data-i18n="ai.escalations">Escalations:</b> {{ a.escalation_level }}</span>{% endif %}
   </div>
   <div class="a-actions">

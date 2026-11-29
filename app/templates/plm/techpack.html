@@ -16,7 +16,7 @@
 
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="plm.field.change_note">Change note</h3>
-    <span class="tag"><span data-i18n="plm.field.published">Published</span> {{ techpack.published_at or '—' }}</span></div>
+    <span class="tag"><span data-i18n="plm.field.published">Published</span> {{ techpack.published_at|lt or '—' }}</span></div>
   <div class="panel-pad">
     <div class="muted">{{ techpack.change_note or '—' }}{% if techpack.published_by %} · {{ techpack.published_by }}{% endif %}</div>
   </div>

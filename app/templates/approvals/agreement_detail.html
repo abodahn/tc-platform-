@@ -37,9 +37,9 @@
         <div><dt data-i18n="proc.imports.used_value">Used value</dt><dd class="num">{{ '{:,.2f}'.format(a.used_value) }}</dd></div>{% endif %}
         <div><dt data-i18n="proc.imports.ceiling_qty">Ceiling quantity</dt><dd class="num">{{ '%g'|format(a.ceiling_qty) if a.ceiling_qty else '—' }}</dd></div>
         <div><dt data-i18n="proc.imports.used_qty">Used quantity</dt><dd class="num">{{ '%g'|format(a.used_qty) }}</dd></div>
-        <div><dt data-i18n="proc.imports.created_by">Created by</dt><dd>{{ a.created_by }} <span class="muted imp-small">{{ (a.created_at or '')[:10] }}</span></dd></div>
-        {% if a.approved_by %}<div><dt data-i18n="proc.imports.approved_by">Approved by</dt><dd>{{ a.approved_by }} <span class="muted imp-small">{{ (a.approved_at or '')[:10] }}</span></dd></div>{% endif %}
-        {% if a.closed_by %}<div><dt data-i18n="proc.imports.closed_by">Closed by</dt><dd>{{ a.closed_by }} <span class="muted imp-small">{{ (a.closed_at or '')[:10] }}</span></dd></div>{% endif %}
+        <div><dt data-i18n="proc.imports.created_by">Created by</dt><dd>{{ a.created_by }} <span class="muted imp-small">{{ a.created_at|lt(10) }}</span></dd></div>
+        {% if a.approved_by %}<div><dt data-i18n="proc.imports.approved_by">Approved by</dt><dd>{{ a.approved_by }} <span class="muted imp-small">{{ a.approved_at|lt(10) }}</span></dd></div>{% endif %}
+        {% if a.closed_by %}<div><dt data-i18n="proc.imports.closed_by">Closed by</dt><dd>{{ a.closed_by }} <span class="muted imp-small">{{ a.closed_at|lt(10) }}</span></dd></div>{% endif %}
       </dl>
       <div class="imp-bar{{ ' is-high' if a.used_pct >= 90 }} mt-2" role="img" aria-label="{{ a.used_pct }}%"><span style="width:{{ [a.used_pct, 100]|min }}%"></span></div>
       <div class="imp-small num">{{ a.used_pct }}%</div>

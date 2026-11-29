@@ -40,6 +40,7 @@ from app.approvals.constants import vendor_key
 from app.maintenance import ai
 from app.maintenance import workflow as wf
 from app.maintenance.procure_bridge import _CLOSED_STATUSES
+from app.timefmt import local
 
 LAST_N = 4          # own failures looked at
 PEER_N = 12         # pooled peer failures (same model / type)
@@ -216,8 +217,8 @@ def suggestions(conn, threshold=None):
             out["hidden"] += 1
             out["hidden_rows"].append({
                 "machine_id": r["machine_id"], "machine_code": r["code"], "spare_id": sid,
-                "spare_code": s["code"], "action": h["action"], "until": (h["until"] or "")[:10],
-                "by_user": h["by_user"] or "", "at": (h["created_at"] or "")[:10]})
+                "spare_code": s["code"], "action": h["action"], "until": local(h["until"], 10, clt=False),
+                "by_user": h["by_user"] or "", "at": local(h["created_at"], 10, clt=False)})
             continue
         s_av, o_av = stock_left[sid], order_left[sid]
         take_s = min(s_av, qty)

@@ -9,6 +9,7 @@ import math
 from datetime import date, datetime, timezone
 
 from app.db import get_db
+from app.timefmt import local
 from .constants import (SLOT_MINUTES, HOUR_SLOTS, RAG_GREEN, RAG_AMBER,
                         DOWNTIME_ALERT_MIN, DOWNTIME_REASONS, SECTIONS,
                         MAX_QTY, MAX_SMV, MAX_DOWNTIME_MIN, MAX_FUTURE_DAYS, MAX_ID)
@@ -795,11 +796,11 @@ def export_dataset(key):
                 [[b["bundle_no"] or "", b["order_no"] or b["order_id"] or "", b["buyer"] or "",
                   b["size"] or "", b["color"] or "", _i(b["qty"]), b["origin_section"] or "",
                   b["section"] or "", b["status"] or "", b["created_by"] or "",
-                  b["created_at"] or ""] for b in list_bundles(limit=_EX_ROWS)])
+                  local(b["created_at"])] for b in list_bundles(limit=_EX_ROWS)])
 
     if key == "bundle-moves":
         return (["Moved At", "Bundle No", "From Section", "To Section", "Pieces", "Operator"],
-                [[m["moved_at"] or "", m["bundle_no"] or "", m["from_section"] or "",
+                [[local(m["moved_at"]), m["bundle_no"] or "", m["from_section"] or "",
                   m["to_section"] or "", _i(m["qty"]), m["operator"] or ""]
                  for m in recent_moves(limit=_EX_ROWS)])
 
@@ -840,7 +841,7 @@ def export_dataset(key):
             return (["Date", "Line", "Reason", "Lost Minutes", "Recorded By", "Recorded At"],
                     [[r["work_date"], r["line_name"] or "Line %s" % r["line_id"],
                       r["reason"] or "", round(_f(r["minutes"]), 1),
-                      r["created_by"] or "", r["created_at"] or ""] for r in rows])
+                      r["created_by"] or "", local(r["created_at"])] for r in rows])
 
         if key == "oee-by-line":
             # Reuses the dashboard's own roll-up per day rather than re-deriving OEE in

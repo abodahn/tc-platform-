@@ -22,7 +22,7 @@
   <div>
     <div class="ai-eyebrow" data-i18n="ai.health_score">Company health score</div>
     <h1>{% if (health or 0) >= 80 %}<span data-i18n="ai.h_strong">Strong</span>{% elif (health or 0) >= 60 %}<span data-i18n="ai.h_stable">Stable</span>{% elif (health or 0) >= 40 %}<span data-i18n="ai.h_attention">Needs attention</span>{% else %}<span data-i18n="ai.h_risk">At risk</span>{% endif %}</h1>
-    <div class="sub">{{ open_count }} <span data-i18n="ai.open_risks">open predicted risks</span> · <span data-i18n="ai.last_run">last run</span> {{ last_run.finished_at }}</div>
+    <div class="sub">{{ open_count }} <span data-i18n="ai.open_risks">open predicted risks</span> · <span data-i18n="ai.last_run">last run</span> {{ last_run.finished_at|lt }}</div>
     <div class="ai-hero-kpis" style="margin-top:16px">
       <div class="ai-glass"><div class="k-val crit">{{ sev.critical }}</div><div class="k-lbl" data-i18n="ai.k_critical">Critical risks</div></div>
       <div class="ai-glass"><div class="k-val warn">{{ sev.warning }}</div><div class="k-lbl" data-i18n="ai.k_warnings">Warnings</div></div>

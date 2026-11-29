@@ -13,6 +13,10 @@ import io
 
 from app.db import get_db
 from app.approvals.constants import MONEY_PERMS
+from app.timefmt import local
+
+# Columns holding UTC instants (utcnow()/_now() producers); shown and exported in company time.
+_UTC_COLS = {"created_at", "updated_at", "closed_at", "occurred_at"}
 
 _PR_STATUS = ["draft", "pending", "approved", "rejected", "po_issued",
               "partially_received", "received", "closed"]
@@ -252,6 +256,12 @@ def run(key, args, limit=None):
         rows = conn.execute(sql, tuple(params)).fetchall()
     finally:
         conn.close()
+    tz_cols = [k for k, _h in spec["columns"] if k in _UTC_COLS]
+    if tz_cols:
+        rows = [dict(r) for r in rows]
+        for r in rows:
+            for k in tz_cols:
+                r[k] = local(r.get(k))
     return {"spec": spec, "rows": rows, "count": len(rows)}
 
 

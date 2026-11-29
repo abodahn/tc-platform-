@@ -1,7 +1,7 @@
 """Export AI alerts / risk scores to CSV, Excel and PDF."""
 import csv
 import io
-from datetime import datetime
+from app.timefmt import SUFFIX, local, now_local
 
 
 def _cell(v):
@@ -19,7 +19,7 @@ def alerts_csv(alerts):
         w.writerow([_cell(a.get("alert_uid")), _cell(a.get("domain")), _cell(a.get("title")),
                     _cell(a.get("risk_score")), _cell(a.get("severity")), _cell(a.get("status")),
                     _cell(a.get("responsible")), _cell(a.get("recommendation")),
-                    _cell(a.get("impact")), _cell(a.get("created_at")), _cell(a.get("due_date"))])
+                    _cell(a.get("impact")), _cell(local(a.get("created_at"))), _cell(a.get("due_date"))])
     return buf.getvalue().encode("utf-8-sig")
 
 
@@ -35,7 +35,7 @@ def alerts_xlsx(alerts):
         ws.append([_cell(a.get("alert_uid")), _cell(a.get("domain")), _cell(a.get("title")),
                    a.get("risk_score"), _cell(a.get("severity")), _cell(a.get("status")),
                    _cell(a.get("responsible")), _cell(a.get("recommendation")),
-                   _cell(a.get("impact")), _cell(a.get("created_at")), _cell(a.get("due_date"))])
+                   _cell(a.get("impact")), _cell(local(a.get("created_at"))), _cell(a.get("due_date"))])
     for i, w in enumerate([16, 14, 40, 8, 10, 12, 18, 44, 34, 20, 12], 1):
         ws.column_dimensions[chr(64 + i)].width = w
     bio = io.BytesIO()
@@ -57,7 +57,7 @@ def risk_pdf(title, scores, alerts, health=None):
     h = ParagraphStyle("h", parent=ss["Title"], textColor=colors.HexColor("#ED1C24"), fontSize=20)
     small = ParagraphStyle("s", parent=ss["Normal"], fontSize=8.5, textColor=colors.HexColor("#667085"))
     el = [Paragraph(title, h)]
-    stamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
+    stamp = now_local().strftime("%Y-%m-%d %H:%M") + SUFFIX
     el.append(Paragraph(f"T&amp;C Garments · AI Prediction &amp; Intelligence Center · {stamp}"
                         + (f" · Company health {health}/100" if health is not None else ""), small))
     el.append(Spacer(1, 8 * mm))

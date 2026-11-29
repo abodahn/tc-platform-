@@ -38,7 +38,7 @@
     <div class="flex gap center" style="justify-content:space-between;border-top:1px solid var(--line);padding-top:12px;margin-top:12px">
       <div><b data-i18n="prob.form.outcome">Outcome</b>:
         <span data-i18n="{{ Outcome.I18N.get(case.final_outcome, '') }}">{{ Outcome.LABEL_EN.get(case.final_outcome, '—') }}</span></div>
-      <div class="muted">{{ ev.hr_reviewer_name or '' }} · {{ ev.approved_at or '' }}</div>
+      <div class="muted">{{ ev.hr_reviewer_name or '' }} · {{ ev.approved_at|lt }}</div>
     </div>
   </div>
 </div>

@@ -58,6 +58,7 @@ from app.approvals import xlsx as xlsxgen
 from app.approvals import constants as C
 from app.approvals import market_check
 from app.approvals import track as _track
+from app.timefmt import local
 from app.approvals import rcvscan
 from app.approvals import fastsign
 from app.approvals.delivery import req_date_refusal as _req_date_refusal
@@ -268,7 +269,7 @@ def listing_xlsx():
                 except (TypeError, ValueError):
                     v = 0.0
             elif key in ("request_date", "approved_at"):
-                v = (str(v)[:10] or None) if v else None
+                v = (local(str(v), 10, clt=False) or None) if v else None
             if key == "total" and not levels.get(pr["id"]):
                 v = None
             elif key == "payment_status" and levels.get(pr["id"]) != "full":

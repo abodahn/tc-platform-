@@ -13,7 +13,7 @@ allocations overlapping on one line therefore push that day past 100% — which 
 exactly the overload the board must show.
 """
 import math
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from app.db import get_db
 from app.mes.constants import SLOT_MINUTES
@@ -23,7 +23,8 @@ from .constants import (ACTUALS_DAYS, AT_RISK_DAYS, BOARD_DAYS, MAX_PLAN_DAYS,
 
 
 def _now():
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    # UTC like every other module (shown through app.timefmt.local)
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _d(s):

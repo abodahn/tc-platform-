@@ -198,8 +198,8 @@
         <div style="min-width:0">
           <b style="font-size:14px">{{ d.label or 'Device' }}</b>
           <div class="muted" style="font-size:12.5px">
-            <span data-i18n="pk.added">Added</span> {{ (d.created_at or '')[:10] }}
-            · <span data-i18n="pk.last_used">Last used</span> {% if d.last_used_at %}{{ d.last_used_at[:10] }}{% else %}<span data-i18n="pk.never">never</span>{% endif %}
+            <span data-i18n="pk.added">Added</span> {{ d.created_at|lt(10) }}
+            · <span data-i18n="pk.last_used">Last used</span> {% if d.last_used_at %}{{ d.last_used_at|lt(10) }}{% else %}<span data-i18n="pk.never">never</span>{% endif %}
           </div>
         </div>
         <button class="btn btn-ghost" type="button" data-pk-remove="{{ d.id }}"><span data-i18n="pk.remove">Remove</span></button>

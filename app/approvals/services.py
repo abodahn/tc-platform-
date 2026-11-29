@@ -17,6 +17,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from app.db import get_db
+from app.timefmt import local
 from app.security import has_permission, user_has_permission, effective_roles
 from app.approvals import constants as C
 from app.approvals.constants import (
@@ -1388,7 +1389,7 @@ def pr_reasons(events, pr, show_money, steps=None):
             frm, _, to = head[len("Sent back from "):].partition(" to ")
             back = {"frm": by_label.get(frm, frm), "to": by_label.get(to, to),
                     "reason": reason.rsplit(" | withdrawn: ", 1)[0],
-                    "actor": e.get("actor"), "at": (e.get("created_at") or "")[:16]}
+                    "actor": e.get("actor"), "at": local(e.get("created_at"), 16)}
         elif (act == "signatures_recollected" and since_submit and again is None
               and (pr or {}).get("status") == "pending"):
             # The why, without the withdrawn usernames; amounts only to priced readers.
@@ -1396,13 +1397,13 @@ def pr_reasons(events, pr, show_money, steps=None):
             if not show_money:
                 why = why.split(" (")[0].split(", so the total")[0]
             again = {"why": why, "actor": e.get("actor"),
-                     "at": (e.get("created_at") or "")[:16]}
+                     "at": local(e.get("created_at"), 16)}
         elif act == "warehouse_revised":
             lines = [p for p in (part if show_money else _no_price(part)
                                  for part in detail.split(" | ")) if p]
             if lines:
                 wh.append({"lines": lines, "actor": e.get("actor"),
-                           "at": (e.get("created_at") or "")[:16]})
+                           "at": local(e.get("created_at"), 16)})
     # Once the rung it went back to has signed again and the request moved on,
     # the send-back is history, not a warning.
     seqs = [s.get("seq") for s in steps or [] if back and s.get("stage") == back["to"]]
@@ -9023,7 +9024,7 @@ def export_dataset(key):
                      "Paid Amount"],
                     [[r["pr_no"], r["title"], r["department"], r["requester"],
                       r["vendor"], r["status"], r["pricing_status"], r["currency"],
-                      r["total"], r["tax_rate"], r["request_date"], r["approved_at"],
+                      r["total"], r["tax_rate"], r["request_date"], local(r["approved_at"]),
                       r["po_no"], r["payment_status"], r["paid_amount"]]
                      for r in rows])
 

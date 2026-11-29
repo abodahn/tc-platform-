@@ -169,6 +169,9 @@ def create_app():
             return ""
 
     app.jinja_env.globals["static_v"] = static_v
+    # stored UTC -> company clock for display: {{ x|lt }} / {{ x|lt(16) }}
+    from app.timefmt import local as _local_time
+    app.jinja_env.filters["lt"] = _local_time
 
     # A logged-in session is permanent and refreshed on every response, so static files
     # would carry Set-Cookie + Vary: Cookie and the browser would revalidate them on every

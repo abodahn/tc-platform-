@@ -19,6 +19,7 @@ import math
 from datetime import datetime
 
 from app.db import get_db
+from app.timefmt import local
 from .constants import CATEGORIES, VARIANCE_ALERT_PCT
 
 # Generous ceiling on the line-level exports. A BOM is ~8 lines per order, so this
@@ -702,7 +703,7 @@ def export_dataset(key):
                      "Source", "Booked By", "Booked At", "Notes"],
                     [[_s(r["order_no"]), _s(r["buyer"]), _s(r["category"]),
                       _money(r["amount"]), _s(r["currency"]), _s(r["source"]),
-                      _s(r["created_by"]), _s(r["created_at"]), _s(r["notes"])]
+                      _s(r["created_by"]), local(r["created_at"]), _s(r["notes"])]
                      for r in rows])
     finally:
         conn.close()

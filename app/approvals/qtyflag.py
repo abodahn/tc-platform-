@@ -29,6 +29,7 @@ from datetime import datetime, timedelta, timezone
 from statistics import median
 
 from app.approvals import services as svc
+from app.timefmt import local as _local
 
 LOOKBACK_DAYS = 365
 # Went through the ladder. Pending/draft are not demand yet; rejected and
@@ -122,7 +123,7 @@ def assess(conn, department, lines, *, exclude_pr_id=None, before=None):
             per_pr[r["pr_id"]] = per_pr.get(r["pr_id"], 0.0) + q
             m = str(r["d"] or "")[:7]
             month[m] = month.get(m, 0.0) + q
-            meta[r["pr_id"]] = (r["pr_no"], str(r["d"] or "")[:10])
+            meta[r["pr_id"]] = (r["pr_no"], _local(r["d"], 10))
         n = len(per_pr)
         recent = sorted(({"pr_no": meta[p][0], "date": meta[p][1], "qty": q}
                          for p, q in per_pr.items()),

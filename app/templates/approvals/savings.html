@@ -228,7 +228,7 @@
           <td>{{ r.buyer_name or '—' }}</td>
           <td class="sav-num">{{ '{:,.0f}'.format(r.value_egp) }}</td>
           <td class="sav-num" data-lv-card><b style="color:var(--ok)">{{ '{:,.0f}'.format(r.saving[v.method] if v.method else r.total) }}</b></td>
-          <td class="muted sav-num" style="font-size:12px">{{ (r.approved_at or '')[:10] }}</td>
+          <td class="muted sav-num" style="font-size:12px">{{ r.approved_at|lt(10) }}</td>
         </tr>
       {% endfor %}
       </tbody>

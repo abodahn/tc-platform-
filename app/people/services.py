@@ -9,6 +9,7 @@ import math
 from datetime import date, datetime, timedelta, timezone
 
 from app.db import get_db
+from app.timefmt import local
 from .constants import (ATT_STATUS, WORKING_STATUSES, PRESENT_STATUSES,
                         OFF_FLOOR_STATUSES, STANDARD_DAY_HOURS, LEAVE_TYPES,
                         UNBALANCED_LEAVE_TYPES, MAX_LEAVE_DAYS,
@@ -900,7 +901,7 @@ def export_dataset(key):
                 [[_t(r["employee_code"]), _t(r["employee_name"]), _t(r["department"]),
                   _t(r["leave_type"]), _t(r["from_date"]), _t(r["to_date"]),
                   _n(r["days"], 3), _t(r["reason"]), _t(r["status"]), _t(r["approver"]),
-                  _t(r["decided_at"]), _t(r["created_by"]), _t(r["created_at"])]
+                  local(r["decided_at"]), _t(r["created_by"]), local(r["created_at"])]
                  for r in list_leave(limit=_EXPORT_LIMIT)])
 
     if key == "leave-balances":

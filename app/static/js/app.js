@@ -412,7 +412,7 @@
     const root = document.querySelector(".content");
     if (!root) return;
     const RTL_CH = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, LATIN = /[A-Za-z0-9]/, MIXED = /[^A-Za-z\s]/;
-    const TOKEN = /\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d)?|(?:[A-Za-z0-9]+(?:[-\/.:#][A-Za-z0-9]+)+|\d+)[+%]?/g;
+    const TOKEN = /\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d)?(?: CLT)?|(?:[A-Za-z0-9]+(?:[-\/.:#][A-Za-z0-9]+)+|\d+)[+%]?/g;
     const SKIP = "script,style,textarea,select,option,svg,bdi,[contenteditable],[data-i18n],[data-loc-en],[data-num],[data-count]";
     const boxOf = el => {
       while (el !== root && getComputedStyle(el).display === "inline") el = el.parentElement;
@@ -424,7 +424,7 @@
       const b = document.createElement("bdi");
       b.dir = "ltr";
       // one token (a code) or a date-time never breaks; anything longer wraps as usual
-      b.className = v.length <= 32 && /^(\S+|\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?)$/.test(v) ? "ltr-run nw" : "ltr-run";
+      b.className = v.length <= 32 && /^(\S+|\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?( CLT)?)$/.test(v) ? "ltr-run nw" : "ltr-run";
       n.parentNode.insertBefore(b, n); b.appendChild(n);
     };
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);

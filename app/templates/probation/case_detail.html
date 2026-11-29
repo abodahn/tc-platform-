@@ -40,7 +40,7 @@
   <div class="panel-pad flex gap center">
     <svg class="ico" style="color:var(--warn);flex:none"><use href="#i-alert"></use></svg>
     <div style="flex:1 1 0;min-width:0;overflow-wrap:anywhere">{% if hr.action_type == 'reopen' %}<b data-i18n="prob.reopened_by_admin">Reopened by an administrator.</b>{% elif hr.action_type == 'reject' %}<b data-i18n="prob.not_confirmed_by_hr">Not confirmed by HR.</b>{% else %}<b data-i18n="prob.returned_by_hr">Returned by HR.</b>{% endif %} {{ (hr.comment or '').replace('[ADMIN REOPEN] ', '') }}
-      <div class="muted" style="font-size:12px">{{ hr.action_by_name or '' }}{% if hr.created_at %} · {{ (hr.created_at or '')[:16] }}{% endif %}</div></div>
+      <div class="muted" style="font-size:12px">{{ hr.action_by_name or '' }}{% if hr.created_at %} · {{ hr.created_at|lt(16) }}{% endif %}</div></div>
   </div>
 </div>
 {% endif %}
@@ -216,7 +216,7 @@
     <div class="panel-pad">
       <ul class="pb-timeline">
         {% for a in case.actions %}
-        <li><b>{{ a.action_by_name or '—' }}</b> · <span class="muted">{{ a.created_at }}</span>
+        <li><b>{{ a.action_by_name or '—' }}</b> · <span class="muted">{{ a.created_at|lt }}</span>
           <div style="font-size:12.5px">{{ a.action_type|capitalize }}{% if a.to_status %} → {{ Status.LABEL_EN.get(a.to_status, a.to_status) }}{% endif %}{% if a.comment %} — {{ a.comment }}{% endif %}</div></li>
         {% else %}<li class="muted" data-i18n="prob.empty.timeline">No activity yet.</li>{% endfor %}
       </ul>
@@ -238,7 +238,7 @@
       <div class="pb-crit-row" style="padding:9px 0">
         <div class="flex gap center" style="justify-content:space-between">
           <b style="font-size:13px">{{ c.author_name }}{% if c.is_confidential %} <span class="pb-badge pb-crit" data-i18n="prob.form.confidential">HR-only</span>{% endif %}</b>
-          <span class="muted" style="font-size:11.5px">{{ c.created_at }}</span>
+          <span class="muted" style="font-size:11.5px">{{ c.created_at|lt }}</span>
         </div>
         <div style="font-size:13px;margin-top:3px">{{ c.body }}</div>
       </div>

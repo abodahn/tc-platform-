@@ -448,7 +448,7 @@
         <div style="font-weight:600">{{ pr.hold_reason }}</div>
         <div class="muted" style="font-size:12px">
           <span data-i18n="proc.held_by">Held by</span> {{ pr.held_by }} ·
-          {{ (pr.held_at or '')[:16] }} ·
+          {{ pr.held_at|lt(16) }} ·
           <span data-i18n="proc.held_note">it keeps its place in the ladder and nobody can sign it until it is resumed</span>
         </div>
       </div>
@@ -1341,7 +1341,7 @@
 
     {# --- Line-level receiving --- #}
     {% if pr.status in ('received','closed') %}
-    <div class="muted" style="margin-bottom:12px"><b data-i18n="proc.received_ok">Delivery confirmed.</b> {{ (pr.received_at or '')[:16] }}{% if pr.receipt_notes %} · {{ pr.receipt_notes }}{% endif %}</div>
+    <div class="muted" style="margin-bottom:12px"><b data-i18n="proc.received_ok">Delivery confirmed.</b> {{ pr.received_at|lt(16) }}{% if pr.receipt_notes %} · {{ pr.receipt_notes }}{% endif %}</div>
     {% endif %}
     {# 'received' keeps the form: a supplier shipping MORE after the order is closed
        out is the commonest over-delivery, and with no form the operator's only door
@@ -1436,7 +1436,7 @@
       {% for g in b.grns %}
         <tr>
           <td style="font-weight:600">{{ g.grn_no }}</td>
-          <td class="muted">{{ (g.created_at or '')[:16] }}</td>
+          <td class="muted">{{ g.created_at|lt(16) }}</td>
           <td>{{ '%g'|format(g.accepted_qty or 0) }}</td>
           <td style="{{ 'color:var(--crit);font-weight:600' if (g.quarantined_qty or 0) > 0 }}">{{ '%g'|format(g.quarantined_qty or 0) }}</td>
           <td class="muted">{{ g.received_by }}</td>
@@ -1522,7 +1522,7 @@
           </td>
           <td>{% if q.status == 'quarantined' %}<span class="badge b-rejected" data-i18n="proc.quar.held">Quarantined</span>
               {% else %}<span class="badge b-approved">{{ q.resolution }}</span>
-              <span class="muted" style="font-size:11px">{{ q.resolved_by }} · {{ (q.resolved_at or '')[:16] }}</span>{% endif %}</td>
+              <span class="muted" style="font-size:11px">{{ q.resolved_by }} · {{ q.resolved_at|lt(16) }}</span>{% endif %}</td>
           <td>{% if q.status == 'quarantined' and can_purchasing %}
             {#- Three different answers, so three buttons rather than one with a
                 mode. Accepting WITHIN tolerance is the ordinary one and is the
@@ -1572,13 +1572,13 @@
       {% for r in b.returns %}
         <tr>
           <td style="font-weight:600">{{ r.dn_no }}</td>
-          <td class="muted">{{ (r.created_at or '')[:16] }}</td>
+          <td class="muted">{{ r.created_at|lt(16) }}</td>
           <td style="color:var(--crit);font-weight:600">{{ '%g'|format(r.qty or 0) }}</td>
           <td style="color:var(--crit);font-weight:600">{% if money_full %}{{ '{:,.2f}'.format(r.total or 0) }} {{ r.currency }}{% else %}—{% endif %}</td>
           <td class="muted">{{ r.reason or '—' }}</td>
           <td>{% if r.status == 'open' %}<span class="badge b-rejected" data-i18n="proc.rtv.open">Open — supplier owes</span>
               {% else %}<span class="badge b-approved" data-i18n="proc.rtv.settled">Settled</span>
-              <span class="muted" style="font-size:11px">{{ r.settled_by }} · {{ (r.settled_at or '')[:16] }}
+              <span class="muted" style="font-size:11px">{{ r.settled_by }} · {{ r.settled_at|lt(16) }}
                 {% if r.settle_ref %}<br><span data-i18n="proc.rtv.st_{{ r.settle_type }}">{{ r.settle_type }}</span>: {{ r.settle_ref }}{% if r.settle_amount and money_full %} · {{ '{:,.2f}'.format(r.settle_amount) }}{% endif %}{% endif %}</span>{% endif %}</td>
           <td class="flex gap center wrap">
             {% if money_full %}<a class="btn btn-ghost btn-sm"
@@ -2103,7 +2103,7 @@
               <span class="tag" data-i18n="proc.act.prepare"
                     data-i18n-title="proc.act.prepare_why">Prepare (P)</span></div>
             <div class="sbox"><span class="waiting">✎ {{ pr.requester_name or pr.requester }}</span></div>
-            <div class="smeta">{{ (pr.submitted_at or pr.created_at or '')[:16] }}</div>
+            <div class="smeta">{{ (pr.submitted_at or pr.created_at)|lt(16) }}</div>
           </div>
           {% for s in steps %}
           <div class="sig-card {{ 'is-pending' if s.status=='pending' else '' }}">
@@ -2119,7 +2119,7 @@
               {% elif s.status=='pending' %}<span class="waiting" data-i18n="proc.awaiting">Awaiting</span>
               {% else %}<span class="waiting">{{ s.approver_name or '—' }}</span>{% endif %}
             </div>
-            <div class="smeta">{{ s.approver_name or '' }}{% if s.acted_at %} · {{ s.acted_at[:16] }}{% endif %}</div>
+            <div class="smeta">{{ s.approver_name or '' }}{% if s.acted_at %} · {{ s.acted_at|lt(16) }}{% endif %}</div>
             {% if s.stage == 'item_control' and s.status == 'pending' and s.assignee %}<div class="smeta"><span data-i18n="proc.itemctl.assigned">Assigned to</span>: {{ itemctl_assignee(s) }}</div>{% endif %}
             {% if s.esc_from %}<div class="smeta" style="color:var(--warn)">{{ s.esc_why }}</div>{% endif %}
             {% if s.in_place_of %}<div class="smeta" style="color:var(--warn);font-weight:600">&#9888;
@@ -2785,7 +2785,7 @@
       {% for e in b.events %}
       <li{% if e.action == 'signed_in_place' %} style="color:var(--warn)"{% endif %}>
         <div class="tl-act">{% if e.action == 'signed_in_place' %}&#9888; <span data-i18n="proc.in_place_tag">Super admin signed in place of</span>{% elif e.action == 'newvendor_review' %}<span data-i18n="newvendor.audit">New supplier review</span>{% elif proc_i18n_has('proc.audit.' ~ e.action) %}<span data-i18n="proc.audit.{{ e.action }}">{{ e.action|replace('_',' ')|title }}</span>{% else %}{{ e.action|replace('_',' ')|title }}{% endif %}{% if e.detail and (money_full or (money and e.action not in ('invoice_added','payment','debit_note_settled'))) %} — <span style="font-weight:400">{{ e.detail }}</span>{% endif %}</div>
-        <div class="tl-meta">{{ e.actor }} · {{ (e.created_at or '')[:16] }}</div>
+        <div class="tl-meta">{{ e.actor }} · {{ e.created_at|lt(16) }}</div>
       </li>
       {% endfor %}
     </ul>

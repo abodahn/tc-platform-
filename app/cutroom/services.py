@@ -12,6 +12,7 @@ number is undefined, so a missing input can never masquerade as a good result.
 from datetime import date, datetime
 
 from app.db import get_db
+from app.timefmt import local
 from .constants import FABRIC_VARIANCE_ALERT_PCT
 
 
@@ -531,7 +532,7 @@ def export_dataset(key):
                     [[_cell(r["lay_no"]), _cell(r["cut_date"]), _cell(r["order_no"]),
                       _cell(r["fabric_ref"]), _cell(r["colour"]), _cell(r["roll_no"]),
                       _cell(r["roll_id"]), _cell(r["shade_lot"]),
-                      round(_f(r["meters"]), 3), _cell(r["created_at"])]
+                      round(_f(r["meters"]), 3), local(r["created_at"])]
                      for r in rows])
         finally:
             conn.close()

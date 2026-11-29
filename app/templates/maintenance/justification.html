@@ -51,7 +51,7 @@
     <div class="span-2">
       <span class="badge b-critical" data-i18n="m.ejr_emergency">Emergency</span>
       <span class="muted" data-i18n="m.ejr_emerg_due">Must be documented by</span>
-      <b>{{ (r.emergency_due_at or '')[:16] or '—' }}</b>
+      <b>{{ r.emergency_due_at|lt(16) or '—' }}</b>
     </div>
     {% endif %}
   </div>
@@ -97,7 +97,7 @@
         <div>
           <div class="kv-k" data-i18n="m.ejr_decided_by">Signed by</div>
           <div class="kv-v"><b>{{ r.decided_by or '—' }}</b>
-            <span class="muted">· {{ (r.decided_at or '')[:16] }}</span></div>
+            <span class="muted">· {{ r.decided_at|lt(16) }}</span></div>
         </div>
         {% if r.decided_signature %}
         <img src="{{ r.decided_signature }}" alt="signature" style="max-height:52px">

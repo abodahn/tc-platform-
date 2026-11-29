@@ -76,7 +76,7 @@
         <div class="bi-row">
           <div>
             <a href="{{ url_for('bi.dashboard', dash_id=d.id) }}" style="font-weight:600">{{ d.name }}</a>
-            <div class="meta">{{ d.updated_at }}</div>
+            <div class="meta">{{ d.updated_at|lt }}</div>
           </div>
           <div class="flex gap center">
             <button class="bi-star {{ 'on' if d.is_pinned }}" data-pin="{{ d.id }}" title="Pin">★</button>

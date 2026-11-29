@@ -122,7 +122,7 @@
           <tr>
             <td><b>{{ d.line_name or '—' }}</b></td><td>{{ d.reason }}</td>
             <td><span class="tag">{{ d.category }}</span></td><td>{{ d.minutes }}</td>
-            <td class="muted">{{ d.occurred_at }}</td>
+            <td class="muted">{{ d.occurred_at|lt }}</td>
             {% if can_edit %}<td><form method="post" action="{{ url_for('production.delete_downtime', did=d.id) }}" style="display:inline"><button class="btn btn-ghost btn-sm" title="Delete">✕</button></form></td>{% endif %}
           </tr>
           {% else %}<tr><td colspan="6"><div class="empty">No downtime logged.</div></td></tr>{% endfor %}

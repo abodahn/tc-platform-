@@ -10,6 +10,7 @@ from datetime import datetime
 from math import isfinite
 
 from app.db import get_db
+from app.timefmt import local
 from .constants import (STYLE_STATUS, PRODUCTION_STATUSES, SAMPLE_STAGES,
                         SAMPLE_VERDICT, PP_STAGE, DEFAULT_SECTIONS,
                         BOM_KINDS, BOM_UNITS)
@@ -669,7 +670,7 @@ def export_dataset(key):
                 [[_t(s["style_ref"]), _t(s["name"]), _t(s["buyer"]), _t(s["season"]),
                   _t(s["category"]), _t(s["fabric"]), _t(s["description"]),
                   _t(s["status"]), _t(s["designer"]), _t(s["merchandiser"]),
-                  _t(s["created_by"]), _t(s["created_at"]), _t(s["updated_at"])]
+                  _t(s["created_by"]), local(s["created_at"]), local(s["updated_at"])]
                  for s in list_styles()])
 
     if key == "summary":
@@ -698,7 +699,7 @@ def export_dataset(key):
             return (["Style Ref", "Style Name", "Version", "Change Note", "Published By",
                      "Published At", "Sections", "Measurements", "Is Latest"],
                     [[_t(r["style_ref"]), _t(r["name"]), r["version"], _t(r["change_note"]),
-                      _t(r["published_by"]), _t(r["published_at"]), r["secs"], r["specs"],
+                      _t(r["published_by"]), local(r["published_at"]), r["secs"], r["specs"],
                       "yes" if r["version"] == r["top"] else "no"] for r in rows])
 
         if key == "measurement-specs":
@@ -748,7 +749,7 @@ def export_dataset(key):
                      "Sent Date", "Verdict", "Decided At", "Buyer Comments", "Recorded By"],
                     [[_t(r["style_ref"]), _t(r["name"]), _t(r["buyer"]), _t(r["stage"]),
                       r["rnd"], r["rev"], _t(r["sent_date"]),
-                      _t(r["verdict"]), _t(r["decided_at"]), _t(r["comments"]),
+                      _t(r["verdict"]), local(r["decided_at"]), _t(r["comments"]),
                       _t(r["created_by"])] for r in rows])
     finally:
         conn.close()

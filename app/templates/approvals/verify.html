@@ -64,7 +64,7 @@
                                "reject":  "Rejected"}.get(ev.action, "Rejected") }}</dd>
         <dt>Signed by</dt><dd>{{ ev.signer_name or ev.signer }}</dd>
         <dt>Stage</dt><dd>{{ ev.stage }} (step {{ ev.seq }})</dd>
-        <dt>Signed at</dt><dd>{{ ev.created_at }} UTC</dd>
+        <dt>Signed at</dt><dd>{{ ev.created_at|lt }}</dd>
         <dt>Document status</dt><dd>{{ pr.status }}</dd>
       </dl>
       <div class="hash">Integrity hash (SHA-256)<br>{{ ev.doc_hash }}</div>

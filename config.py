@@ -102,9 +102,9 @@ class Config:
     # days instead of the SESSION_MINUTES idle timeout. Without it nothing changes.
     REMEMBER_DAYS = int(os.getenv("TC_REMEMBER_DAYS", "30"))
 
-    # The factory's wall clock. Render runs the process in UTC; dates the plant
-    # reads ("13 days ago", "2 days late") must be counted in plant-local time.
-    TC_TZ = os.getenv("TC_TZ", "Europe/Istanbul")
+    # The factory's wall clock (Egypt). Render runs the process in UTC; dates and
+    # times people read must be shown and counted in plant-local time.
+    TC_TZ = os.getenv("TC_TZ", "Africa/Cairo")
 
     ADMIN_USER = os.getenv("TC_ADMIN_USER", "admin")
     ADMIN_PASSWORD = os.getenv("TC_ADMIN_PASSWORD", "Admin@12345")

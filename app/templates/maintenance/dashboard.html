@@ -159,7 +159,7 @@
       <tr><td><a href="{{ url_for('maintenance.ticket_detail', tid=t.id) }}"><b>{{ t.ticket_no }}</b></a></td>
         <td>{{ t.machine_code }}</td><td><span class="badge {{ mbadge(t.priority) }}">{{ t.priority|mhuman }}</span></td>
         <td><span class="badge {{ mbadge(t.status) }}">{{ t.status|mhuman }}</span></td>
-        <td>{{ t.assigned_to or '—' }}</td><td class="muted">{{ t.created_at }}</td></tr>
+        <td>{{ t.assigned_to or '—' }}</td><td class="muted">{{ t.created_at|lt }}</td></tr>
     {% endfor %}</tbody></table></div>
 </div>
 {% endblock %}

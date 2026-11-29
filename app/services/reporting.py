@@ -32,6 +32,7 @@ from datetime import date, datetime, timedelta
 
 from app.db import get_db
 from app.services import reports as _reports   # csv/xlsx exporters — do NOT reinvent
+from app.timefmt import SUFFIX, local, now_local
 
 # HTML view shows at most this many rows (a page that renders 100k rows is a
 # broken page). The full set is always available in the export. Chosen over
@@ -482,7 +483,9 @@ def _row_dict(r, spec):
             v = r[c["key"]]
         except Exception:            # noqa: BLE001 — column absent from the SELECT
             v = None
-        d[c["key"]] = "" if v is None else v
+        # a "date" column may hold a stored UTC instant: show it on the company clock
+        # (date-only values come back unchanged). Feeds the page and csv/xlsx/pdf.
+        d[c["key"]] = local(v) if c["kind"] == "date" and isinstance(v, str) else ("" if v is None else v)
     return d
 
 
@@ -603,7 +606,7 @@ def export(spec, result, fmt, lang="en"):
              if result["capped"] else f"{result['total']} rows")
     story.append(Paragraph(
         f"TC Platform · {spec['module_label']} · {count} · "
-        f"generated {datetime.utcnow().strftime('%Y-%m-%d %H:%M')} UTC", st["Normal"]))
+        f"generated {now_local().strftime('%Y-%m-%d %H:%M')}{SUFFIX}", st["Normal"]))
     story.append(Spacer(1, 0.35 * cm))
 
     if result["kpis"]:

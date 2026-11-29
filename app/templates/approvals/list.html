@@ -236,7 +236,7 @@
             {% endif %}
           </td>
           <td class="pl-num pl-total{{ ' is-nil' if not money.get(pr.id) }}" data-lv-card>{% if money.get(pr.id) %}<bdi dir="ltr">{{ '{:,.0f}'.format(pr.total or 0) }} {{ pr.currency }}</bdi>{% else %}—{% endif %}</td>
-          <td class="pl-date nw">{{ pr.request_date or (pr.created_at or '')[:10] }}</td>
+          <td class="pl-date nw">{{ pr.request_date or pr.created_at|lt(10) }}</td>
         </tr>
       {% endfor %}
       </tbody>
