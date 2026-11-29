@@ -1514,7 +1514,7 @@ def detail(pr_id):
                 and not (pr.get("hold_reason") or "").strip())
     # The audit trail is the super admin's alone (owner, 2026-11-29). The reasons
     # it carried are lifted out first, then the rows are not sent to anyone else.
-    reasons = svc.pr_reasons(bundle["events"], pr, show_commercial)
+    reasons = svc.pr_reasons(bundle["events"], pr, show_commercial, bundle["steps"])
     if (user or {}).get("role") != "super_admin":
         bundle["events"] = []
     # "Where is my request?" — a broken estimate must never cost the page.

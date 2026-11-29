@@ -34,12 +34,13 @@
 
 {#- HR's reason for returning the evaluation: the evaluator has to read it here,
     the workflow timeline that also holds it is the super admin's alone. -#}
-{% if ev and ev.status == Status.RETURNED and ev.hr_rejection_reason %}
+{% set hr = case.hr_reason %}
+{% if ev and hr and hr.to_status == ev.status and hr.evaluation_id == ev.id %}
 <div class="panel accent" id="probReturned" style="border-color:var(--warn);margin-bottom:16px">
   <div class="panel-pad flex gap center">
     <svg class="ico" style="color:var(--warn);flex:none"><use href="#i-alert"></use></svg>
-    <div style="flex:1 1 0;min-width:0;overflow-wrap:anywhere"><b data-i18n="prob.returned_by_hr">Returned by HR.</b> {{ ev.hr_rejection_reason }}
-      <div class="muted" style="font-size:12px">{{ ev.hr_reviewer_name or '' }}{% if ev.returned_at %} · {{ (ev.returned_at or '')[:16] }}{% endif %}</div></div>
+    <div style="flex:1 1 0;min-width:0;overflow-wrap:anywhere">{% if hr.action_type == 'reopen' %}<b data-i18n="prob.reopened_by_admin">Reopened by an administrator.</b>{% elif hr.action_type == 'reject' %}<b data-i18n="prob.not_confirmed_by_hr">Not confirmed by HR.</b>{% else %}<b data-i18n="prob.returned_by_hr">Returned by HR.</b>{% endif %} {{ (hr.comment or '').replace('[ADMIN REOPEN] ', '') }}
+      <div class="muted" style="font-size:12px">{{ hr.action_by_name or '' }}{% if hr.created_at %} · {{ (hr.created_at or '')[:16] }}{% endif %}</div></div>
   </div>
 </div>
 {% endif %}

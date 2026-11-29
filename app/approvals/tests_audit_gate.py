@@ -103,7 +103,7 @@ def main():
         # ------------------------------------------------------------------
         print("\n--- 1. procurement request: audit trail + reasons a/b/c ----------")
         pid, _ = svc.create_pr({"title": "Audit gate", "department": "Production", "currency": "EGP"},
-                               [{"item": "Gloves", "unit": "Pcs", "qty": 2, "unit_price": 0}],
+                               [{"item": "Needle: DBx1", "unit": "Pcs", "qty": 2, "unit_price": 0}],
                                req, submit=False, priced=False)
         good, msg = svc.submit_pr(pid, req)
         assert good, msg
@@ -120,16 +120,27 @@ def main():
             good, msg = svc.warehouse_revise(pid, {line: 3}, {}, signer[first["stage"]],
                                              fields={line: {"last_order_price": 987.5}})
             ok("warehouse revised the quantity (and a last-order price)", good, msg)
+            bell = " ".join(r["message"] or "" for r in conn.execute(
+                "SELECT message FROM notifications WHERE title LIKE 'Quantity corrected%'"))
+            ok("(c) the requester's bell tells the qty change but not the last-order price",
+               "qty 2 → 3" in bell and "987.5" not in bell, bell)
         good, msg = svc.act_on_step(pid, signer[first["stage"]], "approve", comment="zz first look")
         assert good, msg
         second = cur_step()
         good, msg = svc.send_back(pid, first["seq"], "zz recount the gloves", signer[second["stage"]])
         ok("sent back to the first rung", good, msg)
+        conn.commit()
+        page = "/procurement/pr/%d" % pid
+        b_html = html(req, page)
+        ok("(a) requester sees the send-back banner with its reason",
+           'id="prSentBack"' in b_html and "zz recount the gloves" in b_html
+           and 'data-i18n="proc.sentback_label"' in b_html)
+        ok("(a) ...naming both rungs, without the withdrawn-signatures tail",
+           "withdrawn:" not in b_html.split('id="prSentBack"', 1)[-1].split("</div>\n</div>", 1)[0])
         good, msg = svc.act_on_step(pid, signer[first["stage"]], "approve",
                                     comment="zz recounted, three is right")
         assert good, msg
         conn.commit()
-        page = "/procurement/pr/%d" % pid
 
         s_html = html(sa, page)
         ok("super admin: the audit trail renders", 'data-i18n="proc.timeline"' in s_html
@@ -142,11 +153,8 @@ def main():
                r.status_code in (200, 403) and 'data-i18n="proc.timeline"' not in h
                and 'class="tl-act"' not in h, r.status_code)
         r_html = html(req, page)
-        ok("(a) requester sees the send-back banner with its reason",
-           'id="prSentBack"' in r_html and "zz recount the gloves" in r_html
-           and 'data-i18n="proc.sentback_label"' in r_html)
-        ok("(a) ...naming both rungs, without the withdrawn-signatures tail",
-           "withdrawn:" not in r_html.split('id="prSentBack"', 1)[-1].split("</div>\n</div>", 1)[0])
+        ok("(a) once that rung has signed again and the request moved on, the banner is gone",
+           'id="prSentBack"' not in r_html)
         ok("(b) requester sees the approver's rung comment", "zz recounted, three is right" in r_html
            and 'class="sname scomment"' in r_html)
         if first["stage"] in C.WAREHOUSE_STAGES:
@@ -159,8 +167,8 @@ def main():
         conn.execute("UPDATE pr_requests SET requester=? WHERE id=?", (req_ar["username"], pid))
         conn.commit()
         a_html = html(req_ar, page)
-        ok("Arabic requester: RTL page with the send-back banner, no trail",
-           'dir="rtl"' in a_html and 'id="prSentBack"' in a_html
+        ok("Arabic requester: RTL page with the warehouse correction, no trail",
+           'dir="rtl"' in a_html and 'id="prWhRevised"' in a_html
            and 'data-i18n="proc.timeline"' not in a_html)
         # a later submission makes an older send-back history, not a banner
         conn.execute("UPDATE pr_requests SET requester=? WHERE id=?", (req["username"], pid))
@@ -174,6 +182,29 @@ def main():
         ok("pr_reasons parses stages + reason and drops the withdrawn tail",
            rs["sent_back"] and rs["sent_back"]["reason"] == "wrong qty"
            and rs["sent_back"]["to"] == "warehouse", rs)
+        for item in ("Needle: DBx1", "Thread: polyester 40/2"):
+            rs = svc.pr_reasons([{"action": "warehouse_revised",
+                                  "detail": "%s: last order price — → 987.5; qty 2 → 3 | "
+                                            "Gloves: last order price — → 4321.5" % item}],
+                                {"status": "pending"}, False)
+            ok("(c) a colon in the item name (%s) does not leak the price" % item,
+               rs["wh_revised"][0]["lines"] == ["%s: qty 2 → 3" % item], rs)
+        rs = svc.pr_reasons([{"action": "signatures_recollected", "actor": "x",
+                              "detail": "Re-priced: the commercial terms changed (total: 1.00 -> "
+                                        "9.00), so these signatures are withdrawn and must be "
+                                        "given again: CFO (bob)"}], {"status": "pending"}, False)
+        ok("re-collected signatures: noted without amounts or usernames for an unpriced reader",
+           rs["recollected"] and rs["recollected"]["why"] == "Re-priced: the commercial terms changed", rs)
+        ok("...the warehouse-qty form too",
+           svc.pr_reasons([{"action": "signatures_recollected", "detail": "The quantity changed "
+                            "after pricing, so the total moved to 9.00. Signatures already given "
+                            "above this rung are withdrawn: CFO (bob)"}], {"status": "pending"},
+                          False)["recollected"]["why"] == "The quantity changed after pricing")
+        ok("...and with the why for a priced reader",
+           "total: 1.00 -> 9.00" in svc.pr_reasons(
+               [{"action": "signatures_recollected", "detail": "Re-priced: the commercial terms "
+                 "changed (total: 1.00 -> 9.00), so these signatures are withdrawn: CFO (bob)"}],
+               {"status": "pending"}, True)["recollected"]["why"])
         ok("pr_reasons: no banner once the request is no longer pending",
            svc.pr_reasons([{"action": "sent_back", "detail": "Sent back from A to B — r"}],
                           {"status": "approved"}, True)["sent_back"] is None)
@@ -189,6 +220,12 @@ def main():
         ok("it_director: Admin Center opens without the audit tab, card or rows",
            r.status_code == 200 and 'data-tab="audit"' not in h and 'id="auditBody"' not in h
            and "zz_admin_probe" not in h, r.status_code)
+
+        ok("admin backup ZIP (all audit tables): super admin 200, it_director 404",
+           GET(sa, "/admin/backup.zip").status_code == 200
+           and GET(itd, "/admin/backup.zip").status_code == 404)
+        ok("...and the it_director's Admin Center has no backup button",
+           "backup.zip" not in html(itd, "/admin/") and "backup.zip" in html(sa, "/admin/"))
 
         # ------------------------------------------------------------------
         print("\n--- 3. /reports/audit and its exports ----------------------------")
@@ -297,6 +334,22 @@ def main():
         ok("HR user: case opens, no timeline, 'Returned by HR' banner with the reason",
            r.status_code == 200 and 'data-i18n="prob.section.timeline"' not in h
            and 'id="probReturned"' in h and "zz fix the attendance score" in h, r.status_code)
+        psvc.save_evaluation(cid, form, sa)
+        good, errs = psvc.submit(cid, sa)
+        assert good, errs
+        h = html(hr, page)
+        ok("(d) resubmitted: the old return reason is no longer a banner", 'id="probReturned"' not in h)
+        good, errs = psvc.hr_decide(cid, sa, "reject", reason="zz not confirmed: attendance")
+        assert good, errs
+        h = html(hr, page)
+        ok("(d) HR's not-confirm reason is shown", 'id="probReturned"' in h
+           and 'data-i18n="prob.not_confirmed_by_hr"' in h and "zz not confirmed: attendance" in h)
+        good, errs = psvc.admin_reopen(cid, sa, "zz reopened for a second look")
+        ok("admin reopened the case", good, errs)
+        h = html(hr, page)
+        ok("(d) after a reopen the banner carries the reopen reason, not the old one",
+           'data-i18n="prob.reopened_by_admin"' in h and "zz reopened for a second look" in h
+           and "zz not confirmed: attendance" not in h and "[ADMIN REOPEN]" not in h)
 
         # ------------------------------------------------------------------
         print("\n--- 9. item master change history --------------------------------")

@@ -293,11 +293,13 @@ def run():
         r = get(cl, "/procurement/pr/%d/approve" % pg, data={"comment": "", "_csrf": "tok"})
         chk("the approve route refuses an unticked post", look(pg)[1][step["seq"] - 1]["status"] == "pending")
         r = get(cl, "/procurement/pr/%d/approve" % pg,
-                    data={"nv_check": ["registration", "contact", "price"], "nv_note": "ok", "_csrf": "tok"})
+                    data={"nv_check": ["registration", "contact", "price"], "nv_note": "zz checked CR with the supplier", "_csrf": "tok"})
         chk("and signs a ticked one", look(pg)[1][step["seq"] - 1]["status"] == "approved", r.status_code)
         html = get(cl, "/procurement/pr/%d" % pg).get_data(as_text=True)
         # owner 2026-11-29: the audit trail is the super admin's alone
         chk("the signer is not shown the audit trail", "newvendor.audit" not in html)
+        chk("...but the review note stays readable on the New supplier panel",
+            "zz checked CR with the supplier" in html.split('id="prNewVendor"', 1)[-1])
         with cl.session_transaction() as session:
             _c = get_db()
             session["uid"] = _c.execute("SELECT id FROM users WHERE role='super_admin' AND is_active=1 "

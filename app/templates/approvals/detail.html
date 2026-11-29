@@ -300,6 +300,14 @@
   </div>
 </div>
 {% endif %}
+{% if reasons and reasons.recollected %}{% set rc = reasons.recollected %}
+<div class="panel mt-2" id="prRecollected">
+  <div class="panel-pad" style="font-size:13px;overflow-wrap:anywhere">
+    <b data-i18n="proc.recollected_label">Signatures needed again.</b> {{ rc.why }}
+    <span class="muted" style="font-size:12px">— {{ rc.actor }} · {{ rc.at }}</span>
+  </div>
+</div>
+{% endif %}
 
 {# DOAM Table 4 — budgeted or unbudgeted, and if unbudgeted, by how much. The
    panel now renders for a department with NO budget row too: "nothing is set"
