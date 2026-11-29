@@ -5523,5 +5523,15 @@
   "proc.itemctl.req": "Talep eden hesaplar",
   "proc.itemctl.req_add": "+ Hesap ekle",
   "proc.itemctl.req_hint": "Bu hesapların açtığı her talep, hangi departmana girilmiş olursa olsun bu grubun sorumlusuna gider. Kullanıcı adları, virgülle ayrılmış.",
-  "proc.itemctl.rule.6": "Bir grup talep eden hesapları da listeleyebilir: bunlardan birinin açtığı her talebi, hangi departmana girilmiş olursa olsun, departmanın kendi sorumlusundan sonra bu grubun sorumlusu imzalar. Grup ve kişi başına tek adım."
+  "proc.itemctl.rule.6": "Bir grup talep eden hesapları da listeleyebilir: bunlardan birinin açtığı her talebi, hangi departmana girilmiş olursa olsun, departmanın kendi sorumlusundan sonra bu grubun sorumlusu imzalar. Grup ve kişi başına tek adım.",
+  "whc.class": "Ürün sınıflandırması",
+  "whc.class.none": "— Seçin —",
+  "whc.class.stock": "Stok ürünü",
+  "whc.class.new_stock": "Yeni stok ürünü",
+  "whc.class.non_stock": "Stok dışı ürün",
+  "whc.safety": "Önerilen emniyet stoğu",
+  "whc.safety_hint": "Son 3 ayın tüketimini, ithal ürünse son 6 ayı inceleyin.",
+  "whc.cons": "Tüketim",
+  "whc.cons_3m": "son 3 ay",
+  "whc.cons_6m": "son 6 ay"
 }

@@ -418,6 +418,12 @@ def normalise_priority(value):
 
 WAREHOUSE_STAGES = ("warehouse", "warehouse_manager")
 
+# Item classification the warehouse rungs set per line. The KEY is stored;
+# the label is presentation (i18n whc.class.<key>; English here for PDF/Excel).
+ITEM_CLASSES = ("stock", "new_stock", "non_stock")
+ITEM_CLASS_LABELS = {"stock": "Stock item", "new_stock": "New stock item",
+                     "non_stock": "Non-stock item"}
+
 STAGE_ROLES = {
     # The store rung is "somebody in the store"; the rung above it is the
     # manager's specifically. The manager is deliberately left on BOTH:

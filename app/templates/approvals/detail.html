@@ -152,6 +152,14 @@
   {% if it.eta %}
   <span><span data-i18n="proc.hist_eta">ETA</span>: <b>{{ it.eta }}</b></span>
   {% endif %}
+  {% if it.item_class %}
+  <span><span data-i18n="whc.class">Item classification</span>:
+    <b data-i18n="whc.class.{{ it.item_class }}">{{ item_class_labels.get(it.item_class, it.item_class) }}</b></span>
+  {% endif %}
+  {% if it.safety_stock is not none %}
+  <span><span data-i18n="whc.safety">Proposed safety stock</span>:
+    <b>{{ '%g'|format(it.safety_stock) }}</b> {{ it.unit }}</span>
+  {% endif %}
   {% if it.last_order_date %}
   <span><span data-i18n="proc.hist_last">Last order</span>:
     <b>{{ '%g'|format(it.last_order_qty or 0) }}</b>
@@ -688,6 +696,30 @@
                      data-i18n="proc.hist_eta">ETA</label>
                   <input id="wheta_{{ it.id }}" name="wheta_{{ it.id }}"
                          type="date" value="{{ it.eta or '' }}"></div>
+                <div class="field"><label for="whitem_class_{{ it.id }}"
+                     data-i18n="whc.class">Item classification</label>
+                  <select id="whitem_class_{{ it.id }}" name="whitem_class_{{ it.id }}">
+                    <option value="" data-i18n="whc.class.none">— Choose —</option>
+                    {% for k in item_classes %}
+                    <option value="{{ k }}"{% if it.item_class == k %} selected{% endif %}
+                            data-i18n="whc.class.{{ k }}">{{ item_class_labels[k] }}</option>
+                    {% endfor %}
+                  </select></div>
+                <div class="field wide"><label for="whsafety_stock_{{ it.id }}"
+                     data-i18n="whc.safety">Proposed safety stock</label>
+                  <input id="whsafety_stock_{{ it.id }}" name="whsafety_stock_{{ it.id }}"
+                         type="number" step="any" min="0" inputmode="decimal"
+                         aria-describedby="whsafety_hint_{{ it.id }}"
+                         value="{{ '' if it.safety_stock is none else '%g'|format(it.safety_stock) }}">
+                  <div class="muted wh-hint" id="whsafety_hint_{{ it.id }}">
+                    {%- if it.cons_window %}
+                    <span data-i18n="whc.cons">Consumption</span>:
+                    <span class="{{ 'wh-use' if it.cons_window == 3 }}"><span data-i18n="whc.cons_3m">last 3 months</span> <b>{{ '%g'|format(it.cons_3m) }}</b></span> ·
+                    <span class="{{ 'wh-use' if it.cons_window == 6 }}"><span data-i18n="whc.cons_6m">last 6 months</span> <b>{{ '%g'|format(it.cons_6m) }}</b></span>
+                    {{ it.unit or '' }}
+                    {%- else %}
+                    <span data-i18n="whc.safety_hint">Review consumption of the last 3 months, or the last 6 months if imported.</span>
+                    {%- endif %}</div></div>
               </div>
             </td>
           </tr>

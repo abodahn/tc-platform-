@@ -964,6 +964,10 @@ def warehouse_revise(pr_id):
            "not_warehouse_rung": "The request is not on the warehouse stage.",
            "not_eligible": "You are not one of the people who signs the warehouse "
                            "stage on this request.",
+           "bad_item_class": "Item classification must be Stock item, New stock "
+                             "item or Non-stock item. Nothing was saved.",
+           "bad_safety_stock": "Proposed safety stock must be a number of 0 or "
+                               "more. Nothing was saved.",
            "not_pending": "This request is not circulating.",
            "not_found": "That request no longer exists."}.get(msg, msg),
           "success" if ok else "error")
@@ -1516,6 +1520,9 @@ def detail(pr_id):
                if (user or {}).get("role") == "super_admin" else None)
     except Exception:
         trk = None
+    _wh_review = bool(actionable and actionable.get("stage") in C.WAREHOUSE_STAGES)
+    if _wh_review:                     # consumption hint, one query for all lines
+        svc.attach_consumption(pr, bundle["items"])
     return render_template("approvals/detail.html", active="proc_list", sign_now=sign_now,
                            trk=trk,
                            req_users=(svc.active_users_brief() if (user or {}).get("role") == "super_admin" else []),
@@ -1585,8 +1592,8 @@ def detail(pr_id):
                            # could neutralise the warehouse rung by pricing on
                            # arrival — the service now allows the correction and
                            # rebuilds the ladder, so the screen must offer it.
-                           wh_review=bool(actionable
-                                          and actionable.get("stage") in C.WAREHOUSE_STAGES),
+                           wh_review=_wh_review,
+                           item_classes=C.ITEM_CLASSES, item_class_labels=C.ITEM_CLASS_LABELS,
                            currencies=C.CURRENCIES, payments=C.PAYMENT_CONDITIONS,
                            quote_wait=quote_wait,
                            rfq_min=rfq["required"], rfq_have=rfq["have"],

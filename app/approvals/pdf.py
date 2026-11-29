@@ -641,6 +641,8 @@ _PR_COLS = [
     (8.8, "CUR.", "l"), (16.0, "LAST ORDER PRICE", "r"), (16.0, "P.O#", "l"),
     (11.0, "Last Stock", "r"), (16.6, "PAY. COND.", "l"), (16.0, "DEL. COND.", "l"),
     (14.0, "ETA", "l"), (12.0, "LEAD Time", "l"),
+    # 8 wide: any wider and an 8-line request no longer prints full size (tests_pr_one_page)
+    (8.0, "Item class", "l"), (8.0, "Safety stock", "r"),
 ]
 # A discounted request adds DISC. after UNIT PRICE; the width comes off the
 # figure columns, so a request with no discount prints exactly as before.
@@ -654,6 +656,7 @@ _PR_COLS_DISC = [
     (8.8, "CUR.", "l"), (14.5, "LAST ORDER PRICE", "r"), (14.0, "P.O#", "l"),
     (9.5, "Last Stock", "r"), (16.6, "PAY. COND.", "l"), (16.0, "DEL. COND.", "l"),
     (12.5, "ETA", "l"), (12.0, "LEAD Time", "l"),
+    (8.0, "Item class", "l"), (8.0, "Safety stock", "r"),
 ]
 
 
@@ -783,13 +786,15 @@ def _pr_body(c, w, h, cm, bundle, money=True):
              # answer — one number for a request however many suppliers it is
              # split across.
              ("%g days" % float(it["lead_time_days"])
-              if it.get("lead_time_days") is not None else lead)]
+              if it.get("lead_time_days") is not None else lead),
+             C.ITEM_CLASS_LABELS.get(it.get("item_class") or "", ""),
+             "" if it.get("safety_stock") is None else _fmt(it.get("safety_stock"), 0)]
             for i, it in enumerate(items, 1)]
     # VENDOR / PAY. COND. / DEL. COND. wrap: they are the only place those three
     # contract terms appear, and an Incoterm without its named place ("DDP C…")
     # is not a delivery condition.
     y = _table(c, w, cm, y, _PR_COLS_DISC if disc else _PR_COLS, rows, h, pn, title=None,
-               wrap_col=[1, 2, 10, 20, 21] if disc else [1, 2, 10, 19, 20],
+               wrap_col=[1, 2, 10, 20, 21, 24] if disc else [1, 2, 10, 19, 20, 23],
                max_lines=4, font_size=6, pad=0.07 * cm,
                # a one-line row at 6 pt needs 0.42 cm, not the 0.6 cm sized for
                # 8.5 pt tables; every row saved is a line printed at full size

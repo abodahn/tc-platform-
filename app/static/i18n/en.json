@@ -5523,5 +5523,15 @@
   "proc.itemctl.req": "Requester accounts",
   "proc.itemctl.req_add": "+ Add an account",
   "proc.itemctl.req_hint": "Every request raised by these accounts goes to this group's controller, whatever department it is filed under. Usernames, separated by commas.",
-  "proc.itemctl.rule.6": "A group can also list requester accounts: every request raised by one of them is signed by that group's controller, whatever department it is filed under, after the department's own controller. One step per group and per person."
+  "proc.itemctl.rule.6": "A group can also list requester accounts: every request raised by one of them is signed by that group's controller, whatever department it is filed under, after the department's own controller. One step per group and per person.",
+  "whc.class": "Item classification",
+  "whc.class.none": "— Choose —",
+  "whc.class.stock": "Stock item",
+  "whc.class.new_stock": "New stock item",
+  "whc.class.non_stock": "Non-stock item",
+  "whc.safety": "Proposed safety stock",
+  "whc.safety_hint": "Review consumption of the last 3 months, or the last 6 months if imported.",
+  "whc.cons": "Consumption",
+  "whc.cons_3m": "last 3 months",
+  "whc.cons_6m": "last 6 months"
 }

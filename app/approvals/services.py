@@ -9613,6 +9613,8 @@ _WH_FIELDS = (
     ("last_order_price", "num"),
     ("last_stock", "num"),
     ("eta", "text"),
+    ("item_class", "text"),        # one of C.ITEM_CLASSES, checked in warehouse_revise
+    ("safety_stock", "num"),
 )
 
 
@@ -9672,6 +9674,42 @@ def _qty_moved(changes):
     """
     return any("qty " in c for c in changes)
 
+def attach_consumption(pr, items):
+    """Hint beside Proposed safety stock: what the store issued of each line's
+    spare part in the last 3 and 6 months (mnt_stock_movements, type 'issue').
+
+    ONE query for every line of the request. Only lines linked to a spare part
+    (pr_items.spare_id) have consumption on record; the others get no hint.
+    cons_window says which figure applies: 6 months for an import request
+    (order_type 'export' = imports.is_import), otherwise 3.
+    """
+    sids = sorted({it["spare_id"] for it in items if it.get("spare_id")})
+    if not sids:
+        return items
+    now = datetime.now(timezone.utc)
+    d3 = (now - timedelta(days=91)).strftime("%Y-%m-%d")
+    d6 = (now - timedelta(days=182)).strftime("%Y-%m-%d")
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT spare_id, "
+            "COALESCE(SUM(CASE WHEN created_at >= ? THEN ABS(qty) ELSE 0 END),0) c3, "
+            "COALESCE(SUM(ABS(qty)),0) c6 FROM mnt_stock_movements "
+            "WHERE type='issue' AND created_at >= ? AND spare_id IN (%s) GROUP BY spare_id"
+            % ",".join("?" * len(sids)), [d3, d6] + sids).fetchall()
+    except Exception:                                   # noqa: BLE001 - a hint, never the page
+        return items
+    finally:
+        conn.close()
+    got = {r["spare_id"]: (float(r["c3"] or 0), float(r["c6"] or 0)) for r in rows}
+    window = 6 if _pr_field(pr, "order_type") == "export" else 3
+    for it in items:
+        if it.get("spare_id"):
+            it["cons_3m"], it["cons_6m"] = got.get(it["spare_id"], (0.0, 0.0))
+            it["cons_window"] = window
+    return items
+
+
 def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
     """The warehouse rung corrects the QUANTITY and records what is on the shelf.
 
@@ -9720,6 +9758,21 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
             return False, "not_warehouse_rung"
         if not can_act_step(user, {"stage": here, "pr_id": pr_id}):
             return False, "not_eligible"
+
+        # Refused, not silently dropped like the older figures: these two are new
+        # and a bad value must reach the store as an error, before anything is written.
+        for posted in (fields or {}).values():
+            cls = str(posted.get("item_class") or "").strip()
+            if cls and cls not in C.ITEM_CLASSES:
+                return False, "bad_item_class"
+            ss = str(posted.get("safety_stock") or "").strip()
+            if ss:
+                try:
+                    ok_ss = math.isfinite(float(ss)) and float(ss) >= 0
+                except ValueError:
+                    ok_ss = False
+                if not ok_ss:
+                    return False, "bad_safety_stock"
 
         changed = []
         for row in conn.execute("SELECT * FROM pr_items WHERE pr_id=?",
