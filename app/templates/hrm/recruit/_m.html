@@ -137,6 +137,11 @@
 </div>
 {%- endmacro %}
 
+{#- DB text with its own translations (app.js swaps data-loc-* by the viewer's language) -#}
+{% macro loc(en, ar=None, tr=None) -%}
+<span data-loc-en="{{ en or '' }}" data-loc-ar="{{ ar or en or '' }}" data-loc-tr="{{ tr or en or '' }}">{{ en or '' }}</span>
+{%- endmacro %}
+
 {% macro empty(key, text) -%}
 <div class="muted" style="text-align:center;padding:18px" data-i18n="{{ key }}">{{ text }}</div>
 {%- endmacro %}

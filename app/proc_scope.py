@@ -59,6 +59,9 @@ NAV_KEYS = frozenset(
 _OK_BLUEPRINTS = frozenset({"approvals", "proc_aging", "proc_bottleneck", "reports_hub", "hrm",
                             "auth", "accounts",
                             "push", "passkey", "garamento"})
+# ---- HR lane D: recruitment + onboarding pages carry their own permission checks ----
+_OK_BLUEPRINTS = _OK_BLUEPRINTS | {"hrm_recruit", "hrm_onboard"}
+# ---- end lane D ----
 _OK_ENDPOINTS = frozenset({
     "static", "api.health", "main.service_worker", "main.my_work", "main.search",
     "main.notifications_feed", "main.mark_notifications_read", "main.prefs",

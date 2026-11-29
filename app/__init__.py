@@ -291,6 +291,12 @@ def create_app():
     app.register_blueprint(shipping_bp)
     app.register_blueprint(people_bp)
     app.register_blueprint(hrm_bp)      # /hr hub; /hr/probation stays its own blueprint
+    # ---- HR lane D: recruitment (/hr/recruit) + onboarding (/hr/onboarding, /hr/me/onboarding) ----
+    from app.routes.hrm_recruit import bp as hrm_recruit_bp
+    from app.routes.hrm_onboard import bp as hrm_onboard_bp
+    app.register_blueprint(hrm_recruit_bp)
+    app.register_blueprint(hrm_onboard_bp)
+    # ---- end lane D ----
     # /api/lookup — type-ahead sources behind the searchable dropdowns.
     app.register_blueprint(lookup_bp)
 

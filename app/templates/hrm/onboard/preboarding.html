@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Preboarding{% endblock %}
+{% set back_parent = url_for('hrm_onboard.console') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.onb.eyebrow">Onboarding</div>
+  <h1 data-i18n="hrm.onb.tab.preboarding">Preboarding</h1>
+  <div class="sub" data-i18n="hrm.onb.pre.sub">Accepted offers waiting for their first day: documents, emails and transport before day one.</div>
+</div></div>
+{{ m.onb_tabs('preboarding') }}
+<form method="get" class="hrm-acts" style="margin-bottom:12px">
+  <div class="field" style="margin:0;min-width:180px"><label for="status" class="sr-only" data-i18n="hrm.rec.f.status">Status</label>
+    <select id="status" name="status" onchange="this.form.submit()"><option value="" data-i18n="hrm.rec.f.all">All</option>
+      {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s == status }} data-i18n="hrm.onb.st.{{ s }}">{{ s|replace('_', ' ') }}</option>{% endfor %}</select></div>
+  <noscript><button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.show">Show</button></noscript>
+</form>
+<div class="panel">
+  <table class="tbl" data-lv-key="hrm-pre">
+    <thead><tr><th data-i18n="hrm.rec.f.candidate">Candidate</th><th data-i18n="hrm.rec.f.position">Position</th>
+      <th data-i18n="hrm.rec.off.joining">Joining date</th><th data-i18n="hrm.onb.pre.open">Open before-day-one lines</th>
+      <th data-i18n="hrm.rec.f.status">Status</th><th data-lv-label="Actions"></th></tr></thead>
+    <tbody>{% for b in rows %}
+      <tr data-lv-board="{{ b.status }}|{{ b.status }}|hrm.onb.st.{{ b.status }}">
+        <td data-lv-primary>{% if b.plan_id %}<a href="{{ url_for('hrm_onboard.plan', pid=b.plan_id) }}">{{ b.full_name or '—' }}</a>{% else %}{{ b.full_name or '—' }}{% endif %}
+          <div class="muted" style="font-size:12.5px">{{ b.offer_ref or '' }} {{ b.plan_ref or '' }}</div></td>
+        <td>{{ b.position or '—' }}</td><td>{{ b.joining_date or '—' }}</td><td>{{ b.docs_open }}</td><td>{{ m.st(b.status, 'onb') }}</td>
+        <td>{% if can('hrm_onboard_manage') and nxt.get(b.status) %}
+          <form method="post" class="hrm-acts">{{ m.csrf() }}<input type="hidden" name="id" value="{{ b.id }}">
+            {% for s in nxt[b.status] %}{% if s == 'cancelled' %}<input name="note" maxlength="500" aria-label="Reason" data-i18n-ph="hrm.onb.f.reason" placeholder="Reason">{% endif %}
+            <button class="btn {{ 'btn-ghost' if s == 'cancelled' else 'btn-primary' }} btn-sm" name="status" value="{{ s }}" data-i18n="hrm.onb.pre.to_{{ s }}">{{ s|replace('_', ' ') }}</button>{% endfor %}
+          </form>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="6">{{ m.empty('hrm.onb.pre.empty', 'Nobody is waiting to join.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% endblock %}

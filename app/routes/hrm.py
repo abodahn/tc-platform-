@@ -34,6 +34,19 @@ HUB_SECTIONS = [
     ("reports", "report", 10, []),
 ]
 
+# ---- HR lane D: recruitment (phase 5) + onboarding (phase 6) links on the hub ----
+for _row in HUB_SECTIONS:
+    if _row[0] == "recruit":
+        _row[3][:0] = [("hrm.rec.nav.home", "hrm_recruit.analytics", "hrm_recruit_view"),
+                       ("hrm.rec.nav.requisitions", "hrm_recruit.requisitions", "hrm_recruit_view"),
+                       ("hrm.rec.nav.board", "hrm_recruit.board", "hrm_recruit_view"),
+                       ("hrm.rec.nav.my_interviews", "hrm_recruit.interviews", "hrm_self")]
+    elif _row[0] == "onboard":
+        _row[3][:0] = [("hrm.onb.nav.home", "hrm_onboard.console", "hrm_onboard_view"),
+                       ("hrm.onb.nav.plans", "hrm_onboard.plans", "hrm_onboard_view"),
+                       ("hrm.onb.nav.mine", "hrm_onboard.mine", "hrm_self")]
+# ---- end lane D ----
+
 _ERR = {"not_found": "hrm.msg.not_found", "closed": "hrm.msg.closed",
         "not_assignee": "hrm.msg.not_assignee", "self_approval": "hrm.msg.self_approval",
         "reject_not_allowed": "hrm.msg.reject_not_allowed", "reason_required": "hrm.msg.reason_required",

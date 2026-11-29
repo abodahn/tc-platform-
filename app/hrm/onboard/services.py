@@ -788,3 +788,31 @@ def my_tasks(conn, user):
                 or (o == "buddy" and r["buddy_user_id"] == user["id"]) or (o == "employee" and emp == r["employee_id"])):
             out.append(dict(r))
     return out
+
+
+def work_items(user):
+    """/my-work rows (lane D): interviews I sit on and have not evaluated, my own
+    onboarding plan, and the checklist lines waiting for me. Never raises."""
+    out = []
+    conn = get_db()
+    try:
+        for r in conn.execute(
+                "SELECT i.id, i.ref, i.scheduled_at, k.full_name FROM hrm_interviews i JOIN hrm_panel p "
+                "ON p.interview_id=i.id JOIN hrm_applications a ON a.id=i.application_id JOIN hrm_candidates k "
+                "ON k.id=a.candidate_id WHERE p.user_id=? AND i.status='scheduled' AND NOT EXISTS "
+                "(SELECT 1 FROM hrm_evaluations e WHERE e.interview_id=i.id AND e.user_id=?) "
+                "ORDER BY i.scheduled_at LIMIT 10", (user["id"], user["id"])).fetchall():
+            out.append({"kind": "interview", "title": f"{r['ref']} · {r['full_name']}", "due_utc": r["scheduled_at"],
+                        "url": f"/hr/recruit/interviews/{r['id']}"})
+        mine = my_plan(conn, user)
+        if mine and mine["status"] == "active":
+            out.append({"kind": "my_onboarding", "title": f"{mine['ref']} · {mine['progress']}%",
+                        "due": mine["day90_date"], "url": "/hr/me/onboarding"})
+        for t in my_tasks(conn, user)[:8]:
+            out.append({"kind": "onboarding_task", "title": f"{t['employee_name']} · {t['title_en']}",
+                        "due": t["due_date"], "url": f"/hr/onboarding/plans/{t['plan_id']}"})
+    except Exception:
+        conn.rollback()
+    finally:
+        conn.close()
+    return out

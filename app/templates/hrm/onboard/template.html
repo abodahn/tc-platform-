@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}{{ t.code }}{% endblock %}
+{% set back_parent = url_for('hrm_onboard.templates') %}
+{% set mgr = can('hrm_onboard_manage') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow"><span data-i18n="hrm.onb.tpl.one">Template</span> · {{ t.code }}</div>
+  <h1>{{ m.loc(t.name_en, t.name_ar, t.name_tr) }}</h1>
+</div>
+  {% if mgr and not t.is_default %}<form method="post">{{ m.csrf() }}<input type="hidden" name="action" value="default">
+    <button class="btn btn-ghost btn-sm" data-i18n="hrm.onb.tpl.make_default">Make default</button></form>{% endif %}
+</div>
+{% for ph in phases %}
+<div class="panel hrm-sec"><div class="panel-head"><h3 data-i18n="hrm.onb.ph.{{ ph }}">{{ ph|replace('_', ' ') }}</h3></div>
+  <div class="panel-pad">
+    {% for x in t['items'] if x.phase == ph %}
+    <div class="flex gap center wrap" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2)">
+      <span><b>{{ m.loc(x.title_en, x.title_ar, x.title_tr) }}</b>
+        <span class="muted" style="font-size:13px">· <span data-i18n="hrm.onb.step.{{ x.step_key }}">{{ x.step_key|replace('_', ' ') }}</span>
+          · <span data-i18n="hrm.onb.own.{{ x.owner }}">{{ x.owner|replace('_', ' ') }}</span>
+          · <span data-i18n="hrm.onb.tpl.offset">Day offset</span> {{ x.offset_days }}{% if not x.required %} · <span data-i18n="hrm.onb.f.optional">Optional</span>{% endif %}</span></span>
+      {% if mgr %}<form method="post">{{ m.csrf() }}<input type="hidden" name="action" value="remove"><input type="hidden" name="item_id" value="{{ x.id }}">
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.remove">Remove</button></form>{% endif %}
+    </div>
+    {% else %}<div class="muted">—</div>{% endfor %}
+  </div></div>
+{% endfor %}
+{% if mgr %}
+<div class="panel hrm-sec"><div class="panel-head"><h3 data-i18n="hrm.onb.tpl.add_line">Add a line</h3></div>
+  <form method="post" class="panel-pad">{{ m.csrf() }}<input type="hidden" name="action" value="add">
+    <div class="hrm-form">
+      <div class="field"><label for="ph" data-i18n="hrm.onb.tpl.phase">Phase</label>
+        <select id="ph" name="phase">{% for ph in phases %}<option value="{{ ph }}" data-i18n="hrm.onb.ph.{{ ph }}">{{ ph }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="sk" data-i18n="hrm.onb.tpl.step">Step</label>
+        <select id="sk" name="step_key">{% for ph in phases %}<optgroup label="{{ ph }}">{% for s in phase_steps[ph] %}<option value="{{ s }}" data-i18n="hrm.onb.step.{{ s }}">{{ s }}</option>{% endfor %}</optgroup>{% endfor %}</select>
+        <div class="muted" style="font-size:12.5px" data-i18n="hrm.onb.tpl.step_note">The step must belong to the chosen phase.</div></div>
+      <div class="field"><label for="ow" data-i18n="hrm.onb.tpl.owner">Owner</label>
+        <select id="ow" name="owner">{% for o in owners %}<option value="{{ o }}" data-i18n="hrm.onb.own.{{ o }}">{{ o }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="off" data-i18n="hrm.onb.tpl.offset">Day offset</label><input id="off" name="offset_days" type="number" min="-60" max="120" value="0"></div>
+      <div class="field"><label for="te" data-i18n="hrm.rec.f.title_en">Title (English)</label><input id="te" name="title_en" maxlength="200" required></div>
+      <div class="field"><label for="ta" data-i18n="hrm.rec.f.title_ar">Title (Arabic)</label><input id="ta" name="title_ar" maxlength="200" dir="rtl"></div>
+      <div class="field"><label for="tt" data-i18n="hrm.rec.f.title_tr">Title (Turkish)</label><input id="tt" name="title_tr" maxlength="200"></div>
+      <label class="hrm-check"><input type="checkbox" name="required" value="1" checked><span data-i18n="hrm.rec.off.required">Required</span></label>
+    </div>
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.add">Add</button></form></div>
+{% endif %}
+{% endblock %}

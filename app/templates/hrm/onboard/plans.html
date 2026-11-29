@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Onboarding plans{% endblock %}
+{% set back_parent = url_for('hrm_onboard.console') if can('hrm_onboard_view') else url_for('main.my_work') %}
+{% block head %}{{ m.style() }}{{ lv_head('hrm-plans') }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.onb.eyebrow">Onboarding</div>
+  <h1 data-i18n="hrm.onb.tab.plans">Plans</h1>
+  <div class="sub" data-i18n="hrm.onb.plans.sub">One plan per new joiner. Managers and buddies see the plans they are named on.</div>
+</div>
+  {% if can('hrm_onboard_manage') %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_onboard.plan_new') }}" data-i18n="hrm.onb.plan.new">Start a plan</a>{% endif %}
+</div>
+{{ m.onb_tabs('plans') }}
+<form method="get" class="hrm-acts" style="margin-bottom:12px">
+  <div class="field" style="margin:0;min-width:180px"><label for="status" class="sr-only" data-i18n="hrm.rec.f.status">Status</label>
+    <select id="status" name="status" onchange="this.form.submit()"><option value="" data-i18n="hrm.rec.f.all">All</option>
+      {% for s in ('active', 'completed', 'cancelled') %}<option value="{{ s }}" {{ 'selected' if s == status }} data-i18n="hrm.onb.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <noscript><button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.show">Show</button></noscript>
+</form>
+<div class="panel">
+  {{ lv_bar('hrm-plans') }}
+  <table class="tbl" data-lv-key="hrm-plans">
+    <thead><tr><th data-i18n="hrm.rec.f.ref">Ref</th><th data-i18n="hrm.onb.f.employee">Employee</th>
+      <th data-i18n="hrm.onb.f.hm">Hiring manager</th><th data-i18n="hrm.onb.f.start">First day</th>
+      <th data-i18n="hrm.onb.f.day90">Day 90</th><th data-i18n="hrm.onb.f.progress">Checklist done</th>
+      <th data-i18n="hrm.onb.f.now">Current step</th><th data-i18n="hrm.rec.f.status">Status</th></tr></thead>
+    <tbody>{% for p in rows %}
+      <tr data-lv-board="{{ p.status }}|{{ p.status }}|hrm.onb.st.{{ p.status }}" data-lv-href="{{ url_for('hrm_onboard.plan', pid=p.id) }}">
+        <td data-lv-primary><a href="{{ url_for('hrm_onboard.plan', pid=p.id) }}">{{ p.ref }}</a></td>
+        <td>{{ p.employee_name }} <span class="muted">{{ p.employee_code }}</span></td><td>{{ p.hm_name or '—' }}</td>
+        <td>{{ p.start_date }}</td><td>{{ p.day90_date }}</td><td>{{ p.progress }}%</td>
+        <td data-i18n="hrm.onb.step.{{ p.current_step or 'end' }}">{{ (p.current_step or 'end')|replace('_', ' ') }}</td>
+        <td>{{ m.st(p.status, 'onb') }}{% if p.outcome %} {{ m.st(p.outcome, 'onb') }}{% endif %}</td></tr>
+    {% else %}<tr><td colspan="8">{{ m.empty('hrm.onb.plans.empty', 'No onboarding plans.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% endblock %}

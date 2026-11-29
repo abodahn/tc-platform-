@@ -1332,6 +1332,27 @@ def search():
                   lambda r: {"type": "department", "name": r["name_en"], "sub": "HR department",
                              "url": url_for("hrm.settings_org", kind="departments", edit=r["id"])
                              if user_has_permission(user, "hrm_core_manage") else url_for("hrm.hub")})
+        # ---- HR lane D: candidates (never the national ID), requisitions, vacancies, onboarding plans ----
+        if user_has_permission(user, "hrm_recruit_view"):
+            _scan("SELECT id,ref,full_name,name_ar,email,mobile FROM hrm_candidates ORDER BY id DESC LIMIT 500",
+                  lambda r: f"{r['ref']} {r['full_name']} {r['name_ar'] or ''} {r['email'] or ''} {r['mobile'] or ''}",
+                  lambda r: {"type": "candidate", "name": f"{r['ref']} · {r['full_name']}", "sub": "Candidate",
+                             "url": url_for("hrm_recruit.candidate", cid=r["id"])})
+            _scan("SELECT id,ref,title,status FROM hrm_requisitions ORDER BY id DESC LIMIT 300",
+                  lambda r: f"{r['ref']} {r['title'] or ''}",
+                  lambda r: {"type": "requisition", "name": f"{r['ref']} · {r['title'] or ''}", "sub": "Hiring requisition",
+                             "url": url_for("hrm_recruit.requisition", rid=r["id"])})
+            _scan("SELECT id,ref,title_en,title_ar FROM hrm_vacancies ORDER BY id DESC LIMIT 300",
+                  lambda r: f"{r['ref']} {r['title_en']} {r['title_ar'] or ''}",
+                  lambda r: {"type": "vacancy", "name": f"{r['ref']} · {r['title_en']}", "sub": "Vacancy",
+                             "url": url_for("hrm_recruit.vacancy", vid=r["id"])})
+        if user_has_permission(user, "hrm_onboard_view"):
+            _scan("SELECT p.id,p.ref,e.employee_name,e.employee_code FROM hrm_onb_plans p JOIN prob_employees e "
+                  "ON e.id=p.employee_id ORDER BY p.id DESC LIMIT 300",
+                  lambda r: f"{r['ref']} {r['employee_name']} {r['employee_code']}",
+                  lambda r: {"type": "onboarding", "name": f"{r['ref']} · {r['employee_name']}", "sub": "Onboarding plan",
+                             "url": url_for("hrm_onboard.plan", pid=r["id"])})
+        # ---- end lane D ----
         if user_has_permission(user, "cmp_view"):
             _scan("SELECT id,ref,scheme,site FROM cmp_audits ORDER BY id DESC LIMIT 200",
                   lambda r: f"{r['ref']} {r['scheme']} {r['site'] or ''}",
@@ -1541,6 +1562,15 @@ def my_work():
     except Exception:
         pass
 
+    # ---- HR lane D: interviews I still have to evaluate + onboarding checklist lines that are mine ----
+    data["hrm_d_items"] = []
+    try:
+        from app.hrm.onboard.services import work_items as _hrm_d_work
+        data["hrm_d_items"] = _hrm_d_work(user)[:10]
+    except Exception:
+        pass
+    # ---- end lane D ----
+
     # Compliance: corrective actions that are open past their due date, and
     # certificates about to lapse — both are "act now or a shipment is at risk".
     if user_has_permission(user, "cmp_view"):
@@ -1592,6 +1622,7 @@ def my_work():
     total_actions = (len(data["wh_issues"]) + len(data["wh_counts"]) + len(data["sign_queue"]) + len(data["maint_approvals"])
                      + len(data["prob_pending"]) + len(data["late_milestones"])
                      + len(data["hrm_tasks"])
+                     + len(data.get("hrm_d_items") or [])   # lane D
                      + len(data["cmp_caps"]) + len(data["cmp_expiring"])
                      + len(data["recv_queue"]) + len(data["store_issue"])
                      + len(data["po_queue"]) + len(data["stuck_postings"])

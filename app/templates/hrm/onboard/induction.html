@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Induction{% endblock %}
+{% set back_parent = url_for('hrm_onboard.console') %}
+{% set mgr = can('hrm_onboard_manage') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.onb.eyebrow">Onboarding</div>
+  <h1 data-i18n="hrm.onb.tab.induction">Induction</h1>
+  <div class="sub" data-i18n="hrm.onb.ind.sub">The documented day-one induction: who delivered it, in which language, and the new joiner's acknowledgement. A refusal or inability to sign needs a witness who is neither party.</div>
+</div></div>
+{{ m.onb_tabs('induction') }}
+<div class="grid cols-2">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.ind.policy">Induction policy</h3>
+    {% if pol and pol.confirmed %}<span class="tag hrm-ok" data-i18n="hrm.rec.set.confirmed">Confirmed by HR</span>{% else %}<span class="tag hrm-bad" data-i18n="hrm.rec.set.unconfirmed">Not confirmed</span>{% endif %}</div>
+    <div class="panel-pad">
+      {% if not pol or not pol.confirmed %}<div class="hrm-note" data-i18n="hrm.onb.ind.unconfirmed">The induction policy (validity, pass mark, grace days) is not confirmed by HR yet.</div>{% endif %}
+      {% for x in series %}
+      <div class="flex gap center wrap" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2)">
+        <span><b>{{ x.effective_from }}</b> · <span data-i18n="hrm.onb.ind.validity">Valid (months)</span> {{ x.validity_months if x.validity_months is not none else '—' }}
+          · <span data-i18n="hrm.onb.ind.pass">Pass mark</span> {{ x.pass_score if x.pass_score is not none else '—' }}
+          · <span data-i18n="hrm.onb.ind.grace">Grace (days)</span> {{ x.grace_days or 0 }}</span>
+        {% if not x.confirmed and can('hrm_onboard_approve') %}<form method="post">{{ m.csrf() }}<input type="hidden" name="action" value="confirm"><input type="hidden" name="id" value="{{ x.id }}">
+          <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.set.confirm">Confirm this value</button></form>{% elif x.confirmed %}<span class="hrm-ok" data-i18n="hrm.rec.set.confirmed">Confirmed by HR</span>{% endif %}
+      </div>{% else %}<div class="muted" data-i18n="hrm.onb.ind.no_policy">No policy set.</div>{% endfor %}
+      {% if mgr %}
+      <form method="post" class="hrm-sec">{{ m.csrf() }}<input type="hidden" name="action" value="policy">
+        <div class="hrm-form">
+          <div class="field"><label for="ef" data-i18n="hrm.onb.ind.effective">Effective from</label><input id="ef" name="effective_from" type="date" required></div>
+          <div class="field"><label for="vm" data-i18n="hrm.onb.ind.validity">Valid (months)</label><input id="vm" name="validity_months" type="number" min="1" max="120"></div>
+          <div class="field"><label for="ps" data-i18n="hrm.onb.ind.pass">Pass mark</label><input id="ps" name="pass_score" type="number" min="0" max="100"></div>
+          <div class="field"><label for="gd" data-i18n="hrm.onb.ind.grace">Grace (days)</label><input id="gd" name="grace_days" type="number" min="0" max="365" value="0"></div>
+          <div class="field wide"><label for="pn" data-i18n="hrm.rec.f.note">Note</label><input id="pn" name="note" maxlength="500"></div>
+        </div>
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.onb.ind.policy_add">Add policy version</button></form>{% endif %}
+    </div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.ind.due">Waiting for induction</h3><span class="badge-count">{{ due|length }}</span></div>
+    <div class="panel-pad">{% for d in due %}
+      <a href="{{ url_for('hrm_onboard.plan', pid=d.plan_id) }}" class="flex gap center wrap" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2);min-height:40px">
+        <span>{{ d.employee_code }} · <b>{{ d.employee_name }}</b></span><span>{{ d.start_date }}{% if d.overdue %} <span class="tag hrm-bad" data-i18n="hrm.onb.f.overdue">Overdue</span>{% endif %}</span></a>
+      {% else %}{{ m.empty('hrm.onb.ind.none_due', 'Everyone has had their induction.') }}{% endfor %}</div></div>
+</div>
+{% if mgr %}
+<div class="panel hrm-sec"><div class="panel-head"><h3 data-i18n="hrm.onb.ind.record">Record an induction</h3></div>
+  <form method="post" class="panel-pad">{{ m.csrf() }}<input type="hidden" name="action" value="record">
+    <div class="hrm-form">
+      <div class="field"><label for="ie" data-i18n="hrm.onb.f.employee">Employee</label>
+        <select id="ie" name="employee_id" required><option value=""></option>{% for e in emps %}<option value="{{ e.id }}">{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="idt" data-i18n="hrm.onb.ind.delivered">Delivered on</label><input id="idt" name="delivered_on" type="date" max="{{ today }}" value="{{ today }}" required></div>
+      <div class="field"><label for="itr" data-i18n="hrm.onb.ind.trainer">Trainer</label><input id="itr" name="trainer" maxlength="160" required></div>
+      <div class="field"><label for="il" data-i18n="hrm.rec.f.lang">Language</label>
+        <select id="il" name="language"><option value="ar" data-i18n="hrm.rec.f.lang_ar">Arabic</option><option value="en" data-i18n="hrm.rec.f.lang_en">English</option><option value="tr" data-i18n="hrm.onb.f.lang_tr">Turkish</option></select></div>
+      <div class="field"><label for="iack" data-i18n="hrm.onb.ind.ack">Acknowledgement</label>
+        <select id="iack" name="acknowledgement">{% for a in acks %}<option value="{{ a }}" data-i18n="hrm.onb.ack.{{ a }}">{{ a|replace('_', ' ') }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="iw" data-i18n="hrm.onb.ind.witness">Witness</label><input id="iw" name="witness" maxlength="160"></div>
+      <div class="field"><label for="isc" data-i18n="hrm.onb.ind.score">Check score</label><input id="isc" name="check_score" type="number" min="0" max="100"></div>
+      <div class="field wide"><label for="ito" data-i18n="hrm.onb.ind.topics">Topics</label><input id="ito" name="topics" maxlength="1000"></div>
+    </div>
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.save">Save</button></form></div>
+{% endif %}
+<div class="panel hrm-sec"><div class="panel-head"><h3 data-i18n="hrm.onb.ind.records">Recorded inductions</h3></div>
+  <table class="tbl" data-lv-key="hrm-ind">
+    <thead><tr><th data-i18n="hrm.onb.f.employee">Employee</th><th data-i18n="hrm.onb.ind.delivered">Delivered on</th>
+      <th data-i18n="hrm.onb.ind.trainer">Trainer</th><th data-i18n="hrm.onb.ind.ack">Acknowledgement</th>
+      <th data-i18n="hrm.onb.ind.witness">Witness</th><th data-i18n="hrm.onb.ind.score">Check score</th><th data-i18n="hrm.onb.ind.valid_to">Valid to</th></tr></thead>
+    <tbody>{% for i in rows %}
+      <tr><td data-lv-primary>{{ i.employee_code }} · {{ i.employee_name }}</td><td>{{ i.delivered_on }}</td><td>{{ i.trainer }}</td>
+        <td data-i18n="hrm.onb.ack.{{ i.acknowledgement }}">{{ i.acknowledgement|replace('_', ' ') }}</td><td>{{ i.witness or '—' }}</td>
+        <td>{{ i.check_score if i.check_score is not none else '—' }}{% if i.passed == 1 %} <span class="hrm-ok" data-i18n="hrm.rec.app.passed">Passed</span>{% elif i.passed == 0 %} <span class="hrm-bad" data-i18n="hrm.rec.app.failed">Failed</span>{% endif %}</td>
+        <td>{{ i.valid_to or '—' }}</td></tr>
+    {% else %}<tr><td colspan="7">{{ m.empty('hrm.onb.ind.none', 'No induction recorded yet.') }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+{% endblock %}

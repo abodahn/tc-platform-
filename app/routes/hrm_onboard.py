@@ -133,7 +133,8 @@ def plan(pid):
     wtasks, _ = c.wf_open_tasks(p["wf_instance_id"])
     return render_template("hrm/onboard/plan.html", wtasks=wtasks, history=c.wf_history(p["wf_instance_id"]),
                            my_ids={t["id"] for t in wf.pending_for(user)}, phases=PHASES,
-                           relations=ob.RELATIONS, respondents=ob.RESPONDENTS, active="hrm_onb", **data)
+                           relations=ob.RELATIONS, respondents=ob.RESPONDENTS, today=c.today().isoformat(),
+                           active="hrm_onb", **data)
 
 
 @bp.route("/onboarding/plans/<int:pid>/<what>", methods=["POST"])
