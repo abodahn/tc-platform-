@@ -270,7 +270,7 @@ def run():
         assert q("SELECT COUNT(*) c FROM notifications WHERE target_user='v.fin'")["c"] == before + 1
         html = sc.get("/procurement/pr/%d" % pid).get_data(as_text=True)
         assert 'id="prComments"' in html and "proc.vendors.cm_reply" in html   # Reply box near the top
-        assert html.index('id="prComments"') < html.index("proc.timeline")
+        assert "proc.timeline" not in html     # owner 2026-11-29: audit trail = super admin only
         assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html and "<script>alert(1)" not in html
         x("UPDATE pr_requests SET hold_reason=NULL, held_by=NULL WHERE id=?", pid)
         # v.other (finance_user) is now an eligible signer of the pending finance
@@ -282,7 +282,10 @@ def run():
         # ---- 9. statuses, audit names and bell notifications translated -------
         html = sc.get("/procurement/pr/%d" % pid).get_data(as_text=True)
         assert 'data-i18n="proc.status.pending"' in html
-        assert 'data-i18n="proc.audit.comment"' in html
+        assert 'data-i18n="proc.audit.comment"' not in html    # the requester sees no trail
+        html = client(admin["id"]).get("/procurement/pr/%d" % pid).get_data(as_text=True)
+        assert 'data-i18n="proc.audit.comment"' in html        # the super admin does
+        assert html.index('id="prComments"') < html.index("proc.timeline")
         dicts = {l: json.load(open(Path(app.static_folder) / "i18n" / ("%s.json" % l), encoding="utf-8"))
                  for l in ("en", "ar", "tr")}
         from app.approvals import constants as C

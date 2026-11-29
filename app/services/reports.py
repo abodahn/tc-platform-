@@ -165,7 +165,7 @@ REPORTS = [
     # ---------------- Platform (admin) ----------------
     dict(key="audit", group="Platform", label="Audit Log",
          desc="Every recorded user action.",
-         perm="access_admin", icon="i-report",
+         perm="access_admin", icon="i-report", super_only=True,   # owner, 2026-11-29
          sql="SELECT id,username,action,detail,ip,created_at FROM audit_logs {where} ORDER BY id DESC",
          columns=[("id", "#"), ("username", "User"), ("action", "Action"), ("detail", "Detail"),
                   ("ip", "IP"), ("created_at", "When")],
@@ -206,11 +206,13 @@ def get(key):
     return _BY_KEY.get(key)
 
 
-def catalog(can):
-    """Group reports the user may view. `can` is a callable(perm) -> bool."""
+def catalog(can, super_admin=False):
+    """Group reports the user may view. `can` is a callable(perm) -> bool; a
+    super_only report (the audit log) is listed for the super admin alone."""
     out = []
     for g in GROUP_ORDER:
-        items = [r for r in REPORTS if r["group"] == g and can(r["perm"])]
+        items = [r for r in REPORTS if r["group"] == g and can(r["perm"])
+                 and (super_admin or not r.get("super_only"))]
         if items:
             out.append({"group": g, "reports": items})
     return out

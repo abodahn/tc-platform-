@@ -10,6 +10,7 @@ platform-bell notification.
 import hashlib
 import logging
 import math
+import re
 import secrets
 import time
 from collections import Counter
@@ -1353,6 +1354,62 @@ def get_pr(pr_id):
             "grns": grns, "quarantine": quarantine, "returns": returns,
             "returns_ok": returns_ok, "pos": pos}
 
+
+
+# A warehouse-correction note carrying money. Matched after ": " or "; " rather
+# than by splitting on the first ": ", because item names contain colons
+# ("Needle: DBx1").
+_PRICE_NOTE = re.compile(r"(?<=: |; )last order price [^;|]*(?:; )?")
+
+
+def _no_price(part):
+    """One 'item: note; note' correction line without its last-order price,
+    or '' when the price was the only thing corrected on that line."""
+    part = _PRICE_NOTE.sub("", part).rstrip("; ")
+    return "" if part.endswith(":") else part
+
+
+def pr_reasons(events, pr, show_money, steps=None):
+    """The reasons the request page must keep showing although only the super
+    admin sees the audit trail they live in (owner, 2026-11-29): the latest
+    send-back while the request is pending (send_back wipes the step comment, so
+    the 'sent_back' row is the only copy), and every warehouse correction.
+    `events` newest first, as get_pr() returns them. A last-order price is
+    dropped from a correction unless the reader may see prices (`show_money`)."""
+    by_label = {stage_label(k): k for k in C.STAGE_LABELS}
+    back, wh, since_submit, again = None, [], True, None
+    for e in events or []:
+        act, detail = e.get("action"), e.get("detail") or ""
+        if act == "submitted":
+            since_submit = False      # an older send-back belongs to a past round
+        elif (act == "sent_back" and since_submit and back is None
+              and (pr or {}).get("status") == "pending"):
+            head, _, reason = detail.partition(" — ")
+            frm, _, to = head[len("Sent back from "):].partition(" to ")
+            back = {"frm": by_label.get(frm, frm), "to": by_label.get(to, to),
+                    "reason": reason.rsplit(" | withdrawn: ", 1)[0],
+                    "actor": e.get("actor"), "at": (e.get("created_at") or "")[:16]}
+        elif (act == "signatures_recollected" and since_submit and again is None
+              and (pr or {}).get("status") == "pending"):
+            # The why, without the withdrawn usernames; amounts only to priced readers.
+            why = detail.split(", so these signatures")[0].split(". Signatures already")[0]
+            if not show_money:
+                why = why.split(" (")[0].split(", so the total")[0]
+            again = {"why": why, "actor": e.get("actor"),
+                     "at": (e.get("created_at") or "")[:16]}
+        elif act == "warehouse_revised":
+            lines = [p for p in (part if show_money else _no_price(part)
+                                 for part in detail.split(" | ")) if p]
+            if lines:
+                wh.append({"lines": lines, "actor": e.get("actor"),
+                           "at": (e.get("created_at") or "")[:16]})
+    # Once the rung it went back to has signed again and the request moved on,
+    # the send-back is history, not a warning.
+    seqs = [s.get("seq") for s in steps or [] if back and s.get("stage") == back["to"]]
+    # (max: a stage that appears twice keeps the banner until both are past).
+    if seqs and ((pr or {}).get("current_seq") or 0) > max(seqs):
+        back = None
+    return {"sent_back": back, "wh_revised": wh, "recollected": again}
 
 
 # --- RFQ editing (Procurement & Warehouse spec §4) --------------------------
@@ -9434,7 +9491,7 @@ def _stage_gates(stage, is_last):
     return gates
 
 
-def workflow_view(department=None, lang="en"):
+def workflow_view(department=None, lang="en", with_log=True):
     """Everything the Workflow & Governance page renders, read from the database
     so the page can never drift from the engine that enforces it.
 
@@ -9567,7 +9624,8 @@ def workflow_view(department=None, lang="en"):
         "match_tolerance_pct": C.MATCH_TOLERANCE_PCT if C.DOAM_IN_FORCE else 1.0,
         "match_tolerance_abs": C.MATCH_TOLERANCE_ABS if C.DOAM_IN_FORCE else 1.0,
         "match_qty_tolerance_pct": C.MATCH_QTY_TOLERANCE_PCT if C.DOAM_IN_FORCE else 0.0,
-        "log": governance_log(),
+        # the change log is audit trail: the super admin's alone (owner, 2026-11-29)
+        "log": governance_log() if with_log else [],
     }
 
 
@@ -9822,11 +9880,15 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
             # The new value may need rungs the old one did not.
             _reconcile_value_ladder(conn, pr_id, pr["department"], new_total)
 
-        notify_users(conn, _requester_people(conn, pr), "info",
-                     "Quantity corrected on %s" % (pr["pr_no"] or "your request"),
-                     "The warehouse checked stock and adjusted your request: "
-                     + " | ".join(changed)[:400],
-                     link="/procurement/pr/%d" % pr_id)
+        # The requester is not a priced reader, so the bell (and email) leave
+        # the last-order price out; the page shows it to those who may see it.
+        told = " | ".join(p for p in map(_no_price, changed) if p)
+        if told:
+            notify_users(conn, _requester_people(conn, pr), "info",
+                         "Quantity corrected on %s" % (pr["pr_no"] or "your request"),
+                         "The warehouse checked stock and adjusted your request: "
+                         + told[:400],
+                         link="/procurement/pr/%d" % pr_id)
         conn.commit()
         return True, ("recollected" if requoted else "revised")
     finally:

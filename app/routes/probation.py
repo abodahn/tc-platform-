@@ -154,6 +154,13 @@ def case_detail(case_id):
     # Hide confidential HR-only comments from non-HR viewers
     if not svc.is_hr(_u()):
         case["comments"] = [c for c in case["comments"] if not c.get("is_confidential")]
+    # The workflow timeline is audit trail: the super admin's alone (owner, 2026-11-29).
+    # The latest HR return / admin reopen / not-confirm reason stays on the page
+    # (the template shows it only while the evaluation is still in that state).
+    case["hr_reason"] = next((a for a in case["actions"] if a.get("action_type") in
+                              ("return", "reopen", "reject")), None)
+    if (_u() or {}).get("role") != "super_admin":
+        case["actions"] = []
     return render_template("probation/case_detail.html", active="prob_cases", case=case,
                            Status=Status, Outcome=Outcome, Recommendation=Recommendation,
                            CATEGORIES=CATEGORIES, RATING_SCALE=RATING_SCALE,

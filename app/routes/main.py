@@ -756,11 +756,16 @@ def module(key):
 # --------------------------------------------------------------------------
 # Reports & Exports Center
 # --------------------------------------------------------------------------
+def _super_admin():
+    """The audit trail is seen by the super admin ONLY (owner, 2026-11-29)."""
+    return (current_user() or {}).get("role") == "super_admin"
+
+
 @bp.route("/reports")
 @permission_required("view_reports")
 def reports():
     """Catalogue of live reports the current user may view, grouped by module."""
-    groups = reports_svc.catalog(user_can)
+    groups = reports_svc.catalog(user_can, _super_admin())
     return render_template("reports.html", groups=groups, active="reports")
 
 
@@ -769,7 +774,7 @@ def reports():
 def report_view(key):
     """A single report: filters + on-screen preview (first 300 rows) + exports."""
     spec = reports_svc.get(key)
-    if not spec or not user_can(spec["perm"]):
+    if not spec or not user_can(spec["perm"]) or (spec.get("super_only") and not _super_admin()):
         abort(404)
     result = reports_svc.run(key, request.args, limit=300)
     return render_template("report_view.html", spec=spec, rows=result["rows"],
@@ -782,7 +787,8 @@ def report_view(key):
 def report_export(key, fmt):
     """Export a report honouring the current filters as CSV / Excel / PDF."""
     spec = reports_svc.get(key)
-    if not spec or not user_can(spec["perm"]) or fmt not in ("csv", "xlsx", "pdf"):
+    if (not spec or not user_can(spec["perm"]) or fmt not in ("csv", "xlsx", "pdf")
+            or (spec.get("super_only") and not _super_admin())):
         abort(404)
     result = reports_svc.run(key, request.args, limit=20000)
     try:

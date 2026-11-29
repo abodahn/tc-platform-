@@ -32,29 +32,31 @@
     <div class="eyebrow" data-i18n="admin.eyebrow">Administration</div>
     <h1 data-i18n="admin.title">Admin Center</h1>
   </div>
-  <a data-file-download class="btn btn-primary" href="{{ url_for('backup.download') }}"
-     data-i18n="admin.backup_btn">Download a backup</a>
+  {% if sees_audit %}  <a data-file-download class="btn btn-primary" href="{{ url_for('backup.download') }}"
+     data-i18n="admin.backup_btn">Download a backup</a>{% endif %}
 </div>
 
+{% if sees_audit %}
 <div class="panel accent" style="margin-bottom:18px">
   <div class="panel-head"><h3 data-i18n="admin.backup_h">Backup</h3></div>
   <div class="panel-pad">
     <p class="muted" style="font-size:12.5px" data-i18n="admin.backup_note">One ZIP holding every table as a CSV, plus a manifest of row counts. It is a DATA backup, not a pg_dump: no schema, no sequences, no roles — restoring means starting a fresh platform and loading the CSVs. It contains password hashes, so store it where you would store a payroll file. Take one before any bulk import.</p>
   </div>
 </div>
+{% endif %}
 
 <div class="grid cols-4" style="margin-bottom:18px">
   <div class="kpi"><div class="kval" data-count="{{ counts.users }}">0</div><div class="klabel" data-i18n="admin.users">Users</div></div>
   <div class="kpi good"><div class="kval" data-count="{{ counts.integrated }}">0</div><div class="klabel" data-i18n="health.integrations">Integrations</div></div>
   <div class="kpi info"><div class="kval" data-count="{{ counts.systems }}">0</div><div class="klabel">Modules</div></div>
-  <div class="kpi warn"><div class="kval" data-count="{{ counts.audit }}">0</div><div class="klabel" data-i18n="admin.audit">Audit Logs</div></div>
+  {% if sees_audit %}<div class="kpi warn"><div class="kval" data-count="{{ counts.audit }}">0</div><div class="klabel" data-i18n="admin.audit">Audit Logs</div></div>{% endif %}
 </div>
 
 <div class="seg" style="width:max-content;margin-bottom:18px" id="adminTabs">
   <button class="on" data-tab="users" data-i18n="admin.users">Users</button>
   <button data-tab="roles" data-i18n="admin.roles_tab">Roles</button>
   <button data-tab="integrations" data-i18n="admin.integrations">Integrations</button>
-  <button data-tab="audit" data-i18n="admin.audit">Audit Logs</button>
+  {% if sees_audit %}<button data-tab="audit" data-i18n="admin.audit">Audit Logs</button>{% endif %}
 </div>
 
 {# ---------------- Users ---------------- #}
@@ -352,7 +354,8 @@
   </div>
 </section>
 
-{# ---------------- Audit ---------------- #}
+{# ---------------- Audit: the super admin's alone (owner, 2026-11-29) ---------------- #}
+{% if sees_audit %}
 <section data-panel="audit" id="audit" style="display:none">
   <div class="panel">
     <div class="panel-pad">
@@ -388,6 +391,7 @@
     </div>
   </div>
 </section>
+{% endif %}
 
 {% endblock %}
 {% block scripts %}
@@ -401,7 +405,7 @@
     }
     tabs.addEventListener('click', e => { if(e.target.dataset.tab) show(e.target.dataset.tab); });
     const hash = location.hash.replace('#','');
-    if(['users','roles','integrations','audit'].includes(hash)) show(hash);
+    if(['users','roles','integrations','audit'].includes(hash) && document.querySelector('[data-panel="' + hash + '"]')) show(hash);
   })();
 
   // Roles editor dialog

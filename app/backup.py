@@ -144,6 +144,9 @@ def build_zip():
 def download():
     if not has_permission(current_user()["role"], "access_admin"):
         abort(403)
+    # The ZIP carries every audit table in full, so it follows the audit gate.
+    if current_user()["role"] != "super_admin":
+        abort(404)
     data, manifest = build_zip()
     # A backup that captured NOTHING must not arrive as a download. The first
     # production run returned a 1 KB zip holding only a manifest — every table
