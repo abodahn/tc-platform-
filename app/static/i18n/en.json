@@ -7188,7 +7188,7 @@
   "hrm.leave.adm.open_title": "Open decisions for HR before confirming",
   "hrm.leave.adm.open_decisions": "Casual leave: taken from the annual balance or on top of it? Maternity and Hajj are per event / once in service and are never accrued. The first-year rule (leave after 6 months of service), the age-50 band and pro-rating for a mid-year hire are not modelled yet: today a confirmed band is granted in full on 1 January or the hire date.",
   "hrm.hub.title": "HR",
-  "hrm.hub.sub": "Every HR area in one place. Areas still being built show the phase they arrive in.",
+  "hrm.hub.sub": "Every HR area in one place: your own requests, your team, and the HR desks.",
   "hrm.hub.open_inbox": "Open approvals",
   "hrm.hub.phase": "Phase",
   "hrm.hub.coming": "Coming in phase",
