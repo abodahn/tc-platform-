@@ -314,6 +314,11 @@ def run():
     check("employee: me panel shows the balance and a request-leave button",
           '<span class="big"><bdi>14</bdi>' in eh and "/hr/me/time-requests/new" in eh, eh[eh.find('id="hlMe"'):][:1500])
 
+    css = (ROOT / "app/static/css/app.css").read_text(encoding="utf-8")
+    m = re.search(r"\.hl-mine a\.tx \{[^}]*min-height: (\d+)px", css)
+    check("employee: the payslip link is a 40px+ tap target", "hl-mine" in eh and 'class="tx" href=' in eh
+          and m is not None and int(m.group(1)) >= 40, m and m.group(0))
+
     # ---- /hr/flow: the full map (the old home) ---------------------------------------------------
     mp = admin.get("/hr/flow")
     mh = mp.get_data(as_text=True)

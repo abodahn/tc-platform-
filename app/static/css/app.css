@@ -2378,6 +2378,7 @@ a.hl-st-x { display: inline-flex; align-items: center; min-height: 40px; padding
 .hl-mine .ic { width: 36px; height: 36px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); display: grid; place-items: center; color: var(--ink-2); flex: none; }
 .hl-mine .ic .ico { width: 18px; height: 18px; }
 .hl-mine .tx { flex: 1; min-width: 0; display: block; color: var(--ink); text-decoration: none; }
+.hl-mine a.tx { display: flex; flex-direction: column; justify-content: center; min-height: 44px; }
 .hl-mine .tx b { display: block; font-size: 14px; }
 .hl-mine .tx > span { font-size: 13px; color: var(--muted); }
 .hl-mine a:hover b { text-decoration: underline; text-underline-offset: 3px; }
