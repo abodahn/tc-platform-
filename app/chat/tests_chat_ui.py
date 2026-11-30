@@ -122,6 +122,11 @@ def run():
     chk("data JSON: reads map, names, files on", isinstance(data.get("reads"), dict) and set(data["reads"]) == {"bob", "carol"}
         and data.get("names", {}).get("bob") == "Bob Test" and data.get("files") is True, data)
     chk("clip / reply / double-tick icons in the sprite", all('id="i-%s"' % i in rt for i in ("clip", "reply", "checks")))
+    chk("composer: mic button (hidden until the script shows it) + recorder bar with timer, trash, send",
+        all(s in rt for s in ('id="chatMic" hidden', 'id="chatRec" hidden', 'id="chatRecT"', 'id="chatRecX"',
+                              'id="chatRecSend"', 'data-i18n="chat.recording"')))
+    chk("header: typing slot (hidden, polite live region)", 'id="chatTyping" aria-live="polite" hidden' in rt)
+    chk("play / pause / trash / mic icons in the sprite", all('id="i-%s"' % i in rt for i in ("play", "pause", "trash", "mic")))
     rb = B.get("/chat/t/%d" % grp).get_data(as_text=True)
     chk("a member sees leave, not add", 'id="chatLeave"' in rb and 'id="chatAdd"' not in rb)
     chk("call buttons (calls on, 2 others)", rt.count("data-call-now") == 2 and 'data-call-mode="video"' in rt)
@@ -262,6 +267,18 @@ def run():
     chk("mentions: list from the read map, usernames sent with text and caption",
         all(s in src for s in ("mentions: ments", 'fd.append("mentions"', "chat-ment-tag", "MENT_RE")))
     chk("mute: POST /mute with the four options", '"/mute"' in src and 'getAttribute("data-mute")' in src)
+    chk("voice: MediaRecorder with the three types in order, 2 min cap, tracks stopped, voice=1 + duration",
+        all(s in src for s in ('"audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"', "VOICE_MAX = 120",
+                               "t.stop()", 'fd.append("voice", "1")', 'fd.append("duration"', "getUserMedia")))
+    chk("voice: one player at a time, Range-friendly inline URL", "new Audio(" in src and '"?inline=1"' in src
+        and "old.a.pause()" in src)
+    chk("typing: POST /typing at most every 3 s, 'voice' while recording, cleared after 6 s",
+        all(s in src for s in ('"/typing"', "< 3000", 'ping("voice")', "6000", "paintTyping(j.typing)")))
+    m3 = re.search(r"function fmtDur\(s\) \{.*?\}\n", src)
+    if node and m3:
+        p = subprocess.run([node, "-e", m3.group(0) + "console.log([0, 5.9, 61, 120].map(fmtDur).join(' '))"],
+                           capture_output=True, text=True)
+        chk("voice timer format m:ss", p.stdout.strip() == "0:00 0:05 1:01 2:00", p.stdout + p.stderr)
     m2 = re.search(r"function reEsc\(s\) \{.*?\n  function textNode\(p, m\) \{.*?\n  \}", src, re.S)
     chk("chat-thread.js: textNode found", m2)
     if node and m2:   # mention highlight: split on the stored names only, regex characters escaped, mine marked

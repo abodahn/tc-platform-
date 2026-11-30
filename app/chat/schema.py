@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS chat_files (
     uploader     TEXT NOT NULL,
     filename     TEXT NOT NULL,
     content_type TEXT NOT NULL,                     -- from the bytes, never the browser's claim
-    kind         TEXT NOT NULL,                     -- image | file
+    kind         TEXT NOT NULL,                     -- image | file | audio
     size         INTEGER NOT NULL DEFAULT 0,
     width        INTEGER,                           -- images: for the bubble's aspect ratio
     height       INTEGER,
@@ -88,3 +88,4 @@ def ensure_schema(conn):
     _add_column(conn, "chat_messages", "reply_to", "INTEGER")
     _add_column(conn, "chat_messages", "mentions", "TEXT")       # JSON list of usernames
     _add_column(conn, "chat_members", "muted_until", "TEXT")     # NULL = not muted
+    _add_column(conn, "chat_files", "duration", "INTEGER")       # voice messages: seconds (display only)

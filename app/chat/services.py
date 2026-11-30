@@ -41,6 +41,12 @@ Rules:
   - @mentions (groups only): the server keeps only active members whose
     '@Display Name' is really in the text; they get the bell + push even when
     they muted the thread ("X mentioned you"), the bell text stays private.
+  - voice messages: an upload with voice=1 must BE audio by its bytes (WebM / Ogg /
+    MP4), kind 'audio', same size / quota / kill switch as files; the length the
+    page reports is clamped to 1..VOICE_MAX_S (display only); bell / push / inbox
+    say "Voice message". The file route answers Range requests for it (Safari).
+  - typing: POST /typing keeps (state, time) IN MEMORY for TYPING_TTL seconds; the
+    poll lists the other members typing / recording. Sending a message clears it.
 """
 import json
 import logging
@@ -74,6 +80,10 @@ RX_PER_MIN = 60          # reaction changes one user may make per minute
 RX_BATCH = 500           # reaction changes one poll delivers
 MUTE_FOR = {"8h": 8 * 3600, "1w": 7 * 86400}
 MUTE_ALWAYS = "9999-12-31 00:00:00"
+VOICE_MAX_S = 120        # a voice message, seconds (the page stops recording here)
+AUDIO_EXT = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a"}
+TYPING_TTL = 6           # seconds a 'typing...' lasts without a new ping
+TYPING_STATES = ("text", "voice")
 IMAGE_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
 DOC_TYPES = {"pdf": "application/pdf", "csv": "text/csv",
              "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -86,6 +96,9 @@ REF_URL = {"pr": "/procurement/pr/%d", "ticket": "/maintenance/tickets/%d"}
 # (or a shared cache) if the service ever runs several workers.
 _VIEWING = {}
 _RX_RATE = {}   # username -> times of recent reaction changes (shortcut: per process, same as _VIEWING)
+# shortcut: in-memory, so it only works with ONE web process (true on Render/on-prem today); move to a DB/redis table if we ever run >1 worker.
+_TYPING = {}    # (thread id, username) -> (state, time.monotonic())
+_TYPING_LOCK = threading.Lock()
 
 _TEXT = {
     "bell_title": {"en": "Message from %s", "ar": "رسالة من %s", "tr": "%s size mesaj gönderdi"},
@@ -95,6 +108,7 @@ _TEXT = {
     "photo": {"en": "Photo", "ar": "صورة", "tr": "Fotoğraf"},
     "file": {"en": "File: %s", "ar": "ملف: %s", "tr": "Dosya: %s"},
     "a_file": {"en": "File", "ar": "ملف", "tr": "Dosya"},
+    "voice": {"en": "Voice message", "ar": "رسالة صوتية", "tr": "Sesli mesaj"},
 }
 
 
@@ -274,6 +288,8 @@ def leave(conn, thread, user):
 # messages
 # --------------------------------------------------------------------------
 def _post(conn, tid, sender, kind, body, ref=(None, None, None), reply_to=None, mentions=None):
+    with _TYPING_LOCK:   # the message is here: stop showing 'typing...'
+        _TYPING.pop((tid, sender), None)
     """Insert one message and move the thread's 'last message'. Caller commits."""
     now = utcnow()
     # Lock the thread row BEFORE taking an id: on PostgreSQL a second sender then waits
@@ -333,7 +349,9 @@ def preview(kind, body, ref_label, lang="en", n=120, ref_kind=None):
     if kind == "share":
         return _TEXT["shared"][_lang(lang)] % (local_label(ref_label, lang) or "")
     if kind == "file":
-        return _TEXT["photo"][_lang(lang)] if ref_kind == "image" else _TEXT["file"][_lang(lang)] % (ref_label or "")
+        if ref_kind in ("image", "audio"):
+            return _TEXT["photo" if ref_kind == "image" else "voice"][_lang(lang)]
+        return _TEXT["file"][_lang(lang)] % (ref_label or "")
     text = " ".join(str(body or "").split())
     return text if len(text) <= n else text[:n - 1].rstrip() + "…"
 
@@ -393,15 +411,31 @@ def _safe_name(filename):
     return root + ("." + ext if ext else "")
 
 
-def check_file(raw, filename):
-    """(kind 'image'|'file', content type, safe name), decided by the BYTES.
-    ChatError bad_type / too_large."""
+def _audio_type(raw):
+    """audio/webm (EBML), audio/ogg or audio/mp4 ('ftyp' box) by the magic bytes, else None."""
+    if raw[:4] == b"\x1a\x45\xdf\xa3":
+        return "audio/webm"
+    if raw[:4] == b"OggS":
+        return "audio/ogg"
+    if raw[4:8] == b"ftyp":
+        return "audio/mp4"
+    return None
+
+
+def check_file(raw, filename, voice=False):
+    """(kind 'image'|'file'|'audio', content type, safe name), decided by the BYTES.
+    voice=True takes audio only (and only there is audio taken). ChatError bad_type / too_large."""
     from app.services.file_view import _OLE, sniff
     raw = raw or b""
     if not raw:
         raise ChatError("bad_type")
     if len(raw) > FILE_MAX:
         raise ChatError("too_large", 413)
+    if voice:
+        mime = _audio_type(raw)
+        if not mime:
+            raise ChatError("bad_type")
+        return "audio", mime, "voice." + AUDIO_EXT[mime]
     name = _safe_name(filename)
     ext = name.rpartition(".")[2] if "." in name else ""
     kind, mime = sniff(raw, "", name)
@@ -445,13 +479,21 @@ def _thumb(raw):
         return None, None, None
 
 
-def upload(conn, thread, user, filename, raw, caption=None, reply_to=None, mentions=None):
-    """One photo / file as its own message (optional caption). Returns (message id, push job).
-    The file row goes in BEFORE the message: the thread lock _post takes is then held for
-    small statements only, never while MBs of base64 travel to the database."""
+def _duration(value):
+    """The page's claim of a voice message's length, clamped to 1..VOICE_MAX_S (display only)."""
+    try:
+        return max(1, min(VOICE_MAX_S, int(float(value))))
+    except (TypeError, ValueError, OverflowError):
+        return 1
+
+
+def upload(conn, thread, user, filename, raw, caption=None, reply_to=None, mentions=None, voice=False, duration=None):
+    """One photo / file / voice message as its own message (optional caption). Returns
+    (message id, push job). The file row goes in BEFORE the message: the thread lock _post
+    takes is then held for small statements only, never while MBs of base64 travel to the database."""
     import base64
     me = user["username"]
-    kind, mime, name = check_file(raw, filename)
+    kind, mime, name = check_file(raw, filename, voice)
     caption = _text(caption, MAX_TEXT, required=False)
     _rate(conn, me)
     used = conn.execute("SELECT COALESCE(SUM(size),0) AS s FROM chat_files WHERE uploader=? AND created_at>=?",
@@ -461,9 +503,11 @@ def upload(conn, thread, user, filename, raw, caption=None, reply_to=None, menti
     thumb, w, h = _thumb(raw) if kind == "image" else (None, None, None)
     rid = _reply_id(conn, thread["id"], me, reply_to)
     fid = conn.execute("INSERT INTO chat_files (thread_id, message_id, uploader, filename, content_type, kind, "
-                       "size, width, height, content_b64, thumb_b64, created_at) VALUES (?,0,?,?,?,?,?,?,?,?,?,?)",
+                       "size, width, height, content_b64, thumb_b64, created_at, duration) "
+                       "VALUES (?,0,?,?,?,?,?,?,?,?,?,?,?)",
                        (thread["id"], me, name, mime, kind, len(raw), w, h, base64.b64encode(raw).decode("ascii"),
-                        base64.b64encode(thumb).decode("ascii") if thumb else None, utcnow())).lastrowid
+                        base64.b64encode(thumb).decode("ascii") if thumb else None, utcnow(),
+                        _duration(duration) if kind == "audio" else None)).lastrowid
     ments = _mentions(conn, thread, me, mentions, caption)
     mid = _post(conn, thread["id"], me, "file", caption, (kind, None, name), rid, ments)
     conn.execute("UPDATE chat_files SET message_id=? WHERE id=?", (mid, fid))
@@ -588,6 +632,27 @@ def viewing(username, tid):
     return time.time() - _VIEWING.get((username, tid), 0) <= VIEW_SECONDS
 
 
+def typing(tid, username, state):
+    """'text' / 'voice': I am typing / recording in this thread (for TYPING_TTL s); anything
+    else: I stopped. Memory only, never the database."""
+    now = time.monotonic()
+    with _TYPING_LOCK:
+        for k in [k for k, v in _TYPING.items() if now - v[1] > TYPING_TTL]:
+            del _TYPING[k]
+        if state in TYPING_STATES:
+            _TYPING[(tid, username)] = (state, now)
+        else:
+            _TYPING.pop((tid, username), None)
+
+
+def typing_now(tid, me):
+    """[(username, state)] of the others typing in this thread right now (never me)."""
+    now = time.monotonic()
+    with _TYPING_LOCK:
+        return sorted((u, v[0]) for (t, u), v in _TYPING.items()
+                      if t == tid and u != me and now - v[1] <= TYPING_TTL)
+
+
 def mark_read(conn, thread, member):
     last = thread["last_msg_id"] or 0
     if (member["last_read_id"] or 0) < last:
@@ -625,7 +690,7 @@ def _view(conn, rows, me):
     # TC_CHAT_FILES=0: no cards either (the routes 404 the bytes)
     fmids = [r["id"] for r in rows if r["kind"] == "file" and not r["deleted_at"]] if files_enabled() else []
     files = {f["message_id"]: f for f in conn.execute(
-        "SELECT id, message_id, kind, filename, size, width, height FROM chat_files WHERE message_id IN (%s)"
+        "SELECT id, message_id, kind, filename, size, width, height, duration FROM chat_files WHERE message_id IN (%s)"
         % _ph(fmids), tuple(fmids)).fetchall()} if fmids else {}
     qids = sorted({r["reply_to"] for r in rows if r["reply_to"]})
     quoted = {q["id"]: q for q in conn.execute(
@@ -651,7 +716,7 @@ def _view(conn, rows, me):
         f = files.get(r["id"])
         if f:
             fil = {"id": f["id"], "kind": f["kind"], "name": f["filename"], "size": f["size"],
-                   "w": f["width"], "h": f["height"]}
+                   "w": f["width"], "h": f["height"], "dur": f["duration"]}
         q = quoted.get(r["reply_to"]) if r["reply_to"] else None
         out.append({"id": r["id"], "sender": r["sender"], "name": names.get(r["sender"], r["sender"]),
                     "mine": r["sender"] == me, "kind": r["kind"], "deleted": dead,
@@ -711,8 +776,10 @@ def poll(conn, thread, member, after=0, visible=True, rx=None):
         (thread["id"], after, _ago(60))).fetchall()]
     conn.commit()
     msgs = _view(conn, rows, me)
+    rd = reads(conn, thread["id"], me)
     out = {"messages": msgs, "deleted": gone, "last_id": msgs[-1]["id"] if msgs else after,
-           "unread": unread_total(conn, me), "reads": reads(conn, thread["id"], me)}
+           "unread": unread_total(conn, me), "reads": rd,
+           "typing": [{"name": rd[u][2], "state": st} for u, st in typing_now(thread["id"], me) if u in rd]}
     if rx is not None:
         ch = conn.execute("SELECT id, message_id FROM chat_reactions WHERE thread_id=? AND id>? AND message_id>? "
                           "ORDER BY id LIMIT %d" % RX_BATCH,
@@ -757,7 +824,7 @@ def _notify(conn, thread, me, kind, body, ref_label, ref_kind=None, mentions=())
         # Never the message text or a file name: notifications is a shared table (admin reports,
         # alert channels), so the bell says only "New message" / "Shared PR-7 · Pending" / "Photo" / "File".
         if kind == "file":
-            msg = _TEXT["photo" if ref_kind == "image" else "a_file"][lang]
+            msg = _TEXT[{"image": "photo", "audio": "voice"}.get(ref_kind, "a_file")][lang]
         elif kind == "share":
             msg = preview(kind, "", ref_label, lang)
         else:

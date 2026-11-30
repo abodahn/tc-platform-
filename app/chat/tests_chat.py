@@ -996,6 +996,161 @@ def run():
     MU(B, "off")
 
 
+
+    print("\n--- 21. voice messages ----------------------------------------------")
+    c = get_db()
+    try:
+        for name, lang in (("vic", "en"), ("wes", "ar"), ("xia", "tr")):
+            c.execute("INSERT INTO users (username, password_hash, full_name, role, lang_pref, created_at, is_active) "
+                      "VALUES (?,?,?,?,?,?,1)", (name, "x", name.title() + " Test", "normal_user", lang, utcnow()))
+        c.commit()
+        ids.update({r["username"]: r["id"] for r in c.execute("SELECT id, username FROM users")})
+    finally:
+        c.close()
+    V, W, X = client_for("vic"), client_for("wes"), client_for("xia")
+    vg = V.post("/chat/start", json={"to": ["wes", "xia"], "title": "Voice"}, headers=H).get_json()["id"]
+    chat._VIEWING.clear()
+    WEBM = b"\x1a\x45\xdf\xa3" + b"\x9f\x42\x86\x81\x01" + bytes(range(256)) * 4
+    OGG = b"OggS\0\2" + b"\0" * 200
+    M4A = b"\0\0\0\x1cftypM4A \0\0\0\0" + b"\0" * 200
+    r = up(V, vg, "anything.bin", WEBM, voice=1, duration=3)
+    j = r.get_json()
+    vf = (j.get("message") or {}).get("file") or {}
+    chk("voice upload (WebM): kind audio, name voice.webm, length kept",
+        r.status_code == 200 and vf.get("kind") == "audio" and vf.get("name") == "voice.webm" and vf.get("dur") == 3, j)
+    chk("stored as audio/webm", q("SELECT content_type FROM chat_files WHERE id=?", vf.get("id"))[0]["content_type"]
+        == "audio/webm")
+    for raw, mime, ext in ((OGG, "audio/ogg", "ogg"), (M4A, "audio/mp4", "m4a")):
+        r = up(V, vg, "v", raw, voice=1, duration=2)
+        f = r.get_json()["message"]["file"] if r.status_code == 200 else {}
+        chk("voice accepted by its bytes: " + mime, f.get("name") == "voice." + ext and q(
+            "SELECT content_type FROM chat_files WHERE id=?", f.get("id"))[0]["content_type"] == mime, r.get_json())
+    for label, name, raw, form in (("a PDF sent as voice", "v.webm", PDF, {"voice": 1}),
+                                   ("HTML renamed .webm", "x.webm", b"<html><script>x</script>" + b"\0" * 50, {"voice": 1}),
+                                   ("a JPEG sent as voice", "v.m4a", JPG, {"voice": 1}),
+                                   ("audio without voice=1", "x.webm", WEBM, {}),
+                                   ("audio named .pdf, no voice=1", "x.pdf", OGG, {})):
+        r = up(V, vg, name, raw, **form)
+        chk("refused: " + label, r.status_code == 400 and r.get_json().get("error") == "bad_type", r.get_json())
+    for sent, want in ((999, 120), (-5, 1), ("abc", 1), (None, 1), ("7.6", 7), ("1e400", 1)):
+        form = {"voice": 1} if sent is None else {"voice": 1, "duration": sent}
+        r = up(V, vg, "v", OGG, **form)
+        chk("duration %r -> %d" % (sent, want), r.status_code == 200 and r.get_json()["message"]["file"]["dur"] == want,
+            r.get_json())
+    r = up(V, vg, "v", WEBM + b"\0" * (8 * 1024 * 1024), voice=1, duration=5)
+    chk("voice over 8 MB: 413", r.status_code == 413 and r.get_json()["error"] == "too_large", r.get_json())
+    bell = {b["target_user"]: b["message"] for b in q(
+        "SELECT target_user, message FROM notifications WHERE module='chat' AND ext_key=?", "chat:%d" % vg)}
+    chk("bell: 'Voice message' in each reader's language, never a file name",
+        bell == {"wes": "\u0631\u0633\u0627\u0644\u0629 \u0635\u0648\u062a\u064a\u0629", "xia": "Sesli mesaj"}, bell)
+    chk("push / inbox preview: Voice message", chat.preview("file", "", "voice.ogg", "en", ref_kind="audio") == "Voice message")
+    c = get_db()
+    try:
+        pv = [t for t in chat.inbox(c, "wes") if t["id"] == vg][0]["last"]["text"]
+    finally:
+        c.close()
+    chk("inbox preview in Arabic", pv == "\u0631\u0633\u0627\u0644\u0629 \u0635\u0648\u062a\u064a\u0629", pv)
+    fid = vf["id"]
+    r = W.get("/chat/f/%d?inline=1" % fid)
+    chk("member: the whole voice note, audio/webm, Accept-Ranges, nosniff, private",
+        r.status_code == 200 and r.data == WEBM and r.mimetype == "audio/webm"
+        and r.headers.get("Accept-Ranges") == "bytes" and r.headers.get("X-Content-Type-Options") == "nosniff"
+        and "private" in r.headers.get("Cache-Control", ""), (r.status_code, dict(r.headers)))
+    r = W.get("/chat/f/%d?inline=1" % fid, headers={"Range": "bytes=0-1"})
+    chk("Range bytes=0-1: 206, two bytes, Content-Range", r.status_code == 206 and r.data == WEBM[:2]
+        and r.headers.get("Content-Range") == "bytes 0-1/%d" % len(WEBM), (r.status_code, dict(r.headers)))
+    r = W.get("/chat/f/%d" % fid, headers={"Range": "bytes=100-"})
+    chk("open-ended range (no query): 206, the tail", r.status_code == 206 and r.data == WEBM[100:], r.status_code)
+    r = W.get("/chat/f/%d" % fid, headers={"Range": "bytes=99999-"})
+    chk("range past the end: 416", r.status_code == 416, r.status_code)
+    chk("?download=1 still downloads", "attachment" in W.get("/chat/f/%d?download=1" % fid).headers.get("Content-Disposition", ""))
+    chk("non-member: voice 404, with a Range too", E.get("/chat/f/%d?inline=1" % fid).status_code == 404
+        and E.get("/chat/f/%d" % fid, headers={"Range": "bytes=0-1"}).status_code == 404)
+    chk("voice has no thumbnail", W.get("/chat/f/%d/thumb" % fid).status_code == 404)
+    vmid = j["id"]
+    rq = W.post("/chat/t/%d/send" % vg, json={"body": "ok", "reply_to": vmid}, headers=H).get_json()
+    chk("a reply quotes it as audio (no name)", rq["message"]["reply"]["file"] == "audio"
+        and rq["message"]["reply"]["text"] == "", rq["message"]["reply"])
+    os.environ["TC_CHAT_FILES"] = "0"
+    try:
+        chk("TC_CHAT_FILES=0: voice upload 404", up(V, vg, "v", OGG, voice=1).status_code == 404)
+        chk("TC_CHAT_FILES=0: stored voice 404", W.get("/chat/f/%d?inline=1" % fid).status_code == 404)
+        chk("TC_CHAT_FILES=0: no mic button", 'id="chatMic"' not in V.get("/chat/t/%d" % vg).get_data(as_text=True))
+    finally:
+        os.environ.pop("TC_CHAT_FILES", None)
+    V.post("/chat/t/%d/m/%d/delete" % (vg, vmid), headers=H)
+    chk("deleting it wipes the bytes; 404 after", q("SELECT content_b64 FROM chat_files WHERE id=?", fid)[0]["content_b64"] == ""
+        and W.get("/chat/f/%d?inline=1" % fid).status_code == 404)
+
+    print("\n--- 22. typing ------------------------------------------------------")
+    chat._TYPING.clear()
+
+    def typ(cl, state, tid=vg, hdr=True):
+        return cl.post("/chat/t/%d/typing" % tid, json={"state": state}, headers=H if hdr else {})
+
+    def who(cl, tid=vg):
+        return cl.get("/chat/t/%d/poll?after=999999&v=1" % tid).get_json().get("typing")
+
+    chk("nobody typing: empty list", who(V) == [])
+    chk("POST /typing: 200", typ(W, "text").status_code == 200)
+    chk("others see 'Wes Test' typing", who(V) == [{"name": "Wes Test", "state": "text"}], who(V))
+    chk("... never me", who(W) == [])
+    typ(X, "voice")
+    chk("two people, one recording", sorted(who(V), key=lambda t: t["name"])
+        == [{"name": "Wes Test", "state": "text"}, {"name": "Xia Test", "state": "voice"}], who(V))
+    typ(X, "off")
+    chk("'off' clears it", who(V) == [{"name": "Wes Test", "state": "text"}])
+    typ(X, "<b>dance</b>")
+    chk("an unknown state counts as off", who(V) == [{"name": "Wes Test", "state": "text"}])
+    W.post("/chat/t/%d/send" % vg, json={"body": "done"}, headers=H)
+    chk("sending a message clears it", who(V) == [])
+    typ(W, "text")
+    with chat._TYPING_LOCK:
+        chat._TYPING[(vg, "wes")] = ("text", time.monotonic() - chat.TYPING_TTL - 1)
+    chk("older than 6 s: gone", who(V) == [])
+    typ(X, "text")
+    chk("... and pruned on the next ping", (vg, "wes") not in chat._TYPING and (vg, "xia") in chat._TYPING)
+    chk("non-member: 404", typ(E, "text").status_code == 404)
+    chk("no CSRF: 400", typ(W, "text", hdr=False).status_code == 400)
+    chk("anonymous: login redirect", typ(client_for(None), "text").status_code in (302, 400))
+    dv = V.post("/chat/start", json={"to": ["wes"]}, headers=H).get_json()["id"]
+    typ(W, "text")
+    chk("typing in one thread does not show in another", who(V, dv) == [] and who(V) != [], who(V, dv))
+    from app.chat import routes as chat_routes
+    seen_sql, real_db = [], chat_routes.get_db
+
+    class Spy:
+        def __init__(self, cn):
+            self.cn = cn
+
+        def execute(self, sql, *a):
+            seen_sql.append(sql)
+            return self.cn.execute(sql, *a)
+
+        def __getattr__(self, n):
+            return getattr(self.cn, n)
+
+    before = [q("SELECT COUNT(*) AS n FROM %s" % t)[0]["n"] for t in ("chat_messages", "chat_members", "notifications")]
+    chat_routes.get_db = lambda: Spy(real_db())
+    try:
+        for _ in range(5):
+            typ(W, "text")
+            typ(W, "voice")
+    finally:
+        chat_routes.get_db = real_db
+    after = [q("SELECT COUNT(*) AS n FROM %s" % t)[0]["n"] for t in ("chat_messages", "chat_members", "notifications")]
+    chk("typing writes nothing: only SELECTs, no new rows", seen_sql and before == after
+        and all(s.lstrip().upper().startswith("SELECT") for s in seen_sql), seen_sql[:4])
+    c = get_db()
+    try:
+        c.execute("UPDATE chat_members SET left_at=? WHERE thread_id=? AND username='xia'", (utcnow(), vg))
+        c.commit()
+    finally:
+        c.close()
+    with chat._TYPING_LOCK:
+        chat._TYPING[(vg, "xia")] = ("text", time.monotonic())
+    chk("someone who left is not listed", all(t["name"] != "Xia Test" for t in who(V)), who(V))
+
     import sqlite3
     from app.chat import schema as chat_schema
     sc = sqlite3.connect(":memory:")
@@ -1017,6 +1172,8 @@ def run():
         and sc.execute("SELECT 1 FROM sqlite_master WHERE name='chat_reactions'").fetchone()
         and sc.execute("SELECT 1 FROM sqlite_master WHERE name='ix_chat_reactions_thread'").fetchone()
         and sc.execute("SELECT 1 FROM sqlite_master WHERE name='ix_chat_reactions_msg'").fetchone(), (cols, mcols))
+    fcols = [r[1] for r in sc.execute("PRAGMA table_info(chat_files)")]
+    chk("schema upgrade: chat_files.duration", "duration" in fcols, fcols)
     sc.close()
 
     print("\n%d passed, %d failed" % (COUNT["pass"], COUNT["fail"]))

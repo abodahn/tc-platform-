@@ -10,7 +10,8 @@
     {{ avatar(view) }}
     <div class="chat-head-t">
       <h1>{{ view.title }}</h1>
-      <p class="muted">
+      <p class="chat-typing" id="chatTyping" aria-live="polite" hidden></p>
+      <p class="muted chat-sub">
         {%- if t.kind == 'group' %}<bdi>{{ others|length + 1 }}</bdi> <span data-i18n="chat.people_n">people</span> · {{ others|map(attribute='name')|join(', ') }}
         {%- elif others %}{{ others[0].username }}{% endif -%}
       </p>
@@ -91,6 +92,25 @@
       <svg class="ico" aria-hidden="true"><use href="#i-send"></use></svg>
       <span class="sr-only" data-i18n="chat.send">Send</span>
     </button>
+    {% if data.files %}
+    <button type="button" class="chat-send chat-mic" id="chatMic" hidden data-i18n-title="chat.record" title="Record a voice message">
+      <svg class="ico" aria-hidden="true"><use href="#i-mic"></use></svg>
+      <span class="sr-only" data-i18n="chat.record">Record a voice message</span>
+    </button>
+    <div class="chat-rec" id="chatRec" hidden>
+      <button type="button" class="chat-clip chat-rec-x" id="chatRecX" data-i18n-title="chat.rec_cancel" title="Delete the recording">
+        <svg class="ico" aria-hidden="true"><use href="#i-trash"></use></svg>
+        <span class="sr-only" data-i18n="chat.rec_cancel">Delete the recording</span>
+      </button>
+      <span class="chat-rec-dot" aria-hidden="true"></span>
+      <bdi class="chat-rec-t" id="chatRecT" dir="ltr">0:00</bdi>
+      <span class="chat-rec-l muted" data-i18n="chat.recording">Recording…</span>
+      <button type="button" class="chat-send" id="chatRecSend" data-i18n-title="chat.rec_send" title="Send the voice message">
+        <svg class="ico" aria-hidden="true"><use href="#i-send"></use></svg>
+        <span class="sr-only" data-i18n="chat.rec_send">Send the voice message</span>
+      </button>
+    </div>
+    {% endif %}
   </form>
 </section>
 <script type="application/json" id="chatData">{{ data|tojson }}</script>

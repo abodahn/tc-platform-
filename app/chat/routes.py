@@ -182,7 +182,8 @@ def upload(tid):
             raise ChatError("bad_type")
         mid, job = chat.upload(conn, t, current_user(), f.filename, f.read(chat.FILE_MAX + 1),
                                request.form.get("caption"), request.form.get("reply_to"),
-                               request.form.getlist("mentions"))
+                               request.form.getlist("mentions"), voice=request.form.get("voice") == "1",
+                               duration=request.form.get("duration"))
         msg = chat._view(conn, conn.execute("SELECT * FROM chat_messages WHERE id=?", (mid,)).fetchall(), _me())
     finally:
         conn.close()
@@ -202,10 +203,19 @@ def _file(fid, col="content_b64"):
 @login_required
 def file(fid):
     """A chat photo / file through the house viewer rules: ?view=1 the viewer page,
-    ?inline=1 raw only for real images / PDFs (never SVG / HTML), else a download."""
+    ?inline=1 raw only for real images / PDFs (never SVG / HTML), else a download.
+    A voice message (audio by its bytes) plays inline, with single Range requests
+    answered 206 (Safari will not play audio/mp4 without them)."""
     from app.services.file_view import file_response
     f = _file(fid)
-    resp = make_response(file_response(base64.b64decode(f["data"]), f["content_type"], f["filename"]))
+    raw = base64.b64decode(f["data"])
+    if f["kind"] == "audio" and request.args.get("view") != "1" and request.args.get("download") != "1":
+        resp = make_response(raw)
+        resp.mimetype = f["content_type"]
+        resp = resp.make_conditional(request, accept_ranges=True, complete_length=len(raw))
+        resp.headers["Accept-Ranges"] = "bytes"
+    else:
+        resp = make_response(file_response(raw, f["content_type"], f["filename"]))
     resp.headers["X-Content-Type-Options"] = "nosniff"
     if "no-store" not in (resp.headers.get("Cache-Control") or ""):
         resp.headers["Cache-Control"] = "private, no-store"
@@ -224,6 +234,19 @@ def thumb(fid):
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Cache-Control"] = "private, max-age=86400"
     return resp
+
+
+@bp.route("/t/<int:tid>/typing", methods=["POST"])
+@login_required
+def typing(tid):
+    """{state: 'text' | 'voice' | 'off'} -> {ok}. Memory only: no database write."""
+    conn = get_db()
+    try:
+        chat.thread_for_member(conn, tid, _me())
+    finally:
+        conn.close()
+    chat.typing(tid, _me(), _body().get("state"))
+    return jsonify(ok=True)
 
 
 @bp.route("/t/<int:tid>/m/<int:mid>/delete", methods=["POST"])
