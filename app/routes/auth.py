@@ -16,7 +16,7 @@ from app.accounts import services as svc
 bp = Blueprint("auth", __name__)
 
 # --- Login throttling (in-memory; resets on restart) ---
-MAX_FAILS = 5            # failures allowed within the window
+MAX_FAILS = 4            # failures allowed within the window (owner, 2026-11-30)
 WINDOW_SECONDS = 15 * 60  # rolling window
 LOCKOUT_SECONDS = 10 * 60  # cooldown once tripped
 _fails = {}             # key -> [timestamps]
@@ -100,6 +100,15 @@ def login():
         # Accept email OR username OR employee id (existing username logins unchanged).
         row = svc.find_login_user(username)
 
+        # A locked account answers the same whatever the password, so a guess made
+        # while it is locked tells nothing (the lock is in the DB: survives restarts).
+        if row and svc.is_login_locked(row):
+            log_audit(username, "login_locked", "Account locked after failed attempts",
+                      request.remote_addr or "")
+            flash("acc.login.locked_tries", "error")
+            return render_template("login.html", next=request.values.get("next", ""),
+                                   remember=request.form.get("remember"))
+
         if row and check_password_hash(row["password_hash"], password):
             # Correct password — but the account may not be allowed a session yet
             # (unverified / pending approval / suspended / locked). Guide, don't grant.
@@ -121,7 +130,13 @@ def login():
         _record_fail(key)
         log_audit(username or "(blank)", "login_failed", "Invalid credentials",
                   request.remote_addr or "")
-        flash("invalid_credentials", "error")
+        if row and svc.record_login_failure(row["id"]):
+            log_audit(username, "login_locked",
+                      "Locked for %d minutes after %d wrong passwords"
+                      % (svc.LOCK_MINUTES, svc.LOCK_AFTER), request.remote_addr or "")
+            flash("acc.login.locked_tries", "error")
+        else:
+            flash("invalid_credentials", "error")
 
     return render_template("login.html", next=request.values.get("next", ""),
                            remember=request.form.get("remember"))

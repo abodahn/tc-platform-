@@ -304,7 +304,7 @@ def main():
     for _ in range(A.MAX_FAILS):
         login(client(), ec_fa, alice, bad_sig=True)
     st, j = login(client(), ec_fa, alice)
-    ok("5 failed passkey attempts lock the account like wrong passwords (429)",
+    ok("MAX_FAILS failed passkey attempts lock the account like wrong passwords (429)",
        st == 429 and j.get("error") == "too_many_attempts", (st, j))
     r = client().post("/login", data={"username": "alice", "password": "Old-Passw0rd!x9", "_csrf": "tok"})
     ok("...and the password login shares that lockout", r.status_code == 200 and b"name=\"password\"" in r.data)
