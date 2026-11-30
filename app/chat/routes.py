@@ -85,6 +85,8 @@ def thread(tid):
         except ChatError:
             abort(404)
         chat.opened(conn, t, me)
+        # the cursor before the chips: a reaction made while the page renders comes again by poll, never lost
+        rx = chat.rx_now(conn, tid)
         first = chat.page(conn, t, user["username"])
         view = next((x for x in chat.inbox(conn, user["username"], 300) if x["id"] == tid), None)
         others = (view or {}).get("others") or []
@@ -102,10 +104,11 @@ def thread(tid):
             "members": [user["username"]] + [o["username"] for o in others],
             "names": {o["username"]: o["name"] for o in others}, "reads": reads,
             "files": chat.files_enabled(),
+            "emoji": list(chat.REACTIONS), "rx": rx, "muted": chat.muted_view(me.get("muted_until")),
             "today": today.strftime("%Y-%m-%d"),
             "yesterday": (today - timedelta(days=1)).strftime("%Y-%m-%d")}
     return render_template("chat/thread.html", active="chat", t=t, view=view or {"title": "—"},
-                           others=others, data=data, can_call=can_call)
+                           others=others, data=data, can_call=can_call, muted=data["muted"])
 
 
 # ---------------------------------------------------------------- JSON
@@ -121,15 +124,22 @@ def start():
     return jsonify(ok=True, id=t["id"], url="/chat/t/%d" % t["id"])
 
 
+def _id_arg(s):
+    """A message / reaction id from the query string, else None. ASCII digits only
+    (str.isdigit() takes '²', which int() refuses) and short enough for a 64-bit column."""
+    return int(s) if s.isascii() and s.isdigit() and len(s) < 16 else None
+
+
 @bp.route("/t/<int:tid>/poll")
 @login_required
 def poll(tid):
     after = request.args.get("after", "0")
+    rx = request.args.get("rx", "")   # absent: a page from before reactions, no reaction changes
     conn = get_db()
     try:
         t, me = chat.thread_for_member(conn, tid, _me())
-        out = chat.poll(conn, t, me, int(after) if after.isdigit() else 0,
-                        visible=request.args.get("v") == "1")
+        out = chat.poll(conn, t, me, _id_arg(after) or 0,
+                        visible=request.args.get("v") == "1", rx=_id_arg(rx))
     finally:
         conn.close()
     return jsonify(ok=True, **out)
@@ -142,7 +152,7 @@ def older(tid):
     conn = get_db()
     try:
         t, _m = chat.thread_for_member(conn, tid, _me())
-        out = chat.page(conn, t, _me(), int(before) if before.isdigit() else None)
+        out = chat.page(conn, t, _me(), _id_arg(before))
     finally:
         conn.close()
     return jsonify(ok=True, **out)
@@ -155,7 +165,7 @@ def send(tid):
     try:
         t, _m = chat.thread_for_member(conn, tid, _me())
         d = _body()
-        mid, job = chat.send(conn, t, current_user(), d.get("body"), d.get("reply_to"))
+        mid, job = chat.send(conn, t, current_user(), d.get("body"), d.get("reply_to"), d.get("mentions"))
         # the new message itself, so the sender's page shows it at once (no wait for a poll)
         msg = chat._view(conn, conn.execute("SELECT * FROM chat_messages WHERE id=?", (mid,)).fetchall(), _me())
     finally:
@@ -177,7 +187,9 @@ def upload(tid):
         if not f:
             raise ChatError("bad_type")
         mid, job = chat.upload(conn, t, current_user(), f.filename, f.read(chat.FILE_MAX + 1),
-                               request.form.get("caption"), request.form.get("reply_to"))
+                               request.form.get("caption"), request.form.get("reply_to"),
+                               request.form.getlist("mentions"), voice=request.form.get("voice") == "1",
+                               duration=request.form.get("duration"))
         msg = chat._view(conn, conn.execute("SELECT * FROM chat_messages WHERE id=?", (mid,)).fetchall(), _me())
     finally:
         conn.close()
@@ -197,10 +209,19 @@ def _file(fid, col="content_b64"):
 @login_required
 def file(fid):
     """A chat photo / file through the house viewer rules: ?view=1 the viewer page,
-    ?inline=1 raw only for real images / PDFs (never SVG / HTML), else a download."""
+    ?inline=1 raw only for real images / PDFs (never SVG / HTML), else a download.
+    A voice message (audio by its bytes) plays inline, with single Range requests
+    answered 206 (Safari will not play audio/mp4 without them)."""
     from app.services.file_view import file_response
     f = _file(fid)
-    resp = make_response(file_response(base64.b64decode(f["data"]), f["content_type"], f["filename"]))
+    raw = base64.b64decode(f["data"])
+    if f["kind"] == "audio" and request.args.get("view") != "1" and request.args.get("download") != "1":
+        resp = make_response(raw)
+        resp.mimetype = f["content_type"]
+        resp = resp.make_conditional(request, accept_ranges=True, complete_length=len(raw))
+        resp.headers["Accept-Ranges"] = "bytes"
+    else:
+        resp = make_response(file_response(raw, f["content_type"], f["filename"]))
     resp.headers["X-Content-Type-Options"] = "nosniff"
     if "no-store" not in (resp.headers.get("Cache-Control") or ""):
         resp.headers["Cache-Control"] = "private, no-store"
@@ -221,6 +242,19 @@ def thumb(fid):
     return resp
 
 
+@bp.route("/t/<int:tid>/typing", methods=["POST"])
+@login_required
+def typing(tid):
+    """{state: 'text' | 'voice' | 'off'} -> {ok}. Memory only: no database write."""
+    conn = get_db()
+    try:
+        chat.thread_for_member(conn, tid, _me())
+    finally:
+        conn.close()
+    chat.typing(tid, _me(), _body().get("state"))
+    return jsonify(ok=True)
+
+
 @bp.route("/t/<int:tid>/m/<int:mid>/delete", methods=["POST"])
 @login_required
 def delete(tid, mid):
@@ -231,6 +265,32 @@ def delete(tid, mid):
     finally:
         conn.close()
     return jsonify(ok=True)
+
+
+@bp.route("/t/<int:tid>/m/<int:mid>/react", methods=["POST"])
+@login_required
+def react(tid, mid):
+    """{emoji} -> {ok, reactions} of that message (the same emoji again takes it back)."""
+    conn = get_db()
+    try:
+        t, _m = chat.thread_for_member(conn, tid, _me())
+        out = chat.react(conn, t, current_user(), mid, _body().get("emoji"))
+    finally:
+        conn.close()
+    return jsonify(ok=True, reactions=out)
+
+
+@bp.route("/t/<int:tid>/mute", methods=["POST"])
+@login_required
+def mute(tid):
+    """{for: '8h' | '1w' | 'always' | 'off'} -> {ok, muted: null | 'always' | local end time}."""
+    conn = get_db()
+    try:
+        _t, me = chat.thread_for_member(conn, tid, _me())
+        muted = chat.mute(conn, me, _body().get("for"))
+    finally:
+        conn.close()
+    return jsonify(ok=True, muted=muted)
 
 
 @bp.route("/t/<int:tid>/add", methods=["POST"])

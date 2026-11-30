@@ -31,8 +31,24 @@ Rules:
   - a message may answer an earlier one of the same thread (reply_to); a quote
     the reader may not see (posted before they joined) comes back as 'deleted';
   - seen ticks: page + poll carry the other members' last_read_id, the page
-    draws them (no per-message work on the server).
+    draws them (no per-message work on the server);
+  - reactions: one of REACTIONS per person per message (another replaces it, the
+    same one takes it back), not on system / deleted messages, no bell or push.
+    Every change is a NEW chat_reactions row (taken back: emoji ''), so its id is
+    the change cursor the poll uses (rx) to update messages already on screen;
+  - mute: chat_members.muted_until (8 h, a week, always); a muted member gets no
+    bell row and no push for that thread, unread counts still move;
+  - @mentions (groups only): the server keeps only active members whose
+    '@Display Name' is really in the text; they get the bell + push even when
+    they muted the thread ("X mentioned you"), the bell text stays private.
+  - voice messages: an upload with voice=1 must BE audio by its bytes (WebM / Ogg /
+    MP4), kind 'audio', same size / quota / kill switch as files; the length the
+    page reports is clamped to 1..VOICE_MAX_S (display only); bell / push / inbox
+    say "Voice message". The file route answers Range requests for it (Safari).
+  - typing: POST /typing keeps (state, time) IN MEMORY for TYPING_TTL seconds; the
+    poll lists the other members typing / recording. Sending a message clears it.
 """
+import json
 import logging
 import os
 import threading
@@ -59,6 +75,15 @@ THUMB_PX = 360
 UPLOAD_DAY_MAX = 100 * 1024 * 1024   # bytes one person may upload in 24 h (deleted files count too)
 NAME_MAX = 200
 QUOTE_LEN = 120
+REACTIONS = ("\U0001F44D", "\u2705", "\u2764\uFE0F", "\U0001F602", "\U0001F64F", "\U0001F440")   # thumbs up, check, heart, joy, pray, eyes
+RX_PER_MIN = 60          # reaction changes one user may make per minute
+RX_BATCH = 500           # reaction changes one poll delivers
+MUTE_FOR = {"8h": 8 * 3600, "1w": 7 * 86400}
+MUTE_ALWAYS = "9999-12-31 00:00:00"
+VOICE_MAX_S = 120        # a voice message, seconds (the page stops recording here)
+AUDIO_EXT = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a"}
+TYPING_TTL = 6           # seconds a 'typing...' lasts without a new ping
+TYPING_STATES = ("text", "voice")
 IMAGE_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
 DOC_TYPES = {"pdf": "application/pdf", "csv": "text/csv",
              "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -70,14 +95,20 @@ REF_URL = {"pr": "/procurement/pr/%d", "ticket": "/maintenance/tickets/%d"}
 # shortcut: per-process memory, fine with ONE gunicorn worker; move it to a DB column
 # (or a shared cache) if the service ever runs several workers.
 _VIEWING = {}
+_RX_RATE = {}   # username -> times of recent reaction changes (shortcut: per process, same as _VIEWING)
+# shortcut: in-memory, so it only works with ONE web process (true on Render/on-prem today); move to a DB/redis table if we ever run >1 worker.
+_TYPING = {}    # (thread id, username) -> (state, time.monotonic())
+_TYPING_LOCK = threading.Lock()
 
 _TEXT = {
     "bell_title": {"en": "Message from %s", "ar": "رسالة من %s", "tr": "%s size mesaj gönderdi"},
+    "mention": {"en": "%s mentioned you", "ar": "%s ذكرك", "tr": "%s sizden bahsetti"},
     "shared": {"en": "Shared %s", "ar": "شارك %s", "tr": "Paylaştı: %s"},
     "new_msg": {"en": "New message", "ar": "رسالة جديدة", "tr": "Yeni mesaj"},
     "photo": {"en": "Photo", "ar": "صورة", "tr": "Fotoğraf"},
     "file": {"en": "File: %s", "ar": "ملف: %s", "tr": "Dosya: %s"},
     "a_file": {"en": "File", "ar": "ملف", "tr": "Dosya"},
+    "voice": {"en": "Voice message", "ar": "رسالة صوتية", "tr": "Sesli mesaj"},
 }
 
 
@@ -256,7 +287,9 @@ def leave(conn, thread, user):
 # --------------------------------------------------------------------------
 # messages
 # --------------------------------------------------------------------------
-def _post(conn, tid, sender, kind, body, ref=(None, None, None), reply_to=None):
+def _post(conn, tid, sender, kind, body, ref=(None, None, None), reply_to=None, mentions=None):
+    with _TYPING_LOCK:   # the message is here: stop showing 'typing...'
+        _TYPING.pop((tid, sender), None)
     """Insert one message and move the thread's 'last message'. Caller commits."""
     now = utcnow()
     # Lock the thread row BEFORE taking an id: on PostgreSQL a second sender then waits
@@ -264,8 +297,9 @@ def _post(conn, tid, sender, kind, body, ref=(None, None, None), reply_to=None):
     # poll(after=N) cannot skip one.
     conn.execute("UPDATE chat_threads SET last_msg_at=? WHERE id=?", (now, tid))
     cur = conn.execute("INSERT INTO chat_messages (thread_id, sender, kind, body, ref_kind, ref_id, "
-                       "ref_label, created_at, reply_to) VALUES (?,?,?,?,?,?,?,?,?)",
-                       (tid, sender, kind, body, ref[0], ref[1], ref[2], now, reply_to))
+                       "ref_label, created_at, reply_to, mentions) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                       (tid, sender, kind, body, ref[0], ref[1], ref[2], now, reply_to,
+                        json.dumps(mentions) if mentions else None))
     mid = cur.lastrowid
     conn.execute("UPDATE chat_threads SET last_msg_id=? WHERE id=? AND COALESCE(last_msg_id,0)<?",
                  (mid, tid, mid))
@@ -315,7 +349,9 @@ def preview(kind, body, ref_label, lang="en", n=120, ref_kind=None):
     if kind == "share":
         return _TEXT["shared"][_lang(lang)] % (local_label(ref_label, lang) or "")
     if kind == "file":
-        return _TEXT["photo"][_lang(lang)] if ref_kind == "image" else _TEXT["file"][_lang(lang)] % (ref_label or "")
+        if ref_kind in ("image", "audio"):
+            return _TEXT["photo" if ref_kind == "image" else "voice"][_lang(lang)]
+        return _TEXT["file"][_lang(lang)] % (ref_label or "")
     text = " ".join(str(body or "").split())
     return text if len(text) <= n else text[:n - 1].rstrip() + "…"
 
@@ -336,13 +372,28 @@ def _reply_id(conn, tid, me, value):
     return rid if row else None
 
 
-def send(conn, thread, user, body, reply_to=None):
+def _mentions(conn, thread, me, value, body):
+    """The usernames of `value` that are active members of this GROUP (not me) and whose
+    '@Display Name' is really in the text; anything else is dropped, never an error."""
+    if thread["kind"] != "group" or not isinstance(value, list) or not body:
+        return []
+    want = list(dict.fromkeys(u for u in value[:GROUP_MAX * 2] if isinstance(u, str) and u and u != me))
+    if not want:
+        return []
+    live = set(member_names(conn, thread["id"])) & set(_active_rows(conn, want))
+    names = _names(conn, list(live))
+    return [u for u in want if u in live and "@" + names[u] in body]
+
+
+def send(conn, thread, user, body, reply_to=None, mentions=None):
     """A text message. Returns (message id, push job or None)."""
     me = user["username"]
     body = _text(body, MAX_TEXT)
     _rate(conn, me)
-    mid = _post(conn, thread["id"], me, "text", body, reply_to=_reply_id(conn, thread["id"], me, reply_to))
-    job = _notify(conn, thread, me, "text", body, None)
+    ments = _mentions(conn, thread, me, mentions, body)
+    mid = _post(conn, thread["id"], me, "text", body, reply_to=_reply_id(conn, thread["id"], me, reply_to),
+                mentions=ments)
+    job = _notify(conn, thread, me, "text", body, None, mentions=ments)
     conn.commit()
     return mid, job
 
@@ -360,15 +411,31 @@ def _safe_name(filename):
     return root + ("." + ext if ext else "")
 
 
-def check_file(raw, filename):
-    """(kind 'image'|'file', content type, safe name), decided by the BYTES.
-    ChatError bad_type / too_large."""
+def _audio_type(raw):
+    """audio/webm (EBML), audio/ogg or audio/mp4 ('ftyp' box) by the magic bytes, else None."""
+    if raw[:4] == b"\x1a\x45\xdf\xa3":
+        return "audio/webm"
+    if raw[:4] == b"OggS":
+        return "audio/ogg"
+    if raw[4:8] == b"ftyp":
+        return "audio/mp4"
+    return None
+
+
+def check_file(raw, filename, voice=False):
+    """(kind 'image'|'file'|'audio', content type, safe name), decided by the BYTES.
+    voice=True takes audio only (and only there is audio taken). ChatError bad_type / too_large."""
     from app.services.file_view import _OLE, sniff
     raw = raw or b""
     if not raw:
         raise ChatError("bad_type")
     if len(raw) > FILE_MAX:
         raise ChatError("too_large", 413)
+    if voice:
+        mime = _audio_type(raw)
+        if not mime:
+            raise ChatError("bad_type")
+        return "audio", mime, "voice." + AUDIO_EXT[mime]
     name = _safe_name(filename)
     ext = name.rpartition(".")[2] if "." in name else ""
     kind, mime = sniff(raw, "", name)
@@ -412,13 +479,21 @@ def _thumb(raw):
         return None, None, None
 
 
-def upload(conn, thread, user, filename, raw, caption=None, reply_to=None):
-    """One photo / file as its own message (optional caption). Returns (message id, push job).
-    The file row goes in BEFORE the message: the thread lock _post takes is then held for
-    small statements only, never while MBs of base64 travel to the database."""
+def _duration(value):
+    """The page's claim of a voice message's length, clamped to 1..VOICE_MAX_S (display only)."""
+    try:
+        return max(1, min(VOICE_MAX_S, int(float(value))))
+    except (TypeError, ValueError, OverflowError):
+        return 1
+
+
+def upload(conn, thread, user, filename, raw, caption=None, reply_to=None, mentions=None, voice=False, duration=None):
+    """One photo / file / voice message as its own message (optional caption). Returns
+    (message id, push job). The file row goes in BEFORE the message: the thread lock _post
+    takes is then held for small statements only, never while MBs of base64 travel to the database."""
     import base64
     me = user["username"]
-    kind, mime, name = check_file(raw, filename)
+    kind, mime, name = check_file(raw, filename, voice)
     caption = _text(caption, MAX_TEXT, required=False)
     _rate(conn, me)
     used = conn.execute("SELECT COALESCE(SUM(size),0) AS s FROM chat_files WHERE uploader=? AND created_at>=?",
@@ -428,12 +503,15 @@ def upload(conn, thread, user, filename, raw, caption=None, reply_to=None):
     thumb, w, h = _thumb(raw) if kind == "image" else (None, None, None)
     rid = _reply_id(conn, thread["id"], me, reply_to)
     fid = conn.execute("INSERT INTO chat_files (thread_id, message_id, uploader, filename, content_type, kind, "
-                       "size, width, height, content_b64, thumb_b64, created_at) VALUES (?,0,?,?,?,?,?,?,?,?,?,?)",
+                       "size, width, height, content_b64, thumb_b64, created_at, duration) "
+                       "VALUES (?,0,?,?,?,?,?,?,?,?,?,?,?)",
                        (thread["id"], me, name, mime, kind, len(raw), w, h, base64.b64encode(raw).decode("ascii"),
-                        base64.b64encode(thumb).decode("ascii") if thumb else None, utcnow())).lastrowid
-    mid = _post(conn, thread["id"], me, "file", caption, (kind, None, name), rid)
+                        base64.b64encode(thumb).decode("ascii") if thumb else None, utcnow(),
+                        _duration(duration) if kind == "audio" else None)).lastrowid
+    ments = _mentions(conn, thread, me, mentions, caption)
+    mid = _post(conn, thread["id"], me, "file", caption, (kind, None, name), rid, ments)
     conn.execute("UPDATE chat_files SET message_id=? WHERE id=?", (mid, fid))
-    job = _notify(conn, thread, me, "file", caption, name, kind)
+    job = _notify(conn, thread, me, "file", caption, name, kind, ments)
     conn.commit()
     return mid, job
 
@@ -475,8 +553,104 @@ def delete(conn, thread, user, mid):
         conn.commit()
 
 
+def react(conn, thread, user, mid, emoji):
+    """Toggle my reaction on a message: another emoji replaces mine, the same one takes it
+    back. Each change deletes my old row and inserts a NEW one (taken back: emoji ''), so the
+    row id is the poll's change cursor. Returns the message's reactions."""
+    me = user["username"]
+    if not isinstance(emoji, str) or emoji not in REACTIONS:
+        raise ChatError("invalid")
+    row = conn.execute("SELECT kind, deleted_at FROM chat_messages WHERE id=? AND thread_id=? AND id>?",
+                       (mid, thread["id"], _from_id(conn, thread["id"], me))).fetchone() if 0 < mid < 2 ** 31 else None
+    if not row:
+        raise ChatError("not_found", 404)
+    if row["kind"] == "system" or row["deleted_at"]:
+        raise ChatError("forbidden", 403)
+    now = time.time()
+    hits = [t for t in _RX_RATE.get(me, ()) if now - t < 60]
+    if len(hits) >= RX_PER_MIN:
+        raise ChatError("slow_down", 429)
+    _RX_RATE[me] = hits + [now]
+    # lock the thread row BEFORE taking an id (as _post does): ids commit in order, rx=N skips none
+    conn.execute("UPDATE chat_threads SET id=id WHERE id=?", (thread["id"],))
+    old = conn.execute("SELECT emoji FROM chat_reactions WHERE message_id=? AND username=? ORDER BY id DESC",
+                       (mid, me)).fetchone()
+    conn.execute("DELETE FROM chat_reactions WHERE message_id=? AND username=?", (mid, me))
+    conn.execute("INSERT INTO chat_reactions (thread_id, message_id, username, emoji, created_at) VALUES (?,?,?,?,?)",
+                 (thread["id"], mid, me, "" if old and old["emoji"] == emoji else emoji, utcnow()))
+    conn.commit()
+    return _reactions(conn, [mid], me).get(mid, [])
+
+
+def _reactions(conn, mids, me):
+    """{message id: [{e, n, mine, who: [names]}]} in REACTIONS order; messages with none are left out."""
+    if not mids:
+        return {}
+    picks = {}
+    for r in conn.execute("SELECT message_id, username, emoji FROM chat_reactions WHERE message_id IN (%s) "
+                          "AND emoji<>'' ORDER BY id" % _ph(mids), tuple(mids)).fetchall():
+        picks.setdefault(r["message_id"], {})[r["username"]] = r["emoji"]   # one per person
+    names = _names(conn, [u for p in picks.values() for u in p])
+    out = {}
+    for mid, p in picks.items():
+        chips = []
+        for e in REACTIONS:
+            who = [u for u, x in p.items() if x == e]
+            if who:
+                chips.append({"e": e, "n": len(who), "mine": me in who, "who": [names[u] for u in who]})
+        out[mid] = chips
+    return out
+
+
+def rx_now(conn, tid):
+    """The newest reaction change of a thread: where the page's poll cursor starts."""
+    return conn.execute("SELECT COALESCE(MAX(id),0) AS m FROM chat_reactions WHERE thread_id=?",
+                        (tid,)).fetchone()["m"]
+
+
+def mute(conn, member, value):
+    """'8h' | '1w' | 'always' | 'off' for my membership of a thread. Returns muted_view()."""
+    if not isinstance(value, str) or value not in ("off", "always", *MUTE_FOR):
+        raise ChatError("invalid")
+    until = None if value == "off" else MUTE_ALWAYS if value == "always" else _ago(-MUTE_FOR[value])
+    conn.execute("UPDATE chat_members SET muted_until=? WHERE id=?", (until, member["id"]))
+    conn.commit()
+    return muted_view(until)
+
+
+def muted_view(until):
+    """None (not muted) | 'always' | the local 'YYYY-MM-DD HH:MM' it ends."""
+    if not until or until <= utcnow():
+        return None
+    if until >= MUTE_ALWAYS:
+        return "always"
+    from app.timefmt import local
+    return local(until, 16, clt=False)
+
+
 def viewing(username, tid):
     return time.time() - _VIEWING.get((username, tid), 0) <= VIEW_SECONDS
+
+
+def typing(tid, username, state):
+    """'text' / 'voice': I am typing / recording in this thread (for TYPING_TTL s); anything
+    else: I stopped. Memory only, never the database."""
+    now = time.monotonic()
+    with _TYPING_LOCK:
+        for k in [k for k, v in _TYPING.items() if now - v[1] > TYPING_TTL]:
+            del _TYPING[k]
+        if state in TYPING_STATES:
+            _TYPING[(tid, username)] = (state, now)
+        else:
+            _TYPING.pop((tid, username), None)
+
+
+def typing_now(tid, me):
+    """[(username, state)] of the others typing in this thread right now (never me)."""
+    now = time.monotonic()
+    with _TYPING_LOCK:
+        return sorted((u, v[0]) for (t, u), v in _TYPING.items()
+                      if t == tid and u != me and now - v[1] <= TYPING_TTL)
 
 
 def mark_read(conn, thread, member):
@@ -516,14 +690,22 @@ def _view(conn, rows, me):
     # TC_CHAT_FILES=0: no cards either (the routes 404 the bytes)
     fmids = [r["id"] for r in rows if r["kind"] == "file" and not r["deleted_at"]] if files_enabled() else []
     files = {f["message_id"]: f for f in conn.execute(
-        "SELECT id, message_id, kind, filename, size, width, height FROM chat_files WHERE message_id IN (%s)"
+        "SELECT id, message_id, kind, filename, size, width, height, duration FROM chat_files WHERE message_id IN (%s)"
         % _ph(fmids), tuple(fmids)).fetchall()} if fmids else {}
     qids = sorted({r["reply_to"] for r in rows if r["reply_to"]})
     quoted = {q["id"]: q for q in conn.execute(
         "SELECT id, sender, kind, body, ref_kind, ref_label, deleted_at FROM chat_messages "
         "WHERE thread_id=? AND id IN (%s)" % _ph(qids), (tid, *qids)).fetchall()} if qids else {}
     floor = _from_id(conn, tid, me) if quoted else 0
-    names = _names(conn, [r["sender"] for r in rows] + [q["sender"] for q in quoted.values()])
+    ments = {}
+    for r in rows:
+        try:
+            ments[r["id"]] = [u for u in json.loads(r["mentions"] or "[]") if isinstance(u, str)]
+        except (ValueError, TypeError, KeyError, IndexError):
+            ments[r["id"]] = []
+    rxs = _reactions(conn, [r["id"] for r in rows if r["kind"] != "system" and not r["deleted_at"]], me)
+    names = _names(conn, [r["sender"] for r in rows] + [q["sender"] for q in quoted.values()]
+                   + [u for us in ments.values() for u in us])
     out = []
     for r in rows:
         dead = bool(r["deleted_at"])
@@ -534,13 +716,15 @@ def _view(conn, rows, me):
         f = files.get(r["id"])
         if f:
             fil = {"id": f["id"], "kind": f["kind"], "name": f["filename"], "size": f["size"],
-                   "w": f["width"], "h": f["height"]}
+                   "w": f["width"], "h": f["height"], "dur": f["duration"]}
         q = quoted.get(r["reply_to"]) if r["reply_to"] else None
         out.append({"id": r["id"], "sender": r["sender"], "name": names.get(r["sender"], r["sender"]),
                     "mine": r["sender"] == me, "kind": r["kind"], "deleted": dead,
                     "body": "" if dead else (r["body"] or ""),
                     "extra": r["ref_label"] if r["kind"] == "system" else None,
                     "ref": ref, "file": fil, "reply": _quote(q, names, floor) if q else None,
+                    "reactions": rxs.get(r["id"], []),
+                    "mentions": [] if dead else [[u, names.get(u, u)] for u in ments[r["id"]]],
                     "at": local(r["created_at"], 16, clt=False)})
     return out
 
@@ -574,7 +758,9 @@ def page(conn, thread, me, before=None, limit=PAGE):
     return {"messages": _view(conn, rows, me), "more": more}
 
 
-def poll(conn, thread, member, after=0, visible=True):
+def poll(conn, thread, member, after=0, visible=True, rx=None):
+    """New messages above `after` + deletions + reads; with `rx` (the page's reaction cursor)
+    also {rx, reactions: {message id: chips}} for messages whose reactions changed since."""
     me = member["username"]
     after = max(0, int(after or 0))
     if visible:
@@ -590,8 +776,19 @@ def poll(conn, thread, member, after=0, visible=True):
         (thread["id"], after, _ago(60))).fetchall()]
     conn.commit()
     msgs = _view(conn, rows, me)
-    return {"messages": msgs, "deleted": gone, "last_id": msgs[-1]["id"] if msgs else after,
-            "unread": unread_total(conn, me), "reads": reads(conn, thread["id"], me)}
+    rd = reads(conn, thread["id"], me)
+    out = {"messages": msgs, "deleted": gone, "last_id": msgs[-1]["id"] if msgs else after,
+           "unread": unread_total(conn, me), "reads": rd,
+           "typing": [{"name": rd[u][2], "state": st} for u, st in typing_now(thread["id"], me) if u in rd]}
+    if rx is not None:
+        ch = conn.execute("SELECT id, message_id FROM chat_reactions WHERE thread_id=? AND id>? AND message_id>? "
+                          "ORDER BY id LIMIT %d" % RX_BATCH,
+                          (thread["id"], rx, member.get("from_id") or 0)).fetchall()
+        mids = sorted({r["message_id"] for r in ch})
+        chips = _reactions(conn, mids, me)
+        out["rx"] = max([rx] + [r["id"] for r in ch])
+        out["reactions"] = {m: chips.get(m, []) for m in mids}
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -603,40 +800,48 @@ def _bell_key(tid):
 
 def _bell_clear(conn, username, tid):
     # deleted, not marked read: chat rows must not pile up in the shared notifications table
-    conn.execute("DELETE FROM notifications WHERE module='chat' AND target_user=? AND ext_key=?",
-                 (username, _bell_key(tid)))
+    conn.execute("DELETE FROM notifications WHERE module='chat' AND target_user=? AND ext_key IN (?,?)",
+                 (username, _bell_key(tid), _bell_key(tid) + ":m"))
 
 
-def _notify(conn, thread, me, kind, body, ref_label, ref_kind=None):
-    """Bell row (one per recipient + thread) for everyone not looking at the thread;
-    returns the push job for them (sent off the request thread). Caller commits."""
+def _notify(conn, thread, me, kind, body, ref_label, ref_kind=None, mentions=()):
+    """Bell row (one per recipient + thread) for everyone not looking at the thread and
+    not muting it (a mention gets through a mute); returns the push job for them (sent off
+    the request thread). Caller commits."""
     rows = conn.execute(
-        "SELECT m.username, u.lang_pref FROM chat_members m JOIN users u ON u.username=m.username "
+        "SELECT m.username, m.muted_until, u.lang_pref FROM chat_members m JOIN users u ON u.username=m.username "
         "WHERE m.thread_id=? AND m.left_at IS NULL AND m.username<>? AND u.is_active=1",
         (thread["id"], me)).fetchall()
-    away = [(r["username"], r["lang_pref"]) for r in rows if not viewing(r["username"], thread["id"])]
+    now, ment = utcnow(), set(mentions or ())
+    away = [(r["username"], r["lang_pref"]) for r in rows if not viewing(r["username"], thread["id"])
+            and (r["username"] in ment or not (r["muted_until"] and r["muted_until"] > now))]
     if not away:
         return None
     who = _names(conn, [me]).get(me, me)
-    now, key, link = utcnow(), _bell_key(thread["id"]), "/chat/t/%d" % thread["id"]
+    key, link = _bell_key(thread["id"]), "/chat/t/%d" % thread["id"]
     for u, lang in away:
         lang = _lang(lang)
         # Never the message text or a file name: notifications is a shared table (admin reports,
         # alert channels), so the bell says only "New message" / "Shared PR-7 · Pending" / "Photo" / "File".
         if kind == "file":
-            msg = _TEXT["photo" if ref_kind == "image" else "a_file"][lang]
+            msg = _TEXT[{"image": "photo", "audio": "voice"}.get(ref_kind, "a_file")][lang]
         elif kind == "share":
             msg = preview(kind, "", ref_label, lang)
         else:
             msg = _TEXT["new_msg"][lang]
-        # one row per thread: the old one goes, the new one sits on top.
+        # one row per thread: the old one goes, the new one sits on top. A mention has its own
+        # row (key + ':m') that a later plain message does not replace; a newer mention replaces both.
         # push_claim set: the generic push dispatcher skips it (the chat push below covers it);
         # alerted=1: never mailed / webhooked to the ops alert channel
-        conn.execute("DELETE FROM notifications WHERE module='chat' AND target_user=? AND ext_key=?", (u, key))
+        mk = u in ment
+        conn.execute("DELETE FROM notifications WHERE module='chat' AND target_user=? AND ext_key IN (?,?)",
+                     (u, key, key + ":m" if mk else key))
         conn.execute("INSERT INTO notifications (severity, module, title, message, target_user, link, "
                      "created_at, ext_key, push_claim, alerted) VALUES (?,?,?,?,?,?,?,?,?,1)",
-                     ("info", "chat", _TEXT["bell_title"][lang] % who, msg, u, link, now, key, "chat"))
+                     ("info", "chat", _TEXT["mention" if mk else "bell_title"][lang] % who,
+                      msg, u, link, now, key + ":m" if mk else key, "chat"))
     return {"tid": thread["id"], "to": [u for u, _l in away], "sender": me,
+            "mentioned": [u for u, _l in away if u in ment],
             "title": thread.get("title"), "kind": kind, "body": body, "ref_label": ref_label,
             "ref_kind": ref_kind}
 
@@ -662,11 +867,15 @@ def push_send(jobs):
             conn.commit()   # no read transaction held during the network sends
             results = []
             for j in jobs:
-                title = names.get(j["sender"], j["sender"]) + (" · " + j["title"] if j["title"] else "")
+                who = names.get(j["sender"], j["sender"])
                 for s in subs:
                     if s["username"] not in j["to"]:
                         continue
-                    payload = {"title": title,
+                    if s["username"] in j.get("mentioned", ()):
+                        who_ = _TEXT["mention"][_lang(s.get("lang_pref"))] % who
+                    else:
+                        who_ = who
+                    payload = {"title": who_ + (" · " + j["title"] if j["title"] else ""),
                                "body": preview(j["kind"], j["body"], j["ref_label"], s.get("lang_pref"), 100,
                                                j.get("ref_kind")),
                                "url": "/chat/t/%d" % j["tid"], "tag": "tc-chat-%d" % j["tid"], "kind": "chat"}
@@ -708,7 +917,7 @@ def inbox(conn, username, limit=100):
     """My threads, newest activity first: title, the other people, last message, unread."""
     from app.timefmt import local
     rows = [dict(r) for r in conn.execute(
-        "SELECT t.* FROM chat_members cm JOIN chat_threads t ON t.id=cm.thread_id "
+        "SELECT t.*, cm.muted_until AS my_muted_until FROM chat_members cm JOIN chat_threads t ON t.id=cm.thread_id "
         "WHERE cm.username=? AND cm.left_at IS NULL "
         "ORDER BY COALESCE(t.last_msg_at, t.created_at) DESC, t.id DESC LIMIT %d" % int(limit),
         (username,)).fetchall()]
@@ -744,6 +953,7 @@ def inbox(conn, username, limit=100):
                     "extra": local_label(last["ref_label"], lang), "body": last["body"]}
         out.append({"id": r["id"], "kind": r["kind"], "title": title or "—", "others": others,
                     "created_by": r["created_by"], "last": last, "unread": unread.get(r["id"], 0),
+                    "muted": muted_view(r["my_muted_until"]) is not None,
                     "at": local(r["last_msg_at"] or r["created_at"], 16, clt=False)})
     return out
 

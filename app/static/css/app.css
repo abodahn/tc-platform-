@@ -2376,7 +2376,10 @@ html.in-call, html.in-call body { overflow: hidden; }
 .chat-msg { touch-action: pan-y; }
 .chat-acts { display: none; align-items: center; flex-wrap: wrap; gap: 2px; margin: 2px 2px 0; max-width: 90%; }
 .chat-msg.mine .chat-acts { justify-content: flex-end; }
-.chat-msg.acts-on .chat-acts, .chat-msg:focus-within .chat-acts { display: flex; }
+/* open: a tap / long press / Enter (acts-on), or keyboard focus inside the row (a tapped emoji has no
+   :focus-visible, so the row closes after a reaction) */
+.chat-msg.acts-on .chat-acts, .chat-acts:has(:focus-visible) { display: flex; }
+.chat-bubble:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 @media (hover: hover) and (pointer: fine) { .chat-msg:hover .chat-acts { display: flex; } }
 .chat-act { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 999px;
   background: transparent; color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
@@ -2453,6 +2456,80 @@ html.in-call, html.in-call body { overflow: hidden; }
 .chat-reply-t b { font-size: 13px; color: var(--tc-red); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-reply-t span { font-size: 13px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-reply-x { width: 44px; height: 44px; flex: none; }
+/* reactions: six big emoji in the action row, small chips under the bubble */
+.chat-rx-pick { flex: 1 0 100%; display: flex; gap: 2px; }
+.chat-msg.mine .chat-rx-pick { justify-content: flex-end; }
+.chat-rx-opt { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: transparent; font-size: 22px; line-height: 1; cursor: pointer; }
+.chat-rx-opt:hover { background: var(--panel-2); }
+.chat-rx-opt.is-on { background: var(--panel-2); box-shadow: inset 0 0 0 2px var(--tc-red); }
+.chat-rx-opt:focus-visible, .chat-rx-chip:focus-visible { outline: 3px solid var(--ink); outline-offset: 1px; }
+.chat-rx { display: flex; flex-wrap: wrap; gap: 4px; max-width: 90%; margin: 3px 6px 0; }
+.chat-msg.mine .chat-rx { justify-content: flex-end; }
+.chat-rx[hidden] { display: none; }
+.chat-rx-chip { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 700;
+  cursor: pointer; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.chat-rx-chip span { font-size: 16px; line-height: 1; }
+.chat-rx-chip.is-mine { border-color: var(--tc-red); background: rgba(237,28,36,.08); color: var(--tc-red); }
+/* @mentions: the people list above the text box, the name in a bubble */
+.chat-ment { flex: 1 0 100%; display: flex; flex-direction: column; max-height: min(220px, 32vh); overflow-y: auto;
+  overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.chat-ment[hidden] { display: none; }
+.chat-ment-opt { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 14px; border: 0; background: transparent;
+  color: var(--ink); font: inherit; font-size: 15px; text-align: start; cursor: pointer; }
+.chat-ment-opt + .chat-ment-opt { border-top: 1px solid var(--line-2); }
+.chat-ment-opt:hover, .chat-ment-opt.is-active { background: var(--panel-2); }
+.chat-ment-opt b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-ment-opt small { font-size: 12px; flex: none; }
+.chat-ment-tag { font-weight: 700; color: var(--tc-red); }
+.chat-ment-tag.is-me { padding: 0 3px; border-radius: 4px; background: rgba(237,28,36,.14); }
+.chat-msg.mine .chat-ment-tag { color: #fff; text-decoration: underline; text-underline-offset: 2px; }
+/* mute: bell in the thread header, a small menu under it; a bell-off mark in the inbox */
+.chat-head { position: relative; }
+.chat-head-acts .icon-btn.is-muted { color: var(--muted); }
+.chat-mute-menu { position: absolute; top: calc(100% - 4px); inset-inline-end: 10px; z-index: 6; display: flex; flex-direction: column;
+  min-width: min(240px, calc(100vw - 20px)); padding: 6px; border-radius: var(--r-md); border: 1px solid var(--line);
+  background: var(--panel); box-shadow: 0 12px 32px rgba(0,0,0,.20); }
+.chat-mute-menu[hidden], .chat-mute-menu button[hidden] { display: none; }
+.chat-mute-st { margin: 4px 10px 6px; font-size: 12.5px; }
+.chat-mute-menu button { min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ink);
+  font: inherit; font-size: 14.5px; text-align: start; cursor: pointer; }
+.chat-mute-menu button:hover { background: var(--panel-2); }
+.chat-mute-menu button:focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }
+.chat-mute-menu .chat-menu-leave { display: none; }
+.chat-muted-ic { display: inline-flex; flex: none; color: var(--muted); }
+.chat-muted-ic .ico { width: 15px; height: 15px; }
+/* voice messages: the mic stands in for Send while the box is empty; the recorder bar
+   takes the whole composer; a compact player in the bubble */
+.chat-mic { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+.chat-mic[hidden], .chat-compose.can-voice:not(.has-text) #chatSend { display: none; }
+.chat-compose.has-text .chat-mic { display: none; }
+.chat-compose.is-rec > :not(.chat-rec):not(.chat-reply) { display: none; }
+.chat-rec { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.chat-rec[hidden] { display: none; }
+.chat-rec-dot { width: 10px; height: 10px; flex: none; border-radius: 50%; background: var(--tc-red); animation: chat-rec 1s ease-in-out infinite alternate; }
+@keyframes chat-rec { to { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .chat-rec-dot { animation: none; } }
+.chat-rec-t { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.chat-rec-l { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-rec-x { color: var(--crit); }
+.chat-voice { display: flex; align-items: center; gap: 10px; min-width: min(230px, 60vw); padding: 2px 0 4px; }
+.chat-voice-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: var(--panel-2); color: var(--ink); cursor: pointer; }
+.chat-voice-btn .ico { width: 18px; height: 18px; }
+.chat-voice-btn:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
+.chat-msg.mine .chat-voice-btn { background: rgba(255,255,255,.22); color: #fff; }
+.chat-voice-bar { position: relative; flex: 1; display: flex; height: 6px; border-radius: 3px; background: var(--line); cursor: pointer; }
+.chat-voice-bar::after { content: ""; position: absolute; inset: -19px 0; }   /* a 44 px tall target for the thumb */
+.chat-msg.mine .chat-voice-bar { background: rgba(255,255,255,.35); }
+.chat-voice-bar:focus-visible { outline: 3px solid currentColor; outline-offset: 6px; }
+.chat-voice-fill { width: 0; border-radius: 3px; background: var(--tc-red); }
+.chat-msg.mine .chat-voice-fill { background: #fff; }
+.chat-voice-t { flex: none; min-width: 34px; font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: end; }
+/* "X is typing...": in place of the header's second line */
+.chat-typing { margin: 2px 0 0; font-size: 12.5px; font-weight: 600; color: var(--tc-red); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-typing[hidden], .chat-head-t.is-typing .chat-sub { display: none; }
 /* the assistant floating button would sit on top of the composer */
 body:has(.chat-thread) .gm-launch { display: none; }
 @media (max-width: 767.98px) {
@@ -2461,6 +2538,10 @@ body:has(.chat-thread) .gm-launch { display: none; }
   .chat-head .chat-av { width: 38px; height: 38px; font-size: 13px; }
   .chat-head-acts { gap: 4px; }
   .chat-head-acts .icon-btn { width: 40px; height: 40px; }
+  /* at most four header buttons on a phone: Leave moves into the bell's menu */
+  #chatLeave { display: none; }
+  .chat-mute-menu .chat-menu-leave { display: block; margin-top: 4px; border-top: 1px solid var(--line-2); border-radius: 0 0 8px 8px;
+    color: var(--crit); }
   .chat-log { padding: 10px 10px 14px; }
   .chat-bubble { max-width: 86%; }
   .chat-inbox { padding: 4px; }

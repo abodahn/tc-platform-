@@ -7,7 +7,9 @@ machine in the URL, and answers JSON (fetch) or flash + redirect (plain form).
 """
 import csv
 import io
+import os
 import re
+from urllib.parse import urlparse
 from functools import lru_cache
 
 from flask import abort, jsonify, redirect, render_template, request, url_for, Response
@@ -19,6 +21,7 @@ from app.maintenance import machine_screen as ms
 from app.maintenance import services as svc
 from app.maintenance.services import _parse_dt
 from app.services.reports import _cell
+from app.timefmt import now_local
 from app.routes.maintenance import bp, _can, _can_test, _lang, _u, _require, _require_any, flash
 
 PARTS_WAIT = ("spare_required", "waiting_stock", "waiting_approval", "approved_issue", "parts_issued")
@@ -43,10 +46,10 @@ def _dict(lang, mtime):
     return load(lang)
 
 
-def _tr():
+def _tr(lang=None):
     """Server-side label lookup so the page reads right before (and without) JS."""
     from app.approvals.guide import _I18N
-    lang = _lang() if _lang() in ("en", "ar", "tr") else "en"
+    lang = lang or (_lang() if _lang() in ("en", "ar", "tr") else "en")
 
     def get(code):
         try:
@@ -155,6 +158,7 @@ def machine_screen(key):
         perms = {
             "report": _can("maint_ticket_create"), "tech": _can("maint_technician"),
             "close": _can("maint_manage"),
+            "time": _can("maint_manage"),     # a supervisor types a technician's time (no phone)
             "move": _can("maint_ticket_create") or _can("maint_technician") or _can("maint_manage"),
             "test": bool(t) and (bool(t.get("requester_user_id") and t["requester_user_id"] == u.get("id"))
                                  or (_can_test() and not fixer)),
@@ -198,6 +202,8 @@ def machine_screen(key):
             "SELECT username, full_name FROM users WHERE username IN (%s)" % ",".join(
                 "?" * max(1, len(snap["sessions"]))),
             tuple(s["username"] for s in snap["sessions"]) or ("",)).fetchall()}
+        techs = ms.technicians(conn) if perms["time"] and t else []
+        manual = ms.manual_entries(conn, t["id"]) if perms["time"] and t else []
     finally:
         conn.close()
     workers = [dict(s, name=names.get(s["username"]) or s["username"], secs=_secs(s["started_at"]))
@@ -207,6 +213,7 @@ def machine_screen(key):
         mine=dict(mine, secs=_secs(mine["started_at"])) if mine else None, workers=workers,
         elapsed_secs=_secs(t["created_at"]) if t else 0, tiles=tiles, causes=causes, compat=compat,
         places=places, emoji=_emoji(snap["machine"]["type"]), stages=ms.STAGES, tx=_tr(),
+        techs=techs, manual=manual, me=u.get("id"), today=now_local().strftime("%Y-%m-%d"), max_min=ms.MANUAL_MAX_MIN,
         back_parent=url_for("maintenance.machine_profile", mid=snap["machine"]["id"]),
         active="maint_floor")
 
@@ -305,6 +312,24 @@ def machine_close(key):
     return _reply(m["code"], ok, err)
 
 
+@bp.route("/m/<path:key>/time", methods=["POST"])
+@login_required
+def machine_time(key):
+    """Manual technician time: action=add (technician, minutes, day, note) | delete (labour_id)."""
+    _require("maint_manage")
+    m = _machine(key)
+    f = request.form
+    t = _ticket_on(m, f.get("ticket_id"))
+    if not t:
+        return _reply(m["code"], False, "wrong_machine", 404)
+    if f.get("action") == "delete":
+        ok, err = ms.delete_manual_time(f.get("labour_id"), t["id"], _u(), request.remote_addr)
+        return _reply(m["code"], ok, err, None if ok else (403 if err == "not_yours" else 404))
+    lid, err = ms.add_manual_time(t["id"], f.get("tech_id"), f.get("minutes"), f.get("day"), f.get("note"),
+                                  _u(), request.remote_addr)
+    return _reply(m["code"], bool(lid), err)
+
+
 @bp.route("/m/<path:key>/move", methods=["POST"])
 @login_required
 def machine_move(key):
@@ -370,10 +395,16 @@ def fault_codes():
                 else:
                     fields["grp"] = fields["grp"] if fields["grp"] in (
                         C.ISSUE_CATEGORIES if row["kind"] == "symptom" else C.ROOT_CAUSES) else row["grp"]
+                    ext = (f.get("ext_key") or "").strip() if row["kind"] == "symptom" else ""
+                    ext = str(int(ext)) if re.fullmatch(r"\d{1,9}", ext) else ("" if not ext else None)
+                    if ext is None or (ext and conn.execute(
+                            "SELECT 1 FROM mnt_fault_codes WHERE ext_key=? AND id<>?", (ext, row["id"])).fetchone()):
+                        flash("mf.err_terminal_taken", "error")
+                        return redirect(url_for("maintenance.fault_codes"))
                     conn.execute("UPDATE mnt_fault_codes SET grp=?, icon=?, name_en=?, name_ar=?, name_tr=?, "
-                                 "sort=? WHERE id=?",
+                                 "sort=?, ext_key=? WHERE id=?",
                                  (fields["grp"], fields["icon"], fields["name_en"], fields["name_ar"] or None,
-                                  fields["name_tr"] or None, fields["sort"], row["id"]))
+                                  fields["name_tr"] or None, fields["sort"], ext or None, row["id"]))
                 svc.audit(conn, u, "fault_code_" + action, "fault_code", row["id"], row["name_en"],
                           fields["name_en"] if action == "edit" else str(1 - (row["is_active"] or 0)),
                           ip=request.remote_addr)
@@ -382,16 +413,70 @@ def fault_codes():
         finally:
             conn.close()
         return redirect(url_for("maintenance.fault_codes"))
+    return _fc_page()
+
+
+def _fc_page(result=None, errors=None):
     conn = get_db()
     try:
         rows = conn.execute("SELECT * FROM mnt_fault_codes ORDER BY kind DESC, sort, id").fetchall()
         used = {r["fault_code_id"]: r["n"] for r in conn.execute(
             "SELECT fault_code_id, COUNT(*) n FROM mnt_tickets WHERE fault_code_id IS NOT NULL "
             "GROUP BY fault_code_id").fetchall()}
+        history = ms.history_titles(conn)
+        # TC Terminal fault types seen so far (machine_events leaves a 'fault:<id>' row for each)
+        terms = [(r["ext_key"][6:], r["ext_name"] or "") for r in conn.execute(
+            "SELECT ext_key, ext_name FROM mnt_ext_map WHERE ext_key LIKE 'fault:%' ORDER BY id").fetchall()]
     finally:
         conn.close()
-    return render_template("maintenance/fault_codes.html", rows=rows, used=used,
+    a = request.args
+    pre = {k: (a.get(k) or "").strip()[:80] for k in ("code", "grp", "name_en", "name_ar")}
+    return render_template("maintenance/fault_codes.html", rows=rows, used=used, history=history,
+                           terms=terms, pre=pre, result=result, errors=errors or [],
                            cats=C.ISSUE_CATEGORIES, causes=C.ROOT_CAUSES, active="maint_settings")
+
+
+@bp.route("/fault-codes/export")
+@login_required
+def fault_codes_export():
+    """?fmt=xlsx|csv; ?template=1 -> the headers only."""
+    _require_any("maint_manage", "maint_admin")
+    from app.services.reports import export
+    fmt = "csv" if request.args.get("fmt") == "csv" else "xlsx"
+    tpl = request.args.get("template") == "1"
+    if tpl:
+        rows = []
+    else:
+        conn = get_db()
+        try:
+            rows = ms.export_fault_codes(conn)
+        finally:
+            conn.close()
+    data, mime, ext = export({"label": "fault_codes", "columns": [(c, c) for c in ms.FC_COLS]}, rows, fmt)
+    name = "fault_codes_template" if tpl else "fault_codes"
+    return Response(data, mimetype=mime, headers={"Content-Disposition": f"attachment; filename={name}.{ext}"})
+
+
+@bp.route("/fault-codes/import", methods=["POST"])
+@login_required
+def fault_codes_import():
+    _require_any("maint_manage", "maint_admin")
+    from app.tabular import read_grid, TableError
+    f = request.files.get("file")
+    if not f or not f.filename:
+        flash("m_import_choose_file", "error")
+        return redirect(url_for("maintenance.fault_codes"))
+    try:
+        grid, _meta = read_grid(f)
+    except TableError as exc:
+        flash(str(exc), "error")     # written to be shown to a user
+        return redirect(url_for("maintenance.fault_codes"))
+    conn = get_db()
+    try:
+        summary, errors = ms.import_fault_codes(conn, grid, _u(), request.remote_addr)
+    finally:
+        conn.close()
+    return _fc_page(result=summary, errors=errors)
 
 
 # --------------------------------------------------------------------------
@@ -415,8 +500,8 @@ def insights():
             rows = ms.tech_time(conn, f)
         if request.args.get("export") == "csv":
             cols = {"parts": ["code", "name", "uom", "qty", "tickets", "machines"] + (["value"] if money else []),
-                    "faults": ["code", "label", "category", "n", "machines", "stopped", "labour_min"],
-                    "tech": ["name", "username", "tickets", "minutes", "avg_min"]}[tab]
+                    "faults": ["code", "label", "category", "old", "n", "machines", "stopped", "labour_min"],
+                    "tech": ["name", "username", "tickets", "minutes", "est_min", "est_tickets", "avg_min"]}[tab]
             buf = io.StringIO()
             w = csv.writer(buf)
             w.writerow(cols)
@@ -428,9 +513,11 @@ def insights():
             f"SELECT DISTINCT {src} v FROM {tbl} WHERE {src} IS NOT NULL AND {src}<>'' ORDER BY {src} LIMIT 400"
         ).fetchall()] for col, src, tbl in (("type", "type", "mnt_machines"), ("area", "area", "mnt_tickets"),
                                              ("line_no", "line_no", "mnt_tickets"))}
+        since = ms.history_since(conn)
     finally:
         conn.close()
     return render_template("maintenance/insights.html", tab=tab, rows=rows, f=f, money=money, opts=opts,
+                           since=since,
                            kept={k: v for k, v in f.items() if v},
                            can_codes=_can("maint_manage") or _can("maint_admin"), active="maint_insights")
 
@@ -444,7 +531,7 @@ def labels():
     _require("maint_view")
     a = request.args
     f = {k: (a.get(k) or "").strip()[:80] for k in ("area", "line_no", "type", "q")}
-    sql, args = "SELECT id, code, name, type, area, line_no FROM mnt_machines WHERE is_active=1", []
+    sql, args = "SELECT id, code, name, type, area, line_no, report_token FROM mnt_machines WHERE is_active=1", []
     for col in ("area", "line_no", "type"):
         if f[col]:
             sql += f" AND {col}=?"
@@ -455,10 +542,152 @@ def labels():
     conn = get_db()
     try:
         rows = conn.execute(sql + " ORDER BY code LIMIT ?", (*args, LABEL_CAP + 1)).fetchall()
+        public_on = _public_on(conn)
         opts = {col: [r["v"] for r in conn.execute(
             f"SELECT DISTINCT {col} v FROM mnt_machines WHERE is_active=1 AND {col} IS NOT NULL AND {col}<>'' "
             f"ORDER BY {col} LIMIT 400").fetchall()] for col in ("area", "line_no", "type")}
     finally:
         conn.close()
     return render_template("maintenance/labels.html", rows=rows[:LABEL_CAP], more=len(rows) > LABEL_CAP,
-                           cap=LABEL_CAP, f=f, opts=opts, filtered=any(f.values()), active="maint_labels")
+                           cap=LABEL_CAP, f=f, opts=opts, filtered=any(f.values()), public_on=public_on, tx=_tr(),
+                           public_url="" if sticker_here() else _public_url(),
+                           can_admin=_can("maint_admin"), can_rotate=_can("maint_manage") or _can("maint_admin"),
+                           active="maint_labels")
+
+
+@bp.route("/labels/public-qr", methods=["POST"])
+@login_required
+def labels_public_qr():
+    """Switch the no-sign-in sticker report on / off (maintenance settings permission)."""
+    _require("maint_admin")
+    on = "1" if request.form.get("on") == "1" else "0"
+    conn = get_db()
+    try:
+        if not conn.execute("UPDATE mnt_settings SET value=? WHERE key='public_qr_report'", (on,)).rowcount:
+            conn.execute("INSERT INTO mnt_settings (key,value) VALUES ('public_qr_report',?)", (on,))
+        svc.audit(conn, _u(), "setting_change", "setting", None, None, "public_qr_report=" + on,
+                  ip=request.remote_addr)
+        conn.commit()
+    finally:
+        conn.close()
+    flash("m_saved", "success")
+    return redirect(url_for("maintenance.labels"))
+
+
+@bp.route("/labels/<int:mid>/new-code", methods=["POST"])
+@login_required
+def labels_new_code(mid):
+    """New sticker code for one machine (its sticker URL was abused): the old one stops at once."""
+    _require_any("maint_manage", "maint_admin")
+    conn = get_db()
+    try:
+        m = conn.execute("SELECT code FROM mnt_machines WHERE id=?", (mid,)).fetchone()
+        if not m or not ms.rotate_qr_token(conn, mid, _u(), request.remote_addr):
+            abort(404)
+    finally:
+        conn.close()
+    flash("mf.pub_rotated", "success")
+    return redirect(url_for("maintenance.labels", q=m["code"]))
+
+
+# --------------------------------------------------------------------------
+# public fault report from the sticker: NO login on purpose (most floor workers have no
+# account). The token is secret (secrets.token_urlsafe), the page shows the machine and
+# its open ticket's stage only, CSRF still applies, ms.public_report throttles.
+# --------------------------------------------------------------------------
+_PUB_DONE = ("new", "again", "wait", "busy", "off", "err", "tested", "back", "reason")
+
+
+def _public_url():
+    from config import Config
+    return (getattr(Config, "PUBLIC_URL", "") or "").strip().rstrip("/")
+
+
+def sticker_here():
+    """True when this copy IS the PUBLIC_URL host (or none is set). The sticker token lives in
+    this database only, so the LAN copy and the cloud copy each mint their own: a sticker
+    printed on a copy that is not PUBLIC_URL must point back at that copy."""
+    pub = _public_url()
+    return not pub or urlparse(pub).netloc.lower() == request.host.lower()
+
+
+def _pub_lang(v):
+    return v if v in ("en", "ar", "tr") else "ar"
+
+
+def _public_on(conn):
+    return svc._setting(conn, "public_qr_report", "1") == "1"
+
+
+def _client_ip():
+    # TC_PROXY_HOPS = proxies in front that append to X-Forwarded-For (cloud: 1, the default;
+    # on-prem with no proxy: 0, else a client could forge the header). Same rule as ProxyFix.
+    try:
+        hops = max(0, int(os.environ.get("TC_PROXY_HOPS", "1")))
+    except ValueError:
+        hops = 1
+    xff = [h.strip() for h in request.headers.get("X-Forwarded-For", "").split(",") if h.strip()]
+    return ((xff[-hops] if 0 < hops <= len(xff) else request.remote_addr) or "")[:64]
+
+
+@bp.route("/q/<token>")
+def public_report(token):
+    conn = get_db()
+    try:
+        m = ms.machine_by_token(conn, token)
+        if not m:
+            abort(404)
+        if _u() and _can("maint_view"):
+            return redirect(url_for("maintenance.machine_screen", key=m["code"]))
+        on = _public_on(conn)
+        lang = _pub_lang(request.args.get("lang"))
+        stage, fixed_at = ms.public_stage(conn, m["id"]) if on else (None, None)
+        # tried OK: say so, and still let a NEW fault be reported
+        tiles = _tiles(ms.fault_codes(conn, "symptom", lang)) if on and stage in (None, "tested") else []
+    finally:
+        conn.close()
+    done = request.args.get("done")
+    return render_template(
+        "maintenance/public_report.html", m=m, token=token, on=on, stage=stage, fixed_at=fixed_at,
+        tiles=tiles, lang=lang,
+        tx=_tr(lang), stages=ms.STAGES[:4], done=done if done in _PUB_DONE else None,
+        emoji=_emoji(m["type"]),
+        login=url_for("auth.login", next=url_for("maintenance.machine_screen", key=m["code"])))
+
+
+@bp.route("/q/<token>/report", methods=["POST"])
+def public_report_post(token):
+    f = request.form
+    lang = _pub_lang(f.get("lang"))
+    conn = get_db()
+    try:
+        m = ms.machine_by_token(conn, token)
+        if not m:
+            abort(404)
+        on = _public_on(conn)
+    finally:
+        conn.close()
+    res = "off"
+    if on:
+        _tid, res = ms.public_report(m["id"], f.get("fault_code_id"), f.get("stopped") == "1",
+                                     f.get("reporter"), f.get("note"), _client_ip(), lang)
+    return redirect(url_for("maintenance.public_report", token=token, lang=lang,
+                            done=res if res in _PUB_DONE else "err"))
+
+
+@bp.route("/q/<token>/handback", methods=["POST"])
+def public_handback(token):
+    """The worker who reported it tries the machine: works -> resolved, still bad -> repair."""
+    f = request.form
+    lang = _pub_lang(f.get("lang"))
+    conn = get_db()
+    try:
+        m = ms.machine_by_token(conn, token)
+        if not m:
+            abort(404)
+        on = _public_on(conn)
+    finally:
+        conn.close()
+    res = ms.public_handback(m["id"], f.get("ok") == "1", f.get("reason"), _client_ip(), lang) if on else "off"
+    return redirect(url_for("maintenance.public_report", token=token, lang=lang,
+                            done=res if res in _PUB_DONE else "err"))

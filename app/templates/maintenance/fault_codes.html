@@ -13,6 +13,14 @@
   .fc-ico { font-size: 26px; width: 36px; text-align: center; }
   .fc-name { flex: 1 1 200px; font-weight: 700; }
   .fc-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .fc-acts .btn, .fc-up .btn { min-height: 44px; }
+  .fc-up { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+  .fc-up input[type=file] { flex: 1 1 220px; min-height: 44px; padding: 8px; border: 1px dashed var(--line); border-radius: var(--r-md); background: var(--panel); }
+  .fc-errs { margin: 8px 0 0; padding-inline-start: 20px; }
+  .fc-errs li { padding: 4px 0; }
+  .fc-hist { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 56px; border-top: 1px solid var(--line-2); padding: 6px 0; }
+  .fc-hist:first-child { border-top: 0; }
+  .fc-hist .fc-name { overflow-wrap: anywhere; }
 </style>
 {% endblock %}
 {% block content %}
@@ -22,18 +30,63 @@
   <a class="btn btn-ghost" style="min-height:44px" href="{{ url_for('maintenance.insights', tab='faults') }}"><svg class="ico"><use href="#i-trend"></use></svg><span data-i18n="mf.nav_insights">Insights</span></a>
 </div>
 
-<div class="panel accent"><div class="panel-head"><h3 data-i18n="mf.fc_add">Add a code</h3></div><div class="panel-pad">
-  <form class="fc-form" method="post">
+{% if errors %}
+<div class="panel mt-2" role="alert"><div class="panel-pad">
+  <b><span class="badge b-critical">✕</span> <span data-i18n="mf.fc_import_bad">Nothing was saved. Fix these rows and upload again:</span></b>
+  <ul class="fc-errs">{% for e in errors %}
+    <li><span data-i18n="mf.fci_row">Row</span> <b>{{ e.row }}</b>: <span data-i18n="{{ e.key }}">{{ e.en }}</span>{% if e.val %} <code dir="ltr">{{ e.val }}</code>{% endif %}</li>{% endfor %}
+  </ul>
+</div></div>
+{% elif result %}
+<div class="panel mt-2" role="status"><div class="panel-pad">
+  <b><span class="badge b-running">✓</span> <span data-i18n="mf.fc_import_ok">File uploaded</span>:</b>
+  <span class="badge b-running">+ {{ result.added }}</span> <span data-i18n="mf.fc_added">new</span> ·
+  <span class="badge b-info">{{ result.updated }}</span> <span data-i18n="mf.fc_updated">changed</span> ·
+  <span class="badge b-unknown">{{ result.same }}</span> <span data-i18n="mf.fc_same">same as before</span>
+</div></div>
+{% endif %}
+
+<div class="panel mt-2"><div class="panel-head"><h3 data-i18n="mf.fc_excel">Your codes in Excel</h3></div><div class="panel-pad">
+  <div class="muted" style="font-size:13px" data-i18n="mf.fc_excel_sub">Download the list, change it in Excel, upload it back. Codes are added or changed, never deleted.</div>
+  <div class="fc-acts">
+    <a class="btn btn-ghost" href="{{ url_for('maintenance.fault_codes_export') }}"><span data-i18n="mf.fc_export_xlsx">Download Excel</span></a>
+    <a class="btn btn-ghost" href="{{ url_for('maintenance.fault_codes_export', fmt='csv') }}"><span data-i18n="mf.fc_export_csv">Download CSV</span></a>
+    <a class="btn btn-ghost" href="{{ url_for('maintenance.fault_codes_export', template=1) }}"><span data-i18n="mf.fc_template">Empty template</span></a>
+  </div>
+  <form class="fc-up" method="post" enctype="multipart/form-data" action="{{ url_for('maintenance.fault_codes_import') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="file" name="file" accept=".csv,.tsv,.txt,.xls,.xlsx,.xlsm" required>
+    <button class="btn btn-primary" type="submit"><span data-i18n="mf.fc_import">Upload file</span></button>
+  </form>
+  <div class="muted mt-2" style="font-size:12.5px" dir="ltr">kind · code · group · name_en · name_ar · name_tr · active · terminal_fault</div>
+</div></div>
+
+{% if history %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="mf.fc_history">From your history</h3></div><div class="panel-pad">
+  <div class="muted" style="font-size:13px" data-i18n="mf.fc_history_sub">Faults typed by hand on old tickets, most frequent first. Make the common ones into codes.</div>
+  {% for h in history %}
+  <div class="fc-hist">
+    <span class="fc-name">{{ h.title }}</span>
+    <span class="tag">{{ h.category|mhuman }}</span>
+    <span class="badge b-info">× {{ h.n }}</span>
+    <a class="btn btn-ghost" style="min-height:44px" href="{{ url_for('maintenance.fault_codes', code=h.code, grp=h.category, name_en=h.name_en, name_ar=h.name_ar) }}#add"><span data-i18n="mf.fc_make">Make this a fault code</span></a>
+  </div>
+  {% endfor %}
+</div></div>
+{% endif %}
+
+<div class="panel accent mt-4" id="add"><div class="panel-head"><h3 data-i18n="mf.fc_add">Add a code</h3></div><div class="panel-pad">
+  <form class="fc-form" method="post" action="{{ url_for('maintenance.fault_codes') }}">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="add">
-    <label><span data-i18n="mf.fc_code">Code</span><input name="code" required pattern="[a-z0-9_]{2,40}" maxlength="40" placeholder="sew_hook" autocomplete="off"></label>
+    <label><span data-i18n="mf.fc_code">Code</span><input name="code" required pattern="[a-z0-9_]{2,40}" maxlength="40" placeholder="sew_hook" autocomplete="off" value="{{ pre.code }}" dir="ltr"></label>
     <label><span data-i18n="mf.fc_kind">Kind</span><select name="kind">
       <option value="symptom" data-i18n="mf.fc_symptom">Symptom (worker)</option><option value="cause" data-i18n="mf.fc_cause">Cause (technician)</option></select></label>
     <label><span data-i18n="mf.fc_group">Category</span><select name="grp">
-      <optgroup label="symptom">{% for c in cats %}<option value="{{ c }}">{{ c|mtext }}</option>{% endfor %}</optgroup>
+      <optgroup label="symptom">{% for c in cats %}<option value="{{ c }}" {{ 'selected' if c == pre.grp }}>{{ c|mtext }}</option>{% endfor %}</optgroup>
       <optgroup label="cause">{% for c in causes %}<option value="{{ c }}">{{ c|mtext }}</option>{% endfor %}</optgroup></select></label>
     <label><span data-i18n="mf.fc_icon">Emoji</span><input name="icon" maxlength="8" placeholder="🪡"></label>
-    <label><span>English</span><input name="name_en" required maxlength="80"></label>
-    <label><span>العربية</span><input name="name_ar" maxlength="80" dir="rtl"></label>
+    <label><span>English</span><input name="name_en" required maxlength="80" value="{{ pre.name_en }}"></label>
+    <label><span>العربية</span><input name="name_ar" maxlength="80" dir="rtl" value="{{ pre.name_ar }}"></label>
     <label><span>Türkçe</span><input name="name_tr" maxlength="80"></label>
     <label><span data-i18n="mf.fc_sort">Order</span><input name="sort" type="number" min="0" max="9999" value="100"></label>
     <div><button class="btn btn-primary" type="submit" style="min-height:44px"><span data-i18n="mf.fc_add">Add a code</span></button></div>
@@ -41,6 +94,7 @@
   <div class="muted mt-2" style="font-size:12.5px" data-i18n="mf.fc_tile_note">A symptom code joins the worker tile named by its prefix (sew_, mech_, elec_, motor_, air_, cut_, safety_), else the tile of its category.</div>
 </div></div>
 
+<datalist id="fc-terms">{% for k, n in terms %}<option value="{{ k }}">{{ n }}</option>{% endfor %}</datalist>
 {% for kind, title in (('symptom', 'mf.fc_symptoms'), ('cause', 'mf.fc_causes')) %}
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="{{ title }}">{{ title }}</h3></div><div class="panel-pad">
   {% for r in rows if r.kind == kind %}
@@ -50,10 +104,11 @@
       <span class="fc-name">{{ r.name_en }} <span class="muted">· {{ r.name_ar or '' }} · {{ r.name_tr or '' }}</span></span>
       <code>{{ r.code }}</code>
       <span class="tag">{{ r.grp|mhuman }}</span>
+      {% if r.ext_key %}<span class="tag" title="TC Terminal">🖥️ {{ r.ext_key }}</span>{% endif %}
       {% if used.get(r.id) %}<span class="badge b-info">× {{ used[r.id] }}</span>{% endif %}
       {% if not r.is_active %}<span class="badge b-unknown" data-i18n="mf.fc_off">Off</span>{% endif %}
     </summary>
-    <form class="fc-form mt-2" method="post">
+    <form class="fc-form mt-2" method="post" action="{{ url_for('maintenance.fault_codes') }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="edit"><input type="hidden" name="id" value="{{ r.id }}">
       <input type="hidden" name="kind" value="{{ r.kind }}">
       <label><span data-i18n="mf.fc_group">Category</span><select name="grp">
@@ -63,9 +118,11 @@
       <label><span>العربية</span><input name="name_ar" maxlength="80" dir="rtl" value="{{ r.name_ar or '' }}"></label>
       <label><span>Türkçe</span><input name="name_tr" maxlength="80" value="{{ r.name_tr or '' }}"></label>
       <label><span data-i18n="mf.fc_sort">Order</span><input name="sort" type="number" min="0" max="9999" value="{{ r.sort or 100 }}"></label>
+      {% if kind == 'symptom' %}<label><span data-i18n="mf.fc_terminal">TC Terminal fault no.</span><input name="ext_key" inputmode="numeric" pattern="[0-9]{1,9}" maxlength="9" list="fc-terms" dir="ltr" value="{{ r.ext_key or '' }}"></label>{% endif %}
       <div class="fc-acts"><button class="btn btn-primary" type="submit" style="min-height:44px"><span data-i18n="m.save">Save</span></button></div>
     </form>
-    <form method="post" class="fc-acts">
+    {% if kind == 'symptom' %}<div class="muted" style="font-size:12.5px" data-i18n="mf.fc_terminal_note">A fault with this number on the TC Terminal opens its ticket with this code.</div>{% endif %}
+    <form method="post" class="fc-acts" action="{{ url_for('maintenance.fault_codes') }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="{{ r.id }}">
       <button class="btn btn-ghost" type="submit" style="min-height:44px"><span data-i18n="{{ 'mf.fc_disable' if r.is_active else 'mf.fc_enable' }}">{{ 'Turn off' if r.is_active else 'Turn on' }}</span></button>
     </form>
