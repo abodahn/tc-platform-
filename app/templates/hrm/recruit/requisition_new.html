@@ -38,6 +38,9 @@
       <input id="contract_type" name="contract_type" maxlength="60" value="{{ form.get('contract_type', '') }}"></div>
     <label class="hrm-check"><input type="checkbox" name="is_replacement" value="1" {{ 'checked' if form.get('is_replacement') }}>
       <span data-i18n="hrm.rec.f.replacement">Replacement for a leaver</span></label>
+    {% if form.get('replaced_employee_id') %}<input type="hidden" name="replaced_employee_id" value="{{ form.get('replaced_employee_id') }}">
+    <p class="muted wide" style="font-size:14px;margin:0"><span data-i18n="hrm.rec.team.replacing">Replacing a member of your team</span>
+      {% if replaced %}: <b>{{ replaced.employee_code }} · {{ replaced.employee_name }}</b>{% endif %}</p>{% endif %}
     {% if can('hrm_pay_amounts_view') %}
     <div class="field"><label for="salary_min" data-i18n="hrm.rec.f.salary_min">Salary from</label>
       <input id="salary_min" name="salary_min" inputmode="decimal" value="{{ form.get('salary_min', '') }}"></div>

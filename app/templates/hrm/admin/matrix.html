@@ -47,11 +47,12 @@
       <div>
         <b>{% if s.label_key %}<span data-i18n="{{ s.label_key }}">{{ s.key|replace('_', ' ')|capitalize }}</span>{% else %}{{ s.key|replace('_', ' ')|capitalize }}{% endif %}</b>
         <div class="meta">
-          <span><span data-i18n="hrm.adm.mx.who">Who</span>: <code dir="ltr">{{ s.assignee }}</code></span>
+          <span><span data-i18n="hrm.adm.mx.who">Who</span>: {% for w in s.who %}{% if w.key %}<b data-i18n="{{ w.key }}">{{ w.en }}</b>{% else %}<b data-loc-en="{{ w.en }}" data-loc-ar="{{ w.ar or w.en }}" data-loc-tr="{{ w.tr or w.en }}">{{ w.en }}</b>{% endif %}{{ ' / ' if not loop.last }}{% endfor %}
+            <code class="muted" dir="ltr" style="font-size:12px">{{ s.assignee }}</code></span>
           <span data-i18n="hrm.adm.mx.kind.{{ s.kind }}">{{ s.kind }}</span>
           {% if s.condition %}<span><span data-i18n="hrm.adm.mx.only_if">Only if</span>: <span data-i18n="hrm.adm.cond.{{ s.condition }}">{{ s.condition|replace('_', ' ') }}</span></span>{% endif %}
           {% if s.group %}<span data-i18n="hrm.adm.mx.parallel">In parallel</span>{% endif %}
-          {% if s.reject == 'back' %}<span><span data-i18n="hrm.adm.mx.back_to">Rejected: back to</span> <code dir="ltr">{{ s.reject_to }}</code></span>
+          {% if s.reject == 'back' %}<span><span data-i18n="hrm.adm.mx.back_to">Rejected: back to</span> {% if s.reject_key %}<b data-i18n="{{ s.reject_key }}">{{ s.reject_to|replace('_', ' ')|capitalize }}</b>{% else %}<code dir="ltr">{{ s.reject_to }}</code>{% endif %}</span>
           {% elif s.reject != 'none' %}<span data-i18n="hrm.adm.mx.reject_ends">Rejected: the request ends</span>{% endif %}
           {% if s.sla %}<span><span data-i18n="hrm.adm.mx.sla">Target hours</span>: <span dir="ltr">{{ s.sla }}</span></span>{% endif %}
           {% if s.sig %}<span data-i18n="hrm.adm.mx.signature">Signature required</span>{% endif %}

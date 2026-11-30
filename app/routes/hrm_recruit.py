@@ -18,6 +18,8 @@ from app.hrm.recruit import pipeline as pl
 from app.hrm.recruit import services as rs
 
 bp = Blueprint("hrm_recruit", __name__, url_prefix="/hr/recruit")
+# the line manager's side of recruitment (reporting line, not a role): /hr/team/interviews, /hr/team/requests/new
+team_bp = Blueprint("hrm_recruit_team", __name__, url_prefix="/hr/team")
 RV, RM, RA = c.RV, c.RM, c.RA
 
 
@@ -185,9 +187,15 @@ def requisition_new():
         _done(ok, val, "hrm.rec.msg.submitted")
         if ok:
             return redirect(url_for("hrm_recruit.requisition", rid=val))
-    # lane J: GET ?dept_id=&job_id=&headcount= prefills from /hr/positions (vacancy -> requisition)
-    return render_template("hrm/recruit/requisition_new.html",
-                           form=request.form if request.method == "POST" else request.args, budget=rs.BUDGET,
+    # lane J: GET ?dept_id=&job_id=&headcount= prefills from /hr/positions (vacancy -> requisition);
+    # /hr/team/requests/new adds ?replaced_employee_id= (shown only when that person may be named by me)
+    form = request.form if request.method == "POST" else request.args
+    conn = get_db()
+    try:
+        replaced = rs.replaceable(conn, _u(), form.get("replaced_employee_id", type=int))
+    finally:
+        conn.close()
+    return render_template("hrm/recruit/requisition_new.html", form=form, replaced=replaced, budget=rs.BUDGET,
                            priorities=rs.PRIORITIES, etypes=rs.EMPLOYMENT_TYPES, active="hrm_rec", **lk)
 
 
@@ -462,7 +470,8 @@ def candidate_post(cid, what):
     return redirect(url_for("hrm_recruit.candidate", cid=cid))
 
 
-@bp.route("/pools", methods=["GET", "POST"])
+@bp.route("/pools", methods=["GET", "POST"])            # older links
+@bp.route("/talent-pools", methods=["GET", "POST"])     # HR product /talent-pools (canonical: registered first)
 @login_required
 @permission_required(RV)
 def pools():
@@ -472,30 +481,40 @@ def pools():
             abort(403)
         _done(*rs.pool_save(request.form, user))
         return redirect(url_for("hrm_recruit.pools"))
+    q, tag = (request.args.get("q") or "").strip()[:80], (request.args.get("tag") or "").strip()[:30]
     conn = get_db()
     try:
         rows = rs.pools(conn)
         pid = request.args.get("pool", type=int)
-        members = rs.pool_members(conn, pid) if pid else []
-        cands = rs.list_candidates(conn) if pid else []
+        members = rs.pool_members(conn, pid, q or None, tag or None) if (pid or q or tag) else []
+        cands = rs.list_candidates(conn) if pid and c.can(user, RM) else []
+        vacs = [v for v in rs.list_vacancies(conn) if v["status"] in rs.VAC_LIVE] if c.can(user, RM) else []
+        tags = rs.pool_tags(conn)
     finally:
         conn.close()
-    return render_template("hrm/recruit/pools.html", rows=rows, pid=pid, members=members, cands=cands,
-                           active="hrm_rec")
+    return render_template("hrm/recruit/pools.html", rows=rows, pid=pid, members=members, cands=cands, vacs=vacs,
+                           tags=tags, q=q, tag=tag, active="hrm_rec_pools")
 
 
 @bp.route("/pools/<int:pid>/<what>", methods=["POST"])
 @login_required
 @permission_required(RM)
 def pool_post(pid, what):
-    user = _u()
+    user, f = _u(), request.form
     if what == "add":
-        _done(*rs.pool_add(pid, request.form.get("candidate_id", type=int), user, request.form.get("consent_expiry")))
+        _done(*rs.pool_add(pid, f.get("candidate_id", type=int), user, f.get("consent_expiry"), f.get("tags")))
     elif what == "remove":
-        _done(*rs.pool_remove(pid, request.form.get("member_id", type=int), user))
+        _done(*rs.pool_remove(pid, f.get("member_id", type=int), user))
+    elif what == "tags":
+        _done(*rs.pool_set_tags(pid, f.get("member_id", type=int), f.get("tags"), user))
+    elif what == "reengage":
+        ok, val = rs.pool_reengage(pid, f.get("member_id", type=int), f.get("vacancy_id", type=int), user)
+        _done(ok, val, "hrm.rec.pool.reengaged")
+        if ok:
+            return redirect(url_for("hrm_recruit.application", aid=val))
     else:
         abort(404)
-    return redirect(url_for("hrm_recruit.pools", pool=pid))
+    return _back(url_for("hrm_recruit.pools", pool=pid))
 
 
 # ------------------------------------------------------------- board, applications
@@ -565,6 +584,7 @@ def application_post(aid, what):
     if what == "act":
         ok, val = pl.app_act(aid, f.get("task_id", type=int), user, f.get("decision"), f.get("reason"), f)
         _done(ok, val, "hrm.rec.msg.done")
+        return _back(url_for("hrm_recruit.application", aid=aid))   # /hr/team/interviews decides here too
     elif what == "schedule":
         ok, val = pl.schedule(aid, f, user)
         _done(ok, val, "hrm.rec.msg.scheduled")
@@ -932,3 +952,55 @@ def offer_letter(oid):
     resp.headers["Cache-Control"] = "private, no-store"
     return resp
 # ---- end lane J ----
+
+
+# ------------------------------------------------------- line manager: /hr/team/*
+def _team_user():
+    """A reporting-line manager (or recruitment): anyone else is 403."""
+    user = _u()
+    conn = get_db()
+    try:
+        ok = c.can(user, RV) or c.is_line_manager(conn, user)
+    finally:
+        conn.close()
+    if not ok:
+        abort(403)
+    return user
+
+
+@team_bp.route("/interviews")
+@login_required
+def team_interviews():
+    """HR product /my-interviews: my technical interviews, my evaluation, and my P1.3 decision."""
+    user = _team_user()
+    conn = get_db()
+    try:
+        rows = pl.team_interviews(conn, user)
+    finally:
+        conn.close()
+    return render_template("hrm/recruit/team_interviews.html", rows=rows, vac_tasks=pl.team_sourcing_tasks(user),
+                           active="hrm_team_iv")
+
+
+@team_bp.route("/requests/new")
+@login_required
+def team_request_new():
+    """One door for a line manager: a hiring requisition or a job change, handed over to the existing
+    forms with the team member preselected (GET only; the target form checks and saves)."""
+    from app.hrm.core import services as S
+    user = _team_user()
+    team = [e for e in S.team(user, user.get("lang_pref") or "en") if e["status"] == "active"]
+    kind, emp_id = request.args.get("kind"), request.args.get("employee_id", type=int)
+    emp = next((e for e in team if e["id"] == emp_id), None)
+    if emp_id and not emp:
+        abort(403)                       # never a person outside my team (no IDOR through the hand-over)
+    if kind == "change":
+        if not emp:
+            flash("hrm.rec.team.pick_member", "error")
+        else:
+            return redirect(url_for("hrm_changes.change_new", employee_id=emp["id"]))
+    elif kind == "hire":
+        args = {"replaced_employee_id": emp["id"], "is_replacement": "1", "dept_id": emp.get("dept_id") or "",
+                "job_id": emp.get("job_id") or ""} if emp else {}
+        return redirect(url_for("hrm_recruit.requisition_new", **{k: v for k, v in args.items() if v != ""}))
+    return render_template("hrm/recruit/team_request.html", team=team, kind=kind, emp_id=emp_id, active="hrm_team_req")

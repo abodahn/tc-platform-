@@ -43,11 +43,25 @@ def matrix():
     pfx = {"p21_employee_file": "hrm.core.step.", "p24_job_change": "hrm.chg.step.", "p25_exit": "hrm.exit.step.",
            "trv_travel": "hrm.trv.step."}
     procs = AD.matrix()
+    from app.approvals.i18n_text import ROLE_LABEL
+    from app.security import ROLES
+
+    def who(a):         # role codes -> the role names in en / ar / tr; requester / manager / employee -> i18n keys
+        if not a.startswith("role:"):
+            return [{"key": "hrm.adm.mx.as." + ("manager_of_requester" if a == "manager_of:requester" else a.split(":")[0]), "en": a}]
+        return [{"en": (ROLES.get(r) or {}).get("label") or r, "ar": ROLE_LABEL["ar"].get(r), "tr": ROLE_LABEL["tr"].get(r)}
+                for r in a[5:].split("|") if r]
+
     for p in procs:
         p["has_title"] = f"hrm.proc.{p['key']}" in en
+        step_key = {}
         for s in p["steps"]:
             k = pfx.get(p["key"], f"hrm.wf.step.{p['key']}.") + s["key"]
             s["label_key"] = k if k in en else None
+            s["who"] = who(s["assignee"])
+            step_key[s["key"]] = s["label_key"]
+        for s in p["steps"]:
+            s["reject_key"] = step_key.get(s["reject_to"])
     return render_template("hrm/admin/matrix.html", procs=procs, knobs={k: rows.get(k) for k in AD.ROUTING},
                            meta=AD.META, labels=AD.LABELS, today_iso=AD.today().isoformat(), history=[c for c in AD.changes(limit=200) if c["key"] in AD.ROUTING][:30],
                            can_manage=user_has_permission(user, AD.MANAGE), active="hrm_adm_matrix")
@@ -95,7 +109,9 @@ def users_roles():
             "SELECT role, COUNT(*) AS n FROM users WHERE is_active=1 GROUP BY role").fetchall()}
     finally:
         conn.close()
+    from app.approvals.i18n_text import ROLE_LABEL
     roles = [{"key": k, "label": HC.HRM_ROLE_LABELS.get(k, k.replace("_", " ").title()), "users": counts.get(k, 0),
+              "ar": ROLE_LABEL["ar"].get(k), "tr": ROLE_LABEL["tr"].get(k),
               "perms": [(p, HC.HRM_PERMISSION_LABELS.get(p, p)) for p in v]} for k, v in HC.HRM_ROLE_PERMS.items()]
     return render_template("hrm/admin/users_roles.html", roles=roles,
                            can_admin=user_has_permission(current_user(), "access_admin"), active="hrm_adm_roles")

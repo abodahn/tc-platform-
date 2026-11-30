@@ -19,9 +19,9 @@
     <thead><tr><th data-i18n="hrm.adm.ur.role">Role</th><th data-i18n="hrm.adm.ur.users">Active users</th><th data-i18n="hrm.adm.ur.perms">Permissions</th></tr></thead>
     <tbody>
     {% for r in roles %}
-    <tr><td><b>{{ r.label }}</b> <code class="muted" dir="ltr">{{ r.key }}</code></td>
+    <tr><td><b data-loc-en="{{ r.label }}" data-loc-ar="{{ r.ar or r.label }}" data-loc-tr="{{ r.tr or r.label }}">{{ r.label }}</b> <code class="muted" dir="ltr">{{ r.key }}</code></td>
       <td><span dir="ltr">{{ r.users }}</span></td>
-      <td><div class="flex gap wrap">{% for p, l in r.perms %}<span class="tag" title="{{ p }}">{{ l }}</span>{% endfor %}</div></td></tr>
+      <td><div class="flex gap wrap">{% for p, l in r.perms %}<span class="tag" title="{{ p }}" data-i18n="hrm.perm.{{ p }}">{{ l }}</span>{% endfor %}</div></td></tr>
     {% endfor %}
     </tbody>
   </table>

@@ -373,7 +373,8 @@ def run():
                                              "title": "Covert: demo fraud"})
         t5 = task(cid5, "investigate")
         check("the subject (an ER specialist) cannot close their own case", err is None and
-              wf.act(t5["id"], U("g.spec"), "reject", "nothing here")["error"] == "hrm.er.err.not_found"
+              wf.act(t5["id"], U("g.spec"), "reject", "nothing here")["error"] in ("self_approval", "hrm.er.err.not_found")
+              and t5["id"] not in {t["id"] for t in wf.pending_for(U("g.spec"))}
               and case(cid5)["status"] == "open")
         check("... nor see it in /hr/approvals, the list, the queue or search",
               not any(x["subject_id"] == cid5 for x in E.visible_tasks(U("g.spec"), wf.pending_for(U("g.spec"))))
@@ -494,6 +495,32 @@ def run():
                    "every ER / labour page renders (HR manager all, others no 5xx)")
         check("employee self pages render", all(w1.get(u).status_code == 200 for u in ("/hr/me/cases", f"/hr/me/cases/{cid}")))
         check("Arabic render of the case page", hrm.get(f"/hr/er/cases/{cid}?lang=ar").status_code == 200)
+
+        # ---- old ethics grants on saved role rows: dropped only while the row is the old default ----
+        import json as _j
+        from app.db import get_db
+        from app.hrm.er import schema as ERS
+        from app.security import ROLES
+        conn = get_db()
+        old_spec = list(ROLES["hr_er_specialist"]["perms"]) + ["hrm_ethics_view", "hrm_ethics_manage"]
+        custom_mgr = list(ROLES["hr_manager"]["perms"]) + ["hrm_ethics_view", "proc_view"]   # admin-edited
+        for k, p in (("hr_er_specialist", old_spec), ("hr_manager", custom_mgr)):
+            conn.execute("DELETE FROM custom_roles WHERE role_key=?", (k,))
+            conn.execute("INSERT INTO custom_roles (role_key, label, perms_json, is_builtin) VALUES (?,?,?,1)",
+                         (k, k, _j.dumps(p)))
+        conn.commit()
+        n1, n2 = ERS.drop_old_ethics_defaults(conn), ERS.drop_old_ethics_defaults(conn)
+        spec_row = _j.loads(q1("SELECT perms_json FROM custom_roles WHERE role_key='hr_er_specialist'")["perms_json"])
+        mgr_row = _j.loads(q1("SELECT perms_json FROM custom_roles WHERE role_key='hr_manager'")["perms_json"])
+        check("migration: the old-default specialist row loses the ethics grants, once (idempotent)",
+              n1 == 1 and n2 == 0 and not {"hrm_ethics_view", "hrm_ethics_manage"} & set(spec_row)
+              and set(spec_row) == set(ROLES["hr_er_specialist"]["perms"]), (n1, n2))
+        check("migration: an admin-customised HR manager row is untouched", mgr_row == custom_mgr)
+        conn.execute("DELETE FROM custom_roles WHERE role_key IN ('hr_er_specialist','hr_manager')")
+        conn.commit()
+        conn.close()
+        from app.security import refresh_db_roles
+        refresh_db_roles()
 
     print(f"\n{'ALL GREEN' if not FAIL else str(len(FAIL)) + ' FAILED'}")
     return not FAIL

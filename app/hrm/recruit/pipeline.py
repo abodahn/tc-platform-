@@ -163,9 +163,10 @@ def can_see_app(conn, user, a):
 
 
 def list_applications(conn, user, vacancy_id=None, stage=None, status=None, mine=False):
-    sql, p = _app_sql() + "WHERE 1=1 ", []
+    # never my own internal application (the can_see_app rule), whoever lists
+    sql, p = _app_sql() + "WHERE COALESCE(k.internal_employee_id, -1)!=? ", [c.employee_of(conn, user) or -2]
     if not c.can(user, c.RV):
-        sql, p = sql + "AND r.requester_user_id=? ", [user["id"]]
+        sql, p = sql + "AND r.requester_user_id=? ", p + [user["id"]]
     if mine:
         sql, p = sql + "AND a.owner_user_id=? ", p + [user["id"]]
     if vacancy_id:
@@ -340,6 +341,34 @@ def list_interviews(conn, user, status=None, mine=False):
     for r in rows:
         r["i_evaluated"] = r["id"] in done
     return rows
+
+
+def team_interviews(conn, user):
+    """HR product /my-interviews for a line manager (/hr/team/interviews): the interviews I sit on, and
+    the technical interviews of the applicants on my requisitions (P1.3: the hiring manager runs it),
+    each with my open P1.3 step on it, if any. Never my own internal application (can_see_app rule)."""
+    me = c.employee_of(conn, user)
+    rows = [dict(r) for r in conn.execute(
+        _iv_sql() + "LEFT JOIN hrm_requisitions r ON r.id=v.requisition_id "
+        "WHERE (i.id IN (SELECT interview_id FROM hrm_panel WHERE user_id=?) "
+        "OR (i.stage_key='technical_interview' AND r.requester_user_id=?)) "
+        "AND NOT (k.internal_employee_id IS NOT NULL AND k.internal_employee_id=?) "
+        "ORDER BY i.scheduled_at DESC LIMIT 200", (user["id"], user["id"], me or -1))]
+    mine = {(t["instance_id"], t["step_key"]): t for t in c.wf.pending_for(user) if t["process_key"] == "p13_selection"}
+    panel = {r["interview_id"] for r in conn.execute("SELECT interview_id FROM hrm_panel WHERE user_id=?", (user["id"],))}
+    done = {r["interview_id"] for r in conn.execute("SELECT interview_id FROM hrm_evaluations WHERE user_id=?",
+                                                    (user["id"],))}
+    for r in rows:
+        r["panelist"], r["i_evaluated"] = r["id"] in panel, r["id"] in done
+        r["task"] = mine.get((r["wf_instance_id"], r["stage_key"]))
+        if r["task"]:
+            r["task"]["can_reject"] = True       # every P1.3 interview step may say no (-> apology)
+    return rows
+
+
+def team_sourcing_tasks(user):
+    """My open P1.2 steps (shortlist review, schedule interview) — decided on the vacancy page."""
+    return [t for t in c.wf.pending_for(user) if t["process_key"] == "p12_sourcing" and t["subject_type"] == "vacancy"]
 
 
 def _panel_ids(form):

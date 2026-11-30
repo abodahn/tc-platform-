@@ -533,6 +533,116 @@ def run():
         check("POST without CSRF refused", r.status_code in (400, 403)
               and q1("SELECT id FROM hrm_candidates WHERE full_name='No csrf'") is None, r.status_code)
 
+        # ---- talent pools (/hr/recruit/talent-pools): tags, search, call back --------
+        tp = "/hr/recruit/talent-pools"
+        check("talent pools: recruitment 200, plain user 403",
+              rec.get(tp).status_code == 200 and plain.get(tp).status_code == 403)
+        _, cc3, _ = rs.create_candidate({"full_name": "Demo Candidate C", "email": "c@example.test"}, U("rd.rec"))
+        _, pool2 = rs.pool_save({"name": "Demo other pool"}, U("rd.rec"))
+        r = rec.post(f"/hr/recruit/pools/{pool}/add", data={"_csrf": "tok", "candidate_id": cc3,
+                                                            "tags": "Sewing، Night  shift, sewing"})
+        m3 = q1("SELECT id, tags FROM hrm_pool_members WHERE pool_id=? AND candidate_id=?", pool, cc3)
+        check("pool add with tags (trimmed, lower case, Arabic comma, no duplicates)",
+              r.status_code == 302 and m3 and m3["tags"] == ",sewing,night shift,", m3)
+        check("hiring manager cannot change a pool", hm.post(f"/hr/recruit/pools/{pool}/tags", data={
+            "_csrf": "tok", "member_id": m3["id"], "tags": "x"}).status_code == 403)
+        rec.post(f"/hr/recruit/pools/{pool2}/tags", data={"_csrf": "tok", "member_id": m3["id"], "tags": "hijack"})
+        check("tags: a member is reached only through its own pool (no IDOR)",
+              q1("SELECT tags FROM hrm_pool_members WHERE id=?", m3["id"])["tags"] == ",sewing,night shift,")
+        page = rec.get(tp + "?tag=night+shift").get_data(as_text=True)
+        check("tag filter finds the member across pools", "Demo Candidate C" in page and "Demo Candidate B" not in page)
+        page = rec.get(tp + "?q=candidate+c").get_data(as_text=True)
+        check("search by name across pools", "Demo Candidate C" in page and "#night shift" in page)
+        check("re-engage: a member through another pool is not found (no IDOR)", rec.post(
+            f"/hr/recruit/pools/{pool2}/reengage", data={"_csrf": "tok", "member_id": m3["id"], "vacancy_id": v2}
+        ).status_code == 302 and q1("SELECT id FROM hrm_applications WHERE candidate_id=?", cc3) is None)
+        r = rec.post(f"/hr/recruit/pools/{pool}/reengage", data={"_csrf": "tok", "member_id": m3["id"],
+                                                                 "vacancy_id": v2})
+        a3 = (q1("SELECT id FROM hrm_applications WHERE candidate_id=? AND vacancy_id=?", cc3, v2) or {}).get("id")
+        check("re-engage: the member becomes a new application on the open vacancy",
+              a3 and r.headers.get("Location", "").endswith(f"/hr/recruit/applications/{a3}")
+              and q1("SELECT source FROM hrm_applications WHERE id=?", a3)["source"] == "talent_pool")
+        check("re-engage rings the hiring manager",
+              q1("SELECT id FROM notifications WHERE target_user='rd.hm' AND link=?", f"/hr/recruit/applications/{a3}"))
+        rec.post(f"/hr/recruit/pools/{pool}/reengage", data={"_csrf": "tok", "member_id": m3["id"], "vacancy_id": v2})
+        check("re-engage twice into one vacancy is refused (one application)",
+              q1("SELECT COUNT(*) AS n FROM hrm_applications WHERE candidate_id=?", cc3)["n"] == 1)
+
+        # ---- /hr/team/interviews: the hiring manager's technical interview + P1.3 decision
+        ti = "/hr/team/interviews"
+        check("team interviews: line manager 200, plain user 403",
+              hm.get(ti).status_code == 200 and plain.get(ti).status_code == 403)
+        a3i = q1("SELECT wf_instance_id FROM hrm_applications WHERE id=?", a3)["wf_instance_id"]
+        pl.shortlist(a3, U("rd.rec"), True)
+        pl.app_act(a3, task(a3i, "application_form")["id"], U("rd.rec"), "approve", None, {})
+        for stage, who in (("initial_interview", "rd.rec"), ("personality_test", "rd.od")):
+            _, ivx = pl.schedule(a3, {"stage_key": stage, "scheduled_at": when, "panel": [uid["rd.rec"]]}, U("rd.rec"))
+            pl.evaluate(ivx, {"score": "4"}, U("rd.rec"))
+            pl.iv_set_state(ivx, U("rd.rec"), "complete")
+            pl.app_act(a3, task(a3i, stage)["id"], U(who), "approve", None, {})
+        check("candidate C reaches the technical interview", cur(a3i) == "technical_interview", cur(a3i))
+        ok, iv3 = pl.schedule(a3, {"stage_key": "technical_interview", "scheduled_at": when, "panel": []}, U("rd.rec"))
+        t3 = task(a3i, "technical_interview")
+        page = hm.get(ti).get_data(as_text=True)
+        check("team interviews lists the technical interview with the HM's evaluation link and decision form",
+              ok and "Demo Candidate C" in page and f"/hr/recruit/interviews/{iv3}" in page
+              and "hrm.rec.team.open_eval" in page and f'value="{t3["id"]}"' in page)
+        from app.hrm.onboard.services import work_items
+        check("the decision shows on my-work for the hiring manager (links to the team page)",
+              any(w["kind"] == "team_decision" and w["url"] == ti for w in work_items(U("rd.hm")))
+              and hm.get("/my-work").status_code == 200)
+        check("a line manager gets the team pages in the sidebar; a plain user does not",
+              "hrm.rec.team.iv_title" in hm.get("/my-work").get_data(as_text=True)
+              and "hrm.rec.team.iv_title" not in plain.get("/my-work").get_data(as_text=True))
+        dec = {"_csrf": "tok", "task_id": t3["id"], "decision": "approve", "next": ti}
+        r = hm.post(f"/hr/recruit/applications/{a3}/act", data=dec)
+        check("decision before the interview is completed is refused (back on the team page)",
+              r.status_code == 302 and r.headers.get("Location", "").endswith(ti) and cur(a3i) == "technical_interview")
+        check("a plain user cannot take the HM's decision",
+              plain.post(f"/hr/recruit/applications/{a3}/act", data=dec).status_code in (302, 403)
+              and cur(a3i) == "technical_interview")
+        pl.evaluate(iv3, {"score": "4"}, U("rd.hm"))
+        pl.iv_set_state(iv3, U("rd.rec"), "complete")
+        r = hm.post(f"/hr/recruit/applications/{a3}/act", data=dec)
+        check("the HM's decision on /hr/team/interviews passes P1.3 to the final interview",
+              r.status_code == 302 and r.headers.get("Location", "").endswith(ti) and cur(a3i) == "final_interview",
+              cur(a3i))
+        check("the decided interview has no decision form any more",
+              f'value="{t3["id"]}"' not in hm.get(ti).get_data(as_text=True))
+
+        # ---- /hr/team/requests/new: hire or job change, team member preselected ------
+        tr = "/hr/team/requests/new"
+        check("team request: line manager 200, plain user 403",
+              hm.get(tr).status_code == 200 and plain.get(tr).status_code == 403)
+        r = hm.get(f"{tr}?kind=change&employee_id={emp['RD-SUB']}")
+        check("job change hands over to /hr/changes/new with the team member",
+              r.status_code == 302 and f"/hr/changes/new?employee_id={emp['RD-SUB']}" in r.headers.get("Location", ""))
+        r = hm.get(f"{tr}?kind=hire&employee_id={emp['RD-SUB']}")
+        loc = r.headers.get("Location", "")
+        check("hire hands over to the requisition form, replacing the team member",
+              r.status_code == 302 and "/hr/recruit/requisitions/new" in loc
+              and f"replaced_employee_id={emp['RD-SUB']}" in loc and "is_replacement=1" in loc, loc)
+        check("the requisition form names the person replaced",
+              "Demo RD-SUB" in hm.get(loc).get_data(as_text=True))
+        check("someone outside my team is refused (403, no IDOR)",
+              hm.get(f"{tr}?kind=change&employee_id={emp['RD-REF']}").status_code == 403
+              and hm.get(f"{tr}?kind=hire&employee_id={emp['RD-REF']}").status_code == 403)
+        check("the requisition form does not show a person outside my team",
+              "Demo RD-REF" not in hm.get(f"/hr/recruit/requisitions/new?replaced_employee_id={emp['RD-REF']}")
+              .get_data(as_text=True))
+        ok, r6 = rs.create_requisition({**base, "job_id": jobs[6], "is_replacement": "1",
+                                        "replaced_employee_id": str(emp["RD-REF"])}, U("rd.hm"))
+        check("a requisition cannot name a person outside the manager's team as replaced",
+              ok and q1("SELECT replaced_employee_id FROM hrm_requisitions WHERE id=?", r6)["replaced_employee_id"]
+              is None)
+        rs.req_set_state(r6, U("rd.hm"), "cancel", "demo over")
+        ok, r6 = rs.create_requisition({**base, "job_id": jobs[6], "is_replacement": "1",
+                                        "replaced_employee_id": str(emp["RD-SUB"])}, U("rd.hm"))
+        check("... but can name a direct report",
+              ok and q1("SELECT replaced_employee_id FROM hrm_requisitions WHERE id=?", r6)["replaced_employee_id"]
+              == emp["RD-SUB"])
+        rs.req_set_state(r6, U("rd.hm"), "cancel", "demo over")
+
         # ---- every page renders ------------------------------------------------------
         ids = {"rid": r1, "vid": v1, "cid": ca, "aid": a1, "iid": q1("SELECT id FROM hrm_interviews ORDER BY id")["id"],
                "oid": o1, "pid": pool, "jid": jobs[0]}

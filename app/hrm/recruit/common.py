@@ -368,16 +368,17 @@ def nav_hidden(user):
         return ()
     rv, ov = can(user, RV), can(user, OV)
     mgr = False
-    if not (rv and ov):
-        conn = get_db()
-        try:
-            mgr = is_line_manager(conn, user)
-        except Exception:
-            conn.rollback()
-        finally:
-            conn.close()
+    conn = get_db()
+    try:
+        mgr = is_line_manager(conn, user)
+    except Exception:
+        conn.rollback()
+    finally:
+        conn.close()
     if rv or not mgr:
         out.append("hrm_rec_mine")
     if ov or not mgr:
         out.append("hrm_onb_hires")
+    if not mgr:                      # the team pages are a reporting-line manager's, whatever the role
+        out += ["hrm_team_iv", "hrm_team_req"]
     return tuple(out)

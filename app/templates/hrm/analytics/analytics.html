@@ -48,6 +48,12 @@
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.an.ch.span">Span of control (direct reports per manager)</h3></div><div class="panel-pad">
     {{ m.chart('c10', 'bar', a.span.dist.labels, [{'label': T('hrm.an.k.managers'), 'data': a.span.dist.vals}]) }}
     <p class="note"><span data-i18n="hrm.an.k.span_median">Median team size</span>: <b dir="ltr">{{ a.span.median if a.span.median is not none else '—' }}</b></p></div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.an.ch.training">Training compliance % by department</h3>
+    {% if a.training.pct is not none %}<span class="tag" dir="ltr">{{ a.training.pct }}%</span>{% endif %}</div><div class="panel-pad">
+    {% if a.training.labels %}{{ m.chart('c11', 'bar', a.training.labels, [{'label': T('hrm.an.c.compliance'), 'data': a.training.vals}], True) }}
+    {% elif a.training.missing %}<div class="muted" data-i18n="hrm.an.note.no_module">This module is not installed yet.</div>
+    {% else %}<div class="muted" data-i18n="hrm.an.ch.training_none">No required courses for the people in scope.</div>{% endif %}
+    <p class="note" data-i18n="hrm.an.note.training">Mandatory training completed ÷ assigned.</p></div></div>
 </div>
 <p class="note mt-4" data-i18n="hrm.an.note.hidden_bars">A missing bar means the group is smaller than the minimum size and is hidden.</p>
 </div>

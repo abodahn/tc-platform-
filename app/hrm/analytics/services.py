@@ -116,7 +116,7 @@ class Ctx:
         if self.dept:
             sql, args = sql + " AND e.dept_id=?", args + [self.dept]
         self.emps = [dict(r) for r in conn.execute(
-            "SELECT e.id, e.employee_code, e.employee_name, e.name_ar, e.dept_id, e.department, e.gender, "
+            "SELECT e.id, e.employee_code, e.employee_name, e.name_ar, e.dept_id, e.job_id, e.department, e.gender, "
             "e.birth_date, e.hire_date, e.joining_date, e.exit_date, e.employment_status, e.active, "
             "e.manager_employee_id, d.name_en AS d_en, d.name_ar AS d_ar, d.name_tr AS d_tr "
             "FROM prob_employees e LEFT JOIN hrm_departments d ON d.id=e.dept_id "
@@ -555,21 +555,29 @@ def _rows_in_scope(ctx, t, ec, dc):
 
 
 def r_training(ctx):
+    """Lane E's compliance rule (app.hrm.learn.services): every required course (by job / department /
+    everyone) of each employee on the books on the 'to' day, met when completed with a certificate not
+    yet lapsed (an expiring one still counts, as on /hr/learning/compliance)."""
     cols = [_col("dept", "dept", "Department"), _col("assigned", "assigned", "Assigned", "int"),
             _col("completed", "completed", "Completed", "int"), _col("rate", "compliance", "Compliance %", "pct")]
-    p = _probe(ctx, ("hrm_course_invites", "hrm_enrolments", "hrm_training_enrolments"), ("employee_id",),
-               ("due_date", "assigned_at", "created_at"), ("status",))
-    if not p or not p[1] or not p[3]:
+    if "hrm_course_requirements" not in ctx.tables or "hrm_enrolments" not in ctx.tables:
         return _empty(cols, ("hrm.an.note.no_module", "This module is not installed yet."), True)
-    t, ec, dc, sc, have = p
-    mand = next((c for c in ("mandatory", "is_mandatory") if c in have), None)
+    from app.hrm.learn import services as LS
+    reqs = LS.requirements(ctx.conn)
+    hist = {}
+    if reqs and ctx.emps:
+        for r in ctx.conn.execute("SELECT employee_id, course_id, status, cert_expires_on FROM hrm_enrolments "
+                                  "WHERE status!='cancelled' ORDER BY id DESC").fetchall():
+            if r["employee_id"] in ctx.by_id:
+                hist.setdefault((r["employee_id"], r["course_id"]), []).append(r)
     rows = {}
-    for r in _rows_in_scope(ctx, t, ec, dc):
-        if mand and not r.get(mand):
+    for e in ctx.emps:
+        if not active_on(e, ctx.f_to):
             continue
-        a = rows.setdefault(ctx.dept_of(r[ec]), [0, 0])
-        a[0] += 1
-        a[1] += str(r.get(sc) or "").lower() in ("completed", "attended", "passed", "done")
+        for cid in LS._required_for(reqs, e):
+            a = rows.setdefault(e["dept_label"], [0, 0])
+            a[0] += 1
+            a[1] += LS._state_of(hist.get((e["id"], cid), ()), ctx.d_to) in ("compliant", "expiring")
     out = [{"dept": k, "assigned": v[0], "completed": v[1], "rate": pct(v[1], v[0])} for k, v in sorted(rows.items())]
     tot = sum(r["assigned"] for r in out)
     return {"columns": cols, "rows": out,
@@ -761,7 +769,10 @@ def _analytics(user, f):
                 "median": spans[len(spans) // 2] if spans else None, "max": max(spans) if spans else None,
                 "dist": _bands(spans, (4, 8, 16), ["1–3", "4–7", "8–15", "16+"], ctx)}
         turn = turnover_rows(ctx, ctx.f_from, t)
-        return {"series": series, "months": months, "headcount": len(live), "amounts": ctx.amounts,
+        trn = r_training(ctx)      # lane E's compliance rule, by department, on the 'to' day
+        return {"training": {"labels": [r["dept"] for r in trn["rows"]], "vals": [float(r["rate"] or 0) for r in trn["rows"]],
+                             "pct": (trn["kpis"][0][2] if trn["kpis"] else None), "missing": trn["missing"]},
+                "series": series, "months": months, "headcount": len(live), "amounts": ctx.amounts,
                 "gender": {"labels": ["m", "f", "unknown"], "vals": suppress([g["m"], g["f"], g[""]], ctx.min_cell)},
                 "age": _bands(ages, (20, 30, 40, 50), ["<20", "20–29", "30–39", "40–49", "50+"], ctx),
                 "seniority": _bands(years, (1, 3, 5, 10), ["<1", "1–3", "3–5", "5–10", "10+"], ctx),

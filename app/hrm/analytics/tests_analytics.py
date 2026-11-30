@@ -138,6 +138,12 @@ def run():
                           ("CT-0", "warning")):
             c.execute("INSERT INTO hrm_cases (employee_id, category, status, created_at) VALUES (?,?,'open',?)",
                       (emp[code], cat, d_in(3)))
+        # lane E learning: one course required for Sewing; SW-0 completed it, SW-1 only assigned
+        crs = c.execute("INSERT INTO hrm_courses (code, title_en, mandatory, active) VALUES ('DEMO-FIRE', "
+                        "'Demo fire safety', 1, 1)").lastrowid
+        c.execute("INSERT INTO hrm_course_requirements (course_id, dept_id) VALUES (?,?)", (crs, dep["DSW"]))
+        for code, st in (("SW-0", "completed"), ("SW-1", "assigned")):
+            c.execute("INSERT INTO hrm_enrolments (course_id, employee_id, status) VALUES (?,?,?)", (crs, emp[code], st))
         c.commit()
         c.close()
 
@@ -230,6 +236,10 @@ def run():
         check("span of control: one manager with 5", an["span"]["managers"] == 1 and an["span"]["max"] == 5)
         check("span distribution hides a band of 1", an["span"]["dist"]["vals"] == [0, None, 0, 0], an["span"]["dist"])
         check("12 monthly points", len(an["series"]["labels"]) == 12 and len(an["series"]["headcount"]) == 12)
+        # Sewing on the books today: SW-M + SW-0..4 = 6 required pairs, 1 met -> 16.7 %
+        check("training compliance chart reads lane E's tables (required course x people, completed)",
+              an["training"]["labels"] == ["Demo Sewing"] and an["training"]["vals"] == [16.7]
+              and an["training"]["pct"] == Decimal("16.7") and not an["training"]["missing"], an["training"])
 
         # ---- pages, export, audit ----
         cli = app.test_client()

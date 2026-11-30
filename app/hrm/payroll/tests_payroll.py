@@ -657,6 +657,19 @@ def run():
         bad = [(p, cl["pt.hrm"].get(p).status_code) for p in pages]
         check("every payroll page renders 200 for the HR manager", all(s == 200 for _p, s in bad), bad)
         check("employee self-service pages render", cl["pt.e1"].get("/hr/me/advances").status_code == 200)
+        # Arabic / Turkish readers: seeded rule notes and the advance history go through i18n keys
+        from app.hrm.payroll.constants import RULE_SEED
+        _i18n = {l: json.load(open(Path(__file__).resolve().parents[3] / f"app/static/i18n/{l}.json", encoding="utf-8"))
+                 for l in ("en", "ar", "tr")}
+        html = cl["pt.hrm"].get("/hr/payroll/rules").get_data(as_text=True)
+        check("every seeded rule note has its key (en = the seed text, ar / tr given) and the page uses it",
+              all(_i18n["en"].get(f"hrm.pay.rul.note.{s[0]}") == s[5] and _i18n["ar"].get(f"hrm.pay.rul.note.{s[0]}")
+                  and _i18n["tr"].get(f"hrm.pay.rul.note.{s[0]}") for s in RULE_SEED)
+              and 'data-i18n="hrm.pay.rul.note.ADV-MAX-PRINCIPAL"' in html and 'data-i18n="hrm.pay.rul.dref.in17"' in html,
+              re.findall(r'data-i18n="hrm\.pay\.rul\.(?:note|dref)[^"]*"', html)[:6])
+        html = cl["pt.hrm"].get(f"/hr/payroll/advances/{A['id']}").get_data(as_text=True)
+        check("advance history shows the action and step through keys, not raw words",
+              'data-i18n="hrm.time.wf.start"' in html and 'data-i18n="hrm.pay.step.' in html)
         check("a non-employee sees no self-service", cl["pt.maker"].get("/hr/me/payslips").status_code == 403)
         html = cl["pt.hrm"].get("/hr/payroll").get_data(as_text=True)
         check("nav carries the payroll entry", 'data-i18n="hrm.pay.nav.payroll"' in html)

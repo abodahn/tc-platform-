@@ -98,3 +98,39 @@ def create_and_seed(conn):
     for k, v in DEFAULT_SETTINGS.items():
         _try(conn, "INSERT OR IGNORE INTO hrm_settings (key, value, updated_at, updated_by) VALUES (?,?,?,?)",
              (k, v, now, "system"))
+    drop_old_ethics_defaults(conn)
+
+
+# The ethics inbox left these two HR roles (2d2d8c8): the code no longer grants them, but a
+# custom_roles row saved from Admin -> Roles before that still carries them (it REPLACES the code list).
+OLD_ETHICS_GRANTS = {"hr_er_specialist": ("hrm_ethics_view", "hrm_ethics_manage"),
+                     "hr_manager": ("hrm_ethics_view",)}
+
+
+def drop_old_ethics_defaults(conn):
+    """Additive + idempotent: take the old ethics grants off a saved role row ONLY while that row is
+    still exactly the old code default (today's code permissions + those grants). A row an admin
+    customised in any other way is left alone. Returns the number of rows changed."""
+    import json
+    from app.security import ROLES, refresh_db_roles
+    n = 0
+    try:
+        for key, gone in OLD_ETHICS_GRANTS.items():
+            r = conn.execute("SELECT perms_json FROM custom_roles WHERE role_key=?", (key,)).fetchone()
+            code = (ROLES.get(key) or {}).get("perms") or []
+            try:
+                perms = json.loads(r["perms_json"] or "[]") if r else None
+            except ValueError:
+                continue
+            if not isinstance(perms, list) or "*" in code or set(perms) != set(code) | set(gone):
+                continue
+            conn.execute("UPDATE custom_roles SET perms_json=? WHERE role_key=?",
+                         (json.dumps([p for p in perms if p not in gone]), key))
+            n += 1
+        conn.commit()
+    except Exception:
+        conn.rollback()        # custom_roles not there yet: nothing saved, nothing to undo
+        return 0
+    if n:
+        refresh_db_roles()
+    return n

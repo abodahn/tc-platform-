@@ -196,6 +196,8 @@ def run():
         check("config page refused for an employee", page("ad.emp", "/hr/admin/config")[0] in (302, 403))
         s, body = page("ad.hrm", "/hr/admin/config")
         check("config shows BLOCKED and the calendars link", "hrm.adm.blocked" in body and "/hr/time/leave-admin" in body)
+        check("config shows a confirmation flag through its key, not the raw word",
+              'data-i18n="hrm.adm.sv.blocked"' in body)
         login("ad.hrm")
         r = cli.post("/hr/admin/settings", data={"_csrf": "tok", "key": "no.such.key", "value": "1", "reason": "r"})
         check("unknown setting key 404", r.status_code == 404)
@@ -213,6 +215,10 @@ def run():
         check("threshold knob attached to p24", "p24_fm_threshold_pct" in procs["p24_job_change"]["knobs"])
         s, body = page("ad.hrm", "/hr/admin/approval-matrix")
         check("matrix page renders with the knob", s == 200 and "hrm.adm.k.p24_fm_threshold_pct" in body)
+        check("matrix names roles in Arabic / Turkish",
+              'data-loc-ar="' in body and 'data-loc-tr="' in body)
+        check("... and the requester / the employee's manager through keys",
+              'data-i18n="hrm.adm.mx.as.requester"' in body and 'data-i18n="hrm.adm.mx.as.manager_of"' in body)
         check("matrix refused for an employee", page("ad.emp", "/hr/admin/approval-matrix")[0] in (302, 403))
 
         # ---- delegations ----
@@ -286,6 +292,13 @@ def run():
         # ---- users and roles ----
         s, body = page("ad.hrm", "/hr/admin/users-roles")
         check("users-roles lists the travel coordinator", s == 200 and "hr_travel_coordinator" in body)
+        import json as _j
+        _i = {l: _j.load(open(ROOT / f"app/static/i18n/{l}.json", encoding="utf-8")) for l in ("en", "ar", "tr")}
+        from app.hrm import constants as _HC
+        check("users-roles: every permission label has en / ar / tr keys and the page uses them",
+              all(_i[l].get(f"hrm.perm.{p}") for l in ("en", "ar", "tr") for v in _HC.HRM_ROLE_PERMS.values() for p in v)
+              and 'data-i18n="hrm.perm.hrm_core_view"' in body)
+        check("users-roles: role names carry Arabic and Turkish", 'data-loc-ar="' in body and 'data-loc-tr="' in body)
         check("no admin link without access_admin", "/admin/#roles" not in body)
         check("users-roles refused for personnel", page("ad.pers", "/hr/admin/users-roles")[0] in (302, 403))
         for n, u in (("ad.hrm", "/hr/tasks"), ("ad.emp", "/hr/tasks"), ("ad.hradm", "/hr/admin/approval-matrix")):

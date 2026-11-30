@@ -306,9 +306,10 @@ def create_app():
     app.register_blueprint(hrm_pay_bp)
     # --- end lane C ---
     # ---- HR lane D: recruitment (/hr/recruit) + onboarding (/hr/onboarding, /hr/me/onboarding) ----
-    from app.routes.hrm_recruit import bp as hrm_recruit_bp
+    from app.routes.hrm_recruit import bp as hrm_recruit_bp, team_bp as hrm_recruit_team_bp
     from app.routes.hrm_onboard import bp as hrm_onboard_bp
     app.register_blueprint(hrm_recruit_bp)
+    app.register_blueprint(hrm_recruit_team_bp)   # /hr/team/interviews, /hr/team/requests/new
     app.register_blueprint(hrm_onboard_bp)
     # ---- end lane D ----
     # --- HR lane E: performance (/hr/perf, /hr/me/reviews, /hr/team/appraisals) + learning / skills ---

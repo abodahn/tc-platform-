@@ -68,10 +68,10 @@ _OK_BLUEPRINTS = _OK_BLUEPRINTS | {"hrm_core", "hrm_changes", "hrm_exit"}
 NAV_KEYS = NAV_KEYS | {"hrm_me"}
 # --- end HR lane A ---
 # ---- HR lane D: recruitment + onboarding pages carry their own permission checks ----
-_OK_BLUEPRINTS = _OK_BLUEPRINTS | {"hrm_recruit", "hrm_onboard"}
+_OK_BLUEPRINTS = _OK_BLUEPRINTS | {"hrm_recruit", "hrm_onboard", "hrm_recruit_team"}
 # a line manager raises requisitions / follows their new hires; a new joiner sees their own plan
 # (each entry still needs its own permission, and routes.main hides the manager ones from non-managers)
-NAV_KEYS = NAV_KEYS | {"hrm_rec_mine", "hrm_onb_hires", "hrm_onb_mine"}
+NAV_KEYS = NAV_KEYS | {"hrm_rec_mine", "hrm_onb_hires", "hrm_onb_mine", "hrm_team_iv", "hrm_team_req"}
 # ---- end lane D ----
 # ---- HR lane E: performance + learning pages check their own grant (self / reporting line / HR) ----
 _OK_BLUEPRINTS = _OK_BLUEPRINTS | {"hrm_perf", "hrm_learn"}

@@ -9,7 +9,11 @@
   <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
   <h1 data-i18n="hrm.core.team.title">My team</h1>
   <div class="sub" data-i18n="hrm.core.team.sub">The people who report to you directly. Open one to see their record or raise a job change.</div>
-</div></div>
+</div>
+  {% if rows %}<div class="flex gap wrap">
+    <a class="btn btn-primary btn-sm" href="{{ url_for('hrm_recruit_team.team_request_new') }}" data-i18n="hrm.rec.team.req_title">New team request</a>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_recruit_team.team_interviews') }}" data-i18n="hrm.rec.team.iv_title">My team's interviews</a></div>{% endif %}
+</div>
 <div class="panel"><div class="panel-pad">
   <table class="tbl tbl-stack">
     <thead><tr><th data-i18n="hrm.core.c.name">Name</th><th data-i18n="hrm.core.c.code">Code</th><th data-i18n="hrm.core.c.job">Job</th><th data-i18n="hrm.core.c.status">Status</th><th></th></tr></thead>

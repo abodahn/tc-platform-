@@ -247,6 +247,7 @@ for _sec in NAV:
             ("hrm_rec", "hrm.rec.nav.home", "report", "hrm_recruit.analytics", "hrm_recruit_view", "hrm.rec.band"),
             ("hrm_rec_req", "hrm.rec.nav.requisitions", "check", "hrm_recruit.requisitions", "hrm_recruit_view", "hrm.rec.band"),
             ("hrm_rec_cand", "hrm.rec.nav.candidates", "users", "hrm_recruit.candidates", "hrm_recruit_view", "hrm.rec.band"),
+            ("hrm_rec_pools", "hrm.rec.tab.pools", "users", "hrm_recruit.pools", "hrm_recruit_view", "hrm.rec.band"),
             ("hrm_rec_board", "hrm.rec.nav.board", "grid", "hrm_recruit.board", "hrm_recruit_view", "hrm.rec.band"),
             ("hrm_rec_iv", "hrm.rec.nav.interviews", "clock", "hrm_recruit.interviews", "hrm_recruit_view", "hrm.rec.band"),
             ("hrm_rec_off", "hrm.rec.nav.offers", "report", "hrm_recruit.offers", "hrm_recruit_view", "hrm.rec.band"),
@@ -256,6 +257,8 @@ for _sec in NAV:
             ("hrm_onb_mine", "hrm.onb.nav.mine", "check", "hrm_onboard.mine", "hrm_self", "hrm.onb.band"),
             # line managers (no HR role): shown only to a reporting-line manager (routes.main hides them otherwise)
             ("hrm_rec_mine", "hrm.rec.nav.my_requisitions", "check", "hrm_recruit.requisitions", "hrm_self", "hrm.rec.band"),
+            ("hrm_team_iv", "hrm.rec.team.iv_title", "clock", "hrm_recruit_team.team_interviews", "hrm_self", "hrm.rec.band"),
+            ("hrm_team_req", "hrm.rec.team.req_title", "check", "hrm_recruit_team.team_request_new", "hrm_self", "hrm.rec.band"),
             ("hrm_onb_hires", "hrm.onb.nav.my_hires", "users", "hrm_onboard.plans", "hrm_self", "hrm.onb.band"),
         ]
 # ---- end lane D ----

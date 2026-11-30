@@ -5,6 +5,7 @@
 Runs on a throw-away SQLite DB. Demo data only (generic names, no real staff).
 """
 import os
+import re
 import sys
 import tempfile
 from datetime import date, timedelta
@@ -16,6 +17,7 @@ except Exception:
     pass
 
 FAIL = []
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def check(label, cond, detail=""):
@@ -295,6 +297,17 @@ def run():
         check("the subject employee cannot approve his own promotion", r == {"ok": False, "error": "self_approval"}, r)
         check("... and it is not in his inbox", i10 not in {t["instance_id"] for t in wf.pending_for(U("ht.hrm2"))})
         check("another HR manager can", act(i10, "hr_manager", "ht.hrm")["ok"])
+        # a role 'task' step of a case about me (ER case, own selection) never reaches my inbox / counts
+        i10e = wf.start("p8_er_case", "er_case", 999001, U("ht.hrm"), {"employee_id": emp["HT-4"]})["id"]
+        check("the subject never sees his own ER case step through his role",
+              i10e not in {t["instance_id"] for t in wf.pending_for(U("ht.hrm2"))}
+              and i10e in {t["instance_id"] for t in wf.pending_for(U("ht.hrm"))})
+        t10e = c.execute("SELECT id FROM hrm_wf_tasks WHERE instance_id=? AND status='open'", (i10e,)).fetchone()["id"]
+        check("... nor can he act on it (act() keeps the same rule)",
+              wf.act(t10e, U("ht.hrm2"), "approve") == {"ok": False, "error": "self_approval"})
+        c.execute("UPDATE hrm_wf_tasks SET status='cancelled' WHERE instance_id=?", (i10e,))
+        c.execute("UPDATE hrm_wf_instances SET status='cancelled' WHERE id=?", (i10e,))
+        c.commit()
         i10b = wf.start("p24_job_change", "employee", emp["HT-3"], U("ht.mgr"), {"kind": "promotion", "change_pct": 5})["id"]
         inst10b = c.execute("SELECT * FROM hrm_wf_instances WHERE id=?", (i10b,)).fetchone()
         check("an unverified typed claim on the subject still blocks that user",
@@ -425,6 +438,38 @@ def run():
             from app.services import bell_scope
             mine = [n["title"] for n in bell_scope.bell_rows(get_db(), U2(app, "ht.mgr"))]
         check("... and their HR bell rows", "HR request rejected" in mine, mine)
+        # the bell shows HR rows in the reader's language (stored English, translated on the way out)
+        with app.app_context():
+            from app.approvals.notif_text import localise_rows
+            rows = [n for n in bell_scope.bell_rows(get_db(), U2(app, "ht.mgr")) if n["title"] == "HR request rejected"]
+            ar, tr, en = localise_rows(rows, "ar")[0], localise_rows(rows, "tr")[0], localise_rows(rows, "en")[0]
+            import json as _j
+            proc_ar = [v for k, v in _j.load(open(ROOT / "app/static/i18n/ar.json", encoding="utf-8")).items()
+                       if k.startswith("hrm.proc.")]
+        check("HR bell row in Arabic: title and the process name translated",
+              ar["title"] == "تم رفض طلب الموارد البشرية" and any(ar["message"] == "تم رفض " + p for p in proc_ar)
+              and not re.search(r"[A-Za-z]{3,}", ar["title"] + ar["message"]), ar)
+        check("HR bell row in Turkish", tr["title"] == "İK talebi reddedildi" and "reddedildi" in tr["message"], tr)
+        check("HR bell row in English is shown as stored", en["title"] == "HR request rejected")
+        import ast as _ast
+        from app.hrm.bell_text import TITLES as _BT, _BODIES as _BB
+        _calls = {"bell", "to_users", "to_perm", "_bell_employee", "_bell_handlers", "_bell_emp", "_bell_user",
+                  "_bell_perm", "bell_role"}
+        _miss = []
+        for _p in sorted((ROOT / "app" / "hrm").rglob("*.py")):
+            if _p.name.startswith("tests_"):
+                continue
+            for _n in _ast.walk(_ast.parse(_p.read_text(encoding="utf-8"))):
+                if isinstance(_n, _ast.Call) and (getattr(_n.func, "attr", None) or getattr(_n.func, "id", None)) in _calls:
+                    for _a in _n.args:
+                        for _s in ([_a.body, _a.orelse] if isinstance(_a, _ast.IfExp) else [_a]):
+                            v = getattr(_s, "value", None)
+                            if (isinstance(_s, _ast.Constant) and isinstance(v, str) and v[:1].isupper()
+                                    and not v.startswith(("hrm", "/")) and v not in _BT
+                                    and not any(rx.fullmatch(v) for rx, *_ in _BB)):
+                                _miss.append(f"{_p.name}:{_n.lineno} {v}")
+        check("every literal HR bell title / text has an Arabic and Turkish form (app/hrm/bell_text.py)",
+              not _miss, _miss[:8])
         r = client("ht.fm").get("/hr/approvals")
         check("/hr/approvals lists my tasks", r.status_code == 200 and "hrm.proc.p24_job_change" in r.get_data(as_text=True))
         tid = next(t["id"] for t in wf.pending_for(U2(app, "ht.fm")) if t["instance_id"] == i8b)

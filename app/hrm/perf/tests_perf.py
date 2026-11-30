@@ -425,12 +425,13 @@ def run():
         R = rv(rod)
         P.self_submit(rod, rate(R, lambda i: "4", lambda i: "4"), U("pf.odself"))
         R = rv(rod)
-        t_od = next((t for t in wf.pending_for(U("pf.odself")) if t["instance_id"] == R["wf_instance_id"]), None)
-        check("own review at the manager step (HR OD fallback): the employee cannot assess it",
-              R["status"] == "manager_review" and t_od is not None
+        seen = next((t for t in wf.pending_for(U("pf.odself")) if t["instance_id"] == R["wf_instance_id"]), None)
+        t_od = q1("SELECT id FROM hrm_wf_tasks WHERE instance_id=? AND status='open'", R["wf_instance_id"])
+        check("own review at the manager step (HR OD fallback): the employee cannot assess it, nor sees it",
+              R["status"] == "manager_review" and seen is None and t_od is not None
               and P.manager_submit(rod, MultiDict(rate(R, lambda i: "5", lambda i: "5")), U("pf.odself"))
               == (False, "hrm.perf.err.sod_self")
-              and wf.act(t_od["id"], U("pf.odself"), "approve")["error"] == "hrm.perf.err.sod_self")
+              and wf.act(t_od["id"], U("pf.odself"), "approve")["error"] in ("self_approval", "hrm.perf.err.sod_self"))
         check("... another HR OD can", P.manager_submit(rod, MultiDict(rate(R, lambda i: "3", lambda i: "3")),
                                                         U("pf.od"))[0] and rv(rod)["status"] == "calibration")
         raw = [t for t in wf.pending_for(U("pf.scoped")) if t["instance_id"] == R["wf_instance_id"]]

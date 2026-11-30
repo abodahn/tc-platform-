@@ -752,7 +752,13 @@ def rules():
     groups = {}
     for r in hist:
         groups.setdefault(r["rule_key"], []).append(r)
-    return _render("hrm/payroll/rules.html", groups=groups, cur=cur, tab="rules")
+    # seeded notes / decision references are shown through i18n keys (hrm.pay.rul.note.<KEY>, .dref.<code>);
+    # a note someone typed on a new version is shown as typed
+    from app.hrm.payroll.constants import RULE_SEED
+    seed_note = {s[0]: s[5] for s in RULE_SEED}
+    dref = {s[4]: c for s in RULE_SEED for c, w in (("fin", "Finance/Legal"), ("alw", "HR to confirm"), ("open", "open "),
+                                                     ("in17", "IN-17")) if str(s[4]).startswith(w)}
+    return _render("hrm/payroll/rules.html", groups=groups, cur=cur, seed_note=seed_note, dref=dref, tab="rules")
 
 
 @bp.route("/payroll/rules/new", methods=["POST"])

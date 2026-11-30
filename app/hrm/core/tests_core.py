@@ -632,8 +632,10 @@ def _run(app):
     c.commit()
     act("ta.pm", "eligibility", i5)
     act("ta.hrm", "hr_manager", i5)
-    res = act("ta.hrself", "update_record", i5)
-    check("P2.4 the employee cannot do 'update record' on their own change", res.get("error") == "hrm.chg.err.self", res)
+    t5 = one("SELECT id FROM hrm_wf_tasks WHERE instance_id=? AND step_key='update_record' AND status='open'", (i5,))
+    res = wf.act(t5["id"], U("ta.hrself"), "approve", None, {})
+    check("P2.4 the employee cannot do 'update record' on their own change (nor sees it in the inbox)",
+          task("ta.hrself", "update_record", i5) is None and res.get("error") in ("self_approval", "hrm.chg.err.self"), res)
     act("ta.pers", "update_record", i5)
     sw = S.lifecycle_sweep()
     check("P2.4 the background pass applies due changes + contract sweep", set(sw) == {"changes_applied",
@@ -817,8 +819,10 @@ def _run(app):
     c.execute("UPDATE hrm_wf_tasks SET assignee_user_id=NULL, assignee_role='hr_personnel' WHERE instance_id=? "
               "AND status='open'", (ix4,))       # TA-HR has no manager: put the first step on a role
     c.commit()
-    res = act("ta.hrself", "confirm_lwd", ix4)
-    check("P2.5 the leaver cannot act on any step of their own exit", res.get("error") == "hrm.exit.err.self", res)
+    t4 = one("SELECT id FROM hrm_wf_tasks WHERE instance_id=? AND step_key='confirm_lwd' AND status='open'", (ix4,))
+    res = wf.act(t4["id"], U("ta.hrself"), "approve", None, {})
+    check("P2.5 the leaver cannot act on any step of their own exit (nor sees it in the inbox)",
+          task("ta.hrself", "confirm_lwd", ix4) is None and res.get("error") in ("self_approval", "hrm.exit.err.self"), res)
     html = client("ta.hrself").get(f"/hr/exits/{xid4}").get_data(as_text=True)
     check("P2.5 an HR leaver never sees their own settlement", "hrm.exit.settlement" not in html)
     X.cancel(U("ta.pers"), xid4, "demo")

@@ -4,6 +4,8 @@
 {% macro value(r) %}
 {% if r is none %}<span class="muted">—</span>
 {% elif r.value in (none, '') %}<span class="tag" data-i18n="hrm.adm.unset">Not set</span>
+{% elif r.status_key and r.value|string in ('blocked', 'confirmed', '0', '1') %}<b data-i18n="hrm.adm.sv.{{ r.value }}">{{ r.value }}</b>
+{% elif r.meta and r.meta.kind == 'choice' %}<b data-i18n="hrm.adm.ch.{{ r.value or 'none' }}">{{ r.value }}</b>
 {% else %}<b dir="ltr">{{ r.value }}</b>{% endif %}
 {% if r and r.blocked %}<span class="tag" style="border-color:var(--warn);color:var(--warn)" data-i18n="hrm.adm.blocked">Needs confirmation</span>{% endif %}
 {% endmacro %}

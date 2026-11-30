@@ -51,6 +51,22 @@ def entities(conn, user, fuzzy):
             if fuzzy(f"careers internal vacancy {r['ref'] or ''} {r['title_en'] or ''} {r['title_ar'] or ''}"):
                 out.append({"type": "vacancy", "name": r["title_en"] or r["ref"], "sub": "Internal vacancy",
                             "url": url_for("hrm_onboard.careers")})
+    if user_has_permission(user, "hrm_recruit_view"):          # talent pools by name / code / category
+        for r in _rows(conn, "SELECT id, code, name, category FROM hrm_pools WHERE active=1 ORDER BY name LIMIT 200"):
+            if fuzzy(f"talent pool {r['name']} {r['code'] or ''} {r['category'] or ''}"):
+                out.append({"type": "talent_pool", "name": r["name"], "sub": "Talent pool",
+                            "url": url_for("hrm_recruit.pools", pool=r["id"])})
+    from app.hrm.recruit.common import is_line_manager
+    mgr = is_line_manager(conn, user)
+    for words, ok, label, ep in (
+            ("talent pools candidates call back مجموعات المواهب yetenek havuzu", user_has_permission(user, "hrm_recruit_view"),
+             "Talent pools", "hrm_recruit.pools"),
+            ("my team interviews technical مقابلات فريقي ekip mülakat", mgr, "My team's interviews",
+             "hrm_recruit_team.team_interviews"),
+            ("new team request hire job change طلب جديد للفريق توظيف ekip talebi", mgr, "New team request",
+             "hrm_recruit_team.team_request_new")):
+        if ok and fuzzy(words):
+            out.append({"type": "module", "name": label, "sub": "HR", "url": url_for(ep)})
     # the pages themselves, by their name (English / Arabic / Turkish words people type)
     for words, perm, label, ep in (
             ("careers jobs internal vacancies وظائف داخلية kariyer", ("hrm_self", "hrm_core_view"), "Internal careers", "hrm_onboard.careers"),

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}New team request{% endblock %}
+{% set back_parent = url_for('hrm_core.team') %}
+{% block head %}{{ m.style() }}
+<style>
+  .tr-kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; border: 0; padding: 0; margin: 0 0 14px; }
+  .tr-kind { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-md);
+    background: var(--panel); cursor: pointer; min-height: 44px; }
+  .tr-kind input { width: 20px; height: 20px; margin-top: 2px; flex: none; }
+  .tr-kind:has(input:checked) { border-color: var(--tc-red); box-shadow: 0 0 0 1px var(--tc-red) inset; }
+  .tr-kind small { display: block; color: var(--muted); font-size: 13.5px; margin-top: 2px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.rec.team.req_title">New team request</h1>
+  <div class="sub" data-i18n="hrm.rec.team.req_sub">Choose what you need. The next page is the usual form, already filled in for the person you pick.</div>
+</div></div>
+<form method="get" action="{{ url_for('hrm_recruit_team.team_request_new') }}" class="panel"><div class="panel-pad">
+  <fieldset class="tr-kinds"><legend class="sr-only" data-i18n="hrm.rec.team.what">What do you need?</legend>
+    <label class="tr-kind"><input type="radio" name="kind" value="hire" required {{ 'checked' if kind == 'hire' }}>
+      <span><b data-i18n="hrm.rec.team.k_hire">Hire someone</b><small data-i18n="hrm.rec.team.k_hire_sub">A hiring requisition: a new seat, or a replacement for someone leaving your team.</small></span></label>
+    <label class="tr-kind"><input type="radio" name="kind" value="change" {{ 'checked' if kind == 'change' }}>
+      <span><b data-i18n="hrm.rec.team.k_change">Change a job</b><small data-i18n="hrm.rec.team.k_change_sub">A promotion, transfer or pay change for one of your team.</small></span></label>
+  </fieldset>
+  <div class="field"><label for="tr_emp" data-i18n="hrm.rec.team.member">Team member</label>
+    <select id="tr_emp" name="employee_id"><option value="" data-i18n="hrm.rec.team.member_none">Nobody (a new seat)</option>
+      {% for e in team %}<option value="{{ e.id }}" {{ 'selected' if e.id == emp_id }}>{{ e.employee_code }} · {{ e.display_name }}</option>{% endfor %}</select>
+    <div class="muted" style="font-size:13.5px" data-i18n="hrm.rec.team.member_hint">Needed for a job change. For a hire, pick the person being replaced, if any.</div></div>
+  {% if not team %}<p class="muted" data-i18n="hrm.core.team.empty">Nobody reports to you in HR records.</p>{% endif %}
+  <div class="hrm-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.rec.team.continue">Continue</button>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.team') }}" data-i18n="hrm.rec.f.cancel">Cancel</a></div>
+</div></form>
+{% endblock %}

@@ -114,9 +114,10 @@ def section(E, check):
     ap = E.one("SELECT * FROM hrm_applications WHERE id=?", (aid,)) if ok else None
     check("J6 careers: a recruiter can apply internally", ok and ap, aid)
     mine = [t for t in E.wf.pending_for(E.U("tj.rec")) if ap and t["instance_id"] == ap["wf_instance_id"]]
-    res = E.wf.act(mine[0]["id"], E.U("tj.rec"), "approve") if mine else {"ok": False, "error": "no task"}
-    check("J6 careers: the applicant cannot act on any step of their own selection",
-          not res["ok"] and res["error"] == "self_approval", res)
+    t_own = E.one("SELECT id FROM hrm_wf_tasks WHERE instance_id=? AND status='open'", (ap["wf_instance_id"],)) if ap else None
+    res = E.wf.act(t_own["id"], E.U("tj.rec"), "approve") if t_own else {"ok": False, "error": "no task"}
+    check("J6 careers: the applicant cannot act on any step of their own selection, nor sees it in the inbox",
+          not mine and not res["ok"] and res["error"] == "self_approval", (mine, res))
     check("J6 careers: ...nor open their own application", ap and rec.get(f"/hr/recruit/applications/{aid}").status_code == 403)
     kc = E.one("SELECT id FROM hrm_candidates WHERE internal_employee_id=?", (emp_rec,))
     check("J6 careers: the applicant cannot open their own candidate file",

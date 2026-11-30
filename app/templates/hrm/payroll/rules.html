@@ -33,11 +33,11 @@
       {% for r in vers %}
       {% set in_force = cur.get(key) and cur[key].id == r.id %}
       <tr id="{{ key if loop.first }}" {% if not in_force %}style="opacity:.7"{% endif %}>
-        <td data-lv-primary><b><bdi>{{ key }}</bdi></b> v{{ r.version }} {% if in_force %}<span class="tag" data-i18n="hrm.pay.rul.in_force">in force</span>{% endif %}<div class="pay-trace">{{ r.note or '' }}</div></td>
+        <td data-lv-primary><b><bdi>{{ key }}</bdi></b> v{{ r.version }} {% if in_force %}<span class="tag" data-i18n="hrm.pay.rul.in_force">in force</span>{% endif %}<div class="pay-trace"{% if r.note and seed_note.get(key) == r.note %} data-i18n="hrm.pay.rul.note.{{ key }}"{% endif %}>{{ r.note or '' }}</div></td>
         <td class="pay-mono">{% if r.value is none %}<span class="pay-bad" data-i18n="hrm.pay.rul.no_value">no value given</span>{% else %}{{ r.value }}{% endif %} {% if r.unit in ('days', 'hours', 'min', 'count') %}<span class="muted" data-i18n="hrm.pay.unit.{{ r.unit }}">{{ r.unit }}</span>{% else %}<span class="muted">{{ r.unit or '' }}</span>{% endif %}</td>
         <td><bdi>{{ r.effective_from }}</bdi></td>
         <td>{% if r.status == 'rejected' %}<span class="tag" data-i18n="hrm.pay.rul.rejected">rejected — never used</span>{% elif r.status == 'blocked' %}<span class="tag pay-bad" data-i18n="hrm.pay.rul.blocked">blocked — needs HR/Finance confirmation</span>{% else %}<span class="tag" data-i18n="hrm.pay.rul.active">active</span>{% endif %}</td>
-        <td class="pay-trace"><bdi>{{ r.decision_ref or '' }}</bdi>{% if r.decided_by %} · {{ r.decided_by }} {{ r.decided_at|lt }}{% endif %}</td>
+        <td class="pay-trace">{% if dref.get(r.decision_ref) %}<span data-i18n="hrm.pay.rul.dref.{{ dref[r.decision_ref] }}">{{ r.decision_ref }}</span>{% else %}<bdi>{{ r.decision_ref or '' }}</bdi>{% endif %}{% if r.decided_by %} · {{ r.decided_by }} {{ r.decided_at|lt }}{% endif %}</td>
         <td>{% if can('hrm_payroll_approve') %}
           {% if r.status == 'blocked' and r.value is not none and r.created_by != me %}
           <form method="post" class="pay-inline" action="{{ url_for('hrm_pay.rule_decide', rule_id=r.id) }}">

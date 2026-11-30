@@ -135,17 +135,27 @@ def _subject_employee(inst, ctx):
     return inst["subject_id"] if inst["subject_type"] == "employee" else ctx.get("employee_id")
 
 
-def _blocked(conn, inst, ctx):
-    """Users who may never decide this case: the requester and the subject employee.
-    An unverified self-typed users.employee_id never grants authority, but it may
-    safely remove it, so a claim on the subject's code also blocks."""
-    emp = _subject_employee(inst, ctx)
-    out = {inst["requester_user_id"], _user_of_employee(conn, emp)}
-    if emp:
-        out |= {r["id"] for r in conn.execute(
-            "SELECT u.id FROM users u JOIN prob_employees e ON e.employee_code = u.employee_id "
-            "WHERE e.id=?", (emp,)).fetchall()}
+def _subject_users(conn, emp):
+    """The subject employee's account(s). An unverified self-typed users.employee_id never
+    grants authority, but it may safely remove it, so a claim on the subject's code counts."""
+    if not emp:
+        return set()
+    out = {_user_of_employee(conn, emp)} | {r["id"] for r in conn.execute(
+        "SELECT u.id FROM users u JOIN prob_employees e ON e.employee_code = u.employee_id "
+        "WHERE e.id=?", (emp,)).fetchall()}
     return {u for u in out if u}
+
+
+def _blocked(conn, inst, ctx):
+    """Users who may never decide this case: the requester and the subject employee."""
+    return {u for u in {inst["requester_user_id"]} if u} | _subject_users(conn, _subject_employee(inst, ctx))
+
+
+def _own_case_task(conn, task, inst, ctx, user):
+    """Self rule for 'task' steps: a step of a case about me (my ER case, my selection, my file)
+    reaches me only when it is addressed to me by name (e.g. my self review), never through my role."""
+    return (task["kind"] != "decision" and task["assignee_user_id"] != user["id"]
+            and user["id"] in _subject_users(conn, _subject_employee(inst, ctx)))
 
 
 def _manager_of(conn, emp_id):
@@ -406,7 +416,7 @@ def act(task_id, user, decision, reason=None, data=None):
         ctx = json.loads(inst["context_json"] or "{}")
         # requester, subject, and anyone acting on their delegation never decide their own case
         blocked = _blocked(conn, inst, ctx) if t["kind"] == "decision" else set()
-        if user["id"] in blocked:
+        if user["id"] in blocked or _own_case_task(conn, t, inst, ctx, user):
             return {"ok": False, "error": "self_approval"}
         allowed, via = _may_act(conn, t, user, blocked)
         if not allowed:
@@ -509,7 +519,8 @@ def _with_titles(rows):
 
 def pending_for(user):
     """Open tasks this user may act on now (own, role, or by delegation) — the same
-    rules as act(), so a decision on my own case never shows up as mine to sign."""
+    rules as act(), so a decision on my own case never shows up as mine to sign, and
+    no step of a case about me reaches me through my role (requester / subject / self)."""
     conn = get_db()
     try:
         dl = _delegators(conn, user["id"])
@@ -519,9 +530,9 @@ def pending_for(user):
                             "ORDER BY t.due_at, t.id", tuple(ids)).fetchall()
         keep = []
         for r in rows:
-            blocked = (_blocked(conn, r, json.loads(r["context_json"] or "{}"))
-                       if r["kind"] == "decision" else set())
-            if user["id"] not in blocked and _may_act(conn, r, user, blocked, dl)[0]:
+            ctx = json.loads(r["context_json"] or "{}")
+            blocked = _blocked(conn, r, ctx) if r["kind"] == "decision" else set()
+            if user["id"] not in blocked and not _own_case_task(conn, r, r, ctx, user)                     and _may_act(conn, r, user, blocked, dl)[0]:
                 keep.append(r)
         return _with_titles(keep)
     except Exception:

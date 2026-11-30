@@ -892,6 +892,12 @@ def work_items(user):
                         "due": t["due_date"], "url": f"/hr/onboarding/plans/{t['plan_id']}"})
         from app.hrm.recruit.extras_j import it_work_items      # lane J: IT equipment hand-offs
         out += it_work_items(conn, user)
+        # the hiring manager's P1.3 decision after the technical interview (/hr/team/interviews)
+        for t in c.wf.pending_for(user):
+            if (t["process_key"] == "p13_selection" and t["step_key"] == "technical_interview"
+                    and t["assignee_user_id"] == user["id"]):
+                out.append({"kind": "team_decision", "title": t.get("ref") or f"APP-{t['subject_id']:05d}",
+                            "due_utc": t["due_at"], "url": "/hr/team/interviews"})
     except Exception:
         conn.rollback()
     finally:

@@ -171,6 +171,20 @@ def can_see_req(user, r):
     return bool(r) and (c.can(user, c.RV) or r["requester_user_id"] == user.get("id"))
 
 
+def replaceable(conn, user, emp_id):
+    """The employee a requisition may name as the person replaced: recruitment may name anyone, a line
+    manager only a direct report (no IDOR through replaced_employee_id). Returns the row or None."""
+    if not emp_id:
+        return None
+    r = conn.execute("SELECT id, employee_code, employee_name, manager_employee_id FROM prob_employees "
+                     "WHERE id=? AND COALESCE(is_deleted,0)=0", (emp_id,)).fetchone()
+    if not r:
+        return None
+    if c.can(user, c.RM) or (r["manager_employee_id"] and r["manager_employee_id"] == c.employee_of(conn, user)):
+        return dict(r)
+    return None
+
+
 def create_requisition(form, user):
     """P1.1 step 1: the hiring manager sends the requisition; it goes straight to the
     recruiter's MPP check (engine step 'check')."""
@@ -213,7 +227,8 @@ def create_requisition(form, user):
             (dept, c.int_in(form.get("section_id")), job, title, hc,
              form.get("employment_type") if form.get("employment_type") in EMPLOYMENT_TYPES else "full_time",
              c.text(form.get("contract_type"), 60), c.text(form.get("shift"), 60),
-             1 if form.get("is_replacement") else 0, c.int_in(form.get("replaced_employee_id")),
+             1 if form.get("is_replacement") else 0,
+             (replaceable(conn, user, c.int_in(form.get("replaced_employee_id"))) or {}).get("id"),
              c.text(form.get("reason"), 2000), c.text(form.get("justification"), 2000), budget, target, smin, smax,
              form.get("priority") if form.get("priority") in PRIORITIES else "normal", user["id"], now, now)).lastrowid
         _ref(conn, "hrm_requisitions", "REQ", rid)
@@ -890,10 +905,86 @@ def pools(conn):
         "FROM hrm_pools p ORDER BY p.active DESC, p.name")]
 
 
-def pool_members(conn, pid):
-    return [dict(r) for r in conn.execute(
-        "SELECT m.*, k.full_name, k.ref, k.status FROM hrm_pool_members m JOIN hrm_candidates k ON k.id=m.candidate_id "
-        "WHERE m.pool_id=? ORDER BY k.full_name", (pid,))]
+def tags_in(raw):
+    """',a,b,' from free text (comma / Arabic comma separated): lower case, at most 10 tags of 30 chars."""
+    out = []
+    for t in str(raw or "").replace("،", ",").split(","):
+        t = " ".join(t.split()).lower()[:30]
+        if t and t not in out:
+            out.append(t)
+    return ("," + ",".join(out[:10]) + ",") if out else None
+
+
+def tag_list(v):
+    return [t for t in (v or "").split(",") if t]
+
+
+def pool_members(conn, pid=None, q=None, tag=None):
+    """Members of one pool, or (pid None) a search across every pool: name / Arabic name / ref / email /
+    mobile / tag contains q; `tag` is an exact tag."""
+    sql, p = ("SELECT m.*, k.full_name, k.name_ar, k.ref, k.status, p.name AS pool_name FROM hrm_pool_members m "
+              "JOIN hrm_candidates k ON k.id=m.candidate_id JOIN hrm_pools p ON p.id=m.pool_id WHERE 1=1 "), []
+    if pid:
+        sql, p = sql + "AND m.pool_id=? ", [pid]
+    if q:
+        like = f"%{q.strip().lower()[:80]}%"
+        sql += ("AND (LOWER(k.full_name) LIKE ? OR LOWER(COALESCE(k.name_ar,'')) LIKE ? OR LOWER(COALESCE(k.ref,'')) "
+                "LIKE ? OR LOWER(COALESCE(k.email,'')) LIKE ? OR COALESCE(k.mobile,'') LIKE ? OR COALESCE(m.tags,'') LIKE ?) ")
+        p += [like] * 6
+    if tag:
+        sql, p = sql + "AND m.tags LIKE ? ", p + [f"%,{tag.strip().lower()[:30]},%"]
+    rows = [dict(r) for r in conn.execute(sql + "ORDER BY k.full_name LIMIT 500", p)]
+    for r in rows:
+        r["tag_list"] = tag_list(r.get("tags"))
+    return rows
+
+
+def pool_tags(conn):
+    """Every tag in use, most used first (the filter chips)."""
+    n = {}
+    for r in conn.execute("SELECT tags FROM hrm_pool_members WHERE tags IS NOT NULL"):
+        for t in tag_list(r["tags"]):
+            n[t] = n.get(t, 0) + 1
+    return sorted(n, key=lambda t: (-n[t], t))[:40]
+
+
+def pool_set_tags(pid, mid, raw, user):
+    conn = get_db()
+    try:
+        n = conn.execute("UPDATE hrm_pool_members SET tags=? WHERE id=? AND pool_id=?", (tags_in(raw), mid, pid)).rowcount
+        conn.commit()
+    finally:
+        conn.close()
+    return (True, pid) if n else (False, "not_found")
+
+
+def pool_reengage(pid, mid, vac_id, user):
+    """Call a pool member back for an open vacancy: a new application on the normal pipeline entry guard
+    (create_application: vacancy live, not blacklisted / under age / already in it). The hiring manager
+    is told. Returns (ok, application id | error)."""
+    conn = get_db()
+    try:
+        m = conn.execute("SELECT candidate_id FROM hrm_pool_members WHERE id=? AND pool_id=?", (mid, pid)).fetchone()
+    finally:
+        conn.close()
+    if not m:
+        return False, "not_found"
+    from . import pipeline as pl
+    ok, aid = pl.create_application(m["candidate_id"], vac_id, user, source="talent_pool")
+    if not ok:
+        return ok, aid
+    conn = get_db()
+    try:
+        a = pl.get_application(conn, aid)
+        hm = c.user_row(conn, a.get("requester_user_id"))
+        if hm and hm["id"] != user["id"]:
+            c.bell(conn, [hm["username"]], "Candidate called back from a talent pool",
+                   f"{a['full_name']} · {a['title_en']}", f"/hr/recruit/applications/{aid}", ext_key=f"hrm:rec:reeng:{aid}")
+        conn.commit()
+    finally:
+        conn.close()
+    c.audit(user, "hrm_rec_pool_reengage", f"pool {pid} member {mid} -> application {aid}")
+    return True, aid
 
 
 def pool_save(form, user):
@@ -913,7 +1004,7 @@ def pool_save(form, user):
     return True, pid
 
 
-def pool_add(pid, cid, user, consent_expiry=None):
+def pool_add(pid, cid, user, consent_expiry=None, tags=None):
     if consent_expiry and not c.as_date(consent_expiry):
         return False, "bad_date"
     conn = get_db()
@@ -922,8 +1013,9 @@ def pool_add(pid, cid, user, consent_expiry=None):
             return False, "not_found"
         if conn.execute("SELECT id FROM hrm_pool_members WHERE pool_id=? AND candidate_id=?", (pid, cid)).fetchone():
             return False, "duplicate"
-        conn.execute("INSERT INTO hrm_pool_members (pool_id, candidate_id, consent_expiry, added_by, created_at) "
-                     "VALUES (?,?,?,?,?)", (pid, cid, consent_expiry or None, user.get("username"), utcnow()))
+        conn.execute("INSERT INTO hrm_pool_members (pool_id, candidate_id, consent_expiry, added_by, created_at, tags) "
+                     "VALUES (?,?,?,?,?,?)", (pid, cid, consent_expiry or None, user.get("username"), utcnow(),
+                                              tags_in(tags)))
         conn.commit()
     finally:
         conn.close()
