@@ -130,7 +130,11 @@
   .ms-rq { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); }
   .ms-rq-st { font-weight: 900; font-size: 17px; }
   .ms-field { display: flex; flex-direction: column; gap: 6px; font-weight: 700; font-size: 14px; }
-  .ms-field input { min-height: 48px; font-size: 16px; }
+  .ms-field input, .ms-field select { min-height: 48px; font-size: 16px; }
+  .ms-quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .ms-quick .ms-btn { min-height: 48px; padding: 8px 4px; font-variant-numeric: tabular-nums; }
+  .ms-list form { margin-inline-start: auto; }
+  .ms-list form .ms-btn { min-height: 44px; width: auto; font-size: 15px; padding: 8px 14px; }
 
   /* details below */
   .ms-info { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); }
@@ -369,6 +373,42 @@
   {% endif %}
   </section>
 
+  {# ---- a supervisor types a technician's time (the technician has no phone) ---- #}
+  {% if perms.time and t %}
+  {% set time_url = url_for('maintenance.machine_time', key=m.code) %}
+  <details class="ms-sheet" data-sheet>
+    <summary class="ms-btn"><span class="e" aria-hidden="true">⏱️</span>{{ T('mf.log_time') }}</summary>
+    <div class="ms-sheet-body">
+      <form data-ms class="ms-act" method="post" action="{{ time_url }}" data-ok="mf.saved">
+        {{ tid_field() }}<input type="hidden" name="action" value="add">
+        <label class="ms-field">👷 {{ T('mf.technician') }}
+          <select name="tech_id" required><option value=""></option>
+            {% for p in techs %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></label>
+        <label class="ms-field">⏱ {{ T('mf.minutes') }}
+          <input type="number" name="minutes" min="1" max="{{ max_min }}" step="1" inputmode="numeric" required data-min-input></label>
+        <div class="ms-quick ms-jsonly">{% for v in (15, 30, 60, 120) %}<button type="button" class="ms-btn" data-min="{{ v }}">{{ v }}</button>{% endfor %}</div>
+        <label class="ms-field">📅 {{ T('mf.day') }}
+          <input type="date" name="day" value="{{ today }}" max="{{ today }}" required></label>
+        <input class="ms-note" type="text" name="note" maxlength="300" placeholder="{{ tx('mf.note_ph') }}" data-i18n-ph="mf.note_ph">
+        <button class="ms-btn primary" type="submit"><span class="e" aria-hidden="true">💾</span>{{ T('mf.save_time') }}</button>
+      </form>
+      {% if manual %}
+      <div class="ms-gtitle">{{ T('mf.time_added') }}</div>
+      <ul class="ms-list" style="padding:0">{% for l in manual %}
+        <li><b>👷 {{ l.full_name or l.username }}</b><span class="ms-clock">{{ l.minutes }} {{ T('mf.min') }}</span>
+          <span class="muted" style="flex-basis:100%">{{ l.started_at|lt(10) }}{% if l.note %} · {{ l.note }}{% endif %}</span>
+          {% if l.added_by == me %}
+          <form data-ms method="post" action="{{ time_url }}" data-ok="mf.done">
+            {{ tid_field() }}<input type="hidden" name="action" value="delete"><input type="hidden" name="labour_id" value="{{ l.id }}">
+            <button class="ms-btn" type="submit"><span aria-hidden="true">🗑️</span>{{ T('mf.delete') }}</button>
+          </form>{% endif %}
+        </li>{% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+  </details>
+  {% endif %}
+
   {% if perms.move %}
   <details class="ms-sheet ms-move" data-sheet>
     <summary class="ms-btn"><span class="e" aria-hidden="true">📍</span>{{ T('mf.moved') }}</summary>
@@ -400,7 +440,7 @@
   <details class="ms-info">
     <summary>📊 {{ T('mf.top_faults') }}</summary>
     {% if s.top_faults %}<ul class="ms-list">{% for r in s.top_faults %}
-      <li><b>{{ r.icon }} {{ r.label|mhuman if not r.fault_code_id else r.label }}</b><span class="badge b-info">× {{ r.n }}</span></li>{% endfor %}</ul>
+      <li><b>{{ r.icon }} {{ r.label|mhuman if not r.fault_code_id else r.label }}{% if r.old %} <span class="muted" style="font-weight:400">· {{ T('mf.old_cat') }}</span>{% endif %}</b><span class="badge b-info">× {{ r.n }}</span></li>{% endfor %}</ul>
     {% else %}<div class="ms-empty">{{ T('mf.none_yet') }}</div>{% endif %}
   </details>
 
@@ -550,6 +590,12 @@
   root.querySelectorAll("[data-open]").forEach(function (b) {
     b.addEventListener("click", function () { var d = document.querySelector(b.getAttribute("data-open"));
       if (d) { d.open = !d.open; b.setAttribute("aria-expanded", d.open); if (d.open) d.scrollIntoView({block: "nearest"}); } });
+  });
+
+  // ---- manual time: one tap fills the minutes
+  root.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-min]"); if (!b) return;
+    var i = b.closest("form").querySelector("[data-min-input]"); if (i) i.value = b.getAttribute("data-min");
   });
 
   // ---- parts: search (compatible ones are listed first), qty steppers

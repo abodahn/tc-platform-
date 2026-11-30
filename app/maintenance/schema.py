@@ -405,6 +405,19 @@ _MIGRATIONS = [
     ("mnt_tickets", "fault_code_id", "ALTER TABLE mnt_tickets ADD COLUMN fault_code_id INTEGER"),
     ("mnt_tickets", "cause_code_id", "ALTER TABLE mnt_tickets ADD COLUMN cause_code_id INTEGER"),
     ("mnt_tickets", "labour_min", "ALTER TABLE mnt_tickets ADD COLUMN labour_min INTEGER"),
+    # Public fault report from the sticker (/maintenance/q/<token>). Its own secret column:
+    # qr_token above is a guessable 'MQR<code>' that scanners and imports already use.
+    ("mnt_machines", "report_token", (
+        "ALTER TABLE mnt_machines ADD COLUMN report_token TEXT",
+        "CREATE INDEX IF NOT EXISTS ix_mnt_machines_report_token ON mnt_machines(report_token)")),
+    # TC Terminal fault type (Egemen ArizaTipiId, as text) a symptom code stands for:
+    # machine_events sets mnt_tickets.fault_code_id from it.
+    ("mnt_fault_codes", "ext_key", "ALTER TABLE mnt_fault_codes ADD COLUMN ext_key TEXT"),
+    # Technician time typed by a supervisor (no phone at the machine): source='manual',
+    # added_by = the user who typed it (only he may delete it). NULL source = start/pause taps.
+    ("mnt_labour", "source", "ALTER TABLE mnt_labour ADD COLUMN source TEXT"),
+    ("mnt_labour", "note", "ALTER TABLE mnt_labour ADD COLUMN note TEXT"),
+    ("mnt_labour", "added_by", "ALTER TABLE mnt_labour ADD COLUMN added_by INTEGER"),
 ]
 
 
@@ -503,6 +516,8 @@ def create_and_seed(conn):
     try:
         conn.execute("INSERT OR IGNORE INTO mnt_settings (key,value) VALUES (?,?)",
                      ("auto_reorder_pr", "1"))
+        conn.execute("INSERT OR IGNORE INTO mnt_settings (key,value) VALUES (?,?)",
+                     ("public_qr_report", "1"))
         conn.commit()
     except Exception:
         conn.rollback()

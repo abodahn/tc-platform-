@@ -30,6 +30,9 @@ wrong, which is the worst moment to make somebody parse a formal sentence.
 MESSAGES = {
     "Repair test failed": {"ar": "فشل اختبار الإصلاح", "tr": "Onarım testi başarısız"},
     "%s failed its test: %s": {"ar": "فشل اختبار %s: %s", "tr": "%s testte başarısız oldu: %s"},
+    "Reported again from QR": {"ar": "بلاغ تاني من كود المكنة", "tr": "QR'dan tekrar bildirildi"},
+    "%s (%s): reported again from the machine sticker": {"ar": "%s (%s): العامل بلّغ تاني من استيكر المكنة", "tr": "%s (%s): makine etiketinden tekrar bildirildi"},
+    "%s (%s): reported again from the machine sticker - the machine is stopped": {"ar": "%s (%s): العامل بلّغ تاني من استيكر المكنة - المكنة واقفة", "tr": "%s (%s): makine etiketinden tekrar bildirildi - makine duruyor"},
     "Spare request resumed": {"ar": "تم استئناف طلب قطع الغيار", "tr": "Yedek parça talebi devam ediyor"},
     "%s: stock arrived, the request is back in the flow": {"ar": "%s: وصل المخزون وتم استئناف إجراءات الطلب", "tr": "%s: stok geldi, talep sürece geri döndü"},
     "Work order assigned": {"ar": "تم إسناد أمر العمل", "tr": "İş emri atandı"},

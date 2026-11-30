@@ -2421,12 +2421,22 @@ def qr(kind, eid):
     except ImportError:
         abort(503)
     if kind == "machine":
-        # by CODE on the public host: one sticker works on the cloud and the LAN copy alike
-        m = _one("SELECT code FROM mnt_machines WHERE id=?", (eid,))
-        if not m:
+        # the secret sticker token on the public host: anyone can report a fault without
+        # signing in (/q/<token>); old stickers with /m/<code> keep working (login).
+        # The token lives in THIS database, so printed from another copy (LAN vs cloud)
+        # the sticker points back at this copy; labels.html tells them where to print.
+        from app.maintenance.machine_screen import ensure_qr_token
+        from app.routes.maintenance_machine import sticker_here
+        conn = _db()
+        try:
+            tok = ensure_qr_token(conn, eid)
+        finally:
+            conn.close()
+        if not tok:
             abort(404)
-        base = (getattr(Config, "PUBLIC_URL", "") or request.url_root).rstrip("/")
-        target = base + url_for("maintenance.machine_screen", key=m["code"])
+        base = ((getattr(Config, "PUBLIC_URL", "") or "").strip() if sticker_here() else "") or request.url_root
+        base = base.rstrip("/")
+        target = base + url_for("maintenance.public_report", token=tok)
     elif kind == "spare":
         target = url_for("maintenance.spare_profile", sid=eid, _external=True)
     elif kind == "ticket":

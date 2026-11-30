@@ -11,6 +11,8 @@ Connection rule: the service functions open and commit their own connection, so
 this module never holds an uncommitted write while it calls one (SQLite would
 report "database is locked", PostgreSQL would wait on itself).
 """
+import re
+import secrets
 from datetime import datetime, timedelta, timezone
 
 from app.db import get_db
@@ -99,12 +101,15 @@ def _open_sessions(conn, ticket_id=None, user_id=None):
     return conn.execute(sql + " ORDER BY id", tuple(args)).fetchall()
 
 
-def _labour_total(conn, ticket_id, since=None):
-    """Hands-on minutes on a ticket; with since, only sessions started at/after it."""
+def _labour_total(conn, ticket_id, since=None, unpaid=False):
+    """Hands-on minutes on a ticket; with since, only sessions started at/after it;
+    unpaid: without manual entries whose cost was already posted when they were typed."""
     sql, args = "SELECT COALESCE(SUM(minutes),0) n FROM mnt_labour WHERE ticket_id=?", [ticket_id]
     if since:
         sql += " AND started_at >= ?"
         args.append(since)
+    if unpaid:
+        sql += " AND COALESCE(end_reason,'')<>'manual_paid'"
     return conn.execute(sql, tuple(args)).fetchone()["n"] or 0
 
 
@@ -229,8 +234,9 @@ def snapshot(conn, machine, user):
 # --------------------------------------------------------------------------
 # the cycle
 # --------------------------------------------------------------------------
-def report_fault(machine_id, fault_code_id, stopped, note, files, user, ip=None):
-    """Worker reports a fault from the screen. -> (ticket_id, err); err may be duplicate_open:<no>."""
+def report_fault(machine_id, fault_code_id, stopped, note, files, user, ip=None, requester=None):
+    """Worker reports a fault from the screen. -> (ticket_id, err); err may be duplicate_open:<no>.
+    requester: the typed name of an anonymous QR reporter (public_report)."""
     conn = get_db()
     try:
         m = conn.execute("SELECT * FROM mnt_machines WHERE id=? AND is_active=1",
@@ -252,6 +258,8 @@ def report_fault(machine_id, fault_code_id, stopped, note, files, user, ip=None)
         "severity": "major" if stopped else "moderate",
         "production_stopped": 1 if stopped else 0,
     }
+    if requester:
+        data["requester"], data["remarks"] = requester, "source: QR"
     tid, err = svc.create_ticket(data, user, ip)
     if err:
         return tid, err
@@ -264,6 +272,175 @@ def report_fault(machine_id, fault_code_id, stopped, note, files, user, ip=None)
     if files:
         svc.save_attachments(files, "ticket", tid, "issue", user)
     return tid, ""
+
+
+# --------------------------------------------------------------------------
+# public report from the sticker (no sign-in): /maintenance/q/<report_token>
+# --------------------------------------------------------------------------
+QR_USER = "qr_public"
+_TOKEN_OK = re.compile(r"[A-Za-z0-9_-]{8,40}")
+# per IP per 10 min: every phone on the factory Wi-Fi shares ONE public address, so this is
+# only a ceiling against a script; the per-machine 2-minute limit is the real flood guard
+QR_IP_MAX = 30
+
+
+def _qr_user(lang):
+    return {"id": None, "username": QR_USER, "full_name": "QR", "role": "", "lang_pref": lang}
+
+
+def _qr_throttle(conn, machine_id, ip, per_machine=True):
+    """'wait' (this machine, < 2 min) | 'busy' (this ip, QR_IP_MAX in 10 min) | None. Counts
+    mnt_audit 'qr_report' rows (one per accepted sticker action)."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    recent = "SELECT COUNT(*) n FROM mnt_audit WHERE action='qr_report' AND created_at>=? AND "
+    if per_machine and conn.execute(recent + "entity_type='machine' AND entity_id=?",
+                    ((now - timedelta(minutes=2)).strftime(_TS), machine_id)).fetchone()["n"]:
+        return "wait"
+    if ip and conn.execute(recent + "ip=?", ((now - timedelta(minutes=10)).strftime(_TS), ip)
+                           ).fetchone()["n"] >= QR_IP_MAX:
+        return "busy"
+    return None
+
+
+def ensure_qr_token(conn, machine_id):
+    """The machine's secret sticker token (mnt_machines.report_token), made on first use. Commits."""
+    sql = "SELECT report_token FROM mnt_machines WHERE id=?"
+    r = conn.execute(sql, (machine_id,)).fetchone()
+    if not r:
+        return None
+    if not r["report_token"]:
+        # guarded: two label sheets printing at once keep ONE token
+        conn.execute("UPDATE mnt_machines SET report_token=? WHERE id=? AND "
+                     "(report_token IS NULL OR report_token='')", (secrets.token_urlsafe(9), machine_id))
+        conn.commit()
+        r = conn.execute(sql, (machine_id,)).fetchone()
+    return r["report_token"]
+
+
+def rotate_qr_token(conn, machine_id, user, ip=None):
+    """New sticker code: the old sticker's URL stops working at once. Commits."""
+    tok = secrets.token_urlsafe(9)
+    if not conn.execute("UPDATE mnt_machines SET report_token=? WHERE id=?", (tok, machine_id)).rowcount:
+        return None
+    svc.audit(conn, user, "qr_token_rotate", "machine", machine_id, None, None, ip=ip)
+    conn.commit()
+    return tok
+
+
+def machine_by_token(conn, token):
+    token = str(token or "")
+    if not _TOKEN_OK.fullmatch(token):
+        return None
+    return conn.execute("SELECT * FROM mnt_machines WHERE report_token=? AND is_active=1",
+                        (token,)).fetchone()
+
+
+def open_ticket(conn, machine_id):
+    ph = ",".join("?" * len(OPEN_TICKET_STATUSES))
+    return conn.execute(f"SELECT * FROM mnt_tickets WHERE machine_id=? AND is_active=1 AND status IN ({ph}) "
+                        "ORDER BY id DESC LIMIT 1", (machine_id, *OPEN_TICKET_STATUSES)).fetchone()
+
+
+def public_stage(conn, machine_id):
+    """-> (stage, fixed_at): the screen ticket's stage only (reported / working / parts /
+    done=testing / tested=resolved, with when it was tried OK), else (None, None)."""
+    t = screen_ticket(conn, machine_id)
+    if not t:
+        return None, None
+    st = min(_STAGE_OF.get(t["status"], 0), 4)
+    if st == 0 and _open_sessions(conn, ticket_id=t["id"]):
+        st = 1
+    return STAGES[st], t["testing_done_at"] if st == 4 else None
+
+
+def _tell_again(tid, user, body):
+    """'Still waiting? Tell them again': a comment AND a bell to the assigned technician
+    (every technician when nobody is assigned), like a failed test."""
+    svc.add_comment(tid, user, body)
+    conn = get_db()
+    try:
+        t = _ticket(conn, tid)
+        title = "Reported again from QR"
+        msg = ("%s (%s): reported again from the machine sticker - the machine is stopped"
+               if t["production_stopped"] else "%s (%s): reported again from the machine sticker")
+        args, link = (t["ticket_no"], t["machine_code"] or ""), f"/maintenance/tickets/{tid}"
+        who = svc._usernames_for(conn, [t["assigned_to"]])
+        svc.notify(conn, "maintenance_technician", title, msg % args, "ticket", tid,
+                   "critical" if t["production_stopped"] else "warning", link, bell=not who)
+        svc._notify_people(conn, who, title, msg, link, args=args)
+        conn.commit()
+        svc._flush_notes(conn)
+    finally:
+        conn.close()
+    return tid, "again"
+
+
+def public_report(machine_id, fault_code_id, stopped, reporter, note, ip, lang="ar"):
+    """Anonymous report from the sticker. -> (ticket_id, result): 'new' | 'again' (open ticket:
+    a comment + a bell, no duplicate) | 'wait' / 'busy' (_qr_throttle) | an error key."""
+    reporter = " ".join(str(reporter or "").split())[:60]     # no newlines / control runs
+    note = (note or "").strip()[:300]
+    ip = (ip or "")[:64]
+    user = _qr_user(lang)
+    conn = get_db()
+    try:
+        m = conn.execute("SELECT id FROM mnt_machines WHERE id=? AND is_active=1",
+                         (_as_ticket_id(machine_id),)).fetchone()
+        if not m:
+            return None, "machine_not_found"
+        mid = m["id"]
+        if (held := _qr_throttle(conn, mid, ip)):
+            return None, held
+        t = open_ticket(conn, mid)
+        if not t and not _code(conn, fault_code_id, "symptom"):
+            return None, "bad_fault_code"
+        svc.audit(conn, user, "qr_report", "machine", mid, None, reporter or None, ip=ip)
+        conn.commit()
+    finally:
+        conn.close()
+
+    def again(tid):
+        return _tell_again(tid, user, "reported again from QR" + "".join(" - " + s for s in (reporter, note) if s))
+
+    if t:
+        return again(t["id"])
+    tid, err = report_fault(mid, fault_code_id, stopped, note, None, user, ip,
+                            requester="QR: " + reporter if reporter else "QR")
+    if err.startswith("duplicate_open"):      # opened between our check and the insert
+        conn = get_db()
+        try:
+            t = open_ticket(conn, mid)
+        finally:
+            conn.close()
+        return again(t["id"]) if t else (None, "generic")
+    return (tid, "new") if not err else (None, err)
+
+
+def public_handback(machine_id, ok, reason, ip, lang="ar"):
+    """The worker tries the machine from the sticker (no account): hand_back as the QR user.
+    -> 'tested' | 'back' | 'reason' (not ok, no reason) | 'wait' / 'busy' | an error key."""
+    reason = (reason or "").strip()[:300]
+    ip = (ip or "")[:64]
+    user = _qr_user(lang)
+    conn = get_db()
+    try:
+        m = conn.execute("SELECT id FROM mnt_machines WHERE id=? AND is_active=1",
+                         (_as_ticket_id(machine_id),)).fetchone()
+        t = open_ticket(conn, m["id"]) if m else None
+        if not t or t["status"] != "testing":
+            return "wrong_status"
+        if not ok and not reason:
+            return "reason"          # before the throttle: a missed reason must not lock 2 minutes
+        # per-IP only: the 'testing' status already makes a hand-back one-shot, and the
+        # machine's own 2-minute report window must not block trying the fixed machine
+        if (held := _qr_throttle(conn, m["id"], ip, per_machine=False)):
+            return held
+        svc.audit(conn, user, "qr_report", "machine", m["id"], None, "handback", ip=ip)
+        conn.commit()
+    finally:
+        conn.close()
+    done, err = hand_back(t["id"], ok, reason, user, ip)
+    return ("tested" if ok else "back") if done else (err or "generic")
 
 
 def start_work(ticket_id, user, ip=None):
@@ -400,7 +577,7 @@ def finish_work(ticket_id, cause_code_id, running, note, user, ip=None):
         labour = _labour_total(conn, tid)
         # repair_proof adds labour cost on every finish: charge only this cycle's sessions
         # (started after the previous finish), never the earlier rounds again
-        fresh = _labour_total(conn, tid, since=t["repair_done_at"])
+        fresh = _labour_total(conn, tid, since=t["repair_done_at"], unpaid=True)
         conn.execute("UPDATE mnt_tickets SET cause_code_id=?, labour_min=? WHERE id=?",
                      (cause["id"], labour, tid))
         conn.commit()
@@ -527,18 +704,33 @@ def _where(f, date_col):
     return "".join(" AND " + s for s in sql), args
 
 
+def history_since(conn):
+    """The oldest ticket date: the reports read every older record, not only the screen's."""
+    r = conn.execute("SELECT MIN(created_at) d FROM mnt_tickets WHERE is_active=1").fetchone()
+    return r["d"] if r else None
+
+
 def top_parts(conn, f, limit=50, money=False):
-    """Most replaced parts, net of returns. value only when money=True."""
-    w, args = _where(f, "mv.created_at")
+    """Most replaced parts, net of returns. value only when money=True.
+    Every spare movement is history already: services.issue_parts (the old ticket flow and
+    the screen's) writes ticket_id + machine_id; a movement booked to a machine with no
+    ticket counts too, placed where that machine stands now."""
+    w, args = _where(f, "t.created_at")
     rows = conn.execute(
-        "SELECT s.id spare_id, s.code, s.name, s.uom, -SUM(mv.qty) qty, "
-        "-SUM(mv.qty*COALESCE(mv.unit_cost, s.avg_cost, 0)) value, "
-        "COUNT(DISTINCT mv.ticket_id) tickets, COUNT(DISTINCT t.machine_id) machines "
-        "FROM mnt_stock_movements mv JOIN mnt_tickets t ON t.id=mv.ticket_id "
-        "JOIN mnt_machines m ON m.id=t.machine_id JOIN mnt_spare_parts s ON s.id=mv.spare_id "
-        "WHERE mv.type IN ('issue','return') AND mv.ticket_id IS NOT NULL" + w +
-        " GROUP BY s.id, s.code, s.name, s.uom HAVING -SUM(mv.qty) > 0 "
-        "ORDER BY -SUM(mv.qty) DESC, s.code LIMIT ?", (*args, int(limit))).fetchall()
+        "SELECT s.id spare_id, s.code, s.name, s.uom, -SUM(t.qty) qty, "
+        "-SUM(t.qty*COALESCE(t.unit_cost, s.avg_cost, 0)) value, "
+        "COUNT(DISTINCT t.ticket_id) tickets, COUNT(DISTINCT t.machine_id) machines "
+        "FROM (SELECT mv.spare_id, mv.qty, mv.unit_cost, mv.ticket_id, mv.created_at, "
+        "COALESCE(tk.machine_id, mv.machine_id) machine_id, "
+        "CASE WHEN tk.id IS NULL THEN mm.area ELSE tk.area END area, "
+        "CASE WHEN tk.id IS NULL THEN mm.line_no ELSE tk.line_no END line_no "
+        "FROM mnt_stock_movements mv LEFT JOIN mnt_tickets tk ON tk.id=mv.ticket_id "
+        "LEFT JOIN mnt_machines mm ON mm.id=mv.machine_id "
+        "WHERE mv.type IN ('issue','return') AND (mv.ticket_id IS NOT NULL OR mv.machine_id IS NOT NULL)) t "
+        "JOIN mnt_machines m ON m.id=t.machine_id JOIN mnt_spare_parts s ON s.id=t.spare_id "
+        "WHERE 1=1" + w +
+        " GROUP BY s.id, s.code, s.name, s.uom HAVING -SUM(t.qty) > 0 "
+        "ORDER BY -SUM(t.qty) DESC, s.code LIMIT ?", (*args, int(limit))).fetchall()
     out = []
     for r in rows:
         d = dict(r)
@@ -567,7 +759,8 @@ def top_faults(conn, f, limit=50, lang="en"):
     out = []
     for r in rows:
         fc = codes.get(r["fault_code_id"])
-        out.append({"fault_code_id": r["fault_code_id"], "category": r["cat"],
+        # old = a ticket from before fault codes (or TC Terminal): grouped by its old category
+        out.append({"fault_code_id": r["fault_code_id"], "category": r["cat"], "old": 0 if fc else 1,
                     "code": fc["code"] if fc else None, "icon": fc["icon"] if fc else "",
                     "label": _name(fc, lang) if fc else (r["cat"] or "other"),
                     "n": r["n"], "machines": r["machines"], "stopped": r["stopped"] or 0,
@@ -576,19 +769,332 @@ def top_faults(conn, f, limit=50, lang="en"):
 
 
 def tech_time(conn, f, limit=200):
-    """Per technician over resolved/closed tickets: tickets, hands-on minutes, average (MTTR)."""
+    """Per technician over resolved/closed tickets: tickets, hands-on minutes, average (MTTR).
+    Minutes = mnt_labour (screen taps + manual entries). An older ticket with NO mnt_labour
+    row at all adds an estimate (est_min): repair start -> repair done, max STALE_HOURS,
+    credited to its assigned technician. A ticket is never counted both ways."""
     w, args = _where(f, "l.started_at")
-    rows = conn.execute(
-        "SELECT l.user_id, MAX(l.username) username, COUNT(DISTINCT l.ticket_id) tickets, "
-        "COALESCE(SUM(l.minutes),0) minutes "
-        "FROM mnt_labour l JOIN mnt_tickets t ON t.id=l.ticket_id "
-        "LEFT JOIN mnt_machines m ON m.id=t.machine_id "
-        "WHERE l.ended_at IS NOT NULL AND t.status IN ('resolved','closed')" + w +
-        " GROUP BY l.user_id ORDER BY COALESCE(SUM(l.minutes),0) DESC LIMIT ?",
-        (*args, int(limit))).fetchall()
-    names = {r["id"]: r["full_name"] for r in conn.execute("SELECT id, full_name FROM users").fetchall()}
-    return [{"user_id": r["user_id"], "username": r["username"],
-             "name": names.get(r["user_id"]) or r["username"], "tickets": r["tickets"],
-             "minutes": r["minutes"],
-             "avg_min": round(r["minutes"] / r["tickets"], 1) if r["tickets"] else 0}
-            for r in rows]
+    users = conn.execute("SELECT id, username, full_name FROM users").fetchall()
+    names = {r["id"]: r["full_name"] for r in users}
+    out = {}
+    for r in conn.execute(
+            "SELECT l.user_id, MAX(l.username) username, COUNT(DISTINCT l.ticket_id) tickets, "
+            "COALESCE(SUM(l.minutes),0) minutes "
+            "FROM mnt_labour l JOIN mnt_tickets t ON t.id=l.ticket_id "
+            "LEFT JOIN mnt_machines m ON m.id=t.machine_id "
+            "WHERE l.ended_at IS NOT NULL AND t.status IN ('resolved','closed')" + w +
+            " GROUP BY l.user_id", tuple(args)).fetchall():
+        out[r["user_id"]] = {"user_id": r["user_id"], "username": r["username"],
+                             "name": names.get(r["user_id"]) or r["username"], "tickets": r["tickets"],
+                             "minutes": r["minutes"], "est_min": 0, "est_tickets": 0}
+    # assigned_to holds a full name or a username (review_assign / start_work): match a unique one
+    by_name = {}
+    for u in users:
+        by_name.setdefault((u["username"] or "").strip().lower(), []).append(u)
+        if (u["full_name"] or "").strip().lower() != (u["username"] or "").strip().lower():
+            by_name.setdefault((u["full_name"] or "").strip().lower(), []).append(u)
+    w, args = _where(f, "t.repair_started_at")
+    for t in conn.execute(
+            "SELECT t.assigned_to, t.repair_started_at, t.repair_done_at FROM mnt_tickets t "
+            "LEFT JOIN mnt_machines m ON m.id=t.machine_id "
+            "WHERE t.is_active=1 AND t.status IN ('resolved','closed') AND t.assigned_to IS NOT NULL "
+            "AND t.assigned_to<>'' AND t.repair_started_at IS NOT NULL AND t.repair_done_at IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM mnt_labour l WHERE l.ticket_id=t.id)" + w, tuple(args)).fetchall():
+        mins = min(_mins(t["repair_started_at"], t["repair_done_at"]), STALE_HOURS * 60)
+        if mins <= 0:
+            continue
+        who = t["assigned_to"].strip()
+        hit = by_name.get(who.lower(), [])
+        u = hit[0] if len(hit) == 1 else None
+        key = u["id"] if u else "name:" + who.lower()
+        d = out.setdefault(key, {"user_id": u["id"] if u else None, "username": u["username"] if u else None,
+                                 "name": (u["full_name"] or u["username"]) if u else who,
+                                 "tickets": 0, "minutes": 0, "est_min": 0, "est_tickets": 0})
+        d["tickets"] += 1
+        d["minutes"] += mins
+        d["est_min"] += mins
+        d["est_tickets"] += 1
+    rows = sorted(out.values(), key=lambda d: (-d["minutes"], (d["name"] or "").lower()))[:int(limit)]
+    for d in rows:
+        d["avg_min"] = round(d["minutes"] / d["tickets"], 1) if d["tickets"] else 0
+    return rows
+
+
+# --------------------------------------------------------------------------
+# technician time typed by a supervisor (the technician has no phone at the machine)
+# --------------------------------------------------------------------------
+MANUAL_MAX_MIN = 720
+
+
+def technicians(conn):
+    """Active users who hold maint_technician by their role or an extra grant (not via '*')."""
+    from app.security import user_permissions
+    return [{"id": r["id"], "username": r["username"], "name": r["full_name"] or r["username"]}
+            for r in conn.execute("SELECT id, username, full_name, role, extra_perms FROM users "
+                                  "WHERE is_active=1 ORDER BY full_name, username").fetchall()
+            if "maint_technician" in user_permissions(dict(r))]
+
+
+def _post_labour_cost(conn, ticket_id, minutes, user, ip):
+    """Labour cost straight onto the ticket (minutes < 0 reverses), as repair_proof does."""
+    rate = svc.wf.num(conn, "labour_rate_per_hour")
+    if rate > 0 and minutes:
+        conn.execute("UPDATE mnt_tickets SET cost=COALESCE(cost,0)+? WHERE id=?",
+                     (round(minutes / 60.0 * rate, 2), ticket_id))
+        svc.audit(conn, user, "labour_cost", "ticket", ticket_id, None,
+                  f"{minutes / 60.0:.2f}h x {rate} (manual)", ip=ip)
+
+
+def _charged_at_finish(t, started_at):
+    """finish_work charges sessions started at/after the last finish, while the ticket can
+    still be finished; any other manual entry gets its cost posted when it is typed."""
+    return (t["status"] in OPEN_TICKET_STATUSES and t["status"] != "testing"
+            and started_at >= (t["repair_done_at"] or ""))
+
+
+def manual_entries(conn, ticket_id):
+    return [dict(r) for r in conn.execute(
+        "SELECT l.id, l.user_id, l.username, l.started_at, l.minutes, l.note, l.added_by, u.full_name "
+        "FROM mnt_labour l LEFT JOIN users u ON u.id=l.user_id "
+        "WHERE l.ticket_id=? AND l.source='manual' ORDER BY l.started_at DESC, l.id DESC",
+        (ticket_id,)).fetchall()]
+
+
+def add_manual_time(ticket_id, tech_id, minutes, day, note, user, ip=None):
+    """-> (labour_id, err). Minutes 1..720 on a day from a year ago to today (Cairo may be
+    a day ahead of UTC); counted in the ticket's labour_min and in tech_time."""
+    if (tid := _as_ticket_id(ticket_id)) is None or not (user or {}).get("id"):
+        return None, "bad_ticket_id"
+    try:
+        mins = int(str(minutes).strip())
+    except (TypeError, ValueError):
+        return None, "bad_minutes"
+    if not 1 <= mins <= MANUAL_MAX_MIN:
+        return None, "bad_minutes"
+    try:
+        d = datetime.strptime(str(day or "").strip(), "%Y-%m-%d")
+    except ValueError:
+        return None, "bad_date"
+    today = datetime.now(timezone.utc).replace(tzinfo=None)
+    if not today - timedelta(days=366) <= d <= today + timedelta(days=1):
+        return None, "bad_date"
+    conn = get_db()
+    try:
+        t = _ticket(conn, tid)
+        if not t or not t["is_active"]:
+            return None, "ticket_not_found"
+        if t["status"] not in SCREEN_STATUSES:
+            return None, "wrong_status"
+        tech = next((x for x in technicians(conn) if x["id"] == _as_ticket_id(tech_id)), None)
+        if not tech:
+            return None, "bad_technician"
+        start = d.strftime(_TS)
+        paid = not _charged_at_finish(t, start)
+        cur = conn.execute(
+            "INSERT INTO mnt_labour (ticket_id,user_id,username,started_at,ended_at,minutes,end_reason,"
+            "source,note,added_by,created_at) VALUES (?,?,?,?,?,?,?,'manual',?,?,?)",
+            (tid, tech["id"], tech["username"], start, (d + timedelta(minutes=mins)).strftime(_TS), mins,
+             "manual_paid" if paid else "manual", (note or "").strip()[:300] or None, user["id"], _now()))
+        if paid:
+            _post_labour_cost(conn, tid, mins, user, ip)
+        conn.execute("UPDATE mnt_tickets SET labour_min=? WHERE id=?", (_labour_total(conn, tid), tid))
+        svc.audit(conn, user, "labour_manual_add", "ticket", tid, None,
+                  "%s %d min %s" % (tech["username"], mins, d.strftime("%Y-%m-%d")), ip=ip)
+        conn.commit()
+        return cur.lastrowid, ""
+    finally:
+        conn.close()
+
+
+def delete_manual_time(labour_id, ticket_id, user, ip=None):
+    """Only the user who typed a manual entry may delete it. -> (ok, err)"""
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT * FROM mnt_labour WHERE id=? AND ticket_id=? AND source='manual'",
+                         (_as_ticket_id(labour_id), _as_ticket_id(ticket_id))).fetchone()
+        if not r:
+            return False, "not_found"
+        if r["added_by"] != (user or {}).get("id"):
+            return False, "not_yours"
+        t = _ticket(conn, r["ticket_id"])
+        # its cost was posted when typed, or by the first finish after it was typed
+        # shortcut: reversed at today's rate; if the rate changed since, the difference stays
+        if r["end_reason"] == "manual_paid" or (t["repair_done_at"] or "") >= (r["created_at"] or "~"):
+            _post_labour_cost(conn, r["ticket_id"], -(r["minutes"] or 0), user, ip)
+        conn.execute("DELETE FROM mnt_labour WHERE id=?", (r["id"],))
+        conn.execute("UPDATE mnt_tickets SET labour_min=? WHERE id=?",
+                     (_labour_total(conn, r["ticket_id"]), r["ticket_id"]))
+        svc.audit(conn, user, "labour_manual_delete", "ticket", r["ticket_id"],
+                  "%s %s min" % (r["username"], r["minutes"]), None, ip=ip)
+        conn.commit()
+        return True, ""
+    finally:
+        conn.close()
+
+
+# --------------------------------------------------------------------------
+# the factory's own fault codes: Excel/CSV import + export, codes from history
+# --------------------------------------------------------------------------
+FC_COLS = ("kind", "code", "group", "name_en", "name_ar", "name_tr", "active", "terminal_fault")
+FC_REQUIRED = ("kind", "code", "group", "name_en")
+FC_IMPORT_MAX = 2000
+_FC_CODE = re.compile(r"[a-z0-9_]{2,40}")
+_TERM = re.compile(r"\d{1,9}")
+_YES = ("", "1", "yes", "y", "true", "on", "نعم", "evet")
+_NO = ("0", "no", "n", "false", "off", "لا", "hayır", "hayir")
+# Error key -> English. The page shows the mf.* translation; the English is the fallback.
+FCI_MSG = {
+    "mf.fci_no_header": "No header row with: kind, code, group, name_en",
+    "mf.fci_too_many": "Too many rows (max 2000)",
+    "mf.fci_empty": "No rows to import",
+    "mf.fci_bad_kind": "kind must be symptom or cause",
+    "mf.fci_bad_code": "code: 2-40 small letters, numbers or _",
+    "mf.fci_dup_code": "This code is twice in the file",
+    "mf.fci_kind_change": "This code exists with the other kind",
+    "mf.fci_bad_group": "group is not a known category",
+    "mf.fci_no_name": "name_en is empty",
+    "mf.fci_bad_active": "active must be 1 or 0",
+    "mf.fci_bad_terminal": "terminal_fault must be a number, symptoms only",
+    "mf.fci_dup_terminal": "This terminal fault number is on another code",
+}
+
+
+def export_fault_codes(conn):
+    """Every code as FC_COLS dicts (what import_fault_codes reads back)."""
+    return [{"kind": r["kind"], "code": r["code"], "group": r["grp"] or "", "name_en": r["name_en"] or "",
+             "name_ar": r["name_ar"] or "", "name_tr": r["name_tr"] or "",
+             "active": 1 if r["is_active"] else 0, "terminal_fault": r["ext_key"] or ""}
+            for r in conn.execute("SELECT * FROM mnt_fault_codes ORDER BY kind DESC, sort, id").fetchall()]
+
+
+def _fci_err(errors, row, key, val=""):
+    errors.append({"row": row, "key": key, "en": FCI_MSG[key], "val": str(val)[:60]})
+
+
+def import_fault_codes(conn, rows, user=None, ip=None):
+    """Grid from app.tabular.read_grid -> (summary, errors). Upserts by code, never deletes.
+    Any error -> nothing is written (every row is checked before the first write)."""
+    errors = []
+    hdr_i = next((i for i, r in enumerate(rows) if any((c or "").strip() for c in r)), None)
+    col = {}
+    if hdr_i is not None:
+        for j, h in enumerate(rows[hdr_i]):
+            col.setdefault((h or "").strip().lower(), j)
+    if hdr_i is None or any(h not in col for h in FC_REQUIRED):
+        _fci_err(errors, (hdr_i or 0) + 1, "mf.fci_no_header")
+        return None, errors
+    has_term = "terminal_fault" in col
+    data = [(i + 1, r) for i, r in enumerate(rows[hdr_i + 1:], start=hdr_i + 1)
+            if any((c or "").strip() for c in r)]
+    if len(data) > FC_IMPORT_MAX:
+        _fci_err(errors, len(rows), "mf.fci_too_many", len(data))
+        return None, errors
+    if not data:
+        _fci_err(errors, hdr_i + 1, "mf.fci_empty")
+        return None, errors
+    have = {r["code"]: r for r in conn.execute("SELECT * FROM mnt_fault_codes").fetchall()}
+    terms = {c: r["ext_key"] for c, r in have.items() if r["ext_key"]}   # code -> terminal no after import
+    parsed, seen = [], set()
+    for n, r in data:
+        def cell(h):
+            j = col.get(h)
+            return (r[j] or "").strip() if j is not None and j < len(r) else ""
+        kind, code, grp = cell("kind").lower(), cell("code").lower(), cell("group").lower()
+        bad = len(errors)
+        if kind not in ("symptom", "cause"):
+            _fci_err(errors, n, "mf.fci_bad_kind", kind)
+        if not _FC_CODE.fullmatch(code):
+            _fci_err(errors, n, "mf.fci_bad_code", code)
+        elif code in seen:
+            _fci_err(errors, n, "mf.fci_dup_code", code)
+        elif code in have and kind in ("symptom", "cause") and have[code]["kind"] != kind:
+            _fci_err(errors, n, "mf.fci_kind_change", code)
+        seen.add(code)
+        if kind in ("symptom", "cause") and grp not in (ISSUE_CATEGORIES if kind == "symptom" else ROOT_CAUSES):
+            _fci_err(errors, n, "mf.fci_bad_group", grp)
+        if not cell("name_en"):
+            _fci_err(errors, n, "mf.fci_no_name")
+        act = cell("active").lower()
+        if act not in _YES and act not in _NO:
+            _fci_err(errors, n, "mf.fci_bad_active", act)
+        term = cell("terminal_fault")
+        if term and (not _TERM.fullmatch(term) or kind != "symptom"):
+            _fci_err(errors, n, "mf.fci_bad_terminal", term)
+        if len(errors) > bad:
+            continue
+        if has_term:
+            term = str(int(term)) if term else None
+            if term:
+                terms[code] = term
+            else:
+                terms.pop(code, None)
+        parsed.append((n, {"code": code, "kind": kind, "grp": grp, "name_en": cell("name_en")[:80],
+                           "name_ar": cell("name_ar")[:80] or None, "name_tr": cell("name_tr")[:80] or None,
+                           "is_active": 0 if act in _NO else 1,
+                           "ext_key": term if has_term else (have[code]["ext_key"] if code in have else None)}))
+        for h, k in (("name_ar", "name_ar"), ("name_tr", "name_tr"), ("active", "is_active")):
+            if h not in col and code in have:   # a column left out of the file keeps what is saved
+                parsed[-1][1][k] = have[code][k]
+    owners = {}
+    for c, t in terms.items():
+        owners.setdefault(t, []).append(c)
+    for n, p in parsed:
+        if p["ext_key"] and len(owners.get(p["ext_key"], ())) > 1:
+            _fci_err(errors, n, "mf.fci_dup_terminal", p["ext_key"])
+    if errors:
+        return None, errors
+    added = updated = same = 0
+    keys = ("grp", "name_en", "name_ar", "name_tr", "is_active", "ext_key")
+    for _n, p in parsed:
+        old = have.get(p["code"])
+        if old is None:
+            conn.execute("INSERT INTO mnt_fault_codes (code,kind,grp,name_en,name_ar,name_tr,sort,is_active,"
+                         "ext_key,created_at) VALUES (?,?,?,?,?,?,100,?,?,?)",
+                         (p["code"], p["kind"], p["grp"], p["name_en"], p["name_ar"], p["name_tr"],
+                          p["is_active"], p["ext_key"], _now()))
+            added += 1
+        elif any((old[k] if old[k] != "" else None) != p[k] for k in keys):
+            conn.execute("UPDATE mnt_fault_codes SET grp=?, name_en=?, name_ar=?, name_tr=?, is_active=?, "
+                         "ext_key=? WHERE id=?", tuple(p[k] for k in keys) + (old["id"],))
+            updated += 1
+        else:
+            same += 1
+    summary = {"added": added, "updated": updated, "same": same}
+    svc.audit(conn, user, "fault_code_import", "fault_code", 0, None,
+              "+%d ~%d =%d" % (added, updated, same), ip=ip)
+    conn.commit()
+    return summary, []
+
+
+_AR = re.compile(r"[؀-ۿ]")
+
+
+def _title(desc):
+    """A ticket description -> its short 'title': first line, before ' - ' / ' (TC Terminal'."""
+    lines = (desc or "").strip().splitlines()
+    t = (lines[0] if lines else "").split(" (TC Terminal", 1)[0].split(" - ", 1)[0]
+    return re.sub(r"\s+", " ", t).strip(" .,:;-")[:60]
+
+
+def history_titles(conn, limit=12, scan=5000):
+    """Most frequent titles of tickets with no fault code yet, each with a suggested new code.
+    shortcut: reads only the newest `scan` tickets; enough to show habits, not an all-time count."""
+    have = conn.execute("SELECT code, name_en, name_ar, name_tr FROM mnt_fault_codes").fetchall()
+    codes = {r["code"] for r in have}
+    known = {(r[k] or "").strip().lower() for r in have for k in ("name_en", "name_ar", "name_tr")}
+    counts = {}
+    for r in conn.execute("SELECT issue_category, description FROM mnt_tickets WHERE fault_code_id IS NULL "
+                          "AND is_active=1 ORDER BY id DESC LIMIT ?", (int(scan),)).fetchall():
+        title = _title(r["description"])
+        if len(title) < 3 or title.lower() in known:
+            continue
+        cat = r["issue_category"] if r["issue_category"] in ISSUE_CATEGORIES else "other"
+        d = counts.setdefault((cat, title.lower()), {"category": cat, "title": title, "n": 0})
+        d["n"] += 1
+    out = sorted(counts.values(), key=lambda d: (-d["n"], d["title"].lower()))[:limit]
+    for d in out:
+        ar = bool(_AR.search(d["title"]))
+        slug = "" if ar else re.sub(r"[^a-z0-9]+", "_", d["title"].lower()).strip("_")[:40]
+        d.update(code=slug if _FC_CODE.fullmatch(slug) and slug not in codes else "",
+                 name_en="" if ar else d["title"], name_ar=d["title"] if ar else "")
+    return out
