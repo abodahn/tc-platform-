@@ -126,9 +126,50 @@ def _user_of_employee(conn, emp_id):
     return r["id"] if r else None
 
 
+def _req_memo(name):
+    """A per-GET-request dict (None outside a request or on a write request). Kept on the request
+    itself, not flask.g: g outlives one request when an app context is already pushed (tests)."""
+    from flask import has_request_context, request
+    if not has_request_context() or request.method != "GET":
+        return None
+    return request.environ.setdefault("tc." + name, {})
+
+
 def _employee_of_user(conn, uid):
+    memo = _req_memo("_hrm_emp_of")   # the sidebar and /my-work ask this many times per page
+    if memo is not None and uid in memo:
+        return memo[uid]
     r = conn.execute("SELECT e.id " + _LINK + "AND u.id=? ORDER BY e.id LIMIT 1", (uid,)).fetchone()
-    return r["id"] if r else None
+    eid = r["id"] if r else None
+    if memo is not None:
+        memo[uid] = eid
+    return eid
+
+
+def nav_facts(conn, user):
+    """Sidebar facts about the signed-in employee in ONE query, once per request: their employee
+    id, whether anyone reports to them (any / not deleted) and whether they head a dept/section."""
+    none = {"emp": None, "reports": False, "live_reports": False, "head": False}
+    uid = (user or {}).get("id")
+    if not uid or not user.get("hrm_link_verified"):   # _LINK needs a verified link: nothing to ask
+        return none
+    memo = _req_memo("_hrm_nav_facts")
+    if memo is not None and uid in memo:
+        return memo[uid]
+    r = conn.execute(
+        "SELECT e.id AS emp, "
+        "EXISTS (SELECT 1 FROM prob_employees x WHERE x.manager_employee_id=e.id) AS rep, "
+        "EXISTS (SELECT 1 FROM prob_employees x WHERE x.manager_employee_id=e.id "
+        "AND COALESCE(x.is_deleted,0)=0) AS live, "
+        "(EXISTS (SELECT 1 FROM hrm_departments d WHERE d.head_employee_id=e.id) OR "
+        "EXISTS (SELECT 1 FROM hrm_sections s WHERE s.head_employee_id=e.id)) AS head "
+        + _LINK + "AND u.id=? ORDER BY e.id LIMIT 1", (uid,)).fetchone()
+    out = none if not r else {"emp": r["emp"], "reports": bool(r["rep"]),
+                              "live_reports": bool(r["live"]), "head": bool(r["head"])}
+    if memo is not None:
+        memo[uid] = out
+        _req_memo("_hrm_emp_of")[uid] = out["emp"]
+    return out
 
 
 def _subject_employee(inst, ctx):
@@ -521,6 +562,9 @@ def pending_for(user):
     """Open tasks this user may act on now (own, role, or by delegation) — the same
     rules as act(), so a decision on my own case never shows up as mine to sign, and
     no step of a case about me reaches me through my role (requester / subject / self)."""
+    memo = _req_memo("_hrm_pending")   # /my-work asks twice (inbox + onboarding lane)
+    if memo is not None and user["id"] in memo:
+        return [dict(t) for t in memo[user["id"]]]
     conn = get_db()
     try:
         dl = _delegators(conn, user["id"])
@@ -530,11 +574,18 @@ def pending_for(user):
                             "ORDER BY t.due_at, t.id", tuple(ids)).fetchall()
         keep = []
         for r in rows:
+            # cheap authority check first (no queries; a superset of the final answer), so the
+            # subject/blocked lookups below run only for tasks this user could act on at all
+            if not _may_act(conn, r, user, (), dl)[0]:
+                continue
             ctx = json.loads(r["context_json"] or "{}")
             blocked = _blocked(conn, r, ctx) if r["kind"] == "decision" else set()
             if user["id"] not in blocked and not _own_case_task(conn, r, r, ctx, user)                     and _may_act(conn, r, user, blocked, dl)[0]:
                 keep.append(r)
-        return _with_titles(keep)
+        out = _with_titles(keep)
+        if memo is not None:
+            memo[user["id"]] = out
+        return [dict(t) for t in out]
     except Exception:
         conn.rollback()
         return []

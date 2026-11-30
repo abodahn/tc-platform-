@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS hrm_training_requests (
     wf_instance_id INTEGER, requested_by INTEGER, decided_at TEXT, decision_reason TEXT,
     enrolment_id INTEGER, completed_at TEXT, created_at TEXT, updated_at TEXT
 );
-CREATE INDEX IF NOT EXISTS ix_hrm_treq_emp ON hrm_training_requests(employee_id, status);
+CREATE INDEX IF NOT EXISTS ix_hrm_trainreq_emp ON hrm_training_requests(employee_id, status);
 
 CREATE TABLE IF NOT EXISTS hrm_training_needs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

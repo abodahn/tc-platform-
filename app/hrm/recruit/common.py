@@ -368,13 +368,15 @@ def nav_hidden(user):
         return ()
     rv, ov = can(user, RV), can(user, OV)
     mgr = False
-    conn = get_db()
-    try:
-        mgr = is_line_manager(conn, user)
-    except Exception:
-        conn.rollback()
-    finally:
-        conn.close()
+    if not (rv and ov):          # both keys are hidden anyway when the user has both views
+        conn = get_db()
+        try:
+            f = wf.nav_facts(conn, user)
+            mgr = f["reports"] or f["head"]
+        except Exception:
+            conn.rollback()
+        finally:
+            conn.close()
     if rv or not mgr:
         out.append("hrm_rec_mine")
     if ov or not mgr:

@@ -26,7 +26,7 @@ DESK_PEOPLE = ("hrm_core_view", "hrm_core_manage", "hrm_changes_view", "hrm_chan
                "hrm_changes_approve", "hrm_exit_view", "hrm_exit_manage", "ppl_view")
 DESK_TIME = ("hrm_time_view",)
 DESK_PAY = _PAY
-DESK_HIRING = ("hrm_recruit_view", "hrm_onboard_view", "prob_hr_review", "prob_reports", "prob_admin")
+DESK_HIRING = ("hrm_recruit_view", "hrm_onboard_view", "prob_evaluate", "prob_hr_review", "prob_reports", "prob_admin")
 DESK_GROWTH = _PERF + _LEARN + _COMP + _BEN + _EXP
 DESK_REL = tuple(HC.G_PERMISSIONS) + ("hrm_engage_view", "hrm_travel_view", "hrm_travel_manage")
 DESK_SETUP = ("hrm_analytics_view", "hrm_exec_view", "hrm_admin_manage", "hrm_core_manage")

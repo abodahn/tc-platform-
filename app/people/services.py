@@ -398,9 +398,17 @@ def leave_days(from_date, to_date):
 # --- lane B (HR time & leave): the balance lives in hrm_leave_ledger; ppl_leave_balance
 # is the derived copy app.hrm.time.ledger rewrites after every entry.
 def _balance_row(conn, employee_id, leave_type, year):
-    """The derived (employee, type, year) row, from the ledger only. A year with no entry is 0:
-    entitlement comes from the HR-confirmed accrual run (/hr/time/leave-admin), never a default."""
+    """The derived (employee, type, year) row, from the ledger. Until HR confirms a leave rule for
+    this type, a year with no entry gets the legacy /people default as a labelled accrual (what
+    /people granted before the HR module); afterwards entitlement comes only from the accrual run."""
     from app.hrm.time import ledger as _lg
+    from .constants import DEFAULT_ENTITLEMENT
+    dflt = DEFAULT_ENTITLEMENT.get(leave_type, 0)
+    if dflt > 0 and not _lg.year_summary(conn, employee_id, leave_type, int(year))["entries"] \
+            and not conn.execute("SELECT 1 FROM hrm_leave_rules WHERE leave_type=? AND status='confirmed' "
+                                 "LIMIT 1", (leave_type,)).fetchone():
+        _lg.entry(conn, employee_id, leave_type, "accrual", str(dflt), f"{int(year)}-01-01",
+                  f"legacy_default:{int(year)}", "people")
     _lg.sync_ppl(conn, employee_id, leave_type, int(year))
     return dict(conn.execute("SELECT * FROM ppl_leave_balance WHERE employee_id=? AND leave_type=? AND year=?",
                              (employee_id, leave_type, int(year))).fetchone())
