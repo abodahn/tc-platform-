@@ -13,9 +13,11 @@ the record page's own permission test (default skip, force sends, label has no
 title, sharing grants no access); TC_CHAT=0; scope-locked roles; user text is
 stored verbatim and rendered escaped; global search and /my-work; photos and
 files (bytes decide the type, size limits, only members who could see the
-message fetch them, delete wipes the bytes, TC_CHAT_FILES=0); reply_to (same
-thread, visible to the sender, quote hidden from later joiners); the read map
-behind the seen ticks.
+message fetch them, delete wipes the bytes and the name, TC_CHAT_FILES=0 also closes
+stored files, the thumbnail is made on the server, a byte quota per day, no
+file name in the shared bell); reply_to (same thread, visible to the sender,
+quote hidden from later joiners, huge ids ignored); the read map behind the
+seen ticks (disabled members left out, names included); the schema upgrade.
 """
 import json
 import os
@@ -428,6 +430,7 @@ def run():
         chk("/chat 404", A.get("/chat").status_code == 404)
         chk("/chat/unread 404", A.get("/chat/unread").status_code == 404)
         chk("POST /chat/start 404", A.post("/chat/start", json={"to": ["bob"]}, headers=H).status_code == 404)
+        chk("/chat/f + thumb 404", A.get("/chat/f/1").status_code == 404 and A.get("/chat/f/1/thumb").status_code == 404)
         html = A.get("/my-work").get_data(as_text=True)
         chk("no button, no script, no menu link", 'id="chatBtn"' not in html and "js/chat.js" not in html
             and 'href="/chat"' not in html)
@@ -458,6 +461,22 @@ def run():
     with zipfile.ZipFile(zb, "w") as z:
         z.writestr("word/document.xml", "<x/>")
     DOCX = zb.getvalue()
+    from PIL import Image as _Im
+
+    def pic(color, size, fmt):
+        b = io.BytesIO()
+        _Im.new("RGB", size, color).save(b, fmt)
+        return b.getvalue()
+
+    def look(raw):   # (format, size, centre pixel)
+        im = _Im.open(io.BytesIO(raw))
+        return im.format, im.size, im.convert("RGB").getpixel((im.width // 2, im.height // 2))
+
+    def red(px):
+        return px[0] > 150 and px[1] < 90 and px[2] < 90
+
+    REDJ = pic((220, 0, 0), (900, 1200), "JPEG")
+    GREENP = pic((0, 200, 0), (300, 300), "PNG")
 
     def up(cl, tid, name, raw, thumb=None, ctype="text/html", hdr=True, **form):
         data = {"file": (io.BytesIO(raw), name, ctype)}
@@ -468,20 +487,24 @@ def run():
                        content_type="multipart/form-data")
 
     chat._VIEWING.clear()
-    r = up(P, gid, "IMG 1.png", JPG, thumb=PNG, w=1600, h=1200, caption="  the line  ")
+    r = up(P, gid, "IMG 1.png", REDJ, thumb=GREENP, w=10, h=10, caption="  the line  ")
     j = r.get_json()
     chk("photo upload: 200 + the message", r.status_code == 200 and j["message"]["kind"] == "file", j)
     img = (j.get("message") or {}).get("file") or {}
     img_mid = j.get("id")
-    chk("message.file: id, kind image, name follows the bytes (.jpg), size, w/h",
-        img.get("kind") == "image" and img.get("name") == "IMG 1.jpg" and img.get("size") == len(JPG)
-        and img.get("w") == 1600 and img.get("h") == 1200, img)
+    chk("message.file: id, kind image, name follows the bytes (.jpg), size, w/h read from the photo",
+        img.get("kind") == "image" and img.get("name") == "IMG 1.jpg" and img.get("size") == len(REDJ)
+        and img.get("w") == 900 and img.get("h") == 1200, img)
     chk("caption is the message text", j["message"]["body"] == "the line", j["message"])
     row = q("SELECT * FROM chat_files WHERE id=?", img.get("id"))
     row = row[0] if row else {}
     chk("stored in the DB as base64; type from the bytes, not the claimed text/html",
-        base64.b64decode(row.get("content_b64") or "") == JPG and row.get("content_type") == "image/jpeg"
-        and base64.b64decode(row.get("thumb_b64") or "") == PNG and row.get("message_id") == img_mid, row)
+        base64.b64decode(row.get("content_b64") or "") == REDJ and row.get("content_type") == "image/jpeg"
+        and row.get("message_id") == img_mid, {k: str(v)[:60] for k, v in row.items()})
+    th = look(base64.b64decode(row.get("thumb_b64") or ""))
+    chk("thumbnail made on the server from the photo (the sent green one is ignored)",
+        th[0] == "JPEG" and max(th[1]) == 360 and red(th[2]), th)
+    chk("no file row left without its message", not q("SELECT id FROM chat_files WHERE message_id=0"))
     chk("bell row says Photo (no caption)", q("SELECT message FROM notifications WHERE module='chat' "
                                              "AND target_user='g06' AND ext_key=?", "chat:%d" % gid)[0]["message"] == "Photo")
     c = get_db()
@@ -499,12 +522,31 @@ def run():
     r = up(P, gid, "report.pdf", PDF)
     pdf = r.get_json()["message"]["file"] if r.status_code == 200 else {}
     chk("PDF upload ok", r.status_code == 200 and pdf.get("kind") == "file" and pdf.get("name") == "report.pdf", r.get_json())
+    bell = q("SELECT message FROM notifications WHERE module='chat' AND target_user='g06' AND ext_key=?", "chat:%d" % gid)
+    chk("bell row for a document: 'File' in the reader's language, never its name",
+        [b["message"] for b in bell] == ["\u0645\u0644\u0641"], bell)
     chk("PDF stored as application/pdf", q("SELECT content_type FROM chat_files WHERE id=?", pdf.get("id"))[0]["content_type"]
         == "application/pdf")
     for name, raw in (("plan.docx", DOCX), ("old.xls", OLE), ("old.doc", OLE), ("list.csv", b"a,b\r\n1,2\r\n"),
                       ("\u062a\u0642\u0631\u064a\u0631.pdf", PDF)):
         r = up(P, pdm, name, raw)
         chk("upload accepted: " + name, r.status_code == 200 and r.get_json()["message"]["file"]["name"] == name, r.get_json())
+    ar_fid = q("SELECT id FROM chat_files WHERE filename=?", "\u062a\u0642\u0631\u064a\u0631.pdf")[0]["id"]
+    r = T.get("/chat/f/%d" % ar_fid)
+    chk("Arabic name download: RFC 5987 filename*", r.status_code == 200 and
+        "filename*=UTF-8''%D8%AA%D9%82%D8%B1%D9%8A%D8%B1.pdf" in r.headers.get("Content-Disposition", ""),
+        r.headers.get("Content-Disposition"))
+    GIF = b"GIF89a" + b"\0" * 100
+    WEBP = b"RIFF\0\0\0\0WEBPVP8 " + b"\0" * 100
+    for n, raw, want in (("g.gif", GIF, "g.gif"), ("w.webp", WEBP, "w.webp"), ("x.exe", JPG, "x.jpg"),
+                         ("x.html", PNG, "x.png")):
+        r = up(T, pdm, n, raw)
+        chk("a picture by its bytes: %s -> %s" % (n, want),
+            r.status_code == 200 and r.get_json()["message"]["file"]["name"] == want, r.get_json())
+    r = up(T, pdm, "t.pdf", PDF, thumb=REDJ)
+    chk("no thumbnail for a document (a sent one is ignored)",
+        r.status_code == 200 and q("SELECT thumb_b64 FROM chat_files WHERE id=?",
+                                   r.get_json()["message"]["file"]["id"])[0]["thumb_b64"] is None)
     long_name = "n" * 300 + ".pdf"
     r = up(P, pdm, "../../etc/" + long_name, PDF)
     nm = r.get_json()["message"]["file"]["name"] if r.status_code == 200 else ""
@@ -525,10 +567,10 @@ def run():
     chk("photo over 2 MB: 413 too_large", r.status_code == 413 and r.get_json()["error"] == "too_large", r.get_json())
     r = up(P, pdm, "big.pdf", PDF + b"x" * (8 * 1024 * 1024))
     chk("file over 8 MB: 413 too_large", r.status_code == 413 and r.get_json()["error"] == "too_large", r.get_json())
-    r = up(P, pdm, "ok.jpg", JPG, thumb=JPG + b"\0" * (200 * 1024))
-    chk("thumbnail over 200 KB: 413 too_large", r.status_code == 413 and r.get_json()["error"] == "too_large", r.get_json())
     r = up(P, pdm, "ok.jpg", JPG, thumb=PDF)
-    chk("a thumbnail that is not a picture: bad_type", r.status_code == 400 and r.get_json()["error"] == "bad_type", r.get_json())
+    chk("a sent thumbnail is ignored; a photo Pillow cannot read gets none",
+        r.status_code == 200 and q("SELECT thumb_b64 FROM chat_files WHERE id=?",
+                                   r.get_json()["message"]["file"]["id"])[0]["thumb_b64"] is None, r.get_json())
     r = P.post("/chat/t/%d/upload" % pdm, data=b"x" * (9 * 1024 * 1024), headers=H, content_type="application/octet-stream")
     chk("a body far over the limit: 413", r.status_code == 413, r.status_code)
     r = up(P, gid, "a.jpg", JPG, hdr=False)
@@ -539,12 +581,20 @@ def run():
     fid, pid = img["id"], pdf["id"]
     r = Q.get("/chat/f/%d?inline=1" % fid)
     chk("member: photo inline, real type, nosniff, private cache",
-        r.status_code == 200 and r.mimetype == "image/jpeg" and r.data == JPG
+        r.status_code == 200 and r.mimetype == "image/jpeg" and r.data == REDJ
         and r.headers.get("X-Content-Type-Options") == "nosniff" and "private" in r.headers.get("Cache-Control", ""),
         (r.status_code, r.mimetype, dict(r.headers)))
     r = Q.get("/chat/f/%d/thumb" % fid)
-    chk("member: thumbnail", r.status_code == 200 and r.data == PNG and r.mimetype == "image/png"
-        and "private" in r.headers.get("Cache-Control", ""), (r.status_code, r.mimetype))
+    chk("member: thumbnail (the server's red one)", r.status_code == 200 and r.mimetype == "image/jpeg"
+        and red(look(r.data)[2]) and "private" in r.headers.get("Cache-Control", ""), (r.status_code, r.mimetype))
+    c = get_db()
+    try:
+        fr = chat.file_for(c, fid, "g06", "thumb_b64")
+    finally:
+        c.close()
+    chk("the thumb path never reads the photo's base64", "content_b64" not in fr and fr["data"] == row["thumb_b64"],
+        sorted(fr))
+    chk("PDF inline: application/pdf", Q.get("/chat/f/%d?inline=1" % pid).mimetype == "application/pdf")
     r = Q.get("/chat/f/%d" % pid)
     chk("member: a document downloads", r.status_code == 200 and "attachment" in r.headers.get("Content-Disposition", ""),
         dict(r.headers))
@@ -560,16 +610,26 @@ def run():
     r = up(P, gid, "new.jpg", JPG)
     new_fid = r.get_json()["message"]["file"]["id"]
     chk("... but a photo posted after joining opens", S.get("/chat/f/%d?inline=1" % new_fid).status_code == 200)
+    r = S.get("/chat/f/%d/thumb" % new_fid)
+    chk("no thumbnail made: the thumb route serves the photo", r.status_code == 200 and r.data == JPG
+        and r.mimetype == "image/jpeg" and r.headers.get("X-Content-Type-Options") == "nosniff")
     chk("before leaving: g07 opens it", R.get("/chat/f/%d?inline=1" % fid).status_code == 200)
     R.post("/chat/t/%d/leave" % gid, headers=H)
     chk("after leaving: 404", R.get("/chat/f/%d?inline=1" % fid).status_code == 404)
+    chk("after leaving: thumb 404", R.get("/chat/f/%d/thumb" % fid).status_code == 404)
+    chk("a member who left cannot upload", up(R, gid, "a.jpg", JPG).status_code == 404)
 
 
+    rq = Q.post("/chat/t/%d/send" % gid, json={"body": "re", "reply_to": img_mid}, headers=H).get_json()["id"]
     r = Q.post("/chat/t/%d/m/%d/delete" % (gid, img_mid), headers=H)
     chk("someone else's photo: 403", r.status_code == 403)
     P.post("/chat/t/%d/m/%d/delete" % (gid, img_mid), headers=H)
-    row = q("SELECT content_b64, thumb_b64 FROM chat_files WHERE id=?", fid)[0]
-    chk("deleting the message wipes the bytes", row["content_b64"] == "" and row["thumb_b64"] is None, row)
+    row = q("SELECT content_b64, thumb_b64, filename FROM chat_files WHERE id=?", fid)[0]
+    chk("deleting the message wipes the bytes and the name",
+        row["content_b64"] == "" and row["thumb_b64"] is None and row["filename"] == "", row)
+    jj = [m for m in Q.get("/chat/t/%d/older?before=999999" % gid).get_json()["messages"] if m["id"] == rq]
+    chk("quote of a deleted photo: no name, no kind",
+        jj and jj[0]["reply"] == {"id": img_mid, "name": "", "text": "", "deleted": True, "file": None}, jj)
     chk("... and the file is 404 for everyone", Q.get("/chat/f/%d?inline=1" % fid).status_code == 404
         and P.get("/chat/f/%d/thumb" % fid).status_code == 404)
     msg = [m for m in Q.get("/chat/t/%d/older?before=999999" % gid).get_json()["messages"] if m["id"] == img_mid]
@@ -578,12 +638,17 @@ def run():
     os.environ["TC_CHAT_FILES"] = "0"
     try:
         chk("TC_CHAT_FILES=0: upload 404", up(P, gid, "a.jpg", JPG).status_code == 404)
+        chk("TC_CHAT_FILES=0: stored files and thumbs 404 too", Q.get("/chat/f/%d?inline=1" % pid).status_code == 404
+            and S.get("/chat/f/%d/thumb" % new_fid).status_code == 404)
+        ms = Q.get("/chat/t/%d/older?before=999999" % gid).get_json()["messages"]
+        chk("TC_CHAT_FILES=0: no file cards", any(m["kind"] == "file" for m in ms) and all(m["file"] is None for m in ms))
         page = P.get("/chat/t/%d" % gid).get_data(as_text=True)
         chk("TC_CHAT_FILES=0: no paperclip, data.files false", 'id="chatClip"' not in page and '"files": false' in page)
     finally:
         os.environ.pop("TC_CHAT_FILES", None)
     page = P.get("/chat/t/%d" % gid).get_data(as_text=True)
     chk("back on: paperclip + file input", 'id="chatClip"' in page and 'id="chatFile"' in page)
+    chk("back on: files open again", Q.get("/chat/f/%d?inline=1" % pid).status_code == 200)
 
     print("\n--- 15. reply to a message ------------------------------------------")
     q1 = P.post("/chat/t/%d/send" % gid, json={"body": "where is the " + "long " * 40 + "list?"}, headers=H).get_json()["id"]
@@ -624,6 +689,11 @@ def run():
     P.post("/chat/t/%d/m/%d/delete" % (gid, q1), headers=H)
     jj = [m for m in Q.get("/chat/t/%d/older?before=999999" % gid).get_json()["messages"] if m["id"] == rm["id"]]
     chk("quote of a deleted message: deleted, no text", jj and jj[0]["reply"]["deleted"] and jj[0]["reply"]["text"] == "", jj)
+    dmid2 = P.post("/chat/t/%d/send" % gid, json={"body": "gone"}, headers=H).get_json()["id"]
+    P.post("/chat/t/%d/m/%d/delete" % (gid, dmid2), headers=H)
+    rp = Q.post("/chat/t/%d/send" % gid, json={"body": "re", "reply_to": dmid2}, headers=H).get_json()["message"]["reply"]
+    chk("reply to an already-deleted message: kept, shown as unavailable",
+        rp and rp["id"] == dmid2 and rp["deleted"] is True and rp["text"] == "", rp)
 
     print("\n--- 16. seen ticks (read map) ---------------------------------------")
     last = P.post("/chat/t/%d/send" % pdm, json={"body": "seen?"}, headers=H).get_json()["id"]
@@ -641,6 +711,82 @@ def run():
     chk("page data: reads for the current others (g07 left), names, files on",
         set(pd.get("reads", {})) == {"g06", "g08"} and pd["reads"]["g08"][1] > 0 and pd["reads"]["g06"][1] == 0
         and pd.get("names", {}).get("g08") == "G08 Test" and pd.get("files") is True, {k: pd.get(k) for k in ("reads", "names", "files")})
+
+    print("\n--- 17. upload limits, odd reply ids, file push, schema upgrade -------")
+    U10, U11, U12 = (client_for(u) for u in ("g10", "g11", "g12"))
+    qd = U10.post("/chat/start", json={"to": ["g11"]}, headers=H).get_json()["id"]
+    old_cap = chat.UPLOAD_DAY_MAX
+    chat.UPLOAD_DAY_MAX = 3 * len(PDF)
+    try:
+        codes = [up(U10, qd, "q%d.pdf" % i, PDF).status_code for i in range(3)]
+        r = up(U10, qd, "q3.pdf", PDF)
+        chk("bytes one person uploads in 24 h are capped: 429 quota",
+            codes == [200] * 3 and r.status_code == 429 and r.get_json()["error"] == "quota", (codes, r.get_json()))
+        last_q = max(x["message_id"] for x in q("SELECT message_id FROM chat_files WHERE uploader='g10'"))
+        U10.post("/chat/t/%d/m/%d/delete" % (qd, last_q), headers=H)
+        chk("... deleting one does not give its bytes back", up(U10, qd, "q4.pdf", PDF).status_code == 429)
+        chk("... someone else still uploads", up(U11, qd, "q5.pdf", PDF).status_code == 200)
+    finally:
+        chat.UPLOAD_DAY_MAX = old_cap
+    chk("... and text still sends", U10.post("/chat/t/%d/send" % qd, json={"body": "hi"}, headers=H).status_code == 200)
+    r = up(U11, qd, "c.jpg", JPG, caption="x" * (chat.MAX_TEXT + 1))
+    chk("upload caption too long: 400 too_long", r.status_code == 400 and r.get_json()["error"] == "too_long", r.get_json())
+    for v in (2 ** 70, str(2 ** 70), -2 ** 70, 2 ** 31):
+        r = U11.post("/chat/t/%d/send" % qd, json={"body": "x", "reply_to": v}, headers=H)
+        chk("reply_to %s...: ignored, message sent" % str(v)[:6], r.status_code == 200
+            and q("SELECT reply_to FROM chat_messages WHERE id=?", r.get_json()["id"])[0]["reply_to"] is None, r.status_code)
+    r = up(U11, qd, "o.pdf", PDF, reply_to=str(2 ** 70))
+    chk("upload with a huge reply_to: sent, reply ignored", r.status_code == 200 and r.get_json()["message"]["reply"] is None)
+    rd = U12.post("/chat/start", json={"to": ["g13"]}, headers=H).get_json()["id"]
+    codes = [up(U12, rd, "r%d.jpg" % i, JPG).status_code for i in range(31)]
+    chk("uploads count in the 30 a minute limit", codes[:30] == [200] * 30 and codes[30] == 429, codes)
+
+    G13 = client_for("g13")
+    gg = G13.post("/chat/start", json={"to": ["g14", "g15"]}, headers=H).get_json()["id"]
+    c = get_db()
+    try:
+        c.execute("UPDATE users SET is_active=0 WHERE username='g15'")
+        c.commit()
+        rd_ = G13.get("/chat/t/%d/poll?after=0&v=1" % gg).get_json()["reads"]
+        c.execute("UPDATE users SET is_active=1 WHERE username='g15'")
+        c.commit()
+    finally:
+        c.close()
+    chk("read map: a disabled member is left out (ticks can still turn 'Seen'); each entry has the name",
+        set(rd_) == {"g14"} and rd_["g14"][2] == "G14 Test", rd_)
+
+    if have_push:
+        chat._VIEWING.clear()
+        U16 = client_for("g16")
+        bt = U16.post("/chat/start", json={"to": ["bob"]}, headers=H).get_json()["id"]
+        n0 = len(SENT)
+        up(U16, bt, "pic.jpg", JPG)
+        wait_sent(n0 + 1)
+        up(U16, bt, "plan.pdf", PDF)
+        wait_sent(n0 + 2)
+        bodies = sorted(x[1]["body"] for x in SENT[n0:] if x[1].get("tag") == "tc-chat-%d" % bt)
+        chk("push: 'Photo' for a photo, 'File: name' for a file", bodies == ["File: plan.pdf", "Photo"], bodies)
+        bell = q("SELECT message FROM notifications WHERE module='chat' AND target_user='bob' AND ext_key=?", "chat:%d" % bt)
+        chk("bob's bell: 'File', never the name", [b["message"] for b in bell] == ["File"], bell)
+    chk("no file name in any chat bell row", not q("SELECT id FROM notifications WHERE module='chat' AND "
+                                                    "(message LIKE '%.pdf%' OR message LIKE '%.jpg%')"))
+
+    import sqlite3
+    from app.chat import schema as chat_schema
+    sc = sqlite3.connect(":memory:")
+    sc.execute("CREATE TABLE chat_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id INTEGER NOT NULL, "
+               "sender TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'text', body TEXT, ref_kind TEXT, ref_id INTEGER, "
+               "ref_label TEXT, created_at TEXT, deleted_at TEXT)")
+    sc.execute("INSERT INTO chat_messages (thread_id, sender, body) VALUES (1, 'a', 'old')")
+    sc.commit()
+    chat_schema.ensure_schema(sc)
+    chat_schema.ensure_schema(sc)
+    cols = [r[1] for r in sc.execute("PRAGMA table_info(chat_messages)")]
+    chk("schema upgrade: adds reply_to, keeps rows, new tables + indexes, runs twice",
+        "reply_to" in cols and sc.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0] == 1
+        and sc.execute("SELECT 1 FROM sqlite_master WHERE name='chat_files'").fetchone()
+        and sc.execute("SELECT 1 FROM sqlite_master WHERE name='ix_chat_files_up'").fetchone(), cols)
+    sc.close()
 
     print("\n%d passed, %d failed" % (COUNT["pass"], COUNT["fail"]))
     print("ALL PASS" if OK[0] else "SOME CHECKS FAILED")

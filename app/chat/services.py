@@ -25,7 +25,9 @@ Rules:
   - photos and files (TC_CHAT_FILES=0 hides them) live in chat_files as base64
     (Render has no disk); the BYTES decide the type, never the name or the
     browser's claim; only members who could see the message may fetch them;
-    deleting the message wipes the bytes;
+    the server makes the thumbnail from the photo itself; one person sends at
+    most UPLOAD_DAY_MAX bytes in 24 h; deleting the message wipes the bytes and
+    the name; TC_CHAT_FILES=0 also stops serving the stored ones;
   - a message may answer an earlier one of the same thread (reply_to); a quote
     the reader may not see (posted before they joined) comes back as 'deleted';
   - seen ticks: page + poll carry the other members' last_read_id, the page
@@ -52,7 +54,9 @@ VIEW_SECONDS = 8         # an open, visible thread polls every 2 s
 SHARE_MAX = 20           # people + chats in one share
 IMAGE_MAX = 2 * 1024 * 1024   # a photo after the page has resized it
 FILE_MAX = 8 * 1024 * 1024    # any other file
-THUMB_MAX = 200 * 1024
+THUMB_MAX = 200 * 1024        # old pages still send one; it is ignored
+THUMB_PX = 360
+UPLOAD_DAY_MAX = 100 * 1024 * 1024   # bytes one person may upload in 24 h (deleted files count too)
 NAME_MAX = 200
 QUOTE_LEN = 120
 IMAGE_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
@@ -73,6 +77,7 @@ _TEXT = {
     "new_msg": {"en": "New message", "ar": "رسالة جديدة", "tr": "Yeni mesaj"},
     "photo": {"en": "Photo", "ar": "صورة", "tr": "Fotoğraf"},
     "file": {"en": "File: %s", "ar": "ملف: %s", "tr": "Dosya: %s"},
+    "a_file": {"en": "File", "ar": "ملف", "tr": "Dosya"},
 }
 
 
@@ -324,8 +329,10 @@ def _reply_id(conn, tid, me, value):
         rid = int(value)
     except (TypeError, ValueError):
         return None
+    if not 0 < rid < 2 ** 31:    # SQLite cannot even bind an int above 2**63
+        return None
     row = conn.execute("SELECT id FROM chat_messages WHERE id=? AND thread_id=? AND id>? AND kind<>'system'",
-                       (rid, tid, _from_id(conn, tid, me))).fetchone() if rid > 0 else None
+                       (rid, tid, _from_id(conn, tid, me))).fetchone()
     return rid if row else None
 
 
@@ -380,54 +387,69 @@ def check_file(raw, filename):
     return "file", DOC_TYPES[ext], name
 
 
-def check_thumb(raw):
-    """A thumbnail must be a small jpeg/png/webp; None when not sent."""
-    if not raw:
-        return None
-    from app.services.file_view import sniff
-    if len(raw) > THUMB_MAX:
-        raise ChatError("too_large", 413)
-    if sniff(raw, "", "")[1] not in ("image/jpeg", "image/png", "image/webp"):
-        raise ChatError("bad_type")
-    return raw
-
-
-def _dim(v):
+def _thumb(raw):
+    """(jpeg thumbnail, width, height) made HERE from the photo's own bytes, so the bubble
+    always shows the picture that opens; (None, None, None) when Pillow cannot read it
+    (the thumb route then serves the photo itself, <= IMAGE_MAX)."""
     try:
-        v = int(v)
-    except (TypeError, ValueError):
-        return None
-    return v if 0 < v <= 20000 else None
+        import io
+        from PIL import Image, ImageOps
+        im = Image.open(io.BytesIO(raw))
+        w, h = im.size
+        if w * h > 16_000_000:      # a small file that would unpack huge in the one worker
+            return None, None, None
+        if im.getexif().get(0x0112) in (5, 6, 7, 8):   # EXIF: turned a quarter
+            w, h = h, w
+        im.draft("RGB", (THUMB_PX, THUMB_PX))          # JPEG: decode at a reduced scale
+        im = ImageOps.exif_transpose(im).convert("RGBA")
+        im.thumbnail((THUMB_PX, THUMB_PX))
+        out = Image.new("RGB", im.size, "white")       # transparency turns white, not black
+        out.paste(im, mask=im)
+        buf = io.BytesIO()
+        out.save(buf, "JPEG", quality=70)
+        return buf.getvalue(), w, h
+    except Exception:  # noqa: BLE001 — not a picture Pillow knows: no thumbnail
+        return None, None, None
 
 
-def upload(conn, thread, user, filename, raw, thumb=None, caption=None, reply_to=None, size=(None, None)):
-    """One photo / file as its own message (optional caption). Returns (message id, push job)."""
+def upload(conn, thread, user, filename, raw, caption=None, reply_to=None):
+    """One photo / file as its own message (optional caption). Returns (message id, push job).
+    The file row goes in BEFORE the message: the thread lock _post takes is then held for
+    small statements only, never while MBs of base64 travel to the database."""
     import base64
     me = user["username"]
     kind, mime, name = check_file(raw, filename)
-    thumb = check_thumb(thumb) if kind == "image" else None
     caption = _text(caption, MAX_TEXT, required=False)
     _rate(conn, me)
-    mid = _post(conn, thread["id"], me, "file", caption, (kind, None, name),
-                _reply_id(conn, thread["id"], me, reply_to))
-    w, h = (_dim(size[0]), _dim(size[1])) if kind == "image" else (None, None)
-    conn.execute("INSERT INTO chat_files (thread_id, message_id, uploader, filename, content_type, kind, size, "
-                 "width, height, content_b64, thumb_b64, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                 (thread["id"], mid, me, name, mime, kind, len(raw), w, h,
-                  base64.b64encode(raw).decode("ascii"),
-                  base64.b64encode(thumb).decode("ascii") if thumb else None, utcnow()))
+    used = conn.execute("SELECT COALESCE(SUM(size),0) AS s FROM chat_files WHERE uploader=? AND created_at>=?",
+                        (me, _ago(86400))).fetchone()["s"]
+    if int(used) + len(raw) > UPLOAD_DAY_MAX:
+        raise ChatError("quota", 429)
+    thumb, w, h = _thumb(raw) if kind == "image" else (None, None, None)
+    rid = _reply_id(conn, thread["id"], me, reply_to)
+    fid = conn.execute("INSERT INTO chat_files (thread_id, message_id, uploader, filename, content_type, kind, "
+                       "size, width, height, content_b64, thumb_b64, created_at) VALUES (?,0,?,?,?,?,?,?,?,?,?,?)",
+                       (thread["id"], me, name, mime, kind, len(raw), w, h, base64.b64encode(raw).decode("ascii"),
+                        base64.b64encode(thumb).decode("ascii") if thumb else None, utcnow())).lastrowid
+    mid = _post(conn, thread["id"], me, "file", caption, (kind, None, name), rid)
+    conn.execute("UPDATE chat_files SET message_id=? WHERE id=?", (mid, fid))
     job = _notify(conn, thread, me, "file", caption, name, kind)
     conn.commit()
     return mid, job
 
 
-def file_for(conn, fid, username):
-    """The chat_files row when `username` may fetch it: a current member of its thread
-    who could see the message (not posted before they joined), message not deleted.
+def file_for(conn, fid, username, col="content_b64"):
+    """Metadata + ONE base64 column as 'data' (content_b64 or thumb_b64: never both, a photo
+    is MBs) when `username` may fetch it: a current member of its thread who could see the
+    message (not posted before they joined), message not deleted, files switched on.
     Anyone else: ChatError 404."""
-    row = conn.execute("SELECT f.*, m.deleted_at FROM chat_files f JOIN chat_messages m ON m.id=f.message_id "
-                       "WHERE f.id=?", (fid,)).fetchone()
-    if not row or row["deleted_at"] or not row["content_b64"]:
+    if not files_enabled():
+        raise ChatError("not_found", 404)
+    col = "thumb_b64" if col == "thumb_b64" else "content_b64"
+    row = conn.execute("SELECT f.id, f.thread_id, f.message_id, f.kind, f.filename, f.content_type, f.%s AS data, "
+                       "m.deleted_at FROM chat_files f JOIN chat_messages m ON m.id=f.message_id WHERE f.id=?"
+                       % col, (fid,)).fetchone()
+    if not row or row["deleted_at"]:
         raise ChatError("not_found", 404)
     _t, member = thread_for_member(conn, row["thread_id"], username)
     if row["message_id"] <= (member["from_id"] or 0):
@@ -445,7 +467,7 @@ def delete(conn, thread, user, mid):
     if not row["deleted_at"]:
         conn.execute("UPDATE chat_messages SET deleted_at=?, body='', ref_kind=NULL, ref_id=NULL, "
                      "ref_label=NULL WHERE id=?", (utcnow(), mid))
-        conn.execute("UPDATE chat_files SET content_b64='', thumb_b64=NULL WHERE message_id=?", (mid,))
+        conn.execute("UPDATE chat_files SET content_b64='', thumb_b64=NULL, filename='' WHERE message_id=?", (mid,))
         for u in member_names(conn, thread["id"]):   # nothing unread left: no bell row either
             if not conn.execute("SELECT COUNT(*) AS c " + _UNREAD + " AND m.thread_id=?",
                                 (u, u, thread["id"])).fetchone()["c"]:
@@ -491,7 +513,8 @@ def _view(conn, rows, me):
     if not rows:
         return []
     tid = rows[0]["thread_id"]
-    fmids = [r["id"] for r in rows if r["kind"] == "file" and not r["deleted_at"]]
+    # TC_CHAT_FILES=0: no cards either (the routes 404 the bytes)
+    fmids = [r["id"] for r in rows if r["kind"] == "file" and not r["deleted_at"]] if files_enabled() else []
     files = {f["message_id"]: f for f in conn.execute(
         "SELECT id, message_id, kind, filename, size, width, height FROM chat_files WHERE message_id IN (%s)"
         % _ph(fmids), tuple(fmids)).fetchall()} if fmids else {}
@@ -523,11 +546,14 @@ def _view(conn, rows, me):
 
 
 def reads(conn, tid, me):
-    """{username: [last_read_id, from_id]} of the other current members: the page
-    draws the seen ticks from it (one small query, no per-message work)."""
-    return {r["username"]: [r["last_read_id"] or 0, r["from_id"] or 0] for r in conn.execute(
-        "SELECT username, last_read_id, from_id FROM chat_members WHERE thread_id=? AND left_at IS NULL "
-        "AND username<>?", (tid, me)).fetchall()}
+    """{username: [last_read_id, from_id, name]} of the other current, ACTIVE members (a
+    disabled account never reads again: it would hold the ticks at 'Sent'); the page draws
+    the seen ticks from it, the name covers people added after it loaded. One small query."""
+    return {r["username"]: [r["last_read_id"] or 0, r["from_id"] or 0, r["full_name"] or r["username"]]
+            for r in conn.execute(
+                "SELECT m.username, m.last_read_id, m.from_id, u.full_name FROM chat_members m "
+                "JOIN users u ON u.username=m.username WHERE m.thread_id=? AND m.left_at IS NULL "
+                "AND m.username<>? AND u.is_active=1", (tid, me)).fetchall()}
 
 
 def _from_id(conn, tid, me):
@@ -595,10 +621,14 @@ def _notify(conn, thread, me, kind, body, ref_label, ref_kind=None):
     now, key, link = utcnow(), _bell_key(thread["id"]), "/chat/t/%d" % thread["id"]
     for u, lang in away:
         lang = _lang(lang)
-        # Never the message text: notifications is a shared table (admin reports, alert
-        # channels), so the bell says only "New message" / "Shared PR-7 · Pending" / "Photo" / "File: name".
-        msg = (preview(kind, "", ref_label, lang, ref_kind=ref_kind) if kind in ("share", "file")
-               else _TEXT["new_msg"][lang])
+        # Never the message text or a file name: notifications is a shared table (admin reports,
+        # alert channels), so the bell says only "New message" / "Shared PR-7 · Pending" / "Photo" / "File".
+        if kind == "file":
+            msg = _TEXT["photo" if ref_kind == "image" else "a_file"][lang]
+        elif kind == "share":
+            msg = preview(kind, "", ref_label, lang)
+        else:
+            msg = _TEXT["new_msg"][lang]
         # one row per thread: the old one goes, the new one sits on top.
         # push_claim set: the generic push dispatcher skips it (the chat push below covers it);
         # alerted=1: never mailed / webhooked to the ops alert channel

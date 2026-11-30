@@ -6,9 +6,10 @@
    while hidden); a visible poll also marks the thread read. Each poll brings the
    other members' [last_read_id, from_id] ("reads"): my messages show one tick
    (sent) or two (read by everyone who was in the chat when it was sent).
-   Photos are shrunk on the device before upload (1600 px JPEG + a 360 px
-   thumbnail); each file is its own message, uploaded one after the other with a
-   progress bubble. Every piece of user text goes into the page with
+   Photos are shrunk on the device before upload (1600 px JPEG; the server makes
+   the thumbnail); each file is its own message, uploaded one after the other with
+   a progress bubble. Phones: a long press on a bubble (a photo too) opens Reply /
+   Delete, a swipe replies. Every piece of user text goes into the page with
    textContent; only http(s) links become <a>. */
 (function () {
   "use strict";
@@ -38,6 +39,9 @@
   var byId = {};
   var pending = [];      // uploads not on the server yet: drawn after the list
   var replyTo = null;
+  var LIST = (function () {   // "A, B and C" / "A وB وC" in the page's language
+    try { return new Intl.ListFormat(document.documentElement.lang || "en"); } catch (e) { return null; }
+  })();
 
   /* ------------------------------------------------------------ rendering */
   var URL_RE = /(https?:\/\/[^\s<>"']+)/g;
@@ -104,7 +108,9 @@
     var t = el("span", "chat-card-t");
     var nm = el("b", "", f.name); nm.dir = "auto";
     t.appendChild(nm);
-    t.appendChild(el("small", "muted", fmtSize(f.size)));
+    var sz = el("small", "muted"), num = el("bdi", "", fmtSize(f.size));
+    num.dir = "ltr";   // "1.2 MB", never "MB 1.2" in Arabic
+    sz.appendChild(num); t.appendChild(sz);
     c.appendChild(ic); c.appendChild(t);
     var go = el("span", "chat-card-go"); go.appendChild(icon("download"));
     c.appendChild(go);
@@ -138,6 +144,7 @@
     });
     return { all: all, seen: seen };
   }
+  function joinNames(a) { return LIST ? LIST.format(a) : a.join(", "); }
   function paintTicks() {
     box.querySelectorAll(".chat-msg.mine[data-id]").forEach(function (row) {
       var m = byId[row.getAttribute("data-id")], tk = row.querySelector(".chat-tick");
@@ -150,7 +157,7 @@
       tk.lastChild.textContent = label;
       var sb = row.querySelector(".chat-seen");
       if (sb) sb.textContent = tt("chat.seen_by", "Seen by {n} of {m}").replace("{n}", s.seen.length).replace("{m}", s.all.length)
-        + (s.seen.length ? ": " + s.seen.map(function (u) { return names[u] || u; }).join(", ") : "");
+        + (s.seen.length ? ": " + joinNames(s.seen.map(function (u) { return (reads[u] && reads[u][2]) || names[u] || u; })) : "");
     });
   }
   function msgNode(m, prev) {
@@ -204,7 +211,7 @@
     var b = el("div", "chat-bubble");
     var nm = el("span", "chat-up-name", p.name); nm.dir = "auto";
     var bar = el("progress", "chat-up-bar"); bar.max = 100;
-    var st = el("span", "chat-up-st"); st.setAttribute("role", "status");
+    var st = el("span", "chat-up-st");   // no live region: the percent lives in the bar, not read out
     var acts = el("div", "chat-up-acts");
     var retry = el("button", "", tt("chat.retry", "Try again")); retry.type = "button";
     var cancel = el("button", "", tt("chat.cancel", "Cancel")); cancel.type = "button";
@@ -227,9 +234,9 @@
     p.bar.hidden = failed;
     p.bar.value = p.pct || 0;
     p.st.textContent = failed ? tt("chat.upload_failed", "Not sent") + ". " + C.errText(p.error)
-                              : tt("chat.uploading", "Sending…") + (p.state === "up" ? " " + (p.pct || 0) + "%" : "");
+                              : tt("chat.uploading", "Sending…");
     // a file the server refused for what it is will not pass on a second try
-    p.retry.hidden = !failed || p.error === "too_large" || p.error === "bad_type";
+    p.retry.hidden = !failed || p.error === "too_large" || p.error === "bad_type" || p.error === "quota";
   }
   function render() {
     box.textContent = "";
@@ -269,6 +276,17 @@
     return added;
   }
   function gone(m) { m.deleted = true; m.body = ""; m.ref = null; m.file = null; m.reply = null; }
+  function goneIds(ids) {   // their quotes in other bubbles and an open reply bar go too; true when changed
+    var set = {}, changed = false;
+    ids.forEach(function (id) { set[id] = true; });
+    list.forEach(function (m) {
+      if (m.reply && set[m.reply.id] && !m.reply.deleted) {
+        m.reply = { id: m.reply.id, deleted: true, name: "", text: "", file: null }; changed = true;
+      }
+    });
+    if (replyTo && set[replyTo.id]) { clearReply(); changed = true; }
+    return changed;
+  }
   function poll() {
     if (polling) { again = true; return; }   // asked while one is in flight: run again right after it
     polling = true; again = false;
@@ -284,6 +302,7 @@
           var m = have[id];
           if (m && !m.deleted) { gone(m); changed = true; }
         });
+        if (goneIds(j.deleted || [])) changed = true;
         if (j.last_id > lastId) lastId = j.last_id;
         var ticks = j.reads && JSON.stringify(j.reads) !== JSON.stringify(reads);
         if (ticks) reads = j.reads;
@@ -311,29 +330,39 @@
   }
   function clearReply() { replyTo = null; rBar.hidden = true; }
   document.getElementById("chatReplyX").addEventListener("click", function () { clearReply(); input.focus(); });
-  // touch: swipe a bubble toward the middle of the screen (right, or left in Arabic) to reply
-  var sw = null;
+  // touch: swipe a bubble toward the middle of the screen (right, or left in Arabic) to reply;
+  // hold it still (a photo or file card too: a tap there opens it) for Reply / Delete
+  var sw = null, lp = 0;
   box.addEventListener("touchstart", function (e) {
-    sw = null;
+    sw = null; clearTimeout(lp);
     var row = e.target.closest(".chat-msg[data-id]");
     if (!row || row.classList.contains("is-deleted") || e.touches.length !== 1) return;
     var t = e.touches[0];
     sw = { row: row, b: row.querySelector(".chat-bubble"), x: t.clientX, y: t.clientY, dx: 0, on: false,
            rtl: getComputedStyle(root).direction === "rtl" };
+    lp = setTimeout(function () {
+      if (sw && sw.row === row && !sw.on) { sw.held = true; row.classList.add("acts-on"); }
+    }, 450);
   }, { passive: true });
+  box.addEventListener("contextmenu", function (e) {   // Android's link menu on a long press: ours instead
+    var row = e.target.closest(".chat-msg[data-id]");
+    if (desktop || !row || row.classList.contains("is-deleted") || !e.target.closest("a")) return;
+    e.preventDefault(); row.classList.add("acts-on");
+  });
   box.addEventListener("touchmove", function (e) {
     if (!sw) return;
     var t = e.touches[0], dx = (t.clientX - sw.x) * (sw.rtl ? -1 : 1), dy = t.clientY - sw.y;
     if (!sw.on) {
-      if (Math.abs(dy) > 10) { sw = null; return; }   // a scroll, not a swipe
+      if (Math.abs(dy) > 10) { sw = null; clearTimeout(lp); return; }   // a scroll, not a swipe
       if (dx < 14) return;
       sw.on = true;
     }
     sw.dx = Math.max(0, Math.min(dx, 80));
     sw.b.style.transform = "translateX(" + (sw.rtl ? -sw.dx : sw.dx) + "px)";
   }, { passive: true });
-  function swipeEnd() {
-    var s = sw; sw = null;
+  function swipeEnd(e) {
+    var s = sw; sw = null; clearTimeout(lp);
+    if (s && s.held && e.cancelable) e.preventDefault();   // a long press ends here: no click on the photo link
     if (!s || !s.on) return;
     s.b.style.transform = "";
     if (s.dx >= 56) setReply(byId[s.row.getAttribute("data-id")]);
@@ -373,12 +402,11 @@
     var f = p.file;
     if (!p.img) { p.blob = f; p.fname = f.name; return Promise.resolve(); }
     return decode(f).then(function (src) {
-      return Promise.all([draw(src, 1600, 0.82), draw(src, 360, 0.7)]).then(function (r) {
+      return draw(src, 1600, 0.82).then(function (r) {
         if (src.close) src.close();
         var gif = /gif$/i.test(f.type) && f.size <= IMG_MAX;   // keep a small GIF moving
-        p.blob = gif ? f : r[0].blob;
+        p.blob = gif ? f : r.blob;
         p.fname = gif ? f.name : f.name.replace(/\.[^.]*$/, "") + ".jpg";
-        p.thumb = r[1].blob; p.w = r[0].w; p.h = r[0].h;
       });
     }).catch(function () {   // cannot draw it here: send it as it is when small enough
       if (f.size <= IMG_MAX) { p.blob = f; p.fname = f.name; } else p.error = "too_large";
@@ -396,8 +424,6 @@
       p.state = "up"; p.pct = 0; paintPending(p);
       var fd = new FormData();
       fd.append("file", p.blob, p.fname);
-      if (p.thumb) fd.append("thumb", p.thumb, "thumb.jpg");
-      if (p.w) { fd.append("w", p.w); fd.append("h", p.h); }
       if (p.caption) fd.append("caption", p.caption);
       if (p.reply) fd.append("reply_to", p.reply);
       var x = new XMLHttpRequest();
@@ -502,7 +528,7 @@
     api("POST", BASE + "/m/" + m.id + "/delete", {}).then(function (j) {
       if (!j.ok) { C.toast(C.errText(j.error), "error"); return; }
       gone(m);
-      if (replyTo === m) clearReply();
+      goneIds([m.id]);
       render();
     });
   }

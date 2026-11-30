@@ -562,6 +562,7 @@
   "chat.err.too_large": "Dosya çok büyük. Fotoğraf en fazla 2 MB, dosya en fazla 8 MB.",
   "chat.err.bad_type": "Bu dosya gönderilemez. Fotoğraf, PDF, Excel, Word veya CSV gönderin.",
   "chat.err.five": "Bir seferde en fazla 5 dosya.",
+  "chat.err.quota": "Bugün çok fazla dosya gönderdiniz. Daha sonra tekrar deneyin.",
   "chat.sent": "Gönderildi",
   "chat.seen": "Görüldü",
   "chat.seen_by": "{m} kişiden {n} kişi gördü",

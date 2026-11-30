@@ -167,18 +167,17 @@ def send(tid):
 @bp.route("/t/<int:tid>/upload", methods=["POST"])
 @login_required
 def upload(tid):
-    """multipart: file, thumb (photos), caption, reply_to, w, h -> {ok, id, message}."""
+    """multipart: file, caption, reply_to -> {ok, id, message} (thumbnail + size made here)."""
     if not chat.files_enabled():
         abort(404)
     conn = get_db()
     try:
         t, _m = chat.thread_for_member(conn, tid, _me())   # non-members: 404 before anything else
-        f, th = request.files.get("file"), request.files.get("thumb")
+        f = request.files.get("file")
         if not f:
             raise ChatError("bad_type")
         mid, job = chat.upload(conn, t, current_user(), f.filename, f.read(chat.FILE_MAX + 1),
-                               th.read(chat.THUMB_MAX + 1) if th else None, request.form.get("caption"),
-                               request.form.get("reply_to"), (request.form.get("w"), request.form.get("h")))
+                               request.form.get("caption"), request.form.get("reply_to"))
         msg = chat._view(conn, conn.execute("SELECT * FROM chat_messages WHERE id=?", (mid,)).fetchall(), _me())
     finally:
         conn.close()
@@ -186,10 +185,10 @@ def upload(tid):
     return jsonify(ok=True, id=mid, message=msg[0] if msg else None)
 
 
-def _file(fid):
+def _file(fid, col="content_b64"):
     conn = get_db()
     try:
-        return chat.file_for(conn, fid, _me())
+        return chat.file_for(conn, fid, _me(), col)
     finally:
         conn.close()
 
@@ -201,7 +200,7 @@ def file(fid):
     ?inline=1 raw only for real images / PDFs (never SVG / HTML), else a download."""
     from app.services.file_view import file_response
     f = _file(fid)
-    resp = make_response(file_response(base64.b64decode(f["content_b64"]), f["content_type"], f["filename"]))
+    resp = make_response(file_response(base64.b64decode(f["data"]), f["content_type"], f["filename"]))
     resp.headers["X-Content-Type-Options"] = "nosniff"
     if "no-store" not in (resp.headers.get("Cache-Control") or ""):
         resp.headers["Cache-Control"] = "private, no-store"
@@ -212,10 +211,10 @@ def file(fid):
 @login_required
 def thumb(fid):
     from app.services.file_view import sniff
-    f = _file(fid)
+    f = _file(fid, "thumb_b64")
     if f["kind"] != "image":
         abort(404)
-    raw = base64.b64decode(f["thumb_b64"] or f["content_b64"])
+    raw = base64.b64decode(f["data"] or _file(fid)["data"])   # no thumbnail: the photo itself (<= 2 MB)
     resp = send_file(io.BytesIO(raw), mimetype=sniff(raw, "", "")[1] or "application/octet-stream")
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Cache-Control"] = "private, max-age=86400"

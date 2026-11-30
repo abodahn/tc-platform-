@@ -212,7 +212,8 @@ def run():
         chk("every chat.* key used is in " + lang, not miss, miss)
     new = ("chat.attach", "chat.photo", "chat.file_n", "chat.uploading", "chat.retry", "chat.cancel",
            "chat.upload_failed", "chat.err.too_large", "chat.err.bad_type", "chat.err.five", "chat.sent",
-           "chat.seen", "chat.seen_by", "chat.reply", "chat.reply_cancel", "chat.not_loaded", "chat.unavailable")
+           "chat.seen", "chat.seen_by", "chat.reply", "chat.reply_cancel", "chat.not_loaded", "chat.unavailable",
+           "chat.err.quota")
     chk("photo / tick / reply keys in en, ar, tr", all((d.get(k) or "").strip() for d in dicts.values() for k in new)
         and all("{n}" in d["chat.seen_by"] and "{m}" in d["chat.seen_by"] and "{n}" in d["chat.file_n"] for d in dicts.values()))
 
@@ -227,6 +228,20 @@ def run():
         if node:
             p = subprocess.run([node, "--check", str(ROOT / "app/static/js" / js)], capture_output=True, text=True)
             chk(js + ": node --check", p.returncode == 0, p.stderr)
+    src = (ROOT / "app/static/js/chat-thread.js").read_text(encoding="utf-8")
+    m = re.search(r"function seenBy\(m\) \{.*?\n  \}", src, re.S)
+    chk("chat-thread.js: seenBy found", m)
+    if node and m:   # d joined AT message 10 (from_id 10): it never saw it
+        prog = ("var reads = {a: [10, 0], b: [5, 0], c: [20, 12], d: [30, 10]};\n" + m.group(0)
+                + "\nconsole.log(JSON.stringify(seenBy({id: 10})));")
+        p = subprocess.run([node, "-e", prog], capture_output=True, text=True)
+        chk("seen ticks: only people there when it was sent count; read = last_read_id >= id",
+            p.stdout.strip() == '{"all":["a","b"],"seen":["a"]}', p.stdout + p.stderr)
+    chk("upload status is not a live region (no percent read out)", 'chat-up-st"); st.setAttribute("role"' not in src)
+    chk("phones: a long press opens Reply / Delete (a photo too)", "contextmenu" in src and "s.held" in src)
+    css = (ROOT / "app/static/css/app.css").read_text(encoding="utf-8")
+    rules = re.findall(r"\.chat-(?:quote|reply)[^{]*\{[^}]*\}", css)
+    chk("quote + reply bar: no coloured side stripe", rules and not any("border-inline-start" in r for r in rules))
 
     print("\n%d passed, %d failed" % (COUNT["pass"], COUNT["fail"]))
     print("ALL PASS" if OK[0] else "SOME CHECKS FAILED")

@@ -65,6 +65,7 @@
       case "too_large": return tt("chat.err.too_large", "That file is too big. Photos up to 2 MB, files up to 8 MB.");
       case "bad_type": return tt("chat.err.bad_type", "This file cannot be sent. Send a photo, PDF, Excel, Word or CSV file.");
       case "slow_down": return tt("chat.err.slow", "You are sending too fast. Wait a minute and try again.");
+      case "quota": return tt("chat.err.quota", "You sent a lot of files today. Try again later.");
       case "network": return tt("chat.err.network", "No connection. Check the Wi-Fi and try again.");
       case "not_found": return tt("chat.err.gone", "This chat is not available any more.");
       default: return tt("chat.err.generic", "That did not work. Please try again.");

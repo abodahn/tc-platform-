@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS chat_files (
     created_at   TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_chat_files_msg ON chat_files(message_id);
+CREATE INDEX IF NOT EXISTS ix_chat_files_up ON chat_files(uploader, created_at);
 """
 
 

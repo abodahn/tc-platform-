@@ -562,6 +562,7 @@
   "chat.err.too_large": "That file is too big. Photos up to 2 MB, files up to 8 MB.",
   "chat.err.bad_type": "This file cannot be sent. Send a photo, PDF, Excel, Word or CSV file.",
   "chat.err.five": "Up to 5 files at a time.",
+  "chat.err.quota": "You sent a lot of files today. Try again later.",
   "chat.sent": "Sent",
   "chat.seen": "Seen",
   "chat.seen_by": "Seen by {n} of {m}",
