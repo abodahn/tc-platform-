@@ -39,6 +39,7 @@ NAV = [
     {"section": "nav.g_home", "items": [
         ("command_center", "nav.command_center", "grid", "main.dashboard", "view_dashboard"),
         ("my_work", "nav.my_work", "check", "main.my_work", "open_module"),
+        ("calls", "nav.calls", "phone", "calls.history", "open_module"),
         ("launcher", "nav.launcher", "apps", "main.launcher", "open_module"),
     ]},
 

@@ -291,6 +291,9 @@ def create_app():
     app.register_blueprint(people_bp)
     # /api/lookup — type-ahead sources behind the searchable dropdowns.
     app.register_blueprint(lookup_bp)
+    # /calls — in-app voice / video calls (TC_CALLS=0 turns it off)
+    from app.calls.routes import bp as calls_bp
+    app.register_blueprint(calls_bp)
 
     # /push — Web Push device registration. The dispatcher thread starts on the
     # first real request of each worker process, not here: gunicorn --preload runs

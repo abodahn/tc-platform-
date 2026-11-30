@@ -98,10 +98,10 @@ def visible_where(user, alias="notifications"):
     # alerts only — the bell, the count, the feed, /my-work and mark-read alike.
     from app.proc_scope import is_procurement_only
     if user and is_procurement_only(user):
-        sql += f" AND {alias}.module = 'procurement'"
+        sql += f" AND {alias}.module IN ('procurement', 'calls')"   # calls: missed-call rows
     scope = system_scope(user) if user else None
     if scope is not None:
-        keys = sorted(scope)
+        keys = sorted(set(scope) | {"calls"})
         inside = f" OR {alias}.module IN ({','.join('?' * len(keys))})" if keys else ""
         sql += f" AND (COALESCE({alias}.module, '') = ''{inside})"
         params += keys

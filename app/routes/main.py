@@ -107,7 +107,9 @@ def _brand_logo_file():
 # goes through main/sso (self-gated). Feature blueprints are bounced. `api` and
 # `garamento` stay open so the global header polling / assistant widget keep
 # working on the pages they CAN see.
-_SCOPE_OK_BLUEPRINTS = {None, "main", "auth", "sso", "accounts", "api", "garamento", "push", "passkey"}
+# `calls` too: factory staff on a scope-locked role must answer and make calls.
+_SCOPE_OK_BLUEPRINTS = {None, "main", "auth", "sso", "accounts", "api", "garamento", "push", "passkey",
+                        "calls"}
 
 
 @bp.before_app_request
@@ -172,6 +174,10 @@ def inject_globals():
         from app.maintenance.preorders import can_review as _pp_review
         if not _pp_review(user):   # nav perm is maint_approve; the page also needs maint_manage
             _hide += ("maint_preorders",)
+        from app.calls.services import allowed as _calls_ok
+        calls_on = _calls_ok(user)
+        if not calls_on:
+            _hide += ("calls",)
         from app import proc_scope
         _only = proc_scope.NAV_KEYS if proc_scope.is_procurement_only(user) else None
         for section in NAV:
@@ -198,6 +204,8 @@ def inject_globals():
         "app_name": "TC Platform",
         "app_subtitle": "Unified Digital Operations, IT, AI & Business Control Center",
         "brand_logo": _brand_logo_file(),
+        # base.html: phone button + calls.js only when on and signed in
+        "calls_on": bool(user) and calls_on,
     }
 
 
@@ -1365,7 +1373,7 @@ def my_work():
             "my_prs": [], "my_wait": {}, "my_track": {}, "my_prs_action": [], "my_tickets": [], "my_pm": [], "alerts": [],
             "cmp_caps": [], "cmp_expiring": [], "late_milestones": [],
             "recv_queue": [], "store_issue": [], "po_queue": [],
-            "stuck_postings": [], "pay_queue": [], "rev_queue": []}
+            "stuck_postings": [], "pay_queue": [], "rev_queue": [], "missed_calls": []}
 
     if user_has_permission(user, "wh_approve"):
         try:
@@ -1583,6 +1591,16 @@ def my_work():
                      + len(data["rev_queue"])
                      + (1 if data.get("preorders_n") else 0)
                      + len(data.get("agr_queue") or []))
+    from app.calls import services as _calls
+    if _calls.allowed(user):
+        try:
+            conn = get_db()
+            try:
+                data["missed_calls"] = _calls.missed_for(conn, user["username"])
+            finally:
+                conn.close()
+        except Exception:
+            pass
     return render_template("my_work.html", user=user, total_actions=total_actions,
                            active="my_work", today=_date.today().isoformat(),
                            leave=_leave_state(user), **data)
