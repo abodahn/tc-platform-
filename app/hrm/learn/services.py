@@ -190,8 +190,8 @@ def course_save(form, user, cid=None):
     if (str(form.get("pass_score") or "").strip() and pass_score is None) or \
             (str(form.get("cert_valid_months") or "").strip() and months is None):
         return False, "hrm.learn.err.number"
-    hours = K.days(form.get("duration_hours")) if str(form.get("duration_hours") or "").strip() else None
     try:
+        hours = K.days(form.get("duration_hours")) if str(form.get("duration_hours") or "").strip() else None
         cost = RC.money_in(form.get("cost"))
     except ValueError:
         return False, "hrm.learn.err.number"

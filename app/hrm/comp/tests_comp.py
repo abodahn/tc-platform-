@@ -84,6 +84,16 @@ def run():
         from app.db import get_db
         from app.hrm import contracts as k, workflow as wf
         from app.hrm.comp import services as C
+        from app.hrm.comp import common as _cc
+        for _junk in ("NaN", "abc"):
+            try:
+                _cc.pct_in(_junk)
+                _r = "accepted"
+            except _cc.Err:
+                _r = "form error"
+            except Exception as e:  # noqa: BLE001
+                _r = repr(e)
+            check(f"pct_in({_junk!r}) is a form error, never a 500 (QA crawl)", _r == "form error", _r)
 
         c = get_db()
         c.execute("INSERT INTO hrm_grades (code, name_en, level, active) VALUES ('G1','Grade one',1,1)")

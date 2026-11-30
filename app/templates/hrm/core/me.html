@@ -11,7 +11,7 @@
     <div class="sub">{% if emp %}{{ emp.employee_code }}{% if emp.dept %} · {{ emp.dept }}{% endif %}{% if emp.job %} · {{ emp.job }}{% endif %}{% else %}<span data-i18n="hrm.core.me.not_linked">Your account is not linked to an employee record yet. HR links it after checking your employee code.</span>{% endif %}</div>
   </div>
   <div class="flex gap wrap">
-    {% if pending %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm.approvals') }}"><span data-i18n="hrm.core.me.waiting">Waiting for me</span> <span class="badge-count">{{ pending }}</span></a>{% endif %}
+    {% if pending %}<a class="btn btn-primary btn-sm" style="position:relative" href="{{ url_for('hrm.approvals') }}"><span data-i18n="hrm.core.me.waiting">Waiting for me</span> <span class="badge-count">{{ pending }}</span></a>{% endif %}
     <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.me', easy='0' if easy else '1') }}" data-i18n="{{ 'hrm.core.me.easy_off' if easy else 'hrm.core.me.easy_on' }}">{{ 'Full view' if easy else 'Easy Mode' }}</a>
   </div>
 </div>

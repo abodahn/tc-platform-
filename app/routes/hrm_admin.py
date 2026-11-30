@@ -46,8 +46,8 @@ def matrix():
     for p in procs:
         p["has_title"] = f"hrm.proc.{p['key']}" in en
         for s in p["steps"]:
-            k = pfx.get(p["key"], "") + s["key"]
-            s["label_key"] = k if p["key"] in pfx and k in en else None
+            k = pfx.get(p["key"], f"hrm.wf.step.{p['key']}.") + s["key"]
+            s["label_key"] = k if k in en else None
     return render_template("hrm/admin/matrix.html", procs=procs, knobs={k: rows.get(k) for k in AD.ROUTING},
                            meta=AD.META, labels=AD.LABELS, today_iso=AD.today().isoformat(), history=[c for c in AD.changes(limit=200) if c["key"] in AD.ROUTING][:30],
                            can_manage=user_has_permission(user, AD.MANAGE), active="hrm_adm_matrix")

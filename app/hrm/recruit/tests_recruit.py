@@ -296,7 +296,10 @@ def run():
         check("same national ID refused (one file per person)",
               rs.create_candidate({"full_name": "Other", "national_id": "2950101-1234567"}, U("rd.rec"))[1]
               == "duplicate_nid")
-        ok2, err, dups = rs.create_candidate({"full_name": "Demo A twin", "email": "A@example.test"}, U("rd.rec"))
+        check("non-numeric years of experience is a form error, not a 500 (QA crawl)",
+              rs.create_candidate({"full_name": "Demo Exp", "experience_years": "3 years"}, U("rd.rec"))[:2]
+              == (False, "bad_number"))
+        ok2, err, dups =rs.create_candidate({"full_name": "Demo A twin", "email": "A@example.test"}, U("rd.rec"))
         check("shared email only warns (possible_duplicate)", not ok2 and err == "possible_duplicate"
               and dups and dups[0]["on_email"])
         check("'create anyway' after the warning", rs.create_candidate(

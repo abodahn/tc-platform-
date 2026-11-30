@@ -43,7 +43,7 @@
 {% endmacro %}
 
 {# lane I: trv_travel step labels added to the map below #}
-{% macro step_key(process_key) %}{{ {'p21_employee_file': 'hrm.core.step.', 'p24_job_change': 'hrm.chg.step.', 'p25_exit': 'hrm.exit.step.', 'trv_travel': 'hrm.trv.step.'}.get(process_key, 'hrm.core.step.') }}{% endmacro %}
+{% macro step_key(process_key) %}{{ {'p21_employee_file': 'hrm.core.step.', 'p24_job_change': 'hrm.chg.step.', 'p25_exit': 'hrm.exit.step.', 'trv_travel': 'hrm.trv.step.'}.get(process_key, 'hrm.wf.step.' ~ process_key ~ '.') }}{% endmacro %}
 
 {% macro status(prefix, value) %}<span class="tag" data-i18n="{{ prefix }}{{ value }}">{{ (value or '—')|replace('_', ' ')|capitalize }}</span>{% endmacro %}
 

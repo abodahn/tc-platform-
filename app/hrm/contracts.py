@@ -17,7 +17,7 @@ Conventions (all functions):
 """
 import json
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from app.db import utcnow
 
@@ -27,17 +27,32 @@ LEAVE_KINDS = ("accrual", "taken", "adjust", "payout")
 EVENT_KINDS = ("hired", "activated", "changed", "exited")
 
 
+class BadNumber(ValueError, InvalidOperation):
+    """Typed garbage ("3 years", "NaN"): a ValueError for form handlers, still an InvalidOperation
+    for callers that already catch that, so a bad form value is a form error and never a 500."""
+
+
+def _quant(v, q):
+    try:
+        d = Decimal(str(v)).quantize(q, rounding=ROUND_HALF_UP)
+    except InvalidOperation:
+        raise BadNumber(str(v)[:40]) from None
+    if not d.is_finite():
+        raise BadNumber(str(v)[:40])
+    return d
+
+
 def money(v):
     """Decimal from str/int/Decimal, 0.01 ROUND_HALF_UP. Floats are refused."""
     if isinstance(v, float):
         raise TypeError("money must not be float")
-    return Decimal(str(v)).quantize(CENT, rounding=ROUND_HALF_UP)
+    return _quant(v, CENT)
 
 
 def days(v):
     if isinstance(v, float):
         raise TypeError("days must not be float")
-    return Decimal(str(v if v not in (None, "") else 0)).quantize(DAY, rounding=ROUND_HALF_UP)
+    return _quant(v if v not in (None, "") else 0, DAY)
 
 
 def _d(v):

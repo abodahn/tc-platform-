@@ -58,6 +58,10 @@ def run():
         cm.post(f"/hr/compliance/audits/{aid}/checklist", data=dict(D, standard="1"))
         check("adding it twice does not duplicate", q1("SELECT COUNT(*) AS n FROM hrm_cmpl_checklist WHERE audit_id=?", aid)["n"] == n)
         cm.post(f"/hr/compliance/audits/{aid}/checklist", data=dict(D, area="social", item="Demo dormitory check"))
+        cm.post(f"/hr/compliance/audits/{aid}/checklist", data=dict(D, area="Buyer CoC", item="Demo buyer item"))
+        page = cm.get(f"/hr/compliance/audits/{aid}").get_data(as_text=True)
+        check("a free-text area is shown as text, never as a raw i18n key (QA crawl)",
+              "hrm.cmpl.area.Buyer" not in page and "Buyer CoC" in page and 'data-i18n="hrm.cmpl.area.social"' in page)
         it = q1("SELECT id FROM hrm_cmpl_checklist WHERE item='std:fire_exits_clear' AND audit_id=?", aid)["id"]
         cm.post(f"/hr/compliance/checklist/{it}", data=dict(D, result="non_compliant", note="Exit 3 blocked by cartons (demo)",
                                                            raise_finding="1", severity="major"))

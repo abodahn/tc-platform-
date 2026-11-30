@@ -61,7 +61,7 @@ def pct_in(v, code="hrm.comp.err.pct", lo=Decimal("-100"), hi=Decimal("1000")):
         p = Decimal(s).quantize(Decimal("0.01"))
     except InvalidOperation:
         raise Err(code)
-    if not lo <= p <= hi:
+    if not p.is_finite() or not lo <= p <= hi:      # NaN first: comparing NaN raises
         raise Err(code)
     return p
 

@@ -203,6 +203,9 @@ def run():
               == "hrm.learn.err.url")
         check("negative cost refused", L.course_save(dict(base, url="https://lms.example.test/s", cost="-5"),
                                                      U("ln.trn"))[1] == "hrm.learn.err.number")
+        check("typed hours ('3 hours') are a form error, not a 500 (QA crawl)",
+              L.course_save(dict(base, url="https://lms.example.test/s", duration_hours="3 hours"),
+                            U("ln.trn"))[1] == "hrm.learn.err.number")
         ok, c_online = L.course_save(dict(base, url="https://lms.example.test/s", pass_score="70",
                                           cert_valid_months="12", cost="150.5"), U("ln.trn"))
         check("online course saved, cost as Decimal text", ok and q1("SELECT cost FROM hrm_courses WHERE id=?",

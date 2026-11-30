@@ -684,9 +684,9 @@ def find_duplicates(conn, email=None, mobile=None, nid=None, exclude_id=None):
 def _cand_vals(form, user):
     try:
         exp = str(c.k.days(form.get("experience_years") or 0)) if form.get("experience_years") else None
-        sal = c.money_in(form.get("salary_expectation")) if c.can(user, c.AMOUNTS) else None
-    except ValueError:
-        raise
+    except (ArithmeticError, ValueError):      # decimal.InvalidOperation is an ArithmeticError: "3 years" was a 500
+        raise ValueError("bad_number")
+    sal = c.money_in(form.get("salary_expectation")) if c.can(user, c.AMOUNTS) else None
     birth = form.get("birth_date") or None
     if birth and not c.as_date(birth):
         raise ValueError("bad_date")

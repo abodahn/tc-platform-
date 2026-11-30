@@ -383,6 +383,11 @@ def run():
                         and any(p.startswith("hrm_") for p in v["perms"])}
         check("only factory_manager / ceo among existing roles hold hrm_* (their HR approvals)",
               old_with_hrm == {"factory_manager", "ceo"}, old_with_hrm)
+        import json as _json
+        _dicts = [_json.loads((Path(__file__).resolve().parents[1] / "static" / "i18n" / f"{l}.json").read_text(encoding="utf-8"))
+                  for l in ("en", "ar", "tr")]
+        _miss = [k for k in PROCESSES for d in _dicts if f"hrm.proc.{k}" not in d]
+        check("every process has an hrm.proc title in en/ar/tr (inbox, /hr/me, matrix)", not _miss, _miss)
         check("every hrm permission is registered", all(p in sec.PERMISSIONS for p in
                                                         sum((v["perms"] for v in R.values()), []) if p != "*"))
         check("an employee link grants hrm_self", sec.user_has_permission(U("ht.req"), "hrm_self")
@@ -403,6 +408,7 @@ def run():
         html = r.get_data(as_text=True)
         # lanes E-J made every remaining area live, so no card is left "coming in phase N" for HR
         check("hub links live areas", "/hr/approvals" in html and "/hr/perf" in html and "/hr/reports" in html)
+        check("a live hub card carries no 'Phase N' tag", 'data-i18n="hrm.hub.phase"' not in html)
         check("nav shows HR for an HR user", 'data-i18n="nav.hrm_hub"' in html)
         r = plain.get("/hr/")
         # a plain account is procurement-only (proc_scope), so it is bounced rather than shown a 403
@@ -479,6 +485,16 @@ def _contracts(app, e1, e2):
         k.set_salary(c, e1, "allow_transport", 300, "2026-01-01", source="import")
         k.set_salary(c, e1, "basic", "5500.005", "2026-07-01", change_id=7, source="change")
         c.commit()
+        from decimal import InvalidOperation
+        for junk in ("3 years", "NaN", "Infinity"):
+            try:
+                k.days(junk)
+                bad = None
+            except Exception as e:  # noqa: BLE001
+                bad = e
+            check(f"days({junk!r}) raises a ValueError that is still an InvalidOperation (QA crawl)",
+                  isinstance(bad, ValueError) and isinstance(bad, InvalidOperation), repr(bad))
+        check("money() still parses a plain amount", k.money("12.345") == D("12.35"))
         check("salary_on before the raise", k.salary_on(c, e1, "2026-06-30")["basic"]["amount"] == D("5000.00"))
         s = k.salary_on(c, e1, date(2026, 7, 1))
         check("salary_on after the raise, ROUND_HALF_UP", s["basic"]["amount"] == D("5500.01"), s)

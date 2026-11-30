@@ -34,7 +34,7 @@
     <div class="sub" data-i18n="hrm.hub.sub">Every HR area in one place. Areas still being built show the phase they arrive in.</div>
   </div>
   <div class="flex gap center">
-    <a class="btn btn-primary btn-sm" href="{{ url_for('hrm.approvals') }}">
+    <a class="btn btn-primary btn-sm" style="position:relative" href="{{ url_for('hrm.approvals') }}">
       <span data-i18n="hrm.hub.open_inbox">Open approvals</span>{% if pending %} <span class="badge-count">{{ pending }}</span>{% endif %}</a>
   </div>
 </div>
@@ -48,7 +48,7 @@
   <div class="app-card{{ '' if live else ' soon' }}">
     <div class="ac-top">
       <div class="ac-icon"><svg class="ico" style="width:24px;height:24px"><use href="#i-{{ c.icon }}"></use></svg></div>
-      {% if c.phase %}<span class="tag"><span data-i18n="hrm.hub.phase">Phase</span> {{ c.phase }}</span>{% endif %}
+      {% if c.phase and not live %}<span class="tag"><span data-i18n="hrm.hub.phase">Phase</span> {{ c.phase }}</span>{% endif %}
     </div>
     <h3 data-i18n="hrm.sec.{{ c.key }}">{{ EN[c.key][0] }}</h3>
     <div class="ac-desc" data-i18n="hrm.sec.{{ c.key }}_desc">{{ EN[c.key][1] }}</div>

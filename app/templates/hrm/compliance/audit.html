@@ -36,7 +36,7 @@
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.cmpl.checklist">Labour and safety checklist</h3><span class="badge-count">{{ b.checklist|length }}</span></div><div class="panel-pad">
   {% for it in b.checklist %}
   <div class="hra-act">
-    <div class="flex gap wrap center">{% if it.area %}<span class="tag" data-i18n="hrm.cmpl.area.{{ it.area }}">{{ it.area }}</span>{% endif %}<b>{{ item_label(it) }}</b>
+    <div class="flex gap wrap center">{% if it.area in ('social', 'hs', 'environment', 'management') %}<span class="tag" data-i18n="hrm.cmpl.area.{{ it.area }}">{{ it.area }}</span>{% elif it.area %}<span class="tag">{{ it.area }}</span>{% endif %}<b>{{ item_label(it) }}</b>
       <span class="tag" data-i18n="hrm.cmpl.res.{{ it.result }}">{{ it.result|replace('_', ' ') }}</span>
       {% if it.finding_id %}<span class="tag" data-i18n="hrm.cmpl.finding_raised">Finding raised</span>{% endif %}
       {% if it.checked_by %}<span class="muted">{{ it.checked_by }} · {{ it.checked_at|lt }}</span>{% endif %}</div>
