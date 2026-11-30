@@ -3,7 +3,8 @@
 {% block head %}{% include "maintenance/_mobile.html" %}{% endblock %}
 {% block content %}
 <div class="page-head"><div><div class="eyebrow" data-i18n="nav.maintenance">Maintenance</div>
-  <h1 data-i18n="nav.maint_settings">Settings / Master Data</h1></div></div>
+  <h1 data-i18n="nav.maint_settings">Settings / Master Data</h1></div>
+  <a class="btn btn-ghost" style="min-height:48px" href="{{ url_for('maintenance.fault_codes') }}"><svg class="ico"><use href="#i-wrench"></use></svg><span data-i18n="mf.fc_title">Fault codes</span></a></div>
 
 <div class="grid cols-3">
   <div class="kpi"><div class="kval" data-count="{{ counts.machines }}">0</div><div class="klabel" data-i18n="nav.maint_machines">Machines</div></div>

@@ -51,7 +51,12 @@
         const val = codes[0].rawValue || '';
         stop = true;
         if (stream) stream.getTracks().forEach(t => t.stop());
-        // QR encodes a full platform URL (machine -> new ticket); navigate to it.
+        // A machine sticker (<any host>/maintenance/m/<code>) opens THIS server's screen,
+        // so a cloud-printed label works on the LAN copy too.
+        const mm = val.match(/\/maintenance\/m\/([^?#]+)/);
+        if (mm) { let c = mm[1]; try { c = decodeURIComponent(c); } catch (e) {}
+          window.location.href = "{{ url_for('maintenance.scan') }}?code=" + encodeURIComponent(c); return; }
+        // other platform URLs (spare / ticket QR): navigate to them.
         if (/^https?:\/\//.test(val)) { window.location.href = val; return; }
         // otherwise treat as a code
         window.location.href = "{{ url_for('maintenance.scan') }}?code=" + encodeURIComponent(val);

@@ -1233,7 +1233,7 @@ def search():
             for m in conn.execute("SELECT id,code,name,asset_tag FROM mnt_machines WHERE is_active=1"):
                 if fuzzy(f"{m['code']} {m['name']} {m['asset_tag'] or ''}"):
                     results.append({"type": "machine", "name": f"{m['code']} · {m['name']}",
-                                    "sub": "Machine", "url": url_for("maintenance.machine_profile", mid=m["id"])})
+                                    "sub": "Machine", "url": url_for("maintenance.machine_screen", key=m["code"])})
             for s in conn.execute("SELECT id,code,name FROM mnt_spare_parts WHERE is_active=1"):
                 if fuzzy(f"{s['code']} {s['name']}"):
                     results.append({"type": "spare", "name": f"{s['code']} · {s['name']}",
@@ -1370,7 +1370,7 @@ def search():
 def my_work():
     user = current_user()
     data = {"wh_counts": [], "wh_issues": [], "sign_queue": [], "maint_approvals": [], "prob_pending": [],
-            "my_prs": [], "my_wait": {}, "my_track": {}, "my_prs_action": [], "my_tickets": [], "my_pm": [], "alerts": [],
+            "my_prs": [], "my_wait": {}, "my_track": {}, "my_prs_action": [], "my_tickets": [], "my_pm": [], "my_labour": None, "alerts": [],
             "cmp_caps": [], "cmp_expiring": [], "late_milestones": [],
             "recv_queue": [], "store_issue": [], "po_queue": [],
             "stuck_postings": [], "pay_queue": [], "rev_queue": [], "missed_calls": []}
@@ -1522,6 +1522,23 @@ def my_work():
                     "ORDER BY CASE WHEN w.scheduled_date IS NULL THEN 1 ELSE 0 END, "
                     "w.scheduled_date ASC, w.id ASC LIMIT 8",
                     (user["username"], user.get("full_name") or user["username"])).fetchall()
+            finally:
+                conn.close()
+        except Exception:
+            pass
+
+    if user_has_permission(user, "maint_technician"):
+        try:   # a running hands-on session from the machine screen: "you are working on X"
+            conn = get_db()
+            try:
+                from app.maintenance.machine_screen import auto_close_stale
+                auto_close_stale(conn)   # a session forgotten > 12h is not "working since"
+                data["my_labour"] = conn.execute(
+                    "SELECT l.started_at, t.ticket_no, m.code AS mcode, m.name AS mname "
+                    "FROM mnt_labour l JOIN mnt_tickets t ON t.id = l.ticket_id "
+                    "LEFT JOIN mnt_machines m ON m.id = t.machine_id "
+                    "WHERE l.user_id=? AND l.ended_at IS NULL ORDER BY l.id DESC LIMIT 1",
+                    (user.get("id"),)).fetchone()
             finally:
                 conn.close()
         except Exception:

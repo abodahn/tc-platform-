@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Fault codes{% endblock %}
+{% block head %}{% include "maintenance/_mobile.html" %}
+<style>
+  .fc-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; align-items: end; }
+  .fc-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; }
+  .fc-form input, .fc-form select { min-height: 44px; width: 100%; }
+  .fc-row { border-top: 1px solid var(--line-2); padding: 12px 0; }
+  .fc-row:first-child { border-top: 0; }
+  .fc-row.off { opacity: .6; }
+  .fc-row > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 48px; cursor: pointer; list-style: none; }
+  .fc-row > summary::-webkit-details-marker { display: none; }
+  .fc-ico { font-size: 26px; width: 36px; text-align: center; }
+  .fc-name { flex: 1 1 200px; font-weight: 700; }
+  .fc-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="page-head"><div><div class="eyebrow" data-i18n="nav.maintenance">Maintenance</div>
+  <h1 data-i18n="mf.fc_title">Fault codes</h1>
+  <div class="sub" data-i18n="mf.fc_sub">The tiles a worker taps on the machine screen (symptoms) and the causes a technician picks when done.</div></div>
+  <a class="btn btn-ghost" style="min-height:44px" href="{{ url_for('maintenance.insights', tab='faults') }}"><svg class="ico"><use href="#i-trend"></use></svg><span data-i18n="mf.nav_insights">Insights</span></a>
+</div>
+
+<div class="panel accent"><div class="panel-head"><h3 data-i18n="mf.fc_add">Add a code</h3></div><div class="panel-pad">
+  <form class="fc-form" method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="add">
+    <label><span data-i18n="mf.fc_code">Code</span><input name="code" required pattern="[a-z0-9_]{2,40}" maxlength="40" placeholder="sew_hook" autocomplete="off"></label>
+    <label><span data-i18n="mf.fc_kind">Kind</span><select name="kind">
+      <option value="symptom" data-i18n="mf.fc_symptom">Symptom (worker)</option><option value="cause" data-i18n="mf.fc_cause">Cause (technician)</option></select></label>
+    <label><span data-i18n="mf.fc_group">Category</span><select name="grp">
+      <optgroup label="symptom">{% for c in cats %}<option value="{{ c }}">{{ c|mtext }}</option>{% endfor %}</optgroup>
+      <optgroup label="cause">{% for c in causes %}<option value="{{ c }}">{{ c|mtext }}</option>{% endfor %}</optgroup></select></label>
+    <label><span data-i18n="mf.fc_icon">Emoji</span><input name="icon" maxlength="8" placeholder="🪡"></label>
+    <label><span>English</span><input name="name_en" required maxlength="80"></label>
+    <label><span>العربية</span><input name="name_ar" maxlength="80" dir="rtl"></label>
+    <label><span>Türkçe</span><input name="name_tr" maxlength="80"></label>
+    <label><span data-i18n="mf.fc_sort">Order</span><input name="sort" type="number" min="0" max="9999" value="100"></label>
+    <div><button class="btn btn-primary" type="submit" style="min-height:44px"><span data-i18n="mf.fc_add">Add a code</span></button></div>
+  </form>
+  <div class="muted mt-2" style="font-size:12.5px" data-i18n="mf.fc_tile_note">A symptom code joins the worker tile named by its prefix (sew_, mech_, elec_, motor_, air_, cut_, safety_), else the tile of its category.</div>
+</div></div>
+
+{% for kind, title in (('symptom', 'mf.fc_symptoms'), ('cause', 'mf.fc_causes')) %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="{{ title }}">{{ title }}</h3></div><div class="panel-pad">
+  {% for r in rows if r.kind == kind %}
+  <details class="fc-row{{ '' if r.is_active else ' off' }}">
+    <summary>
+      <span class="fc-ico" aria-hidden="true">{{ r.icon or '·' }}</span>
+      <span class="fc-name">{{ r.name_en }} <span class="muted">· {{ r.name_ar or '' }} · {{ r.name_tr or '' }}</span></span>
+      <code>{{ r.code }}</code>
+      <span class="tag">{{ r.grp|mhuman }}</span>
+      {% if used.get(r.id) %}<span class="badge b-info">× {{ used[r.id] }}</span>{% endif %}
+      {% if not r.is_active %}<span class="badge b-unknown" data-i18n="mf.fc_off">Off</span>{% endif %}
+    </summary>
+    <form class="fc-form mt-2" method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="edit"><input type="hidden" name="id" value="{{ r.id }}">
+      <input type="hidden" name="kind" value="{{ r.kind }}">
+      <label><span data-i18n="mf.fc_group">Category</span><select name="grp">
+        {% for c in (cats if kind == 'symptom' else causes) %}<option value="{{ c }}" {{ 'selected' if c == r.grp }}>{{ c|mtext }}</option>{% endfor %}</select></label>
+      <label><span data-i18n="mf.fc_icon">Emoji</span><input name="icon" maxlength="8" value="{{ r.icon or '' }}"></label>
+      <label><span>English</span><input name="name_en" required maxlength="80" value="{{ r.name_en or '' }}"></label>
+      <label><span>العربية</span><input name="name_ar" maxlength="80" dir="rtl" value="{{ r.name_ar or '' }}"></label>
+      <label><span>Türkçe</span><input name="name_tr" maxlength="80" value="{{ r.name_tr or '' }}"></label>
+      <label><span data-i18n="mf.fc_sort">Order</span><input name="sort" type="number" min="0" max="9999" value="{{ r.sort or 100 }}"></label>
+      <div class="fc-acts"><button class="btn btn-primary" type="submit" style="min-height:44px"><span data-i18n="m.save">Save</span></button></div>
+    </form>
+    <form method="post" class="fc-acts">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="{{ r.id }}">
+      <button class="btn btn-ghost" type="submit" style="min-height:44px"><span data-i18n="{{ 'mf.fc_disable' if r.is_active else 'mf.fc_enable' }}">{{ 'Turn off' if r.is_active else 'Turn on' }}</span></button>
+    </form>
+  </details>
+  {% else %}<div class="empty muted" data-i18n="mf.none_yet">Nothing recorded yet.</div>{% endfor %}
+</div></div>
+{% endfor %}
+{% endblock %}
