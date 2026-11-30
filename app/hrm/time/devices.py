@@ -9,6 +9,7 @@ import os
 from datetime import datetime, timedelta, timezone
 
 from app.db import utcnow
+from app.hrm.dbx import bulk_insert
 from config import Config
 from app.timefmt import TZ
 
@@ -97,6 +98,7 @@ def ingest(conn, device, rows, source, by=None, filename=None):
     users = mapping(conn, device["id"])
     c = {"batch_id": bid, "rows_total": 0, "inserted": 0, "duplicates": 0, "unmapped": 0, "rejected": 0,
          "days": set()}
+    good = []
     for du, ts in list(rows)[:MAX_ROWS]:
         c["rows_total"] += 1
         du = str(du or "").strip()[:40]
@@ -108,17 +110,17 @@ def ingest(conn, device, rows, source, by=None, filename=None):
         if not du:
             c["rejected"] += 1
             continue
-        emp = users.get(du)
-        r = conn.execute("INSERT OR IGNORE INTO hrm_punches (device_id, device_user, employee_id, ts, source, batch_id, "
-                         "created_at) VALUES (?,?,?,?,?,?,?)", (device["id"], du, emp, u, source, bid, now))
-        if (r.rowcount or 0) > 0:
-            c["inserted"] += 1
-            if emp is None:
-                c["unmapped"] += 1
-            else:
-                c["days"].add((emp, u))
+        good.append((device["id"], du, users.get(du), u, source, bid, now))
+    # chunked: one round trip per chunk, not per punch; a duplicate (ux_hrm_punch) returns no row
+    new = bulk_insert(conn, "hrm_punches", ("device_id", "device_user", "employee_id", "ts", "source", "batch_id",
+                                            "created_at"), good, "ON CONFLICT DO NOTHING RETURNING device_user, ts")
+    c["inserted"], c["duplicates"] = len(new), len(good) - len(new)
+    for r in new:
+        emp = users.get(r["device_user"])
+        if emp is None:
+            c["unmapped"] += 1
         else:
-            c["duplicates"] += 1
+            c["days"].add((emp, r["ts"]))
     conn.execute("UPDATE hrm_punch_batches SET rows_total=?, inserted=?, duplicates=?, unmapped=?, rejected=? "
                  "WHERE id=?", (c["rows_total"], c["inserted"], c["duplicates"], c["unmapped"], c["rejected"], bid))
     conn.execute("UPDATE hrm_devices SET last_sync_at=? WHERE id=?", (now, device["id"]))

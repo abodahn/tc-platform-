@@ -35,7 +35,7 @@ def admin():
     try:
         plans = B.plans(conn)
         grades = [dict(r) for r in conn.execute("SELECT id, name_en, name_ar, name_tr FROM hrm_grades "
-                                                "WHERE COALESCE(active,1)=1 ORDER BY level, name_en").fetchall()]
+                                                "WHERE COALESCE(active,1)=1 ORDER BY COALESCE(level, -1), name_en").fetchall()]
         ctypes = [r["t"] for r in conn.execute(
             "SELECT DISTINCT LOWER(TRIM(COALESCE(contract_type, employment_type))) AS t FROM prob_employees "
             "WHERE COALESCE(contract_type, employment_type) IS NOT NULL ORDER BY 1").fetchall() if r["t"]]

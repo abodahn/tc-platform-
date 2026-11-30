@@ -73,7 +73,7 @@ def positions(lang="en"):
             "s.name_en AS s_en, s.name_ar AS s_ar, s.name_tr AS s_tr, "
             "j.name_en AS j_en, j.name_ar AS j_ar, j.name_tr AS j_tr FROM hrm_positions p "
             "LEFT JOIN hrm_departments d ON d.id=p.dept_id LEFT JOIN hrm_sections s ON s.id=p.section_id "
-            "LEFT JOIN hrm_jobs j ON j.id=p.job_id WHERE p.active=1 ORDER BY d.name_en, s.name_en, j.name_en")]
+            "LEFT JOIN hrm_jobs j ON j.id=p.job_id WHERE p.active=1 ORDER BY d.name_en, s.name_en IS NOT NULL, s.name_en, j.name_en")]
         staff = [dict(r) for r in conn.execute(
             f"SELECT e.dept_id, e.section_id, e.job_id, COUNT(*) AS n FROM prob_employees e WHERE {S.ACTIVE_SQL} "
             "AND COALESCE(e.is_deleted,0)=0 GROUP BY e.dept_id, e.section_id, e.job_id")]

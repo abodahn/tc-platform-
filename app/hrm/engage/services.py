@@ -1436,7 +1436,7 @@ def emergency_detail(eid, lang="en", which="all", limit=3000):
             sql += " AND a.status=?"
             args.append(which)
         rows = []
-        sql += " ORDER BY CASE a.status WHEN 'help' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, e.employee_name, u.full_name"
+        sql += " ORDER BY CASE a.status WHEN 'help' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, COALESCE(e.employee_name, u.full_name, u.username)"
         if limit:
             sql += f" LIMIT {int(limit) + 1}"
         for r in conn.execute(sql, args).fetchall():

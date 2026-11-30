@@ -623,26 +623,31 @@ def r_er_cases(ctx):
 
 def r_safety(ctx):
     cols = [_col("severity", "severity", "Severity", "code"), _col("incidents", "incidents", "Incidents", "int"),
-            _col("lost_time", "lost_time", "Lost-time incidents", "int"), _col("lost_days", "lost_days", "Days lost", "int"),
+            _col("lost_time", "lost_time", "Lost-time incidents", "int"), _col("lost_days", "lost_days", "Days lost", "dec"),
             _col("open", "open_cases", "Still open", "int")]
     p = _probe(ctx, ("hrm_safety_incidents",), ("injured_employee_id", "employee_id"),
-               ("occurred_at", "reported_at", "created_at"), ("severity", "type"))
+               ("occurred_on", "occurred_at", "reported_at", "created_at"), ("severity", "type"))
     if not p:
         return _empty(cols, ("hrm.an.note.no_module", "This module is not installed yet."), True)
     t, ec, dc, gc, have = p
     agg = {}
     for r in _rows_in_scope(ctx, t, ec, dc):
-        a = agg.setdefault(str(r.get(gc) or "other") if gc else "all", [0, 0, 0, 0])
+        a = agg.setdefault(str(r.get(gc) or "other") if gc else "all", [0, 0, D0, 0])
         a[0] += 1
-        a[1] += 1 if r.get("is_lost_time") else 0
-        a[2] += int(r.get("lost_time_days") or 0)
+        if r.get("is_lost_time"):
+            a[1] += 1
+            try:
+                v = Decimal(str(r.get("lost_days") or "0"))
+            except ArithmeticError:     # a hand-edited value; the close form validates it
+                v = D0
+            a[2] += v if v.is_finite() else D0
         a[3] += str(r.get("status") or "") not in ("closed",)
     rows = [{"severity": k, "incidents": v[0], "lost_time": v[1], "lost_days": v[2], "open": v[3]}
             for k, v in sorted(agg.items())]
     return {"columns": cols, "rows": rows,
             "kpis": [("hrm.an.k.incidents", "Incidents", sum(r["incidents"] for r in rows), "int"),
                      ("hrm.an.k.lost_time", "Lost-time incidents", sum(r["lost_time"] for r in rows), "int"),
-                     ("hrm.an.k.lost_days", "Days lost", sum(r["lost_days"] for r in rows), "int")],
+                     ("hrm.an.k.lost_days", "Days lost", sum((r["lost_days"] for r in rows), D0), "dec")],
             "chart": None, "note": None, "missing": False}
 
 

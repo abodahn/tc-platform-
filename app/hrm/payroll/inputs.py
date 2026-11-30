@@ -13,6 +13,7 @@ from decimal import Decimal
 
 from app.db import utcnow
 from app.hrm import contracts as k
+from app.hrm.dbx import bulk_insert
 from app.hrm.payroll_engine import importing
 
 from . import bell
@@ -130,9 +131,8 @@ def stage(conn, period, source, filename, raw_rows, declared_total, user):
         (period, source, (filename or "")[:120], res.checksum, idem, res.total_rows, res.total_rows - rejected,
          rejected, json.dumps(ctl, default=str), None if declared is None else str(declared), str(computed),
          status, user["username"], utcnow())).lastrowid
-    conn.executemany("INSERT INTO hrm_pay_inputs (batch_id, period, row_no, employee_code, employee_id, code, "
-                     "value, status, error) VALUES (?,?,?,?,?,?,?,?,?)",
-                     [(bid, period) + r for r in rows])
+    bulk_insert(conn, "hrm_pay_inputs", ("batch_id", "period", "row_no", "employee_code", "employee_id", "code",
+                                         "value", "status", "error"), [(bid, period) + r for r in rows])
     if status == "staged":
         bell.to_perm(conn, "hrm_payroll_approve", f"hrm:pay:batch:{bid}", "Payroll input batch to check",
                      f"{source} batch for {period} waiting for a checker", f"/hr/payroll/inputs/{bid}",

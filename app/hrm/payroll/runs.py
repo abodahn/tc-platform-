@@ -18,8 +18,9 @@ import json
 from datetime import date, timedelta
 from decimal import Decimal
 
-from app.db import _is_pg, get_db, log_audit, utcnow
+from app.db import get_db, log_audit, utcnow
 from app.hrm import contracts as k, workflow as wf
+from app.hrm.dbx import bulk_insert as _bulk_insert
 from app.hrm.payroll_engine import gl_export, guards, params, rates
 from app.hrm.payroll_engine.calculator import NON_TAXABLE_EARNINGS, EmployeeRunInput, calculate as kcalc
 
@@ -324,18 +325,6 @@ def _calculate(conn, run_id, user):
     return None
 
 
-def _bulk_insert(conn, table, cols, rows):
-    """Multi-row INSERTs in chunks: one round trip per chunk instead of one per row (the
-    PostgreSQL executemany runs row by row). Chunks stay under the bind limits
-    (SQLite 999, PostgreSQL 65535)."""
-    n = max(1, (60000 if _is_pg() else 990) // len(cols))
-    one = "(" + ",".join("?" * len(cols)) + ")"
-    for i in range(0, len(rows), n):
-        chunk = rows[i:i + n]
-        conn.execute(f"INSERT INTO {table} ({', '.join(cols)}) VALUES " + ",".join([one] * len(chunk)),
-                     [v for r in chunk for v in r])
-
-
 def _fp(batch, adjs, due, pen):
     """Fingerprint of the approved inputs a calculation used (batches, adjustments,
     advances due, penalty days). Anything approved, voided or disbursed afterwards
@@ -587,28 +576,38 @@ def _issue_payslips(conn, run, user):
     """One payslip per employee, archived: the slip keeps a frozen copy of what it prints
     (name, code, lines, totals), so a later edit to the employee file never changes it."""
     now = utcnow()
+    rid = run["id"]
+    # a handful of set queries up front, not 4-5 round trips per employee (PG over the network)
+    lines = {}
+    for l in conn.execute("SELECT employee_id, code, label_ar, label_en, category, amount FROM hrm_pay_lines "
+                          "WHERE run_id=? AND counts_to_net=1 ORDER BY id", (rid,)).fetchall():
+        lines.setdefault(l["employee_id"], []).append([l["code"], l["label_ar"], l["label_en"], l["category"],
+                                                       l["amount"]])
+    users = {r["id"]: r["username"] for r in conn.execute(
+        "SELECT p.id, u.username FROM prob_employees p JOIN users u ON u.id=p.user_id "
+        "JOIN hrm_pay_run_emps x ON x.employee_id=p.id WHERE x.run_id=? AND u.is_active=1 "
+        "AND u.hrm_link_verified=1", (rid,)).fetchall()}
+    belled = {r["ext_key"] for r in conn.execute("SELECT ext_key FROM notifications WHERE ext_key LIKE ?",
+                                                 (f"hrm:payslip:{rid}:%",)).fetchall()}
+    slips, bells = [], []
     for e in conn.execute("SELECT x.employee_id, x.employee_code, x.gross, x.deductions, x.net, p.employee_name "
                           "FROM hrm_pay_run_emps x JOIN prob_employees p ON p.id=x.employee_id WHERE x.run_id=?",
-                          (run["id"],)).fetchall():
+                          (rid,)).fetchall():
         ref = hashlib.sha256(f"{run['sha256']}:{e['employee_id']}:{e['net']}".encode()).hexdigest()[:16].upper()
         snap = {"employee_code": e["employee_code"], "employee_name": e["employee_name"],
-                "run_id": run["id"], "run_version": run["version"], "sha256": run["sha256"],
+                "run_id": rid, "run_version": run["version"], "sha256": run["sha256"],
                 "gross": e["gross"], "deductions": e["deductions"], "net": e["net"],
-                "lines": [[l["code"], l["label_ar"], l["label_en"], l["category"], l["amount"]] for l in conn.execute(
-                    "SELECT code, label_ar, label_en, category, amount FROM hrm_pay_lines WHERE run_id=? AND "
-                    "employee_id=? AND counts_to_net=1 ORDER BY id", (run["id"], e["employee_id"])).fetchall()]}
-        conn.execute("INSERT OR IGNORE INTO hrm_payslips (run_id, employee_id, period, net, verify_ref, issued_by, "
-                     "issued_at, snapshot_json) VALUES (?,?,?,?,?,?,?,?)",
-                     (run["id"], e["employee_id"], run["period"], e["net"], ref, user["username"], now,
+                "lines": lines.get(e["employee_id"], [])}
+        slips.append((rid, e["employee_id"], run["period"], e["net"], ref, user["username"], now,
                       json.dumps(snap, ensure_ascii=False)))
-        u = conn.execute("SELECT u.username FROM prob_employees p JOIN users u ON u.id=p.user_id "
-                         "WHERE p.id=? AND u.is_active=1 AND u.hrm_link_verified=1", (e["employee_id"],)).fetchone()
-        key = f"hrm:payslip:{run['id']}:{e['employee_id']}"
-        if u and not conn.execute("SELECT id FROM notifications WHERE ext_key=?", (key,)).fetchone():
-            conn.execute("INSERT INTO notifications (severity, module, title, message, target_user, link, ext_key, "
-                         "created_at) VALUES ('info','hrm',?,?,?,?,?,?)",
-                         ("Payslip ready", f"Your payslip for {run['period']} is ready", u["username"],
-                          "/hr/me/payslips", key, now))
+        key = f"hrm:payslip:{rid}:{e['employee_id']}"
+        if e["employee_id"] in users and key not in belled:
+            bells.append(("info", "hrm", "Payslip ready", f"Your payslip for {run['period']} is ready",
+                          users[e["employee_id"]], "/hr/me/payslips", key, now))
+    _bulk_insert(conn, "hrm_payslips", ("run_id", "employee_id", "period", "net", "verify_ref", "issued_by",
+                                        "issued_at", "snapshot_json"), slips, "ON CONFLICT DO NOTHING")
+    _bulk_insert(conn, "notifications", ("severity", "module", "title", "message", "target_user", "link", "ext_key",
+                                         "created_at"), bells)
 
 
 # ---- reads ------------------------------------------------------------------------------------

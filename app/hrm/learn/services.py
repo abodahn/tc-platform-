@@ -1150,7 +1150,7 @@ def work_items(user):
                             "url": "/hr/me/learning"})
             for r in conn.execute("SELECT n.id, n.due_date, c.code, c.title_en FROM hrm_enrolments n JOIN hrm_courses c "
                                   "ON c.id=n.course_id WHERE n.employee_id=? AND n.status IN ('assigned','in_progress') "
-                                  "AND (c.mandatory=1 OR n.due_date IS NOT NULL) ORDER BY n.due_date LIMIT 5", (me,)):
+                                  "AND (c.mandatory=1 OR n.due_date IS NOT NULL) ORDER BY n.due_date IS NOT NULL, n.due_date, n.id LIMIT 5", (me,)):
                 out.append({"kind": "course", "title": f"{r['code']} · {r['title_en']}", "due": r["due_date"],
                             "url": "/hr/me/learning"})
             for r in conn.execute("SELECT n.cert_expires_on, c.code FROM hrm_enrolments n JOIN hrm_courses c ON "

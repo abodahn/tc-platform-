@@ -49,7 +49,7 @@ def _lookups(conn):
                                                 "ORDER BY name_en")],
         "jobs": [dict(r) for r in conn.execute("SELECT id, name_en, name_ar, name_tr FROM hrm_jobs WHERE active=1 "
                                                "ORDER BY name_en")],
-        "grades": [dict(r) for r in conn.execute("SELECT id, name_en FROM hrm_grades WHERE active=1 ORDER BY level, name_en")],
+        "grades": [dict(r) for r in conn.execute("SELECT id, name_en FROM hrm_grades WHERE active=1 ORDER BY COALESCE(level, -1), name_en")],
         "locations": [dict(r) for r in conn.execute("SELECT id, name_en FROM hrm_locations WHERE active=1 ORDER BY name_en")],
     }
 

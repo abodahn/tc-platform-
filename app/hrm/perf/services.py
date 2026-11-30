@@ -1240,22 +1240,20 @@ def _post_hook(conn, inst, ctx, step_key, decision, user, data):
 
 def _file_needs(conn, r, user):
     """Training needs named in the manager's assessment become open needs for the training team."""
+    # errors must propagate: on PostgreSQL a swallowed one has already rolled back the whole sign-off
+    # (shared connection), so it must propagate. init_db always creates hrm_training_needs.
     now = utcnow()
-    try:
-        for cid in [int(x) for x in (r.get("needs_course_ids") or "").split(",") if x.strip().isdigit()]:
-            if not conn.execute("SELECT id FROM hrm_training_needs WHERE review_id=? AND course_id=?",
-                                (r["id"], cid)).fetchone():
-                conn.execute("INSERT INTO hrm_training_needs (employee_id, course_id, source, review_id, status, "
-                             "created_by, created_at) VALUES (?,?,'appraisal',?,'open',?,?)",
-                             (r["employee_id"], cid, r["id"], user["username"], now))
-        if (r.get("training_needs") or "").strip() and not conn.execute(
-                "SELECT id FROM hrm_training_needs WHERE review_id=? AND course_id IS NULL", (r["id"],)).fetchone():
-            conn.execute("INSERT INTO hrm_training_needs (employee_id, title, source, review_id, status, created_by, "
-                         "created_at) VALUES (?,?,'appraisal',?,'open',?,?)",
-                         (r["employee_id"], r["training_needs"][:500], r["id"], user["username"], now))
-    except Exception:
-        # learning tables missing on a partial deploy must never block a sign-off
-        pass
+    for cid in [int(x) for x in (r.get("needs_course_ids") or "").split(",") if x.strip().isdigit()]:
+        if not conn.execute("SELECT id FROM hrm_training_needs WHERE review_id=? AND course_id=?",
+                            (r["id"], cid)).fetchone():
+            conn.execute("INSERT INTO hrm_training_needs (employee_id, course_id, source, review_id, status, "
+                         "created_by, created_at) VALUES (?,?,'appraisal',?,'open',?,?)",
+                         (r["employee_id"], cid, r["id"], user["username"], now))
+    if (r.get("training_needs") or "").strip() and not conn.execute(
+            "SELECT id FROM hrm_training_needs WHERE review_id=? AND course_id IS NULL", (r["id"],)).fetchone():
+        conn.execute("INSERT INTO hrm_training_needs (employee_id, title, source, review_id, status, created_by, "
+                     "created_at) VALUES (?,?,'appraisal',?,'open',?,?)",
+                     (r["employee_id"], r["training_needs"][:500], r["id"], user["username"], now))
 
 
 wf.PRE_HOOKS[PROCESS] = _pre_hook

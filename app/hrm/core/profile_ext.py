@@ -124,7 +124,7 @@ def extras(conn, emp_id, level):
             "SELECT ref, template_code, issued_by, issued_at FROM hrm_letter_log WHERE employee_id=? "
             "ORDER BY id DESC LIMIT 20", (emp_id,))]
     out["qualifications"] = [dict(r) for r in conn.execute(
-        "SELECT * FROM hrm_qualifications WHERE employee_id=? ORDER BY year DESC, id DESC", (emp_id,))]
+        "SELECT * FROM hrm_qualifications WHERE employee_id=? ORDER BY year IS NULL, year DESC, id DESC", (emp_id,))]
     try:
         out["skills"] = [dict(r) for r in conn.execute(
             "SELECT operation, level, efficiency_pct FROM ppl_skills WHERE employee_id=? ORDER BY level DESC, operation",

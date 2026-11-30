@@ -115,7 +115,7 @@ def get(user, rid, lang="en"):
         t = dict(r)
         t["emp"] = S.get_employee(conn, t["employee_id"], lang)
         t["legs"] = [dict(x) for x in conn.execute("SELECT * FROM hrm_trv_legs WHERE request_id=? "
-                                                   "ORDER BY leg_date, leg_time, id", (rid,)).fetchall()]
+                                                   "ORDER BY leg_date, COALESCE(leg_time, ''), id", (rid,)).fetchall()]
         t["legs_cost"] = sum((k.money(x["cost"]) for x in t["legs"] if x["cost"]), k.money(0))
         me = wf._employee_of_user(conn, user["id"])
         t["mine"] = me == t["employee_id"] or t["requested_by"] == user["id"]

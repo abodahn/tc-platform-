@@ -90,7 +90,7 @@ def _destination(conn, emp_id, bank_cols, today):
     if not {"employee_id", "channel"} <= bank_cols:
         return None
     r = conn.execute("SELECT * FROM hrm_bank_accounts WHERE employee_id=? AND COALESCE(valid_from,'')<=? "
-                     "AND (valid_to IS NULL OR valid_to='' OR valid_to>=?) ORDER BY valid_from DESC, id DESC",
+                     "AND (valid_to IS NULL OR valid_to='' OR valid_to>=?) ORDER BY COALESCE(valid_from,'') DESC, id DESC",
                      (emp_id, today, today)).fetchone()
     return dict(r) if r else None
 

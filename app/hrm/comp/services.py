@@ -37,7 +37,7 @@ def show_amounts(user):
 # ---- bands ------------------------------------------------------------------------------
 def grades(conn):
     return [dict(r) for r in conn.execute("SELECT id, code, name_en, name_ar, name_tr, level FROM hrm_grades "
-                                          "WHERE COALESCE(active,1)=1 ORDER BY level, name_en").fetchall()]
+                                          "WHERE COALESCE(active,1)=1 ORDER BY COALESCE(level, -1), name_en").fetchall()]
 
 
 def band_on(conn, grade_id, on=None):
@@ -80,7 +80,7 @@ def bands(conn):
     return [dict(r) for r in conn.execute(
         "SELECT b.*, g.name_en AS g_en, g.name_ar AS g_ar, g.name_tr AS g_tr, g.code AS g_code "
         "FROM hrm_comp_bands b LEFT JOIN hrm_grades g ON g.id=b.grade_id "
-        "ORDER BY g.level, g.name_en, b.effective_from DESC, b.id DESC").fetchall()]
+        "ORDER BY COALESCE(g.level, -1), g.name_en, b.effective_from DESC, b.id DESC").fetchall()]
 
 
 def add_band(user, form):
@@ -658,7 +658,7 @@ def employee_view(user, emp_id, lang="en"):
                "compa": compa(band, basic and basic["amount"]) if show else None, "history": [], "proposals": []}
         if show:
             out["history"] = [dict(r) for r in conn.execute(
-                "SELECT * FROM hrm_salaries WHERE employee_id=? ORDER BY valid_from DESC, id DESC LIMIT 120",
+                "SELECT * FROM hrm_salaries WHERE employee_id=? ORDER BY COALESCE(valid_from,'') DESC, id DESC LIMIT 120",
                 (emp_id,)).fetchall()]
             out["proposals"] = [dict(r) for r in conn.execute(
                 "SELECT p.*, c.ref, c.name AS cycle_name, c.status AS cycle_status FROM hrm_comp_proposals p "

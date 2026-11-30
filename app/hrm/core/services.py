@@ -828,7 +828,7 @@ def add_bank(emp_id, form, user):
 
 def bank(conn, emp_id, show):
     out = []
-    for r in conn.execute("SELECT * FROM hrm_bank_accounts WHERE employee_id=? ORDER BY valid_from DESC, id DESC",
+    for r in conn.execute("SELECT * FROM hrm_bank_accounts WHERE employee_id=? ORDER BY COALESCE(valid_from,'') DESC, id DESC",
                           (emp_id,)):
         d = dict(r)
         plain = pii.dec(d.pop("account_enc")) if show else ("" if not d["account_last4"] else "x" * 8 + d["account_last4"])
@@ -964,7 +964,7 @@ def attendance_summary(conn, emp_id, n=6):
 
 def salary_rows(conn, emp_id):
     return [dict(r, amount=k.money(r["amount"])) for r in conn.execute(
-        "SELECT * FROM hrm_salaries WHERE employee_id=? ORDER BY valid_from DESC, id DESC LIMIT 60", (emp_id,))]
+        "SELECT * FROM hrm_salaries WHERE employee_id=? ORDER BY COALESCE(valid_from,'') DESC, id DESC LIMIT 60", (emp_id,))]
 
 
 def assignments(conn, emp_id):
