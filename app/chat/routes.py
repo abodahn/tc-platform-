@@ -92,6 +92,7 @@ def thread(tid):
         # call buttons only when everyone else here can take a call (else /calls/start says unknown_user)
         can_call = _calls_ok(user) and 0 < len(names) <= 3 and _callable(conn, names)
         reads = chat.reads(conn, tid, user["username"])
+        rx = chat.rx_now(conn, tid)
     finally:
         conn.close()
     from datetime import timedelta
@@ -102,10 +103,11 @@ def thread(tid):
             "members": [user["username"]] + [o["username"] for o in others],
             "names": {o["username"]: o["name"] for o in others}, "reads": reads,
             "files": chat.files_enabled(),
+            "emoji": list(chat.REACTIONS), "rx": rx, "muted": chat.muted_view(me.get("muted_until")),
             "today": today.strftime("%Y-%m-%d"),
             "yesterday": (today - timedelta(days=1)).strftime("%Y-%m-%d")}
     return render_template("chat/thread.html", active="chat", t=t, view=view or {"title": "—"},
-                           others=others, data=data, can_call=can_call)
+                           others=others, data=data, can_call=can_call, muted=data["muted"])
 
 
 # ---------------------------------------------------------------- JSON
@@ -125,11 +127,13 @@ def start():
 @login_required
 def poll(tid):
     after = request.args.get("after", "0")
+    rx = request.args.get("rx", "")   # absent: a page from before reactions, no reaction changes
     conn = get_db()
     try:
         t, me = chat.thread_for_member(conn, tid, _me())
         out = chat.poll(conn, t, me, int(after) if after.isdigit() else 0,
-                        visible=request.args.get("v") == "1")
+                        visible=request.args.get("v") == "1",
+                        rx=int(rx) if rx.isdigit() and len(rx) < 16 else None)
     finally:
         conn.close()
     return jsonify(ok=True, **out)
@@ -155,7 +159,7 @@ def send(tid):
     try:
         t, _m = chat.thread_for_member(conn, tid, _me())
         d = _body()
-        mid, job = chat.send(conn, t, current_user(), d.get("body"), d.get("reply_to"))
+        mid, job = chat.send(conn, t, current_user(), d.get("body"), d.get("reply_to"), d.get("mentions"))
         # the new message itself, so the sender's page shows it at once (no wait for a poll)
         msg = chat._view(conn, conn.execute("SELECT * FROM chat_messages WHERE id=?", (mid,)).fetchall(), _me())
     finally:
@@ -177,7 +181,8 @@ def upload(tid):
         if not f:
             raise ChatError("bad_type")
         mid, job = chat.upload(conn, t, current_user(), f.filename, f.read(chat.FILE_MAX + 1),
-                               request.form.get("caption"), request.form.get("reply_to"))
+                               request.form.get("caption"), request.form.get("reply_to"),
+                               request.form.getlist("mentions"))
         msg = chat._view(conn, conn.execute("SELECT * FROM chat_messages WHERE id=?", (mid,)).fetchall(), _me())
     finally:
         conn.close()
@@ -231,6 +236,32 @@ def delete(tid, mid):
     finally:
         conn.close()
     return jsonify(ok=True)
+
+
+@bp.route("/t/<int:tid>/m/<int:mid>/react", methods=["POST"])
+@login_required
+def react(tid, mid):
+    """{emoji} -> {ok, reactions} of that message (the same emoji again takes it back)."""
+    conn = get_db()
+    try:
+        t, _m = chat.thread_for_member(conn, tid, _me())
+        out = chat.react(conn, t, current_user(), mid, _body().get("emoji"))
+    finally:
+        conn.close()
+    return jsonify(ok=True, reactions=out)
+
+
+@bp.route("/t/<int:tid>/mute", methods=["POST"])
+@login_required
+def mute(tid):
+    """{for: '8h' | '1w' | 'always' | 'off'} -> {ok, muted: null | 'always' | local end time}."""
+    conn = get_db()
+    try:
+        _t, me = chat.thread_for_member(conn, tid, _me())
+        muted = chat.mute(conn, me, _body().get("for"))
+    finally:
+        conn.close()
+    return jsonify(ok=True, muted=muted)
 
 
 @bp.route("/t/<int:tid>/add", methods=["POST"])

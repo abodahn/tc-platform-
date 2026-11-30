@@ -153,6 +153,20 @@ def run():
         c2.close()
         os.environ["TC_CALLS"] = "all"
     chk("Back goes to the inbox", 'data-parent="/chat"' in rd)
+    chk("mute: bell button + menu with 8 h / week / always (+ hidden Unmute)",
+        all(s in rt for s in ('id="chatMute"', 'id="chatMuteMenu" hidden', 'data-mute="8h"', 'data-mute="1w"',
+                              'data-mute="always"', 'data-mute="off" data-i18n="chat.unmute" hidden', "#i-bell")))
+    chk("mute is there in a direct chat too", 'id="chatMute"' in rd)
+    chk("bell-off icon in the sprite", 'id="i-bell-off"' in rt)
+    chk("@mention list: in a group composer, not in a direct chat", 'id="chatMent"' in rt and 'id="chatMent"' not in rd)
+    chk("data JSON: six reaction emoji, rx cursor, muted", len(data.get("emoji") or []) == 6 and data.get("rx") == 0
+        and "muted" in data, data)
+    A.post("/chat/t/%d/mute" % grp, json={"for": "always"}, headers=H)
+    chk("muted chat: bell-off in its inbox row", A.get("/chat").get_data(as_text=True).count('class="chat-muted-ic"') == 1)
+    rt2 = A.get("/chat/t/%d" % grp).get_data(as_text=True)
+    chk("muted chat: bell-off on the button, Unmute shown",
+        '<use href="#i-bell-off">' in rt2 and 'data-mute="off" data-i18n="chat.unmute">' in rt2)
+    A.post("/chat/t/%d/mute" % grp, json={"for": "off"}, headers=H)
 
     print("\n--- 4. share entry points ---------------------------------------------")
     from app.chat import routes as cr
@@ -241,6 +255,25 @@ def run():
     chk("phones: a long press opens Reply / Delete (a photo too)", "contextmenu" in src and "s.held" in src)
     css = (ROOT / "app/static/css/app.css").read_text(encoding="utf-8")
     rules = re.findall(r"\.chat-(?:quote|reply)[^{]*\{[^}]*\}", css)
+    opt = re.search(r"\.chat-rx-opt \{([^}]*)\}", css)
+    chk("reaction picker: 44 px tap targets", opt and "width: 44px" in opt.group(1) and "height: 44px" in opt.group(1))
+    chk("reactions: picker in the action row, chips, react call, rx cursor in the poll",
+        all(s in src for s in ('"chat-rx-pick"', '"chat-rx-chip', '"/react"', '"&rx=" + rx', "data.emoji")))
+    chk("mentions: list from the read map, usernames sent with text and caption",
+        all(s in src for s in ("mentions: ments", 'fd.append("mentions"', "chat-ment-tag", "MENT_RE")))
+    chk("mute: POST /mute with the four options", '"/mute"' in src and 'getAttribute("data-mute")' in src)
+    m2 = re.search(r"function reEsc\(s\) \{.*?\n  function textNode\(p, m\) \{.*?\n  \}", src, re.S)
+    chk("chat-thread.js: textNode found", m2)
+    if node and m2:   # mention highlight: split on the stored names only, regex characters escaped, mine marked
+        prog = ("var data = {me: 'bob'}; var out = [];\n"
+                "function el(t, c, x) { out.push([c, x]); return {}; }\n"
+                "function linkify(p, t) { out.push(['', t]); }\n" + m2.group(0) +
+                "\ntextNode({appendChild: function () {}}, {body: 'hi @A.B (x) and @Bob Test! @Al', "
+                "mentions: [['ab', 'A.B (x)'], ['bob', 'Bob Test']]});\nconsole.log(JSON.stringify(out));")
+        p = subprocess.run([node, "-e", prog], capture_output=True, text=True)
+        chk("mention highlight: names with regex characters, mine marked, the rest plain",
+            p.stdout.strip() == '[["","hi "],["chat-ment-tag","@A.B (x)"],[""," and "],'
+                                '["chat-ment-tag is-me","@Bob Test"],["","! @Al"]]', p.stdout + p.stderr)
     chk("quote + reply bar: no coloured side stripe", rules and not any("border-inline-start" in r for r in rules))
 
     print("\n%d passed, %d failed" % (COUNT["pass"], COUNT["fail"]))

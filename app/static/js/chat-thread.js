@@ -10,7 +10,12 @@
    the thumbnail); each file is its own message, uploaded one after the other with
    a progress bubble. Phones: a long press on a bubble (a photo too) opens Reply /
    Delete, a swipe replies. Every piece of user text goes into the page with
-   textContent; only http(s) links become <a>. */
+   textContent; only http(s) links become <a>.
+   Reactions: the action row starts with the six emoji the server allows
+   (data.emoji); chips under a bubble toggle mine, a long press on a chip shows
+   who. The poll's rx cursor brings reaction changes for messages already shown.
+   Mute: the bell in the header. @mentions (groups): typing @ lists the active
+   members; the picked usernames go with the message, the server checks them. */
 (function () {
   "use strict";
   var root = document.getElementById("chatThread");
@@ -39,6 +44,8 @@
   var byId = {};
   var pending = [];      // uploads not on the server yet: drawn after the list
   var replyTo = null;
+  var rx = data.rx || 0;           // newest reaction change this page has
+  var picked = {};                 // @mentions in the draft: username -> display name
   var LIST = (function () {   // "A, B and C" / "A وB وC" in the page's language
     try { return new Intl.ListFormat(document.documentElement.lang || "en"); } catch (e) { return null; }
   })();
@@ -59,6 +66,48 @@
         parent.appendChild(document.createTextNode(part));
       }
     });
+  }
+  function reEsc(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+  function textNode(p, m) {   // the body, '@Name' of a stored mention highlighted (mine stronger)
+    var who = {};
+    (m.mentions || []).forEach(function (x) { if (x[1]) who["@" + x[1]] = x[0]; });
+    var keys = Object.keys(who).sort(function (a, b) { return b.length - a.length; });
+    if (!keys.length) { linkify(p, m.body); return; }
+    String(m.body).split(new RegExp("(" + keys.map(reEsc).join("|") + ")")).forEach(function (part, i) {
+      if (!part) return;
+      if (i % 2) p.appendChild(el("span", "chat-ment-tag" + (who[part] === data.me ? " is-me" : ""), part));
+      else linkify(p, part);
+    });
+  }
+  function paintRx(row, m) {
+    var wrap = row.querySelector(".chat-rx");
+    if (!wrap) return;
+    wrap.textContent = "";
+    var mine = null;
+    (m.reactions || []).forEach(function (r) {
+      if (r.mine) mine = r.e;
+      var c = el("button", "chat-rx-chip" + (r.mine ? " is-mine" : "")); c.type = "button";
+      c.appendChild(el("span", "", r.e));
+      c.appendChild(el("bdi", "", String(r.n)));
+      c.title = joinNames(r.who || []);
+      c.setAttribute("aria-pressed", r.mine ? "true" : "false");
+      c.setAttribute("aria-label", r.e + " " + r.n + ": " + c.title);
+      c.addEventListener("click", function () { react(m, r.e); });
+      wrap.appendChild(c);
+    });
+    wrap.hidden = !wrap.firstChild;
+    row.querySelectorAll(".chat-rx-opt").forEach(function (b) {
+      var on = b.getAttribute("data-e") === mine;
+      b.classList.toggle("is-on", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+  function setRx(id, list_) {   // a message not loaded yet brings its own reactions when it is
+    var m = byId[id];
+    if (!m || m.deleted) return;
+    m.reactions = list_ || [];
+    var row = box.querySelector('.chat-msg[data-id="' + Number(id) + '"]');
+    if (row) paintRx(row, m);
   }
   function dayNode(d) {   // data-i18n: the dictionary may load after this first render
     if (d === data.today) return tx("div", "chat-day", "chat.today", "Today");
@@ -172,7 +221,7 @@
     } else {
       if (m.reply) b.appendChild(quoteNode(m.reply));
       if (m.file) { b.appendChild(fileNode(m.file)); if (m.file.kind === "image") b.classList.add("has-img"); }
-      if (m.body) { var p = el("p", "chat-text"); p.dir = "auto"; linkify(p, m.body); b.appendChild(p); }
+      if (m.body) { var p = el("p", "chat-text"); p.dir = "auto"; textNode(p, m); b.appendChild(p); }
       if (m.ref) b.appendChild(card(m.ref));
     }
     var meta = el("span", "chat-time");
@@ -186,7 +235,18 @@
     b.appendChild(meta);
     row.appendChild(b);
     if (!m.deleted) {
+      row.appendChild(el("div", "chat-rx"));
       var acts = el("div", "chat-acts");
+      if ((data.emoji || []).length) {
+        var pick = el("div", "chat-rx-pick");
+        data.emoji.forEach(function (e) {
+          var o = el("button", "chat-rx-opt", e); o.type = "button";
+          o.setAttribute("data-e", e);
+          o.addEventListener("click", function () { row.classList.remove("acts-on"); react(m, e); });
+          pick.appendChild(o);
+        });
+        acts.appendChild(pick);
+      }
       var rp = el("button", "chat-act"); rp.type = "button";
       rp.appendChild(icon("reply")); rp.appendChild(tx("span", "", "chat.reply", "Reply"));
       rp.addEventListener("click", function () { row.classList.remove("acts-on"); setReply(m); });
@@ -203,6 +263,7 @@
         if (e.target.closest("a,button")) return;
         row.classList.toggle("acts-on");
       });
+      paintRx(row, m);
     }
     return row;
   }
@@ -291,7 +352,7 @@
     if (polling) { again = true; return; }   // asked while one is in flight: run again right after it
     polling = true; again = false;
     var visible = document.visibilityState === "visible";
-    api("GET", BASE + "/poll?after=" + lastId + "&v=" + (visible ? 1 : 0)).then(function (j) {
+    api("GET", BASE + "/poll?after=" + lastId + "&v=" + (visible ? 1 : 0) + "&rx=" + rx).then(function (j) {
       polling = false;
       if (j._status === 404) { C.toast(C.errText("not_found"), "error"); return; }   // left / removed: stop
       if (j.ok) {
@@ -304,6 +365,11 @@
         });
         if (goneIds(j.deleted || [])) changed = true;
         if (j.last_id > lastId) lastId = j.last_id;
+        if (j.rx > rx) rx = j.rx;
+        var rxIds = Object.keys(j.reactions || {});
+        if (!changed) rxIds.forEach(function (id) { setRx(id, j.reactions[id]); });
+        else rxIds.forEach(function (id) { if (have[id]) have[id].reactions = j.reactions[id]; });
+        if (stick && !changed && rxIds.length) toBottom();   // new chips under the last bubble stay in view
         var ticks = j.reads && JSON.stringify(j.reads) !== JSON.stringify(reads);
         if (ticks) reads = j.reads;
         if (changed) { render(); if (stick) toBottom(); }
@@ -340,8 +406,11 @@
     var t = e.touches[0];
     sw = { row: row, b: row.querySelector(".chat-bubble"), x: t.clientX, y: t.clientY, dx: 0, on: false,
            rtl: getComputedStyle(root).direction === "rtl" };
+    var chip = e.target.closest(".chat-rx-chip");
     lp = setTimeout(function () {
-      if (sw && sw.row === row && !sw.on) { sw.held = true; row.classList.add("acts-on"); }
+      if (!sw || sw.row !== row || sw.on) return;
+      sw.held = true;
+      if (chip) C.toast(chip.title, ""); else row.classList.add("acts-on");   // a chip: who reacted
     }, 450);
   }, { passive: true });
   box.addEventListener("contextmenu", function (e) {   // Android's link menu on a long press: ours instead
@@ -426,6 +495,7 @@
       fd.append("file", p.blob, p.fname);
       if (p.caption) fd.append("caption", p.caption);
       if (p.reply) fd.append("reply_to", p.reply);
+      (p.mentions || []).forEach(function (u) { fd.append("mentions", u); });
       var x = new XMLHttpRequest();
       p.xhr = x;
       x.open("POST", BASE + "/upload");
@@ -475,11 +545,11 @@
     if (!ok.length) return;
     var caption = input.value.trim();
     if (caption.length > 4000) { C.toast(C.errText("too_long"), "error"); return; }
-    var rep = replyTo ? replyTo.id : null;
-    input.value = ""; grow(); clearReply();
-    ok.forEach(function (f, i) {   // the caption and the reply go with the first file
+    var rep = replyTo ? replyTo.id : null, ments = mentionsIn(caption);
+    input.value = ""; picked = {}; grow(); clearReply();
+    ok.forEach(function (f, i) {   // the caption, its mentions and the reply go with the first file
       var p = { file: f, img: /^image\//.test(f.type), name: f.name || "file", key: ++seq, state: "wait",
-                caption: i ? "" : caption, reply: i ? null : rep };
+                caption: i ? "" : caption, reply: i ? null : rep, mentions: i ? [] : ments };
       pending.push(p); queue.push(p);
     });
     render(); toBottom(); pump();
@@ -508,11 +578,12 @@
     if (!text || sendBtn.disabled) return;
     if (text.length > 4000) { C.toast(C.errText("too_long"), "error"); return; }
     sendBtn.disabled = true;
-    input.value = ""; grow();
-    api("POST", BASE + "/send", { body: text, reply_to: replyTo ? replyTo.id : null }).then(function (j) {
+    var ments = mentionsIn(text), keep = picked;
+    input.value = ""; picked = {}; grow();
+    api("POST", BASE + "/send", { body: text, reply_to: replyTo ? replyTo.id : null, mentions: ments }).then(function (j) {
       sendBtn.disabled = false;
       if (!j.ok) {
-        if (!input.value) { input.value = text; grow(); }   // give the text back
+        if (!input.value) { input.value = text; picked = keep; grow(); }   // give the text back
         C.toast(C.errText(j.error), "error");
         return;
       }
@@ -532,6 +603,108 @@
       render();
     });
   }
+  var rxBusy = {};
+  function react(m, e) {
+    if (rxBusy[m.id]) return;
+    rxBusy[m.id] = true;
+    api("POST", BASE + "/m/" + m.id + "/react", { emoji: e }).then(function (j) {
+      rxBusy[m.id] = false;
+      if (!j.ok) { C.toast(C.errText(j.error), "error"); return; }
+      var stick = nearBottom();
+      setRx(m.id, j.reactions);
+      if (stick) toBottom();
+    });
+  }
+
+  /* ------------------------------------------------------------ @mentions (groups) */
+  var ment = document.getElementById("chatMent"), mentHits = [];
+  var MENT_RE = /(^|\s)@([^@\n]{0,30})$/;   // '@' at the start or after a space, then what is typed so far
+  function mentionsIn(text) {   // only names still in the text
+    return Object.keys(picked).filter(function (u) { return text.indexOf("@" + picked[u]) >= 0; });
+  }
+  function paintMent() {
+    if (!ment) return;
+    var pos = input.selectionStart, hit = pos === input.selectionEnd && MENT_RE.exec(input.value.slice(0, pos));
+    mentHits = [];
+    if (hit) {
+      var q = hit[2].toLowerCase();
+      mentHits = Object.keys(reads).map(function (u) { return { u: u, n: (reads[u] && reads[u][2]) || names[u] || u }; })
+        .filter(function (p) {
+          var n = p.n.toLowerCase();
+          return !q || n.indexOf(q) === 0 || n.indexOf(" " + q) >= 0 || p.u.toLowerCase().indexOf(q) === 0;
+        })
+        .sort(function (a, b) { return a.n.localeCompare(b.n); }).slice(0, 8);
+    }
+    ment.textContent = "";
+    mentHits.forEach(function (p, i) {
+      var b = el("button", "chat-ment-opt" + (i ? "" : " is-active")); b.type = "button";
+      b.setAttribute("role", "option");
+      var nm = el("b", "", p.n); nm.dir = "auto";
+      var un = el("small", "muted", p.u); un.dir = "ltr";
+      b.appendChild(nm); b.appendChild(un);
+      b.addEventListener("mousedown", function (e) { e.preventDefault(); });   // the text box keeps focus (and the keyboard)
+      b.addEventListener("click", function () { pickMent(p); });
+      ment.appendChild(b);
+    });
+    var was = ment.hidden;
+    ment.hidden = !mentHits.length;
+    if (was !== ment.hidden && nearBottom()) toBottom();
+  }
+  function pickMent(p) {
+    var pos = input.selectionStart, before = input.value.slice(0, pos), at = before.lastIndexOf("@");
+    var ins = "@" + p.n + " ";
+    input.value = before.slice(0, at) + ins + input.value.slice(pos);
+    input.setSelectionRange(at + ins.length, at + ins.length);
+    picked[p.u] = p.n;
+    input.focus();
+    grow(); paintMent();
+  }
+  if (ment) input.addEventListener("click", paintMent);
+
+  /* ------------------------------------------------------------ mute */
+  var muteBtn = document.getElementById("chatMute"), muteMenu = document.getElementById("chatMuteMenu");
+  function paintMute(v) {
+    var st = document.getElementById("chatMuteSt");
+    muteBtn.querySelector("use").setAttribute("href", "#i-" + (v ? "bell-off" : "bell"));
+    muteBtn.classList.toggle("is-muted", !!v);
+    muteMenu.querySelector('[data-mute="off"]').hidden = !v;
+    st.textContent = "";
+    if (!v) { st.textContent = tt("chat.mute_none", "You get notifications for this chat."); return; }
+    if (v === "always") { st.textContent = tt("chat.muted_always", "Muted"); return; }
+    var parts = tt("chat.muted_until", "Muted until {t}").split("{t}");
+    st.appendChild(document.createTextNode(parts[0]));
+    var b = el("bdi", "", v); b.dir = "ltr";
+    st.appendChild(b);
+    st.appendChild(document.createTextNode(parts[1] || ""));
+  }
+  function closeMute() { muteMenu.hidden = true; muteBtn.setAttribute("aria-expanded", "false"); }
+  if (muteBtn && muteMenu) {
+    paintMute(data.muted || null);
+    muteBtn.addEventListener("click", function () {
+      if (!muteMenu.hidden) { closeMute(); return; }
+      paintMute(data.muted || null);   // the dictionary may have loaded after the first paint
+      muteMenu.hidden = false; muteBtn.setAttribute("aria-expanded", "true");
+      var first = muteMenu.querySelector("button:not([hidden])");
+      if (first && desktop) first.focus();
+    });
+    muteMenu.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-mute]");
+      if (!b) return;
+      api("POST", BASE + "/mute", { "for": b.getAttribute("data-mute") }).then(function (j) {
+        if (!j.ok) { C.toast(C.errText(j.error), "error"); return; }
+        data.muted = j.muted || null;
+        paintMute(data.muted);
+        closeMute();
+        C.toast(data.muted ? tt("chat.muted_t", "Muted. You will still see a mention of you.")
+                           : tt("chat.unmuted_t", "Notifications are on for this chat."), "");
+      });
+    });
+    document.addEventListener("click", function (e) { if (!muteMenu.hidden && !e.target.closest(".chat-mute")) closeMute(); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !muteMenu.hidden) { closeMute(); muteBtn.focus(); }
+    });
+  }
+
   function grow() {   // a taller composer shrinks the log: keep the newest line in view
     var stick = nearBottom();
     input.style.height = "auto";
@@ -552,8 +725,13 @@
   }
   if (vv && !desktop) { vv.addEventListener("resize", fit); fit(); }
   form.addEventListener("submit", function (e) { e.preventDefault(); send(); input.focus(); });
-  input.addEventListener("input", grow);
+  input.addEventListener("input", function () { grow(); paintMent(); });
   input.addEventListener("keydown", function (e) {
+    if (ment && !ment.hidden && (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey && !e.isComposing) || e.key === "Tab")) {
+      e.preventDefault();
+      if (e.key === "Escape") ment.hidden = true; else pickMent(mentHits[0]);
+      return;
+    }
     if (e.key === "Escape" && replyTo) { e.preventDefault(); clearReply(); return; }
     // desktop: Enter sends, Shift+Enter is a new line; phones keep Enter for new lines
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && desktop) { e.preventDefault(); send(); }

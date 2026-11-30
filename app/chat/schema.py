@@ -55,6 +55,16 @@ CREATE TABLE IF NOT EXISTS chat_files (
 );
 CREATE INDEX IF NOT EXISTS ix_chat_files_msg ON chat_files(message_id);
 CREATE INDEX IF NOT EXISTS ix_chat_files_up ON chat_files(uploader, created_at);
+CREATE TABLE IF NOT EXISTS chat_reactions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,  -- also the poll's change cursor (rx)
+    thread_id    INTEGER NOT NULL,
+    message_id   INTEGER NOT NULL,
+    username     TEXT NOT NULL,
+    emoji        TEXT NOT NULL DEFAULT '',          -- '' = taken back (still a change to deliver)
+    created_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_chat_reactions_thread ON chat_reactions(thread_id, id);
+CREATE INDEX IF NOT EXISTS ix_chat_reactions_msg ON chat_reactions(message_id);
 """
 
 
@@ -76,3 +86,5 @@ def ensure_schema(conn):
     # tables made before these columns existed
     _add_column(conn, "chat_members", "from_id", "INTEGER NOT NULL DEFAULT 0")
     _add_column(conn, "chat_messages", "reply_to", "INTEGER")
+    _add_column(conn, "chat_messages", "mentions", "TEXT")       # JSON list of usernames
+    _add_column(conn, "chat_members", "muted_until", "TEXT")     # NULL = not muted
