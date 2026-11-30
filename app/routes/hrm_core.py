@@ -181,10 +181,11 @@ def me_letter():
     conn = get_db()
     try:
         S.audit(conn, user, "hrm_letter_employment", emp["employee_code"])
+        pdf = letters.issue(conn, "employment", emp, user)     # lane J: HR's template + the numbered log
         conn.commit()
     finally:
         conn.close()
-    return Response(letters.employment_certificate(emp), mimetype="application/pdf",
+    return Response(pdf or letters.employment_certificate(emp), mimetype="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="certificate-{emp["employee_code"]}.pdf"'})
 
 
@@ -201,10 +202,12 @@ def me_salary_letter():
         basic = S.salary_letter_basic(conn, emp["id"])
         gross = letters.latest_gross(conn, emp["id"]) if basic is not None else None   # lane J: gross once payroll has one
         S.audit(conn, user, "hrm_letter_salary", f"{emp['employee_code']}: amount={'yes' if basic is not None else 'no'}")
+        pdf = letters.issue(conn, "salary", emp, user, gross[0] if gross else basic)   # lane J: template + log
         conn.commit()
     finally:
         conn.close()
-    pdf = letters.salary_certificate(emp, gross[0], gross=True) if gross else letters.salary_certificate(emp, basic)
+    if not pdf:
+        pdf = letters.salary_certificate(emp, gross[0], gross=True) if gross else letters.salary_certificate(emp, basic)
     return Response(pdf, mimetype="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="salary-{emp["employee_code"]}.pdf"',
                              "Cache-Control": "private, no-store"})
@@ -566,8 +569,10 @@ def import_discard(bid):
 RULE_KEYS = ("p24_fm_threshold_pct", "p25_notice_days", "p25_notice_effective_from", "contract_reminder_days",
              "letter_salary_amounts",
              # lane J: settlement formula values (BLOCKED with the notice rule) + document-expiry reminders
-             "p25_daily_divisor", "p25_rate_base", "p25_eos_bands", "doc_expiry_reminder_days")
-_P25_FORMULA = ("p25_notice_days", "p25_notice_effective_from", "p25_daily_divisor", "p25_rate_base", "p25_eos_bands")
+             "p25_daily_divisor", "p25_rate_base", "doc_expiry_reminder_days")
+_EOS_BANDS = tuple(f"p25_eos_bands_{k_}" for k_ in ("resignation", "termination", "end_of_contract", "retirement"))
+RULE_KEYS += _EOS_BANDS                 # lane J: one end-of-service scale per exit kind
+_P25_FORMULA = ("p25_notice_days", "p25_notice_effective_from", "p25_daily_divisor", "p25_rate_base") + _EOS_BANDS
 
 
 @bp.route("/settings/lifecycle", methods=["GET", "POST"])
@@ -577,7 +582,8 @@ def rules():
     user = current_user()
     if request.method == "POST":
         vals = {k: (request.form.get(k) or "").strip()[:20] for k in RULE_KEYS}
-        vals["p25_eos_bands"] = (request.form.get("p25_eos_bands") or "").strip()[:200]
+        for k_ in _EOS_BANDS:
+            vals[k_] = (request.form.get(k_) or "").strip()[:200]
         bad = [k for k in ("p24_fm_threshold_pct", "p25_notice_days", "contract_reminder_days", "p25_daily_divisor",
                            "doc_expiry_reminder_days")
                if vals[k] and S.dec(vals[k]) is None]
@@ -585,8 +591,7 @@ def rules():
         from app.hrm.payroll_engine.settlement import parse_bands
         if vals["p25_rate_base"] not in ("", "basic", "gross"):
             bad.append("p25_rate_base")
-        if vals["p25_eos_bands"] and parse_bands(vals["p25_eos_bands"]) is None:
-            bad.append("p25_eos_bands")
+        bad += [k_ for k_ in _EOS_BANDS if vals[k_] and parse_bands(vals[k_]) is None]
         if vals["p25_daily_divisor"] and (S.dec(vals["p25_daily_divisor"]) or 0) <= 0:
             bad.append("p25_daily_divisor")
         # ---- end lane J ----
@@ -600,10 +605,17 @@ def rules():
         if bad:
             flash("hrm.core.err.rules", "error")
             return redirect(url_for("hrm_core.rules"))
-        # confirming is a named, dated act; any edit of the notice rule puts it back to blocked
+        # confirming is a named, dated act; any edit of the notice rule / formula puts it back to blocked.
+        # lane J: two people — a save that changes them is never a confirmation, and the confirmer
+        # (hrm_exit_approve) must not be the person who last edited them.
         st = wf._settings()
-        confirm = request.form.get("confirm") == "1" and vals["p25_notice_days"]
         changed = any(vals[k_] != (st.get(k_) or "") for k_ in _P25_FORMULA)
+        confirm = request.form.get("confirm") == "1" and vals["p25_notice_days"]
+        if confirm and (changed or not user_has_permission(user, "hrm_exit_approve")
+                        or (st.get("p25_rules_edited_by") or "") == user.get("username")):
+            flash("hrm.core.rules.err_two_person", "error")      # the edit is still saved, BLOCKED
+            confirm = False
+        vals["p25_rules_edited_by"] = user.get("username") if changed else (st.get("p25_rules_edited_by") or "")
         vals["p25_rules_status"] = "confirmed" if confirm else ("blocked" if changed else st.get("p25_rules_status", "blocked"))
         vals["p25_rules_confirmed_by"] = f"{user.get('username')} {S.today().isoformat()}" if confirm else \
             ("" if changed else st.get("p25_rules_confirmed_by", ""))
@@ -750,7 +762,9 @@ def employee_letter(emp_id, code):
                 or S.status_of(emp) != "active":
             abort(404)
         amount = None
-        if code == "salary" and user_has_permission(user, "hrm_pay_amounts_view"):
+        # the same HR policy (letter_salary_amounts) as the self-service letter, plus amounts access
+        if code == "salary" and user_has_permission(user, "hrm_pay_amounts_view") and \
+                S.setting("letter_salary_amounts", "") == "yes":
             g = _letters.latest_gross(conn, emp_id)
             basic = k.salary_on(conn, emp_id, S.today()).get("basic")
             amount = g[0] if g else (basic["amount"] if basic else None)
@@ -778,6 +792,8 @@ def letter_templates():
             body = (request.form.get("body_ar") or "").strip()[:4000]
             if code not in _letters.CODES or not title or not body:
                 flash("hrm.core.let.err", "error")
+            elif _letters.check_body(body):                       # lane J: only the listed {fields}
+                flash(_letters.check_body(body), "error")
             else:
                 conn.execute("UPDATE hrm_letter_templates SET title_ar=?, body_ar=?, active=?, updated_by=?, updated_at=? "
                              "WHERE code=?", (title, body, 0 if request.form.get("active") == "0" else 1,

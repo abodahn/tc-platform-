@@ -197,7 +197,10 @@ COLUMNS_J = (("hrm_employee_docs", "expiry_date", "TEXT"), ("hrm_employee_docs",
 # Settlement formula values (BLOCKED under p25_rules_status until Legal / Finance confirm) and the
 # document-expiry reminder window (operational, not statutory).
 DEFAULT_SETTINGS_J = {"p25_daily_divisor": "", "p25_rate_base": "", "p25_eos_bands": "",
-                      "doc_expiry_reminder_days": "30"}
+                      "doc_expiry_reminder_days": "30", "p25_rules_edited_by": "",
+                      # one end-of-service scale per exit kind, empty (BLOCKED) until Legal states it
+                      "p25_eos_bands_resignation": "", "p25_eos_bands_termination": "",
+                      "p25_eos_bands_end_of_contract": "", "p25_eos_bands_retirement": ""}
 # Default letter bodies (HR edits them on /hr/settings/letters). {placeholders}: see letters.FIELDS.
 LETTER_DEFAULTS = (
     ("employment", "شهادة قيد / إفادة عمل",

@@ -470,6 +470,9 @@ def inputs():
     conn = get_db()
     try:
         rows = [dict(r) for r in conn.execute("SELECT * FROM hrm_pay_batches ORDER BY id DESC LIMIT 200").fetchall()]
+        if SC.groups(conn, current_user()) is not None:      # lane J: a scoped user sees only batches of their groups
+            rows = [r for r in rows if _j_all_allowed(conn, current_user(), "SELECT employee_id FROM hrm_pay_inputs "
+                                                      "WHERE batch_id=?", r["id"])]
         per = [r["period"] for r in conn.execute("SELECT period FROM hrm_pay_periods WHERE status='open' "
                                                  "ORDER BY period DESC").fetchall()]
         return _render("hrm/payroll/inputs.html", rows=rows, open_periods=per, sources=INPUT_SOURCES, tab="inputs")
@@ -496,6 +499,14 @@ def inputs_upload():
         return redirect(url_for("hrm_pay.inputs"))
     conn = get_db()
     try:
+        # lane J: a pay-group-scoped maker stages rows for their own groups only (the whole file is refused)
+        if SC.groups(conn, current_user()) is not None:
+            for r in rows:
+                code = next((v for h, v in r.items() if str(h or "").strip().lower() == "employee_code"), None)
+                e = _emp_by_code(conn, str(code or "").strip()) if code else None
+                if e is None or not SC.allowed(conn, current_user(), e):
+                    _err("scope_rows")
+                    return redirect(url_for("hrm_pay.inputs"))
         bid, err = pin.stage(conn, request.form.get("period", ""), request.form.get("source", ""),
                              f.filename, rows, request.form.get("declared_total"), current_user())
         if err:
@@ -795,6 +806,15 @@ _J_RECORDS = {"slip_id": "hrm_payslips", "adv_id": "hrm_advances", "adj_id": "hr
               "pen_id": "hrm_penalty_ledger"}
 
 
+_J_RUN_ACTIONS = {"hrm_pay.run_recalc", "hrm_pay.run_act", "hrm_pay.run_lock", "hrm_pay.run_budget",
+                  "hrm_pay.run_cancel"}
+
+
+def _j_all_allowed(conn, u, sql, key):
+    ids = {r["employee_id"] for r in conn.execute(sql, (key,)).fetchall() if r["employee_id"] is not None}
+    return all(SC.allowed(conn, u, e) for e in ids)
+
+
 @bp.before_request
 def _j_pay_scope():
     """Scoped users: whole-run outputs refused, one employee's record outside the scope is a 404,
@@ -809,9 +829,16 @@ def _j_pay_scope():
     try:
         if SC.groups(conn, u) is None:
             return None
-        if ep in _J_WHOLE_RUN:
+        if ep in _J_WHOLE_RUN or ep == "hrm_pay.payroll_run_new":
             abort(403)
         va = request.view_args or {}
+        # a run- or batch-wide action only when every employee in it is inside the user's groups
+        if ep in _J_RUN_ACTIONS and not _j_all_allowed(conn, u, "SELECT employee_id FROM hrm_pay_run_emps "
+                                                       "WHERE run_id=?", va.get("run_id")):
+            abort(403)
+        if ep in ("hrm_pay.input_batch", "hrm_pay.input_decide") and not _j_all_allowed(conn, u, "SELECT employee_id FROM hrm_pay_inputs "
+                                                               "WHERE batch_id=?", va.get("batch_id")):
+            abort(403)
         emp = va.get("emp_id")
         for key, table in _J_RECORDS.items():
             if key in va:

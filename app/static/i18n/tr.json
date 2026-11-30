@@ -8685,5 +8685,18 @@
   "hrm.pay.sc.self": "Kendi erişiminizi değiştiremezsiniz.",
   "hrm.pay.sc.list": "Sınırlı kullanıcılar",
   "hrm.pay.sc.remove": "Kaldır",
-  "hrm.pay.sc.none": "Kimse sınırlı değil: her bordro kullanıcısı tüm grupları görür."
+  "hrm.pay.sc.none": "Kimse sınırlı değil: her bordro kullanıcısı tüm grupları görür.",
+  "hrm.core.rules.err_two_person": "Onaylanmadı: onaylayan kişi bu değerleri en son düzenleyenden farklı olmalı, İK onay yetkisine sahip olmalı ve hiçbir şeyi değiştirmeden onaylamalıdır. Düzenlemeniz kaydedildi ve BLOKE kalıyor.",
+  "hrm.core.rules.two_person": "İki kişi: bu değerleri en son düzenleyen kişi onaylayamaz ve onay için İK onay yetkisi gerekir.",
+  "hrm.core.rules.bands_kind_help": "Her ayrılış türü için bir ölçek; boş bırakılan tür BLOKE kalır (kıdem tazminatı hesaplanmaz).",
+  "hrm.time.opt.err_two_person": "Bu seçenekleri siz kaydettiniz; onay yetkisi olan başka biri onaylamalıdır.",
+  "hrm.time.opt.att_reference": "Devam referans dosyası (USoft)",
+  "hrm.core.let.err_field": "Mektup metni yalnızca listelenen {alanları} biçim kodu olmadan kullanabilir ve her parantez kapatılmalıdır.",
+  "hrm.core.pos.plan": "İnsan gücü planı",
+  "hrm.core.pos.plan_unbudgeted": "bütçelenmemiş",
+  "hrm.core.pos.no_plan": "Onaylı insan gücü planında yok",
+  "hrm.core.pos.plan_note": "Bir personel talebi bu yılın onaylı işe alım insan gücü planıyla eşleştirilir; onaylı plan satırı olmayan bir kadro bütçesiz talep oluşturur.",
+  "hrm.rec.cand.former_flag": "Eski çalışan, ayrılıştaki yeniden işe alım işareti",
+  "hrm.pay.err.scope_rows": "Dosyada ücret gruplarınız dışındaki çalışanlara (veya bilinmeyen kodlara) ait satırlar var; hiçbir şey hazırlanmadı.",
+  "hrm.pay.led.exit_settlement": "Nihai hesaplaşmada tahsil edildi"
 }

@@ -85,20 +85,43 @@ def positions(lang="en"):
         except Exception:
             conn.rollback()
             reqs = []
+        # the recruitment manpower plan is the budget a requisition is matched to (services.mpp_check):
+        # each position shows its approved plan line for this year, so 'Raise requisition' is predictable
+        try:
+            plan = {(r["dept_id"], r["job_id"]): (r["planned_hc"], r["budgeted"]) for r in conn.execute(
+                "SELECT dept_id, job_id, planned_hc, budgeted FROM hrm_mpp WHERE period=? AND status='approved'",
+                (str(S.today().year),)).fetchall()}
+        except Exception:
+            conn.rollback()
+            plan = {}
     finally:
         conn.close()
-    covered = set()
+    # every head (and requisition) counts once: in its own section's position, else the department-wide one
+    idx = {(p["dept_id"], p["job_id"], p["section_id"]): p for p in rows}
+
+    def home(x):
+        own = idx.get((x["dept_id"], x["job_id"], x["section_id"])) if x["section_id"] is not None else None
+        return own or idx.get((x["dept_id"], x["job_id"], None))
     for p in rows:
-        def match(x):
-            return x["dept_id"] == p["dept_id"] and x["job_id"] == p["job_id"] and \
-                (p["section_id"] is None or x["section_id"] == p["section_id"])
-        p["actual"] = sum(x["n"] for x in staff if match(x))
-        p["in_flight"] = sum(max(int(x["headcount"] or 0) - int(x["filled"] or 0), 0) for x in reqs if match(x))
+        p["actual"] = p["in_flight"] = 0
+    unbudgeted = 0
+    for x in staff:
+        p = home(x)
+        if p is None:
+            unbudgeted += x["n"]
+        else:
+            p["actual"] += x["n"]
+    for x in reqs:
+        p = home(x)
+        if p is not None:
+            p["in_flight"] += max(int(x["headcount"] or 0) - int(x["filled"] or 0), 0)
+    for p in rows:
         p["gap"] = max(int(p["budgeted"] or 0) - p["actual"] - p["in_flight"], 0)
         p["over"] = max(p["actual"] - int(p["budgeted"] or 0), 0)
         p["dept"], p["sect"], p["job"] = _lbl(p, "d", lang), _lbl(p, "s", lang), _lbl(p, "j", lang)
-        covered |= {(x["dept_id"], x["section_id"], x["job_id"]) for x in staff if match(x)}
-    unbudgeted = sum(x["n"] for x in staff if (x["dept_id"], x["section_id"], x["job_id"]) not in covered)
+        pl = plan.get((p["dept_id"], p["job_id"]))
+        p["plan_hc"] = pl[0] if pl else None
+        p["plan_ok"] = bool(pl and pl[1])
     tot = {k: sum(p[k] for p in rows) for k in ("actual", "in_flight", "gap", "over")}
     tot["budgeted"] = sum(int(p["budgeted"] or 0) for p in rows)
     return {"rows": rows, "totals": tot, "unbudgeted": unbudgeted}

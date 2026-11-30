@@ -78,6 +78,10 @@ def create_application(cand_id, vac_id, user, source=None, internal=False):
             return False, "vacancy_closed"
         if k["status"] in ("blacklisted", "hired"):
             return False, "candidate_" + k["status"]
+        # lane J: a former employee flagged 'blacklisted' at exit is refused (not_eligible is shown on the file)
+        from app.hrm.recruit.extras_j import rehire_flag
+        if (rehire_flag(conn, k) or {}).get("rehire_status") == "blacklisted":
+            return False, "candidate_blacklisted"
         el = rs.eligibility(conn, k)
         if el["meets_min_age"] is False:
             return False, "under_age"
@@ -99,7 +103,11 @@ def create_application(cand_id, vac_id, user, source=None, internal=False):
         hm = c.user_row(conn, v["requester_user_id"]) or user
     finally:
         conn.close()
-    inst = c.wf.start("p13_selection", "application", aid, hm, {"vacancy_id": vac_id})
+    # lane J: an employee's own application names them, so the workflow keeps them off every step of it
+    ctx = {"vacancy_id": vac_id}
+    if k.get("internal_employee_id"):
+        ctx["employee_id"] = k["internal_employee_id"]
+    inst = c.wf.start("p13_selection", "application", aid, hm, ctx)
     conn = get_db()
     try:
         conn.execute("UPDATE hrm_applications SET wf_instance_id=? WHERE id=?", (inst["id"], aid))
@@ -142,6 +150,11 @@ def can_see_app(conn, user, a):
     """Recruitment sees all; the hiring manager sees their own requisition's
     applicants; an interviewer sees the applications they are on a panel for."""
     if not a:
+        return False
+    # lane J: an internal applicant never opens (or acts on) their own application
+    me = c.employee_of(conn, user)
+    if me and conn.execute("SELECT 1 FROM hrm_candidates WHERE id=? AND internal_employee_id=?",
+                           (a["candidate_id"], me)).fetchone():
         return False
     if c.can(user, c.RV) or a["requester_user_id"] == user["id"]:
         return True

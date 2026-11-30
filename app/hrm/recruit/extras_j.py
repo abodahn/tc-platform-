@@ -313,6 +313,66 @@ def self_referral(form, user):
     return ok, fid
 
 
+# ============================================================ former employees (exit rehire flag)
+def former_employee_by_nid(conn, raw_nid):
+    """The exited employee file with this national ID (keyed hash, never the value), or None."""
+    try:
+        from app.hrm.core import pii
+        h = pii.keyed_hash(raw_nid) if raw_nid else None
+    except Exception:
+        return None
+    if not h:
+        return None
+    r = conn.execute("SELECT id FROM prob_employees WHERE national_id_hash=? AND employment_status='exited' "
+                     "ORDER BY id DESC LIMIT 1", (h,)).fetchone()
+    return r["id"] if r else None
+
+
+def rehire_flag(conn, k):
+    """The latest exit rehire flag of the employee this candidate was (former_employee_id or the
+    internal link), as {rehire_status, rehire_note, reference}, or None."""
+    emp = (k or {}).get("former_employee_id") or (k or {}).get("internal_employee_id")
+    if not emp:
+        return None
+    from app.hrm.exit.extras import rehire_of_employee
+    try:
+        return rehire_of_employee(conn, emp)
+    except Exception:
+        conn.rollback()
+        return None
+
+
+def is_own_file(conn, user, k):
+    """True when the candidate file is the signed-in user's own (internal) application."""
+    me = c.employee_of(conn, user)
+    return bool(me) and (k or {}).get("internal_employee_id") == me
+
+
+def _p13_self_guard(conn, inst, task, decision, user):
+    """PRE_HOOK: nobody acts on any step of the selection that names them (an internal applicant)."""
+    import json as _json
+    from app.hrm import workflow as wf
+    emp = (_json.loads(inst["context_json"] or "{}") or {}).get("employee_id")
+    if emp and wf._employee_of_user(conn, user["id"]) == emp:
+        return "self_approval"
+    return None
+
+
+def _register_p13_guard():
+    from app.hrm import workflow as wf
+    prev = wf.PRE_HOOKS.get("p13_selection")
+    if prev is None:
+        wf.PRE_HOOKS["p13_selection"] = _p13_self_guard
+    elif getattr(prev, "_lane_j", None) is None:          # chain an existing hook, never replace it
+        def chained(conn, inst, task, decision, user):
+            return _p13_self_guard(conn, inst, task, decision, user) or prev(conn, inst, task, decision, user)
+        chained._lane_j = True
+        wf.PRE_HOOKS["p13_selection"] = chained
+
+
+_register_p13_guard()
+
+
 # ============================================================ internal careers
 def my_internal_candidate(conn, emp_id):
     r = conn.execute("SELECT * FROM hrm_candidates WHERE internal_employee_id=? ORDER BY id LIMIT 1", (emp_id,)).fetchone()

@@ -280,7 +280,7 @@ def bulk_update(ids, field, value, user):
 
 # ---- vCard ------------------------------------------------------------------------------------
 def _vesc(v):
-    return str(v or "").replace("\\", "\\\\").replace(",", "\\,").replace(";", "\\;").replace("\n", " ")
+    return str(v or "").replace("\\", "\\\\").replace(",", "\\,").replace(";", "\\;").replace("\r", " ").replace("\n", " ")
 
 
 def vcard(user, emp_id, lang="en"):
@@ -290,11 +290,17 @@ def vcard(user, emp_id, lang="en"):
         emp = S.get_employee(conn, emp_id, lang)
         if not emp or S.status_of(emp) != "active":
             return None
+        sql, args = S.dept_scope_sql(user, "e")          # an export follows the user's department scope
+        if not conn.execute(f"SELECT 1 FROM prob_employees e WHERE e.id=? AND {sql}", [emp_id] + args).fetchone():
+            return None
+        # the WORK email is the linked platform account's; prob_employees.email is personal contact data
+        u = conn.execute("SELECT email FROM users WHERE id=?", (emp["user_id"],)).fetchone() if emp.get("user_id") else None
+        work_email = (u["email"] if u else "") or ""
         lines = ["BEGIN:VCARD", "VERSION:3.0", f"FN:{_vesc(emp['display_name'])}", f"N:{_vesc(emp['employee_name'])};;;;",
                  "ORG:" + _vesc(emp.get("dept")), f"TITLE:{_vesc(emp.get('job'))}",
                  f"NOTE:{_vesc(emp['employee_code'])}"]
-        if emp.get("email"):
-            lines.append(f"EMAIL;TYPE=WORK:{_vesc(emp['email'])}")
+        if work_email:
+            lines.append(f"EMAIL;TYPE=WORK:{_vesc(work_email)}")
         lines.append("END:VCARD")
         S.audit(conn, user, "hrm_data_export", f"vcard: {emp['employee_code']}")
         conn.commit()

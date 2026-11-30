@@ -77,6 +77,22 @@ for _row in HUB_SECTIONS:
                        ("hrm.onb.nav.plans", "hrm_onboard.plans", "hrm_onboard_view"),
                        ("hrm.onb.nav.mine", "hrm_onboard.mine", "hrm_self")]
 # ---- end lane D ----
+# ---- HR lane J: the gap-closure pages on their hub cards ----
+_HRJ_HUB = {
+    "self": [("hrm.rec.nav.careers", "hrm_onboard.careers", "hrm_self"),
+             ("hrm.rec.nav.referral", "hrm_onboard.me_referral", "hrm_self")],
+    "people": [("hrm.core.nav.positions", "hrm_core.positions", ("hrm_core_view", "hrm_core_manage")),
+               ("hrm.core.nav.expiring", "hrm_core.documents_expiring", "hrm_core_view")],
+    "time": [("hrm.time.opt.nav", "hrm_time.time_options", "hrm_time_view")],
+    "payroll": [("hrm.pay.nav.scopes", "hrm_pay.pay_scopes", "hrm_core_manage")],
+    "onboard": [("hrm.onb.nav.surveys", "hrm_onboard.survey_analytics", "hrm_onboard_view"),
+                ("hrm.onb.nav.it", "hrm_onboard.it_handoffs", "hrm_onboard_view")],
+    "settings": [("hrm.core.nav.letters", "hrm_core.letter_templates", "hrm_core_manage"),
+                 ("hrm.core.nav.bulk", "hrm_core.employees_bulk", "hrm_core_manage")],
+}
+for _row in HUB_SECTIONS:
+    _row[3].extend(_HRJ_HUB.get(_row[0], []))
+# ---- end lane J ----
 
 _ERR = {"not_found": "hrm.msg.not_found", "closed": "hrm.msg.closed",
         "not_assignee": "hrm.msg.not_assignee", "self_approval": "hrm.msg.self_approval",

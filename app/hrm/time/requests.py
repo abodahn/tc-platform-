@@ -189,7 +189,11 @@ def validate(conn, emp, form, on_behalf=False):
                 return None, "overlap"
             if lt["balance_tracked"]:
                 from app.hrm.time.options import casual_source        # lane J: casual drawn from annual
-                left = L.year_balance(conn, emp["id"], casual_source(conn, lt["code"]), a.year)
+                src = casual_source(conn, lt["code"])
+                left = L.year_balance(conn, emp["id"], src, a.year)
+                if src != lt["code"]:        # drawn from annual: the type's own yearly band stays its cap
+                    left = min(left, L.year_balance(conn, emp["id"], lt["code"], a.year)
+                               - drawn_from(conn, emp["id"], lt["code"], src, a.year))
                 if n > left:
                     return None, "insufficient_balance"
                 if b.year != a.year:
@@ -199,6 +203,17 @@ def validate(conn, emp, form, on_behalf=False):
         if E.is_closed(conn, E.period_of(d)):
             return None, "period_closed"
     return out, None
+
+
+def drawn_from(conn, emp_id, leave_type, src, year):
+    """lane J: days of `leave_type` requests held on the `src` balance this year (reversals net)."""
+    ids = {str(r["id"]) for r in conn.execute("SELECT id FROM hrm_time_requests WHERE employee_id=? AND leave_type=?",
+                                              (emp_id, leave_type)).fetchall()}
+    if not ids:
+        return Decimal("0")
+    return -sum((Decimal(r["days"]) for r in conn.execute(
+        "SELECT days, ref FROM hrm_leave_ledger WHERE employee_id=? AND leave_type=? AND year=? AND ref LIKE 'treq:%'",
+        (emp_id, src, int(year))).fetchall() if r["ref"].split(":")[1] in ids), Decimal("0"))
 
 
 # ---- submit / cancel -------------------------------------------------------------------------

@@ -103,6 +103,38 @@ def section(E, check):
     check("J6 careers: my application shows on the page", "hrm.rec.car.applied" in e1.get("/hr/careers").get_data(as_text=True))
     r = e1.post(f"/hr/careers/{v_int}/apply")
     check("J6 careers: apply without CSRF is refused", r.status_code in (400, 403), r.status_code)
+    # an internal applicant who is a recruiter never handles their own application
+    from app.hrm import services as p0
+    c.execute("INSERT INTO prob_employees (employee_code, employee_name, dept_id, employment_status, active, is_deleted) "
+              "VALUES ('TJ-REC', 'Demo TJ-REC', ?, 'active', 1, 0)", (E.org["D2"],))
+    c.commit()
+    emp_rec = E.one("SELECT id FROM prob_employees WHERE employee_code='TJ-REC'")["id"]
+    p0.link_user(emp_rec, uid["tj.rec"], E.U("tj.hrm"))
+    ok, aid = xj.careers_apply(v_int, E.U("tj.rec"))
+    ap = E.one("SELECT * FROM hrm_applications WHERE id=?", (aid,)) if ok else None
+    check("J6 careers: a recruiter can apply internally", ok and ap, aid)
+    mine = [t for t in E.wf.pending_for(E.U("tj.rec")) if ap and t["instance_id"] == ap["wf_instance_id"]]
+    res = E.wf.act(mine[0]["id"], E.U("tj.rec"), "approve") if mine else {"ok": False, "error": "no task"}
+    check("J6 careers: the applicant cannot act on any step of their own selection",
+          not res["ok"] and res["error"] == "self_approval", res)
+    check("J6 careers: ...nor open their own application", ap and rec.get(f"/hr/recruit/applications/{aid}").status_code == 403)
+    kc = E.one("SELECT id FROM hrm_candidates WHERE internal_employee_id=?", (emp_rec,))
+    check("J6 careers: the applicant cannot open their own candidate file",
+          kc and rec.get(f"/hr/recruit/candidates/{kc['id']}").status_code == 404)
+    check("J6 careers: ...but other recruitment staff can", kc and E.client("tj.hrm").get(
+        f"/hr/recruit/candidates/{kc['id']}").status_code == 200)
+    # a former employee flagged 'blacklisted' at exit is refused in the pipeline
+    c.execute("INSERT INTO hrm_exits (reference, employee_id, kind, status, rehire_status, rehire_note, created_at) "
+              "VALUES ('EX-J9', ?, 'termination', 'completed', 'blacklisted', 'Demo reason', 'x')", (emp["TJ-3"],))
+    c.commit()
+    ok, cid_bl, _ = rs.create_candidate({"full_name": "Demo Former J", "mobile": "01000000077"}, E.U("tj.rec"))
+    c.execute("UPDATE hrm_candidates SET former_employee_id=? WHERE id=?", (emp["TJ-3"], cid_bl))
+    c.commit()
+    from app.hrm.recruit import pipeline as pl
+    check("J6 rehire: a blacklisted former employee cannot enter a pipeline",
+          pl.create_application(cid_bl, v_ext, E.U("tj.rec")) == (False, "candidate_blacklisted"))
+    html = E.client("tj.hrm").get(f"/hr/recruit/candidates/{cid_bl}").get_data(as_text=True)
+    check("J6 rehire: the flag shows on the candidate file (sensitive view)", "hrm.rec.cand.former_flag" in html, html[:200])
 
     # ---- self-referral ----
     r = e1.post("/hr/me/referral", data={"_csrf": "tok", "full_name": "Demo Friend J", "mobile": "01000000123",

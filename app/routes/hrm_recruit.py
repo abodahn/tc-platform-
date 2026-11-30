@@ -406,6 +406,7 @@ def candidates():
 @permission_required(RV)
 def candidate(cid):
     user = _u()
+    _j_not_own_file(cid, user)                   # lane J: nobody opens or edits their own candidate file
     if request.method == "POST":
         if not c.can(user, RM):
             abort(403)
@@ -416,7 +417,9 @@ def candidate(cid):
         k = rs.get_candidate(conn, cid)
         if not k:
             abort(404)
-        data = {"k": k, "x": rs.candidate_extras(conn, cid), "el": rs.eligibility(conn, k),
+        from app.hrm.recruit.extras_j import rehire_flag             # lane J: the exit's rehire flag
+        data = {"rehire": rehire_flag(conn, k) if c.can(user, "hrm_sensitive_view") else None,
+                "k": k, "x": rs.candidate_extras(conn, cid), "el": rs.eligibility(conn, k),
                 "pools": rs.pools(conn), "comps": rs.competencies(conn, True),
                 "vacs": [v for v in rs.list_vacancies(conn) if v["status"] in rs.VAC_LIVE]}
     finally:
@@ -424,11 +427,23 @@ def candidate(cid):
     return render_template("hrm/recruit/candidate.html", doc_types=rs.DOC_TYPES, active="hrm_rec", **data)
 
 
+def _j_not_own_file(cid, user):
+    """lane J: an internal applicant holding a recruitment role never sees their own file (404)."""
+    from app.hrm.recruit.extras_j import is_own_file
+    conn = get_db()
+    try:
+        if is_own_file(conn, user, rs.get_candidate(conn, cid)):
+            abort(404)
+    finally:
+        conn.close()
+
+
 @bp.route("/candidates/<int:cid>/<what>", methods=["POST"])
 @login_required
 @permission_required(RM)
 def candidate_post(cid, what):
     user, f = _u(), request.form
+    _j_not_own_file(cid, user)
     if what == "status":
         _done(*rs.candidate_set_status(cid, user, f.get("status"), f.get("reason")))
     elif what == "doc":

@@ -74,7 +74,9 @@ INPUT_SOURCES = ("attendance", "production", "ie", "premium", "medical", "other"
 
 # Lane B's OT categories (hrm_att_month_totals.ot_minutes_json) -> kernel field.
 OT_CATEGORIES = {"day": "ot_day_hours", "night": "ot_night_hours", "rest": "ot_rest_hours",
-                 "holiday": "ot_rest_hours", "friday": "ot_rest_hours"}
+                 "holiday": "ot_rest_hours", "friday": "ot_rest_hours",
+                 # lane J: the names the attendance engine really writes (app/hrm/time/constants.OT_CATEGORIES)
+                 "ordinary": "ot_day_hours", "rest_day": "ot_rest_hours", "public_holiday": "ot_rest_hours"}
 
 RUN_STATUSES = ("draft", "in_approval", "approved", "locked", "disbursed", "paid", "cancelled")
 APPROVAL_STEPS = ("payroll_manager", "hr_manager", "finance_budget", "fm_ceo")

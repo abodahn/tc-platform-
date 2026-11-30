@@ -49,12 +49,23 @@ def _hr(user):
     return user_has_permission(user, "hrm_exit_manage")
 
 
+def _in_scope(conn, user, x):
+    """users.scope_department, as the exit page itself applies it."""
+    sql, args = S.dept_scope_sql(user, "e")
+    return bool(conn.execute(f"SELECT 1 FROM prob_employees e WHERE e.id=? AND {sql}",
+                             [x["employee_id"]] + args).fetchone())
+
+
+def _hr_here(conn, user, x):
+    return _hr(user) and _in_scope(conn, user, x)
+
+
 def can_assets(conn, user, x):
-    return not _is_leaver(conn, user, x) and (_hr(user) or _has_step(user, x, "clr_assets"))
+    return not _is_leaver(conn, user, x) and (_hr_here(conn, user, x) or _has_step(user, x, "clr_assets"))
 
 
 def can_kt(conn, user, x):
-    return not _is_leaver(conn, user, x) and (_hr(user) or _is_manager(conn, user, x))
+    return not _is_leaver(conn, user, x) and (_hr_here(conn, user, x) or _is_manager(conn, user, x))
 
 
 def lists(conn, xid):
@@ -237,7 +248,7 @@ def set_rehire(xid, user, status, note):
         x = _exit(conn, xid)
         if not x or x["status"] == "cancelled":
             return "hrm.exit.err.not_found"
-        if _is_leaver(conn, user, x):
+        if _is_leaver(conn, user, x) or not _in_scope(conn, user, x):
             return "hrm.exit.err.forbidden"
         conn.execute("UPDATE hrm_exits SET rehire_status=?, rehire_note=?, rehire_by=?, rehire_at=? WHERE id=?",
                      (status, note or None, user.get("username"), utcnow(), xid))

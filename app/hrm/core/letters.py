@@ -96,13 +96,31 @@ class _Safe(dict):
         return "{" + key + "}"
 
 
+def check_body(body):
+    """None, or the i18n error key: only {name}-style FIELDS, no positional field, no format spec or
+    conversion, balanced braces — an HR typo must never break every letter or build a huge string."""
+    import string
+    try:
+        for _lit, name, spec, conv in string.Formatter().parse(body or ""):
+            if name is None:
+                continue
+            if name not in FIELDS or spec or conv:
+                return "hrm.core.let.err_field"
+    except ValueError:
+        return "hrm.core.let.err_field"
+    return None
+
+
 def render(tpl, emp, amount=None, ref=None):
     """PDF bytes of one template letter (Arabic, right-aligned, wrapped)."""
     from reportlab.lib.pagesizes import A4
     from reportlab.pdfgen import canvas
     from app.approvals import arabic_pdf
 
-    body = tpl["body_ar"].format_map(_Safe(fields(emp, amount)))
+    if check_body(tpl["body_ar"]):          # a body saved before validation existed: printed as typed
+        body = tpl["body_ar"]
+    else:
+        body = tpl["body_ar"].format_map(_Safe(fields(emp, amount)))
     buf = io.BytesIO()
     c = arabic_pdf.wrap(canvas.Canvas(buf, pagesize=A4))
     w, h = A4

@@ -8685,5 +8685,18 @@
   "hrm.pay.sc.self": "You cannot change your own access.",
   "hrm.pay.sc.list": "Limited users",
   "hrm.pay.sc.remove": "Remove",
-  "hrm.pay.sc.none": "Nobody is limited: every payroll user sees every pay group."
+  "hrm.pay.sc.none": "Nobody is limited: every payroll user sees every pay group.",
+  "hrm.core.rules.err_two_person": "Not confirmed: the confirmer must be a different person from whoever last edited these values, hold the HR approval right, and confirm without changing anything. Your edit was saved and stays BLOCKED.",
+  "hrm.core.rules.two_person": "Two people: whoever last edited these values cannot confirm them, and confirming needs the HR approval right.",
+  "hrm.core.rules.bands_kind_help": "One scale per exit kind; a kind left empty stays BLOCKED (no gratuity is calculated for it).",
+  "hrm.time.opt.err_two_person": "You saved these options, so someone else with approval rights must confirm them.",
+  "hrm.time.opt.att_reference": "Attendance reference file (USoft)",
+  "hrm.core.let.err_field": "The letter body may only use the listed {fields}, with no format codes, and every brace must be closed.",
+  "hrm.core.pos.plan": "Manpower plan",
+  "hrm.core.pos.plan_unbudgeted": "not budgeted",
+  "hrm.core.pos.no_plan": "Not in the approved manpower plan",
+  "hrm.core.pos.plan_note": "A requisition is matched to this year's approved recruitment manpower plan; a position with no approved plan line raises an unbudgeted requisition.",
+  "hrm.rec.cand.former_flag": "Former employee, rehire flag from the exit",
+  "hrm.pay.err.scope_rows": "The file has rows for employees outside your pay groups (or unknown codes); nothing was staged.",
+  "hrm.pay.led.exit_settlement": "Recovered in the final settlement"
 }

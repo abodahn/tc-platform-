@@ -119,8 +119,13 @@ def save(conn, form, user):
 
 
 def confirm(conn, user):
+    """-> error key or None. Two people: whoever saved the values last cannot confirm them."""
+    r = conn.execute("SELECT value, updated_by FROM hrm_settings WHERE key='time.opt_status'").fetchone()
+    if r and r["value"] != "confirmed" and (r["updated_by"] or "") == (user or {}).get("username"):
+        return "hrm.time.opt.err_two_person"
     conn.execute("UPDATE hrm_settings SET value='confirmed', updated_at=?, updated_by=? WHERE key='time.opt_status'",
                  (utcnow(), (user or {}).get("username")))
+    return None
 
 
 # ---- leave entitlement adjustments (pure) -----------------------------------------------------
@@ -143,11 +148,13 @@ def adjust_entitlement(days, opts, year, hire, birth=None, as_of=None):
         return days
     year = int(year)
     as_of = as_of or date(year, 12, 31)
-    first_year = bool(hire and hire.year == year)
+    # the first SERVICE year (hire .. hire + 12 months) can span two leave years: a leave year counts
+    # as first-year while the service on its start (or the hire day, if later) is under 12 months
+    first_year = bool(hire and _months(hire, max(date(year, 1, 1), hire)) < 12)
     fym = opts.get("time.opt.leave_first_year_months") or ""
     if first_year and fym.isdigit():
         if _months(hire, min(as_of, date(year, 12, 31))) < int(fym):
-            return k.days(0)
+            return k.days(0)          # the next accrual run tops it up once the months are served
         if opts.get("time.opt.leave_first_year_days"):
             return k.days(opts["time.opt.leave_first_year_days"])
     a50 = opts.get("time.opt.leave_age50_days") or ""
@@ -155,7 +162,7 @@ def adjust_entitlement(days, opts, year, hire, birth=None, as_of=None):
         age = _age(birth, date(year, 12, 31))
         if age is not None and age >= 50:
             days = max(days, k.days(a50))
-    if first_year and opts.get("time.opt.leave_prorate") == "yes":
+    if hire and hire.year == year and opts.get("time.opt.leave_prorate") == "yes":
         total = (date(year, 12, 31) - date(year, 1, 1)).days + 1
         left = (date(year, 12, 31) - hire).days + 1
         days = k.days(Decimal(days) * Decimal(left) / Decimal(total))
@@ -178,7 +185,36 @@ def web_punch_allowed(conn, user, ip):
     if (user or {}).get("role") not in roles:
         return False
     ips = [x.strip() for x in (o.get("time.opt.web_punch_ips") or "").split(",") if x.strip()]
-    return not ips or any((ip or "").startswith(p) for p in ips)
+    return not ips or any(ip_matches(ip, p) for p in ips)
+
+
+def ip_matches(ip, rule):
+    """'41.33.0.0/16' (CIDR) or a prefix on a dot / colon boundary ('41.33.' or '41.33'), or exact."""
+    import ipaddress
+    ip = (ip or "").strip()
+    if not ip:
+        return False
+    if "/" in rule:
+        try:
+            return ipaddress.ip_address(ip) in ipaddress.ip_network(rule, strict=False)
+        except ValueError:
+            return False
+    if rule.endswith((".", ":")):
+        return ip.startswith(rule)
+    return ip == rule or ip.startswith(rule + ".") or ip.startswith(rule + ":")
+
+
+def client_ip(request):
+    """The browser's address. Behind the platform's own reverse proxy (Render sets RENDER; elsewhere
+    TC_PROXY_HOPS = the number of trusted proxies) it is the entry that proxy appended to
+    X-Forwarded-For, never the client-supplied first one; with no proxy it is remote_addr."""
+    import os
+    hops = os.environ.get("TC_PROXY_HOPS") or ("1" if os.environ.get("RENDER") else "0")
+    hops = int(hops) if hops.isdigit() else 0
+    route = list(request.access_route or [])
+    if hops and request.headers.get("X-Forwarded-For") and len(route) >= hops:
+        return route[-hops]
+    return request.remote_addr or ""
 
 
 def _selfcheck():
@@ -190,6 +226,11 @@ def _selfcheck():
     o = {"time.opt.leave_age50_days": "30"}
     assert adjust_entitlement(Decimal("21"), o, 2026, date(2000, 1, 1), birth=date(1976, 6, 1)) == Decimal("30")
     assert adjust_entitlement(Decimal("21"), {}, 2026, date(2026, 7, 2)) == Decimal("21")
+    o = {"time.opt.leave_first_year_months": "6"}       # hired 1 Oct: Jan 1 of the next year is month 3
+    assert adjust_entitlement(Decimal("21"), o, 2027, date(2026, 10, 1), as_of=date(2027, 1, 1)) == 0
+    assert adjust_entitlement(Decimal("21"), o, 2027, date(2026, 10, 1), as_of=date(2027, 4, 1)) == Decimal("21")
+    assert ip_matches("41.33.5.6", "41.33.") and ip_matches("41.33.5.6", "41.33") and not ip_matches("41.3.5.6", "41.33")
+    assert ip_matches("41.33.5.6", "41.33.0.0/16") and not ip_matches("41.34.5.6", "41.33.0.0/16")
 
 
 _selfcheck()

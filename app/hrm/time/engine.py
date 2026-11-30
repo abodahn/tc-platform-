@@ -337,7 +337,9 @@ def evaluate(d, status, sh, punches, st, on_leave=None, perms=(), now=None):
         if st.get("time.opt.early_ot") == "yes" and before > int(g_late or 0):
             ot("night" if sh.get("is_night") else "ordinary", before)
         ut = _int(st.get("time.opt.undertime_minutes"), 0)
-        short = shift_minutes(sh) - worked
+        # minutes an approved permission excuses inside the shift are not undertime
+        excused = sum(max(int((min(pb, end) - max(pa, start)).total_seconds() // 60), 0) for pa, pb in perms)
+        short = shift_minutes(sh) - worked - excused
         if ut > 0 and len(ps) > 1 and short >= ut and not res["late"] and not res["early"]:
             res["exceptions"]["undertime"] = short
     # ---- end lane J ----

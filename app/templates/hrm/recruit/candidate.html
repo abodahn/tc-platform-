@@ -12,6 +12,7 @@
   <div class="sub">{{ k.current_title or '—' }} · {{ m.st(k.status) }}</div>
 </div></div>
 {% if k.status == 'blacklisted' %}<div class="hrm-note"><b data-i18n="hrm.rec.st.blacklisted">blacklisted</b>: {{ k.blacklist_reason }}</div>{% endif %}
+{% if rehire and rehire.rehire_status %}<div class="hrm-note"><b data-i18n="hrm.rec.cand.former_flag">Former employee, rehire flag from the exit</b>: <span data-i18n="hrm.exit.rh.{{ rehire.rehire_status }}">{{ rehire.rehire_status }}</span> · <bdi>{{ rehire.reference }}</bdi>{% if rehire.rehire_note %} · {{ rehire.rehire_note }}{% endif %}</div>{% endif %}
 <div class="grid cols-2">
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.f.details">Details</h3></div>
     <div class="panel-pad"><dl class="hrm-dl">

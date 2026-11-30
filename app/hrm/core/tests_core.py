@@ -110,7 +110,8 @@ def _run(app):
         p0.link_user(emp[code], uid[un], U("ta.admin"))
     k.set_salary(c, emp["TA-1"], "basic", "5000.00", "2020-01-15", source="seed", by="test")
     k.set_salary(c, emp["TA-2"], "basic", "5000.00", "2020-01-15", source="seed", by="test")
-    k.leave_entry(c, emp["TA-1"], "annual", "accrual", Decimal("12.5"), "2026-01-01", by="test")
+    # an opening balance (adjust): lane J pro-rates only the exit year's accrual, never a carried balance
+    k.leave_entry(c, emp["TA-1"], "annual", "adjust", Decimal("12.5"), "2026-01-01", by="test")
     c.commit()
 
     def task(un, step, inst_id):
@@ -711,7 +712,7 @@ def _run(app):
     check("P2.5 HR manager reject -> back to settlement", act("ta.hrm", "hr_manager", ix, "reject", "recheck")["ok"]
           and open_steps(ix) == ["settlement"])
     for key, val in (("p25_rules_status", "confirmed"), ("p25_notice_days", "30"), ("p25_daily_divisor", "30"),
-                     ("p25_rate_base", "basic"), ("p25_eos_bands", "0:0.5;5:1")):     # synthetic test values
+                     ("p25_rate_base", "basic"), ("p25_eos_bands_resignation", "0:0.5;5:1")):     # synthetic
         c.execute("UPDATE hrm_settings SET value=? WHERE key=?", (val, key))
     c.commit()
     act("ta.fin", "settlement", ix)
@@ -842,8 +843,16 @@ def _run(app):
     hrm.post("/hr/settings/lifecycle", data={"_csrf": "tok", "p24_fm_threshold_pct": "12.5", "p25_notice_days": "45",
                                              "p25_notice_effective_from": "2026-12-01", "contract_reminder_days": "45",
                                              "confirm": "1"})
+    check("rules: the last editor cannot confirm (lane J two-person rule)", wf._settings()["p25_rules_status"] == "blocked")
+    admin.post("/hr/settings/lifecycle", data={"_csrf": "tok", "p24_fm_threshold_pct": "12.5", "p25_notice_days": "45",
+                                               "p25_notice_effective_from": "2026-12-01", "contract_reminder_days": "45",
+                                               "confirm": "1"})
+    check("rules: hr_admin (no HR approval right) cannot confirm", wf._settings()["p25_rules_status"] == "blocked")
+    client("ta.hrm2").post("/hr/settings/lifecycle", data={"_csrf": "tok", "p24_fm_threshold_pct": "12.5", "p25_notice_days": "45",
+                                                          "p25_notice_effective_from": "2026-12-01", "contract_reminder_days": "45",
+                                                          "confirm": "1"})
     check("rules: confirming is named and dated", wf._settings()["p25_rules_status"] == "confirmed"
-          and "ta.hrm" in wf._settings()["p25_rules_confirmed_by"])
+          and "ta.hrm2" in wf._settings()["p25_rules_confirmed_by"])
     hrm.post("/hr/settings/lifecycle", data={"_csrf": "tok", "p24_fm_threshold_pct": "12.5", "p25_notice_days": "45",
                                              "p25_notice_effective_from": "2027-01-01", "contract_reminder_days": "45"})
     check("rules: editing only the effective date puts the rule back to BLOCKED", wf._settings()["p25_rules_status"] == "blocked")

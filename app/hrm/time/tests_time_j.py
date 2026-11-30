@@ -90,6 +90,11 @@ def section(E, check):
     check("J5 age 50 band (30 > 21)", L.entitlement(rules, dict(base, birth_date="1975-01-01"), 2026, o)[0]
           == Decimal("30"))
     check("J5 without options the band is unchanged", L.entitlement(rules, new, 2026, None)[0] == Decimal("21"))
+    late = dict(base, hire_date="2026-10-01")    # the first service year spans 2026 and 2027
+    check("J5 first service year spans the next leave year: 1 Jan 2027 (3 months) -> 0",
+          L.entitlement(rules, late, 2027, o, as_of=date(2027, 1, 1))[0] == 0)
+    check("J5 ... topped up to the band once the 6 months are served",
+          L.entitlement(rules, late, 2027, o, as_of=date(2027, 4, 1))[0] == Decimal("21"))
 
     # ---- casual from annual ----
     check("J5 casual draws on annual when confirmed", OPT.casual_source(c, "casual") == "annual")
@@ -97,6 +102,26 @@ def section(E, check):
     L.reserve(c, emp["TJ-2"], "annual", Decimal("1"), "2026-11-02", "treq:990001", "test")
     check("J5 revoke/shorten release the balance that was really held",
           L.held_type(c, 990001, "casual") == "annual" and L.held_type(c, 990002, "casual") == "casual")
+    c.rollback()
+    # the casual band stays the cap while casual is drawn from annual
+    from app.hrm.time import requests as RQ
+    yr = EN.today().year
+    c.execute("UPDATE hrm_leave_types SET status='confirmed', active=1, balance_tracked=1, max_days_per_request=NULL "
+              "WHERE code IN ('casual','annual')")
+    L.entry(c, emp["TJ-4"], "annual", "accrual", Decimal("21"), f"{yr}-01-01", f"accrual:{yr}", "test")
+    L.entry(c, emp["TJ-4"], "casual", "accrual", Decimal("6"), f"{yr}-01-01", f"accrual:{yr}", "test")
+    rid = c.execute("INSERT INTO hrm_time_requests (ref, employee_id, kind, leave_type, from_date, to_date, days, status, "
+                    "created_at, updated_at) VALUES ('TR-J', ?, 'leave', 'casual', ?, ?, '5', 'approved', 'x', 'x')",
+                    (emp["TJ-4"], f"{yr}-01-05", f"{yr}-01-09")).lastrowid
+    L.reserve(c, emp["TJ-4"], "annual", Decimal("5"), f"{yr}-01-05", f"treq:{rid}", "test")
+    c.commit()
+    check("J5 casual days held on annual are counted against the casual band",
+          RQ.drawn_from(c, emp["TJ-4"], "casual", "annual", yr) == Decimal("5"))
+    nxt = EN.today() + __import__("datetime").timedelta(days=40)
+    nxt = nxt if nxt.year == yr else date(yr, 12, 1)
+    f = {"kind": "leave", "leave_type": "casual", "from_date": nxt.isoformat(), "to_date": nxt.isoformat(), "reason": "x"}
+    v, err = RQ.validate(c, {"id": emp["TJ-4"]}, dict(f, to_date=(nxt + __import__("datetime").timedelta(days=4)).isoformat()))
+    check("J5 a casual request past the casual band is refused even with annual left", err == "insufficient_balance", (v, err))
     c.rollback()
 
     # ---- web punch ----
@@ -143,7 +168,29 @@ def section(E, check):
     body = r.get_data(as_text=True)
     check("J5 closed period -> OT hours per bucket + sick days clipped to the month",
           r.status_code == 200 and "TJ-1,1.50,0.50,0.00,2" in body, body[:300])
+    from app.hrm.payroll import inputs as PIN
+    check("J5 the reference file is not the payroll upload format (no double OT)",
+          "att_ot_day_hours" in body.splitlines()[0] and not any(x in PIN.INPUT_CODES for x in body.splitlines()[0].split(",")))
     check("J5 the payroll-inputs export is audited", E.one("SELECT COUNT(*) AS n FROM audit_logs WHERE "
                                                           "action='hrm_data_export' AND detail LIKE 'payroll inputs 2026-09%'")["n"] == 1)
+    # ---- two people on the options: the saver cannot confirm ----
+    E.client("tj.hrm").post("/hr/time/options", data={"_csrf": "tok", "time.opt.undertime_minutes": "7"})
+    E.client("tj.hrm").post("/hr/time/options", data={"_csrf": "tok", "confirm": "1"})
+    check("J5 whoever saved the options cannot confirm them", OPT.load(c)["time.opt_status"] == "blocked")
+    # ---- undertime: minutes an approved permission excuses are not undertime ----
+    st = dict(EN.settings(c), **{"time.opt_status": "confirmed", "time.opt.undertime_minutes": "60"})
+    perm = [(datetime(2026, 10, 5, 8, 0), datetime(2026, 10, 5, 10, 0))]
+    res = EN.evaluate(d, "planned", sh, [datetime(2026, 10, 5, 10, 0), datetime(2026, 10, 5, 16, 0)], st, perms=perm, now=now)
+    check("J5 a 2-hour approved permission is neither late nor undertime", "undertime" not in res["exceptions"]
+          and "late" not in res["exceptions"], res)
+    # ---- web punch IP: behind the platform proxy the proxy's own entry counts, not the client-typed one ----
+    import os
+    from types import SimpleNamespace as NS
+    req = NS(access_route=["6.6.6.6", "41.33.1.2"], remote_addr="10.0.0.5", headers={"X-Forwarded-For": "6.6.6.6, 41.33.1.2"})
+    os.environ["TC_PROXY_HOPS"] = "1"
+    check("J5 client IP = the entry the trusted proxy appended", OPT.client_ip(req) == "41.33.1.2")
+    os.environ["TC_PROXY_HOPS"] = "0"
+    check("J5 no proxy configured -> remote_addr (a forged header is ignored)", OPT.client_ip(req) == "10.0.0.5")
+    os.environ.pop("TC_PROXY_HOPS", None)
     # leave the options BLOCKED for the sections that follow
     E.setting("time.opt_status", "blocked")

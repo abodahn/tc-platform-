@@ -36,11 +36,19 @@
       <div class="field"><label for="dv" data-i18n="hrm.core.rules.divisor">Monthly pay ÷ this many days = day rate</label>
         <input id="dv" name="p25_daily_divisor" inputmode="decimal" dir="ltr" value="{{ st.p25_daily_divisor or '' }}"></div>
     </div>
-    <div class="field mt-4"><label for="eb" data-i18n="hrm.core.rules.bands">End-of-service bands (from year : months of pay per year)</label>
-      <input id="eb" name="p25_eos_bands" dir="ltr" maxlength="200" value="{{ st.p25_eos_bands or '' }}" placeholder="0:0.5;5:1">
+    <h4 class="mt-4" data-i18n="hrm.core.rules.bands">End-of-service bands (from year : months of pay per year)</h4>
+    <div class="grid cols-2">
+      {% for kd in ('resignation', 'termination', 'end_of_contract', 'retirement') %}
+      <div class="field"><label for="eb_{{ kd }}" data-i18n="hrm.exit.k.{{ kd }}">{{ kd }}</label>
+        <input id="eb_{{ kd }}" name="p25_eos_bands_{{ kd }}" dir="ltr" maxlength="200" value="{{ st['p25_eos_bands_' ~ kd] or '' }}" placeholder="0:0.5;5:1"></div>
+      {% endfor %}
+    </div>
+    <div class="field">
+      <div class="muted" style="font-size:13px" data-i18n="hrm.core.rules.bands_kind_help">One scale per exit kind; a kind left empty stays BLOCKED (no gratuity is calculated for it).</div>
       <div class="muted" style="font-size:13px" data-i18n="hrm.core.rules.bands_help">Progressive: “0:0.5;5:1” = half a month per year for the first 5 years, one month per year after. “0:0” = no gratuity. Leave empty until Legal states it.</div></div>
     <label class="chk mt-4"><input type="checkbox" name="confirm" value="1"> <span data-i18n="hrm.core.rules.confirm">I confirm this notice period was approved by Legal / Finance</span></label>
     {% if st.p25_rules_confirmed_by %}<p class="muted" style="font-size:14px"><span data-i18n="hrm.core.rules.by">Confirmed by</span>: {{ st.p25_rules_confirmed_by }}</p>{% endif %}
+    <p class="muted" style="font-size:14px" data-i18n="hrm.core.rules.two_person">Two people: whoever last edited these values cannot confirm them, and confirming needs the HR approval right.</p>
   </div>
   <div class="panel-head"><h3 data-i18n="hrm.core.ctr.title">Contracts</h3></div>
   <div class="panel-pad">

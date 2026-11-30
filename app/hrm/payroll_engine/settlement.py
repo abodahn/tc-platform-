@@ -7,13 +7,16 @@ Lines (amounts are Decimal TEXT, 2 dp, half-up; a deduction is negative):
   leave_encashment  leave balance days (hrm_leave_ledger) x day rate
   eos_gratuity      years of service x months per year (progressive bands) x monthly base
   notice_deduction  days of notice short (resignation only) x day rate
-  advances          - outstanding advance / loan balance (hrm_advance_ledger) — a fact, no rule
+  advances          - outstanding advance / loan balance (hrm_advance_ledger) less the installment the
+                      exit month's payroll run still deducts — a fact, no rule; posted at exit completion
   final_salary      the last month's pay runs in the normal payroll: shown, never summed here
 
 Every formula value is an hrm_settings rule with an effective date, under p25_rules_status:
   p25_rate_base      'basic' | 'gross'   — what the day rate / monthly base is built from
   p25_daily_divisor  e.g. 30 or 26       — monthly base / divisor = day rate
-  p25_eos_bands      'from_years:months_per_year;...' e.g. '0:0.5;5:1' ('0:0' = no gratuity)
+  p25_eos_bands_<kind> 'from_years:months_per_year;...' e.g. '0:0.5;5:1' ('0:0' = no gratuity), one per
+                     exit kind (resignation / termination / end_of_contract / retirement): a kind with
+                     no bands typed is BLOCKED — one kind's scale is never applied to another
 Nothing is invented: a line whose rule is not confirmed (or not yet in force on the last
 working day, or empty) has amount None and a 'blocked' code, and complete=False. The exit
 workflow refuses the HR Manager's approval and the final payment while complete is False.
@@ -63,8 +66,12 @@ def gratuity_months(years, bands):
     return total
 
 
-def rules(on_date):
+EOS_KINDS = ("resignation", "termination", "end_of_contract", "retirement")
+
+
+def rules(on_date, kind=None):
     st = wf._settings()
+    bands_text = (st.get(f"p25_eos_bands_{kind}") or "") if kind in EOS_KINDS else ""
     eff = st.get("p25_notice_effective_from") or ""
     in_force = st.get("p25_rules_status") == "confirmed" and (not eff or eff <= on_date)
     try:
@@ -74,8 +81,7 @@ def rules(on_date):
         div = None
     base = st.get("p25_rate_base") if st.get("p25_rate_base") in ("basic", "gross") else None
     return {"in_force": in_force, "status": st.get("p25_rules_status") or "blocked", "effective_from": eff,
-            "divisor": div, "rate_base": base, "bands": parse_bands(st.get("p25_eos_bands")),
-            "bands_text": st.get("p25_eos_bands") or ""}
+            "divisor": div, "rate_base": base, "bands": parse_bands(bands_text), "bands_text": bands_text}
 
 
 def _monthly_base(conn, emp_id, on, which):
@@ -98,22 +104,49 @@ def _years(conn, emp_id, lwd):
     return (Decimal(max(days, 0)) / Decimal("365.25")).quantize(Decimal("0.0001"))
 
 
-def outstanding_advances(conn, emp_id):
+def payable_leave_days(conn, emp_id, lwd):
+    """Annual days to pay out on the last working day: the ledger balance less the part of the
+    exit year's accrual not yet earned. accrual_run posts the whole year on 1 January, so the
+    year's accrual is pro-rated to the days from 1 January to the last day (inclusive)."""
+    d = date.fromisoformat(str(lwd)[:10])
+    acc = sum((Decimal(r["days"]) for r in conn.execute(
+        "SELECT days FROM hrm_leave_ledger WHERE employee_id=? AND leave_type='annual' AND year=? "
+        "AND entry_kind='accrual' AND entry_date<=?", (emp_id, d.year, d.isoformat())).fetchall()), ZERO)
+    year_days = (date(d.year, 12, 31) - date(d.year, 1, 1)).days + 1
+    worked = (d - date(d.year, 1, 1)).days + 1
+    unearned = acc * Decimal(year_days - worked) / Decimal(year_days)
+    return k.days(k.leave_balance(conn, emp_id, "annual", d.isoformat()) - unearned)
+
+
+def advance_recovery(conn, emp_id, lwd):
+    """[(advance_id, amount)] the settlement recovers: each open advance's balance less the
+    installment the exit month's payroll run still deducts (once that run is locked its repayment
+    is in the ledger and nothing is due any more), so a debt is never recovered twice."""
     try:
-        from app.hrm.payroll.advances import outstanding
-        rows = conn.execute("SELECT id FROM hrm_advances WHERE employee_id=? AND status IN ('approved','disbursed')",
-                            (emp_id,)).fetchall()
-        return k.money(sum((Decimal(outstanding(conn, r["id"])) for r in rows), ZERO))
+        from app.hrm.payroll.advances import due_for_period, outstanding
+        due = dict((int(a), Decimal(str(m))) for a, m in
+                   due_for_period(conn, str(lwd)[:7]).get(emp_id, {}).get("items", []))
+        out = []
+        for r in conn.execute("SELECT id FROM hrm_advances WHERE employee_id=? AND status IN ('approved','disbursed') "
+                              "ORDER BY id", (emp_id,)).fetchall():
+            amt = k.money(Decimal(outstanding(conn, r["id"])) - due.get(r["id"], ZERO))
+            if amt > 0:
+                out.append((r["id"], amt))
+        return out
     except Exception:
         conn.rollback()
-        return k.money(0)
+        return []
+
+
+def outstanding_advances(conn, emp_id, lwd=None):
+    return k.money(sum((a for _i, a in advance_recovery(conn, emp_id, lwd or "")), ZERO))
 
 
 def final_settlement(conn, employee_id, last_working_day, kind, notice_short_days=None, leave_days=None):
     lwd = str(last_working_day)[:10]
-    R = rules(lwd)
+    R = rules(lwd, kind)
     base = _monthly_base(conn, employee_id, lwd, R["rate_base"]) if R["rate_base"] else None
-    leave = k.days(leave_days if leave_days is not None else k.leave_balance(conn, employee_id, "annual", lwd))
+    leave = k.days(leave_days if leave_days is not None else payable_leave_days(conn, employee_id, lwd))
 
     def rate_block():
         if not R["in_force"]:
@@ -149,7 +182,7 @@ def final_settlement(conn, employee_id, last_working_day, kind, notice_short_day
         b = rate_block()
         lines.append({"code": "notice_deduction", "days": str(notice_short_days), "blocked": b,
                       "amount": None if b else str(-k.money(Decimal(notice_short_days) * base / R["divisor"]))})
-    adv = outstanding_advances(conn, employee_id)
+    adv = outstanding_advances(conn, employee_id, lwd)
     lines.append({"code": "advances", "days": None, "amount": str(-adv) if adv else "0.00", "blocked": None})
     lines.append({"code": "final_salary", "days": None, "amount": None, "blocked": None, "note": "hrm.exit.set.in_payroll"})
     blocked = [l for l in lines if l["blocked"]]

@@ -137,6 +137,11 @@ def settlement(conn, x):
     Amounts come from the payroll engine or stay BLOCKED (never invented here)."""
     lwd = x["lwd"]
     leave_days = k.leave_balance(conn, x["employee_id"], "annual", lwd)
+    try:                                   # lane J: only the part of the exit year's accrual earned
+        from app.hrm.payroll_engine.settlement import payable_leave_days
+        leave_days = payable_leave_days(conn, x["employee_id"], lwd)
+    except ImportError:
+        pass
     ni = notice_info(x)
     eng = _engine()
     if eng:
@@ -184,6 +189,19 @@ def complete(conn, x, user):
     bal = k.days(approved) if approved not in (None, "") else k.leave_balance(conn, emp["id"], "annual", lwd)
     if bal > 0:
         k.leave_entry(conn, emp["id"], "annual", "payout", bal, lwd, ref=f"exit:{x['id']}", by=by)
+    # ---- lane J: the settlement's advance / loan recovery is posted, so no later run deducts it again ----
+    try:
+        from app.hrm.payroll_engine.settlement import advance_recovery
+        from app.hrm.payroll.advances import outstanding
+        for adv_id, amt in advance_recovery(conn, emp["id"], lwd):
+            conn.execute("INSERT OR IGNORE INTO hrm_advance_ledger (advance_id, entry_type, amount, period, run_id, "
+                         "created_by, created_at) VALUES (?,'exit_settlement',?,?,NULL,?,?)",
+                         (adv_id, str(-amt), lwd[:7], by, utcnow()))
+            if outstanding(conn, adv_id) <= 0:
+                conn.execute("UPDATE hrm_advances SET status='settled', closed_at=? WHERE id=?", (utcnow(), adv_id))
+    except ImportError:
+        pass
+    # ---- end lane J ----
     k.add_event(conn, emp["id"], "exited", lwd, ref=f"exit:{x['id']}", by=by)
     # a job change still in review (or approved for a later date) must not move an exited employee
     for ch in conn.execute("SELECT id, wf_instance_id FROM hrm_changes WHERE employee_id=? AND "
@@ -222,11 +240,11 @@ def p25_hook(conn, inst, ctx, step, decision, user, data):
             conn.execute("UPDATE hrm_exits SET notice_served=?, updated_at=? WHERE id=?",
                          (1 if ctx.get("notice_served") else 0, now, x["id"]))
         # ---- HR lane J: item-by-item returns and the hand-over list gate their department's sign-off ----
-        na_j = bool((data or {}).get("not_applicable"))
-        if step == "clr_assets" and not na_j and conn.execute(
+        # 'not applicable' never waives a listed item: each one is returned / lost / waived first
+        if step == "clr_assets" and conn.execute(
                 "SELECT 1 FROM hrm_exit_assets WHERE exit_id=? AND status='pending'", (x["id"],)).fetchone():
             return "hrm.exit.err.assets_pending"
-        if step == "clr_production" and not na_j and conn.execute(
+        if step == "clr_production" and conn.execute(
                 "SELECT 1 FROM hrm_exit_kt WHERE exit_id=? AND status='pending'", (x["id"],)).fetchone():
             return "hrm.exit.err.kt_pending"
         if step in ("hr_manager", "final_payment"):

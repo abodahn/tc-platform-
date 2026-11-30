@@ -143,7 +143,7 @@ class Env:
 
 def _run(app):
     E = Env(app)
-    sections = [s_inbox_org, s_file_extras, s_positions_letters, s_settlement_exit]
+    sections = [s_inbox_org, s_file_extras, s_positions_letters, s_settlement_exit, s_wiring_j]
     for extra in ("app.hrm.time.tests_time_j", "app.hrm.recruit.tests_recruit_j", "app.hrm.payroll.tests_payroll_j"):
         try:
             sections.append(__import__(extra, fromlist=["section"]).section)
@@ -299,6 +299,17 @@ def s_file_extras(E, check):
     r = hrm.get(f"/hr/directory/{e1_id}.vcf")
     check("vcard: HR exports a work card, audited", r.status_code == 200 and b"BEGIN:VCARD" in r.data and b"1991" not in r.data
           and E.one("SELECT 1 AS x FROM audit_logs WHERE action='hrm_data_export' AND detail LIKE 'vcard: TJ-1%'"))
+    E.c.execute("UPDATE prob_employees SET email='personal.j@example.test' WHERE id=?", (e1_id,))
+    E.c.execute("UPDATE users SET email='work.j@example.test' WHERE username='tj.e1'")
+    E.c.commit()
+    r = hrm.get(f"/hr/directory/{e1_id}.vcf")
+    check("vcard: the work (account) email, never the personal contact email",
+          b"work.j@example.test" in r.data and b"personal.j" not in r.data, r.data)
+    E.c.execute("UPDATE users SET scope_department='Demo Cutting' WHERE username='tj.hrm'")
+    E.c.commit()
+    check("vcard: refused outside the user's department scope", hrm.get(f"/hr/directory/{e1_id}.vcf").status_code == 404)
+    E.c.execute("UPDATE users SET scope_department=NULL WHERE username='tj.hrm'")
+    E.c.commit()
 
 
 # ---------------------------------------------------------------------------------------------
@@ -319,6 +330,15 @@ def s_positions_letters(E, check):
                  (org["D1"], org["J1"]))["n"]
     check("positions: actual = active people in post; gap = budget - actual - in flight",
           p.get("actual") == n_d1 and p.get("gap") == max(8 - n_d1 - p.get("in_flight", 0), 0), (p, n_d1))
+    adm.post("/hr/positions", data={"_csrf": "tok", "dept_id": org["D1"], "section_id": org["S1"], "job_id": org["J1"],
+                                    "budgeted": "2"})
+    d2 = org_ext.positions("en")
+    check("positions: a head counts once (section position wins over the department-wide one)",
+          d2["totals"]["actual"] == n_d1 and sum(r["actual"] for r in d2["rows"]) == n_d1, d2["totals"])
+    check("positions: each row shows its manpower-plan line (none here)", all(r["plan_hc"] is None for r in d2["rows"]))
+    pid2 = next(r["id"] for r in d2["rows"] if r["section_id"])
+    adm.post("/hr/positions", data={"_csrf": "tok", "id": pid2, "dept_id": org["D1"], "section_id": org["S1"],
+                                    "job_id": org["J1"], "budgeted": "2", "active": "0"})
     html = E.client("tj.hrm").get("/hr/positions").get_data(as_text=True)
     check("positions: the page renders the establishment", "hrm.core.pos.title" in html)
     if p.get("gap"):
@@ -339,8 +359,26 @@ def s_positions_letters(E, check):
           and log and log["with_amount"] == 0 and (log["ref"] or "").startswith("HRL-"), log)
     r = hrm.get(f"/hr/employees/{emp['TJ-2']}/letters/salary.pdf")
     log = E.one("SELECT * FROM hrm_letter_log ORDER BY id DESC LIMIT 1")
+    check("letters: the HR letter honours letter_salary_amounts=off too (no amount)",
+          r.status_code == 200 and log["with_amount"] == 0, log)
+    E.setting("letter_salary_amounts", "yes")
+    r = hrm.get(f"/hr/employees/{emp['TJ-2']}/letters/salary.pdf")
+    log = E.one("SELECT * FROM hrm_letter_log ORDER BY id DESC LIMIT 1")
     check("letters: HR with hrm_pay_amounts_view gets the amount (basic until payroll has a gross)",
           r.status_code == 200 and log["with_amount"] == 1)
+    r = E.client("tj.e1").get("/hr/me/salary-letter.pdf")
+    log = E.one("SELECT * FROM hrm_letter_log ORDER BY id DESC LIMIT 1")
+    check("letters: the self-service salary letter uses the template and is numbered",
+          r.status_code == 200 and log["employee_id"] == emp["TJ-1"] and log["template_code"] == "salary"
+          and (log["ref"] or "").startswith("HRL-"), log)
+    E.setting("letter_salary_amounts", "")
+    from app.hrm.core.letters import check_body
+    check("letters: a body with a stray brace / positional / format spec is refused",
+          check_body("x {gross.") and check_body("{0}") and check_body("{name:>999999999}") and check_body("{nope}")
+          and check_body("{title} {name}") is None)
+    adm.post("/hr/settings/letters", data={"_csrf": "tok", "code": "salary", "title_ar": "x", "body_ar": "bad {0}"})
+    check("letters: a broken template body is never saved",
+          "{0}" not in E.one("SELECT body_ar FROM hrm_letter_templates WHERE code='salary'")["body_ar"])
     from app.hrm.core import letters
     c.execute("INSERT INTO hrm_pay_runs (period, version, status, created_at) VALUES ('2026-10', 1, 'locked', '2026-10-28')")
     run_id = E.one("SELECT id FROM hrm_pay_runs WHERE period='2026-10'")["id"]
@@ -369,7 +407,7 @@ def s_settlement_exit(E, check):
     s = ST.final_settlement(c, emp["TJ-1"], lwd, "resignation", notice_short_days=10)
     check("settlement: a confirmed rule with an empty value is still blocked (b_value)",
           not s["complete"] and next(l for l in s["lines"] if l["code"] == "eos_gratuity")["blocked"] == ST.B_VALUE)
-    E.setting("p25_eos_bands", "0:0.5;5:1")      # synthetic test bands, not the statutory scale
+    E.setting("p25_eos_bands_resignation", "0:0.5;5:1")      # synthetic test bands, not the statutory scale
     s = ST.final_settlement(c, emp["TJ-1"], lwd, "resignation", notice_short_days=10, leave_days=Decimal("10"))
     L = {l["code"]: l for l in s["lines"]}
     yrs = Decimal(L["eos_gratuity"]["years"])
@@ -395,6 +433,40 @@ def s_settlement_exit(E, check):
     s = ST.final_settlement(c, emp["TJ-1"], lwd, "termination", leave_days=Decimal("0"))
     adv = next(l for l in s["lines"] if l["code"] == "advances")
     check("settlement: an outstanding advance is deducted", Decimal(adv["amount"]) <= 0, adv)
+    eos = next(l for l in s["lines"] if l["code"] == "eos_gratuity")
+    check("settlement: the resignation scale is never applied to a termination (its own bands, BLOCKED)",
+          eos["blocked"] == ST.B_VALUE and not s["complete"], eos)
+    # leave payout is pro-rated to the exit year (accrual_run posts the whole year on 1 January)
+    yr = int(lwd[:4])
+    c.execute("INSERT INTO prob_employees (employee_code, employee_name, hire_date, employment_status, active, is_deleted) "
+              "VALUES ('TJ-PR', 'Demo TJ-PR', '2020-01-01', 'active', 1, 0)")
+    pr = E.one("SELECT id FROM prob_employees WHERE employee_code='TJ-PR'")["id"]
+    E.k.leave_entry(c, pr, "annual", "accrual", Decimal("21"), f"{yr}-01-01", ref=f"accrual:{yr}", by="test")
+    c.commit()
+    d = __import__("datetime").date
+    feb = d(yr, 2, 15)
+    ydays = (d(yr, 12, 31) - d(yr, 1, 1)).days + 1
+    check("settlement: 21 days accrued, leaving 15 Feb -> 21 x 46/365 days, not 21",
+          ST.payable_leave_days(c, pr, feb.isoformat()) == E.k.days(Decimal(21) * 46 / ydays),
+          ST.payable_leave_days(c, pr, feb.isoformat()))
+    # the loan recovered in the settlement is posted at completion, never deducted twice
+    c.execute("INSERT INTO hrm_advances (employee_id, kind, principal, status, created_at) VALUES (?, 'loan', '3000.00', "
+              "'disbursed', '2026-10-01')", (pr,))
+    aid = E.one("SELECT id FROM hrm_advances WHERE employee_id=?", (pr,))["id"]
+    c.execute("INSERT INTO hrm_advance_ledger (advance_id, entry_type, amount, period, created_by, created_at) "
+              "VALUES (?, 'disbursement', '3000.00', '2026-10', 'test', '2026-10-01')", (aid,))
+    c.execute("INSERT INTO hrm_advance_installments (advance_id, period, amount) VALUES (?, ?, '500.00')", (aid, lwd[:7]))
+    c.commit()
+    rec = ST.advance_recovery(c, pr, lwd)
+    check("settlement: the exit month's installment is left to the payroll run (2500 here, not 3000)",
+          rec == [(aid, Decimal("2500.00"))], rec)
+    X.complete(c, {"id": 9999, "employee_id": pr, "lwd": lwd, "reference": "EX-TEST", "settlement_json": None},
+               E.U("tj.hrm"))
+    c.commit()
+    from app.hrm.payroll.advances import due_for_period, outstanding
+    check("settlement: completion posts the recovery -> only the run's 500 is still due",
+          outstanding(c, aid) == Decimal("500.00") and due_for_period(c, lwd[:7]).get(pr, {}).get("installment") == Decimal("500.00"),
+          (outstanding(c, aid), due_for_period(c, lwd[:7]).get(pr)))
     check("settlement: the module self-check holds", ST.gratuity_months(Decimal("7"), ST.parse_bands("0:0.5;5:1")) == Decimal("4.5"))
 
     # ---- exit extras on a live exit ----
@@ -413,6 +485,16 @@ def s_settlement_exit(E, check):
     check("assets: HR records an item, pending", a and a["status"] == "pending")
     res = E.act("tj.pers", "clr_assets", ix)
     check("assets: the assets clearance is refused while an item is pending", res.get("error") == "hrm.exit.err.assets_pending", res)
+    res = E.act("tj.pers", "clr_assets", ix, data={"not_applicable": "1"})
+    check("assets: 'not applicable' never waives a pending item", res.get("error") == "hrm.exit.err.assets_pending", res)
+    c.execute("UPDATE users SET scope_department='Demo Cutting' WHERE username='tj.fin'")   # exit manage, no step
+    c.commit()
+    E.client("tj.fin").post(f"/hr/exits/{xid}/assets/{a['id']}", data={"_csrf": "tok", "status": "waived", "note": "x"})
+    check("assets: exit-manage HR scoped to another department cannot change the list (IDOR)",
+          E.one("SELECT status FROM hrm_exit_assets WHERE id=?", (a["id"],))["status"] == "pending")
+    check("rehire: HR scoped to another department cannot flag", XE.set_rehire(xid, E.U("tj.fin"), "eligible", "") == "hrm.exit.err.forbidden")
+    c.execute("UPDATE users SET scope_department=NULL WHERE username='tj.fin'")
+    c.commit()
     pers.post(f"/hr/exits/{xid}/assets/{a['id']}", data={"_csrf": "tok", "status": "lost"})
     check("assets: lost needs a note", E.one("SELECT status FROM hrm_exit_assets WHERE id=?", (a["id"],))["status"] == "pending")
     pers.post(f"/hr/exits/{xid}/assets/{a['id']}", data={"_csrf": "tok", "status": "returned"})
@@ -422,6 +504,8 @@ def s_settlement_exit(E, check):
     check("kt: the manager records a hand-over item", k_ and k_["status"] == "pending")
     res = E.act("tj.mgr", "clr_production", ix)
     check("kt: the department sign-off waits for open hand-over items", res.get("error") == "hrm.exit.err.kt_pending", res)
+    res = E.act("tj.mgr", "clr_production", ix, data={"not_applicable": "1"})
+    check("kt: 'not applicable' never skips an open hand-over item", res.get("error") == "hrm.exit.err.kt_pending", res)
     mgr.post(f"/hr/exits/{xid}/kt/{k_['id']}", data={"_csrf": "tok", "status": "done"})
     check("kt: done -> sign-off passes", E.act("tj.mgr", "clr_production", ix).get("ok"))
     check("kt: the leaver sees their hand-over list", "Line balancing sheet" in e5.get("/hr/me/exit").get_data(as_text=True))
@@ -454,6 +538,59 @@ def s_settlement_exit(E, check):
           and E.one("SELECT template_code FROM hrm_letter_log ORDER BY id DESC LIMIT 1")["template_code"] == "experience")
     check("certificate: a plain user is refused", plain.get(f"/hr/exits/{xid}/experience.pdf").status_code in (403, 404))
     check("settings: an edited formula value puts the rules back to BLOCKED", _rules_edit_blocks(E))
+
+
+def s_wiring_j(E, check):
+    """Cross-surface wiring: /my-work counts follow the department scope, global search, hub tiles,
+    and the two-person confirmation of the settlement formula."""
+    c, emp = E.c, E.emp
+    soon = (E.S.today() + timedelta(days=3)).isoformat()
+    for code in ("TJ-1", "TJ-3"):              # one in Demo Sewing, one in Demo Cutting
+        c.execute("INSERT INTO hrm_employee_docs (employee_id, doc_type, status, expiry_date) VALUES (?, 'id_card', "
+                  "'received', ?)", (emp[code], soon))
+    c.execute("UPDATE users SET scope_department='Demo Cutting' WHERE username='tj.pers'")
+    c.commit()
+    items = {k_: n for k_, n, _u in E.S.my_work_items(E.U("tj.pers"))}
+    page = len(__import__("app.hrm.core.profile_ext", fromlist=["x"]).expiring(E.U("tj.pers"), None))
+    check("my-work: the documents-expiring count matches the scoped page", items.get("hrm.core.mw.docs_expiring") == page,
+          (items, page))
+    c.execute("UPDATE users SET scope_department=NULL WHERE username='tj.pers'")
+    c.commit()
+    hrm = E.client("tj.hrm")
+    res = hrm.get("/search?q=careers").get_json()["results"]
+    check("search: the careers page is found", any(r["url"].endswith("/hr/careers") for r in res), res)
+    res = hrm.get("/search?q=positions").get_json()["results"]
+    check("search: positions are found", any("/hr/positions" in r["url"] for r in res), res)
+    check("search: a plain user finds no HR position", not any("/hr/positions" in r["url"] for r in
+                                                                E.client("tj.plain").get("/search?q=positions").get_json()["results"]))
+    html = hrm.get("/hr/").get_data(as_text=True)
+    check("hub: lane J pages have tiles", "hrm.core.nav.positions" in html and "hrm.core.nav.letters" in html
+          and "hrm.onb.nav.it" in html, html[:200])
+    # two people on the settlement formula
+    E.setting("p25_rules_edited_by", "")
+    form = {k_: E.wf._settings().get(k_) or "" for k_ in ("p24_fm_threshold_pct", "p25_notice_days", "p25_notice_effective_from",
+                                                         "contract_reminder_days", "p25_daily_divisor", "p25_rate_base",
+                                                         "doc_expiry_reminder_days")}
+    form.update({"_csrf": "tok", "p25_notice_days": "30", "p25_eos_bands_retirement": "0:2", "confirm": "1"})
+    hrm.post("/hr/settings/lifecycle", data=form)
+    st = E.wf._settings()
+    check("rules: typing new values and ticking confirm in one POST stays BLOCKED",
+          st["p25_rules_status"] == "blocked" and st.get("p25_eos_bands_retirement") == "0:2"
+          and st.get("p25_rules_edited_by") == "tj.hrm", st.get("p25_rules_status"))
+    form.update({"p25_notice_days": "30"})
+    hrm.post("/hr/settings/lifecycle", data=form)
+    check("rules: the last editor cannot confirm their own values", E.wf._settings()["p25_rules_status"] == "blocked")
+    E.client("tj.admin").post("/hr/settings/lifecycle", data=form)
+    check("rules: confirming needs the HR approval right (hr_admin has none)", E.wf._settings()["p25_rules_status"] == "blocked")
+    c.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at) "
+              "VALUES ('tj.hrm2', 'x', 'tj.hrm2', 'hr_manager', 1, '2026-01-01')")
+    c.commit()
+    E.uid["tj.hrm2"] = E.one("SELECT id FROM users WHERE username='tj.hrm2'")["id"]
+    E.client("tj.hrm2").post("/hr/settings/lifecycle", data=form)
+    st = E.wf._settings()
+    check("rules: a second HR manager confirms, named", st["p25_rules_status"] == "confirmed"
+          and "tj.hrm2" in st["p25_rules_confirmed_by"], st.get("p25_rules_status"))
+    E.setting("p25_rules_status", "blocked")
 
 
 def _rules_edit_blocks(E):

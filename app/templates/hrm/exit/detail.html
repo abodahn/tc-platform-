@@ -134,7 +134,7 @@
 
 {% if j.can_rehire or j.can_cert %}
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.exit.rh.title">Rehire &amp; certificate</h3>
-  {% if j.rehire.rehire_status %}{{ ui.status('hrm.exit.rh.', j.rehire.rehire_status) }}{% endif %}</div><div class="panel-pad">
+  {% if j.can_rehire and j.rehire.rehire_status %}{{ ui.status('hrm.exit.rh.', j.rehire.rehire_status) }}{% endif %}</div><div class="panel-pad">
   {% if j.can_rehire %}
   {% if j.rehire.rehire_status %}<p class="muted" style="font-size:14px;margin-top:0">{{ j.rehire.rehire_note or '' }} <span dir="ltr">{{ j.rehire.rehire_by or '' }}</span> {{ j.rehire.rehire_at|lt if j.rehire.rehire_at else '' }}</p>{% endif %}
   <form method="post" action="{{ url_for('hrm_exit.exit_rehire', xid=x.id) }}" class="hrj-add">

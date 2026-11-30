@@ -1413,9 +1413,12 @@ def time_options():
         if request.method == "POST":
             if request.form.get("confirm"):
                 _need(APPROVE)
-                OPT.confirm(conn, current_user())
-                _audit("hrm_time_options_confirm", "time.opt.* confirmed")
-                flash("hrm.time.opt.msg_confirmed", "success")
+                err = OPT.confirm(conn, current_user())
+                if err:
+                    flash(err, "error")
+                else:
+                    _audit("hrm_time_options_confirm", "time.opt.* confirmed")
+                    flash("hrm.time.opt.msg_confirmed", "success")
             else:
                 _need(MANAGE, APPROVE)
                 try:
@@ -1444,7 +1447,7 @@ def me_punch():
     me = _me_or_none()
     if not me:
         abort(404)
-    ip = request.remote_addr or ""
+    ip = OPT.client_ip(request)
     conn = get_db()
     try:
         if not OPT.web_punch_allowed(conn, current_user(), ip):
@@ -1479,7 +1482,7 @@ def web_punch_ok():
     """For the template: may the signed-in user punch from this browser?"""
     conn = get_db()
     try:
-        return OPT.web_punch_allowed(conn, current_user(), request.remote_addr or "")
+        return OPT.web_punch_allowed(conn, current_user(), OPT.client_ip(request))
     finally:
         conn.close()
 
@@ -1488,9 +1491,11 @@ def web_punch_ok():
 @login_required
 @permission_required(VIEW)
 def period_payroll_inputs(period):
-    """A CLOSED month as a payroll input file (the /hr/payroll/inputs upload format, source
-    'attendance'): OT hours per kernel bucket + sick days. Also the file USoft gets during the
-    parallel run. Gated by hrm_data_export and audited."""
+    """A CLOSED month's OT hours per kernel bucket + sick days, for USoft during the parallel run and
+    for reconciliation. NOT an upload file: the platform payroll run already takes the closed
+    month's OT, so the columns are named att_* and /hr/payroll/inputs refuses them (no double OT).
+    Sick days follow the leave type's count basis and the half-day rule, as month_totals does.
+    Gated by hrm_data_export and audited."""
     _need(EXPORT)
     if not E.valid_period(period):
         abort(404)
@@ -1498,6 +1503,7 @@ def period_payroll_inputs(period):
     bucket = {"ordinary": PAY_OT.get("day"), "night": PAY_OT.get("night"), "rest_day": PAY_OT.get("rest"),
               "public_holiday": PAY_OT.get("holiday")}
     cols = ["ot_day_hours", "ot_night_hours", "ot_rest_hours", "sick_days"]
+    heads = ["employee_code"] + [f"att_{c_}" for c_ in cols]      # never the upload codes
     conn = get_db()
     try:
         totals = k.closed_totals(conn, period)
@@ -1505,11 +1511,16 @@ def period_payroll_inputs(period):
             abort(404)
         first, last = E.period_range(period)
         sick = {}
-        for r in conn.execute("SELECT employee_id, from_date, to_date FROM ppl_leave WHERE status='approved' AND "
+        lt = conn.execute("SELECT count_basis FROM hrm_leave_types WHERE code='sick'").fetchone()
+        wk, hol = E.calendar(conn)
+        for r in conn.execute("SELECT employee_id, from_date, to_date, days FROM ppl_leave WHERE status='approved' AND "
                               "leave_type='sick' AND from_date<=? AND to_date>=?",
                               (last.isoformat(), first.isoformat())).fetchall():
             a, b = max(E.as_date(r["from_date"]), first), min(E.as_date(r["to_date"]), last)
-            sick[r["employee_id"]] = sick.get(r["employee_id"], 0) + max((b - a).days + 1, 0)
+            n = E._working_days(a, b, wk, hol) if lt and lt["count_basis"] == "working" else max((b - a).days + 1, 0)
+            if r["days"] is not None and Decimal(str(r["days"])) < 1:      # a half day stays a half day
+                n = min(n, 1) * Decimal("0.5")
+            sick[r["employee_id"]] = sick.get(r["employee_id"], 0) + Decimal(n)
         codes = {r["id"]: r["employee_code"] for r in conn.execute("SELECT id, employee_code FROM prob_employees").fetchall()}
     finally:
         conn.close()
@@ -1521,7 +1532,7 @@ def period_payroll_inputs(period):
             if b:
                 hours[b] += Decimal(int(m or 0)) / Decimal(60)
         rows.append([codes.get(emp, "")] + [str(hours[c].quantize(Decimal("0.01"))) for c in cols[:3]]
-                    + [str(sick.get(emp, 0))])
+                    + [str(k.days(sick.get(emp, 0))).rstrip("0").rstrip(".")])
     _audit("hrm_data_export", f"payroll inputs {period}: {len(rows)} rows")
-    return _csv(f"payroll_inputs_attendance_{period}.csv", ["employee_code"] + cols, rows)
+    return _csv(f"attendance_reference_{period}.csv", heads, rows)
 # ---- end lane J ----

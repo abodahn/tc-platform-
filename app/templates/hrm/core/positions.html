@@ -9,6 +9,7 @@
   <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
   <h1 data-i18n="hrm.core.pos.title">Positions &amp; headcount</h1>
   <div class="sub" data-i18n="hrm.core.pos.sub">The approved establishment per department and job, against the people in post and the requisitions already open. The gap is the vacancy.</div>
+  <div class="sub" data-i18n="hrm.core.pos.plan_note">A requisition is matched to the recruitment manpower plan for this year; a position with no approved plan line raises an unbudgeted requisition.</div>
 </div></div>
 
 <div class="grid cols-4">
@@ -26,7 +27,9 @@
     <tbody>
     {% for p in d.rows %}
       <tr><td><b>{{ p.dept or '—' }}</b>{% if p.sect %}<div class="muted">{{ p.sect }}</div>{% endif %}</td><td>{{ p.job or '—' }}</td>
-        <td class="hrj-num" dir="ltr">{{ p.budgeted }}</td>
+        <td class="hrj-num"><span dir="ltr">{{ p.budgeted }}</span>
+          {% if p.plan_hc is not none %}<div class="muted" style="font-size:13px"><span data-i18n="hrm.core.pos.plan">Manpower plan</span>: <span dir="ltr">{{ p.plan_hc }}</span>{% if not p.plan_ok %} · <span data-i18n="hrm.core.pos.plan_unbudgeted">not budgeted</span>{% endif %}</div>
+          {% else %}<div><span class="tag" data-i18n="hrm.core.pos.no_plan">Not in the approved manpower plan</span></div>{% endif %}</td>
         <td class="hrj-num"><span dir="ltr">{{ p.actual }}</span>{% if p.over %} <span class="tag" data-i18n="hrm.core.pos.over">Over budget</span>{% endif %}
           <div class="hrj-bar" aria-hidden="true"><span style="width:{{ [100, (p.actual * 100 // (p.budgeted or 1))]|min }}%"></span></div></td>
         <td class="hrj-num" dir="ltr">{{ p.in_flight }}</td><td class="hrj-num" dir="ltr"><b>{{ p.gap }}</b></td>

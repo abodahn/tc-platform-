@@ -52,8 +52,25 @@ def section(E, check):
                                                   "category": "other", "label": "x", "amount": "10", "reason": "x"})
     check("J7 scope: a POST for another group's employee is refused",
           r.status_code == 403 and E.one("SELECT COUNT(*) AS n FROM hrm_pay_adjustments")["n"] == n0, r.status_code)
+    import io
+    r = pay.post("/hr/payroll/inputs/upload", data={"_csrf": "tok", "period": "2026-11", "source": "production",
+                                                    "file": (io.BytesIO(b"employee_code,prod_incentive\nTJ-1,100\n"), "x.csv")},
+                 content_type="multipart/form-data")
+    check("J7 scope: an input file with another group's employee is refused (nothing staged)",
+          not E.one("SELECT 1 AS x FROM hrm_pay_inputs WHERE employee_id=?", (emp["TJ-1"],)), r.status_code)
+    c.execute("INSERT INTO hrm_pay_batches (period, source, idempotency_key, status, created_at) VALUES ('2026-11', 'other', 'tj-k', 'staged', 'x')")
+    bid = E.one("SELECT MAX(id) AS id FROM hrm_pay_batches")["id"]
+    c.execute("INSERT INTO hrm_pay_inputs (batch_id, period, row_no, employee_code, employee_id, code, value, status) "
+              "VALUES (?, '2026-11', 1, 'TJ-1', ?, 'prod_incentive', '100.00', 'ok')", (bid, emp["TJ-1"]))
+    c.commit()
+    check("J7 scope: another group's input batch cannot be opened", pay.get(f"/hr/payroll/inputs/{bid}").status_code == 403)
+    check("J7 scope: a run-wide action on a run with other groups is refused",
+          pay.post(f"/hr/payroll/runs/{run_id}/recalc", data={"_csrf": "tok"}).status_code == 403)
     sid = E.one("SELECT id FROM hrm_pay_group_scopes WHERE user_id=?", (uid["tj.pay"],))["id"]
     hrm.post("/hr/payroll/scopes", data={"_csrf": "tok", "remove": str(sid)})
     check("J7 scope: removing the line restores full access",
           SC.groups(c, E.U("tj.pay")) is None and pay.get(f"/hr/payroll/runs/{run_id}/emp/{emp['TJ-1']}").status_code == 200)
     check("J7 page renders: /hr/payroll/scopes", hrm.get("/hr/payroll/scopes").status_code == 200)
+    from app.hrm.payroll.constants import OT_CATEGORIES
+    check("J7 payroll maps the attendance engine's OT categories (no Critical OT-CATEGORY)",
+          all(OT_CATEGORIES.get(x) for x in ("ordinary", "night", "rest_day", "public_holiday")))
