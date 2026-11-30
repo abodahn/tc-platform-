@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Calls{% endblock %}
+{% from "calls/_row.html" import call_row with context %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 data-i18n="calls.title">Calls</h1>
+    <div class="sub" data-i18n="calls.sub">Voice and video calls inside the platform, up to 4 people.</div>
+  </div>
+  <button type="button" class="btn btn-primary" data-call-start>
+    <svg class="ico" aria-hidden="true"><use href="#i-phone"></use></svg><span data-i18n="calls.new">New call</span>
+  </button>
+</div>
+
+{% if missed %}
+<div class="panel mt-0" style="margin-bottom:16px">
+  <div class="panel-head"><h3 data-i18n="calls.missed">Missed calls</h3><span class="tag"><bdi>{{ missed|length }}</bdi></span></div>
+  <div class="panel-pad" style="padding-block:4px">
+    {% for c in missed %}{{ call_row(c) }}{% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="calls.recent">Recent calls</h3></div>
+  <div class="panel-pad" style="padding-block:4px">
+    {% for c in calls %}{{ call_row(c) }}
+    {% else %}
+    <div class="empty">
+      <svg class="ico" aria-hidden="true"><use href="#i-phone"></use></svg>
+      <div><b data-i18n="calls.empty_t">No calls yet</b></div>
+      <p class="muted" data-i18n="calls.empty">Tap "New call" to call someone. You can also call from a purchase request or a maintenance ticket.</p>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

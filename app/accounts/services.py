@@ -685,6 +685,34 @@ def _expired_ok(iso):
         return True
 
 
+LOCK_AFTER = 4      # wrong passwords in a row (owner, 2026-11-30)
+LOCK_MINUTES = 15   # then the account rests; an admin can unlock it sooner
+
+
+def is_login_locked(u):
+    """True while a lock from wrong passwords (or an admin) is still running."""
+    lu = u["locked_until"] if "locked_until" in u.keys() else None
+    return bool(lu) and not _expired_ok(lu)
+
+
+def record_login_failure(uid):
+    """Count one wrong password; the LOCK_AFTER-th in a row locks the account for
+    LOCK_MINUTES and restarts the count. Returns True when this failure locked it."""
+    conn = get_db()
+    try:
+        conn.execute("UPDATE users SET failed_login_count=COALESCE(failed_login_count,0)+1 WHERE id=?",
+                     (uid,))
+        n = conn.execute("SELECT failed_login_count FROM users WHERE id=?", (uid,)).fetchone()
+        locked = bool(n) and (n["failed_login_count"] or 0) >= LOCK_AFTER
+        if locked:
+            until = (datetime.utcnow() + timedelta(minutes=LOCK_MINUTES)).strftime("%Y-%m-%d %H:%M:%S")
+            conn.execute("UPDATE users SET failed_login_count=0, locked_until=? WHERE id=?", (until, uid))
+        conn.commit()
+    finally:
+        conn.close()
+    return locked
+
+
 def on_login_success(uid):
     conn = get_db()
     try:

@@ -1705,7 +1705,8 @@ def waiting_on(prs, steps_out=None):
             out[p["id"]] = {"kind": "hold", "stage": None, "who": []}
         elif p.get("status") in ("draft", "rejected"):
             out[p["id"]] = {"kind": "requester", "stage": None,
-                            "who": [p.get("requester_name") or p.get("requester") or ""]}
+                            "who": [p.get("requester_name") or p.get("requester") or ""],
+                            "users": [p.get("requester") or ""]}
     pend = [p for p in pend if p["id"] not in out]
     if not pend:
         return out
@@ -1752,7 +1753,10 @@ def waiting_on(prs, steps_out=None):
         out[p["id"]] = {"kind": "sign" if who else "nobody",
                         "stage": " + ".join(stage_label(st) for st in stages),
                         "stages": [(st, stage_label(st)) for st in stages],
-                        "who": who}
+                        "who": who,
+                        # usernames behind `who` (the call button on the request page)
+                        "users": sorted({u for _, ppl in rungs for u in ppl
+                                         if u != p.get("requester")})}
     return out
 
 

@@ -37,6 +37,20 @@
 {% with leave_next = "/my-work" %}{% include "approvals/_leave.html" %}{% endwith %}
 
 <div class="grid cols-2">
+  {% if missed_calls and calls_on %}
+  {% from "calls/_row.html" import call_row with context %}
+  <div class="panel">
+    <div class="panel-head">
+      <h3 data-i18n="calls.missed">Missed calls</h3>
+      <span class="badge-count">{{ missed_calls|length }}</span>
+    </div>
+    <div class="panel-pad" style="padding-block:4px">
+      {% for c in missed_calls %}{{ call_row(c) }}{% endfor %}
+      <a href="{{ url_for('calls.history') }}" data-i18n="calls.all">All calls</a>
+    </div>
+  </div>
+  {% endif %}
+
   {% if wh_issues %}
   <div class="panel"><div class="panel-head"><h3 data-i18n="wh.issues.pending">Internal issues awaiting approval</h3><span class="badge-count">{{ wh_issues|length }}</span></div>
     <div class="panel-pad">{% for c in wh_issues %}

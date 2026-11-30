@@ -1,0 +1,49 @@
+{#- Shared by /calls and /my-work. -#}
+{#- One call row (history and missed). c: code, mode, status, my_state, incoming,
+    with [{username, name}], context_label, created_at, seconds. -#}
+{% macro call_row(c) %}
+{% set missed = c.my_state == 'missed' %}
+{% set live = c.status != 'ended' %}
+{% set ppl = c.with[:3] %}
+{% set ctx = {'kind': c.context_kind, 'ref': c.context_ref, 'label': c.context_label} if c.context_kind else None %}
+<div class="call-row{{ ' is-missed' if missed }}">
+  <span class="call-dir {{ 'missed' if missed else ('in' if c.incoming else 'out') }}" aria-hidden="true">
+    <svg class="ico"><use href="#i-{{ 'phone-missed' if missed else ('phone-in' if c.incoming else 'phone-out') }}"></use></svg>
+  </span>
+  <div class="call-main">
+    <b>{{ c.with|map(attribute='name')|join(', ') or '—' }}</b>
+    <div class="call-meta">
+      <span>
+        {%- if missed %}<span data-i18n="calls.h.missed">Missed</span>
+        {%- elif c.my_state == 'declined' %}<span data-i18n="calls.h.declined">Declined</span>
+        {%- elif c.incoming %}<span data-i18n="calls.h.incoming">Incoming</span>
+        {%- else %}<span data-i18n="calls.h.outgoing">Outgoing</span>{% endif %}
+        · <svg class="ico" aria-hidden="true"><use href="#i-{{ 'video' if c.mode == 'video' else 'phone' }}"></use></svg>
+        <span data-i18n="calls.{{ 'video' if c.mode == 'video' else 'voice' }}">{{ 'Video' if c.mode == 'video' else 'Voice only' }}</span>
+      </span>
+      <span>{{ c.created_at|lt(16) }}</span>
+      {% if c.seconds %}<bdi>{{ '%d:%02d'|format(c.seconds // 60, c.seconds % 60) }}</bdi>{% endif %}
+      {% if live %}<span class="call-live" data-i18n="calls.h.live">In progress</span>{% endif %}
+      {% if c.context_label %}<span>{{ c.context_label }}</span>{% endif %}
+    </div>
+  </div>
+  <div class="call-acts">
+    {% if live and c.my_state in ('invited', 'joined', 'left') %}
+    <a class="btn btn-primary btn-sm" href="{{ url_for('calls.room', code=c.code) }}"><span data-i18n="calls.join">Join</span></a>
+    {% elif ppl %}
+    <button type="button" class="icon-btn" data-call-now data-call-mode="audio"
+            data-call-people='{{ ppl|tojson }}'{% if ctx %} data-call-ctx='{{ ctx|tojson }}'{% endif %}
+            data-i18n-title="calls.back_voice" title="Call back (voice)">
+      <svg class="ico" aria-hidden="true"><use href="#i-phone"></use></svg>
+      <span class="sr-only" data-i18n="calls.back_voice">Call back (voice)</span>
+    </button>
+    <button type="button" class="icon-btn" data-call-now data-call-mode="video"
+            data-call-people='{{ ppl|tojson }}'{% if ctx %} data-call-ctx='{{ ctx|tojson }}'{% endif %}
+            data-i18n-title="calls.back_video" title="Call back (video)">
+      <svg class="ico" aria-hidden="true"><use href="#i-video"></use></svg>
+      <span class="sr-only" data-i18n="calls.back_video">Call back (video)</span>
+    </button>
+    {% endif %}
+  </div>
+</div>
+{% endmacro %}
