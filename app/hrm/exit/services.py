@@ -221,6 +221,19 @@ def p25_hook(conn, inst, ctx, step, decision, user, data):
         if step == "clearance":
             conn.execute("UPDATE hrm_exits SET notice_served=?, updated_at=? WHERE id=?",
                          (1 if ctx.get("notice_served") else 0, now, x["id"]))
+        # ---- HR lane J: item-by-item returns and the hand-over list gate their department's sign-off ----
+        na_j = bool((data or {}).get("not_applicable"))
+        if step == "clr_assets" and not na_j and conn.execute(
+                "SELECT 1 FROM hrm_exit_assets WHERE exit_id=? AND status='pending'", (x["id"],)).fetchone():
+            return "hrm.exit.err.assets_pending"
+        if step == "clr_production" and not na_j and conn.execute(
+                "SELECT 1 FROM hrm_exit_kt WHERE exit_id=? AND status='pending'", (x["id"],)).fetchone():
+            return "hrm.exit.err.kt_pending"
+        if step in ("hr_manager", "final_payment"):
+            ws = json.loads(x["settlement_json"]) if x.get("settlement_json") else None
+            if not ws or not ws.get("complete"):
+                return "hrm.exit.err.rules_blocked"      # never finalise on a BLOCKED formula
+        # ---- end lane J ----
         if step in STEP_AREA:
             na = bool((data or {}).get("not_applicable"))
             conn.execute("UPDATE hrm_clearance_items SET status=?, cleared_by=?, cleared_at=? WHERE exit_id=? "

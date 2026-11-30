@@ -331,6 +331,16 @@ def evaluate(d, status, sh, punches, st, on_leave=None, perms=(), now=None):
         after = int((ps[-1] - end).total_seconds() // 60)
         if after > int(g_early or 0):        # badging out a few minutes late is not overtime
             ot("night" if sh.get("is_night") else "ordinary", after)
+    # ---- HR lane J: early-arrival OT and undertime (time.opt.*, applied only once confirmed) ----
+    if st.get("time.opt_status") == "confirmed":
+        before = int((start - ps[0]).total_seconds() // 60)
+        if st.get("time.opt.early_ot") == "yes" and before > int(g_late or 0):
+            ot("night" if sh.get("is_night") else "ordinary", before)
+        ut = _int(st.get("time.opt.undertime_minutes"), 0)
+        short = shift_minutes(sh) - worked
+        if ut > 0 and len(ps) > 1 and short >= ut and not res["late"] and not res["early"]:
+            res["exceptions"]["undertime"] = short
+    # ---- end lane J ----
     res["status"] = "late" if res["late"] else "present"
     return res
 
@@ -606,7 +616,12 @@ def ot_headroom(conn, emp_id, d, adding=0):
                          "work_date>=? AND work_date<=? AND status<>'rejected'", (emp_id, a.isoformat(), b.isoformat())).fetchone()
         return int(r["m"] or 0)
     out = {"windows": {}, "adding": max(0, int(adding or 0))}
-    for name, a, b, key in (("daily", d, d, "time.ot_daily_cap_minutes"), ("monthly", first, last, "time.ot_monthly_cap_minutes")):
+    wins = [("daily", d, d, "time.ot_daily_cap_minutes"), ("monthly", first, last, "time.ot_monthly_cap_minutes")]
+    # lane J: a weekly ceiling (Saturday..Friday), only once the time options are confirmed and it is set
+    if st.get("time.opt_status") == "confirmed" and (st.get("time.opt.ot_weekly_cap_minutes") or "").strip():
+        ws = d - timedelta(days=(d.weekday() - 5) % 7)
+        wins.insert(1, ("weekly", ws, ws + timedelta(days=6), "time.opt.ot_weekly_cap_minutes"))
+    for name, a, b, key in wins:
         u = used(a, b)
         cap = _int(st.get(key), None) if (st.get(key) or "").strip() else None
         left = None if cap is None else cap - u

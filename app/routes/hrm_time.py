@@ -116,7 +116,7 @@ def me_attendance():
             plan.append({"date": d, "status": st, "shift": sh})
         reqs = [r for r in R.list_requests(conn, [me["id"]]) if r["kind"] != "leave"][:30]
         return render_template("hrm/time/me_attendance.html", me=me, days=days, excs=excs, plan=plan,
-                               reqs=reqs, active="hrm_me_attendance", **ctx)
+                               reqs=reqs, active="hrm_me_attendance", web_punch=web_punch_ok(), **ctx)   # lane J
     finally:
         conn.close()
 
@@ -1258,10 +1258,14 @@ def leave_rule_save():
                     or lo < 0 or (hi is not None and hi <= lo) or wf._num(d) is None or wf._num(d) < 0):
                 flash(_err("bad_rule"), "error")
                 return _la("rules")
+            # lane J: a band can be limited to one employment (contract) type
+            from app.hrm.core.services import CONTRACT_TYPES
+            et = f.get("employment_type") if f.get("employment_type") in CONTRACT_TYPES else None
             conn.execute("INSERT INTO hrm_leave_rules (leave_type, min_service_months, max_service_months, days, "
-                         "effective_from, status, created_by, created_at) VALUES (?,?,?,?,?,'blocked',?,?)",
-                         (lt, lo, hi, str(k.days(d)), ef.isoformat(), who, now))
-            _audit("hrm_leave_rule_add", f"{lt} {lo}-{hi} {d}")
+                         "effective_from, status, created_by, created_at, employment_type) "
+                         "VALUES (?,?,?,?,?,'blocked',?,?,?)",
+                         (lt, lo, hi, str(k.days(d)), ef.isoformat(), who, now, et))
+            _audit("hrm_leave_rule_add", f"{lt} {lo}-{hi} {d} {et or 'all types'}")
         conn.commit()
     finally:
         conn.close()
@@ -1392,3 +1396,132 @@ def ledger_adjust():
     return _la("ledger", employee_id=emp)
 
 
+# =============================================================================================
+# HR lane J — time & leave options (BLOCKED until confirmed), web punch, payroll-inputs export
+# =============================================================================================
+from decimal import Decimal                  # noqa: E402
+
+from app.hrm.time import options as OPT      # noqa: E402
+
+
+@bp.route("/time/options", methods=["GET", "POST"])
+@login_required
+@permission_required(VIEW, MANAGE, APPROVE)
+def time_options():
+    conn = get_db()
+    try:
+        if request.method == "POST":
+            if request.form.get("confirm"):
+                _need(APPROVE)
+                OPT.confirm(conn, current_user())
+                _audit("hrm_time_options_confirm", "time.opt.* confirmed")
+                flash("hrm.time.opt.msg_confirmed", "success")
+            else:
+                _need(MANAGE, APPROVE)
+                try:
+                    changed = OPT.save(conn, request.form, current_user())
+                except ValueError as e:
+                    conn.rollback()
+                    flash(str(e), "error")
+                    return redirect(url_for("hrm_time.time_options"))
+                _audit("hrm_time_options_save", "; ".join(changed))
+                flash("hrm.msg.saved", "success")
+            conn.commit()
+            return redirect(url_for("hrm_time.time_options"))
+        ctx = _ctx(conn)
+        return render_template("hrm/time/options.html", o=OPT.load(conn), yes_no=OPT.YES_NO, active="hrm_time_options",
+                               **ctx)
+    finally:
+        conn.close()
+
+
+@bp.route("/me/punch", methods=["POST"])
+@login_required
+@permission_required("hrm_self")
+def me_punch():
+    """Web punch (off by default): allowed roles only, optional IP allow-list; records the IP and,
+    when the browser shares it, the location. The daily build treats it like a device punch."""
+    me = _me_or_none()
+    if not me:
+        abort(404)
+    ip = request.remote_addr or ""
+    conn = get_db()
+    try:
+        if not OPT.web_punch_allowed(conn, current_user(), ip):
+            abort(403)
+        now = utcnow()
+        last = conn.execute("SELECT ts FROM hrm_punches WHERE employee_id=? AND source='web' ORDER BY ts DESC LIMIT 1",
+                            (me["id"],)).fetchone()
+        if last and (datetime.strptime(now, "%Y-%m-%d %H:%M:%S") -
+                     datetime.strptime(str(last["ts"])[:19], "%Y-%m-%d %H:%M:%S")).total_seconds() < OPT.WEB_PUNCH_GAP_SECONDS:
+            flash("hrm.time.opt.err_punch_twice", "error")
+            return redirect(url_for("hrm_time.me_attendance"))
+        geo = ""
+        try:
+            lat, lng = float(request.form.get("lat", "")), float(request.form.get("lng", ""))
+            if -90 <= lat <= 90 and -180 <= lng <= 180:
+                geo = f";geo={lat:.5f},{lng:.5f}"
+        except ValueError:
+            pass
+        conn.execute("INSERT INTO hrm_punches (device_id, device_user, employee_id, ts, source, ref, created_at) "
+                     "VALUES (NULL, ?, ?, ?, 'web', ?, ?)", (f"web:{me['id']}", me["id"], now, f"ip={ip[:45]}{geo}", now))
+        conn.commit()
+        E.build_day(conn, E.today(), [me["id"]], by=current_user().get("username"))
+        conn.commit()
+    finally:
+        conn.close()
+    _audit("hrm_time_web_punch", f"employee {me['id']} ip={ip}")
+    flash("hrm.time.opt.msg_punched", "success")
+    return redirect(url_for("hrm_time.me_attendance"))
+
+
+def web_punch_ok():
+    """For the template: may the signed-in user punch from this browser?"""
+    conn = get_db()
+    try:
+        return OPT.web_punch_allowed(conn, current_user(), request.remote_addr or "")
+    finally:
+        conn.close()
+
+
+@bp.route("/time/periods/<period>/payroll-inputs.csv")
+@login_required
+@permission_required(VIEW)
+def period_payroll_inputs(period):
+    """A CLOSED month as a payroll input file (the /hr/payroll/inputs upload format, source
+    'attendance'): OT hours per kernel bucket + sick days. Also the file USoft gets during the
+    parallel run. Gated by hrm_data_export and audited."""
+    _need(EXPORT)
+    if not E.valid_period(period):
+        abort(404)
+    from app.hrm.payroll.constants import OT_CATEGORIES as PAY_OT
+    bucket = {"ordinary": PAY_OT.get("day"), "night": PAY_OT.get("night"), "rest_day": PAY_OT.get("rest"),
+              "public_holiday": PAY_OT.get("holiday")}
+    cols = ["ot_day_hours", "ot_night_hours", "ot_rest_hours", "sick_days"]
+    conn = get_db()
+    try:
+        totals = k.closed_totals(conn, period)
+        if totals is None:
+            abort(404)
+        first, last = E.period_range(period)
+        sick = {}
+        for r in conn.execute("SELECT employee_id, from_date, to_date FROM ppl_leave WHERE status='approved' AND "
+                              "leave_type='sick' AND from_date<=? AND to_date>=?",
+                              (last.isoformat(), first.isoformat())).fetchall():
+            a, b = max(E.as_date(r["from_date"]), first), min(E.as_date(r["to_date"]), last)
+            sick[r["employee_id"]] = sick.get(r["employee_id"], 0) + max((b - a).days + 1, 0)
+        codes = {r["id"]: r["employee_code"] for r in conn.execute("SELECT id, employee_code FROM prob_employees").fetchall()}
+    finally:
+        conn.close()
+    rows = []
+    for emp, t in sorted(totals.items(), key=lambda x: str(codes.get(x[0], ""))):
+        hours = {c: Decimal("0") for c in cols}
+        for cat, m in (t.get("ot_minutes") or {}).items():
+            b = bucket.get(cat)
+            if b:
+                hours[b] += Decimal(int(m or 0)) / Decimal(60)
+        rows.append([codes.get(emp, "")] + [str(hours[c].quantize(Decimal("0.01"))) for c in cols[:3]]
+                    + [str(sick.get(emp, 0))])
+    _audit("hrm_data_export", f"payroll inputs {period}: {len(rows)} rows")
+    return _csv(f"payroll_inputs_attendance_{period}.csv", ["employee_code"] + cols, rows)
+# ---- end lane J ----

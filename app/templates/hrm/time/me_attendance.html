@@ -18,6 +18,26 @@
   </div>{% endif %}
 </div>
 {% if not me %}{{ nolink() }}{% else %}
+{# ---- lane J: web punch (off by default; HR turns it on for chosen roles) ---- #}
+{% if web_punch %}
+<form method="post" action="{{ url_for('hrm_time.me_punch') }}" class="panel" id="hrt-punch" style="margin-bottom:16px">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="lat"><input type="hidden" name="lng">
+  <div class="panel-pad acts" style="align-items:center">
+    <button class="btn btn-primary" data-i18n="hrm.time.opt.punch">Punch in / out now</button>
+    <span class="muted-s" data-i18n="hrm.time.opt.punch_note">Your IP address is recorded with the punch, and your location if your browser shares it.</span>
+  </div>
+</form>
+<script>
+(function () {
+  var f = document.getElementById('hrt-punch');
+  if (!f || !navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition(function (p) {
+    f.elements.lat.value = p.coords.latitude; f.elements.lng.value = p.coords.longitude;
+  }, function () {}, {timeout: 5000, maximumAge: 60000});
+})();
+</script>
+{% endif %}
+{# ---- end lane J ---- #}
 
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="hrm.time.me.to_explain">To explain</h3>

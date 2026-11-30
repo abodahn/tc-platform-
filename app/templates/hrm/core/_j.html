@@ -1,0 +1,130 @@
+{# HR lane J — employee-file extras (photo, family, contacts, qualifications, document expiry, letters). #}
+
+{% macro avatar(emp, has_photo, size='') %}
+{% if has_photo %}<img class="hrj-avatar {{ size }}" src="{{ url_for('hrm_core.employee_photo', emp_id=emp.id) }}" alt="" loading="lazy" width="56" height="56">
+{% else %}<span class="hrj-avatar hrj-initials {{ size }}" aria-hidden="true">{{ (emp.display_name or emp.employee_name or '?')[:1] }}</span>{% endif %}
+{% endmacro %}
+
+{% macro photo_form(emp, jx, nxt) %}
+<form method="post" enctype="multipart/form-data" action="{{ url_for('hrm_core.employee_photo_save', emp_id=emp.id) }}" class="hrj-add">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ nxt }}">
+  <input type="file" name="photo" accept="image/png,image/jpeg,image/webp" aria-label="Photo" required>
+  <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.ph.upload">Upload photo</button>
+</form>
+<p class="muted" style="font-size:13px;margin:6px 0 0" data-i18n="hrm.core.ph.hint">PNG, JPEG or WebP, up to 1 MB.</p>
+{% if jx.has_photo %}
+<form method="post" action="{{ url_for('hrm_core.employee_photo_save', emp_id=emp.id) }}" class="mt-4">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ nxt }}"><input type="hidden" name="remove" value="1">
+  <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.ph.remove">Remove photo</button></form>
+{% endif %}
+{% endmacro %}
+
+{% macro head(emp, jx, can_upload, nxt) %}
+<div class="panel" style="margin-bottom:16px"><div class="panel-pad flex gap wrap center">
+  {{ avatar(emp, jx.has_photo, 'lg') }}
+  {% if can_upload %}<div style="flex:1 1 220px">{{ photo_form(emp, jx, nxt) }}</div>{% endif %}
+</div></div>
+{% endmacro %}
+
+{% macro family(emp, jx, hr_edit, self_edit, nxt) %}
+<div class="grid cols-2">
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.emc.title">Emergency contacts</h3><span class="badge-count">{{ jx.contacts|length }}</span></div><div class="panel-pad">
+  {% for c in jx.contacts %}
+  <div class="hrj-row"><div><b>{{ c.name }}</b> <span class="muted" data-i18n="hrm.core.rel.{{ c.relation }}">{{ c.relation }}</span>
+      {% if c.is_primary %}<span class="tag" data-i18n="hrm.core.emc.primary">Primary</span>{% endif %}
+      <div dir="ltr" class="muted"><a href="tel:{{ c.phone }}">{{ c.phone }}</a></div></div>
+    {% if hr_edit or self_edit %}<form method="post" action="{{ url_for('hrm_core.employee_contact', emp_id=emp.id, cid=c.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ nxt }}">
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.c.remove">Remove</button></form>{% endif %}
+  </div>
+  {% else %}<p class="muted" style="margin:0" data-i18n="hrm.core.emc.none">No emergency contact yet.</p>{% endfor %}
+  {% if (hr_edit or self_edit) and jx.contacts|length < jx.max_contacts %}
+  <form method="post" action="{{ url_for('hrm_core.employee_contact', emp_id=emp.id) }}" class="hrj-add mt-4">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ nxt }}">
+    <input name="name" required maxlength="120" aria-label="Name" data-i18n-ph="hrm.core.c.name" placeholder="Name">
+    <select name="relation" aria-label="Relation">{% for r in jx.relations %}<option value="{{ r }}" data-i18n="hrm.core.rel.{{ r }}">{{ r }}</option>{% endfor %}</select>
+    <input name="phone" required maxlength="30" inputmode="tel" dir="ltr" aria-label="Phone" data-i18n-ph="hrm.core.emc.phone" placeholder="Phone">
+    <label class="chk"><input type="checkbox" name="is_primary" value="1"> <span data-i18n="hrm.core.emc.primary">Primary</span></label>
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.core.c.add">Add</button></form>
+  {% endif %}
+</div></div>
+
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.dep.title">Family &amp; dependents</h3><span class="badge-count">{{ jx.dependents|length }}</span></div><div class="panel-pad">
+  {% for d in jx.dependents %}
+  <div class="hrj-row"><div><b>{{ d.name }}</b> <span class="muted" data-i18n="hrm.core.rel.{{ d.relation }}">{{ d.relation }}</span>
+      {% if d.birth_date %}<div class="muted" dir="ltr">{{ d.birth_date }}</div>{% endif %}
+      {% if d.note %}<div class="muted" style="font-size:13px">{{ d.note }}</div>{% endif %}</div>
+    {% if hr_edit %}<form method="post" action="{{ url_for('hrm_core.employee_dependent', emp_id=emp.id, dep_id=d.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ nxt }}">
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.c.remove">Remove</button></form>{% endif %}
+  </div>
+  {% else %}<p class="muted" style="margin:0" data-i18n="hrm.core.dep.none">No family members recorded.</p>{% endfor %}
+  {% if hr_edit %}
+  <form method="post" action="{{ url_for('hrm_core.employee_dependent', emp_id=emp.id) }}" class="hrj-add mt-4">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ nxt }}">
+    <input name="name" required maxlength="120" aria-label="Name" data-i18n-ph="hrm.core.c.name" placeholder="Name">
+    <select name="relation" aria-label="Relation">{% for r in jx.relations %}<option value="{{ r }}" data-i18n="hrm.core.rel.{{ r }}">{{ r }}</option>{% endfor %}</select>
+    <input name="birth_date" type="date" aria-label="Birth date">
+    <input name="note" maxlength="200" aria-label="Note" data-i18n-ph="hrm.core.c.note" placeholder="Note">
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.core.c.add">Add</button></form>
+  {% elif self_edit %}<p class="muted" style="font-size:13px;margin:8px 0 0" data-i18n="hrm.core.dep.self_note">To add or correct a family member, send HR a correction request with the papers.</p>{% endif %}
+</div></div>
+</div>
+{% endmacro %}
+
+{% macro quals(emp, jx, edit, nxt) %}
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.qual.title">Qualifications</h3><span class="badge-count">{{ jx.qualifications|length }}</span></div><div class="panel-pad">
+  {% for q in jx.qualifications %}
+  <div class="hrj-row"><div><span class="tag" data-i18n="hrm.core.qk.{{ q.kind }}">{{ q.kind }}</span> <b>{{ q.title }}</b>
+      <div class="muted">{{ q.institution or '' }}{% if q.year %} · <span dir="ltr">{{ q.year }}</span>{% endif %}{% if q.note %} · {{ q.note }}{% endif %}</div></div>
+    {% if edit %}<form method="post" action="{{ url_for('hrm_core.employee_qualification', emp_id=emp.id, qid=q.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ nxt }}">
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.c.remove">Remove</button></form>{% endif %}
+  </div>
+  {% else %}<p class="muted" style="margin:0" data-i18n="hrm.core.qual.none">No qualifications recorded.</p>{% endfor %}
+  {% if edit %}
+  <form method="post" action="{{ url_for('hrm_core.employee_qualification', emp_id=emp.id) }}" class="hrj-add mt-4">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ nxt }}">
+    <select name="kind" aria-label="Kind">{% for k in jx.qual_kinds %}<option value="{{ k }}" data-i18n="hrm.core.qk.{{ k }}">{{ k }}</option>{% endfor %}</select>
+    <input name="title" required maxlength="160" aria-label="Title" data-i18n-ph="hrm.core.qual.title_ph" placeholder="Degree / certificate">
+    <input name="institution" maxlength="160" aria-label="Institution" data-i18n-ph="hrm.core.qual.inst_ph" placeholder="Institution">
+    <input name="year" type="number" min="1950" max="2100" inputmode="numeric" aria-label="Year" data-i18n-ph="hrm.core.qual.year" placeholder="Year">
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.core.c.add">Add</button></form>
+  {% endif %}
+</div></div>
+{% if jx.skills %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.core.qual.skills">Skills matrix (People)</h3></div><div class="panel-pad">
+  {% for s in jx.skills %}<div class="hrj-row"><b>{{ s.operation }}</b><span class="muted"><span data-i18n="hrm.core.qual.level">Level</span> <span dir="ltr">{{ s.level }}</span>{% if s.efficiency_pct %} · <span dir="ltr">{{ s.efficiency_pct }}%</span>{% endif %}</span></div>{% endfor %}
+</div></div>
+{% endif %}
+{% endmacro %}
+
+{% macro expiry(f, jx, nxt) %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.core.exp.title">Expiry dates</h3>
+  <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.documents_expiring') }}" data-i18n="hrm.core.exp.all">All expiring documents</a></div><div class="panel-pad">
+  <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.exp.sub">HR gets a bell reminder before a dated document (ID, permit, licence, medical) expires.</p>
+  {% for d in f.docs %}
+  <form method="post" action="{{ url_for('hrm_core.employee_doc_expiry', emp_id=f.emp.id, doc_id=d.id) }}" class="hrj-row">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ nxt }}">
+    <b data-i18n="hrm.core.doc.t_{{ d.doc_type }}">{{ d.doc_type|replace('_', ' ')|capitalize }}</b>
+    <span class="hrj-inline" style="width:auto;flex:1 1 220px">
+      <input type="date" name="expiry_date" value="{{ jx.doc_expiry.get(d.id) or '' }}" aria-label="Expiry date">
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.c.save">Save</button></span>
+  </form>
+  {% endfor %}
+</div></div>
+{% endmacro %}
+
+{% macro letters(emp, jx) %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.core.let.title">HR letters</h3></div><div class="panel-pad">
+  <div class="flex gap wrap">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.employee_letter', emp_id=emp.id, code='employment') }}" data-i18n="hrm.core.let.employment">Employment certificate</a>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.employee_letter', emp_id=emp.id, code='salary') }}" data-i18n="hrm.core.let.salary">Salary certificate</a>
+  </div>
+  {% if jx.letters %}
+  <table class="tbl tbl-stack mt-4"><thead><tr><th data-i18n="hrm.core.let.ref">Reference</th><th data-i18n="hrm.core.let.kind">Letter</th><th data-i18n="hrm.core.let.by">Issued by</th></tr></thead>
+    <tbody>{% for l in jx.letters %}<tr><td dir="ltr">{{ l.ref }}</td><td data-i18n="hrm.core.let.{{ l.template_code }}">{{ l.template_code }}</td>
+      <td><span dir="ltr">{{ l.issued_by or '' }}</span> · {{ l.issued_at|lt }}</td></tr>{% endfor %}</tbody></table>
+  {% endif %}
+</div></div>
+{% endmacro %}

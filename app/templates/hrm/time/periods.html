@@ -41,7 +41,8 @@
       {% endif %}
       <p class="muted-s" data-i18n="hrm.time.per.preview">Totals below are a live preview from the days built so far.</p>
     {% elif can_export %}
-      <div class="acts"><a class="btn btn-ghost btn-sm" data-file-download href="{{ url_for('hrm_time.period_csv', period=sel) }}" data-i18n="hrm.time.con.export">Export CSV</a></div>
+      <div class="acts"><a class="btn btn-ghost btn-sm" data-file-download href="{{ url_for('hrm_time.period_csv', period=sel) }}" data-i18n="hrm.time.con.export">Export CSV</a>
+        <a class="btn btn-ghost btn-sm" data-file-download href="{{ url_for('hrm_time.period_payroll_inputs', period=sel) }}" data-i18n="hrm.time.opt.payroll_inputs">Payroll input file</a></div>
     {% endif %}
   </div>
 </div>

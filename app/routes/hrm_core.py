@@ -40,10 +40,11 @@ from app.security import user_has_permission
 bp = Blueprint("hrm_core", __name__, url_prefix="/hr")
 
 TABS = ("personal", "assignments", "contracts", "documents", "statutory", "bank", "time", "account", "history",
-        "advances", "cases", "training")
+        "advances", "cases", "training",
+        "family", "qualifications")      # lane J
 # tabs whose data other HR lanes own: shown with a link once their page exists (path prefix)
 LINKED_TABS = {"advances": "/hr/advances", "cases": "/hr/cases", "training": "/hr/training"}
-TEAM_TABS = ("personal", "assignments", "time")
+TEAM_TABS = ("personal", "assignments", "time", "qualifications")    # lane J: + qualifications
 _LINK_ERR = {"forbidden": "hrm.core.err.forbidden", "not_found": "hrm.core.err.not_found",
              "self_link": "hrm.core.err.self_link", "save_failed": "hrm.msg.save_failed"}
 _WF_ERR = {"not_found": "hrm.msg.not_found", "closed": "hrm.msg.closed", "not_assignee": "hrm.msg.not_assignee",
@@ -151,7 +152,8 @@ def me_profile():
     if not me_id:
         return render_template("hrm/core/not_linked.html", active="hrm_me")
     f = S.employee_file(user, me_id, lang(user))
-    return render_template("hrm/core/me_profile.html", f=f, emp=f["emp"], active="hrm_me")
+    return render_template("hrm/core/me_profile.html", f=f, emp=f["emp"], active="hrm_me",
+                           jx=j_extras(user, me_id, "self"))     # lane J
 
 
 @bp.route("/me/profile/correction", methods=["POST"])
@@ -197,11 +199,13 @@ def me_salary_letter():
     conn = get_db()
     try:
         basic = S.salary_letter_basic(conn, emp["id"])
+        gross = letters.latest_gross(conn, emp["id"]) if basic is not None else None   # lane J: gross once payroll has one
         S.audit(conn, user, "hrm_letter_salary", f"{emp['employee_code']}: amount={'yes' if basic is not None else 'no'}")
         conn.commit()
     finally:
         conn.close()
-    return Response(letters.salary_certificate(emp, basic), mimetype="application/pdf",
+    pdf = letters.salary_certificate(emp, gross[0], gross=True) if gross else letters.salary_certificate(emp, basic)
+    return Response(pdf, mimetype="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="salary-{emp["employee_code"]}.pdf"',
                              "Cache-Control": "private, no-store"})
 
@@ -235,6 +239,7 @@ def directory():
     return render_template("hrm/core/directory.html", rows=rows, total=total, page=page, size=40,
                            depts=S.org_options(lang(user))["departments"], q=request.args.get("q", ""),
                            f_dept=request.args.get("dept", ""), can_open=user_has_permission(user, "hrm_core_view"),
+                           photos=_dir_photos(rows), can_vcard=user_has_permission(user, "hrm_data_export"),  # lane J
                            active="hrm_directory")
 
 
@@ -339,6 +344,7 @@ def employee(emp_id):
                            can_link=user_has_permission(user, p0.LINK_PERMS),
                            users=S.link_candidates(request.args.get("uq", "")) if tab == "account" else [],
                            opts=S.org_options(lang(user)) if tab == "personal" else None,
+                           jx=j_extras(user, emp_id, f["level"]),     # lane J
                            active="hrm_employees")
 
 
@@ -558,7 +564,10 @@ def import_discard(bid):
 
 # ---- lane A rules (BLOCKED until confirmed) ---------------------------------------------
 RULE_KEYS = ("p24_fm_threshold_pct", "p25_notice_days", "p25_notice_effective_from", "contract_reminder_days",
-             "letter_salary_amounts")
+             "letter_salary_amounts",
+             # lane J: settlement formula values (BLOCKED with the notice rule) + document-expiry reminders
+             "p25_daily_divisor", "p25_rate_base", "p25_eos_bands", "doc_expiry_reminder_days")
+_P25_FORMULA = ("p25_notice_days", "p25_notice_effective_from", "p25_daily_divisor", "p25_rate_base", "p25_eos_bands")
 
 
 @bp.route("/settings/lifecycle", methods=["GET", "POST"])
@@ -568,8 +577,19 @@ def rules():
     user = current_user()
     if request.method == "POST":
         vals = {k: (request.form.get(k) or "").strip()[:20] for k in RULE_KEYS}
-        bad = [k for k in ("p24_fm_threshold_pct", "p25_notice_days", "contract_reminder_days")
+        vals["p25_eos_bands"] = (request.form.get("p25_eos_bands") or "").strip()[:200]
+        bad = [k for k in ("p24_fm_threshold_pct", "p25_notice_days", "contract_reminder_days", "p25_daily_divisor",
+                           "doc_expiry_reminder_days")
                if vals[k] and S.dec(vals[k]) is None]
+        # ---- lane J: formula values ----
+        from app.hrm.payroll_engine.settlement import parse_bands
+        if vals["p25_rate_base"] not in ("", "basic", "gross"):
+            bad.append("p25_rate_base")
+        if vals["p25_eos_bands"] and parse_bands(vals["p25_eos_bands"]) is None:
+            bad.append("p25_eos_bands")
+        if vals["p25_daily_divisor"] and (S.dec(vals["p25_daily_divisor"]) or 0) <= 0:
+            bad.append("p25_daily_divisor")
+        # ---- end lane J ----
         try:
             vals["p25_notice_effective_from"] = S.iso(vals["p25_notice_effective_from"]) or ""
         except S.Err:
@@ -583,7 +603,7 @@ def rules():
         # confirming is a named, dated act; any edit of the notice rule puts it back to blocked
         st = wf._settings()
         confirm = request.form.get("confirm") == "1" and vals["p25_notice_days"]
-        changed = any(vals[k_] != (st.get(k_) or "") for k_ in ("p25_notice_days", "p25_notice_effective_from"))
+        changed = any(vals[k_] != (st.get(k_) or "") for k_ in _P25_FORMULA)
         vals["p25_rules_status"] = "confirmed" if confirm else ("blocked" if changed else st.get("p25_rules_status", "blocked"))
         vals["p25_rules_confirmed_by"] = f"{user.get('username')} {S.today().isoformat()}" if confirm else \
             ("" if changed else st.get("p25_rules_confirmed_by", ""))
@@ -607,3 +627,225 @@ def rules():
 
 # HR reports for the shared hub (/reports): declarations only, no DB work at import.
 from app.hrm.core import reports as _reports    # noqa: E402,F401
+
+
+# =============================================================================================
+# HR lane J — employee-file extras: photo, family, contacts, qualifications, document expiry,
+# HR letters, bulk edit, vCard, positions / headcount. Every POST carries the CSRF token.
+# =============================================================================================
+from app.hrm.core import letters as _letters          # noqa: E402
+from app.hrm.core import org_ext as _org              # noqa: E402
+from app.hrm.core import profile_ext as _px           # noqa: E402
+
+
+def j_extras(user, emp_id, level):
+    conn = get_db()
+    try:
+        x = _px.extras(conn, emp_id, level)
+        if level == "hr":
+            x["doc_expiry"] = {r["id"]: r["expiry_date"] for r in conn.execute(
+                "SELECT id, expiry_date FROM hrm_employee_docs WHERE employee_id=?", (emp_id,))}
+    finally:
+        conn.close()
+    x.update(relations=_px.RELATIONS, qual_kinds=_px.QUAL_KINDS, max_contacts=_px.MAX_CONTACTS)
+    return x
+
+
+def _dir_photos(rows):
+    conn = get_db()
+    try:
+        return _px.photo_ids(conn, [r["id"] for r in rows])
+    finally:
+        conn.close()
+
+
+def _back_to_file(emp_id, tab):
+    nxt = _safe_next(request.form.get("next"), "")
+    return redirect(nxt or url_for("hrm_core.employee", emp_id=emp_id, tab=tab))
+
+
+@bp.route("/employees/<int:emp_id>/photo")
+@login_required
+def employee_photo(emp_id):
+    got = _px.photo(current_user(), emp_id)
+    if not got:
+        abort(404)
+    mime, raw = got
+    resp = send_file(io.BytesIO(raw), mimetype=mime, download_name=f"photo-{emp_id}")
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "private, max-age=300"
+    return resp
+
+
+@bp.route("/employees/<int:emp_id>/photo", methods=["POST"])
+@login_required
+def employee_photo_save(emp_id):
+    u = current_user()
+    _done(_px.remove_photo(emp_id, u) if request.form.get("remove") else
+          _px.set_photo(emp_id, request.files.get("photo"), u))
+    return _back_to_file(emp_id, "personal")
+
+
+@bp.route("/employees/<int:emp_id>/dependents", methods=["POST"])
+@bp.route("/employees/<int:emp_id>/dependents/<int:dep_id>/delete", methods=["POST"])
+@login_required
+@permission_required(*S.EDIT_PERMS)
+def employee_dependent(emp_id, dep_id=None):
+    u = current_user()
+    _done(_px.delete_dependent(emp_id, dep_id, u) if dep_id else _px.add_dependent(emp_id, request.form, u))
+    return _back_to_file(emp_id, "family")
+
+
+@bp.route("/employees/<int:emp_id>/contacts", methods=["POST"])
+@bp.route("/employees/<int:emp_id>/contacts/<int:cid>/delete", methods=["POST"])
+@login_required
+def employee_contact(emp_id, cid=None):
+    u = current_user()
+    _done(_px.delete_contact(emp_id, cid, u) if cid else _px.add_contact(emp_id, request.form, u))
+    return _back_to_file(emp_id, "family")
+
+
+@bp.route("/employees/<int:emp_id>/qualifications", methods=["POST"])
+@bp.route("/employees/<int:emp_id>/qualifications/<int:qid>/delete", methods=["POST"])
+@login_required
+@permission_required(*S.EDIT_PERMS)
+def employee_qualification(emp_id, qid=None):
+    u = current_user()
+    _done(_px.delete_qualification(emp_id, qid, u) if qid else _px.add_qualification(emp_id, request.form, u))
+    return _back_to_file(emp_id, "qualifications")
+
+
+@bp.route("/employees/<int:emp_id>/docs/<int:doc_id>/expiry", methods=["POST"])
+@login_required
+@permission_required(*S.EDIT_PERMS)
+def employee_doc_expiry(emp_id, doc_id):
+    _done(_px.set_doc_expiry(emp_id, doc_id, request.form.get("expiry_date"), current_user()))
+    return _back_to_file(emp_id, "documents")
+
+
+@bp.route("/documents/expiring")
+@login_required
+@permission_required("hrm_core_view")
+def documents_expiring():
+    user = current_user()
+    days = max(1, min(request.args.get("days", _px.reminder_days(), type=int) or 30, 365))
+    return render_template("hrm/core/expiring.html", rows=_px.expiring(user, days, lang(user)), days=days,
+                           active="hrm_employees")
+
+
+@bp.route("/employees/<int:emp_id>/letters/<code>.pdf")
+@login_required
+@permission_required(*S.EDIT_PERMS)
+def employee_letter(emp_id, code):
+    """HR issues a numbered letter. The salary line shows the gross of the latest locked payroll
+    run (else the basic on file) only for HR with hrm_pay_amounts_view."""
+    user = current_user()
+    if code not in ("employment", "salary"):
+        abort(404)
+    from app.hrm import contracts as k
+    conn = get_db()
+    try:
+        emp = S.get_employee(conn, emp_id, lang(user))
+        if not emp or S.access(user, emp, conn) != "hr" or S.my_employee_id(user, conn) == emp_id \
+                or S.status_of(emp) != "active":
+            abort(404)
+        amount = None
+        if code == "salary" and user_has_permission(user, "hrm_pay_amounts_view"):
+            g = _letters.latest_gross(conn, emp_id)
+            basic = k.salary_on(conn, emp_id, S.today()).get("basic")
+            amount = g[0] if g else (basic["amount"] if basic else None)
+        pdf = _letters.issue(conn, code, emp, user, amount)
+        if not pdf:
+            abort(404)
+        conn.commit()
+    finally:
+        conn.close()
+    return Response(pdf, mimetype="application/pdf", headers={
+        "Content-Disposition": f'inline; filename="{code}-{emp["employee_code"]}.pdf"',
+        "Cache-Control": "private, no-store"})
+
+
+@bp.route("/settings/letters", methods=["GET", "POST"])
+@login_required
+@permission_required("hrm_core_manage")
+def letter_templates():
+    user = current_user()
+    conn = get_db()
+    try:
+        if request.method == "POST":
+            code = request.form.get("code")
+            title = (request.form.get("title_ar") or "").strip()[:160]
+            body = (request.form.get("body_ar") or "").strip()[:4000]
+            if code not in _letters.CODES or not title or not body:
+                flash("hrm.core.let.err", "error")
+            else:
+                conn.execute("UPDATE hrm_letter_templates SET title_ar=?, body_ar=?, active=?, updated_by=?, updated_at=? "
+                             "WHERE code=?", (title, body, 0 if request.form.get("active") == "0" else 1,
+                                              user.get("username"), utcnow(), code))
+                S.audit(conn, user, "hrm_letter_template", code)
+                conn.commit()
+                flash("hrm.msg.saved", "success")
+            return redirect(url_for("hrm_core.letter_templates", code=code if code in _letters.CODES else None))
+        rows = [dict(r) for r in conn.execute("SELECT * FROM hrm_letter_templates ORDER BY id")]
+        log = [dict(r) for r in conn.execute(
+            "SELECT l.ref, l.template_code, l.issued_by, l.issued_at, l.with_amount, e.employee_code "
+            "FROM hrm_letter_log l JOIN prob_employees e ON e.id=l.employee_id ORDER BY l.id DESC LIMIT 30")]
+    finally:
+        conn.close()
+    want = request.args.get("code")
+    sel = next((r for r in rows if r["code"] == want), rows[0] if rows else None)
+    return render_template("hrm/core/letters.html", rows=rows, sel=sel, fields=_letters.FIELDS, log=log,
+                           active="hrm_rules")
+
+
+@bp.route("/employees/bulk", methods=["GET", "POST"])
+@login_required
+@permission_required("hrm_core_manage")
+def employees_bulk():
+    user = current_user()
+    f = _filters()
+    results = None
+    if request.method == "POST":
+        field = request.form.get("field")
+        results = _px.bulk_update(request.form.getlist("ids"), field, request.form.get("value_" + str(field), ""), user)
+        ok = sum(1 for i, e in results if i and not e)
+        flash("hrm.core.bulk.done" if ok else (results[0][1] or "hrm.msg.save_failed"), "success" if ok else "error")
+    rows, total, level = S.list_employees(user, dict(f, status=f.get("status") or "active"), lang(user))
+    if level != "hr":
+        abort(403)
+    return render_template("hrm/core/bulk.html", rows=rows, total=total, f=f, opts=S.org_options(lang(user)),
+                           fields=_px.BULK_FIELDS, results={i: e for i, e in (results or []) if i},
+                           active="hrm_employees")
+
+
+@bp.route("/directory/<int:emp_id>.vcf")
+@login_required
+@permission_required("hrm_data_export")
+def directory_vcard(emp_id):
+    user = current_user()
+    if not user_has_permission(user, _DIR_PERMS):
+        abort(403)
+    got = _px.vcard(user, emp_id, lang(user))
+    if not got:
+        abort(404)
+    text, code = got
+    return Response(text, mimetype="text/vcard",
+                    headers={"Content-Disposition": f'attachment; filename="{code}.vcf"', "Cache-Control": "no-store"})
+
+
+@bp.route("/positions", methods=["GET", "POST"])
+@login_required
+@permission_required("hrm_core_view", "hrm_core_manage")
+def positions():
+    user = current_user()
+    can_manage = user_has_permission(user, "hrm_core_manage")
+    if request.method == "POST":
+        if not can_manage:
+            abort(403)
+        _done(_org.save_position(request.form, user, request.form.get("id", type=int)))
+        return redirect(url_for("hrm_core.positions"))
+    edit = _org.get_position(request.args.get("edit", type=int)) if can_manage and request.args.get("edit") else None
+    return render_template("hrm/core/positions.html", d=_org.positions(lang(user)), opts=S.org_options(lang(user)),
+                           edit=edit, can_manage=can_manage,
+                           can_raise=user_has_permission(user, "hrm_recruit_manage"), active="hrm_positions")
+# ---- end lane J ----

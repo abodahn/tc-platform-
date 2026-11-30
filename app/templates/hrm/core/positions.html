@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Positions{% endblock %}
+{% set back_parent = url_for('hrm_core.org') %}
+{% block head %}{{ ui.style() }}{% include "hrm/core/_j_style.html" %}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.core.pos.title">Positions &amp; headcount</h1>
+  <div class="sub" data-i18n="hrm.core.pos.sub">The approved establishment per department and job, against the people in post and the requisitions already open. The gap is the vacancy.</div>
+</div></div>
+
+<div class="grid cols-4">
+  <div class="panel panel-pad"><div class="muted" data-i18n="hrm.core.pos.budgeted">Budgeted</div><div class="hrj-num" style="font-size:24px;font-weight:700">{{ d.totals.budgeted }}</div></div>
+  <div class="panel panel-pad"><div class="muted" data-i18n="hrm.core.pos.actual">In post</div><div class="hrj-num" style="font-size:24px;font-weight:700">{{ d.totals.actual }}</div></div>
+  <div class="panel panel-pad"><div class="muted" data-i18n="hrm.core.pos.in_flight">Being recruited</div><div class="hrj-num" style="font-size:24px;font-weight:700">{{ d.totals.in_flight }}</div></div>
+  <div class="panel panel-pad"><div class="muted" data-i18n="hrm.core.pos.gap">Open vacancies</div><div class="hrj-num" style="font-size:24px;font-weight:700">{{ d.totals.gap }}</div></div>
+</div>
+{% if d.unbudgeted %}<p class="hra-blocked mt-4"><span data-i18n="hrm.core.pos.unbudgeted">People in post with no budgeted position</span>: <b dir="ltr">{{ d.unbudgeted }}</b></p>{% endif %}
+
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.core.pos.list">Positions</h3><span class="badge-count">{{ d.rows|length }}</span></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.core.c.department">Department</th><th data-i18n="hrm.core.c.job">Job</th><th data-i18n="hrm.core.pos.budgeted">Budgeted</th>
+      <th data-i18n="hrm.core.pos.actual">In post</th><th data-i18n="hrm.core.pos.in_flight">Being recruited</th><th data-i18n="hrm.core.pos.gap">Open vacancies</th><th></th></tr></thead>
+    <tbody>
+    {% for p in d.rows %}
+      <tr><td><b>{{ p.dept or '—' }}</b>{% if p.sect %}<div class="muted">{{ p.sect }}</div>{% endif %}</td><td>{{ p.job or '—' }}</td>
+        <td class="hrj-num" dir="ltr">{{ p.budgeted }}</td>
+        <td class="hrj-num"><span dir="ltr">{{ p.actual }}</span>{% if p.over %} <span class="tag" data-i18n="hrm.core.pos.over">Over budget</span>{% endif %}
+          <div class="hrj-bar" aria-hidden="true"><span style="width:{{ [100, (p.actual * 100 // (p.budgeted or 1))]|min }}%"></span></div></td>
+        <td class="hrj-num" dir="ltr">{{ p.in_flight }}</td><td class="hrj-num" dir="ltr"><b>{{ p.gap }}</b></td>
+        <td><div class="flex gap wrap">
+          {% if can_raise and p.gap %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_recruit.requisition_new', dept_id=p.dept_id, job_id=p.job_id, headcount=p.gap) }}" data-i18n="hrm.core.pos.raise">Raise requisition</a>{% endif %}
+          {% if can_manage %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.positions', edit=p.id) }}#pos-form" data-i18n="hrm.core.c.edit">Edit</a>{% endif %}
+        </div></td></tr>
+    {% else %}<tr><td colspan="7" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.pos.none">No positions are set up yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div></div>
+
+{% if can_manage %}
+<form method="post" class="panel mt-4" id="pos-form">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">{% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
+  <div class="panel-head"><h3 data-i18n="{{ 'hrm.core.pos.edit' if edit else 'hrm.core.pos.add' }}">{{ 'Edit position' if edit else 'Add a position' }}</h3></div>
+  <div class="panel-pad">
+    <div class="grid cols-2">
+      <div class="field"><label for="p_dept" data-i18n="hrm.core.c.department">Department</label><select id="p_dept" name="dept_id" required><option value="">—</option>
+        {% for o in opts.departments %}<option value="{{ o.id }}" {{ 'selected' if edit and edit.dept_id == o.id }}>{{ o.label }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="p_sect" data-i18n="hrm.core.c.section">Section</label><select id="p_sect" name="section_id"><option value="">—</option>
+        {% for o in opts.sections %}<option value="{{ o.id }}" {{ 'selected' if edit and edit.section_id == o.id }}>{{ o.label }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="p_job" data-i18n="hrm.core.c.job">Job</label><select id="p_job" name="job_id" required><option value="">—</option>
+        {% for o in opts.jobs %}<option value="{{ o.id }}" {{ 'selected' if edit and edit.job_id == o.id }}>{{ o.label }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="p_n" data-i18n="hrm.core.pos.budgeted">Budgeted</label><input id="p_n" name="budgeted" type="number" min="0" max="100000" inputmode="numeric" required value="{{ edit.budgeted if edit else '' }}"></div>
+    </div>
+    <div class="field mt-4"><label for="p_note" data-i18n="hrm.core.c.note">Note</label><input id="p_note" name="note" maxlength="300" value="{{ (edit.note or '') if edit else '' }}"></div>
+    {% if edit %}<label class="chk mt-4"><input type="checkbox" name="active" value="0"> <span data-i18n="hrm.core.pos.retire">Close this position</span></label>{% endif %}
+    <div class="flex gap wrap mt-4"><button class="btn btn-primary btn-sm" data-i18n="hrm.core.c.save">Save</button>
+      {% if edit %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.positions') }}" data-i18n="hrm.core.c.cancel">Cancel</a>{% endif %}</div>
+  </div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

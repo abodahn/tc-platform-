@@ -185,7 +185,9 @@ def requisition_new():
         _done(ok, val, "hrm.rec.msg.submitted")
         if ok:
             return redirect(url_for("hrm_recruit.requisition", rid=val))
-    return render_template("hrm/recruit/requisition_new.html", form=request.form, budget=rs.BUDGET,
+    # lane J: GET ?dept_id=&job_id=&headcount= prefills from /hr/positions (vacancy -> requisition)
+    return render_template("hrm/recruit/requisition_new.html",
+                           form=request.form if request.method == "POST" else request.args, budget=rs.BUDGET,
                            priorities=rs.PRIORITIES, etypes=rs.EMPLOYMENT_TYPES, active="hrm_rec", **lk)
 
 

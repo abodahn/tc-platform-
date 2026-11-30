@@ -78,7 +78,8 @@
       <tbody>
       {% for r in rules %}
       <tr><td data-lv-primary>{{ lname(types.get(r.leave_type), r.leave_type) }}</td>
-        <td>{{ r.min_service_months }} – {{ r.max_service_months if r.max_service_months is not none else '∞' }}</td>
+        <td>{{ r.min_service_months }} – {{ r.max_service_months if r.max_service_months is not none else '∞' }}
+          {% if r.employment_type %}<div><span class="tag" data-i18n="hrm.core.ct.{{ r.employment_type }}">{{ r.employment_type }}</span></div>{% endif %}</td>
         <td>{{ r.days|replace('.000', '') }}</td><td>{{ r.effective_from }}{% if r.effective_to %} → {{ r.effective_to }}{% endif %}</td>
         <td>{{ tag('hrm.time.blk', r.status) }}</td>
         <td><form method="post" action="{{ url_for('hrm_time.leave_rule_save') }}" class="acts">{{ csrf() }}<input type="hidden" name="id" value="{{ r.id }}">
@@ -96,7 +97,12 @@
         <div class="field"><label for="r-hi" data-i18n="hrm.leave.adm.max_m">Up to month (empty = no end)</label><input id="r-hi" type="number" min="1" name="max_service_months"></div>
         <div class="field"><label for="r-d" data-i18n="hrm.time.col.days">Days</label><input id="r-d" name="days" inputmode="decimal" maxlength="10" required></div>
         <div class="field"><label for="r-e" data-i18n="hrm.leave.adm.effective_from">In force from</label><input id="r-e" type="date" name="effective_from" value="{{ year }}-01-01" required></div>
+        {# lane J: one band per employment type (empty = every type) #}
+        <div class="field"><label for="r-et" data-i18n="hrm.time.opt.emp_type">Employment type</label><select id="r-et" name="employment_type">
+          <option value="" data-i18n="hrm.time.opt.all_types">All types</option>
+          {% for c in ('fixed_term', 'indefinite', 'probationary') %}<option value="{{ c }}" data-i18n="hrm.core.ct.{{ c }}">{{ c }}</option>{% endfor %}</select></div>
       </div>
+      <p class="muted-s"><a href="{{ url_for('hrm_time.time_options') }}" data-i18n="hrm.time.opt.link">First-year, age-50, pro-rata and casual-leave options</a></p>
       <div class="acts"><button class="btn btn-ghost" data-i18n="hrm.leave.adm.add_rule">Add rule</button></div>
     </form>
     {% endif %}

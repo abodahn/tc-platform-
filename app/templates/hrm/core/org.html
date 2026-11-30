@@ -2,15 +2,45 @@
 {% import "hrm/core/_ui.html" as ui with context %}
 {% block title %}Organisation chart{% endblock %}
 {% set back_parent = url_for('hrm_core.me') %}
-{% block head %}{{ ui.style() }}{% endblock %}
+{% block head %}{{ ui.style() }}
+<style>
+  .hrj-oc-box { display: flex; flex-direction: column; gap: 4px; min-height: 40px; cursor: pointer; padding: 8px 10px;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--panel); list-style: none; }
+  .hrj-oc-box::-webkit-details-marker { display: none; }
+  .hrj-oc-title { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .hrj-oc-sects { display: flex; gap: 4px; flex-wrap: wrap; }
+  .hrj-oc details:not([open]) > .hrj-oc-box { border-style: dashed; }
+  @media (min-width: 768px) {
+    .hrj-oc { overflow-x: auto; padding-bottom: 8px; }
+    .hrj-oc.hra-tree ul, .hrj-oc.hra-tree > ul { display: flex; justify-content: center; position: relative; margin: 0;
+      padding: 20px 0 0; border: 0; }
+    .hrj-oc.hra-tree > ul { padding-top: 0; }
+    .hrj-oc li { position: relative; padding: 20px 6px 0; list-style: none; text-align: center; }
+    .hrj-oc > ul > li { padding-top: 0; }
+    .hrj-oc li::before, .hrj-oc li::after { content: ""; position: absolute; top: 0; width: 50%; height: 20px;
+      border-top: 1px solid var(--line); }
+    .hrj-oc li::before { inset-inline-start: 0; }
+    .hrj-oc li::after { inset-inline-start: 50%; border-inline-start: 1px solid var(--line); }
+    .hrj-oc li:only-child::before { display: none; }
+    .hrj-oc li:only-child::after { border-top: 0; }
+    .hrj-oc li:first-child::before, .hrj-oc li:last-child::after { border-top: 0; }
+    .hrj-oc li:last-child::before { border-inline-end: 1px solid var(--line); inset-inline-start: 0; }
+    .hrj-oc > ul > li::before, .hrj-oc > ul > li::after { display: none; }
+    .hrj-oc ul ul::before { content: ""; position: absolute; top: 0; inset-inline-start: 50%; height: 20px;
+      border-inline-start: 1px solid var(--line); }
+    .hrj-oc-box { display: inline-flex; min-width: 150px; max-width: 240px; align-items: center; text-align: center; }
+    .hrj-oc-title, .hrj-oc-sects { justify-content: center; }
+  }
+</style>
+{% endblock %}
+{# lane J: graphical chart — boxes joined by lines on wide screens, a collapsible indented tree on phones #}
 {% macro node(d) %}
-<li><details open><summary style="min-height:40px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;cursor:pointer">
-  <b>{{ d.label }}</b><span class="badge-count">{{ d.count }}</span>
-  {% if d.head_name %}<span class="muted" style="font-size:14px"><span data-i18n="hrm.core.org.head">Head</span>: {{ d.head_name }}</span>{% endif %}</summary>
-  {% if d.sections or d.children %}<ul>
-    {% for s in d.sections %}<li class="flex gap center" style="min-height:36px"><span>{{ s.label }}</span><span class="muted">{{ s.count }}</span></li>{% endfor %}
-    {% for c in d.children %}{{ node(c) }}{% endfor %}
-  </ul>{% endif %}
+<li><details open><summary class="hrj-oc-box">
+  <span class="hrj-oc-title"><b>{{ d.label }}</b><span class="badge-count">{{ d.count }}</span></span>
+  {% if d.head_name %}<span class="muted" style="font-size:13px"><span data-i18n="hrm.core.org.head">Head</span>: {{ d.head_name }}</span>{% endif %}
+  {% if d.sections %}<span class="hrj-oc-sects">{% for s in d.sections %}<span class="tag">{{ s.label }} <span dir="ltr">{{ s.count }}</span></span>{% endfor %}</span>{% endif %}
+</summary>
+  {% if d.children %}<ul>{% for c in d.children %}{{ node(c) }}{% endfor %}</ul>{% endif %}
 </details></li>
 {% endmacro %}
 {% block content %}
@@ -19,8 +49,11 @@
   <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
   <h1 data-i18n="hrm.core.org.title">Organisation chart</h1>
   <div class="sub"><span data-i18n="hrm.core.org.sub">Departments, their sections and the number of active people in each.</span> <b>{{ tree.total }}</b></div>
-</div></div>
-<div class="panel"><div class="panel-pad hra-tree">
+</div>
+{% if can('hrm_core_view') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.positions') }}" data-i18n="hrm.core.pos.title">Positions &amp; headcount</a>{% endif %}
+</div>
+<p class="muted" style="font-size:13px" data-i18n="hrm.core.org.tap">Tap a box to fold or unfold its branch.</p>
+<div class="panel"><div class="panel-pad hra-tree hrj-oc">
   <ul>{% for d in tree.roots %}{{ node(d) }}{% else %}<li class="muted" data-i18n="hrm.core.org.empty">No departments are set up yet.</li>{% endfor %}</ul>
   {% if tree.unassigned %}<p class="muted mt-4"><span data-i18n="hrm.core.org.unassigned">Without a department</span>: {{ tree.unassigned }}</p>{% endif %}
 </div></div>

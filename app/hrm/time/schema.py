@@ -241,3 +241,10 @@ def create_and_seed(conn):
                            "name_tr, status, created_at) VALUES (?,?,?,?,?,'blocked',?)",
                      (cal["id"], f"{yr}-{md}", en, ar, tr, now))
     migrate_ppl_balances(conn, now)
+    # ---- HR lane J: leave rule per employment type + the time & leave options ----
+    have = _cols(conn, "hrm_leave_rules")
+    if have is not None and "employment_type" not in have:
+        _try(conn, "ALTER TABLE hrm_leave_rules ADD COLUMN employment_type TEXT")
+    from app.hrm.time import options
+    options.seed(conn, now)
+    # ---- end lane J ----

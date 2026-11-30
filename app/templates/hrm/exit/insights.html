@@ -26,6 +26,12 @@
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.exit.ins.tenure">Time with us</h3></div><div class="panel-pad">{{ bars(d.tenure, 'hrm.exit.ten.') }}</div></div>
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.exit.iv.rejoin">Would rejoin</h3></div><div class="panel-pad">{{ bars(d.rejoin, 'hrm.exit.rj.') }}</div></div>
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.exit.ins.months">By month of leaving</h3></div><div class="panel-pad">{{ bars(d.months, None) }}</div></div>
+  {# lane J: the leavers' own surveys, aggregated; nothing shown below the minimum group #}
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.exit.sv.agg">Exit surveys (average, 1-5)</h3><span class="badge-count">{{ sv.n }}</span></div><div class="panel-pad">
+    {% if sv.suppressed %}<p class="muted" style="margin:0"><span data-i18n="hrm.exit.sv.suppressed">Shown once at least this many surveys exist, so no answer points at a person:</span> <b dir="ltr">{{ sv.min }}</b></p>
+    {% else %}<dl class="hra-kv">{% for q in questions %}<dt data-i18n="hrm.exit.sv.{{ q }}">{{ q }}</dt><dd dir="ltr">{{ sv.avg[q] if sv.avg[q] is not none else '—' }}</dd>{% endfor %}
+      {% for k, n in sv.recommend.items() %}<dt><span data-i18n="hrm.exit.sv.recommend">Would recommend us</span>: <span data-i18n="hrm.exit.rj.{{ k }}">{{ k }}</span></dt><dd dir="ltr">{{ n }}</dd>{% endfor %}</dl>{% endif %}
+  </div></div>
 </div>
 </div>
 {% endblock %}

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Bulk edit{% endblock %}
+{% set back_parent = url_for('hrm_core.employees') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.core.bulk.title">Bulk edit</h1>
+  <div class="sub" data-i18n="hrm.core.bulk.sub">Set one safe field (location, cost centre or pay group) for many active employees at once. Each change is checked and logged like a single edit.</div>
+</div></div>
+<form method="get" class="panel grid cols-3" style="padding:14px;align-items:end">
+  <div><label for="q" data-i18n="hrm.core.c.search">Search</label><input id="q" name="q" value="{{ f.q }}"></div>
+  <div><label for="dept" data-i18n="hrm.core.c.department">Department</label><select id="dept" name="dept"><option value="" data-i18n="hrm.core.c.all">All</option>
+    {% for d in opts.departments %}<option value="{{ d.id }}" {{ 'selected' if f.dept == d.id|string }}>{{ d.label }}</option>{% endfor %}</select></div>
+  <div><button class="btn btn-ghost btn-sm" style="width:100%" data-i18n="hrm.core.c.search">Search</button></div>
+</form>
+<form method="post" class="mt-4">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.bulk.set">Set this value</h3></div><div class="panel-pad grid cols-3" style="align-items:end">
+    <div class="field"><label for="b_field" data-i18n="hrm.core.bulk.field">Field</label><select id="b_field" name="field" required>
+      {% for k in fields %}<option value="{{ k }}" data-i18n="hrm.core.bulk.f_{{ k }}">{{ k }}</option>{% endfor %}</select></div>
+    <div class="field"><span class="muted" data-i18n="hrm.core.bulk.value">New value</span>
+      <select name="value_location_id" aria-label="Location"><option value="" data-i18n="hrm.core.bulk.for_loc">Location</option>{% for o in opts.locations %}<option value="{{ o.id }}">{{ o.label }}</option>{% endfor %}</select>
+      <select name="value_cost_center_id" aria-label="Cost centre" class="mt-4"><option value="" data-i18n="hrm.core.bulk.for_cc">Cost centre</option>{% for o in opts.cost_centers %}<option value="{{ o.id }}">{{ o.label }}</option>{% endfor %}</select>
+      <input name="value_pay_group" maxlength="60" class="mt-4" aria-label="Pay group" data-i18n-ph="hrm.core.bulk.for_pg" placeholder="Pay group"></div>
+    <div><button class="btn btn-primary btn-sm" style="width:100%" data-i18n="hrm.core.bulk.apply">Apply to the ticked employees</button></div>
+  </div></div>
+  <p class="muted" style="font-size:13px" data-i18n="hrm.core.bulk.hint">Only the value under the chosen field is used. Your own file is never changed here.</p>
+  <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.core.emp.results">Results</h3><span class="badge-count">{{ total }}</span></div><div class="panel-pad">
+    <table class="tbl tbl-stack">
+      <thead><tr><th></th><th data-i18n="hrm.core.c.name">Name</th><th data-i18n="hrm.core.c.department">Department</th><th data-i18n="hrm.core.f.location">Location</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr><td><label class="chk"><input type="checkbox" name="ids" value="{{ r.id }}" aria-label="{{ r.employee_code }}"></label></td>
+          <td><b>{{ r.display_name }}</b> <span class="muted" dir="ltr">{{ r.employee_code }}</span>
+            {% if r.id in results %}{% if results[r.id] %}<span class="tag" data-i18n="{{ results[r.id] }}">Not changed</span>{% else %}<span class="tag" data-i18n="hrm.core.bulk.changed">Changed</span>{% endif %}{% endif %}</td>
+          <td>{{ r.dept or '—' }}</td><td>{{ r.loc or '—' }}</td></tr>
+      {% else %}<tr><td colspan="4" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.c.no_match">Nothing matches.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+    {% if total > rows|length %}<p class="muted" style="font-size:13px" data-i18n="hrm.core.bulk.first">Showing the first rows; narrow the search to reach the rest.</p>{% endif %}
+  </div></div>
+</form>
+</div>
+{% endblock %}

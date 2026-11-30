@@ -749,8 +749,10 @@ def lifecycle_sweep():
     try:
         n = CH.apply_due(conn)
         expired, reminded = contract_sweep(conn)
+        from .profile_ext import expiry_sweep          # lane J: document expiry bells
+        docs = expiry_sweep(conn)
         conn.commit()
-        return {"changes_applied": n, "contracts_expired": expired, "reminded": reminded}
+        return {"changes_applied": n, "contracts_expired": expired, "reminded": reminded, "docs_expiring": docs}
     except Exception:
         conn.rollback()
         raise
@@ -1276,6 +1278,15 @@ def my_work_items(user):
                              "AND COALESCE(is_deleted,0)=0").fetchone()["n"]
             if n:
                 out.append(("hrm.core.mw.drafts", n, "/hr/employees?status=draft"))
+            # ---- lane J: documents expiring inside the reminder window ----
+            from .profile_ext import reminder_days as _doc_days
+            n = conn.execute(f"SELECT COUNT(*) AS n FROM hrm_employee_docs d JOIN prob_employees e ON e.id=d.employee_id "
+                             f"WHERE d.expiry_date IS NOT NULL AND d.expiry_date<=? AND {ACTIVE_SQL} "
+                             "AND COALESCE(e.is_deleted,0)=0",
+                             ((today() + timedelta(days=_doc_days())).isoformat(),)).fetchone()["n"]
+            if n:
+                out.append(("hrm.core.mw.docs_expiring", n, "/hr/documents/expiring"))
+            # ---- end lane J ----
         if user_has_permission(user, ("hrm_exit_view", "hrm_exit_manage")):
             n = conn.execute("SELECT COUNT(*) AS n FROM hrm_exits WHERE status IN ('in_progress','approved')").fetchone()["n"]
             if n:

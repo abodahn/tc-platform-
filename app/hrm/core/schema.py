@@ -116,6 +116,97 @@ CREATE TABLE IF NOT EXISTS hrm_exit_interviews (
 CREATE INDEX IF NOT EXISTS ix_hrm_exint_exit ON hrm_exit_interviews(exit_id);
 """
 
+# ---- HR lane J (gap closure): employee file extras, positions, letters, exit extras ----
+SCHEMA_J = """
+CREATE TABLE IF NOT EXISTS hrm_employee_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL, content_type TEXT, content_b64 TEXT, file_size INTEGER,
+    updated_by TEXT, updated_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_photo_emp ON hrm_employee_photos(employee_id);
+CREATE TABLE IF NOT EXISTS hrm_dependents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL, name TEXT NOT NULL, relation TEXT NOT NULL,
+    birth_date TEXT, gender TEXT, insured INTEGER DEFAULT 0, note TEXT,
+    created_by TEXT, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_hrm_dep_emp ON hrm_dependents(employee_id);
+CREATE TABLE IF NOT EXISTS hrm_emergency_contacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL, name TEXT NOT NULL, relation TEXT, phone TEXT NOT NULL,
+    is_primary INTEGER DEFAULT 0, created_by TEXT, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_hrm_emc_emp ON hrm_emergency_contacts(employee_id);
+CREATE TABLE IF NOT EXISTS hrm_qualifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, institution TEXT,
+    year INTEGER, note TEXT, created_by TEXT, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_hrm_qual_emp ON hrm_qualifications(employee_id);
+-- establishment control: budgeted heads per department / section / job
+CREATE TABLE IF NOT EXISTS hrm_positions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dept_id INTEGER NOT NULL, section_id INTEGER, job_id INTEGER NOT NULL,
+    budgeted INTEGER NOT NULL DEFAULT 0, note TEXT, active INTEGER DEFAULT 1,
+    created_by TEXT, created_at TEXT, updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_hrm_pos_key ON hrm_positions(dept_id, job_id);
+-- HR letters: editable Arabic templates + the issue log (every issued letter is numbered)
+CREATE TABLE IF NOT EXISTS hrm_letter_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL, title_ar TEXT NOT NULL, body_ar TEXT NOT NULL,
+    active INTEGER DEFAULT 1, updated_by TEXT, created_at TEXT, updated_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_lt_code ON hrm_letter_templates(code);
+CREATE TABLE IF NOT EXISTS hrm_letter_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ref TEXT, employee_id INTEGER NOT NULL, template_code TEXT, with_amount INTEGER DEFAULT 0,
+    issued_by TEXT, issued_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_hrm_ll_emp ON hrm_letter_log(employee_id);
+-- exit: item-by-item asset return, knowledge transfer, the leaver's own survey
+CREATE TABLE IF NOT EXISTS hrm_exit_assets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    exit_id INTEGER NOT NULL, item TEXT NOT NULL, tag TEXT, qty INTEGER DEFAULT 1,
+    status TEXT DEFAULT 'pending',          -- pending / returned / lost / waived
+    note TEXT, created_by TEXT, created_at TEXT, done_by TEXT, done_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_hrm_exa_exit ON hrm_exit_assets(exit_id);
+CREATE TABLE IF NOT EXISTS hrm_exit_kt (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    exit_id INTEGER NOT NULL, item TEXT NOT NULL, receiver TEXT, due_date TEXT,
+    status TEXT DEFAULT 'pending',          -- pending / done / not_needed
+    note TEXT, created_by TEXT, created_at TEXT, done_by TEXT, done_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_hrm_exkt_exit ON hrm_exit_kt(exit_id);
+CREATE TABLE IF NOT EXISTS hrm_exit_surveys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    exit_id INTEGER NOT NULL, answers_json TEXT, reason_code TEXT, recommend TEXT, comment TEXT,
+    submitted_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_exs_exit ON hrm_exit_surveys(exit_id);
+"""
+COLUMNS_J = (("hrm_employee_docs", "expiry_date", "TEXT"), ("hrm_employee_docs", "expiry_reminded", "TEXT"),
+             ("hrm_exits", "rehire_status", "TEXT"), ("hrm_exits", "rehire_note", "TEXT"),
+             ("hrm_exits", "rehire_by", "TEXT"), ("hrm_exits", "rehire_at", "TEXT"))
+# Settlement formula values (BLOCKED under p25_rules_status until Legal / Finance confirm) and the
+# document-expiry reminder window (operational, not statutory).
+DEFAULT_SETTINGS_J = {"p25_daily_divisor": "", "p25_rate_base": "", "p25_eos_bands": "",
+                      "doc_expiry_reminder_days": "30"}
+# Default letter bodies (HR edits them on /hr/settings/letters). {placeholders}: see letters.FIELDS.
+LETTER_DEFAULTS = (
+    ("employment", "شهادة قيد / إفادة عمل",
+     "تشهد إدارة الموارد البشرية بأن {title} {name}، كود {code}، {works} لدينا بوظيفة {job} بإدارة {dept} "
+     "منذ {hire_date} وحتى تاريخه.\nوقد أُعطيت هذه الشهادة بناءً على {request} دون أدنى مسؤولية على الشركة."),
+    ("salary", "شهادة مفردات مرتب",
+     "تشهد إدارة الموارد البشرية بأن {title} {name}، كود {code}، {works} لدينا بوظيفة {job} بإدارة {dept} "
+     "منذ {hire_date}.\nإجمالي الأجر الشهري: {gross}.\nوقد أُعطيت هذه الشهادة بناءً على {request} لتقديمها إلى من يهمه الأمر."),
+    ("experience", "شهادة خبرة",
+     "تشهد إدارة الموارد البشرية بأن {title} {name}، كود {code}، قد {worked} لدينا بوظيفة {job} بإدارة {dept} "
+     "في الفترة من {hire_date} حتى {exit_date}.\nوقد أُعطيت هذه الشهادة بناءً على {request} دون أدنى مسؤولية على الشركة."),
+)
+# ---- end lane J ----
+
 # Master-data fields the employee file needs on top of app/hrm/schema.EMPLOYEE_COLUMNS.
 EXTRA_EMPLOYEE_COLUMNS = [
     ("name_ar", "TEXT"), ("phone", "TEXT"), ("email", "TEXT"), ("address", "TEXT"),
@@ -149,3 +240,18 @@ def create_and_seed(conn):
     for k, v in DEFAULT_SETTINGS.items():
         _try(conn, "INSERT OR IGNORE INTO hrm_settings (key, value, updated_at, updated_by) "
                    "VALUES (?,?,?,?)", (k, v, now, "system"))
+    # ---- HR lane J ----
+    conn.executescript(SCHEMA_J)
+    conn.commit()
+    for table, col, typ in COLUMNS_J:
+        cols = _columns(conn, table)
+        if cols is not None and col not in cols:
+            _try(conn, f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+    for k, v in DEFAULT_SETTINGS_J.items():
+        _try(conn, "INSERT OR IGNORE INTO hrm_settings (key, value, updated_at, updated_by) "
+                   "VALUES (?,?,?,?)", (k, v, now, "system"))
+    for code, title, body in LETTER_DEFAULTS:
+        if not conn.execute("SELECT 1 FROM hrm_letter_templates WHERE code=?", (code,)).fetchone():
+            _try(conn, "INSERT INTO hrm_letter_templates (code, title_ar, body_ar, active, updated_by, created_at, "
+                       "updated_at) VALUES (?,?,?,1,'system',?,?)", (code, title, body, now, now))
+    # ---- end lane J ----
