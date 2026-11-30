@@ -93,6 +93,10 @@ NAV_KEYS = NAV_KEYS | {"hrm_eng_news", "hrm_eng_policies", "hrm_eng_surveys", "h
 _OK_BLUEPRINTS = _OK_BLUEPRINTS | {"hrm_an", "hrm_trv", "hrm_adm"}
 NAV_KEYS = NAV_KEYS | {"hrm_trv", "hrm_adm_tasks"}
 # ---- end lane I ----
+# ---- HR desks: the short HR sidebar (each desk link still needs its own permission) ----
+NAV_KEYS = NAV_KEYS | {"hrm_inbox", "hrd_people", "hrd_time", "hrd_payroll", "hrd_hiring", "hrd_growth",
+                       "hrd_relations", "hrd_setup"}
+# ---- end HR desks ----
 _OK_ENDPOINTS = frozenset({
     "static", "api.health", "main.service_worker", "main.my_work", "main.search",
     "main.notifications_feed", "main.mark_notifications_read", "main.prefs",

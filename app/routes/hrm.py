@@ -1,6 +1,8 @@
 """
 HR module (hrm) — phase 0 pages under /hr:
-  GET  /hr/                     hub: every HR area, live ones linked, the rest 'coming in phase N'
+  GET  /hr/                     home: waiting for you, your requests, the nine-process map, work areas
+  GET  /hr/flow[/<code>]        one USoft process walked step by step (p1-1 .. p2-5)
+  GET  /hr/d/<desk>             a sidebar desk -> its first page this user may open
   GET  /hr/approvals            unified HR approvals inbox (workflow.pending_for)
   POST /hr/approvals/<task_id>  approve / reject one task
   GET  /hr/settings/org         org structure lists + add / edit (hrm_core_manage)
@@ -165,38 +167,17 @@ _ERR = {"not_found": "hrm.msg.not_found", "closed": "hrm.msg.closed",
         "save_failed": "hrm.msg.save_failed"}
 
 
-@bp.route("/")
-@login_required
-@permission_required(*HUB_PERMS)
-def hub():
-    user = current_user()
-    cards = []
-    for key, icon, phase, links in HUB_SECTIONS:
-        ok = [(lbl, url_for(ep)) for lbl, ep, perm in links if user_has_permission(user, perm)]
-        if ok or phase:
-            cards.append({"key": key, "icon": icon, "phase": phase, "links": ok})
-    return render_template("hrm/hub.html", cards=cards, pending=len(wf.pending_for(user)),
-                           active="hrm_hub")
-
-
-@bp.route("/approvals")
-@login_required
-@permission_required(*HUB_PERMS)
-def approvals():
-    from app.db import utcnow
-    tasks = wf.pending_for(current_user())
+def _decorate(user, tasks):
+    """The inbox rows a user may see, each with where it is acted on (shared by /hr and /hr/approvals).
+    Who / what (core.inbox.describe) is added by the caller, only for the rows it shows."""
     # ---- HR lane D: recruitment / onboarding steps open on their own page ----
     from app.hrm.recruit.common import record_url
     for t in tasks:
         t["open_url"] = record_url(t)
     # ---- end lane D ----
-    # ---- HR lane J: who the request is about, what it is, and whether the step can be rejected ----
-    from app.hrm.core.inbox import describe
-    describe(current_user(), tasks, current_user().get("lang_pref") or "en")
-    # ---- end lane J ----
     # ---- HR lane E: appraisal steps open on the review page; p7a titles in the lane's i18n keys ----
     from app.hrm.perf.services import record_url as _hre_url, inbox_visible as _hre_visible
-    tasks = _hre_visible(current_user(), tasks)
+    tasks = _hre_visible(user, tasks)
     for t in tasks:
         t["open_url"] = t["open_url"] or _hre_url(t)
         t["title_key"] = _HRE_TITLES.get(t["process_key"])
@@ -207,14 +188,134 @@ def approvals():
     # ---- end lane F ----
     # ---- HR lane G: an ER case step is listed to its handlers only (never its subject) ----
     from app.hrm.er.services import visible_tasks
-    tasks = visible_tasks(current_user(), tasks)
+    tasks = visible_tasks(user, tasks)
     # ---- end lane G ----
     # ---- HR lane H: a campaign / policy is approved on its page, where its content is shown ----
     for t in tasks:
         t["open_url"] = t["open_url"] or {"p9_campaign": "/hr/campaigns/%d",
                                           "p9_policy": "/hr/policies-admin/versions/%d"}.get(t["process_key"], "")             .replace("%d", str(t["subject_id"])) or None
     # ---- end lane H ----
-    return render_template("hrm/approvals.html", tasks=tasks, now=utcnow(), active="hrm_hub")
+    return tasks
+
+
+def _lang(user):
+    return user.get("lang_pref") or "en"
+
+
+@bp.route("/")
+@login_required
+@permission_required(*HUB_PERMS)
+def hub():
+    """HR home: what waits for me, what I asked for, the nine USoft processes as a live map, work areas."""
+    from flask import current_app
+    from app.db import get_db, utcnow
+    from app.hrm import flowmap, desks
+    from app.hrm.core.inbox import describe
+    from app.hrm.core.services import ME_TILES
+    from app.hrm.admin.services import record_url
+    from app.routes.main import visible_nav_for
+    user = current_user()
+    now = utcnow()
+    tasks = _decorate(user, wf.pending_for(user))
+    tasks.sort(key=lambda t: (not (t.get("due_at") and t["due_at"] < now), t.get("due_at") or "9999"))
+    waiting = describe(user, tasks[:5], _lang(user))
+    conn = get_db()
+    try:
+        mine = [dict(r) for r in conn.execute(
+            "SELECT id, process_key, current_step, created_at, subject_type, subject_id, context_json "
+            "FROM hrm_wf_instances WHERE requester_user_id=? AND status='open' ORDER BY created_at DESC LIMIT 5",
+            (user["id"],)).fetchall()]
+    finally:
+        conn.close()
+    en = flowmap._en()
+    from app.hrm.processes import PROCESSES
+    for m in mine:
+        pk = m["process_key"]
+        m["title"] = PROCESSES.get(pk, {}).get("title", pk)
+        m["title_key"] = next((k for k in ("hrm.proc." + pk, "hrm.wf.proc." + pk, _HRE_TITLES.get(pk)) if k and k in en), "")
+        m["step_key"] = flowmap.current_step_key(pk, m["current_step"], en)
+        m["url"] = record_url(m)[0]
+    procs = flowmap.visible(user)
+    counts = None
+    if procs and flowmap.unscoped(user):
+        try:
+            counts = flowmap.step_counts([f["keys"][0] for f in procs])
+        except Exception:       # the home page never 500s on the map; it shows it without numbers
+            current_app.logger.exception("hr map counts failed")
+            counts = None
+    mine_steps = frozenset((t["process_key"], t["step_key"]) for t in tasks)
+    paths = {r.rule for r in current_app.url_map.iter_rules()}
+    quick = [(p, k, i) for p, k, i in ME_TILES
+             if p in ("/hr/me/leave", "/hr/me/payslips", "/hr/me/attendance", "/hr/me/letter.pdf") and p in paths] \
+        if user_has_permission(user, "hrm_self") else []
+    return render_template("hrm/hub.html", pending=len(tasks), waiting=waiting, now=now, mine=mine, quick=quick,
+                           lanes=flowmap.lanes(user, counts, mine_steps, en) if procs else [], scoped=counts is None,
+                           areas=desks.index(visible_nav_for(user)), active="hrm_hub")
+
+
+@bp.route("/approvals")
+@login_required
+@permission_required(*HUB_PERMS)
+def approvals():
+    from app.db import utcnow
+    from app.hrm.core.inbox import describe      # lane J: who the request is about, what it is, can it be rejected
+    user = current_user()
+    tasks = describe(user, _decorate(user, wf.pending_for(user)), _lang(user))
+    return render_template("hrm/approvals.html", tasks=tasks, now=utcnow(), active="hrm_inbox")
+
+
+@bp.route("/d/<key>")
+@login_required
+@permission_required(*HUB_PERMS)
+def desk(key):
+    """A sidebar desk link: the first page of that desk this user may open."""
+    from app.hrm.desks import SIDEBAR_DESKS, desk_landing
+    from app.routes.main import visible_nav_for
+    if "hrd_" + key not in SIDEBAR_DESKS:
+        abort(404)
+    item = desk_landing(visible_nav_for(current_user()), "hrd_" + key)
+    if not item:
+        abort(403)
+    return redirect(url_for(item[3]))
+
+
+@bp.route("/flow")
+@bp.route("/flow/<code>")
+@login_required
+@permission_required(*HUB_PERMS)
+def flow(code=None):
+    """One USoft process walked step by step: who acts, signatures, SLAs, reject paths, live counts."""
+    from app.hrm import flowmap
+    user = current_user()
+    vis = flowmap.visible(user)
+    if code is None:
+        if not vis:
+            abort(403)
+        return redirect(url_for("hrm.flow", code=vis[0]["code"]))
+    f = flowmap.BY_CODE.get(code)
+    if not f:
+        abort(404)
+    if f not in vis:
+        abort(403)
+    pk = f["keys"][0]
+    unscoped = flowmap.unscoped(user)
+    counts = flowmap.step_counts([pk]) if unscoped else None
+    i = vis.index(f)
+    start = f.get("start_ep") if f.get("start_ep") and user_has_permission(user, f["start_perms"]) else None
+    related = None
+    if code in flowmap.RELATED:
+        rk, rel_ep, rel_label = flowmap.RELATED[code]
+        rc = flowmap.step_counts([rk]) if unscoped else None
+        related = {"ep": rel_ep, "label": rel_label, "open": sum(v[0] for v in rc.values()) if rc is not None else None}
+    mine = frozenset((t["process_key"], t["step_key"]) for t in wf.pending_for(user) if t["process_key"] == pk)
+    return render_template(
+        "hrm/flow.html", f=f, cells=flowmap.cells(f, counts, mine), phase_of=flowmap.phase_of(code),
+        totals=flowmap.totals(f, counts), done30=(flowmap.done_30([pk]).get(pk, 0) if unscoped else None),
+        cases=(flowmap.case_groups(user, pk, _lang(user)) if unscoped else {}),
+        prev=vis[i - 1] if i > 0 else None, nxt=vis[i + 1] if i + 1 < len(vis) else None,
+        next_flow=flowmap.BY_CODE.get(f["next"]), start_ep=start, related=related,
+        diffs=flowmap.DIFF_COUNT.get(code, 0), page_steps=flowmap.PAGE_STEPS.get(code),
+        can_route=user_has_permission(user, ("hrm_admin_manage", "hrm_core_manage")), active="hrm_hub")
 
 
 @bp.route("/approvals/<int:task_id>", methods=["POST"])
@@ -271,7 +372,7 @@ def settings_org():
     edit = next((r for r in org[kind] if r["id"] == edit_id), None)
     from app.hrm.core.org_ext import missing_names      # lane J: rows still missing a code / Arabic name
     return render_template("hrm/settings_org.html", kind=kind, kinds=ORG_KINDS, org=org,
-                           rows=org[kind], edit=edit, missing=missing_names(kind), active="hrm_hub")
+                           rows=org[kind], edit=edit, missing=missing_names(kind), active="hrm_settings_org")
 
 
 # ---- HR lane J: inline code / Arabic / Turkish names for rows backfilled from text ----

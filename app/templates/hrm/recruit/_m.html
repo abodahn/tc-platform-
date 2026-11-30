@@ -3,10 +3,6 @@
 
 {% macro style() -%}
 <style>
-  .hrm-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
-  .hrm-tabs a { display: inline-flex; align-items: center; min-height: 40px; padding: 6px 14px; border-radius: var(--r-pill);
-    border: 1px solid var(--line); background: var(--panel); color: var(--ink-2); font-size: 13px; font-weight: 600; text-decoration: none; }
-  .hrm-tabs a.on { background: var(--tc-red); border-color: var(--tc-red); color: #fff; }
   .field textarea { width: 100%; min-height: 88px; border-radius: var(--r-md); border: 1px solid var(--line);
     background: var(--panel); color: var(--ink); padding: 10px 14px; font: inherit; font-size: 14px; }
   .hrm-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 16px; }
@@ -64,7 +60,7 @@
       ('competencies', 'hrm_recruit.competencies', 'Competencies', 1), ('agencies', 'hrm_recruit.agencies', 'Agencies', 1),
       ('referrals', 'hrm_recruit.referrals', 'Referrals', 1), ('settings', 'hrm_recruit.settings', 'Rules', 1)] %}
   {% if full or not need %}
-  <a href="{{ url_for(ep) }}" class="{{ 'on' if key == cur }}" data-i18n="hrm.rec.tab.{{ key }}">{{ label }}</a>
+  <a href="{{ url_for(ep) }}" class="{{ 'on' if key == cur }}"{% if key == cur %} aria-current="page"{% endif %} data-i18n="hrm.rec.tab.{{ key }}">{{ label }}</a>
   {% endif %}
   {% endfor %}
 </nav>
@@ -80,7 +76,7 @@
       ('templates', 'hrm_onboard.templates', 'Templates', 1),
       ('surveys', 'hrm_onboard.survey_analytics', 'Feedback results', 1), ('it', 'hrm_onboard.it_handoffs', 'IT hand-offs', 1)] %}
   {% if full or not need %}
-  <a href="{{ url_for(ep) }}" class="{{ 'on' if key == cur }}" data-i18n="hrm.onb.tab.{{ key }}">{{ label }}</a>
+  <a href="{{ url_for(ep) }}" class="{{ 'on' if key == cur }}"{% if key == cur %} aria-current="page"{% endif %} data-i18n="hrm.onb.tab.{{ key }}">{{ label }}</a>
   {% endif %}
   {% endfor %}
 </nav>

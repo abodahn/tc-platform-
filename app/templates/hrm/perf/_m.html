@@ -4,10 +4,6 @@
 
 {% macro style() -%}
 <style>
-  .hre-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
-  .hre-tabs a { display: inline-flex; align-items: center; min-height: 40px; padding: 6px 14px; border-radius: var(--r-pill);
-    border: 1px solid var(--line); background: var(--panel); color: var(--ink-2); font-size: 13px; font-weight: 600; text-decoration: none; }
-  .hre-tabs a.on { background: var(--tc-red); border-color: var(--tc-red); color: #fff; }
   .hre input:not([type=checkbox]):not([type=radio]), .hre select, .hre textarea { font-size: 16px; min-height: 40px; width: 100%; }
   .hre textarea { min-height: 72px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--panel);
     color: var(--ink); padding: 10px 14px; font: inherit; font-size: 16px; }
@@ -67,7 +63,7 @@
       ('appraisals', 'hrm_perf.appraisals', 'Appraisals'), ('goals', 'hrm_perf.goals', 'Goals & KPIs'),
       ('pips', 'hrm_perf.pips', 'Improvement plans'), ('lifecycle', 'hrm_perf.lifecycle', 'Lifecycle'),
       ('templates', 'hrm_perf.templates', 'Templates')] %}
-  <a href="{{ url_for(ep) }}" class="{{ 'on' if key == cur }}" data-i18n="hrm.perf.tab.{{ key }}">{{ label }}</a>
+  <a href="{{ url_for(ep) }}" class="{{ 'on' if key == cur }}"{% if key == cur %} aria-current="page"{% endif %} data-i18n="hrm.perf.tab.{{ key }}">{{ label }}</a>
   {% endfor %}
 </nav>
 {%- endmacro %}
@@ -78,7 +74,7 @@
       ('sessions', 'hrm_learn.sessions', 'Classes'), ('requests', 'hrm_learn.requests_list', 'Requests'),
       ('certificates', 'hrm_learn.certificates', 'Certificates'), ('needs', 'hrm_learn.needs', 'Training needs'),
       ('compliance', 'hrm_learn.compliance', 'Compliance'), ('skills', 'hrm_learn.skills', 'Skills')] %}
-  <a href="{{ url_for(ep) }}" class="{{ 'on' if key == cur }}" data-i18n="hrm.learn.tab.{{ key }}">{{ label }}</a>
+  <a href="{{ url_for(ep) }}" class="{{ 'on' if key == cur }}"{% if key == cur %} aria-current="page"{% endif %} data-i18n="hrm.learn.tab.{{ key }}">{{ label }}</a>
   {% endfor %}
 </nav>
 {%- endmacro %}

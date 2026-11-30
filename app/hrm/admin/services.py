@@ -305,6 +305,38 @@ def matrix():
     return out
 
 
+_STEP_PFX = {"p21_employee_file": "hrm.core.step.", "p24_job_change": "hrm.chg.step.", "p25_exit": "hrm.exit.step.",
+             "trv_travel": "hrm.trv.step."}
+
+
+def who(a):
+    """An assignee as labels: role codes -> the role names in en / ar / tr; requester / manager /
+    employee -> i18n keys (hrm.adm.mx.as.*)."""
+    from app.approvals.i18n_text import ROLE_LABEL
+    from app.security import ROLES
+    if not a.startswith("role:"):
+        return [{"key": "hrm.adm.mx.as." + ("manager_of_requester" if a == "manager_of:requester" else a.split(":")[0]),
+                 "en": a}]
+    return [{"en": (ROLES.get(r) or {}).get("label") or r, "ar": ROLE_LABEL["ar"].get(r), "tr": ROLE_LABEL["tr"].get(r)}
+            for r in a[5:].split("|") if r]
+
+
+def annotate(procs, en):
+    """matrix() rows + display labels: has_title, and per step label_key / who / reject_key.
+    Shared by the approval-matrix page and the HR process map (app/hrm/flowmap.py)."""
+    for p in procs:
+        p["has_title"] = f"hrm.proc.{p['key']}" in en
+        step_key = {}
+        for s in p["steps"]:
+            k = _STEP_PFX.get(p["key"], f"hrm.wf.step.{p['key']}.") + s["key"]
+            s["label_key"] = k if k in en else None
+            s["who"] = who(s["assignee"])
+            step_key[s["key"]] = s["label_key"]
+        for s in p["steps"]:
+            s["reject_key"] = step_key.get(s["reject_to"])
+    return procs
+
+
 # ---- delegations (hrm_delegations: the engine honours them in _delegators) -----------------------
 def _user(conn, username):
     r = conn.execute("SELECT * FROM users WHERE LOWER(username)=LOWER(?)",       # full row: permission checks

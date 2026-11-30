@@ -1,9 +1,5 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/table-views.css') }}">
 <style>
-  .pay-tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; margin: 0 0 14px; scrollbar-width: none; }
-  .pay-tabs a { flex: none; display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px;
-    border: 1px solid var(--line); border-radius: var(--r-pill); color: var(--ink); text-decoration: none; font-size: 14px; }
-  .pay-tabs a[aria-current="page"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
   .pay-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 12px; align-items: end; }
   .pay-form input, .pay-form select, .pay-form textarea, .pay-inline input, .pay-inline select { font-size: 16px; min-height: 40px; width: 100%; }
   .pay-form .btn, .pay-inline .btn { min-height: 40px; justify-content: center; }

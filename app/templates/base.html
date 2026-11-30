@@ -79,7 +79,7 @@
           <span class="nl-ico"><svg class="ico"><use href="#i-{{ sec_icons.get(section.section, 'grid') }}"></use></svg></span>
           <span class="nl-text" data-i18n="{{ section.section }}">{{ section.section }}</span>
           <span class="nl-meta">
-            <span class="nav-count" aria-hidden="true">{{ section['items']|length }}</span>
+            <span class="nav-count" aria-hidden="true">{{ section['items']|selectattr('0','in',nav_keep)|list|length if section.section == 'nav.hr' else section['items']|length }}</span>
             <svg class="ico chev"><use href="#i-chevron"></use></svg>
           </span>
         </button>
@@ -92,16 +92,20 @@
           {% set key = it[0] %}{% set i18n = it[1] %}{% set icon = it[2] %}
           {% set endpoint = it[3] %}
           {% set band = it[5] if it|length > 5 else None %}
-          {% if band != ns.band %}
+          {# HR desks: only HR_SIDEBAR shows; the rest stay in the page (palette, pins, filter, Back) but quiet #}
+          {% set quiet = section.section == 'nav.hr' and key not in nav_keep %}
+          {% if not quiet and band != ns.band %}
             {% if band %}<div class="nav-band"><span data-i18n="{{ band }}">{{ band }}</span></div>{% endif %}
             {% set ns.band = band %}
           {% endif %}
           {% if endpoint == 'main.module' %}
             {% set href = url_for('main.module', key=key) %}
+          {% elif endpoint == 'hrm.desk' %}
+            {% set href = url_for('hrm.desk', key=key[4:]) %}
           {% else %}
             {% set href = url_for(endpoint) %}
           {% endif %}
-          <a class="nav-item {{ 'active' if active == key }}" href="{{ href }}"
+          <a class="nav-item {{ 'active' if active == key or (section.section == 'nav.hr' and hr_desk_key(active) == key) }}{{ ' nav-quiet' if quiet }}" href="{{ href }}"
              data-i18n-title="{{ i18n }}" data-navkey="{{ key }}" data-navicon="{{ icon }}">
             <svg class="ico"><use href="#i-{{ icon }}"></use></svg>
             <span class="lbl" data-i18n="{{ i18n }}">{{ i18n }}</span>
@@ -223,6 +227,7 @@
     </header>
 
     <main class="content {% block content_class %}{% endblock %}">
+      {% set hd = hr_desk(active) if active and hr_desk is defined else None %}{% if hd %}{% include "hrm/_desk.html" %}{% endif %}
       {% block content %}{% endblock %}
     </main>
   </div>

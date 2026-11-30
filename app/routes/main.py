@@ -154,18 +154,11 @@ def _enforce_password_change():
     return jsonify(error="pw_must_change"), 403
 
 
-@bp.app_context_processor
-def inject_globals():
-    user = current_user()
-    notifs, unread = ([], 0)
+def visible_nav_for(user):
+    """The sidebar this user sees: NAV filtered by permission, scope and the lanes' hides.
+    One function so the sidebar and /hr/d/<desk> can never disagree."""
     visible_nav = []
     if user:
-        try:
-            notifs, unread = _unread_notifications(user)
-        except Exception:   # the bell must never take a page down; log it and show none
-            from flask import current_app
-            current_app.logger.exception("bell query failed")
-            notifs, unread = ([], 0)
         from app.navigation import WIP_KEYS
         is_admin = user_has_permission(user, "access_admin")
         scope = system_scope(user)   # None = unrestricted; a set = only those keys
@@ -204,10 +197,37 @@ def inject_globals():
         # need a menu entry to reach an unbuilt page: they stay in the App
         # Launcher, which lists the `systems` table rather than NAV.
         del is_admin
+        # HR desks: a desk link whose desk has no page this user can see is dropped (it would 403)
+        from app.hrm.desks import desk_landing
+        for sec in visible_nav:
+            if sec["section"] == "nav.hr":
+                sec["items"] = [it for it in sec["items"]
+                                if it[3] != "hrm.desk" or desk_landing(visible_nav, it[0])]
+    return visible_nav
+
+
+@bp.app_context_processor
+def inject_globals():
+    user = current_user()
+    notifs, unread = ([], 0)
+    if user:
+        try:
+            notifs, unread = _unread_notifications(user)
+        except Exception:   # the bell must never take a page down; log it and show none
+            from flask import current_app
+            current_app.logger.exception("bell query failed")
+            notifs, unread = ([], 0)
+    visible_nav = visible_nav_for(user)
+    from app.navigation import HR_SIDEBAR
+    from app.hrm.desks import desk_context, DESK_OF
     return {
         "cu": user,
         "cu_role_label": role_label(user["role"]) if user else "",
         "nav": visible_nav,
+        # HR desks: the sidebar shows only HR_SIDEBAR; `active` is a render kwarg, so these are callables
+        "nav_keep": HR_SIDEBAR,
+        "hr_desk": lambda active: desk_context(active, visible_nav),
+        "hr_desk_key": lambda active: DESK_OF.get(active, (None,))[0] if isinstance(active, str) else None,
         "notifications": notifs,
         "unread_count": unread,
         "can": user_can,

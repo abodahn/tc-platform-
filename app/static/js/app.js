@@ -975,6 +975,8 @@
   var filter = document.getElementById("navFilter");
   if (filter) filter.addEventListener("input", function () {
     var q = (filter.value || "").toLowerCase().trim();
+    var navEl = document.querySelector(".nav");          // HR desks: quiet entries show while filtering
+    if (navEl) navEl.classList.toggle("nav-filtering", q.length > 0);
     if (!q) {
       // Cleared: show everything again and collapse back to the smart default.
       document.querySelectorAll(".nav-section").forEach(function (sec) {

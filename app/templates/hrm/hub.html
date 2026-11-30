@@ -1,67 +1,129 @@
 {% extends "base.html" %}
-{% block title %}Human Resources{% endblock %}
-{% block head %}
-<style>
-  .hrm-hub .app-card { min-height: 0; }
-  .hrm-hub .app-card.soon { box-shadow: none; background: var(--panel-2); }
-  .hrm-hub .app-card.soon:hover { transform: none; border-color: var(--line); }
-  .hrm-hub .app-card.soon .ac-icon { background: var(--panel); color: var(--muted); }
-  .hrm-hub .ac-actions { flex-wrap: wrap; }
-  .hrm-hub .ac-actions .btn { min-height: 40px; flex: 1 1 auto; justify-content: center; }
-  @media (max-width: 767.98px) { .hrm-hub .app-card .ac-desc { font-size: 14px; } }
-</style>
-{% endblock %}
+{% import "hrm/_flow_m.html" as fm %}
+{% block title %}HR{% endblock %}
 {% block content %}
-{% set EN = {
-  'approvals': ('Approvals', 'Every HR request waiting for you, in one inbox.'),
-  'self': ('My HR', 'Your attendance, leave, payslips and requests.'),
-  'team': ('My team', 'Your team’s attendance, leave and requests.'),
-  'people': ('People', 'Employee files, documents and the org chart.'),
-  'time': ('Time & leave', 'Shifts, attendance exceptions, leave and overtime.'),
-  'payroll': ('Payroll', 'Monthly payroll, approvals, bank file and payslips.'),
-  'recruit': ('Recruitment', 'Requisitions, candidates, interviews and offers.'),
-  'onboard': ('Onboarding & probation', 'From the welcome email to the day-90 decision.'),
-  'perf': ('Performance & learning', 'Reviews, skills and training.'),
-  'relations': ('Relations & safety', 'Cases, safety and compliance.'),
-  'engage': ('Communication', 'Announcements, policies and surveys.'),
-  'settings': ('HR settings', 'Departments, sections, jobs, grades, cost centres and locations.'),
-  'reports': ('HR reports', 'Standard reports and workforce analytics.'),
-} %}
 <div class="page-head">
   <div>
-    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
     <h1 data-i18n="hrm.hub.title">HR</h1>
-    <div class="sub" data-i18n="hrm.hub.sub">Every HR area in one place: your own requests, your team, and the HR desks.</div>
+    <div class="sub" data-i18n="hrm.hub.sub">Your nine HR processes, live. Open any process to walk it step by step.</div>
   </div>
-  <div class="flex gap center">
+  <div class="hrh-acts">
     <a class="btn btn-primary btn-sm" style="position:relative" href="{{ url_for('hrm.approvals') }}">
-      <span data-i18n="hrm.hub.open_inbox">Open approvals</span>{% if pending %} <span class="badge-count">{{ pending }}</span>{% endif %}</a>
+      <span data-i18n="nav.hrm_inbox">Inbox</span>{% if pending %} <span class="badge-count">{{ pending }}</span>{% endif %}</a>
+    {% if lanes %}<a class="btn btn-ghost btn-sm" href="#map" data-i18n="hrm.flow.map">Process map</a>{% endif %}
   </div>
 </div>
 
 {# ---- HR lane H: active emergency alerts + birthdays / work anniversaries ---- #}
 {% include "hrm/engage/_widget.html" %}
 {# ---- end lane H ---- #}
-<div class="grid cols-3 hrm-hub">
-  {% for c in cards %}
-  {% set live = c.links|length > 0 %}
-  <div class="app-card{{ '' if live else ' soon' }}">
-    <div class="ac-top">
-      <div class="ac-icon"><svg class="ico" style="width:24px;height:24px"><use href="#i-{{ c.icon }}"></use></svg></div>
-      {% if c.phase and not live %}<span class="tag"><span data-i18n="hrm.hub.phase">Phase</span> {{ c.phase }}</span>{% endif %}
-    </div>
-    <h3 data-i18n="hrm.sec.{{ c.key }}">{{ EN[c.key][0] }}</h3>
-    <div class="ac-desc" data-i18n="hrm.sec.{{ c.key }}_desc">{{ EN[c.key][1] }}</div>
-    {% if live %}
-    <div class="ac-actions">
-      {% for lbl, href in c.links %}
-      <a class="btn {{ 'btn-primary' if loop.first else 'btn-ghost' }} btn-sm" href="{{ href }}" data-i18n="{{ lbl }}">{{ lbl }}</a>
+
+<div class="hrh-top">
+  <section class="panel hrh-panel" aria-labelledby="hrhWait">
+    <h2 id="hrhWait" data-i18n="hrm.flow.waiting">Waiting for you</h2>
+    {% if waiting %}
+    <ul class="hrh-rows">
+      {% for t in waiting %}{% set late = t.due_at and t.due_at < now %}
+      <li><a href="{{ t.open_url or url_for('hrm.approvals') }}">
+        <span class="hrh-main">
+          <b><span data-i18n="{{ t.title_key or (('hrm.wf.proc.' if t.process_key == 'p23a_advance' else 'hrm.proc.') ~ t.process_key) }}">{{ t.process_title }}</span>{% if t.info and t.info.emp %} · <bdi>{{ t.info.emp.name }}</bdi>{% endif %}</b>
+          <span class="muted" data-i18n="hrm.wf.step.{{ t.process_key }}.{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</span>
+        </span>
+        <span class="hrh-meta"><bdi>{{ t.created_at|lt }}</bdi>{% if late %} <span class="tag hrh-overdue" data-i18n="hrm.ap.overdue">Overdue</span>{% endif %}</span>
+      </a></li>
       {% endfor %}
-    </div>
+    </ul>
+    <a class="hrh-more" href="{{ url_for('hrm.approvals') }}"><span data-i18n="hrm.flow.waiting_all">Open the full inbox</span> <bdi>({{ pending }})</bdi></a>
     {% else %}
-    <div class="ac-meta"><span data-i18n="hrm.hub.coming">Coming in phase</span> <b>{{ c.phase }}</b></div>
+    <p class="hrh-empty" data-i18n="hrm.flow.waiting_empty">Nothing is waiting for you.</p>
+    {% endif %}
+  </section>
+
+  <div class="hrh-side">
+    <section class="panel hrh-panel" aria-labelledby="hrhMine">
+      <h2 id="hrhMine" data-i18n="hrm.home.mine">Your requests in progress</h2>
+      {% if mine %}
+      <ul class="hrh-rows">
+        {% for m in mine %}
+        <li>{% if m.url %}<a href="{{ m.url }}">{% else %}<div class="hrh-row">{% endif %}
+          <span class="hrh-main">
+            <b{% if m.title_key %} data-i18n="{{ m.title_key }}"{% endif %}>{{ m.title }}</b>
+            <span class="muted"><span data-i18n="hrm.home.now_at">Now at</span>: {% if m.step_key %}<span data-i18n="{{ m.step_key }}">{{ m.current_step }}</span>{% else %}<span data-i18n="hrm.home.in_progress">In progress</span>{% endif %}</span>
+          </span>
+        {% if m.url %}</a>{% else %}</div>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="hrh-empty" data-i18n="hrm.home.mine_empty">You have no requests in progress.</p>
+      {% endif %}
+    </section>
+    {% if quick %}
+    <section class="panel hrh-panel" aria-labelledby="hrhQuick">
+      <h2 id="hrhQuick" data-i18n="hrm.home.quick">Quick links</h2>
+      <div class="hrh-quick">{% for p, k, i in quick %}<a class="btn btn-ghost btn-sm" href="{{ p }}"><svg class="ico"><use href="#i-{{ i }}"></use></svg><span data-i18n="{{ k }}">{{ k }}</span></a>{% endfor %}</div>
+    </section>
     {% endif %}
   </div>
-  {% endfor %}
 </div>
+
+{% if lanes %}
+<section id="map" class="hfm" aria-labelledby="hfmTitle">
+  <h2 id="hfmTitle" class="hfm-title" data-i18n="hrm.flow.map">Process map</h2>
+  {% for ln in lanes %}
+  <div class="panel hfm-lane">
+    <div class="hfm-lane-head">
+      <h3 data-i18n="hrm.flow.lane.{{ ln.lane }}">{{ ln.lane }}</h3>
+      {% if not scoped %}<span class="hfm-tot"><bdi>{{ ln.open }}</bdi> <span data-i18n="hrm.flow.open">open</span>{% if ln.late %} · <span class="hfm-late"><bdi>{{ ln.late }}</bdi> <span data-i18n="hrm.flow.late">late</span></span>{% endif %}</span>{% endif %}
+    </div>
+    {% if scoped %}<p class="hfm-note" data-i18n="hrm.flow.scoped">Counts are company-wide, so they are shown only to unscoped HR users.</p>{% endif %}
+    <ol class="hfm-procs">
+      {% for p in ln.procs %}{% set f = p.flow %}
+      <li>
+        <details class="hfm-proc" open>
+          <summary>
+            {{ fm.code(f) }}
+            <b class="hfm-name" data-i18n="hrm.proc.{{ f['keys'][0] }}">{{ f['keys'][0] }}</b>
+            {% if p.totals %}<span class="hfm-tot"><bdi>{{ p.totals.cases }}</bdi> <span data-i18n="hrm.flow.open">open</span>{% if p.totals.late %} · <span class="hfm-late"><bdi>{{ p.totals.late }}</bdi> <span data-i18n="hrm.flow.late">late</span></span>{% endif %}</span>{% endif %}
+          </summary>
+          <div class="hfm-body">
+            <div class="hfm-head">
+              <span class="hfm-trig"><span data-i18n="hrm.flow.starts">Starts when</span>: <span data-i18n="hrm.flow.trig.{{ f.code }}">…</span></span>
+              <span class="hfm-links">
+                <a href="{{ url_for('hrm.flow', code=f.code) }}" data-i18n="hrm.flow.walk">Walk through</a>
+                <a href="{{ url_for(f.list_ep) }}" data-i18n="hrm.flow.cases">Open cases</a>
+              </span>
+            </div>
+            <ol class="stepper hfm-track">
+              {% for c in p.cells %}{{ fm.track_cell(c, not scoped) }}{% endfor %}
+            </ol>
+            {% if f.code == 'p2-3' %}<p class="hfm-rel"><a href="{{ url_for('hrm_pay.advances') }}" data-i18n="hrm.flow.related_adv">Related: salary advances</a></p>{% endif %}
+            {% if f.next %}<p class="hfm-next"><span data-i18n="hrm.flow.next">Leads to</span> <a href="{{ url_for('hrm.flow', code=f.next) }}">{{ f.next|upper|replace('-', '.') }}</a></p>{% endif %}
+          </div>
+        </details>
+      </li>
+      {% endfor %}
+    </ol>
+  </div>
+  {% endfor %}
+</section>
+<script>(function(){try{if(!window.matchMedia('(min-width:768px)').matches){document.querySelectorAll('.hfm-proc').forEach(function(d){d.open=false;});}}catch(e){}})();</script>
+{% endif %}
+
+{% if areas %}
+<section class="panel hwa-areas" aria-labelledby="hwaTitle">
+  <h2 id="hwaTitle" data-i18n="hrm.flow.areas">Work areas</h2>
+  <ul class="hwa-grid">
+    {% for a in areas %}
+    <li>
+      <svg class="ico" aria-hidden="true"><use href="#i-{{ a.icon }}"></use></svg>
+      <div>
+        <a class="hwa-name" href="{{ url_for('hrm.desk', key=a.key) }}" data-i18n="{{ a.label }}">{{ a.label }}</a>
+        <p class="muted" data-i18n="hrm.desk.{{ a.key }}_desc"></p>
+        <p class="hwa-links">{% for lbl, href in a.areas %}<a href="{{ href }}" data-i18n="{{ lbl }}">{{ lbl }}</a>{{ ' · ' if not loop.last }}{% endfor %}</p>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
 {% endblock %}

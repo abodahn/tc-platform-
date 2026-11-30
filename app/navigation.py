@@ -34,6 +34,8 @@ TWO RULES, learned from the mess this replaces:
      native modules and are reachable from its own command center.
 """
 from app.hrm.constants import HUB_PERMS
+from app.hrm.desks import (DESK_PEOPLE, DESK_TIME, DESK_PAY, DESK_HIRING, DESK_GROWTH, DESK_REL,
+                            DESK_SETUP)
 
 NAV = [
     # ---- Where a shift starts -----------------------------------------
@@ -135,6 +137,16 @@ NAV = [
     {"section": "nav.hr", "items": [
         # perm = HUB_PERMS: any HR grant, or an employee link (hrm_self, added in security.user_permissions)
         ("hrm_hub", "nav.hrm_hub", "users", "hrm.hub", HUB_PERMS, "nav.b_workforce"),
+        # --- HR desks: the short sidebar (HR_SIDEBAR); every other HR entry stays here, quiet ---
+        ("hrm_inbox", "nav.hrm_inbox", "check", "hrm.approvals", HUB_PERMS, None),
+        ("hrd_people", "hrm.desk.people", "users", "hrm.desk", DESK_PEOPLE, "nav.hr_desks"),
+        ("hrd_time", "hrm.desk.time", "clock", "hrm.desk", DESK_TIME, "nav.hr_desks"),
+        ("hrd_payroll", "hrm.desk.payroll", "wallet", "hrm.desk", DESK_PAY, "nav.hr_desks"),
+        ("hrd_hiring", "hrm.desk.hiring", "rocket", "hrm.desk", DESK_HIRING, "nav.hr_desks"),
+        ("hrd_growth", "hrm.desk.growth", "trend", "hrm.desk", DESK_GROWTH, "nav.hr_desks"),
+        ("hrd_relations", "hrm.desk.relations", "shield", "hrm.desk", DESK_REL, "nav.hr_desks"),
+        ("hrd_setup", "hrm.desk.setup", "settings", "hrm.desk", DESK_SETUP, "nav.hr_desks"),
+        ("hrm_settings_org", "hrm.core.nav.settings_org", "grid", "hrm.settings_org", "hrm_core_manage", None),
         # --- lane B: time & leave (self-service, direct manager, T&A) ---
         ("hrm_me_attendance", "hrm.time.nav.my_attendance", "clock", "hrm_time.me_attendance", "hrm_self", "hrm.time.nav.b_me"),
         ("hrm_me_leave", "hrm.time.nav.my_leave", "book", "hrm_time.me_leave", "hrm_self", "hrm.time.nav.b_me"),
@@ -373,6 +385,20 @@ for _sec in NAV:
             ("hrm_adm_roles", "hrm.adm.nav.roles", "users", "hrm_adm.users_roles", "hrm_admin_manage", "nav.b_setup"),
         ]
 # ---- end lane I ----
+
+# ---- HR desks: the sidebar shows only these HR links (base.html marks the rest quiet). They go first,
+# in this order, and Home / My HR lose their band so the section prints one header ("Desks"). ----
+HR_SIDEBAR_ORDER = ("hrm_hub", "hrm_inbox", "hrm_me", "hrd_people", "hrd_time", "hrd_payroll", "hrd_hiring",
+                    "hrd_growth", "hrd_relations", "hrd_setup")
+HR_SIDEBAR = frozenset(HR_SIDEBAR_ORDER)
+for _sec in NAV:
+    if _sec["section"] == "nav.hr":
+        _keep = sorted((it for it in _sec["items"] if it[0] in HR_SIDEBAR), key=lambda it: HR_SIDEBAR_ORDER.index(it[0]))
+        _keep = [it[:5] + (None,) if it[0] in ("hrm_hub", "hrm_me") else it for it in _keep]
+        _sec["items"][:] = _keep + [it for it in _sec["items"] if it[0] not in HR_SIDEBAR]
+from app.hrm.desks import _self_check as _desk_check   # noqa: E402  every desk key is a real nav key
+_desk_check()
+# ---- end HR desks ----
 
 # Modules that are still placeholders (a "coming soon" landing page, not built
 # out). Hidden from the sidebar for EVERYONE, admins included — six dead entries

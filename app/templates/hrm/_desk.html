@@ -1,0 +1,20 @@
+{# HR desk strip: where this page sits (HR › desk), the desk's areas and, for a "nav" area, its pages.
+   Rendered by base.html above every HR desk page; `hd` = app.hrm.desks.desk_context(). #}
+<nav class="hr-desk" aria-label="HR">
+  <div class="hr-crumb">
+    <a href="{{ url_for('hrm_core.me') if hd.desk_key == 'hrm_me' else url_for('hrm.hub') }}" data-i18n="{{ hd.crumb_root }}">HR</a>
+    {% if hd.desk_key != 'hrm_me' %}<svg class="ico hr-chev" aria-hidden="true"><use href="#i-chevron"></use></svg>
+    <b data-i18n="{{ hd.desk_label }}">{{ hd.desk_label }}</b>{% endif %}
+  </div>
+  {% if hd.areas|length > 1 %}
+  <div class="hr-areas">
+    {% for lbl, href, cur in hd.areas %}<a href="{{ href }}"{% if cur %} aria-current="true"{% endif %} data-i18n="{{ lbl }}">{{ lbl }}</a>{% endfor %}
+  </div>
+  {% endif %}
+  {% if hd.tabs %}
+  <div class="hr-tabs">
+    {% for lbl, href, cur in hd.tabs %}<a href="{{ href }}"{% if cur %} aria-current="page"{% endif %} data-i18n="{{ lbl }}">{{ lbl }}</a>{% endfor %}
+  </div>
+  {% endif %}
+</nav>
+<script>(function(){try{document.querySelectorAll('.hr-desk [aria-current]').forEach(function(a){if(a.scrollIntoView)a.scrollIntoView({inline:'nearest',block:'nearest'});});}catch(e){}})();</script>

@@ -76,4 +76,8 @@ def entities(conn, user, fuzzy):
             ("it hand-offs handoff equipment تسليم ekipman", "hrm_onboard_view", "IT hand-offs", "hrm_onboard.it_handoffs")):
         if user_has_permission(user, perm) and fuzzy(words):
             out.append({"type": "module", "name": label, "sub": "HR", "url": url_for(ep)})
+    # the nine USoft processes on /hr (only for someone who can open at least one of them)
+    from app.hrm.flowmap import visible
+    if visible(user) and fuzzy("process map processes workflow usoft flowchart خريطة العمليات süreç haritası"):
+        out.append({"type": "module", "name": "HR process map", "sub": "HR", "url": url_for("hrm.hub") + "#map"})
     return out
