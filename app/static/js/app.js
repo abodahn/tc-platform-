@@ -46,7 +46,8 @@
       let val = t(k);
       // graceful fallback for enum labels (mx.<value>) with no translation
       if (val === k && k.indexOf("mx.") === 0) val = humanizeSlug(k.slice(3));
-      if (val) el.textContent = val;
+      // An untranslated key (dictionary not loaded yet, or missing) keeps the server's fallback text
+      if (val && val !== k) el.textContent = val;
     });
     document.querySelectorAll("[data-i18n-ph]").forEach(el => {
       const k = el.getAttribute("data-i18n-ph");
@@ -72,6 +73,8 @@
       const n = Number(el.dataset.num);
       if (!isNaN(n)) el.textContent = n.toLocaleString(numLocale);
     });
+    // Searchable dropdowns copied their option text when built; show the translated text now
+    if (window.tcCombobox && window.tcCombobox.resync) window.tcCombobox.resync();
   }
 
   async function setLanguage(lang, persist = true) {

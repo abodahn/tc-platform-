@@ -340,6 +340,14 @@ def run():
     check(f"reachability: every HR page is linked from visible pages (crawled {len(seen)} + {len(seen2)})",
           not unreached, unreached)
 
+    # a raw key never replaces fallback text, and searchable dropdowns re-read labels after translating
+    import os
+    js = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "js")
+    app_js = open(os.path.join(js, "app.js"), encoding="utf-8").read()
+    cb_js = open(os.path.join(js, "tc-combobox.js"), encoding="utf-8").read()
+    check("i18n: an untranslated key keeps the fallback text", "if (val && val !== k) el.textContent = val;" in app_js)
+    check("i18n: dropdowns resync after translation",
+          "tcCombobox.resync()" in app_js and "resync: resync" in cb_js)
     print(f"\n{'FAILED: ' + str(len(FAIL)) if FAIL else 'ALL OK'}")
     return 1 if FAIL else 0
 
