@@ -404,6 +404,70 @@ def run():
         check("my required courses on the employee page", any(x["id"] == c_mand for x in L.my_requirements(get_db(),
                                                                                                          emp["LN-E1"])))
 
+        # ---- register with a pass score, renewal, seats, department scope, totals, needs -------------
+        ok, c_fork = L.course_save({"code": "LC-FORK", "title_en": "Demo forklift", "delivery_mode": "classroom",
+                                    "category": "safety", "pass_score": "70", "cert_valid_months": "12"}, U("ln.trn"))
+        start2 = (today - timedelta(days=1)).isoformat() + "T09:00"
+        ok, sid2 = L.session_save({"course_id": c_fork, "starts_at": start2, "capacity": "1"}, U("ln.trn"))
+        L.invite(sid2, MultiDict([("employee_ids", str(emp["LN-E1"])), ("employee_ids", str(emp["LN-E3"]))]),
+                 U("ln.trn"))
+        inv2 = {r["employee_id"]: r["id"] for r in qa("SELECT * FROM hrm_course_invites WHERE session_id=?", sid2)}
+        L.respond(inv2[emp["LN-E1"]], "confirmed", U("ln.emp"))
+        L.respond(inv2[emp["LN-E3"]], "confirmed", U("ln.other"))
+        ok, _ = L.session_save({"course_id": c_fork, "starts_at": start2, "capacity": "2"}, U("ln.trn"), sid2)
+        check("raising the seats promotes the waitlist", ok and q1("SELECT status FROM hrm_course_invites WHERE id=?",
+                                                                   inv2[emp["LN-E3"]])["status"] == "confirmed")
+        conn = get_db()
+        vis = L.get_session(conn, sid2, U("ln.scoped"))["invites"]
+        ce = L.course_enrolments(conn, c_class, U("ln.scoped"))
+        conn.close()
+        check("class and course pages show HR only the invitees / enrolments in scope", vis == [] and ce == [])
+        L.mark(sid2, {f"att_{inv2[emp['LN-E1']]}": "absent"}, U("ln.scoped"))
+        check("HR outside the scope cannot mark the register", q1("SELECT status FROM hrm_course_invites WHERE id=?",
+                                                                  inv2[emp["LN-E1"]])["status"] == "confirmed")
+        check("... nor close it", L.close_register(sid2, U("ln.scoped"))[1] == "hrm.learn.err.scope_invites")
+        L.mark(sid2, {f"att_{inv2[emp['LN-E1']]}": "attended", f"att_{inv2[emp['LN-E3']]}": "attended"}, U("ln.trn"))
+        L.assign(c_fork, MultiDict([("employee_ids", str(emp["LN-E3"]))]), U("ln.trn"))
+        e3 = q1("SELECT id FROM hrm_enrolments WHERE course_id=? AND employee_id=?", c_fork, emp["LN-E3"])
+        L.enrol_action(e3["id"], "complete", {"score": "85"}, U("ln.trn"))
+        ok, n = L.close_register(sid2, U("ln.trn"))
+        en1 = [r["status"] for r in qa("SELECT status FROM hrm_enrolments WHERE course_id=? AND employee_id=?",
+                                       c_fork, emp["LN-E1"])]
+        en3 = [r["status"] for r in qa("SELECT status FROM hrm_enrolments WHERE course_id=? AND employee_id=?",
+                                       c_fork, emp["LN-E3"])]
+        check("pass-score course: closing the register leaves the attendee in progress for the score",
+              ok and n == 0 and en1 == ["in_progress"], (ok, n, en1))
+        check("an attendee HR already completed gets no second record", en3 == ["completed"], en3)
+        conn = get_db()
+        conn.execute("UPDATE hrm_enrolments SET cert_expires_on=? WHERE course_id=? AND employee_id=? AND "
+                     "status='completed'", ((today + timedelta(days=10)).isoformat(), c_class, emp["LN-E3"]))
+        conn.commit()
+        conn.close()
+        check("a certificate inside the 30-day lead can be renewed by assignment",
+              L.assign(c_class, MultiDict([("employee_ids", str(emp["LN-E3"]))]), U("ln.trn")) == (True, 1))
+        full, one = L.compliance(U("ln.trn"), {}, limit=None), L.compliance(U("ln.trn"), {}, limit=1)
+        check("compliance % covers everyone in scope; the limit caps only the rows",
+              full["pct"] == one["pct"] and full["total"] == one["total"] and len(one["rows"]) == 1
+              and len(full["rows"]) > 1, (full["pct"], one["pct"], len(full["rows"])))
+        L.need_add({"employee_id": str(emp["LN-E2"]), "title": "Overlock refresher"}, U("ln.trn"))
+        nd2 = q1("SELECT id FROM hrm_training_needs WHERE title='Overlock refresher'")
+        check("mark met needs a note", L.need_action(nd2["id"], "done", {}, U("ln.trn"))[1] == "hrm.learn.err.note")
+        check("a need met another way is recorded done (not dismissed)",
+              L.need_action(nd2["id"], "done", {"note": "Line coaching"}, U("ln.trn"))[0]
+              and q1("SELECT status FROM hrm_training_needs WHERE id=?", nd2["id"])["status"] == "done")
+        dsc = L.dashboard(U("ln.scoped"))
+        check("learning dashboard counts are department-scoped", dsc["needs"] == 0 and dsc["requests"] == 0
+              and not any(w["kind"] == "needs" for w in L.work_items(U("ln.scoped"))))
+        conn = get_db()
+        conn.execute("UPDATE prob_employees SET employee_name='=X(1)' WHERE id=?", (emp["LN-E2"],))
+        conn.commit()
+        conn.close()
+        check("compliance CSV neutralises a formula in a text cell", "'=X(1)" in L.compliance_csv(U("ln.hrm"), {}))
+        conn = get_db()
+        conn.execute("UPDATE prob_employees SET employee_name='Demo LN-E2' WHERE id=?", (emp["LN-E2"],))
+        conn.commit()
+        conn.close()
+
         # ---- skills over ppl_skills -------------------------------------------------------------------
         conn = get_db()
         SK.refresh(conn)

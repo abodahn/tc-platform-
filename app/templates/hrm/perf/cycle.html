@@ -19,6 +19,10 @@
     <form method="post" action="{{ url_for('hrm_perf.cycle_action', cid=c.id, action='cancel') }}">{{ m.csrf() }}
       <button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.cycle.cancel">Cancel cycle</button></form>
     {% elif c.status == 'open' %}
+    {% if c.unstarted %}<form method="post" action="{{ url_for('hrm_perf.cycle_action', cid=c.id, action='start_missing') }}">{{ m.csrf() }}
+      <button class="btn btn-primary btn-sm"><span data-i18n="hrm.perf.cycle.start_missing">Start the remaining reviews</span> ({{ c.unstarted }})</button></form>{% endif %}
+    <form method="post" action="{{ url_for('hrm_perf.cycle_action', cid=c.id, action='add_missing') }}">{{ m.csrf() }}
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.cycle.add_missing">Add new joiners</button></form>
     <form method="post" action="{{ url_for('hrm_perf.cycle_action', cid=c.id, action='close') }}">{{ m.csrf() }}
       <button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.cycle.close">Close cycle</button></form>
     {% endif %}

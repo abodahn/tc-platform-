@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import tempfile
+from datetime import timedelta
 from pathlib import Path
 
 try:
@@ -60,6 +61,7 @@ def run():
         from app.hrm import workflow as wf
         from app.hrm.perf import services as P
         from app.hrm.learn import services as L
+        from app.hrm.recruit import common as RC
 
         c = get_db()
         dept = c.execute("INSERT INTO hrm_departments (code, name_en, name_ar, name_tr, active) VALUES "
@@ -170,6 +172,19 @@ def run():
         check("one score row per template criterion", len(R1["scores"]) == 5)
         check("cycle close refused while reviews are open", P.cycle_close(cid, U("pf.od"))[1]
               == "hrm.perf.err.reviews_open")
+        check("template in use: criteria locked", P.criterion_save(tpl["id"], {"name_en": "X", "weight": "5"},
+                                                                   U("pf.od"))[1] == "hrm.perf.err.template_in_use")
+        check("template in use: goals weight locked, the name still editable",
+              P.template_save({"name_en": tpl["name_en"], "goals_weight": "40"}, U("pf.od"), tpl["id"])[1]
+              == "hrm.perf.err.template_in_use"
+              and P.template_save({"name_en": tpl["name_en"], "goals_weight": tpl["goals_weight"]}, U("pf.od"),
+                                  tpl["id"])[0])
+        ok, tcopy = P.template_copy(tpl["id"], U("pf.od"))
+        check("a copy of the template in use is editable", ok and tcopy != tpl["id"] and P.criterion_save(
+            tcopy, {"name_en": "Extra", "weight": "0"}, U("pf.od"))[0])
+        t1 = q1("SELECT due_at FROM hrm_wf_tasks WHERE instance_id=? AND status='open'", R1["wf_instance_id"])
+        check("the cycle's self-review deadline drives the task due date (Cairo end of day)",
+              t1["due_at"] == RC.local_to_utc("2026-07-10 23:59"), t1)
 
         # ---- self review ----------------------------------------------------------------
         check("manager cannot submit the self review", P.self_submit(r1, {}, U("pf.mgr"))[1] == "hrm.perf.err.forbidden")
@@ -228,7 +243,17 @@ def run():
         P.calibrate(r2, {"final_rating": "3", "calibration_note": "Meets"}, U("pf.hrm"), "approve")
         check("SoD: the calibrator cannot sign off", P.signoff(r2, U("pf.hrm"), "approve")
               == (False, "hrm.perf.err.sod_calibrator"))
+        check("sign-off refused without a saved digital signature",
+              P.signoff(r2, U("pf.hrm2"), "approve") == (False, "hrm.perf.err.signature_required")
+              and rv(r2)["status"] == "pending_signoff")
+        conn = get_db()
+        conn.execute("UPDATE users SET sig_png='data:image/png;base64,AAAA' WHERE username IN ('pf.hrm','pf.hrm2')")
+        conn.commit()
+        conn.close()
         check("second HR manager signs E2", P.signoff(r2, U("pf.hrm2"), "approve")[0] and rv(r2)["status"] == "shared")
+        check("the sign-off task carries a signature reference", (q1(
+            "SELECT sig_ref FROM hrm_wf_tasks WHERE instance_id=? AND step_key='hr_signoff' AND status='done'",
+            rv(r2)["wf_instance_id"])["sig_ref"] or "").startswith("SIG-"))
         ok, _ = P.signoff(r1, U("pf.hrm"), "approve")
         R1 = rv(r1)
         check("sign-off shares the review", ok and R1["status"] == "shared" and R1["signed_by"] == uid["pf.hrm"])
@@ -242,6 +267,8 @@ def run():
               and {x["source"] for x in needs} == {"appraisal"} and any(x["course_id"] == course for x in needs))
         check("employee bell on sharing", q1("SELECT id FROM notifications WHERE ext_key LIKE ?",
                                              f"hrm:perf:shared:{r1}:%") is not None)
+        check("no appeal before the acknowledgement", P.appeal(r1, {"grounds": "x"}, U("pf.emp"))[1]
+              == "hrm.perf.err.no_appeal")
         check("/my-work: the employee has a review to acknowledge",
               any(w["kind"] == "review_ack" for w in P.work_items(U("pf.emp"))))
 
@@ -273,6 +300,9 @@ def run():
               == "hrm.perf.err.sod_appeal")
         check("HR OD (no approve perm) cannot decide", P.appeal_decide(r1, {"outcome": "x"}, U("pf.od"))[1]
               == "hrm.perf.err.forbidden")
+        check("an out-of-scale rating in the decision is refused, the rating kept",
+              P.appeal_decide(r1, {"outcome": "o", "final_rating": "9"}, U("pf.hrm2"))
+              == (False, "hrm.perf.err.final_rating") and rv(r1)["final_rating"] == 4)
         ok, _ = P.appeal_decide(r1, {"outcome": "Upheld: rating raised", "final_rating": "5"}, U("pf.hrm2"))
         check("appeal decided by another HR manager -> completed, rating 5", ok and rv(r1)["status"] == "completed"
               and rv(r1)["final_rating"] == 5)
@@ -286,6 +316,13 @@ def run():
         ok, pid = P.pip_create(pf, U("pf.mgr"))
         check("manager drafts a PIP", ok and q1("SELECT status FROM hrm_pips WHERE id=?", pid)["status"] == "draft")
         check("only one open PIP per employee", P.pip_create(pf, U("pf.mgr"))[1] == "hrm.perf.err.pip_open")
+        conn = get_db()
+        check("a draft PIP is hidden from the employee", P.pip_access(conn, U("pf.emp"), P.get_pip(conn, pid)) is None)
+        conn.close()
+        check("PIP bell and /my-work only for HR in the department scope",
+              q1("SELECT id FROM notifications WHERE ext_key=?", f"hrm:perf:pip:{pid}:pf.scoped") is None
+              and q1("SELECT id FROM notifications WHERE ext_key=?", f"hrm:perf:pip:{pid}:pf.hrm") is not None
+              and not any(w["kind"] == "pip_activate" for w in P.work_items(U("pf.scoped"))))
         check("the manager cannot activate", P.pip_action(pid, "activate", {}, U("pf.mgr"))[1] == "hrm.perf.err.forbidden")
         check("/my-work: HR has a PIP to activate", any(w["kind"] == "pip_activate" for w in P.work_items(U("pf.hrm"))))
         ok, _ = P.pip_action(pid, "activate", {}, U("pf.hrm"))
@@ -324,6 +361,125 @@ def run():
         lc = P.lifecycle_list(U("pf.hrm"), {"q": "PF-E"})
         check("lifecycle list shows the last rating", any(r["id"] == emp["PF-E1"] and r["last_rating"] == 5 for r in lc))
 
+        # ---- batched launch, HR withdraw / skip, new joiners, SoD + scope on the HR steps --------
+        c = get_db()
+        for code in ("PF-E4", "PF-OD"):
+            c.execute("INSERT INTO prob_employees (employee_code, employee_name, department, dept_id, active, "
+                      "is_deleted, hire_date) VALUES (?,?,'Demo Sewing',?,1,0,'2026-01-05')", (code, "Demo " + code, dept))
+            emp[code] = c.execute("SELECT id FROM prob_employees WHERE employee_code=?", (code,)).fetchone()["id"]
+        c.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at) VALUES "
+                  "('pf.odself', 'x', 'pf.odself', 'hr_od', 1, '2026-01-01')")
+        uid["pf.odself"] = c.execute("SELECT id FROM users WHERE username='pf.odself'").fetchone()["id"]
+        c.execute("UPDATE prob_employees SET user_id=? WHERE id=?", (uid["pf.odself"], emp["PF-OD"]))
+        c.execute("UPDATE users SET hrm_link_verified=1 WHERE id=?", (uid["pf.odself"],))
+        c.commit()
+        c.close()
+        ok, cid3 = P.cycle_save(MultiDict(dict(form, name="Demo 2027 H1", period_from="2027-01-01",
+                                               period_to="2027-06-30")), U("pf.od"))
+        P.START_BATCH = 1
+        ok, n3 = P.launch(cid3, U("pf.od"))
+        conn = get_db()
+        un = P.get_cycle(conn, cid3)["unstarted"]
+        conn.close()
+        P.START_BATCH = 150
+        check("launch starts the engine in batches; the rest wait", ok and n3 == 4 and un == 3, (ok, n3, un))
+        check("plain user cannot start reviews", P.start_missing(cid3, U("pf.plain"))[1] == "hrm.perf.err.forbidden")
+        check("HR starts the remaining reviews", P.start_missing(cid3, U("pf.od")) == (True, 0))
+
+        def rid3(code):
+            return q1("SELECT id FROM hrm_appr_reviews WHERE cycle_id=? AND employee_id=?", cid3, emp[code])["id"]
+
+        r4, rod, r31, r32 = rid3("PF-E4"), rid3("PF-OD"), rid3("PF-E1"), rid3("PF-E2")
+        check("onboarding KPIs are not imported again by a later cycle", rv(r31)["goals"] == [])
+        inst4 = q1("SELECT * FROM hrm_wf_instances WHERE id=?", rv(r4)["wf_instance_id"])
+        conn = get_db()
+        blocked = wf._blocked(conn, inst4, {})
+        conn.close()
+        check("no account for employee or manager: a system requester, the launching HR user is not blocked",
+              inst4["requester_user_id"] == 0 and uid["pf.od"] not in blocked, (inst4["requester_user_id"], blocked))
+        check("skip self review needs a reason", P.skip_self(r31, {}, U("pf.od"))[1] == "hrm.perf.err.reason")
+        check("the manager cannot skip the self review", P.skip_self(r31, {"reason": "x"}, U("pf.mgr"))[1]
+              == "hrm.perf.err.forbidden")
+        ok, _ = P.skip_self(r31, {"reason": "On long sick leave"}, U("pf.od"))
+        check("HR skips the self review -> the manager has the step", ok and rv(r31)["status"] == "manager_review"
+              and any(t["instance_id"] == rv(r31)["wf_instance_id"] and t["step_key"] == "manager_review"
+                      for t in wf.pending_for(U("pf.mgr"))))
+        check("withdraw needs a reason", P.review_cancel(r32, {}, U("pf.od"))[1] == "hrm.perf.err.reason")
+        ok, _ = P.review_cancel(r32, {"reason": "Resigned"}, U("pf.od"))
+        i32 = rv(r32)["wf_instance_id"]
+        check("HR withdraws a review: cancelled, engine closed, no open task", ok and rv(r32)["status"] == "cancelled"
+              and q1("SELECT status FROM hrm_wf_instances WHERE id=?", i32)["status"] == "cancelled"
+              and q1("SELECT COUNT(*) AS n FROM hrm_wf_tasks WHERE instance_id=? AND status='open'", i32)["n"] == 0)
+        check("a withdrawn review cannot be withdrawn again", P.review_cancel(r32, {"reason": "x"}, U("pf.od"))[1]
+              == "hrm.perf.err.locked")
+        c = get_db()
+        c.execute("INSERT INTO prob_employees (employee_code, employee_name, department, dept_id, active, is_deleted, "
+                  "hire_date) VALUES ('PF-E5', 'Demo PF-E5', 'Demo Sewing', ?, 1, 0, '2026-09-01')", (dept,))
+        c.commit()
+        c.close()
+        emp["PF-E5"] = q1("SELECT id FROM prob_employees WHERE employee_code='PF-E5'")["id"]
+        ok, n = P.add_missing(cid3, U("pf.od"))
+        r35 = rid3("PF-E5")
+        check("a new joiner is added to the open cycle and started", ok and n == 1 and rv(r35)["wf_instance_id"]
+              and rv(r35)["status"] == "manager_review")
+        R = rv(rod)
+        P.self_submit(rod, rate(R, lambda i: "4", lambda i: "4"), U("pf.odself"))
+        R = rv(rod)
+        t_od = next((t for t in wf.pending_for(U("pf.odself")) if t["instance_id"] == R["wf_instance_id"]), None)
+        check("own review at the manager step (HR OD fallback): the employee cannot assess it",
+              R["status"] == "manager_review" and t_od is not None
+              and P.manager_submit(rod, MultiDict(rate(R, lambda i: "5", lambda i: "5")), U("pf.odself"))
+              == (False, "hrm.perf.err.sod_self")
+              and wf.act(t_od["id"], U("pf.odself"), "approve")["error"] == "hrm.perf.err.sod_self")
+        check("... another HR OD can", P.manager_submit(rod, MultiDict(rate(R, lambda i: "3", lambda i: "3")),
+                                                        U("pf.od"))[0] and rv(rod)["status"] == "calibration")
+        raw = [t for t in wf.pending_for(U("pf.scoped")) if t["instance_id"] == R["wf_instance_id"]]
+        check("calibration task hidden from HR outside the department",
+              raw and not any(t["instance_id"] == R["wf_instance_id"]
+                              for t in P.inbox_visible(U("pf.scoped"), wf.pending_for(U("pf.scoped")))))
+        check("HR outside the department cannot calibrate by POST",
+              P.calibrate(rod, {"final_rating": "1", "calibration_note": "x"}, U("pf.scoped"), "approve")[1]
+              == "hrm.perf.err.forbidden" and rv(rod)["final_rating"] is None)
+        check("overview overdue count is department-scoped", P.overview(U("pf.od"))["overdue"] >= 1
+              and P.overview(U("pf.scoped"))["overdue"] == 0)
+        check("search finds an employee's appraisal (scoped)",
+              any(x["type"] == "appraisal" and x["url"] == f"/hr/perf/appraisals/{r1}"
+                  for x in P.search_entities(U("pf.hrm"), "pf-e1"))
+              and not any(x["type"] == "appraisal" for x in P.search_entities(U("pf.scoped"), "pf-e1")))
+
+        # ---- lifecycle milestone cases ----------------------------------------------------------
+        today = P.S.today()
+        c = get_db()
+        c.execute("UPDATE prob_employees SET probation_end_date=? WHERE id=?",
+                  ((today + timedelta(days=10)).isoformat(), emp["PF-E1"]))
+        c.execute("INSERT INTO hrm_contracts (employee_id, contract_no, contract_type, start_date, end_date, status, seq, "
+                  "created_at) VALUES (?, 'K-T1', 'fixed_term', '2026-01-05', ?, 'active', 1, '2026-01-05')",
+                  (emp["PF-E2"], (today + timedelta(days=40)).isoformat()))
+        c.execute("INSERT INTO hrm_lc_cases (ref, case_type, employee_id, milestone_date, status, created_at, updated_at) "
+                  "VALUES ('LC-OLD', 'probation', ?, '2026-01-01', 'open', '2026-01-01', '2026-01-01')", (emp["PF-W"],))
+        c.commit()
+        c.close()
+        res = P.lc_sweep()
+        mine = {(r["employee_id"], r["case_type"], r["status"]) for r in
+                get_db().execute("SELECT employee_id, case_type, status FROM hrm_lc_cases")}
+        check("lifecycle sweep: probation + contract cases opened, an overdue one escalated",
+              res["escalated"] == 1 and res["opened"] >= 2 and {(emp["PF-E1"], "probation", "open"),
+                                                               (emp["PF-E2"], "contract", "open"),
+                                                               (emp["PF-W"], "probation", "escalated")} <= mine,
+              (res, mine))
+        check("sweep again opens nothing new", P.lc_sweep() == {"opened": 0, "escalated": 0})
+        case = q1("SELECT * FROM hrm_lc_cases WHERE employee_id=? AND case_type='probation'", emp["PF-E1"])
+        check("the line manager is belled for the case", q1("SELECT id FROM notifications WHERE ext_key=?",
+                                                            f"hrm:perf:lc:{case['id']}:pf.mgr") is not None)
+        check("/my-work: HR has the lifecycle decision", any(w["kind"] == "lc_case" for w in P.work_items(U("pf.od"))))
+        check("a decision outside the case type is refused", P.lc_decide(case["id"], {"decision": "renew"},
+                                                                         U("pf.od"))[1] == "hrm.perf.err.decision")
+        check("HR outside the scope cannot decide", P.lc_decide(case["id"], {"decision": "confirm"}, U("pf.scoped"))[1]
+              == "hrm.perf.err.not_found")
+        ok, _ = P.lc_decide(case["id"], {"decision": "confirm", "note": "Good fit"}, U("pf.od"))
+        check("HR records the decision", ok and q1("SELECT status, decision FROM hrm_lc_cases WHERE id=?", case["id"])
+              == {"status": "decided", "decision": "confirm"})
+
         # ---- routes: IDOR, scope, export, inbox hand-off ---------------------------------
         def client(n):
             cli = app.test_client()
@@ -350,6 +506,12 @@ def run():
         r = mgr.post(f"/hr/perf/appraisals/{r1}/goal", data={"title": "x", "weight": "1"})
         check("POST without the CSRF token is refused", r.status_code in (400, 403))
         check("CSV export gated (HR OD has no export perm)", od.get("/hr/perf/appraisals.csv").status_code == 403)
+        c = get_db()
+        c.execute("UPDATE prob_employees SET employee_name='=HYPERLINK(1)' WHERE id=?", (emp["PF-E2"],))
+        c.commit()
+        c.close()
+        check("CSV export neutralises a formula in a text cell", "'=HYPERLINK(1)" in
+              hrm.get("/hr/perf/appraisals.csv").get_data(as_text=True))
         r = hrm.get("/hr/perf/appraisals.csv")
         check("CSV export for the HR manager, audited", r.status_code == 200 and "PF-E1" in r.get_data(as_text=True)
               and q1("SELECT id FROM audit_logs WHERE action='hrm_data_export' AND detail LIKE 'perf%'") is not None)

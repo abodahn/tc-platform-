@@ -124,7 +124,8 @@ def approvals():
         t["open_url"] = record_url(t)
     # ---- end lane D ----
     # ---- HR lane E: appraisal steps open on the review page; p7a titles in the lane's i18n keys ----
-    from app.hrm.perf.services import record_url as _hre_url
+    from app.hrm.perf.services import record_url as _hre_url, inbox_visible as _hre_visible
+    tasks = _hre_visible(current_user(), tasks)
     for t in tasks:
         t["open_url"] = t["open_url"] or _hre_url(t)
         t["title_key"] = _HRE_TITLES.get(t["process_key"])

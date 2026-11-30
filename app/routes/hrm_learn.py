@@ -96,7 +96,7 @@ def course(cid):
         c = L.get_course(conn, cid)
         if not c:
             abort(404)
-        data = {"c": c, "enr": L.course_enrolments(conn, cid), "sess": L.sessions(conn, course_id=cid),
+        data = {"c": c, "enr": L.course_enrolments(conn, cid, user), "sess": L.sessions(conn, course_id=cid),
                 "skills": SK.skills(conn, active_only=True), "people": _people(conn, user), "depts": _depts(conn),
                 "reqs": [q for q in L.requirements(conn) if q["course_id"] == cid]}
     finally:
@@ -153,7 +153,7 @@ def session(sid):
         return redirect(url_for("hrm_learn.session", sid=sid))
     conn = get_db()
     try:
-        s = L.get_session(conn, sid)
+        s = L.get_session(conn, sid, user)
         if not s:
             abort(404)
         people, depts = _people(conn, user), _depts(conn)

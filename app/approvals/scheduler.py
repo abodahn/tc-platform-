@@ -68,7 +68,9 @@ def _sweeps():
             # ---- HR lane D: day-90 probation-form reminder (P1.4) ----
             ("hrm_day90", lambda: importlib.import_module("app.hrm.onboard.services").remind_day90_sweep()),
             # ---- HR lane E: certificate expiry bells (30 days before + lapsed; once per key) ----
-            ("hrm_learn_certs", lambda: importlib.import_module("app.hrm.learn.services").cert_sweep()))
+            ("hrm_learn_certs", lambda: importlib.import_module("app.hrm.learn.services").cert_sweep()),
+            # ---- HR lane E: lifecycle milestone cases (probation / contract end: open, escalate) ----
+            ("hrm_perf_lc", lambda: importlib.import_module("app.hrm.perf.services").lc_sweep()))
 
 
 def _stamp(dt):

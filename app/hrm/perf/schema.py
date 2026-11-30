@@ -8,6 +8,7 @@ Runs after app.hrm.schema (prob_employees columns, workflow tables).
   hrm_appr_goals                           weighted goals / KPIs of a review (manual or onboarding)
   hrm_appr_scores                          criterion ratings of a review
   hrm_pips / hrm_pip_checkins              performance improvement plans
+  hrm_lc_cases                             lifecycle milestone cases (probation / contract end): owner, decision
 Ratings are small integers on the cycle's scale; computed scores are Decimal text.
 """
 
@@ -52,7 +53,8 @@ CREATE TABLE IF NOT EXISTS hrm_appr_reviews (
     ack_kind TEXT, ack_comment TEXT, ack_witness_employee_id INTEGER, ack_recorded_by INTEGER, ack_at TEXT,
     appeal_status TEXT, appeal_grounds TEXT, appeal_at TEXT,
     appeal_outcome TEXT, appeal_decided_by INTEGER, appeal_decided_at TEXT,
-    wf_instance_id INTEGER, completed_at TEXT, created_at TEXT, updated_at TEXT
+    wf_instance_id INTEGER, completed_at TEXT, created_at TEXT, updated_at TEXT,
+    cancel_reason TEXT, cancelled_by INTEGER, cancelled_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_aprv_cycle_emp ON hrm_appr_reviews(cycle_id, employee_id);
 CREATE INDEX IF NOT EXISTS ix_hrm_aprv_emp ON hrm_appr_reviews(employee_id);
@@ -97,6 +99,16 @@ CREATE TABLE IF NOT EXISTS hrm_pip_checkins (
     note TEXT NOT NULL, by_user INTEGER, created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_hrm_pipc ON hrm_pip_checkins(pip_id);
+
+CREATE TABLE IF NOT EXISTS hrm_lc_cases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ref TEXT, case_type TEXT NOT NULL,       -- probation / contract
+    employee_id INTEGER NOT NULL, milestone_date TEXT NOT NULL, contract_id INTEGER,
+    status TEXT DEFAULT 'open',              -- open / escalated / decided
+    decision TEXT, note TEXT, decided_by INTEGER, decided_at TEXT, escalated_at TEXT,
+    created_at TEXT, updated_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_lc ON hrm_lc_cases(employee_id, case_type, milestone_date);
 """
 
 # A starting template only (an editable row, created once when the table is empty):
@@ -111,10 +123,18 @@ _DEFAULT_CRITERIA = [
 ]
 
 
+_ADDED_COLUMNS = [("cancel_reason", "TEXT"), ("cancelled_by", "INTEGER"), ("cancelled_at", "TEXT")]
+
+
 def create_and_seed(conn):
     from app.db import utcnow
     conn.executescript(SCHEMA)
     conn.commit()
+    from app.hrm.schema import _columns, _try
+    have = _columns(conn, "hrm_appr_reviews") or set()
+    for col, typ in _ADDED_COLUMNS:          # additive: DBs created before these columns existed
+        if have and col not in have:
+            _try(conn, f"ALTER TABLE hrm_appr_reviews ADD COLUMN {col} {typ}")
     try:
         if not conn.execute("SELECT id FROM hrm_appr_templates LIMIT 1").fetchone():
             now = utcnow()

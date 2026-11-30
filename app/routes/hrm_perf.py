@@ -21,7 +21,8 @@ from app.hrm.perf import services as P
 
 bp = Blueprint("hrm_perf", __name__, url_prefix="/hr")
 PV, PM, PA = P.PV, P.PM, P.PA
-REVIEW_ACTIONS = ("goal", "self", "manager", "calibrate", "signoff", "ack", "refusal", "appeal", "appeal_decide")
+REVIEW_ACTIONS = ("goal", "self", "manager", "calibrate", "signoff", "ack", "refusal", "appeal", "appeal_decide",
+                  "cancel", "skip_self")
 
 
 def _u():
@@ -98,6 +99,10 @@ def cycle_action(cid, action):
         _done(P.launch(cid, user), "hrm.perf.msg.launched")
     elif action in ("close", "cancel"):
         _done(P.cycle_close(cid, user, cancel=action == "cancel"), "hrm.perf.msg.saved")
+    elif action == "start_missing":
+        _done(P.start_missing(cid, user), "hrm.perf.msg.started")
+    elif action == "add_missing":
+        _done(P.add_missing(cid, user), "hrm.perf.msg.added")
     else:
         abort(404)
     return redirect(url_for("hrm_perf.cycle", cid=cid))
@@ -129,6 +134,10 @@ def template(tid):
     if request.method == "POST":
         if request.form.get("part") == "criterion":
             _done(P.criterion_save(tid, request.form, user))
+        elif request.form.get("part") == "copy":
+            ok, val = _done(P.template_copy(tid, user))
+            if ok:
+                return redirect(url_for("hrm_perf.template", tid=val))
         else:
             _done(P.template_save(request.form, user, tid))
         return redirect(url_for("hrm_perf.template", tid=tid))
@@ -230,7 +239,9 @@ def review_action(rid, action):
            "ack": lambda: P.acknowledge(rid, {"kind": "acknowledged", "comment": f.get("comment")}, user),
            "refusal": lambda: P.acknowledge(rid, dict(f.items(), kind="refused_to_sign"), user),
            "appeal": lambda: P.appeal(rid, f, user),
-           "appeal_decide": lambda: P.appeal_decide(rid, f, user)}[action]()
+           "appeal_decide": lambda: P.appeal_decide(rid, f, user),
+           "cancel": lambda: P.review_cancel(rid, f, user),
+           "skip_self": lambda: P.skip_self(rid, f, user)}[action]()
     _done(res, "hrm.perf.msg.submitted" if action in ("self", "manager", "calibrate", "signoff") and submit
           else "hrm.perf.msg.saved")
     conn = get_db()
@@ -292,18 +303,22 @@ def goals():
 
 
 # ----------------------------------------------------------------------- lifecycle
-@bp.route("/perf/lifecycle")
+@bp.route("/perf/lifecycle", methods=["GET", "POST"])
 @login_required
 @permission_required(PV)
 def lifecycle():
     user = _u()
+    if request.method == "POST":
+        _done(P.lc_decide(request.form.get("case_id", type=int), request.form, user))
+        return redirect(url_for("hrm_perf.lifecycle"))
     conn = get_db()
     try:
         org = _org(conn)
     finally:
         conn.close()
     return render_template("hrm/perf/lifecycle.html", rows=P.lifecycle_list(user, request.args), f=request.args,
-                           due=P.LC_DUE, active="hrm_perf", **org)
+                           due=P.LC_DUE, cases=P.lc_cases(user, open_only=request.args.get("cases") != "all"),
+                           decisions=P.LC_DECISIONS, active="hrm_perf", **org)
 
 
 @bp.route("/perf/lifecycle/<int:emp_id>")

@@ -15,13 +15,15 @@ Every function returns (ok, value-or-i18n-error-key) for writes.
 import csv
 import io
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from app.db import get_db, utcnow
 from app.hrm import workflow as wf
 from app.hrm.core import services as S
+from app.hrm.recruit import common as RC
 from app.security import user_has_permission
+from app.services.reports import _cell
 
 PV, PM, PA = "hrm_perf_view", "hrm_perf_manage", "hrm_perf_approve"
 PROCESS = "p7a_appraisal"
@@ -202,7 +204,15 @@ def templates(conn, active_only=False):
     for t in rows:
         t["criteria"] = criteria(conn, t["id"])
         t["weight_total"] = sum((_dec(c["weight"]) or Decimal("0")) for c in t["criteria"])
+        t["in_use"] = template_in_use(conn, t["id"])
     return rows
+
+
+def template_in_use(conn, tid):
+    """A launched cycle's reviews read the template's criteria and goals weight, so once one is
+    launched the scoring parts are frozen (HR copies the template to change them)."""
+    return bool(conn.execute("SELECT 1 FROM hrm_appr_cycles WHERE template_id=? AND status IN ('open','closed') "
+                             "LIMIT 1", (tid,)).fetchone())
 
 
 def criteria(conn, tid):
@@ -225,8 +235,11 @@ def template_save(form, user, tid=None):
         vals = (name, _txt(form.get("name_ar"), 120), _txt(form.get("name_tr"), 120), str(gw),
                 0 if form.get("active") == "0" else 1)
         if tid:
-            if not conn.execute("SELECT id FROM hrm_appr_templates WHERE id=?", (tid,)).fetchone():
+            old = conn.execute("SELECT goals_weight FROM hrm_appr_templates WHERE id=?", (tid,)).fetchone()
+            if not old:
                 return False, "hrm.perf.err.not_found"
+            if _dec(old["goals_weight"]) != gw and template_in_use(conn, tid):
+                return False, "hrm.perf.err.template_in_use"
             conn.execute("UPDATE hrm_appr_templates SET name_en=?, name_ar=?, name_tr=?, goals_weight=?, active=?, "
                          "updated_at=? WHERE id=?", vals + (now, tid))
         else:
@@ -251,6 +264,8 @@ def criterion_save(tid, form, user):
     try:
         if not conn.execute("SELECT id FROM hrm_appr_templates WHERE id=?", (tid,)).fetchone():
             return False, "hrm.perf.err.not_found"
+        if template_in_use(conn, tid):
+            return False, "hrm.perf.err.template_in_use"
         cid = _int(form.get("id"))
         if cid and form.get("delete") == "1":
             conn.execute("DELETE FROM hrm_appr_criteria WHERE id=? AND template_id=?", (cid, tid))
@@ -278,6 +293,33 @@ def criterion_save(tid, form, user):
                          "sort, template_id) VALUES (?,?,?,?,?,?,?,?)", vals + (tid,))
         conn.commit()
         return True, tid
+    finally:
+        conn.close()
+
+
+def template_copy(tid, user):
+    """A new editable template with the same criteria (the way to change a template in use)."""
+    if not can(user, PM):
+        return False, "hrm.perf.err.forbidden"
+    conn = get_db()
+    try:
+        t = conn.execute("SELECT * FROM hrm_appr_templates WHERE id=?", (tid,)).fetchone()
+        if not t:
+            return False, "hrm.perf.err.not_found"
+        now = utcnow()
+        nid = conn.execute("INSERT INTO hrm_appr_templates (name_en, name_ar, name_tr, goals_weight, active, "
+                           "created_by, created_at, updated_at) VALUES (?,?,?,?,1,?,?,?)",
+                           ((t["name_en"] + " (2)")[:120], t["name_ar"] and (t["name_ar"] + " (2)")[:120],
+                            t["name_tr"] and (t["name_tr"] + " (2)")[:120], t["goals_weight"], user["username"], now,
+                            now)).lastrowid
+        for c in criteria(conn, tid):
+            conn.execute("INSERT INTO hrm_appr_criteria (template_id, competency_id, name_en, name_ar, name_tr, "
+                         "description, weight, sort) VALUES (?,?,?,?,?,?,?,?)",
+                         (nid, c["competency_id"], c["name_en"], c["name_ar"], c["name_tr"], c["description"],
+                          c["weight"], c["sort"]))
+        S.audit(conn, user, "hrm_perf_template_copy", f"template {tid} -> {nid}")
+        conn.commit()
+        return True, nid
     finally:
         conn.close()
 
@@ -313,6 +355,7 @@ def get_cycle(conn, cid):
         c["population"] = {}
     c["counts"] = {r["status"]: r["n"] for r in conn.execute(
         "SELECT status, COUNT(*) AS n FROM hrm_appr_reviews WHERE cycle_id=? GROUP BY status", (cid,))}
+    c["unstarted"] = unstarted(conn, cid)
     return c
 
 
@@ -387,16 +430,27 @@ def population(conn, cycle):
         + " AND ".join(where) + " ORDER BY e.employee_code", args)]
 
 
-def _onboarding_goals(conn, emp_id):
-    """The 3-month KPI plan from the employee's latest onboarding plan (lane D), one goal per line."""
+def _onboarding_goals(conn, emp_id, cycle=None):
+    """The 3-month KPI plan from the employee's latest onboarding plan (lane D), one goal per line.
+    Only for the cycle that covers the plan (its day 90 / start in the period or the 90 days before
+    it) and only once: a later cycle never re-imports probation KPIs."""
     try:
-        p = conn.execute("SELECT id, kpis FROM hrm_onb_plans WHERE employee_id=? AND status!='cancelled' "
+        p = conn.execute("SELECT id, kpis, COALESCE(day90_date, start_date, SUBSTR(created_at, 1, 10)) AS d "
+                         "FROM hrm_onb_plans WHERE employee_id=? AND status!='cancelled' "
                          "ORDER BY id DESC LIMIT 1", (emp_id,)).fetchone()
     except Exception:
         conn.rollback()
         return None, []
-    if not p or not (p["kpis"] or "").strip():
-        return (p["id"] if p else None), []
+    if not p:
+        return None, []
+    cy = cycle or {}
+    d, lo, hi = p["d"] or "", cy.get("period_from"), cy.get("period_to")
+    lo = lo and (date.fromisoformat(lo) - timedelta(days=90)).isoformat()
+    used = conn.execute("SELECT 1 FROM hrm_appr_reviews WHERE onb_plan_id=? LIMIT 1", (p["id"],)).fetchone()
+    if used or (d and lo and d < lo) or (d and hi and d > hi):
+        return None, []
+    if not (p["kpis"] or "").strip():
+        return p["id"], []
     lines = [ln.strip(" -•\t") for ln in p["kpis"].splitlines() if ln.strip(" -•\t")][:20]
     return p["id"], lines
 
@@ -410,9 +464,36 @@ def _even_weights(n):
     return [str(x) for x in out + [HUNDRED - sum(out, Decimal("0"))]]
 
 
+START_BATCH = 150      # engine starts per request: a factory-wide launch finishes over a few clicks, never times out
+SYSTEM_REQUESTER = {"id": 0, "username": "system"}   # never a real approver, so it blocks nobody
+
+
+def _add_reviews(conn, cy, crit, people, now):
+    """One review per person not yet in the cycle (goals from the onboarding KPIs, a score row per
+    criterion). The engine instance is started later by start_missing. Returns the count added."""
+    n = 0
+    for e in people:
+        if conn.execute("SELECT id FROM hrm_appr_reviews WHERE cycle_id=? AND employee_id=?",
+                        (cy["id"], e["id"])).fetchone():
+            continue
+        plan_id, kpis = _onboarding_goals(conn, e["id"], cy)
+        rid = conn.execute("INSERT INTO hrm_appr_reviews (cycle_id, employee_id, manager_employee_id, onb_plan_id, "
+                           "status, created_at, updated_at) VALUES (?,?,?,?,'self_review',?,?)",
+                           (cy["id"], e["id"], e["manager_employee_id"], plan_id, now, now)).lastrowid
+        for title, w in zip(kpis, _even_weights(len(kpis))):
+            conn.execute("INSERT INTO hrm_appr_goals (review_id, level, title, weight, source, created_by, "
+                         "created_at) VALUES (?, 'individual', ?, ?, 'onboarding', 'system', ?)",
+                         (rid, title[:300], w, now))
+        for c in crit:
+            conn.execute("INSERT INTO hrm_appr_scores (review_id, criterion_id) VALUES (?,?)", (rid, c["id"]))
+        n += 1
+    return n
+
+
 def launch(cid, user):
     """Draft -> open: one review per employee in the population, goals from onboarding KPIs,
-    criterion rows from the template, then one p7a_appraisal instance per review."""
+    criterion rows from the template, then one p7a_appraisal instance per review (in batches:
+    start_missing resumes whatever a timed-out request left unstarted)."""
     if not can(user, PM):
         return False, "hrm.perf.err.forbidden"
     conn = get_db()
@@ -431,46 +512,98 @@ def launch(cid, user):
         if not people:
             return False, "hrm.perf.err.no_population"
         now = utcnow()
-        made = []
-        for e in people:
-            if conn.execute("SELECT id FROM hrm_appr_reviews WHERE cycle_id=? AND employee_id=?",
-                            (cid, e["id"])).fetchone():
-                continue
-            plan_id, kpis = _onboarding_goals(conn, e["id"])
-            rid = conn.execute("INSERT INTO hrm_appr_reviews (cycle_id, employee_id, manager_employee_id, onb_plan_id, "
-                               "status, created_at, updated_at) VALUES (?,?,?,?,'self_review',?,?)",
-                               (cid, e["id"], e["manager_employee_id"], plan_id, now, now)).lastrowid
-            for title, w in zip(kpis, _even_weights(len(kpis))):
-                conn.execute("INSERT INTO hrm_appr_goals (review_id, level, title, weight, source, created_by, "
-                             "created_at) VALUES (?, 'individual', ?, ?, 'onboarding', 'system', ?)",
-                             (rid, title[:300], w, now))
-            for c in crit:
-                conn.execute("INSERT INTO hrm_appr_scores (review_id, criterion_id) VALUES (?,?)", (rid, c["id"]))
-            made.append((rid, e))
+        made = _add_reviews(conn, cy, crit, people, now)
         conn.execute("UPDATE hrm_appr_cycles SET status='open', launched_by=?, launched_at=?, updated_at=? WHERE id=?",
                      (user["username"], now, now, cid))
-        S.audit(conn, user, "hrm_perf_cycle_launch", f"cycle {cid}: {len(made)} reviews")
+        S.audit(conn, user, "hrm_perf_cycle_launch", f"cycle {cid}: {made} reviews")
         conn.commit()
-        plan = []
-        for rid, e in made:
-            emp_uid = _employee_user(conn, e["id"])
-            mgr_uid = wf._manager_of(conn, e["id"])
-            plan.append((rid, e, emp_uid, _user(conn, emp_uid or mgr_uid) or user))
     finally:
         conn.close()
-    # engine calls commit on their own connection: after ours is committed and closed
-    for rid, e, emp_uid, requester in plan:
-        st = wf.start(PROCESS, "employee", e["id"], requester,
-                      {"employee_id": e["id"], "review_id": rid, "cycle_id": cid,
+    start_missing(cid, user)
+    return True, made
+
+
+def add_missing(cid, user):
+    """Open cycle: add the population's people who have no review yet (new joiners), then start them."""
+    if not can(user, PM):
+        return False, "hrm.perf.err.forbidden"
+    conn = get_db()
+    try:
+        cy = get_cycle(conn, cid)
+        if not cy:
+            return False, "hrm.perf.err.not_found"
+        if cy["status"] != "open":
+            return False, "hrm.perf.err.not_open"
+        n = _add_reviews(conn, cy, criteria(conn, cy["template_id"]), population(conn, cy), utcnow())
+        S.audit(conn, user, "hrm_perf_cycle_add", f"cycle {cid}: {n} reviews added")
+        conn.commit()
+    finally:
+        conn.close()
+    start_missing(cid, user)
+    return True, n
+
+
+def unstarted(conn, cid):
+    return conn.execute("SELECT COUNT(*) AS n FROM hrm_appr_reviews WHERE cycle_id=? AND wf_instance_id IS NULL "
+                        "AND status='self_review'", (cid,)).fetchone()["n"]
+
+
+def start_missing(cid, user, limit=None):
+    """Start the p7a_appraisal instance of up to `limit` reviews of an open cycle that have none
+    (each start commits on its own). Returns (True, how many are still unstarted)."""
+    if not can(user, PM):
+        return False, "hrm.perf.err.forbidden"
+    conn = get_db()
+    try:
+        cy = get_cycle(conn, cid)
+        if not cy or cy["status"] != "open":
+            return False, "hrm.perf.err.not_open"
+        todo = [dict(r) for r in conn.execute(
+            "SELECT id, employee_id FROM hrm_appr_reviews WHERE cycle_id=? AND wf_instance_id IS NULL AND "
+            "status='self_review' ORDER BY id LIMIT ?", (cid, limit or START_BATCH))]
+    finally:
+        conn.close()
+    for r in todo:
+        conn = get_db()
+        try:
+            # shortcut: a re-check, not a lock; two HR users clicking at the same instant could still double-start
+            cur = conn.execute("SELECT wf_instance_id FROM hrm_appr_reviews WHERE id=?", (r["id"],)).fetchone()
+            if cur["wf_instance_id"]:
+                continue
+            emp_uid = _employee_user(conn, r["employee_id"])
+            requester = _user(conn, emp_uid or wf._manager_of(conn, r["employee_id"])) or SYSTEM_REQUESTER
+        finally:
+            conn.close()
+        st = wf.start(PROCESS, "employee", r["employee_id"], requester,
+                      {"employee_id": r["employee_id"], "review_id": r["id"], "cycle_id": cid,
                        "self_review": bool(cy["self_review"] and emp_uid)})
         conn = get_db()
         try:
             conn.execute("UPDATE hrm_appr_reviews SET wf_instance_id=?, status=?, updated_at=? WHERE id=?",
-                         (st["id"], STEP_STATUS.get(st["current_step"], "self_review"), utcnow(), rid))
+                         (st["id"], STEP_STATUS.get(st["current_step"], "self_review"), utcnow(), r["id"]))
+            _apply_due(conn, st["id"], cy)
             conn.commit()
         finally:
             conn.close()
-    return True, len(plan)
+    conn = get_db()
+    try:
+        return True, unstarted(conn, cid)
+    finally:
+        conn.close()
+
+
+def _due_utc(d):
+    """A cycle deadline (Cairo calendar date) as the end of that day in naive UTC."""
+    return RC.local_to_utc(f"{d} 23:59") if d else None
+
+
+def _apply_due(conn, inst_id, cy):
+    """The cycle's self / manager deadlines drive the open task's due date (overdue, reminders)."""
+    for step, col in (("self_review", "self_due"), ("manager_review", "manager_due")):
+        due = _due_utc(cy.get(col))
+        if due:
+            conn.execute("UPDATE hrm_wf_tasks SET due_at=? WHERE instance_id=? AND step_key=? AND status='open'",
+                         (due, inst_id, step))
 
 
 def cycle_close(cid, user, cancel=False):
@@ -767,9 +900,11 @@ def manager_submit(rid, form, user, submit=True):
     """The manager's assessment (or HR on the fallback task): ratings, comment, training needs."""
     conn = get_db()
     try:
-        rv, _level = _load_for(conn, rid, user)
+        rv, level = _load_for(conn, rid, user)
         if not rv:
             return False, "hrm.perf.err.not_found"
+        if level == "self":
+            return False, "hrm.perf.err.sod_self"
         if rv["status"] != "manager_review" or not _task(user, rv, "manager_review"):
             return False, "hrm.perf.err.not_your_step"
         _save_ratings(conn, rv, form, "manager")
@@ -789,9 +924,11 @@ def manager_submit(rid, form, user, submit=True):
 def calibrate(rid, form, user, decision):
     conn = get_db()
     try:
-        rv = get_review(conn, rid)
+        rv, level = _load_for(conn, rid, user)
         if not rv:
             return False, "hrm.perf.err.not_found"
+        if level != "hr":          # role tasks are not department-scoped by the engine
+            return False, "hrm.perf.err.forbidden"
         if rv["status"] != "calibration" or not _task(user, rv, "calibration"):
             return False, "hrm.perf.err.not_your_step"
         reason = _txt(form.get("calibration_note"), 2000)
@@ -813,14 +950,109 @@ def calibrate(rid, form, user, decision):
 def signoff(rid, user, decision, reason=None):
     conn = get_db()
     try:
-        rv = get_review(conn, rid)
+        rv, level = _load_for(conn, rid, user)
         if not rv:
             return False, "hrm.perf.err.not_found"
+        if level != "hr":
+            return False, "hrm.perf.err.forbidden"
     finally:
         conn.close()
     if rv["status"] != "pending_signoff":
         return False, "hrm.perf.err.not_your_step"
     return _act(user, rv, "hr_signoff", decision, reason)
+
+
+def _hr_manage(conn, rid, user):
+    """(review, error) for an HR action on one review: hrm_perf_manage and the review in scope."""
+    rv, level = _load_for(conn, rid, user)
+    if not rv:
+        return None, "hrm.perf.err.not_found"
+    if level != "hr" or not can(user, PM):
+        return None, "hrm.perf.err.forbidden"
+    return rv, None
+
+
+def review_cancel(rid, form, user):
+    """HR withdraws one review that has not been shared (a leaver, long leave): its engine
+    instance closes as cancelled, so the cycle can still close. A reason is required."""
+    reason = _txt(form.get("reason"), 1000)
+    conn = get_db()
+    try:
+        rv, err = _hr_manage(conn, rid, user)
+        if err:
+            return False, err
+        if rv["status"] not in IN_ENGINE:
+            return False, "hrm.perf.err.locked"
+        if not reason:
+            return False, "hrm.perf.err.reason"
+        now = utcnow()
+        inst = rv.get("wf_instance_id") and wf._load(conn, rv["wf_instance_id"])
+        if inst and inst["status"] == "open":
+            conn.execute("UPDATE hrm_wf_tasks SET status='cancelled' WHERE instance_id=? AND status='open'",
+                         (inst["id"],))
+            wf._close(conn, inst, "cancelled", "cancelled", user["username"], inst["current_step"])
+            wf._log(conn, inst["id"], "cancel_reason", user["username"], None, None, reason)
+        conn.execute("UPDATE hrm_appr_reviews SET status='cancelled', cancel_reason=?, cancelled_by=?, cancelled_at=?, "
+                     "updated_at=? WHERE id=?", (reason, user["id"], now, now, rid))
+        S.audit(conn, user, "hrm_perf_review_cancel", f"review {rid}: {reason[:200]}")
+        conn.commit()
+        return True, rid
+    finally:
+        conn.close()
+
+
+def skip_self(rid, form, user):
+    """HR closes the self-review step for the employee (absent, no access) and sends the review
+    to the manager; recorded in the engine log with HR's note."""
+    note = _txt(form.get("reason"), 1000)
+    conn = get_db()
+    outbox, title = [], None
+    try:
+        rv, err = _hr_manage(conn, rid, user)
+        if err:
+            return False, err
+        if rv["status"] != "self_review" or not rv.get("wf_instance_id"):
+            return False, "hrm.perf.err.locked"
+        if not note:
+            return False, "hrm.perf.err.reason"
+        t = conn.execute("SELECT id FROM hrm_wf_tasks WHERE instance_id=? AND step_key='self_review' AND status='open'",
+                         (rv["wf_instance_id"],)).fetchone()
+        inst = wf._load(conn, rv["wf_instance_id"])
+        now = utcnow()
+        if not t or inst["status"] != "open" or not (conn.execute(
+                "UPDATE hrm_wf_tasks SET status='done', decision='approve', reason=?, acted_by=?, acted_at=? "
+                "WHERE id=? AND status='open'", (note, user["id"], now, t["id"])).rowcount or 0):
+            conn.rollback()
+            return False, "hrm.perf.err.locked"
+        defn, ctx = json.loads(inst["definition_json"]), json.loads(inst["context_json"] or "{}")
+        title = defn["title"]
+        wf._log(conn, inst["id"], "skip_self (hr)", user["username"], "self_review", None, note, t["id"])
+        wf._enter(conn, inst, defn, ctx, "manager_review", user["username"], "self_review", outbox, wf._settings())
+        conn.execute("UPDATE hrm_appr_reviews SET status='manager_review', updated_at=? WHERE id=?", (now, rid))
+        cy = conn.execute("SELECT self_due, manager_due FROM hrm_appr_cycles WHERE id=?", (rv["cycle_id"],)).fetchone()
+        _apply_due(conn, inst["id"], dict(cy))
+        S.audit(conn, user, "hrm_perf_skip_self", f"review {rid}: {note[:200]}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    wf._flush(outbox, rv["wf_instance_id"], title)
+    return True, rid
+
+
+def inbox_visible(user, tasks):
+    """Drop role-assigned appraisal tasks on reviews outside the user's department scope (the engine
+    routes calibration / sign-off by role only)."""
+    if not any(t.get("process_key") == PROCESS and not t.get("assignee_user_id") for t in tasks):
+        return tasks
+    conn = get_db()
+    try:
+        return [t for t in tasks if t.get("process_key") != PROCESS or t.get("assignee_user_id")
+                or hr_scope(conn, user, t.get("subject_id"))]
+    finally:
+        conn.close()
 
 
 def acknowledge(rid, form, user):
@@ -869,7 +1101,8 @@ def appeal(rid, form, user):
             return False, "hrm.perf.err.not_found"
         if level != "self":
             return False, "hrm.perf.err.forbidden"
-        if rv["status"] not in ("shared", "completed") or rv.get("appeal_status"):
+        # HR package order: acknowledged (or refusal recorded) -> appealed -> completed
+        if rv["status"] != "completed" or not rv.get("ack_kind") or rv.get("appeal_status"):
             return False, "hrm.perf.err.no_appeal"
         if rv["cycle_status"] != "open":
             return False, "hrm.perf.err.cycle_closed"
@@ -880,7 +1113,7 @@ def appeal(rid, form, user):
                      "status='appealed', updated_at=? WHERE id=?", (grounds, now, now, rid))
         S.audit(conn, user, "hrm_perf_appeal", f"review {rid}")
         for u in _users_with(conn, PA):
-            if u["id"] != user["id"]:
+            if u["id"] != user["id"] and hr_scope(conn, u, rv["employee_id"]):
                 S.bell(conn, "Appraisal appeal", f"{rv['employee_code']} appealed their review",
                        f"/hr/perf/appraisals/{rid}", ext_key=f"hrm:perf:appeal:{rid}:{u['username']}",
                        target_user=u["username"])
@@ -905,7 +1138,11 @@ def appeal_decide(rid, form, user):
             return False, "hrm.perf.err.sod_appeal"
         if not outcome:
             return False, "hrm.perf.err.outcome"
-        fr = _int(form.get("final_rating"), 1, rv["scale_max"]) if form.get("final_rating") else rv["final_rating"]
+        fr = rv["final_rating"]
+        if str(form.get("final_rating") or "").strip():
+            fr = _int(form.get("final_rating"), 1, rv["scale_max"])
+            if fr is None:
+                return False, "hrm.perf.err.final_rating"
         now = utcnow()
         conn.execute("UPDATE hrm_appr_reviews SET appeal_status='decided', appeal_outcome=?, appeal_decided_by=?, "
                      "appeal_decided_at=?, final_rating=?, status='completed', completed_at=COALESCE(completed_at, ?), "
@@ -946,6 +1183,8 @@ def _pre_hook(conn, inst, task, decision, user):
     scores = [dict(s) for s in conn.execute("SELECT * FROM hrm_appr_scores WHERE review_id=?", (rid,))]
     step = task["step_key"]
     mgr_uid = wf._manager_of(conn, r["employee_id"])
+    if step == "manager_review" and user["id"] == _employee_user(conn, r["employee_id"]):
+        return "hrm.perf.err.sod_self"       # a task step: the engine's requester/subject block does not apply
     if step in ("self_review", "manager_review"):
         key = "self_rating" if step == "self_review" else "manager_rating"
         if any(x[key] is None for x in goals + scores) or not (goals or scores):
@@ -963,6 +1202,9 @@ def _pre_hook(conn, inst, task, decision, user):
             return "hrm.perf.err.sod_calibrator"
         if user["id"] in (mgr_uid, r["manager_user_id"]):
             return "hrm.perf.err.sod_manager"
+        from app.hrm.payroll.signing import sign_task
+        if sign_task(conn, task, decision, user, f"appraisal:{rid}:{r['final_rating']}:{r['score']}"):
+            return "hrm.perf.err.signature_required"
     return None
 
 
@@ -989,6 +1231,10 @@ def _post_hook(conn, inst, ctx, step_key, decision, user, data):
             conn.execute("UPDATE hrm_appr_reviews SET self_submitted_at=? WHERE id=?", (now, rid))
         if step_key == "manager_review" and decision == "approve":
             conn.execute("UPDATE hrm_appr_reviews SET manager_submitted_at=? WHERE id=?", (now, rid))
+        cy = conn.execute("SELECT c.self_due, c.manager_due FROM hrm_appr_cycles c JOIN hrm_appr_reviews r "
+                          "ON r.cycle_id=c.id WHERE r.id=?", (rid,)).fetchone()
+        if cy:
+            _apply_due(conn, inst["id"], dict(cy))
     return None
 
 
@@ -1022,7 +1268,7 @@ def pip_access(conn, user, p):
         return None
     me = my_emp(conn, user)
     if me and me == p["employee_id"]:
-        return "self"
+        return "self" if p["status"] in ("active", "closed") else None    # a draft / cancelled plan is not theirs yet
     if is_manager_of(conn, user, p["employee_id"]):
         return "manager"
     if hr_scope(conn, user, p["employee_id"]):
@@ -1098,7 +1344,7 @@ def pip_create(form, user):
                             _txt(form.get("support"), 2000), user["id"], now, now)).lastrowid
         S.audit(conn, user, "hrm_perf_pip_create", f"pip {pid} for employee {emp_id}")
         for u in _users_with(conn, PM):
-            if u["id"] != user["id"]:
+            if u["id"] != user["id"] and hr_scope(conn, u, emp_id):
                 S.bell(conn, "PIP to activate", f"A performance improvement plan for {e['employee_code']} needs HR",
                        f"/hr/perf/pips/{pid}", ext_key=f"hrm:perf:pip:{pid}:{u['username']}",
                        target_user=u["username"])
@@ -1230,6 +1476,105 @@ def lifecycle_list(user, f, limit=300):
         conn.close()
 
 
+# Lifecycle milestone cases (HR package lifecycle scan): one case per employee, type and milestone
+# date inside the lead window, the owners belled once, escalated once past the date, decision recorded.
+LC_DECISIONS = {"probation": ("confirm", "extend", "terminate"), "contract": ("renew", "not_renew", "extend")}
+
+
+def lc_sweep():
+    """Daily (platform scheduler). Returns {"opened": n, "escalated": n}. Idempotent."""
+    today = S.today()
+    out = {"opened": 0, "escalated": 0}
+    conn = get_db()
+    try:
+        found = [("probation", r["id"], r["d"], None) for r in conn.execute(
+            f"SELECT e.id, e.probation_end_date AS d FROM prob_employees e WHERE {S.ACTIVE_SQL} AND "
+            "COALESCE(e.is_deleted,0)=0 AND e.probation_end_date BETWEEN ? AND ?",
+            (today.isoformat(), (today + timedelta(days=LC_DUE["probation"])).isoformat()))]
+        try:
+            found += [("contract", r["employee_id"], r["end_date"], r["id"]) for r in conn.execute(
+                "SELECT id, employee_id, end_date FROM hrm_contracts WHERE status='active' AND end_date BETWEEN ? AND ?",
+                (today.isoformat(), (today + timedelta(days=LC_DUE["contract"])).isoformat()))]
+        except Exception:
+            conn.rollback()
+        now = utcnow()
+        for kind, emp_id, d, k_id in found:
+            if conn.execute("SELECT id FROM hrm_lc_cases WHERE employee_id=? AND case_type=? AND milestone_date=?",
+                            (emp_id, kind, d)).fetchone():
+                continue
+            cid = conn.execute("INSERT INTO hrm_lc_cases (ref, case_type, employee_id, milestone_date, contract_id, "
+                               "status, created_at, updated_at) VALUES (?,?,?,?,?,'open',?,?)",
+                               (_ref(conn, "hrm_lc_cases", "LC"), kind, emp_id, d, k_id, now, now)).lastrowid
+            out["opened"] += 1
+            e = _emp(conn, emp_id) or {}
+            msg = f"{e.get('employee_code', '')} · {kind} · {d}"
+            mgr_uid = wf._manager_of(conn, emp_id)
+            _bell_user(conn, mgr_uid, "Lifecycle decision due", msg, "/hr/perf/lifecycle", f"hrm:perf:lc:{cid}")
+            for u in _users_with(conn, PM):
+                if u["id"] != mgr_uid and hr_scope(conn, u, emp_id):
+                    _bell_user(conn, u["id"], "Lifecycle decision due", msg, "/hr/perf/lifecycle", f"hrm:perf:lc:{cid}")
+        for r in conn.execute("SELECT c.id, c.employee_id, c.case_type, c.milestone_date, e.employee_code FROM "
+                              "hrm_lc_cases c JOIN prob_employees e ON e.id=c.employee_id WHERE c.status='open' AND "
+                              "c.milestone_date<?", (today.isoformat(),)).fetchall():
+            conn.execute("UPDATE hrm_lc_cases SET status='escalated', escalated_at=?, updated_at=? WHERE id=?",
+                         (now, now, r["id"]))
+            out["escalated"] += 1
+            for u in _users_with(conn, PA):
+                if hr_scope(conn, u, r["employee_id"]):
+                    _bell_user(conn, u["id"], "Lifecycle decision overdue",
+                               f"{r['employee_code']} · {r['case_type']} · {r['milestone_date']}", "/hr/perf/lifecycle",
+                               f"hrm:perf:lcx:{r['id']}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return out
+
+
+def lc_cases(user, open_only=True):
+    conn = get_db()
+    try:
+        sql, params = S.dept_scope_sql(user, "e")
+        return [dict(r) for r in conn.execute(
+            "SELECT c.*, e.employee_code, e.employee_name, e.department, u.full_name AS decided_name FROM hrm_lc_cases c "
+            "JOIN prob_employees e ON e.id=c.employee_id LEFT JOIN users u ON u.id=c.decided_by WHERE " + sql
+            + (" AND c.status IN ('open','escalated')" if open_only else "")
+            + " ORDER BY c.milestone_date, c.id LIMIT 300", params)]
+    finally:
+        conn.close()
+
+
+def lc_decide(case_id, form, user):
+    """HR (hrm_perf_manage, in scope, never about themself) records the milestone decision. The
+    contract itself is renewed or ended on the employee's contracts tab (lane A), probation in
+    the probation module: this is the owner's decision record."""
+    conn = get_db()
+    try:
+        c = conn.execute("SELECT * FROM hrm_lc_cases WHERE id=?", (case_id,)).fetchone()
+        if not c or not can(user, PM) or not hr_scope(conn, user, c["employee_id"]):
+            return False, "hrm.perf.err.not_found"
+        if my_emp(conn, user) == c["employee_id"]:
+            return False, "hrm.perf.err.forbidden"
+        if c["status"] not in ("open", "escalated"):
+            return False, "hrm.perf.err.locked"
+        dec = form.get("decision")
+        if dec not in LC_DECISIONS.get(c["case_type"], ()):
+            return False, "hrm.perf.err.decision"
+        note = _txt(form.get("note"), 1000)
+        if dec in ("terminate", "not_renew") and not note:
+            return False, "hrm.perf.err.reason"
+        now = utcnow()
+        conn.execute("UPDATE hrm_lc_cases SET status='decided', decision=?, note=?, decided_by=?, decided_at=?, "
+                     "updated_at=? WHERE id=?", (dec, note, user["id"], now, now, case_id))
+        S.audit(conn, user, "hrm_perf_lc_decide", f"case {case_id}: {c['case_type']} {dec}")
+        conn.commit()
+        return True, case_id
+    finally:
+        conn.close()
+
+
 def lifecycle_access(conn, user, emp_id):
     return "hr" if hr_scope(conn, user, emp_id) else ("manager" if is_manager_of(conn, user, emp_id) else None)
 
@@ -1306,8 +1651,9 @@ def overview(user):
             "SELECT r.status, COUNT(*) AS n FROM hrm_appr_reviews r JOIN prob_employees e ON e.id=r.employee_id "
             f"JOIN hrm_appr_cycles c ON c.id=r.cycle_id WHERE c.status='open' AND {sql} GROUP BY r.status", params)}
         overdue = conn.execute(
-            "SELECT COUNT(*) AS n FROM hrm_wf_tasks t JOIN hrm_wf_instances i ON i.id=t.instance_id WHERE "
-            "i.process_key=? AND t.status='open' AND t.due_at < ?", (PROCESS, utcnow())).fetchone()["n"]
+            "SELECT COUNT(*) AS n FROM hrm_wf_tasks t JOIN hrm_wf_instances i ON i.id=t.instance_id JOIN "
+            f"prob_employees e ON e.id=i.subject_id WHERE i.process_key=? AND t.status='open' AND t.due_at < ? AND {sql}",
+            [PROCESS, utcnow()] + params).fetchone()["n"]
         pips = conn.execute(f"SELECT COUNT(*) AS n FROM hrm_pips p JOIN prob_employees e ON e.id=p.employee_id "
                             f"WHERE p.status IN ('draft','active') AND {sql}", params).fetchone()["n"]
         open_cycles = [c for c in cycles(conn) if c["status"] in ("draft", "open")]
@@ -1344,8 +1690,15 @@ def work_items(user):
                                   f"e.id=r.employee_id WHERE r.status='appealed' AND {sql} LIMIT 10", params):
                 out.append({"kind": "appeal", "title": r["employee_name"], "url": f"/hr/perf/appraisals/{r['id']}"})
         if can(user, PM):
+            sql, params = S.dept_scope_sql(user, "e")
+            for r in conn.execute("SELECT c.ref, c.milestone_date, e.employee_name FROM hrm_lc_cases c JOIN "
+                                  "prob_employees e ON e.id=c.employee_id WHERE c.status IN ('open','escalated') "
+                                  f"AND {sql} ORDER BY c.milestone_date LIMIT 10", params):
+                out.append({"kind": "lc_case", "title": f"{r['ref']} · {r['employee_name']}", "due": r["milestone_date"],
+                            "url": "/hr/perf/lifecycle"})
             for r in conn.execute("SELECT p.id, p.ref, e.employee_name FROM hrm_pips p JOIN prob_employees e ON "
-                                  "e.id=p.employee_id WHERE p.status='draft' AND p.created_by!=? LIMIT 10", (user["id"],)):
+                                  f"e.id=p.employee_id WHERE p.status='draft' AND p.created_by!=? AND {sql} LIMIT 10",
+                                  [user["id"]] + params):
                 out.append({"kind": "pip_activate", "title": f"{r['ref']} · {r['employee_name']}",
                             "url": f"/hr/perf/pips/{r['id']}"})
     except Exception:
@@ -1372,6 +1725,14 @@ def search_entities(user, q):
             if q in f"{r['ref']} {r['employee_code']} {r['employee_name']}".lower():
                 out.append({"type": "PIP", "name": f"{r['ref']} · {r['employee_name']}", "sub": r["status"],
                             "url": f"/hr/perf/pips/{r['id']}"})
+        like = f"%{q}%"
+        for r in conn.execute("SELECT r.id, r.status, c.name, e.employee_code, e.employee_name FROM hrm_appr_reviews r "
+                              "JOIN prob_employees e ON e.id=r.employee_id JOIN hrm_appr_cycles c ON c.id=r.cycle_id "
+                              f"WHERE {sql} AND r.status!='cancelled' AND (LOWER(e.employee_code) LIKE ? OR "
+                              "LOWER(e.employee_name) LIKE ? OR LOWER(c.name) LIKE ?) ORDER BY r.id DESC LIMIT 10",
+                              params + [like, like, like]):
+            out.append({"type": "appraisal", "name": f"{r['employee_code']} · {r['employee_name']} · {r['name']}",
+                        "sub": r["status"], "url": f"/hr/perf/appraisals/{r['id']}"})
     except Exception:
         conn.rollback()
     finally:
@@ -1387,9 +1748,9 @@ def export_csv(user, f):
     w.writerow(["cycle", "employee_code", "employee_name", "department", "status", "score", "final_rating",
                 "final_label", "ack", "appeal"])
     for r in rows:
-        w.writerow([r["cycle_name"], r["employee_code"], r["employee_name"], r["department"] or "", r["status"],
-                    r["score"] or "", r["final_rating"] or "", r["final_label"] or "", r["ack_kind"] or "",
-                    r["appeal_status"] or ""])
+        w.writerow([_cell(v) for v in (r["cycle_name"], r["employee_code"], r["employee_name"], r["department"] or "",
+                                       r["status"], r["score"] or "", r["final_rating"] or "", r["final_label"] or "",
+                                       r["ack_kind"] or "", r["appeal_status"] or "")])
     conn = get_db()
     try:
         S.audit(conn, user, "hrm_data_export", f"perf appraisals csv: {len(rows)} rows")

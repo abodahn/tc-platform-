@@ -26,6 +26,7 @@ from app.hrm import workflow as wf
 from app.hrm.core import services as S
 from app.hrm.recruit import common as RC
 from app.security import user_has_permission
+from app.services.reports import _cell
 
 LV, LM, LA = "hrm_learn_view", "hrm_learn_manage", "hrm_learn_approve"
 PROCESS = "p7a_training"
@@ -234,8 +235,9 @@ def effective_status(e, on=None):
     return e.get("status")
 
 
-def _valid_cert(conn, course_id, emp_id):
-    t = today().isoformat()
+def _valid_cert(conn, course_id, emp_id, lead=0):
+    """A completed enrolment whose certificate is still valid `lead` days from today."""
+    t = (today() + timedelta(days=lead)).isoformat()
     return conn.execute("SELECT id FROM hrm_enrolments WHERE course_id=? AND employee_id=? AND status='completed' "
                         "AND (cert_expires_on IS NULL OR cert_expires_on>=?)", (course_id, emp_id, t)).fetchone()
 
@@ -245,8 +247,8 @@ def _enrol(conn, course, emp_id, by, source, due=None, **kw):
     if conn.execute("SELECT id FROM hrm_enrolments WHERE course_id=? AND employee_id=? AND status IN "
                     "('assigned','in_progress')", (course["id"], emp_id)).fetchone():
         return None
-    if _valid_cert(conn, course["id"], emp_id) and source != "request":
-        return None
+    if _valid_cert(conn, course["id"], emp_id, EXPIRY_LEAD) and source != "request":
+        return None        # valid beyond the expiry lead: a certificate about to lapse can be renewed
     now = utcnow()
     eid = conn.execute("INSERT INTO hrm_enrolments (course_id, employee_id, status, due_date, source, session_id, "
                        "request_id, need_id, assigned_by, created_at, updated_at) VALUES (?,?,'assigned',?,?,?,?,?,?,?,?)",
@@ -361,10 +363,11 @@ def enrolments_of(conn, emp_id, lang="en"):
     return rows
 
 
-def course_enrolments(conn, cid):
+def course_enrolments(conn, cid, user):
+    sql, params = S.dept_scope_sql(user, "e")
     rows = [dict(r) for r in conn.execute(
         "SELECT n.*, e.employee_code, e.employee_name FROM hrm_enrolments n JOIN prob_employees e ON e.id=n.employee_id "
-        "WHERE n.course_id=? ORDER BY n.id DESC LIMIT 500", (cid,))]
+        f"WHERE n.course_id=? AND {sql} ORDER BY n.id DESC LIMIT 500", [cid] + params)]
     for r in rows:
         r["eff"] = effective_status(r)
     return rows
@@ -386,15 +389,17 @@ def sessions(conn, upcoming_only=False, course_id=None):
         "ON c.id=s.course_id WHERE " + " AND ".join(where) + " ORDER BY s.starts_at DESC LIMIT 300", args)]
 
 
-def get_session(conn, sid):
+def get_session(conn, sid, user=None):
+    """The class; with `user`, only the invitees in that user's department scope."""
     r = conn.execute("SELECT s.*, c.code, c.title_en, c.title_ar, c.title_tr, c.id AS course_id FROM hrm_course_sessions s "
                      "JOIN hrm_courses c ON c.id=s.course_id WHERE s.id=?", (sid,)).fetchone()
     if not r:
         return None
     s = dict(r)
+    sql, params = S.dept_scope_sql(user, "e") if user else ("1=1", [])
     s["invites"] = [dict(i) for i in conn.execute(
         "SELECT i.*, e.employee_code, e.employee_name FROM hrm_course_invites i JOIN prob_employees e ON "
-        "e.id=i.employee_id WHERE i.session_id=? ORDER BY e.employee_code", (sid,))]
+        f"e.id=i.employee_id WHERE i.session_id=? AND {sql} ORDER BY e.employee_code", [sid] + params)]
     st = [i["status"] for i in s["invites"]]
     fb = [i["feedback_rating"] for i in s["invites"] if i["feedback_rating"]]
     att, ab = st.count("attended"), st.count("absent")
@@ -403,7 +408,8 @@ def get_session(conn, sid):
                   "unmarked": sum(1 for x in st if x in ("invited", "confirmed", "waitlisted")),
                   "attendance_rate": (Decimal(att * 100) / Decimal(att + ab)).quantize(Decimal("0.1")) if att + ab else None,
                   "avg_feedback": (Decimal(sum(fb)) / Decimal(len(fb))).quantize(Decimal("0.1")) if fb else None}
-    s["seated"] = att + st.count("confirmed")
+    s["seated"] = conn.execute("SELECT COUNT(*) AS n FROM hrm_course_invites WHERE session_id=? AND status IN "
+                               "('confirmed','attended')", (sid,)).fetchone()["n"]
     return s
 
 
@@ -430,6 +436,7 @@ def session_save(form, user, sid=None):
                 return False, "hrm.learn.err.closed"
             conn.execute("UPDATE hrm_course_sessions SET course_id=?, starts_at=?, ends_at=?, location=?, trainer=?, "
                          "capacity=?, updated_at=? WHERE id=?", vals + (now, sid))
+            _promote(conn, sid, cap)          # more seats: the waitlist moves up
         else:
             sid = conn.execute("INSERT INTO hrm_course_sessions (course_id, starts_at, ends_at, location, trainer, capacity, "
                                "ref, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,'open',?,?,?)",
@@ -520,7 +527,7 @@ def mark(sid, form, user):
         return False, "hrm.learn.err.forbidden"
     conn = get_db()
     try:
-        s = get_session(conn, sid)
+        s = get_session(conn, sid, user)
         if not s:
             return False, "hrm.learn.err.not_found"
         if s["status"] != "open":
@@ -547,7 +554,10 @@ def mark(sid, form, user):
 
 
 def close_register(sid, user):
-    """Unmarked -> absent, register locked; every attendee completes the course."""
+    """Unmarked -> absent, register locked; every attendee completes the course, except: one who
+    already completed it since the class started (no second record), and, on a course with a pass
+    score, every attendee stays in progress until HR records the score. Only a user whose scope
+    covers every invitee may close (it marks and completes them all). Returns (True, completed)."""
     if not can(user, LM):
         return False, "hrm.learn.err.forbidden"
     conn = get_db()
@@ -557,6 +567,8 @@ def close_register(sid, user):
             return False, "hrm.learn.err.not_found"
         if s["status"] != "open":
             return False, "hrm.learn.err.register_closed"
+        if len(get_session(conn, sid, user)["invites"]) != len(s["invites"]):
+            return False, "hrm.learn.err.scope_invites"
         now = utcnow()
         conn.execute("UPDATE hrm_course_invites SET status='absent', marked_by=?, marked_at=? WHERE session_id=? AND "
                      "status IN ('invited','confirmed','waitlisted')", (user["username"], now, sid))
@@ -566,6 +578,10 @@ def close_register(sid, user):
         n = 0
         for i in conn.execute("SELECT employee_id FROM hrm_course_invites WHERE session_id=? AND status='attended'",
                               (sid,)).fetchall():
+            if conn.execute("SELECT id FROM hrm_enrolments WHERE course_id=? AND employee_id=? AND status='completed' "
+                            "AND (session_id=? OR completed_at>=?)", (c["id"], i["employee_id"], sid,
+                                                                       s["starts_at"])).fetchone():
+                continue
             e = conn.execute("SELECT * FROM hrm_enrolments WHERE course_id=? AND employee_id=? AND status IN "
                              "('assigned','in_progress') ORDER BY id LIMIT 1", (c["id"], i["employee_id"])).fetchone()
             if not e:
@@ -573,6 +589,10 @@ def close_register(sid, user):
                                    "assigned_by, created_at, updated_at) VALUES (?,?,'assigned','session',?,?,?,?)",
                                    (c["id"], i["employee_id"], sid, user["username"], now, now)).lastrowid
                 e = conn.execute("SELECT * FROM hrm_enrolments WHERE id=?", (eid,)).fetchone()
+            if c.get("pass_score") is not None:      # the score decides: HR completes it on the course page
+                conn.execute("UPDATE hrm_enrolments SET status='in_progress', session_id=COALESCE(session_id, ?), "
+                             "started_at=COALESCE(started_at, ?), updated_at=? WHERE id=?", (sid, now, now, e["id"]))
+                continue
             _complete(conn, dict(e), c, None, user["username"])
             n += 1
         S.audit(conn, user, "hrm_learn_register_close", f"session {sid}: {n} completed")
@@ -839,12 +859,12 @@ def need_action(nid, action, form, user):
                 return False, "hrm.learn.err.already"
             conn.execute("UPDATE hrm_training_needs SET status='planned', course_id=?, enrolment_id=?, updated_at=? "
                          "WHERE id=?", (c["id"], eid, now, nid))
-        elif action == "dismiss":
+        elif action in ("dismiss", "done"):        # done = met another way (coaching, external course)
             note = _txt(form.get("note"), 1000)
             if not note:
                 return False, "hrm.learn.err.note"
-            conn.execute("UPDATE hrm_training_needs SET status='dismissed', note=?, updated_at=? WHERE id=?",
-                         (note, now, nid))
+            conn.execute("UPDATE hrm_training_needs SET status=?, note=?, updated_at=? WHERE id=?",
+                         ("dismissed" if action == "dismiss" else "done", note, now, nid))
         else:
             return False, "hrm.learn.err.forbidden"
         S.audit(conn, user, "hrm_learn_need_" + action, f"need {nid}")
@@ -895,9 +915,13 @@ def _required_for(reqs, emp):
 
 
 def _pair_status(conn, emp_id, cid, on):
+    return _state_of(conn.execute("SELECT status, cert_expires_on FROM hrm_enrolments WHERE employee_id=? AND "
+                                  "course_id=? AND status!='cancelled' ORDER BY id DESC", (emp_id, cid)).fetchall(), on)
+
+
+def _state_of(rows, on):
+    """compliant / expiring / expired / in_progress / missing from one pair's enrolments (newest first)."""
     soon = (on + timedelta(days=EXPIRY_LEAD)).isoformat()
-    rows = conn.execute("SELECT status, cert_expires_on FROM hrm_enrolments WHERE employee_id=? AND course_id=? AND "
-                        "status!='cancelled' ORDER BY id DESC", (emp_id, cid)).fetchall()
     best = None
     for r in rows:
         if r["status"] == "completed":
@@ -910,7 +934,8 @@ def _pair_status(conn, emp_id, cid, on):
 
 
 def compliance(user, f, limit=400):
-    """Employee x required course matrix in the viewer's scope, with the compliance % (compliant / required)."""
+    """Employee x required course matrix in the viewer's scope, with the compliance % (compliant / required).
+    The % and per-course figures cover everyone in scope; `limit` caps only the rows returned (None = all)."""
     on = today()
     conn = get_db()
     try:
@@ -922,8 +947,15 @@ def compliance(user, f, limit=400):
             args.append(_int(f["dept"]))
         emps = [dict(r) for r in conn.execute("SELECT e.id, e.employee_code, e.employee_name, e.dept_id, e.job_id FROM "
                                               "prob_employees e WHERE " + " AND ".join(where)
-                                              + " ORDER BY e.employee_code LIMIT ?", args + [limit])]
+                                              + " ORDER BY e.employee_code", args)]
         course_ids = sorted({q["course_id"] for q in reqs})
+        hist = {}
+        if course_ids:
+            for r in conn.execute("SELECT n.employee_id, n.course_id, n.status, n.cert_expires_on FROM hrm_enrolments n "
+                                  f"JOIN prob_employees e ON e.id=n.employee_id WHERE {sql} AND n.status!='cancelled' "
+                                  f"AND n.course_id IN ({','.join('?' * len(course_ids))}) ORDER BY n.id DESC",
+                                  list(params) + course_ids):
+                hist.setdefault((r["employee_id"], r["course_id"]), []).append(r)
         cmap = {c["id"]: c for c in (get_course(conn, i) for i in course_ids) if c}
         rows, total, ok = [], 0, 0
         per = {i: [0, 0] for i in course_ids}
@@ -931,13 +963,13 @@ def compliance(user, f, limit=400):
             need = _required_for(reqs, e)
             if not need:
                 continue
-            cells = {cid: _pair_status(conn, e["id"], cid, on) for cid in need}
+            cells = {cid: _state_of(hist.get((e["id"], cid), ()), on) for cid in need}
             n_ok = sum(1 for v in cells.values() if v in ("compliant", "expiring"))
             total, ok = total + len(need), ok + n_ok
             for cid, v in cells.items():
                 per[cid][0] += 1
                 per[cid][1] += 1 if v in ("compliant", "expiring") else 0
-            if f.get("gaps") and n_ok == len(need):
+            if (f.get("gaps") and n_ok == len(need)) or (limit is not None and len(rows) >= limit):
                 continue
             rows.append({**e, "cells": cells, "n_req": len(need), "n_ok": n_ok})
         pct = (Decimal(ok * 100) / Decimal(total)).quantize(Decimal("0.1")) if total else None
@@ -952,7 +984,7 @@ def assign_missing(user, course_id=None):
     """Enrol every in-scope employee who misses (or let lapse) a required course."""
     if not can(user, LM):
         return False, "hrm.learn.err.forbidden"
-    data = compliance(user, {}, limit=5000)
+    data = compliance(user, {}, limit=None)
     conn = get_db()
     try:
         n = 0
@@ -970,13 +1002,14 @@ def assign_missing(user, course_id=None):
 
 
 def compliance_csv(user, f):
-    data = compliance(user, f, limit=5000)
+    data = compliance(user, f, limit=None)
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["employee_code", "employee_name"] + [c["code"] for c in data["courses"]] + ["required", "compliant"])
+    w.writerow(["employee_code", "employee_name"] + [_cell(c["code"]) for c in data["courses"]]
+               + ["required", "compliant"])
     for r in data["rows"]:
-        w.writerow([r["employee_code"], r["employee_name"]] + [r["cells"].get(c["id"], "") for c in data["courses"]]
-                   + [r["n_req"], r["n_ok"]])
+        w.writerow([_cell(r["employee_code"]), _cell(r["employee_name"])]
+                   + [r["cells"].get(c["id"], "") for c in data["courses"]] + [r["n_req"], r["n_ok"]])
     conn = get_db()
     try:
         S.audit(conn, user, "hrm_data_export", f"learning compliance csv: {len(data['rows'])} rows")
@@ -1076,12 +1109,14 @@ def dashboard(user):
                                params + [on.isoformat()]).fetchone()["n"]
         mand = conn.execute(f"SELECT COUNT(*) AS n {base} AND n.status IN ('assigned','in_progress') AND n.course_id IN "
                             "(SELECT id FROM hrm_courses WHERE mandatory=1)", params).fetchone()["n"]
-        reqs = conn.execute("SELECT COUNT(*) AS n FROM hrm_training_requests WHERE status='requested'").fetchone()["n"]
-        needs = conn.execute("SELECT COUNT(*) AS n FROM hrm_training_needs WHERE status='open'").fetchone()["n"]
+        reqs = conn.execute("SELECT COUNT(*) AS n FROM hrm_training_requests q JOIN prob_employees e ON "
+                            f"e.id=q.employee_id WHERE q.status='requested' AND {sql}", params).fetchone()["n"]
+        needs = conn.execute("SELECT COUNT(*) AS n FROM hrm_training_needs q JOIN prob_employees e ON "
+                             f"e.id=q.employee_id WHERE q.status='open' AND {sql}", params).fetchone()["n"]
         upcoming = sessions(conn, upcoming_only=True)[:8]
     finally:
         conn.close()
-    comp = compliance(user, {}, limit=2000)
+    comp = compliance(user, {}, limit=0)
     return {"by": by, "total": total, "done": by.get("completed", 0),
             "rate": (Decimal(by.get("completed", 0) * 100) / Decimal(total)).quantize(Decimal("0.1")) if total else None,
             "exp_soon": exp_soon, "expired": expired, "mandatory_open": mand, "requests": reqs, "needs": needs,
@@ -1128,7 +1163,9 @@ def work_items(user):
                                   "c.id=s.course_id WHERE s.status='open' AND s.starts_at<? LIMIT 5", (utcnow(),)):
                 out.append({"kind": "register", "title": f"{r['ref']} · {r['code']}",
                             "url": f"/hr/learning/sessions/{r['id']}"})
-            n = conn.execute("SELECT COUNT(*) AS n FROM hrm_training_needs WHERE status='open'").fetchone()["n"]
+            sql, params = S.dept_scope_sql(user, "e")
+            n = conn.execute("SELECT COUNT(*) AS n FROM hrm_training_needs q JOIN prob_employees e ON "
+                             f"e.id=q.employee_id WHERE q.status='open' AND {sql}", params).fetchone()["n"]
             if n:
                 out.append({"kind": "needs", "title": str(n), "url": "/hr/learning/needs"})
     except Exception:

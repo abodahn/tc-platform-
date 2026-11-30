@@ -43,6 +43,7 @@
     <div class="field hre-sec"><label for="wk" data-i18n="hrm.learn.f.walkin">Walk-in (attended without an invitation)</label>
       <select id="wk" name="walkin_employee_id"><option value="">—</option>{% for p in people %}<option value="{{ p.id }}">{{ p.employee_code }} · {{ p.employee_name }}</option>{% endfor %}</select></div>
     <p class="muted" style="font-size:13px" data-i18n="hrm.learn.sess.close_hint">Closing the register marks everyone unmarked absent, locks it, and completes the course for each attendee.</p>
+    <p class="muted" style="font-size:13px" data-i18n="hrm.learn.sess.close_score_hint">On a course with a pass score, attendees stay in progress until you record each score on the course page.</p>
     <div class="hre-acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.sess.save_register">Save register</button></div>
     {% endif %}
   </div>
