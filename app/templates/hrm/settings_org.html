@@ -28,6 +28,32 @@
   {% endfor %}
 </nav>
 
+{# ---- lane J: rows imported from employee text still need a code and an Arabic name ---- #}
+{% if missing %}
+<div class="panel mt-4 hrm-org"><div class="panel-head"><h3 data-i18n="hrm.core.org.missing_title">Needs a code or Arabic name</h3><span class="badge-count">{{ missing|length }}</span></div>
+<div class="panel-pad">
+  <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.org.missing_hint">These rows were created automatically from the names typed on employee records, so they only have an English name. Add the code and the Arabic (and Turkish) name here — Arabic screens and letters use them.</p>
+  {% for r in missing %}
+  <form method="post" action="{{ url_for('hrm.settings_org_quick') }}" class="hrm-quick">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="id" value="{{ r.id }}">
+    <b class="hrm-quick-name">{{ r.name_en }}</b>
+    <input name="code" maxlength="30" dir="ltr" value="{{ r.code or '' }}" aria-label="Code" data-i18n-ph="hrm.core.org.code_ph" placeholder="Code">
+    <input name="name_ar" maxlength="120" dir="rtl" lang="ar" value="{{ r.name_ar or '' }}" aria-label="Arabic name" data-i18n-ph="hrm.core.org.ar_ph" placeholder="Arabic name">
+    <input name="name_tr" maxlength="120" value="{{ r.name_tr or '' }}" aria-label="Turkish name" data-i18n-ph="hrm.core.org.tr_ph" placeholder="Turkish name">
+    <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.c.save">Save</button>
+  </form>
+  {% endfor %}
+</div></div>
+<style>
+  .hrm-quick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line-2); }
+  .hrm-quick:last-of-type { border-bottom: 0; }
+  .hrm-quick > input { flex: 1 1 140px; width: auto; }
+  .hrm-quick-name { flex: 1 1 100%; }
+  @media (min-width: 768px) { .hrm-quick-name { flex: 0 1 180px; } }
+</style>
+{% endif %}
+{# ---- end lane J ---- #}
+
 <form class="panel mt-4 hrm-org" method="post" action="{{ url_for('hrm.settings_org') }}">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <input type="hidden" name="kind" value="{{ kind }}">

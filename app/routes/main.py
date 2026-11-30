@@ -1392,6 +1392,14 @@ def search():
                   lambda r: {"type": "onboarding", "name": f"{r['ref']} · {r['employee_name']}", "sub": "Onboarding plan",
                              "url": url_for("hrm_onboard.plan", pid=r["id"])})
         # ---- end lane D ----
+        # ---- HR lane J: positions, issued letters, IT hand-offs, candidate imports, internal vacancies ----
+        if not proc_only:
+            try:
+                from app.hrm.core.search_j import entities as _hrj_entities
+                results.extend(_hrj_entities(conn, user, fuzzy))
+            except Exception:
+                conn.rollback()
+        # ---- end lane J ----
         if user_has_permission(user, "cmp_view"):
             _scan("SELECT id,ref,scheme,site FROM cmp_audits ORDER BY id DESC LIMIT 200",
                   lambda r: f"{r['ref']} {r['scheme']} {r['site'] or ''}",

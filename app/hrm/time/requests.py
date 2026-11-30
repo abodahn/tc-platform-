@@ -188,7 +188,12 @@ def validate(conn, emp, form, on_behalf=False):
             if _overlap(conn, emp["id"], a, b):
                 return None, "overlap"
             if lt["balance_tracked"]:
-                left = L.year_balance(conn, emp["id"], lt["code"], a.year)
+                from app.hrm.time.options import casual_source        # lane J: casual drawn from annual
+                src = casual_source(conn, lt["code"])
+                left = L.year_balance(conn, emp["id"], src, a.year)
+                if src != lt["code"]:        # drawn from annual: the type's own yearly band stays its cap
+                    left = min(left, L.year_balance(conn, emp["id"], lt["code"], a.year)
+                               - drawn_from(conn, emp["id"], lt["code"], src, a.year))
                 if n > left:
                     return None, "insufficient_balance"
                 if b.year != a.year:
@@ -198,6 +203,17 @@ def validate(conn, emp, form, on_behalf=False):
         if E.is_closed(conn, E.period_of(d)):
             return None, "period_closed"
     return out, None
+
+
+def drawn_from(conn, emp_id, leave_type, src, year):
+    """lane J: days of `leave_type` requests held on the `src` balance this year (reversals net)."""
+    ids = {str(r["id"]) for r in conn.execute("SELECT id FROM hrm_time_requests WHERE employee_id=? AND leave_type=?",
+                                              (emp_id, leave_type)).fetchall()}
+    if not ids:
+        return Decimal("0")
+    return -sum((Decimal(r["days"]) for r in conn.execute(
+        "SELECT days, ref FROM hrm_leave_ledger WHERE employee_id=? AND leave_type=? AND year=? AND ref LIKE 'treq:%'",
+        (emp_id, src, int(year))).fetchall() if r["ref"].split(":")[1] in ids), Decimal("0"))
 
 
 # ---- submit / cancel -------------------------------------------------------------------------
@@ -219,7 +235,9 @@ def submit(user, emp, form, on_behalf=False):
         rid = cur.lastrowid
         if v["kind"] == "leave" and v["days"] and conn.execute(
                 "SELECT balance_tracked FROM hrm_leave_types WHERE code=?", (v["leave_type"],)).fetchone()["balance_tracked"]:
-            L.reserve(conn, emp["id"], v["leave_type"], v["days"], v["from_date"], f"treq:{rid}", user.get("username"))
+            from app.hrm.time.options import casual_source        # lane J
+            L.reserve(conn, emp["id"], casual_source(conn, v["leave_type"]), v["days"], v["from_date"], f"treq:{rid}",
+                      user.get("username"))
         if v["exception_id"]:
             conn.execute("UPDATE hrm_att_exceptions SET status='requested', request_id=?, updated_at=? WHERE id=?",
                          (rid, now, v["exception_id"]))
@@ -468,7 +486,8 @@ def revoke(user, rid, reason):
             "SELECT days FROM hrm_leave_ledger WHERE ref=? OR ref LIKE ?", (f"treq:{rid}", f"treq:{rid}:%")).fetchall()),
             Decimal("0"))
         if held > 0:
-            L.entry(conn, r["employee_id"], r["leave_type"], "adjust", held, a, f"treq:{rid}:revoke{L.REVERSE}",
+            L.entry(conn, r["employee_id"], L.held_type(conn, rid, r["leave_type"]), "adjust", held, a,
+                    f"treq:{rid}:revoke{L.REVERSE}",
                     user.get("username"))
         now = utcnow()
         conn.execute("UPDATE hrm_time_requests SET status='cancelled', updated_at=? WHERE id=? AND status='approved'",
@@ -556,7 +575,7 @@ def shorten(user, rid, new_end, reason):
             return "no_change"
         now = utcnow()
         if lt["balance_tracked"]:
-            L.entry(conn, r["employee_id"], r["leave_type"], "adjust", back, a,
+            L.entry(conn, r["employee_id"], L.held_type(conn, rid, r["leave_type"]), "adjust", back, a,
                     f"treq:{rid}:shorten:{new_end.isoformat()}{L.REVERSE}", user.get("username"))
         conn.execute("UPDATE hrm_time_requests SET to_date=?, days=?, updated_at=? WHERE id=?",
                      (new_end.isoformat(), str(new_n), now, rid))

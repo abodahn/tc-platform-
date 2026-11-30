@@ -729,6 +729,14 @@ def create_candidate(form, user, conn=None):
         vals.update({"nid_hash": c.nid_hash(nid), "nid_last4": nid[-4:] if nid else None,
                      "consent_at": now if form.get("consent") else None, "status": "active",
                      "created_by": user.get("username"), "created_at": now, "updated_at": now})
+        # lane J: a former employee keeps the exit's rehire flag; 'blacklisted' blocks the file at once
+        from app.hrm.recruit.extras_j import former_employee_by_nid, rehire_flag
+        fe = former_employee_by_nid(conn, form.get("national_id")) if nid else None
+        if fe:
+            vals["former_employee_id"] = fe
+            rh = rehire_flag(conn, vals) or {}
+            if rh.get("rehire_status") == "blacklisted":
+                vals.update(status="blacklisted", blacklist_reason=f"former employee, exit {rh.get('reference')}")
         cols = ",".join(vals)
         cid = conn.execute(f"INSERT INTO hrm_candidates ({cols}) VALUES ({','.join('?' * len(vals))})",
                            tuple(vals.values())).lastrowid

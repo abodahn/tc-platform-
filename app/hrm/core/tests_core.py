@@ -110,7 +110,8 @@ def _run(app):
         p0.link_user(emp[code], uid[un], U("ta.admin"))
     k.set_salary(c, emp["TA-1"], "basic", "5000.00", "2020-01-15", source="seed", by="test")
     k.set_salary(c, emp["TA-2"], "basic", "5000.00", "2020-01-15", source="seed", by="test")
-    k.leave_entry(c, emp["TA-1"], "annual", "accrual", Decimal("12.5"), "2026-01-01", by="test")
+    # an opening balance (adjust): lane J pro-rates only the exit year's accrual, never a carried balance
+    k.leave_entry(c, emp["TA-1"], "annual", "adjust", Decimal("12.5"), "2026-01-01", by="test")
     c.commit()
 
     def task(un, step, inst_id):
@@ -636,7 +637,8 @@ def _run(app):
     act("ta.pers", "update_record", i5)
     sw = S.lifecycle_sweep()
     check("P2.4 the background pass applies due changes + contract sweep", set(sw) == {"changes_applied",
-                                                                                     "contracts_expired", "reminded"}, sw)
+                                                                                     "contracts_expired", "reminded",
+                                                                                     "docs_expiring"}, sw)   # lane J
     for p in ("/hr/changes", f"/hr/changes/{cid}", f"/hr/changes/new?employee_id={emp['TA-2']}"):
         check(f"P2.4 page renders: {p}", pers.get(p).status_code == 200, pers.get(p).status_code)
     check("P2.4 a manager's new-change page lists only the team", "TA-3" not in mgr.get("/hr/changes/new").get_data(as_text=True))
@@ -688,9 +690,10 @@ def _run(app):
                                                                     "assets": "cleared", "finance": "cleared", "hr": "cleared"}, items)
     check("P2.5 notice not served -> notice deduction step", open_steps(ix) == ["notice_deduction"], open_steps(ix))
     s = X.settlement(c, one("SELECT * FROM hrm_exits WHERE id=?", (xid,)))
-    check("P2.5 settlement is a BLOCKED placeholder with the known days (leave 12.5)", s["source"] == "placeholder"
-          and all(l["amount"] is None for l in s["lines"]) and Decimal(s["leave_days"]) == Decimal("12.5")
-          and s["notice"]["short"] is None, s)
+    check("P2.5 settlement is BLOCKED with the known days (leave 12.5) while the rules are unconfirmed",
+          s["source"] in ("placeholder", "engine") and not s.get("complete")
+          and all(l["amount"] is None for l in s["lines"] if l["code"] not in ("advances",))
+          and Decimal(s["leave_days"]) == Decimal("12.5") and s["notice"]["short"] is None, s)
     act("ta.fin", "notice_deduction", ix)
     act("ta.fin", "settlement", ix)
     check("P2.5 settlement stored on the exit", one("SELECT settlement_json FROM hrm_exits WHERE id=?", (xid,))["settlement_json"])
@@ -703,9 +706,18 @@ def _run(app):
     html = pers.get(f"/hr/exits/{xid}").get_data(as_text=True)
     check("P2.5 the revoked panel is rendered, translated (no raw True/False)", "hrm.exit.rv.removed" in html
           and ">True<" not in html)
+    # lane J: the HR Manager cannot approve a settlement whose formula is still BLOCKED
+    check("P2.5 HR manager approval refused while a settlement rule is BLOCKED",
+          act("ta.hrm", "hr_manager", ix).get("error") == "hrm.exit.err.rules_blocked")
     check("P2.5 HR manager reject -> back to settlement", act("ta.hrm", "hr_manager", ix, "reject", "recheck")["ok"]
           and open_steps(ix) == ["settlement"])
+    for key, val in (("p25_rules_status", "confirmed"), ("p25_notice_days", "30"), ("p25_daily_divisor", "30"),
+                     ("p25_rate_base", "basic"), ("p25_eos_bands_resignation", "0:0.5;5:1")):     # synthetic
+        c.execute("UPDATE hrm_settings SET value=? WHERE key=?", (val, key))
+    c.commit()
     act("ta.fin", "settlement", ix)
+    check("P2.5 once confirmed the engine settlement is complete with a total",
+          '"complete": true' in one("SELECT settlement_json FROM hrm_exits WHERE id=?", (xid,))["settlement_json"])
     act("ta.pers", "assets_access", ix)
     check("P2.5 a second pass keeps what was really revoked", '"fingerprint": true' in
           one("SELECT revoked_json FROM hrm_exits WHERE id=?", (xid,))["revoked_json"])
@@ -738,6 +750,7 @@ def _run(app):
           and (U("ta.e1")["session_epoch"] or 0) >= 1)
     check("P2.5 completion: live contract ended", all(x["status"] != "active" for x in S.contracts_of(c, emp["TA-1"])))
     # notice served path + lwd in the future veto + confirmed notice rule
+    c.execute("UPDATE hrm_settings SET value='blocked' WHERE key='p25_rules_status'")    # lane J: back to BLOCKED
     c.execute("UPDATE hrm_settings SET value='30' WHERE key='p25_notice_days'")
     c.commit()
     fut = (today + timedelta(days=12)).isoformat()
@@ -830,8 +843,16 @@ def _run(app):
     hrm.post("/hr/settings/lifecycle", data={"_csrf": "tok", "p24_fm_threshold_pct": "12.5", "p25_notice_days": "45",
                                              "p25_notice_effective_from": "2026-12-01", "contract_reminder_days": "45",
                                              "confirm": "1"})
+    check("rules: the last editor cannot confirm (lane J two-person rule)", wf._settings()["p25_rules_status"] == "blocked")
+    admin.post("/hr/settings/lifecycle", data={"_csrf": "tok", "p24_fm_threshold_pct": "12.5", "p25_notice_days": "45",
+                                               "p25_notice_effective_from": "2026-12-01", "contract_reminder_days": "45",
+                                               "confirm": "1"})
+    check("rules: hr_admin (no HR approval right) cannot confirm", wf._settings()["p25_rules_status"] == "blocked")
+    client("ta.hrm2").post("/hr/settings/lifecycle", data={"_csrf": "tok", "p24_fm_threshold_pct": "12.5", "p25_notice_days": "45",
+                                                          "p25_notice_effective_from": "2026-12-01", "contract_reminder_days": "45",
+                                                          "confirm": "1"})
     check("rules: confirming is named and dated", wf._settings()["p25_rules_status"] == "confirmed"
-          and "ta.hrm" in wf._settings()["p25_rules_confirmed_by"])
+          and "ta.hrm2" in wf._settings()["p25_rules_confirmed_by"])
     hrm.post("/hr/settings/lifecycle", data={"_csrf": "tok", "p24_fm_threshold_pct": "12.5", "p25_notice_days": "45",
                                              "p25_notice_effective_from": "2027-01-01", "contract_reminder_days": "45"})
     check("rules: editing only the effective date puts the rule back to BLOCKED", wf._settings()["p25_rules_status"] == "blocked")

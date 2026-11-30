@@ -530,6 +530,8 @@ def surveys(conn, pid):
 
 def add_survey(pid, form, user):
     who, score = form.get("respondent"), c.int_in(form.get("score"), 1, 5)
+    from app.hrm.recruit.extras_j import survey_parts          # lane J: milestone + 1-5 answers
+    score, milestone, answers = survey_parts(form, score)
     if who not in RESPONDENTS or score is None:
         return False, "bad_score"
     conn = get_db()
@@ -541,9 +543,10 @@ def add_survey(pid, form, user):
                "buddy": p["buddy_user_id"]}[who]
         if not (c.can(user, c.OM) or user["id"] == own):
             return False, "forbidden"
-        conn.execute("INSERT INTO hrm_onb_surveys (plan_id, respondent, score, comment, by_user, created_at) "
-                     "VALUES (?,?,?,?,?,?)", (pid, who, score, c.text(form.get("comment"), 2000), user.get("username"),
-                                              utcnow()))
+        conn.execute("INSERT INTO hrm_onb_surveys (plan_id, respondent, score, comment, by_user, created_at, "
+                     "milestone, answers_json) VALUES (?,?,?,?,?,?,?,?)",
+                     (pid, who, score, c.text(form.get("comment"), 2000), user.get("username"), utcnow(),
+                      milestone, answers))
         conn.commit()
     finally:
         conn.close()
@@ -887,6 +890,8 @@ def work_items(user):
         for t in my_tasks(conn, user)[:8]:
             out.append({"kind": "onboarding_task", "title": f"{t['employee_name']} · {t['title_en']}",
                         "due": t["due_date"], "url": f"/hr/onboarding/plans/{t['plan_id']}"})
+        from app.hrm.recruit.extras_j import it_work_items      # lane J: IT equipment hand-offs
+        out += it_work_items(conn, user)
     except Exception:
         conn.rollback()
     finally:

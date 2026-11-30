@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Pay-group access{% endblock %}
+{% set back_parent = url_for('hrm_pay.payroll_index') %}
+{% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
+{% block content %}
+{% set h_key, h_text, s_key, s_text = 'hrm.pay.sc.title', 'Pay-group access', 'hrm.pay.sc.sub', 'Limit a payroll user to some pay groups. A user with no line here sees every group. A limited user sees only those employees on runs, payslips, adjustments, advances and penalties, and cannot open the bank, GL, register or statutory files, which cover every group.' %}
+{% include "hrm/payroll/_head_block.html" %}
+{% include "hrm/payroll/_tabs.html" %}
+<div class="pay-stack">
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.sc.add">Limit a user</h3></div>
+  <div class="panel-pad">
+    <form class="pay-form" method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field"><span data-i18n="hrm.pay.sc.user">Payroll user</span>
+        <select name="user_id" required>{% for s in staff %}<option value="{{ s.id }}">{{ s.username }}{% if s.full_name %} · {{ s.full_name }}{% endif %}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.pay.sc.group">Pay group</span>
+        <input name="pay_group" list="pay-groups" maxlength="60" required>
+        <datalist id="pay-groups">{% for g in groups %}<option value="{{ g }}">{% endfor %}</datalist></label>
+      <button class="btn btn-primary" data-i18n="hrm.pay.sc.save">Add</button>
+    </form>
+    <p class="muted" style="font-size:13px" data-i18n="hrm.pay.sc.self">You cannot change your own access.</p>
+  </div>
+</div>
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.sc.list">Limited users</h3></div>
+  <div class="panel-pad">
+    {% for r in rows %}
+    <div style="display:flex;justify-content:space-between;gap:10px;min-height:40px;align-items:center;border-bottom:1px solid var(--line-2)">
+      <span><b>{{ r.username }}</b> · <span class="tag">{{ r.pay_group }}</span> <span class="muted">{{ r.created_by }} {{ r.created_at|lt }}</span></span>
+      <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="remove" value="{{ r.id }}">
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.pay.sc.remove">Remove</button></form>
+    </div>
+    {% else %}<div class="muted" data-i18n="hrm.pay.sc.none">Nobody is limited: every payroll user sees every pay group.</div>{% endfor %}
+  </div>
+</div>
+</div>
+{% endblock %}

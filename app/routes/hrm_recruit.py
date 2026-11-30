@@ -185,7 +185,9 @@ def requisition_new():
         _done(ok, val, "hrm.rec.msg.submitted")
         if ok:
             return redirect(url_for("hrm_recruit.requisition", rid=val))
-    return render_template("hrm/recruit/requisition_new.html", form=request.form, budget=rs.BUDGET,
+    # lane J: GET ?dept_id=&job_id=&headcount= prefills from /hr/positions (vacancy -> requisition)
+    return render_template("hrm/recruit/requisition_new.html",
+                           form=request.form if request.method == "POST" else request.args, budget=rs.BUDGET,
                            priorities=rs.PRIORITIES, etypes=rs.EMPLOYMENT_TYPES, active="hrm_rec", **lk)
 
 
@@ -404,6 +406,7 @@ def candidates():
 @permission_required(RV)
 def candidate(cid):
     user = _u()
+    _j_not_own_file(cid, user)                   # lane J: nobody opens or edits their own candidate file
     if request.method == "POST":
         if not c.can(user, RM):
             abort(403)
@@ -414,7 +417,9 @@ def candidate(cid):
         k = rs.get_candidate(conn, cid)
         if not k:
             abort(404)
-        data = {"k": k, "x": rs.candidate_extras(conn, cid), "el": rs.eligibility(conn, k),
+        from app.hrm.recruit.extras_j import rehire_flag             # lane J: the exit's rehire flag
+        data = {"rehire": rehire_flag(conn, k) if c.can(user, "hrm_sensitive_view") else None,
+                "k": k, "x": rs.candidate_extras(conn, cid), "el": rs.eligibility(conn, k),
                 "pools": rs.pools(conn), "comps": rs.competencies(conn, True),
                 "vacs": [v for v in rs.list_vacancies(conn) if v["status"] in rs.VAC_LIVE]}
     finally:
@@ -422,11 +427,23 @@ def candidate(cid):
     return render_template("hrm/recruit/candidate.html", doc_types=rs.DOC_TYPES, active="hrm_rec", **data)
 
 
+def _j_not_own_file(cid, user):
+    """lane J: an internal applicant holding a recruitment role never sees their own file (404)."""
+    from app.hrm.recruit.extras_j import is_own_file
+    conn = get_db()
+    try:
+        if is_own_file(conn, user, rs.get_candidate(conn, cid)):
+            abort(404)
+    finally:
+        conn.close()
+
+
 @bp.route("/candidates/<int:cid>/<what>", methods=["POST"])
 @login_required
 @permission_required(RM)
 def candidate_post(cid, what):
     user, f = _u(), request.form
+    _j_not_own_file(cid, user)
     if what == "status":
         _done(*rs.candidate_set_status(cid, user, f.get("status"), f.get("reason")))
     elif what == "doc":
@@ -827,3 +844,91 @@ def competencies():
     edit = next((r for r in rows if r["id"] == request.args.get("edit", type=int)), None)
     return render_template("hrm/recruit/competencies.html", rows=rows, edit=edit, cats=rs.COMP_CATEGORIES,
                            active="hrm_rec")
+
+
+# =============================================================================================
+# HR lane J — batch candidate import (staged + preview), candidate files, Arabic offer letter
+# =============================================================================================
+import io as _io                                   # noqa: E402
+
+from flask import send_file                        # noqa: E402
+
+from app.hrm.recruit import extras_j as xj         # noqa: E402
+
+
+@bp.route("/candidates/import", methods=["GET", "POST"])
+@login_required
+@permission_required(RM)
+def candidate_import():
+    if request.method == "POST":
+        ok, val = xj.stage_import(request.files.get("file"), _u())
+        if ok:
+            return redirect(url_for("hrm_recruit.candidate_import_view", imp_id=val))
+        _done(ok, val)
+        return redirect(url_for("hrm_recruit.candidate_import"))
+    conn = get_db()
+    try:
+        recent = xj.recent_imports(conn)
+    finally:
+        conn.close()
+    return render_template("hrm/recruit/import.html", imp=None, recent=recent, fields=xj.IMPORT_FIELDS,
+                           max_rows=xj.IMPORT_MAX_ROWS, active="hrm_rec")
+
+
+@bp.route("/candidates/import/<int:imp_id>")
+@login_required
+@permission_required(RM)
+def candidate_import_view(imp_id):
+    conn = get_db()
+    try:
+        imp = xj.get_import(conn, imp_id)
+    finally:
+        conn.close()
+    if not imp:
+        abort(404)
+    return render_template("hrm/recruit/import.html", imp=imp, recent=[], fields=xj.IMPORT_FIELDS,
+                           max_rows=xj.IMPORT_MAX_ROWS, active="hrm_rec")
+
+
+@bp.route("/candidates/import/<int:imp_id>/apply", methods=["POST"])
+@login_required
+@permission_required(RM)
+def candidate_import_apply(imp_id):
+    _done(*xj.apply_import(imp_id, _u()), ok_msg="hrm.rec.imp.msg_applied")
+    return redirect(url_for("hrm_recruit.candidate_import_view", imp_id=imp_id))
+
+
+@bp.route("/candidates/<int:cid>/files", methods=["POST"])
+@login_required
+@permission_required(RM)
+def candidate_file_upload(cid):
+    _done(*xj.upload_doc(cid, request.form, request.files.get("file"), _u()))
+    return redirect(url_for("hrm_recruit.candidate", cid=cid))
+
+
+@bp.route("/candidates/<int:cid>/files/<int:did>")
+@login_required
+@permission_required(RV)
+def candidate_file(cid, did):
+    got = xj.doc_file(cid, did, _u())
+    if not got:
+        abort(404)
+    name, mime, raw = got
+    resp = send_file(_io.BytesIO(raw), mimetype=mime, as_attachment=True, download_name=name)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "private, no-store"
+    return resp
+
+
+@bp.route("/offers/<int:oid>/letter.pdf")
+@login_required
+@permission_required(RV)
+def offer_letter(oid):
+    pdf, err = xj.offer_letter(oid, _u())
+    if err:
+        abort(404 if err in ("not_found", "bad_state") else 403)
+    resp = send_file(_io.BytesIO(pdf), mimetype="application/pdf", as_attachment=True,
+                     download_name=f"offer-{oid}.pdf")
+    resp.headers["Cache-Control"] = "private, no-store"
+    return resp
+# ---- end lane J ----

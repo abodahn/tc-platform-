@@ -17,6 +17,45 @@
 </div></div>
 {% endif %}
 
+{# ---- lane J: the leaver's hand-over list and own exit survey ---- #}
+{% if self_service and open_exit %}
+{% if open_exit.kt %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.exit.kt.title">Knowledge transfer</h3></div><div class="panel-pad">
+  {% for t in open_exit.kt %}<div class="flex gap center wrap" style="min-height:40px;justify-content:space-between">
+    <span><b>{{ t.item }}</b>{% if t.receiver %} → {{ t.receiver }}{% endif %}{% if t.due_date %} <span class="muted">({{ t.due_date }})</span>{% endif %}</span>
+    {{ ui.status('hrm.exit.kt.st.', t.status) }}</div>{% endfor %}
+</div></div>
+{% endif %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.exit.sv.my_title">Your exit survey</h3><span class="tag" data-i18n="hrm.exit.iv.confidential">Confidential</span></div>
+<div class="panel-pad">
+  {% if open_exit.survey_done %}
+  <p style="margin:0" data-i18n="hrm.exit.msg.survey_thanks">Thank you. Your answers were saved.</p>
+  {% else %}
+  <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.exit.sv.intro">Optional, and only HR sees your answers (never your manager). Results are only reported in groups.</p>
+  <form method="post" action="{{ url_for('hrm_exit.me_exit_survey') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {% for q in questions %}
+    <fieldset class="field" style="border:0;padding:0;margin:0 0 12px">
+      <legend data-i18n="hrm.exit.sv.{{ q }}">{{ q }}</legend>
+      <div class="flex gap wrap">{% for v in range(1, 6) %}
+        <label class="chk" style="min-width:56px"><input type="radio" name="{{ q }}" value="{{ v }}" required> {{ v }}</label>{% endfor %}</div>
+      <div class="muted" style="font-size:13px" data-i18n="hrm.exit.sv.scale">1 = very poor · 5 = very good</div>
+    </fieldset>
+    {% endfor %}
+    <div class="grid cols-2">
+      <div class="field"><label for="sv_reason" data-i18n="hrm.exit.iv.reason">Main reason</label><select id="sv_reason" name="reason_code"><option value="">—</option>
+        {% for r in reasons %}<option value="{{ r }}" data-i18n="hrm.exit.r.{{ r }}">{{ r }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="sv_rec" data-i18n="hrm.exit.sv.recommend">Would recommend us</label><select id="sv_rec" name="recommend"><option value="">—</option>
+        {% for r in recommend %}<option value="{{ r }}" data-i18n="hrm.exit.rj.{{ r }}">{{ r }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="field mt-4"><label for="sv_c" data-i18n="hrm.exit.iv.comment">Comment</label><textarea id="sv_c" name="comment" maxlength="1500"></textarea></div>
+    <button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.exit.sv.submit">Send my answers</button>
+  </form>
+  {% endif %}
+</div></div>
+{% endif %}
+{# ---- end lane J ---- #}
+
 {% if not (self_service and mine and mine[0].status in ('in_progress', 'approved')) %}
 <form method="post" class="panel mt-4">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">

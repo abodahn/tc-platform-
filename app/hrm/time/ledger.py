@@ -21,6 +21,11 @@ def today_year():
     return today().year
 
 
+def _cairo_today():
+    from .engine import today
+    return today()
+
+
 def year_balance(conn, emp, lt, year):
     """Days left in the leave year (Decimal): reservations included, carry-over is explicit."""
     rows = conn.execute("SELECT days FROM hrm_leave_ledger WHERE employee_id=? AND leave_type=? AND year=?",
@@ -101,9 +106,18 @@ def _hire(e):
     return None
 
 
-def entitlement(rules, e, year):
+def held_type(conn, rid, default):
+    """lane J: the balance a request really reserved (casual may be held on 'annual')."""
+    r = conn.execute("SELECT leave_type FROM hrm_leave_ledger WHERE ref=? AND entry_kind='taken' ORDER BY id LIMIT 1",
+                     (f"treq:{rid}",)).fetchone()
+    return r["leave_type"] if r else default
+
+
+def entitlement(rules, e, year, opts=None, as_of=None):
     """(days Decimal | None, rule) from CONFIRMED rules only: the narrowest service band in force
-    on the year's start (or the hire date, if later). None = nothing confirmed applies."""
+    on the year's start (or the hire date, if later). None = nothing confirmed applies.
+    lane J: a rule with an employment_type applies only to that contract type (and wins over a
+    general one); `opts` (options.active) adds the first-year, age-50 and pro-rata rules."""
     on = date(int(year), 1, 1)
     hire = _hire(e)
     if hire and hire > on:
@@ -113,11 +127,19 @@ def entitlement(rules, e, year):
           and r["effective_from"] <= on.isoformat()
           and (not r["effective_to"] or r["effective_to"] >= on.isoformat())
           and int(r["min_service_months"] or 0) <= months
-          and (r["max_service_months"] is None or int(r["max_service_months"]) > months)]
+          and (r["max_service_months"] is None or int(r["max_service_months"]) > months)
+          and (not r.get("employment_type") or r.get("employment_type") == e.get("contract_type"))]
     if not ok:
         return None, None
-    r = max(ok, key=lambda r: int(r["min_service_months"] or 0))
-    return k.days(r["days"]), r
+    r = max(ok, key=lambda r: (1 if r.get("employment_type") else 0, int(r["min_service_months"] or 0)))
+    if not opts:
+        return k.days(r["days"]), r
+    from app.hrm.time.options import adjust_entitlement
+    try:
+        birth = date.fromisoformat((e.get("birth_date") or "")[:10])
+    except ValueError:
+        birth = None
+    return adjust_entitlement(k.days(r["days"]), opts, year, hire, birth, as_of), r
 
 
 def accrual_run(conn, year, dry_run=True, employee_ids=None, by=None):
@@ -130,7 +152,10 @@ def accrual_run(conn, year, dry_run=True, employee_ids=None, by=None):
     rules = {}
     for r in conn.execute("SELECT * FROM hrm_leave_rules").fetchall():
         rules.setdefault(r["leave_type"], []).append(dict(r))
-    sql = ("SELECT id, employee_code, employee_name, hire_date, joining_date FROM prob_employees "
+    from app.hrm.time.options import active as _opts        # lane J
+    opts = _opts(conn)
+    sql = ("SELECT id, employee_code, employee_name, hire_date, joining_date, birth_date, contract_type "
+           "FROM prob_employees "
            "WHERE COALESCE(is_deleted,0)=0 AND COALESCE(active,1)=1 "
            "AND COALESCE(employment_status,'active') NOT IN ('exited','draft')")
     emps = [dict(r) for r in conn.execute(sql + " ORDER BY employee_code").fetchall()]
@@ -141,7 +166,8 @@ def accrual_run(conn, year, dry_run=True, employee_ids=None, by=None):
            "days": Decimal("0.000"), "lines": []}
     for e in emps:
         for code in types:
-            want, rule = entitlement(rules.get(code, []), e, year)
+            want, rule = entitlement(rules.get(code, []), e, year, opts if code == "annual" else None,
+                                     as_of=_cairo_today())
             if want is None:
                 out["no_rule"] += 1
                 continue

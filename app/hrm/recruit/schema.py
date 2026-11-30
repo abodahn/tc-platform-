@@ -238,7 +238,8 @@ SETTINGS = {"rec_min_age_years": "18", "rec_min_age_confirmed": "0"}
 
 # additive columns (existing databases get them by ALTER; never dropped)
 COLUMNS = (("hrm_offers", "override_reason", "TEXT"), ("hrm_offers", "override_scope", "TEXT"),
-           ("hrm_offers", "override_by_user_id", "INTEGER"), ("hrm_offers", "override_at", "TEXT"))
+           ("hrm_offers", "override_by_user_id", "INTEGER"), ("hrm_offers", "override_at", "TEXT"),
+           ("hrm_candidates", "former_employee_id", "INTEGER"))     # lane J: exit rehire flag link
 
 
 def add_columns(conn, cols):

@@ -2,7 +2,7 @@
 {% import "hrm/core/_ui.html" as ui with context %}
 {% block title %}Directory{% endblock %}
 {% set back_parent = url_for('hrm_core.me') %}
-{% block head %}{{ ui.style() }}{% endblock %}
+{% block head %}{{ ui.style() }}{% include "hrm/core/_j_style.html" %}{% endblock %}
 {% block content %}
 <div class="hra">
 <div class="page-head"><div>
@@ -17,15 +17,21 @@
   <div><button class="btn btn-primary btn-sm" style="width:100%" data-i18n="hrm.core.c.search">Search</button></div>
 </form>
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.core.emp.results">Results</h3><span class="badge-count">{{ total }}</span></div><div class="panel-pad">
-  <table class="tbl tbl-stack">
-    <thead><tr><th data-i18n="hrm.core.c.name">Name</th><th data-i18n="hrm.core.c.code">Code</th><th data-i18n="hrm.core.c.department">Department</th><th data-i18n="hrm.core.c.section">Section</th><th data-i18n="hrm.core.c.job">Job</th><th data-i18n="hrm.core.f.location">Location</th></tr></thead>
-    <tbody>
-    {% for r in rows %}
-      <tr><td><b>{% if can_open %}<a href="{{ url_for('hrm_core.employee', emp_id=r.id) }}">{{ r.display_name }}</a>{% else %}{{ r.display_name }}{% endif %}</b></td>
-        <td dir="ltr">{{ r.employee_code }}</td><td>{{ r.dept or '—' }}</td><td>{{ r.sect or '—' }}</td><td>{{ r.job or '—' }}</td><td>{{ r.loc or '—' }}</td></tr>
-    {% else %}<tr><td colspan="6" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.c.no_match">Nothing matches.</td></tr>{% endfor %}
-    </tbody>
-  </table>
+  {# lane J: photo cards (the photo route re-checks who may see it) #}
+  <div class="hrj-cards">
+  {% for r in rows %}
+    <div class="hrj-card">
+      {% if r.id in photos %}<img class="hrj-avatar" src="{{ url_for('hrm_core.employee_photo', emp_id=r.id) }}" alt="" loading="lazy" width="56" height="56">
+      {% else %}<span class="hrj-avatar hrj-initials" aria-hidden="true">{{ (r.display_name or '?')[:1] }}</span>{% endif %}
+      <div class="who">
+        <b>{% if can_open %}<a href="{{ url_for('hrm_core.employee', emp_id=r.id) }}">{{ r.display_name }}</a>{% else %}{{ r.display_name }}{% endif %}</b>
+        <div class="muted"><span dir="ltr">{{ r.employee_code }}</span>{% if r.job %} · {{ r.job }}{% endif %}</div>
+        <div class="muted">{{ r.dept or '—' }}{% if r.sect %} · {{ r.sect }}{% endif %}{% if r.loc %} · {{ r.loc }}{% endif %}</div>
+        {% if can_vcard %}<a class="btn btn-ghost btn-sm mt-4" href="{{ url_for('hrm_core.directory_vcard', emp_id=r.id) }}" data-i18n="hrm.core.dir.vcard">Save contact (.vcf)</a>{% endif %}
+      </div>
+    </div>
+  {% else %}<p class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.c.no_match">Nothing matches.</p>{% endfor %}
+  </div>
   {% if total > size %}
   <div class="flex gap center wrap mt-4" style="justify-content:space-between">
     {% if page > 1 %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.directory', q=q, dept=f_dept, page=page - 1) }}" data-i18n="hrm.core.c.prev">Previous</a>{% else %}<span></span>{% endif %}

@@ -65,8 +65,10 @@ def me_exit():
                                               "ORDER BY id DESC", (me,))]
     finally:
         conn.close()
+    from app.hrm.exit import extras as XE        # lane J: the leaver's survey + hand-over list
     return render_template("hrm/exit/new.html", choices=[], kinds=("resignation",), form=request.form, pre=None,
-                           rule=X.notice_rule(), self_service=True, mine=mine, active="hrm_me")
+                           rule=X.notice_rule(), self_service=True, mine=mine, open_exit=XE.my_open_exit(user),
+                           questions=XE.QUESTIONS, reasons=X.REASONS, recommend=XE.RECOMMEND, active="hrm_me")
 
 
 @bp.route("/exits/<int:xid>")
@@ -76,9 +78,76 @@ def exit_detail(xid):
     x = X.detail(user, xid, lang(user))
     if not x:
         abort(404)
+    # ---- lane J: asset returns, hand-over, survey, rehire flag, experience certificate ----
+    from app.hrm.exit import extras as XE
+    conn = get_db()
+    try:
+        xr = XE._exit(conn, xid)
+        j = dict(XE.lists(conn, xid), can_assets=XE.can_assets(conn, user, xr), can_kt=XE.can_kt(conn, user, xr),
+                 survey=XE.survey_for(conn, user, xr), can_rehire=XE.can_rehire_flag(user) and not x["is_self"],
+                 rehire=xr, can_cert=xr["status"] == "completed" and user_has_permission(user, _VIEW) and not x["is_self"])
+    finally:
+        conn.close()
     return render_template("hrm/exit/detail.html", x=x, panel=wf_panel(user, x["wf_instance_id"]),
                            reasons=X.REASONS, rejoin=X.REJOIN, can_manage=X.can_cancel(user) and not x["revoked"],
-                           active="hrm_exits")
+                           j=j, asset_st=XE.ASSET_STATUSES, kt_st=XE.KT_STATUSES, rehire_st=XE.REHIRE,
+                           questions=XE.QUESTIONS, active="hrm_exits")
+
+
+@bp.route("/exits/<int:xid>/assets", methods=["POST"])
+@bp.route("/exits/<int:xid>/assets/<int:aid>", methods=["POST"])
+@login_required
+def exit_asset(xid, aid=None):
+    from app.hrm.exit import extras as XE
+    u = current_user()
+    err = XE.asset_set(xid, aid, u, request.form.get("status"), request.form.get("note")) if aid else         XE.asset_add(xid, u, request.form)
+    flash(err or "hrm.msg.saved", "error" if err else "success")
+    return redirect(url_for("hrm_exit.exit_detail", xid=xid) + "#assets")
+
+
+@bp.route("/exits/<int:xid>/kt", methods=["POST"])
+@bp.route("/exits/<int:xid>/kt/<int:kid>", methods=["POST"])
+@login_required
+def exit_kt(xid, kid=None):
+    from app.hrm.exit import extras as XE
+    u = current_user()
+    err = XE.kt_set(xid, kid, u, request.form.get("status")) if kid else XE.kt_add(xid, u, request.form)
+    flash(err or "hrm.msg.saved", "error" if err else "success")
+    return redirect(url_for("hrm_exit.exit_detail", xid=xid) + "#kt")
+
+
+@bp.route("/exits/<int:xid>/rehire", methods=["POST"])
+@login_required
+@permission_required("hrm_exit_manage")
+def exit_rehire(xid):
+    from app.hrm.exit import extras as XE
+    err = XE.set_rehire(xid, current_user(), request.form.get("rehire_status"), request.form.get("note"))
+    flash(err or "hrm.msg.saved", "error" if err else "success")
+    return redirect(url_for("hrm_exit.exit_detail", xid=xid))
+
+
+@bp.route("/exits/<int:xid>/experience.pdf")
+@login_required
+@permission_required(*_VIEW)
+def exit_experience(xid):
+    from flask import Response
+    from app.hrm.exit import extras as XE
+    got = XE.experience_pdf(xid, current_user(), lang(current_user()))
+    if not got:
+        abort(404)
+    pdf, code = got
+    return Response(pdf, mimetype="application/pdf", headers={
+        "Content-Disposition": f'inline; filename="experience-{code}.pdf"', "Cache-Control": "private, no-store"})
+
+
+@bp.route("/me/exit/survey", methods=["POST"])
+@login_required
+def me_exit_survey():
+    from app.hrm.exit import extras as XE
+    err = XE.submit_survey(current_user(), request.form)
+    flash(err or "hrm.exit.msg.survey_thanks", "error" if err else "success")
+    return redirect(url_for("hrm_exit.me_exit"))
+    # ---- end lane J ----
 
 
 @bp.route("/exits/<int:xid>/lwd", methods=["POST"])
@@ -115,4 +184,6 @@ def insights():
     user = current_user()
     if not user_has_permission(user, _VIEW):
         abort(403)
-    return render_template("hrm/exit/insights.html", d=X.insights(user, lang(user)), active="hrm_exits")
+    from app.hrm.exit import extras as XE        # lane J: aggregated, suppressed below 3 answers
+    return render_template("hrm/exit/insights.html", d=X.insights(user, lang(user)), sv=XE.survey_insights(),
+                           questions=XE.QUESTIONS, active="hrm_exits")

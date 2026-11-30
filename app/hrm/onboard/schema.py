@@ -149,6 +149,10 @@ def create_and_seed(conn):
     conn.executescript(SCHEMA)
     conn.commit()
     add_columns(conn, (("prob_appeals", "waived", "INTEGER DEFAULT 0"),))   # 'no appeal' recorded by HR
+    # ---- HR lane J: import staging, candidate files, survey answers, IT hand-offs ----
+    from app.hrm.recruit.extras_j import create as _j_create
+    _j_create(conn)
+    # ---- end lane J ----
     now = utcnow()
     try:
         if not conn.execute("SELECT id FROM hrm_onb_templates WHERE code='STD'").fetchone():

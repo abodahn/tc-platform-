@@ -60,11 +60,13 @@ def match_score(conn, cand_id, job_id):
     return int((Decimal(met) * 100 / Decimal(tot)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
-def create_application(cand_id, vac_id, user, source=None):
+def create_application(cand_id, vac_id, user, source=None, internal=False):
     """Pipeline entry guard (HR package): the vacancy must be receiving, the candidate
     not blacklisted / hired, not under the minimum age, and not already in this
-    vacancy's pipeline. Starts p13_selection (requester = the hiring manager)."""
-    if not c.can(user, c.RM):
+    vacancy's pipeline. Starts p13_selection (requester = the hiring manager).
+    lane J: internal=True is the employee's own application from /hr/careers (the caller,
+    extras_j.careers_apply, has checked the vacancy is internal and the candidate is theirs)."""
+    if not (internal or c.can(user, c.RM)):
         return False, "forbidden"
     conn = get_db()
     try:
@@ -76,6 +78,10 @@ def create_application(cand_id, vac_id, user, source=None):
             return False, "vacancy_closed"
         if k["status"] in ("blacklisted", "hired"):
             return False, "candidate_" + k["status"]
+        # lane J: a former employee flagged 'blacklisted' at exit is refused (not_eligible is shown on the file)
+        from app.hrm.recruit.extras_j import rehire_flag
+        if (rehire_flag(conn, k) or {}).get("rehire_status") == "blacklisted":
+            return False, "candidate_blacklisted"
         el = rs.eligibility(conn, k)
         if el["meets_min_age"] is False:
             return False, "under_age"
@@ -87,7 +93,7 @@ def create_application(cand_id, vac_id, user, source=None):
                            "match_score, owner_user_id, applied_at, created_at, updated_at) "
                            "VALUES (?,?,?,'application_form','active',0,?,?,?,?,?)",
                            (cand_id, vac_id, source or k["source"], match_score(conn, cand_id, v["job_id"]),
-                            user["id"], now, now, now)).lastrowid
+                            None if internal else user["id"], now, now, now)).lastrowid
         rs._ref(conn, "hrm_applications", "APP", aid)
         if k["status"] == "archived":
             conn.execute("UPDATE hrm_candidates SET status='active' WHERE id=?", (cand_id,))
@@ -97,7 +103,11 @@ def create_application(cand_id, vac_id, user, source=None):
         hm = c.user_row(conn, v["requester_user_id"]) or user
     finally:
         conn.close()
-    inst = c.wf.start("p13_selection", "application", aid, hm, {"vacancy_id": vac_id})
+    # lane J: an employee's own application names them, so the workflow keeps them off every step of it
+    ctx = {"vacancy_id": vac_id}
+    if k.get("internal_employee_id"):
+        ctx["employee_id"] = k["internal_employee_id"]
+    inst = c.wf.start("p13_selection", "application", aid, hm, ctx)
     conn = get_db()
     try:
         conn.execute("UPDATE hrm_applications SET wf_instance_id=? WHERE id=?", (inst["id"], aid))
@@ -140,6 +150,11 @@ def can_see_app(conn, user, a):
     """Recruitment sees all; the hiring manager sees their own requisition's
     applicants; an interviewer sees the applications they are on a panel for."""
     if not a:
+        return False
+    # lane J: an internal applicant never opens (or acts on) their own application
+    me = c.employee_of(conn, user)
+    if me and conn.execute("SELECT 1 FROM hrm_candidates WHERE id=? AND internal_employee_id=?",
+                           (a["candidate_id"], me)).fetchone():
         return False
     if c.can(user, c.RV) or a["requester_user_id"] == user["id"]:
         return True

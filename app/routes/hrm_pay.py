@@ -171,7 +171,8 @@ def run_view(run_id):
         chain, log, task = _chain(conn, run)
         can_act = bool(task) and (task["assignee_user_id"] == u["id"] or u.get("role") in
                                   (task["assignee_role"] or "").split("|"))
-        emps = runs.run_employees(conn, run_id, q or None, limit=100, offset=(page - 1) * 100)
+        emps = runs.run_employees(conn, run_id, q or None, limit=100, offset=(page - 1) * 100,
+                                  scope=SC.sql(conn, u))                       # lane J: pay-group scope
         return _render("hrm/payroll/run.html", run=run, chain=chain, log=log, task=task, can_act=can_act,
                        emps=emps, q=q, page=page, lock_why=runs.lock_check(conn, run), tab="periods")
     finally:
@@ -371,6 +372,8 @@ def payslips():
         args += [f"%{q.lower()}%"] * 2
     conn = get_db()
     try:
+        sc_sql, sc_args = SC.sql(conn, current_user())       # lane J: pay-group scope
+        sql, args = sql + sc_sql, args + sc_args
         rows = [dict(r) for r in conn.execute(sql + " ORDER BY s.period DESC, p.employee_code LIMIT 101 OFFSET ?",
                                               args + [(page - 1) * 100]).fetchall()]
         pers = [r["period"] for r in conn.execute("SELECT DISTINCT period FROM hrm_payslips ORDER BY period DESC")]
@@ -467,6 +470,9 @@ def inputs():
     conn = get_db()
     try:
         rows = [dict(r) for r in conn.execute("SELECT * FROM hrm_pay_batches ORDER BY id DESC LIMIT 200").fetchall()]
+        if SC.groups(conn, current_user()) is not None:      # lane J: a scoped user sees only batches of their groups
+            rows = [r for r in rows if _j_all_allowed(conn, current_user(), "SELECT employee_id FROM hrm_pay_inputs "
+                                                      "WHERE batch_id=?", r["id"])]
         per = [r["period"] for r in conn.execute("SELECT period FROM hrm_pay_periods WHERE status='open' "
                                                  "ORDER BY period DESC").fetchall()]
         return _render("hrm/payroll/inputs.html", rows=rows, open_periods=per, sources=INPUT_SOURCES, tab="inputs")
@@ -493,6 +499,14 @@ def inputs_upload():
         return redirect(url_for("hrm_pay.inputs"))
     conn = get_db()
     try:
+        # lane J: a pay-group-scoped maker stages rows for their own groups only (the whole file is refused)
+        if SC.groups(conn, current_user()) is not None:
+            for r in rows:
+                code = next((v for h, v in r.items() if str(h or "").strip().lower() == "employee_code"), None)
+                e = _emp_by_code(conn, str(code or "").strip()) if code else None
+                if e is None or not SC.allowed(conn, current_user(), e):
+                    _err("scope_rows")
+                    return redirect(url_for("hrm_pay.inputs"))
         bid, err = pin.stage(conn, request.form.get("period", ""), request.form.get("source", ""),
                              f.filename, rows, request.form.get("declared_total"), current_user())
         if err:
@@ -570,7 +584,8 @@ def adjustments():
                 _ok()
             return redirect(url_for("hrm_pay.adjustments"))
         per = [r["period"] for r in conn.execute("SELECT period FROM hrm_pay_periods ORDER BY period DESC").fetchall()]
-        return _render("hrm/payroll/adjustments.html", rows=ledgers.adjustments(conn), periods=per,
+        return _render("hrm/payroll/adjustments.html",
+                       rows=SC.filter_rows(conn, current_user(), ledgers.adjustments(conn)), periods=per,   # lane J
                        cats=ADJ_CATEGORIES, tab="adjustments")
     finally:
         conn.close()
@@ -619,7 +634,8 @@ def penalties():
             return redirect(url_for("hrm_pay.penalties"))
         per = [r["period"] for r in conn.execute("SELECT period FROM hrm_pay_periods WHERE status='open' "
                                                  "ORDER BY period DESC").fetchall()]
-        return _render("hrm/payroll/penalties.html", rows=ledgers.penalties(conn, request.args.get("period")),
+        return _render("hrm/payroll/penalties.html",          # lane J: pay-group scope
+                       rows=SC.filter_rows(conn, current_user(), ledgers.penalties(conn, request.args.get("period"))),
                        open_periods=per, tab="penalties")
     finally:
         conn.close()
@@ -665,7 +681,8 @@ def advances():
         return redirect(url_for("hrm_pay.advance_view", adv_id=aid) if aid else url_for("hrm_pay.advances"))
     conn = get_db()
     try:
-        return _render("hrm/payroll/advances.html", rows=adv.listing(conn, status=request.args.get("status") or None),
+        return _render("hrm/payroll/advances.html",           # lane J: pay-group scope
+                       rows=SC.filter_rows(conn, current_user(), adv.listing(conn, status=request.args.get("status") or None)),
                        kinds=ADV_KINDS, pol=adv.policy(conn), status=request.args.get("status") or "",
                        tab="advances")
     finally:
@@ -776,3 +793,95 @@ def rule_decide(rule_id):
     finally:
         conn.close()
     return redirect(url_for("hrm_pay.rules"))
+
+
+# =============================================================================================
+# HR lane J — pay-group scoping: a payroll user with scope rows sees only those pay groups
+# =============================================================================================
+from app.hrm.payroll import scope_j as SC          # noqa: E402
+
+_J_WHOLE_RUN = {"hrm_pay.run_bank", "hrm_pay.run_bank_xlsx", "hrm_pay.run_gl", "hrm_pay.run_gl_csv",
+                "hrm_pay.run_register_csv", "hrm_pay.statutory", "hrm_pay.statutory_csv"}
+_J_RECORDS = {"slip_id": "hrm_payslips", "adv_id": "hrm_advances", "adj_id": "hrm_pay_adjustments",
+              "pen_id": "hrm_penalty_ledger"}
+
+
+_J_RUN_ACTIONS = {"hrm_pay.run_recalc", "hrm_pay.run_act", "hrm_pay.run_lock", "hrm_pay.run_budget",
+                  "hrm_pay.run_cancel"}
+
+
+def _j_all_allowed(conn, u, sql, key):
+    ids = {r["employee_id"] for r in conn.execute(sql, (key,)).fetchall() if r["employee_id"] is not None}
+    return all(SC.allowed(conn, u, e) for e in ids)
+
+
+@bp.before_request
+def _j_pay_scope():
+    """Scoped users: whole-run outputs refused, one employee's record outside the scope is a 404,
+    and a POST naming an employee outside it is refused. /hr/me/* is never scoped."""
+    ep = request.endpoint or ""
+    if not ep.startswith("hrm_pay.") or ep.startswith("hrm_pay.my_") or ep == "hrm_pay.pay_scopes":
+        return None
+    u = current_user()
+    if not u:
+        return None
+    conn = get_db()
+    try:
+        if SC.groups(conn, u) is None:
+            return None
+        if ep in _J_WHOLE_RUN or ep == "hrm_pay.payroll_run_new":
+            abort(403)
+        va = request.view_args or {}
+        # a run- or batch-wide action only when every employee in it is inside the user's groups
+        if ep in _J_RUN_ACTIONS and not _j_all_allowed(conn, u, "SELECT employee_id FROM hrm_pay_run_emps "
+                                                       "WHERE run_id=?", va.get("run_id")):
+            abort(403)
+        if ep in ("hrm_pay.input_batch", "hrm_pay.input_decide") and not _j_all_allowed(conn, u, "SELECT employee_id FROM hrm_pay_inputs "
+                                                               "WHERE batch_id=?", va.get("batch_id")):
+            abort(403)
+        emp = va.get("emp_id")
+        for key, table in _J_RECORDS.items():
+            if key in va:
+                r = conn.execute(f"SELECT employee_id FROM {table} WHERE id=?", (va[key],)).fetchone()
+                if not r:
+                    return None                         # the view answers 404 itself
+                emp = r["employee_id"]
+        if emp is not None and not SC.allowed(conn, u, emp):
+            abort(404)
+        if request.method == "POST" and request.form.get("employee_code"):
+            e = _emp_by_code(conn, request.form.get("employee_code"))
+            if e and not SC.allowed(conn, u, e):
+                abort(403)
+    finally:
+        conn.close()
+    return None
+
+
+@bp.route("/payroll/scopes", methods=["GET", "POST"])
+@login_required
+@permission_required("hrm_core_manage")
+def pay_scopes():
+    u = current_user()
+    conn = get_db()
+    try:
+        if request.method == "POST":
+            f = request.form
+            err = (SC.remove(conn, u, f.get("remove", type=int)) if f.get("remove")
+                   else SC.add(conn, u, f.get("user_id", type=int), f.get("pay_group")))
+            if err:
+                conn.rollback()
+                _err(err)
+            else:
+                conn.commit()
+                _audit("hrm_pay_scope_" + ("remove" if f.get("remove") else "add"),
+                       f"user {f.get('user_id') or ''} group {f.get('pay_group') or ''} scope {f.get('remove') or ''}")
+                _ok()
+            return redirect(url_for("hrm_pay.pay_scopes"))
+        staff = [dict(r) for r in conn.execute("SELECT id, username, full_name, role FROM users WHERE is_active=1 "
+                                               "ORDER BY username").fetchall()
+                 if user_has_permission(dict(r), VIEW)]
+        return _render("hrm/payroll/scopes.html", rows=SC.listing(conn), staff=staff, groups=SC.all_groups(conn),
+                       tab="scopes")
+    finally:
+        conn.close()
+# ---- end lane J ----

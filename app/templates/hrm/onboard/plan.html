@@ -132,6 +132,22 @@
         <input name="comment" maxlength="500" aria-label="Comment" data-i18n-ph="hrm.rec.iv.comment" placeholder="Comment">
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.add">Add</button></form>
     </div></div>
+  {# ---- lane J: IT equipment hand-off (a task for IT on /my-work; no ticket is opened automatically) ---- #}
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.it.title">IT equipment</h3></div>
+    <div class="panel-pad">
+      {% for h in it_rows %}<div style="padding:6px 0;border-bottom:1px solid var(--line-2)">{{ m.st(h.status, 'onb.it') }} {{ h.items }}
+        <div class="muted" style="font-size:12.5px"><span data-i18n="hrm.onb.it.needed_by">Needed by</span> {{ h.needed_by or '—' }} · {{ h.created_by }}{% if h.done_at %} · {{ h.done_at|lt }}{% endif %}</div></div>
+      {% else %}<div class="muted" data-i18n="hrm.onb.it.none">Nothing asked of IT yet.</div>{% endfor %}
+      {% if can('hrm_onboard_manage') and p.status == 'active' %}
+      <form method="post" action="{{ url_for('hrm_onboard.it_handoffs') }}" class="hrm-sec">{{ m.csrf() }}<input type="hidden" name="plan_id" value="{{ p.id }}">
+        <div class="field"><label for="it_items" data-i18n="hrm.onb.it.items">What IT should prepare</label>
+          <textarea id="it_items" name="items" maxlength="1000" required data-i18n-ph="hrm.onb.it.items_ph" placeholder="Laptop, email account, badge access"></textarea></div>
+        <div class="field"><label for="it_need" data-i18n="hrm.onb.it.needed_by">Needed by</label><input id="it_need" type="date" name="needed_by" value="{{ p.start_date or '' }}"></div>
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.onb.it.send">Hand over to IT</button>
+        <p class="muted" style="font-size:12.5px" data-i18n="hrm.onb.it.note">IT sees this in My work and the bell. Nothing is sent to the IT ticket system; IT opens a ticket there if it needs one.</p></form>
+      {% endif %}
+    </div></div>
+  {# ---- end lane J ---- #}
 </div>
 
 {% if (conf or uid == p.employee_user_id) and (r360 or p.current_step == 'eval_360' or appeals or p.current_step in ('appeal', 'appeal_decision', 'dismissal') or p.letter_text) %}

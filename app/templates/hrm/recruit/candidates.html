@@ -9,7 +9,10 @@
   <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
   <h1 data-i18n="hrm.rec.cand.title">Candidates</h1>
   <div class="sub" data-i18n="hrm.rec.cand.sub">One file per person. A shared email or mobile is flagged; the same national ID is refused. The ID itself is never stored, only a fingerprint and its last four digits.</div>
-</div></div>
+</div>
+{# lane J: batch import #}
+{% if can('hrm_recruit_manage') %}<div class="hrm-acts"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_recruit.candidate_import') }}" data-i18n="hrm.rec.imp.open">Import from a file</a></div>{% endif %}
+</div>
 {{ m.rec_tabs('candidates') }}
 <form method="get" class="hrm-acts" style="margin-bottom:12px">
   <div class="field" style="margin:0;flex:1 1 220px"><label for="q" class="sr-only" data-i18n="hrm.rec.f.search">Search</label>

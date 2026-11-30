@@ -76,3 +76,8 @@ SETTINGS = {
     "time.settings_status": "blocked",   # blocked until an HR manager confirms the values above
 }
 SETTING_KEYS = tuple(SETTINGS)
+
+# ---- HR lane J: undertime exception + web punches (app/hrm/time/options.py, BLOCKED until confirmed) ----
+EXC_KINDS = EXC_KINDS + ("undertime",)
+PUNCH_SOURCES = PUNCH_SOURCES + ("web",)
+# ---- end lane J ----

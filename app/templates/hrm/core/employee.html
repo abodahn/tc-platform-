@@ -1,16 +1,19 @@
 {% extends "base.html" %}
 {% import "hrm/core/_ui.html" as ui with context %}
 {% import "hrm/core/_sections.html" as sec with context %}
+{% import "hrm/core/_j.html" as hj with context %}
 {% block title %}{{ emp.display_name }}{% endblock %}
 {% set back_parent = url_for('hrm_core.employees') if f.level == 'hr' else url_for('hrm_core.team') %}
-{% block head %}{{ ui.style() }}{% endblock %}
+{% block head %}{{ ui.style() }}{% include "hrm/core/_j_style.html" %}{% endblock %}
 {% block content %}
 {% set TAB_EN = {'personal': 'Personal', 'assignments': 'Assignments', 'contracts': 'Contracts', 'documents': 'Documents',
                  'statutory': 'SI & labour office', 'bank': 'Bank', 'time': 'Leave & attendance', 'account': 'Account', 'history': 'History',
-                 'advances': 'Advances & loans', 'cases': 'Cases', 'training': 'Training'} %}
+                 'advances': 'Advances & loans', 'cases': 'Cases', 'training': 'Training',
+                 'family': 'Family & contacts', 'qualifications': 'Qualifications'} %}
+{% set jnext = request.full_path.rstrip('?') %}
 <div class="hra">
 <div class="page-head">
-  {{ ui.emp_head(emp) }}
+  <div class="flex gap center">{{ hj.avatar(emp, jx.has_photo) }}{{ ui.emp_head(emp) }}</div>
   <div class="flex gap wrap">
     {% if can_change %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_changes.change_new', employee_id=emp.id) }}" data-i18n="hrm.chg.new">Request a job change</a>{% endif %}
     {% if can('hrm_exit_manage') and emp.status == 'active' %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_exit.exit_new', employee_id=emp.id) }}" data-i18n="hrm.exit.new">Start an exit</a>{% endif %}
@@ -26,7 +29,10 @@
 </nav>
 
 <div class="mt-4">
-{% if tab == 'personal' %}{{ sec.personal(f, can_edit) }}
+{% if tab == 'personal' %}{% if can_edit %}{{ hj.head(emp, jx, True, jnext) }}{% endif %}{{ sec.personal(f, can_edit) }}
+  {% if can_edit and emp.status == 'active' %}{{ hj.letters(emp, jx) }}{% endif %}
+{% elif tab == 'family' %}{{ hj.family(emp, jx, can_edit, False, jnext) }}
+{% elif tab == 'qualifications' %}{{ hj.quals(emp, jx, can_edit, jnext) }}
 {% elif tab == 'assignments' %}{{ sec.assignments(f) }}
   {% if changes %}
   <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.chg.title">Job changes</h3></div><div class="panel-pad">
@@ -35,7 +41,7 @@
   </div></div>
   {% endif %}
 {% elif tab == 'contracts' %}{{ sec.contracts(f, can_edit) }}
-{% elif tab == 'documents' %}{{ sec.documents(f, can_edit) }}
+{% elif tab == 'documents' %}{{ sec.documents(f, can_edit) }}{% if can_edit %}{{ hj.expiry(f, jx, jnext) }}{% endif %}
 {% elif tab == 'statutory' %}{{ sec.statutory(f, can_edit) }}
 {% elif tab == 'bank' %}{{ sec.bank(f, can_edit) }}
 {% elif tab == 'time' %}{{ sec.time(f) }}

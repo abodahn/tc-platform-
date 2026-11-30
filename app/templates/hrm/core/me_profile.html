@@ -1,13 +1,17 @@
 {% extends "base.html" %}
 {% import "hrm/core/_ui.html" as ui with context %}
 {% import "hrm/core/_sections.html" as sec with context %}
+{% import "hrm/core/_j.html" as hj with context %}
 {% block title %}My profile{% endblock %}
 {% set back_parent = url_for('hrm_core.me') %}
-{% block head %}{{ ui.style() }}{% endblock %}
+{% block head %}{{ ui.style() }}{% include "hrm/core/_j_style.html" %}{% endblock %}
 {% block content %}
 <div class="hra">
-<div class="page-head">{{ ui.emp_head(emp) }}</div>
+<div class="page-head"><div class="flex gap center">{{ hj.avatar(emp, jx.has_photo) }}{{ ui.emp_head(emp) }}</div></div>
+{{ hj.head(emp, jx, True, url_for('hrm_core.me_profile')) }}
 {{ sec.personal(f) }}
+<div class="mt-4">{{ hj.family(emp, jx, False, True, url_for('hrm_core.me_profile')) }}</div>
+{% if jx.qualifications or jx.skills %}<div class="mt-4">{{ hj.quals(emp, jx, False, '') }}</div>{% endif %}
 <div class="mt-4">{{ sec.time(f) }}</div>
 <div class="mt-4">{{ sec.contracts(f) }}</div>
 {% if emp.file_status == 'pending_docs' %}<p class="hra-blocked mt-4" data-i18n="hrm.core.doc.self_note">HR is waiting for some of your papers. Upload a clear photo or PDF of each missing one below.</p>{% endif %}
