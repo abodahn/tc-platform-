@@ -47,7 +47,7 @@
     </dl></div></div>
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.an.sources">Applications by source</h3></div>
     <div class="panel-pad"><dl class="hrm-dl">
-      {% for k, n in d.sources.items() %}<dt data-i18n="hrm.rec.ch.{{ k }}">{{ k|replace('_', ' ') }}</dt><dd>{{ n }}</dd>{% else %}<dt>—</dt><dd>0</dd>{% endfor %}
+      {% for k, n in d.sources.items() %}<dt>{{ m.src(k) }}</dt><dd>{{ n }}</dd>{% else %}<dt>—</dt><dd>0</dd>{% endfor %}
     </dl></div></div>
 </div>
 {% endblock %}

@@ -192,6 +192,8 @@ def run():
 
         # ---- routes ----
         check("config page for HR manager", page("ad.hrm", "/hr/admin/config")[0] == 200)
+        check("phone: a long comma list value wraps instead of widening the page (QA 375px audit)",
+              ".hra-act b, .hra-act code { overflow-wrap: anywhere" in page("ad.hrm", "/hr/admin/config")[1])
         check("config page refused for personnel", page("ad.pers", "/hr/admin/config")[0] in (302, 403))
         check("config page refused for an employee", page("ad.emp", "/hr/admin/config")[0] in (302, 403))
         s, body = page("ad.hrm", "/hr/admin/config")

@@ -31,7 +31,7 @@
       <dt data-i18n="hrm.rec.f.education">Education</dt><dd>{{ k.education or '—' }}</dd>
       <dt data-i18n="hrm.rec.f.notice">Notice period (days)</dt><dd>{{ k.notice_days if k.notice_days is not none else '—' }}</dd>
       {% if can('hrm_pay_amounts_view') %}<dt data-i18n="hrm.rec.f.salary_expectation">Expected salary</dt><dd>{{ k.salary_expectation or '—' }}</dd>{% endif %}
-      <dt data-i18n="hrm.rec.f.source">Source</dt><dd data-i18n="hrm.rec.ch.{{ k.source or 'direct' }}">{{ (k.source or 'direct')|replace('_', ' ') }}</dd>
+      <dt data-i18n="hrm.rec.f.source">Source</dt><dd>{{ m.src(k.source) }}</dd>
       <dt data-i18n="hrm.rec.cand.consent_at">Consent</dt><dd>{{ k.consent_at|lt if k.consent_at else '—' }}</dd>
     </dl></div></div>
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.tab.applications">Applications</h3></div>

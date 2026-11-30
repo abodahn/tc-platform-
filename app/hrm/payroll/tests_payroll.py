@@ -670,6 +670,8 @@ def run():
         html = cl["pt.hrm"].get(f"/hr/payroll/advances/{A['id']}").get_data(as_text=True)
         check("advance history shows the action and step through keys, not raw words",
               'data-i18n="hrm.time.wf.start"' in html and 'data-i18n="hrm.pay.step.' in html)
+        check("phone: the ledger's payroll-run link is a 40px tap target (QA 375px audit)",
+              (lk := re.findall(r'<a href="/hr/payroll/runs/\d+"[^>]*>', html)) and all("min-height:40px" in a for a in lk), lk)
         check("a non-employee sees no self-service", cl["pt.maker"].get("/hr/me/payslips").status_code == 403)
         html = cl["pt.hrm"].get("/hr/payroll").get_data(as_text=True)
         check("nav carries the payroll entry", 'data-i18n="hrm.pay.nav.payroll"' in html)

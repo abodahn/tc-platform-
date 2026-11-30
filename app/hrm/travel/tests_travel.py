@@ -238,6 +238,9 @@ def run():
               q("SELECT status FROM hrm_advances WHERE id=?", (adv_id,))["status"] == "cancelled"
               and q("SELECT status FROM hrm_wf_instances WHERE id=?", (adv_inst,))["status"] == "cancelled"
               and not q("SELECT id FROM hrm_wf_tasks WHERE instance_id=? AND status='open'", (adv_inst,)))
+        check("a cancelled advance's status is translated in en/ar/tr (QA crawl)", all(
+            '"hrm.pay.ast.cancelled"' in (ROOT / "app/static/i18n" / f"{l}.json").read_text(encoding="utf-8")
+            for l in ("en", "ar", "tr")))
         check("the traveller is told", bool(q("SELECT id FROM notifications WHERE ext_key=? AND target_user='tv.emp'",
                                               (f"hrm:trv:cancel:{rid}",))))
 

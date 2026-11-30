@@ -553,6 +553,8 @@ def run():
         check("tag filter finds the member across pools", "Demo Candidate C" in page and "Demo Candidate B" not in page)
         page = rec.get(tp + "?q=candidate+c").get_data(as_text=True)
         check("search by name across pools", "Demo Candidate C" in page and "#night shift" in page)
+        check("phone: a pool member's name link is a 40px tap target (QA 375px audit)",
+              ".tp-row > a { min-height: 40px" in page)
         check("re-engage: a member through another pool is not found (no IDOR)", rec.post(
             f"/hr/recruit/pools/{pool2}/reengage", data={"_csrf": "tok", "member_id": m3["id"], "vacancy_id": v2}
         ).status_code == 302 and q1("SELECT id FROM hrm_applications WHERE candidate_id=?", cc3) is None)
@@ -564,6 +566,16 @@ def run():
               and q1("SELECT source FROM hrm_applications WHERE id=?", a3)["source"] == "talent_pool")
         check("re-engage rings the hiring manager",
               q1("SELECT id FROM notifications WHERE target_user='rd.hm' AND link=?", f"/hr/recruit/applications/{a3}"))
+        # QA crawl: a talent-pool / import / free-text source never ships a raw hrm.rec.ch.* key
+        _en = json.loads((Path(__file__).resolve().parents[2] / "static/i18n/en.json").read_text(encoding="utf-8"))
+        _, cc_free, _ = rs.create_candidate({"full_name": "Demo Candidate F", "source": "Demo job fair"}, U("rd.rec"))
+        _pg = (rec.get(f"/hr/recruit/vacancies/{v2}").get_data(as_text=True)
+               + rec.get("/hr/recruit/candidates").get_data(as_text=True))
+        _ch = set(re.findall(r'data-i18n="(hrm\.rec\.ch\.[^"]+)"', _pg))
+        check("sources: talent_pool is translated and every source key on the page resolves",
+              "hrm.rec.ch.talent_pool" in _ch and all(k in _en for k in _ch), sorted(k for k in _ch if k not in _en))
+        check("sources: a free-text source shows as typed, not as a key", "Demo job fair" in _pg
+              and "hrm.rec.ch.Demo job fair" not in _pg)
         rec.post(f"/hr/recruit/pools/{pool}/reengage", data={"_csrf": "tok", "member_id": m3["id"], "vacancy_id": v2})
         check("re-engage twice into one vacancy is refused (one application)",
               q1("SELECT COUNT(*) AS n FROM hrm_applications WHERE candidate_id=?", cc3)["n"] == 1)

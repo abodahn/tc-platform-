@@ -56,7 +56,7 @@
       <td data-lv-primary><a href="{{ url_for('hrm_recruit.application', aid=a.id) }}">{{ a.full_name }}</a></td>
       <td>{{ m.st(a.stage) }}{% if a.status != 'active' %} {{ m.st(a.status) }}{% endif %}</td>
       <td>{{ a.match_score if a.match_score is not none else '—' }}{% if a.match_score is not none %}%{% endif %}</td>
-      <td data-i18n="hrm.rec.ch.{{ a.source or 'direct' }}">{{ (a.source or 'direct')|replace('_', ' ') }}</td>
+      <td>{{ m.src(a.source) }}</td>
       <td>{% if a.shortlisted %}<span class="hrm-ok" data-i18n="hrm.rec.f.yes">Yes</span>{% else %}<span data-i18n="hrm.rec.f.no">No</span>{% endif %}</td>
       <td>{% if can('hrm_recruit_manage') and a.status == 'active' %}
         <form method="post" action="{{ url_for('hrm_recruit.application_post', aid=a.id, what='shortlist') }}">{{ m.csrf() }}

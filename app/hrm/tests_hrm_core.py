@@ -401,6 +401,9 @@ def run():
                   for l in ("en", "ar", "tr")]
         _miss = [k for k in PROCESSES for d in _dicts if f"hrm.proc.{k}" not in d]
         check("every process has an hrm.proc title in en/ar/tr (inbox, /hr/me, matrix)", not _miss, _miss)
+        _miss = [s["key"] for s in PROCESSES["p21_employee_file"]["steps"] for d in _dicts
+                 if f"hrm.core.step.help.{s['key']}" not in d]
+        check("every employee-file step has its help line in en/ar/tr (QA crawl: open_file)", not _miss, _miss)
         check("every hrm permission is registered", all(p in sec.PERMISSIONS for p in
                                                         sum((v["perms"] for v in R.values()), []) if p != "*"))
         check("an employee link grants hrm_self", sec.user_has_permission(U("ht.req"), "hrm_self")

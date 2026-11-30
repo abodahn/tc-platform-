@@ -495,6 +495,15 @@ def run():
                    "every ER / labour page renders (HR manager all, others no 5xx)")
         check("employee self pages render", all(w1.get(u).status_code == 200 for u in ("/hr/me/cases", f"/hr/me/cases/{cid}")))
         check("Arabic render of the case page", hrm.get(f"/hr/er/cases/{cid}?lang=ar").status_code == 200)
+        import json as _jk
+        _d = [_jk.loads((ROOT / "app/static/i18n" / f"{l}.json").read_text(encoding="utf-8")) for l in ("en", "ar", "tr")]
+        _keys = set()
+        for _cid in range(1, q1("SELECT MAX(id) AS n FROM hrm_er_cases")["n"] + 1):
+            _keys |= set(re.findall(r'data-i18n="(hrm\.er\.step\.[^"]+)"',
+                                    hrm.get(f"/hr/er/cases/{_cid}").get_data(as_text=True)))
+        check("every workflow step on every case page is translated, the closing 'end' too (QA crawl)",
+              "hrm.er.step.end" in _keys and all(k in d for k in _keys for d in _d),
+              sorted(k for k in _keys if any(k not in d for d in _d)))
 
         # ---- old ethics grants on saved role rows: dropped only while the row is the old default ----
         import json as _j

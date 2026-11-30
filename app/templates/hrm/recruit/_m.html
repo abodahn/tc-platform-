@@ -42,6 +42,11 @@
 {% macro csrf() %}<input type="hidden" name="_csrf" value="{{ csrf_token }}">{% endmacro %}
 
 {#- a status / stage / outcome value as a tag; ns = rec | onb -#}
+{#- a candidate / application source: the known channels are translated; a free-text one (form, import file) shows as typed -#}
+{% macro src(v) -%}{% set v = v or 'direct' -%}
+{% if v in ('internal', 'careers_site', 'linkedin', 'agency', 'referral', 'walk_in', 'direct', 'import', 'talent_pool') %}<span data-i18n="hrm.rec.ch.{{ v }}">{{ v|replace('_', ' ') }}</span>{% else %}<bdi>{{ v }}</bdi>{% endif %}
+{%- endmacro %}
+
 {% macro st(v, ns='rec') -%}
 <span class="tag" data-i18n="hrm.{{ ns }}.st.{{ v or 'none' }}">{{ (v or '—')|replace('_', ' ') }}</span>
 {%- endmacro %}

@@ -35,7 +35,7 @@
       <td data-lv-primary><a href="{{ url_for('hrm_recruit.candidate', cid=k.id) }}">{{ k.ref }}</a></td>
       <td>{{ k.full_name }}{% if k.name_ar %}<div class="muted" dir="rtl">{{ k.name_ar }}</div>{% endif %}</td>
       <td>{{ k.email or '—' }}</td><td dir="ltr">{{ k.mobile or '—' }}</td><td>{{ k.current_title or '—' }}</td>
-      <td data-i18n="hrm.rec.ch.{{ k.source or 'direct' }}">{{ (k.source or 'direct')|replace('_', ' ') }}</td>
+      <td>{{ m.src(k.source) }}</td>
       <td>{{ m.st(k.status) }}</td>
     </tr>
     {% else %}<tr><td colspan="7">{{ m.empty('hrm.rec.cand.empty', 'No candidates found.') }}</td></tr>{% endfor %}

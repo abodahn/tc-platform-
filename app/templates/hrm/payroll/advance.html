@@ -35,7 +35,7 @@
   <div class="panel-pad">
     <table class="tbl lv-cards pay-cards">
       <thead><tr><th data-i18n="hrm.pay.c.action">Action</th><th data-i18n="hrm.pay.c.period">Month</th><th class="pay-num" data-i18n="hrm.pay.c.amount">Amount</th><th data-i18n="hrm.pay.c.when">When</th></tr></thead>
-      <tbody>{% for l in a.ledger %}<tr><td data-lv-primary><span data-i18n="hrm.pay.led.{{ l.entry_type }}">{{ l.entry_type }}</span>{% if l.run_id %} · <a href="{{ url_for('hrm_pay.run_view', run_id=l.run_id) }}">#{{ l.run_id }}</a>{% endif %}</td><td><bdi>{{ l.period }}</bdi></td><td class="pay-num">{{ money(l.amount) }}</td><td>{{ l.created_at|lt }}</td></tr>{% endfor %}</tbody>
+      <tbody>{% for l in a.ledger %}<tr><td data-lv-primary><span data-i18n="hrm.pay.led.{{ l.entry_type }}">{{ l.entry_type }}</span>{% if l.run_id %} · <a href="{{ url_for('hrm_pay.run_view', run_id=l.run_id) }}" style="display:inline-flex;align-items:center;min-width:40px;min-height:40px">#{{ l.run_id }}</a>{% endif %}</td><td><bdi>{{ l.period }}</bdi></td><td class="pay-num">{{ money(l.amount) }}</td><td>{{ l.created_at|lt }}</td></tr>{% endfor %}</tbody>
     </table>
   </div>
 </div>
