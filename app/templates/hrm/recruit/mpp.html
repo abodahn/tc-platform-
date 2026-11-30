@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Manpower plan{% endblock %}
+{% set back_parent = url_for('hrm_recruit.analytics') %}
+{% block head %}{{ m.style() }}{{ lv_head('hrm-mpp') }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.mpp.title">Manpower plan</h1>
+  <div class="sub" data-i18n="hrm.rec.mpp.sub">Approved, budgeted headcount per department and job. A requisition inside an approved line skips the approval chain.</div>
+</div>
+  <form method="get" class="hrm-acts"><div class="field" style="margin:0"><label for="period" class="sr-only" data-i18n="hrm.rec.f.period">Year</label>
+    <input id="period" name="period" value="{{ period }}" inputmode="numeric" maxlength="4" style="width:110px"></div>
+    <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.show">Show</button></form>
+</div>
+{{ m.rec_tabs('mpp') }}
+<div class="panel">
+  {{ lv_bar('hrm-mpp') }}
+  <table class="tbl" data-lv-key="hrm-mpp">
+    <thead><tr><th data-i18n="hrm.rec.f.department">Department</th><th data-i18n="hrm.rec.f.job">Job</th>
+      <th data-i18n="hrm.rec.mpp.planned">Planned</th><th data-i18n="hrm.rec.mpp.used">Requested</th>
+      <th data-i18n="hrm.rec.mpp.remaining">Remaining</th><th data-i18n="hrm.rec.f.due">Due</th>
+      <th data-i18n="hrm.rec.mpp.budgeted">Budgeted</th><th data-i18n="hrm.rec.f.status">Status</th><th data-lv-label="Actions"></th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr data-lv-board="{{ r.status }}|{{ r.status }}|hrm.rec.st.{{ r.status }}">
+      <td data-lv-primary>{{ r.dept_name or '—' }}</td><td>{{ r.job_name or '—' }}</td><td>{{ r.planned_hc }}</td>
+      <td>{{ r.used }}</td><td>{{ r.remaining }}{% if r.due_soon %} <span class="tag hrm-bad" data-i18n="hrm.rec.mpp.due_soon">Due soon</span>{% endif %}</td>
+      <td>{{ r.due_date or '—' }}</td>
+      <td>{% if r.budgeted %}<span data-i18n="hrm.rec.f.yes">Yes</span>{% else %}<span data-i18n="hrm.rec.f.no">No</span>{% endif %}</td>
+      <td>{{ m.st(r.status) }}</td>
+      <td><div class="hrm-acts">
+        {% if can('hrm_recruit_manage') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_recruit.mpp', period=period, edit=r.id) }}" data-i18n="hrm.rec.f.edit">Edit</a>{% endif %}
+        {% if r.status == 'draft' and can('hrm_recruit_approve') %}
+        <form method="post" action="{{ url_for('hrm_recruit.mpp_approve', row_id=r.id) }}">{{ m.csrf() }}
+          <input type="hidden" name="period" value="{{ period }}"><button class="btn btn-primary btn-sm" data-i18n="hrm.rec.wf.approve">Approve</button></form>
+        {% endif %}</div></td>
+    </tr>
+    {% else %}<tr><td colspan="9">{{ m.empty('hrm.rec.mpp.empty', 'No plan lines for this year.') }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if can('hrm_recruit_manage') %}
+<div class="panel hrm-sec"><div class="panel-head"><h3>{% if edit %}<span data-i18n="hrm.rec.mpp.edit">Edit plan line</span>{% else %}<span data-i18n="hrm.rec.mpp.add">Add plan line</span>{% endif %}</h3></div>
+  <form method="post" class="panel-pad">{{ m.csrf() }}
+    {% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">
+    <div class="hrm-note" data-i18n="hrm.rec.mpp.edit_note">Saving a change sends the line back to draft for approval.</div>{% endif %}
+    <div class="hrm-form">
+      <div class="field"><label for="f_period" data-i18n="hrm.rec.f.period">Year</label>
+        <input id="f_period" name="period" value="{{ edit.period if edit else period }}" required maxlength="4" inputmode="numeric"></div>
+      <div class="field"><label for="f_dept" data-i18n="hrm.rec.f.department">Department</label>
+        <select id="f_dept" name="dept_id" required><option value=""></option>
+          {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if edit and edit.dept_id == d.id }}>{{ d.name_en }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="f_job" data-i18n="hrm.rec.f.job">Job</label>
+        <select id="f_job" name="job_id" required><option value=""></option>
+          {% for j in jobs %}<option value="{{ j.id }}" {{ 'selected' if edit and edit.job_id == j.id }}>{{ j.name_en }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="f_hc" data-i18n="hrm.rec.mpp.planned">Planned</label>
+        <input id="f_hc" name="planned_hc" type="number" min="1" max="5000" value="{{ edit.planned_hc if edit else '' }}" required></div>
+      <div class="field"><label for="f_due" data-i18n="hrm.rec.f.due">Due</label>
+        <input id="f_due" name="due_date" type="date" value="{{ edit.due_date if edit and edit.due_date else '' }}"></div>
+      <label class="hrm-check"><input type="checkbox" name="budgeted" value="1" {{ 'checked' if not edit or edit.budgeted }}>
+        <span data-i18n="hrm.rec.mpp.budgeted">Budgeted</span></label>
+      <div class="field wide"><label for="f_note" data-i18n="hrm.rec.f.note">Note</label>
+        <input id="f_note" name="note" maxlength="500" value="{{ edit.note if edit and edit.note else '' }}"></div>
+    </div>
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.save">Save</button>
+  </form></div>
+{% endif %}
+{% endblock %}

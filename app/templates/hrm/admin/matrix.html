@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% import "hrm/admin/_set.html" as st with context %}
+{% block title %}HR approval matrix{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ ui.style() }}
+<style>.hra .mx-step { display: grid; grid-template-columns: 32px 1fr; gap: 4px 10px; padding: 10px 0; border-bottom: 1px solid var(--line-2); }
+.hra .mx-step:last-child { border-bottom: 0; } .hra .mx-step .n { font-weight: 700; color: var(--muted); }
+.hra .mx-step .meta { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 14px; color: var(--muted); }</style>
+{% endblock %}
+{% block content %}
+{% set here = url_for('hrm_adm.matrix') %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.adm.nav.matrix">HR approval matrix</h1>
+    <div class="sub" data-i18n="hrm.adm.mx.sub">Who approves what, read from the live workflow definitions. Thresholds that change the route can be edited with a date they take effect.</div>
+  </div>
+  {% if can_manage %}<div class="flex gap wrap"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_adm.config') }}" data-i18n="hrm.adm.nav.config">HR settings</a></div>{% endif %}
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.adm.mx.knobs">Routing thresholds</h3></div>
+  <div class="panel-pad">
+    {% for key, r in knobs.items() %}
+    <div class="hra-act">
+      <div class="flex gap wrap" style="justify-content:space-between;align-items:center">
+        <b>{{ st.label(key) }}</b><span>{{ st.value(r) }}</span></div>
+      <div class="muted" style="font-size:14px"><span data-i18n="hrm.adm.mx.used_by">Used by</span>:
+        <span data-i18n="hrm.proc.{{ meta[key].routing[0] }}">{{ meta[key].routing[0] }}</span> ·
+        <span data-i18n="hrm.adm.cond.{{ meta[key].routing[1] }}">{{ meta[key].routing[1]|replace('_', ' ') }}</span></div>
+      {{ st.pending(r, here) }}
+      {% if r and r.editable %}{{ st.form(r, here, today_iso) }}{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+{% for p in procs %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3>{% if p.has_title %}<span data-i18n="hrm.proc.{{ p.key }}">{{ p.title }}</span>{% else %}{{ p.title }}{% endif %}</h3>
+    <span class="muted" style="font-size:13px" dir="ltr">{{ p.key }} · v{{ p.version }}</span></div>
+  <div class="panel-pad">
+    {% for s in p.steps %}
+    <div class="mx-step"><span class="n" dir="ltr">{{ s.n }}</span>
+      <div>
+        <b>{% if s.label_key %}<span data-i18n="{{ s.label_key }}">{{ s.key|replace('_', ' ')|capitalize }}</span>{% else %}{{ s.key|replace('_', ' ')|capitalize }}{% endif %}</b>
+        <div class="meta">
+          <span><span data-i18n="hrm.adm.mx.who">Who</span>: {% for w in s.who %}{% if w.key %}<b data-i18n="{{ w.key }}">{{ w.en }}</b>{% else %}<b data-loc-en="{{ w.en }}" data-loc-ar="{{ w.ar or w.en }}" data-loc-tr="{{ w.tr or w.en }}">{{ w.en }}</b>{% endif %}{{ ' / ' if not loop.last }}{% endfor %}
+            <code class="muted" dir="ltr" style="font-size:12px">{{ s.assignee }}</code></span>
+          <span data-i18n="hrm.adm.mx.kind.{{ s.kind }}">{{ s.kind }}</span>
+          {% if s.condition %}<span><span data-i18n="hrm.adm.mx.only_if">Only if</span>: <span data-i18n="hrm.adm.cond.{{ s.condition }}">{{ s.condition|replace('_', ' ') }}</span></span>{% endif %}
+          {% if s.group %}<span data-i18n="hrm.adm.mx.parallel">In parallel</span>{% endif %}
+          {% if s.reject == 'back' %}<span><span data-i18n="hrm.adm.mx.back_to">Rejected: back to</span> {% if s.reject_key %}<b data-i18n="{{ s.reject_key }}">{{ s.reject_to|replace('_', ' ')|capitalize }}</b>{% else %}<code dir="ltr">{{ s.reject_to }}</code>{% endif %}</span>
+          {% elif s.reject != 'none' %}<span data-i18n="hrm.adm.mx.reject_ends">Rejected: the request ends</span>{% endif %}
+          {% if s.sla %}<span><span data-i18n="hrm.adm.mx.sla">Target hours</span>: <span dir="ltr">{{ s.sla }}</span></span>{% endif %}
+          {% if s.sig %}<span data-i18n="hrm.adm.mx.signature">Signature required</span>{% endif %}
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endfor %}
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.adm.log">Change log</h3></div>
+  {{ st.history(history) }}
+</div>
+<p class="note muted mt-4" style="font-size:14px" data-i18n="hrm.adm.mx.code_note">Step order and approvers are part of the workflow code; changing them is a software change, not a setting.</p>
+</div>
+{% endblock %}

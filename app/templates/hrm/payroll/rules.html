@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Payroll rules{% endblock %}
+{% set back_parent = url_for('hrm_pay.payroll_index') %}
+{% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
+{% block content %}
+{% set h_key, h_text, s_key, s_text = 'hrm.pay.rul.title', 'Payroll rules', 'hrm.pay.rul.sub', 'Every rate and statutory figure, with its effective date and version. Blocked = waiting for HR/Finance confirmation: a run may calculate with it but cannot be locked. A new version starts blocked and never replaces the active value until a different person activates it with a decision reference (or rejects it).' %}
+{% include "hrm/payroll/_head_block.html" %}
+{% include "hrm/payroll/_tabs.html" %}
+<div class="pay-stack">
+{% if can('hrm_payroll_manage') or can('hrm_payroll_approve') %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.rul.new">Propose a new version</h3></div>
+  <div class="panel-pad">
+    <form class="pay-form" method="post" action="{{ url_for('hrm_pay.rule_new') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field"><span data-i18n="hrm.pay.f.rule">Rule</span>
+        <select name="rule_key">{% for key in groups %}<option>{{ key }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.pay.f.value">Value</span><input name="value" required data-i18n-ph="hrm.pay.rul.value_ph" placeholder="0.11 or [[&quot;40000&quot;,&quot;0&quot;],[null,&quot;0.275&quot;]]"></label>
+      <label class="field"><span data-i18n="hrm.pay.f.effective">Effective from</span><input type="date" name="effective_from" required></label>
+      <label class="field"><span data-i18n="hrm.pay.f.note">Note</span><input name="note" maxlength="300"></label>
+      <button class="btn btn-primary" data-i18n="hrm.pay.rul.propose">Propose (blocked)</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.rul.list">Rules in force today and their versions</h3></div>
+  <div class="panel-pad">
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.rule">Rule</th><th data-i18n="hrm.pay.c.value">Value</th><th data-i18n="hrm.pay.c.effective">Effective</th><th data-i18n="hrm.pay.c.status">Status</th><th data-i18n="hrm.pay.c.decision">Decision</th><th></th></tr></thead>
+      <tbody>
+      {% for key, vers in groups.items() %}
+      {% for r in vers %}
+      {% set in_force = cur.get(key) and cur[key].id == r.id %}
+      <tr id="{{ key if loop.first }}" {% if not in_force %}style="opacity:.7"{% endif %}>
+        <td data-lv-primary><b><bdi>{{ key }}</bdi></b> v{{ r.version }} {% if in_force %}<span class="tag" data-i18n="hrm.pay.rul.in_force">in force</span>{% endif %}<div class="pay-trace"{% if r.note and seed_note.get(key) == r.note %} data-i18n="hrm.pay.rul.note.{{ key }}"{% endif %}>{{ r.note or '' }}</div></td>
+        <td class="pay-mono">{% if r.value is none %}<span class="pay-bad" data-i18n="hrm.pay.rul.no_value">no value given</span>{% else %}{{ r.value }}{% endif %} {% if r.unit in ('days', 'hours', 'min', 'count') %}<span class="muted" data-i18n="hrm.pay.unit.{{ r.unit }}">{{ r.unit }}</span>{% else %}<span class="muted">{{ r.unit or '' }}</span>{% endif %}</td>
+        <td><bdi>{{ r.effective_from }}</bdi></td>
+        <td>{% if r.status == 'rejected' %}<span class="tag" data-i18n="hrm.pay.rul.rejected">rejected — never used</span>{% elif r.status == 'blocked' %}<span class="tag pay-bad" data-i18n="hrm.pay.rul.blocked">blocked — needs HR/Finance confirmation</span>{% else %}<span class="tag" data-i18n="hrm.pay.rul.active">active</span>{% endif %}</td>
+        <td class="pay-trace">{% if dref.get(r.decision_ref) %}<span data-i18n="hrm.pay.rul.dref.{{ dref[r.decision_ref] }}">{{ r.decision_ref }}</span>{% else %}<bdi>{{ r.decision_ref or '' }}</bdi>{% endif %}{% if r.decided_by %} · {{ r.decided_by }} {{ r.decided_at|lt }}{% endif %}</td>
+        <td>{% if can('hrm_payroll_approve') %}
+          {% if r.status == 'blocked' and r.value is not none and r.created_by != me %}
+          <form method="post" class="pay-inline" action="{{ url_for('hrm_pay.rule_decide', rule_id=r.id) }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="status" value="active">
+            <input name="decision_ref" required aria-label="Decision reference" data-i18n-ph="hrm.pay.rul.ref_ph" placeholder="Decision reference">
+            <button class="btn btn-primary btn-sm" data-i18n="hrm.pay.rul.activate">Activate</button>
+          </form>
+          {% if not r.decided_at and r.created_by != 'system' %}
+          <form method="post" action="{{ url_for('hrm_pay.rule_decide', rule_id=r.id) }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="status" value="rejected">
+            <button class="btn btn-ghost btn-sm" data-i18n="hrm.pay.rul.reject">Reject proposal</button>
+          </form>
+          {% endif %}
+          {% elif r.status == 'active' %}
+          <form method="post" action="{{ url_for('hrm_pay.rule_decide', rule_id=r.id) }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="status" value="blocked">
+            <button class="btn btn-ghost btn-sm" data-i18n="hrm.pay.rul.block">Block</button>
+          </form>
+          {% endif %}{% endif %}</td>
+      </tr>
+      {% endfor %}
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+</div>
+{% include "hrm/payroll/_cards.html" %}
+{% endblock %}

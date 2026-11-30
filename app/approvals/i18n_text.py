@@ -851,7 +851,24 @@ ROLE_LABEL = {
         "managing_director": "العضو المنتدب",
         "board": "مجلس الإدارة",
         "hr_officer": "مسؤول الموارد البشرية",
-        "hr_probation_admin": "مسؤول فترة الاختبار (الموارد البشرية)"
+        "hr_probation_admin": "مسؤول فترة الاختبار (الموارد البشرية)",
+        "hr_manager": "مدير الموارد البشرية (HR)",
+        "hr_personnel": "موظف شؤون العاملين",
+        "hr_personnel_manager": "مدير شؤون العاملين",
+        "hr_ta_officer": "مسؤول الحضور والانصراف",
+        "hr_recruiter": "مسؤول التوظيف",
+        "hr_od": "التطوير المؤسسي",
+        "hr_training": "التدريب",
+        "hr_er_specialist": "أخصائي علاقات العمل",
+        "hse_officer": "مسؤول الصحة والسلامة المهنية",   # HR lane G
+        "ethics_officer": "مسؤول الأخلاقيات",   # HR lane G
+        "payroll_maker": "محاسب المرتبات",
+        "payroll_manager": "مدير المرتبات",
+        "finance_payroll": "الإدارة المالية (المرتبات)",
+        "it_onboarding": "تقنية المعلومات (تجهيز الموظف الجديد)",
+        "hr_auditor": "مراجع الموارد البشرية (قراءة فقط)",
+        "hr_admin": "مسؤول إعدادات الموارد البشرية",
+        "hr_travel_coordinator": "منسق السفر",   # HR lane I
     },
     "tr": {
         "financial_controller": "Finansal Kontrolör",
@@ -890,7 +907,24 @@ ROLE_LABEL = {
         "managing_director": "Murahhas Aza",
         "board": "Yönetim Kurulu",
         "hr_officer": "İK Sorumlusu",
-        "hr_probation_admin": "İK Deneme Süresi Yöneticisi"
+        "hr_probation_admin": "İK Deneme Süresi Yöneticisi",
+        "hr_manager": "İK Müdürü",
+        "hr_personnel": "Personel İşleri Uzmanı",
+        "hr_personnel_manager": "Personel İşleri Müdürü",
+        "hr_ta_officer": "Puantaj Sorumlusu",
+        "hr_recruiter": "İşe Alım Uzmanı",
+        "hr_od": "Organizasyonel Gelişim",
+        "hr_training": "Eğitim",
+        "hr_er_specialist": "Çalışan İlişkileri Uzmanı",
+        "hse_officer": "İSG Sorumlusu",   # HR lane G
+        "ethics_officer": "Etik Sorumlusu",   # HR lane G
+        "payroll_maker": "Bordro Uzmanı",
+        "payroll_manager": "Bordro Müdürü",
+        "finance_payroll": "Finans (Bordro)",
+        "it_onboarding": "BT (İşe Başlangıç)",
+        "hr_auditor": "İK Denetçisi (salt okunur)",
+        "hr_admin": "İK Ayarları Yöneticisi",
+        "hr_travel_coordinator": "Seyahat Koordinatörü",   # HR lane I
     }
 }
 

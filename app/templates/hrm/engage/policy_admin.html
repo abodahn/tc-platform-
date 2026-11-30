@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}Policy{% endblock %}
+{% set back_parent = url_for('hrm_engage.policies_admin') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+{% set open_draft = p.versions|selectattr('status', 'in', ['draft', 'pending_approval'])|list %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow"><span dir="ltr">{{ p.code }}</span>{% if p.category %} · {{ p.category }}{% endif %}</div>
+  <h1>{{ p.title }}</h1>
+  <div class="sub">{{ eu.st('hrm.eng.st.', p.status) }}</div>
+</div>
+  {% if can('hrm_engage_manage') and p.status == 'active' %}<div class="acts" style="flex:0 1 auto">
+    {% if not open_draft %}<form method="post" action="{{ url_for('hrm_engage.policy_action', pid=p.id, action='new-version') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-primary btn-sm" data-i18n="hrm.eng.pol.new_version">New version</button></form>{% endif %}
+    <form method="post" action="{{ url_for('hrm_engage.policy_action', pid=p.id, action='retire') }}" onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('hrm.eng.pol.retire_q')) || 'Retire this policy? Employees will no longer see it.')"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.pol.retire">Retire policy</button></form>
+  </div>{% endif %}
+</div>
+
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.eng.pol.versions">Versions</h3></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.eng.f.version">Version</th><th data-i18n="hrm.eng.f.status">Status</th><th data-i18n="hrm.eng.f.effective">Effective</th>
+      <th data-i18n="hrm.eng.f.acks">Acknowledged</th><th data-i18n="hrm.eng.f.change_note">What changed</th></tr></thead>
+    <tbody>
+    {% for v in p.versions %}
+      <tr><td><a href="{{ url_for('hrm_engage.version_admin', vid=v.id) }}"><b dir="ltr">v{{ v.version }}</b></a>{% if v.file_name %} <span class="muted" data-i18n="hrm.eng.pol.has_pdf">PDF</span>{% endif %}</td>
+        <td>{{ eu.st('hrm.eng.st.', v.status) }}</td>
+        <td>{{ v.effective_date or '—' }}</td>
+        <td>{% if v.compliance and v.requires_ack %}<bdi>{{ v.compliance.acked }}</bdi> / <bdi>{{ v.compliance.n }}</bdi> (<bdi>{{ v.compliance.pct }}%</bdi>){% elif not v.requires_ack %}<span class="muted" data-i18n="hrm.eng.pol.no_ack">Read only</span>{% else %}—{% endif %}</td>
+        <td>{{ v.change_note or '—' }}{% if v.reject_reason and v.status == 'draft' %}<div class="muted"><span data-i18n="hrm.eng.f.sent_back">Sent back by the approver</span>: {{ v.reject_reason }}</div>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div></div>
+
+{% if can('hrm_engage_manage') and p.status == 'active' %}
+<details class="panel mt-4"><summary class="panel-pad" style="min-height:40px;cursor:pointer" data-i18n="hrm.eng.pol.edit_details">Edit code, category and title</summary>
+<form method="post" class="panel-pad eng-fields">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="grid cols-2" style="gap:12px">
+    <div class="field"><label for="code"><span data-i18n="hrm.eng.f.code">Code</span> *</label>
+      <input id="code" name="code" maxlength="30" required dir="ltr" value="{{ p.code }}"></div>
+    <div class="field"><label for="category" data-i18n="hrm.eng.f.category">Category</label>
+      <input id="category" name="category" maxlength="60" value="{{ p.category or '' }}"></div>
+  </div>
+  {{ eu.langs('title', 'hrm.eng.f.title', 'Title', p, {}) }}
+  <div class="acts"><button class="btn btn-primary" data-i18n="hrm.eng.f.save">Save</button></div>
+</form></details>
+{% endif %}
+</div>
+{% endblock %}

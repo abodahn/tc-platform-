@@ -107,7 +107,7 @@ def _pg_candidates():
 
 # Tables whose primary key is NOT `id` (so we never append RETURNING id).
 _NO_ID_TABLES = {"mnt_settings", "ai_system_settings", "prob_settings", "auth_settings",
-                  "wh_settings", "notification_reads",
+                  "wh_settings", "notification_reads", "hrm_settings",
                   "passkey_challenges"}   # PK is the challenge itself: RETURNING id would fail every burn
 
 
@@ -1408,12 +1408,64 @@ def init_db():
         # whose demo seeds reference orders/material. Each is independently
         # guarded so one failing seed can never abort the rest of boot.
         for _mod in ("plm", "warehouse", "costing", "planning", "cutroom",
-                     "mes", "quality", "wash", "trace", "shipping", "people"):
+                     "mes", "quality", "wash", "trace", "shipping", "people", "hrm",
+                     "hrm.time",  # lane B: time & leave (after hrm: it uses hrm_settings)
+                     "hrm.payroll",   # lane C (HR payroll)
+                     ):
             try:
                 _m = __import__(f"app.{_mod}.schema", fromlist=["create_and_seed"])
                 _m.create_and_seed(conn)
             except Exception:
                 conn.rollback()
+        # --- HR lane A: employee file / job change / exit tables (after app.hrm.schema) ---
+        try:
+            from app.hrm.core.schema import create_and_seed as _hra_create_and_seed
+            _hra_create_and_seed(conn)
+        except Exception:
+            conn.rollback()
+        # --- end HR lane A ---
+        # ---- HR lane D: recruitment + onboarding tables (after app.hrm.schema) ----
+        for _mod in ("app.hrm.recruit.schema", "app.hrm.onboard.schema"):
+            try:
+                __import__(_mod, fromlist=["create_and_seed"]).create_and_seed(conn)
+            except Exception:
+                conn.rollback()
+        # ---- end lane D ----
+        # --- HR lane E: performance + learning tables (after recruit: criteria may cite hrm_competencies) ---
+        for _mod in ("app.hrm.perf.schema", "app.hrm.learn.schema"):
+            try:
+                __import__(_mod, fromlist=["create_and_seed"]).create_and_seed(conn)
+            except Exception:
+                conn.rollback()
+        # --- end lane E ---
+        # ---- HR lane F: compensation, benefits, expenses (after app.hrm.schema) ----
+        for _mod in ("app.hrm.comp.schema", "app.hrm.benefits.schema", "app.hrm.expenses.schema"):
+            try:
+                __import__(_mod, fromlist=["create_and_seed"]).create_and_seed(conn)
+            except Exception:
+                conn.rollback()
+        # ---- end lane F ----
+        # ---- HR lane G: relations, safety, compliance checklist + ethics (after app.hrm.schema) ----
+        for _mod in ("app.hrm.er.schema", "app.hrm.safety.schema", "app.hrm.compliance.schema"):
+            try:
+                __import__(_mod, fromlist=["create_and_seed"]).create_and_seed(conn)
+            except Exception:
+                conn.rollback()
+        # ---- end lane G ----
+        # ---- HR lane H: communication & engagement tables (after app.hrm.schema: uses hrm_settings) ----
+        try:
+            from app.hrm.engage.schema import create_and_seed as _hrh_create_and_seed
+            _hrh_create_and_seed(conn)
+        except Exception:
+            conn.rollback()
+        # ---- end lane H ----
+        # ---- HR lane I: travel + HR admin tables (after app.hrm.schema) ----
+        for _mod in ("app.hrm.travel.schema", "app.hrm.admin.schema"):
+            try:
+                __import__(_mod, fromlist=["create_and_seed"]).create_and_seed(conn)
+            except Exception:
+                conn.rollback()
+        # ---- end lane I ----
         # PostgreSQL REAL is float4 (~7 significant digits): 500000.01 was stored as
         # 500000.0, enough to slip a value threshold. Widen every REAL column to
         # DOUBLE PRECISION using a text cast to keep the value the user saw (shortest

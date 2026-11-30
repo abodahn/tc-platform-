@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}Survey results{% endblock %}
+{% set back_parent = url_for('hrm_engage.survey_admin', sid=s.id) %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow"><span dir="ltr">{{ s.ref }}</span> · <span data-i18n="hrm.eng.sv.results">Results</span></div>
+  <h1>{{ s.title }}</h1>
+  <div class="sub">{{ eu.st('hrm.eng.st.', s.status) }} <span data-i18n="hrm.eng.mode.{{ s.anonymity_mode }}">{{ s.anonymity_mode }}</span></div>
+</div></div>
+<div class="eng-stats" style="margin-bottom:16px">
+  <div class="eng-stat"><b>{{ r.n }}</b><span data-i18n="hrm.eng.stat.responded">Answered</span></div>
+  <div class="eng-stat"><b>{{ r.invited }}</b><span data-i18n="hrm.eng.stat.invited">Invited</span></div>
+  <div class="eng-stat"><b>{{ r.rate }}%</b><span data-i18n="hrm.eng.stat.rate">Response rate</span></div>
+  <div class="eng-stat"><b>{{ r.threshold }}</b><span data-i18n="hrm.eng.stat.threshold">Privacy threshold</span></div>
+</div>
+
+{% if r.withheld %}
+<div class="eng-alert info"><h3 data-i18n="hrm.eng.sv.withheld">Results are hidden to protect privacy</h3>
+  <p style="margin:0"><span data-i18n="hrm.eng.sv.withheld_help">Results appear once enough people have answered. Needed</span>: <b><bdi>{{ r.threshold }}</bdi></b> · <span data-i18n="hrm.eng.stat.responded">Answered</span>: <b><bdi>{{ r.n }}</bdi></b></p></div>
+{% else %}
+{% set charts = [] %}
+{% for item in r.questions %}{% set q, a = item.q, item.agg %}
+<section class="panel" style="margin-bottom:16px"><div class="panel-head"><h3><bdi>{{ loop.index }}</bdi>. {{ q.text }}</h3>
+  <span class="muted" style="font-size:14px"><bdi>{{ a.n }}</bdi> <span data-i18n="hrm.eng.f.responses">Responses</span>{% if not a.withheld and a.avg is not none %} · {% if a.type == 'scale' %}<span data-i18n="hrm.eng.sv.avg">Average</span> <b><bdi>{{ a.avg }}</bdi></b> / 5{% else %}<b><bdi>{{ a.avg }}%</bdi></b> <span data-i18n="hrm.eng.sv.yes">Yes</span>{% endif %}{% endif %}</span></div>
+<div class="panel-pad">
+  {% if a.withheld %}
+    <p class="muted" style="margin:0" data-i18n="hrm.eng.sv.q_withheld">Fewer people than the privacy threshold answered this question, so its answers are hidden.</p>
+  {% elif a.type == 'text' %}
+    {% if a.texts %}<ul class="eng-list">{% for t in a.texts %}<li class="eng-body">{{ t }}</li>{% endfor %}</ul>
+    {% else %}<p class="muted" data-i18n="hrm.eng.sv.no_text">No written answers.</p>{% endif %}
+  {% else %}
+    {% set _ = charts.append({'id': 'c' ~ q.id, 'type': a.type, 'labels': yes_no if a.type == 'yesno' else a.labels, 'counts': a.counts}) %}
+    <div class="eng-chart"><canvas id="c{{ q.id }}" role="img" aria-label="{{ q.text }}"></canvas></div>
+    <ul class="flex wrap gap" style="list-style:none;padding:0;margin:8px 0 0;font-size:14px">
+      {% for l in a.labels %}<li><span {% if a.type == 'yesno' %}data-i18n="hrm.eng.sv.{{ l }}"{% endif %}>{{ l }}</span>: <b><bdi>{{ a.counts[loop.index0] }}</bdi></b></li>{% endfor %}
+    </ul>
+  {% endif %}
+</div></section>
+{% endfor %}
+
+<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3 data-i18n="hrm.eng.sv.by_dept">By department</h3></div><div class="panel-pad">
+  <p class="muted" style="margin-top:0;font-size:14px" data-i18n="hrm.eng.sv.by_dept_help">Average score (1-5) and % yes per department. Departments with fewer answers than the privacy threshold are combined and hidden.</p>
+  {% if r.groups %}
+  <div style="overflow-x:auto"><table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.eng.f.department">Department</th><th data-i18n="hrm.eng.f.responses">Responses</th>
+      {% for item in r.questions %}{% if item.q.q_type in ('scale', 'yesno') %}<th><bdi>Q{{ loop.index }}</bdi></th>{% endif %}{% endfor %}</tr></thead>
+    <tbody>
+    {% for g in r.groups %}<tr><td><b>{{ g.name }}</b></td><td><bdi>{{ g.n }}</bdi> <span class="muted" style="font-size:13px" data-i18n="hrm.eng.f.responses">Responses</span></td>
+      {% for item in r.questions %}{% if item.q.q_type in ('scale', 'yesno') %}<td><span class="muted" style="font-size:13px">Q{{ loop.index }}:</span> <bdi>{{ g.scores[loop.index0] if g.scores[loop.index0] is not none else '—' }}{{ '%' if item.q.q_type == 'yesno' and g.scores[loop.index0] is not none }}</bdi></td>{% endif %}{% endfor %}</tr>{% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="muted" data-i18n="hrm.eng.sv.no_groups">No department is large enough to show on its own.</p>{% endif %}
+  {% if r.other_n %}<p class="muted" style="font-size:14px"><span data-i18n="hrm.eng.sv.other">Other answers not shown by department</span>: <bdi>{{ r.other_n }}</bdi></p>{% endif %}
+  {% if r.other_withheld %}<p class="muted" style="font-size:14px" data-i18n="hrm.eng.sv.other_withheld">Some answers come from groups too small to show; they are counted only in the totals above.</p>{% endif %}
+</div></div>
+
+{% if r.people is defined and r.people %}
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.eng.sv.people">Answers per person (identified survey)</h3></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.eng.f.employee">Employee</th>{% for item in r.questions %}<th><bdi>Q{{ loop.index }}</bdi></th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for p in r.people %}<tr><td>{{ p.name }}</td>
+      {% for item in r.questions %}{% set v = p.answers.get(item.q.id|string) %}<td><span class="muted" style="font-size:13px">Q{{ loop.index }}:</span> 
+        {%- if v is none %}—{% elif item.q.q_type in ('single', 'multi') %}{% for x in (v if v is iterable and v is not string else [v]) %}{{ item.q.opt_labels[x|int] if (x|int) < item.q.opt_labels|length else x }}{{ ', ' if not loop.last }}{% endfor %}
+        {%- elif item.q.q_type == 'yesno' %}<span data-i18n="hrm.eng.sv.{{ v }}">{{ v }}</span>{% else %}{{ v }}{% endif -%}</td>{% endfor %}</tr>{% endfor %}
+    </tbody>
+  </table>
+</div></div>
+{% endif %}
+
+<script type="application/json" id="eng-charts">{{ charts|tojson }}</script>
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script>
+(function () {
+  if (!window.Chart) return;
+  var list = JSON.parse(document.getElementById("eng-charts").textContent);
+  var css = getComputedStyle(document.documentElement);
+  var ink = css.getPropertyValue("--muted").trim() || "#666";
+  var bar = css.getPropertyValue("--tc-red").trim() || "#b3262e";
+  var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  list.forEach(function (c) {
+    var el = document.getElementById(c.id);
+    if (!el) return;
+    new Chart(el, {
+      type: "bar",
+      data: { labels: c.labels, datasets: [{ data: c.counts, backgroundColor: bar, borderRadius: 4, maxBarThickness: 48 }] },
+      options: {
+        indexAxis: c.type === "single" || c.type === "multi" ? "y" : "x",
+        responsive: true, maintainAspectRatio: false, animation: reduce ? false : { duration: 300 },
+        plugins: { legend: { display: false } },
+        scales: { x: { ticks: { color: ink, precision: 0 }, grid: { display: false } },
+                  y: { ticks: { color: ink, precision: 0 }, beginAtZero: true } }
+      }
+    });
+  });
+})();
+</script>
+{% endif %}
+</div>
+{% endblock %}

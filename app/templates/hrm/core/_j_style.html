@@ -1,0 +1,20 @@
+{# HR lane J shared styles (include after ui.style()). Logical properties only; touch targets >= 40px. #}
+<style>
+  .hrj-row { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line-2); }
+  .hrj-row:last-of-type { border-bottom: 0; }
+  .hrj-inline, .hrj-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; width: 100%; }
+  .hrj-inline > *, .hrj-add > * { flex: 1 1 140px; min-width: 0; }
+  .hrj-add > button, .hrj-inline > button, .hrj-add > a { flex: 0 1 auto; }
+  .hrj-inline input, .hrj-inline select, .hrj-add input, .hrj-add select { font-size: 16px; min-height: 40px; }
+  .hrj-avatar { width: 56px; height: 56px; border-radius: 50%; object-fit: cover; background: var(--panel-2); flex: 0 0 auto; }
+  .hrj-avatar.lg { width: 96px; height: 96px; }
+  .hrj-initials { display: inline-flex; align-items: center; justify-content: center; font-weight: 700; color: var(--muted); }
+  .hrj-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+  .hrj-card { display: flex; gap: 12px; align-items: center; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); min-width: 0; }
+  .hrj-card .who { min-width: 0; overflow-wrap: anywhere; }
+  .hrj-card .who .muted { font-size: 13px; }
+  .hrj-bar { height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; min-width: 80px; }
+  .hrj-bar > span { display: block; height: 100%; background: var(--accent, #2563eb); }
+  .hrj-num { font-variant-numeric: tabular-nums; }
+  @media (max-width: 767.98px) { .hrj-cards { grid-template-columns: 1fr; } }
+</style>

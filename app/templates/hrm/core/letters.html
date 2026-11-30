@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}HR letters{% endblock %}
+{% set back_parent = url_for('hrm_core.rules') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.core.let.page">HR letter templates</h1>
+  <div class="sub" data-i18n="hrm.core.let.page_sub">The Arabic wording of the certificates HR issues. Every issued letter gets a reference number and is logged.</div>
+</div></div>
+<nav class="hra-tabs" aria-label="Templates">
+  {% for r in rows %}<a class="btn btn-sm {{ 'btn-primary' if sel and r.code == sel.code else 'btn-ghost' }}" href="{{ url_for('hrm_core.letter_templates', code=r.code) }}" data-i18n="hrm.core.let.{{ r.code }}">{{ r.code }}</a>{% endfor %}
+</nav>
+{% if sel %}
+<form method="post" class="panel mt-4">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="code" value="{{ sel.code }}">
+  <div class="panel-pad">
+    <div class="field"><label for="t_title" data-i18n="hrm.core.let.t_title">Title (Arabic)</label><input id="t_title" name="title_ar" dir="rtl" lang="ar" required maxlength="160" value="{{ sel.title_ar }}"></div>
+    <div class="field mt-4"><label for="t_body" data-i18n="hrm.core.let.t_body">Body (Arabic)</label>
+      <textarea id="t_body" name="body_ar" dir="rtl" lang="ar" required maxlength="4000" rows="10">{{ sel.body_ar }}</textarea></div>
+    <p class="muted" style="font-size:13px"><span data-i18n="hrm.core.let.fields">Placeholders you can use</span>:
+      <span dir="ltr">{% for k in fields %}{{ '{' ~ k ~ '}' }}{{ ' ' if not loop.last }}{% endfor %}</span></p>
+    <p class="muted" style="font-size:13px" data-i18n="hrm.core.let.gross_note">The gross placeholder prints the gross of the latest locked payroll run, only for HR users allowed to see pay amounts; otherwise it says Payroll confirms the amount on request.</p>
+    <label class="chk"><input type="checkbox" name="active" value="0" {{ 'checked' if not sel.active }}> <span data-i18n="hrm.core.let.off">Switch this letter off</span></label>
+    {% if sel.updated_at %}<p class="muted" style="font-size:13px"><span dir="ltr">{{ sel.updated_by or '' }}</span> · {{ sel.updated_at|lt }}</p>{% endif %}
+    <button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.core.c.save">Save</button>
+  </div>
+</form>
+{% endif %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.core.let.log">Issued letters</h3><span class="badge-count">{{ log|length }}</span></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.core.let.ref">Reference</th><th data-i18n="hrm.core.c.code">Code</th><th data-i18n="hrm.core.let.kind">Letter</th><th data-i18n="hrm.core.let.by">Issued by</th></tr></thead>
+    <tbody>{% for l in log %}<tr><td dir="ltr">{{ l.ref }}</td><td dir="ltr">{{ l.employee_code }}</td>
+      <td><span data-i18n="hrm.core.let.{{ l.template_code }}">{{ l.template_code }}</span>{% if l.with_amount %} <span class="tag" data-i18n="hrm.core.let.with_amount">With amount</span>{% endif %}</td>
+      <td><span dir="ltr">{{ l.issued_by or '' }}</span> · {{ l.issued_at|lt }}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.let.none">No letters issued yet.</td></tr>{% endfor %}</tbody>
+  </table>
+</div></div>
+</div>
+{% endblock %}

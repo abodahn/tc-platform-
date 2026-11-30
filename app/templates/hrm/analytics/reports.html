@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "hrm/analytics/_m.html" as m with context %}
+{% block title %}HR reports{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="hri">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.an.reports.title">HR reports</h1>
+    <div class="sub" data-i18n="hrm.an.reports.sub">Standard reports for your departments. Each one has filters and an Excel export.</div>
+  </div>
+  <div class="flex gap wrap">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_an.analytics') }}" data-i18n="hrm.an.nav.analytics">Workforce analytics</a>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('reports_hub.hub') }}" data-i18n="hrm.an.reports.hub">All platform reports</a>
+  </div>
+</div>
+<div class="rlist">
+  {% for key, en in items %}
+  <a href="{{ url_for('hrm_an.report', key=key) }}"><b data-i18n="hrm.an.r.{{ key }}">{{ en }}</b>
+    <span data-i18n="hrm.an.rd.{{ key }}"></span></a>
+  {% else %}
+  <div class="muted" data-i18n="hrm.an.reports.none">No report is open to you.</div>
+  {% endfor %}
+</div>
+</div>
+{% endblock %}

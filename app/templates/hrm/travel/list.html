@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Business travel{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.trv.nav.travel">Business travel</h1>
+    <div class="sub" data-i18n="hrm.trv.list.sub">Trip requests: your manager, then HR, approve; then the trip is booked.</div>
+  </div>
+  <div class="flex gap wrap">
+    {% if linked %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_trv.my_profile') }}" data-i18n="hrm.trv.nav.profile">My traveller profile</a>{% endif %}
+    {% if linked or can_manage %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_trv.travel_new') }}" data-i18n="hrm.trv.new.title">New trip request</a>{% endif %}
+  </div>
+</div>
+
+{% if expiring %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.trv.exp.title">Passports expiring soon</h3>
+    <span class="muted" style="font-size:14px"><span data-i18n="hrm.trv.exp.window">Within days</span>: <span dir="ltr">{{ warn_days }}</span></span></div>
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.trv.c.employee">Employee</th><th data-i18n="hrm.trv.c.expiry">Passport expiry</th><th></th></tr></thead>
+    <tbody>
+    {% for e in expiring %}
+    <tr><td><b>{{ e.employee_code }}</b> {{ e.employee_name }}</td>
+      <td>{% if e.passport_expiry %}<span dir="ltr">{{ e.passport_expiry }}</span>{% else %}<span class="muted">••••-••-••</span>{% endif %}
+        {% if e.expired %}<span class="tag" data-i18n="hrm.trv.exp.expired">Expired</span>{% endif %}</td>
+      <td><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_trv.profile', emp_id=e.employee_id) }}" data-i18n="hrm.trv.open">Open</a></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<form method="get" class="panel mt-4 panel-pad grid cols-3" style="align-items:end">
+  <div><label for="fq" data-i18n="hrm.trv.f.q">Search</label>
+    <input id="fq" name="q" value="{{ f.q }}" maxlength="80" data-i18n-ph="hrm.trv.f.q_ph" placeholder="Reference, destination or employee"></div>
+  <div><label for="fs" data-i18n="hrm.trv.c.status">Status</label>
+    <select id="fs" name="status"><option value="" data-i18n="hrm.trv.f.all">All</option>
+      {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if f.status == s }} data-i18n="hrm.trv.st.{{ s }}">{{ s|replace('_', ' ')|capitalize }}</option>{% endfor %}</select></div>
+  <div><button class="btn btn-primary btn-sm" style="width:100%" data-i18n="hrm.trv.f.apply">Apply</button></div>
+</form>
+
+<div class="panel mt-4">
+  {% if rows %}
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.trv.c.ref">Reference</th><th data-i18n="hrm.trv.c.employee">Employee</th>
+      <th data-i18n="hrm.trv.c.destination">Destination</th><th data-i18n="hrm.trv.c.dates">Dates</th>
+      <th data-i18n="hrm.trv.c.status">Status</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr><td><a href="{{ url_for('hrm_trv.travel_detail', rid=r.id) }}"><b dir="ltr">{{ r.ref }}</b></a></td>
+      <td>{{ r.employee_code }} · {{ r.display_name }}</td>
+      <td>{{ r.destination }}{% if r.country %}, {{ r.country }}{% endif %}
+        <span class="tag" data-i18n="hrm.trv.tt.{{ r.trip_type }}">{{ r.trip_type|capitalize }}</span></td>
+      <td><span dir="ltr">{{ r.depart_date }} → {{ r.return_date }}</span></td>
+      <td>{{ ui.status('hrm.trv.st.', r.status) }}
+        {% if r.open_step %}<span class="muted" style="font-size:14px" data-i18n="hrm.trv.step.{{ r.open_step }}">{{ r.open_step|capitalize }}</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="panel-pad muted" data-i18n="hrm.trv.list.empty">No trips yet.</div>
+  {% endif %}
+</div>
+</div>
+{% endblock %}

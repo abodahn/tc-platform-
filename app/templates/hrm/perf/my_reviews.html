@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% block title %}My reviews{% endblock %}
+{% set back_parent = url_for('hrm_core.me') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.perf.me.eyebrow">My HR</div>
+  <h1 data-i18n="hrm.perf.me.t_reviews">My reviews</h1>
+  <div class="sub" data-i18n="hrm.perf.me.sub">Your appraisals, what is waiting for you, and any improvement plan.</div>
+</div></div>
+<div class="panel"><div class="panel-pad">
+  {% for r in rows %}
+  <a class="hre-row" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit;min-height:40px" href="{{ url_for('hrm_perf.my_review', rid=r.id) }}">
+    <span class="t">{{ r.cycle_name }}<small>{{ r.period_from or '—' }} → {{ r.period_to or '—' }}{% if r.final_rating %} · {{ r.final_rating }} · {{ r.final_label }}{% endif %}</small></span>
+    <span>{{ m.st(r.status) }}{% if r.status == 'self_review' %} <span class="tag hre-warn" data-i18n="hrm.perf.me.your_turn">your turn</span>{% elif r.status == 'shared' and not r.ack_kind %} <span class="tag hre-warn" data-i18n="hrm.perf.me.to_ack">to acknowledge</span>{% endif %}</span>
+  </a>
+  {% else %}{{ m.empty('hrm.perf.me.none', 'You have no appraisal yet.') }}{% endfor %}
+</div></div>
+{% if pips %}
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.perf.tab.pips">Improvement plans</h3></div>
+  <div class="panel-pad">
+    {% for p in pips %}<a class="hre-row" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit;min-height:40px" href="{{ url_for('hrm_perf.pip', pid=p.id) }}">
+      <span class="t">{{ p.ref }}<small>{{ p.start_date }} → {{ p.end_date }}</small></span>
+      <span>{{ m.st(p.status) }}{% if p.outcome %} {{ m.st(p.outcome) }}{% endif %}{% if p.status == 'active' and not p.employee_ack_at %} <span class="tag hre-warn" data-i18n="hrm.perf.me.to_ack">to acknowledge</span>{% endif %}</span></a>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Advances &amp; loans{% endblock %}
+{% set back_parent = url_for('hrm_pay.payroll_index') %}
+{% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
+{% block content %}
+{% set h_key, h_text, s_key, s_text = 'hrm.pay.adv.title', 'Advances & loans', 'hrm.pay.adv.sub', 'Requests go to the direct manager, then the payroll manager, then Finance disburses. Installments are deducted by every locked payroll run until the balance is zero.' %}
+{% include "hrm/payroll/_head_block.html" %}
+{% include "hrm/payroll/_tabs.html" %}
+<div class="pay-stack">
+{% if pol['ADV-MAX-PRINCIPAL'] is none or pol['ADV-MAX-INSTALLMENTS'] is none %}
+<div class="pay-warn" data-i18n="hrm.pay.adv.no_policy">Advance limits are not set yet (needs HR/Finance confirmation); each request is reviewed on its own.</div>
+{% endif %}
+{% if can('hrm_payroll_manage') %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.adv.new">Request for an employee</h3></div>
+  <div class="panel-pad">
+    <form class="pay-form" method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field"><span data-i18n="hrm.pay.f.employee_code">Employee code</span><input name="employee_code" required></label>
+      <label class="field"><span data-i18n="hrm.pay.f.kind">Type</span>
+        <select name="kind">{% for k in kinds %}<option value="{{ k }}" data-i18n="hrm.pay.kind.{{ k }}">{{ k }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.pay.f.principal">Amount (EGP)</span><input name="principal" inputmode="decimal" required></label>
+      <label class="field"><span data-i18n="hrm.pay.f.installments">Installments (months)</span><input name="installments" type="number" min="1" max="120" value="1" required></label>
+      <label class="field"><span data-i18n="hrm.pay.f.first">First deduction month</span><input name="first_period" placeholder="2026-12" pattern="\d{4}-\d{2}"></label>
+      <label class="field" style="grid-column:1/-1"><span data-i18n="hrm.pay.f.reason">Reason</span><textarea name="reason" rows="2" required maxlength="300"></textarea></label>
+      <button class="btn btn-primary" data-i18n="hrm.pay.myadv.send">Send request</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.adv.list">Advances</h3>
+    <form method="get" class="pay-inline"><select name="status" aria-label="Status" onchange="this.form.submit()">
+      <option value="" data-i18n="hrm.pay.all">All</option>
+      {% for s in ('in_approval', 'approved', 'disbursed', 'settled', 'rejected') %}<option value="{{ s }}" {% if status == s %}selected{% endif %} data-i18n="hrm.pay.ast.{{ s }}">{{ s }}</option>{% endfor %}
+    </select></form></div>
+  <div class="panel-pad">
+    {% if rows %}
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.ref">Reference</th><th data-i18n="hrm.pay.c.employee">Employee</th><th data-i18n="hrm.pay.c.status">Status</th><th class="pay-num" data-i18n="hrm.pay.c.principal">Amount</th><th data-i18n="hrm.pay.c.installments">Installments</th><th class="pay-num" data-i18n="hrm.pay.c.outstanding">Outstanding</th></tr></thead>
+      <tbody>{% for a in rows %}<tr>
+        <td data-lv-primary><a href="{{ url_for('hrm_pay.advance_view', adv_id=a.id) }}"><b><bdi>{{ a.ref }}</bdi></b></a> <span data-i18n="hrm.pay.kind.{{ a.kind }}">{{ a.kind }}</span></td>
+        <td>{{ a.employee_name }} <span class="muted"><bdi>{{ a.employee_code }}</bdi></span></td>
+        <td><span class="tag" data-i18n="hrm.pay.ast.{{ a.status }}">{{ a.status }}</span></td>
+        <td class="pay-num">{{ money(a.principal) }}</td>
+        <td>{{ a.installments }}</td>
+        <td class="pay-num">{{ money(a.outstanding) }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.pay.adv.empty">No advances yet.</div>{% endif %}
+  </div>
+</div>
+</div>
+{% include "hrm/payroll/_cards.html" %}
+{% endblock %}

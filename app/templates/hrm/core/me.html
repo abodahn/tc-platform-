@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}My HR{% endblock %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1>{% if emp %}<span data-i18n="hrm.core.me.hello">Hello</span>, {{ emp.display_name }}{% else %}<span data-i18n="hrm.core.me.title">My HR</span>{% endif %}</h1>
+    <div class="sub">{% if emp %}{{ emp.employee_code }}{% if emp.dept %} · {{ emp.dept }}{% endif %}{% if emp.job %} · {{ emp.job }}{% endif %}{% else %}<span data-i18n="hrm.core.me.not_linked">Your account is not linked to an employee record yet. HR links it after checking your employee code.</span>{% endif %}</div>
+  </div>
+  <div class="flex gap wrap">
+    {% if pending %}<a class="btn btn-primary btn-sm" style="position:relative" href="{{ url_for('hrm.approvals') }}"><span data-i18n="hrm.core.me.waiting">Waiting for me</span> <span class="badge-count">{{ pending }}</span></a>{% endif %}
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.me', easy='0' if easy else '1') }}" data-i18n="{{ 'hrm.core.me.easy_off' if easy else 'hrm.core.me.easy_on' }}">{{ 'Full view' if easy else 'Easy Mode' }}</a>
+  </div>
+</div>
+
+{# ---- HR lane H: emergency check-in banner (both modes) ---- #}
+{% set eng_mode = 'banner' %}{% include "hrm/engage/_widget.html" %}
+{# ---- end lane H ---- #}
+<nav class="hra-tiles{{ ' hra-easy' if easy }}" aria-label="My HR">
+  {% for path, key, icon in tiles %}
+  <a class="hra-tile" href="{{ path }}"><svg class="ico"><use href="#i-{{ icon }}"></use></svg><span data-i18n="{{ key }}">{{ key.split('.')[-1][2:]|replace('_', ' ')|capitalize }}</span></a>
+  {% endfor %}
+</nav>
+{# ---- HR lane H: Easy Mode communication tiles / work anniversaries ---- #}
+{% set eng_mode = 'easy' if easy else 'me' %}{% include "hrm/engage/_widget.html" %}
+{# ---- end lane H ---- #}
+
+{% if not easy %}
+<div class="grid cols-2 mt-4">
+  {% if summary %}
+  <div class="panel">
+    <div class="panel-head"><h3 data-i18n="hrm.core.me.leave">My leave balance</h3></div>
+    <div class="panel-pad">
+      {% for l in summary.leave %}
+      <div class="flex gap center" style="justify-content:space-between;min-height:40px"><span data-i18n="hrm.core.leave.{{ l.leave_type }}">{{ l.leave_type|replace('_', ' ')|capitalize }}</span><b>{{ l.balance }}</b></div>
+      {% else %}<div class="muted" data-i18n="hrm.core.me.no_leave">No leave balance recorded yet.</div>{% endfor %}
+      {% for a in summary.attendance %}
+      <div class="muted mt-4" style="font-size:14px"><span data-i18n="hrm.core.att.period">Closed month</span> {{ a.period }} · <span data-i18n="hrm.core.att.worked">Worked days</span> {{ a.worked_days }} · <span data-i18n="hrm.core.att.absent">Absent</span> {{ a.absent_days }}</div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  <div class="panel">
+    <div class="panel-head"><h3 data-i18n="hrm.core.me.requests">My recent requests</h3>
+      <a class="tag" href="{{ url_for('hrm_core.me_requests') }}" data-i18n="hrm.core.c.all">All</a></div>
+    <div class="panel-pad">
+      {% for r in requests %}
+      <div class="flex gap center wrap" style="justify-content:space-between;min-height:40px">
+        <span data-i18n="hrm.proc.{{ r.process_key }}">{{ r.process_key }}</span>
+        <span class="tag" data-i18n="hrm.core.wf.st_{{ r.status }}">{{ r.status|capitalize }}</span></div>
+      {% else %}<div class="muted" data-i18n="hrm.core.me.no_requests">No requests yet.</div>{% endfor %}
+    </div>
+  </div>
+  {% if birthdays %}
+  <div class="panel">
+    <div class="panel-head"><h3 data-i18n="hrm.core.me.birthdays">Birthdays this week</h3></div>
+    <div class="panel-pad">
+      {% for b in birthdays %}
+      <div class="flex gap center" style="justify-content:space-between;min-height:40px"><span>{{ b.name }}{% if b.dept %} <span class="muted">· {{ b.dept }}</span>{% endif %}</span>
+        <span class="tag">{% if b.today %}<span data-i18n="hrm.core.me.today">Today</span>{% else %}{{ b.md[3:] }}/{{ b.md[:2] }}{% endif %}</span></div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+</div>
+{% endblock %}

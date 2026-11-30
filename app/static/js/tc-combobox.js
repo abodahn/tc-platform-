@@ -27,6 +27,7 @@
   var DEBOUNCE = 180;       // ms before a server lookup fires
   var seq = 0;
   var open = null;          // the one open instance, or null
+  var insts = [];           // every built instance, for resync() after a language change
 
   function t(key, fallback) {
     var fn = window.tcT;
@@ -152,6 +153,7 @@
 
     inst.wrap = wrap; inst.input = input; inst.clear = clear;
     Object.assign(inst, api);
+    insts.push(inst);
     inst.syncFromSelect();
 
     input.addEventListener("focus", function () { inst.openList(true); });
@@ -540,5 +542,14 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
 
-  window.tcCombobox = { scan: scan };
+  // Re-read option labels (app.js calls this after translating the page). Skips the
+  // open or focused box so nothing the user is typing is replaced.
+  function resync() {
+    insts.forEach(function (i) {
+      if (open === i || document.activeElement === i.input || !i.sel.isConnected) return;
+      i.items = null; i.syncFromSelect();
+    });
+  }
+
+  window.tcCombobox = { scan: scan, resync: resync };
 })();

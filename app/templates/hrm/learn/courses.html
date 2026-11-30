@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Courses{% endblock %}
+{% set back_parent = url_for('hrm_learn.admin') %}
+{% block head %}{{ m.style() }}{{ lv_head('hre-courses') }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.learn.eyebrow">Learning</div>
+  <h1 data-i18n="hrm.learn.tab.courses">Courses</h1>
+  <div class="sub" data-i18n="hrm.learn.courses.sub">The one catalogue for classroom, online and self-paced training.</div>
+</div></div>
+{{ m.learn_tabs('courses') }}
+<form method="get" class="hre-form" style="margin-bottom:12px">
+  <div class="field"><label for="f_q" data-i18n="hrm.learn.f.search">Search</label><input id="f_q" name="q" value="{{ f.get('q', '') }}"></div>
+  <div class="field"><label for="f_c" data-i18n="hrm.learn.f.category">Category</label>
+    <select id="f_c" name="category"><option value="" data-i18n="hrm.learn.all">All</option>
+      {% for k in cats %}<option value="{{ k }}" {{ 'selected' if f.get('category') == k }} data-i18n="hrm.learn.cat.{{ k }}">{{ k }}</option>{% endfor %}</select></div>
+  <div class="hre-acts" style="align-self:end;margin-bottom:14px"><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.show">Show</button></div>
+</form>
+<div class="panel">
+  {{ lv_bar('hre-courses') }}
+  <table class="tbl" data-lv-key="hre-courses">
+    <thead><tr><th data-i18n="hrm.learn.f.code">Code</th><th data-i18n="hrm.learn.f.title">Title</th><th data-i18n="hrm.learn.f.category">Category</th>
+      <th data-i18n="hrm.learn.f.mode">Delivery</th><th data-i18n="hrm.learn.f.open">In progress</th><th data-i18n="hrm.learn.f.done">Completed</th><th data-i18n="hrm.learn.f.status">Status</th></tr></thead>
+    <tbody>{% for c in rows %}
+      <tr data-lv-href="{{ url_for('hrm_learn.course', cid=c.id) }}">
+        <td><a href="{{ url_for('hrm_learn.course', cid=c.id) }}">{{ c.code }}</a></td>
+        <td data-lv-primary>{{ m.tx(c, 'title') }}{% if c.mandatory %} <span class="tag hre-warn" data-i18n="hrm.learn.st.mandatory">mandatory</span>{% endif %}</td>
+        <td data-i18n="hrm.learn.cat.{{ c.category }}">{{ c.category }}</td><td data-i18n="hrm.learn.mode.{{ c.delivery_mode }}">{{ c.delivery_mode }}</td>
+        <td>{{ c.n_open }}</td><td>{{ c.n_done }}</td><td>{{ m.st('active' if c.active else 'inactive', 'learn') }}</td></tr>
+    {% else %}<tr><td colspan="7">{{ m.empty('hrm.learn.course.empty', 'No course yet.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% if can('hrm_learn_manage') %}
+<form id="new" class="panel hre-sec" method="post">{{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.learn.course.new">New course</h3></div>
+  <div class="panel-pad">{% set c = None %}{% include "hrm/learn/_course_form.html" %}
+    <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.learn.course.create">Add to catalogue</button></div></div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

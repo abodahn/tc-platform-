@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Employees{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.core.emp.title">Employees</h1>
+    <div class="sub">{% if level == 'team' %}<span data-i18n="hrm.core.emp.sub_team">The people who report to you.</span>{% else %}<span data-i18n="hrm.core.emp.sub">Every employee file. Open one for documents, contracts, registrations and history.</span>{% endif %}</div>
+  </div>
+  <div class="flex gap wrap">
+    {% if can_edit %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_core.employee_new') }}" data-i18n="hrm.core.new.title">New employee file</a>{% endif %}
+    {% if level == 'hr' %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.quality') }}" data-i18n="hrm.core.dq.title">Data quality</a>{% endif %}
+    {% if can_export and level == 'hr' %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.employees_export', **request.args) }}" data-i18n="hrm.core.c.export">Export CSV</a>{% endif %}
+  </div>
+</div>
+
+<form method="get" class="panel grid cols-4" style="padding:14px;align-items:end">
+  <div><label for="q" data-i18n="hrm.core.c.search">Search</label><input id="q" name="q" value="{{ f.q }}" data-i18n-ph="hrm.core.emp.search_ph" placeholder="Code or name"></div>
+  <div><label for="dept" data-i18n="hrm.core.c.department">Department</label><select id="dept" name="dept"><option value="" data-i18n="hrm.core.c.all">All</option>
+    {% for d in opts.departments %}<option value="{{ d.id }}" {{ 'selected' if f.dept == d.id|string }}>{{ d.label }}</option>{% endfor %}</select></div>
+  <div><label for="section" data-i18n="hrm.core.c.section">Section</label><select id="section" name="section"><option value="" data-i18n="hrm.core.c.all">All</option>
+    {% for s in opts.sections %}{% if not f.dept or s.department_id|string == f.dept %}<option value="{{ s.id }}" {{ 'selected' if f.section == s.id|string }}>{{ s.label }}</option>{% endif %}{% endfor %}</select></div>
+  <div><label for="status" data-i18n="hrm.core.c.status">Status</label><select id="status" name="status"><option value="" data-i18n="hrm.core.c.all">All</option>
+    {% for s in ('active', 'draft', 'exited') %}<option value="{{ s }}" {{ 'selected' if f.status == s }} data-i18n="hrm.core.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <div><button class="btn btn-primary btn-sm" style="width:100%" data-i18n="hrm.core.c.filter">Filter</button></div>
+</form>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.core.emp.results">Results</h3><span class="badge-count">{{ total }}</span></div>
+  <div class="panel-pad">
+    <table class="tbl tbl-stack">
+      <thead><tr><th data-i18n="hrm.core.c.name">Name</th><th data-i18n="hrm.core.c.code">Code</th><th data-i18n="hrm.core.c.department">Department</th><th data-i18n="hrm.core.c.section">Section</th><th data-i18n="hrm.core.c.job">Job</th><th data-i18n="hrm.core.c.status">Status</th></tr></thead>
+      <tbody>
+      {% for e in rows %}
+        <tr><td><a href="{{ url_for('hrm_core.employee', emp_id=e.id) }}"><b>{{ e.display_name }}</b></a></td><td dir="ltr">{{ e.employee_code }}</td>
+          <td>{{ e.dept or '—' }}</td><td>{{ e.sect or '—' }}</td><td>{{ e.job or '—' }}</td>
+          <td>{{ ui.status('hrm.core.st.', e.status) }}{% if e.status == 'draft' and e.file_status %} {{ ui.status('hrm.core.fs.', e.file_status) }}{% endif %}</td></tr>
+      {% else %}<tr><td colspan="6" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.c.no_match">Nothing matches.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+    {% if total > size %}
+    <div class="flex gap center wrap mt-4" style="justify-content:space-between">
+      {% set args = request.args.to_dict() %}
+      {% if page > 1 %}{% set _ = args.update({'page': page - 1}) %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.employees', **args) }}" data-i18n="hrm.core.c.prev">Previous</a>{% else %}<span></span>{% endif %}
+      <span class="muted">{{ page }} / {{ ((total + size - 1) // size) }}</span>
+      {% if page * size < total %}{% set _ = args.update({'page': page + 1}) %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.employees', **args) }}" data-i18n="hrm.core.c.next">Next</a>{% else %}<span></span>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+</div>
+{% endblock %}

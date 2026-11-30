@@ -260,6 +260,8 @@ def create_app():
     from app.routes.trace import bp as trace_bp
     from app.routes.shipping import bp as shipping_bp
     from app.routes.people import bp as people_bp
+    from app.routes.hrm import bp as hrm_bp
+    from app.routes.hrm_time import bp as hrm_time_bp      # lane B: time & leave
     from app.routes.lookup import bp as lookup_bp
 
     app.register_blueprint(auth_bp)
@@ -289,6 +291,62 @@ def create_app():
     app.register_blueprint(trace_bp)
     app.register_blueprint(shipping_bp)
     app.register_blueprint(people_bp)
+    app.register_blueprint(hrm_bp)      # /hr hub; /hr/probation stays its own blueprint
+    # --- HR lane A: employee file, self-service, job change, end of service ---
+    from app.routes.hrm_core import bp as hrm_core_bp
+    from app.routes.hrm_changes import bp as hrm_changes_bp
+    from app.routes.hrm_exit import bp as hrm_exit_bp
+    app.register_blueprint(hrm_core_bp)
+    app.register_blueprint(hrm_changes_bp)
+    app.register_blueprint(hrm_exit_bp)
+    # --- end HR lane A ---
+    app.register_blueprint(hrm_time_bp)  # lane B: /hr/time/*, /hr/me/*, /hr/team/attendance, /hr/api/punches
+    # --- lane C: HR payroll (/hr/payroll, /hr/me/payslips) ---
+    from app.routes.hrm_pay import bp as hrm_pay_bp
+    app.register_blueprint(hrm_pay_bp)
+    # --- end lane C ---
+    # ---- HR lane D: recruitment (/hr/recruit) + onboarding (/hr/onboarding, /hr/me/onboarding) ----
+    from app.routes.hrm_recruit import bp as hrm_recruit_bp, team_bp as hrm_recruit_team_bp
+    from app.routes.hrm_onboard import bp as hrm_onboard_bp
+    app.register_blueprint(hrm_recruit_bp)
+    app.register_blueprint(hrm_recruit_team_bp)   # /hr/team/interviews, /hr/team/requests/new
+    app.register_blueprint(hrm_onboard_bp)
+    # ---- end lane D ----
+    # --- HR lane E: performance (/hr/perf, /hr/me/reviews, /hr/team/appraisals) + learning / skills ---
+    from app.routes.hrm_perf import bp as hrm_perf_bp
+    from app.routes.hrm_learn import bp as hrm_learn_bp
+    app.register_blueprint(hrm_perf_bp)
+    app.register_blueprint(hrm_learn_bp)
+    # --- end lane E ---
+    # ---- HR lane F: compensation, benefits, expenses ----
+    from app.routes.hrm_comp import bp as hrm_comp_bp
+    from app.routes.hrm_benefits import bp as hrm_benefits_bp
+    from app.routes.hrm_expenses import bp as hrm_expenses_bp
+    app.register_blueprint(hrm_comp_bp)
+    app.register_blueprint(hrm_benefits_bp)
+    app.register_blueprint(hrm_expenses_bp)
+    # ---- end lane F ----
+    # ---- HR lane G: relations (/hr/er, /hr/labour, /hr/me/cases), safety (/hr/safety), compliance + ethics ----
+    from app.routes.hrm_er import bp as hrm_er_bp
+    from app.routes.hrm_safety import bp as hrm_safety_bp
+    from app.routes.hrm_cmpl import bp as hrm_cmpl_bp
+    app.register_blueprint(hrm_er_bp)
+    app.register_blueprint(hrm_safety_bp)
+    app.register_blueprint(hrm_cmpl_bp)
+    # ---- end lane G ----
+    # ---- HR lane H: news / campaigns, policies, surveys, emergency (/hr/news ... /hr/emergency-admin) ----
+    from app.routes.hrm_engage import bp as hrm_engage_bp
+    app.register_blueprint(hrm_engage_bp)
+    # ---- end lane H ----
+    # ---- HR lane I: reports / analytics / exec, travel, HR admin + my tasks ----
+    from app.routes.hrm_analytics import bp as hrm_an_bp
+    from app.routes.hrm_travel import bp as hrm_trv_bp
+    from app.routes.hrm_admin import bp as hrm_adm_bp
+    app.register_blueprint(hrm_an_bp)
+    app.register_blueprint(hrm_trv_bp)
+    app.register_blueprint(hrm_adm_bp)
+    from app.hrm.analytics import hub_reports as _hrm_i_hub  # noqa: F401  (declarations for /reporting)
+    # ---- end lane I ----
     # /api/lookup — type-ahead sources behind the searchable dropdowns.
     app.register_blueprint(lookup_bp)
     # /calls — in-app voice / video calls (TC_CALLS=0 turns it off)

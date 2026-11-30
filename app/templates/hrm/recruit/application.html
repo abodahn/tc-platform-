@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}{{ a.ref }}{% endblock %}
+{% set back_parent = url_for('hrm_recruit.applications') %}
+{% set mgr = can('hrm_recruit_manage') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow"><span data-i18n="hrm.rec.app.one">Application</span> · {{ a.ref }}</div>
+  <h1>{{ a.full_name }}</h1>
+  <div class="sub">{% if can('hrm_recruit_view') %}<a href="{{ url_for('hrm_recruit.vacancy', vid=a.vacancy_id) }}">{{ a.vac_ref }} · {{ a.title_en }}</a>{% else %}{{ a.vac_ref }} · {{ a.title_en }}{% endif %}
+    · {{ m.st(a.stage) }} {% if a.status != 'active' %}{{ m.st(a.status) }}{% endif %}</div>
+</div>
+  {% if can('hrm_recruit_view') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_recruit.candidate', cid=a.candidate_id) }}" data-i18n="hrm.rec.app.open_candidate">Candidate file</a>{% endif %}
+</div>
+
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.app.steps">Interview steps</h3></div>
+  <div class="panel-pad"><ol class="hrm-hist" style="display:flex;flex-wrap:wrap;gap:6px 18px;list-style:decimal">
+    {% set cur = stages.index(a.stage) if a.stage in stages else -1 %}
+    {% for s in stages %}<li class="{{ 'hrm-ok' if loop.index0 < cur }}" style="{{ 'font-weight:700' if loop.index0 == cur }}"><span data-i18n="hrm.rec.st.{{ s }}">{{ s|replace('_', ' ') }}</span></li>{% endfor %}
+  </ol></div></div>
+
+{% call(t) m.wf(tasks, history, my_ids, url_for('hrm_recruit.application_post', aid=a.id, what='act')) %}
+  {% if t.step_key in iv_stages %}
+  <div class="muted" style="font-size:13px" data-i18n="hrm.rec.app.needs_iv">To pass this step, its interview must be completed below. Reject sends the apology.</div>
+  {% elif t.step_key in ('job_offer', 'offer_answer') %}
+  <div class="hrm-note" data-i18n="hrm.rec.app.use_offer">This step moves with the offer: create, approve and send it, then record the answer.</div>
+  {% elif t.step_key == 'apology' %}
+  <div class="field" style="margin:0"><label for="pool{{ t.id }}" data-i18n="hrm.rec.app.keep_in_pool">Keep in a talent pool</label>
+    <select id="pool{{ t.id }}" name="pool_id"><option value=""></option>{% for p in pools if p.active %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+  <div class="muted" style="font-size:13px" data-i18n="hrm.rec.app.apology_note">Mark done to send the apology email in the candidate's language.</div>
+  {% endif %}
+{% endcall %}
+
+<div class="grid cols-2 hrm-sec">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.tab.interviews">Interviews</h3></div>
+    <div class="panel-pad">
+      {% for iv in ivs %}
+      <a href="{{ url_for('hrm_recruit.interview', iid=iv.id) }}" class="flex gap center wrap" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2);min-height:40px">
+        <span><b data-i18n="hrm.rec.st.{{ iv.stage_key }}">{{ iv.stage_key|replace('_', ' ') }}</b> · {{ iv.scheduled_at|lt }}</span>
+        <span>{% if iv.overall_score is not none %}{{ iv.overall_score }}/5 {% endif %}{{ m.st(iv.status) }}</span></a>
+      {% else %}{{ m.empty('hrm.rec.iv.empty', 'No interviews scheduled.') }}{% endfor %}
+      {% if mgr and a.status == 'active' %}
+      <form method="post" action="{{ url_for('hrm_recruit.application_post', aid=a.id, what='schedule') }}" class="hrm-sec">{{ m.csrf() }}
+        <div class="hrm-form">
+          <div class="field"><label for="iv_stage" data-i18n="hrm.rec.f.stage">Stage</label>
+            <select id="iv_stage" name="stage_key">{% for s in iv_stages %}<option value="{{ s }}" {{ 'selected' if s == a.stage }} data-i18n="hrm.rec.st.{{ s }}">{{ s|replace('_', ' ') }}</option>{% endfor %}</select></div>
+          <div class="field"><label for="iv_at" data-i18n="hrm.rec.iv.when">Date and time (Cairo)</label><input id="iv_at" name="scheduled_at" type="datetime-local" required></div>
+          <div class="field"><label for="iv_mode" data-i18n="hrm.rec.iv.mode">Mode</label>
+            <select id="iv_mode" name="mode">{% for x in modes %}<option value="{{ x }}" data-i18n="hrm.rec.mode.{{ x }}">{{ x }}</option>{% endfor %}</select></div>
+          <div class="field"><label for="iv_loc" data-i18n="hrm.rec.f.location">Location</label><input id="iv_loc" name="location" maxlength="160"></div>
+          <div class="field wide"><label for="iv_panel" data-i18n="hrm.rec.iv.panel">Panel</label>
+            <select id="iv_panel" name="panel" multiple size="4">{% for u in users %}<option value="{{ u.id }}">{{ u.full_name or u.username }}</option>{% endfor %}</select>
+            <div class="muted" style="font-size:12.5px" data-i18n="hrm.rec.iv.panel_note">The hiring manager is added to the technical interview automatically.</div></div>
+        </div>
+        <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.iv.schedule">Schedule interview</button></form>
+      {% endif %}
+    </div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.tab.offers">Offers</h3></div>
+    <div class="panel-pad">
+      {% for o in offers %}
+      <a href="{{ url_for('hrm_recruit.offer', oid=o.id) }}" class="flex gap center wrap" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2);min-height:40px">
+        <span><b>{{ o.ref }}</b> v{{ o.version }}</span>{{ m.st(o.status) }}</a>
+      {% else %}{{ m.empty('hrm.rec.off.empty', 'No offers yet.') }}{% endfor %}
+      {% if mgr and a.stage == 'job_offer' and a.status == 'active' %}
+      <a class="btn btn-primary btn-sm hrm-sec" href="{{ url_for('hrm_recruit.offer_new', application_id=a.id) }}" data-i18n="hrm.rec.off.new">New offer</a>{% endif %}
+    </div></div>
+</div>
+
+<div class="grid cols-2 hrm-sec">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.app.screening">Screening answers</h3></div>
+    <div class="panel-pad">
+      {% for q in screening %}<div style="padding:6px 0;border-bottom:1px solid var(--line-2)"><b>{{ q.question }}</b>
+        <div>{{ q.answer or '—' }} {% if q.is_knockout %}<span class="tag" data-i18n="hrm.rec.app.knockout">Knock-out</span>{% endif %}
+          {% if q.passed == 1 %}<span class="hrm-ok" data-i18n="hrm.rec.app.passed">Passed</span>{% elif q.passed == 0 %}<span class="hrm-bad" data-i18n="hrm.rec.app.failed">Failed</span>{% endif %}</div></div>
+      {% else %}{{ m.empty('hrm.rec.app.no_screening', 'No screening answers.') }}{% endfor %}
+      {% if mgr and a.status == 'active' %}
+      <form method="post" action="{{ url_for('hrm_recruit.application_post', aid=a.id, what='screening') }}" class="hrm-sec">{{ m.csrf() }}
+        <div class="field"><label for="sq" data-i18n="hrm.rec.f.question">Question</label><input id="sq" name="question" maxlength="500" required></div>
+        <div class="field"><label for="sa" data-i18n="hrm.rec.f.answer">Answer</label><input id="sa" name="answer" maxlength="1000"></div>
+        <label class="hrm-check"><input type="checkbox" name="is_knockout" value="1"><span data-i18n="hrm.rec.app.knockout">Knock-out</span></label>
+        <div class="field"><label for="sp" data-i18n="hrm.rec.app.result">Result</label>
+          <select id="sp" name="passed"><option value=""></option><option value="1" data-i18n="hrm.rec.app.passed">Passed</option><option value="0" data-i18n="hrm.rec.app.failed">Failed</option></select></div>
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.add">Add</button></form>
+      {% endif %}
+    </div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.app.timeline">Timeline</h3></div>
+    <div class="panel-pad"><ol class="hrm-hist">
+      {% for e in timeline %}<li>{{ e.at|lt }} · <b>{{ e.kind|replace('_', ' ') }}</b>{% if e.to_stage %} → <span data-i18n="hrm.rec.st.{{ e.to_stage }}">{{ e.to_stage|replace('_', ' ') }}</span>{% endif %} · {{ e.actor or '—' }}{% if e.detail %} — {{ e.detail }}{% endif %}</li>
+      {% else %}<li class="muted">—</li>{% endfor %}</ol>
+      {% if mgr and a.status == 'active' %}
+      <div class="hrm-acts hrm-sec">
+        <form method="post" action="{{ url_for('hrm_recruit.application_post', aid=a.id, what='shortlist') }}">{{ m.csrf() }}
+          <input type="hidden" name="on" value="{{ '0' if a.shortlisted else '1' }}">
+          <button class="btn btn-ghost btn-sm" data-i18n="{{ 'hrm.rec.app.unshortlist' if a.shortlisted else 'hrm.rec.app.shortlist' }}">{{ 'Remove from shortlist' if a.shortlisted else 'Shortlist' }}</button></form>
+        <form method="post" action="{{ url_for('hrm_recruit.application_post', aid=a.id, what='withdraw') }}" class="hrm-acts">{{ m.csrf() }}
+          <input name="reason" maxlength="500" required aria-label="Reason" data-i18n-ph="hrm.rec.f.reason" placeholder="Reason">
+          <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.app.withdraw">Candidate withdrew</button></form>
+      </div>{% endif %}
+    </div></div>
+</div>
+{% endblock %}

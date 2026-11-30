@@ -21,7 +21,7 @@ from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="mesrpt_"))
 os.chdir(TMP)
-REPO = Path(r"D:\TC platform\tc-platform-render")
+REPO = Path(__file__).resolve().parents[2]   # this checkout, never a fixed path
 sys.path.insert(0, str(REPO))
 os.environ["TC_ENV"] = "development"
 os.environ.pop("DATABASE_URL", None)

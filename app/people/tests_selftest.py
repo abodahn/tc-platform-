@@ -135,8 +135,15 @@ with app.app_context():
     # ======================================================================
     # LEAVE
     # ======================================================================
+    # lane B: the balance is the HR leave ledger; a year with no entry is 0 (no /people default)
+    check("a year with no HR accrual has no entitlement", svc.get_balance(e0, "annual", 2030)["entitled"] == 0.0)
+    from app.hrm.time import ledger as _lg
+    c = get_db()
+    _lg.entry(c, e0, "annual", "accrual", "21", "2030-01-01", "test:accrual:2030", "test")
+    c.commit()
+    c.close()
     bal0 = svc.get_balance(e0, "annual", 2030)
-    check("balance auto-creates with the default entitlement (21 annual)",
+    check("the balance follows the HR accrual (21 annual)",
           bal0["entitled"] == 21.0 and bal0["taken"] == 0.0 and bal0["remaining"] == 21.0)
 
     ok, msg = svc.request_leave({"employee_id": e0, "leave_type": "annual",

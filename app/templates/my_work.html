@@ -288,6 +288,188 @@
   </div>
   {% endif %}
 
+  {# ── HR workflow tasks ── #}
+  {% if hrm_tasks %}
+  <div class="panel">
+    <div class="panel-head">
+      <h3 data-i18n="hrm.mywork.tasks">HR requests waiting for me</h3>
+      <span class="badge-count">{{ hrm_tasks|length }}</span>
+    </div>
+    <div class="panel-pad">
+      {% for t in hrm_tasks %}
+      <a class="row-line" href="{{ t.open_url or url_for('hrm.approvals') }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
+        <span><b data-i18n="{{ t.title_key or 'hrm.proc.' ~ t.process_key }}">{{ t.process_title }}</b> · {{ t.step_key|replace('_', ' ') }}</span>
+        {% if t.due_at %}<span class="tag">{{ t.due_at|lt(16) }}</span>{% endif %}
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  {# ── HR lane A: contracts / new files / exits ── #}
+  {% if hra_items %}
+  <div class="panel">
+    <div class="panel-head"><h3 data-i18n="hrm.core.mw.title">HR to follow up</h3></div>
+    <div class="panel-pad">
+      {% for key, n, href in hra_items %}
+      <a class="row-line" href="{{ href }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;min-height:40px;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
+        <span data-i18n="{{ key }}">{{ key }}</span><span class="badge-count">{{ n }}</span></a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  {# ── end HR lane A ── #}
+  {# ── lane B: attendance to explain / T&A queue ── #}
+  {% if hrm_time and (hrm_time.excs or hrm_time.queue_n) %}
+  <div class="panel">
+    <div class="panel-head">
+      <h3 data-i18n="hrm.time.mywork.title">Attendance to explain</h3>
+      <span class="badge-count">{{ (hrm_time.excs or [])|length + (hrm_time.queue_n or 0) }}</span>
+    </div>
+    <div class="panel-pad">
+      {% for x in hrm_time.excs or [] %}
+      <a class="row-line" href="{{ url_for('hrm_time.request_new', kind='justification', exception_id=x.id) }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;min-height:40px;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
+        <span><b data-i18n="hrm.time.exc.{{ x.kind }}">{{ x.kind }}</b> · {{ x.work_date }}</span>
+        <span class="tag" data-i18n="hrm.time.me.justify">Justify</span>
+      </a>
+      {% endfor %}
+      {% if hrm_time.queue_n %}
+      <a class="row-line" href="{{ url_for('hrm_time.console') }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;min-height:40px;padding:8px 4px;text-decoration:none;color:inherit">
+        <span data-i18n="hrm.time.mywork.queue">Open exceptions and overtime to decide (T&amp;A)</span>
+        <span class="tag">{{ hrm_time.queue_n }}</span>
+      </a>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+  {# ── lane C: payroll checks waiting for me ── #}
+  {% if hrm_pay_items %}
+  <div class="panel">
+    <div class="panel-head">
+      <h3 data-i18n="hrm.pay.mw.title">Payroll checks waiting for me</h3>
+      <span class="badge-count">{{ hrm_pay_items|length }}</span>
+    </div>
+    <div class="panel-pad">
+      {% for it in hrm_pay_items %}
+      <a class="row-line" href="{{ it.url }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;min-height:40px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
+        <span data-i18n="{{ it.key }}">{{ it.en }}</span><span class="tag">{{ it.n }}</span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  {# ── end lane C ── #}
+  {# ---- HR lane D: interviews to evaluate + my onboarding checklist lines ---- #}
+  {# ── HR lane F: expense claims to settle, my drafts, merit proposals, benefit requests ── #}
+  {% if hrm_f_items %}
+  <div class="panel">
+    <div class="panel-head"><h3 data-i18n="hrm.comp.mw.title">Pay, benefits and expenses</h3></div>
+    <div class="panel-pad">
+      {% for key, en, n, href in hrm_f_items %}
+      <a class="row-line" href="{{ href }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;min-height:40px;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
+        <span data-i18n="{{ key }}">{{ en }}</span><span class="badge-count">{{ n }}</span></a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  {# ── end lane F ── #}
+  {% if hrm_d_items %}
+  <div class="panel">
+    <div class="panel-head">
+      <h3 data-i18n="hrm.rec.mywork.title">Recruitment and onboarding</h3>
+      <span class="badge-count">{{ hrm_d_items|length }}</span>
+    </div>
+    <div class="panel-pad">
+      {% for it in hrm_d_items %}
+      <a class="row-line" href="{{ it.url }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit;min-height:40px">
+        <span><b data-i18n="hrm.rec.mywork.{{ it.kind }}">{{ it.kind|replace('_', ' ') }}</b> · {{ it.title }}</span>
+        {% if it.due_utc %}<span class="tag">{{ it.due_utc|lt }}</span>{% elif it.due %}<span class="tag">{{ it.due }}</span>{% endif %}
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  {# ---- end lane D ---- #}
+  {# ---- HR lane E: reviews / PIPs / appeals + class invitations, courses due, certificates ---- #}
+  {% if hrm_e_items %}
+  <div class="panel">
+    <div class="panel-head">
+      <h3 data-i18n="hrm.perf.mywork.title">Performance and learning</h3>
+      <span class="badge-count">{{ hrm_e_items|length }}</span>
+    </div>
+    <div class="panel-pad">
+      {% for it in hrm_e_items %}
+      <a class="row-line" href="{{ it.url }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit;min-height:40px">
+        <span><b data-i18n="hrm.{{ it.ns }}.mywork.{{ it.kind }}">{{ it.kind|replace('_', ' ') }}</b> · {{ it.title }}</span>
+        {% if it.due_utc %}<span class="tag">{{ it.due_utc|lt }}</span>{% elif it.due %}<span class="tag">{{ it.due }}</span>{% endif %}
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  {# ---- end lane E ---- #}
+  {# ---- HR lane G: cases, hearings, answers, safety + compliance actions, ethics inbox ---- #}
+  {% if hrm_g_items %}
+  <div class="panel">
+    <div class="panel-head">
+      <h3 data-i18n="hrm.er.mw.title">Relations, safety and compliance</h3>
+      <span class="badge-count">{{ hrm_g_items|length }}</span>
+    </div>
+    <div class="panel-pad">
+      {% for key, en, n, url in hrm_g_items %}
+      <a class="row-line" href="{{ url }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;min-height:40px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
+        <span data-i18n="{{ key }}">{{ en }}</span><span class="tag">{{ n }}</span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  {# ---- end lane G ---- #}
+  {# ---- HR lane H: emergency check-ins, policies to acknowledge, surveys to answer ---- #}
+  {% if hrm_eng_items %}
+  <div class="panel">
+    <div class="panel-head">
+      <h3 data-i18n="hrm.eng.mywork.title">HR messages that need you</h3>
+      <span class="badge-count">{{ hrm_eng_items|length }}</span>
+    </div>
+    <div class="panel-pad">
+      {% for it in hrm_eng_items %}
+      <a class="row-line" href="{{ it.url }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit;min-height:40px">
+        <span style="min-width:0;overflow-wrap:anywhere"><b data-i18n="hrm.eng.mywork.{{ it.kind }}">{{ it.kind|replace('_', ' ') }}</b> · {{ it.title }}</span>
+        {% if it.urgent %}<span class="tag" data-i18n="hrm.eng.mywork.urgent">Urgent</span>{% elif it.due %}<span class="tag">{{ it.due }}</span>{% endif %}
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  {# ---- end lane H ---- #}
+  {# ---- HR lane I: travel to close, passport expiring, acting as a delegate ---- #}
+  {% if hrm_i_items %}
+  <div class="panel">
+    <div class="panel-head"><h3 data-i18n="hrm.trv.mw.title">Travel and delegations</h3>
+      <span class="badge-count">{{ hrm_i_items|length }}</span></div>
+    <div class="panel-pad">
+      {% for key, n, href, who, until in hrm_i_items %}
+      <a class="row-line" href="{{ href }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;min-height:40px;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
+        <span><span data-i18n="{{ key }}">{{ key }}</span>{% if who %} · <b>{{ who }}</b> <span class="muted" dir="ltr">→ {{ until }}</span>{% endif %}</span>
+        {% if not who %}<span class="badge-count">{{ n }}</span>{% endif %}</a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  {# ---- end lane I ---- #}
+
   {# ── Latest unread alerts ── #}
   {% if alerts %}
   <div class="panel">
@@ -388,7 +570,7 @@
 
 </div>
 
-{% if not (my_labour or wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or preorders_n or prob_pending or alerts or my_prs or my_tickets or my_pm
+{% if not (my_labour or wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or preorders_n or prob_pending or hrm_tasks or hra_items or hrm_pay_items or hrm_d_items or hrm_e_items or hrm_f_items or hrm_g_items or hrm_eng_items or hrm_i_items or (hrm_time and (hrm_time.excs or hrm_time.queue_n)) or alerts or my_prs or my_tickets or my_pm
            or late_milestones or cmp_caps or cmp_expiring
            or recv_queue or store_issue or po_queue or stuck_postings or pay_queue or agr_queue) %}
 <div class="panel"><div class="panel-pad muted" data-i18n="mywork.empty">

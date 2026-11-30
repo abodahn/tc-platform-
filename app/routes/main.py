@@ -124,6 +124,10 @@ def _enforce_system_scope():
         return
     if request.blueprint in _SCOPE_OK_BLUEPRINTS:
         return
+    # ---- HR lane H: an emergency check-in reaches every account, scope-locked ones too ----
+    if request.endpoint in ("hrm_engage.emergency", "hrm_engage.emergency_respond"):
+        return
+    # ---- end lane H ----
     return redirect(url_for("main.dashboard"))
 
 
@@ -152,18 +156,11 @@ def _enforce_password_change():
     return jsonify(error="pw_must_change"), 403
 
 
-@bp.app_context_processor
-def inject_globals():
-    user = current_user()
-    notifs, unread = ([], 0)
+def visible_nav_for(user):
+    """The sidebar this user sees: NAV filtered by permission, scope and the lanes' hides.
+    One function so the sidebar and /hr/d/<desk> can never disagree."""
     visible_nav = []
     if user:
-        try:
-            notifs, unread = _unread_notifications(user)
-        except Exception:   # the bell must never take a page down; log it and show none
-            from flask import current_app
-            current_app.logger.exception("bell query failed")
-            notifs, unread = ([], 0)
         from app.navigation import WIP_KEYS
         is_admin = user_has_permission(user, "access_admin")
         scope = system_scope(user)   # None = unrestricted; a set = only those keys
@@ -175,13 +172,23 @@ def inject_globals():
         if not _pp_review(user):   # nav perm is maint_approve; the page also needs maint_manage
             _hide += ("maint_preorders",)
         from app.calls.services import allowed as _calls_ok
-        calls_on = _calls_ok(user)
-        if not calls_on:
+        if not _calls_ok(user):
             _hide += ("calls",)
         from app.chat.services import allowed as _chat_ok
-        chat_on = _chat_ok(user)
-        if not chat_on:
+        if not _chat_ok(user):
             _hide += ("chat",)
+        # ---- HR lane D: the line-manager entries only for a reporting-line manager ----
+        from app.hrm.recruit.common import nav_hidden as _hrm_d_hidden
+        _hide += _hrm_d_hidden(user)
+        # ---- end lane D ----
+        # ---- HR lane E: 'Team appraisals' only for a reporting-line manager (or HR performance) ----
+        from app.hrm.perf.services import nav_hidden as _hrm_e_hidden
+        _hide += _hrm_e_hidden(user)
+        # ---- end lane E ----
+        # ---- HR lane F: the "my team's" merit / expense entries only for a manager with direct reports ----
+        from app.hrm.comp.common import nav_hidden as _hrm_f_hidden
+        _hide += _hrm_f_hidden(user)
+        # ---- end lane F ----
         from app import proc_scope
         _only = proc_scope.NAV_KEYS if proc_scope.is_procurement_only(user) else None
         for section in NAV:
@@ -198,10 +205,41 @@ def inject_globals():
         # need a menu entry to reach an unbuilt page: they stay in the App
         # Launcher, which lists the `systems` table rather than NAV.
         del is_admin
+        # HR desks: a desk link whose desk has no page this user can see is dropped (it would 403)
+        from app.hrm.desks import desk_landing
+        for sec in visible_nav:
+            if sec["section"] == "nav.hr":
+                sec["items"] = [it for it in sec["items"]
+                                if it[3] != "hrm.desk" or desk_landing(visible_nav, it[0])]
+    return visible_nav
+
+
+@bp.app_context_processor
+def inject_globals():
+    user = current_user()
+    notifs, unread = ([], 0)
+    if user:
+        try:
+            notifs, unread = _unread_notifications(user)
+        except Exception:   # the bell must never take a page down; log it and show none
+            from flask import current_app
+            current_app.logger.exception("bell query failed")
+            notifs, unread = ([], 0)
+    visible_nav = visible_nav_for(user)
+    from app.calls.services import allowed as _calls_ok
+    from app.chat.services import allowed as _chat_ok
+    calls_on = bool(user) and _calls_ok(user)
+    chat_on = bool(user) and _chat_ok(user)
+    from app.navigation import HR_SIDEBAR
+    from app.hrm.desks import desk_context, DESK_OF
     return {
         "cu": user,
         "cu_role_label": role_label(user["role"]) if user else "",
         "nav": visible_nav,
+        # HR desks: the sidebar shows only HR_SIDEBAR; `active` is a render kwarg, so these are callables
+        "nav_keep": HR_SIDEBAR,
+        "hr_desk": lambda active: desk_context(active, visible_nav),
+        "hr_desk_key": lambda active: DESK_OF.get(active, (None,))[0] if isinstance(active, str) else None,
         "notifications": notifs,
         "unread_count": unread,
         "can": user_can,
@@ -1340,6 +1378,120 @@ def search():
                              "name": f"{r['order_no']} · {r['buyer'] or ''}",
                              "sub": r["style_name"] or "Order",
                              "url": url_for("orders.detail", order_id=r["id"])})
+        if user_has_permission(user, ("hrm_core_view", "hrm_core_manage")):
+            _scan("SELECT id,code,name_en,name_ar FROM hrm_departments ORDER BY id LIMIT 300",
+                  lambda r: f"{r['name_en']} {r['name_ar'] or ''} {r['code'] or ''}",
+                  lambda r: {"type": "department", "name": r["name_en"], "sub": "HR department",
+                             "url": url_for("hrm.settings_org", kind="departments", edit=r["id"])
+                             if user_has_permission(user, "hrm_core_manage") else url_for("hrm.hub")})
+        # --- HR lane A: employees (in scope), job changes, exits ---
+        if not proc_only:
+            try:
+                from app.hrm.core import services as _hra
+                results.extend(_hra.search_entities(user, q, user.get("lang_pref") or "en"))
+            except Exception:
+                pass
+        # --- end HR lane A ---
+        # --- lane B: time & leave requests and shifts ---
+        if user_has_permission(user, "hrm_time_view"):
+            _scan("SELECT r.id, r.ref, r.kind, r.status, e.employee_code, e.employee_name FROM hrm_time_requests r "
+                  "JOIN prob_employees e ON e.id = r.employee_id ORDER BY r.id DESC LIMIT 300",
+                  lambda r: f"{r['ref']} {r['employee_code'] or ''} {r['employee_name'] or ''}",
+                  lambda r: {"type": "time request", "name": f"{r['ref']} · {r['employee_name'] or ''}",
+                             "sub": f"{r['kind']} · {r['status']}",
+                             "url": url_for("hrm_time.request_detail", rid=r["id"])})
+            _scan("SELECT id, code, name_en, start_time, end_time FROM hrm_shifts ORDER BY code LIMIT 100",
+                  lambda r: f"{r['code']} {r['name_en']}",
+                  lambda r: {"type": "shift", "name": f"{r['code']} · {r['name_en']}",
+                             "sub": f"{r['start_time']}–{r['end_time']}",
+                             "url": url_for("hrm_time.roster", edit=r["id"])})
+        # --- end lane B ---
+        # --- lane C: payroll runs (by month) and advances (by reference) ---
+        if user_has_permission(user, ("hrm_payroll_view", "hrm_payroll_manage", "hrm_payroll_approve")):
+            _scan("SELECT id,period,version,status FROM hrm_pay_runs WHERE status!='cancelled' "
+                  "ORDER BY id DESC LIMIT 60",
+                  lambda r: f"payroll {r['period']} {r['status']}",
+                  lambda r: {"type": "payroll", "name": f"Payroll {r['period']} v{r['version']}",
+                             "sub": r["status"], "url": url_for("hrm_pay.run_view", run_id=r["id"])})
+            _scan("SELECT a.id,a.ref,a.status,p.employee_code,p.employee_name FROM hrm_advances a "
+                  "JOIN prob_employees p ON p.id=a.employee_id ORDER BY a.id DESC LIMIT 300",
+                  lambda r: f"{r['ref']} {r['employee_code']} {r['employee_name'] or ''}",
+                  lambda r: {"type": "advance", "name": f"{r['ref']} · {r['employee_name'] or ''}",
+                             "sub": r["status"], "url": url_for("hrm_pay.advance_view", adv_id=r["id"])})
+        # --- end lane C ---
+        # ---- HR lane D: candidates (never the national ID), requisitions, vacancies, onboarding plans ----
+        if user_has_permission(user, "hrm_recruit_view"):
+            _scan("SELECT id,ref,full_name,name_ar,email,mobile FROM hrm_candidates ORDER BY id DESC LIMIT 500",
+                  lambda r: f"{r['ref']} {r['full_name']} {r['name_ar'] or ''} {r['email'] or ''} {r['mobile'] or ''}",
+                  lambda r: {"type": "candidate", "name": f"{r['ref']} · {r['full_name']}", "sub": "Candidate",
+                             "url": url_for("hrm_recruit.candidate", cid=r["id"])})
+            _scan("SELECT id,ref,title,status FROM hrm_requisitions ORDER BY id DESC LIMIT 300",
+                  lambda r: f"{r['ref']} {r['title'] or ''}",
+                  lambda r: {"type": "requisition", "name": f"{r['ref']} · {r['title'] or ''}", "sub": "Hiring requisition",
+                             "url": url_for("hrm_recruit.requisition", rid=r["id"])})
+            _scan("SELECT id,ref,title_en,title_ar FROM hrm_vacancies ORDER BY id DESC LIMIT 300",
+                  lambda r: f"{r['ref']} {r['title_en']} {r['title_ar'] or ''}",
+                  lambda r: {"type": "vacancy", "name": f"{r['ref']} · {r['title_en']}", "sub": "Vacancy",
+                             "url": url_for("hrm_recruit.vacancy", vid=r["id"])})
+        if user_has_permission(user, "hrm_onboard_view"):
+            _scan("SELECT p.id,p.ref,e.employee_name,e.employee_code FROM hrm_onb_plans p JOIN prob_employees e "
+                  "ON e.id=p.employee_id ORDER BY p.id DESC LIMIT 300",
+                  lambda r: f"{r['ref']} {r['employee_name']} {r['employee_code']}",
+                  lambda r: {"type": "onboarding", "name": f"{r['ref']} · {r['employee_name']}", "sub": "Onboarding plan",
+                             "url": url_for("hrm_onboard.plan", pid=r["id"])})
+        # ---- end lane D ----
+        # ---- HR lane J: positions, issued letters, IT hand-offs, candidate imports, internal vacancies ----
+        if not proc_only:
+            try:
+                from app.hrm.core.search_j import entities as _hrj_entities
+                results.extend(_hrj_entities(conn, user, fuzzy))
+            except Exception:
+                conn.rollback()
+        # ---- end lane J ----
+        # ---- HR lane E: appraisal cycles, PIPs, courses, skills ----
+        try:
+            from app.hrm.perf.services import search_entities as _hrm_e_perf
+            from app.hrm.learn.services import search_entities as _hrm_e_learn
+            if not proc_only:
+                results += _hrm_e_perf(user, q) + _hrm_e_learn(user, q)
+        except Exception:
+            pass
+        # ---- end lane E ----
+        # ---- HR lane F: merit cycles, benefit enrolments, expense claims (each in its own scope) ----
+        if not proc_only:
+            for _fmod in ("app.hrm.comp.services", "app.hrm.benefits.services", "app.hrm.expenses.services"):
+                try:
+                    import importlib
+                    results.extend(importlib.import_module(_fmod).search(user, q))
+                except Exception:
+                    pass
+        # ---- end lane F ----
+        # ---- HR lane G: ER cases, safety incidents, HR compliance audits (each helper checks its own perms) ----
+        if not proc_only:
+            for _gmod in ("app.hrm.er.services", "app.hrm.safety.services", "app.hrm.compliance.services"):
+                try:
+                    results.extend(__import__(_gmod, fromlist=["search"]).search(user, q, user.get("lang_pref") or "en"))
+                except Exception:
+                    pass
+        # ---- end lane G ----
+        # ---- HR lane H: campaigns / policies / surveys / emergencies (HR); my policies + news (employees) ----
+        if not proc_only:
+            try:
+                from app.hrm.engage import services as _hrm_h
+                results.extend(_hrm_h.search_entities(user, q, _hrm_h.lang_of(user)))
+            except Exception:
+                pass
+        # ---- end lane H ----
+        # ---- HR lane I: travel requests (visible ones only) and HR reports ----
+        if not proc_only:
+            try:
+                from app.hrm.travel import services as _hri_trv
+                from app.hrm.analytics import services as _hri_an
+                results.extend(_hri_trv.search_entities(user, q))
+                results.extend(_hri_an.search_entities(user, q))
+            except Exception:
+                pass
+        # ---- end lane I ----
         if user_has_permission(user, "cmp_view"):
             _scan("SELECT id,ref,scheme,site FROM cmp_audits ORDER BY id DESC LIMIT 200",
                   lambda r: f"{r['ref']} {r['scheme']} {r['site'] or ''}",
@@ -1383,6 +1535,7 @@ def search():
 def my_work():
     user = current_user()
     data = {"wh_counts": [], "wh_issues": [], "sign_queue": [], "maint_approvals": [], "prob_pending": [],
+            "hrm_tasks": [], "hrm_time": {},   # hrm_time: lane B
             "my_prs": [], "my_wait": {}, "my_track": {}, "my_prs_action": [], "my_tickets": [], "my_pm": [], "my_labour": None, "alerts": [],
             "cmp_caps": [], "cmp_expiring": [], "late_milestones": [],
             "recv_queue": [], "store_issue": [], "po_queue": [],
@@ -1565,6 +1718,96 @@ def my_work():
         except Exception:
             pass
 
+    # HR workflow tasks waiting on me (own, role, or delegated). Not perm-gated:
+    # a direct manager is assigned by the employee link, not by a role.
+    try:
+        from app.hrm import workflow as hrm_wf
+        data["hrm_tasks"] = hrm_wf.pending_for(user)[:10]
+    except Exception:
+        pass
+    # --- HR lane A: contracts expiring, files being opened, open exits ---
+    try:
+        from app.hrm.core import services as _hra
+        data["hra_items"] = _hra.my_work_items(user)
+    except Exception:
+        data["hra_items"] = []
+    # --- end HR lane A ---
+    # --- lane B: my exceptions to justify + the T&A queue ---
+    try:
+        from app.hrm.time import requests as _hrt
+        data["hrm_time"] = _hrt.my_work_items(user)
+    except Exception:
+        pass
+    # --- end lane B ---
+    # --- lane C: payroll maker-checker queues (batches, adjustments, penalties, rules, lock) ---
+    try:
+        from app.hrm.payroll import runs as hrm_pay_runs
+        data["hrm_pay_items"] = hrm_pay_runs.work_items(user)
+    except Exception:
+        data["hrm_pay_items"] = []
+    # --- end lane C ---
+
+    # ---- HR lane D: interviews I still have to evaluate + onboarding checklist lines that are mine ----
+    data["hrm_d_items"] = []
+    try:
+        from app.hrm.onboard.services import work_items as _hrm_d_work
+        data["hrm_d_items"] = _hrm_d_work(user)[:10]
+    except Exception:
+        pass
+    # ---- end lane D ----
+    # ---- HR lane E: reviews / PIPs to acknowledge, appeals, class invitations, courses due, certificates ----
+    data["hrm_e_items"] = []
+    try:
+        from app.hrm.perf.services import work_items as _hrm_e_perf_work
+        from app.hrm.learn.services import work_items as _hrm_e_learn_work
+        data["hrm_e_items"] = ([dict(i, ns="perf") for i in _hrm_e_perf_work(user)]
+                               + [dict(i, ns="learn") for i in _hrm_e_learn_work(user)])[:12]
+    except Exception:
+        pass
+    # ---- end lane E ----
+    # ---- HR lane F: comp / benefits / expenses follow-ups; its engine tasks open their own page ----
+    data["hrm_f_items"] = []
+    for _fmod in ("app.hrm.comp.services", "app.hrm.benefits.services", "app.hrm.expenses.services"):
+        try:
+            import importlib
+            data["hrm_f_items"].extend(importlib.import_module(_fmod).my_work_items(user))
+        except Exception:
+            pass
+    try:
+        from app.hrm.comp.common import decorate_tasks
+        decorate_tasks(data["hrm_tasks"])
+    except Exception:
+        pass
+    # ---- end lane F ----
+    # ---- HR lane G: ER cases / hearings / answers, safety actions, compliance actions, ethics inbox ----
+    data["hrm_g_items"] = []
+    for _gmod in ("app.hrm.er.services", "app.hrm.safety.services", "app.hrm.compliance.services"):
+        try:
+            data["hrm_g_items"] += __import__(_gmod, fromlist=["search"]).work_items(user)
+        except Exception:
+            pass
+    # ---- end lane G ----
+
+    # ---- HR lane H: open emergency check-ins, policies to acknowledge, surveys to answer ----
+    data["hrm_eng_items"] = []
+    try:
+        from app.hrm.engage.services import work_items as _hrm_h_work
+        data["hrm_eng_items"] = _hrm_h_work(user)[:12]
+    except Exception:
+        pass
+    # ---- end lane H ----
+    # ---- HR lane I: trips to close, passports expiring, departures this week, acting as a delegate ----
+    data["hrm_i_items"] = []
+    try:
+        from app.hrm.travel import services as _hri_trv
+        from app.hrm.admin import services as _hri_adm
+        data["hrm_i_items"] = [(k, n, u, None, None) for k, n, u in _hri_trv.my_work_items(user)] + [
+            ("hrm.adm.mw.acting", 1, "/hr/tasks", d["from_name"] or d["from_un"], d["end_date"])
+            for d in _hri_adm.acting_for(user)]
+    except Exception:
+        pass
+    # ---- end lane I ----
+
     # Compliance: corrective actions that are open past their due date, and
     # certificates about to lapse — both are "act now or a shipment is at risk".
     if user_has_permission(user, "cmp_view"):
@@ -1615,6 +1858,15 @@ def my_work():
 
     total_actions = (len(data["wh_issues"]) + len(data["wh_counts"]) + len(data["sign_queue"]) + len(data["maint_approvals"])
                      + len(data["prob_pending"]) + len(data["late_milestones"])
+                     + len(data["hrm_tasks"])
+                     + len(data["hrm_time"].get("excs") or []) + (data["hrm_time"].get("queue_n") or 0)   # lane B
+                     + len(data.get("hrm_pay_items") or [])     # lane C
+                     + len(data.get("hrm_d_items") or [])   # lane D
+                     + len(data.get("hrm_e_items") or [])   # lane E
+                     + len(data.get("hrm_f_items") or [])   # lane F
+                     + len(data.get("hrm_g_items") or [])   # lane G
+                     + len(data.get("hrm_eng_items") or [])   # lane H
+                     + len(data.get("hrm_i_items") or [])   # lane I
                      + len(data["cmp_caps"]) + len(data["cmp_expiring"])
                      + len(data["recv_queue"]) + len(data["store_issue"])
                      + len(data["po_queue"]) + len(data["stuck_postings"])

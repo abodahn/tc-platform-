@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Requisitions{% endblock %}
+{% set back_parent = url_for('hrm_recruit.analytics') if can('hrm_recruit_view') else url_for('main.my_work') %}
+{% block head %}{{ m.style() }}{{ lv_head('hrm-req') }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.req.title">Hiring requisitions</h1>
+  <div class="sub" data-i18n="hrm.rec.req.sub">A manager asks for headcount; recruitment checks it against the manpower plan. Outside the plan it needs a justification and the approval chain.</div>
+</div>
+  {% if can_raise %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_recruit.requisition_new') }}" data-i18n="hrm.rec.req.new">New requisition</a>{% endif %}
+</div>
+{{ m.rec_tabs('requisitions') }}
+<form method="get" class="hrm-acts" style="margin-bottom:12px">
+  <div class="field" style="margin:0;min-width:200px"><label for="status" class="sr-only" data-i18n="hrm.rec.f.status">Status</label>
+    <select id="status" name="status" onchange="this.form.submit()"><option value="" data-i18n="hrm.rec.f.all">All</option>
+      {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s == status }} data-i18n="hrm.rec.st.{{ s }}">{{ s|replace('_', ' ') }}</option>{% endfor %}</select></div>
+  {% if can('hrm_recruit_view') %}<label class="hrm-check"><input type="checkbox" name="mine" value="1" {{ 'checked' if request.args.get('mine') }} onchange="this.form.submit()">
+    <span data-i18n="hrm.rec.f.mine">Mine only</span></label>{% endif %}
+  <noscript><button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.show">Show</button></noscript>
+</form>
+<div class="panel">
+  {{ lv_bar('hrm-req') }}
+  <table class="tbl" data-lv-key="hrm-req">
+    <thead><tr><th data-i18n="hrm.rec.f.ref">Ref</th><th data-i18n="hrm.rec.f.position">Position</th>
+      <th data-i18n="hrm.rec.f.department">Department</th><th data-i18n="hrm.rec.f.headcount">Headcount</th>
+      <th data-i18n="hrm.rec.req.plan">Plan check</th><th data-i18n="hrm.rec.f.requester">Requested by</th>
+      <th data-i18n="hrm.rec.f.status">Status</th><th data-i18n="hrm.rec.f.created">Created</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr data-lv-board="{{ r.status }}|{{ r.status }}|hrm.rec.st.{{ r.status }}" data-lv-href="{{ url_for('hrm_recruit.requisition', rid=r.id) }}">
+      <td data-lv-primary><a href="{{ url_for('hrm_recruit.requisition', rid=r.id) }}">{{ r.ref }}</a></td>
+      <td>{{ r.title or r.job_name or '—' }}</td><td>{{ r.dept_name or '—' }}</td>
+      <td>{{ r.headcount }}{% if r.hc_remaining is defined %} <span class="muted">({{ r.hc_remaining }} <span data-i18n="hrm.rec.mpp.remaining">Remaining</span>)</span>{% endif %}</td>
+      <td><span data-i18n="hrm.rec.mpp.n.{{ r.mpp_note or 'no_mpp' }}">{{ (r.mpp_note or 'no_mpp')|replace('_', ' ') }}</span></td>
+      <td>{{ r.requester_name or r.requester_username or '—' }}</td>
+      <td>{{ m.st(r.status) }}</td><td>{{ r.created_at|lt }}</td>
+    </tr>
+    {% else %}<tr><td colspan="8">{{ m.empty('hrm.rec.req.empty', 'No requisitions yet.') }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

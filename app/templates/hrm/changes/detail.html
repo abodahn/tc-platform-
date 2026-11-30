@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Job change{% endblock %}
+{% set back_parent = url_for('hrm_changes.changes') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+{% set DIM_EN = {'dept_id': 'Department', 'section_id': 'Section', 'job_id': 'Job', 'grade_id': 'Grade', 'location_id': 'Location',
+                 'cost_center_id': 'Cost centre', 'manager_employee_id': 'Direct manager'} %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.chg.title">Job changes</div>
+    <h1><span data-i18n="hrm.chg.k.{{ ch.kind }}">{{ ch.kind|capitalize }}</span> · {{ ch.emp.display_name }}</h1>
+    <div class="sub">{{ ch.emp.employee_code }} · <span data-i18n="hrm.chg.effective">Effective</span> {{ ch.effective_date }} · {{ ui.status('hrm.chg.st.', ch.status) }}{% if ch.letter_no %} · <span dir="ltr">{{ ch.letter_no }}</span>{% endif %}</div>
+  </div>
+  {% if ch.status in ('approved', 'applied') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_changes.change_letter', cid=ch.id) }}" data-i18n="hrm.chg.letter">Change letter (PDF)</a>{% endif %}
+</div>
+{% if ch.status == 'approved' %}<p class="hra-blocked" data-i18n="hrm.chg.future">Approved. The record moves on the effective date.</p>{% endif %}
+<div class="panel"><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.chg.what">What</th><th data-i18n="hrm.chg.from">From</th><th data-i18n="hrm.chg.to_col">To</th></tr></thead>
+    <tbody>
+    {% for d in dims if d in ch.to %}
+      <tr><td><b data-i18n="hrm.chg.d.{{ d }}">{{ DIM_EN[d] }}</b></td><td>{{ ch.from_names[d] or '—' }}</td><td><b>{{ ch.to_names[d] or '—' }}</b></td></tr>
+    {% endfor %}
+    {% if 'salary' in ch.to %}
+      <tr><td><b data-i18n="hrm.chg.d.salary">Basic salary</b></td>
+        <td dir="ltr">{{ ch.from.salary.basic if ch.show_amounts and ch.from.salary else '•••' }}</td>
+        <td dir="ltr"><b>{{ ch.to.salary.basic if ch.show_amounts else '•••' }}</b>{% if ch.change_pct %} <span class="tag">{{ ch.change_pct }}%</span>{% endif %}</td></tr>
+    {% endif %}
+    </tbody>
+  </table>
+  {% if ch.reason %}<p class="mt-4"><span class="muted" data-i18n="hrm.chg.reason">Why</span>: {{ ch.reason }}</p>{% endif %}
+  <p class="muted" style="font-size:14px"><span data-i18n="hrm.chg.requested_by">Requested by</span> {{ ch.requested_by }} · {{ ch.created_at|lt }}
+    {% if ch.threshold %} · <span data-i18n="hrm.chg.threshold">Above this raise the Factory Manager also approves (%)</span> <span dir="ltr">{{ ch.threshold }}</span>{% endif %}</p>
+</div></div>
+{{ ui.wf(panel, request.path) }}
+</div>
+{% endblock %}

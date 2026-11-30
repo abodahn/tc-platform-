@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}{{ c.ref }} · {{ c.name }}{% endblock %}
+{% set back_parent = url_for('hrm_perf.cycles') %}
+{% block head %}{{ m.style() }}{{ lv_head('hre-cyc-rv') }}{% endblock %}
+{% block content %}
+{% set wt = crit|map(attribute='weight')|map('float')|sum %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow"><span data-i18n="hrm.perf.cycle.eyebrow">Appraisal cycle</span> · {{ c.ref }}</div>
+  <h1>{{ c.name }}</h1>
+  <div class="sub">{{ c.period_from or '—' }} → {{ c.period_to or '—' }} · {{ m.st(c.status) }}</div>
+</div>
+  {% if can('hrm_perf_manage') %}<div class="hre-acts">
+    {% if c.status == 'draft' %}
+    <form method="post" action="{{ url_for('hrm_perf.cycle_action', cid=c.id, action='launch') }}">{{ m.csrf() }}
+      <button class="btn btn-primary btn-sm" {{ 'disabled' if not pop_n }} data-i18n="hrm.perf.cycle.launch">Launch</button></form>
+    <form method="post" action="{{ url_for('hrm_perf.cycle_action', cid=c.id, action='cancel') }}">{{ m.csrf() }}
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.cycle.cancel">Cancel cycle</button></form>
+    {% elif c.status == 'open' %}
+    {% if c.unstarted %}<form method="post" action="{{ url_for('hrm_perf.cycle_action', cid=c.id, action='start_missing') }}">{{ m.csrf() }}
+      <button class="btn btn-primary btn-sm"><span data-i18n="hrm.perf.cycle.start_missing">Start the remaining reviews</span> ({{ c.unstarted }})</button></form>{% endif %}
+    <form method="post" action="{{ url_for('hrm_perf.cycle_action', cid=c.id, action='add_missing') }}">{{ m.csrf() }}
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.cycle.add_missing">Add new joiners</button></form>
+    <form method="post" action="{{ url_for('hrm_perf.cycle_action', cid=c.id, action='close') }}">{{ m.csrf() }}
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.cycle.close">Close cycle</button></form>
+    {% endif %}
+  </div>{% endif %}
+</div>
+{{ m.perf_tabs('cycles') }}
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.perf.cycle.facts">Cycle</h3></div>
+  <div class="panel-pad"><dl class="hre-dl">
+    <dt data-i18n="hrm.perf.f.template">Template</dt><dd>{% if c.template_id %}<a href="{{ url_for('hrm_perf.template', tid=c.template_id) }}">{{ c.template_name }}</a>{% else %}—{% endif %}</dd>
+    <dt data-i18n="hrm.perf.f.goals_weight">Goals weight</dt><dd>{{ c.goals_weight or '—' }}%</dd>
+    <dt data-i18n="hrm.perf.f.self_due">Self review due</dt><dd>{{ c.self_due or '—' }}</dd>
+    <dt data-i18n="hrm.perf.f.manager_due">Manager review due</dt><dd>{{ c.manager_due or '—' }}</dd>
+    <dt data-i18n="hrm.perf.f.self_review">Employees with an account rate themselves first</dt>
+      <dd>{% if c.self_review %}<span data-i18n="hrm.perf.yes">Yes</span>{% else %}<span data-i18n="hrm.perf.no">No</span>{% endif %}</dd>
+    <dt data-i18n="hrm.perf.f.scale">Rating scale</dt><dd>{% for s in c.scale %}{{ m.scale_label(c.scale, s.v) }}{{ ' · ' if not loop.last }}{% endfor %}</dd>
+    {% if c.launched_at %}<dt data-i18n="hrm.perf.f.launched">Launched</dt><dd>{{ c.launched_at|lt }} · {{ c.launched_by }}</dd>{% endif %}
+    {% if c.closed_at %}<dt data-i18n="hrm.perf.f.closed">Closed</dt><dd>{{ c.closed_at|lt }} · {{ c.closed_by }}</dd>{% endif %}
+  </dl></div>
+</div>
+
+{% if c.status == 'draft' %}
+<div class="grid cols-2 hre-sec">
+  <div class="panel">
+    <div class="panel-head"><h3 data-i18n="hrm.perf.cycle.criteria">What the review rates</h3></div>
+    <div class="panel-pad">
+      {% for k in crit %}<div class="hre-row" style="grid-template-columns:1fr auto"><span class="t">{{ m.tx(k) }}</span><span class="tag">{{ k.weight }}%</span></div>
+      {% else %}{{ m.empty('hrm.perf.tpl.no_criteria', 'No criteria yet.') }}{% endfor %}
+      {% if crit and (wt - 100)|abs > 0.001 %}<p class="hre-note" data-i18n="hrm.perf.err.criteria_weights">Criteria weights must add up to 100% before launch.</p>{% endif %}
+    </div>
+  </div>
+  <div class="panel">
+    <div class="panel-head"><h3><span data-i18n="hrm.perf.cycle.population">Who it reaches</span> · {{ pop_n }}</h3></div>
+    <div class="panel-pad">
+      {% for e in pop %}<div class="hre-row" style="grid-template-columns:1fr"><span class="t">{{ e.employee_code }} · {{ e.employee_name }}</span></div>
+      {% else %}{{ m.empty('hrm.perf.err.no_population', 'Nobody active matches this population.') }}{% endfor %}
+      {% if pop_n > pop|length %}<p class="muted" style="font-size:13px"><span data-i18n="hrm.perf.cycle.more">More not shown</span>: {{ pop_n - pop|length }}</p>{% endif %}
+    </div>
+  </div>
+</div>
+{% if can('hrm_perf_manage') %}
+<form class="panel hre-sec" method="post">{{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.perf.cycle.edit">Edit draft</h3></div>
+  <div class="panel-pad">
+    {% include "hrm/perf/_cycle_form.html" %}
+    <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.save">Save</button></div>
+  </div>
+</form>
+{% endif %}
+{% else %}
+<div class="hre-kpis hre-sec">
+  {% for s in ('self_review', 'manager_review', 'calibration', 'pending_signoff', 'shared', 'appealed', 'completed') %}
+  <a class="hre-kpi" style="text-decoration:none;color:inherit" href="{{ url_for('hrm_perf.appraisals', cycle=c.id, status=s) }}">
+    <b>{{ c.counts.get(s, 0) }}</b><span data-i18n="hrm.perf.st.{{ s }}">{{ s|replace('_', ' ') }}</span></a>
+  {% endfor %}
+</div>
+<div class="panel">
+  {{ lv_bar('hre-cyc-rv') }}
+  <table class="tbl" data-lv-key="hre-cyc-rv">
+    <thead><tr><th data-i18n="hrm.perf.f.employee">Employee</th><th data-i18n="hrm.perf.f.manager">Manager</th>
+      <th data-i18n="hrm.perf.f.score">Score</th><th data-i18n="hrm.perf.f.final">Final rating</th><th data-i18n="hrm.perf.f.status">Status</th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr data-lv-board="{{ r.status }}|{{ r.status }}|hrm.perf.st.{{ r.status }}" data-lv-href="{{ url_for('hrm_perf.review', rid=r.id) }}">
+        <td data-lv-primary><a href="{{ url_for('hrm_perf.review', rid=r.id) }}">{{ r.employee_name }}</a> <span class="muted">{{ r.employee_code }}</span></td>
+        <td>{{ r.manager_name or '—' }}</td><td>{{ r.score or '—' }}</td>
+        <td>{{ (r.final_rating ~ ' · ' ~ r.final_label) if r.final_rating else '—' }}</td><td>{{ m.st(r.status) }}</td></tr>
+    {% else %}<tr><td colspan="5">{{ m.empty('hrm.perf.rv.empty', 'No reviews.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% endif %}
+</div>
+{% endblock %}

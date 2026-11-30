@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Agencies{% endblock %}
+{% set back_parent = url_for('hrm_recruit.analytics') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.tab.agencies">Agencies</h1>
+  <div class="sub" data-i18n="hrm.rec.ag.sub">Recruitment agencies used when local hiring is not enough, and the candidates each one sent.</div>
+</div></div>
+{{ m.rec_tabs('agencies') }}
+<div class="panel">
+  <table class="tbl" data-lv-key="hrm-ag">
+    <thead><tr><th data-i18n="hrm.rec.f.name">Name</th><th data-i18n="hrm.rec.ag.contact">Contact</th>
+      <th data-i18n="hrm.rec.f.email">Email</th><th data-i18n="hrm.rec.ag.fee">Fee %</th>
+      <th data-i18n="hrm.rec.ag.guarantee">Guarantee (days)</th><th data-i18n="hrm.rec.ag.subs">Candidates sent</th></tr></thead>
+    <tbody>
+    {% for a in rows %}
+    <tr><td data-lv-primary>{{ a.name }}</td><td>{{ a.contact or '—' }}</td><td>{{ a.email or '—' }}</td>
+      <td>{{ a.fee_pct or '—' }}</td><td>{{ a.guarantee_days if a.guarantee_days is not none else '—' }}</td><td>{{ a.subs }}</td></tr>
+    {% else %}<tr><td colspan="6">{{ m.empty('hrm.rec.ag.empty', 'No agencies yet.') }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if can('hrm_recruit_manage') %}
+<div class="grid cols-2 hrm-sec">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.ag.add">Add agency</h3></div>
+    <form method="post" class="panel-pad">{{ m.csrf() }}
+      <div class="hrm-form">
+        <div class="field"><label for="a_name" data-i18n="hrm.rec.f.name">Name</label><input id="a_name" name="name" maxlength="160" required></div>
+        <div class="field"><label for="a_contact" data-i18n="hrm.rec.ag.contact">Contact</label><input id="a_contact" name="contact" maxlength="160"></div>
+        <div class="field"><label for="a_email" data-i18n="hrm.rec.f.email">Email</label><input id="a_email" name="email" type="email" maxlength="160"></div>
+        <div class="field"><label for="a_fee" data-i18n="hrm.rec.ag.fee">Fee %</label><input id="a_fee" name="fee_pct" inputmode="decimal"></div>
+        <div class="field"><label for="a_g" data-i18n="hrm.rec.ag.guarantee">Guarantee (days)</label><input id="a_g" name="guarantee_days" type="number" min="0" max="365"></div>
+      </div>
+      <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.save">Save</button></form></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.ag.submit">Record a candidate from an agency</h3></div>
+    <form method="post" id="agsub" class="panel-pad" {% set first = rows|selectattr('active')|first %}action="{{ url_for('hrm_recruit.agency_submit', aid=first.id) if first else '#' }}">{{ m.csrf() }}
+      <div class="hrm-form">
+        <div class="field"><label for="s_ag" data-i18n="hrm.rec.ag.one">Agency</label>
+          <select id="s_ag" required onchange="document.getElementById('agsub').action='{{ url_for('hrm_recruit.agencies') }}/'+this.value+'/submit'">
+            {% for a in rows if a.active %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="s_vac" data-i18n="hrm.rec.vac.one">Vacancy</label>
+          <select id="s_vac" name="vacancy_id"><option value=""></option>
+            {% for v in vacs if v.status in ('open', 'published') %}<option value="{{ v.id }}">{{ v.ref }} · {{ v.title_en }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="s_cand" data-i18n="hrm.rec.ag.existing">Existing candidate</label>
+          <select id="s_cand" name="candidate_id"><option value="" data-i18n="hrm.rec.ag.new_person">New person (fill in below)</option>
+            {% for k in cands %}<option value="{{ k.id }}">{{ k.ref }} · {{ k.full_name }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="s_name" data-i18n="hrm.rec.f.name">Name</label><input id="s_name" name="full_name" maxlength="160"></div>
+        <div class="field"><label for="s_email" data-i18n="hrm.rec.f.email">Email</label><input id="s_email" name="email" type="email" maxlength="160"></div>
+        <div class="field"><label for="s_mobile" data-i18n="hrm.rec.f.mobile">Mobile</label><input id="s_mobile" name="mobile" type="tel" dir="ltr" maxlength="30"></div>
+        <div class="field"><label for="s_nid" data-i18n="hrm.rec.f.national_id">National ID</label><input id="s_nid" name="national_id" inputmode="numeric" maxlength="20" autocomplete="off" dir="ltr"></div>
+        <label class="hrm-check"><input type="checkbox" name="confirm_new" value="1"><span data-i18n="hrm.rec.cand.confirm_new">This is a different person; create anyway</span></label>
+      </div>
+      <button class="btn btn-primary btn-sm" {{ 'disabled' if not first }} data-i18n="hrm.rec.f.save">Save</button></form></div>
+</div>
+{% endif %}
+<div class="panel hrm-sec"><div class="panel-head"><h3 data-i18n="hrm.rec.ag.subs">Candidates sent</h3></div>
+  <table class="tbl" data-lv-key="hrm-ag-subs">
+    <thead><tr><th data-i18n="hrm.rec.ag.one">Agency</th><th data-i18n="hrm.rec.f.candidate">Candidate</th>
+      <th data-i18n="hrm.rec.vac.one">Vacancy</th><th data-i18n="hrm.rec.f.created">Created</th></tr></thead>
+    <tbody>{% for s in subs %}
+      <tr><td>{{ s.agency }}</td><td data-lv-primary><a href="{{ url_for('hrm_recruit.candidate', cid=s.candidate_id) }}">{{ s.cand_ref }} · {{ s.full_name }}</a></td>
+        <td>{{ s.vac_ref or '—' }}</td><td>{{ s.created_at|lt }}</td></tr>
+    {% else %}<tr><td colspan="4">{{ m.empty('hrm.rec.ag.no_subs', 'Nothing received yet.') }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+{% endblock %}

@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}My HR{% endblock %}
+{% set back_parent = url_for('hrm_core.me') %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.core.me.title">My HR</h1>
+  <div class="sub" data-i18n="hrm.core.me.not_linked">Your account is not linked to an employee record yet. HR links it after checking your employee code.</div>
+</div></div>
+<div class="panel"><div class="panel-pad"><span data-i18n="hrm.core.me.link_how">Ask HR personnel to link your account. Until then only the directory, the org chart and your approvals are available.</span></div></div>
+{% endblock %}

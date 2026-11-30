@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% from "hrm/time/_m.html" import css, tag, nolink, req_label %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}My attendance{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ css() }}{{ lv_head('hrt-my-exc', 'hrt-my-days') }}{% endblock %}
+{% block content %}
+<div class="hrt">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.time.me.att_title">My attendance</h1>
+    <div class="sub" data-i18n="hrm.time.me.att_sub">Your days, your coming shifts, and anything you need to explain.</div>
+  </div>
+  {% if me %}<div class="acts">
+    <a class="btn btn-primary btn-sm" href="{{ url_for('hrm_time.request_new', kind='permission') }}" data-i18n="hrm.time.me.ask_permission">Ask for a permission</a>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_time.catalogue') }}" data-i18n="hrm.time.nav.catalogue">Time &amp; leave services</a>
+  </div>{% endif %}
+</div>
+{% if not me %}{{ nolink() }}{% else %}
+{# ---- lane J: web punch (off by default; HR turns it on for chosen roles) ---- #}
+{% if web_punch %}
+<form method="post" action="{{ url_for('hrm_time.me_punch') }}" class="panel" id="hrt-punch" style="margin-bottom:16px">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="lat"><input type="hidden" name="lng">
+  <div class="panel-pad acts" style="align-items:center">
+    <button class="btn btn-primary" data-i18n="hrm.time.opt.punch">Punch in / out now</button>
+    <span class="muted-s" data-i18n="hrm.time.opt.punch_note">Your IP address is recorded with the punch, and your location if your browser shares it.</span>
+  </div>
+</form>
+<script>
+(function () {
+  var f = document.getElementById('hrt-punch');
+  if (!f || !navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition(function (p) {
+    f.elements.lat.value = p.coords.latitude; f.elements.lng.value = p.coords.longitude;
+  }, function () {}, {timeout: 5000, maximumAge: 60000});
+})();
+</script>
+{% endif %}
+{# ---- end lane J ---- #}
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.time.me.to_explain">To explain</h3>
+    <span class="badge-count">{{ excs|selectattr('status', 'in', ['open', 'rejected'])|list|length }}</span></div>
+  {% if excs %}{{ lv_bar('hrt-my-exc', saved=False) }}{% endif %}
+  <div class="panel-pad">
+    {% if excs %}
+    <table class="tbl" data-lv-key="hrt-my-exc">
+      <thead><tr><th data-i18n="hrm.time.col.date">Date</th><th data-i18n="hrm.time.col.exception">Exception</th>
+        <th data-i18n="hrm.time.col.minutes">Minutes</th><th data-i18n="hrm.time.col.status">Status</th><th data-lv-label="Action"></th></tr></thead>
+      <tbody>
+      {% for x in excs %}
+      <tr><td data-lv-primary>{{ x.work_date }}</td><td>{{ tag('hrm.time.exc', x.kind) }}</td>
+        <td>{{ x.minutes or '—' }}</td><td>{{ tag('hrm.time.xs', x.status) }}</td>
+        <td>{% if x.status in ('open', 'rejected') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_time.request_new', kind='justification', exception_id=x.id) }}" data-i18n="hrm.time.me.justify">Justify</a>
+            {% elif x.request_id %}<a href="{{ url_for('hrm_time.request_detail', rid=x.request_id) }}" data-i18n="hrm.time.me.view_request">View request</a>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<div class="muted" data-i18n="hrm.time.me.no_exceptions">No exceptions in the last two months.</div>{% endif %}
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.me.coming">Coming 14 days</h3></div>
+  <div class="panel-pad">
+    <ul class="tl">
+    {% for p in plan %}
+      <li><b>{{ p.date.isoformat() }} · <span data-i18n="hrm.time.wd.{{ p.date.weekday() }}">{{ p.date.strftime('%A') }}</span></b>
+        <span class="muted-s">{% if p.status == 'planned' and p.shift %}<span data-loc-en="{{ p.shift.name_en }}" data-loc-ar="{{ p.shift.name_ar or p.shift.name_en }}" data-loc-tr="{{ p.shift.name_tr or p.shift.name_en }}">{{ p.shift.name_en }}</span> · <bdi dir="ltr">{{ p.shift.start_time }}–{{ p.shift.end_time }}</bdi>
+          {% elif p.status == 'planned' %}<span data-i18n="hrm.time.ros.no_shift">No shift assigned</span>{% else %}{{ tag('hrm.time.ros', p.status) }}{% endif %}</span></li>
+    {% endfor %}
+    </ul>
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.me.last_days">Last 31 days</h3></div>
+  {% if days %}{{ lv_bar('hrt-my-days', saved=False) }}{% endif %}
+  <div class="panel-pad">
+    {% if days %}
+    <table class="tbl" data-lv-key="hrt-my-days">
+      <thead><tr><th data-i18n="hrm.time.col.date">Date</th><th data-i18n="hrm.time.col.status">Status</th>
+        <th data-i18n="hrm.time.col.in">In</th><th data-i18n="hrm.time.col.out">Out</th>
+        <th data-i18n="hrm.time.col.late">Late (min)</th><th data-i18n="hrm.time.col.ot_hours">OT (h)</th></tr></thead>
+      <tbody>
+      {% for d in days %}
+      <tr><td data-lv-primary>{{ d.work_date }}</td><td>{{ tag('hrm.time.st', d.status) }}</td>
+        <td><bdi dir="ltr">{{ d.check_in or '—' }}</bdi></td><td><bdi dir="ltr">{{ d.check_out or '—' }}</bdi></td>
+        <td>{{ d.late_minutes or 0 }}</td><td>{{ d.ot_hours or 0 }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<div class="muted" data-i18n="hrm.time.me.no_days">No attendance recorded yet.</div>{% endif %}
+  </div>
+</div>
+
+{% if reqs %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.me.my_att_requests">My permissions and justifications</h3></div>
+  <div class="panel-pad"><ul class="tl">
+    {% for r in reqs %}<li><a href="{{ url_for('hrm_time.request_detail', rid=r.id) }}"><b>{{ r.ref }}</b></a>
+      <span><span data-i18n="hrm.leave.kind.{{ r.kind }}">{{ r.kind|capitalize }}</span> · {{ r.from_date }} · {{ tag('hrm.leave.rs', r.status) }}</span></li>{% endfor %}
+  </ul></div>
+</div>
+{% endif %}
+{% endif %}
+</div>
+{% endblock %}

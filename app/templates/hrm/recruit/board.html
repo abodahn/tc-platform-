@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Pipeline board{% endblock %}
+{% set back_parent = url_for('hrm_recruit.analytics') if can('hrm_recruit_view') else url_for('hrm_recruit.requisitions') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.tab.board">Pipeline board</h1>
+  <div class="sub" data-i18n="hrm.rec.board.sub">Every active applicant by stage, in the fixed interview order: initial interview and tests, personality test, technical interview, final interview, offer.</div>
+</div>
+  {% if vacs %}<form method="get" class="hrm-acts"><div class="field" style="margin:0;min-width:220px">
+    <label for="vacancy" class="sr-only" data-i18n="hrm.rec.vac.one">Vacancy</label>
+    <select id="vacancy" name="vacancy" onchange="this.form.submit()"><option value="" data-i18n="hrm.rec.board.all_vacancies">All vacancies</option>
+      {% for v in vacs %}<option value="{{ v.id }}" {{ 'selected' if v.id == vid }}>{{ v.ref }} · {{ v.title_en }}</option>{% endfor %}</select></div>
+    <noscript><button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.show">Show</button></noscript></form>{% endif %}
+</div>
+{{ m.rec_tabs('board') }}
+<div class="hrm-board">
+  {% for stage, items in cols.items() %}
+  <section class="mkcol" aria-label="{{ stage }}">
+    <h4><span data-i18n="hrm.rec.st.{{ stage }}">{{ stage|replace('_', ' ') }}</span><span class="tag">{{ items|length }}</span></h4>
+    <div class="mkbody">
+      {% for a in items %}
+      <a class="mkcard" href="{{ url_for('hrm_recruit.application', aid=a.id) }}" style="text-decoration:none;color:inherit;display:block">
+        <div class="mk-no">{{ a.full_name }}</div>
+        <div class="mk-meta">{{ a.vac_ref }} · {{ a.title_en }}</div>
+        <div class="mk-meta">{% if a.match_score is not none %}<span data-i18n="hrm.rec.app.match">Match</span> {{ a.match_score }}%{% endif %}
+          {% if a.shortlisted %} · <span data-i18n="hrm.rec.app.shortlisted">Shortlisted</span>{% endif %}</div>
+      </a>
+      {% else %}<div class="muted" style="font-size:12.5px;text-align:center;padding:8px">—</div>{% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

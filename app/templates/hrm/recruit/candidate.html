@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}{{ k.ref }}{% endblock %}
+{% set back_parent = url_for('hrm_recruit.candidates') %}
+{% set sens = can('hrm_sensitive_view') %}
+{% set mgr = can('hrm_recruit_manage') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow"><span data-i18n="hrm.rec.cand.one">Candidate</span> · {{ k.ref }}</div>
+  <h1>{{ k.full_name }}</h1>
+  <div class="sub">{{ k.current_title or '—' }} · {{ m.st(k.status) }}</div>
+</div></div>
+{% if k.status == 'blacklisted' %}<div class="hrm-note"><b data-i18n="hrm.rec.st.blacklisted">blacklisted</b>: {{ k.blacklist_reason }}</div>{% endif %}
+{% if rehire and rehire.rehire_status %}<div class="hrm-note"><b data-i18n="hrm.rec.cand.former_flag">Former employee, rehire flag from the exit</b>: <span data-i18n="hrm.exit.rh.{{ rehire.rehire_status }}">{{ rehire.rehire_status }}</span> · <bdi>{{ rehire.reference }}</bdi>{% if rehire.rehire_note %} · {{ rehire.rehire_note }}{% endif %}</div>{% endif %}
+<div class="grid cols-2">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.f.details">Details</h3></div>
+    <div class="panel-pad"><dl class="hrm-dl">
+      <dt data-i18n="hrm.rec.f.name_ar">Name (Arabic)</dt><dd dir="rtl">{{ k.name_ar or '—' }}</dd>
+      <dt data-i18n="hrm.rec.f.email">Email</dt><dd>{{ k.email or '—' }}</dd>
+      <dt data-i18n="hrm.rec.f.mobile">Mobile</dt><dd dir="ltr">{{ k.mobile or '—' }}</dd>
+      <dt data-i18n="hrm.rec.f.national_id">National ID</dt>
+      <dd>{% if not k.nid_last4 %}—{% elif sens %}•••• {{ k.nid_last4 }}{% else %}<span data-i18n="hrm.rec.cand.on_file">On file (hidden)</span>{% endif %}</dd>
+      <dt data-i18n="hrm.rec.cand.age">Age</dt>
+      <dd>{{ el.age if el.age is not none else '—' }}{% if sens and k.birth_date %} <span class="muted">({{ k.birth_date }})</span>{% endif %}
+        {% if el.meets_min_age == false %} <span class="tag hrm-bad" data-i18n="hrm.rec.cand.under_age">Under the minimum age</span>{% endif %}
+        {% if not el.min_age_confirmed %} <span class="tag" data-i18n="hrm.rec.set.unconfirmed">Not confirmed</span>{% endif %}</dd>
+      <dt data-i18n="hrm.rec.f.city">City / area</dt><dd>{{ k.city or '—' }}</dd>
+      <dt data-i18n="hrm.rec.f.current_employer">Current employer</dt><dd>{{ k.current_employer or '—' }}</dd>
+      <dt data-i18n="hrm.rec.f.experience">Years of experience</dt><dd>{{ k.experience_years or '—' }}</dd>
+      <dt data-i18n="hrm.rec.f.education">Education</dt><dd>{{ k.education or '—' }}</dd>
+      <dt data-i18n="hrm.rec.f.notice">Notice period (days)</dt><dd>{{ k.notice_days if k.notice_days is not none else '—' }}</dd>
+      {% if can('hrm_pay_amounts_view') %}<dt data-i18n="hrm.rec.f.salary_expectation">Expected salary</dt><dd>{{ k.salary_expectation or '—' }}</dd>{% endif %}
+      <dt data-i18n="hrm.rec.f.source">Source</dt><dd>{{ m.src(k.source) }}</dd>
+      <dt data-i18n="hrm.rec.cand.consent_at">Consent</dt><dd>{{ k.consent_at|lt if k.consent_at else '—' }}</dd>
+    </dl></div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.tab.applications">Applications</h3></div>
+    <div class="panel-pad">
+      {% for a in x.applications %}
+      <div class="flex gap center wrap" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2)">
+        <a href="{{ url_for('hrm_recruit.application', aid=a.id) }}">{{ a.vac_ref }} · {{ a.title_en }}</a>
+        <span>{{ m.st(a.stage) }} {% if a.status != 'active' %}{{ m.st(a.status) }}{% endif %}</span></div>
+      {% else %}{{ m.empty('hrm.rec.app.empty', 'No applications yet.') }}{% endfor %}
+      {% if mgr and k.status == 'active' and vacs %}
+      <form method="post" action="{{ url_for('hrm_recruit.candidate_post', cid=k.id, what='apply') }}" class="hrm-acts hrm-sec">{{ m.csrf() }}
+        <div class="field" style="margin:0;flex:1 1 220px"><label for="vac" data-i18n="hrm.rec.vac.one">Vacancy</label>
+          <select id="vac" name="vacancy_id" required><option value=""></option>
+            {% for v in vacs %}<option value="{{ v.id }}">{{ v.ref }} · {{ v.title_en }}</option>{% endfor %}</select></div>
+        <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.app.add_btn">Add to vacancy</button></form>
+      {% endif %}
+      {% if x.referrals %}<h4 class="hrm-sec" data-i18n="hrm.rec.tab.referrals">Referrals</h4>
+        {% for f in x.referrals %}<div>{{ f.employee_name or '—' }} · {{ m.st(f.status) }}</div>{% endfor %}{% endif %}
+    </div></div>
+</div>
+
+<div class="grid cols-3 hrm-sec">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.cand.docs">Documents</h3></div>
+    <div class="panel-pad">
+      {% for d in x.docs %}<div style="padding:6px 0;border-bottom:1px solid var(--line-2)"><span class="tag" data-i18n="hrm.rec.doc.{{ d.doc_type }}">{{ d.doc_type }}</span> {{ d.title }}
+        {# lane J: a stored file (an ID scan needs sensitive access) #}
+        {% if d.file_name and (d.doc_type != 'id' or sens) %}<a class="btn btn-ghost btn-sm" data-file-download href="{{ url_for('hrm_recruit.candidate_file', cid=k.id, did=d.id) }}"><span data-i18n="hrm.rec.file.download">Download</span> · {{ (d.file_size // 1024) if d.file_size else 0 }} KB</a>{% endif %}
+        <div class="muted" style="font-size:12.5px">{{ d.received_on or '' }} {{ d.note or '' }}</div></div>
+      {% else %}{{ m.empty('hrm.rec.cand.no_docs', 'No documents recorded.') }}{% endfor %}
+      {% if mgr %}<form method="post" action="{{ url_for('hrm_recruit.candidate_post', cid=k.id, what='doc') }}" class="hrm-sec">{{ m.csrf() }}
+        <div class="field"><label for="doc_type" data-i18n="hrm.rec.f.type">Type</label>
+          <select id="doc_type" name="doc_type">{% for t in doc_types %}<option value="{{ t }}" data-i18n="hrm.rec.doc.{{ t }}">{{ t }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="doc_title" data-i18n="hrm.rec.f.title">Title</label><input id="doc_title" name="title" maxlength="160" required></div>
+        <div class="field"><label for="doc_note" data-i18n="hrm.rec.f.note">Note</label><input id="doc_note" name="note" maxlength="500"></div>
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.add">Add</button>
+        <p class="muted" style="font-size:12.5px" data-i18n="hrm.rec.cand.docs_note">Records that a document was received; the paper or file stays with HR.</p></form>
+      {# lane J: upload the file itself #}
+      <form method="post" enctype="multipart/form-data" action="{{ url_for('hrm_recruit.candidate_file_upload', cid=k.id) }}" class="hrm-sec">{{ m.csrf() }}
+        <h4 data-i18n="hrm.rec.file.title">Upload a file</h4>
+        <div class="field"><label for="f_type" data-i18n="hrm.rec.f.type">Type</label>
+          <select id="f_type" name="doc_type">{% for t in doc_types %}<option value="{{ t }}" data-i18n="hrm.rec.doc.{{ t }}">{{ t }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="f_title" data-i18n="hrm.rec.f.title">Title</label><input id="f_title" name="title" maxlength="160"></div>
+        <div class="field"><label for="f_file" data-i18n="hrm.rec.file.pick">File (PDF, Word, PNG or JPEG, up to 5 MB)</label>
+          <input id="f_file" type="file" name="file" accept=".pdf,.docx,.png,.jpg,.jpeg" required></div>
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.file.upload">Upload</button></form>{% endif %}
+    </div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.cand.skills">Skills</h3></div>
+    <div class="panel-pad">
+      {% for s in x.skills %}<div style="padding:6px 0">{{ s.name_en }} · <b>{{ s.level }}</b>/5</div>{% else %}{{ m.empty('hrm.rec.cand.no_skills', 'No skills recorded.') }}{% endfor %}
+      {% if mgr and comps %}<form method="post" action="{{ url_for('hrm_recruit.candidate_post', cid=k.id, what='skill') }}" class="hrm-sec">{{ m.csrf() }}
+        <div class="field"><label for="comp" data-i18n="hrm.rec.f.competency">Competency</label>
+          <select id="comp" name="competency_id" required>{% for q in comps %}<option value="{{ q.id }}">{{ q.name_en }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="lvl" data-i18n="hrm.rec.f.level">Level (1-5)</label><input id="lvl" name="level" type="number" min="1" max="5" required></div>
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.add">Add</button></form>{% endif %}
+    </div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.tab.pools">Talent pools</h3></div>
+    <div class="panel-pad">
+      {% for p in x.pools %}<span class="tag">{{ p.name }}</span> {% else %}{{ m.empty('hrm.rec.pool.none', 'In no pool.') }}{% endfor %}
+      {% if mgr and pools %}<form method="post" action="{{ url_for('hrm_recruit.candidate_post', cid=k.id, what='pool') }}" class="hrm-sec">{{ m.csrf() }}
+        <div class="field"><label for="pool" data-i18n="hrm.rec.pool.one">Pool</label>
+          <select id="pool" name="pool_id" required>{% for p in pools if p.active %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="cexp" data-i18n="hrm.rec.pool.consent_expiry">Keep until</label><input id="cexp" name="consent_expiry" type="date"></div>
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.add">Add</button></form>{% endif %}
+    </div></div>
+</div>
+
+{% if mgr %}
+<div class="grid cols-2 hrm-sec">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.f.edit">Edit</h3></div>
+    <form method="post" class="panel-pad">{{ m.csrf() }}
+      <div class="hrm-form">
+        <div class="field"><label for="e_name" data-i18n="hrm.rec.f.name">Name</label><input id="e_name" name="full_name" maxlength="160" value="{{ k.full_name }}" required></div>
+        <div class="field"><label for="e_name_ar" data-i18n="hrm.rec.f.name_ar">Name (Arabic)</label><input id="e_name_ar" name="name_ar" maxlength="160" dir="rtl" value="{{ k.name_ar or '' }}"></div>
+        <div class="field"><label for="e_email" data-i18n="hrm.rec.f.email">Email</label><input id="e_email" name="email" type="email" maxlength="160" value="{{ k.email or '' }}"></div>
+        <div class="field"><label for="e_mobile" data-i18n="hrm.rec.f.mobile">Mobile</label><input id="e_mobile" name="mobile" type="tel" dir="ltr" maxlength="30" value="{{ k.mobile or '' }}"></div>
+        <div class="field"><label for="e_nid" data-i18n="hrm.rec.cand.nid_replace">Replace national ID</label><input id="e_nid" name="national_id" inputmode="numeric" maxlength="20" autocomplete="off" dir="ltr"></div>
+        {% if sens %}<div class="field"><label for="e_birth" data-i18n="hrm.rec.f.birth_date">Birth date</label><input id="e_birth" name="birth_date" type="date" value="{{ k.birth_date or '' }}"></div>{% endif %}
+        <div class="field"><label for="e_lang" data-i18n="hrm.rec.f.lang">Email language</label>
+          <select id="e_lang" name="lang"><option value="ar" data-i18n="hrm.rec.f.lang_ar">Arabic</option><option value="en" {{ 'selected' if k.lang == 'en' }} data-i18n="hrm.rec.f.lang_en">English</option></select></div>
+        <div class="field"><label for="e_city" data-i18n="hrm.rec.f.city">City / area</label><input id="e_city" name="city" maxlength="80" value="{{ k.city or '' }}"></div>
+        <div class="field"><label for="e_title" data-i18n="hrm.rec.f.current_title">Current title</label><input id="e_title" name="current_title" maxlength="160" value="{{ k.current_title or '' }}"></div>
+        <div class="field"><label for="e_emp" data-i18n="hrm.rec.f.current_employer">Current employer</label><input id="e_emp" name="current_employer" maxlength="160" value="{{ k.current_employer or '' }}"></div>
+        <div class="field"><label for="e_exp" data-i18n="hrm.rec.f.experience">Years of experience</label><input id="e_exp" name="experience_years" inputmode="decimal" value="{{ k.experience_years or '' }}"></div>
+        <div class="field"><label for="e_notice" data-i18n="hrm.rec.f.notice">Notice period (days)</label><input id="e_notice" name="notice_days" type="number" min="0" max="365" value="{{ k.notice_days if k.notice_days is not none else '' }}"></div>
+        {% if can('hrm_pay_amounts_view') %}<div class="field"><label for="e_sal" data-i18n="hrm.rec.f.salary_expectation">Expected salary</label><input id="e_sal" name="salary_expectation" inputmode="decimal" value="{{ k.salary_expectation or '' }}"></div>{% endif %}
+        <input type="hidden" name="source" value="{{ k.source or 'direct' }}">
+        <div class="field wide"><label for="e_edu" data-i18n="hrm.rec.f.education">Education</label><input id="e_edu" name="education" maxlength="300" value="{{ k.education or '' }}"></div>
+      </div>
+      <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.save">Save</button>
+    </form></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.f.status">Status</h3></div>
+    <form method="post" action="{{ url_for('hrm_recruit.candidate_post', cid=k.id, what='status') }}" class="panel-pad">{{ m.csrf() }}
+      <div class="field"><label for="c_status" data-i18n="hrm.rec.f.status">Status</label>
+        <select id="c_status" name="status">{% for s in ('active', 'archived', 'blacklisted') %}<option value="{{ s }}" {{ 'selected' if k.status == s }} data-i18n="hrm.rec.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="c_reason" data-i18n="hrm.rec.f.reason">Reason</label>
+        <input id="c_reason" name="reason" maxlength="500" data-i18n-ph="hrm.rec.cand.blacklist_ph" placeholder="Required to blacklist"></div>
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.save">Save</button>
+    </form></div>
+</div>
+{% endif %}
+{% endblock %}

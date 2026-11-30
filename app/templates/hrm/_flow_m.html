@@ -1,0 +1,36 @@
+{# Shared bits of the HR process map (/hr#map) and walk-through (/hr/flow/<code>). #}
+{% macro code(f) %}<bdi dir="ltr" class="hfm-code">{{ f.code|upper|replace('-', '.') }}</bdi>{% endmacro %}
+
+{% macro who(ws) %}{% for w in ws %}{% if w.key %}<span data-i18n="{{ w.key }}">{{ w.en }}</span>{% else %}<span data-loc-en="{{ w.en }}" data-loc-ar="{{ w.ar or w.en }}" data-loc-tr="{{ w.tr or w.en }}">{{ w.en }}</span>{% endif %}{{ ' / ' if not loop.last }}{% endfor %}{% endmacro %}
+
+{% macro name(s) %}<span data-i18n="{{ s.name_key or '' }}"{% if s.engine_en and s.engine_en != s.name_en %} title="{{ s.engine_en }}"{% endif %}>{{ s.name_en }}</span>{% endmacro %}
+
+{# one cell of the map's track: an approval step, a parallel group, or a step done on a page #}
+{# the marker: cases waiting at the step (0 is muted, a red ring when late); the step number when not counted #}
+{% macro dot(c, counted, n) %}<span class="dot{{ ' is-zero' if counted and not c.cases }}">{% if counted and c.kind != 'page' %}<bdi>{{ c.cases }}</bdi>{% else %}<bdi class="hfm-ord">{{ n }}</bdi>{% endif %}</span>{% endmacro %}
+
+{% macro track_cell(c, counted, linked=True, n=1) %}
+{% if c.kind == 'page' %}
+<li class="step hfm-step hfm-page">
+  {{ dot(c, False, n) }}
+  {% if linked %}<a class="slabel" href="{{ url_for(c.ep) }}" data-i18n="{{ c.name_key }}">{{ c.name_en }}</a>{% else %}<span class="slabel" data-i18n="{{ c.name_key }}">{{ c.name_en }}</span>{% endif %}
+  <span class="sname" data-i18n="hrm.flow.on_page">Done on the page, not an approval step</span>
+</li>
+{% elif c.kind == 'group' %}
+<li class="step hfm-step hfm-group{{ ' has-cases' if counted and c.cases }}{{ ' is-late' if counted and c.late }}">
+  {{ dot(c, counted, n) }}
+  <span class="slabel" data-i18n="hrm.flow.parallel">At the same time</span>
+  <ul class="hfm-members">{% for m in c.members %}<li>{{ name(m) }} <span class="muted">· {{ who(m.who) }}</span>{% if counted and m.cases %} <bdi class="hfm-n">{{ m.cases }}</bdi>{% endif %}</li>{% endfor %}</ul>
+  {% if counted and c.late %}<span class="hfm-latetxt"><bdi>{{ c.late }}</bdi> <span data-i18n="hrm.flow.late">late</span></span>{% endif %}
+  {% if c.you %}<span class="hfm-you" data-i18n="hrm.flow.you">You</span>{% endif %}
+</li>
+{% else %}
+<li class="step hfm-step{{ ' has-cases' if counted and c.cases }}{{ ' is-late' if counted and c.late }}">
+  {{ dot(c, counted, n) }}
+  <span class="slabel">{{ name(c) }}</span>
+  <span class="sname">{{ who(c.who) }}{% if c.sig %} · <span data-i18n="hrm.flow.sign">Signature</span>{% endif %}{% if c.condition %} · <span data-i18n="hrm.flow.if_needed">only if needed</span>{% endif %}</span>
+  {% if counted and c.late %}<span class="hfm-latetxt"><bdi>{{ c.late }}</bdi> <span data-i18n="hrm.flow.late">late</span></span>{% endif %}
+  {% if c.you %}<span class="hfm-you" data-i18n="hrm.flow.you">You</span>{% endif %}
+</li>
+{% endif %}
+{% endmacro %}

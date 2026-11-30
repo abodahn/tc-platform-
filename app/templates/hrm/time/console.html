@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% from "hrm/time/_m.html" import css, tag, req_label, csrf %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Attendance console{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ css() }}{{ lv_head('hrt-con-exc', 'hrt-con-days', 'hrt-con-req') }}{% endblock %}
+{% block content %}
+<div class="hrt">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.time.nav.console">Attendance console</h1>
+    <div class="sub" data-i18n="hrm.time.con.sub">Build the days from punches and the roster, then clear the exceptions. Hand-edited days are never overwritten.</div>
+  </div>
+  <div class="acts">
+    {% if can_export %}<a class="btn btn-ghost btn-sm" data-file-download href="{{ url_for('hrm_time.attendance_csv', from_date=export_from.isoformat(), to_date=d.isoformat()) }}" data-i18n="hrm.time.con.export">Export CSV</a>{% endif %}
+  </div>
+</div>
+
+<form class="panel" method="get" action="{{ url_for('hrm_time.console') }}">
+  <div class="panel-pad forms">
+    <div class="field"><label for="f-d" data-i18n="hrm.time.col.date">Date</label><input id="f-d" type="date" name="d" value="{{ d.isoformat() }}"></div>
+    <div class="field"><label for="f-s" data-i18n="hrm.time.col.status">Status</label>
+      <select id="f-s" name="status"><option value="all" data-i18n="hrm.time.all">All</option>
+      {% for s in ('open', 'requested', 'justified', 'rejected', 'waived') %}<option value="{{ s }}" {{ 'selected' if f_status == s }} data-i18n="hrm.time.xs.{{ s }}">{{ s|capitalize }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="f-k" data-i18n="hrm.time.col.exception">Exception</label>
+      <select id="f-k" name="kind"><option value="" data-i18n="hrm.time.all">All</option>
+      {% for s in ('late', 'early_leave', 'absence', 'missing_punch') %}<option value="{{ s }}" {{ 'selected' if f_kind == s }} data-i18n="hrm.time.exc.{{ s }}">{{ s|capitalize }}</option>{% endfor %}</select></div>
+    <div class="field"><button class="btn btn-ghost" data-i18n="hrm.time.show">Show</button></div>
+  </div>
+</form>
+
+{% if closed %}<div class="blocked mt-4" role="note"><b data-i18n="hrm.time.con.closed_t">Month closed</b> — <span data-i18n="hrm.time.con.closed">This month is frozen and handed to payroll; nothing in it can change.</span></div>{% endif %}
+
+<div class="kpis mt-4">
+  {% for s in ('present', 'late', 'absent', 'leave', 'off', 'holiday') %}
+  <div class="kpi"><b>{{ counts.get(s, 0) }}</b><span data-i18n="hrm.time.st.{{ s }}">{{ s|capitalize }}</span></div>
+  {% endfor %}
+</div>
+
+{% if can_manage %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.con.build">Build days</h3></div>
+  <form class="panel-pad" method="post" action="{{ url_for('hrm_time.console_build') }}">{{ csrf() }}
+    <div class="forms">
+      <div class="field"><label for="b-f" data-i18n="hrm.time.col.from">From</label><input id="b-f" type="date" name="from_date" value="{{ d.isoformat() }}" required></div>
+      <div class="field"><label for="b-t" data-i18n="hrm.time.col.to">To</label><input id="b-t" type="date" name="to_date" value="{{ d.isoformat() }}" required></div>
+      <div class="field"><button class="btn btn-primary" data-i18n="hrm.time.con.build_btn">Build</button></div>
+    </div>
+    <p class="muted-s" data-i18n="hrm.time.con.build_note">Up to 62 days at a time, never past today. Closed months are skipped.</p>
+  </form>
+</div>
+{% endif %}
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.con.exceptions">Exceptions (7 days to the date)</h3><span class="badge-count">{{ excs|length }}</span></div>
+  {% if excs %}{{ lv_bar('hrt-con-exc', saved=False) }}{% endif %}
+  <div class="panel-pad">
+    {% if excs %}
+    <table class="tbl" data-lv-key="hrt-con-exc" data-lv-groups="kind|Exception|hrm.time.col.exception">
+      <thead><tr><th data-i18n="hrm.time.col.employee">Employee</th><th data-i18n="hrm.time.col.date">Date</th>
+        <th data-i18n="hrm.time.col.exception">Exception</th><th data-i18n="hrm.time.col.minutes">Minutes</th>
+        <th data-i18n="hrm.time.col.status">Status</th><th data-lv-label="Action"></th></tr></thead>
+      <tbody>
+      {% for x in excs %}
+      <tr data-lv-board="{{ x.status }}|{{ x.status }}|hrm.time.xs.{{ x.status }}" data-lv-group-kind="{{ x.kind }}|{{ x.kind }}|hrm.time.exc.{{ x.kind }}">
+        <td data-lv-primary>{{ x.employee_code }} · {{ x.employee_name }}</td><td>{{ x.work_date }}</td>
+        <td>{{ tag('hrm.time.exc', x.kind) }}</td><td>{{ x.minutes or '—' }}</td><td>{{ tag('hrm.time.xs', x.status) }}</td>
+        <td>{% if can_manage and x.status in ('open', 'rejected') and not closed %}
+          <details class="more"><summary data-i18n="hrm.time.con.act">Act</summary>
+            <form method="post" action="{{ url_for('hrm_time.exception_waive', xid=x.id) }}">{{ csrf() }}
+              <div class="field"><input name="reason" maxlength="500" required aria-label="Reason" data-i18n-ph="hrm.time.con.waive_reason" placeholder="Why it is cleared"></div>
+              <div class="acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.time.con.waive">Waive</button>
+                <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_time.request_new', kind='justification', exception_id=x.id, employee_id=x.employee_id) }}" data-i18n="hrm.time.con.record">Record a justification</a></div>
+            </form></details>
+          {% elif x.request_id %}<a href="{{ url_for('hrm_time.request_detail', rid=x.request_id) }}" data-i18n="hrm.time.me.view_request">View request</a>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<div class="muted" data-i18n="hrm.time.con.no_exc">No exceptions match.</div>{% endif %}
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.con.pending">Requests waiting for managers</h3><span class="badge-count">{{ pending|length }}</span></div>
+  {% if pending %}{{ lv_bar('hrt-con-req', saved=False) }}{% endif %}
+  <div class="panel-pad">
+    {% if pending %}
+    <table class="tbl" data-lv-key="hrt-con-req">
+      <thead><tr><th data-i18n="hrm.time.col.ref">Ref</th><th data-i18n="hrm.time.col.employee">Employee</th>
+        <th data-i18n="hrm.time.col.type">Type</th><th data-i18n="hrm.time.col.from">From</th><th data-i18n="hrm.time.col.sent">Sent</th></tr></thead>
+      <tbody>
+      {% for r in pending %}
+      <tr data-lv-href="{{ url_for('hrm_time.request_detail', rid=r.id) }}"><td data-lv-primary><a href="{{ url_for('hrm_time.request_detail', rid=r.id) }}">{{ r.ref }}</a></td>
+        <td>{{ r.employee_code }} · {{ r.employee_name }}</td><td>{{ req_label(r, types) }}</td><td>{{ r.from_date }}</td><td>{{ r.created_at|lt }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<div class="muted" data-i18n="hrm.time.con.no_pending">Nothing is waiting.</div>{% endif %}
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3><span data-i18n="hrm.time.con.day">The day</span> · {{ d.isoformat() }}</h3><span class="badge-count">{{ days|length }}</span></div>
+  {% if days %}{{ lv_bar('hrt-con-days', saved=False) }}{% endif %}
+  <div class="panel-pad">
+    {% if days %}
+    <table class="tbl" data-lv-key="hrt-con-days">
+      <thead><tr><th data-i18n="hrm.time.col.employee">Employee</th><th data-i18n="hrm.time.col.status">Status</th>
+        <th data-i18n="hrm.time.col.in">In</th><th data-i18n="hrm.time.col.out">Out</th><th data-i18n="hrm.time.col.late">Late (min)</th>
+        <th data-i18n="hrm.time.col.early">Early (min)</th><th data-i18n="hrm.time.col.source">Source</th></tr></thead>
+      <tbody>
+      {% for a in days %}
+      <tr data-lv-board="{{ a.status }}|{{ a.status }}|hrm.time.st.{{ a.status }}"><td data-lv-primary>{{ a.employee_code }} · {{ a.employee_name }}</td><td>{{ tag('hrm.time.st', a.status) }}</td>
+        <td><bdi dir="ltr">{{ a.check_in or '—' }}</bdi></td><td><bdi dir="ltr">{{ a.check_out or '—' }}</bdi></td>
+        <td>{{ a.late_minutes or 0 }}</td><td>{{ a.early_minutes or 0 }}</td>
+        <td>{% if a.built_at and not (a.updated_at and a.updated_at > a.built_at) %}<span data-i18n="hrm.time.con.src_built">Built</span>{% else %}<span data-i18n="hrm.time.con.src_manual">Manual</span>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<div class="muted" data-i18n="hrm.time.con.no_days">This day has not been built yet.</div>{% endif %}
+  </div>
+</div>
+</div>
+{% endblock %}

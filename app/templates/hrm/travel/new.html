@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}New trip request{% endblock %}
+{% set back_parent = url_for('hrm_trv.travel') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.trv.nav.travel">Business travel</div>
+    <h1 data-i18n="hrm.trv.new.title">New trip request</h1>
+    <div class="sub" data-i18n="hrm.trv.new.sub">International trips need a passport on your traveller profile that is valid until you return.</div>
+  </div>
+</div>
+<form method="post" class="panel panel-pad mt-4">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="grid cols-2">
+    {% if choices %}
+    <div style="grid-column:1/-1"><label for="emp" data-i18n="hrm.trv.c.employee">Employee</label>
+      <select id="emp" name="employee_id"><option value="" data-i18n="hrm.trv.new.me">Myself</option>
+        {% for e in choices %}<option value="{{ e.id }}" {{ 'selected' if form.employee_id|string == e.id|string }}>{{ e.employee_code }} · {{ e.display_name or e.employee_name }}</option>{% endfor %}</select></div>
+    {% endif %}
+    <div style="grid-column:1/-1"><label for="purpose" data-i18n="hrm.trv.c.purpose">Purpose</label>
+      <textarea id="purpose" name="purpose" required maxlength="500">{{ form.purpose }}</textarea></div>
+    <div><label for="tt" data-i18n="hrm.trv.c.trip_type">Trip type</label>
+      <select id="tt" name="trip_type">{% for t in trip_types %}<option value="{{ t }}" {{ 'selected' if form.trip_type == t }} data-i18n="hrm.trv.tt.{{ t }}">{{ t|capitalize }}</option>{% endfor %}</select></div>
+    <div><label for="tr" data-i18n="hrm.trv.c.transport">Transport</label>
+      <select id="tr" name="transport">{% for t in transport %}<option value="{{ t }}" {{ 'selected' if form.transport == t }} data-i18n="hrm.trv.tp.{{ t }}">{{ t|capitalize }}</option>{% endfor %}</select></div>
+    <div><label for="dest" data-i18n="hrm.trv.c.destination">Destination</label>
+      <input id="dest" name="destination" required maxlength="120" value="{{ form.destination }}"></div>
+    <div><label for="country" data-i18n="hrm.trv.c.country">Country</label>
+      <input id="country" name="country" maxlength="80" value="{{ form.country }}"></div>
+    <div><label for="dd" data-i18n="hrm.trv.c.depart">Departure date</label>
+      <input id="dd" type="date" name="depart_date" required min="{{ today }}" value="{{ form.depart_date }}"></div>
+    <div><label for="rd" data-i18n="hrm.trv.c.return">Return date</label>
+      <input id="rd" type="date" name="return_date" required min="{{ today }}" value="{{ form.return_date }}"></div>
+    <div><label for="est" data-i18n="hrm.trv.c.est_cost">Estimated cost (EGP)</label>
+      <input id="est" name="est_cost" inputmode="decimal" dir="ltr" value="{{ form.est_cost }}"></div>
+    <div><label for="adv" data-i18n="hrm.trv.c.advance">Advance needed (EGP)</label>
+      <input id="adv" name="advance_amount" inputmode="decimal" dir="ltr" value="{{ form.advance_amount }}"></div>
+    <label class="chk" style="grid-column:1/-1"><input type="checkbox" name="needs_hotel" value="1" {{ 'checked' if form.needs_hotel }}>
+      <span data-i18n="hrm.trv.c.needs_hotel">Hotel needed</span></label>
+  </div>
+  <div class="flex gap wrap mt-4">
+    <button class="btn btn-primary" data-i18n="hrm.trv.new.submit">Send for approval</button>
+    <a class="btn btn-ghost" href="{{ url_for('hrm_trv.travel') }}" data-i18n="hrm.trv.back">Back</a>
+  </div>
+</form>
+</div>
+{% endblock %}

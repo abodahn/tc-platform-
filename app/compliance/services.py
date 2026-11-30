@@ -137,9 +137,15 @@ def add_finding(audit_id, data, user):
 
 
 def set_finding_status(finding_id, status, evidence, user):
+    """False (nothing changed) when closing a finding whose HR corrective actions are still open."""
     conn = get_db()
     try:
         closed = _now() if status in ("closed", "verified") else None
+        # ---- HR lane G: a finding closes only once its /hr/compliance actions are done ----
+        if closed and conn.execute("SELECT 1 FROM hrm_cmpl_actions WHERE finding_id=? AND status!='done'",
+                                   (finding_id,)).fetchone():
+            return False
+        # ---- end lane G ----
         conn.execute(
             "UPDATE cmp_findings SET status=?, evidence=COALESCE(?,evidence), closed_at=?, "
             "overdue_alerted=CASE WHEN ? IN ('closed','verified') THEN overdue_alerted ELSE 0 END "

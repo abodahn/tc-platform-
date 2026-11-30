@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Appraisals{% endblock %}
+{% set back_parent = url_for('hrm_perf.overview') %}
+{% block head %}{{ m.style() }}{{ lv_head('hre-appr') }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.perf.eyebrow">Performance</div>
+  <h1 data-i18n="hrm.perf.tab.appraisals">Appraisals</h1>
+  <div class="sub" data-i18n="hrm.perf.appr.sub">Every review in your scope and the step it is at.</div>
+</div>
+  {% if can('hrm_data_export') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.appraisals_csv', **f.to_dict()) }}" data-i18n="hrm.perf.export">Export CSV</a>{% endif %}
+</div>
+{{ m.perf_tabs('appraisals') }}
+<form method="get" class="hre-form" style="margin-bottom:12px">
+  <div class="field"><label for="f_q" data-i18n="hrm.perf.f.search">Search</label><input id="f_q" name="q" value="{{ f.get('q', '') }}"></div>
+  <div class="field"><label for="f_c" data-i18n="hrm.perf.f.cycle">Cycle</label>
+    <select id="f_c" name="cycle"><option value="" data-i18n="hrm.perf.all">All</option>
+      {% for c in cycles %}<option value="{{ c.id }}" {{ 'selected' if f.get('cycle') == c.id|string }}>{{ c.ref }} · {{ c.name }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f_s" data-i18n="hrm.perf.f.status">Status</label>
+    <select id="f_s" name="status"><option value="" data-i18n="hrm.perf.all">All</option>
+      {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if f.get('status') == s }} data-i18n="hrm.perf.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f_d" data-i18n="hrm.perf.f.dept">Department</label>
+    <select id="f_d" name="dept"><option value="" data-i18n="hrm.perf.all">All</option>
+      {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if f.get('dept') == d.id|string }}>{{ m.tx(d) }}</option>{% endfor %}</select></div>
+  <div class="hre-acts" style="align-self:end;margin-bottom:14px"><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.show">Show</button></div>
+</form>
+<div class="panel">
+  {{ lv_bar('hre-appr') }}
+  <table class="tbl" data-lv-key="hre-appr">
+    <thead><tr><th data-i18n="hrm.perf.f.employee">Employee</th><th data-i18n="hrm.perf.f.cycle">Cycle</th><th data-i18n="hrm.perf.f.dept">Department</th>
+      <th data-i18n="hrm.perf.f.manager">Manager</th><th data-i18n="hrm.perf.f.score">Score</th><th data-i18n="hrm.perf.f.final">Final rating</th><th data-i18n="hrm.perf.f.status">Status</th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr data-lv-board="{{ r.status }}|{{ r.status }}|hrm.perf.st.{{ r.status }}" data-lv-href="{{ url_for('hrm_perf.review', rid=r.id) }}">
+        <td data-lv-primary><a href="{{ url_for('hrm_perf.review', rid=r.id) }}">{{ r.employee_name }}</a> <span class="muted">{{ r.employee_code }}</span></td>
+        <td>{{ r.cycle_ref }} · {{ r.cycle_name }}</td><td>{{ r.department or '—' }}</td><td>{{ r.manager_name or '—' }}</td>
+        <td>{{ r.score or '—' }}</td><td>{{ (r.final_rating ~ ' · ' ~ r.final_label) if r.final_rating else '—' }}</td>
+        <td>{{ m.st(r.status) }}{% if r.ack_kind == 'refused_to_sign' %} {{ m.st('refused_to_sign') }}{% endif %}</td></tr>
+    {% else %}<tr><td colspan="7">{{ m.empty('hrm.perf.rv.empty', 'No reviews.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+</div>
+{% endblock %}

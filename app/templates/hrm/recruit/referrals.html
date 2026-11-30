@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Referrals{% endblock %}
+{% set back_parent = url_for('hrm_recruit.analytics') %}
+{% set amt = can('hrm_pay_amounts_view') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.tab.referrals">Referrals</h1>
+  <div class="sub" data-i18n="hrm.rec.ref.sub">Candidates recommended by employees. A referral is marked hired automatically when the offer is accepted.</div>
+</div></div>
+{{ m.rec_tabs('referrals') }}
+<div class="panel">
+  <table class="tbl" data-lv-key="hrm-refs">
+    <thead><tr><th data-i18n="hrm.rec.f.candidate">Candidate</th><th data-i18n="hrm.rec.ref.referrer">Referred by</th>
+      <th data-i18n="hrm.rec.vac.one">Vacancy</th><th data-i18n="hrm.rec.f.status">Status</th>
+      {% if amt %}<th data-i18n="hrm.rec.ref.bonus">Bonus</th>{% endif %}<th data-i18n="hrm.rec.ref.payment">Payment</th><th data-lv-label="Actions"></th></tr></thead>
+    <tbody>{% for f in rows %}
+      <tr data-lv-board="{{ f.status }}|{{ f.status }}|hrm.rec.st.{{ f.status }}">
+        <td data-lv-primary><a href="{{ url_for('hrm_recruit.candidate', cid=f.candidate_id) }}">{{ f.cand_ref }} · {{ f.full_name }}</a></td>
+        <td>{{ f.referrer or '—' }} <span class="muted">{{ f.employee_code or '' }}</span></td><td>{{ f.vac_ref or '—' }}</td>
+        <td>{{ m.st(f.status) }}</td>{% if amt %}<td>{{ f.bonus or '—' }}</td>{% endif %}<td>{{ m.st(f.payment_status) }}</td>
+        <td>{% if can('hrm_recruit_manage') %}<form method="post" class="hrm-acts">{{ m.csrf() }}<input type="hidden" name="id" value="{{ f.id }}">
+          <select name="status" aria-label="Status">{% for s in statuses %}<option value="{{ s }}" {{ 'selected' if f.status == s }} data-i18n="hrm.rec.st.{{ s }}">{{ s }}</option>{% endfor %}</select>
+          <select name="payment_status" aria-label="Payment">{% for s in pays %}<option value="{{ s }}" {{ 'selected' if f.payment_status == s }} data-i18n="hrm.rec.st.{{ s }}">{{ s }}</option>{% endfor %}</select>
+          <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.save">Save</button></form>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="7">{{ m.empty('hrm.rec.ref.empty', 'No referrals yet.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% if can('hrm_recruit_manage') %}
+<div class="panel hrm-sec"><div class="panel-head"><h3 data-i18n="hrm.rec.ref.add">Record a referral</h3></div>
+  <form method="post" class="panel-pad">{{ m.csrf() }}
+    <div class="hrm-form">
+      <div class="field"><label for="r_emp" data-i18n="hrm.rec.ref.referrer">Referred by</label>
+        <select id="r_emp" name="referrer_employee_id" required><option value=""></option>
+          {% for e in emps %}<option value="{{ e.id }}">{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="r_cand" data-i18n="hrm.rec.f.candidate">Candidate</label>
+        <select id="r_cand" name="candidate_id" required><option value=""></option>
+          {% for k in cands %}<option value="{{ k.id }}">{{ k.ref }} · {{ k.full_name }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="r_vac" data-i18n="hrm.rec.vac.one">Vacancy</label>
+        <select id="r_vac" name="vacancy_id"><option value=""></option>
+          {% for v in vacs %}<option value="{{ v.id }}">{{ v.ref }} · {{ v.title_en }}</option>{% endfor %}</select></div>
+      {% if amt %}<div class="field"><label for="r_bonus" data-i18n="hrm.rec.ref.bonus">Bonus</label><input id="r_bonus" name="bonus" inputmode="decimal"></div>{% endif %}
+      <div class="field wide"><label for="r_note" data-i18n="hrm.rec.f.note">Note</label><input id="r_note" name="note" maxlength="500"></div>
+    </div>
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.save">Save</button></form></div>
+{% endif %}
+{% endblock %}

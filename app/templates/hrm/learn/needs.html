@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Training needs{% endblock %}
+{% set back_parent = url_for('hrm_learn.admin') %}
+{% block head %}{{ m.style() }}{{ lv_head('hre-needs') }}{% endblock %}
+{% block content %}
+{% set lm = can('hrm_learn_manage') %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.learn.eyebrow">Learning</div>
+  <h1 data-i18n="hrm.learn.tab.needs">Training needs</h1>
+  <div class="sub" data-i18n="hrm.learn.needs.sub">Needs raised in appraisals, by managers or by HR. Plan a course for each, or dismiss it with a note.</div>
+</div></div>
+{{ m.learn_tabs('needs') }}
+<form method="get" class="hre-acts" style="margin-bottom:12px">
+  <div class="field" style="margin:0;min-width:200px"><label for="f_s" class="sr-only" data-i18n="hrm.learn.f.status">Status</label>
+    <select id="f_s" name="status" onchange="this.form.submit()">
+      {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s == status }} data-i18n="hrm.learn.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <noscript><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.show">Show</button></noscript>
+</form>
+<div class="panel"><div class="panel-pad">
+  {% for n in rows %}
+  <div class="hre-row" style="grid-template-columns:1fr auto">
+    <span class="t"><a href="{{ url_for('hrm_learn.employee_record', employee_id=n.employee_id) }}">{{ n.employee_name }}</a> <span class="muted">{{ n.employee_code }}</span>
+      <small>{{ (n.code ~ ' · ' ~ n.title_en) if n.code else (n.title or '—') }} · <span data-i18n="hrm.learn.src.{{ n.source }}">{{ n.source }}</span>{% if n.review_id %} · <a href="{{ url_for('hrm_perf.review', rid=n.review_id) }}" data-i18n="hrm.learn.needs.from_review">from appraisal</a>{% endif %}{% if n.note %} · {{ n.note }}{% endif %}</small></span>
+    {{ m.st(n.status, 'learn') }}
+    {% if lm and n.status in ('open', 'planned') %}
+    <form method="post" class="hre-acts" style="grid-column:1/-1">{{ m.csrf() }}<input type="hidden" name="id" value="{{ n.id }}">
+      {% if n.status == 'open' %}
+      <select name="course_id" aria-label="Course" style="max-width:280px">{% for c in courses %}<option value="{{ c.id }}" {{ 'selected' if c.id == n.course_id }}>{{ c.code }} · {{ m.tx(c, 'title') }}</option>{% endfor %}</select>
+      <button class="btn btn-primary btn-sm" name="action" value="plan" data-i18n="hrm.learn.needs.plan">Plan course</button>
+      {% endif %}
+      <input name="note" aria-label="Note" maxlength="1000" style="max-width:280px" data-i18n-ph="hrm.learn.needs.dismiss_note">
+      <button class="btn btn-ghost btn-sm" name="action" value="done" data-i18n="hrm.learn.needs.done">Mark met</button>
+      <button class="btn btn-ghost btn-sm" name="action" value="dismiss" data-i18n="hrm.learn.needs.dismiss">Dismiss</button>
+    </form>
+    {% endif %}
+  </div>
+  {% else %}{{ m.empty('hrm.learn.needs.empty', 'No training need here.') }}{% endfor %}
+</div></div>
+<form method="post" class="panel hre-sec">{{ m.csrf() }}<input type="hidden" name="action" value="add">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.needs.add">Add a training need</h3></div>
+  <div class="panel-pad"><div class="hre-form">
+    <div class="field"><label for="n_e" data-i18n="hrm.learn.f.employee">Employee</label>
+      <select id="n_e" name="employee_id" required>{% for p in people %}<option value="{{ p.id }}">{{ p.employee_code }} · {{ p.employee_name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="n_c" data-i18n="hrm.learn.f.course">Course</label>
+      <select id="n_c" name="course_id"><option value="">—</option>{% for c in courses %}<option value="{{ c.id }}">{{ c.code }} · {{ m.tx(c, 'title') }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="n_t" data-i18n="hrm.learn.f.need">Need (when no course fits)</label><input id="n_t" name="title" maxlength="500"></div>
+    <div class="field"><label for="n_n" data-i18n="hrm.learn.f.note">Note</label><input id="n_n" name="note" maxlength="1000"></div>
+  </div>
+  <div class="hre-acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.needs.add">Add a training need</button></div></div>
+</form>
+</div>
+{% endblock %}

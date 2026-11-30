@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}My team's interviews{% endblock %}
+{% set back_parent = url_for('hrm_core.team') %}
+{% block head %}{{ m.style() }}
+<style>
+  .ti-card { padding: 14px 0; border-bottom: 1px solid var(--line-2); display: flex; flex-direction: column; gap: 8px; }
+  .ti-card:last-child { border-bottom: 0; }
+  .ti-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+  .ti-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 14px; color: var(--muted); }
+  .ti-dec { display: grid; grid-template-columns: 1fr; gap: 8px; border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px; }
+  .ti-dec textarea { width: 100%; min-height: 44px; font-size: 16px; }
+  .ti-dec .hrm-acts .btn { flex: 1 1 140px; }
+</style>
+{% endblock %}
+{% block content %}
+{% set here = url_for('hrm_recruit_team.team_interviews') %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.team.iv_title">My team's interviews</h1>
+  <div class="sub" data-i18n="hrm.rec.team.iv_sub">The technical interviews for the people you are hiring. Give your evaluation on the interview, then record your decision here. Times are Cairo time.</div>
+</div>
+  <div class="flex gap wrap">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_recruit.applications') }}" data-i18n="hrm.rec.team.my_apps">Applications for my requisitions</a>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_recruit_team.team_request_new') }}" data-i18n="hrm.rec.team.req_title">New team request</a></div>
+</div>
+
+{% if vac_tasks %}
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.team.sourcing">Shortlists waiting for you</h3><span class="badge-count">{{ vac_tasks|length }}</span></div>
+  <div class="panel-pad">
+    {% for t in vac_tasks %}
+    <a class="flex gap center wrap" style="justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line-2);min-height:40px;text-decoration:none;color:inherit"
+       href="{{ url_for('hrm_recruit.vacancy', vid=t.subject_id) }}">
+      <b data-i18n="hrm.wf.step.p12_sourcing.{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</b>
+      <span class="tag">{{ t.due_at|lt }}</span></a>
+    {% endfor %}
+  </div></div>
+{% endif %}
+
+<div class="panel mt-4"><div class="panel-pad">
+  {% for iv in rows %}
+  <div class="ti-card">
+    <div class="ti-top">
+      <a href="{{ url_for('hrm_recruit.application', aid=iv.application_id) }}"><b>{{ iv.full_name }}</b></a>
+      <span class="flex gap center wrap">{{ m.st(iv.status) }}
+        {% if iv.i_evaluated %}<span class="tag hrm-ok" data-i18n="hrm.rec.iv.done">Submitted</span>{% endif %}</span>
+    </div>
+    <div class="ti-meta">
+      <span>{{ iv.vac_ref }} · {{ iv.title_en }}</span>
+      <span data-i18n="hrm.rec.st.{{ iv.stage_key }}">{{ iv.stage_key|replace('_', ' ') }}</span>
+      <span>{{ iv.scheduled_at|lt }}</span>
+      <span><span data-i18n="hrm.rec.iv.score">Score</span>: <b dir="ltr">{{ iv.overall_score if iv.overall_score is not none else '—' }}</b></span>
+    </div>
+    {% if iv.panelist %}<div class="hrm-acts"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_recruit.interview', iid=iv.id) }}"
+      data-i18n="{{ 'hrm.rec.team.open_eval' if iv.status == 'scheduled' and not iv.i_evaluated else 'hrm.rec.team.open_iv' }}">{{ 'Give your evaluation' if iv.status == 'scheduled' and not iv.i_evaluated else 'Open the interview' }}</a></div>{% endif %}
+    {% if iv.task %}
+    <form method="post" action="{{ url_for('hrm_recruit.application_post', aid=iv.application_id, what='act') }}" class="ti-dec">{{ m.csrf() }}
+      <input type="hidden" name="task_id" value="{{ iv.task.id }}"><input type="hidden" name="next" value="{{ here }}">
+      <b data-i18n="hrm.rec.team.your_decision">Your decision</b>
+      {% if iv.status != 'completed' %}<div class="muted" style="font-size:14px" data-i18n="hrm.rec.team.needs_completed">To pass the candidate on, the interview must be completed first (every panel member has evaluated).</div>{% endif %}
+      <label class="sr-only" for="r-{{ iv.task.id }}" data-i18n="hrm.core.wf.reason_ph">Note (required to reject)</label>
+      <textarea id="r-{{ iv.task.id }}" name="reason" maxlength="1000" data-i18n-ph="hrm.core.wf.reason_ph" placeholder="Note (required to reject)"></textarea>
+      <div class="hrm-acts">
+        <button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="hrm.rec.team.pass">Pass to the final interview</button>
+        <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.rec.team.not_selected">Not selected</button>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+  {% else %}{{ m.empty('hrm.rec.team.iv_empty', 'No interviews for your team yet.') }}{% endfor %}
+</div></div>
+{% endblock %}

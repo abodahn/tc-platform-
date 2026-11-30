@@ -1,0 +1,113 @@
+{# HR lane I shared bits. {% import "hrm/analytics/_m.html" as m with context %} #}
+{% macro style() %}
+<style>
+  .hri .kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+  .hri .kpi { padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+  .hri .kpi .v { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .hri .kpi .l { color: var(--muted); font-size: 14px; }
+  .hri .kpi.na .v { color: var(--muted); font-size: 16px; font-weight: 600; }
+  .hri .chartbox { position: relative; height: 260px; }
+  .hri .num { text-align: end; font-variant-numeric: tabular-nums; }
+  .hri .note { font-size: 14px; color: var(--muted); }
+  .hri .flt { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; align-items: end; padding: 14px; }
+  .hri .flt label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+  .hri .flt input, .hri .flt select, .hri .btn { font-size: 16px; min-height: 40px; }
+  .hri .flt input, .hri .flt select { width: 100%; }
+  .hri .rlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+  .hri .rlist a { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; min-height: 72px; border: 1px solid var(--line);
+                  border-radius: 12px; background: var(--panel); color: inherit; text-decoration: none; }
+  .hri .rlist a:hover, .hri .rlist a:focus-visible { border-color: var(--accent, var(--line)); }
+  .hri .rlist a b { font-size: 16px; }
+  .hri .rlist a span { color: var(--muted); font-size: 14px; }
+  .hri .warn { color: var(--warn); font-weight: 600; }
+  @media (max-width: 767.98px) {
+    .hri .kpi .v { font-size: 22px; }
+    .hri table.tbl-stack td.num { text-align: start; }
+    .hri table.tbl-stack td[data-l]::before { content: attr(data-l) ": "; color: var(--muted); font-size: 13px; }
+  }
+  @media print { .hri .flt, .hri .no-print, .sidebar, .topbar { display: none !important; } }
+</style>
+{% endmacro %}
+
+{% macro val(v, kind) -%}
+{%- if v is none -%}{% if kind == 'int' %}<span class="muted" data-i18n="hrm.an.hidden">hidden</span>{% else %}—{% endif %}
+{%- elif kind == 'pct' -%}<span dir="ltr">{{ v }}%</span>
+{%- elif kind == 'money' -%}<span dir="ltr">{{ '{:,.2f}'.format(v) }}</span>
+{%- elif kind in ('int', 'dec') -%}<span dir="ltr">{{ v }}</span>
+{%- elif kind == 'movement' -%}<span class="tag" data-i18n="hrm.an.mv.{{ v }}">{{ v }}</span>
+{%- elif kind == 'exit_kind' -%}{% if v %}<span data-i18n="hrm.exit.k.{{ v }}">{{ v }}</span>{% endif %}
+{%- elif kind == 'stage' -%}<span data-i18n="hrm.an.stage.{{ v }}">{{ v|replace('_', ' ') }}</span>
+{%- elif kind == 'code' -%}{{ (v or '')|replace('_', ' ')|capitalize }}
+{%- elif kind == 'date' -%}<span dir="ltr">{{ v }}</span>
+{%- else -%}{{ v }}{%- endif -%}
+{%- endmacro %}
+
+{% macro kpis(items) %}
+<div class="kpis">
+  {% for i18n, en, v, kind in items %}
+  <div class="kpi{{ ' na' if v is none }}"><div class="l" data-i18n="{{ i18n }}">{{ en }}</div>
+    <div class="v">{% if v is none %}<span data-i18n="hrm.an.na">Not available</span>{% else %}{{ val(v, kind) }}{% endif %}</div></div>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{# filter bar: from / to / department (+ months for trends) #}
+{% macro filters(f_from, f_to, dept, depts, months=None, action='') %}
+<form method="get" class="panel flt" action="{{ action }}">
+  {% if months is none %}
+  <div><label for="ff" data-i18n="hrm.an.f.from">From</label><input id="ff" type="date" name="from" value="{{ f_from }}"></div>
+  {% else %}
+  <div><label for="fm" data-i18n="hrm.an.f.months">Months</label><select id="fm" name="months">
+    {% for n in (6, 12, 24, 36) %}<option value="{{ n }}" {{ 'selected' if months == n }}>{{ n }}</option>{% endfor %}</select></div>
+  {% endif %}
+  <div><label for="ft" data-i18n="hrm.an.f.to">To</label><input id="ft" type="date" name="to" value="{{ f_to }}"></div>
+  <div><label for="fd" data-i18n="hrm.an.f.dept">Department</label><select id="fd" name="dept">
+    <option value="" data-i18n="hrm.an.f.all">All departments</option>
+    {% for id, name in depts %}<option value="{{ id }}" {{ 'selected' if dept == id }}>{{ name }}</option>{% endfor %}</select></div>
+  <div><button class="btn btn-primary btn-sm" style="width:100%" data-i18n="hrm.an.f.apply">Apply</button></div>
+</form>
+{% endmacro %}
+
+{# Chart.js (vendored). datasets: [{"label": text, "data": [...], "type"?: "line"}] #}
+{% macro chart(id, kind, labels, datasets, pct=False) %}
+<div class="chartbox"><canvas id="{{ id }}" role="img" aria-label="{{ datasets[0].label if datasets }}"></canvas></div>
+<script type="application/json" id="{{ id }}-d">{{ {'kind': kind, 'labels': labels, 'sets': datasets, 'pct': pct}|tojson }}</script>
+{% endmacro %}
+
+{% macro chart_js() %}
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script>
+/* phone cards: each stacked cell gets its (already translated) column header as a label */
+window.addEventListener('load', function () {
+  document.querySelectorAll('.hri table.tbl-stack').forEach(function (t) {
+    var h = [].map.call(t.querySelectorAll('thead th'), function (th) { return th.textContent.trim(); });
+    t.querySelectorAll('tbody tr').forEach(function (tr) {
+      [].forEach.call(tr.children, function (td, i) { if (i && h[i] && td.colSpan < 2) td.setAttribute('data-l', h[i]); });
+    });
+  });
+});
+(function () {
+  if (!window.Chart) return;
+  var css = getComputedStyle(document.documentElement);
+  var pal = ['--accent', '--ok', '--warn', '--crit', '--muted'].map(function (v) { return css.getPropertyValue(v).trim() || '#2563eb'; });
+  var fg = css.getPropertyValue('--muted').trim() || '#666';
+  document.querySelectorAll('script[id$="-d"]').forEach(function (s) {
+    var d = JSON.parse(s.textContent), cv = document.getElementById(s.id.slice(0, -2));
+    if (!cv) return;
+    var pie = d.kind === 'doughnut';
+    new Chart(cv, {
+      type: d.kind,
+      data: { labels: d.labels, datasets: d.sets.map(function (x, i) {
+        var c = pie ? d.labels.map(function (_, j) { return pal[j % pal.length]; }) : pal[i % pal.length];
+        return Object.assign({ backgroundColor: c, borderColor: pie ? 'transparent' : c, tension: .25, spanGaps: true,
+                               pointRadius: 2, fill: false }, x);
+      }) },
+      options: { responsive: true, maintainAspectRatio: false, animation: false,
+                 plugins: { legend: { display: pie || d.sets.length > 1, labels: { color: fg } } },
+                 scales: pie ? {} : { x: { ticks: { color: fg, autoSkip: true, maxRotation: 0 } },
+                                      y: { beginAtZero: true, ticks: { color: fg, callback: function (v) { return d.pct ? v + '%' : v; } } } } }
+    });
+  });
+})();
+</script>
+{% endmacro %}

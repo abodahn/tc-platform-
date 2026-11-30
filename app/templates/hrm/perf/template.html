@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% block title %}{{ t.name_en }}{% endblock %}
+{% set back_parent = url_for('hrm_perf.templates') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+{% set pm = can('hrm_perf_manage') %}{% set frozen = t.in_use %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.perf.tpl.eyebrow">Appraisal template</div>
+  <h1>{{ m.tx(t) }}</h1>
+  <div class="sub"><span data-i18n="hrm.perf.f.goals_weight">Goals weight</span> {{ t.goals_weight }}% · <span data-i18n="hrm.perf.tpl.crit_weight">Criteria weight total</span>
+    <b class="{{ 'hre-bad' if t.criteria and t.weight_total != 100 else 'hre-ok' }}">{{ t.weight_total }}%</b></div>
+</div></div>
+{{ m.perf_tabs('templates') }}
+{% if frozen %}<div class="hre-note"><span data-i18n="hrm.perf.tpl.in_use">A launched cycle uses this template, so its criteria, weights and goals weight are locked. Copy it to prepare a new version.</span>
+  {% if pm %}<form method="post" style="display:inline">{{ m.csrf() }}<input type="hidden" name="part" value="copy"><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.tpl.copy">Copy template</button></form>{% endif %}</div>{% endif %}
+{% if t.criteria and t.weight_total != 100 %}<p class="hre-note" data-i18n="hrm.perf.err.criteria_weights">Criteria weights must add up to 100% before launch.</p>{% endif %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.perf.cycle.criteria">What the review rates</h3></div>
+  <div class="panel-pad">
+    {% for k in t.criteria %}
+    {% if pm and not frozen %}
+    <form method="post" class="hre-row" style="grid-template-columns:1fr 110px auto">{{ m.csrf() }}
+      <input type="hidden" name="part" value="criterion"><input type="hidden" name="id" value="{{ k.id }}">
+      <input type="hidden" name="name_ar" value="{{ k.name_ar or '' }}"><input type="hidden" name="name_tr" value="{{ k.name_tr or '' }}">
+      <input type="hidden" name="competency_id" value="{{ k.competency_id or '' }}"><input type="hidden" name="sort" value="{{ k.sort }}">
+      <span class="t"><input name="name_en" value="{{ k.name_en }}" aria-label="Name" required maxlength="160"><small>{{ k.name_ar or '' }} · {{ k.name_tr or '' }}</small></span>
+      <input name="weight" value="{{ k.weight }}" inputmode="decimal" aria-label="Weight %">
+      <span class="hre-acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.save">Save</button>
+        <button class="btn btn-ghost btn-sm" name="delete" value="1" data-i18n="hrm.perf.remove">Remove</button></span>
+    </form>
+    {% else %}
+    <div class="hre-row" style="grid-template-columns:1fr auto"><span class="t">{{ m.tx(k) }}{% if k.description %}<small>{{ k.description }}</small>{% endif %}</span><span class="tag">{{ k.weight }}%</span></div>
+    {% endif %}
+    {% else %}{{ m.empty('hrm.perf.tpl.no_criteria', 'No criteria yet.') }}{% endfor %}
+  </div>
+</div>
+{% if pm and not frozen %}
+<form class="panel hre-sec" method="post">{{ m.csrf() }}<input type="hidden" name="part" value="criterion">
+  <div class="panel-head"><h3 data-i18n="hrm.perf.tpl.add_criterion">Add a criterion</h3></div>
+  <div class="panel-pad"><div class="hre-form">
+    <div class="field wide"><label for="k_comp" data-i18n="hrm.perf.f.competency">From the competency library</label>
+      <select id="k_comp" name="competency_id"><option value="">—</option>{% for c in comps %}<option value="{{ c.id }}">{{ c.code }} · {{ m.tx(c) }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="k_en" data-i18n="hrm.perf.f.name_en">Name (English)</label><input id="k_en" name="name_en" maxlength="160"></div>
+    <div class="field"><label for="k_ar" data-i18n="hrm.perf.f.name_ar">Name (Arabic)</label><input id="k_ar" name="name_ar" dir="rtl" maxlength="160"></div>
+    <div class="field"><label for="k_tr" data-i18n="hrm.perf.f.name_tr">Name (Turkish)</label><input id="k_tr" name="name_tr" maxlength="160"></div>
+    <div class="field"><label for="k_w" data-i18n="hrm.perf.f.weight">Weight %</label><input id="k_w" name="weight" inputmode="decimal" required></div>
+    <div class="field wide"><label for="k_d" data-i18n="hrm.perf.f.description">Description</label><input id="k_d" name="description" maxlength="500"></div>
+  </div>
+  <p class="muted" style="font-size:13px" data-i18n="hrm.perf.tpl.comp_hint">Pick a competency and leave the name empty to use the library name.</p>
+  <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.tpl.add">Add</button></div></div>
+</form>
+{% endif %}
+{% if pm %}
+<form class="panel hre-sec" method="post">{{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.perf.tpl.edit">Template settings</h3></div>
+  <div class="panel-pad"><div class="hre-form">
+    <div class="field"><label for="t_en" data-i18n="hrm.perf.f.name_en">Name (English)</label><input id="t_en" name="name_en" value="{{ t.name_en }}" required maxlength="120"></div>
+    <div class="field"><label for="t_ar" data-i18n="hrm.perf.f.name_ar">Name (Arabic)</label><input id="t_ar" name="name_ar" value="{{ t.name_ar or '' }}" dir="rtl" maxlength="120"></div>
+    <div class="field"><label for="t_tr" data-i18n="hrm.perf.f.name_tr">Name (Turkish)</label><input id="t_tr" name="name_tr" value="{{ t.name_tr or '' }}" maxlength="120"></div>
+    <div class="field"><label for="t_gw" data-i18n="hrm.perf.f.goals_weight">Goals weight</label><input id="t_gw" name="goals_weight" value="{{ t.goals_weight }}" inputmode="decimal" required {{ 'readonly' if frozen }}></div>
+    <div class="field"><label for="t_ac" data-i18n="hrm.perf.f.status">Status</label>
+      <select id="t_ac" name="active"><option value="1" data-i18n="hrm.perf.st.active">active</option><option value="0" {{ 'selected' if not t.active }} data-i18n="hrm.perf.st.inactive">inactive</option></select></div>
+  </div>
+  <p class="muted" style="font-size:13px" data-i18n="hrm.perf.tpl.gw_hint">The overall score blends goals and criteria by this percentage. When only one part is rated, it is that part.</p>
+  <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.save">Save</button></div></div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

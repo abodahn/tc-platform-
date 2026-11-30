@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}My HR tasks{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.adm.nav.tasks">My HR tasks</h1>
+    <div class="sub" data-i18n="hrm.adm.tk.sub">Every HR step waiting for you, from every HR process, and who acts for whom while someone is away.</div>
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.ap.waiting">Waiting for me</h3><span class="badge-count">{{ tasks|length }}</span></div>
+  <div class="panel-pad">
+    {% for t in tasks %}
+    {% set pfx = ui.step_key(t.process_key) %}
+    <div class="hra-act">
+      <div class="flex gap wrap" style="justify-content:space-between;align-items:center">
+        <b><span data-i18n="hrm.proc.{{ t.process_key }}">{{ t.process_title }}</span> ·
+          <span data-i18n="{{ pfx }}{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</span></b>
+        <span class="flex gap wrap">
+          {% if t.overdue %}<span class="tag" style="border-color:var(--crit);color:var(--crit)" data-i18n="hrm.ap.overdue">Overdue</span>{% endif %}
+          {% if t.delegated %}<span class="tag" data-i18n="hrm.adm.tk.delegated">Delegated to me</span>{% endif %}
+        </span>
+      </div>
+      <div class="muted" style="font-size:14px;display:flex;flex-wrap:wrap;gap:6px 14px">
+        <span><span data-i18n="hrm.ap.requester">Requested by</span>: {{ t.requester_name or t.requester_username or '—' }}</span>
+        <span><span data-i18n="hrm.ap.started">Started</span>: {{ t.started_at|lt }}</span>
+        {% if t.due_at %}<span><span data-i18n="hrm.ap.due">Due</span>: {{ t.due_at|lt }}</span>{% endif %}
+      </div>
+      {% if t.record_only %}
+      <div class="acts"><a class="btn btn-primary btn-sm" href="{{ t.open_url }}" data-i18n="hrm.rec.wf.open_record">Open the record to act</a></div>
+      {% else %}
+      <form method="post" action="{{ url_for('hrm_core.act', task_id=t.id) }}" class="hra-act" style="padding:0;border:0">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="/hr/tasks">
+        {% for k in t.sets %}
+        <input type="hidden" name="sets" value="{{ k }}">
+        <label class="chk"><input type="checkbox" name="{{ k }}" value="1"><span data-i18n="hrm.flag.{{ k }}">{{ k|replace('_', ' ')|capitalize }}</span></label>
+        {% endfor %}
+        <textarea name="reason" rows="2" maxlength="1000" aria-label="Reason" data-i18n-ph="hrm.ap.reason_ph" placeholder="Reason (required to reject)"></textarea>
+        <div class="acts">
+          {% if t.open_url %}<a class="btn btn-ghost btn-sm" href="{{ t.open_url }}" data-i18n="hrm.adm.tk.open">Open the record</a>{% endif %}
+          <button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="{{ 'hrm.ap.approve' if t.kind == 'decision' else 'hrm.ap.done' }}">{{ 'Approve' if t.kind == 'decision' else 'Mark done' }}</button>
+          <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.ap.reject">Reject</button>
+        </div>
+      </form>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.ap.empty">Nothing is waiting for you.</div>
+    {% endfor %}
+  </div>
+</div>
+
+{% if done %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.adm.tk.done">Done by me (last 30 days)</h3></div>
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.adm.tk.step">Step</th><th data-i18n="hrm.adm.tk.decision">Decision</th><th data-i18n="hrm.adm.tk.when">When</th></tr></thead>
+    <tbody>
+    {% for t in done %}
+    {% set pfx = ui.step_key(t.process_key) %}
+    <tr><td>{% if t.open_url %}<a href="{{ t.open_url }}">{% endif %}<span data-i18n="hrm.proc.{{ t.process_key }}">{{ t.process_key }}</span> ·
+        <span data-i18n="{{ pfx }}{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</span>{% if t.open_url %}</a>{% endif %}</td>
+      <td><span class="tag" data-i18n="hrm.adm.tk.d_{{ t.decision or 'done' }}">{{ (t.decision or 'done')|capitalize }}</span></td>
+      <td>{{ t.acted_at|lt }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.adm.tk.deleg">Delegations</h3></div>
+  <div class="panel-pad">
+    <p class="muted" style="margin-top:0;font-size:14px" data-i18n="hrm.adm.tk.deleg_help">While you are away, someone else can approve your HR steps. They cannot approve their own requests, and every step they take is recorded with your name.</p>
+    {% for title_key, title_en, rows, who in [('hrm.adm.tk.given', 'Acting for me', given, 'to'), ('hrm.adm.tk.received', 'I act for', received, 'from')] %}
+    {% if rows %}
+    <h4 data-i18n="{{ title_key }}">{{ title_en }}</h4>
+    <table class="tbl tbl-stack">
+      <thead><tr><th data-i18n="hrm.adm.tk.person">Person</th><th data-i18n="hrm.adm.tk.dates">Dates</th><th data-i18n="hrm.adm.reason">Reason</th><th></th></tr></thead>
+      <tbody>
+      {% for d in rows %}
+      <tr><td><b>{{ d[who ~ '_name'] or d[who ~ '_un'] }}</b> <span class="muted" dir="ltr">{{ d[who ~ '_un'] }}</span></td>
+        <td><span dir="ltr">{{ d.start_date }} → {{ d.end_date }}</span>
+          {% if not d.active %}<span class="tag" data-i18n="hrm.adm.tk.ended">Ended</span>{% elif d.end_date < today %}<span class="tag" data-i18n="hrm.adm.tk.expired">Expired</span>{% endif %}</td>
+        <td>{{ d.reason or '' }}</td>
+        <td>{% if d.active and d.end_date >= today %}<form method="post" action="{{ url_for('hrm_adm.delegation_end', did=d.id) }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-ghost btn-sm" data-i18n="hrm.adm.tk.end">End now</button></form>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% endfor %}
+
+    <form method="post" action="{{ url_for('hrm_adm.delegation_add') }}" class="grid cols-3 mt-4">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      {% if can_manage %}<div><label for="df" data-i18n="hrm.adm.tk.from">On behalf of (blank = me)</label>
+        <input id="df" name="from_user" list="hri-users" maxlength="80" dir="ltr" autocomplete="off"></div>{% endif %}
+      <div><label for="dt" data-i18n="hrm.adm.tk.to">Delegate to (username)</label>
+        <input id="dt" name="to_user" list="hri-users" maxlength="80" dir="ltr" autocomplete="off" required></div>
+      <div><label for="ds" data-i18n="hrm.adm.tk.start">From</label><input id="ds" type="date" name="start_date" min="{{ today }}" value="{{ today }}" required></div>
+      <div><label for="de" data-i18n="hrm.adm.tk.end_date">Until</label><input id="de" type="date" name="end_date" min="{{ today }}" required></div>
+      <div style="grid-column:1/-1"><label for="dr" data-i18n="hrm.adm.reason">Reason</label><input id="dr" name="reason" maxlength="300" required></div>
+      <p class="muted" style="grid-column:1/-1;margin:0;font-size:14px"><span data-i18n="hrm.adm.tk.max">Longest delegation, days</span>: <span dir="ltr">{{ max_days }}</span></p>
+      <div style="grid-column:1/-1"><button class="btn btn-primary btn-sm" data-i18n="hrm.adm.tk.add">Delegate</button></div>
+    </form>
+    <datalist id="hri-users">{% for u in users %}<option value="{{ u }}">{% endfor %}</datalist>
+  </div>
+</div>
+
+{% if every %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.adm.tk.all">All active delegations</h3></div>
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.adm.tk.from_col">From</th><th data-i18n="hrm.adm.tk.to_col">To</th><th data-i18n="hrm.adm.tk.dates">Dates</th><th></th></tr></thead>
+    <tbody>
+    {% for d in every %}
+    <tr><td><b>{{ d.from_name or d.from_un }}</b></td><td>{{ d.to_name or d.to_un }}</td>
+      <td><span dir="ltr">{{ d.start_date }} → {{ d.end_date }}</span></td>
+      <td><form method="post" action="{{ url_for('hrm_adm.delegation_end', did=d.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.adm.tk.end">End now</button></form></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+</div>
+{% endblock %}

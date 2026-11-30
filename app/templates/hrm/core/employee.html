@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% import "hrm/core/_sections.html" as sec with context %}
+{% import "hrm/core/_j.html" as hj with context %}
+{% block title %}{{ emp.display_name }}{% endblock %}
+{% set back_parent = url_for('hrm_core.employees') if f.level == 'hr' else url_for('hrm_core.team') %}
+{% block head %}{{ ui.style() }}{% include "hrm/core/_j_style.html" %}{% endblock %}
+{% block content %}
+{% set TAB_EN = {'personal': 'Personal', 'assignments': 'Assignments', 'contracts': 'Contracts', 'documents': 'Documents',
+                 'statutory': 'SI & labour office', 'bank': 'Bank', 'time': 'Leave & attendance', 'account': 'Account', 'history': 'History',
+                 'advances': 'Advances & loans', 'cases': 'Cases', 'training': 'Training',
+                 'family': 'Family & contacts', 'qualifications': 'Qualifications'} %}
+{% set jnext = request.full_path.rstrip('?') %}
+<div class="hra">
+<div class="page-head">
+  <div class="flex gap center">{{ hj.avatar(emp, jx.has_photo) }}{{ ui.emp_head(emp) }}</div>
+  <div class="flex gap wrap">
+    {% if can_change %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_changes.change_new', employee_id=emp.id) }}" data-i18n="hrm.chg.new">Request a job change</a>{% endif %}
+    {% if can('hrm_exit_manage') and emp.status == 'active' %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_exit.exit_new', employee_id=emp.id) }}" data-i18n="hrm.exit.new">Start an exit</a>{% endif %}
+  </div>
+</div>
+
+{% if emp.status == 'draft' %}
+<p class="hra-blocked" data-i18n="hrm.core.emp.draft_note">This file is still being opened. It becomes an active employee when the workflow below reaches “File activated”.</p>
+{% endif %}
+
+<nav class="hra-tabs" aria-label="Employee file">
+  {% for t in tabs %}<a class="btn btn-sm {{ 'btn-primary' if t == tab else 'btn-ghost' }}" href="{{ url_for('hrm_core.employee', emp_id=emp.id, tab=t) }}" data-i18n="hrm.core.tabs.{{ t }}">{{ TAB_EN[t] }}</a>{% endfor %}
+</nav>
+
+<div class="mt-4">
+{% if tab == 'personal' %}{% if can_edit %}{{ hj.head(emp, jx, True, jnext) }}{% endif %}{{ sec.personal(f, can_edit) }}
+  {% if can_edit and emp.status == 'active' %}{{ hj.letters(emp, jx) }}{% endif %}
+{% elif tab == 'family' %}{{ hj.family(emp, jx, can_edit, False, jnext) }}
+{% elif tab == 'qualifications' %}{{ hj.quals(emp, jx, can_edit, jnext) }}
+{% elif tab == 'assignments' %}{{ sec.assignments(f) }}
+  {% if changes %}
+  <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.chg.title">Job changes</h3></div><div class="panel-pad">
+    {% for c in changes %}<div class="flex gap center wrap" style="min-height:40px;justify-content:space-between">
+      <a href="{{ url_for('hrm_changes.change', cid=c.id) }}"><span data-i18n="hrm.chg.k.{{ c.kind }}">{{ c.kind }}</span> · {{ c.effective_date }}</a>{{ ui.status('hrm.chg.st.', c.status) }}</div>{% endfor %}
+  </div></div>
+  {% endif %}
+{% elif tab == 'contracts' %}{{ sec.contracts(f, can_edit) }}
+{% elif tab == 'documents' %}{{ sec.documents(f, can_edit) }}{% if can_edit %}{{ hj.expiry(f, jx, jnext) }}{% endif %}
+{% elif tab == 'statutory' %}{{ sec.statutory(f, can_edit) }}
+{% elif tab == 'bank' %}{{ sec.bank(f, can_edit) }}
+{% elif tab == 'time' %}{{ sec.time(f) }}
+{% elif tab == 'history' %}{{ sec.history(f) }}
+  {% if exits %}
+  <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.exit.title">End of service</h3></div><div class="panel-pad">
+    {% for x in exits %}<div class="flex gap center wrap" style="min-height:40px;justify-content:space-between">
+      <a href="{{ url_for('hrm_exit.exit_detail', xid=x.id) }}" dir="ltr">{{ x.reference }}</a><span data-i18n="hrm.exit.k.{{ x.kind }}">{{ x.kind }}</span>{{ ui.status('hrm.exit.st.', x.status) }}</div>{% endfor %}
+  </div></div>
+  {% endif %}
+{% elif tab in ('advances', 'cases', 'training') %}
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tabs.{{ tab }}">{{ TAB_EN[tab] }}</h3></div><div class="panel-pad">
+    {% if linked[tab] %}<a class="btn btn-ghost btn-sm" href="{{ linked[tab] }}?employee_id={{ emp.id }}" data-i18n="hrm.core.tab.open_module">Open in its module</a>
+    {% else %}<p class="muted" style="margin:0" data-i18n="hrm.core.tab.not_connected">This part of the file is kept by another HR module and shows here once that module is connected.</p>{% endif %}
+  </div></div>
+{% elif tab == 'account' %}
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.acc.title">Linked user account</h3></div><div class="panel-pad">
+    <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.acc.sub">A verified link lets this person use self-service and makes them the subject of their own HR requests. Only HR sets it.</p>
+    {% if emp.linked_username %}
+    <dl class="hra-kv"><dt data-i18n="hrm.core.acc.user">Account</dt><dd dir="ltr">{{ emp.linked_username }}{% if emp.linked_name %} — {{ emp.linked_name }}{% endif %}{% if not emp.linked_active %} <span class="tag" data-i18n="hrm.core.acc.inactive">Inactive</span>{% endif %}</dd></dl>
+    {% if can_link %}
+    <form method="post" action="{{ url_for('hrm_core.employee_link', emp_id=emp.id) }}" class="mt-4">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="unlink">
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.acc.unlink">Unlink</button></form>
+    {% endif %}
+    {% else %}
+    <p data-i18n="hrm.core.acc.none">No account is linked.</p>
+    {% if can_link %}
+    <form method="get" class="flex gap wrap center">
+      <input type="hidden" name="tab" value="account">
+      <input name="uq" value="{{ request.args.get('uq', '') }}" aria-label="Search" data-i18n-ph="hrm.core.acc.search_ph" placeholder="Search username or name" style="flex:1 1 220px">
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.c.search">Search</button></form>
+    <table class="tbl tbl-stack mt-4">
+      <tbody>{% for u in users %}<tr><td><b dir="ltr">{{ u.username }}</b> {{ u.full_name or '' }}{% if u.typed_code %} <span class="muted">({{ u.typed_code }})</span>{% endif %}</td>
+        <td>{% if u.emp_id %}<span class="tag"><span data-i18n="hrm.core.acc.linked_to">Linked to</span> {{ u.employee_code }}</span>{% else %}
+        <form method="post" action="{{ url_for('hrm_core.employee_link', emp_id=emp.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input type="hidden" name="user_id" value="{{ u.id }}"><button class="btn btn-primary btn-sm" data-i18n="hrm.core.acc.link">Link</button></form>{% endif %}</td></tr>
+      {% endfor %}</tbody></table>
+    {% endif %}
+    {% endif %}
+  </div></div>
+{% endif %}
+</div>
+
+{% if it_task or (can_edit and emp.status == 'draft') %}
+<form method="post" action="{{ url_for('hrm_core.employee_it', emp_id=emp.id) }}" class="panel mt-4">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="panel-head"><h3 data-i18n="hrm.core.it.title">Fingerprint &amp; card</h3></div>
+  <div class="panel-pad">
+    <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.it.sub">IT records the attendance fingerprint and the staff card, then marks the IT step done. The step also needs a linked user account, or tick “No system account”.</p>
+    <div class="grid cols-2">
+      <div class="field"><label for="fp" data-i18n="hrm.core.it.fingerprint">Fingerprint ID</label><input id="fp" name="fingerprint_id" maxlength="40" dir="ltr" value="{{ emp.fingerprint_id or '' }}"></div>
+      <div class="field"><label for="card" data-i18n="hrm.core.it.card">Card number</label><input id="card" name="card_no" maxlength="40" dir="ltr" value="{{ emp.card_no or '' }}"></div>
+    </div>
+    <button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.core.c.save">Save</button>
+  </div>
+</form>
+{% endif %}
+
+{{ ui.wf(panel, request.full_path.rstrip('?')) }}
+</div>
+{% endblock %}

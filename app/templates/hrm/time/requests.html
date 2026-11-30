@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "hrm/time/_m.html" import css, tag, nolink, req_label %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}My requests{% endblock %}
+{% set back_parent = url_for('hrm_time.catalogue') %}
+{% block head %}{{ css() }}{{ lv_head('hrt-reqs') }}{% endblock %}
+{% block content %}
+<div class="hrt">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.time.nav.my_requests">My requests</h1>
+    <div class="sub" data-i18n="hrm.time.req.sub">Leave, permissions and justifications you sent, newest first.</div>
+  </div>
+  {% if me %}<div class="acts"><a class="btn btn-primary btn-sm" href="{{ url_for('hrm_time.catalogue') }}" data-i18n="hrm.time.req.new">New request</a></div>{% endif %}
+</div>
+{% if not me %}{{ nolink() }}{% else %}
+<div class="panel">
+  {% if rows %}{{ lv_bar('hrt-reqs', saved=False) }}{% endif %}
+  <div class="panel-pad">
+    {% if rows %}
+    <table class="tbl" data-lv-key="hrt-reqs">
+      <thead><tr><th data-i18n="hrm.time.col.ref">Ref</th><th data-i18n="hrm.time.col.type">Type</th>
+        <th data-i18n="hrm.time.col.from">From</th><th data-i18n="hrm.time.col.to">To</th>
+        <th data-i18n="hrm.time.col.status">Status</th><th data-i18n="hrm.time.col.sent">Sent</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+      <tr data-lv-href="{{ url_for('hrm_time.request_detail', rid=r.id) }}" data-lv-board="{{ r.status }}|{{ r.status|capitalize }}|hrm.leave.rs.{{ r.status }}">
+        <td data-lv-primary><a href="{{ url_for('hrm_time.request_detail', rid=r.id) }}">{{ r.ref }}</a></td>
+        <td>{{ req_label(r, types) }}</td><td>{{ r.from_date }}{% if r.from_time %} <bdi dir="ltr">{{ r.from_time }}</bdi>{% endif %}</td>
+        <td>{{ r.to_date }}{% if r.to_time %} <bdi dir="ltr">{{ r.to_time }}</bdi>{% endif %}</td>
+        <td>{{ tag('hrm.leave.rs', r.status) }}</td><td>{{ r.created_at|lt }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<div class="muted" data-i18n="hrm.time.req.empty">No requests yet.</div>{% endif %}
+  </div>
+</div>
+{% endif %}
+</div>
+{% endblock %}

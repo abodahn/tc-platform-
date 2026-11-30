@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Penalties ledger{% endblock %}
+{% set back_parent = url_for('hrm_pay.payroll_index') %}
+{% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
+{% block content %}
+{% set h_key, h_text, s_key, s_text = 'hrm.pay.pen.title', 'Penalties ledger', 'hrm.pay.pen.sub', 'Penalty days from the closed attendance month, manual entries (checked by a second person) and days carried over. Up to the monthly cap is executed; the rest carries to next month once.' %}
+{% include "hrm/payroll/_head_block.html" %}
+{% include "hrm/payroll/_tabs.html" %}
+<div class="pay-stack">
+{% if can('hrm_payroll_manage') and open_periods %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.pen.new">Manual penalty</h3></div>
+  <div class="panel-pad">
+    <form class="pay-form" method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field"><span data-i18n="hrm.pay.f.employee_code">Employee code</span><input name="employee_code" required></label>
+      <label class="field"><span data-i18n="hrm.pay.f.period">Month (YYYY-MM)</span>
+        <select name="period">{% for p in open_periods %}<option>{{ p }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.pay.f.days">Days</span><input name="days" inputmode="decimal" required></label>
+      <label class="field" style="grid-column:1/-1"><span data-i18n="hrm.pay.f.reason">Reason</span><textarea name="reason" rows="2" required maxlength="300"></textarea></label>
+      <button class="btn btn-primary" data-i18n="hrm.pay.adj.add">Send for approval</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.pen.list">Entries</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-pad">
+    {% if rows %}
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.employee">Employee</th><th data-i18n="hrm.pay.c.period">Month</th><th data-i18n="hrm.pay.c.kind">Kind</th><th class="pay-num" data-i18n="hrm.pay.c.days">Days</th><th data-i18n="hrm.pay.c.status">Status</th><th></th></tr></thead>
+      <tbody>{% for p in rows %}<tr>
+        <td data-lv-primary><b>{{ p.employee_name }}</b> <span class="muted"><bdi>{{ p.employee_code }}</bdi></span></td>
+        <td><bdi>{{ p.period }}</bdi></td>
+        <td><span data-i18n="hrm.pay.pk.{{ p.kind }}">{{ p.kind }}</span>{% if p.reason %}<div class="pay-trace">{{ p.reason }}</div>{% endif %}</td>
+        <td class="pay-num">{{ p.days }}</td>
+        <td><span class="tag" data-i18n="hrm.pay.adst.{{ p.status }}">{{ p.status }}</span></td>
+        <td>{% if p.kind == 'manual' and p.status == 'pending' and can('hrm_payroll_approve') and p.maker != me %}
+          <form method="post" class="pay-inline" action="{{ url_for('hrm_pay.penalty_decide', pen_id=p.id) }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="hrm.pay.run.approve">Approve</button>
+            <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.pay.run.reject_short">Reject</button>
+          </form>{% endif %}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.pay.pen.empty">No penalty entries.</div>{% endif %}
+  </div>
+</div>
+</div>
+{% include "hrm/payroll/_cards.html" %}
+{% endblock %}

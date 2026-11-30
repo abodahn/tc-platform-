@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Employee lifecycle{% endblock %}
+{% set back_parent = url_for('hrm_perf.overview') %}
+{% block head %}{{ m.style() }}{{ lv_head('hre-lc') }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.perf.eyebrow">Performance</div>
+  <h1 data-i18n="hrm.perf.tab.lifecycle">Lifecycle</h1>
+  <div class="sub" data-i18n="hrm.perf.lc.sub">Probation, confirmation, appraisals and changes for each employee. Filter by what falls due soon.</div>
+</div></div>
+{{ m.perf_tabs('lifecycle') }}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.perf.lc.cases">Decisions due</h3>
+    <a class="btn btn-ghost btn-sm" href="?cases={{ 'open' if f.get('cases') == 'all' else 'all' }}" data-i18n="hrm.perf.lc.{{ 'open_only' if f.get('cases') == 'all' else 'all_cases' }}">All cases</a></div>
+  <div class="panel-pad">
+    <p class="muted" style="font-size:13px" data-i18n="hrm.perf.lc.cases_hint">A case opens 30 days before a probation end and 60 days before a contract end; past the date it escalates to the HR manager. Record the decision here, then renew or end the contract on the employee's contracts tab.</p>
+    {% for c in cases %}
+    <div class="hre-row" style="grid-template-columns:1fr">
+      <span class="t">{{ c.ref }} · <a href="{{ url_for('hrm_perf.timeline', emp_id=c.employee_id) }}">{{ c.employee_name }}</a> <span class="muted">{{ c.employee_code }}</span>
+        <small><span data-i18n="hrm.perf.lc.type_{{ c.case_type }}">{{ c.case_type }}</span> · {{ c.milestone_date }} · {{ m.st(c.status) }}{% if c.decision %} · <span data-i18n="hrm.perf.lc.dec_{{ c.decision }}">{{ c.decision }}</span> · {{ c.decided_name or '' }} {{ c.decided_at|lt }}{% if c.note %} · {{ c.note }}{% endif %}{% endif %}</small></span>
+      {% if c.status in ('open', 'escalated') and can('hrm_perf_manage') %}
+      <form method="post" class="hre-form">{{ m.csrf() }}<input type="hidden" name="case_id" value="{{ c.id }}">
+        <div class="field"><label for="lcd{{ c.id }}" data-i18n="hrm.perf.lc.decision">Decision</label>
+          <select id="lcd{{ c.id }}" name="decision" required><option value="">—</option>{% for d in decisions[c.case_type] %}<option value="{{ d }}" data-i18n="hrm.perf.lc.dec_{{ d }}">{{ d }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="lcn{{ c.id }}" data-i18n="hrm.perf.f.note">Note</label><input id="lcn{{ c.id }}" name="note" maxlength="1000"></div>
+        <div class="hre-acts" style="align-self:end;margin-bottom:14px"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.lc.record">Record decision</button></div>
+      </form>
+      {% endif %}
+    </div>
+    {% else %}{{ m.empty('hrm.perf.lc.no_cases', 'No decision is due.') }}{% endfor %}
+  </div>
+</div>
+<form method="get" class="hre-form" style="margin-bottom:12px">
+  <div class="field"><label for="f_q" data-i18n="hrm.perf.f.search">Search</label><input id="f_q" name="q" value="{{ f.get('q', '') }}"></div>
+  <div class="field"><label for="f_d" data-i18n="hrm.perf.f.dept">Department</label>
+    <select id="f_d" name="dept"><option value="" data-i18n="hrm.perf.all">All</option>
+      {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if f.get('dept') == d.id|string }}>{{ m.tx(d) }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f_due" data-i18n="hrm.perf.lc.due">Falling due</label>
+    <select id="f_due" name="due"><option value="" data-i18n="hrm.perf.all">All</option>
+      {% for k, n in due.items() %}<option value="{{ k }}" {{ 'selected' if f.get('due') == k }} data-i18n="hrm.perf.lc.due_{{ k }}">{{ k }} ({{ n }})</option>{% endfor %}</select></div>
+  <div class="hre-acts" style="align-self:end;margin-bottom:14px"><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.show">Show</button></div>
+</form>
+<div class="panel">
+  {{ lv_bar('hre-lc') }}
+  <table class="tbl" data-lv-key="hre-lc">
+    <thead><tr><th data-i18n="hrm.perf.f.employee">Employee</th><th data-i18n="hrm.perf.f.dept">Department</th><th data-i18n="hrm.perf.lc.hired">Joined</th>
+      <th data-i18n="hrm.perf.lc.probation_end">Probation ends</th><th data-i18n="hrm.perf.lc.contract_end">Contract ends</th>
+      <th data-i18n="hrm.perf.lc.last_rating">Last rating</th><th data-i18n="hrm.perf.lc.open_pips">Open PIPs</th></tr></thead>
+    <tbody>{% for e in rows %}
+      <tr data-lv-href="{{ url_for('hrm_perf.timeline', emp_id=e.id) }}">
+        <td data-lv-primary><a href="{{ url_for('hrm_perf.timeline', emp_id=e.id) }}">{{ e.employee_name }}</a> <span class="muted">{{ e.employee_code }}</span></td>
+        <td>{{ e.department or '—' }}</td><td>{{ e.hired or '—' }}</td><td>{{ e.probation_end_date or '—' }}</td>
+        <td>{{ e.contract_end or '—' }}</td><td>{{ e.last_rating or '—' }}</td><td>{{ e.open_pips or '—' }}</td></tr>
+    {% else %}<tr><td colspan="7">{{ m.empty('hrm.perf.lc.empty', 'No employee matches.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+</div>
+{% endblock %}

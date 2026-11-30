@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% import "hrm/compliance/_audit_fields.html" as af %}
+{% block title %}{{ a.ref }}{% endblock %}
+{% set back_parent = url_for('hrm_cmpl.audits') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% macro item_label(it) %}{% if it.item.startswith('std:') %}<span data-i18n="hrm.cmpl.std.{{ it.item[4:] }}">{{ it.item[4:]|replace('_', ' ') }}</span>{% else %}{{ it.item }}{% endif %}{% endmacro %}
+{% block content %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow"><span>{{ a.scheme }}</span> · <span dir="ltr">{{ a.ref }}</span></div>
+    <h1>{{ a.site or a.scheme }}</h1>
+    <div class="flex gap wrap"><span class="tag" data-i18n="hrm.cmpl.ast.{{ a.status }}">{{ a.status|replace('_', ' ') }}</span>
+      {% if b.full %}<span class="tag"><span data-i18n="hrm.cmpl.f.checklist">Checklist</span> <span dir="ltr">{{ b.chk_done }} / {{ b.checklist|length }}</span></span>{% endif %}</div>
+  </div>
+  {% if cmp_link %}<div class="flex gap wrap"><a class="btn btn-ghost btn-sm" href="{{ url_for('compliance.audit_detail', audit_id=a.id) }}" data-i18n="hrm.cmpl.open_cmp">Open in Compliance</a></div>{% endif %}
+</div>
+
+{% if can_manage %}
+<form method="post" class="panel"><div class="panel-head"><h3 data-i18n="hrm.cmpl.details">Audit details</h3></div><div class="panel-pad">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  {{ af.fields(a, [], statuses) }}
+  <div class="mt-4"><button class="btn btn-primary" data-i18n="hrm.core.c.save">Save</button></div>
+</div></form>
+{% elif b.full %}
+<div class="panel"><div class="panel-pad"><dl class="hra-kv">
+  <dt data-i18n="hrm.cmpl.f.auditor">Audit body</dt><dd>{{ a.auditor or '—' }}</dd>
+  <dt data-i18n="hrm.cmpl.f.conducted">Conducted</dt><dd>{{ a.conducted_date or '—' }}</dd>
+  <dt data-i18n="hrm.cmpl.f.valid_until">Valid until</dt><dd>{{ a.valid_until or '—' }}</dd>
+  <dt data-i18n="hrm.cmpl.f.grade">Grade / result</dt><dd>{{ a.grade or '—' }}</dd>
+</dl></div></div>
+{% endif %}
+
+{% if b.full %}{# an action owner sees only the findings that carry their own open actions #}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.cmpl.checklist">Labour and safety checklist</h3><span class="badge-count">{{ b.checklist|length }}</span></div><div class="panel-pad">
+  {% for it in b.checklist %}
+  <div class="hra-act">
+    <div class="flex gap wrap center">{% if it.area in ('social', 'hs', 'environment', 'management') %}<span class="tag" data-i18n="hrm.cmpl.area.{{ it.area }}">{{ it.area }}</span>{% elif it.area %}<span class="tag">{{ it.area }}</span>{% endif %}<b>{{ item_label(it) }}</b>
+      <span class="tag" data-i18n="hrm.cmpl.res.{{ it.result }}">{{ it.result|replace('_', ' ') }}</span>
+      {% if it.finding_id %}<span class="tag" data-i18n="hrm.cmpl.finding_raised">Finding raised</span>{% endif %}
+      {% if it.checked_by %}<span class="muted">{{ it.checked_by }} · {{ it.checked_at|lt }}</span>{% endif %}</div>
+    {% if it.note %}<div class="muted">{{ it.note }}</div>{% endif %}
+    {% if can_manage %}
+    <form method="post" action="{{ url_for('hrm_cmpl.checklist_set', iid=it.id) }}" class="acts">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <select name="result" aria-label="Result">{% for r in results %}<option value="{{ r }}" {{ 'selected' if it.result == r }} data-i18n="hrm.cmpl.res.{{ r }}">{{ r }}</option>{% endfor %}</select>
+      <input name="note" maxlength="1000" value="{{ it.note or '' }}" data-i18n-ph="hrm.cmpl.note_ph" placeholder="What was seen">
+      {% if not it.finding_id %}<label class="chk"><input type="checkbox" name="raise_finding" value="1"> <span data-i18n="hrm.cmpl.raise">Raise a finding if non-compliant</span></label>
+      <select name="severity" aria-label="Severity">{% for s in severities %}<option value="{{ s }}" {{ 'selected' if s == 'minor' }} data-i18n="hrm.cmpl.sev.{{ s }}">{{ s }}</option>{% endfor %}</select>{% endif %}
+      <button class="btn btn-ghost" data-i18n="hrm.core.c.save">Save</button>
+    </form>{% endif %}
+  </div>
+  {% else %}<p class="muted" data-i18n="hrm.cmpl.checklist_empty">No checklist yet. Add the standard labour and safety items, or your own.</p>{% endfor %}
+  {% if can_manage %}
+  <div class="grid cols-2 mt-4">
+    {% if not b.checklist %}
+    <form method="post" action="{{ url_for('hrm_cmpl.checklist_add', aid=a.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="standard" value="1">
+      <button class="btn btn-primary" style="width:100%" data-i18n="hrm.cmpl.add_std">Add the standard checklist</button>
+    </form>{% endif %}
+    <form method="post" action="{{ url_for('hrm_cmpl.checklist_add', aid=a.id) }}" class="hra-act">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input name="area" maxlength="80" data-i18n-ph="hrm.cmpl.area_ph" placeholder="Area (optional)">
+      <input name="item" maxlength="300" required data-i18n-ph="hrm.cmpl.item_ph" placeholder="Checklist item">
+      <div class="acts"><button class="btn btn-ghost" data-i18n="hrm.cmpl.add_item">Add an item</button></div>
+    </form>
+  </div>{% endif %}
+</div></div>
+{% endif %}
+
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.cmpl.findings">Findings and corrective actions</h3><span class="badge-count">{{ b.findings|length }}</span></div><div class="panel-pad">
+  {% for fnd in b.findings %}
+  <div class="hra-act">
+    <div class="flex gap wrap center"><span class="tag" data-i18n="hrm.cmpl.sev.{{ fnd.severity }}">{{ fnd.severity }}</span><b>{{ fnd.finding }}</b>
+      <span class="tag" data-i18n="hrm.cmpl.fst.{{ fnd.status }}">{{ fnd.status|replace('_', ' ') }}</span>
+      <span class="muted">{% if fnd.clause %}{{ fnd.clause }} · {% endif %}{{ fnd.owner or '' }}{% if fnd.due_date %} · <span data-i18n="hrm.cmpl.f.due">Due</span> {{ fnd.due_date }}{% endif %}</span></div>
+    {% if fnd.evidence %}<div class="muted" style="white-space:pre-wrap">{{ fnd.evidence }}</div>{% endif %}
+    <ul class="hra-steps">{% for x in fnd.actions %}
+      <li><b>{{ x.description }}</b><span class="tag" data-i18n="hrm.cmpl.acst.{{ x.status }}">{{ x.status }}</span><span class="muted">{{ x.owner_name or '—' }} · <span data-i18n="hrm.cmpl.f.due">Due</span> {{ x.due_date }}</span>
+        {% if x.overdue %}<span class="tag" data-i18n="hrm.safe.overdue">Overdue</span>{% endif %}
+        {% if x.done_note %}<div style="flex:1 1 100%" class="muted">{{ x.done_note }} · {{ x.done_by }} {{ x.done_at|lt if x.done_at }}</div>{% endif %}
+        {% if x.can_update %}
+        <form method="post" action="{{ url_for('hrm_cmpl.action_done', act_id=x.id) }}" class="acts" style="flex:1 1 100%">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input name="done_note" maxlength="1000" required data-i18n-ph="hrm.safe.done_ph" placeholder="What was done (needed when done)">
+          <button class="btn btn-ghost" data-i18n="hrm.cmpl.mark_done">Mark done</button>
+        </form>{% endif %}</li>
+    {% endfor %}</ul>
+    {% if can_manage and fnd.status not in ('closed', 'verified') %}
+    <form method="post" action="{{ url_for('hrm_cmpl.action_add', fid=fnd.id) }}" class="acts">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input name="description" maxlength="1000" required data-i18n-ph="hrm.cmpl.action_ph" placeholder="Corrective action">
+      <select name="owner_user_id" required aria-label="Owner"><option value="">—</option>{% for o in b.owners %}<option value="{{ o.id }}">{{ o.full_name or o.username }}</option>{% endfor %}</select>
+      <input name="due_date" type="date" required aria-label="Due">
+      <button class="btn btn-ghost" data-i18n="hrm.cmpl.add_action">Add an action</button>
+    </form>
+    <form method="post" action="{{ url_for('hrm_cmpl.finding_set', fid=fnd.id) }}" class="acts">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <select name="status" aria-label="Status">{% for s in finding_statuses %}<option value="{{ s }}" {{ 'selected' if fnd.status == s }} data-i18n="hrm.cmpl.fst.{{ s }}">{{ s }}</option>{% endfor %}</select>
+      <input name="evidence" maxlength="2000" value="{{ fnd.evidence or '' }}" data-i18n-ph="hrm.cmpl.evidence_ph" placeholder="Closure evidence">
+      <button class="btn btn-ghost" data-i18n="hrm.core.c.save">Save</button>
+    </form>{% endif %}
+  </div>
+  {% else %}<p class="muted" data-i18n="hrm.core.c.none">Nothing recorded yet.</p>{% endfor %}
+  {% if can_manage %}
+  <form method="post" action="{{ url_for('hrm_cmpl.finding_add', aid=a.id) }}" class="hra-act">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <b data-i18n="hrm.cmpl.add_finding">Add a finding</b>
+    <div class="grid cols-2">
+      <div class="field"><label for="clause" data-i18n="hrm.cmpl.f.clause">Clause / area</label><input id="clause" name="clause" maxlength="120"></div>
+      <div class="field"><label for="fsev" data-i18n="hrm.cmpl.f.severity">Severity</label><select id="fsev" name="severity">{% for s in severities %}<option value="{{ s }}" {{ 'selected' if s == 'minor' }} data-i18n="hrm.cmpl.sev.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="fowner" data-i18n="hrm.cmpl.f.owner">Responsible</label><input id="fowner" name="owner" maxlength="120"></div>
+      <div class="field"><label for="fdue" data-i18n="hrm.cmpl.f.due">Due</label><input id="fdue" name="due_date" type="date"></div>
+    </div>
+    <div class="field"><label for="finding" data-i18n="hrm.cmpl.f.finding">Finding</label><textarea id="finding" name="finding" rows="2" maxlength="2000" required></textarea></div>
+    <div class="acts"><button class="btn btn-primary" data-i18n="hrm.cmpl.add_finding">Add a finding</button></div>
+  </form>{% endif %}
+</div></div>
+</div>
+{% endblock %}

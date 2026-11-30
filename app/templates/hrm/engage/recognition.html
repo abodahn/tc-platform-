@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}Recognition{% endblock %}
+{% set back_parent = url_for('hrm_core.me') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.eng.nom.title">Recognise a colleague</h1>
+  <div class="sub" data-i18n="hrm.eng.nom.sub">Tell HR who did great work and why. HR writes the recognition and the HR Manager approves it before everyone sees it.</div>
+</div></div>
+{% if opts %}
+<form method="post" class="panel"><div class="panel-pad eng-fields">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="field"><label for="nominee_employee_id" data-i18n="hrm.eng.f.employee">Employee</label>
+    <select id="nominee_employee_id" name="nominee_employee_id" required><option value="">—</option>
+      {% for e in opts %}<option value="{{ e.id }}" {{ 'selected' if form.get('nominee_employee_id') == e.id|string }}>{{ e.name }} ({{ e.employee_code }})</option>{% endfor %}</select></div>
+  <div class="field"><label for="reason" data-i18n="hrm.eng.nom.reason">Why they deserve it</label>
+    <textarea id="reason" name="reason" rows="4" maxlength="1000" required>{{ form.get('reason') or '' }}</textarea></div>
+  <div class="acts"><button class="btn btn-primary" data-i18n="hrm.eng.nom.send">Send to HR</button></div>
+</div></form>
+{% else %}
+<div class="eng-alert info" data-i18n="hrm.eng.nom.no_team">Only line managers (for their own team) and HR can nominate.</div>
+{% endif %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.eng.nom.mine">My nominations</h3></div><div class="panel-pad"><ul class="eng-list">
+  {% for n in mine %}
+  <li><div class="eng-row"><span><span class="t">{{ (n.nominee or {}).name or '—' }}</span> <span class="m">{{ n.created_at|lt(16) }}</span>
+      {% if n.decline_reason %}<span class="m">· {{ n.decline_reason }}</span>{% endif %}</span>
+    {{ eu.st('hrm.eng.nom.st.', n.status) }}</div></li>
+  {% else %}<li class="muted" style="text-align:center" data-i18n="hrm.eng.nom.empty">You have not nominated anyone yet.</li>{% endfor %}
+</ul></div></div>
+</div>
+{% endblock %}

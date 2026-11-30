@@ -196,14 +196,20 @@ def localise(title, message, lang):
 
 
 def localise_rows(rows, lang):
-    """Bell rows (Row or dict) -> the same rows, procurement ones translated.
+    """Bell rows (Row or dict) -> the same rows, procurement and HR ones translated.
     Returns the input untouched for English so nothing changes there."""
     if lang not in _LANG_COL:
         return rows
+    from app.hrm.bell_text import localise as hr_localise
     out = []
     for r in rows:
         d = dict(r)
         if (d.get("module") or "") == "procurement":
             d["title"], d["message"] = localise(d.get("title"), d.get("message"), lang)
+        elif (d.get("module") or "") == "hrm":
+            try:
+                d["title"], d["message"] = hr_localise(d.get("title"), d.get("message"), lang)
+            except Exception:       # a translation must never break the bell
+                pass
         out.append(d)
     return out

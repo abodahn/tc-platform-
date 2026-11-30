@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Training requests{% endblock %}
+{% set back_parent = url_for('hrm_learn.admin') %}
+{% block head %}{{ m.style() }}{{ lv_head('hre-treq') }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.learn.eyebrow">Learning</div>
+  <h1 data-i18n="hrm.learn.tab.requests">Requests</h1>
+  <div class="sub" data-i18n="hrm.learn.req.sub">Training people asked for. The line manager decides, then the training department.</div>
+</div></div>
+{{ m.learn_tabs('requests') }}
+<form method="get" class="hre-acts" style="margin-bottom:12px">
+  <div class="field" style="margin:0;min-width:200px"><label for="f_s" class="sr-only" data-i18n="hrm.learn.f.status">Status</label>
+    <select id="f_s" name="status" onchange="this.form.submit()"><option value="" data-i18n="hrm.learn.all">All</option>
+      {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s == status }} data-i18n="hrm.learn.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <noscript><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.show">Show</button></noscript>
+</form>
+<div class="panel">
+  {{ lv_bar('hre-treq') }}
+  <table class="tbl" data-lv-key="hre-treq">
+    <thead><tr><th data-i18n="hrm.learn.f.ref">Ref</th><th data-i18n="hrm.learn.f.employee">Employee</th><th data-i18n="hrm.learn.f.course">Course</th>
+      <th data-i18n="hrm.learn.f.requested">Requested</th><th data-i18n="hrm.learn.f.status">Status</th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr data-lv-board="{{ r.status }}|{{ r.status }}|hrm.learn.st.{{ r.status }}" data-lv-href="{{ url_for('hrm_learn.request_detail', rid=r.id) }}">
+        <td><a href="{{ url_for('hrm_learn.request_detail', rid=r.id) }}">{{ r.ref }}</a></td>
+        <td data-lv-primary>{{ r.employee_name }} <span class="muted">{{ r.employee_code }}</span></td>
+        <td>{{ (r.code ~ ' · ' ~ r.title_en) if r.code else (r.requested_title or '—') }}</td><td>{{ r.created_at|lt(16) }}</td><td>{{ m.st(r.status, 'learn') }}</td></tr>
+    {% else %}<tr><td colspan="5">{{ m.empty('hrm.learn.req.empty', 'No training request.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+</div>
+{% endblock %}

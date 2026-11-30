@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}My safety reports{% endblock %}
+{% set back_parent = url_for('hrm_core.me') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.safe.eyebrow">Health and safety</div>
+    <h1 data-i18n="hrm.safe.nav.mine">My safety reports</h1>
+    <div class="sub" data-i18n="hrm.safe.mine.sub">What you reported, and the safety actions assigned to you.</div>
+  </div>
+  <div class="flex gap wrap"><a class="btn btn-primary btn-sm" href="{{ url_for('hrm_safety.report') }}" data-i18n="hrm.safe.nav.report">Report a safety issue</a></div>
+</div>
+{% if actions %}
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.safe.mw.actions">Safety actions assigned to me</h3><span class="badge-count">{{ actions|length }}</span></div><div class="panel-pad">
+  <ul class="hra-steps">{% for a in actions %}
+    <li><a href="{{ url_for('hrm_safety.incident', iid=a.incident_id) }}"><b dir="ltr">{{ a.ref }}</b></a><span>{{ a.description }}</span>
+      <span class="tag" data-i18n="hrm.safe.ast.{{ a.status }}">{{ a.status|replace('_', ' ') }}</span><span class="muted"><span data-i18n="hrm.safe.f.due">Due</span> {{ a.due_date }}</span></li>
+  {% endfor %}</ul>
+</div></div>
+{% endif %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.safe.mine.reports">My reports</h3><span class="badge-count">{{ rows|length }}</span></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.safe.f.ref">Reference</th><th data-i18n="hrm.safe.f.kind">What happened</th><th data-i18n="hrm.safe.f.date">Date</th><th data-i18n="hrm.core.c.status">Status</th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr><td><a href="{{ url_for('hrm_safety.incident', iid=r.id) }}"><b dir="ltr">{{ r.ref }}</b></a> <span class="muted">{{ r.summary|truncate(60) }}</span></td>
+        <td><span data-i18n="hrm.safe.k.{{ r.kind }}">{{ r.kind|replace('_', ' ') }}</span></td><td>{{ r.occurred_on }}</td>
+        <td><span class="tag" data-i18n="hrm.safe.st.{{ r.status }}">{{ r.status|replace('_', ' ') }}</span></td></tr>
+    {% else %}<tr><td colspan="4" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.safe.mine.none">You have not reported anything.</td></tr>{% endfor %}</tbody>
+  </table>
+</div></div>
+</div>
+{% endblock %}

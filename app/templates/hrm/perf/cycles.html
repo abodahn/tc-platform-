@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Appraisal cycles{% endblock %}
+{% set back_parent = url_for('hrm_perf.overview') %}
+{% block head %}{{ m.style() }}{{ lv_head('hre-cycles') }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.perf.eyebrow">Performance</div>
+  <h1 data-i18n="hrm.perf.tab.cycles">Cycles</h1>
+  <div class="sub" data-i18n="hrm.perf.cycles.sub">One appraisal round: its period, rating scale, template and who it reaches. A draft is launched once.</div>
+</div></div>
+{{ m.perf_tabs('cycles') }}
+<div class="panel">
+  {{ lv_bar('hre-cycles') }}
+  <table class="tbl" data-lv-key="hre-cycles">
+    <thead><tr><th data-i18n="hrm.perf.f.ref">Ref</th><th data-i18n="hrm.perf.f.name">Name</th><th data-i18n="hrm.perf.f.period">Period</th>
+      <th data-i18n="hrm.perf.f.template">Template</th><th data-i18n="hrm.perf.f.progress">Completed</th><th data-i18n="hrm.perf.f.status">Status</th></tr></thead>
+    <tbody>{% for c in rows %}
+      <tr data-lv-board="{{ c.status }}|{{ c.status }}|hrm.perf.st.{{ c.status }}" data-lv-href="{{ url_for('hrm_perf.cycle', cid=c.id) }}">
+        <td><a href="{{ url_for('hrm_perf.cycle', cid=c.id) }}">{{ c.ref }}</a></td><td data-lv-primary>{{ c.name }}</td>
+        <td>{{ c.period_from or '—' }} → {{ c.period_to or '—' }}</td><td>{{ c.template_name or '—' }}</td>
+        <td>{{ c.n_done }}/{{ c.n }}</td><td>{{ m.st(c.status) }}</td></tr>
+    {% else %}<tr><td colspan="6">{{ m.empty('hrm.perf.cycle.empty', 'No appraisal cycle yet.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% if can('hrm_perf_manage') %}
+<form id="new" class="panel hre-sec" method="post">
+  {{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.perf.cycle.new">New cycle</h3></div>
+  <div class="panel-pad">
+    {% set c = None %}{% include "hrm/perf/_cycle_form.html" %}
+    <p class="muted" style="font-size:13px" data-i18n="hrm.perf.cycle.pop_later">Choose who the cycle reaches on the next page, before launching it.</p>
+    <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.cycle.create">Create draft</button></div>
+  </div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

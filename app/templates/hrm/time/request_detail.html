@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% from "hrm/time/_m.html" import css, tag, req_label, csrf %}
+{% block title %}{{ r.ref }}{% endblock %}
+{% set back_parent = url_for('hrm_time.my_requests') if mine else url_for('hrm_time.team') %}
+{% block head %}{{ css() }}{% endblock %}
+{% block content %}
+<div class="hrt">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1>{{ r.ref }} · {{ req_label(r, types) }}</h1>
+    <div class="sub">{{ r.employee_code }} · {{ r.employee_name }} · {{ tag('hrm.leave.rs', r.status) }}</div>
+  </div>
+</div>
+
+<div class="grid cols-2">
+  <div class="panel">
+    <div class="panel-head"><h3 data-i18n="hrm.time.det.details">Details</h3></div>
+    <div class="panel-pad">
+      <ul class="tl">
+        <li><span class="muted-s" data-i18n="hrm.time.col.from">From</span><b>{{ r.from_date }}{% if r.from_time %} <bdi dir="ltr">{{ r.from_time }}</bdi>{% endif %}</b></li>
+        <li><span class="muted-s" data-i18n="hrm.time.col.to">To</span><b>{{ r.to_date or r.from_date }}{% if r.to_time %} <bdi dir="ltr">{{ r.to_time }}</bdi>{% endif %}</b></li>
+        {% if r.days %}<li><span class="muted-s" data-i18n="hrm.time.col.days">Days</span><b>{{ r.days|replace('.000', '') }}{% if r.half_day %} (<span data-i18n="hrm.time.new.half_day">Half day</span>){% endif %}</b></li>{% endif %}
+        {% if r.minutes %}<li><span class="muted-s" data-i18n="hrm.time.col.minutes">Minutes</span><b>{{ r.minutes }}</b></li>{% endif %}
+        {% if exc %}<li><span class="muted-s" data-i18n="hrm.time.col.exception">Exception</span><b>{{ exc.work_date }} · {{ tag('hrm.time.exc', exc.kind) }}</b></li>{% endif %}
+        <li><span class="muted-s" data-i18n="hrm.time.new.reason">Reason</span><span>{{ r.reason or '—' }}</span></li>
+        <li><span class="muted-s" data-i18n="hrm.time.col.sent">Sent</span><span>{{ r.created_at|lt }}</span></li>
+        {% if r.decided_at %}<li><span class="muted-s" data-i18n="hrm.time.det.decided">Decided</span><span>{{ r.decided_at|lt }}</span></li>{% endif %}
+      </ul>
+      {% if open_tasks %}<p class="muted-s"><span data-i18n="hrm.time.det.waiting_for">Waiting for</span>:
+        {% for t in open_tasks %}{{ t.full_name or '—' }}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+      {% if r.kind == 'leave' and r.status == 'approved' and (mine or can_manage) and (r.to_date or '') > r.from_date %}
+      <details class="more"><summary data-i18n="hrm.time.det.shorten">Came back early? Shorten this leave</summary>
+        <form method="post" action="{{ url_for('hrm_time.request_shorten', rid=r.id) }}">{{ csrf() }}
+          <div class="forms">
+            <div class="field"><label for="sh-e" data-i18n="hrm.time.det.new_end">New last day of leave</label>
+              <input id="sh-e" type="date" name="end_date" required min="{{ r.from_date }}" value="{{ today.isoformat() if today.isoformat() < r.to_date else r.from_date }}"></div>
+            <div class="field"><label for="sh-r" data-i18n="hrm.time.new.reason">Reason</label><input id="sh-r" name="reason" maxlength="500" required></div>
+          </div>
+          <div class="acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.time.det.shorten_btn">Shorten and return the days</button></div>
+          <p class="muted-s" data-i18n="hrm.time.det.shorten_note">Days already taken cannot be returned here; HR corrects past records.</p>
+        </form></details>
+      {% endif %}
+      {% if r.kind == 'leave' and r.status == 'approved' and ((mine and r.from_date > today.isoformat()) or can_manage) %}
+      <details class="more"><summary data-i18n="hrm.time.det.revoke">No longer needed? Withdraw this leave</summary>
+        <form method="post" action="{{ url_for('hrm_time.request_revoke', rid=r.id) }}">{{ csrf() }}
+          <div class="forms">
+            <div class="field"><label for="rv-r" data-i18n="hrm.time.new.reason">Reason</label><input id="rv-r" name="reason" maxlength="500" required></div>
+          </div>
+          <div class="acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.time.det.revoke_btn">Withdraw and return all days</button></div>
+        </form></details>
+      {% endif %}
+      {% if mine and r.status == 'pending' %}
+      <form method="post" action="{{ url_for('hrm_time.request_cancel', rid=r.id) }}" class="acts">{{ csrf() }}
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.time.det.cancel">Cancel this request</button></form>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head"><h3 data-i18n="hrm.time.det.timeline">Timeline</h3></div>
+    <div class="panel-pad">
+      <ul class="tl">
+      {% for h in hist %}
+        <li><b data-i18n="hrm.time.wf.{{ h.action.split(':')[0].split(' ')[0] }}">{{ h.action }}</b>
+          <span class="muted-s">{{ h.actor or '—' }} · {{ h.at|lt }}{% if h.to_step and h.to_step != 'end' %} · <span data-i18n="hrm.time.step.{{ h.to_step }}">{{ h.to_step|replace('_', ' ') }}</span>{% endif %}</span>
+          {% if h.reason and h.action not in ('skip',) %}<span>{{ h.reason }}</span>{% endif %}</li>
+      {% else %}<li class="muted" data-i18n="hrm.time.det.no_history">No history.</li>{% endfor %}
+      </ul>
+    </div>
+  </div>
+</div>
+
+{% if task %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.time.det.your_decision">Your decision</h3></div>
+  <div class="panel-pad">
+    <form method="post" action="{{ url_for('hrm_time.request_decide', rid=r.id) }}">{{ csrf() }}
+      <div class="field"><label for="f-r" data-i18n="hrm.time.det.reason_reject">Reason (required to reject)</label>
+        <textarea id="f-r" name="reason" rows="2" maxlength="1000"></textarea></div>
+      <div class="acts">
+        <button class="btn btn-primary" name="decision" value="approve" data-i18n="hrm.ap.approve">Approve</button>
+        <button class="btn btn-ghost" name="decision" value="reject" data-i18n="hrm.ap.reject">Reject</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+</div>
+{% endblock %}

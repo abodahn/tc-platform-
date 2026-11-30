@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}Payroll {{ run.period }}{% endblock %}
+{% set back_parent = url_for('hrm_pay.payroll_index') %}
+{% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
+{% block content %}
+{% set t = run.totals %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.pay.eyebrow">Human Resources · Payroll</div>
+    <h1><span data-i18n="hrm.pay.run.title">Payroll run</span> <bdi>{{ run.period }}</bdi> · #{{ run.id }} v{{ run.version }}</h1>
+    <div class="sub"><span class="tag" data-i18n="hrm.pay.st.{{ run.status }}">{{ run.status }}</span>
+      {% if run.calculated_at %}<span data-i18n="hrm.pay.run.calculated">Calculated</span> {{ run.calculated_at|lt }}{% endif %}</div>
+  </div>
+</div>
+{% include "hrm/payroll/_tabs.html" %}
+
+<div class="pay-stack">
+<div class="panel">
+  <div class="panel-pad pay-kpis">
+    <div class="k"><b>{{ t.employees or 0 }}</b><span data-i18n="hrm.pay.k.employees">Employees paid</span></div>
+    <div class="k"><b>{{ money(t.gross) }}</b><span data-i18n="hrm.pay.k.gross">Gross</span></div>
+    <div class="k"><b>{{ money(t.deductions) }}</b><span data-i18n="hrm.pay.k.deductions">Deductions</span></div>
+    <div class="k"><b>{{ money(t.net) }}</b><span data-i18n="hrm.pay.k.net">Net pay</span></div>
+    <div class="k"><b>{{ money(t.prev_net) }}</b><span data-i18n="hrm.pay.k.prev">Previous month net</span></div>
+    <div class="k"><b>{{ money(run.period_row.budget_amount) }}</b><span data-i18n="hrm.pay.k.budget">Budget</span>
+      {% if run.period_row.budget_set_by %}<span class="pay-trace"><span data-i18n="hrm.pay.run.budget_by">set by</span> {{ run.period_row.budget_set_by }} {{ run.period_row.budget_set_at|lt }}</span>{% endif %}</div>
+    <div class="k"><b>{{ money(t.employer_cost) }}</b><span data-i18n="hrm.pay.k.employer">Employer SI</span></div>
+  </div>
+</div>
+
+{% if t.excluded or t.critical or t.blocked_rules or t.pending_rules %}
+<div class="panel"><div class="panel-pad pay-stack">
+  {% if t.critical %}<div class="pay-warn"><b>{{ t.critical }}</b> <span data-i18n="hrm.pay.run.critical">critical issues — the run cannot be locked until they are fixed.</span></div>{% endif %}
+  {% if t.blocked_rules %}<div class="pay-warn"><span data-i18n="hrm.pay.run.blocked">Uses rules still waiting for HR/Finance confirmation — the calculation is shown, locking is refused:</span>
+    {% for k in t.blocked_rules %}<a class="tag" href="{{ url_for('hrm_pay.rules') }}#{{ k }}"><bdi>{{ k }}</bdi></a> {% endfor %}</div>{% endif %}
+  {% if t.pending_rules %}<div class="pay-warn"><span data-i18n="hrm.pay.run.pending">A newer rule version is proposed but not active — this run uses the active value:</span>
+    {% for k in t.pending_rules %}<a class="tag" href="{{ url_for('hrm_pay.rules') }}#{{ k }}"><bdi>{{ k }}</bdi></a> {% endfor %}</div>{% endif %}
+  {% if t.excluded %}<div class="pay-warn"><b>{{ t.excluded }}</b> <span data-i18n="hrm.pay.run.excluded">employees have no salary of record and were not paid.</span></div>{% endif %}
+</div></div>
+{% endif %}
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.run.chain">Approval chain</h3></div>
+  <div class="panel-pad pay-stack">
+    <ol class="pay-chain">
+      {% for s in chain %}<li class="{{ s.state }}"><span data-i18n="hrm.pay.step.{{ s.key }}">{{ s.key }}</span>{% if s.sig %} &#9997;{% endif %}</li>{% endfor %}
+    </ol>
+    {% if task and can_act and run.status != 'cancelled' %}
+    <form method="post" action="{{ url_for('hrm_pay.run_act', run_id=run.id) }}" class="pay-stack">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="task_id" value="{{ task.id }}">
+      {% if task.step_key == 'finance_budget' %}
+      <div class="sub" data-i18n="hrm.pay.run.budget_hint">Finance checks the cost (gross + employer SI) against the month's budget. Over budget: reject back to calculation.</div>
+      {% endif %}
+      {% if task.requires_signature %}<div class="sub" data-i18n="hrm.pay.run.sign_hint">Approving signs this step with your saved digital signature (Profile).</div>{% endif %}
+      {% if task.kind == 'decision' %}
+      <textarea name="reason" rows="2" maxlength="1000" style="width:100%;font-size:16px" aria-label="Reason"
+                data-i18n-ph="hrm.pay.run.reason_ph" placeholder="Reason (required to reject)"></textarea>
+      {% endif %}
+      <div class="pay-inline">
+        <button class="btn btn-primary" name="decision" value="approve"
+                data-i18n="{{ 'hrm.pay.run.approve' if task.kind == 'decision' else 'hrm.pay.run.done' }}">{{ 'Approve' if task.kind == 'decision' else 'Mark done' }}</button>
+        {% if task.kind == 'decision' %}<button class="btn btn-ghost" name="decision" value="reject" data-i18n="hrm.pay.run.reject">Reject to calculation</button>{% endif %}
+      </div>
+    </form>
+    {% elif task %}
+    <div class="sub"><span data-i18n="hrm.pay.run.waiting">Waiting for</span> <b data-i18n="hrm.pay.step.{{ task.step_key }}">{{ task.step_key }}</b></div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.run.actions">Actions</h3></div>
+  <div class="panel-pad pay-inline">
+    {% if run.status in ('draft', 'approved') and can('hrm_payroll_manage') %}
+    {% if run.status == 'draft' %}<form method="post" action="{{ url_for('hrm_pay.run_recalc', run_id=run.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-primary" data-i18n="hrm.pay.run.recalc">Recalculate</button></form>{% endif %}
+    <form method="post" action="{{ url_for('hrm_pay.run_cancel', run_id=run.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-ghost" data-i18n="hrm.pay.run.cancel">Withdraw run</button></form>
+    {% endif %}
+    {% if can('hrm_payroll_approve') and show_amounts and run.status in ('draft', 'in_approval') %}
+    <form method="post" class="pay-inline" action="{{ url_for('hrm_pay.run_budget', run_id=run.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input name="budget" inputmode="decimal" required aria-label="Budget" data-i18n-ph="hrm.pay.run.budget_ph" placeholder="Month budget (EGP)">
+      <button class="btn btn-ghost" data-i18n="hrm.pay.run.set_budget">Set budget</button></form>
+    {% endif %}
+    {% if run.status == 'approved' and can('hrm_payroll_approve') %}
+    <form method="post" action="{{ url_for('hrm_pay.run_lock', run_id=run.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-primary" {% if lock_why %}disabled{% endif %} data-i18n="hrm.pay.run.lock">Lock run (SHA-256)</button></form>
+    {% for w in lock_why %}{% if w != 'not_approved' %}<span class="pay-bad" data-i18n="hrm.pay.err.{{ w }}">{{ w }}</span>{% endif %}{% endfor %}
+    {% endif %}
+    {% if run.status in ('locked', 'disbursed', 'paid') %}
+    <a class="btn btn-ghost" href="{{ url_for('hrm_pay.run_bank', run_id=run.id) }}" data-i18n="hrm.pay.run.bank">Bank &amp; cash</a>
+    <a class="btn btn-ghost" href="{{ url_for('hrm_pay.run_gl', run_id=run.id) }}" data-i18n="hrm.pay.run.gl">GL journal</a>
+    {% if can('hrm_data_export') and show_amounts %}<a data-file-download class="btn btn-ghost" href="{{ url_for('hrm_pay.run_register_csv', run_id=run.id) }}" data-i18n="hrm.pay.run.register">Register CSV</a>{% endif %}
+    <a class="btn btn-ghost" href="{{ url_for('hrm_pay.statutory', run=run.id) }}" data-i18n="hrm.pay.tab.statutory">Statutory</a>
+    {% endif %}
+  </div>
+  {% if run.sha256 %}
+  <div class="panel-pad"><span data-i18n="hrm.pay.run.sha">SHA-256</span>:
+    <span class="pay-mono">{{ run.sha256 }}</span>
+    {% if run.sha_ok %}<span class="tag" data-i18n="hrm.pay.run.sha_ok">verified</span>{% else %}<span class="tag pay-bad" data-i18n="hrm.pay.run.sha_bad">does not match the stored lines</span>{% endif %}
+    · <span data-i18n="hrm.pay.run.locked_by">Locked by</span> {{ run.locked_by }} {{ run.locked_at|lt }}</div>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.run.emps">Employees</h3><span class="badge-count">{{ t.employees or 0 }}</span></div>
+  <div class="panel-pad">
+    <form method="get" class="pay-inline" style="margin-bottom:12px">
+      <input name="q" value="{{ q }}" aria-label="Search" data-i18n-ph="hrm.pay.run.search_ph" placeholder="Search name or code">
+      <button class="btn btn-ghost" data-i18n="hrm.pay.run.search">Search</button>
+    </form>
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr>
+        <th data-i18n="hrm.pay.c.employee">Employee</th>
+        <th class="pay-num" data-i18n="hrm.pay.c.gross">Gross</th>
+        <th class="pay-num" data-i18n="hrm.pay.c.deductions">Deductions</th>
+        <th class="pay-num" data-i18n="hrm.pay.c.net">Net pay</th>
+        <th class="pay-num" data-i18n="hrm.pay.c.variance">vs last month</th>
+        <th data-i18n="hrm.pay.c.issues">Issues</th>
+      </tr></thead>
+      <tbody>
+      {% for e in emps %}
+      <tr>
+        <td data-lv-primary><a href="{{ url_for('hrm_pay.run_emp', run_id=run.id, emp_id=e.employee_id) }}"><b>{{ e.employee_name }}</b></a> <span class="muted"><bdi>{{ e.employee_code }}</bdi></span></td>
+        <td class="pay-num">{{ money(e.gross) }}</td>
+        <td class="pay-num">{{ money(e.deductions) }}</td>
+        <td class="pay-num"><b>{{ money(e.net) }}</b></td>
+        <td class="pay-num {{ 'pay-bad' if e.flag }}">{{ money(e.variance) }}</td>
+        <td>{% for i in e.issues %}<span class="tag {{ 'pay-bad' if i.severity == 'Critical' }}" {% if show_amounts %}title="{{ i.message }}"{% endif %}><bdi>{{ i.code }}</bdi></span> {% endfor %}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" class="muted" data-i18n="hrm.pay.run.no_emps">No employees in this run.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <div class="pay-inline" style="margin-top:10px">
+      {% if page > 1 %}<a class="btn btn-ghost btn-sm" href="?q={{ q|urlencode }}&amp;page={{ page - 1 }}" data-i18n="hrm.pay.prev">Previous</a>{% endif %}
+      {% if emps|length == 100 %}<a class="btn btn-ghost btn-sm" href="?q={{ q|urlencode }}&amp;page={{ page + 1 }}" data-i18n="hrm.pay.next">Next</a>{% endif %}
+    </div>
+  </div>
+</div>
+
+{% if run.issues %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.run.issues">Validation issues</h3><span class="badge-count">{{ run.issues|length }}</span></div>
+  <div class="panel-pad">
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.employee">Employee</th><th data-i18n="hrm.pay.c.severity">Severity</th><th data-i18n="hrm.pay.c.code">Code</th><th data-i18n="hrm.pay.c.message">Detail</th></tr></thead>
+      <tbody>{% for i in run.issues[:300] %}<tr><td data-lv-primary><bdi>{{ i.employee_code }}</bdi></td><td class="{{ 'pay-bad' if i.severity == 'Critical' }}">{{ i.severity }}</td><td><bdi>{{ i.code }}</bdi></td><td class="pay-trace">{{ i.message if show_amounts else '•••' }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% if log %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.run.history">History</h3></div>
+  <div class="panel-pad">
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.when">When</th><th data-i18n="hrm.pay.c.action">Action</th><th data-i18n="hrm.pay.c.by">By</th><th data-i18n="hrm.pay.c.reason">Reason</th></tr></thead>
+      <tbody>{% for l in log %}<tr><td data-lv-primary>{{ l.at|lt }}</td><td><b data-i18n="hrm.time.wf.{{ l.action.split(':')[0].split(' ')[0] }}">{{ l.action }}</b> {% if l.from_step %}<span data-i18n="hrm.pay.step.{{ l.from_step }}">{{ l.from_step }}</span>{% endif %}</td><td>{{ l.actor or '' }}</td><td>{{ l.reason or '' }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+</div>
+{% include "hrm/payroll/_cards.html" %}
+{% endblock %}

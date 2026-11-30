@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}{{ v.ref }}{% endblock %}
+{% set back_parent = url_for('hrm_recruit.vacancies') if can('hrm_recruit_view') else url_for('hrm_recruit.requisitions') %}
+{% block head %}{{ m.style() }}{{ lv_head('hrm-vac-apps') }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow"><span data-i18n="hrm.rec.vac.one">Vacancy</span> · {{ v.ref }}</div>
+  <h1>{{ v.title_en }}</h1>
+  <div class="sub">{{ v.dept_name or '—' }} · <a href="{{ url_for('hrm_recruit.requisition', rid=v.requisition_id) }}">{{ v.req_ref }}</a> · {{ m.st(v.status) }}</div>
+</div>
+  <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_recruit.board', vacancy=v.id) }}" data-i18n="hrm.rec.tab.board">Pipeline board</a>
+</div>
+<div class="grid cols-2">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.f.details">Details</h3></div>
+    <div class="panel-pad"><dl class="hrm-dl">
+      <dt data-i18n="hrm.rec.vac.openings">Openings</dt><dd>{{ v.openings }}</dd>
+      <dt data-i18n="hrm.rec.vac.filled">Filled</dt><dd>{{ v.filled or 0 }}</dd>
+      <dt data-i18n="hrm.rec.f.title_ar">Title (Arabic)</dt><dd dir="auto">{{ v.title_ar or '—' }}</dd>
+      <dt data-i18n="hrm.rec.f.employment_type">Employment type</dt><dd data-i18n="hrm.rec.et.{{ v.employment_type }}">{{ (v.employment_type or '')|replace('_', ' ') }}</dd>
+      <dt data-i18n="hrm.rec.vac.published">Published</dt><dd>{{ v.published_at|lt if v.published_at else '—' }}</dd>
+    </dl></div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.vac.channels">Channels</h3></div>
+    <div class="panel-pad">
+      {% for p in pubs %}<span class="tag" data-i18n="hrm.rec.ch.{{ p.channel }}">{{ p.channel|replace('_', ' ') }}</span> {% else %}<span class="muted" data-i18n="hrm.rec.vac.no_pub">Not published yet.</span>{% endfor %}
+      {% if can('hrm_recruit_manage') %}
+      {% if v.status in ('open', 'published') %}
+      <form method="post" action="{{ url_for('hrm_recruit.vacancy_publish', vid=v.id) }}" class="hrm-acts hrm-sec">{{ m.csrf() }}
+        <div class="field" style="margin:0;min-width:180px"><label for="channel" class="sr-only" data-i18n="hrm.rec.vac.channel">Channel</label>
+          <select id="channel" name="channel">{% for ch in channels %}<option value="{{ ch }}" data-i18n="hrm.rec.ch.{{ ch }}">{{ ch|replace('_', ' ') }}</option>{% endfor %}</select></div>
+        <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.vac.publish">Publish</button></form>
+      {% endif %}
+      <form method="post" action="{{ url_for('hrm_recruit.vacancy_state', vid=v.id) }}" class="hrm-acts hrm-sec">{{ m.csrf() }}
+        {% if v.status in ('open', 'published') %}<button class="btn btn-ghost btn-sm" name="action" value="hold" data-i18n="hrm.rec.act.hold">Put on hold</button>{% endif %}
+        {% if v.status == 'on_hold' %}<button class="btn btn-ghost btn-sm" name="action" value="resume" data-i18n="hrm.rec.act.resume">Resume</button>{% endif %}
+        {% if v.status not in ('closed', 'cancelled') %}<button class="btn btn-ghost btn-sm" name="action" value="close" data-i18n="hrm.rec.act.close">Close</button>{% endif %}
+      </form>
+      {% endif %}
+    </div></div>
+</div>
+
+{% call(t) m.wf(tasks, history, my_ids, url_for('hrm_recruit.vacancy_act', vid=v.id)) %}
+  {% if t.step_key == 'shortlist_review' %}<div class="muted" style="font-size:13px" data-i18n="hrm.rec.vac.shortlist_note">Approve when the shortlist below is good; reject to send recruitment back to search again.</div>{% endif %}
+{% endcall %}
+
+<div class="panel hrm-sec"><div class="panel-head"><h3 data-i18n="hrm.rec.tab.applications">Applications</h3><span class="badge-count">{{ apps|length }}</span></div>
+  {{ lv_bar('hrm-vac-apps') }}
+  <table class="tbl" data-lv-key="hrm-vac-apps">
+    <thead><tr><th data-i18n="hrm.rec.f.candidate">Candidate</th><th data-i18n="hrm.rec.f.stage">Stage</th>
+      <th data-i18n="hrm.rec.app.match">Match</th><th data-i18n="hrm.rec.f.source">Source</th>
+      <th data-i18n="hrm.rec.app.shortlisted">Shortlisted</th><th data-lv-label="Actions"></th></tr></thead>
+    <tbody>
+    {% for a in apps %}
+    <tr data-lv-board="{{ a.stage }}|{{ a.stage }}|hrm.rec.st.{{ a.stage }}" data-lv-href="{{ url_for('hrm_recruit.application', aid=a.id) }}">
+      <td data-lv-primary><a href="{{ url_for('hrm_recruit.application', aid=a.id) }}">{{ a.full_name }}</a></td>
+      <td>{{ m.st(a.stage) }}{% if a.status != 'active' %} {{ m.st(a.status) }}{% endif %}</td>
+      <td>{{ a.match_score if a.match_score is not none else '—' }}{% if a.match_score is not none %}%{% endif %}</td>
+      <td>{{ m.src(a.source) }}</td>
+      <td>{% if a.shortlisted %}<span class="hrm-ok" data-i18n="hrm.rec.f.yes">Yes</span>{% else %}<span data-i18n="hrm.rec.f.no">No</span>{% endif %}</td>
+      <td>{% if can('hrm_recruit_manage') and a.status == 'active' %}
+        <form method="post" action="{{ url_for('hrm_recruit.application_post', aid=a.id, what='shortlist') }}">{{ m.csrf() }}
+          <input type="hidden" name="on" value="{{ '0' if a.shortlisted else '1' }}"><input type="hidden" name="next" value="{{ request.path }}">
+          <button class="btn btn-ghost btn-sm" data-i18n="{{ 'hrm.rec.app.unshortlist' if a.shortlisted else 'hrm.rec.app.shortlist' }}">{{ 'Remove from shortlist' if a.shortlisted else 'Shortlist' }}</button></form>
+      {% endif %}</td>
+    </tr>
+    {% else %}<tr><td colspan="6">{{ m.empty('hrm.rec.app.empty', 'No applications yet.') }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% if can('hrm_recruit_manage') and v.status in ('open', 'published') %}
+  <form method="post" action="{{ url_for('hrm_recruit.vacancy_apply', vid=v.id) }}" class="panel-pad hrm-acts">{{ m.csrf() }}
+    <div class="field" style="margin:0;flex:1 1 240px"><label for="cand" data-i18n="hrm.rec.app.add">Add a candidate</label>
+      <select id="cand" name="candidate_id" required><option value=""></option>
+        {% for k in cands %}<option value="{{ k.id }}">{{ k.ref }} · {{ k.full_name }}</option>{% endfor %}</select></div>
+    <div class="field" style="margin:0;min-width:160px"><label for="src" data-i18n="hrm.rec.f.source">Source</label>
+      <select id="src" name="source">{% for ch in channels %}<option value="{{ ch }}" data-i18n="hrm.rec.ch.{{ ch }}">{{ ch|replace('_', ' ') }}</option>{% endfor %}</select></div>
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.app.add_btn">Add to vacancy</button>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_recruit.candidates') }}" data-i18n="hrm.rec.cand.new">New candidate</a>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

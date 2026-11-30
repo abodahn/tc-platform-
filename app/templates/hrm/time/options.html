@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "hrm/time/_m.html" import css, tag %}
+{% block title %}Time &amp; leave options{% endblock %}
+{% set back_parent = url_for('hrm_time.leave_admin') %}
+{% block head %}{{ css() }}{% endblock %}
+{% macro yn(key, label_key, label) %}
+<div class="field"><label for="{{ key }}" data-i18n="{{ label_key }}">{{ label }}</label>
+  <select id="{{ key }}" name="{{ key }}" {{ 'disabled' if not can_manage }}><option value="" data-i18n="hrm.time.opt.off">Off</option>
+    <option value="yes" {{ 'selected' if o[key] == 'yes' }} data-i18n="hrm.time.opt.on">On</option></select></div>
+{% endmacro %}
+{% macro num(key, label_key, label, mx) %}
+<div class="field"><label for="{{ key }}" data-i18n="{{ label_key }}">{{ label }}</label>
+  <input id="{{ key }}" name="{{ key }}" value="{{ o[key] }}" inputmode="decimal" maxlength="8" {{ 'disabled' if not can_manage }}></div>
+{% endmacro %}
+{% block content %}
+<div class="hrt">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.time.opt.title">Time &amp; leave options</h1>
+  <div class="sub" data-i18n="hrm.time.opt.sub">Policy and legal choices the attendance build and the leave accrual can apply. Everything starts off, and nothing applies until an HR manager confirms it.</div>
+</div></div>
+
+<div class="blocked">
+  <b>{{ tag('hrm.time.blk', 'confirmed' if o['time.opt_status'] == 'confirmed' else 'blocked') }}</b>
+  <span data-i18n="hrm.time.opt.status_note">Any change puts every option below back to BLOCKED. Leave values must come from the labour law or the HR policy and be confirmed by HR; this screen never suggests numbers.</span>
+</div>
+
+<form method="post" class="panel">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="panel-head"><h3 data-i18n="hrm.time.opt.att">Attendance</h3></div>
+  <div class="panel-pad forms">
+    {{ yn('time.opt.early_ot', 'hrm.time.opt.early_ot', 'Count arriving before the shift as overtime') }}
+    {{ num('time.opt.undertime_minutes', 'hrm.time.opt.undertime', 'Undertime exception from (minutes short)') }}
+    {{ num('time.opt.ot_weekly_cap_minutes', 'hrm.time.opt.weekly_cap', 'Weekly overtime ceiling (minutes)') }}
+  </div>
+  <div class="panel-head"><h3 data-i18n="hrm.time.opt.web">Web punch</h3></div>
+  <div class="panel-pad forms">
+    {{ yn('time.opt.web_punch', 'hrm.time.opt.web_punch', 'Web punch button') }}
+    <div class="field"><label for="wp_roles" data-i18n="hrm.time.opt.web_roles">Roles allowed (comma list)</label>
+      <input id="wp_roles" name="time.opt.web_punch_roles" value="{{ o['time.opt.web_punch_roles'] }}" dir="ltr" maxlength="300" {{ 'disabled' if not can_manage }}></div>
+    <div class="field"><label for="wp_ips" data-i18n="hrm.time.opt.web_ips">Only from these IP prefixes (optional)</label>
+      <input id="wp_ips" name="time.opt.web_punch_ips" value="{{ o['time.opt.web_punch_ips'] }}" dir="ltr" maxlength="300" {{ 'disabled' if not can_manage }}></div>
+  </div>
+  <p class="muted-s panel-pad" style="padding-top:0" data-i18n="hrm.time.opt.web_note">A web punch records the IP address and, if the phone shares it, the location. Keep it off unless a group has no device.</p>
+  <div class="panel-head"><h3 data-i18n="hrm.time.opt.leave">Annual leave rules</h3></div>
+  <div class="panel-pad forms">
+    {{ num('time.opt.leave_first_year_months', 'hrm.time.opt.fy_months', 'First year: months of service before leave') }}
+    {{ num('time.opt.leave_first_year_days', 'hrm.time.opt.fy_days', 'First year: days once eligible (empty = the band)') }}
+    {{ num('time.opt.leave_age50_days', 'hrm.time.opt.age50', 'Days from age 50') }}
+    {{ yn('time.opt.leave_prorate', 'hrm.time.opt.prorate', 'Pro-rate the first year for a mid-year hire') }}
+    {{ yn('time.opt.casual_from_annual', 'hrm.time.opt.casual', 'Casual leave is taken from the annual balance') }}
+  </div>
+  <p class="muted-s panel-pad" style="padding-top:0" data-i18n="hrm.time.opt.leave_note">Leave rules per employment type are set on each entitlement band (Leave administration).</p>
+  {% if can_manage %}<div class="panel-pad"><button class="btn btn-primary btn-sm" data-i18n="hrm.time.opt.save">Save (back to BLOCKED)</button></div>{% endif %}
+</form>
+
+{% if can_approve and o['time.opt_status'] != 'confirmed' %}
+<form method="post" class="panel mt-4">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="confirm" value="1">
+  <div class="panel-pad acts" style="align-items:center">
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.time.opt.confirm">Confirm these options</button>
+    <span class="muted-s" data-i18n="hrm.time.opt.confirm_note">Confirm only after HR / Legal checked every value.</span>
+  </div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

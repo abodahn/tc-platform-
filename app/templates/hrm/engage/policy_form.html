@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}New policy{% endblock %}
+{% set back_parent = url_for('hrm_engage.policies_admin') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eng.pol.admin_title">Policy library</div>
+  <h1 data-i18n="hrm.eng.pol.new">New policy</h1>
+  <div class="sub" data-i18n="hrm.eng.pol.new_sub">Give the policy a code and a title. You write the text of version 1 on the next page.</div>
+</div></div>
+<form method="post" class="panel"><div class="panel-pad eng-fields">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="grid cols-2" style="gap:12px">
+    <div class="field"><label for="code"><span data-i18n="hrm.eng.f.code">Code</span> *</label>
+      <input id="code" name="code" maxlength="30" required dir="ltr" value="{{ form.get('code') or p.get('code') or '' }}">
+      <div class="muted" style="font-size:13px" data-i18n="hrm.eng.f.code_hint">Short and unique, e.g. HR-ATT-01.</div></div>
+    <div class="field"><label for="category" data-i18n="hrm.eng.f.category">Category</label>
+      <input id="category" name="category" maxlength="60" value="{{ form.get('category') or p.get('category') or '' }}"></div>
+  </div>
+  {{ eu.langs('title', 'hrm.eng.f.title', 'Title', p, form) }}
+  <div class="acts"><button class="btn btn-primary" data-i18n="hrm.eng.pol.create">Create and write version 1</button>
+    <a class="btn btn-ghost" href="{{ back_parent }}" data-i18n="hrm.eng.f.cancel">Cancel</a></div>
+</div></form>
+</div>
+{% endblock %}

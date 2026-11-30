@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}New survey{% endblock %}
+{% set back_parent = url_for('hrm_engage.surveys_admin') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eng.sv.admin_title">Surveys &amp; pulse checks</div>
+  <h1 data-i18n="hrm.eng.sv.new">New survey</h1>
+  <div class="sub" data-i18n="hrm.eng.sv.new_sub">Set the title, privacy and audience first. You add the questions on the next page.</div>
+</div></div>
+<form method="post" class="panel"><div class="panel-pad eng-fields">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  {% include "hrm/engage/_survey_fields.html" %}
+  <div class="acts"><button class="btn btn-primary" data-i18n="hrm.eng.sv.create">Create and add questions</button>
+    <a class="btn btn-ghost" href="{{ back_parent }}" data-i18n="hrm.eng.f.cancel">Cancel</a></div>
+</div></form>
+</div>
+{% endblock %}

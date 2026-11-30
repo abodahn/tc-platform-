@@ -43,6 +43,8 @@ def home_url(user):
 def _item_url(it):
     if it[3] == "main.module":
         return url_for("main.module", key=it[0])
+    if it[3] == "hrm.desk":                 # HR desk links: /hr/d/<desk> (a redirect, never a parent by prefix)
+        return url_for("hrm.desk", key=it[0][4:])
     return url_for(it[3])
 
 

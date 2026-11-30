@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Import employees{% endblock %}
+{% set back_parent = url_for('hrm_core.employees') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.core.imp.title">Import employees (USoft / Excel)</h1>
+  <div class="sub" data-i18n="hrm.core.imp.sub">Upload the export, check the preview, then apply. Nothing changes until you apply, and applying the same file twice changes nothing. USoft stays the reference until payroll runs here.</div>
+</div></div>
+
+<form method="post" enctype="multipart/form-data" class="panel">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="panel-head"><h3 data-i18n="hrm.core.imp.upload">Upload a file</h3>
+    <a class="tag" href="{{ url_for('hrm_core.import_template') }}" data-i18n="hrm.core.imp.template">Download the template</a></div>
+  <div class="panel-pad">
+    <div class="grid cols-2">
+      <div class="field"><label data-i18n="hrm.core.imp.file">File</label><input type="file" name="file" accept="{{ accept }}" required></div>
+      {% if amounts %}<div class="field"><label data-i18n="hrm.core.imp.salary_from">Salaries take effect from (leave empty to skip salaries)</label><input type="date" name="salary_from"></div>{% endif %}
+    </div>
+    <p class="muted" style="font-size:14px"><span data-i18n="hrm.core.imp.columns">Recognised columns (English, Arabic or Turkish headers)</span>: <span dir="ltr">{{ head|join(', ') }}</span></p>
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.core.imp.preview">Preview</button>
+  </div>
+</form>
+
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.core.imp.recent">Recent imports</h3></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.core.imp.file">File</th><th data-i18n="hrm.core.c.status">Status</th><th data-i18n="hrm.core.imp.counts">New / changed / same / errors</th><th data-i18n="hrm.core.c.opened">Opened</th></tr></thead>
+    <tbody>
+    {% for b in batches %}
+      <tr><td><a href="{{ url_for('hrm_core.import_batch', bid=b.id) }}" dir="ltr"><b>{{ b.file_name }}</b></a></td><td>{{ ui.status('hrm.core.imp.st_', b.status) }}</td>
+        <td dir="ltr">{{ b.creates }} / {{ b.updates }} / {{ b.unchanged }} / {{ b.errors }}</td><td class="muted">{{ b.created_at|lt }} · {{ b.created_by }}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.c.none">Nothing recorded yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div></div>
+</div>
+{% endblock %}

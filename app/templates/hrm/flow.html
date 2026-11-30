@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% import "hrm/_flow_m.html" as fm %}
+{% block title %}{{ f.code|upper|replace('-', '.') }} · HR{% endblock %}
+
+{% macro step_detail(s) %}
+<h3>{{ fm.name(s) }}</h3>
+<p class="hfw-who"><span data-i18n="hrm.flow.who">Who acts</span>: {{ fm.who(s.who) }}</p>
+{% if s.sig or s.sla or s.condition %}
+<p class="hfw-tags">
+  {% if s.sig %}<span class="tag hfw-sig" data-i18n="hrm.flow.sign">Signature</span>{% endif %}
+  {% if s.sla %}<span class="tag"><span data-i18n="hrm.flow.sla">Due within</span> <bdi>{{ s.sla }}</bdi> <span data-i18n="hrm.flow.hours">h</span></span>{% endif %}
+  {% if s.condition %}<span class="tag"><span data-i18n="hrm.flow.only_when">Only when</span>: {% if s.cond_key %}<span data-i18n="{{ s.cond_key }}">{{ s.condition }}</span>{% else %}<code dir="ltr">{{ s.condition }}</code>{% endif %}</span>{% endif %}
+</p>
+{% endif %}
+{% if s.reject == 'back' %}
+<p class="hfw-rej"><span data-i18n="hrm.flow.reject_back">If rejected, it goes back to</span>: <b{% if s.reject_name_key %} data-i18n="{{ s.reject_name_key }}"{% endif %}>{{ s.reject_name_en }}</b></p>
+{% elif s.reject in ('end', 'notify_end') %}
+<p class="hfw-rej" data-i18n="hrm.flow.reject_end">If rejected: the case ends and the requester is told</p>
+{% endif %}
+{% if totals is not none %}
+  {% if s.cases %}
+  <p class="hfw-count"><bdi>{{ s.cases }}</bdi> <span data-i18n="hrm.flow.open">open</span>{% if s.late %} · <span class="hfm-late"><bdi>{{ s.late }}</bdi> <span data-i18n="hrm.flow.late">late</span></span>{% endif %}{% if s.you %} <span class="hfm-you" data-i18n="hrm.flow.you">You</span>{% endif %}</p>
+  {% set rows = cases.get(s.key) %}
+  {% if rows %}
+  <details class="hfw-cases">
+    <summary data-i18n="hrm.flow.show_cases">Show cases</summary>
+    <ul>{% for t in rows %}<li>{% if t.url %}<a href="{{ t.url }}">{% else %}<span>{% endif %}{% if t.who %}<bdi>{{ t.who }}</bdi>{% else %}<bdi dir="ltr">#{{ t.instance_id }}</bdi>{% endif %} · <bdi>{{ t.created_at|lt }}</bdi>{% if t.late %} <span class="tag hrh-overdue" data-i18n="hrm.ap.overdue">Overdue</span>{% endif %}{% if t.url %}</a>{% else %}</span>{% endif %}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+  {% else %}
+  <p class="hfw-count muted" data-i18n="hrm.flow.empty_step">Nothing waiting at this step.</p>
+  {% endif %}
+{% endif %}
+{% endmacro %}
+
+{% macro pager() %}
+<div class="hfw-pager">
+  {% if prev %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm.flow', code=prev.code) }}"><span class="hfw-arr" aria-hidden="true">←</span> <span data-i18n="hrm.flow.prev">Previous process</span> {{ fm.code(prev) }}</a>{% else %}<span></span>{% endif %}
+  {% if nxt %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm.flow', code=nxt.code) }}">{{ fm.code(nxt) }} <span data-i18n="hrm.flow.next_proc">Next process</span> <span class="hfw-arr" aria-hidden="true">→</span></a>{% endif %}
+</div>
+{% endmacro %}
+
+{% block content %}
+{% set pk = f['keys'][0] %}
+<div class="hfw">
+  <nav class="hr-crumb" aria-label="HR">
+    <a href="{{ url_for('hrm.hub') }}" data-i18n="nav.hrm_hub">HR</a>
+    <svg class="ico hr-chev" aria-hidden="true"><use href="#i-chevron"></use></svg>
+    <a href="{{ url_for('hrm.hub') }}#map" data-i18n="hrm.flow.map">Process map</a>
+    <svg class="ico hr-chev" aria-hidden="true"><use href="#i-chevron"></use></svg>
+    {{ fm.code(f) }}
+  </nav>
+
+  <div class="page-head">
+    <div>
+      <h1>{{ fm.code(f) }} <span data-i18n="hrm.proc.{{ pk }}">{{ pk }}</span></h1>
+      <p class="sub" data-i18n="hrm.flow.purpose.{{ f.code }}"></p>
+    </div>
+  </div>
+
+  <dl class="hfw-facts">
+    <div><dt data-i18n="hrm.flow.starts">Starts when</dt><dd data-i18n="hrm.flow.trig.{{ f.code }}"></dd></div>
+    <div><dt data-i18n="hrm.flow.next">Leads to</dt><dd>{% if next_flow and next_ok %}<a href="{{ url_for('hrm.flow', code=next_flow.code) }}">{{ fm.code(next_flow) }} <span data-i18n="hrm.proc.{{ next_flow['keys'][0] }}"></span></a>{% elif next_flow %}{{ fm.code(next_flow) }} <span data-i18n="hrm.proc.{{ next_flow['keys'][0] }}"></span>{% else %}<span data-i18n="hrm.flow.cycle_end">The end of the cycle</span>{% endif %}</dd></div>
+  </dl>
+
+  {% if totals is not none %}
+  <p class="hfw-stats">
+    <span><span data-i18n="hrm.flow.open_now">Open now</span> <b><bdi>{{ totals.cases }}</bdi></b></span>
+    <span><span data-i18n="hrm.ap.overdue">Overdue</span> <b class="{{ 'hfw-crit' if totals.late }}"><bdi>{{ totals.late }}</bdi></b></span>
+    <span><span data-i18n="hrm.flow.done30">Finished in 30 days</span> <b><bdi>{{ done30 }}</bdi></b></span>
+  </p>
+  {% endif %}
+
+  <div class="hfw-acts">
+    {% if can_list %}<a class="btn btn-primary btn-sm" href="{{ url_for(f.list_ep) }}" data-i18n="hrm.flow.list">Open the list</a>{% endif %}
+    {% if start_ep %}<a class="btn btn-ghost btn-sm" href="{{ url_for(start_ep) }}" data-i18n="hrm.flow.start_one">Start one</a>{% endif %}
+    {% if can_route %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_adm.matrix') }}" data-i18n="hrm.flow.edit_routing">Edit routing</a>{% endif %}
+  </div>
+  {{ pager() }}
+
+  {% if page_steps and can_list %}
+  <p class="hfw-note"><span data-i18n="hrm.flow.on_page">Done on the page, not an approval step</span>:
+    <a href="{{ url_for('hrm_time.console') }}" data-i18n="hrm.time.nav.console">Console</a> ·
+    <a href="{{ url_for('hrm_time.overtime') }}" data-i18n="hrm.time.nav.overtime">Overtime</a> ·
+    <a href="{{ url_for('hrm_time.periods') }}" data-i18n="hrm.time.nav.periods">Periods</a></p>
+  {% endif %}
+  {% if related and can_list %}
+  <p class="hfw-note"><a href="{{ url_for(related.ep) }}" data-i18n="{{ related.label }}">Related: salary advances</a>{% if related.open is not none %} · <bdi>{{ related.open }}</bdi> <span data-i18n="hrm.flow.open">open</span>{% endif %}</p>
+  {% endif %}
+  {% if totals is not none and not totals.cases %}<p class="hfw-note" data-i18n="hrm.flow.empty_proc">No open cases right now.</p>{% endif %}
+
+  <ol class="hfw-walk">
+    {% set ns = namespace(ph=None, n=0) %}
+    {% for c in cells %}
+      {% set ph = phase_of.get(c.members[0].key if c.kind == 'group' else c.key) %}
+      {% if ph and ph != ns.ph %}<li class="hfw-phase"><h2 data-i18n="hrm.flow.ph.{{ ph }}">{{ ph }}</h2></li>{% set ns.ph = ph %}{% endif %}
+      {% set ns.n = ns.n + 1 %}
+      <li class="hfw-step{{ ' hfw-page' if c.kind == 'page' }}">
+        <span class="hfw-num" aria-hidden="true"><bdi>{{ ns.n }}</bdi></span>
+        <div class="hfw-body">
+          {% if c.kind == 'page' %}
+            <h3>{% if can_list %}<a href="{{ url_for(c.ep) }}" data-i18n="{{ c.name_key }}">{{ c.name_en }}</a>{% else %}<span data-i18n="{{ c.name_key }}">{{ c.name_en }}</span>{% endif %}</h3>
+            <p class="hfw-who" data-i18n="hrm.flow.on_page">Done on the page, not an approval step</p>
+          {% elif c.kind == 'group' %}
+            <h3 data-i18n="hrm.flow.parallel">At the same time</h3>
+            <ul class="hfw-members">{% for m in c.members %}<li>{{ step_detail(m) }}</li>{% endfor %}</ul>
+          {% else %}
+            {{ step_detail(c) }}
+          {% endif %}
+        </div>
+      </li>
+    {% endfor %}
+  </ol>
+
+  <details class="panel hfw-diff" open>
+    <summary data-i18n="hrm.flow.deck_diff">Differences from your USoft design</summary>
+    {% if diffs %}
+    <ul>{% for n in range(1, diffs + 1) %}<li data-i18n="hrm.flow.diff.{{ f.code }}.{{ n }}"></li>{% endfor %}</ul>
+    {% else %}
+    <p data-i18n="hrm.flow.matches">Matches your flowchart.</p>
+    {% endif %}
+  </details>
+  {{ pager() }}
+</div>
+{% endblock %}

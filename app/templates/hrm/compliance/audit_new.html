@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% import "hrm/compliance/_audit_fields.html" as af %}
+{% block title %}New audit{% endblock %}
+{% set back_parent = url_for('hrm_cmpl.audits') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.cmpl.new">New audit</h1>
+</div></div>
+<form method="post" class="panel panel-pad">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  {{ af.fields(form, schemes, statuses, true) }}
+  <div class="mt-4"><button class="btn btn-primary" data-i18n="hrm.cmpl.new">New audit</button></div>
+</form>
+</div>
+{% endblock %}

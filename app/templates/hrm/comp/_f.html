@@ -1,0 +1,107 @@
+{# HR lane F shared bits (compensation, benefits, expenses).
+   Import with: {% import "hrm/comp/_f.html" as f with context %} #}
+{% macro head() %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/table-views.css') }}">
+<style>
+  .hf input:not([type=checkbox]):not([type=radio]):not([type=file]), .hf select, .hf textarea { font-size: 16px; min-height: 40px; width: 100%; }
+  .hf input[type=file] { font-size: 16px; min-height: 40px; max-width: 100%; }
+  .hf textarea { min-height: 64px; }
+  .hf .btn { min-height: 40px; justify-content: center; }
+  .hf-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 12px; align-items: end; }
+  .hf-form .wide { grid-column: 1 / -1; }
+  .hf-chk { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+  .hf-chk input { width: 20px; height: 20px; flex: none; }
+  .hf-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .hf-inline > input, .hf-inline > select { flex: 1 1 160px; width: auto; }
+  .hf-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .hf-kpis .k { padding: 12px 14px; border: 1px solid var(--line-2); border-radius: var(--r-md); }
+  .hf-kpis .k b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .hf-kpis .k span { color: var(--muted); font-size: 13px; }
+  .hf-num { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .hf-stack > * + * { margin-top: 14px; }
+  .hf-note { padding: 10px 14px; border-radius: var(--r-md); background: color-mix(in srgb, #b45309 12%, transparent); font-size: 14px; }
+  .hf-kv { display: grid; grid-template-columns: minmax(120px, 34%) 1fr; gap: 8px 16px; margin: 0; }
+  .hf-kv dt { color: var(--muted); font-size: 14px; }
+  .hf-kv dd { margin: 0; overflow-wrap: anywhere; }
+  .hf-steps { list-style: none; margin: 0; padding: 0; }
+  .hf-steps li { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 8px 0; border-bottom: 1px solid var(--line-2); font-size: 14px; }
+  .hf-steps li:last-child { border-bottom: 0; }
+  .hf-act { display: flex; flex-direction: column; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--line-2); }
+  .hf-act:last-child { border-bottom: 0; }
+  .hf-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .hf-acts .btn { flex: 1 1 140px; }
+  .hf-bad { color: #be123c; font-weight: 600; }
+  .hf-ok { color: var(--ok, #15803d); font-weight: 600; }
+  .hf-row { padding: 12px 0; border-bottom: 1px solid var(--line-2); }
+  .hf-row:last-child { border-bottom: 0; }
+  details.hf-more > summary { min-height: 40px; display: flex; align-items: center; cursor: pointer; color: var(--muted); }
+  @media (max-width: 767.98px) {
+    .hf-kv { grid-template-columns: 1fr; gap: 2px; }
+    .hf-kv dd { margin-bottom: 8px; }
+    .hf .page-head .btn { flex: 1 1 auto; }
+  }
+</style>
+<script>
+/* Phone cards (table-views.css .lv-cards): label each cell with its column head, again after i18n. */
+document.addEventListener("DOMContentLoaded", function () {
+  document.querySelectorAll("table.hf-cards").forEach(function (t) {
+    function lab() {
+      if (!t.tHead || !t.tBodies[0]) return;
+      var hs = [].map.call(t.tHead.rows[0].cells, function (th) { return th.textContent.replace(/\s+/g, " ").trim(); });
+      [].forEach.call(t.tBodies[0].rows, function (r) {
+        [].forEach.call(r.cells, function (td, i) { if (!td.hasAttribute("data-lv-primary")) td.setAttribute("data-label", hs[i] || ""); });
+      });
+    }
+    lab();
+    if (window.MutationObserver) new MutationObserver(lab).observe(t.tHead, { subtree: true, childList: true, characterData: true });
+  });
+});
+</script>
+{% endmacro %}
+
+{% macro tag(prefix, value) %}<span class="tag" data-i18n="{{ prefix }}{{ value }}">{{ (value or '—')|replace('_', ' ')|capitalize }}</span>{% endmacro %}
+
+{# salary components / sources are free text: only the known ones carry an i18n key #}
+{% macro comp_label(c) %}{% if c in ('basic', 'insurance_wage', 'housing', 'allow_transport') %}<span data-i18n="hrm.comp.comp.{{ c }}">{{ c }}</span>{% else %}<bdi>{{ c|replace('_', ' ') }}</bdi>{% endif %}{% endmacro %}
+{% macro src_label(src) %}{% set s0 = (src or 'manual').split(':')[0] %}{% if s0 in ('change', 'import', 'comp', 'seed', 'manual') %}<span data-i18n="hrm.comp.src.{{ s0 }}">{{ s0 }}</span>{% else %}<bdi>{{ s0 }}</bdi>{% endif %}{% endmacro %}
+
+{% macro oname(r, base='name') %}{{ r.get(base ~ '_' ~ lang) or r.get(base ~ '_en') or '—' }}{% endmacro %}
+
+{# workflow panel: where the record is, what I can do now, and the trail. step_prefix e.g. 'hrm.exp.step.' #}
+{% macro wf(panel, action_endpoint, step_prefix, ids) %}
+{% if panel %}
+{% set st = panel.state %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.wf.title">Approval</h3>
+    <span class="tag" data-i18n="hrm.comp.wf.st_{{ st.status }}">{{ st.status|capitalize }}</span></div>
+  <div class="panel-pad">
+    {% if st.open_tasks %}
+    <div class="muted" style="font-size:14px"><span data-i18n="hrm.comp.wf.now">Waiting for</span>:
+      {% for t in st.open_tasks %}<b data-i18n="{{ step_prefix }}{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</b>{{ ', ' if not loop.last }}{% endfor %}</div>
+    {% endif %}
+    {% for t in panel.mine %}
+    <form class="hf-act" method="post" action="{{ url_for(action_endpoint, task_id=t.id, **ids) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <b><span data-i18n="hrm.comp.wf.your_step">Your step</span>: <span data-i18n="{{ step_prefix }}{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</span></b>
+      <div class="muted" style="font-size:14px" data-i18n="{{ step_prefix }}help_{{ t.step_key }}"></div>
+      {% if t.requires_signature %}<div class="muted" style="font-size:14px" data-i18n="hrm.comp.wf.signature">Your saved digital signature is stamped on this approval (set it in your profile).</div>{% endif %}
+      <textarea name="reason" rows="2" maxlength="1000" aria-label="Reason" data-i18n-ph="{{ 'hrm.comp.wf.reason_ph' if t.can_reject else 'hrm.comp.wf.note_ph' }}" placeholder="{{ 'Note (required to reject)' if t.can_reject else 'Note (optional)' }}"></textarea>
+      <div class="hf-acts">
+        <button class="btn btn-primary" name="decision" value="approve" data-i18n="{{ 'hrm.comp.wf.approve' if t.kind == 'decision' else 'hrm.comp.wf.done' }}">{{ 'Approve' if t.kind == 'decision' else 'Mark done' }}</button>
+        {% if t.can_reject %}<button class="btn btn-ghost" name="decision" value="reject" data-i18n="{{ 'hrm.comp.wf.reject' if t.kind == 'decision' else 'hrm.comp.wf.send_back' }}">{{ 'Reject' if t.kind == 'decision' else 'Send back' }}</button>{% endif %}
+      </div>
+    </form>
+    {% endfor %}
+    <details class="hf-more"><summary data-i18n="hrm.comp.wf.trail">History</summary>
+      <ul class="hf-steps">
+        {% for h in panel.history %}
+        <li><span>{{ h.at|lt }}</span>
+          <b>{% if h.to_step and h.to_step != 'end' %}<span data-i18n="{{ step_prefix }}{{ h.to_step }}">{{ h.to_step|replace('_', ' ')|capitalize }}</span>{% else %}<span data-i18n="hrm.comp.wf.a_{{ h.action|replace(' (delegate)', '')|replace(':', '_') }}">{{ h.action }}</span>{% endif %}</b>
+          <span class="muted"><bdi>{{ h.actor or '' }}</bdi></span>{% if h.reason %}<span><bdi>“{{ h.reason }}”</bdi></span>{% endif %}</li>
+        {% endfor %}
+      </ul>
+    </details>
+  </div>
+</div>
+{% endif %}
+{% endmacro %}

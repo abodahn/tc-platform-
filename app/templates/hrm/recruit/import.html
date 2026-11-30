@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Candidate import{% endblock %}
+{% set back_parent = url_for('hrm_recruit.candidates') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.imp.title">Import candidates</h1>
+  <div class="sub" data-i18n="hrm.rec.imp.sub">Upload a spreadsheet, check every row, then create the candidates. Rows sharing an email or mobile with an existing file are held back.</div>
+</div></div>
+{{ m.rec_tabs('candidates') }}
+
+{% if not imp %}
+<form method="post" enctype="multipart/form-data" class="panel">
+  {{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.rec.imp.step1">1. Choose the file</h3></div>
+  <div class="panel-pad">
+    <div class="field"><label for="imp_file" data-i18n="hrm.rec.imp.file">Excel or CSV file</label>
+      <input id="imp_file" type="file" name="file" accept=".csv,.tsv,.txt,.xls,.xlsx,.xlsm" required></div>
+    <p class="muted" style="font-size:13px"><span data-i18n="hrm.rec.imp.cols">First row = column names. Recognised columns:</span>
+      <span dir="ltr">{{ fields|join(', ') }}</span>. <span data-i18n="hrm.rec.imp.limit">Up to</span> {{ max_rows }} <span data-i18n="hrm.rec.imp.rows">rows</span>.
+      <span data-i18n="hrm.rec.imp.no_id">National ID numbers are not imported; add them on each file.</span></p>
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.imp.check">Check the file</button>
+  </div>
+</form>
+{% if recent %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.rec.imp.recent">Recent imports</h3></div>
+  <div class="panel-pad">
+    {% for r in recent %}<a class="row-line" href="{{ url_for('hrm_recruit.candidate_import_view', imp_id=r.id) }}"
+       style="display:flex;justify-content:space-between;gap:10px;min-height:40px;align-items:center;border-bottom:1px solid var(--line-2);text-decoration:none;color:inherit">
+      <span>{{ r.filename }} · {{ r.rows_total }}</span>
+      <span>{{ m.st(r.status, 'rec.imp') }} <span class="muted">{{ r.created_at|lt }}</span></span></a>
+    {% endfor %}
+  </div></div>
+{% endif %}
+
+{% else %}
+<div class="panel">
+  <div class="panel-head"><h3><span data-i18n="hrm.rec.imp.step2">2. Check the rows</span> · {{ imp.filename }}</h3>{{ m.st(imp.status, 'rec.imp') }}</div>
+  <div class="panel-pad hrm-acts">
+    <span class="tag t-approved"><span data-i18n="hrm.rec.imp.st.ok">Ready</span> {{ imp.counts.ok }}</span>
+    <span class="tag"><span data-i18n="hrm.rec.imp.st.duplicate">Possible duplicate</span> {{ imp.counts.duplicate }}</span>
+    <span class="tag t-rejected"><span data-i18n="hrm.rec.imp.st.error">Error</span> {{ imp.counts.error }}</span>
+    {% if imp.status == 'applied' %}<span class="tag"><span data-i18n="hrm.rec.imp.st.imported">Created</span> {{ imp.counts.imported }}</span>{% endif %}
+  </div>
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.rec.imp.row">Row</th><th data-i18n="hrm.rec.f.name">Name</th>
+      <th data-i18n="hrm.rec.f.email">Email</th><th data-i18n="hrm.rec.f.mobile">Mobile</th><th data-i18n="hrm.rec.f.status">Status</th></tr></thead>
+    <tbody>
+    {% for r in imp.rows %}
+    <tr><td data-label="#">{{ r.row_no }}</td>
+      <td data-label="Name">{{ r.data.full_name or '—' }}{% if r.data.name_ar %}<div class="muted" dir="rtl">{{ r.data.name_ar }}</div>{% endif %}</td>
+      <td data-label="Email">{{ r.data.email or '—' }}</td><td data-label="Mobile" dir="ltr">{{ r.data.mobile or '—' }}</td>
+      <td data-label="Status">{{ m.st(r.status, 'rec.imp') }}{% if r.error %} <span class="muted" data-i18n="hrm.rec.err.{{ r.error }}">{{ r.error }}</span>{% endif %}
+        {% if r.candidate_id %} <a href="{{ url_for('hrm_recruit.candidate', cid=r.candidate_id) }}" data-i18n="hrm.rec.imp.open_file">Open</a>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if imp.status == 'staged' %}
+  <form method="post" action="{{ url_for('hrm_recruit.candidate_import_apply', imp_id=imp.id) }}" class="panel-pad hrm-acts">{{ m.csrf() }}
+    <button class="btn btn-primary btn-sm" {{ 'disabled' if not imp.counts.ok }} data-i18n="hrm.rec.imp.apply">Create the ready candidates</button>
+    <span class="muted" style="font-size:13px" data-i18n="hrm.rec.imp.apply_note">Duplicates and errors are skipped; add those people one by one after checking.</span>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

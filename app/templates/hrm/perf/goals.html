@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Goals and KPIs{% endblock %}
+{% set back_parent = url_for('hrm_perf.overview') %}
+{% block head %}{{ m.style() }}{{ lv_head('hre-goals') }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.perf.eyebrow">Performance</div>
+  <h1 data-i18n="hrm.perf.tab.goals">Goals & KPIs</h1>
+  <div class="sub" data-i18n="hrm.perf.goals.sub">Weighted goals across reviews. Onboarding goals come from each joiner's 3-month KPI plan.</div>
+</div></div>
+{{ m.perf_tabs('goals') }}
+<form method="get" class="hre-form" style="margin-bottom:12px">
+  <div class="field"><label for="f_c" data-i18n="hrm.perf.f.cycle">Cycle</label>
+    <select id="f_c" name="cycle"><option value="" data-i18n="hrm.perf.all">All</option>
+      {% for c in cycles %}<option value="{{ c.id }}" {{ 'selected' if f.get('cycle') == c.id|string }}>{{ c.ref }} · {{ c.name }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f_src" data-i18n="hrm.perf.f.source">Source</label>
+    <select id="f_src" name="source"><option value="" data-i18n="hrm.perf.all">All</option>
+      {% for s in ('manual', 'onboarding') %}<option value="{{ s }}" {{ 'selected' if f.get('source') == s }} data-i18n="hrm.perf.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <div class="hre-acts" style="align-self:end;margin-bottom:14px"><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.show">Show</button></div>
+</form>
+<div class="panel">
+  {{ lv_bar('hre-goals') }}
+  <table class="tbl" data-lv-key="hre-goals">
+    <thead><tr><th data-i18n="hrm.perf.f.goal">Goal</th><th data-i18n="hrm.perf.f.employee">Employee</th><th data-i18n="hrm.perf.f.cycle">Cycle</th>
+      <th data-i18n="hrm.perf.f.level">Level</th><th data-i18n="hrm.perf.f.weight">Weight %</th><th data-i18n="hrm.perf.f.target">Target</th>
+      <th data-i18n="hrm.perf.f.manager_rating">Manager</th><th data-i18n="hrm.perf.f.source">Source</th></tr></thead>
+    <tbody>{% for g in rows %}
+      <tr data-lv-href="{{ url_for('hrm_perf.review', rid=g.review_id) }}">
+        <td data-lv-primary><a href="{{ url_for('hrm_perf.review', rid=g.review_id) }}">{{ g.title }}</a>{% if g.measure %}<br><small class="muted">{{ g.measure }}</small>{% endif %}</td>
+        <td>{{ g.employee_name }} <span class="muted">{{ g.employee_code }}</span></td><td>{{ g.cycle_name }}</td>
+        <td data-i18n="hrm.perf.level.{{ g.level }}">{{ g.level }}</td><td>{{ g.weight }}</td><td>{{ g.target or '—' }}</td>
+        <td>{{ g.manager_rating or '—' }}</td><td>{{ m.st(g.source) }}</td></tr>
+    {% else %}<tr><td colspan="8">{{ m.empty('hrm.perf.rv.no_goals', 'No goals yet.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+</div>
+{% endblock %}

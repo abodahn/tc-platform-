@@ -1,0 +1,150 @@
+{#- Lane D shared bits for recruitment + onboarding pages.
+    {% import "hrm/recruit/_m.html" as m with context %} -#}
+
+{% macro style() -%}
+<style>
+  .field textarea { width: 100%; min-height: 88px; border-radius: var(--r-md); border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); padding: 10px 14px; font: inherit; font-size: 14px; }
+  .hrm-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 16px; }
+  .hrm-form .wide { grid-column: 1 / -1; }
+  .hrm-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .hrm-acts .btn { min-height: 40px; }
+  .hrm-dl { display: grid; grid-template-columns: minmax(120px, max-content) 1fr; gap: 8px 16px; margin: 0; font-size: 14px; }
+  .hrm-dl dt { color: var(--muted); font-size: 12.5px; font-weight: 600; }
+  .hrm-dl dd { margin: 0; overflow-wrap: anywhere; }
+  .hrm-step { display: flex; flex-direction: column; gap: 10px; padding: 14px 0; border-bottom: 1px solid var(--line-2); }
+  .hrm-step:last-child { border-bottom: 0; }
+  .hrm-step textarea { width: 100%; min-height: 44px; font-size: 16px; }
+  .hrm-hist { margin: 0; padding-inline-start: 18px; font-size: 13px; color: var(--ink-2); }
+  .hrm-hist li { margin: 4px 0; }
+  .hrm-note { border: 1px solid var(--warn); background: var(--warn-bg); padding: 10px 14px;
+    border-radius: var(--r-md); font-size: 13.5px; margin-bottom: 14px; }
+  .hrm-ok { color: var(--ok); } .hrm-bad { color: var(--crit); }
+  .hrm-board { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 8px; }
+  .hrm-board .mkcol { flex: 0 0 250px; }
+  .hrm-check { display: flex; gap: 10px; align-items: center; min-height: 40px; }
+  .hrm-check input { width: 20px; height: 20px; }
+  .hrm-sec { margin-top: 18px; }
+  @media (max-width: 760px) {
+    .hrm-board { flex-direction: column; overflow: visible; }
+    .hrm-board .mkcol { flex: auto; }
+    .hrm-board .mkbody { max-height: none; }
+    .hrm-dl { grid-template-columns: 1fr; gap: 2px; }
+    .hrm-dl dd { margin-bottom: 8px; }
+  }
+</style>
+{%- endmacro %}
+
+{% macro csrf() %}<input type="hidden" name="_csrf" value="{{ csrf_token }}">{% endmacro %}
+
+{#- a status / stage / outcome value as a tag; ns = rec | onb -#}
+{#- a candidate / application source: the known channels are translated; a free-text one (form, import file) shows as typed -#}
+{% macro src(v) -%}{% set v = v or 'direct' -%}
+{% if v in ('internal', 'careers_site', 'linkedin', 'agency', 'referral', 'walk_in', 'direct', 'import', 'talent_pool') %}<span data-i18n="hrm.rec.ch.{{ v }}">{{ v|replace('_', ' ') }}</span>{% else %}<bdi>{{ v }}</bdi>{% endif %}
+{%- endmacro %}
+
+{% macro st(v, ns='rec') -%}
+<span class="tag" data-i18n="hrm.{{ ns }}.st.{{ v or 'none' }}">{{ (v or '—')|replace('_', ' ') }}</span>
+{%- endmacro %}
+
+{% macro rec_tabs(cur) -%}
+<nav class="hrm-tabs" aria-label="Recruitment">
+  {% set full = can('hrm_recruit_view') %}
+  {% for key, ep, label, need in [
+      ('analytics', 'hrm_recruit.analytics', 'Overview', 1), ('mpp', 'hrm_recruit.mpp', 'Manpower plan', 1),
+      ('requisitions', 'hrm_recruit.requisitions', 'Requisitions', 0), ('vacancies', 'hrm_recruit.vacancies', 'Vacancies', 1),
+      ('candidates', 'hrm_recruit.candidates', 'Candidates', 1), ('pools', 'hrm_recruit.pools', 'Talent pools', 1),
+      ('board', 'hrm_recruit.board', 'Pipeline board', 0), ('applications', 'hrm_recruit.applications', 'Applications', 0),
+      ('interviews', 'hrm_recruit.interviews', 'Interviews', 0), ('questions', 'hrm_recruit.questions', 'Question bank', 1),
+      ('offers', 'hrm_recruit.offers', 'Offers', 1), ('jobs', 'hrm_recruit.jobs', 'Jobs & JD', 1),
+      ('competencies', 'hrm_recruit.competencies', 'Competencies', 1), ('agencies', 'hrm_recruit.agencies', 'Agencies', 1),
+      ('referrals', 'hrm_recruit.referrals', 'Referrals', 1), ('settings', 'hrm_recruit.settings', 'Rules', 1)] %}
+  {% if full or not need %}
+  <a href="{{ url_for(ep) }}" class="{{ 'on' if key == cur }}"{% if key == cur %} aria-current="page"{% endif %} data-i18n="hrm.rec.tab.{{ key }}">{{ label }}</a>
+  {% endif %}
+  {% endfor %}
+</nav>
+{%- endmacro %}
+
+{% macro onb_tabs(cur) -%}
+<nav class="hrm-tabs" aria-label="Onboarding">
+  {% set full = can('hrm_onboard_view') %}
+  {% for key, ep, label, need in [
+      ('console', 'hrm_onboard.console', 'Overview', 1), ('preboarding', 'hrm_onboard.preboarding', 'Preboarding', 1),
+      ('plans', 'hrm_onboard.plans', 'Plans', 0), ('tasks', 'hrm_onboard.my_tasks', 'My tasks', 0),
+      ('induction', 'hrm_onboard.induction', 'Induction', 1), ('probation', 'hrm_onboard.probation', 'Day-90 review', 1),
+      ('templates', 'hrm_onboard.templates', 'Templates', 1),
+      ('surveys', 'hrm_onboard.survey_analytics', 'Feedback results', 1), ('it', 'hrm_onboard.it_handoffs', 'IT hand-offs', 1)] %}
+  {% if full or not need %}
+  <a href="{{ url_for(ep) }}" class="{{ 'on' if key == cur }}"{% if key == cur %} aria-current="page"{% endif %} data-i18n="hrm.onb.tab.{{ key }}">{{ label }}</a>
+  {% endif %}
+  {% endfor %}
+</nav>
+{%- endmacro %}
+
+{#- The engine steps of one record: open steps (a form on the ones that are
+    mine), then the history. caller(t) adds step-specific fields. -#}
+{% macro wf(tasks, history, my_ids, action, ns='rec', labels={}) -%}
+<div class="panel hrm-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.rec.wf.title">Workflow</h3>
+    <span class="badge-count">{{ tasks|length }}</span></div>
+  <div class="panel-pad">
+    {% for t in tasks %}
+    <div class="hrm-step">
+      <div class="flex gap center wrap" style="justify-content:space-between">
+        <b data-i18n="hrm.{{ ns }}.step.{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</b>
+        <span class="muted" style="font-size:13px">
+          {% if t.assignee_role %}<span data-i18n="hrm.rec.role.{{ t.assignee_role }}">{{ t.assignee_role|replace('_', ' ') }}</span>{% endif %}
+          {% if t.due_at %} · <span data-i18n="hrm.rec.f.due">Due</span> {{ t.due_at|lt }}{% endif %}
+        </span>
+      </div>
+      {% if t.id in my_ids %}
+      <form method="post" action="{{ action }}" class="hrm-step" style="padding:0;border:0">
+        {{ csrf() }}<input type="hidden" name="task_id" value="{{ t.id }}">
+        {% if caller %}{{ caller(t) }}{% endif %}
+        {% for k in t.sets %}
+        <label class="hrm-check"><input type="checkbox" name="{{ k }}" value="1">
+          <span data-i18n="hrm.flag.{{ k }}">{{ k|replace('_', ' ')|capitalize }}</span></label>
+        {% endfor %}
+        <textarea name="reason" rows="2" maxlength="1000" aria-label="Reason" data-i18n-ph="hrm.rec.f.reason_ph"
+                  placeholder="Comment (required to reject)"></textarea>
+        <div class="hrm-acts">
+          {% set lb = labels.get(t.step_key) %}
+          <button class="btn btn-primary btn-sm" name="decision" value="approve"
+                  data-i18n="{{ lb[0] if lb else ('hrm.rec.wf.approve' if t.kind == 'decision' else 'hrm.rec.wf.done') }}">{{ 'Approve' if t.kind == 'decision' else 'Mark done' }}</button>
+          {% if t.can_reject %}
+          <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="{{ lb[1] if lb else 'hrm.rec.wf.reject' }}">Reject</button>
+          {% endif %}
+        </div>
+      </form>
+      {% else %}
+      <span class="muted" style="font-size:13px" data-i18n="hrm.rec.wf.waiting">Waiting for the person responsible.</span>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="muted" data-i18n="hrm.rec.wf.none">No open step.</div>
+    {% endfor %}
+    {% if history %}
+    <details class="hrm-sec"><summary data-i18n="hrm.rec.wf.history">History</summary>
+      <ol class="hrm-hist">
+        {% for h in history %}
+        <li>{{ h.at|lt }} · <b>{{ (h.action or '')|replace('_', ' ') }}</b>
+          {% if h.from_step %}<span data-i18n="hrm.{{ ns }}.step.{{ h.from_step }}">{{ h.from_step|replace('_', ' ') }}</span>{% endif %}
+          {% if h.to_step and h.to_step != 'end' %} → <span data-i18n="hrm.{{ ns }}.step.{{ h.to_step }}">{{ h.to_step|replace('_', ' ') }}</span>{% endif %}
+          · {{ h.actor or '—' }}{% if h.reason %} — {{ h.reason }}{% endif %}</li>
+        {% endfor %}
+      </ol>
+    </details>
+    {% endif %}
+  </div>
+</div>
+{%- endmacro %}
+
+{#- DB text with its own translations (app.js swaps data-loc-* by the viewer's language) -#}
+{% macro loc(en, ar=None, tr=None) -%}
+<span data-loc-en="{{ en or '' }}" data-loc-ar="{{ ar or en or '' }}" data-loc-tr="{{ tr or en or '' }}">{{ en or '' }}</span>
+{%- endmacro %}
+
+{% macro empty(key, text) -%}
+<div class="muted" style="text-align:center;padding:18px" data-i18n="{{ key }}">{{ text }}</div>
+{%- endmacro %}

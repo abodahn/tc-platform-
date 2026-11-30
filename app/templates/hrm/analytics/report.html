@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% import "hrm/analytics/_m.html" as m with context %}
+{% block title %}{{ r.title }}{% endblock %}
+{% set back_parent = url_for('hrm_an.reports') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="hri">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.an.reports.title">HR reports</div>
+    <h1 data-i18n="hrm.an.r.{{ r.key }}">{{ r.title }}</h1>
+    <div class="sub"><span dir="ltr">{{ r.f_from }} → {{ r.f_to }}</span></div>
+  </div>
+  <div class="flex gap wrap no-print">
+    {% if can_export and r.rows %}<a class="btn btn-primary btn-sm" data-file-download href="{{ url_for('hrm_an.report_xlsx', key=r.key, **request.args) }}" data-i18n="hrm.an.export">Export to Excel</a>{% endif %}
+    <button type="button" class="btn btn-ghost btn-sm" onclick="window.print()" data-i18n="hrm.an.print">Print</button>
+  </div>
+</div>
+{{ m.filters(r.f_from, r.f_to, r.dept, depts) }}
+{% if r.note %}<p class="note mt-4" data-i18n="{{ r.note[0] }}">{{ r.note[1] }}</p>{% endif %}
+{% if r.kpis %}<div class="mt-4">{{ m.kpis(r.kpis) }}</div>{% endif %}
+{% if r.chart and r.rows %}
+<div class="panel mt-4"><div class="panel-pad">{{ m.chart('rc', 'bar', r.chart.labels, [{'label': T(r.chart.label[0]), 'data': r.chart.vals}]) }}</div></div>
+{% endif %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.an.rows">Rows</h3><span class="badge-count">{{ r.rows|length }}</span></div>
+  <div class="panel-pad">
+    {% if r.missing %}
+    <div class="muted" style="padding:12px 0" data-i18n="{{ r.note[0] if r.note else 'hrm.an.note.no_module' }}">{{ r.note[1] if r.note else 'Not available.' }}</div>
+    {% else %}
+    <table class="tbl tbl-stack">
+      <thead><tr>{% for k, i18n, en, kind in r.columns %}<th class="{{ 'num' if kind in ('int', 'dec', 'pct', 'money') }}" data-i18n="{{ i18n }}">{{ en }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for row in r.rows %}
+        <tr>{% for k, i18n, en, kind in r.columns %}<td class="{{ 'num' if kind in ('int', 'dec', 'pct', 'money') }}">{{ m.val(row[k], kind) }}</td>{% endfor %}</tr>
+      {% else %}
+        <tr><td colspan="{{ r.columns|length }}" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.an.empty">Nothing in this period.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
+</div>
+</div>
+{{ m.chart_js() }}
+{% endblock %}

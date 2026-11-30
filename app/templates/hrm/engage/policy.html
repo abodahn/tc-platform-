@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}Policy{% endblock %}
+{% set back_parent = url_for('hrm_engage.policies') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow"><span dir="ltr">{{ v.code }} · v{{ v.version }}</span>{% if v.category %} · {{ v.category }}{% endif %}</div>
+  <h1>{{ v.title }}</h1>
+  <div class="sub"><span data-i18n="hrm.eng.f.effective">Effective</span> {{ v.effective_date or '—' }}</div>
+</div></div>
+{% if not v.current %}<div class="panel panel-pad" style="margin-bottom:16px" data-i18n="hrm.eng.pol.superseded_note">This version has been replaced. Open the policy list for the current one.</div>{% endif %}
+<article class="panel"><div class="panel-pad">
+  {% if v.summary %}<p style="margin-top:0;font-weight:600" class="eng-body">{{ v.summary }}</p>{% endif %}
+  {% if v.body %}<div class="eng-body">{{ v.body }}</div>{% endif %}
+  {% if v.has_file %}<p class="mt-4"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_engage.policy_file', vid=v.id) }}" target="_blank" rel="noopener" data-i18n="hrm.eng.pol.open_pdf">Open the policy document (PDF)</a></p>{% endif %}
+</div></article>
+{% if v.requires_ack %}
+<div class="panel mt-4"><div class="panel-pad">
+  {% if v.acknowledged_at %}
+  <div class="flex gap center wrap">{{ eu.st('hrm.eng.st.', 'acked') }} <span><span data-i18n="hrm.eng.pol.acked_on">You confirmed on</span> {{ v.acknowledged_at|lt(16) }}</span></div>
+  {% elif v.current %}
+  <form method="post" action="{{ url_for('hrm_engage.policy_ack', vid=v.id) }}" class="eng-fields">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="channel" value="{{ 'easy' if request.cookies.get('hr_easy') == '1' else 'web' }}">
+    <label class="chk"><input type="checkbox" name="confirm" value="1" required>
+      <span data-i18n="hrm.eng.pol.ack_text">I have read and understood this policy and will follow it.</span></label>
+    <div class="acts"><button class="btn btn-primary" data-i18n="hrm.eng.pol.ack_btn">Confirm I have read it</button></div>
+    {% if v.due_date %}<div class="muted" style="font-size:14px"><span data-i18n="hrm.eng.pol.due">Due</span> {{ v.due_date }}</div>{% endif %}
+  </form>
+  {% endif %}
+</div></div>
+{% endif %}
+</div>
+{% endblock %}

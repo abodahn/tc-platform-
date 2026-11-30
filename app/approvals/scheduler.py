@@ -59,7 +59,27 @@ def _sweeps():
             ("weekly_digest", _lazy("digest", "maybe_send_weekly")),
             # queued / retryable market checks: drained in their own thread + lease,
             # so a slow web search never holds this pass
-            ("market_checks", _lazy("market_check", "kick")))
+            ("market_checks", _lazy("market_check", "kick")),
+            # --- HR lane A: effective-dated job changes + contract expiry / reminders ---
+            ("hrm_lifecycle", lambda: importlib.import_module("app.hrm.core.services").lifecycle_sweep()),
+            # --- lane B: HR daily attendance build (once per Cairo day; absences -> exceptions) ---
+            ("hrm_time_daily_build",
+             lambda: importlib.import_module("app.hrm.time.requests").run_daily_build()),
+            # ---- HR lane D: day-90 probation-form reminder (P1.4) ----
+            ("hrm_day90", lambda: importlib.import_module("app.hrm.onboard.services").remind_day90_sweep()),
+            # ---- HR lane J: sent / approved offers past valid_until -> expired ----
+            ("hrm_offer_expiry", lambda: importlib.import_module("app.hrm.recruit.extras_j").expire_offers_sweep()),
+            # ---- HR lane E: certificate expiry bells (30 days before + lapsed; once per key) ----
+            ("hrm_learn_certs", lambda: importlib.import_module("app.hrm.learn.services").cert_sweep()),
+            # ---- HR lane E: lifecycle milestone cases (probation / contract end: open, escalate) ----
+            ("hrm_perf_lc", lambda: importlib.import_module("app.hrm.perf.services").lc_sweep()),
+            # ---- HR lane G: ER appeal windows / answers overdue / hearings, safety + compliance actions, ethics ----
+            ("hrm_g_sweep", lambda: importlib.import_module("app.hrm.er.services").sweep()),
+            # ---- HR lane H: scheduled news, policy reminders, survey close, birthday / anniversary greetings ----
+            ("hrm_engage", lambda: importlib.import_module("app.hrm.engage.services").daily_sweep()),
+            # ---- HR lane I: dated HR settings changes take effect; passport-expiry warnings ----
+            ("hrm_adm_settings_due", lambda: importlib.import_module("app.hrm.admin.services").apply_due()),
+            ("hrm_trv_passports", lambda: importlib.import_module("app.hrm.travel.services").expiry_sweep()))
 
 
 def _stamp(dt):

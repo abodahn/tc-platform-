@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}New offer{% endblock %}
+{% set back_parent = url_for('hrm_recruit.offers') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.off.new">New offer</h1>
+  <div class="sub" data-i18n="hrm.rec.off.new_sub">Only for an application that passed the final interview. The offer checklist is created with it.</div>
+</div></div>
+{% if not apps %}<div class="panel"><div class="panel-pad">{{ m.empty('hrm.rec.off.no_apps', 'No application is waiting for an offer.') }}</div></div>
+{% else %}
+<form method="post" class="panel">{{ m.csrf() }}
+  <div class="panel-pad hrm-form">
+    <div class="field wide"><label for="app" data-i18n="hrm.rec.app.one">Application</label>
+      <select id="app" name="application_id" required>{% for a in apps %}<option value="{{ a.id }}" {{ 'selected' if a.id == sel }}>{{ a.ref }} · {{ a.full_name }} · {{ a.title_en }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="position" data-i18n="hrm.rec.f.position">Position</label><input id="position" name="position" maxlength="160" value="{{ form.get('position', '') }}"></div>
+    <div class="field"><label for="grade" data-i18n="hrm.rec.f.grade">Grade</label>
+      <select id="grade" name="grade_id"><option value=""></option>{% for g in grades %}<option value="{{ g.id }}">{{ g.name_en }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="etype" data-i18n="hrm.rec.f.employment_type">Employment type</label>
+      <select id="etype" name="employment_type">{% for e in etypes %}<option value="{{ e }}" data-i18n="hrm.rec.et.{{ e }}">{{ e|replace('_', ' ') }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="jd" data-i18n="hrm.rec.off.joining">Joining date</label><input id="jd" name="joining_date" type="date" value="{{ form.get('joining_date', '') }}" required></div>
+    <div class="field"><label for="pm" data-i18n="hrm.rec.off.probation">Probation (months)</label><input id="pm" name="probation_months" type="number" min="1" max="12" value="{{ form.get('probation_months', '3') }}"></div>
+    <div class="field"><label for="vu" data-i18n="hrm.rec.off.valid_until">Valid until</label><input id="vu" name="valid_until" type="date" value="{{ form.get('valid_until', '') }}"></div>
+    {% if can('hrm_pay_amounts_view') %}
+    <div class="field"><label for="bs" data-i18n="hrm.rec.off.basic">Basic salary</label><input id="bs" name="basic_salary" inputmode="decimal" value="{{ form.get('basic_salary', '') }}"></div>
+    <div class="field"><label for="al" data-i18n="hrm.rec.off.allowances">Allowances</label><input id="al" name="allowances" inputmode="decimal" value="{{ form.get('allowances', '') }}"></div>
+    <div class="field"><label for="bmin" data-i18n="hrm.rec.off.band_min">Grade band from</label><input id="bmin" name="band_min" inputmode="decimal" value="{{ form.get('band_min', '') }}"></div>
+    <div class="field"><label for="bmax" data-i18n="hrm.rec.off.band_max">Grade band to</label><input id="bmax" name="band_max" inputmode="decimal" value="{{ form.get('band_max', '') }}"></div>
+    {% else %}<div class="hrm-note wide" data-i18n="hrm.rec.off.pay_by_approver">The salary is filled in by an approver who may see pay.</div>{% endif %}
+    <div class="field wide"><label for="cond" data-i18n="hrm.rec.off.conditions">Conditions</label><textarea id="cond" name="conditions" maxlength="2000">{{ form.get('conditions', '') }}</textarea></div>
+  </div>
+  <div class="panel-pad"><button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.save">Save</button></div>
+</form>
+{% endif %}
+{% endblock %}

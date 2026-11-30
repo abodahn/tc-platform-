@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Talent pools{% endblock %}
+{% set back_parent = url_for('hrm_recruit.analytics') %}
+{% block head %}{{ m.style() }}
+<style>
+  .tp-search { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+  .tp-search .field { flex: 1 1 220px; margin: 0; }
+  .tp-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .tp-chips a { min-height: 32px; display: inline-flex; align-items: center; text-decoration: none; }
+  .tp-chips a.on { background: var(--tc-red); border-color: var(--tc-red); color: #fff; }
+  .tp-m { padding: 12px 0; border-bottom: 1px solid var(--line-2); display: flex; flex-direction: column; gap: 8px; }
+  .tp-m:last-child { border-bottom: 0; }
+  .tp-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+  .tp-row > a { min-height: 40px; display: inline-flex; align-items: center; min-width: 0; overflow-wrap: anywhere; }
+  .tp-forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+  .tp-forms form { display: flex; gap: 6px; align-items: center; min-width: 0; }
+  .tp-forms input, .tp-forms select { flex: 1 1 auto; min-width: 0; min-height: 40px; }
+</style>
+{% endblock %}
+{% block content %}
+{% set here = request.full_path.rstrip('?') %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.tab.pools">Talent pools</h1>
+  <div class="sub" data-i18n="hrm.rec.pool.sub">Groups of candidates to call back for future openings, for example people who were not selected this time.</div>
+</div></div>
+{{ m.rec_tabs('pools') }}
+
+<form method="get" action="{{ url_for('hrm_recruit.pools') }}" class="panel"><div class="panel-pad">
+  <div class="tp-search">
+    {% if pid %}<input type="hidden" name="pool" value="{{ pid }}">{% endif %}
+    <div class="field"><label for="tp_q" data-i18n="hrm.rec.pool.search">Search name, reference, phone or tag</label>
+      <input id="tp_q" name="q" type="search" maxlength="80" value="{{ q }}"></div>
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.pool.find">Find</button>
+    {% if q or tag %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_recruit.pools', pool=pid) if pid else url_for('hrm_recruit.pools') }}" data-i18n="hrm.rec.pool.clear">Clear</a>{% endif %}
+  </div>
+  {% if tags %}<div class="tp-chips" aria-label="Tags">
+    {% for t in tags %}<a class="tag {{ 'on' if t == tag }}" href="{{ url_for('hrm_recruit.pools', pool=pid, tag=t) if pid else url_for('hrm_recruit.pools', tag=t) }}">#{{ t }}</a>{% endfor %}
+  </div>{% endif %}
+</div></form>
+
+<div class="grid cols-2 mt-4">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.pool.list">Pools</h3></div>
+    <div class="panel-pad">
+      {% for p in rows %}
+      <a href="{{ url_for('hrm_recruit.pools', pool=p.id) }}" class="flex gap center wrap" style="justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line-2);min-height:40px;{{ 'font-weight:700' if p.id == pid }}">
+        <span>{{ p.name }}{% if p.category %} <span class="muted">· {{ p.category }}</span>{% endif %}</span><span class="badge-count">{{ p.members }}</span></a>
+      {% else %}{{ m.empty('hrm.rec.pool.empty', 'No pools yet.') }}{% endfor %}
+      {% if can('hrm_recruit_manage') %}
+      <form method="post" class="hrm-sec">{{ m.csrf() }}
+        <div class="hrm-form">
+          <div class="field"><label for="p_name" data-i18n="hrm.rec.f.name">Name</label><input id="p_name" name="name" maxlength="120" required></div>
+          <div class="field"><label for="p_code" data-i18n="hrm.rec.f.code">Code</label><input id="p_code" name="code" maxlength="30"></div>
+          <div class="field"><label for="p_cat" data-i18n="hrm.rec.f.category">Category</label><input id="p_cat" name="category" maxlength="60"></div>
+        </div>
+        <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.pool.add">Add pool</button></form>
+      {% endif %}
+    </div></div>
+  <div class="panel"><div class="panel-head"><h3>{% if q or tag %}<span data-i18n="hrm.rec.pool.results">Search results</span>{% else %}<span data-i18n="hrm.rec.pool.members">Members</span>{% endif %}</h3>
+    {% if members %}<span class="badge-count">{{ members|length }}</span>{% endif %}</div>
+    <div class="panel-pad">
+      {% if not (pid or q or tag) %}{{ m.empty('hrm.rec.pool.pick', 'Choose a pool to see its members.') }}{% else %}
+      {% for x in members %}
+      <div class="tp-m">
+        <div class="tp-row">
+          <a href="{{ url_for('hrm_recruit.candidate', cid=x.candidate_id) }}"><b>{{ x.ref }} · {{ x.full_name }}</b></a>
+          <span class="flex gap center wrap">{% if not pid %}<span class="tag">{{ x.pool_name }}</span>{% endif %}
+            {{ m.st(x.status) }}{% if x.consent_expiry %}<span class="tag" dir="ltr">{{ x.consent_expiry }}</span>{% endif %}</span>
+        </div>
+        {% if x.tag_list %}<div class="tp-chips" style="margin:0">{% for t in x.tag_list %}<span class="tag">#{{ t }}</span>{% endfor %}</div>{% endif %}
+        {% if can('hrm_recruit_manage') %}
+        <div class="tp-forms">
+          <form method="post" action="{{ url_for('hrm_recruit.pool_post', pid=x.pool_id, what='tags') }}">{{ m.csrf() }}
+            <input type="hidden" name="member_id" value="{{ x.id }}"><input type="hidden" name="next" value="{{ here }}">
+            <input name="tags" maxlength="320" value="{{ x.tag_list|join(', ') }}" aria-label="Tags" data-i18n-ph="hrm.rec.pool.tags_ph" placeholder="Tags, separated by commas">
+            <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.pool.save_tags">Save tags</button></form>
+          {% if x.status not in ('blacklisted', 'hired') %}
+          <form method="post" action="{{ url_for('hrm_recruit.pool_post', pid=x.pool_id, what='reengage') }}">{{ m.csrf() }}
+            <input type="hidden" name="member_id" value="{{ x.id }}"><input type="hidden" name="next" value="{{ here }}">
+            <select name="vacancy_id" required aria-label="Vacancy"><option value="" data-i18n="hrm.rec.pool.pick_vacancy">Open vacancy…</option>
+              {% for v in vacs %}<option value="{{ v.id }}">{{ v.ref }} · {{ v.title_en }}</option>{% endfor %}</select>
+            <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.pool.reengage" {{ 'disabled' if not vacs }}>Call back</button></form>
+          {% endif %}
+          <form method="post" action="{{ url_for('hrm_recruit.pool_post', pid=x.pool_id, what='remove') }}">{{ m.csrf() }}
+            <input type="hidden" name="member_id" value="{{ x.id }}"><input type="hidden" name="next" value="{{ here }}">
+            <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.remove">Remove</button></form>
+        </div>
+        {% endif %}
+      </div>
+      {% else %}{{ m.empty('hrm.rec.pool.no_members', 'Nobody in this pool yet.') }}{% endfor %}
+      {% if pid and can('hrm_recruit_manage') %}
+      <form method="post" action="{{ url_for('hrm_recruit.pool_post', pid=pid, what='add') }}" class="hrm-sec">{{ m.csrf() }}
+        <div class="field"><label for="m_cand" data-i18n="hrm.rec.f.candidate">Candidate</label>
+          <select id="m_cand" name="candidate_id" required><option value=""></option>
+            {% for k in cands %}<option value="{{ k.id }}">{{ k.ref }} · {{ k.full_name }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="m_tags" data-i18n="hrm.rec.pool.tags">Tags</label><input id="m_tags" name="tags" maxlength="320" data-i18n-ph="hrm.rec.pool.tags_ph" placeholder="Tags, separated by commas"></div>
+        <div class="field"><label for="m_exp" data-i18n="hrm.rec.pool.consent_expiry">Keep until</label><input id="m_exp" name="consent_expiry" type="date"></div>
+        <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.add">Add</button></form>
+      {% endif %}{% endif %}
+    </div></div>
+</div>
+{% endblock %}

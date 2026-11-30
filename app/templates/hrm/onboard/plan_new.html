@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Start a plan{% endblock %}
+{% set back_parent = url_for('hrm_onboard.plans') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.onb.eyebrow">Onboarding</div>
+  <h1 data-i18n="hrm.onb.plan.new">Start a plan</h1>
+  <div class="sub" data-i18n="hrm.onb.plan.new_sub">For an employee who did not come through an offer. Accepted offers start their plan automatically.</div>
+</div></div>
+<form method="post" class="panel">{{ m.csrf() }}
+  <div class="panel-pad hrm-form">
+    <div class="field wide"><label for="emp" data-i18n="hrm.onb.f.employee">Employee</label>
+      <select id="emp" name="employee_id" required><option value=""></option>
+        {% for e in emps %}<option value="{{ e.id }}" {{ 'selected' if form.get('employee_id') == e.id|string }}>{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="sd" data-i18n="hrm.onb.f.start">First day</label><input id="sd" name="start_date" type="date" value="{{ form.get('start_date', '') }}" required></div>
+    <div class="field"><label for="tpl" data-i18n="hrm.onb.f.template">Template</label>
+      <select id="tpl" name="template_id">{% for t in tpls %}<option value="{{ t.id }}" {{ 'selected' if t.is_default }}>{{ t.code }} · {{ t.name_en }}</option>{% endfor %}</select></div>
+    <div class="field"><span class="muted" style="font-size:13px" data-i18n="hrm.onb.plan.hm_line">The hiring manager is the employee's reporting-line manager (set on the employee file); without one, the manager's steps go to the HR manager.</span></div>
+  </div>
+  <div class="panel-pad"><button class="btn btn-primary btn-sm" data-i18n="hrm.onb.plan.new">Start a plan</button></div>
+</form>
+{% endblock %}

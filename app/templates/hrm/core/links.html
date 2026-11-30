@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Account links{% endblock %}
+{% set back_parent = url_for('hrm_core.employees') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.core.links.title">Account links</h1>
+  <div class="sub" data-i18n="hrm.core.links.sub">Connect user accounts to employee files. A link is only trusted once HR confirms it here; the code a user typed is a suggestion.</div>
+</div></div>
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.core.links.suggested">Suggested by employee code</h3><span class="badge-count">{{ suggestions|length }}</span></div>
+  <div class="panel-pad">
+    <table class="tbl tbl-stack">
+      <thead><tr><th data-i18n="hrm.core.acc.user">Account</th><th data-i18n="hrm.core.links.employee">Employee</th><th></th></tr></thead>
+      <tbody>
+      {% for s in suggestions %}
+        <tr><td><b dir="ltr">{{ s.username }}</b> {{ s.full_name or '' }}</td><td><a href="{{ url_for('hrm_core.employee', emp_id=s.emp_id) }}">{{ s.employee_code }} — {{ s.employee_name }}</a></td>
+          <td><form method="post" action="{{ url_for('hrm_core.employee_link', emp_id=s.emp_id) }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="user_id" value="{{ s.user_id }}">
+            <input type="hidden" name="next" value="{{ url_for('hrm_core.links') }}">
+            <button class="btn btn-primary btn-sm" data-i18n="hrm.core.links.confirm">Confirm link</button></form></td></tr>
+      {% else %}<tr><td colspan="3" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.links.none">No pending suggestions.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.core.links.accounts">All accounts</h3></div>
+  <div class="panel-pad">
+    <form method="get" class="flex gap wrap center">
+      <input name="q" value="{{ q }}" aria-label="Search" data-i18n-ph="hrm.core.acc.search_ph" placeholder="Search username or name" style="flex:1 1 220px">
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.c.search">Search</button></form>
+    <table class="tbl tbl-stack mt-4">
+      <thead><tr><th data-i18n="hrm.core.acc.user">Account</th><th data-i18n="hrm.core.links.typed">Typed code</th><th data-i18n="hrm.core.links.employee">Employee</th><th></th></tr></thead>
+      <tbody>
+      {% for u in users %}
+        <tr><td><b dir="ltr">{{ u.username }}</b> {{ u.full_name or '' }}</td><td dir="ltr">{{ u.typed_code or '—' }}</td>
+          <td>{% if u.emp_id %}<a href="{{ url_for('hrm_core.employee', emp_id=u.emp_id) }}">{{ u.employee_code }}</a>{% if u.hrm_link_verified %} <span class="tag" data-i18n="hrm.core.links.verified">Verified</span>{% endif %}{% else %}—{% endif %}</td>
+          <td>{% if u.emp_id %}<form method="post" action="{{ url_for('hrm_core.employee_link', emp_id=u.emp_id) }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="unlink">
+            <input type="hidden" name="next" value="{{ url_for('hrm_core.links', q=q) }}">
+            <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.acc.unlink">Unlink</button></form>{% endif %}</td></tr>
+      {% else %}<tr><td colspan="4" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.c.no_match">Nothing matches.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+</div>
+{% endblock %}

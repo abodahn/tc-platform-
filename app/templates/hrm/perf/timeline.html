@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% block title %}{{ emp.employee_name }} · lifecycle{% endblock %}
+{% set back_parent = url_for('hrm_perf.lifecycle') if can('hrm_perf_view') else url_for('hrm_perf.team') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+{% set known = ('active', 'superseded', 'expired', 'ended', 'in_review', 'rejected', 'approved', 'applied', 'in_progress', 'completed', 'cancelled', 'confirmed', 'dismissed', 'draft', 'closed', 'passed', 'extended', 'failed', 'open', 'self_review', 'manager_review', 'calibration', 'pending_signoff', 'shared', 'appealed') %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.perf.lc.eyebrow">Employee lifecycle</div>
+  <h1>{{ emp.employee_name }} <span class="muted" style="font-size:.6em">{{ emp.employee_code }}</span></h1>
+  <div class="sub">{{ emp.department or '' }}</div>
+</div></div>
+<div class="panel"><div class="panel-pad">
+  <ol class="hre-tl">
+    {% for e in events %}
+    <li><span class="d">{{ e.date }}</span>
+      <span><b data-i18n="hrm.perf.lc.k.{{ e.kind }}">{{ e.kind|replace('_', ' ') }}</b>
+        {% if e.url %}<a href="{{ e.url }}">{{ e.detail or '›' }}</a>{% else %}{{ e.detail }}{% endif %}
+        {% if e.status %} <span class="tag" {% if e.status in known %}data-i18n="hrm.perf.lc.s.{{ e.status }}"{% endif %}>{{ e.status|replace('_', ' ') }}</span>{% endif %}</span></li>
+    {% else %}<li>{{ m.empty('hrm.perf.lc.no_events', 'Nothing recorded yet.') }}</li>{% endfor %}
+  </ol>
+</div></div>
+</div>
+{% endblock %}

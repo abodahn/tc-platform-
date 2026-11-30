@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% import "hrm/comp/_f.html" as f with context %}
+{% block title %}Expense claim{% endblock %}
+{% set back_parent = url_for('hrm_expenses.mine') if own else url_for('hrm_expenses.queue') %}
+{% block head %}{{ f.head() }}{% endblock %}
+{% block content %}
+{% set draft = own and c.status == 'draft' %}
+{% set base_ep = 'hrm_expenses.my_claim' if own else 'hrm_expenses.claim' %}
+<div class="hf">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.exp.eyebrow">Expenses</div>
+    <h1><bdi>{{ c.ref }}</bdi> · {{ c.title }}</h1>
+    <div class="sub">{% if not own %}<bdi>{{ c.employee_code }}</bdi> · {{ c.emp_ar if lang == 'ar' and c.emp_ar else c.employee_name }} · {% endif %}{{ f.tag('hrm.exp.st.', c.status) }}</div>
+  </div>
+</div>
+
+<div class="hf-stack">
+<div class="hf-kpis">
+  <div class="k"><b>{{ money(c.total) }} <span class="muted" style="font-size:14px">{{ c.currency }}</span></b><span data-i18n="hrm.exp.c.total">Total</span></div>
+  <div class="k"><b>{{ c.lines|length }}</b><span data-i18n="hrm.exp.c.lines">Lines</span></div>
+  {% if c.submitted_at %}<div class="k"><b style="font-size:15px">{{ c.submitted_at|lt }}</b><span data-i18n="hrm.exp.c.submitted">Sent</span></div>{% endif %}
+  {% if c.approved_at %}<div class="k"><b style="font-size:15px">{{ c.approved_at|lt }}</b><span data-i18n="hrm.exp.c.approved">Approved</span></div>{% endif %}
+</div>
+{% if c.note %}<div class="muted">{{ c.note }}</div>{% endif %}
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.exp.c.lines">Lines</h3></div>
+  <div class="panel-pad">
+    {% if c.lines %}
+    <table class="tbl lv-cards hf-cards">
+      <thead><tr><th data-i18n="hrm.exp.c.category">Category</th><th data-i18n="hrm.exp.c.date">Date</th>
+        <th class="hf-num" data-i18n="hrm.exp.c.amount">Amount</th><th data-i18n="hrm.exp.c.receipt">Receipt</th>{% if draft %}<th></th>{% endif %}</tr></thead>
+      <tbody>{% for ln in c.lines %}<tr>
+        <td data-lv-primary><b>{{ ln.get('cat_' ~ lang) or ln.cat_en }}</b>{% if ln.description %} <span class="muted">· {{ ln.description }}</span>{% endif %}</td>
+        <td><bdi>{{ ln.incurred_date }}</bdi></td>
+        <td class="hf-num">{{ money(ln.amount) }}</td>
+        <td>{% if ln.receipt_id %}<a href="{{ url_for('hrm_expenses.receipt_file', cid=c.id, rid=ln.receipt_id) }}?view=1" target="_blank" rel="noopener"><bdi>{{ ln.receipt_name }}</bdi></a>
+          {% elif ln.receipt_required %}<span class="hf-bad" data-i18n="hrm.exp.c.receipt_missing">Receipt needed</span>{% else %}—{% endif %}
+          {% if draft and not ln.receipt_id %}
+          <form class="hf-inline" method="post" enctype="multipart/form-data" style="margin-top:6px" action="{{ url_for('hrm_expenses.line_receipt', cid=c.id, lid=ln.id) }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="file" name="receipt" required accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" aria-label="Receipt">
+            <button class="btn btn-ghost" data-i18n="hrm.exp.c.attach">Attach</button>
+          </form>{% endif %}</td>
+        {% if draft %}<td><form method="post" action="{{ url_for('hrm_expenses.line_remove', cid=c.id, lid=ln.id) }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-ghost" data-i18n="hrm.exp.c.remove">Remove</button></form></td>{% endif %}
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.exp.c.no_lines">No lines yet.</div>{% endif %}
+
+    {% if draft %}
+    <h4 style="margin:18px 0 8px" data-i18n="hrm.exp.c.add_line">Add an expense</h4>
+    <form class="hf-form" method="post" enctype="multipart/form-data" action="{{ url_for('hrm_expenses.line_add', cid=c.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field"><span data-i18n="hrm.exp.c.category">Category</span>
+        <select name="category_id" required>{% for k in cats %}<option value="{{ k.id }}">{{ f.oname(k) }}{% if k.limit_status == 'active' and k.line_limit %} (≤ {{ k.line_limit }}){% endif %}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.exp.c.date">Date</span><input type="date" name="incurred_date" required max="{{ today }}" value="{{ today }}"></label>
+      <label class="field"><span data-i18n="hrm.exp.c.amount_egp">Amount (EGP)</span><input name="amount" inputmode="decimal" required></label>
+      <label class="field"><span data-i18n="hrm.exp.c.description">Description</span><input name="description" maxlength="200"></label>
+      <label class="field wide"><span data-i18n="hrm.exp.c.receipt_help">Receipt: PDF, PNG or JPEG, up to 5 MB</span>
+        <input type="file" name="receipt" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"></label>
+      <button class="btn btn-primary" data-i18n="hrm.exp.c.add">Add line</button>
+    </form>
+    {% if cats|selectattr('limit_status', 'equalto', 'blocked')|list %}<div class="hf-note" style="margin-top:12px" data-i18n="hrm.exp.c.limits_blocked">Some category limits are not set yet: they need HR / Finance confirmation, so no limit is applied to those lines.</div>{% endif %}
+    {% endif %}
+  </div>
+</div>
+
+{% if own %}
+<div class="hf-acts">
+  {% if c.status == 'draft' %}
+  <form method="post" action="{{ url_for('hrm_expenses.my_verb', cid=c.id, verb='submit') }}" style="flex:1 1 200px;display:flex">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-primary" style="flex:1" data-i18n="hrm.exp.c.submit">Send for approval</button></form>
+  <form method="post" action="{{ url_for('hrm_expenses.my_verb', cid=c.id, verb='delete') }}" style="flex:1 1 140px;display:flex">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-ghost" style="flex:1" data-i18n="hrm.exp.c.delete">Delete draft</button></form>
+  {% elif c.status == 'submitted' %}
+  <form method="post" action="{{ url_for('hrm_expenses.my_verb', cid=c.id, verb='withdraw') }}" style="flex:1 1 200px;display:flex">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-ghost" style="flex:1" data-i18n="hrm.exp.c.withdraw">Take back to edit</button></form>
+  {% elif c.status == 'rejected' %}
+  <form method="post" action="{{ url_for('hrm_expenses.my_verb', cid=c.id, verb='copy') }}" style="flex:1 1 200px;display:flex">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-primary" style="flex:1" data-i18n="hrm.exp.c.copy">Copy into a new draft</button></form>
+  {% endif %}
+</div>
+{% endif %}
+
+{{ f.wf(panel, 'hrm_expenses.claim_act', 'hrm.exp.step.', {'cid': c.id}) }}
+
+{% if c.status in ('approved', 'to_payroll', 'paid') %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.exp.pay.title">Payment</h3></div>
+  <div class="panel-pad">
+    {% if c.status == 'approved' %}
+    <div class="muted" data-i18n="hrm.exp.pay.waiting">Approved. Waiting for Finance to pay it through payroll or directly.</div>
+    {% elif c.status == 'to_payroll' %}
+    <div><span data-i18n="hrm.exp.pay.in_payroll">Added to payroll for</span> <bdi>{{ c.pay_period }}</bdi> <span class="muted" data-i18n="hrm.exp.pay.in_payroll_help">(paid when that payroll is locked)</span></div>
+    {% else %}
+    <div><span data-i18n="hrm.exp.pay.paid">Paid</span> · {{ c.paid_at|lt }}{% if c.pay_method == 'payroll' %} · <span data-i18n="hrm.exp.pay.via_payroll">through payroll</span> <bdi>{{ c.pay_period }}</bdi>{% else %} · <span data-i18n="hrm.exp.pay.direct">directly</span>{% endif %}</div>
+    {% endif %}
+    {% if c.pay_note %}<div class="muted" style="margin-top:6px">{{ c.pay_note }}</div>{% endif %}
+    {% if can_settle and c.status == 'approved' %}
+    <div class="hf-stack" style="margin-top:12px">
+      <form class="hf-inline" method="post" action="{{ url_for('hrm_expenses.settle', cid=c.id, verb='payroll') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        {% if periods %}<select name="period" required aria-label="Payroll period">{% for p in periods %}<option>{{ p }}</option>{% endfor %}</select>
+        {% else %}<input name="period" required pattern="\d{4}-\d{2}" placeholder="YYYY-MM" aria-label="Payroll period">{% endif %}
+        <button class="btn btn-primary" data-i18n="hrm.exp.pay.to_payroll">Add to payroll</button>
+      </form>
+      <div class="sub" data-i18n="hrm.exp.pay.to_payroll_help">Creates a payroll adjustment for a second person to check, like any other payroll change.</div>
+      <form class="hf-inline" method="post" action="{{ url_for('hrm_expenses.settle', cid=c.id, verb='paid') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input name="note" maxlength="200" aria-label="Payment note" data-i18n-ph="hrm.exp.pay.note_ph" placeholder="Payment reference (optional)">
+        <button class="btn btn-ghost" data-i18n="hrm.exp.pay.mark_paid">Mark paid directly</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+</div>
+</div>
+{% endblock %}

@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}New requisition{% endblock %}
+{% set back_parent = url_for('hrm_recruit.requisitions') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.rec.eyebrow">Recruitment</div>
+  <h1 data-i18n="hrm.rec.req.new">New requisition</h1>
+  <div class="sub" data-i18n="hrm.rec.req.new_sub">Recruitment checks it against the approved manpower plan. Inside the plan and budget it is approved at once; otherwise you will be asked for a justification.</div>
+</div></div>
+<form method="post" class="panel">{{ m.csrf() }}
+  <div class="panel-pad hrm-form">
+    <div class="field"><label for="dept_id" data-i18n="hrm.rec.f.department">Department</label>
+      <select id="dept_id" name="dept_id" required><option value=""></option>
+        {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if form.get('dept_id') == d.id|string }}>{{ d.name_en }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="job_id" data-i18n="hrm.rec.f.job">Job</label>
+      <select id="job_id" name="job_id"><option value=""></option>
+        {% for j in jobs %}<option value="{{ j.id }}" {{ 'selected' if form.get('job_id') == j.id|string }}>{{ j.name_en }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="title" data-i18n="hrm.rec.f.position">Position</label>
+      <input id="title" name="title" maxlength="160" value="{{ form.get('title', '') }}"></div>
+    <div class="field"><label for="headcount" data-i18n="hrm.rec.f.headcount">Headcount</label>
+      <input id="headcount" name="headcount" type="number" min="1" max="500" value="{{ form.get('headcount', '1') }}" required></div>
+    <div class="field"><label for="employment_type" data-i18n="hrm.rec.f.employment_type">Employment type</label>
+      <select id="employment_type" name="employment_type">
+        {% for e in etypes %}<option value="{{ e }}" {{ 'selected' if form.get('employment_type') == e }} data-i18n="hrm.rec.et.{{ e }}">{{ e|replace('_', ' ') }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="priority" data-i18n="hrm.rec.f.priority">Priority</label>
+      <select id="priority" name="priority">
+        {% for p in priorities %}<option value="{{ p }}" {{ 'selected' if (form.get('priority') or 'normal') == p }} data-i18n="hrm.rec.pr.{{ p }}">{{ p }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="budget_status" data-i18n="hrm.rec.f.budget">Budget</label>
+      <select id="budget_status" name="budget_status">
+        {% for b in budget %}<option value="{{ b }}" {{ 'selected' if (form.get('budget_status') or 'pending') == b }} data-i18n="hrm.rec.bu.{{ b }}">{{ b }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="target_date" data-i18n="hrm.rec.f.target_date">Needed by</label>
+      <input id="target_date" name="target_date" type="date" value="{{ form.get('target_date', '') }}"></div>
+    <div class="field"><label for="shift" data-i18n="hrm.rec.f.shift">Shift</label>
+      <input id="shift" name="shift" maxlength="60" value="{{ form.get('shift', '') }}"></div>
+    <div class="field"><label for="contract_type" data-i18n="hrm.rec.f.contract_type">Contract</label>
+      <input id="contract_type" name="contract_type" maxlength="60" value="{{ form.get('contract_type', '') }}"></div>
+    <label class="hrm-check"><input type="checkbox" name="is_replacement" value="1" {{ 'checked' if form.get('is_replacement') }}>
+      <span data-i18n="hrm.rec.f.replacement">Replacement for a leaver</span></label>
+    {% if form.get('replaced_employee_id') %}<input type="hidden" name="replaced_employee_id" value="{{ form.get('replaced_employee_id') }}">
+    <p class="muted wide" style="font-size:14px;margin:0"><span data-i18n="hrm.rec.team.replacing">Replacing a member of your team</span>
+      {% if replaced %}: <b>{{ replaced.employee_code }} · {{ replaced.employee_name }}</b>{% endif %}</p>{% endif %}
+    {% if can('hrm_pay_amounts_view') %}
+    <div class="field"><label for="salary_min" data-i18n="hrm.rec.f.salary_min">Salary from</label>
+      <input id="salary_min" name="salary_min" inputmode="decimal" value="{{ form.get('salary_min', '') }}"></div>
+    <div class="field"><label for="salary_max" data-i18n="hrm.rec.f.salary_max">Salary to</label>
+      <input id="salary_max" name="salary_max" inputmode="decimal" value="{{ form.get('salary_max', '') }}"></div>
+    {% endif %}
+    <div class="field wide"><label for="reason" data-i18n="hrm.rec.f.req_reason">Why the role is needed</label>
+      <textarea id="reason" name="reason" maxlength="2000">{{ form.get('reason', '') }}</textarea></div>
+    <div class="field wide"><label for="justification" data-i18n="hrm.rec.f.justification">Justification (if outside the plan)</label>
+      <textarea id="justification" name="justification" maxlength="2000">{{ form.get('justification', '') }}</textarea></div>
+  </div>
+  <div class="panel-pad hrm-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.submit">Submit</button>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_recruit.requisitions') }}" data-i18n="hrm.rec.f.cancel">Cancel</a></div>
+</form>
+{% endblock %}

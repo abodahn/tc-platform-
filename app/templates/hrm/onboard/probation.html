@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Day-90 review{% endblock %}
+{% set back_parent = url_for('hrm_onboard.console') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.onb.eyebrow">Onboarding</div>
+  <h1 data-i18n="hrm.onb.tab.probation">Day-90 review</h1>
+  <div class="sub" data-i18n="hrm.onb.prob.sub">In the last week before day 90 recruitment sends the probation evaluation form (a case in the probation module). The hiring manager decides; a "no" goes to a 360 review, the employee's appeal, then confirmation or a written termination.</div>
+</div></div>
+{{ m.onb_tabs('probation') }}
+<div class="panel">
+  <table class="tbl" data-lv-key="hrm-d90">
+    <thead><tr><th data-i18n="hrm.onb.f.employee">Employee</th><th data-i18n="hrm.onb.f.day90">Day 90</th>
+      <th data-i18n="hrm.onb.f.probation_case">Probation evaluation</th><th data-i18n="hrm.onb.f.now">Current step</th><th data-i18n="hrm.onb.f.outcome">Outcome</th></tr></thead>
+    <tbody>{% for p in rows %}
+      <tr data-lv-href="{{ url_for('hrm_onboard.plan', pid=p.id) }}">
+        <td data-lv-primary><a href="{{ url_for('hrm_onboard.plan', pid=p.id) }}">{{ p.employee_name }}</a> <span class="muted">{{ p.employee_code }}</span></td>
+        <td>{{ p.day90_date }}{% if p.status == 'active' and p.day90_date < today %} <span class="tag hrm-bad" data-i18n="hrm.onb.f.overdue">Overdue</span>{% endif %}</td>
+        <td>{% if p.probation_case_id %}{% if can('prob_view') %}<a href="{{ url_for('probation.case_detail', case_id=p.probation_case_id) }}">#{{ p.probation_case_id }}</a>{% else %}#{{ p.probation_case_id }}{% endif %}
+          {% else %}<span class="tag" data-i18n="hrm.onb.con.form_due">Form not sent</span>{% endif %}</td>
+        <td data-i18n="hrm.onb.step.{{ p.current_step or 'end' }}">{{ (p.current_step or 'end')|replace('_', ' ') }}</td>
+        <td>{% if p.outcome %}{{ m.st(p.outcome, 'onb') }}{% else %}—{% endif %}</td></tr>
+    {% else %}<tr><td colspan="5">{{ m.empty('hrm.onb.con.none_day90', 'No probation decision is due this week.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% endblock %}

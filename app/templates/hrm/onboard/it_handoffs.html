@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}IT hand-offs{% endblock %}
+{% set back_parent = url_for('hrm_onboard.console') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.onb.eyebrow">Onboarding</div>
+  <h1 data-i18n="hrm.onb.it.list_title">IT equipment for new joiners</h1>
+  <div class="sub" data-i18n="hrm.onb.it.list_sub">What HR asked IT to prepare. Mark a line done when the equipment and accounts are ready; open an IT ticket yourself if you need one.</div>
+</div></div>
+{{ m.onb_tabs('it') }}
+<form method="get" class="hrm-acts" style="margin-bottom:12px">
+  <div class="field" style="margin:0;min-width:160px"><label for="st" class="sr-only" data-i18n="hrm.rec.f.status">Status</label>
+    <select id="st" name="status"><option value="" data-i18n="hrm.rec.f.all">All</option>
+      {% for s in ('open', 'done') %}<option value="{{ s }}" {{ 'selected' if status == s }} data-i18n="hrm.onb.it.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.show">Show</button>
+</form>
+<div class="panel">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.onb.it.joiner">New joiner</th><th data-i18n="hrm.onb.it.items">What IT should prepare</th>
+      <th data-i18n="hrm.onb.it.needed_by">Needed by</th><th data-i18n="hrm.rec.f.status">Status</th><th></th></tr></thead>
+    <tbody>
+    {% for h in rows %}
+    <tr><td data-label="#"><a href="{{ url_for('hrm_onboard.plan', pid=h.plan_id) }}">{{ h.employee_code }}</a> · {{ h.employee_name }}</td>
+      <td data-label="Items" style="white-space:pre-line">{{ h.items }}{% if h.done_note %}<div class="muted">{{ h.done_note }}</div>{% endif %}</td>
+      <td data-label="Needed by">{{ h.needed_by or '—' }}</td>
+      <td data-label="Status">{{ m.st(h.status, 'onb.it') }}{% if h.done_at %}<div class="muted">{{ h.done_by }} · {{ h.done_at|lt }}</div>{% endif %}</td>
+      <td>{% if h.status == 'open' and can('hrm_onboard_manage') %}
+        <form method="post" action="{{ url_for('hrm_onboard.it_handoff_done', hid=h.id) }}" class="hrm-acts">{{ m.csrf() }}
+          <input name="note" maxlength="300" aria-label="Note" data-i18n-ph="hrm.onb.it.done_ph" placeholder="Asset tag / account">
+          <button class="btn btn-primary btn-sm" data-i18n="hrm.onb.it.done">Ready</button></form>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="5">{{ m.empty('hrm.onb.it.none_list', 'Nothing waiting for IT.') }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

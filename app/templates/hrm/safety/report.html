@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Report a safety issue{% endblock %}
+{% set back_parent = url_for('hrm_safety.mine') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.safe.eyebrow">Health and safety</div>
+  <h1 data-i18n="hrm.safe.nav.report">Report a safety issue</h1>
+  <div class="sub" data-i18n="hrm.safe.report.sub">Injuries, near misses and unsafe conditions. Reporting a near miss prevents the next injury.</div>
+</div></div>
+<form method="post" class="panel panel-pad">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="grid cols-2">
+    <div class="field"><label for="kind" data-i18n="hrm.safe.f.kind">What happened</label><select id="kind" name="kind">
+      {% for k in kinds %}<option value="{{ k }}" {{ 'selected' if form.kind == k }} data-i18n="hrm.safe.k.{{ k }}">{{ k|replace('_', ' ') }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="severity" data-i18n="hrm.safe.f.severity">How serious</label><select id="severity" name="severity">
+      {% for s in severities %}<option value="{{ s }}" {{ 'selected' if form.severity == s }} data-i18n="hrm.safe.sev.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="occurred_on" data-i18n="hrm.safe.f.date">Date</label><input id="occurred_on" name="occurred_on" type="date" max="{{ today }}" value="{{ form.occurred_on or today }}"></div>
+    <div class="field"><label for="occurred_time" data-i18n="hrm.safe.f.time">Time (optional)</label><input id="occurred_time" name="occurred_time" type="time" value="{{ form.occurred_time }}"></div>
+    <div class="field"><label for="location" data-i18n="hrm.safe.f.location">Where (line, machine, area)</label><input id="location" name="location" maxlength="300" value="{{ form.location }}"></div>
+    <label class="chk"><input type="checkbox" name="i_was_injured" value="1" {{ 'checked' if form.i_was_injured }}> <span data-i18n="hrm.safe.f.me_injured">I was the person injured</span></label>
+  </div>
+  <div class="field mt-4"><label for="summary" data-i18n="hrm.safe.f.summary">Describe what happened</label><textarea id="summary" name="summary" rows="5" maxlength="2000" required>{{ form.summary }}</textarea></div>
+  <div class="field mt-4"><label for="immediate_action" data-i18n="hrm.safe.f.immediate">What was done straight away (optional)</label><textarea id="immediate_action" name="immediate_action" rows="2" maxlength="1000">{{ form.immediate_action }}</textarea></div>
+  <div class="mt-4"><button class="btn btn-primary" data-i18n="hrm.safe.report.send">Send the report</button></div>
+</form>
+</div>
+{% endblock %}

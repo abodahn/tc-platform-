@@ -1,0 +1,29 @@
+{#- course fields; c = the course or None -#}
+<div class="hre-form">
+  <div class="field"><label for="c_code" data-i18n="hrm.learn.f.code">Code</label><input id="c_code" name="code" required maxlength="30" value="{{ c.code if c else '' }}"></div>
+  <div class="field"><label for="c_cat" data-i18n="hrm.learn.f.category">Category</label>
+    <select id="c_cat" name="category">{% for k in cats %}<option value="{{ k }}" {{ 'selected' if c and c.category == k }} data-i18n="hrm.learn.cat.{{ k }}">{{ k }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="c_mode" data-i18n="hrm.learn.f.mode">Delivery</label>
+    <select id="c_mode" name="delivery_mode">{% for k in modes %}<option value="{{ k }}" {{ 'selected' if c and c.delivery_mode == k }} data-i18n="hrm.learn.mode.{{ k }}">{{ k }}</option>{% endfor %}</select></div>
+  <div class="field wide"><label for="c_ten" data-i18n="hrm.learn.f.title_en">Title (English)</label><input id="c_ten" name="title_en" required maxlength="200" value="{{ c.title_en if c else '' }}"></div>
+  <div class="field"><label for="c_tar" data-i18n="hrm.learn.f.title_ar">Title (Arabic)</label><input id="c_tar" name="title_ar" dir="rtl" maxlength="200" value="{{ (c.title_ar or '') if c else '' }}"></div>
+  <div class="field"><label for="c_ttr" data-i18n="hrm.learn.f.title_tr">Title (Turkish)</label><input id="c_ttr" name="title_tr" maxlength="200" value="{{ (c.title_tr or '') if c else '' }}"></div>
+  <div class="field wide"><label for="c_desc" data-i18n="hrm.learn.f.description">Description</label><textarea id="c_desc" name="description" maxlength="4000">{{ (c.description or '') if c else '' }}</textarea></div>
+  <div class="field"><label for="c_prov" data-i18n="hrm.learn.f.provider">Provider</label><input id="c_prov" name="provider" maxlength="200" value="{{ (c.provider or '') if c else '' }}"></div>
+  <div class="field"><label for="c_url" data-i18n="hrm.learn.f.url">Link (online courses)</label><input id="c_url" name="url" type="url" maxlength="500" value="{{ (c.url or '') if c else '' }}"></div>
+  <div class="field"><label for="c_hrs" data-i18n="hrm.learn.f.hours">Duration (hours)</label><input id="c_hrs" name="duration_hours" inputmode="decimal" value="{{ (c.duration_hours or '') if c else '' }}"></div>
+  <div class="field"><label for="c_lang" data-i18n="hrm.learn.f.language">Language</label><input id="c_lang" name="language" maxlength="20" value="{{ (c.language or '') if c else '' }}"></div>
+  <div class="field"><label for="c_pass" data-i18n="hrm.learn.f.pass_score">Pass score (0–100)</label><input id="c_pass" name="pass_score" inputmode="numeric" value="{{ c.pass_score if c and c.pass_score is not none else '' }}"></div>
+  <div class="field"><label for="c_valid" data-i18n="hrm.learn.f.valid_months">Certificate valid (months)</label><input id="c_valid" name="cert_valid_months" inputmode="numeric" value="{{ c.cert_valid_months if c and c.cert_valid_months is not none else '' }}"></div>
+  {% if can('hrm_learn_manage') %}
+  <div class="field"><label for="c_cost" data-i18n="hrm.learn.f.cost">Cost per person</label><input id="c_cost" name="cost" inputmode="decimal" value="{{ (c.cost or '') if c else '' }}"></div>
+  <div class="field"><label for="c_cur" data-i18n="hrm.learn.f.currency">Currency</label><input id="c_cur" name="currency" maxlength="3" value="{{ (c.currency or 'EGP') if c else 'EGP' }}"></div>
+  {% endif %}
+  <div class="field"><label for="c_sk" data-i18n="hrm.learn.f.skill">Skill it builds</label>
+    <select id="c_sk" name="skill_id"><option value="">—</option>{% for k in skills %}<option value="{{ k.id }}" {{ 'selected' if c and c.skill_id == k.id }}>{{ k.code }} · {{ m.tx(k) }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="c_skl" data-i18n="hrm.learn.f.skill_level">Skill level reached (1–5)</label><input id="c_skl" name="skill_level" inputmode="numeric" value="{{ (c.skill_level or '') if c else '' }}"></div>
+  <label class="hre-chk"><input type="checkbox" name="mandatory" value="1" {{ 'checked' if c and c.mandatory }}><span data-i18n="hrm.learn.f.mandatory">Mandatory (only HR records completion)</span></label>
+  <label class="hre-chk"><input type="checkbox" name="requires_approval" value="1" {{ 'checked' if not c or c.requires_approval }}><span data-i18n="hrm.learn.f.requires_approval">A request needs manager approval</span></label>
+  {% if c %}<div class="field"><label for="c_act" data-i18n="hrm.learn.f.status">Status</label>
+    <select id="c_act" name="active"><option value="1" data-i18n="hrm.learn.st.active">active</option><option value="0" {{ 'selected' if not c.active }} data-i18n="hrm.learn.st.inactive">inactive</option></select></div>{% endif %}
+</div>

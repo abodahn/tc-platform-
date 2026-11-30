@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% block title %}Appraisal templates{% endblock %}
+{% set back_parent = url_for('hrm_perf.overview') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.perf.eyebrow">Performance</div>
+  <h1 data-i18n="hrm.perf.tab.templates">Templates</h1>
+  <div class="sub" data-i18n="hrm.perf.tpl.sub">What a review rates: weighted criteria from the competency library, and how much the goals count.</div>
+</div></div>
+{{ m.perf_tabs('templates') }}
+<div class="panel"><div class="panel-pad">
+  {% for t in rows %}
+  <a class="hre-row" style="grid-template-columns:1fr auto auto;text-decoration:none;color:inherit;min-height:40px" href="{{ url_for('hrm_perf.template', tid=t.id) }}">
+    <span class="t">{{ m.tx(t) }}<small><span data-i18n="hrm.perf.f.goals_weight">Goals weight</span> {{ t.goals_weight }}% · <span data-i18n="hrm.perf.tpl.n_criteria">Criteria</span> {{ t.criteria|length }}</small></span>
+    <span class="tag {{ 'hre-bad' if t.criteria and t.weight_total != 100 }}">{{ t.weight_total }}%</span>
+    {% if t.active %}<span class="tag" data-i18n="hrm.perf.st.active">active</span>{% else %}<span class="tag" data-i18n="hrm.perf.st.inactive">inactive</span>{% endif %}
+  </a>
+  {% else %}{{ m.empty('hrm.perf.tpl.empty', 'No template yet.') }}{% endfor %}
+</div></div>
+{% if can('hrm_perf_manage') %}
+<form class="panel hre-sec" method="post">{{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.perf.tpl.new">New template</h3></div>
+  <div class="panel-pad"><div class="hre-form">
+    <div class="field"><label for="t_en" data-i18n="hrm.perf.f.name_en">Name (English)</label><input id="t_en" name="name_en" required maxlength="120"></div>
+    <div class="field"><label for="t_ar" data-i18n="hrm.perf.f.name_ar">Name (Arabic)</label><input id="t_ar" name="name_ar" dir="rtl" maxlength="120"></div>
+    <div class="field"><label for="t_tr" data-i18n="hrm.perf.f.name_tr">Name (Turkish)</label><input id="t_tr" name="name_tr" maxlength="120"></div>
+    <div class="field"><label for="t_gw" data-i18n="hrm.perf.f.goals_weight">Goals weight</label><input id="t_gw" name="goals_weight" inputmode="decimal" value="60" required></div>
+  </div>
+  <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.tpl.create">Create template</button></div></div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

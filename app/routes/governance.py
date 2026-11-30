@@ -148,7 +148,18 @@ MODULE_PREFIXES = [
     ("cost_", "Costing"), ("plm_", "PLM"), ("cut_", "Cut room"),
     ("mes_", "Shop floor"), ("wsh_", "Wash"), ("qc_", "Quality"),
     ("cmp_", "Compliance"),
+    ("hrm_core_", "HR · Employee records"), ("hrm_time_", "HR · Time & leave"),
+    ("hrm_payroll_", "HR · Payroll"), ("hrm_recruit_", "HR · Recruitment"),
+    ("hrm_onboard_", "HR · Onboarding"), ("hrm_changes_", "HR · Job changes"),
+    ("hrm_exit_", "HR · End of service"),
+    ("hrm_perf_", "HR · Performance"), ("hrm_learn_", "HR · Learning"),   # lane E
+    # ---- HR lane G ----
+    ("hrm_er_", "HR · Employee relations"), ("hrm_safety_", "HR · Safety"),
+    ("hrm_cmpl_", "HR · Compliance audits"), ("hrm_ethics_", "HR · Ethics"),
+    # ---- end lane G ----
+    ("hrm_", "HR · General"),
 ]
+MODULE_PREFIXES.insert(-1, ("hrm_engage_", "HR · Communication"))   # HR lane H (before the hrm_ catch-all)
 
 # The convention the platform actually follows.
 CANONICAL_SUFFIX = {"view": "view", "manage": "change",
@@ -165,6 +176,7 @@ SUFFIX_EXCEPTIONS = {
     "initiate_password_reset": "change",
     "reject": "approve", "hr_review": "approve",
     "reports": "view", "view_security_audit": "view",
+    "sensitive_view": "view", "pay_amounts_view": "view", "data_export": "view", "self": "view",
 }
 
 

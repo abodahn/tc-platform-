@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% import "hrm/comp/_f.html" as f with context %}
+{% block title %}Salary bands{% endblock %}
+{% set back_parent = url_for('hrm_comp.cycles') %}
+{% block head %}{{ f.head() }}{% endblock %}
+{% block content %}
+<div class="hf">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.comp.eyebrow">Compensation</div>
+    <h1 data-i18n="hrm.comp.bands.title">Salary bands</h1>
+    <div class="sub" data-i18n="hrm.comp.bands.sub">Monthly basic range per grade, dated. Bands guide proposals and show where each person sits (compa-ratio = basic ÷ midpoint); they are HR's own figures and are not enforced.</div>
+  </div>
+</div>
+<nav class="hf-tabs" aria-label="Compensation">
+  <a href="{{ url_for('hrm_comp.cycles') }}" data-i18n="hrm.comp.nav.cycles">Merit cycles</a>
+  <a href="{{ url_for('hrm_comp.bands') }}" aria-current="page" data-i18n="hrm.comp.nav.bands">Salary bands</a>
+</nav>
+
+<div class="hf-stack">
+{% if not show_amounts %}<div class="hf-note" data-i18n="hrm.comp.amounts_hidden">Amounts are hidden: you need the "see salary &amp; payroll amounts" permission.</div>{% endif %}
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.bands.by_grade">Grades today</h3></div>
+  <div class="panel-pad">
+    {% if grades %}
+    <table class="tbl lv-cards hf-cards">
+      <thead><tr><th data-i18n="hrm.comp.c.grade">Grade</th><th class="hf-num" data-i18n="hrm.comp.c.min">Minimum</th>
+        <th class="hf-num" data-i18n="hrm.comp.c.mid">Midpoint</th><th class="hf-num" data-i18n="hrm.comp.c.max">Maximum</th>
+        <th class="hf-num" data-i18n="hrm.comp.c.people">People</th><th data-i18n="hrm.comp.c.position">Below / in / above</th>
+        <th class="hf-num" data-i18n="hrm.comp.c.avg_compa">Average compa-ratio</th></tr></thead>
+      <tbody>{% for g in grades %}{% set b = current[g.id] %}{% set st = stats.get(g.id) %}<tr>
+        <td data-lv-primary><b>{{ f.oname(g) }}</b>{% if b %} <span class="muted">· <span data-i18n="hrm.comp.c.from">from</span> <bdi>{{ b.effective_from }}</bdi></span>{% endif %}</td>
+        <td class="hf-num">{{ money(b.band_min) if b else '—' }}</td>
+        <td class="hf-num">{{ money(b.band_mid) if b and b.band_mid else '—' }}</td>
+        <td class="hf-num">{{ money(b.band_max) if b else '—' }}</td>
+        <td class="hf-num">{{ st.n if st else (0 if show_amounts else '—') }}</td>
+        <td>{% if st %}<bdi>{{ st['below'] }} / {{ st['in'] }} / {{ st['above'] }}</bdi>{% if st.no_band %} <span class="muted">(+{{ st.no_band }} <span data-i18n="hrm.comp.flag.no_band">No band</span>)</span>{% endif %}{% else %}—{% endif %}</td>
+        <td class="hf-num">{{ st.avg_cr if st and st.avg_cr else '—' }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.comp.bands.no_grades">No grades yet. Add them in HR settings → organisation.</div>{% endif %}
+  </div>
+</div>
+
+{% if can_manage and grades %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.bands.new">New band version</h3></div>
+  <div class="panel-pad">
+    <form class="hf-form" method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field"><span data-i18n="hrm.comp.c.grade">Grade</span>
+        <select name="grade_id" required>{% for g in grades %}<option value="{{ g.id }}">{{ f.oname(g) }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.comp.c.min">Minimum</span><input name="band_min" inputmode="decimal" required></label>
+      <label class="field"><span data-i18n="hrm.comp.c.mid_opt">Midpoint (blank = halfway)</span><input name="band_mid" inputmode="decimal"></label>
+      <label class="field"><span data-i18n="hrm.comp.c.max">Maximum</span><input name="band_max" inputmode="decimal" required></label>
+      <label class="field"><span data-i18n="hrm.comp.c.effective">Effective</span><input type="date" name="effective_from" required></label>
+      <label class="field"><span data-i18n="hrm.comp.c.note">Note</span><input name="note" maxlength="200"></label>
+      <button class="btn btn-primary" data-i18n="hrm.comp.bands.add">Add band</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.bands.history">All band versions</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-pad">
+    {% if rows %}
+    <table class="tbl lv-cards hf-cards">
+      <thead><tr><th data-i18n="hrm.comp.c.grade">Grade</th><th data-i18n="hrm.comp.c.effective">Effective</th>
+        <th class="hf-num" data-i18n="hrm.comp.c.min">Minimum</th><th class="hf-num" data-i18n="hrm.comp.c.mid">Midpoint</th>
+        <th class="hf-num" data-i18n="hrm.comp.c.max">Maximum</th><th data-i18n="hrm.comp.c.by">By</th></tr></thead>
+      <tbody>{% for b in rows %}<tr>
+        <td data-lv-primary><b>{{ b.get('g_' ~ lang) or b.g_en or '—' }}</b>{% if b.note %} <span class="muted">· {{ b.note }}</span>{% endif %}</td>
+        <td><bdi>{{ b.effective_from }}</bdi></td>
+        <td class="hf-num">{{ money(b.band_min) }}</td><td class="hf-num">{{ money(b.band_mid) }}</td><td class="hf-num">{{ money(b.band_max) }}</td>
+        <td><bdi>{{ b.created_by or '—' }}</bdi> · {{ b.created_at|lt }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.comp.bands.empty">No bands yet.</div>{% endif %}
+  </div>
+</div>
+</div>
+</div>
+{% endblock %}

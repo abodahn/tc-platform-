@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}Campaigns{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.eng.camp.title">Campaigns &amp; announcements</h1>
+  <div class="sub" data-i18n="hrm.eng.camp.sub">Write news, events and announcements, choose who receives them, and send them for HR Manager approval. Read receipts show who opened each one.</div>
+</div>
+  <div class="acts" style="flex:0 1 auto">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_engage.recognition') }}" data-i18n="hrm.eng.nom.nominate">Nominate a colleague</a>
+    {% if can('hrm_engage_manage') %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_engage.campaign_new') }}" data-i18n="hrm.eng.camp.new">New campaign</a>{% endif %}
+  </div>
+</div>
+{% if noms %}
+<div class="panel" id="nominations" style="margin-bottom:16px"><div class="panel-head"><h3 data-i18n="hrm.eng.nom.waiting">Recognition nominations waiting for HR</h3><span class="badge-count">{{ noms|length }}</span></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.eng.f.employee">Employee</th><th data-i18n="hrm.eng.nom.reason">Why they deserve it</th><th data-i18n="hrm.eng.nom.by">Nominated by</th><th></th></tr></thead>
+    <tbody>
+    {% for n in noms %}
+      <tr><td><b>{{ (n.nominee or {}).name or '—' }}</b> <span class="muted" dir="ltr">{{ (n.nominee or {}).code or '' }}</span></td>
+        <td class="eng-body">{{ n.reason }}</td>
+        <td>{{ n.by_name or n.by_user or '—' }} <span class="muted">{{ n.created_at|lt(16) }}</span></td>
+        <td>{% if can('hrm_engage_manage') %}<div class="acts">
+          <a class="btn btn-primary btn-sm" href="{{ url_for('hrm_engage.campaign_new', nomination=n.id) }}" data-i18n="hrm.eng.nom.create">Write the recognition</a>
+          <form method="post" action="{{ url_for('hrm_engage.nomination_decline', nid=n.id) }}" class="flex gap wrap">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <label for="dr{{ n.id }}" class="eng-sr" data-i18n="hrm.eng.nom.decline_reason">Reason (shown to the nominator)</label>
+            <input id="dr{{ n.id }}" name="reason" maxlength="500" style="flex:1 1 140px" data-i18n-ph="hrm.eng.nom.decline_reason" placeholder="Reason (shown to the nominator)">
+            <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.nom.decline">Decline</button></form></div>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div></div>
+{% endif %}
+<form method="get" class="panel grid cols-3" style="padding:14px;align-items:end;gap:12px">
+  <div class="field" style="margin:0"><label for="status" data-i18n="hrm.eng.f.status">Status</label>
+    <select id="status" name="status" style="font-size:16px;min-height:40px;width:100%"><option value="" data-i18n="hrm.eng.f.all">All</option>
+      {% for s in ('draft', 'pending_approval', 'scheduled', 'published', 'cancelled') %}<option value="{{ s }}" {{ 'selected' if status == s }} data-i18n="hrm.eng.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <div class="field" style="margin:0"><label for="type" data-i18n="hrm.eng.f.type">Type</label>
+    <select id="type" name="type" style="font-size:16px;min-height:40px;width:100%"><option value="" data-i18n="hrm.eng.f.all">All</option>
+      {% for t in types %}<option value="{{ t }}" {{ 'selected' if ctype == t }} data-i18n="hrm.eng.type.{{ t }}">{{ t }}</option>{% endfor %}</select></div>
+  <div><button class="btn btn-primary btn-sm" style="width:100%;min-height:40px" data-i18n="hrm.eng.f.filter">Filter</button></div>
+</form>
+<div class="panel mt-4"><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.eng.f.title">Title</th><th data-i18n="hrm.eng.f.type">Type</th><th data-i18n="hrm.eng.f.status">Status</th>
+      <th data-i18n="hrm.eng.f.reach">Read</th><th data-i18n="hrm.eng.f.when">When</th></tr></thead>
+    <tbody>
+    {% for c in rows %}
+      <tr><td><a href="{{ url_for('hrm_engage.campaign', cid=c.id) }}"><b>{{ c.title }}</b></a> <span class="muted" dir="ltr">{{ c.ref }}</span></td>
+        <td><span data-i18n="hrm.eng.type.{{ c.campaign_type }}">{{ c.campaign_type }}</span></td>
+        <td>{{ eu.st('hrm.eng.st.', c.status) }}</td>
+        <td>{% if c.status == 'published' %}<bdi>{{ c.read_n }}</bdi> / <bdi>{{ c.audience_count }}</bdi>{% else %}—{% endif %}</td>
+        <td class="muted">{{ (c.published_at or c.scheduled_for or c.created_at)|lt(16) }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.eng.camp.empty">No campaigns yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div></div>
+</div>
+{% endblock %}
