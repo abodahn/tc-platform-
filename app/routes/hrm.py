@@ -77,6 +77,18 @@ for _row in HUB_SECTIONS:
                        ("hrm.onb.nav.plans", "hrm_onboard.plans", "hrm_onboard_view"),
                        ("hrm.onb.nav.mine", "hrm_onboard.mine", "hrm_self")]
 # ---- end lane D ----
+# ---- HR lane H: the communication card goes live (phase 9) ----
+_ENG_LINKS = [("hrm.eng.nav.news", "hrm_engage.news", "hrm_self"),
+              ("hrm.eng.nav.policies", "hrm_engage.policies", "hrm_self"),
+              ("hrm.eng.nav.surveys", "hrm_engage.surveys", "hrm_self"),
+              ("hrm.eng.nav.emergency", "hrm_engage.emergency", "hrm_self"),
+              ("hrm.eng.nav.campaigns", "hrm_engage.campaigns", "hrm_engage_view"),
+              ("hrm.eng.nav.policies_admin", "hrm_engage.policies_admin", "hrm_engage_view"),
+              ("hrm.eng.nav.surveys_admin", "hrm_engage.surveys_admin", "hrm_engage_view"),
+              ("hrm.eng.nav.emergency_admin", "hrm_engage.emergency_admin", "hrm_engage_view")]
+HUB_SECTIONS = [(k, i, 0 if k == "engage" else ph, (_ENG_LINKS + links) if k == "engage" else links)
+                for k, i, ph, links in HUB_SECTIONS]
+# ---- end lane H ----
 
 _ERR = {"not_found": "hrm.msg.not_found", "closed": "hrm.msg.closed",
         "not_assignee": "hrm.msg.not_assignee", "self_approval": "hrm.msg.self_approval",
@@ -111,6 +123,11 @@ def approvals():
     for t in tasks:
         t["open_url"] = record_url(t)
     # ---- end lane D ----
+    # ---- HR lane H: a campaign / policy is approved on its page, where its content is shown ----
+    for t in tasks:
+        t["open_url"] = t["open_url"] or {"p9_campaign": "/hr/campaigns/%d",
+                                          "p9_policy": "/hr/policies-admin/versions/%d"}.get(t["process_key"], "")             .replace("%d", str(t["subject_id"])) or None
+    # ---- end lane H ----
     return render_template("hrm/approvals.html", tasks=tasks, now=utcnow(), active="hrm_hub")
 
 

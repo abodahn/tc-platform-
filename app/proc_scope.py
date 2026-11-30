@@ -73,6 +73,10 @@ _OK_BLUEPRINTS = _OK_BLUEPRINTS | {"hrm_recruit", "hrm_onboard"}
 # (each entry still needs its own permission, and routes.main hides the manager ones from non-managers)
 NAV_KEYS = NAV_KEYS | {"hrm_rec_mine", "hrm_onb_hires", "hrm_onb_mine"}
 # ---- end lane D ----
+# ---- HR lane H: news, policies, surveys and emergency check-in reach every employee (each page checks itself) ----
+_OK_BLUEPRINTS = _OK_BLUEPRINTS | {"hrm_engage"}
+NAV_KEYS = NAV_KEYS | {"hrm_eng_news", "hrm_eng_policies", "hrm_eng_surveys", "hrm_eng_emergency"}
+# ---- end lane H ----
 _OK_ENDPOINTS = frozenset({
     "static", "api.health", "main.service_worker", "main.my_work", "main.search",
     "main.notifications_feed", "main.mark_notifications_read", "main.prefs",

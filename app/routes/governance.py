@@ -153,6 +153,7 @@ MODULE_PREFIXES = [
     ("hrm_onboard_", "HR · Onboarding"), ("hrm_changes_", "HR · Job changes"),
     ("hrm_exit_", "HR · End of service"), ("hrm_", "HR · General"),
 ]
+MODULE_PREFIXES.insert(-1, ("hrm_engage_", "HR · Communication"))   # HR lane H (before the hrm_ catch-all)
 
 # The convention the platform actually follows.
 CANONICAL_SUFFIX = {"view": "view", "manage": "change",

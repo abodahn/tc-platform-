@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}HR notifications{% endblock %}
+{% set back_parent = url_for('hrm_core.me') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.eng.ntf.title">HR notifications</h1>
+  <div class="sub" data-i18n="hrm.eng.ntf.sub">Everything HR sent you. The same items appear on the bell at the top of every page.</div>
+</div>
+  <form method="post" action="{{ url_for('hrm_engage.notifications_read') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.ntf.read_all">Mark all as read</button></form>
+</div>
+<div class="eng-filter">
+  <a class="tag" href="{{ url_for('hrm_engage.notifications') }}" {{ 'aria-current=page' if not unread }} data-i18n="hrm.eng.ntf.all">All</a>
+  <a class="tag" href="{{ url_for('hrm_engage.notifications', unread='1') }}" {{ 'aria-current=page' if unread }} data-i18n="hrm.eng.ntf.unread">Unread</a>
+</div>
+<div class="panel"><div class="panel-pad"><ul class="eng-list">
+  {% for n in rows %}
+  <li class="{{ 'eng-unread' if not n.is_read }}">
+    <div class="eng-row">
+      <span style="min-width:0;flex:1 1 260px"><span class="t">{{ n.title }}</span><span class="m" style="display:block;overflow-wrap:anywhere">{{ n.message }}</span>
+        <span class="m">{{ n.created_at|lt(16) }}</span></span>
+      <span class="flex gap center wrap">
+        {% if n.severity in ('critical', 'warning') %}{{ eu.st('hrm.eng.sev.', n.severity) }}{% endif %}
+        {% if n.link %}<a class="btn btn-ghost btn-sm" href="{{ n.link }}" data-i18n="hrm.eng.ntf.open">Open</a>{% endif %}
+        {% if not n.is_read %}<form method="post" action="{{ url_for('hrm_engage.notifications_read') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="id" value="{{ n.id }}">
+          <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.ntf.mark_read">Mark read</button></form>{% endif %}
+      </span>
+    </div>
+  </li>
+  {% else %}<li class="muted" style="text-align:center" data-i18n="hrm.eng.ntf.empty">No HR notifications.</li>{% endfor %}
+</ul></div></div>
+</div>
+{% endblock %}

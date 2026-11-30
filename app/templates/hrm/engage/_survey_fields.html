@@ -1,0 +1,20 @@
+{# survey header fields; needs s, form, opts, aud, floor, modes, eu #}
+{{ eu.langs('title', 'hrm.eng.f.title', 'Title', s, form) }}
+{{ eu.langs('intro', 'hrm.eng.f.intro', 'Introduction', s, form, textarea=True, required_en=False, maxlength=2000, rows=3) }}
+<fieldset class="field" style="border:0;padding:0;margin:0;min-width:0">
+  <legend style="font-weight:600;margin-bottom:6px" data-i18n="hrm.eng.f.mode">Privacy</legend>
+  {% set mode = form.get('anonymity_mode') or s.anonymity_mode %}
+  {% for m in modes %}
+  <label class="chk" style="align-items:flex-start"><input type="radio" name="anonymity_mode" value="{{ m }}" {{ 'checked' if mode == m }} style="margin-top:10px">
+    <span><b data-i18n="hrm.eng.mode.{{ m }}">{{ m }}</b><br><span class="muted" style="font-size:14px" data-i18n="hrm.eng.mode.{{ m }}_help">{{ m }}</span></span></label>
+  {% endfor %}
+</fieldset>
+<div class="grid cols-2" style="gap:12px">
+  <div class="field"><label for="min_group_size" data-i18n="hrm.eng.f.min_group">Hide results for groups smaller than</label>
+    <input id="min_group_size" name="min_group_size" type="number" min="{{ floor }}" max="100" inputmode="numeric" value="{{ form.get('min_group_size') or s.min_group_size or floor }}">
+    <div class="muted" style="font-size:13px"><span data-i18n="hrm.eng.f.min_group_hint">Never below the company privacy floor</span> (<bdi>{{ floor }}</bdi>).</div></div>
+  <div class="field"><label for="closes_on" data-i18n="hrm.eng.f.closes">Closes</label>
+    <input id="closes_on" name="closes_on" type="date" value="{{ form.get('closes_on') or s.closes_on or '' }}">
+    <div class="muted" style="font-size:13px" data-i18n="hrm.eng.f.closes_hint">Optional. Closed automatically the morning after this date.</div></div>
+</div>
+{{ eu.audience(aud, opts, form) }}

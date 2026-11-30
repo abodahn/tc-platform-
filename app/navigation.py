@@ -259,6 +259,22 @@ for _sec in NAV:
             ("hrm_onb_hires", "hrm.onb.nav.my_hires", "users", "hrm_onboard.plans", "hrm_self", "hrm.onb.band"),
         ]
 # ---- end lane D ----
+# ---- HR lane H: communication (employees first, then the HR admin pages), before the probation band ----
+_ENG = ("hrm_engage_view",)
+for _sec in NAV:
+    if _sec["section"] == "nav.hr":
+        _at = next((n for n, it in enumerate(_sec["items"]) if it[0] == "prob_dashboard"), len(_sec["items"]))
+        _sec["items"][_at:_at] = [
+            ("hrm_eng_news", "hrm.eng.nav.news", "report", "hrm_engage.news", "hrm_self", "hrm.eng.nav.band"),
+            ("hrm_eng_policies", "hrm.eng.nav.policies", "book", "hrm_engage.policies", "hrm_self", "hrm.eng.nav.band"),
+            ("hrm_eng_surveys", "hrm.eng.nav.surveys", "chart", "hrm_engage.surveys", "hrm_self", "hrm.eng.nav.band"),
+            ("hrm_eng_emergency", "hrm.eng.nav.emergency", "alert", "hrm_engage.emergency", "hrm_self", "hrm.eng.nav.band"),
+            ("hrm_eng_campaigns", "hrm.eng.nav.campaigns", "sparkles", "hrm_engage.campaigns", _ENG, "hrm.eng.nav.band"),
+            ("hrm_eng_policies_admin", "hrm.eng.nav.policies_admin", "book", "hrm_engage.policies_admin", _ENG, "hrm.eng.nav.band"),
+            ("hrm_eng_surveys_admin", "hrm.eng.nav.surveys_admin", "chart", "hrm_engage.surveys_admin", _ENG, "hrm.eng.nav.band"),
+            ("hrm_eng_emergency_admin", "hrm.eng.nav.emergency_admin", "alert", "hrm_engage.emergency_admin", _ENG, "hrm.eng.nav.band"),
+        ]
+# ---- end lane H ----
 
 # Modules that are still placeholders (a "coming soon" landing page, not built
 # out). Hidden from the sidebar for EVERYONE, admins included — six dead entries

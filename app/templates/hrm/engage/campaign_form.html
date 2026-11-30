@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}Campaign{% endblock %}
+{% set back_parent = url_for('hrm_engage.campaign', cid=c.id) if c.id else url_for('hrm_engage.campaigns') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+{% macro v(k) %}{{ form.get(k) if form.get(k) is not none else (c.get(k) or '') }}{% endmacro %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eng.camp.title">Campaigns &amp; announcements</div>
+  <h1 data-i18n="{{ 'hrm.eng.camp.edit' if c.id else 'hrm.eng.camp.new' }}">{{ 'Edit campaign' if c.id else 'New campaign' }}</h1>
+  <div class="sub" data-i18n="hrm.eng.camp.form_sub">Saved as a draft. Nothing is sent until the HR Manager approves it.</div>
+</div></div>
+<form method="post" class="panel"><div class="panel-pad eng-fields">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="grid cols-2" style="gap:12px">
+    <div class="field"><label for="campaign_type" data-i18n="hrm.eng.f.type">Type</label>
+      <select id="campaign_type" name="campaign_type" required>
+        {% set ct = form.get('campaign_type') or c.campaign_type or 'announcement' %}
+        {% for t in types %}<option value="{{ t }}" {{ 'selected' if ct == t }} data-i18n="hrm.eng.type.{{ t }}">{{ t }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="scheduled_for" data-i18n="hrm.eng.f.schedule">Send at (optional)</label>
+      <input id="scheduled_for" name="scheduled_for" type="datetime-local" value="{{ form.get('scheduled_for') or local(c.scheduled_for) }}">
+      <div class="muted" style="font-size:13px" data-i18n="hrm.eng.f.schedule_hint">Cairo time. Empty = sent as soon as it is approved.</div></div>
+  </div>
+  {{ eu.langs('title', 'hrm.eng.f.title', 'Title', c, form) }}
+  {{ eu.langs('body', 'hrm.eng.f.body', 'Message', c, form, textarea=True, maxlength=8000, rows=6) }}
+  <div class="grid cols-3" style="gap:12px">
+    <div class="field"><label for="event_date" data-i18n="hrm.eng.f.event_date">Date</label>
+      <input id="event_date" name="event_date" type="date" value="{{ v('event_date') }}">
+      <div class="muted" style="font-size:13px" data-i18n="hrm.eng.f.event_hint">Events only (required for an event).</div></div>
+    <div class="field"><label for="event_location" data-i18n="hrm.eng.f.event_location">Place</label>
+      <input id="event_location" name="event_location" maxlength="200" value="{{ v('event_location') }}"></div>
+    <div class="field"><label for="nominee_employee_id" data-i18n="hrm.eng.f.nominee">Employee recognised</label>
+      <select id="nominee_employee_id" name="nominee_employee_id"><option value="">—</option>
+        {% set nom = (form.get('nominee_employee_id') or c.nominee_employee_id or '')|string %}
+        {% for e in emps %}<option value="{{ e.id }}" {{ 'selected' if nom == e.id|string }}>{{ e.employee_name }} ({{ e.employee_code }})</option>{% endfor %}</select>
+      <div class="muted" style="font-size:13px" data-i18n="hrm.eng.f.nominee_hint">Recognition only.</div></div>
+  </div>
+  {{ eu.audience(aud, opts, form) }}
+  <label class="chk"><input type="checkbox" name="pinned" value="1" {{ 'checked' if (form.get('pinned') or c.pinned) }}>
+    <span data-i18n="hrm.eng.f.pinned">Pin to the top of the news feed</span></label>
+  <div class="acts"><button class="btn btn-primary" data-i18n="hrm.eng.f.save_draft">Save draft</button>
+    <a class="btn btn-ghost" href="{{ back_parent }}" data-i18n="hrm.eng.f.cancel">Cancel</a></div>
+</div></form>
+</div>
+{% endblock %}

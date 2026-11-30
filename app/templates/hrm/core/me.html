@@ -16,11 +16,17 @@
   </div>
 </div>
 
+{# ---- HR lane H: emergency check-in banner (both modes) ---- #}
+{% set eng_mode = 'banner' %}{% include "hrm/engage/_widget.html" %}
+{# ---- end lane H ---- #}
 <nav class="hra-tiles{{ ' hra-easy' if easy }}" aria-label="My HR">
   {% for path, key, icon in tiles %}
   <a class="hra-tile" href="{{ path }}"><svg class="ico"><use href="#i-{{ icon }}"></use></svg><span data-i18n="{{ key }}">{{ key.split('.')[-1][2:]|replace('_', ' ')|capitalize }}</span></a>
   {% endfor %}
 </nav>
+{# ---- HR lane H: Easy Mode communication tiles / work anniversaries ---- #}
+{% set eng_mode = 'easy' if easy else 'me' %}{% include "hrm/engage/_widget.html" %}
+{# ---- end lane H ---- #}
 
 {% if not easy %}
 <div class="grid cols-2 mt-4">

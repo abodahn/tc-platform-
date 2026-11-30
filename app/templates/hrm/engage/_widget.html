@@ -1,0 +1,70 @@
+{# HR lane H widget. eng_mode: 'banner' (alerts only), 'easy' (big tiles), 'me' (anniversaries), unset = hub #}
+{% set _m = eng_mode or 'hub' %}
+{% set w = eng_widget() %}
+{% if _m in ('banner', 'hub') and w.emergencies %}
+<style>
+  .engw-alert { border-radius: var(--r-md); padding: 16px; margin-bottom: 16px; background: var(--crit-bg); border: 1px solid color-mix(in srgb, var(--crit) 35%, transparent); }
+  .engw-alert.warning { background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+  .engw-alert.info { background: var(--info-bg); border-color: color-mix(in srgb, var(--info) 35%, transparent); }
+  .engw-alert h3 { margin: 0 0 6px; font-size: 18px; }
+  .engw-alert p { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+  .engw-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .engw-acts form { flex: 1 1 160px; }
+  .engw-acts .btn { width: 100%; justify-content: center; min-height: 48px; font-size: 16px; }
+  .engw-safe { background: var(--ok); color: #fff; border: 0; }
+</style>
+{% for e in w.emergencies %}
+<section class="engw-alert {{ e.severity }}" role="alert" aria-live="assertive">
+  <h3><svg class="ico" aria-hidden="true" style="width:20px;height:20px;vertical-align:-4px"><use href="#i-alert"></use></svg> {{ e.title }}</h3>
+  <p>{{ e.message }}</p>
+  {% if e.my_status == 'pending' %}
+  <div class="engw-acts">
+    <form method="post" action="{{ url_for('hrm_engage.emergency_respond', eid=e.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="status" value="safe">
+      <input type="hidden" name="next" value="{{ '/hr/me' if _m == 'banner' else '/hr/' }}">
+      <button class="btn engw-safe" data-i18n="hrm.eng.emg.im_safe">I am safe</button></form>
+    <a class="btn btn-ghost" href="{{ url_for('hrm_engage.emergency') }}" data-i18n="hrm.eng.emg.need_help">I need help</a>
+  </div>
+  {% else %}
+  <div class="muted" style="margin-top:8px;font-size:14px"><span data-i18n="hrm.eng.emg.you_answered">You answered</span>:
+    <b data-i18n="hrm.eng.emg.st.{{ e.my_status }}">{{ e.my_status }}</b> · <a href="{{ url_for('hrm_engage.emergency') }}" data-i18n="hrm.eng.emg.change">Change</a></div>
+  {% endif %}
+</section>
+{% endfor %}
+{% endif %}
+
+{% if _m == 'easy' %}
+<style>
+  .engw-easy { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; margin-top: 16px; }
+  .engw-easy a { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 140px; padding: 16px 10px; text-align: center; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: inherit; text-decoration: none; font-weight: 600; font-size: 20px; }
+  .engw-easy a .ico { width: 44px; height: 44px; }
+  .engw-easy a .badge-count { position: absolute; top: 10px; inset-inline-end: 10px; }
+  @media (max-width: 767.98px) { .engw-easy { grid-template-columns: repeat(2, 1fr); gap: 12px; } .engw-easy a { min-height: 120px; font-size: 18px; } }
+</style>
+<nav class="engw-easy" aria-label="Communication">
+  {% for path, key, icon, n in (('/hr/emergency', 'hrm.eng.tile.t_emergency', 'alert', w.emergencies|selectattr('my_status', 'equalto', 'pending')|list|length),
+                                ('/hr/news', 'hrm.eng.tile.t_news', 'report', w.news_unread),
+                                ('/hr/policies', 'hrm.eng.tile.t_policies', 'book', w.pol_pending),
+                                ('/hr/surveys', 'hrm.eng.tile.t_surveys', 'chart', w.surveys_open)) %}
+  <a href="{{ path }}"><svg class="ico" aria-hidden="true"><use href="#i-{{ icon }}"></use></svg><span data-i18n="{{ key }}">{{ key.split('.')[-1][2:]|capitalize }}</span>{% if n %}<span class="badge-count">{{ n }}</span>{% endif %}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+
+{% if _m in ('me', 'hub') and (w.anniversaries or (_m == 'hub' and w.birthdays)) %}
+<div class="panel {{ 'mt-4' if _m == 'me' }}" style="{{ 'margin-bottom:16px' if _m == 'hub' }}">
+  <div class="panel-head"><h3 data-i18n="{{ 'hrm.eng.cel.title' if _m == 'hub' else 'hrm.eng.cel.anniversaries' }}">{{ 'Celebrations this week' if _m == 'hub' else 'Work anniversaries this week' }}</h3></div>
+  <div class="panel-pad">
+    {% if _m == 'hub' %}{% for b in w.birthdays %}
+    <div class="flex gap center" style="justify-content:space-between;min-height:40px"><span>{{ b.name }}{% if b.dept %} <span class="muted">· {{ b.dept }}</span>{% endif %}
+      <span class="muted">· <span data-i18n="hrm.eng.cel.birthday">Birthday</span></span></span>
+      <span class="tag">{% if b.today %}<span data-i18n="hrm.eng.cel.today">Today</span>{% else %}{{ b.md[3:] }}/{{ b.md[:2] }}{% endif %}</span></div>
+    {% endfor %}{% endif %}
+    {% for a in w.anniversaries %}
+    <div class="flex gap center" style="justify-content:space-between;min-height:40px"><span>{{ a.name }}{% if a.dept %} <span class="muted">· {{ a.dept }}</span>{% endif %}
+      <span class="muted">· <bdi>{{ a.years }}</bdi> <span data-i18n="{{ 'hrm.eng.cel.year' if a.years == 1 else 'hrm.eng.cel.years' }}">{{ 'year' if a.years == 1 else 'years' }}</span></span></span>
+      <span class="tag">{% if a.today %}<span data-i18n="hrm.eng.cel.today">Today</span>{% else %}{{ a.md[3:] }}/{{ a.md[:2] }}{% endif %}</span></div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}

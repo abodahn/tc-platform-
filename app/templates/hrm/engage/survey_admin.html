@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}Survey{% endblock %}
+{% set back_parent = url_for('hrm_engage.surveys_admin') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+{% set editable = s.status == 'draft' and can('hrm_engage_manage') %}
+{% set form = request.form %}
+{% macro q_fields(q, idp) %}
+  <div class="grid cols-2" style="gap:12px">
+    <div class="field"><label for="q_type{{ idp }}" data-i18n="hrm.eng.f.q_type">Question type</label>
+      <select id="q_type{{ idp }}" name="q_type" required>
+        {% for t in q_types %}<option value="{{ t }}" {{ 'selected' if q.q_type == t }} data-i18n="hrm.eng.qt.{{ t }}">{{ t }}</option>{% endfor %}</select></div>
+    <label class="chk" style="align-self:end"><input type="checkbox" name="required" value="1" {{ 'checked' if q.get('required', 1) }}><span data-i18n="hrm.eng.f.q_required">Answer required</span></label>
+  </div>
+  <div class="eng-langs">
+    {% for lg in ('en', 'ar', 'tr') %}<div class="field"><label for="text_{{ lg }}{{ idp }}"><span data-i18n="hrm.eng.f.q_text">Question</span> · <span data-i18n="hrm.eng.lang.{{ lg }}">{{ lg|upper }}</span>{% if lg == 'en' %} *{% endif %}</label>
+      <input id="text_{{ lg }}{{ idp }}" name="text_{{ lg }}" maxlength="500" {{ 'dir=rtl' if lg == 'ar' }} {{ 'required' if lg == 'en' }} value="{{ q.get('text_' ~ lg) or '' }}"></div>{% endfor %}
+  </div>
+  <div class="eng-langs">
+    {% for lg in ('en', 'ar', 'tr') %}<div class="field"><label for="options_{{ lg }}{{ idp }}"><span data-i18n="hrm.eng.f.q_options">Choices, one per line</span> · <span data-i18n="hrm.eng.lang.{{ lg }}">{{ lg|upper }}</span></label>
+      <textarea id="options_{{ lg }}{{ idp }}" name="options_{{ lg }}" rows="4" maxlength="3000" {{ 'dir=rtl' if lg == 'ar' }}>{{ (q.opt_lines or {}).get(lg, '') }}</textarea></div>{% endfor %}
+  </div>
+  <div class="muted" style="font-size:13px" data-i18n="hrm.eng.f.q_options_hint">Only for single and multiple choice: 2 to 20 choices. Arabic and Turkish lists, when filled, must have the same number of lines as English.</div>
+{% endmacro %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow"><span dir="ltr">{{ s.ref }}</span> · <span data-i18n="hrm.eng.mode.{{ s.anonymity_mode }}">{{ s.anonymity_mode }}</span></div>
+  <h1>{{ s.title }}</h1>
+  <div class="sub">{{ eu.st('hrm.eng.st.', s.status) }} <span class="muted">{{ s.aud_label }}</span></div>
+</div>
+  <div class="acts" style="flex:0 1 auto">
+    {% if can('hrm_engage_manage') %}
+    {% if s.status == 'draft' %}<form method="post" action="{{ url_for('hrm_engage.survey_action', sid=s.id, action='launch') }}" onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('hrm.eng.sv.launch_q')) || 'Open this survey? Questions cannot be changed after it opens.')"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-primary btn-sm" {{ 'disabled' if not s.questions }} data-i18n="hrm.eng.sv.launch">Open the survey</button></form>{% endif %}
+    {% if s.status == 'open' %}
+      <form method="post" action="{{ url_for('hrm_engage.survey_action', sid=s.id, action='remind') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.sv.remind">Remind who has not answered</button></form>
+      <form method="post" action="{{ url_for('hrm_engage.survey_action', sid=s.id, action='close') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.sv.close">Close now</button></form>
+    {% endif %}
+    {% endif %}
+    {% if s.status != 'draft' and can('hrm_engage_results_view') %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_engage.survey_results', sid=s.id) }}" data-i18n="hrm.eng.sv.results">Results</a>{% endif %}
+  </div>
+</div>
+
+{% if s.status != 'draft' %}
+<div class="eng-stats" style="margin-bottom:16px">
+  <div class="eng-stat"><b>{{ s.invite_count }}</b><span data-i18n="hrm.eng.stat.invited">Invited</span></div>
+  <div class="eng-stat"><b>{{ s.responded }}</b><span data-i18n="hrm.eng.stat.responded">Answered</span></div>
+  <div class="eng-stat"><b>{{ s.threshold }}</b><span data-i18n="hrm.eng.stat.threshold">Privacy threshold</span></div>
+  <div class="eng-stat"><b>{{ s.closes_on or '—' }}</b><span data-i18n="hrm.eng.f.closes">Closes</span></div>
+</div>
+{% elif s.preview %}
+<div class="eng-alert info" style="margin-bottom:16px">
+  <span data-i18n="hrm.eng.aud.count">Would reach today</span>: <b><bdi>{{ s.preview.employees }}</bdi></b> <span data-i18n="hrm.eng.aud.employees">employees</span> · <bdi>{{ s.preview.reachable }}</bdi> <span data-i18n="hrm.eng.aud.with_account">with an account</span>.
+  {% if s.anonymity_mode != 'identified' and s.preview.employees < s.threshold %}<b data-i18n="hrm.eng.sv.too_small">This audience is smaller than the privacy threshold, so the survey cannot be opened.</b>{% endif %}
+</div>
+{% endif %}
+
+<div class="panel" id="questions"><div class="panel-head"><h3><span data-i18n="hrm.eng.sv.questions">Questions</span> <span class="badge-count">{{ s.questions|length }}</span></h3></div>
+<div class="panel-pad"><ol class="eng-list">
+  {% for q in s.questions %}
+  <li>
+    {% if editable and edit_q == q.id %}
+    <form method="post" action="{{ url_for('hrm_engage.survey_question', sid=s.id, qid=q.id) }}" class="eng-fields">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="op" value="save">
+      {{ q_fields(q, '_' ~ q.id) }}
+      <div class="acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.eng.f.save">Save</button>
+        <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_engage.survey_admin', sid=s.id) }}#questions" data-i18n="hrm.eng.f.cancel">Cancel</a></div>
+    </form>
+    {% else %}
+    <div class="flex wrap gap" style="justify-content:space-between;align-items:center">
+      <div style="flex:1 1 260px;min-width:0"><b><bdi>{{ loop.index }}</bdi>. {{ q.text }}</b>
+        <div class="muted" style="font-size:14px"><span data-i18n="hrm.eng.qt.{{ q.q_type }}">{{ q.q_type }}</span>{% if q.required %} · <span data-i18n="hrm.eng.f.q_required">Answer required</span>{% endif %}
+          {% if q.opt_labels %} · {{ q.opt_labels|join(' / ') }}{% endif %}</div></div>
+      {% set qfirst, qlast = loop.first, loop.last %}
+      {% if editable %}<div class="flex gap wrap">
+        <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_engage.survey_admin', sid=s.id, q=q.id) }}#questions" data-i18n="hrm.eng.f.edit">Edit</a>
+        {% for op in ('up', 'down', 'delete') %}{% if not (op == 'up' and qfirst) and not (op == 'down' and qlast) %}
+        <form method="post" action="{{ url_for('hrm_engage.survey_question', sid=s.id, qid=q.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="op" value="{{ op }}">
+          <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.f.q_{{ op }}">{{ op|capitalize }}</button></form>{% endif %}{% endfor %}
+      </div>{% endif %}
+    </div>
+    {% endif %}
+  </li>
+  {% else %}<li class="muted" data-i18n="hrm.eng.sv.no_questions">No questions yet.</li>{% endfor %}
+</ol>
+{% if editable and not edit_q %}
+<details class="mt-4" {{ 'open' if not s.questions }}><summary style="min-height:40px;cursor:pointer;font-weight:600" data-i18n="hrm.eng.sv.add_q">Add a question</summary>
+  <form method="post" action="{{ url_for('hrm_engage.survey_question', sid=s.id) }}" class="eng-fields" style="margin-top:8px">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="op" value="save">
+    {{ q_fields({'q_type': 'scale', 'required': 1}, '_new') }}
+    <div class="acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.eng.sv.add_q">Add a question</button></div>
+  </form>
+</details>
+{% endif %}
+</div></div>
+
+{% if editable %}
+<details class="panel mt-4"><summary class="panel-pad" style="min-height:40px;cursor:pointer" data-i18n="hrm.eng.sv.edit_settings">Title, privacy and audience</summary>
+<form method="post" class="panel-pad eng-fields">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  {% set aud = s.aud %}
+  {% include "hrm/engage/_survey_fields.html" %}
+  <div class="acts"><button class="btn btn-primary" data-i18n="hrm.eng.f.save">Save</button></div>
+</form></details>
+{% else %}
+<div class="panel mt-4"><div class="panel-pad">
+  <dl class="eng-kv">
+    <dt data-i18n="hrm.eng.f.mode">Privacy</dt><dd><span data-i18n="hrm.eng.mode.{{ s.anonymity_mode }}_help">{{ s.anonymity_mode }}</span></dd>
+    <dt data-i18n="hrm.eng.aud.title">Who receives it</dt><dd>{{ s.aud_label }}</dd>
+    {% if s.launched_at %}<dt data-i18n="hrm.eng.f.opened">Opened</dt><dd>{{ s.launched_at|lt(16) }}</dd>{% endif %}
+    {% if s.closed_at %}<dt data-i18n="hrm.eng.f.closed">Closed</dt><dd>{{ s.closed_at|lt(16) }}</dd>{% endif %}
+  </dl>
+</div></div>
+{% endif %}
+</div>
+{% endblock %}

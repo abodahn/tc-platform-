@@ -176,6 +176,17 @@ PROCESSES = {
     ]},
 }
 
+# ---- HR lane H: communication (HR package communications + policies). requester = the author;
+# the HR Manager approves (never the author: the engine blocks the requester on a decision).
+# A rejection returns the item to draft (app/hrm/engage/services.py ON_CLOSE hook).
+PROCESSES["p9_campaign"] = {"version": 1, "title": "Campaign publication", "start": "approve", "steps": [
+    S("approve", "role:hr_manager", "end", "decision", "notify_end", sla_hours=24, end_status="approved"),
+]}
+PROCESSES["p9_policy"] = {"version": 1, "title": "Policy version publication", "start": "approve", "steps": [
+    S("approve", "role:hr_manager", "end", "decision", "notify_end", sla_hours=48, end_status="published"),
+]}
+# ---- end lane H ----
+
 
 def validate(definition):
     """List of problems (empty = valid): every target exists, every assignee /

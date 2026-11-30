@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}Emergency alerts{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.eng.emg.admin_title">Emergency alerts</h1>
+  <div class="sub" data-i18n="hrm.eng.emg.admin_sub">Send an urgent alert to everyone or to chosen departments. It goes out at once by bell, phone notification and email, and you can see who has checked in as safe.</div>
+</div></div>
+
+{% if can('hrm_engage_approve') %}
+<details class="panel" {{ 'open' if form.get('title') or not rows }}><summary class="panel-pad" style="min-height:40px;cursor:pointer;font-weight:600" data-i18n="hrm.eng.emg.send_new">Send a new alert</summary>
+<form method="post" class="panel-pad eng-fields" onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('hrm.eng.emg.send_q')) || 'Send this alert now? It cannot be recalled.')">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="field"><label for="title"><span data-i18n="hrm.eng.f.title">Title</span> *</label>
+    <input id="title" name="title" maxlength="140" required value="{{ form.get('title') or '' }}"></div>
+  <div class="field"><label for="message"><span data-i18n="hrm.eng.f.body">Message</span> *</label>
+    <textarea id="message" name="message" rows="4" maxlength="2000" required>{{ form.get('message') or '' }}</textarea>
+    <div class="muted" style="font-size:13px" data-i18n="hrm.eng.emg.msg_hint">Say what happened, where to go and what to do. Write it in the language most staff read.</div></div>
+  <fieldset class="field" style="border:0;padding:0;margin:0;min-width:0">
+    <legend style="font-weight:600;margin-bottom:6px" data-i18n="hrm.eng.f.severity">Severity</legend>
+    {% set sev = form.get('severity') or 'critical' %}
+    <div class="flex wrap gap">{% for x in severities %}<label class="chk"><input type="radio" name="severity" value="{{ x }}" {{ 'checked' if sev == x }}><span data-i18n="hrm.eng.sev.{{ x }}">{{ x }}</span></label>{% endfor %}</div>
+  </fieldset>
+  {{ eu.audience(aud, opts, form) }}
+  <div class="acts"><button class="btn btn-primary" data-i18n="hrm.eng.emg.send">Send the alert now</button></div>
+</form></details>
+{% else %}
+<div class="panel panel-pad muted" data-i18n="hrm.eng.emg.no_send">Only the HR Manager and the Factory Manager can send an alert.</div>
+{% endif %}
+
+<div class="panel mt-4"><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.eng.f.title">Title</th><th data-i18n="hrm.eng.f.status">Status</th>
+      <th data-i18n="hrm.eng.emg.checked_in">Checked in</th><th data-i18n="hrm.eng.emg.need_help_n">Need help</th><th data-i18n="hrm.eng.f.sent">Sent</th></tr></thead>
+    <tbody>
+    {% for e in rows %}
+      <tr><td><a href="{{ url_for('hrm_engage.emergency_detail', eid=e.id) }}"><b>{{ e.title }}</b></a> <span class="muted" dir="ltr">{{ e.ref }}</span>
+          <div class="muted" style="font-size:13px">{{ e.aud_label }}</div></td>
+        <td>{{ eu.st('hrm.eng.emg.st.', e.status) }} {{ eu.st('hrm.eng.sev.', e.severity) }}</td>
+        <td><bdi>{{ e.counts.safe + e.counts.help }}</bdi> / <bdi>{{ e.counts.n }}</bdi> (<bdi>{{ e.counts.pct }}%</bdi>)</td>
+        <td>{% if e.counts.help %}{{ eu.st('hrm.eng.emg.st.', 'help') }} <bdi>{{ e.counts.help }}</bdi>{% else %}0{% endif %}</td>
+        <td class="muted">{{ e.sent_at|lt(16) }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.eng.emg.admin_empty">No alerts have been sent.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div></div>
+</div>
+{% endblock %}

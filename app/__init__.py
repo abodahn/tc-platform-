@@ -311,6 +311,10 @@ def create_app():
     app.register_blueprint(hrm_recruit_bp)
     app.register_blueprint(hrm_onboard_bp)
     # ---- end lane D ----
+    # ---- HR lane H: news / campaigns, policies, surveys, emergency (/hr/news ... /hr/emergency-admin) ----
+    from app.routes.hrm_engage import bp as hrm_engage_bp
+    app.register_blueprint(hrm_engage_bp)
+    # ---- end lane H ----
     # /api/lookup — type-ahead sources behind the searchable dropdowns.
     app.register_blueprint(lookup_bp)
 

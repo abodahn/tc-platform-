@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}Policy version{% endblock %}
+{% set back_parent = url_for('hrm_engage.policy_admin', pid=v.policy_id) %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+{% set editable = v.status == 'draft' and v.policy_status == 'active' and can('hrm_engage_manage') %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow"><span dir="ltr">{{ v.code }} · v{{ v.version }}</span></div>
+  <h1>{{ v.title }}</h1>
+  <div class="sub">{{ eu.st('hrm.eng.st.', v.status) }}{% if v.published_at %} <span class="muted"><span data-i18n="hrm.eng.f.published">Published</span> {{ v.published_at|lt(16) }}</span>{% endif %}</div>
+</div>
+  {% if can('hrm_engage_manage') %}<div class="acts" style="flex:0 1 auto">
+    {% if v.status == 'draft' %}<form method="post" action="{{ url_for('hrm_engage.version_action', vid=v.id, action='submit') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-primary btn-sm" data-i18n="hrm.eng.f.submit">Send for approval</button></form>{% endif %}
+    {% if v.status == 'pending_approval' and is_author %}<form method="post" action="{{ url_for('hrm_engage.version_action', vid=v.id, action='withdraw') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.f.withdraw">Take back to draft</button></form>{% endif %}
+    {% if v.status == 'published' and v.requires_ack %}<form method="post" action="{{ url_for('hrm_engage.version_action', vid=v.id, action='remind') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.pol.remind">Remind who has not acknowledged</button></form>{% endif %}
+    {% if v.status == 'published' %}<form method="post" action="{{ url_for('hrm_engage.version_action', vid=v.id, action='retire') }}" onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('hrm.eng.pol.retire_v_q')) || 'Retire this version? Employees will no longer see it.')"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.pol.retire_version">Retire version</button></form>{% endif %}
+  </div>{% endif %}
+</div>
+{% if v.reject_reason and v.status == 'draft' %}<div class="eng-alert warning" style="margin-bottom:16px"><b data-i18n="hrm.eng.f.sent_back">Sent back by the approver</b>: {{ v.reject_reason }}</div>{% endif %}
+
+{% if v.compliance %}
+<div class="eng-stats" style="margin-bottom:16px">
+  <div class="eng-stat"><b>{{ v.compliance.n }}</b><span data-i18n="hrm.eng.stat.audience">Employees in the audience</span></div>
+  <div class="eng-stat"><b>{{ v.compliance.acked }}</b><span data-i18n="hrm.eng.stat.acked">Acknowledged</span></div>
+  <div class="eng-stat"><b>{{ v.compliance.overdue }}</b><span data-i18n="hrm.eng.stat.overdue">Overdue</span></div>
+  <div class="eng-stat"><b>{{ v.compliance.no_account }}</b><span data-i18n="hrm.eng.stat.no_account">No account (follow up on paper)</span></div>
+</div>
+<div class="eng-meter" style="margin-bottom:16px" role="img" aria-label="{{ v.compliance.pct }}%"><span style="width:{{ v.compliance.pct }}%"></span></div>
+{% endif %}
+
+{% if editable %}
+<form method="post" enctype="multipart/form-data" class="panel"><div class="panel-head"><h3 data-i18n="hrm.eng.pol.write">Write this version</h3></div>
+<div class="panel-pad eng-fields">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  {{ eu.langs('summary', 'hrm.eng.f.summary', 'Short summary', v, {}, textarea=True, required_en=False, maxlength=1000, rows=2) }}
+  {{ eu.langs('body', 'hrm.eng.f.policy_text', 'Policy text', v, {}, textarea=True, required_en=False, maxlength=30000, rows=10) }}
+  <div class="grid cols-3" style="gap:12px">
+    <div class="field"><label for="effective_date"><span data-i18n="hrm.eng.f.effective">Effective</span> *</label>
+      <input id="effective_date" name="effective_date" type="date" required value="{{ v.effective_date or '' }}"></div>
+    <div class="field"><label for="ack_due_days" data-i18n="hrm.eng.f.due_days">Days to acknowledge</label>
+      <input id="ack_due_days" name="ack_due_days" type="number" min="1" max="180" inputmode="numeric" value="{{ v.ack_due_days or 14 }}"></div>
+    <div class="field"><label for="change_note" data-i18n="hrm.eng.f.change_note">What changed</label>
+      <input id="change_note" name="change_note" maxlength="500" value="{{ v.change_note or '' }}"></div>
+  </div>
+  <label class="chk"><input type="checkbox" name="requires_ack" value="1" {{ 'checked' if v.requires_ack }}>
+    <span data-i18n="hrm.eng.f.requires_ack">Employees must acknowledge this version</span></label>
+  <div class="field"><label for="file" data-i18n="hrm.eng.f.file">Attach the signed PDF (optional, up to 5 MB)</label>
+    <input id="file" name="file" type="file" accept="application/pdf" style="min-height:40px;font-size:16px">
+    {% if v.has_file %}<div class="flex gap center wrap" style="margin-top:6px"><a href="{{ url_for('hrm_engage.policy_file', vid=v.id) }}" target="_blank" rel="noopener">{{ v.file_name }}</a>
+      <label class="chk"><input type="checkbox" name="remove_file" value="1"><span data-i18n="hrm.eng.f.remove_file">Remove the file</span></label></div>{% endif %}
+  </div>
+  {{ eu.audience(v.aud, opts, request.form) }}
+  {% if prev %}<div class="muted" style="font-size:14px"><span data-i18n="hrm.eng.aud.count">Would reach today</span>: <bdi>{{ prev.employees }}</bdi> <span data-i18n="hrm.eng.aud.employees">employees</span> · <bdi>{{ prev.reachable }}</bdi> <span data-i18n="hrm.eng.aud.with_account">with an account</span></div>{% endif %}
+  <div class="acts"><button class="btn btn-primary" data-i18n="hrm.eng.f.save_draft">Save draft</button></div>
+</div></form>
+{% else %}
+<div class="grid cols-2" style="gap:16px;align-items:start">
+  <article class="panel"><div class="panel-head"><h3 data-i18n="hrm.eng.f.policy_text">Policy text</h3></div><div class="panel-pad">
+    {% if v.summary %}<p style="margin-top:0"><b>{{ v.summary }}</b></p>{% endif %}
+    <div class="eng-body">{{ v.body or '—' }}</div>
+    {% if v.has_file %}<p><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_engage.policy_file', vid=v.id) }}" target="_blank" rel="noopener"><span data-i18n="hrm.eng.pol.open_pdf">Open the PDF</span></a></p>{% endif %}
+  </div></article>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.eng.f.details">Details</h3></div><div class="panel-pad">
+    <dl class="eng-kv">
+      <dt data-i18n="hrm.eng.aud.title">Who receives it</dt><dd>{{ v.aud_label }}{% if prev %} · <bdi>{{ prev.employees }}</bdi> <span data-i18n="hrm.eng.aud.employees">employees</span>{% endif %}</dd>
+      <dt data-i18n="hrm.eng.f.effective">Effective</dt><dd>{{ v.effective_date or '—' }}</dd>
+      <dt data-i18n="hrm.eng.f.requires_ack">Employees must acknowledge this version</dt><dd>{% if v.requires_ack %}<span data-i18n="hrm.eng.sv.yes">Yes</span> · <bdi>{{ v.ack_due_days }}</bdi> <span data-i18n="hrm.eng.f.days">days</span>{% else %}<span data-i18n="hrm.eng.sv.no">No</span>{% endif %}</dd>
+      <dt data-i18n="hrm.eng.f.change_note">What changed</dt><dd>{{ v.change_note or '—' }}</dd>
+      {% if v.retired_at %}<dt data-i18n="hrm.eng.f.retired">Retired</dt><dd>{{ v.retired_at|lt(16) }}</dd>{% endif %}
+    </dl>
+  </div></div>
+</div>
+{% endif %}
+
+{{ eu.wf_panel(mine, hist, url_for('hrm_engage.version_action', vid=v.id, action='decide')) }}
+
+{% if v.compliance and v.requires_ack %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.eng.pol.tracking">Acknowledgement tracking</h3>
+  {% if can('hrm_data_export') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_engage.version_acks_csv', vid=v.id) }}" data-i18n="hrm.eng.f.export_csv">Export CSV</a>{% endif %}</div>
+<div class="panel-pad">
+  <div class="eng-filter">
+    {% for k in ('all', 'pending', 'overdue', 'done') %}<a class="tag" href="{{ url_for('hrm_engage.version_admin', vid=v.id, acks=None if k == 'all' else k) }}" {{ 'aria-current=page' if which == k }} data-i18n="hrm.eng.pol.f_{{ k }}">{{ k|capitalize }}</a>{% endfor %}
+  </div>
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.eng.f.employee">Employee</th><th data-i18n="hrm.eng.f.department">Department</th>
+      <th data-i18n="hrm.eng.f.due">Due</th><th data-i18n="hrm.eng.f.acked_at">Acknowledged</th></tr></thead>
+    <tbody>
+    {% for a in acks %}
+      <tr><td>{{ a.name }} <span class="muted" dir="ltr">{{ a.employee_code }}</span>{% if not a.user_id %} <span class="eng-st" data-i18n="hrm.eng.pol.no_account">No account</span>{% endif %}</td>
+        <td>{{ a.dept or '—' }}</td>
+        <td>{{ a.due_date or '—' }}{% if a.overdue %} {{ eu.st('hrm.eng.st.', 'overdue') }}{% endif %}</td>
+        <td>{% if a.acknowledged_at %}{{ a.acknowledged_at|lt(16) }}{% else %}{{ eu.st('hrm.eng.st.', 'pending') }}{% endif %}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.eng.f.nothing">Nothing to show.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div></div>
+{% endif %}
+</div>
+{% endblock %}

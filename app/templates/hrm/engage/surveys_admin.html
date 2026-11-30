@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}Surveys{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.eng.sv.admin_title">Surveys &amp; pulse checks</h1>
+  <div class="sub" data-i18n="hrm.eng.sv.admin_sub">Build a survey, choose who is asked, open it, and read the results. Anonymous answers can never be traced back to a person.</div>
+</div>
+  {% if can('hrm_engage_manage') %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_engage.survey_new') }}" data-i18n="hrm.eng.sv.new">New survey</a>{% endif %}
+</div>
+<div class="panel" style="margin-bottom:16px"><div class="panel-pad">
+  <div class="flex wrap gap center" style="justify-content:space-between">
+    <div style="flex:1 1 280px"><b data-i18n="hrm.eng.sv.floor">Privacy floor</b>:
+      <bdi>{{ floor }}</bdi> <span data-i18n="hrm.eng.sv.floor_unit">responses</span>
+      <div class="muted" style="font-size:13px" data-i18n="hrm.eng.sv.floor_help">Results of anonymous and confidential surveys stay hidden until at least this many people answered, and every department smaller than this is hidden in the breakdown. Default 5. Changing it needs HR Manager confirmation.</div></div>
+    {% if can('hrm_engage_approve') %}
+    <form method="post" action="{{ url_for('hrm_engage.survey_floor') }}" class="flex gap center wrap" style="flex:0 1 280px">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label for="floor_value" class="eng-sr" data-i18n="hrm.eng.sv.floor">Privacy floor</label>
+      <input id="floor_value" name="value" type="number" min="2" max="100" inputmode="numeric" value="{{ floor }}" style="flex:1 1 90px">
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.f.save">Save</button>
+    </form>
+    {% endif %}
+  </div>
+</div></div>
+<div class="panel"><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.eng.f.title">Title</th><th data-i18n="hrm.eng.f.mode">Privacy</th><th data-i18n="hrm.eng.f.status">Status</th>
+      <th data-i18n="hrm.eng.f.responses">Responses</th><th data-i18n="hrm.eng.f.closes">Closes</th></tr></thead>
+    <tbody>
+    {% for s in rows %}
+      <tr><td><a href="{{ url_for('hrm_engage.survey_admin', sid=s.id) }}"><b>{{ s.title }}</b></a> <span class="muted" dir="ltr">{{ s.ref }}</span>
+          <span class="muted"><bdi>{{ s.q_n }}</bdi> <span data-i18n="hrm.eng.sv.questions_n">questions</span></span></td>
+        <td><span data-i18n="hrm.eng.mode.{{ s.anonymity_mode }}">{{ s.anonymity_mode }}</span></td>
+        <td>{{ eu.st('hrm.eng.st.', s.status) }}</td>
+        <td>{% if s.status != 'draft' %}<bdi>{{ s.responded }}</bdi> / <bdi>{{ s.invite_count }}</bdi> (<bdi>{{ s.rate }}%</bdi>)
+          {% if can('hrm_engage_results_view') %} · <a href="{{ url_for('hrm_engage.survey_results', sid=s.id) }}" data-i18n="hrm.eng.sv.results">Results</a>{% endif %}{% else %}—{% endif %}</td>
+        <td>{{ s.closes_on or '—' }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.eng.sv.admin_empty">No surveys yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div></div>
+</div>
+{% endblock %}
