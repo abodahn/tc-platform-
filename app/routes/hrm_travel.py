@@ -59,7 +59,7 @@ def travel_new():
             flash("hrm.trv.msg.created", "success")
             return redirect(url_for("hrm_trv.travel_detail", rid=rid))
         flash(err, "error")
-    choices = S.list_employees(user, {"status": "active"}, lang(user), limit=3000)[0] if manage else []
+    choices = T.employee_choices(user, lang(user))
     return render_template("hrm/travel/new.html", form=request.form, choices=choices, trip_types=T.TRIP_TYPES,
                            transport=T.TRANSPORT, today=S.today().isoformat(), active="hrm_trv")
 
@@ -72,8 +72,14 @@ def travel_detail(rid):
     t = T.get(user, rid, lang(user))
     if not t:
         abort(404)
-    return render_template("hrm/travel/detail.html", t=t, panel=wf_panel(user, t["wf_instance_id"]),
-                           leg_kinds=T.LEG_KINDS, expense_url=_expense_url(t["expense_ref"]),
+    panel = wf_panel(user, t["wf_instance_id"])
+    # the booking task's reject closes the trip (not a 'send back'): it gets its own clearly labelled form
+    unbookable = [x for x in (panel or {}).get("mine", ()) if x["step_key"] == "booking"]
+    for x in unbookable:
+        x["can_reject"] = False
+    return render_template("hrm/travel/detail.html", t=t, panel=panel, unbookable=unbookable,
+                           leg_kinds=T.LEG_KINDS, no_claim=T.NO_CLAIM,
+                           expense_url=_expense_url(t["expense_ref"]) if t["expense_ref"] != T.NO_CLAIM else None,
                            can_manage=user_has_permission(user, T.MANAGE), active="hrm_trv")
 
 
@@ -106,7 +112,7 @@ def advance(rid):
 @login_required
 @permission_required(*HUB_PERMS)
 def expense(rid):
-    _done(T.set_expense_ref(current_user(), rid, request.form.get("expense_ref")))
+    _done(T.set_expense_ref(current_user(), rid, request.form.get("expense_ref"), request.form.get("no_claim") == "1"))
     return redirect(url_for("hrm_trv.travel_detail", rid=rid))
 
 

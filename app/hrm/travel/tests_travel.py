@@ -67,13 +67,15 @@ def run():
         uid = {}
         for un, role, code in (("tv.mgr", "normal_user", "TV-MGR"), ("tv.emp", "normal_user", "TV-EMP"),
                                ("tv.oth", "normal_user", "TV-OTH"), ("tv.hrm", "hr_manager", None),
-                               ("tv.coord", "hr_travel_coordinator", None), ("tv.plain", "normal_user", None)):
+                               ("tv.coord", "hr_travel_coordinator", None), ("tv.plain", "normal_user", None),
+                               ("tv.scoped", "hr_travel_coordinator", None), ("tv.pay", "payroll_maker", None)):
             c.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at) "
                       "VALUES (?, 'x', ?, ?, 1, '2026-01-01')", (un, un, role))
             uid[un] = c.execute("SELECT id FROM users WHERE username=?", (un,)).fetchone()["id"]
             if code:
                 c.execute("UPDATE prob_employees SET user_id=? WHERE id=?", (uid[un], emp[code]))
                 c.execute("UPDATE users SET hrm_link_verified=1 WHERE id=?", (uid[un],))
+        c.execute("UPDATE users SET scope_department='Demo Sewing' WHERE id=?", (uid["tv.scoped"],))
         c.commit()
         c.close()
 
@@ -130,6 +132,12 @@ def run():
         check("an employee cannot file for someone else",
               T.create(U("tv.emp"), dict(base, employee_id=emp["TV-OTH"]))[1] == "hrm.trv.err.forbidden")
         check("unlinked user cannot file", T.create(U("tv.plain"), base)[1] == "hrm.trv.err.not_linked")
+        check("a department-scoped travel coordinator cannot file outside the scope",
+              T.create(U("tv.scoped"), dict(base, employee_id=emp["TV-OTH"]))[1] == "hrm.trv.err.forbidden")
+        picks = {x["employee_code"] for x in T.employee_choices(U("tv.coord"))}
+        check("the coordinator's employee picker lists employees", {"TV-EMP", "TV-OTH"} <= picks, picks)
+        check("the scoped picker stays in scope", "TV-OTH" not in {x["employee_code"]
+                                                                   for x in T.employee_choices(U("tv.scoped"))})
 
         r = post("tv.emp", "/hr/travel/new", base)
         rid = int(re.search(r"/hr/travel/(\d+)", r.headers.get("Location", "")).group(1)) if r.status_code == 302 else 0
@@ -221,6 +229,67 @@ def run():
         check("booked trip cancel needs travel HR", T.cancel(U("tv.emp"), rid, "x") == "hrm.trv.err.forbidden")
         check("booked trip cancel needs a reason", T.cancel(U("tv.coord"), rid, " ") == "hrm.trv.err.reason")
 
+        # ---- review fixes: cancel with an advance, unbookable trip, no-claim, double post ----
+        adv_id = q("SELECT advance_id FROM hrm_trv_requests WHERE id=?", (rid,))["advance_id"]
+        adv_inst = q("SELECT wf_instance_id FROM hrm_advances WHERE id=?", (adv_id,))["wf_instance_id"]
+        check("travel HR cancels a booked trip", T.cancel(U("tv.coord"), rid, "Visa refused") is None
+              and q("SELECT status FROM hrm_trv_requests WHERE id=?", (rid,))["status"] == "cancelled")
+        check("its advance still in approval is withdrawn with it",
+              q("SELECT status FROM hrm_advances WHERE id=?", (adv_id,))["status"] == "cancelled"
+              and q("SELECT status FROM hrm_wf_instances WHERE id=?", (adv_inst,))["status"] == "cancelled"
+              and not q("SELECT id FROM hrm_wf_tasks WHERE instance_id=? AND status='open'", (adv_inst,)))
+        check("the traveller is told", bool(q("SELECT id FROM notifications WHERE ext_key=? AND target_user='tv.emp'",
+                                              (f"hrm:trv:cancel:{rid}",))))
+
+        def booked(d0, d1):
+            r_, _ = T.create(U("tv.emp"), dict(base, depart_date=D(d0), return_date=D(d1)))
+            i_ = q("SELECT wf_instance_id FROM hrm_trv_requests WHERE id=?", (r_,))["wf_instance_id"]
+            for who in ("tv.mgr", "tv.hrm"):
+                wf.act([x for x in wf.pending_for(U(who)) if x["instance_id"] == i_][0]["id"], U(who), "approve")
+            return r_, i_
+
+        rid6, i6 = booked(60, 61)
+        bt6 = [x for x in wf.pending_for(U("tv.coord")) if x["instance_id"] == i6]
+        s, body = page("tv.coord", f"/hr/travel/{rid6}")
+        check("the booking step offers 'cannot be booked'", s == 200 and "hrm.trv.d.unbookable_btn" in body)
+        r = post("tv.coord", f"/hr/act/{bt6[0]['id']}", {"decision": "reject", "reason": "No seats",
+                                                         "next": f"/hr/travel/{rid6}"})
+        check("travel desk closes a trip that cannot be booked",
+              q("SELECT status FROM hrm_trv_requests WHERE id=?", (rid6,))["status"] == "rejected")
+
+        rid7, i7 = booked(70, 71)
+        T.add_leg(U("tv.coord"), rid7, {"kind": "car", "leg_date": D(70)})
+        wf.act([x for x in wf.pending_for(U("tv.coord")) if x["instance_id"] == i7][0]["id"], U("tv.coord"), "approve")
+        conn = get_db()
+        conn.execute("UPDATE hrm_trv_requests SET advance_id=-1 WHERE id=?", (rid7,))
+        conn.commit()
+        conn.close()
+        check("a second post while the first is filing is refused",
+              T.request_advance(U("tv.emp"), rid7, 1) == "hrm.trv.err.advance_done")
+        conn = get_db()
+        conn.execute("UPDATE hrm_trv_requests SET advance_id=NULL, depart_date=?, return_date=? WHERE id=?",
+                     (D(-5), D(-3), rid7))
+        conn.commit()
+        conn.close()
+        mw = dict((k, n) for k, n, _ in T.my_work_items(U("tv.emp")))
+        check("a returned trip asks for its expense claim", "hrm.trv.mw.expense" in mw, mw)
+        check("'no expense claim' recorded", T.set_expense_ref(U("tv.emp"), rid7, "", True) is None
+              and q("SELECT expense_ref FROM hrm_trv_requests WHERE id=?", (rid7,))["expense_ref"] == T.NO_CLAIM)
+        mw = dict((k, n) for k, n, _ in T.my_work_items(U("tv.emp")))
+        check("... and the reminder clears", "hrm.trv.mw.expense" not in mw, mw)
+        check("advance requested once more", T.request_advance(U("tv.emp"), rid7, 1) is None)
+        a7 = q("SELECT advance_id FROM hrm_trv_requests WHERE id=?", (rid7,))["advance_id"]
+        conn = get_db()
+        conn.execute("UPDATE hrm_advances SET status='disbursed' WHERE id=?", (a7,))
+        conn.commit()
+        conn.close()
+        check("cancel with a paid advance", T.cancel(U("tv.coord"), rid7, "Trip called off") is None)
+        check("the paid advance is flagged on the trip", T.get(U("tv.coord"), rid7)["advance_orphan"])
+        check("payroll is rung about it", bool(q("SELECT id FROM notifications WHERE ext_key LIKE ? AND target_user='tv.pay'",
+                                                 (f"hrm:trv:adv_orphan:{a7}:%",))))
+        mw = dict((k, n) for k, n, _ in T.my_work_items(U("tv.pay")))
+        check("payroll's my-work lists it", mw.get("hrm.trv.mw.orphan_adv") == 1, mw)
+
         # ---- traveller profile: passport ----
         check("bad passport number refused", T.save_profile(U("tv.emp"), emp["TV-EMP"], {"passport_no": "AB-12"})
               == "hrm.trv.err.passport_no")
@@ -238,6 +307,10 @@ def run():
         check("unmasked view audited", bool(q("SELECT id FROM audit_logs WHERE action='hrm_trv_profile_reveal'")))
         check("employee cannot open another profile",
               page("tv.oth", f"/hr/travel/profiles/{emp['TV-EMP']}")[0] in (302, 403, 404))
+        T.save_profile(U("tv.coord"), emp["TV-EMP"], {"meal_pref": "halal", "passport_expiry": ""})
+        check("a coordinator's save (expiry masked, posted blank) keeps the expiry",
+              q("SELECT passport_expiry, meal_pref FROM hrm_trv_profiles WHERE employee_id=?", (emp["TV-EMP"],))
+              == {"passport_expiry": D(20), "meal_pref": "halal"})
         check("the coordinator may edit, a stranger may not",
               T.save_profile(U("tv.oth"), emp["TV-EMP"], {"notes": "x"}) == "hrm.trv.err.forbidden")
         post("tv.emp", "/hr/travel/profile", {"passport_no": "", "passport_expiry": D(20), "seat_pref": "window"})
@@ -253,9 +326,9 @@ def run():
         n1 = T.expiry_sweep()
         n2 = T.expiry_sweep()
         check("expiry sweep rings once", n1 == 1 and n2 == 0, (n1, n2))
-        check("traveller and HR rung", bool(q("SELECT id FROM notifications WHERE target_user='tv.emp' AND "
-                                             "ext_key LIKE 'hrm:trv:pp:%'")) and
-              bool(q("SELECT id FROM notifications WHERE target_user IS NULL AND ext_key LIKE 'hrm:trv:pp:hr:%'")))
+        check("traveller and the travel coordinators rung", bool(q("SELECT id FROM notifications WHERE target_user='tv.emp' "
+                                                                  "AND ext_key LIKE 'hrm:trv:pp:%'")) and
+              bool(q("SELECT id FROM notifications WHERE target_user='tv.coord' AND ext_key LIKE 'hrm:trv:pp:hr:%'")))
         mw = dict((k, n) for k, n, _ in T.my_work_items(U("tv.emp")))
         check("my-work shows the expiring passport", "hrm.trv.mw.passport" in mw, mw)
         check("expiring list for travel HR masks the date", T.expiring(U("tv.coord"))[0]["passport_expiry"] is None)

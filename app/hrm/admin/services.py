@@ -149,6 +149,18 @@ def _audit(conn, who, action, detail):
 
 def _apply(conn, ch, now):
     old = conn.execute("SELECT value FROM hrm_settings WHERE key=?", (ch["key"],)).fetchone()
+    live = old["value"] if old else None
+    if (live or "") != (ch["old_value"] or ""):
+        # edited on its owning page since this was scheduled: never overwrite that silently
+        conn.execute("UPDATE hrm_adm_setting_changes SET status='superseded', applied_at=? WHERE id=?", (now, ch["id"]))
+        _audit(conn, ch["requested_by"], "hrm_adm_setting_superseded",
+               f"{ch['key']}: expected {ch['old_value']!r}, found {live!r}; {ch['new_value']!r} not applied "
+               f"(change {ch['id']})")
+        from app.hrm.core.services import bell
+        bell(conn, "Scheduled HR setting not applied", f"{ch['key']} was changed meanwhile; your change "
+             f"to {ch['new_value']!r} was not applied", "/hr/admin/config", ext_key=f"hrm:adm:superseded:{ch['id']}",
+             target_user=ch["requested_by"])
+        return
     _write(conn, ch["key"], ch["new_value"], ch["requested_by"], now)
     m = META.get(ch["key"]) or {}
     if m.get("status") and (old["value"] if old else None) != ch["new_value"]:
@@ -204,6 +216,11 @@ def propose(user, key, raw, effective_from, reason):
     try:
         cur = conn.execute("SELECT value FROM hrm_settings WHERE key=?", (key,)).fetchone()
         old = cur["value"] if cur else None
+        prior = conn.execute("SELECT new_value FROM hrm_adm_setting_changes WHERE key=? AND status='pending' AND "
+                             "effective_from<=? ORDER BY effective_from DESC, id DESC LIMIT 1",
+                             (key, eff.isoformat())).fetchone()
+        if prior:                # the value live just before this one takes effect
+            old = prior["new_value"]
         if (old or "") == value and eff == today():
             return None, "hrm.adm.err.same"
         now, who = utcnow(), user.get("username")
@@ -290,7 +307,7 @@ def matrix():
 
 # ---- delegations (hrm_delegations: the engine honours them in _delegators) -----------------------
 def _user(conn, username):
-    r = conn.execute("SELECT id, username, full_name, is_active FROM users WHERE LOWER(username)=LOWER(?)",
+    r = conn.execute("SELECT * FROM users WHERE LOWER(username)=LOWER(?)",       # full row: permission checks
                      ((username or "").strip(),)).fetchone()
     return dict(r) if r else None
 
@@ -329,6 +346,11 @@ def add_delegation(user, form):
             return None, "hrm.adm.err.no_user"
         if to["id"] == frm["id"]:
             return None, "hrm.adm.err.self_delegate"
+        if frm["id"] != user["id"] and to["id"] == user["id"]:
+            return None, "hrm.adm.err.admin_to_self"    # an admin never lends someone's authority to themselves
+        from app.hrm.constants import HUB_PERMS
+        if not user_has_permission(to, HUB_PERMS):
+            return None, "hrm.adm.err.not_hr_user"      # only an HR user can carry HR approvals
         try:
             s = date.fromisoformat((form.get("start_date") or "").strip()[:10])
             e = date.fromisoformat((form.get("end_date") or "").strip()[:10])
@@ -358,6 +380,10 @@ def add_delegation(user, form):
         from app.hrm.core.services import bell
         bell(conn, "HR approvals delegated to you", f"{frm['username']} delegated HR approvals to you {s} – {e}",
              "/hr/tasks", ext_key=f"hrm:deleg:{did}", target_user=to["username"])
+        if frm["id"] != user["id"]:          # the person whose authority is lent always hears of it
+            bell(conn, "Your HR approvals were delegated", f"{user['username']} delegated your HR approvals to "
+                 f"{to['username']} {s} – {e}", "/hr/tasks", ext_key=f"hrm:deleg:from:{did}",
+                 target_user=frm["username"])
         conn.commit()
         return did, None
     finally:

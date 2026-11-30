@@ -9,7 +9,8 @@ kind: text / int / dec / pct / money / date. Money and rates are Decimal, never 
 Scope: the employees a user may report on are those in users.scope_department (as on the
 employee files, app.hrm.core.services.dept_scope_sql), optionally narrowed by a department
 filter. Payroll figures need hrm_pay_amounts_view as well. Employee-relations counts are
-anonymous: no names, and any count below hrm_settings an.min_cell is shown as hidden.
+anonymous: no names; a count below hrm_settings an.min_cell is hidden, with complementary
+suppression (suppress()) so a total shown beside it never gives it away by subtraction.
 
 Modules built by other lanes (training, employee relations, safety) are read through
 PROVIDERS[report_key](ctx) when their lane registers one; until then a best-effort reader
@@ -54,6 +55,27 @@ def pct(n, d):
 
 def money(v):
     return Decimal(str(v or "0")).quantize(Decimal("0.01"))
+
+
+def suppress(counts, m):
+    """Small-group rule with complementary suppression: a count under m is hidden (None), and while the
+    hidden counts add up to less than m (so a published total would give them away by subtraction)
+    the next-smallest shown count is hidden too. Zero is never hidden (it identifies nobody)."""
+    out = [c if (c == 0 or c >= m) else None for c in counts]
+    hidden = sum(c for c, o in zip(counts, out) if o is None)
+    while 0 < hidden < m:
+        rest = [(c, i) for i, (c, o) in enumerate(zip(counts, out)) if o is not None and c > 0]
+        if not rest:
+            break
+        c, i = min(rest)
+        out[i], hidden = None, hidden + c
+    return out
+
+
+def cday(v):
+    """The Cairo calendar day of a stored value: a UTC timestamp is converted, a plain date stays as it is."""
+    from app.timefmt import local
+    return local(v, 10, clt=False) if v else ""
 
 
 class _Tables:
@@ -181,7 +203,7 @@ def r_headcount(ctx):
         if active_on(e, d):
             r["headcount"] += 1
             r[{"m": "male", "f": "female"}.get(e.get("gender"), "unknown")] += 1
-        if hire(e) and ctx.f_from <= hire(e) <= d:
+        if e.get("employment_status") != "draft" and hire(e) and ctx.f_from <= hire(e) <= d:
             r["joined"] += 1
         x = (e.get("exit_date") or "")[:10]
         if x and ctx.f_from <= x <= d:
@@ -201,11 +223,12 @@ def r_headcount(ctx):
 
 
 def r_joiners_leavers(ctx):
-    kinds = _exit_kinds(ctx)
+    # the exit type is lane A's exit record: only for those who may open exit files
+    kinds = _exit_kinds(ctx) if user_has_permission(ctx.user, "hrm_exit_view") else {}
     rows = []
     for e in ctx.emps:
         h, x = hire(e), (e.get("exit_date") or "")[:10]
-        if h and ctx.f_from <= h <= ctx.f_to:
+        if h and e.get("employment_status") != "draft" and ctx.f_from <= h <= ctx.f_to:
             rows.append({"code": e["employee_code"], "name": e["name"], "dept": e["dept_label"], "movement": "joined",
                          "date": h, "exit_kind": ""})
         if x and ctx.f_from <= x <= ctx.f_to:
@@ -368,20 +391,24 @@ def r_leave_balances(ctx):
     if "hrm_leave_types" in ctx.tables:
         for r in ctx.conn.execute("SELECT code, name_en, name_ar, name_tr FROM hrm_leave_types").fetchall():
             names[r["code"]] = r[f"name_{ctx.lang}"] or r["name_en"]
+    from app.hrm.time.ledger import REVERSE
     acc = {}
-    for r in ctx.conn.execute("SELECT employee_id, leave_type, entry_kind, days FROM hrm_leave_ledger WHERE entry_date<=?",
-                              (ctx.f_to,)).fetchall():
+    for r in ctx.conn.execute("SELECT employee_id, leave_type, entry_kind, days, ref FROM hrm_leave_ledger "
+                              "WHERE entry_date<=?", (ctx.f_to,)).fetchall():
         if r["employee_id"] not in ctx.by_id:
             continue
-        a = acc.setdefault((r["employee_id"], r["leave_type"]), [D0, D0, D0])
+        a = acc.setdefault((r["employee_id"], r["leave_type"]), [D0, D0])     # taken, balance
         v = Decimal(r["days"] or "0")
-        a[0 if v > 0 else 1] += abs(v)
-        a[2] += v
+        a[1] += v
+        # lane B's rule (time.ledger.year_summary): a reversal gives taken days back, it is not an accrual
+        if r["entry_kind"] in ("taken", "payout") or (r["entry_kind"] == "adjust"
+                                                       and (r["ref"] or "").endswith(REVERSE)):
+            a[0] -= v
     rows = []
     for (eid, lt), a in sorted(acc.items(), key=lambda kv: (ctx.by_id[kv[0][0]]["employee_code"], kv[0][1])):
         e = ctx.by_id[eid]
         rows.append({"code": e["employee_code"], "name": e["name"], "dept": e["dept_label"], "type": names.get(lt, lt),
-                     "accrued": a[0], "taken": a[1], "balance": a[2]})
+                     "accrued": a[1] + a[0], "taken": a[0], "balance": a[1]})
     return {"columns": cols, "rows": rows,
             "kpis": [("hrm.an.k.employees", "Employees", len({r["code"] for r in rows}), "int"),
                      ("hrm.an.k.balance", "Days outstanding", sum((r["balance"] for r in rows), D0), "dec")],
@@ -407,7 +434,7 @@ def r_payroll(ctx):
                     r[c] += money(e[c])
         rows.append(r)
     return {"columns": cols, "rows": rows,
-            "kpis": [("hrm.an.k.net", "Net paid", sum((r["net"] for r in rows), money(0)), "money"),
+            "kpis": [("hrm.an.k.net_paid", "Net paid", sum((r["net"] for r in rows), money(0)), "money"),
                      ("hrm.an.k.gross", "Gross", sum((r["gross"] for r in rows), money(0)), "money")],
             "chart": {"labels": [r["period"] for r in rows], "vals": [float(r["net"]) for r in rows],
                       "label": ("hrm.an.c.net", "Net")},
@@ -422,10 +449,10 @@ def r_recruitment(ctx):
         return _empty(cols, ("hrm.an.note.no_module", "This module is not installed yet."), True)
     allowed = _dept_ids(ctx)
     apps = [dict(r) for r in ctx.conn.execute(
-        "SELECT a.id, a.stage, a.status, v.dept_id FROM hrm_applications a LEFT JOIN hrm_vacancies v ON v.id=a.vacancy_id "
-        "WHERE substr(COALESCE(a.applied_at, a.created_at),1,10)>=? AND substr(COALESCE(a.applied_at, a.created_at),1,10)<=?",
-        (ctx.f_from, ctx.f_to)).fetchall()]
-    apps = [a for a in apps if allowed is None or a["dept_id"] in allowed]
+        "SELECT a.id, a.stage, a.status, v.dept_id, COALESCE(a.applied_at, a.created_at) AS at FROM hrm_applications a "
+        "LEFT JOIN hrm_vacancies v ON v.id=a.vacancy_id WHERE substr(COALESCE(a.applied_at, a.created_at),1,10)>=? "
+        "AND substr(COALESCE(a.applied_at, a.created_at),1,10)<=?", _wide(ctx)).fetchall()]
+    apps = [a for a in apps if (allowed is None or a["dept_id"] in allowed) and ctx.f_from <= cday(a["at"]) <= ctx.f_to]
     ids = {a["id"] for a in apps}
     reached = {}
     if ids:
@@ -481,7 +508,7 @@ def r_probation(ctx):
             continue
         a = rows.setdefault(ctx.dept_of(r["employee_id"]), {"closed": 0, "confirm": 0, "extend": 0, "not_confirm": 0,
                                                              "open": 0})
-        if r["status"] in ("approved", "rejected", "closed") and ctx.f_from <= (r["closed_at"] or "")[:10] <= ctx.f_to:
+        if r["status"] in ("approved", "rejected", "closed") and ctx.f_from <= cday(r["closed_at"]) <= ctx.f_to:
             a["closed"] += 1
             if r["final_outcome"] in ("confirm", "extend", "not_confirm"):
                 a[r["final_outcome"]] += 1
@@ -506,13 +533,20 @@ def _probe(ctx, tables, emp_cols, date_cols, group_cols):
     return None
 
 
+def _wide(ctx):
+    """UTC text bounds one day wider than the Cairo range: rows are then kept by their Cairo day (cday)."""
+    return ((ctx.d_from - timedelta(days=1)).isoformat(), (ctx.d_to + timedelta(days=1)).isoformat())
+
+
 def _rows_in_scope(ctx, t, ec, dc):
     sql = f"SELECT * FROM {t}"
     args = []
     if dc:
         sql += f" WHERE substr({dc},1,10)>=? AND substr({dc},1,10)<=?"
-        args = [ctx.f_from, ctx.f_to]
+        args = list(_wide(ctx))
     rows = [dict(r) for r in ctx.conn.execute(sql, args).fetchall()]
+    if dc:
+        rows = [r for r in rows if ctx.f_from <= cday(r.get(dc)) <= ctx.f_to]
     if ec:
         rows = [r for r in rows if r.get(ec) in ctx.by_id]
     elif ctx.dept or _dept_ids(ctx) is not None:
@@ -558,12 +592,23 @@ def r_er_cases(ctx):
     for r in _rows_in_scope(ctx, t, ec, dc):
         key = (str(r.get(gc) or "other") if gc else "all", str(r.get("status") or "open"))
         agg[key] = agg.get(key, 0) + 1
-    rows = [{"category": c, "status": s, "cases": ctx.hide(n)} for (c, s), n in sorted(agg.items())]
+    cells = sorted(agg.items())
+    rows, folded = [], 0
+    # a small cell is not listed at all (a 'hidden' row would still say such a case exists): it is
+    # folded into one 'small groups' row, and complementary suppression keeps that sum ambiguous
+    for ((c, s), n), v in zip(cells, suppress([n for _, n in cells], ctx.min_cell)):
+        if v is None:
+            folded += n
+        else:
+            rows.append({"category": c, "status": s, "cases": v})
+    if folded:
+        rows.append({"category": "small_groups", "status": "—", "cases": ctx.hide(folded)})
     tot = sum(agg.values())
+    still_open = sum(n for (c, s), n in agg.items() if s not in ("closed", "resolved"))
     return {"columns": cols, "rows": rows,
             "kpis": [("hrm.an.k.cases", "Cases", ctx.hide(tot), "int"),
-                     ("hrm.an.k.open_cases", "Still open", ctx.hide(sum(n for (c, s), n in agg.items()
-                                                                        if s not in ("closed", "resolved"))), "int")],
+                     # with cells folded, the open total would give a folded open count away by subtraction
+                     ("hrm.an.k.open_cases", "Still open", None if folded else ctx.hide(still_open), "int")],
             "chart": None, "note": ("hrm.an.note.anon", "Counts only, never names; a group smaller than the minimum is hidden."),
             "missing": False}
 
@@ -661,7 +706,7 @@ def _bands(values, edges, labels, ctx):
     for v in values:
         i = next((n for n, e in enumerate(edges) if v < e), len(edges))
         counts[i] += 1
-    return {"labels": labels, "vals": [ctx.hide(c) for c in counts]}
+    return {"labels": labels, "vals": suppress(counts, ctx.min_cell)}     # the headcount is shown beside them
 
 
 def analytics(user, f):
@@ -683,7 +728,8 @@ def _analytics(user, f):
             hc_e = sum(active_on(e, b) for e in ctx.emps)
             lv = sum(1 for e in ctx.emps if a <= (e.get("exit_date") or "")[:10] <= b)
             series["headcount"].append(hc_e)
-            series["joiners"].append(sum(1 for e in ctx.emps if hire(e) and a <= hire(e) <= b))
+            series["joiners"].append(sum(1 for e in ctx.emps if e.get("employment_status") != "draft"
+                                         and hire(e) and a <= hire(e) <= b))
             series["leavers"].append(lv)
             series["turnover"].append(float(pct(lv, Decimal(hc_s + hc_e) / 2) or 0))
         absn = absence_by(ctx, "period") or {}
@@ -716,8 +762,7 @@ def _analytics(user, f):
                 "dist": _bands(spans, (4, 8, 16), ["1–3", "4–7", "8–15", "16+"], ctx)}
         turn = turnover_rows(ctx, ctx.f_from, t)
         return {"series": series, "months": months, "headcount": len(live), "amounts": ctx.amounts,
-                "gender": {"labels": ["m", "f", "unknown"], "vals": [ctx.hide(g["m"]), ctx.hide(g["f"]),
-                                                                       ctx.hide(g[""])]},
+                "gender": {"labels": ["m", "f", "unknown"], "vals": suppress([g["m"], g["f"], g[""]], ctx.min_cell)},
                 "age": _bands(ages, (20, 30, 40, 50), ["<20", "20–29", "30–39", "40–49", "50+"], ctx),
                 "seniority": _bands(years, (1, 3, 5, 10), ["<1", "1–3", "3–5", "5–10", "10+"], ctx),
                 "span": span, "turnover_dept": {"labels": [r["dept"] for r in turn],
@@ -728,12 +773,18 @@ def _analytics(user, f):
 
 
 # ---- executive summary: the same report functions, read-only ------------------------------------------
+def last_three_months(t):
+    """(first day, last day) of the three full calendar months before t's month (the 'last three months')."""
+    first = t.replace(day=1)
+    return date(first.year - (first.month <= 3), (first.month - 4) % 12 + 1, 1), first - timedelta(days=1)
+
 def executive(user):
     if not user_has_permission(user, "hrm_exec_view"):
         return None
     t = today()
     ytd = {"from": date(t.year, 1, 1).isoformat(), "to": t.isoformat()}
-    q3 = {"from": (t.replace(day=1) - timedelta(days=90)).replace(day=1).isoformat(), "to": t.isoformat()}
+    q0, q1 = last_three_months(t)
+    q3 = {"from": q0.isoformat(), "to": q1.isoformat()}
     conn = get_db()
     try:
         out = {"kpis": [], "t": t.isoformat()}
@@ -750,7 +801,7 @@ def executive(user):
         add(r_absence, q3, "hrm.an.k.absence")
         add(r_overtime, q3, "hrm.an.k.ot_hours", "hrm.an.k.ot_cost")
         if user_has_permission(user, AMOUNTS):
-            add(r_payroll, ytd, "hrm.an.k.net")
+            add(r_payroll, ytd, "hrm.an.k.net_paid")
         add(r_recruitment, ytd, "hrm.an.k.hired", "hrm.an.k.open_req")
         add(r_probation, ytd, "hrm.an.k.confirm_rate")
         add(r_safety, ytd, "hrm.an.k.lost_time")

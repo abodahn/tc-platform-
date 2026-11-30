@@ -179,10 +179,12 @@ PROCESSES = {
 # --- HR lane I: business travel (HR package travel module) — subject 'travel', context employee_id.
 # Owner brief: manager + HR approval; the travel desk then books the itinerary (app/hrm/travel:
 # the booking step needs at least one itinerary leg; the close hook sets the request status).
-PROCESSES["trv_travel"] = {"version": 1, "title": "Business travel", "start": "manager", "steps": [
+# v2: the travel desk can close a trip that cannot be booked (no flights, visa refused): reject ends it.
+PROCESSES["trv_travel"] = {"version": 2, "title": "Business travel", "start": "manager", "steps": [
     S("manager", HM, "hr", "decision", "notify_end", sla_hours=24, notify=["requester", "subject"]),
     S("hr", "role:hr_manager", "booking", "decision", "notify_end", sla_hours=24, notify=["requester", "subject"]),
-    S("booking", "role:hr_travel_coordinator|hr_personnel", "end", sla_hours=72, end_status="booked"),
+    S("booking", "role:hr_travel_coordinator|hr_personnel", "end", "task", "notify_end", sla_hours=72,
+      end_status="booked", notify=["requester", "subject"]),
 ]}
 # --- end lane I ---
 

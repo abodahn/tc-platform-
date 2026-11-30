@@ -118,6 +118,15 @@ def run():
                       (draft, emp[code], "1", "0", "1"))
         c.execute("INSERT INTO hrm_pay_lines (run_id, employee_id, code, amount) VALUES (?,?,'OVERTIME','123.45')",
                   (rid, emp["SW-0"]))
+        # review fixes: a draft file (not activated) is no joiner; a revoked leave is given back, not accrued;
+        # a probation case closed at 00:30 Cairo on 1 Jan is stored as 31 Dec 22:30 UTC
+        E("SW-D", "DSW", "f", d_in(15))
+        c.execute("UPDATE prob_employees SET employment_status='draft' WHERE id=?", (emp["SW-D"],))
+        for kind, days, ref in (("accrual", "21", None), ("taken", "-5", "LV-9"), ("adjust", "5", "LV-9:reverse")):
+            c.execute("INSERT INTO hrm_leave_ledger (employee_id, leave_type, entry_kind, days, entry_date, ref) "
+                      "VALUES (?, 'ANNUAL', ?, ?, ?, ?)", (emp["SW-1"], kind, days, d_in(1), ref))
+        c.execute("INSERT INTO prob_cases (employee_id, department, status, final_outcome, closed_at, is_deleted) "
+                  "VALUES (?, 'Demo Cutting', 'approved', 'confirm', ?, 0)", (emp["CT-0"], f"{t.year - 1}-12-31 22:30:00"))
         # leave ledger: 21 accrued, 4.5 taken
         for kind, days in (("accrual", "21"), ("taken", "-4.5")):
             c.execute("INSERT INTO hrm_leave_ledger (employee_id, leave_type, entry_kind, days, entry_date) "
@@ -167,6 +176,20 @@ def run():
         r = A.run(H, "leave_balances", f_ytd)
         check("leave balance 21 - 4.5 = 16.5", r["rows"] and r["rows"][0]["balance"] == Decimal("16.5")
               and r["rows"][0]["taken"] == Decimal("4.5"), r["rows"])
+        rv = next((x for x in r["rows"] if x["code"] == "SW-1"), None)
+        check("a revoked leave nets out of taken (lane B rule), not into accrued",
+              rv and rv["accrued"] == Decimal("21") and rv["taken"] == Decimal("0") and rv["balance"] == Decimal("21"), rv)
+        r = A.run(H, "probation", f_ytd)
+        check("a case closed just after Cairo midnight on 1 Jan counts in the new year",
+              kp(r, "hrm.an.k.decided") == 1, r["rows"])
+        check("draft file is not a joiner", "SW-D" not in [x["code"] for x in A.run(H, "joiners_leavers", f_ytd)["rows"]])
+        jl = A.run(U("an.od"), "joiners_leavers", f_ytd)
+        check("exit type hidden without hrm_exit_view", all(x["exit_kind"] == "" for x in jl["rows"]), jl["rows"])
+        check("last three months = three full months before this one",
+              A.last_three_months(date(2026, 11, 30)) == (date(2026, 8, 1), date(2026, 10, 31))
+              and A.last_three_months(date(2026, 2, 10)) == (date(2025, 11, 1), date(2026, 1, 31)))
+        check("complementary suppression", A.suppress([12, 2, 0], 3) == [None, None, 0]
+              and A.suppress([5, 4, 1], 3) == [5, None, None] and A.suppress([3, 4], 3) == [3, 4])
         r = A.run(H, "payroll", f_ytd)
         check("payroll summary: approved run, not the draft", r["rows"] and r["rows"][0]["net"] == Decimal("9499.50")
               and r["rows"][0]["employees"] == 2, r["rows"])
@@ -194,8 +217,12 @@ def run():
         # ---- anonymity ----
         r = A.run(H, "er_cases", f_ytd)
         cells = {(x["category"], x["status"]): x["cases"] for x in r["rows"]}
-        check("ER group of 2 hidden (min cell 3)", cells.get(("grievance", "open"), "x") is None, cells)
-        check("ER group of 3 shown", cells.get(("warning", "open")) == 3, cells)
+        # grievance/open = 2 is under the minimum; warning/open = 3 would give it away (total 5 - 3), so
+        # both fold into one 'small groups' row and no row names the category
+        check("ER small cell not listed, complementary cell folded with it",
+              cells == {("small_groups", "—"): 5}, cells)
+        check("ER open total hidden once cells are folded", kp(r, "hrm.an.k.open_cases") is None
+              and kp(r, "hrm.an.k.cases") == 5, r["kpis"])
         check("ER rows carry no names", all(set(x) == {"category", "status", "cases"} for x in r["rows"]))
         an = A.analytics(H, {"months": 12})
         gen = dict(zip(an["gender"]["labels"], an["gender"]["vals"]))
@@ -255,13 +282,22 @@ def run():
 
         x = A.executive(H)
         ks = {k: v for k, _, v, _, _ in x["kpis"]}
+        check("exec net payroll has its own label", "hrm.an.k.net" not in ks)
         check("exec KPIs come from the reports", ks.get("hrm.an.k.headcount") == 8 and "hrm.an.k.open_tasks" in ks, ks)
         check("exec hidden from HR OD", A.executive(od) is None)
 
         from app.services import reporting as R
         keys = {k for k in ("hrm_an_joiners", "hrm_an_overtime", "hrm_an_leave_balance", "hrm_an_recruit_funnel",
-                            "hrm_an_probation", "hrm_an_travel")}
+                            "hrm_an_probation", "hrm_an_travel", "hrm_an_headcount", "hrm_an_absence")}
         reg = getattr(R, "REGISTRY", None) or getattr(R, "_REGISTRY", None) or {}
+        for k in sorted(keys & set(reg)):
+            res = R.run(reg[k], {"period": "year"})
+            check(f"hub report {k} runs", not res.get("error") and isinstance(res.get("rows"), list), res.get("error"))
+        check("hub leave balance is a balance (no date range)", reg["hrm_an_leave_balance"]["date_col"] is None)
+        hc = R.run(reg["hrm_an_headcount"], {})
+        check("hub headcount = on the books (draft excluded)",
+              sum(r["headcount"] for r in hc["rows"] if r["department"] in ("Demo Sewing", "Demo Cutting")) == 8,
+              hc["rows"])
         found = {k for k in keys if k in reg}
         check("hub reports registered", found == keys, sorted(keys - found))
         check("hub reports gated by hrm_data_export", all(getattr(reg[k], "perm", None) == "hrm_data_export"

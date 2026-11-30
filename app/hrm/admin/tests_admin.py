@@ -145,6 +145,21 @@ def run():
         check("pending change cancelled", AD.cancel(H, cid3) is None
               and q("SELECT status FROM hrm_adm_setting_changes WHERE id=?", (cid3,))["status"] == "cancelled")
         check("cancelled twice refused", AD.cancel(H, cid3) == "hrm.adm.err.not_pending")
+        # a scheduled change overtaken by a direct edit on the owning page is not applied over it
+        cs, _ = AD.propose(H, "trv.passport_warn_days", "90", D(2), "Scheduled")
+        put("trv.passport_warn_days", "75")
+        AD.apply_due(today + timedelta(days=2))
+        check("change overtaken by an edit is superseded, the edit kept", setting("trv.passport_warn_days") == "75"
+              and q("SELECT status FROM hrm_adm_setting_changes WHERE id=?", (cs,))["status"] == "superseded")
+        check("requester rung about the superseded change",
+              bool(q("SELECT id FROM notifications WHERE ext_key=? AND target_user='ad.hrm'", (f"hrm:adm:superseded:{cs}",))))
+        c1, _ = AD.propose(H, "trv.passport_warn_days", "80", D(3), "First")
+        c2, _ = AD.propose(H, "trv.passport_warn_days", "85", D(4), "Second")
+        check("a later change records the earlier pending value as its old value",
+              q("SELECT old_value FROM hrm_adm_setting_changes WHERE id=?", (c2,))["old_value"] == "80")
+        AD.apply_due(today + timedelta(days=4))
+        check("chained changes both apply", setting("trv.passport_warn_days") == "85" and
+              {q("SELECT status FROM hrm_adm_setting_changes WHERE id=?", (x,))["status"] for x in (c1, c2)} == {"applied"})
         check("an applied change cannot be cancelled", AD.cancel(H, cid) == "hrm.adm.err.not_pending")
         check("bad date for a date setting", AD.propose(H, "p25_notice_effective_from", "31-02-2026", D(0), "r")[1]
               == "hrm.adm.err.bad_date")
@@ -220,8 +235,14 @@ def run():
         check("delegate rung", bool(q("SELECT id FROM notifications WHERE ext_key=?", (f"hrm:deleg:{did}",))))
         check("duplicate refused", add("ad.hrm", to_user="ad.dep", start_date=D(2))[1] == "hrm.adm.err.overlap")
         check("two-way swap refused", add("ad.dep", to_user="ad.hrm")[1] == "hrm.adm.err.overlap")
-        did2, err = add("ad.hradm", from_user="ad.pers", to_user="ad.dep2")
+        check("an admin cannot lend someone's authority to themselves",
+              add("ad.hradm", from_user="ad.hrm", to_user="ad.hradm")[1] == "hrm.adm.err.admin_to_self")
+        check("approvals go only to an HR user",
+              add("ad.hradm", from_user="ad.pers", to_user="ad.dep2")[1] == "hrm.adm.err.not_hr_user")
+        did2, err = add("ad.hradm", from_user="ad.pers", to_user="ad.dep")
         check("HR admin delegates on someone's behalf", did2 and not err, err)
+        check("the delegator is rung too", bool(q("SELECT id FROM notifications WHERE ext_key=? AND target_user='ad.pers'",
+                                                  (f"hrm:deleg:from:{did2}",))))
 
         # the delegation really moves the HR manager's step to the delegate
         mgr = U("ad.mgr")
@@ -239,6 +260,10 @@ def run():
         s, body = page("ad.dep", "/hr/tasks")
         check("/hr/tasks renders the delegated step", s == 200 and f"/hr/travel/{AD_rid}" in body
               and "hrm.adm.tk.delegated" in body)
+        s, body = page("ad.emp", "/hr/tasks")
+        check("/hr/tasks gives no user list to someone with nothing to delegate", s == 200 and 'value="ad.root"' not in body)
+        check("an HR admin's pick list holds HR users only", 'value="ad.pers"' in page("ad.hrm", "/hr/tasks")[1]
+              and 'value="ad.dep2"' not in page("ad.hrm", "/hr/tasks")[1])
         s, body = page("ad.dep", "/my-work")
         check("my-work shows acting-for", s == 200 and "hrm.adm.mw.acting" in body)
         check("someone else cannot end it", AD.end_delegation(U("ad.emp"), did) == "hrm.adm.err.forbidden")

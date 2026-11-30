@@ -108,12 +108,15 @@ def tasks():
     user = current_user()
     mine, done = AD.my_tasks(user)
     given, received, every = AD.delegations(user)
-    conn = get_db()
-    try:
-        users = [r["username"] for r in conn.execute("SELECT username FROM users WHERE is_active=1 AND id<>? "
-                                                     "ORDER BY username LIMIT 2000", (user["id"],)).fetchall()]
-    finally:
-        conn.close()
+    can_manage = user_has_permission(user, AD.MANAGE)
+    users = []
+    if can_manage or mine:     # a pick list only for people with approvals to hand over, and only HR users in it
+        from app.hrm.payroll.bell import holders
+        conn = get_db()
+        try:
+            users = sorted(u for u in holders(conn, HUB_PERMS) if u != user["username"])[:2000]
+        finally:
+            conn.close()
     return render_template("hrm/admin/tasks.html", tasks=mine, done=done, given=given, received=received,
                            every=every, users=users, today=AD.today().isoformat(), max_days=AD.DELEGATION_MAX_DAYS,
                            can_manage=user_has_permission(user, AD.MANAGE), active="hrm_adm_tasks")

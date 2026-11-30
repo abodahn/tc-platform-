@@ -3,7 +3,9 @@
 Workflow trv_travel (processes.py), subject 'travel', context employee_id:
   manager (direct manager, decision; reject -> notify the traveller) ->
   hr (HR manager, decision; reject -> notify) -> booking (travel coordinator / personnel:
-  the itinerary is booked; needs at least one leg) -> booked.
+  the itinerary is booked; needs at least one leg; reject = cannot be booked, ends it) -> booked.
+Cancelling a booked trip withdraws its payroll advance while that is still in approval, and
+rings payroll (and flags the trip) when the advance is already approved or paid out.
 Close hook keeps hrm_trv_requests.status in step with the instance.
 
 Who sees a trip: the traveller, whoever filed it, the traveller's direct manager, anyone with
@@ -30,6 +32,7 @@ TRANSPORT = ("air", "train", "bus", "car", "other")
 LEG_KINDS = ("flight", "train", "bus", "car", "hotel", "other")
 STATUSES = ("in_approval", "booked", "rejected", "cancelled")
 SEATS = ("", "window", "aisle")
+NO_CLAIM = "(none)"       # expense_ref sentinel: the trip has no claim (never a valid typed reference)
 MEALS = ("", "regular", "vegetarian", "halal", "other")
 
 
@@ -124,6 +127,9 @@ def get(user, rid, lang="en"):
             a = conn.execute("SELECT id, ref, principal, status FROM hrm_advances WHERE id=?",
                              (t["advance_id"],)).fetchone()
             t["advance"] = dict(a) if a else None
+        # money paid out (or about to be) for a trip that will not happen: payroll must recover it
+        t["advance_orphan"] = (t["status"] == "cancelled" and bool(t["advance"])
+                               and t["advance"]["status"] in ("approved", "disbursed"))
         return t
     finally:
         conn.close()
@@ -143,6 +149,10 @@ def create(user, form):
         emp = S.get_employee(conn, emp_id)
         if not emp or emp["status"] == "exited":
             return None, "hrm.trv.err.no_employee"
+        if emp_id != me:              # travel HR files only inside its department scope (as it lists)
+            sql, args = S.dept_scope_sql(user, "e")
+            if not conn.execute(f"SELECT 1 FROM prob_employees e WHERE e.id=? AND {sql}", [emp_id] + args).fetchone():
+                return None, "hrm.trv.err.forbidden"
         try:
             dep, ret = _date(form.get("depart_date")), _date(form.get("return_date"))
             est = _money(form.get("est_cost"))
@@ -207,13 +217,43 @@ def cancel(user, rid, reason):
             return "hrm.trv.err.reason"
         conn = get_db()
         try:
-            conn.execute("UPDATE hrm_trv_requests SET status='cancelled', updated_at=? WHERE id=?", (utcnow(), rid))
+            if not conn.execute("UPDATE hrm_trv_requests SET status='cancelled', updated_at=? WHERE id=? AND "
+                                "status='booked'", (utcnow(), rid)).rowcount:
+                return "hrm.trv.err.forbidden"
+            _advance_on_cancel(conn, user, t)
             S.audit(conn, user, "hrm_trv_cancel", f"{t['ref']}: {_s(reason, 200)}")
+            who = S.username_of_employee(conn, t["employee_id"])
+            if who:
+                S.bell(conn, "Trip cancelled", f"{t['ref']} was cancelled by travel HR", f"/hr/travel/{rid}",
+                       ext_key=f"hrm:trv:cancel:{rid}", target_user=who)
             conn.commit()
         finally:
             conn.close()
         return None
     return "hrm.trv.err.forbidden"
+
+
+def _advance_on_cancel(conn, user, t):
+    """The trip's payroll advance follows the cancel: still in approval -> withdrawn with it (lane C has no
+    cancel API, so its instance is closed the way wf.cancel closes one); approved or paid -> payroll is rung."""
+    if not t["advance_id"] or t["advance_id"] < 0:
+        return
+    a = conn.execute("SELECT id, ref, status, wf_instance_id FROM hrm_advances WHERE id=?", (t["advance_id"],)).fetchone()
+    if not a:
+        return
+    if a["status"] == "in_approval":
+        conn.execute("UPDATE hrm_advances SET status='cancelled', closed_at=? WHERE id=? AND status='in_approval'",
+                     (utcnow(), a["id"]))
+        inst = wf._load(conn, a["wf_instance_id"]) if a["wf_instance_id"] else None
+        if inst and inst["status"] == "open":
+            conn.execute("UPDATE hrm_wf_tasks SET status='cancelled' WHERE instance_id=? AND status='open'", (inst["id"],))
+            wf._close(conn, inst, "cancelled", "cancelled", user.get("username"), inst["current_step"])
+        S.audit(conn, user, "hrm_trv_advance_withdrawn", f"{t['ref']}: advance {a['ref'] or a['id']} withdrawn")
+    elif a["status"] in ("approved", "disbursed"):
+        from app.hrm.payroll import bell as PB
+        PB.to_perm(conn, "hrm_payroll_manage", f"hrm:trv:adv_orphan:{a['id']}", "Advance for a cancelled trip",
+                   f"{a['ref'] or a['id']} belongs to {t['ref']}, which is cancelled: recover or settle it",
+                   f"/hr/payroll/advances/{a['id']}")
 
 
 def add_leg(user, rid, form):
@@ -277,30 +317,41 @@ def request_advance(user, rid, installments):
         from app.hrm.payroll import advances as adv
     except Exception:
         return "hrm.trv.err.no_payroll"
-    aid, err = adv.request(user, t["employee_id"], "advance", t["advance_amount"], installments or 1,
-                           f"Travel {t['ref']} {t['destination']}")
-    if err:
-        return "hrm.pay.err." + err
     conn = get_db()
-    try:
-        conn.execute("UPDATE hrm_trv_requests SET advance_id=?, updated_at=? WHERE id=? AND advance_id IS NULL",
-                     (aid, utcnow(), rid))
-        S.audit(conn, user, "hrm_trv_advance", f"{t['ref']} -> advance {aid}")
+    try:                    # claim the slot first (-1 = being filed): a double post never files two advances
+        if not conn.execute("UPDATE hrm_trv_requests SET advance_id=-1 WHERE id=? AND advance_id IS NULL",
+                            (rid,)).rowcount:
+            return "hrm.trv.err.advance_done"
         conn.commit()
     finally:
         conn.close()
-    return None
+    aid, err = None, "save_failed"
+    try:
+        aid, err = adv.request(user, t["employee_id"], "advance", t["advance_amount"], installments or 1,
+                               f"Travel {t['ref']} {t['destination']}")
+    finally:
+        conn = get_db()
+        try:
+            conn.execute("UPDATE hrm_trv_requests SET advance_id=?, updated_at=? WHERE id=? AND advance_id=-1",
+                         (None if err else aid, utcnow(), rid))
+            if not err:
+                S.audit(conn, user, "hrm_trv_advance", f"{t['ref']} -> advance {aid}")
+            conn.commit()
+        finally:
+            conn.close()
+    return "hrm.pay.err." + err if err else None
 
 
-def set_expense_ref(user, rid, ref):
-    """Soft link to the expense claim filed for this trip (a reference, checked for shape only)."""
+def set_expense_ref(user, rid, ref, no_claim=False):
+    """Soft link to the expense claim filed for this trip (a reference, checked for shape only).
+    no_claim records that the trip has nothing to claim (clears the /my-work reminder)."""
     t = get(user, rid)
     if not t or not (t["mine"] or user_has_permission(user, MANAGE)):
         return "hrm.trv.err.forbidden"
     if t["status"] != "booked":
         return "hrm.trv.err.expense_state"
-    ref = _s(ref, 40)
-    if ref and not all(ch.isalnum() or ch in "-_/" for ch in ref):
+    ref = NO_CLAIM if no_claim else _s(ref, 40)
+    if ref and ref != NO_CLAIM and not all(ch.isalnum() or ch in "-_/" for ch in ref):
         return "hrm.trv.err.expense_ref"
     conn = get_db()
     try:
@@ -388,6 +439,8 @@ def save_profile(user, emp_id, form):
             exp = _date(form.get("passport_expiry")).isoformat()
         except Err as e:
             return str(e)
+    elif not (p["is_self"] or p["show_sensitive"]):
+        exp = p["row"].get("passport_expiry")     # the field was masked (rendered blank): blank keeps it
     seat = form.get("seat_pref") if form.get("seat_pref") in SEATS else ""
     meal = form.get("meal_pref") if form.get("meal_pref") in MEALS else ""
     phone = _s(form.get("emergency_phone"), 30)
@@ -450,7 +503,7 @@ def expiring(user):
 
 
 def expiry_sweep():
-    """Daily: ring the traveller (and travel HR, broadcast) once per expiry date inside the window."""
+    """Daily: ring the traveller and every travel HR user (hrm_travel_manage) once per expiry date."""
     soon = (S.today() + timedelta(days=warn_days())).isoformat()
     conn = get_db()
     try:
@@ -462,8 +515,9 @@ def expiry_sweep():
             if who:
                 S.bell(conn, "Passport expiring", f"Your passport expires on {r['passport_expiry']}",
                        "/hr/travel/profile", ext_key=f"hrm:trv:pp:{r['id']}:{r['passport_expiry']}", target_user=who)
-            S.bell(conn, "Passport expiring", "A traveller's passport is about to expire", "/hr/travel?tab=expiring",
-                   ext_key=f"hrm:trv:pp:hr:{r['id']}:{r['passport_expiry']}", severity="warning")
+            from app.hrm.payroll import bell as PB
+            PB.to_perm(conn, MANAGE, f"hrm:trv:pp:hr:{r['id']}:{r['passport_expiry']}", "Passport expiring",
+                       "A traveller's passport is about to expire", "/hr/travel")
             conn.execute("UPDATE hrm_trv_profiles SET expiry_warned=? WHERE id=?", (r["passport_expiry"], r["id"]))
             n += 1
         conn.commit()
@@ -498,10 +552,31 @@ def my_work_items(user):
                              [t, (S.today() + timedelta(days=7)).isoformat()] + args).fetchone()["n"]
             if n:
                 out.append(("hrm.trv.mw.departing", n, "/hr/travel?status=booked"))
+        if user_has_permission(user, "hrm_payroll_manage"):
+            n = conn.execute("SELECT COUNT(*) AS n FROM hrm_trv_requests r JOIN hrm_advances a ON a.id=r.advance_id "
+                             "WHERE r.status='cancelled' AND a.status IN ('approved','disbursed')").fetchone()["n"]
+            if n:
+                out.append(("hrm.trv.mw.orphan_adv", n, "/hr/payroll/advances"))
         return out
     except Exception:
         conn.rollback()
         return out
+    finally:
+        conn.close()
+
+
+def employee_choices(user, lang="en"):
+    """Who travel HR may file a trip for: active employees in its department scope (as the trip list)."""
+    if not user_has_permission(user, MANAGE):
+        return []
+    conn = get_db()
+    try:
+        sql, args = S.dept_scope_sql(user, "e")
+        rows = conn.execute("SELECT e.id, e.employee_code, e.employee_name, e.name_ar FROM prob_employees e WHERE "
+                            "COALESCE(e.is_deleted,0)=0 AND COALESCE(e.employment_status,'active') NOT IN "
+                            f"('exited','draft') AND {sql} ORDER BY e.employee_code LIMIT 3000", args).fetchall()
+        return [dict(r, display_name=(r["name_ar"] if lang == "ar" and r["name_ar"] else r["employee_name"]))
+                for r in rows]
     finally:
         conn.close()
 
