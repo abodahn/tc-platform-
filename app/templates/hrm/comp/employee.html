@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% import "hrm/comp/_f.html" as f with context %}
+{% block title %}Salary of record{% endblock %}
+{% set back_parent = url_for('hrm_comp.cycles') if d.level == 'hr' else url_for('hrm.hub') %}
+{% block head %}{{ f.head() }}{% endblock %}
+{% block content %}
+{% set e = d.emp %}
+<div class="hf">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.comp.emp.title">Salary of record</div>
+    <h1>{{ e.display_name or e.employee_name }}</h1>
+    <div class="sub"><bdi>{{ e.employee_code }}</bdi>{% if e.dept %} · {{ e.dept }}{% endif %}{% if e.job %} · {{ e.job }}{% endif %}{% if e.grade %} · {{ e.grade }}{% endif %}</div>
+  </div>
+</div>
+
+<div class="hf-stack">
+{% if not d.show %}
+<div class="panel"><div class="panel-pad">
+  <div class="hf-note" data-i18n="{{ 'hrm.comp.emp.masked' if d.has_record else 'hrm.comp.emp.masked_none' }}">{{ 'A salary of record exists for this person. The figures and their history are restricted to HR compensation with the pay-amounts permission.' if d.has_record else 'You cannot see this person’s pay figures.' }}</div>
+</div></div>
+{% else %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.emp.current">In force today</h3>
+    {% if d.flag %}{{ f.tag('hrm.comp.flag.', d.flag) }}{% endif %}</div>
+  <div class="panel-pad">
+    {% if d.current %}
+    <dl class="hf-kv">
+      {% for c in d.current %}<dt>{{ f.comp_label(c.component) }}</dt><dd class="hf-num" style="text-align:start">{{ money(c.amount) }} <span class="muted">{{ c.currency }}</span></dd>{% endfor %}
+      {% if d.band %}
+      <dt data-i18n="hrm.comp.emp.band">Grade band</dt><dd><bdi>{{ money(d.band.band_min) }} – {{ money(d.band.band_max) }}</bdi>{% if d.band.band_mid %} · <span data-i18n="hrm.comp.c.mid">Midpoint</span> {{ money(d.band.band_mid) }}{% endif %}</dd>
+      <dt data-i18n="hrm.comp.cy.compa">Compa-ratio</dt><dd>{{ d.compa or '—' }}</dd>
+      {% endif %}
+    </dl>
+    {% else %}<div class="muted" data-i18n="hrm.comp.emp.none">No salary of record yet.</div>{% endif %}
+    {% if d.level == 'hr' %}<div class="sub" style="margin-top:12px" data-i18n="hrm.comp.emp.change_help">Pay changes go through a job change (promotion / salary change, with the approval chain) or a merit cycle.</div>
+    <a class="btn btn-ghost" style="margin-top:8px" href="{{ url_for('hrm_changes.changes') }}" data-i18n="hrm.comp.emp.job_changes">Job changes</a>{% endif %}
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.emp.history">History</h3><span class="badge-count">{{ d.history|length }}</span></div>
+  <div class="panel-pad">
+    {% if d.history %}
+    <table class="tbl lv-cards hf-cards">
+      <thead><tr><th data-i18n="hrm.comp.c.component">Component</th><th class="hf-num" data-i18n="hrm.comp.c.amount">Amount</th>
+        <th data-i18n="hrm.comp.c.valid_from">From</th><th data-i18n="hrm.comp.c.valid_to">To</th><th data-i18n="hrm.comp.c.source">Source</th></tr></thead>
+      <tbody>{% for h in d.history %}<tr>
+        <td data-lv-primary><b>{{ f.comp_label(h.component) }}</b></td>
+        <td class="hf-num">{{ money(h.amount) }} <span class="muted">{{ h.currency }}</span></td>
+        <td><bdi>{{ h.valid_from }}</bdi></td><td><bdi>{{ h.valid_to or '—' }}</bdi></td>
+        <td>{{ f.src_label(h.source) }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.comp.emp.none">No salary of record yet.</div>{% endif %}
+  </div>
+</div>
+
+{% if d.proposals %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.emp.reviews">Merit reviews</h3></div>
+  <div class="panel-pad">
+    <table class="tbl lv-cards hf-cards">
+      <thead><tr><th data-i18n="hrm.comp.c.ref">Reference</th><th data-i18n="hrm.comp.f.pct">Raise %</th>
+        <th class="hf-num" data-i18n="hrm.comp.cy.new">New basic</th><th data-i18n="hrm.comp.c.status">Status</th></tr></thead>
+      <tbody>{% for p in d.proposals %}<tr>
+        <td data-lv-primary>{% if d.level == 'hr' %}<a href="{{ url_for('hrm_comp.cycle', cid=p.cycle_id) }}"><bdi>{{ p.ref }}</bdi></a>{% else %}<bdi>{{ p.ref }}</bdi>{% endif %} · {{ p.cycle_name }}</td>
+        <td>{{ (p.proposed_pct ~ '%') if p.proposed_pct else '—' }}</td>
+        <td class="hf-num">{{ money(p.proposed_basic) }}</td>
+        <td>{{ f.tag('hrm.comp.pst.', p.status) }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endif %}
+</div>
+</div>
+{% endblock %}

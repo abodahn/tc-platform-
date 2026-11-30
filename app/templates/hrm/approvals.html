@@ -28,7 +28,7 @@
     <form class="hrm-task" method="post" action="{{ url_for('hrm.approvals_act', task_id=t.id) }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <div class="flex gap center wrap" style="justify-content:space-between">
-        <b><span data-i18n="hrm.proc.{{ t.process_key }}">{{ t.process_title }}</span> · {{ t.step_key|replace('_', ' ')|capitalize }}</b>
+        <b><span data-i18n="{{ t.title_key or 'hrm.proc.' ~ t.process_key }}">{{ t.process_title }}</span> · {{ t.step_key|replace('_', ' ')|capitalize }}</b>
         <span class="flex gap center wrap">
           {% if t.kind == 'decision' %}<span class="tag" data-i18n="hrm.ap.decision">Approval</span>{% else %}<span class="tag" data-i18n="hrm.ap.task">Task</span>{% endif %}
           {% if t.due_at and t.due_at < now %}<span class="tag" style="background:#be123c18;color:#be123c" data-i18n="hrm.ap.overdue">Overdue</span>{% endif %}

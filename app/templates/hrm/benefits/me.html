@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% import "hrm/comp/_f.html" as f with context %}
+{% block title %}My benefits{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ f.head() }}{% endblock %}
+{% block content %}
+<div class="hf">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.ben.eyebrow">Benefits</div>
+    <h1 data-i18n="hrm.ben.me.title">My benefits</h1>
+    <div class="sub" data-i18n="hrm.ben.me.sub">The plans you are in, who they cover, and the plans you can ask to join.</div>
+  </div>
+</div>
+<div class="hf-stack">
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.ben.me.mine">My plans</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-pad">
+    {% for r in rows %}
+    <div class="hf-row">
+      <div class="flex gap center wrap" style="justify-content:space-between">
+        <b>{{ r.get('plan_' ~ lang) or r.plan_en }}</b>{{ f.tag('hrm.ben.st.', r.status) }}
+      </div>
+      <dl class="hf-kv" style="margin-top:8px">
+        <dt data-i18n="hrm.ben.f.type">Type</dt><dd>{{ f.tag('hrm.ben.type.', r.plan_type) }}</dd>
+        <dt data-i18n="hrm.ben.f.start">Start date</dt><dd><bdi>{{ r.start_date or '—' }}</bdi>{% if r.end_date %} → <bdi>{{ r.end_date }}</bdi>{% endif %}</dd>
+        <dt data-i18n="hrm.ben.f.ee">Employee contribution (EGP / month)</dt><dd>{{ money(r.employee_contribution) }}</dd>
+        <dt data-i18n="hrm.ben.f.dependents">Dependents</dt>
+        <dd>{% for d in r.dependents %}{{ d.name }} ({{ f.tag('hrm.ben.rel.', d.relationship) }}){{ ', ' if not loop.last }}{% else %}—{% endfor %}</dd>
+      </dl>
+    </div>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.ben.me.none">You are not in any benefit plan yet.</div>{% endfor %}
+    <div class="sub" style="margin-top:10px" data-i18n="hrm.ben.me.dep_help">To add or remove a dependent, contact HR.</div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.ben.me.offer">Plans you can ask to join</h3></div>
+  <div class="panel-pad">
+    {% for p, why in offer %}
+    <div class="hf-row">
+      <div class="flex gap center wrap" style="justify-content:space-between">
+        <b>{{ f.oname(p) }}</b>{{ f.tag('hrm.ben.type.', p.plan_type) }}
+      </div>
+      {% if p.provider %}<div class="muted" style="font-size:14px">{{ p.provider }}</div>{% endif %}
+      {% if why %}
+      <div class="muted" style="font-size:14px;margin-top:6px" data-i18n="{{ why }}">Not eligible</div>
+      {% else %}
+      <form class="hf-inline" method="post" style="margin-top:8px">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="plan_id" value="{{ p.id }}">
+        <input name="note" maxlength="300" aria-label="Note" data-i18n-ph="hrm.ben.me.note_ph" placeholder="Note for HR (optional)">
+        <button class="btn btn-primary" data-i18n="hrm.ben.me.ask">Ask to join</button>
+      </form>
+      {% endif %}
+    </div>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.ben.me.no_offer">No other plans are open right now.</div>{% endfor %}
+  </div>
+</div>
+</div>
+</div>
+{% endblock %}

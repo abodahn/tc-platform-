@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% import "hrm/comp/_f.html" as f with context %}
+{% block title %}{{ c.ref }} merit cycle{% endblock %}
+{% set back_parent = url_for('hrm_comp.cycles') %}
+{% block head %}{{ f.head() }}{% endblock %}
+{% block content %}
+{% set s = c.summary %}
+<div class="hf">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.comp.eyebrow">Compensation</div>
+    <h1><bdi>{{ c.ref }}</bdi> · {{ c.name }}</h1>
+    <div class="sub">{{ f.tag('hrm.comp.st.', c.status) }}
+      · <span data-i18n="hrm.comp.f.effective">Raises take effect on</span> <bdi>{{ c.effective_from or '—' }}</bdi>
+      {% if c.period %}· <bdi>{{ c.period }}</bdi>{% endif %}</div>
+  </div>
+</div>
+
+<div class="hf-stack">
+<div class="panel">
+  <div class="panel-pad">
+    <div class="hf-kpis">
+      <div class="k"><b>{{ s.count }}</b><span data-i18n="hrm.comp.k.people">Eligible people</span></div>
+      <div class="k"><b>{{ s.proposed }}</b><span data-i18n="hrm.comp.k.proposed">With a proposal</span></div>
+      <div class="k"><b>{{ s.avg_pct if s.avg_pct is not none else '—' }}%</b><span data-i18n="hrm.comp.k.avg">Average raise</span></div>
+      <div class="k"><b>{{ s.max_pct if s.max_pct is not none else '—' }}%</b><span data-i18n="hrm.comp.k.max">Largest raise</span></div>
+      {% if is_hr %}
+      <div class="k"><b>{{ c.budget_pct or '—' }}%</b><span data-i18n="hrm.comp.k.budget_pct">Budget</span></div>
+      <div class="k"><b>{{ money(s.budget) }}</b><span data-i18n="hrm.comp.k.budget_amt">Budget (EGP / month)</span></div>
+      <div class="k"><b class="{{ 'hf-bad' if s.over_budget and show_amounts }}">{{ money(s.total_increase) }}</b><span data-i18n="hrm.comp.k.increase">Proposed increase (EGP / month)</span></div>
+      <div class="k"><b class="{{ 'hf-bad' if s.over_budget and show_amounts }}">{{ (s.use_pct ~ '%') if (s.use_pct is not none and show_amounts) else '—' }}</b><span data-i18n="hrm.comp.k.use">Budget used</span></div>
+      <div class="k"><b>{{ s.outside }}</b><span data-i18n="hrm.comp.k.outside">Outside the guideline</span></div>
+      <div class="k"><b>{{ c.unsubmitted_teams }}</b><span data-i18n="hrm.comp.k.teams_open">Managers not handed in</span></div>
+      {% endif %}
+    </div>
+    <dl class="hf-kv" style="margin-top:14px">
+      <dt data-i18n="hrm.comp.f.guide">Guideline</dt>
+      <dd>{% if c.guide_min_pct or c.guide_max_pct %}<bdi>{{ c.guide_min_pct or '0' }}% – {{ c.guide_max_pct or '…' }}%</bdi>{% else %}<span data-i18n="hrm.comp.f.no_guide">No guideline range set</span>{% endif %}</dd>
+      <dt data-i18n="hrm.comp.f.threshold">Goes to the factory manager above</dt>
+      <dd><bdi>{{ threshold or '—' }}%</bdi> <span class="muted" data-i18n="hrm.comp.f.threshold_help">(the job-change threshold, HR lifecycle settings — a placeholder until HR confirms it)</span></dd>
+    </dl>
+    {% if s.over_budget and show_amounts %}<div class="hf-note" style="margin-top:12px" data-i18n="hrm.comp.k.over_budget">The proposed increase is above the cycle budget.</div>{% endif %}
+  </div>
+</div>
+
+{% if can_manage and c.status in ('draft', 'open') %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.cy.hr_actions">HR actions</h3></div>
+  <div class="panel-pad hf-acts">
+    <form method="post" action="{{ url_for('hrm_comp.cycle_verb', cid=c.id, verb='population') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-ghost" style="width:100%" data-i18n="hrm.comp.cy.population">Add the eligible population</button></form>
+    {% if c.status == 'draft' %}
+    <form method="post" action="{{ url_for('hrm_comp.cycle_verb', cid=c.id, verb='open') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-primary" style="width:100%" data-i18n="hrm.comp.cy.open">Open for manager proposals</button></form>
+    {% else %}
+    <form method="post" action="{{ url_for('hrm_comp.cycle_verb', cid=c.id, verb='refresh') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-ghost" style="width:100%" data-i18n="hrm.comp.cy.refresh">Re-read current salaries</button></form>
+    <form method="post" action="{{ url_for('hrm_comp.cycle_verb', cid=c.id, verb='send') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-primary" style="width:100%" data-i18n="hrm.comp.cy.send">Send for approval</button></form>
+    {% endif %}
+  </div>
+  <div class="panel-pad" style="padding-top:0">
+    <details class="hf-more"><summary data-i18n="hrm.comp.cy.cancel">Cancel this cycle</summary>
+      <form class="hf-inline" method="post" action="{{ url_for('hrm_comp.cycle_verb', cid=c.id, verb='cancel') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input name="reason" required maxlength="200" aria-label="Reason" data-i18n-ph="hrm.comp.cy.cancel_ph" placeholder="Why is it cancelled?">
+        <button class="btn btn-ghost" data-i18n="hrm.comp.cy.cancel_btn">Cancel cycle</button>
+      </form>
+    </details>
+  </div>
+</div>
+{% endif %}
+
+{% if c.team_open and c.status == 'open' %}
+<div class="panel">
+  <div class="panel-pad">
+    <div class="sub" data-i18n="hrm.comp.cy.team_help">Propose a raise % for each person below, then hand your team in. After that only HR can change them.</div>
+    <form method="post" action="{{ url_for('hrm_comp.cycle_verb', cid=c.id, verb='submit_team') }}" style="margin-top:10px">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-primary" data-i18n="hrm.comp.cy.submit_team">Hand in my team's proposals</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{{ f.wf(panel, 'hrm_comp.cycle_act', 'hrm.comp.step.', {'cid': c.id}) }}
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.cy.proposals">Proposals</h3><span class="badge-count">{{ c.proposals|length }}</span></div>
+  <div class="panel-pad">
+    {% for p in c.proposals %}
+    {% set editable = p.status == 'open' and not p.self and ((p.mine and c.status == 'open' and not p.submitted_at) or (can_manage and (c.status == 'open' or c.hr_review_open))) %}
+    <div class="hf-row" id="p{{ p.id }}">
+      <div class="flex gap center wrap" style="justify-content:space-between">
+        <b><bdi>{{ p.employee_code }}</bdi> · {{ p.name }}</b>
+        <span class="flex gap center wrap">
+          {% if p.grade %}<span class="tag">{{ p.grade }}</span>{% endif %}
+          {{ f.tag('hrm.comp.pst.', p.status) }}
+          {% if p.submitted_at %}<span class="tag" data-i18n="hrm.comp.cy.handed_in">Handed in</span>{% endif %}
+          {% if p.outside %}<span class="tag hf-bad" data-i18n="hrm.comp.cy.outside">Outside guideline</span>{% endif %}
+        </span>
+      </div>
+      <dl class="hf-kv" style="margin-top:8px">
+        <dt data-i18n="hrm.comp.cy.current">Current basic</dt><dd class="hf-num" style="text-align:start">{{ money(p.current_basic) }}
+          · {{ f.tag('hrm.comp.flag.', p.flag_now) }}{% if show_amounts and p.compa_now %} <span class="muted"><span data-i18n="hrm.comp.cy.compa">Compa-ratio</span> {{ p.compa_now }}</span>{% endif %}</dd>
+        <dt data-i18n="hrm.comp.cy.new">New basic</dt><dd>{{ money(p.proposed_basic) }}
+          {% if p.proposed_basic %}· {{ f.tag('hrm.comp.flag.', p.flag_new) }}{% if show_amounts and p.compa_new %} <span class="muted"><span data-i18n="hrm.comp.cy.compa">Compa-ratio</span> {{ p.compa_new }}</span>{% endif %}{% endif %}</dd>
+        {% if not editable %}
+        <dt data-i18n="hrm.comp.f.pct">Raise %</dt><dd>{{ (p.proposed_pct ~ '%') if p.proposed_pct else '—' }} · {{ f.tag('hrm.comp.reason.', p.change_reason) }}</dd>
+        {% if p.rationale %}<dt data-i18n="hrm.comp.f.rationale">Justification</dt><dd>{{ p.rationale }}</dd>{% endif %}
+        {% endif %}
+        {% if p.hr_note %}<dt data-i18n="hrm.comp.f.hr_note">HR note</dt><dd>{{ p.hr_note }}</dd>{% endif %}
+      </dl>
+      {% if editable %}
+      <form class="hf-form" method="post" action="{{ url_for('hrm_comp.proposal', pid=p.id) }}" style="margin-top:8px">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="cycle_id" value="{{ c.id }}">
+        <label class="field"><span data-i18n="hrm.comp.f.pct">Raise %</span><input name="proposed_pct" inputmode="decimal" value="{{ p.proposed_pct or '' }}"></label>
+        <label class="field"><span data-i18n="hrm.comp.f.reason">Reason</span>
+          <select name="change_reason">{% for r in reasons %}<option value="{{ r }}" {% if r == p.change_reason %}selected{% endif %} data-i18n="hrm.comp.reason.{{ r }}">{{ r }}</option>{% endfor %}</select></label>
+        <label class="field wide"><span data-i18n="hrm.comp.f.rationale_req">Justification (required outside the guideline)</span><textarea name="rationale" maxlength="500" rows="2">{{ p.rationale or '' }}</textarea></label>
+        {% if can_manage and not p.mine %}<label class="field wide"><span data-i18n="hrm.comp.f.hr_note">HR note</span><input name="hr_note" maxlength="300" value="{{ p.hr_note or '' }}"></label>{% endif %}
+        <button class="btn btn-primary" data-i18n="hrm.comp.cy.save">Save</button>
+      </form>
+      {% endif %}
+      {% if can_manage and not p.self and (c.status == 'open' or c.hr_review_open) and p.status in ('open', 'rejected') %}
+      <details class="hf-more"><summary data-i18n="{{ 'hrm.comp.cy.exclude' if p.status == 'open' else 'hrm.comp.cy.restore' }}">{{ 'Leave this person out' if p.status == 'open' else 'Bring this person back' }}</summary>
+        <form class="hf-inline" method="post" action="{{ url_for('hrm_comp.proposal_status', pid=p.id) }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="cycle_id" value="{{ c.id }}">
+          <input type="hidden" name="action" value="{{ 'reject' if p.status == 'open' else 'restore' }}">
+          <input name="note" maxlength="300" {% if p.status == 'open' %}required{% endif %} aria-label="Note" data-i18n-ph="hrm.comp.cy.note_ph" placeholder="Note">
+          <button class="btn btn-ghost" data-i18n="{{ 'hrm.comp.cy.exclude_btn' if p.status == 'open' else 'hrm.comp.cy.restore_btn' }}">{{ 'Leave out' if p.status == 'open' else 'Bring back' }}</button>
+        </form>
+      </details>
+      {% endif %}
+      {% if is_hr and show_amounts %}<a class="muted" style="display:inline-flex;align-items:center;min-height:40px;font-size:14px" href="{{ url_for('hrm_comp.employee', emp_id=p.employee_id) }}" data-i18n="hrm.comp.cy.salary_link">Salary of record</a>{% endif %}
+    </div>
+    {% else %}
+    <div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.comp.cy.empty">No one in this cycle yet. Add the eligible population.</div>
+    {% endfor %}
+  </div>
+</div>
+</div>
+</div>
+{% endblock %}

@@ -97,3 +97,30 @@ DEFAULT_SETTINGS = {
 }
 
 ORG_KINDS = ("departments", "sections", "jobs", "grades", "cost_centers", "locations")
+
+# ---- HR lane F: compensation (comp), benefits (ben), expenses (exp) ----
+_F_SUBS = {"comp": "Compensation", "ben": "Benefits", "exp": "Expenses"}
+_F_PERMS = [f"hrm_{s}_{a}" for s in _F_SUBS for a in ("view", "manage", "approve")]
+HRM_PERMISSIONS[-4:-4] = _F_PERMS          # before the four cross-cutting perms
+HUB_PERMS = tuple(HRM_PERMISSIONS) + ("ppl_view", "prob_view")
+for _role, _add in {
+    # cycles, bands, salary of record; HR review of merit cycles; benefits + expense set-up
+    "hr_manager": ["hrm_comp_view", "hrm_comp_manage", "hrm_comp_approve", "hrm_ben_view", "hrm_ben_manage",
+                   "hrm_exp_view", "hrm_exp_manage"],
+    "hr_personnel": ["hrm_ben_view", "hrm_ben_manage", "hrm_exp_view"],
+    # comp maker (cycle set-up, population, send) so the HR manager review is a second person
+    "hr_personnel_manager": ["hrm_comp_view", "hrm_comp_manage", "hrm_ben_view", "hrm_ben_manage", "hrm_exp_view"],
+    "payroll_manager": ["hrm_comp_view", "hrm_exp_view", "hrm_ben_view"],
+    "payroll_maker": ["hrm_exp_view"],
+    # finance approves claims (2nd step), settles them (payroll hand-off or direct payment list)
+    "finance_payroll": ["hrm_exp_view", "hrm_exp_approve", "hrm_exp_manage"],
+    # owner rule: a raise above the P2.4 threshold goes to the factory manager
+    "factory_manager": ["hrm_comp_view", "hrm_comp_approve"],
+    "ceo": ["hrm_comp_view", "hrm_comp_approve"],
+    "hr_auditor": ["hrm_comp_view", "hrm_ben_view", "hrm_exp_view"],
+    "hr_admin": ["hrm_comp_view", "hrm_ben_view", "hrm_exp_view"],      # never amounts
+}.items():
+    HRM_ROLE_PERMS[_role] = HRM_ROLE_PERMS[_role] + _add
+HRM_PERMISSION_LABELS.update({f"hrm_{s}_{a}": f"HR {lbl}: {a}" for s, lbl in _F_SUBS.items()
+                              for a in ("view", "manage", "approve")})
+# ---- end lane F ----

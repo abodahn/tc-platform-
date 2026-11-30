@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% import "hrm/comp/_f.html" as f with context %}
+{% block title %}Merit review cycles{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ f.head() }}{% endblock %}
+{% block content %}
+<div class="hf">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.comp.eyebrow">Compensation</div>
+    <h1 data-i18n="hrm.comp.cycles.title">Merit review cycles</h1>
+    <div class="sub" data-i18n="{{ 'hrm.comp.cycles.sub' if is_hr else 'hrm.comp.cycles.sub_mgr' }}">{{ 'Budget, guidelines and eligible population per cycle. Managers propose, HR reviews, a raise above the threshold goes to the factory manager, then the new salaries are applied.' if is_hr else 'Cycles that include people who report to you. Propose a raise for each of them while the cycle is open.' }}</div>
+  </div>
+</div>
+
+{% if is_hr %}
+<nav class="hf-tabs" aria-label="Compensation">
+  <a href="{{ url_for('hrm_comp.cycles') }}" aria-current="page" data-i18n="hrm.comp.nav.cycles">Merit cycles</a>
+  <a href="{{ url_for('hrm_comp.bands') }}" data-i18n="hrm.comp.nav.bands">Salary bands</a>
+</nav>
+{% endif %}
+
+<div class="hf-stack">
+{% if is_hr %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.emp.lookup">Salary of record</h3></div>
+  <div class="panel-pad">
+    <form class="hf-inline" method="get" action="{{ url_for('hrm_comp.employee_lookup') }}">
+      <input name="code" required maxlength="40" aria-label="Employee code" data-i18n-ph="hrm.comp.emp.code_ph" placeholder="Employee code">
+      <button class="btn btn-ghost" data-i18n="hrm.comp.emp.open">Open</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_manage %}
+<details class="panel" {% if not rows %}open{% endif %}>
+  <summary class="panel-head" style="cursor:pointer;min-height:48px"><h3 data-i18n="hrm.comp.cycles.new">New cycle</h3></summary>
+  <div class="panel-pad">
+    <form class="hf-form" method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field wide"><span data-i18n="hrm.comp.f.name">Name</span><input name="name" required maxlength="120"></label>
+      <label class="field"><span data-i18n="hrm.comp.f.period">Period</span><input name="period" maxlength="20" data-i18n-ph="hrm.comp.f.period_ph" placeholder="e.g. 2027"></label>
+      <label class="field"><span data-i18n="hrm.comp.f.effective">Raises take effect on</span><input type="date" name="effective_from" required></label>
+      <label class="field"><span data-i18n="hrm.comp.f.budget_pct">Budget (% of current basic)</span><input name="budget_pct" inputmode="decimal"></label>
+      <label class="field"><span data-i18n="hrm.comp.f.guide_min">Guideline from (%)</span><input name="guide_min_pct" inputmode="decimal"></label>
+      <label class="field"><span data-i18n="hrm.comp.f.guide_max">Guideline to (%)</span><input name="guide_max_pct" inputmode="decimal"></label>
+      <label class="field"><span data-i18n="hrm.comp.f.hired_before">Eligible if hired on or before</span><input type="date" name="hired_before"></label>
+      <label class="field"><span data-i18n="hrm.comp.f.dept">Department</span>
+        <select name="dept_id"><option value="" data-i18n="hrm.comp.f.all_depts">All departments</option>
+          {% for d in depts %}<option value="{{ d.id }}">{{ f.oname(d) }}</option>{% endfor %}</select></label>
+      <button class="btn btn-primary" data-i18n="hrm.comp.cycles.create">Create cycle</button>
+    </form>
+    <div class="sub" style="margin-top:10px" data-i18n="hrm.comp.cycles.guide_help">Budget and guideline figures are HR's own planning values for this cycle; nothing is taken from law.</div>
+  </div>
+</details>
+{% endif %}
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.cycles.list">Cycles</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-pad">
+    {% if rows %}
+    <table class="tbl lv-cards hf-cards">
+      <thead><tr><th data-i18n="hrm.comp.c.ref">Reference</th><th data-i18n="hrm.comp.c.status">Status</th>
+        <th data-i18n="hrm.comp.c.effective">Effective</th><th class="hf-num" data-i18n="hrm.comp.c.budget">Budget %</th>
+        <th class="hf-num" data-i18n="hrm.comp.c.people">People</th></tr></thead>
+      <tbody>{% for c in rows %}<tr>
+        <td data-lv-primary><a href="{{ url_for('hrm_comp.cycle', cid=c.id) }}"><b><bdi>{{ c.ref }}</bdi></b></a> · {{ c.name }}{% if c.period %} <span class="muted">({{ c.period }})</span>{% endif %}</td>
+        <td>{{ f.tag('hrm.comp.st.', c.status) }}</td>
+        <td>{{ c.effective_from or '—' }}</td>
+        <td class="hf-num">{{ c.budget_pct or '—' }}</td>
+        <td class="hf-num">{{ c.n }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.comp.cycles.empty">No cycles yet.</div>{% endif %}
+  </div>
+</div>
+</div>
+</div>
+{% endblock %}
