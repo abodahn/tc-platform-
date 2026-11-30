@@ -6,7 +6,8 @@ Everything here reads data the reader may already open elsewhere:
     the department, never the company-wide payroll / requisition figures;
   * the ring's counts are flowmap's per-case totals (unscoped readers only, like the process map);
   * bead initials (who is at a stage) are for hrm_admin_manage only, everyone else gets plain dots.
-Queries: story() one round trip (+1 for an employee), beads() two, me() three at most.
+Queries: story() one round trip (+1 for an employee), beads() two (+ the inbox describe of one lead case
+per stage), me() three at most.
 """
 import json
 import math
@@ -23,6 +24,7 @@ from app.hrm import flowmap
 STAGES = (("attract", ("p1-1", "p1-2"), "target"), ("select", ("p1-3",), "users"), ("join", ("p1-4", "p2-1"), "rocket"),
           ("time", ("p2-2",), "clock"), ("pay", ("p2-3",), "wallet"), ("grow", ("p2-4",), "trend"),
           ("exit", ("p2-5",), "logout"))
+ICON_OF = {c: icon for _, codes, icon in STAGES for c in codes}
 NAMES = "hrm_admin_manage"
 _PAY_BUCKET = {"draft": "draft", "in_approval": "signing", "approved": "approved", "locked": "approved",
                "disbursed": "paid", "paid": "paid"}
@@ -53,11 +55,62 @@ def today():
     return t()
 
 
-def _fact(T, lang, fact, n, url, phrase=None):
-    """One sentence of the story: the sentence key with {x} = the linked figure."""
+def _fact(T, lang, fact, n, url, phrase=None, d=""):
+    """One clause of the story: the clause key with {x} = the linked figure and {d} = an optional detail."""
     text = phrase if phrase is not None else T(f"hrm.home.st.{fact}_n.{plural(lang, n)}").replace("{n}", _num(n))
     link = Markup('<a class="hl-n" href="%s" data-fact="%s" data-n="%s">%s</a>') % (url, fact, n, text)
-    return {"fact": fact, "n": n, "html": escape(T(f"hrm.home.st.{fact}")).replace("{x}", link)}
+    return {"fact": fact, "n": n, "tpl": T(f"hrm.home.st.{fact}"), "link": link, "d": d}
+
+
+def _tell(T, facts):
+    """Clauses two by two into sentences ("a, and b."): f["html"] of all facts, concatenated, is the paragraph."""
+    for i, f in enumerate(facts):
+        tpl = f.pop("tpl")
+        if i % 2 == 0:
+            tpl = tpl[:1].upper() + tpl[1:]          # a sentence starts here (a no-op in Arabic)
+        html = escape(tpl).replace("{d}", escape(f.pop("d"))).replace("{x}", f.pop("link"))
+        last = i % 2 == 1 or i == len(facts) - 1
+        f["html"] = Markup(("" if i % 2 == 0 else escape(T("hrm.home.st.and"))) + html + (". " if last else ""))
+    return facts
+
+
+def _day(T, d):
+    """today / tomorrow / on <weekday> for a date in the coming week."""
+    k = (d - today()).days
+    if k <= 1:
+        return T("hrm.home.day.today" if k <= 0 else "hrm.home.day.tomorrow")
+    return T("hrm.home.day.on").replace("{d}", T(f"hrm.home.dow.{d.weekday()}"))
+
+
+def _parts(T, info):
+    """The inbox describe()'s parts as one phrase ("Leave Annual 8 days"), in the reader's language."""
+    w = [x for x in (T(k) if k and T(k) != k else str(t or "") for k, t in (info or {}).get("parts") or ()) if x.strip()]
+    # "Leave" + "Annual leave" -> "Annual leave": a word the next part already says is dropped
+    return " ".join(x for i, x in enumerate(w) if not (i + 1 < len(w) and x.casefold() in w[i + 1].casefold())).strip()
+
+
+def _date(v):
+    from datetime import date
+    try:
+        return date.fromisoformat(str(v)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def ago(T, lang, ts, now):
+    """'2 days ago' for a stored UTC timestamp (the absolute time stays in a title)."""
+    from datetime import datetime
+    try:
+        a, b = (datetime.fromisoformat(str(x)[:19].replace("T", " ")) for x in (ts, now))
+    except (TypeError, ValueError):
+        return ""
+    h = int((b - a).total_seconds() // 3600)
+    if h < 1:
+        return T("hrm.home.ago.now")
+    if h < 24:
+        return T(f"hrm.home.ago.h.{plural(lang, h)}").replace("{n}", str(h))
+    n = h // 24
+    return T(f"hrm.home.ago.d.{plural(lang, n)}").replace("{n}", str(n))
 
 
 def _month(T, period):
@@ -90,32 +143,52 @@ def story(user, lang, tasks, unscoped, me=None):
         sc, sp = dept_scope_sql(user, "e")
         conn = get_db()
         try:
+            onb_q = (" FROM hrm_onb_plans p JOIN prob_employees e ON e.id = p.employee_id WHERE p.status = 'active' AND %s AND " + sc)
+            joins = onb_q % "p.start_date >= ? AND p.start_date <= ?"
+            late90 = onb_q % "p.day90_date IS NOT NULL AND p.day90_date < ?"
+            exits = (" FROM hrm_exits x JOIN prob_employees e ON e.id = x.employee_id "
+                     "WHERE x.status IN ('in_progress', 'approved') AND x.lwd >= ? AND x.lwd <= ? AND " + sc)
+            name = "CASE WHEN ? = 'ar' AND e.name_ar IS NOT NULL AND e.name_ar <> '' THEN e.name_ar ELSE e.employee_name END"
             r = conn.execute(
-                "SELECT (SELECT COUNT(*) FROM hrm_onb_plans p JOIN prob_employees e ON e.id = p.employee_id "
-                f" WHERE p.status = 'active' AND p.start_date >= ? AND p.start_date <= ? AND {sc}) AS joiners, "
-                "(SELECT COUNT(*) FROM hrm_onb_plans p JOIN prob_employees e ON e.id = p.employee_id "
-                f" WHERE p.status = 'active' AND p.day90_date IS NOT NULL AND p.day90_date <= ? AND {sc}) AS day90, "
-                "(SELECT COUNT(*) FROM hrm_exits x JOIN prob_employees e ON e.id = x.employee_id "
-                f" WHERE x.status IN ('in_progress', 'approved') AND x.lwd >= ? AND x.lwd <= ? AND {sc}) AS exits, "
+                f"SELECT (SELECT COUNT(*){joins}) AS joiners, (SELECT MIN(p.start_date){joins}) AS j_first, "
+                f"(SELECT COUNT(*){onb_q % 'p.day90_date IS NOT NULL AND p.day90_date <= ?'}) AS day90, "
+                f"(SELECT {name}{late90} ORDER BY p.day90_date, p.id LIMIT 1) AS d90_name, "
+                f"(SELECT p.day90_date{late90} ORDER BY p.day90_date, p.id LIMIT 1) AS d90_date, "
+                f"(SELECT COUNT(*){exits}) AS exits, (SELECT x.lwd{exits} ORDER BY x.lwd, x.id LIMIT 1) AS x_lwd, "
+                f"(SELECT e.joining_date{exits} ORDER BY x.lwd, x.id LIMIT 1) AS x_join, "
                 "(SELECT COUNT(*) FROM hrm_requisitions WHERE status IN ('approved', 'open', 'partially_filled')) AS reqs, "
                 "(SELECT period FROM hrm_pay_runs WHERE status <> 'cancelled' ORDER BY period DESC, version DESC, id DESC "
                 " LIMIT 1) AS pay_period, "
                 "(SELECT status FROM hrm_pay_runs WHERE status <> 'cancelled' ORDER BY period DESC, version DESC, id DESC "
                 " LIMIT 1) AS pay_status",
-                (d0s, d6s, *sp, d6s, *sp, d0s, d6s, *sp)).fetchone()
+                (d0s, d6s, *sp, d0s, d6s, *sp, d6s, *sp, lang, d0s, *sp, d0s, *sp,
+                 d0s, d6s, *sp, d0s, d6s, *sp, d0s, d6s, *sp)).fetchone()
         finally:
             conn.close()
         lists = {c: url_for(flowmap.BY_CODE[c]["list_ep"]) for c in ("p1-1", "p1-4", "p2-3", "p2-5")}
         if onb and r["joiners"]:
-            out.append(_fact(T, lang, "joiners", int(r["joiners"]), lists["p1-4"]))
+            first = _date(r["j_first"])
+            out.append(_fact(T, lang, "joiners", int(r["joiners"]), lists["p1-4"],
+                             d=T("hrm.home.st.joiners_d").replace("{w}", _day(T, first)) if first else ""))
         if pay and r["pay_status"] in _PAY_BUCKET:
             f = _fact(T, lang, "pay." + _PAY_BUCKET[r["pay_status"]], r["pay_status"], lists["p2-3"],
                       phrase=T("hrm.home.st.pay_n").replace("{m}", _month(T, r["pay_period"])))
             out.append(f)
         if onb and r["day90"]:
-            out.append(_fact(T, lang, "day90", int(r["day90"]), lists["p1-4"]))
+            d, late = "", _date(r["d90_date"])
+            if late and (r["d90_name"] or "").strip():
+                k = (d0 - late).days
+                d = escape(T("hrm.home.st.day90_d")).replace(       # <bdi>: an Arabic name inside English text
+                    "{name}", Markup("<bdi>%s</bdi>") % r["d90_name"].split()[0]).replace(
+                    "{k}", escape(T(f"hrm.home.st.day90_k.{plural(lang, k)}").replace("{n}", str(k))))
+            out.append(_fact(T, lang, "day90", int(r["day90"]), lists["p1-4"], d=d))
         if ex and r["exits"]:
-            out.append(_fact(T, lang, "exits", int(r["exits"]), lists["p2-5"]))
+            n, lwd, since = int(r["exits"]), _date(r["x_lwd"]), _date(r["x_join"])
+            d = " " + (_day(T, lwd) if n == 1 and lwd else T("hrm.home.day.week"))
+            yrs = (lwd - since).days // 365 if n == 1 and lwd and since else 0
+            if yrs >= 1:
+                d += T(f"hrm.home.st.exits_d.{plural(lang, yrs)}").replace("{n}", str(yrs))
+            out.append(_fact(T, lang, "exits", n, lists["p2-5"], d=d))
         if reqs and r["reqs"]:
             out.append(_fact(T, lang, "reqs", int(r["reqs"]), lists["p1-1"]))
     if me:                                  # the reader's own corner, told the same way
@@ -126,7 +199,7 @@ def story(user, lang, tasks, unscoped, me=None):
                              phrase=T("hrm.home.st.my_slip_n").replace("{m}", _month(T, me["slip"]["period"]))))
         if me.get("open"):
             out.append(_fact(T, lang, "my_reqs", me["open"], me["open_url"]))
-    return out
+    return _tell(T, out)
 
 
 def greeting(user, lang):
@@ -201,22 +274,25 @@ def ring(user, lanes, tasks, counted, rtl, pick=None):
     return out, sel, thread
 
 
-def beads(stages, names, rtl):
+def beads(stages, names, rtl, user=None, lang="en", now=None, mine_ids=frozenset()):
     """Up to three people threaded on each counted arc: initials for hrm_admin_manage, plain dots otherwise.
-    Two queries (oldest-due open tasks, then the names), only when names are allowed."""
-    initials = {}
+    Two queries (oldest-due open tasks, then the names), only when names are allowed; the oldest-due case of
+    each stage is then told in the ring's centre (lead())."""
+    initials, leads = {}, {}
     if names:
         keys = [flowmap.BY_CODE[c]["keys"][0] for st in stages if st["open"] for c in st["codes"]]
         if keys:
             conn = get_db()
             try:
                 rows = conn.execute(
-                    "SELECT i.process_key, i.subject_type, i.subject_id, i.context_json FROM hrm_wf_tasks t "
+                    "SELECT t.id, t.instance_id, t.step_key, t.due_at, i.process_key, i.subject_type, i.subject_id, "
+                    "i.context_json FROM hrm_wf_tasks t "
                     "JOIN hrm_wf_instances i ON i.id = t.instance_id WHERE t.status = 'open' AND i.status = 'open' "
                     "AND i.process_key IN (%s) ORDER BY CASE WHEN t.due_at IS NULL THEN 1 ELSE 0 END, t.due_at, t.id "
                     "LIMIT 300" % ",".join("?" * len(keys)), tuple(keys)).fetchall()
                 per = {}
                 for r in rows:
+                    leads.setdefault(r["process_key"], dict(r))
                     try:
                         ctx = json.loads(r["context_json"] or "{}")
                     except ValueError:
@@ -239,6 +315,8 @@ def beads(stages, names, rtl):
                     initials[st["key"]] = got
             finally:
                 conn.close()
+    if leads and user is not None:
+        lead(stages, leads, user, lang, now, mine_ids)
     s = -1 if rtl else 1
     for st in stages:
         st["beads"] = []
@@ -250,6 +328,38 @@ def beads(stages, names, rtl):
         st["beads"] = [{"t": t, "more": t.startswith("+"), "xy": _pt(R_THREAD, st["am"] + s * (j - (k - 1) / 2) * 7.4)}
                        for j, t in enumerate(items)]
     return stages
+
+
+def lead(stages, leads, user, lang, now, mine_ids):
+    """st["lead"] = the stage's oldest-due open case as a sentence: who it is about, what it is, where it
+    waits (your signature, or the step) and how late. The inbox's own describe() reads the what."""
+    from app.hrm.core.inbox import describe
+    T, en = translator(lang), flowmap._en()
+    picks = {}
+    for st in stages:
+        rows = [leads[k] for k in (flowmap.BY_CODE[c]["keys"][0] for c in st["codes"]) if k in leads]
+        if rows:
+            picks[st["key"]] = min(rows, key=lambda r: (r["due_at"] is None, r["due_at"] or "", r["id"]))
+    if not picks:
+        return
+    describe(user, list(picks.values()), lang)
+    for st in stages:
+        r = picks.get(st["key"])
+        if not r:
+            continue
+        info = r.get("info") or {}
+        what = _parts(T, info) or T("hrm.proc." + r["process_key"])
+        if r["id"] in mine_ids:
+            where = T("hrm.home.core.you")
+        else:
+            sk = flowmap.step_name_key(r["process_key"], r["step_key"], en)
+            where = T("hrm.home.core.at").replace("{s}", T(sk) if sk else r["step_key"].replace("_", " "))
+        late = ""
+        if r["due_at"] and now and str(r["due_at"]) < str(now):
+            k = max(1, (_date(now) - _date(r["due_at"])).days) if _date(now) and _date(r["due_at"]) else 1
+            late = T(f"hrm.home.core.late.{plural(lang, k)}").replace("{n}", str(k))
+        name = ((info.get("emp") or {}).get("name") or "").strip()
+        st["lead"] = {"name": name, "init": name[:1], "text": f"{what}{T('hrm.home.core.sep')}{where}{late}."}
 
 
 DESK_CODES = {"people": ("p2-1", "p2-4", "p2-5"), "time": ("p2-2",), "payroll": ("p2-3",),
@@ -327,8 +437,10 @@ def journey(me_row):
     return out
 
 
-def my_requests(user, en):
-    """The reader's own open requests (newest 5): "Now at <step> · waiting for <who>" per open task."""
+def my_requests(user, en, lang="en"):
+    """The reader's own open requests (newest 5): what it is (the inbox's describe(): "Annual leave 3 days"),
+    then "Now at <step> · waiting for <who>" per open task."""
+    from app.hrm.core.inbox import describe
     from app.hrm.processes import PROCESSES
     from app.hrm.admin.services import who, record_url
     conn = get_db()
@@ -346,6 +458,13 @@ def my_requests(user, en):
     finally:
         conn.close()
     from app.routes.hrm import _HRE_TITLES
+    T = translator(lang)
+    try:
+        told = describe(user, [dict(m, instance_id=m["id"], step_key=m["current_step"]) for m in mine], lang)
+    except Exception:           # a request that cannot be described keeps its process title
+        told = [{} for _ in mine]
+    for m, d in zip(mine, told):
+        m["what"] = _parts(T, d.get("info"))
     for m in mine:
         pk = m["process_key"]
         m["title"] = PROCESSES.get(pk, {}).get("title", pk)

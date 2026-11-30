@@ -291,10 +291,25 @@ def run():
     check("home: nothing waiting is one line in the panel", 'id="hlWait"' in html and "hrh-clear" in html)
     check("home: the floating assistant is off HR pages", 'id="gmPanel"' not in html and "garamento.js" not in html)
     m = client("pr.mgr").get("/hr/").get_data(as_text=True)
-    check("home: my open requests name the step and who it waits for",
-          'data-i18n="hrm.flow.waits_for"' in m and ('data-i18n="hrm.wf.step.p24_job_change.hr_manager"' in m
-                                                    or 'data-i18n="hrm.flow.s.p24_job_change.hr_manager"' in m),
-          m[m.find('id="hlReqs"'):][:3000])
+    reqs_m = m[m.find('id="hlReqs"'):][:3000]
+    check("home: my open requests say once who they wait with, how long ago, and a status chip",
+          'data-i18n="hrm.home.with"' in reqs_m and 'data-i18n="hrm.flow.waits_for"' not in reqs_m
+          and "<time datetime=" in reqs_m and 'class="hl-state"' in reqs_m, reqs_m)
+    # the story: clauses two to a sentence, the ring's centre tells the oldest case about a person
+    story_p = re.search(r'<p class="hl-story">(.*?)</p>', html, re.S).group(1)
+    check("home: story clauses are joined two by two into sentences",
+          story_p.count(". ") <= (len(facts(html)) + 1) // 2 and ", and " in story_p, story_p)
+    check("ring: the centre tells the oldest-due case (late, waiting where) for an HR admin",
+          re.search(r'class="hl-core-story is-case">[^<]+\.</p>', html) is not None, html[html.find('id="hlk-exit"'):][:800])
+    check("ring: no case story in the centre without hrm_admin_manage", "is-case" not in au and "hl-core-nm" not in au)
+    with app.test_request_context("/hr/"):
+        from app.hrm import home as hm_
+        T_ = hm_.translator("ar")
+        check("home: ago() in Egyptian Arabic", hm_.ago(T_, "ar", "2026-11-28 09:00:00", "2026-11-30 10:00:00") == "من يومين"
+              and hm_.ago(T_, "ar", "2026-11-30 09:30:00", "2026-11-30 10:00:00") == "من شوية"
+              and hm_.ago(T_, "ar", "bad", "2026-11-30 10:00:00") == "")
+        check("home: _parts drops a word the next part repeats",
+              hm_._parts(hm_.translator("en"), {"parts": [(None, "Leave"), (None, "Annual leave"), (None, "8")]}) == "Annual leave 8")
     r = admin.get("/hr/d/hiring")
     check("desk: the Hiring desk opens on requisitions, not analytics",
           r.headers.get("Location", "").rstrip("/").endswith("/requisitions"), r.headers.get("Location"))

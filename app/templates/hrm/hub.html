@@ -41,7 +41,7 @@
     <div class="hl-intro">
       <p class="hl-date"><svg class="ico" aria-hidden="true"><use href="#i-sun"></use></svg><span>{{ hello.date }}</span></p>
       <h1 class="hl-greet" id="hlGreet">{{ hello.greet }}</h1>
-      <p class="hl-story">{% for f in facts %}{{ f.html }}{{ ' ' if not loop.last }}{% else %}{{ T('hrm.home.calm') }}{% endfor %}</p>
+      <p class="hl-story">{% for f in facts %}{{ f.html }}{% else %}{{ T('hrm.home.calm') }}{% endfor %}</p>
       <p class="hl-sign">{{ T('hrm.home.updated')|replace('{t}', now|lt(16)) }}</p>
     </div>
     {% if role == 'mgr' %}
@@ -92,10 +92,15 @@
           {% for st in stages %}
           <div class="hl-core-i" id="hlk-{{ st.key }}"{% if st.i != sel %} hidden{% endif %}>
             <div class="hl-stg">{{ stage_nm(st) }}</div>
+            {% if st.lead %}{# the stage's oldest-due case, told about the person it is for #}
+            {% if st.lead.init %}<span class="hl-av t2" aria-hidden="true">{{ st.lead.init }}</span><p class="hl-core-nm"><bdi>{{ st.lead.name }}</bdi></p>{% else %}{{ av(st.icon) }}{% endif %}
+            <p class="hl-core-story is-case">{{ st.lead.text }}</p>
+            {% else %}
             {{ av(st.icon) }}
             <p class="hl-core-story">{{ L('hrm.home.stg.' ~ st.key ~ '_story') }}</p>
+            {% endif %}
             {% if st.open is not none %}<div class="hl-tally"><b><bdi>{{ st.open }}</bdi></b> {{ L('hrm.flow.open') }} · {% if st.late %}<span class="hl-lt"><b><bdi>{{ st.late }}</bdi></b> {{ L('hrm.flow.late') }}</span>{% else %}{{ L('hrm.home.leg_ok') }}{% endif %}</div>{% endif %}
-            <div class="hl-who">{{ wholine(st) }}</div>
+            {% if not st.lead %}<div class="hl-who">{{ wholine(st) }}</div>{% endif %}
           </div>
           {% endfor %}
         </div>
@@ -135,7 +140,8 @@
               {% if pv %}<a class="hl-nav" href="?stage={{ pv[0].key }}#hl" data-i="{{ pv[0].i }}" aria-label="{{ T('hrm.home.prev_stage') }}"><svg class="ico hl-prev" aria-hidden="true"><use href="#i-chevron"></use></svg></a>{% else %}<span class="hl-nav is-off" aria-hidden="true"><svg class="ico hl-prev"><use href="#i-chevron"></use></svg></span>{% endif %}
               {% if nx %}<a class="hl-nav" href="?stage={{ nx[0].key }}#hl" data-i="{{ nx[0].i }}" aria-label="{{ T('hrm.home.next_stage') }}"><svg class="ico hl-next" aria-hidden="true"><use href="#i-chevron"></use></svg></a>{% else %}<span class="hl-nav is-off" aria-hidden="true"><svg class="ico hl-next"><use href="#i-chevron"></use></svg></span>{% endif %}
             </div>
-            <p class="hl-chap-story">{{ L('hrm.home.stg.' ~ st.key ~ '_story') }}</p>
+            {% if st.lead %}<p class="hl-chap-story is-case">{% if st.lead.name %}<b><bdi>{{ st.lead.name }}</bdi></b>: {% endif %}{{ st.lead.text }}</p>
+            {% else %}<p class="hl-chap-story">{{ L('hrm.home.stg.' ~ st.key ~ '_story') }}</p>{% endif %}
             {% if st.who or st.mine %}<div class="hl-chap-who">{{ wholine(st) }}</div>{% endif %}
             {% if not st.procs %}<p class="hl-note hl-pad" data-i18n="hrm.home.no_access">{{ T('hrm.home.no_access') }}</p>{% endif %}
             {% for p in st.procs %}{% set f = p.flow %}
@@ -173,15 +179,18 @@
       {% if waiting %}
       <ul class="hl-ppl">
         {% for t in waiting %}{% set lt_ = t.due_at and t.due_at < now %}{% set emp = t.info.emp if t.info else None %}
+        {# who (or which post) first, then the step; the process name moves to the meta line #}
+        {% set head = t.head %}
+        {% set ptitle = t.title_key or (('hrm.wf.proc.' if t.process_key == 'p23a_advance' else 'hrm.proc.') ~ t.process_key) %}
         <li>
-          {% if emp and emp.name %}<span class="hl-av t{{ loop.index % 2 + 1 }}" aria-hidden="true">{{ emp.name[:1] }}</span>{% else %}{{ av('users') }}{% endif %}
+          {% if emp and emp.name %}<span class="hl-av t{{ loop.index % 2 + 1 }}" aria-hidden="true">{{ emp.name[:1] }}</span>{% else %}{{ av(t.icon or 'users') }}{% endif %}
           <div class="w">
-            <b>{% if emp and emp.name %}<bdi>{{ emp.name }}</bdi>{% else %}<span data-i18n="{{ t.title_key or (('hrm.wf.proc.' if t.process_key == 'p23a_advance' else 'hrm.proc.') ~ t.process_key) }}">{{ t.process_title }}</span>{% endif %}</b>
+            <b>{% if head %}<bdi>{{ head }}</bdi>{% else %}<span data-i18n="{{ ptitle }}">{{ t.process_title }}</span>{% endif %}</b>
             <span data-i18n="hrm.wf.step.{{ t.process_key }}.{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</span>
             <div class="meta">
-              {% if emp and emp.name %}<span data-i18n="{{ t.title_key or (('hrm.wf.proc.' if t.process_key == 'p23a_advance' else 'hrm.proc.') ~ t.process_key) }}">{{ t.process_title }}</span>{% endif %}
+              {% if head %}<span data-i18n="{{ ptitle }}">{{ t.process_title }}</span>{% endif %}
               {% if t.code %}<bdi dir="ltr" class="hfm-code">{{ t.code|upper|replace('-', '.') }}</bdi>{% endif %}
-              <bdi>{{ t.created_at|lt(16) }}</bdi>
+              <time datetime="{{ t.created_at }}" title="{{ t.created_at|lt(16) }}">{{ ago(t.created_at) }}</time>
               {% if lt_ %}<span class="hl-tag-late">{{ L('hrm.ap.overdue') }}</span>{% endif %}
             </div>
           </div>
@@ -213,7 +222,7 @@
         {% endif %}
         {% if role == 'mgr' %}
         <li><a class="row" href="{{ me.open_url }}"><span class="ic"><svg class="ico" aria-hidden="true"><use href="#i-report"></use></svg></span>
-          <span class="tx"><b>{{ L('hrm.home.my_reqs') }}</b><span>{% if mine %}<span{% if mine[0].title_key %} data-i18n="{{ mine[0].title_key }}"{% endif %}>{{ T(mine[0].title_key) if mine[0].title_key else mine[0].title }}</span>{% else %}{{ L('hrm.home.no_reqs') }}{% endif %}</span></span>
+          <span class="tx"><b>{{ L('hrm.home.my_reqs') }}</b><span>{% if mine and mine[0].what %}<bdi>{{ mine[0].what }}</bdi>{% elif mine %}<span{% if mine[0].title_key %} data-i18n="{{ mine[0].title_key }}"{% endif %}>{{ T(mine[0].title_key) if mine[0].title_key else mine[0].title }}</span>{% else %}{{ L('hrm.home.no_reqs') }}{% endif %}</span></span>
           {% if me.open %}<span class="hl-chip"><bdi>{{ me.open }}</bdi></span>{% endif %}</a></li>
         {% endif %}
       </ul>
@@ -229,11 +238,12 @@
         {% for m in mine %}
         <li>{% if m.url %}<a class="row" href="{{ m.url }}">{% else %}<div class="row">{% endif %}
           <span class="ic"><svg class="ico" aria-hidden="true"><use href="#i-report"></use></svg></span>
-          <span class="tx"><b{% if m.title_key %} data-i18n="{{ m.title_key }}"{% endif %}>{{ T(m.title_key) if m.title_key else m.title }}</b>
-            <span><span data-i18n="hrm.home.now_at">{{ T('hrm.home.now_at') }}</span>:
-            {%- if m.at %}{% for s in m.at %} <span{% if s.key %} data-i18n="{{ s.key }}"{% endif %}>{{ T(s.key) if s.key else s.en }}</span>{% if s.who %} · <span data-i18n="hrm.flow.waits_for">{{ T('hrm.flow.waits_for') }}</span> {{ fm.who(s.who) }}{% endif %}{{ ';' if not loop.last }}{% endfor %}
-            {%- elif m.step_key %} <span data-i18n="{{ m.step_key }}">{{ T(m.step_key) }}</span>
-            {%- else %} <span data-i18n="hrm.home.in_progress">{{ T('hrm.home.in_progress') }}</span>{% endif %}</span></span>
+          <span class="tx"><b>{% if m.what %}<bdi>{{ m.what }}</bdi>{% else %}<span{% if m.title_key %} data-i18n="{{ m.title_key }}"{% endif %}>{{ T(m.title_key) if m.title_key else m.title }}</span>{% endif %}</b>
+            {# where it waits, said once: the person / post it is with, else the step #}
+            <span>{% if m.at %}{% for s in m.at %}{% if s.who %}<span data-i18n="hrm.home.with">{{ T('hrm.home.with') }}</span> {{ fm.who(s.who) }}{% else %}<span{% if s.key %} data-i18n="{{ s.key }}"{% endif %}>{{ T(s.key) if s.key else s.en }}</span>{% endif %}{{ '; ' if not loop.last }}{% endfor %}
+            {%- elif m.step_key %}<span data-i18n="{{ m.step_key }}">{{ T(m.step_key) }}</span>
+            {%- else %}<span data-i18n="hrm.home.in_progress">{{ T('hrm.home.in_progress') }}</span>{% endif %} · <time datetime="{{ m.created_at }}" title="{{ m.created_at|lt(16) }}">{{ ago(m.created_at) }}</time></span></span>
+          <span class="hl-state" data-i18n="hrm.home.waiting_chip">{{ T('hrm.home.waiting_chip') }}</span>
         {% if m.url %}</a>{% else %}</div>{% endif %}</li>
         {% endfor %}
       </ul>

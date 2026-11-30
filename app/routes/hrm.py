@@ -223,6 +223,10 @@ def hub():
     code_of = {f["keys"][0]: f["code"] for f in flowmap.FLOW}
     for t in waiting:
         t["code"] = code_of.get(t["process_key"])
+        t["icon"] = home.ICON_OF.get(t["code"], "users")
+        info = t.get("info") or {}       # the person, else the post / candidate the case is about
+        t["head"] = ((info.get("emp") or {}).get("name") or next(
+            (x for k, x in info.get("parts") or () if not k and x and not str(x).startswith("×")), None))
     en = flowmap._en()
     procs = flowmap.visible(user)
     unscoped = flowmap.unscoped(user)
@@ -237,9 +241,10 @@ def hub():
     lanes = flowmap.lanes(user, counts, mine_steps, en) if procs else []
     rtl = lang == "ar"
     stages, sel, thread = home.ring(user, lanes, tasks, counts is not None, rtl, request.args.get("stage"))
-    home.beads(stages, counts is not None and user_has_permission(user, home.NAMES), rtl)
+    home.beads(stages, counts is not None and user_has_permission(user, home.NAMES), rtl, user, lang, now,
+               frozenset(t["id"] for t in tasks))
     me = home.me(user)
-    mine = home.my_requests(user, en)
+    mine = home.my_requests(user, en, lang)
     try:
         facts = home.story(user, lang, tasks, unscoped, me if not procs else None)
     except Exception:           # a story that cannot be told is left out, the page still renders
@@ -253,6 +258,7 @@ def hub():
                            journey=home.journey(me) if role == "emp" else None, T=T, mine=mine,
                            plural=lambda n: home.plural(lang, n), fmt_days=home._num,
                            month=lambda p: home._month(T, p), desk_open=home.desk_open(lanes),
+                           ago=lambda ts: home.ago(T, lang, ts, now),
                            areas=desks.index(visible_nav_for(user)) if procs else [], active="hrm_hub")
 
 

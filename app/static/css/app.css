@@ -2280,6 +2280,9 @@ a.hl-arc:hover path { fill: var(--arc-hover); }
 .hl-stg { font-size: 13px; color: var(--thread-ink); font-weight: 800; margin-bottom: 8px; }
 .hl-core .hl-av { width: 44px; height: 44px; margin: 0 auto 8px; }
 .hl-core-story { margin: 0 0 12px; font-size: 16px; font-weight: 600; color: var(--ink); line-height: 1.55; text-wrap: balance; }
+/* a real case: the person's name, then what it is and where it waits */
+.hl-core-nm { margin: 0 0 2px; font: 700 19px/1.35 var(--font-story); color: var(--ink); overflow-wrap: anywhere; }
+.hl-core-story.is-case { font-size: 15px; font-weight: 500; color: var(--ink-2); }
 .hl-tally { font-size: 14px; color: var(--muted); }
 .hl-tally b { color: var(--ink); font-weight: 800; font-size: 16px; }
 .hl-lt, .hl-lt b, .hl-tally .hl-lt b { color: var(--crit); font-weight: 700; }
@@ -2364,6 +2367,10 @@ a.hl-st-x { display: inline-flex; align-items: center; min-height: 40px; padding
 .hl-ppl .w > span { display: block; font-size: 14px; color: var(--ink-2); }
 .hl-ppl .meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 3px; font-size: 12.5px; color: var(--muted); }
 .hl-tag-late { color: var(--crit); background: var(--crit-bg); border-radius: 999px; padding: 1px 8px; font-weight: 700; }
+:root[data-theme="dark"] .hl-tag-late { color: #ff9aa0; background: color-mix(in srgb, var(--crit) 22%, transparent); }
+.hl-ppl time, .hl-mine time { white-space: nowrap; }
+.hl-state { flex: none; font-size: 12.5px; font-weight: 700; border-radius: 999px; padding: 3px 10px; color: var(--thread-ink);
+  background: color-mix(in srgb, var(--thread) 14%, var(--panel)); }
 .hl-ppl .btn { min-height: 40px; font-weight: 700; }
 .hl-leave { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; align-items: center; padding: 10px 0 16px; border-bottom: 1px solid var(--line-2); color: var(--ink); text-decoration: none; }
 .hl-leave .big { font-size: 42px; font-weight: 800; line-height: 1; grid-row: span 2; }
@@ -2432,9 +2439,9 @@ a.hl-st-x { display: inline-flex; align-items: center; min-height: 40px; padding
   .hl-eng { order: 1; }
   .hl-lower { display: contents; }
   .hl-wait { order: 2; margin-bottom: 16px; }
-  .hl-life-h { display: block; order: 3; margin: 10px 0 12px; font-size: 18px; font-weight: 800; }
-  .hl-life { order: 4; grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .hl-me { order: 5; margin-top: 16px; }
+  .hl-me { order: 3; margin: 0 0 16px; }
+  .hl-life-h { display: block; order: 4; margin: 10px 0 12px; font-size: 18px; font-weight: 800; }
+  .hl-life { order: 5; grid-template-columns: minmax(0, 1fr); gap: 0; }
   .hl-desks { order: 6; }
   .hl[data-role="emp"] .hl-me { order: 2; margin: 0 0 16px; }
   .hl[data-role="emp"] .hl-reqs { order: 3; margin-bottom: 16px; }
@@ -2459,13 +2466,16 @@ a.hl-st-x { display: inline-flex; align-items: center; min-height: 40px; padding
   .hl-chap.on .hl-chap-body { display: block; }
   .hl-chap-top { display: none; }
   .hl-chap-story { display: block; margin: 0; padding: 14px 16px 0; font-size: 16px; font-weight: 600; line-height: 1.65; }
+  .hl-chap-story.is-case { font-weight: 500; font-size: 15px; color: var(--ink-2); }
+  .hl-chap-story.is-case b { color: var(--ink); }
   .hl-chap-who { display: block; padding: 6px 16px 0; font-size: 13px; color: var(--muted); }
   .hl-proc { padding: 16px; }
   .hl-proc-h .tot { margin-inline-start: 0; width: 100%; }
   .hl-blk { padding: 16px; border-radius: 16px; }
   .hl-desk-list { grid-template-columns: minmax(0, 1fr); }
   .hl[data-role="emp"] .hl-me-cta { display: none; }
-  .hl[data-role="emp"] { padding-bottom: 72px; }
+  /* room for the fixed dock: 48px button + 2 x 10px padding + border + the phone's safe area, plus a breath */
+  .hl[data-role="emp"] { padding-bottom: calc(92px + env(safe-area-inset-bottom)); }
   .hl-dock { display: block; position: fixed; inset-inline: 0; bottom: 0; z-index: 40; padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
     background: var(--topbar-bg); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-top: 1px solid var(--line); }
   .hl-dock .btn { width: 100%; justify-content: center; min-height: 48px; font-size: 15px; font-weight: 700; }
