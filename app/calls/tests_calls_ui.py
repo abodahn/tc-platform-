@@ -40,7 +40,7 @@ def run():
     sys.path.insert(0, str(ROOT))
     os.environ.setdefault("TC_ENV", "development")
     os.environ.pop("DATABASE_URL", None)
-    os.environ.pop("TC_CALLS", None)
+    os.environ["TC_CALLS"] = "all"   # these suites test the open feature; pilot gating has its own section
     os.environ["TC_AUTO_TICKET_ENABLED"] = "false"
     import config
     config.Config.DB_PATH = os.path.join(tempfile.mkdtemp(prefix="callsui_"), "c.db")
@@ -98,7 +98,7 @@ def run():
         html_off = A.get("/my-work").get_data(as_text=True)
         chk("TC_CALLS=0: no button, no script", 'id="callBtn"' not in html_off and "js/calls.js" not in html_off)
     finally:
-        os.environ.pop("TC_CALLS")
+        os.environ["TC_CALLS"] = "all"
 
     print("\n--- 2. history page ----------------------------------------------")
     chk("empty history teaches the feature", 'data-i18n="calls.empty"' in html and "calls.missed" not in html)
@@ -174,7 +174,7 @@ def run():
         try:
             chk("helpers silent when calls are off", cr.call_target("bob") is None)
         finally:
-            os.environ.pop("TC_CALLS")
+            os.environ["TC_CALLS"] = "all"
     w = asvc.waiting_on([{"id": 5, "status": "draft", "requester": "bob", "requester_name": "Bob Test"}])
     chk("waiting_on carries usernames (requester)", w[5].get("users") == ["bob"], w)
     for t in ("approvals/detail.html", "maintenance/ticket_detail.html", "calls/room.html",

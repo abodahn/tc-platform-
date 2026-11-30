@@ -21,6 +21,9 @@ MAX_BODY = calls.PAYLOAD_MAX + 4096
 def _gate():
     if not calls.enabled():
         abort(404)
+    me = current_user()
+    if me and not calls.allowed(me):   # pilot: not on calls yet (anonymous -> login_required)
+        abort(404)
     if request.content_length and request.content_length > MAX_BODY:
         return jsonify(ok=False, error="too_large"), 413
 
@@ -210,18 +213,18 @@ def call_target(value=None, user_id=None):
     try:
         rows = []
         if user_id:
-            rows = conn.execute("SELECT username, full_name FROM users WHERE id=? AND is_active=1",
+            rows = conn.execute("SELECT * FROM users WHERE id=? AND is_active=1",
                                 (user_id,)).fetchall()
         v = str(value or "").strip()
         if not rows and v:
-            rows = conn.execute("SELECT username, full_name FROM users WHERE username=? AND is_active=1",
+            rows = conn.execute("SELECT * FROM users WHERE username=? AND is_active=1",
                                 (v,)).fetchall()
             if not rows:
-                rows = conn.execute("SELECT username, full_name FROM users WHERE full_name=? AND "
+                rows = conn.execute("SELECT * FROM users WHERE full_name=? AND "
                                     "is_active=1 LIMIT 2", (v,)).fetchall()
     finally:
         conn.close()
-    if len(rows) != 1 or rows[0]["username"] == me:
+    if len(rows) != 1 or rows[0]["username"] == me or not calls.allowed(dict(rows[0])):
         return None
     return {"username": rows[0]["username"], "name": rows[0]["full_name"] or rows[0]["username"]}
 
@@ -243,9 +246,10 @@ def call_pr_targets(pr, limit=8):
         return []
     conn = get_db()
     try:
-        rows = conn.execute("SELECT username, full_name FROM users WHERE is_active=1 AND username IN (%s) "
+        rows = conn.execute("SELECT * FROM users WHERE is_active=1 AND username IN (%s) "
                             "ORDER BY full_name, username" % ",".join("?" * len(users)),
                             tuple(users)).fetchall()
     finally:
         conn.close()
-    return [{"username": r["username"], "name": r["full_name"] or r["username"]} for r in rows]
+    return [{"username": r["username"], "name": r["full_name"] or r["username"]} for r in rows
+            if calls.allowed(dict(r))]

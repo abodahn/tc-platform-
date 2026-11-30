@@ -67,7 +67,19 @@ class CallError(Exception):
 
 def enabled():
     """TC_CALLS=0 switches the whole feature off (nav hidden, routes 404)."""
-    return (os.getenv("TC_CALLS") or "1").strip() != "0"
+    return (os.getenv("TC_CALLS") or "").strip() != "0"
+
+
+def allowed(user):
+    """Who may make and receive calls. Pilot by default (owner, 2026-11-30): only
+    holders of the make_calls permission (super admin has '*'; grant it per user or
+    per role in Admin). TC_CALLS=all opens calls to every active user."""
+    if not user or not enabled():
+        return False
+    if (os.getenv("TC_CALLS") or "").strip().lower() == "all":
+        return True
+    from app.security import user_has_permission
+    return user_has_permission(user, "make_calls")
 
 
 def _ago(seconds):
@@ -90,11 +102,12 @@ def _names(conn, usernames):
 
 
 def _active_users(conn, usernames):
+    """Active users among `usernames` who may take calls (see allowed())."""
     if not usernames:
         return set()
-    rows = conn.execute("SELECT username FROM users WHERE is_active=1 AND username IN (%s)"
+    rows = conn.execute("SELECT * FROM users WHERE is_active=1 AND username IN (%s)"
                         % ",".join("?" * len(usernames)), tuple(usernames)).fetchall()
-    return {r["username"] for r in rows}
+    return {r["username"] for r in rows if allowed(dict(r))}
 
 
 def _clean_targets(conn, me, to):
@@ -466,11 +479,12 @@ def people(conn, user, q, limit=10):
     if not q:
         return []
     like = "%" + q + "%"
+    # shortcut: filters callable people in Python over <=200 matches; fine for ~300 staff
     rows = conn.execute(
-        "SELECT username, full_name FROM users WHERE is_active=1 AND username<>? AND "
+        "SELECT * FROM users WHERE is_active=1 AND username<>? AND "
         "(LOWER(username) LIKE ? OR LOWER(COALESCE(full_name,'')) LIKE ?) "
-        "ORDER BY full_name, username LIMIT %d" % int(limit),
-        (user["username"], like, like)).fetchall()
+        "ORDER BY full_name, username LIMIT 200", (user["username"], like, like)).fetchall()
+    rows = [r for r in rows if allowed(dict(r))][:int(limit)]
     return [{"username": r["username"], "name": r["full_name"] or r["username"]} for r in rows]
 
 
@@ -515,8 +529,47 @@ def history(conn, username, limit=50):
     return {"missed": missed_for(conn, username), "calls": _calls_query(conn, username, limit=limit)}
 
 
+_CF_TTL = 24 * 3600
+_cf_cache = {"at": 0.0, "servers": None}
+_cf_lock = threading.Lock()
+
+
+def _cloudflare_turn():
+    """Short-lived TURN credentials from Cloudflare Realtime, made server side with
+    TC_CF_TURN_KEY_ID / TC_CF_TURN_API_TOKEN (the long-term key never reaches a
+    browser). Cached for half their life; None when unset or Cloudflare fails."""
+    key_id = (os.getenv("TC_CF_TURN_KEY_ID") or "").strip()
+    token = (os.getenv("TC_CF_TURN_API_TOKEN") or "").strip()
+    if not key_id or not token:
+        return None
+    with _cf_lock:
+        if _cf_cache["servers"] and time.time() - _cf_cache["at"] < _CF_TTL / 2:
+            return _cf_cache["servers"]
+        try:
+            import requests
+            r = requests.post(
+                "https://rtc.live.cloudflare.com/v1/turn/keys/%s/credentials/generate-ice-servers"
+                % key_id, json={"ttl": _CF_TTL}, timeout=5,
+                headers={"Authorization": "Bearer " + token})
+            r.raise_for_status()
+            servers = []
+            for s in r.json().get("iceServers") or []:
+                urls = s.get("urls") or []
+                urls = [urls] if isinstance(urls, str) else urls
+                urls = [u for u in urls if ":53?" not in u and not u.endswith(":53")]  # browsers block 53
+                if urls:
+                    servers.append(dict(s, urls=urls))
+        except Exception as exc:  # noqa: BLE001 - fall back to STUN; never log the token
+            log.warning("cloudflare turn unavailable: %s", type(exc).__name__)
+            return _cf_cache["servers"]          # last good set, if any
+        if servers:
+            _cf_cache.update(at=time.time(), servers=servers)
+        return servers or None
+
+
 def ice_servers():
     servers = [{"urls": ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]}]
+    servers += _cloudflare_turn() or []
     urls = [u.strip() for u in (os.getenv("TC_TURN_URLS") or "").split(",") if u.strip()]
     if urls:
         turn = {"urls": urls}

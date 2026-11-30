@@ -174,8 +174,8 @@ def inject_globals():
         from app.maintenance.preorders import can_review as _pp_review
         if not _pp_review(user):   # nav perm is maint_approve; the page also needs maint_manage
             _hide += ("maint_preorders",)
-        from app.calls.services import enabled as _calls_on
-        calls_on = _calls_on()
+        from app.calls.services import allowed as _calls_ok
+        calls_on = _calls_ok(user)
         if not calls_on:
             _hide += ("calls",)
         from app import proc_scope
@@ -1592,7 +1592,7 @@ def my_work():
                      + (1 if data.get("preorders_n") else 0)
                      + len(data.get("agr_queue") or []))
     from app.calls import services as _calls
-    if _calls.enabled():
+    if _calls.allowed(user):
         try:
             conn = get_db()
             try:

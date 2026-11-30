@@ -50,7 +50,7 @@ def run():
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     os.environ.setdefault("TC_ENV", "development")
     os.environ.pop("DATABASE_URL", None)
-    os.environ.pop("TC_CALLS", None)
+    os.environ["TC_CALLS"] = "all"   # these suites test the open feature; pilot gating has its own section
     for k in ("TC_TURN_URLS", "TC_TURN_USERNAME", "TC_TURN_CREDENTIAL"):
         os.environ.pop(k, None)
     os.environ["TC_AUTO_TICKET_ENABLED"] = "false"
@@ -406,7 +406,78 @@ def run():
         html = A.get("/my-work").get_data(as_text=True)
         chk("nav item hidden when off", 'data-navkey="calls"' not in html)
     finally:
-        os.environ.pop("TC_CALLS")
+        os.environ["TC_CALLS"] = "all"
+
+    print("\n--- 13. pilot: only make_calls holders --------------------------------")
+    os.environ.pop("TC_CALLS")
+    try:
+        x("UPDATE users SET extra_perms=? WHERE username='alice'", '["make_calls"]')
+        x("UPDATE users SET extra_perms=NULL WHERE username IN ('bob','erin')")
+        chk("pilot: holder sees the nav item", 'data-navkey="calls"' in A.get("/my-work").get_data(as_text=True))
+        chk("pilot: others do not", 'data-navkey="calls"' not in B.get("/my-work").get_data(as_text=True))
+        chk("pilot: others get 404 on /calls/ring", B.get("/calls/ring").status_code == 404)
+        r = A.post("/calls/start", headers=H, json={"to": ["bob"]})
+        chk("pilot: cannot ring someone not on calls", r.status_code == 400
+            and r.get_json().get("error") == "unknown_user", r.get_json())
+        ppl = A.get("/calls/people?q=test").get_json()["people"]
+        chk("pilot: people search lists only callable users", "bob" not in {p["username"] for p in ppl}, ppl)
+        x("UPDATE users SET extra_perms=? WHERE username='bob'", '["make_calls"]')
+        chk("pilot: granting make_calls lets them in", B.get("/calls/ring").status_code == 200)
+        chk("pilot: and they can be rung",
+            A.post("/calls/start", headers=H, json={"to": ["bob"]}).status_code == 200)
+    finally:
+        os.environ["TC_CALLS"] = "all"
+
+    print("\n--- 14. Cloudflare TURN credentials -------------------------------------")
+    import requests as _rq
+    calls._cf_cache.update(at=0.0, servers=None)
+    seen = {}
+
+    class _Resp:
+        def __init__(self, ok=True):
+            self.ok = ok
+
+        def raise_for_status(self):
+            if not self.ok:
+                raise _rq.HTTPError("boom")
+
+        def json(self):
+            return {"iceServers": [{"urls": ["stun:stun.cloudflare.com:3478"]},
+                                   {"urls": ["turn:turn.cloudflare.com:3478?transport=udp",
+                                             "turn:turn.cloudflare.com:53?transport=udp"],
+                                    "username": "u", "credential": "c"}]}
+
+    real_post = _rq.post
+    try:
+        _rq.post = lambda url, **kw: (seen.update(url=url, auth=kw["headers"]["Authorization"]), _Resp())[1]
+        os.environ.update(TC_CF_TURN_KEY_ID="kid", TC_CF_TURN_API_TOKEN="cf-secret-token")
+        ice = calls.ice_servers()
+        turn = [s for s in ice if s.get("username") == "u"]
+        chk("cloudflare TURN added with its credential", len(turn) == 1 and turn[0]["credential"] == "c", ice)
+        chk("port 53 url dropped", all(":53" not in u for s in ice for u in s["urls"]), ice)
+        chk("key id in the URL, token as bearer",
+            seen.get("url", "").endswith("/keys/kid/credentials/generate-ice-servers")
+            and seen.get("auth") == "Bearer cf-secret-token", seen)
+        seen.clear()
+        calls.ice_servers()
+        chk("cached: no second call to Cloudflare", not seen)
+        calls._cf_cache.update(at=0.0)
+        _rq.post = lambda url, **kw: _Resp(ok=False)
+        ice = calls.ice_servers()
+        chk("Cloudflare down: keeps the last good set", any(s.get("username") == "u" for s in ice), ice)
+        calls._cf_cache.update(at=0.0, servers=None)
+        ice = calls.ice_servers()
+        chk("Cloudflare down, nothing cached: STUN only", all("username" not in s for s in ice), ice)
+        calls._cf_cache.update(at=0.0, servers=None)
+        _rq.post = lambda url, **kw: _Resp()
+        tr = A.get("/calls/ice").get_data(as_text=True)
+        chk("/calls/ice serves TURN but never the API token", "turn.cloudflare.com" in tr
+            and "cf-secret-token" not in tr and "kid" not in tr, tr)
+    finally:
+        _rq.post = real_post
+        os.environ.pop("TC_CF_TURN_KEY_ID", None)
+        os.environ.pop("TC_CF_TURN_API_TOKEN", None)
+        calls._cf_cache.update(at=0.0, servers=None)
 
     print("\n" + ("ALL PASS" if OK[0] else "SOME CHECKS FAILED"))
     return 0 if OK[0] else 1
