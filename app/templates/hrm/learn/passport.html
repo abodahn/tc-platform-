@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% block title %}Skills passport{% endblock %}
+{% set back_parent = url_for('hrm_learn.my_learning') if mine else url_for('hrm_learn.skills') if can('hrm_learn_view') else url_for('hrm_core.team') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.learn.pp.eyebrow">Skills passport</div>
+  <h1>{% if mine %}<span data-i18n="hrm.learn.me.t_skills">My skills</span>{% else %}{{ emp.employee_name }} <span class="muted" style="font-size:.6em">{{ emp.employee_code }}</span>{% endif %}</h1>
+  <div class="sub" data-i18n="hrm.learn.pp.sub">Operations and machines you are rated on, the level, and when a certificate runs out.</div>
+</div>
+  {% if not mine %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_learn.employee_record', employee_id=emp.id) }}" data-i18n="hrm.learn.rec.eyebrow">Learning record</a>{% endif %}
+</div>
+{% if pp.expired %}<p class="hre-note"><span data-i18n="hrm.learn.pp.expired">Expired certificates</span>: {% for s in pp.expired %}{{ s.name }}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+{% if pp.expiring %}<p class="hre-note"><span data-i18n="hrm.learn.pp.expiring">Expiring within 90 days</span>: {% for s in pp.expiring %}{{ s.name }} ({{ s.cert_expires }}){{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+<div class="panel"><div class="panel-pad">
+  {% for s in pp.skills %}
+  <div class="hre-row">
+    <span class="t">{{ s.name }}{% if s.code %} <span class="muted">{{ s.code }}</span>{% endif %}{% if s.is_machine %} <span class="tag" data-i18n="hrm.learn.sk.machine">machine</span>{% endif %}
+      <small>{% if s.assessed_on %}<span data-i18n="hrm.learn.f.assessed">Assessed</span> {{ s.assessed_on }}{% if s.assessed_by %} · {{ s.assessed_by }}{% endif %}{% endif %}{% if s.evidence %} · {{ s.evidence }}{% endif %}</small></span>
+    <span><b>{{ s.level }}</b> · {{ s.level_name }}</span>
+    <span>{% if s.cert_expires %}<span class="tag {{ 'hre-bad' if s.state == 'expired' else ('hre-warn' if s.state == 'expiring' else '') }}">{{ s.cert_expires }}</span>{% else %}—{% endif %}
+      {% if not mine and s.efficiency_pct %}<small class="muted" style="display:block">{{ s.efficiency_pct }}%</small>{% endif %}</span>
+  </div>
+  {% else %}{{ m.empty('hrm.learn.pp.empty', 'No skill recorded yet.') }}{% endfor %}
+</div></div>
+{% if pp.history %}
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.pp.history">Assessment history</h3></div>
+  <div class="panel-pad"><ol class="hre-tl">{% for h in pp.history %}
+    <li><span class="d">{{ h.assessed_on }}</span><span>{{ h.code }} · {{ h.name_en }} → <b>{{ h.level }}</b> <span class="tag" data-i18n="hrm.learn.src.{{ h.source }}">{{ h.source }}</span>{% if h.assessed_by %} <small class="muted">{{ h.assessed_by }}</small>{% endif %}</span></li>
+  {% endfor %}</ol></div>
+</div>
+{% endif %}
+</div>
+{% endblock %}

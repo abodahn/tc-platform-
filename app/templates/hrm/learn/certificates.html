@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Certificates{% endblock %}
+{% set back_parent = url_for('hrm_learn.admin') %}
+{% block head %}{{ m.style() }}{{ lv_head('hre-certs') }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.learn.eyebrow">Learning</div>
+  <h1 data-i18n="hrm.learn.tab.certificates">Certificates</h1>
+  <div class="sub" data-i18n="hrm.learn.cert.sub">Course and skill certificates that expire soon or have expired. People are told 30 days before and on the day.</div>
+</div></div>
+{{ m.learn_tabs('certificates') }}
+<form method="get" class="hre-form" style="margin-bottom:12px">
+  <div class="field"><label for="f_w" data-i18n="hrm.learn.cert.within">Expiring within (days)</label><input id="f_w" name="within" inputmode="numeric" value="{{ f.get('within', within) }}"></div>
+  <label class="hre-chk" style="align-self:end;margin-bottom:14px"><input type="checkbox" name="show" value="all" {{ 'checked' if f.get('show') == 'all' }}><span data-i18n="hrm.learn.cert.all">Show every certificate</span></label>
+  <div class="hre-acts" style="align-self:end;margin-bottom:14px"><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.show">Show</button></div>
+</form>
+<div class="panel">
+  {{ lv_bar('hre-certs') }}
+  <table class="tbl" data-lv-key="hre-certs">
+    <thead><tr><th data-i18n="hrm.learn.f.employee">Employee</th><th data-i18n="hrm.learn.f.course">Course</th><th data-i18n="hrm.learn.f.completed">Completed</th>
+      <th data-i18n="hrm.learn.f.cert_expires">Certificate expires</th><th data-i18n="hrm.learn.f.status">Status</th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr data-lv-href="{{ url_for('hrm_learn.employee_record', employee_id=r.employee_id) }}">
+        <td data-lv-primary><a href="{{ url_for('hrm_learn.employee_record', employee_id=r.employee_id) }}">{{ r.employee_name }}</a> <span class="muted">{{ r.employee_code }}</span></td>
+        <td>{{ r.code }} · {{ r.title_en }}</td><td>{{ r.completed_at|lt(16) }}</td><td>{{ r.cert_expires_on }}</td><td>{{ m.st(r.eff, 'learn') }}</td></tr>
+    {% else %}<tr><td colspan="5">{{ m.empty('hrm.learn.cert.empty', 'Nothing expiring in this window.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.cert.skills">Skill certificates (90 days)</h3></div>
+  <div class="panel-pad">{% for a in skill_certs %}
+    <a class="hre-row" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit;min-height:40px" href="{{ url_for('hrm_learn.skills_employee', emp_id=a.employee_id) }}">
+      <span class="t">{{ a.employee_name }} <span class="muted">{{ a.employee_code }}</span><small>{{ a.code }} · {{ a.name_en }}</small></span><span class="tag">{{ a.certificate_expires }}</span></a>
+  {% else %}{{ m.empty('hrm.learn.cert.empty', 'Nothing expiring in this window.') }}{% endfor %}</div>
+</div>
+</div>
+{% endblock %}

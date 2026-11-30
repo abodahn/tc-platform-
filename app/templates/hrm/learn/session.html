@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% block title %}{{ s.ref }}{% endblock %}
+{% set back_parent = url_for('hrm_learn.sessions') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+{% set lm = can('hrm_learn_manage') %}{% set open = s.status == 'open' %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow"><span data-i18n="hrm.learn.sess.eyebrow">Class</span> · {{ s.ref }}</div>
+  <h1><a href="{{ url_for('hrm_learn.course', cid=s.course_id) }}">{{ s.code }}</a> · {{ m.tx(s, 'title') }}</h1>
+  <div class="sub">{{ s.starts_at|lt(16) }}{% if s.ends_at %} → {{ s.ends_at|lt(16) }}{% endif %}{% if s.location %} · {{ s.location }}{% endif %}{% if s.trainer %} · {{ s.trainer }}{% endif %} · {{ m.st(s.status, 'learn') }}</div>
+</div>
+  {% if lm and open %}<div class="hre-acts">
+    <form method="post">{{ m.csrf() }}<input type="hidden" name="part" value="close"><button class="btn btn-primary btn-sm" data-i18n="hrm.learn.sess.close">Close register</button></form>
+    <form method="post">{{ m.csrf() }}<input type="hidden" name="part" value="cancel"><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.sess.cancel">Cancel class</button></form>
+  </div>{% endif %}
+</div>
+{{ m.learn_tabs('sessions') }}
+<div class="hre-kpis">
+  <div class="hre-kpi"><b>{{ s.seated }}/{{ s.capacity }}</b><span data-i18n="hrm.learn.f.seats">Seats</span></div>
+  <div class="hre-kpi"><b>{{ s.stats.invited }}</b><span data-i18n="hrm.learn.st.invited">invited</span></div>
+  <div class="hre-kpi"><b>{{ s.stats.waitlisted }}</b><span data-i18n="hrm.learn.st.waitlisted">waitlisted</span></div>
+  <div class="hre-kpi"><b>{{ s.stats.attended }}</b><span data-i18n="hrm.learn.st.attended">attended</span></div>
+  <div class="hre-kpi"><b>{{ s.stats.attendance_rate ~ '%' if s.stats.attendance_rate is not none else '—' }}</b><span data-i18n="hrm.learn.sess.att_rate">Attendance rate</span></div>
+  <div class="hre-kpi"><b>{{ s.stats.avg_feedback if s.stats.avg_feedback is not none else '—' }}</b><span data-i18n="hrm.learn.sess.avg_fb">Average feedback (1–5)</span></div>
+</div>
+{% if not open and s.register_closed_at %}<p class="hre-note"><span data-i18n="hrm.learn.sess.locked">Register closed and locked</span> · {{ s.register_closed_at|lt }} · {{ s.register_closed_by }}</p>{% endif %}
+
+<form method="post" class="panel">{{ m.csrf() }}<input type="hidden" name="part" value="mark">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.sess.register">Register</h3></div>
+  <div class="panel-pad">
+    {% for i in s.invites %}
+    <div class="hre-row">
+      <span class="t">{{ i.employee_name }} <span class="muted">{{ i.employee_code }}</span>{% if i.feedback_rating %}<small><span data-i18n="hrm.learn.f.feedback">Feedback</span>: {{ i.feedback_rating }}/5{% if i.feedback_comment %} · {{ i.feedback_comment }}{% endif %}</small>{% endif %}</span>
+      <span>{{ m.st(i.status, 'learn') }}</span>
+      <span>{% if lm and open %}<select name="att_{{ i.id }}" aria-label="Attendance"><option value="">—</option>
+        <option value="attended" {{ 'selected' if i.status == 'attended' }} data-i18n="hrm.learn.st.attended">attended</option>
+        <option value="absent" {{ 'selected' if i.status == 'absent' }} data-i18n="hrm.learn.st.absent">absent</option></select>{% endif %}</span>
+    </div>
+    {% else %}{{ m.empty('hrm.learn.sess.no_invites', 'Nobody invited yet.') }}{% endfor %}
+    {% if lm and open %}
+    <div class="field hre-sec"><label for="wk" data-i18n="hrm.learn.f.walkin">Walk-in (attended without an invitation)</label>
+      <select id="wk" name="walkin_employee_id"><option value="">—</option>{% for p in people %}<option value="{{ p.id }}">{{ p.employee_code }} · {{ p.employee_name }}</option>{% endfor %}</select></div>
+    <p class="muted" style="font-size:13px" data-i18n="hrm.learn.sess.close_hint">Closing the register marks everyone unmarked absent, locks it, and completes the course for each attendee.</p>
+    <div class="hre-acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.sess.save_register">Save register</button></div>
+    {% endif %}
+  </div>
+</form>
+
+{% if lm and open %}
+<form method="post" class="panel hre-sec">{{ m.csrf() }}<input type="hidden" name="part" value="invite">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.sess.invite">Invite</h3></div>
+  <div class="panel-pad"><div class="hre-form">
+    <div class="field"><label for="i_e" data-i18n="hrm.learn.f.people">People</label>
+      <select id="i_e" name="employee_ids" multiple>{% for p in people %}<option value="{{ p.id }}">{{ p.employee_code }} · {{ p.employee_name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="i_d" data-i18n="hrm.learn.f.whole_dept">Or a whole department</label>
+      <select id="i_d" name="dept_id"><option value="">—</option>{% for d in depts %}<option value="{{ d.id }}">{{ m.tx(d) }}</option>{% endfor %}</select></div>
+  </div>
+  <p class="muted" style="font-size:13px" data-i18n="hrm.learn.sess.invite_hint">People confirm on their learning page; past the seat limit they are waitlisted and promoted when a seat frees up.</p>
+  <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.learn.sess.invite">Invite</button></div></div>
+</form>
+<form method="post" class="panel hre-sec">{{ m.csrf() }}<input type="hidden" name="part" value="save"><input type="hidden" name="course_id" value="{{ s.course_id }}">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.sess.edit">Edit class</h3></div>
+  <div class="panel-pad"><div class="hre-form">
+    <div class="field"><label for="e_st" data-i18n="hrm.learn.f.starts_local">Starts (Cairo)</label><input id="e_st" type="datetime-local" name="starts_at" required value="{{ s.starts_at|lt(16, False)|replace(' ', 'T') }}"></div>
+    <div class="field"><label for="e_en" data-i18n="hrm.learn.f.ends_local">Ends (Cairo)</label><input id="e_en" type="datetime-local" name="ends_at" value="{{ s.ends_at|lt(16, False)|replace(' ', 'T') if s.ends_at else '' }}"></div>
+    <div class="field"><label for="e_cap" data-i18n="hrm.learn.f.capacity">Seats</label><input id="e_cap" name="capacity" inputmode="numeric" value="{{ s.capacity }}" required></div>
+    <div class="field"><label for="e_loc" data-i18n="hrm.learn.f.location">Location</label><input id="e_loc" name="location" value="{{ s.location or '' }}" maxlength="200"></div>
+    <div class="field"><label for="e_tr" data-i18n="hrm.learn.f.trainer">Trainer</label><input id="e_tr" name="trainer" value="{{ s.trainer or '' }}" maxlength="200"></div>
+  </div>
+  <div class="hre-acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.save">Save</button></div></div>
+</form>
+{% endif %}
+</div>
+{% endblock %}
