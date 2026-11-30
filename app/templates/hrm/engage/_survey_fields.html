@@ -13,6 +13,9 @@
   <div class="field"><label for="min_group_size" data-i18n="hrm.eng.f.min_group">Hide results for groups smaller than</label>
     <input id="min_group_size" name="min_group_size" type="number" min="{{ floor }}" max="100" inputmode="numeric" value="{{ form.get('min_group_size') or s.min_group_size or floor }}">
     <div class="muted" style="font-size:13px"><span data-i18n="hrm.eng.f.min_group_hint">Never below the company privacy floor</span> (<bdi>{{ floor }}</bdi>).</div></div>
+  <div class="field"><label for="opens_on" data-i18n="hrm.eng.f.opens">Opens on (optional)</label>
+    <input id="opens_on" name="opens_on" type="date" value="{{ form.get('opens_on') or s.opens_on or '' }}">
+    <div class="muted" style="font-size:13px" data-i18n="hrm.eng.f.opens_hint">Set a date, then press Schedule: the survey opens by itself that morning.</div></div>
   <div class="field"><label for="closes_on" data-i18n="hrm.eng.f.closes">Closes</label>
     <input id="closes_on" name="closes_on" type="date" value="{{ form.get('closes_on') or s.closes_on or '' }}">
     <div class="muted" style="font-size:13px" data-i18n="hrm.eng.f.closes_hint">Optional. Closed automatically the morning after this date.</div></div>

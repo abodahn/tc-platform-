@@ -20,6 +20,7 @@ import base64
 import json
 import logging
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -173,6 +174,13 @@ def my_employee(conn, user):
     return wf._employee_of_user(conn, user["id"]) if user else None
 
 
+def _reader(conn, user, alias="a"):
+    """(sql, args) for 'my' rows in a campaign / policy snapshot. Rows are written per employee,
+    so they are matched through my HR-verified employee record as it is NOW: an account linked
+    or verified after the item went out still sees it, and a link HR removed no longer does."""
+    return f"{alias}.employee_id=?", [my_employee(conn, user) or -1]
+
+
 # ---- audience ---------------------------------------------------------------------------------
 def org_options(lang="en"):
     conn = get_db()
@@ -286,6 +294,7 @@ def campaign_save(form, user, cid=None):
             raise Err("hrm.eng.err.not_found")
         vals["nominee_employee_id"] = nom
         vals["pinned"] = 1 if form.get("pinned") else 0
+        vals["requires_ack"] = 1 if form.get("requires_ack") else 0
         now = utcnow()
         if c:
             conn.execute(f"UPDATE hrm_campaigns SET {', '.join(k + '=?' for k in vals)}, updated_at=? WHERE id=?",
@@ -297,6 +306,9 @@ def campaign_save(form, user, cid=None):
                            list(vals.values()) + ["draft", user["id"], now, now]).lastrowid
         conn.execute("UPDATE hrm_campaigns SET ref=? WHERE id=?", (f"COM-{new:05d}", new))
         core.audit(conn, user, "hrm_eng_campaign_create", f"campaign {new}")
+        nid = _int(form.get("nomination_id"))
+        if nid and ctype == "recognition":
+            _nomination_accept(conn, nid, new, user)
         return new
     return _run(go)
 
@@ -436,9 +448,11 @@ def campaign_detail(cid, lang="en"):
                          "SUM(CASE WHEN user_id IS NOT NULL THEN 1 ELSE 0 END) AS reach, "
                          "SUM(CASE WHEN rsvp='yes' THEN 1 ELSE 0 END) AS yes, "
                          "SUM(CASE WHEN rsvp='no' THEN 1 ELSE 0 END) AS no, "
-                         "SUM(CASE WHEN rsvp='maybe' THEN 1 ELSE 0 END) AS maybe "
+                         "SUM(CASE WHEN rsvp='maybe' THEN 1 ELSE 0 END) AS maybe, "
+                         "SUM(CASE WHEN ack_at IS NOT NULL THEN 1 ELSE 0 END) AS acked "
                          "FROM hrm_campaign_audience WHERE campaign_id=?", (cid,)).fetchone()
-        st.update({k: int(r[k] or 0) for k in ("rd", "reach", "yes", "no", "maybe")})
+        st.update({k: int(r[k] or 0) for k in ("rd", "reach", "yes", "no", "maybe", "acked")})
+        st["ack_pct"] = round(100 * st["acked"] / st["audience"]) if st["audience"] else 0
         st["pct"] = round(100 * st["rd"] / st["reach"]) if st["reach"] else 0
         c["stats"] = st
         c["nominee"] = _emp_name(conn, c["nominee_employee_id"], lang)
@@ -457,13 +471,14 @@ def _emp_name(conn, emp_id, lang):
 
 
 def feed(user, lang="en", limit=60):
-    """Published campaigns whose snapshot includes me (verified account), pinned first."""
+    """Published campaigns whose snapshot includes me (my verified employee record), pinned first."""
     conn = get_db()
     try:
+        me, args = _reader(conn, user)
         rows = [dict(r) for r in conn.execute(
-            "SELECT c.*, a.read_at, a.rsvp FROM hrm_campaign_audience a JOIN hrm_campaigns c ON c.id=a.campaign_id "
-            "WHERE a.user_id=? AND c.status='published' ORDER BY c.pinned DESC, c.published_at DESC, c.id DESC "
-            f"LIMIT {int(limit)}", (user["id"],)).fetchall()]
+            "SELECT c.*, a.read_at, a.rsvp, a.ack_at FROM hrm_campaign_audience a JOIN hrm_campaigns c ON "
+            f"c.id=a.campaign_id WHERE {me} AND c.status='published' ORDER BY c.pinned DESC, c.published_at DESC, "
+            f"c.id DESC LIMIT {int(limit)}", args).fetchall()]
         for r in rows:
             r["title"], r["body"] = L(r, "title", lang), L(r, "body", lang)
         return rows
@@ -475,16 +490,17 @@ def news_item(user, cid, lang="en"):
     """One published item for a member of its audience (else None); the first open is the read receipt."""
     conn = get_db()
     try:
-        a = conn.execute("SELECT a.id, a.read_at, a.rsvp FROM hrm_campaign_audience a JOIN hrm_campaigns c "
-                         "ON c.id=a.campaign_id WHERE a.campaign_id=? AND a.user_id=? AND c.status='published'",
-                         (cid, user["id"])).fetchone()
+        me, args = _reader(conn, user)
+        a = conn.execute("SELECT a.id, a.read_at, a.rsvp, a.ack_at FROM hrm_campaign_audience a JOIN hrm_campaigns c "
+                         f"ON c.id=a.campaign_id WHERE a.campaign_id=? AND {me} AND c.status='published'",
+                         [cid] + args).fetchone()
         if not a:
             return None
         if not a["read_at"]:
             conn.execute("UPDATE hrm_campaign_audience SET read_at=? WHERE id=? AND read_at IS NULL", (utcnow(), a["id"]))
             conn.commit()
         c = _campaign(conn, cid)
-        c["title"], c["body"], c["rsvp"] = L(c, "title", lang), L(c, "body", lang), a["rsvp"]
+        c["title"], c["body"], c["rsvp"], c["ack_at"] = L(c, "title", lang), L(c, "body", lang), a["rsvp"], a["ack_at"]
         c["nominee"] = _emp_name(conn, c["nominee_employee_id"], lang)
         return c
     finally:
@@ -500,11 +516,140 @@ def rsvp(user, cid, answer):
             raise Err("hrm.eng.err.rsvp")
         if c["event_date"] and c["event_date"] < today().isoformat():
             raise Err("hrm.eng.err.event_past")
-        if not (conn.execute("UPDATE hrm_campaign_audience SET rsvp=?, rsvp_at=?, read_at=COALESCE(read_at, ?) "
-                             "WHERE campaign_id=? AND user_id=?", (answer, utcnow(), utcnow(), cid,
-                                                                    user["id"])).rowcount or 0):
+        me, args = _reader(conn, user, "hrm_campaign_audience")
+        if not (conn.execute("UPDATE hrm_campaign_audience SET rsvp=?, rsvp_at=?, read_at=COALESCE(read_at, ?), "
+                             f"user_id=? WHERE campaign_id=? AND {me}",
+                             [answer, utcnow(), utcnow(), user["id"], cid] + args).rowcount or 0):
             raise Err("hrm.eng.err.not_found")
         return cid
+    return _run(go)
+
+
+def campaign_ack(user, cid):
+    """'I have read and understood' on a published campaign that asks for it (once)."""
+    def go(conn):
+        c = _campaign(conn, cid)
+        if not c or c["status"] != "published" or not c.get("requires_ack"):
+            raise Err("hrm.eng.err.not_found")
+        me, args = _reader(conn, user, "hrm_campaign_audience")
+        if not conn.execute(f"SELECT id FROM hrm_campaign_audience WHERE campaign_id=? AND {me}",
+                            [cid] + args).fetchone():
+            raise Err("hrm.eng.err.not_found")
+        if not (conn.execute("UPDATE hrm_campaign_audience SET ack_at=?, read_at=COALESCE(read_at, ?), user_id=? "
+                             f"WHERE campaign_id=? AND {me} AND ack_at IS NULL",
+                             [utcnow(), utcnow(), user["id"], cid] + args).rowcount or 0):
+            raise Err("hrm.eng.err.already")
+        core.audit(conn, user, "hrm_eng_campaign_ack", c["ref"] or f"campaign {cid}")
+        return cid
+    return _run(go)
+
+
+# ---- recognition nominations (HR package POST /campaigns/recognition): a manager proposes,
+# HR turns it into a recognition campaign (which then goes through p9_campaign) or declines it.
+def nominate(user, form):
+    def go(conn):
+        emp, reason = _int(form.get("nominee_employee_id")), _txt(form.get("reason"), 1000)
+        if not emp or not reason:
+            raise Err("hrm.eng.err.nomination")
+        me = my_employee(conn, user)
+        if emp == me:
+            raise Err("hrm.eng.err.self_nominate")
+        sql, args = "SELECT e.id FROM prob_employees e WHERE e.id=? AND " + _ACTIVE, [emp]
+        hr = can(user, EM)
+        if not hr:                            # a line manager nominates their own team only
+            sql, args = sql + " AND e.manager_employee_id=?", args + [me or -1]
+        if not conn.execute(sql, args).fetchone():
+            raise Err("hrm.eng.err.not_found" if hr else "hrm.eng.err.forbidden")
+        nid = conn.execute("INSERT INTO hrm_recognition_nominations (nominee_employee_id, reason, status, nominated_by, "
+                           "created_at) VALUES (?,?,?,?,?)", (emp, reason, "pending", user["id"], utcnow())).lastrowid
+        core.bell(conn, tx("hrm.eng.bell.nom_title"), tx("hrm.eng.bell.nom_msg", name=_emp_name(conn, emp, "en")["name"]),
+                  "/hr/campaigns#nominations", ext_key=f"hrm:eng:nom:{nid}")      # no target: the HR owners
+        core.audit(conn, user, "hrm_eng_nominate", f"nomination {nid}")
+        return nid
+    return _run(go)
+
+
+def may_nominate(user):
+    return can(user, EM) or core.has_team(user)
+
+
+def nomination_options(user, lang="en"):
+    """Who this user may nominate: HR anyone active, a line manager their own team."""
+    conn = get_db()
+    try:
+        sql, args = "SELECT e.id, e.employee_code, e.employee_name, e.name_ar FROM prob_employees e WHERE " + _ACTIVE, []
+        if not can(user, EM):
+            sql, args = sql + " AND e.manager_employee_id=?", [my_employee(conn, user) or -1]
+        out = []
+        for r in conn.execute(sql + " ORDER BY e.employee_name LIMIT 3000", args).fetchall():
+            d = dict(r)
+            d["name"] = d["name_ar"] if lang == "ar" and d.get("name_ar") else d["employee_name"]
+            out.append(d)
+        return out
+    finally:
+        conn.close()
+
+
+def list_nominations(user, status=None, lang="en"):
+    """HR (view): every nomination; anyone else: the ones they made."""
+    conn = get_db()
+    try:
+        sql, args = ("SELECT n.*, u.full_name AS by_name, u.username AS by_user FROM hrm_recognition_nominations n "
+                     "LEFT JOIN users u ON u.id=n.nominated_by WHERE 1=1"), []
+        if not can(user, EV):
+            sql, args = sql + " AND n.nominated_by=?", [user["id"]]
+        if status:
+            sql, args = sql + " AND n.status=?", args + [status]
+        rows = [dict(r) for r in conn.execute(sql + " ORDER BY n.id DESC LIMIT 200", args).fetchall()]
+        for r in rows:
+            r["nominee"] = _emp_name(conn, r["nominee_employee_id"], lang)
+        return rows
+    finally:
+        conn.close()
+
+
+def nomination(nid, lang="en"):
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT * FROM hrm_recognition_nominations WHERE id=?", (nid,)).fetchone()
+        if not r:
+            return None
+        r = dict(r)
+        r["nominee"] = _emp_name(conn, r["nominee_employee_id"], lang)
+        return r
+    finally:
+        conn.close()
+
+
+def _nomination_decided(conn, n, key):
+    u = _users(conn, [n["nominated_by"]]).get(n["nominated_by"])
+    if u:
+        lg = lang_of(u)
+        _bell(conn, u["username"], f"hrm.eng.bell.nom_{key}_title", f"hrm.eng.bell.nom_{key}_msg", "/hr/recognition",
+              f"hrm:eng:nom:{n['id']}:{key}", lg,
+              name=(_emp_name(conn, n["nominee_employee_id"], lg) or {}).get("name", ""))
+
+
+def _nomination_accept(conn, nid, cid, user):
+    if not (conn.execute("UPDATE hrm_recognition_nominations SET status='accepted', campaign_id=?, decided_by=?, "
+                         "decided_at=? WHERE id=? AND status='pending'", (cid, user["id"], utcnow(), nid)).rowcount or 0):
+        raise Err("hrm.eng.err.not_pending")
+    n = dict(conn.execute("SELECT * FROM hrm_recognition_nominations WHERE id=?", (nid,)).fetchone())
+    conn.execute("UPDATE hrm_campaigns SET nominee_employee_id=? WHERE id=?", (n["nominee_employee_id"], cid))
+    _nomination_decided(conn, n, "accepted")
+
+
+def nomination_decline(nid, reason, user):
+    def go(conn):
+        need(user, EM)
+        if not (conn.execute("UPDATE hrm_recognition_nominations SET status='declined', decline_reason=?, decided_by=?, "
+                             "decided_at=? WHERE id=? AND status='pending'",
+                             (_txt(reason, 500) or None, user["id"], utcnow(), nid)).rowcount or 0):
+            raise Err("hrm.eng.err.not_pending")
+        _nomination_decided(conn, dict(conn.execute("SELECT * FROM hrm_recognition_nominations WHERE id=?",
+                                                    (nid,)).fetchone()), "declined")
+        core.audit(conn, user, "hrm_eng_nomination_decline", f"nomination {nid}")
+        return nid
     return _run(go)
 
 
@@ -532,8 +677,17 @@ def _policy(conn, pid):
     return dict(r) if r else None
 
 
+_V_COLS = ", ".join("v." + c for c in (
+    "id", "policy_id", "version", "summary_en", "summary_ar", "summary_tr", "body_en", "body_ar", "body_tr",
+    "change_note", "effective_date", "requires_ack", "ack_due_days", "audience_json", "status", "file_name",
+    "content_type", "file_size", "reject_reason", "wf_instance_id", "audience_count", "created_by", "created_at",
+    "updated_at", "submitted_at", "published_at", "published_by", "retired_at"))
+
+
 def _version(conn, vid):
-    r = conn.execute("SELECT v.*, p.code, p.title_en, p.title_ar, p.title_tr, p.category, p.status AS policy_status "
+    """One version WITHOUT its PDF (content_b64 can be ~7 MB; version_file reads it on its own)."""
+    r = conn.execute(f"SELECT {_V_COLS}, CASE WHEN v.content_b64 IS NULL THEN 0 ELSE 1 END AS has_blob, p.code, "
+                     "p.title_en, p.title_ar, p.title_tr, p.category, p.status AS policy_status "
                      "FROM hrm_policy_versions v JOIN hrm_policies p ON p.id=v.policy_id WHERE v.id=?",
                      (vid,)).fetchone()
     return dict(r) if r else None
@@ -643,7 +797,7 @@ def version_submit(vid, user):
             raise Err("hrm.eng.err.not_found")
         if v["policy_status"] != "active":
             raise Err("hrm.eng.err.not_found")
-        if not (v["body_en"] or v["summary_en"] or v["content_b64"]):
+        if not (v["body_en"] or v["summary_en"] or v["has_blob"]):
             raise Err("hrm.eng.err.no_content")
         if not (conn.execute("UPDATE hrm_policy_versions SET status='pending_approval', submitted_at=?, "
                              "reject_reason=NULL, updated_at=? WHERE id=? AND status='draft'",
@@ -690,14 +844,63 @@ def _publish_version(conn, v, actor_id):
         conn.execute("INSERT OR IGNORE INTO hrm_policy_acks (version_id, employee_id, user_id, due_date) "
                      "VALUES (?,?,?,?)", (v["id"], x["employee_id"], x["user_id"], due))
     conn.execute("UPDATE hrm_policy_versions SET audience_count=? WHERE id=?", (len(m), v["id"]))
-    us = _users(conn, [x["user_id"] for x in m])
-    for u in us.values():
-        lg = lang_of(u)
-        key = "ack" if v["requires_ack"] else "new"
-        _bell(conn, u["username"], f"hrm.eng.bell.pol_{key}_title", f"hrm.eng.bell.pol_{key}_msg",
-              f"/hr/policies/{v['id']}", f"hrm:eng:pol:{v['id']}:{u['username']}", lg,
-              title=L(v, "title", lg), due=due or "")
+    vid = v["id"]
+    mails = _ring_policy(conn, v, _users(conn, [x["user_id"] for x in m]).values(), due)
+    _mail_later(mails, lambda: _version_status(vid) == "published")     # the HR package e-mails the request too
     return len(m)
+
+
+def _ring_policy(conn, v, people, due):
+    """Bell each person about a published version; returns their e-mails [(to, subject, body)]."""
+    key = "ack" if v["requires_ack"] else "new"
+    link = f"/hr/policies/{v['id']}"
+    mails = []
+    for u in people:
+        lg = lang_of(u)
+        kw = {"title": L(v, "title", lg), "due": due or ""}
+        _bell(conn, u["username"], f"hrm.eng.bell.pol_{key}_title", f"hrm.eng.bell.pol_{key}_msg", link,
+              f"hrm:eng:pol:{v['id']}:{u['username']}", lg, **kw)
+        if u.get("email"):
+            mails.append((u["email"], tx(f"hrm.eng.bell.pol_{key}_title", lg, **kw),
+                          tx(f"hrm.eng.bell.pol_{key}_msg", lg, **kw) + "\n\n" + _public_link(link)))
+    return mails
+
+
+def _version_status(vid):
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT status FROM hrm_policy_versions WHERE id=?", (vid,)).fetchone()
+        return r["status"] if r else None
+    finally:
+        conn.close()
+
+
+def _public_link(path):
+    import os
+    base = (os.environ.get("TC_PUBLIC_URL") or "").rstrip("/")
+    return base + path
+
+
+def _mail_later(mails, ready=None):
+    """[(to, subject, body)] on a background thread, one message per person, once ready() is true
+    (i.e. the caller's transaction committed; gives up after ~15 s). Best effort; never raises."""
+    if not mails:
+        return
+
+    def go():
+        try:
+            for _ in range(15):
+                if ready is None or ready():
+                    break
+                time.sleep(1)
+            else:
+                return
+            from app.services.alerts import send_email_to
+            for to, subject, body in mails:
+                send_email_to([to], subject, body)
+        except Exception:
+            log.warning("engage email failed", exc_info=True)
+    threading.Thread(target=go, daemon=True).start()
 
 
 def _policy_closed(conn, inst, status, outcome):
@@ -806,7 +1009,7 @@ def version_detail(vid, lang="en"):
         v["aud"] = parse_audience(v["audience_json"])
         v["aud_label"] = audience_label(conn, v["aud"], lang)
         v["title"], v["summary"], v["body"] = L(v, "title", lang), L(v, "summary", lang), L(v, "body", lang)
-        v["has_file"] = bool(v.pop("content_b64", None))
+        v["has_file"] = bool(v.pop("has_blob", 0))
         if v["status"] in ("published", "superseded", "retired"):
             v["compliance"] = _compliance_counts(conn, vid)
         return v
@@ -852,8 +1055,9 @@ def version_file(user, vid):
         if not r:
             return None
         if not can(user, EV):
+            me, args = _reader(conn, user)
             if r["status"] not in ("published", "superseded") or not conn.execute(
-                    "SELECT 1 FROM hrm_policy_acks WHERE version_id=? AND user_id=?", (vid, user["id"])).fetchone():
+                    f"SELECT 1 FROM hrm_policy_acks a WHERE a.version_id=? AND {me}", [vid] + args).fetchone():
                 return None
         return r["file_name"] or "policy.pdf", base64.b64decode(r["content_b64"])
     finally:
@@ -864,12 +1068,13 @@ def my_policies(user, lang="en"):
     """{'pending': [...], 'library': [...]} — the current published version of every policy I was given."""
     conn = get_db()
     try:
+        me, args = _reader(conn, user)
         rows = [dict(r) for r in conn.execute(
             "SELECT v.id, v.version, v.effective_date, v.requires_ack, v.summary_en, v.summary_ar, v.summary_tr, "
             "p.code, p.category, p.title_en, p.title_ar, p.title_tr, a.due_date, a.acknowledged_at "
             "FROM hrm_policy_acks a JOIN hrm_policy_versions v ON v.id=a.version_id JOIN hrm_policies p "
-            "ON p.id=v.policy_id WHERE a.user_id=? AND v.status='published' AND p.status='active' "
-            "ORDER BY p.code", (user["id"],)).fetchall()]
+            f"ON p.id=v.policy_id WHERE {me} AND v.status='published' AND p.status='active' "
+            "ORDER BY p.code", args).fetchall()]
         t = today().isoformat()
         for r in rows:
             r["title"], r["summary"] = L(r, "title", lang), L(r, "summary", lang)
@@ -884,14 +1089,15 @@ def my_policies(user, lang="en"):
 def policy_for_employee(user, vid, lang="en"):
     conn = get_db()
     try:
-        a = conn.execute("SELECT due_date, acknowledged_at, channel FROM hrm_policy_acks WHERE version_id=? AND user_id=?",
-                         (vid, user["id"])).fetchone()
+        me, args = _reader(conn, user)
+        a = conn.execute(f"SELECT a.due_date, a.acknowledged_at, a.channel FROM hrm_policy_acks a WHERE a.version_id=? "
+                         f"AND {me}", [vid] + args).fetchone()
         v = _version(conn, vid) if a else None
         if not v or v["status"] not in ("published", "superseded"):
             return None
         v.update(dict(a))
         v["title"], v["summary"], v["body"] = L(v, "title", lang), L(v, "summary", lang), L(v, "body", lang)
-        v["has_file"] = bool(v.pop("content_b64", None))
+        v["has_file"] = bool(v.pop("has_blob", 0))
         v["current"] = v["status"] == "published" and v["policy_status"] == "active"
         return v
     finally:
@@ -904,16 +1110,86 @@ def acknowledge(user, vid, channel="web"):
         v = _version(conn, vid)
         if not v or v["status"] != "published" or v["policy_status"] != "active" or not v["requires_ack"]:
             raise Err("hrm.eng.err.not_found")
-        if not conn.execute("SELECT id FROM hrm_policy_acks WHERE version_id=? AND user_id=?",
-                            (vid, user["id"])).fetchone():
+        me, args = _reader(conn, user, "hrm_policy_acks")
+        if not conn.execute(f"SELECT id FROM hrm_policy_acks WHERE version_id=? AND {me}", [vid] + args).fetchone():
             raise Err("hrm.eng.err.not_found")
-        if not (conn.execute("UPDATE hrm_policy_acks SET acknowledged_at=?, channel=? WHERE version_id=? AND user_id=? "
-                             "AND acknowledged_at IS NULL", (utcnow(), "easy" if channel == "easy" else "web", vid,
-                                                             user["id"])).rowcount or 0):
+        if not (conn.execute(f"UPDATE hrm_policy_acks SET acknowledged_at=?, channel=?, user_id=? WHERE version_id=? "
+                             f"AND {me} AND acknowledged_at IS NULL",
+                             [utcnow(), "easy" if channel == "easy" else "web", user["id"], vid] + args).rowcount or 0):
             raise Err("hrm.eng.err.already")
         core.audit(conn, user, "hrm_eng_policy_ack", f"{v['code']} v{v['version']}")
         return vid
     return _run(go)
+
+
+def acknowledge_paper(vid, ack_id, user):
+    """HR records a signed paper acknowledgement for someone (no account / no phone). Audited."""
+    def go(conn):
+        need(user, EM)
+        v = _version(conn, vid)
+        if not v or v["status"] != "published" or not v["requires_ack"]:
+            raise Err("hrm.eng.err.not_found")
+        if not (conn.execute("UPDATE hrm_policy_acks SET acknowledged_at=?, channel='paper', acked_by=? WHERE id=? "
+                             "AND version_id=? AND acknowledged_at IS NULL",
+                             (utcnow(), user["id"], ack_id, vid)).rowcount or 0):
+            raise Err("hrm.eng.err.already")
+        core.audit(conn, user, "hrm_eng_policy_ack_paper", f"{v['code']} v{v['version']} ack {ack_id}")
+        return vid
+    return _run(go)
+
+
+_REFRESHED_ON = [None]       # Cairo date of the last refresh_audiences run in this process
+
+
+def refresh_audiences():
+    """Daily: a published policy version (and a pinned news item) also reaches people who joined
+    its audience after it went out (due date counted from today), and the account on every open
+    acknowledgement follows the employee's current HR-verified link (for bells / reminders)."""
+    t = today()
+    conn = get_db()
+    added = 0
+    try:
+        cur = ("(SELECT u.id FROM prob_employees e JOIN users u ON u.id=e.user_id AND u.is_active=1 AND "
+               "u.hrm_link_verified=1 WHERE e.id=hrm_policy_acks.employee_id)")
+        conn.execute(f"UPDATE hrm_policy_acks SET user_id={cur} WHERE acknowledged_at IS NULL AND employee_id IS NOT NULL "
+                     f"AND COALESCE(user_id, 0) <> COALESCE({cur}, 0) AND version_id IN "
+                     "(SELECT id FROM hrm_policy_versions WHERE status='published')")
+        for r in conn.execute("SELECT v.id FROM hrm_policy_versions v JOIN hrm_policies p ON p.id=v.policy_id "
+                              "WHERE v.status='published' AND p.status='active'").fetchall():
+            v = _version(conn, r["id"])
+            have = {x["employee_id"] for x in conn.execute("SELECT employee_id FROM hrm_policy_acks WHERE version_id=?",
+                                                           (v["id"],)).fetchall()}
+            new = [x for x in members(conn, parse_audience(v["audience_json"])) if x["employee_id"] not in have]
+            if not new:
+                continue
+            due = (t + timedelta(days=int(v["ack_due_days"] or 14))).isoformat() if v["requires_ack"] else None
+            for x in new:
+                conn.execute("INSERT OR IGNORE INTO hrm_policy_acks (version_id, employee_id, user_id, due_date) "
+                             "VALUES (?,?,?,?)", (v["id"], x["employee_id"], x["user_id"], due))
+            conn.execute("UPDATE hrm_policy_versions SET audience_count=COALESCE(audience_count,0)+? WHERE id=?",
+                         (len(new), v["id"]))
+            _mail_later(_ring_policy(conn, v, _users(conn, [x["user_id"] for x in new]).values(), due))
+            added += len(new)
+        for r in conn.execute("SELECT * FROM hrm_campaigns WHERE status='published' AND pinned=1").fetchall():
+            c = dict(r)
+            have = {x["employee_id"] for x in conn.execute("SELECT employee_id FROM hrm_campaign_audience WHERE "
+                                                           "campaign_id=?", (c["id"],)).fetchall()}
+            new = [x for x in members(conn, parse_audience(c["audience_json"])) if x["employee_id"] not in have]
+            for x in new:
+                conn.execute("INSERT OR IGNORE INTO hrm_campaign_audience (campaign_id, employee_id, user_id) "
+                             "VALUES (?,?,?)", (c["id"], x["employee_id"], x["user_id"]))
+            if new:
+                conn.execute("UPDATE hrm_campaigns SET audience_count=COALESCE(audience_count,0)+? WHERE id=?",
+                             (len(new), c["id"]))
+                added += len(new)
+        conn.commit()
+        _REFRESHED_ON[0] = t
+        return added
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def policy_remind(vid, user=None, only_due=False):
@@ -964,7 +1240,8 @@ def _emergency(conn, eid):
 
 def emergency_send(form, user):
     """Snapshot + bell (critical) to everyone in scope; 'all' also reaches accounts with no
-    employee link. Email goes out after the commit, on its own thread, one message per person."""
+    employee link. One row per person (rollcall_rows). Email goes out after the commit, on its
+    own thread, one message per person."""
     def go(conn):
         need(user, EA)
         title, message = _txt(form.get("title"), 200), _txt(form.get("message"), 2000)
@@ -979,16 +1256,12 @@ def emergency_send(form, user):
                            "sent_at) VALUES (?,?,?,?,?,?,?)",
                            (title, message, sev, json.dumps(aud), "active", user["id"], now)).lastrowid
         conn.execute("UPDATE hrm_emergency SET ref=? WHERE id=?", (f"EMG-{eid:05d}", eid))
-        rows = [(x["employee_id"], x["user_id"]) for x in members(conn, aud)]
-        if aud["scope"] == "all":
-            linked = {u for _, u in rows if u}
-            rows += [(None, r["id"]) for r in conn.execute("SELECT id FROM users WHERE is_active=1 ORDER BY id")
-                     if r["id"] not in linked]
-        for emp_id, uid in rows:
-            conn.execute("INSERT INTO hrm_emergency_acks (emergency_id, employee_id, user_id, status) VALUES (?,?,?,?)",
-                         (eid, emp_id, uid, "pending"))
+        rows = rollcall_rows(conn, aud)
+        for emp_id, uid, unverified in rows:
+            conn.execute("INSERT INTO hrm_emergency_acks (emergency_id, employee_id, user_id, status, link_unverified) "
+                         "VALUES (?,?,?,?,?)", (eid, emp_id, uid, "pending", unverified))
         conn.execute("UPDATE hrm_emergency SET recipients_count=? WHERE id=?", (len(rows), eid))
-        us = _users(conn, [u for _, u in rows])
+        us = _users(conn, [u for _, u, _ in rows])
         for u in us.values():
             _bell(conn, u["username"], "hrm.eng.bell.emg_title", "hrm.eng.bell.emg_msg", "/hr/emergency",
                   f"hrm:eng:emg:{eid}:{u['username']}", lang_of(u), severity="critical" if sev != "info" else "warning",
@@ -1002,6 +1275,30 @@ def emergency_send(form, user):
     if mail_to:
         threading.Thread(target=_email_all, args=(eid, mail_to, title, message), daemon=True).start()
     return True, eid
+
+
+def rollcall_rows(conn, aud):
+    """[(employee_id, user_id, link_unverified)] — one row per person. An employee whose account is
+    linked only by an unverified link (prob_employees.user_id without HR verification, or a
+    self-typed users.employee_id) answers on the employee's own row, flagged so the roll-call shows
+    the check-in came through an unverified link. 'all' adds every other active account."""
+    rows = [[x["employee_id"], x["user_id"], 0] for x in members(conn, aud)]
+    taken = {r[1] for r in rows if r[1]}
+    open_ = {r[0]: r for r in rows if not r[1]}
+    ids = list(open_)
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        for m in conn.execute("SELECT e.id AS eid, u.id AS uid FROM prob_employees e JOIN users u ON u.is_active=1 AND "
+                              "(u.id=e.user_id OR (COALESCE(u.employee_id,'')<>'' AND u.employee_id=e.employee_code)) "
+                              f"WHERE e.id IN ({','.join('?' * len(part))}) ORDER BY u.id", part).fetchall():
+            r = open_[m["eid"]]
+            if not r[1] and m["uid"] not in taken:
+                r[1], r[2] = m["uid"], 1
+                taken.add(m["uid"])
+    if aud["scope"] == "all":
+        rows += [[None, r["id"], 0] for r in conn.execute("SELECT id FROM users WHERE is_active=1 ORDER BY id").fetchall()
+                 if r["id"] not in taken]
+    return [tuple(r) for r in rows]
 
 
 def _email_all(eid, people, title, message):
@@ -1048,9 +1345,10 @@ def emergency_respond(user, eid, status, note=None):
 
 
 def emergency_mark(eid, ack_id, status, user):
-    """A supervisor checks in someone who has no phone / account (roll-call)."""
+    """A supervisor checks in someone who has no phone / account (roll-call): HR, or the person
+    who runs the evacuation (emergency send / close right)."""
     def go(conn):
-        need(user, EM)
+        need(user, (EM, EA))
         if status not in ("safe", "help", "pending"):
             raise Err("hrm.eng.err.bad_status")
         e = _emergency(conn, eid)
@@ -1120,7 +1418,8 @@ def list_emergencies(lang="en"):
         conn.close()
 
 
-def emergency_detail(eid, lang="en", which="all"):
+def emergency_detail(eid, lang="en", which="all", limit=3000):
+    """limit=None: every row (the CSV export); otherwise e['truncated'] says rows were cut."""
     conn = get_db()
     try:
         e = _emergency(conn, eid)
@@ -1137,14 +1436,17 @@ def emergency_detail(eid, lang="en", which="all"):
             sql += " AND a.status=?"
             args.append(which)
         rows = []
-        for r in conn.execute(sql + " ORDER BY CASE a.status WHEN 'help' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, "
-                                    "e.employee_name, u.full_name LIMIT 3000", args).fetchall():
+        sql += " ORDER BY CASE a.status WHEN 'help' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, e.employee_name, u.full_name"
+        if limit:
+            sql += f" LIMIT {int(limit) + 1}"
+        for r in conn.execute(sql, args).fetchall():
             d = dict(r)
             d["name"] = (d["name_ar"] if lang == "ar" and d.get("name_ar") else d["employee_name"]) or d["u_name"] \
                 or d["username"]
             d["dept"] = L(d, "d", lang) if d.get("d_en") else ""
             rows.append(d)
-        e["rows"] = rows
+        e["truncated"] = bool(limit) and len(rows) > limit
+        e["rows"] = rows[:limit] if limit else rows
         return e
     finally:
         conn.close()
@@ -1275,6 +1577,10 @@ def work_items(user):
         for p in pol["pending"][:8]:
             out.append({"kind": "policy", "title": f"{p['code']} · {p['title']}", "url": f"/hr/policies/{p['id']}",
                         "due": p["due_date"], "urgent": p["overdue"]})
+        for c in feed(user, lg, limit=200):
+            if c.get("requires_ack") and not c["ack_at"]:
+                out.append({"kind": "news_ack", "title": c["title"], "url": f"/hr/news/{c['id']}", "due": None,
+                            "urgent": False})
         from app.hrm.engage import surveys as SV
         for s in SV.my_surveys(user, lg):
             if not s["responded"]:
@@ -1290,6 +1596,10 @@ def work_items(user):
                                 "url": f"/hr/emergency-admin/{r['id']}", "due": None, "urgent": True})
             finally:
                 conn.close()
+        if can(user, EM):
+            for n in list_nominations(user, "pending", lg)[:8]:
+                out.append({"kind": "nomination", "title": (n["nominee"] or {}).get("name", "—"),
+                            "url": "/hr/campaigns#nominations", "due": None, "urgent": False})
     except Exception:
         log.warning("engage work_items failed", exc_info=True)
     return out
@@ -1348,9 +1658,10 @@ def me_widget(user):
     try:
         conn = get_db()
         try:
+            me, args = _reader(conn, user)
             d["news_unread"] = conn.execute("SELECT COUNT(*) AS n FROM hrm_campaign_audience a JOIN hrm_campaigns c ON "
-                                            "c.id=a.campaign_id WHERE a.user_id=? AND a.read_at IS NULL AND "
-                                            "c.status='published'", (user["id"],)).fetchone()["n"]
+                                            f"c.id=a.campaign_id WHERE {me} AND a.read_at IS NULL AND "
+                                            "c.status='published'", args).fetchone()["n"]
         finally:
             conn.close()
         d["pol_pending"] = len(my_policies(user, lg)["pending"])
@@ -1363,9 +1674,12 @@ def me_widget(user):
 
 
 def daily_sweep():
-    """Scheduler pass (every 15 min, idempotent): due campaigns, policy reminders (once a day per
-    person), surveys past their closing date, birthday / anniversary greetings."""
+    """Scheduler pass (every 15 min, idempotent): due campaigns, audience refresh (once a day),
+    policy reminders (once a day per person), scheduled surveys opening, surveys past their
+    closing date, anonymous answers waiting for a batch, birthday / anniversary greetings."""
     out = {"published": publish_due()}
+    if _REFRESHED_ON[0] != today():
+        out["joined"] = refresh_audiences()
     conn = get_db()
     try:
         vids = [r["id"] for r in conn.execute("SELECT id FROM hrm_policy_versions WHERE status='published' AND "
@@ -1374,7 +1688,9 @@ def daily_sweep():
         conn.close()
     out["reminded"] = sum(policy_remind(v, None, only_due=True) for v in vids)
     from app.hrm.engage import surveys as SV
+    out["surveys_opened"] = SV.launch_due()
     out["surveys_closed"] = SV.close_due()
+    out["answers_moved"] = SV.flush_all()
     out["greetings"] = greet_today()
     return out
 

@@ -31,6 +31,11 @@
 </div>
   <div class="acts" style="flex:0 1 auto">
     {% if can('hrm_engage_manage') %}
+    {% if s.status == 'draft' and s.opens_on %}<form method="post" action="{{ url_for('hrm_engage.survey_action', sid=s.id, action='schedule') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-ghost btn-sm" {{ 'disabled' if not s.questions }} data-i18n="hrm.eng.sv.schedule">Schedule the opening</button></form>{% endif %}
+    {% if s.status == 'scheduled' %}<span class="muted" style="font-size:14px"><span data-i18n="hrm.eng.f.opens">Opens on</span> <bdi>{{ s.opens_on }}</bdi></span>
+      <form method="post" action="{{ url_for('hrm_engage.survey_action', sid=s.id, action='unschedule') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.sv.unschedule">Back to draft</button></form>{% endif %}
     {% if s.status == 'draft' %}<form method="post" action="{{ url_for('hrm_engage.survey_action', sid=s.id, action='launch') }}" onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('hrm.eng.sv.launch_q')) || 'Open this survey? Questions cannot be changed after it opens.')"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button class="btn btn-primary btn-sm" {{ 'disabled' if not s.questions }} data-i18n="hrm.eng.sv.launch">Open the survey</button></form>{% endif %}
     {% if s.status == 'open' %}
@@ -40,11 +45,11 @@
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.sv.close">Close now</button></form>
     {% endif %}
     {% endif %}
-    {% if s.status != 'draft' and can('hrm_engage_results_view') %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_engage.survey_results', sid=s.id) }}" data-i18n="hrm.eng.sv.results">Results</a>{% endif %}
+    {% if s.status not in ('draft', 'scheduled') and can('hrm_engage_results_view') %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_engage.survey_results', sid=s.id) }}" data-i18n="hrm.eng.sv.results">Results</a>{% endif %}
   </div>
 </div>
 
-{% if s.status != 'draft' %}
+{% if s.status not in ('draft', 'scheduled') %}
 <div class="eng-stats" style="margin-bottom:16px">
   <div class="eng-stat"><b>{{ s.invite_count }}</b><span data-i18n="hrm.eng.stat.invited">Invited</span></div>
   <div class="eng-stat"><b>{{ s.responded }}</b><span data-i18n="hrm.eng.stat.responded">Answered</span></div>

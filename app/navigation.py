@@ -269,6 +269,7 @@ for _sec in NAV:
             ("hrm_eng_policies", "hrm.eng.nav.policies", "book", "hrm_engage.policies", "hrm_self", "hrm.eng.nav.band"),
             ("hrm_eng_surveys", "hrm.eng.nav.surveys", "chart", "hrm_engage.surveys", "hrm_self", "hrm.eng.nav.band"),
             ("hrm_eng_emergency", "hrm.eng.nav.emergency", "alert", "hrm_engage.emergency", "hrm_self", "hrm.eng.nav.band"),
+            ("hrm_eng_recognition", "hrm.eng.nav.recognition", "sparkles", "hrm_engage.recognition", "hrm_self", "hrm.eng.nav.band"),
             ("hrm_eng_campaigns", "hrm.eng.nav.campaigns", "sparkles", "hrm_engage.campaigns", _ENG, "hrm.eng.nav.band"),
             ("hrm_eng_policies_admin", "hrm.eng.nav.policies_admin", "book", "hrm_engage.policies_admin", _ENG, "hrm.eng.nav.band"),
             ("hrm_eng_surveys_admin", "hrm.eng.nav.surveys_admin", "chart", "hrm_engage.surveys_admin", _ENG, "hrm.eng.nav.band"),

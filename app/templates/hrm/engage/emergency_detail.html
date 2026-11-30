@@ -36,15 +36,15 @@
   </div>
   <table class="tbl tbl-stack">
     <thead><tr><th data-i18n="hrm.eng.f.employee">Employee</th><th data-i18n="hrm.eng.f.department">Department</th><th data-i18n="hrm.eng.f.status">Status</th>
-      <th data-i18n="hrm.eng.f.when">When</th>{% if live and can('hrm_engage_manage') %}<th data-i18n="hrm.eng.emg.check_in">Check in for them</th>{% endif %}</tr></thead>
+      <th data-i18n="hrm.eng.f.when">When</th>{% if live and (can('hrm_engage_manage') or can('hrm_engage_approve')) %}<th data-i18n="hrm.eng.emg.check_in">Check in for them</th>{% endif %}</tr></thead>
     <tbody>
     {% for a in e.rows %}
-      <tr><td><b>{{ a.name or '—' }}</b> <span class="muted" dir="ltr">{{ a.employee_code or '' }}</span>{% if not a.user_id %} <span class="eng-st" data-i18n="hrm.eng.pol.no_account">No account</span>{% endif %}
+      <tr><td><b>{{ a.name or '—' }}</b> <span class="muted" dir="ltr">{{ a.employee_code or '' }}</span>{% if not a.user_id %} <span class="eng-st" data-i18n="hrm.eng.pol.no_account">No account</span>{% elif a.link_unverified %} <span class="eng-st" data-i18n="hrm.eng.emg.unverified">Unverified account link</span>{% endif %}
           {% if a.note %}<div style="font-size:14px">“{{ a.note }}”</div>{% endif %}</td>
         <td>{{ a.dept or '—' }}</td>
         <td>{{ eu.st('hrm.eng.emg.st.', a.status) }}{% if a.marked_by %} <span class="muted" style="font-size:13px" data-i18n="hrm.eng.emg.by_supervisor">by a supervisor</span>{% endif %}</td>
         <td class="muted">{{ a.responded_at|lt(16) if a.responded_at else '—' }}</td>
-        {% if live and can('hrm_engage_manage') %}<td>{% if a.status != 'safe' %}
+        {% if live and (can('hrm_engage_manage') or can('hrm_engage_approve')) %}<td>{% if a.status != 'safe' %}
           <form method="post" action="{{ url_for('hrm_engage.emergency_action', eid=e.id, action='mark') }}" class="flex gap wrap">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="ack_id" value="{{ a.id }}">
             <input type="hidden" name="show" value="{{ '' if which == 'all' else which }}">
@@ -54,6 +54,7 @@
     {% else %}<tr><td colspan="5" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.eng.f.nothing">Nothing to show.</td></tr>{% endfor %}
     </tbody>
   </table>
+  {% if e.truncated %}<p class="muted" style="font-size:14px" data-i18n="hrm.eng.emg.truncated">Only the first 3,000 people are listed here. The CSV export has everyone.</p>{% endif %}
 </div></div>
 </div>
 {% endblock %}

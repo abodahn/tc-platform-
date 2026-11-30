@@ -16,12 +16,12 @@
   <div class="flex wrap gap center" style="justify-content:space-between">
     <div style="flex:1 1 280px"><b data-i18n="hrm.eng.sv.floor">Privacy floor</b>:
       <bdi>{{ floor }}</bdi> <span data-i18n="hrm.eng.sv.floor_unit">responses</span>
-      <div class="muted" style="font-size:13px" data-i18n="hrm.eng.sv.floor_help">Results of anonymous and confidential surveys stay hidden until at least this many people answered, and every department smaller than this is hidden in the breakdown. Default 5. Changing it needs HR Manager confirmation.</div></div>
-    {% if can('hrm_engage_approve') %}
+      <div class="muted" style="font-size:13px" data-i18n="hrm.eng.sv.floor_help">Results of anonymous and confidential surveys stay hidden until at least this many people answered, and every department smaller than this is hidden in the breakdown. Default 5, never below 3. Only the HR Manager can change it.</div></div>
+    {% if can('hrm_engage_privacy') %}
     <form method="post" action="{{ url_for('hrm_engage.survey_floor') }}" class="flex gap center wrap" style="flex:0 1 280px">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <label for="floor_value" class="eng-sr" data-i18n="hrm.eng.sv.floor">Privacy floor</label>
-      <input id="floor_value" name="value" type="number" min="2" max="100" inputmode="numeric" value="{{ floor }}" style="flex:1 1 90px">
+      <input id="floor_value" name="value" type="number" min="3" max="100" inputmode="numeric" value="{{ floor }}" style="flex:1 1 90px">
       <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.f.save">Save</button>
     </form>
     {% endif %}

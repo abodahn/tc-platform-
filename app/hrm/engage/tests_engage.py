@@ -327,9 +327,9 @@ def run():
         check("survey: invalid option refused", not SV.submit(U("e1"), sid, MultiDict({f"q{qa}": "4", f"q{qb}": "9"}))[0])
         for i in range(1, 5):
             r = post(cli(f"e{i}"), f"/hr/surveys/{sid}", {f"q{qa}": str(i), f"q{qb}": "0", f"q{qc}": f"idea {i}"})
-        check("survey: answers stored", n_of("SELECT COUNT(*) AS n FROM hrm_survey_responses WHERE survey_id=?", (sid,)) == 4)
-        rr = q1("SELECT * FROM hrm_survey_responses WHERE survey_id=?", (sid,))
-        check("survey: anonymous response has no employee and no time", rr["employee_id"] is None and rr["submitted_at"] is None)
+        check("survey: anonymous answers wait in staging under the threshold (4 < 5)",
+              n_of("SELECT COUNT(*) AS n FROM hrm_survey_staged WHERE survey_id=?", (sid,)) == 4
+              and n_of("SELECT COUNT(*) AS n FROM hrm_survey_responses WHERE survey_id=?", (sid,)) == 0)
         check("survey: anonymous invitation keeps no time", n_of("SELECT COUNT(*) AS n FROM hrm_survey_invites WHERE "
                                                                   "survey_id=? AND responded_at IS NOT NULL", (sid,)) == 0)
         check("survey: no audit row links a person to an anonymous answer",
@@ -339,13 +339,30 @@ def run():
         res = SV.results(U("hrm1"), sid, "en")
         check("survey: results withheld under the threshold (4 < 5)", res["withheld"] and not res["questions"])
         check("survey: results page shows the withheld note", b"hrm.eng.sv.withheld" in H1.get(f"/hr/surveys-admin/{sid}/results").data)
-        post(cli("e5"), f"/hr/surveys/{sid}", {f"q{qa}": "5", f"q{qb}": "1"})
+        post(cli("e5"), f"/hr/surveys/{sid}", {f"q{qa}": "5", f"q{qb}": "1", f"q{qc}": "idea 5"})
+        check("survey: the 5th answer moves the batch of 5 out of staging (another transaction)",
+              n_of("SELECT COUNT(*) AS n FROM hrm_survey_responses WHERE survey_id=?", (sid,)) == 5
+              and n_of("SELECT COUNT(*) AS n FROM hrm_survey_staged WHERE survey_id=?", (sid,)) == 0)
+        rr = q1("SELECT * FROM hrm_survey_responses WHERE survey_id=?", (sid,))
+        check("survey: anonymous response has no employee and no time", rr["employee_id"] is None and rr["submitted_at"] is None)
         res = SV.results(U("hrm1"), sid, "en")
         check("survey: results shown at the threshold", not res["withheld"] and res["n"] == 5)
         agg = {x["q"]["id"]: x["agg"] for x in res["questions"]}
         check("survey: scale average", agg[qa]["avg"] == 3.0, agg[qa])
         check("survey: choice counts", agg[qb]["counts"] == [4, 1], agg[qb])
-        check("survey: text answers listed, sorted", agg[qc]["texts"] == sorted(f"idea {i}" for i in range(1, 5)))
+        check("survey: text answers listed, sorted", agg[qc]["texts"] == sorted(f"idea {i}" for i in range(1, 6)))
+        ok, sopt = SV.survey_save(MultiDict({"title_en": "Demo optional", "anonymity_mode": "anonymous",
+                                            "aud_scope": "departments", "aud_departments": str(dept["ENG-D1"])}), U("hrm1"))
+        qr = SV.q_save(sopt, MultiDict({"q_type": "yesno", "text_en": "Fair rota?", "required": "1"}), U("hrm1"))[1]
+        qo = SV.q_save(sopt, MultiDict({"q_type": "yesno", "text_en": "Sensitive optional?"}), U("hrm1"))[1]
+        SV.launch(sopt, U("hrm1"))
+        for i in range(1, 6):
+            SV.submit(U(f"e{i}"), sopt, MultiDict({f"q{qr}": "yes", **({f"q{qo}": "yes"} if i == 1 else {})}))
+        ro = SV.results(U("hrm1"), sopt, "en")
+        ao = {x["q"]["id"]: x["agg"] for x in ro["questions"]}
+        check("survey: an optional question one person answered is withheld overall",
+              ao[qo].get("withheld") and "counts" not in ao[qo] and not ao[qr].get("withheld"), ao)
+        check("survey: ... and in the department row", ro["groups"] and ro["groups"][0]["scores"] == [100, None], ro["groups"])
         check("survey: results need hrm_engage_results_view", cli("trn").get(f"/hr/surveys-admin/{sid}/results").status_code == 403)
         check("survey: results open for ER specialist", cli("er").get(f"/hr/surveys-admin/{sid}/results").status_code == 200)
         check("survey: suppress keeps big groups", SV.suppress([(1, 6), (2, 7)], 5) == ([1, 2], 0))
@@ -364,8 +381,14 @@ def run():
         names = [gr["name"] for gr in res["groups"]]
         # D1 6, D2 5, one ungrouped (D3 too small): the ungrouped 1 would be derivable, so D2 is withheld too
         check("survey: secondary suppression withholds the next-smallest group", names == ["Demo Cutting"], names)
-        check("survey: small group's answers carry no department", n_of(
-            "SELECT COUNT(*) AS n FROM hrm_survey_responses WHERE survey_id=? AND group_id IS NULL", (sall,)) == 1)
+        check("survey: a lone department respondent is never written out with a department (waits in staging)",
+              n_of("SELECT COUNT(*) AS n FROM hrm_survey_responses WHERE survey_id=? AND group_id=?", (sall, dept["ENG-D3"])) == 0
+              and n_of("SELECT COUNT(*) AS n FROM hrm_survey_staged WHERE survey_id=?", (sall,)) == 1)
+        # every stored department has >= threshold respondents: a join to the invitations never narrows below 5
+        small_join = n_of("SELECT COUNT(*) AS n FROM hrm_survey_responses r WHERE r.survey_id=? AND r.group_id IS NOT NULL "
+                          "AND (SELECT COUNT(*) FROM hrm_survey_invites i WHERE i.survey_id=r.survey_id AND "
+                          "i.dept_id=r.group_id AND i.responded=1) < 5", (sall,))
+        check("survey: no stored department narrows an answer below the threshold", small_join == 0, small_join)
         check("survey: withheld remainder shown only as one large-enough total", res["other_n"] == 6
               and not res["other_withheld"], (res["other_n"], res["other_withheld"]))
         check("survey: yes-no % per department", res["groups"][0]["scores"][0] == 100, res["groups"])
@@ -378,12 +401,35 @@ def run():
         check("survey: identified results per person", not res["withheld"] and len(res.get("people") or []) == 1)
         check("survey: identified response keeps the employee", q1("SELECT employee_id FROM hrm_survey_responses WHERE "
                                                                    "survey_id=?", (sid3,))["employee_id"] == emp["l1"])
-        check("survey: floor change needs approve right", not SV.set_floor("6", U("er"))[0])
+        check("survey: floor change refused without the privacy right", not SV.set_floor("6", U("er"))[0])
+        check("survey: Factory Manager cannot lower the floor", SV.set_floor("2", U("fm")) == (False, "hrm.eng.err.forbidden")
+              and post(cli("fm"), "/hr/surveys-admin/floor", {"value": "3"}).status_code == 403)
         check("survey: floor change by HR manager", SV.set_floor("6", U("hrm1")) == (True, 6) and SV.floor() == 6)
-        check("survey: floor below 2 refused", not SV.set_floor("1", U("hrm1"))[0])
+        check("survey: floor below 3 refused", not SV.set_floor("2", U("hrm1"))[0])
         SV.set_floor("5", U("hrm1"))
         post(H1, f"/hr/surveys-admin/{sid}/close")
         check("survey: closed", q1("SELECT status FROM hrm_surveys WHERE id=?", (sid,))["status"] == "closed")
+        SV.close(sall, U("hrm1"))
+        check("survey: close moves the rest, the small department dropped", n_of(
+            "SELECT COUNT(*) AS n FROM hrm_survey_staged WHERE survey_id=?", (sall,)) == 0 and n_of(
+            "SELECT COUNT(*) AS n FROM hrm_survey_responses WHERE survey_id=? AND group_id IS NULL", (sall,)) == 1)
+        # scheduled opening (opens_on)
+        tmr = (today + timedelta(days=1)).isoformat()
+        ok, ssch = SV.survey_save(MultiDict({"title_en": "Demo scheduled pulse", "anonymity_mode": "anonymous",
+                                            "opens_on": tmr, "aud_scope": "departments",
+                                            "aud_departments": str(dept["ENG-D1"])}), U("hrm1"))
+        SV.q_save(ssch, MultiDict({"q_type": "yesno", "text_en": "Good week?"}), U("hrm1"))
+        check("survey: opening date in the past refused", not SV.survey_save(MultiDict({
+            "title_en": "x", "anonymity_mode": "anonymous", "opens_on": today.isoformat(), "aud_scope": "all"}), U("hrm1"))[0])
+        post(H1, f"/hr/surveys-admin/{ssch}/schedule")
+        check("survey: scheduled", q1("SELECT status FROM hrm_surveys WHERE id=?", (ssch,))["status"] == "scheduled")
+        check("survey: sweep does not open it early", SV.launch_due() == 0)
+        conn = get_db()
+        conn.execute("UPDATE hrm_surveys SET opens_on=? WHERE id=?", (today.isoformat(), ssch))
+        conn.commit()
+        conn.close()
+        check("survey: sweep opens it on the day", SV.launch_due() == 1 and q1(
+            "SELECT status, invite_count FROM hrm_surveys WHERE id=?", (ssch,)) == {"status": "open", "invite_count": 7})
         check("survey: no answers after close", not SV.submit(U("e6"), sid, MultiDict({f"q{qa}": "3", f"q{qb}": "0"}))[0])
 
         # ================================================================ emergency
@@ -418,7 +464,13 @@ def run():
         post(H1, f"/hr/emergency-admin/{eid}/mark", {"ack_id": ack3, "status": "safe"})
         a3 = q1("SELECT * FROM hrm_emergency_acks WHERE id=?", (ack3,))
         check("emergency: supervisor checks in a person with no account", a3["status"] == "safe" and a3["marked_by"] == uid["hrm1"])
-        check("emergency: mark needs hrm_engage_manage", not E.emergency_mark(eid, ack3, "help", U("fm"))[0])
+        check("emergency: the Factory Manager running the evacuation can check people in",
+              E.emergency_mark(eid, ack3, "help", U("fm"))[0])
+        check("emergency: a plain user cannot", not E.emergency_mark(eid, ack3, "safe", U("plain"))[0])
+        e_cut = E.emergency_detail(eid, "en", limit=2)
+        check("emergency: page list is capped and says so", e_cut["truncated"] and len(e_cut["rows"]) == 2)
+        check("emergency: CSV path lists everyone", len(E.emergency_detail(eid, "en", limit=None)["rows"]) ==
+              q1("SELECT recipients_count FROM hrm_emergency WHERE id=?", (eid,))["recipients_count"])
         hw = [w for w in E.work_items(U("hrm1")) if w["kind"] == "emergency_help"]
         check("my-work: HR sees 'someone needs help'", len(hw) == 1)
         check("my-work: e4 has the emergency check-in", any(w["kind"] == "emergency" for w in E.work_items(U("e4"))))
@@ -473,6 +525,152 @@ def run():
         H1.post(f"/hr/campaigns/{cid}/cancel")
         check("CSRF: nothing changed", n_of("SELECT COUNT(*) AS n FROM hrm_campaigns") == n_c)
 
+        # ================================================================ review fixes (lane H)
+        # policy reader resolved by employee: verified later / hired later / paper acknowledgement
+        conn = get_db()
+        late = conn.execute("INSERT INTO prob_employees (employee_code, employee_name, dept_id, location_id, active, is_deleted) "
+                            "VALUES ('ENG-LATE','Demo late',?,?,1,0)", (dept["ENG-D1"], loc)).lastrowid
+        uid["late"] = conn.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at, email) "
+                                   "VALUES ('eng.late','x','Demo late','normal_user',1,'2026-01-01','late@example.test')").lastrowid
+        conn.execute("UPDATE prob_employees SET user_id=? WHERE id=?", (uid["late"], late))      # not verified yet
+        conn.execute("UPDATE users SET email='e2@example.test' WHERE id=?", (uid["e2"],))
+        conn.commit()
+        conn.close()
+        import app.services.alerts as AL
+        sent, real_send = [], AL.send_email_to
+        AL.send_email_to = lambda to, subject, body, attachments=None: sent.append((to, subject, body)) or True
+        ok, pid3 = E.policy_save(MultiDict({"code": "HR-COC-01", "title_en": "Demo code of conduct"}), U("hrm1"))
+        v3 = q1("SELECT id FROM hrm_policy_versions WHERE policy_id=?", (pid3,))["id"]
+        E.version_save(v3, MultiDict({"body_en": "Be kind.", "effective_date": today.isoformat(), "requires_ack": "1",
+                                      "ack_due_days": "14", "aud_scope": "all"}), None, U("hrm1"))
+        E.version_submit(v3, U("hrm1"))
+        vv = q1("SELECT * FROM hrm_policy_versions WHERE id=?", (v3,))
+        check("p9: the Factory Manager can approve when the author is an HR Manager",
+              len(task_of(vv["wf_instance_id"], "fm")) == 1)
+        wf.act(task_of(vv["wf_instance_id"], "hrm2")[0]["id"], U("hrm2"), "approve", "")
+        import time as _t
+        for _ in range(30):
+            if sent:
+                break
+            _t.sleep(0.2)
+        check("policy: the acknowledgement request is e-mailed too", any(m[0] == ["e2@example.test"] for m in sent), sent)
+        conn = get_db()
+        check("policy: _version never loads the PDF", "content_b64" not in E._version(conn, v1)
+              and E.version_detail(v1, "en")["has_file"])
+        conn.close()
+        check("policy: unverified account sees nothing yet", not E.my_policies({"id": uid["late"]}, "en")["pending"])
+        conn = get_db()
+        conn.execute("UPDATE users SET hrm_link_verified=1 WHERE id=?", (uid["late"],))
+        conn.commit()
+        conn.close()
+        check("policy: account verified after publication sees the policy",
+              any(p["id"] == v3 for p in E.my_policies(U("late"), "en")["pending"]))
+        check("policy: ... and can acknowledge it", E.acknowledge(U("late"), v3)[0] and q1(
+            "SELECT user_id FROM hrm_policy_acks WHERE version_id=? AND employee_id=?", (v3, late))["user_id"] == uid["late"])
+        conn = get_db()
+        hire = conn.execute("INSERT INTO prob_employees (employee_code, employee_name, dept_id, location_id, active, is_deleted) "
+                            "VALUES ('ENG-NEW','Demo new hire',?,?,1,0)", (dept["ENG-D2"], loc)).lastrowid
+        uid["hire"] = conn.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at, "
+                                   "hrm_link_verified) VALUES ('eng.hire','x','Demo hire','normal_user',1,'2026-01-01',1)").lastrowid
+        conn.execute("UPDATE prob_employees SET user_id=? WHERE id=?", (uid["hire"], hire))
+        conn.commit()
+        conn.close()
+        check("policy: new joiner not enrolled before the refresh", not E.my_policies(U("hire"), "en")["pending"])
+        check("policy: refresh enrols new joiners", E.refresh_audiences() >= 1 and any(
+            p["id"] == v3 for p in E.my_policies(U("hire"), "en")["pending"]))
+        check("policy: new joiner's due date counts from today", q1(
+            "SELECT due_date FROM hrm_policy_acks WHERE version_id=? AND employee_id=?", (v3, hire))["due_date"]
+              == (today + timedelta(days=14)).isoformat())
+        check("policy: refresh is idempotent", E.refresh_audiences() == 0)
+        a_no = q1("SELECT id FROM hrm_policy_acks WHERE version_id=? AND employee_id=?", (v3, emp["nouser"]))["id"]
+        check("policy: paper acknowledgement needs hrm_engage_manage", not E.acknowledge_paper(v3, a_no, U("fm"))[0])
+        post(H1, f"/hr/policies-admin/versions/{v3}/paper", {"ack_id": a_no})
+        pa = q1("SELECT * FROM hrm_policy_acks WHERE id=?", (a_no,))
+        check("policy: HR records a paper acknowledgement (audited)", pa["channel"] == "paper" and pa["acked_by"] == uid["hrm1"]
+              and n_of("SELECT COUNT(*) AS n FROM audit_logs WHERE action='hrm_eng_policy_ack_paper'") == 1)
+        AL.send_email_to = real_send
+        # campaign that must be acknowledged
+        ok, cack = E.campaign_save(MultiDict({"campaign_type": "benefits", "title_en": "Demo benefits enrolment",
+                                              "body_en": "Enrol by Friday.", "requires_ack": "1", "aud_scope": "departments",
+                                              "aud_departments": str(dept["ENG-D1"])}), U("hrm1"))
+        E.campaign_submit(cack, U("hrm1"))
+        wf.act(task_of(q1("SELECT wf_instance_id FROM hrm_campaigns WHERE id=?", (cack,))["wf_instance_id"], "hrm2")[0]["id"],
+               U("hrm2"), "approve", "")
+        check("campaign ack: on e2's /my-work", any(w["kind"] == "news_ack" for w in E.work_items(U("e2"))))
+        post(cli("e2"), f"/hr/news/{cack}/ack")
+        check("campaign ack: stored + counted", E.campaign_detail(cack, "en")["stats"]["acked"] == 1
+              and not any(w["kind"] == "news_ack" for w in E.work_items(U("e2"))))
+        check("campaign ack: only once", not E.campaign_ack(U("e2"), cack)[0])
+        check("campaign ack: an outsider cannot", not E.campaign_ack(U("s1"), cack)[0])
+        # recognition nominations
+        conn = get_db()
+        conn.execute("UPDATE prob_employees SET manager_employee_id=? WHERE id IN (?,?)", (emp["e1"], emp["e2"], emp["e3"]))
+        conn.commit()
+        conn.close()
+        check("nomination: a plain employee may not nominate", post(cli("s2"), "/hr/recognition",
+                                                                    {"nominee_employee_id": emp["s1"], "reason": "x"}).status_code == 403)
+        check("nomination: a manager cannot nominate outside the team",
+              E.nominate(U("e1"), MultiDict({"nominee_employee_id": emp["s1"], "reason": "x"})) == (False, "hrm.eng.err.forbidden"))
+        check("nomination: nobody nominates themselves",
+              E.nominate(U("e1"), MultiDict({"nominee_employee_id": emp["e1"], "reason": "x"}))[1] == "hrm.eng.err.self_nominate")
+        post(E1, "/hr/recognition", {"nominee_employee_id": emp["e2"], "reason": "Fixed the cutting table jam."})
+        nom = q1("SELECT * FROM hrm_recognition_nominations ORDER BY id DESC")
+        check("nomination: the manager's nomination is pending", nom and nom["status"] == "pending" and nom["nominated_by"] == uid["e1"])
+        check("nomination: HR is told (bell + /my-work)", n_of("SELECT COUNT(*) AS n FROM notifications WHERE ext_key=?",
+                                                              (f"hrm:eng:nom:{nom['id']}",)) == 1
+              and any(w["kind"] == "nomination" for w in E.work_items(U("hrm1"))))
+        check("nomination: HR form is prefilled", b"nomination_id" in H1.get(f"/hr/campaigns/new?nomination={nom['id']}").data)
+        r = post(H1, "/hr/campaigns/new", {"campaign_type": "recognition", "title_en": "Demo star of the month",
+                                           "body_en": "Thank you.", "aud_scope": "all", "nomination_id": nom["id"]})
+        nom = q1("SELECT * FROM hrm_recognition_nominations WHERE id=?", (nom["id"],))
+        check("nomination: becomes a recognition draft", nom["status"] == "accepted" and q1(
+            "SELECT nominee_employee_id FROM hrm_campaigns WHERE id=?", (nom["campaign_id"],))["nominee_employee_id"] == emp["e2"])
+        E.nominate(U("e1"), MultiDict({"nominee_employee_id": emp["e3"], "reason": "Always on time."}))
+        n2 = q1("SELECT id FROM hrm_recognition_nominations WHERE status='pending'")["id"]
+        check("nomination: decline needs hrm_engage_manage", post(cli("e1"), f"/hr/recognition/{n2}/decline").status_code == 403)
+        post(H1, f"/hr/recognition/{n2}/decline", {"reason": "Already recognised this quarter"})
+        check("nomination: declined with reason + the nominator is told",
+              q1("SELECT status FROM hrm_recognition_nominations WHERE id=?", (n2,))["status"] == "declined"
+              and n_of("SELECT COUNT(*) AS n FROM notifications WHERE target_user='eng.e1' AND ext_key=?",
+                       (f"hrm:eng:nom:{n2}:declined",)) == 1)
+        # emergency: one row per person (unverified link) + scope-locked accounts reach the check-in
+        conn = get_db()
+        pr7 = conn.execute("INSERT INTO prob_employees (employee_code, employee_name, dept_id, location_id, active, is_deleted) "
+                           "VALUES ('ENG-PR7','Demo pr7',?,?,1,0)", (dept["ENG-D3"], loc)).lastrowid
+        uid["pr7"] = conn.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at, employee_id) "
+                                  "VALUES ('eng.pr7','x','Demo pr7','normal_user',1,'2026-01-01','ENG-PR7')").lastrowid
+        uid["itsm"] = conn.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at) "
+                                   "VALUES ('eng.itsm','x','Demo itsm','itsm_user',1,'2026-01-01')").lastrowid
+        conn.commit()
+        conn.close()
+        post(H1, "/hr/emergency-admin", {"title": "Demo gas leak drill", "message": "Go to the car park.",
+                                         "severity": "critical", "aud_scope": "all"})
+        eid2 = q1("SELECT id FROM hrm_emergency ORDER BY id DESC")["id"]
+        rows7 = [dict(r) for r in [q1("SELECT * FROM hrm_emergency_acks WHERE emergency_id=? AND employee_id=?", (eid2, pr7))]]
+        check("emergency: unverified account answers on its employee's row (flagged)",
+              rows7[0]["user_id"] == uid["pr7"] and rows7[0]["link_unverified"] == 1)
+        check("emergency: ... and is not listed a second time", n_of(
+            "SELECT COUNT(*) AS n FROM hrm_emergency_acks WHERE emergency_id=? AND user_id=?", (eid2, uid["pr7"])) == 1)
+        post(cli("pr7"), f"/hr/emergency/{eid2}/respond", {"status": "safe"})
+        check("emergency: their 'I am safe' marks the employee row", q1(
+            "SELECT status FROM hrm_emergency_acks WHERE emergency_id=? AND employee_id=?", (eid2, pr7))["status"] == "safe")
+        from app.services import bell_scope
+        conn = get_db()
+        try:
+            iv = [r for r in bell_scope.bell_rows(conn, U("itsm"), limit=50) if r.get("ext_key", "").startswith("hrm:eng:emg:")]
+            other = [r for r in bell_scope.bell_rows(conn, U("itsm"), limit=50) if r.get("module") == "hrm"
+                     and not r.get("ext_key", "").startswith("hrm:eng:emg:")]
+        finally:
+            conn.close()
+        check("emergency: a scope-locked (itsm_user) account sees its alert in the bell", len(iv) == 1 and not other, (iv, other))
+        IT = cli("itsm")
+        check("emergency: ... can open the check-in page", IT.get("/hr/emergency").status_code == 200)
+        post(IT, f"/hr/emergency/{eid2}/respond", {"status": "safe"})
+        check("emergency: ... and answer it", q1("SELECT status FROM hrm_emergency_acks WHERE emergency_id=? AND user_id=?",
+                                                 (eid2, uid["itsm"]))["status"] == "safe")
+        check("emergency: other HR pages stay closed to it", IT.get("/hr/policies").status_code == 302)
+        post(H1, f"/hr/emergency-admin/{eid2}/close")
+
         # ================================================================ render every page
         qid = SV.survey_detail(small, "en")["questions"][0]["id"]
         pages_hr = ["/hr/campaigns", "/hr/campaigns?status=published", "/hr/campaigns/new", f"/hr/campaigns/{cid}",
@@ -489,6 +687,13 @@ def run():
         for url in pages_hr:
             r = H1.get(url)
             check(f"render HR {url}", r.status_code == 200, r.status_code)
+        check("render: news item with the acknowledgement", cli("e2").get(f"/hr/news/{cack}").status_code == 200)
+        pages_hr += ["/hr/recognition", f"/hr/campaigns/{cack}", f"/hr/surveys-admin/{ssch}",
+                     f"/hr/policies-admin/versions/{v3}", f"/hr/emergency-admin/{eid2}"]
+        for url in pages_hr[-5:]:
+            r = H1.get(url)
+            check(f"render HR {url}", r.status_code == 200, r.status_code)
+        check("render: recognition page for a manager", cli("e1").get("/hr/recognition").status_code == 200)
         pages_emp = ["/hr/news", f"/hr/news/{cid}", f"/hr/news/{ev}", "/hr/policies", f"/hr/policies/{v2}", "/hr/surveys",
                      f"/hr/surveys/{sall}", "/hr/emergency", "/hr/notifications", "/hr/notifications?unread=1",
                      "/hr/me", "/hr/me?easy=1", "/my-work"]

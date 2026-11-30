@@ -37,6 +37,7 @@
   <div class="eng-stat"><b>{{ c.stats.reach }}</b><span data-i18n="hrm.eng.stat.reach">Reached online</span></div>
   <div class="eng-stat"><b>{{ c.stats.rd }}</b><span data-i18n="hrm.eng.stat.read">Opened it</span></div>
   <div class="eng-stat"><b>{{ c.stats.pct }}%</b><span data-i18n="hrm.eng.stat.read_pct">Read rate</span></div>
+  {% if c.requires_ack %}<div class="eng-stat"><b>{{ c.stats.acked }}</b><span data-i18n="hrm.eng.stat.acked">Acknowledged</span></div>{% endif %}
   {% if c.campaign_type == 'event' %}
   <div class="eng-stat"><b>{{ c.stats.yes }}</b><span data-i18n="hrm.eng.rsvp.yes">Yes</span></div>
   <div class="eng-stat"><b>{{ c.stats.maybe }}</b><span data-i18n="hrm.eng.rsvp.maybe">Maybe</span></div>
@@ -53,6 +54,7 @@
     <dl class="eng-kv">
       <dt data-i18n="hrm.eng.aud.title">Who receives it</dt><dd>{{ c.aud_label }}</dd>
       {% if prev %}<dt data-i18n="hrm.eng.aud.count">Would reach today</dt><dd><bdi>{{ prev.employees }}</bdi> <span data-i18n="hrm.eng.aud.employees">employees</span> · <bdi>{{ prev.reachable }}</bdi> <span data-i18n="hrm.eng.aud.with_account">with an account</span></dd>{% endif %}
+      <dt data-i18n="hrm.eng.f.camp_ack">Readers must confirm they have read and understood it</dt><dd><span data-i18n="hrm.eng.sv.{{ 'yes' if c.requires_ack else 'no' }}">{{ 'Yes' if c.requires_ack else 'No' }}</span></dd>
       <dt data-i18n="hrm.eng.f.schedule">Send at</dt><dd>{{ c.scheduled_for|lt(16) if c.scheduled_for else '—' }}</dd>
       {% if c.campaign_type == 'event' %}<dt data-i18n="hrm.eng.f.event_date">Date</dt><dd>{{ c.event_date or '—' }}</dd>
       <dt data-i18n="hrm.eng.f.event_location">Place</dt><dd>{{ c.event_location or '—' }}</dd>{% endif %}

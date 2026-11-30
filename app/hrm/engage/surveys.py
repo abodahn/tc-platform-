@@ -2,23 +2,31 @@
 HR lane H — surveys (ported from the HR package's surveys service).
 
   draft (builder: questions of type scale 1-5 / single / multi / yes-no / text) ->
-  launch (audience snapshot = invitations, bell to each) -> open -> close (or the
-  daily sweep after closes_on).
+  launch now, or schedule (opens_on: the daily sweep launches it) -> open (audience
+  snapshot = invitations, bell to each) -> close (or the daily sweep after closes_on).
 
 Privacy:
   * anonymity_mode anonymous: the response has no employee, no time; the invitation
-    keeps only `responded` (no time) — the two cannot be joined.
+    keeps only `responded` (no time). The answer waits in hrm_survey_staged and a later
+    transaction moves it, shuffled, in a batch of at least the threshold (flush), so the
+    stored answer cannot be paired with one invitation by transaction id or row order;
+    its department is kept only once that department has threshold-many respondents.
     confidential: the employee is stored for follow-up but never shown.
     identified: answers may be read per person by results viewers.
   * min_group_size is never below the company floor (hrm_settings eng.min_group_size,
-    default 5). For anonymous / confidential surveys the results are WITHHELD while
-    fewer responses than that exist, and in the per-department breakdown every
-    department under the threshold is withheld; when the withheld remainder would be
-    re-derivable (overall minus the shown groups) the next-smallest group is withheld
-    too, until the remainder is itself large enough or nothing is shown.
+    default 5, never below 3; only the HR Manager may change it). For anonymous /
+    confidential surveys the results are WITHHELD while fewer responses than that exist,
+    every question answered by fewer people than that is withheld on its own, and in the
+    per-department breakdown every department under the threshold is withheld (and a
+    department's score for a question fewer than threshold of its people answered); when
+    the withheld remainder would be re-derivable (overall minus the shown groups) the
+    next-smallest group is withheld too, until the remainder is itself large enough or
+    nothing is shown.
   * a launch to fewer people than the threshold is refused for anonymous / confidential.
 """
 import json
+import logging
+import random
 
 from app.db import get_db, utcnow
 from app.hrm import workflow as wf
@@ -27,24 +35,27 @@ from app.hrm.core import services as core
 from .services import (EM, ER, LANGS, Err, L, _date, _int, _run, _txt, _users, audience_from_form, audience_label,
                        can, lang_of, members, need, parse_audience, today, tx, _bell)
 
+log = logging.getLogger("tc.hrm.engage")
 MODES = ("anonymous", "confidential", "identified")
 Q_TYPES = ("scale", "single", "multi", "yesno", "text")
 SCALE = ("1", "2", "3", "4", "5")
 MAX_Q = 40
+FLOOR_MIN = 3
+FLOOR_PERM = "hrm_engage_privacy"      # HR Manager only (factory_manager's emergency right does not reach it)
 
 
 def floor():
     try:
-        return max(2, int(wf._settings().get("eng.min_group_size") or 5))
+        return max(FLOOR_MIN, int(wf._settings().get("eng.min_group_size") or 5))
     except (TypeError, ValueError):
         return 5
 
 
 def set_floor(value, user):
     def go(conn):
-        need(user, "hrm_engage_approve")
+        need(user, FLOOR_PERM)
         v = _int(value)
-        if v is None or not 2 <= v <= 100:
+        if v is None or not FLOOR_MIN <= v <= 100:
             raise Err("hrm.eng.err.floor")
         conn.execute("UPDATE hrm_settings SET value=?, updated_at=?, updated_by=? WHERE key='eng.min_group_size'",
                      (str(v), utcnow(), user.get("username")))
@@ -94,6 +105,10 @@ def survey_save(form, user, sid=None):
         vals["closes_on"] = _date(form.get("closes_on"))
         if vals["closes_on"] and vals["closes_on"] < today().isoformat():
             raise Err("hrm.eng.err.past")
+        vals["opens_on"] = _date(form.get("opens_on"))
+        if vals["opens_on"] and (vals["opens_on"] <= today().isoformat()
+                                 or (vals["closes_on"] and vals["closes_on"] < vals["opens_on"])):
+            raise Err("hrm.eng.err.opens_on")
         now = utcnow()
         if s:
             conn.execute(f"UPDATE hrm_surveys SET {', '.join(k + '=?' for k in vals)}, updated_at=? WHERE id=?",
@@ -109,12 +124,12 @@ def survey_save(form, user, sid=None):
     return _run(go)
 
 
-def _draft(conn, sid, user):
+def _draft(conn, sid, user, status="draft"):
     need(user, EM)
     s = _survey(conn, sid)
     if not s:
         raise Err("hrm.eng.err.not_found")
-    if s["status"] != "draft":
+    if s["status"] != status:
         raise Err("hrm.eng.err.not_draft")
     return s
 
@@ -180,19 +195,80 @@ def q_move(sid, qid, step, user):
     return _run(go)
 
 
-def launch(sid, user):
+def _reach(conn, s):
+    """Reachable audience, refused when a launch could not keep its privacy promise."""
+    if not questions(conn, s["id"]):
+        raise Err("hrm.eng.err.no_questions")
+    reach = [x for x in members(conn, parse_audience(s["audience_json"])) if x["user_id"]]
+    if not reach:
+        raise Err("hrm.eng.err.no_audience")
+    if s["anonymity_mode"] != "identified" and len(reach) < threshold(s):
+        raise Err("hrm.eng.err.audience_small")
+    return reach
+
+
+def schedule(sid, user):
+    """Draft -> scheduled: the daily sweep opens it on opens_on (checked now and again then)."""
     def go(conn):
         s = _draft(conn, sid, user)
-        if not questions(conn, sid):
-            raise Err("hrm.eng.err.no_questions")
-        m = members(conn, parse_audience(s["audience_json"]))
-        reach = [x for x in m if x["user_id"]]
-        if not reach:
-            raise Err("hrm.eng.err.no_audience")
-        if s["anonymity_mode"] != "identified" and len(reach) < threshold(s):
-            raise Err("hrm.eng.err.audience_small")
+        if not s.get("opens_on") or s["opens_on"] <= today().isoformat():
+            raise Err("hrm.eng.err.opens_on")
+        _reach(conn, s)
+        conn.execute("UPDATE hrm_surveys SET status='scheduled', updated_at=? WHERE id=? AND status='draft'",
+                     (utcnow(), sid))
+        core.audit(conn, user, "hrm_eng_survey_schedule", f"{s['ref']} on {s['opens_on']}")
+        return sid
+    return _run(go)
+
+
+def unschedule(sid, user):
+    def go(conn):
+        _draft(conn, sid, user, "scheduled")
+        conn.execute("UPDATE hrm_surveys SET status='draft', updated_at=? WHERE id=?", (utcnow(), sid))
+        core.audit(conn, user, "hrm_eng_survey_unschedule", f"survey {sid}")
+        return sid
+    return _run(go)
+
+
+def launch_due():
+    """Scheduler: open scheduled surveys whose day has come, as their author. A survey that can no
+    longer open (author lost the right, audience under the threshold) goes back to draft + a bell."""
+    conn = get_db()
+    try:
+        due = [dict(r) for r in conn.execute("SELECT id, created_by, title_en, title_ar, title_tr FROM hrm_surveys "
+                                             "WHERE status='scheduled' AND opens_on<=?",
+                                             (today().isoformat(),)).fetchall()]
+        authors = {r["id"]: dict(r) for r in conn.execute(
+            "SELECT * FROM users WHERE is_active=1 AND id IN (%s)" % ",".join("?" * len(due)),
+            [d["created_by"] or -1 for d in due]).fetchall()} if due else {}
+    finally:
+        conn.close()
+    n = 0
+    for d in due:
+        author = authors.get(d["created_by"])
+        ok, val = launch(d["id"], author, "scheduled") if author else (False, "hrm.eng.err.forbidden")
+        if ok:
+            n += 1
+            continue
+
+        def back(conn, d=d, author=author, val=val):
+            conn.execute("UPDATE hrm_surveys SET status='draft', updated_at=? WHERE id=? AND status='scheduled'",
+                         (utcnow(), d["id"]))
+            if author:
+                lg = lang_of(author)
+                _bell(conn, author["username"], "hrm.eng.bell.sv_fail_title", "hrm.eng.bell.sv_fail_msg",
+                      f"/hr/surveys-admin/{d['id']}", f"hrm:eng:svfail:{d['id']}:{today().isoformat()}", lg,
+                      severity="warning", title=L(d, "title", lg), why=tx(val, lg))
+        _run(back)
+    return n
+
+
+def launch(sid, user, _from="draft"):
+    def go(conn):
+        s = _draft(conn, sid, user, _from)
+        reach = _reach(conn, s)
         if not (conn.execute("UPDATE hrm_surveys SET status='open', launched_at=?, invite_count=?, updated_at=? "
-                             "WHERE id=? AND status='draft'", (utcnow(), len(reach), utcnow(), sid)).rowcount or 0):
+                             "WHERE id=? AND status=?", (utcnow(), len(reach), utcnow(), sid, _from)).rowcount or 0):
             raise Err("hrm.eng.err.not_draft")
         for x in reach:          # only reachable people are invited: a survey is answered online
             conn.execute("INSERT OR IGNORE INTO hrm_survey_invites (survey_id, employee_id, user_id, dept_id, responded) "
@@ -214,18 +290,80 @@ def close(sid, user):
             raise Err("hrm.eng.err.not_open")
         core.audit(conn, user, "hrm_eng_survey_close", f"survey {sid}")
         return sid
-    return _run(go)
+    res = _run(go)
+    if res[0]:
+        _flush(sid, final=True)
+    return res
 
 
 def close_due():
     conn = get_db()
     try:
-        n = conn.execute("UPDATE hrm_surveys SET status='closed', closed_at=?, updated_at=? WHERE status='open' AND "
-                         "closes_on IS NOT NULL AND closes_on<?", (utcnow(), utcnow(), today().isoformat())).rowcount
+        ids = [r["id"] for r in conn.execute("SELECT id FROM hrm_surveys WHERE status='open' AND closes_on IS NOT NULL "
+                                             "AND closes_on<?", (today().isoformat(),)).fetchall()]
+        for sid in ids:
+            conn.execute("UPDATE hrm_surveys SET status='closed', closed_at=?, updated_at=? WHERE id=? AND status='open'",
+                         (utcnow(), utcnow(), sid))
         conn.commit()
-        return n or 0
     finally:
         conn.close()
+    for sid in ids:
+        _flush(sid, final=True)
+    return len(ids)
+
+
+def flush(conn, sid, final=False):
+    """Move staged anonymous answers of one survey into hrm_survey_responses, in the CALLER's
+    transaction (never the one that flipped an invitation). A staged answer is ready when it has
+    no department or its department has >= threshold respondents; ready answers move only as a
+    batch of >= threshold, shuffled. final (survey closed): everything moves, a department under
+    the threshold dropped. Returns the number moved."""
+    s = _survey(conn, sid)
+    if not s:
+        return 0
+    thr = threshold(s)
+    staged = [dict(r) for r in conn.execute("SELECT id, group_id, answers_json FROM hrm_survey_staged WHERE survey_id=?",
+                                            (sid,)).fetchall()]
+    if not staged:
+        return 0
+    big = {r["dept_id"] for r in conn.execute("SELECT dept_id FROM hrm_survey_invites WHERE survey_id=? AND responded=1 "
+                                              "AND dept_id IS NOT NULL GROUP BY dept_id HAVING COUNT(*)>=?",
+                                              (sid, thr)).fetchall()}
+    ready = [r for r in staged if r["group_id"] is None or r["group_id"] in big]
+    if final:
+        ready = staged
+    elif len(ready) < thr:
+        return 0
+    random.SystemRandom().shuffle(ready)
+    for r in ready:
+        if not (conn.execute("DELETE FROM hrm_survey_staged WHERE id=?", (r["id"],)).rowcount or 0):
+            raise Err("hrm.eng.err.busy")          # another pass moved it first: roll this one back
+        conn.execute("INSERT INTO hrm_survey_responses (survey_id, employee_id, group_id, answers_json, submitted_at) "
+                     "VALUES (?,?,?,?,?)", (sid, None, r["group_id"] if r["group_id"] in big else None,
+                                            r["answers_json"], None))
+    return len(ready)
+
+
+def flush_all():
+    """Scheduler: every survey with staged answers (open: batches only; closed: everything)."""
+    conn = get_db()
+    try:
+        ids = [(r["survey_id"], r["status"]) for r in conn.execute(
+            "SELECT DISTINCT g.survey_id, s.status FROM hrm_survey_staged g JOIN hrm_surveys s ON s.id=g.survey_id"
+        ).fetchall()]
+    finally:
+        conn.close()
+    return sum(_flush(sid, final=st == "closed") for sid, st in ids)
+
+
+def _flush(sid, final=False):
+    """flush() in its own transaction; never raises (the answer itself is already saved)."""
+    try:
+        ok, k = _run(lambda conn: flush(conn, sid, final))
+        return k if ok else 0
+    except Exception:
+        log.warning("survey flush failed for %s", sid, exc_info=True)
+        return 0
 
 
 def remind(sid, user):
@@ -366,17 +504,24 @@ def submit(user, sid, form):
         if not (conn.execute("UPDATE hrm_survey_invites SET responded=1, responded_at=? WHERE id=? AND responded=0",
                              (None if anon else utcnow(), inv["id"])).rowcount or 0):
             raise Err("hrm.eng.err.already")
+        body = json.dumps(answers, ensure_ascii=False)
+        if anon:                # waits for a shuffled batch written by another transaction (flush)
+            conn.execute("INSERT INTO hrm_survey_staged (survey_id, group_id, answers_json) VALUES (?,?,?)",
+                         (sid, inv["dept_id"], body))
+            return sid
         group = None
         if inv["dept_id"]:      # a department is kept only when it is large enough to hide in
             n = conn.execute("SELECT COUNT(*) AS n FROM hrm_survey_invites WHERE survey_id=? AND dept_id=?",
                              (sid, inv["dept_id"])).fetchone()["n"]
             group = inv["dept_id"] if n >= threshold(s) or s["anonymity_mode"] == "identified" else None
         conn.execute("INSERT INTO hrm_survey_responses (survey_id, employee_id, group_id, answers_json, submitted_at) "
-                     "VALUES (?,?,?,?,?)", (sid, None if anon else inv["employee_id"], group,
-                                            json.dumps(answers, ensure_ascii=False), None if anon else utcnow()))
+                     "VALUES (?,?,?,?,?)", (sid, inv["employee_id"], group, body, utcnow()))
         # no audit row here: a per-user event with a time would re-identify an anonymous answer
         return sid
-    return _run(go)
+    res = _run(go)
+    if res[0]:
+        _flush(sid)
+    return res
 
 
 # ---- results ---------------------------------------------------------------------------------
@@ -431,7 +576,8 @@ def results(user, sid, lang="en"):
             q["text"] = L(q, "text", lang)
             q["opt_labels"] = [o.get(lang) or o.get("en") for o in q["options"]]
         rows = [dict(r) for r in conn.execute("SELECT group_id, answers_json, employee_id FROM hrm_survey_responses "
-                                              "WHERE survey_id=?", (sid,)).fetchall()]
+                                              "WHERE survey_id=? UNION ALL SELECT group_id, answers_json, NULL FROM "
+                                              "hrm_survey_staged WHERE survey_id=?", (sid, sid)).fetchall()]
         invited = s["invite_count"] or 0
         out = {"survey": s, "threshold": thr, "n": len(rows), "invited": invited,
                "rate": round(100 * len(rows) / invited) if invited else 0, "questions": [], "groups": [],
@@ -439,7 +585,11 @@ def results(user, sid, lang="en"):
         if out["withheld"]:
             return out
         answers = [json.loads(r["answers_json"] or "{}") for r in rows]
+        named = s["anonymity_mode"] == "identified"
         out["questions"] = [{"q": q, "agg": _agg(q, answers)} for q in qs]
+        for x in out["questions"]:        # an optional question few people answered is withheld on its own
+            if not named and x["agg"]["n"] < thr:
+                x["agg"] = {"type": x["q"]["q_type"], "n": x["agg"]["n"], "withheld": True}
         # per-department breakdown of the scale / yes-no questions, with small-group suppression
         counts = {}
         for r in rows:
@@ -455,9 +605,11 @@ def results(user, sid, lang="en"):
                 names[d["id"]] = L(dict(d), "name", lang)
         for g in sorted(shown, key=lambda k: names.get(k, "")):
             ga = [json.loads(r["answers_json"] or "{}") for r in rows if r["group_id"] == g]
-            out["groups"].append({"name": names.get(g, "—"), "n": len(ga),
-                                  "scores": [_agg(q, ga)["avg"] if q["q_type"] in ("scale", "yesno") else None
-                                             for q in qs]})
+            scores = []
+            for q in qs:
+                a = _agg(q, ga) if q["q_type"] in ("scale", "yesno") else None
+                scores.append(a["avg"] if a and (named or a["n"] >= thr) else None)
+            out["groups"].append({"name": names.get(g, "—"), "n": len(ga), "scores": scores})
         out["other_n"] = other if other >= thr or s["anonymity_mode"] == "identified" else 0
         out["other_withheld"] = 0 < other < thr and s["anonymity_mode"] != "identified"
         if s["anonymity_mode"] == "identified":       # per-person answers: identified surveys only

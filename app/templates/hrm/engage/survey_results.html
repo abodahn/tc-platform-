@@ -24,9 +24,11 @@
 {% set charts = [] %}
 {% for item in r.questions %}{% set q, a = item.q, item.agg %}
 <section class="panel" style="margin-bottom:16px"><div class="panel-head"><h3><bdi>{{ loop.index }}</bdi>. {{ q.text }}</h3>
-  <span class="muted" style="font-size:14px"><bdi>{{ a.n }}</bdi> <span data-i18n="hrm.eng.f.responses">Responses</span>{% if a.avg is not none %} · {% if a.type == 'scale' %}<span data-i18n="hrm.eng.sv.avg">Average</span> <b><bdi>{{ a.avg }}</bdi></b> / 5{% else %}<b><bdi>{{ a.avg }}%</bdi></b> <span data-i18n="hrm.eng.sv.yes">Yes</span>{% endif %}{% endif %}</span></div>
+  <span class="muted" style="font-size:14px"><bdi>{{ a.n }}</bdi> <span data-i18n="hrm.eng.f.responses">Responses</span>{% if not a.withheld and a.avg is not none %} · {% if a.type == 'scale' %}<span data-i18n="hrm.eng.sv.avg">Average</span> <b><bdi>{{ a.avg }}</bdi></b> / 5{% else %}<b><bdi>{{ a.avg }}%</bdi></b> <span data-i18n="hrm.eng.sv.yes">Yes</span>{% endif %}{% endif %}</span></div>
 <div class="panel-pad">
-  {% if a.type == 'text' %}
+  {% if a.withheld %}
+    <p class="muted" style="margin:0" data-i18n="hrm.eng.sv.q_withheld">Fewer people than the privacy threshold answered this question, so its answers are hidden.</p>
+  {% elif a.type == 'text' %}
     {% if a.texts %}<ul class="eng-list">{% for t in a.texts %}<li class="eng-body">{{ t }}</li>{% endfor %}</ul>
     {% else %}<p class="muted" data-i18n="hrm.eng.sv.no_text">No written answers.</p>{% endif %}
   {% else %}

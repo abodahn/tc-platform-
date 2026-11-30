@@ -135,6 +135,38 @@ def news_rsvp(cid):
     return redirect(url_for("hrm_engage.news_item", cid=cid))
 
 
+@bp.route("/news/<int:cid>/ack", methods=["POST"])
+@login_required
+def news_ack(cid):
+    _done(E.campaign_ack(_u(), cid), "hrm.eng.msg.acked")
+    return redirect(url_for("hrm_engage.news_item", cid=cid))
+
+
+@bp.route("/recognition", methods=["GET", "POST"])
+@login_required
+def recognition():
+    """Nominate a colleague (line managers for their team, HR anyone) + my nominations."""
+    user = _u()
+    opts = E.nomination_options(user, _lg()) if E.may_nominate(user) else []
+    if request.method == "POST":
+        if not opts:
+            abort(403)
+        ok, _ = _done(E.nominate(user, request.form), "hrm.eng.msg.nominated")
+        if ok:
+            return redirect(url_for("hrm_engage.recognition"))
+    return render_template("hrm/engage/recognition.html", opts=opts, form=request.form,
+                           mine=[n for n in E.list_nominations(user, None, _lg()) if n["nominated_by"] == user["id"]],
+                           active="hrm_eng_recognition")
+
+
+@bp.route("/recognition/<int:nid>/decline", methods=["POST"])
+@login_required
+@permission_required(EM)
+def nomination_decline(nid):
+    _done(E.nomination_decline(nid, request.form.get("reason"), _u()), "hrm.eng.msg.declined")
+    return redirect(url_for("hrm_engage.campaigns") + "#nominations")
+
+
 @bp.route("/policies")
 @login_required
 def policies():
@@ -230,7 +262,8 @@ def campaigns():
         "draft", "pending_approval", "scheduled", "published", "cancelled") else None
     ct = request.args.get("type") if request.args.get("type") in E.CAMPAIGN_TYPES else None
     return render_template("hrm/engage/campaigns.html", rows=E.list_campaigns(st, ct, _lg()), status=st, ctype=ct,
-                           types=E.CAMPAIGN_TYPES, active="hrm_eng_campaigns")
+                           types=E.CAMPAIGN_TYPES, noms=E.list_nominations(_u(), "pending", _lg()),
+                           active="hrm_eng_campaigns")
 
 
 def _campaign_form(c=None):
@@ -257,6 +290,10 @@ def campaign_new():
         ok, val = _done(E.campaign_save(request.form, _u()))
         if ok:
             return redirect(url_for("hrm_engage.campaign", cid=val))
+    n = E.nomination(request.args.get("nomination", type=int) or request.form.get("nomination_id", type=int) or 0)
+    if n and n["status"] == "pending":       # prefill a recognition from a manager's nomination
+        return _campaign_form({"campaign_type": "recognition", "nominee_employee_id": n["nominee_employee_id"],
+                               "nomination_id": n["id"], "nomination_reason": n["reason"]})
     return _campaign_form()
 
 
@@ -392,7 +429,8 @@ def version_admin(vid):
     acks = E.ack_rows(vid, _lg(), which) if v.get("compliance") else []
     hist = wf.history(v["wf_instance_id"]) if v["wf_instance_id"] else []
     prev = E.audience_preview(v["audience_json"]) if v["status"] in ("draft", "pending_approval") else None
-    return render_template("hrm/engage/version_admin.html", v=v, acks=acks, which=which, hist=hist, prev=prev,
+    paper = bool(acks) and v["status"] == "published" and user_has_permission(_u(), EM)
+    return render_template("hrm/engage/version_admin.html", v=v, acks=acks, which=which, hist=hist, prev=prev, paper=paper,
                            mine=_mine(v["wf_instance_id"]), opts=E.org_options(_lg()),
                            is_author=v["created_by"] == _u()["id"], active="hrm_eng_policies_admin")
 
@@ -432,6 +470,9 @@ def version_action(vid, action):
         n = E.policy_remind(vid, user)
         flash("hrm.eng.msg.reminded" if n else "hrm.eng.msg.nobody_to_remind", "success")
         return redirect(back)
+    if action == "paper":
+        _done(E.acknowledge_paper(vid, request.form.get("ack_id", type=int), user), "hrm.eng.msg.acked")
+        return redirect(url_for("hrm_engage.version_admin", vid=vid, acks=request.form.get("acks") or None))
     fn = {"submit": (E.version_submit, "hrm.eng.msg.submitted"), "withdraw": (E.version_withdraw, "hrm.eng.msg.withdrawn"),
           "retire": (E.version_retire, "hrm.eng.msg.retired")}.get(action)
     if not fn:
@@ -451,7 +492,7 @@ def surveys_admin():
 
 @bp.route("/surveys-admin/floor", methods=["POST"])
 @login_required
-@permission_required(EA)
+@permission_required(SV.FLOOR_PERM)
 def survey_floor():
     _done(SV.set_floor(request.form.get("value"), _u()))
     return redirect(url_for("hrm_engage.surveys_admin"))
@@ -512,6 +553,10 @@ def survey_action(sid, action):
         _done(SV.launch(sid, user), "hrm.eng.msg.launched")
     elif action == "close":
         _done(SV.close(sid, user), "hrm.eng.msg.closed")
+    elif action == "schedule":
+        _done(SV.schedule(sid, user), "hrm.eng.msg.scheduled")
+    elif action == "unschedule":
+        _done(SV.unschedule(sid, user))
     elif action == "remind":
         ok, n = SV.remind(sid, user)
         flash(("hrm.eng.msg.reminded" if n else "hrm.eng.msg.nobody_to_remind") if ok else n, "success" if ok else "error")
@@ -563,13 +608,14 @@ def emergency_detail(eid):
 @login_required
 @permission_required(EV)
 def emergency_csv(eid):
-    e = E.emergency_detail(eid, "en")
+    e = E.emergency_detail(eid, "en", limit=None)           # every person, not the page's first 3000
     if not e:
         abort(404)
     rows = [(r["employee_code"] or "", r["name"] or "", r["dept"] or "", r["status"], r["responded_at"] or "",
-             "yes" if r["marked_by"] else "", r["note"] or "") for r in e["rows"]]
+             "yes" if r["marked_by"] else "", "yes" if r.get("link_unverified") else "", r["note"] or "")
+            for r in e["rows"]]
     return _csv(f"{e['ref']}-rollcall.csv", ["code", "name", "department", "status", "responded_at_utc",
-                                             "checked_in_by_supervisor", "note"], rows,
+                                             "checked_in_by_supervisor", "unverified_account_link", "note"], rows,
                 "hrm_eng_export_rollcall", f"{e['ref']}: {len(rows)} rows")
 
 

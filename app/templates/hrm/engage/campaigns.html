@@ -10,8 +10,32 @@
   <h1 data-i18n="hrm.eng.camp.title">Campaigns &amp; announcements</h1>
   <div class="sub" data-i18n="hrm.eng.camp.sub">Write news, events and announcements, choose who receives them, and send them for HR Manager approval. Read receipts show who opened each one.</div>
 </div>
-  {% if can('hrm_engage_manage') %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_engage.campaign_new') }}" data-i18n="hrm.eng.camp.new">New campaign</a>{% endif %}
+  <div class="acts" style="flex:0 1 auto">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_engage.recognition') }}" data-i18n="hrm.eng.nom.nominate">Nominate a colleague</a>
+    {% if can('hrm_engage_manage') %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_engage.campaign_new') }}" data-i18n="hrm.eng.camp.new">New campaign</a>{% endif %}
+  </div>
 </div>
+{% if noms %}
+<div class="panel" id="nominations" style="margin-bottom:16px"><div class="panel-head"><h3 data-i18n="hrm.eng.nom.waiting">Recognition nominations waiting for HR</h3><span class="badge-count">{{ noms|length }}</span></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.eng.f.employee">Employee</th><th data-i18n="hrm.eng.nom.reason">Why they deserve it</th><th data-i18n="hrm.eng.nom.by">Nominated by</th><th></th></tr></thead>
+    <tbody>
+    {% for n in noms %}
+      <tr><td><b>{{ (n.nominee or {}).name or '—' }}</b> <span class="muted" dir="ltr">{{ (n.nominee or {}).code or '' }}</span></td>
+        <td class="eng-body">{{ n.reason }}</td>
+        <td>{{ n.by_name or n.by_user or '—' }} <span class="muted">{{ n.created_at|lt(16) }}</span></td>
+        <td>{% if can('hrm_engage_manage') %}<div class="acts">
+          <a class="btn btn-primary btn-sm" href="{{ url_for('hrm_engage.campaign_new', nomination=n.id) }}" data-i18n="hrm.eng.nom.create">Write the recognition</a>
+          <form method="post" action="{{ url_for('hrm_engage.nomination_decline', nid=n.id) }}" class="flex gap wrap">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <label for="dr{{ n.id }}" class="eng-sr" data-i18n="hrm.eng.nom.decline_reason">Reason (shown to the nominator)</label>
+            <input id="dr{{ n.id }}" name="reason" maxlength="500" style="flex:1 1 140px" data-i18n-ph="hrm.eng.nom.decline_reason" placeholder="Reason (shown to the nominator)">
+            <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.nom.decline">Decline</button></form></div>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div></div>
+{% endif %}
 <form method="get" class="panel grid cols-3" style="padding:14px;align-items:end;gap:12px">
   <div class="field" style="margin:0"><label for="status" data-i18n="hrm.eng.f.status">Status</label>
     <select id="status" name="status" style="font-size:16px;min-height:40px;width:100%"><option value="" data-i18n="hrm.eng.f.all">All</option>

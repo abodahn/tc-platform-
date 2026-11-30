@@ -122,6 +122,10 @@ def _enforce_system_scope():
         return
     if request.blueprint in _SCOPE_OK_BLUEPRINTS:
         return
+    # ---- HR lane H: an emergency check-in reaches every account, scope-locked ones too ----
+    if request.endpoint in ("hrm_engage.emergency", "hrm_engage.emergency_respond"):
+        return
+    # ---- end lane H ----
     return redirect(url_for("main.dashboard"))
 
 
