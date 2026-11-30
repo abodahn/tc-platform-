@@ -1392,6 +1392,14 @@ def search():
                   lambda r: {"type": "onboarding", "name": f"{r['ref']} · {r['employee_name']}", "sub": "Onboarding plan",
                              "url": url_for("hrm_onboard.plan", pid=r["id"])})
         # ---- end lane D ----
+        # ---- HR lane G: ER cases, safety incidents, HR compliance audits (each helper checks its own perms) ----
+        if not proc_only:
+            for _gmod in ("app.hrm.er.services", "app.hrm.safety.services", "app.hrm.compliance.services"):
+                try:
+                    results.extend(__import__(_gmod, fromlist=["search"]).search(user, q, user.get("lang_pref") or "en"))
+                except Exception:
+                    pass
+        # ---- end lane G ----
         if user_has_permission(user, "cmp_view"):
             _scan("SELECT id,ref,scheme,site FROM cmp_audits ORDER BY id DESC LIMIT 200",
                   lambda r: f"{r['ref']} {r['scheme']} {r['site'] or ''}",
@@ -1630,6 +1638,14 @@ def my_work():
     except Exception:
         pass
     # ---- end lane D ----
+    # ---- HR lane G: ER cases / hearings / answers, safety actions, compliance actions, ethics inbox ----
+    data["hrm_g_items"] = []
+    for _gmod in ("app.hrm.er.services", "app.hrm.safety.services", "app.hrm.compliance.services"):
+        try:
+            data["hrm_g_items"] += __import__(_gmod, fromlist=["search"]).work_items(user)
+        except Exception:
+            pass
+    # ---- end lane G ----
 
     # Compliance: corrective actions that are open past their due date, and
     # certificates about to lapse — both are "act now or a shipment is at risk".
@@ -1685,6 +1701,7 @@ def my_work():
                      + len(data["hrm_time"].get("excs") or []) + (data["hrm_time"].get("queue_n") or 0)   # lane B
                      + len(data.get("hrm_pay_items") or [])     # lane C
                      + len(data.get("hrm_d_items") or [])   # lane D
+                     + len(data.get("hrm_g_items") or [])   # lane G
                      + len(data["cmp_caps"]) + len(data["cmp_expiring"])
                      + len(data["recv_queue"]) + len(data["store_issue"])
                      + len(data["po_queue"]) + len(data["stuck_postings"])

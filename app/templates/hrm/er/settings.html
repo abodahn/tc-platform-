@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Disciplinary rules{% endblock %}
+{% set back_parent = url_for('hrm_er.queue') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.er.nav.settings">Disciplinary rules</h1>
+  <div class="sub" data-i18n="hrm.er.set.sub">Periods and the sanction ladder used by employee relations cases.</div>
+</div></div>
+{% if r.status != 'confirmed' %}
+<div class="hra-blocked"><b data-i18n="hrm.er.blocked.title">Needs HR / Legal confirmation</b> —
+  <span data-i18n="hrm.er.set.blocked">These values are placeholders until Legal confirms them against the Egyptian Labour Law and the internal penalty regulation. While BLOCKED, no sanction days are sent to payroll.</span></div>
+{% else %}
+<div class="panel panel-pad"><span class="tag" data-i18n="hrm.er.set.confirmed">Confirmed</span> <span class="muted">{{ r.confirmed_by }}</span>{% if r.effective_from %} · <span data-i18n="hrm.er.set.from">Effective from</span> {{ r.effective_from }}{% endif %}</div>
+{% endif %}
+<form method="post" class="panel mt-4"><div class="panel-pad">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="grid cols-2">
+    <div class="field"><label for="nd" data-i18n="hrm.er.set.notice">Minimum days between notice and hearing</label><input id="nd" name="er.notice_days" inputmode="numeric" dir="ltr" value="{{ r.notice_days if r.notice_days is not none }}"></div>
+    <div class="field"><label for="rd" data-i18n="hrm.er.set.response">Days the employee has to answer</label><input id="rd" name="er.response_days" inputmode="numeric" dir="ltr" value="{{ r.response_days if r.response_days is not none }}"></div>
+    <div class="field"><label for="ad" data-i18n="hrm.er.set.appeal">Days to appeal a decision</label><input id="ad" name="er.appeal_days" inputmode="numeric" dir="ltr" value="{{ r.appeal_days if r.appeal_days is not none }}"></div>
+    <div class="field"><label for="md" data-i18n="hrm.er.set.max">Maximum deduction days per decision (empty = not set)</label><input id="md" name="er.max_deduction_days" inputmode="numeric" dir="ltr" value="{{ r.max_days if r.max_days is not none }}"></div>
+    <div class="field"><label for="ef" data-i18n="hrm.er.set.from">Effective from</label><input id="ef" name="er.rules_effective_from" type="date" value="{{ r.effective_from }}"></div>
+  </div>
+  <fieldset class="mt-4" style="border:0;padding:0;margin-inline:0"><legend data-i18n="hrm.er.set.ladder">Sanction ladder (in order of severity)</legend>
+    {% for s in sanctions if s != 'caution' %}<label class="chk"><input type="checkbox" name="ladder" value="{{ s }}" {{ 'checked' if s in r.ladder }}> <span data-i18n="hrm.er.out.{{ s }}">{{ s|replace('_', ' ') }}</span></label>{% endfor %}
+  </fieldset>
+  <label class="chk mt-4"><input type="checkbox" name="confirm" value="1"> <span data-i18n="hrm.er.set.confirm">I confirm these values were approved by Legal / HR (recorded with my name and today's date)</span></label>
+  <div class="muted" style="font-size:13px" data-i18n="hrm.er.set.edit_note">Saving any change without this box puts the rules back to BLOCKED.</div>
+  <div class="mt-4"><button class="btn btn-primary" data-i18n="hrm.core.c.save">Save</button></div>
+</div></form>
+</div>
+{% endblock %}

@@ -1,0 +1,16 @@
+{# HR lane G shared bits: a case table that turns into cards on phones. #}
+{% macro cases_table(rows, empty_key='hrm.core.c.no_match', empty='Nothing matches.') %}
+<table class="tbl tbl-stack">
+  <thead><tr><th data-i18n="hrm.er.f.ref">Case</th><th data-i18n="hrm.core.c.name">Name</th><th data-i18n="hrm.er.f.type">Type</th><th data-i18n="hrm.er.f.severity">Severity</th><th data-i18n="hrm.er.f.owner">Handler</th><th data-i18n="hrm.core.c.status">Status</th></tr></thead>
+  <tbody>
+  {% for x in rows %}
+    <tr><td><a href="{{ url_for('hrm_er.case', cid=x.id) }}"><b dir="ltr">{{ x.ref }}</b></a> <span class="muted">{{ x.title }}</span></td>
+      <td>{{ x.display_name }} <span class="muted" dir="ltr">{{ x.employee_code }}</span></td>
+      <td><span data-i18n="hrm.er.type.{{ x.case_type }}">{{ x.case_type }}</span></td>
+      <td><span class="tag" data-i18n="hrm.er.sev.{{ x.severity }}">{{ x.severity }}</span></td>
+      <td>{{ x.owner_name or '—' }}</td>
+      <td><span class="tag" data-i18n="hrm.er.st.{{ x.status }}">{{ x.status|replace('_', ' ') }}</span></td></tr>
+  {% else %}<tr><td colspan="6" class="muted" style="text-align:center;padding:16px" data-i18n="{{ empty_key }}">{{ empty }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% endmacro %}

@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Health and safety{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.safe.eyebrow">Health and safety</div>
+    <h1 data-i18n="hrm.safe.nav.register">HSE register</h1>
+    <div class="sub" data-i18n="hrm.safe.reg.{{ 'sub_team' if level == 'team' else 'sub' }}">{{ 'Incidents that involve your team.' if level == 'team' else 'Every incident, its investigation and its corrective actions.' }}</div>
+  </div>
+  <div class="flex gap wrap"><a class="btn btn-primary btn-sm" href="{{ url_for('hrm_safety.report') }}" data-i18n="hrm.safe.nav.report">Report a safety issue</a></div>
+</div>
+<div class="grid cols-4">
+  <div class="panel"><div class="panel-pad"><div class="muted" style="font-size:14px" data-i18n="hrm.safe.st_days">Days since the last lost-time injury</div><div style="font-size:28px;font-weight:700" dir="ltr">{{ st.days_since_lti if st.days_since_lti is not none else '—' }}</div></div></div>
+  <div class="panel"><div class="panel-pad"><div class="muted" style="font-size:14px"><span data-i18n="hrm.safe.st_injuries">Injuries</span> · <span dir="ltr">{{ st.year }}</span></div><div style="font-size:28px;font-weight:700" dir="ltr">{{ st.injuries }}</div><div class="muted" style="font-size:13px"><span data-i18n="hrm.safe.st_lti">Lost-time</span> <span dir="ltr">{{ st.lti }}</span></div></div></div>
+  <div class="panel"><div class="panel-pad"><div class="muted" style="font-size:14px"><span data-i18n="hrm.safe.st_lost_days">Lost days</span> · <span dir="ltr">{{ st.year }}</span></div><div style="font-size:28px;font-weight:700" dir="ltr">{{ ('%s' % st.lost_days).rstrip('0').rstrip('.') if '.' in ('%s' % st.lost_days) else st.lost_days }}</div></div></div>
+  <div class="panel"><div class="panel-pad"><div class="muted" style="font-size:14px"><span data-i18n="hrm.safe.st_near">Near misses</span> · <span dir="ltr">{{ st.year }}</span></div><div style="font-size:28px;font-weight:700" dir="ltr">{{ st.near_misses }}</div><div class="muted" style="font-size:13px"><span data-i18n="hrm.safe.st_open">Open incidents</span> <span dir="ltr">{{ st.open }}</span> · <span data-i18n="hrm.safe.st_open_actions">Open actions</span> <span dir="ltr">{{ st.open_actions }}</span></div></div></div>
+</div>
+<div class="grid cols-2 mt-4">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.safe.trend">Incidents in the last 12 months</h3></div><div class="panel-pad">
+    <ul class="hra-steps">{% for m, n, pct in st.trend %}
+      <li style="align-items:center"><span dir="ltr" style="min-width:64px">{{ m }}</span><div class="hra-bar" style="flex:1 1 120px" role="img" aria-label="{{ n }}"><span style="width:{{ pct }}%"></span></div><span dir="ltr" style="min-width:24px;text-align:end">{{ n }}</span></li>
+    {% endfor %}</ul>
+  </div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.safe.by_kind">This year by type</h3></div><div class="panel-pad">
+    <ul class="hra-steps">{% for k in kinds %}
+      <li><span data-i18n="hrm.safe.k.{{ k }}" style="flex:1">{{ k|replace('_', ' ') }}</span><b dir="ltr">{{ st.by_kind.get(k, 0) }}</b></li>
+    {% endfor %}</ul>
+  </div></div>
+</div>
+<form method="get" class="panel grid cols-4 mt-4" style="padding:14px;align-items:end">
+  <div><label for="q" data-i18n="hrm.core.c.search">Search</label><input id="q" name="q" value="{{ f.q }}" data-i18n-ph="hrm.safe.search_ph" placeholder="Reference, description or place"></div>
+  <div><label for="kind" data-i18n="hrm.safe.f.kind">What happened</label><select id="kind" name="kind"><option value="" data-i18n="hrm.core.c.all">All</option>
+    {% for k in kinds %}<option value="{{ k }}" {{ 'selected' if f.kind == k }} data-i18n="hrm.safe.k.{{ k }}">{{ k }}</option>{% endfor %}</select></div>
+  <div><label for="status" data-i18n="hrm.core.c.status">Status</label><select id="status" name="status"><option value="" data-i18n="hrm.core.c.all">All</option>
+    {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if f.status == s }} data-i18n="hrm.safe.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <div><label for="severity" data-i18n="hrm.safe.f.severity">How serious</label><select id="severity" name="severity"><option value="" data-i18n="hrm.core.c.all">All</option>
+    {% for s in severities %}<option value="{{ s }}" {{ 'selected' if f.severity == s }} data-i18n="hrm.safe.sev.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <div><label for="year" data-i18n="hrm.safe.f.year">Year</label><input id="year" name="year" inputmode="numeric" dir="ltr" value="{{ f.year }}"></div>
+  <div><button class="btn btn-primary btn-sm" style="width:100%" data-i18n="hrm.core.c.filter">Filter</button></div>
+</form>
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.safe.reg.list">Incidents</h3><span class="badge-count">{{ rows|length }}</span></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.safe.f.ref">Reference</th><th data-i18n="hrm.safe.f.kind">What happened</th><th data-i18n="hrm.safe.f.severity">How serious</th><th data-i18n="hrm.safe.f.date">Date</th><th data-i18n="hrm.core.c.department">Department</th><th data-i18n="hrm.safe.f.lost_days">Lost days</th><th data-i18n="hrm.core.c.status">Status</th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr><td><a href="{{ url_for('hrm_safety.incident', iid=r.id) }}"><b dir="ltr">{{ r.ref }}</b></a> <span class="muted">{{ r.summary|truncate(60) }}</span></td>
+        <td><span data-i18n="hrm.safe.k.{{ r.kind }}">{{ r.kind|replace('_', ' ') }}</span></td>
+        <td><span class="tag" data-i18n="hrm.safe.sev.{{ r.severity }}">{{ r.severity }}</span></td><td>{{ r.occurred_on }}</td>
+        <td>{{ r.dept or '—' }}</td><td dir="ltr">{{ r.lost_days or '—' }}</td>
+        <td><span class="tag" data-i18n="hrm.safe.st.{{ r.status }}">{{ r.status|replace('_', ' ') }}</span>{% if r.open_actions %} <span class="muted" dir="ltr">({{ r.open_actions }})</span>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="7" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.c.no_match">Nothing matches.</td></tr>{% endfor %}</tbody>
+  </table>
+</div></div>
+</div>
+{% endblock %}

@@ -77,6 +77,18 @@ for _row in HUB_SECTIONS:
                        ("hrm.onb.nav.plans", "hrm_onboard.plans", "hrm_onboard_view"),
                        ("hrm.onb.nav.mine", "hrm_onboard.mine", "hrm_self")]
 # ---- end lane D ----
+# ---- HR lane G: employee relations, safety, compliance + ethics (phase 8) live on the hub ----
+_G_ER = ("hrm_er_view", "hrm_er_manage", "hrm_er_approve")
+HUB_SECTIONS = [(k, ic, (0 if k == "relations" else ph), links + ([
+    ("hrm.er.nav.queue", "hrm_er.queue", _G_ER), ("hrm.er.nav.cases", "hrm_er.cases", _G_ER),
+    ("hrm.er.nav.my_cases", "hrm_er.my_cases", "hrm_self"), ("hrm.er.nav.labour", "hrm_er.labour", ("hrm_self",) + _G_ER),
+    ("hrm.safe.nav.report", "hrm_safety.report", "hrm_self"),
+    ("hrm.safe.nav.register", "hrm_safety.register", ("hrm_safety_view", "hrm_safety_manage")),
+    ("hrm.cmpl.nav.audits", "hrm_cmpl.audits", ("hrm_cmpl_view", "hrm_cmpl_manage", "cmp_view")),
+    ("hrm.cmpl.nav.ethics", "hrm_cmpl.ethics", "hrm_self"),
+    ("hrm.cmpl.nav.inbox", "hrm_cmpl.ethics_inbox", ("hrm_ethics_view", "hrm_ethics_manage"))] if k == "relations" else []))
+    for k, ic, ph, links in HUB_SECTIONS]
+# ---- end lane G ----
 
 _ERR = {"not_found": "hrm.msg.not_found", "closed": "hrm.msg.closed",
         "not_assignee": "hrm.msg.not_assignee", "self_approval": "hrm.msg.self_approval",

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Follow up a report{% endblock %}
+{% set back_parent = url_for('hrm_cmpl.ethics') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.cmpl.eth.eyebrow">Speak up</div>
+  <h1 data-i18n="hrm.cmpl.eth.follow">Follow up a report</h1>
+</div></div>
+{% if not r %}
+<form method="post" class="panel" autocomplete="off"><div class="panel-pad">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="field"><label for="key" data-i18n="hrm.cmpl.eth.key_t">Your case key</label><input id="key" name="key" maxlength="40" required dir="ltr" autocapitalize="characters" spellcheck="false" placeholder="ETH-XXXX-XXXX-XXXX-XXXX"></div>
+  <div class="mt-4"><button class="btn btn-primary" data-i18n="hrm.cmpl.eth.open">Open</button></div>
+</div></form>
+{% else %}
+<div class="panel"><div class="panel-pad"><dl class="hra-kv">
+  <dt data-i18n="hrm.cmpl.eth.category">What is it about</dt><dd><span data-i18n="hrm.cmpl.ec.{{ r.category }}">{{ r.category|replace('_', ' ') }}</span></dd>
+  <dt data-i18n="hrm.core.c.status">Status</dt><dd><span class="tag" data-i18n="hrm.cmpl.es.{{ r.status }}">{{ r.status|replace('_', ' ') }}</span></dd>
+  <dt data-i18n="hrm.cmpl.eth.received_on">Received</dt><dd>{{ r.received_on }}</dd>
+  <dt data-i18n="hrm.cmpl.eth.updated_on">Last update</dt><dd>{{ r.updated_on }}</dd>
+</dl></div></div>
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.cmpl.eth.msgs">Messages</h3></div><div class="panel-pad">
+  <ul class="hra-steps">{% for m in r.msgs %}
+    <li><span class="tag" data-i18n="hrm.cmpl.eth.from_{{ m.direction }}">{{ m.direction }}</span><span class="muted">{{ m.sent_on }}</span><div style="flex:1 1 100%;white-space:pre-wrap">{{ m.body }}</div></li>
+  {% else %}<li class="muted" data-i18n="hrm.cmpl.eth.no_msgs">No messages yet.</li>{% endfor %}</ul>
+  {% if not r.closed %}
+  <form method="post" class="hra-act" autocomplete="off">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="key" value="{{ key }}">
+    <label for="reply" data-i18n="hrm.cmpl.eth.add">Add information or answer a question</label>
+    <textarea id="reply" name="reply" rows="4" maxlength="4000" required></textarea>
+    <div class="acts"><button class="btn btn-primary" data-i18n="hrm.cmpl.eth.send_msg">Send</button></div>
+  </form>{% endif %}
+</div></div>
+{% endif %}
+</div>
+{% endblock %}

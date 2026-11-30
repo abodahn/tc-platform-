@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% import "hrm/er/_g.html" as g %}
+{% block title %}Cases{% endblock %}
+{% set back_parent = url_for('hrm_er.queue') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.er.cases.title">Employee relations cases</h1>
+    <div class="sub" data-i18n="hrm.er.cases.sub">Only cases for employees in your scope. Highly confidential cases need the sensitive-data permission.</div>
+  </div>
+  {% if can_new %}<div class="flex gap wrap"><a class="btn btn-primary btn-sm" href="{{ url_for('hrm_er.case_new', employee_id=f.employee_id or None) }}" data-i18n="hrm.er.new">Open a case</a></div>{% endif %}
+</div>
+<form method="get" class="panel grid cols-4" style="padding:14px;align-items:end">
+  <div><label for="q" data-i18n="hrm.core.c.search">Search</label><input id="q" name="q" value="{{ f.q }}" data-i18n-ph="hrm.er.cases.search_ph" placeholder="Case, title, code or name"></div>
+  <div><label for="type" data-i18n="hrm.er.f.type">Type</label><select id="type" name="type"><option value="" data-i18n="hrm.core.c.all">All</option>
+    {% for t in types %}<option value="{{ t }}" {{ 'selected' if f.type == t }} data-i18n="hrm.er.type.{{ t }}">{{ t }}</option>{% endfor %}</select></div>
+  <div><label for="status" data-i18n="hrm.core.c.status">Status</label><select id="status" name="status"><option value="" data-i18n="hrm.core.c.all">All</option>
+    {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if f.status == s }} data-i18n="hrm.er.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <div><label for="severity" data-i18n="hrm.er.f.severity">Severity</label><select id="severity" name="severity"><option value="" data-i18n="hrm.core.c.all">All</option>
+    {% for s in severities %}<option value="{{ s }}" {{ 'selected' if f.severity == s }} data-i18n="hrm.er.sev.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <label class="chk"><input type="checkbox" name="owner" value="me" {{ 'checked' if f.owner == 'me' }}> <span data-i18n="hrm.er.queue.mine">Assigned to me</span></label>
+  <label class="chk"><input type="checkbox" name="open" value="1" {{ 'checked' if f.open }}> <span data-i18n="hrm.er.cases.open_only">Open only</span></label>
+  {% if f.employee_id %}<input type="hidden" name="employee_id" value="{{ f.employee_id }}">{% endif %}
+  <div><button class="btn btn-primary btn-sm" style="width:100%" data-i18n="hrm.core.c.filter">Filter</button></div>
+</form>
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.er.cases.results">Results</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-pad">{{ g.cases_table(rows) }}</div></div>
+</div>
+{% endblock %}

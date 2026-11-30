@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Ethics report{% endblock %}
+{% set back_parent = url_for('hrm_cmpl.ethics_inbox') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.cmpl.eth.eyebrow">Speak up</div>
+  <h1><span data-i18n="hrm.cmpl.ec.{{ r.category }}">{{ r.category|replace('_', ' ') }}</span> <span class="muted" dir="ltr">#{{ r.id }}</span></h1>
+  <span class="tag" data-i18n="hrm.cmpl.es.{{ r.status }}">{{ r.status|replace('_', ' ') }}</span>
+</div></div>
+<div class="panel"><div class="panel-pad">
+  <dl class="hra-kv">
+    <dt data-i18n="hrm.cmpl.eth.received_on">Received</dt><dd>{{ r.received_on }}</dd>
+    <dt data-i18n="hrm.cmpl.eth.where">Where (optional, e.g. a department)</dt><dd>{{ r.location_hint or '—' }}</dd>
+    <dt data-i18n="hrm.cmpl.eth.what">What happened</dt><dd style="white-space:pre-wrap">{{ r.description }}</dd>
+    {% if r.closed_on %}<dt data-i18n="hrm.cmpl.eth.closed_on">Closed</dt><dd>{{ r.closed_on }}</dd>{% endif %}
+  </dl>
+</div></div>
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.cmpl.eth.msgs">Messages</h3></div><div class="panel-pad">
+  <ul class="hra-steps">{% for m in r.msgs %}
+    <li><span class="tag" data-i18n="hrm.cmpl.eth.from_{{ m.direction }}">{{ m.direction }}</span><span class="muted">{{ m.sent_on }}</span><div style="flex:1 1 100%;white-space:pre-wrap">{{ m.body }}</div></li>
+  {% else %}<li class="muted" data-i18n="hrm.cmpl.eth.no_msgs">No messages yet.</li>{% endfor %}</ul>
+</div></div>
+{% if can_manage %}
+<form method="post" class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.cmpl.eth.handle">Handle the report</h3></div><div class="panel-pad">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="field"><label for="status" data-i18n="hrm.core.c.status">Status</label><select id="status" name="status">
+    {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if r.status == s }} data-i18n="hrm.cmpl.es.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <div class="field mt-4"><label for="handler_note" data-i18n="hrm.cmpl.eth.note">Private note (never shown to the reporter)</label><textarea id="handler_note" name="handler_note" rows="3" maxlength="4000">{{ r.handler_note or '' }}</textarea></div>
+  <div class="field mt-4"><label for="reply" data-i18n="hrm.cmpl.eth.reply">Reply to the reporter (optional)</label><textarea id="reply" name="reply" rows="3" maxlength="4000"></textarea></div>
+  <div class="mt-4"><button class="btn btn-primary" data-i18n="hrm.core.c.save">Save</button></div>
+</div></form>
+{% elif r.handler_note %}
+<div class="panel mt-4"><div class="panel-pad"><b data-i18n="hrm.cmpl.eth.note">Private note (never shown to the reporter)</b><div style="white-space:pre-wrap">{{ r.handler_note }}</div></div></div>
+{% endif %}
+</div>
+{% endblock %}

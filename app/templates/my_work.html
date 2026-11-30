@@ -350,6 +350,24 @@
   </div>
   {% endif %}
   {# ---- end lane D ---- #}
+  {# ---- HR lane G: cases, hearings, answers, safety + compliance actions, ethics inbox ---- #}
+  {% if hrm_g_items %}
+  <div class="panel">
+    <div class="panel-head">
+      <h3 data-i18n="hrm.er.mw.title">Relations, safety and compliance</h3>
+      <span class="badge-count">{{ hrm_g_items|length }}</span>
+    </div>
+    <div class="panel-pad">
+      {% for key, en, n, url in hrm_g_items %}
+      <a class="row-line" href="{{ url }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;min-height:40px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
+        <span data-i18n="{{ key }}">{{ en }}</span><span class="tag">{{ n }}</span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  {# ---- end lane G ---- #}
 
   {# ── Latest unread alerts ── #}
   {% if alerts %}
@@ -438,7 +456,7 @@
 
 </div>
 
-{% if not (wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or preorders_n or prob_pending or hrm_tasks or hra_items or hrm_pay_items or hrm_d_items or (hrm_time and (hrm_time.excs or hrm_time.queue_n)) or alerts or my_prs or my_tickets or my_pm
+{% if not (wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or preorders_n or prob_pending or hrm_tasks or hra_items or hrm_pay_items or hrm_d_items or hrm_g_items or (hrm_time and (hrm_time.excs or hrm_time.queue_n)) or alerts or my_prs or my_tickets or my_pm
            or late_milestones or cmp_caps or cmp_expiring
            or recv_queue or store_issue or po_queue or stuck_postings or pay_queue or agr_queue) %}
 <div class="panel"><div class="panel-pad muted" data-i18n="mywork.empty">

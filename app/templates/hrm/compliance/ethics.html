@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Ethics line{% endblock %}
+{% set back_parent = url_for('hrm_core.me') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.cmpl.eth.eyebrow">Speak up</div>
+    <h1 data-i18n="hrm.cmpl.nav.ethics">Report anonymously</h1>
+    <div class="sub" data-i18n="hrm.cmpl.eth.sub">Harassment, discrimination, fraud, bribery, unsafe work, unpaid wages, forced or child labour, retaliation.</div>
+  </div>
+  <div class="flex gap wrap"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_cmpl.ethics_follow') }}" data-i18n="hrm.cmpl.eth.follow">Follow up a report</a></div>
+</div>
+<div class="panel"><div class="panel-pad">
+  <b data-i18n="hrm.cmpl.eth.anon_t">Your name is not stored</b>
+  <p class="muted" style="font-size:14px;margin:6px 0 0" data-i18n="hrm.cmpl.eth.anon">The report keeps no user name, no IP address and no exact time, only the day. You get a case key to follow up; nobody else can use it. Do not write your name in the text unless you want to.</p>
+</div></div>
+<form method="post" class="panel mt-4" autocomplete="off"><div class="panel-pad">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="grid cols-2">
+    <div class="field"><label for="category" data-i18n="hrm.cmpl.eth.category">What is it about</label><select id="category" name="category">
+      {% for c in categories %}<option value="{{ c }}" {{ 'selected' if form.category == c }} data-i18n="hrm.cmpl.ec.{{ c }}">{{ c|replace('_', ' ') }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="location_hint" data-i18n="hrm.cmpl.eth.where">Where (optional, e.g. a department)</label><input id="location_hint" name="location_hint" maxlength="200" value="{{ form.location_hint }}"></div>
+  </div>
+  <div class="field mt-4"><label for="description" data-i18n="hrm.cmpl.eth.what">What happened</label><textarea id="description" name="description" rows="7" maxlength="6000" required>{{ form.description }}</textarea></div>
+  <div class="mt-4"><button class="btn btn-primary" data-i18n="hrm.cmpl.eth.send">Send anonymously</button></div>
+</div></form>
+</div>
+{% endblock %}

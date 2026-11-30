@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}{{ c.ref }}{% endblock %}
+{% set back_parent = url_for('hrm_er.my_cases') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+{% set dp = d.dp %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow"><span data-i18n="hrm.er.type.{{ c.case_type }}">{{ c.case_type }}</span> · <span dir="ltr">{{ c.ref }}</span></div>
+    <h1>{{ c.title }}</h1>
+    <span class="tag" data-i18n="hrm.er.st.{{ c.status }}">{{ c.status|replace('_', ' ') }}</span>
+  </div>
+  {% if d.can_letter %}<div class="flex gap wrap"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_er.my_case_letter', cid=c.id) }}" data-i18n="hrm.er.letter">Decision letter (PDF)</a></div>{% endif %}
+</div>
+
+{% if dp.required %}
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.er.dp.title">Due process</h3></div><div class="panel-pad">
+  <dl class="hra-kv">
+    <dt data-i18n="hrm.er.stage.notified">Allegation notified</dt><dd>{{ dp.notified_on or '—' }}</dd>
+    <dt data-i18n="hrm.er.dp.answer_by">Answer by</dt><dd>{{ dp.response_due or '—' }}</dd>
+    <dt data-i18n="hrm.er.stage.hearing_scheduled">Hearing scheduled</dt><dd dir="ltr">{{ dp.hearing_on or '—' }}</dd>
+    <dt data-i18n="hrm.er.stage.responded">Employee answered</dt><dd><span data-i18n="hrm.er.{{ 'yes' if dp.responded else 'no' }}">{{ 'Yes' if dp.responded else 'No' }}</span></dd>
+  </dl>
+  <p class="muted mt-4" style="font-size:14px" data-i18n="hrm.er.my.rights">You have the right to read the allegation, to answer in writing, to be heard and to be accompanied at the hearing, and to appeal the decision.</p>
+</div></div>
+{% endif %}
+
+{% if d.can_respond %}
+<form method="post" action="{{ url_for('hrm_er.my_case_respond', cid=c.id) }}" class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.er.my.answer">Your answer</h3></div><div class="panel-pad">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <textarea name="text" rows="5" maxlength="4000" required aria-label="Your answer"></textarea>
+  <div class="mt-4"><button class="btn btn-primary" data-i18n="hrm.er.my.send_answer">Send my answer</button></div>
+</div></form>
+{% endif %}
+
+{% if c.decided_at %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.er.decision">Decision</h3></div><div class="panel-pad">
+  <dl class="hra-kv">
+    <dt data-i18n="hrm.er.f.outcome">Outcome</dt><dd><b data-i18n="hrm.er.out.{{ c.outcome_code }}">{{ c.outcome_code|replace('_', ' ') }}</b>{% if c.sanction_days %} · <span dir="ltr">{{ c.sanction_days }}</span> <span data-i18n="hrm.er.days">days</span>{% endif %}</dd>
+    <dt data-i18n="hrm.er.my.reasons">Reasons</dt><dd style="white-space:pre-wrap">{{ c.outcome_text }}</dd>
+    <dt data-i18n="hrm.er.my.decided_on">Decided on</dt><dd>{{ c.decided_at|lt }}</dd>
+    {% if c.appeal_deadline %}<dt data-i18n="hrm.er.appeal_until">Appeal possible until</dt><dd>{{ c.appeal_deadline }}</dd>{% endif %}
+    {% if c.appeal_outcome %}<dt data-i18n="hrm.er.f.appeal_outcome">Appeal outcome</dt><dd><b data-i18n="hrm.er.out.{{ c.appeal_outcome }}">{{ c.appeal_outcome }}</b> — {{ c.appeal_text }}</dd>{% endif %}
+  </dl>
+  {% if d.can_ack %}
+  <form method="post" action="{{ url_for('hrm_er.my_case_ack', cid=c.id) }}" class="mt-4">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <button class="btn btn-ghost" data-i18n="hrm.er.my.ack">I have read the decision</button>
+    <div class="muted" style="font-size:13px" data-i18n="hrm.er.my.ack_help">Confirming you read it does not mean you agree. You can still appeal.</div>
+  </form>{% endif %}
+  {% if d.appeal_open %}
+  <form method="post" action="{{ url_for('hrm_er.my_case_appeal', cid=c.id) }}" class="hra-act mt-4">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label for="grounds" data-i18n="hrm.er.my.appeal_label">Appeal: why the decision should change</label>
+    <textarea id="grounds" name="grounds" rows="4" maxlength="4000" required></textarea>
+    <div class="muted" style="font-size:13px" data-i18n="hrm.er.my.appeal_help">Someone who did not take part in the decision reviews your appeal.</div>
+    <div class="acts"><button class="btn btn-primary" data-i18n="hrm.er.appeal">File the appeal</button></div>
+  </form>{% endif %}
+</div></div>
+{% endif %}
+
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.er.my.messages">Notices and messages</h3></div><div class="panel-pad">
+  <ul class="hra-steps">{% for n in d.notes %}
+    <li>{% if n.is_response %}<span class="tag" data-i18n="hrm.er.my.you">You</span>{% else %}<span class="tag" data-i18n="hrm.er.my.hr">HR</span>{% endif %}
+      <span class="muted">{{ n.created_at|lt }}</span><div style="flex:1 1 100%;white-space:pre-wrap">{{ n.body }}</div></li>
+  {% else %}<li class="muted" data-i18n="hrm.core.c.none">Nothing recorded yet.</li>{% endfor %}</ul>
+</div></div>
+</div>
+{% endblock %}

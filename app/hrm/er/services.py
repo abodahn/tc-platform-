@@ -327,6 +327,8 @@ def detail(user, cid, lang="en"):
                "can_penalty": handler and can_manage(user) and final and effective_days(c) and not c["penalty_id"],
                "owners": [], "conflicted": user["id"] in investigators(conn, c),
                "barred": user["id"] in impartiality_bar(conn, c)}
+        own = conn.execute("SELECT username, full_name FROM users WHERE id=?", (c["owner_user_id"],)).fetchone()             if c["owner_user_id"] else None
+        out["owner_name"] = (own["full_name"] or own["username"]) if own and handler else None
         if out["can_manage"]:
             out["owners"] = [{"id": r_["id"], "username": r_["username"], "full_name": r_["full_name"]}
                              for r_ in conn.execute("SELECT id, username, full_name, role, extra_perms FROM users "
@@ -904,6 +906,11 @@ def _pre_appeal(conn, inst, task, decision, user):
     return None
 
 
+# self-service tiles on /hr/me (lane A renders those whose route exists); added here so lane A's file stays untouched
+S.ME_TILES = S.ME_TILES + tuple(t for t in (("/hr/me/cases", "hrm.er.nav.my_cases", "book"),
+                                            ("/hr/me/safety-report", "hrm.safe.nav.report", "shield"),
+                                            ("/hr/me/safety", "hrm.safe.nav.mine", "shield"),
+                                            ("/hr/ethics", "hrm.cmpl.nav.ethics", "bell")) if t not in S.ME_TILES)
 wf.PRE_HOOKS[P_CASE] = _pre_case
 wf.HOOKS[P_CASE] = _post_case
 wf.PRE_HOOKS[P_APPEAL] = _pre_appeal

@@ -24,12 +24,15 @@ def _to(aid):
 
 @bp.route("/compliance/audits")
 @login_required
-@permission_required(*C.VIEW)
 def audits():
     f = {k: request.args.get(k, "") for k in ("scheme", "status")}
     user = current_user()
-    return render_template("hrm/compliance/audits.html", rows=C.audits(f), f=f, schemes=SCHEMES, statuses=AUDIT_STATUS,
-                           can_manage=C.can_manage(user), mine=C.my_actions(user), active="hrm_cmpl_audits")
+    mine = C.my_actions(user)
+    if not (C.can_view(user) or mine):           # an action owner sees only their own actions here
+        abort(403)
+    return render_template("hrm/compliance/audits.html", rows=C.audits(f) if C.can_view(user) else None, f=f,
+                           schemes=SCHEMES, statuses=AUDIT_STATUS, can_manage=C.can_manage(user), mine=mine,
+                           active="hrm_cmpl_audits")
 
 
 @bp.route("/compliance/audits/new", methods=["GET", "POST"])
