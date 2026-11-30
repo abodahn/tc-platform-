@@ -253,18 +253,23 @@
   }
   function ctlAll() { Object.keys(peers).forEach(function (u) { sendCtl(peers[u]); }); }
 
-  // A 4-way mesh sends the same video up to 3 times: cap it so factory Wi-Fi holds.
+  // A 4-way mesh sends the same video up to 3 times: one-to-one gets HD, more people
+  // share the upload (smaller picture, lower rate) so factory Wi-Fi and phones hold.
   function bitrates() {
     var n = Object.keys(peers).length;
-    var cap = n <= 1 ? 900000 : (n === 2 ? 600000 : 350000);
+    var screen = !!local.screen;
+    var cap = n <= 1 ? 1800000 : (n === 2 ? 900000 : 550000);
+    var scale = screen ? 1 : (n <= 1 ? 1 : (n === 2 ? 1.5 : 2));
     Object.keys(peers).forEach(function (u) {
       var s = peers[u].videoSender;
       if (!s || !s.getParameters || !s.track) return;
       try {
         var prm = s.getParameters();
         if (!prm.encodings || !prm.encodings.length) return;   // not negotiated yet: done again on 'connected'
-        if (prm.encodings[0].maxBitrate === cap) return;
-        prm.encodings[0].maxBitrate = cap;
+        var e = prm.encodings[0];
+        if (e.maxBitrate === cap && (e.scaleResolutionDownBy || 1) === scale) return;
+        e.maxBitrate = cap;
+        e.scaleResolutionDownBy = scale;
         s.setParameters(prm).catch(function () {});
       } catch (e) { /* unsupported */ }
     });
@@ -272,6 +277,7 @@
 
   // replace the outgoing video on every connection (camera <-> screen <-> nothing)
   function setOutgoingVideo(track) {
+    if (track && "contentHint" in track) track.contentHint = track === local.screen ? "detail" : "motion";
     Object.keys(peers).forEach(function (u) {
       var p = peers[u];
       if (p.videoSender) p.videoSender.replaceTrack(track).catch(function () {});
@@ -287,8 +293,9 @@
   /* ---------------------------------------------------------- media */
   function audioC() { return { echoCancellation: true, noiseSuppression: true, autoGainControl: true }; }
   function videoC() {
-    return { facingMode: { ideal: local.facing }, width: { ideal: 640 }, height: { ideal: 360 },
-             frameRate: { ideal: 24, max: 24 } };
+    // HD asked for; the browser lowers it on its own when the network or the phone cannot keep up
+    return { facingMode: { ideal: local.facing }, width: { ideal: 1280 }, height: { ideal: 720 },
+             frameRate: { ideal: 30, max: 30 } };
   }
 
   async function getMedia(wantVideo) {
@@ -436,22 +443,66 @@
   }, true);
 
   /* ---------------------------------------------------------- network quality */
+  // Every 3 s: mark weak links on the tiles. Every ~15 s: send the numbers that explain
+  // a bad call (route, round trip, bitrate, picture, loss) to the server log.
+  var statsSent = 0;
+  function readStats(p, rep) {
+    var now = Date.now(), lost = 0, got = 0, inB = 0, outB = 0, pair = null, byId = {};
+    var o = { peer: p.u };
+    rep.forEach(function (r) { byId[r.id] = r; });
+    rep.forEach(function (r) {
+      if (r.type === "inbound-rtp" && !r.isRemote) {
+        lost += r.packetsLost || 0; got += r.packetsReceived || 0; inB += r.bytesReceived || 0;
+        if (r.kind === "video") {
+          if (r.frameWidth) o.recv = r.frameWidth + "x" + r.frameHeight;
+          if (r.framesPerSecond != null) o.fps_in = Math.round(r.framesPerSecond);
+          var c = byId[r.codecId];
+          if (c && c.mimeType) o.codec = c.mimeType;
+        } else if (r.kind === "audio" && r.jitter != null) {
+          o.jitter = Math.round(r.jitter * 1000);
+        }
+      } else if (r.type === "outbound-rtp" && !r.isRemote) {
+        outB += r.bytesSent || 0;
+        if (r.kind === "video") {
+          if (r.frameWidth) o.send = r.frameWidth + "x" + r.frameHeight;
+          if (r.framesPerSecond != null) o.fps_out = Math.round(r.framesPerSecond);
+          if (r.qualityLimitationReason) o.limit = r.qualityLimitationReason;
+        }
+      } else if (r.type === "transport" && r.selectedCandidatePairId) {
+        pair = byId[r.selectedCandidatePairId] || pair;
+      }
+    });
+    if (!pair) rep.forEach(function (r) { if (!pair && r.type === "candidate-pair" && r.nominated && r.state === "succeeded") pair = r; });
+    var rtt = 0;
+    if (pair) {
+      rtt = pair.currentRoundTripTime || 0;
+      o.rtt = Math.round(rtt * 1000);
+      var l = byId[pair.localCandidateId], rm = byId[pair.remoteCandidateId];
+      if (l) { o.local = l.candidateType; o.proto = l.protocol; if (l.relayProtocol) o.relay = l.relayProtocol; }
+      if (rm) o.remote = rm.candidateType;
+    }
+    var prev = p.stats || { lost: lost, got: got, inB: inB, outB: outB, t: now - 3000 };
+    var dl = Math.max(0, lost - prev.lost), dg = Math.max(0, got - prev.got), dt = Math.max(1, now - prev.t) / 1000;
+    o.in_kbps = Math.round(Math.max(0, inB - prev.inB) * 8 / 1000 / dt);
+    o.out_kbps = Math.round(Math.max(0, outB - prev.outB) * 8 / 1000 / dt);
+    o.loss = dl + dg ? Math.round(1000 * dl / (dl + dg)) / 10 : 0;
+    p.stats = { lost: lost, got: got, inB: inB, outB: outB, t: now };
+    var weak = (dl + dg > 20 && dl / (dl + dg) > 0.05) || rtt > 0.6;
+    if (weak !== p.weak) { p.weak = weak; paintTile(p.u); }
+    return o;
+  }
   setInterval(function () {
-    Object.keys(peers).forEach(function (u) {
-      var p = peers[u];
-      if (p.net !== "ok" || !p.pc.getStats) return;
-      p.pc.getStats().then(function (rep) {
-        var lost = 0, got = 0, rtt = 0;
-        rep.forEach(function (r) {
-          if (r.type === "inbound-rtp" && !r.isRemote) { lost += r.packetsLost || 0; got += r.packetsReceived || 0; }
-          if (r.type === "candidate-pair" && r.nominated && r.state === "succeeded") rtt = r.currentRoundTripTime || rtt;
-        });
-        var prev = p.stats || { lost: lost, got: got };
-        var dl = Math.max(0, lost - prev.lost), dg = Math.max(0, got - prev.got);
-        p.stats = { lost: lost, got: got };
-        var weak = (dl + dg > 20 && dl / (dl + dg) > 0.05) || rtt > 0.6;
-        if (weak !== p.weak) { p.weak = weak; paintTile(u); }
-      }).catch(function () {});
+    var list = Object.keys(peers).map(function (u) { return peers[u]; })
+      .filter(function (p) { return p.net === "ok" && p.pc.getStats; });
+    if (!list.length) return;
+    Promise.all(list.map(function (p) {
+      return p.pc.getStats().then(function (rep) { return peers[p.u] === p ? readStats(p, rep) : null; },
+                                  function () { return null; });
+    })).then(function (rows) {
+      rows = rows.filter(Boolean);
+      if (!rows.length || ended || Date.now() - statsSent < 15000) return;
+      statsSent = Date.now();
+      req("POST", BASE + "/stats", { at: (navigator.connection && navigator.connection.effectiveType) || "", peers: rows });
     });
   }, 3000);
 
@@ -672,7 +723,12 @@
         setText(ui.status, "calls.status.offline", "No connection… trying again");
         ui.status.hidden = false; ui.timer.hidden = true;
       }
-      await sleep(document.visibilityState === "hidden" ? 3000 : 1000);
+      // while someone is still connecting every signalling round trip counts: ask often
+      var setup = (room.members || []).some(function (m) {
+        return m.username !== ME && m.state === "joined" && !(peers[m.username] && peers[m.username].net === "ok");
+      });
+      var more = j.ok && (j.signals || []).length;
+      await sleep(document.visibilityState === "hidden" ? 3000 : (more ? 100 : (setup ? 300 : 1000)));
     }
   }
 
