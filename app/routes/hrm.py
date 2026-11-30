@@ -313,7 +313,8 @@ def flow(code=None):
         totals=flowmap.totals(f, counts), done30=(flowmap.done_30([pk]).get(pk, 0) if unscoped else None),
         cases=(flowmap.case_groups(user, pk, _lang(user)) if unscoped else {}),
         prev=vis[i - 1] if i > 0 else None, nxt=vis[i + 1] if i + 1 < len(vis) else None,
-        next_flow=flowmap.BY_CODE.get(f["next"]), start_ep=start, related=related,
+        next_flow=flowmap.BY_CODE.get(f["next"]), next_ok=flowmap.BY_CODE.get(f["next"]) in vis,
+        can_list=user_has_permission(user, f["list_perms"]), start_ep=start, related=related,
         diffs=flowmap.DIFF_COUNT.get(code, 0), page_steps=flowmap.PAGE_STEPS.get(code),
         can_route=user_has_permission(user, ("hrm_admin_manage", "hrm_core_manage")), active="hrm_hub")
 

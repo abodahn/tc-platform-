@@ -6,11 +6,11 @@
 {% macro name(s) %}<span data-i18n="{{ s.name_key or '' }}"{% if s.engine_en and s.engine_en != s.name_en %} title="{{ s.engine_en }}"{% endif %}>{{ s.name_en }}</span>{% endmacro %}
 
 {# one cell of the map's track: an approval step, a parallel group, or a step done on a page #}
-{% macro track_cell(c, counted) %}
+{% macro track_cell(c, counted, linked=True) %}
 {% if c.kind == 'page' %}
 <li class="step hfm-step hfm-page">
   <span class="dot" aria-hidden="true"></span>
-  <a class="slabel" href="{{ url_for(c.ep) }}" data-i18n="{{ c.name_key }}">{{ c.name_en }}</a>
+  {% if linked %}<a class="slabel" href="{{ url_for(c.ep) }}" data-i18n="{{ c.name_key }}">{{ c.name_en }}</a>{% else %}<span class="slabel" data-i18n="{{ c.name_key }}">{{ c.name_en }}</span>{% endif %}
   <span class="sname" data-i18n="hrm.flow.on_page">Done on the page, not an approval step</span>
 </li>
 {% elif c.kind == 'group' %}

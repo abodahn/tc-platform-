@@ -60,7 +60,7 @@
 
   <dl class="hfw-facts">
     <div><dt data-i18n="hrm.flow.starts">Starts when</dt><dd data-i18n="hrm.flow.trig.{{ f.code }}"></dd></div>
-    <div><dt data-i18n="hrm.flow.next">Leads to</dt><dd>{% if next_flow %}<a href="{{ url_for('hrm.flow', code=next_flow.code) }}">{{ fm.code(next_flow) }} <span data-i18n="hrm.proc.{{ next_flow['keys'][0] }}"></span></a>{% else %}<span data-i18n="hrm.flow.cycle_end">The end of the cycle</span>{% endif %}</dd></div>
+    <div><dt data-i18n="hrm.flow.next">Leads to</dt><dd>{% if next_flow and next_ok %}<a href="{{ url_for('hrm.flow', code=next_flow.code) }}">{{ fm.code(next_flow) }} <span data-i18n="hrm.proc.{{ next_flow['keys'][0] }}"></span></a>{% elif next_flow %}{{ fm.code(next_flow) }} <span data-i18n="hrm.proc.{{ next_flow['keys'][0] }}"></span>{% else %}<span data-i18n="hrm.flow.cycle_end">The end of the cycle</span>{% endif %}</dd></div>
   </dl>
 
   {% if totals is not none %}
@@ -72,19 +72,19 @@
   {% endif %}
 
   <div class="hfw-acts">
-    <a class="btn btn-primary btn-sm" href="{{ url_for(f.list_ep) }}" data-i18n="hrm.flow.list">Open the list</a>
+    {% if can_list %}<a class="btn btn-primary btn-sm" href="{{ url_for(f.list_ep) }}" data-i18n="hrm.flow.list">Open the list</a>{% endif %}
     {% if start_ep %}<a class="btn btn-ghost btn-sm" href="{{ url_for(start_ep) }}" data-i18n="hrm.flow.start_one">Start one</a>{% endif %}
     {% if can_route %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_adm.matrix') }}" data-i18n="hrm.flow.edit_routing">Edit routing</a>{% endif %}
   </div>
   {{ pager() }}
 
-  {% if page_steps %}
+  {% if page_steps and can_list %}
   <p class="hfw-note"><span data-i18n="hrm.flow.on_page">Done on the page, not an approval step</span>:
     <a href="{{ url_for('hrm_time.console') }}" data-i18n="hrm.time.nav.console">Console</a> ·
     <a href="{{ url_for('hrm_time.overtime') }}" data-i18n="hrm.time.nav.overtime">Overtime</a> ·
     <a href="{{ url_for('hrm_time.periods') }}" data-i18n="hrm.time.nav.periods">Periods</a></p>
   {% endif %}
-  {% if related %}
+  {% if related and can_list %}
   <p class="hfw-note"><a href="{{ url_for(related.ep) }}" data-i18n="{{ related.label }}">Related: salary advances</a>{% if related.open is not none %} · <bdi>{{ related.open }}</bdi> <span data-i18n="hrm.flow.open">open</span>{% endif %}</p>
   {% endif %}
   {% if totals is not none and not totals.cases %}<p class="hfw-note" data-i18n="hrm.flow.empty_proc">No open cases right now.</p>{% endif %}
@@ -99,7 +99,7 @@
         <span class="hfw-num" aria-hidden="true"><bdi>{{ ns.n }}</bdi></span>
         <div class="hfw-body">
           {% if c.kind == 'page' %}
-            <h3><a href="{{ url_for(c.ep) }}" data-i18n="{{ c.name_key }}">{{ c.name_en }}</a></h3>
+            <h3>{% if can_list %}<a href="{{ url_for(c.ep) }}" data-i18n="{{ c.name_key }}">{{ c.name_en }}</a>{% else %}<span data-i18n="{{ c.name_key }}">{{ c.name_en }}</span>{% endif %}</h3>
             <p class="hfw-who" data-i18n="hrm.flow.on_page">Done on the page, not an approval step</p>
           {% elif c.kind == 'group' %}
             <h3 data-i18n="hrm.flow.parallel">At the same time</h3>

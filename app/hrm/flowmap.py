@@ -211,9 +211,13 @@ def lanes(user, counts, mine=frozenset(), en=None):
     """The /hr map: [{lane, procs:[{flow, cells, totals}], open, late}] for the user's visible processes."""
     en = en or _en()
     out = []
+    vis = visible(user)
+    codes = {f["code"] for f in vis}
     for lane in ("p1", "p2"):
-        procs = [{"flow": f, "cells": cells(f, counts, mine, en), "totals": totals(f, counts)}
-                 for f in visible(user) if f["lane"] == lane]
+        # can_list / next_ok: HR admin and executives see every flow, but a link must never 403
+        procs = [{"flow": f, "cells": cells(f, counts, mine, en), "totals": totals(f, counts),
+                  "can_list": user_has_permission(user, f["list_perms"]), "next_ok": f["next"] in codes}
+                 for f in vis if f["lane"] == lane]
         if procs:
             out.append({"lane": lane, "procs": procs,
                         "open": sum((p["totals"] or {}).get("cases", 0) for p in procs),

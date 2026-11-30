@@ -2029,9 +2029,9 @@ table.tbl .badge, .nw { white-space: nowrap; }
 }
 
 /* ---------- HR: desk strip, one tab style, home, process map, walk-through ---------- */
-.hr-desk { display: grid; gap: 10px; margin: 0 0 16px; min-width: 0; }
+.hr-desk { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0 0 16px; min-width: 0; }
 .hr-crumb { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; font-size: 13px; color: var(--muted); }
-.hr-crumb a { color: var(--muted); text-decoration: none; min-height: 40px; display: inline-flex; align-items: center; }
+.hr-crumb a { color: var(--muted); text-decoration: none; min-height: 40px; min-width: 40px; display: inline-flex; align-items: center; }
 .hr-crumb a:hover { color: var(--ink); text-decoration: underline; }
 .hr-crumb b { color: var(--ink-2); font-weight: 600; }
 .hr-chev { width: 14px; height: 14px; flex: none; transform: rotate(-90deg); }
@@ -2100,7 +2100,7 @@ table.tbl .badge, .nw { white-space: nowrap; }
 .hfm-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 16px; margin-bottom: 12px;
   font-size: 13px; color: var(--ink-2); }
 .hfm-links { display: flex; gap: 16px; }
-.hfm-links a, .hfm-rel a, .hfm-next a { display: inline-flex; align-items: center; min-height: 40px; font-weight: 600; }
+.hfm-links a, .hfm-rel a, .hfm-next a { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; min-width: 40px; font-weight: 600; }
 .hfm-track { row-gap: 18px; list-style: none; margin: 0; padding: 0; }
 .hfm-track .step { min-width: 112px; }
 .hfm-track .hfm-group { flex: 2 1 0; min-width: 190px; }
@@ -2125,7 +2125,7 @@ a.slabel { display: inline-flex; align-items: center; min-height: 40px; text-dec
 .hwa-grid .ico { flex: none; width: 20px; height: 20px; margin-top: 10px; color: var(--muted); }
 .hwa-name { display: inline-flex; align-items: center; min-height: 40px; font-size: 15px; font-weight: 700; color: var(--ink); }
 .hwa-grid p { margin: 0; font-size: 13px; }
-.hwa-links a { display: inline-flex; align-items: center; min-height: 40px; }
+.hwa-links a { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; min-width: 40px; }
 
 .hfw { max-width: 880px; }
 .hfw-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 24px; margin: 0 0 12px; }
@@ -2150,6 +2150,9 @@ a.slabel { display: inline-flex; align-items: center; min-height: 40px; text-dec
 .hfw-phase { position: relative; padding: 16px 0 2px; padding-inline-start: 46px; }
 .hfw-phase h2 { margin: 0; font-size: 13px; font-weight: 700; letter-spacing: .02em; color: var(--ink-2); }
 .hfw-body h3 { margin: 4px 0; font-size: 15px; text-wrap: balance; }
+.hfw-body h3 a { display: inline-flex; align-items: center; min-height: 40px; }
+/* count links in HR definition lists (recruitment funnel = the Hiring desk landing) */
+.hrm-dl dd > a { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; min-width: 40px; }
 .hfw-who, .hfw-rej, .hfw-count { margin: 2px 0; font-size: 13px; color: var(--ink-2); }
 .hfw-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .tag.hfw-sig { color: var(--ink); border-color: var(--line-2); }

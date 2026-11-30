@@ -90,14 +90,14 @@
               <span class="hfm-trig"><span data-i18n="hrm.flow.starts">Starts when</span>: <span data-i18n="hrm.flow.trig.{{ f.code }}">…</span></span>
               <span class="hfm-links">
                 <a href="{{ url_for('hrm.flow', code=f.code) }}" data-i18n="hrm.flow.walk">Walk through</a>
-                <a href="{{ url_for(f.list_ep) }}" data-i18n="hrm.flow.cases">Open cases</a>
+                {% if p.can_list %}<a href="{{ url_for(f.list_ep) }}" data-i18n="hrm.flow.cases">Open cases</a>{% endif %}
               </span>
             </div>
             <ol class="stepper hfm-track">
-              {% for c in p.cells %}{{ fm.track_cell(c, not scoped) }}{% endfor %}
+              {% for c in p.cells %}{{ fm.track_cell(c, not scoped, p.can_list) }}{% endfor %}
             </ol>
-            {% if f.code == 'p2-3' %}<p class="hfm-rel"><a href="{{ url_for('hrm_pay.advances') }}" data-i18n="hrm.flow.related_adv">Related: salary advances</a></p>{% endif %}
-            {% if f.next %}<p class="hfm-next"><span data-i18n="hrm.flow.next">Leads to</span> <a href="{{ url_for('hrm.flow', code=f.next) }}">{{ f.next|upper|replace('-', '.') }}</a></p>{% endif %}
+            {% if f.code == 'p2-3' and p.can_list %}<p class="hfm-rel"><a href="{{ url_for('hrm_pay.advances') }}" data-i18n="hrm.flow.related_adv">Related: salary advances</a></p>{% endif %}
+            {% if f.next %}<p class="hfm-next"><span data-i18n="hrm.flow.next">Leads to</span> {% if p.next_ok %}<a href="{{ url_for('hrm.flow', code=f.next) }}">{{ f.next|upper|replace('-', '.') }}</a>{% else %}<bdi dir="ltr">{{ f.next|upper|replace('-', '.') }}</bdi>{% endif %}</p>{% endif %}
           </div>
         </details>
       </li>

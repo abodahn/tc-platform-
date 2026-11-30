@@ -232,6 +232,22 @@ def run():
                 if not (s["name_key"] and s["name_key"] in en and s["name_key"] in ar)]
         check("flow: every step of the nine processes is labelled in en and ar", not miss, miss)
 
+    # every link the map and walk-throughs print opens for that user: an executive sees all nine flows
+    # but not every list; an HR officer's flow "leads to" payroll they cannot open
+    href_all = re.compile(r'href="(/hr[^"#?]*)')
+    for who in ("pr.ceo", "pr.factory_manager", "pr.hr_personnel", "pr.hr_od", "pr.hr_recruiter"):
+        if who not in uid:
+            continue
+        cli = client(who)
+        pages = ["/hr/"] + [f"/hr/flow/{f['code']}" for f in flowmap.FLOW]
+        links = set()
+        for pg in pages:
+            r = cli.get(pg)
+            if r.status_code == 200:
+                links |= set(href_all.findall(r.get_data(as_text=True)))
+        dead = sorted(u for u in links if not _FILE.search(u) and cli.get(u).status_code == 403)
+        check(f"links: nothing on /hr or the walk-throughs 403s for {who}", not dead, dead)
+
     # ---- 6. languages + keys -----------------------------------------------------------------------
     dicts = {}
     for lang in ("en", "ar", "tr"):
