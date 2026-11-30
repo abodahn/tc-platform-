@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Report received{% endblock %}
+{% set back_parent = url_for('hrm_cmpl.ethics') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.cmpl.eth.eyebrow">Speak up</div>
+  <h1 data-i18n="hrm.cmpl.eth.received">Your report was received</h1>
+</div></div>
+<div class="panel"><div class="panel-pad">
+  <div data-i18n="hrm.cmpl.eth.key_t">Your case key</div>
+  <div style="font-size:24px;font-weight:700;letter-spacing:1px;overflow-wrap:anywhere;margin:8px 0" dir="ltr"><code>{{ key }}</code></div>
+  <p class="hra-blocked" data-i18n="hrm.cmpl.eth.key_once">Write it down or take a photo now. It is shown only once and cannot be recovered: it is the only way to read replies and add information.</p>
+  <div class="flex gap wrap mt-4"><a class="btn btn-primary" href="{{ url_for('hrm_cmpl.ethics_follow') }}" data-i18n="hrm.cmpl.eth.follow">Follow up a report</a></div>
+</div></div>
+</div>
+{% endblock %}

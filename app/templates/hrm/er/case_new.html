@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Open a case{% endblock %}
+{% set back_parent = url_for('hrm_er.cases') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.er.new">Open a case</h1>
+  <div class="sub" data-i18n="hrm.er.new_sub">A disciplinary case or investigation follows due process: written notice, time to answer, a hearing, a reasoned decision and an appeal.</div>
+</div></div>
+<form method="post" class="panel panel-pad">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="grid cols-2">
+    <div class="field"><label for="employee_id" data-i18n="hrm.er.f.employee">Employee</label>
+      <select id="employee_id" name="employee_id" required><option value="" data-i18n="hrm.er.f.pick">Choose…</option>
+      {% for e in employees %}<option value="{{ e.id }}" {{ 'selected' if (form.employee_id or pre)|string == e.id|string }}>{{ e.employee_code }} · {{ e.display_name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="case_type" data-i18n="hrm.er.f.type">Type</label>
+      <select id="case_type" name="case_type">{% for t in types %}<option value="{{ t }}" {{ 'selected' if form.case_type == t }} data-i18n="hrm.er.type.{{ t }}">{{ t }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="title" data-i18n="hrm.er.f.title">Title</label><input id="title" name="title" maxlength="200" required value="{{ form.title }}"></div>
+    <div class="field"><label for="severity" data-i18n="hrm.er.f.severity">Severity</label>
+      <select id="severity" name="severity">{% for s in severities %}<option value="{{ s }}" {{ 'selected' if (form.severity or 'medium') == s }} data-i18n="hrm.er.sev.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="confidentiality" data-i18n="hrm.er.f.conf">Confidentiality</label>
+      <select id="confidentiality" name="confidentiality"><option value="confidential" data-i18n="hrm.er.conf.confidential">Confidential</option>
+      {% if can_sensitive %}<option value="highly_confidential" {{ 'selected' if form.confidentiality == 'highly_confidential' }} data-i18n="hrm.er.conf.highly_confidential">Highly confidential</option>{% endif %}</select></div>
+    <div class="field"><label for="raised_by_name" data-i18n="hrm.er.f.raised_by">Raised by (optional)</label><input id="raised_by_name" name="raised_by_name" maxlength="120" value="{{ form.raised_by_name }}"></div>
+  </div>
+  <div class="field mt-4"><label for="description" data-i18n="hrm.er.f.description">What happened (internal note)</label><textarea id="description" name="description" rows="5" maxlength="4000">{{ form.description }}</textarea></div>
+  <div class="mt-4"><button class="btn btn-primary" data-i18n="hrm.er.new">Open a case</button></div>
+</form>
+</div>
+{% endblock %}

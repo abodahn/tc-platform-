@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Labour relations{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.er.nav.labour">Labour relations</h1>
+  <div class="sub" data-i18n="hrm.er.lab.sub">Trade unions, worker and safety committees, and the agreements in force with them.</div>
+</div></div>
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.er.lab.bodies">Bodies</h3><span class="badge-count">{{ rows|length }}</span></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.core.c.name">Name</th><th data-i18n="hrm.er.lab.kind">Kind</th><th data-i18n="hrm.er.lab.members">Members</th><th data-i18n="hrm.er.lab.agreements">Agreements in force</th>{% if is_hr %}<th data-i18n="hrm.core.c.status">Status</th>{% endif %}</tr></thead>
+    <tbody>{% for b in rows %}
+      <tr><td><a href="{{ url_for('hrm_er.labour_body', bid=b.id) }}"><b>{{ b.name }}</b></a></td>
+        <td><span data-i18n="hrm.er.lab.k.{{ b.kind }}">{{ b.kind|replace('_', ' ') }}</span></td>
+        <td dir="ltr">{{ b.members_count if b.members_count is not none else '—' }}</td><td dir="ltr">{{ b.agreements }}</td>
+        {% if is_hr %}<td><span class="tag" data-i18n="hrm.er.lab.{{ 'active' if b.active else 'inactive' }}">{{ 'Active' if b.active else 'Inactive' }}</span></td>{% endif %}</tr>
+    {% else %}<tr><td colspan="5" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.c.none">Nothing recorded yet.</td></tr>{% endfor %}</tbody>
+  </table>
+</div></div>
+{% if can_manage %}
+<form method="post" class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.er.lab.add">Add a body</h3></div><div class="panel-pad">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="grid cols-2">
+    <div class="field"><label for="name" data-i18n="hrm.core.c.name">Name</label><input id="name" name="name" maxlength="160" required></div>
+    <div class="field"><label for="kind" data-i18n="hrm.er.lab.kind">Kind</label><select id="kind" name="kind">{% for k in kinds %}<option value="{{ k }}" data-i18n="hrm.er.lab.k.{{ k }}">{{ k }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="recognized_date" data-i18n="hrm.er.lab.recognized">Recognised on</label><input id="recognized_date" name="recognized_date" type="date"></div>
+    <div class="field"><label for="members_count" data-i18n="hrm.er.lab.members">Members</label><input id="members_count" name="members_count" inputmode="numeric" dir="ltr"></div>
+    <div class="field"><label for="contact" data-i18n="hrm.er.lab.contact">Contact</label><input id="contact" name="contact" maxlength="300"></div>
+  </div>
+  <div class="field mt-4"><label for="notes" data-i18n="hrm.core.c.note">Note</label><textarea id="notes" name="notes" rows="2" maxlength="2000"></textarea></div>
+  <div class="mt-4"><button class="btn btn-primary" data-i18n="hrm.er.lab.add">Add a body</button></div>
+</div></form>
+{% endif %}
+</div>
+{% endblock %}

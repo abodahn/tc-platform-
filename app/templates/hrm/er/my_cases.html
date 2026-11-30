@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}My cases{% endblock %}
+{% set back_parent = url_for('hrm_core.me') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.er.nav.my_cases">My cases</h1>
+  <div class="sub" data-i18n="hrm.er.my.sub">Grievances you raised and HR cases about you. You can answer, appeal a decision and download the decision letter.</div>
+</div></div>
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.er.my.list">Cases</h3><span class="badge-count">{{ rows|length }}</span></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.er.f.ref">Case</th><th data-i18n="hrm.er.f.type">Type</th><th data-i18n="hrm.core.c.status">Status</th><th data-i18n="hrm.er.dp.answer_by">Answer by</th></tr></thead>
+    <tbody>{% for x in rows %}
+      <tr><td><a href="{{ url_for('hrm_er.my_case', cid=x.id) }}"><b dir="ltr">{{ x.ref }}</b></a> <span class="muted">{{ x.title or '' }}</span></td>
+        <td><span data-i18n="hrm.er.type.{{ x.case_type }}">{{ x.case_type }}</span></td>
+        <td><span class="tag" data-i18n="hrm.er.st.{{ x.status }}">{{ x.status|replace('_', ' ') }}</span></td>
+        <td>{{ x.dp.response_due if x.dp.response_due and not x.dp.responded else '—' }}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.er.my.none">You have no cases.</td></tr>{% endfor %}</tbody>
+  </table>
+</div></div>
+<form method="post" class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.er.my.raise">Raise a grievance</h3></div><div class="panel-pad">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <p class="muted" style="font-size:14px" data-i18n="hrm.er.my.raise_help">HR handles it confidentially and you can follow it here. To report something without your name, use the ethics line instead.</p>
+  <div class="field"><label for="title" data-i18n="hrm.er.f.title">Title</label><input id="title" name="title" maxlength="200" required value="{{ form.title }}"></div>
+  <div class="field mt-4"><label for="description" data-i18n="hrm.er.my.what">What happened</label><textarea id="description" name="description" rows="5" maxlength="4000" required>{{ form.description }}</textarea></div>
+  <div class="flex gap wrap mt-4"><button class="btn btn-primary" data-i18n="hrm.er.my.raise">Raise a grievance</button>
+    <a class="btn btn-ghost" href="{{ url_for('hrm_cmpl.ethics') }}" data-i18n="hrm.cmpl.nav.ethics">Report anonymously</a></div>
+</div></form>
+</div>
+{% endblock %}

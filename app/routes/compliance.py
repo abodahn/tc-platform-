@@ -107,9 +107,11 @@ def finding_add(audit_id):
 @login_required
 @permission_required("cmp_manage")
 def finding_status(finding_id):
-    svc.set_finding_status(finding_id, request.form.get("status") or "open",
-                           request.form.get("evidence"), _u())
-    flash("Corrective action updated.", "success")
+    if svc.set_finding_status(finding_id, request.form.get("status") or "open",
+                              request.form.get("evidence"), _u()):
+        flash("Corrective action updated.", "success")
+    else:      # HR lane G: its HR corrective actions are still open
+        flash("hrm.cmpl.err.actions_open", "error")
     return redirect(request.referrer or url_for("compliance.index"))
 
 

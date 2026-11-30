@@ -72,7 +72,9 @@ def _sweeps():
             # ---- HR lane E: certificate expiry bells (30 days before + lapsed; once per key) ----
             ("hrm_learn_certs", lambda: importlib.import_module("app.hrm.learn.services").cert_sweep()),
             # ---- HR lane E: lifecycle milestone cases (probation / contract end: open, escalate) ----
-            ("hrm_perf_lc", lambda: importlib.import_module("app.hrm.perf.services").lc_sweep()))
+            ("hrm_perf_lc", lambda: importlib.import_module("app.hrm.perf.services").lc_sweep()),
+            # ---- HR lane G: ER appeal windows / answers overdue / hearings, safety + compliance actions, ethics ----
+            ("hrm_g_sweep", lambda: importlib.import_module("app.hrm.er.services").sweep()))
 
 
 def _stamp(dt):

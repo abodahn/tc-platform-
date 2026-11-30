@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}{{ i.ref }}{% endblock %}
+{% set back_parent = back %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow"><span data-i18n="hrm.safe.eyebrow">Health and safety</span> · <span dir="ltr">{{ i.ref }}</span></div>
+  <h1 data-i18n="hrm.safe.k.{{ i.kind }}">{{ i.kind|replace('_', ' ') }}</h1>
+  <div class="flex gap wrap">
+    <span class="tag" data-i18n="hrm.safe.st.{{ i.status }}">{{ i.status|replace('_', ' ') }}</span>
+    <span class="tag" data-i18n="hrm.safe.sev.{{ i.severity }}">{{ i.severity }}</span>
+    {% if i.is_lost_time %}<span class="tag" data-i18n="hrm.safe.st_lti">Lost-time</span>{% endif %}
+  </div>
+</div></div>
+
+<div class="grid cols-2">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.safe.report_t">The report</h3></div><div class="panel-pad">
+    <dl class="hra-kv">
+      <dt data-i18n="hrm.safe.f.date">Date</dt><dd dir="ltr">{{ i.occurred_on }} {{ i.occurred_time or '' }}</dd>
+      <dt data-i18n="hrm.safe.f.location">Where (line, machine, area)</dt><dd>{{ i.location_text or '—' }}</dd>
+      <dt data-i18n="hrm.core.c.department">Department</dt><dd>{{ i.dept or '—' }}</dd>
+      <dt data-i18n="hrm.safe.f.summary">Describe what happened</dt><dd style="white-space:pre-wrap">{{ i.summary }}</dd>
+      <dt data-i18n="hrm.safe.f.immediate">What was done straight away (optional)</dt><dd style="white-space:pre-wrap">{{ i.immediate_action or '—' }}</dd>
+      <dt data-i18n="hrm.safe.reported_at">Reported</dt><dd>{{ i.created_at|lt }}</dd>
+    </dl>
+  </div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.safe.inv_t">Investigation</h3></div><div class="panel-pad">
+    <dl class="hra-kv">
+      {% if d.show_injury %}
+      <dt data-i18n="hrm.safe.f.injured">Injured person</dt><dd>{{ i.inj_display or '—' }} <span class="muted" dir="ltr">{{ i.inj_code or '' }}</span></dd>
+      <dt data-i18n="hrm.safe.f.injury">Injury</dt><dd>{{ i.injury_nature or '—' }}{% if i.injury_body_part %} · {{ i.injury_body_part }}{% endif %}{% if i.first_aid %} · <span data-i18n="hrm.safe.f.first_aid">First aid given</span>{% endif %}</dd>
+      {% endif %}
+      <dt data-i18n="hrm.safe.f.root_cat">Root-cause category</dt><dd>{% if i.root_cause_category %}<span data-i18n="hrm.safe.rc.{{ i.root_cause_category }}">{{ i.root_cause_category }}</span>{% else %}—{% endif %}</dd>
+      <dt data-i18n="hrm.safe.f.root">Root cause</dt><dd style="white-space:pre-wrap">{{ i.root_cause or '—' }}</dd>
+      {% if i.investigated_at %}<dt data-i18n="hrm.safe.inv_by">Investigated by</dt><dd>{{ i.investigated_by }} · {{ i.investigated_at|lt }}</dd>{% endif %}
+      {% if d.show_injury %}<dt data-i18n="hrm.safe.f.lost_days">Lost days</dt><dd dir="ltr">{{ i.lost_days or '—' }}</dd>{% endif %}
+      {% if i.closed_at %}<dt data-i18n="hrm.safe.closed_by">Closed by</dt><dd>{{ i.closed_by }} · {{ i.closed_at|lt }}</dd>{% endif %}
+    </dl>
+  </div></div>
+</div>
+
+{% if d.can_manage %}
+<form method="post" action="{{ url_for('hrm_safety.investigate', iid=i.id) }}" class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.safe.inv_record">Record the investigation</h3></div><div class="panel-pad">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="grid cols-2">
+    <div class="field"><label for="kind" data-i18n="hrm.safe.f.kind">What happened</label><select id="kind" name="kind">{% for k in kinds %}<option value="{{ k }}" {{ 'selected' if i.kind == k }} data-i18n="hrm.safe.k.{{ k }}">{{ k }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="severity" data-i18n="hrm.safe.f.severity">How serious</label><select id="severity" name="severity">{% for s in severities %}<option value="{{ s }}" {{ 'selected' if i.severity == s }} data-i18n="hrm.safe.sev.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="injured_employee_id" data-i18n="hrm.safe.f.injured">Injured person</label><select id="injured_employee_id" name="injured_employee_id"><option value="">—</option>
+      {% for e in d.employees %}<option value="{{ e.id }}" {{ 'selected' if i.injured_employee_id == e.id }}>{{ e.employee_code }} · {{ e.display_name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="root_cause_category" data-i18n="hrm.safe.f.root_cat">Root-cause category</label><select id="root_cause_category" name="root_cause_category"><option value="">—</option>
+      {% for c in categories %}<option value="{{ c }}" {{ 'selected' if i.root_cause_category == c }} data-i18n="hrm.safe.rc.{{ c }}">{{ c }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="injury_nature" data-i18n="hrm.safe.f.nature">Nature of injury</label><input id="injury_nature" name="injury_nature" maxlength="120" value="{{ i.injury_nature or '' }}"></div>
+    <div class="field"><label for="injury_body_part" data-i18n="hrm.safe.f.body_part">Part of the body</label><input id="injury_body_part" name="injury_body_part" maxlength="120" value="{{ i.injury_body_part or '' }}"></div>
+    <label class="chk"><input type="checkbox" name="first_aid" value="1" {{ 'checked' if i.first_aid }}> <span data-i18n="hrm.safe.f.first_aid">First aid given</span></label>
+    <label class="chk"><input type="checkbox" name="is_lost_time" value="1" {{ 'checked' if i.is_lost_time }}> <span data-i18n="hrm.safe.f.lost_time">Lost-time injury (the person missed work)</span></label>
+    <div class="field"><label for="inv_lost_days" data-i18n="hrm.safe.f.lost_days">Lost days</label><input id="inv_lost_days" name="lost_days" inputmode="decimal" dir="ltr" value="{{ i.lost_days or '' }}"></div>
+  </div>
+  <div class="field mt-4"><label for="root_cause" data-i18n="hrm.safe.f.root">Root cause</label><textarea id="root_cause" name="root_cause" rows="3" maxlength="4000" required>{{ i.root_cause or '' }}</textarea></div>
+  <div class="mt-4"><button class="btn btn-primary" data-i18n="hrm.core.c.save">Save</button></div>
+</div></form>
+{% endif %}
+
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.safe.actions">Corrective and preventive actions</h3><span class="badge-count">{{ d.actions|length }}</span></div><div class="panel-pad">
+  {% for a in d.actions %}
+  <div class="hra-act">
+    <div class="flex gap wrap center"><span class="tag" data-i18n="hrm.safe.at.{{ a.action_type }}">{{ a.action_type }}</span><b>{{ a.description }}</b>
+      <span class="tag" data-i18n="hrm.safe.ast.{{ a.status }}">{{ a.status|replace('_', ' ') }}</span>
+      <span class="muted">{{ a.owner_full or a.owner_name or '—' }} · <span data-i18n="hrm.safe.f.due">Due</span> {{ a.due_date }}</span>
+      {% if a.overdue %}<span class="tag" data-i18n="hrm.safe.overdue">Overdue</span>{% endif %}</div>
+    {% if a.done_note %}<div class="muted" style="white-space:pre-wrap">{{ a.done_note }} · {{ a.done_by }} {{ a.done_at|lt if a.done_at }}</div>{% endif %}
+    {% if a.can_update %}
+    <form method="post" action="{{ url_for('hrm_safety.update_action', aid=a.id) }}" class="acts">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <select name="status" aria-label="Status"><option value="in_progress" data-i18n="hrm.safe.ast.in_progress">In progress</option><option value="done" data-i18n="hrm.safe.ast.done">Done</option></select>
+      <input name="done_note" maxlength="1000" data-i18n-ph="hrm.safe.done_ph" placeholder="What was done (needed when done)">
+      <button class="btn btn-ghost" data-i18n="hrm.safe.update">Update</button>
+    </form>{% endif %}
+  </div>
+  {% else %}<p class="muted" data-i18n="hrm.core.c.none">Nothing recorded yet.</p>{% endfor %}
+  {% if d.can_manage %}
+  <form method="post" action="{{ url_for('hrm_safety.add_action', iid=i.id) }}" class="hra-act">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <b data-i18n="hrm.safe.add_action">Add an action</b>
+    <div class="grid cols-2">
+      <div class="field"><label for="action_type" data-i18n="hrm.safe.f.atype">Type</label><select id="action_type" name="action_type">{% for t in action_types %}<option value="{{ t }}" data-i18n="hrm.safe.at.{{ t }}">{{ t }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="owner_user_id" data-i18n="hrm.safe.f.owner">Owner</label><select id="owner_user_id" name="owner_user_id" required><option value="">—</option>
+        {% for o in d.owners %}<option value="{{ o.id }}">{{ o.full_name or o.username }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="due_date" data-i18n="hrm.safe.f.due">Due</label><input id="due_date" name="due_date" type="date" required></div>
+    </div>
+    <div class="field"><label for="description" data-i18n="hrm.safe.f.action">What must be done</label><textarea id="description" name="description" rows="2" maxlength="1000" required></textarea></div>
+    <div class="acts"><button class="btn btn-primary" data-i18n="hrm.safe.add_action">Add an action</button></div>
+  </form>
+  <form method="post" action="{{ url_for('hrm_safety.close', iid=i.id) }}" class="hra-act">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <b data-i18n="hrm.safe.close_t">Close the incident</b>
+    <div class="muted" style="font-size:13px" data-i18n="hrm.safe.close_help">Needs a root cause and every action done. A lost-time injury needs the number of lost days.</div>
+    <label class="chk"><input type="checkbox" name="is_lost_time" value="1" {{ 'checked' if i.is_lost_time }}> <span data-i18n="hrm.safe.f.lost_time">Lost-time injury (the person missed work)</span></label>
+    <div class="field"><label for="lost_days" data-i18n="hrm.safe.f.lost_days">Lost days</label><input id="lost_days" name="lost_days" inputmode="decimal" dir="ltr" value="{{ i.lost_days or '' }}"></div>
+    <div class="acts"><button class="btn btn-primary" data-i18n="hrm.safe.close">Close</button></div>
+  </form>
+  {% endif %}
+  {% if d.can_reopen %}
+  <form method="post" action="{{ url_for('hrm_safety.reopen', iid=i.id) }}" class="hra-act">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="acts"><input name="reason" maxlength="500" required data-i18n-ph="hrm.safe.reopen_ph" placeholder="Why it is reopened"><button class="btn btn-ghost" data-i18n="hrm.safe.reopen">Reopen</button></div>
+  </form>{% endif %}
+</div></div>
+
+{% if d.events %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.safe.timeline">Timeline</h3></div><div class="panel-pad">
+  <ul class="hra-steps">{% for e in d.events %}
+    <li><b data-i18n="hrm.safe.ev.{{ e.kind }}">{{ e.kind|replace('_', ' ') }}</b><span class="muted">{{ e.actor }} · {{ e.at|lt }}</span>{% if e.detail %}<span>{{ e.detail }}</span>{% endif %}</li>
+  {% endfor %}</ul>
+</div></div>
+{% endif %}
+</div>
+{% endblock %}

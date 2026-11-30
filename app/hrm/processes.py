@@ -218,6 +218,21 @@ PROCESSES["p7a_training"] = {"version": 1, "title": "Training request", "start":
       notify=["requester", "subject"], end_status="approved"),
 ]}
 # --- end lane E ---
+# ---- HR lane G: employee-relations case + appeal (HR package, no USoft deck). subject = the case
+# (subject_type 'er_case', context employee_id = the worker, so they never decide it). The due-process
+# gates and the decision itself live in app/hrm/er/services.py (PRE_HOOKS / HOOKS).
+PROCESSES["p8_er_case"] = {"version": 1, "title": "Employee relations case", "start": "investigate", "steps": [
+    # reject = 'no case to answer': closed with no action (reason required)
+    S("investigate", "role:hr_er_specialist|hr_manager", "decide", on_reject="end", sla_hours=240),
+    # send back = investigate further; the investigator never signs (written waiver only)
+    S("decide", "role:hr_manager", "end", "decision", "goto:investigate", sla_hours=72, end_status="decided"),
+]}
+PROCESSES["p8_er_appeal"] = {"version": 1, "title": "Employee relations appeal", "start": "appeal_review", "steps": [
+    # heard by someone who did not decide, own or investigate the case (impartiality bar, no waiver)
+    S("appeal_review", "role:hr_manager|factory_manager", "end", "decision", sla_hours=120,
+      end_status="appeal_decided"),
+]}
+# ---- end lane G ----
 
 
 def validate(definition):

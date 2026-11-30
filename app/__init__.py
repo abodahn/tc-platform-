@@ -325,6 +325,14 @@ def create_app():
     app.register_blueprint(hrm_benefits_bp)
     app.register_blueprint(hrm_expenses_bp)
     # ---- end lane F ----
+    # ---- HR lane G: relations (/hr/er, /hr/labour, /hr/me/cases), safety (/hr/safety), compliance + ethics ----
+    from app.routes.hrm_er import bp as hrm_er_bp
+    from app.routes.hrm_safety import bp as hrm_safety_bp
+    from app.routes.hrm_cmpl import bp as hrm_cmpl_bp
+    app.register_blueprint(hrm_er_bp)
+    app.register_blueprint(hrm_safety_bp)
+    app.register_blueprint(hrm_cmpl_bp)
+    # ---- end lane G ----
     # /api/lookup — type-ahead sources behind the searchable dropdowns.
     app.register_blueprint(lookup_bp)
 

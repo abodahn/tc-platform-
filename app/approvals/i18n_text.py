@@ -860,6 +860,8 @@ ROLE_LABEL = {
         "hr_od": "التطوير المؤسسي",
         "hr_training": "التدريب",
         "hr_er_specialist": "أخصائي علاقات العمل",
+        "hse_officer": "مسؤول الصحة والسلامة المهنية",   # HR lane G
+        "ethics_officer": "مسؤول الأخلاقيات",   # HR lane G
         "payroll_maker": "محاسب المرتبات",
         "payroll_manager": "مدير المرتبات",
         "finance_payroll": "الإدارة المالية (المرتبات)",
@@ -913,6 +915,8 @@ ROLE_LABEL = {
         "hr_od": "Organizasyonel Gelişim",
         "hr_training": "Eğitim",
         "hr_er_specialist": "Çalışan İlişkileri Uzmanı",
+        "hse_officer": "İSG Sorumlusu",   # HR lane G
+        "ethics_officer": "Etik Sorumlusu",   # HR lane G
         "payroll_maker": "Bordro Uzmanı",
         "payroll_manager": "Bordro Müdürü",
         "finance_payroll": "Finans (Bordro)",

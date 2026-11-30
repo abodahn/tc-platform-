@@ -104,6 +104,35 @@ for _r, _ps in {
 HRM_PERMISSION_LABELS.update({f"hrm_{s}_{a}": f"HR {lbl}: {a}" for s, lbl in
                               (("perf", "Performance"), ("learn", "Learning")) for a in ("view", "manage", "approve")})
 # --- end lane E ---
+# ---- HR lane G: employee relations (cases, labour), safety (HSE), compliance audits, ethics ----
+G_PERMISSIONS = ["hrm_er_view", "hrm_er_manage", "hrm_er_approve",       # cases; approve = decide / appeal
+                 "hrm_safety_view", "hrm_safety_manage",                  # HSE incident register
+                 "hrm_cmpl_view", "hrm_cmpl_manage",                      # compliance audits (on app/compliance)
+                 "hrm_ethics_view", "hrm_ethics_manage"]                  # anonymous ethics inbox
+HRM_PERMISSIONS += G_PERMISSIONS
+for _r, _p in {
+    # the anonymous ethics inbox is the ethics officer's only (and admins'): a report may be about HR staff
+    "hr_er_specialist": ["hrm_er_view", "hrm_er_manage", "hrm_safety_view", "hrm_cmpl_view"],
+    "hr_manager": ["hrm_er_view", "hrm_er_approve", "hrm_safety_view", "hrm_cmpl_view"],
+    "factory_manager": ["hrm_er_view", "hrm_er_approve", "hrm_safety_view"],     # hears appeals
+    "ceo": ["hrm_safety_view"],
+    "hr_personnel": ["hrm_safety_view", "hrm_safety_manage"],
+    "hse_officer": ["hrm_safety_view", "hrm_safety_manage", "hrm_cmpl_view"],
+    "ethics_officer": ["hrm_ethics_view", "hrm_ethics_manage"],
+    # compliance_officer (existing role) is NOT granted hrm_*: its cmp_view / cmp_manage already open /hr/compliance
+    "hr_auditor": ["hrm_er_view", "hrm_safety_view", "hrm_cmpl_view"],          # never the ethics inbox
+    "hr_admin": ["hrm_safety_view", "hrm_cmpl_view"],
+}.items():
+    HRM_ROLE_PERMS[_r] = HRM_ROLE_PERMS.get(_r, []) + _p
+HRM_ROLE_LABELS.update({"hse_officer": "HSE Officer", "ethics_officer": "Ethics Officer"})
+HRM_PERMISSION_LABELS.update({
+    "hrm_er_view": "HR Employee relations: view cases", "hrm_er_manage": "HR Employee relations: manage cases",
+    "hrm_er_approve": "HR Employee relations: decide cases & appeals",
+    "hrm_safety_view": "HR Safety: view incidents", "hrm_safety_manage": "HR Safety: investigate & close incidents",
+    "hrm_cmpl_view": "HR Compliance: view audits", "hrm_cmpl_manage": "HR Compliance: manage audits",
+    "hrm_ethics_view": "HR Ethics: read anonymous reports", "hrm_ethics_manage": "HR Ethics: handle anonymous reports",
+})
+# ---- end lane G ----
 
 # Anyone holding one of these may open the /hr hub and the approvals inbox.
 HUB_PERMS = tuple(HRM_PERMISSIONS) + ("ppl_view", "prob_view")

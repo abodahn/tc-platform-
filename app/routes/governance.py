@@ -153,6 +153,10 @@ MODULE_PREFIXES = [
     ("hrm_onboard_", "HR · Onboarding"), ("hrm_changes_", "HR · Job changes"),
     ("hrm_exit_", "HR · End of service"),
     ("hrm_perf_", "HR · Performance"), ("hrm_learn_", "HR · Learning"),   # lane E
+    # ---- HR lane G ----
+    ("hrm_er_", "HR · Employee relations"), ("hrm_safety_", "HR · Safety"),
+    ("hrm_cmpl_", "HR · Compliance audits"), ("hrm_ethics_", "HR · Ethics"),
+    # ---- end lane G ----
     ("hrm_", "HR · General"),
 ]
 

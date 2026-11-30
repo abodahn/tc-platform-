@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% import "hrm/er/_g.html" as g %}
+{% block title %}Employee relations{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.er.queue.title">Employee relations desk</h1>
+    <div class="sub" data-i18n="hrm.er.queue.sub">Grievances, disciplinary cases and investigations: who is waiting for what.</div>
+  </div>
+  <div class="flex gap wrap">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_er.cases') }}" data-i18n="hrm.er.nav.cases">All cases</a>
+    {% if can('hrm_er_manage') %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_er.case_new') }}" data-i18n="hrm.er.new">Open a case</a>{% endif %}
+  </div>
+</div>
+<div class="grid cols-4">
+  {% for k, key, en in [('decide', 'hrm.er.queue.decide', 'Waiting for my decision'), ('overdue', 'hrm.er.queue.overdue', 'Answers overdue'), ('hearings', 'hrm.er.queue.hearings', 'Hearings in the next 7 days'), ('appeals', 'hrm.er.queue.appeals', 'Appeals open')] %}
+  <div class="panel"><div class="panel-pad"><div class="muted" style="font-size:14px" data-i18n="{{ key }}">{{ en }}</div><div style="font-size:28px;font-weight:700">{{ q[k]|length }}</div></div></div>
+  {% endfor %}
+</div>
+{% for k, key, en in [('decide', 'hrm.er.queue.decide', 'Waiting for my decision'), ('mine', 'hrm.er.queue.mine', 'Assigned to me'), ('unassigned', 'hrm.er.queue.unassigned', 'Not assigned yet'), ('overdue', 'hrm.er.queue.overdue', 'Answers overdue'), ('hearings', 'hrm.er.queue.hearings', 'Hearings in the next 7 days'), ('appeals', 'hrm.er.queue.appeals', 'Appeals open')] %}
+{% if q[k] or k != 'decide' %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="{{ key }}">{{ en }}</h3><span class="badge-count">{{ q[k]|length }}</span></div>
+  <div class="panel-pad">{{ g.cases_table(q[k], 'hrm.er.queue.empty', 'Nothing here.') }}</div></div>
+{% endif %}
+{% endfor %}
+</div>
+{% endblock %}

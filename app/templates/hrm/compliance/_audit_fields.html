@@ -1,0 +1,19 @@
+{# audit fields shared by the new-audit and audit pages; a = the audit (or the posted form) #}
+{% macro fields(a, schemes, statuses, new=false) %}
+<div class="grid cols-2">
+  {% if new %}<div class="field"><label for="scheme" data-i18n="hrm.cmpl.f.scheme">Scheme</label><select id="scheme" name="scheme" required><option value="" data-i18n="hrm.er.f.pick">Choose…</option>
+    {% for s in schemes %}<option value="{{ s }}" {{ 'selected' if a.scheme == s }}>{{ s }}</option>{% endfor %}</select></div>{% endif %}
+  <div class="field"><label for="status" data-i18n="hrm.core.c.status">Status</label><select id="status" name="status">
+    {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if (a.status or 'planned') == s }} data-i18n="hrm.cmpl.ast.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="audit_type" data-i18n="hrm.cmpl.f.type">Audit type</label><input id="audit_type" name="audit_type" maxlength="200" value="{{ a.audit_type or '' }}"></div>
+  <div class="field"><label for="site" data-i18n="hrm.cmpl.f.site">Site</label><input id="site" name="site" maxlength="200" value="{{ a.site or '' }}"></div>
+  <div class="field"><label for="auditor" data-i18n="hrm.cmpl.f.auditor">Audit body</label><input id="auditor" name="auditor" maxlength="200" value="{{ a.auditor or '' }}"></div>
+  <div class="field"><label for="buyer" data-i18n="hrm.cmpl.f.buyer">Buyer (if buyer-mandated)</label><input id="buyer" name="buyer" maxlength="200" value="{{ a.buyer or '' }}"></div>
+  <div class="field"><label for="scheduled_date" data-i18n="hrm.cmpl.f.scheduled">Scheduled</label><input id="scheduled_date" name="scheduled_date" type="date" value="{{ a.scheduled_date or '' }}"></div>
+  <div class="field"><label for="conducted_date" data-i18n="hrm.cmpl.f.conducted">Conducted</label><input id="conducted_date" name="conducted_date" type="date" value="{{ a.conducted_date or '' }}"></div>
+  <div class="field"><label for="valid_until" data-i18n="hrm.cmpl.f.valid_until">Valid until</label><input id="valid_until" name="valid_until" type="date" value="{{ a.valid_until or '' }}"></div>
+  <div class="field"><label for="grade" data-i18n="hrm.cmpl.f.grade">Grade / result</label><input id="grade" name="grade" maxlength="200" value="{{ a.grade or '' }}"></div>
+  <div class="field"><label for="report_ref" data-i18n="hrm.cmpl.f.report_ref">Report reference</label><input id="report_ref" name="report_ref" maxlength="200" value="{{ a.report_ref or '' }}"></div>
+</div>
+<div class="field mt-4"><label for="notes" data-i18n="hrm.core.c.note">Note</label><textarea id="notes" name="notes" rows="2" maxlength="2000">{{ a.notes or '' }}</textarea></div>
+{% endmacro %}

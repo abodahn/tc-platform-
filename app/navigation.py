@@ -319,6 +319,24 @@ for _sec in NAV:
             ("hrm_exp_team", "hrm.exp.nav.team", "wallet", "hrm_expenses.queue", "hrm_self", "hrm.comp.nav.band"),
         ]
 # ---- end lane F ----
+# ---- HR lane G: relations, safety, compliance + ethics (before the probation band) ----
+for _sec in NAV:
+    if _sec["section"] == "nav.hr":
+        _at = next((n for n, it in enumerate(_sec["items"]) if it[0] == "prob_dashboard"), len(_sec["items"]))
+        _sec["items"][_at:_at] = [
+            ("hrm_er_queue", "hrm.er.nav.queue", "check", "hrm_er.queue", ("hrm_er_view", "hrm_er_manage", "hrm_er_approve"), "hrm.er.band"),
+            ("hrm_er_cases", "hrm.er.nav.cases", "book", "hrm_er.cases", ("hrm_er_view", "hrm_er_manage", "hrm_er_approve"), "hrm.er.band"),
+            ("hrm_labour", "hrm.er.nav.labour", "users", "hrm_er.labour", ("hrm_self", "hrm_er_view", "hrm_er_manage"), "hrm.er.band"),
+            ("hrm_safety", "hrm.safe.nav.register", "shield", "hrm_safety.register", ("hrm_safety_view", "hrm_safety_manage"), "hrm.er.band"),
+            ("hrm_cmpl_audits", "hrm.cmpl.nav.audits", "check", "hrm_cmpl.audits", ("hrm_cmpl_view", "hrm_cmpl_manage", "cmp_view"), "hrm.er.band"),
+            ("hrm_ethics_inbox", "hrm.cmpl.nav.inbox", "bell", "hrm_cmpl.ethics_inbox", ("hrm_ethics_view", "hrm_ethics_manage"), "hrm.er.band"),
+            ("hrm_er_settings", "hrm.er.nav.settings", "settings", "hrm_er.settings", "hrm_core_manage", "nav.b_setup"),
+            # self-service: every linked employee
+            ("hrm_me_cases", "hrm.er.nav.my_cases", "book", "hrm_er.my_cases", "hrm_self", "hrm.er.band_me"),
+            ("hrm_me_safety", "hrm.safe.nav.report", "shield", "hrm_safety.report", "hrm_self", "hrm.er.band_me"),
+            ("hrm_ethics", "hrm.cmpl.nav.ethics", "bell", "hrm_cmpl.ethics", "hrm_self", "hrm.er.band_me"),
+        ]
+# ---- end lane G ----
 
 # Modules that are still placeholders (a "coming soon" landing page, not built
 # out). Hidden from the sidebar for EVERYONE, admins included — six dead entries

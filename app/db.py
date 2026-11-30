@@ -1433,6 +1433,13 @@ def init_db():
             except Exception:
                 conn.rollback()
         # ---- end lane F ----
+        # ---- HR lane G: relations, safety, compliance checklist + ethics (after app.hrm.schema) ----
+        for _mod in ("app.hrm.er.schema", "app.hrm.safety.schema", "app.hrm.compliance.schema"):
+            try:
+                __import__(_mod, fromlist=["create_and_seed"]).create_and_seed(conn)
+            except Exception:
+                conn.rollback()
+        # ---- end lane G ----
         # PostgreSQL REAL is float4 (~7 significant digits): 500000.01 was stored as
         # 500000.0, enough to slip a value threshold. Widen every REAL column to
         # DOUBLE PRECISION using a text cast to keep the value the user saw (shortest
