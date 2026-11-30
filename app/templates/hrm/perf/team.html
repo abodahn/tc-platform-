@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Team appraisals{% endblock %}
+{% set back_parent = url_for('hrm_core.team') %}
+{% block head %}{{ m.style() }}{{ lv_head('hre-team') }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.perf.team.eyebrow">My team</div>
+  <h1 data-i18n="hrm.perf.team.title">Team appraisals</h1>
+  <div class="sub" data-i18n="hrm.perf.team.sub">Reviews of the people who report to you. Rate them when the review reaches you.</div>
+</div>
+  {% if team_ok %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.pips') }}" data-i18n="hrm.perf.tab.pips">Improvement plans</a>{% endif %}
+</div>
+{% if not team_ok %}<p class="hre-note" data-i18n="hrm.perf.team.no_team">Nobody reports to you on the employee file.</p>{% endif %}
+<form method="get" class="hre-acts" style="margin-bottom:12px">
+  <div class="field" style="margin:0;min-width:200px"><label for="f_s" class="sr-only" data-i18n="hrm.perf.f.status">Status</label>
+    <select id="f_s" name="status" onchange="this.form.submit()"><option value="" data-i18n="hrm.perf.all">All</option>
+      {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s == status }} data-i18n="hrm.perf.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+  <noscript><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.show">Show</button></noscript>
+</form>
+<div class="panel">
+  {{ lv_bar('hre-team') }}
+  <table class="tbl" data-lv-key="hre-team">
+    <thead><tr><th data-i18n="hrm.perf.f.employee">Employee</th><th data-i18n="hrm.perf.f.cycle">Cycle</th>
+      <th data-i18n="hrm.perf.f.final">Final rating</th><th data-i18n="hrm.perf.f.status">Status</th><th data-i18n="hrm.perf.f.waiting">Waiting for you</th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr data-lv-board="{{ r.status }}|{{ r.status }}|hrm.perf.st.{{ r.status }}" data-lv-href="{{ url_for('hrm_perf.review', rid=r.id) }}">
+        <td data-lv-primary><a href="{{ url_for('hrm_perf.review', rid=r.id) }}">{{ r.employee_name }}</a> <span class="muted">{{ r.employee_code }}</span></td>
+        <td>{{ r.cycle_name }}</td><td>{{ (r.final_rating ~ ' · ' ~ r.final_label) if r.final_rating and r.status in ('shared', 'appealed', 'completed') else '—' }}</td>
+        <td>{{ m.st(r.status) }}</td>
+        <td>{% if r.my_step %}<span class="tag hre-warn" data-i18n="hrm.perf.step.{{ r.my_step }}">{{ r.my_step }}</span>{% else %}—{% endif %}</td></tr>
+    {% else %}<tr><td colspan="5">{{ m.empty('hrm.perf.rv.empty', 'No reviews.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% if pips %}
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.perf.team.open_pips">Open improvement plans</h3></div>
+  <div class="panel-pad">{% for p in pips %}
+    <a class="hre-row" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit;min-height:40px" href="{{ url_for('hrm_perf.pip', pid=p.id) }}">
+      <span class="t">{{ p.ref }} · {{ p.employee_name }}<small>{{ p.start_date }} → {{ p.end_date }}{% if p.last_checkin %} · <span data-i18n="hrm.perf.f.last_checkin">Last check-in</span> {{ p.last_checkin }}{% endif %}</small></span>{{ m.st(p.status) }}</a>
+  {% endfor %}</div>
+</div>
+{% endif %}
+</div>
+{% endblock %}
