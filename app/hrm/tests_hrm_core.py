@@ -401,7 +401,8 @@ def run():
         r = hr.get("/hr/")
         check("/hr renders 200 for an HR user", r.status_code == 200, r.status_code)
         html = r.get_data(as_text=True)
-        check("hub links live areas and marks the rest", 'hrm.hub.coming' in html and "/hr/approvals" in html)
+        # lanes E-J made every remaining area live, so no card is left "coming in phase N" for HR
+        check("hub links live areas", "/hr/approvals" in html and "/hr/perf" in html and "/hr/reports" in html)
         check("nav shows HR for an HR user", 'data-i18n="nav.hrm_hub"' in html)
         r = plain.get("/hr/")
         # a plain account is procurement-only (proc_scope), so it is bounced rather than shown a 403
