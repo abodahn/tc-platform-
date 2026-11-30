@@ -59,7 +59,11 @@
     var ic = el("span", "chat-card-ic"); ic.appendChild(icon(ref.kind === "ticket" ? "report" : "cart"));
     var t = el("span", "chat-card-t");
     t.appendChild(tx("small", "muted", "chat.ref." + ref.kind, ref.kind === "ticket" ? "Maintenance ticket" : "Purchase request"));
-    t.appendChild(el("b", "", ref.label || ""));
+    // label = "PR-7 · Pending": number as stored, status in the reader's language
+    var label = ref.label || "", parts = label.split(" · ");
+    if (ref.kind === "pr" && parts.length === 2)
+      label = parts[0] + " · " + tt("proc.status." + parts[1].toLowerCase().replace(/ /g, "_"), parts[1]);
+    t.appendChild(el("b", "", label));
     a.appendChild(ic); a.appendChild(t);
     a.appendChild(tx("span", "chat-card-go", "chat.open", "Open"));
     return a;
