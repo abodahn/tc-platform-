@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% import "hrm/comp/_f.html" as f with context %}
+{% block title %}My expenses{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ f.head() }}{% endblock %}
+{% block content %}
+<div class="hf">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.exp.eyebrow">Expenses</div>
+    <h1 data-i18n="hrm.exp.me.title">My expense claims</h1>
+    <div class="sub" data-i18n="hrm.exp.me.sub">Start a claim, add each expense with its receipt, then send it. Your manager approves it, then Finance.</div>
+  </div>
+</div>
+<div class="hf-stack">
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.exp.me.new">New claim</h3></div>
+  <div class="panel-pad">
+    <form class="hf-form" method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field"><span data-i18n="hrm.exp.f.title">What is it for?</span><input name="title" required maxlength="120" data-i18n-ph="hrm.exp.f.title_ph" placeholder="e.g. Supplier visit, Alexandria"></label>
+      <label class="field"><span data-i18n="hrm.exp.f.note">Note (optional)</span><input name="note" maxlength="300"></label>
+      <button class="btn btn-primary" data-i18n="hrm.exp.me.start">Start claim</button>
+    </form>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.exp.me.list">My claims</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-pad">
+    {% if rows %}
+    <table class="tbl lv-cards hf-cards">
+      <thead><tr><th data-i18n="hrm.exp.c.ref">Reference</th><th data-i18n="hrm.exp.c.lines">Lines</th>
+        <th class="hf-num" data-i18n="hrm.exp.c.total">Total</th><th data-i18n="hrm.exp.c.status">Status</th><th data-i18n="hrm.exp.c.updated">Updated</th></tr></thead>
+      <tbody>{% for r in rows %}<tr>
+        <td data-lv-primary><a href="{{ url_for('hrm_expenses.my_claim', cid=r.id) }}"><bdi>{{ r.ref }}</bdi></a> · {{ r.title }}</td>
+        <td>{{ r.n_lines }}</td>
+        <td class="hf-num">{{ money(r.total) }} <span class="muted">{{ r.currency }}</span></td>
+        <td>{{ f.tag('hrm.exp.st.', r.status) }}</td>
+        <td>{{ (r.updated_at or r.created_at)|lt }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.exp.me.empty">No claims yet.</div>{% endif %}
+  </div>
+</div>
+</div>
+</div>
+{% endblock %}

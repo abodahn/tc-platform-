@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% import "hrm/comp/_f.html" as f with context %}
+{% block title %}Benefit enrolment{% endblock %}
+{% set back_parent = url_for('hrm_benefits.admin', tab='enrolments') %}
+{% block head %}{{ f.head() }}{% endblock %}
+{% block content %}
+<div class="hf">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.ben.eyebrow">Benefits</div>
+    <h1><bdi>{{ e.plan_code }}</bdi> · {{ e.get('plan_' ~ lang) or e.plan_en }}</h1>
+    <div class="sub"><bdi>{{ e.employee_code }}</bdi> · {{ e.employee_name }} · {{ f.tag('hrm.ben.st.', e.status) }}</div>
+  </div>
+</div>
+<div class="hf-stack">
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.ben.enr.details">Enrolment</h3></div>
+  <div class="panel-pad">
+    <dl class="hf-kv">
+      <dt data-i18n="hrm.ben.f.type">Type</dt><dd>{{ f.tag('hrm.ben.type.', e.plan_type) }}</dd>
+      <dt data-i18n="hrm.ben.f.start">Start date</dt><dd><bdi>{{ e.start_date or '—' }}</bdi></dd>
+      {% if e.end_date %}<dt data-i18n="hrm.ben.f.end">End date</dt><dd><bdi>{{ e.end_date }}</bdi></dd>{% endif %}
+      <dt data-i18n="hrm.ben.f.ee">Employee contribution (EGP / month)</dt><dd>{{ money(e.employee_contribution) }}</dd>
+      <dt data-i18n="hrm.ben.f.er">Employer contribution (EGP / month)</dt><dd>{{ money(e.employer_contribution) }}</dd>
+      {% if e.note %}<dt data-i18n="hrm.ben.f.note">Note</dt><dd>{{ e.note }}</dd>{% endif %}
+      <dt data-i18n="hrm.ben.f.since">Recorded</dt><dd>{{ e.created_at|lt }}{% if e.requested_by %} · <span data-i18n="hrm.ben.enr.self_request">asked for by the employee</span>{% endif %}</dd>
+    </dl>
+  </div>
+</div>
+
+{% if can_manage and e.status in ('pending', 'enrolled') %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.ben.enr.actions">Change the enrolment</h3></div>
+  <div class="panel-pad">
+    {% if e.status == 'pending' %}
+    <form class="hf-inline" method="post" action="{{ url_for('hrm_benefits.enrolment_action', eid=e.id, action='confirm') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="date" name="start_date" value="{{ e.start_date or '' }}" aria-label="Start date">
+      <button class="btn btn-primary" data-i18n="hrm.ben.enr.confirm">Confirm enrolment</button>
+    </form>
+    {% else %}
+    <form class="hf-inline" method="post" action="{{ url_for('hrm_benefits.enrolment_action', eid=e.id, action='terminate') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="date" name="end_date" aria-label="End date">
+      <input name="note" maxlength="300" aria-label="Note" data-i18n-ph="hrm.ben.f.note" placeholder="Note">
+      <button class="btn btn-ghost" data-i18n="hrm.ben.enr.terminate">End enrolment</button>
+    </form>
+    {% endif %}
+    <details class="hf-more"><summary data-i18n="hrm.ben.enr.waive">Waive (the employee declines the plan)</summary>
+      <form class="hf-inline" method="post" action="{{ url_for('hrm_benefits.enrolment_action', eid=e.id, action='waive') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input name="note" required maxlength="300" aria-label="Reason" data-i18n-ph="hrm.ben.enr.waive_ph" placeholder="Reason">
+        <button class="btn btn-ghost" data-i18n="hrm.ben.enr.waive_btn">Waive</button>
+      </form>
+    </details>
+  </div>
+</div>
+{% endif %}
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.ben.f.dependents">Dependents</h3><span class="badge-count">{{ e.dependents|length }}</span></div>
+  <div class="panel-pad">
+    {% for d in e.dependents %}
+    <div class="hf-row flex gap center wrap" style="justify-content:space-between">
+      <span><b>{{ d.name }}</b> · {{ f.tag('hrm.ben.rel.', d.relationship) }}{% if d.birth_date %} · <bdi>{{ d.birth_date }}</bdi>{% endif %}</span>
+      {% if can_manage and e.status in ('pending', 'enrolled') %}
+      <form method="post" action="{{ url_for('hrm_benefits.dependent_remove', eid=e.id, dep_id=d.id) }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-ghost" data-i18n="hrm.ben.dep.remove">Remove</button></form>
+      {% endif %}
+    </div>
+    {% else %}<div class="muted" data-i18n="hrm.ben.dep.none">No dependents on this enrolment.</div>{% endfor %}
+    {% if can_manage and e.status in ('pending', 'enrolled') %}
+    <form class="hf-form" method="post" action="{{ url_for('hrm_benefits.dependent_add', eid=e.id) }}" style="margin-top:12px">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field"><span data-i18n="hrm.ben.dep.name">Name</span><input name="name" required maxlength="120"></label>
+      <label class="field"><span data-i18n="hrm.ben.dep.relationship">Relationship</span>
+        <select name="relationship">{% for r in rels %}<option value="{{ r }}" data-i18n="hrm.ben.rel.{{ r }}">{{ r }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.ben.dep.birth">Date of birth</span><input type="date" name="birth_date"></label>
+      <button class="btn btn-primary" data-i18n="hrm.ben.dep.add">Add dependent</button>
+    </form>
+    {% if e.max_dependents is not none %}<div class="sub" style="margin-top:8px"><span data-i18n="hrm.ben.dep.max">Most dependents on this plan</span>: {{ e.max_dependents }}</div>{% endif %}
+    {% endif %}
+  </div>
+</div>
+</div>
+</div>
+{% endblock %}

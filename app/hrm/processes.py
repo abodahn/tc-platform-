@@ -176,6 +176,27 @@ PROCESSES = {
     ]},
 }
 
+# ---- HR lane F: merit cycle (subject = the comp cycle) and expense claim (subject = the employee) ----
+PROCESSES.update({
+    # requester = the HR compensation officer who sends the cycle for approval. The FM step uses
+    # the owner's P2.4 rule (workflow 'above_threshold' on the cycle's largest raise %); 'apply'
+    # writes the effective-dated hrm_salaries rows (app/hrm/comp/services.py hooks).
+    "pf_comp_cycle": {"version": 1, "title": "Merit review cycle", "start": "hr_review", "steps": [
+        S("hr_review", "role:hr_manager", "factory_manager", "decision", "notify_end", sla_hours=72),
+        S("factory_manager", "role:factory_manager", "apply", "decision", "goto:hr_review",
+          condition="above_threshold", requires_signature=True, sla_hours=72),
+        # send back = HR review again (re-read salaries / leave someone out) when the apply refuses
+        S("apply", "role:hr_manager", "end", on_reject="goto:hr_review", end_status="applied"),
+    ]},
+    # requester = the employee; direct manager, then finance (app/hrm/expenses/services.py hooks)
+    "pf_exp_claim": {"version": 1, "title": "Expense claim", "start": "manager", "steps": [
+        S("manager", HM, "finance", "decision", "notify_end", notify=["requester", "subject"]),
+        S("finance", "role:finance_payroll", "end", "decision", "notify_end", sla_hours=72,
+          notify=["requester", "subject"], end_status="approved"),
+    ]},
+})
+# ---- end lane F ----
+
 
 # --- lane E: performance appraisal + training request (app/hrm/perf, app/hrm/learn) ---
 # p7a_appraisal — subject = the employee, one instance per review. The steps' evidence gates

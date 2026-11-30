@@ -105,6 +105,17 @@ for _row in HUB_SECTIONS:
                        ("hrm.learn.me.t_skills", "hrm_learn.my_skills", "hrm_self")]
 _HRE_TITLES = {"p7a_appraisal": "hrm.perf.proc.p7a_appraisal", "p7a_training": "hrm.learn.proc.p7a_training"}
 # ---- end lane E ----
+# ---- HR lane F: compensation / benefits / expenses links on the hub ----
+for _row in HUB_SECTIONS:
+    if _row[0] == "self":
+        _row[3].extend([("hrm.exp.nav.mine", "hrm_expenses.mine", "hrm_self"),
+                        ("hrm.ben.nav.mine", "hrm_benefits.me", "hrm_self")])
+    elif _row[0] == "payroll":
+        _row[3].extend([("hrm.comp.nav.cycles", "hrm_comp.cycles", ("hrm_comp_view", "hrm_comp_manage", "hrm_comp_approve")),
+                        ("hrm.comp.nav.bands", "hrm_comp.bands", ("hrm_comp_view", "hrm_comp_manage", "hrm_comp_approve")),
+                        ("hrm.ben.nav.admin", "hrm_benefits.admin", ("hrm_ben_view", "hrm_ben_manage")),
+                        ("hrm.exp.nav.queue", "hrm_expenses.queue", ("hrm_exp_view", "hrm_exp_manage", "hrm_exp_approve"))])
+# ---- end lane F ----
 
 _ERR = {"not_found": "hrm.msg.not_found", "closed": "hrm.msg.closed",
         "not_assignee": "hrm.msg.not_assignee", "self_approval": "hrm.msg.self_approval",
@@ -150,6 +161,10 @@ def approvals():
         t["open_url"] = t["open_url"] or _hre_url(t)
         t["title_key"] = _HRE_TITLES.get(t["process_key"])
     # ---- end lane E ----
+    # ---- HR lane F: merit cycles / expense claims open on their own page ----
+    from app.hrm.comp.common import decorate_tasks
+    decorate_tasks(tasks)
+    # ---- end lane F ----
     return render_template("hrm/approvals.html", tasks=tasks, now=utcnow(), active="hrm_hub")
 
 
@@ -171,6 +186,13 @@ def approvals_act(task_id):
         flash("hrm.perf.err.use_record", "error")
         return redirect(url)
     # ---- end lane E ----
+    # ---- HR lane F: acted on the cycle / claim page (ctx sync, signature, status gates) ----
+    from app.hrm.comp.common import task_record_url as _f_url
+    url = _f_url(task_id)
+    if url:
+        flash("hrm.comp.wf.use_record", "error")
+        return redirect(url)
+    # ---- end lane F ----
     # the step's own yes/no flags (an unticked box posts nothing = no); act() takes only the step's `sets`
     data = {k: k in request.form for k in request.form.getlist("sets")}
     res = wf.act(task_id, current_user(), request.form.get("decision"), request.form.get("reason"), data)

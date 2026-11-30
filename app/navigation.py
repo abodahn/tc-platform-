@@ -299,6 +299,26 @@ for _sec in NAV:
             ("hrm_team_appraisals", "hrm.perf.team.title", "users", "hrm_perf.team", "hrm_self", "hrm.perf.nav.band"),
         ]
 # ---- end lane E ----
+# ---- HR lane F: compensation, benefits, expenses (before the probation band) ----
+_HRF_COMP = ("hrm_comp_view", "hrm_comp_manage", "hrm_comp_approve")
+_HRF_EXP = ("hrm_exp_view", "hrm_exp_manage", "hrm_exp_approve")
+for _sec in NAV:
+    if _sec["section"] == "nav.hr":
+        _at = next((n for n, it in enumerate(_sec["items"]) if it[0] == "prob_dashboard"), len(_sec["items"]))
+        _sec["items"][_at:_at] = [
+            ("hrm_comp", "hrm.comp.nav.cycles", "trend", "hrm_comp.cycles", _HRF_COMP, "hrm.comp.nav.band"),
+            ("hrm_comp_bands", "hrm.comp.nav.bands", "grid", "hrm_comp.bands", _HRF_COMP, "hrm.comp.nav.band"),
+            ("hrm_ben_admin", "hrm.ben.nav.admin", "check", "hrm_benefits.admin", ("hrm_ben_view", "hrm_ben_manage"), "hrm.comp.nav.band"),
+            ("hrm_exp_queue", "hrm.exp.nav.queue", "wallet", "hrm_expenses.queue", _HRF_EXP, "hrm.comp.nav.band"),
+            ("hrm_exp_cats", "hrm.exp.nav.categories", "settings", "hrm_expenses.categories", _HRF_EXP, "hrm.comp.nav.band"),
+            ("hrm_me_expenses", "hrm.exp.nav.mine", "wallet", "hrm_expenses.mine", "hrm_self", "hrm.comp.nav.band"),
+            ("hrm_me_benefits", "hrm.ben.nav.mine", "check", "hrm_benefits.me", "hrm_self", "hrm.comp.nav.band"),
+            ("hrm_me_salary", "hrm.comp.nav.my_salary", "wallet", "hrm_comp.my_salary", "hrm_self", "hrm.comp.nav.band"),
+            # line managers (no HR comp / expense view): shown only with direct reports (comp.common.nav_hidden)
+            ("hrm_comp_team", "hrm.comp.nav.team", "trend", "hrm_comp.cycles", "hrm_self", "hrm.comp.nav.band"),
+            ("hrm_exp_team", "hrm.exp.nav.team", "wallet", "hrm_expenses.queue", "hrm_self", "hrm.comp.nav.band"),
+        ]
+# ---- end lane F ----
 
 # Modules that are still placeholders (a "coming soon" landing page, not built
 # out). Hidden from the sidebar for EVERYONE, admins included — six dead entries

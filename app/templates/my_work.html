@@ -264,9 +264,9 @@
     </div>
     <div class="panel-pad">
       {% for t in hrm_tasks %}
-      <a class="row-line" href="{{ url_for('hrm.approvals') }}"
+      <a class="row-line" href="{{ t.open_url or url_for('hrm.approvals') }}"
          style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
-        <span><b data-i18n="hrm.proc.{{ t.process_key }}">{{ t.process_title }}</b> · {{ t.step_key|replace('_', ' ') }}</span>
+        <span><b data-i18n="{{ t.title_key or 'hrm.proc.' ~ t.process_key }}">{{ t.process_title }}</b> · {{ t.step_key|replace('_', ' ') }}</span>
         {% if t.due_at %}<span class="tag">{{ t.due_at|lt(16) }}</span>{% endif %}
       </a>
       {% endfor %}
@@ -332,6 +332,20 @@
   {% endif %}
   {# ── end lane C ── #}
   {# ---- HR lane D: interviews to evaluate + my onboarding checklist lines ---- #}
+  {# ── HR lane F: expense claims to settle, my drafts, merit proposals, benefit requests ── #}
+  {% if hrm_f_items %}
+  <div class="panel">
+    <div class="panel-head"><h3 data-i18n="hrm.comp.mw.title">Pay, benefits and expenses</h3></div>
+    <div class="panel-pad">
+      {% for key, en, n, href in hrm_f_items %}
+      <a class="row-line" href="{{ href }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;min-height:40px;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
+        <span data-i18n="{{ key }}">{{ en }}</span><span class="badge-count">{{ n }}</span></a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  {# ── end lane F ── #}
   {% if hrm_d_items %}
   <div class="panel">
     <div class="panel-head">
@@ -457,7 +471,7 @@
 
 </div>
 
-{% if not (wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or preorders_n or prob_pending or hrm_tasks or hra_items or hrm_pay_items or hrm_d_items or hrm_e_items or (hrm_time and (hrm_time.excs or hrm_time.queue_n)) or alerts or my_prs or my_tickets or my_pm
+{% if not (wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or preorders_n or prob_pending or hrm_tasks or hra_items or hrm_pay_items or hrm_d_items or hrm_e_items or hrm_f_items or (hrm_time and (hrm_time.excs or hrm_time.queue_n)) or alerts or my_prs or my_tickets or my_pm
            or late_milestones or cmp_caps or cmp_expiring
            or recv_queue or store_issue or po_queue or stuck_postings or pay_queue or agr_queue) %}
 <div class="panel"><div class="panel-pad muted" data-i18n="mywork.empty">

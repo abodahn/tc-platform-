@@ -180,6 +180,10 @@ def inject_globals():
         from app.hrm.perf.services import nav_hidden as _hrm_e_hidden
         _hide += _hrm_e_hidden(user)
         # ---- end lane E ----
+        # ---- HR lane F: the "my team's" merit / expense entries only for a manager with direct reports ----
+        from app.hrm.comp.common import nav_hidden as _hrm_f_hidden
+        _hide += _hrm_f_hidden(user)
+        # ---- end lane F ----
         from app import proc_scope
         _only = proc_scope.NAV_KEYS if proc_scope.is_procurement_only(user) else None
         for section in NAV:
@@ -1413,6 +1417,15 @@ def search():
         except Exception:
             pass
         # ---- end lane E ----
+        # ---- HR lane F: merit cycles, benefit enrolments, expense claims (each in its own scope) ----
+        if not proc_only:
+            for _fmod in ("app.hrm.comp.services", "app.hrm.benefits.services", "app.hrm.expenses.services"):
+                try:
+                    import importlib
+                    results.extend(importlib.import_module(_fmod).search(user, q))
+                except Exception:
+                    pass
+        # ---- end lane F ----
         if user_has_permission(user, "cmp_view"):
             _scan("SELECT id,ref,scheme,site FROM cmp_audits ORDER BY id DESC LIMIT 200",
                   lambda r: f"{r['ref']} {r['scheme']} {r['site'] or ''}",
@@ -1661,6 +1674,20 @@ def my_work():
     except Exception:
         pass
     # ---- end lane E ----
+    # ---- HR lane F: comp / benefits / expenses follow-ups; its engine tasks open their own page ----
+    data["hrm_f_items"] = []
+    for _fmod in ("app.hrm.comp.services", "app.hrm.benefits.services", "app.hrm.expenses.services"):
+        try:
+            import importlib
+            data["hrm_f_items"].extend(importlib.import_module(_fmod).my_work_items(user))
+        except Exception:
+            pass
+    try:
+        from app.hrm.comp.common import decorate_tasks
+        decorate_tasks(data["hrm_tasks"])
+    except Exception:
+        pass
+    # ---- end lane F ----
 
     # Compliance: corrective actions that are open past their due date, and
     # certificates about to lapse — both are "act now or a shipment is at risk".
@@ -1717,6 +1744,7 @@ def my_work():
                      + len(data.get("hrm_pay_items") or [])     # lane C
                      + len(data.get("hrm_d_items") or [])   # lane D
                      + len(data.get("hrm_e_items") or [])   # lane E
+                     + len(data.get("hrm_f_items") or [])   # lane F
                      + len(data["cmp_caps"]) + len(data["cmp_expiring"])
                      + len(data["recv_queue"]) + len(data["store_issue"])
                      + len(data["po_queue"]) + len(data["stuck_postings"])

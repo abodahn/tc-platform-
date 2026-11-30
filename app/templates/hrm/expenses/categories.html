@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% import "hrm/comp/_f.html" as f with context %}
+{% block title %}Expense categories{% endblock %}
+{% set back_parent = url_for('hrm_expenses.queue') %}
+{% block head %}{{ f.head() }}{% endblock %}
+{% block content %}
+<div class="hf">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.exp.eyebrow">Expenses</div>
+    <h1 data-i18n="hrm.exp.cat.title">Categories &amp; limits</h1>
+    <div class="sub" data-i18n="hrm.exp.cat.sub">A per-line limit only applies once HR / Finance confirm it with an amount and a start date. Until then the category shows "needs confirmation" and no limit is applied.</div>
+  </div>
+</div>
+<nav class="hf-tabs" aria-label="Expenses">
+  <a href="{{ url_for('hrm_expenses.queue') }}" data-i18n="hrm.exp.nav.queue">Expense claims</a>
+  <a href="{{ url_for('hrm_expenses.categories') }}" aria-current="page" data-i18n="hrm.exp.nav.categories">Categories &amp; limits</a>
+</nav>
+
+<div class="hf-stack">
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.exp.cat.list">Categories</h3><span class="badge-count">{{ cats|length }}</span></div>
+  <div class="panel-pad">
+    {% for k in cats %}
+    <div class="hf-row">
+      <div class="flex gap center wrap" style="justify-content:space-between">
+        <b>{{ f.oname(k) }} <span class="muted"><bdi>{{ k.code }}</bdi></span></b>
+        <span class="flex gap wrap">
+          {% if k.limit_status == 'active' %}<span class="tag"><span data-i18n="hrm.exp.cat.limit">Limit per line</span>: {{ money(k.line_limit) }} · <bdi>{{ k.limit_from }}</bdi></span>
+          {% else %}<span class="tag" data-i18n="hrm.exp.cat.blocked">Limit needs HR / Finance confirmation</span>{% endif %}
+          {% if not k.active %}<span class="tag" data-i18n="hrm.exp.cat.inactive">Not in use</span>{% endif %}
+          {% if k.receipt_required %}<span class="tag" data-i18n="hrm.exp.cat.receipt">Receipt required</span>{% endif %}
+        </span>
+      </div>
+      {% if can_manage %}
+      <details class="hf-more"><summary data-i18n="hrm.exp.cat.edit">Edit</summary>
+        <form class="hf-form" method="post">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="id" value="{{ k.id }}">
+          <label class="field"><span data-i18n="hrm.exp.cat.name_ar">Arabic name</span><input name="name_ar" value="{{ k.name_ar or '' }}" maxlength="80" dir="rtl"></label>
+          <label class="field"><span data-i18n="hrm.exp.cat.name_tr">Turkish name</span><input name="name_tr" value="{{ k.name_tr or '' }}" maxlength="80"></label>
+          <label class="field"><span data-i18n="hrm.exp.cat.limit_egp">Limit per line (EGP)</span><input name="line_limit" value="{{ k.line_limit or '' }}" inputmode="decimal"></label>
+          <label class="field"><span data-i18n="hrm.exp.cat.from">Applies from</span><input type="date" name="limit_from" value="{{ k.limit_from or '' }}"></label>
+          <label class="field"><span data-i18n="hrm.exp.cat.status">Limit status</span>
+            <select name="limit_status">
+              <option value="blocked" {{ 'selected' if k.limit_status != 'active' }} data-i18n="hrm.exp.cat.st_blocked">Needs confirmation (not applied)</option>
+              <option value="active" {{ 'selected' if k.limit_status == 'active' }} data-i18n="hrm.exp.cat.st_active">Confirmed (applied)</option>
+            </select></label>
+          <label class="hf-chk"><input type="checkbox" name="receipt_required" value="1" {{ 'checked' if k.receipt_required }}><span data-i18n="hrm.exp.cat.receipt">Receipt required</span></label>
+          <label class="hf-chk"><input type="checkbox" name="active" value="1" {{ 'checked' if k.active }}><span data-i18n="hrm.exp.cat.in_use">In use</span></label>
+          <button class="btn btn-primary" data-i18n="hrm.exp.cat.save">Save</button>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</div>
+</div>
+</div>
+{% endblock %}

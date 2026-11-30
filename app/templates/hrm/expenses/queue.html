@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% import "hrm/comp/_f.html" as f with context %}
+{% block title %}Expense claims{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ f.head() }}{% endblock %}
+{% block content %}
+<div class="hf">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.exp.eyebrow">Expenses</div>
+    <h1 data-i18n="hrm.exp.q.title">Expense claims</h1>
+    <div class="sub" data-i18n="{{ 'hrm.exp.q.sub_hr' if is_hr else 'hrm.exp.q.sub_mgr' }}">{{ 'Every sent claim in your scope: approve at your step, then settle approved claims through payroll or directly.' if is_hr else 'Claims sent by the people who report to you.' }}</div>
+  </div>
+  {% if can_export %}
+  <div class="flex gap wrap">
+    <a class="btn btn-ghost" href="{{ url_for('hrm_expenses.queue_csv', status=flt.status, q=flt.q) }}" data-i18n="hrm.exp.q.csv">Export CSV</a>
+    <a class="btn btn-ghost" href="{{ url_for('hrm_expenses.payment_csv') }}" data-i18n="hrm.exp.q.payment_list">Payment list (CSV)</a>
+  </div>
+  {% endif %}
+</div>
+{% if is_hr %}
+<nav class="hf-tabs" aria-label="Expenses">
+  <a href="{{ url_for('hrm_expenses.queue') }}" aria-current="page" data-i18n="hrm.exp.nav.queue">Expense claims</a>
+  <a href="{{ url_for('hrm_expenses.categories') }}" data-i18n="hrm.exp.nav.categories">Categories &amp; limits</a>
+</nav>
+{% endif %}
+
+<div class="hf-stack">
+<div class="hf-kpis">
+  {% for s in ('submitted', 'approved', 'to_payroll', 'paid', 'rejected') %}
+  <a class="k" style="color:inherit;text-decoration:none" href="{{ url_for('hrm_expenses.queue', status=s) }}">
+    <b>{{ summary[s].n }}</b><span data-i18n="hrm.exp.st.{{ s }}">{{ s }}</span>
+    <div class="muted" style="font-size:13px">{{ money(summary[s].amount) }} EGP</div></a>
+  {% endfor %}
+</div>
+
+<form class="hf-inline" method="get">
+  <select name="status" aria-label="Status"><option value="" data-i18n="hrm.exp.q.all">All statuses</option>
+    {% for s in statuses if s != 'draft' %}<option value="{{ s }}" {{ 'selected' if flt.status == s }} data-i18n="hrm.exp.st.{{ s }}">{{ s }}</option>{% endfor %}</select>
+  <input name="q" value="{{ flt.q }}" aria-label="Search" data-i18n-ph="hrm.exp.q.search_ph" placeholder="Reference, title, employee">
+  <button class="btn btn-ghost" data-i18n="hrm.exp.q.filter">Filter</button>
+</form>
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.exp.q.list">Claims</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-pad">
+    {% if rows %}
+    <table class="tbl lv-cards hf-cards">
+      <thead><tr><th data-i18n="hrm.exp.c.ref">Reference</th><th data-i18n="hrm.exp.c.employee">Employee</th>
+        <th class="hf-num" data-i18n="hrm.exp.c.total">Total</th><th data-i18n="hrm.exp.c.status">Status</th><th data-i18n="hrm.exp.c.submitted">Sent</th></tr></thead>
+      <tbody>{% for r in rows %}<tr>
+        <td data-lv-primary><a href="{{ url_for('hrm_expenses.claim', cid=r.id) }}"><bdi>{{ r.ref }}</bdi></a> · {{ r.title }}</td>
+        <td><bdi>{{ r.employee_code }}</bdi> · {{ r.emp_ar if lang == 'ar' and r.emp_ar else r.employee_name }}</td>
+        <td class="hf-num">{{ money(r.total) }} <span class="muted">{{ r.currency }}</span></td>
+        <td>{{ f.tag('hrm.exp.st.', r.status) }}</td>
+        <td>{{ r.submitted_at|lt if r.submitted_at else '—' }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.exp.q.empty">No claims here.</div>{% endif %}
+  </div>
+</div>
+</div>
+</div>
+{% endblock %}
