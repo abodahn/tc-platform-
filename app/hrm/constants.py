@@ -86,6 +86,25 @@ HRM_PERMISSION_LABELS.update({
     "hrm_self": "HR: employee self-service",
 })
 
+# --- lane E: performance (appraisals, goals, PIPs, lifecycle) + learning (courses, sessions,
+# requests, certificates, compliance, skills). Employees reach their own pages through hrm_self;
+# a line manager reaches the team through the reporting line, never through a role. ---
+_E_PERMS = [f"hrm_{s}_{a}" for s in ("perf", "learn") for a in ("view", "manage", "approve")]
+HRM_PERMISSIONS += _E_PERMS
+for _r, _ps in {
+    "hr_manager": _E_PERMS,
+    "hr_od": ["hrm_perf_view", "hrm_perf_manage", "hrm_learn_view"],          # cycles, calibration
+    "hr_training": ["hrm_learn_view", "hrm_learn_manage", "hrm_learn_approve"],
+    "hr_personnel": ["hrm_perf_view", "hrm_learn_view"],                       # lifecycle, records
+    "hr_personnel_manager": ["hrm_perf_view", "hrm_learn_view"],
+    "hr_auditor": ["hrm_perf_view", "hrm_learn_view"],
+    "hr_admin": ["hrm_learn_view"],               # ratings are not HR-settings data
+}.items():
+    HRM_ROLE_PERMS[_r] = HRM_ROLE_PERMS[_r] + _ps
+HRM_PERMISSION_LABELS.update({f"hrm_{s}_{a}": f"HR {lbl}: {a}" for s, lbl in
+                              (("perf", "Performance"), ("learn", "Learning")) for a in ("view", "manage", "approve")})
+# --- end lane E ---
+
 # Anyone holding one of these may open the /hr hub and the approvals inbox.
 HUB_PERMS = tuple(HRM_PERMISSIONS) + ("ppl_view", "prob_view")
 

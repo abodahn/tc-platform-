@@ -74,6 +74,8 @@ CONDITIONS = {
     "leave_above_hr_days": lambda c, s: (c.get("kind") == "leave" and _num(s.get("time.leave_hr_days")) is not None
                                          and _num(c.get("days")) is not None
                                          and _num(c.get("days")) > _num(s.get("time.leave_hr_days"))),
+    # lane E (p7a_appraisal): the cycle asks for a self review AND the employee has an account
+    "perf_self_review": lambda c, s: bool(c.get("self_review")),
 }
 
 

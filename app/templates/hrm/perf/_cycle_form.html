@@ -1,0 +1,41 @@
+{#- cycle fields; c = the cycle (or None for a new one), scale = its scale rows -#}
+{% set sc = c.scale if c else scale %}
+<div class="hre-form">
+  <div class="field wide"><label for="cy_name" data-i18n="hrm.perf.f.name">Name</label>
+    <input id="cy_name" name="name" required maxlength="160" value="{{ (c.name if c else form.get('name')) or '' }}"></div>
+  <div class="field"><label for="cy_pf" data-i18n="hrm.perf.f.period_from">Period from</label>
+    <input id="cy_pf" type="date" name="period_from" value="{{ c.period_from if c else '' }}"></div>
+  <div class="field"><label for="cy_pt" data-i18n="hrm.perf.f.period_to">Period to</label>
+    <input id="cy_pt" type="date" name="period_to" value="{{ c.period_to if c else '' }}"></div>
+  <div class="field"><label for="cy_sd" data-i18n="hrm.perf.f.self_due">Self review due</label>
+    <input id="cy_sd" type="date" name="self_due" value="{{ c.self_due if c else '' }}"></div>
+  <div class="field"><label for="cy_md" data-i18n="hrm.perf.f.manager_due">Manager review due</label>
+    <input id="cy_md" type="date" name="manager_due" value="{{ c.manager_due if c else '' }}"></div>
+  <div class="field"><label for="cy_tpl" data-i18n="hrm.perf.f.template">Template</label>
+    <select id="cy_tpl" name="template_id" required>
+      {% for t in tpls %}<option value="{{ t.id }}" {{ 'selected' if c and c.template_id == t.id }}>{{ m.tx(t) }}</option>{% endfor %}
+    </select></div>
+  <div class="field"><label for="cy_sm" data-i18n="hrm.perf.f.scale_max">Rating scale points</label>
+    <select id="cy_sm" name="scale_max">
+      {% for n in range(3, 8) %}<option value="{{ n }}" {{ 'selected' if sc|length == n }}>{{ n }}</option>{% endfor %}
+    </select></div>
+  <label class="hre-chk wide"><input type="checkbox" name="self_review" value="1" {{ 'checked' if not c or c.self_review }}>
+    <span data-i18n="hrm.perf.f.self_review">Employees with an account rate themselves first</span></label>
+  <details class="wide"><summary class="muted" style="min-height:40px;display:flex;align-items:center" data-i18n="hrm.perf.f.scale_labels">Rating labels (English / Arabic / Turkish)</summary>
+    {% for s in sc %}
+    <div class="hre-form">
+      <div class="field"><label for="sc{{ s.v }}en">{{ s.v }} · EN</label><input id="sc{{ s.v }}en" name="scale_{{ s.v }}_en" value="{{ s.en }}" maxlength="60"></div>
+      <div class="field"><label for="sc{{ s.v }}ar">{{ s.v }} · AR</label><input id="sc{{ s.v }}ar" name="scale_{{ s.v }}_ar" value="{{ s.ar }}" maxlength="60" dir="rtl"></div>
+      <div class="field"><label for="sc{{ s.v }}tr">{{ s.v }} · TR</label><input id="sc{{ s.v }}tr" name="scale_{{ s.v }}_tr" value="{{ s.tr }}" maxlength="60"></div>
+    </div>
+    {% endfor %}
+  </details>
+  {% if depts is defined %}
+  <div class="field"><label for="cy_dept" data-i18n="hrm.perf.f.pop_dept">Departments (none = everyone)</label>
+    <select id="cy_dept" name="dept_id" multiple>{% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if d.id in c.population.get('dept_id', []) }}>{{ m.tx(d) }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="cy_sec" data-i18n="hrm.perf.f.pop_section">Sections</label>
+    <select id="cy_sec" name="section_id" multiple>{% for d in sections %}<option value="{{ d.id }}" {{ 'selected' if d.id in c.population.get('section_id', []) }}>{{ m.tx(d) }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="cy_job" data-i18n="hrm.perf.f.pop_job">Jobs</label>
+    <select id="cy_job" name="job_id" multiple>{% for d in jobs %}<option value="{{ d.id }}" {{ 'selected' if d.id in c.population.get('job_id', []) }}>{{ m.tx(d) }}</option>{% endfor %}</select></div>
+  {% endif %}
+</div>

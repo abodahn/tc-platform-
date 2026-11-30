@@ -177,6 +177,28 @@ PROCESSES = {
 }
 
 
+# --- lane E: performance appraisal + training request (app/hrm/perf, app/hrm/learn) ---
+# p7a_appraisal — subject = the employee, one instance per review. The steps' evidence gates
+# (ratings entered, calibration note, SoD) are PRE_HOOKS in app/hrm/perf/services.py; the
+# employee's acknowledgement / appeal after sign-off is a record action, not an engine step.
+PROCESSES["p7a_appraisal"] = {"version": 1, "title": "Performance appraisal", "start": "self_review", "steps": [
+    S("self_review", "subject_employee", "manager_review", condition="perf_self_review",
+      fallback_role="hr_od", sla_hours=336),
+    S("manager_review", HM, "calibration", fallback_role="hr_od", sla_hours=336),
+    S("calibration", "role:hr_od|hr_manager", "hr_signoff", "decision", "goto:manager_review", sla_hours=168),
+    S("hr_signoff", "role:hr_manager", "end", "decision", "goto:calibration", requires_signature=True,
+      end_status="signed_off"),
+]}
+# p7a_training — subject = the training request (context employee_id). The deck's manager
+# approval, then the training department; a rejection tells the employee and ends.
+PROCESSES["p7a_training"] = {"version": 1, "title": "Training request", "start": "manager", "steps": [
+    S("manager", HM, "training", "decision", "notify_end", sla_hours=72, notify=["requester", "subject"]),
+    S("training", "role:hr_training|hr_manager", "end", "decision", "notify_end", sla_hours=72,
+      notify=["requester", "subject"], end_status="approved"),
+]}
+# --- end lane E ---
+
+
 def validate(definition):
     """List of problems (empty = valid): every target exists, every assignee /
     condition / kind is known, parallel members agree on where they go next,
