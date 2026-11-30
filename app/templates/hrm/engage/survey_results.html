@@ -30,7 +30,7 @@
     {% if a.texts %}<ul class="eng-list">{% for t in a.texts %}<li class="eng-body">{{ t }}</li>{% endfor %}</ul>
     {% else %}<p class="muted" data-i18n="hrm.eng.sv.no_text">No written answers.</p>{% endif %}
   {% else %}
-    {% set _ = charts.append({'id': 'c' ~ q.id, 'type': a.type, 'labels': a.labels, 'counts': a.counts}) %}
+    {% set _ = charts.append({'id': 'c' ~ q.id, 'type': a.type, 'labels': yes_no if a.type == 'yesno' else a.labels, 'counts': a.counts}) %}
     <div class="eng-chart"><canvas id="c{{ q.id }}" role="img" aria-label="{{ q.text }}"></canvas></div>
     <ul class="flex wrap gap" style="list-style:none;padding:0;margin:8px 0 0;font-size:14px">
       {% for l in a.labels %}<li><span {% if a.type == 'yesno' %}data-i18n="hrm.eng.sv.{{ l }}"{% endif %}>{{ l }}</span>: <b><bdi>{{ a.counts[loop.index0] }}</bdi></b></li>{% endfor %}
@@ -46,8 +46,8 @@
     <thead><tr><th data-i18n="hrm.eng.f.department">Department</th><th data-i18n="hrm.eng.f.responses">Responses</th>
       {% for item in r.questions %}{% if item.q.q_type in ('scale', 'yesno') %}<th><bdi>Q{{ loop.index }}</bdi></th>{% endif %}{% endfor %}</tr></thead>
     <tbody>
-    {% for g in r.groups %}<tr><td><b>{{ g.name }}</b></td><td><bdi>{{ g.n }}</bdi></td>
-      {% for item in r.questions %}{% if item.q.q_type in ('scale', 'yesno') %}<td><bdi>{{ g.scores[loop.index0] if g.scores[loop.index0] is not none else '—' }}{{ '%' if item.q.q_type == 'yesno' and g.scores[loop.index0] is not none }}</bdi></td>{% endif %}{% endfor %}</tr>{% endfor %}
+    {% for g in r.groups %}<tr><td><b>{{ g.name }}</b></td><td><bdi>{{ g.n }}</bdi> <span class="muted" style="font-size:13px" data-i18n="hrm.eng.f.responses">Responses</span></td>
+      {% for item in r.questions %}{% if item.q.q_type in ('scale', 'yesno') %}<td><span class="muted" style="font-size:13px">Q{{ loop.index }}:</span> <bdi>{{ g.scores[loop.index0] if g.scores[loop.index0] is not none else '—' }}{{ '%' if item.q.q_type == 'yesno' and g.scores[loop.index0] is not none }}</bdi></td>{% endif %}{% endfor %}</tr>{% endfor %}
     </tbody>
   </table></div>
   {% else %}<p class="muted" data-i18n="hrm.eng.sv.no_groups">No department is large enough to show on its own.</p>{% endif %}
@@ -61,7 +61,7 @@
     <thead><tr><th data-i18n="hrm.eng.f.employee">Employee</th>{% for item in r.questions %}<th><bdi>Q{{ loop.index }}</bdi></th>{% endfor %}</tr></thead>
     <tbody>
     {% for p in r.people %}<tr><td>{{ p.name }}</td>
-      {% for item in r.questions %}{% set v = p.answers.get(item.q.id|string) %}<td>
+      {% for item in r.questions %}{% set v = p.answers.get(item.q.id|string) %}<td><span class="muted" style="font-size:13px">Q{{ loop.index }}:</span> 
         {%- if v is none %}—{% elif item.q.q_type in ('single', 'multi') %}{% for x in (v if v is iterable and v is not string else [v]) %}{{ item.q.opt_labels[x|int] if (x|int) < item.q.opt_labels|length else x }}{{ ', ' if not loop.last }}{% endfor %}
         {%- elif item.q.q_type == 'yesno' %}<span data-i18n="hrm.eng.sv.{{ v }}">{{ v }}</span>{% else %}{{ v }}{% endif -%}</td>{% endfor %}</tr>{% endfor %}
     </tbody>
@@ -79,14 +79,12 @@
   var ink = css.getPropertyValue("--muted").trim() || "#666";
   var bar = css.getPropertyValue("--tc-red").trim() || "#b3262e";
   var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  function T(k, f) { var v = window.tcT ? window.tcT(k) : k; return v && v !== k ? v : f; }
   list.forEach(function (c) {
     var el = document.getElementById(c.id);
     if (!el) return;
-    var labels = c.type === "yesno" ? [T("hrm.eng.sv.yes", "Yes"), T("hrm.eng.sv.no", "No")] : c.labels;
     new Chart(el, {
       type: "bar",
-      data: { labels: labels, datasets: [{ data: c.counts, backgroundColor: bar, borderRadius: 4, maxBarThickness: 48 }] },
+      data: { labels: c.labels, datasets: [{ data: c.counts, backgroundColor: bar, borderRadius: 4, maxBarThickness: 48 }] },
       options: {
         indexAxis: c.type === "single" || c.type === "multi" ? "y" : "x",
         responsive: true, maintainAspectRatio: false, animation: reduce ? false : { duration: 300 },

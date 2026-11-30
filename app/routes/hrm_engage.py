@@ -527,7 +527,9 @@ def survey_results(sid):
     r = SV.results(_u(), sid, _lg())
     if not r:
         abort(404)
-    return render_template("hrm/engage/survey_results.html", r=r, s=r["survey"], active="hrm_eng_surveys_admin")
+    yes_no = [E.tx("hrm.eng.sv.yes", _lg()), E.tx("hrm.eng.sv.no", _lg())]     # chart axis labels (drawn before i18n.js)
+    return render_template("hrm/engage/survey_results.html", r=r, s=r["survey"], yes_no=yes_no,
+                           active="hrm_eng_surveys_admin")
 
 
 # ================================================================ emergency (HR)
