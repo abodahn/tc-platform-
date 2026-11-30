@@ -225,15 +225,26 @@ def hub():
             "SELECT id, process_key, current_step, created_at, subject_type, subject_id, context_json "
             "FROM hrm_wf_instances WHERE requester_user_id=? AND status='open' ORDER BY created_at DESC LIMIT 5",
             (user["id"],)).fetchall()]
+        open_steps = {}           # instance id -> its open step keys (two when a parallel group is open)
+        if mine:
+            for r in conn.execute("SELECT instance_id, step_key FROM hrm_wf_tasks WHERE status='open' AND instance_id IN "
+                                  "(%s) ORDER BY id" % ",".join("?" * len(mine)), tuple(m["id"] for m in mine)).fetchall():
+                if r["step_key"] not in open_steps.setdefault(r["instance_id"], []):
+                    open_steps[r["instance_id"]].append(r["step_key"])
     finally:
         conn.close()
     en = flowmap._en()
     from app.hrm.processes import PROCESSES
+    from app.hrm.admin.services import who
     for m in mine:
         pk = m["process_key"]
         m["title"] = PROCESSES.get(pk, {}).get("title", pk)
         m["title_key"] = next((k for k in ("hrm.proc." + pk, "hrm.wf.proc." + pk, _HRE_TITLES.get(pk)) if k and k in en), "")
         m["step_key"] = flowmap.current_step_key(pk, m["current_step"], en)
+        defs = {s["key"]: s for s in PROCESSES.get(pk, {}).get("steps", ())}
+        # "Now at: <step> · waiting for <who>" per open task, so rows stop all reading "In progress"
+        m["at"] = [{"key": flowmap.step_name_key(pk, sk, en), "en": sk.replace("_", " ").capitalize(),
+                    "who": who(defs[sk]["assignee"]) if sk in defs else []} for sk in open_steps.get(m["id"], ())]
         m["url"] = record_url(m)[0]
     procs = flowmap.visible(user)
     counts = None
@@ -306,7 +317,7 @@ def flow(code=None):
     if code in flowmap.RELATED:
         rk, rel_ep, rel_label = flowmap.RELATED[code]
         rc = flowmap.step_counts([rk]) if unscoped else None
-        related = {"ep": rel_ep, "label": rel_label, "open": sum(v[0] for v in rc.values()) if rc is not None else None}
+        related = {"ep": rel_ep, "label": rel_label, "open": rc.get((rk, None), (0, 0))[0] if rc is not None else None}
     mine = frozenset((t["process_key"], t["step_key"]) for t in wf.pending_for(user) if t["process_key"] == pk)
     return render_template(
         "hrm/flow.html", f=f, cells=flowmap.cells(f, counts, mine), phase_of=flowmap.phase_of(code),

@@ -60,7 +60,8 @@ DESKS = [
         ("payroll", "lane", ["hrm_payroll"]),
         ("scopes", "nav", ["hrm_pay_scopes"])]),
     ("hrd_hiring", "hrm.desk.hiring", [
-        ("recruit", "lane", ["hrm_rec", "hrm_rec_req", "hrm_rec_cand", "hrm_rec_pools", "hrm_rec_board",
+        # requisitions first: the Hiring desk opens on the work queue, not on the analytics overview
+        ("recruit", "lane", ["hrm_rec_req", "hrm_rec", "hrm_rec_cand", "hrm_rec_pools", "hrm_rec_board",
                              "hrm_rec_iv", "hrm_rec_off"]),
         ("onboard", "lane", ["hrm_onb", "hrm_onb_plans", "hrm_onb_ind", "hrm_onb_surveys", "hrm_onb_it"]),
         ("probation", "nav", ["prob_dashboard", "prob_cases", "prob_initiate", "prob_review", "prob_reminders",

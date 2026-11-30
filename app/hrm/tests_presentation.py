@@ -152,6 +152,13 @@ def run():
         inst("p24_job_change", status="completed", closed=now, step="end")
         inst("p24_job_change", status="cancelled", closed=now, step="end")
         inst("p24_job_change", status="completed", closed="2000-01-01 00:00:00", step="end")
+        # P2.5: one case at the parallel clearance (two open tasks, one late) + two cases with no open task yet
+        # (summing per-step task counts gives 2 here, the per-case count is 3)
+        x = inst("p25_exit", step="clearance_depts")
+        task(x, "clr_it", past, "it_manager")
+        task(x, "clr_finance", future, "finance_manager")
+        inst("p25_exit", step="confirm_lwd")
+        inst("p25_exit", step="confirm_lwd")
         c.commit()
 
         # ---- 4. counts -----------------------------------------------------------------------------
@@ -161,6 +168,11 @@ def run():
         check("counts: done in 30 days counts completed only, inside the window",
               flowmap.done_30(["p24_job_change"]) == {"p24_job_change": 1}, flowmap.done_30(["p24_job_change"]))
         check("counts: no keys, no query", flowmap.step_counts([]) == {} and flowmap.done_30([]) == {})
+        # the map's "N open" counts cases, the way "Your requests in progress" does: a case with two parallel
+        # tasks counts once, a case with no open task still counts
+        check("counts: per-case total, parallel tasks once, a case with no task still open",
+              flowmap.totals(flowmap.BY_CODE["p2-5"], sc) == {"cases": 3, "late": 1}, sc)
+        check("counts: P2.4 per-case total", flowmap.totals(flowmap.BY_CODE["p2-4"], sc) == {"cases": 3, "late": 1}, sc)
         with app.test_request_context("/hr/"):
             check("scope: a department-scoped HR manager is not unscoped", not flowmap.unscoped(U("pr.scoped")))
             check("scope: the admin is unscoped", flowmap.unscoped(U("pr.admin")))
@@ -197,6 +209,23 @@ def run():
           re.search(r'hrm\.proc\.p24_job_change">[^<]*</b>\s*<span class="hfm-tot"><bdi>3</bdi>', html) is not None)
     check("home: work areas link the desks", "/hr/d/people" in html and "/hr/perf" in html and "/hr/reports" in html)
     check("home: inbox button", "/hr/approvals" in html)
+    check("home: every process is one collapsed line, with an Expand all button",
+          'class="hfm-proc"' in html and 'class="hfm-proc" open' not in html and "hrm.flow.expand_all" in html)
+    check("home: the map comes before 'Your requests in progress' and the work areas",
+          html.index('id="map"') < html.index('id="hwaTitle"')
+          and ('id="hrhMine"' not in html or html.index('id="map"') < html.index('id="hrhMine"')))
+    check("home: an empty 'Waiting for you' is one line, not a panel",
+          'id="hrhWait"' not in html and "hrh-clear" in html)
+    check("home: step markers carry the waiting count (0 too)", '<span class="dot is-zero"><bdi>0</bdi>' in html)
+    check("home: the floating assistant is off HR pages", 'id="gmPanel"' not in html and "garamento.js" not in html)
+    m = client("pr.mgr").get("/hr/").get_data(as_text=True)
+    check("home: my open requests name the step and who it waits for",
+          'data-i18n="hrm.flow.waits_for"' in m and ('data-i18n="hrm.wf.step.p24_job_change.hr_manager"' in m
+                                                    or 'data-i18n="hrm.flow.s.p24_job_change.hr_manager"' in m),
+          m[m.find('id="hrhMine"'):][:1500])
+    r = admin.get("/hr/d/hiring")
+    check("desk: the Hiring desk opens on requisitions, not analytics",
+          r.headers.get("Location", "").rstrip("/").endswith("/requisitions"), r.headers.get("Location"))
     check("home: the old pill grid is gone", "ac-actions" not in html and 'data-i18n="hrm.hub.phase"' not in html)
     check("sidebar: quiet HR entries stay in the page for the palette / pins",
           'data-navkey="hrm_rec_req"' in html and "nav-quiet" in html)

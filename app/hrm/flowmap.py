@@ -79,20 +79,30 @@ def _keys(codes_or_keys):
 
 
 def step_counts(keys):
-    """{(process_key, step_key): (open cases, late tasks)} for the given process keys; one query."""
+    """{(process_key, step_key): (open cases, late tasks)} for the given process keys, plus one
+    {(process_key, None): (open cases, late cases)} row counted per case: a case with no open task, or with
+    two parallel tasks, counts once, the way "Your requests in progress" counts. Two queries."""
     keys = _keys(keys)
     if not keys:
         return {}
     conn = get_db()
     try:
+        now = utcnow()
+        tot = conn.execute(
+            "SELECT i.process_key, COUNT(*) AS cases, SUM(CASE WHEN EXISTS (SELECT 1 FROM hrm_wf_tasks t "
+            "WHERE t.instance_id = i.id AND t.status = 'open' AND t.due_at IS NOT NULL AND t.due_at < ?) "
+            "THEN 1 ELSE 0 END) AS late FROM hrm_wf_instances i WHERE i.status = 'open' AND i.process_key IN (%s) "
+            "GROUP BY i.process_key" % ",".join("?" * len(keys)), (now, *keys)).fetchall()
+        out = {(r["process_key"], None): (int(r["cases"] or 0), int(r["late"] or 0)) for r in tot}
         rows = conn.execute(
             "SELECT i.process_key, t.step_key, COUNT(DISTINCT t.instance_id) AS cases, "
             "SUM(CASE WHEN t.due_at IS NOT NULL AND t.due_at < ? THEN 1 ELSE 0 END) AS late "
             "FROM hrm_wf_tasks t JOIN hrm_wf_instances i ON i.id = t.instance_id "
             "WHERE t.status = 'open' AND i.status = 'open' AND i.process_key IN (%s) "
             "GROUP BY i.process_key, t.step_key" % ",".join("?" * len(keys)),
-            (utcnow(), *keys)).fetchall()
-        return {(r["process_key"], r["step_key"]): (int(r["cases"] or 0), int(r["late"] or 0)) for r in rows}
+            (now, *keys)).fetchall()
+        out.update({(r["process_key"], r["step_key"]): (int(r["cases"] or 0), int(r["late"] or 0)) for r in rows})
+        return out
     finally:
         conn.close()
 
@@ -200,11 +210,11 @@ def phase_of(code):
 
 
 def totals(flow, counts):
-    pk = flow["keys"][0]
+    """{cases, late} of one process, counted per case (step_counts' (pk, None) row); None when not counted."""
     if counts is None:
         return None
-    rows = [v for (p, _), v in counts.items() if p == pk]
-    return {"cases": sum(v[0] for v in rows), "late": sum(v[1] for v in rows)}
+    cases, late = counts.get((flow["keys"][0], None), (0, 0))
+    return {"cases": cases, "late": late}
 
 
 def lanes(user, counts, mine=frozenset(), en=None):

@@ -18,57 +18,34 @@
 {% include "hrm/engage/_widget.html" %}
 {# ---- end lane H ---- #}
 
-<div class="hrh-top">
-  <section class="panel hrh-panel" aria-labelledby="hrhWait">
-    <h2 id="hrhWait" data-i18n="hrm.flow.waiting">Waiting for you</h2>
-    {% if waiting %}
-    <ul class="hrh-rows">
-      {% for t in waiting %}{% set late = t.due_at and t.due_at < now %}
-      <li><a href="{{ t.open_url or url_for('hrm.approvals') }}">
-        <span class="hrh-main">
-          <b><span data-i18n="{{ t.title_key or (('hrm.wf.proc.' if t.process_key == 'p23a_advance' else 'hrm.proc.') ~ t.process_key) }}">{{ t.process_title }}</span>{% if t.info and t.info.emp %} · <bdi>{{ t.info.emp.name }}</bdi>{% endif %}</b>
-          <span class="muted" data-i18n="hrm.wf.step.{{ t.process_key }}.{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</span>
-        </span>
-        <span class="hrh-meta"><bdi>{{ t.created_at|lt }}</bdi>{% if late %} <span class="tag hrh-overdue" data-i18n="hrm.ap.overdue">Overdue</span>{% endif %}</span>
-      </a></li>
-      {% endfor %}
-    </ul>
-    <a class="hrh-more" href="{{ url_for('hrm.approvals') }}"><span data-i18n="hrm.flow.waiting_all">Open the full inbox</span> <bdi>({{ pending }})</bdi></a>
-    {% else %}
-    <p class="hrh-empty" data-i18n="hrm.flow.waiting_empty">Nothing is waiting for you.</p>
-    {% endif %}
-  </section>
-
-  <div class="hrh-side">
-    <section class="panel hrh-panel" aria-labelledby="hrhMine">
-      <h2 id="hrhMine" data-i18n="hrm.home.mine">Your requests in progress</h2>
-      {% if mine %}
-      <ul class="hrh-rows">
-        {% for m in mine %}
-        <li>{% if m.url %}<a href="{{ m.url }}">{% else %}<div class="hrh-row">{% endif %}
-          <span class="hrh-main">
-            <b{% if m.title_key %} data-i18n="{{ m.title_key }}"{% endif %}>{{ m.title }}</b>
-            <span class="muted"><span data-i18n="hrm.home.now_at">Now at</span>: {% if m.step_key %}<span data-i18n="{{ m.step_key }}">{{ m.current_step }}</span>{% else %}<span data-i18n="hrm.home.in_progress">In progress</span>{% endif %}</span>
-          </span>
-        {% if m.url %}</a>{% else %}</div>{% endif %}</li>
-        {% endfor %}
-      </ul>
-      {% else %}
-      <p class="hrh-empty" data-i18n="hrm.home.mine_empty">You have no requests in progress.</p>
-      {% endif %}
-    </section>
-    {% if quick %}
-    <section class="panel hrh-panel" aria-labelledby="hrhQuick">
-      <h2 id="hrhQuick" data-i18n="hrm.home.quick">Quick links</h2>
-      <div class="hrh-quick">{% for p, k, i in quick %}<a class="btn btn-ghost btn-sm" href="{{ p }}"><svg class="ico"><use href="#i-{{ i }}"></use></svg><span data-i18n="{{ k }}">{{ k }}</span></a>{% endfor %}</div>
-    </section>
-    {% endif %}
-  </div>
-</div>
+{# what waits for me comes first when there is something; otherwise one line, and the map moves up #}
+{% if waiting %}
+<section class="panel hrh-panel hrh-wait" aria-labelledby="hrhWait">
+  <h2 id="hrhWait" data-i18n="hrm.flow.waiting">Waiting for you</h2>
+  <ul class="hrh-rows">
+    {% for t in waiting %}{% set late = t.due_at and t.due_at < now %}
+    <li><a href="{{ t.open_url or url_for('hrm.approvals') }}">
+      <span class="hrh-main">
+        <b><span data-i18n="{{ t.title_key or (('hrm.wf.proc.' if t.process_key == 'p23a_advance' else 'hrm.proc.') ~ t.process_key) }}">{{ t.process_title }}</span>{% if t.info and t.info.emp %} · <bdi>{{ t.info.emp.name }}</bdi>{% endif %}</b>
+        <span class="muted" data-i18n="hrm.wf.step.{{ t.process_key }}.{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</span>
+      </span>
+      <span class="hrh-meta"><bdi>{{ t.created_at|lt }}</bdi>{% if late %} <span class="tag hrh-overdue" data-i18n="hrm.ap.overdue">Overdue</span>{% endif %}</span>
+    </a></li>
+    {% endfor %}
+  </ul>
+  <a class="hrh-more" href="{{ url_for('hrm.approvals') }}"><span data-i18n="hrm.flow.waiting_all">Open the full inbox</span> <bdi>({{ pending }})</bdi></a>
+</section>
+{% else %}
+<p class="hrh-clear"><svg class="ico" aria-hidden="true"><use href="#i-check"></use></svg><span data-i18n="hrm.flow.waiting_empty">Nothing is waiting for you.</span></p>
+{% endif %}
 
 {% if lanes %}
 <section id="map" class="hfm" aria-labelledby="hfmTitle">
-  <h2 id="hfmTitle" class="hfm-title" data-i18n="hrm.flow.map">Process map</h2>
+  <div class="hfm-titlebar">
+    <h2 id="hfmTitle" class="hfm-title" data-i18n="hrm.flow.map">Process map</h2>
+    <button type="button" class="btn btn-ghost btn-sm hfm-all" aria-pressed="false" aria-controls="map"><span class="hfm-x" data-i18n="hrm.flow.expand_all">Expand all</span><span class="hfm-c" data-i18n="hrm.flow.collapse_all">Collapse all</span></button>
+  </div>
+  {% if not scoped %}<p class="hfm-note" data-i18n="hrm.flow.dot_legend">The number in each step's circle is how many cases are waiting there; a red ring means some are late.</p>{% endif %}
   {% for ln in lanes %}
   <div class="panel hfm-lane">
     <div class="hfm-lane-head">
@@ -79,22 +56,24 @@
     <ol class="hfm-procs">
       {% for p in ln.procs %}{% set f = p.flow %}
       <li>
-        <details class="hfm-proc" open>
+        {# one line per process; the steps open on click (or "Expand all") #}
+        <details class="hfm-proc">
           <summary>
             {{ fm.code(f) }}
             <b class="hfm-name" data-i18n="hrm.proc.{{ f['keys'][0] }}">{{ f['keys'][0] }}</b>
-            {% if p.totals %}<span class="hfm-tot"><bdi>{{ p.totals.cases }}</bdi> <span data-i18n="hrm.flow.open">open</span>{% if p.totals.late %} · <span class="hfm-late"><bdi>{{ p.totals.late }}</bdi> <span data-i18n="hrm.flow.late">late</span></span>{% endif %}</span>{% endif %}
+            {% if p.totals %}<span class="hfm-tot{{ ' is-zero' if not p.totals.cases }}"><bdi>{{ p.totals.cases }}</bdi> <span data-i18n="hrm.flow.open">open</span>{% if p.totals.late %} · <span class="hfm-late"><bdi>{{ p.totals.late }}</bdi> <span data-i18n="hrm.flow.late">late</span></span>{% endif %}</span>{% endif %}
+            <span class="hfm-nsteps"><bdi>{{ p.cells|length }}</bdi> <span data-i18n="hrm.flow.n_steps">steps</span></span>
           </summary>
           <div class="hfm-body">
             <div class="hfm-head">
               <span class="hfm-trig"><span data-i18n="hrm.flow.starts">Starts when</span>: <span data-i18n="hrm.flow.trig.{{ f.code }}">…</span></span>
               <span class="hfm-links">
-                <a href="{{ url_for('hrm.flow', code=f.code) }}" data-i18n="hrm.flow.walk">Walk through</a>
-                {% if p.can_list %}<a href="{{ url_for(f.list_ep) }}" data-i18n="hrm.flow.cases">Open cases</a>{% endif %}
+                <a class="btn btn-primary btn-sm" href="{{ url_for('hrm.flow', code=f.code) }}" data-i18n="hrm.flow.walk">Walk through</a>
+                {% if p.can_list %}<a class="btn btn-ghost btn-sm" href="{{ url_for(f.list_ep) }}" data-i18n="hrm.flow.cases">Open cases</a>{% endif %}
               </span>
             </div>
             <ol class="stepper hfm-track">
-              {% for c in p.cells %}{{ fm.track_cell(c, not scoped, p.can_list) }}{% endfor %}
+              {% for c in p.cells %}{{ fm.track_cell(c, not scoped, p.can_list, loop.index) }}{% endfor %}
             </ol>
             {% if f.code == 'p2-3' and p.can_list %}<p class="hfm-rel"><a href="{{ url_for('hrm_pay.advances') }}" data-i18n="hrm.flow.related_adv">Related: salary advances</a></p>{% endif %}
             {% if f.next %}<p class="hfm-next"><span data-i18n="hrm.flow.next">Leads to</span> {% if p.next_ok %}<a href="{{ url_for('hrm.flow', code=f.next) }}">{{ f.next|upper|replace('-', '.') }}</a>{% else %}<bdi dir="ltr">{{ f.next|upper|replace('-', '.') }}</bdi>{% endif %}</p>{% endif %}
@@ -106,7 +85,41 @@
   </div>
   {% endfor %}
 </section>
-<script>(function(){try{if(!window.matchMedia('(min-width:768px)').matches){document.querySelectorAll('.hfm-proc').forEach(function(d){d.open=false;});}}catch(e){}})();</script>
+<script>(function(){try{var b=document.querySelector('.hfm-all');if(!b)return;var ds=document.querySelectorAll('.hfm-proc');
+function sync(){var all=true;ds.forEach(function(d){if(!d.open)all=false;});b.setAttribute('aria-pressed',all?'true':'false');}
+b.addEventListener('click',function(){var open=b.getAttribute('aria-pressed')!=='true';ds.forEach(function(d){d.open=open;});sync();});
+ds.forEach(function(d){d.addEventListener('toggle',sync);});}catch(e){}})();</script>
+{% endif %}
+
+{% if mine or quick %}
+<div class="hrh-top">
+  <section class="panel hrh-panel" aria-labelledby="hrhMine">
+    <h2 id="hrhMine" data-i18n="hrm.home.mine">Your requests in progress</h2>
+    {% if mine %}
+    <ul class="hrh-rows">
+      {% for m in mine %}
+      <li>{% if m.url %}<a href="{{ m.url }}">{% else %}<div class="hrh-row">{% endif %}
+        <span class="hrh-main">
+          <b{% if m.title_key %} data-i18n="{{ m.title_key }}"{% endif %}>{{ m.title }}</b>
+          <span class="muted"><span data-i18n="hrm.home.now_at">Now at</span>:
+          {%- if m.at %}{% for s in m.at %} <span{% if s.key %} data-i18n="{{ s.key }}"{% endif %}>{{ s.en }}</span>{% if s.who %} · <span data-i18n="hrm.flow.waits_for">waiting for</span> {{ fm.who(s.who) }}{% endif %}{{ ';' if not loop.last }}{% endfor %}
+          {%- elif m.step_key %} <span data-i18n="{{ m.step_key }}">{{ m.current_step }}</span>
+          {%- else %} <span data-i18n="hrm.home.in_progress">In progress</span>{% endif %}</span>
+        </span>
+      {% if m.url %}</a>{% else %}</div>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="hrh-empty" data-i18n="hrm.home.mine_empty">You have no requests in progress.</p>
+    {% endif %}
+  </section>
+  {% if quick %}
+  <section class="panel hrh-panel" aria-labelledby="hrhQuick">
+    <h2 id="hrhQuick" data-i18n="hrm.home.quick">Quick links</h2>
+    <div class="hrh-quick">{% for p, k, i in quick %}<a class="btn btn-ghost btn-sm" href="{{ p }}"><svg class="ico"><use href="#i-{{ i }}"></use></svg><span data-i18n="{{ k }}">{{ k }}</span></a>{% endfor %}</div>
+  </section>
+  {% endif %}
+</div>
 {% endif %}
 
 {% if areas %}
