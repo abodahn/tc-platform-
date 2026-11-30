@@ -41,6 +41,9 @@
           <button type="button" data-mute="1w" data-i18n="chat.mute_1w">Mute for a week</button>
           <button type="button" data-mute="always" data-i18n="chat.mute_always">Mute always</button>
           <button type="button" data-mute="off" data-i18n="chat.unmute"{{ ' hidden' if not muted }}>Unmute</button>
+          {% if t.kind == 'group' %}
+          <button type="button" class="chat-menu-leave" data-go="leave" data-i18n="chat.leave">Leave the group</button>
+          {% endif %}
         </div>
       </div>
       {% if t.kind == 'group' %}

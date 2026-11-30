@@ -28,6 +28,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -121,6 +122,11 @@ def run():
             if len(SENT) >= n:
                 return
             time.sleep(0.05)
+
+    def drain():   # pushes go out on daemon threads: let the earlier ones land before counting SENT
+        for t in threading.enumerate():
+            if t.name == "tc-chat-push":
+                t.join(5)
 
     A, B, C, D, E, M, I = (client_for(u) for u in ("alice", "bob", "carol", "dave", "erin", "mike", "ivan"))
 
@@ -764,6 +770,7 @@ def run():
         chat._VIEWING.clear()
         U16 = client_for("g16")
         bt = U16.post("/chat/start", json={"to": ["bob"]}, headers=H).get_json()["id"]
+        drain()
         n0 = len(SENT)
         up(U16, bt, "pic.jpg", JPG)
         wait_sent(n0 + 1)
@@ -798,6 +805,7 @@ def run():
     chk("react without CSRF -> 400", P18.post("/chat/t/%d/m/%d/react" % (rg, r1), json={"emoji": RXS[0]}).status_code == 400
         and not q("SELECT id FROM chat_reactions"))
     bells0 = len(q("SELECT id FROM notifications WHERE module='chat'"))
+    drain()
     sent0 = len(SENT)
     r = RX(P18, r1, RXS[0])
     chk("react: ok + the message's chips (count, mine, who)", r.status_code == 200 and r.get_json()["reactions"]
@@ -832,6 +840,10 @@ def run():
         and rx0 == q("SELECT MAX(id) AS m FROM chat_reactions")[0]["m"], j)
     j = P17.get("/chat/t/%d/poll?after=%d&v=0&rx=%d" % (rg, gone_id, rx0)).get_json()
     chk("poll(rx=newest): nothing to deliver", j.get("reactions") == {} and j.get("rx") == rx0, j)
+    for bad in ("\u00b2", "1\u00b2", "\u0663", "9" * 30, "9" * 5000, "-1", " 1"):
+        codes = (P17.get("/chat/t/%d/poll" % rg, query_string={"after": bad, "rx": bad, "v": "0"}).status_code,
+                 P17.get("/chat/t/%d/older" % rg, query_string={"before": bad}).status_code)
+        chk("poll / older with id %r: 200, not 500" % bad[:12], codes == (200, 200), codes)
     chk("poll without rx (an old page): no reaction work", "reactions" not in
         P17.get("/chat/t/%d/poll?after=%d&v=0" % (rg, gone_id)).get_json())
     RX(P19, r1, RXS[0])
@@ -881,9 +893,10 @@ def run():
     finally:
         c.close()
     chat._VIEWING.clear()
+    drain()
     n0, s0 = B.get("/chat/unread").get_json()["n"], len(SENT)
     P17.post("/chat/t/%d/send" % rg, json={"body": "muted?"}, headers=H)
-    time.sleep(0.3)
+    drain()
     chk("muted: no bell row", not q("SELECT id FROM notifications WHERE module='chat' AND target_user='bob'"))
     chk("muted: no push", not [x for x in SENT[s0:] if x[1].get("tag") == "tc-chat-%d" % rg])
     chk("... the others still get theirs", q("SELECT id FROM notifications WHERE module='chat' AND target_user='g18'"))
@@ -923,6 +936,7 @@ def run():
     finally:
         c.close()
     chat._VIEWING.clear()
+    drain()
     s0 = len(SENT)
     r = P17.post("/chat/t/%d/send" % rg, headers=H, json={"body": "@Bob Test please check line 4",
                  "mentions": ["bob", "g18", "carol", "nobody", 5, None, {"x": 1}, "g17", "zed", "bob"]})
@@ -937,6 +951,15 @@ def run():
         bell == [{"title": "G17 Test mentioned you", "message": "New message"}], bell)
     chk("... g18 (not mentioned) gets the normal bell title",
         [b["title"] for b in q("SELECT title FROM notifications WHERE module='chat' AND target_user='g18'")] == ["Message from G17 Test"])
+    MU(B, "off")
+    P18.post("/chat/t/%d/send" % rg, json={"body": "ok"}, headers=H)
+    bell = sorted(b["title"] for b in q("SELECT title FROM notifications WHERE module='chat' AND target_user='bob'"))
+    chk("a plain message after a mention does not replace the mention in the bell",
+        bell == ["G17 Test mentioned you", "Message from G18 Test"], bell)
+    B.get("/chat/t/%d" % rg)
+    chk("opening the chat clears both bell rows", not q("SELECT id FROM notifications WHERE module='chat' AND target_user='bob'"))
+    chat._VIEWING.clear()
+    MU(B, "always")
     if have_push:
         wait_sent(s0 + 1)
         hit = [x[1] for x in SENT[s0:] if x[0].endswith("/bob") and x[1].get("tag") == "tc-chat-%d" % rg]

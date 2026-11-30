@@ -800,8 +800,8 @@ def _bell_key(tid):
 
 def _bell_clear(conn, username, tid):
     # deleted, not marked read: chat rows must not pile up in the shared notifications table
-    conn.execute("DELETE FROM notifications WHERE module='chat' AND target_user=? AND ext_key=?",
-                 (username, _bell_key(tid)))
+    conn.execute("DELETE FROM notifications WHERE module='chat' AND target_user=? AND ext_key IN (?,?)",
+                 (username, _bell_key(tid), _bell_key(tid) + ":m"))
 
 
 def _notify(conn, thread, me, kind, body, ref_label, ref_kind=None, mentions=()):
@@ -829,14 +829,17 @@ def _notify(conn, thread, me, kind, body, ref_label, ref_kind=None, mentions=())
             msg = preview(kind, "", ref_label, lang)
         else:
             msg = _TEXT["new_msg"][lang]
-        # one row per thread: the old one goes, the new one sits on top.
+        # one row per thread: the old one goes, the new one sits on top. A mention has its own
+        # row (key + ':m') that a later plain message does not replace; a newer mention replaces both.
         # push_claim set: the generic push dispatcher skips it (the chat push below covers it);
         # alerted=1: never mailed / webhooked to the ops alert channel
-        conn.execute("DELETE FROM notifications WHERE module='chat' AND target_user=? AND ext_key=?", (u, key))
+        mk = u in ment
+        conn.execute("DELETE FROM notifications WHERE module='chat' AND target_user=? AND ext_key IN (?,?)",
+                     (u, key, key + ":m" if mk else key))
         conn.execute("INSERT INTO notifications (severity, module, title, message, target_user, link, "
                      "created_at, ext_key, push_claim, alerted) VALUES (?,?,?,?,?,?,?,?,?,1)",
-                     ("info", "chat", _TEXT["mention" if u in ment else "bell_title"][lang] % who,
-                      msg, u, link, now, key, "chat"))
+                     ("info", "chat", _TEXT["mention" if mk else "bell_title"][lang] % who,
+                      msg, u, link, now, key + ":m" if mk else key, "chat"))
     return {"tid": thread["id"], "to": [u for u, _l in away], "sender": me,
             "mentioned": [u for u, _l in away if u in ment],
             "title": thread.get("title"), "kind": kind, "body": body, "ref_label": ref_label,

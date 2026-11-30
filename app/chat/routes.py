@@ -85,6 +85,8 @@ def thread(tid):
         except ChatError:
             abort(404)
         chat.opened(conn, t, me)
+        # the cursor before the chips: a reaction made while the page renders comes again by poll, never lost
+        rx = chat.rx_now(conn, tid)
         first = chat.page(conn, t, user["username"])
         view = next((x for x in chat.inbox(conn, user["username"], 300) if x["id"] == tid), None)
         others = (view or {}).get("others") or []
@@ -92,7 +94,6 @@ def thread(tid):
         # call buttons only when everyone else here can take a call (else /calls/start says unknown_user)
         can_call = _calls_ok(user) and 0 < len(names) <= 3 and _callable(conn, names)
         reads = chat.reads(conn, tid, user["username"])
-        rx = chat.rx_now(conn, tid)
     finally:
         conn.close()
     from datetime import timedelta
@@ -123,6 +124,12 @@ def start():
     return jsonify(ok=True, id=t["id"], url="/chat/t/%d" % t["id"])
 
 
+def _id_arg(s):
+    """A message / reaction id from the query string, else None. ASCII digits only
+    (str.isdigit() takes '²', which int() refuses) and short enough for a 64-bit column."""
+    return int(s) if s.isascii() and s.isdigit() and len(s) < 16 else None
+
+
 @bp.route("/t/<int:tid>/poll")
 @login_required
 def poll(tid):
@@ -131,9 +138,8 @@ def poll(tid):
     conn = get_db()
     try:
         t, me = chat.thread_for_member(conn, tid, _me())
-        out = chat.poll(conn, t, me, int(after) if after.isdigit() else 0,
-                        visible=request.args.get("v") == "1",
-                        rx=int(rx) if rx.isdigit() and len(rx) < 16 else None)
+        out = chat.poll(conn, t, me, _id_arg(after) or 0,
+                        visible=request.args.get("v") == "1", rx=_id_arg(rx))
     finally:
         conn.close()
     return jsonify(ok=True, **out)
@@ -146,7 +152,7 @@ def older(tid):
     conn = get_db()
     try:
         t, _m = chat.thread_for_member(conn, tid, _me())
-        out = chat.page(conn, t, _me(), int(before) if before.isdigit() else None)
+        out = chat.page(conn, t, _me(), _id_arg(before))
     finally:
         conn.close()
     return jsonify(ok=True, **out)
