@@ -6301,5 +6301,21 @@
   "mf.fc_make": "Arıza kodu yap",
   "mf.fc_terminal": "TC Terminal arıza no.",
   "mf.fc_terminal_note": "TC Terminal'de bu numaralı arıza, kaydını bu kodla açar.",
-  "mf.err_terminal_taken": "TC Terminal arıza no. başka bir kodda kullanılmayan bir sayı olmalı."
+  "mf.err_terminal_taken": "TC Terminal arıza no. başka bir kodda kullanılmayan bir sayı olmalı.",
+  "mf.ins_since": "Şu tarihten beri eski kayıtları da içerir",
+  "mf.old_cat": "eski kategori",
+  "mf.est": "tahmini",
+  "mf.tech_est_note": "≈ tahmini: süresi kaydedilmemiş eski talepler, onarım başlangıcından bitişine (en çok 12 saat), atanan teknisyene yazılır. Şefin eklediği süre kayıtlı süre sayılır.",
+  "mf.log_time": "Teknisyen süresi gir",
+  "mf.minutes": "Dakika",
+  "mf.day": "Gün",
+  "mf.save_time": "Süreyi kaydet",
+  "mf.time_added": "Elle girilen süre",
+  "mf.delete": "Sil",
+  "mf.err_bad_minutes": "Dakika 1 ile 720 arasında olmalı.",
+  "mf.err_bad_date": "Son bir yıldan bir gün seçin, ileri tarih olmaz.",
+  "mf.err_bad_technician": "Listeden bir teknisyen seçin.",
+  "mf.err_not_yours": "Bu süreyi sadece ekleyen kişi silebilir.",
+  "mf.err_bad_ticket_id": "Bu iş bulunamadı.",
+  "mf.err_ticket_not_found": "Bu iş bulunamadı."
 }

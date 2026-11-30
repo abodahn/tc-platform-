@@ -19,6 +19,7 @@ from app.maintenance import machine_screen as ms
 from app.maintenance import services as svc
 from app.maintenance.services import _parse_dt
 from app.services.reports import _cell
+from app.timefmt import now_local
 from app.routes.maintenance import bp, _can, _can_test, _lang, _u, _require, _require_any, flash
 
 PARTS_WAIT = ("spare_required", "waiting_stock", "waiting_approval", "approved_issue", "parts_issued")
@@ -155,6 +156,7 @@ def machine_screen(key):
         perms = {
             "report": _can("maint_ticket_create"), "tech": _can("maint_technician"),
             "close": _can("maint_manage"),
+            "time": _can("maint_manage"),     # a supervisor types a technician's time (no phone)
             "move": _can("maint_ticket_create") or _can("maint_technician") or _can("maint_manage"),
             "test": bool(t) and (bool(t.get("requester_user_id") and t["requester_user_id"] == u.get("id"))
                                  or (_can_test() and not fixer)),
@@ -198,6 +200,8 @@ def machine_screen(key):
             "SELECT username, full_name FROM users WHERE username IN (%s)" % ",".join(
                 "?" * max(1, len(snap["sessions"]))),
             tuple(s["username"] for s in snap["sessions"]) or ("",)).fetchall()}
+        techs = ms.technicians(conn) if perms["time"] and t else []
+        manual = ms.manual_entries(conn, t["id"]) if perms["time"] and t else []
     finally:
         conn.close()
     workers = [dict(s, name=names.get(s["username"]) or s["username"], secs=_secs(s["started_at"]))
@@ -207,6 +211,7 @@ def machine_screen(key):
         mine=dict(mine, secs=_secs(mine["started_at"])) if mine else None, workers=workers,
         elapsed_secs=_secs(t["created_at"]) if t else 0, tiles=tiles, causes=causes, compat=compat,
         places=places, emoji=_emoji(snap["machine"]["type"]), stages=ms.STAGES, tx=_tr(),
+        techs=techs, manual=manual, me=u.get("id"), today=now_local().strftime("%Y-%m-%d"), max_min=ms.MANUAL_MAX_MIN,
         back_parent=url_for("maintenance.machine_profile", mid=snap["machine"]["id"]),
         active="maint_floor")
 
@@ -303,6 +308,24 @@ def machine_close(key):
         return _reply(m["code"], False, "wrong_machine", 404)
     ok, err = ms.close(t["id"], _u(), request.remote_addr)
     return _reply(m["code"], ok, err)
+
+
+@bp.route("/m/<path:key>/time", methods=["POST"])
+@login_required
+def machine_time(key):
+    """Manual technician time: action=add (technician, minutes, day, note) | delete (labour_id)."""
+    _require("maint_manage")
+    m = _machine(key)
+    f = request.form
+    t = _ticket_on(m, f.get("ticket_id"))
+    if not t:
+        return _reply(m["code"], False, "wrong_machine", 404)
+    if f.get("action") == "delete":
+        ok, err = ms.delete_manual_time(f.get("labour_id"), t["id"], _u(), request.remote_addr)
+        return _reply(m["code"], ok, err, None if ok else (403 if err == "not_yours" else 404))
+    lid, err = ms.add_manual_time(t["id"], f.get("tech_id"), f.get("minutes"), f.get("day"), f.get("note"),
+                                  _u(), request.remote_addr)
+    return _reply(m["code"], bool(lid), err)
 
 
 @bp.route("/m/<path:key>/move", methods=["POST"])
@@ -475,8 +498,8 @@ def insights():
             rows = ms.tech_time(conn, f)
         if request.args.get("export") == "csv":
             cols = {"parts": ["code", "name", "uom", "qty", "tickets", "machines"] + (["value"] if money else []),
-                    "faults": ["code", "label", "category", "n", "machines", "stopped", "labour_min"],
-                    "tech": ["name", "username", "tickets", "minutes", "avg_min"]}[tab]
+                    "faults": ["code", "label", "category", "old", "n", "machines", "stopped", "labour_min"],
+                    "tech": ["name", "username", "tickets", "minutes", "est_min", "est_tickets", "avg_min"]}[tab]
             buf = io.StringIO()
             w = csv.writer(buf)
             w.writerow(cols)
@@ -488,9 +511,11 @@ def insights():
             f"SELECT DISTINCT {src} v FROM {tbl} WHERE {src} IS NOT NULL AND {src}<>'' ORDER BY {src} LIMIT 400"
         ).fetchall()] for col, src, tbl in (("type", "type", "mnt_machines"), ("area", "area", "mnt_tickets"),
                                              ("line_no", "line_no", "mnt_tickets"))}
+        since = ms.history_since(conn)
     finally:
         conn.close()
     return render_template("maintenance/insights.html", tab=tab, rows=rows, f=f, money=money, opts=opts,
+                           since=since,
                            kept={k: v for k, v in f.items() if v},
                            can_codes=_can("maint_manage") or _can("maint_admin"), active="maint_insights")
 

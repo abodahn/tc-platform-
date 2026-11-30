@@ -48,6 +48,7 @@
     </div>
   </form>
   <div class="muted mt-2" style="font-size:12.5px" data-i18n="mf.ins_note">Line and area are where the machine stood when it broke.</div>
+  {% if since %}<div class="mt-2" style="font-size:12.5px;font-weight:700">📜 <span data-i18n="mf.ins_since">Includes older records since</span> <bdi>{{ since|lt(10) }}</bdi></div>{% endif %}
 </div></div>
 
 <div class="panel mt-4"><div class="panel-pad">
@@ -70,7 +71,7 @@
     <th data-i18n="mf.fault">Fault</th><th data-i18n="mf.times">Times</th><th data-i18n="mf.machines">Machines</th>
     <th data-i18n="mf.stopped_n">Stopped</th><th data-i18n="mf.labour">Hands-on min</th></tr></thead><tbody>
   {% for r in rows %}<tr>
-    <td><b>{{ r.icon }} {% if r.fault_code_id %}{{ r.label }}{% else %}{{ r.label|mhuman }}{% endif %}</b><div class="ins-bar"><i style="width:{{ (100 * r.n / top)|round(1) if top else 0 }}%"></i></div></td>
+    <td><b>{{ r.icon }} {% if r.fault_code_id %}{{ r.label }}{% else %}{{ r.label|mhuman }}{% endif %}</b>{% if r.old %} <span class="badge b-low" data-i18n="mf.old_cat">old category</span>{% endif %}<div class="ins-bar"><i style="width:{{ (100 * r.n / top)|round(1) if top else 0 }}%"></i></div></td>
     <td class="ins-n">× {{ r.n }}</td>
     <td class="ins-n"><span class="ins-l" data-i18n="mf.machines">Machines</span> {{ r.machines }}</td>
     <td class="ins-n"><span class="ins-l" data-i18n="mf.stopped_n">Stopped</span> {{ r.stopped }}</td>
@@ -83,10 +84,12 @@
   {% for r in rows %}<tr>
     <td><b>{{ r.name }}</b><div class="ins-bar"><i style="width:{{ (100 * r.minutes / top)|round(1) if top else 0 }}%"></i></div></td>
     <td class="ins-n"><span class="ins-l" data-i18n="mf.tickets">Tickets</span> {{ r.tickets }}</td>
-    <td class="ins-n"><span class="ins-l" data-i18n="mf.labour">Hands-on min</span> {{ r.minutes }}</td>
+    <td class="ins-n"><span class="ins-l" data-i18n="mf.labour">Hands-on min</span> {{ r.minutes }}{% if r.est_min %}
+      <div><span class="badge b-warning">≈ <span data-i18n="mf.est">estimated</span> {{ r.est_min }} · {{ r.est_tickets }} <span data-i18n="mf.tickets">Tickets</span></span></div>{% endif %}</td>
     <td class="ins-n"><span class="ins-l" data-i18n="mf.avg">Average per ticket</span> {{ r.avg_min }}</td>
   </tr>{% endfor %}</tbody></table>
   <div class="muted mt-2" style="font-size:12.5px" data-i18n="mf.tech_note">Closed and repaired tickets only, from the start / pause taps on the machine screen.</div>
+  <div class="muted mt-2" style="font-size:12.5px" data-i18n="mf.tech_est_note">≈ estimated: older tickets with no recorded time, from repair start to repair done (12 hours at most), counted for the assigned technician. Time added by a supervisor counts as recorded time.</div>
 {% endif %}
 </div></div>
 {% endblock %}

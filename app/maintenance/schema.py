@@ -413,6 +413,11 @@ _MIGRATIONS = [
     # TC Terminal fault type (Egemen ArizaTipiId, as text) a symptom code stands for:
     # machine_events sets mnt_tickets.fault_code_id from it.
     ("mnt_fault_codes", "ext_key", "ALTER TABLE mnt_fault_codes ADD COLUMN ext_key TEXT"),
+    # Technician time typed by a supervisor (no phone at the machine): source='manual',
+    # added_by = the user who typed it (only he may delete it). NULL source = start/pause taps.
+    ("mnt_labour", "source", "ALTER TABLE mnt_labour ADD COLUMN source TEXT"),
+    ("mnt_labour", "note", "ALTER TABLE mnt_labour ADD COLUMN note TEXT"),
+    ("mnt_labour", "added_by", "ALTER TABLE mnt_labour ADD COLUMN added_by INTEGER"),
 ]
 
 

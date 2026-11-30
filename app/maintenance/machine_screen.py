@@ -637,18 +637,33 @@ def _where(f, date_col):
     return "".join(" AND " + s for s in sql), args
 
 
+def history_since(conn):
+    """The oldest ticket date: the reports read every older record, not only the screen's."""
+    r = conn.execute("SELECT MIN(created_at) d FROM mnt_tickets WHERE is_active=1").fetchone()
+    return r["d"] if r else None
+
+
 def top_parts(conn, f, limit=50, money=False):
-    """Most replaced parts, net of returns. value only when money=True."""
-    w, args = _where(f, "mv.created_at")
+    """Most replaced parts, net of returns. value only when money=True.
+    Every spare movement is history already: services.issue_parts (the old ticket flow and
+    the screen's) writes ticket_id + machine_id; a movement booked to a machine with no
+    ticket counts too, placed where that machine stands now."""
+    w, args = _where(f, "t.created_at")
     rows = conn.execute(
-        "SELECT s.id spare_id, s.code, s.name, s.uom, -SUM(mv.qty) qty, "
-        "-SUM(mv.qty*COALESCE(mv.unit_cost, s.avg_cost, 0)) value, "
-        "COUNT(DISTINCT mv.ticket_id) tickets, COUNT(DISTINCT t.machine_id) machines "
-        "FROM mnt_stock_movements mv JOIN mnt_tickets t ON t.id=mv.ticket_id "
-        "JOIN mnt_machines m ON m.id=t.machine_id JOIN mnt_spare_parts s ON s.id=mv.spare_id "
-        "WHERE mv.type IN ('issue','return') AND mv.ticket_id IS NOT NULL" + w +
-        " GROUP BY s.id, s.code, s.name, s.uom HAVING -SUM(mv.qty) > 0 "
-        "ORDER BY -SUM(mv.qty) DESC, s.code LIMIT ?", (*args, int(limit))).fetchall()
+        "SELECT s.id spare_id, s.code, s.name, s.uom, -SUM(t.qty) qty, "
+        "-SUM(t.qty*COALESCE(t.unit_cost, s.avg_cost, 0)) value, "
+        "COUNT(DISTINCT t.ticket_id) tickets, COUNT(DISTINCT t.machine_id) machines "
+        "FROM (SELECT mv.spare_id, mv.qty, mv.unit_cost, mv.ticket_id, mv.created_at, "
+        "COALESCE(tk.machine_id, mv.machine_id) machine_id, "
+        "CASE WHEN tk.id IS NULL THEN mm.area ELSE tk.area END area, "
+        "CASE WHEN tk.id IS NULL THEN mm.line_no ELSE tk.line_no END line_no "
+        "FROM mnt_stock_movements mv LEFT JOIN mnt_tickets tk ON tk.id=mv.ticket_id "
+        "LEFT JOIN mnt_machines mm ON mm.id=mv.machine_id "
+        "WHERE mv.type IN ('issue','return') AND (mv.ticket_id IS NOT NULL OR mv.machine_id IS NOT NULL)) t "
+        "JOIN mnt_machines m ON m.id=t.machine_id JOIN mnt_spare_parts s ON s.id=t.spare_id "
+        "WHERE 1=1" + w +
+        " GROUP BY s.id, s.code, s.name, s.uom HAVING -SUM(t.qty) > 0 "
+        "ORDER BY -SUM(t.qty) DESC, s.code LIMIT ?", (*args, int(limit))).fetchall()
     out = []
     for r in rows:
         d = dict(r)
@@ -677,7 +692,8 @@ def top_faults(conn, f, limit=50, lang="en"):
     out = []
     for r in rows:
         fc = codes.get(r["fault_code_id"])
-        out.append({"fault_code_id": r["fault_code_id"], "category": r["cat"],
+        # old = a ticket from before fault codes (or TC Terminal): grouped by its old category
+        out.append({"fault_code_id": r["fault_code_id"], "category": r["cat"], "old": 0 if fc else 1,
                     "code": fc["code"] if fc else None, "icon": fc["icon"] if fc else "",
                     "label": _name(fc, lang) if fc else (r["cat"] or "other"),
                     "n": r["n"], "machines": r["machines"], "stopped": r["stopped"] or 0,
@@ -686,22 +702,140 @@ def top_faults(conn, f, limit=50, lang="en"):
 
 
 def tech_time(conn, f, limit=200):
-    """Per technician over resolved/closed tickets: tickets, hands-on minutes, average (MTTR)."""
+    """Per technician over resolved/closed tickets: tickets, hands-on minutes, average (MTTR).
+    Minutes = mnt_labour (screen taps + manual entries). An older ticket with NO mnt_labour
+    row at all adds an estimate (est_min): repair start -> repair done, max STALE_HOURS,
+    credited to its assigned technician. A ticket is never counted both ways."""
     w, args = _where(f, "l.started_at")
-    rows = conn.execute(
-        "SELECT l.user_id, MAX(l.username) username, COUNT(DISTINCT l.ticket_id) tickets, "
-        "COALESCE(SUM(l.minutes),0) minutes "
-        "FROM mnt_labour l JOIN mnt_tickets t ON t.id=l.ticket_id "
-        "LEFT JOIN mnt_machines m ON m.id=t.machine_id "
-        "WHERE l.ended_at IS NOT NULL AND t.status IN ('resolved','closed')" + w +
-        " GROUP BY l.user_id ORDER BY COALESCE(SUM(l.minutes),0) DESC LIMIT ?",
-        (*args, int(limit))).fetchall()
-    names = {r["id"]: r["full_name"] for r in conn.execute("SELECT id, full_name FROM users").fetchall()}
-    return [{"user_id": r["user_id"], "username": r["username"],
-             "name": names.get(r["user_id"]) or r["username"], "tickets": r["tickets"],
-             "minutes": r["minutes"],
-             "avg_min": round(r["minutes"] / r["tickets"], 1) if r["tickets"] else 0}
-            for r in rows]
+    users = conn.execute("SELECT id, username, full_name FROM users").fetchall()
+    names = {r["id"]: r["full_name"] for r in users}
+    out = {}
+    for r in conn.execute(
+            "SELECT l.user_id, MAX(l.username) username, COUNT(DISTINCT l.ticket_id) tickets, "
+            "COALESCE(SUM(l.minutes),0) minutes "
+            "FROM mnt_labour l JOIN mnt_tickets t ON t.id=l.ticket_id "
+            "LEFT JOIN mnt_machines m ON m.id=t.machine_id "
+            "WHERE l.ended_at IS NOT NULL AND t.status IN ('resolved','closed')" + w +
+            " GROUP BY l.user_id", tuple(args)).fetchall():
+        out[r["user_id"]] = {"user_id": r["user_id"], "username": r["username"],
+                             "name": names.get(r["user_id"]) or r["username"], "tickets": r["tickets"],
+                             "minutes": r["minutes"], "est_min": 0, "est_tickets": 0}
+    # assigned_to holds a full name or a username (review_assign / start_work): match a unique one
+    by_name = {}
+    for u in users:
+        by_name.setdefault((u["username"] or "").strip().lower(), []).append(u)
+        if (u["full_name"] or "").strip().lower() != (u["username"] or "").strip().lower():
+            by_name.setdefault((u["full_name"] or "").strip().lower(), []).append(u)
+    w, args = _where(f, "t.repair_started_at")
+    for t in conn.execute(
+            "SELECT t.assigned_to, t.repair_started_at, t.repair_done_at FROM mnt_tickets t "
+            "LEFT JOIN mnt_machines m ON m.id=t.machine_id "
+            "WHERE t.is_active=1 AND t.status IN ('resolved','closed') AND t.assigned_to IS NOT NULL "
+            "AND t.assigned_to<>'' AND t.repair_started_at IS NOT NULL AND t.repair_done_at IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM mnt_labour l WHERE l.ticket_id=t.id)" + w, tuple(args)).fetchall():
+        mins = min(_mins(t["repair_started_at"], t["repair_done_at"]), STALE_HOURS * 60)
+        if mins <= 0:
+            continue
+        who = t["assigned_to"].strip()
+        hit = by_name.get(who.lower(), [])
+        u = hit[0] if len(hit) == 1 else None
+        key = u["id"] if u else "name:" + who.lower()
+        d = out.setdefault(key, {"user_id": u["id"] if u else None, "username": u["username"] if u else None,
+                                 "name": (u["full_name"] or u["username"]) if u else who,
+                                 "tickets": 0, "minutes": 0, "est_min": 0, "est_tickets": 0})
+        d["tickets"] += 1
+        d["minutes"] += mins
+        d["est_min"] += mins
+        d["est_tickets"] += 1
+    rows = sorted(out.values(), key=lambda d: (-d["minutes"], (d["name"] or "").lower()))[:int(limit)]
+    for d in rows:
+        d["avg_min"] = round(d["minutes"] / d["tickets"], 1) if d["tickets"] else 0
+    return rows
+
+
+# --------------------------------------------------------------------------
+# technician time typed by a supervisor (the technician has no phone at the machine)
+# --------------------------------------------------------------------------
+MANUAL_MAX_MIN = 720
+
+
+def technicians(conn):
+    """Active users who hold maint_technician by their role or an extra grant (not via '*')."""
+    from app.security import user_permissions
+    return [{"id": r["id"], "username": r["username"], "name": r["full_name"] or r["username"]}
+            for r in conn.execute("SELECT id, username, full_name, role, extra_perms FROM users "
+                                  "WHERE is_active=1 ORDER BY full_name, username").fetchall()
+            if "maint_technician" in user_permissions(dict(r))]
+
+
+def manual_entries(conn, ticket_id):
+    return [dict(r) for r in conn.execute(
+        "SELECT l.id, l.user_id, l.username, l.started_at, l.minutes, l.note, l.added_by, u.full_name "
+        "FROM mnt_labour l LEFT JOIN users u ON u.id=l.user_id "
+        "WHERE l.ticket_id=? AND l.source='manual' ORDER BY l.started_at DESC, l.id DESC",
+        (ticket_id,)).fetchall()]
+
+
+def add_manual_time(ticket_id, tech_id, minutes, day, note, user, ip=None):
+    """-> (labour_id, err). Minutes 1..720 on a day from a year ago to today (Cairo may be
+    a day ahead of UTC); counted in the ticket's labour_min and in tech_time."""
+    if (tid := _as_ticket_id(ticket_id)) is None or not (user or {}).get("id"):
+        return None, "bad_ticket_id"
+    try:
+        mins = int(str(minutes).strip())
+    except (TypeError, ValueError):
+        return None, "bad_minutes"
+    if not 1 <= mins <= MANUAL_MAX_MIN:
+        return None, "bad_minutes"
+    try:
+        d = datetime.strptime(str(day or "").strip(), "%Y-%m-%d")
+    except ValueError:
+        return None, "bad_date"
+    today = datetime.now(timezone.utc).replace(tzinfo=None)
+    if not today - timedelta(days=366) <= d <= today + timedelta(days=1):
+        return None, "bad_date"
+    conn = get_db()
+    try:
+        t = _ticket(conn, tid)
+        if not t or not t["is_active"]:
+            return None, "ticket_not_found"
+        tech = next((x for x in technicians(conn) if x["id"] == _as_ticket_id(tech_id)), None)
+        if not tech:
+            return None, "bad_technician"
+        start = d.strftime(_TS)
+        cur = conn.execute(
+            "INSERT INTO mnt_labour (ticket_id,user_id,username,started_at,ended_at,minutes,end_reason,"
+            "source,note,added_by,created_at) VALUES (?,?,?,?,?,?,'manual','manual',?,?,?)",
+            (tid, tech["id"], tech["username"], start, (d + timedelta(minutes=mins)).strftime(_TS), mins,
+             (note or "").strip()[:300] or None, user["id"], _now()))
+        conn.execute("UPDATE mnt_tickets SET labour_min=? WHERE id=?", (_labour_total(conn, tid), tid))
+        svc.audit(conn, user, "labour_manual_add", "ticket", tid, None,
+                  "%s %d min %s" % (tech["username"], mins, d.strftime("%Y-%m-%d")), ip=ip)
+        conn.commit()
+        return cur.lastrowid, ""
+    finally:
+        conn.close()
+
+
+def delete_manual_time(labour_id, ticket_id, user, ip=None):
+    """Only the user who typed a manual entry may delete it. -> (ok, err)"""
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT * FROM mnt_labour WHERE id=? AND ticket_id=? AND source='manual'",
+                         (_as_ticket_id(labour_id), _as_ticket_id(ticket_id))).fetchone()
+        if not r:
+            return False, "not_found"
+        if r["added_by"] != (user or {}).get("id"):
+            return False, "not_yours"
+        conn.execute("DELETE FROM mnt_labour WHERE id=?", (r["id"],))
+        conn.execute("UPDATE mnt_tickets SET labour_min=? WHERE id=?",
+                     (_labour_total(conn, r["ticket_id"]), r["ticket_id"]))
+        svc.audit(conn, user, "labour_manual_delete", "ticket", r["ticket_id"],
+                  "%s %s min" % (r["username"], r["minutes"]), None, ip=ip)
+        conn.commit()
+        return True, ""
+    finally:
+        conn.close()
 
 
 # --------------------------------------------------------------------------

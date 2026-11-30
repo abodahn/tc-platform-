@@ -6301,5 +6301,21 @@
   "mf.fc_make": "Make this a fault code",
   "mf.fc_terminal": "TC Terminal fault no.",
   "mf.fc_terminal_note": "A fault with this number on the TC Terminal opens its ticket with this code.",
-  "mf.err_terminal_taken": "TC Terminal fault no. must be a number not used by another code."
+  "mf.err_terminal_taken": "TC Terminal fault no. must be a number not used by another code.",
+  "mf.ins_since": "Includes older records since",
+  "mf.old_cat": "old category",
+  "mf.est": "estimated",
+  "mf.tech_est_note": "≈ estimated: older tickets with no recorded time, from repair start to repair done (12 hours at most), counted for the assigned technician. Time added by a supervisor counts as recorded time.",
+  "mf.log_time": "Record technician time",
+  "mf.minutes": "Minutes",
+  "mf.day": "Day",
+  "mf.save_time": "Save time",
+  "mf.time_added": "Time added by hand",
+  "mf.delete": "Delete",
+  "mf.err_bad_minutes": "Minutes must be from 1 to 720.",
+  "mf.err_bad_date": "Choose a day from the last year, not in the future.",
+  "mf.err_bad_technician": "Choose a technician from the list.",
+  "mf.err_not_yours": "Only the person who added this time can delete it.",
+  "mf.err_bad_ticket_id": "This job was not found.",
+  "mf.err_ticket_not_found": "This job was not found."
 }
