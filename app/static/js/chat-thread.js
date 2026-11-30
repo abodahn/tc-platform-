@@ -217,6 +217,7 @@
         + (s.seen.length ? ": " + joinNames(s.seen.map(function (u) { return (reads[u] && reads[u][2]) || names[u] || u; })) : "");
     });
   }
+  document.addEventListener("tc:i18n", paintTicks);   // first paint may beat the dictionary: redo the seen line
   function msgNode(m, prev) {
     if (m.kind === "system") return sysNode(m);
     var row = el("div", "chat-msg " + (m.mine ? "mine" : "theirs") + (m.deleted ? " is-deleted" : ""));

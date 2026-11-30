@@ -81,6 +81,7 @@
     document.documentElement.dir = RTL.has(lang) ? "rtl" : "ltr";
     await loadDict(lang);
     applyI18n();
+    document.dispatchEvent(new CustomEvent("tc:i18n"));   // JS-drawn text can redraw in the new language
     document.querySelectorAll("[data-lang-btn]").forEach(b =>
       b.classList.toggle("on", b.getAttribute("data-lang-btn") === lang));
     if (persist && cfg.authed) {
