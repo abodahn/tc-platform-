@@ -1,0 +1,1037 @@
+"""HR lane G — employee-relations cases with due process (ported from the HR package's
+employee_relations service, rebuilt on the platform's workflow engine).
+
+  case types   grievance / disciplinary / investigation / general (an appeal lives on its case)
+  workflow     p8_er_case:   investigate (ER) -> decide (HR Manager); send back = more investigation
+               p8_er_appeal: appeal_review (HR Manager or Factory Manager, never anyone who touched the case)
+  due process  notified (allegation, response window, hearing) -> responded (statement / refused /
+               no-show) -> hearing -> decision -> acknowledged. No decision against the worker before
+               they were told and heard; the investigator is not the judge (written waiver, disclosed
+               in the letter); the appeal is heard by someone uninvolved (no waiver).
+  sanctions    the Egyptian labour-law ladder is a hrm_settings list, BLOCKED until Legal confirms;
+               deduction / suspension days go to payroll's penalty ledger (maker-checker) only once
+               the decision is final and the rules are confirmed.
+
+Every service returns an error code (an i18n key 'hrm.er.err.*' or a short code) or None.
+The worker sees their own case only, without internal notes, evidence or the recorders' names.
+"""
+import json
+from datetime import date, datetime, timedelta
+
+from app.db import get_db, utcnow
+from app.hrm import workflow as wf
+from app.hrm.contracts import days as _days
+from app.hrm.core import services as S
+from app.hrm.payroll import bell as B
+from app.security import user_has_permission
+
+CASE_TYPES = ("grievance", "disciplinary", "investigation", "general")
+SEVERITIES = ("low", "medium", "high", "critical")
+STATUSES = ("open", "awaiting_response", "under_investigation", "pending_decision", "decided", "appealed",
+            "closed")
+STAGES = ("notified", "hearing_scheduled", "responded", "hearing", "acknowledged")
+RESPONSE_KINDS = ("statement", "refused", "no_show")
+ACK_KINDS = ("acknowledged", "refused_to_sign")
+EVIDENCE_KINDS = ("document", "statement", "observation")
+# every sanction a ladder may name; the ones that carry days become payroll penalty days
+SANCTIONS = ("caution", "written_warning", "deduction", "increment_postponed", "bonus_withheld", "suspension",
+             "dismissal_referral")
+DAY_OUTCOMES = ("deduction", "suspension")
+GRIEVANCE_OUTCOMES = ("grievance_upheld", "grievance_not_upheld", "resolved")
+APPEAL_OUTCOMES = ("upheld", "partly_upheld", "dismissed")
+VIEW = ("hrm_er_view", "hrm_er_manage", "hrm_er_approve")
+P_CASE, P_APPEAL = "p8_er_case", "p8_er_appeal"
+
+
+def today():
+    return S.today()
+
+
+def _now_local():
+    from app.timefmt import now_local
+    return now_local().replace(tzinfo=None)
+
+
+def _setting(st, key, default=""):
+    return (st.get(key) or default).strip()
+
+
+def rules():
+    """The ER settings, with the parsed numbers (None = not set)."""
+    st = wf._settings()
+    num = lambda k: int(_setting(st, k)) if _setting(st, k).isdigit() else None     # noqa: E731
+    ladder = [c for c in _setting(st, "er.sanction_ladder").split(",") if c.strip() in SANCTIONS]
+    return {"notice_days": num("er.notice_days"), "response_days": num("er.response_days"),
+            "appeal_days": num("er.appeal_days"), "max_days": num("er.max_deduction_days"),
+            "ladder": [c.strip() for c in ladder], "status": _setting(st, "er.rules_status", "blocked"),
+            "effective_from": _setting(st, "er.rules_effective_from"),
+            "confirmed_by": _setting(st, "er.rules_confirmed_by")}
+
+
+def rules_in_force(r=None):
+    r = r or rules()
+    return r["status"] == "confirmed" and (not r["effective_from"] or r["effective_from"] <= today().isoformat())
+
+
+# ---- who may see what -----------------------------------------------------------------------
+def _case(conn, cid):
+    r = conn.execute("SELECT * FROM hrm_er_cases WHERE id=?", (cid,)).fetchone()
+    return dict(r) if r else None
+
+
+def _in_scope(conn, user, emp_id):
+    sql, args = S.dept_scope_sql(user, "e")
+    return bool(conn.execute(f"SELECT 1 FROM prob_employees e WHERE e.id=? AND {sql}", [emp_id] + args).fetchone())
+
+
+def level(conn, user, case):
+    """'handler' (ER view, in scope, cleared for the confidentiality) / 'self' (the subject) / None."""
+    if not case or not user:
+        return None
+    if S.my_employee_id(user, conn) == case["employee_id"]:
+        return "self"                         # nobody handles a case about themselves
+    if (user_has_permission(user, VIEW) and _in_scope(conn, user, case["employee_id"])
+            and (case["confidentiality"] != "highly_confidential" or user_has_permission(user, "hrm_sensitive_view"))):
+        return "handler"
+    return None
+
+
+def can_manage(user):
+    return user_has_permission(user, "hrm_er_manage")
+
+
+def _audit(conn, user, action, case):
+    S.audit(conn, user, action, case["ref"])          # the allegation / statement text is never audited
+
+
+def _emp_user(conn, emp_id):
+    return B.user_of_employee(conn, emp_id)
+
+
+def _bell_employee(conn, case, key, title, msg):
+    B.to_users(conn, [_emp_user(conn, case["employee_id"])], f"hrm:er:{case['id']}:{key}", title, msg,
+               f"/hr/me/cases/{case['id']}")
+
+
+def _bell_handlers(conn, case, key, title, msg):
+    owner = B.username_of(conn, case["owner_user_id"])
+    users = [owner] if owner else B.holders(conn, "hrm_er_manage")
+    B.to_users(conn, users, f"hrm:er:{case['id']}:{key}", title, msg, f"/hr/er/cases/{case['id']}")
+
+
+def _note(conn, case_id, user, body, visibility="internal", is_response=False):
+    conn.execute("INSERT INTO hrm_er_notes (case_id, author_user_id, author_name, visibility, is_response, body, "
+                 "created_at) VALUES (?,?,?,?,?,?,?)", (case_id, user["id"] if user else None,
+                                                       (user or {}).get("username") or "system", visibility,
+                                                       1 if is_response else 0, body, utcnow()))
+
+
+def _touch(conn, cid, **cols):
+    cols["updated_at"] = utcnow()
+    conn.execute("UPDATE hrm_er_cases SET " + ", ".join(f"{k}=?" for k in cols) + " WHERE id=?",
+                 tuple(cols.values()) + (cid,))
+
+
+# ---- the due-process facts (the decision gate reads these) -------------------------------------
+def _steps(conn, cid):
+    return [dict(r) for r in conn.execute("SELECT * FROM hrm_er_due_process WHERE case_id=? ORDER BY id", (cid,))]
+
+
+def own_complaint(case):
+    """A grievance the worker raised themselves is not a determination against them."""
+    return case["case_type"] == "grievance" and case["raised_by_employee_id"] == case["employee_id"]
+
+
+def needs_due_process(case):
+    return not own_complaint(case)
+
+
+def investigators(conn, case):
+    """Who built the file: evidence rows and internal notes that are not the worker's own words."""
+    ids = {r["u"] for r in conn.execute("SELECT added_by_user_id AS u FROM hrm_er_evidence WHERE case_id=?",
+                                        (case["id"],))}
+    ids |= {r["u"] for r in conn.execute("SELECT author_user_id AS u FROM hrm_er_notes WHERE case_id=? AND "
+                                         "visibility='internal' AND is_response=0", (case["id"],))}
+    return ids - {None}
+
+
+def impartiality_bar(conn, case):
+    """Nobody who decided, owned, investigated or ran a due-process step hears the appeal."""
+    bar = {case["decided_by"], case["owner_user_id"]} | investigators(conn, case)
+    bar |= {r["u"] for r in conn.execute("SELECT recorded_by_user_id AS u FROM hrm_er_due_process WHERE case_id=?",
+                                         (case["id"],))}
+    me = wf._user_of_employee(conn, case["employee_id"])     # the worker's own answers are not a 'touch'
+    return bar - {None, me}
+
+
+def due_process(conn, case, steps=None):
+    steps = _steps(conn, case["id"]) if steps is None else steps
+    has = {s["stage"] for s in steps}
+    notified = [s for s in steps if s["stage"] == "notified"]
+    hearings = [s["hearing_on"] for s in steps if s["stage"] in ("notified", "hearing_scheduled") and s["hearing_on"]]
+    heard = "responded" in has            # the worker's own answer, or HR's record of it / of a refusal or no-show
+    req = needs_due_process(case)
+    return {"required": req, "notified": bool(notified), "responded": heard, "hearing_held": "hearing" in has,
+            "acknowledged": "acknowledged" in has, "can_decide": (not req) or (bool(notified) and heard),
+            "response_due": max((s["response_due"] for s in notified if s["response_due"]), default=None),
+            "hearing_on": hearings[-1] if hearings else None, "notified_on": (notified[0]["created_at"] or "")[:10]
+            if notified else None}
+
+
+def outcomes_for(case, r=None):
+    r = r or rules()
+    out = list(GRIEVANCE_OUTCOMES) if case["case_type"] == "grievance" else []
+    if needs_due_process(case):
+        out += ["no_action", "caution"] + [c for c in r["ladder"] if c != "caution"]
+    return out
+
+
+def effective_days(case):
+    """Sanction days in force after any appeal (Decimal or None)."""
+    if case["outcome_code"] not in DAY_OUTCOMES or case["appeal_outcome"] == "upheld":
+        return None
+    v = case["appeal_days"] if case["appeal_outcome"] == "partly_upheld" else case["sanction_days"]
+    return _days(v) if v else None
+
+
+# ---- reading --------------------------------------------------------------------------------------
+_LIST = ("SELECT c.*, e.employee_code, e.employee_name, e.name_ar, u.username AS owner_name FROM hrm_er_cases c "
+         "JOIN prob_employees e ON e.id=c.employee_id LEFT JOIN users u ON u.id=c.owner_user_id ")
+
+
+def _deco(r, lang):
+    r = dict(r)
+    r["display_name"] = r.get("name_ar") if lang == "ar" and r.get("name_ar") else r.get("employee_name")
+    return r
+
+
+def listing(user, f, lang="en", limit=300):
+    if not user_has_permission(user, VIEW):
+        return []
+    sql, args = S.dept_scope_sql(user, "e")
+    where = [sql]
+    if not user_has_permission(user, "hrm_sensitive_view"):
+        where.append("c.confidentiality!='highly_confidential'")
+    for k, col in (("type", "c.case_type"), ("status", "c.status"), ("severity", "c.severity")):
+        if f.get(k):
+            where.append(f"{col}=?")
+            args.append(f[k])
+    if S.to_int(f.get("employee_id")):
+        where.append("c.employee_id=?")
+        args.append(S.to_int(f["employee_id"]))
+    if f.get("owner") == "me":
+        where.append("c.owner_user_id=?")
+        args.append(user["id"])
+    if f.get("open"):
+        where.append("c.status!='closed'")
+    q = (f.get("q") or "").strip()
+    if q:
+        where.append("(LOWER(c.ref) LIKE LOWER(?) OR LOWER(COALESCE(c.title,'')) LIKE LOWER(?) OR "
+                     "LOWER(e.employee_code) LIKE LOWER(?) OR LOWER(e.employee_name) LIKE LOWER(?))")
+        args += [f"%{q}%"] * 4
+    conn = get_db()
+    try:
+        return [_deco(r, lang) for r in conn.execute(_LIST + "WHERE " + " AND ".join(where) +
+                                                      f" ORDER BY c.id DESC LIMIT {int(limit)}", args)]
+    finally:
+        conn.close()
+
+
+def queue(user, lang="en"):
+    """The ER desk: my cases, unassigned ones, answers overdue, hearings this week, appeals."""
+    rows = listing(user, {"open": "1"}, lang, limit=1000)
+    if not rows:
+        return {"mine": [], "unassigned": [], "overdue": [], "hearings": [], "appeals": [], "decide": [], "total": 0}
+    conn = get_db()
+    try:
+        t, soon = today().isoformat(), (today() + timedelta(days=7)).isoformat()
+        for r in rows:
+            r["dp"] = due_process(conn, r)
+        tasks = [x for x in wf.pending_for(user) if x["process_key"] in (P_CASE, P_APPEAL)]
+    finally:
+        conn.close()
+    by_id = {r["id"]: r for r in rows}
+    return {"mine": [r for r in rows if r["owner_user_id"] == user["id"]],
+            "unassigned": [r for r in rows if not r["owner_user_id"]],
+            "overdue": [r for r in rows if r["status"] == "awaiting_response" and r["dp"]["response_due"]
+                        and r["dp"]["response_due"] < t and not r["dp"]["responded"]],
+            "hearings": [r for r in rows if r["dp"]["hearing_on"] and t <= r["dp"]["hearing_on"][:10] <= soon
+                         and not r["dp"]["hearing_held"]],
+            "appeals": [r for r in rows if r["status"] == "appealed"],
+            "decide": [dict(by_id[x["subject_id"]], task=x) for x in tasks if x["subject_id"] in by_id],
+            "total": len(rows)}
+
+
+def my_cases(user, lang="en"):
+    me = S.my_employee_id(user)
+    if not me:
+        return None
+    conn = get_db()
+    try:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM hrm_er_cases WHERE employee_id=? ORDER BY id DESC",
+                                              (me,))]
+        for r in rows:
+            r["dp"] = due_process(conn, r)
+        return rows
+    finally:
+        conn.close()
+
+
+def _open_tasks(conn, inst_id):
+    if not inst_id:
+        return []
+    return [dict(r) for r in conn.execute("SELECT * FROM hrm_wf_tasks WHERE instance_id=? AND status='open'",
+                                          (inst_id,))]
+
+
+def detail(user, cid, lang="en"):
+    conn = get_db()
+    try:
+        c = _case(conn, cid)
+        lv = level(conn, user, c)
+        if not lv:
+            return None
+        emp = S.get_employee(conn, c["employee_id"], lang)
+        steps = _steps(conn, cid)
+        dp = due_process(conn, c, steps)
+        handler = lv == "handler"
+        notes = [dict(n) for n in conn.execute(
+            "SELECT * FROM hrm_er_notes WHERE case_id=? " + ("" if handler else "AND visibility='employee' ")
+            + "ORDER BY id", (cid,))]
+        if not handler:                       # the worker sees what was said, not who in HR typed it
+            for n in notes:
+                n["author_name"] = None
+            for s in steps:
+                s.update(body=None if s["stage"] not in ("responded",) or s["recorded_by_user_id"] != user["id"]
+                         else s["body"], recorded_by_name=None, accompanied_by=None)
+        mine = {t["id"] for t in wf.pending_for(user)}
+        tasks = [dict(t, mine=t["id"] in mine) for t in _open_tasks(conn, c["wf_instance_id"])
+                 + _open_tasks(conn, c["appeal_wf_instance_id"])]
+        r = rules()
+        t = today().isoformat()
+        final = c["status"] == "closed"
+        out = {"c": c, "emp": emp, "level": lv, "dp": dp, "notes": notes, "steps": steps, "rules": r,
+               "tasks": tasks, "my_tasks": [x for x in tasks if x["mine"]],
+               "evidence": [dict(e) for e in conn.execute("SELECT * FROM hrm_er_evidence WHERE case_id=? ORDER BY id",
+                                                          (cid,))] if handler else [],
+               "outcomes": outcomes_for(c, r), "eff_days": effective_days(c),
+               "appeal_open": bool(c["decided_at"] and c["appeal_deadline"] and c["status"] == "decided"
+                                   and t <= c["appeal_deadline"]),
+               "can_respond": lv == "self" and dp["notified"] and c["status"] in ("awaiting_response",
+                                                                                 "under_investigation"),
+               "can_ack": bool(c["decided_at"]) and not dp["acknowledged"],
+               "can_letter": bool(c["decided_at"]),
+               "can_manage": handler and can_manage(user) and c["status"] != "closed",
+               "can_close": handler and can_manage(user) and c["status"] == "decided"
+               and (not c["appeal_deadline"] or t > c["appeal_deadline"]),
+               "can_penalty": handler and can_manage(user) and final and effective_days(c) and not c["penalty_id"],
+               "owners": [], "conflicted": user["id"] in investigators(conn, c),
+               "barred": user["id"] in impartiality_bar(conn, c)}
+        if out["can_manage"]:
+            out["owners"] = [{"id": r_["id"], "username": r_["username"], "full_name": r_["full_name"]}
+                             for r_ in conn.execute("SELECT id, username, full_name, role, extra_perms FROM users "
+                                                    "WHERE is_active=1 ORDER BY username").fetchall()
+                             if user_has_permission({"role": r_["role"], "extra_perms": r_["extra_perms"]},
+                                                    "hrm_er_manage")]
+        return out
+    finally:
+        conn.close()
+
+
+def pick_employees(user, lang="en"):
+    """Active employees in the user's department scope, for a picker."""
+    sql, args = S.dept_scope_sql(user, "e")
+    conn = get_db()
+    try:
+        return [_deco(r, lang) for r in conn.execute(
+            f"SELECT e.id, e.employee_code, e.employee_name, e.name_ar FROM prob_employees e WHERE {sql} "
+            f"AND COALESCE(e.is_deleted,0)=0 AND {S.ACTIVE_SQL} ORDER BY e.employee_code LIMIT 3000", args)]
+    finally:
+        conn.close()
+
+
+# ---- opening -----------------------------------------------------------------------------------
+def _create(conn, user, emp_id, case_type, title, severity, conf, raised_by_emp=None, raised_by_name=None):
+    now = utcnow()
+    cid = conn.execute(
+        "INSERT INTO hrm_er_cases (case_type, employee_id, title, severity, confidentiality, status, owner_user_id, "
+        "raised_by_employee_id, raised_by_name, subject_date, opened_by, created_at, updated_at) "
+        "VALUES (?,?,?,?,?,'open',?,?,?,?,?,?,?)",
+        (case_type, emp_id, title, severity, conf, None if raised_by_emp else user["id"], raised_by_emp,
+         raised_by_name, today().isoformat(), user["username"], now, now)).lastrowid
+    conn.execute("UPDATE hrm_er_cases SET ref=? WHERE id=?", (f"ER-{today().year}-{cid:04d}", cid))
+    return cid
+
+
+def _start_wf(cid, user, emp_id):
+    inst = wf.start(P_CASE, "er_case", cid, user, {"employee_id": emp_id})
+    conn = get_db()
+    try:
+        conn.execute("UPDATE hrm_er_cases SET wf_instance_id=? WHERE id=?", (inst["id"], cid))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def open_case(user, form):
+    """HR opens a case by hand. Returns (case_id, error)."""
+    if not can_manage(user):
+        return None, "hrm.er.err.forbidden"
+    ctype, sev = form.get("case_type"), form.get("severity") or "medium"
+    conf = form.get("confidentiality") or "confidential"
+    title = (form.get("title") or "").strip()[:200]
+    emp_id = S.to_int(form.get("employee_id"))
+    if ctype not in CASE_TYPES or sev not in SEVERITIES or conf not in ("confidential", "highly_confidential"):
+        return None, "hrm.er.err.bad_input"
+    if not title or not emp_id:
+        return None, "hrm.er.err.required"
+    if conf == "highly_confidential" and not user_has_permission(user, "hrm_sensitive_view"):
+        return None, "hrm.er.err.forbidden"
+    conn = get_db()
+    try:
+        if not _in_scope(conn, user, emp_id):
+            return None, "hrm.er.err.not_found"
+        if S.my_employee_id(user, conn) == emp_id:
+            return None, "hrm.er.err.self_case"          # nobody handles a case about themselves
+        cid = _create(conn, user, emp_id, ctype, title, sev, conf,
+                      raised_by_name=(form.get("raised_by_name") or "").strip()[:120] or None)
+        desc = (form.get("description") or "").strip()[:4000]
+        if desc:
+            _note(conn, cid, user, desc)
+        _audit(conn, user, "hrm_er_open", _case(conn, cid))
+        conn.commit()
+    finally:
+        conn.close()
+    _start_wf(cid, user, emp_id)
+    return cid, None
+
+
+def raise_grievance(user, form):
+    """The worker raises a grievance from self-service: their own complaint, no due process."""
+    title = (form.get("title") or "").strip()[:200]
+    text = (form.get("description") or "").strip()[:4000]
+    if not title or not text:
+        return None, "hrm.er.err.required"
+    conn = get_db()
+    try:
+        me = S.my_employee_id(user, conn)
+        if not me:
+            return None, "hrm.er.err.not_linked"
+        cid = _create(conn, user, me, "grievance", title, "medium", "confidential", raised_by_emp=me)
+        _note(conn, cid, user, text, "employee", is_response=True)
+        c = _case(conn, cid)
+        _audit(conn, user, "hrm_er_grievance", c)
+        _bell_handlers(conn, c, "new", "New grievance", f"{c['ref']} was raised from self-service")
+        conn.commit()
+    finally:
+        conn.close()
+    _start_wf(cid, user, me)
+    return cid, None
+
+
+# ---- working the case ---------------------------------------------------------------------------
+def _manageable(conn, user, cid):
+    c = _case(conn, cid)
+    if not c or level(conn, user, c) != "handler":
+        return None, "hrm.er.err.not_found"
+    if not can_manage(user):
+        return None, "hrm.er.err.forbidden"
+    if c["status"] == "closed":
+        return None, "hrm.er.err.closed"
+    return c, None
+
+
+def _refuse(conn, user, c, why):
+    """A conflict refusal leaves its own audit row (the auditor's first question)."""
+    S.audit(conn, user, "hrm_er_conflict_refused", f"{c['ref']}: {why}")
+    conn.commit()
+
+
+def _signer_growing(conn, user, c):
+    if needs_due_process(c) and c["decided_by"] and c["decided_by"] == user["id"]:
+        _refuse(conn, user, c, "the signer added to the file after deciding")
+        return "hrm.er.err.signer_file"
+    return None
+
+
+def assign(user, cid, owner_id):
+    conn = get_db()
+    try:
+        c, err = _manageable(conn, user, cid)
+        if err:
+            return err
+        u = conn.execute("SELECT id, role, extra_perms FROM users WHERE id=? AND is_active=1", (owner_id,)).fetchone() \
+            if owner_id else None
+        if not u or not user_has_permission({"role": u["role"], "extra_perms": u["extra_perms"]}, "hrm_er_manage"):
+            return "hrm.er.err.bad_owner"
+        _touch(conn, cid, owner_user_id=owner_id)
+        S.audit(conn, user, "hrm_er_assign", f"{c['ref']} -> user {owner_id}")
+        B.to_users(conn, [B.username_of(conn, owner_id)], f"hrm:er:{cid}:assigned:{owner_id}", "ER case assigned",
+                   f"{c['ref']} is now yours", f"/hr/er/cases/{cid}")
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
+def add_note(user, cid, form):
+    body = (form.get("body") or "").strip()[:4000]
+    vis = form.get("visibility") or "internal"
+    if not body or vis not in ("internal", "employee"):
+        return "hrm.er.err.required"
+    conn = get_db()
+    try:
+        c, err = _manageable(conn, user, cid)
+        if err:
+            return err
+        if vis == "internal":
+            err = _signer_growing(conn, user, c)
+            if err:
+                return err
+        _note(conn, cid, user, body, vis, is_response=form.get("is_response") == "1")
+        if vis == "employee":
+            _bell_employee(conn, c, f"note:{utcnow()}", "HR case update", f"{c['ref']}: a new message from HR")
+        _audit(conn, user, "hrm_er_note_" + vis, c)
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
+def add_evidence(user, cid, form):
+    kind = form.get("kind")
+    desc = (form.get("description") or "").strip()[:300]
+    body = (form.get("body") or "").strip()[:4000]
+    if kind not in EVIDENCE_KINDS or not (desc or body):
+        return "hrm.er.err.required"
+    conn = get_db()
+    try:
+        c, err = _manageable(conn, user, cid)
+        if err:
+            return err
+        err = _signer_growing(conn, user, c)
+        if err:
+            return err
+        conn.execute("INSERT INTO hrm_er_evidence (case_id, kind, description, body, doc_ref, added_by_user_id, "
+                     "added_by_name, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                     (cid, kind, desc or None, body or None, (form.get("doc_ref") or "").strip()[:200] or None,
+                      user["id"], user["username"], utcnow()))
+        _audit(conn, user, "hrm_er_evidence", c)
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
+def _parse_local(v):
+    """'YYYY-MM-DDTHH:MM' (datetime-local) or 'YYYY-MM-DD HH:MM' -> 'YYYY-MM-DD HH:MM', or None."""
+    s = str(v or "").strip().replace("T", " ")[:16]
+    try:
+        return datetime.strptime(s, "%Y-%m-%d %H:%M").strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return None
+
+
+def record_step(user, cid, form):
+    """HR records one due-process step. Append-only."""
+    stage, outcome = form.get("stage"), form.get("outcome") or None
+    body = (form.get("body") or "").strip()[:4000] or None
+    if stage not in STAGES:
+        return "hrm.er.err.bad_input"
+    conn = get_db()
+    try:
+        c, err = _manageable(conn, user, cid)
+        if err:
+            return err
+        dp = due_process(conn, c)
+        r = rules()
+        hearing, due = None, None
+        status = None
+        if stage in ("notified", "hearing_scheduled"):
+            if stage == "notified" and not body:
+                return "hrm.er.err.allegation"
+            if c["decided_at"]:
+                return "hrm.er.err.decided"
+            if stage == "hearing_scheduled" and not dp["notified"]:
+                return "hrm.er.err.not_notified"
+            if form.get("hearing_on") or stage == "hearing_scheduled":
+                hearing = _parse_local(form.get("hearing_on"))
+                if not hearing:
+                    return "hrm.er.err.hearing_date"
+                first = date.fromisoformat(dp["notified_on"]) if dp["notified_on"] else today()
+                if date.fromisoformat(hearing[:10]) < first + timedelta(days=r["notice_days"] or 0):
+                    return "hrm.er.err.hearing_notice"
+            if stage == "notified":
+                due = (today() + timedelta(days=r["response_days"] or 0)).isoformat()
+                if c["status"] in ("open", "under_investigation"):
+                    status = "awaiting_response"
+        elif stage == "responded":
+            if not dp["notified"]:
+                return "hrm.er.err.not_notified"
+            if outcome not in RESPONSE_KINDS:
+                return "hrm.er.err.bad_input"
+            if outcome == "statement" and not body:
+                return "hrm.er.err.required"
+            if outcome == "no_show":           # only once the worker's chance has actually passed
+                past_hearing = dp["hearing_on"] and dp["hearing_on"] <= _now_local().strftime("%Y-%m-%d %H:%M")
+                past_due = dp["response_due"] and dp["response_due"] < today().isoformat()
+                if not (past_hearing or past_due):
+                    return "hrm.er.err.too_early"
+            status = "under_investigation"
+        elif stage == "hearing":
+            if not dp["notified"]:
+                return "hrm.er.err.not_notified"
+            if not body:
+                return "hrm.er.err.hearing_record"
+            status = "under_investigation"
+        elif stage == "acknowledged":
+            if not c["decided_at"]:
+                return "hrm.er.err.no_decision"
+            if outcome not in ACK_KINDS:
+                return "hrm.er.err.bad_input"
+        conn.execute("INSERT INTO hrm_er_due_process (case_id, stage, outcome, body, hearing_on, response_due, "
+                     "accompanied_by, recorded_by_user_id, recorded_by_name, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                     (cid, stage, outcome, body, hearing, due, (form.get("accompanied_by") or "").strip()[:200] or None,
+                      user["id"], user["username"], utcnow()))
+        if stage in ("notified", "hearing_scheduled"):
+            # what the worker must be able to read back: the allegation, the window and the hearing
+            text = "\n".join(x for x in (body, due and f"آخر موعد للرد: {due}", hearing and f"موعد جلسة التحقيق: {hearing}") if x)
+            _note(conn, cid, user, text, "employee")
+            _bell_employee(conn, c, f"{stage}:{utcnow()}", "HR case: action needed",
+                           f"{c['ref']}: please read the notice and give your answer")
+        elif stage == "responded" and outcome == "statement":
+            _note(conn, cid, user, body, "employee", is_response=True)
+        if status and status != c["status"]:
+            _touch(conn, cid, status=status)
+        _audit(conn, user, f"hrm_er_dp_{stage}", c)
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
+def respond(user, cid, text):
+    """The worker answers the allegation from self-service."""
+    text = (text or "").strip()[:4000]
+    if not text:
+        return "hrm.er.err.required"
+    conn = get_db()
+    try:
+        c = _case(conn, cid)
+        if not c or S.my_employee_id(user, conn) != c["employee_id"]:
+            return "hrm.er.err.not_found"
+        if not due_process(conn, c)["notified"] or c["status"] not in ("awaiting_response", "under_investigation"):
+            return "hrm.er.err.not_open"
+        _note(conn, cid, user, text, "employee", is_response=True)
+        conn.execute("INSERT INTO hrm_er_due_process (case_id, stage, outcome, body, recorded_by_user_id, "
+                     "recorded_by_name, created_at) VALUES (?,?,?,?,?,?,?)",
+                     (cid, "responded", "statement", text, user["id"], user["username"], utcnow()))
+        if c["status"] == "awaiting_response":
+            _touch(conn, cid, status="under_investigation")
+        _audit(conn, user, "hrm_er_respond", c)
+        _bell_handlers(conn, c, f"resp:{utcnow()}", "ER case: the employee answered", f"{c['ref']} has an answer")
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
+def acknowledge(user, cid):
+    conn = get_db()
+    try:
+        c = _case(conn, cid)
+        if not c or S.my_employee_id(user, conn) != c["employee_id"]:
+            return "hrm.er.err.not_found"
+        if not c["decided_at"]:
+            return "hrm.er.err.no_decision"
+        if due_process(conn, c)["acknowledged"]:
+            return None
+        conn.execute("INSERT INTO hrm_er_due_process (case_id, stage, outcome, recorded_by_user_id, recorded_by_name, "
+                     "created_at) VALUES (?,?,?,?,?,?)",
+                     (cid, "acknowledged", "acknowledged", user["id"], user["username"], utcnow()))
+        _audit(conn, user, "hrm_er_ack", c)
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
+# ---- decision & appeal: the form stores a draft, the workflow step makes it final ----------------
+def _task_for(conn, user, inst_id, step):
+    mine = {t["id"] for t in wf.pending_for(user)}
+    return next((t for t in _open_tasks(conn, inst_id) if t["step_key"] == step and t["id"] in mine), None)
+
+
+def _clean_days(v, r):
+    try:
+        d = _days(str(v or "").strip())
+    except Exception:
+        return None, "hrm.er.err.days"
+    if d <= 0 or (r["max_days"] and d > r["max_days"]):
+        return None, "hrm.er.err.days"
+    return d, None
+
+
+def decide(user, cid, form):
+    """The HR Manager on the 'decide' step: outcome + reasons (+ days), then the step is approved."""
+    outcome = form.get("outcome")
+    text = (form.get("rationale") or "").strip()[:4000]
+    conflict = (form.get("conflict_note") or "").strip()[:1000]
+    conn = get_db()
+    try:
+        c = _case(conn, cid)
+        if not c or level(conn, user, c) != "handler":
+            return "hrm.er.err.not_found"
+        t = _task_for(conn, user, c["wf_instance_id"], "decide")
+        if not t:
+            return "hrm.er.err.not_your_step"
+        r = rules()
+        if outcome not in outcomes_for(c, r) or not text:
+            return "hrm.er.err.decision_required"
+        d = None
+        if outcome in DAY_OUTCOMES:
+            d, err = _clean_days(form.get("days"), r)
+            if err:
+                return err
+        if needs_due_process(c) and user["id"] in investigators(conn, c) and not conflict:
+            _refuse(conn, user, c, "the investigator tried to decide without a written waiver")
+            return "hrm.er.err.conflict"
+        draft = {"kind": "decision", "by": user["id"], "outcome": outcome, "text": text,
+                 "days": str(d) if d is not None else None, "conflict_note": conflict or None}
+        _touch(conn, cid, draft_json=json.dumps(draft))
+        conn.commit()
+    finally:
+        conn.close()
+    res = wf.act(t["id"], user, "approve", None)
+    return None if res["ok"] else res["error"]
+
+
+def file_appeal(user, cid, grounds):
+    grounds = (grounds or "").strip()[:4000]
+    if not grounds:
+        return "hrm.er.err.required"
+    conn = get_db()
+    try:
+        c = _case(conn, cid)
+        lv = level(conn, user, c)
+        is_self = c and S.my_employee_id(user, conn) == c["employee_id"]
+        if not c or not (is_self or (lv == "handler" and can_manage(user))):
+            return "hrm.er.err.not_found"
+        if c["status"] != "decided" or not c["appeal_deadline"] or today().isoformat() > c["appeal_deadline"]:
+            return "hrm.er.err.appeal_closed"
+        _note(conn, cid, user, grounds, "employee", is_response=True)    # the worker's own grounds
+        _touch(conn, cid, status="appealed", appeal_grounds=grounds, appealed_at=utcnow())
+        _audit(conn, user, "hrm_er_appeal", c)
+        conn.commit()
+        emp = c["employee_id"]
+    finally:
+        conn.close()
+    inst = wf.start(P_APPEAL, "er_case", cid, user, {"employee_id": emp})
+    conn = get_db()
+    try:
+        _touch(conn, cid, appeal_wf_instance_id=inst["id"])
+        conn.commit()
+    finally:
+        conn.close()
+    return None
+
+
+def decide_appeal(user, cid, form):
+    outcome = form.get("appeal_outcome")
+    text = (form.get("appeal_text") or "").strip()[:4000]
+    conn = get_db()
+    try:
+        c = _case(conn, cid)
+        if not c or level(conn, user, c) != "handler":
+            return "hrm.er.err.not_found"
+        t = _task_for(conn, user, c["appeal_wf_instance_id"], "appeal_review")
+        if not t:
+            return "hrm.er.err.not_your_step"
+        if outcome not in APPEAL_OUTCOMES or not text:
+            return "hrm.er.err.decision_required"
+        if user["id"] in impartiality_bar(conn, c):
+            _refuse(conn, user, c, "a person who decided or investigated the case tried to hear its appeal")
+            return "hrm.er.err.impartial"
+        d = None
+        if outcome == "partly_upheld" and c["outcome_code"] in DAY_OUTCOMES:
+            d, err = _clean_days(form.get("appeal_days"), rules())
+            if err or d >= _days(c["sanction_days"]):
+                return "hrm.er.err.appeal_days"
+        _touch(conn, cid, draft_json=json.dumps({"kind": "appeal", "by": user["id"], "outcome": outcome,
+                                                  "text": text, "days": str(d) if d is not None else None}))
+        conn.commit()
+    finally:
+        conn.close()
+    res = wf.act(t["id"], user, "approve", None)
+    return None if res["ok"] else res["error"]
+
+
+def close(user, cid, reason):
+    conn = get_db()
+    try:
+        c, err = _manageable(conn, user, cid)
+        if err:
+            return err
+        if c["status"] != "decided" or (c["appeal_deadline"] and today().isoformat() <= c["appeal_deadline"]):
+            return "hrm.er.err.appeal_window"
+        _touch(conn, cid, status="closed", closed_at=utcnow(), closure_reason=(reason or "").strip()[:300] or None)
+        _audit(conn, user, "hrm_er_close", c)
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
+def send_penalty(user, cid):
+    """A final deduction / suspension -> payroll's penalty ledger (pending its checker)."""
+    from app.hrm.payroll import ledgers
+    conn = get_db()
+    try:
+        c = _case(conn, cid)
+        if not c or level(conn, user, c) != "handler" or not can_manage(user):
+            return "hrm.er.err.not_found"
+        if c["status"] != "closed" or c["penalty_id"] or not effective_days(c):
+            return "hrm.er.err.not_final"
+        if not rules_in_force():
+            return "hrm.er.err.rules_blocked"
+        period = today().strftime("%Y-%m")
+        pid, err = ledgers.add_penalty(conn, c["employee_id"], period, str(effective_days(c)),
+                                       f"ER case {c['ref']}: {c['outcome_code']}", user)
+        if err:
+            conn.rollback()
+            return "hrm.er.err.pay_" + err
+        _touch(conn, cid, penalty_id=pid, penalty_period=period)
+        _audit(conn, user, "hrm_er_penalty", c)
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
+# ---- workflow hooks (inside act()'s transaction) ---------------------------------------------------
+_NOTICE = ("القرار: {outcome}.\nالأسباب: {reasons}\n{days}"
+           "يحق لك التظلم من هذا القرار حتى {deadline}، وينظر في التظلم شخص لم يشارك في اتخاذ هذا القرار.")
+_CONFLICT = ("وقّع هذا القرار مسؤول شارك في جمع أدلة هذه القضية لعدم توفر شخص مستقل، "
+             "ويمكنك إثارة ذلك في تظلمك.")
+OUTCOME_AR = {"no_action": "لا إجراء", "caution": "لفت نظر", "written_warning": "إنذار كتابي",
+              "deduction": "خصم من الأجر", "increment_postponed": "تأجيل موعد استحقاق العلاوة",
+              "bonus_withheld": "الحرمان من جزء من المكافأة / الحافز", "suspension": "الإيقاف عن العمل مع الحرمان من الأجر",
+              "dismissal_referral": "الإحالة للفصل وفق القانون", "grievance_upheld": "قبول الشكوى",
+              "grievance_not_upheld": "رفض الشكوى", "resolved": "تمت التسوية",
+              "upheld": "قبول التظلم وإلغاء الجزاء", "partly_upheld": "قبول التظلم جزئيًا وتخفيف الجزاء",
+              "dismissed": "رفض التظلم وتأييد القرار"}
+
+
+def _draft(c, kind, user):
+    d = json.loads(c["draft_json"] or "{}")
+    return d if d.get("kind") == kind and d.get("by") == user["id"] else None
+
+
+def _pre_case(conn, inst, task, decision, user):
+    c = _case(conn, inst["subject_id"])
+    if not c:
+        return "hrm.er.err.not_found"
+    if task["step_key"] == "investigate" and decision == "approve":
+        if not due_process(conn, c)["can_decide"]:
+            return "hrm.er.err.due_process"
+    if task["step_key"] != "decide" or decision != "approve":
+        return None
+    d = _draft(c, "decision", user)
+    if not d:
+        return "hrm.er.err.no_decision"
+    if c["decided_at"]:
+        return "hrm.er.err.decided"
+    if d["outcome"] not in outcomes_for(c) or not d["text"]:
+        return "hrm.er.err.decision_required"
+    if not due_process(conn, c)["can_decide"]:
+        return "hrm.er.err.due_process"
+    if needs_due_process(c) and user["id"] in investigators(conn, c) and not d.get("conflict_note"):
+        return "hrm.er.err.conflict"
+    now, r = utcnow(), rules()
+    adverse = needs_due_process(c)
+    deadline = (today() + timedelta(days=r["appeal_days"] or 0)).isoformat() if adverse else None
+    _touch(conn, c["id"], outcome_code=d["outcome"], outcome_text=d["text"], sanction_days=d["days"],
+           decided_by=user["id"], decided_by_name=user.get("full_name") or user["username"], decided_at=now,
+           conflict_note=d.get("conflict_note"), appeal_deadline=deadline, draft_json=None,
+           status="decided" if adverse else "closed", closed_at=None if adverse else now)
+    if adverse:
+        days = f"عدد الأيام: {d['days']}\n" if d["days"] else ""
+        text = _NOTICE.format(outcome=OUTCOME_AR.get(d["outcome"], d["outcome"]), reasons=d["text"], days=days,
+                              deadline=deadline)
+        if d.get("conflict_note"):
+            text += "\n\n" + _CONFLICT
+            S.audit(conn, user, "hrm_er_decide_conflicted", f"{c['ref']}: separation of duties waived")
+    else:
+        text = f"القرار: {OUTCOME_AR.get(d['outcome'], d['outcome'])}.\n{d['text']}"
+    _note(conn, c["id"], user, text, "employee")
+    _bell_employee(conn, c, "decided", "HR case decided", f"{c['ref']}: the decision is ready")
+    S.audit(conn, user, "hrm_er_decide", f"{c['ref']}: {d['outcome']}")
+    return None
+
+
+def _post_case(conn, inst, ctx, step, decision, user, data):
+    c = _case(conn, inst["subject_id"])
+    if not c:
+        return None
+    if step == "investigate" and decision == "approve":
+        _touch(conn, c["id"], status="pending_decision")
+    elif step == "investigate":            # 'no case to answer': closed with no action, reason from the task
+        t = conn.execute("SELECT reason FROM hrm_wf_tasks WHERE instance_id=? AND step_key='investigate' "
+                         "AND status='rejected' ORDER BY id DESC LIMIT 1", (inst["id"],)).fetchone()
+        _touch(conn, c["id"], status="closed", outcome_code="no_action", closed_at=utcnow(),
+               closure_reason=t["reason"] if t else None)
+    elif step == "decide" and decision == "reject":
+        _touch(conn, c["id"], status="under_investigation")
+    return None
+
+
+def _pre_appeal(conn, inst, task, decision, user):
+    c = _case(conn, inst["subject_id"])
+    if not c or decision != "approve":
+        return None if c else "hrm.er.err.not_found"
+    d = _draft(c, "appeal", user)
+    if not d:
+        return "hrm.er.err.no_decision"
+    if user["id"] in impartiality_bar(conn, c):
+        return "hrm.er.err.impartial"
+    now = utcnow()
+    _touch(conn, c["id"], appeal_outcome=d["outcome"], appeal_text=d["text"], appeal_days=d["days"],
+           appeal_decided_by=user["id"], appeal_decided_at=now, draft_json=None, status="closed", closed_at=now)
+    _note(conn, c["id"], user, f"قرار التظلم: {OUTCOME_AR.get(d['outcome'], d['outcome'])}.\n{d['text']}"
+          + (f"\nعدد الأيام بعد التخفيف: {d['days']}" if d["days"] else ""), "employee")
+    _bell_employee(conn, c, "appeal_decided", "HR appeal decided", f"{c['ref']}: the appeal was decided")
+    S.audit(conn, user, "hrm_er_appeal_decide", f"{c['ref']}: {d['outcome']}")
+    return None
+
+
+wf.PRE_HOOKS[P_CASE] = _pre_case
+wf.HOOKS[P_CASE] = _post_case
+wf.PRE_HOOKS[P_APPEAL] = _pre_appeal
+
+
+# ---- outcome letter (Arabic PDF) ---------------------------------------------------------------------
+def letter_pdf(c, emp):
+    import io
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+    from app.approvals import arabic_pdf
+
+    buf = io.BytesIO()
+    cv = arabic_pdf.wrap(canvas.Canvas(buf, pagesize=A4))
+    w, h = A4
+    right, y = w - 50, [h - 70]
+
+    def line(txt, size=12, bold=False, gap=20):
+        cv.setFont("Helvetica-Bold" if bold else "Helvetica", size)
+        for part in _wrap(txt, 80):
+            if y[0] < 70:
+                cv.showPage()
+                y[0] = h - 70
+                cv.setFont("Helvetica-Bold" if bold else "Helvetica", size)
+            cv.drawRightString(right, y[0], part)
+            y[0] -= gap
+
+    female = emp.get("gender") == "f"
+    line("إخطار بقرار في قضية علاقات عمل", 16, True, 30)
+    line(f"رقم القضية: {c['ref']}    التاريخ: {today().isoformat()}")
+    line(("السيدة/ " if female else "السيد/ ") + (emp.get("name_ar") or emp.get("employee_name") or "-")
+         + f"    الكود: {emp.get('employee_code') or '-'}")
+    line(f"الإدارة: {emp.get('dept') or '-'}    الوظيفة: {emp.get('job') or '-'}", gap=30)
+    line("القرار: " + OUTCOME_AR.get(c["outcome_code"], c["outcome_code"] or "-"), 13, True)
+    if c["sanction_days"]:
+        line(f"عدد الأيام: {c['sanction_days']}")
+    line("الأسباب:", 12, True)
+    for para in (c["outcome_text"] or "-").splitlines():
+        line(para)
+    if c["appeal_outcome"]:
+        y[0] -= 10
+        line("قرار التظلم: " + OUTCOME_AR.get(c["appeal_outcome"], c["appeal_outcome"]), 13, True)
+        if c["appeal_days"]:
+            line(f"عدد الأيام بعد التخفيف: {c['appeal_days']}")
+        for para in (c["appeal_text"] or "").splitlines():
+            line(para)
+    elif c["appeal_deadline"]:
+        y[0] -= 10
+        line(f"يحق {'لكِ' if female else 'لك'} التظلم من هذا القرار حتى {c['appeal_deadline']}، "
+             "وينظر في التظلم شخص لم يشارك في اتخاذ القرار.")
+    if c["conflict_note"]:
+        line(_CONFLICT)
+    if not rules_in_force():
+        y[0] -= 10
+        line("ملاحظة: سلّم الجزاءات ومدده غير معتمد بعد من الإدارة القانونية.", 10)
+    y[0] -= 30
+    line("مدير الموارد البشرية: " + (c["decided_by_name"] or "-"))
+    line("توقيع العامل بالاستلام: ....................")
+    cv.showPage()
+    cv.save()
+    return buf.getvalue()
+
+
+def _wrap(txt, n):
+    words, out, cur = str(txt or "").split(), [], ""
+    for wd in words:
+        if len(cur) + len(wd) + 1 > n and cur:
+            out.append(cur)
+            cur = wd
+        else:
+            cur = (cur + " " + wd).strip()
+    return out + [cur] if cur else out or [""]
+
+
+# ---- background sweep (approvals/scheduler.py) -----------------------------------------------------
+def sweep():
+    """Close decided cases whose appeal window passed; remind handlers of overdue answers and of
+    hearings tomorrow. Also runs the safety and ethics sweeps of this lane."""
+    n = 0
+    conn = get_db()
+    try:
+        t = today().isoformat()
+        tomorrow = (today() + timedelta(days=1)).isoformat()
+        for c in [dict(r) for r in conn.execute("SELECT * FROM hrm_er_cases WHERE status='decided' AND "
+                                                "appeal_deadline IS NOT NULL AND appeal_deadline<?", (t,))]:
+            _touch(conn, c["id"], status="closed", closed_at=utcnow(), closure_reason="appeal window passed")
+            n += 1
+        for c in [dict(r) for r in conn.execute("SELECT * FROM hrm_er_cases WHERE status IN "
+                                                "('awaiting_response','under_investigation')")]:
+            dp = due_process(conn, c)
+            if c["status"] == "awaiting_response" and dp["response_due"] and dp["response_due"] < t \
+                    and not dp["responded"]:
+                _bell_handlers(conn, c, f"overdue:{dp['response_due']}", "ER case: no answer yet",
+                               f"{c['ref']}: the answer window has passed")
+            if dp["hearing_on"] and dp["hearing_on"][:10] == tomorrow and not dp["hearing_held"]:
+                _bell_handlers(conn, c, f"hearing:{dp['hearing_on']}", "Hearing tomorrow", f"{c['ref']}: {dp['hearing_on']}")
+                _bell_employee(conn, c, f"hearing:{dp['hearing_on']}", "Hearing tomorrow", f"{c['ref']}: {dp['hearing_on']}")
+        conn.commit()
+    finally:
+        conn.close()
+    from app.hrm.safety import services as safety
+    from app.hrm.compliance import services as cmpl
+    return n + (safety.sweep() or 0) + (cmpl.sweep() or 0)
+
+
+# ---- cross-surface ----------------------------------------------------------------------------------
+def search(user, q, lang="en"):
+    if not user_has_permission(user, VIEW) or len((q or "").strip()) < 2:
+        return []
+    return [{"type": "ER case", "name": f"{r['ref']} · {r['display_name']}", "sub": r["title"] or r["case_type"],
+             "url": f"/hr/er/cases/{r['id']}"} for r in listing(user, {"q": q}, lang, limit=10)]
+
+
+def work_items(user):
+    """[(i18n key, English, count, url)] for /my-work."""
+    out = []
+    if user_has_permission(user, VIEW):
+        qd = queue(user)
+        for key, en, n, url in (("hrm.er.mw.mine", "My open ER cases", len(qd["mine"]), "/hr/er/cases?owner=me&open=1"),
+                                ("hrm.er.mw.overdue", "ER answers overdue", len(qd["overdue"]), "/hr/er/queue"),
+                                ("hrm.er.mw.hearings", "Hearings this week", len(qd["hearings"]), "/hr/er/queue")):
+            if n:
+                out.append((key, en, n, url))
+    rows = my_cases(user) or []
+    n = len([r for r in rows if r["status"] == "awaiting_response" and not r["dp"]["responded"]])
+    if n:
+        out.append(("hrm.er.mw.answer", "HR cases waiting for my answer", n, "/hr/me/cases"))
+    n = len([r for r in rows if r["decided_at"] and not r["dp"]["acknowledged"]])
+    if n:
+        out.append(("hrm.er.mw.ack", "HR decisions to acknowledge", n, "/hr/me/cases"))
+    return out

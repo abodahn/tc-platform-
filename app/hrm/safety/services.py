@@ -1,0 +1,428 @@
+"""HR lane G — HSE incidents (ported from the HR package's `safety` service).
+
+Anyone signed in reports an incident, hazard or near miss (/hr/me/safety-report) and follows their
+own (/hr/me/safety). HSE (hrm_safety_manage) investigates (root cause, re-rated severity, injury
+details), assigns corrective / preventive actions with an owner and a due date, and closes the
+incident once every action is done (lost-time days recorded). A line manager sees the incidents of
+their own team. The timeline is append-only. Returns an error key or None."""
+from collections import Counter
+from datetime import date
+from decimal import Decimal
+
+from app.db import get_db, utcnow
+from app.hrm.contracts import days as _days
+from app.hrm.core import services as S
+from app.hrm.payroll import bell as B
+from app.security import user_has_permission
+
+KINDS = ("injury", "near_miss", "unsafe_condition", "property_damage", "fire", "environmental")
+SEVERITIES = ("minor", "moderate", "serious", "critical")
+STATUSES = ("reported", "under_investigation", "actions_pending", "closed")
+ROOT_CATEGORIES = ("people", "method", "machine", "material", "environment", "management")
+ACTION_TYPES = ("corrective", "preventive")
+ACTION_STATUSES = ("open", "in_progress", "done")
+VIEW, MANAGE = ("hrm_safety_view", "hrm_safety_manage"), "hrm_safety_manage"
+
+
+def today():
+    return S.today()
+
+
+def _inc(conn, iid):
+    r = conn.execute("SELECT * FROM hrm_safety_incidents WHERE id=?", (iid,)).fetchone()
+    return dict(r) if r else None
+
+
+def _event(conn, iid, kind, detail, user):
+    conn.execute("INSERT INTO hrm_safety_events (incident_id, kind, detail, actor, at) VALUES (?,?,?,?,?)",
+                 (iid, kind, (detail or "")[:500] or None, (user or {}).get("username") or "system", utcnow()))
+
+
+def _team_ids(conn, me):
+    return {r["id"] for r in conn.execute("SELECT id FROM prob_employees WHERE manager_employee_id=?", (me,))} if me else set()
+
+
+def access(conn, user, inc):
+    """'hse' / 'team' / 'self' / None."""
+    if not inc:
+        return None
+    if user_has_permission(user, VIEW):
+        return "hse"
+    me = S.my_employee_id(user, conn)
+    if inc["reporter_user_id"] == user["id"] or (me and inc["injured_employee_id"] == me):
+        return "self"
+    team = _team_ids(conn, me)
+    if team and (inc["injured_employee_id"] in team or inc["reporter_employee_id"] in team):
+        return "team"
+    if conn.execute("SELECT 1 FROM hrm_safety_actions WHERE incident_id=? AND owner_user_id=?",
+                    (inc["id"], user["id"])).fetchone():
+        return "owner"                        # an action owner from another department
+    return None
+
+
+def _txt(form, k, n=300):
+    return (form.get(k) or "").strip()[:n] or None
+
+
+def report(user, form):
+    """Returns (incident_id, error)."""
+    kind, sev = form.get("kind"), form.get("severity") or "minor"
+    summary = _txt(form, "summary", 2000)
+    if kind not in KINDS or sev not in SEVERITIES:
+        return None, "hrm.safe.err.bad_input"
+    if not summary:
+        return None, "hrm.safe.err.required"
+    try:
+        on = S.iso(form.get("occurred_on")) or today().isoformat()
+    except S.Err:
+        return None, "hrm.safe.err.date"
+    if on > today().isoformat():
+        return None, "hrm.safe.err.future"
+    tm = (form.get("occurred_time") or "").strip()[:5]
+    if tm and not (len(tm) == 5 and tm[2] == ":" and tm.replace(":", "").isdigit()):
+        return None, "hrm.safe.err.time"
+    conn = get_db()
+    try:
+        me = S.my_employee_id(user, conn)
+        dept = conn.execute("SELECT dept_id FROM prob_employees WHERE id=?", (me,)).fetchone() if me else None
+        now = utcnow()
+        iid = conn.execute(
+            "INSERT INTO hrm_safety_incidents (kind, severity, status, occurred_on, occurred_time, location_text, "
+            "department_id, summary, immediate_action, reporter_user_id, reporter_employee_id, injured_employee_id, "
+            "created_at, updated_at) VALUES (?,?,'reported',?,?,?,?,?,?,?,?,?,?,?)",
+            (kind, sev, on, tm or None, _txt(form, "location"), dept["dept_id"] if dept else None, summary,
+             _txt(form, "immediate_action", 1000), user["id"], me,
+             me if (form.get("i_was_injured") == "1" and me) else None, now, now)).lastrowid
+        ref = f"HSE-{today().year}-{iid:04d}"
+        conn.execute("UPDATE hrm_safety_incidents SET ref=? WHERE id=?", (ref, iid))
+        _event(conn, iid, "reported", f"{kind} / {sev}", user)
+        S.audit(conn, user, "hrm_safety_report", ref)
+        B.to_perm(conn, MANAGE, f"hrm:safe:{iid}:new", "Safety incident reported",
+                  f"{ref}: {kind.replace('_', ' ')} ({sev})", f"/hr/safety/{iid}", exclude=(user["username"],))
+        conn.commit()
+        return iid, None
+    finally:
+        conn.close()
+
+
+_SQL = ("SELECT i.*, e.employee_code AS inj_code, e.employee_name AS inj_name, e.name_ar AS inj_name_ar, "
+        "d.name_en AS dept_en, d.name_ar AS dept_ar, d.name_tr AS dept_tr, "
+        "(SELECT COUNT(*) FROM hrm_safety_actions a WHERE a.incident_id=i.id AND a.status!='done') AS open_actions "
+        "FROM hrm_safety_incidents i LEFT JOIN prob_employees e ON e.id=i.injured_employee_id "
+        "LEFT JOIN hrm_departments d ON d.id=i.department_id ")
+
+
+def _deco(r, lang):
+    r = dict(r)
+    r["inj_display"] = r.get("inj_name_ar") if lang == "ar" and r.get("inj_name_ar") else r.get("inj_name")
+    r["dept"] = r.get(f"dept_{lang}") or r.get("dept_en")
+    return r
+
+
+def mine(user, lang="en"):
+    conn = get_db()
+    try:
+        me = S.my_employee_id(user, conn)
+        return [_deco(r, lang) for r in conn.execute(
+            _SQL + "WHERE i.reporter_user_id=? OR (i.injured_employee_id IS NOT NULL AND i.injured_employee_id=?) "
+            "ORDER BY i.id DESC LIMIT 200", (user["id"], me or -1))]
+    finally:
+        conn.close()
+
+
+def register(user, f, lang="en"):
+    """(rows, level). HSE sees every incident; a line manager their team's."""
+    where, args = [], []
+    conn = get_db()
+    try:
+        if user_has_permission(user, VIEW):
+            lvl = "hse"
+        else:
+            team = _team_ids(conn, S.my_employee_id(user, conn))
+            if not team:
+                return [], None
+            ph = ",".join("?" * len(team))
+            where.append(f"(i.injured_employee_id IN ({ph}) OR i.reporter_employee_id IN ({ph}))")
+            args += list(team) * 2
+            lvl = "team"
+        for k in ("kind", "status", "severity"):
+            if f.get(k):
+                where.append(f"i.{k}=?")
+                args.append(f[k])
+        if f.get("year") and str(f["year"]).isdigit():
+            where.append("i.occurred_on LIKE ?")
+            args.append(f"{f['year']}-%")
+        q = (f.get("q") or "").strip()
+        if q:
+            where.append("(LOWER(COALESCE(i.ref,'')) LIKE LOWER(?) OR LOWER(COALESCE(i.summary,'')) LIKE LOWER(?) "
+                         "OR LOWER(COALESCE(i.location_text,'')) LIKE LOWER(?))")
+            args += [f"%{q}%"] * 3
+        sql = _SQL + ("WHERE " + " AND ".join(where) if where else "") + " ORDER BY i.occurred_on DESC, i.id DESC LIMIT 500"
+        return [_deco(r, lang) for r in conn.execute(sql, args)], lvl
+    finally:
+        conn.close()
+
+
+def stats(rows):
+    """Dashboard figures over the given (already permission-filtered) incidents, this Cairo year."""
+    t = today()
+    year = [r for r in rows if (r["occurred_on"] or "")[:4] == str(t.year)]
+    lti = [r for r in rows if r["is_lost_time"]]
+    last_lti = max((r["occurred_on"] for r in lti if r["occurred_on"]), default=None)
+    months = [f"{(t.year * 12 + t.month - 1 - i) // 12:04d}-{(t.month - 1 - i) % 12 + 1:02d}" for i in range(11, -1, -1)]
+    per_month = Counter((r["occurred_on"] or "")[:7] for r in rows)
+    peak = max([per_month[m] for m in months] + [1])
+    return {"year": t.year, "total": len(year),
+            "injuries": sum(1 for r in year if r["kind"] == "injury"),
+            "near_misses": sum(1 for r in year if r["kind"] == "near_miss"),
+            "lti": sum(1 for r in year if r["is_lost_time"]),
+            "lost_days": sum((_days(r["lost_days"]) for r in year if r["lost_days"]), Decimal("0.000")),
+            "open": sum(1 for r in rows if r["status"] != "closed"),
+            "open_actions": sum(r["open_actions"] or 0 for r in rows),
+            "days_since_lti": (t - date.fromisoformat(last_lti)).days if last_lti else None,
+            "by_kind": Counter(r["kind"] for r in year), "by_severity": Counter(r["severity"] for r in year),
+            "by_status": Counter(r["status"] for r in rows),
+            "trend": [(m, per_month[m], round(per_month[m] * 100 / peak)) for m in months]}
+
+
+def detail(user, iid, lang="en"):
+    conn = get_db()
+    try:
+        inc = _inc(conn, iid)
+        lv = access(conn, user, inc)
+        if not lv:
+            return None
+        inc = _deco(conn.execute(_SQL + "WHERE i.id=?", (iid,)).fetchone(), lang)
+        acts = [dict(r) for r in conn.execute(
+            "SELECT a.*, u.username AS owner_name, u.full_name AS owner_full FROM hrm_safety_actions a "
+            "LEFT JOIN users u ON u.id=a.owner_user_id WHERE a.incident_id=? ORDER BY a.id", (iid,))]
+        t = today().isoformat()
+        for a in acts:
+            a["overdue"] = a["status"] != "done" and a["due_date"] and a["due_date"] < t
+            a["can_update"] = a["status"] != "done" and (a["owner_user_id"] == user["id"]
+                                                         or user_has_permission(user, MANAGE))
+        manage = lv == "hse" and user_has_permission(user, MANAGE)
+        out = {"i": inc, "level": lv, "actions": acts, "can_manage": manage and inc["status"] != "closed",
+               "can_reopen": manage and inc["status"] == "closed",
+               "events": [dict(r) for r in conn.execute("SELECT * FROM hrm_safety_events WHERE incident_id=? "
+                                                        "ORDER BY id", (iid,))] if lv in ("hse", "team") else [],
+               "owners": [], "employees": []}
+        if out["can_manage"]:
+            out["owners"] = [dict(r) for r in conn.execute("SELECT id, username, full_name FROM users WHERE is_active=1 "
+                                                           "ORDER BY username")]
+            out["employees"] = [_emp(r, lang) for r in conn.execute(
+                f"SELECT e.id, e.employee_code, e.employee_name, e.name_ar FROM prob_employees e WHERE "
+                f"COALESCE(e.is_deleted,0)=0 AND {S.ACTIVE_SQL} ORDER BY e.employee_code LIMIT 3000")]
+        return out
+    finally:
+        conn.close()
+
+
+def _emp(r, lang):
+    r = dict(r)
+    r["display_name"] = r["name_ar"] if lang == "ar" and r.get("name_ar") else r["employee_name"]
+    return r
+
+
+def _manageable(conn, user, iid):
+    inc = _inc(conn, iid)
+    if not inc or access(conn, user, inc) != "hse":
+        return None, "hrm.safe.err.not_found"
+    if not user_has_permission(user, MANAGE):
+        return None, "hrm.safe.err.forbidden"
+    if inc["status"] == "closed":
+        return None, "hrm.safe.err.closed"
+    return inc, None
+
+
+def _touch(conn, iid, **cols):
+    cols["updated_at"] = utcnow()
+    conn.execute("UPDATE hrm_safety_incidents SET " + ", ".join(f"{k}=?" for k in cols) + " WHERE id=?",
+                 tuple(cols.values()) + (iid,))
+
+
+def investigate(user, iid, form):
+    """Root cause, re-rated severity / kind, injury details."""
+    kind, sev, cat = form.get("kind"), form.get("severity"), form.get("root_cause_category") or None
+    root = _txt(form, "root_cause", 4000)
+    if kind not in KINDS or sev not in SEVERITIES or (cat and cat not in ROOT_CATEGORIES):
+        return "hrm.safe.err.bad_input"
+    if not root:
+        return "hrm.safe.err.root_cause"
+    conn = get_db()
+    try:
+        inc, err = _manageable(conn, user, iid)
+        if err:
+            return err
+        inj = S.to_int(form.get("injured_employee_id"))
+        if inj and not conn.execute("SELECT 1 FROM prob_employees WHERE id=?", (inj,)).fetchone():
+            return "hrm.safe.err.bad_input"
+        changes = [f"{k}: {inc[k]} -> {v}" for k, v in (("kind", kind), ("severity", sev)) if inc[k] != v]
+        _touch(conn, iid, kind=kind, severity=sev, root_cause=root, root_cause_category=cat,
+               injured_employee_id=inj, injury_body_part=_txt(form, "injury_body_part", 120),
+               injury_nature=_txt(form, "injury_nature", 120), first_aid=1 if form.get("first_aid") == "1" else 0,
+               investigated_by=user["username"], investigated_at=utcnow(),
+               status="under_investigation" if inc["status"] == "reported" else inc["status"])
+        _event(conn, iid, "investigated", "; ".join(changes), user)
+        S.audit(conn, user, "hrm_safety_investigate", inc["ref"])
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
+def add_action(user, iid, form):
+    atype, desc, owner = form.get("action_type"), _txt(form, "description", 1000), S.to_int(form.get("owner_user_id"))
+    try:
+        due = S.iso(form.get("due_date"), required=True)
+    except S.Err:
+        return "hrm.safe.err.date"
+    if atype not in ACTION_TYPES or not desc or not owner:
+        return "hrm.safe.err.required"
+    conn = get_db()
+    try:
+        inc, err = _manageable(conn, user, iid)
+        if err:
+            return err
+        if not conn.execute("SELECT 1 FROM users WHERE id=? AND is_active=1", (owner,)).fetchone():
+            return "hrm.safe.err.bad_owner"
+        aid = conn.execute("INSERT INTO hrm_safety_actions (incident_id, action_type, description, owner_user_id, "
+                           "due_date, status, created_by, created_at) VALUES (?,?,?,?,?,'open',?,?)",
+                           (iid, atype, desc, owner, due, user["username"], utcnow())).lastrowid
+        _touch(conn, iid, status="actions_pending")
+        _event(conn, iid, "action_added", f"{atype}: {desc[:120]} (due {due})", user)
+        B.to_users(conn, [B.username_of(conn, owner)], f"hrm:safe:act:{aid}", "Safety action assigned to you",
+                   f"{inc['ref']}: due {due}", f"/hr/safety/{iid}")
+        S.audit(conn, user, "hrm_safety_action", f"{inc['ref']} action {aid}")
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
+def update_action(user, aid, form):
+    """Returns (incident_id, error). The owner or HSE moves an action on; 'done' needs a note."""
+    status, note = form.get("status"), _txt(form, "done_note", 1000)
+    if status not in ("in_progress", "done"):
+        return None, "hrm.safe.err.bad_input"
+    if status == "done" and not note:
+        return None, "hrm.safe.err.done_note"
+    conn = get_db()
+    try:
+        a = conn.execute("SELECT * FROM hrm_safety_actions WHERE id=?", (aid,)).fetchone()
+        inc = _inc(conn, a["incident_id"]) if a else None
+        if not a or not (a["owner_user_id"] == user["id"] or (access(conn, user, inc) == "hse"
+                                                              and user_has_permission(user, MANAGE))):
+            return None, "hrm.safe.err.not_found"
+        if a["status"] == "done" or inc["status"] == "closed":
+            return a["incident_id"], "hrm.safe.err.closed"
+        conn.execute("UPDATE hrm_safety_actions SET status=?, done_note=COALESCE(?, done_note), done_by=?, done_at=? "
+                     "WHERE id=?", (status, note, user["username"] if status == "done" else None,
+                                    utcnow() if status == "done" else None, aid))
+        _event(conn, a["incident_id"], "action_" + status, (note or "")[:200], user)
+        S.audit(conn, user, "hrm_safety_action_" + status, f"{inc['ref']} action {aid}")
+        conn.commit()
+        return a["incident_id"], None
+    finally:
+        conn.close()
+
+
+def close(user, iid, form):
+    lost = form.get("is_lost_time") == "1"
+    conn = get_db()
+    try:
+        inc, err = _manageable(conn, user, iid)
+        if err:
+            return err
+        if not inc["root_cause"]:
+            return "hrm.safe.err.root_cause"
+        if conn.execute("SELECT 1 FROM hrm_safety_actions WHERE incident_id=? AND status!='done'", (iid,)).fetchone():
+            return "hrm.safe.err.actions_open"
+        d = None
+        if lost:
+            if inc["kind"] != "injury" or not inc["injured_employee_id"]:
+                return "hrm.safe.err.lost_time_injury"
+            try:
+                d = _days(str(form.get("lost_days") or "").strip())
+            except Exception:
+                return "hrm.safe.err.lost_days"
+            if d <= 0 or d > 366:
+                return "hrm.safe.err.lost_days"
+        _touch(conn, iid, status="closed", is_lost_time=1 if lost else 0, lost_days=str(d) if d else None,
+               closed_by=user["username"], closed_at=utcnow())
+        _event(conn, iid, "closed", f"lost days {d}" if d else "", user)
+        S.audit(conn, user, "hrm_safety_close", inc["ref"])
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
+def reopen(user, iid, reason):
+    reason = (reason or "").strip()[:300]
+    if not reason:
+        return "hrm.safe.err.required"
+    conn = get_db()
+    try:
+        inc = _inc(conn, iid)
+        if not inc or access(conn, user, inc) != "hse" or not user_has_permission(user, MANAGE):
+            return "hrm.safe.err.not_found"
+        if inc["status"] != "closed":
+            return "hrm.safe.err.bad_input"
+        _touch(conn, iid, status="under_investigation", closed_by=None, closed_at=None)
+        _event(conn, iid, "reopened", reason, user)
+        S.audit(conn, user, "hrm_safety_reopen", inc["ref"])
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
+def my_actions(user):
+    conn = get_db()
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT a.*, i.ref FROM hrm_safety_actions a JOIN hrm_safety_incidents i ON i.id=a.incident_id "
+            "WHERE a.owner_user_id=? AND a.status!='done' AND i.status!='closed' ORDER BY a.due_date", (user["id"],))]
+    finally:
+        conn.close()
+
+
+def sweep():
+    """One bell per overdue action (to its owner)."""
+    conn = get_db()
+    try:
+        n = 0
+        for a in conn.execute("SELECT a.id, a.incident_id, a.owner_user_id, a.due_date, i.ref FROM hrm_safety_actions a "
+                              "JOIN hrm_safety_incidents i ON i.id=a.incident_id WHERE a.status!='done' AND "
+                              "i.status!='closed' AND a.due_date<?", (today().isoformat(),)).fetchall():
+            B.to_users(conn, [B.username_of(conn, a["owner_user_id"])], f"hrm:safe:overdue:{a['id']}:{a['due_date']}",
+                       "Safety action overdue", f"{a['ref']}: was due {a['due_date']}", f"/hr/safety/{a['incident_id']}")
+            n += 1
+        conn.commit()
+        return n
+    finally:
+        conn.close()
+
+
+def search(user, q, lang="en"):
+    if not user_has_permission(user, VIEW) or len((q or "").strip()) < 2:
+        return []
+    return [{"type": "Safety incident", "name": r["ref"], "sub": (r["summary"] or "")[:80], "url": f"/hr/safety/{r['id']}"}
+            for r in register(user, {"q": q}, lang)[0][:10]]
+
+
+def work_items(user):
+    out = []
+    n = len(my_actions(user))
+    if n:
+        out.append(("hrm.safe.mw.actions", "Safety actions assigned to me", n, "/hr/me/safety"))
+    if user_has_permission(user, MANAGE):
+        conn = get_db()
+        try:
+            n = conn.execute("SELECT COUNT(*) AS n FROM hrm_safety_incidents WHERE status='reported'").fetchone()["n"]
+        finally:
+            conn.close()
+        if n:
+            out.append(("hrm.safe.mw.new", "Safety incidents to investigate", n, "/hr/safety?status=reported"))
+    return out
