@@ -337,6 +337,15 @@ def create_app():
     from app.routes.hrm_engage import bp as hrm_engage_bp
     app.register_blueprint(hrm_engage_bp)
     # ---- end lane H ----
+    # ---- HR lane I: reports / analytics / exec, travel, HR admin + my tasks ----
+    from app.routes.hrm_analytics import bp as hrm_an_bp
+    from app.routes.hrm_travel import bp as hrm_trv_bp
+    from app.routes.hrm_admin import bp as hrm_adm_bp
+    app.register_blueprint(hrm_an_bp)
+    app.register_blueprint(hrm_trv_bp)
+    app.register_blueprint(hrm_adm_bp)
+    from app.hrm.analytics import hub_reports as _hrm_i_hub  # noqa: F401  (declarations for /reporting)
+    # ---- end lane I ----
     # /api/lookup — type-ahead sources behind the searchable dropdowns.
     app.register_blueprint(lookup_bp)
 

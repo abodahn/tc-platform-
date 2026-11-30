@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% import "hrm/analytics/_m.html" as m with context %}
+{% block title %}HR executive summary{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="hri">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.an.nav.exec">Executive summary</h1>
+    <div class="sub"><span data-i18n="hrm.an.ex.sub">Read only. Year to date unless marked; absence and overtime cover the last three months.</span>
+      <span dir="ltr">· {{ x.t }}</span></div>
+  </div>
+  <div class="flex gap wrap no-print"><button type="button" class="btn btn-ghost btn-sm" onclick="window.print()" data-i18n="hrm.an.print">Print</button></div>
+</div>
+<div class="kpis">
+  {% for i18n, en, v, kind, missing in x.kpis %}
+  <div class="kpi{{ ' na' if v is none }}"><div class="l" data-i18n="{{ i18n }}">{{ en }}</div>
+    <div class="v">{% if v is none %}<span data-i18n="{{ 'hrm.an.note.no_module' if missing else 'hrm.an.na' }}">Not available</span>{% else %}{{ m.val(v, kind) }}{% endif %}</div></div>
+  {% endfor %}
+</div>
+{% set s = x.trend %}
+<div class="grid cols-2 mt-4">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.an.ch.headcount">Headcount at month end</h3></div><div class="panel-pad">
+    {{ m.chart('e1', 'line', s.labels, [{'label': T('hrm.an.c.headcount'), 'data': s.headcount}]) }}</div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.an.ch.moves">Joiners and leavers</h3></div><div class="panel-pad">
+    {{ m.chart('e2', 'bar', s.labels, [{'label': T('hrm.an.c.joined'), 'data': s.joiners}, {'label': T('hrm.an.c.left'), 'data': s.leavers}]) }}</div></div>
+</div>
+</div>
+{{ m.chart_js() }}
+{% endblock %}

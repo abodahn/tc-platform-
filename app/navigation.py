@@ -354,6 +354,22 @@ for _sec in NAV:
             ("hrm_eng_emergency_admin", "hrm.eng.nav.emergency_admin", "alert", "hrm_engage.emergency_admin", _ENG, "hrm.eng.nav.band"),
         ]
 # ---- end lane H ----
+# ---- HR lane I: my tasks, travel, reports / analytics / exec, HR admin (before the probation band) ----
+for _sec in NAV:
+    if _sec["section"] == "nav.hr":
+        _at = next((n for n, it in enumerate(_sec["items"]) if it[0] == "prob_dashboard"), len(_sec["items"]))
+        _sec["items"][_at:_at] = [
+            ("hrm_adm_tasks", "hrm.adm.nav.tasks", "check", "hrm_adm.tasks", HUB_PERMS, "nav.b_workforce"),
+            ("hrm_trv", "hrm.trv.nav.travel", "map", "hrm_trv.travel", HUB_PERMS, "nav.b_workforce"),
+            ("hrm_an_reports", "hrm.an.nav.reports", "report", "hrm_an.reports", "hrm_analytics_view", "hrm.an.nav.band"),
+            ("hrm_an_analytics", "hrm.an.nav.analytics", "chart", "hrm_an.analytics", "hrm_analytics_view", "hrm.an.nav.band"),
+            ("hrm_an_exec", "hrm.an.nav.exec", "trend", "hrm_an.executive", "hrm_exec_view", "hrm.an.nav.band"),
+            ("hrm_adm_matrix", "hrm.adm.nav.matrix", "map", "hrm_adm.matrix", ("hrm_admin_manage", "hrm_core_manage"),
+             "nav.b_setup"),
+            ("hrm_adm_config", "hrm.adm.nav.config", "settings", "hrm_adm.config", "hrm_admin_manage", "nav.b_setup"),
+            ("hrm_adm_roles", "hrm.adm.nav.roles", "users", "hrm_adm.users_roles", "hrm_admin_manage", "nav.b_setup"),
+        ]
+# ---- end lane I ----
 
 # Modules that are still placeholders (a "coming soon" landing page, not built
 # out). Hidden from the sidebar for EVERYONE, admins included — six dead entries

@@ -1446,6 +1446,16 @@ def search():
             except Exception:
                 pass
         # ---- end lane H ----
+        # ---- HR lane I: travel requests (visible ones only) and HR reports ----
+        if not proc_only:
+            try:
+                from app.hrm.travel import services as _hri_trv
+                from app.hrm.analytics import services as _hri_an
+                results.extend(_hri_trv.search_entities(user, q))
+                results.extend(_hri_an.search_entities(user, q))
+            except Exception:
+                pass
+        # ---- end lane I ----
         if user_has_permission(user, "cmp_view"):
             _scan("SELECT id,ref,scheme,site FROM cmp_audits ORDER BY id DESC LIMIT 200",
                   lambda r: f"{r['ref']} {r['scheme']} {r['site'] or ''}",
@@ -1725,6 +1735,17 @@ def my_work():
     except Exception:
         pass
     # ---- end lane H ----
+    # ---- HR lane I: trips to close, passports expiring, departures this week, acting as a delegate ----
+    data["hrm_i_items"] = []
+    try:
+        from app.hrm.travel import services as _hri_trv
+        from app.hrm.admin import services as _hri_adm
+        data["hrm_i_items"] = [(k, n, u, None, None) for k, n, u in _hri_trv.my_work_items(user)] + [
+            ("hrm.adm.mw.acting", 1, "/hr/tasks", d["from_name"] or d["from_un"], d["end_date"])
+            for d in _hri_adm.acting_for(user)]
+    except Exception:
+        pass
+    # ---- end lane I ----
 
     # Compliance: corrective actions that are open past their due date, and
     # certificates about to lapse — both are "act now or a shipment is at risk".
@@ -1784,6 +1805,7 @@ def my_work():
                      + len(data.get("hrm_f_items") or [])   # lane F
                      + len(data.get("hrm_g_items") or [])   # lane G
                      + len(data.get("hrm_eng_items") or [])   # lane H
+                     + len(data.get("hrm_i_items") or [])   # lane I
                      + len(data["cmp_caps"]) + len(data["cmp_expiring"])
                      + len(data["recv_queue"]) + len(data["store_issue"])
                      + len(data["po_queue"]) + len(data["stuck_postings"])

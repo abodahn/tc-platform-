@@ -76,7 +76,10 @@ def _sweeps():
             # ---- HR lane G: ER appeal windows / answers overdue / hearings, safety + compliance actions, ethics ----
             ("hrm_g_sweep", lambda: importlib.import_module("app.hrm.er.services").sweep()),
             # ---- HR lane H: scheduled news, policy reminders, survey close, birthday / anniversary greetings ----
-            ("hrm_engage", lambda: importlib.import_module("app.hrm.engage.services").daily_sweep()))
+            ("hrm_engage", lambda: importlib.import_module("app.hrm.engage.services").daily_sweep()),
+            # ---- HR lane I: dated HR settings changes take effect; passport-expiry warnings ----
+            ("hrm_adm_settings_due", lambda: importlib.import_module("app.hrm.admin.services").apply_due()),
+            ("hrm_trv_passports", lambda: importlib.import_module("app.hrm.travel.services").expiry_sweep()))
 
 
 def _stamp(dt):

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% import "hrm/admin/_set.html" as st with context %}
+{% block title %}HR settings{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+{% set here = url_for('hrm_adm.config') %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.adm.nav.config">HR settings</h1>
+    <div class="sub" data-i18n="hrm.adm.cfg.sub">Every HR setting in one place. A change takes effect on the date you pick and is logged. Values the owner has not confirmed are marked.</div>
+  </div>
+  <div class="flex gap wrap">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_adm.matrix') }}" data-i18n="hrm.adm.nav.matrix">HR approval matrix</a>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_time.leave_admin') }}" data-i18n="hrm.adm.cfg.calendars">Calendars and holidays</a>
+  </div>
+</div>
+
+{% for g, rows in groups %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.adm.g.{{ g }}">{{ g|capitalize }}</h3></div>
+  <div class="panel-pad">
+    {% for r in rows %}
+    <div class="hra-act">
+      <div class="flex gap wrap" style="justify-content:space-between;align-items:center">
+        <b>{{ st.label(r.key) }}</b><span>{{ st.value(r) }}</span></div>
+      {% if r.status_key %}
+      <div class="muted" style="font-size:14px" data-i18n="hrm.adm.cfg.status_note">A confirmation flag. It is set on the page that owns these rules, by the person who confirms them.</div>
+      {% endif %}
+      {% set page = r.meta.page or status_pages.get(r.key) %}
+      {% if page and (r.blocked or r.status_key) %}<a href="{{ url_for(page) }}" data-i18n="hrm.adm.cfg.open_page">Open the page that confirms it</a>{% endif %}
+      {{ st.pending(r, here) }}
+      {% if r.editable and not r.status_key %}{{ st.form(r, here, today) }}
+      {% elif r.meta and not r.status_key and not r.editable %}<div class="muted" style="font-size:14px" data-i18n="hrm.adm.cfg.no_perm">You can see this setting but its owner edits it.</div>
+      {% elif not r.meta and not r.status_key %}<div class="muted" style="font-size:14px" data-i18n="hrm.adm.cfg.module_owned">Edited on its own module's page.</div>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endfor %}
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.adm.log">Change log</h3></div>
+  {{ st.history(history) }}
+</div>
+</div>
+{% endblock %}
