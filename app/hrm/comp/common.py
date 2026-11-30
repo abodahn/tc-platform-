@@ -66,6 +66,12 @@ def pct_in(v, code="hrm.comp.err.pct", lo=Decimal("-100"), hi=Decimal("1000")):
     return p
 
 
+def int_in(v):
+    """A form id: a malformed value is 0 (-> 'not found'), never a 500."""
+    s = str(v if v is not None else "").strip()
+    return int(s) if s.isdigit() else 0
+
+
 def dec(v):
     try:
         return Decimal(str(v)) if v not in (None, "") else None
@@ -246,3 +252,24 @@ def task_record_url(task_id):
     finally:
         conn.close()
     return record_url(dict(r)) if r else None
+
+
+def nav_hidden(user):
+    """Sidebar keys to hide: the "my team's" merit / expense entries are for a manager with direct
+    reports who has no HR comp / expense view (that view has its own entry)."""
+    if not can(user, "hrm_self"):
+        return ()
+    comp = can(user, ("hrm_comp_view", "hrm_comp_manage", "hrm_comp_approve"))
+    exp = can(user, ("hrm_exp_view", "hrm_exp_manage", "hrm_exp_approve"))
+    mgr = False
+    if not (comp and exp):
+        conn = get_db()
+        try:
+            me = my_emp(conn, user)
+            mgr = bool(me and conn.execute("SELECT id FROM prob_employees WHERE manager_employee_id=? AND "
+                                           "COALESCE(is_deleted,0)=0 LIMIT 1", (me,)).fetchone())
+        except Exception:
+            conn.rollback()
+        finally:
+            conn.close()
+    return tuple(key for key, hide in (("hrm_comp_team", comp or not mgr), ("hrm_exp_team", exp or not mgr)) if hide)

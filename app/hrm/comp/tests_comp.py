@@ -96,7 +96,7 @@ def run():
             "CT-3": (g1, "6000", None, "2026-06-01", True),       # hired after the cut-off
             "CT-4": (g1, "3000", None, "2025-01-01", False),      # left
             "CT-5": (g2, "12000", None, "2025-01-01", True),      # the factory manager's own file
-        }, {"ct.maker": ("hr_personnel_manager", None), "ct.hrm": ("hr_manager", None),
+        }, {"ct.maker": ("hr_personnel_manager", None), "ct.hrm": ("hr_manager", None), "ct.hrm2": ("hr_manager", None),
             "ct.fm": ("factory_manager", "CT-5"), "ct.aud": ("hr_auditor", None), "ct.plain": ("normal_user", None),
             "ct.mgr": ("normal_user", "CT-0"), "ct.e1": ("normal_user", "CT-1"), "ct.e3": ("normal_user", "CT-3")})
         cl = clients(app, uid)
@@ -148,6 +148,13 @@ def run():
         check("cycle: guideline from > to refused",
               C.create_cycle(U("ct.maker"), dict(form, guide_min_pct="9", guide_max_pct="5"))[1]
               == "hrm.comp.err.guide_order")
+        c.execute("INSERT INTO hrm_pay_periods (period, status) VALUES ('2026-03', 'locked')")
+        c.commit()
+        check("cycle: an effective date inside a locked payroll month refused",
+              C.create_cycle(U("ct.maker"), dict(form, effective_from="2026-02-01"))[1] == "hrm.comp.err.locked_period")
+        check("cycle: a malformed department id is a validation error, not a 500",
+              C.create_cycle(U("ct.maker"), dict(form, dept_id="x", effective_from="2026-02-01"))[1]
+              == "hrm.comp.err.locked_period")
         cid, err = C.create_cycle(U("ct.maker"), form)
         check("cycle: created as draft with a reference", err is None and C._cycle(c, cid)["ref"] == f"CMP-{cid:05d}"
               and C._cycle(c, cid)["status"] == "draft", err)
@@ -193,6 +200,11 @@ def run():
         r = cl["ct.mgr"].get(f"/hr/comp/cycles/{cid}")
         check("page: the manager's cycle page renders", r.status_code == 200 and b"Demo CT-1" in r.data
               and b"Demo CT-5" not in r.data)
+        check("masking: no band position (below / in / above) for a line manager",
+              all(p["flag_now"] is None and p["flag_new"] is None for p in d["proposals"])
+              and b'data-i18n="hrm.comp.flag.' not in r.data)
+        check("masking: HR with amounts sees the band position",
+              all(p["flag_now"] for p in C.cycle_detail(U("ct.hrm"), cid)["proposals"]))
         check("route: a manager's proposal post goes through with CSRF",
               cl["ct.mgr"].post(f"/hr/comp/proposals/{ids[emp['CT-1']]}",
                                 data={"_csrf": "tok", "proposed_pct": "5", "change_reason": "annual_review",
@@ -229,7 +241,11 @@ def run():
         r = cl["ct.hrm"].post(f"/hr/approvals/{t['id']}", data={"_csrf": "tok", "decision": "approve"})
         check("approvals page: a lane-F task is redirected to its record", r.status_code == 302
               and r.headers["Location"].endswith(f"/hr/comp/cycles/{cid}") and task_for("ct.hrm", cid))
-        check("HR review: approved", C.act(U("ct.hrm"), cid, t["id"], "approve", "ok") is None)
+        check("SoD: the HR manager who changed a raise during review cannot approve it",
+              C.act(U("ct.hrm"), cid, t["id"], "approve", "ok") == "hrm.comp.err.reviewer_edited")
+        check("SoD: the edit is on the workflow trail", any(h["action"] == "comp_edit" and h["actor"] == "ct.hrm"
+                                                           for h in wf.history(inst["id"])))
+        check("HR review: approved by a second HR manager", C.act(U("ct.hrm2"), cid, t["id"], "approve", "ok") is None)
         t = task_for("ct.fm", cid)
         check("threshold: 14% > 10% goes to the factory manager", t and t["step_key"] == "factory_manager", t)
         check("FM: no saved signature -> refused", C.act(U("ct.fm"), cid, t["id"], "approve", "")
@@ -297,6 +313,21 @@ def run():
         check("stale: apply refused when a salary moved since the proposal",
               C.act(U("ct.hrm"), cid2, t["id"], "approve", "") == "hrm.comp.err.stale")
         check("stale: nothing written for anyone (all or nothing)", basic_on("CT-2", "2027-07-01") == Decimal("4560"))
+        check("stale: HR sees the stale row on the cycle page", C.cycle_detail(U("ct.hrm"), cid2)["n_stale"] == 1)
+        check("stale: refresh refused while only the apply step is open",
+              C.refresh_snapshots(U("ct.hrm"), cid2)[1] == "hrm.comp.err.state")
+        check("stale: the apply step sends the cycle back to HR review",
+              C.act(U("ct.hrm"), cid2, t["id"], "reject", "Salary moved") is None
+              and C._cycle(c, cid2)["status"] == "in_review" and task_for("ct.hrm", cid2)["step_key"] == "hr_review")
+        check("stale: refresh at HR review re-reads the salary", C.refresh_snapshots(U("ct.hrm"), cid2)[0] == 1
+              and c.execute("SELECT proposed_basic FROM hrm_comp_proposals WHERE id=?",
+                            (ids2[emp["CT-1"]],)).fetchone()["proposed_basic"] == "6180.00")
+        t = task_for("ct.hrm", cid2)
+        C.act(U("ct.hrm"), cid2, t["id"], "approve", "")
+        t = task_for("ct.hrm", cid2)
+        check("stale: after the refresh the cycle applies", t and t["step_key"] == "apply"
+              and C.act(U("ct.hrm"), cid2, t["id"], "approve", "") is None and C._cycle(c, cid2)["status"] == "applied"
+              and basic_on("CT-1", "2027-07-01") == Decimal("6180"))
 
         # ---- cycle 3: HR reject -> back to open; approver's own raise blocks them ---------
         cid3, _ = C.create_cycle(U("ct.maker"), dict(form, name="Correction", effective_from="2028-01-01",
@@ -306,12 +337,21 @@ def run():
         ids3 = {r["employee_id"]: r["id"] for r in c.execute("SELECT id, employee_id FROM hrm_comp_proposals "
                                                            "WHERE cycle_id=?", (cid3,)).fetchall()}
         C.save_proposal(U("ct.maker"), ids3[emp["CT-5"]], {"proposed_pct": "12"})
+        C.submit_team(U("ct.mgr"), cid3)
         C.send_for_approval(U("ct.maker"), cid3)
         t = task_for("ct.hrm", cid3)
         check("HR reject: a reason is required", C.act(U("ct.hrm"), cid3, t["id"], "reject", "") is not None)
         check("HR reject: rejected with a reason", C.act(U("ct.hrm"), cid3, t["id"], "reject", "Recheck") is None)
         c3 = C._cycle(c, cid3)
         check("HR reject: cycle back to open, instance cleared", c3["status"] == "open" and not c3["wf_instance_id"], c3)
+        check("HR reject: the managers' hand-in is undone so they can revise",
+              c.execute("SELECT COUNT(*) AS n FROM hrm_comp_proposals WHERE cycle_id=? AND submitted_at IS NOT NULL",
+                        (cid3,)).fetchone()["n"] == 0
+              and C.save_proposal(U("ct.mgr"), ids3[emp["CT-1"]], {"proposed_pct": "1"})[1] is None)
+        check("HR reject: the manager is rung and has it in My Work", c.execute(
+            "SELECT COUNT(*) AS n FROM notifications WHERE target_user='ct.mgr' AND ext_key LIKE ?",
+            (f"hrm:comp:returned:{cid3}:%",)).fetchone()["n"] == 1
+              and any(x[3] == f"/hr/comp/cycles/{cid3}" for x in C.my_work_items(U("ct.mgr"))))
         C.send_for_approval(U("ct.maker"), cid3)
         t = task_for("ct.hrm", cid3)
         C.act(U("ct.hrm"), cid3, t["id"], "approve", "")
@@ -335,6 +375,24 @@ def run():
               and f"CMP-{cid:05d}".encode() in r.data)
         r = cl["ct.mgr"].get("/my-work")
         check("my-work renders for the manager", r.status_code == 200)
+        r = cl["ct.e1"].get("/hr/comp/me")
+        check("my salary: /hr/comp/me opens my own salary of record", r.status_code == 302
+              and r.headers["Location"].endswith(f"/hr/comp/employee/{emp['CT-1']}"))
+        from app.hrm.comp.common import nav_hidden
+        check("nav: a manager with reports gets the team entries", nav_hidden(U("ct.mgr")) == ())
+        check("nav: an employee without reports does not", set(nav_hidden(U("ct.e1"))) == {"hrm_comp_team", "hrm_exp_team"})
+        r = cl["ct.mgr"].get("/hr/comp/cycles")
+        check("nav: the manager's sidebar links their team's merit proposals and their salary",
+              b"hrm.comp.nav.team" in r.data and b"hrm.comp.nav.my_salary" in r.data)
+
+        # ---- PostgreSQL: never bind a Python value as a boolean operand ("... OR ?") --------
+        import re
+        root = Path(__file__).resolve().parents[1]
+        bad = [f"{p.name}:{n}" for sub in ("comp", "benefits", "expenses") for p in (root / sub).glob("*.py")
+               if not p.name.startswith("tests_")
+               for n, ln in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+               if re.search(r"(?:^|\W)(?:OR|AND)\s+\?\s*\)", ln)]
+        check("sql: no '(... OR ?)' boolean binds in lane F (PostgreSQL rejects them)", not bad, bad)
 
     print()
     print("ALL GREEN" if not FAIL else f"{len(FAIL)} FAILED: {FAIL}")

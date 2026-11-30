@@ -35,8 +35,8 @@
       <label class="field"><span data-i18n="hrm.ben.f.name_tr">Name (Turkish)</span><input name="name_tr" maxlength="120" value="{{ p.name_tr or '' }}"></label>
       <label class="field"><span data-i18n="hrm.ben.f.provider">Provider</span><input name="provider" maxlength="120" value="{{ p.provider or '' }}"></label>
       <label class="field"><span data-i18n="hrm.ben.f.effective">Available from</span><input type="date" name="effective_from" value="{{ p.effective_from or '' }}"></label>
-      <label class="field"><span data-i18n="hrm.ben.f.ee">Employee contribution (EGP / month)</span><input name="employee_contribution" inputmode="decimal" value="{{ p.employee_contribution or '' }}"></label>
-      <label class="field"><span data-i18n="hrm.ben.f.er">Employer contribution (EGP / month)</span><input name="employer_contribution" inputmode="decimal" value="{{ p.employer_contribution or '' }}"></label>
+      <label class="field"><span data-i18n="hrm.ben.f.ee">Employee contribution (EGP / month)</span><input name="employee_contribution" inputmode="decimal" {% if show_amounts %}value="{{ p.employee_contribution or '' }}"{% elif p.employee_contribution %}placeholder="•••"{% endif %}></label>
+      <label class="field"><span data-i18n="hrm.ben.f.er">Employer contribution (EGP / month)</span><input name="employer_contribution" inputmode="decimal" {% if show_amounts %}value="{{ p.employer_contribution or '' }}"{% elif p.employer_contribution %}placeholder="•••"{% endif %}></label>
       <label class="field"><span data-i18n="hrm.ben.f.max_dep">Most dependents (blank = no limit)</span><input name="max_dependents" inputmode="numeric" value="{{ p.max_dependents if p.max_dependents is not none else '' }}"></label>
       <fieldset class="wide" style="border:1px solid var(--line-2);border-radius:var(--r-md);padding:10px 14px">
         <legend data-i18n="hrm.ben.f.eligibility">Who may join</legend>

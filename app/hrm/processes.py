@@ -185,7 +185,8 @@ PROCESSES.update({
         S("hr_review", "role:hr_manager", "factory_manager", "decision", "notify_end", sla_hours=72),
         S("factory_manager", "role:factory_manager", "apply", "decision", "goto:hr_review",
           condition="above_threshold", requires_signature=True, sla_hours=72),
-        S("apply", "role:hr_manager", "end", end_status="applied"),
+        # send back = HR review again (re-read salaries / leave someone out) when the apply refuses
+        S("apply", "role:hr_manager", "end", on_reject="goto:hr_review", end_status="applied"),
     ]},
     # requester = the employee; direct manager, then finance (app/hrm/expenses/services.py hooks)
     "pf_exp_claim": {"version": 1, "title": "Expense claim", "start": "manager", "steps": [

@@ -12,7 +12,7 @@ from datetime import date
 
 from app.db import get_db, utcnow
 
-from app.hrm.comp.common import (Err, audit, bell, can, employee, holders, iso_date, level, money_in, my_emp, run,
+from app.hrm.comp.common import (Err, audit, bell, can, employee, holders, int_in, iso_date, level, money_in, my_emp, run,
                                  scope_clause, today, username_of_employee)
 
 PLAN_TYPES = ("medical", "life", "transport", "meal", "housing", "other")
@@ -80,6 +80,10 @@ def save_plan(user, form, plan_id=None):
                 "employee_contribution": opt_money("employee_contribution"),
                 "employer_contribution": opt_money("employer_contribution"),
                 "note": (form.get("note") or "").strip()[:300] or None, "updated_at": utcnow()}
+        if plan_id and not can(user, "hrm_pay_amounts_view"):
+            for key in ("employee_contribution", "employer_contribution"):   # masked on the form: blank = unchanged
+                if not str(form.get(key) or "").strip():
+                    vals.pop(key)
         if plan_id:
             if not _plan(conn, plan_id):
                 raise Err("hrm.ben.err.not_found")
@@ -145,11 +149,11 @@ def _hr_emp(conn, user, emp_id):
 def enrol(user, form):
     """HR enrols an employee (status enrolled)."""
     def go(conn):
-        emp_id = int(form.get("employee_id") or 0)
+        emp_id = int_in(form.get("employee_id"))
         if my_emp(conn, user) == emp_id:
             raise Err("hrm.ben.err.self")
         emp = _hr_emp(conn, user, emp_id)
-        plan = _plan(conn, int(form.get("plan_id") or 0))
+        plan = _plan(conn, int_in(form.get("plan_id")))
         if not plan:
             raise Err("hrm.ben.err.not_found")
         start = iso_date(form.get("start_date"), required=True, code="hrm.ben.err.date")

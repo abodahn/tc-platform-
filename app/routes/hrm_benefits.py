@@ -48,7 +48,8 @@ def admin():
         rows=B.enrolments(user, f) if tab == "enrolments" else [], summary=B.summary(user) if tab == "summary" else None,
         employees=B.employees_for_select(user) if tab == "enrolments" and manage else [],
         types=B.PLAN_TYPES, statuses=B.STATUSES, can_manage=manage, lang=_lang(user),
-        money=masker(can(user, "hrm_pay_amounts_view")), active="hrm_ben_admin")
+        money=masker(can(user, "hrm_pay_amounts_view")), show_amounts=can(user, "hrm_pay_amounts_view"),
+        active="hrm_ben_admin")
 
 
 @bp.route("/benefits-admin/plans", methods=["POST"])

@@ -44,7 +44,11 @@ def _claim_page(cid, own):
     return render_template("hrm/expenses/claim.html", c=c, own=own, cats=cats, periods=periods,
                            panel=wf_panel(user, c["wf_instance_id"]), today=X.today(), lang=_lang(user),
                            can_settle=can(user, "hrm_exp_manage") and c["level"] == "hr",
-                           money=masker(True), active="hrm_me_expenses" if own else "hrm_exp_queue")
+                           money=masker(True), active="hrm_me_expenses" if own else _active(user))
+
+
+def _active(user):
+    return "hrm_exp_queue" if can(user, X.VIEW) else "hrm_exp_team"
 
 
 @bp.route("/me/expenses", methods=["GET", "POST"])
@@ -127,7 +131,7 @@ def queue():
     return render_template("hrm/expenses/queue.html", rows=rows, flt=f, summary=X.summarize(all_rows),
                            statuses=X.STATUSES, is_hr=can(user, X.VIEW), lang=_lang(user),
                            can_export=can(user, "hrm_data_export") and can(user, X.VIEW),
-                           can_settle=can(user, "hrm_exp_manage"), money=masker(True), active="hrm_exp_queue")
+                           can_settle=can(user, "hrm_exp_manage"), money=masker(True), active=_active(user))
 
 
 def _csv(name, head_rows, action):

@@ -8,13 +8,14 @@
   POST /hr/comp/proposals/<id>/status   HR excludes / restores one proposal
   /hr/comp/bands             GET/POST   salary bands per grade (min / mid / max), compa-ratio by grade
   /hr/comp/employee[/<id>]              salary of record + history (amounts gated)
+  /hr/comp/me                           my own salary of record (-> /hr/comp/employee/<my id>)
 """
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
 from app.auth import current_user, login_required, permission_required
 from app.db import get_db
 from app.hrm.comp import services as C
-from app.hrm.comp.common import can, masker, wf_error, wf_panel
+from app.hrm.comp.common import can, masker, my_emp, wf_error, wf_panel
 
 bp = Blueprint("hrm_comp", __name__, url_prefix="/hr")
 
@@ -57,7 +58,11 @@ def cycles():
     finally:
         conn.close()
     return _r("hrm/comp/cycles.html", rows=C.cycles(user), depts=depts, can_manage=can(user, "hrm_comp_manage"),
-              is_hr=can(user, C.VIEW), statuses=C.STATUSES)
+              is_hr=can(user, C.VIEW), statuses=C.STATUSES, active=_active(user))
+
+
+def _active(user):
+    return "hrm_comp" if can(user, C.VIEW) else "hrm_comp_team"
 
 
 @bp.route("/comp/cycles/<int:cid>")
@@ -69,7 +74,8 @@ def cycle(cid):
     if not c:
         abort(404)
     return _r("hrm/comp/cycle.html", c=c, panel=wf_panel(user, c["wf_instance_id"]), reasons=C.REASONS,
-              can_manage=can(user, "hrm_comp_manage"), is_hr=can(user, C.VIEW), threshold=C.fm_threshold())
+              can_manage=can(user, "hrm_comp_manage"), is_hr=can(user, C.VIEW), threshold=C.fm_threshold(),
+              active=_active(user))
 
 
 @bp.route("/comp/cycles/<int:cid>/<any(population, open, refresh, send, cancel, submit_team):verb>", methods=["POST"])
@@ -155,6 +161,20 @@ def employee_lookup():
     return redirect(url_for("hrm_comp.employee", emp_id=emp_id))
 
 
+@bp.route("/comp/me")
+@login_required
+@permission_required("hrm_self")
+def my_salary():
+    conn = get_db()
+    try:
+        me = my_emp(conn, current_user())
+    finally:
+        conn.close()
+    if not me:
+        return render_template("hrm/core/not_linked.html", active="hrm_me_salary")
+    return redirect(url_for("hrm_comp.employee", emp_id=me))
+
+
 @bp.route("/comp/employee/<int:emp_id>")
 @login_required
 def employee(emp_id):
@@ -163,4 +183,4 @@ def employee(emp_id):
     if not d:
         abort(404)
     return _r("hrm/comp/employee.html", d=d, money=masker(d["show"]),
-              active="hrm_comp" if can(user, C.VIEW) else "hrm_me")
+              active="hrm_me_salary" if d["level"] == "self" else _active(user))

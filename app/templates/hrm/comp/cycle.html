@@ -71,6 +71,16 @@
 </div>
 {% endif %}
 
+{% if can_manage and c.hr_review_open %}
+<div class="panel">
+  <div class="panel-pad">
+    {% if c.n_stale %}<div class="hf-note" data-i18n="hrm.comp.cy.stale_help">Some salaries changed since the proposals were drawn. Re-read current salaries (or leave those people out) before approving.</div>{% endif %}
+    <form method="post" action="{{ url_for('hrm_comp.cycle_verb', cid=c.id, verb='refresh') }}" style="margin-top:10px"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-ghost" data-i18n="hrm.comp.cy.refresh">Re-read current salaries</button></form>
+  </div>
+</div>
+{% endif %}
+
 {% if c.team_open and c.status == 'open' %}
 <div class="panel">
   <div class="panel-pad">
@@ -98,13 +108,14 @@
           {{ f.tag('hrm.comp.pst.', p.status) }}
           {% if p.submitted_at %}<span class="tag" data-i18n="hrm.comp.cy.handed_in">Handed in</span>{% endif %}
           {% if p.outside %}<span class="tag hf-bad" data-i18n="hrm.comp.cy.outside">Outside guideline</span>{% endif %}
+          {% if p.stale %}<span class="tag hf-bad" data-i18n="hrm.comp.cy.stale">Salary changed since the draw</span>{% endif %}
         </span>
       </div>
       <dl class="hf-kv" style="margin-top:8px">
         <dt data-i18n="hrm.comp.cy.current">Current basic</dt><dd class="hf-num" style="text-align:start">{{ money(p.current_basic) }}
-          · {{ f.tag('hrm.comp.flag.', p.flag_now) }}{% if show_amounts and p.compa_now %} <span class="muted"><span data-i18n="hrm.comp.cy.compa">Compa-ratio</span> {{ p.compa_now }}</span>{% endif %}</dd>
+          {% if p.flag_now %}· {{ f.tag('hrm.comp.flag.', p.flag_now) }}{% endif %}{% if show_amounts and p.compa_now %} <span class="muted"><span data-i18n="hrm.comp.cy.compa">Compa-ratio</span> {{ p.compa_now }}</span>{% endif %}</dd>
         <dt data-i18n="hrm.comp.cy.new">New basic</dt><dd>{{ money(p.proposed_basic) }}
-          {% if p.proposed_basic %}· {{ f.tag('hrm.comp.flag.', p.flag_new) }}{% if show_amounts and p.compa_new %} <span class="muted"><span data-i18n="hrm.comp.cy.compa">Compa-ratio</span> {{ p.compa_new }}</span>{% endif %}{% endif %}</dd>
+          {% if p.proposed_basic and p.flag_new %}· {{ f.tag('hrm.comp.flag.', p.flag_new) }}{% if show_amounts and p.compa_new %} <span class="muted"><span data-i18n="hrm.comp.cy.compa">Compa-ratio</span> {{ p.compa_new }}</span>{% endif %}{% endif %}</dd>
         {% if not editable %}
         <dt data-i18n="hrm.comp.f.pct">Raise %</dt><dd>{{ (p.proposed_pct ~ '%') if p.proposed_pct else '—' }} · {{ f.tag('hrm.comp.reason.', p.change_reason) }}</dd>
         {% if p.rationale %}<dt data-i18n="hrm.comp.f.rationale">Justification</dt><dd>{{ p.rationale }}</dd>{% endif %}

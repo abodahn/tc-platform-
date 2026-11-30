@@ -176,6 +176,10 @@ def inject_globals():
         from app.hrm.recruit.common import nav_hidden as _hrm_d_hidden
         _hide += _hrm_d_hidden(user)
         # ---- end lane D ----
+        # ---- HR lane F: the "my team's" merit / expense entries only for a manager with direct reports ----
+        from app.hrm.comp.common import nav_hidden as _hrm_f_hidden
+        _hide += _hrm_f_hidden(user)
+        # ---- end lane F ----
         from app import proc_scope
         _only = proc_scope.NAV_KEYS if proc_scope.is_procurement_only(user) else None
         for section in NAV:

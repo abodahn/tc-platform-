@@ -181,6 +181,17 @@ def run():
                      f"/hr/benefits-admin?tab=plans&edit={pid}", f"/hr/benefits-admin/enrolments/{eid}"):
             r = cl["bn.hr"].get(path)
             check(f"render (benefits HR): {path}", r.status_code == 200, r.status_code)
+        from app.security import user_has_permission
+        r = cl["bn.hr"].get(f"/hr/benefits-admin?tab=plans&edit={pid}")
+        check("masking: the plan edit form hides contributions without the pay-amounts grant",
+              not user_has_permission(U("bn.hr"), "hrm_pay_amounts_view") and r.status_code == 200
+              and b'value="150.00"' not in r.data and b'value="450.00"' not in r.data)
+        blank = MultiDict([(k2, "" if k2.endswith("_contribution") else v) for k2, v in med.items(multi=True)])
+        check("masking: saving with the masked contributions blank keeps them", B.save_plan(U("bn.hr"), blank, pid)[1]
+              is None and (B._plan(c, pid)["employee_contribution"], B._plan(c, pid)["employer_contribution"])
+              == ("150.00", "450.00"))
+        check("enrol: malformed ids are a validation error, not a 500",
+              B.enrol(U("bn.hr"), {"employee_id": "x", "plan_id": "y"})[1] == "hrm.ben.err.not_found")
         s = B.summary(U("bn.hr"))
         check("summary: counts by status", s["by_status"]["enrolled"] == 1 and s["by_status"]["waived"] == 1
               and s["by_status"]["terminated"] == 1, s)

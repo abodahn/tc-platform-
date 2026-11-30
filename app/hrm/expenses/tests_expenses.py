@@ -51,7 +51,9 @@ def run():
             "EX-1": (None, "5000", "EX-0", "2024-01-01", True),
             "EX-2": (None, "4000", "EX-0", "2024-01-01", True),
             "EX-3": (None, "7000", None, "2024-01-01", True),       # a finance officer's own file
+            "EX-4": (None, "3000", "EX-3", "2024-01-01", True),     # reports to that finance officer
         }, {"ex.e1": ("normal_user", "EX-1"), "ex.e2": ("normal_user", "EX-2"), "ex.mgr": ("normal_user", "EX-0"),
+            "ex.e4": ("normal_user", "EX-4"), "ex.fin3": ("finance_payroll", None),
             "ex.fin": ("finance_payroll", "EX-3"), "ex.fin2": ("finance_payroll", None),
             "ex.hrp": ("hr_personnel", None), "ex.pmgr": ("payroll_manager", None), "ex.plain": ("normal_user", None)})
         period = today()[:7]
@@ -229,10 +231,52 @@ def run():
         check("settle: another finance officer pays it directly", X.mark_paid(U("ex.fin2"), cid3, "Cash slip 12")[1] is None
               and claim(cid3)["pay_method"] == "direct" and claim(cid3)["status"] == "paid")
 
+        # ---- two levels = two people; Finance outside its scope; settle once; period locked -------------
+        c.execute("UPDATE users SET scope_department='Finance' WHERE username='ex.fin3'")
+        c.commit()
+        cid4, _ = X.create(U("ex.e4"), {"title": "Courier"})
+        check("line: a malformed category id is a validation error, not a 500",
+              X.add_line(U("ex.e4"), cid4, {"category_id": "abc", "amount": "5", "incurred_date": today()})[1]
+              == "hrm.exp.err.category")
+        X.add_line(U("ex.e4"), cid4, {"category_id": travel, "amount": "40", "incurred_date": today()},
+                   Up(PDF, "c.pdf", "application/pdf"))
+        rid4 = c.execute("SELECT id FROM hrm_exp_receipts WHERE claim_id=?", (cid4,)).fetchone()["id"]
+        X.submit(U("ex.e4"), cid4)
+        t = task_for("ex.fin", cid4)
+        check("chain: the finance officer is EX-4's direct manager", t and t["step_key"] == "manager", t)
+        X.act(U("ex.fin"), cid4, t["id"], "approve", "")
+        t = task_for("ex.fin", cid4)
+        check("SoD: the manager who approved cannot also approve as Finance", t and t["step_key"] == "finance"
+              and X.act(U("ex.fin"), cid4, t["id"], "approve", "") == "hrm.exp.err.same_approver", t)
+        check("scope: a Finance approver outside their department opens the claim and its receipt",
+              (X.detail(U("ex.fin3"), cid4) or {}).get("level") == "approver"
+              and cl["ex.fin3"].get(f"/hr/expenses/{cid4}").status_code == 200
+              and cl["ex.fin3"].get(f"/hr/expenses/{cid4}/receipts/{rid4}").status_code == 200)
+        check("scope: and approves it", X.act(U("ex.fin3"), cid4, t["id"], "approve", "") is None
+              and claim(cid4)["status"] == "approved")
+        check("scope: once decided, the out-of-scope approver no longer sees it", X.detail(U("ex.fin3"), cid4) is None)
+        aid4, err = X.send_to_payroll(U("ex.fin2"), cid4, period)
+        check("settle: a second hand-off or direct payment is refused (one adjustment only)", err is None
+              and X.send_to_payroll(U("ex.fin2"), cid4, period)[1] == "hrm.exp.err.state"
+              and X.mark_paid(U("ex.fin2"), cid4, "")[1] == "hrm.exp.err.state"
+              and c.execute("SELECT COUNT(*) AS n FROM hrm_pay_adjustments WHERE evidence=?",
+                            (f"EXP-{cid4:05d}",)).fetchone()["n"] == 1)
+        c.execute("UPDATE hrm_pay_periods SET status='locked' WHERE period=?", (period,))
+        c.commit()
+        X.queue(U("ex.fin2"), {})
+        check("sync: the period locked with the adjustment still pending -> back to Finance, adjustment voided",
+              claim(cid4)["status"] == "approved" and not claim(cid4)["pay_adjustment_id"]
+              and c.execute("SELECT status FROM hrm_pay_adjustments WHERE id=?", (aid4,)).fetchone()["status"]
+              == "rejected", claim(cid4))
+        c.execute("UPDATE hrm_pay_periods SET status='open' WHERE period=?", (period,))
+        c.commit()
+        check("settle: Finance pays it directly afterwards", X.mark_paid(U("ex.fin2"), cid4, "Cash")[1] is None
+              and claim(cid4)["status"] == "paid")
+
         # ---- exports ---------------------------------------------------------------------------------
         X.create(U("ex.e1"), {"title": "=HYPERLINK(\"http://x\")"})
-        check("csv: a formula-looking cell is neutralised", X.to_csv(["t"], [["=1+1"], ["-2"], ["ok"]])
-              .splitlines()[1:] == ["'=1+1", "'-2", "ok"])
+        check("csv: a formula-looking cell is neutralised", X.to_csv(["t"], [["=1+1"], ["-2"], ["ok"], ["\t=1"], [" @x"]])
+              .splitlines()[1:] == ["'=1+1", "'-2", "ok", "'\t=1", "' @x"])
         exp = user_has_permission(U("ex.fin2"), "hrm_data_export")
         r = cl["ex.fin2"].get("/hr/expenses/queue.csv")
         check("export: finance (holds hrm_data_export) downloads the CSV", exp and r.status_code == 200

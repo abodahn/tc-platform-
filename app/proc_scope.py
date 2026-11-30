@@ -75,7 +75,7 @@ NAV_KEYS = NAV_KEYS | {"hrm_rec_mine", "hrm_onb_hires", "hrm_onb_mine"}
 # ---- end lane D ----
 # ---- HR lane F: own expenses / benefits / salary page; a line manager's merit proposals (each page checks its own grant) ----
 _OK_BLUEPRINTS = _OK_BLUEPRINTS | {"hrm_comp", "hrm_benefits", "hrm_expenses"}
-NAV_KEYS = NAV_KEYS | {"hrm_me_expenses", "hrm_me_benefits"}
+NAV_KEYS = NAV_KEYS | {"hrm_me_expenses", "hrm_me_benefits", "hrm_me_salary", "hrm_comp_team", "hrm_exp_team"}
 # ---- end lane F ----
 _OK_ENDPOINTS = frozenset({
     "static", "api.health", "main.service_worker", "main.my_work", "main.search",

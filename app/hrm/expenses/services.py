@@ -20,7 +20,7 @@ from decimal import Decimal
 from app.db import get_db, utcnow
 from app.hrm import contracts as k, workflow as wf
 
-from app.hrm.comp.common import (Err, audit, bell, can, employee, holders, iso_date, level, money_in, my_emp, run,
+from app.hrm.comp.common import (Err, audit, bell, can, employee, holders, int_in, iso_date, level, money_in, my_emp, run,
                                  scope_clause, today, username_of_employee)
 
 MAX_BYTES = 5 * 1024 * 1024
@@ -128,7 +128,7 @@ def add_line(user, cid, form, upload=None):
     def go(conn):
         c = _own_draft(conn, user, cid)
         cat = conn.execute("SELECT * FROM hrm_exp_categories WHERE id=? AND active=1",
-                           (int(form.get("category_id") or 0),)).fetchone()
+                           (int_in(form.get("category_id")),)).fetchone()
         if not cat:
             raise Err("hrm.exp.err.category")
         cat = dict(cat)
@@ -291,6 +291,10 @@ def _pre(conn, inst, task, decision, user):
     c = _claim_of(conn, inst)
     if c and c["status"] != "submitted":
         return "hrm.exp.err.state"
+    if task["step_key"] == "finance" and decision == "approve" and conn.execute(
+            "SELECT id FROM hrm_wf_tasks WHERE instance_id=? AND step_key='manager' AND acted_by=?",
+            (inst["id"], user["id"])).fetchone():
+        return "hrm.exp.err.same_approver"      # two levels means two people
     return None
 
 
@@ -364,11 +368,14 @@ def send_to_payroll(user, cid, period):
         p = str(period or "").strip()
         if len(p) != 7 or p[4] != "-" or not (p[:4] + p[5:]).isdigit():
             raise Err("hrm.exp.err.period")
+        # claim the row first: a double click / a second settler finds it no longer 'approved'
+        if not (conn.execute("UPDATE hrm_exp_claims SET status='to_payroll', pay_method='payroll', pay_period=?, "
+                             "updated_at=? WHERE id=? AND status='approved'", (p, utcnow(), cid)).rowcount or 0):
+            raise Err("hrm.exp.err.state")
         aid, err = to_payroll(conn, c, p, user)
         if err:
             raise Err(f"hrm.exp.err.pay_{err}" if err in ("period_locked", "after_cutoff") else "hrm.exp.err.payroll")
-        conn.execute("UPDATE hrm_exp_claims SET status='to_payroll', pay_method='payroll', pay_period=?, "
-                     "pay_adjustment_id=?, updated_at=? WHERE id=?", (p, aid, utcnow(), cid))
+        conn.execute("UPDATE hrm_exp_claims SET pay_adjustment_id=? WHERE id=?", (aid, cid))
         bell(conn, [username_of_employee(conn, c["employee_id"])], f"hrm:exp:payroll:{cid}", "Expense claim",
              f"{c['ref']} will be paid with the {p} salary", f"/hr/me/expenses/{cid}")
         audit(conn, user, "hrm_exp_to_payroll", f"{c['ref']} -> {p} adjustment {aid}")
@@ -381,8 +388,10 @@ def mark_paid(user, cid, note):
     def go(conn):
         c = _guard_settle(conn, user, cid)
         now = utcnow()
-        conn.execute("UPDATE hrm_exp_claims SET status='paid', pay_method='direct', paid_at=?, paid_by=?, pay_note=?, "
-                     "updated_at=? WHERE id=?", (now, user["username"], (note or "").strip()[:200] or None, now, cid))
+        if not (conn.execute("UPDATE hrm_exp_claims SET status='paid', pay_method='direct', paid_at=?, paid_by=?, "
+                             "pay_note=?, updated_at=? WHERE id=? AND status='approved'",
+                             (now, user["username"], (note or "").strip()[:200] or None, now, cid)).rowcount or 0):
+            raise Err("hrm.exp.err.state")
         bell(conn, [username_of_employee(conn, c["employee_id"])], f"hrm:exp:paid:{cid}", "Expense claim paid",
              f"{c['ref']} has been paid", f"/hr/me/expenses/{cid}")
         audit(conn, user, "hrm_exp_paid", c["ref"])
@@ -405,6 +414,18 @@ def sync(conn):
             conn.execute("UPDATE hrm_exp_claims SET status='approved', pay_method=NULL, pay_period=NULL, "
                          "pay_adjustment_id=NULL, pay_note=?, updated_at=? WHERE id=?",
                          (("payroll: " + (r["decision_reason"] or "rejected"))[:200], now, r["id"]))
+    # the period locked while the adjustment was still pending / approved-after-the-calculation:
+    # it will never be paid. Void it and give the claim back to Finance to settle again.
+    for r in conn.execute("SELECT c.id, a.id AS aid FROM hrm_exp_claims c JOIN hrm_pay_adjustments a "
+                          "ON a.id=c.pay_adjustment_id JOIN hrm_pay_periods p ON p.period=a.target_period "
+                          "WHERE c.status='to_payroll' AND a.status IN ('pending','approved') "
+                          "AND p.status IN ('locked','paid')").fetchall():
+        conn.execute("UPDATE hrm_pay_adjustments SET status='rejected', decided_at=?, decision_reason=? "
+                     "WHERE id=? AND status IN ('pending','approved')",
+                     (now, "period locked before this adjustment was paid", r["aid"]))
+        conn.execute("UPDATE hrm_exp_claims SET status='approved', pay_method=NULL, pay_period=NULL, "
+                     "pay_adjustment_id=NULL, pay_note=?, updated_at=? WHERE id=?",
+                     ("payroll: period locked before the adjustment was checked", now, r["id"]))
 
 
 def _sync_safe():
@@ -439,6 +460,9 @@ def detail(user, cid):
         if not c:
             return None
         lvl = level(conn, user, employee(conn, c["employee_id"]), VIEW)
+        if not lvl and c["wf_instance_id"] and any(t["instance_id"] == c["wf_instance_id"]
+                                                   for t in wf.pending_for(user)):
+            lvl = "approver"        # e.g. Finance outside their scope_department: the task must open
         if not lvl or (c["status"] == "draft" and lvl != "self"):
             return None
         c["level"] = lvl
@@ -539,8 +563,9 @@ def to_csv(head, rows):
     w = csv.writer(buf)
     w.writerow(head)
     for r in rows:
-        # a cell starting with = + - @ would run as a formula in Excel
-        w.writerow([("'" + str(v)) if str(v)[:1] in ("=", "+", "-", "@") else v for v in r])
+        # a cell starting with = + - @ (also after spaces) or a tab / CR would run as a formula in Excel
+        w.writerow([("'" + str(v)) if (str(v)[:1] in ("\t", "\r") or str(v).lstrip()[:1] in ("=", "+", "-", "@"))
+                    else v for v in r])
     return "﻿" + buf.getvalue()
 
 

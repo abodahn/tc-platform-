@@ -273,6 +273,10 @@ for _sec in NAV:
             ("hrm_exp_cats", "hrm.exp.nav.categories", "settings", "hrm_expenses.categories", _HRF_EXP, "hrm.comp.nav.band"),
             ("hrm_me_expenses", "hrm.exp.nav.mine", "wallet", "hrm_expenses.mine", "hrm_self", "hrm.comp.nav.band"),
             ("hrm_me_benefits", "hrm.ben.nav.mine", "check", "hrm_benefits.me", "hrm_self", "hrm.comp.nav.band"),
+            ("hrm_me_salary", "hrm.comp.nav.my_salary", "wallet", "hrm_comp.my_salary", "hrm_self", "hrm.comp.nav.band"),
+            # line managers (no HR comp / expense view): shown only with direct reports (comp.common.nav_hidden)
+            ("hrm_comp_team", "hrm.comp.nav.team", "trend", "hrm_comp.cycles", "hrm_self", "hrm.comp.nav.band"),
+            ("hrm_exp_team", "hrm.exp.nav.team", "wallet", "hrm_expenses.queue", "hrm_self", "hrm.comp.nav.band"),
         ]
 # ---- end lane F ----
 
