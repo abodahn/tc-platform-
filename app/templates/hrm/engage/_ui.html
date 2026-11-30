@@ -1,0 +1,145 @@
+{# HR lane H shared bits. Import with: {% import "hrm/engage/_ui.html" as eu with context %} #}
+{% macro style() %}
+<style>
+  .eng input:not([type=checkbox]):not([type=radio]):not([type=file]), .eng select, .eng textarea { font-size: 16px; min-height: 40px; width: 100%; }
+  .eng textarea { min-height: 96px; }
+  .eng .btn { min-height: 40px; }
+  .eng .chk { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+  .eng .chk input { width: 20px; height: 20px; flex: none; }
+  .eng .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .eng .acts .btn, .eng .acts form { flex: 1 1 160px; }
+  .eng .acts form .btn { width: 100%; justify-content: center; }
+  .eng-body { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.6; font-size: 16px; }
+  .eng-kv { display: grid; grid-template-columns: minmax(120px, 30%) 1fr; gap: 8px 16px; margin: 0; }
+  .eng-kv dt { color: var(--muted); font-size: 14px; }
+  .eng-kv dd { margin: 0; overflow-wrap: anywhere; }
+  .eng-list { list-style: none; margin: 0; padding: 0; }
+  .eng-list > li { padding: 12px 0; border-bottom: 1px solid var(--line-2); }
+  .eng-list > li:last-child { border-bottom: 0; }
+  .eng-list a.eng-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; color: inherit; text-decoration: none; min-height: 40px; align-items: center; }
+  .eng-row .t { font-weight: 600; }
+  .eng-row .m { color: var(--muted); font-size: 14px; }
+  .eng-unread .t::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--tc-red); margin-inline-end: 8px; vertical-align: middle; }
+  .eng-st { font-size: 12px; padding: 3px 9px; border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); white-space: nowrap; }
+  .eng-st.ok { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+  .eng-st.warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+  .eng-st.crit { background: var(--crit-bg); color: var(--crit); border-color: transparent; }
+  .eng-st.info { background: var(--info-bg); color: var(--info); border-color: transparent; }
+  .eng-alert { border-radius: var(--r-md); padding: 16px; background: var(--crit-bg); color: var(--ink); border: 1px solid color-mix(in srgb, var(--crit) 35%, transparent); }
+  .eng-alert.warning { background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+  .eng-alert.info { background: var(--info-bg); border-color: color-mix(in srgb, var(--info) 35%, transparent); }
+  .eng-alert h3 { margin: 0 0 6px; font-size: 18px; }
+  .eng-alert .acts { margin-top: 12px; }
+  .eng-alert .btn { min-height: 48px; font-size: 16px; }
+  .eng-safe { background: var(--ok); color: #fff; border: 0; }
+  .eng-fields { display: grid; gap: 12px; }
+  .eng-fields .field { margin: 0; }
+  .eng-langs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .eng-meter { height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; }
+  .eng-meter > span { display: block; height: 100%; background: var(--ok); }
+  .eng-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .eng-stat { padding: 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); }
+  .eng-stat b { display: block; font-size: 24px; font-variant-numeric: tabular-nums; }
+  .eng-stat span { color: var(--muted); font-size: 13px; }
+  .eng-filter { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .eng-filter a { min-height: 40px; display: inline-flex; align-items: center; }
+  .eng-q { padding: 14px 0; border-bottom: 1px solid var(--line-2); }
+  .eng-q:last-child { border-bottom: 0; }
+  .eng-q legend { font-weight: 600; font-size: 16px; padding: 0; margin-bottom: 8px; }
+  .eng-q fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .eng-scale { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .eng-scale label, .eng-opt { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; border: 1px solid var(--line); border-radius: var(--r-sm); cursor: pointer; font-size: 16px; padding: 6px 10px; }
+  .eng-opt { justify-content: flex-start; }
+  .eng-scale input, .eng-opt input { width: 20px; height: 20px; }
+  .eng-scale label:has(input:checked), .eng-opt:has(input:checked) { border-color: var(--tc-red); background: var(--panel-2); }
+  .eng-chart { position: relative; height: 220px; }
+  .eng-easy { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; margin-top: 16px; }
+  .eng-easy a { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 140px; padding: 16px 10px; text-align: center; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: inherit; text-decoration: none; font-weight: 600; font-size: 20px; }
+  .eng-easy a .ico { width: 44px; height: 44px; }
+  .eng-easy a .badge-count { position: absolute; top: 10px; inset-inline-end: 10px; }
+  .eng-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (max-width: 767.98px) {
+    .eng-kv { grid-template-columns: 1fr; gap: 2px; }
+    .eng-kv dd { margin-bottom: 8px; }
+    .eng-langs { grid-template-columns: 1fr; }
+    .eng-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .eng-easy { grid-template-columns: repeat(2, 1fr); gap: 12px; }
+    .eng-easy a { min-height: 120px; font-size: 18px; }
+    .eng .page-head .btn { flex: 1 1 auto; justify-content: center; }
+  }
+</style>
+{% endmacro %}
+
+{# status pill: tone by value #}
+{% macro st(prefix, value) %}{% set tone = {'published': 'ok', 'open': 'ok', 'active': 'ok', 'safe': 'ok', 'acked': 'ok', 'approved': 'ok',
+  'pending_approval': 'warn', 'scheduled': 'info', 'pending': 'warn', 'overdue': 'crit', 'help': 'crit', 'critical': 'crit',
+  'warning': 'warn', 'info': 'info'}.get(value, '') %}<span class="eng-st {{ tone }}" data-i18n="{{ prefix }}{{ value }}">{{ (value or '—')|replace('_', ' ')|capitalize }}</span>{% endmacro %}
+
+{# en / ar / tr inputs for one field #}
+{% macro langs(name, label_key, label, src, form, textarea=False, required_en=True, maxlength=200, rows=4) %}
+<div class="eng-langs">
+  {% for lg in ('en', 'ar', 'tr') %}
+  <div class="field">
+    <label for="{{ name }}_{{ lg }}"><span data-i18n="{{ label_key }}">{{ label }}</span> · <span data-i18n="hrm.eng.lang.{{ lg }}">{{ lg|upper }}</span>{% if lg == 'en' and required_en %} *{% endif %}</label>
+    {% set val = form.get(name ~ '_' ~ lg) if form.get(name ~ '_' ~ lg) is not none else (src.get(name ~ '_' ~ lg) or '') %}
+    {% if textarea %}<textarea id="{{ name }}_{{ lg }}" name="{{ name }}_{{ lg }}" rows="{{ rows }}" maxlength="{{ maxlength }}" {{ 'dir=rtl' if lg == 'ar' }} {{ 'required' if lg == 'en' and required_en }}>{{ val }}</textarea>
+    {% else %}<input id="{{ name }}_{{ lg }}" name="{{ name }}_{{ lg }}" value="{{ val }}" maxlength="{{ maxlength }}" {{ 'dir=rtl' if lg == 'ar' }} {{ 'required' if lg == 'en' and required_en }}>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{# audience picker: everyone / departments / locations #}
+{% macro audience(aud, opts, form) %}
+{% set scope = form.get('aud_scope') or aud.scope %}
+<fieldset class="field" style="border:0;padding:0;margin:0;min-width:0">
+  <legend style="font-weight:600;margin-bottom:6px" data-i18n="hrm.eng.aud.title">Who receives it</legend>
+  {% for sc in ('all', 'departments', 'locations') %}
+  <label class="chk"><input type="radio" name="aud_scope" value="{{ sc }}" {{ 'checked' if scope == sc }}>
+    <span data-i18n="hrm.eng.aud.{{ sc }}">{{ sc|capitalize }}</span></label>
+  {% endfor %}
+  <div class="grid cols-2" style="gap:12px;margin-top:8px">
+    {% for sc in ('departments', 'locations') %}
+    <div class="field" style="margin:0">
+      <label for="aud_{{ sc }}" data-i18n="hrm.eng.aud.pick_{{ sc }}">{{ sc|capitalize }}</label>
+      {% set chosen = form.getlist('aud_' ~ sc)|map('int')|list if form.getlist('aud_' ~ sc) else (aud.ids if aud.scope == sc else []) %}
+      <select id="aud_{{ sc }}" name="aud_{{ sc }}" multiple size="5" style="min-height:120px">
+        {% for o in opts[sc] %}<option value="{{ o.id }}" {{ 'selected' if o.id in chosen }}>{{ o.name }}</option>{% endfor %}
+      </select>
+      {% if not opts[sc] %}<div class="muted" style="font-size:13px" data-i18n="hrm.eng.aud.none_{{ sc }}">None set up yet (HR settings).</div>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <div class="muted" style="font-size:13px;margin-top:6px" data-i18n="hrm.eng.aud.hint">Only employees with an HR-linked account receive it online. The list is fixed when it goes out.</div>
+</fieldset>
+{% endmacro %}
+
+{# workflow: my decision form + the trail #}
+{% macro wf_panel(mine, hist, action_url) %}
+{% if mine %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.eng.wf.your_decision">Your decision</h3></div><div class="panel-pad">
+  {% for t in mine %}
+  <form method="post" action="{{ action_url }}" class="eng-fields">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="task_id" value="{{ t.id }}">
+    <div class="field"><label for="reason{{ t.id }}" data-i18n="hrm.eng.wf.reason">Reason (required to reject)</label>
+      <textarea id="reason{{ t.id }}" name="reason" rows="2" maxlength="1000"></textarea></div>
+    <div class="acts">
+      <button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="hrm.eng.wf.approve">Approve and publish</button>
+      <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.eng.wf.reject">Send back to the author</button>
+    </div>
+  </form>
+  {% endfor %}
+</div></div>
+{% endif %}
+{% if hist %}
+<details class="panel mt-4"><summary class="panel-pad" style="min-height:40px;cursor:pointer" data-i18n="hrm.eng.wf.trail">Approval history</summary>
+  <div class="panel-pad"><ul class="eng-list">
+    {% for h in hist %}
+    <li style="display:flex;flex-wrap:wrap;gap:4px 12px;font-size:14px"><span>{{ h.at|lt }}</span>
+      <b data-i18n="hrm.eng.wf.act_{{ h.action.split(':')[0].split(' ')[0] }}">{{ h.action }}</b>
+      <span class="muted">{{ h.actor or '' }}</span>{% if h.reason and h.action not in ('start', 'enter') %}<span>“{{ h.reason }}”</span>{% endif %}</li>
+    {% endfor %}
+  </ul></div>
+</details>
+{% endif %}
+{% endmacro %}

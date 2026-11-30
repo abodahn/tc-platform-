@@ -172,3 +172,31 @@ for _role, _add in {
 HRM_PERMISSION_LABELS.update({f"hrm_{s}_{a}": f"HR {lbl}: {a}" for s, lbl in _F_SUBS.items()
                               for a in ("view", "manage", "approve")})
 # ---- end lane F ----
+# ---- HR lane H: communication & engagement (news / campaigns, policies, surveys, emergency) ----
+ENG_PERMISSIONS = [
+    "hrm_engage_view",           # admin pages: campaigns, policies, surveys, emergency tracking
+    "hrm_engage_manage",         # create / edit / submit campaigns and policy versions, build and run surveys
+    "hrm_engage_approve",        # send / close an emergency broadcast, check people in on the roll-call
+    "hrm_engage_results_view",   # survey results (always aggregated; small groups withheld)
+    "hrm_engage_privacy",        # change the survey privacy floor (HR Manager only)
+]
+HRM_PERMISSIONS += ENG_PERMISSIONS
+_ENG_ALL = list(ENG_PERMISSIONS)
+for _r, _ps in {"hr_manager": _ENG_ALL,
+                "hr_er_specialist": ["hrm_engage_view", "hrm_engage_manage", "hrm_engage_results_view"],
+                "hr_training": ["hrm_engage_view", "hrm_engage_manage"],
+                "hr_personnel": ["hrm_engage_view", "hrm_engage_manage"],
+                "hr_admin": ["hrm_engage_view", "hrm_engage_manage"],
+                "hr_auditor": ["hrm_engage_view"],
+                "factory_manager": ["hrm_engage_view", "hrm_engage_approve"]}.items():
+    HRM_ROLE_PERMS[_r] = HRM_ROLE_PERMS.get(_r, []) + _ps
+HRM_PERMISSION_LABELS.update({
+    "hrm_engage_view": "HR Communication: view",
+    "hrm_engage_manage": "HR Communication: manage",
+    "hrm_engage_approve": "HR Communication: emergency broadcast",
+    "hrm_engage_results_view": "HR Communication: survey results",
+    "hrm_engage_privacy": "HR Communication: survey privacy floor",
+})
+HUB_PERMS = HUB_PERMS + tuple(ENG_PERMISSIONS)
+DEFAULT_SETTINGS["eng.min_group_size"] = "5"    # survey privacy floor (task default); HR may raise it
+# ---- end lane H ----

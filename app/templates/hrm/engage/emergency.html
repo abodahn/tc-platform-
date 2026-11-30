@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}Emergency{% endblock %}
+{% set back_parent = url_for('hrm_core.me') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.eng.emg.title">Emergency alerts</h1>
+  <div class="sub" data-i18n="hrm.eng.emg.sub">When an alert is active, tell us you are safe — or that you need help.</div>
+</div>
+  {% if can('hrm_engage_view') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_engage.emergency_admin') }}" data-i18n="hrm.eng.nav.emergency_admin">Emergency broadcast</a>{% endif %}
+</div>
+{% for e in rows %}
+<section class="eng-alert {{ e.severity }}" role="alert" style="margin-bottom:16px">
+  <h3>{{ e.title }}</h3>
+  <div class="eng-body">{{ e.message }}</div>
+  <div class="muted" style="font-size:13px;margin-top:6px"><span dir="ltr">{{ e.ref }}</span> · {{ e.sent_at|lt(16) }}</div>
+  {% if e.my_status != 'pending' %}
+  <div style="margin-top:10px"><span data-i18n="hrm.eng.emg.you_answered">You answered</span>: {{ eu.st('hrm.eng.emg.st.', e.my_status) }} <span class="muted">{{ e.responded_at|lt(16) }}</span></div>
+  {% endif %}
+  <form method="post" action="{{ url_for('hrm_engage.emergency_respond', eid=e.id) }}" class="eng-fields" style="margin-top:12px">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="field"><label for="note{{ e.id }}" data-i18n="hrm.eng.emg.note">Where are you / what do you need? (optional)</label>
+      <textarea id="note{{ e.id }}" name="note" rows="2" maxlength="500"></textarea></div>
+    <div class="acts">
+      <button class="btn eng-safe" name="status" value="safe" data-i18n="hrm.eng.emg.im_safe">I am safe</button>
+      <button class="btn btn-primary" name="status" value="help" data-i18n="hrm.eng.emg.need_help">I need help</button>
+    </div>
+  </form>
+</section>
+{% else %}
+<div class="panel panel-pad muted" style="text-align:center" data-i18n="hrm.eng.emg.none">No active alert. You will be notified here, on the bell and on your phone if one is sent.</div>
+{% endfor %}
+</div>
+{% endblock %}

@@ -85,6 +85,10 @@ NAV_KEYS = NAV_KEYS | {"hrm_me_expenses", "hrm_me_benefits", "hrm_me_salary", "h
 _OK_BLUEPRINTS = _OK_BLUEPRINTS | {"hrm_er", "hrm_safety", "hrm_cmpl"}
 NAV_KEYS = NAV_KEYS | {"hrm_me_cases", "hrm_me_safety", "hrm_ethics"}
 # ---- end lane G ----
+# ---- HR lane H: news, policies, surveys and emergency check-in reach every employee (each page checks itself) ----
+_OK_BLUEPRINTS = _OK_BLUEPRINTS | {"hrm_engage"}
+NAV_KEYS = NAV_KEYS | {"hrm_eng_news", "hrm_eng_policies", "hrm_eng_surveys", "hrm_eng_emergency"}
+# ---- end lane H ----
 _OK_ENDPOINTS = frozenset({
     "static", "api.health", "main.service_worker", "main.my_work", "main.search",
     "main.notifications_feed", "main.mark_notifications_read", "main.prefs",

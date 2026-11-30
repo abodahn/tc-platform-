@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}News{% endblock %}
+{% set back_parent = url_for('hrm_core.me') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.eng.news.title">News &amp; announcements</h1>
+  <div class="sub" data-i18n="hrm.eng.news.sub">Company news, events and announcements sent to you.</div>
+</div></div>
+<div class="panel"><div class="panel-pad">
+  <ul class="eng-list">
+  {% for c in rows %}
+    <li class="{{ 'eng-unread' if not c.read_at }}"><a class="eng-row" href="{{ url_for('hrm_engage.news_item', cid=c.id) }}">
+      <span style="min-width:0;flex:1 1 260px"><span class="t">{{ c.title }}</span>
+        <span class="m" style="display:block;overflow-wrap:anywhere">{{ c.body|truncate(140) }}</span></span>
+      <span class="flex gap center wrap">
+        {% if c.pinned %}<span class="eng-st info" data-i18n="hrm.eng.news.pinned">Pinned</span>{% endif %}
+        <span class="eng-st" data-i18n="hrm.eng.type.{{ c.campaign_type }}">{{ c.campaign_type }}</span>
+        {% if c.campaign_type == 'event' and c.event_date %}<span class="eng-st info">{{ c.event_date }}</span>{% endif %}
+        <span class="m">{{ c.published_at|lt(16) }}</span>
+        {% if not c.read_at %}<span class="eng-sr" data-i18n="hrm.eng.news.unread">Unread</span>{% endif %}
+      </span></a></li>
+  {% else %}
+    <li class="muted" style="text-align:center" data-i18n="hrm.eng.news.empty">Nothing has been sent to you yet.</li>
+  {% endfor %}
+  </ul>
+</div></div>
+</div>
+{% endblock %}

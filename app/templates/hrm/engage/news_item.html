@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}News{% endblock %}
+{% set back_parent = url_for('hrm_engage.news') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eng.type.{{ c.campaign_type }}">{{ c.campaign_type }}</div>
+  <h1>{{ c.title }}</h1>
+  <div class="sub">{{ c.published_at|lt(16) }}</div>
+</div></div>
+<article class="panel"><div class="panel-pad">
+  {% if c.nominee %}<p style="margin-top:0"><span data-i18n="hrm.eng.news.recognising">Recognising</span>: <b>{{ c.nominee.name }}</b>{% if c.nominee.dept %} <span class="muted">· {{ c.nominee.dept }}</span>{% endif %}</p>{% endif %}
+  <div class="eng-body">{{ c.body }}</div>
+  {% if c.requires_ack %}
+  <div class="mt-4">{% if c.ack_at %}<p class="muted" style="margin:0"><span data-i18n="hrm.eng.news.acked_on">You confirmed you read this on</span> {{ c.ack_at|lt(16) }}</p>
+  {% else %}<form method="post" action="{{ url_for('hrm_engage.news_ack', cid=c.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <button class="btn btn-primary" data-i18n="hrm.eng.news.ack_btn">I have read and understood</button></form>{% endif %}</div>
+  {% endif %}
+  {% if c.campaign_type == 'event' %}
+  <dl class="eng-kv mt-4">
+    <dt data-i18n="hrm.eng.f.event_date">Date</dt><dd>{{ c.event_date or '—' }}</dd>
+    <dt data-i18n="hrm.eng.f.event_location">Place</dt><dd>{{ c.event_location or '—' }}</dd>
+  </dl>
+  <form method="post" action="{{ url_for('hrm_engage.news_rsvp', cid=c.id) }}" class="mt-4">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div style="font-weight:600;margin-bottom:8px" data-i18n="hrm.eng.news.rsvp_q">Will you attend?</div>
+    <div class="acts">
+      {% for r in ('yes', 'maybe', 'no') %}
+      <button class="btn {{ 'btn-primary' if c.rsvp == r else 'btn-ghost' }} btn-sm" name="rsvp" value="{{ r }}" aria-pressed="{{ 'true' if c.rsvp == r else 'false' }}" data-i18n="hrm.eng.rsvp.{{ r }}">{{ r|capitalize }}</button>
+      {% endfor %}
+    </div>
+  </form>
+  {% endif %}
+</div></article>
+</div>
+{% endblock %}

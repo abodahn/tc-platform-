@@ -233,6 +233,19 @@ PROCESSES["p8_er_appeal"] = {"version": 1, "title": "Employee relations appeal",
       end_status="appeal_decided"),
 ]}
 # ---- end lane G ----
+# ---- HR lane H: communication (HR package communications + policies). requester = the author;
+# the HR Manager approves (never the author: the engine blocks the requester on a decision);
+# the Factory Manager may approve too, so an item written by the only HR Manager is not stuck.
+# A rejection returns the item to draft (app/hrm/engage/services.py ON_CLOSE hook).
+PROCESSES["p9_campaign"] = {"version": 2, "title": "Campaign publication", "start": "approve", "steps": [
+    S("approve", "role:hr_manager|factory_manager", "end", "decision", "notify_end", sla_hours=24,
+      end_status="approved"),
+]}
+PROCESSES["p9_policy"] = {"version": 2, "title": "Policy version publication", "start": "approve", "steps": [
+    S("approve", "role:hr_manager|factory_manager", "end", "decision", "notify_end", sla_hours=48,
+      end_status="published"),
+]}
+# ---- end lane H ----
 
 
 def validate(definition):

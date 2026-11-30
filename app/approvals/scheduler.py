@@ -74,7 +74,9 @@ def _sweeps():
             # ---- HR lane E: lifecycle milestone cases (probation / contract end: open, escalate) ----
             ("hrm_perf_lc", lambda: importlib.import_module("app.hrm.perf.services").lc_sweep()),
             # ---- HR lane G: ER appeal windows / answers overdue / hearings, safety + compliance actions, ethics ----
-            ("hrm_g_sweep", lambda: importlib.import_module("app.hrm.er.services").sweep()))
+            ("hrm_g_sweep", lambda: importlib.import_module("app.hrm.er.services").sweep()),
+            # ---- HR lane H: scheduled news, policy reminders, survey close, birthday / anniversary greetings ----
+            ("hrm_engage", lambda: importlib.import_module("app.hrm.engage.services").daily_sweep()))
 
 
 def _stamp(dt):

@@ -39,6 +39,9 @@
   </div>
 </div>
 
+{# ---- HR lane H: active emergency alerts + birthdays / work anniversaries ---- #}
+{% include "hrm/engage/_widget.html" %}
+{# ---- end lane H ---- #}
 <div class="grid cols-3 hrm-hub">
   {% for c in cards %}
   {% set live = c.links|length > 0 %}

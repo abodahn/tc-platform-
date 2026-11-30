@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}Campaign{% endblock %}
+{% set back_parent = url_for('hrm_engage.campaigns') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow"><span dir="ltr">{{ c.ref }}</span> · <span data-i18n="hrm.eng.type.{{ c.campaign_type }}">{{ c.campaign_type }}</span></div>
+  <h1>{{ c.title }}</h1>
+  <div class="sub">{{ eu.st('hrm.eng.st.', c.status) }} <span class="muted"><span data-i18n="hrm.eng.f.author">By</span> {{ c.author }}</span></div>
+</div>
+  {% if can('hrm_engage_manage') %}<div class="acts" style="flex:0 1 auto">
+    {% if c.status == 'draft' %}
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_engage.campaign_edit', cid=c.id) }}" data-i18n="hrm.eng.f.edit">Edit</a>
+      <form method="post" action="{{ url_for('hrm_engage.campaign_action', cid=c.id, action='submit') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="btn btn-primary btn-sm" data-i18n="hrm.eng.f.submit">Send for approval</button></form>
+    {% endif %}
+    {% if c.status == 'pending_approval' and is_author %}
+      <form method="post" action="{{ url_for('hrm_engage.campaign_action', cid=c.id, action='withdraw') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.f.withdraw">Take back to draft</button></form>
+    {% endif %}
+    {% if c.status == 'scheduled' %}
+      <form method="post" action="{{ url_for('hrm_engage.campaign_action', cid=c.id, action='publish') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="btn btn-primary btn-sm" data-i18n="hrm.eng.f.publish_now">Send now</button></form>
+    {% endif %}
+    {% if c.status in ('draft', 'scheduled') %}
+      <form method="post" action="{{ url_for('hrm_engage.campaign_action', cid=c.id, action='cancel') }}" onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('hrm.eng.camp.cancel_q')) || 'Cancel this campaign?')"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.f.cancel_campaign">Cancel campaign</button></form>
+    {% endif %}
+  </div>{% endif %}
+</div>
+{% if c.reject_reason and c.status == 'draft' %}<div class="eng-alert warning" style="margin-bottom:16px"><b data-i18n="hrm.eng.f.sent_back">Sent back by the approver</b>: {{ c.reject_reason }}</div>{% endif %}
+{% if c.status == 'published' %}
+<div class="eng-stats" style="margin-bottom:16px">
+  <div class="eng-stat"><b>{{ c.stats.audience }}</b><span data-i18n="hrm.eng.stat.audience">Employees in the audience</span></div>
+  <div class="eng-stat"><b>{{ c.stats.reach }}</b><span data-i18n="hrm.eng.stat.reach">Reached online</span></div>
+  <div class="eng-stat"><b>{{ c.stats.rd }}</b><span data-i18n="hrm.eng.stat.read">Opened it</span></div>
+  <div class="eng-stat"><b>{{ c.stats.pct }}%</b><span data-i18n="hrm.eng.stat.read_pct">Read rate</span></div>
+  {% if c.requires_ack %}<div class="eng-stat"><b>{{ c.stats.acked }}</b><span data-i18n="hrm.eng.stat.acked">Acknowledged</span></div>{% endif %}
+  {% if c.campaign_type == 'event' %}
+  <div class="eng-stat"><b>{{ c.stats.yes }}</b><span data-i18n="hrm.eng.rsvp.yes">Yes</span></div>
+  <div class="eng-stat"><b>{{ c.stats.maybe }}</b><span data-i18n="hrm.eng.rsvp.maybe">Maybe</span></div>
+  <div class="eng-stat"><b>{{ c.stats.no }}</b><span data-i18n="hrm.eng.rsvp.no">No</span></div>
+  {% endif %}
+</div>
+{% endif %}
+<div class="grid cols-2" style="gap:16px;align-items:start">
+  <article class="panel"><div class="panel-head"><h3 data-i18n="hrm.eng.f.preview">What employees will see</h3></div><div class="panel-pad">
+    {% if c.nominee %}<p style="margin-top:0"><span data-i18n="hrm.eng.news.recognising">Recognising</span>: <b>{{ c.nominee.name }}</b></p>{% endif %}
+    <div class="eng-body">{{ c.body }}</div>
+  </div></article>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.eng.f.details">Details</h3></div><div class="panel-pad">
+    <dl class="eng-kv">
+      <dt data-i18n="hrm.eng.aud.title">Who receives it</dt><dd>{{ c.aud_label }}</dd>
+      {% if prev %}<dt data-i18n="hrm.eng.aud.count">Would reach today</dt><dd><bdi>{{ prev.employees }}</bdi> <span data-i18n="hrm.eng.aud.employees">employees</span> · <bdi>{{ prev.reachable }}</bdi> <span data-i18n="hrm.eng.aud.with_account">with an account</span></dd>{% endif %}
+      <dt data-i18n="hrm.eng.f.camp_ack">Readers must confirm they have read and understood it</dt><dd><span data-i18n="hrm.eng.sv.{{ 'yes' if c.requires_ack else 'no' }}">{{ 'Yes' if c.requires_ack else 'No' }}</span></dd>
+      <dt data-i18n="hrm.eng.f.schedule">Send at</dt><dd>{{ c.scheduled_for|lt(16) if c.scheduled_for else '—' }}</dd>
+      {% if c.campaign_type == 'event' %}<dt data-i18n="hrm.eng.f.event_date">Date</dt><dd>{{ c.event_date or '—' }}</dd>
+      <dt data-i18n="hrm.eng.f.event_location">Place</dt><dd>{{ c.event_location or '—' }}</dd>{% endif %}
+      <dt data-i18n="hrm.eng.f.created">Created</dt><dd>{{ c.created_at|lt(16) }}</dd>
+      {% if c.approved_at %}<dt data-i18n="hrm.eng.f.approved">Approved</dt><dd>{{ c.approved_at|lt(16) }}</dd>{% endif %}
+      {% if c.published_at %}<dt data-i18n="hrm.eng.f.published">Published</dt><dd>{{ c.published_at|lt(16) }}</dd>{% endif %}
+    </dl>
+  </div></div>
+</div>
+{{ eu.wf_panel(mine, hist, url_for('hrm_engage.campaign_action', cid=c.id, action='decide')) }}
+</div>
+{% endblock %}

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}Surveys{% endblock %}
+{% set back_parent = url_for('hrm_core.me') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.eng.sv.title">Surveys</h1>
+  <div class="sub" data-i18n="hrm.eng.sv.sub">Your opinion helps HR improve work here. Anonymous surveys never record who answered what.</div>
+</div></div>
+<div class="panel"><div class="panel-pad"><ul class="eng-list">
+  {% for s in rows %}
+  <li>{% if s.responded %}<div class="eng-row"><span class="t">{{ s.title }}</span>{{ eu.st('hrm.eng.sv.', 'answered') }}</div>
+    {% else %}<a class="eng-row" href="{{ url_for('hrm_engage.survey_take', sid=s.id) }}">
+      <span><span class="t">{{ s.title }}</span> <span class="m"><bdi>{{ s.q_n }}</bdi> <span data-i18n="hrm.eng.sv.questions">questions</span></span></span>
+      <span class="flex gap center wrap"><span class="eng-st {{ 'ok' if s.anonymity_mode == 'anonymous' }}" data-i18n="hrm.eng.mode.{{ s.anonymity_mode }}">{{ s.anonymity_mode }}</span>
+        {% if s.closes_on %}<span class="m"><span data-i18n="hrm.eng.sv.closes">Closes</span> {{ s.closes_on }}</span>{% endif %}
+        <span class="btn btn-primary btn-sm" data-i18n="hrm.eng.sv.take">Answer</span></span></a>{% endif %}</li>
+  {% else %}<li class="muted" style="text-align:center" data-i18n="hrm.eng.sv.empty">No survey is open for you right now.</li>{% endfor %}
+</ul></div></div>
+</div>
+{% endblock %}

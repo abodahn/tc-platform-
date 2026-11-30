@@ -122,6 +122,10 @@ def _enforce_system_scope():
         return
     if request.blueprint in _SCOPE_OK_BLUEPRINTS:
         return
+    # ---- HR lane H: an emergency check-in reaches every account, scope-locked ones too ----
+    if request.endpoint in ("hrm_engage.emergency", "hrm_engage.emergency_respond"):
+        return
+    # ---- end lane H ----
     return redirect(url_for("main.dashboard"))
 
 
@@ -1434,6 +1438,14 @@ def search():
                 except Exception:
                     pass
         # ---- end lane G ----
+        # ---- HR lane H: campaigns / policies / surveys / emergencies (HR); my policies + news (employees) ----
+        if not proc_only:
+            try:
+                from app.hrm.engage import services as _hrm_h
+                results.extend(_hrm_h.search_entities(user, q, _hrm_h.lang_of(user)))
+            except Exception:
+                pass
+        # ---- end lane H ----
         if user_has_permission(user, "cmp_view"):
             _scan("SELECT id,ref,scheme,site FROM cmp_audits ORDER BY id DESC LIMIT 200",
                   lambda r: f"{r['ref']} {r['scheme']} {r['site'] or ''}",
@@ -1705,6 +1717,15 @@ def my_work():
             pass
     # ---- end lane G ----
 
+    # ---- HR lane H: open emergency check-ins, policies to acknowledge, surveys to answer ----
+    data["hrm_eng_items"] = []
+    try:
+        from app.hrm.engage.services import work_items as _hrm_h_work
+        data["hrm_eng_items"] = _hrm_h_work(user)[:12]
+    except Exception:
+        pass
+    # ---- end lane H ----
+
     # Compliance: corrective actions that are open past their due date, and
     # certificates about to lapse — both are "act now or a shipment is at risk".
     if user_has_permission(user, "cmp_view"):
@@ -1762,6 +1783,7 @@ def my_work():
                      + len(data.get("hrm_e_items") or [])   # lane E
                      + len(data.get("hrm_f_items") or [])   # lane F
                      + len(data.get("hrm_g_items") or [])   # lane G
+                     + len(data.get("hrm_eng_items") or [])   # lane H
                      + len(data["cmp_caps"]) + len(data["cmp_expiring"])
                      + len(data["recv_queue"]) + len(data["store_issue"])
                      + len(data["po_queue"]) + len(data["stuck_postings"])

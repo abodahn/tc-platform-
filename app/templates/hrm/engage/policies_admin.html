@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "hrm/engage/_ui.html" as eu with context %}
+{% block title %}Policies{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ eu.style() }}{% endblock %}
+{% block content %}
+<div class="eng">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.eng.pol.admin_title">Policy library</h1>
+  <div class="sub" data-i18n="hrm.eng.pol.admin_sub">Create policies, publish new versions after HR Manager approval, and track who has acknowledged each version.</div>
+</div>
+  {% if can('hrm_engage_manage') %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_engage.policy_new') }}" data-i18n="hrm.eng.pol.new">New policy</a>{% endif %}
+</div>
+<div class="eng-filter">
+  <a class="tag" href="{{ url_for('hrm_engage.policies_admin') }}" {{ 'aria-current=page' if not status }} data-i18n="hrm.eng.f.all">All</a>
+  <a class="tag" href="{{ url_for('hrm_engage.policies_admin', status='active') }}" {{ 'aria-current=page' if status == 'active' }} data-i18n="hrm.eng.st.active">Active</a>
+  <a class="tag" href="{{ url_for('hrm_engage.policies_admin', status='retired') }}" {{ 'aria-current=page' if status == 'retired' }} data-i18n="hrm.eng.st.retired">Retired</a>
+</div>
+<div class="panel"><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.eng.f.policy">Policy</th><th data-i18n="hrm.eng.f.category">Category</th>
+      <th data-i18n="hrm.eng.f.version">In force</th><th data-i18n="hrm.eng.f.acks">Acknowledged</th><th data-i18n="hrm.eng.f.status">Status</th></tr></thead>
+    <tbody>
+    {% for p in rows %}
+      <tr><td><a href="{{ url_for('hrm_engage.policy_admin', pid=p.id) }}"><b>{{ p.title }}</b></a> <span class="muted" dir="ltr">{{ p.code }}</span></td>
+        <td>{{ p.category or '—' }}</td>
+        <td>{% if p.published %}<span dir="ltr">v{{ p.published.version }}</span> <span class="muted">{{ p.published.effective_date }}</span>{% else %}<span class="muted" data-i18n="hrm.eng.pol.none_live">Not published yet</span>{% endif %}
+          {% for x in p.versions_live if x.status != 'published' %} {{ eu.st('hrm.eng.st.', x.status) }}{% endfor %}</td>
+        <td>{% if p.compliance %}<bdi>{{ p.compliance.acked }}</bdi> / <bdi>{{ p.compliance.n }}</bdi> (<bdi>{{ p.compliance.pct }}%</bdi>){% if p.compliance.overdue %} {{ eu.st('hrm.eng.st.', 'overdue') }} <bdi>{{ p.compliance.overdue }}</bdi>{% endif %}{% else %}—{% endif %}</td>
+        <td>{{ eu.st('hrm.eng.st.', p.status) }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.eng.pol.admin_empty">No policies yet. Create the first one.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div></div>
+</div>
+{% endblock %}
