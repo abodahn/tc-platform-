@@ -77,6 +77,18 @@ for _row in HUB_SECTIONS:
                        ("hrm.onb.nav.plans", "hrm_onboard.plans", "hrm_onboard_view"),
                        ("hrm.onb.nav.mine", "hrm_onboard.mine", "hrm_self")]
 # ---- end lane D ----
+# ---- HR lane E: performance + learning links on the hub's 'perf' card (phase 7 -> live) ----
+HUB_SECTIONS = [(k, i, (0 if k == "perf" else ph), links) for k, i, ph, links in HUB_SECTIONS]
+for _row in HUB_SECTIONS:
+    if _row[0] == "perf":
+        _row[3][:0] = [("hrm.perf.nav.perf", "hrm_perf.overview", ("hrm_perf_view", "hrm_perf_manage", "hrm_perf_approve")),
+                       ("hrm.learn.nav.learn", "hrm_learn.admin", ("hrm_learn_view", "hrm_learn_manage", "hrm_learn_approve")),
+                       ("hrm.learn.nav.skills", "hrm_learn.skills", ("hrm_learn_view", "hrm_learn_manage")),
+                       ("hrm.perf.me.t_reviews", "hrm_perf.my_reviews", "hrm_self"),
+                       ("hrm.learn.me.t_learning", "hrm_learn.my_learning", "hrm_self"),
+                       ("hrm.learn.me.t_skills", "hrm_learn.my_skills", "hrm_self")]
+_HRE_TITLES = {"p7a_appraisal": "hrm.perf.proc.p7a_appraisal", "p7a_training": "hrm.learn.proc.p7a_training"}
+# ---- end lane E ----
 
 _ERR = {"not_found": "hrm.msg.not_found", "closed": "hrm.msg.closed",
         "not_assignee": "hrm.msg.not_assignee", "self_approval": "hrm.msg.self_approval",
@@ -111,6 +123,12 @@ def approvals():
     for t in tasks:
         t["open_url"] = record_url(t)
     # ---- end lane D ----
+    # ---- HR lane E: appraisal steps open on the review page; p7a titles in the lane's i18n keys ----
+    from app.hrm.perf.services import record_url as _hre_url
+    for t in tasks:
+        t["open_url"] = t["open_url"] or _hre_url(t)
+        t["title_key"] = _HRE_TITLES.get(t["process_key"])
+    # ---- end lane E ----
     return render_template("hrm/approvals.html", tasks=tasks, now=utcnow(), active="hrm_hub")
 
 
@@ -125,6 +143,13 @@ def approvals_act(task_id):
         flash("hrm.rec.wf.use_record", "error")
         return redirect(url)
     # ---- end lane D ----
+    # ---- HR lane E: an appraisal step is acted on the review page (ratings / weights / note gates) ----
+    from app.hrm.perf.services import task_record_url as _hre_task_url
+    url = _hre_task_url(task_id)
+    if url:
+        flash("hrm.perf.err.use_record", "error")
+        return redirect(url)
+    # ---- end lane E ----
     # the step's own yes/no flags (an unticked box posts nothing = no); act() takes only the step's `sets`
     data = {k: k in request.form for k in request.form.getlist("sets")}
     res = wf.act(task_id, current_user(), request.form.get("decision"), request.form.get("reason"), data)

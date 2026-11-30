@@ -176,6 +176,10 @@ def inject_globals():
         from app.hrm.recruit.common import nav_hidden as _hrm_d_hidden
         _hide += _hrm_d_hidden(user)
         # ---- end lane D ----
+        # ---- HR lane E: 'Team appraisals' only for a reporting-line manager (or HR performance) ----
+        from app.hrm.perf.services import nav_hidden as _hrm_e_hidden
+        _hide += _hrm_e_hidden(user)
+        # ---- end lane E ----
         from app import proc_scope
         _only = proc_scope.NAV_KEYS if proc_scope.is_procurement_only(user) else None
         for section in NAV:
@@ -1392,6 +1396,15 @@ def search():
                   lambda r: {"type": "onboarding", "name": f"{r['ref']} · {r['employee_name']}", "sub": "Onboarding plan",
                              "url": url_for("hrm_onboard.plan", pid=r["id"])})
         # ---- end lane D ----
+        # ---- HR lane E: appraisal cycles, PIPs, courses, skills ----
+        try:
+            from app.hrm.perf.services import search_entities as _hrm_e_perf
+            from app.hrm.learn.services import search_entities as _hrm_e_learn
+            if not proc_only:
+                results += _hrm_e_perf(user, q) + _hrm_e_learn(user, q)
+        except Exception:
+            pass
+        # ---- end lane E ----
         if user_has_permission(user, "cmp_view"):
             _scan("SELECT id,ref,scheme,site FROM cmp_audits ORDER BY id DESC LIMIT 200",
                   lambda r: f"{r['ref']} {r['scheme']} {r['site'] or ''}",
@@ -1630,6 +1643,16 @@ def my_work():
     except Exception:
         pass
     # ---- end lane D ----
+    # ---- HR lane E: reviews / PIPs to acknowledge, appeals, class invitations, courses due, certificates ----
+    data["hrm_e_items"] = []
+    try:
+        from app.hrm.perf.services import work_items as _hrm_e_perf_work
+        from app.hrm.learn.services import work_items as _hrm_e_learn_work
+        data["hrm_e_items"] = ([dict(i, ns="perf") for i in _hrm_e_perf_work(user)]
+                               + [dict(i, ns="learn") for i in _hrm_e_learn_work(user)])[:12]
+    except Exception:
+        pass
+    # ---- end lane E ----
 
     # Compliance: corrective actions that are open past their due date, and
     # certificates about to lapse — both are "act now or a shipment is at risk".
@@ -1685,6 +1708,7 @@ def my_work():
                      + len(data["hrm_time"].get("excs") or []) + (data["hrm_time"].get("queue_n") or 0)   # lane B
                      + len(data.get("hrm_pay_items") or [])     # lane C
                      + len(data.get("hrm_d_items") or [])   # lane D
+                     + len(data.get("hrm_e_items") or [])   # lane E
                      + len(data["cmp_caps"]) + len(data["cmp_expiring"])
                      + len(data["recv_queue"]) + len(data["store_issue"])
                      + len(data["po_queue"]) + len(data["stuck_postings"])

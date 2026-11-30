@@ -66,7 +66,9 @@ def _sweeps():
             ("hrm_time_daily_build",
              lambda: importlib.import_module("app.hrm.time.requests").run_daily_build()),
             # ---- HR lane D: day-90 probation-form reminder (P1.4) ----
-            ("hrm_day90", lambda: importlib.import_module("app.hrm.onboard.services").remind_day90_sweep()))
+            ("hrm_day90", lambda: importlib.import_module("app.hrm.onboard.services").remind_day90_sweep()),
+            # ---- HR lane E: certificate expiry bells (30 days before + lapsed; once per key) ----
+            ("hrm_learn_certs", lambda: importlib.import_module("app.hrm.learn.services").cert_sweep()))
 
 
 def _stamp(dt):

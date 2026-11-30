@@ -1397,3 +1397,39 @@ def export_csv(user, f):
     finally:
         conn.close()
     return buf.getvalue()
+
+
+def nav_hidden(user):
+    """'Team appraisals' is for a reporting-line manager (or HR performance); hide it otherwise."""
+    if not can(user, "hrm_self") or can(user, PV):
+        return ()
+    conn = get_db()
+    try:
+        return () if has_team(conn, user) else ("hrm_team_appraisals",)
+    except Exception:
+        conn.rollback()
+        return ("hrm_team_appraisals",)
+    finally:
+        conn.close()
+
+
+def record_url(task):
+    """The review page that owns a p7a_appraisal engine task (ratings, weights and the calibration
+    note are entered there; the inbox cannot), else None. Engine tasks expose context_json."""
+    if (task or {}).get("process_key") != PROCESS:
+        return None
+    try:
+        rid = int(json.loads(task.get("context_json") or "{}").get("review_id") or 0)
+    except (TypeError, ValueError):
+        rid = 0
+    return f"/hr/perf/appraisals/{rid}" if rid else "/hr/perf/appraisals"
+
+
+def task_record_url(task_id):
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT i.process_key, i.context_json FROM hrm_wf_tasks t JOIN hrm_wf_instances i ON "
+                         "i.id=t.instance_id WHERE t.id=?", (task_id,)).fetchone()
+    finally:
+        conn.close()
+    return record_url(dict(r)) if r else None

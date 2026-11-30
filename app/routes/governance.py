@@ -151,7 +151,9 @@ MODULE_PREFIXES = [
     ("hrm_core_", "HR · Employee records"), ("hrm_time_", "HR · Time & leave"),
     ("hrm_payroll_", "HR · Payroll"), ("hrm_recruit_", "HR · Recruitment"),
     ("hrm_onboard_", "HR · Onboarding"), ("hrm_changes_", "HR · Job changes"),
-    ("hrm_exit_", "HR · End of service"), ("hrm_", "HR · General"),
+    ("hrm_exit_", "HR · End of service"),
+    ("hrm_perf_", "HR · Performance"), ("hrm_learn_", "HR · Learning"),   # lane E
+    ("hrm_", "HR · General"),
 ]
 
 # The convention the platform actually follows.
