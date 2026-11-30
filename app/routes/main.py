@@ -1431,7 +1431,7 @@ def my_work():
                 data["recv_queue"] = _all[:10]
                 # "N orders on the way, M late" -> the On the way dashboard
                 data["otw"] = {"n": sum(r["status"] == "in_transit" for r in _all),
-                               "late": sum(r["days_late"] > 0 for r in _all)}
+                               "late": sum(r["status"] == "in_transit" and r["days_late"] > 0 for r in _all)}
             finally:
                 conn.close()
         except Exception:

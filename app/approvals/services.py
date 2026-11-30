@@ -4819,13 +4819,15 @@ def mark_in_transit(pr_id, user, note=None, ip=None):
         audit(conn, pr_id, uname, "marked_in_transit",
               "Order dispatched by the supplier — on the way"
               + (" (%s)" % note.strip() if (note or "").strip() else ""), ip)
-        # The receivers too, as issue_po tells them: they get the goods at the door.
-        notify_users(conn, _requester_people(conn, pr) | set(_perm_holders(conn, "proc_receive")),
-                     "info",
-                     "On the way: %s" % (pr["pr_no"] or "your request"),
-                     "The supplier has dispatched this order."
-                     + (" %s" % note.strip() if (note or "").strip() else ""),
-                     link=_pr_link(pr_id))
+        title = "On the way: %s" % (pr["pr_no"] or "your request")
+        msg = ("The supplier has dispatched this order."
+               + (" %s" % note.strip() if (note or "").strip() else ""))
+        people = _requester_people(conn, pr)
+        notify_users(conn, people, "info", title, msg, link=_pr_link(pr_id))
+        # The receivers too, as issue_po tells them — bell only: the list is every
+        # proc_receive holder ('*' roles included), not this request's receiver.
+        notify_users(conn, set(_perm_holders(conn, "proc_receive")) - people, "info", title, msg,
+                     link=_pr_link(pr_id), email=False)
         conn.commit()
         return True, "in_transit"
     finally:

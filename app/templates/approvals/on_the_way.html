@@ -47,8 +47,8 @@
       <div class="otw-leg-t{{ ' is-total' if k == 'total' }}">
         <span class="otw-tile-l" data-i18n="otw.c.{{ k }}">{{ label }}</span>
         {% if c.days is not none %}
-        <span class="otw-leg-n"><bdi class="otw-num" data-otw-num="{{ c.days }}" data-dec="1">{{ c.days }}</bdi> <span data-i18n="{{ 'track.day' if c.days == 1 else 'track.days' }}">days</span></span>
-        <span class="otw-leg-s muted"><bdi>{{ c.n }}</bdi> <span data-i18n="otw.c.n">orders</span></span>
+        <span class="otw-leg-n"><bdi class="otw-num" data-otw-num="{{ c.days }}" data-dec="1">{{ c.days }}</bdi> <span data-i18n="{{ 'track.day' if c.days == 1 else ('track.days_many' if c.days > 10 else 'track.days') }}">days</span></span>
+        <span class="otw-leg-s muted"><span data-i18n="otw.c.n">Orders:</span> <bdi>{{ c.n }}</bdi></span>
         {% else %}
         <span class="otw-leg-n muted" data-i18n="otw.no_data">No data yet</span>
         {% endif %}
@@ -95,7 +95,7 @@
       <div class="otw-head">
         <div class="otw-what">
           <a class="otw-pr" href="{{ url_for('approvals.detail', pr_id=r.id) }}">{{ r.pr_no }}</a>
-          <span class="otw-item" dir="auto">{{ r.first_item }}</span>{% if r.n_items > 1 %} <span class="muted nw">+<bdi>{{ r.n_items - 1 }}</bdi> <span data-i18n="otw.items">items</span></span>{% endif %}
+          <span class="otw-item" dir="auto">{{ r.first_item }}</span>{% if r.n_items > 1 %}{% set more = r.n_items - 1 %} <span class="muted nw"><bdi>+{{ more }}</bdi> <span data-i18n="{{ 'otw.item_one' if more == 1 else ('otw.items_many' if more > 10 else 'otw.items') }}">{{ 'item' if more == 1 else 'items' }}</span></span>{% endif %}
           <div class="otw-meta muted">
             <span><span data-i18n="otw.supplier">Supplier</span>: <bdi>{{ r.vendors|map(attribute='vendor')|select|unique|join(', ') or '—' }}</bdi></span>
             <span><span data-i18n="otw.requester">Requested by</span>: <bdi>{{ r.requester or '—' }}</bdi>{% if r.dept %} · <bdi>{{ r.dept }}</bdi>{% endif %}</span>

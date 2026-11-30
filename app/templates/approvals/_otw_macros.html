@@ -4,6 +4,6 @@
 {%- if h is none -%}—
 {%- elif h < 1 -%}<bdi>{{ (h * 60)|round|int }}</bdi>&nbsp;<span data-i18n="otw.min">min</span>
 {%- elif h < 24 -%}<bdi>{{ h|round|int }}</bdi>&nbsp;<span data-i18n="track.hours">h</span>
-{%- else -%}{% set d = (h / 24)|round(1) %}<bdi>{{ '%g'|format(d) }}</bdi>&nbsp;<span data-i18n="{{ 'track.day' if d == 1 else 'track.days' }}">{{ 'day' if d == 1 else 'days' }}</span>
+{%- else -%}{% set d = (h / 24)|round(1) %}<bdi>{{ '%g'|format(d) }}</bdi>&nbsp;<span data-i18n="{{ 'track.day' if d == 1 else ('track.days_many' if d > 10 else 'track.days') }}">{{ 'day' if d == 1 else 'days' }}</span>
 {%- endif -%}
 {%- endmacro -%}

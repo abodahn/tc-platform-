@@ -29,6 +29,16 @@
     countUp(el, parseFloat(el.getAttribute("data-otw-num")) || 0, +el.getAttribute("data-dec") || 0);
   });
 
+  // A phone shows only part of each journey: bring the step the order is at into view.
+  var rtlDoc = document.documentElement.dir === "rtl";
+  root.querySelectorAll(".otw-tlw").forEach(function (w) {
+    var cur = w.querySelector(".otw-st.is-current");
+    if (!cur || w.scrollWidth <= w.clientWidth) return;
+    var wr = w.getBoundingClientRect(), cr = cur.getBoundingClientRect();
+    var d = rtlDoc ? cr.left - wr.left : cr.right - wr.right;   // RTL scrollLeft runs 0..-max
+    if (rtlDoc ? d < 0 : d > 0) w.scrollLeft += d;
+  });
+
   // Staggered reveal: the cards are visible by default; only a browser that
   // runs this hides them for a moment and fades them in.
   if (!reduce && "IntersectionObserver" in window) {
@@ -58,7 +68,12 @@
                               ticks: { precision: 0 }, grid: {} } } };
     };
     var stage = document.getElementById("otwStage");
-    if (stage) charts.push(new Chart(stage, { type: "bar", options: base(), data: {
+    // Horizontal: three long stage names (Arabic too) never fit under vertical bars.
+    var so = base();
+    so.indexAxis = "y";
+    so.scales = { x: { reverse: rtl, beginAtZero: true, ticks: { precision: 0 }, grid: {} },
+                  y: { position: rtl ? "right" : "left", grid: { display: false }, ticks: { autoSkip: false } } };
+    if (stage) charts.push(new Chart(stage, { type: "bar", options: so, data: {
       labels: L.slice(0, 3),
       datasets: [{ data: data.stages, borderRadius: 4, maxBarThickness: 44 }] } }));
     var arr = document.getElementById("otwArr");
@@ -80,7 +95,7 @@
           ? Array.apply(null, Array(n)).map(function (_, j) { return j === 0 ? crit : info; })
           : info;
         c.options.scales.x.ticks.color = c.options.scales.y.ticks.color = ink;
-        c.options.scales.y.grid.color = css("--line-2", "#e6e8ec");
+        c.options.scales[c.options.indexAxis === "y" ? "x" : "y"].grid.color = css("--line-2", "#e6e8ec");
         c.update("none");
       });
     };

@@ -206,10 +206,17 @@ def run():
         for un in ("ow.buyer", "ow.store", "ow.alice"):
             page = client(un).get("/procurement/pr/%d" % p_late).get_data(as_text=True)
             assert "proc.atr." not in page and "data-atr" not in page, un
+            # the delivery half is for everyone who can open the request
+            assert 'class="trk-dlv"' in page and "DHL 4471" in page, un
+        assert '<time dir="ltr"' in html                          # dates read LTR in Arabic
 
         # -- (6) /my-work: receivers and purchasing get the On the way line
+        x("UPDATE pr_purchase_orders SET promised_date=? WHERE pr_id=?", day(-1), p_bob)
         mw = s_cli.get("/my-work").get_data(as_text=True)
         assert "otw.mw_on_way" in mw and "/procurement/on-the-way" in mw
+        # both numbers count shipped orders only: a late unshipped PO is not "late on the way"
+        assert re.search(r"<b>2</b> <span data-i18n=\"otw.mw_on_way\">", mw), mw
+        assert re.search(r"crit\)\">1</b> <span data-i18n=\"otw.mw_late\">", mw)
         assert "otw.mw_on_way" not in a_cli.get("/my-work").get_data(as_text=True)
 
         # -- (7) every new key, in all three languages
@@ -233,7 +240,8 @@ def run():
             raw = (root / "static" / "i18n" / ("%s.json" % lang)).read_bytes()
             assert raw.count(b"\n") == raw.count(b"\r\n"), "%s.json lost its CRLF" % lang
             d = json.loads(raw.decode("utf-8"))
-            missing = sorted(k for k in used if not d.get(k))
+            missing = sorted(k for k in used | {"track.days_many", "proc.audit.po_overdue"}
+                             if not d.get(k))
             assert not missing, (lang, missing)
             if lang == "ar":
                 assert re.search("[؀-ۿ]", d["otw.title"])

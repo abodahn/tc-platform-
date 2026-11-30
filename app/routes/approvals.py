@@ -1606,9 +1606,10 @@ def detail(pr_id):
                if (user or {}).get("role") == "super_admin" else None)
     except Exception:
         trk = None
-    if trk is not None and pr["status"] in svc._HISTORY_STATUSES:
-        try:      # past approval the tracker follows the goods (On order -> Received)
-            trk["delivery"] = _otw.delivery_track(pr)
+    if pr["status"] in svc._HISTORY_STATUSES:
+        try:      # past approval the tracker follows the goods — for everyone who can open it
+            dv = _otw.delivery_track(pr)
+            trk = dict(trk or {}, delivery=dv)
         except Exception:
             pass
     # The super admin's trail as a table; [] for everyone else (emptied above).

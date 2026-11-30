@@ -6269,7 +6269,7 @@
   "otw.c.ship": "PO issued → dispatched",
   "otw.c.arrive": "Dispatched → received",
   "otw.c.total": "Opened → received",
-  "otw.c.n": "orders",
+  "otw.c.n": "Orders:",
   "otw.no_data": "No data yet",
   "otw.cycle_note": "Average days, over the open orders below and orders received in the last 90 days.",
   "otw.ch_stage": "Orders by stage",
@@ -6306,7 +6306,7 @@
   "otw.trk_title": "Delivery",
   "otw.mw_on_way": "orders on the way",
   "otw.mw_late": "late",
-  "proc.atr.steps": "steps",
+  "proc.atr.steps": "Steps",
   "proc.atr.first": "First",
   "proc.atr.last": "Last",
   "proc.atr.elapsed": "Total time",
@@ -6322,5 +6322,10 @@
   "proc.atr.by": "Done by",
   "proc.atr.when": "Date & time",
   "proc.atr.since": "Since previous step",
-  "proc.atr.detail": "Details"
+  "proc.atr.detail": "Details",
+  "proc.audit.po_overdue": "Delivery overdue",
+  "proc.atr.system": "System",
+  "track.days_many": "days",
+  "otw.item_one": "item",
+  "otw.items_many": "items"
 }

@@ -2817,7 +2817,7 @@
     <div class="panel-pad">
     {% if atr %}
     <p class="atr-sum">
-      <span><b class="atr-num">{{ atr.rows|length }}</b> <span data-i18n="proc.atr.steps">steps</span></span>
+      <span><span data-i18n="proc.atr.steps">Steps</span> <b class="atr-num">{{ atr.rows|length }}</b></span>
       <span><span data-i18n="proc.atr.first">First</span> <bdi>{{ atr.first|lt(16) }}</bdi></span>
       <span><span data-i18n="proc.atr.last">Last</span> <bdi>{{ atr.last|lt(16) }}</bdi></span>
       <span><span data-i18n="proc.atr.elapsed">Total time</span> <b>{{ atr_dur(atr.elapsed_h) }}</b></span>
@@ -2848,8 +2848,8 @@
         <tr class="atr-row{{ ' is-warn' if e.action == 'signed_in_place' }}" data-ph="{{ e.phase }}">
           <td class="atr-n">{{ e.n }}</td>
           <td class="atr-step">{% if e.action == 'signed_in_place' %}&#9888; <span data-i18n="proc.in_place_tag">Super admin signed in place of</span>{% elif e.action == 'newvendor_review' %}<span data-i18n="newvendor.audit">New supplier review</span>{% elif proc_i18n_has('proc.audit.' ~ e.action) %}<span data-i18n="proc.audit.{{ e.action }}">{{ e.action|replace('_',' ')|title }}</span>{% else %}{{ e.action|replace('_',' ')|title }}{% endif %}</td>
-          <td class="atr-by"><b>{{ e.name }}</b>{% if e.role or e.name != e.actor %}<span class="atr-sub">{{ e.role }}{% if e.role and e.name != e.actor %} · {% endif %}{% if e.name != e.actor %}<bdi>{{ e.actor }}</bdi>{% endif %}</span>{% endif %}</td>
-          <td class="atr-at"><time title="{{ e.at|lt }}">{{ e.at|lt(16) }}</time></td>
+          <td class="atr-by">{% if e.actor == 'system' and e.name == e.actor %}<b data-i18n="proc.atr.system">System</b>{% else %}<b>{{ e.name }}</b>{% endif %}{% if e.role or e.name != e.actor %}<span class="atr-sub">{{ e.role }}{% if e.role and e.name != e.actor %} · {% endif %}{% if e.name != e.actor %}<bdi>{{ e.actor }}</bdi>{% endif %}</span>{% endif %}</td>
+          <td class="atr-at"><time dir="ltr" title="{{ e.at|lt }}">{{ e.at|lt(16) }}</time></td>
           <td class="atr-since">{{ atr_dur(e.since_h) }}</td>
           <td class="atr-detail">{% if e.detail %}<span dir="auto">{{ e.detail }}</span>{% endif %}{% if e.ip %}<span class="atr-ip">IP <bdi>{{ e.ip }}</bdi></span>{% endif %}</td>
         </tr>

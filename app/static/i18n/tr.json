@@ -6269,7 +6269,7 @@
   "otw.c.ship": "Sipariş emri → sevk",
   "otw.c.arrive": "Sevk → teslim",
   "otw.c.total": "Açılış → teslim (toplam)",
-  "otw.c.n": "sipariş",
+  "otw.c.n": "Sipariş sayısı:",
   "otw.no_data": "Henüz veri yok",
   "otw.cycle_note": "Ortalama gün; aşağıdaki açık siparişler ve son 90 günde teslim alınanlar üzerinden.",
   "otw.ch_stage": "Aşamaya göre siparişler",
@@ -6306,7 +6306,7 @@
   "otw.trk_title": "Teslimat",
   "otw.mw_on_way": "sipariş yolda",
   "otw.mw_late": "gecikmiş",
-  "proc.atr.steps": "adım",
+  "proc.atr.steps": "Adım sayısı",
   "proc.atr.first": "İlk",
   "proc.atr.last": "Son",
   "proc.atr.elapsed": "Toplam süre",
@@ -6322,5 +6322,10 @@
   "proc.atr.by": "Yapan",
   "proc.atr.when": "Tarih ve saat",
   "proc.atr.since": "Önceki adımdan beri",
-  "proc.atr.detail": "Ayrıntılar"
+  "proc.atr.detail": "Ayrıntılar",
+  "proc.audit.po_overdue": "Teslimat gecikti",
+  "proc.atr.system": "Sistem",
+  "track.days_many": "gün",
+  "otw.item_one": "kalem",
+  "otw.items_many": "kalem"
 }

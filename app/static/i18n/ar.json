@@ -6269,7 +6269,7 @@
   "otw.c.ship": "من أمر الشراء للشحن",
   "otw.c.arrive": "من الشحن للاستلام",
   "otw.c.total": "من الفتح للاستلام (الرحلة كلها)",
-  "otw.c.n": "طلبية",
+  "otw.c.n": "عدد الطلبيات:",
   "otw.no_data": "لسه مفيش بيانات",
   "otw.cycle_note": "متوسط الأيام، من الطلبيات المفتوحة اللي تحت واللي اتستلمت في آخر 90 يوم.",
   "otw.ch_stage": "الطلبيات حسب المرحلة",
@@ -6306,7 +6306,7 @@
   "otw.trk_title": "التوصيل",
   "otw.mw_on_way": "طلبيات في الطريق",
   "otw.mw_late": "متأخرة",
-  "proc.atr.steps": "خطوة",
+  "proc.atr.steps": "عدد الخطوات",
   "proc.atr.first": "أول خطوة",
   "proc.atr.last": "آخر خطوة",
   "proc.atr.elapsed": "الوقت كله",
@@ -6322,5 +6322,10 @@
   "proc.atr.by": "عملها",
   "proc.atr.when": "التاريخ والوقت",
   "proc.atr.since": "من الخطوة اللي قبلها",
-  "proc.atr.detail": "التفاصيل"
+  "proc.atr.detail": "التفاصيل",
+  "proc.audit.po_overdue": "التوصيل اتأخر",
+  "proc.atr.system": "النظام",
+  "track.days_many": "يوم",
+  "otw.item_one": "صنف",
+  "otw.items_many": "صنف"
 }
