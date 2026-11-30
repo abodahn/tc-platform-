@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% block title %}Training compliance{% endblock %}
+{% set back_parent = url_for('hrm_learn.admin') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+{% set lm = can('hrm_learn_manage') %}
+{% set cls = {'compliant': 'hre-ok', 'expiring': 'hre-warn', 'in_progress': 'hre-warn', 'expired': 'hre-bad', 'missing': 'hre-bad'} %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.learn.eyebrow">Learning</div>
+  <h1 data-i18n="hrm.learn.tab.compliance">Compliance</h1>
+  <div class="sub" data-i18n="hrm.learn.comp.sub">Mandatory courses by job and department, and who holds a valid completion.</div>
+</div>
+  {% if can('hrm_data_export') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_learn.compliance_csv', **f.to_dict()) }}" data-i18n="hrm.learn.export">Export CSV</a>{% endif %}
+</div>
+{{ m.learn_tabs('compliance') }}
+<div class="hre-kpis">
+  <div class="hre-kpi"><b>{{ d.pct ~ '%' if d.pct is not none else '—' }}</b><span data-i18n="hrm.learn.admin.compliance">Mandatory compliance</span></div>
+  <div class="hre-kpi"><b>{{ d.ok }}/{{ d.total }}</b><span data-i18n="hrm.learn.comp.pairs">Valid / required</span></div>
+  {% for c in d.courses %}<div class="hre-kpi"><b>{{ d.per_course.get(c.id) ~ '%' if d.per_course.get(c.id) is not none else '—' }}</b><span>{{ c.code }}</span></div>{% endfor %}
+</div>
+<form method="get" class="hre-form" style="margin-bottom:12px">
+  <div class="field"><label for="f_d" data-i18n="hrm.learn.f.dept">Department</label>
+    <select id="f_d" name="dept"><option value="" data-i18n="hrm.learn.all">All</option>
+      {% for x in depts %}<option value="{{ x.id }}" {{ 'selected' if f.get('dept') == x.id|string }}>{{ m.tx(x) }}</option>{% endfor %}</select></div>
+  <label class="hre-chk" style="align-self:end;margin-bottom:14px"><input type="checkbox" name="gaps" value="1" {{ 'checked' if f.get('gaps') }}><span data-i18n="hrm.learn.comp.gaps">Only people with gaps</span></label>
+  <div class="hre-acts" style="align-self:end;margin-bottom:14px"><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.show">Show</button></div>
+</form>
+<div class="panel"><div class="panel-pad">
+  {% for r in d.rows %}
+  <div class="hre-row" style="grid-template-columns:1fr auto">
+    <span class="t"><a href="{{ url_for('hrm_learn.employee_record', employee_id=r.id) }}">{{ r.employee_name }}</a> <span class="muted">{{ r.employee_code }}</span>
+      <small>{% for c in d.courses if c.id in r.cells %}<span class="{{ cls.get(r.cells[c.id]) }}">{{ c.code }}: <span data-i18n="hrm.learn.st.{{ r.cells[c.id] }}">{{ r.cells[c.id]|replace('_', ' ') }}</span></span>{{ ' · ' if not loop.last }}{% endfor %}</small></span>
+    <span class="tag {{ 'hre-ok' if r.n_ok == r.n_req else 'hre-bad' }}">{{ r.n_ok }}/{{ r.n_req }}</span>
+  </div>
+  {% else %}{{ m.empty('hrm.learn.comp.empty', 'No mandatory course applies here yet.') }}{% endfor %}
+</div></div>
+{% if lm and d.rows %}
+<form method="post" class="hre-acts hre-sec">{{ m.csrf() }}<input type="hidden" name="action" value="assign_missing">
+  <select name="course_id" aria-label="Course" style="max-width:280px"><option value="" data-i18n="hrm.learn.comp.all_courses">Every required course</option>
+    {% for c in d.courses %}<option value="{{ c.id }}">{{ c.code }}</option>{% endfor %}</select>
+  <button class="btn btn-primary btn-sm" data-i18n="hrm.learn.comp.assign_missing">Assign to everyone missing it</button>
+</form>
+{% endif %}
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.comp.rules">Requirements</h3></div>
+  <div class="panel-pad">
+    {% for q in d.reqs %}
+    <div class="hre-row" style="grid-template-columns:1fr auto">
+      <span class="t">{{ q.code }} · {{ m.tx(q, 'title') }}<small>{% if q.job_name %}<span data-i18n="hrm.learn.f.job">Job</span>: {{ q.job_name }} {% endif %}{% if q.dept_name %}<span data-i18n="hrm.learn.f.dept">Department</span>: {{ q.dept_name }}{% endif %}{% if not q.job_name and not q.dept_name %}<span data-i18n="hrm.learn.comp.everyone">Everyone</span>{% endif %}</small></span>
+      {% if lm %}<form method="post">{{ m.csrf() }}<input type="hidden" name="id" value="{{ q.id }}"><button class="btn btn-ghost btn-sm" name="delete" value="1" data-i18n="hrm.learn.remove">Remove</button></form>{% endif %}
+    </div>
+    {% else %}{{ m.empty('hrm.learn.comp.no_rules', 'No mandatory course set.') }}{% endfor %}
+    {% if lm %}
+    <form method="post" class="hre-sec">{{ m.csrf() }}
+      <div class="hre-form">
+        <div class="field"><label for="q_c" data-i18n="hrm.learn.f.course">Course</label>
+          <select id="q_c" name="course_id" required>{% for c in courses %}<option value="{{ c.id }}">{{ c.code }} · {{ m.tx(c, 'title') }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="q_j" data-i18n="hrm.learn.f.job">Job</label>
+          <select id="q_j" name="job_id"><option value="" data-i18n="hrm.learn.comp.any_job">Any job</option>{% for j in jobs %}<option value="{{ j.id }}">{{ j.name_en }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="q_d" data-i18n="hrm.learn.f.dept">Department</label>
+          <select id="q_d" name="dept_id"><option value="" data-i18n="hrm.learn.comp.any_dept">Any department</option>{% for x in depts %}<option value="{{ x.id }}">{{ m.tx(x) }}</option>{% endfor %}</select></div>
+      </div>
+      <p class="muted" style="font-size:13px" data-i18n="hrm.learn.comp.rule_hint">A required course becomes mandatory: only HR records its completion.</p>
+      <div class="hre-acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.comp.add_rule">Add requirement</button></div>
+    </form>
+    {% endif %}
+  </div>
+</div>
+</div>
+{% endblock %}

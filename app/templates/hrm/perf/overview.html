@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% block title %}Performance{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.perf.eyebrow">Performance</div>
+  <h1 data-i18n="hrm.perf.ov.title">Performance overview</h1>
+  <div class="sub" data-i18n="hrm.perf.ov.sub">Appraisal cycles, where each review stands, and open improvement plans.</div>
+</div>
+  {% if can('hrm_perf_manage') %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_perf.cycles') }}#new" data-i18n="hrm.perf.cycle.new">New cycle</a>{% endif %}
+</div>
+{{ m.perf_tabs('overview') }}
+<div class="hre-kpis">
+  <div class="hre-kpi"><b>{{ d.cycles|selectattr('status', 'equalto', 'open')|list|length }}</b><span data-i18n="hrm.perf.ov.open_cycles">Open cycles</span></div>
+  <div class="hre-kpi"><b>{{ d.total }}</b><span data-i18n="hrm.perf.ov.reviews">Reviews in open cycles</span></div>
+  <div class="hre-kpi"><b>{{ d.done }}</b><span data-i18n="hrm.perf.ov.completed">Completed</span></div>
+  <div class="hre-kpi"><b class="{{ 'hre-bad' if d.overdue }}">{{ d.overdue }}</b><span data-i18n="hrm.perf.ov.overdue">Steps overdue</span></div>
+  <div class="hre-kpi"><b>{{ d.pips }}</b><span data-i18n="hrm.perf.ov.pips">Open improvement plans</span></div>
+</div>
+<div class="grid cols-2">
+  <div class="panel">
+    <div class="panel-head"><h3 data-i18n="hrm.perf.ov.by_status">Reviews by status</h3></div>
+    <div class="panel-pad">
+      {% for s in ('self_review', 'manager_review', 'calibration', 'pending_signoff', 'shared', 'appealed', 'completed') %}
+      <a class="hre-row" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit;min-height:40px"
+         href="{{ url_for('hrm_perf.appraisals', status=s) }}">
+        <span class="t" data-i18n="hrm.perf.st.{{ s }}">{{ s|replace('_', ' ') }}</span><span class="tag">{{ d.by.get(s, 0) }}</span></a>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="panel">
+    <div class="panel-head"><h3 data-i18n="hrm.perf.ov.cycles">Draft and open cycles</h3></div>
+    <div class="panel-pad">
+      {% for c in d.cycles %}
+      <a class="hre-row" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit;min-height:40px"
+         href="{{ url_for('hrm_perf.cycle', cid=c.id) }}">
+        <span class="t">{{ c.ref }} · {{ c.name }}<small>{{ c.period_from or '—' }} → {{ c.period_to or '—' }} · {{ c.n_done }}/{{ c.n }}</small></span>
+        {{ m.st(c.status) }}</a>
+      {% else %}{{ m.empty('hrm.perf.cycle.empty', 'No appraisal cycle yet.') }}{% endfor %}
+    </div>
+  </div>
+</div>
+</div>
+{% endblock %}

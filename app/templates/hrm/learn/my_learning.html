@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% block title %}My learning{% endblock %}
+{% set back_parent = url_for('hrm_core.me') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.perf.me.eyebrow">My HR</div>
+  <h1 data-i18n="hrm.learn.me.t_learning">My learning</h1>
+  <div class="sub" data-i18n="hrm.learn.me.sub">Your courses, class invitations and certificates.</div>
+</div>
+  <div class="hre-acts">
+    <a class="btn btn-primary btn-sm" href="{{ url_for('hrm_learn.my_training') }}" data-i18n="hrm.learn.me.browse">Browse and request training</a>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_learn.my_skills') }}" data-i18n="hrm.learn.me.t_skills">My skills</a>
+  </div>
+</div>
+{% set mine = True %}{% set nxt = url_for('hrm_learn.my_learning') %}
+{% include "hrm/learn/_record.html" %}
+</div>
+{% endblock %}

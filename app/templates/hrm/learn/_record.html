@@ -1,0 +1,76 @@
+{#- one employee's learning: d = employee_learning(); mine = the employee themself; nxt = return path -#}
+{% if d.required %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.rec.required">Mandatory for this job</h3></div>
+  <div class="panel-pad">{% for c in d.required %}
+    <div class="hre-row" style="grid-template-columns:1fr auto"><span class="t">{{ c.code }} · {{ m.tx(c, 'title') }}</span><span class="tag" data-i18n="hrm.learn.st.{{ c.state }}">{{ c.state|replace('_', ' ') }}</span></div>
+  {% endfor %}</div>
+</div>
+{% endif %}
+
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.rec.courses">Courses</h3></div>
+  <div class="panel-pad">
+    {% for e in d.enrolments %}
+    <div class="hre-row">
+      <span class="t">{{ e.code }} · {{ e.title }}{% if e.mandatory %} <span class="tag hre-warn" data-i18n="hrm.learn.st.mandatory">mandatory</span>{% endif %}
+        <small><span data-i18n="hrm.learn.mode.{{ e.delivery_mode }}">{{ e.delivery_mode }}</span>{% if e.due_date %} · <span data-i18n="hrm.learn.f.due">Due date</span> {{ e.due_date }}{% endif %}{% if e.score is not none %} · <span data-i18n="hrm.learn.f.score">Score</span> {{ e.score }}{% endif %}{% if e.cert_expires_on %} · <span data-i18n="hrm.learn.f.cert_expires">Certificate expires</span> {{ e.cert_expires_on }}{% endif %}</small></span>
+      <span>{{ m.st(e.eff, 'learn') }}</span>
+      <span class="hre-acts">
+        {% if mine and e.url and e.status in ('assigned', 'in_progress') %}<a class="btn btn-ghost btn-sm" href="{{ e.url }}" rel="noopener noreferrer" target="_blank" data-i18n="hrm.learn.enr.open">Open course</a>{% endif %}
+        {% if mine and e.status == 'assigned' %}<form method="post" action="{{ url_for('hrm_learn.enrolment', eid=e.id, action='start') }}">{{ m.csrf() }}<input type="hidden" name="next" value="{{ nxt }}"><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.enr.start">Start</button></form>{% endif %}
+        {% if e.status in ('assigned', 'in_progress') and ((mine and not e.mandatory and e.delivery_mode != 'classroom') or (not mine and can('hrm_learn_manage'))) %}
+        <form method="post" action="{{ url_for('hrm_learn.enrolment', eid=e.id, action='complete') }}" class="hre-acts">{{ m.csrf() }}<input type="hidden" name="next" value="{{ nxt }}">
+          {% if e.pass_score is not none %}<input name="score" inputmode="numeric" aria-label="Score" style="max-width:90px" required>{% endif %}
+          <button class="btn btn-primary btn-sm" data-i18n="{{ 'hrm.learn.enr.done' if mine else 'hrm.learn.enr.record_done' }}">Mark done</button></form>
+        {% endif %}
+      </span>
+    </div>
+    {% else %}{{ m.empty('hrm.learn.enr.none', 'No course yet.') }}{% endfor %}
+    {% if mine %}<p class="muted" style="font-size:13px" data-i18n="hrm.learn.rec.self_hint">Mandatory and classroom courses are recorded by HR or the trainer.</p>{% endif %}
+  </div>
+</div>
+
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.rec.classes">Classes</h3></div>
+  <div class="panel-pad">
+    {% for i in d.invites %}
+    <div class="hre-row">
+      <span class="t">{{ i.code }} · {{ m.tx(i, 'title') }}<small>{{ i.starts_at|lt(16) }}{% if i.location %} · {{ i.location }}{% endif %}</small></span>
+      <span>{{ m.st(i.status, 'learn') }}</span>
+      <span class="hre-acts">
+        {% if mine and i.s_status == 'open' and i.status in ('invited', 'confirmed', 'waitlisted', 'declined') %}
+        <form method="post" action="{{ url_for('hrm_learn.invite_action', iid=i.id, action='respond') }}" class="hre-acts">{{ m.csrf() }}
+          {% if i.status in ('invited', 'declined') %}<button class="btn btn-primary btn-sm" name="answer" value="confirmed" data-i18n="hrm.learn.inv.confirm">I will attend</button>{% endif %}
+          {% if i.status != 'declined' %}<button class="btn btn-ghost btn-sm" name="answer" value="declined" data-i18n="hrm.learn.inv.decline">Decline</button>{% endif %}</form>
+        {% endif %}
+        {% if mine and i.status == 'attended' and not i.feedback_rating %}
+        <form method="post" action="{{ url_for('hrm_learn.invite_action', iid=i.id, action='feedback') }}" class="hre-acts">{{ m.csrf() }}
+          <select name="rating" aria-label="Rating" required>{% for n in range(5, 0, -1) %}<option value="{{ n }}">{{ n }}/5</option>{% endfor %}</select>
+          <input name="comment" aria-label="Comment" maxlength="1000" data-i18n-ph="hrm.learn.inv.comment">
+          <button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.inv.feedback">Send feedback</button></form>
+        {% elif i.feedback_rating %}<small class="muted">{{ i.feedback_rating }}/5</small>{% endif %}
+      </span>
+    </div>
+    {% else %}{{ m.empty('hrm.learn.sess.none_for_you', 'No class invitation.') }}{% endfor %}
+  </div>
+</div>
+
+{% if d.certs %}
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.tab.certificates">Certificates</h3></div>
+  <div class="panel-pad">{% for e in d.certs %}
+    <div class="hre-row" style="grid-template-columns:1fr auto"><span class="t">{{ e.code }} · {{ e.title }}<small>{{ e.completed_at|lt(16) }}</small></span>
+      <span class="tag {{ 'hre-bad' if e.eff == 'expired' }}">{{ e.cert_expires_on }}</span></div>
+  {% endfor %}</div>
+</div>
+{% endif %}
+
+{% if d.needs %}
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.tab.needs">Training needs</h3></div>
+  <div class="panel-pad">{% for n in d.needs %}
+    <div class="hre-row" style="grid-template-columns:1fr auto"><span class="t">{{ (n.code ~ ' · ' ~ n.title_en) if n.code else n.title }}</span>{{ m.st(n.status, 'learn') }}</div>
+  {% endfor %}</div>
+</div>
+{% endif %}

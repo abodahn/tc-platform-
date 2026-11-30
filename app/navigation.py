@@ -281,6 +281,24 @@ for _sec in NAV:
             else:
                 _sec["items"][_at + 1:_at + 1] = _new
 # ---- end lane J ----
+# ---- HR lane E: performance + learning entries, placed before the probation band ----
+_HRE_ANY_PERF = ("hrm_perf_view", "hrm_perf_manage", "hrm_perf_approve")
+_HRE_ANY_LEARN = ("hrm_learn_view", "hrm_learn_manage", "hrm_learn_approve")
+for _sec in NAV:
+    if _sec["section"] == "nav.hr":
+        _at = next((n for n, it in enumerate(_sec["items"]) if it[0] == "prob_dashboard"), len(_sec["items"]))
+        _sec["items"][_at:_at] = [
+            ("hrm_perf", "hrm.perf.nav.perf", "trend", "hrm_perf.overview", _HRE_ANY_PERF, "hrm.perf.nav.band"),
+            ("hrm_learn", "hrm.learn.nav.learn", "book", "hrm_learn.admin", _HRE_ANY_LEARN, "hrm.perf.nav.band"),
+            ("hrm_skills", "hrm.learn.nav.skills", "chart", "hrm_learn.skills", _HRE_ANY_LEARN, "hrm.perf.nav.band"),
+            ("hrm_me_reviews", "hrm.perf.me.t_reviews", "report", "hrm_perf.my_reviews", "hrm_self", "hrm.perf.nav.band"),
+            ("hrm_me_learning", "hrm.learn.me.t_learning", "book", "hrm_learn.my_learning", "hrm_self", "hrm.perf.nav.band"),
+            ("hrm_me_training", "hrm.learn.me.t_training", "check", "hrm_learn.my_training", "hrm_self", "hrm.perf.nav.band"),
+            ("hrm_me_skills", "hrm.learn.me.t_skills", "chart", "hrm_learn.my_skills", "hrm_self", "hrm.perf.nav.band"),
+            # reporting-line managers only (routes.main hides it otherwise)
+            ("hrm_team_appraisals", "hrm.perf.team.title", "users", "hrm_perf.team", "hrm_self", "hrm.perf.nav.band"),
+        ]
+# ---- end lane E ----
 
 # Modules that are still placeholders (a "coming soon" landing page, not built
 # out). Hidden from the sidebar for EVERYONE, admins included — six dead entries

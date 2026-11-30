@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Skills{% endblock %}
+{% set back_parent = url_for('hrm_learn.admin') %}
+{% block head %}{{ m.style() }}{{ lv_head('hre-skills') }}{% endblock %}
+{% block content %}
+{% set lm = can('hrm_learn_manage') %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.learn.eyebrow">Learning</div>
+  <h1 data-i18n="hrm.learn.tab.skills">Skills</h1>
+  <div class="sub" data-i18n="hrm.learn.sk.sub">The skills framework over the People skill matrix: one current level per person and operation, with a dated history.</div>
+</div>
+  <a class="btn btn-ghost btn-sm" href="/people/skills" data-i18n="hrm.learn.sk.matrix">Open the skill matrix</a>
+</div>
+{{ m.learn_tabs('skills') }}
+<form method="get" class="hre-form" style="margin-bottom:12px">
+  <div class="field"><label for="f_c" data-i18n="hrm.learn.f.category">Category</label>
+    <select id="f_c" name="category"><option value="" data-i18n="hrm.learn.all">All</option>
+      {% for k in cats %}<option value="{{ k }}" {{ 'selected' if f.get('category') == k }} data-i18n="hrm.learn.skcat.{{ k }}">{{ k }}</option>{% endfor %}</select></div>
+  <div class="hre-acts" style="align-self:end;margin-bottom:14px"><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.show">Show</button></div>
+</form>
+<div class="panel">
+  {{ lv_bar('hre-skills') }}
+  <table class="tbl" data-lv-key="hre-skills">
+    <thead><tr><th data-i18n="hrm.learn.f.code">Code</th><th data-i18n="hrm.learn.f.skill">Skill</th><th data-i18n="hrm.learn.f.category">Category</th>
+      <th data-i18n="hrm.learn.sk.people">People rated</th><th data-i18n="hrm.learn.f.status">Status</th><th data-i18n="hrm.learn.f.action">Action</th></tr></thead>
+    <tbody>{% for k in rows %}
+      <tr><td>{{ k.code }}</td><td data-lv-primary>{{ m.tx(k) }}{% if k.is_machine %} <span class="tag" data-i18n="hrm.learn.sk.machine">machine</span>{% endif %}{% if k.operation != k.name_en %}<br><small class="muted">{{ k.operation }}</small>{% endif %}</td>
+        <td data-i18n="hrm.learn.skcat.{{ k.category }}">{{ k.category }}</td><td>{{ k.n_people }}</td><td>{{ m.st('active' if k.active else 'inactive', 'learn') }}</td>
+        <td class="hre-acts"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_learn.skills', skill_id=k.id, min_level=min_level) }}#qualified" data-i18n="hrm.learn.sk.who">Who is qualified</a>
+          {% if lm %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_learn.skills', edit=k.id) }}#edit" data-i18n="hrm.learn.edit">Edit</a>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="6">{{ m.empty('hrm.learn.sk.empty', 'No skill in the catalogue yet.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+
+{% if qualified is not none %}
+<div id="qualified" class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.sk.qualified">Qualified people</h3>
+    <form method="get" class="hre-acts"><input type="hidden" name="skill_id" value="{{ sid }}">
+      <select name="min_level" aria-label="Minimum level" onchange="this.form.submit()">{% for lv in levels %}<option value="{{ lv.level }}" {{ 'selected' if lv.level == min_level }}>≥ {{ lv.level }} · {{ m.tx(lv) }}</option>{% endfor %}</select>
+      <noscript><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.show">Show</button></noscript></form></div>
+  <div class="panel-pad">
+    <p class="muted" style="font-size:13px" data-i18n="hrm.learn.sk.qualified_hint">A recommendation only: best measured efficiency first. Nobody is allocated from here.</p>
+    {% for p in qualified %}
+    <a class="hre-row" style="grid-template-columns:1fr auto auto;text-decoration:none;color:inherit;min-height:40px" href="{{ url_for('hrm_learn.skills_employee', emp_id=p.id) }}">
+      <span class="t">{{ p.employee_name }} <span class="muted">{{ p.employee_code }}</span><small>{{ p.department or '' }}</small></span><span class="tag">{{ p.level }}</span><span>{{ p.efficiency_pct }}%</span></a>
+    {% else %}{{ m.empty('hrm.learn.sk.nobody', 'Nobody at this level yet.') }}{% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{% if expiring %}
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.cert.skills">Skill certificates (90 days)</h3></div>
+  <div class="panel-pad">{% for a in expiring %}
+    <a class="hre-row" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit;min-height:40px" href="{{ url_for('hrm_learn.skills_employee', emp_id=a.employee_id) }}">
+      <span class="t">{{ a.employee_name }} <span class="muted">{{ a.employee_code }}</span><small>{{ a.code }} · {{ a.name_en }}</small></span><span class="tag {{ 'hre-bad' if a.certificate_expires < today }}">{{ a.certificate_expires }}</span></a>
+  {% endfor %}</div>
+</div>
+{% endif %}
+
+{% if lm %}
+<form method="post" class="panel hre-sec">{{ m.csrf() }}<input type="hidden" name="part" value="assess">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.sk.assess">Record an assessment</h3></div>
+  <div class="panel-pad"><div class="hre-form">
+    <div class="field"><label for="as_e" data-i18n="hrm.learn.f.employee">Employee</label>
+      <select id="as_e" name="employee_id" required>{% for p in people %}<option value="{{ p.id }}">{{ p.employee_code }} · {{ p.employee_name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="as_s" data-i18n="hrm.learn.f.skill">Skill</label>
+      <select id="as_s" name="skill_id" required>{% for k in rows if k.active %}<option value="{{ k.id }}" {{ 'selected' if k.id == sid }}>{{ k.code }} · {{ m.tx(k) }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="as_l" data-i18n="hrm.learn.f.level">Level</label>
+      <select id="as_l" name="level" required>{% for lv in levels %}<option value="{{ lv.level }}">{{ lv.level }} · {{ m.tx(lv) }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="as_d" data-i18n="hrm.learn.f.assessed">Assessed</label><input id="as_d" type="date" name="assessed_on" value="{{ today }}"></div>
+    <div class="field"><label for="as_x" data-i18n="hrm.learn.f.cert_expires">Certificate expires</label><input id="as_x" type="date" name="certificate_expires"></div>
+    <div class="field wide"><label for="as_n" data-i18n="hrm.learn.f.evidence">Evidence</label><input id="as_n" name="evidence_note" maxlength="1000"></div>
+  </div>
+  <p class="muted" style="font-size:13px" data-i18n="hrm.learn.sk.assess_hint">The level is written to the People skill matrix; the measured efficiency there is kept.</p>
+  <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.learn.sk.save_assess">Save assessment</button></div></div>
+</form>
+
+<form id="edit" method="post" class="panel hre-sec">{{ m.csrf() }}<input type="hidden" name="part" value="skill">{% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
+  <div class="panel-head"><h3 data-i18n="{{ 'hrm.learn.sk.edit' if edit else 'hrm.learn.sk.new' }}">Skill</h3></div>
+  <div class="panel-pad"><div class="hre-form">
+    <div class="field"><label for="k_c" data-i18n="hrm.learn.f.code">Code</label><input id="k_c" name="code" required maxlength="30" value="{{ edit.code if edit else '' }}"></div>
+    <div class="field"><label for="k_cat" data-i18n="hrm.learn.f.category">Category</label>
+      <select id="k_cat" name="category">{% for k in cats %}<option value="{{ k }}" {{ 'selected' if edit and edit.category == k }} data-i18n="hrm.learn.skcat.{{ k }}">{{ k }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="k_en" data-i18n="hrm.learn.f.name_en">Name (English)</label><input id="k_en" name="name_en" required maxlength="160" value="{{ edit.name_en if edit else '' }}"></div>
+    <div class="field"><label for="k_ar" data-i18n="hrm.learn.f.name_ar">Name (Arabic)</label><input id="k_ar" name="name_ar" dir="rtl" maxlength="160" value="{{ (edit.name_ar or '') if edit else '' }}"></div>
+    <div class="field"><label for="k_tr" data-i18n="hrm.learn.f.name_tr">Name (Turkish)</label><input id="k_tr" name="name_tr" maxlength="160" value="{{ (edit.name_tr or '') if edit else '' }}"></div>
+    {% if not edit %}<div class="field"><label for="k_op" data-i18n="hrm.learn.f.operation">Operation in the skill matrix</label><input id="k_op" name="operation" maxlength="120"></div>{% endif %}
+    <div class="field"><label for="k_mt" data-i18n="hrm.learn.f.machine_type">Machine type</label><input id="k_mt" name="machine_type" maxlength="80" value="{{ (edit.machine_type or '') if edit else '' }}"></div>
+    <label class="hre-chk"><input type="checkbox" name="is_machine" value="1" {{ 'checked' if edit and edit.is_machine }}><span data-i18n="hrm.learn.sk.is_machine">Machine skill</span></label>
+    {% if edit %}<div class="field"><label for="k_ac" data-i18n="hrm.learn.f.status">Status</label>
+      <select id="k_ac" name="active"><option value="1" data-i18n="hrm.learn.st.active">active</option><option value="0" {{ 'selected' if not edit.active }} data-i18n="hrm.learn.st.inactive">inactive</option></select></div>{% endif %}
+  </div>
+  <p class="muted" style="font-size:13px" data-i18n="hrm.learn.sk.op_hint">The operation links the skill to the People matrix and cannot change later. Leave it empty to use the English name.</p>
+  <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.learn.save">Save</button></div></div>
+</form>
+
+<form method="post" class="panel hre-sec">{{ m.csrf() }}<input type="hidden" name="part" value="levels">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.sk.levels">Levels</h3></div>
+  <div class="panel-pad">{% for lv in levels %}
+    <div class="hre-form">
+      <div class="field"><label for="l{{ lv.level }}en">{{ lv.level }} · EN</label><input id="l{{ lv.level }}en" name="l{{ lv.level }}_en" value="{{ lv.name_en }}" maxlength="60" required></div>
+      <div class="field"><label for="l{{ lv.level }}ar">{{ lv.level }} · AR</label><input id="l{{ lv.level }}ar" name="l{{ lv.level }}_ar" value="{{ lv.name_ar or '' }}" dir="rtl" maxlength="60"></div>
+      <div class="field"><label for="l{{ lv.level }}tr">{{ lv.level }} · TR</label><input id="l{{ lv.level }}tr" name="l{{ lv.level }}_tr" value="{{ lv.name_tr or '' }}" maxlength="60"></div>
+      <div class="field"><label for="l{{ lv.level }}d" data-i18n="hrm.learn.f.description">Description</label><input id="l{{ lv.level }}d" name="l{{ lv.level }}_desc" value="{{ lv.description or '' }}" maxlength="300"></div>
+    </div>
+  {% endfor %}
+  <div class="hre-acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.save">Save</button></div></div>
+</form>
+{% else %}
+<div class="panel hre-sec"><div class="panel-head"><h3 data-i18n="hrm.learn.sk.levels">Levels</h3></div>
+  <div class="panel-pad">{% for lv in levels %}<div class="hre-row" style="grid-template-columns:auto 1fr"><b>{{ lv.level }}</b><span class="t">{{ m.tx(lv) }}{% if lv.description %}<small>{{ lv.description }}</small>{% endif %}</span></div>{% endfor %}</div></div>
+{% endif %}
+</div>
+{% endblock %}

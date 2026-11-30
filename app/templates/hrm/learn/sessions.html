@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}Classes{% endblock %}
+{% set back_parent = url_for('hrm_learn.admin') %}
+{% block head %}{{ m.style() }}{{ lv_head('hre-sess') }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.learn.eyebrow">Learning</div>
+  <h1 data-i18n="hrm.learn.tab.sessions">Classes</h1>
+  <div class="sub" data-i18n="hrm.learn.sess.sub">Scheduled classes with seats, invitations, a register and feedback.</div>
+</div>
+  <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_learn.sessions', upcoming='0' if f.get('upcoming') == '1' else '1') }}"
+     data-i18n="{{ 'hrm.learn.sess.show_all' if f.get('upcoming') == '1' else 'hrm.learn.sess.show_upcoming' }}">Upcoming only</a>
+</div>
+{{ m.learn_tabs('sessions') }}
+<div class="panel">
+  {{ lv_bar('hre-sess') }}
+  <table class="tbl" data-lv-key="hre-sess">
+    <thead><tr><th data-i18n="hrm.learn.f.ref">Ref</th><th data-i18n="hrm.learn.f.course">Course</th><th data-i18n="hrm.learn.f.starts">Starts</th>
+      <th data-i18n="hrm.learn.f.location">Location</th><th data-i18n="hrm.learn.f.seats">Seats</th><th data-i18n="hrm.learn.f.status">Status</th></tr></thead>
+    <tbody>{% for s in rows %}
+      <tr data-lv-board="{{ s.status }}|{{ s.status }}|hrm.learn.st.{{ s.status }}" data-lv-href="{{ url_for('hrm_learn.session', sid=s.id) }}">
+        <td><a href="{{ url_for('hrm_learn.session', sid=s.id) }}">{{ s.ref }}</a></td><td data-lv-primary>{{ s.code }} · {{ m.tx(s, 'title') }}</td>
+        <td>{{ s.starts_at|lt(16) }}</td><td>{{ s.location or '—' }}</td><td>{{ s.seated }}/{{ s.capacity }} <span class="muted">({{ s.invited }})</span></td><td>{{ m.st(s.status, 'learn') }}</td></tr>
+    {% else %}<tr><td colspan="6">{{ m.empty('hrm.learn.sess.empty', 'No class scheduled.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% if can('hrm_learn_manage') %}
+<form id="new" class="panel hre-sec" method="post">{{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.learn.sess.new">Schedule a class</h3></div>
+  <div class="panel-pad"><div class="hre-form">
+    <div class="field wide"><label for="s_c" data-i18n="hrm.learn.f.course">Course</label>
+      <select id="s_c" name="course_id" required>{% for c in courses %}<option value="{{ c.id }}" {{ 'selected' if c.id == course_id }}>{{ c.code }} · {{ m.tx(c, 'title') }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="s_st" data-i18n="hrm.learn.f.starts_local">Starts (Cairo)</label><input id="s_st" type="datetime-local" name="starts_at" required></div>
+    <div class="field"><label for="s_en" data-i18n="hrm.learn.f.ends_local">Ends (Cairo)</label><input id="s_en" type="datetime-local" name="ends_at"></div>
+    <div class="field"><label for="s_cap" data-i18n="hrm.learn.f.capacity">Seats</label><input id="s_cap" name="capacity" inputmode="numeric" required></div>
+    <div class="field"><label for="s_loc" data-i18n="hrm.learn.f.location">Location</label><input id="s_loc" name="location" maxlength="200"></div>
+    <div class="field"><label for="s_tr" data-i18n="hrm.learn.f.trainer">Trainer</label><input id="s_tr" name="trainer" maxlength="200"></div>
+  </div>
+  <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.learn.sess.create">Schedule</button></div></div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

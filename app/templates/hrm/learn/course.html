@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% from "_views.html" import lv_head, lv_bar %}
+{% block title %}{{ c.code }} · {{ c.title_en }}{% endblock %}
+{% set back_parent = url_for('hrm_learn.courses') %}
+{% block head %}{{ m.style() }}{{ lv_head('hre-c-enr') }}{% endblock %}
+{% block content %}
+{% set lm = can('hrm_learn_manage') %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow"><span data-i18n="hrm.learn.course.eyebrow">Course</span> · {{ c.code }}</div>
+  <h1>{{ m.tx(c, 'title') }}</h1>
+  <div class="sub"><span data-i18n="hrm.learn.cat.{{ c.category }}">{{ c.category }}</span> · <span data-i18n="hrm.learn.mode.{{ c.delivery_mode }}">{{ c.delivery_mode }}</span>
+    {% if c.mandatory %} · <span class="tag hre-warn" data-i18n="hrm.learn.st.mandatory">mandatory</span>{% endif %} · {{ m.st('active' if c.active else 'inactive', 'learn') }}</div>
+</div>
+  {% if lm %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_learn.sessions', course_id=c.id) }}#new" data-i18n="hrm.learn.sess.new">Schedule a class</a>{% endif %}
+</div>
+{{ m.learn_tabs('courses') }}
+<div class="panel"><div class="panel-pad"><dl class="hre-dl">
+  {% if c.description %}<dt data-i18n="hrm.learn.f.description">Description</dt><dd style="white-space:pre-wrap">{{ c.description }}</dd>{% endif %}
+  <dt data-i18n="hrm.learn.f.provider">Provider</dt><dd>{{ c.provider or '—' }}</dd>
+  {% if c.url %}<dt data-i18n="hrm.learn.f.url">Link (online courses)</dt><dd><a href="{{ c.url }}" rel="noopener noreferrer" target="_blank">{{ c.url }}</a></dd>{% endif %}
+  <dt data-i18n="hrm.learn.f.hours">Duration (hours)</dt><dd>{{ c.duration_hours or '—' }}</dd>
+  <dt data-i18n="hrm.learn.f.pass_score">Pass score (0–100)</dt><dd>{{ c.pass_score if c.pass_score is not none else '—' }}</dd>
+  <dt data-i18n="hrm.learn.f.valid_months">Certificate valid (months)</dt><dd>{{ c.cert_valid_months if c.cert_valid_months is not none else '—' }}</dd>
+  <dt data-i18n="hrm.learn.f.requires_approval">A request needs manager approval</dt><dd>{% if c.requires_approval %}<span data-i18n="hrm.learn.yes">Yes</span>{% else %}<span data-i18n="hrm.learn.no">No</span>{% endif %}</dd>
+  {% if c.skill_name %}<dt data-i18n="hrm.learn.f.skill">Skill it builds</dt><dd>{{ c.skill_name }} · {{ c.skill_level }}</dd>{% endif %}
+  {% if lm %}<dt data-i18n="hrm.learn.f.cost">Cost per person</dt><dd>{{ (c.cost ~ ' ' ~ c.currency) if c.cost else '—' }}</dd>{% endif %}
+  {% if reqs %}<dt data-i18n="hrm.learn.f.required_for">Required for</dt><dd>{% for q in reqs %}{{ q.job_name or '' }}{{ ' · ' if q.job_name and q.dept_name }}{{ q.dept_name or '' }}{% if not q.job_name and not q.dept_name %}<span data-i18n="hrm.learn.comp.everyone">Everyone</span>{% endif %}{{ '; ' if not loop.last }}{% endfor %}</dd>{% endif %}
+</dl></div></div>
+
+{% if lm and c.active %}
+<form method="post" class="panel hre-sec">{{ m.csrf() }}<input type="hidden" name="part" value="assign">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.course.assign">Assign</h3></div>
+  <div class="panel-pad"><div class="hre-form">
+    <div class="field"><label for="a_e" data-i18n="hrm.learn.f.people">People</label>
+      <select id="a_e" name="employee_ids" multiple>{% for p in people %}<option value="{{ p.id }}">{{ p.employee_code }} · {{ p.employee_name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="a_d" data-i18n="hrm.learn.f.whole_dept">Or a whole department</label>
+      <select id="a_d" name="dept_id"><option value="">—</option>{% for d in depts %}<option value="{{ d.id }}">{{ m.tx(d) }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="a_due" data-i18n="hrm.learn.f.due">Due date</label><input id="a_due" type="date" name="due_date"></div>
+  </div>
+  <p class="muted" style="font-size:13px" data-i18n="hrm.learn.course.assign_hint">People with an open enrolment or a valid certificate are skipped.</p>
+  <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.learn.course.assign">Assign</button></div></div>
+</form>
+{% endif %}
+
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.tab.sessions">Classes</h3></div>
+  <div class="panel-pad">{% for s in sess %}
+    <a class="hre-row" style="grid-template-columns:1fr auto auto;text-decoration:none;color:inherit;min-height:40px" href="{{ url_for('hrm_learn.session', sid=s.id) }}">
+      <span class="t">{{ s.ref }}<small>{{ s.starts_at|lt(16) }}{% if s.location %} · {{ s.location }}{% endif %}</small></span><span class="tag">{{ s.seated }}/{{ s.capacity }}</span>{{ m.st(s.status, 'learn') }}</a>
+  {% else %}{{ m.empty('hrm.learn.sess.empty', 'No class scheduled.') }}{% endfor %}</div>
+</div>
+
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.course.enrolments">Enrolments</h3></div>
+  {{ lv_bar('hre-c-enr') }}
+  <table class="tbl" data-lv-key="hre-c-enr">
+    <thead><tr><th data-i18n="hrm.learn.f.employee">Employee</th><th data-i18n="hrm.learn.f.status">Status</th><th data-i18n="hrm.learn.f.due">Due date</th>
+      <th data-i18n="hrm.learn.f.score">Score</th><th data-i18n="hrm.learn.f.cert_expires">Certificate expires</th><th data-i18n="hrm.learn.f.action">Action</th></tr></thead>
+    <tbody>{% for e in enr %}
+      <tr><td data-lv-primary><a href="{{ url_for('hrm_learn.employee_record', employee_id=e.employee_id) }}">{{ e.employee_name }}</a> <span class="muted">{{ e.employee_code }}</span></td>
+        <td>{{ m.st(e.eff, 'learn') }}</td><td>{{ e.due_date or '—' }}</td><td>{{ e.score if e.score is not none else '—' }}</td><td>{{ e.cert_expires_on or '—' }}</td>
+        <td>{% if lm and e.status in ('assigned', 'in_progress') %}
+          <form method="post" action="{{ url_for('hrm_learn.enrolment', eid=e.id, action='complete') }}" class="hre-acts">{{ m.csrf() }}
+            <input type="hidden" name="next" value="{{ request.path }}">
+            {% if c.pass_score is not none %}<input name="score" inputmode="numeric" aria-label="Score" style="max-width:90px" required>{% endif %}
+            <button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.enr.record_done">Record completion</button></form>
+          <form method="post" action="{{ url_for('hrm_learn.enrolment', eid=e.id, action='cancel') }}">{{ m.csrf() }}<input type="hidden" name="next" value="{{ request.path }}">
+            <button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.cancel">Cancel</button></form>
+        {% else %}—{% endif %}</td></tr>
+    {% else %}<tr><td colspan="6">{{ m.empty('hrm.learn.enr.empty', 'Nobody enrolled yet.') }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+
+{% if lm %}
+<form method="post" class="panel hre-sec">{{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.learn.course.edit">Edit course</h3></div>
+  <div class="panel-pad">{% include "hrm/learn/_course_form.html" %}
+    <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.learn.save">Save</button></div></div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

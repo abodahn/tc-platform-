@@ -1,0 +1,99 @@
+{#- Lane E shared bits for performance + learning pages.
+    {% import "hrm/perf/_m.html" as m with context %} -#}
+{% set lang = ((cu.lang_pref if cu else 'en') or 'en') if (cu.lang_pref if cu else 'en') in ('en', 'ar', 'tr') else 'en' %}
+
+{% macro style() -%}
+<style>
+  .hre-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
+  .hre-tabs a { display: inline-flex; align-items: center; min-height: 40px; padding: 6px 14px; border-radius: var(--r-pill);
+    border: 1px solid var(--line); background: var(--panel); color: var(--ink-2); font-size: 13px; font-weight: 600; text-decoration: none; }
+  .hre-tabs a.on { background: var(--tc-red); border-color: var(--tc-red); color: #fff; }
+  .hre input:not([type=checkbox]):not([type=radio]), .hre select, .hre textarea { font-size: 16px; min-height: 40px; width: 100%; }
+  .hre textarea { min-height: 72px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--panel);
+    color: var(--ink); padding: 10px 14px; font: inherit; font-size: 16px; }
+  .hre select[multiple] { min-height: 120px; }
+  .hre .btn { min-height: 40px; }
+  .hre-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 16px; }
+  .hre-form .wide { grid-column: 1 / -1; }
+  .hre-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .hre-chk { display: flex; gap: 10px; align-items: center; min-height: 40px; }
+  .hre-chk input { width: 20px; height: 20px; }
+  .hre-dl { display: grid; grid-template-columns: minmax(120px, max-content) 1fr; gap: 8px 16px; margin: 0; font-size: 14px; }
+  .hre-dl dt { color: var(--muted); font-size: 12.5px; font-weight: 600; }
+  .hre-dl dd { margin: 0; overflow-wrap: anywhere; }
+  .hre-row { display: grid; grid-template-columns: 1fr minmax(120px, 180px) minmax(120px, 180px); gap: 8px 16px;
+    align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line-2); }
+  .hre-row:last-child { border-bottom: 0; }
+  .hre-row .t { min-width: 0; overflow-wrap: anywhere; }
+  .hre-row .t small { display: block; color: var(--muted); font-size: 12.5px; }
+  .hre-note { border: 1px solid var(--warn); background: var(--warn-bg); padding: 10px 14px; border-radius: var(--r-md);
+    font-size: 13.5px; margin-bottom: 14px; }
+  .hre-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .hre-kpi { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); }
+  .hre-kpi b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .hre-kpi span { color: var(--muted); font-size: 13px; }
+  .hre-tl { list-style: none; margin: 0; padding: 0; }
+  .hre-tl li { display: grid; grid-template-columns: 110px 1fr; gap: 4px 14px; padding: 10px 0; border-bottom: 1px solid var(--line-2); }
+  .hre-tl li:last-child { border-bottom: 0; }
+  .hre-tl .d { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13.5px; }
+  .hre-sec { margin-top: 16px; }
+  .hre-ok { color: var(--ok); } .hre-bad { color: var(--crit); } .hre-warn { color: var(--warn); }
+  .hre-matrix { overflow-x: auto; }
+  @media (max-width: 760px) {
+    .hre-row { grid-template-columns: 1fr 1fr; }
+    .hre-row .t { grid-column: 1 / -1; }
+    .hre-dl { grid-template-columns: 1fr; gap: 2px; }
+    .hre-dl dd { margin-bottom: 8px; }
+    .hre-tl li { grid-template-columns: 1fr; }
+    .hre-acts .btn { flex: 1 1 140px; justify-content: center; }
+  }
+</style>
+{%- endmacro %}
+
+{% macro csrf() %}<input type="hidden" name="_csrf" value="{{ csrf_token }}">{% endmacro %}
+
+{#- a status value as a tag; ns = perf | learn -#}
+{% macro st(v, ns='perf') -%}
+<span class="tag" data-i18n="hrm.{{ ns }}.st.{{ v or 'none' }}">{{ (v or '—')|replace('_', ' ') }}</span>
+{%- endmacro %}
+
+{% macro empty(key, text) -%}
+<div class="muted" style="text-align:center;padding:18px" data-i18n="{{ key }}">{{ text }}</div>
+{%- endmacro %}
+
+{% macro perf_tabs(cur) -%}
+<nav class="hre-tabs" aria-label="Performance">
+  {% for key, ep, label in [('overview', 'hrm_perf.overview', 'Overview'), ('cycles', 'hrm_perf.cycles', 'Cycles'),
+      ('appraisals', 'hrm_perf.appraisals', 'Appraisals'), ('goals', 'hrm_perf.goals', 'Goals & KPIs'),
+      ('pips', 'hrm_perf.pips', 'Improvement plans'), ('lifecycle', 'hrm_perf.lifecycle', 'Lifecycle'),
+      ('templates', 'hrm_perf.templates', 'Templates')] %}
+  <a href="{{ url_for(ep) }}" class="{{ 'on' if key == cur }}" data-i18n="hrm.perf.tab.{{ key }}">{{ label }}</a>
+  {% endfor %}
+</nav>
+{%- endmacro %}
+
+{% macro learn_tabs(cur) -%}
+<nav class="hre-tabs" aria-label="Learning">
+  {% for key, ep, label in [('admin', 'hrm_learn.admin', 'Overview'), ('courses', 'hrm_learn.courses', 'Courses'),
+      ('sessions', 'hrm_learn.sessions', 'Classes'), ('requests', 'hrm_learn.requests_list', 'Requests'),
+      ('certificates', 'hrm_learn.certificates', 'Certificates'), ('needs', 'hrm_learn.needs', 'Training needs'),
+      ('compliance', 'hrm_learn.compliance', 'Compliance'), ('skills', 'hrm_learn.skills', 'Skills')] %}
+  <a href="{{ url_for(ep) }}" class="{{ 'on' if key == cur }}" data-i18n="hrm.learn.tab.{{ key }}">{{ label }}</a>
+  {% endfor %}
+</nav>
+{%- endmacro %}
+
+{#- a rating picker on the review's scale (value 1..max, label in the viewer's language) -#}
+{% macro rating(name, scale, value, label_key, disabled=False) -%}
+<select name="{{ name }}" aria-label="Rating" data-i18n-title="{{ label_key }}" {{ 'disabled' if disabled }}>
+  <option value="">—</option>
+  {% for s in scale %}<option value="{{ s.v }}" {{ 'selected' if value == s.v }}>{{ s.v }} · {{ s[lang] if s[lang] is defined else s.en }}</option>{% endfor %}
+</select>
+{%- endmacro %}
+
+{% macro scale_label(scale, v) -%}
+{%- for s in scale if s.v == v -%}{{ s.v }} · {{ s[lang] if s[lang] is defined else s.en }}{%- else -%}{{ v or '—' }}{%- endfor -%}
+{%- endmacro %}
+
+{#- localised name from *_en/_ar/_tr fields -#}
+{% macro tx(r, base='name') -%}{{ r[base ~ '_' ~ lang] or r[base ~ '_en'] }}{%- endmacro %}

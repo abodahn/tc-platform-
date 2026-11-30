@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% block title %}New improvement plan{% endblock %}
+{% set back_parent = url_for('hrm_perf.pips') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.perf.eyebrow">Performance</div>
+  <h1 data-i18n="hrm.perf.pip.new">Start a PIP</h1>
+  <div class="sub" data-i18n="hrm.perf.pip.new_sub">The plan starts as a draft. HR, someone other than you, activates it and the employee is told.</div>
+</div></div>
+<form method="get" class="panel">
+  <div class="panel-pad hre-form">
+    <div class="field wide"><label for="p_e" data-i18n="hrm.perf.f.employee">Employee</label>
+      <select id="p_e" name="employee_id" onchange="this.form.submit()"><option value="">—</option>
+        {% for e in emps %}<option value="{{ e.id }}" {{ 'selected' if e.id == sel }}>{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select></div>
+    <noscript><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.show">Show</button></noscript>
+  </div>
+</form>
+{% if sel %}
+<form method="post" action="{{ url_for('hrm_perf.pips') }}" class="panel hre-sec">{{ m.csrf() }}
+  <input type="hidden" name="employee_id" value="{{ sel }}">
+  <div class="panel-pad"><div class="hre-form">
+    <div class="field"><label for="p_r" data-i18n="hrm.perf.f.review">Linked review</label>
+      <select id="p_r" name="review_id"><option value="">—</option>{% for r in reviews %}<option value="{{ r.id }}" {{ 'selected' if r.id == review_id }}>{{ r.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="p_sd" data-i18n="hrm.perf.f.start">Start</label><input id="p_sd" type="date" name="start_date" value="{{ today }}" required></div>
+    <div class="field"><label for="p_ed" data-i18n="hrm.perf.f.end">End</label><input id="p_ed" type="date" name="end_date" required></div>
+    <div class="field wide"><label for="p_re" data-i18n="hrm.perf.f.pip_reason">Why a plan is needed</label><textarea id="p_re" name="reason" required maxlength="2000"></textarea></div>
+    <div class="field wide"><label for="p_ob" data-i18n="hrm.perf.f.objectives">Objectives (measurable)</label><textarea id="p_ob" name="objectives" required maxlength="4000"></textarea></div>
+    <div class="field wide"><label for="p_su" data-i18n="hrm.perf.f.support">Support offered</label><textarea id="p_su" name="support" maxlength="2000"></textarea></div>
+  </div>
+  <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.pip.create">Create draft plan</button></div></div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

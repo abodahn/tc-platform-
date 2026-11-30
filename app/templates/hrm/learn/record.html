@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% block title %}{{ emp.employee_name }} · training{% endblock %}
+{% set back_parent = url_for('hrm_core.employee', emp_id=emp.id) %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.learn.rec.eyebrow">Learning record</div>
+  <h1>{{ emp.employee_name }} <span class="muted" style="font-size:.6em">{{ emp.employee_code }}</span></h1>
+</div>
+  <div class="hre-acts">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_learn.skills_employee', emp_id=emp.id) }}" data-i18n="hrm.learn.rec.passport">Skills passport</a>
+    {% if level == 'manager' %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_learn.my_training', employee_id=emp.id) }}" data-i18n="hrm.learn.rec.request_for">Request training</a>{% endif %}
+  </div>
+</div>
+{% set mine = False %}{% set nxt = request.full_path.rstrip('?') %}
+{% include "hrm/learn/_record.html" %}
+{% if d.requests %}
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.tab.requests">Requests</h3></div>
+  <div class="panel-pad">{% for r in d.requests %}
+    <a class="hre-row" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit;min-height:40px" href="{{ url_for('hrm_learn.request_detail', rid=r.id) }}">
+      <span class="t">{{ r.ref }} · {{ (r.code ~ ' · ' ~ m.tx(r, 'title')) if r.code else r.requested_title }}</span>{{ m.st(r.status, 'learn') }}</a>
+  {% endfor %}</div>
+</div>
+{% endif %}
+</div>
+{% endblock %}

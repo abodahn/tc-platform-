@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% block title %}{{ p.ref }}{% endblock %}
+{% set back_parent = url_for('hrm_perf.my_reviews') if level == 'self' else url_for('hrm_perf.pips') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+{% set act = url_for('hrm_perf.pip_action', pid=p.id, action='__') %}
+{% set hr = level == 'hr' and can('hrm_perf_manage') %}
+{% set mgr = level == 'manager' or hr %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow"><span data-i18n="hrm.perf.pip.eyebrow">Improvement plan</span> · {{ p.ref }}</div>
+  <h1>{{ p.employee_name }} <span class="muted" style="font-size:.6em">{{ p.employee_code }}</span></h1>
+  <div class="sub">{{ p.start_date }} → {{ p.end_date }} · {{ m.st(p.status) }}{% if p.outcome %} {{ m.st(p.outcome) }}{% endif %}</div>
+</div>
+  <div class="hre-acts">
+    {% if hr and p.status == 'draft' %}<form method="post" action="{{ act|replace('__', 'activate') }}">{{ m.csrf() }}<button class="btn btn-primary btn-sm" data-i18n="hrm.perf.pip.activate">Activate</button></form>{% endif %}
+    {% if hr and p.status in ('draft', 'active') %}<form method="post" action="{{ act|replace('__', 'cancel') }}">{{ m.csrf() }}<button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.pip.cancel">Cancel plan</button></form>{% endif %}
+  </div>
+</div>
+{% if p.status == 'draft' and level != 'self' %}<p class="hre-note" data-i18n="hrm.perf.pip.draft_note">Draft: HR (not the author) activates it before the employee sees it.</p>{% endif %}
+<div class="panel"><div class="panel-pad"><dl class="hre-dl">
+  <dt data-i18n="hrm.perf.f.pip_reason">Why a plan is needed</dt><dd style="white-space:pre-wrap">{{ p.reason }}</dd>
+  <dt data-i18n="hrm.perf.f.objectives">Objectives (measurable)</dt><dd style="white-space:pre-wrap">{{ p.objectives }}</dd>
+  <dt data-i18n="hrm.perf.f.support">Support offered</dt><dd style="white-space:pre-wrap">{{ p.support or '—' }}</dd>
+  {% if p.review_id and level != 'self' %}<dt data-i18n="hrm.perf.f.review">Linked review</dt><dd><a href="{{ url_for('hrm_perf.review', rid=p.review_id) }}">#{{ p.review_id }}</a></dd>{% endif %}
+  {% if p.activated_at %}<dt data-i18n="hrm.perf.f.activated">Activated</dt><dd>{{ p.activated_at|lt }}</dd>{% endif %}
+  <dt data-i18n="hrm.perf.f.employee_ack">Employee acknowledged</dt><dd>{{ p.employee_ack_at|lt if p.employee_ack_at else '—' }}</dd>
+  {% if p.outcome_note %}<dt data-i18n="hrm.perf.f.outcome">Outcome</dt><dd style="white-space:pre-wrap">{{ p.outcome_note }} <small class="muted">{{ p.closed_at|lt }}</small></dd>{% endif %}
+</dl></div></div>
+
+{% if level == 'self' and p.status == 'active' and not p.employee_ack_at %}
+<form method="post" action="{{ act|replace('__', 'ack') }}" class="panel hre-sec">{{ m.csrf() }}
+  <div class="panel-pad"><p data-i18n="hrm.perf.pip.ack_hint">Acknowledging confirms you received this plan.</p>
+    <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.rv.ack">Acknowledge</button></div></div>
+</form>
+{% endif %}
+
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.perf.pip.checkins">Check-ins</h3></div>
+  <div class="panel-pad">
+    <ol class="hre-tl">{% for c in p.checkins %}
+      <li><span class="d">{{ c.on_date }}</span><span>{{ m.st(c.progress) }} <span style="white-space:pre-wrap">{{ c.note }}</span> <small class="muted">{{ c.full_name or c.username or '' }} · {{ c.created_at|lt }}</small></span></li>
+    {% else %}<li>{{ m.empty('hrm.perf.pip.no_checkins', 'No check-in yet.') }}</li>{% endfor %}</ol>
+    {% if mgr and p.status == 'active' %}
+    <form method="post" action="{{ act|replace('__', 'checkin') }}" class="hre-sec">{{ m.csrf() }}
+      <div class="hre-form">
+        <div class="field"><label for="c_d" data-i18n="hrm.perf.f.date">Date</label><input id="c_d" type="date" name="on_date" value="{{ today }}"></div>
+        <div class="field"><label for="c_p" data-i18n="hrm.perf.f.progress_state">Progress</label>
+          <select id="c_p" name="progress">{% for s in ('on_track', 'at_risk', 'off_track') %}<option value="{{ s }}" data-i18n="hrm.perf.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+        <div class="field wide"><label for="c_n" data-i18n="hrm.perf.f.note">Note</label><textarea id="c_n" name="note" required maxlength="2000"></textarea></div>
+      </div>
+      <div class="hre-acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.pip.add_checkin">Add check-in</button></div>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if mgr and p.status == 'active' %}
+<form method="post" action="{{ act|replace('__', 'close') }}" class="panel hre-sec">{{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.perf.pip.close_title">Close or extend</h3></div>
+  <div class="panel-pad"><div class="hre-form">
+    <div class="field"><label for="o_o" data-i18n="hrm.perf.f.outcome">Outcome</label>
+      <select id="o_o" name="outcome">{% for s in ('passed', 'extended', 'failed') %}<option value="{{ s }}" data-i18n="hrm.perf.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="o_ne" data-i18n="hrm.perf.f.new_end">New end date (when extended)</label><input id="o_ne" type="date" name="new_end_date"></div>
+    <div class="field wide"><label for="o_n" data-i18n="hrm.perf.f.outcome_note">Outcome note</label><textarea id="o_n" name="outcome_note" required maxlength="2000"></textarea></div>
+  </div>
+  <p class="muted" style="font-size:13px" data-i18n="hrm.perf.pip.close_hint">Extending keeps the plan open with a later end date. Any action on employment after a failed plan goes through the exit or change process.</p>
+  <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.save">Save</button></div></div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

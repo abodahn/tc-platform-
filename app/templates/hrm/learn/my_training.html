@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% block title %}Request training{% endblock %}
+{% set back_parent = url_for('hrm_learn.my_learning') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+{% set for_emp = request.args.get('employee_id', type=int) %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.perf.me.eyebrow">My HR</div>
+  <h1 data-i18n="hrm.learn.me.t_training">Training</h1>
+  <div class="sub" data-i18n="hrm.learn.me.training_sub">Find a course and ask for it. Your manager approves, then the training department.</div>
+</div></div>
+<form method="get" class="hre-form" style="margin-bottom:12px">
+  {% if for_emp %}<input type="hidden" name="employee_id" value="{{ for_emp }}">{% endif %}
+  <div class="field"><label for="f_q" data-i18n="hrm.learn.f.search">Search</label><input id="f_q" name="q" value="{{ f.get('q', '') }}"></div>
+  <div class="field"><label for="f_c" data-i18n="hrm.learn.f.category">Category</label>
+    <select id="f_c" name="category"><option value="" data-i18n="hrm.learn.all">All</option>
+      {% for k in cats %}<option value="{{ k }}" {{ 'selected' if f.get('category') == k }} data-i18n="hrm.learn.cat.{{ k }}">{{ k }}</option>{% endfor %}</select></div>
+  <div class="hre-acts" style="align-self:end;margin-bottom:14px"><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.show">Show</button></div>
+</form>
+<div class="panel"><div class="panel-pad">
+  {% for c in courses %}
+  <details class="hre-row" style="display:block" {{ 'open' if c.id == pick }}>
+    <summary style="min-height:40px;display:flex;gap:10px;align-items:center;cursor:pointer;flex-wrap:wrap">
+      <b>{{ c.code }} · {{ m.tx(c, 'title') }}</b>
+      <span class="tag" data-i18n="hrm.learn.mode.{{ c.delivery_mode }}">{{ c.delivery_mode }}</span>
+      <span class="tag" data-i18n="hrm.learn.cat.{{ c.category }}">{{ c.category }}</span>
+      {% if c.duration_hours %}<small class="muted">{{ c.duration_hours }} h</small>{% endif %}
+    </summary>
+    {% if c.description %}<p style="white-space:pre-wrap;font-size:14px">{{ c.description }}</p>{% endif %}
+    <form method="post" class="hre-form">{{ m.csrf() }}<input type="hidden" name="course_id" value="{{ c.id }}">
+      {% if team %}<div class="field"><label for="w{{ c.id }}" data-i18n="hrm.learn.f.for_whom">For</label>
+        <select id="w{{ c.id }}" name="employee_id"><option value="" data-i18n="hrm.learn.me.myself">Myself</option>
+          {% for t in team %}<option value="{{ t.id }}" {{ 'selected' if t.id == for_emp }}>{{ t.employee_code }} · {{ t.employee_name }}</option>{% endfor %}</select></div>{% endif %}
+      {% if open_sess.get(c.id) %}<div class="field"><label for="s{{ c.id }}" data-i18n="hrm.learn.f.class">Class</label>
+        <select id="s{{ c.id }}" name="session_id"><option value="">—</option>{% for s in open_sess[c.id] %}<option value="{{ s.id }}">{{ s.starts_at|lt(16) }}{% if s.location %} · {{ s.location }}{% endif %} ({{ s.seated }}/{{ s.capacity }})</option>{% endfor %}</select></div>{% endif %}
+      <div class="field wide"><label for="j{{ c.id }}" data-i18n="hrm.learn.f.justification">Why it is needed</label><textarea id="j{{ c.id }}" name="justification" maxlength="2000" {{ 'required' if c.requires_approval }}></textarea></div>
+      <div class="hre-acts wide"><button class="btn btn-primary btn-sm" data-i18n="hrm.learn.me.request">Request</button></div>
+    </form>
+  </details>
+  {% else %}{{ m.empty('hrm.learn.course.empty', 'No course yet.') }}{% endfor %}
+</div></div>
+
+<form method="post" class="panel hre-sec">{{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.learn.me.external">Training not in the catalogue</h3></div>
+  <div class="panel-pad"><div class="hre-form">
+    {% if team %}<div class="field"><label for="x_w" data-i18n="hrm.learn.f.for_whom">For</label>
+      <select id="x_w" name="employee_id"><option value="" data-i18n="hrm.learn.me.myself">Myself</option>
+        {% for t in team %}<option value="{{ t.id }}" {{ 'selected' if t.id == for_emp }}>{{ t.employee_code }} · {{ t.employee_name }}</option>{% endfor %}</select></div>{% endif %}
+    <div class="field"><label for="x_t" data-i18n="hrm.learn.f.title">Title</label><input id="x_t" name="requested_title" required maxlength="200"></div>
+    <div class="field"><label for="x_u" data-i18n="hrm.learn.f.url">Link (online courses)</label><input id="x_u" name="requested_url" type="url" maxlength="500"></div>
+    <div class="field wide"><label for="x_j" data-i18n="hrm.learn.f.justification">Why it is needed</label><textarea id="x_j" name="justification" required maxlength="2000"></textarea></div>
+  </div>
+  <div class="hre-acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.me.request">Request</button></div></div>
+</form>
+
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.learn.me.my_requests">My requests</h3></div>
+  <div class="panel-pad">{% for r in reqs %}
+    <a class="hre-row" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit;min-height:40px" href="{{ url_for('hrm_learn.request_detail', rid=r.id) }}">
+      <span class="t">{{ r.ref }} · {{ (r.code ~ ' · ' ~ m.tx(r, 'title')) if r.code else r.requested_title }}{% if r.open_step %}<small><span data-i18n="hrm.learn.f.waiting_for">Waiting for</span>: <span data-i18n="hrm.learn.step.{{ r.open_step }}">{{ r.open_step }}</span></small>{% endif %}</span>{{ m.st(r.status, 'learn') }}</a>
+  {% else %}{{ m.empty('hrm.learn.req.none_mine', 'You have not requested training yet.') }}{% endfor %}</div>
+</div>
+</div>
+{% endblock %}

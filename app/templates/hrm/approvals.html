@@ -34,7 +34,7 @@
     {% for t in tasks %}
     <div class="hrm-task">
       <div class="flex gap center wrap" style="justify-content:space-between">
-        <b><span data-i18n="{{ 'hrm.wf.proc.' if t.process_key == 'p23a_advance' else 'hrm.proc.' }}{{ t.process_key }}">{{ t.process_title }}</span> · <span data-i18n="hrm.wf.step.{{ t.process_key }}.{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</span></b>
+                <b><span data-i18n="{{ t.title_key or (('hrm.wf.proc.' if t.process_key == 'p23a_advance' else 'hrm.proc.') ~ t.process_key) }}">{{ t.process_title }}</span> · <span data-i18n="hrm.wf.step.{{ t.process_key }}.{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</span></b>
         <span class="flex gap center wrap">
           {% if t.kind == 'decision' %}<span class="tag" data-i18n="hrm.ap.decision">Approval</span>{% else %}<span class="tag" data-i18n="hrm.ap.task">Task</span>{% endif %}
           {% if t.due_at and t.due_at < now %}<span class="tag" style="background:#be123c18;color:#be123c" data-i18n="hrm.ap.overdue">Overdue</span>{% endif %}

@@ -350,6 +350,25 @@
   </div>
   {% endif %}
   {# ---- end lane D ---- #}
+  {# ---- HR lane E: reviews / PIPs / appeals + class invitations, courses due, certificates ---- #}
+  {% if hrm_e_items %}
+  <div class="panel">
+    <div class="panel-head">
+      <h3 data-i18n="hrm.perf.mywork.title">Performance and learning</h3>
+      <span class="badge-count">{{ hrm_e_items|length }}</span>
+    </div>
+    <div class="panel-pad">
+      {% for it in hrm_e_items %}
+      <a class="row-line" href="{{ it.url }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit;min-height:40px">
+        <span><b data-i18n="hrm.{{ it.ns }}.mywork.{{ it.kind }}">{{ it.kind|replace('_', ' ') }}</b> · {{ it.title }}</span>
+        {% if it.due_utc %}<span class="tag">{{ it.due_utc|lt }}</span>{% elif it.due %}<span class="tag">{{ it.due }}</span>{% endif %}
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  {# ---- end lane E ---- #}
 
   {# ── Latest unread alerts ── #}
   {% if alerts %}
@@ -438,7 +457,7 @@
 
 </div>
 
-{% if not (wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or preorders_n or prob_pending or hrm_tasks or hra_items or hrm_pay_items or hrm_d_items or (hrm_time and (hrm_time.excs or hrm_time.queue_n)) or alerts or my_prs or my_tickets or my_pm
+{% if not (wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or preorders_n or prob_pending or hrm_tasks or hra_items or hrm_pay_items or hrm_d_items or hrm_e_items or (hrm_time and (hrm_time.excs or hrm_time.queue_n)) or alerts or my_prs or my_tickets or my_pm
            or late_milestones or cmp_caps or cmp_expiring
            or recv_queue or store_issue or po_queue or stuck_postings or pay_queue or agr_queue) %}
 <div class="panel"><div class="panel-pad muted" data-i18n="mywork.empty">

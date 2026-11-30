@@ -1,0 +1,230 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% block title %}{{ rv.employee_name }} · {{ rv.cycle_name }}{% endblock %}
+{% set back_parent = url_for('hrm_perf.my_reviews') if level == 'self' else (url_for('hrm_perf.team') if level == 'manager' else url_for('hrm_perf.appraisals')) %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+{% set act = url_for('hrm_perf.review_action', rid=rv.id, action='__') %}
+{% set can_goals = rv.status in ('self_review', 'manager_review') and (level == 'manager' or (level == 'hr' and can('hrm_perf_manage'))) %}
+{% set t_self = mine.get('self_review') %}{% set t_mgr = mine.get('manager_review') if level != 'self' %}
+{% set t_cal = mine.get('calibration') %}{% set t_sign = mine.get('hr_signoff') %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow"><span data-i18n="hrm.perf.rv.eyebrow">Appraisal</span> · {{ rv.cycle_ref }} · {{ rv.cycle_name }}</div>
+  <h1>{{ rv.employee_name }} <span class="muted" style="font-size:.6em">{{ rv.employee_code }}</span></h1>
+  <div class="sub">{{ m.st(rv.status) }} · <span data-i18n="hrm.perf.f.manager">Manager</span>: {{ rv.manager_name or '—' }} · {{ rv.period_from or '—' }} → {{ rv.period_to or '—' }}</div>
+</div></div>
+
+<nav class="hre-tabs" aria-label="Steps">
+  {% for s in ('self_review', 'manager_review', 'calibration', 'hr_signoff') %}
+  <span class="tag {{ 'hre-warn' if s in steps }}" style="min-height:40px;display:inline-flex;align-items:center" data-i18n="hrm.perf.step.{{ s }}">{{ s|replace('_', ' ') }}</span>
+  {% endfor %}
+</nav>
+{% if mine %}<p class="hre-note" data-i18n="hrm.perf.rv.your_turn">This review is waiting for you.</p>{% endif %}
+{% if rv.status == 'cancelled' %}<p class="hre-note"><span data-i18n="hrm.perf.rv.cancelled">This review was withdrawn by HR.</span>{% if level != 'self' and rv.cancel_reason %} · {{ rv.cancel_reason }} · {{ rv.cancelled_at|lt }}{% endif %}</p>{% endif %}
+{% if level == 'self' and not rv.shared %}<p class="muted" style="font-size:13.5px" data-i18n="hrm.perf.rv.hidden_until_shared">Your manager's ratings appear here once HR has signed the review off.</p>{% endif %}
+
+{# ------------------------------------------------------------------ goals #}
+<div class="panel">
+  <div class="panel-head"><h3><span data-i18n="hrm.perf.rv.goals">Goals and KPIs</span> · <span class="{{ 'hre-bad' if rv.goals and rv.goal_weight_total != 100 }}">{{ rv.goal_weight_total }}%</span></h3></div>
+  <div class="panel-pad">
+    {% if rv.onb %}<p class="muted" style="font-size:13px"><span data-i18n="hrm.perf.rv.from_onboarding">Goals marked onboarding come from the 3-month KPI plan</span> · {{ rv.onb.ref }}</p>{% endif %}
+    {% for g in rv.goals %}
+    <div class="hre-row">
+      <span class="t">{{ g.title }} <span class="tag" data-i18n="hrm.perf.level.{{ g.level }}">{{ g.level }}</span>{% if g.source == 'onboarding' %} <span class="tag" data-i18n="hrm.perf.st.onboarding">onboarding</span>{% endif %}
+        <small>{% if g.measure %}<span data-i18n="hrm.perf.f.measure">Measure</span>: {{ g.measure }} · {% endif %}{% if g.target %}<span data-i18n="hrm.perf.f.target">Target</span>: {{ g.target }} · {% endif %}{{ g.weight }}%</small></span>
+      <span><small class="muted" data-i18n="hrm.perf.f.self_rating">Self</small><br>{{ m.scale_label(rv.scale, g.self_rating) }}</span>
+      <span><small class="muted" data-i18n="hrm.perf.f.manager_rating">Manager</small><br>{{ m.scale_label(rv.scale, g.manager_rating) }}{% if g.manager_note %}<small class="muted" style="display:block">{{ g.manager_note }}</small>{% endif %}</span>
+      {% if can_goals %}<form method="post" action="{{ act|replace('__', 'goal') }}" class="hre-acts" style="grid-column:1/-1">{{ m.csrf() }}
+        <input type="hidden" name="goal_id" value="{{ g.id }}"><button class="btn btn-ghost btn-sm" name="delete" value="1" data-i18n="hrm.perf.remove">Remove</button></form>{% endif %}
+    </div>
+    {% else %}{{ m.empty('hrm.perf.rv.no_goals', 'No goals yet.') }}{% endfor %}
+    {% if can_goals %}
+    <form method="post" action="{{ act|replace('__', 'goal') }}" class="hre-sec">{{ m.csrf() }}
+      <div class="hre-form">
+        <div class="field wide"><label for="g_t" data-i18n="hrm.perf.f.goal">Goal</label><input id="g_t" name="title" required maxlength="300"></div>
+        <div class="field"><label for="g_l" data-i18n="hrm.perf.f.level">Level</label><select id="g_l" name="level">{% for l in levels %}<option value="{{ l }}" {{ 'selected' if l == 'individual' }} data-i18n="hrm.perf.level.{{ l }}">{{ l }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="g_m" data-i18n="hrm.perf.f.measure">Measure</label><input id="g_m" name="measure" maxlength="300"></div>
+        <div class="field"><label for="g_tg" data-i18n="hrm.perf.f.target">Target</label><input id="g_tg" name="target" maxlength="200"></div>
+        <div class="field"><label for="g_w" data-i18n="hrm.perf.f.weight">Weight %</label><input id="g_w" name="weight" inputmode="decimal" required></div>
+      </div>
+      <p class="muted" style="font-size:13px" data-i18n="hrm.perf.rv.weights_hint">Goal weights must add up to 100% before the manager submits.</p>
+      <div class="hre-acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.rv.add_goal">Add goal</button></div>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{# --------------------------------------------------------- criteria (read) #}
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.perf.cycle.criteria">What the review rates</h3></div>
+  <div class="panel-pad">
+    {% for s in rv.scores %}
+    <div class="hre-row"><span class="t">{{ s.name }}<small>{{ s.weight }}%{% if s.description %} · {{ s.description }}{% endif %}</small></span>
+      <span><small class="muted" data-i18n="hrm.perf.f.self_rating">Self</small><br>{{ m.scale_label(rv.scale, s.self_rating) }}</span>
+      <span><small class="muted" data-i18n="hrm.perf.f.manager_rating">Manager</small><br>{{ m.scale_label(rv.scale, s.manager_rating) }}</span></div>
+    {% else %}{{ m.empty('hrm.perf.tpl.no_criteria', 'No criteria yet.') }}{% endfor %}
+  </div>
+</div>
+
+{# ----------------------------------------------------------- self review #}
+{% if level == 'self' and rv.status == 'self_review' %}
+<form method="post" action="{{ act|replace('__', 'self') }}" class="panel hre-sec">{{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.perf.rv.self_title">Your self-assessment</h3></div>
+  <div class="panel-pad">
+    {% for g in rv.goals %}<div class="field"><label>{{ g.title }} · {{ g.weight }}%</label>{{ m.rating('g_' ~ g.id, rv.scale, g.self_rating, 'hrm.perf.f.self_rating') }}</div>{% endfor %}
+    {% for s in rv.scores %}<div class="field"><label>{{ s.name }} · {{ s.weight }}%</label>{{ m.rating('c_' ~ s.criterion_id, rv.scale, s.self_rating, 'hrm.perf.f.self_rating') }}</div>{% endfor %}
+    <div class="field"><label for="self_c" data-i18n="hrm.perf.f.self_comment">Your comments</label><textarea id="self_c" name="self_comment" maxlength="4000">{{ rv.self_comment or '' }}</textarea></div>
+    <div class="hre-acts"><button class="btn btn-ghost btn-sm" name="op" value="save" data-i18n="hrm.perf.save_draft">Save draft</button>
+      {% if t_self %}<button class="btn btn-primary btn-sm" data-i18n="hrm.perf.rv.submit_self">Submit to my manager</button>{% endif %}</div>
+  </div>
+</form>
+{% elif rv.self_comment %}
+<div class="panel hre-sec"><div class="panel-head"><h3 data-i18n="hrm.perf.f.self_comment">Employee comments</h3></div>
+  <div class="panel-pad" style="white-space:pre-wrap">{{ rv.self_comment }}</div></div>
+{% endif %}
+
+{# -------------------------------------------------------- manager review #}
+{% if t_mgr %}
+<form method="post" action="{{ act|replace('__', 'manager') }}" class="panel hre-sec">{{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.perf.rv.manager_title">Manager assessment</h3></div>
+  <div class="panel-pad">
+    {% for g in rv.goals %}<div class="hre-form">
+      <div class="field"><label>{{ g.title }} · {{ g.weight }}% <small class="muted">(<span data-i18n="hrm.perf.f.self_rating">Self</span>: {{ m.scale_label(rv.scale, g.self_rating) }})</small></label>{{ m.rating('g_' ~ g.id, rv.scale, g.manager_rating, 'hrm.perf.f.manager_rating') }}</div>
+      <div class="field"><label for="gn{{ g.id }}" data-i18n="hrm.perf.f.note">Note</label><input id="gn{{ g.id }}" name="gn_{{ g.id }}" value="{{ g.manager_note or '' }}" maxlength="500"></div>
+    </div>{% endfor %}
+    {% for s in rv.scores %}<div class="field"><label>{{ s.name }} · {{ s.weight }}% <small class="muted">(<span data-i18n="hrm.perf.f.self_rating">Self</span>: {{ m.scale_label(rv.scale, s.self_rating) }})</small></label>{{ m.rating('c_' ~ s.criterion_id, rv.scale, s.manager_rating, 'hrm.perf.f.manager_rating') }}</div>{% endfor %}
+    <div class="field"><label for="mc" data-i18n="hrm.perf.f.manager_comment">Manager comments</label><textarea id="mc" name="manager_comment" maxlength="4000">{{ rv.manager_comment or '' }}</textarea></div>
+    <div class="field"><label for="tn" data-i18n="hrm.perf.f.training_needs">Training needs</label><textarea id="tn" name="training_needs" maxlength="2000">{{ rv.training_needs or '' }}</textarea></div>
+    {% if courses %}<div class="field"><label for="nc" data-i18n="hrm.perf.f.needs_courses">Courses to plan</label>
+      <select id="nc" name="needs_course_ids" multiple>{% for c in courses %}<option value="{{ c.id }}" {{ 'selected' if c.id in rv.needs_course_list }}>{{ c.code }} · {{ m.tx(c, 'title') }}</option>{% endfor %}</select></div>{% endif %}
+    <p class="muted" style="font-size:13px" data-i18n="hrm.perf.rv.needs_hint">Training needs become learning needs for HR once the review is signed off.</p>
+    <div class="hre-acts"><button class="btn btn-ghost btn-sm" name="op" value="save" data-i18n="hrm.perf.save_draft">Save draft</button>
+      <button class="btn btn-primary btn-sm" data-i18n="hrm.perf.rv.submit_manager">Submit for calibration</button></div>
+  </div>
+</form>
+{% endif %}
+
+{# ------------------------------------------------------------- results #}
+{% if level != 'self' or rv.shared %}
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.perf.rv.result">Result</h3></div>
+  <div class="panel-pad"><dl class="hre-dl">
+    {% if calc %}<dt data-i18n="hrm.perf.f.goal_score">Goals score</dt><dd>{{ calc[0] or '—' }}</dd>
+    <dt data-i18n="hrm.perf.f.criteria_score">Criteria score</dt><dd>{{ calc[1] or '—' }}</dd>
+    <dt data-i18n="hrm.perf.f.score">Score</dt><dd><b>{{ calc[2] or '—' }}</b> / {{ rv.scale_max }} <small class="muted">(<span data-i18n="hrm.perf.f.goals_weight">Goals weight</span> {{ rv.goals_weight }}%)</small></dd>{% endif %}
+    <dt data-i18n="hrm.perf.f.final">Final rating</dt><dd>{{ (rv.final_rating ~ ' · ' ~ rv.final_label) if rv.final_rating else '—' }}</dd>
+    {% if rv.manager_comment %}<dt data-i18n="hrm.perf.f.manager_comment">Manager comments</dt><dd style="white-space:pre-wrap">{{ rv.manager_comment }}</dd>{% endif %}
+    {% if rv.training_needs %}<dt data-i18n="hrm.perf.f.training_needs">Training needs</dt><dd style="white-space:pre-wrap">{{ rv.training_needs }}</dd>{% endif %}
+    {% if level != 'self' and rv.calibration_note %}<dt data-i18n="hrm.perf.f.calibration_note">Calibration note</dt><dd style="white-space:pre-wrap">{{ rv.calibration_note }} {% if rv.calibrated_at %}<small class="muted">{{ rv.calibrated_at|lt }}</small>{% endif %}</dd>{% endif %}
+    {% if rv.signed_at %}<dt data-i18n="hrm.perf.f.signed">Signed off</dt><dd>{{ rv.signed_at|lt }}</dd>{% endif %}
+    {% if rv.ack_kind %}<dt data-i18n="hrm.perf.f.ack">Employee</dt><dd>{{ m.st(rv.ack_kind) }} {{ rv.ack_at|lt }}{% if rv.witness_name %} · <span data-i18n="hrm.perf.f.witness">Witness</span>: {{ rv.witness_name }}{% endif %}{% if rv.ack_comment %}<br><span style="white-space:pre-wrap">{{ rv.ack_comment }}</span>{% endif %}</dd>{% endif %}
+    {% if rv.appeal_status %}<dt data-i18n="hrm.perf.f.appeal">Appeal</dt><dd>{{ m.st('appeal_' ~ rv.appeal_status) }} {{ rv.appeal_at|lt }}<br><span style="white-space:pre-wrap">{{ rv.appeal_grounds }}</span>
+      {% if rv.appeal_outcome %}<br><b data-i18n="hrm.perf.f.outcome">Outcome</b>: <span style="white-space:pre-wrap">{{ rv.appeal_outcome }}</span> <small class="muted">{{ rv.appeal_decided_at|lt }}</small>{% endif %}</dd>{% endif %}
+  </dl></div>
+</div>
+{% endif %}
+
+{# --------------------------------------------------------- calibration #}
+{% if t_cal %}
+<form method="post" action="{{ act|replace('__', 'calibrate') }}" class="panel hre-sec">{{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.perf.step.calibration">Calibration</h3></div>
+  <div class="panel-pad">
+    <div class="field"><label data-i18n="hrm.perf.f.final">Final rating</label>{{ m.rating('final_rating', rv.scale, rv.final_rating, 'hrm.perf.f.final') }}</div>
+    <div class="field"><label for="cn" data-i18n="hrm.perf.f.calibration_note">Calibration note</label><textarea id="cn" name="calibration_note" maxlength="2000">{{ rv.calibration_note or '' }}</textarea></div>
+    <p class="muted" style="font-size:13px" data-i18n="hrm.perf.rv.cal_hint">The note is required and never shown to the employee. Send back returns the review to the manager.</p>
+    <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.rv.calibrate">Confirm rating</button>
+      <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.perf.rv.send_back">Send back</button></div>
+  </div>
+</form>
+{% endif %}
+
+{# ------------------------------------------------------------- sign-off #}
+{% if t_sign %}
+<form method="post" action="{{ act|replace('__', 'signoff') }}" class="panel hre-sec">{{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.perf.step.hr_signoff">HR sign-off</h3></div>
+  <div class="panel-pad">
+    <div class="field"><label for="sr" data-i18n="hrm.perf.f.reason">Reason (when sending back)</label><textarea id="sr" name="reason" maxlength="2000"></textarea></div>
+    <p class="muted" style="font-size:13px" data-i18n="hrm.perf.rv.sign_hint">Signing off shares the review with the employee. You cannot sign off a review you calibrated or manage.</p>
+    <p class="muted" style="font-size:13px"><span data-i18n="hrm.perf.rv.sig_hint">Your saved digital signature is applied to the sign-off; save one on your profile first.</span> <a href="/profile" data-i18n="hrm.perf.rv.sig_link">Profile</a></p>
+    <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.rv.signoff">Sign off and share</button>
+      <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.perf.rv.send_back">Send back</button></div>
+  </div>
+</form>
+{% endif %}
+
+{# ------------------------------------------------------ acknowledgement #}
+{% if rv.status == 'shared' and not rv.ack_kind %}
+  {% if level == 'self' %}
+  <form method="post" action="{{ act|replace('__', 'ack') }}" class="panel hre-sec">{{ m.csrf() }}
+    <div class="panel-head"><h3 data-i18n="hrm.perf.rv.ack_title">Acknowledge your review</h3></div>
+    <div class="panel-pad">
+      <p class="muted" style="font-size:13.5px" data-i18n="hrm.perf.rv.ack_hint">Acknowledging means you have read it, not that you agree. You can still appeal while the cycle is open.</p>
+      <div class="field"><label for="ac" data-i18n="hrm.perf.f.comment">Comment</label><textarea id="ac" name="comment" maxlength="2000"></textarea></div>
+      <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.rv.ack">Acknowledge</button></div>
+    </div>
+  </form>
+  {% elif level == 'manager' or (level == 'hr' and can('hrm_perf_manage')) %}
+  <form method="post" action="{{ act|replace('__', 'refusal') }}" class="panel hre-sec">{{ m.csrf() }}
+    <div class="panel-head"><h3 data-i18n="hrm.perf.rv.refusal_title">Record a refusal to sign</h3></div>
+    <div class="panel-pad">
+      <div class="field"><label for="wt" data-i18n="hrm.perf.f.witness">Witness</label>
+        <select id="wt" name="witness_employee_id" required><option value="">—</option>{% for w in witnesses %}<option value="{{ w.id }}">{{ w.employee_code }} · {{ w.employee_name }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="rc" data-i18n="hrm.perf.f.refusal_account">What happened (at least 20 characters)</label><textarea id="rc" name="comment" minlength="20" required maxlength="2000"></textarea></div>
+      <p class="muted" style="font-size:13px" data-i18n="hrm.perf.rv.refusal_hint">The witness must be someone other than the employee and you.</p>
+      <div class="hre-acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.rv.record_refusal">Record refusal</button></div>
+    </div>
+  </form>
+  {% endif %}
+{% endif %}
+
+{# --------------------------------------------------------------- appeal #}
+{% if level == 'self' and rv.status == 'completed' and rv.ack_kind and not rv.appeal_status and rv.cycle_status == 'open' %}
+<form method="post" action="{{ act|replace('__', 'appeal') }}" class="panel hre-sec">{{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.perf.rv.appeal_title">Appeal this review</h3></div>
+  <div class="panel-pad">
+    <div class="field"><label for="ag" data-i18n="hrm.perf.f.grounds">Grounds</label><textarea id="ag" name="grounds" required maxlength="4000"></textarea></div>
+    <div class="hre-acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.rv.appeal">Raise appeal</button></div>
+  </div>
+</form>
+{% endif %}
+{% if level == 'hr' and rv.status == 'appealed' and can('hrm_perf_approve') %}
+<form method="post" action="{{ act|replace('__', 'appeal_decide') }}" class="panel hre-sec">{{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.perf.rv.decide_title">Decide the appeal</h3></div>
+  <div class="panel-pad">
+    <div class="field"><label data-i18n="hrm.perf.f.final_new">Final rating (leave empty to keep)</label>{{ m.rating('final_rating', rv.scale, None, 'hrm.perf.f.final') }}</div>
+    <div class="field"><label for="ao" data-i18n="hrm.perf.f.outcome">Outcome</label><textarea id="ao" name="outcome" required maxlength="2000"></textarea></div>
+    <p class="muted" style="font-size:13px" data-i18n="hrm.perf.rv.decide_hint">The line manager and the HR signer cannot decide an appeal on this review.</p>
+    <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.rv.decide">Record decision</button></div>
+  </div>
+</form>
+{% endif %}
+
+{# ------------------------------------------------- HR: withdraw / skip self #}
+{% if level == 'hr' and can('hrm_perf_manage') and rv.status in ('self_review', 'manager_review', 'calibration', 'pending_signoff') %}
+<form method="post" class="panel hre-sec">{{ m.csrf() }}
+  <div class="panel-head"><h3 data-i18n="hrm.perf.rv.hr_title">HR actions</h3></div>
+  <div class="panel-pad">
+    <div class="field"><label for="hx" data-i18n="hrm.perf.f.hr_reason">Reason (required)</label><textarea id="hx" name="reason" required maxlength="1000"></textarea></div>
+    <p class="muted" style="font-size:13px" data-i18n="hrm.perf.rv.hr_hint">Skip the self review when the employee cannot do it; withdraw the review for a leaver or long leave so the cycle can close.</p>
+    <div class="hre-acts">
+      {% if rv.status == 'self_review' %}<button class="btn btn-ghost btn-sm" formaction="{{ act|replace('__', 'skip_self') }}" data-i18n="hrm.perf.rv.skip_self">Skip self review</button>{% endif %}
+      <button class="btn btn-ghost btn-sm" formaction="{{ act|replace('__', 'cancel') }}" data-i18n="hrm.perf.rv.withdraw">Withdraw review</button></div>
+  </div>
+</form>
+{% endif %}
+
+{# ----------------------------------------------------------------- PIPs #}
+{% if level != 'self' and (pips or level == 'manager' or can('hrm_perf_manage')) %}
+<div class="panel hre-sec">
+  <div class="panel-head"><h3 data-i18n="hrm.perf.tab.pips">Improvement plans</h3>
+    {% if level == 'manager' or can('hrm_perf_manage') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.pip_new', employee_id=rv.employee_id, review_id=rv.id) }}" data-i18n="hrm.perf.pip.new">Start a PIP</a>{% endif %}</div>
+  <div class="panel-pad">
+    {% for p in pips %}<a class="hre-row" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit;min-height:40px" href="{{ url_for('hrm_perf.pip', pid=p.id) }}"><span class="t">{{ p.ref }}</span>{{ m.st(p.status) }}</a>
+    {% else %}{{ m.empty('hrm.perf.pip.none_linked', 'No plan linked to this review.') }}{% endfor %}
+  </div>
+</div>
+{% endif %}
+{% if level != 'self' %}<p class="hre-sec"><a href="{{ url_for('hrm_perf.timeline', emp_id=rv.employee_id) }}" data-i18n="hrm.perf.lc.open_timeline">Open the lifecycle timeline</a></p>{% endif %}
+</div>
+{% endblock %}
