@@ -380,6 +380,7 @@
   "calls.err.generic": "Olmadı. Lütfen tekrar deneyin.",
   "calls.err.network": "Bağlantı yok. Wi-Fi'yi kontrol edip tekrar deneyin.",
   "calls.err.no_one": "Önce kimi arayacağınızı seçin.",
+  "calls.err.slow": "Kısa sürede çok fazla arama yaptınız. Bir dakika bekleyip tekrar deneyin.",
   "calls.flip": "Kamerayı çevir",
   "calls.go_video": "Görüntülü ara",
   "calls.go_voice": "Sesli ara",

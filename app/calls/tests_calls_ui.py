@@ -62,6 +62,8 @@ def run():
         conn.execute("INSERT INTO users (username, password_hash, full_name, role, lang_pref, "
                      "created_at, is_active) VALUES (?,?,?,?,?,?,?)",
                      (name, "x", full, "normal_user", "en", utcnow(), active))
+    conn.execute("INSERT INTO pr_requests (pr_no, title, requester, status) VALUES (?,?,?,?)",
+                 ("PR-UI-1", "Title", "alice", "submitted"))
     conn.commit()
     ids = {r["username"]: r["id"] for r in conn.execute("SELECT id, username FROM users")}
     conn.close()
@@ -100,8 +102,8 @@ def run():
 
     print("\n--- 2. history page ----------------------------------------------")
     chk("empty history teaches the feature", 'data-i18n="calls.empty"' in html and "calls.missed" not in html)
-    code = A.post("/calls/start", headers=H, json={"to": ["bob"], "mode": "video", "context_kind": "ticket",
-                                                   "context_ref": "MT-1", "context_label": "MT-1 · SEW-07"}
+    code = A.post("/calls/start", headers=H, json={"to": ["bob"], "mode": "video", "context_kind": "pr",
+                                                   "context_ref": "PR-UI-1"}
                   ).get_json()["code"]
     # bob never answers: make it a missed call
     x("UPDATE call_members SET invited_at=? WHERE username='bob'", calls._ago(120))
@@ -120,8 +122,8 @@ def run():
     chk("call-back button carries the caller as JSON", ppl == [{"username": "alice", "name": "Alice Test"}], ppl)
     m = re.search(r"data-call-ctx='([^']*)'", hbt)
     ctx = json.loads(m.group(1)) if m else None
-    chk("call-back keeps the context", ctx and ctx["ref"] == "MT-1", ctx)
-    chk("history shows the context label", "MT-1 · SEW-07" in hbt or "MT-1 · SEW-07" in hbt)
+    chk("call-back keeps the context", ctx and ctx["ref"] == "PR-UI-1", ctx)
+    chk("history shows the context label", "PR-UI-1" in hbt)
 
     print("\n--- 3. room page --------------------------------------------------")
     code2 = A.post("/calls/start", headers=H, json={"to": ["bob", "carol"], "mode": "audio"}).get_json()["code"]

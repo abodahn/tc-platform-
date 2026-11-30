@@ -200,7 +200,7 @@
     {% if _callees %}
     <button type="button" class="btn btn-ghost btn-sm" data-call-start
             data-call-people='{{ _callees|tojson }}'
-            data-call-ctx='{{ {"kind": "pr", "ref": pr.pr_no, "label": pr.pr_no ~ (" · " ~ pr.title if pr.title else "")}|tojson }}'>
+            data-call-ctx='{{ {"kind": "pr", "ref": pr.pr_no, "label": pr.pr_no}|tojson }}'>
       <svg class="ico" aria-hidden="true"><use href="#i-phone"></use></svg>
       {% if _callees|length == 1 %}<span><span data-i18n="calls.call">Call</span> {{ _callees[0].name }}</span>
       {% else %}<span data-i18n="calls.call_signer">Call the approver</span>{% endif %}

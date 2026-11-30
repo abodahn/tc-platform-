@@ -11,6 +11,11 @@ sweep writes exactly one bell row (visible to a procurement-only reader); the
 room ends when everyone leaves or goes offline and leftover invites become
 missed; ICE servers with/without TURN env; people search excludes self and
 inactive; the ring push carries kind 'call'; TC_CALLS=0 hides the nav and 404s.
+Review fixes: the server names the context (only records the caller can open,
+number only); only joined members signal each other ('bye' to anyone); pending
+signal caps (429) and the poll byte budget; a left / declined member cannot
+rejoin a full room; opening the room restarts the ring clock; ringing is
+throttled per caller; a scope-locked (itsm_user) account can use calls.
 """
 import json
 import os
@@ -67,10 +72,13 @@ def run():
 
     conn = get_db()
     for name, active in (("alice", 1), ("bob", 1), ("carol", 1), ("dave", 1), ("erin", 1),
-                         ("frank", 1), ("zed", 0)):
+                         ("frank", 1), ("zed", 0), ("ivan", 1)):
         conn.execute("INSERT INTO users (username, password_hash, full_name, role, lang_pref, "
                      "created_at, is_active) VALUES (?,?,?,?,?,?,?)",
-                     (name, "x", name.title() + " Test", "normal_user", "en", utcnow(), active))
+                     (name, "x", name.title() + " Test", "itsm_user" if name == "ivan" else "normal_user",
+                      "en", utcnow(), active))
+    conn.execute("INSERT INTO pr_requests (pr_no, title, requester, status) VALUES (?,?,?,?)",
+                 ("PR-7", "Secret title", "alice", "submitted"))
     conn.execute("INSERT INTO push_subscriptions (username, endpoint, p256dh, auth, created_at, "
                  "fail_count, since_id) VALUES (?,?,?,?,?,0,0)",
                  ("bob", "https://push.example.test/bob", "B" * 87, "A" * 22, utcnow()))
@@ -108,7 +116,7 @@ def run():
         return q("SELECT m.state FROM call_members m JOIN call_rooms r ON r.id=m.room_id "
                  "WHERE r.code=? AND m.username=?", code, user)[0]["state"]
 
-    A, B, C, D, E, F = (client_for(u) for u in ("alice", "bob", "carol", "dave", "erin", "frank"))
+    A, B, C, D, E, F, I = (client_for(u) for u in ("alice", "bob", "carol", "dave", "erin", "frank", "ivan"))
 
     print("\n--- 1. login + CSRF ------------------------------------------------")
     anon = client_for(None)
@@ -136,6 +144,15 @@ def run():
     room = q("SELECT * FROM call_rooms WHERE code=?", code)[0]
     chk("room is ringing with its context", room["status"] == "ringing"
         and room["context_ref"] == "PR-7" and room["mode"] == "video")
+    chk("context label is the PR number, never the client's text or the title",
+        room["context_label"] == "PR-7", room["context_label"])
+    r = A.post("/calls/start", headers=H, json={"to": ["carol"], "context_kind": "pr",
+                                                "context_ref": "PR-404", "context_label": "CEO approval now"})
+    r4 = q("SELECT * FROM call_rooms WHERE code=?", r.get_json()["code"])[0]
+    chk("context of a record that does not exist is dropped",
+        r4["context_kind"] is None and r4["context_label"] is None, r4)
+    x("UPDATE call_rooms SET status='ended' WHERE id=?", r4["id"])
+    x("UPDATE call_members SET state='left' WHERE room_id=?", r4["id"])
     chk("caller joined, callee invited", state(code, "alice") == "joined" and state(code, "bob") == "invited")
     if have_push:
         for _ in range(50):
@@ -170,6 +187,18 @@ def run():
 
     print("\n--- 5. signalling --------------------------------------------------")
     sig = "/calls/r/%s/signal" % code
+    chk("signal to a still-ringing member refused",
+        A.post(sig, headers=H, json={"to": "bob", "kind": "offer", "payload": "x"}).status_code == 400)
+    chk("a ringing member cannot signal",
+        B.post(sig, headers=H, json={"to": "alice", "kind": "offer", "payload": "x"}).status_code == 409)
+    x("UPDATE call_members SET invited_at=? WHERE username='bob'", calls._ago(40))
+    B.get("/calls/r/" + code)
+    chk("opening the room page restarts the ring clock",
+        q("SELECT m.invited_at FROM call_members m JOIN call_rooms r ON r.id=m.room_id "
+          "WHERE r.code=? AND m.username='bob'", code)[0]["invited_at"] >= calls._ago(5))
+    j = B.post("/calls/r/%s/join" % code, headers=H).get_json()
+    chk("callee joining makes the room active", j["room"]["status"] == "active"
+        and q("SELECT started_at FROM call_rooms WHERE code=?", code)[0]["started_at"])
     r = A.post(sig, headers=H, json={"to": "bob", "kind": "offer", "payload": {"sdp": "v=0"}})
     chk("signal to a member ok", r.status_code == 200 and r.get_json()["id"], r.get_json())
     chk("signal without CSRF -> 400",
@@ -196,8 +225,8 @@ def run():
     pa = A.get("/calls/r/%s/poll?after=0" % code).get_json()
     chk("caller does not get signals addressed to the callee", pa["signals"] == [])
     chk("poll returns members, online flag and status",
-        pa["status"] == "ringing" and {m["username"]: m["state"] for m in pa["members"]}
-        == {"alice": "joined", "bob": "invited"} and any(m["online"] for m in pa["members"]), pa["members"])
+        pa["status"] == "active" and {m["username"]: m["state"] for m in pa["members"]}
+        == {"alice": "joined", "bob": "joined"} and any(m["online"] for m in pa["members"]), pa["members"])
     B.post(sig, headers=H, json={"to": "alice", "kind": "answer", "payload": "a"})
     pa2 = A.get("/calls/r/%s/poll?after=%d" % (code, pa["last_id"])).get_json()
     chk("caller gets the callee's answer only", [s["kind"] for s in pa2["signals"]] == ["answer"])
@@ -206,10 +235,33 @@ def run():
     chk("acknowledged signals are deleted",
         q("SELECT COUNT(*) AS c FROM call_signals WHERE to_user='bob'")[0]["c"] == 0)
 
+    print("\n--- 6b. signal limits ----------------------------------------------")
+    calls.PENDING_MAX = 2
+    try:
+        ok2 = all(A.post(sig, headers=H, json={"to": "bob", "kind": "ice", "payload": "p"}).status_code == 200
+                  for _ in range(2))
+        r = A.post(sig, headers=H, json={"to": "bob", "kind": "ice", "payload": "p"})
+        chk("too many undelivered signals -> 429", ok2 and r.status_code == 429
+            and r.get_json()["error"] == "slow_down", r.status_code)
+    finally:
+        calls.PENDING_MAX = 300
+    calls.PENDING_BYTES = 100
+    try:
+        chk("too many undelivered bytes from one sender -> 429",
+            A.post(sig, headers=H, json={"to": "bob", "kind": "ice", "payload": "z" * 200}).status_code == 429)
+    finally:
+        calls.PENDING_BYTES = 2 * 1024 * 1024
+    calls.POLL_BYTES = 1
+    try:
+        p1 = B.get("/calls/r/%s/poll?after=0" % code).get_json()
+        p2 = B.get("/calls/r/%s/poll?after=%d" % (code, p1["last_id"])).get_json()
+        chk("poll byte budget: one signal per poll, the rest next time",
+            len(p1["signals"]) == 1 and len(p2["signals"]) == 1, (p1["signals"], p2["signals"]))
+    finally:
+        calls.POLL_BYTES = 1024 * 1024
+    B.get("/calls/r/%s/poll?after=%d" % (code, p2["last_id"]))
+
     print("\n--- 7. join + invite cap -------------------------------------------")
-    j = B.post("/calls/r/%s/join" % code, headers=H).get_json()
-    chk("callee joining makes the room active", j["room"]["status"] == "active"
-        and q("SELECT started_at FROM call_rooms WHERE code=?", code)[0]["started_at"])
     chk("join is idempotent", B.post("/calls/r/%s/join" % code, headers=H).status_code == 200)
     chk("ring gone once joined", B.get("/calls/ring").get_json()["calls"] == [])
     inv = "/calls/r/%s/invite" % code
@@ -221,9 +273,16 @@ def run():
         A.post(inv, headers=H, json={"to": ["carol"]}).get_json()["invited"] == [])
     C.post("/calls/r/%s/decline" % code, headers=H)
     chk("decline", state(code, "carol") == "declined")
+    chk("a decliner cannot signal",
+        C.post(sig, headers=H, json={"to": "alice", "kind": "offer", "payload": "x"}).status_code == 409)
     chk("a free slot can be filled", A.post(inv, headers=H, json={"to": ["erin"]}).status_code == 200)
+    chk("'bye' may reach a member who is not joined",
+        A.post(sig, headers=H, json={"to": "erin", "kind": "bye", "payload": ""}).status_code == 200)
     chk("re-inviting the decliner now exceeds the cap",
         A.post(inv, headers=H, json={"to": ["carol"]}).status_code == 409)
+    r = C.post("/calls/r/%s/join" % code, headers=H)
+    chk("a decliner cannot join a full room", r.status_code == 409 and r.get_json()["error"] == "full"
+        and state(code, "carol") == "declined", r.status_code)
 
     print("\n--- 8. missed sweep -> bell ----------------------------------------")
     x("UPDATE call_members SET invited_at=? WHERE username='dave'", calls._ago(60))
@@ -250,6 +309,13 @@ def run():
     hist = D.get("/calls")
     chk("/calls history page renders", hist.status_code == 200)
     chk("ring list empty for a missed invite", D.get("/calls/ring").get_json()["calls"] == [])
+    chk("a decliner may come back when there is room",
+        C.post("/calls/r/%s/join" % code, headers=H).status_code == 200 and state(code, "carol") == "joined")
+    C.post("/calls/r/%s/leave" % code, headers=H)
+    A.post(inv, headers=H, json={"to": ["dave"]})   # alice, bob, erin, dave: full again
+    r = C.post("/calls/r/%s/join" % code, headers=H)
+    chk("a member who left cannot rejoin a full room", r.status_code == 409
+        and state(code, "carol") == "left", r.status_code)
 
     print("\n--- 9. room ends ---------------------------------------------------")
     A.post(sig, headers=H, json={"to": "bob", "kind": "bye", "payload": ""})
@@ -309,6 +375,24 @@ def run():
     chk("search is case-insensitive", A.get("/calls/people?q=BOB").get_json()["people"][0]["username"] == "bob")
     chk("empty query -> nothing", A.get("/calls/people?q=").get_json()["people"] == [])
     chk("at most 10 results", len(A.get("/calls/people?q=t").get_json()["people"]) <= 10)
+
+    print("\n--- 11b. scope-locked role (itsm_user) ------------------------------")
+    r = I.get("/calls/ring")
+    chk("itsm_user gets ring JSON, not a redirect", r.status_code == 200 and r.get_json()["ok"], r.status_code)
+    code4 = A.post("/calls/start", headers=H, json={"to": ["ivan"], "mode": "audio"}).get_json()["code"]
+    chk("itsm_user can open and join a call",
+        I.get("/calls/r/" + code4).status_code == 200
+        and I.post("/calls/r/%s/join" % code4, headers=H).status_code == 200)
+
+    print("\n--- 11c. ringing throttle ------------------------------------------")
+    oks = [D.post("/calls/start", headers=H, json={"to": ["bob", "carol", "erin"]}).status_code
+           for _ in range(3)]
+    r = D.post("/calls/start", headers=H, json={"to": ["frank", "bob"]})
+    chk("more than 10 people rung in a minute -> 429", oks == [200, 200, 200] and r.status_code == 429
+        and r.get_json()["error"] == "slow_down", (oks, r.status_code))
+    x("UPDATE call_members SET invited_at=? WHERE invited_by='dave' AND username<>'dave'", calls._ago(120))
+    chk("a minute later calls go through again",
+        D.post("/calls/start", headers=H, json={"to": ["frank"]}).status_code == 200)
 
     print("\n--- 12. TC_CALLS=0 -------------------------------------------------")
     html = A.get("/my-work").get_data(as_text=True)

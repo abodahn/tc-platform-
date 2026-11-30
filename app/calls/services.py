@@ -29,7 +29,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from app.db import get_db, utcnow
+from app.db import _is_pg, get_db, utcnow
 
 log = logging.getLogger("tc.calls")
 
@@ -42,6 +42,10 @@ KINDS = frozenset({"offer", "answer", "ice", "bye", "restart"})
 MODES = ("video", "audio")
 SWEEP_EVERY = 3          # seconds between global sweeps per process (tests set 0)
 POLL_BATCH = 200
+POLL_BYTES = 1024 * 1024     # one poll stops adding signals past ~1 MB
+PENDING_MAX = 300            # undelivered signals one member may have waiting
+PENDING_BYTES = 2 * 1024 * 1024   # ... and bytes waiting from one sender
+RING_PER_MIN = 10            # people one caller may ring (start + invite) per minute
 
 _TEXT = {
     "missed_title": {"en": "Missed call", "ar": "مكالمة فايتة", "tr": "Cevapsız arama"},
@@ -115,6 +119,44 @@ def _ctx(value, n):
     return value[:n] or None
 
 
+def _context(conn, user, kind, ref):
+    """(kind, ref, label) only for a record the caller can open, else Nones. The
+    label is the record number alone: people added later may not see its title."""
+    kind, ref = _ctx(kind, 40), _ctx(ref, 60)
+    ok = False
+    try:
+        if kind == "pr" and ref:
+            row = conn.execute("SELECT * FROM pr_requests WHERE pr_no=?", (ref,)).fetchone()
+            if row:
+                from app.approvals.services import can_view_pr
+                ok = can_view_pr(user, dict(row))
+        elif kind == "ticket" and ref:
+            from app.security import user_has_permission
+            ok = bool(conn.execute("SELECT id FROM mnt_tickets WHERE ticket_no=?", (ref,)).fetchone()) \
+                and user_has_permission(user, "maint_view")
+    except Exception:   # a module's tables missing: no context, the call still goes
+        conn.rollback()
+        ok = False
+    return (kind, ref, ref) if ok else (None, None, None)
+
+
+def _lock_room(conn, room_id):
+    """Postgres: serialise writers of one room until commit, so the member cap
+    holds under races and signal ids commit in id order (a poll cursor never
+    skips a late commit). SQLite already serialises writers."""
+    if _is_pg():
+        conn.execute("SELECT id FROM call_rooms WHERE id=? FOR UPDATE", (room_id,))
+
+
+def _throttle(conn, me, n):
+    """At most RING_PER_MIN people rung by one caller per minute (each ring is a
+    push that stays on the callee's screen)."""
+    c = conn.execute("SELECT COUNT(*) AS c FROM call_members WHERE invited_by=? AND username<>? "
+                     "AND invited_at>=?", (me, me, _ago(60))).fetchone()["c"]
+    if c + n > RING_PER_MIN:
+        raise CallError("slow_down", 429)
+
+
 # --------------------------------------------------------------------------
 # rooms + members
 # --------------------------------------------------------------------------
@@ -141,20 +183,21 @@ def room_for_member(conn, code, username):
     return room, member
 
 
-def start(conn, user, to, mode="video", context_kind=None, context_ref=None, context_label=None):
+def start(conn, user, to, mode="video", context_kind=None, context_ref=None):
     """Create a room: me joined, the others ringing. Returns (room, [callees])."""
     me = user["username"]
     if mode not in MODES:
         raise CallError("invalid")
     sweep(conn)
     names = _clean_targets(conn, me, to)
+    _throttle(conn, me, len(names))
+    ctx = _context(conn, user, context_kind, context_ref)
     now = utcnow()
     code = secrets.token_urlsafe(12)
     cur = conn.execute(
         "INSERT INTO call_rooms (code, created_by, mode, context_kind, context_ref, context_label, "
         "status, created_at) VALUES (?,?,?,?,?,?,?,?)",
-        (code, me, mode, _ctx(context_kind, 40), _ctx(context_ref, 60), _ctx(context_label, 120),
-         "ringing", now))
+        (code, me, mode, ctx[0], ctx[1], ctx[2], "ringing", now))
     rid = cur.lastrowid
     conn.execute("INSERT INTO call_members (room_id, username, invited_by, state, invited_at, "
                  "joined_at, last_seen) VALUES (?,?,?,?,?,?,?)",
@@ -172,12 +215,19 @@ def invite(conn, room, user, to):
         raise CallError("ended", 409)
     me = user["username"]
     names = _clean_targets(conn, me, to)
+    _lock_room(conn, room["id"])
     rows = {r["username"]: r["state"] for r in conn.execute(
         "SELECT username, state FROM call_members WHERE room_id=?", (room["id"],)).fetchall()}
     live = {u for u, s in rows.items() if s in ("invited", "joined")}
     new = [u for u in names if u not in live]
     if len(live) + len(new) > MAX_PEOPLE:
+        conn.rollback()
         raise CallError("full", 409)
+    try:
+        _throttle(conn, me, len(new))
+    except CallError:
+        conn.rollback()
+        raise
     now = utcnow()
     for u in new:
         if u in rows:   # left / declined / missed earlier: ring again
@@ -194,6 +244,15 @@ def join(conn, room, user):
     """Idempotent (a page reload re-joins). The second person joining starts the call."""
     if room["status"] == "ended":
         raise CallError("ended", 409)
+    _lock_room(conn, room["id"])
+    mine = get_member(conn, room["id"], user["username"])
+    if mine and mine["state"] not in ("invited", "joined"):
+        # left / declined / missed: coming back takes a free place like an invite
+        live = conn.execute("SELECT COUNT(*) AS c FROM call_members WHERE room_id=? AND "
+                            "state IN ('invited','joined')", (room["id"],)).fetchone()["c"]
+        if live >= MAX_PEOPLE:
+            conn.rollback()
+            raise CallError("full", 409)
     now = utcnow()
     conn.execute("UPDATE call_members SET state='joined', joined_at=COALESCE(joined_at, ?), "
                  "left_at=NULL, last_seen=? WHERE room_id=? AND username=?",
@@ -204,6 +263,15 @@ def join(conn, room, user):
         conn.execute("UPDATE call_rooms SET status='active', started_at=COALESCE(started_at, ?) "
                      "WHERE id=? AND status<>'ended'", (now, room["id"]))
     conn.commit()
+
+
+def opened(conn, room, member):
+    """The callee opened the room page (tapped Answer): restart the ring clock so
+    the camera / mic permission prompt does not turn the call into a missed one."""
+    if member["state"] == "invited" and room["status"] != "ended":
+        conn.execute("UPDATE call_members SET invited_at=? WHERE id=? AND state='invited'",
+                     (utcnow(), member["id"]))
+        conn.commit()
 
 
 def leave(conn, room, user):
@@ -297,12 +365,24 @@ def signal(conn, room, user, to, kind, payload):
         raise CallError("ended", 409)
     if kind not in KINDS:
         raise CallError("bad_kind")
-    if not isinstance(to, str) or to == user["username"] or not get_member(conn, room["id"], to):
+    mine = get_member(conn, room["id"], user["username"])
+    if not mine or mine["state"] != "joined":
+        raise CallError("not_joined", 409)
+    target = get_member(conn, room["id"], to) if isinstance(to, str) and to != user["username"] else None
+    # only people in the call get signals; 'bye' may still reach someone just leaving
+    if not target or (kind != "bye" and target["state"] != "joined"):
         raise CallError("bad_target")
     if not isinstance(payload, str):
         payload = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     if len(payload.encode("utf-8")) > PAYLOAD_MAX:
         raise CallError("too_large", 413)
+    _lock_room(conn, room["id"])
+    q = conn.execute("SELECT COUNT(*) AS c, COALESCE(SUM(CASE WHEN from_user=? THEN LENGTH(payload) "
+                     "ELSE 0 END), 0) AS b FROM call_signals WHERE room_id=? AND to_user=?",
+                     (user["username"], room["id"], to)).fetchone()
+    if q["c"] >= PENDING_MAX or int(q["b"] or 0) + len(payload) > PENDING_BYTES:
+        conn.rollback()
+        raise CallError("slow_down", 429)
     cur = conn.execute("INSERT INTO call_signals (room_id, from_user, to_user, kind, payload, "
                        "created_at) VALUES (?,?,?,?,?,?)",
                        (room["id"], user["username"], to, kind, payload, utcnow()))
@@ -342,11 +422,14 @@ def poll(conn, room, user, after=0):
     conn.commit()
     sweep(conn)
     room = get_room(conn, room["code"])
-    sigs = [{"id": r["id"], "from": r["from_user"], "kind": r["kind"], "payload": r["payload"]}
-            for r in conn.execute(
-                "SELECT id, from_user, kind, payload FROM call_signals WHERE room_id=? AND "
-                "to_user=? AND id>? ORDER BY id LIMIT %d" % POLL_BATCH,
-                (room["id"], me, after)).fetchall()]
+    sigs, size = [], 0
+    for r in conn.execute(
+            "SELECT id, from_user, kind, payload FROM call_signals WHERE room_id=? AND "
+            "to_user=? AND id>? ORDER BY id LIMIT %d" % POLL_BATCH, (room["id"], me, after)).fetchall():
+        size += len(r["payload"] or "")
+        if sigs and size > POLL_BYTES:   # the rest comes next poll
+            break
+        sigs.append({"id": r["id"], "from": r["from_user"], "kind": r["kind"], "payload": r["payload"]})
     conn.commit()
     out = room_view(conn, room)
     out.update(signals=sigs, last_id=sigs[-1]["id"] if sigs else after)

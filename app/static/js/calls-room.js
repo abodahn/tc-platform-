@@ -148,9 +148,10 @@
     var pc = new RTCPeerConnection({ iceServers: iceServers, bundlePolicy: "max-bundle" });
     var p = { u: u, pc: pc, rsid: rsid || null, polite: ME > u, makingOffer: false, ignoreOffer: false,
               stream: new MediaStream(), remote: { mic: true, cam: true, screen: false },
-              iceQ: [], iceTimer: 0, failTimer: 0, net: "connecting", weak: false, stats: null,
+              iceQ: [], iceTimer: 0, failTimer: 0, dialTimer: 0, net: "connecting", weak: false, stats: null,
               audioSender: null, videoSender: null, an: null };
     peers[u] = p;
+    if (initiator(u)) p.dialTimer = setTimeout(function () { rebuild(p); }, 15000);
     if (local.audio) p.audioSender = pc.addTrack(local.audio, local.stream);
     var v = videoTrack();
     if (v) p.videoSender = pc.addTrack(v, local.stream);
@@ -206,7 +207,7 @@
     var p = peers[u];
     if (!p) return;
     delete peers[u];
-    clearTimeout(p.iceTimer); clearTimeout(p.failTimer);
+    clearTimeout(p.iceTimer); clearTimeout(p.failTimer); clearTimeout(p.dialTimer);
     if (p.an) { try { p.an.src.disconnect(); } catch (e) { /* gone */ } }
     try { p.pc.close(); } catch (e) { /* closed */ }
     var t = tiles[u];
@@ -220,6 +221,7 @@
     if (s === "connected" || s === "completed") {
       p.net = "ok";
       clearTimeout(p.failTimer); p.failTimer = 0;
+      clearTimeout(p.dialTimer); p.dialTimer = 0;
       bitrates();
       if (!startedAt) startedAt = Date.now();
     } else if (s === "disconnected") {
@@ -228,18 +230,21 @@
       p.net = "reconnecting";
       try { if (p.pc.restartIce) p.pc.restartIce(); } catch (e) { /* old browser */ }
       // still down after an ICE restart: the initiator builds a fresh connection
-      if (!p.failTimer && initiator(p.u)) p.failTimer = setTimeout(function () {
-        if (peers[p.u] !== p || p.net === "ok") return;
-        var rs = p.rsid;
-        send(p.u, "restart", "rebuild");
-        closePeer(p.u);
-        if (isLive(p.u)) ensurePeer(p.u, rs);
-      }, 12000);
+      if (!p.failTimer && initiator(p.u)) p.failTimer = setTimeout(function () { rebuild(p); }, 12000);
     } else if (s !== "closed") {
       p.net = "connecting";
     }
     paintTile(p.u);
     paintStatus();
+  }
+
+  // initiator only: drop a link that is not up and dial a fresh one
+  function rebuild(p) {
+    if (peers[p.u] !== p || p.net === "ok") return;
+    var rs = p.rsid;
+    send(p.u, "restart", "rebuild");
+    closePeer(p.u);
+    if (isLive(p.u)) ensurePeer(p.u, rs);
   }
 
   function sendCtl(p) {
@@ -318,7 +323,7 @@
 
   function play(v) {
     var pr = v.play && v.play();
-    if (pr && pr.catch) pr.catch(function () { ui.sound.hidden = false; });   // autoplay refused: ask for a tap
+    if (pr && pr.catch) pr.catch(function (e) { if (e && e.name === "NotAllowedError") ui.sound.hidden = false; });   // autoplay refused: ask for a tap
   }
   ui.sound.addEventListener("click", function () {
     ui.sound.hidden = true;
@@ -592,7 +597,7 @@
         // A link that still works is kept: the media may be flowing fine.
         if (m.state === "joined" && !m.online && peers[u] && peers[u].net !== "ok") closePeer(u);
         if (m.state === "joined" && m.online && !peers[u] && initiator(u)
-            && !(away[u] && now - away[u] < 25000)) ensurePeer(u, null);
+            && !(away[u] && now - away[u] < 25000)) { send(u, "restart", "rebuild"); ensurePeer(u, null); }
         paintTile(u);
       } else {
         if (peers[u]) closePeer(u);
@@ -824,6 +829,7 @@
       return;
     }
     joined = true;
+    if (C.closeRing) C.closeRing(CODE);
     if (/[?&]a=/.test(location.search) && history.replaceState) history.replaceState(null, "", location.pathname);
     room = j.room || room;
     // a fresh page: tell everyone already in the call to drop any old link to me

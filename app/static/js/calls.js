@@ -68,13 +68,14 @@
       case "no_one": case "unknown_user": return tt("calls.err.no_one", "Choose who to call first.");
       case "ended": return tt("calls.err.ended", "This call has already ended.");
       case "network": return tt("calls.err.network", "No connection. Check the Wi-Fi and try again.");
+      case "slow_down": return tt("calls.err.slow", "Too many calls in a short time. Wait a minute and try again.");
       default: return tt("calls.err.generic", "That did not work. Please try again.");
     }
   }
 
   function start(people, mode, ctx) {
     var body = { to: people.map(function (p) { return p.username; }), mode: mode === "audio" ? "audio" : "video" };
-    if (ctx && ctx.kind) { body.context_kind = ctx.kind; body.context_ref = ctx.ref || ""; body.context_label = ctx.label || ""; }
+    if (ctx && ctx.kind) { body.context_kind = ctx.kind; body.context_ref = ctx.ref || ""; }   // the server names it
     return api("POST", "/calls/start", body).then(function (j) {
       if (j.ok && j.url) { location.href = j.url; return true; }
       toast(errText(j.error), "error");
@@ -354,11 +355,26 @@
   }
   function silence() { if (ringing) dismissed[ringing.call.code] = 1; stopRing(); }
 
+  // the OS "incoming call" notification stays (requireInteraction) until closed
+  function closeRing(code, keep) {
+    if (!navigator.serviceWorker || !navigator.serviceWorker.ready) return;
+    navigator.serviceWorker.ready.then(function (r) {
+      return r.getNotifications ? r.getNotifications() : [];
+    }).then(function (ns) {
+      ns.forEach(function (n) {
+        var t = n.tag || "";
+        if (t.indexOf("tc-call-") !== 0) return;
+        if (code ? t === "tc-call-" + code : !keep[t.slice(8)]) n.close();
+      });
+    }).catch(function () {});
+  }
+
   function answer(how) {
     if (!ringing) return;
     var call = ringing.call;
     dismissed[call.code] = 1;
     stopRing();
+    closeRing(call.code);
     if (how) { location.href = call.url + (how === "audio" ? "?a=audio" : ""); return; }
     api("POST", "/calls/r/" + encodeURIComponent(call.code) + "/decline", {});
   }
@@ -384,6 +400,9 @@
       busy = false;
       if (!j.ok) return;
       var here = location.pathname;
+      var keep = {};
+      (j.calls || []).forEach(function (c) { keep[c.code] = 1; });
+      closeRing(null, keep);   // missed / ended / answered elsewhere
       var live = (j.calls || []).filter(function (c) { return !dismissed[c.code] && c.url !== here; });
       if (ringing && !live.some(function (c) { return c.code === ringing.call.code; })) stopRing();   // answered elsewhere / ended
       if (live.length) showRing(live[0]);
@@ -404,5 +423,5 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { setTimeout(checkRing, 800); });
   else setTimeout(checkRing, 800);
 
-  window.tcCalls = { pick: pick, start: start, api: api, tt: tt, initials: initials, icon: icon, errText: errText };
+  window.tcCalls = { pick: pick, start: start, api: api, tt: tt, initials: initials, icon: icon, errText: errText, closeRing: closeRing };
 })();

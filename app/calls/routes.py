@@ -60,6 +60,7 @@ def room(code):
             r, me = _room(conn, code)
         except CallError:
             abort(404)
+        calls.opened(conn, r, me)
         view = calls.room_view(conn, r)
     finally:
         conn.close()
@@ -76,7 +77,7 @@ def start():
     conn = get_db()
     try:
         r, callees = calls.start(conn, user, d.get("to"), d.get("mode") or "video",
-                                 d.get("context_kind"), d.get("context_ref"), d.get("context_label"))
+                                 d.get("context_kind"), d.get("context_ref"))
     finally:
         conn.close()
     calls.ring_async(r["code"], callees, user["username"], r["mode"])

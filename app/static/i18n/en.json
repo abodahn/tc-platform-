@@ -380,6 +380,7 @@
   "calls.err.generic": "That did not work. Please try again.",
   "calls.err.network": "No connection. Check the Wi-Fi and try again.",
   "calls.err.no_one": "Choose who to call first.",
+  "calls.err.slow": "Too many calls in a short time. Wait a minute and try again.",
   "calls.flip": "Flip camera",
   "calls.go_video": "Video call",
   "calls.go_voice": "Voice call",
