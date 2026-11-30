@@ -298,6 +298,19 @@
   </div>
   {% endif %}
 
+  {# ── Running hands-on session (machine screen) ── #}
+  {% if my_labour %}
+  <div class="panel">
+    <a class="panel-pad" href="{{ url_for('maintenance.machine_screen', key=my_labour.mcode) if my_labour.mcode else url_for('maintenance.floor') }}"
+       style="display:flex;gap:12px;align-items:center;text-decoration:none;color:inherit;min-height:48px">
+      <span aria-hidden="true" style="font-size:26px">🔧</span>
+      <span style="flex:1;min-width:0"><b data-i18n="mf.mywork_working">You are working on</b> <b>{{ my_labour.mcode or my_labour.ticket_no }}</b>
+        <span class="muted">· {{ my_labour.ticket_no }} · <span data-i18n="mf.since">since</span> {{ my_labour.started_at|lt }}</span></span>
+      <span class="tag" data-i18n="mf.open_screen">Open machine screen</span>
+    </a>
+  </div>
+  {% endif %}
+
   {# ── My maintenance tickets ── #}
   {% if my_tickets %}
   <div class="panel">
@@ -342,7 +355,7 @@
 
 </div>
 
-{% if not (wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or preorders_n or prob_pending or alerts or my_prs or my_tickets or my_pm
+{% if not (my_labour or wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or preorders_n or prob_pending or alerts or my_prs or my_tickets or my_pm
            or late_milestones or cmp_caps or cmp_expiring
            or recv_queue or store_issue or po_queue or stuck_postings or pay_queue or agr_queue) %}
 <div class="panel"><div class="panel-pad muted" data-i18n="mywork.empty">

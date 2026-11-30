@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Maintenance insights{% endblock %}
+{% block head %}{% include "maintenance/_mobile.html" %}
+<style>
+  .ins-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  .ins-tabs a { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: var(--r-pill);
+                border: 1px solid var(--line); background: var(--panel); color: var(--ink); font-weight: 700; text-decoration: none; }
+  .ins-tabs a.on { background: var(--tc-red); color: var(--on-red); border-color: transparent; }
+  .ins-f { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; align-items: end; }
+  .ins-f label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; }
+  .ins-f input, .ins-f select { min-height: 44px; }
+  .ins-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ins-n { font-variant-numeric: tabular-nums; font-weight: 700; }
+  .ins-bar { height: 6px; border-radius: 3px; background: var(--line-2); margin-top: 6px; overflow: hidden; }
+  .ins-bar > i { display: block; height: 100%; background: var(--tc-red); }
+  .ins-l { display: none; }
+  @media (max-width: 767.98px) { .ins-l { display: inline; color: var(--muted); font-weight: 400; } }
+</style>
+{% endblock %}
+{% block content %}
+<div class="page-head"><div><div class="eyebrow" data-i18n="nav.maintenance">Maintenance</div>
+  <h1 data-i18n="mf.nav_insights">Insights</h1>
+  <div class="sub" data-i18n="mf.ins_sub">Most replaced parts, most frequent faults and technician time.</div></div>
+  {% if can_codes %}<a class="btn btn-ghost" style="min-height:44px" href="{{ url_for('maintenance.fault_codes') }}"><svg class="ico"><use href="#i-wrench"></use></svg><span data-i18n="mf.fc_title">Fault codes</span></a>{% endif %}
+</div>
+
+<nav class="ins-tabs" aria-label="tabs">
+  <a href="{{ url_for('maintenance.insights', tab='parts', **kept) }}" class="{{ 'on' if tab == 'parts' }}" {% if tab == 'parts' %}aria-current="page"{% endif %}>🔩 <span data-i18n="mf.top_parts">Most replaced parts</span></a>
+  <a href="{{ url_for('maintenance.insights', tab='faults', **kept) }}" class="{{ 'on' if tab == 'faults' }}" {% if tab == 'faults' %}aria-current="page"{% endif %}>📊 <span data-i18n="mf.top_faults">Most frequent faults</span></a>
+  <a href="{{ url_for('maintenance.insights', tab='tech', **kept) }}" class="{{ 'on' if tab == 'tech' }}" {% if tab == 'tech' %}aria-current="page"{% endif %}>👷 <span data-i18n="mf.tech_time">Technician time</span></a>
+</nav>
+
+<div class="panel"><div class="panel-pad">
+  <form class="ins-f" method="get">
+    <input type="hidden" name="tab" value="{{ tab }}">
+    <label><span data-i18n="mf.date_from">From</span><input type="date" name="date_from" value="{{ f.date_from }}"></label>
+    <label><span data-i18n="mf.date_to">To</span><input type="date" name="date_to" value="{{ f.date_to }}"></label>
+    <label><span data-i18n="mf.type">Machine type</span><select name="type"><option value=""></option>
+      {% for v in opts.type %}<option value="{{ v }}" {{ 'selected' if v == f.type }}>{{ v }}</option>{% endfor %}</select></label>
+    <label><span data-i18n="mf.brand_model">Brand / model</span><input type="text" name="brand_model" value="{{ f.brand_model }}" maxlength="80"></label>
+    <label><span data-i18n="mf.area">Area</span><input type="text" name="area" value="{{ f.area }}" list="insArea" maxlength="80"></label>
+    <label><span data-i18n="mf.line">Line</span><input type="text" name="line_no" value="{{ f.line_no }}" list="insLine" maxlength="80"></label>
+    <datalist id="insArea">{% for v in opts.area %}<option value="{{ v }}">{% endfor %}</datalist>
+    <datalist id="insLine">{% for v in opts.line_no %}<option value="{{ v }}">{% endfor %}</datalist>
+    <div class="ins-acts">
+      <button class="btn btn-primary" type="submit"><svg class="ico"><use href="#i-search"></use></svg><span data-i18n="mf.apply">Apply</span></button>
+      <a data-file-download class="btn btn-ghost" href="{{ url_for('maintenance.insights', tab=tab, export='csv', **kept) }}"><svg class="ico"><use href="#i-download"></use></svg>CSV</a>
+    </div>
+  </form>
+  <div class="muted mt-2" style="font-size:12.5px" data-i18n="mf.ins_note">Line and area are where the machine stood when it broke.</div>
+</div></div>
+
+<div class="panel mt-4"><div class="panel-pad">
+{% set top = (rows|map(attribute={'parts':'qty','faults':'n','tech':'minutes'}[tab])|max) if rows else 0 %}
+{% if not rows %}
+  <div class="empty muted" data-i18n="mf.none_yet">Nothing recorded yet.</div>
+{% elif tab == 'parts' %}
+  <table class="tbl tbl-stack"><thead><tr>
+    <th data-i18n="mf.part">Part</th><th data-i18n="mf.qty">Qty</th><th data-i18n="mf.tickets">Tickets</th><th data-i18n="mf.machines">Machines</th>
+    {% if money %}<th data-i18n="mf.value">Value</th>{% endif %}</tr></thead><tbody>
+  {% for r in rows %}<tr>
+    <td><b>{{ r.code }}</b> · {{ r.name }}<div class="ins-bar"><i style="width:{{ (100 * r.qty / top)|round(1) if top else 0 }}%"></i></div></td>
+    <td class="ins-n">{{ '%g'|format(r.qty) }} {{ r.uom or '' }}</td>
+    <td class="ins-n"><span class="ins-l" data-i18n="mf.tickets">Tickets</span> {{ r.tickets }}</td>
+    <td class="ins-n"><span class="ins-l" data-i18n="mf.machines">Machines</span> {{ r.machines }}</td>
+    {% if money %}<td class="ins-n"><span class="ins-l" data-i18n="mf.value">Value</span> {{ '%.2f'|format(r.value or 0) }}</td>{% endif %}
+  </tr>{% endfor %}</tbody></table>
+{% elif tab == 'faults' %}
+  <table class="tbl tbl-stack"><thead><tr>
+    <th data-i18n="mf.fault">Fault</th><th data-i18n="mf.times">Times</th><th data-i18n="mf.machines">Machines</th>
+    <th data-i18n="mf.stopped_n">Stopped</th><th data-i18n="mf.labour">Hands-on min</th></tr></thead><tbody>
+  {% for r in rows %}<tr>
+    <td><b>{{ r.icon }} {% if r.fault_code_id %}{{ r.label }}{% else %}{{ r.label|mhuman }}{% endif %}</b><div class="ins-bar"><i style="width:{{ (100 * r.n / top)|round(1) if top else 0 }}%"></i></div></td>
+    <td class="ins-n">× {{ r.n }}</td>
+    <td class="ins-n"><span class="ins-l" data-i18n="mf.machines">Machines</span> {{ r.machines }}</td>
+    <td class="ins-n"><span class="ins-l" data-i18n="mf.stopped_n">Stopped</span> {{ r.stopped }}</td>
+    <td class="ins-n"><span class="ins-l" data-i18n="mf.labour">Hands-on min</span> {{ r.labour_min }}</td>
+  </tr>{% endfor %}</tbody></table>
+{% else %}
+  <table class="tbl tbl-stack"><thead><tr>
+    <th data-i18n="mf.technician">Technician</th><th data-i18n="mf.tickets">Tickets</th><th data-i18n="mf.labour">Hands-on min</th>
+    <th data-i18n="mf.avg">Average per ticket</th></tr></thead><tbody>
+  {% for r in rows %}<tr>
+    <td><b>{{ r.name }}</b><div class="ins-bar"><i style="width:{{ (100 * r.minutes / top)|round(1) if top else 0 }}%"></i></div></td>
+    <td class="ins-n"><span class="ins-l" data-i18n="mf.tickets">Tickets</span> {{ r.tickets }}</td>
+    <td class="ins-n"><span class="ins-l" data-i18n="mf.labour">Hands-on min</span> {{ r.minutes }}</td>
+    <td class="ins-n"><span class="ins-l" data-i18n="mf.avg">Average per ticket</span> {{ r.avg_min }}</td>
+  </tr>{% endfor %}</tbody></table>
+  <div class="muted mt-2" style="font-size:12.5px" data-i18n="mf.tech_note">Closed and repaired tickets only, from the start / pause taps on the machine screen.</div>
+{% endif %}
+</div></div>
+{% endblock %}

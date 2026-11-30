@@ -369,14 +369,14 @@ def easy_report():
 @bp.route("/scan")
 @login_required
 def scan():
-    """QR scan -> open a pre-filled new ticket for the scanned machine.
+    """QR scan -> the machine screen (/maintenance/m/<code>) of the scanned machine.
     ?code=<machine code or qr token> resolves via manual entry / fallback."""
     _require("maint_view")
     code = (request.args.get("code") or "").strip()
     if code:
-        m = _one("SELECT id FROM mnt_machines WHERE code=? OR qr_token=?", (code, code))
+        m = _one("SELECT code FROM mnt_machines WHERE (code=? OR qr_token=?) AND is_active=1", (code, code))
         if m:
-            return redirect(url_for("maintenance.ticket_new", machine=m["id"]))
+            return redirect(url_for("maintenance.machine_screen", key=m["code"]))
         flash("m_machine_not_found", "error")
     return render_template("maintenance/scan.html", active="maint_floor")
 
@@ -2421,7 +2421,12 @@ def qr(kind, eid):
     except ImportError:
         abort(503)
     if kind == "machine":
-        target = url_for("maintenance.ticket_new", machine=eid, _external=True)
+        # by CODE on the public host: one sticker works on the cloud and the LAN copy alike
+        m = _one("SELECT code FROM mnt_machines WHERE id=?", (eid,))
+        if not m:
+            abort(404)
+        base = (getattr(Config, "PUBLIC_URL", "") or request.url_root).rstrip("/")
+        target = base + url_for("maintenance.machine_screen", key=m["code"])
     elif kind == "spare":
         target = url_for("maintenance.spare_profile", sid=eid, _external=True)
     elif kind == "ticket":
@@ -2432,7 +2437,9 @@ def qr(kind, eid):
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     buf.seek(0)
-    return Response(buf.getvalue(), mimetype="image/png")
+    # a label sheet asks for up to 300 of these; the image only changes if the code does
+    return Response(buf.getvalue(), mimetype="image/png", headers={"Cache-Control": "private, max-age=3600"})
 
 
 from app.routes import maintenance_preorders  # noqa: E402,F401  suggested pre-orders (routes on bp)
+from app.routes import maintenance_machine  # noqa: E402,F401  the one machine screen (routes on bp)
