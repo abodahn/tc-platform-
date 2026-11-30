@@ -370,10 +370,16 @@ def fault_codes():
                 else:
                     fields["grp"] = fields["grp"] if fields["grp"] in (
                         C.ISSUE_CATEGORIES if row["kind"] == "symptom" else C.ROOT_CAUSES) else row["grp"]
+                    ext = (f.get("ext_key") or "").strip() if row["kind"] == "symptom" else ""
+                    ext = str(int(ext)) if re.fullmatch(r"\d{1,9}", ext) else ("" if not ext else None)
+                    if ext is None or (ext and conn.execute(
+                            "SELECT 1 FROM mnt_fault_codes WHERE ext_key=? AND id<>?", (ext, row["id"])).fetchone()):
+                        flash("mf.err_terminal_taken", "error")
+                        return redirect(url_for("maintenance.fault_codes"))
                     conn.execute("UPDATE mnt_fault_codes SET grp=?, icon=?, name_en=?, name_ar=?, name_tr=?, "
-                                 "sort=? WHERE id=?",
+                                 "sort=?, ext_key=? WHERE id=?",
                                  (fields["grp"], fields["icon"], fields["name_en"], fields["name_ar"] or None,
-                                  fields["name_tr"] or None, fields["sort"], row["id"]))
+                                  fields["name_tr"] or None, fields["sort"], ext or None, row["id"]))
                 svc.audit(conn, u, "fault_code_" + action, "fault_code", row["id"], row["name_en"],
                           fields["name_en"] if action == "edit" else str(1 - (row["is_active"] or 0)),
                           ip=request.remote_addr)
@@ -382,16 +388,70 @@ def fault_codes():
         finally:
             conn.close()
         return redirect(url_for("maintenance.fault_codes"))
+    return _fc_page()
+
+
+def _fc_page(result=None, errors=None):
     conn = get_db()
     try:
         rows = conn.execute("SELECT * FROM mnt_fault_codes ORDER BY kind DESC, sort, id").fetchall()
         used = {r["fault_code_id"]: r["n"] for r in conn.execute(
             "SELECT fault_code_id, COUNT(*) n FROM mnt_tickets WHERE fault_code_id IS NOT NULL "
             "GROUP BY fault_code_id").fetchall()}
+        history = ms.history_titles(conn)
+        # TC Terminal fault types seen so far (machine_events leaves a 'fault:<id>' row for each)
+        terms = [(r["ext_key"][6:], r["ext_name"] or "") for r in conn.execute(
+            "SELECT ext_key, ext_name FROM mnt_ext_map WHERE ext_key LIKE 'fault:%' ORDER BY id").fetchall()]
     finally:
         conn.close()
-    return render_template("maintenance/fault_codes.html", rows=rows, used=used,
+    a = request.args
+    pre = {k: (a.get(k) or "").strip()[:80] for k in ("code", "grp", "name_en", "name_ar")}
+    return render_template("maintenance/fault_codes.html", rows=rows, used=used, history=history,
+                           terms=terms, pre=pre, result=result, errors=errors or [],
                            cats=C.ISSUE_CATEGORIES, causes=C.ROOT_CAUSES, active="maint_settings")
+
+
+@bp.route("/fault-codes/export")
+@login_required
+def fault_codes_export():
+    """?fmt=xlsx|csv; ?template=1 -> the headers only."""
+    _require_any("maint_manage", "maint_admin")
+    from app.services.reports import export
+    fmt = "csv" if request.args.get("fmt") == "csv" else "xlsx"
+    tpl = request.args.get("template") == "1"
+    if tpl:
+        rows = []
+    else:
+        conn = get_db()
+        try:
+            rows = ms.export_fault_codes(conn)
+        finally:
+            conn.close()
+    data, mime, ext = export({"label": "fault_codes", "columns": [(c, c) for c in ms.FC_COLS]}, rows, fmt)
+    name = "fault_codes_template" if tpl else "fault_codes"
+    return Response(data, mimetype=mime, headers={"Content-Disposition": f"attachment; filename={name}.{ext}"})
+
+
+@bp.route("/fault-codes/import", methods=["POST"])
+@login_required
+def fault_codes_import():
+    _require_any("maint_manage", "maint_admin")
+    from app.tabular import read_grid, TableError
+    f = request.files.get("file")
+    if not f or not f.filename:
+        flash("m_import_choose_file", "error")
+        return redirect(url_for("maintenance.fault_codes"))
+    try:
+        grid, _meta = read_grid(f)
+    except TableError as exc:
+        flash(str(exc), "error")     # written to be shown to a user
+        return redirect(url_for("maintenance.fault_codes"))
+    conn = get_db()
+    try:
+        summary, errors = ms.import_fault_codes(conn, grid, _u(), request.remote_addr)
+    finally:
+        conn.close()
+    return _fc_page(result=summary, errors=errors)
 
 
 # --------------------------------------------------------------------------

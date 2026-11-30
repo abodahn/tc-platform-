@@ -410,6 +410,9 @@ _MIGRATIONS = [
     ("mnt_machines", "report_token", (
         "ALTER TABLE mnt_machines ADD COLUMN report_token TEXT",
         "CREATE INDEX IF NOT EXISTS ix_mnt_machines_report_token ON mnt_machines(report_token)")),
+    # TC Terminal fault type (Egemen ArizaTipiId, as text) a symptom code stands for:
+    # machine_events sets mnt_tickets.fault_code_id from it.
+    ("mnt_fault_codes", "ext_key", "ALTER TABLE mnt_fault_codes ADD COLUMN ext_key TEXT"),
 ]
 
 

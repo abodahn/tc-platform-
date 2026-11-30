@@ -702,3 +702,171 @@ def tech_time(conn, f, limit=200):
              "minutes": r["minutes"],
              "avg_min": round(r["minutes"] / r["tickets"], 1) if r["tickets"] else 0}
             for r in rows]
+
+
+# --------------------------------------------------------------------------
+# the factory's own fault codes: Excel/CSV import + export, codes from history
+# --------------------------------------------------------------------------
+FC_COLS = ("kind", "code", "group", "name_en", "name_ar", "name_tr", "active", "terminal_fault")
+FC_REQUIRED = ("kind", "code", "group", "name_en")
+FC_IMPORT_MAX = 2000
+_FC_CODE = re.compile(r"[a-z0-9_]{2,40}")
+_TERM = re.compile(r"\d{1,9}")
+_YES = ("", "1", "yes", "y", "true", "on", "نعم", "evet")
+_NO = ("0", "no", "n", "false", "off", "لا", "hayır", "hayir")
+# Error key -> English. The page shows the mf.* translation; the English is the fallback.
+FCI_MSG = {
+    "mf.fci_no_header": "No header row with: kind, code, group, name_en",
+    "mf.fci_too_many": "Too many rows (max 2000)",
+    "mf.fci_empty": "No rows to import",
+    "mf.fci_bad_kind": "kind must be symptom or cause",
+    "mf.fci_bad_code": "code: 2-40 small letters, numbers or _",
+    "mf.fci_dup_code": "This code is twice in the file",
+    "mf.fci_kind_change": "This code exists with the other kind",
+    "mf.fci_bad_group": "group is not a known category",
+    "mf.fci_no_name": "name_en is empty",
+    "mf.fci_bad_active": "active must be 1 or 0",
+    "mf.fci_bad_terminal": "terminal_fault must be a number, symptoms only",
+    "mf.fci_dup_terminal": "This terminal fault number is on another code",
+}
+
+
+def export_fault_codes(conn):
+    """Every code as FC_COLS dicts (what import_fault_codes reads back)."""
+    return [{"kind": r["kind"], "code": r["code"], "group": r["grp"] or "", "name_en": r["name_en"] or "",
+             "name_ar": r["name_ar"] or "", "name_tr": r["name_tr"] or "",
+             "active": 1 if r["is_active"] else 0, "terminal_fault": r["ext_key"] or ""}
+            for r in conn.execute("SELECT * FROM mnt_fault_codes ORDER BY kind DESC, sort, id").fetchall()]
+
+
+def _fci_err(errors, row, key, val=""):
+    errors.append({"row": row, "key": key, "en": FCI_MSG[key], "val": str(val)[:60]})
+
+
+def import_fault_codes(conn, rows, user=None, ip=None):
+    """Grid from app.tabular.read_grid -> (summary, errors). Upserts by code, never deletes.
+    Any error -> nothing is written (every row is checked before the first write)."""
+    errors = []
+    hdr_i = next((i for i, r in enumerate(rows) if any((c or "").strip() for c in r)), None)
+    col = {}
+    if hdr_i is not None:
+        for j, h in enumerate(rows[hdr_i]):
+            col.setdefault((h or "").strip().lower(), j)
+    if hdr_i is None or any(h not in col for h in FC_REQUIRED):
+        _fci_err(errors, (hdr_i or 0) + 1, "mf.fci_no_header")
+        return None, errors
+    has_term = "terminal_fault" in col
+    data = [(i + 1, r) for i, r in enumerate(rows[hdr_i + 1:], start=hdr_i + 1)
+            if any((c or "").strip() for c in r)]
+    if len(data) > FC_IMPORT_MAX:
+        _fci_err(errors, len(rows), "mf.fci_too_many", len(data))
+        return None, errors
+    if not data:
+        _fci_err(errors, hdr_i + 1, "mf.fci_empty")
+        return None, errors
+    have = {r["code"]: r for r in conn.execute("SELECT * FROM mnt_fault_codes").fetchall()}
+    terms = {c: r["ext_key"] for c, r in have.items() if r["ext_key"]}   # code -> terminal no after import
+    parsed, seen = [], set()
+    for n, r in data:
+        def cell(h):
+            j = col.get(h)
+            return (r[j] or "").strip() if j is not None and j < len(r) else ""
+        kind, code, grp = cell("kind").lower(), cell("code").lower(), cell("group").lower()
+        bad = len(errors)
+        if kind not in ("symptom", "cause"):
+            _fci_err(errors, n, "mf.fci_bad_kind", kind)
+        if not _FC_CODE.fullmatch(code):
+            _fci_err(errors, n, "mf.fci_bad_code", code)
+        elif code in seen:
+            _fci_err(errors, n, "mf.fci_dup_code", code)
+        elif code in have and kind in ("symptom", "cause") and have[code]["kind"] != kind:
+            _fci_err(errors, n, "mf.fci_kind_change", code)
+        seen.add(code)
+        if kind in ("symptom", "cause") and grp not in (ISSUE_CATEGORIES if kind == "symptom" else ROOT_CAUSES):
+            _fci_err(errors, n, "mf.fci_bad_group", grp)
+        if not cell("name_en"):
+            _fci_err(errors, n, "mf.fci_no_name")
+        act = cell("active").lower()
+        if act not in _YES and act not in _NO:
+            _fci_err(errors, n, "mf.fci_bad_active", act)
+        term = cell("terminal_fault")
+        if term and (not _TERM.fullmatch(term) or kind != "symptom"):
+            _fci_err(errors, n, "mf.fci_bad_terminal", term)
+        if len(errors) > bad:
+            continue
+        if has_term:
+            term = str(int(term)) if term else None
+            if term:
+                terms[code] = term
+            else:
+                terms.pop(code, None)
+        parsed.append((n, {"code": code, "kind": kind, "grp": grp, "name_en": cell("name_en")[:80],
+                           "name_ar": cell("name_ar")[:80] or None, "name_tr": cell("name_tr")[:80] or None,
+                           "is_active": 0 if act in _NO else 1,
+                           "ext_key": term if has_term else (have[code]["ext_key"] if code in have else None)}))
+        for h, k in (("name_ar", "name_ar"), ("name_tr", "name_tr"), ("active", "is_active")):
+            if h not in col and code in have:   # a column left out of the file keeps what is saved
+                parsed[-1][1][k] = have[code][k]
+    owners = {}
+    for c, t in terms.items():
+        owners.setdefault(t, []).append(c)
+    for n, p in parsed:
+        if p["ext_key"] and len(owners.get(p["ext_key"], ())) > 1:
+            _fci_err(errors, n, "mf.fci_dup_terminal", p["ext_key"])
+    if errors:
+        return None, errors
+    added = updated = same = 0
+    keys = ("grp", "name_en", "name_ar", "name_tr", "is_active", "ext_key")
+    for _n, p in parsed:
+        old = have.get(p["code"])
+        if old is None:
+            conn.execute("INSERT INTO mnt_fault_codes (code,kind,grp,name_en,name_ar,name_tr,sort,is_active,"
+                         "ext_key,created_at) VALUES (?,?,?,?,?,?,100,?,?,?)",
+                         (p["code"], p["kind"], p["grp"], p["name_en"], p["name_ar"], p["name_tr"],
+                          p["is_active"], p["ext_key"], _now()))
+            added += 1
+        elif any((old[k] if old[k] != "" else None) != p[k] for k in keys):
+            conn.execute("UPDATE mnt_fault_codes SET grp=?, name_en=?, name_ar=?, name_tr=?, is_active=?, "
+                         "ext_key=? WHERE id=?", tuple(p[k] for k in keys) + (old["id"],))
+            updated += 1
+        else:
+            same += 1
+    summary = {"added": added, "updated": updated, "same": same}
+    svc.audit(conn, user, "fault_code_import", "fault_code", 0, None,
+              "+%d ~%d =%d" % (added, updated, same), ip=ip)
+    conn.commit()
+    return summary, []
+
+
+_AR = re.compile(r"[؀-ۿ]")
+
+
+def _title(desc):
+    """A ticket description -> its short 'title': first line, before ' - ' / ' (TC Terminal'."""
+    lines = (desc or "").strip().splitlines()
+    t = (lines[0] if lines else "").split(" (TC Terminal", 1)[0].split(" - ", 1)[0]
+    return re.sub(r"\s+", " ", t).strip(" .,:;-")[:60]
+
+
+def history_titles(conn, limit=12, scan=5000):
+    """Most frequent titles of tickets with no fault code yet, each with a suggested new code.
+    shortcut: reads only the newest `scan` tickets; enough to show habits, not an all-time count."""
+    have = conn.execute("SELECT code, name_en, name_ar, name_tr FROM mnt_fault_codes").fetchall()
+    codes = {r["code"] for r in have}
+    known = {(r[k] or "").strip().lower() for r in have for k in ("name_en", "name_ar", "name_tr")}
+    counts = {}
+    for r in conn.execute("SELECT issue_category, description FROM mnt_tickets WHERE fault_code_id IS NULL "
+                          "AND is_active=1 ORDER BY id DESC LIMIT ?", (int(scan),)).fetchall():
+        title = _title(r["description"])
+        if len(title) < 3 or title.lower() in known:
+            continue
+        cat = r["issue_category"] if r["issue_category"] in ISSUE_CATEGORIES else "other"
+        d = counts.setdefault((cat, title.lower()), {"category": cat, "title": title, "n": 0})
+        d["n"] += 1
+    out = sorted(counts.values(), key=lambda d: (-d["n"], d["title"].lower()))[:limit]
+    for d in out:
+        ar = bool(_AR.search(d["title"]))
+        slug = "" if ar else re.sub(r"[^a-z0-9]+", "_", d["title"].lower()).strip("_")[:40]
+        d.update(code=slug if _FC_CODE.fullmatch(slug) and slug not in codes else "",
+                 name_en="" if ar else d["title"], name_ar=d["title"] if ar else "")
+    return out
