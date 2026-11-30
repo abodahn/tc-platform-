@@ -85,6 +85,7 @@
   "acc.link.have_account": "Zaten bir hesabınız var mı? Giriş yapın",
   "acc.link.resend": "Doğrulamayı yeniden gönder",
   "acc.login.locked": "Bu hesap geçici olarak kilitlendi. Daha sonra tekrar deneyin veya şifrenizi sıfırlayın.",
+  "acc.login.locked_tries": "Çok fazla hatalı şifre girildi. Bu hesap 15 dakika kilitlendi. Sonra tekrar deneyin, şifrenizi sıfırlayın ya da bir yöneticiden kilidi açmasını isteyin.",
   "acc.login.pending_approval": "Hesabınız yönetici onayını bekliyor. Etkinleştiğinde size e-posta gönderilecektir.",
   "acc.login.rejected": "Bu hesap etkin değil. Lütfen BT Destek ile iletişime geçin.",
   "acc.login.suspended": "Bu hesap askıya alındı. Lütfen BT Destek ile iletişime geçin.",

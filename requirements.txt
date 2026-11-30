@@ -2,9 +2,9 @@
 # Core runtime dependencies (Windows Server friendly, no compiler needed)
 
 Flask==3.0.3
-requests==2.32.3
+requests==2.32.4
 python-dotenv==1.0.1
-Werkzeug==3.0.3
+Werkzeug==3.0.6
 openpyxl==3.1.5           # .xlsx import/template (pure-python)
 xlrd==2.0.2               # .xls (legacy OLE2) — the ERP item master exports this
                           # format and openpyxl CANNOT read it. xlrd 2.x is

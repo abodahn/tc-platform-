@@ -85,6 +85,7 @@
   "acc.link.have_account": "Already have an account? Sign in",
   "acc.link.resend": "Resend verification",
   "acc.login.locked": "This account is temporarily locked. Try again later or reset your password.",
+  "acc.login.locked_tries": "Too many wrong passwords. This account is locked for 15 minutes. Try again then, reset your password, or ask an admin to unlock it.",
   "acc.login.pending_approval": "Your account is awaiting administrator approval. You’ll be emailed when it’s active.",
   "acc.login.rejected": "This account isn’t active. Please contact IT Support.",
   "acc.login.suspended": "This account is suspended. Please contact IT Support.",
