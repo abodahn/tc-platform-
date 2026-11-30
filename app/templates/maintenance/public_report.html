@@ -63,6 +63,13 @@
   .pr-big .e { font-size: 50px; line-height: 1; }
   .pr-big.bad { border-color: var(--crit); background: var(--crit-bg); color: var(--crit); }
   .pr-big.good { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); }
+  .pr-big.ok { border-color: var(--ok); background: var(--ok-bg); color: var(--ok); width: 100%; }
+  .pr-sheet > summary { list-style: none; }
+  .pr-sheet > summary::-webkit-details-marker { display: none; }
+  .pr-sheet[open] > summary { min-height: 64px; }
+  .pr-sheet .pr-form { margin-top: 12px; }
+  .pr-staff { display: flex; align-items: center; justify-content: center; min-height: 48px; margin-top: 8px;
+              color: var(--muted); font-size: 14px; font-weight: 700; }
   .pr-field { display: flex; flex-direction: column; gap: 6px; font-weight: 700; font-size: 14px; }
   .pr-field input { min-height: 48px; font: inherit; font-size: 16px; padding: 8px 12px; border: 1px solid var(--line);
                     border-radius: 10px; background: var(--panel); color: var(--ink); width: 100%; }
@@ -102,17 +109,38 @@
     <a class="pr-btn primary" href="{{ login }}">{{ tx('mf.pub_signin') }}</a>
   {% else %}
     {% if done %}
-    {% set look = {'new': ('ok', '✅'), 'again': ('ok', '📣'), 'wait': ('warn', '⏳'), 'busy': ('bad', '✋'), 'err': ('bad', '⚠️'), 'off': ('bad', '⚠️')}[done] %}
+    {% set look = {'new': ('ok', '✅'), 'again': ('ok', '📣'), 'wait': ('warn', '⏳'), 'busy': ('bad', '✋'), 'err': ('bad', '⚠️'), 'off': ('bad', '⚠️'),
+                   'tested': ('ok', '✅'), 'back': ('ok', '↩️'), 'reason': ('warn', '✍️')}[done] %}
     <div class="pr-msg {{ look[0] }}" role="status"><span class="e" aria-hidden="true">{{ look[1] }}</span><span>{{ tx('mf.pub_done_' ~ ('err' if done == 'off' else done)) }}</span></div>
     {% endif %}
 
-    {% if stage %}
+    {% if stage == 'tested' %}
+    <div class="pr-msg ok"><span class="e" aria-hidden="true">✅</span><span>{{ tx('mf.pub_fixed') }}{% if fixed_at %} · <bdi>{{ fixed_at|lt(16) }}</bdi>{% endif %}</span></div>
+    {% endif %}
+    {% if stage and stage != 'tested' %}
       {% set at = stages.index(stage) %}
       <ol class="pr-tl" aria-label="{{ tx('mf.timeline') }}">
         {% for k in stages %}<li class="{{ 'done' if loop.index0 < at else ('now' if loop.index0 == at else '') }}"{% if loop.index0 == at %} aria-current="step"{% endif %}>{{ tx('mf.stage_' ~ k) }}</li>{% endfor %}
       </ol>
       <div class="pr-msg"><span class="e" aria-hidden="true">{{ ['📣','🔧','🔩','🧪'][at] }}</span><span>{{ tx('mf.wait_' ~ stage) }}</span></div>
-      {% if done not in ('new', 'again', 'wait', 'busy') %}
+      {% if stage == 'done' %}
+        {% if done not in ('tested', 'back') %}
+        <div class="pr-prompt">{{ tx('mf.try_it') }}</div>
+        <form method="post" action="{{ url_for('maintenance.public_handback', token=token) }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="lang" value="{{ lang }}"><input type="hidden" name="ok" value="1">
+          <button class="pr-big ok" type="submit"><span class="e" aria-hidden="true">✅</span>{{ tx('mf.works_fine') }}</button>
+        </form>
+        <details class="pr-sheet"{% if done == 'reason' %} open{% endif %}>
+          <summary class="pr-big bad"><span class="e" aria-hidden="true">❌</span>{{ tx('mf.still_bad') }}</summary>
+          <form class="pr-form" method="post" action="{{ url_for('maintenance.public_handback', token=token) }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="lang" value="{{ lang }}"><input type="hidden" name="ok" value="0">
+            <label class="pr-field">{{ tx('mf.what_wrong') }}
+              <input type="text" name="reason" maxlength="300" required></label>
+            <button class="pr-btn primary" type="submit"><span aria-hidden="true">↩️</span>{{ tx('mf.send_back') }}</button>
+          </form>
+        </details>
+        {% endif %}
+      {% elif done not in ('new', 'again', 'wait', 'busy') %}
       <form method="post" action="{{ url_for('maintenance.public_report_post', token=token) }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="lang" value="{{ lang }}">
         <button class="pr-btn" type="submit"><span aria-hidden="true">📣</span>{{ tx('mf.pub_tell_again') }}</button>
@@ -160,6 +188,7 @@
         </div>
       </form>
     {% endif %}
+    <a class="pr-staff" href="{{ login }}"><span aria-hidden="true">🔧</span>&nbsp;{{ tx('mf.pub_staff') }}</a>
   {% endif %}
 </main>
 <script>

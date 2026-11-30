@@ -659,10 +659,16 @@ with app.app_context():
             ck("QR encodes <url_root>/maintenance/q/<secret token>",
                tok and seen and seen[-1] == "http://localhost/maintenance/q/" + tok, seen[-1:])
             old = getattr(config.Config, "PUBLIC_URL", "")
+            config.Config.PUBLIC_URL = "https://localhost/"
+            cv.get("/maintenance/qr/machine/%d.png" % MR)
+            ck("QR uses PUBLIC_URL when set and this copy is that host",
+               seen[-1] == "https://localhost/maintenance/q/" + tok, seen[-1:])
             config.Config.PUBLIC_URL = "https://portal.example.test/"
             cv.get("/maintenance/qr/machine/%d.png" % MR)
             config.Config.PUBLIC_URL = old
-            ck("QR uses PUBLIC_URL when set", seen[-1] == "https://portal.example.test/maintenance/q/" + tok, seen[-1:])
+            # the token lives in this copy's database: another host would answer 404
+            ck("QR printed on another copy points back at it",
+               seen[-1] == "http://localhost/maintenance/q/" + tok, seen[-1:])
             ck("spare QR unchanged (spare profile)",
                cv.get("/maintenance/qr/spare/%d.png" % SP2).status_code == 200 and "/maintenance/spares/" in seen[-1])
             ck("QR of an unknown machine -> 404", cv.get("/maintenance/qr/machine/999999.png").status_code == 404)

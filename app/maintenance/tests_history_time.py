@@ -10,7 +10,9 @@ Run:  python -m app.maintenance.tests_history_time
   2. no double counting: a ticket with BOTH labour rows and repair timestamps counts only
      the labour; a movement with ticket + machine counts once.
   3. manual time on the machine screen: managers only (worker / technician 403), inputs
-     checked server-side, minutes land in labour_min and tech_time, only the adder deletes.
+     checked server-side, minutes land in labour_min and tech_time, only the adder deletes;
+     its labour cost is charged exactly once (typed after a finish: at once; before: by the
+     finish) and reversed on delete; closed tickets refuse new time.
   4. insights page + CSV show the history note, the old-category mark and the estimate.
   5. every new mf.* key in en/ar/tr, Arabic script, files CRLF.
 All names and data are made up.
@@ -257,6 +259,38 @@ with app.app_context():
     r = cm.post("/maintenance/m/HX-001/time", headers=FETCH,
                 data={"_csrf": cm.tok, "ticket_id": T4, "action": "delete", "labour_id": tap})
     ck("a screen-tap session cannot be deleted here", r.status_code == 404 and one("SELECT id FROM mnt_labour WHERE id=?", (tap,)))
+
+    x("INSERT INTO mnt_settings (key,value) VALUES ('labour_rate_per_hour','60')")   # 1 per minute
+    now_ = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+    def cost(tid):
+        return one("SELECT COALESCE(cost,0) c FROM mnt_tickets WHERE id=?", (tid,))["c"]
+
+    def add(tid, mins):
+        return ms.add_manual_time(tid, TECH["id"], mins, today, "", MGR)
+
+    TT = ticket(M2, status="testing", start=now_, done=now_)
+    lid, err = add(TT, 120)
+    ck("time typed while testing: cost posted at once", lid and cost(TT) == 120, (err, cost(TT)))
+    TR = ticket(M2, status="repair", start=now_, done=now_)
+    lid2, err = add(TR, 45)
+    ck("time typed for today on a second repair round (before the last finish): cost posted at once",
+       lid2 and cost(TR) == 45, (err, cost(TR)))
+    cause = one("SELECT id FROM mnt_fault_codes WHERE kind='cause' ORDER BY id")["id"]
+    ok, err = ms.finish_work(TR, cause, True, "", TECH)
+    ck("... and the next finish does not charge it again", ok and cost(TR) == 45, (err, cost(TR)))
+    ok, err = ms.delete_manual_time(lid, TT, MGR)
+    ck("deleting time whose cost was posted reverses it", ok and cost(TT) == 0, (err, cost(TT)))
+    TF = ticket(M2, status="repair", start=now_)
+    lid3, err = add(TF, 30)
+    ck("time typed before the first finish: no cost yet", lid3 and cost(TF) == 0, (err, cost(TF)))
+    ok, err = ms.finish_work(TF, cause, True, "", TECH)
+    ck("... the finish charges it once", ok and cost(TF) == 30, (err, cost(TF)))
+    ok, err = ms.delete_manual_time(lid3, TF, MGR)
+    ck("... deleting it after the finish reverses it", ok and cost(TF) == 0, (err, cost(TF)))
+    TC = ticket(M2, status="closed")
+    ck("closed ticket: no new time", add(TC, 10) == (None, "wrong_status"))
+    x("DELETE FROM mnt_settings WHERE key='labour_rate_per_hour'")
 
     print("\n(4) insights page + CSV")
     html = cm.get("/maintenance/insights?tab=faults").get_data(as_text=True)

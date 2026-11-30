@@ -7,7 +7,9 @@ machine in the URL, and answers JSON (fetch) or flash + redirect (plain form).
 """
 import csv
 import io
+import os
 import re
+from urllib.parse import urlparse
 from functools import lru_cache
 
 from flask import abort, jsonify, redirect, render_template, request, url_for, Response
@@ -548,6 +550,7 @@ def labels():
         conn.close()
     return render_template("maintenance/labels.html", rows=rows[:LABEL_CAP], more=len(rows) > LABEL_CAP,
                            cap=LABEL_CAP, f=f, opts=opts, filtered=any(f.values()), public_on=public_on, tx=_tr(),
+                           public_url="" if sticker_here() else _public_url(),
                            can_admin=_can("maint_admin"), can_rotate=_can("maint_manage") or _can("maint_admin"),
                            active="maint_labels")
 
@@ -592,7 +595,20 @@ def labels_new_code(mid):
 # account). The token is secret (secrets.token_urlsafe), the page shows the machine and
 # its open ticket's stage only, CSRF still applies, ms.public_report throttles.
 # --------------------------------------------------------------------------
-_PUB_DONE = ("new", "again", "wait", "busy", "off", "err")
+_PUB_DONE = ("new", "again", "wait", "busy", "off", "err", "tested", "back", "reason")
+
+
+def _public_url():
+    from config import Config
+    return (getattr(Config, "PUBLIC_URL", "") or "").strip().rstrip("/")
+
+
+def sticker_here():
+    """True when this copy IS the PUBLIC_URL host (or none is set). The sticker token lives in
+    this database only, so the LAN copy and the cloud copy each mint their own: a sticker
+    printed on a copy that is not PUBLIC_URL must point back at that copy."""
+    pub = _public_url()
+    return not pub or urlparse(pub).netloc.lower() == request.host.lower()
 
 
 def _pub_lang(v):
@@ -604,10 +620,14 @@ def _public_on(conn):
 
 
 def _client_ip():
-    # shortcut: the LAST X-Forwarded-For hop is the one our own proxy added; a host with no
-    # proxy lets a client forge it (the per-machine 2-minute limit still holds)
-    xff = request.headers.get("X-Forwarded-For", "")
-    return (xff.split(",")[-1].strip() if xff else request.remote_addr) or ""
+    # TC_PROXY_HOPS = proxies in front that append to X-Forwarded-For (cloud: 1, the default;
+    # on-prem with no proxy: 0, else a client could forge the header). Same rule as ProxyFix.
+    try:
+        hops = max(0, int(os.environ.get("TC_PROXY_HOPS", "1")))
+    except ValueError:
+        hops = 1
+    xff = [h.strip() for h in request.headers.get("X-Forwarded-For", "").split(",") if h.strip()]
+    return ((xff[-hops] if 0 < hops <= len(xff) else request.remote_addr) or "")[:64]
 
 
 @bp.route("/q/<token>")
@@ -621,13 +641,15 @@ def public_report(token):
             return redirect(url_for("maintenance.machine_screen", key=m["code"]))
         on = _public_on(conn)
         lang = _pub_lang(request.args.get("lang"))
-        stage = ms.public_stage(conn, m["id"]) if on else None
-        tiles = _tiles(ms.fault_codes(conn, "symptom", lang)) if on and not stage else []
+        stage, fixed_at = ms.public_stage(conn, m["id"]) if on else (None, None)
+        # tried OK: say so, and still let a NEW fault be reported
+        tiles = _tiles(ms.fault_codes(conn, "symptom", lang)) if on and stage in (None, "tested") else []
     finally:
         conn.close()
     done = request.args.get("done")
     return render_template(
-        "maintenance/public_report.html", m=m, token=token, on=on, stage=stage, tiles=tiles, lang=lang,
+        "maintenance/public_report.html", m=m, token=token, on=on, stage=stage, fixed_at=fixed_at,
+        tiles=tiles, lang=lang,
         tx=_tr(lang), stages=ms.STAGES[:4], done=done if done in _PUB_DONE else None,
         emoji=_emoji(m["type"]),
         login=url_for("auth.login", next=url_for("maintenance.machine_screen", key=m["code"])))
@@ -649,5 +671,23 @@ def public_report_post(token):
     if on:
         _tid, res = ms.public_report(m["id"], f.get("fault_code_id"), f.get("stopped") == "1",
                                      f.get("reporter"), f.get("note"), _client_ip(), lang)
+    return redirect(url_for("maintenance.public_report", token=token, lang=lang,
+                            done=res if res in _PUB_DONE else "err"))
+
+
+@bp.route("/q/<token>/handback", methods=["POST"])
+def public_handback(token):
+    """The worker who reported it tries the machine: works -> resolved, still bad -> repair."""
+    f = request.form
+    lang = _pub_lang(f.get("lang"))
+    conn = get_db()
+    try:
+        m = ms.machine_by_token(conn, token)
+        if not m:
+            abort(404)
+        on = _public_on(conn)
+    finally:
+        conn.close()
+    res = ms.public_handback(m["id"], f.get("ok") == "1", f.get("reason"), _client_ip(), lang) if on else "off"
     return redirect(url_for("maintenance.public_report", token=token, lang=lang,
                             done=res if res in _PUB_DONE else "err"))

@@ -2422,8 +2422,11 @@ def qr(kind, eid):
         abort(503)
     if kind == "machine":
         # the secret sticker token on the public host: anyone can report a fault without
-        # signing in (/q/<token>); old stickers with /m/<code> keep working (login)
+        # signing in (/q/<token>); old stickers with /m/<code> keep working (login).
+        # The token lives in THIS database, so printed from another copy (LAN vs cloud)
+        # the sticker points back at this copy; labels.html tells them where to print.
         from app.maintenance.machine_screen import ensure_qr_token
+        from app.routes.maintenance_machine import sticker_here
         conn = _db()
         try:
             tok = ensure_qr_token(conn, eid)
@@ -2431,7 +2434,8 @@ def qr(kind, eid):
             conn.close()
         if not tok:
             abort(404)
-        base = (getattr(Config, "PUBLIC_URL", "") or request.url_root).rstrip("/")
+        base = ((getattr(Config, "PUBLIC_URL", "") or "").strip() if sticker_here() else "") or request.url_root
+        base = base.rstrip("/")
         target = base + url_for("maintenance.public_report", token=tok)
     elif kind == "spare":
         target = url_for("maintenance.spare_profile", sid=eid, _external=True)

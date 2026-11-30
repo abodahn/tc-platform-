@@ -101,12 +101,15 @@ def _open_sessions(conn, ticket_id=None, user_id=None):
     return conn.execute(sql + " ORDER BY id", tuple(args)).fetchall()
 
 
-def _labour_total(conn, ticket_id, since=None):
-    """Hands-on minutes on a ticket; with since, only sessions started at/after it."""
+def _labour_total(conn, ticket_id, since=None, unpaid=False):
+    """Hands-on minutes on a ticket; with since, only sessions started at/after it;
+    unpaid: without manual entries whose cost was already posted when they were typed."""
     sql, args = "SELECT COALESCE(SUM(minutes),0) n FROM mnt_labour WHERE ticket_id=?", [ticket_id]
     if since:
         sql += " AND started_at >= ?"
         args.append(since)
+    if unpaid:
+        sql += " AND COALESCE(end_reason,'')<>'manual_paid'"
     return conn.execute(sql, tuple(args)).fetchone()["n"] or 0
 
 
@@ -276,6 +279,27 @@ def report_fault(machine_id, fault_code_id, stopped, note, files, user, ip=None,
 # --------------------------------------------------------------------------
 QR_USER = "qr_public"
 _TOKEN_OK = re.compile(r"[A-Za-z0-9_-]{8,40}")
+# per IP per 10 min: every phone on the factory Wi-Fi shares ONE public address, so this is
+# only a ceiling against a script; the per-machine 2-minute limit is the real flood guard
+QR_IP_MAX = 30
+
+
+def _qr_user(lang):
+    return {"id": None, "username": QR_USER, "full_name": "QR", "role": "", "lang_pref": lang}
+
+
+def _qr_throttle(conn, machine_id, ip):
+    """'wait' (this machine, < 2 min) | 'busy' (this ip, QR_IP_MAX in 10 min) | None. Counts
+    mnt_audit 'qr_report' rows (one per accepted sticker action)."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    recent = "SELECT COUNT(*) n FROM mnt_audit WHERE action='qr_report' AND created_at>=? AND "
+    if conn.execute(recent + "entity_type='machine' AND entity_id=?",
+                    ((now - timedelta(minutes=2)).strftime(_TS), machine_id)).fetchone()["n"]:
+        return "wait"
+    if ip and conn.execute(recent + "ip=?", ((now - timedelta(minutes=10)).strftime(_TS), ip)
+                           ).fetchone()["n"] >= QR_IP_MAX:
+        return "busy"
+    return None
 
 
 def ensure_qr_token(conn, machine_id):
@@ -318,24 +342,46 @@ def open_ticket(conn, machine_id):
 
 
 def public_stage(conn, machine_id):
-    """The open ticket's stage only (reported / working / parts / done=testing), else None."""
-    t = open_ticket(conn, machine_id)
+    """-> (stage, fixed_at): the screen ticket's stage only (reported / working / parts /
+    done=testing / tested=resolved, with when it was tried OK), else (None, None)."""
+    t = screen_ticket(conn, machine_id)
     if not t:
-        return None
-    st = min(_STAGE_OF.get(t["status"], 0), 3)
+        return None, None
+    st = min(_STAGE_OF.get(t["status"], 0), 4)
     if st == 0 and _open_sessions(conn, ticket_id=t["id"]):
         st = 1
-    return STAGES[st]
+    return STAGES[st], t["testing_done_at"] if st == 4 else None
+
+
+def _tell_again(tid, user, body):
+    """'Still waiting? Tell them again': a comment AND a bell to the assigned technician
+    (every technician when nobody is assigned), like a failed test."""
+    svc.add_comment(tid, user, body)
+    conn = get_db()
+    try:
+        t = _ticket(conn, tid)
+        title = "Reported again from QR"
+        msg = ("%s (%s): reported again from the machine sticker - the machine is stopped"
+               if t["production_stopped"] else "%s (%s): reported again from the machine sticker")
+        args, link = (t["ticket_no"], t["machine_code"] or ""), f"/maintenance/tickets/{tid}"
+        who = svc._usernames_for(conn, [t["assigned_to"]])
+        svc.notify(conn, "maintenance_technician", title, msg % args, "ticket", tid,
+                   "critical" if t["production_stopped"] else "warning", link, bell=not who)
+        svc._notify_people(conn, who, title, msg, link, args=args)
+        conn.commit()
+        svc._flush_notes(conn)
+    finally:
+        conn.close()
+    return tid, "again"
 
 
 def public_report(machine_id, fault_code_id, stopped, reporter, note, ip, lang="ar"):
     """Anonymous report from the sticker. -> (ticket_id, result): 'new' | 'again' (open ticket:
-    a comment, no duplicate) | 'wait' (this machine, < 2 min) | 'busy' (this ip, 5 in 10 min) |
-    an error key. Throttles count mnt_audit 'qr_report' rows (one per accepted attempt)."""
+    a comment + a bell, no duplicate) | 'wait' / 'busy' (_qr_throttle) | an error key."""
     reporter = " ".join(str(reporter or "").split())[:60]     # no newlines / control runs
     note = (note or "").strip()[:300]
-    user = {"id": None, "username": QR_USER, "full_name": "QR", "role": "", "lang_pref": lang}
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    ip = (ip or "")[:64]
+    user = _qr_user(lang)
     conn = get_db()
     try:
         m = conn.execute("SELECT id FROM mnt_machines WHERE id=? AND is_active=1",
@@ -343,13 +389,8 @@ def public_report(machine_id, fault_code_id, stopped, reporter, note, ip, lang="
         if not m:
             return None, "machine_not_found"
         mid = m["id"]
-        recent = "SELECT COUNT(*) n FROM mnt_audit WHERE action='qr_report' AND created_at>=? AND "
-        if conn.execute(recent + "entity_type='machine' AND entity_id=?",
-                        ((now - timedelta(minutes=2)).strftime(_TS), mid)).fetchone()["n"]:
-            return None, "wait"
-        if ip and conn.execute(recent + "ip=?", ((now - timedelta(minutes=10)).strftime(_TS), ip)
-                               ).fetchone()["n"] >= 5:
-            return None, "busy"
+        if (held := _qr_throttle(conn, mid, ip)):
+            return None, held
         t = open_ticket(conn, mid)
         if not t and not _code(conn, fault_code_id, "symptom"):
             return None, "bad_fault_code"
@@ -359,8 +400,7 @@ def public_report(machine_id, fault_code_id, stopped, reporter, note, ip, lang="
         conn.close()
 
     def again(tid):
-        svc.add_comment(tid, user, "reported again from QR" + "".join(" - " + s for s in (reporter, note) if s))
-        return tid, "again"
+        return _tell_again(tid, user, "reported again from QR" + "".join(" - " + s for s in (reporter, note) if s))
 
     if t:
         return again(t["id"])
@@ -374,6 +414,31 @@ def public_report(machine_id, fault_code_id, stopped, reporter, note, ip, lang="
             conn.close()
         return again(t["id"]) if t else (None, "generic")
     return (tid, "new") if not err else (None, err)
+
+
+def public_handback(machine_id, ok, reason, ip, lang="ar"):
+    """The worker tries the machine from the sticker (no account): hand_back as the QR user.
+    -> 'tested' | 'back' | 'reason' (not ok, no reason) | 'wait' / 'busy' | an error key."""
+    reason = (reason or "").strip()[:300]
+    ip = (ip or "")[:64]
+    user = _qr_user(lang)
+    conn = get_db()
+    try:
+        m = conn.execute("SELECT id FROM mnt_machines WHERE id=? AND is_active=1",
+                         (_as_ticket_id(machine_id),)).fetchone()
+        t = open_ticket(conn, m["id"]) if m else None
+        if not t or t["status"] != "testing":
+            return "wrong_status"
+        if not ok and not reason:
+            return "reason"          # before the throttle: a missed reason must not lock 2 minutes
+        if (held := _qr_throttle(conn, m["id"], ip)):
+            return held
+        svc.audit(conn, user, "qr_report", "machine", m["id"], None, "handback", ip=ip)
+        conn.commit()
+    finally:
+        conn.close()
+    done, err = hand_back(t["id"], ok, reason, user, ip)
+    return ("tested" if ok else "back") if done else (err or "generic")
 
 
 def start_work(ticket_id, user, ip=None):
@@ -510,7 +575,7 @@ def finish_work(ticket_id, cause_code_id, running, note, user, ip=None):
         labour = _labour_total(conn, tid)
         # repair_proof adds labour cost on every finish: charge only this cycle's sessions
         # (started after the previous finish), never the earlier rounds again
-        fresh = _labour_total(conn, tid, since=t["repair_done_at"])
+        fresh = _labour_total(conn, tid, since=t["repair_done_at"], unpaid=True)
         conn.execute("UPDATE mnt_tickets SET cause_code_id=?, labour_min=? WHERE id=?",
                      (cause["id"], labour, tid))
         conn.commit()
@@ -768,6 +833,23 @@ def technicians(conn):
             if "maint_technician" in user_permissions(dict(r))]
 
 
+def _post_labour_cost(conn, ticket_id, minutes, user, ip):
+    """Labour cost straight onto the ticket (minutes < 0 reverses), as repair_proof does."""
+    rate = svc.wf.num(conn, "labour_rate_per_hour")
+    if rate > 0 and minutes:
+        conn.execute("UPDATE mnt_tickets SET cost=COALESCE(cost,0)+? WHERE id=?",
+                     (round(minutes / 60.0 * rate, 2), ticket_id))
+        svc.audit(conn, user, "labour_cost", "ticket", ticket_id, None,
+                  f"{minutes / 60.0:.2f}h x {rate} (manual)", ip=ip)
+
+
+def _charged_at_finish(t, started_at):
+    """finish_work charges sessions started at/after the last finish, while the ticket can
+    still be finished; any other manual entry gets its cost posted when it is typed."""
+    return (t["status"] in OPEN_TICKET_STATUSES and t["status"] != "testing"
+            and started_at >= (t["repair_done_at"] or ""))
+
+
 def manual_entries(conn, ticket_id):
     return [dict(r) for r in conn.execute(
         "SELECT l.id, l.user_id, l.username, l.started_at, l.minutes, l.note, l.added_by, u.full_name "
@@ -799,15 +881,20 @@ def add_manual_time(ticket_id, tech_id, minutes, day, note, user, ip=None):
         t = _ticket(conn, tid)
         if not t or not t["is_active"]:
             return None, "ticket_not_found"
+        if t["status"] not in SCREEN_STATUSES:
+            return None, "wrong_status"
         tech = next((x for x in technicians(conn) if x["id"] == _as_ticket_id(tech_id)), None)
         if not tech:
             return None, "bad_technician"
         start = d.strftime(_TS)
+        paid = not _charged_at_finish(t, start)
         cur = conn.execute(
             "INSERT INTO mnt_labour (ticket_id,user_id,username,started_at,ended_at,minutes,end_reason,"
-            "source,note,added_by,created_at) VALUES (?,?,?,?,?,?,'manual','manual',?,?,?)",
+            "source,note,added_by,created_at) VALUES (?,?,?,?,?,?,?,'manual',?,?,?)",
             (tid, tech["id"], tech["username"], start, (d + timedelta(minutes=mins)).strftime(_TS), mins,
-             (note or "").strip()[:300] or None, user["id"], _now()))
+             "manual_paid" if paid else "manual", (note or "").strip()[:300] or None, user["id"], _now()))
+        if paid:
+            _post_labour_cost(conn, tid, mins, user, ip)
         conn.execute("UPDATE mnt_tickets SET labour_min=? WHERE id=?", (_labour_total(conn, tid), tid))
         svc.audit(conn, user, "labour_manual_add", "ticket", tid, None,
                   "%s %d min %s" % (tech["username"], mins, d.strftime("%Y-%m-%d")), ip=ip)
@@ -827,6 +914,11 @@ def delete_manual_time(labour_id, ticket_id, user, ip=None):
             return False, "not_found"
         if r["added_by"] != (user or {}).get("id"):
             return False, "not_yours"
+        t = _ticket(conn, r["ticket_id"])
+        # its cost was posted when typed, or by the first finish after it was typed
+        # shortcut: reversed at today's rate; if the rate changed since, the difference stays
+        if r["end_reason"] == "manual_paid" or (t["repair_done_at"] or "") >= (r["created_at"] or "~"):
+            _post_labour_cost(conn, r["ticket_id"], -(r["minutes"] or 0), user, ip)
         conn.execute("DELETE FROM mnt_labour WHERE id=?", (r["id"],))
         conn.execute("UPDATE mnt_tickets SET labour_min=? WHERE id=?",
                      (_labour_total(conn, r["ticket_id"]), r["ticket_id"]))

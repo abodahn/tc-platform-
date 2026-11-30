@@ -15,6 +15,9 @@ Run:  python -m app.maintenance.tests_public_qr
   7. no technician name / cost / history on the public page; XSS in the name escaped.
   8. signed-in user -> redirected to /maintenance/m/<code>; new sticker code kills the old URL.
   9. labels: sticker line, admin-only toggle; every new mf.* key in en/ar/tr, files CRLF.
+ 10. review fixes: client IP by TC_PROXY_HOPS (capped 64 chars), a shared factory NAT is not
+     blocked at 5, 'tell them again' rings the technician, 'fixed' shown after the test,
+     the worker tries the machine from the sticker, staff sign-in link, sticker host.
 """
 import os
 import re
@@ -235,7 +238,13 @@ with app.app_context():
     for i in range(6):
         mid = machine("PQ-1%02d" % i)
         res.append(done(report(B, token(mid), {"fault_code_id": fc("elec_power"), "stopped": "0"})))
-    ck("5 per IP per 10 min, the 6th -> busy", res == ["new"] * 5 + ["busy"], res)
+    ck("6 phones behind one factory IP within 10 min -> all reported", res == ["new"] * 6, res)
+    for i in range(ms.QR_IP_MAX - 6):     # the rest of the per-IP ceiling, as audit rows
+        x("INSERT INTO mnt_audit (username,action,entity_type,entity_id,ip,created_at) "
+          "VALUES ('qr_public','qr_report','machine',?,?,?)", (900000 + i, "10.0.0.99", ago(1)))
+    mid = machine("PQ-199")
+    r = report(B, token(mid), {"fault_code_id": fc("elec_power"), "stopped": "0"})
+    ck("QR_IP_MAX per IP per 10 min, then -> busy", ms.QR_IP_MAX >= 30 and done(r) == "busy", done(r))
     ck("the busy one made no ticket", not tickets(mid))
     r = report(anon("10.0.0.7"), token(mid), {"fault_code_id": fc("elec_power"), "stopped": "0"})
     ck("another IP still can", done(r) == "new", done(r))
@@ -314,6 +323,116 @@ with app.app_context():
        "/labels/public-qr" in client(ADMIN).get("/maintenance/labels").get_data(as_text=True)
        and "/labels/public-qr" not in cv.get("/maintenance/labels").get_data(as_text=True))
 
+    print("\n(10) review fixes")
+    free_throttle()
+    M4 = machine("PQ-004")
+    t4 = token(M4)
+    xff = {"X-Forwarded-For": "1.2.3.4, 203.0.113.9"}
+    A.post("/maintenance/q/%s/report" % t4, headers=xff, environ_base={"REMOTE_ADDR": "10.9.9.9"},
+           data={"_csrf": A.tok, "fault_code_id": fc("sew_needle"), "stopped": "1", "lang": "en"})
+    ck("default TC_PROXY_HOPS=1: the hop our proxy added",
+       one("SELECT ip FROM mnt_audit WHERE action='qr_report' AND entity_id=? ORDER BY id DESC", (M4,))["ip"]
+       == "203.0.113.9")
+    free_throttle()
+    os.environ["TC_PROXY_HOPS"] = "0"
+    try:
+        A.post("/maintenance/q/%s/report" % t4, headers=xff, environ_base={"REMOTE_ADDR": "10.9.9.9"},
+               data={"_csrf": A.tok, "lang": "en"})
+        ck("TC_PROXY_HOPS=0 (no proxy): a forged header is ignored",
+           one("SELECT ip FROM mnt_audit WHERE action='qr_report' AND entity_id=? ORDER BY id DESC", (M4,))["ip"]
+           == "10.9.9.9")
+    finally:
+        os.environ.pop("TC_PROXY_HOPS", None)
+    free_throttle()
+    A.post("/maintenance/q/%s/report" % t4, headers={"X-Forwarded-For": "9" * 200},
+           data={"_csrf": A.tok, "lang": "en"})
+    ck("stored IP capped at 64 chars",
+       len(one("SELECT ip FROM mnt_audit WHERE action='qr_report' AND entity_id=? ORDER BY id DESC", (M4,))["ip"]) == 64)
+
+    t4t = tickets(M4)[-1]["id"]
+    n0 = one("SELECT COUNT(*) n FROM notifications WHERE target_user=? AND title='Reported again from QR'",
+             (TECH["username"],))["n"]
+    ck("unassigned 'tell them again' rings the technicians", n0 >= 1, n0)
+    x("UPDATE mnt_tickets SET assigned_to=? WHERE id=?", (TECH["full_name"], t4t))
+    TECH2 = mkuser("pq_tech2", "maintenance_technician")
+    free_throttle()
+    report(A, t4, {"lang": "en"})
+    n1 = one("SELECT COUNT(*) n FROM notifications WHERE target_user=? AND title='Reported again from QR'",
+             (TECH["username"],))["n"]
+    ck("assigned 'tell them again' rings the assigned technician, says stopped", n1 == n0 + 1 and one(
+        "SELECT 1 FROM notifications WHERE target_user=? AND message LIKE '%stopped%'", (TECH["username"],)), n1)
+    ck("... and not every technician", not one("SELECT 1 FROM notifications WHERE target_user=? AND "
+                                                "title='Reported again from QR'", (TECH2["username"],)))
+
+    ok, err = ms.start_work(t4t, TECH)
+    cause = one("SELECT id FROM mnt_fault_codes WHERE kind='cause' ORDER BY id")["id"]
+    ok2, err2 = ms.finish_work(t4t, cause, True, "", TECH)
+    ck("ticket in testing", ok and ok2 and one("SELECT status FROM mnt_tickets WHERE id=?", (t4t,))["status"]
+       == "testing", (err, err2))
+    b = A.get("/maintenance/q/%s?lang=en" % t4).get_data(as_text=True)
+    ck("testing: the worker gets works / still bad, not 'tell again'", "/handback" in b
+       and 'name="reason"' in b and "Tell them again" not in b)
+    ck("staff sign-in link on the worker page", "Technician or supervisor? Sign in" in b and "/login?next=" in b)
+
+    def hb(data, csrf=True):
+        d = dict(data, lang="en")
+        if csrf:
+            d["_csrf"] = A.tok
+        return A.post("/maintenance/q/%s/handback" % t4, data=d)
+    free_throttle()
+    r = hb({"ok": "1"}, csrf=False)
+    ck("handback without CSRF -> refused", "/q/" not in r.headers.get("Location", "") and
+       one("SELECT status FROM mnt_tickets WHERE id=?", (t4t,))["status"] == "testing", r.status_code)
+    r = hb({"ok": "0", "reason": "  "})
+    ck("still bad with no reason -> asked for it, still testing", done(r) == "reason"
+       and one("SELECT status FROM mnt_tickets WHERE id=?", (t4t,))["status"] == "testing", done(r))
+    r = hb({"ok": "0", "reason": "skips stitches"})
+    ck("still bad -> back to repair, technician told", done(r) == "back"
+       and one("SELECT status FROM mnt_tickets WHERE id=?", (t4t,))["status"] == "repair"
+       and one("SELECT 1 FROM notifications WHERE target_user=? AND title='Repair test failed'", (TECH["username"],)),
+       done(r))
+    ok2, err2 = ms.finish_work(t4t, cause, True, "", TECH)
+    free_throttle()
+    r = hb({"ok": "1"})
+    ck("works -> resolved", ok2 and done(r) == "tested"
+       and one("SELECT status FROM mnt_tickets WHERE id=?", (t4t,))["status"] == "resolved", (done(r), err2))
+    ck("handback audited as the QR user", one("SELECT 1 FROM mnt_audit WHERE action='test_record' AND entity_id=? "
+                                              "AND username='qr_public'", (t4t,)))
+    r = hb({"ok": "1"})
+    ck("handback on a ticket not in testing -> refused", done(r) == "err", done(r))
+    b = A.get("/maintenance/q/%s?lang=en" % t4).get_data(as_text=True)
+    ck("resolved: 'fixed' banner with the time, and a NEW fault can be reported",
+       "Fixed and tried" in b and " CLT" in b and "data-group=" in b, b[b.find("<main"):][:300])
+
+    import config as _cfg
+    from app.routes.maintenance_machine import sticker_here
+    _pub0 = getattr(_cfg.Config, "PUBLIC_URL", "")
+    try:
+        _cfg.Config.PUBLIC_URL = "https://cloud.example.test"
+        with app.test_request_context("/", base_url="https://cloud.example.test"):
+            on_cloud = sticker_here()
+        with app.test_request_context("/", base_url="http://localhost"):
+            on_lan = sticker_here()
+        ck("this copy is the PUBLIC_URL host only when the host matches", on_cloud and not on_lan)
+        try:
+            import qrcode
+            seen, _orig = [], qrcode.make
+            qrcode.make = lambda data, **k: (seen.append(data), _orig(data, **k))[1]
+            try:
+                client(VIEWER).get("/maintenance/qr/machine/%d.png" % M4)
+            finally:
+                qrcode.make = _orig
+            ck("sticker printed on another copy points back at that copy (its token lives there)",
+               seen and seen[-1].startswith("http://localhost/maintenance/q/" + t4), seen)
+        except ImportError:
+            ck("qrcode installed (host check skipped)", True)
+        ck("labels on the other copy say where to print",
+           "mf.pub_other_host" in cmg.get("/maintenance/labels?q=PQ-004").get_data(as_text=True))
+    finally:
+        _cfg.Config.PUBLIC_URL = _pub0
+    ck("labels on the PUBLIC_URL copy (or none set): no warning",
+       "mf.pub_other_host" not in cmg.get("/maintenance/labels?q=PQ-004").get_data(as_text=True) or bool(_pub0))
+
 import json  # noqa: E402
 I18N = ROOT / "app" / "static" / "i18n"
 raw = {lg: (I18N / f"{lg}.json").read_bytes() for lg in ("en", "ar", "tr")}
@@ -322,7 +441,8 @@ used = set()
 for p in ("templates/maintenance/public_report.html", "templates/maintenance/labels.html",
           "routes/maintenance_machine.py"):
     used |= set(re.findall(r"\bmf\.[a-z_]+", (ROOT / "app" / p).read_text(encoding="utf-8")))
-need = {k for k in used if not k.endswith("_")} | {"mf.pub_done_" + d for d in ("new", "again", "wait", "busy", "err")} \
+need = {k for k in used if not k.endswith("_")} | {"mf.pub_done_" + d for d in ("new", "again", "wait", "busy", "err",
+                                                                                 "tested", "back", "reason")} \
     | {"mf.stage_" + s for s in ms.STAGES[:4]} | {"mf.wait_" + s for s in ms.STAGES[:4]} \
     | {"me.cat_" + k for k in ("sew", "mech", "elec", "motor", "air", "cut", "safety", "other")}
 missing = sorted(k for k in need for lg in dicts if k not in dicts[lg])
