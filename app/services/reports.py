@@ -181,6 +181,7 @@ REPORTS = [
              "{where} ORDER BY id DESC",
          columns=[("id", "#"), ("severity", "Severity"), ("module", "Module"), ("title", "Title"),
                   ("message", "Message"), ("is_read", "Read"), ("created_at", "When")],
+         base_where=["module <> 'chat'"],   # private chat bell rows are nobody else's business
          filters=[_f("severity", "Severity", "severity", "select", "=", _SEVERITY),
                   _f("module", "Module", "module")]),
     dict(key="users", group="Platform", label="Users & Roles",

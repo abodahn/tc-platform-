@@ -170,6 +170,25 @@
         <button data-theme-btn="auto"><svg class="ico" style="width:15px;height:15px"><use href="#i-monitor"></use></svg></button>
       </div>
 
+      {# calls: start a voice / video call (the picker lives in calls.js) #}
+      {% if calls_on %}
+      <button class="icon-btn call-top" id="callBtn" type="button" data-call-start
+              data-i18n-title="calls.new" title="New call" aria-haspopup="dialog">
+        <svg class="ico" aria-hidden="true"><use href="#i-phone"></use></svg>
+        <span class="sr-only" data-i18n="calls.new">New call</span>
+      </button>
+      {% endif %}
+
+      {# messages: unread badge filled by chat.js (GET /chat/unread) #}
+      {% if chat_on %}
+      <a class="icon-btn chat-top" id="chatBtn" href="{{ url_for('chat.inbox') }}"
+         data-i18n-title="chat.title" title="Messages">
+        <svg class="ico" aria-hidden="true"><use href="#i-chat"></use></svg>
+        <span class="badge-count" id="chatBadge" hidden></span>
+        <span class="sr-only" data-i18n="chat.title">Messages</span>
+      </a>
+      {% endif %}
+
       {# notifications #}
       <button class="icon-btn" id="notifBtn" data-i18n-title="top.notifications" title="Notifications">
         <svg class="ico"><use href="#i-bell"></use></svg>
@@ -219,6 +238,12 @@
           <svg class="ico" style="width:16px;height:16px"><use href="#i-user"></use></svg>
           <span data-i18n="top.profile">Profile</span>
         </a>
+        {% if calls_on %}
+        <a href="{{ url_for('calls.history') }}"><svg class="ico" style="width:16px;height:16px"><use href="#i-phone"></use></svg><span data-i18n="nav.calls">Calls</span></a>
+        {% endif %}
+        {% if chat_on %}
+        <a href="{{ url_for('chat.inbox') }}"><svg class="ico" style="width:16px;height:16px"><use href="#i-chat"></use></svg><span data-i18n="nav.chat">Messages</span></a>
+        {% endif %}
         {% if can('access_admin') %}
         <a href="{{ url_for('admin.index') }}"><svg class="ico" style="width:16px;height:16px"><use href="#i-settings"></use></svg><span data-i18n="top.settings">Settings</span></a>
         {% endif %}
@@ -258,6 +283,8 @@
 <script src="{{ url_for('static', filename='js/tc-combobox.js') }}"></script>
 {% if gm_on %}<script src="{{ url_for('static', filename='js/garamento.js') }}"></script>{% endif %}
 {% if cu %}<script src="{{ url_for('static', filename='js/autocorrect.js') }}"></script>{% endif %}
+{% if calls_on %}<script src="{{ url_for('static', filename='js/calls.js') }}"></script>{% endif %}
+{% if chat_on %}<script src="{{ url_for('static', filename='js/chat.js') }}"></script>{% endif %}
 <script>
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").then((r) => {

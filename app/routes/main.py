@@ -107,7 +107,9 @@ def _brand_logo_file():
 # goes through main/sso (self-gated). Feature blueprints are bounced. `api` and
 # `garamento` stay open so the global header polling / assistant widget keep
 # working on the pages they CAN see.
-_SCOPE_OK_BLUEPRINTS = {None, "main", "auth", "sso", "accounts", "api", "garamento", "push", "passkey"}
+# `calls` and `chat` too: factory staff on a scope-locked role must answer calls and messages.
+_SCOPE_OK_BLUEPRINTS = {None, "main", "auth", "sso", "accounts", "api", "garamento", "push", "passkey",
+                        "calls", "chat"}
 
 
 @bp.before_app_request
@@ -169,6 +171,12 @@ def visible_nav_for(user):
         from app.maintenance.preorders import can_review as _pp_review
         if not _pp_review(user):   # nav perm is maint_approve; the page also needs maint_manage
             _hide += ("maint_preorders",)
+        from app.calls.services import allowed as _calls_ok
+        if not _calls_ok(user):
+            _hide += ("calls",)
+        from app.chat.services import allowed as _chat_ok
+        if not _chat_ok(user):
+            _hide += ("chat",)
         # ---- HR lane D: the line-manager entries only for a reporting-line manager ----
         from app.hrm.recruit.common import nav_hidden as _hrm_d_hidden
         _hide += _hrm_d_hidden(user)
@@ -218,6 +226,10 @@ def inject_globals():
             current_app.logger.exception("bell query failed")
             notifs, unread = ([], 0)
     visible_nav = visible_nav_for(user)
+    from app.calls.services import allowed as _calls_ok
+    from app.chat.services import allowed as _chat_ok
+    calls_on = bool(user) and _calls_ok(user)
+    chat_on = bool(user) and _chat_ok(user)
     from app.navigation import HR_SIDEBAR
     from app.hrm.desks import desk_context, DESK_OF
     return {
@@ -234,6 +246,10 @@ def inject_globals():
         "app_name": "TC Platform",
         "app_subtitle": "Unified Digital Operations, IT, AI & Business Control Center",
         "brand_logo": _brand_logo_file(),
+        # base.html: phone button + calls.js only when on and signed in
+        "calls_on": bool(user) and calls_on,
+        # base.html: messages button + chat.js only when on and signed in
+        "chat_on": bool(user) and chat_on,
     }
 
 
@@ -1261,7 +1277,7 @@ def search():
             for m in conn.execute("SELECT id,code,name,asset_tag FROM mnt_machines WHERE is_active=1"):
                 if fuzzy(f"{m['code']} {m['name']} {m['asset_tag'] or ''}"):
                     results.append({"type": "machine", "name": f"{m['code']} · {m['name']}",
-                                    "sub": "Machine", "url": url_for("maintenance.machine_profile", mid=m["id"])})
+                                    "sub": "Machine", "url": url_for("maintenance.machine_screen", key=m["code"])})
             for s in conn.execute("SELECT id,code,name FROM mnt_spare_parts WHERE is_active=1"):
                 if fuzzy(f"{s['code']} {s['name']}"):
                     results.append({"type": "spare", "name": f"{s['code']} · {s['name']}",
@@ -1483,6 +1499,13 @@ def search():
                              "name": f"{r['ref']} · {r['scheme']}",
                              "sub": "Compliance audit",
                              "url": url_for("compliance.audit_detail", audit_id=r["id"])})
+        # my own chats (title / people), whatever my scope: Messages is open to everyone
+        from app.chat import services as _chat
+        if _chat.allowed(user):
+            try:
+                results.extend(_chat.search(conn, user["username"], fuzzy))
+            except Exception:
+                conn.rollback()
     finally:
         conn.close()
     # A question (3+ words, or a '?') -> "Ask Garamento" on top: it opens the widget with
@@ -1513,10 +1536,11 @@ def my_work():
     user = current_user()
     data = {"wh_counts": [], "wh_issues": [], "sign_queue": [], "maint_approvals": [], "prob_pending": [],
             "hrm_tasks": [], "hrm_time": {},   # hrm_time: lane B
-            "my_prs": [], "my_wait": {}, "my_track": {}, "my_prs_action": [], "my_tickets": [], "my_pm": [], "alerts": [],
+            "my_prs": [], "my_wait": {}, "my_track": {}, "my_prs_action": [], "my_tickets": [], "my_pm": [], "my_labour": None, "alerts": [],
             "cmp_caps": [], "cmp_expiring": [], "late_milestones": [],
             "recv_queue": [], "store_issue": [], "po_queue": [],
-            "stuck_postings": [], "pay_queue": [], "rev_queue": []}
+            "stuck_postings": [], "pay_queue": [], "rev_queue": [], "missed_calls": [],
+            "chat_unread": []}
 
     if user_has_permission(user, "wh_approve"):
         try:
@@ -1665,6 +1689,23 @@ def my_work():
                     "ORDER BY CASE WHEN w.scheduled_date IS NULL THEN 1 ELSE 0 END, "
                     "w.scheduled_date ASC, w.id ASC LIMIT 8",
                     (user["username"], user.get("full_name") or user["username"])).fetchall()
+            finally:
+                conn.close()
+        except Exception:
+            pass
+
+    if user_has_permission(user, "maint_technician"):
+        try:   # a running hands-on session from the machine screen: "you are working on X"
+            conn = get_db()
+            try:
+                from app.maintenance.machine_screen import auto_close_stale
+                auto_close_stale(conn)   # a session forgotten > 12h is not "working since"
+                data["my_labour"] = conn.execute(
+                    "SELECT l.started_at, t.ticket_no, m.code AS mcode, m.name AS mname "
+                    "FROM mnt_labour l JOIN mnt_tickets t ON t.id = l.ticket_id "
+                    "LEFT JOIN mnt_machines m ON m.id = t.machine_id "
+                    "WHERE l.user_id=? AND l.ended_at IS NULL ORDER BY l.id DESC LIMIT 1",
+                    (user.get("id"),)).fetchone()
             finally:
                 conn.close()
         except Exception:
@@ -1833,6 +1874,26 @@ def my_work():
                      + len(data["rev_queue"])
                      + (1 if data.get("preorders_n") else 0)
                      + len(data.get("agr_queue") or []))
+    from app.calls import services as _calls
+    if _calls.allowed(user):
+        try:
+            conn = get_db()
+            try:
+                data["missed_calls"] = _calls.missed_for(conn, user["username"])
+            finally:
+                conn.close()
+        except Exception:
+            pass
+    from app.chat import services as _chat
+    if _chat.allowed(user):
+        try:
+            conn = get_db()
+            try:
+                data["chat_unread"] = _chat.unread_threads(conn, user["username"])
+            finally:
+                conn.close()
+        except Exception:
+            pass
     return render_template("my_work.html", user=user, total_actions=total_actions,
                            active="my_work", today=_date.today().isoformat(),
                            leave=_leave_state(user), **data)

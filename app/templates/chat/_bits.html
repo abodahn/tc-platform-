@@ -1,0 +1,22 @@
+{#- Shared by /chat and /chat/t/<id>. t: an inbox row (title, kind, last, ...). -#}
+{% macro avatar(t, cls='') %}
+{%- set p = (t.title or '?').split() -%}
+<span class="chat-av{{ ' grp' if t.kind == 'group' }} {{ cls }}" aria-hidden="true">
+  {%- if t.kind == 'group' %}<svg class="ico"><use href="#i-users"></use></svg>
+  {%- else %}{{ ((p[0] or '?')[:1] ~ ((p[-1] or '')[:1] if p|length > 1 else ''))|upper }}{% endif -%}
+</span>
+{%- endmacro %}
+
+{#- The inbox preview line: who, then the message / share / event. -#}
+{% macro last_line(t) %}
+{%- set l = t.last -%}
+{%- if not l %}<span class="muted" data-i18n="chat.no_msgs">No messages yet</span>
+{%- elif l.kind == 'system' %}<span class="muted">{{ l.name }} <span data-i18n="chat.sys.{{ l.body }}">{{ l.body }}</span>{% if l.body == 'added' and l.extra %} {{ l.extra }}{% endif %}</span>
+{%- else -%}
+  {%- if l.mine %}<span class="muted" data-i18n="chat.you">You</span><span class="muted">: </span>
+  {%- elif t.kind == 'group' %}<span class="muted">{{ l.name }}: </span>{% endif -%}
+  {%- if l.deleted %}<i class="muted" data-i18n="chat.deleted">Message deleted</i>
+  {%- elif l.kind == 'share' %}<span data-i18n="chat.shared_card">Shared a record</span> <bdi>{{ l.extra or '' }}</bdi>
+  {%- else %}{{ l.text }}{% endif -%}
+{%- endif -%}
+{% endmacro %}

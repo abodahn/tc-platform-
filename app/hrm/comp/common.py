@@ -265,9 +265,7 @@ def nav_hidden(user):
     if not (comp and exp):
         conn = get_db()
         try:
-            me = my_emp(conn, user)
-            mgr = bool(me and conn.execute("SELECT id FROM prob_employees WHERE manager_employee_id=? AND "
-                                           "COALESCE(is_deleted,0)=0 LIMIT 1", (me,)).fetchone())
+            mgr = wf.nav_facts(conn, user)["live_reports"]
         except Exception:
             conn.rollback()
         finally:

@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% set back_parent = url_for('chat.inbox') %}
+{% block title %}{{ view.title }}{% endblock %}
+{% block content_class %}chat-content{% endblock %}
+{% from "chat/_bits.html" import avatar with context %}
+
+{% block content %}
+<section class="chat-thread" id="chatThread" data-tid="{{ t.id }}">
+  <header class="chat-head">
+    {{ avatar(view) }}
+    <div class="chat-head-t">
+      <h1>{{ view.title }}</h1>
+      <p class="chat-typing" id="chatTyping" aria-live="polite" hidden></p>
+      <p class="muted chat-sub">
+        {%- if t.kind == 'group' %}<bdi>{{ others|length + 1 }}</bdi> <span data-i18n="chat.people_n">people</span> · {{ others|map(attribute='name')|join(', ') }}
+        {%- elif others %}{{ others[0].username }}{% endif -%}
+      </p>
+    </div>
+    <div class="chat-head-acts">
+      {% if can_call %}
+      <button type="button" class="icon-btn" data-call-now data-call-mode="audio" data-call-people='{{ others|tojson }}'
+              data-i18n-title="chat.call_voice" title="Voice call">
+        <svg class="ico" aria-hidden="true"><use href="#i-phone"></use></svg>
+        <span class="sr-only" data-i18n="chat.call_voice">Voice call</span>
+      </button>
+      <button type="button" class="icon-btn" data-call-now data-call-mode="video" data-call-people='{{ others|tojson }}'
+              data-i18n-title="chat.call_video" title="Video call">
+        <svg class="ico" aria-hidden="true"><use href="#i-video"></use></svg>
+        <span class="sr-only" data-i18n="chat.call_video">Video call</span>
+      </button>
+      {% endif %}
+      <div class="chat-mute">
+        <button type="button" class="icon-btn{{ ' is-muted' if muted }}" id="chatMute" aria-haspopup="true" aria-expanded="false"
+                aria-controls="chatMuteMenu" data-i18n-title="chat.mute" title="Mute notifications">
+          <svg class="ico" aria-hidden="true"><use href="#i-{{ 'bell-off' if muted else 'bell' }}"></use></svg>
+          <span class="sr-only" data-i18n="chat.mute">Mute notifications</span>
+        </button>
+        <div class="chat-mute-menu" id="chatMuteMenu" hidden>
+          <p class="chat-mute-st muted" id="chatMuteSt"></p>
+          <button type="button" data-mute="8h" data-i18n="chat.mute_8h">Mute for 8 hours</button>
+          <button type="button" data-mute="1w" data-i18n="chat.mute_1w">Mute for a week</button>
+          <button type="button" data-mute="always" data-i18n="chat.mute_always">Mute always</button>
+          <button type="button" data-mute="off" data-i18n="chat.unmute"{{ ' hidden' if not muted }}>Unmute</button>
+          {% if t.kind == 'group' %}
+          <button type="button" class="chat-menu-leave" data-go="leave" data-i18n="chat.leave">Leave the group</button>
+          {% endif %}
+        </div>
+      </div>
+      {% if t.kind == 'group' %}
+      {% if data.creator %}
+      <button type="button" class="icon-btn" id="chatAdd" data-i18n-title="chat.add" title="Add people">
+        <svg class="ico" aria-hidden="true"><use href="#i-user-plus"></use></svg>
+        <span class="sr-only" data-i18n="chat.add">Add people</span>
+      </button>
+      {% endif %}
+      <button type="button" class="icon-btn" id="chatLeave" data-i18n-title="chat.leave" title="Leave the group">
+        <svg class="ico" aria-hidden="true"><use href="#i-logout"></use></svg>
+        <span class="sr-only" data-i18n="chat.leave">Leave the group</span>
+      </button>
+      {% endif %}
+    </div>
+  </header>
+
+  <div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-relevant="additions">
+    <button type="button" class="btn btn-ghost btn-sm chat-older" id="chatOlder" hidden>
+      <span data-i18n="chat.older">Load older messages</span></button>
+    <p class="chat-start muted" id="chatStart" hidden data-i18n="chat.start">Say hello. Messages here are seen only by the people in this chat.</p>
+    <div id="chatMsgs"></div>
+  </div>
+
+  <form class="chat-compose" id="chatForm" autocomplete="off">
+    {% if t.kind == 'group' %}
+    <div class="chat-ment" id="chatMent" role="listbox" hidden data-i18n-title="chat.mention" title="Mention someone"></div>
+    {% endif %}
+    <div class="chat-reply" id="chatReply" hidden>
+      <svg class="ico" aria-hidden="true"><use href="#i-reply"></use></svg>
+      <div class="chat-reply-t"><b id="chatReplyName"></b><span id="chatReplyText"></span></div>
+      <button type="button" class="icon-btn chat-reply-x" id="chatReplyX" data-i18n-title="chat.reply_cancel" title="Cancel reply">
+        <svg class="ico" aria-hidden="true"><use href="#i-x"></use></svg>
+        <span class="sr-only" data-i18n="chat.reply_cancel">Cancel reply</span>
+      </button>
+    </div>
+    {% if data.files %}
+    <button type="button" class="chat-clip" id="chatClip" data-i18n-title="chat.attach" title="Photo or file">
+      <svg class="ico" aria-hidden="true"><use href="#i-clip"></use></svg>
+      <span class="sr-only" data-i18n="chat.attach">Photo or file</span>
+    </button>
+    <input type="file" id="chatFile" multiple hidden tabindex="-1"
+           accept="image/*,.pdf,.xlsx,.xls,.docx,.doc,.csv,application/pdf">
+    {% endif %}
+    <label class="sr-only" for="chatInput" data-i18n="chat.type_ph">Write a message…</label>
+    <textarea id="chatInput" rows="1" maxlength="4000"
+              data-i18n-ph="chat.type_ph" placeholder="Write a message…"></textarea>
+    <button type="submit" class="chat-send" id="chatSend" data-i18n-title="chat.send" title="Send">
+      <svg class="ico" aria-hidden="true"><use href="#i-send"></use></svg>
+      <span class="sr-only" data-i18n="chat.send">Send</span>
+    </button>
+    {% if data.files %}
+    <button type="button" class="chat-send chat-mic" id="chatMic" hidden data-i18n-title="chat.record" title="Record a voice message">
+      <svg class="ico" aria-hidden="true"><use href="#i-mic"></use></svg>
+      <span class="sr-only" data-i18n="chat.record">Record a voice message</span>
+    </button>
+    <div class="chat-rec" id="chatRec" hidden>
+      <button type="button" class="chat-clip chat-rec-x" id="chatRecX" data-i18n-title="chat.rec_cancel" title="Delete the recording">
+        <svg class="ico" aria-hidden="true"><use href="#i-trash"></use></svg>
+        <span class="sr-only" data-i18n="chat.rec_cancel">Delete the recording</span>
+      </button>
+      <span class="chat-rec-dot" aria-hidden="true"></span>
+      <bdi class="chat-rec-t" id="chatRecT" dir="ltr">0:00</bdi>
+      <span class="chat-rec-l muted" data-i18n="chat.recording">Recording…</span>
+      <button type="button" class="chat-send" id="chatRecSend" data-i18n-title="chat.rec_send" title="Send the voice message">
+        <svg class="ico" aria-hidden="true"><use href="#i-send"></use></svg>
+        <span class="sr-only" data-i18n="chat.rec_send">Send the voice message</span>
+      </button>
+    </div>
+    {% endif %}
+  </form>
+</section>
+<script type="application/json" id="chatData">{{ data|tojson }}</script>
+<script defer src="{{ url_for('static', filename='js/chat-thread.js') }}"></script>
+{% endblock %}

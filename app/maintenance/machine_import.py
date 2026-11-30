@@ -329,6 +329,7 @@ _INS_COLS = ("code, name, type, brand, model, serial, department, area, line_no,
              "legacy_card_no, in_register_2023, remarks, criticality, status, qr_token, "
              "is_active, created_at, asset_tag")
 _INS_N = len(_INS_COLS.split(","))
+_LOC = ("department", "area", "line_no", "location")
 
 
 def upsert_machines(conn, rows, user, source="import"):
@@ -351,7 +352,7 @@ def upsert_machines(conn, rows, user, source="import"):
             "legacy_card_no, in_register_2023, remarks, asset_tag FROM mnt_machines").fetchall():
         existing[r["code"]] = r
 
-    inserts, updates = [], []
+    inserts, updates, moves = [], [], []
     for it in rows:
         code = _clean(it.get("code"))
         if not code:
@@ -401,6 +402,9 @@ def upsert_machines(conn, rows, user, source="import"):
         sets = ", ".join(f"{f}=?" for f in changed)
         updates.append((f"UPDATE mnt_machines SET {sets} WHERE code=?",
                         tuple(changed.values()) + (code,)))
+        if any(f in changed for f in _LOC):     # keep the move history truthful
+            moves.append((old["id"], *(old[f] for f in _LOC),
+                          *(changed.get(f, old[f]) for f in _LOC), "import", who, source, now))
         counts["updated"] += 1
 
     try:
@@ -414,6 +418,11 @@ def upsert_machines(conn, rows, user, source="import"):
         # full re-survey lands.
         for sql, params in updates:
             conn.execute(sql, params)
+        for mv in moves:
+            conn.execute(
+                "INSERT INTO mnt_machine_moves (machine_id,from_department,from_area,from_line_no,"
+                "from_location,to_department,to_area,to_line_no,to_location,source,moved_by,"
+                "note,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", mv)
         conn.commit()
     except Exception:
         conn.rollback()

@@ -19,7 +19,8 @@ twice, and a copy that failed half way finishes what it still owes on the next t
 Machines, people and fault types are matched through mnt_ext_map (machine:<Egemen MakineID>
 -> mnt_machines.code, person:<PersonelId> -> users.username, fault:<ArizaTipiId> -> an
 ISSUE_CATEGORIES value). An unknown one is still ticketed and gets a row with an empty
-local_value, so an admin sees what is left to link.
+local_value, so an admin sees what is left to link. A symptom fault code whose ext_key is the
+ArizaTipiId (set on /maintenance/fault-codes) also gives the new ticket its fault_code_id and category.
 """
 import json
 import re
@@ -233,11 +234,18 @@ def _open(ev, uid, machine, actor, category):
     try:
         r = conn.execute("SELECT id FROM mnt_tickets WHERE remarks=? AND is_active=1 ORDER BY id DESC LIMIT 1",
                          (marker,)).fetchone()
+        # the symptom code an admin tied to this fault type on the fault-codes page (ext_key)
+        fc = conn.execute("SELECT id, grp FROM mnt_fault_codes WHERE ext_key=? AND kind='symptom' AND is_active=1 "
+                          "ORDER BY id LIMIT 1", (str(ev["fault_type_id"]),)).fetchone() \
+            if ev["fault_type_id"] is not None else None
     finally:
         conn.close()
+    if fc and fc["grp"] in ISSUE_CATEGORIES:
+        category = fc["grp"]   # the code is the finer mapping: keep the ticket's category in step with it
     if r:
         _link(uid, r["id"], opened=True)
         _stamp(r["id"], "created_at", ev)
+        _set_code(r["id"], fc)
         return r["id"], "opened"
     stopped = ev["machine_stopped"]
     data = {
@@ -267,7 +275,13 @@ def _open(ev, uid, machine, actor, category):
         raise RuntimeError(err)   # 500: the bridge keeps the event and sends it again
     _link(uid, tid, opened=True)
     _stamp(tid, "created_at", ev)
+    _set_code(tid, fc)
     return tid, "opened"
+
+
+def _set_code(tid, fc):
+    if fc:
+        _write("UPDATE mnt_tickets SET fault_code_id=? WHERE id=? AND fault_code_id IS NULL", (fc["id"], tid))
 
 
 def _apply(ev, uid, tid, owner, closed_before, retry, machine, actor, category):

@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}QR labels{% endblock %}
+{% block head %}{% include "maintenance/_mobile.html" %}
+<style>
+  .lb-f { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; align-items: end; }
+  .lb-f label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; }
+  .lb-f input, .lb-f select { min-height: 44px; width: 100%; }
+  .lb-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .lb-sheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 14px; }
+  .lb { border: 1px dashed var(--line); border-radius: var(--r-md); background: #fff; color: #101114; padding: 8px;
+        text-align: center; break-inside: avoid; page-break-inside: avoid; }
+  .lb img { width: 100%; max-width: 150px; aspect-ratio: 1; display: block; margin: 0 auto; image-rendering: pixelated; }
+  .lb-code { font-weight: 900; font-size: 15px; letter-spacing: .3px; overflow-wrap: anywhere; direction: ltr; }
+  .lb-name { font-size: 11.5px; line-height: 1.25; overflow-wrap: anywhere; }
+  .lb-brand { font-size: 10px; font-weight: 800; letter-spacing: .6px; color: #ED1C24; }
+  .lb-scan { font-size: 11px; font-weight: 800; }
+  .lb-new { margin-top: 6px; }
+  .lb-new button { min-height: 44px; width: 100%; font-size: 12px; }
+  .lb-pub { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .lb-pub > span { flex: 1 1 220px; font-size: 13.5px; }
+  .lb-pub button { min-height: 44px; }
+  @media print {
+    @page { size: A4; margin: 10mm; }
+    .sidebar, .topbar, .page-head, .lb-tools, .lb-new, .flash, .toasts, .gm-launch, .gm-panel, .npop { display: none !important; }
+    .content, .main, body { background: #fff !important; padding: 0 !important; margin: 0 !important; }
+    .lb-sheet { grid-template-columns: repeat(4, 1fr); gap: 4mm; margin: 0; }
+    .lb { border: .3mm dashed #999; border-radius: 2mm; padding: 2mm; }
+    .lb img { max-width: 36mm; }
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="page-head"><div><div class="eyebrow" data-i18n="nav.maintenance">Maintenance</div>
+  <h1 data-i18n="mf.nav_labels">QR labels</h1>
+  <div class="sub" data-i18n="mf.lb_sub">Print and stick one on every machine. A scan opens the machine screen.</div></div></div>
+
+<div class="panel lb-tools"><div class="panel-pad">
+  <form class="lb-f" method="get">
+    <label><span data-i18n="mf.line">Line</span><select name="line_no"><option value=""></option>
+      {% for v in opts.line_no %}<option {{ 'selected' if v == f.line_no }}>{{ v }}</option>{% endfor %}</select></label>
+    <label><span data-i18n="mf.area">Area</span><select name="area"><option value=""></option>
+      {% for v in opts.area %}<option {{ 'selected' if v == f.area }}>{{ v }}</option>{% endfor %}</select></label>
+    <label><span data-i18n="mf.type">Machine type</span><select name="type"><option value=""></option>
+      {% for v in opts.type %}<option {{ 'selected' if v == f.type }}>{{ v }}</option>{% endfor %}</select></label>
+    <label><span data-i18n="mf.search_machine">Code or name</span><input type="search" name="q" value="{{ f.q }}" maxlength="80"></label>
+    <div class="lb-acts">
+      <button class="btn btn-ghost" type="submit" style="min-height:44px"><svg class="ico"><use href="#i-search"></use></svg><span data-i18n="mf.apply">Apply</span></button>
+      <button class="btn btn-primary" type="button" style="min-height:44px" onclick="window.print()" {{ 'disabled' if not rows }}><svg class="ico"><use href="#i-qr"></use></svg><span data-i18n="mf.print">Print</span></button>
+    </div>
+  </form>
+  <div class="muted mt-2" style="font-size:12.5px">
+    <span data-num="{{ rows|length }}">{{ rows|length }}</span> <span data-i18n="mf.labels_n">labels</span>
+    {% if more %} · <span data-i18n="mf.labels_cap">Only the first 300 are shown. Narrow the filter to print the rest.</span>{% endif %}
+  </div>
+  {% if public_url %}
+  <div class="lb-pub" role="note" style="overflow-wrap:anywhere"><b class="badge b-warning" aria-hidden="true">!</b>
+    <span data-i18n="mf.pub_other_host">Stickers printed from this copy work on this copy only. Print stickers from:</span>
+    <a href="{{ public_url }}{{ url_for('maintenance.labels') }}" dir="ltr">{{ public_url }}</a>
+  </div>
+  {% endif %}
+  {% if can_admin %}
+  <form class="lb-pub" method="post" action="{{ url_for('maintenance.labels_public_qr') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="on" value="{{ '0' if public_on else '1' }}">
+    <span><span data-i18n="mf.pub_setting">Anyone can report a fault from the sticker, without signing in</span>:
+      <b class="badge {{ 'b-ok' if public_on else 'b-crit' }}" data-i18n="{{ 'mf.pub_state_on' if public_on else 'mf.pub_state_off' }}">{{ 'On' if public_on else 'Off' }}</b></span>
+    <button class="btn btn-ghost" type="submit" data-i18n="{{ 'mf.pub_turn_off' if public_on else 'mf.pub_turn_on' }}">{{ 'Turn off' if public_on else 'Turn on' }}</button>
+  </form>
+  {% endif %}
+</div></div>
+
+{% if rows %}
+<div class="lb-sheet">
+  {% for r in rows %}
+  <div class="lb">
+    {#- t=: a new sticker code must not show the old image from the browser cache #}
+    <img src="{{ url_for('maintenance.qr', kind='machine', eid=r.id, t=(r.report_token or '')[:6]) }}" alt="QR {{ r.code }}" width="150" height="150">
+    <div class="lb-code">{{ r.code }}</div>
+    <div class="lb-name">{{ r.name or '' }}{% if r.line_no %} · {{ r.line_no }}{% endif %}</div>
+    <div class="lb-scan" lang="ar" dir="rtl">عطل؟ صوّر الكود</div>
+    <div class="lb-scan" lang="en">Fault? Scan me</div>
+    <div class="lb-brand">T&amp;C · MAINTENANCE</div>
+    {% if can_rotate %}
+    <form class="lb-new" method="post" action="{{ url_for('maintenance.labels_new_code', mid=r.id) }}"
+          onsubmit="return confirm(this.dataset.q)" data-q="{{ tx('mf.pub_rotate_q') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-ghost" type="submit" data-i18n="mf.pub_rotate">New sticker code</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="panel mt-4"><div class="panel-pad empty muted" data-i18n="mf.none_yet">Nothing recorded yet.</div></div>
+{% endif %}
+{% endblock %}

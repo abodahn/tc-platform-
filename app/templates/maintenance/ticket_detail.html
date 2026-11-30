@@ -26,6 +26,25 @@
     <div class="sub">{{ t.machine_code }} · {{ t.department or '—' }} · <span class="badge {{ mbadge(t.priority) }}">{{ t.priority|mhuman }}</span></div>
   </div>
   <div class="flex gap center wrap">
+    {#- Calls: the technician and the requester, when they are real users other than me. -#}
+    {% if calls_on and t.status not in ('closed', 'cancelled') %}
+    {% set _ctx = {"kind": "ticket", "ref": t.ticket_no, "label": t.ticket_no ~ (" · " ~ t.machine_code if t.machine_code else "")} %}
+    {% set _tech = call_target(t.assigned_to) %}
+    {% set _req = call_target(t.requester, user_id=t.requester_user_id) %}
+    {% if _tech %}
+    <button type="button" class="btn btn-ghost" data-call-start data-call-people='{{ [_tech]|tojson }}' data-call-ctx='{{ _ctx|tojson }}'>
+      <svg class="ico" aria-hidden="true"><use href="#i-phone"></use></svg><span data-i18n="calls.call_tech">Call technician</span></button>
+    {% endif %}
+    {% if _req and (not _tech or _req.username != _tech.username) %}
+    <button type="button" class="btn btn-ghost" data-call-start data-call-people='{{ [_req]|tojson }}' data-call-ctx='{{ _ctx|tojson }}'>
+      <svg class="ico" aria-hidden="true"><use href="#i-phone"></use></svg><span data-i18n="calls.call_requester">Call requester</span></button>
+    {% endif %}
+    {% endif %}
+    {% if chat_on %}
+    <button type="button" class="btn btn-ghost" data-chat-share data-share-kind="ticket"
+            data-share-id="{{ t.id }}" data-share-label="{{ t.ticket_no }}">
+      <svg class="ico" aria-hidden="true"><use href="#i-share"></use></svg><span data-i18n="chat.share">Share</span></button>
+    {% endif %}
     {% if can('proc_create') %}
     <a class="btn btn-ghost" href="{{ url_for('approvals.new', from_ticket=t.id) }}">
       <svg class="ico"><use href="#i-cart"></use></svg><span data-i18n="m.raise_pr">Raise purchase request</span></a>

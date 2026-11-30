@@ -162,7 +162,6 @@ CREATE TABLE IF NOT EXISTS hrm_letter_templates (
     code TEXT NOT NULL, title_ar TEXT NOT NULL, body_ar TEXT NOT NULL,
     active INTEGER DEFAULT 1, updated_by TEXT, created_at TEXT, updated_at TEXT
 );
-CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_lt_code ON hrm_letter_templates(code);
 CREATE TABLE IF NOT EXISTS hrm_letter_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ref TEXT, employee_id INTEGER NOT NULL, template_code TEXT, with_amount INTEGER DEFAULT 0,
@@ -239,6 +238,8 @@ def create_and_seed(conn):
     from app.db import utcnow
     conn.executescript(SCHEMA)
     conn.commit()
+    # own name (ux_hrm_lt_code is hrm_leave_types'); outside the script so a clash can't abort it
+    _try(conn, "CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_lettpl_code ON hrm_letter_templates(code)")
     have = _columns(conn, "prob_employees")
     if have is not None:
         for col, typ in EXTRA_EMPLOYEE_COLUMNS:

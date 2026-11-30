@@ -182,6 +182,12 @@ def migrate_ppl_balances(conn, now):
         rows = conn.execute("SELECT * FROM ppl_leave_balance").fetchall()
         done = {r["ref"] for r in conn.execute(
             "SELECT DISTINCT ref FROM hrm_leave_ledger WHERE ref LIKE 'migrate:ppl_balance:%'").fetchall()}
+        # days of the People demo seed's fake approved leave ('Family matter (DEMO)'): never real
+        demo = {}
+        for d in conn.execute("SELECT employee_id, leave_type, from_date, days FROM ppl_leave "
+                              "WHERE created_by='seed' AND status='approved' AND balance_applied=1").fetchall():
+            key = (d["employee_id"], d["leave_type"], int(str(d["from_date"])[:4]))
+            demo[key] = demo.get(key, 0) + float(d["days"] or 0)
     except Exception:
         conn.rollback()
         return
@@ -194,7 +200,9 @@ def migrate_ppl_balances(conn, now):
                         "LIMIT 1", (r["employee_id"], r["leave_type"], r["year"])).fetchone():
             continue
         day = f"{int(r['year'])}-01-01"
-        ent, tk = k.days(str(r["entitled"] or 0)), k.days(str(r["taken"] or 0))
+        fake = demo.get((r["employee_id"], r["leave_type"], int(r["year"])), 0)
+        ent = k.days(str(r["entitled"] or 0))
+        tk = k.days(str(max(0.0, float(r["taken"] or 0) - fake)))
         k.leave_entry(conn, r["employee_id"], r["leave_type"], "accrual", ent, day, ref, "migration")
         if tk:
             k.leave_entry(conn, r["employee_id"], r["leave_type"], "taken", tk, day, ref, "migration")
@@ -236,6 +244,10 @@ def create_and_seed(conn):
     if cal:
         y = date.today().year
         for yr in (y, y + 1):
+            # seed a year once: a holiday HR deleted must not come back on the next boot
+            if conn.execute("SELECT 1 FROM hrm_holidays WHERE calendar_id=? AND holiday_date LIKE ? LIMIT 1",
+                            (cal["id"], f"{yr}-%")).fetchone():
+                continue
             for md, en, ar, tr in C.FIXED_HOLIDAYS:
                 _try(conn, "INSERT OR IGNORE INTO hrm_holidays (calendar_id, holiday_date, name_en, name_ar, "
                            "name_tr, status, created_at) VALUES (?,?,?,?,?,'blocked',?)",

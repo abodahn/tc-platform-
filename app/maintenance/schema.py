@@ -337,6 +337,34 @@ CREATE TABLE IF NOT EXISTS mnt_preorder_dismissals (
     by_user TEXT, created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_mnt_preorder_dis ON mnt_preorder_dismissals(machine_id);
+
+-- ===== One machine screen (app/maintenance/machine_screen.py) =====
+-- Fault catalogue: 'symptom' = what the worker sees (grp = an ISSUE_CATEGORIES
+-- value), 'cause' = what the technician found (grp = a ROOT_CAUSES value).
+CREATE TABLE IF NOT EXISTS mnt_fault_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT UNIQUE NOT NULL, kind TEXT NOT NULL DEFAULT 'symptom', grp TEXT, icon TEXT,
+    name_en TEXT, name_ar TEXT, name_tr TEXT, sort INTEGER DEFAULT 100,
+    is_active INTEGER DEFAULT 1, created_at TEXT
+);
+-- Hands-on time: one row per technician work session on a ticket (start..pause/finish).
+CREATE TABLE IF NOT EXISTS mnt_labour (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL, user_id INTEGER, username TEXT,
+    started_at TEXT NOT NULL, ended_at TEXT, minutes INTEGER, end_reason TEXT,
+    created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_mnt_labour_ticket ON mnt_labour(ticket_id);
+CREATE INDEX IF NOT EXISTS ix_mnt_labour_user ON mnt_labour(user_id, ended_at);
+-- Where a machine stood before/after each move (screen or register import).
+CREATE TABLE IF NOT EXISTS mnt_machine_moves (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id INTEGER NOT NULL,
+    from_department TEXT, from_area TEXT, from_line_no TEXT, from_location TEXT,
+    to_department TEXT, to_area TEXT, to_line_no TEXT, to_location TEXT,
+    source TEXT, moved_by TEXT, note TEXT, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_mnt_moves_machine ON mnt_machine_moves(machine_id, created_at);
 """
 
 
@@ -373,7 +401,84 @@ _MIGRATIONS = [
     ("mnt_machines", "asset_tag", "ALTER TABLE mnt_machines ADD COLUMN asset_tag TEXT"),
     # Records the MES downtime row exported once for a closed ticket.
     ("mnt_tickets", "mes_downtime_id", "ALTER TABLE mnt_tickets ADD COLUMN mes_downtime_id INTEGER"),
+    # One machine screen: reported symptom, cause found at finish, hands-on minutes.
+    ("mnt_tickets", "fault_code_id", "ALTER TABLE mnt_tickets ADD COLUMN fault_code_id INTEGER"),
+    ("mnt_tickets", "cause_code_id", "ALTER TABLE mnt_tickets ADD COLUMN cause_code_id INTEGER"),
+    ("mnt_tickets", "labour_min", "ALTER TABLE mnt_tickets ADD COLUMN labour_min INTEGER"),
+    # Public fault report from the sticker (/maintenance/q/<token>). Its own secret column:
+    # qr_token above is a guessable 'MQR<code>' that scanners and imports already use.
+    ("mnt_machines", "report_token", (
+        "ALTER TABLE mnt_machines ADD COLUMN report_token TEXT",
+        "CREATE INDEX IF NOT EXISTS ix_mnt_machines_report_token ON mnt_machines(report_token)")),
+    # TC Terminal fault type (Egemen ArizaTipiId, as text) a symptom code stands for:
+    # machine_events sets mnt_tickets.fault_code_id from it.
+    ("mnt_fault_codes", "ext_key", "ALTER TABLE mnt_fault_codes ADD COLUMN ext_key TEXT"),
+    # Technician time typed by a supervisor (no phone at the machine): source='manual',
+    # added_by = the user who typed it (only he may delete it). NULL source = start/pause taps.
+    ("mnt_labour", "source", "ALTER TABLE mnt_labour ADD COLUMN source TEXT"),
+    ("mnt_labour", "note", "ALTER TABLE mnt_labour ADD COLUMN note TEXT"),
+    ("mnt_labour", "added_by", "ALTER TABLE mnt_labour ADD COLUMN added_by INTEGER"),
 ]
+
+
+# Fault-code seed: easy_report.html `CATS` subs (symptoms, labels me.sub_*/me.cat_*)
+# and constants.ROOT_CAUSES (causes, labels mx.*). code -> (kind, grp, icon, i18n key).
+# The code prefix is the easy-report tile group (sew/mech/...), grp the stored category.
+_FAULT_SEED = [
+    ("sew_needle", "symptom", "mechanical", "🪡", "me.sub_needle"),
+    ("sew_thread", "symptom", "mechanical", "🧵", "me.sub_thread"),
+    ("sew_skip", "symptom", "mechanical", "〰️", "me.sub_skip"),
+    ("sew_tension", "symptom", "mechanical", "🎚️", "me.sub_tension"),
+    ("mech_belt", "symptom", "mechanical", "🔗", "me.sub_belt"),
+    ("mech_noise", "symptom", "mechanical", "🔊", "me.sub_noise"),
+    ("mech_jam", "symptom", "mechanical", "🚫", "me.sub_jam"),
+    ("elec_power", "symptom", "electrical", "🔌", "me.sub_power"),
+    ("elec_spark", "symptom", "electrical", "✨", "me.sub_spark"),
+    ("elec_switch", "symptom", "electrical", "🎛️", "me.sub_switch"),
+    ("motor_hot", "symptom", "motor", "🌡️", "me.sub_hot"),
+    ("motor_mstop", "symptom", "motor", "🛑", "me.sub_mstop"),
+    ("motor_smell", "symptom", "motor", "🔥", "me.sub_smell"),
+    ("air_leak", "symptom", "pneumatic", "💨", "me.sub_leak"),
+    ("air_cyl", "symptom", "pneumatic", "🅿️", "me.sub_cyl"),
+    ("air_press", "symptom", "pneumatic", "🧯", "me.sub_press"),
+    ("cut_blade", "symptom", "mechanical", "🔪", "me.sub_blade"),
+    ("cut_straight", "symptom", "mechanical", "📏", "me.sub_straight"),
+    ("safety_guard", "symptom", "safety", "🛡️", "me.sub_guard"),
+    ("safety_shock", "symptom", "safety", "⚡", "me.sub_shock"),
+    ("other", "symptom", "other", "❓", "me.cat_other"),
+] + [("cause_" + _c, "cause", _c, _i, "mx." + _c) for _c, _i in (
+    ("mechanical", "⚙️"), ("electrical", "⚡"), ("pneumatic", "💨"), ("hydraulic", "💧"),
+    ("sensor", "📡"), ("motor", "🌀"), ("belt", "🔗"), ("plc_control", "🎛️"),
+    ("operator_misuse", "🙋"), ("wear_tear", "🪫"), ("lack_of_pm", "🗓️"),
+    ("external", "🌩️"), ("unknown", "❓"))]
+
+
+def _seed_fault_codes(conn):
+    """Insert only the seed codes that are missing — an admin's rename survives."""
+    have = {r["code"] for r in conn.execute("SELECT code FROM mnt_fault_codes").fetchall()}
+    todo = [s for s in _FAULT_SEED if s[0] not in have]
+    if not todo:
+        return                      # the normal boot: one SELECT, no file reads
+    import json
+    from pathlib import Path
+    base = Path(__file__).resolve().parents[1] / "static" / "i18n"
+    dicts = {}
+    for lang in ("en", "ar", "tr"):
+        try:
+            dicts[lang] = json.loads((base / f"{lang}.json").read_text(encoding="utf-8"))
+        except Exception:
+            dicts[lang] = {}
+    now = _now()
+    for i, (code, kind, grp, icon, key) in enumerate(_FAULT_SEED):
+        if code in have:
+            continue
+        en = dicts["en"].get(key) or code.replace("_", " ").title()
+        conn.execute(
+            "INSERT OR IGNORE INTO mnt_fault_codes (code,kind,grp,icon,name_en,name_ar,name_tr,"
+            "sort,is_active,created_at) VALUES (?,?,?,?,?,?,?,?,1,?)",
+            (code, kind, grp, icon, en, dicts["ar"].get(key) or en, dicts["tr"].get(key) or en,
+             (i + 1) * 10, now))
+    conn.commit()
 
 
 def create_and_seed(conn):
@@ -411,6 +516,8 @@ def create_and_seed(conn):
     try:
         conn.execute("INSERT OR IGNORE INTO mnt_settings (key,value) VALUES (?,?)",
                      ("auto_reorder_pr", "1"))
+        conn.execute("INSERT OR IGNORE INTO mnt_settings (key,value) VALUES (?,?)",
+                     ("public_qr_report", "1"))
         conn.commit()
     except Exception:
         conn.rollback()
@@ -419,6 +526,10 @@ def create_and_seed(conn):
     # INSERT OR IGNORE inside, so an admin's edited text is never overwritten.
     from app.maintenance.workflow import ensure as _wf_ensure
     _wf_ensure(conn)
+    try:
+        _seed_fault_codes(conn)
+    except Exception:
+        conn.rollback()
     if conn.execute("SELECT COUNT(*) c FROM mnt_machines").fetchone()["c"] > 0:
         return  # already seeded; never overwrite
 

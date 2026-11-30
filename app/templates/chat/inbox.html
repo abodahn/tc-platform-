@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Messages{% endblock %}
+{% from "chat/_bits.html" import avatar, last_line with context %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 data-i18n="chat.title">Messages</h1>
+    <div class="sub" data-i18n="chat.sub">Chat with anyone in the company, one to one or in a group.</div>
+  </div>
+  <button type="button" class="btn btn-primary" data-chat-new>
+    <svg class="ico" aria-hidden="true"><use href="#i-chat"></use></svg><span data-i18n="chat.new">New chat</span>
+  </button>
+</div>
+
+<div class="panel chat-inbox" id="chatInbox">
+  {% if threads %}
+  <div class="cp-search chat-find">
+    <svg class="ico" aria-hidden="true"><use href="#i-search"></use></svg>
+    <input type="search" id="chatFind" autocomplete="off" spellcheck="false"
+           data-i18n-ph="chat.find_ph" placeholder="Search chats…" aria-label="Search chats">
+  </div>
+  {% endif %}
+  <div class="chat-list">
+    {% for t in threads %}
+    <a class="chat-item{{ ' is-unread' if t.unread }}" href="{{ url_for('chat.thread', tid=t.id) }}"
+       data-find="{{ (t.title ~ ' ' ~ (t.others|map(attribute='name')|join(' ')) ~ ' ' ~ (t.others|map(attribute='username')|join(' ')))|lower }}">
+      {{ avatar(t) }}
+      <span class="chat-item-main">
+        <span class="chat-item-top">
+          <b>{{ t.title }}</b>
+          {% if t.muted %}<span class="chat-muted-ic" data-i18n-title="chat.muted_always" title="Muted"><svg class="ico" aria-hidden="true"><use href="#i-bell-off"></use></svg><span class="sr-only" data-i18n="chat.muted_always">Muted</span></span>{% endif %}
+          <small class="muted"><bdi>{{ t.at[11:16] if t.at[:10] == today else t.at[:10] }}</bdi></small>
+        </span>
+        <span class="chat-item-last">{{ last_line(t) }}</span>
+      </span>
+      {% if t.unread %}<span class="chat-unread" aria-label="{{ t.unread }}"><bdi>{{ t.unread if t.unread < 100 else '99+' }}</bdi></span>{% endif %}
+    </a>
+    {% else %}
+    <div class="empty">
+      <svg class="ico" aria-hidden="true"><use href="#i-chat"></use></svg>
+      <div><b data-i18n="chat.empty_t">No chats yet</b></div>
+      <p class="muted" data-i18n="chat.empty">Tap "New chat" to message someone. You can also share a purchase request or a maintenance ticket from its page.</p>
+    </div>
+    {% endfor %}
+    <p class="cp-empty muted" id="chatFindNone" hidden data-i18n="chat.find_none">No chat matches that.</p>
+  </div>
+</div>
+{% endblock %}

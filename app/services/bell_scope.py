@@ -99,10 +99,10 @@ def visible_where(user, alias="notifications"):
     # alerts only — the bell, the count, the feed, /my-work and mark-read alike.
     from app.proc_scope import is_procurement_only
     if user and is_procurement_only(user):
-        sql += f" AND {alias}.module IN ('procurement', 'hrm')"   # hrm: their HR approvals
+        sql += f" AND {alias}.module IN ('procurement', 'calls', 'chat', 'hrm')"   # calls/chat: own rows; hrm: their HR approvals
     scope = system_scope(user) if user else None
     if scope is not None:
-        keys = sorted(scope)
+        keys = sorted(set(scope) | {"calls", "chat"})
         inside = f" OR {alias}.module IN ({','.join('?' * len(keys))})" if keys else ""
         # HR lane H: their own emergency alert (hrm:eng:emg:*) reaches a scope-locked reader too
         emg = f" OR ({alias}.target_user = ? AND {alias}.ext_key LIKE 'hrm:eng:emg:%')"

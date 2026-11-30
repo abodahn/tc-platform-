@@ -1,0 +1,692 @@
+{% extends "base.html" %}
+{# The one machine screen. Role- and state-adaptive: exactly ONE primary action is
+   shown at a time (report / start / done / received / try it / close). Every action
+   is a real <form>; the script below only upgrades it to fetch + a big tick. Labels
+   are rendered server-side in the reader's language (tx) and still carry data-i18n. #}
+{% macro T(k) %}<span data-i18n="{{ k }}">{{ tx(k) }}</span>{% endmacro %}
+{% macro spk() %}<button type="button" class="ms-spk" data-say aria-label="{{ tx('mf.listen') }}">🔊</button>{% endmacro %}
+{% macro fault(n) %}{% if not n or n in C.ISSUE_CATEGORIES %}{{ (n or 'other')|mhuman }}{% else %}{{ n }}{% endif %}{% endmacro %}
+{% macro num(x) %}{{ '%g'|format(x or 0) }}{% endmacro %}
+{% macro tid_field() %}<input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="ticket_id" value="{{ t.id }}">{% endmacro %}
+{% set work_url = url_for('maintenance.machine_work', key=m.code) %}
+{% set loc = [m.line_no, m.area, m.department, m.location]|select|join(' · ') %}
+{% block title %}{{ m.code }}{% endblock %}
+{% block head %}{% include "maintenance/_mobile.html" %}
+<style>
+  /* worker screen: the floating assistant button covered tiles and the send button at 360px */
+  .gm-launch, .gm-panel { display: none !important; }
+  .ms { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  .ms * { min-width: 0; }
+  .ms-spk { flex: 0 0 auto; width: 48px; height: 48px; border-radius: var(--r-md); border: 1px solid var(--line);
+            background: var(--panel-2); cursor: pointer; font-size: 20px; line-height: 1; padding: 0; }
+  .ms-spk:focus-visible, .ms-tile:focus-within, .ms-btn:focus-visible { outline: 3px solid var(--tc-red); outline-offset: 2px; }
+
+  /* machine card */
+  .ms-head { display: flex; gap: 14px; align-items: center; background: var(--panel); border: 1px solid var(--line);
+             border-radius: var(--r-xl); padding: 16px; box-shadow: var(--shadow-card); }
+  .ms-emoji { font-size: 48px; line-height: 1; flex: 0 0 auto; }
+  .ms-id { flex: 1 1 auto; }
+  .ms-code { margin: 0; font-size: 26px; font-weight: 900; letter-spacing: .3px; overflow-wrap: anywhere; }
+  .ms-name { color: var(--muted); font-size: 14px; margin-top: 2px; overflow-wrap: anywhere; }
+  .ms-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .ms-meta .chip { padding: 6px 12px; font-size: 13px; }
+  .ms-pill { display: inline-flex; align-items: center; gap: 6px; border-radius: var(--r-pill); padding: 6px 12px;
+             font-size: 13px; font-weight: 800; border: 1px solid transparent; }
+  .ms-pill::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+  .ms-pill.is-ok { color: var(--ok); background: var(--ok-bg); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
+  .ms-pill.is-bad { color: var(--crit); background: var(--crit-bg); border-color: color-mix(in srgb, var(--crit) 30%, transparent); }
+  .ms-pill.is-warn { color: var(--warn); background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+
+  /* state banner + worker timeline */
+  .ms-state { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 14px 16px; }
+  .ms-state.is-stopped { border-color: color-mix(in srgb, var(--crit) 45%, var(--line)); background: color-mix(in srgb, var(--crit-bg) 55%, var(--panel)); }
+  .ms-state-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 16px; }
+  .ms-state-top a { font-weight: 800; color: inherit; }
+  .ms-fault { font-weight: 800; font-size: 18px; }
+  .ms-tl { list-style: none; margin: 14px 0 6px; padding: 0; display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
+  .ms-tl li { position: relative; text-align: center; font-size: 12px; line-height: 1.25; color: var(--muted); padding-top: 22px;
+              overflow-wrap: break-word; hyphens: auto; }
+  .ms-tl li::before { content: ""; position: absolute; top: 0; inset-inline-start: 50%; translate: -50% 0; width: 16px; height: 16px;
+                      border-radius: 50%; background: var(--panel); border: 2px solid var(--line); box-sizing: border-box; }
+  [dir="rtl"] .ms-tl li::before { translate: 50% 0; }
+  .ms-tl li::after { content: ""; position: absolute; top: 7px; inset-inline-start: calc(50% + 10px); width: calc(100% - 20px);
+                     height: 2px; background: var(--line); }
+  .ms-tl li:last-child::after { display: none; }
+  .ms-tl li.done { color: var(--ink-2); }
+  .ms-tl li.done::before { background: var(--ok); border-color: var(--ok); }
+  .ms-tl li.done::after { background: var(--ok); }
+  .ms-tl li.now { color: var(--ink); font-weight: 800; }
+  .ms-tl li.now::before { border-color: var(--tc-red); background: var(--tc-red); box-shadow: 0 0 0 4px color-mix(in srgb, var(--tc-red) 18%, transparent); }
+  .ms-foot { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 14px; color: var(--ink-2); margin-top: 8px; }
+  .ms-clock { font-variant-numeric: tabular-nums; font-weight: 800; }
+
+  /* the action zone */
+  .ms-act { display: flex; flex-direction: column; gap: 12px; }
+  .ms-prompt { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 900; margin: 4px 0; }
+  .ms-prompt > span { flex: 1 1 auto; }
+  .ms-tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  @media (min-width: 560px) { .ms-tiles { grid-template-columns: repeat(3, 1fr); } }
+  .ms-tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+             min-height: 124px; padding: 16px 10px; border: 2px solid var(--line); border-radius: var(--r-lg);
+             background: var(--panel); cursor: pointer; text-align: center; font: inherit; color: inherit;
+             transition: border-color .15s, background-color .15s, transform .12s; }
+  .ms-tile .e { font-size: 44px; line-height: 1; }
+  .ms-tile .l { font-size: 15px; font-weight: 800; overflow-wrap: anywhere; }
+  .ms-tile .ms-spk { position: absolute; top: 4px; inset-inline-end: 4px; width: 48px; height: 48px; font-size: 18px; }
+  .ms-tile:active { transform: scale(.98); }
+  .ms-tile input { position: absolute; opacity: 0; pointer-events: none; }
+  .ms-tile:has(input:checked) { border-color: var(--tc-red); background: color-mix(in srgb, var(--tc-red) 7%, var(--panel)); }
+  .ms-gtitle { font-weight: 800; margin: 6px 0 -2px; }
+  .ms-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .ms-big { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 150px;
+            border-radius: var(--r-xl); border: 3px solid var(--line); background: var(--panel); cursor: pointer;
+            font: inherit; font-weight: 900; font-size: 18px; color: inherit; padding: 14px 8px; text-align: center; }
+  .ms-big .e { font-size: 54px; line-height: 1; }
+  .ms-big.bad { border-color: color-mix(in srgb, var(--crit) 55%, var(--line)); background: var(--crit-bg); color: var(--crit); }
+  .ms-big.good { border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); background: var(--ok-bg); color: var(--ok); }
+  .ms-btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 56px; padding: 12px 16px;
+            border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+            font: inherit; font-size: 17px; font-weight: 800; cursor: pointer; text-decoration: none; }
+  .ms-btn .e { font-size: 24px; line-height: 1; }
+  .ms-btn.primary { min-height: 84px; font-size: 22px; background: var(--tc-red); color: var(--on-red); border-color: transparent;
+                    box-shadow: 0 12px 28px rgba(237,28,36,.28); }
+  .ms-btn.primary .e { font-size: 32px; }
+  .ms-btn[disabled] { opacity: .55; cursor: progress; }
+  .ms-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .ms-timer { text-align: center; padding: 8px 0 2px; }
+  .ms-timer .ms-clock { font-size: 46px; letter-spacing: 1px; display: block; }
+  .ms-note { width: 100%; min-height: 48px; font: inherit; font-size: 16px; border: 1px solid var(--line); border-radius: var(--r-md);
+             padding: 10px 12px; background: var(--panel); color: var(--ink); }
+  .ms-msg { display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 800; background: var(--panel);
+            border: 1px solid var(--line); border-radius: var(--r-xl); padding: 18px 16px; }
+  .ms-msg .e { font-size: 36px; line-height: 1; }
+  .ms-msg > span:not(.e) { flex: 1 1 auto; }
+  .ms-back { align-self: flex-start; min-height: 48px; padding: 8px 14px; border-radius: var(--r-md); border: 1px solid var(--line);
+             background: var(--panel); font: inherit; font-weight: 700; cursor: pointer; color: var(--ink); }
+  .ms-arr { display: inline-block; }
+  [dir="rtl"] .ms-arr { transform: scaleX(-1); }
+  .ms-media { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .ms-media label, .ms-media button { min-height: 56px; }
+  .ms-media .is-done { border-color: var(--ok); background: var(--ok-bg); }
+  .ms-media input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+
+  /* sheets: <details> that open below their button */
+  .ms-sheet > summary { list-style: none; }
+  .ms-sheet > summary::-webkit-details-marker { display: none; }
+  .ms-sheet[open] > summary { border-color: var(--tc-red); }
+  .ms-sheet-body { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; padding: 14px; border: 1px solid var(--line);
+                   border-radius: var(--r-lg); background: var(--panel-2); }
+  .ms-part { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-md);
+             background: var(--panel); }
+  .ms-part label { flex: 1 1 auto; display: flex; align-items: center; gap: 10px; min-height: 48px; cursor: pointer; overflow-wrap: anywhere; }
+  .ms-part input[type=checkbox] { width: 24px; height: 24px; flex: 0 0 auto; accent-color: var(--tc-red); }
+  .ms-step-q { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+  .ms-step-q button { width: 44px; height: 48px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--panel-2);
+                      font-size: 20px; font-weight: 900; cursor: pointer; color: var(--ink); }
+  .ms-step-q input { width: 56px; height: 48px; text-align: center; font-size: 17px; border: 1px solid var(--line); border-radius: var(--r-sm); }
+  .ms-hits { display: flex; flex-direction: column; gap: 6px; }
+  .ms-hits button { text-align: start; min-height: 48px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-md);
+                    background: var(--panel); font: inherit; cursor: pointer; color: var(--ink); }
+  .ms-rq { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); }
+  .ms-rq-st { font-weight: 900; font-size: 17px; }
+  .ms-field { display: flex; flex-direction: column; gap: 6px; font-weight: 700; font-size: 14px; }
+  .ms-field input, .ms-field select { min-height: 48px; font-size: 16px; }
+  .ms-quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .ms-quick .ms-btn { min-height: 48px; padding: 8px 4px; font-variant-numeric: tabular-nums; }
+  .ms-list form { margin-inline-start: auto; }
+  .ms-list form .ms-btn { min-height: 44px; width: auto; font-size: 15px; padding: 8px 14px; }
+
+  /* details below */
+  .ms-info { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); }
+  .ms-info > summary { min-height: 52px; display: flex; align-items: center; gap: 10px; padding: 10px 16px; font-weight: 800;
+                       font-size: 16px; cursor: pointer; list-style: none; }
+  .ms-info > summary::-webkit-details-marker { display: none; }
+  .ms-info > summary::after { content: "▾"; margin-inline-start: auto; color: var(--muted); transition: transform .2s; }
+  .ms-info[open] > summary::after { transform: rotate(180deg); }
+  .ms-list { list-style: none; margin: 0; padding: 0 16px 12px; }
+  .ms-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 10px 0; border-top: 1px solid var(--line-2); font-size: 14px; }
+  .ms-list li > b { flex: 1 1 60%; }
+  .ms-list .muted { font-size: 13px; }
+  .ms-facts { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; padding: 0 16px 14px; font-size: 14px; }
+  .ms-facts dt { color: var(--muted); }
+  .ms-facts dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+  .ms-empty { padding: 0 16px 14px; color: var(--muted); font-size: 14px; }
+  .ms-full { align-self: center; }
+
+  /* the big tick after a send */
+  .ms-done { position: fixed; inset: 0; z-index: 60; display: none; place-items: center; text-align: center;
+             background: color-mix(in srgb, var(--panel) 94%, transparent); }
+  .ms-done.on { display: grid; }
+  .ms-done .e { font-size: 96px; line-height: 1; animation: msPop .35s cubic-bezier(.22,1,.36,1); }
+  .ms-done p { font-size: 22px; font-weight: 900; margin: 14px 16px 0; }
+  @keyframes msPop { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
+
+  /* no JS: every report step shows (fault radios + the two submit buttons); with JS one at a time */
+  .ms.js .ms-step:not(.on) { display: none; }
+  .ms:not(.js) .ms-jsonly { display: none; }
+  .ms.js[data-mode="running"] #msParts > summary { display: none; }   /* the row button opens it */
+  @media (prefers-reduced-motion: reduce) {
+    .ms-tile, .ms-info > summary::after { transition: none; }
+    .ms-tile:active { transform: none; }
+    .ms-done .e { animation: none; }
+  }
+  @media print { .ms-act, .ms-move, .ms-spk { display: none !important; } }
+</style>
+{% endblock %}
+{% block content %}
+{% set pill = 'is-ok' if m.status == 'running' else ('is-bad' if m.status == 'stopped' else 'is-warn') %}
+<div class="ms" id="ms" data-mode="{{ mode }}">
+
+  <header class="ms-head">
+    <div class="ms-emoji" aria-hidden="true">{{ emoji }}</div>
+    <div class="ms-id" data-say-text>
+      <h1 class="ms-code">{{ m.code }}</h1>
+      <div class="ms-name">{{ m.name or '' }}{% if m.type %} · {{ m.type }}{% endif %}{% set bm = [m.brand, m.model]|select|join(' ') %}{% if bm and bm not in (m.name or '') %} · {{ bm }}{% endif %}</div>
+      <div class="ms-meta">
+        {% if loc %}<span class="chip">📍 {{ loc }}</span>{% endif %}
+        <span class="ms-pill {{ pill }}">{{ m.status|mhuman }}</span>
+      </div>
+    </div>
+    {{ spk() }}
+  </header>
+
+  {% if t %}
+  <section class="ms-state{% if t.production_stopped and t.stage < 4 %} is-stopped{% endif %}" aria-labelledby="msTk">
+    <div class="ms-state-top">
+      <a id="msTk" href="{{ url_for('maintenance.ticket_detail', tid=t.id) }}">{{ t.ticket_no }}</a>
+      <span class="ms-fault">{{ fault(t.fault_name) }}</span>
+      {% if t.production_stopped and t.stage < 4 %}<span class="ms-pill is-bad">{{ T('mf.stopped_short') }}</span>{% endif %}
+    </div>
+    <ol class="ms-tl" aria-label="{{ tx('mf.timeline') }}">
+      {% for k in stages %}
+      <li class="{{ 'done' if loop.index0 < t.stage else ('now' if loop.index0 == t.stage else '') }}"
+          {% if loop.index0 == t.stage %}aria-current="step"{% endif %}>{{ T('mf.stage_' ~ k) }}</li>
+      {% endfor %}
+    </ol>
+    <div class="ms-foot">
+      <span>⏱ {{ T('mf.since_report') }} <b class="ms-clock" data-tick="{{ elapsed_secs }}">{{ (t.elapsed_min // 60) }}:{{ '%02d'|format(t.elapsed_min % 60) }}</b></span>
+      {% for w in workers %}<span>👷 {{ w.name }} <b class="ms-clock" data-tick="{{ w.secs }}">{{ w.elapsed_min }}′</b></span>{% endfor %}
+      {% if t.labour_so_far %}<span>🔧 {{ t.labour_so_far }} {{ T('mf.min') }}</span>{% endif %}
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="ms-act" aria-live="polite">
+  {# ================= no open ticket: report a fault (3 taps) ================= #}
+  {% if mode == 'report' %}
+    <form data-ms class="ms-act" method="post" enctype="multipart/form-data"
+          action="{{ url_for('maintenance.machine_report', key=m.code) }}" data-ok="mf.sent">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="ms-step on ms-jsonly" data-step="group">
+        <div class="ms-prompt">{{ T('mf.any_fault') }}{{ spk() }}</div>
+        <div class="ms-tiles">
+          {% for g in tiles %}
+          <div class="ms-tile" role="button" tabindex="0" data-group="{{ g.key }}">
+            <span class="e" aria-hidden="true">{{ g.emoji }}</span><span class="l">{{ T('me.cat_' ~ g.key) }}</span>{{ spk() }}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="ms-step" data-step="fault">
+        <button type="button" class="ms-back ms-jsonly" data-back="group"><span class="ms-arr" aria-hidden="true">←</span> {{ T('mf.back') }}</button>
+        <div class="ms-prompt">{{ T('mf.which_fault') }}{{ spk() }}</div>
+        {% for g in tiles %}
+        <div class="ms-fgroup" data-of="{{ g.key }}">
+          <div class="ms-gtitle">{{ g.emoji }} {{ T('me.cat_' ~ g.key) }}</div>
+          <div class="ms-tiles">
+            {% for c in g.codes %}
+            <label class="ms-tile">
+              <input type="radio" name="fault_code_id" value="{{ c.id }}" required>
+              <span class="e" aria-hidden="true">{{ c.icon or '❓' }}</span><span class="l" data-say-text>{{ c.name }}</span>{{ spk() }}
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="ms-step" data-step="stop">
+        <button type="button" class="ms-back ms-jsonly" data-back="fault"><span class="ms-arr" aria-hidden="true">←</span> {{ T('mf.back') }}</button>
+        <div class="ms-prompt">{{ T('mf.stopped_q') }}{{ spk() }}</div>
+        <div class="ms-two">
+          <button class="ms-big bad" type="submit" name="stopped" value="1"><span class="e" aria-hidden="true">🛑</span>{{ T('mf.stopped') }}</button>
+          <button class="ms-big good" type="submit" name="stopped" value="0"><span class="e" aria-hidden="true">⚠️</span>{{ T('mf.running_issue') }}</button>
+        </div>
+        <div class="ms-media">
+          <label class="ms-btn" data-photo><span class="e" aria-hidden="true">📷</span><span>{{ T('mf.photo') }}</span>
+            <input type="file" name="photos" accept="image/*" capture="environment"></label>
+          <button class="ms-btn ms-jsonly" type="button" data-voice><span class="e" aria-hidden="true">🎤</span><span data-voice-label>{{ T('mf.voice') }}</span></button>
+        </div>
+        <div class="muted" style="font-size:13px">{{ T('mf.optional') }}</div>
+      </div>
+    </form>
+
+  {# ================= technician: start ================= #}
+  {% elif mode == 'start' %}
+    <form data-ms method="post" action="{{ work_url }}">{{ tid_field() }}<input type="hidden" name="action" value="start">
+      <button class="ms-btn primary" type="submit"><span class="e" aria-hidden="true">▶️</span>{{ T('mf.start') }}</button>
+    </form>
+
+  {# ================= technician: working (timer, pause, parts, done) ================= #}
+  {% elif mode == 'running' %}
+    <div class="ms-timer"><span class="ms-clock" data-tick="{{ mine.secs }}">{{ mine.elapsed_min }}′</span><span class="muted">{{ T('mf.you_working') }}</span></div>
+    <details class="ms-sheet" data-sheet>
+      <summary class="ms-btn primary"><span class="e" aria-hidden="true">✅</span>{{ T('mf.finish') }}</summary>
+      <form data-ms class="ms-sheet-body" method="post" action="{{ work_url }}" data-ok="mf.done">
+        {{ tid_field() }}<input type="hidden" name="action" value="finish">
+        <div class="ms-prompt">{{ T('mf.what_cause') }}{{ spk() }}</div>
+        <div class="ms-tiles">
+          {% for c in causes %}
+          <label class="ms-tile"><input type="radio" name="cause_code_id" value="{{ c.id }}" required>
+            <span class="e" aria-hidden="true">{{ c.icon or '❓' }}</span><span class="l" data-say-text>{{ c.name }}</span></label>
+          {% endfor %}
+        </div>
+        <textarea class="ms-note" name="note" maxlength="500" rows="2" placeholder="{{ tx('mf.note_ph') }}" data-i18n-ph="mf.note_ph"></textarea>
+        <div class="ms-prompt">{{ T('mf.running_q') }}{{ spk() }}</div>
+        <div class="ms-two">
+          <button class="ms-big good" type="submit" name="running" value="1"><span class="e" aria-hidden="true">✓</span>{{ T('mf.yes_running') }}</button>
+          <button class="ms-big bad" type="submit" name="running" value="0"><span class="e" aria-hidden="true">✗</span>{{ T('mf.not_running') }}</button>
+        </div>
+      </form>
+    </details>
+    <div class="ms-row">
+      <form data-ms method="post" action="{{ work_url }}">{{ tid_field() }}<input type="hidden" name="action" value="pause">
+        <button class="ms-btn" type="submit"><span class="e" aria-hidden="true">⏸️</span>{{ T('mf.pause') }}</button></form>
+      <button class="ms-btn ms-jsonly" type="button" data-open="#msParts" aria-controls="msParts"><span class="e" aria-hidden="true">🔩</span>{{ T('mf.need_part') }}</button>
+    </div>
+  {% endif %}
+
+  {# ---- the parts sheet: while working, or the primary action on 'spare_required' ---- #}
+  {% if perms.tech and t and (mode == 'running' or (mode == 'start' and t.status == 'spare_required')) %}
+    <details class="ms-sheet" id="msParts" data-sheet{% if mode == 'parts' %} open{% endif %}>
+      <summary class="ms-btn{% if mode == 'parts' %} primary{% endif %}"><span class="e" aria-hidden="true">🔩</span>{{ T('mf.need_part') }}</summary>
+      <form data-ms class="ms-sheet-body" method="post" action="{{ work_url }}" data-ok="mf.parts_sent" data-parts>
+        {{ tid_field() }}<input type="hidden" name="action" value="parts">
+        <input class="ms-note ms-jsonly" type="search" data-part-search autocomplete="off"
+               placeholder="{{ tx('mf.part_search') }}" data-i18n-ph="mf.part_search" aria-label="{{ tx('mf.part_search') }}">
+        <div class="ms-hits" data-part-hits></div>
+        <div class="ms-gtitle">{{ T('mf.parts_fit') }}</div>
+        <div class="ms-hits" data-part-list>
+          {% for p in compat %}
+          <div class="ms-part"><label><input type="checkbox" name="spare_id" value="{{ p.id }}"><span><b>{{ p.code }}</b> · {{ p.name }}</span></label>
+            <span class="ms-step-q"><button type="button" data-q="-1" aria-label="−">−</button><input type="number" name="qty_{{ p.id }}" value="1" min="1" max="10000" step="1" inputmode="numeric" aria-label="{{ tx('mf.qty') }}"><button type="button" data-q="1" aria-label="+">+</button></span></div>
+          {% else %}<div class="muted ms-jsonly" style="font-size:13px" data-none>{{ T('mf.parts_search_hint') }}</div>{% endfor %}
+        </div>
+        <button class="ms-btn primary" type="submit"><span class="e" aria-hidden="true">📨</span>{{ T('mf.send_parts') }}</button>
+      </form>
+    </details>
+  {% endif %}
+
+  {# ================= parts on the way ================= #}
+  {% if mode == 'parts' %}
+    {% set RQ = {'draft':'wait','submitted':'wait','checking_stock':'wait','waiting_approval':'wait','returned':'returned',
+                 'in_stock':'ready','approved':'ready','out_of_stock':'buy','issued':'issued','received':'received',
+                 'rejected':'rejected','cancelled':'rejected'} %}
+    {% set RQE = {'wait':'⏳','ready':'📦','buy':'🛒','issued':'📤','received':'✅','rejected':'✗','returned':'❓'} %}
+    {% for r in s.requests|reverse %}
+    <div class="ms-rq">
+      {% set g = RQ.get(r.status, 'wait') %}
+      <div class="ms-rq-st">{{ RQE[g] }} {{ T('mf.rq_' ~ g) }}</div>
+      <div class="muted" style="font-size:13px">{{ r.request_no }} · {% for i in r['items'] %}{{ i.part_name or i.part_code }} × {{ num(i.qty_requested) }}{{ ', ' if not loop.last }}{% endfor %}</div>
+      {% if g == 'returned' %}
+      {% if r.comment %}<div style="font-weight:700">“{{ r.comment }}”</div>{% endif %}
+      {% if perms.tech %}<a class="ms-btn primary" href="{{ url_for('maintenance.ticket_detail', tid=t.id) }}"><span class="e" aria-hidden="true">✍️</span>{{ T('mf.answer_request') }}</a>{% endif %}
+      {% endif %}
+      {% if r.status == 'issued' and perms.tech %}
+      <form data-ms method="post" action="{{ work_url }}" data-ok="mf.done">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="received"><input type="hidden" name="request_id" value="{{ r.id }}">
+        <button class="ms-btn primary" type="submit"><span class="e" aria-hidden="true">🤲</span>{{ T('mf.got_part') }}</button>
+      </form>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="ms-msg"><span class="e" aria-hidden="true">🔩</span>{{ T('mf.wait_parts') }}{{ spk() }}</div>
+    {% endfor %}
+
+  {# ================= try the machine (the requester / supervisor) ================= #}
+  {% elif mode == 'test' %}
+    <div class="ms-prompt">{{ T('mf.try_it') }}{{ spk() }}</div>
+    <form data-ms method="post" action="{{ url_for('maintenance.machine_handback', key=m.code) }}" data-ok="mf.thanks">
+      {{ tid_field() }}<input type="hidden" name="ok" value="1">
+      <button class="ms-btn primary" type="submit"><span class="e" aria-hidden="true">✓</span>{{ T('mf.works_fine') }}</button>
+    </form>
+    <details class="ms-sheet" data-sheet>
+      <summary class="ms-btn"><span class="e" aria-hidden="true">✗</span>{{ T('mf.still_bad') }}</summary>
+      <form data-ms class="ms-sheet-body" method="post" action="{{ url_for('maintenance.machine_handback', key=m.code) }}" data-ok="mf.sent_back">
+        {{ tid_field() }}<input type="hidden" name="ok" value="0">
+        <textarea class="ms-note" name="reason" maxlength="500" rows="2" required placeholder="{{ tx('mf.what_wrong') }}" data-i18n-ph="mf.what_wrong"></textarea>
+        <button class="ms-btn primary" type="submit"><span class="e" aria-hidden="true">↩️</span>{{ T('mf.send_back') }}</button>
+      </form>
+    </details>
+
+  {# ================= manager closes ================= #}
+  {% elif mode == 'close' %}
+    <form data-ms method="post" action="{{ url_for('maintenance.machine_close', key=m.code) }}" data-ok="mf.closed">
+      {{ tid_field() }}
+      <button class="ms-btn primary" type="submit"><span class="e" aria-hidden="true">🔒</span>{{ T('mf.close') }}</button>
+    </form>
+
+  {# ================= nothing for this reader to do: say where it stands ================= #}
+  {% elif mode == 'status' %}
+    <div class="ms-msg"><span class="e" aria-hidden="true">{{ ['📣','🔧','🔩','🧪','✅','🔒'][t.stage] }}</span>{{ T('mf.wait_' ~ t.stage_key) }}{{ spk() }}</div>
+  {% elif mode == 'idle' %}
+    <div class="ms-msg"><span class="e" aria-hidden="true">👍</span>{{ T('mf.no_open') }}{{ spk() }}</div>
+  {% endif %}
+  </section>
+
+  {# ---- a supervisor types a technician's time (the technician has no phone) ---- #}
+  {% if perms.time and t %}
+  {% set time_url = url_for('maintenance.machine_time', key=m.code) %}
+  <details class="ms-sheet" data-sheet>
+    <summary class="ms-btn"><span class="e" aria-hidden="true">⏱️</span>{{ T('mf.log_time') }}</summary>
+    <div class="ms-sheet-body">
+      <form data-ms class="ms-act" method="post" action="{{ time_url }}" data-ok="mf.saved">
+        {{ tid_field() }}<input type="hidden" name="action" value="add">
+        <label class="ms-field">👷 {{ T('mf.technician') }}
+          <select name="tech_id" required><option value=""></option>
+            {% for p in techs %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></label>
+        <label class="ms-field">⏱ {{ T('mf.minutes') }}
+          <input type="number" name="minutes" min="1" max="{{ max_min }}" step="1" inputmode="numeric" required data-min-input></label>
+        <div class="ms-quick ms-jsonly">{% for v in (15, 30, 60, 120) %}<button type="button" class="ms-btn" data-min="{{ v }}">{{ v }}</button>{% endfor %}</div>
+        <label class="ms-field">📅 {{ T('mf.day') }}
+          <input type="date" name="day" value="{{ today }}" max="{{ today }}" required></label>
+        <input class="ms-note" type="text" name="note" maxlength="300" placeholder="{{ tx('mf.note_ph') }}" data-i18n-ph="mf.note_ph">
+        <button class="ms-btn primary" type="submit"><span class="e" aria-hidden="true">💾</span>{{ T('mf.save_time') }}</button>
+      </form>
+      {% if manual %}
+      <div class="ms-gtitle">{{ T('mf.time_added') }}</div>
+      <ul class="ms-list" style="padding:0">{% for l in manual %}
+        <li><b>👷 {{ l.full_name or l.username }}</b><span class="ms-clock">{{ l.minutes }} {{ T('mf.min') }}</span>
+          <span class="muted" style="flex-basis:100%">{{ l.started_at|lt(10) }}{% if l.note %} · {{ l.note }}{% endif %}</span>
+          {% if l.added_by == me %}
+          <form data-ms method="post" action="{{ time_url }}" data-ok="mf.done">
+            {{ tid_field() }}<input type="hidden" name="action" value="delete"><input type="hidden" name="labour_id" value="{{ l.id }}">
+            <button class="ms-btn" type="submit"><span aria-hidden="true">🗑️</span>{{ T('mf.delete') }}</button>
+          </form>{% endif %}
+        </li>{% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+  </details>
+  {% endif %}
+
+  {% if perms.move %}
+  <details class="ms-sheet ms-move" data-sheet>
+    <summary class="ms-btn"><span class="e" aria-hidden="true">📍</span>{{ T('mf.moved') }}</summary>
+    <form data-ms class="ms-sheet-body" method="post" action="{{ url_for('maintenance.machine_move', key=m.code) }}" data-ok="mf.saved">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="muted" style="font-size:13px">{{ T('mf.move_hint') }}</div>
+      {% for col, key in (('line_no','mf.line'), ('area','mf.area'), ('department','mf.dept'), ('location','mf.place')) %}
+      <label class="ms-field">{{ T(key) }}
+        <input type="text" name="{{ col }}" maxlength="120" list="msDl{{ col }}" autocomplete="off" value="{{ m[col] or '' }}"></label>
+      <datalist id="msDl{{ col }}">{% for v in places.get(col, []) %}<option value="{{ v }}">{% endfor %}</datalist>
+      {% endfor %}
+      <input class="ms-note" type="text" name="note" maxlength="300" placeholder="{{ tx('mf.note_ph') }}" data-i18n-ph="mf.note_ph">
+      <button class="ms-btn primary" type="submit"><span class="e" aria-hidden="true">💾</span>{{ T('mf.save_place') }}</button>
+    </form>
+  </details>
+  {% endif %}
+
+  <details class="ms-info" open>
+    <summary>🕘 {{ T('mf.last_faults') }}</summary>
+    {% if s.history %}<ul class="ms-list">
+      {% for h in s.history %}<li>
+        <b>{{ fault(h.fault_name) }}</b>
+        <span class="badge {{ mbadge(h.status) }}">{{ h.status|mhuman }}</span>
+        <span class="muted" style="flex-basis:100%"><a href="{{ url_for('maintenance.ticket_detail', tid=h.id) }}">{{ h.ticket_no }}</a> · {{ h.created_at|lt }}{% if h.cause_name %} · {{ h.cause_name }}{% endif %}{% if h.labour_min %} · 🔧 {{ h.labour_min }} {{ T('mf.min') }}{% endif %}{% if h.parts_qty %} · 🔩 {{ num(h.parts_qty) }}{% endif %}{% if h.line_no %} · 📍 {{ h.line_no }}{% endif %}</span>
+      </li>{% endfor %}
+    </ul>{% else %}<div class="ms-empty">{{ T('mf.none_yet') }}</div>{% endif %}
+  </details>
+
+  <details class="ms-info">
+    <summary>📊 {{ T('mf.top_faults') }}</summary>
+    {% if s.top_faults %}<ul class="ms-list">{% for r in s.top_faults %}
+      <li><b>{{ r.icon }} {{ r.label|mhuman if not r.fault_code_id else r.label }}{% if r.old %} <span class="muted" style="font-weight:400">· {{ T('mf.old_cat') }}</span>{% endif %}</b><span class="badge b-info">× {{ r.n }}</span></li>{% endfor %}</ul>
+    {% else %}<div class="ms-empty">{{ T('mf.none_yet') }}</div>{% endif %}
+  </details>
+
+  <details class="ms-info">
+    <summary>🔩 {{ T('mf.top_parts') }}</summary>
+    {% if s.top_parts %}<ul class="ms-list">{% for r in s.top_parts %}
+      <li><b>{{ r.code }} · {{ r.name }}</b><span>× {{ num(r.qty) }} {{ r.uom or '' }}</span>
+        {% if s.can_see_cost %}<span class="muted">{{ T('mf.value') }} {{ '%.2f'|format(r.value or 0) }}</span>{% endif %}</li>{% endfor %}</ul>
+    {% else %}<div class="ms-empty">{{ T('mf.none_yet') }}</div>{% endif %}
+  </details>
+
+  <details class="ms-info">
+    <summary>📍 {{ T('mf.moves') }}</summary>
+    {% if s.moves %}<ul class="ms-list">{% for v in s.moves %}
+      <li><b><bdi>{{ [v.from_line_no, v.from_area]|select|join(' · ') or '—' }}</bdi> <span class="ms-arr" aria-hidden="true">→</span> <bdi>{{ [v.to_line_no, v.to_area]|select|join(' · ') or '—' }}</bdi></b>
+        <span class="muted" style="flex-basis:100%">{{ v.created_at|lt }} · {{ v.moved_by or '' }} · {{ T('mf.src_' ~ (v.source or 'screen')) }}{% if v.note and v.source != 'import' %} · {{ v.note }}{% endif %}</span></li>{% endfor %}</ul>
+    {% else %}<div class="ms-empty">{{ T('mf.no_moves') }}</div>{% endif %}
+  </details>
+
+  <details class="ms-info">
+    <summary>🏷️ {{ T('mf.machine_data') }}</summary>
+    <dl class="ms-facts">
+      <dt>{{ T('mf.serial') }}</dt><dd>{{ m.serial or '—' }}</dd>
+      <dt>{{ T('mf.brand_model') }}</dt><dd>{{ [m.brand, m.model]|select|join(' ') or '—' }}</dd>
+      <dt>{{ T('mf.installed') }}</dt><dd>{{ m.install_date or '—' }}</dd>
+      <dt>{{ T('mf.next_pm') }}</dt><dd>{{ (s.next_pm|string)[:10] if s.next_pm else '—' }}</dd>
+      <dt>{{ T('mf.health') }}</dt><dd>{{ s.health.score }} · {{ s.health.band|mhuman }}</dd>
+      <dt>{{ T('mf.breakdowns') }}</dt><dd>{{ m.breakdowns or 0 }}</dd>
+    </dl>
+  </details>
+
+  {% if perms.tech or perms.close or mcan('maint_admin') %}
+  <a class="btn btn-ghost ms-full" style="min-height:48px" href="{{ url_for('maintenance.machine_profile', mid=m.id) }}">{{ T('mf.full_page') }}</a>
+  {% endif %}
+</div>
+
+<div class="ms-done" id="msDone" role="status" aria-live="assertive"><div><div class="e" aria-hidden="true">✅</div><p id="msDoneText"></p></div></div>
+
+<script>
+(function () {
+  var root = document.getElementById("ms");
+  if (!root) return;
+  root.classList.add("js");
+  var AUDIO = "{{ url_for('static', filename='audio') }}";
+  var LOOKUP = "{{ url_for('lookup.lookup', kind='spares') }}";
+  function T(k, fb) { var v = window.tcT && window.tcT(k); return (v && v !== k) ? v : (fb || k); }
+  function toast(msg, cat) { if (window.tcToast) window.tcToast(msg, cat); else alert(msg); }
+
+  // ---- voice: the easy_report approach. Clips exist only for the old m.easy_/me. keys;
+  //      everything else (new mf. keys, names typed into the database) uses the browser voice.
+  function lang() { var l = (document.documentElement.lang || "en").slice(0, 2).toLowerCase(); return ["en","ar","tr"].indexOf(l) >= 0 ? l : "en"; }
+  function speak(text) {
+    try {
+      if (!window.speechSynthesis || !text) return;
+      speechSynthesis.cancel();
+      var code = ({en: "en-US", ar: "ar-EG", tr: "tr-TR"})[lang()];
+      var u = new SpeechSynthesisUtterance(String(text).replace(/[\u{1F300}-\u{1FAFF}☀-➿·→]/gu, "").trim());
+      u.lang = code; u.rate = .92;
+      var vs = speechSynthesis.getVoices() || [], two = code.slice(0, 2);
+      var v = vs.filter(function (x) { return x.lang && x.lang.toLowerCase() === code.toLowerCase(); })[0]
+           || vs.filter(function (x) { return x.lang && x.lang.toLowerCase().slice(0, 2) === two; })[0];
+      if (v) u.voice = v;
+      speechSynthesis.speak(u);
+    } catch (e) {}
+  }
+  function playKey(key, text) {
+    if (!key || !/^(m\.easy_|me\.)/.test(key)) { speak(text); return; }
+    try {
+      var a = new Audio(AUDIO + "/" + lang() + "/" + key + ".mp3");
+      a.addEventListener("error", function () { speak(text); });
+      var p = a.play(); if (p && p.catch) p.catch(function () { speak(text); });
+    } catch (e) { speak(text); }
+  }
+  root.addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-say]");
+    if (!b) return;
+    ev.preventDefault(); ev.stopPropagation();
+    var box = b.parentElement;
+    var lbl = box.querySelector("[data-say-text]") || box.querySelector("[data-i18n]");
+    playKey(lbl && !lbl.hasAttribute("data-say-text") ? lbl.getAttribute("data-i18n") : "", lbl ? lbl.textContent : box.textContent);
+  });
+
+  // ---- live clocks: counted from the server's elapsed seconds, so a wrong phone clock does not matter
+  var t0 = Date.now(), clocks = [].slice.call(root.querySelectorAll("[data-tick]"));
+  function fmt(s) { var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+    return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0"); }
+  function tick() { var d = Math.floor((Date.now() - t0) / 1000);
+    clocks.forEach(function (c) { c.textContent = fmt((+c.getAttribute("data-tick") || 0) + d); }); }
+  if (clocks.length) { tick(); setInterval(tick, 1000); }
+
+  // ---- report wizard: group -> fault -> stopped? (the submit). Back goes one step.
+  function show(step) {
+    root.querySelectorAll(".ms-step").forEach(function (s) { s.classList.toggle("on", s.getAttribute("data-step") === step); });
+    window.scrollTo({top: 0});
+    var p = root.querySelector('.ms-step.on .ms-prompt [data-i18n]');
+    if (p) playKey(p.getAttribute("data-i18n"), p.textContent);
+  }
+  function pickGroup(el) {
+    var g = el.getAttribute("data-group");
+    root.querySelectorAll(".ms-fgroup").forEach(function (f) { f.hidden = f.getAttribute("data-of") !== g; });
+    var only = root.querySelectorAll('.ms-fgroup[data-of="' + g + '"] input[type=radio]');
+    if (only.length === 1) { only[0].checked = true; show("stop"); } else { show("fault"); }
+  }
+  root.querySelectorAll("[data-group]").forEach(function (el) {
+    el.addEventListener("click", function (e) { if (!e.target.closest("[data-say]")) pickGroup(el); });
+    el.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickGroup(el); } });
+  });
+  // click, not change: re-tapping the fault already chosen (after Back) must move on too
+  root.querySelectorAll('.ms-step[data-step="fault"] input[type=radio]').forEach(function (r) {
+    r.addEventListener("click", function () { if (r.checked) show("stop"); });
+  });
+  root.querySelectorAll("[data-back]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var to = b.getAttribute("data-back");
+      if (to === "fault") { var g = root.querySelectorAll('.ms-fgroup:not([hidden]) input[type=radio]'); if (g.length < 2) to = "group"; }
+      show(to);
+    });
+  });
+  root.querySelectorAll("[data-photo] input").forEach(function (i) {
+    i.addEventListener("change", function () { i.closest("[data-photo]").classList.toggle("is-done", !!(i.files && i.files.length)); });
+  });
+
+  // ---- optional voice note
+  var voice = null, rec = null;
+  root.querySelectorAll("[data-voice]").forEach(function (b) {
+    var lbl = b.querySelector("[data-voice-label]");
+    b.addEventListener("click", function () {
+      if (!navigator.mediaDevices || !window.MediaRecorder) { lbl.textContent = T("m.easy_voice_unsupported", "Voice not supported"); return; }
+      if (rec && rec.state === "recording") { rec.stop(); return; }
+      navigator.mediaDevices.getUserMedia({audio: true}).then(function (st) {
+        var chunks = []; rec = new MediaRecorder(st);
+        rec.ondataavailable = function (e) { if (e.data.size) chunks.push(e.data); };
+        rec.onstop = function () { voice = new Blob(chunks, {type: "audio/webm"}); st.getTracks().forEach(function (x) { x.stop(); });
+          b.classList.add("is-done"); lbl.textContent = T("m.easy_voice_done", "Voice recorded"); };
+        rec.start(); b.classList.add("is-done"); lbl.textContent = T("m.easy_voice_recording", "Recording… tap to stop");
+      }).catch(function () { lbl.textContent = T("m.easy_voice_blocked", "Microphone blocked"); });
+    });
+  });
+
+  // ---- one sheet open at a time; buttons that open a sheet
+  root.querySelectorAll("[data-sheet]").forEach(function (d) {
+    d.addEventListener("toggle", function () {
+      if (!d.open) return;
+      root.querySelectorAll("[data-sheet][open]").forEach(function (o) { if (o !== d) o.open = false; });
+    });
+  });
+  root.querySelectorAll("[data-open]").forEach(function (b) {
+    b.addEventListener("click", function () { var d = document.querySelector(b.getAttribute("data-open"));
+      if (d) { d.open = !d.open; b.setAttribute("aria-expanded", d.open); if (d.open) d.scrollIntoView({block: "nearest"}); } });
+  });
+
+  // ---- manual time: one tap fills the minutes
+  root.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-min]"); if (!b) return;
+    var i = b.closest("form").querySelector("[data-min-input]"); if (i) i.value = b.getAttribute("data-min");
+  });
+
+  // ---- parts: search (compatible ones are listed first), qty steppers
+  function partRow(id, label) {
+    var list = root.querySelector("[data-part-list]");
+    var had = list.querySelector('input[name=spare_id][value="' + id + '"]');
+    if (had) { had.checked = true; return; }
+    var none = list.querySelector("[data-none]"); if (none) none.remove();
+    var row = document.createElement("div"); row.className = "ms-part";
+    row.innerHTML = '<label><input type="checkbox" name="spare_id" checked><span></span></label>' +
+      '<span class="ms-step-q"><button type="button" data-q="-1" aria-label="−">−</button>' +
+      '<input type="number" value="1" min="1" max="10000" step="1" inputmode="numeric"><button type="button" data-q="1" aria-label="+">+</button></span>';
+    row.querySelector("input[type=checkbox]").value = id;
+    row.querySelector("label span").textContent = label;
+    var q = row.querySelector("input[type=number]"); q.name = "qty_" + id; q.setAttribute("aria-label", T("mf.qty", "Qty"));
+    list.prepend(row);
+  }
+  root.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-q]"); if (!b) return;
+    var i = b.parentElement.querySelector("input"); var v = Math.max(1, Math.min(10000, (parseFloat(i.value) || 0) + (+b.getAttribute("data-q"))));
+    i.value = v;
+    var cb = b.closest(".ms-part").querySelector("input[type=checkbox]"); if (cb) cb.checked = true;
+  });
+  var search = root.querySelector("[data-part-search]"), hits = root.querySelector("[data-part-hits]"), timer = null;
+  if (search) search.addEventListener("input", function () {
+    clearTimeout(timer);
+    var q = search.value.trim();
+    if (q.length < 2) { hits.innerHTML = ""; return; }
+    timer = setTimeout(function () {
+      fetch(LOOKUP + "?q=" + encodeURIComponent(q), {credentials: "same-origin"}).then(function (r) { return r.json(); })
+        .then(function (j) {
+          hits.innerHTML = "";
+          (j.results || []).slice(0, 12).forEach(function (p) {
+            var b = document.createElement("button"); b.type = "button";
+            var st = p.data && p.data.stock;
+            b.textContent = p.label + (st != null ? "  ·  " + T("mf.in_store", "in store") + " " + st : "");
+            b.addEventListener("click", function () { partRow(p.value, p.label); hits.innerHTML = ""; search.value = ""; });
+            hits.appendChild(b);
+          });
+          if (!hits.children.length) { var n = document.createElement("div"); n.className = "muted"; n.textContent = T("mf.no_match", "Nothing found"); hits.appendChild(n); }
+        }).catch(function () {});
+    }, 250);
+  });
+
+  // ---- every action form: fetch + CSRF, a big tick on success, a toast in words on refusal
+  var done = document.getElementById("msDone");
+  // the button that submitted: e.submitter, or (older Safari / Chrome) the last one clicked
+  var lastSub = null;
+  root.addEventListener("click", function (e) { var b = e.target.closest("button[type=submit][name]"); if (b) lastSub = b; }, true);
+  root.querySelectorAll("form[data-ms]").forEach(function (f) {
+    f.addEventListener("submit", function (e) {
+      e.preventDefault();
+      if (f.hasAttribute("data-parts") && !f.querySelector("input[name=spare_id]:checked")) { toast(T("mf.err_no_items"), "error"); return; }
+      var sub = e.submitter || (lastSub && f.contains(lastSub) ? lastSub : null);
+      var btns = f.querySelectorAll("button"); btns.forEach(function (b) { b.disabled = true; });
+      // still recording: stop first, send once the clip exists (onstop runs before this listener)
+      if (rec && rec.state === "recording" && f.querySelector("[data-voice]")) {
+        rec.addEventListener("stop", function () { send(f, sub, btns); }, {once: true});
+        rec.stop();
+        return;
+      }
+      send(f, sub, btns);
+    });
+  });
+  function send(f, sub, btns) {
+      var fd = new FormData(f);
+      if (sub && sub.name) fd.append(sub.name, sub.value);
+      if (voice && f.querySelector("[data-voice]")) fd.append("photos", voice, "voice.webm");
+      // getAttribute: an <input name="action"> shadows f.action
+      fetch(f.getAttribute("action"), {method: "POST", body: fd, credentials: "same-origin",
+                       headers: {"X-Requested-With": "fetch", "Accept": "application/json"}})
+        .then(function (r) {
+          // signed out: login_required redirected the fetch to the HTML login page
+          if (r.redirected || (r.ok && (r.headers.get("content-type") || "").indexOf("json") < 0))
+            return {s: 401, j: {error: "session"}};
+          return r.json().catch(function () { return {}; }).then(function (j) { return {s: r.status, j: j}; }); })
+        .then(function (x) {
+          if (x.j.ok) {
+            document.getElementById("msDoneText").textContent = T(f.getAttribute("data-ok") || "mf.done") + (x.j.ticket_no ? " · ⁨" + x.j.ticket_no + "⁩" : "");  // FSI/PDI: keep MNT-… intact in RTL
+            done.classList.add("on");
+            playKey("", document.getElementById("msDoneText").textContent);
+            setTimeout(function () { location.reload(); }, 1400);
+            return;
+          }
+          btns.forEach(function (b) { b.disabled = false; });
+          var code = (x.j.error || (x.s === 403 ? "forbidden" : x.s === 400 ? "session" : "generic")).split(":")[0];
+          toast(T("mf.err_" + code, T("mf.err_generic")) + (x.j.ticket_no ? " · ⁨" + x.j.ticket_no + "⁩" : ""), "error");
+          if (x.s === 409 || x.s === 401) setTimeout(function () { location.reload(); }, 1800);
+        })
+        .catch(function () { btns.forEach(function (b) { b.disabled = false; }); toast(T("mf.err_generic"), "error"); });
+  }
+})();
+</script>
+{% endblock %}

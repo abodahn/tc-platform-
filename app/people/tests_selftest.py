@@ -135,7 +135,15 @@ with app.app_context():
     # ======================================================================
     # LEAVE
     # ======================================================================
-    # lane B: the balance is the HR leave ledger; a year with no entry is 0 (no /people default)
+    # lane B: the balance is the HR leave ledger. Until HR confirms a rule for a type, a year with no
+    # entry gets the legacy /people default (labelled accrual); after that it is 0 until the accrual run
+    check("before HR confirms a rule, a new year gets the legacy default",
+          svc.get_balance(e0, "sick", 2031)["entitled"] == 7.0)
+    c = get_db()
+    c.execute("INSERT INTO hrm_leave_rules (leave_type, days, effective_from, status, created_at) "
+              "VALUES ('annual','21','2026-01-01','confirmed','test')")
+    c.commit()
+    c.close()
     check("a year with no HR accrual has no entitlement", svc.get_balance(e0, "annual", 2030)["entitled"] == 0.0)
     from app.hrm.time import ledger as _lg
     c = get_db()

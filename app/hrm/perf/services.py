@@ -1764,7 +1764,7 @@ def nav_hidden(user):
         return ()
     conn = get_db()
     try:
-        return () if has_team(conn, user) else ("hrm_team_appraisals",)
+        return () if wf.nav_facts(conn, user)["live_reports"] else ("hrm_team_appraisals",)
     except Exception:
         conn.rollback()
         return ("hrm_team_appraisals",)

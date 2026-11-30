@@ -18,6 +18,7 @@ PERMISSIONS = [
     "manage_integrations",
     "access_admin",
     "manage_production",
+    "make_calls",
 ]
 
 # --- Roles (key -> display + granted permissions) -------------------------
@@ -353,6 +354,7 @@ PERMISSION_LABELS = {
     "manage_integrations": "Manage integrations",
     "access_admin": "Access Admin Center",
     "manage_production": "Manage production",
+    "make_calls": "Voice & video calls",
     "maint_view": "Maintenance: view",
     "maint_ticket_create": "Maintenance: raise tickets",
     "maint_technician": "Maintenance: technician actions",
@@ -426,6 +428,7 @@ PERMISSION_DESC = {
     "manage_integrations": "Edit integrated-system URLs and settings.",
     "access_admin": "Enter the Admin Center.",
     "manage_production": "Manage production lines and data.",
+    "make_calls": "Make and answer in-app voice / video calls (while calls are in pilot).",
     "maint_view": "See maintenance dashboards and lists.",
     "maint_ticket_create": "Raise maintenance tickets.",
     "maint_technician": "Do diagnosis, request parts, repair updates.",
