@@ -46,6 +46,12 @@ POLL_BYTES = 1024 * 1024     # one poll stops adding signals past ~1 MB
 PENDING_MAX = 300            # undelivered signals one member may have waiting
 PENDING_BYTES = 2 * 1024 * 1024   # ... and bytes waiting from one sender
 RING_PER_MIN = 10            # people one caller may ring (start + invite) per minute
+APP_OPEN_SECONDS = 40        # an open, visible page asks /calls/ring every 15 s
+
+# Who has the app open right now: username -> time of their last /calls/ring.
+# shortcut: per-process memory, fine with ONE gunicorn worker; move it to a DB column
+# (or shared cache) if the service ever runs several workers.
+_APP_SEEN = {}
 
 _TEXT = {
     "missed_title": {"en": "Missed call", "ar": "مكالمة فايتة", "tr": "Cevapsız arama"},
@@ -403,16 +409,49 @@ def signal(conn, room, user, to, kind, payload):
     return cur.lastrowid
 
 
+def saw_app(username):
+    """`username` has the app open in a visible page (it just asked /calls/ring)."""
+    if username:
+        _APP_SEEN[username] = time.time()
+
+
+def reach(conn, usernames):
+    """How a ring can reach each user: 'app' (a page is open and will ring),
+    'push' (a device with notifications on), or 'none' (they will not hear it)."""
+    now = time.time()
+    out = {u: "app" for u in usernames if now - _APP_SEEN.get(u, 0) <= APP_OPEN_SECONDS}
+    rest = [u for u in usernames if u not in out]
+    if not rest:
+        return out
+    have = set()
+    try:
+        from app.services import push
+        if push.available():
+            have = {r["username"] for r in conn.execute(
+                "SELECT DISTINCT username FROM push_subscriptions WHERE username IN (%s)"
+                % ",".join("?" * len(rest)), tuple(rest)).fetchall()}
+    except Exception:  # noqa: BLE001 — no push table / no push: just 'none'
+        conn.rollback()
+    out.update({u: ("push" if u in have else "none") for u in rest})
+    return out
+
+
 def members(conn, room_id):
     seen = _ago(ONLINE_SECONDS)
     rows = [dict(r) for r in conn.execute(
         "SELECT username, state, last_seen, invited_by FROM call_members WHERE room_id=? "
         "ORDER BY id", (room_id,)).fetchall()]
     names = _names(conn, [r["username"] for r in rows])
-    return [{"username": r["username"], "name": names.get(r["username"], r["username"]),
+    ways = reach(conn, [r["username"] for r in rows if r["state"] == "invited"])
+    out = []
+    for r in rows:
+        m = {"username": r["username"], "name": names.get(r["username"], r["username"]),
              "state": r["state"],
              "online": r["state"] == "joined" and (r["last_seen"] or "") >= seen}
-            for r in rows]
+        if r["state"] == "invited":
+            m["reach"] = ways.get(r["username"], "none")
+        out.append(m)
+    return out
 
 
 def room_view(conn, room):

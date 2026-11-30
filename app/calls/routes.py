@@ -166,6 +166,7 @@ def poll(code):
 @bp.route("/ring")
 @login_required
 def ring():
+    calls.saw_app(current_user()["username"])
     conn = get_db()
     try:
         return jsonify(ok=True, calls=calls.ring(conn, current_user()))

@@ -432,6 +432,7 @@
   }
   document.addEventListener("pointerdown", function () {
     if (an.ctx && an.ctx.state === "suspended") an.ctx.resume().catch(function () {});
+    if (rb.ctx && rb.ctx.state === "suspended") rb.ctx.resume().catch(function () {});
   }, true);
 
   /* ---------------------------------------------------------- network quality */
@@ -490,18 +491,21 @@
     if (!t) return;
     var m = member(u) || {}, p = peers[u];
     var state;
-    if (m.state === "invited") state = "ringing";
+    if (m.state === "invited") state = m.reach === "none" ? "unreachable" : "ringing";
     else if (m.state === "joined" && !m.online && !(p && p.net === "ok")) state = "offline";
     else if (!p) state = away[u] ? "reconnecting" : "connecting";
     else state = p.net === "ok" ? (p.weak ? "weak" : "ok") : p.net;
     t.el.setAttribute("data-state", state);
     var vt = p && p.stream.getVideoTracks()[0];
-    var showVideo = !!(p && vt && vt.readyState === "live" && !vt.muted && p.remote.cam && state !== "ringing");
+    var showVideo = !!(p && vt && vt.readyState === "live" && !vt.muted && p.remote.cam
+      && state !== "ringing" && state !== "unreachable");
     t.el.classList.toggle("has-video", showVideo);
     t.el.classList.toggle("is-screen", !!(p && p.remote.screen));
     t.mute.hidden = !(p && !p.remote.mic);
     var nets = {
-      ringing: ["calls.status.ringing", "Ringing…"], connecting: ["calls.status.connecting", "Connecting…"],
+      ringing: ["calls.status.ringing", "Ringing…"],
+      unreachable: ["calls.status.unreachable", "Won't hear it ring"],
+      connecting: ["calls.status.connecting", "Connecting…"],
       reconnecting: ["calls.status.reconnecting", "Reconnecting…"], offline: ["calls.status.lost", "Connection lost"],
       weak: ["calls.status.weak", "Weak connection"],
     };
@@ -574,6 +578,44 @@
     ui.timer.hidden = !!key;
     ui.status.hidden = !key;
     if (key) setText(ui.status, key, fb);
+    // the caller hears a ring-back tone while the others are still being rung
+    ringback(joined && !anyOk && ringing && !others.some(function (m) { return m.state === "joined"; }));
+    var deaf = others.filter(function (m) { return m.state === "invited" && m.reach === "none" && !warned[m.username]; });
+    if (deaf.length) {
+      deaf.forEach(function (m) { warned[m.username] = 1; });
+      notice("calls.note.unreachable", "They won't hear it ring: the app is closed on their side and notifications are off. They'll get a missed call.");
+    }
+  }
+  var warned = {};
+
+  /* ---------------------------------------------------------- ring-back tone */
+  // 425 Hz, 1 s on / 3 s off (synthesised; no audio file). Browsers may hold audio
+  // until the first tap: the shared pointerdown handler below resumes it.
+  var rb = { ctx: null, timer: 0 };
+  function ringback(on) {
+    if (!on) {
+      if (rb.ctx) { clearInterval(rb.timer); try { rb.ctx.close(); } catch (e) { /* closed */ } rb.ctx = null; }
+      return;
+    }
+    if (rb.ctx) return;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try { rb.ctx = new AC(); } catch (e) { rb.ctx = null; return; }
+    var beep = function () {
+      var c = rb.ctx;
+      if (!c) return;
+      if (c.state === "suspended") c.resume().catch(function () {});
+      var t = c.currentTime + 0.05, o = c.createOscillator(), g = c.createGain();
+      o.frequency.value = 425;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.18, t + 0.04);
+      g.gain.setValueAtTime(0.18, t + 0.96);
+      g.gain.linearRampToValueAtTime(0, t + 1);
+      o.connect(g); g.connect(c.destination);
+      o.start(t); o.stop(t + 1.05);
+    };
+    beep();
+    rb.timer = setInterval(beep, 4000);
   }
   setInterval(function () {
     if (ended || ui.timer.hidden) return;
@@ -687,6 +729,7 @@
     [local.audio, local.video, local.screen].forEach(function (t) { if (t) { t.onended = null; t.stop(); } });
     local.audio = local.video = local.screen = null;
     ui.selfVideo.srcObject = null;
+    ringback(false);
     if (an.ctx) { clearInterval(an.timer); try { an.ctx.close(); } catch (e) { /* closed */ } an.ctx = null; }
     if (wake) { try { wake.release(); } catch (e) { /* released */ } wake = null; }
   }

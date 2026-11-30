@@ -479,6 +479,30 @@ def run():
         os.environ.pop("TC_CF_TURN_API_TOKEN", None)
         calls._cf_cache.update(at=0.0, servers=None)
 
+    print("\n--- 15. can the callee hear it ring? ---------------------------------")
+    calls._APP_SEEN.clear()
+    r = D.post("/calls/start", headers=H, json={"to": ["carol", "bob"], "mode": "audio"})
+    chk("start for the reach checks", r.status_code == 200, r.get_json())
+    c15 = (r.get_json() or {}).get("code", "")
+
+    def reach_of():
+        ms = D.get("/calls/r/%s/poll" % c15).get_json().get("members", [])
+        return {m["username"]: m.get("reach", "-") for m in ms}
+
+    rv = reach_of()
+    chk("no open page, no notifications: reach 'none'", rv.get("carol") == "none", rv)
+    chk("the caller (joined) carries no reach", rv.get("dave") == "-", rv)
+    from app.services import push as _push
+    if have_push and _push.available():
+        chk("notifications on a device: reach 'push'", rv.get("bob") == "push", rv)
+    else:
+        print("  SKIP  push not available: 'push' reach not exercised")
+    chk("callee's open page asks /calls/ring", C.get("/calls/ring").status_code == 200)
+    chk("app open: reach 'app'", reach_of().get("carol") == "app")
+    calls._APP_SEEN["carol"] -= calls.APP_OPEN_SECONDS + 1
+    chk("page quiet past the window: back to 'none'", reach_of().get("carol") == "none")
+    D.post("/calls/r/%s/leave" % c15, headers=H)
+
     print("\n" + ("ALL PASS" if OK[0] else "SOME CHECKS FAILED"))
     return 0 if OK[0] else 1
 

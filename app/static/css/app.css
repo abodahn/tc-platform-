@@ -2196,6 +2196,8 @@ html.in-call, html.in-call body { overflow: hidden; }
 .cr-net:empty { display: none; }
 .cr-tile[data-state="weak"] .cr-net, .cr-tile[data-state="reconnecting"] .cr-net,
 .cr-tile[data-state="offline"] .cr-net { color: var(--cr-warn); }
+.cr-tile[data-state="unreachable"] .cr-net { color: var(--cr-warn); }
+.cr-tile[data-state="unreachable"] .cr-av { opacity: .65; }
 .cr-badge { width: 28px; height: 28px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--tc-red); color: #fff; }
 .cr-badge[hidden] { display: none; }
 .cr-badge .ico { width: 15px; height: 15px; }
