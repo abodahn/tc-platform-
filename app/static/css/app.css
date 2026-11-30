@@ -2378,7 +2378,8 @@ html.in-call, html.in-call body { overflow: hidden; }
 .chat-card-t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
 .chat-card-t b { font-size: 14px; overflow-wrap: anywhere; }
 .chat-card-go { flex: none; font-size: 13px; font-weight: 700; color: var(--tc-red); }
-.chat-compose { display: flex; align-items: flex-end; gap: 8px; flex: none; padding: 10px 12px;
+/* sticky: even if the thread ends up taller than the screen, the composer stays in view */
+.chat-compose { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: flex-end; gap: 8px; flex: none; padding: 10px 12px;
   padding-bottom: max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--panel); }
 .chat-compose textarea { flex: 1; min-height: 44px; max-height: 160px; resize: none; border-radius: 22px; border: 1px solid var(--line);
   background: var(--panel-2); color: var(--ink); font: inherit; font-size: 16px; line-height: 1.4; padding: 10px 16px; outline: none; }

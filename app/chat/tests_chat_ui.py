@@ -127,6 +127,23 @@ def run():
         chk("no call buttons when calls are off", "data-call-now" not in A.get("/chat/t/%d" % dm).get_data(as_text=True))
     finally:
         os.environ["TC_CALLS"] = "all"
+    # pilot mode: alice may call, bob may not -> no buttons (the call would fail with unknown_user)
+    os.environ["TC_CALLS"] = ""
+    c2 = get_db()
+    c2.execute("UPDATE users SET extra_perms=? WHERE username='alice'", ('["make_calls"]',))
+    c2.commit()
+    try:
+        chk("no call buttons when the other person cannot take calls",
+            "data-call-now" not in A.get("/chat/t/%d" % dm).get_data(as_text=True))
+        c2.execute("UPDATE users SET extra_perms=? WHERE username='bob'", ('["make_calls"]',))
+        c2.commit()
+        chk("call buttons once both can take calls",
+            A.get("/chat/t/%d" % dm).get_data(as_text=True).count("data-call-now") == 2)
+    finally:
+        c2.execute("UPDATE users SET extra_perms=NULL WHERE username IN ('alice','bob')")
+        c2.commit()
+        c2.close()
+        os.environ["TC_CALLS"] = "all"
     chk("Back goes to the inbox", 'data-parent="/chat"' in rd)
 
     print("\n--- 4. share entry points ---------------------------------------------")

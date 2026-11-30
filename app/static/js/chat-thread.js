@@ -184,14 +184,17 @@
   }
   // The on-screen keyboard shrinks only the visual viewport (100dvh ignores it): fit the
   // thread to what is visible so the header and the newest message stay on screen.
-  var vv = window.visualViewport, bar = document.querySelector(".topbar");
+  // Measure where the thread really starts (the top bar can be taller than --topbar-h,
+  // e.g. with a large phone font) instead of trusting the CSS number.
+  var vv = window.visualViewport;
   function fit() {
     var stick = nearBottom();
-    root.style.height = Math.max(240, vv.height - (bar ? bar.offsetHeight : 0)) + "px";
     window.scrollTo(0, 0);
+    var top = root.getBoundingClientRect().top;
+    root.style.height = Math.max(240, Math.floor(vv.height - top)) + "px";
     if (stick) toBottom();
   }
-  if (vv && !desktop) vv.addEventListener("resize", fit);
+  if (vv && !desktop) { vv.addEventListener("resize", fit); fit(); }
   form.addEventListener("submit", function (e) { e.preventDefault(); send(); input.focus(); });
   input.addEventListener("input", grow);
   input.addEventListener("keydown", function (e) {

@@ -47,6 +47,14 @@ def _calls_ok(user):
         return False
 
 
+def _callable(conn, names):
+    try:
+        from app.calls.services import _active_users
+        return _active_users(conn, names) == set(names)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 # ---------------------------------------------------------------- pages
 @bp.route("")
 @login_required
@@ -74,9 +82,12 @@ def thread(tid):
         chat.opened(conn, t, me)
         first = chat.page(conn, t, user["username"])
         view = next((x for x in chat.inbox(conn, user["username"], 300) if x["id"] == tid), None)
+        others = (view or {}).get("others") or []
+        names = [o["username"] for o in others]
+        # call buttons only when everyone else here can take a call (else /calls/start says unknown_user)
+        can_call = _calls_ok(user) and 0 < len(names) <= 3 and _callable(conn, names)
     finally:
         conn.close()
-    others = (view or {}).get("others") or []
     from datetime import timedelta
     from app.timefmt import now_local
     today = now_local()
@@ -86,8 +97,7 @@ def thread(tid):
             "today": today.strftime("%Y-%m-%d"),
             "yesterday": (today - timedelta(days=1)).strftime("%Y-%m-%d")}
     return render_template("chat/thread.html", active="chat", t=t, view=view or {"title": "—"},
-                           others=others, data=data,
-                           can_call=_calls_ok(user) and 0 < len(others) <= 3)
+                           others=others, data=data, can_call=can_call)
 
 
 # ---------------------------------------------------------------- JSON
