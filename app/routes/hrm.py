@@ -1,7 +1,8 @@
 """
 HR module (hrm) — phase 0 pages under /hr:
-  GET  /hr/                     home: waiting for you, your requests, the nine-process map, work areas
-  GET  /hr/flow[/<code>]        one USoft process walked step by step (p1-1 .. p2-5)
+  GET  /hr/                     home: the day as a story, the lifecycle ring, waiting for you, me, desks
+  GET  /hr/flow                 the nine USoft processes as one compact map
+  GET  /hr/flow/<code>          one USoft process walked step by step (p1-1 .. p2-5)
   GET  /hr/d/<desk>             a sidebar desk -> its first page this user may open
   GET  /hr/approvals            unified HR approvals inbox (workflow.pending_for)
   POST /hr/approvals/<task_id>  approve / reject one task
@@ -206,62 +207,53 @@ def _lang(user):
 @login_required
 @permission_required(*HUB_PERMS)
 def hub():
-    """HR home: what waits for me, what I asked for, the nine USoft processes as a live map, work areas."""
+    """HR home: the day as a short story, the employee lifecycle ring (the nine USoft processes in seven
+    stages), what waits for me, my own corner and the desks. Works without JS (?stage= picks a stage)."""
     from flask import current_app
     from app.db import get_db, utcnow
-    from app.hrm import flowmap, desks
+    from app.hrm import flowmap, desks, home
     from app.hrm.core.inbox import describe
-    from app.hrm.core.services import ME_TILES
-    from app.hrm.admin.services import record_url
     from app.routes.main import visible_nav_for
     user = current_user()
+    lang = _lang(user)
     now = utcnow()
     tasks = _decorate(user, wf.pending_for(user))
     tasks.sort(key=lambda t: (not (t.get("due_at") and t["due_at"] < now), t.get("due_at") or "9999"))
-    waiting = describe(user, tasks[:5], _lang(user))
-    conn = get_db()
-    try:
-        mine = [dict(r) for r in conn.execute(
-            "SELECT id, process_key, current_step, created_at, subject_type, subject_id, context_json "
-            "FROM hrm_wf_instances WHERE requester_user_id=? AND status='open' ORDER BY created_at DESC LIMIT 5",
-            (user["id"],)).fetchall()]
-        open_steps = {}           # instance id -> its open step keys (two when a parallel group is open)
-        if mine:
-            for r in conn.execute("SELECT instance_id, step_key FROM hrm_wf_tasks WHERE status='open' AND instance_id IN "
-                                  "(%s) ORDER BY id" % ",".join("?" * len(mine)), tuple(m["id"] for m in mine)).fetchall():
-                if r["step_key"] not in open_steps.setdefault(r["instance_id"], []):
-                    open_steps[r["instance_id"]].append(r["step_key"])
-    finally:
-        conn.close()
+    waiting = describe(user, tasks[:4], lang)
+    code_of = {f["keys"][0]: f["code"] for f in flowmap.FLOW}
+    for t in waiting:
+        t["code"] = code_of.get(t["process_key"])
     en = flowmap._en()
-    from app.hrm.processes import PROCESSES
-    from app.hrm.admin.services import who
-    for m in mine:
-        pk = m["process_key"]
-        m["title"] = PROCESSES.get(pk, {}).get("title", pk)
-        m["title_key"] = next((k for k in ("hrm.proc." + pk, "hrm.wf.proc." + pk, _HRE_TITLES.get(pk)) if k and k in en), "")
-        m["step_key"] = flowmap.current_step_key(pk, m["current_step"], en)
-        defs = {s["key"]: s for s in PROCESSES.get(pk, {}).get("steps", ())}
-        # "Now at: <step> · waiting for <who>" per open task, so rows stop all reading "In progress"
-        m["at"] = [{"key": flowmap.step_name_key(pk, sk, en), "en": sk.replace("_", " ").capitalize(),
-                    "who": who(defs[sk]["assignee"]) if sk in defs else []} for sk in open_steps.get(m["id"], ())]
-        m["url"] = record_url(m)[0]
     procs = flowmap.visible(user)
+    unscoped = flowmap.unscoped(user)
     counts = None
-    if procs and flowmap.unscoped(user):
+    if procs and unscoped:
         try:
             counts = flowmap.step_counts([f["keys"][0] for f in procs])
-        except Exception:       # the home page never 500s on the map; it shows it without numbers
+        except Exception:       # the home page never 500s on the ring; it shows it without numbers
             current_app.logger.exception("hr map counts failed")
             counts = None
     mine_steps = frozenset((t["process_key"], t["step_key"]) for t in tasks)
-    paths = {r.rule for r in current_app.url_map.iter_rules()}
-    quick = [(p, k, i) for p, k, i in ME_TILES
-             if p in ("/hr/me/leave", "/hr/me/payslips", "/hr/me/attendance", "/hr/me/letter.pdf") and p in paths] \
-        if user_has_permission(user, "hrm_self") else []
-    return render_template("hrm/hub.html", pending=len(tasks), waiting=waiting, now=now, mine=mine, quick=quick,
-                           lanes=flowmap.lanes(user, counts, mine_steps, en) if procs else [], scoped=counts is None,
-                           areas=desks.index(visible_nav_for(user)), active="hrm_hub")
+    lanes = flowmap.lanes(user, counts, mine_steps, en) if procs else []
+    rtl = lang == "ar"
+    stages, sel, thread = home.ring(user, lanes, tasks, counts is not None, rtl, request.args.get("stage"))
+    home.beads(stages, counts is not None and user_has_permission(user, home.NAMES), rtl)
+    me = home.me(user)
+    mine = home.my_requests(user, en)
+    try:
+        facts = home.story(user, lang, tasks, unscoped, me if not procs else None)
+    except Exception:           # a story that cannot be told is left out, the page still renders
+        current_app.logger.exception("hr home story failed")
+        facts = []
+    role = "mgr" if procs else "emp"
+    T = home.translator(lang)
+    return render_template("hrm/hub.html", role=role, pending=len(tasks), late=sum(1 for t in tasks if t.get("due_at") and t["due_at"] < now),
+                           waiting=waiting, now=now, facts=facts, hello=home.greeting(user, lang),
+                           stages=stages, sel=sel, thread=thread, counted=counts is not None, me=me,
+                           journey=home.journey(me) if role == "emp" else None, T=T, mine=mine,
+                           plural=lambda n: home.plural(lang, n), fmt_days=home._num,
+                           month=lambda p: home._month(T, p), desk_open=home.desk_open(lanes),
+                           areas=desks.index(visible_nav_for(user)) if procs else [], active="hrm_hub")
 
 
 @bp.route("/approvals")
@@ -302,7 +294,17 @@ def flow(code=None):
     if code is None:
         if not vis:
             abort(403)
-        return redirect(url_for("hrm.flow", code=vis[0]["code"]))
+        unscoped = flowmap.unscoped(user)
+        counts = None
+        if unscoped:
+            try:
+                counts = flowmap.step_counts([f["keys"][0] for f in vis])
+            except Exception:
+                from flask import current_app
+                current_app.logger.exception("hr map counts failed")
+        mine = frozenset((t["process_key"], t["step_key"]) for t in wf.pending_for(user))
+        return render_template("hrm/flow_index.html", lanes=flowmap.lanes(user, counts, mine),
+                               scoped=counts is None, active="hrm_hub")
     f = flowmap.BY_CODE.get(code)
     if not f:
         abort(404)

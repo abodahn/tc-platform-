@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% import "hrm/_flow_m.html" as fm %}
+{% block title %}Process map · HR{% endblock %}
+{# /hr/flow: the nine USoft processes as one compact list; each opens its steps, or its walk-through #}
+{% block content %}
+<nav class="hr-crumb" aria-label="HR">
+  <a href="{{ url_for('hrm.hub') }}" data-i18n="nav.hrm_hub">HR</a>
+  <svg class="ico hr-chev" aria-hidden="true"><use href="#i-chevron"></use></svg>
+  <span data-i18n="hrm.flow.map">Process map</span>
+</nav>
+<div class="page-head">
+  <div>
+    <h1 id="hfmTitle" data-i18n="hrm.flow.map">Process map</h1>
+    <div class="sub" data-i18n="hrm.hub.sub">Your nine HR processes, live. Open any process to walk it step by step.</div>
+  </div>
+</div>
+{% if lanes %}
+<section id="map" class="hfm" aria-labelledby="hfmTitle">
+  <div class="hfm-titlebar hfm-titlebar-end">
+    <button type="button" class="btn btn-ghost btn-sm hfm-all" aria-pressed="false" aria-controls="map"><span class="hfm-x" data-i18n="hrm.flow.expand_all">Expand all</span><span class="hfm-c" data-i18n="hrm.flow.collapse_all">Collapse all</span></button>
+  </div>
+  {% if not scoped %}<p class="hfm-note" data-i18n="hrm.flow.dot_legend">The number in each step's circle is how many cases are waiting there; a red ring means some are late.</p>{% endif %}
+  {% for ln in lanes %}
+  <div class="panel hfm-lane">
+    <div class="hfm-lane-head">
+      <h3 data-i18n="hrm.flow.lane.{{ ln.lane }}">{{ ln.lane }}</h3>
+      {% if not scoped %}<span class="hfm-tot"><bdi>{{ ln.open }}</bdi> <span data-i18n="hrm.flow.open">open</span>{% if ln.late %} · <span class="hfm-late"><bdi>{{ ln.late }}</bdi> <span data-i18n="hrm.flow.late">late</span></span>{% endif %}</span>{% endif %}
+    </div>
+    {% if scoped %}<p class="hfm-note" data-i18n="hrm.flow.scoped">Counts are company-wide, so they are shown only to unscoped HR users.</p>{% endif %}
+    <ol class="hfm-procs">
+      {% for p in ln.procs %}{% set f = p.flow %}
+      <li>
+        {# one line per process; the steps open on click (or "Expand all") #}
+        <details class="hfm-proc">
+          <summary>
+            {{ fm.code(f) }}
+            <b class="hfm-name" data-i18n="hrm.proc.{{ f['keys'][0] }}">{{ f['keys'][0] }}</b>
+            {% if p.totals %}<span class="hfm-tot{{ ' is-zero' if not p.totals.cases }}"><bdi>{{ p.totals.cases }}</bdi> <span data-i18n="hrm.flow.open">open</span>{% if p.totals.late %} · <span class="hfm-late"><bdi>{{ p.totals.late }}</bdi> <span data-i18n="hrm.flow.late">late</span></span>{% endif %}</span>{% endif %}
+            <span class="hfm-nsteps"><bdi>{{ p.cells|length }}</bdi> <span data-i18n="hrm.flow.n_steps">steps</span></span>
+          </summary>
+          <div class="hfm-body">
+            <div class="hfm-head">
+              <span class="hfm-trig"><span data-i18n="hrm.flow.starts">Starts when</span>: <span data-i18n="hrm.flow.trig.{{ f.code }}">…</span></span>
+              <span class="hfm-links">
+                <a class="btn btn-primary btn-sm" href="{{ url_for('hrm.flow', code=f.code) }}" data-i18n="hrm.flow.walk">Walk through</a>
+                {% if p.can_list %}<a class="btn btn-ghost btn-sm" href="{{ url_for(f.list_ep) }}" data-i18n="hrm.flow.cases">Open cases</a>{% endif %}
+              </span>
+            </div>
+            <ol class="stepper hfm-track">
+              {% for c in p.cells %}{{ fm.track_cell(c, not scoped, p.can_list, loop.index) }}{% endfor %}
+            </ol>
+            {% if f.code == 'p2-3' and p.can_list %}<p class="hfm-rel"><a href="{{ url_for('hrm_pay.advances') }}" data-i18n="hrm.flow.related_adv">Related: salary advances</a></p>{% endif %}
+            {% if f.next %}<p class="hfm-next"><span data-i18n="hrm.flow.next">Leads to</span> {% if p.next_ok %}<a href="{{ url_for('hrm.flow', code=f.next) }}">{{ f.next|upper|replace('-', '.') }}</a>{% else %}<bdi dir="ltr">{{ f.next|upper|replace('-', '.') }}</bdi>{% endif %}</p>{% endif %}
+          </div>
+        </details>
+      </li>
+      {% endfor %}
+    </ol>
+  </div>
+  {% endfor %}
+</section>
+<script>(function(){try{var b=document.querySelector('.hfm-all');if(!b)return;var ds=document.querySelectorAll('.hfm-proc');
+function sync(){var all=true;ds.forEach(function(d){if(!d.open)all=false;});b.setAttribute('aria-pressed',all?'true':'false');}
+b.addEventListener('click',function(){var open=b.getAttribute('aria-pressed')!=='true';ds.forEach(function(d){d.open=open;});sync();});
+ds.forEach(function(d){d.addEventListener('toggle',sync);});}catch(e){}})();</script>
+{% endif %}
+
+{% endblock %}
