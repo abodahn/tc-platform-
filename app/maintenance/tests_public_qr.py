@@ -392,9 +392,9 @@ with app.app_context():
        and one("SELECT 1 FROM notifications WHERE target_user=? AND title='Repair test failed'", (TECH["username"],)),
        done(r))
     ok2, err2 = ms.finish_work(t4t, cause, True, "", TECH)
-    free_throttle()
+    # no free_throttle(): a sticker action seconds ago must not block trying the fixed machine
     r = hb({"ok": "1"})
-    ck("works -> resolved", ok2 and done(r) == "tested"
+    ck("works -> resolved (even right after another sticker action)", ok2 and done(r) == "tested"
        and one("SELECT status FROM mnt_tickets WHERE id=?", (t4t,))["status"] == "resolved", (done(r), err2))
     ck("handback audited as the QR user", one("SELECT 1 FROM mnt_audit WHERE action='test_record' AND entity_id=? "
                                               "AND username='qr_public'", (t4t,)))

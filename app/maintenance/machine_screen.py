@@ -288,12 +288,12 @@ def _qr_user(lang):
     return {"id": None, "username": QR_USER, "full_name": "QR", "role": "", "lang_pref": lang}
 
 
-def _qr_throttle(conn, machine_id, ip):
+def _qr_throttle(conn, machine_id, ip, per_machine=True):
     """'wait' (this machine, < 2 min) | 'busy' (this ip, QR_IP_MAX in 10 min) | None. Counts
     mnt_audit 'qr_report' rows (one per accepted sticker action)."""
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     recent = "SELECT COUNT(*) n FROM mnt_audit WHERE action='qr_report' AND created_at>=? AND "
-    if conn.execute(recent + "entity_type='machine' AND entity_id=?",
+    if per_machine and conn.execute(recent + "entity_type='machine' AND entity_id=?",
                     ((now - timedelta(minutes=2)).strftime(_TS), machine_id)).fetchone()["n"]:
         return "wait"
     if ip and conn.execute(recent + "ip=?", ((now - timedelta(minutes=10)).strftime(_TS), ip)
@@ -431,7 +431,9 @@ def public_handback(machine_id, ok, reason, ip, lang="ar"):
             return "wrong_status"
         if not ok and not reason:
             return "reason"          # before the throttle: a missed reason must not lock 2 minutes
-        if (held := _qr_throttle(conn, m["id"], ip)):
+        # per-IP only: the 'testing' status already makes a hand-back one-shot, and the
+        # machine's own 2-minute report window must not block trying the fixed machine
+        if (held := _qr_throttle(conn, m["id"], ip, per_machine=False)):
             return held
         svc.audit(conn, user, "qr_report", "machine", m["id"], None, "handback", ip=ip)
         conn.commit()
