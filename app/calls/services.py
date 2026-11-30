@@ -409,6 +409,42 @@ def signal(conn, room, user, to, kind, payload):
     return cur.lastrowid
 
 
+_STATS_AT = {}               # (code, user) -> last logged; at most one line per 10 s
+_STATS_KEYS = {"peer": str, "local": str, "remote": str, "proto": str, "relay": str, "rtt": int,
+               "out_kbps": int, "in_kbps": int, "send": str, "recv": str, "fps_in": int,
+               "fps_out": int, "loss": float, "jitter": int, "codec": str, "limit": str}
+
+
+def log_stats(code, username, data):
+    """One log line per member per 10 s with the numbers that explain a bad call.
+    Only known keys, short strings and numbers are kept: the body is untrusted."""
+    now = time.time()
+    key = (code, username)
+    if now - _STATS_AT.get(key, 0) < 10:
+        return False
+    _STATS_AT[key] = now
+    if len(_STATS_AT) > 2000:          # forget old rooms
+        for k in [k for k, t in _STATS_AT.items() if now - t > 600]:
+            _STATS_AT.pop(k, None)
+    out = []
+    for p in (data.get("peers") or [])[:MAX_PEOPLE]:
+        if not isinstance(p, dict):
+            continue
+        row = {}
+        for k, typ in _STATS_KEYS.items():
+            v = p.get(k)
+            if v is None:
+                continue
+            try:
+                row[k] = typ(v)[:40] if typ is str else typ(v)
+            except (TypeError, ValueError):
+                continue
+        out.append(row)
+    tag = str(data.get("at") or "")[:10]
+    log.warning("call-stats %s %s %s %s", code, username, tag, json.dumps(out, separators=(",", ":")))
+    return True
+
+
 def saw_app(username):
     """`username` has the app open in a visible page (it just asked /calls/ring)."""
     if username:

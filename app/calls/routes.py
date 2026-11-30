@@ -111,6 +111,20 @@ def leave(code):
     return jsonify(ok=True)
 
 
+@bp.route("/r/<code>/stats", methods=["POST"])
+@login_required
+def stats(code):
+    """Connection quality from the browser (candidate types, RTT, bitrate, loss),
+    written to the server log so a bad call can be diagnosed afterwards."""
+    conn = get_db()
+    try:
+        r, _me = _room(conn, code)
+    finally:
+        conn.close()
+    calls.log_stats(r["code"], current_user()["username"], _body())
+    return jsonify(ok=True)
+
+
 @bp.route("/r/<code>/decline", methods=["POST"])
 @login_required
 def decline(code):

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}QR labels{% endblock %}
+{% block head %}{% include "maintenance/_mobile.html" %}
+<style>
+  .lb-f { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; align-items: end; }
+  .lb-f label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; }
+  .lb-f input, .lb-f select { min-height: 44px; width: 100%; }
+  .lb-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .lb-sheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 14px; }
+  .lb { border: 1px dashed var(--line); border-radius: var(--r-md); background: #fff; color: #101114; padding: 8px;
+        text-align: center; break-inside: avoid; page-break-inside: avoid; }
+  .lb img { width: 100%; max-width: 150px; aspect-ratio: 1; display: block; margin: 0 auto; image-rendering: pixelated; }
+  .lb-code { font-weight: 900; font-size: 15px; letter-spacing: .3px; overflow-wrap: anywhere; direction: ltr; }
+  .lb-name { font-size: 11.5px; line-height: 1.25; overflow-wrap: anywhere; }
+  .lb-brand { font-size: 10px; font-weight: 800; letter-spacing: .6px; color: #ED1C24; }
+  @media print {
+    @page { size: A4; margin: 10mm; }
+    .sidebar, .topbar, .page-head, .lb-tools, .flash, .toasts, .gm-launch, .gm-panel, .npop { display: none !important; }
+    .content, .main, body { background: #fff !important; padding: 0 !important; margin: 0 !important; }
+    .lb-sheet { grid-template-columns: repeat(4, 1fr); gap: 4mm; margin: 0; }
+    .lb { border: .3mm dashed #999; border-radius: 2mm; padding: 2mm; }
+    .lb img { max-width: 36mm; }
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="page-head"><div><div class="eyebrow" data-i18n="nav.maintenance">Maintenance</div>
+  <h1 data-i18n="mf.nav_labels">QR labels</h1>
+  <div class="sub" data-i18n="mf.lb_sub">Print and stick one on every machine. A scan opens the machine screen.</div></div></div>
+
+<div class="panel lb-tools"><div class="panel-pad">
+  <form class="lb-f" method="get">
+    <label><span data-i18n="mf.line">Line</span><select name="line_no"><option value=""></option>
+      {% for v in opts.line_no %}<option {{ 'selected' if v == f.line_no }}>{{ v }}</option>{% endfor %}</select></label>
+    <label><span data-i18n="mf.area">Area</span><select name="area"><option value=""></option>
+      {% for v in opts.area %}<option {{ 'selected' if v == f.area }}>{{ v }}</option>{% endfor %}</select></label>
+    <label><span data-i18n="mf.type">Machine type</span><select name="type"><option value=""></option>
+      {% for v in opts.type %}<option {{ 'selected' if v == f.type }}>{{ v }}</option>{% endfor %}</select></label>
+    <label><span data-i18n="mf.search_machine">Code or name</span><input type="search" name="q" value="{{ f.q }}" maxlength="80"></label>
+    <div class="lb-acts">
+      <button class="btn btn-ghost" type="submit" style="min-height:44px"><svg class="ico"><use href="#i-search"></use></svg><span data-i18n="mf.apply">Apply</span></button>
+      <button class="btn btn-primary" type="button" style="min-height:44px" onclick="window.print()" {{ 'disabled' if not rows }}><svg class="ico"><use href="#i-qr"></use></svg><span data-i18n="mf.print">Print</span></button>
+    </div>
+  </form>
+  <div class="muted mt-2" style="font-size:12.5px">
+    <span data-num="{{ rows|length }}">{{ rows|length }}</span> <span data-i18n="mf.labels_n">labels</span>
+    {% if more %} · <span data-i18n="mf.labels_cap">Only the first 300 are shown. Narrow the filter to print the rest.</span>{% endif %}
+  </div>
+</div></div>
+
+{% if rows %}
+<div class="lb-sheet">
+  {% for r in rows %}
+  <div class="lb">
+    <img src="{{ url_for('maintenance.qr', kind='machine', eid=r.id) }}" alt="QR {{ r.code }}" width="150" height="150">
+    <div class="lb-code">{{ r.code }}</div>
+    <div class="lb-name">{{ r.name or '' }}{% if r.line_no %} · {{ r.line_no }}{% endif %}</div>
+    <div class="lb-brand">T&amp;C · MAINTENANCE</div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="panel mt-4"><div class="panel-pad empty muted" data-i18n="mf.none_yet">Nothing recorded yet.</div></div>
+{% endif %}
+{% endblock %}
