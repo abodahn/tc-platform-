@@ -58,6 +58,7 @@ from app.approvals import xlsx as xlsxgen
 from app.approvals import constants as C
 from app.approvals import market_check
 from app.approvals import track as _track
+from app.approvals import otw as _otw
 from app.timefmt import local
 from app.approvals import rcvscan
 from app.approvals import fastsign
@@ -1605,11 +1606,18 @@ def detail(pr_id):
                if (user or {}).get("role") == "super_admin" else None)
     except Exception:
         trk = None
+    if trk is not None and pr["status"] in svc._HISTORY_STATUSES:
+        try:      # past approval the tracker follows the goods (On order -> Received)
+            trk["delivery"] = _otw.delivery_track(pr)
+        except Exception:
+            pass
+    # The super admin's trail as a table; [] for everyone else (emptied above).
+    atr = _otw.audit_view(bundle["events"], _lang, money) if bundle["events"] else None
     _wh_review = bool(actionable and actionable.get("stage") in C.WAREHOUSE_STAGES)
     if _wh_review:                     # consumption hint, one query for all lines
         svc.attach_consumption(pr, bundle["items"])
     return render_template("approvals/detail.html", active="proc_list", sign_now=sign_now,
-                           trk=trk, reasons=reasons,
+                           trk=trk, atr=atr, reasons=reasons,
                            req_users=(svc.active_users_brief() if (user or {}).get("role") == "super_admin" else []),
                            stock_issues=svc.stock_posting_issues(pr_id),
                            stock_skipped=svc.stock_posting_issues(pr_id, ("skipped",)),
@@ -3288,6 +3296,11 @@ def mark_in_transit(pr_id):
                                 "as dispatched.",
                 "not_found": "Request not found."}.get(msg, "Could not update (%s)." % msg),
           "success" if ok else "error")
+    # The On the way board posts here too and wants its page back: a local
+    # /procurement/ path only, never another host.
+    nxt = request.form.get("next") or ""
+    if nxt.startswith("/procurement/") and "//" not in nxt and "\\" not in nxt:
+        return redirect(nxt)
     return redirect(url_for("approvals.detail", pr_id=pr_id))
 
 

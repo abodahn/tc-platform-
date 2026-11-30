@@ -1,0 +1,5 @@
+{#- Arrival chip for `c` (otw._arrival): LATE / arriving today / in N days. -#}
+{%- if c.chip == 'late' -%}<span class="otw-chip is-late"><span data-i18n="otw.late">Late</span> <bdi>{{ c.late }}</bdi> <span data-i18n="proc.delivery.days">days</span></span>
+{%- elif c.chip == 'today' -%}<span class="otw-chip is-today" data-i18n="otw.today">Arriving today</span>
+{%- elif c.left is not none -%}<span class="otw-chip"><span data-i18n="otw.in">In</span> <bdi>{{ c.left }}</bdi> <span data-i18n="proc.delivery.days">days</span></span>
+{%- endif -%}

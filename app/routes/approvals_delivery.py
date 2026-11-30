@@ -7,10 +7,11 @@ Registered on approvals.bp (imported at the very end of app/routes/approvals.py)
 so every URL lives under /procurement and every message leaves through the same
 translating flash().
 """
-from flask import render_template, request, redirect, url_for
+from flask import jsonify, render_template, request, redirect, url_for
 
 from app.auth import login_required, permission_required, user_can
 from app.approvals import delivery as dl
+from app.approvals import otw
 from app.routes.approvals import bp, flash, _u, _ip
 
 
@@ -134,3 +135,35 @@ def deliveries():
                            rows=rows, late_only=late_only, n_late=n_late,
                            page_title=t((_u() or {}).get("lang_pref") or "en",
                                         "proc.delivery.list_title"))
+
+
+def _otw_args():
+    q = (request.args.get("q") or "").strip()[:100]
+    f = "late" if request.args.get("late") == "1" else request.args.get("f", "")
+    return q, (f if f in otw.FILTERS else "")
+
+
+@bp.route("/on-the-way")
+@login_required
+@permission_required("proc_view")
+def on_the_way():
+    """The team's On the way dashboard: every open order, its journey and its
+    expected arrival. Scoped like the request list (a plain requester: own only)."""
+    q, f = _otw_args()
+    from app.approvals.guide import t
+    lang = (_u() or {}).get("lang_pref") or "en"
+    return render_template("approvals/on_the_way.html", active="proc_on_the_way",
+                           v=otw.board(_u(), q=q, f=f), q=q, f=f, lang=lang, T=t,
+                           can_purchasing=user_can("proc_purchasing"),
+                           # the request page's rule (detail: can_receive)
+                           can_receive=user_can("proc_purchasing") or user_can("proc_receive"),
+                           page_title=t(lang, "otw.title"))
+
+
+@bp.route("/on-the-way.json")
+@login_required
+@permission_required("proc_view")
+def on_the_way_json():
+    """The dashboard's counters for its 60-second refresh; same scope as the page."""
+    v = otw.board(_u())
+    return jsonify(counts=v["counts"])

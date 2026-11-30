@@ -4808,8 +4808,8 @@ def mark_in_transit(pr_id, user, note=None, ip=None):
     """
     conn = get_db()
     try:
-        pr = conn.execute("SELECT status, pr_no FROM pr_requests WHERE id=?",
-                          (pr_id,)).fetchone()
+        # The whole row: _requester_people reads requester / source_module off it.
+        pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
         if not pr:
             return False, "not_found"
         if pr["status"] != "po_issued":
@@ -4819,7 +4819,9 @@ def mark_in_transit(pr_id, user, note=None, ip=None):
         audit(conn, pr_id, uname, "marked_in_transit",
               "Order dispatched by the supplier — on the way"
               + (" (%s)" % note.strip() if (note or "").strip() else ""), ip)
-        notify_users(conn, _requester_people(conn, pr), "info",
+        # The receivers too, as issue_po tells them: they get the goods at the door.
+        notify_users(conn, _requester_people(conn, pr) | set(_perm_holders(conn, "proc_receive")),
+                     "info",
                      "On the way: %s" % (pr["pr_no"] or "your request"),
                      "The supplier has dispatched this order."
                      + (" %s" % note.strip() if (note or "").strip() else ""),

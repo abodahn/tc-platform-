@@ -8,7 +8,7 @@
 {%- endif -%}
 {%- endmacro -%}
 {%- macro trk_date(d) -%}<time datetime="{{ d.isoformat() }}" data-trk-date>{{ d.isoformat() }}</time>{%- endmacro -%}
-{% if trk and (trk.rungs or trk.state in ('draft', 'held', 'rejected', 'cancelled')) %}
+{% if trk and (trk.rungs or trk.delivery or trk.state in ('draft', 'held', 'rejected', 'cancelled')) %}
 {% set cur = trk.rungs|selectattr('state', 'equalto', 'current')|first %}
 <section class="panel mt-2 trk" id="prTrack" aria-labelledby="trkTitle">
   <div class="panel-pad">
@@ -57,6 +57,46 @@
       </li>
     {% endfor %}
     </ol>
+    {% endif %}
+    {#- Past approval: the goods, like a courier tracker (otw.delivery_track). -#}
+    {% if trk.delivery %}{% set dv = trk.delivery %}
+    {% from "approvals/_otw_macros.html" import dur as dv_dur %}
+    <div class="trk-dlv">
+      <div class="trk-top">
+        <h3 class="trk-title" data-i18n="otw.trk_title">Delivery</h3>
+        {% if dv.date or dv.late %}
+        <p class="trk-now" role="status">
+          <span data-i18n="otw.expected">Expected arrival</span> <b><time datetime="{{ dv.date }}" data-trk-date>{{ dv.date }}</time></b>
+          {% with c = dv %}{% include "approvals/_otw_chip.html" %}{% endwith %}
+        </p>
+        {% if dv.vendors|length > 1 %}
+        <ul class="trk-vendors">{% for o in dv.vendors %}
+          <li><bdi>{{ o.vendor or '—' }}</bdi> <span class="muted nw">{{ o.po_no }}</span> · {% if o.promised %}<time datetime="{{ o.promised }}" data-trk-date>{{ o.promised }}</time>{% else %}<span data-i18n="otw.no_date">No date yet</span>{% endif %}{% if o.late %} · <span class="otw-chip is-late"><span data-i18n="otw.late">Late</span> <bdi>{{ o.late }}</bdi> <span data-i18n="proc.delivery.days">days</span></span>{% endif %}</li>
+        {% endfor %}</ul>
+        {% endif %}
+        {% endif %}
+      </div>
+      <ol class="trk-steps">
+      {% for s in dv.steps %}
+        {% set late_cur = s.state == 'current' and dv.late %}
+        <li class="trk-step is-{{ s.state }}{{ ' is-crit' if late_cur }}"{% if s.state == 'current' %} aria-current="step"{% endif %}>
+          <span class="trk-dot" aria-hidden="true">{% if s.state == 'done' %}✓{% else %}{{ loop.index }}{% endif %}</span>
+          <span class="trk-body">
+            <span class="trk-stage" data-i18n="{{ {'po_issued': 'proc.status.po_issued', 'in_transit': 'proc.status.in_transit', 'partly': 'proc.status.partially_received', 'received': 'proc.status.received', 'closed': 'proc.status.closed'}[s.key] }}">{{ s.key|replace('_', ' ')|title }}</span>
+            <span class="trk-meta">
+            {%- if s.state == 'done' -%}
+              {% if s.day %}{{ trk_date(s.day) }}{% endif %}{% if s.took_h is not none %} · <span data-i18n="track.took">took</span> {{ dv_dur(s.took_h) }}{% endif %}{% if s.key == 'in_transit' and dv.note %} · <bdi>{{ dv.note }}</bdi>{% endif %}
+            {%- elif s.state == 'current' -%}
+              <span data-i18n="track.waiting">Waiting</span> {{ dv_dur(s.waited_h) }}
+            {%- else -%}
+              <span data-i18n="track.upcoming">Upcoming</span>
+            {%- endif -%}
+            </span>
+          </span>
+        </li>
+      {% endfor %}
+      </ol>
+    </div>
     {% endif %}
   </div>
 </section>
