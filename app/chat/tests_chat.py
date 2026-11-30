@@ -17,12 +17,18 @@ message fetch them, delete wipes the bytes and the name, TC_CHAT_FILES=0 also cl
 stored files, the thumbnail is made on the server, a byte quota per day, no
 file name in the shared bell); reply_to (same thread, visible to the sender,
 quote hidden from later joiners, huge ids ignored); the read map behind the
-seen ticks (disabled members left out, names included); the schema upgrade.
+seen ticks (disabled members left out, names included); the schema upgrade;
+reactions (whitelist, one per person, replace / take back, the rx change cursor,
+later joiners, no bell / push, rate limit); mute (8 h / week / always / off: no
+bell, no push, unread still counts, expiry); @mentions (only members named in the
+text, groups only, through a mute, 'X mentioned you' in the reader's language,
+names with HTML stay text).
 """
 import json
 import os
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -116,6 +122,11 @@ def run():
             if len(SENT) >= n:
                 return
             time.sleep(0.05)
+
+    def drain():   # pushes go out on daemon threads: let the earlier ones land before counting SENT
+        for t in threading.enumerate():
+            if t.name == "tc-chat-push":
+                t.join(5)
 
     A, B, C, D, E, M, I = (client_for(u) for u in ("alice", "bob", "carol", "dave", "erin", "mike", "ivan"))
 
@@ -759,6 +770,7 @@ def run():
         chat._VIEWING.clear()
         U16 = client_for("g16")
         bt = U16.post("/chat/start", json={"to": ["bob"]}, headers=H).get_json()["id"]
+        drain()
         n0 = len(SENT)
         up(U16, bt, "pic.jpg", JPG)
         wait_sent(n0 + 1)
@@ -770,6 +782,397 @@ def run():
         chk("bob's bell: 'File', never the name", [b["message"] for b in bell] == ["File"], bell)
     chk("no file name in any chat bell row", not q("SELECT id FROM notifications WHERE module='chat' AND "
                                                     "(message LIKE '%.pdf%' OR message LIKE '%.jpg%')"))
+
+    print("\n--- 18. reactions -----------------------------------------------------")
+    from app.chat.services import REACTIONS as RXS
+    P17, P18, P19, P20 = (client_for(u) for u in ("g17", "g18", "g19", "g20"))
+    rg = P17.post("/chat/start", json={"to": ["g18", "bob", "g19"], "title": "Rx"}, headers=H).get_json()["id"]
+    r1 = P17.post("/chat/t/%d/send" % rg, json={"body": "shift starts at 8"}, headers=H).get_json()["id"]
+    page = P18.get("/chat/t/%d" % rg).get_data(as_text=True)
+    mm = _re.search(r'<script type="application/json" id="chatData">(.*?)</script>', page, _re.S)
+    pd = json.loads(mm.group(1)) if mm else {}
+    chk("page data: the six emoji, rx cursor 0, not muted",
+        pd.get("emoji") == list(RXS) and len(RXS) == 6 and pd.get("rx") == 0 and pd.get("muted") is None,
+        {k: pd.get(k) for k in ("emoji", "rx", "muted")})
+
+    def RX(cl, mid, e, tid=None):
+        return cl.post("/chat/t/%d/m/%d/react" % (tid or rg, mid), json={"emoji": e}, headers=H)
+
+    for bad in ("\U0001F44E", "", "x", 5, None, [RXS[0]], RXS[0] * 2, "<b>"):
+        r = RX(P18, r1, bad)
+        chk("react refuses %r (400 invalid)" % (bad,), r.status_code == 400 and r.get_json()["error"] == "invalid",
+            (r.status_code, r.get_json()))
+    chk("react without CSRF -> 400", P18.post("/chat/t/%d/m/%d/react" % (rg, r1), json={"emoji": RXS[0]}).status_code == 400
+        and not q("SELECT id FROM chat_reactions"))
+    bells0 = len(q("SELECT id FROM notifications WHERE module='chat'"))
+    drain()
+    sent0 = len(SENT)
+    r = RX(P18, r1, RXS[0])
+    chk("react: ok + the message's chips (count, mine, who)", r.status_code == 200 and r.get_json()["reactions"]
+        == [{"e": RXS[0], "n": 1, "mine": True, "who": ["G18 Test"]}], r.get_json())
+    r = RX(P19, r1, RXS[0])
+    chk("a second person, same emoji: n 2", r.get_json()["reactions"]
+        == [{"e": RXS[0], "n": 2, "mine": True, "who": ["G18 Test", "G19 Test"]}], r.get_json())
+    r = RX(P18, r1, RXS[2])
+    chk("another emoji REPLACES mine (one per person), chips in the fixed order", r.get_json()["reactions"]
+        == [{"e": RXS[0], "n": 1, "mine": False, "who": ["G19 Test"]}, {"e": RXS[2], "n": 1, "mine": True, "who": ["G18 Test"]}],
+        r.get_json())
+    chk("... one row per person per message",
+        len(q("SELECT id FROM chat_reactions WHERE message_id=? AND username='g18'", r1)) == 1)
+    r = RX(P18, r1, RXS[2])
+    chk("the same emoji again takes it back", r.get_json()["reactions"] == [{"e": RXS[0], "n": 1, "mine": False, "who": ["G19 Test"]}]
+        and q("SELECT emoji FROM chat_reactions WHERE message_id=? AND username='g18'", r1) == [{"emoji": ""}], r.get_json())
+    time.sleep(0.2)
+    chk("reactions make no bell row and no push", len(q("SELECT id FROM notifications WHERE module='chat'")) == bells0
+        and len(SENT) == sent0)
+    sid = q("SELECT id FROM chat_messages WHERE thread_id=? AND kind='system'", rg)[0]["id"]
+    chk("not on a system event (403)", RX(P18, sid, RXS[0]).status_code == 403)
+    gone_id = P17.post("/chat/t/%d/send" % rg, json={"body": "oops"}, headers=H).get_json()["id"]
+    P17.post("/chat/t/%d/m/%d/delete" % (rg, gone_id), headers=H)
+    chk("not on a deleted message (403)", RX(P18, gone_id, RXS[0]).status_code == 403)
+    chk("a message of another chat: 404", RX(P18, m1, RXS[0]).status_code == 404)
+    chk("a huge message id: 404", RX(P18, 2 ** 70, RXS[0]).status_code == 404)
+    chk("non-member: react 404", RX(C, r1, RXS[0]).status_code == 404)
+    j = P17.get("/chat/t/%d/poll?after=%d&v=0&rx=0" % (rg, gone_id)).get_json()
+    rx0 = j.get("rx")
+    chk("poll(rx=0): the touched messages' chips + the new cursor",
+        j.get("reactions") == {str(r1): [{"e": RXS[0], "n": 1, "mine": False, "who": ["G19 Test"]}]}
+        and rx0 == q("SELECT MAX(id) AS m FROM chat_reactions")[0]["m"], j)
+    j = P17.get("/chat/t/%d/poll?after=%d&v=0&rx=%d" % (rg, gone_id, rx0)).get_json()
+    chk("poll(rx=newest): nothing to deliver", j.get("reactions") == {} and j.get("rx") == rx0, j)
+    for bad in ("\u00b2", "1\u00b2", "\u0663", "9" * 30, "9" * 5000, "-1", " 1"):
+        codes = (P17.get("/chat/t/%d/poll" % rg, query_string={"after": bad, "rx": bad, "v": "0"}).status_code,
+                 P17.get("/chat/t/%d/older" % rg, query_string={"before": bad}).status_code)
+        chk("poll / older with id %r: 200, not 500" % bad[:12], codes == (200, 200), codes)
+    chk("poll without rx (an old page): no reaction work", "reactions" not in
+        P17.get("/chat/t/%d/poll?after=%d&v=0" % (rg, gone_id)).get_json())
+    RX(P19, r1, RXS[0])
+    j = P17.get("/chat/t/%d/poll?after=%d&v=0&rx=%d" % (rg, gone_id, rx0)).get_json()
+    chk("a taken-back reaction is delivered too (empty chips), cursor moves",
+        j.get("reactions") == {str(r1): []} and j["rx"] > rx0, j)
+    RX(P18, r1, RXS[1])
+    ms = P17.get("/chat/t/%d/older?before=%d" % (rg, r1 + 1)).get_json()["messages"]
+    chk("messages carry their reactions (page / older / poll)", [m["reactions"] for m in ms if m["id"] == r1]
+        == [[{"e": RXS[1], "n": 1, "mine": False, "who": ["G18 Test"]}]], ms)
+    P17.post("/chat/t/%d/add" % rg, json={"to": ["g20"]}, headers=H)
+    chk("someone added later cannot react to older messages (404)", RX(P20, r1, RXS[0]).status_code == 404)
+    r2 = P17.post("/chat/t/%d/send" % rg, json={"body": "welcome g20"}, headers=H).get_json()["id"]
+    RX(P20, r2, RXS[4])
+    RX(P18, r1, RXS[3])
+    j = P20.get("/chat/t/%d/poll?after=%d&v=0&rx=0" % (rg, r2)).get_json()
+    chk("poll: a later joiner gets changes only for messages it may see",
+        set(j.get("reactions", {})) == {str(r2)}, j.get("reactions"))
+    old_lim = chat.RX_PER_MIN
+    chat.RX_PER_MIN = 2
+    chat._RX_RATE.clear()
+    try:
+        codes = [RX(P19, r2, RXS[0]).status_code for _ in range(3)]
+    finally:
+        chat.RX_PER_MIN = old_lim
+        chat._RX_RATE.clear()
+    chk("reaction changes are rate limited (429 slow_down)", codes == [200, 200, 429], codes)
+
+    print("\n--- 19. mute ----------------------------------------------------------")
+
+    def MU(cl, v, tid=None):
+        return cl.post("/chat/t/%d/mute" % (tid or rg), json={"for": v}, headers=H)
+
+    for bad in ("2h", "", None, 5, ["8h"], "OFF"):
+        r = MU(B, bad)
+        chk("mute refuses %r (400)" % (bad,), r.status_code == 400, r.get_json())
+    chk("non-member: mute 404", MU(C, "8h").status_code == 404)
+    r = MU(B, "8h")
+    mu = q("SELECT muted_until FROM chat_members WHERE thread_id=? AND username='bob'", rg)[0]["muted_until"]
+    chk("mute 8h: stored about 8 h ahead, the page gets the end time",
+        r.get_json()["muted"] and len(r.get_json()["muted"]) == 16 and chat._ago(-8 * 3600 + 60) < mu <= chat._ago(-8 * 3600 - 5),
+        (r.get_json(), mu))
+    c = get_db()
+    try:
+        c.execute("DELETE FROM notifications WHERE module='chat'")
+        c.commit()
+    finally:
+        c.close()
+    chat._VIEWING.clear()
+    drain()
+    n0, s0 = B.get("/chat/unread").get_json()["n"], len(SENT)
+    P17.post("/chat/t/%d/send" % rg, json={"body": "muted?"}, headers=H)
+    drain()
+    chk("muted: no bell row", not q("SELECT id FROM notifications WHERE module='chat' AND target_user='bob'"))
+    chk("muted: no push", not [x for x in SENT[s0:] if x[1].get("tag") == "tc-chat-%d" % rg])
+    chk("... the others still get theirs", q("SELECT id FROM notifications WHERE module='chat' AND target_user='g18'"))
+    chk("muted: the unread count still moves", B.get("/chat/unread").get_json()["n"] == n0 + 1)
+    hb = B.get("/chat").get_data(as_text=True)
+    chk("inbox: the muted chat shows the bell-off mark", hb.count('class="chat-muted-ic"') == 1 and "#i-bell-off" in hb)
+    tp = B.get("/chat/t/%d" % rg).get_data(as_text=True)
+    chk("thread page: bell-off on the mute button, Unmute offered", 'id="chatMute"' in tp and "#i-bell-off" in tp
+        and 'data-mute="off" data-i18n="chat.unmute">' in tp)
+    chk("mute always", MU(B, "always").get_json()["muted"] == "always"
+        and q("SELECT muted_until FROM chat_members WHERE thread_id=? AND username='bob'", rg)[0]["muted_until"] == chat.MUTE_ALWAYS)
+    chk("mute 1w", MU(B, "1w").get_json()["muted"] is not None)
+    r = MU(B, "off")
+    chk("unmute: null", r.get_json()["muted"] is None
+        and q("SELECT muted_until FROM chat_members WHERE thread_id=? AND username='bob'", rg)[0]["muted_until"] is None)
+    chat._VIEWING.clear()
+    P17.post("/chat/t/%d/send" % rg, json={"body": "back on"}, headers=H)
+    chk("unmuted: the bell row is back", q("SELECT id FROM notifications WHERE module='chat' AND target_user='bob'"))
+    c = get_db()
+    try:
+        c.execute("UPDATE chat_members SET muted_until=? WHERE thread_id=? AND username='bob'", (chat._ago(60), rg))
+        c.execute("DELETE FROM notifications WHERE module='chat'")
+        c.commit()
+    finally:
+        c.close()
+    chat._VIEWING.clear()
+    P17.post("/chat/t/%d/send" % rg, json={"body": "expired"}, headers=H)
+    chk("a mute that ran out counts as off", q("SELECT id FROM notifications WHERE module='chat' AND target_user='bob'")
+        and not any(t["muted"] for t in chat.inbox(get_db(), "bob") if t["id"] == rg))
+
+    print("\n--- 20. @mentions -----------------------------------------------------")
+    MU(B, "always")
+    c = get_db()
+    try:
+        c.execute("DELETE FROM notifications WHERE module='chat'")
+        c.commit()
+    finally:
+        c.close()
+    chat._VIEWING.clear()
+    drain()
+    s0 = len(SENT)
+    r = P17.post("/chat/t/%d/send" % rg, headers=H, json={"body": "@Bob Test please check line 4",
+                 "mentions": ["bob", "g18", "carol", "nobody", 5, None, {"x": 1}, "g17", "zed", "bob"]})
+    mid = r.get_json()["id"]
+    chk("send keeps only members whose @Name is in the text (not me, not outsiders, no doubles)",
+        r.status_code == 200 and json.loads(q("SELECT mentions FROM chat_messages WHERE id=?", mid)[0]["mentions"]) == ["bob"],
+        q("SELECT mentions FROM chat_messages WHERE id=?", mid))
+    chk("the message carries [username, name] pairs", r.get_json()["message"]["mentions"] == [["bob", "Bob Test"]],
+        r.get_json()["message"])
+    bell = q("SELECT title, message FROM notifications WHERE module='chat' AND target_user='bob'")
+    chk("a mention gets through bob's mute: bell 'X mentioned you', text still private",
+        bell == [{"title": "G17 Test mentioned you", "message": "New message"}], bell)
+    chk("... g18 (not mentioned) gets the normal bell title",
+        [b["title"] for b in q("SELECT title FROM notifications WHERE module='chat' AND target_user='g18'")] == ["Message from G17 Test"])
+    MU(B, "off")
+    P18.post("/chat/t/%d/send" % rg, json={"body": "ok"}, headers=H)
+    bell = sorted(b["title"] for b in q("SELECT title FROM notifications WHERE module='chat' AND target_user='bob'"))
+    chk("a plain message after a mention does not replace the mention in the bell",
+        bell == ["G17 Test mentioned you", "Message from G18 Test"], bell)
+    B.get("/chat/t/%d" % rg)
+    chk("opening the chat clears both bell rows", not q("SELECT id FROM notifications WHERE module='chat' AND target_user='bob'"))
+    chat._VIEWING.clear()
+    MU(B, "always")
+    if have_push:
+        wait_sent(s0 + 1)
+        hit = [x[1] for x in SENT[s0:] if x[0].endswith("/bob") and x[1].get("tag") == "tc-chat-%d" % rg]
+        chk("... and a push titled 'G17 Test mentioned you · Rx'", hit and hit[0]["title"] == "G17 Test mentioned you · Rx", hit)
+    chat._VIEWING.clear()
+    c = get_db()
+    try:
+        c.execute("DELETE FROM notifications WHERE module='chat'")
+        c.execute("UPDATE users SET lang_pref='ar' WHERE username='bob'")
+        c.commit()
+    finally:
+        c.close()
+    P17.post("/chat/t/%d/send" % rg, json={"body": "@Bob Test ok?", "mentions": ["bob"]}, headers=H)
+    chk("Arabic: 'X ذكرك'", [b["title"] for b in q("SELECT title FROM notifications WHERE target_user='bob' AND module='chat'")]
+        == ["G17 Test ذكرك"])
+    c = get_db()
+    try:
+        c.execute("UPDATE users SET lang_pref='en' WHERE username='bob'")
+        c.commit()
+    finally:
+        c.close()
+    chk("Turkish text is there", chat._TEXT["mention"]["tr"] % "X" == "X sizden bahsetti")
+    for label, body, ments in (("name not in the text", "hello all", ["bob"]), ("not a list", "@Bob Test", "bob"),
+                               ("a left member", "@G19 Test", ["g19"])):
+        if label == "a left member":
+            P19.post("/chat/t/%d/leave" % rg, headers=H)
+        r = P17.post("/chat/t/%d/send" % rg, json={"body": body, "mentions": ments}, headers=H)
+        chk("mention dropped: " + label, r.status_code == 200
+            and q("SELECT mentions FROM chat_messages WHERE id=?", r.get_json()["id"])[0]["mentions"] is None, r.get_json())
+    t0 = time.time()
+    r = P17.post("/chat/t/%d/send" % rg, json={"body": "@Bob Test", "mentions": ["u%d" % i for i in range(5000)]}, headers=H)
+    chk("a huge mentions list: sent at once, nothing kept", r.status_code == 200 and time.time() - t0 < 2
+        and q("SELECT mentions FROM chat_messages WHERE id=?", r.get_json()["id"])[0]["mentions"] is None)
+    d17 = P17.post("/chat/start", json={"to": ["g18"]}, headers=H).get_json()["id"]
+    r = P17.post("/chat/t/%d/send" % d17, json={"body": "@G18 Test hi", "mentions": ["g18"]}, headers=H)
+    chk("direct chat: mentions ignored", q("SELECT mentions FROM chat_messages WHERE id=?", r.get_json()["id"])[0]["mentions"] is None)
+    r = up(P17, rg, "m.pdf", PDF, caption="@Bob Test the file", mentions="bob")
+    chk("upload caption takes mentions", r.status_code == 200 and r.get_json()["message"]["mentions"] == [["bob", "Bob Test"]],
+        r.get_json())
+    c = get_db()
+    try:
+        c.execute("UPDATE users SET full_name=? WHERE username='g18'", ('<img src=x onerror=alert(1)>',))
+        c.commit()
+    finally:
+        c.close()
+    evil = P17.post("/chat/t/%d/send" % rg, headers=H, json={"body": "@<img src=x onerror=alert(1)> </script><b>x</b>",
+                                                              "mentions": ["g18"]}).get_json()
+    chk("a name with HTML is still matched as text", evil["message"]["mentions"] == [["g18", "<img src=x onerror=alert(1)>"]], evil)
+    tp = B.get("/chat/t/%d" % rg).get_data(as_text=True)
+    chk("... and never lands in the page as HTML", "<img src=x" not in tp and "</script><b>" not in tp)
+    c = get_db()
+    try:
+        c.execute("UPDATE users SET full_name='G18 Test' WHERE username='g18'")
+        c.commit()
+    finally:
+        c.close()
+    MU(B, "off")
+
+
+
+    print("\n--- 21. voice messages ----------------------------------------------")
+    c = get_db()
+    try:
+        for name, lang in (("vic", "en"), ("wes", "ar"), ("xia", "tr")):
+            c.execute("INSERT INTO users (username, password_hash, full_name, role, lang_pref, created_at, is_active) "
+                      "VALUES (?,?,?,?,?,?,1)", (name, "x", name.title() + " Test", "normal_user", lang, utcnow()))
+        c.commit()
+        ids.update({r["username"]: r["id"] for r in c.execute("SELECT id, username FROM users")})
+    finally:
+        c.close()
+    V, W, X = client_for("vic"), client_for("wes"), client_for("xia")
+    vg = V.post("/chat/start", json={"to": ["wes", "xia"], "title": "Voice"}, headers=H).get_json()["id"]
+    chat._VIEWING.clear()
+    WEBM = b"\x1a\x45\xdf\xa3" + b"\x9f\x42\x86\x81\x01" + bytes(range(256)) * 4
+    OGG = b"OggS\0\2" + b"\0" * 200
+    M4A = b"\0\0\0\x1cftypM4A \0\0\0\0" + b"\0" * 200
+    r = up(V, vg, "anything.bin", WEBM, voice=1, duration=3)
+    j = r.get_json()
+    vf = (j.get("message") or {}).get("file") or {}
+    chk("voice upload (WebM): kind audio, name voice.webm, length kept",
+        r.status_code == 200 and vf.get("kind") == "audio" and vf.get("name") == "voice.webm" and vf.get("dur") == 3, j)
+    chk("stored as audio/webm", q("SELECT content_type FROM chat_files WHERE id=?", vf.get("id"))[0]["content_type"]
+        == "audio/webm")
+    for raw, mime, ext in ((OGG, "audio/ogg", "ogg"), (M4A, "audio/mp4", "m4a")):
+        r = up(V, vg, "v", raw, voice=1, duration=2)
+        f = r.get_json()["message"]["file"] if r.status_code == 200 else {}
+        chk("voice accepted by its bytes: " + mime, f.get("name") == "voice." + ext and q(
+            "SELECT content_type FROM chat_files WHERE id=?", f.get("id"))[0]["content_type"] == mime, r.get_json())
+    for label, name, raw, form in (("a PDF sent as voice", "v.webm", PDF, {"voice": 1}),
+                                   ("HTML renamed .webm", "x.webm", b"<html><script>x</script>" + b"\0" * 50, {"voice": 1}),
+                                   ("a JPEG sent as voice", "v.m4a", JPG, {"voice": 1}),
+                                   ("audio without voice=1", "x.webm", WEBM, {}),
+                                   ("audio named .pdf, no voice=1", "x.pdf", OGG, {})):
+        r = up(V, vg, name, raw, **form)
+        chk("refused: " + label, r.status_code == 400 and r.get_json().get("error") == "bad_type", r.get_json())
+    for sent, want in ((999, 120), (-5, 1), ("abc", 1), (None, 1), ("7.6", 7), ("1e400", 1)):
+        form = {"voice": 1} if sent is None else {"voice": 1, "duration": sent}
+        r = up(V, vg, "v", OGG, **form)
+        chk("duration %r -> %d" % (sent, want), r.status_code == 200 and r.get_json()["message"]["file"]["dur"] == want,
+            r.get_json())
+    r = up(V, vg, "v", WEBM + b"\0" * (8 * 1024 * 1024), voice=1, duration=5)
+    chk("voice over 8 MB: 413", r.status_code == 413 and r.get_json()["error"] == "too_large", r.get_json())
+    bell = {b["target_user"]: b["message"] for b in q(
+        "SELECT target_user, message FROM notifications WHERE module='chat' AND ext_key=?", "chat:%d" % vg)}
+    chk("bell: 'Voice message' in each reader's language, never a file name",
+        bell == {"wes": "\u0631\u0633\u0627\u0644\u0629 \u0635\u0648\u062a\u064a\u0629", "xia": "Sesli mesaj"}, bell)
+    chk("push / inbox preview: Voice message", chat.preview("file", "", "voice.ogg", "en", ref_kind="audio") == "Voice message")
+    c = get_db()
+    try:
+        pv = [t for t in chat.inbox(c, "wes") if t["id"] == vg][0]["last"]["text"]
+    finally:
+        c.close()
+    chk("inbox preview in Arabic", pv == "\u0631\u0633\u0627\u0644\u0629 \u0635\u0648\u062a\u064a\u0629", pv)
+    fid = vf["id"]
+    r = W.get("/chat/f/%d?inline=1" % fid)
+    chk("member: the whole voice note, audio/webm, Accept-Ranges, nosniff, private",
+        r.status_code == 200 and r.data == WEBM and r.mimetype == "audio/webm"
+        and r.headers.get("Accept-Ranges") == "bytes" and r.headers.get("X-Content-Type-Options") == "nosniff"
+        and "private" in r.headers.get("Cache-Control", ""), (r.status_code, dict(r.headers)))
+    r = W.get("/chat/f/%d?inline=1" % fid, headers={"Range": "bytes=0-1"})
+    chk("Range bytes=0-1: 206, two bytes, Content-Range", r.status_code == 206 and r.data == WEBM[:2]
+        and r.headers.get("Content-Range") == "bytes 0-1/%d" % len(WEBM), (r.status_code, dict(r.headers)))
+    r = W.get("/chat/f/%d" % fid, headers={"Range": "bytes=100-"})
+    chk("open-ended range (no query): 206, the tail", r.status_code == 206 and r.data == WEBM[100:], r.status_code)
+    r = W.get("/chat/f/%d" % fid, headers={"Range": "bytes=99999-"})
+    chk("range past the end: 416", r.status_code == 416, r.status_code)
+    chk("?download=1 still downloads", "attachment" in W.get("/chat/f/%d?download=1" % fid).headers.get("Content-Disposition", ""))
+    chk("non-member: voice 404, with a Range too", E.get("/chat/f/%d?inline=1" % fid).status_code == 404
+        and E.get("/chat/f/%d" % fid, headers={"Range": "bytes=0-1"}).status_code == 404)
+    chk("voice has no thumbnail", W.get("/chat/f/%d/thumb" % fid).status_code == 404)
+    vmid = j["id"]
+    rq = W.post("/chat/t/%d/send" % vg, json={"body": "ok", "reply_to": vmid}, headers=H).get_json()
+    chk("a reply quotes it as audio (no name)", rq["message"]["reply"]["file"] == "audio"
+        and rq["message"]["reply"]["text"] == "", rq["message"]["reply"])
+    os.environ["TC_CHAT_FILES"] = "0"
+    try:
+        chk("TC_CHAT_FILES=0: voice upload 404", up(V, vg, "v", OGG, voice=1).status_code == 404)
+        chk("TC_CHAT_FILES=0: stored voice 404", W.get("/chat/f/%d?inline=1" % fid).status_code == 404)
+        chk("TC_CHAT_FILES=0: no mic button", 'id="chatMic"' not in V.get("/chat/t/%d" % vg).get_data(as_text=True))
+    finally:
+        os.environ.pop("TC_CHAT_FILES", None)
+    V.post("/chat/t/%d/m/%d/delete" % (vg, vmid), headers=H)
+    chk("deleting it wipes the bytes; 404 after", q("SELECT content_b64 FROM chat_files WHERE id=?", fid)[0]["content_b64"] == ""
+        and W.get("/chat/f/%d?inline=1" % fid).status_code == 404)
+
+    print("\n--- 22. typing ------------------------------------------------------")
+    chat._TYPING.clear()
+
+    def typ(cl, state, tid=vg, hdr=True):
+        return cl.post("/chat/t/%d/typing" % tid, json={"state": state}, headers=H if hdr else {})
+
+    def who(cl, tid=vg):
+        return cl.get("/chat/t/%d/poll?after=999999&v=1" % tid).get_json().get("typing")
+
+    chk("nobody typing: empty list", who(V) == [])
+    chk("POST /typing: 200", typ(W, "text").status_code == 200)
+    chk("others see 'Wes Test' typing", who(V) == [{"name": "Wes Test", "state": "text"}], who(V))
+    chk("... never me", who(W) == [])
+    typ(X, "voice")
+    chk("two people, one recording", sorted(who(V), key=lambda t: t["name"])
+        == [{"name": "Wes Test", "state": "text"}, {"name": "Xia Test", "state": "voice"}], who(V))
+    typ(X, "off")
+    chk("'off' clears it", who(V) == [{"name": "Wes Test", "state": "text"}])
+    typ(X, "<b>dance</b>")
+    chk("an unknown state counts as off", who(V) == [{"name": "Wes Test", "state": "text"}])
+    W.post("/chat/t/%d/send" % vg, json={"body": "done"}, headers=H)
+    chk("sending a message clears it", who(V) == [])
+    typ(W, "text")
+    with chat._TYPING_LOCK:
+        chat._TYPING[(vg, "wes")] = ("text", time.monotonic() - chat.TYPING_TTL - 1)
+    chk("older than 6 s: gone", who(V) == [])
+    typ(X, "text")
+    chk("... and pruned on the next ping", (vg, "wes") not in chat._TYPING and (vg, "xia") in chat._TYPING)
+    chk("non-member: 404", typ(E, "text").status_code == 404)
+    chk("no CSRF: 400", typ(W, "text", hdr=False).status_code == 400)
+    chk("anonymous: login redirect", typ(client_for(None), "text").status_code in (302, 400))
+    dv = V.post("/chat/start", json={"to": ["wes"]}, headers=H).get_json()["id"]
+    typ(W, "text")
+    chk("typing in one thread does not show in another", who(V, dv) == [] and who(V) != [], who(V, dv))
+    from app.chat import routes as chat_routes
+    seen_sql, real_db = [], chat_routes.get_db
+
+    class Spy:
+        def __init__(self, cn):
+            self.cn = cn
+
+        def execute(self, sql, *a):
+            seen_sql.append(sql)
+            return self.cn.execute(sql, *a)
+
+        def __getattr__(self, n):
+            return getattr(self.cn, n)
+
+    before = [q("SELECT COUNT(*) AS n FROM %s" % t)[0]["n"] for t in ("chat_messages", "chat_members", "notifications")]
+    chat_routes.get_db = lambda: Spy(real_db())
+    try:
+        for _ in range(5):
+            typ(W, "text")
+            typ(W, "voice")
+    finally:
+        chat_routes.get_db = real_db
+    after = [q("SELECT COUNT(*) AS n FROM %s" % t)[0]["n"] for t in ("chat_messages", "chat_members", "notifications")]
+    chk("typing writes nothing: only SELECTs, no new rows", seen_sql and before == after
+        and all(s.lstrip().upper().startswith("SELECT") for s in seen_sql), seen_sql[:4])
+    c = get_db()
+    try:
+        c.execute("UPDATE chat_members SET left_at=? WHERE thread_id=? AND username='xia'", (utcnow(), vg))
+        c.commit()
+    finally:
+        c.close()
+    with chat._TYPING_LOCK:
+        chat._TYPING[(vg, "xia")] = ("text", time.monotonic())
+    chk("someone who left is not listed", all(t["name"] != "Xia Test" for t in who(V)), who(V))
 
     import sqlite3
     from app.chat import schema as chat_schema
@@ -786,6 +1189,14 @@ def run():
         "reply_to" in cols and sc.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0] == 1
         and sc.execute("SELECT 1 FROM sqlite_master WHERE name='chat_files'").fetchone()
         and sc.execute("SELECT 1 FROM sqlite_master WHERE name='ix_chat_files_up'").fetchone(), cols)
+    mcols = [r[1] for r in sc.execute("PRAGMA table_info(chat_members)")]
+    chk("schema upgrade: mentions + muted_until columns, chat_reactions with its indexes",
+        "mentions" in cols and "muted_until" in mcols
+        and sc.execute("SELECT 1 FROM sqlite_master WHERE name='chat_reactions'").fetchone()
+        and sc.execute("SELECT 1 FROM sqlite_master WHERE name='ix_chat_reactions_thread'").fetchone()
+        and sc.execute("SELECT 1 FROM sqlite_master WHERE name='ix_chat_reactions_msg'").fetchone(), (cols, mcols))
+    fcols = [r[1] for r in sc.execute("PRAGMA table_info(chat_files)")]
+    chk("schema upgrade: chat_files.duration", "duration" in fcols, fcols)
     sc.close()
 
     print("\n%d passed, %d failed" % (COUNT["pass"], COUNT["fail"]))
