@@ -431,6 +431,13 @@ def run():
         os.environ.pop("TC_CHAT", None)
     chk("back on: /chat 200", A.get("/chat").status_code == 200)
 
+    print("\n--- share label in the reader's language ----------------------------")
+    chk("Arabic reader: status translated",
+        chat.local_label("PR-7 \u00b7 Pending", "ar") == "PR-7 \u00b7 \u0642\u064a\u062f \u0627\u0644\u0645\u0648\u0627\u0641\u0642\u0629")
+    chk("English reader: unchanged", chat.local_label("PR-7 \u00b7 Pending", "en") == "PR-7 \u00b7 Pending")
+    chk("unknown status kept as is", chat.local_label("TK-9 \u00b7 Waiting parts", "ar") == "TK-9 \u00b7 Waiting parts")
+    chk("push / bell preview uses it", "\u0642\u064a\u062f" in chat.preview("share", "", "PR-7 \u00b7 Pending", "ar"))
+
     print("\n%d passed, %d failed" % (COUNT["pass"], COUNT["fail"]))
     print("ALL PASS" if OK[0] else "SOME CHECKS FAILED")
     return 0 if OK[0] else 1

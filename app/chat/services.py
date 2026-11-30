@@ -252,10 +252,37 @@ def _rate(conn, me, n=1):
         raise ChatError("slow_down", 429)
 
 
+_STATUS_WORDS = {}   # lang -> {"Pending": "قيد الموافقة", ...} from the proc.status.* keys
+
+
+def local_label(label, lang):
+    """'PR-7 · Pending' with the status in the reader's language (the stored label is English)."""
+    lang = _lang(lang)
+    if not label or lang == "en" or " · " not in label:
+        return label
+    words = _STATUS_WORDS.get(lang)
+    if words is None:
+        words = {}
+        try:
+            import json
+            from pathlib import Path
+            root = Path(__file__).resolve().parents[1] / "static" / "i18n"
+            en = json.loads((root / "en.json").read_text(encoding="utf-8"))
+            tr = json.loads((root / ("%s.json" % lang)).read_text(encoding="utf-8"))
+            for k, v in tr.items():
+                if k.startswith("proc.status."):
+                    words[k[12:].replace("_", " ").capitalize()] = v
+        except Exception:  # noqa: BLE001 — English is a fine fallback
+            pass
+        _STATUS_WORDS[lang] = words
+    no, _sep, st = label.rpartition(" · ")
+    return no + " · " + words.get(st, st)
+
+
 def preview(kind, body, ref_label, lang="en", n=120):
     """Short text for the bell / push / inbox: the message, or 'Shared PR-7 · Pending'."""
     if kind == "share":
-        return _TEXT["shared"][_lang(lang)] % (ref_label or "")
+        return _TEXT["shared"][_lang(lang)] % (local_label(ref_label, lang) or "")
     text = " ".join(str(body or "").split())
     return text if len(text) <= n else text[:n - 1].rstrip() + "…"
 
@@ -488,6 +515,8 @@ def inbox(conn, username, limit=100):
     lasts = {m["id"]: dict(m) for m in conn.execute(
         "SELECT * FROM chat_messages WHERE id IN (%s)" % _ph(lids), tuple(lids)).fetchall()} if lids else {}
     names = _names(conn, [u for us in mem.values() for u in us] + [m["sender"] for m in lasts.values()])
+    me_row = conn.execute("SELECT lang_pref FROM users WHERE username=?", (username,)).fetchone()
+    lang = _lang(me_row["lang_pref"] if me_row else None)
     out = []
     for r in rows:
         others = [{"username": u, "name": names.get(u, u)} for u in mem.get(r["id"], []) if u != username]
@@ -500,8 +529,8 @@ def inbox(conn, username, limit=100):
         if last:
             last = {"kind": last["kind"], "mine": last["sender"] == username,
                     "name": names.get(last["sender"], last["sender"]), "deleted": bool(last["deleted_at"]),
-                    "text": preview(last["kind"], last["body"], last["ref_label"], "en", 90),
-                    "extra": last["ref_label"], "body": last["body"]}
+                    "text": preview(last["kind"], last["body"], last["ref_label"], lang, 90),
+                    "extra": local_label(last["ref_label"], lang), "body": last["body"]}
         out.append({"id": r["id"], "kind": r["kind"], "title": title or "—", "others": others,
                     "created_by": r["created_by"], "last": last, "unread": unread.get(r["id"], 0),
                     "at": local(r["last_msg_at"] or r["created_at"], 16, clt=False)})
