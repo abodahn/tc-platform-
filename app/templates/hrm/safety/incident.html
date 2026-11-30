@@ -28,14 +28,14 @@
   </div></div>
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.safe.inv_t">Investigation</h3></div><div class="panel-pad">
     <dl class="hra-kv">
-      {% if d.level in ('hse', 'team', 'self') %}
+      {% if d.show_injury %}
       <dt data-i18n="hrm.safe.f.injured">Injured person</dt><dd>{{ i.inj_display or '—' }} <span class="muted" dir="ltr">{{ i.inj_code or '' }}</span></dd>
       <dt data-i18n="hrm.safe.f.injury">Injury</dt><dd>{{ i.injury_nature or '—' }}{% if i.injury_body_part %} · {{ i.injury_body_part }}{% endif %}{% if i.first_aid %} · <span data-i18n="hrm.safe.f.first_aid">First aid given</span>{% endif %}</dd>
       {% endif %}
       <dt data-i18n="hrm.safe.f.root_cat">Root-cause category</dt><dd>{% if i.root_cause_category %}<span data-i18n="hrm.safe.rc.{{ i.root_cause_category }}">{{ i.root_cause_category }}</span>{% else %}—{% endif %}</dd>
       <dt data-i18n="hrm.safe.f.root">Root cause</dt><dd style="white-space:pre-wrap">{{ i.root_cause or '—' }}</dd>
       {% if i.investigated_at %}<dt data-i18n="hrm.safe.inv_by">Investigated by</dt><dd>{{ i.investigated_by }} · {{ i.investigated_at|lt }}</dd>{% endif %}
-      <dt data-i18n="hrm.safe.f.lost_days">Lost days</dt><dd dir="ltr">{{ i.lost_days or '—' }}</dd>
+      {% if d.show_injury %}<dt data-i18n="hrm.safe.f.lost_days">Lost days</dt><dd dir="ltr">{{ i.lost_days or '—' }}</dd>{% endif %}
       {% if i.closed_at %}<dt data-i18n="hrm.safe.closed_by">Closed by</dt><dd>{{ i.closed_by }} · {{ i.closed_at|lt }}</dd>{% endif %}
     </dl>
   </div></div>
@@ -55,6 +55,8 @@
     <div class="field"><label for="injury_nature" data-i18n="hrm.safe.f.nature">Nature of injury</label><input id="injury_nature" name="injury_nature" maxlength="120" value="{{ i.injury_nature or '' }}"></div>
     <div class="field"><label for="injury_body_part" data-i18n="hrm.safe.f.body_part">Part of the body</label><input id="injury_body_part" name="injury_body_part" maxlength="120" value="{{ i.injury_body_part or '' }}"></div>
     <label class="chk"><input type="checkbox" name="first_aid" value="1" {{ 'checked' if i.first_aid }}> <span data-i18n="hrm.safe.f.first_aid">First aid given</span></label>
+    <label class="chk"><input type="checkbox" name="is_lost_time" value="1" {{ 'checked' if i.is_lost_time }}> <span data-i18n="hrm.safe.f.lost_time">Lost-time injury (the person missed work)</span></label>
+    <div class="field"><label for="inv_lost_days" data-i18n="hrm.safe.f.lost_days">Lost days</label><input id="inv_lost_days" name="lost_days" inputmode="decimal" dir="ltr" value="{{ i.lost_days or '' }}"></div>
   </div>
   <div class="field mt-4"><label for="root_cause" data-i18n="hrm.safe.f.root">Root cause</label><textarea id="root_cause" name="root_cause" rows="3" maxlength="4000" required>{{ i.root_cause or '' }}</textarea></div>
   <div class="mt-4"><button class="btn btn-primary" data-i18n="hrm.core.c.save">Save</button></div>

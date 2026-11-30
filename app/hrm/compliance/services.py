@@ -112,21 +112,28 @@ def _audit_row(user, action, ref):
 
 
 def audit_detail(user, aid):
+    """The whole audit for a compliance viewer; an action owner (no view right) gets only the
+    findings that carry their own open actions, with only those actions, and no checklist."""
     b = cmp.get_audit(aid)
     if not b:
         return None
+    b["full"] = can_view(user)
     conn = get_db()
     try:
         b["checklist"] = [dict(r) for r in conn.execute("SELECT * FROM hrm_cmpl_checklist WHERE audit_id=? "
-                                                        "ORDER BY sort, id", (aid,))]
+                                                        "ORDER BY sort, id", (aid,))] if b["full"] else []
         t = today()
         for fnd in b["findings"]:
             fnd["actions"] = [dict(r) for r in conn.execute(
                 "SELECT a.*, u.username AS owner_name FROM hrm_cmpl_actions a LEFT JOIN users u ON u.id=a.owner_user_id "
                 "WHERE a.finding_id=? ORDER BY a.id", (fnd["id"],))]
+            if not b["full"]:
+                fnd["actions"] = [a for a in fnd["actions"] if a["owner_user_id"] == user["id"] and a["status"] != "done"]
             for a in fnd["actions"]:
                 a["overdue"] = a["status"] != "done" and a["due_date"] and a["due_date"] < t
                 a["can_update"] = a["status"] != "done" and (a["owner_user_id"] == user["id"] or can_manage(user))
+        if not b["full"]:
+            b["findings"] = [f for f in b["findings"] if f["actions"]]
         b["owners"] = [dict(r) for r in conn.execute("SELECT id, username, full_name FROM users WHERE is_active=1 "
                                                      "ORDER BY username")] if can_manage(user) else []
         b["chk_done"] = sum(1 for c in b["checklist"] if c["result"] != "pending")
@@ -441,11 +448,14 @@ def sweep():
                               "cmp_findings f ON f.id=a.finding_id WHERE a.status!='done' AND a.due_date<?", (t,)).fetchall():
             B.to_users(conn, [B.username_of(conn, a["owner_user_id"])], f"hrm:cmpl:overdue:{a['id']}:{a['due_date']}",
                        "Compliance action overdue", f"Was due {a['due_date']}", f"/hr/compliance/audits/{a['audit_id']}")
-        n = conn.execute("SELECT COUNT(*) AS n FROM hrm_ethics_reports WHERE bell_on IS NULL").fetchone()["n"]
+        # one bell per Cairo day, for what arrived on earlier days only: today's reports / replies wait
+        # for tomorrow's bell, so the bell time never points at the moment of submission
+        pend = "bell_on IS NULL AND COALESCE(updated_on, received_on) < ?"
+        n = conn.execute(f"SELECT COUNT(*) AS n FROM hrm_ethics_reports WHERE {pend}", (t,)).fetchone()["n"]
         if n:
             B.to_perm(conn, "hrm_ethics_manage", f"hrm:eth:{t}", "Ethics channel",
                       f"{n} new ethics report(s) or replies", "/hr/ethics/inbox")
-            conn.execute("UPDATE hrm_ethics_reports SET bell_on=? WHERE bell_on IS NULL", (t,))
+            conn.execute(f"UPDATE hrm_ethics_reports SET bell_on=? WHERE {pend}", (t, t))
         conn.commit()
         return n
     finally:

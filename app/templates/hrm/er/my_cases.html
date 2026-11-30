@@ -14,7 +14,7 @@
   <table class="tbl tbl-stack">
     <thead><tr><th data-i18n="hrm.er.f.ref">Case</th><th data-i18n="hrm.er.f.type">Type</th><th data-i18n="hrm.core.c.status">Status</th><th data-i18n="hrm.er.dp.answer_by">Answer by</th></tr></thead>
     <tbody>{% for x in rows %}
-      <tr><td><a href="{{ url_for('hrm_er.my_case', cid=x.id) }}"><b dir="ltr">{{ x.ref }}</b></a> <span class="muted">{{ x.title }}</span></td>
+      <tr><td><a href="{{ url_for('hrm_er.my_case', cid=x.id) }}"><b dir="ltr">{{ x.ref }}</b></a> <span class="muted">{{ x.title or '' }}</span></td>
         <td><span data-i18n="hrm.er.type.{{ x.case_type }}">{{ x.case_type }}</span></td>
         <td><span class="tag" data-i18n="hrm.er.st.{{ x.status }}">{{ x.status|replace('_', ' ') }}</span></td>
         <td>{{ x.dp.response_due if x.dp.response_due and not x.dp.responded else '—' }}</td></tr>

@@ -93,9 +93,9 @@ G_PERMISSIONS = ["hrm_er_view", "hrm_er_manage", "hrm_er_approve",       # cases
                  "hrm_ethics_view", "hrm_ethics_manage"]                  # anonymous ethics inbox
 HRM_PERMISSIONS += G_PERMISSIONS
 for _r, _p in {
-    "hr_er_specialist": ["hrm_er_view", "hrm_er_manage", "hrm_ethics_view", "hrm_ethics_manage",
-                         "hrm_safety_view", "hrm_cmpl_view"],
-    "hr_manager": ["hrm_er_view", "hrm_er_approve", "hrm_safety_view", "hrm_cmpl_view", "hrm_ethics_view"],
+    # the anonymous ethics inbox is the ethics officer's only (and admins'): a report may be about HR staff
+    "hr_er_specialist": ["hrm_er_view", "hrm_er_manage", "hrm_safety_view", "hrm_cmpl_view"],
+    "hr_manager": ["hrm_er_view", "hrm_er_approve", "hrm_safety_view", "hrm_cmpl_view"],
     "factory_manager": ["hrm_er_view", "hrm_er_approve", "hrm_safety_view"],     # hears appeals
     "ceo": ["hrm_safety_view"],
     "hr_personnel": ["hrm_safety_view", "hrm_safety_manage"],

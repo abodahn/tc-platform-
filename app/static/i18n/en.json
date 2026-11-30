@@ -8355,7 +8355,7 @@
   "hrm.er.dp.title": "Due process",
   "hrm.er.dp.not_required": "Not required (own complaint)",
   "hrm.er.dp.answer_by": "Answer by",
-  "hrm.er.dp.gate": "A decision is possible only after the written notice and the employee's answer (or a recorded refusal / no-show).",
+  "hrm.er.dp.gate": "A decision is possible only after the written notice, the employee's answer to the latest notice (or a recorded refusal / no-show), every scheduled hearing, and the end of the answer window unless the employee already gave a statement.",
   "hrm.er.dp.record": "Record a due-process step",
   "hrm.er.dp.save": "Record the step",
   "hrm.er.dp.trail": "Due-process record",

@@ -24,9 +24,9 @@ def bodies(user):
     conn = get_db()
     try:
         rows = [dict(r) for r in conn.execute(
-            "SELECT b.*, (SELECT COUNT(*) FROM hrm_labour_agreements a WHERE a.body_id=b.id AND a.status='active') "
-            "AS agreements FROM hrm_labour_bodies b " + ("" if is_hr(user) else "WHERE b.active=1 ")
-            + "ORDER BY b.active DESC, b.name")]
+            "SELECT b.*, (SELECT COUNT(*) FROM hrm_labour_agreements a WHERE a.body_id=b.id AND a.status='active' "
+            "AND (a.effective_to IS NULL OR a.effective_to>=?)) AS agreements FROM hrm_labour_bodies b "
+            + ("" if is_hr(user) else "WHERE b.active=1 ") + "ORDER BY b.active DESC, b.name", (S.today().isoformat(),))]
         return rows
     finally:
         conn.close()
@@ -39,11 +39,15 @@ def body(user, bid):
         if not b or (not b["active"] and not is_hr(user)):
             return None
         hr = is_hr(user)
-        agr = [dict(r) for r in conn.execute(
-            "SELECT * FROM hrm_labour_agreements WHERE body_id=? " + ("" if hr else "AND status='active' ")
-            + "ORDER BY effective_from DESC, id DESC", (bid,))]
         t = S.today().isoformat()
+        # superseded / ended is read from the dates: the old agreement stays in force until its successor starts
+        agr = [dict(r) for r in conn.execute(
+            "SELECT * FROM hrm_labour_agreements WHERE body_id=? "
+            + ("" if hr else "AND status='active' AND (effective_to IS NULL OR effective_to>=?) ")
+            + "ORDER BY effective_from DESC, id DESC", (bid,) if hr else (bid, t))]
         for a in agr:
+            if a["effective_to"] and a["effective_to"] < t:
+                a["status"] = "superseded"
             a["in_force"] = a["status"] == "active" and (a["effective_from"] or "") <= t \
                 and (not a["effective_to"] or a["effective_to"] >= t)
         cons = [dict(r) for r in conn.execute("SELECT * FROM hrm_labour_consults WHERE body_id=? "
@@ -91,7 +95,8 @@ def save_body(user, form, bid=None):
 
 
 def save_agreement(user, bid, form, aid=None):
-    """A new agreement supersedes the one in force: its open end is closed the day before."""
+    """A new agreement supersedes the one in force: its open end is closed the day before the new one
+    starts, and it stays 'active' (in force) until then."""
     if not user_has_permission(user, "hrm_er_manage"):
         return "hrm.er.err.forbidden"
     try:
@@ -119,8 +124,8 @@ def save_agreement(user, bid, form, aid=None):
                                   "AND status='active'", (bid,)).fetchall():
                 if (a["effective_from"] or "") < f:
                     end = a["effective_to"] if a["effective_to"] and a["effective_to"] < f else prev
-                    conn.execute("UPDATE hrm_labour_agreements SET status='superseded', effective_to=?, updated_at=? "
-                                 "WHERE id=?", (end, now, a["id"]))
+                    conn.execute("UPDATE hrm_labour_agreements SET effective_to=?, updated_at=? WHERE id=?",
+                                 (end, now, a["id"]))
             conn.execute("INSERT INTO hrm_labour_agreements (body_id, reference, title, effective_from, effective_to, "
                          "summary, doc_ref, status, created_by, created_at, updated_at) "
                          "VALUES (?,?,?,?,?,?,?,'active',?,?,?)", (bid,) + vals + (user["username"], now, now))

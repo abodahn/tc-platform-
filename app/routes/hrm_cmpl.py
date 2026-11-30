@@ -53,7 +53,8 @@ def _owns_action(user, aid):
     conn = get_db()
     try:
         return bool(conn.execute("SELECT 1 FROM hrm_cmpl_actions a JOIN cmp_findings f ON f.id=a.finding_id "
-                                 "WHERE f.audit_id=? AND a.owner_user_id=?", (aid, user["id"])).fetchone())
+                                 "WHERE f.audit_id=? AND a.owner_user_id=? AND a.status!='done'",
+                                 (aid, user["id"])).fetchone())
     finally:
         conn.close()
 
@@ -137,6 +138,7 @@ def action_done(act_id):
 # ---- ethics ---------------------------------------------------------------------------------------
 @bp.route("/ethics", methods=["GET", "POST"])
 @login_required
+@permission_required("hrm_self")      # an employee (HR-verified link), as the nav entry; nothing about them is stored
 def ethics():
     if request.method == "POST":
         key, err = C.submit(request.form)          # no user is passed: the row cannot know who sent it
@@ -150,6 +152,7 @@ def ethics():
 
 @bp.route("/ethics/follow", methods=["GET", "POST"])
 @login_required
+@permission_required("hrm_self")
 def ethics_follow():
     r, key = None, ""
     if request.method == "POST":

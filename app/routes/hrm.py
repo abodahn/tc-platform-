@@ -123,6 +123,10 @@ def approvals():
     for t in tasks:
         t["open_url"] = record_url(t)
     # ---- end lane D ----
+    # ---- HR lane G: an ER case step is listed to its handlers only (never its subject) ----
+    from app.hrm.er.services import visible_tasks
+    tasks = visible_tasks(current_user(), tasks)
+    # ---- end lane G ----
     return render_template("hrm/approvals.html", tasks=tasks, now=utcnow(), active="hrm_hub")
 
 

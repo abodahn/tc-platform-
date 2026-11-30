@@ -8355,7 +8355,7 @@
   "hrm.er.dp.title": "Usul adımları",
   "hrm.er.dp.not_required": "Gerekmiyor (kendi şikâyeti)",
   "hrm.er.dp.answer_by": "Son savunma tarihi",
-  "hrm.er.dp.gate": "Karar ancak yazılı bildirim ve çalışanın savunmasından (veya kayıtlı ret / gelmeme) sonra verilebilir.",
+  "hrm.er.dp.gate": "Karar ancak yazılı bildirimden, çalışanın son bildirime savunmasından (veya kayıtlı ret / gelmeme), planlanan her toplantının yapılmasından ve çalışan savunmasını vermediyse savunma süresinin dolmasından sonra verilebilir.",
   "hrm.er.dp.record": "Usul adımı kaydet",
   "hrm.er.dp.save": "Adımı kaydet",
   "hrm.er.dp.trail": "Usul kaydı",

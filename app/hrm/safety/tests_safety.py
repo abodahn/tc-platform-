@@ -50,10 +50,14 @@ def run():
         check("HSE is notified, the reporter is not", q1("SELECT 1 AS x FROM notifications WHERE target_user='g.hse' AND "
                                                          "ext_key LIKE ?", f"hrm:safe:{iid}:new%")
               and not q1("SELECT 1 AS x FROM notifications WHERE target_user='g.w1' AND ext_key LIKE ?", f"hrm:safe:{iid}:new%"))
-        rv = plain.post("/hr/me/safety-report", data=dict(D, kind="near_miss", severity="minor",
-                                                          summary="Oil on the floor near cutting (demo)"))
+        check("an account with no employee link cannot report (no bell spam)",
+              plain.post("/hr/me/safety-report", data=dict(D, kind="near_miss", severity="minor",
+                                                           summary="spam")).status_code == 403
+              and not q1("SELECT 1 AS x FROM hrm_safety_incidents WHERE summary='spam'"))
+        rv = sup.post("/hr/me/safety-report", data=dict(D, kind="near_miss", severity="minor",
+                                                        summary="Oil on the floor near cutting (demo)"))
         nm = q1("SELECT id FROM hrm_safety_incidents WHERE kind='near_miss'")["id"]
-        check("an unlinked user can report a near miss", rv.status_code == 302 and inc(nm)["reporter_employee_id"] is None)
+        check("an employee reports a near miss", rv.status_code == 302 and inc(nm)["reporter_employee_id"] == emp["G-SUP"])
 
         # ---- who sees what --------------------------------------------------------------------
         check("the reporter sees it in My safety", "Needle went into finger" in w1.get("/hr/me/safety").get_data(as_text=True))
@@ -90,6 +94,18 @@ def run():
         check("the action owner opens the incident without the injury details", "Fit needle guards" in page
               and "Puncture" not in page and "Demo G-W1" not in page)
         check("my-work: the owner has a safety action", any(k == "hrm.safe.mw.actions" for k, *_ in H.work_items(U("g.owner"))))
+        check("HSE marks it lost-time while actions are still open (injured person kept when not posted)",
+              H.investigate(U("g.hse"), iid, {"kind": "injury", "severity": "serious", "root_cause": "Needle guard missing (demo)",
+                                              "injury_nature": "Puncture", "injury_body_part": "Finger",
+                                              "is_lost_time": "1", "lost_days": "1"}) is None
+              and inc(iid)["is_lost_time"] == 1 and inc(iid)["injured_employee_id"] == emp["G-W1"]
+              and inc(iid)["status"] == "actions_pending")
+        st = H.stats(U("g.hse"))
+        check("... and the dashboard counts it before the incident closes", st["days_since_lti"] == 3
+              and ((day[:4] != str(today.year)) or st["lti"] == 1), st)
+        check("'NaN' lost days is a validation error", H.investigate(U("g.hse"), iid, {
+              "kind": "injury", "severity": "serious", "root_cause": "x", "is_lost_time": "1", "lost_days": "NaN"})
+              == "hrm.safe.err.lost_days")
         check("closing with an open action is refused", H.close(U("g.hse"), iid, {}) == "hrm.safe.err.actions_open")
         check("someone else cannot update the action", H.update_action(U("g.w2"), act["id"], {"status": "done",
               "done_note": "x"})[1] == "hrm.safe.err.not_found")
@@ -99,6 +115,8 @@ def run():
 
         # ---- close gates ----------------------------------------------------------------------
         check("lost-time needs the lost days", H.close(U("g.hse"), iid, {"is_lost_time": "1"}) == "hrm.safe.err.lost_days")
+        check("'NaN' lost days at close is a validation error, not a 500",
+              H.close(U("g.hse"), iid, {"is_lost_time": "1", "lost_days": "NaN"}) == "hrm.safe.err.lost_days")
         hse.post(f"/hr/safety/{iid}/close", data=dict(D, is_lost_time="1", lost_days="2.5"))
         i = inc(iid)
         check("closed as a lost-time injury, lost days exact", i["status"] == "closed" and i["is_lost_time"] == 1
@@ -113,7 +131,7 @@ def run():
 
         # ---- dashboard figures ----------------------------------------------------------------
         rows, lvl = H.register(U("g.hse"), {}, "en")
-        st = H.stats(rows)
+        st = H.stats(U("g.hse"))
         same_year = day[:4] == str(today.year)
         check("HSE level sees every incident", lvl == "hse" and len(rows) == 2)
         check("injuries / near misses / lost-time counted", (not same_year) or (st["injuries"] == 1
@@ -125,6 +143,25 @@ def run():
         check("filter by kind", [r["id"] for r in H.register(U("g.hse"), {"kind": "near_miss"}, "en")[0]] == [nm])
         page = hse.get("/hr/safety").get_data(as_text=True)
         check("dashboard renders with the figures", "hrm.safe.st_days" in page and "2.5" in page)
+        with app.app_context():
+            cx = get_db()
+            cx.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, scope_department, created_at) "
+                       "VALUES ('g.scoped', 'x', 'Demo scoped', 'hr_personnel', 1, 'Demo Washing', '2026-01-01')")
+            cx.commit()
+            scoped = dict(cx.execute("SELECT * FROM users WHERE username='g.scoped'").fetchone())
+            check("a department-scoped HR viewer sees no other department's incident",
+                  H.register(scoped, {}, "en")[0] == [] and H.access(cx, scoped, inc(iid)) is None
+                  and H.stats(scoped)["lti"] == 0 and H.detail(scoped, iid) is None)
+            cx.close()
+
+        # ---- a co-worker who reported someone else's injury does not read their medical details --
+        w2.post("/hr/me/safety-report", data=dict(D, kind="injury", severity="minor", summary="Press burn (demo)"))
+        other = q1("SELECT id FROM hrm_safety_incidents WHERE summary='Press burn (demo)'")["id"]
+        H.investigate(U("g.hse"), other, {"kind": "injury", "severity": "minor", "root_cause": "Hot plate (demo)",
+                                          "injured_employee_id": str(emp["G-SUP"]), "injury_nature": "BurnDemo"})
+        check("the reporter does not see the injured person's injury", w2.get(f"/hr/safety/{other}").status_code == 200
+              and "BurnDemo" not in w2.get(f"/hr/safety/{other}").get_data(as_text=True))
+        check("the injured person does", "BurnDemo" in sup.get(f"/hr/safety/{other}").get_data(as_text=True))
 
         # ---- reopen + overdue sweep -----------------------------------------------------------
         hse.post(f"/hr/safety/{iid}/reopen", data=dict(D, reason="Second worker hurt on the same machine (demo)"))

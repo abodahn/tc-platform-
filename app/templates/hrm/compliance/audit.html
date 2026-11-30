@@ -12,7 +12,7 @@
     <div class="eyebrow"><span>{{ a.scheme }}</span> · <span dir="ltr">{{ a.ref }}</span></div>
     <h1>{{ a.site or a.scheme }}</h1>
     <div class="flex gap wrap"><span class="tag" data-i18n="hrm.cmpl.ast.{{ a.status }}">{{ a.status|replace('_', ' ') }}</span>
-      <span class="tag"><span data-i18n="hrm.cmpl.f.checklist">Checklist</span> <span dir="ltr">{{ b.chk_done }} / {{ b.checklist|length }}</span></span></div>
+      {% if b.full %}<span class="tag"><span data-i18n="hrm.cmpl.f.checklist">Checklist</span> <span dir="ltr">{{ b.chk_done }} / {{ b.checklist|length }}</span></span>{% endif %}</div>
   </div>
   {% if cmp_link %}<div class="flex gap wrap"><a class="btn btn-ghost btn-sm" href="{{ url_for('compliance.audit_detail', audit_id=a.id) }}" data-i18n="hrm.cmpl.open_cmp">Open in Compliance</a></div>{% endif %}
 </div>
@@ -23,7 +23,7 @@
   {{ af.fields(a, [], statuses) }}
   <div class="mt-4"><button class="btn btn-primary" data-i18n="hrm.core.c.save">Save</button></div>
 </div></form>
-{% else %}
+{% elif b.full %}
 <div class="panel"><div class="panel-pad"><dl class="hra-kv">
   <dt data-i18n="hrm.cmpl.f.auditor">Audit body</dt><dd>{{ a.auditor or '—' }}</dd>
   <dt data-i18n="hrm.cmpl.f.conducted">Conducted</dt><dd>{{ a.conducted_date or '—' }}</dd>
@@ -32,6 +32,7 @@
 </dl></div></div>
 {% endif %}
 
+{% if b.full %}{# an action owner sees only the findings that carry their own open actions #}
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.cmpl.checklist">Labour and safety checklist</h3><span class="badge-count">{{ b.checklist|length }}</span></div><div class="panel-pad">
   {% for it in b.checklist %}
   <div class="hra-act">
@@ -66,6 +67,7 @@
     </form>
   </div>{% endif %}
 </div></div>
+{% endif %}
 
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.cmpl.findings">Findings and corrective actions</h3><span class="badge-count">{{ b.findings|length }}</span></div><div class="panel-pad">
   {% for fnd in b.findings %}

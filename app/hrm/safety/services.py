@@ -42,12 +42,25 @@ def _team_ids(conn, me):
     return {r["id"] for r in conn.execute("SELECT id FROM prob_employees WHERE manager_employee_id=?", (me,))} if me else set()
 
 
+def _scope(user):
+    """(sql, args) limiting a department-scoped viewer to incidents of employees in their scope
+    (injured or reporting); (None, []) when unscoped. Same users.scope_department rule as ER."""
+    sql, args = S.dept_scope_sql(user, "e")
+    if sql == "1=1":
+        return None, []
+    sub = f"SELECT e.id FROM prob_employees e WHERE {sql}"
+    return f"(i.injured_employee_id IN ({sub}) OR i.reporter_employee_id IN ({sub}))", args * 2
+
+
 def access(conn, user, inc):
     """'hse' / 'team' / 'self' / None."""
     if not inc:
         return None
     if user_has_permission(user, VIEW):
-        return "hse"
+        sc, a = _scope(user)
+        if not sc or conn.execute(f"SELECT 1 FROM hrm_safety_incidents i WHERE i.id=? AND {sc}",
+                                  [inc["id"]] + a).fetchone():
+            return "hse"
     me = S.my_employee_id(user, conn)
     if inc["reporter_user_id"] == user["id"] or (me and inc["injured_employee_id"] == me):
         return "self"
@@ -130,59 +143,91 @@ def mine(user, lang="en"):
         conn.close()
 
 
-def register(user, f, lang="en"):
-    """(rows, level). HSE sees every incident; a line manager their team's."""
+def _where(conn, user, f):
+    """(where, args, level) for the incidents this user may list; level None = none."""
     where, args = [], []
+    if user_has_permission(user, VIEW):
+        lvl = "hse"
+        sc, a = _scope(user)
+        if sc:
+            where.append(sc)
+            args += a
+    else:
+        team = _team_ids(conn, S.my_employee_id(user, conn))
+        if not team:
+            return [], [], None
+        ph = ",".join("?" * len(team))
+        where.append(f"(i.injured_employee_id IN ({ph}) OR i.reporter_employee_id IN ({ph}))")
+        args += list(team) * 2
+        lvl = "team"
+    for k in ("kind", "status", "severity"):
+        if f.get(k):
+            where.append(f"i.{k}=?")
+            args.append(f[k])
+    if f.get("year") and str(f["year"]).isdigit():
+        where.append("i.occurred_on LIKE ?")
+        args.append(f"{f['year']}-%")
+    q = (f.get("q") or "").strip()
+    if q:
+        where.append("(LOWER(COALESCE(i.ref,'')) LIKE LOWER(?) OR LOWER(COALESCE(i.summary,'')) LIKE LOWER(?) "
+                     "OR LOWER(COALESCE(i.location_text,'')) LIKE LOWER(?))")
+        args += [f"%{q}%"] * 3
+    return where, args, lvl
+
+
+def register(user, f, lang="en"):
+    """(rows, level). HSE sees every incident (in their department scope); a line manager their team's."""
     conn = get_db()
     try:
-        if user_has_permission(user, VIEW):
-            lvl = "hse"
-        else:
-            team = _team_ids(conn, S.my_employee_id(user, conn))
-            if not team:
-                return [], None
-            ph = ",".join("?" * len(team))
-            where.append(f"(i.injured_employee_id IN ({ph}) OR i.reporter_employee_id IN ({ph}))")
-            args += list(team) * 2
-            lvl = "team"
-        for k in ("kind", "status", "severity"):
-            if f.get(k):
-                where.append(f"i.{k}=?")
-                args.append(f[k])
-        if f.get("year") and str(f["year"]).isdigit():
-            where.append("i.occurred_on LIKE ?")
-            args.append(f"{f['year']}-%")
-        q = (f.get("q") or "").strip()
-        if q:
-            where.append("(LOWER(COALESCE(i.ref,'')) LIKE LOWER(?) OR LOWER(COALESCE(i.summary,'')) LIKE LOWER(?) "
-                         "OR LOWER(COALESCE(i.location_text,'')) LIKE LOWER(?))")
-            args += [f"%{q}%"] * 3
+        where, args, lvl = _where(conn, user, f)
+        if not lvl:
+            return [], None
         sql = _SQL + ("WHERE " + " AND ".join(where) if where else "") + " ORDER BY i.occurred_on DESC, i.id DESC LIMIT 500"
         return [_deco(r, lang) for r in conn.execute(sql, args)], lvl
     finally:
         conn.close()
 
 
-def stats(rows):
-    """Dashboard figures over the given (already permission-filtered) incidents, this Cairo year."""
+def stats(user):
+    """Dashboard figures over every incident this user may see (SQL aggregates, no row cap), this
+    Cairo year. A lost-time injury counts from the moment HSE records it, whatever its status."""
     t = today()
-    year = [r for r in rows if (r["occurred_on"] or "")[:4] == str(t.year)]
-    lti = [r for r in rows if r["is_lost_time"]]
-    last_lti = max((r["occurred_on"] for r in lti if r["occurred_on"]), default=None)
+    y = str(t.year)
     months = [f"{(t.year * 12 + t.month - 1 - i) // 12:04d}-{(t.month - 1 - i) % 12 + 1:02d}" for i in range(11, -1, -1)]
-    per_month = Counter((r["occurred_on"] or "")[:7] for r in rows)
-    peak = max([per_month[m] for m in months] + [1])
-    return {"year": t.year, "total": len(year),
-            "injuries": sum(1 for r in year if r["kind"] == "injury"),
-            "near_misses": sum(1 for r in year if r["kind"] == "near_miss"),
-            "lti": sum(1 for r in year if r["is_lost_time"]),
-            "lost_days": sum((_days(r["lost_days"]) for r in year if r["lost_days"]), Decimal("0.000")),
-            "open": sum(1 for r in rows if r["status"] != "closed"),
-            "open_actions": sum(r["open_actions"] or 0 for r in rows),
-            "days_since_lti": (t - date.fromisoformat(last_lti)).days if last_lti else None,
-            "by_kind": Counter(r["kind"] for r in year), "by_severity": Counter(r["severity"] for r in year),
-            "by_status": Counter(r["status"] for r in rows),
-            "trend": [(m, per_month[m], round(per_month[m] * 100 / peak)) for m in months]}
+    conn = get_db()
+    try:
+        where, args, lvl = _where(conn, user, {})
+        if not lvl:
+            return None
+        w = " AND ".join(where) or "1=1"
+
+        def rows(sql, extra=()):
+            return conn.execute(sql.replace("{w}", w), list(args) + list(extra)).fetchall()
+
+        by = lambda col, cond, a: Counter({r["k"]: r["n"] for r in rows(          # noqa: E731
+            f"SELECT {col} AS k, COUNT(*) AS n FROM hrm_safety_incidents i WHERE {{w}} AND {cond} GROUP BY {col}", a)})
+        by_kind = by("i.kind", "i.occurred_on LIKE ?", (f"{y}-%",))
+        lti = rows("SELECT i.lost_days, i.occurred_on FROM hrm_safety_incidents i WHERE {w} AND i.is_lost_time=1")
+        last_lti = max((r["occurred_on"] for r in lti if r["occurred_on"]), default=None)
+        per_month = Counter({r["k"]: r["n"] for r in rows(
+            "SELECT substr(i.occurred_on, 1, 7) AS k, COUNT(*) AS n FROM hrm_safety_incidents i WHERE {w} AND "
+            "i.occurred_on>=? GROUP BY substr(i.occurred_on, 1, 7)", (months[0] + "-01",))})
+        peak = max([per_month[m] for m in months] + [1])
+        open_actions = rows("SELECT COUNT(*) AS n FROM hrm_safety_actions a JOIN hrm_safety_incidents i ON "
+                            "i.id=a.incident_id WHERE {w} AND a.status!='done'")[0]["n"]
+        by_status = by("i.status", "1=1", ())
+        year_lti = [r for r in lti if (r["occurred_on"] or "")[:4] == y]
+        return {"year": t.year, "total": sum(by_kind.values()),
+                "injuries": by_kind.get("injury", 0), "near_misses": by_kind.get("near_miss", 0),
+                "lti": len(year_lti),
+                "lost_days": sum((_days(r["lost_days"]) for r in year_lti if r["lost_days"]), Decimal("0.000")),
+                "open": sum(n for k, n in by_status.items() if k != "closed"), "open_actions": open_actions,
+                "days_since_lti": (t - date.fromisoformat(last_lti)).days if last_lti else None,
+                "by_kind": by_kind, "by_severity": by("i.severity", "i.occurred_on LIKE ?", (f"{y}-%",)),
+                "by_status": by_status,
+                "trend": [(m, per_month[m], round(per_month[m] * 100 / peak)) for m in months]}
+    finally:
+        conn.close()
 
 
 def detail(user, iid, lang="en"):
@@ -202,7 +247,13 @@ def detail(user, iid, lang="en"):
             a["can_update"] = a["status"] != "done" and (a["owner_user_id"] == user["id"]
                                                          or user_has_permission(user, MANAGE))
         manage = lv == "hse" and user_has_permission(user, MANAGE)
+        me = S.my_employee_id(user, conn)
+        inj = inc["injured_employee_id"]
+        # medical details: HSE, the injured person, or the injured person's own line manager — not a co-worker
+        # who only filed the report, nor their supervisor
+        show_injury = lv == "hse" or bool(inj and me and (inj == me or inj in _team_ids(conn, me)))
         out = {"i": inc, "level": lv, "actions": acts, "can_manage": manage and inc["status"] != "closed",
+               "show_injury": show_injury,
                "can_reopen": manage and inc["status"] == "closed",
                "events": [dict(r) for r in conn.execute("SELECT * FROM hrm_safety_events WHERE incident_id=? "
                                                         "ORDER BY id", (iid,))] if lv in ("hse", "team") else [],
@@ -213,6 +264,11 @@ def detail(user, iid, lang="en"):
             out["employees"] = [_emp(r, lang) for r in conn.execute(
                 f"SELECT e.id, e.employee_code, e.employee_name, e.name_ar FROM prob_employees e WHERE "
                 f"COALESCE(e.is_deleted,0)=0 AND {S.ACTIVE_SQL} ORDER BY e.employee_code LIMIT 3000")]
+            if inj and all(e["id"] != inj for e in out["employees"]):     # never drop the linked person
+                r = conn.execute("SELECT id, employee_code, employee_name, name_ar FROM prob_employees WHERE id=?",
+                                 (inj,)).fetchone()
+                if r:
+                    out["employees"].insert(0, _emp(r, lang))
         return out
     finally:
         conn.close()
@@ -241,8 +297,18 @@ def _touch(conn, iid, **cols):
                  tuple(cols.values()) + (iid,))
 
 
+def _lost_days(v):
+    """Decimal lost days in (0, 366], or None when invalid (NaN / Infinity included)."""
+    try:
+        d = _days(str(v or "").strip())
+        return d if d.is_finite() and 0 < d <= 366 else None
+    except Exception:
+        return None
+
+
 def investigate(user, iid, form):
-    """Root cause, re-rated severity / kind, injury details."""
+    """Root cause, re-rated severity / kind, injury details, and the lost-time flag with the running
+    lost days (so a lost-time injury shows on the dashboard before its actions are closed)."""
     kind, sev, cat = form.get("kind"), form.get("severity"), form.get("root_cause_category") or None
     root = _txt(form, "root_cause", 4000)
     if kind not in KINDS or sev not in SEVERITIES or (cat and cat not in ROOT_CATEGORIES):
@@ -254,11 +320,23 @@ def investigate(user, iid, form):
         inc, err = _manageable(conn, user, iid)
         if err:
             return err
-        inj = S.to_int(form.get("injured_employee_id"))
+        # a form without the field keeps the linked person (never cleared by omission)
+        inj = S.to_int(form.get("injured_employee_id")) if "injured_employee_id" in form else inc["injured_employee_id"]
         if inj and not conn.execute("SELECT 1 FROM prob_employees WHERE id=?", (inj,)).fetchone():
             return "hrm.safe.err.bad_input"
+        lost, d = form.get("is_lost_time") == "1", None
+        if lost:
+            if kind != "injury" or not inj:
+                return "hrm.safe.err.lost_time_injury"
+            if (form.get("lost_days") or "").strip():          # running figure; the final one is needed at close
+                d = _lost_days(form.get("lost_days"))
+                if d is None:
+                    return "hrm.safe.err.lost_days"
         changes = [f"{k}: {inc[k]} -> {v}" for k, v in (("kind", kind), ("severity", sev)) if inc[k] != v]
+        if lost != bool(inc["is_lost_time"]) or (d and str(d) != (inc["lost_days"] or "")):
+            changes.append(f"lost time: {'yes' if lost else 'no'}" + (f", {d} days" if d else ""))
         _touch(conn, iid, kind=kind, severity=sev, root_cause=root, root_cause_category=cat,
+               is_lost_time=1 if lost else 0, lost_days=str(d) if d else (inc["lost_days"] if lost else None),
                injured_employee_id=inj, injury_body_part=_txt(form, "injury_body_part", 120),
                injury_nature=_txt(form, "injury_nature", 120), first_aid=1 if form.get("first_aid") == "1" else 0,
                investigated_by=user["username"], investigated_at=utcnow(),
@@ -342,11 +420,8 @@ def close(user, iid, form):
         if lost:
             if inc["kind"] != "injury" or not inc["injured_employee_id"]:
                 return "hrm.safe.err.lost_time_injury"
-            try:
-                d = _days(str(form.get("lost_days") or "").strip())
-            except Exception:
-                return "hrm.safe.err.lost_days"
-            if d <= 0 or d > 366:
+            d = _lost_days(form.get("lost_days"))
+            if d is None:
                 return "hrm.safe.err.lost_days"
         _touch(conn, iid, status="closed", is_lost_time=1 if lost else 0, lost_days=str(d) if d else None,
                closed_by=user["username"], closed_at=utcnow())
@@ -420,7 +495,9 @@ def work_items(user):
     if user_has_permission(user, MANAGE):
         conn = get_db()
         try:
-            n = conn.execute("SELECT COUNT(*) AS n FROM hrm_safety_incidents WHERE status='reported'").fetchone()["n"]
+            where, args, _ = _where(conn, user, {"status": "reported"})
+            n = conn.execute("SELECT COUNT(*) AS n FROM hrm_safety_incidents i WHERE " + " AND ".join(where),
+                             args).fetchone()["n"]
         finally:
             conn.close()
         if n:

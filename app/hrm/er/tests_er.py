@@ -124,6 +124,7 @@ def run():
         from app.hrm import workflow as wf
         from app.hrm.er import services as E
         from app.hrm.core import services as S
+        from app.hrm.er import labour as L
 
         def case(cid):
             return q1("SELECT * FROM hrm_er_cases WHERE id=?", cid)
@@ -161,9 +162,11 @@ def run():
                                         "confidentiality": "highly_confidential"})[1] == "hrm.er.err.forbidden")
 
         # ---- IDOR + hidden internal notes -----------------------------------------------------
-        check("the employee is sent to their own view", "/hr/me/cases/" in (w1.get(f"/hr/er/cases/{cid}").location or ""))
-        page = w1.get(f"/hr/me/cases/{cid}").get_data(as_text=True)
-        check("employee sees the case but not the internal note", "Demo lateness" in page and "INTERNAL-ONLY-NOTE" not in page)
+        check("before any notice the subject cannot see the case (quiet investigation)",
+              w1.get(f"/hr/me/cases/{cid}").status_code == 404 and w1.get(f"/hr/er/cases/{cid}").status_code == 404
+              and "Demo lateness" not in w1.get("/hr/me/cases").get_data(as_text=True) and E.my_cases(U("g.w1")) == [])
+        check("no employee-visible message before the notice",
+              E.add_note(U("g.spec"), cid, {"body": "hello", "visibility": "employee"}) == "hrm.er.err.not_notified")
         check("another employee cannot open it (self view)", w2.get(f"/hr/me/cases/{cid}").status_code == 404)
         check("another employee cannot open it (HR view)", w2.get(f"/hr/er/cases/{cid}").status_code == 404)
         check("another employee cannot answer it", w2.post(f"/hr/me/cases/{cid}/respond", data=dict(D, text="x")).status_code == 404)
@@ -191,7 +194,11 @@ def run():
         c = case(cid)
         check("notice -> awaiting the answer, deadline set", c["status"] == "awaiting_response"
               and dp(c)["response_due"])
-        check("the employee now reads the allegation", "Late on 3 days" in w1.get(f"/hr/me/cases/{cid}").get_data(as_text=True))
+        page = w1.get(f"/hr/me/cases/{cid}").get_data(as_text=True)
+        check("after the notice the employee reads the allegation, not HR's title or internal note",
+              "Late on 3 days" in page and "Demo lateness" not in page and "INTERNAL-ONLY-NOTE" not in page)
+        check("the employee is sent to their own view", "/hr/me/cases/" in (w1.get(f"/hr/er/cases/{cid}").location or ""))
+        check("the notice day is the Cairo day", dp(case(cid))["notified_on"] == S.today().isoformat(), dp(case(cid)))
         too_soon = S.today().isoformat() + "T10:00"
         check("hearing inside the notice period is refused",
               E.record_step(U("g.spec"), cid, {"stage": "hearing_scheduled", "hearing_on": too_soon}) == "hrm.er.err.hearing_notice")
@@ -205,6 +212,12 @@ def run():
         check("employee answers -> under investigation", c["status"] == "under_investigation")
         spec.post(f"/hr/er/cases/{cid}/evidence", data=dict(D, kind="document", description="Demo gate log"))
         check("evidence recorded", q1("SELECT COUNT(*) AS n FROM hrm_er_evidence WHERE case_id=?", cid)["n"] == 1)
+        t = task(cid, "investigate")
+        spec.post(f"/hr/act/{t['id']}", data=dict(D, decision="approve"))
+        check("a scheduled hearing not yet held blocks the decision", task(cid, "investigate") is not None
+              and dp(case(cid))["hearing_pending"] and not dp(case(cid))["can_decide"])
+        check("hearing minutes recorded", E.record_step(U("g.spec"), cid, {"stage": "hearing",
+                                                                           "body": "Heard the employee (demo)"}) is None)
         t = task(cid, "investigate")
         spec.post(f"/hr/act/{t['id']}", data=dict(D, decision="approve"))
         check("after notice + answer the case goes to decision", case(cid)["status"] == "pending_decision"
@@ -298,22 +311,121 @@ def run():
         E.add_evidence(U("g.hrm"), cid2, {"kind": "observation", "description": "seen by the manager (demo)"})
         E.record_step(U("g.spec"), cid2, {"stage": "notified", "body": "Demo allegation"})
         E.record_step(U("g.spec"), cid2, {"stage": "responded", "outcome": "refused", "body": "refused to answer"})
+        check("a refusal recorded on day 0 does not open the gate inside the answer window",
+              not dp(case(cid2))["can_decide"] and not wf.act(task(cid2, "investigate")["id"], U("g.spec"), "approve", None)["ok"])
+        E.record_step(U("g.spec"), cid2, {"stage": "responded", "outcome": "statement", "body": "Written answer (demo)"})
+        check("a statement opens the gate", dp(case(cid2))["can_decide"])
         wf.act(task(cid2, "investigate")["id"], U("g.spec"), "approve", None)
+        with app.app_context():
+            from app.db import get_db
+            cx = get_db()
+            check("whoever signed off the investigation counts as an investigator",
+                  uid["g.spec"] in E.investigators(cx, case(cid2)))
+            cx.close()
+        check("'NaN' days is a validation error, not a 500", E._clean_days("NaN", E.rules()) == (None, "hrm.er.err.days")
+              and E._clean_days("Infinity", E.rules()) == (None, "hrm.er.err.days"))
         check("an investigator deciding without a waiver is refused",
               E.decide(U("g.hrm"), cid2, {"outcome": "caution", "rationale": "Demo"}) == "hrm.er.err.conflict")
         check("... and the refusal is audited", q1("SELECT COUNT(*) AS n FROM audit_logs WHERE username='g.hrm' AND "
                                                     "action='hrm_er_conflict_refused'")["n"] >= 2)
         check("with a written waiver it is recorded and flagged",
-              E.decide(U("g.hrm"), cid2, {"outcome": "deduction", "days": "1", "rationale": "Demo",
+              E.decide(U("g.hrm"), cid2, {"outcome": "deduction", "days": "2", "rationale": "Demo",
                                           "conflict_note": "Only HR manager on site (demo)"}) == None
               and case(cid2)["conflict_note"] and q1("SELECT 1 AS x FROM audit_logs WHERE action='hrm_er_decide_conflicted'"))
         check("the waiver is shown to the employee", "مستقل" in client("g.w2").get(f"/hr/me/cases/{cid2}").get_data(as_text=True))
+
+        # ---- payroll link: the confirmed cap is re-checked; after the cut-off the next open month -----
+        nxt = (S.today().replace(day=1) + timedelta(days=32)).strftime("%Y-%m")
+        with app.app_context():
+            from app.db import get_db
+            cx = get_db()
+            cx.execute("UPDATE hrm_er_cases SET status='closed' WHERE id=?", (cid2,))
+            cx.commit()
+            cx.close()
+        settings = {"er.notice_days": "2", "er.response_days": "2", "er.appeal_days": "7", "er.rules_effective_from": ""}
+        hrm.post("/hr/er/settings", data=dict(D, **settings, **{"er.max_deduction_days": "1"},
+                                              ladder=["written_warning", "deduction"], confirm="1"))
+        check("days above a cap confirmed after the decision never reach payroll",
+              E.rules()["status"] == "confirmed" and E.send_penalty(U("g.spec"), cid2) == "hrm.er.err.days")
+        hrm.post("/hr/er/settings", data=dict(D, **settings, **{"er.max_deduction_days": "5"},
+                                              ladder=["written_warning", "deduction"], confirm="1"))
+        with app.app_context():
+            from app.db import get_db
+            cx = get_db()
+            cx.execute("UPDATE hrm_pay_periods SET cutoff_date='2000-01-01' WHERE period=?", (S.today().strftime("%Y-%m"),))
+            cx.execute("INSERT INTO hrm_pay_periods (period, status, created_by, created_at) VALUES (?, 'open', 'test', "
+                       "'2026-01-01')", (nxt,))
+            cx.commit()
+            cx.close()
+        check("after this month's cut-off the days go to the next open month",
+              E.send_penalty(U("g.spec"), cid2) is None and case(cid2)["penalty_period"] == nxt, case(cid2))
 
         # ---- 'no case to answer' closes with no action -----------------------------------------
         cid3, _ = E.open_case(U("g.spec"), {"employee_id": emp["G-W2"], "case_type": "investigation", "title": "Demo 3"})
         spec.post(f"/hr/act/{task(cid3, 'investigate')['id']}", data=dict(D, decision="reject", reason="No evidence (demo)"))
         c = case(cid3)
         check("investigation rejected -> closed, no action", c["status"] == "closed" and c["outcome_code"] == "no_action", c)
+        check("... and the un-notified subject is told nothing", not q1("SELECT 1 AS x FROM hrm_er_notes WHERE case_id=? AND "
+                                                                         "visibility='employee'", cid3))
+
+        # ---- the case's own subject never moves it (also from /hr/approvals) ------------------------
+        cid5, err = E.open_case(U("g.hrm"), {"employee_id": emp["G-SPEC"], "case_type": "disciplinary",
+                                             "title": "Covert: demo fraud"})
+        t5 = task(cid5, "investigate")
+        check("the subject (an ER specialist) cannot close their own case", err is None and
+              wf.act(t5["id"], U("g.spec"), "reject", "nothing here")["error"] == "hrm.er.err.not_found"
+              and case(cid5)["status"] == "open")
+        check("... nor see it in /hr/approvals, the list, the queue or search",
+              not any(x["subject_id"] == cid5 for x in E.visible_tasks(U("g.spec"), wf.pending_for(U("g.spec"))))
+              and f"/hr/er/cases/{cid5}" not in spec.get("/hr/approvals").get_data(as_text=True)
+              and not any(r_["id"] == cid5 for r_ in E.listing(U("g.spec"), {}))
+              and not any(r_["id"] == cid5 for r_ in E.queue(U("g.spec"))["unassigned"])
+              and E.search(U("g.spec"), "covert") == [] and spec.get(f"/hr/er/cases/{cid5}").status_code == 404)
+        check("... nor be assigned it", E.assign(U("g.hrm"), cid5, uid["g.spec"]) == "hrm.er.err.bad_owner")
+        check("a handler sees the ER step in /hr/approvals, opening on the case page",
+              f"/hr/er/cases/{cid5}" in hrm.get("/hr/approvals").get_data(as_text=True))
+        with app.app_context():
+            from app.db import get_db
+            cx = get_db()
+            cx.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, employee_id, created_at) "
+                       "VALUES ('g.claim', 'x', 'Demo claim', 'hr_er_specialist', 1, 'G-W2', '2026-01-01')")
+            cx.commit()
+            claim = dict(cx.execute("SELECT * FROM users WHERE username='g.claim'").fetchone())
+            check("a self-typed (unverified) employee code removes handler rights on that employee's case",
+                  E.level(cx, claim, case(cid2)) is None and E.level(cx, claim, case(cid)) == "handler")
+            cx.close()
+        check("... and that user cannot open a case on 'themselves'",
+              E.open_case(claim, {"employee_id": emp["G-W2"], "case_type": "general", "title": "x"})[1] == "hrm.er.err.self_case")
+
+        # ---- the decision gate follows the latest notice -----------------------------------------
+        cid4, _ = E.open_case(U("g.spec"), {"employee_id": emp["G-W1"], "case_type": "disciplinary", "title": "Demo 4"})
+        E.record_step(U("g.spec"), cid4, {"stage": "notified", "body": "Demo allegation 4"})
+        w1.post(f"/hr/me/cases/{cid4}/respond", data=dict(D, text="Demo answer 4"))
+        wf.act(task(cid4, "investigate")["id"], U("g.spec"), "approve", None)
+        check("answered -> pending decision", case(cid4)["status"] == "pending_decision")
+        E.record_step(U("g.spec"), cid4, {"stage": "notified", "body": "Amended allegation (demo)"})
+        check("an amended notice reopens the answer window and closes the gate",
+              case(cid4)["status"] == "awaiting_response" and not dp(case(cid4))["can_decide"]
+              and E.decide(U("g.hrm"), cid4, {"outcome": "caution", "rationale": "x"}) in ("hrm.er.err.due_process",)
+              and not case(cid4)["decided_at"])
+        check("the worker can answer the amended notice", w1.post(f"/hr/me/cases/{cid4}/respond",
+              data=dict(D, text="Answer to the amendment")).status_code == 302 and dp(case(cid4))["can_decide"])
+
+        # ---- a highly confidential appeal is heard by the factory manager (no deadlock) ---------
+        cid6, _ = E.open_case(U("g.spec"), {"employee_id": emp["G-W1"], "case_type": "disciplinary", "title": "Demo HC",
+                                            "confidentiality": "highly_confidential"})
+        E.record_step(U("g.spec"), cid6, {"stage": "notified", "body": "Demo HC allegation"})
+        w1.post(f"/hr/me/cases/{cid6}/respond", data=dict(D, text="Demo HC answer"))
+        wf.act(task(cid6, "investigate")["id"], U("g.spec"), "approve", None)
+        hrm_np = dict(U("g.hrm"), extra_perms="[]")
+        E.decide(hrm_np, cid6, {"outcome": "caution", "rationale": "Demo HC decision"})
+        check("the factory manager cannot open a highly confidential case before an appeal",
+              case(cid6)["status"] == "decided" and fm.get(f"/hr/er/cases/{cid6}").status_code == 404)
+        w1.post(f"/hr/me/cases/{cid6}/appeal", data=dict(D, grounds="Demo HC grounds"))
+        check("... but hears its appeal once it is theirs to hear",
+              fm.get(f"/hr/er/cases/{cid6}").status_code == 200
+              and E.decide_appeal(U("g.fm"), cid6, {"appeal_outcome": "dismissed", "appeal_text": "Demo"}) is None
+              and case(cid6)["status"] == "closed", case(cid6))
 
         # ---- self-service grievance -----------------------------------------------------------
         rv = w2.post("/hr/me/cases", data=dict(D, title="Demo shift grievance", description="Demo text"))
@@ -328,6 +440,14 @@ def run():
         spec.post(f"/hr/er/cases/{g['id']}/assign", data=dict(D, owner_user_id=uid["g.spec"]))
         check("assign to an ER handler", case(g["id"])["owner_user_id"] == uid["g.spec"])
         check("cannot assign to someone without ER rights", E.assign(U("g.spec"), g["id"], uid["g.plain"]) == "hrm.er.err.bad_owner")
+        w1.post("/hr/me/cases", data=dict(D, title="Demo canteen grievance", description="Demo text 2"))
+        g2 = q1("SELECT * FROM hrm_er_cases WHERE title='Demo canteen grievance'")
+        spec.post(f"/hr/act/{task(g2['id'], 'investigate')['id']}", data=dict(D, decision="reject", reason="Not an HR matter (demo)"))
+        c = case(g2["id"])
+        check("a grievance closed at investigation is 'not upheld', and the worker is told why",
+              c["status"] == "closed" and c["outcome_code"] == "grievance_not_upheld"
+              and "Not an HR matter (demo)" in w1.get(f"/hr/me/cases/{g2['id']}").get_data(as_text=True)
+              and q1("SELECT 1 AS x FROM notifications WHERE target_user='g.w1' AND ext_key LIKE ?", f"hrm:er:{g2['id']}:closed%"), c)
 
         # ---- cross-surface ---------------------------------------------------------------------
         check("search finds the case for HR", any(r_["name"].startswith(c["ref"]) for r_ in E.search(U("g.spec"), c["ref"].lower())))
@@ -347,8 +467,14 @@ def run():
         spec.post(f"/hr/labour/{bid}/agreements", data=dict(D, reference="CBA-1", effective_from="2026-01-01"))
         spec.post(f"/hr/labour/{bid}/agreements", data=dict(D, reference="CBA-2", effective_from="2026-07-01"))
         a1 = q1("SELECT * FROM hrm_labour_agreements WHERE reference='CBA-1'")
-        check("a new agreement supersedes the old one (ends the day before)", a1["status"] == "superseded"
-              and a1["effective_to"] == "2026-06-30", a1)
+        check("a new agreement ends the old one the day before (superseded is read from the dates)",
+              a1["effective_to"] == "2026-06-30" and not next(a for a in L.body(U("g.spec"), bid)["agreements"]
+                                                              if a["reference"] == "CBA-1")["in_force"], a1)
+        future = (S.today() + timedelta(days=40)).isoformat()
+        spec.post(f"/hr/labour/{bid}/agreements", data=dict(D, reference="CBA-3", effective_from=future))
+        ag = {a["reference"]: a for a in L.body(U("g.w1"), bid)["agreements"]}
+        check("a future agreement leaves the current one in force and visible to employees",
+              ag.get("CBA-2", {}).get("in_force") and "CBA-3" in ag and not ag["CBA-3"]["in_force"], ag)
         a2 = q1("SELECT id FROM hrm_labour_agreements WHERE reference='CBA-2'")["id"]
         spec.post(f"/hr/labour/{bid}/agreements/{a2}", data=dict(D, reference="CBA-2", title="Demo wage terms",
                                                                  effective_from="2026-07-01"))

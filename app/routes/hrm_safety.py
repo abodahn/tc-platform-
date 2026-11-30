@@ -19,6 +19,7 @@ def _done(err, ok="hrm.msg.saved"):
 
 @bp.route("/me/safety-report", methods=["GET", "POST"])
 @login_required
+@permission_required("hrm_self", *H.VIEW)          # an employee (HR-verified link) or HSE, as the nav entry
 def report():
     user = current_user()
     if request.method == "POST":
@@ -47,8 +48,7 @@ def register():
     rows, lvl = H.register(user, f, lang(user))
     if not lvl:
         return redirect(url_for("hrm_safety.mine"))
-    all_rows = rows if not any(f.values()) else H.register(user, {}, lang(user))[0]
-    return render_template("hrm/safety/register.html", rows=rows, st=H.stats(all_rows), f=f, level=lvl,
+    return render_template("hrm/safety/register.html", rows=rows, st=H.stats(user), f=f, level=lvl,
                            kinds=H.KINDS, severities=H.SEVERITIES, statuses=H.STATUSES, active="hrm_safety")
 
 

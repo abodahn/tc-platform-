@@ -9,7 +9,7 @@
 <div class="page-head">
   <div>
     <div class="eyebrow"><span data-i18n="hrm.er.type.{{ c.case_type }}">{{ c.case_type }}</span> · <span dir="ltr">{{ c.ref }}</span></div>
-    <h1>{{ c.title }}</h1>
+    <h1>{% if c.title %}{{ c.title }}{% else %}<span data-i18n="hrm.er.type.{{ c.case_type }}">{{ c.case_type }}</span>{% endif %}</h1>
     <span class="tag" data-i18n="hrm.er.st.{{ c.status }}">{{ c.status|replace('_', ' ') }}</span>
   </div>
   {% if d.can_letter %}<div class="flex gap wrap"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_er.my_case_letter', cid=c.id) }}" data-i18n="hrm.er.letter">Decision letter (PDF)</a></div>{% endif %}
