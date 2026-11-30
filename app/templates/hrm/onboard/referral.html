@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Refer someone{% endblock %}
+{% set back_parent = url_for('hrm_onboard.careers') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.rec.ref.title">Refer someone</h1>
+  <div class="sub" data-i18n="hrm.rec.ref.self_sub">Know someone who would fit? Send their details to Recruitment. Any referral bonus follows the HR policy.</div>
+</div></div>
+{% if not emp %}
+<div class="panel"><div class="panel-pad">{{ m.empty('hrm.rec.car.no_emp', 'Your account is not linked to an employee file yet, so you cannot apply. Ask HR to link it.') }}</div></div>
+{% else %}
+<form method="post" class="panel">
+  {{ m.csrf() }}
+  <div class="panel-pad hrm-form">
+    <div class="field"><label for="r_name" data-i18n="hrm.rec.f.name">Name</label>
+      <input id="r_name" name="full_name" maxlength="160" required value="{{ form.get('full_name', '') }}"></div>
+    <div class="field"><label for="r_mobile" data-i18n="hrm.rec.f.mobile">Mobile</label>
+      <input id="r_mobile" name="mobile" maxlength="20" inputmode="tel" dir="ltr" value="{{ form.get('mobile', '') }}"></div>
+    <div class="field"><label for="r_email" data-i18n="hrm.rec.f.email">Email</label>
+      <input id="r_email" name="email" type="email" maxlength="160" dir="ltr" value="{{ form.get('email', '') }}"></div>
+    <div class="field"><label for="r_title" data-i18n="hrm.rec.f.current_title">Current title</label>
+      <input id="r_title" name="current_title" maxlength="160" value="{{ form.get('current_title', '') }}"></div>
+    <div class="field"><label for="r_city" data-i18n="hrm.rec.f.city">City</label>
+      <input id="r_city" name="city" maxlength="80" value="{{ form.get('city', '') }}"></div>
+    <div class="field"><label for="r_vac" data-i18n="hrm.rec.ref.for">For the vacancy (optional)</label>
+      <select id="r_vac" name="vacancy_id"><option value="" data-i18n="hrm.rec.ref.any">Any suitable position</option>
+        {% for v in vacs %}<option value="{{ v.id }}" {{ 'selected' if form.get('vacancy_id') == v.id|string }}>{{ v.ref }} · {{ v.title_en }}</option>{% endfor %}</select></div>
+    <div class="field wide"><label for="r_note" data-i18n="hrm.rec.ref.why">Why they would fit</label>
+      <textarea id="r_note" name="note" maxlength="900">{{ form.get('note', '') }}</textarea></div>
+    <label class="hrm-check wide"><input type="checkbox" name="consent" value="1" required>
+      <span data-i18n="hrm.rec.ref.consent">They agreed to be referred and to HR keeping their contact details.</span></label>
+  </div>
+  <div class="panel-pad hrm-acts" style="padding-top:0"><button class="btn btn-primary btn-sm" data-i18n="hrm.rec.ref.send">Send the referral</button></div>
+</form>
+
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.rec.ref.mine">My referrals</h3></div>
+  <div class="panel-pad">
+    {% for r in mine %}<div style="display:flex;justify-content:space-between;gap:10px;min-height:40px;align-items:center;border-bottom:1px solid var(--line-2)">
+      <span>{{ r.full_name }}{% if r.title_en %} · {{ m.loc(r.title_en, r.title_ar, r.title_tr) }}{% endif %}</span>
+      <span>{{ m.st(r.status) }} <span class="muted">{{ r.created_at|lt }}</span></span></div>
+    {% else %}{{ m.empty('hrm.rec.ref.none', 'You have not referred anyone yet.') }}{% endfor %}
+  </div></div>
+{% endif %}
+{% endblock %}

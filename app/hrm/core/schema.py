@@ -118,6 +118,11 @@ CREATE INDEX IF NOT EXISTS ix_hrm_exint_exit ON hrm_exit_interviews(exit_id);
 
 # ---- HR lane J (gap closure): employee file extras, positions, letters, exit extras ----
 SCHEMA_J = """
+CREATE TABLE IF NOT EXISTS hrm_pay_group_scopes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL, pay_group TEXT NOT NULL, created_by TEXT, created_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_pgs ON hrm_pay_group_scopes(user_id, pay_group);
 CREATE TABLE IF NOT EXISTS hrm_employee_photos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     employee_id INTEGER NOT NULL, content_type TEXT, content_b64 TEXT, file_size INTEGER,

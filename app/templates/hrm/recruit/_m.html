@@ -72,7 +72,8 @@
       ('console', 'hrm_onboard.console', 'Overview', 1), ('preboarding', 'hrm_onboard.preboarding', 'Preboarding', 1),
       ('plans', 'hrm_onboard.plans', 'Plans', 0), ('tasks', 'hrm_onboard.my_tasks', 'My tasks', 0),
       ('induction', 'hrm_onboard.induction', 'Induction', 1), ('probation', 'hrm_onboard.probation', 'Day-90 review', 1),
-      ('templates', 'hrm_onboard.templates', 'Templates', 1)] %}
+      ('templates', 'hrm_onboard.templates', 'Templates', 1),
+      ('surveys', 'hrm_onboard.survey_analytics', 'Feedback results', 1), ('it', 'hrm_onboard.it_handoffs', 'IT hand-offs', 1)] %}
   {% if full or not need %}
   <a href="{{ url_for(ep) }}" class="{{ 'on' if key == cur }}" data-i18n="hrm.onb.tab.{{ key }}">{{ label }}</a>
   {% endif %}

@@ -730,7 +730,7 @@ def documents_expiring():
     user = current_user()
     days = max(1, min(request.args.get("days", _px.reminder_days(), type=int) or 30, 365))
     return render_template("hrm/core/expiring.html", rows=_px.expiring(user, days, lang(user)), days=days,
-                           active="hrm_employees")
+                           active="hrm_doc_expiry")
 
 
 @bp.route("/employees/<int:emp_id>/letters/<code>.pdf")
@@ -795,7 +795,7 @@ def letter_templates():
     want = request.args.get("code")
     sel = next((r for r in rows if r["code"] == want), rows[0] if rows else None)
     return render_template("hrm/core/letters.html", rows=rows, sel=sel, fields=_letters.FIELDS, log=log,
-                           active="hrm_rules")
+                           active="hrm_letters")
 
 
 @bp.route("/employees/bulk", methods=["GET", "POST"])
@@ -815,7 +815,7 @@ def employees_bulk():
         abort(403)
     return render_template("hrm/core/bulk.html", rows=rows, total=total, f=f, opts=S.org_options(lang(user)),
                            fields=_px.BULK_FIELDS, results={i: e for i, e in (results or []) if i},
-                           active="hrm_employees")
+                           active="hrm_bulk")
 
 
 @bp.route("/directory/<int:emp_id>.vcf")

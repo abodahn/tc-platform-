@@ -13,7 +13,10 @@
   <div class="eyebrow"><span data-i18n="hrm.rec.off.one">Offer</span> · {{ o.ref }} v{{ o.version }}</div>
   <h1>{{ o.full_name }}</h1>
   <div class="sub">{{ o.position or '—' }} · <a href="{{ url_for('hrm_recruit.application', aid=o.application_id) }}">{{ o.app_ref }}</a> · {{ m.st(o.status) }}</div>
-</div></div>
+</div>
+{# lane J: Arabic offer letter (pay lines only with amounts access) #}
+{% if o.status in ('approved', 'sent', 'accepted') %}<div class="hrm-acts"><a class="btn btn-ghost btn-sm" data-file-download href="{{ url_for('hrm_recruit.offer_letter', oid=o.id) }}" data-i18n="hrm.rec.off.letter">Offer letter (PDF)</a></div>{% endif %}
+</div>
 {% if o.employee_id %}<div class="hrm-note"><span data-i18n="hrm.rec.off.draft_employee">A draft employee file was opened and onboarding started.</span>
   <a href="{{ url_for('hrm_onboard.plans') }}" data-i18n="hrm.onb.tab.plans">Plans</a></div>{% endif %}
 

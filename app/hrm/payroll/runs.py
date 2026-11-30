@@ -625,13 +625,15 @@ def get_run(conn, run_id):
     return r
 
 
-def run_employees(conn, run_id, q=None, limit=200, offset=0):
+def run_employees(conn, run_id, q=None, limit=200, offset=0, scope=None):
     sql = ("SELECT x.*, p.employee_name FROM hrm_pay_run_emps x JOIN prob_employees p ON p.id = x.employee_id "
            "WHERE x.run_id=?")
     args = [run_id]
     if q:
         sql += " AND (LOWER(p.employee_name) LIKE ? OR LOWER(x.employee_code) LIKE ?)"
         args += [f"%{q.lower()}%"] * 2
+    if scope and scope[0]:              # lane J: (' AND ...', args) from payroll.scope_j.sql
+        sql, args = sql + scope[0], args + list(scope[1])
     rows = [dict(r) for r in conn.execute(sql + " ORDER BY x.employee_code LIMIT ? OFFSET ?",
                                           args + [limit, offset]).fetchall()]
     for r in rows:

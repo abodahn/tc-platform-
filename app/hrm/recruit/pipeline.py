@@ -60,11 +60,13 @@ def match_score(conn, cand_id, job_id):
     return int((Decimal(met) * 100 / Decimal(tot)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
-def create_application(cand_id, vac_id, user, source=None):
+def create_application(cand_id, vac_id, user, source=None, internal=False):
     """Pipeline entry guard (HR package): the vacancy must be receiving, the candidate
     not blacklisted / hired, not under the minimum age, and not already in this
-    vacancy's pipeline. Starts p13_selection (requester = the hiring manager)."""
-    if not c.can(user, c.RM):
+    vacancy's pipeline. Starts p13_selection (requester = the hiring manager).
+    lane J: internal=True is the employee's own application from /hr/careers (the caller,
+    extras_j.careers_apply, has checked the vacancy is internal and the candidate is theirs)."""
+    if not (internal or c.can(user, c.RM)):
         return False, "forbidden"
     conn = get_db()
     try:
@@ -87,7 +89,7 @@ def create_application(cand_id, vac_id, user, source=None):
                            "match_score, owner_user_id, applied_at, created_at, updated_at) "
                            "VALUES (?,?,?,'application_form','active',0,?,?,?,?,?)",
                            (cand_id, vac_id, source or k["source"], match_score(conn, cand_id, v["job_id"]),
-                            user["id"], now, now, now)).lastrowid
+                            None if internal else user["id"], now, now, now)).lastrowid
         rs._ref(conn, "hrm_applications", "APP", aid)
         if k["status"] == "archived":
             conn.execute("UPDATE hrm_candidates SET status='active' WHERE id=?", (cand_id,))

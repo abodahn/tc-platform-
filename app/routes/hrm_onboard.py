@@ -129,6 +129,7 @@ def plan(pid):
         data = {"p": p, "tasks": tasks, "conf": conf, "r360": ob.reviews_360(conn, pid) if conf else [],
                 "appeals": ob.appeals(conn, pid) if conf or user["id"] == p["employee_user_id"] else [],
                 "surveys": ob.surveys(conn, pid), "inductions": ob.inductions(conn, p["employee_id"]),
+                "it_rows": xj.it_handoffs(conn, plan_id=pid),  # lane J (xj: imported at the end of this module)
                 "users": c.active_users(conn) if (c.can(user, OM) or user["id"] in p["hm_ids"]) else []}
     finally:
         conn.close()
@@ -316,3 +317,95 @@ def mine():
         conn.close()
     return render_template("hrm/onboard/mine.html", p=p, tasks=tasks, appeals=appeals, phases=PHASES,
                            respondents=ob.RESPONDENTS, active="hrm_onb")
+
+
+# =============================================================================================
+# HR lane J — internal careers, self-referral, onboarding survey analytics, IT hand-offs
+# =============================================================================================
+from app.hrm.constants import HUB_PERMS              # noqa: E402
+from app.hrm.recruit import extras_j as xj         # noqa: E402
+
+
+@bp.route("/careers")
+@login_required
+@permission_required(*HUB_PERMS)   # lane J: any HR user or linked employee; acting needs a link
+def careers():
+    conn = get_db()
+    try:
+        emp, vacs = xj.careers(conn, _u())
+    finally:
+        conn.close()
+    return render_template("hrm/onboard/careers.html", emp=emp, vacs=vacs, active="hrm_careers")
+
+
+@bp.route("/careers/<int:vid>/apply", methods=["POST"])
+@login_required
+@permission_required(*HUB_PERMS)   # lane J: any HR user or linked employee; acting needs a link
+def careers_apply(vid):
+    ok, val = xj.careers_apply(vid, _u())
+    if ok:
+        flash("hrm.rec.car.msg_applied", "success")
+    else:
+        flash("hrm.rec.err." + str(val), "error")
+    return redirect(url_for("hrm_onboard.careers"))
+
+
+@bp.route("/me/referral", methods=["GET", "POST"])
+@login_required
+@permission_required(*HUB_PERMS)   # lane J: any HR user or linked employee; acting needs a link
+def me_referral():
+    user = _u()
+    if request.method == "POST":
+        ok, val = xj.self_referral(request.form, user)
+        if ok:
+            flash("hrm.rec.ref.msg_sent", "success")
+            return redirect(url_for("hrm_onboard.me_referral"))
+        flash("hrm.rec.err." + str(val), "error")
+    conn = get_db()
+    try:
+        emp = c.employee_of(conn, user)
+        mine = xj.my_referrals(conn, emp) if emp else []
+        vacs = xj.live_vacancies(conn)
+    finally:
+        conn.close()
+    return render_template("hrm/onboard/referral.html", emp=emp, mine=mine, vacs=vacs,
+                           form=request.form if request.method == "POST" else {}, active="hrm_referral")
+
+
+@bp.route("/onboarding/surveys")
+@login_required
+@permission_required(OV)
+def survey_analytics():
+    conn = get_db()
+    try:
+        a = xj.survey_analytics(conn)
+    finally:
+        conn.close()
+    return render_template("hrm/onboard/surveys.html", a=a, questions=xj.SURVEY_QUESTIONS,
+                           milestones=xj.SURVEY_MILESTONES, active="hrm_onb")
+
+
+@bp.route("/onboarding/it-handoffs", methods=["GET", "POST"])
+@login_required
+@permission_required(OV)
+def it_handoffs():
+    if request.method == "POST":
+        pid = request.form.get("plan_id", type=int)
+        _done(*xj.it_handoff_create(pid, request.form, _u()))
+        return redirect(url_for("hrm_onboard.plan", pid=pid) if pid else url_for("hrm_onboard.it_handoffs"))
+    conn = get_db()
+    try:
+        rows = xj.it_handoffs(conn, request.args.get("status") or None)
+    finally:
+        conn.close()
+    return render_template("hrm/onboard/it_handoffs.html", rows=rows, status=request.args.get("status") or "",
+                           active="hrm_onb")
+
+
+@bp.route("/onboarding/it-handoffs/<int:hid>/done", methods=["POST"])
+@login_required
+@permission_required(OM)
+def it_handoff_done(hid):
+    _done(*xj.it_handoff_done(hid, request.form, _u()))
+    return redirect(url_for("hrm_onboard.it_handoffs"))
+# ---- end lane J ----

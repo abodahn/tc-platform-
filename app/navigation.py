@@ -259,6 +259,28 @@ for _sec in NAV:
             ("hrm_onb_hires", "hrm.onb.nav.my_hires", "users", "hrm_onboard.plans", "hrm_self", "hrm.onb.band"),
         ]
 # ---- end lane D ----
+# ---- HR lane J: gap-closure pages, each placed next to its module's entries ----
+_HRJ_AFTER = (
+    ("hrm_org", [("hrm_positions", "hrm.core.nav.positions", "grid", "hrm_core.positions", ("hrm_core_view", "hrm_core_manage"), "nav.b_workforce"),
+                 ("hrm_doc_expiry", "hrm.core.nav.expiring", "clock", "hrm_core.documents_expiring", "hrm_core_view", "nav.b_workforce")]),
+    ("hrm_rules", [("hrm_letters", "hrm.core.nav.letters", "book", "hrm_core.letter_templates", "hrm_core_manage", "nav.b_setup"),
+                   ("hrm_bulk", "hrm.core.nav.bulk", "settings", "hrm_core.employees_bulk", "hrm_core_manage", "nav.b_setup")]),
+    ("hrm_time_leave_admin", [("hrm_time_options", "hrm.time.opt.nav", "settings", "hrm_time.time_options", "hrm_time_view", "hrm.time.nav.b_time")]),
+    ("hrm_team", [("hrm_careers", "hrm.rec.nav.careers", "search", "hrm_onboard.careers", "hrm_self", "hrm.time.nav.b_me"),
+                  ("hrm_referral", "hrm.rec.nav.referral", "users", "hrm_onboard.me_referral", "hrm_self", "hrm.time.nav.b_me")]),
+    ("hrm_onb_ind", [("hrm_onb_surveys", "hrm.onb.nav.surveys", "trend", "hrm_onboard.survey_analytics", "hrm_onboard_view", "hrm.onb.band"),
+                     ("hrm_onb_it", "hrm.onb.nav.it", "server", "hrm_onboard.it_handoffs", "hrm_onboard_view", "hrm.onb.band")]),
+    ("hrm_payroll", [("hrm_pay_scopes", "hrm.pay.nav.scopes", "settings", "hrm_pay.pay_scopes", "hrm_core_manage", "hrm.pay.nav.band")]),
+)
+for _sec in NAV:
+    if _sec["section"] == "nav.hr":
+        for _key, _new in _HRJ_AFTER:
+            _at = next((n for n, it in enumerate(_sec["items"]) if it[0] == _key), None)
+            if _at is None:
+                _sec["items"].extend(_new)
+            else:
+                _sec["items"][_at + 1:_at + 1] = _new
+# ---- end lane J ----
 
 # Modules that are still placeholders (a "coming soon" landing page, not built
 # out). Hidden from the sidebar for EVERYONE, admins included — six dead entries

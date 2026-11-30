@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "hrm/recruit/_m.html" as m with context %}
+{% block title %}Internal careers{% endblock %}
+{% set back_parent = url_for('main.my_work') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.rec.car.title">Internal careers</h1>
+  <div class="sub" data-i18n="hrm.rec.car.sub">Open positions offered to current employees first. Applying tells Recruitment; your manager is informed by HR during the selection.</div>
+</div>
+<div class="hrm-acts"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_onboard.me_referral') }}" data-i18n="hrm.rec.ref.open">Refer someone</a></div>
+</div>
+{% if not emp %}
+<div class="panel"><div class="panel-pad">{{ m.empty('hrm.rec.car.no_emp', 'Your account is not linked to an employee file yet, so you cannot apply. Ask HR to link it.') }}</div></div>
+{% endif %}
+<div class="grid cols-2">
+  {% for v in vacs %}
+  <div class="panel"><div class="panel-head"><h3>{{ m.loc(v.title_en, v.title_ar, v.title_tr) }}</h3><span class="tag">{{ v.ref }}</span></div>
+    <div class="panel-pad">
+      <dl class="hrm-dl">
+        <dt data-i18n="hrm.rec.f.department">Department</dt><dd>{{ m.loc(v.dept_en or '—', v.dept_ar, v.dept_tr) }}</dd>
+        <dt data-i18n="hrm.rec.f.employment_type">Employment type</dt><dd data-i18n="hrm.rec.et.{{ v.employment_type }}">{{ (v.employment_type or '—')|replace('_', ' ') }}</dd>
+        <dt data-i18n="hrm.rec.car.openings">Openings</dt><dd>{{ v.openings - v.filled }}</dd>
+      </dl>
+      {% if v.mine %}
+      <p class="hrm-sec"><span class="tag t-approved" data-i18n="hrm.rec.car.applied">You applied</span> {{ m.st(v.mine.status) }} <span class="muted">{{ v.mine.applied_at|lt }}</span></p>
+      {% elif emp %}
+      <form method="post" action="{{ url_for('hrm_onboard.careers_apply', vid=v.id) }}" class="hrm-acts hrm-sec">{{ m.csrf() }}
+        <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.car.apply">Apply</button></form>
+      {% endif %}
+    </div></div>
+  {% else %}
+  <div class="panel"><div class="panel-pad">{{ m.empty('hrm.rec.car.none', 'No internal vacancies are open right now.') }}</div></div>
+  {% endfor %}
+</div>
+{% endblock %}

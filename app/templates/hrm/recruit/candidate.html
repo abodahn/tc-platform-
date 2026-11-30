@@ -56,6 +56,8 @@
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.cand.docs">Documents</h3></div>
     <div class="panel-pad">
       {% for d in x.docs %}<div style="padding:6px 0;border-bottom:1px solid var(--line-2)"><span class="tag" data-i18n="hrm.rec.doc.{{ d.doc_type }}">{{ d.doc_type }}</span> {{ d.title }}
+        {# lane J: a stored file (an ID scan needs sensitive access) #}
+        {% if d.file_name and (d.doc_type != 'id' or sens) %}<a class="btn btn-ghost btn-sm" data-file-download href="{{ url_for('hrm_recruit.candidate_file', cid=k.id, did=d.id) }}"><span data-i18n="hrm.rec.file.download">Download</span> · {{ (d.file_size // 1024) if d.file_size else 0 }} KB</a>{% endif %}
         <div class="muted" style="font-size:12.5px">{{ d.received_on or '' }} {{ d.note or '' }}</div></div>
       {% else %}{{ m.empty('hrm.rec.cand.no_docs', 'No documents recorded.') }}{% endfor %}
       {% if mgr %}<form method="post" action="{{ url_for('hrm_recruit.candidate_post', cid=k.id, what='doc') }}" class="hrm-sec">{{ m.csrf() }}
@@ -64,7 +66,16 @@
         <div class="field"><label for="doc_title" data-i18n="hrm.rec.f.title">Title</label><input id="doc_title" name="title" maxlength="160" required></div>
         <div class="field"><label for="doc_note" data-i18n="hrm.rec.f.note">Note</label><input id="doc_note" name="note" maxlength="500"></div>
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.add">Add</button>
-        <p class="muted" style="font-size:12.5px" data-i18n="hrm.rec.cand.docs_note">Records that a document was received; the paper or file stays with HR.</p></form>{% endif %}
+        <p class="muted" style="font-size:12.5px" data-i18n="hrm.rec.cand.docs_note">Records that a document was received; the paper or file stays with HR.</p></form>
+      {# lane J: upload the file itself #}
+      <form method="post" enctype="multipart/form-data" action="{{ url_for('hrm_recruit.candidate_file_upload', cid=k.id) }}" class="hrm-sec">{{ m.csrf() }}
+        <h4 data-i18n="hrm.rec.file.title">Upload a file</h4>
+        <div class="field"><label for="f_type" data-i18n="hrm.rec.f.type">Type</label>
+          <select id="f_type" name="doc_type">{% for t in doc_types %}<option value="{{ t }}" data-i18n="hrm.rec.doc.{{ t }}">{{ t }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="f_title" data-i18n="hrm.rec.f.title">Title</label><input id="f_title" name="title" maxlength="160"></div>
+        <div class="field"><label for="f_file" data-i18n="hrm.rec.file.pick">File (PDF, Word, PNG or JPEG, up to 5 MB)</label>
+          <input id="f_file" type="file" name="file" accept=".pdf,.docx,.png,.jpg,.jpeg" required></div>
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.file.upload">Upload</button></form>{% endif %}
     </div></div>
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.cand.skills">Skills</h3></div>
     <div class="panel-pad">
