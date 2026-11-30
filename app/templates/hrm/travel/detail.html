@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}{{ t.ref }}{% endblock %}
+{% set back_parent = url_for('hrm_trv.travel') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+{% set here = url_for('hrm_trv.travel_detail', rid=t.id) %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.trv.nav.travel">Business travel</div>
+    <h1><span dir="ltr">{{ t.ref }}</span> · {{ t.destination }}</h1>
+    <div class="sub">{% if t.emp %}{{ t.emp.employee_code }} · {{ t.emp.display_name or t.emp.employee_name }} · {% endif %}{{ ui.status('hrm.trv.st.', t.status) }}</div>
+  </div>
+</div>
+
+<div class="grid cols-2 mt-4">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.trv.d.trip">Trip</h3></div><div class="panel-pad">
+    <dl class="hra-kv">
+      <dt data-i18n="hrm.trv.c.purpose">Purpose</dt><dd>{{ t.purpose }}</dd>
+      <dt data-i18n="hrm.trv.c.trip_type">Trip type</dt><dd data-i18n="hrm.trv.tt.{{ t.trip_type }}">{{ t.trip_type|capitalize }}</dd>
+      <dt data-i18n="hrm.trv.c.destination">Destination</dt><dd>{{ t.destination }}{% if t.country %}, {{ t.country }}{% endif %}</dd>
+      <dt data-i18n="hrm.trv.c.dates">Dates</dt><dd dir="ltr">{{ t.depart_date }} → {{ t.return_date }}</dd>
+      <dt data-i18n="hrm.trv.c.transport">Transport</dt><dd data-i18n="hrm.trv.tp.{{ t.transport }}">{{ t.transport|capitalize }}</dd>
+      <dt data-i18n="hrm.trv.c.needs_hotel">Hotel needed</dt><dd data-i18n="{{ 'hrm.trv.yes' if t.needs_hotel else 'hrm.trv.no' }}">{{ 'Yes' if t.needs_hotel else 'No' }}</dd>
+      <dt data-i18n="hrm.trv.c.est_cost">Estimated cost (EGP)</dt><dd dir="ltr">{{ t.est_cost or '—' }}</dd>
+      <dt data-i18n="hrm.trv.c.advance">Advance needed (EGP)</dt><dd dir="ltr">{{ t.advance_amount or '—' }}</dd>
+      <dt data-i18n="hrm.trv.c.created">Filed</dt><dd>{{ t.created_at|lt }}</dd>
+    </dl>
+  </div></div>
+
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.trv.d.money">Advance and expenses</h3></div><div class="panel-pad">
+    {% if t.advance %}
+    <p><span data-i18n="hrm.trv.d.advance_ref">Payroll advance</span>: <b dir="ltr">{{ t.advance.ref or t.advance.id }}</b>
+      <span class="tag">{{ t.advance.status|replace('_', ' ') }}</span></p>
+    {% elif t.is_traveller and t.status == 'booked' and t.advance_amount %}
+    <form method="post" action="{{ url_for('hrm_trv.advance', rid=t.id) }}" class="hra-act">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <p class="muted" style="margin:0" data-i18n="hrm.trv.d.advance_help">The advance goes through the payroll advance approvals and is deducted from your pay.</p>
+      <div><label for="inst" data-i18n="hrm.trv.d.installments">Instalments</label>
+        <input id="inst" name="installments" type="number" min="1" max="12" value="1" dir="ltr"></div>
+      <button class="btn btn-primary btn-sm" data-i18n="hrm.trv.d.advance_btn">Request the advance</button>
+    </form>
+    {% else %}
+    <p class="muted" data-i18n="hrm.trv.d.no_advance">No advance requested.</p>
+    {% endif %}
+    <div class="hra-act">
+      <b data-i18n="hrm.trv.d.expense">Expense claim</b>
+      {% if t.expense_ref %}<p style="margin:0"><span dir="ltr">{{ t.expense_ref }}</span>
+        {% if expense_url %}· <a href="{{ expense_url }}" data-i18n="hrm.trv.open">Open</a>{% endif %}</p>{% endif %}
+      {% if t.status == 'booked' and (t.mine or can_manage) %}
+      <form method="post" action="{{ url_for('hrm_trv.expense', rid=t.id) }}" class="flex gap wrap" style="align-items:end">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <div style="flex:1 1 180px"><label for="xr" data-i18n="hrm.trv.d.expense_ref">Expense claim reference</label>
+          <input id="xr" name="expense_ref" maxlength="40" dir="ltr" value="{{ t.expense_ref or '' }}"></div>
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.trv.save">Save</button>
+      </form>
+      {% elif not t.expense_ref %}<p class="muted" style="margin:0" data-i18n="hrm.trv.d.expense_later">You can link the expense claim once the trip is booked.</p>{% endif %}
+    </div>
+  </div></div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.trv.d.itinerary">Itinerary</h3>
+    {% if t.legs %}<span class="muted" style="font-size:14px"><span data-i18n="hrm.trv.d.legs_cost">Booked cost (EGP)</span>: <b dir="ltr">{{ t.legs_cost }}</b></span>{% endif %}</div>
+  {% if t.legs %}
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.trv.c.leg_date">Date</th><th data-i18n="hrm.trv.c.kind">Type</th><th data-i18n="hrm.trv.c.route">From / to</th>
+      <th data-i18n="hrm.trv.c.carrier">Carrier and booking</th><th data-i18n="hrm.trv.c.cost">Cost (EGP)</th>{% if t.can_edit_legs %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for l in t.legs %}
+    <tr><td><span dir="ltr">{{ l.leg_date }}{% if l.leg_time %} {{ l.leg_time }}{% endif %}</span></td>
+      <td><span data-i18n="hrm.trv.lk.{{ l.kind }}">{{ l.kind|capitalize }}</span></td>
+      <td>{{ l.from_place or '' }}{% if l.to_place %} → {{ l.to_place }}{% endif %}{% if l.note %}<div class="muted" style="font-size:14px">{{ l.note }}</div>{% endif %}</td>
+      <td>{{ l.carrier or '' }} <span dir="ltr">{{ l.booking_ref or '' }}</span></td>
+      <td><span dir="ltr">{{ l.cost or '—' }}</span></td>
+      {% if t.can_edit_legs %}<td><form method="post" action="{{ url_for('hrm_trv.leg_delete', rid=t.id, leg_id=l.id) }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="btn btn-ghost btn-sm" data-i18n="hrm.trv.delete">Remove</button></form></td>{% endif %}</tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="panel-pad muted" data-i18n="hrm.trv.d.no_legs">No itinerary yet. The trip cannot be marked booked until at least one leg is added.</div>
+  {% endif %}
+  {% if t.can_edit_legs %}
+  <details class="panel-pad"><summary class="btn btn-ghost btn-sm" data-i18n="hrm.trv.d.add_leg">Add a leg</summary>
+    <form method="post" action="{{ url_for('hrm_trv.leg_add', rid=t.id) }}" class="grid cols-3 mt-4">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div><label for="lk" data-i18n="hrm.trv.c.kind">Type</label>
+        <select id="lk" name="kind">{% for k in leg_kinds %}<option value="{{ k }}" data-i18n="hrm.trv.lk.{{ k }}">{{ k|capitalize }}</option>{% endfor %}</select></div>
+      <div><label for="ld" data-i18n="hrm.trv.c.leg_date">Date</label>
+        <input id="ld" type="date" name="leg_date" required min="{{ t.depart_date }}" max="{{ t.return_date }}" value="{{ t.depart_date }}"></div>
+      <div><label for="lt" data-i18n="hrm.trv.c.leg_time">Time</label><input id="lt" type="time" name="leg_time"></div>
+      <div><label for="lf" data-i18n="hrm.trv.c.from">From</label><input id="lf" name="from_place" maxlength="120"></div>
+      <div><label for="lto" data-i18n="hrm.trv.c.to">To</label><input id="lto" name="to_place" maxlength="120"></div>
+      <div><label for="lc" data-i18n="hrm.trv.c.carrier_only">Carrier or hotel</label><input id="lc" name="carrier" maxlength="80"></div>
+      <div><label for="lb" data-i18n="hrm.trv.c.booking_ref">Booking reference</label><input id="lb" name="booking_ref" maxlength="40" dir="ltr"></div>
+      <div><label for="lco" data-i18n="hrm.trv.c.cost">Cost (EGP)</label><input id="lco" name="cost" inputmode="decimal" dir="ltr"></div>
+      <div><label for="ln" data-i18n="hrm.trv.c.note">Note</label><input id="ln" name="note" maxlength="300"></div>
+      <div style="grid-column:1/-1"><button class="btn btn-primary btn-sm" data-i18n="hrm.trv.d.add_leg">Add a leg</button></div>
+    </form>
+  </details>
+  {% endif %}
+</div>
+
+{{ ui.wf(panel, here) }}
+
+{% if (t.status == 'in_approval' and t.requested_by == cu.id) or (t.status == 'booked' and can_manage) %}
+<form method="post" action="{{ url_for('hrm_trv.cancel', rid=t.id) }}" class="panel panel-pad mt-4 hra-act">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <b data-i18n="{{ 'hrm.trv.d.withdraw' if t.status == 'in_approval' else 'hrm.trv.d.cancel_booking' }}">{{ 'Withdraw this request' if t.status == 'in_approval' else 'Cancel this booking' }}</b>
+  <textarea name="reason" rows="2" maxlength="500" aria-label="Reason" data-i18n-ph="hrm.trv.d.reason_ph" placeholder="Reason"></textarea>
+  <div class="acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.trv.d.cancel_btn">Cancel the trip</button></div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

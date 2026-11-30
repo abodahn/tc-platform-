@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% import "hrm/analytics/_m.html" as m with context %}
+{% block title %}Workforce analytics{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ m.style() }}{% endblock %}
+{% block content %}
+{% set s = a.series %}
+<div class="hri">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+    <h1 data-i18n="hrm.an.nav.analytics">Workforce analytics</h1>
+    <div class="sub" data-i18n="hrm.an.an.sub">Trends by month for your departments. Groups smaller than the minimum size are hidden.</div>
+  </div>
+  <div class="flex gap wrap no-print"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_an.reports') }}" data-i18n="hrm.an.nav.reports">HR reports</a></div>
+</div>
+{{ m.filters(a.f_from, a.f_to, a.dept, depts, a.months) }}
+<p class="note mt-4"><span data-i18n="hrm.an.an.min_cell">Smallest group shown</span>: <b dir="ltr">{{ a.min_cell }}</b> ·
+  <span data-i18n="hrm.an.an.window">Period</span>: <span dir="ltr">{{ a.f_from }} → {{ a.f_to }}</span></p>
+<div class="mt-4">{{ m.kpis([('hrm.an.k.headcount', 'Headcount', a.headcount, 'int'),
+  ('hrm.an.k.joined', 'Joined', s.joiners|select('number')|sum, 'int'), ('hrm.an.k.left', 'Left', s.leavers|select('number')|sum, 'int'),
+  ('hrm.an.k.managers', 'Managers', a.span.managers, 'int'), ('hrm.an.k.span_avg', 'Average team size', a.span.avg, 'dec'),
+  ('hrm.an.k.span_max', 'Largest team', a.span.max, 'int')]) }}</div>
+
+<div class="grid cols-2 mt-4">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.an.ch.headcount">Headcount at month end</h3></div><div class="panel-pad">
+    {{ m.chart('c1', 'line', s.labels, [{'label': T('hrm.an.c.headcount'), 'data': s.headcount}]) }}</div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.an.ch.moves">Joiners and leavers</h3></div><div class="panel-pad">
+    {{ m.chart('c2', 'bar', s.labels, [{'label': T('hrm.an.c.joined'), 'data': s.joiners}, {'label': T('hrm.an.c.left'), 'data': s.leavers}]) }}</div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.an.ch.turnover">Monthly turnover %</h3></div><div class="panel-pad">
+    {{ m.chart('c3', 'line', s.labels, [{'label': T('hrm.an.c.turnover'), 'data': s.turnover}], True) }}</div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.an.ch.turnover_dept">Turnover % by department</h3></div><div class="panel-pad">
+    {% if a.turnover_dept.labels %}{{ m.chart('c4', 'bar', a.turnover_dept.labels, [{'label': T('hrm.an.c.turnover'), 'data': a.turnover_dept.vals}], True) }}
+    {% else %}<div class="muted" data-i18n="hrm.an.empty">Nothing in this period.</div>{% endif %}</div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.an.ch.absence">Absence rate %</h3></div><div class="panel-pad">
+    {{ m.chart('c5', 'line', s.labels, [{'label': T('hrm.an.c.absence_rate'), 'data': s.absence}], True) }}
+    <p class="note" data-i18n="hrm.an.note.absence">From closed attendance months only: absent days divided by worked plus absent days.</p></div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="{{ 'hrm.an.ch.ot_cost' if a.amounts else 'hrm.an.ch.ot_hours' }}">{{ 'Overtime cost' if a.amounts else 'Overtime hours' }}</h3></div><div class="panel-pad">
+    {% if a.amounts %}{{ m.chart('c6', 'bar', s.labels, [{'label': T('hrm.an.c.ot_cost'), 'data': s.ot_cost}, {'label': T('hrm.an.c.ot_hours'), 'data': s.ot_hours, 'type': 'line'}]) }}
+    {% else %}{{ m.chart('c6', 'bar', s.labels, [{'label': T('hrm.an.c.ot_hours'), 'data': s.ot_hours}]) }}
+    <p class="note" data-i18n="hrm.an.note.ot_hidden">Overtime cost needs permission to see payroll amounts.</p>{% endif %}</div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.an.ch.gender">Gender</h3></div><div class="panel-pad">
+    {{ m.chart('c7', 'doughnut', [T('hrm.an.c.male'), T('hrm.an.c.female'), T('hrm.an.c.unknown')], [{'label': T('hrm.an.ch.gender'), 'data': a.gender.vals}]) }}</div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.an.ch.age">Age (years)</h3></div><div class="panel-pad">
+    {{ m.chart('c8', 'bar', a.age.labels, [{'label': T('hrm.an.c.employees'), 'data': a.age.vals}]) }}</div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.an.ch.seniority">Years of service</h3></div><div class="panel-pad">
+    {{ m.chart('c9', 'bar', a.seniority.labels, [{'label': T('hrm.an.c.employees'), 'data': a.seniority.vals}]) }}</div></div>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.an.ch.span">Span of control (direct reports per manager)</h3></div><div class="panel-pad">
+    {{ m.chart('c10', 'bar', a.span.dist.labels, [{'label': T('hrm.an.k.managers'), 'data': a.span.dist.vals}]) }}
+    <p class="note"><span data-i18n="hrm.an.k.span_median">Median team size</span>: <b dir="ltr">{{ a.span.median if a.span.median is not none else '—' }}</b></p></div></div>
+</div>
+<p class="note mt-4" data-i18n="hrm.an.note.hidden_bars">A missing bar means the group is smaller than the minimum size and is hidden.</p>
+</div>
+{{ m.chart_js() }}
+{% endblock %}

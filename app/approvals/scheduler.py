@@ -66,7 +66,10 @@ def _sweeps():
             ("hrm_time_daily_build",
              lambda: importlib.import_module("app.hrm.time.requests").run_daily_build()),
             # ---- HR lane D: day-90 probation-form reminder (P1.4) ----
-            ("hrm_day90", lambda: importlib.import_module("app.hrm.onboard.services").remind_day90_sweep()))
+            ("hrm_day90", lambda: importlib.import_module("app.hrm.onboard.services").remind_day90_sweep()),
+            # ---- HR lane I: dated HR settings changes take effect; passport-expiry warnings ----
+            ("hrm_adm_settings_due", lambda: importlib.import_module("app.hrm.admin.services").apply_due()),
+            ("hrm_trv_passports", lambda: importlib.import_module("app.hrm.travel.services").expiry_sweep()))
 
 
 def _stamp(dt):

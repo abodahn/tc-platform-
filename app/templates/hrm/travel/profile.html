@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Traveller profile{% endblock %}
+{% set back_parent = url_for('hrm_trv.travel') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+{% set r = p.row %}
+<div class="hra">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.trv.nav.travel">Business travel</div>
+    <h1 data-i18n="hrm.trv.nav.profile">Traveller profile</h1>
+    {% if emp %}<div class="sub">{{ emp.employee_code }} · {{ emp.display_name or emp.employee_name }}</div>{% endif %}
+  </div>
+</div>
+
+{% if p.expiring %}<div class="hra-blocked mt-4" data-i18n="hrm.trv.p.expiring">The passport expires soon. Renew it before booking international travel.</div>{% endif %}
+
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.trv.p.passport">Passport</h3></div><div class="panel-pad">
+  <dl class="hra-kv">
+    <dt data-i18n="hrm.trv.p.number">Passport number</dt><dd dir="ltr">{{ p.number or '—' }}</dd>
+    <dt data-i18n="hrm.trv.c.expiry">Passport expiry</dt><dd dir="ltr">{{ p.expiry or '—' }}</dd>
+    <dt data-i18n="hrm.trv.p.country">Issuing country</dt><dd>{{ r.passport_country or '—' }}</dd>
+  </dl>
+  {% if not p.show_sensitive %}<p class="note muted mt-4" style="font-size:14px" data-i18n="hrm.trv.p.masked">The passport number is shown masked. It is stored encrypted.</p>{% endif %}
+</div></div>
+
+{% if p.can_edit %}
+<form method="post" action="{{ action }}" class="panel panel-pad mt-4" autocomplete="off">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="grid cols-2">
+    <div><label for="pn" data-i18n="hrm.trv.p.new_number">New passport number</label>
+      <input id="pn" name="passport_no" maxlength="20" dir="ltr" data-i18n-ph="hrm.trv.p.keep_ph" placeholder="Leave blank to keep the current one"></div>
+    <div><label for="pe" data-i18n="hrm.trv.c.expiry">Passport expiry</label>
+      <input id="pe" type="date" name="passport_expiry" value="{{ r.passport_expiry if (p.is_self or p.show_sensitive) else '' }}"></div>
+    <div><label for="pc" data-i18n="hrm.trv.p.country">Issuing country</label>
+      <input id="pc" name="passport_country" maxlength="60" value="{{ r.passport_country or '' }}"></div>
+    <div><label for="seat" data-i18n="hrm.trv.p.seat">Seat preference</label>
+      <select id="seat" name="seat_pref">{% for s in seats %}<option value="{{ s }}" {{ 'selected' if (r.seat_pref or '') == s }} data-i18n="hrm.trv.seat.{{ s or 'none' }}">{{ (s or 'no preference')|capitalize }}</option>{% endfor %}</select></div>
+    <div><label for="meal" data-i18n="hrm.trv.p.meal">Meal preference</label>
+      <select id="meal" name="meal_pref">{% for s in meals %}<option value="{{ s }}" {{ 'selected' if (r.meal_pref or '') == s }} data-i18n="hrm.trv.meal.{{ s or 'none' }}">{{ (s or 'no preference')|capitalize }}</option>{% endfor %}</select></div>
+    <div><label for="en" data-i18n="hrm.trv.p.emergency_name">Emergency contact</label>
+      <input id="en" name="emergency_name" maxlength="120" value="{{ r.emergency_name or '' }}"></div>
+    <div><label for="ep" data-i18n="hrm.trv.p.emergency_phone">Emergency phone</label>
+      <input id="ep" name="emergency_phone" type="tel" maxlength="30" dir="ltr" value="{{ r.emergency_phone or '' }}"></div>
+    <div style="grid-column:1/-1"><label for="nt" data-i18n="hrm.trv.c.note">Note</label>
+      <textarea id="nt" name="notes" maxlength="500">{{ r.notes or '' }}</textarea></div>
+    {% if r.passport_enc %}<label class="chk" style="grid-column:1/-1"><input type="checkbox" name="clear_passport" value="1">
+      <span data-i18n="hrm.trv.p.clear">Remove the stored passport</span></label>{% endif %}
+  </div>
+  <div class="flex gap wrap mt-4"><button class="btn btn-primary" data-i18n="hrm.trv.save">Save</button></div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

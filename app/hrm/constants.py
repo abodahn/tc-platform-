@@ -56,6 +56,28 @@ HRM_ROLE_PERMS["finance_payroll"] = HRM_ROLE_PERMS["finance_payroll"] + ["hrm_da
 HRM_ROLE_PERMS["payroll_manager"] = HRM_ROLE_PERMS["payroll_manager"] + ["hrm_data_export"]
 # --- end lane C ---
 
+# --- HR lane I (phase 10): reports & analytics, executive view, travel, HR admin ---
+LANE_I_PERMISSIONS = [
+    "hrm_analytics_view",   # /hr/reports + /hr/analytics (dept-scoped; payroll figures also need amounts)
+    "hrm_exec_view",        # /hr/exec read-only KPI summary
+    "hrm_travel_view", "hrm_travel_manage",
+    "hrm_admin_manage",     # approval matrix, HR config, delegations for others
+]
+HRM_PERMISSIONS += LANE_I_PERMISSIONS
+for _r, _p in {
+    "hr_manager": ["hrm_analytics_view", "hrm_exec_view", "hrm_travel_view", "hrm_admin_manage"],
+    "hr_personnel_manager": ["hrm_analytics_view", "hrm_travel_view"],
+    "hr_personnel": ["hrm_travel_view", "hrm_travel_manage"],
+    "hr_od": ["hrm_analytics_view"],
+    "hr_auditor": ["hrm_analytics_view", "hrm_travel_view"],
+    "hr_admin": ["hrm_analytics_view", "hrm_travel_view", "hrm_travel_manage", "hrm_admin_manage"],
+    "factory_manager": ["hrm_analytics_view", "hrm_exec_view"],
+    "ceo": ["hrm_analytics_view", "hrm_exec_view"],
+    "hr_travel_coordinator": ["hrm_travel_view", "hrm_travel_manage"],
+}.items():
+    HRM_ROLE_PERMS[_r] = HRM_ROLE_PERMS.get(_r, []) + _p
+# --- end lane I ---
+
 HRM_ROLE_LABELS = {
     "hr_manager": "HR Manager",
     "hr_personnel": "HR Personnel Officer",
@@ -71,6 +93,7 @@ HRM_ROLE_LABELS = {
     "it_onboarding": "IT Onboarding",
     "hr_auditor": "HR Auditor (read-only)",
     "hr_admin": "HR Administrator",
+    "hr_travel_coordinator": "Travel Coordinator",     # lane I
 }
 
 _SUB_LABEL = {"core": "Employee records", "time": "Time & leave", "payroll": "Payroll",
@@ -85,6 +108,13 @@ HRM_PERMISSION_LABELS.update({
     "hrm_data_export": "HR: export data (audited)",
     "hrm_self": "HR: employee self-service",
 })
+# --- HR lane I ---
+HRM_PERMISSION_LABELS.update({
+    "hrm_analytics_view": "HR: reports & workforce analytics", "hrm_exec_view": "HR: executive dashboard",
+    "hrm_travel_view": "HR Travel: view", "hrm_travel_manage": "HR Travel: manage bookings & profiles",
+    "hrm_admin_manage": "HR: approval matrix, config & delegations",
+})
+# --- end lane I ---
 
 # Anyone holding one of these may open the /hr hub and the approvals inbox.
 HUB_PERMS = tuple(HRM_PERMISSIONS) + ("ppl_view", "prob_view")

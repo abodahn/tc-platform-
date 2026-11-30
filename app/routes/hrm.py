@@ -77,6 +77,21 @@ for _row in HUB_SECTIONS:
                        ("hrm.onb.nav.plans", "hrm_onboard.plans", "hrm_onboard_view"),
                        ("hrm.onb.nav.mine", "hrm_onboard.mine", "hrm_self")]
 # ---- end lane D ----
+# ---- HR lane I: reports card goes live; travel, my tasks and HR admin links ----
+_HRI_LINKS = {
+    "reports": [("hrm.an.nav.reports", "hrm_an.reports", "hrm_analytics_view"),
+                ("hrm.an.nav.analytics", "hrm_an.analytics", "hrm_analytics_view"),
+                ("hrm.an.nav.exec", "hrm_an.executive", "hrm_exec_view")],
+    "approvals": [("hrm.adm.nav.tasks", "hrm_adm.tasks", HUB_PERMS)],
+    "self": [("hrm.trv.nav.travel", "hrm_trv.travel", "hrm_self")],
+    "people": [("hrm.trv.nav.desk", "hrm_trv.travel", ("hrm_travel_view", "hrm_travel_manage"))],
+    "settings": [("hrm.adm.nav.matrix", "hrm_adm.matrix", ("hrm_admin_manage", "hrm_core_manage")),
+                 ("hrm.adm.nav.config", "hrm_adm.config", "hrm_admin_manage"),
+                 ("hrm.adm.nav.roles", "hrm_adm.users_roles", "hrm_admin_manage")],
+}
+HUB_SECTIONS = [(k, i, (0 if k == "reports" else ph), links + _HRI_LINKS.get(k, []))
+                for k, i, ph, links in HUB_SECTIONS]
+# ---- end lane I ----
 
 _ERR = {"not_found": "hrm.msg.not_found", "closed": "hrm.msg.closed",
         "not_assignee": "hrm.msg.not_assignee", "self_approval": "hrm.msg.self_approval",

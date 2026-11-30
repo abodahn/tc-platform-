@@ -1,0 +1,68 @@
+{# HR lane I: one setting's value + its dated-change form. Import: {% import "hrm/admin/_set.html" as st with context %} #}
+{% macro label(key) %}{% if key in labels %}<span data-i18n="hrm.adm.k.{{ key }}">{{ labels[key] }}</span>{% else %}<code dir="ltr">{{ key }}</code>{% endif %}{% endmacro %}
+
+{% macro value(r) %}
+{% if r is none %}<span class="muted">—</span>
+{% elif r.value in (none, '') %}<span class="tag" data-i18n="hrm.adm.unset">Not set</span>
+{% else %}<b dir="ltr">{{ r.value }}</b>{% endif %}
+{% if r and r.blocked %}<span class="tag" style="border-color:var(--warn);color:var(--warn)" data-i18n="hrm.adm.blocked">Needs confirmation</span>{% endif %}
+{% endmacro %}
+
+{% macro pending(r, next_url) %}
+{% if r and r.pending %}
+<div class="muted" style="font-size:14px;margin-top:6px">
+  <span data-i18n="hrm.adm.pending">Scheduled</span>: <b dir="ltr">{{ r.pending.new_value or '—' }}</b>
+  <span data-i18n="hrm.adm.from">from</span> <span dir="ltr">{{ r.pending.effective_from }}</span>
+  · {{ r.pending.requested_by }}
+  {% if can_manage %}
+  <form method="post" action="{{ url_for('hrm_adm.change_cancel', cid=r.pending.id) }}" style="display:inline">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ next_url }}">
+    <button class="btn btn-ghost btn-sm" data-i18n="hrm.adm.cancel_change">Cancel this change</button></form>
+  {% endif %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro form(r, next_url, today) %}
+{% set m = r.meta %}
+<details class="mt-4"><summary class="btn btn-ghost btn-sm" data-i18n="hrm.adm.change">Change</summary>
+<form method="post" action="{{ url_for('hrm_adm.setting_save') }}" class="grid cols-3 mt-4">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <input type="hidden" name="key" value="{{ r.key }}"><input type="hidden" name="next" value="{{ next_url }}">
+  <div><label for="v-{{ r.key }}" data-i18n="hrm.adm.new_value">New value</label>
+    {% if m.kind == 'choice' %}
+    <select id="v-{{ r.key }}" name="value">{% for c in m.choices %}<option value="{{ c }}" {{ 'selected' if r.value == c }} data-i18n="hrm.adm.ch.{{ c or 'none' }}">{{ c or 'No' }}</option>{% endfor %}</select>
+    {% elif m.kind == 'date' %}
+    <input id="v-{{ r.key }}" type="date" name="value" value="{{ r.value or '' }}">
+    {% else %}
+    <input id="v-{{ r.key }}" name="value" inputmode="{{ 'numeric' if m.kind == 'int' else 'decimal' }}" dir="ltr" value="{{ r.value or '' }}">
+    {% endif %}
+    {% if m.lo is not none %}<div class="muted" style="font-size:13px"><span data-i18n="hrm.adm.range">Allowed</span>: <span dir="ltr">{{ m.lo }} – {{ m.hi }}</span></div>{% endif %}</div>
+  <div><label for="e-{{ r.key }}" data-i18n="hrm.adm.effective">Takes effect on</label>
+    <input id="e-{{ r.key }}" type="date" name="effective_from" min="{{ today }}" value="{{ today }}" required></div>
+  <div><label for="r-{{ r.key }}" data-i18n="hrm.adm.reason">Reason</label>
+    <input id="r-{{ r.key }}" name="reason" maxlength="300" required></div>
+  {% if m.status %}<p class="note muted" style="grid-column:1/-1;font-size:14px;margin:0" data-i18n="hrm.adm.reblock">Changing this value marks the group as needing confirmation again on its own page.</p>{% endif %}
+  <div style="grid-column:1/-1"><button class="btn btn-primary btn-sm" data-i18n="hrm.adm.save_change">Save the change</button></div>
+</form>
+</details>
+{% endmacro %}
+
+{% macro history(rows) %}
+{% if rows %}
+<table class="tbl tbl-stack">
+  <thead><tr><th data-i18n="hrm.adm.c.setting">Setting</th><th data-i18n="hrm.adm.c.change">Change</th><th data-i18n="hrm.adm.effective">Takes effect on</th>
+    <th data-i18n="hrm.adm.c.status">Status</th><th data-i18n="hrm.adm.c.by">By</th><th data-i18n="hrm.adm.reason">Reason</th></tr></thead>
+  <tbody>
+  {% for c in rows %}
+  <tr><td>{{ label(c.key) }}</td>
+    <td><span dir="ltr">{{ c.old_value or '—' }} → {{ c.new_value or '—' }}</span></td>
+    <td><span dir="ltr">{{ c.effective_from }}</span></td>
+    <td><span class="tag" data-i18n="hrm.adm.st.{{ c.status }}">{{ c.status|capitalize }}</span></td>
+    <td>{{ c.requested_by }} · {{ c.requested_at|lt }}</td>
+    <td>{{ c.reason or '' }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<div class="panel-pad muted" data-i18n="hrm.adm.no_changes">No changes yet.</div>{% endif %}
+{% endmacro %}

@@ -865,7 +865,8 @@ ROLE_LABEL = {
         "finance_payroll": "الإدارة المالية (المرتبات)",
         "it_onboarding": "تقنية المعلومات (تجهيز الموظف الجديد)",
         "hr_auditor": "مراجع الموارد البشرية (قراءة فقط)",
-        "hr_admin": "مسؤول إعدادات الموارد البشرية"
+        "hr_admin": "مسؤول إعدادات الموارد البشرية",
+        "hr_travel_coordinator": "منسق السفر",   # HR lane I
     },
     "tr": {
         "financial_controller": "Finansal Kontrolör",
@@ -918,7 +919,8 @@ ROLE_LABEL = {
         "finance_payroll": "Finans (Bordro)",
         "it_onboarding": "BT (İşe Başlangıç)",
         "hr_auditor": "İK Denetçisi (salt okunur)",
-        "hr_admin": "İK Ayarları Yöneticisi"
+        "hr_admin": "İK Ayarları Yöneticisi",
+        "hr_travel_coordinator": "Seyahat Koordinatörü",   # HR lane I
     }
 }
 
