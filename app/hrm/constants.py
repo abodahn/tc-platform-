@@ -101,7 +101,7 @@ for _r, _p in {
     "hr_personnel": ["hrm_safety_view", "hrm_safety_manage"],
     "hse_officer": ["hrm_safety_view", "hrm_safety_manage", "hrm_cmpl_view"],
     "ethics_officer": ["hrm_ethics_view", "hrm_ethics_manage"],
-    "compliance_officer": ["hrm_cmpl_view", "hrm_cmpl_manage", "hrm_safety_view"],   # existing role
+    # compliance_officer (existing role) is NOT granted hrm_*: its cmp_view / cmp_manage already open /hr/compliance
     "hr_auditor": ["hrm_er_view", "hrm_safety_view", "hrm_cmpl_view"],          # never the ethics inbox
     "hr_admin": ["hrm_safety_view", "hrm_cmpl_view"],
 }.items():
