@@ -503,6 +503,39 @@ def run():
     chk("page quiet past the window: back to 'none'", reach_of().get("carol") == "none")
     D.post("/calls/r/%s/leave" % c15, headers=H)
 
+    print("\n--- 16. call quality stats -> server log ------------------------------")
+    import logging as _lg
+    seen_logs = []
+
+    class _Cap(_lg.Handler):
+        def emit(self, rec):
+            seen_logs.append(rec.getMessage())
+
+    cap = _Cap()
+    calls.log.addHandler(cap)
+    try:
+        calls._STATS_AT.clear()
+        r = E.post("/calls/start", headers=H, json={"to": ["frank"], "mode": "video"})
+        c16 = (r.get_json() or {}).get("code", "")
+        body = {"at": "4g", "peers": [{"peer": "frank", "local": "relay", "remote": "srflx", "proto": "udp",
+                                        "rtt": 182, "out_kbps": 950, "send": "1280x720", "loss": 1.5,
+                                        "evil": "<script>", "codec": "x" * 500}]}
+        chk("non-member cannot post stats", C.post("/calls/r/%s/stats" % c16, headers=H, json=body).status_code == 404)
+        chk("stats need CSRF", E.post("/calls/r/%s/stats" % c16, json=body).status_code == 400)
+        chk("member posts stats", E.post("/calls/r/%s/stats" % c16, headers=H, json=body).status_code == 200)
+        line = [m for m in seen_logs if m.startswith("call-stats " + c16)]
+        chk("one log line with the route and numbers", len(line) == 1 and '"local":"relay"' in line[0]
+            and '"rtt":182' in line[0] and '"send":"1280x720"' in line[0], line)
+        chk("unknown keys dropped, long strings cut", line and "evil" not in line[0] and "x" * 41 not in line[0], line)
+        E.post("/calls/r/%s/stats" % c16, headers=H, json=body)
+        chk("at most one line per member per 10 s",
+            len([m for m in seen_logs if m.startswith("call-stats " + c16)]) == 1)
+        chk("junk body is harmless", E.post("/calls/r/%s/stats" % c16, headers=H, data="nope",
+                                            content_type="application/json").status_code == 200)
+        E.post("/calls/r/%s/leave" % c16, headers=H)
+    finally:
+        calls.log.removeHandler(cap)
+
     print("\n" + ("ALL PASS" if OK[0] else "SOME CHECKS FAILED"))
     return 0 if OK[0] else 1
 
