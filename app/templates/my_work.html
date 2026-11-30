@@ -51,6 +51,25 @@
   </div>
   {% endif %}
 
+  {% if chat_unread and chat_on %}
+  <div class="panel">
+    <div class="panel-head">
+      <h3 data-i18n="chat.unread_head">Unread messages</h3>
+      <span class="badge-count">{{ chat_unread|length }}</span>
+    </div>
+    <div class="panel-pad" style="padding-block:4px">
+      {% for t in chat_unread %}
+      <a class="row-line chat-mw" href="{{ url_for('chat.thread', tid=t.id) }}">
+        <span class="chat-mw-main"><b>{{ t.title }}</b>
+          <small class="muted">{% if t.last and t.last.kind == 'share' %}<span data-i18n="chat.shared_card">Shared a record</span> {{ t.last.extra or '' }}{% elif t.last and not t.last.deleted and t.last.kind == 'text' %}{{ t.last.text }}{% endif %}</small></span>
+        <span class="tag"><bdi>{{ t.unread }}</bdi></span>
+      </a>
+      {% endfor %}
+      <a href="{{ url_for('chat.inbox') }}" data-i18n="chat.all">All messages</a>
+    </div>
+  </div>
+  {% endif %}
+
   {% if wh_issues %}
   <div class="panel"><div class="panel-head"><h3 data-i18n="wh.issues.pending">Internal issues awaiting approval</h3><span class="badge-count">{{ wh_issues|length }}</span></div>
     <div class="panel-pad">{% for c in wh_issues %}

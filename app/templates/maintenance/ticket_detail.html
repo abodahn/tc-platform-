@@ -40,6 +40,11 @@
       <svg class="ico" aria-hidden="true"><use href="#i-phone"></use></svg><span data-i18n="calls.call_requester">Call requester</span></button>
     {% endif %}
     {% endif %}
+    {% if chat_on %}
+    <button type="button" class="btn btn-ghost" data-chat-share data-share-kind="ticket"
+            data-share-id="{{ t.id }}" data-share-label="{{ t.ticket_no }}">
+      <svg class="ico" aria-hidden="true"><use href="#i-share"></use></svg><span data-i18n="chat.share">Share</span></button>
+    {% endif %}
     {% if can('proc_create') %}
     <a class="btn btn-ghost" href="{{ url_for('approvals.new', from_ticket=t.id) }}">
       <svg class="ico"><use href="#i-cart"></use></svg><span data-i18n="m.raise_pr">Raise purchase request</span></a>

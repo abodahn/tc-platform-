@@ -1,0 +1,254 @@
+"""
+TC Platform — /chat: in-app messages (rules in app/chat/services.py).
+
+Every route needs a signed-in user; POSTs go through the app-wide CSRF check
+(X-CSRF-Token header). TC_CHAT=0 turns every route into a 404. JSON errors are
+{ok: false, error}.
+"""
+from flask import Blueprint, abort, jsonify, render_template, request, session
+
+from app.auth import current_user, login_required
+from app.chat import services as chat
+from app.chat.services import ChatError
+from app.db import get_db
+
+bp = Blueprint("chat", __name__, url_prefix="/chat")
+
+MAX_BODY = 64 * 1024
+
+
+@bp.before_request
+def _gate():
+    if not chat.enabled():
+        abort(404)
+    if request.content_length and request.content_length > MAX_BODY:
+        return jsonify(ok=False, error="too_large"), 413
+
+
+@bp.errorhandler(ChatError)
+def _chat_error(exc):
+    return jsonify(ok=False, error=exc.code), exc.status
+
+
+def _body():
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+def _me():
+    return current_user()["username"]
+
+
+def _calls_ok(user):
+    try:
+        from app.calls.services import allowed
+        return allowed(user)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# ---------------------------------------------------------------- pages
+@bp.route("")
+@login_required
+def inbox():
+    conn = get_db()
+    try:
+        threads = chat.inbox(conn, _me())
+    finally:
+        conn.close()
+    from app.timefmt import now_local
+    return render_template("chat/inbox.html", active="chat", threads=threads,
+                           today=now_local().strftime("%Y-%m-%d"))
+
+
+@bp.route("/t/<int:tid>")
+@login_required
+def thread(tid):
+    user = current_user()
+    conn = get_db()
+    try:
+        try:
+            t, me = chat.thread_for_member(conn, tid, user["username"])
+        except ChatError:
+            abort(404)
+        chat.opened(conn, t, me)
+        first = chat.page(conn, t, user["username"])
+        view = next((x for x in chat.inbox(conn, user["username"], 300) if x["id"] == tid), None)
+    finally:
+        conn.close()
+    others = (view or {}).get("others") or []
+    from datetime import timedelta
+    from app.timefmt import now_local
+    today = now_local()
+    data = {"id": tid, "kind": t["kind"], "me": user["username"], "more": first["more"],
+            "messages": first["messages"], "creator": t["created_by"] == user["username"],
+            "members": [user["username"]] + [o["username"] for o in others],
+            "today": today.strftime("%Y-%m-%d"),
+            "yesterday": (today - timedelta(days=1)).strftime("%Y-%m-%d")}
+    return render_template("chat/thread.html", active="chat", t=t, view=view or {"title": "—"},
+                           others=others, data=data,
+                           can_call=_calls_ok(user) and 0 < len(others) <= 3)
+
+
+# ---------------------------------------------------------------- JSON
+@bp.route("/start", methods=["POST"])
+@login_required
+def start():
+    d = _body()
+    conn = get_db()
+    try:
+        t = chat.start(conn, current_user(), d.get("to"), d.get("title"))
+    finally:
+        conn.close()
+    return jsonify(ok=True, id=t["id"], url="/chat/t/%d" % t["id"])
+
+
+@bp.route("/t/<int:tid>/poll")
+@login_required
+def poll(tid):
+    after = request.args.get("after", "0")
+    conn = get_db()
+    try:
+        t, me = chat.thread_for_member(conn, tid, _me())
+        out = chat.poll(conn, t, me, int(after) if after.isdigit() else 0,
+                        visible=request.args.get("v") == "1")
+    finally:
+        conn.close()
+    return jsonify(ok=True, **out)
+
+
+@bp.route("/t/<int:tid>/older")
+@login_required
+def older(tid):
+    before = request.args.get("before", "")
+    conn = get_db()
+    try:
+        t, _m = chat.thread_for_member(conn, tid, _me())
+        out = chat.page(conn, t, _me(), int(before) if before.isdigit() else None)
+    finally:
+        conn.close()
+    return jsonify(ok=True, **out)
+
+
+@bp.route("/t/<int:tid>/send", methods=["POST"])
+@login_required
+def send(tid):
+    conn = get_db()
+    try:
+        t, _m = chat.thread_for_member(conn, tid, _me())
+        mid, job = chat.send(conn, t, current_user(), _body().get("body"))
+    finally:
+        conn.close()
+    chat.push_async([job])
+    return jsonify(ok=True, id=mid)
+
+
+@bp.route("/t/<int:tid>/m/<int:mid>/delete", methods=["POST"])
+@login_required
+def delete(tid, mid):
+    conn = get_db()
+    try:
+        t, _m = chat.thread_for_member(conn, tid, _me())
+        chat.delete(conn, t, current_user(), mid)
+    finally:
+        conn.close()
+    return jsonify(ok=True)
+
+
+@bp.route("/t/<int:tid>/add", methods=["POST"])
+@login_required
+def add(tid):
+    conn = get_db()
+    try:
+        t, _m = chat.thread_for_member(conn, tid, _me())
+        added = chat.add(conn, t, current_user(), _body().get("to"))
+    finally:
+        conn.close()
+    return jsonify(ok=True, added=added)
+
+
+@bp.route("/t/<int:tid>/leave", methods=["POST"])
+@login_required
+def leave(tid):
+    conn = get_db()
+    try:
+        t, _m = chat.thread_for_member(conn, tid, _me())
+        chat.leave(conn, t, current_user())
+    finally:
+        conn.close()
+    return jsonify(ok=True, url="/chat")
+
+
+@bp.route("/unread")
+@login_required
+def unread():
+    conn = get_db()
+    try:
+        n = chat.unread_total(conn, _me())
+    finally:
+        conn.close()
+    resp = jsonify(ok=True, n=n)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@bp.route("/people")
+@login_required
+def people():
+    conn = get_db()
+    try:
+        return jsonify(ok=True, people=chat.people(conn, current_user(), request.args.get("q")))
+    finally:
+        conn.close()
+
+
+@bp.route("/recent")
+@login_required
+def recent():
+    conn = get_db()
+    try:
+        rows = chat.inbox(conn, _me(), 8)
+    finally:
+        conn.close()
+    return jsonify(ok=True, chats=[{"id": t["id"], "title": t["title"], "kind": t["kind"]} for t in rows])
+
+
+def _share_args(d):
+    return (d.get("kind"), d.get("id"), d.get("to") or [], d.get("threads") or [])
+
+
+@bp.route("/share/check", methods=["POST"])
+@login_required
+def share_check():
+    conn = get_db()
+    try:
+        _rec, targets = chat.share_targets(conn, current_user(), *_share_args(_body()))
+    finally:
+        conn.close()
+    return jsonify(ok=True, targets=[{k: t[k] for k in ("key", "name", "ok", "blocked")} for t in targets])
+
+
+@bp.route("/share", methods=["POST"])
+@login_required
+def share():
+    d = _body()
+    conn = get_db()
+    try:
+        out, jobs = chat.share(conn, current_user(), *_share_args(d), note=d.get("note"),
+                               force=d.get("force") is True)
+    finally:
+        conn.close()
+    chat.push_async(jobs)
+    return jsonify(ok=True, **out)
+
+
+# ---------------------------------------------------------------- template helpers
+@bp.app_template_global()
+def chat_just_created(kind, rid):
+    """True once, on the first view of a record its creator just made (the 'send it
+    to someone' prompt). approvals.create sets session['chat_new'] = 'pr:<id>'."""
+    key = "%s:%s" % (kind, rid)
+    if session.get("chat_new") != key:
+        return False
+    session.pop("chat_new", None)
+    return chat.enabled()

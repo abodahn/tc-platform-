@@ -324,8 +324,10 @@
           if (!data.results.length) {
             box.innerHTML = `<a><small>${t("common.no_results")}</small></a>`;
           } else {
+            // names are user text (PR titles, chat names): escape before innerHTML
+            const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
             box.innerHTML = data.results.map(r =>
-              `<a href="${r.url}"><b>${r.name}</b><br><small>${r.sub || ""}</small></a>`
+              `<a href="${esc(r.url)}"><b>${esc(r.name)}</b><br><small>${esc(r.sub)}</small></a>`
             ).join("");
           }
           box.style.display = "block";
@@ -1024,7 +1026,7 @@
 
   var records = [], recSeq = 0, recTimer = null;
   var RICON = { pr: "cart", ticket: "report", machine: "factory", spare: "boxes",
-                module: "apps", production: "factory" };
+                module: "apps", production: "factory", chat: "chat" };
 
   function build() {
     items = [];

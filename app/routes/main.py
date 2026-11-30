@@ -107,9 +107,9 @@ def _brand_logo_file():
 # goes through main/sso (self-gated). Feature blueprints are bounced. `api` and
 # `garamento` stay open so the global header polling / assistant widget keep
 # working on the pages they CAN see.
-# `calls` too: factory staff on a scope-locked role must answer and make calls.
+# `calls` and `chat` too: factory staff on a scope-locked role must answer calls and messages.
 _SCOPE_OK_BLUEPRINTS = {None, "main", "auth", "sso", "accounts", "api", "garamento", "push", "passkey",
-                        "calls"}
+                        "calls", "chat"}
 
 
 @bp.before_app_request
@@ -178,6 +178,10 @@ def inject_globals():
         calls_on = _calls_ok(user)
         if not calls_on:
             _hide += ("calls",)
+        from app.chat.services import allowed as _chat_ok
+        chat_on = _chat_ok(user)
+        if not chat_on:
+            _hide += ("chat",)
         from app import proc_scope
         _only = proc_scope.NAV_KEYS if proc_scope.is_procurement_only(user) else None
         for section in NAV:
@@ -206,6 +210,8 @@ def inject_globals():
         "brand_logo": _brand_logo_file(),
         # base.html: phone button + calls.js only when on and signed in
         "calls_on": bool(user) and calls_on,
+        # base.html: messages button + chat.js only when on and signed in
+        "chat_on": bool(user) and chat_on,
     }
 
 
@@ -1341,6 +1347,13 @@ def search():
                              "name": f"{r['ref']} · {r['scheme']}",
                              "sub": "Compliance audit",
                              "url": url_for("compliance.audit_detail", audit_id=r["id"])})
+        # my own chats (title / people), whatever my scope: Messages is open to everyone
+        from app.chat import services as _chat
+        if _chat.allowed(user):
+            try:
+                results.extend(_chat.search(conn, user["username"], fuzzy))
+            except Exception:
+                conn.rollback()
     finally:
         conn.close()
     # A question (3+ words, or a '?') -> "Ask Garamento" on top: it opens the widget with
@@ -1373,7 +1386,8 @@ def my_work():
             "my_prs": [], "my_wait": {}, "my_track": {}, "my_prs_action": [], "my_tickets": [], "my_pm": [], "alerts": [],
             "cmp_caps": [], "cmp_expiring": [], "late_milestones": [],
             "recv_queue": [], "store_issue": [], "po_queue": [],
-            "stuck_postings": [], "pay_queue": [], "rev_queue": [], "missed_calls": []}
+            "stuck_postings": [], "pay_queue": [], "rev_queue": [], "missed_calls": [],
+            "chat_unread": []}
 
     if user_has_permission(user, "wh_approve"):
         try:
@@ -1597,6 +1611,16 @@ def my_work():
             conn = get_db()
             try:
                 data["missed_calls"] = _calls.missed_for(conn, user["username"])
+            finally:
+                conn.close()
+        except Exception:
+            pass
+    from app.chat import services as _chat
+    if _chat.allowed(user):
+        try:
+            conn = get_db()
+            try:
+                data["chat_unread"] = _chat.unread_threads(conn, user["username"])
             finally:
                 conn.close()
         except Exception:

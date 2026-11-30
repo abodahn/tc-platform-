@@ -294,6 +294,9 @@ def create_app():
     # /calls — in-app voice / video calls (TC_CALLS=0 turns it off)
     from app.calls.routes import bp as calls_bp
     app.register_blueprint(calls_bp)
+    # /chat — in-app messages + record shares (TC_CHAT=0 turns it off)
+    from app.chat.routes import bp as chat_bp
+    app.register_blueprint(chat_bp)
 
     # /push — Web Push device registration. The dispatcher thread starts on the
     # first real request of each worker process, not here: gunicorn --preload runs

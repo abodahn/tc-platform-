@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% set back_parent = url_for('chat.inbox') %}
+{% block title %}{{ view.title }}{% endblock %}
+{% block content_class %}chat-content{% endblock %}
+{% from "chat/_bits.html" import avatar with context %}
+
+{% block content %}
+<section class="chat-thread" id="chatThread" data-tid="{{ t.id }}">
+  <header class="chat-head">
+    {{ avatar(view) }}
+    <div class="chat-head-t">
+      <h1>{{ view.title }}</h1>
+      <p class="muted">
+        {%- if t.kind == 'group' %}<bdi>{{ others|length + 1 }}</bdi> <span data-i18n="chat.people_n">people</span> · {{ others|map(attribute='name')|join(', ') }}
+        {%- elif others %}{{ others[0].username }}{% endif -%}
+      </p>
+    </div>
+    <div class="chat-head-acts">
+      {% if can_call %}
+      <button type="button" class="icon-btn" data-call-now data-call-mode="audio" data-call-people='{{ others|tojson }}'
+              data-i18n-title="chat.call_voice" title="Voice call">
+        <svg class="ico" aria-hidden="true"><use href="#i-phone"></use></svg>
+        <span class="sr-only" data-i18n="chat.call_voice">Voice call</span>
+      </button>
+      <button type="button" class="icon-btn" data-call-now data-call-mode="video" data-call-people='{{ others|tojson }}'
+              data-i18n-title="chat.call_video" title="Video call">
+        <svg class="ico" aria-hidden="true"><use href="#i-video"></use></svg>
+        <span class="sr-only" data-i18n="chat.call_video">Video call</span>
+      </button>
+      {% endif %}
+      {% if t.kind == 'group' %}
+      {% if data.creator %}
+      <button type="button" class="icon-btn" id="chatAdd" data-i18n-title="chat.add" title="Add people">
+        <svg class="ico" aria-hidden="true"><use href="#i-user-plus"></use></svg>
+        <span class="sr-only" data-i18n="chat.add">Add people</span>
+      </button>
+      {% endif %}
+      <button type="button" class="icon-btn" id="chatLeave" data-i18n-title="chat.leave" title="Leave the group">
+        <svg class="ico" aria-hidden="true"><use href="#i-logout"></use></svg>
+        <span class="sr-only" data-i18n="chat.leave">Leave the group</span>
+      </button>
+      {% endif %}
+    </div>
+  </header>
+
+  <div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-relevant="additions">
+    <button type="button" class="btn btn-ghost btn-sm chat-older" id="chatOlder" hidden>
+      <span data-i18n="chat.older">Load older messages</span></button>
+    <p class="chat-start muted" id="chatStart" hidden data-i18n="chat.start">Say hello. Messages here are seen only by the people in this chat.</p>
+    <div id="chatMsgs"></div>
+  </div>
+
+  <form class="chat-compose" id="chatForm" autocomplete="off">
+    <label class="sr-only" for="chatInput" data-i18n="chat.type_ph">Write a message…</label>
+    <textarea id="chatInput" rows="1" maxlength="4000" enterkeyhint="send"
+              data-i18n-ph="chat.type_ph" placeholder="Write a message…"></textarea>
+    <button type="submit" class="chat-send" id="chatSend" data-i18n-title="chat.send" title="Send">
+      <svg class="ico" aria-hidden="true"><use href="#i-send"></use></svg>
+      <span class="sr-only" data-i18n="chat.send">Send</span>
+    </button>
+  </form>
+</section>
+<script type="application/json" id="chatData">{{ data|tojson }}</script>
+<script defer src="{{ url_for('static', filename='js/chat-thread.js') }}"></script>
+{% endblock %}

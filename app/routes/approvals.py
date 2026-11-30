@@ -1325,6 +1325,8 @@ def create():
     n = _save_attachments(pr_id, _u())
     flash(f"Purchase request {pr_no} created." + (f" {n} file(s) attached." if n else ""),
           "success")
+    from flask import session as _s
+    _s["chat_new"] = "pr:%s" % pr_id   # the detail page offers 'Share' once
     if submit:
         ok, msg = svc.submit_pr(pr_id, _u(), ip=_ip())
         if not ok:

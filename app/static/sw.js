@@ -61,6 +61,14 @@ self.addEventListener("push", (e) => {
     jobs.push(self.clients.matchAll({ type: "window", includeUncontrolled: true })
       .then((list) => list.forEach((c) => c.postMessage({ type: "tc-call", url: opts.data.url }))));
   }
+  if (d.kind === "chat") {
+    // a message: one notification per chat (a burst collapses into the newest), and
+    // an open page refreshes its unread badge at once
+    if (!opts.tag) opts.tag = "tc-chat";
+    opts.renotify = true;
+    jobs.push(self.clients.matchAll({ type: "window", includeUncontrolled: true })
+      .then((list) => list.forEach((c) => c.postMessage({ type: "tc-chat", url: opts.data.url }))));
+  }
   jobs.push(self.registration.showNotification(d.title || "TC Platform", opts));
   // unread count on the app icon, where the platform supports it (iOS home screen,
   // installed desktop apps); Android launchers show their own dot for the notification

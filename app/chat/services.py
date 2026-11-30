@@ -1,0 +1,617 @@
+"""
+TC Platform — in-app chat ("Messages"): direct and group threads, record shares.
+
+Production runs one gunicorn worker with threads, so there are no websockets:
+an open thread polls /chat/t/<id>/poll every 2 s (10 s while hidden) and every
+page asks /chat/unread every 20 s. All state lives in the database.
+
+Rules:
+  - every active signed-in user may chat; TC_CHAT=0 switches the feature off;
+  - a direct thread is unique per pair (starting it again returns the same one);
+    a group holds 2..GROUP_MAX people, its creator adds people, anyone leaves;
+  - only current members read or write a thread; anyone else gets a 404;
+  - text up to MAX_TEXT chars, stored verbatim (pages render it as text); the
+    sender may delete their own message (soft: 'message deleted'); at most
+    RATE_PER_MIN messages per user per minute;
+  - unread = other people's messages above my last_read_id; reading a thread
+    clears my bell row for it;
+  - each recipient keeps ONE bell row per thread while it is unread (replaced on
+    every message, so it rises to the top); recipients who are not looking at
+    the thread also get a Web Push (kind 'chat', one tag per thread);
+  - a share carries the record's number + status only (never its title or an
+    amount); every recipient is checked with the record page's own permission
+    test and the ones who cannot open it are skipped unless the sender insists.
+    Sharing grants no access: the card links to the normal record page.
+"""
+import logging
+import os
+import threading
+import time
+
+from app.calls.services import _ago, _lang, _names
+from app.db import get_db, utcnow
+
+log = logging.getLogger("tc.chat")
+
+MAX_TEXT = 4000
+MAX_NOTE = 1000
+TITLE_MAX = 80
+GROUP_MAX = 20           # people in a group, me included
+RATE_PER_MIN = 30        # messages one user may send per minute
+PAGE = 50                # messages per page (first view, 'load older')
+POLL_BATCH = 200
+VIEW_SECONDS = 8         # an open, visible thread polls every 2 s
+SHARE_MAX = 20           # people + chats in one share
+REF_URL = {"pr": "/procurement/pr/%d", "ticket": "/maintenance/tickets/%d"}
+
+# Who is looking at which thread: (username, thread_id) -> time of the last visible poll.
+# shortcut: per-process memory, fine with ONE gunicorn worker; move it to a DB column
+# (or a shared cache) if the service ever runs several workers.
+_VIEWING = {}
+
+_TEXT = {
+    "bell_title": {"en": "Message from %s", "ar": "رسالة من %s", "tr": "%s size mesaj gönderdi"},
+    "shared": {"en": "Shared %s", "ar": "شارك %s", "tr": "Paylaştı: %s"},
+}
+
+
+class ChatError(Exception):
+    def __init__(self, code, status=400):
+        super().__init__(code)
+        self.code, self.status = code, status
+
+
+def enabled():
+    """TC_CHAT=0 switches the whole feature off (nav hidden, routes 404)."""
+    return (os.getenv("TC_CHAT") or "").strip() != "0"
+
+
+def allowed(user):
+    return bool(user) and enabled() and bool(user.get("is_active", 1))
+
+
+def _ph(seq):
+    return ",".join("?" * len(seq))
+
+
+def _text(value, n, required=True):
+    if value is None and not required:
+        return ""
+    if not isinstance(value, str):
+        raise ChatError("invalid")
+    value = value.strip()
+    if required and not value:
+        raise ChatError("empty")
+    if len(value) > n:
+        raise ChatError("too_long")
+    return value
+
+
+def _active_rows(conn, usernames):
+    if not usernames:
+        return {}
+    return {r["username"]: dict(r) for r in conn.execute(
+        "SELECT * FROM users WHERE is_active=1 AND username IN (%s)" % _ph(usernames),
+        tuple(usernames)).fetchall()}
+
+
+def _clean(conn, me, to, cap=GROUP_MAX - 1, allow_empty=False):
+    """Distinct active usernames other than me, else ChatError."""
+    if not isinstance(to, list) or not all(isinstance(u, str) for u in to):
+        raise ChatError("invalid")
+    names = []
+    for u in (x.strip() for x in to):
+        if u and u != me and u not in names:
+            names.append(u)
+    if not names and not allow_empty:
+        raise ChatError("no_one")
+    if len(names) > cap:
+        raise ChatError("too_many", 409)
+    if names and set(_active_rows(conn, names)) != set(names):
+        raise ChatError("unknown_user")
+    return names
+
+
+# --------------------------------------------------------------------------
+# threads + members
+# --------------------------------------------------------------------------
+def get_thread(conn, tid):
+    row = conn.execute("SELECT * FROM chat_threads WHERE id=?", (tid,)).fetchone()
+    return dict(row) if row else None
+
+
+def thread_for_member(conn, tid, username):
+    """(thread, member) when `username` is a current member, else ChatError 404 —
+    a non-member cannot even learn the thread exists."""
+    t = get_thread(conn, tid) if isinstance(tid, int) else None
+    m = conn.execute("SELECT * FROM chat_members WHERE thread_id=? AND username=? AND left_at IS NULL",
+                     (tid, username)).fetchone() if t else None
+    if not m:
+        raise ChatError("not_found", 404)
+    return t, dict(m)
+
+
+def member_names(conn, tid):
+    return [r["username"] for r in conn.execute(
+        "SELECT username FROM chat_members WHERE thread_id=? AND left_at IS NULL ORDER BY id",
+        (tid,)).fetchall()]
+
+
+def direct(conn, me, other):
+    """The one direct thread of this pair, made on first use."""
+    key = "|".join(sorted((me, other)))
+    row = conn.execute("SELECT * FROM chat_threads WHERE pair_key=?", (key,)).fetchone()
+    if row:
+        return dict(row)
+    now = utcnow()
+    try:
+        cur = conn.execute("INSERT INTO chat_threads (kind, pair_key, created_by, created_at) "
+                           "VALUES ('direct',?,?,?)", (key, me, now))
+        tid = cur.lastrowid
+        for u in (me, other):
+            conn.execute("INSERT INTO chat_members (thread_id, username, joined_at, last_read_id) "
+                         "VALUES (?,?,?,0)", (tid, u, now))
+        conn.commit()
+    except Exception:
+        conn.rollback()          # the same pair started it at the same moment: theirs wins
+        row = conn.execute("SELECT * FROM chat_threads WHERE pair_key=?", (key,)).fetchone()
+        if not row:
+            raise
+        return dict(row)
+    return get_thread(conn, tid)
+
+
+def start(conn, user, to, title=None):
+    """One person -> the direct thread; several -> a new group. Returns the thread."""
+    me = user["username"]
+    names = _clean(conn, me, to)
+    if len(names) == 1:
+        return direct(conn, me, names[0])
+    title = " ".join(_text(title, 400, required=False).split())[:TITLE_MAX] or None
+    now = utcnow()
+    cur = conn.execute("INSERT INTO chat_threads (kind, title, created_by, created_at) "
+                       "VALUES ('group',?,?,?)", (title, me, now))
+    tid = cur.lastrowid
+    for u in [me] + names:
+        conn.execute("INSERT INTO chat_members (thread_id, username, joined_at, last_read_id) "
+                     "VALUES (?,?,?,0)", (tid, u, now))
+    _post(conn, tid, me, "system", "created")
+    conn.commit()
+    return get_thread(conn, tid)
+
+
+def add(conn, thread, user, to):
+    """The group's creator adds people (within GROUP_MAX). Returns who was added."""
+    me = user["username"]
+    if thread["kind"] != "group":
+        raise ChatError("not_group", 409)
+    if thread["created_by"] != me:
+        raise ChatError("forbidden", 403)
+    names = _clean(conn, me, to)
+    rows = {r["username"]: r["left_at"] for r in conn.execute(
+        "SELECT username, left_at FROM chat_members WHERE thread_id=?", (thread["id"],)).fetchall()}
+    live = {u for u, left in rows.items() if left is None}
+    new = [u for u in names if u not in live]
+    if not new:
+        return []
+    if len(live) + len(new) > GROUP_MAX:
+        raise ChatError("too_many", 409)
+    now, last = utcnow(), thread["last_msg_id"] or 0
+    for u in new:
+        if u in rows:   # left earlier: back in
+            conn.execute("UPDATE chat_members SET left_at=NULL, joined_at=?, last_read_id=? "
+                         "WHERE thread_id=? AND username=?", (now, last, thread["id"], u))
+        else:
+            conn.execute("INSERT INTO chat_members (thread_id, username, joined_at, last_read_id) "
+                         "VALUES (?,?,?,?)", (thread["id"], u, now, last))
+    names_ = _names(conn, new)
+    _post(conn, thread["id"], me, "system", "added", ref=(None, None, ", ".join(names_[u] for u in new)))
+    conn.commit()
+    return new
+
+
+def leave(conn, thread, user):
+    if thread["kind"] != "group":
+        raise ChatError("not_group", 409)
+    me = user["username"]
+    conn.execute("UPDATE chat_members SET left_at=? WHERE thread_id=? AND username=? AND left_at IS NULL",
+                 (utcnow(), thread["id"], me))
+    _post(conn, thread["id"], me, "system", "left")
+    _bell_clear(conn, me, thread["id"])
+    conn.commit()
+
+
+# --------------------------------------------------------------------------
+# messages
+# --------------------------------------------------------------------------
+def _post(conn, tid, sender, kind, body, ref=(None, None, None)):
+    """Insert one message and move the thread's 'last message'. Caller commits."""
+    now = utcnow()
+    cur = conn.execute("INSERT INTO chat_messages (thread_id, sender, kind, body, ref_kind, ref_id, "
+                       "ref_label, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                       (tid, sender, kind, body, ref[0], ref[1], ref[2], now))
+    mid = cur.lastrowid
+    conn.execute("UPDATE chat_threads SET last_msg_id=?, last_msg_at=? WHERE id=?", (mid, now, tid))
+    if kind != "system":   # my own message is read by me
+        conn.execute("UPDATE chat_members SET last_read_id=? WHERE thread_id=? AND username=? "
+                     "AND last_read_id<?", (mid, tid, sender, mid))
+    return mid
+
+
+def _rate(conn, me, n=1):
+    c = conn.execute("SELECT COUNT(*) AS c FROM chat_messages WHERE sender=? AND created_at>=? "
+                     "AND kind<>'system'", (me, _ago(60))).fetchone()["c"]
+    if c + n > RATE_PER_MIN:
+        raise ChatError("slow_down", 429)
+
+
+def preview(kind, body, ref_label, lang="en", n=120):
+    """Short text for the bell / push / inbox: the message, or 'Shared PR-7 · Pending'."""
+    if kind == "share":
+        return _TEXT["shared"][_lang(lang)] % (ref_label or "")
+    text = " ".join(str(body or "").split())
+    return text if len(text) <= n else text[:n - 1].rstrip() + "…"
+
+
+def send(conn, thread, user, body):
+    """A text message. Returns (message id, push job or None)."""
+    me = user["username"]
+    body = _text(body, MAX_TEXT)
+    _rate(conn, me)
+    mid = _post(conn, thread["id"], me, "text", body)
+    job = _notify(conn, thread, me, "text", body, None)
+    conn.commit()
+    return mid, job
+
+
+def delete(conn, thread, user, mid):
+    row = conn.execute("SELECT sender, kind, deleted_at FROM chat_messages WHERE id=? AND thread_id=?",
+                       (mid, thread["id"])).fetchone()
+    if not row:
+        raise ChatError("not_found", 404)
+    if row["sender"] != user["username"] or row["kind"] == "system":
+        raise ChatError("forbidden", 403)
+    if not row["deleted_at"]:
+        conn.execute("UPDATE chat_messages SET deleted_at=?, body='', ref_kind=NULL, ref_id=NULL, "
+                     "ref_label=NULL WHERE id=?", (utcnow(), mid))
+        conn.commit()
+
+
+def viewing(username, tid):
+    return time.time() - _VIEWING.get((username, tid), 0) <= VIEW_SECONDS
+
+
+def mark_read(conn, thread, member):
+    last = thread["last_msg_id"] or 0
+    if (member["last_read_id"] or 0) < last:
+        conn.execute("UPDATE chat_members SET last_read_id=? WHERE id=? AND last_read_id<?",
+                     (last, member["id"], last))
+    _bell_clear(conn, member["username"], thread["id"])
+    conn.commit()
+
+
+def opened(conn, thread, member):
+    """The thread page was opened: I am looking at it and have read it."""
+    _VIEWING[(member["username"], thread["id"])] = time.time()
+    mark_read(conn, thread, member)
+
+
+def _view(conn, rows, me):
+    from app.timefmt import local
+    names = _names(conn, [r["sender"] for r in rows])
+    out = []
+    for r in rows:
+        dead = bool(r["deleted_at"])
+        ref = None
+        if r["kind"] == "share" and not dead and r["ref_kind"] in REF_URL and r["ref_id"]:
+            ref = {"kind": r["ref_kind"], "label": r["ref_label"],
+                   "url": REF_URL[r["ref_kind"]] % int(r["ref_id"])}
+        out.append({"id": r["id"], "sender": r["sender"], "name": names.get(r["sender"], r["sender"]),
+                    "mine": r["sender"] == me, "kind": r["kind"], "deleted": dead,
+                    "body": "" if dead else (r["body"] or ""),
+                    "extra": r["ref_label"] if r["kind"] == "system" else None,
+                    "ref": ref, "at": local(r["created_at"], 16, clt=False)})
+    return out
+
+
+def page(conn, thread, me, before=None, limit=PAGE):
+    """The newest `limit` messages (below `before`), oldest first + whether more exist."""
+    sql, args = "SELECT * FROM chat_messages WHERE thread_id=?", [thread["id"]]
+    if before:
+        sql += " AND id<?"
+        args.append(int(before))
+    rows = conn.execute(sql + " ORDER BY id DESC LIMIT %d" % (int(limit) + 1), tuple(args)).fetchall()
+    more = len(rows) > limit
+    rows = list(reversed(rows[:limit]))
+    return {"messages": _view(conn, rows, me), "more": more}
+
+
+def poll(conn, thread, member, after=0, visible=True):
+    me = member["username"]
+    after = max(0, int(after or 0))
+    if visible:
+        _VIEWING[(me, thread["id"])] = time.time()
+        mark_read(conn, get_thread(conn, thread["id"]), member)
+    rows = conn.execute("SELECT * FROM chat_messages WHERE thread_id=? AND id>? ORDER BY id LIMIT %d"
+                        % POLL_BATCH, (thread["id"], after)).fetchall()
+    # shortcut: deletions reach open pages for 60 s (polls are <= 10 s apart); a page
+    # asleep longer shows a deleted message until it is reloaded
+    gone = [r["id"] for r in conn.execute(
+        "SELECT id FROM chat_messages WHERE thread_id=? AND id<=? AND deleted_at>=?",
+        (thread["id"], after, _ago(60))).fetchall()]
+    conn.commit()
+    msgs = _view(conn, rows, me)
+    return {"messages": msgs, "deleted": gone, "last_id": msgs[-1]["id"] if msgs else after}
+
+
+# --------------------------------------------------------------------------
+# bell + push
+# --------------------------------------------------------------------------
+def _bell_key(tid):
+    return "chat:%d" % tid
+
+
+def _bell_clear(conn, username, tid):
+    conn.execute("UPDATE notifications SET is_read=1 WHERE module='chat' AND target_user=? AND ext_key=? "
+                 "AND is_read=0", (username, _bell_key(tid)))
+
+
+def _notify(conn, thread, me, kind, body, ref_label):
+    """Bell row (one per recipient + thread) for everyone not looking at the thread;
+    returns the push job for them (sent off the request thread). Caller commits."""
+    rows = conn.execute(
+        "SELECT m.username, u.lang_pref FROM chat_members m JOIN users u ON u.username=m.username "
+        "WHERE m.thread_id=? AND m.left_at IS NULL AND m.username<>? AND u.is_active=1",
+        (thread["id"], me)).fetchall()
+    away = [(r["username"], r["lang_pref"]) for r in rows if not viewing(r["username"], thread["id"])]
+    if not away:
+        return None
+    who = _names(conn, [me]).get(me, me)
+    now, key, link = utcnow(), _bell_key(thread["id"]), "/chat/t/%d" % thread["id"]
+    for u, lang in away:
+        lang = _lang(lang)
+        msg = preview(kind, body, ref_label, lang)
+        if thread.get("title"):
+            msg = thread["title"] + ": " + msg
+        # one row per thread: the old unread one goes, the new one sits on top.
+        # push_claim set: the generic push dispatcher skips it (the chat push below covers it)
+        conn.execute("DELETE FROM notifications WHERE module='chat' AND target_user=? AND ext_key=? "
+                     "AND is_read=0", (u, key))
+        conn.execute("INSERT INTO notifications (severity, module, title, message, target_user, link, "
+                     "created_at, ext_key, push_claim) VALUES (?,?,?,?,?,?,?,?,?)",
+                     ("info", "chat", _TEXT["bell_title"][lang] % who, msg[:300], u, link, now, key, "chat"))
+    return {"tid": thread["id"], "to": [u for u, _l in away], "sender": me,
+            "title": thread.get("title"), "kind": kind, "body": body, "ref_label": ref_label}
+
+
+def push_send(jobs):
+    """Web Push each job to its recipients' devices. Own DB connection; best effort:
+    never raises."""
+    try:
+        from app.services import push
+        jobs = [j for j in jobs or [] if j]
+        if not jobs or not push.available():
+            return 0
+        users = sorted({u for j in jobs for u in j["to"]})
+        conn = get_db()
+        try:
+            subs = [dict(r) for r in conn.execute(
+                "SELECT s.*, u.lang_pref FROM push_subscriptions s JOIN users u ON u.username=s.username "
+                "WHERE u.is_active=1 AND s.username IN (%s)" % _ph(users), tuple(users)).fetchall()]
+            if not subs:
+                return 0
+            names = _names(conn, [j["sender"] for j in jobs])
+            keys = push.vapid_keys(conn)
+            conn.commit()   # no read transaction held during the network sends
+            results = []
+            for j in jobs:
+                title = names.get(j["sender"], j["sender"]) + (" · " + j["title"] if j["title"] else "")
+                for s in subs:
+                    if s["username"] not in j["to"]:
+                        continue
+                    payload = {"title": title,
+                               "body": preview(j["kind"], j["body"], j["ref_label"], s.get("lang_pref"), 100),
+                               "url": "/chat/t/%d" % j["tid"], "tag": "tc-chat-%d" % j["tid"], "kind": "chat"}
+                    results.append((s["id"], push.deliver(s, payload, keys)))
+            for sid, res in results:
+                push._record(conn, sid, res)
+            conn.commit()
+            return len(results)
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001 — a push must never break a message
+        log.warning("chat push failed: %s", type(exc).__name__)
+        return 0
+
+
+def push_async(jobs):
+    jobs = [j for j in jobs or [] if j]
+    if not jobs:
+        return None
+    t = threading.Thread(target=push_send, args=(jobs,), name="tc-chat-push", daemon=True)
+    t.start()
+    return t
+
+
+# --------------------------------------------------------------------------
+# inbox, unread, people, search
+# --------------------------------------------------------------------------
+_UNREAD = ("FROM chat_messages m JOIN chat_members cm ON cm.thread_id=m.thread_id AND cm.username=? "
+           "WHERE cm.left_at IS NULL AND m.id>cm.last_read_id AND m.sender<>? AND m.kind<>'system' "
+           "AND m.deleted_at IS NULL")
+
+
+def unread_total(conn, username):
+    return conn.execute("SELECT COUNT(*) AS c " + _UNREAD, (username, username)).fetchone()["c"]
+
+
+def inbox(conn, username, limit=100):
+    """My threads, newest activity first: title, the other people, last message, unread."""
+    from app.timefmt import local
+    rows = [dict(r) for r in conn.execute(
+        "SELECT t.* FROM chat_members cm JOIN chat_threads t ON t.id=cm.thread_id "
+        "WHERE cm.username=? AND cm.left_at IS NULL "
+        "ORDER BY COALESCE(t.last_msg_at, t.created_at) DESC, t.id DESC LIMIT %d" % int(limit),
+        (username,)).fetchall()]
+    if not rows:
+        return []
+    ids = [r["id"] for r in rows]
+    mem = {}
+    for m in conn.execute("SELECT thread_id, username FROM chat_members WHERE left_at IS NULL AND "
+                          "thread_id IN (%s) ORDER BY id" % _ph(ids), tuple(ids)).fetchall():
+        mem.setdefault(m["thread_id"], []).append(m["username"])
+    unread = {r["thread_id"]: r["c"] for r in conn.execute(
+        "SELECT m.thread_id, COUNT(*) AS c " + _UNREAD + " AND m.thread_id IN (%s) GROUP BY m.thread_id"
+        % _ph(ids), (username, username, *ids)).fetchall()}
+    lids = [r["last_msg_id"] for r in rows if r["last_msg_id"]]
+    lasts = {m["id"]: dict(m) for m in conn.execute(
+        "SELECT * FROM chat_messages WHERE id IN (%s)" % _ph(lids), tuple(lids)).fetchall()} if lids else {}
+    names = _names(conn, [u for us in mem.values() for u in us] + [m["sender"] for m in lasts.values()])
+    out = []
+    for r in rows:
+        others = [{"username": u, "name": names.get(u, u)} for u in mem.get(r["id"], []) if u != username]
+        if r["kind"] == "group":
+            title = r["title"] or ", ".join(o["name"] for o in others[:3]) + (
+                " +%d" % (len(others) - 3) if len(others) > 3 else "")
+        else:
+            title = others[0]["name"] if others else names.get(username, username)
+        last = lasts.get(r["last_msg_id"])
+        if last:
+            last = {"kind": last["kind"], "mine": last["sender"] == username,
+                    "name": names.get(last["sender"], last["sender"]), "deleted": bool(last["deleted_at"]),
+                    "text": preview(last["kind"], last["body"], last["ref_label"], "en", 90),
+                    "extra": last["ref_label"], "body": last["body"]}
+        out.append({"id": r["id"], "kind": r["kind"], "title": title or "—", "others": others,
+                    "created_by": r["created_by"], "last": last, "unread": unread.get(r["id"], 0),
+                    "at": local(r["last_msg_at"] or r["created_at"], 16, clt=False)})
+    return out
+
+
+def unread_threads(conn, username, limit=5):
+    return [t for t in inbox(conn, username) if t["unread"]][:limit]
+
+
+def people(conn, user, q, limit=10):
+    q = "".join(c for c in str(q or "") if c not in "%_\\").strip().lower()[:60]
+    if not q:
+        return []
+    like = "%" + q + "%"
+    rows = conn.execute(
+        "SELECT username, full_name FROM users WHERE is_active=1 AND username<>? AND "
+        "(LOWER(username) LIKE ? OR LOWER(COALESCE(full_name,'')) LIKE ?) "
+        "ORDER BY full_name, username LIMIT %d" % int(limit), (user["username"], like, like)).fetchall()
+    return [{"username": r["username"], "name": r["full_name"] or r["username"]} for r in rows]
+
+
+def search(conn, username, fuzzy):
+    """Global search: my threads whose title or people match."""
+    out = []
+    for t in inbox(conn, username, 300):
+        hay = " ".join([t["title"]] + [o["name"] + " " + o["username"] for o in t["others"]])
+        if fuzzy(hay):
+            out.append({"type": "chat", "name": t["title"], "sub": "Messages", "url": "/chat/t/%d" % t["id"]})
+    return out[:8]
+
+
+# --------------------------------------------------------------------------
+# shares
+# --------------------------------------------------------------------------
+def record(conn, kind, rid):
+    try:
+        rid = int(rid)
+        if kind == "pr":
+            row = conn.execute("SELECT * FROM pr_requests WHERE id=?", (rid,)).fetchone()
+        elif kind == "ticket":
+            row = conn.execute("SELECT id, ticket_no, status FROM mnt_tickets WHERE id=?", (rid,)).fetchone()
+        else:
+            return None
+    except (TypeError, ValueError):
+        return None
+    except Exception:   # a module's tables missing
+        conn.rollback()
+        return None
+    return dict(row) if row else None
+
+
+def can_open(user, kind, rec):
+    """Would `user` get the record page? The same checks the page's route makes."""
+    from app.security import system_scope, user_has_permission
+    if not user or not rec or not user.get("is_active", 1):
+        return False
+    if system_scope(user) is not None:   # scope-locked roles reach neither blueprint
+        return False
+    try:
+        if kind == "pr":     # approvals.detail: proc_view + the requester scope (can_view_pr)
+            from app.approvals.services import can_view_pr
+            return user_has_permission(user, "proc_view") and can_view_pr(user, rec)
+        if kind == "ticket":  # maintenance.ticket_detail: maint_view; proc-only users bounce
+            from app.proc_scope import is_procurement_only
+            return user_has_permission(user, "maint_view") and not is_procurement_only(user)
+    except Exception:  # noqa: BLE001 — unsure means no
+        return False
+    return False
+
+
+def ref_label(kind, rec):
+    """Number + status only: the people it reaches may not see the title or the money."""
+    no = rec.get("pr_no") if kind == "pr" else rec.get("ticket_no")
+    status = str(rec.get("status") or "").replace("_", " ").strip().capitalize()
+    return (no or "#%s" % rec["id"]) + (" · " + status if status else "")
+
+
+def share_targets(conn, user, kind, rid, to=None, threads=None):
+    """(record, targets): each target {key, name, ok, blocked:[names who cannot open it]}."""
+    me = user["username"]
+    rec = record(conn, kind, rid)
+    if not rec or not can_open(user, kind, rec):
+        raise ChatError("not_found", 404)
+    to = to if to is not None else []
+    threads = threads if threads is not None else []
+    if not isinstance(threads, list) or not all(isinstance(t, int) and not isinstance(t, bool) for t in threads):
+        raise ChatError("invalid")
+    names = _clean(conn, me, to, cap=SHARE_MAX, allow_empty=True)
+    threads = list(dict.fromkeys(threads))
+    if not names and not threads:
+        raise ChatError("no_one")
+    if len(names) + len(threads) > SHARE_MAX:
+        raise ChatError("too_many", 409)
+    tmem = {}
+    for tid in threads:
+        thread_for_member(conn, tid, me)          # 404 unless I am in it
+        tmem[tid] = [u for u in member_names(conn, tid) if u != me]
+    rows = _active_rows(conn, names + [u for us in tmem.values() for u in us])
+    disp = _names(conn, list(rows) + names)
+    out = []
+    for u in names:
+        ok = can_open(rows.get(u), kind, rec)
+        out.append({"key": "u:" + u, "username": u, "name": disp.get(u, u), "ok": ok,
+                    "blocked": [] if ok else [disp.get(u, u)]})
+    titles = {t["id"]: t["title"] for t in inbox(conn, me, 300)}
+    for tid in threads:
+        blocked = [disp.get(u, u) for u in tmem[tid] if not can_open(rows.get(u), kind, rec)]
+        out.append({"key": "t:%d" % tid, "thread_id": tid, "name": titles.get(tid, "#%d" % tid),
+                    "ok": not blocked, "blocked": blocked})
+    return rec, out
+
+
+def share(conn, user, kind, rid, to=None, threads=None, note=None, force=False):
+    """Post a share card to each target (a direct chat per person, or the picked chat).
+    Targets with someone who cannot open the record are skipped unless `force`.
+    Returns ({'sent': [names], 'skipped': [names]}, [push jobs])."""
+    me = user["username"]
+    rec, targets = share_targets(conn, user, kind, rid, to, threads)
+    note = _text(note, MAX_NOTE, required=False)
+    go = [t for t in targets if t["ok"] or force]
+    _rate(conn, me, max(1, len(go)))
+    label = ref_label(kind, rec)
+    jobs, sent, done = [], [], set()
+    for t in go:
+        th = direct(conn, me, t["username"]) if "username" in t else get_thread(conn, t["thread_id"])
+        if th["id"] in done:      # a person and their direct chat both picked: once
+            continue
+        done.add(th["id"])
+        _post(conn, th["id"], me, "share", note, (kind, rec["id"], label))
+        jobs.append(_notify(conn, th, me, "share", note, label))
+        sent.append(t["name"])
+    conn.commit()
+    return {"sent": sent, "skipped": [t["name"] for t in targets if t not in go]}, jobs
