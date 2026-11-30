@@ -27,7 +27,7 @@ Routes (step B), over HTTP with the test client:
      machine through this URL -> 404; fault-codes page 403 for non-managers, add /
      edit / toggle.
   6. insights HTML + CSV: value column only for money roles.
-  8. QR PNG encodes <PUBLIC_URL or url_root>/maintenance/m/<code>; /scan?code= ->
+  8. QR PNG encodes <PUBLIC_URL or url_root>/maintenance/q/<token>; /scan?code= ->
      the screen; labels sheet; profile button; global search; nav.
   9. every mf.* key in en/ar/tr, the files still CRLF.
 """
@@ -655,13 +655,14 @@ with app.app_context():
         try:
             r = cv.get("/maintenance/qr/machine/%d.png" % MR)
             ck("machine QR 200 image/png", r.status_code == 200 and r.mimetype == "image/png", r.status_code)
-            ck("QR encodes <url_root>/maintenance/m/<code>",
-               seen and seen[-1] == "http://localhost/maintenance/m/MS-R01", seen[-1:])
+            tok = one("SELECT report_token FROM mnt_machines WHERE id=?", (MR,))["report_token"]
+            ck("QR encodes <url_root>/maintenance/q/<secret token>",
+               tok and seen and seen[-1] == "http://localhost/maintenance/q/" + tok, seen[-1:])
             old = getattr(config.Config, "PUBLIC_URL", "")
             config.Config.PUBLIC_URL = "https://portal.example.test/"
             cv.get("/maintenance/qr/machine/%d.png" % MR)
             config.Config.PUBLIC_URL = old
-            ck("QR uses PUBLIC_URL when set", seen[-1] == "https://portal.example.test/maintenance/m/MS-R01", seen[-1:])
+            ck("QR uses PUBLIC_URL when set", seen[-1] == "https://portal.example.test/maintenance/q/" + tok, seen[-1:])
             ck("spare QR unchanged (spare profile)",
                cv.get("/maintenance/qr/spare/%d.png" % SP2).status_code == 200 and "/maintenance/spares/" in seen[-1])
             ck("QR of an unknown machine -> 404", cv.get("/maintenance/qr/machine/999999.png").status_code == 404)

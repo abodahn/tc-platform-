@@ -43,10 +43,10 @@ def _dict(lang, mtime):
     return load(lang)
 
 
-def _tr():
+def _tr(lang=None):
     """Server-side label lookup so the page reads right before (and without) JS."""
     from app.approvals.guide import _I18N
-    lang = _lang() if _lang() in ("en", "ar", "tr") else "en"
+    lang = lang or (_lang() if _lang() in ("en", "ar", "tr") else "en")
 
     def get(code):
         try:
@@ -444,7 +444,7 @@ def labels():
     _require("maint_view")
     a = request.args
     f = {k: (a.get(k) or "").strip()[:80] for k in ("area", "line_no", "type", "q")}
-    sql, args = "SELECT id, code, name, type, area, line_no FROM mnt_machines WHERE is_active=1", []
+    sql, args = "SELECT id, code, name, type, area, line_no, report_token FROM mnt_machines WHERE is_active=1", []
     for col in ("area", "line_no", "type"):
         if f[col]:
             sql += f" AND {col}=?"
@@ -455,10 +455,114 @@ def labels():
     conn = get_db()
     try:
         rows = conn.execute(sql + " ORDER BY code LIMIT ?", (*args, LABEL_CAP + 1)).fetchall()
+        public_on = _public_on(conn)
         opts = {col: [r["v"] for r in conn.execute(
             f"SELECT DISTINCT {col} v FROM mnt_machines WHERE is_active=1 AND {col} IS NOT NULL AND {col}<>'' "
             f"ORDER BY {col} LIMIT 400").fetchall()] for col in ("area", "line_no", "type")}
     finally:
         conn.close()
     return render_template("maintenance/labels.html", rows=rows[:LABEL_CAP], more=len(rows) > LABEL_CAP,
-                           cap=LABEL_CAP, f=f, opts=opts, filtered=any(f.values()), active="maint_labels")
+                           cap=LABEL_CAP, f=f, opts=opts, filtered=any(f.values()), public_on=public_on, tx=_tr(),
+                           can_admin=_can("maint_admin"), can_rotate=_can("maint_manage") or _can("maint_admin"),
+                           active="maint_labels")
+
+
+@bp.route("/labels/public-qr", methods=["POST"])
+@login_required
+def labels_public_qr():
+    """Switch the no-sign-in sticker report on / off (maintenance settings permission)."""
+    _require("maint_admin")
+    on = "1" if request.form.get("on") == "1" else "0"
+    conn = get_db()
+    try:
+        if not conn.execute("UPDATE mnt_settings SET value=? WHERE key='public_qr_report'", (on,)).rowcount:
+            conn.execute("INSERT INTO mnt_settings (key,value) VALUES ('public_qr_report',?)", (on,))
+        svc.audit(conn, _u(), "setting_change", "setting", None, None, "public_qr_report=" + on,
+                  ip=request.remote_addr)
+        conn.commit()
+    finally:
+        conn.close()
+    flash("m_saved", "success")
+    return redirect(url_for("maintenance.labels"))
+
+
+@bp.route("/labels/<int:mid>/new-code", methods=["POST"])
+@login_required
+def labels_new_code(mid):
+    """New sticker code for one machine (its sticker URL was abused): the old one stops at once."""
+    _require_any("maint_manage", "maint_admin")
+    conn = get_db()
+    try:
+        m = conn.execute("SELECT code FROM mnt_machines WHERE id=?", (mid,)).fetchone()
+        if not m or not ms.rotate_qr_token(conn, mid, _u(), request.remote_addr):
+            abort(404)
+    finally:
+        conn.close()
+    flash("mf.pub_rotated", "success")
+    return redirect(url_for("maintenance.labels", q=m["code"]))
+
+
+# --------------------------------------------------------------------------
+# public fault report from the sticker: NO login on purpose (most floor workers have no
+# account). The token is secret (secrets.token_urlsafe), the page shows the machine and
+# its open ticket's stage only, CSRF still applies, ms.public_report throttles.
+# --------------------------------------------------------------------------
+_PUB_DONE = ("new", "again", "wait", "busy", "off", "err")
+
+
+def _pub_lang(v):
+    return v if v in ("en", "ar", "tr") else "ar"
+
+
+def _public_on(conn):
+    return svc._setting(conn, "public_qr_report", "1") == "1"
+
+
+def _client_ip():
+    # shortcut: the LAST X-Forwarded-For hop is the one our own proxy added; a host with no
+    # proxy lets a client forge it (the per-machine 2-minute limit still holds)
+    xff = request.headers.get("X-Forwarded-For", "")
+    return (xff.split(",")[-1].strip() if xff else request.remote_addr) or ""
+
+
+@bp.route("/q/<token>")
+def public_report(token):
+    conn = get_db()
+    try:
+        m = ms.machine_by_token(conn, token)
+        if not m:
+            abort(404)
+        if _u() and _can("maint_view"):
+            return redirect(url_for("maintenance.machine_screen", key=m["code"]))
+        on = _public_on(conn)
+        lang = _pub_lang(request.args.get("lang"))
+        stage = ms.public_stage(conn, m["id"]) if on else None
+        tiles = _tiles(ms.fault_codes(conn, "symptom", lang)) if on and not stage else []
+    finally:
+        conn.close()
+    done = request.args.get("done")
+    return render_template(
+        "maintenance/public_report.html", m=m, token=token, on=on, stage=stage, tiles=tiles, lang=lang,
+        tx=_tr(lang), stages=ms.STAGES[:4], done=done if done in _PUB_DONE else None,
+        emoji=_emoji(m["type"]),
+        login=url_for("auth.login", next=url_for("maintenance.machine_screen", key=m["code"])))
+
+
+@bp.route("/q/<token>/report", methods=["POST"])
+def public_report_post(token):
+    f = request.form
+    lang = _pub_lang(f.get("lang"))
+    conn = get_db()
+    try:
+        m = ms.machine_by_token(conn, token)
+        if not m:
+            abort(404)
+        on = _public_on(conn)
+    finally:
+        conn.close()
+    res = "off"
+    if on:
+        _tid, res = ms.public_report(m["id"], f.get("fault_code_id"), f.get("stopped") == "1",
+                                     f.get("reporter"), f.get("note"), _client_ip(), lang)
+    return redirect(url_for("maintenance.public_report", token=token, lang=lang,
+                            done=res if res in _PUB_DONE else "err"))

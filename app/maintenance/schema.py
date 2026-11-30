@@ -405,6 +405,11 @@ _MIGRATIONS = [
     ("mnt_tickets", "fault_code_id", "ALTER TABLE mnt_tickets ADD COLUMN fault_code_id INTEGER"),
     ("mnt_tickets", "cause_code_id", "ALTER TABLE mnt_tickets ADD COLUMN cause_code_id INTEGER"),
     ("mnt_tickets", "labour_min", "ALTER TABLE mnt_tickets ADD COLUMN labour_min INTEGER"),
+    # Public fault report from the sticker (/maintenance/q/<token>). Its own secret column:
+    # qr_token above is a guessable 'MQR<code>' that scanners and imports already use.
+    ("mnt_machines", "report_token", (
+        "ALTER TABLE mnt_machines ADD COLUMN report_token TEXT",
+        "CREATE INDEX IF NOT EXISTS ix_mnt_machines_report_token ON mnt_machines(report_token)")),
 ]
 
 
@@ -503,6 +508,8 @@ def create_and_seed(conn):
     try:
         conn.execute("INSERT OR IGNORE INTO mnt_settings (key,value) VALUES (?,?)",
                      ("auto_reorder_pr", "1"))
+        conn.execute("INSERT OR IGNORE INTO mnt_settings (key,value) VALUES (?,?)",
+                     ("public_qr_report", "1"))
         conn.commit()
     except Exception:
         conn.rollback()

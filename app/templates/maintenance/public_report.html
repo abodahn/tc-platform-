@@ -1,0 +1,201 @@
+<!doctype html>
+{# Public fault report from the machine's QR sticker (/maintenance/q/<token>): no sign-in,
+   no sidebar. Shows the machine and, when a ticket is open, its STAGE only - never names,
+   history or costs. Same 3 taps as the machine screen: group -> fault -> stopped? #}
+<html lang="{{ lang }}" dir="{{ 'rtl' if lang == 'ar' else 'ltr' }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+{% if not on %}<meta http-equiv="refresh" content="8;url={{ login }}">{% endif %}
+<title>{{ m.code }} · {{ tx('mf.pub_title') }}</title>
+<style>
+  :root { --bg:#f4f5f7; --panel:#fff; --panel-2:#f7f8fa; --ink:#101114; --muted:#5c6470; --line:#dfe3e8;
+          --red:#ED1C24; --on-red:#fff; --ok:#15803d; --ok-bg:#ecfdf3; --crit:#b91c1c; --crit-bg:#fef2f2;
+          --warn:#a15c00; --warn-bg:#fff7e6; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111317; --panel:#1a1d22; --panel-2:#20242a; --ink:#eef0f3; --muted:#9aa3ad; --line:#2d323a;
+            --ok:#4ade80; --ok-bg:rgba(74,222,128,.1); --crit:#f87171; --crit-bg:rgba(248,113,113,.1);
+            --warn:#fbbf24; --warn-bg:rgba(251,191,36,.1); } }
+  * { box-sizing: border-box; min-width: 0; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif; }
+  .pr { max-width: 640px; margin: 0 auto; padding: 12px 16px 32px; display: flex; flex-direction: column; gap: 14px; }
+  .pr-lang { display: flex; justify-content: flex-end; gap: 6px; }
+  .pr-lang a { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; padding: 0 12px;
+               border: 1px solid var(--line); border-radius: 10px; color: var(--ink); text-decoration: none; font-size: 14px; background: var(--panel); }
+  .pr-lang a[aria-current] { border-color: var(--red); font-weight: 800; }
+  .pr-head { display: flex; gap: 14px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 16px; }
+  .pr-emoji { font-size: 46px; line-height: 1; }
+  .pr-code { margin: 0; font-size: 26px; font-weight: 900; overflow-wrap: anywhere; direction: ltr; unicode-bidi: isolate; }
+  .pr-name { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+  .pr-brand { font-size: 11px; font-weight: 800; letter-spacing: .6px; color: var(--red); }
+  .pr-msg { display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 800; background: var(--panel);
+            border: 1px solid var(--line); border-radius: 18px; padding: 18px 16px; }
+  .pr-msg .e { font-size: 36px; line-height: 1; }
+  .pr-msg.ok { color: var(--ok); background: var(--ok-bg); }
+  .pr-msg.bad { color: var(--crit); background: var(--crit-bg); }
+  .pr-msg.warn { color: var(--warn); background: var(--warn-bg); }
+  .pr-tl { list-style: none; margin: 0; padding: 14px 8px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px;
+           background: var(--panel); border: 1px solid var(--line); border-radius: 18px; }
+  .pr-tl li { text-align: center; font-size: 13px; color: var(--muted); padding-top: 24px; position: relative; overflow-wrap: break-word; }
+  .pr-tl li::before { content: ""; position: absolute; top: 0; inset-inline-start: calc(50% - 9px); width: 18px; height: 18px;
+                      border-radius: 50%; border: 2px solid var(--line); background: var(--panel); }
+  .pr-tl li.done { color: var(--ink); }
+  .pr-tl li.done::before { background: var(--ok); border-color: var(--ok); }
+  .pr-tl li.now { color: var(--ink); font-weight: 900; }
+  .pr-tl li.now::before { background: var(--red); border-color: var(--red); }
+  .pr-prompt { font-size: 20px; font-weight: 900; margin: 4px 0; }
+  .pr-tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  @media (min-width: 560px) { .pr-tiles { grid-template-columns: repeat(3, 1fr); } }
+  .pr-tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+             min-height: 120px; padding: 14px 8px; border: 2px solid var(--line); border-radius: 14px; background: var(--panel);
+             cursor: pointer; text-align: center; font: inherit; color: inherit; }
+  .pr-tile .e { font-size: 42px; line-height: 1; }
+  .pr-tile .l { font-size: 15px; font-weight: 800; overflow-wrap: anywhere; }
+  .pr-tile input { position: absolute; opacity: 0; pointer-events: none; }
+  .pr-tile:has(input:checked) { border-color: var(--red); }
+  .pr-tile:focus-visible, .pr-tile:focus-within, .pr-btn:focus-visible { outline: 3px solid var(--red); outline-offset: 2px; }
+  .pr-gtitle { font-weight: 800; margin: 6px 0 4px; }
+  .pr-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .pr-big { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 140px;
+            border-radius: 18px; border: 3px solid var(--line); background: var(--panel); cursor: pointer; font: inherit;
+            font-weight: 900; font-size: 18px; color: inherit; padding: 12px 8px; }
+  .pr-big .e { font-size: 50px; line-height: 1; }
+  .pr-big.bad { border-color: var(--crit); background: var(--crit-bg); color: var(--crit); }
+  .pr-big.good { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); }
+  .pr-field { display: flex; flex-direction: column; gap: 6px; font-weight: 700; font-size: 14px; }
+  .pr-field input { min-height: 48px; font: inherit; font-size: 16px; padding: 8px 12px; border: 1px solid var(--line);
+                    border-radius: 10px; background: var(--panel); color: var(--ink); width: 100%; }
+  .pr-btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 56px; padding: 12px 16px;
+            border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: inherit;
+            font-size: 17px; font-weight: 800; cursor: pointer; text-decoration: none; }
+  .pr-btn.primary { background: var(--red); color: var(--on-red); border-color: transparent; min-height: 64px; }
+  .pr-back { align-self: flex-start; min-height: 48px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line);
+             background: var(--panel); font: inherit; font-weight: 700; cursor: pointer; color: var(--ink); }
+  [dir="rtl"] .pr-arr { display: inline-block; transform: scaleX(-1); }
+  .pr-muted { color: var(--muted); font-size: 13px; }
+  .pr-form { display: flex; flex-direction: column; gap: 12px; }
+  .pr.js .pr-step:not(.on) { display: none; }
+  .pr:not(.js) .pr-jsonly { display: none; }
+  .pr-step { display: flex; flex-direction: column; gap: 12px; }
+</style>
+</head>
+<body>
+<main class="pr" id="pr">
+  <nav class="pr-lang" aria-label="{{ tx('mf.pub_lang') }}">
+    {% for code, label in (('ar', 'عربي'), ('en', 'English'), ('tr', 'Türkçe')) %}
+    <a href="{{ url_for('maintenance.public_report', token=token, lang=code) }}" lang="{{ code }}"{% if code == lang %} aria-current="true"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+
+  <header class="pr-head">
+    <div class="pr-emoji" aria-hidden="true">{{ emoji }}</div>
+    <div>
+      <h1 class="pr-code">{{ m.code }}</h1>
+      <div class="pr-name">{{ m.name or '' }}{% if m.line_no %} · {{ tx('mf.line') }} {{ m.line_no }}{% endif %}</div>
+      <div class="pr-brand">T&amp;C · {{ tx('mf.pub_title') }}</div>
+    </div>
+  </header>
+
+  {% if not on %}
+    <div class="pr-msg warn"><span class="e" aria-hidden="true">🙋</span><span>{{ tx('mf.pub_off') }}</span></div>
+    <a class="pr-btn primary" href="{{ login }}">{{ tx('mf.pub_signin') }}</a>
+  {% else %}
+    {% if done %}
+    {% set look = {'new': ('ok', '✅'), 'again': ('ok', '📣'), 'wait': ('warn', '⏳'), 'busy': ('bad', '✋'), 'err': ('bad', '⚠️'), 'off': ('bad', '⚠️')}[done] %}
+    <div class="pr-msg {{ look[0] }}" role="status"><span class="e" aria-hidden="true">{{ look[1] }}</span><span>{{ tx('mf.pub_done_' ~ ('err' if done == 'off' else done)) }}</span></div>
+    {% endif %}
+
+    {% if stage %}
+      {% set at = stages.index(stage) %}
+      <ol class="pr-tl" aria-label="{{ tx('mf.timeline') }}">
+        {% for k in stages %}<li class="{{ 'done' if loop.index0 < at else ('now' if loop.index0 == at else '') }}"{% if loop.index0 == at %} aria-current="step"{% endif %}>{{ tx('mf.stage_' ~ k) }}</li>{% endfor %}
+      </ol>
+      <div class="pr-msg"><span class="e" aria-hidden="true">{{ ['📣','🔧','🔩','🧪'][at] }}</span><span>{{ tx('mf.wait_' ~ stage) }}</span></div>
+      {% if done not in ('new', 'again', 'wait', 'busy') %}
+      <form method="post" action="{{ url_for('maintenance.public_report_post', token=token) }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="lang" value="{{ lang }}">
+        <button class="pr-btn" type="submit"><span aria-hidden="true">📣</span>{{ tx('mf.pub_tell_again') }}</button>
+      </form>
+      {% endif %}
+    {% else %}
+      <form class="pr-form" method="post" action="{{ url_for('maintenance.public_report_post', token=token) }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="lang" value="{{ lang }}">
+        <div class="pr-step on pr-jsonly" data-step="group">
+          <div class="pr-prompt">{{ tx('mf.any_fault') }}</div>
+          <div class="pr-tiles">
+            {% for g in tiles %}
+            <div class="pr-tile" role="button" tabindex="0" data-group="{{ g.key }}">
+              <span class="e" aria-hidden="true">{{ g.emoji }}</span><span class="l">{{ tx('me.cat_' ~ g.key) }}</span>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="pr-step" data-step="fault">
+          <button type="button" class="pr-back pr-jsonly" data-back="group"><span class="pr-arr" aria-hidden="true">←</span> {{ tx('mf.back') }}</button>
+          <div class="pr-prompt">{{ tx('mf.which_fault') }}</div>
+          {% for g in tiles %}
+          <div class="pr-fgroup" data-of="{{ g.key }}">
+            <div class="pr-gtitle">{{ g.emoji }} {{ tx('me.cat_' ~ g.key) }}</div>
+            <div class="pr-tiles">
+              {% for c in g.codes %}
+              <label class="pr-tile"><input type="radio" name="fault_code_id" value="{{ c.id }}" required>
+                <span class="e" aria-hidden="true">{{ c.icon or '❓' }}</span><span class="l">{{ c.name }}</span></label>
+              {% endfor %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        <div class="pr-step" data-step="stop">
+          <button type="button" class="pr-back pr-jsonly" data-back="fault"><span class="pr-arr" aria-hidden="true">←</span> {{ tx('mf.back') }}</button>
+          <div class="pr-prompt">{{ tx('mf.stopped_q') }}</div>
+          <label class="pr-field">{{ tx('mf.pub_name') }}
+            <input type="text" name="reporter" maxlength="60" autocomplete="name"></label>
+          <label class="pr-field">{{ tx('mf.note_ph') }}
+            <input type="text" name="note" maxlength="300"></label>
+          <div class="pr-two">
+            <button class="pr-big bad" type="submit" name="stopped" value="1"><span class="e" aria-hidden="true">🛑</span>{{ tx('mf.stopped') }}</button>
+            <button class="pr-big good" type="submit" name="stopped" value="0"><span class="e" aria-hidden="true">⚠️</span>{{ tx('mf.running_issue') }}</button>
+          </div>
+        </div>
+      </form>
+    {% endif %}
+  {% endif %}
+</main>
+<script>
+(function () {
+  var root = document.getElementById("pr");
+  if (!root.querySelector("[data-step]")) return;
+  root.classList.add("js");
+  function show(step) {
+    root.querySelectorAll(".pr-step").forEach(function (s) { s.classList.toggle("on", s.getAttribute("data-step") === step); });
+    window.scrollTo({top: 0});
+  }
+  function pickGroup(el) {
+    var g = el.getAttribute("data-group");
+    root.querySelectorAll(".pr-fgroup").forEach(function (f) { f.hidden = f.getAttribute("data-of") !== g; });
+    var only = root.querySelectorAll('.pr-fgroup[data-of="' + g + '"] input[type=radio]');
+    if (only.length === 1) { only[0].checked = true; show("stop"); } else { show("fault"); }
+  }
+  root.querySelectorAll("[data-group]").forEach(function (el) {
+    el.addEventListener("click", function () { pickGroup(el); });
+    el.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickGroup(el); } });
+  });
+  root.querySelectorAll('.pr-step[data-step="fault"] input[type=radio]').forEach(function (r) {
+    r.addEventListener("click", function () { if (r.checked) show("stop"); });
+  });
+  root.querySelectorAll("[data-back]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var to = b.getAttribute("data-back");
+      if (to === "fault" && root.querySelectorAll(".pr-fgroup:not([hidden]) input[type=radio]").length < 2) to = "group";
+      show(to);
+    });
+  });
+  // one tap = one report: a double tap must not send twice
+  root.querySelectorAll("form").forEach(function (f) {
+    f.addEventListener("submit", function () { setTimeout(function () { f.querySelectorAll("button[type=submit]").forEach(function (b) { b.disabled = true; }); }, 0); });
+  });
+})();
+</script>
+</body>
+</html>

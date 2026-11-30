@@ -13,9 +13,15 @@
   .lb-code { font-weight: 900; font-size: 15px; letter-spacing: .3px; overflow-wrap: anywhere; direction: ltr; }
   .lb-name { font-size: 11.5px; line-height: 1.25; overflow-wrap: anywhere; }
   .lb-brand { font-size: 10px; font-weight: 800; letter-spacing: .6px; color: #ED1C24; }
+  .lb-scan { font-size: 11px; font-weight: 800; }
+  .lb-new { margin-top: 6px; }
+  .lb-new button { min-height: 44px; width: 100%; font-size: 12px; }
+  .lb-pub { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .lb-pub > span { flex: 1 1 220px; font-size: 13.5px; }
+  .lb-pub button { min-height: 44px; }
   @media print {
     @page { size: A4; margin: 10mm; }
-    .sidebar, .topbar, .page-head, .lb-tools, .flash, .toasts, .gm-launch, .gm-panel, .npop { display: none !important; }
+    .sidebar, .topbar, .page-head, .lb-tools, .lb-new, .flash, .toasts, .gm-launch, .gm-panel, .npop { display: none !important; }
     .content, .main, body { background: #fff !important; padding: 0 !important; margin: 0 !important; }
     .lb-sheet { grid-template-columns: repeat(4, 1fr); gap: 4mm; margin: 0; }
     .lb { border: .3mm dashed #999; border-radius: 2mm; padding: 2mm; }
@@ -46,16 +52,34 @@
     <span data-num="{{ rows|length }}">{{ rows|length }}</span> <span data-i18n="mf.labels_n">labels</span>
     {% if more %} · <span data-i18n="mf.labels_cap">Only the first 300 are shown. Narrow the filter to print the rest.</span>{% endif %}
   </div>
+  {% if can_admin %}
+  <form class="lb-pub" method="post" action="{{ url_for('maintenance.labels_public_qr') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="on" value="{{ '0' if public_on else '1' }}">
+    <span><span data-i18n="mf.pub_setting">Anyone can report a fault from the sticker, without signing in</span>:
+      <b class="badge {{ 'b-ok' if public_on else 'b-crit' }}" data-i18n="{{ 'mf.pub_state_on' if public_on else 'mf.pub_state_off' }}">{{ 'On' if public_on else 'Off' }}</b></span>
+    <button class="btn btn-ghost" type="submit" data-i18n="{{ 'mf.pub_turn_off' if public_on else 'mf.pub_turn_on' }}">{{ 'Turn off' if public_on else 'Turn on' }}</button>
+  </form>
+  {% endif %}
 </div></div>
 
 {% if rows %}
 <div class="lb-sheet">
   {% for r in rows %}
   <div class="lb">
-    <img src="{{ url_for('maintenance.qr', kind='machine', eid=r.id) }}" alt="QR {{ r.code }}" width="150" height="150">
+    {#- t=: a new sticker code must not show the old image from the browser cache #}
+    <img src="{{ url_for('maintenance.qr', kind='machine', eid=r.id, t=(r.report_token or '')[:6]) }}" alt="QR {{ r.code }}" width="150" height="150">
     <div class="lb-code">{{ r.code }}</div>
     <div class="lb-name">{{ r.name or '' }}{% if r.line_no %} · {{ r.line_no }}{% endif %}</div>
+    <div class="lb-scan" lang="ar" dir="rtl">عطل؟ صوّر الكود</div>
+    <div class="lb-scan" lang="en">Fault? Scan me</div>
     <div class="lb-brand">T&amp;C · MAINTENANCE</div>
+    {% if can_rotate %}
+    <form class="lb-new" method="post" action="{{ url_for('maintenance.labels_new_code', mid=r.id) }}"
+          onsubmit="return confirm(this.dataset.q)" data-q="{{ tx('mf.pub_rotate_q') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-ghost" type="submit" data-i18n="mf.pub_rotate">New sticker code</button>
+    </form>
+    {% endif %}
   </div>
   {% endfor %}
 </div>

@@ -11,6 +11,8 @@ Connection rule: the service functions open and commit their own connection, so
 this module never holds an uncommitted write while it calls one (SQLite would
 report "database is locked", PostgreSQL would wait on itself).
 """
+import re
+import secrets
 from datetime import datetime, timedelta, timezone
 
 from app.db import get_db
@@ -229,8 +231,9 @@ def snapshot(conn, machine, user):
 # --------------------------------------------------------------------------
 # the cycle
 # --------------------------------------------------------------------------
-def report_fault(machine_id, fault_code_id, stopped, note, files, user, ip=None):
-    """Worker reports a fault from the screen. -> (ticket_id, err); err may be duplicate_open:<no>."""
+def report_fault(machine_id, fault_code_id, stopped, note, files, user, ip=None, requester=None):
+    """Worker reports a fault from the screen. -> (ticket_id, err); err may be duplicate_open:<no>.
+    requester: the typed name of an anonymous QR reporter (public_report)."""
     conn = get_db()
     try:
         m = conn.execute("SELECT * FROM mnt_machines WHERE id=? AND is_active=1",
@@ -252,6 +255,8 @@ def report_fault(machine_id, fault_code_id, stopped, note, files, user, ip=None)
         "severity": "major" if stopped else "moderate",
         "production_stopped": 1 if stopped else 0,
     }
+    if requester:
+        data["requester"], data["remarks"] = requester, "source: QR"
     tid, err = svc.create_ticket(data, user, ip)
     if err:
         return tid, err
@@ -264,6 +269,111 @@ def report_fault(machine_id, fault_code_id, stopped, note, files, user, ip=None)
     if files:
         svc.save_attachments(files, "ticket", tid, "issue", user)
     return tid, ""
+
+
+# --------------------------------------------------------------------------
+# public report from the sticker (no sign-in): /maintenance/q/<report_token>
+# --------------------------------------------------------------------------
+QR_USER = "qr_public"
+_TOKEN_OK = re.compile(r"[A-Za-z0-9_-]{8,40}")
+
+
+def ensure_qr_token(conn, machine_id):
+    """The machine's secret sticker token (mnt_machines.report_token), made on first use. Commits."""
+    sql = "SELECT report_token FROM mnt_machines WHERE id=?"
+    r = conn.execute(sql, (machine_id,)).fetchone()
+    if not r:
+        return None
+    if not r["report_token"]:
+        # guarded: two label sheets printing at once keep ONE token
+        conn.execute("UPDATE mnt_machines SET report_token=? WHERE id=? AND "
+                     "(report_token IS NULL OR report_token='')", (secrets.token_urlsafe(9), machine_id))
+        conn.commit()
+        r = conn.execute(sql, (machine_id,)).fetchone()
+    return r["report_token"]
+
+
+def rotate_qr_token(conn, machine_id, user, ip=None):
+    """New sticker code: the old sticker's URL stops working at once. Commits."""
+    tok = secrets.token_urlsafe(9)
+    if not conn.execute("UPDATE mnt_machines SET report_token=? WHERE id=?", (tok, machine_id)).rowcount:
+        return None
+    svc.audit(conn, user, "qr_token_rotate", "machine", machine_id, None, None, ip=ip)
+    conn.commit()
+    return tok
+
+
+def machine_by_token(conn, token):
+    token = str(token or "")
+    if not _TOKEN_OK.fullmatch(token):
+        return None
+    return conn.execute("SELECT * FROM mnt_machines WHERE report_token=? AND is_active=1",
+                        (token,)).fetchone()
+
+
+def open_ticket(conn, machine_id):
+    ph = ",".join("?" * len(OPEN_TICKET_STATUSES))
+    return conn.execute(f"SELECT * FROM mnt_tickets WHERE machine_id=? AND is_active=1 AND status IN ({ph}) "
+                        "ORDER BY id DESC LIMIT 1", (machine_id, *OPEN_TICKET_STATUSES)).fetchone()
+
+
+def public_stage(conn, machine_id):
+    """The open ticket's stage only (reported / working / parts / done=testing), else None."""
+    t = open_ticket(conn, machine_id)
+    if not t:
+        return None
+    st = min(_STAGE_OF.get(t["status"], 0), 3)
+    if st == 0 and _open_sessions(conn, ticket_id=t["id"]):
+        st = 1
+    return STAGES[st]
+
+
+def public_report(machine_id, fault_code_id, stopped, reporter, note, ip, lang="ar"):
+    """Anonymous report from the sticker. -> (ticket_id, result): 'new' | 'again' (open ticket:
+    a comment, no duplicate) | 'wait' (this machine, < 2 min) | 'busy' (this ip, 5 in 10 min) |
+    an error key. Throttles count mnt_audit 'qr_report' rows (one per accepted attempt)."""
+    reporter = " ".join(str(reporter or "").split())[:60]     # no newlines / control runs
+    note = (note or "").strip()[:300]
+    user = {"id": None, "username": QR_USER, "full_name": "QR", "role": "", "lang_pref": lang}
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    conn = get_db()
+    try:
+        m = conn.execute("SELECT id FROM mnt_machines WHERE id=? AND is_active=1",
+                         (_as_ticket_id(machine_id),)).fetchone()
+        if not m:
+            return None, "machine_not_found"
+        mid = m["id"]
+        recent = "SELECT COUNT(*) n FROM mnt_audit WHERE action='qr_report' AND created_at>=? AND "
+        if conn.execute(recent + "entity_type='machine' AND entity_id=?",
+                        ((now - timedelta(minutes=2)).strftime(_TS), mid)).fetchone()["n"]:
+            return None, "wait"
+        if ip and conn.execute(recent + "ip=?", ((now - timedelta(minutes=10)).strftime(_TS), ip)
+                               ).fetchone()["n"] >= 5:
+            return None, "busy"
+        t = open_ticket(conn, mid)
+        if not t and not _code(conn, fault_code_id, "symptom"):
+            return None, "bad_fault_code"
+        svc.audit(conn, user, "qr_report", "machine", mid, None, reporter or None, ip=ip)
+        conn.commit()
+    finally:
+        conn.close()
+
+    def again(tid):
+        svc.add_comment(tid, user, "reported again from QR" + "".join(" - " + s for s in (reporter, note) if s))
+        return tid, "again"
+
+    if t:
+        return again(t["id"])
+    tid, err = report_fault(mid, fault_code_id, stopped, note, None, user, ip,
+                            requester="QR: " + reporter if reporter else "QR")
+    if err.startswith("duplicate_open"):      # opened between our check and the insert
+        conn = get_db()
+        try:
+            t = open_ticket(conn, mid)
+        finally:
+            conn.close()
+        return again(t["id"]) if t else (None, "generic")
+    return (tid, "new") if not err else (None, err)
 
 
 def start_work(ticket_id, user, ip=None):
