@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS chat_members (
     joined_at     TEXT,
     last_read_id  INTEGER NOT NULL DEFAULT 0,
     left_at       TEXT,
+    from_id       INTEGER NOT NULL DEFAULT 0,       -- added later: sees only ids above this
     UNIQUE (thread_id, username)
 );
 CREATE INDEX IF NOT EXISTS ix_chat_members_user ON chat_members(username, left_at);
@@ -42,3 +43,12 @@ CREATE INDEX IF NOT EXISTS ix_chat_messages_sender ON chat_messages(sender, crea
 def ensure_schema(conn):
     conn.executescript(SCHEMA)
     conn.commit()
+    try:   # tables made before from_id existed
+        conn.execute("SELECT from_id FROM chat_members LIMIT 1").fetchall()
+    except Exception:
+        conn.rollback()
+        try:
+            conn.execute("ALTER TABLE chat_members ADD COLUMN from_id INTEGER NOT NULL DEFAULT 0")
+            conn.commit()
+        except Exception:
+            conn.rollback()

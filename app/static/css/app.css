@@ -2287,6 +2287,10 @@ html.in-call, html.in-call body { overflow: hidden; }
 /* ---------- Chat (Messages: app/chat, chat.js, chat-thread.js) ---------- */
 /* Same narrow-phone rule as the call button: messages stay in the user menu there. */
 @media (max-width: 440px) { .topbar:has(.navback) .chat-top { display: none; } }
+/* With messages added the call button no longer fits on phones (measured 389px at 360):
+   it goes first; calls stay in the user menu and the nav. */
+@media (max-width: 440px) { .topbar:has(.chat-top) .call-top { display: none; } }
+@media (max-width: 480px) { .topbar:has(.navback) .call-top { display: none; } }
 .badge-count[hidden] { display: none; }
 
 /* picker / share sheet extras (the sheet reuses the call picker .cp-* parts) */

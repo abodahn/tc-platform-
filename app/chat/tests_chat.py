@@ -173,6 +173,9 @@ def run():
     r = A.post("/chat/t/%d/send" % dm, json={"body": "  hello bob  "}, headers=H)
     m1 = r.get_json()["id"]
     chk("send returns the id", r.status_code == 200 and m1 > 0, r.get_json())
+    sm = r.get_json().get("message") or {}
+    chk("send returns the message itself (shown at once)", sm.get("id") == m1 and sm.get("mine") is True
+        and sm.get("body") == "hello bob", sm)
     chk("text trimmed, stored", q("SELECT body FROM chat_messages WHERE id=?", m1)[0]["body"] == "hello bob")
     for label, body, code in (("empty", "   ", 400), ("not text", 5, 400), ("4001 chars", "x" * 4001, 400)):
         rr = A.post("/chat/t/%d/send" % dm, json={"body": body}, headers=H)
@@ -184,6 +187,13 @@ def run():
     chk("ONE bell row for bob for this chat", len(bell) == 1 and bell[0]["is_read"] == 0, bell)
     chk("bell row links to the chat, push_claim set", bell and bell[0]["link"] == "/chat/t/%d" % dm
         and bell[0]["push_claim"] == "chat", bell)
+    chk("bell row never carries the message text; never sent to the alert channel",
+        bell and bell[0]["message"] == "New message" and "hello" not in (bell[0]["message"] or "")
+        and bell[0]["alerted"] == 1, bell)
+    from app.services import reports as _reports
+    rep_rows = _reports.run("notifications", {})["rows"]
+    chk("admin Notifications report leaves chat rows out", rep_rows is not None
+        and not [x for x in rep_rows if x["module"] == "chat"], [x["module"] for x in rep_rows][:5])
     chk("alice gets no bell row for her own message",
         not q("SELECT id FROM notifications WHERE module='chat' AND target_user='alice'"))
     if have_push:
@@ -202,9 +212,10 @@ def run():
     last = j["last_id"]
     j = B.get("/chat/t/%d/poll?after=%d&v=1" % (dm, last)).get_json()
     chk("poll(after=last) returns nothing new", j["messages"] == [] and j["last_id"] == last, j)
+    chk("poll carries my unread total (no extra /chat/unread call)", j.get("unread") == 0, j)
     chk("visible poll marks read", B.get("/chat/unread").get_json()["n"] == 0)
-    chk("reading clears bob's bell row",
-        q("SELECT is_read FROM notifications WHERE id=?", bell[0]["id"])[0]["is_read"] == 1)
+    chk("reading removes bob's bell row (no copy left behind)",
+        not q("SELECT id FROM notifications WHERE id=?", bell[0]["id"]))
     SENT.clear()
     A.post("/chat/t/%d/send" % dm, json={"body": "you are looking"}, headers=H)
     time.sleep(0.3)
@@ -215,7 +226,7 @@ def run():
     A.post("/chat/t/%d/send" % dm, json={"body": "one"}, headers=H)
     A.post("/chat/t/%d/send" % dm, json={"body": "two"}, headers=H)
     rows = q("SELECT * FROM notifications WHERE module='chat' AND target_user='bob' AND is_read=0")
-    chk("a burst keeps ONE unread bell row (newest text)", len(rows) == 1 and rows[0]["message"] == "two", rows)
+    chk("a burst keeps ONE unread bell row (no text)", len(rows) == 1 and rows[0]["message"] == "New message", rows)
     # 'you are looking' + one + two: no bell while he looked, but unread until his next visible poll
     chk("bob: 3 unread now", B.get("/chat/unread").get_json()["n"] == 3)
     B.get("/chat/t/%d" % dm)
@@ -242,6 +253,15 @@ def run():
     chk("poll reports the deletion", m1 in j["deleted"], j)
     j = B.get("/chat/t/%d/older?before=%d" % (dm, m1 + 1)).get_json()
     chk("a deleted message shows as deleted, no text", j["messages"][0]["deleted"] and j["messages"][0]["body"] == "", j)
+    chat._VIEWING.clear()
+    lone = A.post("/chat/t/%d/send" % dm, json={"body": "oops"}, headers=H).get_json()["id"]
+    bk = "chat:%d" % dm
+    chk("bob has a bell row for 'oops'", q("SELECT id FROM notifications WHERE module='chat' AND target_user='bob' "
+                                            "AND ext_key=?", bk))
+    A.post("/chat/t/%d/m/%d/delete" % (dm, lone), headers=H)
+    chk("deleting the only unread message removes bob's bell row",
+        B.get("/chat/unread").get_json()["n"] == 0
+        and not q("SELECT id FROM notifications WHERE module='chat' AND target_user='bob' AND ext_key=?", bk))
 
     print("\n--- 7. rate limit ---------------------------------------------------")
     edm = E.post("/chat/start", json={"to": ["dave"]}, headers=H).get_json()["id"]
@@ -274,6 +294,19 @@ def run():
     r = A.post("/chat/t/%d/add" % grp, json={"to": ["bob"]}, headers=H)
     chk("the creator can add him back", r.status_code == 200 and r.get_json()["added"] == ["bob"])
     chk("re-added: no backlog counted unread", B.get("/chat/unread").get_json()["n"] == 0)
+    seen = [m["body"] for m in B.get("/chat/t/%d/poll?after=0&v=0" % grp).get_json()["messages"]]
+    seen += [m["body"] for m in B.get("/chat/t/%d/older?before=999999" % grp).get_json()["messages"]]
+    seen += [m["body"] for m in B.get("/chat/t/%d/older" % grp).get_json()["messages"]]
+    chk("re-added: cannot read what was said while away (poll / older / page)",
+        "after bob left" not in seen and "group hello" not in seen and "added" in seen, seen)
+    chk("... nor in the page's first view", "after bob left" not in B.get("/chat/t/%d" % grp).get_data(as_text=True))
+    A.post("/chat/t/%d/send" % grp, json={"body": "welcome back"}, headers=H)
+    chk("... but reads what comes after", any(m["body"] == "welcome back" for m in
+                                              B.get("/chat/t/%d/poll?after=0&v=0" % grp).get_json()["messages"]))
+    t0 = time.time()
+    r = A.post("/chat/start", json={"to": ["u%05d" % i for i in range(5000)]}, headers=H)
+    chk("a huge 'to' list is refused at once (409)", r.status_code == 409 and time.time() - t0 < 2,
+        (r.status_code, time.time() - t0))
 
     print("\n--- 9. share --------------------------------------------------------")
     j = A.post("/chat/share/check", headers=H, json={"kind": "pr", "id": pr_id, "to": ["bob", "carol"]}).get_json()
@@ -300,6 +333,12 @@ def run():
     chk("bob got nothing", not q("SELECT id FROM chat_messages WHERE thread_id=? AND kind='share'", dm))
     j = A.post("/chat/share", headers=H, json={"kind": "pr", "id": pr_id, "to": ["bob"], "force": True}).get_json()
     chk("force: bob gets it anyway", j.get("sent") == ["Bob Test"], j)
+    j = C.post("/chat/share", headers=H, json={"kind": "pr", "id": pr_id, "to": ["g01", "g02"], "force": True}).get_json()
+    got = q("SELECT t.pair_key FROM chat_messages m JOIN chat_threads t ON t.id=m.thread_id "
+            "WHERE m.kind='share' AND m.sender='carol'")
+    chk("share to two people (one new direct chat each): both cards kept",
+        sorted(j.get("sent") or []) == ["G01 Test", "G02 Test"]
+        and sorted(x["pair_key"] for x in got) == ["carol|g01", "carol|g02"], (j, got))
     if have_push:
         wait_sent(1)
         chk("share push to bob: number + status, no title", SENT and "PR-CHAT-1" in SENT[-1][1]["body"]

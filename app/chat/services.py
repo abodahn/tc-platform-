@@ -52,6 +52,7 @@ _VIEWING = {}
 _TEXT = {
     "bell_title": {"en": "Message from %s", "ar": "رسالة من %s", "tr": "%s size mesaj gönderdi"},
     "shared": {"en": "Shared %s", "ar": "شارك %s", "tr": "Paylaştı: %s"},
+    "new_msg": {"en": "New message", "ar": "رسالة جديدة", "tr": "Yeni mesaj"},
 }
 
 
@@ -97,12 +98,13 @@ def _active_rows(conn, usernames):
 
 def _clean(conn, me, to, cap=GROUP_MAX - 1, allow_empty=False):
     """Distinct active usernames other than me, else ChatError."""
-    if not isinstance(to, list) or not all(isinstance(u, str) for u in to):
+    if not isinstance(to, list):
         raise ChatError("invalid")
-    names = []
-    for u in (x.strip() for x in to):
-        if u and u != me and u not in names:
-            names.append(u)
+    if len(to) > cap * 2:      # refuse a huge list before doing any work on it
+        raise ChatError("too_many", 409)
+    if not all(isinstance(u, str) for u in to):
+        raise ChatError("invalid")
+    names = [u for u in dict.fromkeys(x.strip() for x in to) if u and u != me]
     if not names and not allow_empty:
         raise ChatError("no_one")
     if len(names) > cap:
@@ -199,11 +201,11 @@ def add(conn, thread, user, to):
     now, last = utcnow(), thread["last_msg_id"] or 0
     for u in new:
         if u in rows:   # left earlier: back in
-            conn.execute("UPDATE chat_members SET left_at=NULL, joined_at=?, last_read_id=? "
-                         "WHERE thread_id=? AND username=?", (now, last, thread["id"], u))
-        else:
-            conn.execute("INSERT INTO chat_members (thread_id, username, joined_at, last_read_id) "
-                         "VALUES (?,?,?,?)", (thread["id"], u, now, last))
+            conn.execute("UPDATE chat_members SET left_at=NULL, joined_at=?, last_read_id=?, from_id=? "
+                         "WHERE thread_id=? AND username=?", (now, last, last, thread["id"], u))
+        else:   # from_id: someone added later reads only what is posted from now on
+            conn.execute("INSERT INTO chat_members (thread_id, username, joined_at, last_read_id, from_id) "
+                         "VALUES (?,?,?,?,?)", (thread["id"], u, now, last, last))
     names_ = _names(conn, new)
     _post(conn, thread["id"], me, "system", "added", ref=(None, None, ", ".join(names_[u] for u in new)))
     conn.commit()
@@ -227,11 +229,16 @@ def leave(conn, thread, user):
 def _post(conn, tid, sender, kind, body, ref=(None, None, None)):
     """Insert one message and move the thread's 'last message'. Caller commits."""
     now = utcnow()
+    # Lock the thread row BEFORE taking an id: on PostgreSQL a second sender then waits
+    # until this transaction commits, so ids in a thread become visible in order and
+    # poll(after=N) cannot skip one.
+    conn.execute("UPDATE chat_threads SET last_msg_at=? WHERE id=?", (now, tid))
     cur = conn.execute("INSERT INTO chat_messages (thread_id, sender, kind, body, ref_kind, ref_id, "
                        "ref_label, created_at) VALUES (?,?,?,?,?,?,?,?)",
                        (tid, sender, kind, body, ref[0], ref[1], ref[2], now))
     mid = cur.lastrowid
-    conn.execute("UPDATE chat_threads SET last_msg_id=?, last_msg_at=? WHERE id=?", (mid, now, tid))
+    conn.execute("UPDATE chat_threads SET last_msg_id=? WHERE id=? AND COALESCE(last_msg_id,0)<?",
+                 (mid, tid, mid))
     if kind != "system":   # my own message is read by me
         conn.execute("UPDATE chat_members SET last_read_id=? WHERE thread_id=? AND username=? "
                      "AND last_read_id<?", (mid, tid, sender, mid))
@@ -274,6 +281,10 @@ def delete(conn, thread, user, mid):
     if not row["deleted_at"]:
         conn.execute("UPDATE chat_messages SET deleted_at=?, body='', ref_kind=NULL, ref_id=NULL, "
                      "ref_label=NULL WHERE id=?", (utcnow(), mid))
+        for u in member_names(conn, thread["id"]):   # nothing unread left: no bell row either
+            if not conn.execute("SELECT COUNT(*) AS c " + _UNREAD + " AND m.thread_id=?",
+                                (u, u, thread["id"])).fetchone()["c"]:
+                _bell_clear(conn, u, thread["id"])
         conn.commit()
 
 
@@ -314,9 +325,15 @@ def _view(conn, rows, me):
     return out
 
 
+def _from_id(conn, tid, me):
+    r = conn.execute("SELECT from_id FROM chat_members WHERE thread_id=? AND username=?", (tid, me)).fetchone()
+    return (r["from_id"] or 0) if r else 0
+
+
 def page(conn, thread, me, before=None, limit=PAGE):
-    """The newest `limit` messages (below `before`), oldest first + whether more exist."""
-    sql, args = "SELECT * FROM chat_messages WHERE thread_id=?", [thread["id"]]
+    """The newest `limit` messages (below `before`, above my from_id), oldest first + whether more exist."""
+    sql = "SELECT * FROM chat_messages WHERE thread_id=? AND id>?"
+    args = [thread["id"], _from_id(conn, thread["id"], me)]
     if before:
         sql += " AND id<?"
         args.append(int(before))
@@ -332,6 +349,7 @@ def poll(conn, thread, member, after=0, visible=True):
     if visible:
         _VIEWING[(me, thread["id"])] = time.time()
         mark_read(conn, get_thread(conn, thread["id"]), member)
+    after = max(after, member.get("from_id") or 0)
     rows = conn.execute("SELECT * FROM chat_messages WHERE thread_id=? AND id>? ORDER BY id LIMIT %d"
                         % POLL_BATCH, (thread["id"], after)).fetchall()
     # shortcut: deletions reach open pages for 60 s (polls are <= 10 s apart); a page
@@ -341,7 +359,8 @@ def poll(conn, thread, member, after=0, visible=True):
         (thread["id"], after, _ago(60))).fetchall()]
     conn.commit()
     msgs = _view(conn, rows, me)
-    return {"messages": msgs, "deleted": gone, "last_id": msgs[-1]["id"] if msgs else after}
+    return {"messages": msgs, "deleted": gone, "last_id": msgs[-1]["id"] if msgs else after,
+            "unread": unread_total(conn, me)}
 
 
 # --------------------------------------------------------------------------
@@ -352,8 +371,9 @@ def _bell_key(tid):
 
 
 def _bell_clear(conn, username, tid):
-    conn.execute("UPDATE notifications SET is_read=1 WHERE module='chat' AND target_user=? AND ext_key=? "
-                 "AND is_read=0", (username, _bell_key(tid)))
+    # deleted, not marked read: chat rows must not pile up in the shared notifications table
+    conn.execute("DELETE FROM notifications WHERE module='chat' AND target_user=? AND ext_key=?",
+                 (username, _bell_key(tid)))
 
 
 def _notify(conn, thread, me, kind, body, ref_label):
@@ -370,16 +390,16 @@ def _notify(conn, thread, me, kind, body, ref_label):
     now, key, link = utcnow(), _bell_key(thread["id"]), "/chat/t/%d" % thread["id"]
     for u, lang in away:
         lang = _lang(lang)
-        msg = preview(kind, body, ref_label, lang)
-        if thread.get("title"):
-            msg = thread["title"] + ": " + msg
-        # one row per thread: the old unread one goes, the new one sits on top.
-        # push_claim set: the generic push dispatcher skips it (the chat push below covers it)
-        conn.execute("DELETE FROM notifications WHERE module='chat' AND target_user=? AND ext_key=? "
-                     "AND is_read=0", (u, key))
+        # Never the message text: notifications is a shared table (admin reports, alert
+        # channels), so the bell says only "New message" / "Shared PR-7 · Pending".
+        msg = preview("share", "", ref_label, lang) if kind == "share" else _TEXT["new_msg"][lang]
+        # one row per thread: the old one goes, the new one sits on top.
+        # push_claim set: the generic push dispatcher skips it (the chat push below covers it);
+        # alerted=1: never mailed / webhooked to the ops alert channel
+        conn.execute("DELETE FROM notifications WHERE module='chat' AND target_user=? AND ext_key=?", (u, key))
         conn.execute("INSERT INTO notifications (severity, module, title, message, target_user, link, "
-                     "created_at, ext_key, push_claim) VALUES (?,?,?,?,?,?,?,?,?)",
-                     ("info", "chat", _TEXT["bell_title"][lang] % who, msg[:300], u, link, now, key, "chat"))
+                     "created_at, ext_key, push_claim, alerted) VALUES (?,?,?,?,?,?,?,?,?,1)",
+                     ("info", "chat", _TEXT["bell_title"][lang] % who, msg, u, link, now, key, "chat"))
     return {"tid": thread["id"], "to": [u for u, _l in away], "sender": me,
             "title": thread.get("title"), "kind": kind, "body": body, "ref_label": ref_label}
 
@@ -437,7 +457,8 @@ def push_async(jobs):
 # inbox, unread, people, search
 # --------------------------------------------------------------------------
 _UNREAD = ("FROM chat_messages m JOIN chat_members cm ON cm.thread_id=m.thread_id AND cm.username=? "
-           "WHERE cm.left_at IS NULL AND m.id>cm.last_read_id AND m.sender<>? AND m.kind<>'system' "
+           "WHERE cm.left_at IS NULL AND m.id>cm.last_read_id AND m.id>COALESCE(cm.from_id,0) "
+           "AND m.sender<>? AND m.kind<>'system' "
            "AND m.deleted_at IS NULL")
 
 
@@ -604,12 +625,15 @@ def share(conn, user, kind, rid, to=None, threads=None, note=None, force=False):
     go = [t for t in targets if t["ok"] or force]
     _rate(conn, me, max(1, len(go)))
     label = ref_label(kind, rec)
-    jobs, sent, done = [], [], set()
+    # Resolve (or create) every thread BEFORE posting: direct() commits / rolls back on
+    # its own, which must never touch share cards already written in this transaction.
+    picked = {}
     for t in go:
         th = direct(conn, me, t["username"]) if "username" in t else get_thread(conn, t["thread_id"])
-        if th["id"] in done:      # a person and their direct chat both picked: once
-            continue
-        done.add(th["id"])
+        picked.setdefault(th["id"], (th, t))   # a person and their direct chat both picked: once
+    jobs, sent = [], []
+    for tid in sorted(picked):                 # one lock order: two shares cannot deadlock
+        th, t = picked[tid]
         _post(conn, th["id"], me, "share", note, (kind, rec["id"], label))
         jobs.append(_notify(conn, th, me, "share", note, label))
         sent.append(t["name"])

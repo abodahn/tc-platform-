@@ -109,29 +109,35 @@
   function toBottom() { log.scrollTop = log.scrollHeight; }
 
   /* ------------------------------------------------------------ polling */
-  var timer = 0, polling = false;
+  var timer = 0, polling = false, again = false;
   function schedule(ms) { clearTimeout(timer); timer = setTimeout(poll, ms); }
+  function merge(msgs) {   // add the ones not shown yet, keep id order; true when something was added
+    var have = {}, added = false;
+    list.forEach(function (m) { have[m.id] = true; });
+    msgs.forEach(function (m) { if (!have[m.id]) { list.push(m); have[m.id] = true; added = true; } });
+    if (added) list.sort(function (a, b) { return a.id - b.id; });
+    return added;
+  }
   function poll() {
-    if (polling) return;
-    polling = true;
+    if (polling) { again = true; return; }   // asked while one is in flight: run again right after it
+    polling = true; again = false;
     var visible = document.visibilityState === "visible";
     api("GET", BASE + "/poll?after=" + lastId + "&v=" + (visible ? 1 : 0)).then(function (j) {
       polling = false;
       if (j._status === 404) { C.toast(C.errText("not_found"), "error"); return; }   // left / removed: stop
       if (j.ok) {
-        var changed = false, stick = nearBottom();
-        var have = {};
+        var stick = nearBottom(), have = {};
+        var changed = merge(j.messages || []);
         list.forEach(function (m) { have[m.id] = m; });
-        (j.messages || []).forEach(function (m) { if (!have[m.id]) { list.push(m); changed = true; } });
         (j.deleted || []).forEach(function (id) {
           var m = have[id];
           if (m && !m.deleted) { m.deleted = true; m.body = ""; m.ref = null; changed = true; }
         });
         if (j.last_id > lastId) lastId = j.last_id;
         if (changed) { render(); if (stick) toBottom(); }
-        if (visible) C.refresh();
+        if (typeof j.unread === "number") C.paintBadge(j.unread);
       }
-      schedule(document.visibilityState === "visible" ? 2000 : 10000);
+      schedule(again ? 0 : document.visibilityState === "visible" ? 2000 : 10000);
     });
   }
   document.addEventListener("visibilitychange", function () {
@@ -152,8 +158,10 @@
         C.toast(C.errText(j.error), "error");
         return;
       }
+      // show it now; lastId stays, so the next poll still brings anything older from others
+      if (j.message && merge([j.message])) render();
+      toBottom();
       schedule(0);
-      setTimeout(toBottom, 300);
     });
   }
   function remove(m) {
@@ -164,10 +172,22 @@
       render();
     });
   }
-  function grow() {
+  function grow() {   // a taller composer shrinks the log: keep the newest line in view
+    var stick = nearBottom();
     input.style.height = "auto";
     input.style.height = Math.min(input.scrollHeight, 160) + "px";
+    if (stick) toBottom();
   }
+  // The on-screen keyboard shrinks only the visual viewport (100dvh ignores it): fit the
+  // thread to what is visible so the header and the newest message stay on screen.
+  var vv = window.visualViewport, bar = document.querySelector(".topbar");
+  function fit() {
+    var stick = nearBottom();
+    root.style.height = Math.max(240, vv.height - (bar ? bar.offsetHeight : 0)) + "px";
+    window.scrollTo(0, 0);
+    if (stick) toBottom();
+  }
+  if (vv && !desktop) vv.addEventListener("resize", fit);
   form.addEventListener("submit", function (e) { e.preventDefault(); send(); input.focus(); });
   input.addEventListener("input", grow);
   input.addEventListener("keydown", function (e) {

@@ -589,7 +589,9 @@
         const title = n.title || "TC Platform", href = own ? n.link : hrefFor(n.module);
         // tag = the Web Push one for this row (push.py payload_for): the two replace
         // each other instead of stacking. Via the service worker: phones refuse new Notification().
-        const opts = { body: n.message || "", tag: "tc-n-" + n.id, icon: "/static/img/icon-192.png",
+        // a chat row shares the chat Web Push tag (tc-chat-<thread>), so the two do not stack
+        const chatTid = n.module === "chat" && own ? (n.link.match(/^\/chat\/t\/(\d+)$/) || [])[1] : null;
+        const opts = { body: n.message || "", tag: chatTid ? "tc-chat-" + chatTid : "tc-n-" + n.id, icon: "/static/img/icon-192.png",
                        requireInteraction: n.severity === "critical", data: { url: href } };
         const plain = () => {
           try {
@@ -607,6 +609,11 @@
         .then(() => { window.location.href = href; }, () => { window.location.href = href; });
     }
 
+    // the row's own same-origin link first (chat rows: /chat/t/<id>), else the module page
+    function linkOf(n) {
+      return (typeof n.link === "string" && /^\/(?!\/)/.test(n.link) && n.link.indexOf("\\") < 0) ? n.link : hrefFor(n.module);
+    }
+
     // ---- rich slide-in popup ----
     function popup(n) {
       let wrap = document.querySelector(".npops");
@@ -618,7 +625,7 @@
         '<button class="npop-x" type="button" aria-label="close">&times;</button>';
       el.querySelector(".npop-title").textContent = n.title || "Notification";
       el.querySelector(".npop-msg").textContent = n.message || "";
-      el.addEventListener("click", (e) => { if (e.target.closest(".npop-x")) { el.classList.remove("show"); setTimeout(() => el.remove(), 300); return; } markAndGo(n.id, hrefFor(n.module)); });
+      el.addEventListener("click", (e) => { if (e.target.closest(".npop-x")) { el.classList.remove("show"); setTimeout(() => el.remove(), 300); return; } markAndGo(n.id, linkOf(n)); });
       wrap.appendChild(el);
       requestAnimationFrame(() => el.classList.add("show"));
       setTimeout(() => { el.classList.remove("show"); setTimeout(() => el.remove(), 350); }, n.severity === "critical" ? 9000 : 6000);
@@ -629,7 +636,7 @@
       const empty = listBox.querySelector(".empty"); if (empty) empty.remove();
       const a = document.createElement("a");
       a.className = "notif sev-" + n.severity;
-      a.setAttribute("href", hrefFor(n.module));
+      a.setAttribute("href", linkOf(n));
       a.setAttribute("data-nid", n.id);
       a.innerHTML = '<div class="nicon"><svg class="ico" style="width:17px;height:17px"><use href="#i-' + iconOf(n.severity) + '"></use></svg></div>' +
         '<div><div class="ntitle"></div><div class="nmsg"></div><div class="ntime"></div></div>' +

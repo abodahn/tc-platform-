@@ -137,10 +137,12 @@ def send(tid):
     try:
         t, _m = chat.thread_for_member(conn, tid, _me())
         mid, job = chat.send(conn, t, current_user(), _body().get("body"))
+        # the new message itself, so the sender's page shows it at once (no wait for a poll)
+        msg = chat._view(conn, conn.execute("SELECT * FROM chat_messages WHERE id=?", (mid,)).fetchall(), _me())
     finally:
         conn.close()
     chat.push_async([job])
-    return jsonify(ok=True, id=mid)
+    return jsonify(ok=True, id=mid, message=msg[0] if msg else None)
 
 
 @bp.route("/t/<int:tid>/m/<int:mid>/delete", methods=["POST"])
