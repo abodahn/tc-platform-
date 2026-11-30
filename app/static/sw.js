@@ -51,7 +51,17 @@ self.addEventListener("push", (e) => {
     data: { url: tcSameOriginPath(d.url) },
   };
   if (d.tag) { opts.tag = d.tag; opts.renotify = true; }   // a replaced summary/test still alerts
-  const jobs = [self.registration.showNotification(d.title || "TC Platform", opts)];
+  const jobs = [];
+  if (d.kind === "call") {
+    // an incoming call: keep it on screen and buzz like a phone; an open page rings at once
+    opts.requireInteraction = true;
+    opts.renotify = true;
+    opts.vibrate = [300, 150, 300, 150, 300];
+    if (!opts.tag) opts.tag = "tc-call";
+    jobs.push(self.clients.matchAll({ type: "window", includeUncontrolled: true })
+      .then((list) => list.forEach((c) => c.postMessage({ type: "tc-call", url: opts.data.url }))));
+  }
+  jobs.push(self.registration.showNotification(d.title || "TC Platform", opts));
   // unread count on the app icon, where the platform supports it (iOS home screen,
   // installed desktop apps); Android launchers show their own dot for the notification
   if (typeof d.badge === "number" && self.navigator.setAppBadge) {

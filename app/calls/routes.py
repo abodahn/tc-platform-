@@ -185,3 +185,66 @@ def people():
         return jsonify(ok=True, people=calls.people(conn, current_user(), request.args.get("q")))
     finally:
         conn.close()
+
+
+# ---------------------------------------------------------------- template helpers
+# The "Call ..." buttons on other pages (PR detail, maintenance ticket) ask these
+# who can be called: an active user who is not me. Silent (None / []) when calls
+# are off, nobody signed in, or the value names nobody for sure.
+def _me():
+    try:
+        return (current_user() or {}).get("username")
+    except Exception:
+        return None
+
+
+@bp.app_template_global()
+def call_target(value=None, user_id=None):
+    """{'username', 'name'} for a user id, a username, or a full name that only one
+    active user has (ticket fields hold names, not usernames)."""
+    me = _me()
+    if not me or not calls.enabled() or not (value or user_id):
+        return None
+    conn = get_db()
+    try:
+        rows = []
+        if user_id:
+            rows = conn.execute("SELECT username, full_name FROM users WHERE id=? AND is_active=1",
+                                (user_id,)).fetchall()
+        v = str(value or "").strip()
+        if not rows and v:
+            rows = conn.execute("SELECT username, full_name FROM users WHERE username=? AND is_active=1",
+                                (v,)).fetchall()
+            if not rows:
+                rows = conn.execute("SELECT username, full_name FROM users WHERE full_name=? AND "
+                                    "is_active=1 LIMIT 2", (v,)).fetchall()
+    finally:
+        conn.close()
+    if len(rows) != 1 or rows[0]["username"] == me:
+        return None
+    return {"username": rows[0]["username"], "name": rows[0]["full_name"] or rows[0]["username"]}
+
+
+@bp.app_template_global()
+def call_pr_targets(pr, limit=8):
+    """Who a purchase request is waiting for (the people who may sign the current
+    rung, or the requester when it is with them), as [{'username', 'name'}]."""
+    me = _me()
+    if not me or not calls.enabled() or not pr:
+        return []
+    try:
+        from app.approvals import services as asvc
+        users = (asvc.waiting_on([pr]).get(pr["id"]) or {}).get("users") or []
+    except Exception:
+        return []
+    users = [u for u in users if u and u != me][:limit]
+    if not users:
+        return []
+    conn = get_db()
+    try:
+        rows = conn.execute("SELECT username, full_name FROM users WHERE is_active=1 AND username IN (%s) "
+                            "ORDER BY full_name, username" % ",".join("?" * len(users)),
+                            tuple(users)).fetchall()
+    finally:
+        conn.close()
+    return [{"username": r["username"], "name": r["full_name"] or r["username"]} for r in rows]

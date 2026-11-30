@@ -1,13 +1,109 @@
 {% extends "base.html" %}
-{% block title %}Call{% endblock %}
+{% block title %}{{ 'Video call' if room.mode == 'video' else 'Voice call' }}{% endblock %}
 {% block content %}
-{# Minimal backend stub — the frontend lane finishes this page.
-   Vars: room {code, status, mode, created_by, started_at, ended_at,
-   context {kind, ref, label}, members [{username, name, state, online}]},
-   me (call_members row: username, state, ...), max_people. #}
-<div id="call-room" data-code="{{ room.code }}" data-mode="{{ room.mode }}"
-     data-me="{{ me.username }}" data-max="{{ max_people }}">
-  <h1>{{ room.context.label or '' }}</h1>
-  <ul>{% for m in room.members %}<li>{{ m.name }} · {{ m.state }}</li>{% endfor %}</ul>
-</div>
+{#- The call room: a dark full-screen surface over the app (WebRTC mesh, max
+    {{ max_people }} people). calls-room.js drives it; this markup is the shell
+    and the no-JavaScript fallback. Vars: room (RoomView), me (my call_members
+    row), max_people. -#}
+{% set others = room.members|rejectattr('username', 'equalto', me.username)|list %}
+{% set my_name = cu.full_name or cu.username %}
+<section class="call-room" id="callRoom" data-code="{{ room.code }}" data-mode="{{ room.mode }}"
+         data-me="{{ me.username }}" data-me-name="{{ my_name }}" data-my-state="{{ me.state }}"
+         data-max="{{ max_people }}" aria-labelledby="crTitle">
+  <script type="application/json" id="callRoomData">{{ room|tojson }}</script>
+
+  <header class="cr-head">
+    <a class="cr-back" href="{{ url_for('calls.history') }}" id="crBack" hidden>
+      <svg class="ico" aria-hidden="true"><use href="#i-chevrons-left"></use></svg>
+      <span class="sr-only" data-i18n="calls.back">Back to calls</span>
+    </a>
+    <div class="cr-title">
+      <h1 id="crTitle">{{ others|map(attribute='name')|join(', ') }}</h1>
+      <p class="cr-sub">
+        <span class="cr-mode">
+          <svg class="ico" aria-hidden="true"><use href="#i-{{ 'video' if room.mode == 'video' else 'phone' }}"></use></svg>
+          <span data-i18n="calls.{{ 'video_call' if room.mode == 'video' else 'voice_call' }}">{{ 'Video call' if room.mode == 'video' else 'Voice call' }}</span>
+        </span>
+        <span class="cr-dot" aria-hidden="true"></span>
+        <span id="crStatus" role="status" aria-live="polite" data-i18n="calls.status.starting">Starting…</span>
+        <bdi class="cr-timer" id="crTimer" hidden>0:00</bdi>
+      </p>
+      {% if room.context.label %}
+      <p class="cr-ctx"><svg class="ico" aria-hidden="true"><use href="#i-report"></use></svg><span>{{ room.context.label }}</span></p>
+      {% endif %}
+    </div>
+  </header>
+
+  <div class="cr-stage" id="crStage">
+    <div class="cr-grid" id="crGrid" data-n="0"></div>
+    <p class="cr-alone" id="crAlone" hidden data-i18n="calls.waiting">Waiting for the others…</p>
+    <div class="cr-self" id="crSelf" data-corner="{{ 'bl' if cu.lang_pref == 'ar' else 'br' }}"
+         role="img" aria-label="{{ my_name }}">
+      <video id="crSelfVideo" muted autoplay playsinline></video>
+      <span class="cr-av cr-self-av" aria-hidden="true">{{ my_name[:1]|upper }}</span>
+      <span class="cr-badge cr-self-mute" hidden><svg class="ico" aria-hidden="true"><use href="#i-mic-off"></use></svg></span>
+    </div>
+    <div class="cr-notice" id="crNotice" role="alert" hidden></div>
+    <button type="button" class="cr-sound" id="crSound" hidden>
+      <svg class="ico" aria-hidden="true"><use href="#i-phone"></use></svg>
+      <span data-i18n="calls.tap_sound">Tap to hear the call</span>
+    </button>
+  </div>
+
+  <div class="cr-bar" id="crBar" role="toolbar" aria-label="Call controls" data-i18n-title="calls.controls">
+    <button type="button" class="cr-btn" id="crMic" aria-pressed="false" disabled>
+      <span class="cr-ic"><svg class="ico" aria-hidden="true"><use href="#i-mic"></use></svg></span>
+      <span class="cr-lbl" data-i18n="calls.mute">Mute</span>
+    </button>
+    {% if room.mode == 'video' %}
+    <button type="button" class="cr-btn" id="crCam" aria-pressed="false" disabled>
+      <span class="cr-ic"><svg class="ico" aria-hidden="true"><use href="#i-video"></use></svg></span>
+      <span class="cr-lbl" data-i18n="calls.cam_off">Camera off</span>
+    </button>
+    <button type="button" class="cr-btn" id="crFlip" hidden>
+      <span class="cr-ic"><svg class="ico" aria-hidden="true"><use href="#i-cam-flip"></use></svg></span>
+      <span class="cr-lbl" data-i18n="calls.flip">Flip camera</span>
+    </button>
+    <button type="button" class="cr-btn" id="crShare" aria-pressed="false" hidden>
+      <span class="cr-ic"><svg class="ico" aria-hidden="true"><use href="#i-screen-share"></use></svg></span>
+      <span class="cr-lbl" data-i18n="calls.share">Share screen</span>
+    </button>
+    {% endif %}
+    <button type="button" class="cr-btn" id="crAdd" disabled>
+      <span class="cr-ic"><svg class="ico" aria-hidden="true"><use href="#i-user-plus"></use></svg></span>
+      <span class="cr-lbl" data-i18n="calls.add_short">Add</span>
+    </button>
+    <button type="button" class="cr-btn cr-hang" id="crHang">
+      <span class="cr-ic"><svg class="ico" aria-hidden="true"><use href="#i-phone-off"></use></svg></span>
+      <span class="cr-lbl" data-i18n="calls.hang_up">Hang up</span>
+    </button>
+  </div>
+
+  {#- Full-screen states: ended / unsupported / not in the call. -#}
+  <div class="cr-over" id="crOver" hidden>
+    <div class="cr-over-box">
+      <span class="cr-over-ico" aria-hidden="true"><svg class="ico"><use href="#i-phone-off"></use></svg></span>
+      <h2 id="crOverT"></h2>
+      <p id="crOverP"></p>
+      <div class="cr-over-acts" id="crOverActs"></div>
+    </div>
+  </div>
+
+  <noscript><p class="cr-notice" data-i18n="calls.need_js">Calls need JavaScript turned on.</p></noscript>
+
+  <template id="crTileTpl">
+    <div class="cr-tile" data-state="ringing">
+      <video autoplay playsinline></video>
+      <span class="cr-av" aria-hidden="true"></span>
+      <div class="cr-tile-foot">
+        <span class="cr-badge cr-tile-mute" hidden><svg class="ico" aria-hidden="true"><use href="#i-mic-off"></use></svg></span>
+        <b class="cr-name"></b>
+        <span class="cr-net"></span>
+      </div>
+    </div>
+  </template>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/calls-room.js') }}"></script>
 {% endblock %}
