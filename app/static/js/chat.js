@@ -4,8 +4,11 @@
 
    [data-chat-new]                    opens the picker; one person -> direct chat,
                                       several -> a group (optional name).
-   [data-chat-share]                  opens the Share sheet for data-share-kind /
-                                      data-share-id (label: data-share-label).
+   [data-chat-share]                  opens a small menu: send in chat (the Share
+                                      sheet for data-share-kind / data-share-id,
+                                      label: data-share-label), share outside (the
+                                      phone's own share sheet: WhatsApp, email...) and
+                                      copy the page link.
    window.tcChat.pick({add: fn})      the picker in "add people" mode (thread page).
 
    Unread: GET /chat/unread every 20 s while the tab is visible, at once when it
@@ -321,16 +324,90 @@
     if (window.matchMedia("(min-width: 768px)").matches) pk.inp.focus();
   }
 
+  /* ------------------------------------------------------------ share menu */
+  // The button sits on the record's own page, so that page (no query / hash) is the link.
+  // Whoever opens it still has to sign in and pass the record's own access check.
+  var sm = null;
+  function shareLink() { return location.origin + location.pathname; }
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+    return new Promise(function (ok, no) {   // plain-http LAN (beta): the old way
+      var ta = el("textarea"); ta.value = text; ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+      document.body.appendChild(ta); ta.select();
+      var done = false; try { done = document.execCommand("copy"); } catch (e) {}
+      ta.remove(); if (done) ok(); else no(new Error("copy"));
+    });
+  }
+  function copyLink() {
+    copyText(shareLink()).then(function () { toast(tt("chat.link_copied", "Link copied."), "success"); },
+                               function () { toast(tt("chat.copy_failed", "Could not copy the link."), "error"); });
+  }
+  function closeShare(back) {
+    if (!sm || sm.m.hidden) return;
+    sm.m.hidden = true; sm.btn.setAttribute("aria-expanded", "false");
+    if (back) sm.btn.focus();
+  }
+  function shareMenu(b) {
+    if (!sm) {
+      var m = el("div", "chat-share-menu"); m.setAttribute("role", "menu"); m.hidden = true;
+      var item = function (key, fallback, ic, act) {
+        var x = el("button", "", null); x.type = "button"; x.setAttribute("role", "menuitem"); x.setAttribute("data-act", act);
+        x.appendChild(icon(ic)); x.appendChild(tx("span", "", key, fallback)); m.appendChild(x); return x;
+      };
+      item("chat.share_in_chat", "Send in chat", "chat", "chat");
+      var out = item("chat.share_out", "Share outside (WhatsApp, email…)", "share", "out");
+      item("chat.copy_link", "Copy link", "link", "copy");
+      sm = { m: m, btn: null, out: out };
+      m.addEventListener("click", function (e) {
+        var x = e.target.closest("[data-act]"); if (!x) return;
+        var btn = sm.btn, act = x.getAttribute("data-act"), label = btn.getAttribute("data-share-label") || document.title;
+        closeShare(false);
+        if (act === "chat") {
+          pick({ share: { kind: btn.getAttribute("data-share-kind"), id: Number(btn.getAttribute("data-share-id")),
+                          label: btn.getAttribute("data-share-label") || "" } });
+        } else if (act === "out") {
+          navigator.share({ title: label, text: label, url: shareLink() }).catch(function (err) {
+            if (!err || err.name !== "AbortError") copyLink();   // AbortError: they closed the sheet
+          });
+        } else {
+          copyLink();
+        }
+      });
+      m.addEventListener("keydown", function (e) {
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+        var items = [].slice.call(m.querySelectorAll("button:not([hidden])")), i = items.indexOf(document.activeElement);
+        e.preventDefault(); items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
+      });
+      document.body.appendChild(m);
+      document.addEventListener("click", function (e) {
+        if (sm.m.hidden || sm.m.contains(e.target)) return;
+        if (e.target.closest && e.target.closest("[data-chat-share]") === sm.btn) return;
+        closeShare(false);
+      });
+      document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeShare(true); });
+      window.addEventListener("resize", function () { closeShare(false); });
+      window.addEventListener("scroll", function (e) { if (!sm.m.contains(e.target)) closeShare(false); }, true);
+    }
+    if (!sm.m.hidden && sm.btn === b) { closeShare(false); return; }
+    if (sm.btn && sm.btn !== b) sm.btn.setAttribute("aria-expanded", "false");
+    sm.btn = b; b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "true");
+    sm.out.hidden = !navigator.share;   // desktops without a share sheet: Copy link covers it
+    var mm = sm.m; mm.hidden = false;
+    // fixed, under the button (above it when there is no room), kept inside the screen
+    var r = b.getBoundingClientRect(), w = mm.offsetWidth, h = mm.offsetHeight, vw = document.documentElement.clientWidth;
+    var left = document.documentElement.dir === "rtl" ? r.right - w : r.left;
+    mm.style.left = Math.max(8, Math.min(left, vw - w - 8)) + "px";
+    mm.style.top = (r.bottom + 6 + h > innerHeight && r.top - 6 - h > 0 ? r.top - 6 - h : r.bottom + 6) + "px";
+    var first = mm.querySelector("button:not([hidden])"); if (first) first.focus({ preventScroll: true });
+  }
+
   document.addEventListener("click", function (e) {
     var b = e.target.closest && e.target.closest("[data-chat-new],[data-chat-share]");
     if (!b) return;
     e.preventDefault();
-    if (b.hasAttribute("data-chat-share")) {
-      pick({ share: { kind: b.getAttribute("data-share-kind"), id: Number(b.getAttribute("data-share-id")),
-                      label: b.getAttribute("data-share-label") || "" } });
-    } else {
-      pick({});
-    }
+    if (b.hasAttribute("data-chat-share")) shareMenu(b);
+    else pick({});
   });
 
   function boot() { initInbox(); setTimeout(checkUnread, 600); }
