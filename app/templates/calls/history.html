@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Calls{% endblock %}
+{% block content %}
+{# Minimal backend stub — the frontend lane finishes this page.
+   Vars: missed (list), calls (list). Each row: code, mode, status, my_state,
+   incoming, with [{username, name}], context_kind/ref/label, created_at, seconds. #}
+<h1 data-i18n="calls.title">Calls</h1>
+{% if missed %}
+<h2 data-i18n="calls.missed">Missed calls</h2>
+<ul>{% for c in missed %}<li>{{ c.with|map(attribute='name')|join(', ') }} · {{ c.created_at|lt }}</li>{% endfor %}</ul>
+{% endif %}
+<ul>{% for c in calls %}<li>{{ c.with|map(attribute='name')|join(', ') }} · {{ c.mode }} · {{ c.my_state }} · {{ c.created_at|lt }}</li>{% endfor %}</ul>
+{% endblock %}

@@ -1373,6 +1373,12 @@ def init_db():
             _push_schema(conn)
         except Exception:
             conn.rollback()
+        # In-app calls — call_rooms, call_members, call_signals
+        try:
+            from app.calls.schema import ensure_schema as _calls_schema
+            _calls_schema(conn)
+        except Exception:
+            conn.rollback()
         # Fingerprint sign-in — passkey_credentials
         try:
             from app.services.passkey import ensure_schema as _passkey_schema

@@ -172,6 +172,10 @@ def inject_globals():
         from app.maintenance.preorders import can_review as _pp_review
         if not _pp_review(user):   # nav perm is maint_approve; the page also needs maint_manage
             _hide += ("maint_preorders",)
+        from app.calls.services import enabled as _calls_on
+        calls_on = _calls_on()
+        if not calls_on:
+            _hide += ("calls",)
         from app import proc_scope
         _only = proc_scope.NAV_KEYS if proc_scope.is_procurement_only(user) else None
         for section in NAV:
@@ -198,6 +202,8 @@ def inject_globals():
         "app_name": "TC Platform",
         "app_subtitle": "Unified Digital Operations, IT, AI & Business Control Center",
         "brand_logo": _brand_logo_file(),
+        # base.html: phone button + calls.js only when on and signed in
+        "calls_on": bool(user) and calls_on,
     }
 
 
@@ -1365,7 +1371,7 @@ def my_work():
             "my_prs": [], "my_wait": {}, "my_track": {}, "my_prs_action": [], "my_tickets": [], "my_pm": [], "alerts": [],
             "cmp_caps": [], "cmp_expiring": [], "late_milestones": [],
             "recv_queue": [], "store_issue": [], "po_queue": [],
-            "stuck_postings": [], "pay_queue": [], "rev_queue": []}
+            "stuck_postings": [], "pay_queue": [], "rev_queue": [], "missed_calls": []}
 
     if user_has_permission(user, "wh_approve"):
         try:
@@ -1583,6 +1589,16 @@ def my_work():
                      + len(data["rev_queue"])
                      + (1 if data.get("preorders_n") else 0)
                      + len(data.get("agr_queue") or []))
+    from app.calls import services as _calls
+    if _calls.enabled():
+        try:
+            conn = get_db()
+            try:
+                data["missed_calls"] = _calls.missed_for(conn, user["username"])
+            finally:
+                conn.close()
+        except Exception:
+            pass
     return render_template("my_work.html", user=user, total_actions=total_actions,
                            active="my_work", today=_date.today().isoformat(),
                            leave=_leave_state(user), **data)

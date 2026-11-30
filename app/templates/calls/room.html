@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Call{% endblock %}
+{% block content %}
+{# Minimal backend stub — the frontend lane finishes this page.
+   Vars: room {code, status, mode, created_by, started_at, ended_at,
+   context {kind, ref, label}, members [{username, name, state, online}]},
+   me (call_members row: username, state, ...), max_people. #}
+<div id="call-room" data-code="{{ room.code }}" data-mode="{{ room.mode }}"
+     data-me="{{ me.username }}" data-max="{{ max_people }}">
+  <h1>{{ room.context.label or '' }}</h1>
+  <ul>{% for m in room.members %}<li>{{ m.name }} · {{ m.state }}</li>{% endfor %}</ul>
+</div>
+{% endblock %}

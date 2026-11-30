@@ -1,0 +1,332 @@
+"""In-app calls: rooms, membership, signalling, ringing.
+
+    PYTHONIOENCODING=utf-8 python -m app.calls.tests_calls
+
+Throwaway SQLite DB + Flask test client; the Web Push send is mocked (nothing
+leaves this machine). Proves: login + CSRF on every route; start validation and
+the 4-person cap (re-invite within the cap); non-members get 404 everywhere;
+signals only to members, kind whitelist, 64 KB cap; poll(after) isolation
+between users and ack-deletion; join starts the call; ring list; the missed
+sweep writes exactly one bell row (visible to a procurement-only reader); the
+room ends when everyone leaves or goes offline and leftover invites become
+missed; ICE servers with/without TURN env; people search excludes self and
+inactive; the ring push carries kind 'call'; TC_CALLS=0 hides the nav and 404s.
+"""
+import json
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+OK = [True]
+
+
+def chk(label, cond, extra=""):
+    OK[0] &= bool(cond)
+    print(("  PASS  " if cond else "  FAIL  ") + label
+          + ((" | " + str(extra)) if extra else ""))
+
+
+SENT = []
+
+
+def fake_webpush(subscription_info, data=None, **kw):
+    SENT.append((subscription_info["endpoint"], json.loads(data)))
+    return type("R", (), {"status_code": 201})()
+
+
+def run():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    os.environ.setdefault("TC_ENV", "development")
+    os.environ.pop("DATABASE_URL", None)
+    os.environ.pop("TC_CALLS", None)
+    for k in ("TC_TURN_URLS", "TC_TURN_USERNAME", "TC_TURN_CREDENTIAL"):
+        os.environ.pop(k, None)
+    os.environ["TC_AUTO_TICKET_ENABLED"] = "false"
+    import config
+    config.Config.DB_PATH = os.path.join(tempfile.mkdtemp(prefix="calls_"), "c.db")
+    try:
+        import pywebpush
+        pywebpush.webpush = fake_webpush
+        have_push = True
+    except Exception:
+        have_push = False
+    from app import create_app
+    from app.db import get_db, utcnow
+    from app.calls import services as calls
+    calls.SWEEP_EVERY = 0
+
+    app = create_app()
+    app.testing = True
+
+    conn = get_db()
+    for name, active in (("alice", 1), ("bob", 1), ("carol", 1), ("dave", 1), ("erin", 1),
+                         ("frank", 1), ("zed", 0)):
+        conn.execute("INSERT INTO users (username, password_hash, full_name, role, lang_pref, "
+                     "created_at, is_active) VALUES (?,?,?,?,?,?,?)",
+                     (name, "x", name.title() + " Test", "normal_user", "en", utcnow(), active))
+    conn.execute("INSERT INTO push_subscriptions (username, endpoint, p256dh, auth, created_at, "
+                 "fail_count, since_id) VALUES (?,?,?,?,?,0,0)",
+                 ("bob", "https://push.example.test/bob", "B" * 87, "A" * 22, utcnow()))
+    conn.commit()
+    ids = {r["username"]: r["id"] for r in conn.execute("SELECT id, username FROM users")}
+    conn.close()
+
+    def client_for(username):
+        c = app.test_client()
+        with c.session_transaction() as s:
+            if username:
+                s["uid"] = ids[username]
+                s["ep"] = 0
+            s["_csrf_token"] = "tok"
+        return c
+
+    H = {"X-CSRF-Token": "tok"}
+
+    def q(sql, *p):
+        c = get_db()
+        try:
+            return [dict(r) for r in c.execute(sql, p).fetchall()]
+        finally:
+            c.close()
+
+    def x(sql, *p):
+        c = get_db()
+        try:
+            c.execute(sql, p)
+            c.commit()
+        finally:
+            c.close()
+
+    def state(code, user):
+        return q("SELECT m.state FROM call_members m JOIN call_rooms r ON r.id=m.room_id "
+                 "WHERE r.code=? AND m.username=?", code, user)[0]["state"]
+
+    A, B, C, D, E, F = (client_for(u) for u in ("alice", "bob", "carol", "dave", "erin", "frank"))
+
+    print("\n--- 1. login + CSRF ------------------------------------------------")
+    anon = client_for(None)
+    chk("GET /calls needs a login", anon.get("/calls").status_code == 302)
+    chk("GET /calls/ring needs a login", anon.get("/calls/ring").status_code == 302)
+    chk("POST /calls/start without CSRF -> 400",
+        A.post("/calls/start", json={"to": ["bob"], "mode": "video"}).status_code == 400)
+
+    print("\n--- 2. start -------------------------------------------------------")
+    for label, body, code in (("empty list", {"to": []}, 400), ("self only", {"to": ["alice"]}, 400),
+                              ("not a list", {"to": "bob"}, 400),
+                              ("4 callees (5 people)", {"to": ["bob", "carol", "dave", "erin"]}, 409),
+                              ("inactive user", {"to": ["zed"]}, 400),
+                              ("unknown user", {"to": ["nobody"]}, 400),
+                              ("bad mode", {"to": ["bob"], "mode": "fax"}, 400)):
+        r = A.post("/calls/start", json=body, headers=H)
+        chk("start refuses " + label, r.status_code == code, (r.status_code, r.get_json()))
+    SENT.clear()
+    r = A.post("/calls/start", headers=H, json={
+        "to": ["bob"], "mode": "video", "context_kind": "pr", "context_ref": "PR-7",
+        "context_label": "Purchase request PR-7"})
+    j = r.get_json()
+    chk("start returns code + url", r.status_code == 200 and j["url"] == "/calls/r/" + j["code"], j)
+    code = j["code"]
+    room = q("SELECT * FROM call_rooms WHERE code=?", code)[0]
+    chk("room is ringing with its context", room["status"] == "ringing"
+        and room["context_ref"] == "PR-7" and room["mode"] == "video")
+    chk("caller joined, callee invited", state(code, "alice") == "joined" and state(code, "bob") == "invited")
+    if have_push:
+        for _ in range(50):
+            if SENT:
+                break
+            time.sleep(0.05)
+        p = SENT[0][1] if SENT else {}
+        chk("ring push sent to the callee's device with kind 'call'",
+            SENT and SENT[0][0].endswith("/bob") and p.get("kind") == "call"
+            and p.get("url") == "/calls/r/" + code and p.get("tag") == "tc-call-" + code, SENT)
+    else:
+        print("  SKIP  pywebpush not installed: ring push not exercised")
+
+    print("\n--- 3. membership --------------------------------------------------")
+    chk("non-member: room page 404", C.get("/calls/r/" + code).status_code == 404)
+    chk("non-member: poll 404", C.get("/calls/r/%s/poll" % code).status_code == 404)
+    chk("non-member: join 404", C.post("/calls/r/%s/join" % code, headers=H).status_code == 404)
+    chk("non-member: signal 404", C.post("/calls/r/%s/signal" % code, headers=H,
+                                         json={"to": "bob", "kind": "offer", "payload": "x"}).status_code == 404)
+    chk("non-member: invite 404", C.post("/calls/r/%s/invite" % code, headers=H,
+                                         json={"to": ["dave"]}).status_code == 404)
+    chk("unknown code 404", A.get("/calls/r/nope").status_code == 404)
+    chk("member: room page 200", B.get("/calls/r/" + code).status_code == 200)
+
+    print("\n--- 4. ring list ---------------------------------------------------")
+    rb = B.get("/calls/ring").get_json()["calls"]
+    chk("callee sees the ring with caller name + context",
+        len(rb) == 1 and rb[0]["code"] == code and rb[0]["from_name"] == "Alice Test"
+        and rb[0]["mode"] == "video" and rb[0]["context"]["ref"] == "PR-7", rb)
+    chk("caller has no ring", A.get("/calls/ring").get_json()["calls"] == [])
+    chk("outsider has no ring", C.get("/calls/ring").get_json()["calls"] == [])
+
+    print("\n--- 5. signalling --------------------------------------------------")
+    sig = "/calls/r/%s/signal" % code
+    r = A.post(sig, headers=H, json={"to": "bob", "kind": "offer", "payload": {"sdp": "v=0"}})
+    chk("signal to a member ok", r.status_code == 200 and r.get_json()["id"], r.get_json())
+    chk("signal without CSRF -> 400",
+        A.post(sig, json={"to": "bob", "kind": "offer", "payload": "x"}).status_code == 400)
+    chk("signal to a non-member refused",
+        A.post(sig, headers=H, json={"to": "carol", "kind": "offer", "payload": "x"}).status_code == 400)
+    chk("signal to myself refused",
+        A.post(sig, headers=H, json={"to": "alice", "kind": "offer", "payload": "x"}).status_code == 400)
+    chk("unknown kind refused",
+        A.post(sig, headers=H, json={"to": "bob", "kind": "hack", "payload": "x"}).get_json()["error"]
+        == "bad_kind")
+    chk("payload over 64 KB refused",
+        A.post(sig, headers=H, json={"to": "bob", "kind": "ice",
+                                     "payload": "x" * (64 * 1024 + 1)}).status_code == 413)
+    chk("payload of exactly 64 KB accepted",
+        A.post(sig, headers=H, json={"to": "bob", "kind": "ice",
+                                     "payload": "y" * (64 * 1024)}).status_code == 200)
+
+    print("\n--- 6. poll isolation ----------------------------------------------")
+    pb = B.get("/calls/r/%s/poll?after=0" % code).get_json()
+    kinds = [s["kind"] for s in pb["signals"]]
+    chk("callee gets the caller's signals in order", kinds == ["offer", "ice"]
+        and pb["signals"][0]["from"] == "alice" and json.loads(pb["signals"][0]["payload"]) == {"sdp": "v=0"}, kinds)
+    pa = A.get("/calls/r/%s/poll?after=0" % code).get_json()
+    chk("caller does not get signals addressed to the callee", pa["signals"] == [])
+    chk("poll returns members, online flag and status",
+        pa["status"] == "ringing" and {m["username"]: m["state"] for m in pa["members"]}
+        == {"alice": "joined", "bob": "invited"} and any(m["online"] for m in pa["members"]), pa["members"])
+    B.post(sig, headers=H, json={"to": "alice", "kind": "answer", "payload": "a"})
+    pa2 = A.get("/calls/r/%s/poll?after=%d" % (code, pa["last_id"])).get_json()
+    chk("caller gets the callee's answer only", [s["kind"] for s in pa2["signals"]] == ["answer"])
+    pb2 = B.get("/calls/r/%s/poll?after=%d" % (code, pb["last_id"])).get_json()
+    chk("after=last_id returns nothing new", pb2["signals"] == [])
+    chk("acknowledged signals are deleted",
+        q("SELECT COUNT(*) AS c FROM call_signals WHERE to_user='bob'")[0]["c"] == 0)
+
+    print("\n--- 7. join + invite cap -------------------------------------------")
+    j = B.post("/calls/r/%s/join" % code, headers=H).get_json()
+    chk("callee joining makes the room active", j["room"]["status"] == "active"
+        and q("SELECT started_at FROM call_rooms WHERE code=?", code)[0]["started_at"])
+    chk("join is idempotent", B.post("/calls/r/%s/join" % code, headers=H).status_code == 200)
+    chk("ring gone once joined", B.get("/calls/ring").get_json()["calls"] == [])
+    inv = "/calls/r/%s/invite" % code
+    r = A.post(inv, headers=H, json={"to": ["carol", "dave"]})
+    chk("invite up to 4 people", r.status_code == 200 and r.get_json()["invited"] == ["carol", "dave"])
+    r = B.post(inv, headers=H, json={"to": ["erin"]})
+    chk("5th person refused (full)", r.status_code == 409 and r.get_json()["error"] == "full")
+    chk("re-inviting a live member is not counted twice",
+        A.post(inv, headers=H, json={"to": ["carol"]}).get_json()["invited"] == [])
+    C.post("/calls/r/%s/decline" % code, headers=H)
+    chk("decline", state(code, "carol") == "declined")
+    chk("a free slot can be filled", A.post(inv, headers=H, json={"to": ["erin"]}).status_code == 200)
+    chk("re-inviting the decliner now exceeds the cap",
+        A.post(inv, headers=H, json={"to": ["carol"]}).status_code == 409)
+
+    print("\n--- 8. missed sweep -> bell ----------------------------------------")
+    x("UPDATE call_members SET invited_at=? WHERE username='dave'", calls._ago(60))
+    B.get("/calls/r/%s/poll" % code)
+    B.get("/calls/r/%s/poll" % code)
+    chk("unanswered invite becomes missed", state(code, "dave") == "missed")
+    rows = q("SELECT * FROM notifications WHERE target_user='dave' AND module='calls'")
+    chk("exactly one missed-call bell row", len(rows) == 1 and "Alice Test" in rows[0]["message"]
+        and rows[0]["link"] == "/calls", rows)
+    from app.services.bell_scope import visible_where
+    dave = q("SELECT * FROM users WHERE username='dave'")[0]
+    vis, params = visible_where(dave)
+    chk("procurement-only reader's bell shows it",
+        q("SELECT COUNT(*) AS c FROM notifications WHERE id=? AND " + vis, rows[0]["id"], *params)[0]["c"] == 1)
+    mw = D.get("/my-work")
+    chk("/my-work renders for the missed callee", mw.status_code == 200)
+    c2 = get_db()
+    try:
+        mf = calls.missed_for(c2, "dave")
+    finally:
+        c2.close()
+    chk("missed_for lists it with the caller", len(mf) == 1 and mf[0]["code"] == code
+        and {w["username"] for w in mf[0]["with"]} >= {"alice"}, mf)
+    hist = D.get("/calls")
+    chk("/calls history page renders", hist.status_code == 200)
+    chk("ring list empty for a missed invite", D.get("/calls/ring").get_json()["calls"] == [])
+
+    print("\n--- 9. room ends ---------------------------------------------------")
+    A.post(sig, headers=H, json={"to": "bob", "kind": "bye", "payload": ""})
+    A.post("/calls/r/%s/leave" % code, headers=H)
+    chk("caller leaves: room stays live (bob online, erin ringing)",
+        q("SELECT status FROM call_rooms WHERE code=?", code)[0]["status"] == "active")
+    B.post("/calls/r/%s/leave" % code, headers=H)
+    room = q("SELECT * FROM call_rooms WHERE code=?", code)[0]
+    chk("everyone left -> ended", room["status"] == "ended" and room["ended_at"])
+    chk("leftover invite becomes missed", state(code, "erin") == "missed")
+    chk("signals of the ended room are deleted",
+        q("SELECT COUNT(*) AS c FROM call_signals WHERE room_id=?", room["id"])[0]["c"] == 0)
+    chk("join after end -> 409", B.post("/calls/r/%s/join" % code, headers=H).status_code == 409)
+    chk("signal after end -> 409", A.post(sig, headers=H, json={"to": "bob", "kind": "bye",
+                                                                "payload": ""}).status_code == 409)
+    chk("invite after end -> 409", A.post(inv, headers=H, json={"to": ["frank"]}).status_code == 409)
+
+    # abandoned: both joined, nobody polls for > 20 s
+    code2 = A.post("/calls/start", headers=H, json={"to": ["frank"], "mode": "audio"}).get_json()["code"]
+    F.post("/calls/r/%s/join" % code2, headers=H)
+    x("UPDATE call_members SET last_seen=? WHERE room_id=(SELECT id FROM call_rooms WHERE code=?)",
+      calls._ago(30), code2)
+    C.get("/calls/ring")   # any lazy sweep
+    chk("room with nobody online ends", q("SELECT status FROM call_rooms WHERE code=?",
+                                          code2)[0]["status"] == "ended")
+    # callee declines a 1:1 call -> caller alone -> ended
+    code3 = A.post("/calls/start", headers=H, json={"to": ["frank"]}).get_json()["code"]
+    F.post("/calls/r/%s/decline" % code3, headers=H)
+    chk("1:1 declined -> ended", q("SELECT status FROM call_rooms WHERE code=?",
+                                   code3)[0]["status"] == "ended")
+    # old signals are pruned
+    x("INSERT INTO call_signals (room_id, from_user, to_user, kind, payload, created_at) "
+      "VALUES (999, 'a', 'b', 'ice', '', ?)", calls._ago(3 * 3600))
+    C.get("/calls/ring")
+    chk("signals older than 2 h deleted",
+        q("SELECT COUNT(*) AS c FROM call_signals WHERE room_id=999")[0]["c"] == 0)
+
+    print("\n--- 10. ICE servers ------------------------------------------------")
+    ice = A.get("/calls/ice").get_json()["iceServers"]
+    chk("STUN only without TURN env", len(ice) == 1 and "stun:stun.l.google.com:19302" in ice[0]["urls"]
+        and "stun:stun1.l.google.com:19302" in ice[0]["urls"], ice)
+    os.environ.update(TC_TURN_URLS="turn:turn.example.test:3478, turns:turn.example.test:5349",
+                      TC_TURN_USERNAME="u1", TC_TURN_CREDENTIAL="c1")
+    ice = A.get("/calls/ice").get_json()["iceServers"]
+    chk("TURN added from env", len(ice) == 2 and ice[1] == {
+        "urls": ["turn:turn.example.test:3478", "turns:turn.example.test:5349"],
+        "username": "u1", "credential": "c1"}, ice)
+    for k in ("TC_TURN_URLS", "TC_TURN_USERNAME", "TC_TURN_CREDENTIAL"):
+        os.environ.pop(k)
+    chk("ICE needs a login", anon.get("/calls/ice").status_code == 302)
+
+    print("\n--- 11. people search ----------------------------------------------")
+    ppl = [p["username"] for p in A.get("/calls/people?q=e").get_json()["people"]]
+    chk("search matches name/username", {"dave", "erin"} <= set(ppl), ppl)
+    chk("search excludes self", A.get("/calls/people?q=alice").get_json()["people"] == [])
+    chk("search excludes inactive users", A.get("/calls/people?q=zed").get_json()["people"] == [])
+    chk("search is case-insensitive", A.get("/calls/people?q=BOB").get_json()["people"][0]["username"] == "bob")
+    chk("empty query -> nothing", A.get("/calls/people?q=").get_json()["people"] == [])
+    chk("at most 10 results", len(A.get("/calls/people?q=t").get_json()["people"]) <= 10)
+
+    print("\n--- 12. TC_CALLS=0 -------------------------------------------------")
+    html = A.get("/my-work").get_data(as_text=True)
+    chk("nav item shown when on", 'data-navkey="calls"' in html)
+    os.environ["TC_CALLS"] = "0"
+    try:
+        chk("/calls 404 when off", A.get("/calls").status_code == 404)
+        chk("/calls/ring 404 when off", A.get("/calls/ring").status_code == 404)
+        chk("/calls/start 404 when off",
+            A.post("/calls/start", headers=H, json={"to": ["bob"]}).status_code == 404)
+        html = A.get("/my-work").get_data(as_text=True)
+        chk("nav item hidden when off", 'data-navkey="calls"' not in html)
+    finally:
+        os.environ.pop("TC_CALLS")
+
+    print("\n" + ("ALL PASS" if OK[0] else "SOME CHECKS FAILED"))
+    return 0 if OK[0] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(run())
