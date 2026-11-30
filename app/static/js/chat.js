@@ -62,6 +62,8 @@
       case "too_many": return tt("chat.err.too_many", "A group holds 20 people at most.");
       case "no_one": case "unknown_user": return tt("chat.err.no_one", "Choose someone first.");
       case "too_long": return tt("chat.err.too_long", "That message is too long.");
+      case "too_large": return tt("chat.err.too_large", "That file is too big. Photos up to 2 MB, files up to 8 MB.");
+      case "bad_type": return tt("chat.err.bad_type", "This file cannot be sent. Send a photo, PDF, Excel, Word or CSV file.");
       case "slow_down": return tt("chat.err.slow", "You are sending too fast. Wait a minute and try again.");
       case "network": return tt("chat.err.network", "No connection. Check the Wi-Fi and try again.");
       case "not_found": return tt("chat.err.gone", "This chat is not available any more.");

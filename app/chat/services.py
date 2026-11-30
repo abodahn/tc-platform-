@@ -22,6 +22,14 @@ Rules:
     amount); every recipient is checked with the record page's own permission
     test and the ones who cannot open it are skipped unless the sender insists.
     Sharing grants no access: the card links to the normal record page.
+  - photos and files (TC_CHAT_FILES=0 hides them) live in chat_files as base64
+    (Render has no disk); the BYTES decide the type, never the name or the
+    browser's claim; only members who could see the message may fetch them;
+    deleting the message wipes the bytes;
+  - a message may answer an earlier one of the same thread (reply_to); a quote
+    the reader may not see (posted before they joined) comes back as 'deleted';
+  - seen ticks: page + poll carry the other members' last_read_id, the page
+    draws them (no per-message work on the server).
 """
 import logging
 import os
@@ -42,6 +50,16 @@ PAGE = 50                # messages per page (first view, 'load older')
 POLL_BATCH = 200
 VIEW_SECONDS = 8         # an open, visible thread polls every 2 s
 SHARE_MAX = 20           # people + chats in one share
+IMAGE_MAX = 2 * 1024 * 1024   # a photo after the page has resized it
+FILE_MAX = 8 * 1024 * 1024    # any other file
+THUMB_MAX = 200 * 1024
+NAME_MAX = 200
+QUOTE_LEN = 120
+IMAGE_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
+DOC_TYPES = {"pdf": "application/pdf", "csv": "text/csv",
+             "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+             "xls": "application/vnd.ms-excel", "doc": "application/msword",
+             "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
 REF_URL = {"pr": "/procurement/pr/%d", "ticket": "/maintenance/tickets/%d"}
 
 # Who is looking at which thread: (username, thread_id) -> time of the last visible poll.
@@ -53,6 +71,8 @@ _TEXT = {
     "bell_title": {"en": "Message from %s", "ar": "رسالة من %s", "tr": "%s size mesaj gönderdi"},
     "shared": {"en": "Shared %s", "ar": "شارك %s", "tr": "Paylaştı: %s"},
     "new_msg": {"en": "New message", "ar": "رسالة جديدة", "tr": "Yeni mesaj"},
+    "photo": {"en": "Photo", "ar": "صورة", "tr": "Fotoğraf"},
+    "file": {"en": "File: %s", "ar": "ملف: %s", "tr": "Dosya: %s"},
 }
 
 
@@ -65,6 +85,11 @@ class ChatError(Exception):
 def enabled():
     """TC_CHAT=0 switches the whole feature off (nav hidden, routes 404)."""
     return (os.getenv("TC_CHAT") or "").strip() != "0"
+
+
+def files_enabled():
+    """TC_CHAT_FILES=0 hides the paperclip and 404s the upload route."""
+    return (os.getenv("TC_CHAT_FILES") or "").strip() != "0"
 
 
 def allowed(user):
@@ -226,7 +251,7 @@ def leave(conn, thread, user):
 # --------------------------------------------------------------------------
 # messages
 # --------------------------------------------------------------------------
-def _post(conn, tid, sender, kind, body, ref=(None, None, None)):
+def _post(conn, tid, sender, kind, body, ref=(None, None, None), reply_to=None):
     """Insert one message and move the thread's 'last message'. Caller commits."""
     now = utcnow()
     # Lock the thread row BEFORE taking an id: on PostgreSQL a second sender then waits
@@ -234,8 +259,8 @@ def _post(conn, tid, sender, kind, body, ref=(None, None, None)):
     # poll(after=N) cannot skip one.
     conn.execute("UPDATE chat_threads SET last_msg_at=? WHERE id=?", (now, tid))
     cur = conn.execute("INSERT INTO chat_messages (thread_id, sender, kind, body, ref_kind, ref_id, "
-                       "ref_label, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                       (tid, sender, kind, body, ref[0], ref[1], ref[2], now))
+                       "ref_label, created_at, reply_to) VALUES (?,?,?,?,?,?,?,?,?)",
+                       (tid, sender, kind, body, ref[0], ref[1], ref[2], now, reply_to))
     mid = cur.lastrowid
     conn.execute("UPDATE chat_threads SET last_msg_id=? WHERE id=? AND COALESCE(last_msg_id,0)<?",
                  (mid, tid, mid))
@@ -279,23 +304,135 @@ def local_label(label, lang):
     return no + " · " + words.get(st, st)
 
 
-def preview(kind, body, ref_label, lang="en", n=120):
-    """Short text for the bell / push / inbox: the message, or 'Shared PR-7 · Pending'."""
+def preview(kind, body, ref_label, lang="en", n=120, ref_kind=None):
+    """Short text for the bell / push / inbox: the message, 'Shared PR-7 · Pending',
+    'Photo' or 'File: name'."""
     if kind == "share":
         return _TEXT["shared"][_lang(lang)] % (local_label(ref_label, lang) or "")
+    if kind == "file":
+        return _TEXT["photo"][_lang(lang)] if ref_kind == "image" else _TEXT["file"][_lang(lang)] % (ref_label or "")
     text = " ".join(str(body or "").split())
     return text if len(text) <= n else text[:n - 1].rstrip() + "…"
 
 
-def send(conn, thread, user, body):
+def _reply_id(conn, tid, me, value):
+    """`value` when it names a message of this thread that I can see, else None
+    (a bad reply_to is ignored, never an error)."""
+    if isinstance(value, bool):
+        return None
+    try:
+        rid = int(value)
+    except (TypeError, ValueError):
+        return None
+    row = conn.execute("SELECT id FROM chat_messages WHERE id=? AND thread_id=? AND id>? AND kind<>'system'",
+                       (rid, tid, _from_id(conn, tid, me))).fetchone() if rid > 0 else None
+    return rid if row else None
+
+
+def send(conn, thread, user, body, reply_to=None):
     """A text message. Returns (message id, push job or None)."""
     me = user["username"]
     body = _text(body, MAX_TEXT)
     _rate(conn, me)
-    mid = _post(conn, thread["id"], me, "text", body)
+    mid = _post(conn, thread["id"], me, "text", body, reply_to=_reply_id(conn, thread["id"], me, reply_to))
     job = _notify(conn, thread, me, "text", body, None)
     conn.commit()
     return mid, job
+
+
+def _safe_name(filename):
+    """The base name without path parts / control or reserved characters, <= NAME_MAX
+    (keeps the extension). Arabic names stay readable."""
+    name = str(filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(c for c in name if c.isprintable() and c not in '<>:"|?*').strip(" .")
+    root, dot, ext = name.rpartition(".")
+    if not dot:
+        root, ext = name, ""
+    ext = ext[:10].lower()
+    root = (root or "file")[:NAME_MAX - len(ext) - 1]
+    return root + ("." + ext if ext else "")
+
+
+def check_file(raw, filename):
+    """(kind 'image'|'file', content type, safe name), decided by the BYTES.
+    ChatError bad_type / too_large."""
+    from app.services.file_view import _OLE, sniff
+    raw = raw or b""
+    if not raw:
+        raise ChatError("bad_type")
+    if len(raw) > FILE_MAX:
+        raise ChatError("too_large", 413)
+    name = _safe_name(filename)
+    ext = name.rpartition(".")[2] if "." in name else ""
+    kind, mime = sniff(raw, "", name)
+    if kind == "image":
+        if mime not in IMAGE_EXT:          # bmp etc.: not a chat photo
+            raise ChatError("bad_type")
+        if len(raw) > IMAGE_MAX:
+            raise ChatError("too_large", 413)
+        root = name.rpartition(".")[0] if ext else name
+        return "image", mime, root + "." + IMAGE_EXT[mime]   # the name says what the bytes are
+    ok = {"pdf": kind == "pdf", "xlsx": kind == "xlsx", "docx": kind == "docx",
+          "xls": raw[:8] == _OLE, "doc": raw[:8] == _OLE,
+          "csv": kind == "csv" and b"\0" not in raw[:8192]}.get(ext)
+    if not ok:
+        raise ChatError("bad_type")
+    return "file", DOC_TYPES[ext], name
+
+
+def check_thumb(raw):
+    """A thumbnail must be a small jpeg/png/webp; None when not sent."""
+    if not raw:
+        return None
+    from app.services.file_view import sniff
+    if len(raw) > THUMB_MAX:
+        raise ChatError("too_large", 413)
+    if sniff(raw, "", "")[1] not in ("image/jpeg", "image/png", "image/webp"):
+        raise ChatError("bad_type")
+    return raw
+
+
+def _dim(v):
+    try:
+        v = int(v)
+    except (TypeError, ValueError):
+        return None
+    return v if 0 < v <= 20000 else None
+
+
+def upload(conn, thread, user, filename, raw, thumb=None, caption=None, reply_to=None, size=(None, None)):
+    """One photo / file as its own message (optional caption). Returns (message id, push job)."""
+    import base64
+    me = user["username"]
+    kind, mime, name = check_file(raw, filename)
+    thumb = check_thumb(thumb) if kind == "image" else None
+    caption = _text(caption, MAX_TEXT, required=False)
+    _rate(conn, me)
+    mid = _post(conn, thread["id"], me, "file", caption, (kind, None, name),
+                _reply_id(conn, thread["id"], me, reply_to))
+    w, h = (_dim(size[0]), _dim(size[1])) if kind == "image" else (None, None)
+    conn.execute("INSERT INTO chat_files (thread_id, message_id, uploader, filename, content_type, kind, size, "
+                 "width, height, content_b64, thumb_b64, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                 (thread["id"], mid, me, name, mime, kind, len(raw), w, h,
+                  base64.b64encode(raw).decode("ascii"),
+                  base64.b64encode(thumb).decode("ascii") if thumb else None, utcnow()))
+    job = _notify(conn, thread, me, "file", caption, name, kind)
+    conn.commit()
+    return mid, job
+
+
+def file_for(conn, fid, username):
+    """The chat_files row when `username` may fetch it: a current member of its thread
+    who could see the message (not posted before they joined), message not deleted.
+    Anyone else: ChatError 404."""
+    row = conn.execute("SELECT f.*, m.deleted_at FROM chat_files f JOIN chat_messages m ON m.id=f.message_id "
+                       "WHERE f.id=?", (fid,)).fetchone()
+    if not row or row["deleted_at"] or not row["content_b64"]:
+        raise ChatError("not_found", 404)
+    _t, member = thread_for_member(conn, row["thread_id"], username)
+    if row["message_id"] <= (member["from_id"] or 0):
+        raise ChatError("not_found", 404)
+    return dict(row)
 
 
 def delete(conn, thread, user, mid):
@@ -308,6 +445,7 @@ def delete(conn, thread, user, mid):
     if not row["deleted_at"]:
         conn.execute("UPDATE chat_messages SET deleted_at=?, body='', ref_kind=NULL, ref_id=NULL, "
                      "ref_label=NULL WHERE id=?", (utcnow(), mid))
+        conn.execute("UPDATE chat_files SET content_b64='', thumb_b64=NULL WHERE message_id=?", (mid,))
         for u in member_names(conn, thread["id"]):   # nothing unread left: no bell row either
             if not conn.execute("SELECT COUNT(*) AS c " + _UNREAD + " AND m.thread_id=?",
                                 (u, u, thread["id"])).fetchone()["c"]:
@@ -334,22 +472,62 @@ def opened(conn, thread, member):
     mark_read(conn, thread, member)
 
 
+def _quote(q, names, floor):
+    """{id, name, text, deleted, file} of a replied-to message; text hidden when it is
+    deleted or older than what this reader may see."""
+    gone = bool(q["deleted_at"]) or q["id"] <= floor
+    if gone:
+        text = ""
+    elif q["kind"] == "file":
+        text = (q["ref_label"] or "") if q["ref_kind"] == "file" else ""
+    else:
+        text = " ".join(str(q["body"] or q["ref_label"] or "").split())[:QUOTE_LEN]
+    return {"id": q["id"], "name": "" if gone else names.get(q["sender"], q["sender"]), "text": text,
+            "deleted": gone, "file": q["ref_kind"] if q["kind"] == "file" and not gone else None}
+
+
 def _view(conn, rows, me):
     from app.timefmt import local
-    names = _names(conn, [r["sender"] for r in rows])
+    if not rows:
+        return []
+    tid = rows[0]["thread_id"]
+    fmids = [r["id"] for r in rows if r["kind"] == "file" and not r["deleted_at"]]
+    files = {f["message_id"]: f for f in conn.execute(
+        "SELECT id, message_id, kind, filename, size, width, height FROM chat_files WHERE message_id IN (%s)"
+        % _ph(fmids), tuple(fmids)).fetchall()} if fmids else {}
+    qids = sorted({r["reply_to"] for r in rows if r["reply_to"]})
+    quoted = {q["id"]: q for q in conn.execute(
+        "SELECT id, sender, kind, body, ref_kind, ref_label, deleted_at FROM chat_messages "
+        "WHERE thread_id=? AND id IN (%s)" % _ph(qids), (tid, *qids)).fetchall()} if qids else {}
+    floor = _from_id(conn, tid, me) if quoted else 0
+    names = _names(conn, [r["sender"] for r in rows] + [q["sender"] for q in quoted.values()])
     out = []
     for r in rows:
         dead = bool(r["deleted_at"])
-        ref = None
+        ref = fil = None
         if r["kind"] == "share" and not dead and r["ref_kind"] in REF_URL and r["ref_id"]:
             ref = {"kind": r["ref_kind"], "label": r["ref_label"],
                    "url": REF_URL[r["ref_kind"]] % int(r["ref_id"])}
+        f = files.get(r["id"])
+        if f:
+            fil = {"id": f["id"], "kind": f["kind"], "name": f["filename"], "size": f["size"],
+                   "w": f["width"], "h": f["height"]}
+        q = quoted.get(r["reply_to"]) if r["reply_to"] else None
         out.append({"id": r["id"], "sender": r["sender"], "name": names.get(r["sender"], r["sender"]),
                     "mine": r["sender"] == me, "kind": r["kind"], "deleted": dead,
                     "body": "" if dead else (r["body"] or ""),
                     "extra": r["ref_label"] if r["kind"] == "system" else None,
-                    "ref": ref, "at": local(r["created_at"], 16, clt=False)})
+                    "ref": ref, "file": fil, "reply": _quote(q, names, floor) if q else None,
+                    "at": local(r["created_at"], 16, clt=False)})
     return out
+
+
+def reads(conn, tid, me):
+    """{username: [last_read_id, from_id]} of the other current members: the page
+    draws the seen ticks from it (one small query, no per-message work)."""
+    return {r["username"]: [r["last_read_id"] or 0, r["from_id"] or 0] for r in conn.execute(
+        "SELECT username, last_read_id, from_id FROM chat_members WHERE thread_id=? AND left_at IS NULL "
+        "AND username<>?", (tid, me)).fetchall()}
 
 
 def _from_id(conn, tid, me):
@@ -387,7 +565,7 @@ def poll(conn, thread, member, after=0, visible=True):
     conn.commit()
     msgs = _view(conn, rows, me)
     return {"messages": msgs, "deleted": gone, "last_id": msgs[-1]["id"] if msgs else after,
-            "unread": unread_total(conn, me)}
+            "unread": unread_total(conn, me), "reads": reads(conn, thread["id"], me)}
 
 
 # --------------------------------------------------------------------------
@@ -403,7 +581,7 @@ def _bell_clear(conn, username, tid):
                  (username, _bell_key(tid)))
 
 
-def _notify(conn, thread, me, kind, body, ref_label):
+def _notify(conn, thread, me, kind, body, ref_label, ref_kind=None):
     """Bell row (one per recipient + thread) for everyone not looking at the thread;
     returns the push job for them (sent off the request thread). Caller commits."""
     rows = conn.execute(
@@ -418,8 +596,9 @@ def _notify(conn, thread, me, kind, body, ref_label):
     for u, lang in away:
         lang = _lang(lang)
         # Never the message text: notifications is a shared table (admin reports, alert
-        # channels), so the bell says only "New message" / "Shared PR-7 · Pending".
-        msg = preview("share", "", ref_label, lang) if kind == "share" else _TEXT["new_msg"][lang]
+        # channels), so the bell says only "New message" / "Shared PR-7 · Pending" / "Photo" / "File: name".
+        msg = (preview(kind, "", ref_label, lang, ref_kind=ref_kind) if kind in ("share", "file")
+               else _TEXT["new_msg"][lang])
         # one row per thread: the old one goes, the new one sits on top.
         # push_claim set: the generic push dispatcher skips it (the chat push below covers it);
         # alerted=1: never mailed / webhooked to the ops alert channel
@@ -428,7 +607,8 @@ def _notify(conn, thread, me, kind, body, ref_label):
                      "created_at, ext_key, push_claim, alerted) VALUES (?,?,?,?,?,?,?,?,?,1)",
                      ("info", "chat", _TEXT["bell_title"][lang] % who, msg, u, link, now, key, "chat"))
     return {"tid": thread["id"], "to": [u for u, _l in away], "sender": me,
-            "title": thread.get("title"), "kind": kind, "body": body, "ref_label": ref_label}
+            "title": thread.get("title"), "kind": kind, "body": body, "ref_label": ref_label,
+            "ref_kind": ref_kind}
 
 
 def push_send(jobs):
@@ -457,7 +637,8 @@ def push_send(jobs):
                     if s["username"] not in j["to"]:
                         continue
                     payload = {"title": title,
-                               "body": preview(j["kind"], j["body"], j["ref_label"], s.get("lang_pref"), 100),
+                               "body": preview(j["kind"], j["body"], j["ref_label"], s.get("lang_pref"), 100,
+                                               j.get("ref_kind")),
                                "url": "/chat/t/%d" % j["tid"], "tag": "tc-chat-%d" % j["tid"], "kind": "chat"}
                     results.append((s["id"], push.deliver(s, payload, keys)))
             for sid, res in results:
@@ -529,7 +710,7 @@ def inbox(conn, username, limit=100):
         if last:
             last = {"kind": last["kind"], "mine": last["sender"] == username,
                     "name": names.get(last["sender"], last["sender"]), "deleted": bool(last["deleted_at"]),
-                    "text": preview(last["kind"], last["body"], last["ref_label"], lang, 90),
+                    "text": preview(last["kind"], last["body"], last["ref_label"], lang, 90, last["ref_kind"]),
                     "extra": local_label(last["ref_label"], lang), "body": last["body"]}
         out.append({"id": r["id"], "kind": r["kind"], "title": title or "—", "others": others,
                     "created_by": r["created_by"], "last": last, "unread": unread.get(r["id"], 0),

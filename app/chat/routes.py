@@ -5,7 +5,10 @@ Every route needs a signed-in user; POSTs go through the app-wide CSRF check
 (X-CSRF-Token header). TC_CHAT=0 turns every route into a 404. JSON errors are
 {ok: false, error}.
 """
-from flask import Blueprint, abort, jsonify, render_template, request, session
+import base64
+import io
+
+from flask import Blueprint, abort, jsonify, make_response, render_template, request, send_file, session
 
 from app.auth import current_user, login_required
 from app.chat import services as chat
@@ -15,13 +18,15 @@ from app.db import get_db
 bp = Blueprint("chat", __name__, url_prefix="/chat")
 
 MAX_BODY = 64 * 1024
+UPLOAD_BODY = chat.FILE_MAX + chat.THUMB_MAX + 64 * 1024   # one file + its thumbnail + form fields
 
 
 @bp.before_request
 def _gate():
     if not chat.enabled():
         abort(404)
-    if request.content_length and request.content_length > MAX_BODY:
+    cap = UPLOAD_BODY if request.endpoint == "chat.upload" else MAX_BODY
+    if request.content_length and request.content_length > cap:
         return jsonify(ok=False, error="too_large"), 413
 
 
@@ -86,6 +91,7 @@ def thread(tid):
         names = [o["username"] for o in others]
         # call buttons only when everyone else here can take a call (else /calls/start says unknown_user)
         can_call = _calls_ok(user) and 0 < len(names) <= 3 and _callable(conn, names)
+        reads = chat.reads(conn, tid, user["username"])
     finally:
         conn.close()
     from datetime import timedelta
@@ -94,6 +100,8 @@ def thread(tid):
     data = {"id": tid, "kind": t["kind"], "me": user["username"], "more": first["more"],
             "messages": first["messages"], "creator": t["created_by"] == user["username"],
             "members": [user["username"]] + [o["username"] for o in others],
+            "names": {o["username"]: o["name"] for o in others}, "reads": reads,
+            "files": chat.files_enabled(),
             "today": today.strftime("%Y-%m-%d"),
             "yesterday": (today - timedelta(days=1)).strftime("%Y-%m-%d")}
     return render_template("chat/thread.html", active="chat", t=t, view=view or {"title": "—"},
@@ -146,13 +154,72 @@ def send(tid):
     conn = get_db()
     try:
         t, _m = chat.thread_for_member(conn, tid, _me())
-        mid, job = chat.send(conn, t, current_user(), _body().get("body"))
+        d = _body()
+        mid, job = chat.send(conn, t, current_user(), d.get("body"), d.get("reply_to"))
         # the new message itself, so the sender's page shows it at once (no wait for a poll)
         msg = chat._view(conn, conn.execute("SELECT * FROM chat_messages WHERE id=?", (mid,)).fetchall(), _me())
     finally:
         conn.close()
     chat.push_async([job])
     return jsonify(ok=True, id=mid, message=msg[0] if msg else None)
+
+
+@bp.route("/t/<int:tid>/upload", methods=["POST"])
+@login_required
+def upload(tid):
+    """multipart: file, thumb (photos), caption, reply_to, w, h -> {ok, id, message}."""
+    if not chat.files_enabled():
+        abort(404)
+    conn = get_db()
+    try:
+        t, _m = chat.thread_for_member(conn, tid, _me())   # non-members: 404 before anything else
+        f, th = request.files.get("file"), request.files.get("thumb")
+        if not f:
+            raise ChatError("bad_type")
+        mid, job = chat.upload(conn, t, current_user(), f.filename, f.read(chat.FILE_MAX + 1),
+                               th.read(chat.THUMB_MAX + 1) if th else None, request.form.get("caption"),
+                               request.form.get("reply_to"), (request.form.get("w"), request.form.get("h")))
+        msg = chat._view(conn, conn.execute("SELECT * FROM chat_messages WHERE id=?", (mid,)).fetchall(), _me())
+    finally:
+        conn.close()
+    chat.push_async([job])
+    return jsonify(ok=True, id=mid, message=msg[0] if msg else None)
+
+
+def _file(fid):
+    conn = get_db()
+    try:
+        return chat.file_for(conn, fid, _me())
+    finally:
+        conn.close()
+
+
+@bp.route("/f/<int:fid>")
+@login_required
+def file(fid):
+    """A chat photo / file through the house viewer rules: ?view=1 the viewer page,
+    ?inline=1 raw only for real images / PDFs (never SVG / HTML), else a download."""
+    from app.services.file_view import file_response
+    f = _file(fid)
+    resp = make_response(file_response(base64.b64decode(f["content_b64"]), f["content_type"], f["filename"]))
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    if "no-store" not in (resp.headers.get("Cache-Control") or ""):
+        resp.headers["Cache-Control"] = "private, no-store"
+    return resp
+
+
+@bp.route("/f/<int:fid>/thumb")
+@login_required
+def thumb(fid):
+    from app.services.file_view import sniff
+    f = _file(fid)
+    if f["kind"] != "image":
+        abort(404)
+    raw = base64.b64decode(f["thumb_b64"] or f["content_b64"])
+    resp = send_file(io.BytesIO(raw), mimetype=sniff(raw, "", "")[1] or "application/octet-stream")
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
 
 
 @bp.route("/t/<int:tid>/m/<int:mid>/delete", methods=["POST"])

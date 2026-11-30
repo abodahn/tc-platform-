@@ -114,6 +114,14 @@ def run():
     chk("composer + send + older + chat-thread.js",
         all(s in rt for s in ('id="chatInput"', 'id="chatSend"', 'id="chatOlder"', "js/chat-thread.js")))
     chk("creator sees add + leave", 'id="chatAdd"' in rt and 'id="chatLeave"' in rt)
+    chk("composer: paperclip + file input (photos, camera, documents, several at once)",
+        'id="chatClip"' in rt and 'id="chatFile"' in rt and 'multiple' in rt
+        and 'accept="image/*,.pdf,.xlsx,.xls,.docx,.doc,.csv' in rt)
+    chk("composer: reply bar (hidden) with name, snippet, cancel",
+        all(s in rt for s in ('id="chatReply" hidden', 'id="chatReplyName"', 'id="chatReplyText"', 'id="chatReplyX"')))
+    chk("data JSON: reads map, names, files on", isinstance(data.get("reads"), dict) and set(data["reads"]) == {"bob", "carol"}
+        and data.get("names", {}).get("bob") == "Bob Test" and data.get("files") is True, data)
+    chk("clip / reply / double-tick icons in the sprite", all('id="i-%s"' % i in rt for i in ("clip", "reply", "checks")))
     rb = B.get("/chat/t/%d" % grp).get_data(as_text=True)
     chk("a member sees leave, not add", 'id="chatLeave"' in rb and 'id="chatAdd"' not in rb)
     chk("call buttons (calls on, 2 others)", rt.count("data-call-now") == 2 and 'data-call-mode="video"' in rt)
@@ -202,6 +210,11 @@ def run():
     for lang, d in dicts.items():
         miss = sorted(k for k in used if not (d.get(k) or "").strip())
         chk("every chat.* key used is in " + lang, not miss, miss)
+    new = ("chat.attach", "chat.photo", "chat.file_n", "chat.uploading", "chat.retry", "chat.cancel",
+           "chat.upload_failed", "chat.err.too_large", "chat.err.bad_type", "chat.err.five", "chat.sent",
+           "chat.seen", "chat.seen_by", "chat.reply", "chat.reply_cancel", "chat.not_loaded", "chat.unavailable")
+    chk("photo / tick / reply keys in en, ar, tr", all((d.get(k) or "").strip() for d in dicts.values() for k in new)
+        and all("{n}" in d["chat.seen_by"] and "{m}" in d["chat.seen_by"] and "{n}" in d["chat.file_n"] for d in dicts.values()))
 
     print("\n--- 7. JavaScript -----------------------------------------------------")
     node = shutil.which("node")

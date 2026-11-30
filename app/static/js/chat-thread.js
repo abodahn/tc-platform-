@@ -1,9 +1,15 @@
-/* TC Platform — one conversation (/chat/t/<id>): render, send, poll, page back.
+/* TC Platform — one conversation (/chat/t/<id>): render, send, poll, page back,
+   photos and files, seen ticks, reply to a message.
 
    Data comes from #chatData (JSON). New messages arrive by polling
    /chat/t/<id>/poll?after=<last id> every 2 s while the tab is visible (10 s
-   while hidden); a visible poll also marks the thread read. Every piece of user
-   text goes into the page with textContent; only http(s) links become <a>. */
+   while hidden); a visible poll also marks the thread read. Each poll brings the
+   other members' [last_read_id, from_id] ("reads"): my messages show one tick
+   (sent) or two (read by everyone who was in the chat when it was sent).
+   Photos are shrunk on the device before upload (1600 px JPEG + a 360 px
+   thumbnail); each file is its own message, uploaded one after the other with a
+   progress bubble. Every piece of user text goes into the page with
+   textContent; only http(s) links become <a>. */
 (function () {
   "use strict";
   var root = document.getElementById("chatThread");
@@ -13,6 +19,7 @@
   try { data = JSON.parse(document.getElementById("chatData").textContent); } catch (e) { return; }
   var tt = C.tt, el = C.el, tx = C.tx, icon = C.icon, api = C.api;
   var TID = data.id, BASE = "/chat/t/" + TID;
+  var CSRF = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
   var log = document.getElementById("chatLog");
   var box = document.getElementById("chatMsgs");
   var older = document.getElementById("chatOlder");
@@ -20,10 +27,17 @@
   var form = document.getElementById("chatForm");
   var input = document.getElementById("chatInput");
   var sendBtn = document.getElementById("chatSend");
+  var clip = document.getElementById("chatClip");
+  var fileIn = document.getElementById("chatFile");
+  var rBar = document.getElementById("chatReply");
   var list = data.messages || [];
   var more = !!data.more;
   var lastId = list.length ? list[list.length - 1].id : 0;
   var desktop = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  var reads = data.reads || {}, names = data.names || {};
+  var byId = {};
+  var pending = [];      // uploads not on the server yet: drawn after the list
+  var replyTo = null;
 
   /* ------------------------------------------------------------ rendering */
   var URL_RE = /(https?:\/\/[^\s<>"']+)/g;
@@ -68,6 +82,77 @@
     a.appendChild(tx("span", "chat-card-go", "chat.open", "Open"));
     return a;
   }
+  function fmtSize(n) {
+    return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round((n || 0) / 1024)) + " KB";
+  }
+  function fileNode(f) {
+    var url = "/chat/f/" + f.id;
+    if (f.kind === "image") {   // fixed-ratio box: no jump when the picture arrives
+      var a = el("a", "chat-img");
+      a.href = url + "?view=1";
+      a.setAttribute("aria-label", tt("chat.photo", "Photo"));
+      if (f.w && f.h) a.style.aspectRatio = f.w + " / " + f.h;
+      var img = el("img");
+      img.alt = ""; img.loading = "lazy"; img.decoding = "async";
+      img.src = url + "/thumb";
+      a.appendChild(img);
+      return a;
+    }
+    var c = el("a", "chat-card chat-file");
+    c.href = url + "?view=1";
+    var ic = el("span", "chat-card-ic"); ic.appendChild(icon("report"));
+    var t = el("span", "chat-card-t");
+    var nm = el("b", "", f.name); nm.dir = "auto";
+    t.appendChild(nm);
+    t.appendChild(el("small", "muted", fmtSize(f.size)));
+    c.appendChild(ic); c.appendChild(t);
+    var go = el("span", "chat-card-go"); go.appendChild(icon("download"));
+    c.appendChild(go);
+    return c;
+  }
+  function quoteOf(m) {   // the same shape the server sends in m.reply
+    var f = m.file;
+    return { id: m.id, name: m.mine ? tt("chat.you", "You") : m.name, deleted: !!m.deleted,
+             file: f ? f.kind : null,
+             text: f ? (f.kind === "file" ? f.name : "") : String(m.body || (m.ref && m.ref.label) || "").slice(0, 120) };
+  }
+  function quoteText(q) {
+    if (q.deleted) return tt("chat.unavailable", "Message not available");
+    if (q.file === "image") return tt("chat.photo", "Photo");
+    if (q.file === "file") return tt("chat.file_n", "File: {n}").replace("{n}", q.text);
+    return q.text;
+  }
+  function quoteNode(q) {
+    var b = el("button", "chat-quote"); b.type = "button";
+    if (q.name) b.appendChild(el("b", "", q.id && byId[q.id] && byId[q.id].mine ? tt("chat.you", "You") : q.name));
+    var s = el("span", "", quoteText(q)); s.dir = "auto";
+    b.appendChild(s);
+    b.addEventListener("click", function () { jump(q.id); });
+    return b;
+  }
+  function seenBy(m) {   // the others who were here when m was sent, and who of them read it
+    var all = [], seen = [];
+    Object.keys(reads).forEach(function (u) {
+      var r = reads[u];
+      if (r[1] < m.id) { all.push(u); if (r[0] >= m.id) seen.push(u); }
+    });
+    return { all: all, seen: seen };
+  }
+  function paintTicks() {
+    box.querySelectorAll(".chat-msg.mine[data-id]").forEach(function (row) {
+      var m = byId[row.getAttribute("data-id")], tk = row.querySelector(".chat-tick");
+      if (!m || !tk) return;
+      var s = seenBy(m), on = s.all.length > 0 && s.seen.length === s.all.length;
+      var label = on ? tt("chat.seen", "Seen") : tt("chat.sent", "Sent");
+      tk.classList.toggle("is-seen", on);
+      tk.querySelector("use").setAttribute("href", "#i-" + (on ? "checks" : "check"));
+      tk.title = label;
+      tk.lastChild.textContent = label;
+      var sb = row.querySelector(".chat-seen");
+      if (sb) sb.textContent = tt("chat.seen_by", "Seen by {n} of {m}").replace("{n}", s.seen.length).replace("{m}", s.all.length)
+        + (s.seen.length ? ": " + s.seen.map(function (u) { return names[u] || u; }).join(", ") : "");
+    });
+  }
   function msgNode(m, prev) {
     if (m.kind === "system") return sysNode(m);
     var row = el("div", "chat-msg " + (m.mine ? "mine" : "theirs") + (m.deleted ? " is-deleted" : ""));
@@ -78,39 +163,100 @@
     if (m.deleted) {
       b.appendChild(tx("i", "muted", "chat.deleted", "Message deleted"));
     } else {
+      if (m.reply) b.appendChild(quoteNode(m.reply));
+      if (m.file) { b.appendChild(fileNode(m.file)); if (m.file.kind === "image") b.classList.add("has-img"); }
       if (m.body) { var p = el("p", "chat-text"); p.dir = "auto"; linkify(p, m.body); b.appendChild(p); }
       if (m.ref) b.appendChild(card(m.ref));
     }
     var meta = el("span", "chat-time");
     meta.appendChild(el("bdi", "", m.at.slice(11, 16)));
+    if (m.mine && !m.deleted) {
+      var tk = el("span", "chat-tick");
+      tk.appendChild(icon("check"));
+      tk.appendChild(el("span", "sr-only", tt("chat.sent", "Sent")));
+      meta.appendChild(tk);
+    }
     b.appendChild(meta);
     row.appendChild(b);
-    if (m.mine && !m.deleted) {
-      var del = el("button", "chat-del"); del.type = "button";
-      del.appendChild(tx("span", "", "chat.delete", "Delete"));
-      del.addEventListener("click", function () { remove(m); });
-      row.appendChild(del);
+    if (!m.deleted) {
+      var acts = el("div", "chat-acts");
+      var rp = el("button", "chat-act"); rp.type = "button";
+      rp.appendChild(icon("reply")); rp.appendChild(tx("span", "", "chat.reply", "Reply"));
+      rp.addEventListener("click", function () { row.classList.remove("acts-on"); setReply(m); });
+      acts.appendChild(rp);
+      if (m.mine) {
+        if (data.kind === "group") acts.appendChild(el("span", "chat-seen muted"));
+        var del = el("button", "chat-act chat-del"); del.type = "button";
+        del.appendChild(tx("span", "", "chat.delete", "Delete"));
+        del.addEventListener("click", function () { remove(m); });
+        acts.appendChild(del);
+      }
+      row.appendChild(acts);
       b.addEventListener("click", function (e) {
-        if (e.target.closest("a")) return;
+        if (e.target.closest("a,button")) return;
         row.classList.toggle("acts-on");
       });
     }
     return row;
   }
+  function pendingNode(p) {
+    var row = el("div", "chat-msg mine is-pending" + (p.state === "fail" ? " is-failed" : ""));
+    var b = el("div", "chat-bubble");
+    var nm = el("span", "chat-up-name", p.name); nm.dir = "auto";
+    var bar = el("progress", "chat-up-bar"); bar.max = 100;
+    var st = el("span", "chat-up-st"); st.setAttribute("role", "status");
+    var acts = el("div", "chat-up-acts");
+    var retry = el("button", "", tt("chat.retry", "Try again")); retry.type = "button";
+    var cancel = el("button", "", tt("chat.cancel", "Cancel")); cancel.type = "button";
+    retry.addEventListener("click", function () { p.state = "wait"; p.error = null; queue.push(p); paintPending(p); pump(); });
+    cancel.addEventListener("click", function () {
+      p.state = "cancel";
+      if (p.xhr) p.xhr.abort(); else { drop(p); render(); }
+    });
+    acts.appendChild(retry); acts.appendChild(cancel);
+    [nm, bar, st, acts].forEach(function (n) { b.appendChild(n); });
+    row.appendChild(b);
+    p.node = row; p.bar = bar; p.st = st; p.retry = retry;
+    paintPending(p);
+    return row;
+  }
+  function paintPending(p) {
+    if (!p.node) return;
+    var failed = p.state === "fail";
+    p.node.classList.toggle("is-failed", failed);
+    p.bar.hidden = failed;
+    p.bar.value = p.pct || 0;
+    p.st.textContent = failed ? tt("chat.upload_failed", "Not sent") + ". " + C.errText(p.error)
+                              : tt("chat.uploading", "Sending…") + (p.state === "up" ? " " + (p.pct || 0) + "%" : "");
+    // a file the server refused for what it is will not pass on a second try
+    p.retry.hidden = !failed || p.error === "too_large" || p.error === "bad_type";
+  }
   function render() {
     box.textContent = "";
+    byId = {};
     var day = null, prev = null;
     list.forEach(function (m) {
+      byId[m.id] = m;
       var d = m.at.slice(0, 10);
       if (d !== day) { box.appendChild(dayNode(d)); day = d; prev = null; }
       box.appendChild(msgNode(m, prev));
       prev = m;
     });
+    pending.forEach(function (p) { box.appendChild(pendingNode(p)); });
     older.hidden = !more;
-    start.hidden = !!list.length || more;
+    start.hidden = !!list.length || more || !!pending.length;
+    paintTicks();
   }
   function nearBottom() { return log.scrollHeight - log.scrollTop - log.clientHeight < 140; }
   function toBottom() { log.scrollTop = log.scrollHeight; }
+  function jump(id) {   // a quote: scroll to the original and flash it, if it is loaded
+    var n = box.querySelector('.chat-msg[data-id="' + Number(id) + '"]');
+    if (!n) { C.toast(tt("chat.not_loaded", "That message is further up. Load older messages to find it."), ""); return; }
+    var top = log.scrollTop + n.getBoundingClientRect().top - log.getBoundingClientRect().top;
+    log.scrollTo({ top: Math.max(0, top - (log.clientHeight - n.offsetHeight) / 2), behavior: "smooth" });
+    n.classList.remove("is-flash"); void n.offsetWidth; n.classList.add("is-flash");
+    setTimeout(function () { n.classList.remove("is-flash"); }, 1700);
+  }
 
   /* ------------------------------------------------------------ polling */
   var timer = 0, polling = false, again = false;
@@ -122,6 +268,7 @@
     if (added) list.sort(function (a, b) { return a.id - b.id; });
     return added;
   }
+  function gone(m) { m.deleted = true; m.body = ""; m.ref = null; m.file = null; m.reply = null; }
   function poll() {
     if (polling) { again = true; return; }   // asked while one is in flight: run again right after it
     polling = true; again = false;
@@ -135,10 +282,13 @@
         list.forEach(function (m) { have[m.id] = m; });
         (j.deleted || []).forEach(function (id) {
           var m = have[id];
-          if (m && !m.deleted) { m.deleted = true; m.body = ""; m.ref = null; changed = true; }
+          if (m && !m.deleted) { gone(m); changed = true; }
         });
         if (j.last_id > lastId) lastId = j.last_id;
+        var ticks = j.reads && JSON.stringify(j.reads) !== JSON.stringify(reads);
+        if (ticks) reads = j.reads;
         if (changed) { render(); if (stick) toBottom(); }
+        else if (ticks) paintTicks();
         if (typeof j.unread === "number") C.paintBadge(j.unread);
       }
       schedule(again ? 0 : document.visibilityState === "visible" ? 2000 : 10000);
@@ -148,6 +298,184 @@
     if (document.visibilityState === "visible") schedule(50);
   });
 
+  /* ------------------------------------------------------------ reply */
+  function setReply(m) {
+    if (!m || m.deleted) return;
+    var stick = nearBottom(), q = quoteOf(m);
+    replyTo = m;
+    document.getElementById("chatReplyName").textContent = q.name;
+    document.getElementById("chatReplyText").textContent = quoteText(q);
+    rBar.hidden = false;
+    if (stick) toBottom();
+    input.focus();
+  }
+  function clearReply() { replyTo = null; rBar.hidden = true; }
+  document.getElementById("chatReplyX").addEventListener("click", function () { clearReply(); input.focus(); });
+  // touch: swipe a bubble toward the middle of the screen (right, or left in Arabic) to reply
+  var sw = null;
+  box.addEventListener("touchstart", function (e) {
+    sw = null;
+    var row = e.target.closest(".chat-msg[data-id]");
+    if (!row || row.classList.contains("is-deleted") || e.touches.length !== 1) return;
+    var t = e.touches[0];
+    sw = { row: row, b: row.querySelector(".chat-bubble"), x: t.clientX, y: t.clientY, dx: 0, on: false,
+           rtl: getComputedStyle(root).direction === "rtl" };
+  }, { passive: true });
+  box.addEventListener("touchmove", function (e) {
+    if (!sw) return;
+    var t = e.touches[0], dx = (t.clientX - sw.x) * (sw.rtl ? -1 : 1), dy = t.clientY - sw.y;
+    if (!sw.on) {
+      if (Math.abs(dy) > 10) { sw = null; return; }   // a scroll, not a swipe
+      if (dx < 14) return;
+      sw.on = true;
+    }
+    sw.dx = Math.max(0, Math.min(dx, 80));
+    sw.b.style.transform = "translateX(" + (sw.rtl ? -sw.dx : sw.dx) + "px)";
+  }, { passive: true });
+  function swipeEnd() {
+    var s = sw; sw = null;
+    if (!s || !s.on) return;
+    s.b.style.transform = "";
+    if (s.dx >= 56) setReply(byId[s.row.getAttribute("data-id")]);
+  }
+  box.addEventListener("touchend", swipeEnd);
+  box.addEventListener("touchcancel", swipeEnd);
+
+  /* ------------------------------------------------------------ photos + files */
+  var IMG_MAX = 2 * 1024 * 1024, FILE_MAX = 8 * 1024 * 1024, DOC = /\.(pdf|xlsx|xls|docx|doc|csv)$/i;
+  var queue = [], busy = false, seq = 0;
+  function decode(file) {   // EXIF orientation applied (a phone photo stays upright)
+    function viaImg() {
+      return new Promise(function (ok, no) {
+        var u = URL.createObjectURL(file), im = new Image();
+        im.onload = function () { URL.revokeObjectURL(u); ok(im); };
+        im.onerror = function () { URL.revokeObjectURL(u); no(new Error("decode")); };
+        im.src = u;
+      });
+    }
+    if (!window.createImageBitmap) return viaImg();
+    try { return createImageBitmap(file, { imageOrientation: "from-image" }).catch(viaImg); } catch (e) { return viaImg(); }
+  }
+  function draw(src, max, q) {
+    var w = src.naturalWidth || src.width, h = src.naturalHeight || src.height;
+    var k = Math.min(1, max / Math.max(w, h));
+    var c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    var g = c.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);   // a transparent PNG turns white, not black
+    g.drawImage(src, 0, 0, c.width, c.height);
+    return new Promise(function (ok, no) {
+      c.toBlob(function (bl) { if (bl) ok({ blob: bl, w: c.width, h: c.height }); else no(new Error("encode")); }, "image/jpeg", q);
+    });
+  }
+  function prepare(p) {
+    if (p.blob || p.error) return Promise.resolve();
+    var f = p.file;
+    if (!p.img) { p.blob = f; p.fname = f.name; return Promise.resolve(); }
+    return decode(f).then(function (src) {
+      return Promise.all([draw(src, 1600, 0.82), draw(src, 360, 0.7)]).then(function (r) {
+        if (src.close) src.close();
+        var gif = /gif$/i.test(f.type) && f.size <= IMG_MAX;   // keep a small GIF moving
+        p.blob = gif ? f : r[0].blob;
+        p.fname = gif ? f.name : f.name.replace(/\.[^.]*$/, "") + ".jpg";
+        p.thumb = r[1].blob; p.w = r[0].w; p.h = r[0].h;
+      });
+    }).catch(function () {   // cannot draw it here: send it as it is when small enough
+      if (f.size <= IMG_MAX) { p.blob = f; p.fname = f.name; } else p.error = "too_large";
+    });
+  }
+  function drop(p) {
+    pending = pending.filter(function (x) { return x !== p; });
+    queue = queue.filter(function (x) { return x !== p; });
+  }
+  function fail(p, code) { p.state = "fail"; p.error = code || "generic"; p.xhr = null; paintPending(p); }
+  function upload(p) {
+    return new Promise(function (done) {
+      if (p.state !== "wait") return done();      // cancelled while waiting
+      if (p.error) { fail(p, p.error); return done(); }
+      p.state = "up"; p.pct = 0; paintPending(p);
+      var fd = new FormData();
+      fd.append("file", p.blob, p.fname);
+      if (p.thumb) fd.append("thumb", p.thumb, "thumb.jpg");
+      if (p.w) { fd.append("w", p.w); fd.append("h", p.h); }
+      if (p.caption) fd.append("caption", p.caption);
+      if (p.reply) fd.append("reply_to", p.reply);
+      var x = new XMLHttpRequest();
+      p.xhr = x;
+      x.open("POST", BASE + "/upload");
+      x.setRequestHeader("X-CSRF-Token", CSRF);
+      x.setRequestHeader("Accept", "application/json");
+      x.upload.onprogress = function (e) {
+        if (e.lengthComputable) { p.pct = Math.min(99, Math.round(e.loaded * 100 / e.total)); paintPending(p); }
+      };
+      x.onload = function () {
+        var j;
+        try { j = JSON.parse(x.responseText) || {}; } catch (e) { j = {}; }
+        if (x.status === 200 && j.ok) {
+          var stick = nearBottom();
+          drop(p);
+          if (j.message) merge([j.message]);
+          render();
+          if (stick) toBottom();
+          schedule(0);
+        } else {
+          fail(p, j.error || (x.status === 413 ? "too_large" : "generic"));
+        }
+        done();
+      };
+      x.onerror = function () { fail(p, "network"); done(); };
+      x.onabort = function () { drop(p); render(); done(); };
+      x.send(fd);
+    });
+  }
+  function pump() {
+    if (busy || !queue.length) return;
+    var p = queue.shift();
+    busy = true;
+    prepare(p).then(function () { return upload(p); }).then(function () { busy = false; pump(); });
+  }
+  function addFiles(files) {
+    if (!clip) return;   // TC_CHAT_FILES=0
+    files = Array.prototype.slice.call(files || []);
+    if (!files.length) return;
+    if (files.length > 5) { C.toast(tt("chat.err.five", "Up to 5 files at a time."), "error"); files = files.slice(0, 5); }
+    var ok = files.filter(function (f) {
+      var img = /^image\//.test(f.type), why = null;
+      if (!img && !DOC.test(f.name || "")) why = "bad_type";
+      else if (f.size > FILE_MAX) why = "too_large";
+      if (why) C.toast(C.errText(why), "error");
+      return !why;
+    });
+    if (!ok.length) return;
+    var caption = input.value.trim();
+    if (caption.length > 4000) { C.toast(C.errText("too_long"), "error"); return; }
+    var rep = replyTo ? replyTo.id : null;
+    input.value = ""; grow(); clearReply();
+    ok.forEach(function (f, i) {   // the caption and the reply go with the first file
+      var p = { file: f, img: /^image\//.test(f.type), name: f.name || "file", key: ++seq, state: "wait",
+                caption: i ? "" : caption, reply: i ? null : rep };
+      pending.push(p); queue.push(p);
+    });
+    render(); toBottom(); pump();
+  }
+  if (clip && fileIn) {
+    clip.addEventListener("click", function () { fileIn.click(); });
+    fileIn.addEventListener("change", function () { addFiles(fileIn.files); fileIn.value = ""; });
+    input.addEventListener("paste", function (e) {   // desktop: paste a screenshot
+      var fs = e.clipboardData && e.clipboardData.files;
+      if (fs && fs.length) { e.preventDefault(); addFiles(fs); }
+    });
+    var hasFiles = function (e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") >= 0; };
+    root.addEventListener("dragover", function (e) { if (hasFiles(e)) { e.preventDefault(); root.classList.add("is-drop"); } });
+    root.addEventListener("dragleave", function (e) { if (!root.contains(e.relatedTarget)) root.classList.remove("is-drop"); });
+    root.addEventListener("drop", function (e) {
+      root.classList.remove("is-drop");
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      addFiles(e.dataTransfer.files);
+    });
+  }
+
   /* ------------------------------------------------------------ actions */
   function send() {
     var text = input.value.trim();
@@ -155,13 +483,14 @@
     if (text.length > 4000) { C.toast(C.errText("too_long"), "error"); return; }
     sendBtn.disabled = true;
     input.value = ""; grow();
-    api("POST", BASE + "/send", { body: text }).then(function (j) {
+    api("POST", BASE + "/send", { body: text, reply_to: replyTo ? replyTo.id : null }).then(function (j) {
       sendBtn.disabled = false;
       if (!j.ok) {
         if (!input.value) { input.value = text; grow(); }   // give the text back
         C.toast(C.errText(j.error), "error");
         return;
       }
+      clearReply();
       // show it now; lastId stays, so the next poll still brings anything older from others
       if (j.message && merge([j.message])) render();
       toBottom();
@@ -172,7 +501,8 @@
     if (!window.confirm(tt("chat.delete_q", "Delete this message for everyone?"))) return;
     api("POST", BASE + "/m/" + m.id + "/delete", {}).then(function (j) {
       if (!j.ok) { C.toast(C.errText(j.error), "error"); return; }
-      m.deleted = true; m.body = ""; m.ref = null;
+      gone(m);
+      if (replyTo === m) clearReply();
       render();
     });
   }
@@ -198,6 +528,7 @@
   form.addEventListener("submit", function (e) { e.preventDefault(); send(); input.focus(); });
   input.addEventListener("input", grow);
   input.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && replyTo) { e.preventDefault(); clearReply(); return; }
     // desktop: Enter sends, Shift+Enter is a new line; phones keep Enter for new lines
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && desktop) { e.preventDefault(); send(); }
   });

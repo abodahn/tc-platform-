@@ -51,6 +51,22 @@
   </div>
 
   <form class="chat-compose" id="chatForm" autocomplete="off">
+    <div class="chat-reply" id="chatReply" hidden>
+      <svg class="ico" aria-hidden="true"><use href="#i-reply"></use></svg>
+      <div class="chat-reply-t"><b id="chatReplyName"></b><span id="chatReplyText"></span></div>
+      <button type="button" class="icon-btn chat-reply-x" id="chatReplyX" data-i18n-title="chat.reply_cancel" title="Cancel reply">
+        <svg class="ico" aria-hidden="true"><use href="#i-x"></use></svg>
+        <span class="sr-only" data-i18n="chat.reply_cancel">Cancel reply</span>
+      </button>
+    </div>
+    {% if data.files %}
+    <button type="button" class="chat-clip" id="chatClip" data-i18n-title="chat.attach" title="Photo or file">
+      <svg class="ico" aria-hidden="true"><use href="#i-clip"></use></svg>
+      <span class="sr-only" data-i18n="chat.attach">Photo or file</span>
+    </button>
+    <input type="file" id="chatFile" multiple hidden tabindex="-1"
+           accept="image/*,.pdf,.xlsx,.xls,.docx,.doc,.csv,application/pdf">
+    {% endif %}
     <label class="sr-only" for="chatInput" data-i18n="chat.type_ph">Write a message…</label>
     <textarea id="chatInput" rows="1" maxlength="4000"
               data-i18n-ph="chat.type_ph" placeholder="Write a message…"></textarea>

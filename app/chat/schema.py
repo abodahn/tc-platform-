@@ -33,22 +33,45 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     ref_id      INTEGER,
     ref_label   TEXT,                               -- share: number + status, never a title
     created_at  TEXT,
-    deleted_at  TEXT
+    deleted_at  TEXT,
+    reply_to    INTEGER                             -- the message this one answers (same thread)
 );
 CREATE INDEX IF NOT EXISTS ix_chat_messages_thread ON chat_messages(thread_id, id);
 CREATE INDEX IF NOT EXISTS ix_chat_messages_sender ON chat_messages(sender, created_at);
+CREATE TABLE IF NOT EXISTS chat_files (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id    INTEGER NOT NULL,
+    message_id   INTEGER NOT NULL,
+    uploader     TEXT NOT NULL,
+    filename     TEXT NOT NULL,
+    content_type TEXT NOT NULL,                     -- from the bytes, never the browser's claim
+    kind         TEXT NOT NULL,                     -- image | file
+    size         INTEGER NOT NULL DEFAULT 0,
+    width        INTEGER,                           -- images: for the bubble's aspect ratio
+    height       INTEGER,
+    content_b64  TEXT,                              -- '' once the message is deleted
+    thumb_b64    TEXT,
+    created_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_chat_files_msg ON chat_files(message_id);
 """
+
+
+def _add_column(conn, table, col, ddl):
+    try:
+        conn.execute("SELECT %s FROM %s LIMIT 1" % (col, table)).fetchall()
+    except Exception:
+        conn.rollback()
+        try:
+            conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, col, ddl))
+            conn.commit()
+        except Exception:
+            conn.rollback()
 
 
 def ensure_schema(conn):
     conn.executescript(SCHEMA)
     conn.commit()
-    try:   # tables made before from_id existed
-        conn.execute("SELECT from_id FROM chat_members LIMIT 1").fetchall()
-    except Exception:
-        conn.rollback()
-        try:
-            conn.execute("ALTER TABLE chat_members ADD COLUMN from_id INTEGER NOT NULL DEFAULT 0")
-            conn.commit()
-        except Exception:
-            conn.rollback()
+    # tables made before these columns existed
+    _add_column(conn, "chat_members", "from_id", "INTEGER NOT NULL DEFAULT 0")
+    _add_column(conn, "chat_messages", "reply_to", "INTEGER")
