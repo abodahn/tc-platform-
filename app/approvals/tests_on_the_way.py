@@ -103,8 +103,10 @@ def run():
         # -- (1) grouping, late flag, sort, counts
         v = otw.board(buyer)
         sec = {s["key"]: [r["id"] for r in s["rows"]] for s in v["sections"]}
-        assert [s["key"] for s in v["sections"]] == ["in_transit", "po_issued", "partially_received"]
-        assert sec["in_transit"] == [p_late, p_today], sec        # late first, then soonest
+        assert [s["key"] for s in v["sections"]] == ["late", "in_transit", "po_issued",
+                                                     "partially_received"]
+        # late orders sit in their own group whatever their stage, then soonest first
+        assert sec["late"] == [p_late] and sec["in_transit"] == [p_today], sec
         assert sec["po_issued"] == [p_bob] and sec["partially_received"] == [p_part], sec
         assert p_wait not in sum(sec.values(), [])
         rows = {r["id"]: r for s in v["sections"] for r in s["rows"]}
@@ -113,17 +115,82 @@ def run():
         assert rows[p_today]["chip"] == "today" and rows[p_bob]["chip"] == "week"
         assert rows[p_bob]["left"] == 2
         assert v["counts"] == {"in_transit": 2, "po_issued": 1, "partially_received": 1,
-                               "late": 1, "today": 1, "week": 3}, v["counts"]
+                               "late": 1, "today": 1, "week": 3, "received": 0}, v["counts"]
         st = {s["key"]: s for s in rows[p_late]["steps"]}
         assert [s["key"] for s in rows[p_late]["steps"]] == ["opened", "approved", "po_issued",
                                                              "in_transit", "received"]
         assert st["in_transit"]["state"] == "done" and st["received"]["state"] == "current"
         assert st["approved"]["took_h"] and 70 < st["approved"]["took_h"] < 74      # 3 days
         assert v["cycle"]["approve"]["days"] == 3.0 and v["cycle"]["approve"]["n"] == 4
-        assert v["chart"]["arrivals"][0] == 1 and v["chart"]["stages"] == [2, 1, 1]
+        # pipeline: ordered -> on the way -> partly received, late counted per station
+        assert [(p["key"], p["n"], p["late"]) for p in v["pipe"]] == [
+            ("po_issued", 1, 0), ("in_transit", 2, 1), ("partially_received", 1, 0)], v["pipe"]
+        assert [d["late"] for d in v["pipe"][1]["dots"]] == [True, False]     # late dot first
+        assert all(0 < d["p"] < 100 for p in v["pipe"] for d in p["dots"])
+        # arrivals week: the late pile, today, then each day to today+6
+        wk = v["week"]
+        assert [d["key"] for d in wk] == ["late", "today"] + ["day"] * 6, wk
+        assert [o["id"] for o in wk[0]["rows"]] == [p_late] and wk[0]["rows"][0]["late"] == 3
+        assert wk[1]["date"] == day(0) and [o["id"] for o in wk[1]["rows"]] == [p_today]
+        assert [o["id"] for o in wk[3]["rows"]] == [p_bob] and wk[3]["date"] == day(2)
+        assert [o["id"] for o in wk[6]["rows"]] == [p_part] and wk[7]["date"] == day(6)
+        assert wk[0]["rows"][0]["vendor"] == "OTW Alpha"
+        fake = [{"id": i, "pr_no": "P%d" % i, "chip": c, "late": lt, "date": d,
+                 "vendors": [{"vendor": "V"}]}
+                for i, c, lt, d in ((1, "later", 0, day(6)), (2, "later", 0, day(7)),
+                                    (3, "none", 0, None), (4, "today", 0, day(0)))]
+        wk = otw.arrivals_week(fake, today)
+        assert [d["key"] for d in wk] == ["today"] + ["day"] * 6, "no late column without late"
+        assert [o["id"] for o in wk[6]["rows"]] == [1] and [o["id"] for o in wk[0]["rows"]] == [4]
+        assert sum(len(d["rows"]) for d in wk) == 2, "day+7 and undated stay out"
+        # on the way a week ago: both were marked just now, so +2; backdate one -> +1
+        assert v["deltas"] == {"in_transit": 2}, v["deltas"]
+        x("UPDATE pr_events SET created_at=? WHERE pr_id=? AND action='marked_in_transit'",
+          ago(10), p_late)
+        assert otw.board(buyer)["deltas"] == {"in_transit": 1}
+        # value on the way: purchasing (full money view) yes, the storekeeper no
+        assert v["value"] and v["value"] == round(sum(r["total"] for r in rows.values())), v["value"]
+        assert otw.board(store)["value"] is None, "storekeeper must not see the value"
+        assert otw.board(alice)["value"] is not None       # her own requests: she sees each value
+        # cycle bar: four legs, known ones proportional, unknown ones a neutral slice
+        bar = v["cycle"]["bar"]
+        assert [b["key"] for b in bar] == ["approve", "po", "ship", "arrive"]
+        assert bar[3]["days"] is None and bar[3]["pct"] == 12.0
+        assert abs(sum(b["pct"] for b in bar) - 100) < 0.1
         assert [r["id"] for r in otw.board(buyer, f="late")["sections"][0]["rows"]] == [p_late]
         hits = otw.board(buyer, q="bob paper")
         assert [r["id"] for s in hits["sections"] for r in s["rows"]] == [p_bob]
+
+        # -- (1b) supplier on-time math (pure), and the received station
+        noon = lambda n: (datetime.combine(today + timedelta(days=n), datetime.min.time())  # noqa: E731
+                          .replace(hour=10).strftime("%Y-%m-%d %H:%M:%S"))
+        rec = [{"received_at": noon(-10), "pos": [("Acme", day(-10)), ("Beta", day(-9))]},
+               {"received_at": noon(-5), "pos": [("Acme", day(-7)), ("Acme", None)]},
+               {"received_at": noon(-3), "pos": [("Beta", day(-3)), ("Gone", None)]},
+               {"received_at": None, "pos": [("Acme", day(-30))]}]
+        opn = [{"vendor": "Acme", "promised_date": day(-4), "days_late": 4},
+               {"vendor": "Beta", "promised_date": day(3), "days_late": 0},
+               {"vendor": "Gone", "promised_date": None, "days_late": 0}]
+        sup = otw.suppliers(rec, opn)
+        assert [x["vendor"] for x in sup] == ["Acme", "Beta"], sup       # worst first, no-date out
+        a, b = sup
+        assert (a["on_time"], a["late"], a["late_now"], a["n"]) == (1, 1, 1, 3), a
+        assert a["pct"] == 33 and a["avg_late"] == 3.0 and a["tone"] == "crit", a   # (2 + 4) / 2
+        assert (b["pct"], b["n"], b["late_now"], b["avg_late"], b["tone"]) == (100, 2, 0, None, "good")
+        assert otw.suppliers([], []) == []
+        p_rec = ordered("Got buttons", alice, day(-6))
+        p_old = ordered("Old labels", alice, day(-50))
+        x("UPDATE pr_requests SET status='received', received_at=? WHERE id=?", ago(5), p_rec)
+        x("UPDATE pr_requests SET status='received', received_at=? WHERE id=?", ago(45), p_old)
+        otw._recent_received(refresh=True)
+        vr = otw.board(buyer)
+        assert vr["counts"]["received"] == 1, vr["counts"]              # 45 days ago is not "last 30"
+        alpha = {x["vendor"]: x for x in vr["suppliers"]}["OTW Alpha"]
+        # received 5 days ago vs promised 6 days ago: late 1; 45 ago vs 50 ago: late 5; open late: 3
+        assert (alpha["on_time"], alpha["late"], alpha["late_now"]) == (0, 2, 1), alpha
+        assert alpha["pct"] == 0 and alpha["avg_late"] == 3.0, alpha
+        assert otw.board(bob)["counts"]["received"] == 0, "requester sees only their own"
+        assert otw.board(alice)["counts"]["received"] == 1
 
         # -- (2) who sees the dashboard, and money
         b_html = client("ow.buyer").get("/procurement/on-the-way").get_data(as_text=True)
@@ -131,12 +198,17 @@ def run():
             assert pr_no[pid] in b_html, pid
         assert pr_no[p_wait] not in b_html
         assert 'data-i18n="otw.value"' in b_html, "purchasing sees the order value"
+        assert 'data-i18n="otw.t.value"' in b_html and 'class="otw-flow"' in b_html
+        assert 'data-otw-count="received"' in b_html and 'class="otw-run"' in b_html
+        assert "otw-sup-r" in b_html and 'class="otw-wk-col is-late"' in b_html
+        assert 'aria-expanded="true"' in b_html and " hidden>" in b_html   # rows open without JS
         assert "proc.mark_transit" in b_html and 'name="next"' in b_html
         s_cli = client("ow.store")
         s_html = s_cli.get("/procurement/on-the-way").get_data(as_text=True)
         for pid in (p_late, p_bob, p_part, p_today):
             assert pr_no[pid] in s_html, pid
         assert 'data-i18n="otw.value"' not in s_html, "receiver must not see amounts"
+        assert 'data-i18n="otw.t.value"' not in s_html, "receiver must not see the value on the way"
         assert "#prReceive" in s_html and "proc.mark_transit" not in s_html
         a_cli = client("ow.alice")
         a_html = a_cli.get("/procurement/on-the-way").get_data(as_text=True)
@@ -229,12 +301,14 @@ def run():
             # keys sit in quotes: data-i18n="...", T(lang, '...'), the nav tuple
             used |= set(re.findall(r"[\"']((?:otw|proc\.atr)\.[a-z_.]*[a-z_])",
                                    (root / f).read_text(encoding="utf-8")))
-        used -={"otw.t", "otw.c", "otw.st", "otw.s", "proc.atr.ph"}       # dynamic prefixes
+        used -= {"otw.t", "otw.c", "otw.st", "otw.s", "otw.p", "otw.wd", "proc.atr.ph"}  # dynamic
         used |= {"otw.t." + k for k in ("in_transit", "po_issued", "partially_received", "late",
                                        "today", "week")}
         used |= {"otw.c." + k for k in ("approve", "po", "ship", "arrive", "total", "n")}
         used |= {"otw.st." + k for k in ("opened", "approved", "po_issued", "in_transit", "received")}
-        used |= {"otw.s." + k for k in otw.SECTIONS}
+        used |= {"otw.s." + k for k in otw.SECTIONS + ("late",)}
+        used |= {"otw.p." + k for k in otw.SECTIONS + ("received",)}
+        used |= {"otw.wd.%d" % i for i in range(7)}
         used |= {"proc.atr.ph." + k for k in otw.PHASES}
         for lang in ("en", "ar", "tr"):
             raw = (root / "static" / "i18n" / ("%s.json" % lang)).read_bytes()

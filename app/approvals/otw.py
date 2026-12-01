@@ -14,8 +14,9 @@ pr_purchase_orders row (delivery.py). Nothing new is stored.
 
 COST. A board read is a fixed handful of queries whatever the number of orders:
 delivery.open_orders (its own three), one header read, one items read, one
-events read, the batched money check. The 90-day cycle-time history is one
-header read plus one events read, cached per process for CACHE_SECONDS.
+events read, the batched money check. The 90-day history (cycle times, the
+received station, supplier on-time) is one header read, one events read and
+one orders read, cached per process for CACHE_SECONDS.
 """
 import re
 import time
@@ -30,6 +31,9 @@ from app.approvals.track import _day, _hours, _parse
 SECTIONS = ("in_transit", "po_issued", "partially_received")
 FILTERS = SECTIONS + ("late", "today", "week")
 WINDOW_DAYS = 90
+RECEIVED_DAYS = 30      # the pipeline's last station
+DOTS = 12               # moving dots per pipeline leg; the rest read "+N"
+WEEK_CHIPS = 6          # orders listed per arrivals-week day; the rest read "+N"
 CACHE_SECONDS = 60
 LEGS = ("approve", "po", "ship", "arrive", "total")
 
@@ -154,8 +158,8 @@ def _legs(pr, ms):
 
 
 def _recent_received(refresh=False):
-    """[(requester, legs)] for requests fully received in the last WINDOW_DAYS,
-    cached CACHE_SECONDS per process."""
+    """Requests fully received in the last WINDOW_DAYS: [{requester, received_at,
+    legs, ms, pos: [(vendor, promised_date)]}], cached CACHE_SECONDS per process."""
     t = time.monotonic()
     if not refresh and _CACHE.get("at") is not None and t - _CACHE["at"] < CACHE_SECONDS:
         return _CACHE["rows"]
@@ -163,13 +167,23 @@ def _recent_received(refresh=False):
     conn = get_db()
     try:
         prs = [dict(r) for r in conn.execute(
-            "SELECT id, requester, created_at, approved_at, received_at FROM pr_requests "
+            "SELECT id, requester, vendor, created_at, approved_at, received_at FROM pr_requests "
             "WHERE is_active=1 AND status IN ('received','closed') AND received_at >= ?",
             (cutoff,)).fetchall()]
-        ms = milestones(conn, [p["id"] for p in prs])
+        ids = [p["id"] for p in prs]
+        ms = milestones(conn, ids)
+        pos = {}
+        if ids:
+            for r in conn.execute(
+                    "SELECT pr_id, vendor, promised_date FROM pr_purchase_orders WHERE pr_id IN (%s) "
+                    "AND COALESCE(status,'issued') <> 'cancelled'" % _ph(ids), ids).fetchall():
+                pos.setdefault(r["pr_id"], []).append((r["vendor"], r["promised_date"]))
     finally:
         conn.close()
-    rows = [(p["requester"], _legs(p, ms.get(p["id"], {}))) for p in prs]
+    rows = [{"requester": p["requester"], "received_at": p["received_at"],
+             "legs": _legs(p, ms.get(p["id"], {})), "ms": ms.get(p["id"], {}),
+             "pos": [(v or p["vendor"] or "", d) for v, d in pos.get(p["id"], [])]}
+            for p in prs]
     _CACHE.update(at=t, rows=rows)
     return rows
 
@@ -180,6 +194,82 @@ def _averages(legs_list):
         v = [legs[k] for legs in legs_list if legs.get(k) is not None]
         out[k] = {"days": round(sum(v) / len(v), 1) if v else None, "n": len(v)}
     return out
+
+
+def cycle_bar(cycle):
+    """The four legs as one segmented bar: each known leg's share of their sum,
+    an unknown leg a fixed neutral slice so it still shows as "no data yet"."""
+    keys = LEGS[:4]
+    known = sum(cycle[k]["days"] or 0 for k in keys)
+    n_none = sum(1 for k in keys if not cycle[k]["days"])
+    none_pct = 12.0 if known else 25.0
+    left = 100.0 - none_pct * n_none
+    return [{"key": k, "days": cycle[k]["days"], "n": cycle[k]["n"],
+             "pct": round(cycle[k]["days"] / known * left, 2) if cycle[k]["days"] else none_pct}
+            for k in keys]
+
+
+def suppliers(received, open_pos):
+    """Per supplier, worst first: on-time % = orders received on or before the
+    promised day / (received with a promise + open orders already past it);
+    late now; average days late over every late one. Orders with no promised
+    date are left out. A request's received_at stands for each of its orders.
+    shortcut: per-order receipt dates are not stored, so a split request uses the
+    request's last receipt; store a received_at per order if suppliers dispute it."""
+    out = {}
+
+    def sup(v):
+        return out.setdefault(v or "—", {"vendor": v or "—", "on_time": 0, "late": 0,
+                                         "late_now": 0, "late_days": []})
+    for r in received:
+        got = _parse(r["received_at"])
+        if not got:
+            continue
+        got = _day(got)
+        for vendor, promised in r["pos"]:
+            due = dl._d(promised)
+            if not due:
+                continue
+            x = sup(vendor)
+            if got <= due:
+                x["on_time"] += 1
+            else:
+                x["late"] += 1
+                x["late_days"].append((got - due).days)
+    for p in open_pos:
+        if p.get("promised_date") and (p.get("days_late") or 0) > 0:
+            x = sup(p.get("vendor") or p.get("head_vendor"))
+            x["late_now"] += 1
+            x["late_days"].append(p["days_late"])
+    rows = []
+    for x in out.values():
+        n = x["on_time"] + x["late"] + x["late_now"]
+        if not n:
+            continue
+        pct = round(100.0 * x["on_time"] / n)
+        d = x.pop("late_days")
+        x.update(n=n, pct=pct, avg_late=round(sum(d) / len(d), 1) if d else None,
+                 tone="good" if pct >= 90 else "warn" if pct >= 70 else "crit")
+        rows.append(x)
+    rows.sort(key=lambda x: (x["pct"], -x["late_now"], -(x["avg_late"] or 0), x["vendor"].lower()))
+    return rows
+
+
+def arrivals_week(rows, today):
+    """The late pile (only when there is one), then today .. today+6: the
+    orders expected each day, late-most / earliest first."""
+    days = [{"key": "late", "date": None, "rows": []}] + [
+        {"key": "today" if i == 0 else "day", "date": (today + timedelta(days=i)).isoformat(),
+         "wd": (today + timedelta(days=i)).weekday(), "rows": []} for i in range(7)]
+    at = {d["date"]: d for d in days[1:]}
+    for r in sorted(rows, key=lambda r: (-r["late"], r["date"] or "", r["id"])):
+        d = days[0] if r["chip"] == "late" else at.get(r["date"])
+        if d is not None:
+            d["rows"].append({"id": r["id"], "pr_no": r["pr_no"], "late": r["late"],
+                              "vendor": next((v["vendor"] for v in r["vendors"] if v["vendor"]), "")})
+    if not days[0]["rows"]:
+        days.pop(0)
+    return days
 
 
 # --------------------------------------------------------------------------
@@ -208,7 +298,7 @@ def board(user, q="", f="", now=None):
         if ids:
             heads = {r["id"]: dict(r) for r in conn.execute(
                 "SELECT id, pr_no, title, requester, requester_name, department, status, "
-                "created_at, approved_at, received_at, closed_at, total, currency "
+                "created_at, approved_at, received_at, closed_at, total, currency, fx_rate "
                 "FROM pr_requests WHERE id IN (%s)" % _ph(ids), ids).fetchall()}
             for r in conn.execute("SELECT pr_id, item, description FROM pr_items WHERE pr_id "
                                   "IN (%s) ORDER BY pr_id, seq, id" % _ph(ids), ids).fetchall():
@@ -234,25 +324,52 @@ def board(user, q="", f="", now=None):
             age_days=int((now - opened).total_seconds() // 86400) if opened else None,
             steps=journey(pr, m, ("opened", "approved", "po_issued", "in_transit", "received"), now),
             legs=_legs(pr, m),
-            total=pr["total"] if money.get(pid) else None, currency=pr["currency"]))
+            total=pr["total"] if money.get(pid) else None, currency=pr["currency"],
+            # EGP equivalent, the rule services uses for the approval thresholds
+            fx=1.0 if (pr["currency"] or "EGP") == "EGP" else float(pr["fx_rate"] or 1) or 1.0))
+    recent = [r for r in _recent_received() if own is None or r["requester"] == own]
+    cut30 = (now - timedelta(days=RECEIVED_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
     counts = {"in_transit": 0, "po_issued": 0, "partially_received": 0,
-              "late": 0, "today": 0, "week": 0}
+              "late": 0, "today": 0, "week": 0,
+              "received": sum(1 for r in recent if (r["received_at"] or "") >= cut30)}
     for r in rows:
         counts[r["status"]] += 1
         counts["late"] += r["chip"] == "late"
         counts["today"] += r["chip"] == "today"
         counts["week"] += r["chip"] in ("today", "week")
-    done = [legs for who, legs in _recent_received() if own is None or who == own]
-    cycle = _averages([r["legs"] for r in rows] + done)
-    cycle["received_n"] = len(done)
-    # Arrivals chart: the overdue pile first, then each of the next 14 days.
-    days = [(today + timedelta(days=i)).isoformat() for i in range(14)]
-    per_day = {d: 0 for d in days}
-    for r in rows:
-        if r["chip"] != "late" and r["date"] in per_day:
-            per_day[r["date"]] += 1
-    chart = {"stages": [counts[s] for s in SECTIONS], "days": days,
-             "arrivals": [counts["late"]] + [per_day[d] for d in days]}
+    cycle = _averages([r["legs"] for r in rows] + [r["legs"] for r in recent])
+    cycle["received_n"] = len(recent)
+    cycle["bar"] = cycle_bar(cycle)
+    # Pipeline: a station per stage; its orders ride the leg out of it, late first.
+    pipe = {}
+    for s in SECTIONS:
+        mine = sorted((r for r in rows if r["status"] == s), key=lambda r: (-r["late"], r["id"]))
+        n = len(mine)
+        pipe[s] = {"key": s, "n": n, "late": sum(1 for r in mine if r["chip"] == "late"),
+                   "dots": [{"late": r["chip"] == "late",
+                             "p": round((i + 0.5) * 100.0 / min(n, DOTS), 1)}
+                            for i, r in enumerate(mine[:DOTS])],
+                   "more": max(0, n - DOTS)}
+    # The way goods move: ordered -> on the way -> partly received (-> received).
+    pipe = [pipe["po_issued"], pipe["in_transit"], pipe["partially_received"]]
+    # On the way a week ago, from stamps that never move: marked on the way by
+    # then, and neither partly nor fully received by then.
+    # shortcut: requests cancelled in the last 7 days drop out of "then".
+    t7 = (now - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
+
+    def was_on_way(m, received_at):
+        return bool(m.get("in_transit") and m["in_transit"] <= t7
+                    and not (m.get("partly") and m["partly"] <= t7)
+                    and not (received_at and received_at <= t7))
+    deltas = {"in_transit": counts["in_transit"] - (
+        sum(was_on_way(ms.get(r["id"], {}), None) for r in rows)
+        + sum(was_on_way(r["ms"], r["received_at"]) for r in recent))}
+    # Value on the way: only when every order in scope shows its value anyway.
+    money_all = svc.money_view(user) == "full" or (
+        bool(rows) and all(r["total"] is not None for r in rows))
+    value = round(sum((r["total"] or 0) * r["fx"] for r in rows)) if money_all else None
+    week = arrivals_week(rows, today)
+    vendors = suppliers(recent, pos)
     # Filters, then late first and soonest arrival.
     qn = (q or "").strip().lower()[:100]
     if qn:
@@ -269,8 +386,12 @@ def board(user, q="", f="", now=None):
     elif f == "week":
         rows = [r for r in rows if r["chip"] in ("today", "week")]
     rows.sort(key=lambda r: (-r["late"], r["date"] or "9999", r["id"]))
-    sections = [{"key": s, "rows": [r for r in rows if r["status"] == s]} for s in SECTIONS]
-    return {"counts": counts, "cycle": cycle, "chart": chart, "sections": sections,
+    # Late orders first, in their own group whatever their stage.
+    sections = [{"key": "late", "rows": [r for r in rows if r["chip"] == "late"]}] + [
+        {"key": s, "rows": [r for r in rows if r["status"] == s and r["chip"] != "late"]}
+        for s in SECTIONS]
+    return {"counts": counts, "deltas": deltas, "value": value, "cycle": cycle, "pipe": pipe,
+            "week": week, "suppliers": vendors, "sections": sections,
             "n_rows": len(rows), "today": today.isoformat()}
 
 
