@@ -41,6 +41,7 @@ def run():
         ids, U = {}, {}
         for un, name, role in (("ow.buyer", "Bilal Buyer", "purchasing_manager"),
                                ("ow.store", "Sara Store", "storekeeper"),
+                               ("ow.whm", "Walid Warehouse", "warehouse_manager"),
                                ("ow.alice", "Alice Ahmed", "normal_user"),
                                ("ow.bob", "Bob Badr", "normal_user"),
                                ("ow.sa", "Super Sam", "super_admin"),
@@ -385,6 +386,11 @@ def run():
         for pid in (p_late, p_bob, p_part, p_today):
             assert pr_no[pid] in s_html, pid
         assert 'data-i18n="otw.value"' not in s_html, "receiver must not see amounts"
+        # the warehouse (storekeeper, warehouse manager): every order, the nav link too
+        w_html = client("ow.whm").get("/procurement/on-the-way").get_data(as_text=True)
+        for pid in (p_late, p_bob, p_part, p_today, p_appr):
+            assert pr_no[pid] in w_html and pr_no[pid] in s_html, pid
+        assert 'href="/procurement/on-the-way"' in w_html and 'href="/procurement/on-the-way"' in s_html
         assert 'data-i18n="otw.t.value"' not in s_html, "receiver must not see the value on the way"
         assert "#prReceive" in s_html and "proc.mark_transit" not in s_html
         assert 'data-otw-bars="dept"' in s_html and "otw.tr.val_t" not in s_html, "money chart leaked"
