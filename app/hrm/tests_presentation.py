@@ -7,6 +7,8 @@ Throw-away SQLite DB, synthetic demo data only.
   2. every HR page key (active=...) belongs to a desk; every desk key is a nav key; no desk head is self-service
   3. /hr/d/<desk>: admin -> a page that renders, employee -> 403, unknown -> 404
   4. process map counts on a seeded case (open / late / done in 30 days), scoped users see no numbers
+  4b. /hr home: story figures = the seeded counts, ring stage = sum of per-case totals, names only for HR admin,
+      a scoped user's story stays in the department, an employee sees only their own corner; /hr/flow lists all nine
   5. /hr/flow/<code>: who may open it, case rows (names only for HR admin), every step labelled en + ar
   6. /hr and /hr/flow render in en / ar / tr and every data-i18n key on them exists in all three
   7. reachability: every parameterless HR GET page is linked from the visible pages, crawling from /hr as admin
@@ -133,11 +135,11 @@ def run():
         now = utcnow()
         past, future = "2000-01-01 00:00:00", "2999-01-01 00:00:00"
 
-        def inst(pk, status="open", closed=None, step=None):
+        def inst(pk, status="open", closed=None, step=None, ctx="{}"):
             c.execute("INSERT INTO hrm_wf_instances (process_key, version, definition_json, subject_type, subject_id, "
                       "requester_user_id, status, current_step, context_json, created_at, closed_at) "
                       "VALUES (?,1,?,?,?,?,?,?,?,?,?)",
-                      (pk, json.dumps({"steps": []}), "job_change", 1, uid["pr.mgr"], status, step, "{}", now, closed))
+                      (pk, json.dumps({"steps": []}), "job_change", 1, uid["pr.mgr"], status, step, ctx, now, closed))
             return c.execute("SELECT MAX(id) AS i FROM hrm_wf_instances").fetchone()["i"]
 
         def task(iid, step, due, role="hr_manager"):
@@ -154,11 +156,43 @@ def run():
         inst("p24_job_change", status="completed", closed="2000-01-01 00:00:00", step="end")
         # P2.5: one case at the parallel clearance (two open tasks, one late) + two cases with no open task yet
         # (summing per-step task counts gives 2 here, the per-case count is 3)
-        x = inst("p25_exit", step="clearance_depts")
+        x = inst("p25_exit", step="clearance_depts", ctx=json.dumps({"employee_id": emp["PR-3"]}))
         task(x, "clr_it", past, "it_manager")
         task(x, "clr_finance", future, "finance_manager")
         inst("p25_exit", step="confirm_lwd")
         inst("p25_exit", step="confirm_lwd")
+        # the home story: what starts / is due / leaves this week, open requisitions, the payroll month, leave asks
+        from datetime import timedelta
+        from app.hrm.home import today
+        d0 = today()
+
+        def day(n):
+            return (d0 + timedelta(days=n)).isoformat()
+        c.execute("INSERT INTO prob_employees (employee_code, employee_name, department, active, is_deleted) "
+                  "VALUES ('PR-4', 'Demo PR-4', 'Demo Cutting', 1, 0)")
+        emp["PR-4"] = c.execute("SELECT id FROM prob_employees WHERE employee_code='PR-4'").fetchone()["id"]
+        for e, start, d90, st in (("PR-3", day(0), day(3), "active"), ("PR-2", day(4), day(40), "active"),
+                                  ("PR-4", day(1), day(60), "active"), ("PR-3", day(12), day(100), "active"),
+                                  ("PR-2", day(2), day(2), "cancelled")):
+            c.execute("INSERT INTO hrm_onb_plans (employee_id, start_date, day90_date, status) VALUES (?,?,?,?)",
+                      (emp[e], start, d90, st))
+        for e, lwd, st in (("PR-3", day(2), "in_progress"), ("PR-2", day(20), "in_progress"), ("PR-2", day(1), "cancelled")):
+            c.execute("INSERT INTO hrm_exits (employee_id, kind, lwd, status) VALUES (?, 'resignation', ?, ?)", (emp[e], lwd, st))
+        for st in ("open", "approved", "draft", "filled"):
+            c.execute("INSERT INTO hrm_requisitions (status, headcount) VALUES (?, 1)", (st,))
+        c.execute("INSERT INTO hrm_pay_runs (period, version, status) VALUES ('2026-10', 1, 'paid')")
+        c.execute("INSERT INTO hrm_pay_runs (period, version, status) VALUES ('2026-11', 1, 'in_approval')")
+        for _ in range(2):
+            lv = inst("p22_request", step="hr_review")
+            task(lv, "hr_review", future, "hr_manager")
+        c.execute("UPDATE hrm_wf_instances SET requester_user_id=? WHERE process_key='p22_request'", (uid["pr.admin"],))
+        # the employee's own corner: 21 days granted, 7 taken; one payslip
+        c.execute("INSERT INTO hrm_leave_ledger (employee_id, leave_type, year, entry_kind, days, entry_date) "
+                  "VALUES (?, 'annual', ?, 'accrual', '21', ?)", (emp["PR-1"], d0.year, d0.isoformat()))
+        c.execute("INSERT INTO hrm_leave_ledger (employee_id, leave_type, year, entry_kind, days, entry_date) "
+                  "VALUES (?, 'annual', ?, 'taken', '-7', ?)", (emp["PR-1"], d0.year, d0.isoformat()))
+        c.execute("INSERT INTO hrm_payslips (run_id, employee_id, period, net, issued_at) VALUES (1, ?, '2026-10', '8450.00', ?)",
+                  (emp["PR-1"], now))
         c.commit()
 
         # ---- 4. counts -----------------------------------------------------------------------------
@@ -202,27 +236,80 @@ def run():
     check("desk: employee gets 403 on a desk", empc.get("/hr/d/payroll").status_code == 403)
     check("desk: unknown desk is 404", admin.get("/hr/d/nope").status_code == 404)
 
-    # ---- home + map ---------------------------------------------------------------------------------
+    # ---- home: story, ring, me, desks ------------------------------------------------------------
+    def facts(h):
+        return {m.group(1): m.group(2) for m in re.finditer(r'class="hl-n" href="[^"]*" data-fact="([^"]+)" data-n="([^"]*)"', h)}
+
     html = admin.get("/hr/").get_data(as_text=True)
-    check("home: admin sees the P1 lane of the map", 'data-i18n="hrm.flow.lane.p1"' in html)
-    check("home: map shows the seeded open count for P2.4",
-          re.search(r'hrm\.proc\.p24_job_change">[^<]*</b>\s*<span class="hfm-tot"><bdi>3</bdi>', html) is not None)
-    check("home: work areas link the desks", "/hr/d/people" in html and "/hr/perf" in html and "/hr/reports" in html)
-    check("home: inbox button", "/hr/approvals" in html)
-    check("home: every process is one collapsed line, with an Expand all button",
-          'class="hfm-proc"' in html and 'class="hfm-proc" open' not in html and "hrm.flow.expand_all" in html)
-    check("home: the map comes before 'Your requests in progress' and the work areas",
-          html.index('id="map"') < html.index('id="hwaTitle"')
-          and ('id="hrhMine"' not in html or html.index('id="map"') < html.index('id="hrhMine"')))
-    check("home: an empty 'Waiting for you' is one line, not a panel",
-          'id="hrhWait"' not in html and "hrh-clear" in html)
-    check("home: step markers carry the waiting count (0 too)", '<span class="dot is-zero"><bdi>0</bdi>' in html)
+    check("home: admin gets the manager layout with the ring", 'data-role="mgr"' in html and 'class="hl-ring"' in html)
+    check("home: the 'preview as' mockup switch is not there", "data-role-btn" not in html)
+    f = facts(html)
+    check("home: story joiners = active plans starting this week (other dept included for admin)", f.get("joiners") == "3", f)
+    check("home: story day-90 = active plans due within the week", f.get("day90") == "1", f)
+    check("home: story exits = in-progress exits with a last day this week", f.get("exits") == "1", f)
+    check("home: story requisitions = approved / open ones", f.get("reqs") == "2", f)
+    check("home: story payroll = the latest run's status", f.get("pay.signing") == "in_approval", f)
+    hm = client("pr.hr_manager").get("/hr/").get_data(as_text=True)
+    with app.test_request_context("/hr/"):
+        from app.hrm import workflow as wf_
+        cc = get_db()
+        hm_user = dict(cc.execute("SELECT * FROM users WHERE username='pr.hr_manager'").fetchone())
+        cc.close()
+        n_leave = sum(1 for t in wf_.pending_for(hm_user) if t["process_key"] == "p22_request")
+    check("home: story leave = the leave requests waiting for this reader", n_leave == 2 and facts(hm).get("leave") == "2",
+          (n_leave, facts(hm)))
+    check("home: every story figure is a link the reader can open",
+          all(admin.get(u).status_code == 200 for u in re.findall(r'class="hl-n" href="([^"]+)"', html)))
+    # ring: each stage's count is the sum of its processes' per-case totals
+    with app.test_request_context("/hr/"):
+        from app.hrm import home
+        sc_all = flowmap.step_counts([fl["keys"][0] for fl in flowmap.FLOW])
+        for key, codes, _ in home.STAGES:
+            want = sum(flowmap.totals(flowmap.BY_CODE[cd], sc_all)["cases"] for cd in codes)
+            got = re.search(r'id="hla-%s"[^>]*data-open="(\d+)"' % key, html)
+            check(f"ring: {key} = its processes' per-case totals ({want})", bool(got) and int(got.group(1)) == want,
+                  got and got.group(1))
+    check("ring: a stage with a late case wears the red ring", re.search(r'id="hla-exit".*?class="hl-cb late"', html, re.S) is not None)
+    check("ring: seven arcs, one tab stop", html.count('class="hl-arc"') == 7 and html.count('role="tab" aria-selected="true"') == 1)
+    pay = admin.get("/hr/?stage=pay").get_data(as_text=True)
+    check("ring: works without JS (?stage= opens that stage)",
+          'class="hl-chap on" id="hlc-pay"' in pay and 'id="hla-pay" role="tab" aria-selected="true"' in pay)
+    check("ring: HR admin sees initials on the arcs", re.search(r'class="hl-bead"><circle[^>]*/><text[^>]*>D<', html) is not None)
+    au = auditor.get("/hr/").get_data(as_text=True)
+    check("ring: no names for a reader without hrm_admin_manage (dots only)",
+          'class="hl-bead dot"' in au and re.search(r'class="hl-bead"><circle', au) is None)
+    s = scoped.get("/hr/").get_data(as_text=True)
+    fs = facts(s)
+    check("scope: a scoped HR user gets the ring without counts and without names",
+          'class="hl-ring"' in s and "data-open=" not in s and "hl-bead" not in s and "hrm.flow.scoped" in s)
+    check("scope: a scoped HR user's story stays in the department (no payroll, no requisitions)",
+          "pay.signing" not in fs and "reqs" not in fs and fs.get("joiners") == "2" and fs.get("exits") == "1", fs)
+    check("home: desks directory links the desks", "/hr/d/people" in html and 'class="hl-desk-list"' in html)
+    check("home: inbox button + process map button", "/hr/approvals" in html and 'href="/hr/flow"' in html)
+    check("home: story, then the ring, then the desks",
+          html.index('class="hl-open"') < html.index('id="hl"') < html.index('id="hlDeskT"'))
+    check("home: nothing waiting is one line in the panel", 'id="hlWait"' in html and "hrh-clear" in html)
     check("home: the floating assistant is off HR pages", 'id="gmPanel"' not in html and "garamento.js" not in html)
     m = client("pr.mgr").get("/hr/").get_data(as_text=True)
-    check("home: my open requests name the step and who it waits for",
-          'data-i18n="hrm.flow.waits_for"' in m and ('data-i18n="hrm.wf.step.p24_job_change.hr_manager"' in m
-                                                    or 'data-i18n="hrm.flow.s.p24_job_change.hr_manager"' in m),
-          m[m.find('id="hrhMine"'):][:1500])
+    reqs_m = m[m.find('id="hlReqs"'):][:3000]
+    check("home: my open requests say once who they wait with, how long ago, and a status chip",
+          'data-i18n="hrm.home.with"' in reqs_m and 'data-i18n="hrm.flow.waits_for"' not in reqs_m
+          and "<time datetime=" in reqs_m and 'class="hl-state"' in reqs_m, reqs_m)
+    # the story: clauses two to a sentence, the ring's centre tells the oldest case about a person
+    story_p = re.search(r'<p class="hl-story">(.*?)</p>', html, re.S).group(1)
+    check("home: story clauses are joined two by two into sentences",
+          story_p.count(". ") <= (len(facts(html)) + 1) // 2 and ", and " in story_p, story_p)
+    check("ring: the centre tells the oldest-due case (late, waiting where) for an HR admin",
+          re.search(r'class="hl-core-story is-case">[^<]+\.</p>', html) is not None, html[html.find('id="hlk-exit"'):][:800])
+    check("ring: no case story in the centre without hrm_admin_manage", "is-case" not in au and "hl-core-nm" not in au)
+    with app.test_request_context("/hr/"):
+        from app.hrm import home as hm_
+        T_ = hm_.translator("ar")
+        check("home: ago() in Egyptian Arabic", hm_.ago(T_, "ar", "2026-11-28 09:00:00", "2026-11-30 10:00:00") == "من يومين"
+              and hm_.ago(T_, "ar", "2026-11-30 09:30:00", "2026-11-30 10:00:00") == "من شوية"
+              and hm_.ago(T_, "ar", "bad", "2026-11-30 10:00:00") == "")
+        check("home: _parts drops a word the next part repeats",
+              hm_._parts(hm_.translator("en"), {"parts": [(None, "Leave"), (None, "Annual leave"), (None, "8")]}) == "Annual leave 8")
     r = admin.get("/hr/d/hiring")
     check("desk: the Hiring desk opens on requisitions, not analytics",
           r.headers.get("Location", "").rstrip("/").endswith("/requisitions"), r.headers.get("Location"))
@@ -232,9 +319,34 @@ def run():
     check("sidebar: nav.hr prints one band header (Desks)",
           len(re.findall(r'data-i18n="nav\.hr_desks"', html)) == 1 and 'data-i18n="nav.b_workforce"' not in html)
     e = empc.get("/hr/")
-    check("home: employee gets 200 without the map", e.status_code == 200 and "hrm.flow.lane.p1" not in e.get_data(as_text=True))
-    s = scoped.get("/hr/").get_data(as_text=True)
-    check("home: a scoped HR user sees the map without numbers", "hrm.flow.scoped" in s and "hrm.flow.lane.p1" in s)
+    eh = e.get_data(as_text=True)
+    fe = facts(eh)
+    check("employee: 200, personal layout, no ring and no desks", e.status_code == 200 and 'data-role="emp"' in eh
+          and 'class="hl-ring"' not in eh and "hl-desk-list" not in eh and 'id="hlJourT"' in eh)
+    check("employee: no HR-desk facts, only their own",
+          not ({"joiners", "day90", "exits", "reqs", "pay.signing", "leave"} & set(fe))
+          and float(fe.get("my_leave", 0)) == 14 and fe.get("my_slip") == "2026-10", fe)
+    check("employee: me panel shows the balance and a request-leave button",
+          '<span class="big"><bdi>14</bdi>' in eh and "/hr/me/time-requests/new" in eh, eh[eh.find('id="hlMe"'):][:1500])
+
+    css = (ROOT / "app/static/css/app.css").read_text(encoding="utf-8")
+    m = re.search(r"\.hl-mine a\.tx \{[^}]*min-height: (\d+)px", css)
+    check("employee: the payslip link is a 40px+ tap target", "hl-mine" in eh and 'class="tx" href=' in eh
+          and m is not None and int(m.group(1)) >= 40, m and m.group(0))
+
+    # ---- /hr/flow: the full map (the old home) ---------------------------------------------------
+    mp = admin.get("/hr/flow")
+    mh = mp.get_data(as_text=True)
+    check("map: /hr/flow lists all nine processes", mp.status_code == 200 and mh.count('class="hfm-proc"') == 9)
+    check("map: admin sees the P1 lane", 'data-i18n="hrm.flow.lane.p1"' in mh)
+    check("map: shows the seeded open count for P2.4",
+          re.search(r'hrm\.proc\.p24_job_change">[^<]*</b>\s*<span class="hfm-tot"><bdi>3</bdi>', mh) is not None)
+    check("map: every process is one collapsed line, with an Expand all button",
+          'class="hfm-proc" open' not in mh and "hrm.flow.expand_all" in mh)
+    check("map: step markers carry the waiting count (0 too)", '<span class="dot is-zero"><bdi>0</bdi>' in mh)
+    sm = scoped.get("/hr/flow").get_data(as_text=True)
+    check("map: a scoped HR user sees it without numbers", "hrm.flow.scoped" in sm and "hrm.flow.lane.p1" in sm)
+    check("map: an employee gets 403", empc.get("/hr/flow").status_code == 403)
 
     # ---- 5. walk-through ----------------------------------------------------------------------------
     r = admin.get("/hr/flow/p1-4")
@@ -244,7 +356,6 @@ def run():
                                                    ("before_day1", "day1", "week1", "month1_2", "day90")))
     check("flow: p1-4 is refused to an employee", empc.get("/hr/flow/p1-4").status_code == 403)
     check("flow: unknown code is 404", admin.get("/hr/flow/p9-9").status_code == 404)
-    check("flow: /hr/flow goes to the first visible process", admin.get("/hr/flow").headers.get("Location", "").endswith("/hr/flow/p1-1"))
     h = scoped.get("/hr/flow/p2-4").get_data(as_text=True)
     check("flow: a scoped HR user gets no stat line and no case rows", "hfw-stats" not in h and "hfw-cases" not in h)
     h = admin.get("/hr/flow/p2-4").get_data(as_text=True)
@@ -264,11 +375,12 @@ def run():
     # every link the map and walk-throughs print opens for that user: an executive sees all nine flows
     # but not every list; an HR officer's flow "leads to" payroll they cannot open
     href_all = re.compile(r'href="(/hr[^"#?]*)')
-    for who in ("pr.ceo", "pr.factory_manager", "pr.hr_personnel", "pr.hr_od", "pr.hr_recruiter"):
+    for who in ("pr.ceo", "pr.factory_manager", "pr.hr_personnel", "pr.hr_od", "pr.hr_recruiter", "pr.emp", "pr.scoped",
+                "pr.hr_auditor", "pr.payroll_maker"):
         if who not in uid:
             continue
         cli = client(who)
-        pages = ["/hr/"] + [f"/hr/flow/{f['code']}" for f in flowmap.FLOW]
+        pages = ["/hr/", "/hr/flow"] + [f"/hr/flow/{f['code']}" for f in flowmap.FLOW]
         links = set()
         for pg in pages:
             r = cli.get(pg)
@@ -285,7 +397,7 @@ def run():
     check("i18n: en / ar / tr have the same keys", set(dicts["en"]) == set(dicts["ar"]) == set(dicts["tr"]))
     for lang in ("en", "ar", "tr"):
         cli = client("pr.admin", lang)
-        for url in ("/hr/", "/hr/flow/p1-4", "/hr/flow/p2-2", "/hr/flow/p2-3", "/hr/employees"):
+        for url in ("/hr/", "/hr/flow", "/hr/flow/p1-4", "/hr/flow/p2-2", "/hr/flow/p2-3", "/hr/employees"):
             r = cli.get(url)
             body = r.get_data(as_text=True)
             check(f"i18n: {url} renders in {lang}", r.status_code == 200 and (lang != "ar" or 'dir="rtl"' in body))
@@ -293,6 +405,14 @@ def run():
                     if k.startswith(("hrm.flow", "hrm.desk", "hrm.home", "nav.hrm_inbox", "nav.hr_desks", "hrm.hub"))}
             missing = sorted(k for k in keys if not all(k in dicts[x] for x in dicts))
             check(f"i18n: every new key on {url} exists in en/ar/tr ({lang})", not missing, missing)
+            if url == "/hr/":
+                raw = re.findall(r"\{(?:x|n|m|t|d|name)\}|>hrm\.home\.[a-z_.]+<", body)
+                check(f"i18n: the home story is fully written out in {lang} (no raw key / placeholder)", not raw, raw)
+        for who in ("pr.emp", "pr.scoped"):
+            b2 = client(who, lang).get("/hr/").get_data(as_text=True)
+            raw = re.findall(r"\{(?:x|n|m|t|d|name)\}|>hrm\.home\.[a-z_.]+<", b2)
+            check(f"i18n: {who}'s home has no raw key / placeholder in {lang}", not raw, raw)
+            client(who, "en")
     client("pr.admin", "en")
 
     # ---- 7. reachability ---------------------------------------------------------------------------

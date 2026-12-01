@@ -1,142 +1,342 @@
 {% extends "base.html" %}
 {% import "hrm/_flow_m.html" as fm %}
 {% block title %}HR{% endblock %}
-{% block content %}
-<div class="page-head">
-  <div>
-    <h1 data-i18n="hrm.hub.title">HR</h1>
-    <div class="sub" data-i18n="hrm.hub.sub">Your nine HR processes, live. Open any process to walk it step by step.</div>
-  </div>
-  <div class="hrh-acts">
-    <a class="btn btn-primary btn-sm" style="position:relative" href="{{ url_for('hrm.approvals') }}">
-      <span data-i18n="nav.hrm_inbox">Inbox</span>{% if pending %} <span class="badge-count">{{ pending }}</span>{% endif %}</a>
-    {% if lanes %}<a class="btn btn-ghost btn-sm" href="#map" data-i18n="hrm.flow.map">Process map</a>{% endif %}
-  </div>
-</div>
+{# HR home: the day as a short story, the employee lifecycle ring, what waits for me, me, the desks.
+   Rendered whole on the server (?stage= picks a stage without JS); the script only switches stages in place. #}
+{% macro L(k) %}<span data-i18n="{{ k }}">{{ T(k) }}</span>{% endmacro %}
+{% macro stage_nm(st) %}{{ L('hrm.home.stg.' ~ st.key) }}{% endmacro %}
+{% macro lates(n) %}{% if n %}<span class="hl-lt"><bdi>{{ n }}</bdi> {{ L('hrm.flow.late') }}</span>{% else %}<span class="hl-ontime">{{ L('hrm.home.leg_ok') }}</span>{% endif %}{% endmacro %}
+{% macro wholine(st) %}{% if st.who or st.mine %}<span>{{ L('hrm.home.turn') }}:</span>
+  {% if st.who %}<span class="nw"><b>{{ fm.who(st.who) }}</b> (<bdi>{{ st.who_n }}</bdi>)</span>{% endif %}
+  {% if st.who and st.mine %} — {% endif %}
+  {% if st.mine %}<span class="hl-you nw">{{ L('hrm.flow.you') }} (<bdi>{{ st.mine }}</bdi>)</span>{% endif %}{% endif %}{% endmacro %}
+{% macro av(icon, cls='') %}<span class="hl-av t3 {{ cls }}" aria-hidden="true"><svg class="ico"><use href="#i-{{ icon }}"></use></svg></span>{% endmacro %}
 
-{# ---- HR lane H: active emergency alerts + birthdays / work anniversaries ---- #}
-{% include "hrm/engage/_widget.html" %}
-{# ---- end lane H ---- #}
-
-{# what waits for me comes first when there is something; otherwise one line, and the map moves up #}
-{% if waiting %}
-<section class="panel hrh-panel hrh-wait" aria-labelledby="hrhWait">
-  <h2 id="hrhWait" data-i18n="hrm.flow.waiting">Waiting for you</h2>
-  <ul class="hrh-rows">
-    {% for t in waiting %}{% set late = t.due_at and t.due_at < now %}
-    <li><a href="{{ t.open_url or url_for('hrm.approvals') }}">
-      <span class="hrh-main">
-        <b><span data-i18n="{{ t.title_key or (('hrm.wf.proc.' if t.process_key == 'p23a_advance' else 'hrm.proc.') ~ t.process_key) }}">{{ t.process_title }}</span>{% if t.info and t.info.emp %} · <bdi>{{ t.info.emp.name }}</bdi>{% endif %}</b>
-        <span class="muted" data-i18n="hrm.wf.step.{{ t.process_key }}.{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</span>
-      </span>
-      <span class="hrh-meta"><bdi>{{ t.created_at|lt }}</bdi>{% if late %} <span class="tag hrh-overdue" data-i18n="hrm.ap.overdue">Overdue</span>{% endif %}</span>
-    </a></li>
-    {% endfor %}
-  </ul>
-  <a class="hrh-more" href="{{ url_for('hrm.approvals') }}"><span data-i18n="hrm.flow.waiting_all">Open the full inbox</span> <bdi>({{ pending }})</bdi></a>
-</section>
-{% else %}
-<p class="hrh-clear"><svg class="ico" aria-hidden="true"><use href="#i-check"></use></svg><span data-i18n="hrm.flow.waiting_empty">Nothing is waiting for you.</span></p>
-{% endif %}
-
-{% if lanes %}
-<section id="map" class="hfm" aria-labelledby="hfmTitle">
-  <div class="hfm-titlebar">
-    <h2 id="hfmTitle" class="hfm-title" data-i18n="hrm.flow.map">Process map</h2>
-    <button type="button" class="btn btn-ghost btn-sm hfm-all" aria-pressed="false" aria-controls="map"><span class="hfm-x" data-i18n="hrm.flow.expand_all">Expand all</span><span class="hfm-c" data-i18n="hrm.flow.collapse_all">Collapse all</span></button>
-  </div>
-  {% if not scoped %}<p class="hfm-note" data-i18n="hrm.flow.dot_legend">The number in each step's circle is how many cases are waiting there; a red ring means some are late.</p>{% endif %}
-  {% for ln in lanes %}
-  <div class="panel hfm-lane">
-    <div class="hfm-lane-head">
-      <h3 data-i18n="hrm.flow.lane.{{ ln.lane }}">{{ ln.lane }}</h3>
-      {% if not scoped %}<span class="hfm-tot"><bdi>{{ ln.open }}</bdi> <span data-i18n="hrm.flow.open">open</span>{% if ln.late %} · <span class="hfm-late"><bdi>{{ ln.late }}</bdi> <span data-i18n="hrm.flow.late">late</span></span>{% endif %}</span>{% endif %}
-    </div>
-    {% if scoped %}<p class="hfm-note" data-i18n="hrm.flow.scoped">Counts are company-wide, so they are shown only to unscoped HR users.</p>{% endif %}
-    <ol class="hfm-procs">
-      {% for p in ln.procs %}{% set f = p.flow %}
-      <li>
-        {# one line per process; the steps open on click (or "Expand all") #}
-        <details class="hfm-proc">
-          <summary>
-            {{ fm.code(f) }}
-            <b class="hfm-name" data-i18n="hrm.proc.{{ f['keys'][0] }}">{{ f['keys'][0] }}</b>
-            {% if p.totals %}<span class="hfm-tot{{ ' is-zero' if not p.totals.cases }}"><bdi>{{ p.totals.cases }}</bdi> <span data-i18n="hrm.flow.open">open</span>{% if p.totals.late %} · <span class="hfm-late"><bdi>{{ p.totals.late }}</bdi> <span data-i18n="hrm.flow.late">late</span></span>{% endif %}</span>{% endif %}
-            <span class="hfm-nsteps"><bdi>{{ p.cells|length }}</bdi> <span data-i18n="hrm.flow.n_steps">steps</span></span>
-          </summary>
-          <div class="hfm-body">
-            <div class="hfm-head">
-              <span class="hfm-trig"><span data-i18n="hrm.flow.starts">Starts when</span>: <span data-i18n="hrm.flow.trig.{{ f.code }}">…</span></span>
-              <span class="hfm-links">
-                <a class="btn btn-primary btn-sm" href="{{ url_for('hrm.flow', code=f.code) }}" data-i18n="hrm.flow.walk">Walk through</a>
-                {% if p.can_list %}<a class="btn btn-ghost btn-sm" href="{{ url_for(f.list_ep) }}" data-i18n="hrm.flow.cases">Open cases</a>{% endif %}
-              </span>
-            </div>
-            <ol class="stepper hfm-track">
-              {% for c in p.cells %}{{ fm.track_cell(c, not scoped, p.can_list, loop.index) }}{% endfor %}
-            </ol>
-            {% if f.code == 'p2-3' and p.can_list %}<p class="hfm-rel"><a href="{{ url_for('hrm_pay.advances') }}" data-i18n="hrm.flow.related_adv">Related: salary advances</a></p>{% endif %}
-            {% if f.next %}<p class="hfm-next"><span data-i18n="hrm.flow.next">Leads to</span> {% if p.next_ok %}<a href="{{ url_for('hrm.flow', code=f.next) }}">{{ f.next|upper|replace('-', '.') }}</a>{% else %}<bdi dir="ltr">{{ f.next|upper|replace('-', '.') }}</bdi>{% endif %}</p>{% endif %}
-          </div>
-        </details>
-      </li>
-      {% endfor %}
-    </ol>
-  </div>
-  {% endfor %}
-</section>
-<script>(function(){try{var b=document.querySelector('.hfm-all');if(!b)return;var ds=document.querySelectorAll('.hfm-proc');
-function sync(){var all=true;ds.forEach(function(d){if(!d.open)all=false;});b.setAttribute('aria-pressed',all?'true':'false');}
-b.addEventListener('click',function(){var open=b.getAttribute('aria-pressed')!=='true';ds.forEach(function(d){d.open=open;});sync();});
-ds.forEach(function(d){d.addEventListener('toggle',sync);});}catch(e){}})();</script>
-{% endif %}
-
-{% if mine or quick %}
-<div class="hrh-top">
-  <section class="panel hrh-panel" aria-labelledby="hrhMine">
-    <h2 id="hrhMine" data-i18n="hrm.home.mine">Your requests in progress</h2>
-    {% if mine %}
-    <ul class="hrh-rows">
-      {% for m in mine %}
-      <li>{% if m.url %}<a href="{{ m.url }}">{% else %}<div class="hrh-row">{% endif %}
-        <span class="hrh-main">
-          <b{% if m.title_key %} data-i18n="{{ m.title_key }}"{% endif %}>{{ m.title }}</b>
-          <span class="muted"><span data-i18n="hrm.home.now_at">Now at</span>:
-          {%- if m.at %}{% for s in m.at %} <span{% if s.key %} data-i18n="{{ s.key }}"{% endif %}>{{ s.en }}</span>{% if s.who %} · <span data-i18n="hrm.flow.waits_for">waiting for</span> {{ fm.who(s.who) }}{% endif %}{{ ';' if not loop.last }}{% endfor %}
-          {%- elif m.step_key %} <span data-i18n="{{ m.step_key }}">{{ m.current_step }}</span>
-          {%- else %} <span data-i18n="hrm.home.in_progress">In progress</span>{% endif %}</span>
-        </span>
-      {% if m.url %}</a>{% else %}</div>{% endif %}</li>
-      {% endfor %}
-    </ul>
+{% macro step(c, counted, linked, n) %}
+{% set late = counted and c.late %}
+<li class="hl-st{{ ' is-page' if c.kind == 'page' }}{{ ' is-zero' if counted and c.kind != 'page' and not c.cases }}{{ ' is-me' if c.you and c.cases }}{{ ' is-late' if late }}">
+  <span class="hl-dot">{% if c.kind == 'page' %}<svg class="ico" aria-hidden="true"><use href="#i-report"></use></svg>{% elif counted %}<bdi>{{ c.cases }}</bdi>{% else %}<bdi>{{ n }}</bdi>{% endif %}</span>
+  <span class="hl-st-t">
+    {% if c.kind == 'page' %}
+      <span class="hl-st-n" data-i18n="{{ c.name_key }}">{{ T(c.name_key) }}</span>
+    {% elif c.kind == 'group' %}
+      <span class="hl-st-n">{{ L('hrm.flow.parallel') }}: {% for m in c.members %}{{ fm.name(m) }}{{ ' · ' if not loop.last }}{% endfor %}</span>
     {% else %}
-    <p class="hrh-empty" data-i18n="hrm.home.mine_empty">You have no requests in progress.</p>
+      <span class="hl-st-n">{{ fm.name(c) }}</span>
+    {% endif %}
+    {% if c.kind != 'page' %}
+    <span class="hl-st-w{{ ' you' if c.you }}"><svg class="ico" aria-hidden="true"><use href="#i-user"></use></svg>{% if c.you %}{{ L('hrm.flow.you') }}{% elif c.kind == 'group' %}{% for m in c.members %}{{ fm.who(m.who) }}{{ ' · ' if not loop.last }}{% endfor %}{% else %}{{ fm.who(c.who) }}{% endif %}</span>
+    {% endif %}
+  </span>
+  {% if c.kind == 'page' %}{% if linked %}<a class="hl-st-x mut" href="{{ url_for(c.ep) }}">{{ L('hrm.home.page_step') }}</a>{% else %}<span class="hl-st-x mut">{{ L('hrm.home.page_step') }}</span>{% endif %}
+  {% elif late %}<span class="hl-st-x hl-lt"><bdi>{{ c.late }}</bdi> {{ L('hrm.flow.late') }}</span>{% endif %}
+</li>
+{% endmacro %}
+
+{% block content %}
+<div class="hl" data-role="{{ role }}">
+
+  {# ---- the day, told as a story: every figure links to the page that lists it ---- #}
+  <section class="hl-open" aria-labelledby="hlGreet">
+    <div class="hl-intro">
+      <p class="hl-date"><svg class="ico" aria-hidden="true"><use href="#i-sun"></use></svg><span>{{ hello.date }}</span></p>
+      <h1 class="hl-greet" id="hlGreet">{{ hello.greet }}</h1>
+      <p class="hl-story">{% for f in facts %}{{ f.html }}{% else %}{{ T('hrm.home.calm') }}{% endfor %}</p>
+      <p class="hl-sign">{{ T('hrm.home.updated')|replace('{t}', now|lt(16)) }}</p>
+    </div>
+    {% if role == 'mgr' %}
+    <div class="hl-acts">
+      <a class="btn btn-primary" href="{{ url_for('hrm.approvals') }}">{{ L('hrm.home.waiting') }}{% if pending %} <span class="hl-cnt"><bdi>{{ pending }}</bdi></span>{% endif %}</a>
+      <a class="btn btn-ghost" href="{{ url_for('hrm.flow') }}"><svg class="ico" aria-hidden="true"><use href="#i-map"></use></svg>{{ L('hrm.home.map_btn') }}</a>
+    </div>
     {% endif %}
   </section>
-  {% if quick %}
-  <section class="panel hrh-panel" aria-labelledby="hrhQuick">
-    <h2 id="hrhQuick" data-i18n="hrm.home.quick">Quick links</h2>
-    <div class="hrh-quick">{% for p, k, i in quick %}<a class="btn btn-ghost btn-sm" href="{{ p }}"><svg class="ico"><use href="#i-{{ i }}"></use></svg><span data-i18n="{{ k }}">{{ k }}</span></a>{% endfor %}</div>
+
+  {# ---- HR lane H: active emergency alerts + birthdays / work anniversaries ---- #}
+  <div class="hl-eng">{% include "hrm/engage/_widget.html" %}</div>
+  {# ---- end lane H ---- #}
+
+  {% if role == 'mgr' %}
+  {# ---- the employee lifecycle: seven stages over the nine processes ---- #}
+  <h2 class="hl-life-h" id="hlLife">{{ L('hrm.home.ring') }}</h2>
+  <section class="hl-life" id="hl" aria-labelledby="hlLife">
+    <div class="hl-ringcol">
+      <div class="hl-ringwrap">
+        <svg class="hl-ring" viewBox="-30 -30 660 660" role="tablist" aria-label="{{ T('hrm.home.ring') }}">
+          <defs><marker id="hlArrow" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" class="hl-knot"/></marker></defs>
+          <circle cx="300" cy="300" r="186" class="hl-disc"/>
+          {% for st in stages %}{% set on = st.i == sel %}
+          {% set lbl = T('hrm.home.stg.' ~ st.key) ~ (': ' ~ st.open ~ ' ' ~ T('hrm.flow.open') ~ (', ' ~ st.late ~ ' ' ~ T('hrm.flow.late') if st.late else '') if st.open is not none else '') %}
+          {% if st.procs %}
+          <a class="hl-arc" href="?stage={{ st.key }}#hl" id="hla-{{ st.key }}" role="tab" aria-selected="{{ 'true' if on else 'false' }}" tabindex="{{ 0 if on else -1 }}" aria-controls="hlc-{{ st.key }}" aria-label="{{ lbl }}" data-i="{{ st.i }}"{% if st.open is not none %} data-open="{{ st.open }}"{% endif %}>
+          {% else %}
+          <g class="hl-arc is-off" role="tab" aria-disabled="true" aria-label="{{ lbl }}" data-i="{{ st.i }}">
+          {% endif %}
+            <path d="{{ st.d }}"/>
+            <text x="{{ st.label[0] }}" y="{{ st.label[1] }}" text-anchor="middle" dominant-baseline="central" class="hl-nm" data-i18n="hrm.home.stg.{{ st.key }}_s">{{ T('hrm.home.stg.' ~ st.key ~ '_s') }}</text>
+            {% if st.open is not none or st.mine %}{% set n = st.open if st.open is not none else st.mine %}
+            <g class="hl-cb{{ ' late' if st.late }}"><circle cx="{{ st.badge[0] }}" cy="{{ st.badge[1] }}" r="20"/><text x="{{ st.badge[0] }}" y="{{ st.badge[1] }}" text-anchor="middle" dominant-baseline="central">{{ n }}</text></g>
+            {% endif %}
+          {% if st.procs %}</a>{% else %}</g>{% endif %}
+          {% endfor %}
+          <path d="{{ thread.d }}" class="hl-thread" marker-end="url(#hlArrow)"/>
+          <circle cx="{{ thread.knot[0] }}" cy="{{ thread.knot[1] }}" r="5" class="hl-knot"/>
+          <path d="M300 12 L300 92" class="hl-tick"/>
+          {# the people at each stage sit on the thread (initials only for HR admins) #}
+          <g aria-hidden="true">{% for st in stages %}{% for b in st.beads %}
+            <g class="hl-bead{{ ' more' if b.more }}{{ ' dot' if not b.t }}"><circle cx="{{ b.xy[0] }}" cy="{{ b.xy[1] }}" r="12"/>{% if b.t %}<text x="{{ b.xy[0] }}" y="{{ b.xy[1] }}" text-anchor="middle" dominant-baseline="central"{% if b.more %} direction="ltr"{% endif %}>{{ b.t }}</text>{% endif %}</g>
+          {% endfor %}{% endfor %}</g>
+          <text x="{{ thread.start[0] }}" y="{{ thread.start[1] }}" text-anchor="middle" dominant-baseline="central" class="hl-startl" data-i18n="hrm.home.start">{{ T('hrm.home.start') }}</text>
+        </svg>
+        <div class="hl-core" aria-live="polite">
+          {% for st in stages %}
+          <div class="hl-core-i" id="hlk-{{ st.key }}"{% if st.i != sel %} hidden{% endif %}>
+            <div class="hl-stg">{{ stage_nm(st) }}</div>
+            {% if st.lead %}{# the stage's oldest-due case, told about the person it is for #}
+            {% if st.lead.init %}<span class="hl-av t2" aria-hidden="true">{{ st.lead.init }}</span><p class="hl-core-nm"><bdi>{{ st.lead.name }}</bdi></p>{% else %}{{ av(st.icon) }}{% endif %}
+            <p class="hl-core-story is-case">{{ st.lead.text }}</p>
+            {% else %}
+            {{ av(st.icon) }}
+            <p class="hl-core-story">{{ L('hrm.home.stg.' ~ st.key ~ '_story') }}</p>
+            {% endif %}
+            {% if st.open is not none %}<div class="hl-tally"><b><bdi>{{ st.open }}</bdi></b> {{ L('hrm.flow.open') }} · {% if st.late %}<span class="hl-lt"><b><bdi>{{ st.late }}</bdi></b> {{ L('hrm.flow.late') }}</span>{% else %}{{ L('hrm.home.leg_ok') }}{% endif %}</div>{% endif %}
+            {% if not st.lead %}<div class="hl-who">{{ wholine(st) }}</div>{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="hl-legend" aria-hidden="true"><span><i class="l"></i>{{ L('hrm.home.leg_late') }}</span><span><i></i>{{ L('hrm.home.leg_ok') }}</span><span><i class="t"></i>{{ L('hrm.home.leg_dir') }}</span></div>
+      {% if not counted %}<p class="hl-note" data-i18n="hrm.flow.scoped">{{ T('hrm.flow.scoped') }}</p>{% endif %}
+    </div>
+
+    <div class="hl-chapcol">
+      <div class="hl-stripwrap">
+        <div class="hl-strip" role="group" aria-label="{{ T('hrm.home.ring') }}">
+          {% for st in stages %}{% set n = st.open if st.open is not none else (st.mine or '') %}
+          {% if st.procs %}<a class="hl-sb{{ ' late' if st.late }}" href="?stage={{ st.key }}#hlc-{{ st.key }}" data-i="{{ st.i }}" aria-pressed="{{ 'true' if st.i == sel else 'false' }}" aria-label="{{ T('hrm.home.stg.' ~ st.key) }}{{ ': ' ~ n if n != '' }}">
+          {% else %}<span class="hl-sb is-off">{% endif %}
+            <span class="hl-sb-n"><bdi>{{ n }}</bdi></span><span class="hl-sb-l">{{ L('hrm.home.stg.' ~ st.key ~ '_s') }}</span>
+          {% if st.procs %}</a>{% else %}</span>{% endif %}
+          {% endfor %}
+        </div>
+        <div class="hl-legend" aria-hidden="true"><span><i class="l"></i>{{ L('hrm.home.leg_late') }}</span><span><i></i>{{ L('hrm.home.leg_ok') }}</span></div>
+      </div>
+      <ol class="hl-chaps">
+        {% for st in stages %}{% set on = st.i == sel %}
+        <li class="hl-chap{{ ' on' if on }}{{ ' is-off' if not st.procs }}" id="hlc-{{ st.key }}" role="tabpanel" aria-labelledby="hlh-{{ st.key }}" data-i="{{ st.i }}">
+          {% if st.procs %}
+          <a class="hl-chap-h" id="hlh-{{ st.key }}" href="?stage={{ st.key }}#hlc-{{ st.key }}" aria-expanded="{{ 'true' if on else 'false' }}" data-i="{{ st.i }}">
+            {{ av(st.icon) }}<span class="nm">{{ stage_nm(st) }}</span>
+            {% if st.open is not none %}<span class="c"><b><bdi>{{ st.open }}</bdi></b> {{ L('hrm.flow.open') }} · {{ lates(st.late) }}</span>{% elif st.mine %}<span class="c hl-you">{{ L('hrm.flow.you') }} (<bdi>{{ st.mine }}</bdi>)</span>{% endif %}
+            <svg class="ico chev" aria-hidden="true"><use href="#i-chevron"></use></svg>
+          </a>
+          {% else %}
+          <div class="hl-chap-h" id="hlh-{{ st.key }}">{{ av(st.icon) }}<span class="nm">{{ stage_nm(st) }}</span></div>
+          {% endif %}
+          <div class="hl-chap-body">
+            <div class="hl-chap-top">
+              <span class="k">{{ L('hrm.home.stage') }} <bdi>{{ st.i + 1 }}</bdi> {{ L('hrm.home.of') }} <bdi>{{ stages|length }}</bdi> · <b>{{ stage_nm(st) }}</b></span>
+              {% set pv = (stages[:st.i]|selectattr('procs')|list)[-1:] %}{% set nx = (stages[st.i + 1:]|selectattr('procs')|list)[:1] %}
+              {% if pv %}<a class="hl-nav" href="?stage={{ pv[0].key }}#hl" data-i="{{ pv[0].i }}" aria-label="{{ T('hrm.home.prev_stage') }}"><svg class="ico hl-prev" aria-hidden="true"><use href="#i-chevron"></use></svg></a>{% else %}<span class="hl-nav is-off" aria-hidden="true"><svg class="ico hl-prev"><use href="#i-chevron"></use></svg></span>{% endif %}
+              {% if nx %}<a class="hl-nav" href="?stage={{ nx[0].key }}#hl" data-i="{{ nx[0].i }}" aria-label="{{ T('hrm.home.next_stage') }}"><svg class="ico hl-next" aria-hidden="true"><use href="#i-chevron"></use></svg></a>{% else %}<span class="hl-nav is-off" aria-hidden="true"><svg class="ico hl-next"><use href="#i-chevron"></use></svg></span>{% endif %}
+            </div>
+            {% if st.lead %}<p class="hl-chap-story is-case">{% if st.lead.name %}<b><bdi>{{ st.lead.name }}</bdi></b>: {% endif %}{{ st.lead.text }}</p>
+            {% else %}<p class="hl-chap-story">{{ L('hrm.home.stg.' ~ st.key ~ '_story') }}</p>{% endif %}
+            {% if st.who or st.mine %}<div class="hl-chap-who">{{ wholine(st) }}</div>{% endif %}
+            {% if not st.procs %}<p class="hl-note hl-pad" data-i18n="hrm.home.no_access">{{ T('hrm.home.no_access') }}</p>{% endif %}
+            {% for p in st.procs %}{% set f = p.flow %}
+            <div class="hl-proc">
+              <div class="hl-proc-h">
+                <h3 data-i18n="hrm.proc.{{ f['keys'][0] }}">{{ T('hrm.proc.' ~ f['keys'][0]) }}</h3>{{ fm.code(f) }}
+                {% if p.totals %}<span class="tot"><b><bdi>{{ p.totals.cases }}</bdi></b> {{ L('hrm.flow.open') }} · {{ lates(p.totals.late) }}</span>{% endif %}
+              </div>
+              <p class="hl-trig">{{ L('hrm.flow.starts') }}: <span data-i18n="hrm.flow.trig.{{ f.code }}">{{ T('hrm.flow.trig.' ~ f.code) }}</span></p>
+              <ol class="hl-steps">{% for c in p.cells %}{{ step(c, counted, p.can_list, loop.index) }}{% endfor %}</ol>
+              <div class="hl-proc-a">
+                {% if p.can_list %}<a class="btn btn-primary btn-sm" href="{{ url_for(f.list_ep) }}">{{ L('hrm.flow.cases') }}</a>{% endif %}
+                <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm.flow', code=f.code) }}">{{ L('hrm.flow.walk') }}</a>
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+        </li>
+        {% endfor %}
+      </ol>
+      <a class="hl-fullmap" href="{{ url_for('hrm.flow') }}"><svg class="ico" aria-hidden="true"><use href="#i-map"></use></svg>{{ L('hrm.home.full_map') }}</a>
+    </div>
   </section>
   {% endif %}
-</div>
-{% endif %}
 
-{% if areas %}
-<section class="panel hwa-areas" aria-labelledby="hwaTitle">
-  <h2 id="hwaTitle" data-i18n="hrm.flow.areas">Work areas</h2>
-  <ul class="hwa-grid">
-    {% for a in areas %}
-    <li>
-      <svg class="ico" aria-hidden="true"><use href="#i-{{ a.icon }}"></use></svg>
-      <div>
-        <a class="hwa-name" href="{{ url_for('hrm.desk', key=a.key) }}" data-i18n="{{ a.label }}">{{ a.label }}</a>
-        <p class="muted" data-i18n="hrm.desk.{{ a.key }}_desc"></p>
-        <p class="hwa-links">{% for lbl, href in a.areas %}<a href="{{ href }}" data-i18n="{{ lbl }}">{{ lbl }}</a>{{ ' · ' if not loop.last }}{% endfor %}</p>
+  {# ---- waiting for me / me / my requests ---- #}
+  <div class="hl-lower">
+    {% if role == 'mgr' or waiting %}
+    <section class="hl-blk hl-wait" id="hlWait" aria-labelledby="hlWaitT">
+      <div class="hl-blk-h">
+        <h2 id="hlWaitT">{{ L('hrm.home.waiting') }}</h2>
+        {% if pending %}<span class="s">{{ T('hrm.home.wait_n.' ~ plural(pending))|replace('{n}', pending) }}{% if late %}{{ T('hrm.home.wait_late')|replace('{m}', late) }}{% endif %}</span>{% endif %}
+        <a href="{{ url_for('hrm.approvals') }}">{{ L('hrm.home.all_inbox') }}</a>
       </div>
-    </li>
-    {% endfor %}
-  </ul>
-</section>
+      {% if waiting %}
+      <ul class="hl-ppl">
+        {% for t in waiting %}{% set lt_ = t.due_at and t.due_at < now %}{% set emp = t.info.emp if t.info else None %}
+        {# who (or which post) first, then the step; the process name moves to the meta line #}
+        {% set head = t.head %}
+        {% set ptitle = t.title_key or (('hrm.wf.proc.' if t.process_key == 'p23a_advance' else 'hrm.proc.') ~ t.process_key) %}
+        <li>
+          {% if emp and emp.name %}<span class="hl-av t{{ loop.index % 2 + 1 }}" aria-hidden="true">{{ emp.name[:1] }}</span>{% else %}{{ av(t.icon or 'users') }}{% endif %}
+          <div class="w">
+            <b>{% if head %}<bdi>{{ head }}</bdi>{% else %}<span data-i18n="{{ ptitle }}">{{ t.process_title }}</span>{% endif %}</b>
+            <span data-i18n="hrm.wf.step.{{ t.process_key }}.{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</span>
+            <div class="meta">
+              {% if head %}<span data-i18n="{{ ptitle }}">{{ t.process_title }}</span>{% endif %}
+              {% if t.code %}<bdi dir="ltr" class="hfm-code">{{ t.code|upper|replace('-', '.') }}</bdi>{% endif %}
+              <time datetime="{{ t.created_at }}" title="{{ t.created_at|lt(16) }}">{{ ago(t.created_at) }}</time>
+              {% if lt_ %}<span class="hl-tag-late">{{ L('hrm.ap.overdue') }}</span>{% endif %}
+            </div>
+          </div>
+          <a class="btn btn-ghost btn-sm" href="{{ t.open_url or url_for('hrm.approvals') }}">{{ L('hrm.home.review') }}</a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="hrh-clear"><svg class="ico" aria-hidden="true"><use href="#i-check"></use></svg>{{ L('hrm.flow.waiting_empty') }}</p>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    {% if me %}
+    <section class="hl-blk hl-me" id="hlMe" aria-labelledby="hlMeT">
+      <div class="hl-blk-h"><h2 id="hlMeT">{{ L('hrm.home.me') }}</h2><span class="s">{{ L('hrm.home.me_sub') }}</span></div>
+      {% if me.leave %}
+      <a class="hl-leave" href="{{ me.leave.url }}">
+        <span class="big"><bdi>{{ fmt_days(me.leave.remaining) }}</bdi></span>
+        <span class="lbl">{{ T('hrm.home.leave_left')|replace('{t}', fmt_days(me.leave.entitled)) }}</span>
+        <span class="hl-stitches" aria-hidden="true">{% set ent = [me.leave.entitled|round(0, 'ceil')|int, 40]|min %}{% for d in range(ent) %}<i{% if d >= me.leave.remaining %} class="used"{% endif %}></i>{% endfor %}</span>
+      </a>
+      {% endif %}
+      <ul class="hl-mine">
+        {% if me.slip %}
+        <li><div class="row"><span class="ic"><svg class="ico" aria-hidden="true"><use href="#i-wallet"></use></svg></span>
+          <a class="tx" href="{{ me.slip.url }}"><b>{{ T('hrm.home.slip')|replace('{m}', month(me.slip.period)) }}</b><span>{{ T('hrm.home.slip_on')|replace('{d}', (me.slip.issued_at|lt(10)) or me.slip.period) }}{% if me.slip.net_fmt %} · <bdi class="hl-pay" data-v="{{ me.slip.net_fmt }}">••••••</bdi>{% endif %}</span></a>
+          {% if me.slip.net_fmt %}<button class="hl-eye" type="button" aria-pressed="false" aria-label="{{ T('hrm.home.show_amount') }}" hidden><svg class="ico" aria-hidden="true"><use href="#i-eye"></use></svg></button>{% endif %}</div></li>
+        {% endif %}
+        {% if role == 'mgr' %}
+        <li><a class="row" href="{{ me.open_url }}"><span class="ic"><svg class="ico" aria-hidden="true"><use href="#i-report"></use></svg></span>
+          <span class="tx"><b>{{ L('hrm.home.my_reqs') }}</b><span>{% if mine and mine[0].what %}<bdi>{{ mine[0].what }}</bdi>{% elif mine %}<span{% if mine[0].title_key %} data-i18n="{{ mine[0].title_key }}"{% endif %}>{{ T(mine[0].title_key) if mine[0].title_key else mine[0].title }}</span>{% else %}{{ L('hrm.home.no_reqs') }}{% endif %}</span></span>
+          {% if me.open %}<span class="hl-chip"><bdi>{{ me.open }}</bdi></span>{% endif %}</a></li>
+        {% endif %}
+      </ul>
+      {% if me.can_request %}<a class="btn btn-primary hl-me-cta" href="{{ url_for('hrm_time.request_new') }}"><svg class="ico" aria-hidden="true"><use href="#i-clock"></use></svg>{{ L('hrm.home.request_leave') }}</a>{% endif %}
+    </section>
+    {% endif %}
+
+    {% if role == 'emp' %}
+    <section class="hl-blk hl-reqs" id="hlReqs" aria-labelledby="hlReqsT">
+      <div class="hl-blk-h"><h2 id="hlReqsT">{{ L('hrm.home.my_reqs') }}</h2>{% if me %}<a href="{{ me.open_url }}">{{ L('hrm.home.all_my') }}</a>{% endif %}</div>
+      {% if mine %}
+      <ul class="hl-mine">
+        {% for m in mine %}
+        <li>{% if m.url %}<a class="row" href="{{ m.url }}">{% else %}<div class="row">{% endif %}
+          <span class="ic"><svg class="ico" aria-hidden="true"><use href="#i-report"></use></svg></span>
+          <span class="tx"><b>{% if m.what %}<bdi>{{ m.what }}</bdi>{% else %}<span{% if m.title_key %} data-i18n="{{ m.title_key }}"{% endif %}>{{ T(m.title_key) if m.title_key else m.title }}</span>{% endif %}</b>
+            {# where it waits, said once: the person / post it is with, else the step #}
+            <span>{% if m.at %}{% for s in m.at %}{% if s.who %}<span data-i18n="hrm.home.with">{{ T('hrm.home.with') }}</span> {{ fm.who(s.who) }}{% else %}<span{% if s.key %} data-i18n="{{ s.key }}"{% endif %}>{{ T(s.key) if s.key else s.en }}</span>{% endif %}{{ '; ' if not loop.last }}{% endfor %}
+            {%- elif m.step_key %}<span data-i18n="{{ m.step_key }}">{{ T(m.step_key) }}</span>
+            {%- else %}<span data-i18n="hrm.home.in_progress">{{ T('hrm.home.in_progress') }}</span>{% endif %} · <time datetime="{{ m.created_at }}" title="{{ m.created_at|lt(16) }}">{{ ago(m.created_at) }}</time></span></span>
+          <span class="hl-state" data-i18n="hrm.home.waiting_chip">{{ T('hrm.home.waiting_chip') }}</span>
+        {% if m.url %}</a>{% else %}</div>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="hrh-empty" data-i18n="hrm.home.mine_empty">{{ T('hrm.home.mine_empty') }}</p>
+      {% endif %}
+    </section>
+    {% endif %}
+  </div>
+
+  {% if journey %}
+  <section class="hl-blk hl-journey" aria-labelledby="hlJourT">
+    <div class="hl-blk-h"><h2 id="hlJourT">{{ L('hrm.home.journey') }}</h2></div>
+    {% if me and me.since %}<p>{{ T('hrm.home.since')|replace('{d}', month(me.since)) }}</p>{% endif %}
+    <ol class="hl-strip hl-mystrip">
+      {% for j in journey %}
+      <li class="hl-sb {{ j.state }}"><span class="hl-sb-n">{% if j.state == 'done' %}<svg class="ico" aria-hidden="true"><use href="#i-check"></use></svg>{% elif j.state == 'here' %}<span class="hl-here" aria-hidden="true"></span>{% endif %}</span>
+        <span class="hl-sb-l">{{ L('hrm.home.stg.' ~ j.key ~ '_s') }}</span>
+        {% if j.state %}<span class="vh">{{ L('hrm.home.j_' ~ j.state) }}</span>{% endif %}</li>
+      {% endfor %}
+    </ol>
+  </section>
+  {% endif %}
+
+  {% if areas %}
+  <nav class="hl-desks" aria-labelledby="hlDeskT">
+    <h2 id="hlDeskT">{{ L('hrm.home.desks') }}</h2>
+    <ul class="hl-desk-list">
+      {% for a in areas %}
+      <li><a href="{{ url_for('hrm.desk', key=a.key) }}"><svg class="ico" aria-hidden="true"><use href="#i-{{ a.icon }}"></use></svg><span data-i18n="{{ a.label }}">{{ T(a.label) }}</span>{% if desk_open.get(a.key) is not none %}<span class="c"><bdi>{{ desk_open[a.key] }}</bdi> {{ L('hrm.flow.open') }}</span>{% endif %}</a></li>
+      {% endfor %}
+    </ul>
+  </nav>
+  {% endif %}
+
+  {% if role == 'emp' and me and me.can_request %}
+  <div class="hl-dock"><a class="btn btn-primary" href="{{ url_for('hrm_time.request_new') }}"><svg class="ico" aria-hidden="true"><use href="#i-clock"></use></svg>{{ L('hrm.home.request_leave') }}</a></div>
+  {% endif %}
+</div>
+
+{% if role == 'mgr' %}
+<script>
+(function () {
+  try {
+    var root = document.getElementById('hl'); if (!root) return;
+    var arcs = [].slice.call(root.querySelectorAll('a.hl-arc'));
+    var chaps = [].slice.call(root.querySelectorAll('.hl-chap'));
+    var cores = [].slice.call(root.querySelectorAll('.hl-core-i'));
+    var strip = [].slice.call(root.querySelectorAll('a.hl-sb'));
+    var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var cur = chaps.findIndex(function (c) { return c.classList.contains('on'); });
+    function select(i, focus) {
+      if (i === cur || !chaps[i] || chaps[i].classList.contains('is-off')) return;
+      cur = i;
+      arcs.forEach(function (a) { var on = +a.dataset.i === i; a.setAttribute('aria-selected', on); a.setAttribute('tabindex', on ? '0' : '-1'); if (on && focus) a.focus(); });
+      strip.forEach(function (b) { b.setAttribute('aria-pressed', +b.dataset.i === i); });
+      cores.forEach(function (c, j) { c.hidden = j !== i; });
+      chaps.forEach(function (c, j) { c.classList.toggle('on', j === i); var h = c.querySelector('a.hl-chap-h'); if (h) h.setAttribute('aria-expanded', j === i); });
+      if (!still && cores[i].animate) cores[i].animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.22,1,.36,1)' });
+      try { var u = new URL(location.href); u.searchParams.set('stage', chaps[i].id.slice(4)); history.replaceState(null, '', u.pathname + u.search); } catch (e) {}
+    }
+    root.addEventListener('click', function (e) {
+      var a = e.target.closest('a.hl-arc, a.hl-sb, a.hl-nav, a.hl-chap-h'); if (!a) return;
+      var i = +a.dataset.i;
+      e.preventDefault();
+      if (a.classList.contains('hl-chap-h') && i === cur) {      // phone: tapping the open stage folds it
+        var c = chaps[i], on = !c.classList.contains('on'); c.classList.toggle('on', on); a.setAttribute('aria-expanded', on); return;
+      }
+      select(i, false);
+    });
+    var rtl = document.documentElement.dir === 'rtl';
+    root.addEventListener('keydown', function (e) {
+      var a = e.target.closest && e.target.closest('a.hl-arc'); if (!a) return;
+      var k = e.key, fwd = rtl ? (k === 'ArrowLeft' || k === 'ArrowDown') : (k === 'ArrowRight' || k === 'ArrowDown');
+      var back = rtl ? (k === 'ArrowRight' || k === 'ArrowUp') : (k === 'ArrowLeft' || k === 'ArrowUp');
+      if (k === ' ') { e.preventDefault(); select(+a.dataset.i, true); return; }
+      if (!fwd && !back) return;
+      e.preventDefault();
+      var j = arcs.indexOf(a), n = arcs.length;
+      select(+arcs[(j + (fwd ? 1 : n - 1)) % n].dataset.i, true);
+    });
+  } catch (e) {}
+})();
+</script>
 {% endif %}
+<script>
+(function () {
+  try {   // the payslip amount stays hidden until asked for
+    document.querySelectorAll('.hl-me .hl-eye').forEach(function (b) {
+      var v = b.closest('li').querySelector('.hl-pay'); if (!v) return; b.hidden = false;
+      b.addEventListener('click', function () { var on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); v.textContent = on ? v.dataset.v : '••••••'; });
+    });
+  } catch (e) {}
+})();
+</script>
 {% endblock %}
