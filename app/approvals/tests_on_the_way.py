@@ -227,12 +227,13 @@ def run():
         dd = lambda n: T0 + timedelta(days=n)                                # noqa: E731
         H = lambda pos, rec=None, end=None: {"requester": "x", "received": rec,  # noqa: E731
                                              "ended": end, "pos": pos}
-        hA = H([(dd(-10), dd(-5))])                          # open, late from -4
-        hB = H([(dd(-10), dd(-6))], rec=dd(-6))              # received ON the promised day
-        hC = H([(dd(-10), dd(-8))], rec=dd(-3))              # received late
-        hD = H([(dd(-10), dd(-9))], end=dd(-2))              # cancelled / closed short on -2
-        hE = H([(dd(-2), dd(-20))])                          # ordered after its promise
-        hF = H([(dd(-10), None)])                            # no promised date: never late
+        O = lambda iss, due, end=None, gone=False: (iss, due, end, gone)    # noqa: E731
+        hA = H([O(dd(-10), dd(-5))])                         # open, late from -4
+        hB = H([O(dd(-10), dd(-6))], rec=dd(-6))             # received ON the promised day
+        hC = H([O(dd(-10), dd(-8))], rec=dd(-3))             # received late
+        hD = H([O(dd(-10), dd(-9))], end=dd(-2))             # cancelled / closed short on -2
+        hE = H([O(dd(-2), dd(-20))])                         # ordered after its promise
+        hF = H([O(dd(-10), None)])                           # no promised date: never late
         lpd = otw.late_per_day([hA, hB, hC, hD, hE, hF], T0)
         assert len(lpd) == 30 and lpd[-1]["date"] == T0.isoformat()
         at = {x["date"]: x["n"] for x in lpd}
@@ -241,17 +242,27 @@ def run():
         assert not any(x["n"] for x in otw.late_per_day([hB], T0)), "received on the day is on time"
         dl_ = {x["date"]: x["n"] for x in otw.late_per_day([hD], T0)}
         assert dl_[dd(-3).isoformat()] == 1 and dl_[dd(-2).isoformat()] == 0, "cancelled stays out after"
+        # a split request: one order delivered early, the other not due yet -> never late;
+        # one order cancelled on -2 counts up to its cancel day only
+        hS = H([O(dd(-20), dd(-10), dd(-12)), O(dd(-20), dd(5))])
+        assert not any(x["n"] for x in otw.late_per_day([hS], T0)), "delivered order counted late"
+        hX = H([O(dd(-20), dd(-6), dd(-2), True), O(dd(-20), dd(5))])
+        lx = {x["date"]: x["n"] for x in otw.late_per_day([hX], T0)}
+        assert [lx[dd(n).isoformat()] for n in (-6, -5, -3, -2, 0)] == [0, 1, 1, 0, 0], lx
         mo = otw.on_time_by_month([
-            H([(None, _date(2026, 6, 3))], rec=_date(2026, 6, 3)),           # on time (same day)
-            H([(None, _date(2026, 6, 5))], rec=_date(2026, 6, 10)),          # late
-            H([(None, _date(2026, 5, 1))], rec=_date(2026, 4, 20)),          # early
-            H([(None, None)], rec=_date(2026, 4, 2)),                         # no promise: out
-            H([(None, _date(2025, 12, 1))], rec=_date(2025, 12, 30)),        # before the window
-            H([(None, _date(2026, 3, 1)), (None, _date(2026, 3, 12))], rec=_date(2026, 3, 10)),
-            H([(None, _date(2026, 6, 1))])], T0)                              # not received
+            H([O(None, _date(2026, 6, 3))], rec=_date(2026, 6, 3)),          # on time (same day)
+            H([O(None, _date(2026, 6, 5))], rec=_date(2026, 6, 10)),         # late
+            H([O(None, _date(2026, 5, 1))], rec=_date(2026, 4, 20)),         # early
+            H([O(None, None)], rec=_date(2026, 4, 2)),                        # no promise: out
+            H([O(None, _date(2025, 12, 1))], rec=_date(2025, 12, 30)),       # before the window
+            H([O(None, _date(2026, 3, 1)), O(None, _date(2026, 3, 12))], rec=_date(2026, 3, 10)),
+            # a cancelled order's promise is not the request's expected arrival
+            H([O(None, _date(2026, 6, 1)), O(None, _date(2026, 6, 30), _date(2026, 6, 2), True)],
+              rec=_date(2026, 6, 8)),
+            H([O(None, _date(2026, 6, 1))])], T0)                             # not received
         assert [m["month"] for m in mo] == ["2026-%02d" % i for i in range(1, 7)], mo
         assert [(m["n"], m["pct"]) for m in mo] == [(0, None), (0, None), (1, 100), (1, 100),
-                                                    (0, None), (2, 50)], mo
+                                                    (0, None), (3, 33)], mo
         assert mo[5]["tone"] == "crit" and mo[2]["tone"] == "good" and mo[0]["tone"] is None
         assert [m["month"] for m in otw.on_time_by_month([], _date(2026, 2, 10))][0] == "2025-09"
         bk = otw.late_buckets([1, 2, 3, 4, 7, 8, 14, 15], [3, 30, 0])
@@ -282,6 +293,67 @@ def run():
         sb = otw.board(store)
         assert [(b["label"], b["v"]) for b in sb["trends"]["bars"]["rows"]] == [
             ("IT", sum(len(s["rows"]) for s in sb["sections"]))], sb["trends"]["bars"]
+        # ... and from the database: what _history builds for closed-short, split,
+        # cancel_po'd and cancel_pr'd requests
+        from app.approvals import delivery as dlv
+
+        def hist(pid):
+            h = next(h for h in otw._history(refresh=True) if h["id"] == pid)
+            return h, {x["date"]: x["n"] for x in otw.late_per_day([h], today)}
+        hg, lg = hist(p_gone)
+        assert hg["ended"] == today and hg["received"] is None and not any(lg.values()), hg
+        svc.create_vendor({"name": "OTW Beta", "email": "b@example.test"}, buyer)
+
+        def split(title, due_a, due_b):
+            pid, _ = svc.create_pr({"title": title, "department": "IT"},
+                                   [{"item": title + " A", "qty": 2, "unit_price": 100,
+                                     "vendor": "OTW Alpha"},
+                                    {"item": title + " B", "qty": 3, "unit_price": 50,
+                                     "vendor": "OTW Beta"}], alice, submit=False, priced=True)
+            x("UPDATE proc_vendors SET status='approved' WHERE name LIKE 'OTW %'")
+            x("UPDATE pr_requests SET status='approved', created_at=?, approved_at=? WHERE id=?",
+              ago(30), ago(25), pid)
+            assert svc.issue_po(pid, buyer)[0]
+            x("UPDATE pr_purchase_orders SET issued_at=? WHERE pr_id=?", ago(20), pid)
+            x("UPDATE pr_purchase_orders SET promised_date=? WHERE pr_id=? AND vendor='OTW Alpha'",
+              due_a, pid)
+            x("UPDATE pr_purchase_orders SET promised_date=? WHERE pr_id=? AND vendor='OTW Beta'",
+              due_b, pid)
+            return pid, {p["vendor"]: p["id"] for p in q(
+                "SELECT id, vendor FROM pr_purchase_orders WHERE pr_id=?", pid)}
+        # Alpha delivered in full 12 days ago (promised 10 ago), Beta due in 5: never late
+        s1, _ = split("Split early", day(-10), day(5))
+        it_a = q("SELECT id FROM pr_items WHERE pr_id=? AND vendor='OTW Alpha'", s1)[0]["id"]
+        assert svc.receive_items(s1, {it_a: 2}, store)[0]
+        x("UPDATE pr_grn SET created_at=? WHERE pr_id=?", ago(12), s1)
+        h1, l1 = hist(s1)
+        assert not any(l1.values()), ("delivered order counted late", h1)
+        b1 = otw.board(buyer)
+        assert b1["trends"]["late"]["now"] == b1["counts"]["late"], (b1["trends"]["late"], b1["counts"])
+        # Alpha (promised 6 ago) cancelled alone 2 days ago: late on -5..-3 only
+        s2, po2 = split("Split cancel", day(-6), day(5))
+        assert dlv.cancel_po(po2["OTW Alpha"], "supplier gone", buyer, email_vendor=False)[0]
+        x("UPDATE pr_purchase_orders SET cancelled_at=? WHERE id=?", ago(2), po2["OTW Alpha"])
+        want = {-6: 0, -5: 1, -3: 1, -2: 0, 0: 0}
+        _, l2 = hist(s2)
+        assert {n: l2[day(n)] for n in want} == want, l2
+        # ... then the last order too: the request ends 'cancelled' by po_cancelled, still there
+        assert dlv.cancel_po(po2["OTW Beta"], "all gone", buyer, email_vendor=False,
+                             is_admin=True)[0]
+        assert q("SELECT status FROM pr_requests WHERE id=?", s2)[0]["status"] == "cancelled"
+        h2, l2 = hist(s2)
+        assert h2["ended"] == today and {n: l2[day(n)] for n in want} == want, (h2, l2)
+        # a whole request cancelled 3 days ago (cancel_pr stamps no order date)
+        s3 = ordered("Cancelled whole", alice, day(-8))
+        x("UPDATE pr_purchase_orders SET issued_at=? WHERE pr_id=?", ago(20), s3)
+        assert svc.cancel_pr(s3, U["ow.sa"], is_admin=True)[0]
+        x("UPDATE pr_events SET created_at=? WHERE pr_id=? AND action='cancelled'", ago(3), s3)
+        h3, l3 = hist(s3)
+        assert h3["ended"] == today - timedelta(days=3), h3
+        assert [l3[day(n)] for n in (-8, -7, -4, -3, 0)] == [0, 1, 1, 0, 0], l3
+        x("UPDATE pr_requests SET is_active=0 WHERE id IN (?,?,?)", s1, s2, s3)
+        otw._history(refresh=True)
+        otw._recent_received(refresh=True)
 
         # -- (2) who sees the dashboard, and money
         b_html = client("ow.buyer").get("/procurement/on-the-way").get_data(as_text=True)

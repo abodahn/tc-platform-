@@ -16,9 +16,10 @@ COST. A board read is a fixed handful of queries whatever the number of orders:
 delivery.open_orders (its own three), one header read, one items read, one
 events read, the batched money check. The 90-day history (cycle times, the
 received station, supplier on-time) is one header read, one events read and
-one orders read, cached per process for CACHE_SECONDS. The Trends charts add one more query
-(_history), cached the same way.
+one orders read, cached per process for CACHE_SECONDS. The Trends charts add _history (one
+orders read, plus items and receipts of split requests), cached the same way.
 """
+import json
 import re
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -320,12 +321,14 @@ def _month_start(d, back):
 def _history(refresh=False):
     """Every request with an issued order that could have been open in the last
     TREND_DAYS, or fully received since the first of the month TREND_MONTHS-1
-    ago: [{requester, pos: [(issued day, promised day | None)], received: day |
-    None, ended: day | None}], cached CACHE_SECONDS per process. "ended" = left
-    the board without a full receipt: closed short (closed_at) or cancelled
-    (its audit event). Days are Cairo days.
-    shortcut: an order cancelled on its own (delivery.cancel_po) has no stored
-    date, so it is left out of the history altogether; stamp it if that matters."""
+    ago: [{id, requester, pos: [(issued, promised | None, end | None, cancelled)],
+    received: day | None, ended: day | None}], cached CACHE_SECONDS per process.
+    An order's "end" is the day it stopped being owed on its own: delivered in
+    full on a split request (its last goods receipt), or cancelled (cancel_po's
+    cancelled_at, else the request's cancel event). "ended" = the request left
+    the board without a full receipt: closed short (closed_at) or cancelled.
+    Days are Cairo days. Three queries: orders, then items and receipts of the
+    split requests."""
     t = time.monotonic()
     if not refresh and _HCACHE.get("at") is not None and t - _HCACHE["at"] < CACHE_SECONDS:
         return _HCACHE["rows"]
@@ -335,49 +338,93 @@ def _history(refresh=False):
     cut_end = (today - timedelta(days=max(TREND_DAYS, LATE_BACK) + 1)).isoformat()
     conn = get_db()
     try:
-        rows = conn.execute(
-            "SELECT o.pr_id, o.promised_date, COALESCE(o.issued_at, p.approved_at, p.created_at) "
-            "AS issued_at, p.requester, p.status, p.received_at, p.closed_at, "
+        rows = [dict(r) for r in conn.execute(
+            "SELECT o.pr_id, o.vendor, o.status AS o_status, o.cancelled_at AS o_cancelled, "
+            "o.promised_date, COALESCE(o.issued_at, p.approved_at, p.created_at) AS issued_at, "
+            "p.requester, p.vendor AS head_vendor, p.status, p.received_at, p.closed_at, "
             "(SELECT MAX(e.created_at) FROM pr_events e WHERE e.pr_id = p.id "
-            " AND e.action = 'cancelled') AS cancelled_at "
+            " AND e.action IN ('cancelled','po_cancelled')) AS cancelled_at "
             "FROM pr_purchase_orders o JOIN pr_requests p ON p.id = o.pr_id "
-            "WHERE p.is_active=1 AND (COALESCE(o.status,'issued') <> 'cancelled' "
-            "OR p.status = 'cancelled') AND ("
+            "WHERE p.is_active=1 AND ("
             "p.status IN ('po_issued','in_transit','partially_received') "
             "OR (p.status IN ('received','closed') AND p.received_at >= ?) "
             "OR (p.status = 'closed' AND p.received_at IS NULL AND p.closed_at >= ?) "
             "OR (p.status = 'cancelled' AND EXISTS (SELECT 1 FROM pr_events e2 WHERE "
-            "e2.pr_id = p.id AND e2.action = 'cancelled' AND e2.created_at >= ?)))",
-            (cut_rec, cut_end, cut_end)).fetchall()
+            "e2.pr_id = p.id AND e2.action IN ('cancelled','po_cancelled') "
+            "AND e2.created_at >= ?)))",
+            (cut_rec, cut_end, cut_end)).fetchall()]
+        n_po = {}
+        for r in rows:
+            n_po[r["pr_id"]] = n_po.get(r["pr_id"], 0) + 1
+        split = sorted(k for k, n in n_po.items() if n > 1)
+        items, grns = {}, {}
+        if split:
+            for r in conn.execute("SELECT id, pr_id, vendor, qty, received_qty FROM pr_items "
+                                  "WHERE pr_id IN (%s)" % _ph(split), split).fetchall():
+                items.setdefault(r["pr_id"], []).append(dict(r))
+            for r in conn.execute("SELECT pr_id, lines_json, created_at FROM pr_grn WHERE pr_id "
+                                  "IN (%s) ORDER BY id" % _ph(split), split).fetchall():
+                try:
+                    got = {l.get("item_id") for l in json.loads(r["lines_json"] or "[]")
+                           if float(l.get("accepted") or 0) > 0}
+                except (ValueError, TypeError, AttributeError):
+                    got = set()
+                grns.setdefault(r["pr_id"], []).append((_cday(r["created_at"]), got))
     finally:
         conn.close()
+
+    def delivered(r):
+        """A split order's own receipt day, None while it is still owed: the last
+        receipt that took any of its lines (after it nothing more came for them).
+        shortcut: a receipt reversed and never re-received is not replayed; replay
+        pr_grn quantities if that skews the chart."""
+        lines = dl._lines_of(items.get(r["pr_id"], []), {"vendor": r["head_vendor"]}, r, False)
+        if not lines or dl._outstanding(lines):
+            return None
+        ids = {i["id"] for i in lines}
+        days = [d for d, got in grns.get(r["pr_id"], []) if d and got & ids]
+        # no receipt on record (met another way): not owed, never counted late
+        return max(days) if days else _cday(r["issued_at"])
+
     out = {}
     for r in rows:
         h = out.get(r["pr_id"])
+        st, got = r["status"], r["received_at"]
         if h is None:
-            st, got = r["status"], r["received_at"]
             h = out[r["pr_id"]] = {
-                "requester": r["requester"] or "", "pos": [],
+                "id": r["pr_id"], "requester": r["requester"] or "", "pos": [],
                 "received": _cday(got) if st in ("received", "closed") else None,
                 "ended": (_cday(r["closed_at"]) if st == "closed" and not got else
                           _cday(r["cancelled_at"]) if st == "cancelled" else None)}
-        h["pos"].append((_cday(r["issued_at"]), dl._d(r["promised_date"])))
+        gone = r["o_status"] == "cancelled"
+        if gone:
+            end = _cday(r["o_cancelled"]) or _cday(r["cancelled_at"]) or _cday(r["issued_at"])
+        else:
+            end = delivered(r) if n_po[r["pr_id"]] > 1 else None
+        h["pos"].append((_cday(r["issued_at"]), dl._d(r["promised_date"]), end, gone))
     rows = list(out.values())
     _HCACHE.update(at=t, rows=rows)
     return rows
 
 
+def _due(h):
+    """The request's expected arrival: its latest promise over orders not cancelled."""
+    return max((p[1] for p in h["pos"] if p[1] and not p[3]), default=None)
+
+
 def late_per_day(hist, today, days=TREND_DAYS):
     """[{date, n}] for each of the last `days` days, today last: requests late at
-    the end of day d = an order issued on/before d and promised before d, not
-    fully received by d, not closed short / cancelled by d."""
+    the end of day d = an order issued on/before d, promised before d and still
+    owed at d (not delivered / cancelled by d), the request not fully received,
+    closed short or cancelled by d."""
     out = []
     for i in range(days - 1, -1, -1):
         d = today - timedelta(days=i)
         out.append({"date": d.isoformat(), "n": sum(
             1 for h in hist
             if (h["received"] is None or h["received"] > d) and (h["ended"] is None or h["ended"] > d)
-            and any(due and due < d and (iss is None or iss <= d) for iss, due in h["pos"]))})
+            and any(due and due < d and (iss is None or iss <= d) and (end is None or end > d)
+                    for iss, due, end, _ in h["pos"]))})
     return out
 
 
@@ -390,7 +437,7 @@ def on_time_by_month(hist, today, months=TREND_MONTHS):
             "tone": None} for m in (_month_start(today, k) for k in range(months - 1, -1, -1))]
     at = {o["month"]: o for o in out}
     for h in hist:
-        due = max((p for _, p in h["pos"] if p), default=None)
+        due = _due(h)
         o = at.get(h["received"].strftime("%Y-%m")) if h["received"] and due else None
         if o:
             o["n"] += 1
@@ -461,7 +508,7 @@ def trends(hist, rows, by_pr, today, money):
     back = today - timedelta(days=LATE_BACK)
     rec_late = []
     for h in hist:
-        due = max((p for _, p in h["pos"] if p), default=None)
+        due = _due(h)
         if h["received"] and due and back < h["received"] <= today and h["received"] > due:
             rec_late.append((h["received"] - due).days)
     bk = late_buckets([r["late"] for r in rows if r["chip"] == "late"], rec_late)

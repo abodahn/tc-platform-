@@ -91,9 +91,9 @@
   tip.hidden = true;
   tip.setAttribute("aria-hidden", "true");     // the same numbers are in each chart's table
   document.body.appendChild(tip);
-  root.addEventListener("pointerover", function (e) {
+  function show(e) {
     var el = e.target.closest && e.target.closest("[data-tip]");
-    if (!el) { tip.hidden = true; return; }
+    if (!el || !root.contains(el)) { tip.hidden = true; return; }
     tip.textContent = el.getAttribute("data-tip");
     tip.dir = document.documentElement.dir || "ltr";
     tip.hidden = false;
@@ -102,8 +102,12 @@
     var y = r.top - h - 8;
     tip.style.left = x + "px";
     tip.style.top = (y < 8 ? r.bottom + 8 : y) + "px";
-  });
-  root.addEventListener("pointerleave", function () { tip.hidden = true; });
+  }
+  // A mouse shows the tip on hover; a tap shows it until the next tap elsewhere
+  // or a scroll (a touch fires pointerout/leave right after the tap).
+  root.addEventListener("pointerover", function (e) { if (e.pointerType !== "touch") show(e); });
+  root.addEventListener("pointerleave", function (e) { if (e.pointerType !== "touch") tip.hidden = true; });
+  document.addEventListener("click", show);
   addEventListener("scroll", function () { tip.hidden = true; }, { passive: true });
 
   // Refresh the counters every minute while the tab is visible (the charts are
