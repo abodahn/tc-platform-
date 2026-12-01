@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "approvals/_otw_macros.html" import dur %}
+{% from "approvals/_otw_macros.html" import dur, dword %}
 {% block content_class %}proc{% endblock %}
 {% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}?v={{ static_v('css/procurement.css') }}">{% endblock %}
 {% block title %}{{ page_title }}{% endblock %}
@@ -106,7 +106,7 @@
           <span class="otw-tile-l" data-i18n="otw.expected">Expected arrival</span>
           <b class="otw-date">{% if r.date %}{{ r.date }}{% else %}<span data-i18n="otw.no_date">No date yet</span>{% endif %}</b>
           {% with c = r %}{% include "approvals/_otw_chip.html" %}{% endwith %}
-          {% if r.age_days is not none %}<span class="muted otw-age"><span data-i18n="otw.age_pre">Opened</span> <bdi>{{ r.age_days }}</bdi> <span data-i18n="otw.age_post">days ago</span></span>{% endif %}
+          {% if r.age_days is not none %}<span class="muted otw-age"><span data-i18n="otw.age_pre">Opened</span> <bdi>{{ r.age_days }}</bdi> <span data-i18n="{{ 'otw.age_post_one' if r.age_days == 1 else ('otw.age_post_few' if 2 <= r.age_days <= 10 else 'otw.age_post') }}">{{ 'day ago' if r.age_days == 1 else 'days ago' }}</span></span>{% endif %}
         </div>
       </div>
 
@@ -127,7 +127,7 @@
 
       {% if r.vendors|length > 1 %}
       <ul class="otw-pos">{% for o in r.vendors %}
-        <li><bdi>{{ o.vendor or '—' }}</bdi> <span class="muted nw">{{ o.po_no }}</span> · {{ o.promised or '—' }}{% if o.late %} <span class="otw-chip is-late"><span data-i18n="otw.late">Late</span> <bdi>{{ o.late }}</bdi> <span data-i18n="proc.delivery.days">days</span></span>{% endif %}</li>
+        <li><bdi>{{ o.vendor or '—' }}</bdi> <span class="muted nw">{{ o.po_no }}</span> · {{ o.promised or '—' }}{% if o.late %} <span class="otw-chip is-late"><span data-i18n="otw.late">Late</span> <bdi>{{ o.late }}</bdi> {{ dword(o.late) }}</span>{% endif %}</li>
       {% endfor %}</ul>
       {% endif %}
 
@@ -139,8 +139,7 @@
           <form method="post" action="{{ url_for('approvals.mark_in_transit', pr_id=r.id) }}">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
             <input type="hidden" name="next" value="{{ request.full_path }}">
-            <input name="note" maxlength="200" autocomplete="off" aria-label="Carrier / waybill (optional)"
-                   placeholder="Carrier / waybill (optional)" data-i18n-ph="proc.transit_note">
+            <input name="note" maxlength="200" autocomplete="off" placeholder="Carrier / waybill (optional)" data-i18n-ph="proc.transit_note">
             <button class="btn btn-primary btn-sm" type="submit" data-i18n="otw.mark_save">Save</button>
           </form>
         </details>

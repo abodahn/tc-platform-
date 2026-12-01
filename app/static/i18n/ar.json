@@ -6292,6 +6292,8 @@
   "otw.no_date": "لسه مفيش ميعاد",
   "otw.age_pre": "اتفتح من",
   "otw.age_post": "يوم",
+  "otw.age_post_one": "يوم",
+  "otw.age_post_few": "أيام",
   "otw.st.opened": "اتفتح",
   "otw.st.approved": "اتوافق عليه",
   "otw.st.po_issued": "أمر الشراء طلع",

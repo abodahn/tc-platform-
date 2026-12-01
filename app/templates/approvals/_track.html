@@ -60,7 +60,7 @@
     {% endif %}
     {#- Past approval: the goods, like a courier tracker (otw.delivery_track). -#}
     {% if trk.delivery %}{% set dv = trk.delivery %}
-    {% from "approvals/_otw_macros.html" import dur as dv_dur %}
+    {% from "approvals/_otw_macros.html" import dur as dv_dur, dword as dv_dword %}
     <div class="trk-dlv">
       <div class="trk-top">
         <h3 class="trk-title" data-i18n="otw.trk_title">Delivery</h3>
@@ -71,7 +71,7 @@
         </p>
         {% if dv.vendors|length > 1 %}
         <ul class="trk-vendors">{% for o in dv.vendors %}
-          <li><bdi>{{ o.vendor or '—' }}</bdi> <span class="muted nw">{{ o.po_no }}</span> · {% if o.promised %}<time datetime="{{ o.promised }}" data-trk-date>{{ o.promised }}</time>{% else %}<span data-i18n="otw.no_date">No date yet</span>{% endif %}{% if o.late %} · <span class="otw-chip is-late"><span data-i18n="otw.late">Late</span> <bdi>{{ o.late }}</bdi> <span data-i18n="proc.delivery.days">days</span></span>{% endif %}</li>
+          <li><bdi>{{ o.vendor or '—' }}</bdi> <span class="muted nw">{{ o.po_no }}</span> · {% if o.promised %}<time datetime="{{ o.promised }}" data-trk-date>{{ o.promised }}</time>{% else %}<span data-i18n="otw.no_date">No date yet</span>{% endif %}{% if o.late %} · <span class="otw-chip is-late"><span data-i18n="otw.late">Late</span> <bdi>{{ o.late }}</bdi> {{ dv_dword(o.late) }}</span>{% endif %}</li>
         {% endfor %}</ul>
         {% endif %}
         {% endif %}

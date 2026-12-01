@@ -6292,6 +6292,8 @@
   "otw.no_date": "No date yet",
   "otw.age_pre": "Opened",
   "otw.age_post": "days ago",
+  "otw.age_post_one": "day ago",
+  "otw.age_post_few": "days ago",
   "otw.st.opened": "Opened",
   "otw.st.approved": "Approved",
   "otw.st.po_issued": "PO issued",

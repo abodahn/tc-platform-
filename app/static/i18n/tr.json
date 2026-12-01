@@ -6292,6 +6292,8 @@
   "otw.no_date": "Henüz tarih yok",
   "otw.age_pre": "Açılalı",
   "otw.age_post": "gün oldu",
+  "otw.age_post_one": "gün oldu",
+  "otw.age_post_few": "gün oldu",
   "otw.st.opened": "Açıldı",
   "otw.st.approved": "Onaylandı",
   "otw.st.po_issued": "Sipariş emri verildi",
