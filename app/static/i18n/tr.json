@@ -12316,6 +12316,8 @@
   "otw.p.po_issued": "Sipariş verildi",
   "otw.p.in_transit": "Yolda",
   "otw.p.partially_received": "Kısmen teslim",
+  "otw.p.approved": "Sipariş bekliyor",
+  "otw.s.approved": "Onaylandı, sipariş bekleniyor",
   "otw.p.received": "Teslim alındı",
   "otw.p.received_sub": "son 30 gün",
   "otw.n_late": "geciken",

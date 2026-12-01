@@ -951,8 +951,8 @@ a.otw-kpi.is-crit:hover{background:#a50f34}
 :root[data-theme="dark"] .otw-sec.is-late .otw-row{border-top-color:rgba(251,113,133,.15)}
 @media (min-width:641px){
   /* the flow runs across: station, leg, station ... (mirrors itself in RTL) */
-  .otw-flow{grid-template-columns:minmax(0,auto) minmax(40px,1fr) minmax(0,auto) minmax(40px,1fr) minmax(0,auto) minmax(40px,1fr) minmax(0,auto);align-items:stretch}
-  .otw-stn{display:grid;align-content:start;gap:2px;padding:12px 14px;min-width:104px}
+  .otw-flow{grid-template-columns:minmax(0,auto) minmax(24px,1fr) minmax(0,auto) minmax(24px,1fr) minmax(0,auto) minmax(24px,1fr) minmax(0,auto) minmax(24px,1fr) minmax(0,auto);align-items:stretch}
+  .otw-stn{display:grid;align-content:start;gap:2px;padding:12px 14px;min-width:min(104px,100%)}
   .otw-stn-n{font-size:30px}
   .otw-stn-late{margin-inline-start:0}
   .otw-pleg{height:auto;align-self:stretch;margin-inline:0}

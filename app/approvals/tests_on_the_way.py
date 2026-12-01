@@ -98,13 +98,20 @@ def run():
         p_wait, _ = svc.create_pr({"title": "Still pending", "department": "IT"},
                                   [{"item": "Pen", "qty": 1, "unit_price": 5}], alice,
                                   submit=True, priced=True)
+        # fully approved, PO not issued yet: the board's first station
+        p_appr, _ = svc.create_pr({"title": "Approved boxes", "department": "IT"},
+                                  [{"item": "Box", "qty": 2, "unit_price": 50, "vendor": "OTW Alpha"}],
+                                  bob, submit=False, priced=True)
+        x("UPDATE pr_requests SET status='approved', vendor='OTW Alpha', created_at=?, "
+          "approved_at=? WHERE id=?", ago(10), ago(7), p_appr)
         pr_no = {r["id"]: r["pr_no"] for r in q("SELECT id, pr_no FROM pr_requests")}
 
         # -- (1) grouping, late flag, sort, counts
         v = otw.board(buyer)
         sec = {s["key"]: [r["id"] for r in s["rows"]] for s in v["sections"]}
         assert [s["key"] for s in v["sections"]] == ["late", "in_transit", "po_issued",
-                                                     "partially_received"]
+                                                     "partially_received", "approved"]
+        assert sec["approved"] == [p_appr], sec
         # late orders sit in their own group whatever their stage, then soonest first
         assert sec["late"] == [p_late] and sec["in_transit"] == [p_today], sec
         assert sec["po_issued"] == [p_bob] and sec["partially_received"] == [p_part], sec
@@ -114,18 +121,22 @@ def run():
         assert rows[p_late]["note"] == "DHL 4471", rows[p_late]["note"]
         assert rows[p_today]["chip"] == "today" and rows[p_bob]["chip"] == "week"
         assert rows[p_bob]["left"] == 2
+        a_row = next(r for s in v["sections"] for r in s["rows"] if r["id"] == p_appr)
+        assert a_row["chip"] == "none" and a_row["date"] is None, a_row
+        assert [o["vendor"] for o in a_row["vendors"]] == ["OTW Alpha"], a_row["vendors"]
+        assert [s["state"] for s in a_row["steps"]][:3] == ["done", "done", "current"], a_row["steps"]
         assert v["counts"] == {"in_transit": 2, "po_issued": 1, "partially_received": 1,
-                               "late": 1, "today": 1, "week": 3, "received": 0}, v["counts"]
+                               "approved": 1, "late": 1, "today": 1, "week": 3, "received": 0}, v["counts"]
         st = {s["key"]: s for s in rows[p_late]["steps"]}
         assert [s["key"] for s in rows[p_late]["steps"]] == ["opened", "approved", "po_issued",
                                                              "in_transit", "received"]
         assert st["in_transit"]["state"] == "done" and st["received"]["state"] == "current"
         assert st["approved"]["took_h"] and 70 < st["approved"]["took_h"] < 74      # 3 days
-        assert v["cycle"]["approve"]["days"] == 3.0 and v["cycle"]["approve"]["n"] == 4
+        assert v["cycle"]["approve"]["days"] == 3.0 and v["cycle"]["approve"]["n"] == 5
         # pipeline: ordered -> on the way -> partly received, late counted per station
         assert [(p["key"], p["n"], p["late"]) for p in v["pipe"]] == [
-            ("po_issued", 1, 0), ("in_transit", 2, 1), ("partially_received", 1, 0)], v["pipe"]
-        assert [d["late"] for d in v["pipe"][1]["dots"]] == [True, False]     # late dot first
+            ("approved", 1, 0), ("po_issued", 1, 0), ("in_transit", 2, 1), ("partially_received", 1, 0)], v["pipe"]
+        assert [d["late"] for d in v["pipe"][2]["dots"]] == [True, False]     # late dot first
         assert all(0 < d["p"] < 100 for p in v["pipe"] for d in p["dots"])
         # arrivals week: the late pile, today, then each day to today+6
         wk = v["week"]
@@ -168,7 +179,7 @@ def run():
             conn.close()
         assert mg["in_transit_first"] < mg["in_transit"] and mg["note"] == "again", mg
         # value on the way: purchasing (full money view) yes, the storekeeper no
-        assert v["value"] and v["value"] == round(sum(r["total"] for r in rows.values())), v["value"]
+        assert v["value"] and v["value"] == round(sum(r["total"] for r in rows.values() if r["status"] != "approved")), v["value"]
         assert otw.board(store)["value"] is None, "storekeeper must not see the value"
         assert otw.board(alice)["value"] is not None       # her own requests: she sees each value
         # cycle bar: four legs, known ones proportional, unknown ones a neutral slice
@@ -292,7 +303,7 @@ def run():
         assert sum(b["v"] for b in tbob["bars"]["rows"]) == otw.board(bob)["value"] == 800, tbob
         sb = otw.board(store)
         assert [(b["label"], b["v"]) for b in sb["trends"]["bars"]["rows"]] == [
-            ("IT", sum(len(s["rows"]) for s in sb["sections"]))], sb["trends"]["bars"]
+            ("IT", sum(len(s["rows"]) for s in sb["sections"] if s["key"] != "approved"))], sb["trends"]["bars"]
         # ... and from the database: what _history builds for closed-short, split,
         # cancel_po'd and cancel_pr'd requests
         from app.approvals import delivery as dlv

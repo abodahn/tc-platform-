@@ -29,8 +29,10 @@ from app.approvals import delivery as dl
 from app.approvals import services as svc
 from app.approvals.track import _day, _hours, _parse
 
-# Board sections, in the order the page shows them.
-SECTIONS = ("in_transit", "po_issued", "partially_received")
+# Board sections, in the order the page shows them. "approved" = fully approved,
+# PO not issued yet: the first station, so the board is not empty while the
+# buyers have not issued the orders in the system.
+SECTIONS = ("in_transit", "po_issued", "partially_received", "approved")
 FILTERS = SECTIONS + ("late", "today", "week")
 WINDOW_DAYS = 90
 RECEIVED_DAYS = 30      # the pipeline's last station
@@ -562,11 +564,17 @@ def board(user, q="", f="", now=None):
         by_pr = {}
         for p in pos:
             by_pr.setdefault(p["pr_id"], []).append(p)
+        sql = "SELECT id FROM pr_requests WHERE is_active=1 AND status='approved'"
+        args = ()
+        if own is not None:
+            sql, args = sql + " AND requester=?", (own,)
+        for r in conn.execute(sql, args).fetchall():
+            by_pr.setdefault(r["id"], [])
         ids = sorted(by_pr)
         heads, items, ms = {}, {}, {}
         if ids:
             heads = {r["id"]: dict(r) for r in conn.execute(
-                "SELECT id, pr_no, title, requester, requester_name, department, status, "
+                "SELECT id, pr_no, title, requester, requester_name, department, status, vendor, "
                 "created_at, approved_at, received_at, closed_at, total, currency, fx_rate "
                 "FROM pr_requests WHERE id IN (%s)" % _ph(ids), ids).fetchall()}
             for r in conn.execute("SELECT pr_id, item, description FROM pr_items WHERE pr_id "
@@ -583,6 +591,8 @@ def board(user, q="", f="", now=None):
             continue
         m = ms.get(pid, {})
         arr = _arrival(by_pr[pid], today)
+        if not by_pr[pid] and pr["vendor"]:   # waiting for its PO: the request's supplier
+            arr["vendors"] = [{"vendor": pr["vendor"], "po_no": None, "promised": None, "late": 0}]
         opened = _parse(pr["created_at"])
         its = items.get(pid, [])
         rows.append(dict(
@@ -600,7 +610,7 @@ def board(user, q="", f="", now=None):
     recent = [r for r in recent if own is None or r["requester"] == own]
     gone = [g for g in gone if own is None or g["requester"] == own]
     cut30 = (now - timedelta(days=RECEIVED_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
-    counts = {"in_transit": 0, "po_issued": 0, "partially_received": 0,
+    counts = {"in_transit": 0, "po_issued": 0, "partially_received": 0, "approved": 0,
               "late": 0, "today": 0, "week": 0,
               "received": sum(1 for r in recent if (r["received_at"] or "") >= cut30)}
     for r in rows:
@@ -622,8 +632,10 @@ def board(user, q="", f="", now=None):
                              "p": round((i + 0.5) * 100.0 / min(n, DOTS), 1)}
                             for i, r in enumerate(mine[:DOTS])],
                    "more": max(0, n - DOTS)}
-    # The way goods move: ordered -> on the way -> partly received (-> received).
-    pipe = [pipe["po_issued"], pipe["in_transit"], pipe["partially_received"]]
+    # The way goods move: waiting for PO -> ordered -> on the way -> partly received (-> received).
+    pipe = [pipe["approved"], pipe["po_issued"], pipe["in_transit"], pipe["partially_received"]]
+    # Value, trends and the arrivals week are about orders actually placed.
+    placed = [r for r in rows if r["status"] != "approved"]
     # On the way a week ago, from stamps that never move: first marked on the
     # way by then, and neither partly nor fully received by then; counting the
     # ones still open, received since, or closed short / cancelled since.
@@ -642,11 +654,11 @@ def board(user, q="", f="", now=None):
         + sum(was_on_way(g["ms"], None) for g in gone if (g["gone_at"] or "") > t7))}
     # Value on the way: only when every order in scope shows its value anyway.
     money_all = svc.money_view(user) == "full" or (
-        bool(rows) and all(r["total"] is not None for r in rows))
-    value = round(sum((r["total"] or 0) * r["fx"] for r in rows)) if money_all else None
+        bool(placed) and all(r["total"] is not None for r in placed))
+    value = round(sum((r["total"] or 0) * r["fx"] for r in placed)) if money_all else None
     tr = trends([h for h in _history() if own is None or h["requester"] == own],
-                rows, by_pr, today, value is not None)
-    week = arrivals_week(rows, today)
+                placed, by_pr, today, value is not None)
+    week = arrivals_week(placed, today)
     vendors = suppliers(recent, pos)
     # Filters, then late first and soonest arrival.
     qn = (q or "").strip().lower()[:100]
