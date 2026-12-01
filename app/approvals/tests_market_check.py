@@ -340,10 +340,10 @@ def run():
         code, html = page("mk_view", p1)
         ok("no money view: page opens", code == 200, code)
         ok("no money view: no alert, no stored JSON, no prices",
-           'id="prMarket"' not in html and "mktData" not in html and "980" not in html
+           'id="prMarket"' not in html and "mktData" not in html and "980.00" not in html
            and "shop-a.example" not in html and "mkt-chip" not in html,
-           ['id="prMarket"' not in html, "mktData" not in html, "980" not in html,
-            "shop-a.example" not in html, "mkt-chip" not in html])
+           ['id="prMarket"' not in html, "mktData" not in html, "980.00" not in html,
+            "shop-a.example" not in html, "mkt-chip" not in html])  # "980.00", not "980": a static ?v= hash can contain 980
 
         good, msg = svc.set_setting("market_check_cheaper_pct", "25", user=admin)
         ok("threshold is a governance setting", good, msg)
