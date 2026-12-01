@@ -1,0 +1,11 @@
+{#- Shared by the On the way dashboard, the tracker's delivery half and the audit
+    trail table. Hours in, "35 min" / "3 h" / "2.5 days" out; None prints a dash. -#}
+{%- macro dur(h) -%}
+{%- if h is none -%}—
+{%- elif h < 1 -%}<bdi>{{ (h * 60)|round|int }}</bdi>&nbsp;<span data-i18n="otw.min">min</span>
+{%- elif h < 24 -%}<bdi>{{ h|round|int }}</bdi>&nbsp;<span data-i18n="track.hours">h</span>
+{%- else -%}{% set d = (h / 24)|round(1) %}<bdi>{{ '%g'|format(d) }}</bdi>&nbsp;<span data-i18n="{{ 'track.day' if d == 1 else ('track.days_many' if d > 10 else 'track.days') }}">{{ 'day' if d == 1 else 'days' }}</span>
+{%- endif -%}
+{%- endmacro -%}
+{#- Day word after a whole number: 1 day / 2-10 أيام / 11+ يوم (Arabic counts). -#}
+{%- macro dword(n) -%}<span data-i18n="{{ 'track.day' if n == 1 else ('track.days' if 2 <= n <= 10 else 'track.days_many') }}">{{ 'day' if n == 1 else 'days' }}</span>{%- endmacro -%}

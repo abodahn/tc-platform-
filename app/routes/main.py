@@ -1540,7 +1540,7 @@ def my_work():
             "cmp_caps": [], "cmp_expiring": [], "late_milestones": [],
             "recv_queue": [], "store_issue": [], "po_queue": [],
             "stuck_postings": [], "pay_queue": [], "rev_queue": [], "missed_calls": [],
-            "chat_unread": []}
+            "chat_unread": [], "otw": None}
 
     if user_has_permission(user, "wh_approve"):
         try:
@@ -1580,7 +1580,11 @@ def my_work():
             conn = get_db()
             try:
                 from app.approvals.delivery import recv_queue
-                data["recv_queue"] = recv_queue(conn, limit=10)   # overdue first
+                _all = recv_queue(conn, limit=None)               # overdue first
+                data["recv_queue"] = _all[:10]
+                # "N orders on the way, M late" -> the On the way dashboard
+                data["otw"] = {"n": sum(r["status"] == "in_transit" for r in _all),
+                               "late": sum(r["status"] == "in_transit" and r["days_late"] > 0 for r in _all)}
             finally:
                 conn.close()
         except Exception:

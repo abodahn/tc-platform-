@@ -1395,7 +1395,7 @@
 
     {% if pr.status in ('po_issued','in_transit','partially_received','received') and can_receive %}
     {% set dead = delivery_dead(pr.id) %}
-    <form method="post" action="{{ url_for('approvals.receive', pr_id=pr.id) }}" enctype="multipart/form-data">
+    <form method="post" id="prReceive" action="{{ url_for('approvals.receive', pr_id=pr.id) }}" enctype="multipart/form-data">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       {# Phone-first receiving: scan or type a line's code to count it in, and
          photograph the delivery note. rcvscan.js drives it; the Scan button stays
@@ -2804,8 +2804,10 @@
 
 {% with cm_where = 'bottom' %}{% include "approvals/_comments.html" %}{% endwith %}
 
-<!-- Audit timeline: the super admin's alone (owner, 2026-11-29) -->
+<!-- Audit trail: the super admin's alone (owner, 2026-11-29). A table read
+     oldest first, rows banded by phase (otw.audit_view decides the phase). -->
 {% if cu and cu.role == 'super_admin' %}
+{% from "approvals/_otw_macros.html" import dur as atr_dur %}
 <div class="panel mt-4">
   <details>
     <summary class="panel-head" style="cursor:pointer">
@@ -2813,14 +2815,68 @@
       <span class="muted" style="font-weight:400"> &middot; {{ b.events|length }}</span>
     </summary>
     <div class="panel-pad">
-    <ul class="tl">
-      {% for e in b.events %}
-      <li{% if e.action == 'signed_in_place' %} style="color:var(--warn)"{% endif %}>
-        <div class="tl-act">{% if e.action == 'signed_in_place' %}&#9888; <span data-i18n="proc.in_place_tag">Super admin signed in place of</span>{% elif e.action == 'newvendor_review' %}<span data-i18n="newvendor.audit">New supplier review</span>{% elif proc_i18n_has('proc.audit.' ~ e.action) %}<span data-i18n="proc.audit.{{ e.action }}">{{ e.action|replace('_',' ')|title }}</span>{% else %}{{ e.action|replace('_',' ')|title }}{% endif %}{% if e.detail and (money_full or (money and e.action not in ('invoice_added','payment','debit_note_settled'))) %} — <span style="font-weight:400">{{ e.detail }}</span>{% endif %}</div>
-        <div class="tl-meta">{{ e.actor }} · {{ e.created_at|lt(16) }}</div>
-      </li>
+    {% if atr %}
+    <p class="atr-sum">
+      <span><span data-i18n="proc.atr.steps">Steps</span> <b class="atr-num">{{ atr.rows|length }}</b></span>
+      <span><span data-i18n="proc.atr.first">First</span> <bdi>{{ atr.first|lt(16) }}</bdi></span>
+      <span><span data-i18n="proc.atr.last">Last</span> <bdi>{{ atr.last|lt(16) }}</bdi></span>
+      <span><span data-i18n="proc.atr.elapsed">Total time</span> <b>{{ atr_dur(atr.elapsed_h) }}</b></span>
+    </p>
+    {% if atr.phases|length > 1 %}
+    <div class="atr-chips" role="group" data-atr-chips>
+      <button type="button" class="btn btn-sm btn-primary" aria-pressed="true" data-atr-ph="" data-i18n="proc.atr.all">All</button>
+      {% for p in atr.phases %}<button type="button" class="btn btn-sm btn-ghost" aria-pressed="false" data-atr-ph="{{ p }}" data-i18n="proc.atr.ph.{{ p }}">{{ p|title }}</button>
       {% endfor %}
-    </ul>
+    </div>
+    {% endif %}
+    <div class="atr-wrap">
+    <table class="tbl atr" data-atr>
+      <thead><tr>
+        <th scope="col" data-i18n="proc.atr.n">#</th>
+        <th scope="col" data-i18n="proc.atr.step">Step</th>
+        <th scope="col" data-i18n="proc.atr.by">Done by</th>
+        <th scope="col" data-i18n="proc.atr.when">Date &amp; time</th>
+        <th scope="col" data-i18n="proc.atr.since">Since previous step</th>
+        <th scope="col" data-i18n="proc.atr.detail">Details</th>
+      </tr></thead>
+      <tbody>
+      {% set ns = namespace(ph=None) %}
+      {% for e in atr.rows %}
+        {% if e.phase != ns.ph %}{% set ns.ph = e.phase %}
+        <tr class="atr-ph" data-ph="{{ e.phase }}"><th colspan="6" scope="rowgroup" data-i18n="proc.atr.ph.{{ e.phase }}">{{ e.phase|title }}</th></tr>
+        {% endif %}
+        <tr class="atr-row{{ ' is-warn' if e.action == 'signed_in_place' }}" data-ph="{{ e.phase }}">
+          <td class="atr-n">{{ e.n }}</td>
+          <td class="atr-step">{% if e.action == 'signed_in_place' %}&#9888; <span data-i18n="proc.in_place_tag">Super admin signed in place of</span>{% elif e.action == 'newvendor_review' %}<span data-i18n="newvendor.audit">New supplier review</span>{% elif proc_i18n_has('proc.audit.' ~ e.action) %}<span data-i18n="proc.audit.{{ e.action }}">{{ e.action|replace('_',' ')|title }}</span>{% else %}{{ e.action|replace('_',' ')|title }}{% endif %}</td>
+          <td class="atr-by">{% if e.actor == 'system' and e.name == e.actor %}<b data-i18n="proc.atr.system">System</b>{% else %}<b>{{ e.name }}</b>{% endif %}{% if e.role or e.name != e.actor %}<span class="atr-sub">{{ e.role }}{% if e.role and e.name != e.actor %} · {% endif %}{% if e.name != e.actor %}<bdi>{{ e.actor }}</bdi>{% endif %}</span>{% endif %}</td>
+          <td class="atr-at"><time dir="ltr" title="{{ e.at|lt }}">{{ e.at|lt(16) }}</time></td>
+          <td class="atr-since">{{ atr_dur(e.since_h) }}</td>
+          <td class="atr-detail">{% if e.detail %}<span dir="auto">{{ e.detail }}</span>{% endif %}{% if e.ip %}<span class="atr-ip">IP <bdi>{{ e.ip }}</bdi></span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <script>
+    (function () {
+      var box = document.querySelector("[data-atr-chips]");
+      if (!box) return;
+      box.addEventListener("click", function (e) {
+        var b = e.target.closest("[data-atr-ph]");
+        if (!b) return;
+        var ph = b.getAttribute("data-atr-ph");
+        box.querySelectorAll("[data-atr-ph]").forEach(function (x) {
+          var on = x === b;
+          x.setAttribute("aria-pressed", on ? "true" : "false");
+          x.classList.toggle("btn-primary", on); x.classList.toggle("btn-ghost", !on);
+        });
+        document.querySelectorAll("[data-atr] tbody tr").forEach(function (tr) {
+          tr.hidden = !!ph && tr.getAttribute("data-ph") !== ph;
+        });
+      });
+    })();
+    </script>
+    {% endif %}
     </div>
   </details>
 </div>

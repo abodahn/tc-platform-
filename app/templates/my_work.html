@@ -103,6 +103,13 @@
         {% else %}<span class="tag"{% if proc_i18n_has('proc.status.' ~ pr.status) %} data-i18n="proc.status.{{ pr.status }}"{% endif %}>{{ pr.status }}</span>{% endif %}
       </a>
       {% endfor %}
+      {% if otw and (otw.n or otw.late) %}
+      <a class="row-line" href="{{ url_for('approvals.on_the_way', f='in_transit') }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
+        <span><b>{{ otw.n }}</b> <span data-i18n="otw.mw_on_way">orders on the way</span>{% if otw.late %} · <b style="color:var(--crit)">{{ otw.late }}</b> <span data-i18n="otw.mw_late">late</span>{% endif %}</span>
+        <span class="tag" data-i18n="otw.nav">On the way</span>
+      </a>
+      {% endif %}
       <a href="{{ url_for('approvals.listing') }}" data-i18n="mywork.view_all">View all</a>
     </div>
   </div>

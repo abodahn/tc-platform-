@@ -4808,8 +4808,8 @@ def mark_in_transit(pr_id, user, note=None, ip=None):
     """
     conn = get_db()
     try:
-        pr = conn.execute("SELECT status, pr_no FROM pr_requests WHERE id=?",
-                          (pr_id,)).fetchone()
+        # The whole row: _requester_people reads requester / source_module off it.
+        pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
         if not pr:
             return False, "not_found"
         if pr["status"] != "po_issued":
@@ -4819,11 +4819,15 @@ def mark_in_transit(pr_id, user, note=None, ip=None):
         audit(conn, pr_id, uname, "marked_in_transit",
               "Order dispatched by the supplier — on the way"
               + (" (%s)" % note.strip() if (note or "").strip() else ""), ip)
-        notify_users(conn, _requester_people(conn, pr), "info",
-                     "On the way: %s" % (pr["pr_no"] or "your request"),
-                     "The supplier has dispatched this order."
-                     + (" %s" % note.strip() if (note or "").strip() else ""),
-                     link=_pr_link(pr_id))
+        title = "On the way: %s" % (pr["pr_no"] or "your request")
+        msg = ("The supplier has dispatched this order."
+               + (" %s" % note.strip() if (note or "").strip() else ""))
+        people = _requester_people(conn, pr)
+        notify_users(conn, people, "info", title, msg, link=_pr_link(pr_id))
+        # The receivers too, as issue_po tells them — bell only: the list is every
+        # proc_receive holder ('*' roles included), not this request's receiver.
+        notify_users(conn, set(_perm_holders(conn, "proc_receive")) - people, "info", title, msg,
+                     link=_pr_link(pr_id), email=False)
         conn.commit()
         return True, "in_transit"
     finally:
