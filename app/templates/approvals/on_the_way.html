@@ -11,8 +11,8 @@
 {%- set STEP = {'opened': 'Opened', 'approved': 'Approved', 'po_issued': 'PO issued',
                 'in_transit': 'On the way', 'received': 'Received'} -%}
 {%- set SEC = {'late': 'Late', 'in_transit': 'On the way', 'po_issued': 'Ordered, not shipped yet',
-               'partially_received': 'Partly received'} -%}
-{%- set STN = {'po_issued': 'Ordered', 'in_transit': 'On the way', 'partially_received': 'Partly received'} -%}
+               'partially_received': 'Partly received', 'approved': 'Approved, waiting for the PO'} -%}
+{%- set STN = {'approved': 'Waiting for PO', 'po_issued': 'Ordered', 'in_transit': 'On the way', 'partially_received': 'Partly received'} -%}
 {%- set LEGS = {'approve': 'Opened → approved', 'po': 'Approved → PO issued',
                 'ship': 'PO issued → dispatched', 'arrive': 'Dispatched → received'} -%}
 {%- set WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] -%}

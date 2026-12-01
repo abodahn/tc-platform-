@@ -6334,6 +6334,8 @@
   "otw.p.po_issued": "اتطلبت",
   "otw.p.in_transit": "في الطريق",
   "otw.p.partially_received": "اتستلم جزء",
+  "otw.p.approved": "مستني أمر الشراء",
+  "otw.s.approved": "اتعتمد، مستني أمر الشراء",
   "otw.p.received": "اتستلمت",
   "otw.p.received_sub": "آخر 30 يوم",
   "otw.n_late": "متأخرة",

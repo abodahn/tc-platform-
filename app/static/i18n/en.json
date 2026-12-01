@@ -6334,6 +6334,8 @@
   "otw.p.po_issued": "Ordered",
   "otw.p.in_transit": "On the way",
   "otw.p.partially_received": "Partly received",
+  "otw.p.approved": "Waiting for PO",
+  "otw.s.approved": "Approved, waiting for the PO",
   "otw.p.received": "Received",
   "otw.p.received_sub": "last 30 days",
   "otw.n_late": "late",
