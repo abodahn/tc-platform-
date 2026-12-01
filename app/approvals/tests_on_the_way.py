@@ -221,6 +221,140 @@ def run():
         assert otw.board(bob)["counts"]["received"] == 0, "requester sees only their own"
         assert otw.board(alice)["counts"]["received"] == 1
 
+        # -- (1c) Trends: the chart math on crafted dates (pure), then on the board
+        from datetime import date as _date
+        T0 = _date(2026, 6, 15)
+        dd = lambda n: T0 + timedelta(days=n)                                # noqa: E731
+        H = lambda pos, rec=None, end=None: {"requester": "x", "received": rec,  # noqa: E731
+                                             "ended": end, "pos": pos}
+        O = lambda iss, due, end=None, gone=False: (iss, due, end, gone)    # noqa: E731
+        hA = H([O(dd(-10), dd(-5))])                         # open, late from -4
+        hB = H([O(dd(-10), dd(-6))], rec=dd(-6))             # received ON the promised day
+        hC = H([O(dd(-10), dd(-8))], rec=dd(-3))             # received late
+        hD = H([O(dd(-10), dd(-9))], end=dd(-2))             # cancelled / closed short on -2
+        hE = H([O(dd(-2), dd(-20))])                         # ordered after its promise
+        hF = H([O(dd(-10), None)])                           # no promised date: never late
+        lpd = otw.late_per_day([hA, hB, hC, hD, hE, hF], T0)
+        assert len(lpd) == 30 and lpd[-1]["date"] == T0.isoformat()
+        at = {x["date"]: x["n"] for x in lpd}
+        for n, want in ((0, 2), (-2, 2), (-3, 2), (-4, 3), (-5, 2), (-6, 2), (-8, 1), (-9, 0)):
+            assert at[dd(n).isoformat()] == want, (n, at[dd(n).isoformat()], want)
+        assert not any(x["n"] for x in otw.late_per_day([hB], T0)), "received on the day is on time"
+        dl_ = {x["date"]: x["n"] for x in otw.late_per_day([hD], T0)}
+        assert dl_[dd(-3).isoformat()] == 1 and dl_[dd(-2).isoformat()] == 0, "cancelled stays out after"
+        # a split request: one order delivered early, the other not due yet -> never late;
+        # one order cancelled on -2 counts up to its cancel day only
+        hS = H([O(dd(-20), dd(-10), dd(-12)), O(dd(-20), dd(5))])
+        assert not any(x["n"] for x in otw.late_per_day([hS], T0)), "delivered order counted late"
+        hX = H([O(dd(-20), dd(-6), dd(-2), True), O(dd(-20), dd(5))])
+        lx = {x["date"]: x["n"] for x in otw.late_per_day([hX], T0)}
+        assert [lx[dd(n).isoformat()] for n in (-6, -5, -3, -2, 0)] == [0, 1, 1, 0, 0], lx
+        mo = otw.on_time_by_month([
+            H([O(None, _date(2026, 6, 3))], rec=_date(2026, 6, 3)),          # on time (same day)
+            H([O(None, _date(2026, 6, 5))], rec=_date(2026, 6, 10)),         # late
+            H([O(None, _date(2026, 5, 1))], rec=_date(2026, 4, 20)),         # early
+            H([O(None, None)], rec=_date(2026, 4, 2)),                        # no promise: out
+            H([O(None, _date(2025, 12, 1))], rec=_date(2025, 12, 30)),       # before the window
+            H([O(None, _date(2026, 3, 1)), O(None, _date(2026, 3, 12))], rec=_date(2026, 3, 10)),
+            # a cancelled order's promise is not the request's expected arrival
+            H([O(None, _date(2026, 6, 1)), O(None, _date(2026, 6, 30), _date(2026, 6, 2), True)],
+              rec=_date(2026, 6, 8)),
+            H([O(None, _date(2026, 6, 1))])], T0)                             # not received
+        assert [m["month"] for m in mo] == ["2026-%02d" % i for i in range(1, 7)], mo
+        assert [(m["n"], m["pct"]) for m in mo] == [(0, None), (0, None), (1, 100), (1, 100),
+                                                    (0, None), (3, 33)], mo
+        assert mo[5]["tone"] == "crit" and mo[2]["tone"] == "good" and mo[0]["tone"] is None
+        assert [m["month"] for m in otw.on_time_by_month([], _date(2026, 2, 10))][0] == "2025-09"
+        bk = otw.late_buckets([1, 2, 3, 4, 7, 8, 14, 15], [3, 30, 0])
+        assert [(b["key"], b["open"], b["received"]) for b in bk] == [
+            ("1", 1, 0), ("2-3", 2, 1), ("4-7", 2, 0), ("8-14", 2, 0), ("15+", 1, 1)], bk
+        assert otw.bucket(0) is None and otw.bucket(15) == otw.bucket(400) == "15+"
+        tb = otw.top_bars({"v%d" % i: i for i in range(1, 11)}, k=8)
+        assert [b["label"] for b in tb][:2] == ["v10", "v9"] and tb[-1]["label"] is None
+        assert tb[-1]["v"] == 3 and tb[-1]["n_more"] == 2 and tb[0]["pct"] == 100.0
+        assert otw._scale(0) == (1, [0, 1]) and otw._scale(7) == (8, [0, 2, 4, 6, 8])
+        # on the board: scoped like the list, today's point is the Late counter
+        otw._history(refresh=True)
+        tb_ = otw.board(buyer)
+        tr = tb_["trends"]
+        assert tr["late"]["now"] == tb_["counts"]["late"] == 1, (tr["late"]["now"], tb_["counts"])
+        # p_rec received 1 day late, p_old 5 days late (both alice), p_late open 3 days late
+        assert [(b["key"], b["open"], b["received"]) for b in tr["buckets"]] == [
+            ("1", 0, 1), ("2-3", 1, 0), ("4-7", 0, 1), ("8-14", 0, 0), ("15+", 0, 0)], tr["buckets"]
+        assert tr["bars"]["kind"] == "value" and tr["months_any"]
+        assert abs(sum(b["v"] for b in tr["bars"]["rows"]) - tb_["value"]) <= len(tr["bars"]["rows"])
+        assert otw.board(store)["trends"]["bars"]["kind"] == "dept", "no money, no value chart"
+        tbob, tal = otw.board(bob)["trends"], otw.board(alice)["trends"]
+        assert tbob["late"]["now"] == 0 and tal["late"]["now"] == 1
+        assert not tbob["months_any"] and tal["months_any"], "bob received nothing; alice did"
+        assert sum(b["open"] + b["received"] for b in tbob["buckets"]) == 0
+        # bob sees his own values: his bars are his two open orders only
+        assert sum(b["v"] for b in tbob["bars"]["rows"]) == otw.board(bob)["value"] == 800, tbob
+        sb = otw.board(store)
+        assert [(b["label"], b["v"]) for b in sb["trends"]["bars"]["rows"]] == [
+            ("IT", sum(len(s["rows"]) for s in sb["sections"]))], sb["trends"]["bars"]
+        # ... and from the database: what _history builds for closed-short, split,
+        # cancel_po'd and cancel_pr'd requests
+        from app.approvals import delivery as dlv
+
+        def hist(pid):
+            h = next(h for h in otw._history(refresh=True) if h["id"] == pid)
+            return h, {x["date"]: x["n"] for x in otw.late_per_day([h], today)}
+        hg, lg = hist(p_gone)
+        assert hg["ended"] == today and hg["received"] is None and not any(lg.values()), hg
+        svc.create_vendor({"name": "OTW Beta", "email": "b@example.test"}, buyer)
+
+        def split(title, due_a, due_b):
+            pid, _ = svc.create_pr({"title": title, "department": "IT"},
+                                   [{"item": title + " A", "qty": 2, "unit_price": 100,
+                                     "vendor": "OTW Alpha"},
+                                    {"item": title + " B", "qty": 3, "unit_price": 50,
+                                     "vendor": "OTW Beta"}], alice, submit=False, priced=True)
+            x("UPDATE proc_vendors SET status='approved' WHERE name LIKE 'OTW %'")
+            x("UPDATE pr_requests SET status='approved', created_at=?, approved_at=? WHERE id=?",
+              ago(30), ago(25), pid)
+            assert svc.issue_po(pid, buyer)[0]
+            x("UPDATE pr_purchase_orders SET issued_at=? WHERE pr_id=?", ago(20), pid)
+            x("UPDATE pr_purchase_orders SET promised_date=? WHERE pr_id=? AND vendor='OTW Alpha'",
+              due_a, pid)
+            x("UPDATE pr_purchase_orders SET promised_date=? WHERE pr_id=? AND vendor='OTW Beta'",
+              due_b, pid)
+            return pid, {p["vendor"]: p["id"] for p in q(
+                "SELECT id, vendor FROM pr_purchase_orders WHERE pr_id=?", pid)}
+        # Alpha delivered in full 12 days ago (promised 10 ago), Beta due in 5: never late
+        s1, _ = split("Split early", day(-10), day(5))
+        it_a = q("SELECT id FROM pr_items WHERE pr_id=? AND vendor='OTW Alpha'", s1)[0]["id"]
+        assert svc.receive_items(s1, {it_a: 2}, store)[0]
+        x("UPDATE pr_grn SET created_at=? WHERE pr_id=?", ago(12), s1)
+        h1, l1 = hist(s1)
+        assert not any(l1.values()), ("delivered order counted late", h1)
+        b1 = otw.board(buyer)
+        assert b1["trends"]["late"]["now"] == b1["counts"]["late"], (b1["trends"]["late"], b1["counts"])
+        # Alpha (promised 6 ago) cancelled alone 2 days ago: late on -5..-3 only
+        s2, po2 = split("Split cancel", day(-6), day(5))
+        assert dlv.cancel_po(po2["OTW Alpha"], "supplier gone", buyer, email_vendor=False)[0]
+        x("UPDATE pr_purchase_orders SET cancelled_at=? WHERE id=?", ago(2), po2["OTW Alpha"])
+        want = {-6: 0, -5: 1, -3: 1, -2: 0, 0: 0}
+        _, l2 = hist(s2)
+        assert {n: l2[day(n)] for n in want} == want, l2
+        # ... then the last order too: the request ends 'cancelled' by po_cancelled, still there
+        assert dlv.cancel_po(po2["OTW Beta"], "all gone", buyer, email_vendor=False,
+                             is_admin=True)[0]
+        assert q("SELECT status FROM pr_requests WHERE id=?", s2)[0]["status"] == "cancelled"
+        h2, l2 = hist(s2)
+        assert h2["ended"] == today and {n: l2[day(n)] for n in want} == want, (h2, l2)
+        # a whole request cancelled 3 days ago (cancel_pr stamps no order date)
+        s3 = ordered("Cancelled whole", alice, day(-8))
+        x("UPDATE pr_purchase_orders SET issued_at=? WHERE pr_id=?", ago(20), s3)
+        assert svc.cancel_pr(s3, U["ow.sa"], is_admin=True)[0]
+        x("UPDATE pr_events SET created_at=? WHERE pr_id=? AND action='cancelled'", ago(3), s3)
+        h3, l3 = hist(s3)
+        assert h3["ended"] == today - timedelta(days=3), h3
+        assert [l3[day(n)] for n in (-8, -7, -4, -3, 0)] == [0, 1, 1, 0, 0], l3
+        x("UPDATE pr_requests SET is_active=0 WHERE id IN (?,?,?)", s1, s2, s3)
+        otw._history(refresh=True)
+        otw._recent_received(refresh=True)
+
         # -- (2) who sees the dashboard, and money
         b_html = client("ow.buyer").get("/procurement/on-the-way").get_data(as_text=True)
         for pid in (p_late, p_bob, p_part, p_today):
@@ -230,6 +364,9 @@ def run():
         assert 'data-i18n="otw.t.value"' in b_html and 'class="otw-flow"' in b_html
         assert 'data-otw-count="received"' in b_html and 'class="otw-run"' in b_html
         assert "otw-sup-r" in b_html and 'class="otw-wk-col is-late"' in b_html
+        assert 'id="otwTrends"' in b_html and 'href="#otwTrends"' in b_html
+        assert 'class="otw-lc-svg"' in b_html and "data-tip=" in b_html and 'class="sr-only"' in b_html
+        assert 'data-otw-bars="value"' in b_html
         assert 'aria-expanded="true"' in b_html and " hidden>" in b_html   # rows open without JS
         assert "proc.mark_transit" in b_html and 'name="next"' in b_html
         s_cli = client("ow.store")
@@ -239,6 +376,8 @@ def run():
         assert 'data-i18n="otw.value"' not in s_html, "receiver must not see amounts"
         assert 'data-i18n="otw.t.value"' not in s_html, "receiver must not see the value on the way"
         assert "#prReceive" in s_html and "proc.mark_transit" not in s_html
+        assert 'data-otw-bars="dept"' in s_html and "otw.tr.val_t" not in s_html, "money chart leaked"
+        assert "otw.tr.dep_t" in s_html and 'id="otwTrends"' in s_html
         a_cli = client("ow.alice")
         a_html = a_cli.get("/procurement/on-the-way").get_data(as_text=True)
         assert pr_no[p_late] in a_html and pr_no[p_part] in a_html
@@ -330,7 +469,9 @@ def run():
             # keys sit in quotes: data-i18n="...", T(lang, '...'), the nav tuple
             used |= set(re.findall(r"[\"']((?:otw|proc\.atr)\.[a-z_.]*[a-z_])",
                                    (root / f).read_text(encoding="utf-8")))
-        used -= {"otw.t", "otw.c", "otw.st", "otw.s", "otw.p", "otw.wd", "proc.atr.ph"}  # dynamic
+        used -= {"otw.t", "otw.c", "otw.st", "otw.s", "otw.p", "otw.wd", "otw.mon",
+                 "proc.atr.ph"}  # dynamic
+        used |= {"otw.mon.%d" % i for i in range(1, 13)}
         used |= {"otw.t." + k for k in ("in_transit", "po_issued", "partially_received", "late",
                                        "today", "week")}
         used |= {"otw.c." + k for k in ("approve", "po", "ship", "arrive", "total", "n", "sum")}

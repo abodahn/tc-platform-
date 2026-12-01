@@ -26,7 +26,10 @@
     <h1 data-i18n="otw.title">On the way</h1>
     <div class="sub" data-i18n="otw.sub">Every order that is still coming: where it is, how long each step took and when it should arrive.</div>
   </div>
-  <p class="otw-live muted"><span class="otw-live-dot" aria-hidden="true"></span><span data-i18n="otw.live">Updates every minute</span></p>
+  <div class="otw-head-r">
+    <a class="otw-jump" href="#otwTrends"><span data-i18n="otw.tr.jump">Trends</span> <span aria-hidden="true">↓</span></a>
+    <p class="otw-live muted"><span class="otw-live-dot" aria-hidden="true"></span><span data-i18n="otw.live">Updates every minute</span></p>
+  </div>
 </div>
 
 {#- 1. The pipeline: one station per stage, the orders riding the leg out of it. -#}
@@ -199,7 +202,119 @@
 </section>
 {% endfor %}
 
-<div class="otw-two mt-4">
+{#- 7. Trends: four charts, drawn by the server from otw.trends (theme colours
+    are CSS tokens, so dark mode and no-JS need nothing extra). Time runs left
+    to right in every language (dir="ltr" on the plots); the tooltips (data-tip)
+    are rendered here in the page language; each chart's numbers are also a
+    table for screen readers. The 60-second refresh does not redraw them:
+    history moves by the day, a reload is enough. -#}
+{%- set TR = v.trends -%}
+{%- macro dm(iso) -%}{{ iso[8:] }}/{{ iso[5:7] }}{%- endmacro -%}
+<section class="otw-trends mt-4" id="otwTrends" aria-labelledby="otwTrH">
+  <div class="otw-tr-head">
+    <h2 id="otwTrH" data-i18n="otw.tr.title">Trends</h2>
+    <p class="muted" data-i18n="otw.tr.sub">How deliveries have been going lately, from the same orders you can see on this page.</p>
+  </div>
+  <div class="otw-tr-grid">
+    {#- 7.1 Late orders per day -#}
+    {% set L = TR.late %}
+    <section class="panel otw-ch" aria-labelledby="otwCh1">
+      <div class="otw-ch-h">
+        <h3 id="otwCh1" data-i18n="otw.tr.late_t">Late orders, last 30 days</h3>
+        {% if L.days %}<p class="otw-ch-now{{ ' is-crit' if L.now }}"><span data-i18n="otw.tr.today">Today</span> <b>{{ L.now }}</b></p>{% endif %}
+      </div>
+      <p class="otw-ch-cap" data-i18n="otw.tr.late_cap">Open orders past their promised date, at the end of each day.</p>
+      {% if L.days %}
+      <div class="otw-lc" dir="ltr" aria-hidden="true">
+        <div class="otw-lc-plot">
+          {% for t in L.ticks %}<span class="otw-gl" style="bottom:{{ t.p }}%"><b>{{ t.v }}</b></span>{% endfor %}
+          <svg class="otw-lc-svg" viewBox="0 0 300 100" preserveAspectRatio="none" focusable="false"><path class="otw-lc-a" d="{{ L.area }}"/><path class="otw-lc-l" d="{{ L.line }}"/></svg>
+          <span class="otw-lc-dot{{ ' is-crit' if L.now }}" style="left:{{ 100 - 50 / L.days|length }}%;bottom:{{ L.now_p }}%"></span>
+          <div class="otw-lc-hit">{% for d in L.days %}<span data-tip="{{ T(lang, 'otw.tr.tip_late').replace('{d}', dm(d.date)).replace('{n}', d.n|string) }}"></span>{% endfor %}</div>
+        </div>
+        <div class="otw-lc-x">{% for x in L.x %}<span style="left:{{ x.p }}%">{{ dm(x.date) }}</span>{% endfor %}<span class="is-today" data-i18n="otw.tr.today">Today</span></div>
+      </div>
+      <table class="sr-only">
+        <caption data-i18n="otw.tr.late_t">Late orders, last 30 days</caption>
+        <thead><tr><th scope="col" data-i18n="otw.tr.col_date">Date</th><th scope="col" data-i18n="otw.tr.col_late">Late orders</th></tr></thead>
+        <tbody>{% for d in L.days %}<tr><td>{{ d.date }}</td><td>{{ d.n }}</td></tr>{% endfor %}</tbody>
+      </table>
+      {% else %}<p class="otw-empty muted" data-i18n="otw.tr.late_none">No orders in the last 30 days yet.</p>{% endif %}
+    </section>
+
+    {#- 7.2 On time by month -#}
+    <section class="panel otw-ch" aria-labelledby="otwCh2">
+      <div class="otw-ch-h"><h3 id="otwCh2" data-i18n="otw.tr.ot_t">On-time delivery by month</h3></div>
+      <p class="otw-ch-cap" data-i18n="otw.tr.ot_cap">Share of orders received by their promised date; under each bar, how many were received. Orders with no promised date are left out.</p>
+      {% if TR.months_any %}
+      <div class="otw-vc otw-mc" dir="ltr" aria-hidden="true">
+        {% for m in TR.months %}{% set mn = T(lang, 'otw.mon.%d' % m.m) %}
+        <div class="otw-vc-col is-{{ m.tone or 'none' }}" data-tip="{{ (T(lang, 'otw.tr.tip_ot').replace('{p}', m.pct|string).replace('{k}', m.on_time|string).replace('{n}', m.n|string) if m.n else T(lang, 'otw.tr.tip_ot_none')).replace('{m}', mn) }}">
+          <b class="otw-vc-v">{{ '%d%%' % m.pct if m.pct is not none else '—' }}</b>
+          <span class="otw-vc-bar"><i style="height:{{ m.pct or 0 }}%"></i></span>
+          <span class="otw-vc-k" data-i18n="otw.mon.{{ m.m }}">{{ mn }}</span>
+          <span class="otw-vc-n">{{ m.n if m.n else '—' }}</span>
+        </div>
+        {% endfor %}
+      </div>
+      <table class="sr-only">
+        <caption data-i18n="otw.tr.ot_t">On-time delivery by month</caption>
+        <thead><tr><th scope="col" data-i18n="otw.tr.col_month">Month</th><th scope="col" data-i18n="otw.tr.col_on_time">On time</th><th scope="col" data-i18n="otw.tr.col_received">Received</th></tr></thead>
+        <tbody>{% for m in TR.months %}<tr><td>{{ m.month }}</td><td>{{ '%d%%' % m.pct if m.pct is not none else '—' }}</td><td>{{ m.n }}</td></tr>{% endfor %}</tbody>
+      </table>
+      {% else %}<p class="otw-empty muted" data-i18n="otw.tr.ot_none">No orders received in the last 6 months yet.</p>{% endif %}
+    </section>
+
+    {#- 7.3 How late, bucketed -#}
+    {% set BN = TR.buckets_n %}
+    <section class="panel otw-ch" aria-labelledby="otwCh3">
+      <div class="otw-ch-h"><h3 id="otwCh3" data-i18n="otw.tr.hl_t">How late are late orders</h3></div>
+      <p class="otw-ch-cap" data-i18n="otw.tr.hl_cap">Days past the promised date: orders late now, and orders received late in the last 90 days.</p>
+      {% if BN.open or BN.received %}
+      <div class="otw-vc otw-hc" dir="ltr" aria-hidden="true">
+        {% for b in TR.buckets %}{% set bl = b.key.replace('-', '–') %}
+        <div class="otw-vc-col" data-tip="{{ T(lang, 'otw.tr.tip_hl').replace('{b}', bl).replace('{o}', b.open|string).replace('{r}', b.received|string) }}">
+          {#- the total rides on top of its own stack -#}
+          <span class="otw-vc-bar"><i class="is-open" style="height:calc((100% - 20px) * {{ b.open_p / 100 }})"></i><i class="is-rec" style="height:calc((100% - 20px) * {{ b.rec_p / 100 }})"></i><b class="otw-vc-v">{{ b.open + b.received }}</b></span>
+          <span class="otw-vc-k">{{ bl }}</span>
+        </div>
+        {% endfor %}
+      </div>
+      <p class="otw-vc-axis" data-i18n="otw.tr.hl_x">Days late</p>
+      <ul class="otw-legend">
+        <li><i class="is-open" aria-hidden="true"></i><span data-i18n="otw.tr.hl_open">Still open</span> <b>{{ BN.open }}</b></li>
+        <li><i class="is-rec" aria-hidden="true"></i><span data-i18n="otw.tr.hl_rec">Already received</span> <b>{{ BN.received }}</b></li>
+      </ul>
+      <table class="sr-only">
+        <caption data-i18n="otw.tr.hl_t">How late are late orders</caption>
+        <thead><tr><th scope="col" data-i18n="otw.tr.hl_x">Days late</th><th scope="col" data-i18n="otw.tr.hl_open">Still open</th><th scope="col" data-i18n="otw.tr.hl_rec">Already received</th></tr></thead>
+        <tbody>{% for b in TR.buckets %}<tr><td>{{ b.key }}</td><td>{{ b.open }}</td><td>{{ b.received }}</td></tr>{% endfor %}</tbody>
+      </table>
+      {% else %}<p class="otw-empty otw-ok" data-i18n="otw.tr.hl_none">No late orders in the last 90 days.</p>{% endif %}
+    </section>
+
+    {#- 7.4 Value by supplier (money flag) or open orders by department -#}
+    {% set B = TR.bars %}{% set money = B.kind == 'value' %}
+    <section class="panel otw-ch" aria-labelledby="otwCh4" data-otw-bars="{{ B.kind }}">
+      <div class="otw-ch-h"><h3 id="otwCh4" data-i18n="{{ 'otw.tr.val_t' if money else 'otw.tr.dep_t' }}">{{ 'Value on the way by supplier' if money else 'Open orders by department' }}</h3></div>
+      <p class="otw-ch-cap" data-i18n="{{ 'otw.tr.val_cap' if money else 'otw.tr.dep_cap' }}">{{ "Open orders' value in EGP (other currencies at the request's rate), biggest suppliers first." if money else 'Orders still coming, counted by the department that asked for them.' }}</p>
+      {% if B.rows %}
+      <ol class="otw-hb">
+        {% for b in B.rows %}
+        {% set lab = b.label if b.label else (T(lang, 'otw.tr.others') ~ ' (' ~ b.n_more ~ ')' if b.label is none else T(lang, 'otw.tr.no_dept')) %}
+        {% set num = '{:,}'.format(b.v) %}
+        <li class="otw-hb-r{{ ' is-more' if b.label is none }}" data-tip="{{ (T(lang, 'otw.tr.tip_val').replace('{x}', num) if money else T(lang, 'otw.tr.tip_dep').replace('{n}', num)).replace('{v}', lab) }}">
+          <span class="otw-hb-n">{% if b.label %}<bdi>{{ b.label }}</bdi>{% elif b.label is none %}<span data-i18n="otw.tr.others">Others</span> (<bdi>{{ b.n_more }}</bdi>){% else %}<span data-i18n="otw.tr.no_dept">No department</span>{% endif %}</span>
+          <span class="otw-hb-bar" aria-hidden="true"><i style="width:{{ b.pct }}%"></i></span>
+          <b class="otw-hb-v"><bdi dir="ltr">{{ num }}{% if money %} <small>EGP</small>{% endif %}</bdi></b>
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}<p class="otw-empty muted" data-i18n="otw.none">No open orders right now.</p>{% endif %}
+    </section>
+  </div>
+
+  <div class="otw-two mt-4">
   {#- 4. Suppliers, worst first. -#}
   <section class="panel" aria-labelledby="otwSup">
     <div class="panel-head"><h3 id="otwSup" data-i18n="otw.sup">Suppliers on time</h3></div>
@@ -261,6 +376,7 @@
     </div>
   </section>
 </div>
+</section>
 </div>
 
 {% endblock %}
