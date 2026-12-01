@@ -76,7 +76,38 @@
     requestAnimationFrame(function () { root.classList.add("otw-in"); });
   }
 
-  // Refresh the counters every minute while the tab is visible.
+  // Trends: the charts are server-drawn. Here only a draw-in once they scroll
+  // into view (rides on otw-anim, so never under reduced motion) and a tooltip
+  // whose text the server already wrote in the page language (data-tip).
+  var trends = root.querySelector(".otw-trends");
+  if (trends && root.classList.contains("otw-anim")) {
+    var io = new IntersectionObserver(function (es) {
+      if (es.some(function (e) { return e.isIntersecting; })) { trends.classList.add("is-in"); io.disconnect(); }
+    }, { threshold: 0.15 });
+    io.observe(trends);
+  }
+  var tip = document.createElement("div");
+  tip.className = "otw-tip";
+  tip.hidden = true;
+  tip.setAttribute("aria-hidden", "true");     // the same numbers are in each chart's table
+  document.body.appendChild(tip);
+  root.addEventListener("pointerover", function (e) {
+    var el = e.target.closest && e.target.closest("[data-tip]");
+    if (!el) { tip.hidden = true; return; }
+    tip.textContent = el.getAttribute("data-tip");
+    tip.dir = document.documentElement.dir || "ltr";
+    tip.hidden = false;
+    var r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    var x = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+    var y = r.top - h - 8;
+    tip.style.left = x + "px";
+    tip.style.top = (y < 8 ? r.bottom + 8 : y) + "px";
+  });
+  root.addEventListener("pointerleave", function () { tip.hidden = true; });
+  addEventListener("scroll", function () { tip.hidden = true; }, { passive: true });
+
+  // Refresh the counters every minute while the tab is visible (the charts are
+  // history by the day and are not redrawn; a reload brings them up to date).
   var url = root.getAttribute("data-json"), last = Date.now(), EVERY = 60000;
   function refresh() {
     last = Date.now();

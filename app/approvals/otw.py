@@ -16,11 +16,12 @@ COST. A board read is a fixed handful of queries whatever the number of orders:
 delivery.open_orders (its own three), one header read, one items read, one
 events read, the batched money check. The 90-day history (cycle times, the
 received station, supplier on-time) is one header read, one events read and
-one orders read, cached per process for CACHE_SECONDS.
+one orders read, cached per process for CACHE_SECONDS. The Trends charts add one more query
+(_history), cached the same way.
 """
 import re
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from app.db import get_db
 from app.approvals import delivery as dl
@@ -294,6 +295,206 @@ def arrivals_week(rows, today):
 
 
 # --------------------------------------------------------------------------
+# Trends: the four charts under the list. Pure functions over _history()
+# (one query, cached) and the board's own rows; a request is one "order",
+# exactly as in the list and the Late counter.
+# --------------------------------------------------------------------------
+TREND_DAYS = 30
+TREND_MONTHS = 6
+LATE_BACK = 90          # "received late" window of the how-late histogram
+TOP_BARS = 8
+BUCKETS = (("1", 1, 1), ("2-3", 2, 3), ("4-7", 4, 7), ("8-14", 8, 14), ("15+", 15, None))
+_HCACHE = {}
+
+
+def _cday(ts):
+    at = _parse(ts)
+    return _day(at) if at else None
+
+
+def _month_start(d, back):
+    y, m = divmod(d.year * 12 + d.month - 1 - back, 12)
+    return date(y, m + 1, 1)
+
+
+def _history(refresh=False):
+    """Every request with an issued order that could have been open in the last
+    TREND_DAYS, or fully received since the first of the month TREND_MONTHS-1
+    ago: [{requester, pos: [(issued day, promised day | None)], received: day |
+    None, ended: day | None}], cached CACHE_SECONDS per process. "ended" = left
+    the board without a full receipt: closed short (closed_at) or cancelled
+    (its audit event). Days are Cairo days.
+    shortcut: an order cancelled on its own (delivery.cancel_po) has no stored
+    date, so it is left out of the history altogether; stamp it if that matters."""
+    t = time.monotonic()
+    if not refresh and _HCACHE.get("at") is not None and t - _HCACHE["at"] < CACHE_SECONDS:
+        return _HCACHE["rows"]
+    today = dl._today()
+    # UTC stamps against Cairo days: a day of slack here, the day math is in python
+    cut_rec = (_month_start(today, TREND_MONTHS - 1) - timedelta(days=1)).isoformat()
+    cut_end = (today - timedelta(days=max(TREND_DAYS, LATE_BACK) + 1)).isoformat()
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT o.pr_id, o.promised_date, COALESCE(o.issued_at, p.approved_at, p.created_at) "
+            "AS issued_at, p.requester, p.status, p.received_at, p.closed_at, "
+            "(SELECT MAX(e.created_at) FROM pr_events e WHERE e.pr_id = p.id "
+            " AND e.action = 'cancelled') AS cancelled_at "
+            "FROM pr_purchase_orders o JOIN pr_requests p ON p.id = o.pr_id "
+            "WHERE p.is_active=1 AND (COALESCE(o.status,'issued') <> 'cancelled' "
+            "OR p.status = 'cancelled') AND ("
+            "p.status IN ('po_issued','in_transit','partially_received') "
+            "OR (p.status IN ('received','closed') AND p.received_at >= ?) "
+            "OR (p.status = 'closed' AND p.received_at IS NULL AND p.closed_at >= ?) "
+            "OR (p.status = 'cancelled' AND EXISTS (SELECT 1 FROM pr_events e2 WHERE "
+            "e2.pr_id = p.id AND e2.action = 'cancelled' AND e2.created_at >= ?)))",
+            (cut_rec, cut_end, cut_end)).fetchall()
+    finally:
+        conn.close()
+    out = {}
+    for r in rows:
+        h = out.get(r["pr_id"])
+        if h is None:
+            st, got = r["status"], r["received_at"]
+            h = out[r["pr_id"]] = {
+                "requester": r["requester"] or "", "pos": [],
+                "received": _cday(got) if st in ("received", "closed") else None,
+                "ended": (_cday(r["closed_at"]) if st == "closed" and not got else
+                          _cday(r["cancelled_at"]) if st == "cancelled" else None)}
+        h["pos"].append((_cday(r["issued_at"]), dl._d(r["promised_date"])))
+    rows = list(out.values())
+    _HCACHE.update(at=t, rows=rows)
+    return rows
+
+
+def late_per_day(hist, today, days=TREND_DAYS):
+    """[{date, n}] for each of the last `days` days, today last: requests late at
+    the end of day d = an order issued on/before d and promised before d, not
+    fully received by d, not closed short / cancelled by d."""
+    out = []
+    for i in range(days - 1, -1, -1):
+        d = today - timedelta(days=i)
+        out.append({"date": d.isoformat(), "n": sum(
+            1 for h in hist
+            if (h["received"] is None or h["received"] > d) and (h["ended"] is None or h["ended"] > d)
+            and any(due and due < d and (iss is None or iss <= d) for iss, due in h["pos"]))})
+    return out
+
+
+def on_time_by_month(hist, today, months=TREND_MONTHS):
+    """[{month: "YYYY-MM", m, n, on_time, pct, tone}], oldest first: requests fully
+    received in that month, on time = received on/before their latest promised
+    date (the list's "expected arrival"). No promised date: left out. A month
+    with nothing received has pct None."""
+    out = [{"month": m.strftime("%Y-%m"), "m": m.month, "n": 0, "on_time": 0, "pct": None,
+            "tone": None} for m in (_month_start(today, k) for k in range(months - 1, -1, -1))]
+    at = {o["month"]: o for o in out}
+    for h in hist:
+        due = max((p for _, p in h["pos"] if p), default=None)
+        o = at.get(h["received"].strftime("%Y-%m")) if h["received"] and due else None
+        if o:
+            o["n"] += 1
+            o["on_time"] += h["received"] <= due
+    for o in out:
+        if o["n"]:
+            o["pct"] = round(100.0 * o["on_time"] / o["n"])
+            o["tone"] = "good" if o["pct"] >= 90 else "warn" if o["pct"] >= 70 else "crit"
+    return out
+
+
+def bucket(days):
+    return next((k for k, lo, hi in BUCKETS if days >= lo and (hi is None or days <= hi)), None)
+
+
+def late_buckets(open_days, received_days):
+    """Days late, bucketed 1 / 2-3 / 4-7 / 8-14 / 15+: [{key, open, received}]."""
+    out = [{"key": k, "open": 0, "received": 0} for k, _, _ in BUCKETS]
+    at = {o["key"]: o for o in out}
+    for kind, days in (("open", open_days), ("received", received_days)):
+        for n in days:
+            k = bucket(n)
+            if k:
+                at[k][kind] += 1
+    return out
+
+
+def top_bars(totals, k=TOP_BARS):
+    """{label: amount} -> the biggest k as [{label, v, pct}], the rest as one
+    "others" row (label None, n_more); pct is the share of the longest bar."""
+    items = sorted(((v, lab) for lab, v in totals.items() if v > 0),
+                   key=lambda x: (-x[0], str(x[1]).lower()))
+    rows = [{"label": lab, "v": v} for v, lab in items[:k]]
+    if items[k:]:
+        rows.append({"label": None, "v": sum(v for v, _ in items[k:]), "n_more": len(items) - k})
+    top = max((r["v"] for r in rows), default=0)
+    for r in rows:
+        r["pct"] = round(100.0 * r["v"] / top, 1) if top else 0.0
+    return rows
+
+
+def _scale(top):
+    """A round axis top and its ticks for whole counts (at most 5 ticks)."""
+    step = next((s for s in (1, 2, 5, 10, 20, 25, 50, 100, 250, 500) if top <= 4 * s),
+                -(-top // 4))
+    hi = step * max(1, -(-top // step))
+    return hi, list(range(0, hi + 1, step))
+
+
+def trends(hist, rows, by_pr, today, money):
+    """What the four Trends charts draw, in the viewer's own scope: `hist`
+    (_history, already scoped), the board's rows before any filter and their open
+    orders `by_pr`. `money` is the Value on the way flag; without it the fourth
+    chart counts open orders by department instead."""
+    days = late_per_day(hist, today)
+    hi, ticks = _scale(max(d["n"] for d in days))
+    n = len(days)
+    pts = [(round((i + 0.5) * 300.0 / n, 2), round(100 - d["n"] * 100.0 / hi, 2))
+           for i, d in enumerate(days)]
+    line = "M" + " L".join("%g,%g" % p for p in pts)
+    late = {"days": days if hist or rows else [], "now": days[-1]["n"],
+            "now_p": round(days[-1]["n"] * 100.0 / hi, 2),
+            "ticks": [{"v": t, "p": round(t * 100.0 / hi, 2)} for t in ticks],
+            "line": line, "area": "%s L%g,100 L%g,100 Z" % (line, pts[-1][0], pts[0][0]),
+            "x": [{"date": days[i]["date"], "p": round((i + 0.5) * 100.0 / n, 2)}
+                  for i in (0, 10, 20)]}
+    months = on_time_by_month(hist, today)
+    back = today - timedelta(days=LATE_BACK)
+    rec_late = []
+    for h in hist:
+        due = max((p for _, p in h["pos"] if p), default=None)
+        if h["received"] and due and back < h["received"] <= today and h["received"] > due:
+            rec_late.append((h["received"] - due).days)
+    bk = late_buckets([r["late"] for r in rows if r["chip"] == "late"], rec_late)
+    top = max((b["open"] + b["received"] for b in bk), default=0)
+    for b in bk:
+        b["open_p"] = round(b["open"] * 100.0 / top, 2) if top else 0
+        b["rec_p"] = round(b["received"] * 100.0 / top, 2) if top else 0
+    if money:
+        # Value on the way split over the request's open orders by order value
+        # (evenly when unpriced), so the bars add up to the counter.
+        val = {}
+        for r in rows:
+            pos = by_pr.get(r["id"]) or []
+            if r["total"] is None or not pos:
+                continue
+            g = [max(0.0, float(p.get("grand") or 0)) for p in pos]
+            for p, w in zip(pos, g):
+                v = (p.get("vendor") or p.get("head_vendor") or "").strip() or "—"
+                share = w / sum(g) if sum(g) else 1.0 / len(pos)
+                val[v] = val.get(v, 0.0) + (r["total"] or 0) * r["fx"] * share
+        bars = {"kind": "value", "rows": [dict(b, v=round(b["v"])) for b in top_bars(val)]}
+    else:
+        cnt = {}
+        for r in rows:
+            cnt[r["dept"] or ""] = cnt.get(r["dept"] or "", 0) + 1
+        bars = {"kind": "dept", "rows": top_bars(cnt)}
+    return {"late": late, "months": months, "months_any": any(m["n"] for m in months),
+            "buckets": bk, "buckets_n": {"open": sum(b["open"] for b in bk),
+                                         "received": sum(b["received"] for b in bk)},
+            "bars": bars}
+
+
+# --------------------------------------------------------------------------
 # The board
 # --------------------------------------------------------------------------
 def _own_only(user):
@@ -396,6 +597,8 @@ def board(user, q="", f="", now=None):
     money_all = svc.money_view(user) == "full" or (
         bool(rows) and all(r["total"] is not None for r in rows))
     value = round(sum((r["total"] or 0) * r["fx"] for r in rows)) if money_all else None
+    tr = trends([h for h in _history() if own is None or h["requester"] == own],
+                rows, by_pr, today, value is not None)
     week = arrivals_week(rows, today)
     vendors = suppliers(recent, pos)
     # Filters, then late first and soonest arrival.
@@ -419,7 +622,7 @@ def board(user, q="", f="", now=None):
         {"key": s, "rows": [r for r in rows if r["status"] == s and r["chip"] != "late"]}
         for s in SECTIONS]
     return {"counts": counts, "deltas": deltas, "value": value, "cycle": cycle, "pipe": pipe,
-            "week": week, "suppliers": vendors, "sections": sections,
+            "week": week, "suppliers": vendors, "sections": sections, "trends": tr,
             "n_rows": len(rows), "today": today.isoformat()}
 
 

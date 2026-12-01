@@ -221,6 +221,68 @@ def run():
         assert otw.board(bob)["counts"]["received"] == 0, "requester sees only their own"
         assert otw.board(alice)["counts"]["received"] == 1
 
+        # -- (1c) Trends: the chart math on crafted dates (pure), then on the board
+        from datetime import date as _date
+        T0 = _date(2026, 6, 15)
+        dd = lambda n: T0 + timedelta(days=n)                                # noqa: E731
+        H = lambda pos, rec=None, end=None: {"requester": "x", "received": rec,  # noqa: E731
+                                             "ended": end, "pos": pos}
+        hA = H([(dd(-10), dd(-5))])                          # open, late from -4
+        hB = H([(dd(-10), dd(-6))], rec=dd(-6))              # received ON the promised day
+        hC = H([(dd(-10), dd(-8))], rec=dd(-3))              # received late
+        hD = H([(dd(-10), dd(-9))], end=dd(-2))              # cancelled / closed short on -2
+        hE = H([(dd(-2), dd(-20))])                          # ordered after its promise
+        hF = H([(dd(-10), None)])                            # no promised date: never late
+        lpd = otw.late_per_day([hA, hB, hC, hD, hE, hF], T0)
+        assert len(lpd) == 30 and lpd[-1]["date"] == T0.isoformat()
+        at = {x["date"]: x["n"] for x in lpd}
+        for n, want in ((0, 2), (-2, 2), (-3, 2), (-4, 3), (-5, 2), (-6, 2), (-8, 1), (-9, 0)):
+            assert at[dd(n).isoformat()] == want, (n, at[dd(n).isoformat()], want)
+        assert not any(x["n"] for x in otw.late_per_day([hB], T0)), "received on the day is on time"
+        dl_ = {x["date"]: x["n"] for x in otw.late_per_day([hD], T0)}
+        assert dl_[dd(-3).isoformat()] == 1 and dl_[dd(-2).isoformat()] == 0, "cancelled stays out after"
+        mo = otw.on_time_by_month([
+            H([(None, _date(2026, 6, 3))], rec=_date(2026, 6, 3)),           # on time (same day)
+            H([(None, _date(2026, 6, 5))], rec=_date(2026, 6, 10)),          # late
+            H([(None, _date(2026, 5, 1))], rec=_date(2026, 4, 20)),          # early
+            H([(None, None)], rec=_date(2026, 4, 2)),                         # no promise: out
+            H([(None, _date(2025, 12, 1))], rec=_date(2025, 12, 30)),        # before the window
+            H([(None, _date(2026, 3, 1)), (None, _date(2026, 3, 12))], rec=_date(2026, 3, 10)),
+            H([(None, _date(2026, 6, 1))])], T0)                              # not received
+        assert [m["month"] for m in mo] == ["2026-%02d" % i for i in range(1, 7)], mo
+        assert [(m["n"], m["pct"]) for m in mo] == [(0, None), (0, None), (1, 100), (1, 100),
+                                                    (0, None), (2, 50)], mo
+        assert mo[5]["tone"] == "crit" and mo[2]["tone"] == "good" and mo[0]["tone"] is None
+        assert [m["month"] for m in otw.on_time_by_month([], _date(2026, 2, 10))][0] == "2025-09"
+        bk = otw.late_buckets([1, 2, 3, 4, 7, 8, 14, 15], [3, 30, 0])
+        assert [(b["key"], b["open"], b["received"]) for b in bk] == [
+            ("1", 1, 0), ("2-3", 2, 1), ("4-7", 2, 0), ("8-14", 2, 0), ("15+", 1, 1)], bk
+        assert otw.bucket(0) is None and otw.bucket(15) == otw.bucket(400) == "15+"
+        tb = otw.top_bars({"v%d" % i: i for i in range(1, 11)}, k=8)
+        assert [b["label"] for b in tb][:2] == ["v10", "v9"] and tb[-1]["label"] is None
+        assert tb[-1]["v"] == 3 and tb[-1]["n_more"] == 2 and tb[0]["pct"] == 100.0
+        assert otw._scale(0) == (1, [0, 1]) and otw._scale(7) == (8, [0, 2, 4, 6, 8])
+        # on the board: scoped like the list, today's point is the Late counter
+        otw._history(refresh=True)
+        tb_ = otw.board(buyer)
+        tr = tb_["trends"]
+        assert tr["late"]["now"] == tb_["counts"]["late"] == 1, (tr["late"]["now"], tb_["counts"])
+        # p_rec received 1 day late, p_old 5 days late (both alice), p_late open 3 days late
+        assert [(b["key"], b["open"], b["received"]) for b in tr["buckets"]] == [
+            ("1", 0, 1), ("2-3", 1, 0), ("4-7", 0, 1), ("8-14", 0, 0), ("15+", 0, 0)], tr["buckets"]
+        assert tr["bars"]["kind"] == "value" and tr["months_any"]
+        assert abs(sum(b["v"] for b in tr["bars"]["rows"]) - tb_["value"]) <= len(tr["bars"]["rows"])
+        assert otw.board(store)["trends"]["bars"]["kind"] == "dept", "no money, no value chart"
+        tbob, tal = otw.board(bob)["trends"], otw.board(alice)["trends"]
+        assert tbob["late"]["now"] == 0 and tal["late"]["now"] == 1
+        assert not tbob["months_any"] and tal["months_any"], "bob received nothing; alice did"
+        assert sum(b["open"] + b["received"] for b in tbob["buckets"]) == 0
+        # bob sees his own values: his bars are his two open orders only
+        assert sum(b["v"] for b in tbob["bars"]["rows"]) == otw.board(bob)["value"] == 800, tbob
+        sb = otw.board(store)
+        assert [(b["label"], b["v"]) for b in sb["trends"]["bars"]["rows"]] == [
+            ("IT", sum(len(s["rows"]) for s in sb["sections"]))], sb["trends"]["bars"]
+
         # -- (2) who sees the dashboard, and money
         b_html = client("ow.buyer").get("/procurement/on-the-way").get_data(as_text=True)
         for pid in (p_late, p_bob, p_part, p_today):
@@ -230,6 +292,9 @@ def run():
         assert 'data-i18n="otw.t.value"' in b_html and 'class="otw-flow"' in b_html
         assert 'data-otw-count="received"' in b_html and 'class="otw-run"' in b_html
         assert "otw-sup-r" in b_html and 'class="otw-wk-col is-late"' in b_html
+        assert 'id="otwTrends"' in b_html and 'href="#otwTrends"' in b_html
+        assert 'class="otw-lc-svg"' in b_html and "data-tip=" in b_html and 'class="sr-only"' in b_html
+        assert 'data-otw-bars="value"' in b_html
         assert 'aria-expanded="true"' in b_html and " hidden>" in b_html   # rows open without JS
         assert "proc.mark_transit" in b_html and 'name="next"' in b_html
         s_cli = client("ow.store")
@@ -239,6 +304,8 @@ def run():
         assert 'data-i18n="otw.value"' not in s_html, "receiver must not see amounts"
         assert 'data-i18n="otw.t.value"' not in s_html, "receiver must not see the value on the way"
         assert "#prReceive" in s_html and "proc.mark_transit" not in s_html
+        assert 'data-otw-bars="dept"' in s_html and "otw.tr.val_t" not in s_html, "money chart leaked"
+        assert "otw.tr.dep_t" in s_html and 'id="otwTrends"' in s_html
         a_cli = client("ow.alice")
         a_html = a_cli.get("/procurement/on-the-way").get_data(as_text=True)
         assert pr_no[p_late] in a_html and pr_no[p_part] in a_html
@@ -330,7 +397,9 @@ def run():
             # keys sit in quotes: data-i18n="...", T(lang, '...'), the nav tuple
             used |= set(re.findall(r"[\"']((?:otw|proc\.atr)\.[a-z_.]*[a-z_])",
                                    (root / f).read_text(encoding="utf-8")))
-        used -= {"otw.t", "otw.c", "otw.st", "otw.s", "otw.p", "otw.wd", "proc.atr.ph"}  # dynamic
+        used -= {"otw.t", "otw.c", "otw.st", "otw.s", "otw.p", "otw.wd", "otw.mon",
+                 "proc.atr.ph"}  # dynamic
+        used |= {"otw.mon.%d" % i for i in range(1, 13)}
         used |= {"otw.t." + k for k in ("in_transit", "po_issued", "partially_received", "late",
                                        "today", "week")}
         used |= {"otw.c." + k for k in ("approve", "po", "ship", "arrive", "total", "n", "sum")}
