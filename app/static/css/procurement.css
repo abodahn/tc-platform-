@@ -757,7 +757,7 @@ a.otw-stn:focus-visible{outline:2px solid var(--tc-red);outline-offset:2px}
 .otw-pleg::after{content:"";position:absolute;top:50%;inset-inline-end:1px;width:7px;height:7px;margin-top:-4px;border-top:2px solid var(--line);border-inline-end:2px solid var(--line);transform:rotate(calc(45deg * var(--dir)))}
 .otw-run{position:absolute;inset-block:0;inset-inline-start:0;width:calc(100% - 10px);pointer-events:none;
   transform:translateX(calc(var(--p) * 1% * var(--dir)));animation:otw-run-x 16s linear infinite;animation-delay:calc(var(--p) * -.16s)}
-.otw-run i{position:absolute;top:calc(50% - 4px);inset-inline-start:-4px;width:8px;height:8px;border-radius:50%;background:var(--soft-ink)}
+.otw-run i{position:absolute;top:calc(50% - 4px);inset-inline-start:-4px;width:8px;height:8px;border-radius:50%;background:var(--info);box-shadow:0 0 0 3px var(--info-bg)}
 .otw-run i.is-late{background:var(--crit);box-shadow:0 0 0 3px var(--crit-bg)}
 .otw-pleg-more{position:absolute;top:calc(50% + 6px);inset-inline-end:14px;font-size:11px;font-weight:600;line-height:1;color:var(--muted);font-variant-numeric:tabular-nums}
 @keyframes otw-run-x{0%{transform:translateX(0);opacity:0}6%{opacity:1}94%{opacity:1}100%{transform:translateX(calc(100% * var(--dir)));opacity:0}}
@@ -949,6 +949,7 @@ a.otw-kpi.is-crit:hover{background:#a50f34}
 :root[data-theme="dark"] .otw-stn.is-end .otw-stn-n{color:#34d399}
 :root[data-theme="dark"] .otw-sec.is-late .otw-list{border-color:rgba(251,113,133,.3)}
 :root[data-theme="dark"] .otw-sec.is-late .otw-row{border-top-color:rgba(251,113,133,.15)}
+:root[data-theme="dark"] .otw-run i:not(.is-late){background:#60a5fa}
 @media (min-width:641px){
   /* the flow runs across: station, leg, station ... (mirrors itself in RTL) */
   .otw-flow{grid-template-columns:minmax(0,auto) minmax(24px,1fr) minmax(0,auto) minmax(24px,1fr) minmax(0,auto) minmax(24px,1fr) minmax(0,auto) minmax(24px,1fr) minmax(0,auto);align-items:stretch}
