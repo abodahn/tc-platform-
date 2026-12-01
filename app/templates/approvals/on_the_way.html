@@ -16,7 +16,8 @@
 {%- set LEGS = {'approve': 'Opened → approved', 'po': 'Approved → PO issued',
                 'ship': 'PO issued → dispatched', 'arrive': 'Dispatched → received'} -%}
 {%- set WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] -%}
-{%- macro go(k) -%}{{ url_for('approvals.on_the_way', f=k, q=q or None) if f != k else url_for('approvals.on_the_way', q=q or None) }}{%- endmacro -%}
+{#- a filter link lands on the list, not back at the top of the page -#}
+{%- macro go(k) -%}{{ url_for('approvals.on_the_way', f=k, q=q or None) if f != k else url_for('approvals.on_the_way', q=q or None) }}#otwList{%- endmacro -%}
 
 <div class="otw" data-otw data-json="{{ url_for('approvals.on_the_way_json') }}">
 <div class="page-head">
@@ -52,7 +53,7 @@
 </section>
 
 {#- 2. The counters. A delta only where history can say it honestly. -#}
-<nav class="otw-kpis" aria-label="Counters">
+<div class="otw-kpis">
   {% for k, label in [('in_transit', 'On the way now'), ('late', 'Late'), ('today', 'Arriving today'), ('week', 'Arriving this week')] %}
   {% set n = v.counts[k] %}
   <a class="otw-kpi{{ ' is-crit' if k == 'late' and n }}{{ ' is-on' if f == k }}" href="{{ go(k) }}"{% if f == k %} aria-current="true"{% endif %}>
@@ -71,7 +72,7 @@
     <span class="otw-kpi-n"><bdi dir="ltr"><span data-otw-num="{{ v.value }}" data-sep="1">{{ '{:,}'.format(v.value) }}</span> <small>EGP</small></bdi></span>
   </div>
   {% endif %}
-</nav>
+</div>
 
 {#- 3. The week ahead: every order due, by day. -#}
 <section class="panel mt-4" aria-labelledby="otwWk">
@@ -87,7 +88,7 @@
       {% if d.rows %}
       <ul class="otw-wk-list">
         {% for o in d.rows[:6] %}
-        <li><a class="otw-wk-chip" href="{{ url_for('approvals.detail', pr_id=o.id) }}"><bdi class="otw-wk-pr">{{ o.pr_no }}</bdi><span class="otw-wk-v"><bdi>{{ o.vendor or "—" }}</bdi></span>{% if o.late %}<span class="otw-wk-late"><bdi>{{ o.late }}</bdi> {{ dword(o.late) }}</span>{% endif %}</a></li>
+        <li><a class="otw-wk-chip" href="{{ url_for('approvals.detail', pr_id=o.id) }}"><bdi class="otw-wk-pr">{{ o.pr_no }}</bdi><span class="otw-wk-v" dir="auto" title="{{ o.vendor }}">{{ o.vendor or "—" }}</span>{% if o.late %}<span class="otw-wk-late"><bdi>{{ o.late }}</bdi> {{ dword(o.late) }}</span>{% endif %}</a></li>
         {% endfor %}
         {% if d.rows|length > 6 %}<li class="otw-wk-more muted">+<bdi>{{ d.rows|length - 6 }}</bdi> <span data-i18n="otw.more">more</span></li>{% endif %}
       </ul>
@@ -98,6 +99,105 @@
     {% endfor %}
   </div>
 </section>
+
+<form class="panel mt-4 otw-filter" id="otwList" method="get" action="{{ url_for('approvals.on_the_way') }}" role="search">
+  <div class="panel-pad">
+    <input type="search" name="q" value="{{ q }}" maxlength="100" autocomplete="off" enterkeyhint="search"
+           aria-label="PR no, supplier or item" placeholder="PR no, supplier or item" data-i18n-ph="otw.search_ph">
+    {% if f and f != 'late' %}<input type="hidden" name="f" value="{{ f }}">{% endif %}
+    <label class="otw-late-t"><input type="checkbox" name="late" value="1" {{ 'checked' if f == 'late' }}
+           onchange="this.form.submit()"> <span data-i18n="otw.late_only">Late only</span></label>
+    <button class="btn btn-primary" type="submit" data-i18n="otw.search">Search</button>
+    {% if q or f %}<a class="btn btn-ghost" href="{{ url_for('approvals.on_the_way') }}" data-i18n="otw.clear">Clear</a>{% endif %}
+  </div>
+</form>
+
+{% if not v.n_rows %}
+<div class="panel mt-4"><div class="panel-pad muted" data-i18n="{{ 'otw.empty' if q or f else 'otw.none' }}">{{ 'Nothing here.' if q or f else 'No open orders right now.' }}</div></div>
+{% endif %}
+
+{% for sec in v.sections if sec.rows %}
+<section class="otw-sec is-{{ sec.key }}" aria-labelledby="otwS{{ loop.index }}">
+  <h2 class="otw-sec-h" id="otwS{{ loop.index }}"><span data-i18n="otw.s.{{ sec.key }}">{{ SEC[sec.key] }}</span> <span class="otw-sec-n">{{ sec.rows|length }}</span>
+    {%- if sec.key != 'late' %}{% set nl = v.sections[0].rows|selectattr('status', 'equalto', sec.key)|list|length %}{% if nl %} <span class="otw-sec-x">+<bdi>{{ nl }}</bdi> <span data-i18n="otw.s_late_above">late, listed above</span></span>{% endif %}{% endif %}</h2>
+  <div class="otw-list">
+  {% if loop.first %}{#- 6. The orders: one row each on a desk, a tight card on a phone. -#}
+  <div class="otw-cols" aria-hidden="true">
+    <span data-i18n="otw.col.order">Order</span><span data-i18n="otw.supplier">Supplier</span>
+    <span data-i18n="otw.requester">Requested by</span><span data-i18n="otw.col.journey">Journey</span>
+    <span data-i18n="otw.expected">Expected arrival</span><span></span>
+  </div>
+  {% endif %}
+  {% for r in sec.rows %}
+    <article class="otw-row{{ ' is-late' if r.chip == 'late' }}" data-otw-card>
+      <div class="otw-c-what">
+        <a class="otw-pr" href="{{ url_for('approvals.detail', pr_id=r.id) }}">{{ r.pr_no }}</a>
+        <div class="otw-items"><span class="otw-item" dir="auto">{{ r.first_item }}</span>{% if r.n_items > 1 %}{% set more = r.n_items - 1 %} <span class="muted nw otw-more-items"><bdi>+{{ more }}</bdi> <span data-i18n="{{ 'otw.item_one' if more == 1 else ('otw.items_many' if more > 10 else 'otw.items') }}">{{ 'item' if more == 1 else 'items' }}</span></span>{% endif %}</div>
+      </div>
+      <div class="otw-c-sup"><span class="otw-k" data-i18n="otw.supplier">Supplier</span> <bdi>{{ r.vendors|map(attribute='vendor')|select|unique|join(', ') or '—' }}</bdi></div>
+      <div class="otw-c-req"><span class="otw-k" data-i18n="otw.requester">Requested by</span> <bdi>{{ r.requester or '—' }}</bdi>{% if r.dept %}<span class="muted"> · <bdi>{{ r.dept }}</bdi></span>{% endif %}
+        {% if r.total is not none %}<span class="otw-val muted"><span class="otw-k" data-i18n="otw.value">Value</span> <bdi dir="ltr">{{ '{:,.0f}'.format(r.total or 0) }} {{ r.currency }}</bdi></span>{% endif %}</div>
+      <ol class="otw-mini">
+        {% for s in r.steps %}
+        <li class="is-{{ s.state }}{{ ' is-late' if s.state == 'current' and r.chip == 'late' }}">
+          <span class="otw-k" data-i18n="otw.st.{{ s.key }}">{{ STEP[s.key] }}</span>{% if s.at %}<span class="otw-k"> {{ s.at|lt(10) }}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+      <div class="otw-c-when">
+        <b class="otw-date">{% if r.date %}<bdi dir="ltr">{{ r.date }}</bdi>{% else %}<span data-i18n="otw.no_date">No date yet</span>{% endif %}</b>
+        {% with c = r %}{% include "approvals/_otw_chip.html" %}{% endwith %}
+      </div>
+      <div class="otw-c-act">
+        {% if r.status == 'po_issued' and can_purchasing %}
+        <details class="otw-mark">
+          <summary class="btn btn-sm" data-i18n="proc.mark_transit">Mark as on the way</summary>
+          <form method="post" action="{{ url_for('approvals.mark_in_transit', pr_id=r.id) }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="next" value="{{ request.full_path }}">
+            <input name="note" maxlength="200" autocomplete="off" placeholder="Carrier / waybill (optional)" data-i18n-ph="proc.transit_note">
+            <button class="btn btn-primary btn-sm" type="submit" data-i18n="otw.mark_save">Save</button>
+          </form>
+        </details>
+        {% endif %}
+        {% if r.status in ('in_transit', 'partially_received') and can_receive %}
+        <a class="btn btn-sm otw-btn" href="{{ url_for('approvals.detail', pr_id=r.id) }}#prReceive" data-i18n="otw.receive">Receive</a>
+        {% endif %}
+        <button class="otw-tog" type="button" aria-expanded="true" aria-controls="otwM{{ r.id }}" hidden>
+          <span class="otw-k" data-i18n="otw.details">Details</span><svg class="ico" aria-hidden="true"><use href="#i-chevron"></use></svg>
+        </button>
+      </div>
+
+      <div class="otw-more" id="otwM{{ r.id }}">
+        <div class="otw-tlw">
+        <ol class="otw-tl">
+          {% for s in r.steps %}
+          <li class="otw-st is-{{ s.state }}{{ ' is-late' if s.state == 'current' and r.chip == 'late' }}"{% if s.state == 'current' %} aria-current="step"{% endif %}>
+            {% if not loop.first %}<span class="otw-leg" aria-hidden="true"><i></i></span>{% endif %}
+            <span class="otw-dot" aria-hidden="true">{% if s.state == 'done' %}✓{% endif %}</span>
+            <span class="otw-st-l" data-i18n="otw.st.{{ s.key }}">{{ STEP[s.key] }}</span>
+            <span class="otw-st-d">{% if s.at %}<time datetime="{{ s.at }}" title="{{ s.at|lt(16) }}">{{ s.at|lt(10) }}</time>{% elif s.state == 'current' %}<span data-i18n="track.waiting">Waiting</span> {{ dur(s.waited_h) }}{% elif s.state == 'done' %}—{% endif %}</span>
+            {% if s.took_h is not none %}<span class="otw-st-t">+{{ dur(s.took_h) }}</span>{% endif %}
+            {% if s.key == 'in_transit' and r.note %}<span class="otw-st-t" dir="auto">{{ r.note }}</span>{% endif %}
+          </li>
+          {% endfor %}
+        </ol>
+        </div>
+        <div class="otw-more-meta muted">
+          {% if r.age_days is not none %}<span><span data-i18n="otw.age_pre">Opened</span> <bdi>{{ r.age_days }}</bdi> <span data-i18n="{{ 'otw.age_post_one' if r.age_days == 1 else ('otw.age_post_few' if 2 <= r.age_days <= 10 else 'otw.age_post') }}">{{ 'day ago' if r.age_days == 1 else 'days ago' }}</span></span>{% endif %}
+          {% if r.note %}<span><span data-i18n="otw.carrier">Carrier</span>: <bdi>{{ r.note }}</bdi></span>{% endif %}
+        </div>
+        {% if r.vendors|length > 1 %}
+        <ul class="otw-pos">{% for o in r.vendors %}
+          <li><bdi>{{ o.vendor or '—' }}</bdi> <span class="muted nw">{{ o.po_no }}</span> · {{ o.promised or '—' }}{% if o.late %} <span class="otw-chip is-late"><span data-i18n="otw.late">Late</span> <bdi>{{ o.late }}</bdi> {{ dword(o.late) }}</span>{% endif %}</li>
+        {% endfor %}</ul>
+        {% endif %}
+      </div>
+    </article>
+  {% endfor %}
+  </div>
+</section>
+{% endfor %}
 
 <div class="otw-two mt-4">
   {#- 4. Suppliers, worst first. -#}
@@ -135,15 +235,15 @@
   <section class="panel" aria-labelledby="otwCycle">
     <div class="panel-head"><h3 id="otwCycle" data-i18n="otw.cycle">How long each step takes</h3></div>
     <div class="panel-pad">
-      {% set tot = v.cycle.total %}
+      {% set tot = v.cycle.bar_total %}
       <div class="otw-cyc">
-        <div class="otw-cyc-tot">
-          <span class="otw-kpi-l" data-i18n="otw.c.total">Opened → received</span>
-          {% if tot.days is not none %}<b><bdi data-otw-num="{{ tot.days }}" data-dec="1">{{ tot.days }}</bdi> <span data-i18n="{{ 'track.day' if tot.days == 1 else ('track.days_many' if tot.days > 10 else 'track.days') }}">days</span></b>
-          {% else %}<b class="muted" data-i18n="otw.no_data">No data yet</b>{% endif %}
-        </div>
         <div class="otw-cyc-bar" aria-hidden="true">
           {% for s in v.cycle.bar %}<span class="otw-cyc-seg s{{ loop.index }}{{ ' is-none' if s.days is none }}" style="flex-grow:{{ s.pct }}"></span>{% endfor %}
+        </div>
+        <div class="otw-cyc-tot">
+          <span class="otw-kpi-l" data-i18n="otw.c.sum">All steps</span>
+          {% if tot is not none %}<b><bdi data-otw-num="{{ tot }}" data-dec="1">{{ tot }}</bdi> <span data-i18n="{{ 'track.day' if tot == 1 else ('track.days_many' if tot > 10 else 'track.days') }}">days</span></b>
+          {% else %}<b class="muted" data-i18n="otw.no_data">No data yet</b>{% endif %}
         </div>
       </div>
       <ol class="otw-cyc-key">
@@ -161,104 +261,6 @@
     </div>
   </section>
 </div>
-
-<form class="panel mt-4 otw-filter" method="get" action="{{ url_for('approvals.on_the_way') }}" role="search">
-  <div class="panel-pad">
-    <input type="search" name="q" value="{{ q }}" maxlength="100" autocomplete="off" enterkeyhint="search"
-           aria-label="PR no, supplier or item" placeholder="PR no, supplier or item" data-i18n-ph="otw.search_ph">
-    {% if f and f != 'late' %}<input type="hidden" name="f" value="{{ f }}">{% endif %}
-    <label class="otw-late-t"><input type="checkbox" name="late" value="1" {{ 'checked' if f == 'late' }}
-           onchange="this.form.submit()"> <span data-i18n="otw.late_only">Late only</span></label>
-    <button class="btn btn-primary" type="submit" data-i18n="otw.search">Search</button>
-    {% if q or f %}<a class="btn btn-ghost" href="{{ url_for('approvals.on_the_way') }}" data-i18n="otw.clear">Clear</a>{% endif %}
-  </div>
-</form>
-
-{% if not v.n_rows %}
-<div class="panel mt-4"><div class="panel-pad muted" data-i18n="{{ 'otw.empty' if q or f else 'otw.none' }}">{{ 'Nothing here.' if q or f else 'No open orders right now.' }}</div></div>
-{% endif %}
-
-{% for sec in v.sections if sec.rows %}
-<section class="otw-sec is-{{ sec.key }}" aria-labelledby="otwS{{ loop.index }}">
-  <h2 class="otw-sec-h" id="otwS{{ loop.index }}"><span data-i18n="otw.s.{{ sec.key }}">{{ SEC[sec.key] }}</span> <span class="otw-sec-n">{{ sec.rows|length }}</span></h2>
-  <div class="otw-list">
-  {% if loop.first %}{#- 6. The orders: one row each on a desk, a tight card on a phone. -#}
-  <div class="otw-cols" aria-hidden="true">
-    <span data-i18n="otw.col.order">Order</span><span data-i18n="otw.supplier">Supplier</span>
-    <span data-i18n="otw.requester">Requested by</span><span data-i18n="otw.col.journey">Journey</span>
-    <span data-i18n="otw.expected">Expected arrival</span><span></span>
-  </div>
-  {% endif %}
-  {% for r in sec.rows %}{% set cur = r.steps|selectattr('state', 'equalto', 'current')|first %}
-    <article class="otw-row{{ ' is-late' if r.chip == 'late' }}" data-otw-card>
-      <div class="otw-c-what">
-        <a class="otw-pr" href="{{ url_for('approvals.detail', pr_id=r.id) }}">{{ r.pr_no }}</a>
-        <div class="otw-items"><span class="otw-item" dir="auto">{{ r.first_item }}</span>{% if r.n_items > 1 %}{% set more = r.n_items - 1 %} <span class="muted nw otw-more-items"><bdi>+{{ more }}</bdi> <span data-i18n="{{ 'otw.item_one' if more == 1 else ('otw.items_many' if more > 10 else 'otw.items') }}">{{ 'item' if more == 1 else 'items' }}</span></span>{% endif %}</div>
-      </div>
-      <div class="otw-c-sup"><span class="otw-k" data-i18n="otw.supplier">Supplier</span> <bdi>{{ r.vendors|map(attribute='vendor')|select|unique|join(', ') or '—' }}</bdi></div>
-      <div class="otw-c-req"><span class="otw-k" data-i18n="otw.requester">Requested by</span> <bdi>{{ r.requester or '—' }}</bdi>{% if r.dept %}<span class="muted"> · <bdi>{{ r.dept }}</bdi></span>{% endif %}
-        {% if r.total is not none %}<span class="otw-val muted"><span class="otw-k" data-i18n="otw.value">Value</span> <bdi dir="ltr">{{ '{:,.0f}'.format(r.total or 0) }} {{ r.currency }}</bdi></span>{% endif %}</div>
-      <ol class="otw-mini" aria-label="{{ STEP[cur.key] if cur else '' }}">
-        {% for s in r.steps %}
-        <li class="is-{{ s.state }}{{ ' is-late' if s.state == 'current' and r.chip == 'late' }}" title="{{ STEP[s.key] }}{% if s.at %} · {{ s.at|lt(10) }}{% endif %}">
-          <span class="otw-k" data-i18n="otw.st.{{ s.key }}">{{ STEP[s.key] }}</span>{% if s.at %}<span class="otw-k"> {{ s.at|lt(10) }}</span>{% endif %}
-        </li>
-        {% endfor %}
-      </ol>
-      <div class="otw-c-when">
-        <b class="otw-date">{% if r.date %}<bdi dir="ltr">{{ r.date }}</bdi>{% else %}<span data-i18n="otw.no_date">No date yet</span>{% endif %}</b>
-        {% with c = r %}{% include "approvals/_otw_chip.html" %}{% endwith %}
-      </div>
-      <div class="otw-c-act">
-        {% if r.status == 'po_issued' and can_purchasing %}
-        <details class="otw-mark">
-          <summary class="btn btn-sm" data-i18n="proc.mark_transit">Mark as on the way</summary>
-          <form method="post" action="{{ url_for('approvals.mark_in_transit', pr_id=r.id) }}">
-            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-            <input type="hidden" name="next" value="{{ request.full_path }}">
-            <input name="note" maxlength="200" autocomplete="off" placeholder="Carrier / waybill (optional)" data-i18n-ph="proc.transit_note">
-            <button class="btn btn-primary btn-sm" type="submit" data-i18n="otw.mark_save">Save</button>
-          </form>
-        </details>
-        {% endif %}
-        {% if r.status in ('in_transit', 'partially_received') and can_receive %}
-        <a class="btn btn-sm btn-primary" href="{{ url_for('approvals.detail', pr_id=r.id) }}#prReceive" data-i18n="otw.receive">Receive</a>
-        {% endif %}
-        <button class="otw-tog" type="button" aria-expanded="true" aria-controls="otwM{{ r.id }}" hidden>
-          <span class="otw-k" data-i18n="otw.details">Details</span><svg class="ico" aria-hidden="true"><use href="#i-chevron"></use></svg>
-        </button>
-      </div>
-
-      <div class="otw-more" id="otwM{{ r.id }}">
-        <div class="otw-tlw">
-        <ol class="otw-tl">
-          {% for s in r.steps %}
-          <li class="otw-st is-{{ s.state }}{{ ' is-late' if s.state == 'current' and r.chip == 'late' }}"{% if s.state == 'current' %} aria-current="step"{% endif %}>
-            {% if not loop.first %}<span class="otw-leg" aria-hidden="true"><i></i></span>{% endif %}
-            <span class="otw-dot" aria-hidden="true">{% if s.state == 'done' %}✓{% endif %}</span>
-            <span class="otw-st-l" data-i18n="otw.st.{{ s.key }}">{{ STEP[s.key] }}</span>
-            <span class="otw-st-d">{% if s.at %}<time datetime="{{ s.at }}" title="{{ s.at|lt(16) }}">{{ s.at|lt(10) }}</time>{% elif s.state == 'current' %}<span data-i18n="track.waiting">Waiting</span> {{ dur(s.waited_h) }}{% elif s.state == 'done' %}—{% endif %}</span>
-            {% if s.took_h is not none %}<span class="otw-st-t">+{{ dur(s.took_h) }}</span>{% endif %}
-            {% if s.key == 'in_transit' and r.note %}<span class="otw-st-t" dir="auto">{{ r.note }}</span>{% endif %}
-          </li>
-          {% endfor %}
-        </ol>
-        </div>
-        <div class="otw-more-meta muted">
-          {% if r.age_days is not none %}<span><span data-i18n="otw.age_pre">Opened</span> <bdi>{{ r.age_days }}</bdi> <span data-i18n="{{ 'otw.age_post_one' if r.age_days == 1 else ('otw.age_post_few' if 2 <= r.age_days <= 10 else 'otw.age_post') }}">{{ 'day ago' if r.age_days == 1 else 'days ago' }}</span></span>{% endif %}
-          {% if r.note %}<span><span data-i18n="otw.carrier">Carrier</span>: <bdi>{{ r.note }}</bdi></span>{% endif %}
-        </div>
-        {% if r.vendors|length > 1 %}
-        <ul class="otw-pos">{% for o in r.vendors %}
-          <li><bdi>{{ o.vendor or '—' }}</bdi> <span class="muted nw">{{ o.po_no }}</span> · {{ o.promised or '—' }}{% if o.late %} <span class="otw-chip is-late"><span data-i18n="otw.late">Late</span> <bdi>{{ o.late }}</bdi> {{ dword(o.late) }}</span>{% endif %}</li>
-        {% endfor %}</ul>
-        {% endif %}
-      </div>
-    </article>
-  {% endfor %}
-  </div>
-</section>
-{% endfor %}
 </div>
 
 {% endblock %}

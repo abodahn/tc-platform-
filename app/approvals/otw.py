@@ -66,6 +66,7 @@ def milestones(conn, ids):
             m.setdefault("po_issued", r["created_at"])
         elif r["action"] == "marked_in_transit":
             m["in_transit"] = r["created_at"]
+            m.setdefault("in_transit_first", r["created_at"])   # survives a re-mark
             hit = _NOTE.search(r["detail"] or "")
             m["note"] = hit.group(1).strip() if hit else None
         elif (r["detail"] or "").startswith("Partial receipt"):
@@ -159,19 +160,28 @@ def _legs(pr, ms):
 
 def _recent_received(refresh=False):
     """Requests fully received in the last WINDOW_DAYS: [{requester, received_at,
-    legs, ms, pos: [(vendor, promised_date)]}], cached CACHE_SECONDS per process."""
+    legs, ms, pos: [(vendor, promised_date)]}], cached CACHE_SECONDS per process.
+    Plus "gone": requests that left the board in the last 8 days without a full
+    receipt (closed short, cancelled), for the 7-day delta: [{requester, gone_at, ms}]."""
     t = time.monotonic()
     if not refresh and _CACHE.get("at") is not None and t - _CACHE["at"] < CACHE_SECONDS:
-        return _CACHE["rows"]
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=WINDOW_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+        return _CACHE["rows"], _CACHE["gone"]
+    utc = datetime.now(timezone.utc)
+    cutoff = (utc - timedelta(days=WINDOW_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+    cut8 = (utc - timedelta(days=8)).strftime("%Y-%m-%d %H:%M:%S")
     conn = get_db()
     try:
         prs = [dict(r) for r in conn.execute(
             "SELECT id, requester, vendor, created_at, approved_at, received_at FROM pr_requests "
             "WHERE is_active=1 AND status IN ('received','closed') AND received_at >= ?",
             (cutoff,)).fetchall()]
+        gone = [dict(r) for r in conn.execute(
+            "SELECT r.id, r.requester, MAX(e.created_at) AS gone_at FROM pr_requests r "
+            "JOIN pr_events e ON e.pr_id = r.id AND e.action IN ('closed','cancelled') "
+            "WHERE r.is_active=1 AND r.status IN ('closed','cancelled') AND r.received_at IS NULL "
+            "AND e.created_at >= ? GROUP BY r.id, r.requester", (cut8,)).fetchall()]
         ids = [p["id"] for p in prs]
-        ms = milestones(conn, ids)
+        ms = milestones(conn, ids + [g["id"] for g in gone])
         pos = {}
         if ids:
             for r in conn.execute(
@@ -184,8 +194,10 @@ def _recent_received(refresh=False):
              "legs": _legs(p, ms.get(p["id"], {})), "ms": ms.get(p["id"], {}),
              "pos": [(v or p["vendor"] or "", d) for v, d in pos.get(p["id"], [])]}
             for p in prs]
-    _CACHE.update(at=t, rows=rows)
-    return rows
+    gone = [{"requester": g["requester"], "gone_at": g["gone_at"], "ms": ms.get(g["id"], {})}
+            for g in gone]
+    _CACHE.update(at=t, rows=rows, gone=gone)
+    return rows, gone
 
 
 def _averages(legs_list):
@@ -198,15 +210,24 @@ def _averages(legs_list):
 
 def cycle_bar(cycle):
     """The four legs as one segmented bar: each known leg's share of their sum,
-    an unknown leg a fixed neutral slice so it still shows as "no data yet"."""
+    an unknown leg (no data) a fixed neutral slice so it still shows as "no data
+    yet". A known 0-day leg is 0 wide (the template gives it a hairline)."""
     keys = LEGS[:4]
     known = sum(cycle[k]["days"] or 0 for k in keys)
-    n_none = sum(1 for k in keys if not cycle[k]["days"])
-    none_pct = 12.0 if known else 25.0
+    n_none = sum(1 for k in keys if cycle[k]["days"] is None)
+    none_pct = 12.0 if n_none < 4 else 25.0
     left = 100.0 - none_pct * n_none
     return [{"key": k, "days": cycle[k]["days"], "n": cycle[k]["n"],
-             "pct": round(cycle[k]["days"] / known * left, 2) if cycle[k]["days"] else none_pct}
+             "pct": none_pct if cycle[k]["days"] is None else
+             round(cycle[k]["days"] / known * left, 2) if known else 0.0}
             for k in keys]
+
+
+def bar_total(bar):
+    """What the bar adds up to: the sum of the shown leg averages (None when no
+    leg has data), so the number at the end of the bar is the bar."""
+    days = [s["days"] for s in bar if s["days"] is not None]
+    return round(sum(days), 1) if days else None
 
 
 def suppliers(received, open_pos):
@@ -327,7 +348,9 @@ def board(user, q="", f="", now=None):
             total=pr["total"] if money.get(pid) else None, currency=pr["currency"],
             # EGP equivalent, the rule services uses for the approval thresholds
             fx=1.0 if (pr["currency"] or "EGP") == "EGP" else float(pr["fx_rate"] or 1) or 1.0))
-    recent = [r for r in _recent_received() if own is None or r["requester"] == own]
+    recent, gone = _recent_received()
+    recent = [r for r in recent if own is None or r["requester"] == own]
+    gone = [g for g in gone if own is None or g["requester"] == own]
     cut30 = (now - timedelta(days=RECEIVED_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
     counts = {"in_transit": 0, "po_issued": 0, "partially_received": 0,
               "late": 0, "today": 0, "week": 0,
@@ -340,6 +363,7 @@ def board(user, q="", f="", now=None):
     cycle = _averages([r["legs"] for r in rows] + [r["legs"] for r in recent])
     cycle["received_n"] = len(recent)
     cycle["bar"] = cycle_bar(cycle)
+    cycle["bar_total"] = bar_total(cycle["bar"])
     # Pipeline: a station per stage; its orders ride the leg out of it, late first.
     pipe = {}
     for s in SECTIONS:
@@ -352,18 +376,22 @@ def board(user, q="", f="", now=None):
                    "more": max(0, n - DOTS)}
     # The way goods move: ordered -> on the way -> partly received (-> received).
     pipe = [pipe["po_issued"], pipe["in_transit"], pipe["partially_received"]]
-    # On the way a week ago, from stamps that never move: marked on the way by
-    # then, and neither partly nor fully received by then.
-    # shortcut: requests cancelled in the last 7 days drop out of "then".
+    # On the way a week ago, from stamps that never move: first marked on the
+    # way by then, and neither partly nor fully received by then; counting the
+    # ones still open, received since, or closed short / cancelled since.
+    # shortcut: a receipt reversed back to "ordered" is not replayed; drop the
+    # delta if reversals become common.
     t7 = (now - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
 
     def was_on_way(m, received_at):
-        return bool(m.get("in_transit") and m["in_transit"] <= t7
+        first = m.get("in_transit_first")
+        return bool(first and first <= t7
                     and not (m.get("partly") and m["partly"] <= t7)
                     and not (received_at and received_at <= t7))
     deltas = {"in_transit": counts["in_transit"] - (
         sum(was_on_way(ms.get(r["id"], {}), None) for r in rows)
-        + sum(was_on_way(r["ms"], r["received_at"]) for r in recent))}
+        + sum(was_on_way(r["ms"], r["received_at"]) for r in recent)
+        + sum(was_on_way(g["ms"], None) for g in gone if (g["gone_at"] or "") > t7))}
     # Value on the way: only when every order in scope shows its value anyway.
     money_all = svc.money_view(user) == "full" or (
         bool(rows) and all(r["total"] is not None for r in rows))

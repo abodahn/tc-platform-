@@ -6341,6 +6341,8 @@
   "otw.k.late_ok": "Hepsi zamanında",
   "otw.vs_week": "7 gün öncesine göre",
   "otw.same_week": "7 gün öncesiyle aynı",
+  "otw.s_late_above": "gecikmiş, yukarıda",
+  "otw.c.sum": "Tüm adımlar",
   "otw.t.value": "Yoldaki değer",
   "otw.wk_title": "Beklenen teslimler, önümüzdeki 7 gün",
   "otw.wk_late": "Geciken",

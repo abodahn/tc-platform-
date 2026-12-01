@@ -59,6 +59,13 @@
     });
   });
 
+  // Mini journey dots: the tooltip is the step and its date in the page's
+  // current language (the visually hidden labels), read when pointed at.
+  root.addEventListener("mouseover", function (e) {
+    var li = e.target.closest && e.target.closest(".otw-mini li");
+    if (li) li.title = li.textContent.replace(/\s+/g, " ").trim();
+  });
+
   // Staggered reveal: the rows are visible by default; only a browser that
   // runs this hides them for a moment and fades them in.
   if (!reduce && "IntersectionObserver" in window) {

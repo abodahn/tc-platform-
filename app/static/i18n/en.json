@@ -6341,6 +6341,8 @@
   "otw.k.late_ok": "All on schedule",
   "otw.vs_week": "vs 7 days ago",
   "otw.same_week": "Same as 7 days ago",
+  "otw.s_late_above": "late, listed above",
+  "otw.c.sum": "All steps",
   "otw.t.value": "Value on the way",
   "otw.wk_title": "Expected arrivals, next 7 days",
   "otw.wk_late": "Late",

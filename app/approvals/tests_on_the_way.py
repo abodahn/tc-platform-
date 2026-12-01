@@ -148,6 +148,25 @@ def run():
         x("UPDATE pr_events SET created_at=? WHERE pr_id=? AND action='marked_in_transit'",
           ago(10), p_late)
         assert otw.board(buyer)["deltas"] == {"in_transit": 1}
+        # ... one that was on the way a week ago and was closed short since still
+        # counts in "then"; re-marking keeps the FIRST stamp
+        p_gone = ordered("Gone cones", alice, day(1))
+        assert svc.mark_in_transit(p_gone, buyer)[0]
+        x("UPDATE pr_events SET created_at=? WHERE pr_id=? AND action='marked_in_transit'",
+          ago(10), p_gone)
+        otw._recent_received(refresh=True)
+        assert otw.board(buyer)["deltas"] == {"in_transit": 1}       # 3 now, 2 then
+        assert svc.close_pr(p_gone, buyer, reason="supplier stopped")[0]
+        otw._recent_received(refresh=True)
+        assert otw.board(buyer)["deltas"] == {"in_transit": 0}       # 2 now, still 2 then
+        x("INSERT INTO pr_events (pr_id, actor, action, detail, created_at) "
+          "VALUES (?, 'ow.buyer', 'marked_in_transit', 'on the way (again)', ?)", p_gone, ago(1))
+        conn = get_db()
+        try:
+            mg = otw.milestones(conn, [p_gone])[p_gone]
+        finally:
+            conn.close()
+        assert mg["in_transit_first"] < mg["in_transit"] and mg["note"] == "again", mg
         # value on the way: purchasing (full money view) yes, the storekeeper no
         assert v["value"] and v["value"] == round(sum(r["total"] for r in rows.values())), v["value"]
         assert otw.board(store)["value"] is None, "storekeeper must not see the value"
@@ -157,6 +176,16 @@ def run():
         assert [b["key"] for b in bar] == ["approve", "po", "ship", "arrive"]
         assert bar[3]["days"] is None and bar[3]["pct"] == 12.0
         assert abs(sum(b["pct"] for b in bar) - 100) < 0.1
+        # the number at the end of the bar is what the bar adds up to
+        assert v["cycle"]["bar_total"] == round(sum(b["days"] for b in bar if b["days"] is not None), 1)
+        assert otw.bar_total(otw.cycle_bar({k: {"days": None, "n": 0} for k in otw.LEGS})) is None
+        # a known 0-day leg is 0 wide and not "no data"; all-zero does not divide by 0
+        z = otw.cycle_bar({"approve": {"days": 1.0, "n": 1}, "po": {"days": 0.0, "n": 1},
+                           "ship": {"days": 2.0, "n": 1}, "arrive": {"days": None, "n": 0}})
+        assert [b["pct"] for b in z] == [29.33, 0.0, 58.67, 12.0], z
+        assert otw.bar_total(z) == 3.0
+        z0 = otw.cycle_bar({k: {"days": 0.0, "n": 1} for k in otw.LEGS})
+        assert [b["pct"] for b in z0] == [0.0] * 4
         assert [r["id"] for r in otw.board(buyer, f="late")["sections"][0]["rows"]] == [p_late]
         hits = otw.board(buyer, q="bob paper")
         assert [r["id"] for s in hits["sections"] for r in s["rows"]] == [p_bob]
@@ -304,7 +333,7 @@ def run():
         used -= {"otw.t", "otw.c", "otw.st", "otw.s", "otw.p", "otw.wd", "proc.atr.ph"}  # dynamic
         used |= {"otw.t." + k for k in ("in_transit", "po_issued", "partially_received", "late",
                                        "today", "week")}
-        used |= {"otw.c." + k for k in ("approve", "po", "ship", "arrive", "total", "n")}
+        used |= {"otw.c." + k for k in ("approve", "po", "ship", "arrive", "total", "n", "sum")}
         used |= {"otw.st." + k for k in ("opened", "approved", "po_issued", "in_transit", "received")}
         used |= {"otw.s." + k for k in otw.SECTIONS + ("late",)}
         used |= {"otw.p." + k for k in otw.SECTIONS + ("received",)}
