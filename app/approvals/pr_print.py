@@ -1,14 +1,10 @@
 """The PURCHASE REQUEST print: ONE landscape A4 page, readable at any length.
 
-Same paper form as before (P._PR_COLS order and headings), but instead of
-drawing it at full size and shrinking the WHOLE page uniformly (a 27-line
-request printed at ~2.6 pt), this:
-  - omits columns empty on every line (and money columns that are 0.00 on
-    every line: not quoted yet / no VAT),
-  - moves request-level constants (CUR., P.O#, PAY. COND., DEL. COND., and
-    VENDOR / ETA / LEAD Time when identical on every line) into the header,
-  - gives the freed width to ITEM / Description / VENDOR,
-  - picks the largest line-item font + row height that fits ONE page.
+Same paper form as before: every column of P._PR_COLS, in its order, even
+when blank (staff fill in / check them). Instead of drawing it at full size
+and shrinking the WHOLE page uniformly (a 27-line request printed at ~2.6 pt),
+the table uses the full width, wraps the text columns, and picks the largest
+line-item font + row height that fits ONE page.
 Two shapes: "strip" (totals + signatures under the table, the form staff
 know) and "side" (signatures in a column right of the table, only when the
 strip would print the lines small). Anything that fits neither falls back to
@@ -32,11 +28,8 @@ GREY = (0.33, 0.33, 0.37)     # labels only, never data
 HDR_BAND = (0.11, 0.12, 0.16)
 ZEBRA = (0.955, 0.955, 0.965)
 RULE = (0.78, 0.78, 0.81)
-HOIST_ALWAYS = {"CUR.": "CUR.", "P.O#": "P.O#", "PAY. COND.": "PAY. COND.",
-                "DEL. COND.": "DEL. COND."}
-HOIST_SAME = {"VENDOR": "VENDOR (all lines)", "ETA": "ETA (all lines)",
-              "LEAD Time": "LEAD Time (all lines)"}
-WRAP_MAX = {"ITEM": 3, "Description": 2, "VENDOR": 3}   # lines per cell
+# lines per cell; ITEM is a code: never wrapped, its column is as wide as the longest
+WRAP_MAX = {"Description": 2, "VENDOR": 3, "PAY. COND.": 2, "DEL. COND.": 2}
 BOLD_COLS = {"ITEM"}
 
 
@@ -78,42 +71,6 @@ def _form_rows(bundle, money):
              "" if it.get("safety_stock") is None else P._fmt(it.get("safety_stock"), 0)]
             for i, it in enumerate(items, 1)]
     return cols, rows
-
-
-ZERO_IS_EMPTY = {"UNIT PRICE", "EST. COST", "VAT", "AFTER VAT", "LAST ORDER PRICE", "DISC."}
-
-
-def _is_zero(v):
-    try:
-        return float(str(v).replace(",", "").split()[0]) == 0
-    except (ValueError, IndexError):
-        return False
-
-
-def _slim(cols, rows):
-    """Drop columns empty on every line; hoist request-level constants.
-    Returns (cols, rows, hoisted [(label, value)])."""
-    keep, hoisted = [], []
-    for j, (lab, al) in enumerate(cols):
-        vals = [str(r[j] or "").strip() for r in rows]
-        filled = [v for v in vals if v]
-        if not filled:
-            continue                                   # empty on every line
-        # a money column that is 0.00 on every line (not quoted yet / no VAT) says nothing
-        if lab in ZERO_IS_EMPTY and all(_is_zero(v) for v in filled):
-            continue
-        if lab in HOIST_ALWAYS:
-            # request-level by construction (one PR field copied onto each line)
-            hoisted.append((HOIST_ALWAYS[lab], filled[0]))
-            continue
-        if lab in HOIST_SAME and len(filled) == len(vals) and len(set(vals)) == 1:
-            hoisted.append((HOIST_SAME[lab], vals[0]))
-            continue
-        keep.append(j)
-    order = ["CUR.", "VENDOR (all lines)", "PAY. COND.", "DEL. COND.",
-             "ETA (all lines)", "LEAD Time (all lines)", "P.O#"]
-    hoisted.sort(key=lambda p: order.index(p[0]))
-    return ([cols[j] for j in keep], [[r[j] for j in keep] for r in rows], hoisted)
 
 
 # --------------------------------------------------------------------------
@@ -191,7 +148,7 @@ def _font(lab):
 
 def _plan(c, cols, rows, W, f, desc_lines, tight=False):
     """Layout at font f in width W, or None when the columns cannot fit."""
-    pad = max(1.4, f * 0.3)
+    pad = max(1.2, f * 0.24)
     hs = max(min(f, 5.5), min(7.0, f - 0.5))
     # tight: long requests trade row air for type size
     lh, vpad = (f * 1.06, f * 0.07) if tight else (f * 1.14, max(0.8, f * 0.2))
@@ -201,7 +158,7 @@ def _plan(c, cols, rows, W, f, desc_lines, tight=False):
         body = max([SW(str(r[j]), _font(lab), f) for r in rows] + [0]) + 2 * pad
         if lab in WRAP_MAX:
             wraps.append(j)
-            widths.append([head, body])                # [min, desired]
+            widths.append([head, max(head, body)])     # [min, desired]; never under its heading
         else:
             widths.append(max(head, body))
     fixed = sum(wd for j, wd in enumerate(widths) if j not in wraps)
@@ -237,8 +194,10 @@ def _plan(c, cols, rows, W, f, desc_lines, tight=False):
         for j in wraps:
             lab = cols[j][0]
             ml = desc_lines if lab == "Description" else WRAP_MAX[lab]
-            lines = P._wrap_lines(c, r[j], _font(lab), f, widths[j] - 2 * pad, ml,
+            lines = P._wrap_lines(c, r[j], _font(lab), f, widths[j] - 2 * pad, 99,
                                   break_words=True)
+            if len(lines) > ml:
+                return None                            # would cut text: try a smaller font
             line_cells[j] = lines
             n = max(n, len(lines))
         cells.append(line_cells)
@@ -251,14 +210,14 @@ def _plan(c, cols, rows, W, f, desc_lines, tight=False):
 
 
 def _fit_table(c, cols, rows, W, H):
-    """Largest font whose table fits H; descriptions drop to one line only when
-    two lines cannot fit at the floor. None if nothing fits."""
-    # airy rows first; then tight rows; a description gives up its 2nd line
-    # only once 2-line rows cannot fit even at the 5.5 pt floor
-    for tight, desc_lines, floor in ((False, 2, 6.5), (True, 2, 5.5), (True, 1, 2.5)):
+    """Largest font whose table fits H with nothing cut: a description wraps to
+    up to 4 lines and the type shrinks before any text is dropped. None if
+    nothing fits (pr_pdf then falls back to the uniform shrink)."""
+    # airy rows first; tight rows (type size over row air) once those get small
+    for tight, floor in ((False, 6.5), (True, 2.5)):
         f = 9.0
         while f >= floor:
-            lay = _plan(c, cols, rows, W, f, desc_lines, tight)
+            lay = _plan(c, cols, rows, W, f, 4, tight)
             if lay and lay["total"] <= H:
                 # spend the leftover height as row air, so the page ends full
                 lay["extra"] = min((H - lay["total"]) / max(1, len(rows)), f * 0.35)
@@ -299,8 +258,8 @@ def _draw_table(c, x0, y, cols, rows, lay):
                     c.drawString(xx + pad, first - k * lh, ln)
             else:
                 # numbers shrink, never clip (a cut number is a wrong number)
-                s, txt = P._fit(r[j], "Helvetica", f, wd - 2 * pad, 3.0)
-                c.setFont("Helvetica", s)
+                s, txt = P._fit(r[j], _font(lab), f, wd - 2 * pad, 3.0)
+                c.setFont(_font(lab), s)
                 if al == "r":
                     c.drawRightString(xx + wd - pad, first, txt)
                 else:
@@ -586,10 +545,8 @@ def _body(c, w, h, bundle, money, probe):
                        form_code=C.FORM_CODES["capex"] if pr.get("expenditure_kind") == "capex"
                        else C.FORM_CODES["pr"], compact=True, status=pr.get("status") or "")
     cols, rows = _form_rows(bundle, money)
-    cols, rows, hoisted = _slim(cols, rows)
-    base = P.pr_meta_pairs(pr)
-    pairs = base[:-2] + hoisted + base[-2:]
-    y = _meta(c, y + 0.1 * cm, W, pairs, {"REQUEST FOR", "Reason"})
+    # every column of the paper form, even when blank: staff fill / check them
+    y = _meta(c, y + 0.1 * cm, W, P.pr_meta_pairs(pr), {"REQUEST FOR", "Reason"})
     bottom = FOOT + 0.15 * cm
     blocks, notes = _blocks(pr, steps), _notes(steps)
 
