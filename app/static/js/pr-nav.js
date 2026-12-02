@@ -22,20 +22,30 @@
   }
   var SEL = "a[href],[data-lv-href],[data-href],tr[onclick]";
 
+  function save(to, ids) {
+    try {
+      if (ids && ids.length > 1) sessionStorage.setItem(KEY, JSON.stringify({ to: to, ids: ids }));
+      else sessionStorage.removeItem(KEY);
+    } catch (err) { /* private mode: the server fallback still works */ }
+  }
   function remember(e) {
     if (e.type === "keydown" && e.key !== "Enter") return;
     var hit = e.target.closest && e.target.closest(SEL);
-    if (!hit || !idOf(hit) || hit.closest("[data-pr-nav]")) return;
-    // The list it sits in: its own table, else every request link on the page.
-    var scope = hit.closest("table") || document, ids = [];
+    var to = hit && idOf(hit);
+    if (!to || hit.closest("[data-pr-nav]")) return;
+    // The page's own content only: the bell, search and menus are not a list
+    // (Next then means "next waiting for me").
+    var main = document.querySelector("main.content");
+    if (!main || !main.contains(hit)) { save(to, null); return; }
+    // The list it sits in: its own table, its own board column, else the page.
+    // (A board keeps its original table hidden: scoping to the column skips it.)
+    var scope = hit.closest("table") || hit.closest(".lv-col") || main, ids = [];
     scope.querySelectorAll(SEL).forEach(function (n) {
+      if (n.closest("[hidden]") && !hit.closest("[hidden]")) return;
       var id = idOf(n);
       if (id && ids.indexOf(id) < 0) ids.push(id);
     });
-    try {
-      if (ids.length > 1) sessionStorage.setItem(KEY, JSON.stringify(ids.slice(0, 2000)));
-      else sessionStorage.removeItem(KEY);
-    } catch (err) { /* private mode: the server fallback still works */ }
+    save(to, ids.slice(0, 2000));
   }
   // Capture: runs before a row's own onclick navigates away.
   document.addEventListener("click", remember, true);
@@ -44,8 +54,21 @@
   var nav = document.querySelector("[data-pr-nav]");
   if (!nav) return;
   nav.setAttribute("aria-label", t("proc.nav.label", "Move between requests"));
-  var cur = +nav.getAttribute("data-pr-nav"), ids = [];
-  try { ids = JSON.parse(sessionStorage.getItem(KEY) || "[]") || []; } catch (err) { ids = []; }
+  // The list belongs to the click that opened THIS request, then to this history
+  // entry (reload / Back / Forward keep it). A request reached any other way —
+  // a push notification, a typed link — finds no list and falls back to the server.
+  var cur = +nav.getAttribute("data-pr-nav"), st = history.state, ids = (st && st.prnav) || null;
+  if (!ids) {
+    try {
+      var saved = JSON.parse(sessionStorage.getItem(KEY) || "null");
+      sessionStorage.removeItem(KEY);
+      if (saved && saved.to === cur && Array.isArray(saved.ids)) {
+        ids = saved.ids;
+        history.replaceState(Object.assign({}, st && typeof st === "object" ? st : {}, { prnav: ids }), "");
+      }
+    } catch (err) { /* storage blocked: no list */ }
+  }
+  ids = ids || [];
   var i = ids.indexOf(cur), url = function (id) { return nav.getAttribute("data-pr-url").replace(/0$/, id); };
   var prev = nav.querySelector("[data-pr-prev]"), next = nav.querySelector("[data-pr-next]"),
       pos = nav.querySelector("[data-pr-pos]");
@@ -64,6 +87,8 @@
     var a = e.target.closest("a[href]");
     if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
+    var m = RX.exec(a.getAttribute("href"));
+    if (m) save(+m[1], ids);     // the next request keeps the same list
     location.replace(a.href);
   });
 })();

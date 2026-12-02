@@ -949,8 +949,15 @@
 <!-- Pricing gate: Purchasing enters the commercial value -->
 {% if needs_pricing %}
 <div class="panel accent mt-4">
+  {#- reprice: already priced, back on Purchasing's rung (e.g. sent back by
+      the CFO for prices) — the same form, filled with the current figures. -#}
+  {% if reprice %}
+  <div class="panel-head"><h3>🔎 <span data-i18n="proc.reprice_gate">Purchasing — change pricing</span></h3>
+    <span class="muted" style="font-size:12px" data-i18n="proc.reprice_hint">This request is back with Purchasing. The current prices are filled in: change what is needed (prices, previous price, supplier, terms) and press Save pricing, then sign. Signatures that the change affects are collected again.</span></div>
+  {% else %}
   <div class="panel-head"><h3>🔎 <span data-i18n="proc.pricing_gate">Purchasing — enter pricing</span></h3>
     <span class="muted" style="font-size:12px" data-i18n="proc.pricing_gate_hint">This request carries no commercial value yet. Enter the unit prices — the value-based Finance / CFO / CEO approvals are added automatically from the total.</span></div>
+  {% endif %}
   <div class="panel-pad">
     {# Local-market research controls: pick the buyer's area + radius (0-30 km);
        the 🔎 buttons research suppliers near that area FIRST, then national. #}

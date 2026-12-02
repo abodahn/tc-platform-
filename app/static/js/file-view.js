@@ -127,42 +127,187 @@
           pagesEl.appendChild(slot);
           slots.push(slot);
         }
+        zoomer(pagesEl, slots, function () { return io; }, draw);
         function draw(slot) {
           if (slot.getAttribute("data-drawn")) return;
           slot.setAttribute("data-drawn", "1");
+          // A zoom redraws a page that is already showing: render the sharper copy
+          // off-screen and swap it in, so the page never flashes blank. A newer
+          // draw (another zoom step) cancels this one.
+          var gen = slot._gen = (slot._gen || 0) + 1, canvas = null;
+          if (slot._task) { try { slot._task.cancel(); } catch (e) { /* already done */ } }
           doc.getPage(+slot.getAttribute("data-page")).then(function (page) {
+            if (gen !== slot._gen) return;
             var base = page.getViewport({ scale: 1 });
-            var vp = page.getViewport({ scale: (slot.clientWidth / base.width) * dpr });
-            var canvas = document.createElement("canvas");
+            // iOS refuses a canvas over ~16.7M pixels and runs out of canvas memory
+            // well before that across pages: past ~6M pixels a zoomed page is drawn
+            // at that size and stretched (slightly soft at the highest zoom).
+            var cap = Math.min(4096 / base.width, 4096 / base.height, Math.sqrt(6e6 / (base.width * base.height)));
+            var vp = page.getViewport({ scale: Math.min((slot.clientWidth / base.width) * dpr, cap) });
+            canvas = document.createElement("canvas");
             canvas.width = Math.floor(vp.width);
             canvas.height = Math.floor(vp.height);
             canvas.setAttribute("role", "img");
             canvas.setAttribute("aria-label", pageWord + " " + slot.getAttribute("data-page") + " / " + doc.numPages);
             slot.style.aspectRatio = base.width + " / " + base.height;
-            slot.insertBefore(canvas, slot.firstChild);
-            return page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+            var task = slot._task = page.render({ canvasContext: canvas.getContext("2d"), viewport: vp });
+            return task.promise.then(function () {
+              if (gen !== slot._gen) { free(canvas); return; }
+              slot._task = null;
+              var old = slot.querySelector("canvas");
+              if (old) { slot.replaceChild(canvas, old); free(old); }
+              else slot.insertBefore(canvas, slot.firstChild);
+            });
           }).catch(function () {
-            // e.g. iOS out of canvas memory: drop the half-made canvas and let the
-            // observer try again when the page scrolls back into view (3 tries).
-            var c = slot.querySelector("canvas");
-            if (c) c.remove();
+            free(canvas);
+            if (gen !== slot._gen) return;   // cancelled by a newer zoom: not a failure
+            // e.g. iOS out of canvas memory: try again a little later (memory is
+            // given back in between) while the page is in view, 3 tries; any
+            // later zoom tries again too. A copy already showing stays.
+            slot._task = null;
             slot.removeAttribute("data-drawn");
             var tries = +(slot.getAttribute("data-tries") || 0) + 1;
             slot.setAttribute("data-tries", tries);
-            if (io && tries < 3) io.observe(slot);
+            if (io && tries < 3) setTimeout(function () { io.observe(slot); }, 1000 * tries);
           });
         }
+        // A dropped canvas keeps its bitmap until it is collected — iOS counts it
+        // against the page's canvas memory. Zero it to hand the memory back now.
+        function free(c) { if (c) c.width = c.height = 0; }
         var io = null;
         if ("IntersectionObserver" in window) {
           io = new IntersectionObserver(function (entries) {
             entries.forEach(function (e) { if (e.isIntersecting) { io.unobserve(e.target); draw(e.target); } });
           }, { rootMargin: "800px 0px" });
           slots.forEach(function (s) { io.observe(s); });
+          // Zoomed in, every page is a big canvas: free the ones far off screen
+          // (redrawn when they come back) so a long file cannot exhaust a phone.
+          var far = new IntersectionObserver(function (entries) {
+            entries.forEach(function (e) {
+              var s = e.target, c = s.querySelector("canvas");
+              // Only past fit width: at 100% pages stay drawn, so Ctrl+P prints them all.
+              if (e.isIntersecting || !c || s.clientWidth <= Math.min(pagesEl.clientWidth, 900) + 1) return;
+              s._gen = (s._gen || 0) + 1;
+              if (s._task) { try { s._task.cancel(); } catch (x) { /* done */ } s._task = null; }
+              free(c);
+              c.remove();
+              s.removeAttribute("data-drawn");
+              io.observe(s);
+            });
+          }, { rootMargin: "2400px 0px" });
+          slots.forEach(function (s) { far.observe(s); });
         } else {
           slots.forEach(draw);
         }
       });
     });
+  }
+
+  /* ---- PDF zoom: - / % / + / Fit width, two-finger pinch on the pages (the
+     file zooms, not the page around it) and Ctrl/trackpad-pinch + wheel on a
+     computer. Zoom is relative to "fit width"; the point under the fingers (or
+     the middle of the view, for the buttons) stays put. Pages are re-drawn sharp
+     once the zoom settles. ---- */
+  function zoomer(pages, slots, getIo, draw) {
+    var bar = box.querySelector(".fv-zoom");
+    if (!bar) return;
+    var val = bar.querySelector(".fv-z-val"), fit = bar.querySelector('[data-fv-zoom="fit"]');
+    var btnIn = bar.querySelector('[data-fv-zoom="in"]'), btnOut = bar.querySelector('[data-fv-zoom="out"]');
+    var STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4], MIN = 0.5, MAX = 4;
+    var z = 1, timer = 0, pinch = null, raf = 0, lastFit = 0;
+    function fitW() { return Math.min(pages.clientWidth, 900); }
+    function clamp(v) { return Math.min(MAX, Math.max(MIN, v)); }
+    function width() { return Math.round(fitW() * z); }
+    function show() {
+      val.textContent = Math.round(z * 100) + "%";
+      fit.setAttribute("aria-pressed", Math.abs(z - 1) < 0.005 ? "true" : "false");
+      btnOut.disabled = z <= MIN + 0.001;
+      btnIn.disabled = z >= MAX - 0.001;
+    }
+    // ax/ay: the screen point that must stay under the finger / cursor.
+    function set(nz, ax, ay) {
+      nz = clamp(nz);
+      var r = pages.getBoundingClientRect();
+      if (ax == null) {
+        ax = r.left + pages.clientWidth / 2;
+        ay = (Math.max(r.top, 0) + Math.min(r.bottom, window.innerHeight)) / 2;
+      }
+      var oldW = width(), x = pages.scrollLeft + ax - r.left, y = ay - r.top;
+      z = nz;
+      var k = width() / oldW;
+      pages.style.setProperty("--fv-w", width() + "px");
+      pages.scrollLeft = x * k - (ax - r.left);
+      window.scrollBy(0, pages.getBoundingClientRect().top + y * k - ay);
+      show();
+    }
+    function settle() {   // re-draw at the new size once the zoom stops moving
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        var io = getIo();
+        slots.forEach(function (s) {
+          // drawn pages, and pages that gave up drawing (a zoom is a fresh try)
+          if (!s.getAttribute("data-drawn") && !s.getAttribute("data-tries")) return;
+          s.removeAttribute("data-drawn");
+          s.removeAttribute("data-tries");
+          if (io) io.observe(s); else draw(s);
+        });
+      }, 250);
+    }
+    bar.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-fv-zoom]");
+      if (!b || b.disabled) return;
+      var how = b.getAttribute("data-fv-zoom");
+      var nz = how === "fit" ? 1
+        : how === "in" ? (STEPS.filter(function (s) { return s > z + 0.01; })[0] || MAX)
+        : (STEPS.filter(function (s) { return s < z - 0.01; }).pop() || MIN);
+      set(nz);
+      settle();
+    });
+    function dist(t) { return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1; }
+    pages.addEventListener("touchstart", function (e) {
+      if (e.touches.length === 2) pinch = { d: dist(e.touches), z: z };
+    }, { passive: true });
+    pages.addEventListener("touchmove", function (e) {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      var t = e.touches, nz = pinch.z * dist(t) / pinch.d;
+      var mx = (t[0].clientX + t[1].clientX) / 2, my = (t[0].clientY + t[1].clientY) / 2;
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(function () { set(nz, mx, my); });
+    }, { passive: false });
+    function endPinch(e) { if (pinch && (!e.touches || e.touches.length < 2)) { pinch = null; settle(); } }
+    pages.addEventListener("touchend", endPinch);
+    pages.addEventListener("touchcancel", endPinch);
+    // Safari's own zoom gesture (its proprietary events), on the pages only. On a
+    // Mac trackpad it is the pinch itself, so it zooms the file; on an iPhone the
+    // touch handlers above already do (`pinch` is set first), so it is ignored.
+    var gz = 1;
+    pages.addEventListener("gesturestart", function (e) { e.preventDefault(); gz = z; });
+    pages.addEventListener("gesturechange", function (e) {
+      e.preventDefault();
+      if (!pinch && e.scale) set(gz * e.scale, e.clientX, e.clientY);
+    });
+    pages.addEventListener("gestureend", function (e) { e.preventDefault(); if (!pinch) settle(); });
+    pages.addEventListener("wheel", function (e) {
+      if (!e.ctrlKey) return;              // a trackpad pinch arrives as Ctrl + wheel
+      e.preventDefault();
+      set(z * Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.002)), e.clientX, e.clientY);
+      settle();
+    }, { passive: false });
+    // The column changed width (phone turned, a scrollbar appeared once the
+    // pages were laid out): keep the same zoom of the new width.
+    function refit() {
+      if (fitW() === lastFit) return;
+      lastFit = fitW();
+      pages.style.setProperty("--fv-w", width() + "px");
+      settle();
+    }
+    if ("ResizeObserver" in window) new ResizeObserver(refit).observe(pages);
+    else window.addEventListener("resize", refit);
+    lastFit = fitW();
+    pages.style.setProperty("--fv-w", width() + "px");
+    show();
+    bar.hidden = false;
   }
 
   loadScript(PDFJS + "pdf.min.js").then(function () {

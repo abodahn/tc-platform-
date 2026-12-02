@@ -40,7 +40,20 @@
   <div class="fv-pdf" id="fvPdf" data-src="{{ fv.raw_url }}">
     <span id="fvPageLbl" hidden data-i18n="fv.page">Page</span>
     <p class="fv-status" role="status"><span class="fv-spin" aria-hidden="true"></span><span data-i18n="fv.loading">Opening the file…</span></p>
-    <div class="fv-pages"></div>
+    {#- Zoom (file-view.js): shown once pdf.js has drawn the pages; the browser's
+        own viewer in the fallback frame has its own. Pinch on the pages zooms the
+        file only, not the page around it. -#}
+    <div class="fv-zoom" role="group" aria-labelledby="fvZoomLbl" hidden>
+      <span id="fvZoomLbl" class="sr-only" data-i18n="fv.zoom_label">Zoom</span>
+      <button type="button" class="btn btn-ghost btn-sm fv-z-btn" data-fv-zoom="out">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg><span class="sr-only" data-i18n="fv.zoom_out">Zoom out</span></button>
+      <output class="fv-z-val" aria-live="polite">100%</output>
+      <button type="button" class="btn btn-ghost btn-sm fv-z-btn" data-fv-zoom="in">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sr-only" data-i18n="fv.zoom_in">Zoom in</span></button>
+      <button type="button" class="btn btn-ghost btn-sm" data-fv-zoom="fit" aria-pressed="true">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg><span data-i18n="fv.fit">Fit width</span></button>
+    </div>
+    <div class="fv-pages" dir="ltr"></div>
     <div class="fv-fallback" hidden>
       <p class="fv-note" data-i18n="fv.pdf_fallback">The page-by-page preview couldn't load. Showing the browser's own viewer instead; if it stays blank, use Download.</p>
       <iframe class="fv-frame" title="{{ fv.filename }}" data-src="{{ fv.raw_url }}"></iframe>

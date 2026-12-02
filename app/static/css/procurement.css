@@ -1160,3 +1160,5 @@ table.atr .atr-row.is-warn td.atr-step{color:var(--warn)}
 [dir=rtl] .content.proc .pr-nav-prev .ico{transform:rotate(-90deg)}
 [dir=rtl] .content.proc .pr-nav-next .ico{transform:rotate(90deg)}
 @media (max-width:640px){.content.proc .pr-nav .btn{min-height:44px;flex:1;justify-content:center}}
+
+@media print{.content.proc .pr-nav{display:none}}
