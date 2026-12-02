@@ -129,6 +129,11 @@ def index():
     except Exception:
         pass
     queue = svc.my_queue(user)
+    # What is stuck on me first (owner 2026-12-02): urgent before normal, then the
+    # longest on my desk. Only this page's order; my_queue stays newest-first.
+    _rank = {"top_urgent": 0, "urgent": 1}
+    queue.sort(key=lambda p: (_rank.get(p.get("priority") or "normal", 2),
+                              -(p.get("_age_hours") or 0)))
     svc.mark_quote_wait(queue)   # 'Waiting for Purchasing (quotes)' badges (stamp-based, cheap)
     recent = svc.list_prs(limit=12, requester=(None if svc.sees_all_prs(user) else user["username"]))
     return render_template(
