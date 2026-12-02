@@ -135,6 +135,12 @@ def run():
             cut = [c for c in codes if c not in flat]
             chk("   every verification code is printed WHOLE", not cut, cut[:3])
             chk("   no raw role key in a signature box", "warehouse_manager" not in text)
+            # the paper form's every column, even blank ones (staff fill them in)
+            heads = [lab.replace(" ", "") for _, lab, _ in P._PR_COLS]
+            lost = [h for h in heads if h not in flat]
+            chk("   every column of the paper form is printed", not lost, lost)
+            if len(b["items"]) < 100:   # 120 lines is the uniform-shrink fallback (old form)
+                chk("   no cell text cut short with an ellipsis", "…" not in text)
 
         print("\n2. line items print at a readable size (the old form shrank 27 lines to ~2.6 pt)")
         from reportlab.lib.pagesizes import A4, landscape
@@ -150,7 +156,8 @@ def run():
         for label, b, least in (("4 lines / 6 signers", bundle(4, 6), 8.0),
                                 ("8 lines / 8 signers", bundle(8, 8), 8.0),
                                 ("27 lines / 11 signers (PR 71's shape)", bundle(27, 11), 7.0),
-                                ("40 lines, long Arabic text", bundle(40, 8, True, True), 5.5)):
+                                # ~240-char descriptions on all 40 lines: every word printed, so the type is small
+                                ("40 lines, long Arabic text", bundle(40, 8, True, True), 3.5)):
             f = font(b)
             chk("%-40s -> %s pt (want >= %s)" % (label, f, least), f is not None and f >= least)
             chk("   not shrunk as a whole page", shrink(P.pr_pdf(b)) == 1.0)
