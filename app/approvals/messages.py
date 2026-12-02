@@ -634,6 +634,10 @@ MESSAGES = {
         "ar": "لا توجد موافقات متأخرة.",
         "tr": "Geciken onay yok.",
     },
+    "No other request is waiting for your signature.": {
+        "ar": "مفيش طلب تاني مستني توقيعك.",
+        "tr": "İmzanızı bekleyen başka talep yok.",
+    },
     "Nothing to add.": {
         "ar": "لا يوجد ما يُضاف.",
         "tr": "Eklenecek bir şey yok.",

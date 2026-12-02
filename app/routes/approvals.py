@@ -1454,6 +1454,23 @@ def preview(pr_id):
                            waiting=svc.waiting_on([pr]).get(pr["id"]), stage_labels=C.STAGE_LABELS)
 
 
+@bp.route("/pr/<int:pr_id>/next")
+@login_required
+@permission_required("proc_view")
+def pr_next(pr_id):
+    """Next request waiting for this user's signature after pr_id — the request
+    page's Next button when it was not opened from a list (bell, email, link).
+    The queue is newest first (id DESC), so "next" is the next older one; past
+    the oldest it wraps to the newest. pr_id need not be in the queue any more:
+    it usually just left it, because this user signed it."""
+    ids = [p["id"] for p in svc.my_queue(_u()) if p["id"] != pr_id]
+    nxt = next((i for i in ids if i < pr_id), ids[0] if ids else None)
+    if nxt is None:
+        flash("No other request is waiting for your signature.", "info")
+        return redirect(url_for("approvals.index"))
+    return redirect(url_for("approvals.detail", pr_id=nxt))
+
+
 @bp.route("/pr/<int:pr_id>")
 @login_required
 @permission_required("proc_view")

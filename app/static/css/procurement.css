@@ -1148,3 +1148,15 @@ table.atr .atr-row.is-warn td.atr-step{color:var(--warn)}
   table.atr .atr-detail{grid-area:detail;font-size:13px;margin-top:2px}
   table.atr tr:hover td{background:none}
 }
+
+/* Previous / Next on the request page (static/js/pr-nav.js). Its own row above
+   the heading, end-aligned, so the buttons sit in the same spot on every request. */
+.content.proc .pr-nav{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:0 0 8px}
+.content.proc .pr-nav[hidden],.content.proc .pr-nav [hidden]{display:none}
+.content.proc .pr-nav .btn{min-height:40px;gap:4px}
+.content.proc .pr-nav-pos{font-size:13px;font-variant-numeric:tabular-nums;min-width:5ch;text-align:center}
+.content.proc .pr-nav-prev .ico{transform:rotate(90deg)}
+.content.proc .pr-nav-next .ico{transform:rotate(-90deg)}
+[dir=rtl] .content.proc .pr-nav-prev .ico{transform:rotate(-90deg)}
+[dir=rtl] .content.proc .pr-nav-next .ico{transform:rotate(90deg)}
+@media (max-width:640px){.content.proc .pr-nav .btn{min-height:44px;flex:1;justify-content:center}}
