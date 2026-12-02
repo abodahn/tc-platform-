@@ -1585,8 +1585,14 @@ def detail(pr_id):
     # requester's render context at all.
     item_costs = (svc.item_costs([it.get("item_id") for it in bundle["items"]])
                   if can_purchasing else {})
-    # Purchasing can enter pricing while the PR is still being decided.
-    needs_pricing = (can_purchasing and not is_priced
+    # Purchasing can enter pricing while the PR is still being decided — and
+    # change it whenever the request sits on Purchasing's own rung again: a
+    # signer above who sends it back "for prices" lands it there already priced,
+    # and the form used to stay shut, leaving Purchasing nothing to edit.
+    # price_pr() re-collects every signature the changed terms touch.
+    reprice = (is_priced and pr["status"] == "pending"
+               and C.PRICING_GATE_STAGE in current_stages)
+    needs_pricing = (can_purchasing and (not is_priced or reprice)
                      and pr["status"] in ("draft", "rejected", "pending"))
     # Requesters don't see commercial figures until Purchasing has priced the PR.
     money = svc.money_view(user, pr, bundle["steps"])
@@ -1680,7 +1686,8 @@ def detail(pr_id):
                            # is offered the advance-authorisation control.
                            can_advance=any(svc.can_act(user, s)
                                            for s in ("finance", "cfo", "ceo")),
-                           needs_pricing=needs_pricing, show_commercial=show_commercial,
+                           needs_pricing=needs_pricing, reprice=reprice,
+                           show_commercial=show_commercial,
                            money=money, money_full=(money == "full"),
                            # The warehouse rung may correct quantities, but only
                            # while the request is still worth nothing — after
