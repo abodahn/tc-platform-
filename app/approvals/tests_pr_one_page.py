@@ -136,20 +136,30 @@ def run():
             chk("   every verification code is printed WHOLE", not cut, cut[:3])
             chk("   no raw role key in a signature box", "warehouse_manager" not in text)
 
-        print("\n2. an ordinary request is printed at full size, not shrunk")
-        sc = shrink(P.pr_pdf(bundle(4, 6)))
-        chk("4 lines / 6 signers: full size (scale %.3f)" % sc, sc == 1.0)
-        sc = shrink(P.pr_pdf(bundle(8, 8)))
-        chk("8 lines / 8 signers: full size (scale %.3f)" % sc, sc == 1.0)
+        print("\n2. line items print at a readable size (the old form shrank 27 lines to ~2.6 pt)")
+        from reportlab.lib.pagesizes import A4, landscape
+        from reportlab.pdfgen import canvas
+        from app.approvals import pr_print
+
+        def font(b):
+            """Line-item point size pr_print picks; None = fell back to the uniform shrink."""
+            w, h = landscape(A4)
+            probe = P._ar.wrap(canvas.Canvas(io.BytesIO(), pagesize=(w, h)))
+            return pr_print._body(probe, w, h, b, True, True)
+
+        for label, b, least in (("4 lines / 6 signers", bundle(4, 6), 8.0),
+                                ("8 lines / 8 signers", bundle(8, 8), 8.0),
+                                ("27 lines / 11 signers (PR 71's shape)", bundle(27, 11), 7.0),
+                                ("40 lines, long Arabic text", bundle(40, 8, True, True), 5.5)):
+            f = font(b)
+            chk("%-40s -> %s pt (want >= %s)" % (label, f, least), f is not None and f >= least)
+            chk("   not shrunk as a whole page", shrink(P.pr_pdf(b)) == 1.0)
         b = bundle(8, 8)                 # the store classifies every line (whc.*)
         for it in b["items"]:
             it.update(item_class="new_stock", safety_stock=120)
-        sc = shrink(P.pr_pdf(b))
-        chk("8 lines / 8 signers, all classified: full size (scale %.3f)" % sc, sc == 1.0)
-        sc = shrink(P.pr_pdf(bundle(10, 8)))
-        chk("10 lines / 8 signers: at most a light shrink (scale %.3f)" % sc, sc >= 0.9)
+        chk("8 lines, all classified: still >= 8 pt", (font(b) or 0) >= 8.0)
         sc = shrink(P.pr_pdf(bundle(120, 14, True, True)))
-        chk("120 lines / 14 signers: shrunk to fit (scale %.3f)" % sc, 0 < sc < 1.0)
+        chk("120 lines / 14 signers: last resort uniform shrink (scale %.3f)" % sc, 0 < sc < 1.0)
 
     print("\n" + ("RESULT: ALL GREEN" if OK[0] else "RESULT: FAILURES ABOVE"))
     return OK[0]
