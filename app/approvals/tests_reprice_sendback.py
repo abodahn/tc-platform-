@@ -134,6 +134,31 @@ def run():
            (r.status_code, it))
         ok("the total follows", q("SELECT total FROM pr_requests WHERE id=?", (pid,))[0]["total"] == 70)
 
+        print("\n--- a blank previous-price box clears it (every request) ----")
+        r = client(buyer).post(page + "/price", data={
+            "_csrf": "tok", "price_%d" % line: "7", "last_order_price_%d" % line: "",
+            "tax_rate": "0"})
+        it = q("SELECT last_order_price FROM pr_items WHERE id=?", (line,))[0]
+        ok("emptying the box removes the stored previous price",
+           r.status_code == 302 and it["last_order_price"] is None, (r.status_code, it))
+
+        print("\n--- re-pricing does not bring back the quote's discount -----")
+        if not q("SELECT id FROM pr_quotes WHERE pr_id=?", (pid,)):
+            svc.add_quote(pid, {"payment_terms": "30 days", "vendor": "Quote D", "amount": 70},
+                          signer[C.PRICING_GATE_STAGE], filename="q.pdf",
+                          content_type="application/pdf", content_b64="JVBERi0xLjQK")
+        qid = q("SELECT id FROM pr_quotes WHERE pr_id=? ORDER BY id LIMIT 1", (pid,))[0]["id"]
+        c = get_db()
+        c.execute("UPDATE pr_quotes SET is_chosen=0 WHERE pr_id=?", (pid,))
+        c.execute("UPDATE pr_quotes SET is_chosen=1, disc_type='pct', disc_value=10, "
+                  "currency='EGP' WHERE id=?", (qid,))
+        c.commit()
+        c.close()
+        body = client(buyer).get(page).get_data(as_text=True)
+        hd = body.split('name="disc_value" class="dp-val pf-hdisc"')
+        ok("the request-discount box is not re-filled from the chosen quote",
+           len(hd) > 1 and 'value=""' in hd[1][:400], hd[1][:400] if len(hd) > 1 else "no box")
+
         print("\n--- nobody else gets the form --------------------------------")
         body = client("rp_req").get(page).get_data(as_text=True)
         ok("the requester sees no pricing form", 'name="price_%d"' % line not in body)

@@ -3322,7 +3322,9 @@ def price_pr(pr_id, prices, meta, user, ip=None, vendors=None, line_fields=None,
                 return False, "fx_required"
         before = _commercial_terms(conn, pr_id)
         items = conn.execute(
-            "SELECT id, qty, unit_price, vendor FROM pr_items WHERE pr_id=? ORDER BY seq",
+            # the stored last-order price / lead days too: without them a blank box (= clear) never cleared
+            "SELECT id, qty, unit_price, vendor, last_order_price, lead_time_days "
+            "FROM pr_items WHERE pr_id=? ORDER BY seq",
             (pr_id,)).fetchall()
         total = 0.0
         for it in items:
