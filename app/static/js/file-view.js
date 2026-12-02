@@ -40,6 +40,28 @@
     imgBtn.parentNode.classList.toggle("zoomed");
   });
 
+  /* ---- Print: the PDF's own pages at full resolution. Desktop prints it from a
+     hidden same-origin frame; phones can't print a PDF from a frame (blank page on
+     iOS), so they get the file in a new tab, whose own viewer has Print / Share. ---- */
+  var printBtn = document.getElementById("fvPrint");
+  if (printBtn) printBtn.addEventListener("click", function () {
+    var url = printBtn.getAttribute("data-src");
+    if (window.matchMedia("(pointer: coarse)").matches) { window.open(url, "_blank", "noopener"); return; }
+    var old = document.getElementById("fvPrintFrame");
+    if (old) old.remove();
+    var f = document.createElement("iframe");
+    f.id = "fvPrintFrame";
+    f.setAttribute("aria-hidden", "true");
+    f.tabIndex = -1;
+    f.style.cssText = "position:fixed;width:0;height:0;border:0;inset-inline-end:0;bottom:0";
+    f.onload = function () {
+      try { f.contentWindow.focus(); f.contentWindow.print(); }
+      catch (e) { window.open(url, "_blank", "noopener"); }
+    };
+    f.src = url;
+    document.body.appendChild(f);
+  });
+
   /* ---- PDF ---- */
   var box = document.getElementById("fvPdf");
   if (!box) return;

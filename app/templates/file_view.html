@@ -16,6 +16,11 @@
       <span class="fv-meta">{{ fv.size|filesizeformat }}<span class="fv-count" hidden> · <span data-i18n="fv.pages">Pages</span>: <b></b></span></span>
     </div>
     <div class="fv-actions">
+      {% if fv.kind == 'pdf' %}
+      {# prints the PDF itself, not this page with its menu around a screen-resolution copy #}
+      <button type="button" class="btn btn-ghost btn-sm" id="fvPrint" data-src="{{ fv.raw_url }}">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><rect x="6" y="14" width="12" height="7"/><path d="M6 18H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-2"/></svg><span data-i18n="fv.print">Print</span></button>
+      {% endif %}
       {% if fv.kind in ('pdf', 'image') %}
       <a class="btn btn-ghost btn-sm" href="{{ fv.raw_url }}" target="_blank" rel="noopener" data-file-view>
         <svg class="ico"><use href="#i-external"></use></svg><span data-i18n="fv.open">Open with…</span></a>

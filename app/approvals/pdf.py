@@ -674,6 +674,12 @@ def _chosen_lead_time(bundle):
 
 
 def pr_pdf(bundle, money=True):
+    """The PR print. Layout lives in pr_print (adaptive type, one page)."""
+    from app.approvals import pr_print
+    return pr_print.pr_pdf(bundle, money=money)
+
+
+def _pr_pdf_uniform(bundle, money=True):
     """The customer's paper PURCHASE REQUEST form: 21 columns, landscape, ONE page.
 
     One page is a requirement, not a preference: the paper form is a single

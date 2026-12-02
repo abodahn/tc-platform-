@@ -5669,6 +5669,7 @@
   "fv.sheets": "Sheets",
   "fv.open": "Open with…",
   "fv.download": "Download",
+  "fv.print": "Print",
   "fv.zoom": "Tap to zoom",
   "fv.loading": "Opening the file…",
   "fv.pdf_fallback": "The page-by-page preview couldn't load. Showing the browser's own viewer instead; if it stays blank, use Download.",
