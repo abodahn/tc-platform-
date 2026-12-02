@@ -172,6 +172,18 @@
 {% endmacro %}
 
 {% set steps = b.steps %}
+{#- Previous / Next (static/js/pr-nav.js): through the list this request was
+    opened from, in that list's order. Opened from the bell, an email or a link
+    (no list), Next asks the server for the next request waiting for this
+    user's signature. Same spot on every request, so the thumb stays put. -#}
+<nav class="pr-nav" data-pr-nav="{{ pr.id }}" data-pr-url="{{ url_for('approvals.detail', pr_id=0) }}"
+     aria-label="Move between requests">
+  <a class="btn btn-ghost btn-sm pr-nav-prev" data-pr-prev hidden>
+    <svg class="ico" aria-hidden="true"><use href="#i-chevron"></use></svg><span data-i18n="proc.nav.prev">Previous</span></a>
+  <span class="pr-nav-pos muted" data-pr-pos hidden></span>
+  <a class="btn btn-ghost btn-sm pr-nav-next" data-pr-next href="{{ url_for('approvals.pr_next', pr_id=pr.id) }}">
+    <span data-i18n="proc.nav.next_mine">Next waiting for me</span><svg class="ico" aria-hidden="true"><use href="#i-chevron"></use></svg></a>
+</nav>
 <div class="page-head">
   <div>
     <div class="flex gap center wrap" style="margin-bottom:4px">
