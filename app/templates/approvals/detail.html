@@ -1103,7 +1103,8 @@
                    style="display:none;font-size:12px;margin-top:6px;max-width:420px"></div>
             </td>
             <td class="pf-disc-cell" data-pf-line="{{ it.id }}"><span class="pf-lbl" data-i18n="proc.disc.label">Discount</span>
-              {% if it.disc_value %}{{ disc_inputs('disctype_%s'|format(it.id), 'disc_%s'|format(it.id), it.disc_type, it.disc_value, 'pf-disc') }}
+              {#- Re-pricing shows the request's own discount: falling back to the quote's would quietly re-apply one Purchasing removed. -#}
+              {% if it.disc_value or reprice %}{{ disc_inputs('disctype_%s'|format(it.id), 'disc_%s'|format(it.id), it.disc_type, it.disc_value, 'pf-disc') }}
               {% else %}{{ disc_inputs('disctype_%s'|format(it.id), 'disc_%s'|format(it.id),
                                        qline.disc_type if qline else None, qline.disc_value if qline else None, 'pf-disc') }}{% endif %}
               <output class="pf-read pf-off" data-off-for="{{ it.id }}"></output>
@@ -1147,7 +1148,7 @@
           <select name="payment_condition"><option value=""></option>{% for p in payments %}<option value="{{ p }}" {{ 'selected' if pr.payment_condition==p }}>{{ p }}</option>{% endfor %}</select></div>
         {#- On the subtotal AFTER the line discounts, before VAT. -#}
         <div class="field pf-hd"><label data-i18n="proc.disc.total">Total discount</label>
-          {% set hq = chosen_q if (chosen_q and not pr.disc_value) else None %}
+          {% set hq = chosen_q if (chosen_q and not pr.disc_value and not reprice) else None %}
           {{ disc_inputs('disc_type', 'disc_value', pr.disc_type if pr.disc_value else (hq.disc_type if hq else None),
                          pr.disc_value or (hq.disc_value if hq else None), 'pf-hdisc') }}</div>
         {#- Foreign currency: the rate is asked for right here, next to the
