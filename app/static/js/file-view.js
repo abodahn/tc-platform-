@@ -134,7 +134,7 @@
           // A zoom redraws a page that is already showing: render the sharper copy
           // off-screen and swap it in, so the page never flashes blank. A newer
           // draw (another zoom step) cancels this one.
-          var gen = slot._gen = (slot._gen || 0) + 1;
+          var gen = slot._gen = (slot._gen || 0) + 1, canvas = null;
           if (slot._task) { try { slot._task.cancel(); } catch (e) { /* already done */ } }
           doc.getPage(+slot.getAttribute("data-page")).then(function (page) {
             if (gen !== slot._gen) return;
@@ -144,7 +144,7 @@
             // at that size and stretched (slightly soft at the highest zoom).
             var cap = Math.min(4096 / base.width, 4096 / base.height, Math.sqrt(6e6 / (base.width * base.height)));
             var vp = page.getViewport({ scale: Math.min((slot.clientWidth / base.width) * dpr, cap) });
-            var canvas = document.createElement("canvas");
+            canvas = document.createElement("canvas");
             canvas.width = Math.floor(vp.width);
             canvas.height = Math.floor(vp.height);
             canvas.setAttribute("role", "img");
@@ -152,22 +152,28 @@
             slot.style.aspectRatio = base.width + " / " + base.height;
             var task = slot._task = page.render({ canvasContext: canvas.getContext("2d"), viewport: vp });
             return task.promise.then(function () {
-              if (gen !== slot._gen) return;
+              if (gen !== slot._gen) { free(canvas); return; }
               slot._task = null;
               var old = slot.querySelector("canvas");
-              if (old) slot.replaceChild(canvas, old); else slot.insertBefore(canvas, slot.firstChild);
+              if (old) { slot.replaceChild(canvas, old); free(old); }
+              else slot.insertBefore(canvas, slot.firstChild);
             });
           }).catch(function () {
+            free(canvas);
             if (gen !== slot._gen) return;   // cancelled by a newer zoom: not a failure
-            // e.g. iOS out of canvas memory: let the observer try again when the
-            // page scrolls back into view (3 tries). A copy already showing stays.
+            // e.g. iOS out of canvas memory: try again a little later (memory is
+            // given back in between) while the page is in view, 3 tries; any
+            // later zoom tries again too. A copy already showing stays.
             slot._task = null;
             slot.removeAttribute("data-drawn");
             var tries = +(slot.getAttribute("data-tries") || 0) + 1;
             slot.setAttribute("data-tries", tries);
-            if (io && tries < 3) io.observe(slot);
+            if (io && tries < 3) setTimeout(function () { io.observe(slot); }, 1000 * tries);
           });
         }
+        // A dropped canvas keeps its bitmap until it is collected — iOS counts it
+        // against the page's canvas memory. Zero it to hand the memory back now.
+        function free(c) { if (c) c.width = c.height = 0; }
         var io = null;
         if ("IntersectionObserver" in window) {
           io = new IntersectionObserver(function (entries) {
@@ -179,9 +185,11 @@
           var far = new IntersectionObserver(function (entries) {
             entries.forEach(function (e) {
               var s = e.target, c = s.querySelector("canvas");
-              if (e.isIntersecting || !c || c.width * c.height < 2e6) return;
+              // Only past fit width: at 100% pages stay drawn, so Ctrl+P prints them all.
+              if (e.isIntersecting || !c || s.clientWidth <= Math.min(pagesEl.clientWidth, 900) + 1) return;
               s._gen = (s._gen || 0) + 1;
               if (s._task) { try { s._task.cancel(); } catch (x) { /* done */ } s._task = null; }
+              free(c);
               c.remove();
               s.removeAttribute("data-drawn");
               io.observe(s);
@@ -237,7 +245,8 @@
       timer = setTimeout(function () {
         var io = getIo();
         slots.forEach(function (s) {
-          if (!s.getAttribute("data-drawn")) return;
+          // drawn pages, and pages that gave up drawing (a zoom is a fresh try)
+          if (!s.getAttribute("data-drawn") && !s.getAttribute("data-tries")) return;
           s.removeAttribute("data-drawn");
           s.removeAttribute("data-tries");
           if (io) io.observe(s); else draw(s);
@@ -269,8 +278,16 @@
     function endPinch(e) { if (pinch && (!e.touches || e.touches.length < 2)) { pinch = null; settle(); } }
     pages.addEventListener("touchend", endPinch);
     pages.addEventListener("touchcancel", endPinch);
-    // iOS Safari's own page-zoom gesture (its proprietary events), on the pages only.
-    pages.addEventListener("gesturestart", function (e) { e.preventDefault(); });
+    // Safari's own zoom gesture (its proprietary events), on the pages only. On a
+    // Mac trackpad it is the pinch itself, so it zooms the file; on an iPhone the
+    // touch handlers above already do (`pinch` is set first), so it is ignored.
+    var gz = 1;
+    pages.addEventListener("gesturestart", function (e) { e.preventDefault(); gz = z; });
+    pages.addEventListener("gesturechange", function (e) {
+      e.preventDefault();
+      if (!pinch && e.scale) set(gz * e.scale, e.clientX, e.clientY);
+    });
+    pages.addEventListener("gestureend", function (e) { e.preventDefault(); if (!pinch) settle(); });
     pages.addEventListener("wheel", function (e) {
       if (!e.ctrlKey) return;              // a trackpad pinch arrives as Ctrl + wheel
       e.preventDefault();
