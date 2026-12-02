@@ -845,17 +845,28 @@ def money_view(user, pr=None, steps=None, _deleg=None, _roles=None):
         finally:
             conn.close()
     username = user.get("username")
-    if user_has_permission(user, "proc_approve"):
+    # The Item control rung is signed by ASSIGNMENT, without proc_approve
+    # (item_control.can_sign), so its controller counts as a signer of THIS
+    # request here too — they saw no prices at all (owner, 2026-12-02).
+    may_approve = user_has_permission(user, "proc_approve")
+    signs = [s for s in steps
+             if may_approve or _pr_field(s, "stage") == C.ITEM_CONTROL_STAGE]
+    if signs:
         if _roles is None:
             _roles = stage_roles_map()
         if _deleg is None:
             _deleg = active_delegator_roles(username)
+        me = str(username or "").lower()
         if any(_pr_field(step, "approver_user") == username
+               # the controller assigned to this request's Item control rung keeps
+               # seeing its prices once Purchasing enters them, whoever signed it
+               or (_pr_field(step, "stage") == C.ITEM_CONTROL_STAGE and me
+                   and str(_pr_field(step, "assignee") or "").lower() == me)
                or (_pr_field(step, "status") == "pending"
                    and _pr_field(step, "seq") == _pr_field(pr, "current_seq")
                    and _pr_field(pr, "status") == "pending"
                    and can_act_step(user, step, _deleg=_deleg, _roles=_roles))
-               for step in steps):
+               for step in signs):
             return "full"
     if _pr_field(pr, "requester") == username:
         return "own"
@@ -1825,6 +1836,11 @@ def my_queue(user, own_only=False):
             pr = dict(pr)
             pr["_stage"] = mine["stage"]
             pr["_stage_label"] = stage_label(mine["stage"])
+            # how long it has sat on this desk — the same clock and SLA as get_pr()
+            hrs = _age_hours(mine["activated_at"] or pr.get("submitted_at"))
+            pr["_age_hours"] = hrs
+            pr["_overdue"] = hrs is not None and hrs > C.SLA_HOURS_PER_STAGE
+            pr["_due_soon"] = hrs is not None and not pr["_overdue"] and hrs > C.SLA_WARN_HOURS
             out.append(pr)
     return out
 

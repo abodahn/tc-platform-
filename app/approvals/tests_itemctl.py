@@ -254,6 +254,19 @@ with app.app_context():
        s2.count("item_control") == 1 and s2.index("item_control") == s2.index("warehouse") + 1
        and s2.index("item_control") < s2.index("warehouse_manager"))
 
+    print("\n--- the controller sees the prices (owner 2026-12-02) -------------------")
+    # Signed by assignment, without proc_approve: money_view used to show them none.
+    def mv(u, pid):
+        return svc.money_view(u, dict(conn.execute("SELECT * FROM pr_requests WHERE id=?",
+                                                   (pid,)).fetchone()), steps(pid))
+    ok("priced request: its assigned controller has the money view", mv(ctl_m, pp) == "full")
+    ok("...and on the request they already signed", mv(ctl_m, pm) == "full")
+    ok("an unrelated user still has none", mv(other, pp) == "")
+    ok("another group's controller has none", mv(ctl_s, pp) == "")
+    page = client(ctl_m).get("/procurement/pr/%d" % pp).get_data(as_text=True)
+    ok("the request page shows the controller the unit price",
+       'data-i18n="proc.unit_price"' in page and "900,000" in page)
+
     print("\n--- controller without proc_view (chemicals) ---------------------------")
     IC.save("chemicals_stones", "ic.ctl_c", "", True, padmin)
     pc = raise_pr(req, "Chemical and Stones", "dye")
