@@ -1162,3 +1162,27 @@ table.atr .atr-row.is-warn td.atr-step{color:var(--warn)}
 @media (max-width:640px){.content.proc .pr-nav .btn{min-height:44px;flex:1;justify-content:center}}
 
 @media print{.content.proc .pr-nav{display:none}}
+
+/* Procurement home (owner 2026-12-02): "Waiting for my approval" leads the page,
+   full width; the request's number + purpose are the link (no Review button);
+   "On my desk" shows how long each one has waited, coloured by the stage SLA. */
+.content.proc .q-head{margin:0;font-size:17px;font-weight:700;display:flex;align-items:center;gap:8px}
+.content.proc .q-count{min-width:26px;height:26px;padding:0 8px;border-radius:999px;display:inline-grid;place-items:center;
+  font-size:13px;font-variant-numeric:tabular-nums;background:var(--tc-red);color:var(--on-red)}
+.content.proc .q-panel.is-empty .q-count{background:var(--panel-2);color:var(--muted)}
+.content.proc .q-link{display:block}
+.content.proc .q-link .q-no{display:block;font-weight:700}
+.content.proc .q-link .q-title{display:block;font-weight:500;font-size:13px;color:var(--ink-2);margin-top:1px}
+@media (hover:hover){.content.proc .q-link:hover .q-title{color:inherit}}
+.content.proc .q-link + .badge{margin-top:4px}
+.content.proc .q-age{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12.5px;font-weight:600;
+  white-space:nowrap;font-variant-numeric:tabular-nums;background:var(--panel-2);color:var(--ink-2)}
+.content.proc .q-age.is-soon{background:var(--warn-bg);color:var(--warn)}
+.content.proc .q-age.is-over{background:var(--crit-bg);color:var(--crit)}
+/* phone cards: the whole card opens the request; the tick box stays tappable above it */
+@media (max-width:767.98px){
+  .content.proc #my-queue table.lv-cards tr{position:relative}
+  .content.proc #my-queue .q-link::after{content:"";position:absolute;inset:0;border-radius:inherit}
+  .content.proc #my-queue .porev-chk{position:relative;z-index:1}
+  .content.proc .q-link .q-no{font-size:15px}
+}

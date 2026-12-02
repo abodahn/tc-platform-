@@ -23,11 +23,16 @@
   </div>
 </div>
 
+{#- What is waiting on ME leads the page (owner 2026-12-02): an approver opens
+    procurement to see what is stuck on them, so it comes before the figures and
+    takes the full width. -#}
+{% include "approvals/_porev_queue.html" %}
+
 {# Each card is a link to the records it counts, because a number a manager
    cannot open is a dead end. "Waiting on me" goes to My Work, NOT to
    ?mine=1 — that filter means "requests I raised", which is a different set of
    records and would quietly answer the wrong question. #}
-<div class="grid cols-4">
+<div class="grid cols-4 mt-4">
   <a class="kpi info kpi-link" href="{{ url_for('approvals.listing', status='pending') }}">
     <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-kanban"></use></svg></div>
       <svg class="ico kpi-go" aria-hidden="true"><use href="#i-external"></use></svg></div>
@@ -55,10 +60,7 @@
   </a>
 </div>
 
-<div class="grid cols-2 mt-4" style="align-items:start">
-  <!-- My approval queue (bulk signing + PO revisions to sign) -->
-  {% include "approvals/_porev_queue.html" %}
-
+<div class="mt-4">
   <!-- Recent requests -->
   <div class="panel">
     <div class="panel-head">
@@ -76,8 +78,8 @@
         <tbody>
         {% for pr in recent %}
           <tr onclick="location.href='{{ url_for('approvals.detail', pr_id=pr.id) }}'" style="cursor:pointer">
-            <td><div style="font-weight:600">{{ pr.pr_no }}</div>
-                <div class="muted" style="font-size:12px">{{ pr.title }}</div>
+            <td><a class="pl-link q-link" href="{{ url_for('approvals.detail', pr_id=pr.id) }}"><span class="q-no">{{ pr.pr_no }}</span>
+                <span class="q-title">{{ pr.title }}</span></a>
                 {{ items_line(items.get(pr.id)) }}</td>
             <td><span class="badge b-{{ pr.status }}"{% if proc_i18n_has('proc.status.' ~ pr.status) %} data-i18n="proc.status.{{ pr.status }}"{% endif %}>{{ pr.status|replace('_',' ')|title }}</span></td>
             <td style="font-variant-numeric:tabular-nums">{% if money.get(pr.id) %}{{ '{:,.0f}'.format(pr.total or 0) }} {{ pr.currency }}{% else %}—{% endif %}</td>

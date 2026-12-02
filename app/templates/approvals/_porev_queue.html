@@ -4,10 +4,12 @@
 {% from "approvals/_items_line.html" import items_line %}
 {% from "_views.html" import lv_bar, lvv %}
 {% set can_bulk = cu and (cu.has_sig or cu.sig_png) %}
-<div class="panel" id="my-queue">
+<div class="panel q-panel{{ ' is-empty' if not queue }}" id="my-queue">
   <div class="panel-head">
-    <h3 data-i18n="proc.my_queue">Waiting for my approval</h3>
-    <span class="badge b-warning">{{ queue|length }}</span>
+    <h2 class="q-head"><span data-i18n="proc.my_queue">Waiting for my approval</span>
+      <span class="q-count">{{ queue|length }}</span></h2>
+    {% set _over = queue|selectattr('_overdue')|list|length %}
+    {% if _over %}<span class="q-age is-over"><bdi>{{ _over }}</bdi>&nbsp;<span data-i18n="proc.q.overdue">overdue (over 2 days)</span></span>{% endif %}
   </div>
   {% if queue %}{{ lv_bar('proc-queue') }}{% endif %}
   <div class="panel-pad">
@@ -30,8 +32,8 @@
             <span class="sr-only" data-i18n="proc.porev.select_all">Select all</span></label></th>{% endif %}
           <th data-i18n="proc.pr" data-lv-col="pr">Request</th>
           <th data-i18n="proc.stage" data-lv-col="stage">My stage</th>
+          <th data-i18n="proc.q.waiting" data-lv-col="age">On my desk</th>
           <th data-i18n="proc.total" data-lv-col="total">Total</th>
-          <th data-lv-col="open"></th>
         </tr></thead>
         <tbody>
         {% for pr in queue %}
@@ -47,13 +49,25 @@
               {%- if money.get(pr.id) %} data-lv-amount="{{ '%.2f'|format(pr.total or 0) }}" data-lv-ccy="{{ pr.currency or 'EGP' }}"{% endif %}>
             {% if can_bulk %}<td class="porev-tick" data-lv-tableonly="proc-queue"><label class="porev-chk"><input type="checkbox" name="pr_id" value="{{ pr.id }}"{% if pr._quote_wait %} disabled{% endif %}>
               <span class="sr-only">{{ pr.pr_no }}</span></label></td>{% endif %}
-            <td data-lv-primary><div style="font-weight:600">{{ pr.pr_no }}</div>
-                <div class="muted" style="font-size:12px">{{ pr.title }}</div>
-                {{ items_line(items.get(pr.id)) }}</td>
-            <td><span class="badge b-pending">{{ pr._stage_label }}</span>
+            <td data-lv-primary>
+              {#- The request's name IS the link (owner 2026-12-02: no Review button
+                  to hunt for); on a phone it covers the whole row. -#}
+              <a class="pl-link q-link" href="{{ href }}"><span class="q-no">{{ pr.pr_no }}</span>
+                <span class="q-title">{{ pr.title }}</span></a>
+              {% if prio != 'normal' %}<span class="badge b-{{ 'rejected' if prio == 'top_urgent' else 'pending' }}"
+                    data-i18n="proc.prio_{{ 'top' if prio == 'top_urgent' else 'urgent' }}">{{ '🔴 Top urgent' if prio == 'top_urgent' else '🟠 Urgent' }}</span>{% endif %}
+              {{ items_line(items.get(pr.id)) }}</td>
+            <td><span class="badge b-pending"{% if proc_i18n_has('proc.analytics.stg.' ~ pr._stage) %} data-i18n="proc.analytics.stg.{{ pr._stage }}"{% endif %}>{{ pr._stage_label }}</span>
               {% if pr._quote_wait %}<span class="badge b-warning" data-i18n="proc.quotewait.badge">⏳ Waiting for Purchasing (quotes)</span>{% endif %}</td>
+            {#- How long it has sat on my desk: the stage SLA colours it (48 h overdue,
+                24 h due soon), the same clock as the reminder emails. -#}
+            {% set hrs = pr._age_hours %}
+            <td data-lv-card>{% if hrs is not none %}
+              <span class="q-age{{ ' is-over' if pr._overdue else (' is-soon' if pr._due_soon else '') }}">
+              {%- if hrs < 24 -%}<span data-i18n="proc.q.today">Today</span>
+              {%- else -%}<bdi>{{ (hrs // 24)|int }}</bdi>&nbsp;<span data-i18n="proc.q.{{ 'day' if hrs < 48 else 'days' }}">{{ 'day' if hrs < 48 else 'days' }}</span>{%- endif -%}
+              </span>{% else %}—{% endif %}</td>
             <td style="font-variant-numeric:tabular-nums" data-lv-card>{% if money.get(pr.id) %}{{ '{:,.0f}'.format(pr.total or 0) }} {{ pr.currency }}{% else %}—{% endif %}</td>
-            <td style="text-align:end"><a class="btn btn-primary btn-sm" href="{{ href }}" data-i18n="proc.review">Review</a></td>
           </tr>
         {% endfor %}
         </tbody>
