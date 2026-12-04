@@ -146,9 +146,9 @@ def ut_filter(value):
     if lang and needs(text, lang):
         d = _page_cache(text, lang)
         if d is not None and d.strip() != text.strip():
-            return Markup('<span class="ut is-tx" data-ut="1" data-ut-orig="%s">%s</span>'
+            return Markup('<span class="ut is-tx" dir="auto" data-ut="1" data-ut-orig="%s">%s</span>'
                           % (escape(text), escape(d)))
-    return Markup('<span class="ut" data-ut="1">%s</span>' % escape(text))
+    return Markup('<span class="ut" dir="auto" data-ut="1">%s</span>' % escape(text))
 
 
 def _reader_lang():

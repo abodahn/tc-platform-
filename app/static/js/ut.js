@@ -65,6 +65,7 @@
     var l = lang();
     (root.querySelectorAll ? root : document).querySelectorAll("[data-ut]:not([data-ut-seen])").forEach(function (el) {
       el.setAttribute("data-ut-seen", "1");
+      if (!el.hasAttribute("dir")) el.setAttribute("dir", "auto");   // the original may be the other script
       if (el.classList.contains("is-tx")) {               // server already translated it
         el.setAttribute("data-ut-alt", el.getAttribute("data-ut-orig") || "");
         addToggle(el);
