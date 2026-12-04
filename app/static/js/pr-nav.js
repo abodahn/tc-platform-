@@ -91,4 +91,20 @@
     if (m) save(+m[1], ids);     // the next request keeps the same list
     location.replace(a.href);
   });
+
+  // The request page's More menu (<details class="pr-more">): shut it on a click
+  // outside, on Escape, and once one of its items is chosen.
+  document.addEventListener("click", function (e) {
+    document.querySelectorAll("details.pr-more[open]").forEach(function (d) {
+      if (!d.contains(e.target) || e.target.closest(".pr-more-pop [role=menuitem], .pr-more-pop a")) d.open = false;
+    });
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    document.querySelectorAll("details.pr-more[open]").forEach(function (d) {
+      d.open = false;
+      var s = d.querySelector("summary");
+      if (s) s.focus();
+    });
+  });
 })();

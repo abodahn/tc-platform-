@@ -218,24 +218,36 @@
       {% else %}<span data-i18n="calls.call_signer">Call the approver</span>{% endif %}
     </button>
     {% endif %}
-    {#- Share: post this request into chats (chat.js; each recipient is checked). -#}
-    {% if chat_on %}
-    <button type="button" class="btn btn-ghost btn-sm" data-chat-share data-share-kind="pr"
-            data-share-id="{{ pr.id }}" data-share-label="{{ pr.pr_no }}">
-      <svg class="ico" aria-hidden="true"><use href="#i-share"></use></svg><span data-i18n="chat.share">Share</span>
-    </button>
-    {% endif %}
     <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.pr_pdf', pr_id=pr.id, view=1) }}" data-file-view>
       <svg class="ico"><use href="#i-report"></use></svg><span data-i18n="proc.pdf">PR PDF</span></a>
-    <a data-file-view class="btn btn-ghost btn-sm" href="{{ url_for('approvals.pr_xlsx', pr_id=pr.id, view=1) }}">
-      <svg class="ico"><use href="#i-grid"></use></svg><span data-i18n="proc.pr_xlsx">PR Excel</span></a>
-    {% include "approvals/_porev_copy_btn.html" %}
-    {% if money and pr.status in ('approved','po_issued','closed') %}
+    {% set _po_files = money and pr.status in ('approved','po_issued','closed') %}
+    {% if _po_files %}
     <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.po_pdf', pr_id=pr.id, view=1) }}" data-file-view>
       <svg class="ico"><use href="#i-cart"></use></svg><span data-i18n="proc.po_pdf">PO PDF</span></a>
-    <a data-file-view class="btn btn-ghost btn-sm" href="{{ url_for('approvals.po_xlsx', pr_id=pr.id, view=1) }}">
-      <svg class="ico"><use href="#i-grid"></use></svg><span data-i18n="proc.po_xlsx">PO Excel</span></a>
     {% endif %}
+    {#- The rest under one More menu (owner 2026-12-04): the PDF is what people
+        open; Share / Excel / Copy took a second row of buttons on a phone. -#}
+    <details class="pr-more">
+      <summary class="btn btn-ghost btn-sm" aria-haspopup="menu" title="More" data-i18n-title="proc.more">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+        <span data-i18n="proc.more">More</span></summary>
+      <div class="pr-more-pop" role="menu">
+        {#- Share: post this request into chats (chat.js; each recipient is checked). -#}
+        {% if chat_on %}
+        <button type="button" class="btn btn-ghost btn-sm" role="menuitem" data-chat-share data-share-kind="pr"
+                data-share-id="{{ pr.id }}" data-share-label="{{ pr.pr_no }}">
+          <svg class="ico" aria-hidden="true"><use href="#i-share"></use></svg><span data-i18n="chat.share">Share</span>
+        </button>
+        {% endif %}
+        <a data-file-view class="btn btn-ghost btn-sm" role="menuitem" href="{{ url_for('approvals.pr_xlsx', pr_id=pr.id, view=1) }}">
+          <svg class="ico"><use href="#i-grid"></use></svg><span data-i18n="proc.pr_xlsx">PR Excel</span></a>
+        {% if _po_files %}
+        <a data-file-view class="btn btn-ghost btn-sm" role="menuitem" href="{{ url_for('approvals.po_xlsx', pr_id=pr.id, view=1) }}">
+          <svg class="ico"><use href="#i-grid"></use></svg><span data-i18n="proc.po_xlsx">PO Excel</span></a>
+        {% endif %}
+        {% include "approvals/_porev_copy_btn.html" %}
+      </div>
+    </details>
   </div>
 </div>
 
