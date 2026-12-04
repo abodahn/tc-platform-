@@ -50,7 +50,9 @@ self.addEventListener("push", (e) => {
     icon: "/static/img/icon-192.png",
     data: { url: tcSameOriginPath(d.url) },
   };
-  if (d.tag) { opts.tag = d.tag; opts.renotify = true; }   // a replaced summary/test still alerts
+  // a replaced summary/test still alerts; a retry of a push that may already have
+  // arrived (the push service answered too late) replaces it silently
+  if (d.tag) { opts.tag = d.tag; opts.renotify = !d.retry; }
   const jobs = [];
   if (d.kind === "call") {
     // an incoming call: keep it on screen and buzz like a phone; an open page rings at once

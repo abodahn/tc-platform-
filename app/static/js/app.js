@@ -581,9 +581,11 @@
       if (soundOn) { arm(); chime("info"); toast(t("top.sound_on"), "success"); } else { toast(t("top.sound_off"), ""); }
     });
 
-    // ---- desktop notification (asks permission the first time the bell opens) ----
+    // ---- the first bell tap also turns on push for this device (permission + subscribe, push-auto.js) ----
     bell.addEventListener("click", () => {
-      try { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission(); } catch (e) {}
+      try {
+        if ("Notification" in window && Notification.permission === "default" && window.tcPush) window.tcPush.enable().catch(() => {});
+      } catch (e) {}
       poll();   // opening the bell pulls the latest immediately
     });
     function desktop(n) {

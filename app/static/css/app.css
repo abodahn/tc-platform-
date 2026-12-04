@@ -3015,3 +3015,20 @@ a.hl-st-x { display: inline-flex; align-items: center; min-height: 40px; padding
 @media (prefers-reduced-motion: reduce) {
   .hl-arc path, .hl-n, .hl-chap-h .chev { transition: none; }
 }
+
+/* ---- "turn on notifications" bar (js/push-auto.js): every page until this device is on ---- */
+.push-bar { display: flex; align-items: center; gap: 12px; margin: 0 0 18px; padding: 12px 14px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md);
+  animation: push-bar-in .32s cubic-bezier(.22, 1, .36, 1); }
+.push-bar > .ico { flex: none; width: 20px; height: 20px; color: var(--tc-red); }
+.push-bar p { flex: 1; min-width: 0; margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--ink); }
+.push-bar-act { display: flex; gap: 8px; flex: none; }
+.content.embed-content > .push-bar { margin: 12px; }
+@keyframes push-bar-in { from { opacity: 0; transform: translateY(-6px); } }
+@media (max-width: 640px) {
+  .push-bar { flex-wrap: wrap; }
+  .push-bar p { flex-basis: calc(100% - 32px); }
+  .push-bar-act { width: 100%; }
+  .push-bar-act .btn { flex: 1; justify-content: center; min-height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) { .push-bar { animation: none; } }

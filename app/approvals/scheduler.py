@@ -79,7 +79,11 @@ def _sweeps():
             ("hrm_engage", lambda: importlib.import_module("app.hrm.engage.services").daily_sweep()),
             # ---- HR lane I: dated HR settings changes take effect; passport-expiry warnings ----
             ("hrm_adm_settings_due", lambda: importlib.import_module("app.hrm.admin.services").apply_due()),
-            ("hrm_trv_passports", lambda: importlib.import_module("app.hrm.travel.services").expiry_sweep()))
+            ("hrm_trv_passports", lambda: importlib.import_module("app.hrm.travel.services").expiry_sweep()),
+            # the four systems' alerts reach the bell (and so Web Push) even when no
+            # browser is open to poll /notifications/feed; own thread, throttled
+            ("integrated_notifications",
+             lambda: importlib.import_module("app.routes.main")._kick_notification_sync()))
 
 
 def _stamp(dt):

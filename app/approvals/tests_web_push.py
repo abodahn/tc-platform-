@@ -42,6 +42,7 @@ def chk(label, cond, extra=""):
 
 SENT = []          # (endpoint, payload dict, claims)
 SENT_LOCK = threading.Lock()
+FLAKY = set()      # endpoints whose push service is down right now (503)
 
 
 def fake_webpush(subscription_info, data=None, vapid_private_key=None, vapid_claims=None, **kw):
@@ -49,6 +50,9 @@ def fake_webpush(subscription_info, data=None, vapid_private_key=None, vapid_cla
     ep = subscription_info["endpoint"]
     with SENT_LOCK:
         SENT.append((ep, json.loads(data), dict(vapid_claims or {}), kw))
+    if ep in FLAKY:
+        resp = type("R", (), {"status_code": 503, "text": "", "reason": "x", "headers": {}})()
+        raise pywebpush.WebPushException("push failed", response=resp)
     for marker, code in (("gone", 410), ("nf", 404), ("boom", 500), ("deny", 403)):
         if marker in ep:
             resp = type("R", (), {"status_code": code, "text": "VapidPkHashMismatch" if code == 403 else "",
@@ -457,9 +461,28 @@ def run():
     html = r.get_data(as_text=True)
     chk("profile renders the device section", r.status_code == 200 and 'id="push"' in html
         and 'data-i18n="push.title"' in html)
-    chk("no permission prompt on page load (only inside the Enable click handler)",
-        html.count("Notification.requestPermission") == 1
-        and html.index("Notification.requestPermission") > html.index('bOn.addEventListener("click"'))
+    chk("profile asks nothing itself: Enable goes through the shared tcPush.enable(), no Disable button",
+        "Notification.requestPermission" not in html and "tcPush.enable()" in html
+        and 'id="pushOff"' not in html)
+    chk("every signed-in page loads push-auto.js bound to the user", 'js/push-auto.js' in html
+        and 'data-u="%s"' % ids["alice"] in html and 'id="pushCta"' not in html)
+    fresh_html = client_for("bob").get("/my-work").get_data(as_text=True)
+    chk("...a session that has not registered this device says so (data-bound=0 forces one re-post)",
+        'data-bound="0"' in fresh_html)
+    bound_html = a.get("/my-work").get_data(as_text=True)
+    chk("...after this session registered it: data-bound=1 (daily throttle applies)",
+        'data-bound="1"' in bound_html)
+    anon_html = app.test_client().get("/login").get_data(as_text=True)
+    chk("...the sign-in page does not", "push-auto.js" not in anon_html)
+    pa = (Path(__file__).resolve().parents[1] / "static" / "js" / "push-auto.js").read_text(encoding="utf-8")
+    enable_fn = pa[pa.index("function enable()"):pa.index("// ---- the bar")]
+    chk("push-auto: the permission prompt lives only in enable() (called from a tap)",
+        pa.count("requestPermission") == 1 and "requestPermission" in enable_fn)
+    chk("push-auto: a granted device re-registers at most once a day unless forced",
+        "tcPushSync:" in pa and "DAY" in pa and "/push/subscribe" in pa)
+    chk("bell tap turns push on via tcPush.enable, never a bare permission prompt",
+        "window.tcPush.enable()" in (Path(__file__).resolve().parents[1] / "static" / "js" / "app.js").read_text(encoding="utf-8")
+        and "Notification.requestPermission()" not in (Path(__file__).resolve().parents[1] / "static" / "js" / "app.js").read_text(encoding="utf-8"))
     sw = a.get("/sw.js").get_data(as_text=True)
     chk("sw.js: push + notificationclick + pushsubscriptionchange, cache bumped",
         all(x in sw for x in ('addEventListener("push"', '"notificationclick"',
@@ -473,9 +496,102 @@ def run():
     keys = ("push.title", "push.enable", "push.disable", "push.test", "push.status.on",
             "push.status.off", "push.status.blocked", "push.status.unsupported",
             "push.ios_hint", "push.cta", "push.test_failed")
+    keys += ("push.bar.ask", "push.bar.blocked", "push.bar.ios", "push.bar.turn_on", "push.bar.later",
+             "pushdev.title", "pushdev.have_on", "pushdev.none")
     for lang in ("en", "ar", "tr"):
         d = json.loads((root / ("%s.json" % lang)).read_text(encoding="utf-8"))
         chk("i18n %s has the push keys" % lang, all(d.get(k) for k in keys))
+
+    print("\n--- 9b. a push the push service did not take is retried, not lost ----")
+    ER = "https://push.example.test/flaky-alice"
+    a.post("/push/subscribe", json=sub_body(ER), headers=H)
+    FLAKY.add(ER)
+    notify("alice", "While down")
+    SENT.clear()
+    push.dispatch_once()
+    r0 = sub_row(ER)
+    chk("a failed push is kept on the device for retry", r0["retry_json"] and "While down" in r0["retry_json"]
+        and r0["fail_count"] == 1, r0)
+    SENT.clear()
+    push.dispatch_once()
+    chk("...not retried again inside RETRY_EVERY", not sent_to(ER), SENT)
+
+    def age_retry(field, secs):
+        c = get_db()
+        job = json.loads(c.execute("SELECT retry_json FROM push_subscriptions WHERE endpoint=?",
+                                   (ER,)).fetchone()["retry_json"])
+        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+        ts = (_dt.now(_tz.utc) - _td(seconds=secs)).strftime("%Y-%m-%d %H:%M:%S")
+        if field == "at":            # the age of every kept push
+            for q in job["p"]:
+                q["_at"] = ts
+        else:
+            job[field] = ts
+        c.execute("UPDATE push_subscriptions SET retry_json=? WHERE endpoint=?", (json.dumps(job), ER))
+        c.commit()
+        c.close()
+    age_retry("try", push.RETRY_EVERY + 5)
+    SENT.clear()
+    push.dispatch_once()
+    r1 = sub_row(ER)
+    chk("...retried after RETRY_EVERY; a failing retry stays queued and does not count toward MAX_FAILS",
+        [p["title"] for p in sent_to(ER)] == ["While down"] and r1["retry_json"] and r1["fail_count"] == 1, r1)
+    chk("...a retried push is marked retry (sw.js replaces it silently, no second ring) and carries no _at",
+        all(p.get("retry") is True and "_at" not in p for p in sent_to(ER)), sent_to(ER))
+    FLAKY.discard(ER)
+    age_retry("try", push.RETRY_EVERY + 5)
+    SENT.clear()
+    push.dispatch_once()
+    r2 = sub_row(ER)
+    chk("...delivered once the push service is back; queue cleared, failures reset",
+        [p["title"] for p in sent_to(ER)] == ["While down"] and not r2["retry_json"]
+        and r2["fail_count"] == 0 and r2["last_ok_at"], r2)
+    FLAKY.add(ER)
+    notify("alice", "Too old later")
+    push.dispatch_once()
+    FLAKY.discard(ER)
+    age_retry("at", 2 * 3600)
+    age_retry("try", push.RETRY_EVERY + 5)
+    SENT.clear()
+    push.dispatch_once()
+    chk("...a retry older than STALE is dropped, not sent", not sent_to(ER) and not sub_row(ER)["retry_json"], SENT)
+    FLAKY.add(ER)
+    notify("alice", "Private to alice")
+    push.dispatch_once()
+    chk("(queued for alice)", "Private to alice" in (sub_row(ER)["retry_json"] or ""))
+    client_for("bob").post("/push/subscribe", json=sub_body(ER), headers=H)   # same browser, bob signs in
+    FLAKY.discard(ER)
+    age_retry_ok = sub_row(ER)
+    chk("a device that moves to another account drops the previous owner's kept pushes",
+        age_retry_ok["username"] == "bob" and not age_retry_ok["retry_json"], age_retry_ok)
+    push._queue_retry(get_db(), age_retry_ok["id"], "alice", [{"title": "late alice"}])
+    chk("...and a push failed for alice is never queued onto bob's device",
+        not sub_row(ER)["retry_json"], sub_row(ER))
+    client_for("bob").post("/push/unsubscribe", json={"endpoint": ER}, headers=H)
+
+    print("\n--- 9c. a call ring expires fast; admin sees who is covered --------------")
+    fake = {"endpoint": "https://push.example.test/ttl", "p256dh": "B" * 87, "auth": "A" * 22}
+    SENT.clear()
+    push.deliver(fake, {"title": "Ring", "kind": "call"}, push.vapid_keys())
+    push.deliver(fake, {"title": "Bell"}, push.vapid_keys())
+    ttls = [k.get("ttl") for _e, _p, _c, k in SENT]
+    chk("call ring TTL is CALL_TTL, a bell push keeps 24 h", ttls == [push.CALL_TTL, 86400], ttls)
+    chk("GET /push/devices needs users_view", a.get("/push/devices").status_code == 403)
+    c = get_db()
+    c.execute("INSERT INTO users (username, password_hash, full_name, role, lang_pref, created_at, extra_perms) "
+              "VALUES ('pdadmin','x','PD Admin','normal_user','en',?,'[\"users_view\"]')", (utcnow(),))
+    c.commit()
+    ids["pdadmin"] = c.execute("SELECT id FROM users WHERE username='pdadmin'").fetchone()["id"]
+    c.close()
+    pd = client_for("pdadmin")
+    r = pd.get("/push/devices?show=all")
+    body = r.get_data(as_text=True)
+    chk("...the admin sees every active account with its devices", r.status_code == 200
+        and "pdadmin" in body and "bob" in body and 'data-i18n="pushdev.title"' in body, r.status_code)
+    r = pd.get("/push/devices")
+    body = r.get_data(as_text=True)
+    chk("...default view lists only the accounts without a device", r.status_code == 200
+        and "pdadmin" in body and ">bob<" not in body and "bob ·" not in body)
 
     import re
     from app import db as dbmod
