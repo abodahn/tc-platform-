@@ -1379,6 +1379,12 @@ def init_db():
             _calls_schema(conn)
         except Exception:
             conn.rollback()
+        # Typed-text translation cache — ut_cache
+        try:
+            from app.ut.core import ensure_schema as _ut_schema
+            _ut_schema(conn)
+        except Exception:
+            conn.rollback()
         # In-app chat — chat_threads, chat_members, chat_messages
         try:
             from app.chat.schema import ensure_schema as _chat_schema

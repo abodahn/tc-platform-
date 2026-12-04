@@ -275,7 +275,8 @@
 
 <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 <script src="{{ url_for('static', filename='js/navback.js') }}"></script>
-{% if cu %}<script src="{{ url_for('static', filename='js/pr-nav.js') }}"></script>{% endif %}
+{% if cu %}<script src="{{ url_for('static', filename='js/pr-nav.js') }}"></script>
+<script src="{{ url_for('static', filename='js/ut.js') }}" defer></script>{% endif %}
 {# Searchable dropdowns. Loaded after app.js so window.tcT / tcApplyI18n exist
    when it enhances the selects on this page. #}
 <script src="{{ url_for('static', filename='js/tc-combobox.js') }}"></script>

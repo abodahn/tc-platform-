@@ -172,6 +172,9 @@ def create_app():
     # stored UTC -> company clock for display: {{ x|lt }} / {{ x|lt(16) }}
     from app.timefmt import local as _local_time
     app.jinja_env.filters["lt"] = _local_time
+    # typed text in the reader's language: {{ comment|ut }} (app/ut)
+    from app.ut.core import ut_filter as _ut
+    app.jinja_env.filters["ut"] = _ut
 
     # A logged-in session is permanent and refreshed on every response, so static files
     # would carry Set-Cookie + Vary: Cookie and the browser would revalidate them on every
@@ -273,6 +276,8 @@ def create_app():
     app.register_blueprint(sso_bp)
     app.register_blueprint(bi_bp)
     app.register_blueprint(approvals_bp)
+    from app.ut import bp as ut_bp
+    app.register_blueprint(ut_bp)
     app.register_blueprint(garamento_bp)
     app.register_blueprint(intelligence_bp)
     app.register_blueprint(smartfactory_bp)
