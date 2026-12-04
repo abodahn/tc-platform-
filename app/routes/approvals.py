@@ -2188,6 +2188,8 @@ def _qty_flags(pr, items):
 def _newvendor_context(pr, bundle, actionable, money):
     """Control D (new_vendor.py) for the request page, or None when every
     supplier has history. Fails soft: act_on_step still enforces the control."""
+    if not C.NEWVENDOR_REVIEW_REQUIRED:     # Control D off (owner 2026-12-04)
+        return None
     from app.approvals import new_vendor as NV
     try:
         conn = get_db()

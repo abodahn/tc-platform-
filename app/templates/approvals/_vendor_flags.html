@@ -25,7 +25,7 @@
       </li>
       {% endfor %}
     </ul>
-    <div class="muted" style="font-size:12px;margin-top:8px" data-i18n="proc.vendors.checks_note">Only an approved supplier can be chosen, awarded a line, get a purchase order or an advance. Pending suppliers can still receive RFQs and send quotations.</div>
+    {% if proc_vendor_approval_on() %}<div class="muted" style="font-size:12px;margin-top:8px" data-i18n="proc.vendors.checks_note">Only an approved supplier can be chosen, awarded a line, get a purchase order or an advance. Pending suppliers can still receive RFQs and send quotations.</div>{% endif %}
   </div>
 </div>
 {% endif %}

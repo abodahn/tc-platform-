@@ -3967,7 +3967,7 @@ def act_on_step(pr_id, user, decision, comment=None, ip=None, nv_review=None):
         # newvendor_review_egp is signed at the first finance rung only with the
         # new-supplier checklist ticked (new_vendor.py).
         nv = nv_note = None
-        if decision == "approve":
+        if decision == "approve" and C.NEWVENDOR_REVIEW_REQUIRED:   # off: owner 2026-12-04
             from app.approvals import new_vendor as NV
             nv = NV.required_at(conn, pr, step)
             if nv:
@@ -6791,7 +6791,9 @@ def list_vendors(active_only=True):
         sql += " ORDER BY name"
         rows = [dict(r) for r in conn.execute(sql).fetchall()]
         dues = vendor_dues(conn)
+        from app.approvals import vendors as V
         for v in rows:
+            v["status"] = V.status_of(v)   # pending reads approved while that control is off
             d = dues.get(v.get("name")) or {}
             v["dues_count"], v["dues"] = d.get("count", 0), d.get("amount", 0.0)
         return rows
@@ -6844,7 +6846,9 @@ def _save_vendor(vendor_id, data, user, ip):
                        for k in fields)
         uname = (user or {}).get("username") or "system"
         if vendor_id is None:
-            # A new supplier starts PENDING: Finance or an admin approves it.
+            # A new supplier is stored PENDING. With C.VENDOR_APPROVAL_REQUIRED off,
+            # vendors.status_of reads pending as approved, so it works at once; if the
+            # switch goes back on, nobody-approved suppliers are pending again.
             ecols = tuple(extra) + ("status", "created_by", "submitted_by")
             evals = tuple(extra.values()) + ("pending", uname, uname)
             cur = conn.execute("INSERT INTO proc_vendors (" + ",".join(fields + ecols)
@@ -9619,6 +9623,8 @@ def workflow_view(department=None, lang="en", with_log=True):
         roles_map = stage_roles_map(conn)
         knobs = []
         for key, spec in C.WORKFLOW_SETTINGS.items():
+            if key == "newvendor_review_egp" and not C.NEWVENDOR_REVIEW_REQUIRED:
+                continue    # Control D is off: a knob that does nothing is not offered
             row = knob_rows.get(key) or {}
             eff = (bool_setting(conn, key, rows=settings) if spec["kind"] == "bool"
                    else num_setting(conn, key, rows=settings))

@@ -151,7 +151,8 @@ def main():
            C.WORKFLOW_SETTINGS["aging_warn_days"]["default"]
            < C.WORKFLOW_SETTINGS["aging_overdue_days"]["default"])
         ok("the governance page still lists every knob (no orphan)",
-           len(svc.workflow_view("Production")["knobs"]) == len(C.WORKFLOW_SETTINGS))
+           len(svc.workflow_view("Production")["knobs"]) == len(C.WORKFLOW_SETTINGS)
+           - (not C.NEWVENDOR_REVIEW_REQUIRED))
 
         WARN = int(svc.num_setting(conn, "aging_warn_days"))
         OVER = int(svc.num_setting(conn, "aging_overdue_days"))

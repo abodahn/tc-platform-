@@ -144,7 +144,8 @@ def main():
            and C.WORKFLOW_SETTINGS["fastsign_max_seconds"]["min"] == 1
            and C.WORKFLOW_SETTINGS["fastsign_max_seconds"]["kind"] == "int")
         ok("the governance page lists every knob (no orphan)",
-           len(svc.workflow_view("Production")["knobs"]) == len(C.WORKFLOW_SETTINGS))
+           len(svc.workflow_view("Production")["knobs"]) == len(C.WORKFLOW_SETTINGS)
+           - (not C.NEWVENDOR_REVIEW_REQUIRED))
         from app.approvals.i18n_text import SETTING_LABEL
         ok("both knobs are labelled in en/ar/tr",
            all(k in SETTING_LABEL[lg] for lg in ("en", "ar", "tr")

@@ -561,6 +561,14 @@ DOAM_IN_FORCE = True
 # request on 2026-11-23 at the IT lead's request; True restores all of it.
 BUDGET_CONTROL = False
 
+# Vendor-master approval (pending -> approved four-eyes gate, re-approval after
+# a name/tax/CR/email/bank edit). Owner decision 2026-12-04: off; True restores it.
+# A 'blocked' supplier is refused either way (vendors.py).
+VENDOR_APPROVAL_REQUIRED = False
+# Control D, the new-supplier first-order review (new_vendor.py). Owner decision
+# 2026-12-04: off; True restores it.
+NEWVENDOR_REVIEW_REQUIRED = False
+
 
 def normalise_expenditure_kind(raw):
     """Read a declared expenditure type. Returns ("opex"|"capex", recognised).
