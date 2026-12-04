@@ -4,9 +4,9 @@ TC Platform — /push: register this device for Web Push (see app/services/push.
 All routes need a signed-in user; the POSTs go through the app-wide CSRF check
 (X-CSRF-Token header, as every other fetch() in the app).
 """
-from flask import Blueprint, jsonify, request, session
+from flask import Blueprint, jsonify, render_template, request, session
 
-from app.auth import login_required, current_user
+from app.auth import login_required, current_user, permission_required
 from app.csrf import get_token
 from app.db import get_db
 from app.services import push
@@ -77,3 +77,46 @@ def send_test():
     if any(r["result"] == "ok" for r in results):
         return jsonify(ok=True, devices=len(results), results=results)
     return jsonify(ok=False, error="delivery_failed", devices=len(results), results=results), 502
+
+
+def _device(ua):
+    """'Edge · Windows' from a User-Agent (enough to tell a person's devices apart)."""
+    ua = ua or ""
+    app = next((n for k, n in (("Edg/", "Edge"), ("OPR/", "Opera"), ("SamsungBrowser", "Samsung"),
+                               ("Firefox/", "Firefox"), ("CriOS", "Chrome"), ("Chrome/", "Chrome"),
+                               ("Safari/", "Safari")) if k in ua), "")
+    osn = next((n for k, n in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"),
+                               ("Windows", "Windows"), ("Mac OS", "Mac"), ("Linux", "Linux")) if k in ua), "")
+    return " · ".join(x for x in (app, osn) if x) or "?"
+
+
+@bp.route("/devices")
+@permission_required("users_view")
+def devices():
+    """Who will get a notification with the app closed: every active account and
+    the devices it registered (owner 2026-12-04: notifications on for everyone)."""
+    show = request.args.get("show", "missing")
+    q = (request.args.get("q") or "").strip().lower()
+    conn = get_db()
+    try:
+        users = [dict(r) for r in conn.execute(
+            "SELECT username, full_name, role FROM users WHERE is_active=1 ORDER BY full_name, username").fetchall()]
+        subs = {}
+        for r in conn.execute("SELECT username, user_agent, last_ok_at, fail_count, retry_json, created_at "
+                              "FROM push_subscriptions ORDER BY id").fetchall():
+            d = dict(r)
+            d["device"] = _device(d.get("user_agent"))
+            subs.setdefault(d["username"], []).append(d)
+    finally:
+        conn.close()
+    on = sum(1 for u in users if subs.get(u["username"]))
+    rows = []
+    for u in users:
+        u["subs"] = subs.get(u["username"], [])
+        if show == "missing" and u["subs"] or show == "on" and not u["subs"]:
+            continue
+        if q and q not in (u["username"] or "").lower() and q not in (u["full_name"] or "").lower():
+            continue
+        rows.append(u)
+    return render_template("push_devices.html", active="admin", rows=rows, total=len(users), on=on,
+                           show=show, q=q, worker=push._STATE)

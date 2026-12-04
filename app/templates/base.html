@@ -202,9 +202,6 @@
             <a class="tag" id="markRead" style="cursor:pointer" data-i18n="top.mark_read">Mark all read</a>
           </span>
         </header>
-        {# shown by the script below only when Web Push is supported and not yet on; never prompts by itself #}
-        <a class="tag" id="pushCta" href="{{ url_for('main.profile') }}#push" style="display:none;margin:8px 12px 0;text-align:center">
-          <span data-i18n="push.cta">Get notifications on this device</span></a>
         <div style="max-height:380px;overflow-y:auto">
           {% set _known = ['itsm', 'assets', 'monitoring', 'commandtrack', 'production'] %}
           {% for n in notifications %}
@@ -284,15 +281,12 @@
 <script src="{{ url_for('static', filename='js/tc-combobox.js') }}"></script>
 {% if gm_on %}<script src="{{ url_for('static', filename='js/garamento.js') }}"></script>{% endif %}
 {% if cu %}<script src="{{ url_for('static', filename='js/autocorrect.js') }}"></script>{% endif %}
+{% if push_on %}<script src="{{ url_for('static', filename='js/push-auto.js') }}" data-u="{{ cu.id }}" data-bound="{{ 1 if session.get('push_sid') else 0 }}"></script>{% endif %}
 {% if calls_on %}<script src="{{ url_for('static', filename='js/calls.js') }}"></script>{% endif %}
 {% if chat_on %}<script src="{{ url_for('static', filename='js/chat.js') }}"></script>{% endif %}
 <script>
   if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").then((r) => {
-      const cta = document.getElementById("pushCta");
-      if (!cta || !("PushManager" in window) || !("Notification" in window) || Notification.permission === "denied") return;
-      return r.pushManager.getSubscription().then((s) => { if (!s) cta.style.display = "block"; });
-    }).catch(() => {}));
+    window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
     // Sign-out unregisters this device, so the next person holding it never sees
     // the signed-out user's notifications (the server unbinds it too).
     const lo = document.getElementById("tcLogout");

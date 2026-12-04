@@ -38,6 +38,10 @@ STALE = timedelta(hours=1)   # a row older than this is never pushed (dispatcher
 MAX_DEVICES = 10         # per user; the oldest registrations are dropped beyond this
 TIMEOUT = 10             # seconds per push-service request
 MAX_FAILS = 20           # consecutive failed cycles (e.g. 403 after a VAPID key change) -> drop the device
+RETRY_EVERY = 60         # seconds between retries of a device's undelivered pushes (kept up to STALE)
+RETRY_KEEP = 5           # undelivered pushes kept per device
+RETRY_JOBS = 5           # devices retried per dispatcher cycle (a slow push host must not stall new pushes)
+CALL_TTL = 60            # an incoming-call ring is useless once the caller hung up
 DEFAULT_URL = "/my-work"
 
 SCHEMA = """
@@ -78,6 +82,12 @@ def ensure_schema(conn):
     conn.commit()
     try:
         conn.execute("ALTER TABLE notifications ADD COLUMN push_claim TEXT")
+        conn.commit()
+    except Exception:
+        conn.rollback()   # already there
+    try:
+        # pushes a device could not take (push service down / timeout): retried, not lost
+        conn.execute("ALTER TABLE push_subscriptions ADD COLUMN retry_json TEXT")
         conn.commit()
     except Exception:
         conn.rollback()   # already there
@@ -226,11 +236,13 @@ def subscribe(conn, username, endpoint, p256dh, auth, user_agent=""):
                  "VALUES (?,?,?,?,?,?,0,?)", (username, endpoint, p256dh, auth, ua, now, since))
     # the profile page re-posts on every visit: move the cursor / reset failures only
     # when the device changes owner, or rows not yet dispatched would be skipped
+    # a new owner never inherits the previous owner's undelivered pushes (retry_json)
     conn.execute("UPDATE push_subscriptions SET "
                  "since_id = CASE WHEN username<>? THEN ? ELSE since_id END, "
                  "fail_count = CASE WHEN username<>? THEN 0 ELSE fail_count END, "
+                 "retry_json = CASE WHEN username<>? THEN NULL ELSE retry_json END, "
                  "username=?, p256dh=?, auth=?, user_agent=? WHERE endpoint=?",
-                 (username, since, username, username, p256dh, auth, ua, endpoint))
+                 (username, since, username, username, username, p256dh, auth, ua, endpoint))
     sid = conn.execute("SELECT id FROM push_subscriptions WHERE endpoint=?",
                        (endpoint,)).fetchone()["id"]
     ids = [r["id"] for r in conn.execute(
@@ -306,7 +318,7 @@ def _send(sub, payload, keys):
             vapid_claims={"sub": vapid_sub()},   # fresh dict: pywebpush mutates it
             # high = FCM/APNs high priority: a normal one waits out Android Doze
             headers={"Urgency": "high"},
-            timeout=TIMEOUT, ttl=86400)
+            timeout=TIMEOUT, ttl=CALL_TTL if payload.get("kind") == "call" else 86400)
         return "ok", 201
     except Exception as exc:  # noqa: BLE001
         resp = getattr(exc, "response", None)
@@ -364,6 +376,71 @@ def send_test(username, lang="en"):
 
 
 # --------------------------------------------------------------------------
+# retry: a push the device's push service did not take is kept and tried again
+# --------------------------------------------------------------------------
+def _queue_retry(conn, sub_id, username, payloads):
+    """Keep pushes the device did not take. Bound to `username`: if the device moved
+    to another account meanwhile, the pushes are dropped, never delivered to it.
+    shortcut: read-modify-write without a compare; prod runs one dispatcher process
+    (gunicorn --workers 1). Make it a compare-and-swap if that ever changes."""
+    row = conn.execute("SELECT retry_json FROM push_subscriptions WHERE id=? AND username=?",
+                       (sub_id, username)).fetchone()
+    if not row:   # dropped (gone / MAX_FAILS) or re-bound to someone else
+        return
+    try:
+        old = json.loads(row["retry_json"]) if row["retry_json"] else {}
+    except ValueError:
+        old = {}
+    now = utcnow()
+    fresh = [dict(p, _at=p.get("_at") or now) for p in payloads]   # age is per push, not per device
+    job = {"try": now, "p": ((old.get("p") or []) + fresh)[-RETRY_KEEP:]}
+    conn.execute("UPDATE push_subscriptions SET retry_json=? WHERE id=? AND username=?",
+                 (json.dumps(job, ensure_ascii=False), sub_id, username))
+
+
+def _retry(conn, keys, now):
+    """Re-send what a device could not take, at most every RETRY_EVERY s and for
+    up to STALE. A retry that fails again does not count toward MAX_FAILS (the
+    first failure did). Each job is taken by one worker (compare-and-swap)."""
+    rows = [dict(r) for r in conn.execute(
+        "SELECT * FROM push_subscriptions WHERE retry_json IS NOT NULL ORDER BY id").fetchall()]
+    conn.commit()
+    sent, jobs = 0, 0
+    for sub in rows:
+        if jobs >= RETRY_JOBS:
+            break
+        try:
+            job = json.loads(sub["retry_json"])
+            last = datetime.strptime(job["try"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        except (ValueError, KeyError, TypeError):
+            job, last = {}, None
+        if last and (now - last).total_seconds() < RETRY_EVERY:
+            continue
+        cur = conn.execute("UPDATE push_subscriptions SET retry_json=NULL WHERE id=? AND retry_json=?",
+                           (sub["id"], sub["retry_json"]))
+        conn.commit()
+        if (cur.rowcount or 0) != 1:
+            continue   # another worker took it
+        left = [p for p in (job.get("p") or []) if _fresh(p.get("_at"), now)]   # too old: dropped
+        if not left:
+            continue
+        jobs += 1
+        res = "ok"
+        while left:
+            res = deliver(sub, dict({k: v for k, v in left[0].items() if k != "_at"}, retry=True), keys)
+            sent += 1
+            if res != "ok":
+                break
+            left.pop(0)
+        if res == "fail":
+            _queue_retry(conn, sub["id"], sub["username"], left)
+        else:
+            _record(conn, sub["id"], res)
+        conn.commit()
+    return sent
+
+
+# --------------------------------------------------------------------------
 # dispatcher
 # --------------------------------------------------------------------------
 _FLOOR = {}
@@ -387,6 +464,9 @@ def dispatch_once():
         low = conn.execute("SELECT MIN(since_id) AS m FROM push_subscriptions").fetchone()["m"]
         if low is None:   # no device registered
             return 0
+        retried = 0
+        if conn.execute("SELECT 1 FROM push_subscriptions WHERE retry_json IS NOT NULL").fetchone():
+            retried = _retry(conn, vapid_keys(conn), datetime.now(timezone.utc))
         if "v" not in _FLOOR:
             # first run: everything already in the table is history and never pushed
             _FLOOR["v"] = int(_kv_get_or_init(conn, "floor",
@@ -396,7 +476,7 @@ def dispatch_once():
             "SELECT id FROM notifications WHERE push_claim IS NULL AND id > ? "
             "ORDER BY id LIMIT %d" % BATCH, (max(_FLOOR["v"], int(low or 0)),)).fetchall()]
         if not ids:
-            return 0
+            return retried
         token = "%s-%s" % (datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"),
                            secrets.token_hex(6))
         conn.execute("UPDATE notifications SET push_claim=? WHERE push_claim IS NULL "
@@ -409,7 +489,7 @@ def dispatch_once():
         now = datetime.now(timezone.utc)
         fresh = {r["id"]: r for r in rows if _fresh(r["created_at"], now)}
         if not fresh:
-            return 0
+            return retried
         subs = conn.execute("SELECT * FROM push_subscriptions").fetchall()
         names = sorted({s["username"] for s in subs})
         ph = ",".join("?" * len(names))
@@ -428,9 +508,9 @@ def dispatch_once():
                                % (idph, vis), [*fresh, *params]).fetchall()
             by_user[name] = [fresh[g["id"]] for g in got]
         if not any(by_user.values()):
-            return 0
+            return retried
         keys = vapid_keys(conn)
-        sent, results, work = 0, [], []
+        sent, results, work, again = retried, [], [], []
         for sub in subs:
             user = users.get(sub["username"])
             if not user:
@@ -454,23 +534,27 @@ def dispatch_once():
             work.append((sub, payloads))
         conn.commit()   # end the read transaction: no table locks held during network sends
         for sub, payloads in work:
-            for p in payloads:
+            for i, p in enumerate(payloads):
                 res = deliver(sub, p, keys)
                 sent += 1
                 if res != "ok":   # gone or unreachable: stop hammering this device this cycle
                     results.append((sub["id"], res))
+                    if res == "fail":   # kept and retried (RETRY_EVERY), not lost
+                        again.append((sub["id"], sub["username"], payloads[i:]))
                     break
             else:
                 results.append((sub["id"], "ok"))
         for sid, res in results:
             _record(conn, sid, res)
+        for sid, owner, left in again:
+            _queue_retry(conn, sid, owner, left)
         conn.commit()
         return sent
     finally:
         conn.close()
 
 
-_STATE = {"pid": None, "last_err": None}
+_STATE = {"pid": None, "last_err": None, "last_cycle": None}
 _LOCK = threading.Lock()
 
 
@@ -480,6 +564,7 @@ def _loop(interval):
         try:
             dispatch_once()
             _STATE["last_err"] = None
+            _STATE["last_cycle"] = utcnow()
         except Exception as exc:  # noqa: BLE001
             msg = type(exc).__name__
             if msg != _STATE["last_err"]:   # once per distinct error, not every 10 s

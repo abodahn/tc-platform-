@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Who gets notifications{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="pushdev.eyebrow">Administration · Notifications</div>
+    <h1 data-i18n="pushdev.title">Who gets notifications</h1>
+    <div class="sub" data-i18n="pushdev.sub">A person gets a notification with the app closed only on a device listed here. Anyone without one sees a "Turn on" bar on every page until they tap it.</div>
+  </div>
+</div>
+
+<div class="panel mt-3">
+  <div class="panel-pad flex gap center wrap" style="justify-content:space-between">
+    <div style="font-size:15px"><b style="font-size:22px;font-variant-numeric:tabular-nums">{{ on }}</b>
+      <span class="muted">/ {{ total }}</span> <span data-i18n="pushdev.have_on">active accounts have notifications on</span></div>
+    <div class="muted" style="font-size:12.5px">
+      <span data-i18n="pushdev.worker">Sender in this server process</span>:
+      {% if worker.last_cycle %}<span class="badge b-online"><span class="dot"></span>{{ worker.last_cycle|lt }}</span>
+      {% else %}<span class="badge b-unknown"><span class="dot"></span><span data-i18n="pushdev.worker_idle">not run yet</span></span>{% endif %}
+      {% if worker.last_err %}<span class="badge b-offline">{{ worker.last_err }}</span>{% endif %}
+    </div>
+  </div>
+  <form method="get" class="panel-pad flex gap center wrap" style="border-top:1px solid var(--line)">
+    <input name="q" value="{{ q }}" placeholder="Name or username…" style="min-width:220px;flex:1" data-i18n-ph="pushdev.search">
+    <select name="show" onchange="this.form.submit()">
+      <option value="missing" {{ 'selected' if show == 'missing' }} data-i18n="pushdev.show_missing">Without notifications</option>
+      <option value="on" {{ 'selected' if show == 'on' }} data-i18n="pushdev.show_on">With notifications</option>
+      <option value="all" {{ 'selected' if show == 'all' }} data-i18n="pushdev.show_all">Everyone</option>
+    </select>
+    <button class="btn btn-primary btn-sm" data-i18n="acc.admin.filter">Filter</button>
+  </form>
+  <div style="overflow-x:auto">
+    {% if rows %}
+    <table class="tbl">
+      <thead><tr>
+        <th data-i18n="pushdev.person">Person</th>
+        <th data-i18n="pushdev.devices">Devices</th>
+        <th data-i18n="pushdev.last_ok">Last delivered</th>
+      </tr></thead>
+      <tbody>
+      {% for u in rows %}
+        <tr>
+          <td><b>{{ u.full_name or u.username }}</b><div class="muted" style="font-size:12px">{{ u.username }} · {{ u.role }}</div></td>
+          <td>
+            {% for d in u.subs %}<div style="white-space:nowrap">{{ d.device }}
+              {% if d.retry_json %}<span class="badge b-warning" data-i18n="pushdev.retrying">retrying</span>{% endif %}
+              {% if d.fail_count %}<span class="muted" style="font-size:12px">({{ d.fail_count }} ✕)</span>{% endif %}</div>
+            {% else %}<span class="badge b-offline"><span class="dot"></span><span data-i18n="pushdev.none">none</span></span>{% endfor %}
+          </td>
+          <td class="muted" style="font-size:12.5px;white-space:nowrap">
+            {% for d in u.subs %}<div>{{ d.last_ok_at|lt if d.last_ok_at else '—' }}</div>{% endfor %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="panel-pad muted" data-i18n="pushdev.empty">Nobody here.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

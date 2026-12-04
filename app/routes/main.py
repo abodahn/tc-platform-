@@ -250,7 +250,17 @@ def inject_globals():
         "calls_on": bool(user) and calls_on,
         # base.html: messages button + chat.js only when on and signed in
         "chat_on": bool(user) and chat_on,
+        # base.html: push-auto.js only when this server can send Web Push (pywebpush installed)
+        "push_on": bool(user) and _push_available(),
     }
+
+
+def _push_available():
+    try:
+        from app.services import push
+        return push.available()
+    except Exception:  # noqa: BLE001 - a page must render without push
+        return False
 
 
 # --------------------------------------------------------------------------

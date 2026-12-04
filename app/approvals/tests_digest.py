@@ -181,7 +181,10 @@ def run():
                 raise ImportError("no tz database")
             return real_import(name, *a)
         S.importlib.import_module = no_digest
+        import app.routes.main as _main
+        _kick, _main._kick_notification_sync = _main._kick_notification_sync, lambda: None
         out = S.run_pass()
+        _main._kick_notification_sync = _kick
         S.importlib.import_module = real_import
         ok("an unimportable digest does not stop the other sweeps",
            out and out["weekly_digest"] == "error"
@@ -241,7 +244,8 @@ def run():
                                           "hrm_learn_certs", "hrm_perf_lc",   # HR lane E
                                           "hrm_g_sweep",         # HR lane G
                                           "hrm_engage",          # HR lane H
-                                          "hrm_adm_settings_due", "hrm_trv_passports"])   # HR lane I
+                                          "hrm_adm_settings_due", "hrm_trv_passports",   # HR lane I
+                                          "integrated_notifications"])   # system alerts -> bell without a browser
 
         # ---------------- schedule boundary ----------------
         print("schedule")
