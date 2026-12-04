@@ -207,6 +207,9 @@ class Config:
     # (OpenRouter's built-in web plugin). Override with OPENROUTER_MODEL_WEB.
     OPENROUTER_MODEL_WEB = (os.getenv("OPENROUTER_MODEL_WEB", "") or "").strip()
     OPENROUTER_TIMEOUT = float(os.getenv("OPENROUTER_TIMEOUT", "40"))
+    # Typed-text translation (app/ut). Runs in the background, so accuracy beats speed:
+    # 4o-mini turned Egyptian imperatives ("call the supplier") into past tense.
+    OPENROUTER_MODEL_TRANSLATE = (os.getenv("OPENROUTER_MODEL_TRANSLATE", "openai/gpt-4.1-mini") or "").strip()
     AI_ENABLED = bool(OPENROUTER_API_KEY)
     # Optional second engine for procurement price search (Google Shopping via
     # SerpAPI). Environment only, never in source; blank -> silently skipped.

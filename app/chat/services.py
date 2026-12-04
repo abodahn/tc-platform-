@@ -291,6 +291,9 @@ def _post(conn, tid, sender, kind, body, ref=(None, None, None), reply_to=None, 
     with _TYPING_LOCK:   # the message is here: stop showing 'typing...'
         _TYPING.pop((tid, sender), None)
     """Insert one message and move the thread's 'last message'. Caller commits."""
+    if body and kind != "system":   # translated for the other languages while it travels
+        from app.ut.core import prewarm
+        prewarm(body)
     now = utcnow()
     # Lock the thread row BEFORE taking an id: on PostgreSQL a second sender then waits
     # until this transaction commits, so ids in a thread become visible in order and

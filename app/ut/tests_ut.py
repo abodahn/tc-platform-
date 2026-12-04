@@ -96,6 +96,23 @@ def run():
         print("\n--- /api/ut -------------------------------------------------")
         core._model_translate = fake
 
+        print("\n--- translated at write time (background) ------------------")
+        n0 = len(calls)
+        core.prewarm("نص جديد اتكتب دلوقتي")
+        ok("off outside the live site: no model call", len(calls) == n0, calls[n0:])
+        core.SYNC = True
+        core.prewarm("نص جديد اتكتب دلوقتي")
+        conn = get_db()
+        got = {l: core.cached(conn, ["نص جديد اتكتب دلوقتي"], l) for l in ("en", "tr")}
+        conn.close()
+        ok("warmed into English and Turkish, not Arabic",
+           got["en"] and got["tr"] and len(calls) == n0 + 2, (got, calls[n0:]))
+        core.prewarm("نص جديد اتكتب دلوقتي")
+        ok("seen once: no second round", len(calls) == n0 + 2)
+        core.prewarm("12345 PR-2026-000001")
+        ok("nothing to translate: no call", len(calls) == n0 + 2)
+        core.SYNC = False
+
         def client(who):
             cl = app.test_client()
             if who:
