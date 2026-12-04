@@ -31,9 +31,9 @@
       <dt data-i18n="hrm.rec.off.basic">Basic salary</dt><dd>{{ o.basic_salary or '—' }} {{ o.currency }}</dd>
       <dt data-i18n="hrm.rec.off.allowances">Allowances</dt><dd>{{ o.allowances or '—' }}</dd>
       <dt data-i18n="hrm.rec.off.band">Grade band</dt><dd>{{ o.band_min or '—' }} – {{ o.band_max or '—' }}</dd>
-      {% if o.exception_reason %}<dt data-i18n="hrm.rec.off.exception">Band exception</dt><dd>{{ o.exception_reason }}</dd>{% endif %}
+      {% if o.exception_reason %}<dt data-i18n="hrm.rec.off.exception">Band exception</dt><dd>{{ o.exception_reason|ut }}</dd>{% endif %}
       {% else %}<dt data-i18n="hrm.rec.off.basic">Basic salary</dt><dd class="muted" data-i18n="hrm.rec.f.hidden">Hidden</dd>{% endif %}
-      <dt data-i18n="hrm.rec.off.conditions">Conditions</dt><dd>{{ o.conditions or '—' }}</dd>
+      <dt data-i18n="hrm.rec.off.conditions">Conditions</dt><dd>{{ (o.conditions or '—')|ut }}</dd>
       <dt data-i18n="hrm.rec.off.approved">Approved</dt><dd>{{ o.approved_at|lt if o.approved_at else '—' }}</dd>
       <dt data-i18n="hrm.rec.off.sent">Sent</dt><dd>{{ o.sent_at|lt if o.sent_at else '—' }}</dd>
       <dt data-i18n="hrm.rec.off.answered">Answered</dt><dd>{{ o.responded_at|lt if o.responded_at else '—' }}</dd>
@@ -73,7 +73,7 @@
         <input name="reason" maxlength="500" required aria-label="Reason" data-i18n-ph="hrm.rec.f.reason" placeholder="Reason">
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.off.reject">Candidate declined</button></form>
       {% endif %}
-      {% if o.override_by_user_id %}<div class="hrm-note hrm-sec"><b data-i18n="hrm.rec.off.override_done">Approver's written override</b>: {{ o.override_reason }} <span class="muted">({{ o.override_at|lt }})</span></div>{% endif %}
+      {% if o.override_by_user_id %}<div class="hrm-note hrm-sec"><b data-i18n="hrm.rec.off.override_done">Approver's written override</b>: {{ o.override_reason|ut }} <span class="muted">({{ o.override_at|lt }})</span></div>{% endif %}
       {% if o.status in ('approved', 'sent') and appr %}
       <form method="post" action="{{ act|replace('X', 'override') }}" class="hrm-sec">{{ m.csrf() }}
         <div class="field"><label for="ov_r" data-i18n="hrm.rec.off.override_approve">Override in writing (open checks / above the approved headcount)</label>
@@ -121,7 +121,7 @@
         <div class="flex gap center wrap" style="justify-content:space-between">
           <b data-i18n="hrm.rec.chk.{{ x.check_type }}">{{ x.check_type|replace('_', ' ') }}</b>
           <span>{% if x.required %}<span class="tag" data-i18n="hrm.rec.off.required">Required</span>{% endif %} {{ m.st(x.status) }}</span></div>
-        {% if x.result or x.comment %}<div class="muted" style="font-size:13px">{{ x.result or '' }} {{ x.comment or '' }}</div>{% endif %}
+        {% if x.result or x.comment %}<div class="muted" style="font-size:13px">{{ (x.result or '') if x.reviewer == 'system' else x.result|ut }} {{ x.comment|ut }}</div>{% endif %}
         {% if mgr and o.status in ('draft', 'hr_review', 'approved', 'sent') %}
         <form method="post" action="{{ act|replace('X', 'check') }}" class="hrm-acts">{{ m.csrf() }}<input type="hidden" name="check_id" value="{{ x.id }}">
           <select name="status" aria-label="Status">{% for s in check_statuses %}<option value="{{ s }}" {{ 'selected' if x.status == s }} data-i18n="hrm.rec.st.{{ s }}">{{ s }}</option>{% endfor %}</select>
@@ -139,7 +139,7 @@
       {% for x in o.refs %}
       <div class="hrm-step"><div class="flex gap center wrap" style="justify-content:space-between">
         <b>{{ x.ref_name }}</b><span>{{ x.company or '' }} {{ m.st(x.status) }}</span></div>
-        {% if x.feedback %}<div class="muted" style="font-size:13px">{{ x.feedback }}</div>{% endif %}
+        {% if x.feedback %}<div class="muted" style="font-size:13px">{{ x.feedback|ut }}</div>{% endif %}
         {% if mgr %}<form method="post" action="{{ act|replace('X', 'ref') }}" class="hrm-acts">{{ m.csrf() }}<input type="hidden" name="ref_id" value="{{ x.id }}">
           <select name="status" aria-label="Status">{% for s in ref_statuses %}<option value="{{ s }}" {{ 'selected' if x.status == s }} data-i18n="hrm.rec.st.{{ s }}">{{ s|replace('_', ' ') }}</option>{% endfor %}</select>
           <input name="feedback" maxlength="1000" aria-label="Feedback" value="{{ x.feedback or '' }}">

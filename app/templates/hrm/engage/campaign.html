@@ -30,7 +30,7 @@
     {% endif %}
   </div>{% endif %}
 </div>
-{% if c.reject_reason and c.status == 'draft' %}<div class="eng-alert warning" style="margin-bottom:16px"><b data-i18n="hrm.eng.f.sent_back">Sent back by the approver</b>: {{ c.reject_reason }}</div>{% endif %}
+{% if c.reject_reason and c.status == 'draft' %}<div class="eng-alert warning" style="margin-bottom:16px"><b data-i18n="hrm.eng.f.sent_back">Sent back by the approver</b>: {{ c.reject_reason|ut }}</div>{% endif %}
 {% if c.status == 'published' %}
 <div class="eng-stats" style="margin-bottom:16px">
   <div class="eng-stat"><b>{{ c.stats.audience }}</b><span data-i18n="hrm.eng.stat.audience">Employees in the audience</span></div>
@@ -48,7 +48,7 @@
 <div class="grid cols-2" style="gap:16px;align-items:start">
   <article class="panel"><div class="panel-head"><h3 data-i18n="hrm.eng.f.preview">What employees will see</h3></div><div class="panel-pad">
     {% if c.nominee %}<p style="margin-top:0"><span data-i18n="hrm.eng.news.recognising">Recognising</span>: <b>{{ c.nominee.name }}</b></p>{% endif %}
-    <div class="eng-body">{{ c.body }}</div>
+    <div class="eng-body">{{ c.body|ut }}</div>
   </div></article>
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.eng.f.details">Details</h3></div><div class="panel-pad">
     <dl class="eng-kv">

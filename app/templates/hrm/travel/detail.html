@@ -17,7 +17,7 @@
 <div class="grid cols-2 mt-4">
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.trv.d.trip">Trip</h3></div><div class="panel-pad">
     <dl class="hra-kv">
-      <dt data-i18n="hrm.trv.c.purpose">Purpose</dt><dd>{{ t.purpose }}</dd>
+      <dt data-i18n="hrm.trv.c.purpose">Purpose</dt><dd>{{ t.purpose|ut }}</dd>
       <dt data-i18n="hrm.trv.c.trip_type">Trip type</dt><dd data-i18n="hrm.trv.tt.{{ t.trip_type }}">{{ t.trip_type|capitalize }}</dd>
       <dt data-i18n="hrm.trv.c.destination">Destination</dt><dd>{{ t.destination }}{% if t.country %}, {{ t.country }}{% endif %}</dd>
       <dt data-i18n="hrm.trv.c.dates">Dates</dt><dd dir="ltr">{{ t.depart_date }} → {{ t.return_date }}</dd>
@@ -75,7 +75,7 @@
     {% for l in t.legs %}
     <tr><td><span dir="ltr">{{ l.leg_date }}{% if l.leg_time %} {{ l.leg_time }}{% endif %}</span></td>
       <td><span data-i18n="hrm.trv.lk.{{ l.kind }}">{{ l.kind|capitalize }}</span></td>
-      <td>{{ l.from_place or '' }}{% if l.to_place %} → {{ l.to_place }}{% endif %}{% if l.note %}<div class="muted" style="font-size:14px">{{ l.note }}</div>{% endif %}</td>
+      <td>{{ l.from_place or '' }}{% if l.to_place %} → {{ l.to_place }}{% endif %}{% if l.note %}<div class="muted" style="font-size:14px">{{ l.note|ut }}</div>{% endif %}</td>
       <td>{{ l.carrier or '' }} <span dir="ltr">{{ l.booking_ref or '' }}</span></td>
       <td><span dir="ltr">{{ l.cost or '—' }}</span></td>
       {% if t.can_edit_legs %}<td><form method="post" action="{{ url_for('hrm_trv.leg_delete', rid=t.id, leg_id=l.id) }}">

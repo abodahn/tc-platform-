@@ -10,7 +10,7 @@
   {% if deciding and can('wh_approve') %}<th data-i18n="wh.counts.decision">Decision</th>{% endif %}
 </tr></thead><tbody>{% for c in rows %}<tr>
   <td class="whc-key">{{ c.count_no }}</td><td>{{ c.code }} {{ c.uom }}</td><td class="whc-w2">{{ c.roll_no or '' }}</td><td>{{ c.book_qty }}</td><td>{{ c.delta }}</td>
-  <td><span data-i18n="wh.reason.{{ c.reason }}">{{ c.reason|replace('_',' ')|title }}</span></td><td class="whc-wide">{{ c.note or '' }}</td>
+  <td><span data-i18n="wh.reason.{{ c.reason }}">{{ c.reason|replace('_',' ')|title }}</span></td><td class="whc-wide">{{ c.note|ut }}</td>
   <td>{{ c.submitted_by }}</td><td class="whc-w2">{{ c.submitted_at|lt }}</td><td><span data-i18n="wh.count_status.{{ c.status }}">{{ c.status|title }}</span></td>
   {% if deciding and can('wh_approve') %}<td class="whc-act whc-wide">
     <form method="post" action="{{ url_for('warehouse.count_approve', count_id=c.id) }}">
@@ -32,7 +32,7 @@
 </tr></thead><tbody>{% for c in rows %}<tr>
   <td class="whc-key">{{ c.req_no }}</td><td>{{ c.code }} {{ c.uom }}</td><td class="whc-w2">{{ c.roll_no or '' }}</td><td>{{ c.qty }}</td>
   {% if can('wh_approve') %}<td>{{ '{:,.2f}'.format(c.value or 0) }}</td>{% endif %}<td class="whc-w2"><span data-i18n="wh.dest.{{ c.dest_kind }}">{{ c.dest_kind|replace('_',' ')|title }}</span>: {{ c.dest_name }}</td>
-  <td class="whc-wide">{{ c.reason }}</td><td>{{ c.requested_by }}</td><td class="whc-w2">{{ c.requested_at|lt }}</td>
+  <td class="whc-wide">{{ c.reason|ut }}</td><td>{{ c.requested_by }}</td><td class="whc-w2">{{ c.requested_at|lt }}</td>
   <td><span data-i18n="wh.count_status.{{ c.status }}">{{ c.status|title }}</span></td>
   {% if deciding and can('wh_approve') %}<td class="whc-act whc-wide">
     <form method="post" action="{{ url_for('warehouse.issue_request_approve', req_id=c.id) }}">

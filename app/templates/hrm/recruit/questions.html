@@ -22,8 +22,8 @@
       <th data-i18n="hrm.rec.f.category">Category</th><th data-i18n="hrm.rec.q.positive">Good answer shows</th>
       <th data-i18n="hrm.rec.q.warning">Warning signs</th><th data-i18n="hrm.rec.f.status">Status</th><th data-lv-label="Actions"></th></tr></thead>
     <tbody>{% for q in rows %}
-      <tr><td data-lv-primary>{{ q.question }}</td><td>{{ q.comp_name or '—' }}</td><td>{{ q.category or '—' }}</td>
-        <td>{{ q.positive or '—' }}</td><td>{{ q.warning or '—' }}</td>
+      <tr><td data-lv-primary>{{ q.question|ut }}</td><td>{{ q.comp_name or '—' }}</td><td>{{ q.category or '—' }}</td>
+        <td>{{ (q.positive or '—')|ut }}</td><td>{{ (q.warning or '—')|ut }}</td>
         <td>{% if q.active %}<span data-i18n="hrm.rec.st.active">active</span>{% else %}<span data-i18n="hrm.rec.st.archived">archived</span>{% endif %}</td>
         <td>{% if can('hrm_recruit_manage') %}<form method="post">{{ m.csrf() }}<input type="hidden" name="toggle" value="{{ q.id }}">
           <button class="btn btn-ghost btn-sm" data-i18n="{{ 'hrm.rec.q.retire' if q.active else 'hrm.rec.q.restore' }}">{{ 'Retire' if q.active else 'Restore' }}</button></form>{% endif %}</td></tr>

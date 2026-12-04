@@ -16,7 +16,7 @@
 {% for e in w.emergencies %}
 <section class="engw-alert {{ e.severity }}" role="alert" aria-live="assertive">
   <h3><svg class="ico" aria-hidden="true" style="width:20px;height:20px;vertical-align:-4px"><use href="#i-alert"></use></svg> {{ e.title }}</h3>
-  <p>{{ e.message }}</p>
+  <p>{{ e.message|ut }}</p>
   {% if e.my_status == 'pending' %}
   <div class="engw-acts">
     <form method="post" action="{{ url_for('hrm_engage.emergency_respond', eid=e.id) }}">

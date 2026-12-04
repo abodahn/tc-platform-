@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "hrm/_wfr.html" import wfr %}
 {% block title %}Payroll {{ run.period }}{% endblock %}
 {% set back_parent = url_for('hrm_pay.payroll_index') %}
 {% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
@@ -159,7 +160,7 @@
   <div class="panel-pad">
     <table class="tbl lv-cards pay-cards">
       <thead><tr><th data-i18n="hrm.pay.c.when">When</th><th data-i18n="hrm.pay.c.action">Action</th><th data-i18n="hrm.pay.c.by">By</th><th data-i18n="hrm.pay.c.reason">Reason</th></tr></thead>
-      <tbody>{% for l in log %}<tr><td data-lv-primary>{{ l.at|lt }}</td><td><b data-i18n="hrm.time.wf.{{ l.action.split(':')[0].split(' ')[0] }}">{{ l.action }}</b> {% if l.from_step %}<span data-i18n="hrm.pay.step.{{ l.from_step }}">{{ l.from_step }}</span>{% endif %}</td><td>{{ l.actor or '' }}</td><td>{{ l.reason or '' }}</td></tr>{% endfor %}</tbody>
+      <tbody>{% for l in log %}<tr><td data-lv-primary>{{ l.at|lt }}</td><td><b data-i18n="hrm.time.wf.{{ l.action.split(':')[0].split(' ')[0] }}">{{ l.action }}</b> {% if l.from_step %}<span data-i18n="hrm.pay.step.{{ l.from_step }}">{{ l.from_step }}</span>{% endif %}</td><td>{{ l.actor or '' }}</td><td>{{ wfr(l.action, l.reason) }}</td></tr>{% endfor %}</tbody>
     </table>
   </div>
 </div>

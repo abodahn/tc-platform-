@@ -88,7 +88,7 @@
       {% for d in defects %}
         <tr><td>{{ d.defect_type }}</td><td class="muted">{{ d.section or '—' }}</td>
           <td style="text-align:right">{{ '%g'|format(d.qty or 0) }}</td>
-          <td>{{ sev(d.severity) }}</td><td class="muted">{{ d.notes or '' }}</td></tr>
+          <td>{{ sev(d.severity) }}</td><td class="muted">{{ d.notes|ut }}</td></tr>
       {% else %}<tr><td colspan="5" class="muted" style="text-align:center;padding:16px" data-i18n="qc.empty.defects">No defects recorded yet.</td></tr>{% endfor %}
       </tbody>
     </table>

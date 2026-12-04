@@ -26,7 +26,7 @@
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.eng.nom.mine">My nominations</h3></div><div class="panel-pad"><ul class="eng-list">
   {% for n in mine %}
   <li><div class="eng-row"><span><span class="t">{{ (n.nominee or {}).name or '—' }}</span> <span class="m">{{ n.created_at|lt(16) }}</span>
-      {% if n.decline_reason %}<span class="m">· {{ n.decline_reason }}</span>{% endif %}</span>
+      {% if n.decline_reason %}<span class="m">· {{ n.decline_reason|ut }}</span>{% endif %}</span>
     {{ eu.st('hrm.eng.nom.st.', n.status) }}</div></li>
   {% else %}<li class="muted" style="text-align:center" data-i18n="hrm.eng.nom.empty">You have not nominated anyone yet.</li>{% endfor %}
 </ul></div></div>

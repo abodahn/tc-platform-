@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "hrm/_wfr.html" import wfr %}
 {% import "hrm/core/_ui.html" as ui with context %}
 {% block title %}{{ c.ref }}{% endblock %}
 {% set back_parent = url_for('hrm_er.cases') %}
@@ -80,7 +81,7 @@
     </form>
   {% elif t.step_key == 'appeal_review' %}
     {% if d.barred %}<div class="hra-blocked" data-i18n="hrm.er.impartial.help">You decided or worked on this case, so you cannot hear its appeal. Another approver must take it.</div>{% else %}
-    <p style="white-space:pre-wrap"><b data-i18n="hrm.er.f.grounds">Grounds of appeal</b>: {{ c.appeal_grounds }}</p>
+    <p style="white-space:pre-wrap"><b data-i18n="hrm.er.f.grounds">Grounds of appeal</b>: {{ c.appeal_grounds|ut }}</p>
     <form method="post" action="{{ url_for('hrm_er.case_appeal_decide', cid=c.id) }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <div class="grid cols-2">
@@ -99,12 +100,12 @@
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.er.decision">Decision</h3></div><div class="panel-pad">
   <dl class="hra-kv">
     <dt data-i18n="hrm.er.f.outcome">Outcome</dt><dd><b data-i18n="hrm.er.out.{{ c.outcome_code }}">{{ c.outcome_code|replace('_', ' ') }}</b>{% if c.sanction_days %} · <span dir="ltr">{{ c.sanction_days }}</span> <span data-i18n="hrm.er.days">days</span>{% endif %}</dd>
-    <dt data-i18n="hrm.er.f.rationale">Reasons for the decision (the employee reads these)</dt><dd style="white-space:pre-wrap">{{ c.outcome_text }}</dd>
+    <dt data-i18n="hrm.er.f.rationale">Reasons for the decision (the employee reads these)</dt><dd style="white-space:pre-wrap">{{ c.outcome_text|ut }}</dd>
     <dt data-i18n="hrm.er.decided_by">Decided by</dt><dd>{{ c.decided_by_name }} · {{ c.decided_at|lt }}</dd>
-    {% if c.conflict_note %}<dt data-i18n="hrm.er.f.conflict">Why nobody independent can decide</dt><dd>{{ c.conflict_note }}</dd>{% endif %}
+    {% if c.conflict_note %}<dt data-i18n="hrm.er.f.conflict">Why nobody independent can decide</dt><dd>{{ c.conflict_note|ut }}</dd>{% endif %}
     {% if c.appeal_deadline %}<dt data-i18n="hrm.er.appeal_until">Appeal possible until</dt><dd>{{ c.appeal_deadline }}</dd>{% endif %}
-    {% if c.appealed_at %}<dt data-i18n="hrm.er.f.grounds">Grounds of appeal</dt><dd style="white-space:pre-wrap">{{ c.appeal_grounds }}</dd>{% endif %}
-    {% if c.appeal_outcome %}<dt data-i18n="hrm.er.f.appeal_outcome">Appeal outcome</dt><dd><b data-i18n="hrm.er.out.{{ c.appeal_outcome }}">{{ c.appeal_outcome }}</b>{% if c.appeal_days %} · <span dir="ltr">{{ c.appeal_days }}</span> <span data-i18n="hrm.er.days">days</span>{% endif %} — {{ c.appeal_text }} · {{ c.appeal_decided_at|lt }}</dd>{% endif %}
+    {% if c.appealed_at %}<dt data-i18n="hrm.er.f.grounds">Grounds of appeal</dt><dd style="white-space:pre-wrap">{{ c.appeal_grounds|ut }}</dd>{% endif %}
+    {% if c.appeal_outcome %}<dt data-i18n="hrm.er.f.appeal_outcome">Appeal outcome</dt><dd><b data-i18n="hrm.er.out.{{ c.appeal_outcome }}">{{ c.appeal_outcome }}</b>{% if c.appeal_days %} · <span dir="ltr">{{ c.appeal_days }}</span> <span data-i18n="hrm.er.days">days</span>{% endif %} — {{ c.appeal_text|ut }} · {{ c.appeal_decided_at|lt }}</dd>{% endif %}
     {% if d.eff_days %}<dt data-i18n="hrm.er.eff_days">Days in force</dt><dd dir="ltr">{{ d.eff_days }}</dd>{% endif %}
     {% if c.penalty_id %}<dt data-i18n="hrm.er.payroll">Payroll</dt><dd><span data-i18n="hrm.er.penalty_sent">Sent to the payroll penalty ledger for</span> <span dir="ltr">{{ c.penalty_period }}</span></dd>{% endif %}
   </dl>
@@ -169,7 +170,7 @@
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.er.notes">Notes</h3><span class="badge-count">{{ d.notes|length }}</span></div><div class="panel-pad">
     <ul class="hra-steps">{% for n in d.notes %}
       <li><span class="tag" data-i18n="hrm.er.vis.{{ n.visibility }}">{{ n.visibility }}</span>{% if n.is_response %}<span class="tag" data-i18n="hrm.er.emp_words">Employee's words</span>{% endif %}
-        <span class="muted">{{ n.author_name or '' }} · {{ n.created_at|lt }}</span><div style="flex:1 1 100%;white-space:pre-wrap">{{ n.body }}</div></li>
+        <span class="muted">{{ n.author_name or '' }} · {{ n.created_at|lt }}</span><div style="flex:1 1 100%;white-space:pre-wrap">{{ n.body|ut }}</div></li>
     {% else %}<li class="muted" data-i18n="hrm.core.c.none">Nothing recorded yet.</li>{% endfor %}</ul>
     {% if d.can_manage %}
     <form method="post" action="{{ url_for('hrm_er.case_note', cid=c.id) }}" class="hra-act">
@@ -182,8 +183,8 @@
   </div></div>
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.er.evidence">Evidence</h3><span class="badge-count">{{ d.evidence|length }}</span></div><div class="panel-pad">
     <ul class="hra-steps">{% for e in d.evidence %}
-      <li><span class="tag" data-i18n="hrm.er.ev.{{ e.kind }}">{{ e.kind }}</span><b>{{ e.description }}</b><span class="muted">{{ e.added_by_name }} · {{ e.created_at|lt }}</span>
-        {% if e.doc_ref %}<div style="flex:1 1 100%" class="muted">{{ e.doc_ref }}</div>{% endif %}{% if e.body %}<div style="flex:1 1 100%;white-space:pre-wrap">{{ e.body }}</div>{% endif %}</li>
+      <li><span class="tag" data-i18n="hrm.er.ev.{{ e.kind }}">{{ e.kind }}</span><b>{{ e.description|ut }}</b><span class="muted">{{ e.added_by_name }} · {{ e.created_at|lt }}</span>
+        {% if e.doc_ref %}<div style="flex:1 1 100%" class="muted">{{ e.doc_ref }}</div>{% endif %}{% if e.body %}<div style="flex:1 1 100%;white-space:pre-wrap">{{ e.body|ut }}</div>{% endif %}</li>
     {% else %}<li class="muted" data-i18n="hrm.core.c.none">Nothing recorded yet.</li>{% endfor %}</ul>
   </div></div>
 </div>
@@ -194,13 +195,13 @@
       <li><b data-i18n="hrm.er.stage.{{ s.stage }}">{{ s.stage|replace('_', ' ') }}</b>{% if s.outcome %}<span class="tag" data-i18n="hrm.er.{{ 'ack' if s.stage == 'acknowledged' else 'resp' }}.{{ s.outcome }}">{{ s.outcome }}</span>{% endif %}
         <span class="muted">{{ s.recorded_by_name }} · {{ s.created_at|lt }}</span>
         {% if s.hearing_on %}<span dir="ltr">{{ s.hearing_on }}</span>{% endif %}{% if s.response_due %}<span><span data-i18n="hrm.er.dp.answer_by">Answer by</span> {{ s.response_due }}</span>{% endif %}
-        {% if s.body %}<div style="flex:1 1 100%;white-space:pre-wrap">{{ s.body }}</div>{% endif %}</li>
+        {% if s.body %}<div style="flex:1 1 100%;white-space:pre-wrap">{{ s.body|ut }}</div>{% endif %}</li>
     {% else %}<li class="muted" data-i18n="hrm.core.c.none">Nothing recorded yet.</li>{% endfor %}</ul>
   </div></div>
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.wf.title">Workflow</h3></div><div class="panel-pad">
     <ul class="hra-steps">{% for h in history %}
       <li><b>{% if h.from_step %}<span data-i18n="hrm.er.step.{{ h.from_step }}">{{ h.from_step }}</span>{% endif %}{% if h.to_step %} → <span data-i18n="hrm.er.step.{{ h.to_step }}">{{ h.to_step }}</span>{% endif %}</b>
-        <span class="tag">{{ h.action }}</span><span class="muted">{{ h.actor }} · {{ h.at|lt }}</span>{% if h.reason %}<div style="flex:1 1 100%">{{ h.reason }}</div>{% endif %}</li>
+        <span class="tag">{{ h.action }}</span><span class="muted">{{ h.actor }} · {{ h.at|lt }}</span>{% if h.reason %}<div style="flex:1 1 100%">{{ wfr(h.action, h.reason) }}</div>{% endif %}</li>
     {% else %}<li class="muted" data-i18n="hrm.core.c.none">Nothing recorded yet.</li>{% endfor %}</ul>
   </div></div>
 </div>

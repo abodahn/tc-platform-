@@ -110,7 +110,7 @@
               data-i18n="proc.porev.st_{{ rev.status }}">{{ rev.status|title }}</span>
       </div>
       <div class="muted" style="font-size:12px">{{ rev.created_at|lt(16) }} · {{ rev.created_by or '' }}</div>
-      <div style="margin-top:4px">{{ rev.reason or '' }}</div>
+      <div style="margin-top:4px">{{ (rev.reason or '')|ut }}</div>
       {% if show_commercial and rev.old_grand is not none and rev.new_grand is not none %}
       <div class="porev-grand"><span data-i18n="proc.grand_total">Grand total</span>:
         {{ '{:,.2f}'.format(rev.old_grand) }} <span class="porev-arr" aria-hidden="true">→</span> <b>{{ '{:,.2f}'.format(rev.new_grand) }}</b> {{ pr.currency }}</div>

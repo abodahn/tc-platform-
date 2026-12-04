@@ -1,5 +1,6 @@
 {# HR lane F shared bits (compensation, benefits, expenses).
    Import with: {% import "hrm/comp/_f.html" as f with context %} #}
+{% from "hrm/_wfr.html" import wfr %}
 {% macro head() %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/table-views.css') }}">
 <style>
@@ -97,7 +98,7 @@ document.addEventListener("DOMContentLoaded", function () {
         {% for h in panel.history %}
         <li><span>{{ h.at|lt }}</span>
           <b>{% if h.to_step and h.to_step != 'end' %}<span data-i18n="{{ step_prefix }}{{ h.to_step }}">{{ h.to_step|replace('_', ' ')|capitalize }}</span>{% else %}<span data-i18n="hrm.comp.wf.a_{{ h.action|replace(' (delegate)', '')|replace(':', '_') }}">{{ h.action }}</span>{% endif %}</b>
-          <span class="muted"><bdi>{{ h.actor or '' }}</bdi></span>{% if h.reason %}<span><bdi>“{{ h.reason }}”</bdi></span>{% endif %}</li>
+          <span class="muted"><bdi>{{ h.actor or '' }}</bdi></span>{% if h.reason %}<span><bdi>“{{ wfr(h.action, h.reason) }}”</bdi></span>{% endif %}</li>
         {% endfor %}
       </ul>
     </details>

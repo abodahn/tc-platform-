@@ -63,7 +63,7 @@
       </table></div></div>
     {% if m.remarks %}
     <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="m.remarks">Remarks</h3></div>
-      <div class="panel-pad"><div class="muted" style="font-size:12.5px;white-space:pre-wrap;word-break:break-word">{{ m.remarks }}</div></div></div>
+      <div class="panel-pad"><div class="muted" style="font-size:12.5px;white-space:pre-wrap;word-break:break-word">{# the [machine-import] line is system data, only admin lines are typed #}{% for l in m.remarks.split('\n') %}{{ '\n' if not loop.first }}{% if l.lstrip().startswith('[machine-import]') %}{{ l }}{% else %}{{ l|ut }}{% endif %}{% endfor %}</div></div></div>
     {% endif %}
   </div>
 </div>

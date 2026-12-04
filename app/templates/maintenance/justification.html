@@ -40,13 +40,13 @@
       <div class="kv-v">{{ '%g'|format(r.stock_on_hand) if r.stock_on_hand is not none else '—' }}
         {% if r.stock_checked_with %}<span class="muted">· {{ r.stock_checked_with }}</span>{% endif %}</div></div>
     <div class="span-2"><div class="kv-k" data-i18n="m.ejr_f_desc">What is failing</div>
-      <div class="kv-v">{{ r.description or '—' }}</div></div>
+      <div class="kv-v">{{ r.description|ut if r.description else '—' }}</div></div>
     <div class="span-2"><div class="kv-k" data-i18n="m.ejr_f_root">Root cause</div>
-      <div class="kv-v">{{ r.root_cause or '—' }}</div></div>
+      <div class="kv-v">{{ r.root_cause|ut if r.root_cause else '—' }}</div></div>
     <div class="span-2"><div class="kv-k" data-i18n="m.ejr_f_risk">Downtime or risk if not actioned</div>
-      <div class="kv-v">{{ r.downtime_risk or '—' }}</div></div>
+      <div class="kv-v">{{ r.downtime_risk|ut if r.downtime_risk else '—' }}</div></div>
     <div class="span-2"><div class="kv-k" data-i18n="m.ejr_f_alt">Alternatives considered</div>
-      <div class="kv-v">{{ r.alternatives or '—' }}</div></div>
+      <div class="kv-v">{{ r.alternatives|ut if r.alternatives else '—' }}</div></div>
     {% if r.is_emergency %}
     <div class="span-2">
       <span class="badge b-critical" data-i18n="m.ejr_emergency">Emergency</span>
@@ -105,7 +105,7 @@
       </div>
       {% if r.decision_note %}
       <div class="mt-2"><div class="kv-k" data-i18n="m.ejr_note">Note</div>
-        <div class="kv-v">{{ r.decision_note }}</div></div>
+        <div class="kv-v">{{ r.decision_note|ut }}</div></div>
       {% endif %}
     {% endif %}
   </div>

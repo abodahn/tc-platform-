@@ -55,7 +55,7 @@
     <div class="panel-pad">
       {% for e in iv.evaluations %}<div style="padding:8px 0;border-bottom:1px solid var(--line-2)">
         <b>{{ e.full_name or e.username }}</b> · {{ e.section }} · <b>{{ e.score }}</b>/5 <span class="muted">{{ e.submitted_at|lt }}</span>
-        {% if e.evidence %}<div>{{ e.evidence }}</div>{% endif %}{% if e.comment %}<div class="muted">{{ e.comment }}</div>{% endif %}</div>
+        {% if e.evidence %}<div>{{ e.evidence|ut }}</div>{% endif %}{% if e.comment %}<div class="muted">{{ e.comment|ut }}</div>{% endif %}</div>
       {% else %}{{ m.empty('hrm.rec.iv.no_evals', 'No evaluations yet.') }}{% endfor %}
     </div></div>
   {% if panelist and iv.status not in ('cancelled', 'no_show') %}
@@ -71,7 +71,7 @@
   {% endif %}
   {% if qs %}
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.tab.questions">Question bank</h3></div>
-    <div class="panel-pad"><ol class="hrm-hist">{% for q in qs[:12] %}<li>{{ q.question }}{% if q.comp_name %} <span class="muted">· {{ q.comp_name }}</span>{% endif %}</li>{% endfor %}</ol></div></div>
+    <div class="panel-pad"><ol class="hrm-hist">{% for q in qs[:12] %}<li>{{ q.question|ut }}{% if q.comp_name %} <span class="muted">· {{ q.comp_name }}</span>{% endif %}</li>{% endfor %}</ol></div></div>
   {% endif %}
 </div>
 {% endblock %}

@@ -328,7 +328,7 @@
       <div class="ms-rq-st">{{ RQE[g] }} {{ T('mf.rq_' ~ g) }}</div>
       <div class="muted" style="font-size:13px">{{ r.request_no }} · {% for i in r['items'] %}{{ i.part_name or i.part_code }} × {{ num(i.qty_requested) }}{{ ', ' if not loop.last }}{% endfor %}</div>
       {% if g == 'returned' %}
-      {% if r.comment %}<div style="font-weight:700">“{{ r.comment }}”</div>{% endif %}
+      {% if r.comment %}<div style="font-weight:700">“{{ r.comment|ut }}”</div>{% endif %}
       {% if perms.tech %}<a class="ms-btn primary" href="{{ url_for('maintenance.ticket_detail', tid=t.id) }}"><span class="e" aria-hidden="true">✍️</span>{{ T('mf.answer_request') }}</a>{% endif %}
       {% endif %}
       {% if r.status == 'issued' and perms.tech %}
@@ -396,7 +396,7 @@
       <div class="ms-gtitle">{{ T('mf.time_added') }}</div>
       <ul class="ms-list" style="padding:0">{% for l in manual %}
         <li><b>👷 {{ l.full_name or l.username }}</b><span class="ms-clock">{{ l.minutes }} {{ T('mf.min') }}</span>
-          <span class="muted" style="flex-basis:100%">{{ l.started_at|lt(10) }}{% if l.note %} · {{ l.note }}{% endif %}</span>
+          <span class="muted" style="flex-basis:100%">{{ l.started_at|lt(10) }}{% if l.note %} · {{ l.note|ut }}{% endif %}</span>
           {% if l.added_by == me %}
           <form data-ms method="post" action="{{ time_url }}" data-ok="mf.done">
             {{ tid_field() }}<input type="hidden" name="action" value="delete"><input type="hidden" name="labour_id" value="{{ l.id }}">
@@ -456,7 +456,7 @@
     <summary>📍 {{ T('mf.moves') }}</summary>
     {% if s.moves %}<ul class="ms-list">{% for v in s.moves %}
       <li><b><bdi>{{ [v.from_line_no, v.from_area]|select|join(' · ') or '—' }}</bdi> <span class="ms-arr" aria-hidden="true">→</span> <bdi>{{ [v.to_line_no, v.to_area]|select|join(' · ') or '—' }}</bdi></b>
-        <span class="muted" style="flex-basis:100%">{{ v.created_at|lt }} · {{ v.moved_by or '' }} · {{ T('mf.src_' ~ (v.source or 'screen')) }}{% if v.note and v.source != 'import' %} · {{ v.note }}{% endif %}</span></li>{% endfor %}</ul>
+        <span class="muted" style="flex-basis:100%">{{ v.created_at|lt }} · {{ v.moved_by or '' }} · {{ T('mf.src_' ~ (v.source or 'screen')) }}{% if v.note and v.source != 'import' %} · {{ v.note|ut }}{% endif %}</span></li>{% endfor %}</ul>
     {% else %}<div class="ms-empty">{{ T('mf.no_moves') }}</div>{% endif %}
   </details>
 

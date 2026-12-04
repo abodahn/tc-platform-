@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "hrm/_wfr.html" import wfr %}
 {% from "hrm/time/_m.html" import css, tag, req_label, csrf %}
 {% block title %}{{ r.ref }}{% endblock %}
 {% set back_parent = url_for('hrm_time.my_requests') if mine else url_for('hrm_time.team') %}
@@ -23,7 +24,7 @@
         {% if r.days %}<li><span class="muted-s" data-i18n="hrm.time.col.days">Days</span><b>{{ r.days|replace('.000', '') }}{% if r.half_day %} (<span data-i18n="hrm.time.new.half_day">Half day</span>){% endif %}</b></li>{% endif %}
         {% if r.minutes %}<li><span class="muted-s" data-i18n="hrm.time.col.minutes">Minutes</span><b>{{ r.minutes }}</b></li>{% endif %}
         {% if exc %}<li><span class="muted-s" data-i18n="hrm.time.col.exception">Exception</span><b>{{ exc.work_date }} · {{ tag('hrm.time.exc', exc.kind) }}</b></li>{% endif %}
-        <li><span class="muted-s" data-i18n="hrm.time.new.reason">Reason</span><span>{{ r.reason or '—' }}</span></li>
+        <li><span class="muted-s" data-i18n="hrm.time.new.reason">Reason</span><span>{{ (r.reason or '—')|ut }}</span></li>
         <li><span class="muted-s" data-i18n="hrm.time.col.sent">Sent</span><span>{{ r.created_at|lt }}</span></li>
         {% if r.decided_at %}<li><span class="muted-s" data-i18n="hrm.time.det.decided">Decided</span><span>{{ r.decided_at|lt }}</span></li>{% endif %}
       </ul>
@@ -64,7 +65,7 @@
       {% for h in hist %}
         <li><b data-i18n="hrm.time.wf.{{ h.action.split(':')[0].split(' ')[0] }}">{{ h.action }}</b>
           <span class="muted-s">{{ h.actor or '—' }} · {{ h.at|lt }}{% if h.to_step and h.to_step != 'end' %} · <span data-i18n="hrm.time.step.{{ h.to_step }}">{{ h.to_step|replace('_', ' ') }}</span>{% endif %}</span>
-          {% if h.reason and h.action not in ('skip',) %}<span>{{ h.reason }}</span>{% endif %}</li>
+          {% if h.reason and h.action not in ('skip',) %}<span>{{ wfr(h.action, h.reason) }}</span>{% endif %}</li>
       {% else %}<li class="muted" data-i18n="hrm.time.det.no_history">No history.</li>{% endfor %}
       </ul>
     </div>

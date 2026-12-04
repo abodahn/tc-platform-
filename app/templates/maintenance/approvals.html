@@ -32,6 +32,6 @@
     <th>Approver</th><th data-i18n="m.comment">Comment</th><th>When</th></tr></thead>
     <tbody>{% for h in history %}<tr><td>{{ h.request_no }}</td><td>L{{ h.level }}</td>
       <td><span class="badge {{ mbadge(h.status) }}">{{ h.status|mhuman }}</span></td>
-      <td>{{ h.approver_user or '—' }}</td><td>{{ h.comment or '' }}</td><td class="muted">{{ h.decided_at|lt }}</td></tr>{% endfor %}</tbody></table></div></div>
+      <td>{{ h.approver_user or '—' }}</td><td>{{ h.comment|ut }}</td><td class="muted">{{ h.decided_at|lt }}</td></tr>{% endfor %}</tbody></table></div></div>
 {% endif %}
 {% endblock %}

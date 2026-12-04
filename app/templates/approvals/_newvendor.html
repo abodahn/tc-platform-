@@ -28,7 +28,7 @@
           <span class="badge b-approved" data-i18n="newvendor.st_done">Done</span>
           {% set r = newvendor.reviews|last %}
           <span class="muted">{{ r.reviewer_name or r.reviewer }} · {{ stage_label(r.stage) }} · {{ r.created_at|lt(16) }}</span>
-          {% if r.note %}<div class="muted" style="overflow-wrap:anywhere">{{ r.note }}</div>{% endif %}
+          {% if r.note %}<div class="muted" style="overflow-wrap:anywhere">{{ r.note|ut }}</div>{% endif %}
         {% elif newvendor.open %}
           <span class="badge b-pending" data-i18n="{{ 'newvendor.st_yours' if newvendor.required_here else 'newvendor.st_due' }}">{{ 'Needed for your signature' if newvendor.required_here else 'Due at the first Finance signature' }}</span>
         {% elif newvendor.flagged %}

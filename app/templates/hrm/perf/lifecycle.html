@@ -20,7 +20,7 @@
     {% for c in cases %}
     <div class="hre-row" style="grid-template-columns:1fr">
       <span class="t">{{ c.ref }} · <a href="{{ url_for('hrm_perf.timeline', emp_id=c.employee_id) }}">{{ c.employee_name }}</a> <span class="muted">{{ c.employee_code }}</span>
-        <small><span data-i18n="hrm.perf.lc.type_{{ c.case_type }}">{{ c.case_type }}</span> · {{ c.milestone_date }} · {{ m.st(c.status) }}{% if c.decision %} · <span data-i18n="hrm.perf.lc.dec_{{ c.decision }}">{{ c.decision }}</span> · {{ c.decided_name or '' }} {{ c.decided_at|lt }}{% if c.note %} · {{ c.note }}{% endif %}{% endif %}</small></span>
+        <small><span data-i18n="hrm.perf.lc.type_{{ c.case_type }}">{{ c.case_type }}</span> · {{ c.milestone_date }} · {{ m.st(c.status) }}{% if c.decision %} · <span data-i18n="hrm.perf.lc.dec_{{ c.decision }}">{{ c.decision }}</span> · {{ c.decided_name or '' }} {{ c.decided_at|lt }}{% if c.note %} · {{ c.note|ut }}{% endif %}{% endif %}</small></span>
       {% if c.status in ('open', 'escalated') and can('hrm_perf_manage') %}
       <form method="post" class="hre-form">{{ m.csrf() }}<input type="hidden" name="case_id" value="{{ c.id }}">
         <div class="field"><label for="lcd{{ c.id }}" data-i18n="hrm.perf.lc.decision">Decision</label>

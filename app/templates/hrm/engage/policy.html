@@ -12,8 +12,8 @@
 </div></div>
 {% if not v.current %}<div class="panel panel-pad" style="margin-bottom:16px" data-i18n="hrm.eng.pol.superseded_note">This version has been replaced. Open the policy list for the current one.</div>{% endif %}
 <article class="panel"><div class="panel-pad">
-  {% if v.summary %}<p style="margin-top:0;font-weight:600" class="eng-body">{{ v.summary }}</p>{% endif %}
-  {% if v.body %}<div class="eng-body">{{ v.body }}</div>{% endif %}
+  {% if v.summary %}<p style="margin-top:0;font-weight:600" class="eng-body">{{ v.summary|ut }}</p>{% endif %}
+  {% if v.body %}<div class="eng-body">{{ v.body|ut }}</div>{% endif %}
   {% if v.has_file %}<p class="mt-4"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_engage.policy_file', vid=v.id) }}" target="_blank" rel="noopener" data-i18n="hrm.eng.pol.open_pdf">Open the policy document (PDF)</a></p>{% endif %}
 </div></article>
 {% if v.requires_ack %}

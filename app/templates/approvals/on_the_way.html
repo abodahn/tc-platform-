@@ -181,14 +181,14 @@
             <span class="otw-st-l" data-i18n="otw.st.{{ s.key }}">{{ STEP[s.key] }}</span>
             <span class="otw-st-d">{% if s.at %}<time datetime="{{ s.at }}" title="{{ s.at|lt(16) }}">{{ s.at|lt(10) }}</time>{% elif s.state == 'current' %}<span data-i18n="track.waiting">Waiting</span> {{ dur(s.waited_h) }}{% elif s.state == 'done' %}—{% endif %}</span>
             {% if s.took_h is not none %}<span class="otw-st-t">+{{ dur(s.took_h) }}</span>{% endif %}
-            {% if s.key == 'in_transit' and r.note %}<span class="otw-st-t" dir="auto">{{ r.note }}</span>{% endif %}
+            {% if s.key == 'in_transit' and r.note %}<span class="otw-st-t" dir="auto">{{ r.note|ut }}</span>{% endif %}
           </li>
           {% endfor %}
         </ol>
         </div>
         <div class="otw-more-meta muted">
           {% if r.age_days is not none %}<span><span data-i18n="otw.age_pre">Opened</span> <bdi>{{ r.age_days }}</bdi> <span data-i18n="{{ 'otw.age_post_one' if r.age_days == 1 else ('otw.age_post_few' if 2 <= r.age_days <= 10 else 'otw.age_post') }}">{{ 'day ago' if r.age_days == 1 else 'days ago' }}</span></span>{% endif %}
-          {% if r.note %}<span><span data-i18n="otw.carrier">Carrier</span>: <bdi>{{ r.note }}</bdi></span>{% endif %}
+          {% if r.note %}<span><span data-i18n="otw.carrier">Carrier</span>: <bdi>{{ r.note|ut }}</bdi></span>{% endif %}
         </div>
         {% if r.vendors|length > 1 %}
         <ul class="otw-pos">{% for o in r.vendors %}

@@ -28,7 +28,7 @@
   <dt data-i18n="hrm.exit.notice_rule">Notice period (days)</dt><dd>{% if x.notice.required is not none %}{{ x.notice.required }}{% if x.notice.rule.status != 'confirmed' %} <span class="tag" data-i18n="hrm.core.rules.blocked">Needs confirmation</span>{% endif %}{% else %}<span class="tag" data-i18n="hrm.core.rules.blocked">Needs confirmation</span>{% endif %}</dd>
   {% if x.notice.short is not none %}<dt data-i18n="hrm.exit.short">Days short</dt><dd>{{ x.notice.short }}</dd>{% endif %}
   {% if x.notice_served is not none %}<dt data-i18n="hrm.exit.flag.notice_served">Notice period served</dt><dd data-i18n="{{ 'hrm.exit.yes' if x.notice_served else 'hrm.exit.no' }}">{{ 'Yes' if x.notice_served else 'No' }}</dd>{% endif %}
-  {% if x.reason %}<dt data-i18n="hrm.chg.reason">Why</dt><dd>{{ x.reason }}</dd>{% endif %}
+  {% if x.reason %}<dt data-i18n="hrm.chg.reason">Why</dt><dd>{{ x.reason|ut }}</dd>{% endif %}
 </dl></div></div>
 
 <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.exit.clearance">Clearance</h3></div><div class="panel-pad">
@@ -72,7 +72,7 @@
   {% for a in j.assets %}
   <div class="hrj-row">
     <div><b>{{ a.item }}</b>{% if a.qty and a.qty > 1 %} × {{ a.qty }}{% endif %}{% if a.tag %} <span class="muted" dir="ltr">{{ a.tag }}</span>{% endif %}
-      {% if a.note %}<div class="muted" style="font-size:13px">{{ a.note }}</div>{% endif %}</div>
+      {% if a.note %}<div class="muted" style="font-size:13px">{{ a.note|ut }}</div>{% endif %}</div>
     {{ ui.status('hrm.exit.as.st.', a.status) }}
     {% if j.can_assets and a.status == 'pending' and x.status in ('in_progress', 'approved') %}
     <form method="post" action="{{ url_for('hrm_exit.exit_asset', xid=x.id, aid=a.id) }}" class="hrj-inline">
@@ -126,7 +126,7 @@
     {% for q in questions %}<dt data-i18n="hrm.exit.sv.{{ q }}">{{ q }}</dt><dd dir="ltr">{{ j.survey.answers.get(q, '—') }} / 5</dd>{% endfor %}
     {% if j.survey.reason_code %}<dt data-i18n="hrm.exit.iv.reason">Main reason</dt><dd data-i18n="hrm.exit.r.{{ j.survey.reason_code }}">{{ j.survey.reason_code }}</dd>{% endif %}
     {% if j.survey.recommend %}<dt data-i18n="hrm.exit.sv.recommend">Would recommend us</dt><dd data-i18n="hrm.exit.rj.{{ j.survey.recommend }}">{{ j.survey.recommend }}</dd>{% endif %}
-    {% if j.survey.comment %}<dt data-i18n="hrm.exit.iv.comment">Comment</dt><dd>{{ j.survey.comment }}</dd>{% endif %}
+    {% if j.survey.comment %}<dt data-i18n="hrm.exit.iv.comment">Comment</dt><dd>{{ j.survey.comment|ut }}</dd>{% endif %}
   </dl>
   {% else %}<p class="muted" style="margin:0" data-i18n="hrm.exit.sv.not_yet">The employee has not filled the survey yet.</p>{% endif %}
 </div></div>
@@ -136,7 +136,7 @@
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.exit.rh.title">Rehire &amp; certificate</h3>
   {% if j.can_rehire and j.rehire.rehire_status %}{{ ui.status('hrm.exit.rh.', j.rehire.rehire_status) }}{% endif %}</div><div class="panel-pad">
   {% if j.can_rehire %}
-  {% if j.rehire.rehire_status %}<p class="muted" style="font-size:14px;margin-top:0">{{ j.rehire.rehire_note or '' }} <span dir="ltr">{{ j.rehire.rehire_by or '' }}</span> {{ j.rehire.rehire_at|lt if j.rehire.rehire_at else '' }}</p>{% endif %}
+  {% if j.rehire.rehire_status %}<p class="muted" style="font-size:14px;margin-top:0">{{ j.rehire.rehire_note|ut }} <span dir="ltr">{{ j.rehire.rehire_by or '' }}</span> {{ j.rehire.rehire_at|lt if j.rehire.rehire_at else '' }}</p>{% endif %}
   <form method="post" action="{{ url_for('hrm_exit.exit_rehire', xid=x.id) }}" class="hrj-add">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <select name="rehire_status" aria-label="Rehire" required>{% for r in rehire_st %}<option value="{{ r }}" {{ 'selected' if j.rehire.rehire_status == r }} data-i18n="hrm.exit.rh.{{ r }}">{{ r }}</option>{% endfor %}</select>

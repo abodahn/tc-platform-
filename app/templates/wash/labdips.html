@@ -57,7 +57,7 @@
         <td>{{ vd(r.verdict) }}{% if r.batch_no %}<div class="muted" style="font-size:11px">{{ r.batch_no }}</div>{% endif %}</td>
         <td class="muted">{{ r.approver or '—' }}</td>
         <td style="font-variant-numeric:tabular-nums">{{ r.verdict_date or '—' }}</td>
-        <td class="muted">{{ (r.notes or '')[:60] }}</td>
+        <td class="muted">{{ (r.notes or '')[:60]|ut }}</td>
         {% if can('wsh_approve') %}
         <td><form method="post" action="{{ url_for('wash.labdip_verdict', dip_id=r.id) }}" class="flex gap center">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">

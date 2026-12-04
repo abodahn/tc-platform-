@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "hrm/_wfr.html" import wfr %}
 {% block title %}{{ a.ref }}{% endblock %}
 {% set back_parent = url_for('hrm_pay.advances') %}
 {% block head %}{% include "hrm/payroll/_head.html" %}{% endblock %}
@@ -7,7 +8,7 @@
   <div>
     <div class="eyebrow"><span data-i18n="hrm.pay.kind.{{ a.kind }}">{{ a.kind }}</span></div>
     <h1><bdi>{{ a.ref }}</bdi> · {{ a.employee_name }} <span class="muted"><bdi>{{ a.employee_code }}</bdi></span></h1>
-    <div class="sub"><span class="tag" data-i18n="hrm.pay.ast.{{ a.status }}">{{ a.status }}</span> {{ a.reason }}</div>
+    <div class="sub"><span class="tag" data-i18n="hrm.pay.ast.{{ a.status }}">{{ a.status }}</span> {{ a.reason|ut }}</div>
   </div>
   {% if a.status in ('in_approval', 'approved') %}<a class="btn btn-ghost" href="{{ url_for('hrm.approvals') }}" data-i18n="hrm.pay.adv.to_inbox">Open HR approvals</a>{% endif %}
 </div>
@@ -46,7 +47,7 @@
   <div class="panel-pad">
     <table class="tbl lv-cards pay-cards">
       <thead><tr><th data-i18n="hrm.pay.c.when">When</th><th data-i18n="hrm.pay.c.action">Action</th><th data-i18n="hrm.pay.c.by">By</th><th data-i18n="hrm.pay.c.reason">Reason</th></tr></thead>
-      <tbody>{% for l in log %}<tr><td data-lv-primary>{{ l.at|lt }}</td><td><b data-i18n="hrm.time.wf.{{ l.action.split(':')[0].split(' ')[0] }}">{{ l.action }}</b> {% if l.from_step %}<span data-i18n="hrm.pay.step.{{ l.from_step }}">{{ l.from_step }}</span>{% endif %}</td><td>{{ l.actor or '' }}</td><td>{{ l.reason or '' }}</td></tr>{% endfor %}</tbody>
+      <tbody>{% for l in log %}<tr><td data-lv-primary>{{ l.at|lt }}</td><td><b data-i18n="hrm.time.wf.{{ l.action.split(':')[0].split(' ')[0] }}">{{ l.action }}</b> {% if l.from_step %}<span data-i18n="hrm.pay.step.{{ l.from_step }}">{{ l.from_step }}</span>{% endif %}</td><td>{{ l.actor or '' }}</td><td>{{ wfr(l.action, l.reason) }}</td></tr>{% endfor %}</tbody>
     </table>
   </div>
 </div>

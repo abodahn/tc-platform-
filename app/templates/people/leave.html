@@ -64,7 +64,7 @@
           <td style="font-variant-numeric:tabular-nums">{{ l.from_date }}</td>
           <td style="font-variant-numeric:tabular-nums">{{ l.to_date }}</td>
           <td style="text-align:right">{{ '%g'|format(l.days or 0) }}</td>
-          <td class="muted">{{ (l.reason or '—')[:40] }}</td>
+          <td class="muted">{{ (l.reason or '—')[:40]|ut }}</td>
           <td>{{ st(l.status) }}</td>
           <td class="muted">{{ l.approver or '—' }}</td>
           <td>{% if can('ppl_approve') and l.status in ('pending','approved') %}

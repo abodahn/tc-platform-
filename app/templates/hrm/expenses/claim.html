@@ -22,7 +22,7 @@
   {% if c.submitted_at %}<div class="k"><b style="font-size:15px">{{ c.submitted_at|lt }}</b><span data-i18n="hrm.exp.c.submitted">Sent</span></div>{% endif %}
   {% if c.approved_at %}<div class="k"><b style="font-size:15px">{{ c.approved_at|lt }}</b><span data-i18n="hrm.exp.c.approved">Approved</span></div>{% endif %}
 </div>
-{% if c.note %}<div class="muted">{{ c.note }}</div>{% endif %}
+{% if c.note %}<div class="muted">{{ c.note|ut }}</div>{% endif %}
 
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="hrm.exp.c.lines">Lines</h3></div>
@@ -32,7 +32,7 @@
       <thead><tr><th data-i18n="hrm.exp.c.category">Category</th><th data-i18n="hrm.exp.c.date">Date</th>
         <th class="hf-num" data-i18n="hrm.exp.c.amount">Amount</th><th data-i18n="hrm.exp.c.receipt">Receipt</th>{% if draft %}<th></th>{% endif %}</tr></thead>
       <tbody>{% for ln in c.lines %}<tr>
-        <td data-lv-primary><b>{{ ln.get('cat_' ~ lang) or ln.cat_en }}</b>{% if ln.description %} <span class="muted">· {{ ln.description }}</span>{% endif %}</td>
+        <td data-lv-primary><b>{{ ln.get('cat_' ~ lang) or ln.cat_en }}</b>{% if ln.description %} <span class="muted">· {{ ln.description|ut }}</span>{% endif %}</td>
         <td><bdi>{{ ln.incurred_date }}</bdi></td>
         <td class="hf-num">{{ money(ln.amount) }}</td>
         <td>{% if ln.receipt_id %}<a href="{{ url_for('hrm_expenses.receipt_file', cid=c.id, rid=ln.receipt_id) }}?view=1" target="_blank" rel="noopener"><bdi>{{ ln.receipt_name }}</bdi></a>
@@ -97,7 +97,7 @@
     {% else %}
     <div><span data-i18n="hrm.exp.pay.paid">Paid</span> · {{ c.paid_at|lt }}{% if c.pay_method == 'payroll' %} · <span data-i18n="hrm.exp.pay.via_payroll">through payroll</span> <bdi>{{ c.pay_period }}</bdi>{% else %} · <span data-i18n="hrm.exp.pay.direct">directly</span>{% endif %}</div>
     {% endif %}
-    {% if c.pay_note %}<div class="muted" style="margin-top:6px">{{ c.pay_note }}</div>{% endif %}
+    {% if c.pay_note %}<div class="muted" style="margin-top:6px">{{ c.pay_note|ut }}</div>{% endif %}
     {% if can_settle and c.status == 'approved' %}
     <div class="hf-stack" style="margin-top:12px">
       <form class="hf-inline" method="post" action="{{ url_for('hrm_expenses.settle', cid=c.id, verb='payroll') }}">

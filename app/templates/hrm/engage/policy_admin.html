@@ -29,7 +29,7 @@
         <td>{{ eu.st('hrm.eng.st.', v.status) }}</td>
         <td>{{ v.effective_date or '—' }}</td>
         <td>{% if v.compliance and v.requires_ack %}<bdi>{{ v.compliance.acked }}</bdi> / <bdi>{{ v.compliance.n }}</bdi> (<bdi>{{ v.compliance.pct }}%</bdi>){% elif not v.requires_ack %}<span class="muted" data-i18n="hrm.eng.pol.no_ack">Read only</span>{% else %}—{% endif %}</td>
-        <td>{{ v.change_note or '—' }}{% if v.reject_reason and v.status == 'draft' %}<div class="muted"><span data-i18n="hrm.eng.f.sent_back">Sent back by the approver</span>: {{ v.reject_reason }}</div>{% endif %}</td></tr>
+        <td>{{ (v.change_note or '—')|ut }}{% if v.reject_reason and v.status == 'draft' %}<div class="muted"><span data-i18n="hrm.eng.f.sent_back">Sent back by the approver</span>: {{ v.reject_reason|ut }}</div>{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table>

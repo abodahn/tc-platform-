@@ -38,7 +38,7 @@
       <tbody>{% for a in rows %}<tr>
         <td data-lv-primary><b>{{ a.employee_name }}</b> <span class="muted"><bdi>{{ a.employee_code }}</bdi></span></td>
         <td><bdi>{{ a.target_period }}</bdi>{% if a.origin_period %} <span class="tag"><span data-i18n="hrm.pay.adj.retro">retro</span> <bdi>{{ a.origin_period }}</bdi></span>{% endif %}</td>
-        <td>{{ a.label }} · <span data-i18n="hrm.pay.cat.{{ a.category }}">{{ a.category }}</span><div class="pay-trace">{{ a.reason }}</div></td>
+        <td>{{ a.label }} · <span data-i18n="hrm.pay.cat.{{ a.category }}">{{ a.category }}</span><div class="pay-trace">{{ a.reason|ut }}</div></td>
         <td class="pay-num">{{ money(a.amount) }}</td>
         <td><span class="tag" data-i18n="hrm.pay.adst.{{ a.status }}">{{ a.status }}</span><div class="pay-trace">{{ a.maker }}{% if a.checker %} → {{ a.checker }}{% endif %}</div></td>
         <td>{% if a.status == 'pending' and can('hrm_payroll_approve') and a.maker != me %}

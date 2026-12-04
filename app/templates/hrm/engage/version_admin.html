@@ -22,7 +22,7 @@
       <button class="btn btn-ghost btn-sm" data-i18n="hrm.eng.pol.retire_version">Retire version</button></form>{% endif %}
   </div>{% endif %}
 </div>
-{% if v.reject_reason and v.status == 'draft' %}<div class="eng-alert warning" style="margin-bottom:16px"><b data-i18n="hrm.eng.f.sent_back">Sent back by the approver</b>: {{ v.reject_reason }}</div>{% endif %}
+{% if v.reject_reason and v.status == 'draft' %}<div class="eng-alert warning" style="margin-bottom:16px"><b data-i18n="hrm.eng.f.sent_back">Sent back by the approver</b>: {{ v.reject_reason|ut }}</div>{% endif %}
 
 {% if v.compliance %}
 <div class="eng-stats" style="margin-bottom:16px">
@@ -62,8 +62,8 @@
 {% else %}
 <div class="grid cols-2" style="gap:16px;align-items:start">
   <article class="panel"><div class="panel-head"><h3 data-i18n="hrm.eng.f.policy_text">Policy text</h3></div><div class="panel-pad">
-    {% if v.summary %}<p style="margin-top:0"><b>{{ v.summary }}</b></p>{% endif %}
-    <div class="eng-body">{{ v.body or '—' }}</div>
+    {% if v.summary %}<p style="margin-top:0"><b>{{ v.summary|ut }}</b></p>{% endif %}
+    <div class="eng-body">{{ (v.body or '—')|ut }}</div>
     {% if v.has_file %}<p><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_engage.policy_file', vid=v.id) }}" target="_blank" rel="noopener"><span data-i18n="hrm.eng.pol.open_pdf">Open the PDF</span></a></p>{% endif %}
   </div></article>
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.eng.f.details">Details</h3></div><div class="panel-pad">
@@ -71,7 +71,7 @@
       <dt data-i18n="hrm.eng.aud.title">Who receives it</dt><dd>{{ v.aud_label }}{% if prev %} · <bdi>{{ prev.employees }}</bdi> <span data-i18n="hrm.eng.aud.employees">employees</span>{% endif %}</dd>
       <dt data-i18n="hrm.eng.f.effective">Effective</dt><dd>{{ v.effective_date or '—' }}</dd>
       <dt data-i18n="hrm.eng.f.requires_ack">Employees must acknowledge this version</dt><dd>{% if v.requires_ack %}<span data-i18n="hrm.eng.sv.yes">Yes</span> · <bdi>{{ v.ack_due_days }}</bdi> <span data-i18n="hrm.eng.f.days">days</span>{% else %}<span data-i18n="hrm.eng.sv.no">No</span>{% endif %}</dd>
-      <dt data-i18n="hrm.eng.f.change_note">What changed</dt><dd>{{ v.change_note or '—' }}</dd>
+      <dt data-i18n="hrm.eng.f.change_note">What changed</dt><dd>{{ (v.change_note or '—')|ut }}</dd>
       {% if v.retired_at %}<dt data-i18n="hrm.eng.f.retired">Retired</dt><dd>{{ v.retired_at|lt(16) }}</dd>{% endif %}
     </dl>
   </div></div>

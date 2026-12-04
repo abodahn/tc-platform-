@@ -15,7 +15,7 @@
 {% for e in rows %}
 <section class="eng-alert {{ e.severity }}" role="alert" style="margin-bottom:16px">
   <h3>{{ e.title }}</h3>
-  <div class="eng-body">{{ e.message }}</div>
+  <div class="eng-body">{{ e.message|ut }}</div>
   <div class="muted" style="font-size:13px;margin-top:6px"><span dir="ltr">{{ e.ref }}</span> · {{ e.sent_at|lt(16) }}</div>
   {% if e.my_status != 'pending' %}
   <div style="margin-top:10px"><span data-i18n="hrm.eng.emg.you_answered">You answered</span>: {{ eu.st('hrm.eng.emg.st.', e.my_status) }} <span class="muted">{{ e.responded_at|lt(16) }}</span></div>

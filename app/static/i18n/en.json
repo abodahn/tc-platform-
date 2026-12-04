@@ -1,4 +1,6 @@
 {
+  "ut.original": "Original",
+  "ut.translation": "Translation",
   "acc.action.back": "Back",
   "acc.action.create": "Create Account",
   "acc.action.resend": "Resend verification",

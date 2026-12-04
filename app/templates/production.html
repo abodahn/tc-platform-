@@ -120,7 +120,7 @@
         <tbody>
           {% for d in downtime %}
           <tr>
-            <td><b>{{ d.line_name or '—' }}</b></td><td>{{ d.reason }}</td>
+            <td><b>{{ d.line_name or '—' }}</b></td><td>{{ d.reason|ut }}</td>
             <td><span class="tag">{{ d.category }}</span></td><td>{{ d.minutes }}</td>
             <td class="muted">{{ d.occurred_at|lt }}</td>
             {% if can_edit %}<td><form method="post" action="{{ url_for('production.delete_downtime', did=d.id) }}" style="display:inline"><button class="btn btn-ghost btn-sm" title="Delete">✕</button></form></td>{% endif %}
@@ -158,7 +158,7 @@
         <tbody>
           {% for q in quality %}
           <tr>
-            <td><b>{{ q.line_name or '—' }}</b></td><td>{{ q.issue }}</td>
+            <td><b>{{ q.line_name or '—' }}</b></td><td>{{ q.issue|ut }}</td>
             <td><span class="badge b-{{ q.severity }}">{{ q.severity }}</span></td>
             <td>{{ q.quantity }}</td>
             <td><span class="badge b-{{ q.status }}"><span class="dot"></span>{{ q.status }}</span></td>

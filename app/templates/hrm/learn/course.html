@@ -17,7 +17,7 @@
 </div>
 {{ m.learn_tabs('courses') }}
 <div class="panel"><div class="panel-pad"><dl class="hre-dl">
-  {% if c.description %}<dt data-i18n="hrm.learn.f.description">Description</dt><dd style="white-space:pre-wrap">{{ c.description }}</dd>{% endif %}
+  {% if c.description %}<dt data-i18n="hrm.learn.f.description">Description</dt><dd style="white-space:pre-wrap">{{ c.description|ut }}</dd>{% endif %}
   <dt data-i18n="hrm.learn.f.provider">Provider</dt><dd>{{ c.provider or '—' }}</dd>
   {% if c.url %}<dt data-i18n="hrm.learn.f.url">Link (online courses)</dt><dd><a href="{{ c.url }}" rel="noopener noreferrer" target="_blank">{{ c.url }}</a></dd>{% endif %}
   <dt data-i18n="hrm.learn.f.hours">Duration (hours)</dt><dd>{{ c.duration_hours or '—' }}</dd>

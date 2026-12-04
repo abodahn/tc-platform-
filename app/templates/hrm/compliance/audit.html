@@ -40,7 +40,7 @@
       <span class="tag" data-i18n="hrm.cmpl.res.{{ it.result }}">{{ it.result|replace('_', ' ') }}</span>
       {% if it.finding_id %}<span class="tag" data-i18n="hrm.cmpl.finding_raised">Finding raised</span>{% endif %}
       {% if it.checked_by %}<span class="muted">{{ it.checked_by }} · {{ it.checked_at|lt }}</span>{% endif %}</div>
-    {% if it.note %}<div class="muted">{{ it.note }}</div>{% endif %}
+    {% if it.note %}<div class="muted">{{ it.note|ut }}</div>{% endif %}
     {% if can_manage %}
     <form method="post" action="{{ url_for('hrm_cmpl.checklist_set', iid=it.id) }}" class="acts">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -72,14 +72,14 @@
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.cmpl.findings">Findings and corrective actions</h3><span class="badge-count">{{ b.findings|length }}</span></div><div class="panel-pad">
   {% for fnd in b.findings %}
   <div class="hra-act">
-    <div class="flex gap wrap center"><span class="tag" data-i18n="hrm.cmpl.sev.{{ fnd.severity }}">{{ fnd.severity }}</span><b>{{ fnd.finding }}</b>
+    <div class="flex gap wrap center"><span class="tag" data-i18n="hrm.cmpl.sev.{{ fnd.severity }}">{{ fnd.severity }}</span><b>{{ fnd.finding|ut }}</b>
       <span class="tag" data-i18n="hrm.cmpl.fst.{{ fnd.status }}">{{ fnd.status|replace('_', ' ') }}</span>
       <span class="muted">{% if fnd.clause %}{{ fnd.clause }} · {% endif %}{{ fnd.owner or '' }}{% if fnd.due_date %} · <span data-i18n="hrm.cmpl.f.due">Due</span> {{ fnd.due_date }}{% endif %}</span></div>
-    {% if fnd.evidence %}<div class="muted" style="white-space:pre-wrap">{{ fnd.evidence }}</div>{% endif %}
+    {% if fnd.evidence %}<div class="muted" style="white-space:pre-wrap">{{ fnd.evidence|ut }}</div>{% endif %}
     <ul class="hra-steps">{% for x in fnd.actions %}
-      <li><b>{{ x.description }}</b><span class="tag" data-i18n="hrm.cmpl.acst.{{ x.status }}">{{ x.status }}</span><span class="muted">{{ x.owner_name or '—' }} · <span data-i18n="hrm.cmpl.f.due">Due</span> {{ x.due_date }}</span>
+      <li><b>{{ x.description|ut }}</b><span class="tag" data-i18n="hrm.cmpl.acst.{{ x.status }}">{{ x.status }}</span><span class="muted">{{ x.owner_name or '—' }} · <span data-i18n="hrm.cmpl.f.due">Due</span> {{ x.due_date }}</span>
         {% if x.overdue %}<span class="tag" data-i18n="hrm.safe.overdue">Overdue</span>{% endif %}
-        {% if x.done_note %}<div style="flex:1 1 100%" class="muted">{{ x.done_note }} · {{ x.done_by }} {{ x.done_at|lt if x.done_at }}</div>{% endif %}
+        {% if x.done_note %}<div style="flex:1 1 100%" class="muted">{{ x.done_note|ut }} · {{ x.done_by }} {{ x.done_at|lt if x.done_at }}</div>{% endif %}
         {% if x.can_update %}
         <form method="post" action="{{ url_for('hrm_cmpl.action_done', act_id=x.id) }}" class="acts" style="flex:1 1 100%">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">

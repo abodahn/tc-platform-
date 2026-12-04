@@ -14,13 +14,13 @@
   <dl class="hra-kv">
     <dt data-i18n="hrm.cmpl.eth.received_on">Received</dt><dd>{{ r.received_on }}</dd>
     <dt data-i18n="hrm.cmpl.eth.where">Where (optional, e.g. a department)</dt><dd>{{ r.location_hint or '—' }}</dd>
-    <dt data-i18n="hrm.cmpl.eth.what">What happened</dt><dd style="white-space:pre-wrap">{{ r.description }}</dd>
+    <dt data-i18n="hrm.cmpl.eth.what">What happened</dt><dd style="white-space:pre-wrap">{{ r.description|ut }}</dd>
     {% if r.closed_on %}<dt data-i18n="hrm.cmpl.eth.closed_on">Closed</dt><dd>{{ r.closed_on }}</dd>{% endif %}
   </dl>
 </div></div>
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.cmpl.eth.msgs">Messages</h3></div><div class="panel-pad">
   <ul class="hra-steps">{% for m in r.msgs %}
-    <li><span class="tag" data-i18n="hrm.cmpl.eth.from_{{ m.direction }}">{{ m.direction }}</span><span class="muted">{{ m.sent_on }}</span><div style="flex:1 1 100%;white-space:pre-wrap">{{ m.body }}</div></li>
+    <li><span class="tag" data-i18n="hrm.cmpl.eth.from_{{ m.direction }}">{{ m.direction }}</span><span class="muted">{{ m.sent_on }}</span><div style="flex:1 1 100%;white-space:pre-wrap">{{ m.body|ut }}</div></li>
   {% else %}<li class="muted" data-i18n="hrm.cmpl.eth.no_msgs">No messages yet.</li>{% endfor %}</ul>
 </div></div>
 {% if can_manage %}
@@ -33,7 +33,7 @@
   <div class="mt-4"><button class="btn btn-primary" data-i18n="hrm.core.c.save">Save</button></div>
 </div></form>
 {% elif r.handler_note %}
-<div class="panel mt-4"><div class="panel-pad"><b data-i18n="hrm.cmpl.eth.note">Private note (never shown to the reporter)</b><div style="white-space:pre-wrap">{{ r.handler_note }}</div></div></div>
+<div class="panel mt-4"><div class="panel-pad"><b data-i18n="hrm.cmpl.eth.note">Private note (never shown to the reporter)</b><div style="white-space:pre-wrap">{{ r.handler_note|ut }}</div></div></div>
 {% endif %}
 </div>
 {% endblock %}

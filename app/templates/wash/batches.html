@@ -66,7 +66,7 @@
         <td style="text-align:right;font-variant-numeric:tabular-nums">{{ '%.0f'|format(b.load_kg or 0) }}</td>
         <td style="text-align:right;font-variant-numeric:tabular-nums">{{ '%.0f'|format(b.act_minutes or 0) }}</td>
         <td style="text-align:right;font-variant-numeric:tabular-nums">{{ '%.0f'|format(b.act_temp_c or 0) }}</td>
-        <td class="muted">{{ b.shade or '—' }}{% if b.notes %}<div style="font-size:11px">{{ b.notes }}</div>{% endif %}</td>
+        <td class="muted">{{ b.shade or '—' }}{% if b.notes %}<div style="font-size:11px">{{ b.notes|ut }}</div>{% endif %}</td>
         <td><span class="tag">{{ b.status }}</span></td>
         <td>{% if b.deviation %}<span class="tag" style="background:#be123c18;color:#be123c">{{ b.deviation }}</span>{% else %}<span class="tag" style="background:#0f7a4d18;color:#0f7a4d" data-i18n="wsh.badge.in_tol">in tolerance</span>{% endif %}</td></tr>
     {% else %}<tr><td colspan="9" class="muted" style="text-align:center;padding:18px" data-i18n="wsh.empty.batches">No wash batches recorded yet.</td></tr>{% endfor %}

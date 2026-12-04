@@ -21,8 +21,8 @@
       <dt data-i18n="hrm.safe.f.date">Date</dt><dd dir="ltr">{{ i.occurred_on }} {{ i.occurred_time or '' }}</dd>
       <dt data-i18n="hrm.safe.f.location">Where (line, machine, area)</dt><dd>{{ i.location_text or '—' }}</dd>
       <dt data-i18n="hrm.core.c.department">Department</dt><dd>{{ i.dept or '—' }}</dd>
-      <dt data-i18n="hrm.safe.f.summary">Describe what happened</dt><dd style="white-space:pre-wrap">{{ i.summary }}</dd>
-      <dt data-i18n="hrm.safe.f.immediate">What was done straight away (optional)</dt><dd style="white-space:pre-wrap">{{ i.immediate_action or '—' }}</dd>
+      <dt data-i18n="hrm.safe.f.summary">Describe what happened</dt><dd style="white-space:pre-wrap">{{ i.summary|ut }}</dd>
+      <dt data-i18n="hrm.safe.f.immediate">What was done straight away (optional)</dt><dd style="white-space:pre-wrap">{{ (i.immediate_action or '—')|ut }}</dd>
       <dt data-i18n="hrm.safe.reported_at">Reported</dt><dd>{{ i.created_at|lt }}</dd>
     </dl>
   </div></div>
@@ -30,10 +30,10 @@
     <dl class="hra-kv">
       {% if d.show_injury %}
       <dt data-i18n="hrm.safe.f.injured">Injured person</dt><dd>{{ i.inj_display or '—' }} <span class="muted" dir="ltr">{{ i.inj_code or '' }}</span></dd>
-      <dt data-i18n="hrm.safe.f.injury">Injury</dt><dd>{{ i.injury_nature or '—' }}{% if i.injury_body_part %} · {{ i.injury_body_part }}{% endif %}{% if i.first_aid %} · <span data-i18n="hrm.safe.f.first_aid">First aid given</span>{% endif %}</dd>
+      <dt data-i18n="hrm.safe.f.injury">Injury</dt><dd>{{ (i.injury_nature or '—')|ut }}{% if i.injury_body_part %} · {{ i.injury_body_part|ut }}{% endif %}{% if i.first_aid %} · <span data-i18n="hrm.safe.f.first_aid">First aid given</span>{% endif %}</dd>
       {% endif %}
       <dt data-i18n="hrm.safe.f.root_cat">Root-cause category</dt><dd>{% if i.root_cause_category %}<span data-i18n="hrm.safe.rc.{{ i.root_cause_category }}">{{ i.root_cause_category }}</span>{% else %}—{% endif %}</dd>
-      <dt data-i18n="hrm.safe.f.root">Root cause</dt><dd style="white-space:pre-wrap">{{ i.root_cause or '—' }}</dd>
+      <dt data-i18n="hrm.safe.f.root">Root cause</dt><dd style="white-space:pre-wrap">{{ (i.root_cause or '—')|ut }}</dd>
       {% if i.investigated_at %}<dt data-i18n="hrm.safe.inv_by">Investigated by</dt><dd>{{ i.investigated_by }} · {{ i.investigated_at|lt }}</dd>{% endif %}
       {% if d.show_injury %}<dt data-i18n="hrm.safe.f.lost_days">Lost days</dt><dd dir="ltr">{{ i.lost_days or '—' }}</dd>{% endif %}
       {% if i.closed_at %}<dt data-i18n="hrm.safe.closed_by">Closed by</dt><dd>{{ i.closed_by }} · {{ i.closed_at|lt }}</dd>{% endif %}
@@ -66,11 +66,11 @@
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.safe.actions">Corrective and preventive actions</h3><span class="badge-count">{{ d.actions|length }}</span></div><div class="panel-pad">
   {% for a in d.actions %}
   <div class="hra-act">
-    <div class="flex gap wrap center"><span class="tag" data-i18n="hrm.safe.at.{{ a.action_type }}">{{ a.action_type }}</span><b>{{ a.description }}</b>
+    <div class="flex gap wrap center"><span class="tag" data-i18n="hrm.safe.at.{{ a.action_type }}">{{ a.action_type }}</span><b>{{ a.description|ut }}</b>
       <span class="tag" data-i18n="hrm.safe.ast.{{ a.status }}">{{ a.status|replace('_', ' ') }}</span>
       <span class="muted">{{ a.owner_full or a.owner_name or '—' }} · <span data-i18n="hrm.safe.f.due">Due</span> {{ a.due_date }}</span>
       {% if a.overdue %}<span class="tag" data-i18n="hrm.safe.overdue">Overdue</span>{% endif %}</div>
-    {% if a.done_note %}<div class="muted" style="white-space:pre-wrap">{{ a.done_note }} · {{ a.done_by }} {{ a.done_at|lt if a.done_at }}</div>{% endif %}
+    {% if a.done_note %}<div class="muted" style="white-space:pre-wrap">{{ a.done_note|ut }} · {{ a.done_by }} {{ a.done_at|lt if a.done_at }}</div>{% endif %}
     {% if a.can_update %}
     <form method="post" action="{{ url_for('hrm_safety.update_action', aid=a.id) }}" class="acts">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">

@@ -36,7 +36,7 @@
     <form method="post" action="{{ url_for('hrm_recruit.jd_post', jd_id=v.id, what='activate') }}" class="hrm-sec">{{ m.csrf() }}
       <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.job.activate">Activate this version</button></form>
     {% else %}
-    <dl class="hrm-dl">{% for f in fields %}<dt data-i18n="hrm.rec.jd.{{ f }}">{{ labels[f] }}</dt><dd style="white-space:pre-line">{{ v[f] or '—' }}</dd>{% endfor %}</dl>
+    <dl class="hrm-dl">{% for f in fields %}<dt data-i18n="hrm.rec.jd.{{ f }}">{{ labels[f] }}</dt><dd style="white-space:pre-line">{{ (v[f] or '—')|ut }}</dd>{% endfor %}</dl>
     {% endif %}
     <h4 class="hrm-sec" data-i18n="hrm.rec.cand.skills">Skills</h4>
     {% for s in v.skills %}

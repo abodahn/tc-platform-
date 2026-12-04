@@ -88,7 +88,7 @@
       <tr><td><b>{{ d[who ~ '_name'] or d[who ~ '_un'] }}</b> <span class="muted" dir="ltr">{{ d[who ~ '_un'] }}</span></td>
         <td><span dir="ltr">{{ d.start_date }} → {{ d.end_date }}</span>
           {% if not d.active %}<span class="tag" data-i18n="hrm.adm.tk.ended">Ended</span>{% elif d.end_date < today %}<span class="tag" data-i18n="hrm.adm.tk.expired">Expired</span>{% endif %}</td>
-        <td>{{ d.reason or '' }}</td>
+        <td>{{ d.reason|ut }}</td>
         <td>{% if d.active and d.end_date >= today %}<form method="post" action="{{ url_for('hrm_adm.delegation_end', did=d.id) }}">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-ghost btn-sm" data-i18n="hrm.adm.tk.end">End now</button></form>{% endif %}</td></tr>
       {% endfor %}

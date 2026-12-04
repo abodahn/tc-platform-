@@ -55,9 +55,9 @@
           <tr><td data-i18n="trc.field.recycled">Recycled content</td>
             <td>{{ header.recycled_content_pct or 0 }}%</td></tr>
           <tr><td data-i18n="trc.field.care">Care instructions</td>
-            <td class="muted">{{ header.care_instructions or '—' }}</td></tr>
+            <td class="muted">{{ header.care_instructions|ut if header.care_instructions else '—' }}</td></tr>
           <tr><td data-i18n="trc.field.recycling">End-of-life / recycling</td>
-            <td class="muted">{{ header.recycling_info or '—' }}</td></tr>
+            <td class="muted">{{ header.recycling_info|ut if header.recycling_info else '—' }}</td></tr>
         </tbody>
       </table>
     </div>

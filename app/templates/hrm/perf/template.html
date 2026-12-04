@@ -31,7 +31,7 @@
         <button class="btn btn-ghost btn-sm" name="delete" value="1" data-i18n="hrm.perf.remove">Remove</button></span>
     </form>
     {% else %}
-    <div class="hre-row" style="grid-template-columns:1fr auto"><span class="t">{{ m.tx(k) }}{% if k.description %}<small>{{ k.description }}</small>{% endif %}</span><span class="tag">{{ k.weight }}%</span></div>
+    <div class="hre-row" style="grid-template-columns:1fr auto"><span class="t">{{ m.tx(k) }}{% if k.description %}<small>{{ k.description|ut }}</small>{% endif %}</span><span class="tag">{{ k.weight }}%</span></div>
     {% endif %}
     {% else %}{{ m.empty('hrm.perf.tpl.no_criteria', 'No criteria yet.') }}{% endfor %}
   </div>

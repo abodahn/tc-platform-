@@ -62,7 +62,7 @@
     <td><span dir="ltr">{{ c.effective_from }}</span></td>
     <td><span class="tag" data-i18n="hrm.adm.st.{{ c.status }}">{{ c.status|capitalize }}</span></td>
     <td>{{ c.requested_by }} · {{ c.requested_at|lt }}</td>
-    <td>{{ c.reason or '' }}</td></tr>
+    <td>{{ c.reason|ut }}</td></tr>
   {% endfor %}
   </tbody>
 </table>

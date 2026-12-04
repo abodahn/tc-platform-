@@ -28,7 +28,7 @@
       <span class="tag" data-i18n="hrm.learn.cat.{{ c.category }}">{{ c.category }}</span>
       {% if c.duration_hours %}<small class="muted">{{ c.duration_hours }} h</small>{% endif %}
     </summary>
-    {% if c.description %}<p style="white-space:pre-wrap;font-size:14px">{{ c.description }}</p>{% endif %}
+    {% if c.description %}<p style="white-space:pre-wrap;font-size:14px">{{ c.description|ut }}</p>{% endif %}
     <form method="post" class="hre-form">{{ m.csrf() }}<input type="hidden" name="course_id" value="{{ c.id }}">
       {% if team %}<div class="field"><label for="w{{ c.id }}" data-i18n="hrm.learn.f.for_whom">For</label>
         <select id="w{{ c.id }}" name="employee_id"><option value="" data-i18n="hrm.learn.me.myself">Myself</option>

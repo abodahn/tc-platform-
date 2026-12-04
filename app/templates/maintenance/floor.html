@@ -38,7 +38,7 @@
   <a class="floor-card {{ t.priority }}" href="{{ url_for('maintenance.ticket_detail', tid=t.id) }}">
     <div class="fc-main">
       <div class="fc-top"><b>{{ t.machine_code }}</b><span class="badge {{ mbadge(t.priority) }}">{{ t.priority|mhuman }}</span></div>
-      <div class="fc-desc">{{ (t.description or '')[:80] }}</div>
+      <div class="fc-desc">{{ (t.description or '')[:80]|ut }}</div>
       <span class="badge {{ mbadge(t.status) }}">{{ t.status|mhuman }}</span>
     </div>
     <svg class="ico fc-arrow"><use href="#i-external"></use></svg>

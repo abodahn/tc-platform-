@@ -1,4 +1,5 @@
 {# HR lane A shared bits. Import with: {% import "hrm/core/_ui.html" as ui with context %} #}
+{% from "hrm/_wfr.html" import wfr %}
 {% macro style() %}
 <style>
   .hra input:not([type=checkbox]):not([type=radio]), .hra select, .hra textarea { font-size: 16px; min-height: 40px; width: 100%; }
@@ -84,7 +85,7 @@
         {% for h in panel.history %}
         <li><span>{{ h.at|lt }}</span>
           <b>{% if h.to_step and h.to_step != 'end' %}<span data-i18n="{{ pfx }}{{ h.to_step }}">{{ h.to_step|replace('_', ' ')|capitalize }}</span>{% else %}{{ h.action }}{% endif %}</b>
-          <span class="muted">{{ h.actor or '' }}</span>{% if h.reason %}<span>“{{ h.reason }}”</span>{% endif %}</li>
+          <span class="muted">{{ h.actor or '' }}</span>{% if h.reason %}<span>“{{ wfr(h.action, h.reason) }}”</span>{% endif %}</li>
         {% endfor %}
       </ul>
     </details>

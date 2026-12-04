@@ -334,7 +334,7 @@
 <div class="panel accent mt-2" style="border-color:var(--crit)">
   <div class="panel-pad flex gap center">
     <svg class="ico" style="color:var(--crit)"><use href="#i-alert"></use></svg>
-    <div><b data-i18n="proc.rejected_label">Rejected.</b> {{ pr.rejection_reason }}</div>
+    <div><b data-i18n="proc.rejected_label">Rejected.</b> {{ pr.rejection_reason|ut }}</div>
   </div>
 </div>
 {% endif %}
@@ -346,7 +346,7 @@
   <div class="panel-pad flex gap center">
     <svg class="ico" style="color:var(--warn);flex:none"><use href="#i-alert"></use></svg>
     <div style="flex:1 1 0;min-width:0;overflow-wrap:anywhere">
-      <b data-i18n="proc.sentback_label">Sent back.</b> {{ sb.reason }}
+      <b data-i18n="proc.sentback_label">Sent back.</b> {{ sb.reason|ut }}
       <div class="muted" style="font-size:12px">{{ stage_label(sb.frm) }} &rarr; {{ stage_label(sb.to) }} ·
         <span data-i18n="proc.sentback_by">Sent back by</span> {{ sb.actor }} · {{ sb.at }}</div>
     </div>
@@ -450,7 +450,7 @@
           <span class="tag" title="{{ s.esc_why }}">{{ L.ui.esc_tag if s.esc_role else L.ui.esc_stuck }}</span>
           {% endif %}
           <span class="sname">{{ s.approver_name or ((itemctl_assignee(s) or '…') if s.stage == 'item_control' and s.status == 'pending' else ('…' if s.status=='pending' else '—')) }}</span>
-          {% if s.comment %}<span class="sname scomment" style="white-space:normal;overflow-wrap:anywhere;font-style:italic">&ldquo;{{ s.comment }}&rdquo;</span>{% endif %}
+          {% if s.comment %}<span class="sname scomment" style="white-space:normal;overflow-wrap:anywhere;font-style:italic">&ldquo;{{ s.comment|ut }}&rdquo;</span>{% endif %}
           {% if s.in_place_of %}
           <span class="badge b-pending" title="{{ s.in_place_of }}">&#9888;
             <span data-i18n="proc.in_place_tag">Super admin signed in place of</span>: {{ s.in_place_of }}</span>
@@ -501,7 +501,7 @@
     <div class="flex gap center wrap" style="gap:12px">
       <span class="badge b-pending" data-i18n="proc.held_badge">⏸ On hold</span>
       <div style="flex:1 1 260px">
-        <div style="font-weight:600">{{ pr.hold_reason }}</div>
+        <div style="font-weight:600">{{ pr.hold_reason|ut }}</div>
         <div class="muted" style="font-size:12px">
           <span data-i18n="proc.held_by">Held by</span> {{ pr.held_by }} ·
           {{ pr.held_at|lt(16) }} ·
@@ -1405,7 +1405,7 @@
 
     {# --- Line-level receiving --- #}
     {% if pr.status in ('received','closed') %}
-    <div class="muted" style="margin-bottom:12px"><b data-i18n="proc.received_ok">Delivery confirmed.</b> {{ pr.received_at|lt(16) }}{% if pr.receipt_notes %} · {{ pr.receipt_notes }}{% endif %}</div>
+    <div class="muted" style="margin-bottom:12px"><b data-i18n="proc.received_ok">Delivery confirmed.</b> {{ pr.received_at|lt(16) }}{% if pr.receipt_notes %} · {{ pr.receipt_notes|ut }}{% endif %}</div>
     {% endif %}
     {# 'received' keeps the form: a supplier shipping MORE after the order is closed
        out is the commonest over-delivery, and with no form the operator's only door
@@ -1639,7 +1639,7 @@
           <td class="muted">{{ r.created_at|lt(16) }}</td>
           <td style="color:var(--crit);font-weight:600">{{ '%g'|format(r.qty or 0) }}</td>
           <td style="color:var(--crit);font-weight:600">{% if money_full %}{{ '{:,.2f}'.format(r.total or 0) }} {{ r.currency }}{% else %}—{% endif %}</td>
-          <td class="muted">{{ r.reason or '—' }}</td>
+          <td class="muted">{{ (r.reason or '—')|ut }}</td>
           <td>{% if r.status == 'open' %}<span class="badge b-rejected" data-i18n="proc.rtv.open">Open — supplier owes</span>
               {% else %}<span class="badge b-approved" data-i18n="proc.rtv.settled">Settled</span>
               <span class="muted" style="font-size:11px">{{ r.settled_by }} · {{ r.settled_at|lt(16) }}
@@ -2228,7 +2228,7 @@
                 <td style="font-variant-numeric:tabular-nums">{{ r.rfq_no }}</td>
                 <td style="font-weight:600">{{ r.vendor or '—' }}</td>
                 <td class="muted">{{ r.reply_by or '—' }}</td>
-                <td>{{ r.payment_terms or '—' }}</td>
+                <td>{{ (r.payment_terms or '—')|ut }}</td>
                 <td>{% if r.status == 'answered' %}
                     <span class="badge b-approved" data-i18n="proc.rfq.answered">Answered</span>
                     {% else %}<span class="badge b-pending" data-i18n="proc.rfq.sent">Sent</span>{% endif %}</td>
@@ -2404,7 +2404,7 @@
               {% if q.is_chosen %}<span class="badge b-approved">✓ <span data-i18n="proc.quote.chosen">chosen</span></span>{% endif %}
               {% if q.partial %}<span class="tag" style="color:var(--warn)" data-i18n="proc.quote.partial">Partial</span>{% endif %}
               {% if q.rate_needed %}<span class="tag" style="color:var(--warn)" data-i18n="proc.quote.rate_needed">FX rate needed</span>{% endif %}</div>
-              {% if q.warranty %}<div class="qt-sub">{{ q.warranty }}</div>{% endif %}
+              {% if q.warranty %}<div class="qt-sub">{{ q.warranty|ut }}</div>{% endif %}
               {% if q.rfq_id %}<div class="qt-sub">↩ {{ b.rfqs|selectattr('id','equalto',q.rfq_id)|map(attribute='rfq_no')|first }}</div>{% endif %}
               {% if not q.has_file %}<div><span class="badge b-warning" data-i18n="proc.quote.no_file">No attachment</span></div>
               {% elif money %}<a class="tag" style="overflow-wrap:anywhere" href="{{ url_for('approvals.quote_file', quote_id=q.id, view=1) }}" data-file-view>📎 {{ q.filename or 'quote' }}</a>{% endif %}</td>
@@ -2423,7 +2423,7 @@
               <div class="qt-sub"><bdi>1 {{ q.currency }} = {{ '%g'|format(q.egp_rate) }} EGP</bdi></div>
             {%- else %}<span class="tag" style="color:var(--warn)" data-i18n="proc.quote.rate_needed">FX rate needed</span>{% endif %}</td>
           {% endif %}
-          <td><span class="qt-lbl" data-i18n="proc.quote.terms">Payment terms</span>{{ q.payment_terms or '—' }}</td>
+          <td><span class="qt-lbl" data-i18n="proc.quote.terms">Payment terms</span>{{ (q.payment_terms or '—')|ut }}</td>
           <td><span class="qt-lbl" data-i18n="proc.lead">Lead</span><span class="muted">{{ (q.lead_time_days ~ 'd') if q.lead_time_days else '—' }}</span></td>
           <td class="qt-act">
             {% if can_purchasing and not q.is_chosen %}
@@ -2615,7 +2615,7 @@
       <div class="mt-3">
         {% if pr.deviation_memo %}
           <span class="badge b-live" data-i18n="proc.memo_ok">Justification memo recorded</span>
-          <div class="mt-1" style="white-space:pre-wrap">{{ pr.deviation_memo }}</div>
+          <div class="mt-1" style="white-space:pre-wrap">{{ pr.deviation_memo|ut }}</div>
         {% else %}
           <span class="badge b-critical" data-i18n="proc.memo_req">Justification memo required (§4.4)</span>
         {% endif %}
@@ -2641,7 +2641,7 @@
     <div class="mt-2" style="margin-bottom:12px">
       {% if pr.business_case %}
         <span class="badge b-live" data-i18n="proc.bcase_ok">Business case recorded</span>
-        <div class="mt-1" style="white-space:pre-wrap">{{ pr.business_case }}</div>
+        <div class="mt-1" style="white-space:pre-wrap">{{ pr.business_case|ut }}</div>
       {% else %}
         <span class="badge b-critical" data-i18n="proc.bcase_req">Business case required above 10,000,000 EGP</span>
       {% endif %}
@@ -2701,7 +2701,7 @@
 
     {% if pr.single_source_reason %}
     <div class="muted" style="margin-bottom:12px">
-      <strong data-i18n="proc.rfq.single_source">Single-source justification</strong>: {{ pr.single_source_reason }}
+      <strong data-i18n="proc.rfq.single_source">Single-source justification</strong>: {{ pr.single_source_reason|ut }}
     </div>
     {% endif %}
     {% if can_purchasing and rfq_required and rfq_have < rfq_min and not rfq_locked %}

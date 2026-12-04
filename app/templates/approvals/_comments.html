@@ -7,7 +7,7 @@
       <li class="cm-item{% if cu and c.author == cu.username %} is-mine{% endif %}">
         <div class="cm-meta"><b>{{ c.author }}</b>{% if c.author == pr.requester %} · <span data-i18n="proc.vendors.cm_requester">requester</span>{% endif %}
           · <bdi dir="ltr">{{ c.created_at|lt(16) }}</bdi></div>
-        <div class="cm-body">{{ c.body }}</div>
+        <div class="cm-body">{{ c.body|ut }}</div>
       </li>
 {% endmacro %}
 {% set cm_top = cm_where == 'top' %}

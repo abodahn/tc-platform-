@@ -32,7 +32,7 @@
   <div class="panel-pad">
     {% for i in s.invites %}
     <div class="hre-row">
-      <span class="t">{{ i.employee_name }} <span class="muted">{{ i.employee_code }}</span>{% if i.feedback_rating %}<small><span data-i18n="hrm.learn.f.feedback">Feedback</span>: {{ i.feedback_rating }}/5{% if i.feedback_comment %} · {{ i.feedback_comment }}{% endif %}</small>{% endif %}</span>
+      <span class="t">{{ i.employee_name }} <span class="muted">{{ i.employee_code }}</span>{% if i.feedback_rating %}<small><span data-i18n="hrm.learn.f.feedback">Feedback</span>: {{ i.feedback_rating }}/5{% if i.feedback_comment %} · {{ i.feedback_comment|ut }}{% endif %}</small>{% endif %}</span>
       <span>{{ m.st(i.status, 'learn') }}</span>
       <span>{% if lm and open %}<select name="att_{{ i.id }}" aria-label="Attendance"><option value="">—</option>
         <option value="attended" {{ 'selected' if i.status == 'attended' }} data-i18n="hrm.learn.st.attended">attended</option>
