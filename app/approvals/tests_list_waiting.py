@@ -61,7 +61,9 @@ def run():
                     users["req"], submit=True, priced=False)
                 ids[state] = pid
             c = get_db()
-            c.execute("UPDATE pr_requests SET total=4321 WHERE id IN (%s)"
+            # priced, so the money gate below is what decides whether 4,321 shows
+            # (an UNPRICED request shows "Not priced yet" whatever its total)
+            c.execute("UPDATE pr_requests SET total=4321, pricing_status='priced' WHERE id IN (%s)"
                       % ",".join(str(i) for i in ids.values()))
             c.execute("UPDATE pr_steps SET stage='item_control', assignee=NULL WHERE pr_id=? "
                       "AND status='pending' AND seq=(SELECT current_seq FROM pr_requests WHERE id=?)",
@@ -135,6 +137,18 @@ def run():
                 'data-i18n="proc.flt.none"' in html and 'data-i18n="proc.none"' not in html)
             chk("%s title is a bidi island" % who,
                 'class="pl-title" dir="auto"' in row(cl.get("/procurement/list").get_data(as_text=True), ids["sign"]))
+        with app.app_context():
+            c = get_db()
+            c.execute("UPDATE pr_requests SET pricing_status='unpriced' WHERE id=?", (ids["sign"],))
+            c.commit()
+            c.close()
+        cl = app.test_client()
+        with cl.session_transaction() as session:
+            session["uid"] = users["buyer"]["id"]
+            session["ep"] = 0
+        r_ = row(cl.get("/procurement/list").get_data(as_text=True), ids["sign"])
+        chk("an unpriced request says 'Not priced yet', never its total",
+            'data-i18n="proc.q.unpriced"' in r_ and "4,321" not in r_, r_)
         print("\n" + ("RESULT: ALL GREEN" if OK[0] else "RESULT: FAILURES ABOVE"))
         return OK[0]
 

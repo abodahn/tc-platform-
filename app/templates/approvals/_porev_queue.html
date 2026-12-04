@@ -46,7 +46,7 @@
               data-lv-group-dept="{{ lvv(pr.department, pr.department, '' if pr.department else 'lv.no_dept') }}"
               data-lv-group-priority="{{ lvv(prio, {'top_urgent': 'Top urgent', 'urgent': 'Urgent'}.get(prio, 'Normal'), 'proc.prio_' ~ ({'top_urgent': 'top'}.get(prio, prio))) }}"
               data-lv-group-cur="{{ lvv(pr.currency or 'EGP', pr.currency or 'EGP') }}"
-              {%- if money.get(pr.id) %} data-lv-amount="{{ '%.2f'|format(pr.total or 0) }}" data-lv-ccy="{{ pr.currency or 'EGP' }}"{% endif %}>
+              {%- if money.get(pr.id) and (pr.pricing_status or 'priced') == 'priced' %} data-lv-amount="{{ '%.2f'|format(pr.total or 0) }}" data-lv-ccy="{{ pr.currency or 'EGP' }}"{% endif %}>
             {% if can_bulk %}<td class="porev-tick" data-lv-tableonly="proc-queue"><label class="porev-chk"><input type="checkbox" name="pr_id" value="{{ pr.id }}"{% if pr._quote_wait %} disabled{% endif %}>
               <span class="sr-only">{{ pr.pr_no }}</span></label></td>{% endif %}
             <td data-lv-primary>

@@ -203,7 +203,7 @@
             data-lv-group-status="{{ lvv(pr.status, status_label(pr.status), 'proc.status.' ~ pr.status) }}"
             data-lv-group-dept="{{ lvv(pr.department, pr.department, '' if pr.department else 'lv.no_dept') }}"
             data-lv-group-priority="{{ lvv(prio, {'top_urgent': 'Top urgent', 'urgent': 'Urgent'}.get(prio, 'Normal'), 'proc.prio_' ~ ({'top_urgent': 'top'}.get(prio, prio))) }}"
-            {%- if money.get(pr.id) %} data-lv-amount="{{ '%.2f'|format(pr.total or 0) }}" data-lv-ccy="{{ pr.currency or 'EGP' }}"{% endif %}>
+            {%- if money.get(pr.id) and (pr.pricing_status or 'priced') == 'priced' %} data-lv-amount="{{ '%.2f'|format(pr.total or 0) }}" data-lv-ccy="{{ pr.currency or 'EGP' }}"{% endif %}>
           <td class="pl-main" data-lv-primary>
             <div class="pl-head">
               <a class="pl-link nw" href="{{ href }}">{{ pr.pr_no }}</a>
