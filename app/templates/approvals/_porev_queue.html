@@ -67,7 +67,7 @@
               {%- if hrs < 24 -%}<span data-i18n="proc.q.today">Today</span>
               {%- else -%}<bdi>{{ (hrs // 24)|int }}</bdi>&nbsp;<span data-i18n="proc.q.{{ 'day' if hrs < 48 else 'days' }}">{{ 'day' if hrs < 48 else 'days' }}</span>{%- endif -%}
               </span>{% else %}—{% endif %}</td>
-            <td style="font-variant-numeric:tabular-nums" data-lv-card>{% if money.get(pr.id) %}{{ '{:,.0f}'.format(pr.total or 0) }} {{ pr.currency }}{% else %}—{% endif %}</td>
+            <td style="font-variant-numeric:tabular-nums" data-lv-card>{% if (pr.pricing_status or 'priced') != 'priced' %}<span class="muted q-np" data-i18n="proc.q.unpriced">Not priced yet</span>{% elif money.get(pr.id) %}{{ '{:,.0f}'.format(pr.total or 0) }} {{ pr.currency }}{% else %}—{% endif %}</td>
           </tr>
         {% endfor %}
         </tbody>

@@ -56,7 +56,9 @@ setTimeout(function(){h.classList.remove("lv-boot")},2500);break}}}catch(e){}})(
   </details>
   <div class="lv-tools" data-lv-tools="table">
     <details class="lv-menu lv-sub">
-      <summary class="lv-menu-btn lv-small"><span data-i18n="lv.columns">Columns</span> <span class="lv-badge" data-lv-hidden-n hidden></span></summary>
+      <summary class="lv-menu-btn lv-small" title="Columns" data-i18n-title="lv.columns">
+        <svg class="lv-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9.5 5v14M14.5 5v14"/></svg>
+        <span class="lv-lbl" data-i18n="lv.columns">Columns</span> <span class="lv-badge" data-lv-hidden-n hidden></span></summary>
       <div class="lv-pop lv-cols-pop">
         <div class="lv-pop-list" data-lv-colpick></div>
         <button type="button" class="btn btn-ghost btn-sm" data-lv-showall data-i18n="lv.show_all">Show all columns</button>
@@ -64,7 +66,9 @@ setTimeout(function(){h.classList.remove("lv-boot")},2500);break}}}catch(e){}})(
     </details>
     {% if saved %}
     <details class="lv-menu lv-sub">
-      <summary class="lv-menu-btn lv-small" data-i18n="lv.saved">Saved views</summary>
+      <summary class="lv-menu-btn lv-small" title="Saved views" data-i18n-title="lv.saved">
+        <svg class="lv-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-3.5L7 20z"/></svg>
+        <span class="lv-lbl" data-i18n="lv.saved">Saved views</span></summary>
       <div class="lv-pop lv-saved-pop">
         <div class="lv-pop-list" data-lv-saved><p class="muted lv-empty" data-i18n="lv.saved_none">No saved views yet. Set filters and a view, then save them here.</p></div>
         <form class="lv-save" data-lv-saveform>

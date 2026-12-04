@@ -236,7 +236,8 @@
               {% endif %}
             {% endif %}
           </td>
-          <td class="pl-num pl-total{{ ' is-nil' if not money.get(pr.id) }}" data-lv-card>{% if money.get(pr.id) %}<bdi dir="ltr">{{ '{:,.0f}'.format(pr.total or 0) }} {{ pr.currency }}</bdi>{% else %}—{% endif %}</td>
+          {%- set _np = (pr.pricing_status or 'priced') != 'priced' %}
+          <td class="pl-num pl-total{{ ' is-nil' if _np or not money.get(pr.id) }}" data-lv-card>{% if _np %}<span class="muted q-np" data-i18n="proc.q.unpriced">Not priced yet</span>{% elif money.get(pr.id) %}<bdi dir="ltr">{{ '{:,.0f}'.format(pr.total or 0) }} {{ pr.currency }}</bdi>{% else %}—{% endif %}</td>
           <td class="pl-date nw">{{ pr.request_date or pr.created_at|lt(10) }}</td>
         </tr>
       {% endfor %}

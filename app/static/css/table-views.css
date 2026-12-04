@@ -184,6 +184,16 @@ div.lv-pv-title{font-size:15px}
   .lv-bar>.lv-menu:first-child .lv-chev{margin-inline-start:auto}
   .lv-views{width:auto;inset-inline:0}
   .lv-menu-btn.lv-small{min-height:44px}
+  /* Table view on a phone: ONE row, the view picker beside two icon buttons
+     (Columns, Saved views); their menus open the full width of the bar. */
+  .lv-bar{position:relative}
+  .lv-bar>.lv-menu:first-child:has(~.lv-tools[data-lv-tools="table"]:not([hidden])){flex:1 1 0;min-width:0;position:static}
+  .lv-bar>.lv-tools[data-lv-tools="table"]{flex:0 0 auto;position:static;flex-wrap:nowrap}
+  .lv-bar>.lv-tools[data-lv-tools="table"] .lv-menu{flex:none}
+  .lv-bar>.lv-tools[data-lv-tools="table"] .lv-menu-btn{width:44px;min-height:44px;padding:0;justify-content:center;position:relative}
+  .lv-bar>.lv-tools[data-lv-tools="table"] .lv-lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .lv-bar>.lv-tools[data-lv-tools="table"] .lv-badge{position:absolute;top:-6px;inset-inline-end:-6px}
+  .lv-bar>.lv-tools[data-lv-tools="table"] .lv-pop{inset-inline:0}
   .lv-tools{flex:1 1 100%}
   .lv-tools .lv-menu{flex:1;position:static}
   .lv-tools .lv-menu-btn{width:100%;justify-content:center}

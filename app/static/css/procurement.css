@@ -1163,6 +1163,23 @@ table.atr .atr-row.is-warn td.atr-step{color:var(--warn)}
 
 @media print{.content.proc .pr-nav{display:none}}
 
+/* The request's secondary actions (Share, Excel, Copy) under one More menu. */
+.content.proc .pr-more{position:relative}
+.content.proc .pr-more>summary{list-style:none}
+.content.proc .pr-more>summary::-webkit-details-marker{display:none}
+.content.proc .pr-more[open]>summary{border-color:var(--ink)}
+.content.proc .pr-more-pop{position:absolute;inset-inline-end:0;top:calc(100% + 6px);z-index:40;display:grid;gap:2px;
+  min-width:210px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-md);
+  box-shadow:var(--shadow-strong);animation:pr-more-in .16s cubic-bezier(.22,1,.36,1)}
+.content.proc .pr-more-pop .btn{width:100%;justify-content:flex-start;border-color:transparent}
+.content.proc .pr-more-pop .btn:hover,.content.proc .pr-more-pop .btn:focus-visible{background:var(--panel-2)}
+@keyframes pr-more-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.content.proc .pr-more-pop{animation:none}}
+@media (max-width:760px){.content.proc .pr-more-pop .btn{min-height:44px}}
+@media print{.content.proc .pr-more{display:none}}
+/* an unpriced request: say so, never "0 EGP" */
+.content.proc .q-np{font-size:12.5px;font-weight:600;white-space:nowrap}
+
 /* Procurement home (owner 2026-12-02): "Waiting for my approval" leads the page,
    full width; the request's number + purpose are the link (no Review button);
    "On my desk" shows how long each one has waited, coloured by the stage SLA. */

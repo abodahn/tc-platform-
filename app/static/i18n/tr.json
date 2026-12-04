@@ -3297,6 +3297,8 @@
   "proc.mine": "Sadece benimkiler",
   "proc.monthly": "Aylık taahhüt edilen harcama",
   "proc.my_queue": "Onayımı bekleyenler",
+  "proc.q.unpriced": "Henüz fiyatlanmadı",
+  "proc.more": "Daha fazla",
   "proc.q.waiting": "Bende",
   "proc.q.today": "Bugün",
   "proc.q.day": "gün",
