@@ -38,7 +38,7 @@
       <table class="tbl">
         <tr><td class="muted" data-i18n="plm.field.buyer">Buyer</td><td>{{ style.buyer or '—' }}</td></tr>
         <tr><td class="muted" data-i18n="plm.field.fabric">Fabric</td><td>{{ style.fabric or '—' }}</td></tr>
-        <tr><td class="muted" data-i18n="plm.field.description">Description</td><td>{{ style.description or '—' }}</td></tr>
+        <tr><td class="muted" data-i18n="plm.field.description">Description</td><td>{{ style.description|ut if style.description else '—' }}</td></tr>
         <tr><td class="muted" data-i18n="plm.field.merch">Merchandiser</td><td>{{ style.merchandiser or '—' }}</td></tr>
       </table>
       {% endif %}
@@ -68,14 +68,14 @@
         {% if techpack %}<a class="tag" href="{{ url_for('plm.techpack', techpack_id=techpack.id) }}" data-i18n="plm.action.open">Open full version</a>{% endif %}
       </div>
       {% if techpack %}
-      <div class="muted" style="font-size:11.5px;margin-bottom:8px">{{ techpack.change_note or '—' }}
+      <div class="muted" style="font-size:11.5px;margin-bottom:8px">{{ techpack.change_note|ut if techpack.change_note else '—' }}
         · <span data-i18n="plm.field.published">Published</span> {{ techpack.published_at|lt or '—' }} {{ techpack.published_by or '' }}</div>
       {% endif %}
       <table class="tbl">
         <thead><tr><th data-i18n="plm.field.title">Section</th><th data-i18n="plm.field.body">Detail</th></tr></thead>
         <tbody>
         {% for s in sections %}
-          <tr><td style="white-space:nowrap">{{ s.title }}</td><td class="muted">{{ s.body or '—' }}</td></tr>
+          <tr><td style="white-space:nowrap">{{ s.title }}</td><td class="muted">{{ s.body|ut if s.body else '—' }}</td></tr>
         {% else %}<tr><td colspan="2" class="muted" style="text-align:center;padding:16px" data-i18n="plm.empty.sections">No sections in this version.</td></tr>{% endfor %}
         </tbody>
       </table>
@@ -193,7 +193,7 @@
           <tr><td>{{ s.stage|replace('_',' ') }}</td>
             <td style="text-align:right">{{ s.round_no }}{% if s.revision_no %} <span class="muted">(rev {{ s.revision_no }})</span>{% endif %}</td>
             <td style="font-variant-numeric:tabular-nums">{{ s.sent_date or '—' }}</td>
-            <td class="muted">{{ (s.comments or '—')[:70] }}</td>
+            <td class="muted">{{ s.comments[:70]|ut if s.comments else '—' }}</td>
             <td>{{ vd(s.verdict) }}{% if s.decided_at %}<div class="muted" style="font-size:11px">{{ s.decided_at|lt(10) }}</div>{% endif %}</td>
             {% if can('plm_manage') %}
             <td><form method="post" action="{{ url_for('plm.sample_verdict', sample_id=s.id) }}" class="flex gap center">

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "hrm/_wfr.html" import wfr %}
 {% import "hrm/perf/_m.html" as m with context %}
 {% block title %}{{ r.ref }}{% endblock %}
 {% set back_parent = url_for('hrm_learn.my_training') if level == 'self' else (url_for('hrm_learn.requests_list') if can('hrm_learn_view') else url_for('hrm.approvals')) %}
@@ -13,11 +14,11 @@
 </div></div>
 <div class="panel"><div class="panel-pad"><dl class="hre-dl">
   {% if r.requested_url %}<dt data-i18n="hrm.learn.f.url">Link (online courses)</dt><dd><a href="{{ r.requested_url }}" rel="noopener noreferrer" target="_blank">{{ r.requested_url }}</a></dd>{% endif %}
-  <dt data-i18n="hrm.learn.f.justification">Why it is needed</dt><dd style="white-space:pre-wrap">{{ r.justification or '—' }}</dd>
+  <dt data-i18n="hrm.learn.f.justification">Why it is needed</dt><dd style="white-space:pre-wrap">{{ (r.justification or '—')|ut }}</dd>
   <dt data-i18n="hrm.learn.f.requested_by">Requested by</dt><dd>{{ r.requested_by_name or '—' }} · {{ r.created_at|lt }}</dd>
   {% if can('hrm_learn_manage') and r.cost %}<dt data-i18n="hrm.learn.f.cost">Cost per person</dt><dd>{{ r.cost }} {{ r.currency }}</dd>{% endif %}
   {% if st and st.open_tasks %}<dt data-i18n="hrm.learn.f.waiting_for">Waiting for</dt><dd>{% for t in st.open_tasks %}<span class="tag" data-i18n="hrm.learn.step.{{ t.step_key }}">{{ t.step_key }}</span> {% endfor %}</dd>{% endif %}
-  {% if r.decided_at %}<dt data-i18n="hrm.learn.f.decided">Decided</dt><dd>{{ r.decided_at|lt }}{% if r.decision_reason == 'auto' %} · <span data-i18n="hrm.learn.req.auto">approved automatically (free, self-paced, no approval needed)</span>{% elif r.decision_reason %} · {{ r.decision_reason }}{% endif %}</dd>{% endif %}
+  {% if r.decided_at %}<dt data-i18n="hrm.learn.f.decided">Decided</dt><dd>{{ r.decided_at|lt }}{% if r.decision_reason == 'auto' %} · <span data-i18n="hrm.learn.req.auto">approved automatically (free, self-paced, no approval needed)</span>{% elif r.decision_reason %} · {{ r.decision_reason|ut }}{% endif %}</dd>{% endif %}
   {% if r.enrolment_id %}<dt data-i18n="hrm.learn.f.enrolment">Enrolment</dt><dd>#{{ r.enrolment_id }}</dd>{% endif %}
 </dl></div></div>
 
@@ -42,7 +43,7 @@
 <div class="panel hre-sec">
   <div class="panel-head"><h3 data-i18n="hrm.learn.req.history">History</h3></div>
   <div class="panel-pad"><ol class="hre-tl">{% for h in hist %}{% set a = (h.action or '')|replace(':', '_')|replace(' (delegate)', '') %}
-    <li><span class="d">{{ h.at|lt(16) }}</span><span><b {% if a in known_act %}data-i18n="hrm.learn.wf.{{ a }}"{% endif %}>{{ h.action }}</b> {{ h.actor or '' }}{% if h.reason %} · {{ h.reason }}{% endif %}</span></li>
+    <li><span class="d">{{ h.at|lt(16) }}</span><span><b {% if a in known_act %}data-i18n="hrm.learn.wf.{{ a }}"{% endif %}>{{ h.action }}</b> {{ h.actor or '' }}{% if h.reason %} · {{ wfr(h.action, h.reason) }}{% endif %}</span></li>
   {% endfor %}</ol></div>
 </div>
 {% endif %}

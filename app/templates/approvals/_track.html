@@ -85,7 +85,7 @@
             <span class="trk-stage" data-i18n="{{ {'po_issued': 'proc.status.po_issued', 'in_transit': 'proc.status.in_transit', 'partly': 'proc.status.partially_received', 'received': 'proc.status.received', 'closed': 'proc.status.closed'}[s.key] }}">{{ s.key|replace('_', ' ')|title }}</span>
             <span class="trk-meta">
             {%- if s.state == 'done' -%}
-              {% if s.day %}{{ trk_date(s.day) }}{% endif %}{% if s.took_h is not none %} · <span data-i18n="track.took">took</span> {{ dv_dur(s.took_h) }}{% endif %}{% if s.key == 'in_transit' and dv.note %} · <bdi>{{ dv.note }}</bdi>{% endif %}
+              {% if s.day %}{{ trk_date(s.day) }}{% endif %}{% if s.took_h is not none %} · <span data-i18n="track.took">took</span> {{ dv_dur(s.took_h) }}{% endif %}{% if s.key == 'in_transit' and dv.note %} · <bdi>{{ dv.note|ut }}</bdi>{% endif %}
             {%- elif s.state == 'current' -%}
               <span data-i18n="track.waiting">Waiting</span> {{ dv_dur(s.waited_h) }}
             {%- else -%}

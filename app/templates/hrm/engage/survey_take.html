@@ -20,7 +20,7 @@
   {% for q in s.questions %}
   {% set k = 'q' ~ q.id %}
   <div class="eng-q"><fieldset>
-    <legend>{{ loop.index }}. {{ q.text }}{% if q.required %} <span aria-hidden="true">*</span><span class="eng-sr" data-i18n="hrm.eng.sv.required">required</span>{% endif %}</legend>
+    <legend>{{ loop.index }}. {{ q.text|ut }}{% if q.required %} <span aria-hidden="true">*</span><span class="eng-sr" data-i18n="hrm.eng.sv.required">required</span>{% endif %}</legend>
     {% if q.q_type == 'scale' %}
     <div class="eng-scale">
       {% for v in ('1', '2', '3', '4', '5') %}<label><input type="radio" name="{{ k }}" value="{{ v }}" {{ 'checked' if form.get(k) == v }} {{ 'required' if q.required }}><bdi>{{ v }}</bdi></label>{% endfor %}

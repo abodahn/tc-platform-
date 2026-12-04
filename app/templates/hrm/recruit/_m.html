@@ -1,5 +1,6 @@
 {#- Lane D shared bits for recruitment + onboarding pages.
     {% import "hrm/recruit/_m.html" as m with context %} -#}
+{% from "hrm/_wfr.html" import wfr %}
 
 {% macro style() -%}
 <style>
@@ -131,7 +132,7 @@
         <li>{{ h.at|lt }} · <b>{{ (h.action or '')|replace('_', ' ') }}</b>
           {% if h.from_step %}<span data-i18n="hrm.{{ ns }}.step.{{ h.from_step }}">{{ h.from_step|replace('_', ' ') }}</span>{% endif %}
           {% if h.to_step and h.to_step != 'end' %} → <span data-i18n="hrm.{{ ns }}.step.{{ h.to_step }}">{{ h.to_step|replace('_', ' ') }}</span>{% endif %}
-          · {{ h.actor or '—' }}{% if h.reason %} — {{ h.reason }}{% endif %}</li>
+          · {{ h.actor or '—' }}{% if h.reason %} — {{ wfr(h.action, h.reason) }}{% endif %}</li>
         {% endfor %}
       </ol>
     </details>

@@ -32,7 +32,7 @@
       <tbody>{% for p in rows %}<tr>
         <td data-lv-primary><b>{{ p.employee_name }}</b> <span class="muted"><bdi>{{ p.employee_code }}</bdi></span></td>
         <td><bdi>{{ p.period }}</bdi></td>
-        <td><span data-i18n="hrm.pay.pk.{{ p.kind }}">{{ p.kind }}</span>{% if p.reason %}<div class="pay-trace">{{ p.reason }}</div>{% endif %}</td>
+        <td><span data-i18n="hrm.pay.pk.{{ p.kind }}">{{ p.kind }}</span>{% if p.reason %}<div class="pay-trace">{{ p.reason|ut }}</div>{% endif %}</td>
         <td class="pay-num">{{ p.days }}</td>
         <td><span class="tag" data-i18n="hrm.pay.adst.{{ p.status }}">{{ p.status }}</span></td>
         <td>{% if p.kind == 'manual' and p.status == 'pending' and can('hrm_payroll_approve') and p.maker != me %}

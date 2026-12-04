@@ -24,7 +24,7 @@
 </dl></div></div>
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.cmpl.eth.msgs">Messages</h3></div><div class="panel-pad">
   <ul class="hra-steps">{% for m in r.msgs %}
-    <li><span class="tag" data-i18n="hrm.cmpl.eth.from_{{ m.direction }}">{{ m.direction }}</span><span class="muted">{{ m.sent_on }}</span><div style="flex:1 1 100%;white-space:pre-wrap">{{ m.body }}</div></li>
+    <li><span class="tag" data-i18n="hrm.cmpl.eth.from_{{ m.direction }}">{{ m.direction }}</span><span class="muted">{{ m.sent_on }}</span><div style="flex:1 1 100%;white-space:pre-wrap">{{ m.body|ut }}</div></li>
   {% else %}<li class="muted" data-i18n="hrm.cmpl.eth.no_msgs">No messages yet.</li>{% endfor %}</ul>
   {% if not r.closed %}
   <form method="post" class="hra-act" autocomplete="off">

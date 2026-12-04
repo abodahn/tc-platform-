@@ -15,7 +15,7 @@
   {% for c in rows %}
     <li class="{{ 'eng-unread' if not c.read_at }}"><a class="eng-row" href="{{ url_for('hrm_engage.news_item', cid=c.id) }}">
       <span style="min-width:0;flex:1 1 260px"><span class="t">{{ c.title }}</span>
-        <span class="m" style="display:block;overflow-wrap:anywhere">{{ c.body|truncate(140) }}</span></span>
+        <span class="m" style="display:block;overflow-wrap:anywhere">{{ c.body|truncate(140)|ut }}</span></span>
       <span class="flex gap center wrap">
         {% if c.pinned %}<span class="eng-st info" data-i18n="hrm.eng.news.pinned">Pinned</span>{% endif %}
         <span class="eng-st" data-i18n="hrm.eng.type.{{ c.campaign_type }}">{{ c.campaign_type }}</span>

@@ -22,7 +22,7 @@
     <tbody>
     {% for n in noms %}
       <tr><td><b>{{ (n.nominee or {}).name or '—' }}</b> <span class="muted" dir="ltr">{{ (n.nominee or {}).code or '' }}</span></td>
-        <td class="eng-body">{{ n.reason }}</td>
+        <td class="eng-body">{{ n.reason|ut }}</td>
         <td>{{ n.by_name or n.by_user or '—' }} <span class="muted">{{ n.created_at|lt(16) }}</span></td>
         <td>{% if can('hrm_engage_manage') %}<div class="acts">
           <a class="btn btn-primary btn-sm" href="{{ url_for('hrm_engage.campaign_new', nomination=n.id) }}" data-i18n="hrm.eng.nom.create">Write the recognition</a>

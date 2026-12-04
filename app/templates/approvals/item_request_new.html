@@ -69,7 +69,7 @@
           <td>{{ r.name }}</td>
           <td><span class="tag" data-i18n="nir.{{ r.status }}">{{ r.status }}</span></td>
           <td>{{ r.assigned_code or '' }}</td>
-          <td class="muted">{{ r.decision_note or '' }}</td>
+          <td class="muted">{{ (r.decision_note or '')|ut }}</td>
         </tr>
       {% endfor %}
       </tbody>

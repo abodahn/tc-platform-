@@ -23,7 +23,7 @@
     <tbody>
     {% for h in rows %}
     <tr><td data-label="#"><a href="{{ url_for('hrm_onboard.plan', pid=h.plan_id) }}">{{ h.employee_code }}</a> · {{ h.employee_name }}</td>
-      <td data-label="Items" style="white-space:pre-line">{{ h.items }}{% if h.done_note %}<div class="muted">{{ h.done_note }}</div>{% endif %}</td>
+      <td data-label="Items" style="white-space:pre-line">{{ h.items|ut }}{% if h.done_note %}<div class="muted">{{ h.done_note|ut }}</div>{% endif %}</td>
       <td data-label="Needed by">{{ h.needed_by or '—' }}</td>
       <td data-label="Status">{{ m.st(h.status, 'onb.it') }}{% if h.done_at %}<div class="muted">{{ h.done_by }} · {{ h.done_at|lt }}</div>{% endif %}</td>
       <td>{% if h.status == 'open' and can('hrm_onboard_manage') %}

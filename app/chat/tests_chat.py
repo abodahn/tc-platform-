@@ -640,7 +640,8 @@ def run():
         row["content_b64"] == "" and row["thumb_b64"] is None and row["filename"] == "", row)
     jj = [m for m in Q.get("/chat/t/%d/older?before=999999" % gid).get_json()["messages"] if m["id"] == rq]
     chk("quote of a deleted photo: no name, no kind",
-        jj and jj[0]["reply"] == {"id": img_mid, "name": "", "text": "", "deleted": True, "file": None}, jj)
+        jj and jj[0]["reply"] == {"id": img_mid, "name": "", "text": "", "deleted": True, "file": None,
+                                       "typed": False}, jj)
     chk("... and the file is 404 for everyone", Q.get("/chat/f/%d?inline=1" % fid).status_code == 404
         and P.get("/chat/f/%d/thumb" % fid).status_code == 404)
     msg = [m for m in Q.get("/chat/t/%d/older?before=999999" % gid).get_json()["messages"] if m["id"] == img_mid]
@@ -669,7 +670,8 @@ def run():
     qt = rm.get("reply") or {}
     chk("message carries the quote {id, name, text <=120, deleted}",
         qt.get("id") == q1 and qt.get("name") == "G05 Test" and qt.get("text", "").startswith("where is the")
-        and len(qt.get("text", "")) == 120 and qt.get("deleted") is False and qt.get("file") is None, qt)
+        and len(qt.get("text", "")) == 120 and qt.get("deleted") is False and qt.get("file") is None
+        and qt.get("typed") is True, qt)
     dmid = q("SELECT id FROM chat_messages WHERE thread_id=? ORDER BY id LIMIT 1", dm)[0]["id"]
     for label, val in (("another chat's message", dmid), ("text", "abc"), ("a bool", True), ("negative", -1),
                        ("unknown id", 99999999), ("a system event", q("SELECT id FROM chat_messages WHERE thread_id=? "
@@ -686,7 +688,12 @@ def run():
     pdf_mid = r.get_json()["id"]
     r = P.post("/chat/t/%d/send" % gid, json={"body": "ok", "reply_to": pdf_mid}, headers=H)
     qt = r.get_json()["message"]["reply"]
-    chk("quote of a file: its name + file kind", qt["file"] == "file" and qt["text"] == "answer.pdf", qt)
+    chk("quote of a file: its name + file kind", qt["file"] == "file" and qt["text"] == "answer.pdf"
+        and qt["typed"] is False, qt)
+    card = {"id": 1, "sender": "x", "kind": "share", "body": "", "ref_kind": "pr", "ref_label": "PR-7", "deleted_at": None}
+    chk("quote of a share card with no note: label, not typed (no translation)",
+        chat._quote(card, {}, 0)["text"] == "PR-7" and chat._quote(card, {}, 0)["typed"] is False)
+    chk("... with a note: typed", chat._quote(dict(card, body="see this"), {}, 0)["typed"] is True)
     new_mid = q("SELECT message_id FROM chat_files WHERE id=?", new_fid)[0]["message_id"]
     qt = P.post("/chat/t/%d/send" % gid, json={"body": "nice", "reply_to": new_mid}, headers=H).get_json()["message"]["reply"]
     chk("quote of a photo: file kind image, no text", qt["file"] == "image" and qt["text"] == "", qt)

@@ -17,6 +17,6 @@
   {%- elif t.kind == 'group' %}<span class="muted">{{ l.name }}: </span>{% endif -%}
   {%- if l.deleted %}<i class="muted" data-i18n="chat.deleted">Message deleted</i>
   {%- elif l.kind == 'share' %}<span data-i18n="chat.shared_card">Shared a record</span> <bdi>{{ l.extra or '' }}</bdi>
-  {%- else %}{{ l.text }}{% endif -%}
+  {%- else %}{{ l.text|ut if l.kind == 'text' else l.text }}{% endif -%}
 {%- endif -%}
 {% endmacro %}

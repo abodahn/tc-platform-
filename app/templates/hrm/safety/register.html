@@ -46,7 +46,7 @@
   <table class="tbl tbl-stack">
     <thead><tr><th data-i18n="hrm.safe.f.ref">Reference</th><th data-i18n="hrm.safe.f.kind">What happened</th><th data-i18n="hrm.safe.f.severity">How serious</th><th data-i18n="hrm.safe.f.date">Date</th><th data-i18n="hrm.core.c.department">Department</th><th data-i18n="hrm.safe.f.lost_days">Lost days</th><th data-i18n="hrm.core.c.status">Status</th></tr></thead>
     <tbody>{% for r in rows %}
-      <tr><td><a href="{{ url_for('hrm_safety.incident', iid=r.id) }}"><b dir="ltr">{{ r.ref }}</b></a> <span class="muted">{{ r.summary|truncate(60) }}</span></td>
+      <tr><td><a href="{{ url_for('hrm_safety.incident', iid=r.id) }}"><b dir="ltr">{{ r.ref }}</b></a> <span class="muted">{{ r.summary|truncate(60)|ut }}</span></td>
         <td><span data-i18n="hrm.safe.k.{{ r.kind }}">{{ r.kind|replace('_', ' ') }}</span></td>
         <td><span class="tag" data-i18n="hrm.safe.sev.{{ r.severity }}">{{ r.severity }}</span></td><td>{{ r.occurred_on }}</td>
         <td>{{ r.dept or '—' }}</td><td dir="ltr">{{ r.lost_days or '—' }}</td>

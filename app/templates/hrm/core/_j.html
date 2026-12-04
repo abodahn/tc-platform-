@@ -53,7 +53,7 @@
   {% for d in jx.dependents %}
   <div class="hrj-row"><div><b>{{ d.name }}</b> <span class="muted" data-i18n="hrm.core.rel.{{ d.relation }}">{{ d.relation }}</span>
       {% if d.birth_date %}<div class="muted" dir="ltr">{{ d.birth_date }}</div>{% endif %}
-      {% if d.note %}<div class="muted" style="font-size:13px">{{ d.note }}</div>{% endif %}</div>
+      {% if d.note %}<div class="muted" style="font-size:13px">{{ d.note|ut }}</div>{% endif %}</div>
     {% if hr_edit %}<form method="post" action="{{ url_for('hrm_core.employee_dependent', emp_id=emp.id, dep_id=d.id) }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ nxt }}">
       <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.c.remove">Remove</button></form>{% endif %}
@@ -76,7 +76,7 @@
 <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.qual.title">Qualifications</h3><span class="badge-count">{{ jx.qualifications|length }}</span></div><div class="panel-pad">
   {% for q in jx.qualifications %}
   <div class="hrj-row"><div><span class="tag" data-i18n="hrm.core.qk.{{ q.kind }}">{{ q.kind }}</span> <b>{{ q.title }}</b>
-      <div class="muted">{{ q.institution or '' }}{% if q.year %} · <span dir="ltr">{{ q.year }}</span>{% endif %}{% if q.note %} · {{ q.note }}{% endif %}</div></div>
+      <div class="muted">{{ q.institution or '' }}{% if q.year %} · <span dir="ltr">{{ q.year }}</span>{% endif %}{% if q.note %} · {{ q.note|ut }}{% endif %}</div></div>
     {% if edit %}<form method="post" action="{{ url_for('hrm_core.employee_qualification', emp_id=emp.id, qid=q.id) }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ nxt }}">
       <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.c.remove">Remove</button></form>{% endif %}

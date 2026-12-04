@@ -22,7 +22,7 @@
       {% if e.end_date %}<dt data-i18n="hrm.ben.f.end">End date</dt><dd><bdi>{{ e.end_date }}</bdi></dd>{% endif %}
       <dt data-i18n="hrm.ben.f.ee">Employee contribution (EGP / month)</dt><dd>{{ money(e.employee_contribution) }}</dd>
       <dt data-i18n="hrm.ben.f.er">Employer contribution (EGP / month)</dt><dd>{{ money(e.employer_contribution) }}</dd>
-      {% if e.note %}<dt data-i18n="hrm.ben.f.note">Note</dt><dd>{{ e.note }}</dd>{% endif %}
+      {% if e.note %}<dt data-i18n="hrm.ben.f.note">Note</dt><dd>{{ e.note|ut }}</dd>{% endif %}
       <dt data-i18n="hrm.ben.f.since">Recorded</dt><dd>{{ e.created_at|lt }}{% if e.requested_by %} · <span data-i18n="hrm.ben.enr.self_request">asked for by the employee</span>{% endif %}</dd>
     </dl>
   </div>

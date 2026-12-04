@@ -62,7 +62,7 @@
           <th data-i18n="cmp.field.owner">Owner</th><th data-i18n="cmp.field.due">Due</th></tr></thead>
         <tbody>
         {% for f in d.open_caps %}
-          <tr><td><a href="{{ url_for('compliance.audit_detail', audit_id=f.audit_id) }}">{{ (f.finding or '')[:60] }}</a>
+          <tr><td><a href="{{ url_for('compliance.audit_detail', audit_id=f.audit_id) }}">{{ (f.finding or '')[:60]|ut }}</a>
               <div class="muted" style="font-size:11px">{{ f.scheme }} · {{ f.audit_ref }}</div></td>
             <td>{{ sev(f.severity) }}</td><td class="muted">{{ f.owner or '—' }}</td>
             <td style="font-variant-numeric:tabular-nums">{% if f.due_date and days_left(f.due_date) is not none and days_left(f.due_date) < 0 %}<span class="tag" style="background:#be123c18;color:#be123c">{{ f.due_date }}</span>{% else %}{{ f.due_date or '—' }}{% endif %}</td></tr>

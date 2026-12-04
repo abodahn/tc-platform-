@@ -70,8 +70,8 @@
 <div class="grid cols-2 hrm-sec">
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.app.screening">Screening answers</h3></div>
     <div class="panel-pad">
-      {% for q in screening %}<div style="padding:6px 0;border-bottom:1px solid var(--line-2)"><b>{{ q.question }}</b>
-        <div>{{ q.answer or '—' }} {% if q.is_knockout %}<span class="tag" data-i18n="hrm.rec.app.knockout">Knock-out</span>{% endif %}
+      {% for q in screening %}<div style="padding:6px 0;border-bottom:1px solid var(--line-2)"><b>{{ q.question|ut }}</b>
+        <div>{{ (q.answer or '—')|ut }} {% if q.is_knockout %}<span class="tag" data-i18n="hrm.rec.app.knockout">Knock-out</span>{% endif %}
           {% if q.passed == 1 %}<span class="hrm-ok" data-i18n="hrm.rec.app.passed">Passed</span>{% elif q.passed == 0 %}<span class="hrm-bad" data-i18n="hrm.rec.app.failed">Failed</span>{% endif %}</div></div>
       {% else %}{{ m.empty('hrm.rec.app.no_screening', 'No screening answers.') }}{% endfor %}
       {% if mgr and a.status == 'active' %}

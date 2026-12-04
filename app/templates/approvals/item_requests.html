@@ -86,7 +86,7 @@
           <td data-lv-card><span>{{ r.requested_by or '' }}</span><div class="muted" style="font-size:12px">{{ r.requested_at|lt(10) }}</div></td>
           <td><span class="tag" data-i18n="nir.{{ r.status }}">{{ r.status }}</span>
             {% if r.assigned_code %}<div style="font-size:12px">{{ r.assigned_code }}</div>{% endif %}
-            {% if r.status == 'rejected' and r.decision_note %}<div class="muted" style="font-size:12px">{{ r.decision_note }}</div>{% endif %}
+            {% if r.status == 'rejected' and r.decision_note %}<div class="muted" style="font-size:12px">{{ r.decision_note|ut }}</div>{% endif %}
           </td>
           <td>
             {% if r.status == 'pending' %}

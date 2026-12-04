@@ -24,7 +24,7 @@
         ('acc.admin.verified', (acc.email_verified_at|lt(16) or '—')), ('acc.admin.role', acc.role) ] %}
       <div><div class="muted" style="font-size:11.5px" data-i18n="{{ label }}">{{ label }}</div><b>{{ val or '—' }}</b></div>
       {% endfor %}
-      {% if acc.rejection_reason %}<div style="grid-column:span 2"><div class="muted" style="font-size:11.5px" data-i18n="acc.admin.reject_reason">Rejection reason</div><b style="color:var(--crit)">{{ acc.rejection_reason }}</b></div>{% endif %}
+      {% if acc.rejection_reason %}<div style="grid-column:span 2"><div class="muted" style="font-size:11.5px" data-i18n="acc.admin.reject_reason">Rejection reason</div><b style="color:var(--crit)">{{ acc.rejection_reason|ut }}</b></div>{% endif %}
     </div>
   </div>
 

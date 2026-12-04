@@ -30,7 +30,7 @@
     {% endif %}
     </tbody>
   </table>
-  {% if ch.reason %}<p class="mt-4"><span class="muted" data-i18n="hrm.chg.reason">Why</span>: {{ ch.reason }}</p>{% endif %}
+  {% if ch.reason %}<p class="mt-4"><span class="muted" data-i18n="hrm.chg.reason">Why</span>: {{ ch.reason|ut }}</p>{% endif %}
   <p class="muted" style="font-size:14px"><span data-i18n="hrm.chg.requested_by">Requested by</span> {{ ch.requested_by }} · {{ ch.created_at|lt }}
     {% if ch.threshold %} · <span data-i18n="hrm.chg.threshold">Above this raise the Factory Manager also approves (%)</span> <span dir="ltr">{{ ch.threshold }}</span>{% endif %}</p>
 </div></div>

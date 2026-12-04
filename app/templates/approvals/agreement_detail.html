@@ -43,7 +43,7 @@
       </dl>
       <div class="imp-bar{{ ' is-high' if a.used_pct >= 90 }} mt-2" role="img" aria-label="{{ a.used_pct }}%"><span style="width:{{ [a.used_pct, 100]|min }}%"></span></div>
       <div class="imp-small num">{{ a.used_pct }}%</div>
-      {% if a.notes %}<p class="muted">{{ a.notes }}</p>{% endif %}
+      {% if a.notes %}<p class="muted">{{ a.notes|ut }}</p>{% endif %}
       <div class="flex gap wrap mt-2">
         {% if can_approve %}
         <form method="post" action="{{ url_for('approvals.agreement_approve', agr_id=a.id) }}">

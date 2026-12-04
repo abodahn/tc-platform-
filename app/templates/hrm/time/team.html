@@ -25,7 +25,7 @@
       <div class="muted-s">{{ req_label(w, types) }} · {{ w.from_date }}{% if w.to_date and w.to_date != w.from_date %} → {{ w.to_date }}{% endif %}
         {% if w.days %} · {{ w.days|replace('.000', '') }} <span data-i18n="hrm.time.col.days">Days</span>{% endif %}
         {% if w.from_time %} · <bdi dir="ltr">{{ w.from_time }}–{{ w.to_time }}</bdi>{% endif %}</div>
-      {% if w.reason %}<div>{{ w.reason }}</div>{% endif %}
+      {% if w.reason %}<div>{{ w.reason|ut }}</div>{% endif %}
       <div class="field" style="margin:8px 0"><textarea name="reason" rows="2" maxlength="1000" aria-label="Reason"
         data-i18n-ph="hrm.time.det.reason_reject" placeholder="Reason (required to reject)"></textarea></div>
       <div class="acts"><button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="hrm.ap.approve">Approve</button>

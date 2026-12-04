@@ -18,7 +18,7 @@
   {% for s in pp.skills %}
   <div class="hre-row">
     <span class="t">{{ s.name }}{% if s.code %} <span class="muted">{{ s.code }}</span>{% endif %}{% if s.is_machine %} <span class="tag" data-i18n="hrm.learn.sk.machine">machine</span>{% endif %}
-      <small>{% if s.assessed_on %}<span data-i18n="hrm.learn.f.assessed">Assessed</span> {{ s.assessed_on }}{% if s.assessed_by %} · {{ s.assessed_by }}{% endif %}{% endif %}{% if s.evidence %} · {{ s.evidence }}{% endif %}</small></span>
+      <small>{% if s.assessed_on %}<span data-i18n="hrm.learn.f.assessed">Assessed</span> {{ s.assessed_on }}{% if s.assessed_by %} · {{ s.assessed_by }}{% endif %}{% endif %}{% if s.evidence %} · {{ s.evidence|ut }}{% endif %}</small></span>
     <span><b>{{ s.level }}</b> · {{ s.level_name }}</span>
     <span>{% if s.cert_expires %}<span class="tag {{ 'hre-bad' if s.state == 'expired' else ('hre-warn' if s.state == 'expiring' else '') }}">{{ s.cert_expires }}</span>{% else %}—{% endif %}
       {% if not mine and s.efficiency_pct %}<small class="muted" style="display:block">{{ s.efficiency_pct }}%</small>{% endif %}</span>

@@ -76,7 +76,7 @@
     </form>
     {% else %}
     <div class="flex wrap gap" style="justify-content:space-between;align-items:center">
-      <div style="flex:1 1 260px;min-width:0"><b><bdi>{{ loop.index }}</bdi>. {{ q.text }}</b>
+      <div style="flex:1 1 260px;min-width:0"><b><bdi>{{ loop.index }}</bdi>. {{ q.text|ut }}</b>
         <div class="muted" style="font-size:14px"><span data-i18n="hrm.eng.qt.{{ q.q_type }}">{{ q.q_type }}</span>{% if q.required %} · <span data-i18n="hrm.eng.f.q_required">Answer required</span>{% endif %}
           {% if q.opt_labels %} · {{ q.opt_labels|join(' / ') }}{% endif %}</div></div>
       {% set qfirst, qlast = loop.first, loop.last %}

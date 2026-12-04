@@ -42,7 +42,7 @@
   <label class="chk"><input type="checkbox" name="requires_ack" value="1" {{ 'checked' if (form.get('requires_ack') or c.requires_ack) }}>
     <span data-i18n="hrm.eng.f.camp_ack">Readers must confirm they have read and understood it</span></label>
   {% if c.nomination_id %}<input type="hidden" name="nomination_id" value="{{ c.nomination_id }}">
-  <div class="eng-alert info"><span data-i18n="hrm.eng.nom.from">From a nomination</span>: {{ c.nomination_reason }}</div>{% endif %}
+  <div class="eng-alert info"><span data-i18n="hrm.eng.nom.from">From a nomination</span>: {{ c.nomination_reason|ut }}</div>{% endif %}
   <div class="acts"><button class="btn btn-primary" data-i18n="hrm.eng.f.save_draft">Save draft</button>
     <a class="btn btn-ghost" href="{{ back_parent }}" data-i18n="hrm.eng.f.cancel">Cancel</a></div>
 </div></form>

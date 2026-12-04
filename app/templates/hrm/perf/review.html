@@ -21,7 +21,7 @@
   {% endfor %}
 </nav>
 {% if mine %}<p class="hre-note" data-i18n="hrm.perf.rv.your_turn">This review is waiting for you.</p>{% endif %}
-{% if rv.status == 'cancelled' %}<p class="hre-note"><span data-i18n="hrm.perf.rv.cancelled">This review was withdrawn by HR.</span>{% if level != 'self' and rv.cancel_reason %} · {{ rv.cancel_reason }} · {{ rv.cancelled_at|lt }}{% endif %}</p>{% endif %}
+{% if rv.status == 'cancelled' %}<p class="hre-note"><span data-i18n="hrm.perf.rv.cancelled">This review was withdrawn by HR.</span>{% if level != 'self' and rv.cancel_reason %} · {{ rv.cancel_reason|ut }} · {{ rv.cancelled_at|lt }}{% endif %}</p>{% endif %}
 {% if level == 'self' and not rv.shared %}<p class="muted" style="font-size:13.5px" data-i18n="hrm.perf.rv.hidden_until_shared">Your manager's ratings appear here once HR has signed the review off.</p>{% endif %}
 
 {# ------------------------------------------------------------------ goals #}
@@ -34,7 +34,7 @@
       <span class="t">{{ g.title }} <span class="tag" data-i18n="hrm.perf.level.{{ g.level }}">{{ g.level }}</span>{% if g.source == 'onboarding' %} <span class="tag" data-i18n="hrm.perf.st.onboarding">onboarding</span>{% endif %}
         <small>{% if g.measure %}<span data-i18n="hrm.perf.f.measure">Measure</span>: {{ g.measure }} · {% endif %}{% if g.target %}<span data-i18n="hrm.perf.f.target">Target</span>: {{ g.target }} · {% endif %}{{ g.weight }}%</small></span>
       <span><small class="muted" data-i18n="hrm.perf.f.self_rating">Self</small><br>{{ m.scale_label(rv.scale, g.self_rating) }}</span>
-      <span><small class="muted" data-i18n="hrm.perf.f.manager_rating">Manager</small><br>{{ m.scale_label(rv.scale, g.manager_rating) }}{% if g.manager_note %}<small class="muted" style="display:block">{{ g.manager_note }}</small>{% endif %}</span>
+      <span><small class="muted" data-i18n="hrm.perf.f.manager_rating">Manager</small><br>{{ m.scale_label(rv.scale, g.manager_rating) }}{% if g.manager_note %}<small class="muted" style="display:block">{{ g.manager_note|ut }}</small>{% endif %}</span>
       {% if can_goals %}<form method="post" action="{{ act|replace('__', 'goal') }}" class="hre-acts" style="grid-column:1/-1">{{ m.csrf() }}
         <input type="hidden" name="goal_id" value="{{ g.id }}"><button class="btn btn-ghost btn-sm" name="delete" value="1" data-i18n="hrm.perf.remove">Remove</button></form>{% endif %}
     </div>
@@ -60,7 +60,7 @@
   <div class="panel-head"><h3 data-i18n="hrm.perf.cycle.criteria">What the review rates</h3></div>
   <div class="panel-pad">
     {% for s in rv.scores %}
-    <div class="hre-row"><span class="t">{{ s.name }}<small>{{ s.weight }}%{% if s.description %} · {{ s.description }}{% endif %}</small></span>
+    <div class="hre-row"><span class="t">{{ s.name }}<small>{{ s.weight }}%{% if s.description %} · {{ s.description|ut }}{% endif %}</small></span>
       <span><small class="muted" data-i18n="hrm.perf.f.self_rating">Self</small><br>{{ m.scale_label(rv.scale, s.self_rating) }}</span>
       <span><small class="muted" data-i18n="hrm.perf.f.manager_rating">Manager</small><br>{{ m.scale_label(rv.scale, s.manager_rating) }}</span></div>
     {% else %}{{ m.empty('hrm.perf.tpl.no_criteria', 'No criteria yet.') }}{% endfor %}
@@ -81,7 +81,7 @@
 </form>
 {% elif rv.self_comment %}
 <div class="panel hre-sec"><div class="panel-head"><h3 data-i18n="hrm.perf.f.self_comment">Employee comments</h3></div>
-  <div class="panel-pad" style="white-space:pre-wrap">{{ rv.self_comment }}</div></div>
+  <div class="panel-pad" style="white-space:pre-wrap">{{ rv.self_comment|ut }}</div></div>
 {% endif %}
 
 {# -------------------------------------------------------- manager review #}
@@ -114,13 +114,13 @@
     <dt data-i18n="hrm.perf.f.criteria_score">Criteria score</dt><dd>{{ calc[1] or '—' }}</dd>
     <dt data-i18n="hrm.perf.f.score">Score</dt><dd><b>{{ calc[2] or '—' }}</b> / {{ rv.scale_max }} <small class="muted">(<span data-i18n="hrm.perf.f.goals_weight">Goals weight</span> {{ rv.goals_weight }}%)</small></dd>{% endif %}
     <dt data-i18n="hrm.perf.f.final">Final rating</dt><dd>{{ (rv.final_rating ~ ' · ' ~ rv.final_label) if rv.final_rating else '—' }}</dd>
-    {% if rv.manager_comment %}<dt data-i18n="hrm.perf.f.manager_comment">Manager comments</dt><dd style="white-space:pre-wrap">{{ rv.manager_comment }}</dd>{% endif %}
-    {% if rv.training_needs %}<dt data-i18n="hrm.perf.f.training_needs">Training needs</dt><dd style="white-space:pre-wrap">{{ rv.training_needs }}</dd>{% endif %}
-    {% if level != 'self' and rv.calibration_note %}<dt data-i18n="hrm.perf.f.calibration_note">Calibration note</dt><dd style="white-space:pre-wrap">{{ rv.calibration_note }} {% if rv.calibrated_at %}<small class="muted">{{ rv.calibrated_at|lt }}</small>{% endif %}</dd>{% endif %}
+    {% if rv.manager_comment %}<dt data-i18n="hrm.perf.f.manager_comment">Manager comments</dt><dd style="white-space:pre-wrap">{{ rv.manager_comment|ut }}</dd>{% endif %}
+    {% if rv.training_needs %}<dt data-i18n="hrm.perf.f.training_needs">Training needs</dt><dd style="white-space:pre-wrap">{{ rv.training_needs|ut }}</dd>{% endif %}
+    {% if level != 'self' and rv.calibration_note %}<dt data-i18n="hrm.perf.f.calibration_note">Calibration note</dt><dd style="white-space:pre-wrap">{{ rv.calibration_note|ut }} {% if rv.calibrated_at %}<small class="muted">{{ rv.calibrated_at|lt }}</small>{% endif %}</dd>{% endif %}
     {% if rv.signed_at %}<dt data-i18n="hrm.perf.f.signed">Signed off</dt><dd>{{ rv.signed_at|lt }}</dd>{% endif %}
-    {% if rv.ack_kind %}<dt data-i18n="hrm.perf.f.ack">Employee</dt><dd>{{ m.st(rv.ack_kind) }} {{ rv.ack_at|lt }}{% if rv.witness_name %} · <span data-i18n="hrm.perf.f.witness">Witness</span>: {{ rv.witness_name }}{% endif %}{% if rv.ack_comment %}<br><span style="white-space:pre-wrap">{{ rv.ack_comment }}</span>{% endif %}</dd>{% endif %}
-    {% if rv.appeal_status %}<dt data-i18n="hrm.perf.f.appeal">Appeal</dt><dd>{{ m.st('appeal_' ~ rv.appeal_status) }} {{ rv.appeal_at|lt }}<br><span style="white-space:pre-wrap">{{ rv.appeal_grounds }}</span>
-      {% if rv.appeal_outcome %}<br><b data-i18n="hrm.perf.f.outcome">Outcome</b>: <span style="white-space:pre-wrap">{{ rv.appeal_outcome }}</span> <small class="muted">{{ rv.appeal_decided_at|lt }}</small>{% endif %}</dd>{% endif %}
+    {% if rv.ack_kind %}<dt data-i18n="hrm.perf.f.ack">Employee</dt><dd>{{ m.st(rv.ack_kind) }} {{ rv.ack_at|lt }}{% if rv.witness_name %} · <span data-i18n="hrm.perf.f.witness">Witness</span>: {{ rv.witness_name }}{% endif %}{% if rv.ack_comment %}<br><span style="white-space:pre-wrap">{{ rv.ack_comment|ut }}</span>{% endif %}</dd>{% endif %}
+    {% if rv.appeal_status %}<dt data-i18n="hrm.perf.f.appeal">Appeal</dt><dd>{{ m.st('appeal_' ~ rv.appeal_status) }} {{ rv.appeal_at|lt }}<br><span style="white-space:pre-wrap">{{ rv.appeal_grounds|ut }}</span>
+      {% if rv.appeal_outcome %}<br><b data-i18n="hrm.perf.f.outcome">Outcome</b>: <span style="white-space:pre-wrap">{{ rv.appeal_outcome|ut }}</span> <small class="muted">{{ rv.appeal_decided_at|lt }}</small>{% endif %}</dd>{% endif %}
   </dl></div>
 </div>
 {% endif %}

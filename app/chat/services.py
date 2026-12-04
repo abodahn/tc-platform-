@@ -679,7 +679,8 @@ def _quote(q, names, floor):
     else:
         text = " ".join(str(q["body"] or q["ref_label"] or "").split())[:QUOTE_LEN]
     return {"id": q["id"], "name": "" if gone else names.get(q["sender"], q["sender"]), "text": text,
-            "deleted": gone, "file": q["ref_kind"] if q["kind"] == "file" and not gone else None}
+            "deleted": gone, "file": q["ref_kind"] if q["kind"] == "file" and not gone else None,
+            "typed": not gone and q["kind"] != "file" and bool(q["body"])}   # vs a shared record's label
 
 
 def _view(conn, rows, me):

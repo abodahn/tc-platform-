@@ -52,7 +52,7 @@
           <span class="badge {{ mbadge(t.priority) }}">{{ t.priority|mhuman }}</span>
         </div>
         <div class="mk-meta">{{ t.machine_code }} · {{ t.department or '—' }}</div>
-        <div class="mk-desc">{{ (t.description or '')[:64] }}</div>
+        <div class="mk-desc">{{ (t.description or '')[:64]|ut }}</div>
         <div class="flex between center" style="margin-top:8px">
           <span class="badge {{ mbadge(t.status) }}" data-mk-status>{{ t.status|mhuman }}</span>
           <span class="muted mk-who">{{ t.assigned_to or '—' }}</span>

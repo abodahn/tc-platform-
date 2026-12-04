@@ -61,7 +61,7 @@
       {% for t in chat_unread %}
       <a class="row-line chat-mw" href="{{ url_for('chat.thread', tid=t.id) }}">
         <span class="chat-mw-main"><b>{{ t.title }}</b>
-          <small class="muted">{% if t.last and t.last.kind == 'share' %}<span data-i18n="chat.shared_card">Shared a record</span> {{ t.last.extra or '' }}{% elif t.last and not t.last.deleted and t.last.kind in ('text', 'file') %}{{ t.last.text }}{% endif %}</small></span>
+          <small class="muted">{% if t.last and t.last.kind == 'share' %}<span data-i18n="chat.shared_card">Shared a record</span> {{ t.last.extra or '' }}{% elif t.last and not t.last.deleted and t.last.kind in ('text', 'file') %}{{ t.last.text|ut if t.last.kind == 'text' else t.last.text }}{% endif %}</small></span>
         <span class="tag"><bdi>{{ t.unread }}</bdi></span>
       </a>
       {% endfor %}
@@ -125,7 +125,7 @@
       {% for pr in store_issue %}
       <a class="row-line" href="{{ url_for('maintenance.requests') }}"
          style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
-        <span><b>{{ pr.request_no }}</b> &middot; {{ pr.reason or '' }}</span>
+        <span><b>{{ pr.request_no }}</b> &middot; {{ pr.reason|ut }}</span>
         <span class="tag">{{ pr.status }}</span>
       </a>
       {% endfor %}
@@ -261,7 +261,7 @@
       {% for f in cmp_caps %}
       <a class="row-line" href="{{ url_for('compliance.audit_detail', audit_id=f.audit_id) }}"
          style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
-        <span><b>{{ f.ref }}</b> · {{ (f.finding or '')[:48] }}</span>
+        <span><b>{{ f.ref }}</b> · {{ (f.finding or '')[:48]|ut }}</span>
         <span class="tag" style="background:#b4530918;color:#b45309;font-variant-numeric:tabular-nums">{{ f.due_date }}</span>
       </a>
       {% endfor %}

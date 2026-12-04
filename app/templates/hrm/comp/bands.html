@@ -71,7 +71,7 @@
         <th class="hf-num" data-i18n="hrm.comp.c.min">Minimum</th><th class="hf-num" data-i18n="hrm.comp.c.mid">Midpoint</th>
         <th class="hf-num" data-i18n="hrm.comp.c.max">Maximum</th><th data-i18n="hrm.comp.c.by">By</th></tr></thead>
       <tbody>{% for b in rows %}<tr>
-        <td data-lv-primary><b>{{ b.get('g_' ~ lang) or b.g_en or '—' }}</b>{% if b.note %} <span class="muted">· {{ b.note }}</span>{% endif %}</td>
+        <td data-lv-primary><b>{{ b.get('g_' ~ lang) or b.g_en or '—' }}</b>{% if b.note %} <span class="muted">· {{ b.note|ut }}</span>{% endif %}</td>
         <td><bdi>{{ b.effective_from }}</bdi></td>
         <td class="hf-num">{{ money(b.band_min) }}</td><td class="hf-num">{{ money(b.band_mid) }}</td><td class="hf-num">{{ money(b.band_max) }}</td>
         <td><bdi>{{ b.created_by or '—' }}</bdi> · {{ b.created_at|lt }}</td>

@@ -23,7 +23,7 @@
   {% for n in rows %}
   <div class="hre-row" style="grid-template-columns:1fr auto">
     <span class="t"><a href="{{ url_for('hrm_learn.employee_record', employee_id=n.employee_id) }}">{{ n.employee_name }}</a> <span class="muted">{{ n.employee_code }}</span>
-      <small>{{ (n.code ~ ' · ' ~ n.title_en) if n.code else (n.title or '—') }} · <span data-i18n="hrm.learn.src.{{ n.source }}">{{ n.source }}</span>{% if n.review_id %} · <a href="{{ url_for('hrm_perf.review', rid=n.review_id) }}" data-i18n="hrm.learn.needs.from_review">from appraisal</a>{% endif %}{% if n.note %} · {{ n.note }}{% endif %}</small></span>
+      <small>{{ (n.code ~ ' · ' ~ n.title_en) if n.code else (n.title or '—') }} · <span data-i18n="hrm.learn.src.{{ n.source }}">{{ n.source }}</span>{% if n.review_id %} · <a href="{{ url_for('hrm_perf.review', rid=n.review_id) }}" data-i18n="hrm.learn.needs.from_review">from appraisal</a>{% endif %}{% if n.note %} · {{ n.note|ut }}{% endif %}</small></span>
     {{ m.st(n.status, 'learn') }}
     {% if lm and n.status in ('open', 'planned') %}
     <form method="post" class="hre-acts" style="grid-column:1/-1">{{ m.csrf() }}<input type="hidden" name="id" value="{{ n.id }}">

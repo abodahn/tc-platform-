@@ -1,0 +1,5 @@
+{#- Workflow-log reason: typed text goes through |ut; rows the engine writes itself stay raw.
+    {% from "hrm/_wfr.html" import wfr %} -#}
+{% macro wfr(action, reason) -%}
+{%- if action in ('skip', 'assignee_fallback', 'comp_edit') or (action or '').startswith('end:') -%}{{ reason or '' }}{%- else -%}{{ reason|ut }}{%- endif -%}
+{%- endmacro %}

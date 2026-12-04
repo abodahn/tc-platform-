@@ -21,7 +21,7 @@
           <span data-i18n="proc.vendors.{{ w.state }}">{{ 'expired' if w.state == 'expired' else 'expires soon' }}</span>
           <bdi dir="ltr">{{ w.date }}</bdi></span>
         {% endfor %}
-        {% if f.reason %}<span class="muted" style="font-size:12.5px">— {{ f.reason }}</span>{% endif %}
+        {% if f.reason %}<span class="muted" style="font-size:12.5px">— {{ f.reason|ut }}</span>{% endif %}
       </li>
       {% endfor %}
     </ul>

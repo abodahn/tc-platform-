@@ -27,7 +27,7 @@
       </div>
       {% if p.cancelled and (p.cancelled_at or p.cancelled_by) %}
       <div class="muted" style="font-size:12.5px;margin-top:4px;overflow-wrap:anywhere">
-        {{ p.cancelled_at|lt(16) }} · {{ p.cancelled_by or '' }}{% if p.cancel_reason %} · {{ p.cancel_reason }}{% endif %}
+        {{ p.cancelled_at|lt(16) }} · {{ p.cancelled_by or '' }}{% if p.cancel_reason %} · {{ p.cancel_reason|ut }}{% endif %}
       </div>
       {% elif d_buyer and d_open and not p.delivered and not p.cancelled %}
       <form method="post" action="{{ url_for('approvals.po_promised', po_id=p.id) }}" class="dl-form">

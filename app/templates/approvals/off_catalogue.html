@@ -63,7 +63,7 @@
               {% if r.decision %}
               <div class="mt-2">
                 <span class="badge b-pending" data-i18n="offc.decided">Decided</span>
-                <span class="muted" style="font-size:12px">{{ r.decision.decision }} · {{ r.decision.note }}
+                <span class="muted" style="font-size:12px">{{ r.decision.decision }} · {{ r.decision.note|ut }}
                   · {{ r.decision.decided_by }} {{ r.decision.decided_at|lt(10) }}</span>
               </div>
               {% endif %}

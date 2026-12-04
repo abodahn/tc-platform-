@@ -25,8 +25,8 @@
       {% if can('hrm_pay_amounts_view') %}<dt data-i18n="hrm.rec.f.salary_range">Salary range</dt><dd>{{ r.salary_min or '—' }} – {{ r.salary_max or '—' }}</dd>{% endif %}
       <dt data-i18n="hrm.rec.f.requester">Requested by</dt><dd>{{ r.requester_name or r.requester_username or '—' }}</dd>
       <dt data-i18n="hrm.rec.f.created">Created</dt><dd>{{ r.created_at|lt }}</dd>
-      <dt data-i18n="hrm.rec.f.req_reason">Why the role is needed</dt><dd>{{ r.reason or '—' }}</dd>
-      <dt data-i18n="hrm.rec.f.justification">Justification (if outside the plan)</dt><dd>{{ r.justification or '—' }}</dd>
+      <dt data-i18n="hrm.rec.f.req_reason">Why the role is needed</dt><dd>{{ (r.reason or '—')|ut }}</dd>
+      <dt data-i18n="hrm.rec.f.justification">Justification (if outside the plan)</dt><dd>{{ (r.justification or '—')|ut }}</dd>
     </dl></div></div>
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.req.plan">Plan check</h3></div>
     <div class="panel-pad">

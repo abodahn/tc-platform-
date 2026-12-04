@@ -20,7 +20,7 @@
     <div class="k"><b>{{ money(b.declared_total) }}</b><span data-i18n="hrm.pay.in.k_declared">Declared control total</span></div>
   </div>
   <div class="panel-pad"><span data-i18n="hrm.pay.in.checksum">Checksum</span>: <span class="pay-mono">{{ b.checksum }}</span></div>
-  {% if b.checked_by %}<div class="panel-pad"><span data-i18n="hrm.pay.in.checked">Checked by</span> {{ b.checked_by }} {{ b.checked_at|lt }} {% if b.reason %}— {{ b.reason }}{% endif %}</div>{% endif %}
+  {% if b.checked_by %}<div class="panel-pad"><span data-i18n="hrm.pay.in.checked">Checked by</span> {{ b.checked_by }} {{ b.checked_at|lt }} {% if b.reason %}— {{ b.reason|ut }}{% endif %}</div>{% endif %}
 </div>
 {% if can('hrm_payroll_approve') and b.status in ('staged', 'failed', 'approved') %}
 <div class="panel">

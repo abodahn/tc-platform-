@@ -52,7 +52,7 @@
         <tbody>
         {% for f in findings %}
           <tr>
-            <td>{{ f.finding }}{% if f.clause %}<div class="muted" style="font-size:11px">{{ f.clause }}{% if f.owner %} · {{ f.owner }}{% endif %}</div>{% endif %}</td>
+            <td>{{ f.finding|ut }}{% if f.clause %}<div class="muted" style="font-size:11px">{{ f.clause }}{% if f.owner %} · {{ f.owner }}{% endif %}</div>{% endif %}</td>
             <td>{{ sev(f.severity) }}</td>
             <td style="font-variant-numeric:tabular-nums">{% if f.due_date and days_left(f.due_date) is not none and days_left(f.due_date) < 0 and f.status in ['open','in_progress'] %}<span class="tag" style="background:#be123c18;color:#be123c">{{ f.due_date }}</span>{% else %}{{ f.due_date or '—' }}{% endif %}</td>
             <td>

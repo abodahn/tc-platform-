@@ -1,4 +1,5 @@
 {# HR lane H shared bits. Import with: {% import "hrm/engage/_ui.html" as eu with context %} #}
+{% from "hrm/_wfr.html" import wfr %}
 {% macro style() %}
 <style>
   .eng input:not([type=checkbox]):not([type=radio]):not([type=file]), .eng select, .eng textarea { font-size: 16px; min-height: 40px; width: 100%; }
@@ -137,7 +138,7 @@
     {% for h in hist %}
     <li style="display:flex;flex-wrap:wrap;gap:4px 12px;font-size:14px"><span>{{ h.at|lt }}</span>
       <b data-i18n="hrm.eng.wf.act_{{ h.action.split(':')[0].split(' ')[0] }}">{{ h.action }}</b>
-      <span class="muted">{{ h.actor or '' }}</span>{% if h.reason and h.action not in ('start', 'enter') %}<span>“{{ h.reason }}”</span>{% endif %}</li>
+      <span class="muted">{{ h.actor or '' }}</span>{% if h.reason and h.action not in ('start', 'enter') %}<span>“{{ wfr(h.action, h.reason) }}”</span>{% endif %}</li>
     {% endfor %}
   </ul></div>
 </details>

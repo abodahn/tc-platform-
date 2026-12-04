@@ -37,7 +37,7 @@
   <table class="tbl tbl-stack">
     <thead><tr><th data-i18n="hrm.er.lab.reference">Reference</th><th data-i18n="hrm.er.f.title">Title</th><th data-i18n="hrm.er.lab.period">Period</th><th data-i18n="hrm.core.c.status">Status</th>{% if can_manage %}<th></th>{% endif %}</tr></thead>
     <tbody>{% for a in d.agreements %}
-      <tr><td dir="ltr"><b>{{ a.reference }}</b></td><td>{{ a.title or '' }}{% if a.summary %}<div class="muted" style="white-space:pre-wrap">{{ a.summary }}</div>{% endif %}{% if a.doc_ref %}<div class="muted">{{ a.doc_ref }}</div>{% endif %}</td>
+      <tr><td dir="ltr"><b>{{ a.reference }}</b></td><td>{{ a.title or '' }}{% if a.summary %}<div class="muted" style="white-space:pre-wrap">{{ a.summary|ut }}</div>{% endif %}{% if a.doc_ref %}<div class="muted">{{ a.doc_ref }}</div>{% endif %}</td>
         <td dir="ltr">{{ a.effective_from }} → {{ a.effective_to or '…' }}</td>
         <td><span class="tag" data-i18n="hrm.er.lab.{{ 'in_force' if a.in_force else a.status }}">{{ 'In force' if a.in_force else a.status }}</span></td>
         {% if can_manage %}<td><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_er.labour_body', bid=b.id, edit_a=a.id) }}" data-i18n="hrm.core.c.edit">Edit</a></td>{% endif %}</tr>
@@ -67,7 +67,7 @@
   <ul class="hra-steps">{% for m in d.consults %}
     <li><b dir="ltr">{{ m.met_on }}</b><b>{{ m.topic }}</b>{% if m.attendees %}<span class="muted">{{ m.attendees }}</span>{% endif %}
       {% if can_manage %}<a href="{{ url_for('hrm_er.labour_body', bid=b.id, edit_c=m.id) }}" data-i18n="hrm.core.c.edit">Edit</a>{% endif %}
-      {% if m.outcome %}<div style="flex:1 1 100%;white-space:pre-wrap">{{ m.outcome }}</div>{% endif %}</li>
+      {% if m.outcome %}<div style="flex:1 1 100%;white-space:pre-wrap">{{ m.outcome|ut }}</div>{% endif %}</li>
   {% else %}<li class="muted" data-i18n="hrm.core.c.none">Nothing recorded yet.</li>{% endfor %}</ul>
   {% if can_manage %}
   {% set ec = (d.consults|selectattr('id', 'equalto', edit_c)|list|first) if edit_c else none %}

@@ -40,10 +40,10 @@
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.er.decision">Decision</h3></div><div class="panel-pad">
   <dl class="hra-kv">
     <dt data-i18n="hrm.er.f.outcome">Outcome</dt><dd><b data-i18n="hrm.er.out.{{ c.outcome_code }}">{{ c.outcome_code|replace('_', ' ') }}</b>{% if c.sanction_days %} · <span dir="ltr">{{ c.sanction_days }}</span> <span data-i18n="hrm.er.days">days</span>{% endif %}</dd>
-    <dt data-i18n="hrm.er.my.reasons">Reasons</dt><dd style="white-space:pre-wrap">{{ c.outcome_text }}</dd>
+    <dt data-i18n="hrm.er.my.reasons">Reasons</dt><dd style="white-space:pre-wrap">{{ c.outcome_text|ut }}</dd>
     <dt data-i18n="hrm.er.my.decided_on">Decided on</dt><dd>{{ c.decided_at|lt }}</dd>
     {% if c.appeal_deadline %}<dt data-i18n="hrm.er.appeal_until">Appeal possible until</dt><dd>{{ c.appeal_deadline }}</dd>{% endif %}
-    {% if c.appeal_outcome %}<dt data-i18n="hrm.er.f.appeal_outcome">Appeal outcome</dt><dd><b data-i18n="hrm.er.out.{{ c.appeal_outcome }}">{{ c.appeal_outcome }}</b> — {{ c.appeal_text }}</dd>{% endif %}
+    {% if c.appeal_outcome %}<dt data-i18n="hrm.er.f.appeal_outcome">Appeal outcome</dt><dd><b data-i18n="hrm.er.out.{{ c.appeal_outcome }}">{{ c.appeal_outcome }}</b> — {{ c.appeal_text|ut }}</dd>{% endif %}
   </dl>
   {% if d.can_ack %}
   <form method="post" action="{{ url_for('hrm_er.my_case_ack', cid=c.id) }}" class="mt-4">
@@ -65,7 +65,7 @@
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.er.my.messages">Notices and messages</h3></div><div class="panel-pad">
   <ul class="hra-steps">{% for n in d.notes %}
     <li>{% if n.is_response %}<span class="tag" data-i18n="hrm.er.my.you">You</span>{% else %}<span class="tag" data-i18n="hrm.er.my.hr">HR</span>{% endif %}
-      <span class="muted">{{ n.created_at|lt }}</span><div style="flex:1 1 100%;white-space:pre-wrap">{{ n.body }}</div></li>
+      <span class="muted">{{ n.created_at|lt }}</span><div style="flex:1 1 100%;white-space:pre-wrap">{{ n.body|ut }}</div></li>
   {% else %}<li class="muted" data-i18n="hrm.core.c.none">Nothing recorded yet.</li>{% endfor %}</ul>
 </div></div>
 </div>

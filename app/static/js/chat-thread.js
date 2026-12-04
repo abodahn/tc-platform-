@@ -85,6 +85,16 @@
       else linkify(p, part);
     });
   }
+  // typed text for ut.js (reader's language): the whole body when it is plain text, else
+  // each text run between @mentions / links on its own, so those keep working
+  function utMark(p) {
+    if (!p.firstElementChild) { p.setAttribute("data-ut", "1"); return; }
+    Array.prototype.slice.call(p.childNodes).forEach(function (n) {
+      if (n.nodeType !== 3 || !n.nodeValue.trim()) return;
+      var s = el("span", "", n.nodeValue); s.setAttribute("data-ut", "1");
+      p.replaceChild(s, n);
+    });
+  }
   function paintRx(row, m) {
     var wrap = row.querySelector(".chat-rx");
     if (!wrap) return;
@@ -175,7 +185,7 @@
   function quoteOf(m) {   // the same shape the server sends in m.reply
     var f = m.file;
     return { id: m.id, name: m.mine ? tt("chat.you", "You") : m.name, deleted: !!m.deleted,
-             file: f ? f.kind : null,
+             file: f ? f.kind : null, typed: !!m.body && !f && !m.deleted,
              text: f ? (f.kind === "file" ? f.name : "") : String(m.body || (m.ref && m.ref.label) || "").slice(0, 120) };
   }
   function quoteText(q) {
@@ -185,10 +195,16 @@
     if (q.file === "file") return tt("chat.file_n", "File: {n}").replace("{n}", q.text);
     return q.text;
   }
+  function quoteSpan(q) {   // typed text marked for ut.js; a file, a deleted one or a shared record's label is not
+    var s = el("span", "", quoteText(q));
+    s.dir = "auto";
+    if (q.typed && !q.deleted) s.setAttribute("data-ut", "1");
+    return s;
+  }
   function quoteNode(q) {
     var b = el("button", "chat-quote"); b.type = "button";
     if (q.name) b.appendChild(el("b", "", q.id && byId[q.id] && byId[q.id].mine ? tt("chat.you", "You") : q.name));
-    var s = el("span", "", quoteText(q)); s.dir = "auto";
+    var s = quoteSpan(q);
     b.appendChild(s);
     b.addEventListener("click", function () { jump(q.id); });
     return b;
@@ -230,7 +246,7 @@
     } else {
       if (m.reply) b.appendChild(quoteNode(m.reply));
       if (m.file) { b.appendChild(fileNode(m.file)); if (m.file.kind === "image") b.classList.add("has-img"); }
-      if (m.body) { var p = el("p", "chat-text"); p.dir = "auto"; textNode(p, m); b.appendChild(p); }
+      if (m.body) { var p = el("p", "chat-text"); p.dir = "auto"; textNode(p, m); utMark(p); b.appendChild(p); }
       if (m.ref) b.appendChild(card(m.ref));
     }
     var meta = el("span", "chat-time");
@@ -414,7 +430,9 @@
     var stick = nearBottom(), q = quoteOf(m);
     replyTo = m;
     document.getElementById("chatReplyName").textContent = q.name;
-    document.getElementById("chatReplyText").textContent = quoteText(q);
+    var rt = document.getElementById("chatReplyText");
+    rt.textContent = "";            // a fresh span: ut.js marks what it scanned and would skip a reused one
+    rt.appendChild(quoteSpan(q));
     rBar.hidden = false;
     if (stick) toBottom();
     input.focus();

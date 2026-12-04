@@ -104,7 +104,7 @@
       {% for s in steps %}
         <tr>
           <td style="font-variant-numeric:tabular-nums">{{ s.step_no }}</td>
-          <td>{{ s.operation }}{% if s.notes %}<div class="muted" style="font-size:11px">{{ s.notes }}</div>{% endif %}</td>
+          <td>{{ s.operation }}{% if s.notes %}<div class="muted" style="font-size:11px">{{ s.notes|ut }}</div>{% endif %}</td>
           <td style="text-align:right;font-variant-numeric:tabular-nums">{{ '%.0f'|format(s.temp_c or 0) }}</td>
           <td style="text-align:right;font-variant-numeric:tabular-nums">{{ '%.0f'|format(s.minutes or 0) }}</td>
           <td style="text-align:right;font-variant-numeric:tabular-nums">{{ '%.1f'|format(s.liquor_ratio or 0) }}</td>

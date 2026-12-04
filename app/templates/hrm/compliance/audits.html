@@ -16,7 +16,7 @@
 {% if mine %}
 <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.cmpl.mw.actions">Compliance actions assigned to me</h3><span class="badge-count">{{ mine|length }}</span></div><div class="panel-pad">
   <ul class="hra-steps">{% for a in mine %}
-    <li><a href="{{ url_for('hrm_cmpl.audit', aid=a.audit_id) }}"><b>{{ a.description }}</b></a><span class="muted">{{ a.finding|truncate(80) }}</span><span class="tag"><span data-i18n="hrm.cmpl.f.due">Due</span> {{ a.due_date }}</span></li>
+    <li><a href="{{ url_for('hrm_cmpl.audit', aid=a.audit_id) }}"><b>{{ a.description|ut }}</b></a><span class="muted">{{ a.finding|truncate(80)|ut }}</span><span class="tag"><span data-i18n="hrm.cmpl.f.due">Due</span> {{ a.due_date }}</span></li>
   {% endfor %}</ul>
 </div></div>
 {% endif %}

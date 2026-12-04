@@ -20,9 +20,9 @@
 </div>
 <div class="grid cols-2 hrm-sec">
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.f.three_month_plan">3-month plan</h3></div>
-    <div class="panel-pad" style="white-space:pre-line">{{ p.three_month_plan or '—' }}</div></div>
+    <div class="panel-pad" style="white-space:pre-line">{{ (p.three_month_plan or '—')|ut }}</div></div>
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.f.kpis">KPIs (OD)</h3></div>
-    <div class="panel-pad" style="white-space:pre-line">{{ p.kpis or '—' }}</div></div>
+    <div class="panel-pad" style="white-space:pre-line">{{ (p.kpis or '—')|ut }}</div></div>
 </div>
 <div class="panel hrm-sec"><div class="panel-head"><h3 data-i18n="hrm.onb.f.checklist">Checklist</h3></div>
   <div class="panel-pad">
@@ -47,7 +47,7 @@
     <button class="btn btn-primary btn-sm" data-i18n="hrm.rec.f.submit">Submit</button></form></div>
 {% endif %}
 {% for a in appeals %}<div class="panel hrm-sec"><div class="panel-pad"><b data-i18n="hrm.onb.appeal.title">Appeal and decision</b>
-  <div style="white-space:pre-line">{{ a.appeal_text }}</div><div class="muted">{{ a.submitted_at|lt }}{% if a.decision %} · {{ m.st(a.decision, 'onb') }}{% endif %}</div></div></div>{% endfor %}
+  <div style="white-space:pre-line">{{ a.appeal_text|ut }}</div><div class="muted">{{ a.submitted_at|lt }}{% if a.decision %} · {{ m.st(a.decision, 'onb') }}{% endif %}</div></div></div>{% endfor %}
 <div class="panel hrm-sec"><div class="panel-head"><h3 data-i18n="hrm.onb.f.surveys">Feedback</h3></div>
   <form method="post" action="{{ url_for('hrm_onboard.plan_post', pid=p.id, what='survey') }}" class="panel-pad hrm-acts">{{ m.csrf() }}
     <input type="hidden" name="next" value="/hr/me/onboarding"><input type="hidden" name="respondent" value="new_hire">

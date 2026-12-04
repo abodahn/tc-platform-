@@ -127,7 +127,7 @@
               </div>
               <div class="muted vnd-sub">{{ v.category or '' }}{% if v.email %}{% if v.category %} · {% endif %}<bdi>{{ v.email }}</bdi>{% endif %}</div>
               {% if vs == 'blocked' and v.block_reason %}
-              <div class="vnd-reason"><b data-i18n="proc.vendors.block_reason">Blocked because</b>: {{ v.block_reason }}
+              <div class="vnd-reason"><b data-i18n="proc.vendors.block_reason">Blocked because</b>: {{ v.block_reason|ut }}
                 {% if v.status_by %}<span class="muted">· {{ v.status_by }} · {{ v.status_at|lt(10) }}</span>{% endif %}</div>
               {% endif %}
             </td>

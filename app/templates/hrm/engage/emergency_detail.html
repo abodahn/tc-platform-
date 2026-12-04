@@ -19,7 +19,7 @@
     {% if can('hrm_data_export') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_engage.emergency_csv', eid=e.id) }}" data-i18n="hrm.eng.f.export_csv">Export CSV</a>{% endif %}
   </div>
 </div>
-<div class="eng-alert {{ 'warning' if e.severity == 'warning' else 'info' if e.severity == 'info' }}" style="margin-bottom:16px"><div class="eng-body">{{ e.message }}</div>
+<div class="eng-alert {{ 'warning' if e.severity == 'warning' else 'info' if e.severity == 'info' }}" style="margin-bottom:16px"><div class="eng-body">{{ e.message|ut }}</div>
   <div class="muted" style="font-size:13px;margin-top:6px"><span data-i18n="hrm.eng.emg.emailed">Emails sent</span>: <bdi>{{ e.emailed or 0 }}</bdi></div></div>
 <div class="eng-stats" style="margin-bottom:12px">
   <div class="eng-stat"><b>{{ e.counts.n }}</b><span data-i18n="hrm.eng.stat.audience">Employees in the audience</span></div>
@@ -40,7 +40,7 @@
     <tbody>
     {% for a in e.rows %}
       <tr><td><b>{{ a.name or '—' }}</b> <span class="muted" dir="ltr">{{ a.employee_code or '' }}</span>{% if not a.user_id %} <span class="eng-st" data-i18n="hrm.eng.pol.no_account">No account</span>{% elif a.link_unverified %} <span class="eng-st" data-i18n="hrm.eng.emg.unverified">Unverified account link</span>{% endif %}
-          {% if a.note %}<div style="font-size:14px">“{{ a.note }}”</div>{% endif %}</td>
+          {% if a.note %}<div style="font-size:14px">“{{ a.note|ut }}”</div>{% endif %}</td>
         <td>{{ a.dept or '—' }}</td>
         <td>{{ eu.st('hrm.eng.emg.st.', a.status) }}{% if a.marked_by %} <span class="muted" style="font-size:13px" data-i18n="hrm.eng.emg.by_supervisor">by a supervisor</span>{% endif %}</td>
         <td class="muted">{{ a.responded_at|lt(16) if a.responded_at else '—' }}</td>

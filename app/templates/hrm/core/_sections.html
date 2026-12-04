@@ -108,7 +108,7 @@
             <input type="file" name="file" required accept=".pdf,.png,.jpg,.jpeg" aria-label="File" style="flex:1 1 180px">
             <button class="btn btn-primary btn-sm" data-i18n="hrm.core.doc.upload">Upload</button></form>
           {% endif %}</td>
-        <td>{{ ui.status('hrm.core.ds.', d.status) }}</td><td>{{ d.note or '' }}</td>
+        <td>{{ ui.status('hrm.core.ds.', d.status) }}</td><td>{{ d.note|ut }}</td>
         {% if edit %}<td>
           <form method="post" enctype="multipart/form-data" action="{{ url_for('hrm_core.employee_doc', emp_id=f.emp.id, doc_id=d.id) }}" class="flex gap wrap center">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">

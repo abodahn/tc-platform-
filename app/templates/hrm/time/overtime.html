@@ -48,7 +48,7 @@
         <td>{{ tag('hrm.time.ot', o.category) }}</td>
         <td>{{ o.minutes }}{% if o.over_day %} <span class="tag t-rejected" data-i18n="hrm.time.ot.over_day">Over daily cap</span>{% endif %}</td>
         <td>{{ o.month_total }}{% if o.over_month %} <span class="tag t-rejected" data-i18n="hrm.time.ot.over_month">Over monthly cap</span>{% endif %}</td>
-        <td>{{ tag('hrm.time.os', o.status) }}{% if o.note %}<div class="muted-s">{{ o.note }}</div>{% endif %}</td></tr>
+        <td>{{ tag('hrm.time.os', o.status) }}{% if o.note %}<div class="muted-s">{{ o.note|ut }}</div>{% endif %}</td></tr>
       {% endfor %}
       </tbody>
     </table>

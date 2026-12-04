@@ -18,7 +18,7 @@
   <div class="panel-head"><h3 data-i18n="plm.field.change_note">Change note</h3>
     <span class="tag"><span data-i18n="plm.field.published">Published</span> {{ techpack.published_at|lt or '—' }}</span></div>
   <div class="panel-pad">
-    <div class="muted">{{ techpack.change_note or '—' }}{% if techpack.published_by %} · {{ techpack.published_by }}{% endif %}</div>
+    <div class="muted">{{ techpack.change_note|ut if techpack.change_note else '—' }}{% if techpack.published_by %} · {{ techpack.published_by }}{% endif %}</div>
   </div>
 </div>
 
@@ -29,7 +29,7 @@
       <thead><tr><th data-i18n="plm.field.title">Section</th><th data-i18n="plm.field.body">Detail</th></tr></thead>
       <tbody>
       {% for s in sections %}
-        <tr><td style="white-space:nowrap">{{ s.title }}</td><td class="muted">{{ s.body or '—' }}</td></tr>
+        <tr><td style="white-space:nowrap">{{ s.title }}</td><td class="muted">{{ s.body|ut if s.body else '—' }}</td></tr>
       {% else %}<tr><td colspan="2" class="muted" style="text-align:center;padding:16px" data-i18n="plm.empty.sections">No sections in this version.</td></tr>{% endfor %}
       </tbody>
     </table>
