@@ -12,7 +12,9 @@ _HEADER = (("title", "Title"), ("request_for_free", "Request for"), ("vendor", "
            ("notes", "Notes"), ("so_no", "Sales order"), ("forecast_ref", "Forecast ref"),
            ("cost_center", "Cost centre"), ("asset_code", "Asset code"))
 # Line fields; item[] only counts when the line is not a catalogue / spare pick.
-_LINE = (("description[]", "description"), ("item_notes[]", "notes"), ("vendor[]", "vendor"))
+# vendor[] is NOT checked: a hidden field carrying the supplier Purchasing stored on
+# the line (an edit/copy of an old request), not text the requester typed.
+_LINE = (("description[]", "description"), ("item_notes[]", "notes"))
 
 
 def arabic_in_form(form):
