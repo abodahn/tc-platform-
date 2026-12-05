@@ -34,6 +34,11 @@ def run():
     typed = MultiDict([("title", "Spare"), ("item[]", "ماكينة"), ("item_id[]", ""),
                        ("spare_id[]", ""), ("description[]", "Needle")])
     assert arabic_in_form(typed) == ["Line 1 item"]
+    # PR-2026-000059: an old request's stored line supplier (hidden vendor[]) may be
+    # Arabic; the requester never typed it, so it must not block the edit.
+    kept = MultiDict([("title", "Spare"), ("item[]", "Needle"), ("item_id[]", ""),
+                      ("spare_id[]", ""), ("description[]", "DBx1"), ("vendor[]", "شركة النيل")])
+    assert arabic_in_form(kept) == [], arabic_in_form(kept)
 
     app = _app()
     from flask import g
