@@ -12443,5 +12443,19 @@
   "otw.mon.9": "سبتمبر",
   "otw.mon.10": "أكتوبر",
   "otw.mon.11": "نوفمبر",
-  "otw.mon.12": "ديسمبر"
+  "otw.mon.12": "ديسمبر",
+  "proc.qx.summary": "ملخص القرار",
+  "proc.qx.count": "عروض الأسعار",
+  "proc.qx.no_min": "لا يوجد حد أدنى لهذه القيمة",
+  "proc.qx.chosen": "المورد المختار",
+  "proc.qx.none_chosen": "لم يتم الاختيار بعد",
+  "proc.qx.lowest": "الأقل سعراً",
+  "proc.qx.gap": "الفرق عن الأقل",
+  "proc.qx.is_lowest": "العرض المختار هو الأقل سعراً",
+  "proc.qx.is_lowest_full": "العرض المختار هو أقل عرض كامل",
+  "proc.qx.low_full": "أقل عرض كامل:",
+  "proc.qx.tab_totals": "الإجماليات",
+  "proc.qx.tab_items": "لكل بند",
+  "proc.qx.tab_checks": "الفحوصات",
+  "proc.qx.needs_action": "يحتاج إجراء"
 }

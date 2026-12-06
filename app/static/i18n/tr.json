@@ -12443,5 +12443,19 @@
   "otw.mon.9": "Eyl",
   "otw.mon.10": "Eki",
   "otw.mon.11": "Kas",
-  "otw.mon.12": "Ara"
+  "otw.mon.12": "Ara",
+  "proc.qx.summary": "Karar özeti",
+  "proc.qx.count": "Teklifler",
+  "proc.qx.no_min": "Bu tutar için asgari sayı yok",
+  "proc.qx.chosen": "Seçilen tedarikçi",
+  "proc.qx.none_chosen": "Henüz seçilmedi",
+  "proc.qx.lowest": "En düşük fiyat",
+  "proc.qx.gap": "Seçilen ile en düşük farkı",
+  "proc.qx.is_lowest": "Seçilen teklif en düşük olandır",
+  "proc.qx.is_lowest_full": "Seçilen teklif en düşük tam tekliftir",
+  "proc.qx.low_full": "En düşük tam teklif:",
+  "proc.qx.tab_totals": "Toplamlar",
+  "proc.qx.tab_items": "Kalem bazında",
+  "proc.qx.tab_checks": "Kontroller",
+  "proc.qx.needs_action": "işlem gerekiyor"
 }

@@ -2350,44 +2350,131 @@
   </div>
 </div>
 
-<!-- Vendor quote comparison: full width below the two columns, so the
-     quotes table and its edit forms never scroll sideways on a desktop -->
+<!-- Vendor quote comparison: full width below the two columns. Design 3
+     (owner 2026-12-06): the decision first (summary strip), the detail behind
+     three tabs (totals / per item / checks). Without JS the tab bar stays
+     hidden and the three panels stack; the script at the end of this panel
+     shows one at a time. Print shows all three. -->
 <div class="panel mt-4 qt-panel" id="prQuotes">
-  <div class="panel-head"><h3 data-i18n="proc.quotes">Vendor quotes</h3>
+  {% set can_add_q = can_purchasing and pr.status not in ('approved','po_issued','in_transit','partially_received','received','closed','cancelled') %}
+  <div class="panel-head qt-head"><h3 id="qtTitle" data-i18n="proc.quotes">Vendor quotes</h3>
     {% if money and quote_cmp and quote_cmp.saving %}
     <span class="badge b-approved" data-i18n-title="proc.saving">▼ <bdi>{{ '{:,.0f}'.format(quote_cmp.saving) }} {{ quote_cmp.currency }}</bdi></span>
     {% endif %}
-    {#- Only quotations with the supplier's file count toward the rule. -#}
-    {% set n_filed = b.quotes|selectattr('has_file')|list|length %}
-    {% if rfq_required %}
-    <span class="badge {{ 'b-approved' if (rfq_have >= rfq_min or pr.single_source_reason) else 'b-warning' }}">
-      <span data-i18n="proc.rfq.quotes_label">Quotes:</span> {{ rfq_have }}
-      <span data-i18n="proc.rfq.of_required">of</span> {{ rfq_min }}
-      <span data-i18n="proc.rfq.for_value">required for this value (VAT incl.)</span>
-      {% if money %}<bdi>{{ '{:,.0f}'.format(rfq_value) }} EGP</bdi>{% endif %}
-    </span>
-    {% if rfq_have < rfq_min and not pr.single_source_reason %}
-    <div class="muted" style="font-size:12.5px;margin-top:4px;flex-basis:100%"
-         data-i18n="proc.rfq.count_rule">Only quotations from different suppliers, each with its file attached, are counted.</div>
-    {% endif %}
+    {% if can_add_q %}<a class="btn btn-ghost btn-sm qt-add-btn" href="#qtAdd" data-i18n="proc.add_quote">+ Add quote</a>{% endif %}
+  </div>
+  {#- The competitive-quote rule (rfq_have counts only different suppliers whose
+      file is attached) and what the checks tab has to say. -#}
+  {% set q_short = rfq_required and rfq_have < rfq_min %}
+  {% set rule_ok = not q_short or pr.single_source_reason %}
+  {% set has_mx = show_commercial and quote_matrix %}
+  {% set has_chk = deviation or business_case_required or ejr_required or pr.single_source_reason or q_short %}
+  {#- The red dot: something on the Checks tab still needs doing. Nothing can
+      be done once the request is approved / ordered (rfq_locked). An off-plan
+      or over-coverage order needs action only through its §4.4 memo
+      (deviation.memo, set for exactly those findings that require one). -#}
+  {% set chk_due = not rfq_locked and (
+       (q_short and not pr.single_source_reason)
+       or (deviation and deviation.memo and not pr.deviation_memo)
+       or (business_case_required and not pr.business_case)
+       or (ejr_required and not (ejr_row and ejr_row.status == 'approved'))) %}
+  {#- The quote-wait banner and its notification link to #prQuotes: when the
+      request is short of quotes, that link opens the Checks tab, where the
+      quote rule and the single-source waiver live. -#}
+  {% set chk_first = q_short and not pr.single_source_reason and not rfq_locked %}
+  {% set tabbed = has_mx or has_chk %}
+
+  {% if b.quotes %}
+  {#- The decision, first. Chosen / lowest / gap are on the same basis as the
+      ranking (quote_comparison): as quoted in one currency, else the EGP
+      equivalent. The lowest is found on the after-VAT figure; when it is a
+      partial quote, the lowest COMPLETE one is named beside the gap, and a
+      complete chosen quote is measured against it (not against a partial
+      price). A chosen quote that is out of the ranking (no amount / no FX
+      rate) has no gap. -#}
+  {% set cfmt = '{:,.0f}' if quote_cmp.currency == 'EGP' else '{:,.2f}' %}
+  {% set qs = namespace(chosen=none, chosen_rv=none, low=none, full=none, full_rv=none) %}
+  {% for q in b.quotes %}
+    {% set rv = q.after_vat if quote_cmp.basis == 'same' else q.after_vat_egp %}
+    {% if q.is_chosen and qs.chosen is none %}{% set qs.chosen = q %}{% if q.amount %}{% set qs.chosen_rv = rv %}{% endif %}{% endif %}
+    {% if q.amount and rv is not none and quote_cmp.lowest is not none and rv == quote_cmp.lowest and qs.low is none %}{% set qs.low = q %}{% endif %}
+    {% if q.amount and rv is not none and not q.partial and (qs.full_rv is none or rv < qs.full_rv) %}{% set qs.full = q %}{% set qs.full_rv = rv %}{% endif %}
+  {% endfor %}
+  <div class="qt-sum" role="group" aria-labelledby="qtSumL">
+    <span class="sr-only" id="qtSumL" data-i18n="proc.qx.summary">Decision summary</span>
+    <div class="qt-kpi{{ ' is-ok' if rfq_required and rule_ok }}{{ ' is-warn' if not rule_ok }}">
+      <p class="qt-k" data-i18n="proc.qx.count">Quotations</p>
+      <div class="qt-v">{% if rfq_required %}<bdi>{{ rfq_have }} / {{ rfq_min }}</bdi>{% if rule_ok %}<span class="qt-tick" aria-hidden="true">✓</span>{% endif %}{% else %}<bdi>{{ b.quotes|length }}</bdi>{% endif %}</div>
+      {#- Unpriced: the quote rule has not been judged yet, so say nothing. -#}
+      <div class="qt-s">{% if not rfq_required %}{% if (pr.pricing_status or 'priced') == 'priced' %}<span data-i18n="proc.qx.no_min">No minimum at this value</span>{% endif %}
+        {%- elif q_short and pr.single_source_reason %}<span data-i18n="proc.rfq.single_source">Single-source justification</span>
+        {%- else %}<span data-i18n="proc.rfq.for_value">required for this value</span>{% if money %} <bdi>{{ '{:,.0f}'.format(rfq_value) }} EGP</bdi>{% endif %}{% endif %}</div>
+    </div>
+    <div class="qt-kpi{{ ' is-chosen' if qs.chosen }}">
+      <p class="qt-k" data-i18n="proc.qx.chosen">Chosen supplier</p>
+      {% if qs.chosen %}{% set c = qs.chosen %}
+      <div class="qt-v">{% if money and c.vat_applies in (0, 1) %}<bdi>{{ ('{:,.0f}' if c.currency == 'EGP' else '{:,.2f}').format(c.after_vat) }}</bdi><span class="qt-cur">{{ c.currency }}</span>{% else %}—{% endif %}</div>
+      <div class="qt-s" title="{{ c.vendor }}"><bdi>{{ c.vendor }}</bdi>{% if money and c.vat_applies in (0, 1) %} · <span data-i18n="proc.quote.after_vat">After VAT</span>{% endif %}</div>
+      {% else %}
+      <div class="qt-v">—</div>
+      <div class="qt-s" data-i18n="proc.qx.none_chosen">None chosen yet</div>
+      {% endif %}
+    </div>
+    {#- Ranking reveals prices: the lowest and the gap need money visibility. -#}
+    {% if money %}
+    <div class="qt-kpi">
+      <p class="qt-k" data-i18n="proc.qx.lowest">Lowest price</p>
+      {% if qs.low %}
+      <div class="qt-v"><bdi>{{ cfmt.format(quote_cmp.lowest) }}</bdi><span class="qt-cur">{{ quote_cmp.currency }}</span></div>
+      <div class="qt-s" title="{{ qs.low.vendor }}"><bdi>{{ qs.low.vendor }}</bdi>{% if qs.low.partial %} · <span data-i18n="proc.quote.partial">Partial</span>{% endif %}</div>
+      {% else %}
+      <div class="qt-v">—</div>
+      {% if b.quotes|selectattr('rate_needed')|list %}<div class="qt-s" data-i18n="proc.quote.rate_needed">FX rate needed</div>{% endif %}
+      {% endif %}
+    </div>
+    {% set low_part = qs.low and qs.low.partial and qs.full and qs.full.id != qs.low.id %}
+    {% set base = qs.full_rv if (low_part and qs.chosen and not qs.chosen.partial) else quote_cmp.lowest %}
+    {% set gap = (qs.chosen_rv - base) if (qs.chosen_rv is not none and base is not none) else none %}
+    <div class="qt-kpi{{ ' is-gap' if gap is not none and gap > 0.005 }}">
+      <p class="qt-k" data-i18n="proc.qx.gap">Chosen vs lowest</p>
+      <div class="qt-v">{% if gap is none %}—{% elif gap > 0.005 %}<bdi>+{{ cfmt.format(gap) }}</bdi><span class="qt-cur">{{ quote_cmp.currency }}</span>{% else %}<bdi>0</bdi>{% endif %}</div>
+      <div class="qt-s">
+        {%- if low_part and qs.chosen and qs.chosen.id == qs.full.id %}<span data-i18n="proc.qx.is_lowest_full">The chosen quote is the lowest complete quote</span>
+        {%- elif low_part %}<span data-i18n="proc.qx.low_full">Lowest complete quote:</span> <bdi>{{ qs.full.vendor }}</bdi> · <bdi>{{ cfmt.format(qs.full_rv) }} {{ quote_cmp.currency }}</bdi>
+        {%- elif gap is not none and gap <= 0.005 %}<span data-i18n="proc.qx.is_lowest">The chosen quote is the lowest</span>
+        {%- elif not qs.chosen %}<span data-i18n="proc.qx.none_chosen">None chosen yet</span>{% endif %}</div>
+    </div>
     {% endif %}
   </div>
-  <div class="panel-pad">
+  {% endif %}
+
+  {% if tabbed %}
+  <div class="qt-tabs" role="tablist" aria-labelledby="qtTitle" data-qt-tabs{% if chk_first %} data-qt-first="qtTabChecks"{% endif %} hidden>
+    <button type="button" role="tab" id="qtTabTotals" aria-controls="qtTotals" aria-selected="true"><span data-i18n="proc.qx.tab_totals">Totals</span> <bdi class="qt-cnt">{{ b.quotes|length }}</bdi></button>
+    {% if has_mx %}<button type="button" role="tab" id="qtTabItems" aria-controls="qtItems" aria-selected="false" tabindex="-1"><span data-i18n="proc.qx.tab_items">Per item</span> <bdi class="qt-cnt">{{ quote_matrix.rows|length }}</bdi></button>{% endif %}
+    {% if has_chk %}<button type="button" role="tab" id="qtTabChecks" aria-controls="qtChecks" aria-selected="false" tabindex="-1"><span data-i18n="proc.qx.tab_checks">Checks</span>
+      {%- if chk_due %}<span class="qt-dot" aria-hidden="true"></span><span class="sr-only" data-i18n="proc.qx.needs_action">needs action</span>{% endif %}</button>{% endif %}
+  </div>
+  {% endif %}
+
+  {#- TAB 1: one row per quotation. -#}
+  <section class="panel-pad qt-pane" id="qtTotals">
     {% if b.quotes %}
     {#- Amount is stored BEFORE VAT; quotes are ranked on the after-VAT figure
         (q.after_vat) so a VAT-free price is compared fairly — on its EGP
         equivalent when the quotes mix currencies (quote_comparison). A foreign
         quote with no rate is never called the lowest. Rows older than the VAT
-        question show the bare amount and dashes. On phones (<=720px) each quote
-        is a stacked block and every figure carries its label (.qt-lbl). -#}
+        question show dashes. The after-VAT total leads; before-VAT and VAT sit
+        under it. On phones (<=720px) each quote is a stacked block and every
+        figure carries its label (.qt-lbl). Edit / Remove live in the row's
+        More menu (pr-nav.js shuts it); the edit form itself stays in its own
+        row below, hidden while closed when the tabs are on. -#}
     {% set any_foreign = b.quotes|rejectattr('currency', 'equalto', 'EGP')|list|length > 0 %}
-    {% set ncol = 8 if any_foreign else 7 %}
+    {% set ncol = 6 if any_foreign else 5 %}
     <div class="qt-wrap">
     <table class="tbl qt-tbl">
       <thead><tr>
         <th data-i18n="proc.vendor_l">Vendor</th>
-        <th class="qt-num" data-i18n="proc.quote.before_vat">Before VAT</th>
-        <th class="qt-num" data-i18n="proc.quote.vat">VAT</th>
         <th class="qt-num" data-i18n="proc.quote.after_vat">After VAT</th>
         {% if any_foreign %}<th class="qt-num" data-i18n="proc.fx.egp_equiv">EGP equivalent</th>{% endif %}
         <th data-i18n="proc.quote.terms">Payment terms</th>
@@ -2398,57 +2485,70 @@
       {% for q in b.quotes %}
         {% set rv = q.after_vat if quote_cmp.basis == 'same' else q.after_vat_egp %}
         {% set fmt = '{:,.0f}' if q.currency == 'EGP' else '{:,.2f}' %}
+        {% set can_ed = can_purchasing and (not q.is_chosen or (not rfq_locked and (not is_owner or can_dispose))) %}
+        {% set can_rm = can_purchasing and not q.is_chosen %}
         <tr class="qt-row{{ ' is-chosen' if q.is_chosen }}">
-          <td class="qt-vendor"><div class="qt-name">{{ q.vendor }}
-              {% if money and rv is not none and rv == quote_cmp.lowest %}<span class="tag" style="color:var(--ok)" data-i18n="proc.quote.lowest">lowest</span>{% endif %}
-              {% if q.is_chosen %}<span class="badge b-approved">✓ <span data-i18n="proc.quote.chosen">chosen</span></span>{% endif %}
-              {% if q.partial %}<span class="tag" style="color:var(--warn)" data-i18n="proc.quote.partial">Partial</span>{% endif %}
-              {% if q.rate_needed %}<span class="tag" style="color:var(--warn)" data-i18n="proc.quote.rate_needed">FX rate needed</span>{% endif %}</div>
-              {% if q.warranty %}<div class="qt-sub">{{ q.warranty|ut }}</div>{% endif %}
-              {% if q.rfq_id %}<div class="qt-sub">↩ {{ b.rfqs|selectattr('id','equalto',q.rfq_id)|map(attribute='rfq_no')|first }}</div>{% endif %}
-              {% if not q.has_file %}<div><span class="badge b-warning" data-i18n="proc.quote.no_file">No attachment</span></div>
-              {% elif money %}<a class="tag" style="overflow-wrap:anywhere" href="{{ url_for('approvals.quote_file', quote_id=q.id, view=1) }}" data-file-view>📎 {{ q.filename or 'quote' }}</a>{% endif %}</td>
-          <td class="qt-num"><span class="qt-lbl" data-i18n="proc.quote.before_vat">Before VAT</span>
-            {%- if money %}<bdi>{{ fmt.format(q.amount) }} {{ q.currency }}</bdi>
-            {%- if q.disc_total %}<div class="qt-sub"><span data-i18n="proc.disc.label">Discount</span> <bdi dir="ltr">−{{ '{:,.2f}'.format(q.disc_total) }}
-              {%- if q.disc_type == 'pct' and q.disc_value and q.disc_total == q.disc_amount %} ({{ '%g'|format(q.disc_value) }}%){% endif %}</bdi></div>{% endif %}{% else %}—{% endif %}</td>
-          <td class="qt-num"><span class="qt-lbl" data-i18n="proc.quote.vat">VAT</span>
-            {%- if money and q.vat_applies == 1 %}<bdi>{{ fmt.format(q.after_vat - q.amount) }}</bdi>{% elif money and q.vat_applies == 0 %}<span class="muted" data-i18n="proc.quote.no_vat">No VAT</span>{% else %}—{% endif %}</td>
+          <td class="qt-vendor"><div class="qt-name">{{ q.vendor }}</div>
+            <div class="qt-chips">
+              {%- if q.is_chosen %}<span class="badge b-approved">✓ <span data-i18n="proc.quote.chosen">chosen</span></span>{% endif %}
+              {%- if money and rv is not none and rv == quote_cmp.lowest %}<span class="tag qt-ok" data-i18n="proc.quote.lowest">lowest</span>{% endif %}
+              {%- if q.partial %}<span class="tag qt-warn"><span data-i18n="proc.quote.partial">Partial</span> <bdi>{{ q.lines|length }}/{{ b['items']|length }}</bdi></span>{% endif %}
+              {%- if money and q.disc_total %}<span class="tag qt-info"><span data-i18n="proc.disc.label">Discount</span> <bdi dir="ltr">−{{ '{:,.2f}'.format(q.disc_total) }}
+                {%- if q.disc_type == 'pct' and q.disc_value and q.disc_total == q.disc_amount %} ({{ '%g'|format(q.disc_value) }}%){% endif %}</bdi></span>{% endif %}
+              {%- if q.warranty %}<span class="tag">{{ q.warranty|ut }}</span>{% endif %}
+              {%- if q.rate_needed %}<span class="tag qt-warn" data-i18n="proc.quote.rate_needed">FX rate needed</span>{% endif %}
+              {%- if q.stale %}<span class="tag qt-warn" data-i18n="proc.quote.stale">Request lines changed, totals recalculated</span>{% endif %}
+              {%- if q.rfq_id %}<span class="tag">↩ {{ b.rfqs|selectattr('id','equalto',q.rfq_id)|map(attribute='rfq_no')|first }}</span>{% endif %}
+              {%- if not q.has_file %}<span class="badge b-warning" data-i18n="proc.quote.no_file">No attachment</span>
+              {%- elif money %}<a class="qt-file" href="{{ url_for('approvals.quote_file', quote_id=q.id, view=1) }}" data-file-view>📎 {{ q.filename or 'quote' }}</a>{% endif %}</div></td>
           <td class="qt-num qt-strong"><span class="qt-lbl" data-i18n="proc.quote.after_vat">After VAT</span>
-            {%- if money and q.vat_applies in (0, 1) %}<bdi>{{ fmt.format(q.after_vat) }} {{ q.currency }}</bdi>{% else %}—{% endif %}</td>
+            {%- if money and q.vat_applies in (0, 1) %}<bdi>{{ fmt.format(q.after_vat) }} {{ q.currency }}</bdi>{% else %}—{% endif %}
+            {%- if money %}<div class="qt-sub qt-bv"><span data-i18n="proc.quote.before_vat">Before VAT</span><bdi>{{ fmt.format(q.amount) }} {{ q.currency }}</bdi>
+              {%- if q.vat_applies == 1 %} · <span data-i18n="proc.quote.vat">VAT</span><bdi>{{ fmt.format(q.after_vat - q.amount) }}</bdi>
+              {%- elif q.vat_applies == 0 %} · <span data-i18n="proc.quote.no_vat">No VAT</span>{% endif %}</div>{% endif %}</td>
           {% if any_foreign %}
           <td class="qt-num"><span class="qt-lbl" data-i18n="proc.fx.egp_equiv">EGP equivalent</span>
             {%- if not money or q.currency == 'EGP' %}—
             {%- elif q.after_vat_egp is not none %}<bdi>{{ '{:,.0f}'.format(q.after_vat_egp) }} EGP</bdi>
               <div class="qt-sub"><bdi>1 {{ q.currency }} = {{ '%g'|format(q.egp_rate) }} EGP</bdi></div>
-            {%- else %}<span class="tag" style="color:var(--warn)" data-i18n="proc.quote.rate_needed">FX rate needed</span>{% endif %}</td>
+            {%- else %}<span class="tag qt-warn" data-i18n="proc.quote.rate_needed">FX rate needed</span>{% endif %}</td>
           {% endif %}
           <td><span class="qt-lbl" data-i18n="proc.quote.terms">Payment terms</span>{{ (q.payment_terms or '—')|ut }}</td>
           <td><span class="qt-lbl" data-i18n="proc.lead">Lead</span><span class="muted">{{ (q.lead_time_days ~ 'd') if q.lead_time_days else '—' }}</span></td>
-          <td class="qt-act">
-            {% if can_purchasing and not q.is_chosen %}
-            {% if q.has_file %}
-            <form method="post" action="{{ url_for('approvals.choose_quote', pr_id=pr.id, quote_id=q.id) }}" style="display:inline">
+          <td class="qt-act"><div class="qt-act-in">
+            {% if q.is_chosen %}<span class="qt-chosen-lbl">✓ <span data-i18n="proc.quote.chosen">chosen</span></span>
+            {% elif can_purchasing and q.has_file %}
+            <form method="post" action="{{ url_for('approvals.choose_quote', pr_id=pr.id, quote_id=q.id) }}">
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
               <button class="btn btn-ghost btn-sm" type="submit" data-i18n="proc.choose">Choose</button>
             </form>{% endif %}
-            {#- Removing a price that is no longer on the table. The CHOSEN
-                quotation cannot be removed — the request's price rests on
-                it — but it can be corrected below while the request is open. -#}
-            <form method="post" style="display:inline"
-                  action="{{ url_for('approvals.delete_quote', pr_id=pr.id, quote_id=q.id) }}"
-                  onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('proc.quote.remove_q')) || 'Remove this quotation?')">
-              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-              <button class="btn btn-ghost btn-sm" type="submit"
-                      data-i18n="proc.quote.remove">Remove</button>
-            </form>{% endif %}
-          </td>
+            {% if can_ed or can_rm %}
+            <details class="pr-more qt-more">
+              <summary class="btn btn-ghost btn-sm" aria-haspopup="menu" title="More" data-i18n-title="proc.more">
+                <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+                <span class="sr-only"><span data-i18n="proc.more">More</span> — {{ q.vendor }}</span></summary>
+              <div class="pr-more-pop" role="menu">
+                {% if can_ed %}<a class="btn btn-ghost btn-sm" role="menuitem" href="#qtEdit{{ q.id }}" data-i18n="proc.quote.edit">Edit this quotation</a>{% endif %}
+                {#- Removing a price that is no longer on the table. The CHOSEN
+                    quotation cannot be removed — the request's price rests on
+                    it — but it can be corrected while the request is open. -#}
+                {% if can_rm %}
+                <form method="post"
+                      action="{{ url_for('approvals.delete_quote', pr_id=pr.id, quote_id=q.id) }}"
+                      onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('proc.quote.remove_q')) || 'Remove this quotation?')">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                  <button class="btn btn-ghost btn-sm qt-danger" type="submit" role="menuitem"
+                          data-i18n="proc.quote.remove">Remove</button>
+                </form>{% endif %}
+              </div>
+            </details>{% endif %}
+          </div></td>
         </tr>
         {#- Edit: any quotation, and the CHOSEN one too while the request is open
             (saving it re-applies it to the request). Opened by itself when the
             chosen one still needs its FX rate. -#}
-        {% if can_purchasing and (not q.is_chosen or (not rfq_locked and (not is_owner or can_dispose))) %}
-        <tr class="qt-edit{{ ' is-chosen' if q.is_chosen }}"><td colspan="{{ ncol }}">
+        {% if can_ed %}
+        <tr class="qt-edit{{ ' is-chosen' if q.is_chosen }}" id="qtEdit{{ q.id }}"><td colspan="{{ ncol }}">
           <details{{ ' open' if q.is_chosen and q.rate_needed }}>
             <summary class="btn btn-ghost btn-sm" data-i18n="proc.quote.edit">Edit this quotation</summary>
             <form method="post" class="qf" data-vat-form enctype="multipart/form-data"
@@ -2465,6 +2565,25 @@
       </tbody>
     </table>
     </div>
+    {% else %}
+    <div class="muted" style="margin-bottom:12px" data-i18n="proc.no_quotes2">Add competing quotes to compare vendors.</div>
+    {% endif %}
+    {% if can_add_q %}
+    <details class="qt-add" id="qtAdd">
+      <summary style="cursor:pointer;font-weight:600;color:var(--tc-red)" data-i18n="proc.add_quote">+ Add quote</summary>
+      <form method="post" action="{{ url_for('approvals.add_quote', pr_id=pr.id) }}" enctype="multipart/form-data" class="qf mt-2" data-vat-form>
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        {{ quote_fields() }}
+        <div class="pf-actions"><button class="btn btn-primary btn-sm" type="submit" data-i18n="proc.add_quote">+ Add quote</button></div>
+      </form>
+      <datalist id="vlist">{% for v in (vendors or []) %}<option value="{{ v.name }}"></option>{% endfor %}</datalist>
+    </details>
+    {% endif %}
+  </section>
+
+  {#- TAB 2: the per-item award matrix. -#}
+  {% if has_mx %}
+  <section class="panel-pad qt-pane" id="qtItems">
     {#- Price per item: rows = request lines, columns = the quotes that carry
         line prices. The lowest unit price on a line is highlighted (ties
         too). Deliberately show_commercial, not the `money` flag the quote
@@ -2477,7 +2596,7 @@
     {% set mx_foreign = quote_matrix.quotes|rejectattr('currency', 'equalto', 'EGP')|list|length > 0 %}
     {#- Per-line award: Purchasing picks the supplier per line (one PO per supplier follows). -#}
     {% set mx_award = can_purchasing and not rfq_locked %}
-    <h4 style="margin:4px 0 6px" data-i18n="proc.quote.matrix">Price per item</h4>
+    <h4 class="qt-ph" style="margin:4px 0 6px" data-i18n="proc.quote.matrix">Price per item</h4>
     {% if mx_award %}<p class="muted qt-mx-hint" data-i18n="proc.quote.mx_hint">Choose a supplier per line, or use Choose on a quotation to take all its lines.</p>{% endif %}
     <div class="tbl-wrap" style="margin-bottom:12px">
     <table class="tbl qt-mx">
@@ -2528,9 +2647,15 @@
     </table>
     </div>
     {% endif %}
-    {% else %}
-    <div class="muted" style="margin-bottom:12px" data-i18n="proc.no_quotes2">Add competing quotes to compare vendors.</div>
-    {% endif %}
+  </section>
+  {% endif %}
+
+  {#- TAB 3: coverage, plan deviation and its memo, the quote rule, the
+      business case and the engineering justification. -#}
+  {% if has_chk %}
+  <section class="panel-pad qt-pane" id="qtChecks">
+    <h4 class="qt-ph" data-i18n="proc.qx.tab_checks">Checks</h4>
+    {% if deviation %}<div class="qt-chk">
     {# DOAM §4.4 — how far this order departs from plan. Only rendered when
        something actually deviates, or when a line could not be graded. #}
     {% if deviation %}
@@ -2542,7 +2667,7 @@
       <div class="muted" style="font-size:12.5px" data-i18n="proc.cov_why">
         Procurement quantity is capped at the net requirement after inventory netting (§3.4).</div>
       {% if deviation.coverage %}
-      <table class="tbl mt-2">
+      <div class="tbl-wrap mt-2"><table class="tbl">
         <thead><tr>
           <th data-i18n="proc.item">Item</th>
           <th style="text-align:end" data-i18n="proc.cov_req">Requested</th>
@@ -2566,7 +2691,7 @@
           </tr>
         {% endfor %}
         </tbody>
-      </table>
+      </table></div>
       {% endif %}
       {% if deviation.coverage_blind %}
       <div class="muted mt-2" style="font-size:12.5px" data-i18n="proc.cov_blind">
@@ -2576,7 +2701,7 @@
       {% if deviation.off_plan %}
       <b class="{{ 'mt-3' if (deviation.coverage or deviation.coverage_blind) else '' }}"
          style="display:inline-block" data-i18n="proc.dev_title">Deviation from plan</b>
-      <table class="tbl mt-2">
+      <div class="tbl-wrap mt-2"><table class="tbl">
         <thead><tr>
           <th data-i18n="proc.item">Item</th>
           <th style="text-align:end" data-i18n="proc.dev_price">Price</th>
@@ -2596,7 +2721,7 @@
           </tr>
         {% endfor %}
         </tbody>
-      </table>
+      </table></div>
       {% endif %}
       {% if deviation.stages %}
       <div class="muted mt-2" style="font-size:12.5px">
@@ -2612,7 +2737,7 @@
       {# DOAM §4.4 / T&C-PUF-12 — the memo the extra approvers are meant to
          read. Purchasing cannot sign the request off without it. #}
       {% if deviation.memo %}
-      <div class="mt-3">
+      <div class="mt-3" id="qtMemo">
         {% if pr.deviation_memo %}
           <span class="badge b-live" data-i18n="proc.memo_ok">Justification memo recorded</span>
           <div class="mt-1" style="white-space:pre-wrap">{{ pr.deviation_memo|ut }}</div>
@@ -2633,7 +2758,40 @@
       {% endif %}
     </div>
     {% endif %}
-
+    </div>{% endif %}
+    {% if q_short or pr.single_source_reason %}<div class="qt-chk">
+    {% if q_short %}
+    <span class="badge {{ 'b-approved' if pr.single_source_reason else 'b-warning' }}">
+      <span data-i18n="proc.rfq.quotes_label">Quotes:</span> {{ rfq_have }}
+      <span data-i18n="proc.rfq.of_required">of</span> {{ rfq_min }}
+      <span data-i18n="proc.rfq.for_value">required for this value (VAT incl.)</span>
+      {% if money %}<bdi>{{ '{:,.0f}'.format(rfq_value) }} EGP</bdi>{% endif %}
+    </span>
+    {% if not pr.single_source_reason %}
+    <div class="muted" style="font-size:12.5px;margin:6px 0 12px"
+         data-i18n="proc.rfq.count_rule">Only quotations from different suppliers, each with its file attached, are counted.</div>
+    {% endif %}
+    {% endif %}
+    {% if pr.single_source_reason %}
+    <div class="muted" style="margin-bottom:12px">
+      <strong data-i18n="proc.rfq.single_source">Single-source justification</strong>: {{ pr.single_source_reason|ut }}
+    </div>
+    {% endif %}
+    {% if can_purchasing and rfq_required and rfq_have < rfq_min and not rfq_locked %}
+    <details style="margin-bottom:12px">
+      <summary style="cursor:pointer;font-weight:600;color:var(--tc-red)" data-i18n="proc.rfq.waive">Waive competitive quotes (single source)</summary>
+      <form method="post" action="{{ url_for('approvals.single_source', pr_id=pr.id) }}" class="mt-2">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <div class="field">
+          <label data-i18n="proc.rfq.reason_l">Justification (why only one vendor can supply this)</label>
+          <textarea name="reason" rows="2" required maxlength="1000">{{ pr.single_source_reason or '' }}</textarea>
+        </div>
+        <button class="btn btn-ghost btn-sm" type="submit" data-i18n="proc.rfq.save">Save justification</button>
+      </form>
+    </details>
+    {% endif %}
+    </div>{% endif %}
+    {% if business_case_required %}<div class="qt-chk">
     {# DOAM §4.1 tier 7 / §4.2 tier 4 — above 10,000,000 EGP a written business
        case is required (the Board rung is retired; the CEO signs last). Only rendered once the request is that
        big, which is almost never. #}
@@ -2657,7 +2815,8 @@
       {% endif %}
     </div>
     {% endif %}
-
+    </div>{% endif %}
+    {% if ejr_required %}<div class="qt-chk">
     {# DOAM §6 — the engineering justification. Only rendered when the request
        actually needs one; a picker on an IT stationery order is noise. #}
     {% if ejr_required %}
@@ -2698,36 +2857,9 @@
       {% endif %}
     </div>
     {% endif %}
-
-    {% if pr.single_source_reason %}
-    <div class="muted" style="margin-bottom:12px">
-      <strong data-i18n="proc.rfq.single_source">Single-source justification</strong>: {{ pr.single_source_reason|ut }}
-    </div>
-    {% endif %}
-    {% if can_purchasing and rfq_required and rfq_have < rfq_min and not rfq_locked %}
-    <details style="margin-bottom:12px">
-      <summary style="cursor:pointer;font-weight:600;color:var(--tc-red)" data-i18n="proc.rfq.waive">Waive competitive quotes (single source)</summary>
-      <form method="post" action="{{ url_for('approvals.single_source', pr_id=pr.id) }}" class="mt-2">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <div class="field">
-          <label data-i18n="proc.rfq.reason_l">Justification (why only one vendor can supply this)</label>
-          <textarea name="reason" rows="2" required maxlength="1000">{{ pr.single_source_reason or '' }}</textarea>
-        </div>
-        <button class="btn btn-ghost btn-sm" type="submit" data-i18n="proc.rfq.save">Save justification</button>
-      </form>
-    </details>
-    {% endif %}
-    {% if can_purchasing and pr.status not in ('approved','po_issued','in_transit','partially_received','received','closed','cancelled') %}
-    <details>
-      <summary style="cursor:pointer;font-weight:600;color:var(--tc-red)" data-i18n="proc.add_quote">+ Add quote</summary>
-      <form method="post" action="{{ url_for('approvals.add_quote', pr_id=pr.id) }}" enctype="multipart/form-data" class="qf mt-2" data-vat-form>
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        {{ quote_fields() }}
-        <div class="pf-actions"><button class="btn btn-primary btn-sm" type="submit" data-i18n="proc.add_quote">+ Add quote</button></div>
-      </form>
-      <datalist id="vlist">{% for v in (vendors or []) %}<option value="{{ v.name }}"></option>{% endfor %}</datalist>
-    </details>
-    {% endif %}
+    </div>{% endif %}
+  </section>
+  {% endif %}
     {#- Payment-term suggestions (free text allowed), the vendor master's own
         terms as a prefill, and the live after-VAT figure on the quote forms.
         Only for viewers who get one of those forms: vendor terms stay off
@@ -2802,7 +2934,87 @@
     })();
     </script>
     {% endif %}
-  </div>
+  <script>
+  /* Quote tabs (WAI-ARIA tabs): one panel at a time. A link or the URL hash
+     pointing inside a panel opens that panel, and the form it names (#qtAdd,
+     #qtEdit<id>) opens too; so does a control the browser flags as invalid.
+     Closed add / edit forms are hidden (.qt-js) and opened from the header
+     button and the rows' More menus; closing one hands focus back to that
+     opener. The tab roles are set here, so the no-JS stack has none. The
+     panel itself (#prQuotes, the quote-wait link) opens data-qt-first. */
+  (function () {
+    var qp = document.getElementById("prQuotes");
+    if (!qp) return;
+    var bar = qp.querySelector("[data-qt-tabs]"),
+        tabs = bar ? [].slice.call(bar.querySelectorAll("[role=tab]")) : [];
+    function show(t, focus) {
+      tabs.forEach(function (x) {
+        var on = x === t;
+        x.setAttribute("aria-selected", on ? "true" : "false");
+        x.tabIndex = on ? 0 : -1;
+        document.getElementById(x.getAttribute("aria-controls")).hidden = !on;
+      });
+      if (focus) t.focus();
+    }
+    function byHash(h) {
+      try { return h && h.length > 1 ? document.getElementById(decodeURIComponent(h.slice(1))) : null; }
+      catch (err) { return null; }
+    }
+    function reveal(el) {
+      if (el === qp && bar && bar.dataset.qtFirst) { show(document.getElementById(bar.dataset.qtFirst)); return bar; }
+      if (!el || el === qp || !qp.contains(el)) return null;
+      var p = el.closest("[role=tabpanel]");
+      if (p && tabs.length) show(document.getElementById(p.getAttribute("aria-labelledby")));
+      var d = el.matches("details") ? el : (el.matches("tr.qt-edit") ? el.querySelector("details") : null);
+      if (d) d.open = true;
+      return d || (el === p && tabs.length ? bar : el);   // a whole panel: show its tab bar too
+    }
+    tabs.forEach(function (t, i) {
+      t.addEventListener("click", function () { show(t); });
+      t.addEventListener("keydown", function (e) {
+        var rtl = getComputedStyle(bar).direction === "rtl", n = tabs.length;
+        var d = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1, Home: -i, End: n - 1 - i }[e.key];
+        if (d === undefined) return;
+        e.preventDefault();
+        show(tabs[(i + d + n) % n], true);
+      });
+    });
+    qp.classList.add("qt-js");
+    if (tabs.length) {
+      tabs.forEach(function (t) {
+        var p = document.getElementById(t.getAttribute("aria-controls"));
+        p.setAttribute("role", "tabpanel"); p.setAttribute("aria-labelledby", t.id); p.tabIndex = 0;
+      });
+      qp.classList.add("qt-tabbed"); bar.hidden = false; show(tabs[0]);
+    }
+    var start = reveal(byHash(location.hash));
+    if (start) start.scrollIntoView();
+    window.addEventListener("hashchange", function () {
+      var el = reveal(byHash(location.hash));
+      if (el) el.scrollIntoView();
+    });
+    // In-page links (Add quote, a row's Edit): the same hash twice fires no hashchange.
+    qp.addEventListener("click", function (e) {
+      var a = e.target.closest && e.target.closest("a[href^='#']");
+      var el = a && reveal(byHash(a.getAttribute("href")));
+      if (!el) return;
+      e.preventDefault();
+      el.scrollIntoView({ block: "start" });
+      var s = el.querySelector && el.querySelector("summary");
+      if (s) s.focus({ preventScroll: true });
+    });
+    qp.addEventListener("invalid", function (e) { reveal(e.target); }, true);
+    // A closed add / edit form is hidden: send focus back to what opened it.
+    qp.addEventListener("toggle", function (e) {
+      var d = e.target, a = document.activeElement;
+      if (d.open || !(d.matches("details.qt-add") || d.closest("tr.qt-edit"))) return;
+      if (a && a !== document.body && !d.contains(a)) return;
+      var to = d.matches(".qt-add") ? qp.querySelector(".qt-add-btn")
+             : (d.closest("tr.qt-edit").previousElementSibling || qp).querySelector(".qt-more > summary");
+      if (to) to.focus();
+    }, true);
+  })();
+  </script>
 </div>
 
 {% if req_users %}

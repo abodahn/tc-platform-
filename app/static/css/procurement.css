@@ -1203,3 +1203,97 @@ table.atr .atr-row.is-warn td.atr-step{color:var(--warn)}
   .content.proc #my-queue .porev-chk{position:relative;z-index:1}
   .content.proc .q-link .q-no{font-size:15px}
 }
+
+/* ===== Vendor quotes, design 3 (owner 2026-12-06): decision summary + tabs ====
+   detail.html #prQuotes. The summary strip answers "who, how much, is it OK?";
+   the three tab panels stack with no JS and in print (.qt-js / .qt-tabbed are
+   set by the panel's own script). Dividers, not nested cards. */
+.content.proc .qt-head{flex-wrap:wrap;gap:8px 12px;justify-content:flex-start}
+.content.proc .qt-head .qt-add-btn{margin-inline-start:auto}
+.content.proc .qt-sum{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);border-bottom:1px solid var(--line-2)}
+.content.proc .qt-kpi{min-width:0;padding:16px 22px}
+.content.proc .qt-kpi+.qt-kpi{border-inline-start:1px solid var(--line-2)}
+.content.proc .qt-k{margin:0 0 6px;font-size:var(--fs-xs);font-weight:600;color:var(--muted)}
+.content.proc .qt-v{font-size:var(--fs-xl);font-weight:700;line-height:1.2;color:var(--ink);font-variant-numeric:tabular-nums}
+.content.proc .qt-cur{margin-inline-start:4px;font-size:var(--fs-xs);font-weight:600;color:var(--muted)}
+.content.proc .qt-s{margin-top:4px;font-size:var(--fs-sm);color:var(--ink-2);overflow-wrap:anywhere}
+/* names and amounts wrap as whole units, so a supplier name is never split across lines */
+.content.proc .qt-s bdi{display:inline-block;max-width:100%}
+.content.proc .qt-kpi.is-ok .qt-v{color:var(--ok)}
+.content.proc .qt-kpi.is-warn .qt-v,.content.proc .qt-kpi.is-gap .qt-v{color:var(--warn)}
+.content.proc .qt-kpi.is-chosen{background:var(--ok-bg)}
+.content.proc .qt-tick{display:inline-grid;place-items:center;width:22px;height:22px;margin-inline-start:6px;border-radius:50%;
+  background:var(--ok);color:var(--on-red);font-size:13px;vertical-align:3px}
+.content.proc .qt-tabs{display:flex;gap:4px;margin:16px 22px 0;padding:4px;background:var(--panel-2);
+  border:1px solid var(--line);border-radius:var(--r-md)}
+.content.proc .qt-tabs[hidden]{display:none}
+.content.proc .qt-tabs [role=tab]{flex:1 1 0;min-width:0;min-height:40px;display:inline-flex;align-items:center;justify-content:center;
+  gap:6px;padding:4px 8px;border:0;border-radius:var(--r-sm);background:transparent;color:var(--muted);font:inherit;
+  font-size:var(--fs-md);font-weight:600;line-height:1.2;text-align:center;cursor:pointer;transition:background-color .15s,color .15s}
+.content.proc .qt-tabs [role=tab]:hover{color:var(--ink)}
+.content.proc .qt-tabs [role=tab]:focus-visible{outline:2px solid var(--tc-red);outline-offset:2px}
+.content.proc .qt-tabs [aria-selected=true]{background:var(--panel);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+.content.proc .qt-cnt{font-size:var(--fs-xs);color:var(--muted)}
+.content.proc .qt-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--tc-red)}
+.content.proc .qt-pane:focus-visible{outline:2px solid var(--tc-red);outline-offset:-2px}
+.content.proc .qt-pane+.qt-pane{border-top:1px solid var(--line-2)}
+.content.proc .qt-pane .qt-ph{margin:0 0 12px}
+.content.proc .qt-tabbed .qt-ph{display:none}
+.content.proc .qt-chk+.qt-chk{margin-top:4px;padding-top:16px;border-top:1px solid var(--line-2)}
+/* totals rows */
+.content.proc .qt-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}
+.content.proc .qt-chips:empty{display:none}
+.content.proc .qt-tbl .qt-chips>*{flex:none;max-width:100%}   /* beats .tbl-hint's 14ch cap: chips keep their width, only a long one wraps */
+.content.proc .qt-chips .tag{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;font-weight:600;overflow-wrap:anywhere}
+.content.proc .qt-chips .badge{padding:3px 9px}
+.content.proc .tag.qt-ok{background:var(--ok-bg);color:var(--ok);border-color:transparent}
+.content.proc .tag.qt-warn{background:var(--warn-bg);color:var(--warn);border-color:transparent}
+.content.proc .tag.qt-info{background:var(--info-bg);color:var(--info);border-color:transparent}
+.content.proc .qt-file{font-size:var(--fs-sm);color:var(--muted);text-decoration:none;overflow-wrap:anywhere}
+.content.proc .qt-file:hover{color:var(--tc-red)}
+.content.proc .qt-tbl .qt-strong>bdi{font-size:var(--fs-lg);font-weight:700;color:var(--ink)}
+.content.proc .qt-bv{white-space:normal}
+.content.proc .qt-bv>span{margin-inline-end:4px}   /* a <bdi> takes its own direction: space the label instead */
+.content.proc .qt-act-in{display:flex;align-items:center;justify-content:flex-end;gap:6px}
+.content.proc .qt-act-in form,.content.proc .qt-more .pr-more-pop form{margin:0}
+.content.proc .qt-chosen-lbl{display:inline-flex;align-items:center;gap:4px;min-height:36px;padding-inline:8px;
+  font-size:var(--fs-sm);font-weight:700;color:var(--ok);white-space:nowrap}
+.content.proc .qt-more>summary{width:36px;height:36px;padding:0;justify-content:center}
+.content.proc .qt-more .pr-more-pop{min-width:200px;text-align:start}
+.content.proc .qt-more .qt-danger{color:var(--crit)}
+/* A table too wide for its box scrolls (app.js .tbl-scroll.is-wide), and that
+   box would clip a floating menu: there the menu opens in the row instead.
+   Wrapping text first keeps most tables out of that state. */
+.content.proc .tbl-hint>table.qt-tbl{white-space:normal}
+.content.proc .tbl-scroll.is-wide .qt-more .pr-more-pop{position:static;min-width:0;margin-top:6px;box-shadow:none}
+/* closed add / edit forms open from the header button and the More menus */
+.content.proc .qt-js tr.qt-edit:not(:has(details[open])){display:none}
+.content.proc .qt-js details.qt-add:not([open]){display:none}
+.content.proc .qt-add>summary{min-height:36px;display:flex;align-items:center}
+.content.proc .qt-panel :is(.qt-tabs,.qt-edit,.qt-add,.qt-pane,#qtMemo){scroll-margin-top:calc(var(--topbar-h) + 12px)}
+@media (max-width:1000px){
+  .content.proc .qt-sum{grid-auto-flow:row;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .content.proc .qt-sum>div.qt-kpi:nth-of-type(3){border-inline-start:0}
+  .content.proc .qt-sum>div.qt-kpi:nth-of-type(n+3){border-top:1px solid var(--line-2)}
+}
+@media (max-width:720px){
+  .content.proc .qt-head .qt-add-btn{width:100%;min-height:44px;margin-inline-start:0;justify-content:center}
+  .content.proc .qt-kpi{padding:12px 16px}
+  .content.proc .qt-v{font-size:var(--fs-lg)}
+  .content.proc .qt-s{font-size:var(--fs-xs)}
+  .content.proc .qt-tabs{margin:12px 16px 0}
+  .content.proc .qt-tabs [role=tab]{min-height:44px;font-size:var(--fs-sm)}
+  .content.proc .qt-act-in>form{flex:1}
+  .content.proc .qt-act-in>form .btn,.content.proc .qt-chosen-lbl{width:100%;min-height:44px;justify-content:center}
+  .content.proc .qt-chosen-lbl{flex:1}
+  .content.proc .qt-more>summary{width:44px;height:44px}
+  .content.proc .qt-more .pr-more-pop .btn{min-height:44px}
+  .content.proc .qt-file{display:inline-flex;align-items:center;min-height:44px}
+  .content.proc .qt-edit details>summary,.content.proc .qt-add>summary{min-height:44px}
+}
+@media (prefers-reduced-motion:reduce){.content.proc .qt-tabs [role=tab]{transition:none}}
+@media print{
+  .content.proc .qt-tabs,.content.proc .qt-more,.content.proc .qt-add-btn,.content.proc .qt-add,.content.proc .qt-edit{display:none !important}
+  .content.proc .qt-panel .qt-pane[hidden]{display:block !important}
+  .content.proc .qt-tabbed .qt-ph{display:block}
+}
