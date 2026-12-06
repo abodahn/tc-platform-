@@ -8,7 +8,7 @@
   <div>
     <a class="muted" href="{{ url_for('approvals.agreements') }}" data-i18n="proc.imports.back">Back to agreements</a>
     <h1>{{ a.ref }} <span class="muted">· {{ a.vendor }}</span></h1>
-    {% if a.title %}<div class="sub">{{ a.title }}</div>{% endif %}
+    {% if a.title %}<div class="sub">{{ a.title|ut }}</div>{% endif %}
   </div>
   <div class="flex gap wrap">
     {% if a.state == 'active' %}<span class="badge b-approved" data-i18n="proc.imports.st_active">Active</span>
@@ -76,7 +76,7 @@
           <tbody>
           {% for l in a.lines %}
             <tr>
-              <td>{{ l.item }}{% if l.item_id %} <span class="tag" data-i18n="proc.imports.catalogue">Catalogue</span>{% endif %}</td>
+              <td>{{ l.item|ut }}{% if l.item_id %} <span class="tag" data-i18n="proc.imports.catalogue">Catalogue</span>{% endif %}</td>
               <td>{{ l.unit or '' }}</td>
               {% if money_full %}<td class="num nw">{{ ('{:,.4f}' if (l.unit_price or 0) < 1 else '{:,.2f}').format(l.unit_price or 0) }} {{ a.currency }}</td>{% endif %}
             </tr>
@@ -106,8 +106,8 @@
         {% for d in a.draws %}
           <tr>
             <td><a href="{{ url_for('approvals.detail', pr_id=d.pr_id) }}"><b>{{ d.pr_no }}</b></a>
-              <div class="muted imp-small">{{ d.title or '' }}</div></td>
-            <td>{{ d.item }}</td>
+              <div class="muted imp-small">{{ (d.title or '')|ut }}</div></td>
+            <td>{{ d.item|ut }}</td>
             <td class="num">{{ '%g'|format(d.qty or 0) }}</td>
             {% if money_full %}<td class="num nw">{{ '{:,.2f}'.format(d.value) }} {{ a.currency }}</td>{% endif %}
             <td><span class="badge b-{{ d.status }}" data-i18n="proc.imports.rs_{{ d.status }}">{{ d.status|replace('_', ' ')|title }}</span></td>

@@ -26,7 +26,7 @@
   <tbody>
   {% for it in items %}{% set l = q.lines.get(it.id) if q else None %}
     <tr>
-      <td>{{ it.item }}</td>
+      <td>{{ it.item|ut }}</td>
       <td style="text-align:end;font-variant-numeric:tabular-nums">{{ '%g'|format(it.qty or 0) }} {{ it.unit or '' }}</td>
       <td><input type="number" name="uprice_{{ it.id }}" min="0" step="any" inputmode="decimal"
                  style="max-width:120px" data-qty="{{ it.qty or 0 }}" aria-label="{{ it.item }}"
@@ -203,7 +203,7 @@
         <span data-i18n="qtyflag.head_{{ 'one' if qf_n == 1 else 'many' }}">{{ 'line has an unusual quantity' if qf_n == 1 else 'lines have an unusual quantity' }}</span></a>
       {% endif %}
     </div>
-    <div class="sub">{{ pr.title }}{% if pr.request_for %} · {{ pr.request_for }}{% endif %}
+    <div class="sub">{{ pr.title|ut }}{% if pr.request_for %} · {{ pr.request_for|ut }}{% endif %}
       {% if source_link %} · <a href="{{ source_link.url }}" class="tag" style="text-decoration:none">🔗 {{ source_link.label }}</a>{% endif %}</div>
   </div>
   <div class="flex gap center wrap">
@@ -683,9 +683,9 @@
         {% for it in b['items'] %}
           <tr>
             <td>{{ loop.index }}</td>
-            <td><div style="font-weight:600">{{ it.item }}</div>
+            <td><div style="font-weight:600">{{ it.item|ut }}</div>
               {% if it.description and it.description != it.item %}
-              <div class="muted" style="font-size:12px">{{ it.description }}</div>
+              <div class="muted" style="font-size:12px">{{ it.description|ut }}</div>
               {% endif %}
             </td>
             <td><input type="number" name="whqty_{{ it.id }}" min="0" step="any"
@@ -1007,13 +1007,13 @@
         {% for it in b['items'] %}
           <tr>
             <td class="pf-no">{{ loop.index }}</td>
-            <td class="pf-item"><div class="pf-code"><bdi>{{ it.item }}</bdi></div>
+            <td class="pf-item"><div class="pf-code"><bdi>{{ it.item|ut }}</bdi></div>
                 {#- A request line's identity IS its description now that the
                     item box is off the form, so the two are usually the same
                     string. Printing it twice reads as a bug on the one screen an
                     approver looks at hardest. -#}
                 {% if it.description and it.description != it.item %}
-                <div class="muted" style="font-size:12px">{{ it.description }}</div>
+                <div class="muted" style="font-size:12px">{{ it.description|ut }}</div>
                 {% endif %}
                 {% set ref = item_costs.get(it.item_id) if it.item_id else None %}
                 {% if ref %}
@@ -1449,7 +1449,7 @@
         <tbody>
         {% for it in b['items'] %}
           <tr data-rcv-codes="{{ (rcv_codes.get(it.id) or [])|join(' ') }}" data-rcv-left="{{ '%g'|format([(it.qty or 0) - (it.received_qty or 0), 0]|max) }}">
-            <td>{{ it.item }}{% if it.id in dead %} <span class="badge b-cancelled" data-i18n="proc.delivery.cancelled">Cancelled</span>{% endif %}</td>
+            <td>{{ it.item|ut }}{% if it.id in dead %} <span class="badge b-cancelled" data-i18n="proc.delivery.cancelled">Cancelled</span>{% endif %}</td>
             <td>{{ '%g'|format(it.qty or 0) }} {{ it.unit }}</td>
             <td>{{ '%g'|format(it.received_qty or 0) }}</td>
             <td>
@@ -1510,7 +1510,7 @@
       <p class="muted" data-i18n="proc.stockpost.hint">These received quantities have not reached stock yet. Retry, or check the store before retrying a line stuck in 'posting'.</p>
       <table class="tbl"><thead><tr><th data-i18n="proc.stockpost.item">Item</th><th data-i18n="proc.stockpost.target">Target</th><th data-i18n="proc.stockpost.qty">Qty</th><th data-i18n="proc.stockpost.status">Status</th><th data-i18n="proc.stockpost.attempts">Attempts</th><th data-i18n="proc.stockpost.error">Last error</th></tr></thead>
         <tbody>{% for issue in stock_issues %}<tr>
-          <td>{{ issue.item or issue.item_id }}</td>
+          <td>{% if issue.item %}{{ issue.item|ut }}{% else %}{{ issue.item_id }}{% endif %}</td>
           <td data-i18n="proc.stockpost.{{ issue.target }}">{{ issue.target }}</td>
           <td>{{ '%g'|format(issue.qty) }}</td>
           <td><span class="badge b-rejected" data-i18n="proc.stockpost.{{ issue.status }}">{{ issue.status }}</span></td>
@@ -1542,7 +1542,7 @@
       <b class="badge" data-i18n="proc.stockpost.skipped_title">Not booked into stock</b>
       <p class="muted" data-i18n="proc.stockpost.skipped_hint">These received lines matched no warehouse material, so no stock was added. If a line is a warehouse material, start the item text with its material code (CODE — Name) or add the material, then ask Purchasing to retry.</p>
       <table class="tbl"><thead><tr><th data-i18n="proc.stockpost.item">Item</th><th data-i18n="proc.stockpost.qty">Qty</th><th data-i18n="proc.stockpost.reason">Reason</th></tr></thead>
-        <tbody>{% for issue in stock_skipped %}<tr><td>{{ issue.item or issue.item_id }}</td><td>{{ '%g'|format(issue.qty) }}</td>
+        <tbody>{% for issue in stock_skipped %}<tr><td>{% if issue.item %}{{ issue.item|ut }}{% else %}{{ issue.item_id }}{% endif %}</td><td>{{ '%g'|format(issue.qty) }}</td>
           <td>{% if issue.last_error in ('no_matching_material','ambiguous_material') %}<span data-i18n="proc.stockpost.{{ issue.last_error }}">{{ 'No matching material' if issue.last_error == 'no_matching_material' else 'Ambiguous material' }}</span>{% else %}{{ issue.last_error or '' }}{% endif %}</td></tr>{% endfor %}</tbody>
       </table>
       {% if can_purchasing %}<form method="post" action="{{ url_for('approvals.retry_stock_postings', pr_id=pr.id) }}">
@@ -1562,7 +1562,7 @@
         <tr>
           {% set allowed = (q.ordered_qty or 0) * 5.0 / 100.0 %}
           {% set within = (q.qty or 0) <= allowed %}
-          <td>{{ q.item }}</td>
+          <td>{{ q.item|ut }}</td>
           <td style="font-variant-numeric:tabular-nums">{{ '%g'|format(q.ordered_qty or 0) }}</td>
           {#- The excess reads against the clause it is judged by, not on its own:
               "2" means nothing until you know 0.5 was allowed. -#}
@@ -1951,7 +1951,7 @@
       <ul class="mkt-list">
       {% for a in market.alerts %}
         <li class="mkt-row">
-          <div class="mkt-item">{{ a.item }}</div>
+          <div class="mkt-item">{{ a.item|ut }}</div>
           <div class="mkt-fig">
             <span><span class="mkt-k" data-i18n="mktcheck.request">Request</span>
               <b><bdi>{{ '{:,.2f}'.format(a.ref) }} {{ a.currency }}</bdi></b></span>
@@ -1991,13 +1991,13 @@
         {% for it in b['items'] %}
           <tr>
             <td>{{ loop.index }}</td>
-            <td><div style="font-weight:600">{{ it.item }}</div>
+            <td><div style="font-weight:600">{{ it.item|ut }}</div>
                 {#- A request line's identity IS its description now that the
                     item box is off the form, so the two are usually the same
                     string. Printing it twice reads as a bug on the one screen an
                     approver looks at hardest. -#}
                 {% if it.description and it.description != it.item %}
-                <div class="muted" style="font-size:12px">{{ it.description }}</div>
+                <div class="muted" style="font-size:12px">{{ it.description|ut }}</div>
                 {% endif %}
                 {# A requisition can buy from several suppliers. Shown only when
                    the line differs from the header vendor in the panel head. #}
@@ -2137,8 +2137,8 @@
         {% if fields.show_forecast_ref and pr.forecast_ref %}<span class="tag"><span data-i18n="proc.fc_tag">Agreed forecast</span> {{ pr.forecast_ref }}</span>{% endif %}
         {% if fields.show_cost_center and pr.cost_center %}<span class="tag"><span data-i18n="proc.cc_tag">Cost centre</span> {{ pr.cost_center }}</span>{% endif %}
         {% if pr.asset_code %}<span class="tag"><span data-i18n="proc.asset_tag">Asset</span> {{ pr.asset_code }}</span>{% endif %}
-        {% if pr.payment_condition %}<span class="tag">{{ pr.payment_condition }}</span>{% endif %}
-        {% if fields.show_delivery_condition and pr.delivery_condition %}<span class="tag">{{ pr.delivery_condition }}</span>{% endif %}
+        {% if pr.payment_condition %}<span class="tag">{{ pr.payment_condition|ut }}</span>{% endif %}
+        {% if fields.show_delivery_condition and pr.delivery_condition %}<span class="tag">{{ pr.delivery_condition|ut }}</span>{% endif %}
         {% if pr.po_no %}<span class="tag">PO {{ pr.po_no }}</span>{% endif %}
       </div>
     </div>
@@ -2261,7 +2261,7 @@
                         <label class="flex gap center" style="gap:5px;font-size:13px">
                           <input type="checkbox" name="keep_items" value="{{ it.id }}"
                                  {% if it.id not in (r.excluded or []) %}checked{% endif %}>
-                          <span>{{ it.master_code or it.item }}</span>
+                          <span>{% if it.master_code %}{{ it.master_code }}{% else %}{{ it.item|ut }}{% endif %}</span>
                         </label>
                         {% endfor %}
                       </div>
@@ -2481,7 +2481,7 @@
       <tbody>
       {% for r in quote_matrix.rows %}
         <tr>
-          <td><div style="font-weight:600">{{ r.item.item }}</div>
+          <td><div style="font-weight:600">{{ r.item.item|ut }}</div>
             <div class="qt-sub">{{ '%g'|format(r.item.qty or 0) }} {{ r.item.unit or '' }}</div></td>
           {% for c in r.cells %}{% set mq = quote_matrix.quotes[loop.index0] %}
           {% set awarded = c and r.item.quote_id and r.item.quote_id == mq.id %}
@@ -2542,7 +2542,7 @@
         <tbody>
         {% for l in deviation.coverage %}
           <tr>
-            <td>{{ l.item }}{% if l.coverage.by_name %}
+            <td>{{ l.item|ut }}{% if l.coverage.by_name %}
               <span class="muted" style="font-size:12px" data-i18n="proc.cov_byname">matched by name</span>{% endif %}</td>
             <td style="text-align:end;font-variant-numeric:tabular-nums">{{ '{:,.6g}'.format(l.coverage.qty) }}</td>
             <td style="text-align:end;font-variant-numeric:tabular-nums">{{ '{:,.6g}'.format(l.coverage.on_hand) }}{% if l.coverage.reserved %}
@@ -2575,7 +2575,7 @@
         <tbody>
         {% for l in deviation.off_plan %}
           <tr>
-            <td>{{ l.item }}</td>
+            <td>{{ l.item|ut }}</td>
             <td style="text-align:end;font-variant-numeric:tabular-nums">{% if show_commercial %}{{ '{:,.2f}'.format(l.unit_price) }}{% else %}—{% endif %}</td>
             <td style="text-align:end;font-variant-numeric:tabular-nums">{% if show_commercial %}{{ '{:,.2f}'.format(l.target) if l.target else '—' }}{% else %}—{% endif %}</td>
             <td style="text-align:end;font-variant-numeric:tabular-nums;color:{{ 'var(--crit)' if (l.pct_over or 0) > 15 else 'var(--warn)' }}">

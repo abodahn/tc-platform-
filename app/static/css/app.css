@@ -3035,8 +3035,14 @@ a.hl-st-x { display: inline-flex; align-items: center; min-height: 40px; padding
 
 /* Typed text shown in the reader's language (app/ut, js/ut.js) */
 .ut.is-pending{opacity:.55;transition:opacity .2s ease-out}
-.ut-tg{display:inline;margin-inline-start:6px;padding:0;border:0;background:none;color:var(--muted);
-  font:inherit;font-size:11.5px;font-weight:600;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
-.ut-tg:hover{color:var(--ink)}
-.ut-tg:focus-visible{outline:2px solid var(--tc-red);outline-offset:2px;border-radius:2px}
+.ut-tg{position:relative;z-index:1;display:inline-flex;align-items:center;gap:4px;vertical-align:middle;
+  margin-inline-start:6px;padding:1px 8px 1px 6px;border:1px solid var(--line);border-radius:999px;
+  background:var(--panel-2);color:var(--ink);font:inherit;font-size:11px;font-weight:600;line-height:1.5;
+  white-space:nowrap;cursor:pointer;transition:border-color .15s ease-out,background-color .15s ease-out}
+.ut-tg svg{width:13px;height:13px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;color:var(--tc-red)}
+.ut-tg.is-orig{background:transparent;border-style:dashed;color:var(--muted)}
+.ut-tg.is-orig svg{color:var(--muted)}
+.ut-tg::after{content:"";position:absolute;inset:-8px -4px}   /* a finger-sized target around a small chip */
+.ut-tg:hover{border-color:var(--muted)}
+.ut-tg:focus-visible{outline:2px solid var(--tc-red);outline-offset:2px}
 @media print{.ut-tg{display:none}}

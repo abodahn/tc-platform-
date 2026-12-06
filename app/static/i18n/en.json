@@ -1,4 +1,7 @@
 {
+  "ut.translated": "Translated",
+  "ut.show_original": "Translated — tap to show the original",
+  "ut.show_translation": "Original — tap to show the translation",
   "ut.original": "Original",
   "ut.translation": "Translation",
   "acc.action.back": "Back",

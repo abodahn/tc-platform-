@@ -216,7 +216,7 @@
             data-lv-group-buyer="{{ lvv(r.priced_by or '-', r.buyer_name or '—') }}"
             data-lv-amount="{{ '%.2f'|format(r.saving[v.method] if v.method else r.total) }}" data-lv-ccy="EGP">
           <td data-lv-primary><a href="{{ href }}" style="font-weight:600"><bdi>{{ r.pr_no }}</bdi></a>
-              <div class="muted clamp-2" style="font-size:12px">{{ r.title }}</div></td>
+              <div class="muted clamp-2" style="font-size:12px">{{ r.title|ut }}</div></td>
           <td data-lv-card>
             {% for m in v.methods if r.saving[m] > 0 %}
               <div style="font-size:12.5px"><span data-i18n="sav.m.{{ m }}">{{ ML[m] }}</span>

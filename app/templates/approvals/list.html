@@ -217,7 +217,7 @@
               {% endif %}
               {% if late.get(pr.id, {}).get('days') %}<span class="badge b-rejected nw"><span data-i18n="proc.delivery.overdue">Overdue</span> {{ late[pr.id].days }} <span data-i18n="proc.delivery.days">days</span></span>{% endif %}
             </div>
-            {% if pr.title %}<div class="pl-title" dir="auto">{{ pr.title }}</div>{% endif %}
+            {% if pr.title %}<div class="pl-title" dir="auto">{{ pr.title|ut }}</div>{% endif %}
             {{ items_line(items.get(pr.id)) }}
           </td>
           <td class="pl-req" data-lv-card><bdi>{{ pr.requester_name or pr.requester }}</bdi></td>

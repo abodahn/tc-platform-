@@ -25,7 +25,7 @@
     {% for d in ix.drawn_lines or [] %}
     <div class="imp-row">
       <div class="imp-row-main">
-        <b>{{ d.item }}</b>
+        <b>{{ d.item|ut }}</b>
         <span class="muted">{{ '%g'|format(d.qty or 0) }} {{ d.unit or '' }}</span>
         {% if d.agr %}<a class="tag" href="{{ url_for('approvals.agreement_detail', agr_id=d.agr.agreement_id) }}">{{ d.agr.ref }}</a>{% endif %}
         {% if ix.money_full and d.agr %}<span class="nw">{{ '{:,.2f}'.format(d.agr.unit_price or 0) }} {{ pr.currency }}</span>{% endif %}
@@ -45,7 +45,7 @@
     {% if not ix.can_record %}
     <div class="imp-row">
       <div class="imp-row-main">
-        <b>{{ it.item }}</b>
+        <b>{{ it.item|ut }}</b>
         {% for h in hits %}<span class="tag">{{ h.ref }}</span>{% endfor %}
         <span class="muted imp-small" data-i18n="proc.imports.agr_exists">An active agreement covers this item. Purchasing will price it from the agreement.</span>
       </div>
@@ -55,7 +55,7 @@
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="item_id" value="{{ item_id }}">
       <div class="imp-row-main">
-        <b>{{ it.item }}</b> <span class="muted">{{ '%g'|format(it.qty or 0) }} {{ it.unit or '' }}</span>
+        <b>{{ it.item|ut }}</b> <span class="muted">{{ '%g'|format(it.qty or 0) }} {{ it.unit or '' }}</span>
       </div>
       <label class="sr-only" for="imp-line-{{ item_id }}" data-i18n="proc.imports.pick_agr">Agreement</label>
       <select id="imp-line-{{ item_id }}" name="line_id" data-no-search>
@@ -231,7 +231,7 @@
           <tbody>
           {% for r in o.lines %}
             <tr>
-              <td>{{ r.item }}</td>
+              <td>{{ r.item|ut }}</td>
               <td class="num">{{ '%g'|format(r.qty) }} {{ r.unit or '' }}</td>
               <td class="num">{{ '{:,.2f}'.format(r.unit_egp) }}</td>
               <td class="num">{{ '{:,.2f}'.format(r.alloc_egp) }}</td>

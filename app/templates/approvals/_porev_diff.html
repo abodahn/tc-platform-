@@ -11,7 +11,7 @@
   <tbody>
   {% for d in ch.diff or [] %}
     <tr>
-      <td>{{ d.item }}</td>
+      <td>{{ d.item|ut }}</td>
       <td>{% if d.qty[0] != d.qty[1] %}<s>{{ '%g'|format(d.qty[0]) }}</s> <span class="porev-arr" aria-hidden="true">→</span> <b>{{ '%g'|format(d.qty[1]) }}</b>{% else %}{{ '%g'|format(d.qty[1]) }}{% endif %}</td>
       {% if pmoney %}<td>{% if d.unit_price[0] != d.unit_price[1] %}<s>{{ '{:,.2f}'.format(d.unit_price[0]) }}</s> <span class="porev-arr" aria-hidden="true">→</span> <b>{{ '{:,.2f}'.format(d.unit_price[1]) }}</b>{% else %}{{ '{:,.2f}'.format(d.unit_price[1]) }}{% endif %}</td>{% endif %}
     </tr>

@@ -56,7 +56,7 @@
               data-lv-group-unit="{{ lvv(r.unit or 'none', r.unit, '' if r.unit else 'lv.no_unit') }}"
               data-lv-group-month="{{ lvv(mon or 'none', mon or '—') }}">
             <td data-lv-primary>
-              <b>{{ r.item_text }}</b>
+              <b>{{ r.item_text|ut }}</b>
               <div class="muted" style="font-size:12px">
                 <span data-i18n="offc.who">Typed by</span> {{ r.who or '—' }}{% if r.unit %} · {{ r.unit }}{% endif %}
               </div>
