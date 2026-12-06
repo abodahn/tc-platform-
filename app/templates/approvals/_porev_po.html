@@ -68,7 +68,7 @@
         <tbody>
         {% for it in p.lines %}
           <tr>
-            <td>{{ it.item or it.description or '' }}{% if it.unit %} <span class="muted">({{ it.unit }})</span>{% endif %}</td>
+            <td>{{ (it.item or it.description or '')|ut }}{% if it.unit %} <span class="muted">({{ it.unit }})</span>{% endif %}</td>
             <td style="text-align:end;font-variant-numeric:tabular-nums">{{ '%g'|format(it.received_qty or 0) }}</td>
             <td><input type="number" name="qty_{{ it.id }}" min="{{ it.received_qty or 0 }}" step="any" inputmode="decimal"
                        value="{{ '%g'|format(it.qty or 0) }}" aria-label="{{ it.item or '' }}"></td>

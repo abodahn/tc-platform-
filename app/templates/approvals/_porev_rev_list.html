@@ -7,7 +7,7 @@
   {% for r in _rq %}
   <a class="row-line porev-row" href="{{ url_for('approvals.detail', pr_id=r.pr_id) }}#porev">
     <span><b>{{ r.po_no }} · Rev {{ r.rev_no }}</b> · {{ r.pr_no }}
-      <span class="muted">{{ r.title or '' }}</span></span>
+      <span class="muted">{{ (r.title or '')|ut }}</span></span>
     <span class="tag">{{ porev_stage(r._stage) }}</span>
   </a>
   {% endfor %}

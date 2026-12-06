@@ -13,7 +13,7 @@
     {% if waiting and waiting.kind == 'hold' %}<span class="badge b-pending" data-i18n="proc.waiting_hold">On hold</span>
     {% elif waiting and waiting.kind == 'nobody' %}<span class="pl-nobody" data-i18n="proc.waiting_nobody">No signer — admin must assign</span>{% endif %}
   </div>
-  <h2 id="lv-pv-h" class="lv-pv-title" dir="auto">{{ pr.title or pr.pr_no }}</h2>
+  <h2 id="lv-pv-h" class="lv-pv-title" dir="auto">{% if pr.title %}{{ pr.title|ut }}{% else %}{{ pr.pr_no }}{% endif %}</h2>
   {% if money %}<div class="lv-pv-total"><bdi dir="ltr">{{ '{:,.0f}'.format(pr.total or 0) }} {{ pr.currency or 'EGP' }}</bdi></div>{% endif %}
   <dl class="lv-pv-facts">
     <div><dt data-i18n="proc.requester">Requester</dt><dd><bdi>{{ pr.requester_name or pr.requester }}</bdi></dd></div>
@@ -42,7 +42,7 @@
   <h3 class="lv-pv-h"><span data-i18n="lv.pv.items">Items</span> <span class="muted">({{ items|length }})</span></h3>
   <ul class="lv-pv-items">
     {% for it in items[:12] %}
-    <li><bdi dir="auto">{{ it.item or it.description or '—' }}</bdi><span class="muted"><bdi dir="ltr">×{{ '{:,.3f}'.format(it.qty or 0).rstrip('0').rstrip('.') }}</bdi>{% if it.unit %} <bdi dir="auto">{{ it.unit }}</bdi>{% endif %}</span></li>
+    <li><bdi dir="auto">{% if it.item or it.description %}{{ (it.item or it.description)|ut }}{% else %}—{% endif %}</bdi><span class="muted"><bdi dir="ltr">×{{ '{:,.3f}'.format(it.qty or 0).rstrip('0').rstrip('.') }}</bdi>{% if it.unit %} <bdi dir="auto">{{ it.unit }}</bdi>{% endif %}</span></li>
     {% endfor %}
     {% if items|length > 12 %}<li class="muted"><bdi dir="ltr">+{{ items|length - 12 }}</bdi> <span data-i18n="proc.items_more">more</span></li>{% endif %}
   </ul>

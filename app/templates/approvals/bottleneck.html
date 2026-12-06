@@ -253,7 +253,7 @@
             data-lv-group-dept="{{ lvv(r.dept, r.dept, '' if r.dept else 'lv.no_dept') }}">
           <td data-lv-primary><a href="{{ href }}" style="font-weight:600"><bdi>{{ r.pr_no }}</bdi></a>
             {% if r.held %}<span class="badge b-warning" data-i18n="bn.held">on hold</span>{% endif %}
-            <div class="muted clamp-2" style="font-size:12px">{{ r.title }}</div></td>
+            <div class="muted clamp-2" style="font-size:12px">{{ r.title|ut }}</div></td>
           <td data-lv-card>{{ r.dept or '—' }}</td>
           <td class="bn-num" data-lv-card><b>{{ fmt(r.hours) }}</b></td>
           <td class="bn-num">{{ r.waits }}</td>

@@ -79,7 +79,7 @@
         {% for pr in recent %}
           <tr onclick="location.href='{{ url_for('approvals.detail', pr_id=pr.id) }}'" style="cursor:pointer">
             <td><a class="pl-link q-link" href="{{ url_for('approvals.detail', pr_id=pr.id) }}"><span class="q-no">{{ pr.pr_no }}</span>
-                <span class="q-title">{{ pr.title }}</span></a>
+                <span class="q-title">{{ pr.title|ut }}</span></a>
                 {{ items_line(items.get(pr.id)) }}</td>
             <td><span class="badge b-{{ pr.status }}"{% if proc_i18n_has('proc.status.' ~ pr.status) %} data-i18n="proc.status.{{ pr.status }}"{% endif %}>{{ pr.status|replace('_',' ')|title }}</span></td>
             <td style="font-variant-numeric:tabular-nums">{% if (pr.pricing_status or 'priced') != 'priced' %}<span class="muted q-np" data-i18n="proc.q.unpriced">Not priced yet</span>{% elif money.get(pr.id) %}{{ '{:,.0f}'.format(pr.total or 0) }} {{ pr.currency }}{% else %}—{% endif %}</td>

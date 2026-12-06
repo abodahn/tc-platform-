@@ -111,7 +111,7 @@
             data-lv-group-signers="{{ lvv(r.signers.role_names or 'none', r.signers.role_names or 'No signer', '' if r.signers.role_names else 'lv.qf.nosigner') }}"
             {%- if money.get(r.pr_id) %} data-lv-amount="{{ '%.2f'|format(r.value_egp or 0) }}" data-lv-ccy="EGP"{% endif %}>
           <td data-lv-primary><div style="font-weight:600">{{ r.pr_no }}</div>
-              <div class="muted" style="font-size:12px">{{ r.title }}</div></td>
+              <div class="muted" style="font-size:12px">{{ r.title|ut }}</div></td>
           <td data-lv-card>{{ r.department or '—' }}</td>
           {#- value_egp is the EGP equivalent, so it is labelled EGP (it used to print the request's own currency). -#}
           <td style="font-variant-numeric:tabular-nums" data-lv-card>{% if money.get(r.pr_id) %}<bdi dir="ltr">{{ '{:,.0f}'.format(r.value_egp or 0) }} EGP</bdi>{% else %}—{% endif %}</td>

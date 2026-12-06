@@ -53,7 +53,7 @@
               {#- The request's name IS the link (owner 2026-12-02: no Review button
                   to hunt for); on a phone it covers the whole row. -#}
               <a class="pl-link q-link" href="{{ href }}"><span class="q-no">{{ pr.pr_no }}</span>
-                <span class="q-title">{{ pr.title }}</span></a>
+                <span class="q-title">{{ pr.title|ut }}</span></a>
               {% if prio != 'normal' %}<span class="badge b-{{ 'rejected' if prio == 'top_urgent' else 'pending' }}"
                     data-i18n="proc.prio_{{ 'top' if prio == 'top_urgent' else 'urgent' }}">{{ '🔴 Top urgent' if prio == 'top_urgent' else '🟠 Urgent' }}</span>{% endif %}
               {{ items_line(items.get(pr.id)) }}</td>

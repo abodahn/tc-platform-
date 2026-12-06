@@ -52,7 +52,7 @@
             data-lv-group-month="{{ lvv((r.promised_date or '')[:7] or 'none', (r.promised_date or '')[:7] or 'No date', '' if r.promised_date else 'proc.delivery.no_date_short') }}">
           <td data-lv-primary><a href="{{ href }}" style="font-weight:600">{{ r.pr_no }}</a>
             <span class="muted nw" style="font-variant-numeric:tabular-nums">{{ r.po_no }}</span>
-            <div class="muted" style="font-size:12px;overflow-wrap:anywhere">{{ r.title or '' }}</div></td>
+            <div class="muted" style="font-size:12px;overflow-wrap:anywhere">{{ (r.title or '')|ut }}</div></td>
           <td data-lv-card>{{ vend or '—' }}</td>
           <td class="nw" data-lv-card>{{ r.promised_date or '—' }}</td>
           <td data-lv-card>
