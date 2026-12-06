@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """Item control rung: maintenance / chemicals & stones / sewing & cutting requests
-are signed by that department's assigned item controller after the store.
+are signed by that department's assigned item controller after the Procurement
+Manager and before the Plant Director (owner, 2026-12-06).
     python -m app.approvals.tests_itemctl
 
 Proves:
-  * the rung sits after Warehouse and before Warehouse Manager, carrying the
+  * the rung sits after Purchasing and before the Factory Manager, carrying the
     assigned person, for each of the three groups and their name variants;
     other departments never get it;
   * only the assigned person signs it (store, warehouse manager, buyer, proc
@@ -16,6 +17,7 @@ Proves:
   * no controller / disabled controller / requester == controller -> the rung
     is left off with an audit note the request page shows;
   * one person cannot sign both Item control and Warehouse Manager;
+    (tests_itemctl_order: the order and the one-time re-order of open requests)
   * a request already in the ladder gets the rung when the group is assigned
     (backfill; the CHM / backfill rules are in tests_itemctl_chm); re-pricing
     keeps the rung in place; reassigning moves the waiting rungs to the new person;
@@ -120,6 +122,28 @@ with app.app_context():
         return [r["detail"] for r in conn.execute(
             "SELECT detail FROM pr_events WHERE pr_id=? AND action=?", (pid, action)).fetchall()]
 
+    META = {"vendor": "Vendor A", "currency": "EGP", "tax_rate": 0, "payment_condition": "Net 30"}
+
+    def to_ic(pid, wm=None):
+        """Sign up to the Item control rung: store, Warehouse Manager, priced + Purchasing."""
+        svc.act_on_step(pid, store, "approve")
+        svc.act_on_step(pid, wm or whm, "approve")
+        return buy(pid)
+
+    def buy(pid):
+        """Price the request and sign Purchasing (with the quotes the RFQ rule wants)."""
+        svc.price_pr(pid, {r["id"]: 10 for r in conn.execute(
+            "SELECT id FROM pr_items WHERE pr_id=?", (pid,)).fetchall()}, META, buyer)
+        for n in ("A", "B"):
+            svc.add_quote(pid, {"payment_terms": "30 days", "vendor": "Quote " + n, "amount": 40},
+                          buyer, filename="q.pdf", content_type="application/pdf",
+                          content_b64="JVBERi0xLjQK")
+        return svc.act_on_step(pid, buyer, "approve")
+
+    def around_ic(stg):
+        i = stg.index("item_control")
+        return stg[i - 1:i + 2]
+
     def client(u):
         cli = app.test_client()
         with cli.session_transaction() as s:
@@ -132,9 +156,9 @@ with app.app_context():
        and not any(r["username"] for r in IC.rows(conn)))
     ok("pr_steps has the assignee column",
        "assignee" in [c[0] for c in conn.execute("SELECT * FROM pr_steps WHERE 1=0").description])
-    ok("rung sits between warehouse and warehouse_manager in LADDER_RANK",
-       C.LADDER_RANK.index("warehouse") < C.LADDER_RANK.index("item_control")
-       < C.LADDER_RANK.index("warehouse_manager") and C.DOAM_LEVEL["item_control"] == "L4")
+    ok("rung sits between purchasing and factory_manager in LADDER_RANK",
+       C.LADDER_RANK.index("purchasing") < C.LADDER_RANK.index("item_control")
+       < C.LADDER_RANK.index("factory_manager") and C.DOAM_LEVEL["item_control"] == "L4")
     ok("Chemicals & Stones is in the department picker",
        "Chemicals & Stones" in svc.list_departments())
     for u, code in ((req, 403), (store, 403), (ctl_m, 403)):
@@ -195,15 +219,15 @@ with app.app_context():
     print("\n--- maintenance request: the rung, its signer and the refusals ----------")
     pm = raise_pr(req, "General Maintenance", "pump")
     st = steps(pm)
-    ok("ladder: warehouse, item_control, warehouse_manager, ...",
-       [s["stage"] for s in st][:3] == ["warehouse", "item_control", "warehouse_manager"])
+    ok("ladder: ..., purchasing, item_control, factory_manager, ...",
+       around_ic([s["stage"] for s in st]) == ["purchasing", "item_control", "factory_manager"])
     ic_step = next(s for s in st if s["stage"] == "item_control")
     ok("item_control rung carries ic.ctl_m and is a Review",
        ic_step["assignee"] == "ic.ctl_m" and ic_step["action_type"] == "review")
     ok("store cannot sign it early: the store signs first", current(pm)["stage"] == "warehouse")
     ok("the controller is not offered the store rung",
        svc.act_on_step(pm, ctl_m, "approve") == (False, "forbidden"))
-    ok("store signs warehouse", svc.act_on_step(pm, store, "approve") == (True, "advanced"))
+    ok("store, Warehouse Manager and Purchasing sign first", to_ic(pm) == (True, "advanced"))
     ok("now at item_control", current(pm)["stage"] == "item_control")
     ok("controller is told 'New request to sign'", conn.execute(
         "SELECT 1 FROM notifications WHERE target_user='ic.ctl_m' AND title='New request to sign' "
@@ -232,16 +256,15 @@ with app.app_context():
     r = cm.post("/procurement/pr/%d/approve" % pm, data={"_csrf": "tok", "comment": "ok"})
     ok("controller signs through the page without proc_approve (302)", r.status_code == 302)
     ic_step = next(s for s in steps(pm) if s["stage"] == "item_control")
-    ok("...signed by ic.ctl_m, now at warehouse_manager",
+    ok("...signed by ic.ctl_m, now at factory_manager",
        ic_step["status"] == "approved" and ic_step["approver_user"] == "ic.ctl_m"
-       and current(pm)["stage"] == "warehouse_manager")
+       and current(pm)["stage"] == "factory_manager")
     ok("controller still opens the request they signed",
        cm.get("/procurement/pr/%d" % pm).status_code == 200)
-    ok("controller cannot sign the warehouse_manager rung",
+    ok("controller cannot sign the factory_manager rung",
        svc.act_on_step(pm, ctl_m, "approve") == (False, "forbidden"))
     r = cm.post("/procurement/pr/%d/approve" % pm, data={"_csrf": "tok"})
     ok("...nor through the page (no proc_approve granted for it: 403)", r.status_code == 403)
-    ok("store/warehouse manager continue", svc.act_on_step(pm, whm, "approve") == (True, "advanced"))
 
     print("\n--- re-pricing keeps the rung in place ---------------------------------")
     pp = raise_pr(req, "Maintenance", "price")
@@ -250,9 +273,9 @@ with app.app_context():
     good, msg = svc.price_pr(pp, {line: 900000}, meta, buyer)
     ok("priced at the store rung (%s)" % msg, good)
     s2 = stages(pp)
-    ok("item_control still once, right after warehouse",
-       s2.count("item_control") == 1 and s2.index("item_control") == s2.index("warehouse") + 1
-       and s2.index("item_control") < s2.index("warehouse_manager"))
+    ok("item_control still once, right after purchasing",
+       s2.count("item_control") == 1 and s2.index("item_control") == s2.index("purchasing") + 1
+       and s2.index("item_control") < s2.index("factory_manager"))
 
     print("\n--- the controller sees the prices (owner 2026-12-02) -------------------")
     # Signed by assignment, without proc_approve: money_view used to show them none.
@@ -272,7 +295,7 @@ with app.app_context():
     pc = raise_pr(req, "Chemical and Stones", "dye")
     ok("chemicals request gets ic.ctl_c", next(s for s in steps(pc) if s["stage"] == "item_control")
        ["assignee"] == "ic.ctl_c")
-    svc.act_on_step(pc, store, "approve")
+    to_ic(pc)
     cc = client(ctl_c)
     ok("controller without proc_view opens the request (200)",
        cc.get("/procurement/pr/%d" % pc).status_code == 200)
@@ -316,14 +339,14 @@ with app.app_context():
     IC.save("sewing_cutting", "ic.whm2", "", True, padmin)
     pd = raise_pr(req, "Cutting", "dual")
     svc.act_on_step(pd, store, "approve")
-    ok("warehouse manager as controller signs item_control",
-       svc.act_on_step(pd, whm2, "approve") == (True, "advanced"))
-    ok("...and is refused the warehouse_manager rung (dual_role)",
+    ok("warehouse manager as controller is kept off the warehouse_manager rung (dual_role)",
        svc.act_on_step(pd, whm2, "approve") == (False, "dual_role"))
     ok("the other warehouse manager signs it", svc.act_on_step(pd, whm, "approve") == (True, "advanced"))
+    buy(pd)
+    ok("...then signs item_control", svc.act_on_step(pd, whm2, "approve") == (True, "advanced"))
 
     pg = raise_pr(req, "General Maintenance", "deleg")
-    svc.act_on_step(pg, store, "approve")
+    to_ic(pg)
     ok("before a delegation the delegate is refused",
        svc.act_on_step(pg, deleg, "approve") == (False, "forbidden"))
     ok("delegation from the controller saved",
@@ -331,7 +354,7 @@ with app.app_context():
     ok("the controller's delegate signs item_control",
        svc.act_on_step(pg, deleg, "approve") == (True, "advanced"))
     pq = raise_pr(req, "General Maintenance", "dq")
-    svc.act_on_step(pq, store, "approve")
+    to_ic(pq)
     ok("delegators() is one lookup naming the controller", IC.delegators("ic.deleg") == {"ic.ctl_m"})
     ok("the delegate's queue (prefetched delegations) lists it",
        pq in [p["id"] for p in svc.my_queue(deleg)]
@@ -342,14 +365,14 @@ with app.app_context():
     svc.act_on_step(pq, deleg, "approve")
 
     pa = raise_pr(req, "General Maintenance", "root")
-    svc.act_on_step(pa, store, "approve")
+    to_ic(pa)
     ok("super admin signs item_control in place",
        svc.act_on_step(pa, root, "approve") == (True, "advanced"))
     ok("...recorded in place of the controller", "Test ic.ctl_m" in (next(
         s for s in steps(pa) if s["stage"] == "item_control")["in_place_of"] or ""))
 
     pr_ = raise_pr(req, "General Maintenance", "move")
-    svc.act_on_step(pr_, store, "approve")
+    to_ic(pr_)
     ok("reassigning the group", IC.save("general_maintenance", "ic.ctl_x", "Mech. Workshop",
                                         True, padmin) == (True, "saved"))
     ok("...moves the waiting rung to the new person", next(
@@ -361,12 +384,12 @@ with app.app_context():
         ("/procurement/pr/%d?sign=1" % pr_,)).fetchone() is not None
        and svc.act_on_step(pr_, ctl_x, "approve") == (True, "advanced"))
     ok("...the old one no longer can (new request)", (lambda p: (
-        svc.act_on_step(p, store, "approve"),
+        to_ic(p),
         svc.act_on_step(p, ctl_m, "approve"))[1] == (False, "forbidden"))(
         raise_pr(req, "General Maintenance", "after")))
     ok("workflow page shows the rung for a controlled department",
-       [s["stage"] for s in svc.workflow_view("General Maintenance")["stages"]][:3]
-       == ["warehouse", "item_control", "warehouse_manager"])
+       around_ic([s["stage"] for s in svc.workflow_view("General Maintenance")["stages"]])
+       == ["purchasing", "item_control", "factory_manager"])
     ok("stage label in all three languages", svc.labels("ar")["stage"]["item_control"] == "مراقبة الأصناف"
        and svc.labels("tr")["stage"]["item_control"] == "Malzeme Kontrolü"
        and C.stage_label("item_control") == "Item control")
@@ -389,12 +412,14 @@ with app.app_context():
        "warehouse_manager" not in stages(p_prod))
     ok("...General Maintenance = the same ladder + item_control (no stuck rung)",
        stages(p_gm) == IC.insert_stage(stages(p_prod)))
-    ok("factory manager signs warehouse, controller signs item_control",
-       svc.act_on_step(p_gm, fm, "approve") == (True, "advanced")
+    ok("factory manager signs warehouse", svc.act_on_step(p_gm, fm, "approve") == (True, "advanced"))
+    ok("...Purchasing signs, then the controller signs item_control",
+       buy(p_gm) == (True, "advanced")
        and svc.act_on_step(p_gm, ctl_x, "approve") == (True, "advanced"))
-    ok("...and the next rung is not one the factory manager is refused",
-       current(p_gm)["stage"] != "warehouse_manager"
-       and svc.act_on_step(p_gm, fm, "approve")[1] != "dual_role")
+    # Item control now sits after Purchasing, so the next rung is the Plant
+    # Director's, exactly as on the same request without Item control.
+    ok("...and the next rung is the factory manager's, not an absorbed warehouse_manager",
+       current(p_gm)["stage"] == "factory_manager" and "warehouse_manager" not in stages(p_gm))
 
     # (submit) the controller is the only signer of the store rung -> skipped
     IC.save("general_maintenance", "ic.sole", "Mech. Workshop", True, padmin)
@@ -409,7 +434,7 @@ with app.app_context():
 
     # waiting rungs block unassign / switch-off; reassignment skips a past signer
     pw = raise_pr(req, "General Maintenance", "wait")
-    svc.act_on_step(pw, store, "approve")
+    to_ic(pw)
     ok("unassigning with a rung waiting is refused",
        IC.save("general_maintenance", "", "Mech. Workshop", True, padmin) == (False, "pending_waiting"))
     ok("switching off with a rung waiting is refused",
@@ -440,7 +465,7 @@ with app.app_context():
     # disabled controller: the admin alert points at the settings page
     pz = raise_pr(req, "General Maintenance", "disabled")
     active(("ic.ctl_x",), False)
-    svc.act_on_step(pz, store, "approve")
+    to_ic(pz)
     pz_no = conn.execute("SELECT pr_no FROM pr_requests WHERE id=?", (pz,)).fetchone()[0]
     al = conn.execute("SELECT * FROM notifications WHERE target_user='ic.padmin' AND "
                       "link='/procurement/item-control' AND message LIKE ?",

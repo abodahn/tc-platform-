@@ -3827,6 +3827,30 @@ def change_requester(pr_id):
     return redirect(url_for("approvals.detail", pr_id=pr_id))
 
 
+_REOPEN_ERRORS = {
+    "reason_required": "Write why the request is being reopened.",
+    "not_rejected": "Only a rejected request can be reopened.",
+    "retired": "This request was retired from the register.",
+    "no_rejected_step": "The step that rejected this request cannot be found, so it cannot be reopened.",
+    "changed_since_reject": "This request was changed after it was rejected, so it cannot be reopened. The requester can resubmit it.",
+    "agreement_lines": "This request draws on a framework agreement whose ceiling was released when it was rejected, so it cannot be reopened. The requester can resubmit it.",
+    "not_found": "Request not found.",
+}
+
+
+@bp.route("/pr/<int:pr_id>/reopen", methods=["POST"])
+@login_required
+def reopen_rejected(pr_id):
+    if (_u() or {}).get("role") != "super_admin":
+        abort(403)
+    ok, msg = svc.reopen_rejected(pr_id, request.form.get("reason", ""), _u(), ip=_ip())
+    if ok:
+        flash("Request reopened. The step that rejected it signs again.", "success")
+    else:
+        flash(_REOPEN_ERRORS.get(msg, "Request not found."), "error")
+    return redirect(url_for("approvals.detail", pr_id=pr_id))
+
+
 # Vendor approval / supplier documents / request comments (registers on bp).
 from app.routes import approvals_vendors as _approvals_vendors  # noqa: E402,F401
 from app.routes import approvals_delivery  # noqa: E402,F401  (delivery follow-up routes on bp)

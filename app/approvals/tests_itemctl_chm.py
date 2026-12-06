@@ -5,14 +5,15 @@
 Proves:
   * the CHM token rule (catalogue code or item text; not inside a letter run);
   * a request from any department with a CHM line is signed by the Chemicals &
-    Stones controller after the store and before the Warehouse Manager;
+    Stones controller after Purchasing and before the Plant Director (2026-12-06;
+    "the manager" below is the Plant Director, factory_manager);
   * a General Maintenance request with a CHM line carries TWO Item control rungs,
     department first, each signable only by its own assignee (or their delegate),
     and moves through both; the same person for both groups -> one rung; the
     requester who is the chemicals controller -> that rung skipped with a note;
   * backfill() on open requests: waiting at the store (added ahead), waiting AT
-    the Warehouse Manager (added at the current seq, request now waits at Item
-    control, the manager's prompt cleared), past the Warehouse Manager (added AT
+    the Plant Director (added at the current seq, request now waits at Item
+    control, the manager's prompt cleared), past the Plant Director (added AT
     the current rung: it waits for the controller, then carries on; two late rungs
     go department first; one on hold there is left until the hold is lifted; the
     controller's delegate is told; its signature past Purchasing survives a
@@ -87,6 +88,9 @@ with app.app_context():
     ctl_gm = mk("t.ctl", "maintenance_manager")
     ctl_ch = mk("t.chm", "storekeeper")          # can sign a store rung (the "signed" case)
     deleg = mk("t.deleg", "normal_user", '["proc_approve"]')
+    fm = mk("t.fm", "factory_manager")
+    from app.approvals import constants as C
+    mk("t.fc", sorted(C.STAGE_ROLES["control"])[0])   # signs the rung after the Plant Director
 
     conn.execute("INSERT INTO proc_items (code, name, unit, category_code, category_name, active) "
                  "VALUES ('00-CHM-0001','Caustic soda','Kg','CHM','Chemicals',1)")
@@ -145,6 +149,32 @@ with app.app_context():
     def sign(pid, u):
         return svc.act_on_step(pid, u, "approve")
 
+    meta = {"vendor": "Vendor A", "currency": "EGP", "tax_rate": 0, "payment_condition": "Net 30"}
+
+    def buy(pid):
+        """Price low, add the quotes the RFQ rule wants, Purchasing signs."""
+        svc.price_pr(pid, {r["id"]: 10 for r in conn.execute(
+            "SELECT id FROM pr_items WHERE pr_id=?", (pid,)).fetchall()}, meta, buyer)
+        for n in ("A", "B"):
+            svc.add_quote(pid, {"payment_terms": "30 days", "vendor": "Quote " + n, "amount": 40},
+                          buyer, filename="q.pdf", content_type="application/pdf",
+                          content_b64="JVBERi0xLjQK")
+        return sign(pid, buyer)
+
+    def to_fm(pid):
+        """Store, Warehouse Manager and Purchasing sign: up to Item control / the Plant Director."""
+        sign(pid, store)
+        sign(pid, whm)
+        return buy(pid)
+
+    def around(pid, n=1):
+        st = stages(pid)
+        i = st.index("item_control")
+        return st[i - 1:i + n + 1]
+
+    def user(un):
+        return dict(conn.execute("SELECT * FROM users WHERE username=?", (un,)).fetchone())
+
     print("\n--- the CHM token rule -------------------------------------------------")
     for text, want in (("00-CHM-0001", True), ("CHM-12", True), ("CHM 5", True), ("chm", True),
                        ("00-chm-7", True), ("CHM5", True), ("(CHM)", True), ("ACHME", False),
@@ -154,11 +184,11 @@ with app.app_context():
 
     print("\n--- open requests raised before anyone is assigned ----------------------")
     b1 = raise_pr(req, "Production", title="b1-at-store")
-    b2 = raise_pr(req, "Production", title="b2-at-whm")
-    sign(b2, store)
-    b3 = raise_pr(req, "Production", title="b3-past-whm")
-    sign(b3, store)
-    sign(b3, whm)
+    b2 = raise_pr(req, "Production", title="b2-at-fm")
+    to_fm(b2)
+    b3 = raise_pr(req, "Production", title="b3-past-fm")
+    to_fm(b3)
+    sign(b3, fm)
     b4 = raise_pr(req, "Production", title="b4-draft", submit=False)
     b5 = raise_pr(req, "Production", title="b5-approved")
     conn.execute("UPDATE pr_requests SET status='approved' WHERE id=?", (b5,))
@@ -166,8 +196,8 @@ with app.app_context():
     b6 = raise_pr(req, "Production", title="b6-ctl-signed")
     ok("the chemicals controller signs b6's store rung", sign(b6, ctl_ch) == (True, "advanced"))
     b9 = raise_pr(ctl_ch, "Production", title="b9-own")
-    b8 = raise_pr(req, "General Maintenance", chm=False, title="b8-gm-at-whm")
-    sign(b8, store)
+    b8 = raise_pr(req, "General Maintenance", chm=False, title="b8-gm-at-fm")
+    to_fm(b8)
     b10 = raise_pr(req, "General Maintenance", title="b10-gm-chm")
     bft = raise_pr(req, "Production", chm=False, free_text="Acid 00-CHM-0007", title="bft")
     plain = raise_pr(req, "Production", chm=False, title="plain")
@@ -176,13 +206,13 @@ with app.app_context():
     ok("has_chm_items: no CHM line", not IC.has_chm_items(conn, plain))
     ok("nothing assigned: no item_control rung anywhere",
        not any("item_control" in stages(p) for p in (b1, b2, b3, b6, b8, b10)))
-    ok("b2 waits at warehouse_manager, its managers were told",
-       current(b2)["stage"] == "warehouse_manager" and unread("t.whm", b2) >= 1)
+    ok("b2 waits at factory_manager, its manager was told",
+       current(b2)["stage"] == "factory_manager" and unread("t.fm", b2) >= 1)
     before = {p: stages(p) for p in (b1, b2, b3, b4, b5, b6, b9, plain)}
     b3_wait, approved = current(b3), b5
-    b3_whm = next(s for s in steps(b3) if s["stage"] == "warehouse_manager")
+    b3_whm = next(s for s in steps(b3) if s["stage"] == "factory_manager")
     ok("b3 is past the manager, waiting at %s" % b3_wait["stage"],
-       b3_whm["status"] == "approved" and b3_wait["stage"] not in ("warehouse_manager",
+       b3_whm["status"] == "approved" and b3_wait["stage"] not in ("factory_manager",
                                                                     "item_control"))
     b3_signers = svc._step_signers(conn, dict(conn.execute(
         "SELECT * FROM pr_requests WHERE id=?", (b3,)).fetchone()), b3_wait)
@@ -193,7 +223,7 @@ with app.app_context():
     conn.execute("UPDATE proc_item_control SET username='t.chm' WHERE group_key='chemicals_stones'")
     conn.commit()
     dry = {r["pr_id"]: r for r in IC.run_backfill("chemicals_stones", padmin, dry_run=True)}
-    ok("dry run: b1, b2, b3 (past WHM), bft, b10 would get it",
+    ok("dry run: b1, b2, b3 (past the manager), bft, b10 would get it",
        {p for p, r in dry.items() if r["result"] == "would_add"} == {b1, b2, b3, bft, b10}
        and dry[b3]["current"])
     ok("dry run: b6 signed, b9 requester",
@@ -233,8 +263,8 @@ with app.app_context():
 
     print("\n--- backfill: what it did -------------------------------------------------")
     st = stages(b1)
-    ok("b1 (at the store): warehouse, item_control, warehouse_manager",
-       st[:3] == ["warehouse", "item_control", "warehouse_manager"]
+    ok("b1 (at the store): purchasing, item_control, factory_manager",
+       around(b1) == ["purchasing", "item_control", "factory_manager"]
        and current(b1)["stage"] == "warehouse")
     ok("...the rung carries the chemicals controller and group, is a Review",
        ics(b1) == [("t.chm", "chemicals_stones", "pending")]
@@ -243,19 +273,19 @@ with app.app_context():
                                           for d in events(b1, "item_control_added")))
     ok("...the controller is not told yet (not their turn)", ic_told("t.chm", b1) == 0)
     cur = current(b2)
-    ok("b2 (AT the Warehouse Manager): now waits at item_control, same seq",
+    ok("b2 (AT the Plant Director): now waits at item_control, same seq",
        cur["stage"] == "item_control" and cur["assignee"] == "t.chm"
-       and stages(b2)[:3] == ["warehouse", "item_control", "warehouse_manager"])
-    whm_step = next(s for s in steps(b2) if s["stage"] == "warehouse_manager")
+       and around(b2) == ["purchasing", "item_control", "factory_manager"])
+    whm_step = next(s for s in steps(b2) if s["stage"] == "factory_manager")
     ok("...the manager's rung moved one seq on, clock reset",
        whm_step["seq"] == cur["seq"] + 1 and whm_step["activated_at"] is None)
-    ok("...the manager's 'needs your signature' prompt is cleared", unread("t.whm", b2) == 0)
+    ok("...the manager's 'needs your signature' prompt is cleared", unread("t.fm", b2) == 0)
     ok("...the controller is told", unread("t.chm", b2) == 1)
     ok("...it is in the controller's queue, not the manager's",
-       b2 in [p["id"] for p in svc.my_queue(ctl_ch)] and b2 not in [p["id"] for p in svc.my_queue(whm)])
-    ok("...the manager cannot sign it now", sign(b2, whm) == (False, "forbidden"))
+       b2 in [p["id"] for p in svc.my_queue(ctl_ch)] and b2 not in [p["id"] for p in svc.my_queue(fm)])
+    ok("...the manager cannot sign it now", sign(b2, fm) == (False, "forbidden"))
     ok("...the controller signs, then the manager", sign(b2, ctl_ch) == (True, "advanced")
-       and current(b2)["stage"] == "warehouse_manager" and sign(b2, whm) == (True, "advanced"))
+       and current(b2)["stage"] == "factory_manager" and sign(b2, fm) == (True, "advanced"))
     cur = current(b3)
     ok("b3 (past the manager): now waits at item_control, at the same seq",
        cur["stage"] == "item_control" and cur["assignee"] == "t.chm"
@@ -268,10 +298,11 @@ with app.app_context():
        next(s for s in steps(b3) if s["id"] == b3_whm["id"]) == b3_whm)
     ok("...the waiting rung's prompts are cleared, the controller told",
        all(unread(u, b3) == 0 for u in b3_signers) and unread("t.chm", b3) == 1)
-    ok("...audited: added after the Warehouse Manager had already signed", any(
-        "after the Warehouse Manager had already signed" in d and "before the request continues"
+    ok("...audited: added after the Plant Director had already signed", any(
+        "after the Plant Director had already signed" in d and "before the request continues"
         in d for d in events(b3, "item_control_added")))
-    ok("...the waiting rung's signer cannot sign it now", sign(b3, buyer) == (False, "forbidden"))
+    ok("...the waiting rung's signer cannot sign it now",
+       sign(b3, user(sorted(b3_signers)[0])) == (False, "forbidden"))
     ok("...the controller signs: back to the rung that was waiting",
        sign(b3, ctl_ch) == (True, "advanced") and current(b3)["id"] == b3_wait["id"]
        and all(unread(u, b3) >= 1 for u in b3_signers))
@@ -285,13 +316,12 @@ with app.app_context():
 
     print("\n--- re-price after backfill -------------------------------------------------")
     line = conn.execute("SELECT id FROM pr_items WHERE pr_id=? ORDER BY id", (b1,)).fetchall()
-    meta = {"vendor": "Vendor A", "currency": "EGP", "tax_rate": 0, "payment_condition": "Net 30"}
     good, msg = svc.price_pr(b1, {line[0]["id"]: 900000, line[1]["id"]: 10}, meta, buyer)
     s1 = stages(b1)
     ok("priced at the store rung (%s)" % msg, good)
-    ok("...still one item_control rung, after warehouse and before warehouse_manager",
-       s1.count("item_control") == 1 and s1.index("warehouse") < s1.index("item_control")
-       < s1.index("warehouse_manager") and ics(b1) == [("t.chm", "chemicals_stones", "pending")])
+    ok("...still one item_control rung, after purchasing and before factory_manager",
+       s1.count("item_control") == 1 and s1.index("purchasing") < s1.index("item_control")
+       < s1.index("factory_manager") and ics(b1) == [("t.chm", "chemicals_stones", "pending")])
 
     print("\n--- save() runs it: the department rung goes first ---------------------")
     ok("b10 has only the chemicals rung so far", ics(b10) == [("t.chm", "chemicals_stones", "pending")])
@@ -301,14 +331,14 @@ with app.app_context():
        == (True, "saved"))
     ok("b8 (GM, at the manager) now waits at the GM controller",
        current(b8)["stage"] == "item_control" and current(b8)["assignee"] == "t.ctl"
-       and unread("t.ctl", b8) == 1 and unread("t.whm", b8) == 0)
+       and unread("t.ctl", b8) == 1 and unread("t.fm", b8) == 0)
     ok("...and its page no longer says the step was skipped", "proc.itemctl.skip.unassigned"
        not in client(root).get("/procurement/pr/%d" % b8).get_data(as_text=True))
     ok("b10: department rung placed BEFORE the chemicals rung",
        ics(b10) == [("t.ctl", "general_maintenance", "pending"),
                     ("t.chm", "chemicals_stones", "pending")]
-       and stages(b10)[:4] == ["warehouse", "item_control", "item_control", "warehouse_manager"])
-    sign(b10, store)
+       and around(b10, 2) == ["purchasing", "item_control", "item_control", "factory_manager"])
+    to_fm(b10)
     ok("b10: the chemicals controller cannot sign the GM rung",
        sign(b10, ctl_ch) == (False, "forbidden"))
     ok("...the GM controller signs it", sign(b10, ctl_gm) == (True, "advanced"))
@@ -316,25 +346,25 @@ with app.app_context():
     ok("delegation from the chemicals controller",
        svc.add_delegation("t.chm", "t.deleg", None, None, "leave", user=padmin)[0])
     ok("...the delegate signs the chemicals rung", sign(b10, deleg) == (True, "advanced")
-       and current(b10)["stage"] == "warehouse_manager")
+       and current(b10)["stage"] == "factory_manager")
     conn.execute("UPDATE proc_delegations SET is_active=0 WHERE from_user='t.chm'")  # back from leave
     conn.commit()
 
     print("\n--- new submissions ------------------------------------------------------")
     c = raise_pr(req, "Production", title="c-new")
-    ok("Production request with a CHM line: chemicals rung before warehouse_manager",
-       stages(c)[:3] == ["warehouse", "item_control", "warehouse_manager"]
+    ok("Production request with a CHM line: chemicals rung after purchasing, before factory_manager",
+       around(c) == ["purchasing", "item_control", "factory_manager"]
        and ics(c) == [("t.chm", "chemicals_stones", "pending")])
     ok("a request without CHM in an uncontrolled department: no rung",
        "item_control" not in stages(raise_pr(req, "Production", chm=False, title="c-plain")))
     d = raise_pr(req, "General Maintenance", title="d-two")
     ok("GM request with a CHM line: TWO rungs, GM first",
-       stages(d)[:4] == ["warehouse", "item_control", "item_control", "warehouse_manager"]
+       around(d, 2) == ["purchasing", "item_control", "item_control", "factory_manager"]
        and ics(d) == [("t.ctl", "general_maintenance", "pending"),
                       ("t.chm", "chemicals_stones", "pending")])
     ok("...distinct seqs, both Reviews", len({s["seq"] for s in steps(d)}) == len(steps(d))
        and all(s["action_type"] == "review" for s in steps(d) if s["stage"] == "item_control"))
-    ok("store signs", sign(d, store) == (True, "advanced"))
+    ok("store, Warehouse Manager and Purchasing sign", to_fm(d) == (True, "advanced"))
     ok("...the GM controller is told, the chemicals one not yet",
        unread("t.ctl", d) == 1 and ic_told("t.chm", d) == 0)
     ok("...chemicals controller refused the first rung", sign(d, ctl_ch) == (False, "forbidden"))
@@ -345,8 +375,8 @@ with app.app_context():
        d in [p["id"] for p in svc.my_queue(ctl_ch)] and d not in [p["id"] for p in svc.my_queue(ctl_gm)])
     ok("...the super admin may sign it in place", svc.can_act_step(root, current(d)))
     ok("...chemicals controller signs, then the manager",
-       sign(d, ctl_ch) == (True, "advanced") and current(d)["stage"] == "warehouse_manager"
-       and sign(d, whm) == (True, "advanced"))
+       sign(d, ctl_ch) == (True, "advanced") and current(d)["stage"] == "factory_manager"
+       and sign(d, fm) == (True, "advanced"))
     page = client(root).get("/procurement/pr/%d" % d).get_data(as_text=True)
     ok("request page shows both signatures", page.count("Test t.ctl") >= 1
        and page.count("Test t.chm") >= 1)
@@ -411,43 +441,44 @@ with app.app_context():
     ok("f2 carries the chemicals rung", ics(f2) == [("t.chm", "chemicals_stones", "pending")])
     ok("...its controller may not take the store rung (others can)",
        sign(f2, ctl_ch) == (False, "dual_role") and current(f2)["stage"] == "warehouse")
-    ok("...the other storekeeper signs it, then the controller signs theirs",
-       sign(f2, store) == (True, "advanced") and sign(f2, ctl_ch) == (True, "advanced")
-       and current(f2)["stage"] == "warehouse_manager")
+    ok("...the other storekeeper signs it, then (after Purchasing) the controller signs theirs",
+       sign(f2, store) == (True, "advanced") and sign(f2, whm) == (True, "advanced")
+       and buy(f2) == (True, "advanced") and sign(f2, ctl_ch) == (True, "advanced")
+       and current(f2)["stage"] == "factory_manager")
 
     print("\n--- re-price with two rungs / a rung added at the current seq -----------")
     x = raise_pr(req, "General Maintenance", title="x-two-reprice")
     two = [("t.ctl", "general_maintenance", "pending"), ("t.chm", "chemicals_stones", "pending")]
-    head = ["warehouse", "item_control", "item_control", "warehouse_manager"]
-    ok("x: two rungs at the store", ics(x) == two and stages(x)[:4] == head)
+    head = ["purchasing", "item_control", "item_control", "factory_manager"]
+    ok("x: two rungs at the store", ics(x) == two and around(x, 2) == head)
     ok("...re-priced high then low at the store", reprice(x))
-    ok("...still GM, chemicals, manager in order", ics(x) == two and stages(x)[:4] == head)
-    sign(x, store)
+    ok("...still GM, chemicals, manager in order", ics(x) == two and around(x, 2) == head)
+    to_fm(x)
     at = current(x)["id"]
     ok("...re-priced again while waiting at the GM rung", reprice(x))
     ok("...still waits at the same GM rung, order kept", current(x)["id"] == at
-       and current(x)["assignee"] == "t.ctl" and ics(x) == two and stages(x)[:4] == head)
+       and current(x)["assignee"] == "t.ctl" and ics(x) == two and around(x, 2) == head)
     ok("...and neither backfill adds to it", not added(x))
     set_ctl("chemicals_stones", None)
-    y = raise_pr(req, "Production", title="y-at-whm-reprice")
-    sign(y, store)
+    y = raise_pr(req, "Production", title="y-at-fm-reprice")
+    to_fm(y)
     set_ctl("chemicals_stones", "t.chm")
-    ok("y: added AT the Warehouse Manager", [r["current"] for r in IC.run_backfill(
+    ok("y: added AT the Plant Director", [r["current"] for r in IC.run_backfill(
         "chemicals_stones", padmin) if r["pr_id"] == y] == [True]
        and current(y)["stage"] == "item_control")
     at = current(y)["id"]
     ok("...re-priced high then low", reprice(y))
     ok("...still waits at that rung, before the manager", current(y)["id"] == at
        and ics(y) == [("t.chm", "chemicals_stones", "pending")]
-       and stages(y)[:3] == ["warehouse", "item_control", "warehouse_manager"])
+       and around(y) == ["purchasing", "item_control", "factory_manager"])
     ok("...and a re-run adds nothing", not added(y))
 
     print("\n--- the GM rung added while the request waits at the chemicals rung ------")
     set_ctl("general_maintenance", None)
     z = raise_pr(req, "General Maintenance", title="z-gm-late")
     ok("z: only the chemicals rung", ics(z) == [("t.chm", "chemicals_stones", "pending")])
-    sign(z, store)
-    ok("...the store signs, it waits at the chemicals controller",
+    to_fm(z)
+    ok("...the store, manager and Purchasing sign, it waits at the chemicals controller",
        current(z)["assignee"] == "t.chm" and unread("t.chm", z) == 1)
     ok("assign General Maintenance again", IC.save("general_maintenance", "t.ctl", "", True, padmin)
        == (True, "saved"))
@@ -511,22 +542,28 @@ with app.app_context():
     active(off, True)
     set_ctl("chemicals_stones", "t.chm")
 
-    print("\n--- past the Warehouse Manager: the request carries on afterwards ---------")
-    ok("b3 (after the late chemicals signature) is priced", reprice(b3))
-    ok("...and still waits at its own rung, which now applies only its own gate",
-       current(b3)["id"] == b3_wait["id"] and sign(b3, buyer) == (False, "needs_quotes"))
+    print("\n--- past the Plant Director: the request carries on afterwards ----------")
+    ok("b3 (after the late chemicals signature) keeps the manager's signature",
+       current(b3)["id"] == b3_wait["id"] and next(
+           s for s in steps(b3) if s["id"] == b3_whm["id"])["status"] == "approved")
 
     def past_whm(title, dept="General Maintenance"):
+        """Past the Plant Director (the name is from when it was the Warehouse Manager)."""
         pid = raise_pr(req, dept, title=title)
-        sign(pid, store)
-        sign(pid, whm)
+        to_fm(pid)
+        sign(pid, fm)
+        return pid, current(pid)
+
+    def at_fm(title, dept):
+        pid = raise_pr(req, dept, title=title)
+        to_fm(pid)
         return pid, current(pid)
 
     set_ctl("general_maintenance", None)
     set_ctl("chemicals_stones", None)
     p1, w1 = past_whm("p1-late-gm-then-chm")
     ok("p1: no rung, past the manager", not ics(p1)
-       and w1["stage"] not in ("warehouse_manager", "item_control"))
+       and w1["stage"] not in ("factory_manager", "item_control"))
     set_ctl("general_maintenance", "t.ctl")
     g1 = [r for r in IC.run_backfill("general_maintenance", padmin) if r["pr_id"] == p1]
     set_ctl("chemicals_stones", "t.chm")
@@ -559,24 +596,24 @@ with app.app_context():
     ok("a re-run of both adds nothing", not added(p1) and not added(p2))
     at = current(p1)["id"]
     ok("p1: re-priced high then low while waiting at the late GM rung", reprice(p1))
-    ok("...one rung per controller, still waits at the same rung, order kept",
-       current(p1)["id"] == at and late_order(p1, w1))
+    # the re-price withdraws the Plant Director's signature (it signed the old terms)
+    ok("...one rung per controller, both still pending", ics(p1) == two)
     ok("...and a re-run adds nothing", not added(p1))
     ok("p2: the GM controller signs, then the chemicals one, then the waiting rung is back",
        sign(p2, ctl_gm) == (True, "advanced") and current(p2)["assignee"] == "t.chm"
        and sign(p2, ctl_ch) == (True, "advanced") and current(p2)["id"] == w2["id"])
 
-    print("\n--- past the Warehouse Manager and on hold: added after the hold ---------")
+    print("\n--- at the Plant Director and on hold: added after the hold --------------")
     set_ctl("chemicals_stones", None)
-    hq, hw = past_whm("hq-held", dept="Production")
-    ok("hq: the buyer holds it at %s" % hw["stage"],
-       svc.hold_request(hq, "supplier query", buyer) == (True, "held"))
+    hq, hw = at_fm("hq-held", dept="Production")
+    ok("hq: the manager holds it at %s" % hw["stage"],
+       svc.hold_request(hq, "supplier query", fm) == (True, "held"))
     set_ctl("chemicals_stones", "t.chm")
     res = [(r["result"], r["why"]) for r in IC.run_backfill("chemicals_stones", padmin)
            if r["pr_id"] == hq]
     ok("...backfill skips it as held, nothing written",
        res == [("skipped", "held")] and not ics(hq) and current(hq)["id"] == hw["id"])
-    ok("...the buyer can still lift the hold", svc.resume_request(hq, "", buyer) == (True, "resumed"))
+    ok("...the manager can still lift the hold", svc.resume_request(hq, "", fm) == (True, "resumed"))
     ok("...the next run adds it at the current rung", [r["current"] for r in IC.run_backfill(
         "chemicals_stones", padmin) if r["pr_id"] == hq and r["result"] == "added"] == [True]
        and current(hq)["assignee"] == "t.chm")
@@ -586,7 +623,7 @@ with app.app_context():
 
     print("\n--- a late rung: an away controller's delegate is told ------------------")
     set_ctl("chemicals_stones", None)
-    dq, _dw = past_whm("dq-away", dept="Production")
+    dq, _dw = at_fm("dq-away", dept="Production")
     ok("delegation from the chemicals controller",
        svc.add_delegation("t.chm", "t.deleg", None, None, "leave", user=padmin)[0])
     set_ctl("chemicals_stones", "t.chm")
@@ -598,15 +635,9 @@ with app.app_context():
 
     print("\n--- a late rung past Purchasing keeps its signature on a re-price -------")
     set_ctl("chemicals_stones", None)
-    q, _qw = past_whm("q-past-purchasing", dept="Production")
+    q, qa = at_fm("q-past-purchasing", dept="Production")
     qids = [r["id"] for r in conn.execute("SELECT id FROM pr_items WHERE pr_id=?", (q,)).fetchall()]
-    ok("q priced", svc.price_pr(q, {i: 10 for i in qids}, meta, buyer)[0])
-    conn.execute("UPDATE pr_steps SET status='approved', approver_user='t.buyer', "
-                 "acted_at='2026-01-01' WHERE id=?", (current(q)["id"],))   # Purchasing signed
-    conn.execute("UPDATE pr_requests SET current_seq=(SELECT MIN(seq) FROM pr_steps WHERE "
-                 "pr_id=? AND status='pending') WHERE id=?", (q, q))
-    conn.commit()
-    qa = current(q)
+    ok("q priced, Purchasing signed", qa["stage"] == "factory_manager")
     set_ctl("chemicals_stones", "t.chm")
     IC.run_backfill("chemicals_stones", padmin)
     gate, svc.rfq_gate_check = svc.rfq_gate_check, lambda c, pr: (True, "")

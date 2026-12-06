@@ -110,7 +110,8 @@ DOAM_LADDER = ["warehouse", "warehouse_manager", "purchasing", "factory_manager"
 RETIRED_STAGES = ("scd", "bod")
 # One signing order for every stage, current or legacy, whatever added the rung.
 # Re-pricing sorts pending rungs by it; any other stage sorts just before cfo.
-LADDER_RANK = ["hr_head", "warehouse", "item_control", "warehouse_manager", "purchasing", "factory_manager",
+# Item control signs after the Procurement Manager, before the Plant Director (owner, 2026-12-06).
+LADDER_RANK = ["hr_head", "warehouse", "warehouse_manager", "purchasing", "item_control", "factory_manager",
                "scd", "finance", "control", "cfo", "ceo", "bod"]
 
 
@@ -132,8 +133,8 @@ def is_hr_department(department):
 
 # --- Item control rung (IT lead, 2026-11-26) ----------------------------------
 # Requests from General Maintenance, Chemicals & Stones and Sewing & Cutting are
-# signed by that department's own item controller AFTER the store and BEFORE the
-# Warehouse Manager. Signed by ASSIGNMENT (one named person per department group,
+# signed by that department's own item controller AFTER the Procurement Manager
+# and BEFORE the Plant Director (owner, 2026-12-06; was after the store). Signed by ASSIGNMENT (one named person per department group,
 # admin-editable in proc_item_control), not by role. submit_pr inserts it; see
 # app/approvals/item_control.py.
 ITEM_CONTROL_STAGE = "item_control"
@@ -1630,9 +1631,9 @@ OPTIONAL_FIELDS = (
 STAGE_EXPLAIN = {
     "item_control": (
         "General Maintenance, Chemicals & Stones and Sewing & Cutting requests "
-        "only. After the store has checked the shelf, the department's own item "
-        "controller confirms the items and quantities are right before the "
-        "Warehouse Manager signs. Signed by the person assigned to that department "
+        "only. After the Procurement Manager has priced and signed, the department's "
+        "own item controller confirms the items and quantities are right before the "
+        "Plant Director signs. Signed by the person assigned to that department "
         "under Procurement settings, not by a role. Skipped, with a note on the "
         "request, when nobody is assigned or the controller raised the request."),
     "hr_head": (

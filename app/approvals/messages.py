@@ -97,6 +97,14 @@ MESSAGES = {
     'Choose how the supplier settled the debit note.': {'ar': 'اختر طريقة تسوية المورد لإشعار الخصم.', 'tr': 'Tedarikçinin borç dekontunu nasıl kapattığını seçin.'},
     "Enter the supplier's document number.": {'ar': 'اكتب رقم مستند المورد.', 'tr': 'Tedarikçinin belge numarasını girin.'},
     'Enter the credited amount.': {'ar': 'اكتب المبلغ المُسوّى.', 'tr': 'Alacaklandırılan tutarı girin.'},
+    # --- Reopen a rejected request (super admin, 2026-12-06) ---
+    'Request reopened. The step that rejected it signs again.': {'ar': 'الطلب اتفتح تاني. المرحلة اللي رفضته هتوقّع تاني.', 'tr': 'Talep yeniden açıldı. Onu reddeden adım yeniden imzalayacak.'},
+    'Write why the request is being reopened.': {'ar': 'اكتب سبب إعادة فتح الطلب.', 'tr': 'Talebin neden yeniden açıldığını yazın.'},
+    'Only a rejected request can be reopened.': {'ar': 'مينفعش يتفتح تاني غير الطلب المرفوض.', 'tr': 'Yalnızca reddedilmiş bir talep yeniden açılabilir.'},
+    'This request was retired from the register.': {'ar': 'الطلب ده اتشال من السجل.', 'tr': 'Bu talep kayıttan çıkarıldı.'},
+    'The step that rejected this request cannot be found, so it cannot be reopened.': {'ar': 'مش لاقيين المرحلة اللي رفضت الطلب ده، فمينفعش يتفتح تاني.', 'tr': 'Bu talebi reddeden adım bulunamıyor, bu yüzden yeniden açılamaz.'},
+    'This request was changed after it was rejected, so it cannot be reopened. The requester can resubmit it.': {'ar': 'الطلب ده اتعدّل بعد ما اترفض، فمينفعش يتفتح تاني. مقدّم الطلب يقدر يبعته تاني.', 'tr': 'Bu talep reddedildikten sonra değiştirildi, bu yüzden yeniden açılamaz. Talep eden yeniden gönderebilir.'},
+    'This request draws on a framework agreement whose ceiling was released when it was rejected, so it cannot be reopened. The requester can resubmit it.': {'ar': 'الطلب ده مسحوب على اتفاقية إطارية وسقفها اتحرّر لما اترفض، فمينفعش يتفتح تاني. مقدّم الطلب يقدر يبعته تاني.', 'tr': 'Bu talep, reddedildiğinde tavanı serbest bırakılan bir çerçeve anlaşmasından çekiliyor, bu yüzden yeniden açılamaz. Talep eden yeniden gönderebilir.'},
     # --- Change requester (admin) ---
     'Requester changed.': {'ar': 'تم تغيير مقدّم الطلب.', 'tr': 'Talep eden değiştirildi.'},
     'Write why the requester is being changed.': {'ar': 'اكتب سبب تغيير مقدّم الطلب.', 'tr': 'Talep edenin neden değiştirildiğini yazın.'},

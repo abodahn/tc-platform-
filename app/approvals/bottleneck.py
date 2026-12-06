@@ -66,7 +66,7 @@ SLOWEST_N = 10
 TREND_STAGES = 6
 _TS = "%Y-%m-%d %H:%M:%S"
 _SIGN_SEQ_MAX = 1000                        # porev.py: PO revision signs are 1000+
-_MARKS = ("submitted", "sent_back", "signatures_recollected", "held", "resumed",
+_MARKS = ("submitted", "sent_back", "reopened", "signatures_recollected", "held", "resumed",
           "item_control_added", "cancelled")
 _FLOOR = date(2000, 1, 1)                   # ?from / ?to below this are typos (and overflow)
 _PRIO = ("top_urgent", "urgent", "normal")
@@ -163,6 +163,8 @@ def _waits(pr, signs, marks, legacy_start, rungs=None):
             running = False
         elif act == "resumed":
             start, running = t, True
+        elif act == "reopened":                 # a rejection undone: the rung waits again
+            start, accum, running, live, got, carry = t, 0.0, True, None, set(), 0.0
         else:
             if start is None:                   # legacy: nothing in the trail opened it
                 start = legacy_start.get(s["key"]) or _parse(pr.get("submitted_at")) or t
