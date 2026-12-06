@@ -18,9 +18,9 @@ Acronyms stay acronyms inside the sentence: PR, PO, RFQ, EGP, FX, OEM, CFO, CEO.
 # --- Ladder stages (proc_stage_meta.explanation_ar / _tr) ------------------
 STAGE_AR = {
     "item_control": (
-        "لطلبات الصيانة العامة والكيماويات والأحجار والخياطة والقص فقط. بعد ما المخزن "
-        "يراجع الرصيد، مسؤول مراقبة الأصناف بتاع القسم يتأكد إن الأصناف والكميات "
-        "صحيحة قبل توقيع مدير المخزن. بيوقّعها الشخص المعيّن للقسم ده في إعدادات "
+        "لطلبات الصيانة العامة والكيماويات والأحجار والخياطة والقص فقط. بعد ما مدير "
+        "المشتريات يسعّر ويوقّع، مسؤول مراقبة الأصناف بتاع القسم يتأكد إن الأصناف والكميات "
+        "صحيحة قبل توقيع مدير المصنع. بيوقّعها الشخص المعيّن للقسم ده في إعدادات "
         "المشتريات، مش دور وظيفي. بتتشال المرحلة — مع ملاحظة على الطلب — لو مفيش حد "
         "معيّن أو لو المسؤول نفسه هو مقدّم الطلب."),
     "hr_head": (
@@ -98,8 +98,8 @@ STAGE_AR = {
 STAGE_TR = {
     "item_control": (
         "Yalnızca Genel Bakım, Kimyasallar ve Taşlar ile Dikim ve Kesim talepleri. "
-        "Depo stoğu kontrol ettikten sonra departmanın malzeme kontrol sorumlusu, "
-        "Depo Müdürü imzalamadan önce kalemlerin ve miktarların doğru olduğunu teyit "
+        "Satın Alma Müdürü fiyatlandırıp imzaladıktan sonra departmanın malzeme kontrol "
+        "sorumlusu, Fabrika Müdürü imzalamadan önce kalemlerin ve miktarların doğru olduğunu teyit "
         "eder. Bir rol değil, Satın Alma ayarlarında o departmana atanan kişi imzalar. "
         "Kimse atanmamışsa veya talebi sorumlunun kendisi açtıysa aşama talep üzerinde "
         "bir notla atlanır."),

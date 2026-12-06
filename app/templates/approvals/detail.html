@@ -336,6 +336,23 @@
     <svg class="ico" style="color:var(--crit)"><use href="#i-alert"></use></svg>
     <div><b data-i18n="proc.rejected_label">Rejected.</b> {{ pr.rejection_reason|ut }}</div>
   </div>
+  {#- Super admin: undo the rejection, back to the rung that rejected it (owner, 2026-12-06) -#}
+  {% set rj = steps|selectattr('status', 'equalto', 'rejected')|first %}
+  {% if cu and cu.role == 'super_admin' and rj %}
+  <details>
+    <summary class="panel-pad" style="cursor:pointer;padding-top:0"><b><span data-i18n="proc.reopen.submit">Reopen at</span> {{ stage_label(rj.stage) }}</b></summary>
+    <form class="panel-pad req-change" method="post" action="{{ url_for('approvals.reopen_rejected', pr_id=pr.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <p class="muted" data-i18n="proc.reopen.hint">The request goes back to pending at the step that rejected it. Every signature below it stays; that step signs again. Recorded in the audit trail.</p>
+      <div>
+        <label for="ro-reason" data-i18n="proc.reopen.reason">Reason</label>
+        <input id="ro-reason" name="reason" maxlength="1000" required autocomplete="off" dir="auto"
+               placeholder="e.g. rejected by mistake" data-i18n-ph="proc.reopen.reason_ph">
+      </div>
+      <div><button class="btn btn-primary" type="submit"><span data-i18n="proc.reopen.submit">Reopen at</span> {{ stage_label(rj.stage) }}</button></div>
+    </form>
+  </details>
+  {% endif %}
 </div>
 {% endif %}
 

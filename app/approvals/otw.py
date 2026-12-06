@@ -695,7 +695,7 @@ _PHASE_OF = {
                 "ejr_attached", "price_search", "market_check", "pricing_reminder", "fx_set",
                 "coverage_self_edit", "aggregated", "item_request_approved",
                 "item_request_rejected", "newvendor_review"},
-    "approvals": {"approved", "reviewed", "endorsed", "rejected", "sent_back", "held", "resumed",
+    "approvals": {"approved", "reviewed", "endorsed", "rejected", "sent_back", "held", "resumed", "reopened",
                   "fully_approved", "signed_in_place", "signatures_recollected", "aging_alert",
                   "ladder_rung_removed", "deviation_approval", "warehouse_revised"},
     "order": {"agreement_drawn", "agreement_released", "cancelled"},

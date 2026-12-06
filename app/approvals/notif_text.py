@@ -27,6 +27,7 @@ TITLES = [
     (r"Sent back: (.+)", r"مرتجع: \g<1>", r"Geri gönderildi: \g<1>"),
     (r"On hold: (.+)", r"معلّق: \g<1>", r"Beklemede: \g<1>"),
     (r"Resumed: (.+)", r"اتستأنف: \g<1>", r"Devam ediyor: \g<1>"),
+    (r"Reopened: (.+)", r"اتفتح تاني: \g<1>", r"Yeniden açıldı: \g<1>"),
     (r"Request rejected", "الطلب اترفض", "Talep reddedildi"),
     (r"Request approved", "الطلب اتعتمد", "Talep onaylandı"),
     (r"PO ready to issue", "أمر الشراء جاهز للإصدار", "Sipariş verilmeye hazır"),

@@ -8,7 +8,7 @@ none) — after the department's own controller, one rung per group and per pers
 same skip rules; the list is matched case/space-insensitively, validated on save
 (unknown or disabled accounts refused, nothing saved), kept when a save omits it;
 backfill picks up the listed requester's open requests (before, at and past the
-Warehouse Manager), idempotent, counted by the dry run / settings button; the
+Plant Director, after whom Item control now signs: 2026-12-06), idempotent, counted by the dry run / settings button; the
 settings page shows the field; the new-request preview knows.
 """
 import os
@@ -67,6 +67,8 @@ with app.app_context():
     chemreq = mk("t.chemreq", "normal_user")
     store = mk("t.store", "storekeeper")
     whm = mk("t.whm", "warehouse_manager")
+    buyer = mk("t.buyer", "purchasing_manager")
+    fm = mk("t.fm", "factory_manager")
     padmin = mk("t.padmin", "purchasing_manager", '["proc_admin"]')
     ctl_gm = mk("t.ctl", "maintenance_manager")
     ctl_ch = mk("t.chm", "normal_user")
@@ -127,11 +129,30 @@ with app.app_context():
     def sign(pid, u):
         return svc.act_on_step(pid, u, "approve")
 
+    def to_fm(pid):
+        """Store, Warehouse Manager, priced (with quotes) + Purchasing sign."""
+        sign(pid, store)
+        sign(pid, whm)
+        svc.price_pr(pid, {r["id"]: 10 for r in conn.execute(
+            "SELECT id FROM pr_items WHERE pr_id=?", (pid,)).fetchall()},
+            {"vendor": "Vendor A", "currency": "EGP", "tax_rate": 0,
+             "payment_condition": "Net 30"}, buyer)
+        for n in ("A", "B"):
+            svc.add_quote(pid, {"payment_terms": "30 days", "vendor": "Quote " + n, "amount": 40},
+                          buyer, filename="q.pdf", content_type="application/pdf",
+                          content_b64="JVBERi0xLjQK")
+        return sign(pid, buyer)
+
+    def head(pid, n=1):
+        st = stages(pid)
+        i = st.index("item_control") if "item_control" in st else 1
+        return st[i - 1:i + n + 1]
+
     CH = ("t.chm", "chemicals_stones")
     GM = ("t.ctl", "general_maintenance")
     SW = ("t.sew", "sewing_cutting")
-    HEAD = ["warehouse", "item_control", "warehouse_manager"]
-    HEAD2 = ["warehouse", "item_control", "item_control", "warehouse_manager"]
+    HEAD = ["purchasing", "item_control", "factory_manager"]
+    HEAD2 = ["purchasing", "item_control", "item_control", "factory_manager"]
 
     print("\n--- schema --------------------------------------------------------------")
     cols = [r[1] for r in conn.execute("PRAGMA table_info(proc_item_control)").fetchall()]
@@ -143,15 +164,15 @@ with app.app_context():
 
     print("\n--- open requests of the listed account, before the rule ---------------")
     o1 = raise_pr(chemreq, "Production", title="o1-at-store")
-    o2 = raise_pr(chemreq, "Warehouse", title="o2-at-whm")
-    sign(o2, store)
-    o3 = raise_pr(chemreq, "Production", title="o3-past-whm")
-    sign(o3, store)
-    sign(o3, whm)
+    o2 = raise_pr(chemreq, "Warehouse", title="o2-at-fm")
+    to_fm(o2)
+    o3 = raise_pr(chemreq, "Production", title="o3-past-fm")
+    to_fm(o3)
+    sign(o3, fm)
     o3_wait = current(o3)
     o4 = raise_pr(req, "Production", title="o4-other-requester")
     ok("no rung anywhere yet", not any(ics(p) for p in (o1, o2, o3, o4)))
-    ok("o3 is past the manager", o3_wait["stage"] not in ("warehouse_manager", "item_control"))
+    ok("o3 is past the manager", o3_wait["stage"] not in ("factory_manager", "item_control"))
     ok("assign the chemicals controller (no requester list yet)",
        IC.save("chemicals_stones", "t.chm", "", True, padmin) == (True, "saved"))
     ok("...nothing added: no CHM line, nobody listed", not any(ics(p) for p in (o1, o2, o3)))
@@ -213,10 +234,10 @@ with app.app_context():
     ok("saved as the canonical username, once", r.status_code == 302
        and saved("chemicals_stones") == "t.chemreq")
     ok("o1 (Production, at the store): chemicals rung before the manager",
-       stages(o1)[:3] == HEAD and ics(o1) == [CH] and current(o1)["stage"] == "warehouse")
+       head(o1) == HEAD and ics(o1) == [CH] and current(o1)["stage"] == "warehouse")
     ok("o2 (Warehouse, AT the manager): now waits at the chemicals rung",
        current(o2)["stage"] == "item_control" and current(o2)["assignee"] == "t.chm"
-       and stages(o2)[:3] == HEAD)
+       and head(o2) == HEAD)
     ok("o3 (past the manager): rung at the current step, then it carries on",
        current(o3)["assignee"] == "t.chm" and current(o3)["seq"] == o3_wait["seq"]
        and sign(o3, ctl_ch) == (True, "advanced") and current(o3)["id"] == o3_wait["id"])
@@ -232,7 +253,7 @@ with app.app_context():
     print("\n--- new submissions ------------------------------------------------------")
     a = raise_pr(chemreq, "Production", title="a-prod")
     ok("listed, Production: chemicals rung before the manager",
-       stages(a)[:3] == HEAD and ics(a) == [CH])
+       head(a) == HEAD and ics(a) == [CH])
     nd = raise_pr(chemreq, "", title="a-nodept")
     ok("no department: not submitted at all (department is mandatory, 2026-11-29)",
        ics(nd) == [] and conn.execute("SELECT status FROM pr_requests WHERE id=?",
@@ -244,12 +265,12 @@ with app.app_context():
        == (True, "saved"))
     b = raise_pr(chemreq, "General Maintenance", title="b-gm")
     ok("listed, General Maintenance: GM rung, then chemicals",
-       ics(b) == [GM, CH] and stages(b)[:4] == HEAD2)
+       ics(b) == [GM, CH] and head(b, 2) == HEAD2)
     ok("listed, GM, CHM line: GM then ONE chemicals rung",
        ics(raise_pr(chemreq, "General Maintenance", chm=True, title="b-gm-chm")) == [GM, CH])
-    ok("...signed in order", sign(b, store) == (True, "advanced")
+    ok("...signed in order", to_fm(b) == (True, "advanced")
        and sign(b, ctl_ch) == (False, "forbidden") and sign(b, ctl_gm) == (True, "advanced")
-       and sign(b, ctl_ch) == (True, "advanced") and current(b)["stage"] == "warehouse_manager")
+       and sign(b, ctl_ch) == (True, "advanced") and current(b)["stage"] == "factory_manager")
     ok("preview: the listed account sees the step for every department",
        "*" in IC.preview_names("t.chemreq") and "*" not in IC.preview_names("t.req"))
 
@@ -260,7 +281,7 @@ with app.app_context():
        IC.save("sewing_cutting", "t.sew", "", True, padmin, requesters="t.chemreq")
        == (True, "saved"))
     ok("...backfill puts sewing AFTER the existing chemicals rung (group order)",
-       ics(s1) == [CH, SW] and stages(s1)[:4] == HEAD2)
+       ics(s1) == [CH, SW] and head(s1, 2) == HEAD2)
     ok("new GM request: GM, chemicals, sewing",
        ics(raise_pr(chemreq, "General Maintenance", title="s2")) == [GM, CH, SW])
     set_row("sewing_cutting", username="t.chm")
@@ -305,7 +326,7 @@ with app.app_context():
     ok("change the requester to the listed account",
        svc.change_requester(cr, "t.chemreq", padmin, "raised for the chemicals team")[0])
     ok("...the chemicals rung appears before the manager",
-       ics(cr) == [CH] and stages(cr)[:3] == HEAD and current(cr)["stage"] == "warehouse")
+       ics(cr) == [CH] and head(cr) == HEAD and current(cr)["stage"] == "warehouse")
     ok("...once (a second backfill adds nothing)",
        not [x for x in IC.run_backfill("chemicals_stones", padmin) if x["pr_id"] == cr
             and x["result"] == "added"] and len(ics(cr)) == 1)
