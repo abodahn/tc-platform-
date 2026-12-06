@@ -2027,7 +2027,7 @@ def award_quote_line(pr_id, quote_id, item_id):
     flash("Line awarded — its price, line discount and supplier are now on the request."
           if ok else _QUOTE_ERRORS.get(msg) or f"Could not award the line ({msg}).",
           "success" if ok else "error")
-    return redirect(url_for("approvals.detail", pr_id=pr_id) + "#prQuotes")
+    return redirect(url_for("approvals.detail", pr_id=pr_id) + "#qtItems")   # the quotes' Per item tab
 
 
 def _flash_not_applied(msg):
@@ -2292,7 +2292,7 @@ def attach_ejr(pr_id):
         ejr_id = 0
     if not ejr_id:
         flash("Choose an approved engineering justification.", "error")
-        return redirect(url_for("approvals.detail", pr_id=pr_id))
+        return redirect(url_for("approvals.detail", pr_id=pr_id) + "#qtChecks")   # the quotes' Checks tab
     ok, msg = svc.attach_ejr(pr_id, ejr_id, _u(), ip=_ip())
     if ok:
         flash(f"Engineering justification {msg} cited on this request.", "success")
@@ -2301,7 +2301,7 @@ def attach_ejr(pr_id):
                "ejr_not_approved": "That report is not signed yet. Engineering must "
                                    "approve it before Procurement can accept the request."
                }.get(msg, f"Could not attach the report ({msg})."), "error")
-    return redirect(url_for("approvals.detail", pr_id=pr_id))
+    return redirect(url_for("approvals.detail", pr_id=pr_id) + "#qtChecks")   # the quotes' Checks tab
 
 
 @bp.route("/pr/<int:pr_id>/single-source", methods=["POST"])
@@ -2318,7 +2318,7 @@ def single_source(pr_id):
         flash({"reason_required": "A justification is required to waive competitive quotes.",
                "locked": "Sourcing is locked — this request is already approved or closed."
                }.get(msg, f"Could not save the justification ({msg})."), "error")
-    return redirect(url_for("approvals.detail", pr_id=pr_id))
+    return redirect(url_for("approvals.detail", pr_id=pr_id) + "#qtChecks")   # the quotes' Checks tab
 
 
 @bp.route("/pr/<int:pr_id>/rfq", methods=["POST"])
@@ -3092,7 +3092,7 @@ def doam_doc(pr_id):
                 "bad_field": "Unknown document.",
                 "locked": "This request is closed."}.get(msg, f"Could not save ({msg})."),
           "success" if ok else "error")
-    return redirect(url_for("approvals.detail", pr_id=pr_id))
+    return redirect(url_for("approvals.detail", pr_id=pr_id) + "#qtChecks")   # the quotes' Checks tab
 
 
 @bp.route("/pr/<int:pr_id>/dispose", methods=["POST"])
