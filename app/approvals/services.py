@@ -2682,7 +2682,7 @@ def submit_pr(pr_id, user, ip=None):
                 _stages = [C.HR_HEAD_STAGE] + _stages
         # Item control (2026-11-26): General Maintenance, Chemicals & Stones and
         # Sewing & Cutting requests are signed by that department's assigned
-        # controller after the store; a request with a CHM line is also signed by
+        # controller after purchasing (2026-12-06); a request with a CHM line is also signed by
         # the Chemicals & Stones controller (2026-11-28) — up to two rungs, one
         # per person, department first. A rung nobody may sign is left off with a
         # note rather than written to wait forever (see item_control.py).
@@ -3021,8 +3021,8 @@ def _withdraw_signatures_on_changed_terms(conn, pr, before, uname, ip, why):
                               (pr["id"],)).fetchall()
         pivot = max((r["seq"] for r in demand if r["stage"] in C.DEMAND_STAGES), default=0)
     # Demand rungs below pricing signed the need; pricing makes the change.
-    # Every rung above it signed the old commercial terms — except a late Item
-    # control rung (backfill), which, like the Warehouse Manager, signed the need.
+    # Every rung above it signed the old commercial terms — except Item control,
+    # which confirms the items and quantities (the need), not the terms.
     steps = conn.execute(
         "SELECT id, seq, stage, approver_user FROM pr_steps "
         "WHERE pr_id=? AND seq>? AND status='approved' AND stage<>? ORDER BY seq",
@@ -3622,6 +3622,92 @@ def send_back(pr_id, to_seq, reason, user, ip=None):
         conn.close()
 
 
+# What a rejected request may still go through (edit, pricing, quotes, RFQ, FX,
+# single source, requester change, framework draw...): after any of them it is no
+# longer the request that was rejected, so reopen_rejected() refuses it.
+_REOPEN_BLOCKERS = ("edited", "priced", "fx_set", "single_source", "requester_changed",
+                    "expenditure_kind_changed", "submitted", "cancelled", "disposed",
+                    "warehouse_revised", "agreement_drawn", "agreement_released")
+
+
+def reopen_rejected(pr_id, reason, user, ip=None):
+    """Super admin (owner, 2026-12-06): put a REJECTED request back to pending at
+    the rung that rejected it. Every signature below stays; the rejecting rung is
+    reset to pending and its signers are prompted again; the immutable reject sign
+    event stays on the record. A reject writes nothing else on the request, but
+    while it was rejected the department budget and the 30-day aggregate stopped
+    counting it, so a priced request is re-routed on today's figures (value
+    ladder, DOAM Table 4 budget rung, single source) exactly as an FX change
+    does; and the Item control rung is put in its current place.
+    Refused once the request changed after the rejection, and for a request with
+    framework-agreement lines (the reject released their ceiling, which other
+    requests may since have drawn: resubmit those the normal way). Returns (ok, msg)."""
+    reason = (reason or "").strip()[:1000]
+    if (user or {}).get("role") != "super_admin":
+        return False, "forbidden"
+    if not reason:
+        return False, "reason_required"
+    conn = get_db()
+    try:
+        pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
+        if not pr:
+            return False, "not_found"
+        if pr["status"] != "rejected":
+            return False, "not_rejected"
+        if _pr_field(pr, "is_active", 1) == 0:
+            return False, "retired"
+        rj = conn.execute("SELECT * FROM pr_steps WHERE pr_id=? AND status='rejected'",
+                          (pr_id,)).fetchall()
+        ev = conn.execute("SELECT MAX(id) AS id FROM pr_events WHERE pr_id=? AND action='rejected'",
+                          (pr_id,)).fetchone()
+        if len(rj) != 1 or rj[0]["seq"] != pr["current_seq"] or not ev or ev["id"] is None:
+            return False, "no_rejected_step"
+        ph = ",".join("?" * len(_REOPEN_BLOCKERS))
+        if conn.execute(
+                f"SELECT id FROM pr_events WHERE pr_id=? AND id>? AND (action IN ({ph}) "
+                "OR action LIKE 'quote%' OR action LIKE 'rfq%') LIMIT 1",
+                (pr_id, ev["id"]) + _REOPEN_BLOCKERS).fetchone():
+            return False, "changed_since_reject"
+        if conn.execute("SELECT 1 FROM pr_items WHERE pr_id=? AND agreement_line_id IS NOT NULL "
+                        "LIMIT 1", (pr_id,)).fetchone():
+            return False, "agreement_lines"
+        step, uname, now = rj[0], user.get("username") or "system", _now()
+        if conn.execute("UPDATE pr_requests SET status='pending', rejection_reason=NULL, "
+                        "current_seq=? WHERE id=? AND status='rejected'",
+                        (step["seq"], pr_id)).rowcount != 1:
+            conn.rollback()
+            return False, "not_rejected"
+        conn.execute(
+            "UPDATE pr_steps SET status='pending', approver_user=NULL, approver_name=NULL, "
+            "approver_role=?, sig_png=NULL, acted_at=NULL, comment=NULL, escalated=0, "
+            "escalated_at=NULL, escalated2_at=NULL, activated_at=? WHERE id=?",
+            (stage_label(step["stage"]), now, step["id"]))
+        _forget_step_views(conn, [step["id"]])
+        if (_pr_field(pr, "pricing_status") or "") == "priced":   # re-route on today's figures
+            _reconcile_value_ladder(conn, pr_id, pr["department"], pr["total"])
+            apply_budget_state(conn, pr_id, ip=ip)
+            apply_single_source_state(conn, pr_id, ip=ip)
+        pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
+        label = stage_label(step["stage"])
+        prompted = _prompt_rung(conn, pr, conn.execute(
+            "SELECT * FROM pr_steps WHERE pr_id=? AND seq=? AND status='pending'",
+            (pr_id, step["seq"])).fetchall(),
+            "%s was reopened for %s by %s: %s" % (pr["pr_no"] or "A request", label, uname, reason),
+            exclude=(uname,))
+        audit(conn, pr_id, uname, "reopened",
+              "Reopened at %s — %s | rejection by %s withdrawn: %s" % (
+                  label, reason, step["approver_user"] or "", step["comment"] or ""), ip)
+        notify_users(conn, _requester_people(conn, pr) - prompted, "info",
+                     "Reopened: %s" % (pr["pr_no"] or "a request"),
+                     "%s reopened this at %s: %s" % (uname, label, reason), link=_pr_link(pr_id))
+        conn.commit()
+        from app.approvals import item_control as IC
+        IC.reorder_one(conn, pr_id)   # rejected in the pre-2026-12-06 order: put it right
+        return True, label
+    finally:
+        conn.close()
+
+
 def rungs_behind(steps, current_seq):
     """The rungs a request could be sent BACK to — everything below the live one.
 
@@ -3735,6 +3821,9 @@ def resume_request(pr_id, note, user, ip=None):
                      "%s lifted the hold and the approvals are moving again." % uname,
                      link=_pr_link(pr_id))
         conn.commit()
+        # held through the one-time Item control re-order (2026-12-06): do it now
+        from app.approvals import item_control as IC
+        IC.reorder_one(conn, pr_id)
         return True, "resumed"
     finally:
         conn.close()
@@ -8868,6 +8957,12 @@ def run_escalations():
     number of newly raised escalations + reminders."""
     conn = get_db()
     n = 0
+    try:   # Item control after purchasing (2026-12-06): open ladders in order first
+        from app.approvals import item_control as IC
+        IC.reorder_open(conn)
+    except Exception:                                        # noqa: BLE001
+        conn.rollback()
+        log.exception("item control re-order pass failed")
     try:
         prs = conn.execute("SELECT * FROM pr_requests WHERE status='pending'").fetchall()
         reminders = {r["pr_id"] for r in conn.execute(
@@ -9649,7 +9744,7 @@ def workflow_view(department=None, lang="en", with_log=True):
     _icc = get_db()
     try:
         _ic_who = IC.resolve(_icc, department, None)[1]
-        if _ic_who:                                 # submit_pr puts it after the store
+        if _ic_who:                                 # submit_pr puts it after purchasing
             _thr = dict(matrix)
             matrix = [(s, _thr.get(s, 0.0)) for s in IC.insert_stage([s for s, _ in matrix])]
     finally:
@@ -10337,6 +10432,9 @@ def reverse_stock_issue(pr_id, line_id, user, ip=None):
             + ((" " + returned) if issue_rows else ""),
             link="/procurement/pr/%d" % pr_id)
         conn.commit()
+        if reopened:      # its rungs come back in their stored (maybe pre-2026-12-06) order
+            from app.approvals import item_control as IC
+            IC.reorder_one(conn, pr_id)
         return True, "reopened" if reopened else "reversed"
     finally:
         conn.close()

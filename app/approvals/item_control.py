@@ -1,9 +1,11 @@
 """
 TC Platform — the Item control rung (IT lead, 2026-11-26).
 
-Requests from three departments get one extra signature AFTER the store
-(warehouse) and BEFORE the Warehouse Manager: the department's own item
-controller confirms the items and quantities before the store's manager signs.
+Requests from three departments get one extra signature AFTER the Procurement
+Manager (purchasing) and BEFORE the Plant Director (factory_manager): the
+department's own item controller confirms the items and quantities, with the
+prices in front of them (owner, 2026-12-06; until then it signed after the
+store and before the Warehouse Manager — reorder_open() moved the open ones).
 
   General Maintenance   -> one person
   Chemicals & Stones    -> another person
@@ -18,8 +20,8 @@ Chemicals (2026-11-28): a request with any CHM line (catalogue code or item text
 carrying the token, e.g. "00-CHM-0001") is also signed by the Chemicals & Stones
 controller, whatever its department. A General Maintenance request that orders a
 chemical therefore carries TWO Item control rungs — the department's controller
-first, then the chemicals controller — both after the store and before the
-Warehouse Manager. Same group or same person -> one rung. Each rung is told
+first, then the chemicals controller — both after the Procurement Manager and
+before the Plant Director. Same group or same person -> one rung. Each rung is told
 apart by its own assignee / ic_group.
 
 Requester accounts (owner, 2026-11-28): a group may also list requester accounts
@@ -34,7 +36,7 @@ Open requests (the ones submitted before a controller or the CHM rule existed)
 get the rung through backfill(): run on every save of a group with an active
 controller and from the settings page's "Add to open requests" button, BF_BATCH
 requests per run (the button counts the rest). It never touches a signed rung. A
-request already past the Warehouse Manager (owner, 2026-11-28) still gets it: the
+request already past the Plant Director (owner, 2026-11-28) still gets it: the
 rung goes in AT the current step, so the request waits for the controller and
 then carries on with the rest of its ladder (a request on hold there is left for
 a run after the hold is lifted). While a person is the
@@ -285,7 +287,7 @@ def skip_note(group, why):
 
 
 def insert_stage(stages):
-    """`stages` with the rung in its LADDER_RANK place (after the store)."""
+    """`stages` with the rung in its LADDER_RANK place (after purchasing)."""
     out = [s for s in stages if s != STAGE]
     rank = C.ladder_rank(STAGE)
     at = next((i for i, s in enumerate(out) if C.ladder_rank(s) > rank), len(out))
@@ -720,8 +722,8 @@ def _plan(conn, pr, steps, g, who, groups, cache):
            and s["status"] in ("approved", "rejected") for s in steps):
         return "signed", None
     rank, cur = C.ladder_rank(STAGE), pr["current_seq"] or 0
-    # in front of the first rung still to come that ranks above it (the Warehouse
-    # Manager, or the current rung once that one has signed: owner, 2026-11-28),
+    # in front of the first rung still to come that ranks above it (the Plant
+    # Director, or the current rung once that one has signed: owner, 2026-11-28),
     # or that is the Item control rung of a group that signs after this one
     # (groups_for() order: the department's group, then GROUPS order)
     order = {k: (0 if k == dept_key else 1, _ORDER.get(k, len(_ORDER))) for k in _ORDER}
@@ -766,10 +768,10 @@ def _insert(conn, pr, steps, anchor, g, who, actor, ip):
     late = any(s["status"] == "approved" and C.ladder_rank(s["stage"]) > C.ladder_rank(STAGE)
                for s in steps)
     svc.audit(conn, pid, actor or "system", "item_control_added",
-              ("Item control for %s added to this open request after the Warehouse Manager "
+              ("Item control for %s added to this open request after the Plant Director "
                "had already signed: %s must sign it before the request continues%s." if late else
-               "Item control for %s added to this open request: %s signs it after the store "
-               "and before the Warehouse Manager%s.") % (
+               "Item control for %s added to this open request: %s signs it after the "
+               "Procurement Manager and before the Plant Director%s.") % (
                   g.get("label") or g["group_key"], who,
                   "; the request now waits for their signature" if is_cur else ""), ip)
     if is_cur:
@@ -779,6 +781,95 @@ def _insert(conn, pr, steps, anchor, g, who, actor, ip):
             "SELECT * FROM pr_steps WHERE pr_id=? AND seq=? AND stage=?", (pid, seq, STAGE)).fetchall(),
             "%s (%s) needs your Item control approval." % (pr["pr_no"], pr["title"] or ""))
     return is_cur
+
+
+def _in_order(pend):
+    """`pend` (pending rungs, current first) with the Item control rungs in their
+    LADDER_RANK place; every other rung keeps its order."""
+    rest = [s for s in pend if s["stage"] != STAGE]
+    rank = C.ladder_rank(STAGE)
+    at = next((i for i, s in enumerate(rest) if C.ladder_rank(s["stage"]) > rank), len(rest))
+    return rest[:at] + [s for s in pend if s["stage"] == STAGE] + rest[at:]
+
+
+def reorder_open(conn):
+    """Owner, 2026-12-06: Item control moved from after the store to after the
+    Procurement Manager. Every pending request whose pending rungs (from the
+    current one on) have an Item control rung out of that order gets them put in
+    order (only the Item control rungs move; signed rungs keep their place and
+    signature). Runs at the head of every escalation pass (scheduler, cron tick,
+    landing page), so a request missed or failed once — or reopened, or submitted
+    by an old instance during a deploy — is put right on the next pass; one query
+    when nothing is out of order. One transaction per request; idempotent.
+    Returns the ids re-ordered. A held request whose current rung would change is
+    left until its hold is lifted."""
+    by = {}
+    for r in conn.execute(
+            "SELECT s.pr_id, s.id, s.stage FROM pr_steps s JOIN pr_requests r ON r.id=s.pr_id "
+            "WHERE r.status='pending' AND s.status='pending' AND s.seq>=r.current_seq "
+            "AND s.pr_id IN (SELECT pr_id FROM pr_steps WHERE stage=? AND status='pending') "
+            "ORDER BY s.pr_id, s.seq, s.id", (STAGE,)).fetchall():
+        by.setdefault(r["pr_id"], []).append(dict(r))
+    return [pid for pid, rows in by.items()
+            if [s["id"] for s in _in_order(rows)] != [s["id"] for s in rows]
+            and reorder_one(conn, pid)]
+
+
+def reorder_one(conn, pid):
+    """reorder_open() for one request, in its own transaction. True = re-ordered."""
+    try:
+        if _reorder_one(conn, pid):
+            conn.commit()
+            return True
+        conn.rollback()                                      # release the claim
+    except Exception:                                        # noqa: BLE001
+        conn.rollback()
+        _log.exception("item control re-order failed on request %s", pid)
+    return False
+
+
+def _reorder_one(conn, pid):
+    from app.approvals import services as svc
+    # claim the request (PG row lock / SQLite write lock) before reading it
+    if conn.execute("UPDATE pr_requests SET current_seq=current_seq WHERE id=? AND "
+                    "status='pending'", (pid,)).rowcount != 1:
+        return False
+    pr = dict(conn.execute("SELECT * FROM pr_requests WHERE id=?", (pid,)).fetchone())
+    cur = pr["current_seq"] or 0
+    pend = [dict(s) for s in conn.execute(
+        "SELECT * FROM pr_steps WHERE pr_id=? AND seq>=? ORDER BY seq, id", (pid, cur)).fetchall()]
+    # a parallel or abnormal ladder (shared seq, signed rung above the current one): leave it
+    if not cur or not pend or pend[0]["seq"] != cur or any(s["status"] != "pending" for s in pend) \
+            or len({s["seq"] for s in pend}) != len(pend):
+        return False
+    new = _in_order(pend)
+    if [s["id"] for s in new] == [s["id"] for s in pend]:
+        return False                                         # already in order
+    old, now_cur = pend[0], new[0]
+    moved = old["id"] != now_cur["id"]
+    if moved and (svc._pr_field(pr, "hold_reason") or "").strip():
+        _log.info("item control re-order skipped request %s: on hold", pid)
+        return False      # the current rung's signers may lift a hold: resume_request re-orders it
+    for seq, s in enumerate(new, cur):
+        if s["seq"] != seq:
+            conn.execute("UPDATE pr_steps SET seq=? WHERE id=?", (seq, s["id"]))
+    if moved:             # the rung that was waiting waits again later: restart both clocks
+        conn.execute("UPDATE pr_steps SET activated_at=NULL, escalated=0, escalated_at=NULL, "
+                     "escalated2_at=NULL WHERE id=?", (old["id"],))
+        conn.execute("UPDATE pr_steps SET activated_at=?, escalated=0, escalated_at=NULL, "
+                     "escalated2_at=NULL WHERE id=?", (svc._now(), now_cur["id"]))
+        svc._forget_step_views(conn, [old["id"]])
+        svc._clear_sign_prompts(conn, pr, [old])
+    svc.stamp_step_actions(conn, pid)
+    svc.audit(conn, pid, "system", "ladder_reordered",
+              "Ladder re-ordered: item control after procurement manager (%s)%s." % (
+                  " > ".join(svc.stage_label(s["stage"]) for s in new),
+                  "; the request now waits for %s" % svc.stage_label(now_cur["stage"]) if moved else ""))
+    if moved:
+        row = conn.execute("SELECT * FROM pr_steps WHERE id=?", (now_cur["id"],)).fetchall()
+        svc._prompt_rung(conn, pr, row, "%s (%s) needs your %s approval." % (
+            pr["pr_no"], pr["title"] or "", svc.stage_label(now_cur["stage"])))
+    return True
 
 
 BF_BATCH = 20   # adds per call: each costs ~20 round trips, and it runs inside a web request
