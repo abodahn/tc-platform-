@@ -209,8 +209,8 @@ def run():
                         data={"_csrf": "tok"})
         with cli.session_transaction() as s:
             f = s.pop("_flashes", [])
-        chk("POST redirects back to the quotes panel",
-            resp.status_code == 302 and resp.headers["Location"].endswith("#prQuotes"),
+        chk("POST redirects back to the quotes' Per item tab",
+            resp.status_code == 302 and resp.headers["Location"].endswith("#qtItems"),
             (resp.status_code, resp.headers.get("Location")))
         chk("success flash", any(c == "success" and m.startswith("Line awarded") for c, m in f), f)
         chk("line 2 is BetaCo again", item(l2)["quote_id"] == qb and item(l2)["vendor"] == "BetaCo")

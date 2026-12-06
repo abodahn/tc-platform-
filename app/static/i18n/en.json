@@ -6435,5 +6435,19 @@
   "otw.mon.9": "Sep",
   "otw.mon.10": "Oct",
   "otw.mon.11": "Nov",
-  "otw.mon.12": "Dec"
+  "otw.mon.12": "Dec",
+  "proc.qx.summary": "Decision summary",
+  "proc.qx.count": "Quotations",
+  "proc.qx.no_min": "No minimum at this value",
+  "proc.qx.chosen": "Chosen supplier",
+  "proc.qx.none_chosen": "None chosen yet",
+  "proc.qx.lowest": "Lowest price",
+  "proc.qx.gap": "Chosen vs lowest",
+  "proc.qx.is_lowest": "The chosen quote is the lowest",
+  "proc.qx.is_lowest_full": "The chosen quote is the lowest complete quote",
+  "proc.qx.low_full": "Lowest complete quote:",
+  "proc.qx.tab_totals": "Totals",
+  "proc.qx.tab_items": "Per item",
+  "proc.qx.tab_checks": "Checks",
+  "proc.qx.needs_action": "needs action"
 }
