@@ -2838,7 +2838,9 @@
 
 <!-- Audit trail: the super admin's alone (owner, 2026-11-29). A table read
      oldest first, rows banded by phase (otw.audit_view decides the phase). -->
-{% if cu and cu.role == 'super_admin' %}
+{#- Super admin + the Warehouse Manager (owner 2026-12-06). Money details still
+    follow the money rule (otw.audit_view); IP addresses stay super-admin only. -#}
+{% if cu and cu.role in ('super_admin', 'warehouse_manager') %}
 {% from "approvals/_otw_macros.html" import dur as atr_dur %}
 <div class="panel mt-4">
   <details>
@@ -2883,7 +2885,7 @@
           <td class="atr-by">{% if e.actor == 'system' and e.name == e.actor %}<b data-i18n="proc.atr.system">System</b>{% else %}<b>{{ e.name }}</b>{% endif %}{% if e.role or e.name != e.actor %}<span class="atr-sub">{{ e.role }}{% if e.role and e.name != e.actor %} · {% endif %}{% if e.name != e.actor %}<bdi>{{ e.actor }}</bdi>{% endif %}</span>{% endif %}</td>
           <td class="atr-at"><time dir="ltr" title="{{ e.at|lt }}">{{ e.at|lt(16) }}</time></td>
           <td class="atr-since">{{ atr_dur(e.since_h) }}</td>
-          <td class="atr-detail">{% if e.detail %}<span dir="auto">{{ e.detail }}</span>{% endif %}{% if e.ip %}<span class="atr-ip">IP <bdi>{{ e.ip }}</bdi></span>{% endif %}</td>
+          <td class="atr-detail">{% if e.detail %}<span dir="auto">{{ e.detail }}</span>{% endif %}{% if e.ip and cu.role == 'super_admin' %}<span class="atr-ip">IP <bdi>{{ e.ip }}</bdi></span>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>

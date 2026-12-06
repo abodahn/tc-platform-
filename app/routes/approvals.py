@@ -1625,8 +1625,10 @@ def detail(pr_id):
     # The audit trail is the super admin's alone (owner, 2026-11-29). The reasons
     # it carried are lifted out first, then the rows are not sent to anyone else.
     reasons = svc.pr_reasons(bundle["events"], pr, show_commercial, bundle["steps"])
-    if (user or {}).get("role") != "super_admin":
+    # The Warehouse Manager reads the trail too (owner, 2026-12-06).
+    if (user or {}).get("role") not in ("super_admin", "warehouse_manager"):
         bundle["events"] = []
+    if (user or {}).get("role") != "super_admin":
         reasons["wh_revised"] = []   # "Revised by the warehouse": super admin only (owner, 2026-11-29)
     # "Where is my request?" — a broken estimate must never cost the page.
     try:
