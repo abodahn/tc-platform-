@@ -14,6 +14,10 @@ approves it, and never the person who created it or sent it back for approval
 register no.), email or bank details sends an approved supplier back to pending:
 that is the classic way to divert a payment. Whoever makes such a change may not
 approve that supplier afterwards, whatever its status was.
+
+SWITCHED OFF (owner, 2026-12-04): with C.VENDOR_APPROVAL_REQUIRED False a
+pending supplier reads as approved and an edit never sends one back. Only
+'blocked' refuses; unblocking keeps the four-eyes rule.
 """
 from datetime import date, timedelta
 
@@ -71,7 +75,8 @@ def status_of(row):
     row = dict(row)
     s = (row.get("status") or "").strip()
     if s in STATUSES:
-        return s
+        # vendor approval switched off (owner 2026-12-04): pending == approved
+        return "approved" if s == "pending" and not C.VENDOR_APPROVAL_REQUIRED else s
     return "approved" if row.get("is_active") else "blocked"
 
 
@@ -92,9 +97,10 @@ def vendor_state(conn, name):
 
 
 def award_refusal(conn, name):
-    """Why this supplier may not be chosen / awarded: 'vendor_pending',
-    'vendor_blocked' or None. A name not on the master is not refused here —
-    issue_po() refuses it ('vendor_not_in_master'), as it always has."""
+    """Why this supplier may not be chosen / awarded: 'vendor_pending'
+    (only with C.VENDOR_APPROVAL_REQUIRED), 'vendor_blocked' or None. A name
+    not on the master is not refused here — issue_po() refuses it
+    ('vendor_not_in_master'), as it always has."""
     s = vendor_state(conn, name)
     return {"pending": "vendor_pending", "blocked": "vendor_blocked"}.get(s)
 
@@ -229,13 +235,17 @@ def back_to_pending(conn, vendor_id, old, changes, user, ip=None):
     """An approved supplier whose identity / email / bank details changed goes
     back for approval; the audit says old -> new with bank numbers masked. The
     editor is recorded as submitter on EVERY such change (pending or blocked
-    too), so they can never approve / unblock the details they typed."""
+    too), so they can never approve / unblock the details they typed. With
+    C.VENDOR_APPROVAL_REQUIRED off nothing goes back: the change is only audited."""
     me = _uname(user)
     detail = "; ".join(f"{f}: {a} -> {b}" for f, a, b in changes)
     conn.execute("UPDATE proc_vendors SET submitted_by=? WHERE id=?", (me, vendor_id))
+    # Stored as pending either way, so switching approval back on re-reviews these
+    # details; while it is off status_of still reads pending as approved.
     if status_of(old) == "approved":
         conn.execute("UPDATE proc_vendors SET status='pending', status_by=?, "
                      "status_at=? WHERE id=?", (me, _now(), vendor_id))
+    if C.VENDOR_APPROVAL_REQUIRED and status_of(old) == "approved":
         _wf_audit(conn, me, "vendor_resubmitted",
                   f"Vendor #{vendor_id} {old.get('name')}: approved -> pending ({detail})", ip)
     else:
@@ -325,6 +335,8 @@ def page_context(vendors, args, user):
     counts = {s: sum(1 for v in vendors if v["vstatus"] == s) for s in STATUSES}
     counts["warn"] = sum(1 for v in vendors if v["warnings"])
     st = (args.get("status") or "").strip()
+    if st == "pending" and not C.VENDOR_APPROVAL_REQUIRED:
+        st = ""     # an old ?status=pending link shows the whole list
     q = (args.get("q") or "").strip().casefold()
     shown = [v for v in vendors
              if (not st or v["vstatus"] == st or (st == "warn" and v["warnings"]))

@@ -377,7 +377,7 @@ def main():
         va = GET("lv.alice", "/procurement/vendors?q=LV").get_data(as_text=True)
         vt = [t for t in trs(vh)]
         ok("vendors: board by status, grouped by status / category / documents / terms",
-           any('data-lv-board="pending|' in t and 'data-lv-group-category="LV Fabric|' in t
+           any('data-lv-board="%s|' % ("pending" if __import__("app.approvals.constants", fromlist=["x"]).VENDOR_APPROVAL_REQUIRED else "approved") in t and 'data-lv-group-category="LV Fabric|' in t
                and 'data-lv-group-docs="docs_ok|' in t and 'data-lv-group-terms="30 days|' in t for t in vt), vt[:1])
         ok("vendors: the dues column is the super admin's (full money) only",
            'data-lv-col="dues"' in vh and 'data-lv-col="dues"' not in va)

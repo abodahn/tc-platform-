@@ -216,6 +216,8 @@ def record(conn, pr, step, a, uname, signer_name, note, now, ip=None):
 def pending_first_orders(conn):
     """{vendor name key: [pr_no]} for pending requests whose new-supplier review
     is still to be done. For the Vendors page; no amounts."""
+    if not C.NEWVENDOR_REVIEW_REQUIRED:     # Control D off (owner 2026-12-04)
+        return {}
     from app.approvals import services as svc
     known, masters, out = known_suppliers(conn), _masters(conn), {}
     threshold = float(svc.num_setting(conn, "newvendor_review_egp"))

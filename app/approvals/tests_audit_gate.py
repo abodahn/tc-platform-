@@ -147,7 +147,23 @@ def main():
         s_html = html(sa, page)
         ok("super admin: the audit trail renders", 'data-i18n="proc.timeline"' in s_html
            and "zz recount the gloves" in s_html)
-        for who, u in (("requester", req), ("approver", signer[second["stage"]]),
+        # owner 2026-12-06: the Warehouse Manager sees the trail too — no IPs, and
+        # money details only under the money rule
+        whm = mkuser("ag_whm_view", "warehouse_manager")
+        w_html = html(whm, page)
+        ok("warehouse manager: the audit trail renders (steps, who, when)",
+           'data-i18n="proc.timeline"' in w_html and 'class="atr-step"' in w_html)
+        _trail = w_html.split('data-i18n="proc.timeline"', 1)[-1]
+        _mv = svc.money_view(whm, dict(conn.execute("SELECT * FROM pr_requests WHERE id=?", (pid,)).fetchone()),
+                             [dict(r) for r in conn.execute("SELECT * FROM pr_steps WHERE pr_id=?", (pid,))])
+        ok("warehouse manager: a non-money detail (the send-back reason) is shown",
+           "zz recount the gloves" in _trail)
+        ok("warehouse manager: a price in the trail only under the money rule (%r)" % _mv,
+           _mv == "full" or "987.5" not in _trail)
+        ok("warehouse manager: no IP addresses in it", 'class="atr-ip"' not in w_html)
+        _appr = next((s for s in (second["stage"], first["stage"]) if s != "warehouse_manager"),
+                     "purchasing")
+        for who, u in (("requester", req), ("approver (%s)" % _appr, signer[_appr]),
                        ("it_director (access_admin)", itd)):
             r = GET(u, page)
             h = r.get_data(as_text=True)

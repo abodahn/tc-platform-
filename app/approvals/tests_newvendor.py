@@ -8,6 +8,9 @@ threshold with VAT and FX, the rung that gets it (first finance rung, never
 the CEO), the server refusing without the checklist and accepting with it, a
 supplier change asking again, requests signed before it shipped left alone,
 and the money gate on the request page.
+
+Sections 1-8 run with C.NEWVENDOR_REVIEW_REQUIRED switched ON (the control as
+built); section 9 is the owner's 2026-12-04 decision, the switch OFF.
 """
 import os
 import sys
@@ -47,6 +50,7 @@ def run():
     with app.app_context():
         from app.db import get_db
         from app.approvals import services as svc, constants as C, new_vendor as NV
+        C.NEWVENDOR_REVIEW_REQUIRED = True     # sections 1-8: the control switched on
 
         conn = get_db()
         signer = {}
@@ -401,6 +405,35 @@ def run():
         r = get(out_cl, "/procurement/vendors")
         chk("no-money viewer: no first-order flag on the Vendors page",
             'data-i18n="newvendor.first_pending"' not in r.get_data(as_text=True), r.status_code)
+
+        # ---- 9. owner 2026-12-04: Control D switched OFF ---------------------------------
+        print("9. switched off (owner 2026-12-04)")
+        C.NEWVENDOR_REVIEW_REQUIRED = False
+        off, _ = make("Switched Off Co", 900000)
+        step = sign_until(off, first_fin["stage"])
+        fcl = app.test_client()
+        with fcl.session_transaction() as session:
+            session["uid"], session["ep"] = signer[step["stage"]]["id"], 0
+        html = get(fcl, "/procurement/pr/%d" % off).get_data(as_text=True)
+        chk("no New supplier panel, badge or checklist on the request page",
+            'id="prNewVendor"' not in html and 'name="nv_check"' not in html
+            and "New supplier · first order" not in html)
+        ok, msg = svc.act_on_step(off, signer[step["stage"]], "approve")
+        chk("the finance rung signs a large first order with no checklist", ok, msg)
+        conn = get_db()
+        rv = conn.execute("SELECT 1 FROM pr_newvendor_reviews WHERE pr_id=?", (off,)).fetchall()
+        ev = conn.execute("SELECT 1 FROM pr_events WHERE pr_id=? AND action='newvendor_review'",
+                          (off,)).fetchall()
+        fo = NV.pending_first_orders(conn)
+        conn.close()
+        chk("no review row and no trail event written", not rv and not ev)
+        chk("no first orders owe a review", fo == {}, fo)
+        html = get(adm, "/procurement/vendors").get_data(as_text=True)
+        chk("vendors page: no first-order badge", 'data-i18n="newvendor.first_pending"' not in html)
+        html = get(adm, "/procurement/workflow").get_data(as_text=True)
+        chk("governance screen: no new-supplier threshold knob",
+            'value="newvendor_review_egp"' not in html
+            and "New supplier: extra Finance review from (EGP)" not in html)
 
     print("PASS" if OK[0] else "FAIL")
     return OK[0]

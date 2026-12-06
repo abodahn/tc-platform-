@@ -4,6 +4,10 @@ APPROVED suppliers chosen / awarded / ordered from / advanced, the comments
 thread on a request, and Arabic/Turkish statuses, audit names and bell
 notifications.
 
+Sections 1-10 run with C.VENDOR_APPROVAL_REQUIRED switched ON (the control as
+built). Section 11 is the owner's 2026-12-04 decision, the switch OFF: pending
+reads as approved, edits never send a supplier back, only 'blocked' refuses.
+
     python -m app.approvals.tests_vendors
 """
 import json
@@ -32,6 +36,8 @@ def run():
     # would inherit the previous request's user from g.
     app.before_request(lambda: g.pop("user", None) and None)
     with app.app_context():
+        from app.approvals import constants as C
+        C.VENDOR_APPROVAL_REQUIRED = True    # sections 1-10: the control switched on
         from app.approvals import services as svc
         from app.approvals import vendors as V
         from app.approvals import notif_text as N
@@ -448,6 +454,86 @@ def run():
         for path in ("/procurement/vendors", "/procurement/vendors?status=warn&q=a"):
             r = client(admin["id"]).get(path)
             assert r.status_code == 200 and 'data-lv-key="proc-vendors"' in r.get_data(as_text=True), path
+
+        # ---- 11. owner 2026-12-04: vendor approval switched OFF -----------------
+        html_on = client(ids["v.buyer"]).get("/procurement/vendors").get_data(as_text=True)
+        assert "proc.vendors.new_pending" in html_on and "proc.vendors.resubmit_note" in html_on
+        assert "proc.vendors.f_pending" in html_on
+        C.VENDOR_APPROVAL_REQUIRED = False
+        # a new supplier works at once: stored pending (so switching approval back on
+        # re-reviews it), read as approved while the switch is off
+        assert svc.create_vendor({"name": "Off New Co", "tax_id": "TX-OFF"}, buyer) == (True, "")
+        off = vid("Off New Co")
+        _row = q("SELECT * FROM proc_vendors WHERE id=?", off)
+        assert _row["status"] == "pending" and V.status_of(_row) == "approved"
+        # an existing PENDING row reads approved and passes every gate
+        x("UPDATE proc_vendors SET status='pending' WHERE id=?", acme)
+        c = get_db()
+        assert V.vendor_state(c, "Acme Test Supplies") == "approved"
+        assert V.award_refusal(c, "Acme Test Supplies") is None and svc.vendor_approved(c, "Acme Test Supplies")
+        c.close()
+        p6, _ = svc.create_pr({"title": "Off gate", "department": "IT"},
+                              [{"item": "Stapler", "qty": 1, "unit_price": 0}], staff, submit=False)
+        it6 = q("SELECT id FROM pr_items WHERE pr_id=?", p6)["id"]
+        assert svc.add_quote(p6, {"vendor": "Acme Test Supplies", "amount": "30", "payment_terms": "cash",
+                                  "lines": {it6: "30"}}, buyer, filename="q.pdf",
+                             content_type="application/pdf", content_b64=PDF)[0]
+        q6 = q("SELECT id FROM pr_quotes WHERE pr_id=?", p6)["id"]
+        assert svc.choose_quote(p6, q6, buyer) == (True, "")
+        assert svc.apply_chosen_quote(p6, q6, buyer)[0]
+        assert svc.award_quote_line(p6, it6, q6, buyer)[0]
+        assert svc.update_quote(q6, {"amount": "31", "lines": {it6: "31"}}, user=buyer, pr_id=p6)[0]
+        x("UPDATE pr_requests SET status='approved', vendor='Acme Test Supplies' WHERE id=?", p6)
+        x("UPDATE pr_items SET vendor='Acme Test Supplies', unit_price=31 WHERE pr_id=?", p6)
+        ok, res = svc.issue_po(p6, buyer)
+        assert ok, res
+        res = svc.authorize_advance(p6, 10, "", fin)
+        assert res[1] != "vendor_not_approved", res     # the advance gate passes the supplier
+        res = svc.add_payment(p6, {"amount": "1"}, fin)
+        assert res == (True, "") or not str(res[1]).startswith(("vendor_", "advance_vendor")), res
+        assert svc.email_po_to_vendor(p6, buyer) != (False, "vendor_pending")
+        # pick lists: requester datalist and the line supplier select offer it
+        html = client(ids["v.staff"]).get("/procurement/new").get_data(as_text=True)
+        assert '<option value="Off New Co"></option>' in html and \
+            '<option value="Acme Test Supplies"></option>' in html
+        html = client(ids["v.buyer"]).get("/procurement/pr/%d" % p5).get_data(as_text=True)
+        assert '<option value="Brand New Pending Co" ' in html and '<option value="Off New Co" ' in html
+        # an edit of the bank / email keeps it approved: audited, no "returned to approval"
+        n_resub = q("SELECT COUNT(*) c FROM pr_events WHERE action='vendor_resubmitted'")["c"]
+        assert svc.update_vendor(off, {"name": "Off New Co", "tax_id": "TX-OFF", "email": "x@example.test",
+                                       "bank_account_no": "EG1111222233334444"}, buyer)[0]
+        assert V.status_of(q("SELECT * FROM proc_vendors WHERE id=?", off)) == "approved"
+        assert q("SELECT COUNT(*) c FROM pr_events WHERE action='vendor_resubmitted'")["c"] == n_resub
+        ev = q("SELECT detail FROM pr_events WHERE action='vendor_details_changed' ORDER BY id DESC LIMIT 1")
+        assert ev and "Off New Co" in ev["detail"] and "EG1111222233334444" not in ev["detail"], ev
+        # the page: no pending chip / notes / approve button, ?status=pending shows all
+        html = client(ids["v.buyer"]).get("/procurement/vendors").get_data(as_text=True)
+        for k in ("proc.vendors.new_pending", "proc.vendors.resubmit_note", "proc.vendors.f_pending",
+                  "proc.vendors.pending_note", "proc.vendors.st_pending"):
+            assert k not in html, k
+        html = client(ids["v.fin"]).get("/procurement/vendors?status=pending").get_data(as_text=True)
+        assert "Legacy Active Co" in html and "Acme Test Supplies" in html
+        assert "proc.vendors.approve" not in html and "proc.vendors.pending_note" not in html
+        # 'blocked' is untouched: refused, flagged on the request, unblock keeps four eyes
+        p7, _ = svc.create_pr({"title": "Off blocked", "department": "IT"},
+                              [{"item": "Folder", "qty": 1, "unit_price": 0}], staff, submit=False)
+        it7 = q("SELECT id FROM pr_items WHERE pr_id=?", p7)["id"]
+        assert svc.add_quote(p7, {"vendor": "Acme Test Supplies", "amount": "5", "payment_terms": "cash",
+                                  "lines": {it7: "5"}}, buyer, filename="q.pdf",
+                             content_type="application/pdf", content_b64=PDF)[0]
+        q7 = q("SELECT id FROM pr_quotes WHERE pr_id=?", p7)["id"]
+        assert V.block_vendor(acme, "kept control", fin)[0]
+        assert svc.choose_quote(p7, q7, buyer) == (False, "vendor_blocked")
+        assert svc.add_payment(p6, {"amount": "1"}, fin) == (False, "vendor_blocked")
+        html = bc.get("/procurement/pr/%d" % p6).get_data(as_text=True)
+        assert 'id="prVendorFlags"' in html and "proc.vendors.st_blocked" in html
+        assert "proc.vendors.checks_note" not in html
+        html = client(ids["v.fin"]).get("/procurement/vendors?status=blocked").get_data(as_text=True)
+        assert "Acme Test Supplies" in html and "proc.vendors.unblock" in html
+        x("UPDATE proc_vendors SET submitted_by='v.fin' WHERE id=?", acme)
+        assert V.approve_vendor(acme, fin) == (False, "vendor_self_approve")
+        assert V.approve_vendor(acme, U["v.fin2"]) == (True, "")
+        assert svc.choose_quote(p7, q7, buyer) == (True, "")
     print("vendors lane: OK")
 
 

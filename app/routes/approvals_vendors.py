@@ -113,6 +113,11 @@ def proc_i18n_has(key):
 
 
 @bp.app_template_global()
+def proc_vendor_approval_on():
+    return V.C.VENDOR_APPROVAL_REQUIRED
+
+
+@bp.app_template_global()
 def proc_vendor_flags(bundle):
     try:
         return V.request_flags(bundle)

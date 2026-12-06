@@ -67,7 +67,7 @@
 {#- Filter: status chips + search. GET, so a filtered view can be bookmarked. -#}
 <form method="get" action="{{ url_for('approvals.vendors') }}" class="vnd-filter" role="search">
   <div class="vnd-chips" role="group" aria-label="Status" data-i18n-title="proc.vendors.filter">
-    {% for key, label in [('', 'All'), ('pending', 'Pending'), ('approved', 'Approved'), ('blocked', 'Blocked'), ('warn', 'Documents expiring')] %}
+    {% for key, label in [('', 'All')] + ([('pending', 'Pending')] if proc_vendor_approval_on() else []) + [('approved', 'Approved'), ('blocked', 'Blocked'), ('warn', 'Documents expiring')] %}
     <a class="btn btn-sm {{ 'btn-primary' if v_status == key else 'btn-ghost' }}"
        href="{{ url_for('approvals.vendors', status=key or None, q=v_q or None) }}"
        {% if v_status == key %}aria-current="true"{% endif %}>
@@ -203,7 +203,7 @@
                         <div class="field"><label data-i18n="proc.vendors.bank_account_name">Account name</label><input name="bank_account_name" value="{{ v.bank_account_name or '' }}"></div>
                       </div>
                       <div class="field"><label data-i18n="proc.vendors.bank_account_no">IBAN / account number</label><input name="bank_account_no" value="{{ v.bank_account_no or '' }}" dir="ltr" autocomplete="off" spellcheck="false"></div>
-                      <div class="muted" style="font-size:12px" data-i18n="proc.vendors.resubmit_note">Changing the email or bank details sends an approved supplier back for approval.</div>
+                      {% if proc_vendor_approval_on() %}<div class="muted" style="font-size:12px" data-i18n="proc.vendors.resubmit_note">Changing the email or bank details sends an approved supplier back for approval.</div>{% endif %}
                     </fieldset>
                     <button class="btn btn-ghost btn-sm" type="submit" data-i18n="proc.vendor.save">Save vendor</button>
                   </form>
@@ -312,7 +312,7 @@
           </div>
           <div class="field"><label data-i18n="proc.vendors.bank_account_no">IBAN / account number</label><input name="bank_account_no" autocomplete="off" dir="ltr" spellcheck="false"></div>
         </fieldset>
-        <div class="muted" style="font-size:12px;margin:-4px 0 8px" data-i18n="proc.vendors.new_pending">A new supplier starts as Pending. Finance or a procurement admin approves it before it can be chosen or ordered from.</div>
+        {% if proc_vendor_approval_on() %}<div class="muted" style="font-size:12px;margin:-4px 0 8px" data-i18n="proc.vendors.new_pending">A new supplier starts as Pending. Finance or a procurement admin approves it before it can be chosen or ordered from.</div>{% endif %}
         <div class="muted" style="font-size:11px;margin:0 0 8px" data-i18n="vsc.manual_note">Manual rating is a person's judgement typed on this screen. The measured score is computed from goods receipts, returns and invoices — the two are shown side by side and are never mixed.</div>
         <button class="btn btn-primary" type="submit" data-i18n="proc.save_vendor">Save vendor</button>
       </form>

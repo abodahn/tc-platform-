@@ -149,10 +149,11 @@ with app.app_context():
     okk, msg = svc.act_on_step(pr_id, signer["factory_manager"], "approve")
     ok("factory manager signs: %s" % msg, okk)
     okk, msg = svc.act_on_step(pr_id, signer["control"], "approve")
-    ok("first order from a new supplier: control needs the checklist (new_vendor.py)",
-       (okk, msg) == (False, "newvendor_review_required"))
-    okk, msg = svc.act_on_step(pr_id, signer["control"], "approve",
-                               nv_review={"checks": ["registration", "contact", "price"]})
+    if C.NEWVENDOR_REVIEW_REQUIRED:      # off since 2026-12-04 (owner): signs with no checklist
+        ok("first order from a new supplier: control needs the checklist (new_vendor.py)",
+           (okk, msg) == (False, "newvendor_review_required"))
+        okk, msg = svc.act_on_step(pr_id, signer["control"], "approve",
+                                   nv_review={"checks": ["registration", "contact", "price"]})
     ok("financial control signs: %s" % msg, okk)
     okk, msg = svc.act_on_step(pr_id, signer["cfo"], "approve")
     ok("cfo signs: %s" % msg, okk)
@@ -353,7 +354,7 @@ with app.app_context():
     ok("workflow_view: 6 stages, 6 gates, %d statuses, 4 knobs"
        % len(v["statuses"]),
        len(v["stages"]) == len(C.LADDER) and len(v["gates"]) == 6
-       and len(v["statuses"]) == len(C.PR_STATUSES) and len(v["knobs"]) == len(C.WORKFLOW_SETTINGS))
+       and len(v["statuses"]) == len(C.PR_STATUSES) and len(v["knobs"]) == len(C.WORKFLOW_SETTINGS) - (not C.NEWVENDOR_REVIEW_REQUIRED))
     ok("every stage carries a non-empty explanation %r"
        % [s["stage"] for s in v["stages"] if not s["explanation"]],
        all(s["explanation"] for s in v["stages"]))
