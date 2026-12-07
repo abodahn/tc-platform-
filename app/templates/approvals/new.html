@@ -232,6 +232,7 @@
         <span data-i18n="proc.desc">Description</span>
         <span data-i18n="proc.uom">UOM</span>
         <span data-i18n="proc.qty">Qty</span>
+        <span class="li-photo-h" data-i18n="proc.photo">Photo</span>
         <span></span>
       </div>
       <div id="rows"></div>
@@ -372,11 +373,59 @@
       +   'autocomplete="off" data-ac>'
       + '<select name="unit[]" class="li-uom">' + UNIT_OPTS + '</select>'
       + '<input name="qty[]" type="number" min="0" step="any" value="1" class="js-calc">'
+      + photoCell()
       + '<button type="button" class="li-del" title="Remove">✕</button>'
       + '<output class="li-pack" hidden></output>'
       + '<output class="li-qtyflag" hidden role="status"></output>'
       + '</div>';
   }
+  // Item photo: one per line. The file input is named photo_<key> and the hidden
+  // photo_key[] travels with the line's other arrays, so the server pairs them
+  // however rows are added or removed. photo_del[]=1 drops the saved photo.
+  var PHOTO_URL = {{ (url_for('approvals.item_photo', pr_id=editing.id, line_id=0) if editing else '')|tojson }};
+  var photoSeq = 0;
+  function photoCell(){
+    var k = 'p' + (++photoSeq);
+    return '<span class="li-photo">'
+      + '<input name="photo_key[]" type="hidden" value="' + k + '">'
+      + '<input name="photo_del[]" type="hidden">'
+      + '<label class="li-photo-pick"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></svg>'
+      +   '<img alt="" hidden><span class="sr-only" data-i18n="proc.item_photo">Add or replace the item photo</span>'
+      +   '<input type="file" name="photo_' + k + '" accept="image/*"></label>'
+      + '<button type="button" class="li-photo-rm" hidden>✕<span class="sr-only" data-i18n="proc.item_photo_remove">Remove photo</span></button>'
+      + '</span>';
+  }
+  function photoShow(r, src){
+    var img = r.querySelector('.li-photo-pick img');
+    if (src) img.src = src; else img.removeAttribute('src');
+    img.hidden = !src;
+    r.querySelector('.li-photo-rm').hidden = !src;
+    r.querySelector('.li-photo-pick').classList.toggle('has-photo', !!src);
+  }
+  // The saved photo of an edited line, unless it was removed.
+  function photoSaved(r){ return r.querySelector('[name="photo_del[]"]').value ? null : (r.dataset.photo || null); }
+  var submitBtns = document.querySelectorAll('#prForm button[name="action"]');
+  rows.addEventListener('change', function(e){
+    var inp = e.target;
+    if (inp.type !== 'file') return;
+    var r = inp.closest('.li-row'), f = inp.files && inp.files[0];
+    function use(file){ r.querySelector('[name="photo_del[]"]').value = ''; photoShow(r, URL.createObjectURL(file)); }
+    function refuse(){ inp.value = ''; photoShow(r, photoSaved(r));
+      var m = window.tcT ? tcT('proc.item_photo_bad') : '';
+      if (!m || m === 'proc.item_photo_bad') m = 'Choose a JPEG, PNG or WebP photo of 3 MB or less.';
+      if (window.tcToast) tcToast(m, 'error'); }
+    if (!f) { photoShow(r, photoSaved(r)); return; }
+    if (!/^image\//.test(f.type)) { refuse(); return; }
+    // Shrunk like the delivery-note photo, so a few phone photos stay under the upload limit.
+    submitBtns.forEach(function(b){ b.disabled = true; });
+    (window.tcShrinkPhoto ? tcShrinkPhoto(f) : Promise.reject()).then(function(b){
+      var out = new File([b], 'item.jpg', { type: 'image/jpeg' }), dt = new DataTransfer();
+      dt.items.add(out); inp.files = dt.files; use(out);
+    }).catch(function(){
+      if (f.size <= 3 * 1024 * 1024 && /^image\/(jpeg|png|webp)$/.test(f.type)) use(f); else refuse();
+    }).then(function(){ submitBtns.forEach(function(b){ b.disabled = false; }); });
+  });
+
   // tcApplyI18n: a cloned row carries data-i18n-ph attributes that were never
   // translated, because app.js ran before this row existed.
   function addRow(){ rows.insertAdjacentHTML('beforeend', rowHtml()); recalc();
@@ -447,9 +496,18 @@
   rows.addEventListener('input', function(e){ if(e.target.classList.contains('js-calc')) recalc(); });
   rows.addEventListener('change', function(e){ if(e.target.name==='unit[]') recalc(); });
   rows.addEventListener('click', function(e){
+    var rm = e.target.closest('.li-photo-rm');
+    if (rm) {
+      var pr = rm.closest('.li-row');
+      pr.querySelector('.li-photo-pick input').value = '';
+      pr.querySelector('[name="photo_del[]"]').value = '1';
+      photoShow(pr, null);
+    }
     if (e.target.classList.contains('li-del')) {
       if (rows.querySelectorAll('.li-row').length > 1) e.target.closest('.li-row').remove();
-      else { e.target.closest('.li-row').querySelectorAll('input').forEach(function(i){ if(i.type==='number') i.value = (i.name==='qty[]'?'1':'0'); else i.value=''; }); }
+      else { var lr = e.target.closest('.li-row');
+        lr.querySelectorAll('input').forEach(function(i){ if(i.name==='photo_key[]') return; if(i.type==='number') i.value = (i.name==='qty[]'?'1':'0'); else i.value=''; });
+        delete lr.dataset.photo; photoShow(lr, null); }
       recalc();
     }
   });
@@ -742,6 +800,11 @@
     // would drop the Purchasing cost reference at the pricing gate.
     var ci = r.querySelector('[name="item_id[]"]');
     if (ci) ci.value = (it.item_id != null ? it.item_id : '');
+    // Edit: the line's saved photo. Kept unless replaced or removed.
+    if (it.photo_att_id && it.id && PHOTO_URL) {
+      r.dataset.photo = PHOTO_URL.replace(/\/0\/photo$/, '/' + it.id + '/photo') + '?inline=1';
+      photoShow(r, r.dataset.photo);
+    }
   }
 
   // Editing an existing draft: render all its line items.
@@ -1004,4 +1067,5 @@
 </script>
 
 <script src="{{ url_for('static', filename='js/english-only.js') }}"></script>
+<script src="{{ url_for('static', filename='js/rcvscan.js') }}?v={{ static_v('js/rcvscan.js') }}" defer></script>
 {% endblock %}

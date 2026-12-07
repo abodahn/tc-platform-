@@ -47,6 +47,25 @@
   var FORMATS = ["code_128", "ean_13", "ean_8", "qr_code", "code_39", "upc_a"];
   var MAX_SIDE = 1600, MAX_BYTES = 3 * 1024 * 1024;
 
+  // Photo -> JPEG blob, longest side <= MAX_SIDE. Also used by the request form's item photos.
+  function shrink(f) {
+    return new Promise(function (ok, bad) {
+      var url = URL.createObjectURL(f), img = new Image();
+      img.onload = function () {
+        var k = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+        var c = document.createElement("canvas");
+        c.width = Math.round(img.naturalWidth * k);
+        c.height = Math.round(img.naturalHeight * k);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        c.toBlob(function (b) { b ? ok(b) : bad(); }, "image/jpeg", 0.82);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); bad(); };
+      img.src = url;
+    });
+  }
+  root.tcShrinkPhoto = shrink;
+
   function tr(k, fb, vars) {
     var s = root.tcT ? root.tcT(k) : k;
     if (!s || s === k) s = fb;
@@ -185,23 +204,6 @@
       pSay("", "");
     }
     clear.addEventListener("click", reset);
-
-    function shrink(f) {
-      return new Promise(function (ok, bad) {
-        var url = URL.createObjectURL(f), img = new Image();
-        img.onload = function () {
-          var k = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
-          var c = document.createElement("canvas");
-          c.width = Math.round(img.naturalWidth * k);
-          c.height = Math.round(img.naturalHeight * k);
-          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-          URL.revokeObjectURL(url);
-          c.toBlob(function (b) { b ? ok(b) : bad(); }, "image/jpeg", 0.82);
-        };
-        img.onerror = function () { URL.revokeObjectURL(url); bad(); };
-        img.src = url;
-      });
-    }
 
     function ready(f) {
       thumb.src = URL.createObjectURL(f);

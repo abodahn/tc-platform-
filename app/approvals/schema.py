@@ -928,6 +928,8 @@ _ITEM_MIGRATIONS = [
     # The quotation this line's price was awarded from (award_quote_line /
     # apply_chosen_quote). NULL = priced by hand, or before per-line awards.
     ("quote_id", "ALTER TABLE pr_items ADD COLUMN quote_id INTEGER"),
+    # The requester's photo of the item (pr_attachments.id). NULL = no photo.
+    ("photo_att_id", "ALTER TABLE pr_items ADD COLUMN photo_att_id INTEGER"),
 ]
 
 

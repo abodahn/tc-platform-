@@ -7,6 +7,7 @@ advancing/rejecting, and auto-generating the Purchase Order on final approval.
 Each mutating action writes an immutable audit event and surfaces the right
 platform-bell notification.
 """
+import base64
 import hashlib
 import logging
 import math
@@ -2376,6 +2377,9 @@ def update_pr(pr_id, header, items, user, ip=None, can_price=True):
             conn.execute("UPDATE pr_requests SET pricing_status='unpriced', "
                          "priced_at=NULL, priced_by=NULL WHERE id=?", (pr_id,))
         for lid in existing.keys() - claimed:
+            # a dropped line takes its photo with it
+            conn.execute("DELETE FROM pr_attachments WHERE pr_id=? AND id="
+                         "(SELECT photo_att_id FROM pr_items WHERE id=?)", (pr_id, lid))
             conn.execute("DELETE FROM pr_items WHERE id=? AND pr_id=?", (lid, pr_id))
         fill_units_from_catalogue(conn, items)
         for i, (it, lid) in enumerate(zip(items, line_ids), start=1):
@@ -7012,6 +7016,51 @@ def get_attachment(att_id):
     conn = get_db()
     try:
         return conn.execute("SELECT * FROM pr_attachments WHERE id=?", (att_id,)).fetchone()
+    finally:
+        conn.close()
+
+
+def set_item_photo(pr_id, line_id, user, ip=None, raw=None, kind=None):
+    """Attach (raw + kind from rcvscan.photo_kind) or remove (raw None) the photo of
+    one request line. A line has one photo: the previous one is deleted. The photo
+    is stored with the request's documents and pr_items.photo_att_id points at it."""
+    uname = (user or {}).get("username") or "system"
+    conn = get_db()
+    try:
+        row = conn.execute(
+            "SELECT i.seq, i.photo_att_id, p.pr_no FROM pr_items i "
+            "JOIN pr_requests p ON p.id=i.pr_id WHERE i.id=? AND i.pr_id=?",
+            (line_id, pr_id)).fetchone()
+        if not row or not (raw or row["photo_att_id"]):
+            return
+        if row["photo_att_id"]:
+            conn.execute("DELETE FROM pr_attachments WHERE id=? AND pr_id=?",
+                         (row["photo_att_id"], pr_id))
+        att_id = None
+        name = "%s line %s photo%s" % (row["pr_no"] or "PR", row["seq"], kind[0] if raw else "")
+        if raw:
+            att_id = conn.execute(
+                """INSERT INTO pr_attachments
+                   (pr_id, filename, content_type, size, content_b64, uploaded_by, created_at)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (pr_id, name, kind[1], len(raw), base64.b64encode(raw).decode("ascii"),
+                 uname, _now())).lastrowid
+        conn.execute("UPDATE pr_items SET photo_att_id=? WHERE id=?", (att_id, line_id))
+        audit(conn, pr_id, uname, "attachment",
+              ("Attached " + name) if raw else ("Removed the photo of line %s" % row["seq"]), ip)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def item_photo(pr_id, line_id):
+    """The photo row of one line of this request, or None."""
+    conn = get_db()
+    try:
+        return conn.execute(
+            "SELECT a.filename, a.content_type, a.content_b64 FROM pr_items i "
+            "JOIN pr_attachments a ON a.id=i.photo_att_id AND a.pr_id=i.pr_id "
+            "WHERE i.id=? AND i.pr_id=?", (line_id, pr_id)).fetchone()
     finally:
         conn.close()
 
