@@ -164,13 +164,15 @@ def _judge(r, since, max_secs):
 
 
 def _first_file_by_pr(conn, pr_ids):
-    """{pr_id: earliest created_at} over the request's attachments and quote files."""
+    """{pr_id: earliest created_at} over the request's attachments and quote files.
+    Line photos are left out: they show as thumbnails, and only a money viewer could
+    open them through download_attachment to clear the flag."""
     out, ids = {}, sorted(set(pr_ids))
     for i in range(0, len(ids), 500):
         chunk = ids[i:i + 500]
         ph = ",".join("?" * len(chunk))
         for sql in ("SELECT pr_id, MIN(created_at) AS m FROM pr_attachments "
-                    "WHERE pr_id IN (%s) GROUP BY pr_id",
+                    "WHERE pr_id IN (%s) AND COALESCE(item_photo, 0)=0 GROUP BY pr_id",
                     "SELECT pr_id, MIN(created_at) AS m FROM pr_quotes WHERE pr_id IN (%s) "
                     "AND content_b64 IS NOT NULL AND content_b64 <> '' GROUP BY pr_id"):
             for row in conn.execute(sql % ph, tuple(chunk)).fetchall():

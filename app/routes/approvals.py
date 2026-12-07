@@ -110,6 +110,33 @@ def _save_attachments(pr_id, user):
     return saved
 
 
+def _save_item_photos(pr_id, items):
+    """Each line's photo from the request form (file input photo_<key>, named by the
+    line's hidden photo_key[]). Runs after create_pr / update_pr, which number the
+    lines 1..n in `items` order. Only real JPEG/PNG/WebP bytes of 3 MB or less; a
+    refused photo never costs the request, it is saved without it and the line named."""
+    from app.db import get_db
+    conn = get_db()
+    try:
+        lines = conn.execute("SELECT id FROM pr_items WHERE pr_id=? ORDER BY seq, id",
+                             (pr_id,)).fetchall()
+    finally:
+        conn.close()
+    bad = []
+    for n, (it, line) in enumerate(zip(items, lines), start=1):
+        f = request.files.get("photo_" + it["photo_key"]) if it.get("photo_key") else None
+        raw = f.read(_MAX_ATTACH + 1) if f and f.filename else b""
+        kind = rcvscan.photo_kind(raw)
+        if raw and (not kind or len(raw) > _MAX_ATTACH):
+            bad.append(str(n))
+        elif kind or it.get("photo_del"):
+            svc.set_item_photo(pr_id, line["id"], _u(), ip=_ip(),
+                               raw=raw if kind else None, kind=kind)
+    if bad:
+        flash("The request is saved, but a photo was not attached: it must be a JPEG, "
+              "PNG or WebP photo of 3 MB or less. Line: " + ", ".join(bad), "warning")
+
+
 # --------------------------------------------------------------------------
 # Landing — KPIs + my approval queue + recent requests
 # --------------------------------------------------------------------------
@@ -671,6 +698,7 @@ def _parse_items(f, can_price=False, can_buy=False):
     notes = f.getlist("item_notes[]"); spares = f.getlist("spare_id[]")
     line_ids = f.getlist("line_id[]")
     item_ids = f.getlist("item_id[]"); vendors = f.getlist("vendor[]")
+    photo_keys = f.getlist("photo_key[]"); photo_dels = f.getlist("photo_del[]")
     # A line is real if it says WHAT is needed — in the item box or, on a request
     # form where that box is locked, in the description. Requiring item[] would
     # have silently dropped every line of every request the moment the picker was
@@ -733,6 +761,9 @@ def _parse_items(f, can_price=False, can_buy=False):
             # which stays a first-class way to raise a request.
             "item_id": item_ids[i] if i < len(item_ids) else "",
             "line_id": line_ids[i] if i < len(line_ids) else "",
+            # the line's photo input is photo_<key>; photo_del = remove the saved one
+            "photo_key": photo_keys[i] if i < len(photo_keys) else "",
+            "photo_del": (photo_dels[i] if i < len(photo_dels) else "") == "1",
         })
     return items
 
@@ -1331,6 +1362,7 @@ def create():
     n = _save_attachments(pr_id, _u())
     flash(f"Purchase request {pr_no} created." + (f" {n} file(s) attached." if n else ""),
           "success")
+    _save_item_photos(pr_id, items)
     from flask import session as _s
     _s["chat_new"] = "pr:%s" % pr_id   # the detail page offers 'Share' once
     if submit:
@@ -1426,6 +1458,7 @@ def edit_save(pr_id):
             msg, f"Could not save ({msg})."), "error")
         return redirect(url_for("approvals.edit", pr_id=pr_id))
     _save_attachments(pr_id, _u())
+    _save_item_photos(pr_id, items)
     if request.form.get("action") != "draft":
         ok, msg = svc.submit_pr(pr_id, _u(), ip=_ip())
         flash("Saved and submitted for approval." if ok else _submit_error(msg),
@@ -3465,6 +3498,20 @@ def download_attachment(att_id):
     except Exception:
         abort(404)
     return file_response(raw, row["content_type"], row["filename"] or "attachment")
+
+
+@bp.route("/pr/<int:pr_id>/line/<int:line_id>/photo")
+@login_required
+@permission_required("proc_view")
+def item_photo(pr_id, line_id):
+    """A request line's photo, for anyone who may open the request (the
+    _requester_scope guard checks pr_id). Not download_attachment: that one is
+    money-gated, and stamps the fast-sign 'opened the files' time on every load."""
+    row = svc.item_photo(pr_id, line_id)
+    if not row:
+        abort(404)
+    return file_response(base64.b64decode(row["content_b64"]), row["content_type"],
+                         row["filename"] or "photo")
 
 
 # --------------------------------------------------------------------------
