@@ -208,6 +208,36 @@ def run():
         c.close()
         ok("framework-agreement lines (ceiling released by the reject) -> refused",
            svc.reopen_rejected(p5, "x", sa) == (False, "agreement_lines"))
+        ok("override never skips the framework-agreement refusal",
+           svc.reopen_rejected(p5, "x", sa, force=True) == (False, "agreement_lines"))
+
+        print("\n--- override: changed after the rejection (owner 2026-12-07) ----")
+        p6 = new_pr("Oil")
+        sign_to(p6, top)
+        svc.act_on_step(p6, signer[top], "reject", comment="cheaper online")
+        c = get_db()
+        svc.audit(c, p6, "buyer", "quote_edited", "VAT removed after the rejection")
+        svc.audit(c, p6, "buyer", "priced", "re-priced after the rejection")
+        c.commit()
+        c.close()
+        ok("changed after the rejection -> refused without the tick box",
+           svc.reopen_rejected(p6, "x", sa) == (False, "changed_since_reject"))
+        ok("override is super admin only", svc.reopen_rejected(p6, "x", reqr, force=True)
+           == (False, "forbidden"))
+        good, msg = svc.reopen_rejected(p6, "maintenance confirmed the brand", sa, force=True)
+        ok("override reopens it", good, msg)
+        r6 = q("SELECT status, current_seq FROM pr_requests WHERE id=?", (p6,))[0]
+        top6 = q("SELECT seq, status FROM pr_steps WHERE pr_id=? AND stage=?", (p6, top))[0]
+        ok("pending again, waiting on the rung that rejected it",
+           r6["status"] == "pending" and r6["current_seq"] == top6["seq"]
+           and top6["status"] == "pending", dict(r6))
+        ok("signatures below it kept", q(
+            "SELECT COUNT(*) AS n FROM pr_steps WHERE pr_id=? AND seq<? AND status='approved'",
+            (p6, top6["seq"]))[0]["n"] > 0)
+        ev6 = q("SELECT detail FROM pr_events WHERE pr_id=? AND action='reopened'", (p6,))
+        ok("audit names the override and the changes", ev6 and "override" in ev6[-1]["detail"]
+           and "quote_edited" in ev6[-1]["detail"] and "priced" in ev6[-1]["detail"],
+           ev6 and ev6[-1]["detail"])
 
         print("\n--- re-routed on today's budget ----------------------------------")
         C.BUDGET_CONTROL = True     # off in production; on here to prove the re-route

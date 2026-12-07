@@ -3533,6 +3533,7 @@
   "proc.reopen.submit": "Reopen at",
   "proc.reopen.hint": "The request goes back to pending at the step that rejected it. Every signature below it stays; that step signs again. Recorded in the audit trail.",
   "proc.reopen.reason": "Reason",
+  "proc.reopen.force": "Reopen even if the request was changed after the rejection (the signatures below stay; the changes are recorded in the audit trail)",
   "proc.reopen.reason_ph": "e.g. rejected by mistake",
   "proc.req_change.title": "Change requester",
   "proc.req_change.hint": "For a request raised on someone's behalf. The change is recorded in the audit trail.",

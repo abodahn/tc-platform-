@@ -3630,7 +3630,7 @@ _REOPEN_BLOCKERS = ("edited", "priced", "fx_set", "single_source", "requester_ch
                     "warehouse_revised", "agreement_drawn", "agreement_released")
 
 
-def reopen_rejected(pr_id, reason, user, ip=None):
+def reopen_rejected(pr_id, reason, user, ip=None, force=False):
     """Super admin (owner, 2026-12-06): put a REJECTED request back to pending at
     the rung that rejected it. Every signature below stays; the rejecting rung is
     reset to pending and its signers are prompted again; the immutable reject sign
@@ -3641,7 +3641,10 @@ def reopen_rejected(pr_id, reason, user, ip=None):
     does; and the Item control rung is put in its current place.
     Refused once the request changed after the rejection, and for a request with
     framework-agreement lines (the reject released their ceiling, which other
-    requests may since have drawn: resubmit those the normal way). Returns (ok, msg)."""
+    requests may since have drawn: resubmit those the normal way). Returns (ok, msg).
+    force=True (owner, 2026-12-07, PR-2026-000043): the super admin reopens it even
+    though it changed after the rejection; the changes are named in the audit event.
+    It never overrides the framework-agreement refusal."""
     reason = (reason or "").strip()[:1000]
     if (user or {}).get("role") != "super_admin":
         return False, "forbidden"
@@ -3663,10 +3666,11 @@ def reopen_rejected(pr_id, reason, user, ip=None):
         if len(rj) != 1 or rj[0]["seq"] != pr["current_seq"] or not ev or ev["id"] is None:
             return False, "no_rejected_step"
         ph = ",".join("?" * len(_REOPEN_BLOCKERS))
-        if conn.execute(
-                f"SELECT id FROM pr_events WHERE pr_id=? AND id>? AND (action IN ({ph}) "
-                "OR action LIKE 'quote%' OR action LIKE 'rfq%') LIMIT 1",
-                (pr_id, ev["id"]) + _REOPEN_BLOCKERS).fetchone():
+        changed = [r["action"] for r in conn.execute(
+            f"SELECT action FROM pr_events WHERE pr_id=? AND id>? AND (action IN ({ph}) "
+            "OR action LIKE 'quote%' OR action LIKE 'rfq%') ORDER BY id",
+            (pr_id, ev["id"]) + _REOPEN_BLOCKERS).fetchall()]
+        if changed and not force:
             return False, "changed_since_reject"
         if conn.execute("SELECT 1 FROM pr_items WHERE pr_id=? AND agreement_line_id IS NOT NULL "
                         "LIMIT 1", (pr_id,)).fetchone():
@@ -3695,8 +3699,10 @@ def reopen_rejected(pr_id, reason, user, ip=None):
             "%s was reopened for %s by %s: %s" % (pr["pr_no"] or "A request", label, uname, reason),
             exclude=(uname,))
         audit(conn, pr_id, uname, "reopened",
-              "Reopened at %s — %s | rejection by %s withdrawn: %s" % (
-                  label, reason, step["approver_user"] or "", step["comment"] or ""), ip)
+              "Reopened at %s — %s | rejection by %s withdrawn: %s%s" % (
+                  label, reason, step["approver_user"] or "", step["comment"] or "",
+                  (" | override: changed after the rejection (%s)"
+                   % ", ".join(dict.fromkeys(changed))) if changed else ""), ip)
         notify_users(conn, _requester_people(conn, pr) - prompted, "info",
                      "Reopened: %s" % (pr["pr_no"] or "a request"),
                      "%s reopened this at %s: %s" % (uname, label, reason), link=_pr_link(pr_id))
