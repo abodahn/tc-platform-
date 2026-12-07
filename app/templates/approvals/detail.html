@@ -2470,11 +2470,13 @@
         More menu (pr-nav.js shuts it); the edit form itself stays in its own
         row below, hidden while closed when the tabs are on. -#}
     {% set any_foreign = b.quotes|rejectattr('currency', 'equalto', 'EGP')|list|length > 0 %}
-    {% set ncol = 6 if any_foreign else 5 %}
+    {% set ncol = 8 if any_foreign else 7 %}
     <div class="qt-wrap">
     <table class="tbl qt-tbl">
       <thead><tr>
         <th data-i18n="proc.vendor_l">Vendor</th>
+        <th class="qt-num" data-i18n="proc.quote.before_vat">Before VAT</th>
+        <th class="qt-num" data-i18n="proc.quote.vat">VAT</th>
         <th class="qt-num" data-i18n="proc.quote.after_vat">After VAT</th>
         {% if any_foreign %}<th class="qt-num" data-i18n="proc.fx.egp_equiv">EGP equivalent</th>{% endif %}
         <th data-i18n="proc.quote.terms">Payment terms</th>
@@ -2493,19 +2495,20 @@
               {%- if q.is_chosen %}<span class="badge b-approved">✓ <span data-i18n="proc.quote.chosen">chosen</span></span>{% endif %}
               {%- if money and rv is not none and rv == quote_cmp.lowest %}<span class="tag qt-ok" data-i18n="proc.quote.lowest">lowest</span>{% endif %}
               {%- if q.partial %}<span class="tag qt-warn"><span data-i18n="proc.quote.partial">Partial</span> <bdi>{{ q.lines|length }}/{{ b['items']|length }}</bdi></span>{% endif %}
-              {%- if money and q.disc_total %}<span class="tag qt-info"><span data-i18n="proc.disc.label">Discount</span> <bdi dir="ltr">−{{ '{:,.2f}'.format(q.disc_total) }}
-                {%- if q.disc_type == 'pct' and q.disc_value and q.disc_total == q.disc_amount %} ({{ '%g'|format(q.disc_value) }}%){% endif %}</bdi></span>{% endif %}
               {%- if q.warranty %}<span class="tag">{{ q.warranty|ut }}</span>{% endif %}
               {%- if q.rate_needed %}<span class="tag qt-warn" data-i18n="proc.quote.rate_needed">FX rate needed</span>{% endif %}
               {%- if q.stale %}<span class="tag qt-warn" data-i18n="proc.quote.stale">Request lines changed, totals recalculated</span>{% endif %}
               {%- if q.rfq_id %}<span class="tag">↩ {{ b.rfqs|selectattr('id','equalto',q.rfq_id)|map(attribute='rfq_no')|first }}</span>{% endif %}
               {%- if not q.has_file %}<span class="badge b-warning" data-i18n="proc.quote.no_file">No attachment</span>
               {%- elif money %}<a class="qt-file" href="{{ url_for('approvals.quote_file', quote_id=q.id, view=1) }}" data-file-view>📎 {{ q.filename or 'quote' }}</a>{% endif %}</div></td>
+          <td class="qt-num"><span class="qt-lbl" data-i18n="proc.quote.before_vat">Before VAT</span>
+            {%- if money %}<bdi>{{ fmt.format(q.amount) }} {{ q.currency }}</bdi>
+            {%- if q.disc_total %}<div class="qt-sub"><span data-i18n="proc.disc.label">Discount</span> <bdi dir="ltr">−{{ '{:,.2f}'.format(q.disc_total) }}
+              {%- if q.disc_type == 'pct' and q.disc_value and q.disc_total == q.disc_amount %} ({{ '%g'|format(q.disc_value) }}%){% endif %}</bdi></div>{% endif %}{% else %}—{% endif %}</td>
+          <td class="qt-num"><span class="qt-lbl" data-i18n="proc.quote.vat">VAT</span>
+            {%- if money and q.vat_applies == 1 %}<bdi>{{ fmt.format(q.after_vat - q.amount) }}</bdi>{% elif money and q.vat_applies == 0 %}<span class="muted" data-i18n="proc.quote.no_vat">No VAT</span>{% else %}—{% endif %}</td>
           <td class="qt-num qt-strong"><span class="qt-lbl" data-i18n="proc.quote.after_vat">After VAT</span>
-            {%- if money and q.vat_applies in (0, 1) %}<bdi>{{ fmt.format(q.after_vat) }} {{ q.currency }}</bdi>{% else %}—{% endif %}
-            {%- if money %}<div class="qt-sub qt-bv"><span data-i18n="proc.quote.before_vat">Before VAT</span><bdi>{{ fmt.format(q.amount) }} {{ q.currency }}</bdi>
-              {%- if q.vat_applies == 1 %} · <span data-i18n="proc.quote.vat">VAT</span><bdi>{{ fmt.format(q.after_vat - q.amount) }}</bdi>
-              {%- elif q.vat_applies == 0 %} · <span data-i18n="proc.quote.no_vat">No VAT</span>{% endif %}</div>{% endif %}</td>
+            {%- if money and q.vat_applies in (0, 1) %}<bdi>{{ fmt.format(q.after_vat) }} {{ q.currency }}</bdi>{% else %}—{% endif %}</td>
           {% if any_foreign %}
           <td class="qt-num"><span class="qt-lbl" data-i18n="proc.fx.egp_equiv">EGP equivalent</span>
             {%- if not money or q.currency == 'EGP' %}—
