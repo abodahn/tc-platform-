@@ -349,8 +349,8 @@
         <input id="ro-reason" name="reason" maxlength="1000" required autocomplete="off" dir="auto"
                placeholder="e.g. rejected by mistake" data-i18n-ph="proc.reopen.reason_ph">
       </div>
-      <label class="muted" style="display:flex;gap:8px;align-items:flex-start;min-height:44px">
-        <input type="checkbox" name="force" value="1" style="margin-top:3px">
+      <label class="muted ro-force">
+        <input type="checkbox" name="force" value="1">
         <span data-i18n="proc.reopen.force">Reopen even if the request was changed after the rejection (the signatures below stay; the changes are recorded in the audit trail)</span>
       </label>
       <div><button class="btn btn-primary" type="submit"><span data-i18n="proc.reopen.submit">Reopen at</span> {{ stage_label(rj.stage) }}</button></div>
