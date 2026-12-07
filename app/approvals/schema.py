@@ -930,6 +930,9 @@ _ITEM_MIGRATIONS = [
     ("quote_id", "ALTER TABLE pr_items ADD COLUMN quote_id INTEGER"),
     # The requester's photo of the item (pr_attachments.id). NULL = no photo.
     ("photo_att_id", "ALTER TABLE pr_items ADD COLUMN photo_att_id INTEGER"),
+    # 1 = a line photo (set_item_photo), not a document the signers must open:
+    # the fast-sign report leaves these out. Kept after replace/remove as evidence.
+    ("item_photo", "ALTER TABLE pr_attachments ADD COLUMN item_photo INTEGER DEFAULT 0"),
 ]
 
 

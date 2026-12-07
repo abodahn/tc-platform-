@@ -5,7 +5,8 @@ The requester attaches a photo of the item to each line of the request form.
 Covers: the form renders one photo input per line, create with photos (a blank
 row in between does not shift them), real image bytes only, the 3 MB limit, a
 refused photo never loses the request, an edit keeps an untouched photo,
-replace, remove, a dropped line takes its photo with it, the request page shows
+replace, remove, a replaced/removed/dropped photo is kept as evidence, photos do
+not count as files in the fast-sign report, the request page shows
 the thumbnail, and only someone who may open the request can open the photo.
 
     python -m app.approvals.tests_item_photo
@@ -162,10 +163,17 @@ def main():
         L3 = lines(pid)
         check(L3[0]["photo_att_id"] not in (None, old) and L3[0]["content_type"] == "image/png",
               "replace: the line points at the new photo")
-        check(not q("SELECT id FROM pr_attachments WHERE id=?", old), "replace: the old photo is deleted")
+        check(q("SELECT id FROM pr_attachments WHERE id=?", old), "replace: the old photo is kept")
         washer_att = L2[2]["photo_att_id"]
-        check(L3[2]["photo_att_id"] is None and not q("SELECT id FROM pr_attachments WHERE id=?",
-                                                       washer_att), "remove: photo and pointer gone")
+        check(L3[2]["photo_att_id"] is None and q("SELECT id FROM pr_attachments WHERE id=?",
+                                                   washer_att), "remove: pointer gone, photo kept")
+        from app.approvals import fastsign
+        conn = get_db()
+        try:
+            check(pid not in fastsign._first_file_by_pr(conn, [pid]),
+                  "line photos (current or replaced) are not files in the fast-sign report")
+        finally:
+            conn.close()
         ev = q("SELECT detail FROM pr_events WHERE pr_id=? AND action='attachment'", pid)
         check(any("Removed the photo of line 3" in e["detail"] for e in ev)
               and any(e["detail"].endswith("line 1 photo.png") for e in ev),
@@ -201,9 +209,9 @@ def main():
             ("Nut M8", "p1", ids[1], False, None),
             ("Washer", "p2", ids[2], False, None),
         ]))
-        check(len(lines(pid)) == 2 and not q("SELECT id FROM pr_attachments WHERE id=?",
-                                             bolt["photo_att_id"]),
-              "a dropped line takes its photo with it")
+        check(len(lines(pid)) == 2 and q("SELECT id FROM pr_attachments WHERE id=?",
+                                         bolt["photo_att_id"]),
+              "a dropped line's photo is kept as evidence")
 
     print("\nRESULT: " + ("ALL GREEN" if not FAILS else "%d FAILED" % len(FAILS)))
     sys.exit(1 if FAILS else 0)

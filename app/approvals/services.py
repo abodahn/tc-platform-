@@ -2377,9 +2377,7 @@ def update_pr(pr_id, header, items, user, ip=None, can_price=True):
             conn.execute("UPDATE pr_requests SET pricing_status='unpriced', "
                          "priced_at=NULL, priced_by=NULL WHERE id=?", (pr_id,))
         for lid in existing.keys() - claimed:
-            # a dropped line takes its photo with it
-            conn.execute("DELETE FROM pr_attachments WHERE pr_id=? AND id="
-                         "(SELECT photo_att_id FROM pr_items WHERE id=?)", (pr_id, lid))
+            # a dropped line's photo stays in pr_attachments: signers may have judged it
             conn.execute("DELETE FROM pr_items WHERE id=? AND pr_id=?", (lid, pr_id))
         fill_units_from_catalogue(conn, items)
         for i, (it, lid) in enumerate(zip(items, line_ids), start=1):
@@ -7022,8 +7020,8 @@ def get_attachment(att_id):
 
 def set_item_photo(pr_id, line_id, user, ip=None, raw=None, kind=None):
     """Attach (raw + kind from rcvscan.photo_kind) or remove (raw None) the photo of
-    one request line. A line has one photo: the previous one is deleted. The photo
-    is stored with the request's documents and pr_items.photo_att_id points at it."""
+    one request line. A line has one photo: pr_items.photo_att_id is re-pointed and
+    the previous photo stays with the request's documents as evidence (never deleted)."""
     uname = (user or {}).get("username") or "system"
     conn = get_db()
     try:
@@ -7033,16 +7031,14 @@ def set_item_photo(pr_id, line_id, user, ip=None, raw=None, kind=None):
             (line_id, pr_id)).fetchone()
         if not row or not (raw or row["photo_att_id"]):
             return
-        if row["photo_att_id"]:
-            conn.execute("DELETE FROM pr_attachments WHERE id=? AND pr_id=?",
-                         (row["photo_att_id"], pr_id))
         att_id = None
         name = "%s line %s photo%s" % (row["pr_no"] or "PR", row["seq"], kind[0] if raw else "")
         if raw:
             att_id = conn.execute(
                 """INSERT INTO pr_attachments
-                   (pr_id, filename, content_type, size, content_b64, uploaded_by, created_at)
-                   VALUES (?,?,?,?,?,?,?)""",
+                   (pr_id, filename, content_type, size, content_b64, uploaded_by, created_at,
+                    item_photo)
+                   VALUES (?,?,?,?,?,?,?,1)""",
                 (pr_id, name, kind[1], len(raw), base64.b64encode(raw).decode("ascii"),
                  uname, _now())).lastrowid
         conn.execute("UPDATE pr_items SET photo_att_id=? WHERE id=?", (att_id, line_id))

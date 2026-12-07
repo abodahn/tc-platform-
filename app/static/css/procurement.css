@@ -136,9 +136,10 @@
   /* Phones: the legend names only the cards' second row (unit, qty). */
   .content.proc .li-head.request-line { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; }
   .content.proc .li-head.request-line > span:first-child { display: none; }
-  /* The photo takes its own third row of the card; 44px touch targets. */
+  /* The photo takes the card's last row (order), so the pack / quantity
+     read-outs stay right under the qty box; 44px touch targets. */
   .content.proc .li-head.request-line > .li-photo-h { display: none; }
-  .content.proc .li-row.request-line > .li-photo { grid-row: 3; grid-column: 1 / -1; }
+  .content.proc .li-row.request-line > .li-photo { order: 1; grid-column: 1 / -1; }
   .content.proc .li-photo-pick, .content.proc .li-photo-rm { width: 44px; height: 44px; }
 }
 @media (max-width: 820px) {
