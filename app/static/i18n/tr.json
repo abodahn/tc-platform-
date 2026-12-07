@@ -3533,6 +3533,7 @@
   "proc.reopen.submit": "Şu adımda yeniden aç:",
   "proc.reopen.hint": "Talep, onu reddeden adımda yeniden beklemeye alınır. Altındaki tüm imzalar kalır; o adım yeniden imzalar. Denetim kaydına yazılır.",
   "proc.reopen.reason": "Gerekçe",
+  "proc.reopen.force": "Talep retten sonra değiştirilmiş olsa bile yeniden aç (önceki imzalar kalır; değişiklikler denetim kaydına yazılır)",
   "proc.reopen.reason_ph": "ör. yanlışlıkla reddedildi",
   "proc.req_change.title": "Talep edeni değiştir",
   "proc.req_change.hint": "Başkası adına açılmış bir talep için. Değişiklik denetim kaydına yazılır.",
