@@ -239,6 +239,9 @@
           <svg class="ico" aria-hidden="true"><use href="#i-share"></use></svg><span data-i18n="chat.share">Share</span>
         </button>
         {% endif %}
+        {#- The PR in the reader's language, stamped "Translated copy" (the PR PDF stays the original). -#}
+        <a data-file-view class="btn btn-ghost btn-sm" role="menuitem" href="{{ url_for('approvals.pr_pdf', pr_id=pr.id, view=1, tx=1) }}">
+          <svg class="ico"><use href="#i-report"></use></svg><span data-i18n="proc.pdf_tx">Translated PDF</span></a>
         <a data-file-view class="btn btn-ghost btn-sm" role="menuitem" href="{{ url_for('approvals.pr_xlsx', pr_id=pr.id, view=1) }}">
           <svg class="ico"><use href="#i-grid"></use></svg><span data-i18n="proc.pr_xlsx">PR Excel</span></a>
         {% if _po_files %}

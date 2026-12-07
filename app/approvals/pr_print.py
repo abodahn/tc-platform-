@@ -14,11 +14,11 @@ import io
 
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import cm
-from reportlab.pdfbase.pdfmetrics import stringWidth as SW
 from reportlab.pdfgen import canvas
 
 from app.approvals import constants as C
 from app.approvals import pdf as P
+from app.approvals.arabic_pdf import width as SW   # the face it is drawn in (Turkish: Vera)
 from app.timefmt import local
 
 MX = 1.5 * cm                 # house side margin (header rule + logo use it too)
@@ -636,6 +636,7 @@ def pr_pdf(bundle, money=True):
         # shortcut: absurd sizes (>~150 lines) fall back to the old uniform
         # shrink of the house form; upgrade if such requests ever exist.
         return P._pr_pdf_uniform(bundle, money=money)
+    P.tx_stamp(c, w, h, cm, bundle.get("tx_stamp"))
     _footer(c, w)
     c.showPage()
     c.save()

@@ -113,6 +113,52 @@ def run():
         ok("nothing to translate: no call", len(calls) == n0 + 2)
         core.SYNC = False
 
+        print("\n--- the Translated PDF (?tx=1) ----------------------------")
+        from app.routes import approvals as R
+        from app.approvals import pdf as P, arabic_pdf
+        conn = get_db()
+        conn.execute("DELETE FROM ut_cache")
+        conn.commit()
+        conn.close()
+        core._model_translate = lambda texts, lang: ["EN-%d copy paper" % i for i, _ in enumerate(texts)]
+        bundle = {"pr": {"pr_no": "PR-T-1", "title": "كرتونة ورق تصوير", "request_for": "",
+                         "payment_condition": None, "vendor": "شركة النور", "status": "pending"},
+                  "items": [{"item": "ورق تصوير A4", "description": "ورق تصوير A4", "qty": 5,
+                             "unit": "Box"}],
+                  "steps": []}
+        with app.test_request_context("/"):
+            from flask import session
+            session["uid"], session["ep"] = ids["ut_en"], 0
+            g.pop("user", None)
+            tx = R._tx_bundle(bundle)
+        ok("title and item translated, stamped",
+           tx and tx["pr"]["title"].endswith("copy paper")
+           and tx["items"][0]["item"].endswith("copy paper")
+           and tx["tx_stamp"][0] == "TRANSLATED COPY", tx and (tx["pr"], tx["items"]))
+        ok("names untouched (vendor), original bundle not modified",
+           tx["pr"]["vendor"] == "شركة النور" and bundle["pr"]["title"] == "كرتونة ورق تصوير")
+        with app.test_request_context("/"):
+            from flask import session
+            session["uid"], session["ep"] = ids["ut_ar"], 0
+            g.pop("user", None)
+            ok("Arabic reader of an Arabic PR: nothing to translate -> plain original",
+               R._tx_bundle(bundle) is None)
+        try:
+            from pypdf import PdfReader
+            import io as _io
+            pdf = P.pr_pdf(tx, money=False)
+            txt = "".join(p.extract_text() or "" for p in PdfReader(_io.BytesIO(pdf)).pages)
+            ok("the PDF carries the stamp and the translation",
+               "TRANSLATED COPY" in txt and "copy paper" in txt, txt[-300:])
+            plain = "".join(p.extract_text() or "" for p in
+                            PdfReader(_io.BytesIO(P.pr_pdf(bundle, money=False))).pages)
+            ok("the normal PR PDF has no stamp", "TRANSLATED COPY" not in plain)
+        except ImportError:
+            ok("pypdf missing: PDF builds", P.pr_pdf(tx, money=False)[:4] == b"%PDF")
+        core._model_translate = fake
+        ok("Turkish letters get a font that has them",
+           arabic_pdf._LATIN_EXT_RE.search("ÇEVİRİ ğış") and arabic_pdf._latin_ext())
+
         def client(who):
             cl = app.test_client()
             if who:

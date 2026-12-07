@@ -111,7 +111,7 @@ def _amount_words(amount, currency):
 
 def _clip(c, s, font, size, max_w):
     """Truncate a string with an ellipsis so it fits max_w points."""
-    from reportlab.pdfbase.pdfmetrics import stringWidth
+    stringWidth = _ar.width
     s = str(s or "")
     if stringWidth(s, font, size) <= max_w:
         return s
@@ -123,7 +123,7 @@ def _clip(c, s, font, size, max_w):
 def _fit(text, font, size, max_w, floor):
     """(size, text) that fits max_w: shrink down to `floor` first, and only then
     clip. For values where a cut-off string is a wrong string."""
-    from reportlab.pdfbase.pdfmetrics import stringWidth
+    stringWidth = _ar.width
     text = str(text or "")
     while size > floor and stringWidth(text, font, size) > max_w:
         size -= 0.2
@@ -133,7 +133,7 @@ def _fit(text, font, size, max_w, floor):
 def _wrap_lines(c, text, font, size, max_w, max_lines=2, break_words=False):
     """Word-wrap text to at most max_lines that each fit max_w points; the last
     line is ellipsised if content is dropped."""
-    from reportlab.pdfbase.pdfmetrics import stringWidth
+    stringWidth = _ar.width
     words = str(text or "").split()
     lines, cur, i = [], "", 0
     while i < len(words) and len(lines) < max_lines:
@@ -679,6 +679,28 @@ def pr_pdf(bundle, money=True):
     return pr_print.pr_pdf(bundle, money=money)
 
 
+def tx_stamp(c, w, h, cm, stamp):
+    """'Translated copy' mark, top centre, on a PR printed in the reader's language
+    (?tx=1): nobody may take it for the signed original. `stamp` = (title, note)."""
+    if not stamp:
+        return
+    title, note = stamp
+    bw, bh = 9.5 * cm, 0.95 * cm
+    x, top = w / 2 - 1.0 * cm - bw / 2, h - 0.45 * cm
+    c.saveState()
+    c.setStrokeColorRGB(0.80, 0.06, 0.14)
+    c.setFillColorRGB(1.0, 0.95, 0.95)
+    c.setLineWidth(1)
+    c.roundRect(x, top - bh, bw, bh, 4, stroke=1, fill=1)
+    c.setFillColorRGB(0.80, 0.06, 0.14)
+    c.setFont("Helvetica-Bold", 10)
+    c.drawCentredString(x + bw / 2, top - 0.42 * cm, title)
+    c.setFillColorRGB(0.25, 0.25, 0.28)
+    c.setFont("Helvetica", 6.8)
+    c.drawCentredString(x + bw / 2, top - 0.78 * cm, note)
+    c.restoreState()
+
+
 def _pr_pdf_uniform(bundle, money=True):
     """The customer's paper PURCHASE REQUEST form: 21 columns, landscape, ONE page.
 
@@ -712,6 +734,7 @@ def _pr_pdf_uniform(bundle, money=True):
         c.scale(scale, scale)
     _pr_body(c, w, h / scale, cm, bundle, money=money)
     c.restoreState()
+    tx_stamp(c, w, h, cm, bundle.get("tx_stamp"))
     _footer(c, w, cm, 1, _PR_NOTES)
     c.showPage()
     c.save()

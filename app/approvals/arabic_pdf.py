@@ -96,6 +96,38 @@ def register():
     return False
 
 
+# Latin Extended-A/B (Turkish ğ ş ı İ ...). Vera ships inside reportlab itself (Bitstream
+# Vera licence), so every environment has it and nothing is vendored.
+_LATIN_EXT_RE = re.compile(r"[Ā-ɏ]")
+LAT_FONT = "TCLatin"
+LAT_FONT_BOLD = "TCLatin-Bold"
+
+
+def _latin_ext():
+    if _state.get("lat") is None:
+        try:
+            import reportlab
+            from reportlab.pdfbase import pdfmetrics
+            from reportlab.pdfbase.ttfonts import TTFont
+            d = os.path.join(os.path.dirname(reportlab.__file__), "fonts")
+            pdfmetrics.registerFont(TTFont(LAT_FONT, os.path.join(d, "Vera.ttf")))
+            pdfmetrics.registerFont(TTFont(LAT_FONT_BOLD, os.path.join(d, "VeraBd.ttf")))
+            _state["lat"] = True
+        except Exception as exc:                                  # noqa: BLE001
+            log.warning("Latin-extended PDF font unavailable (%s)", exc)
+            _state["lat"] = False
+    return _state["lat"]
+
+
+def width(text, font, size):
+    """stringWidth in the face the canvas will really draw `text` in: Turkish text
+    goes out in Vera (wider than Helvetica), so measure it in Vera too."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    if text and _LATIN_EXT_RE.search(str(text)) and _latin_ext():
+        font = LAT_FONT_BOLD if "Bold" in font else LAT_FONT
+    return stringWidth(text, font, size)
+
+
 def shape(s):
     """Reshape and bidi-reorder an Arabic string for drawing. Returns non-Arabic
     strings untouched, so it is safe to call on everything."""
@@ -150,6 +182,14 @@ class ArabicCanvas(object):
 
     def _draw(self, fn, x, y, text, *a, **kw):
         if not has_arabic(text):
+            if text and _LATIN_EXT_RE.search(str(text)) and _latin_ext():
+                # Turkish ğ ş ı İ: not in Helvetica's Latin-1 set (width() measures the same way)
+                name, size = self._font
+                self._c.setFont(LAT_FONT_BOLD if "Bold" in name else LAT_FONT, size)
+                try:
+                    return fn(x, y, text, *a, **kw)
+                finally:
+                    self._c.setFont(name, size)
             return fn(x, y, text, *a, **kw)
         txt = shape(text)
         if not self._ok:

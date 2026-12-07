@@ -3171,12 +3171,47 @@ def po_xlsx(pr_id):
 @permission_required("proc_view")
 def pr_pdf(pr_id):
     bundle, money = _pr_doc(pr_id)
+    tx = request.args.get("tx") == "1" and _tx_bundle(bundle)
     try:
-        data = pdfgen.pr_pdf(bundle, money=money)
+        data = pdfgen.pr_pdf(tx or bundle, money=money)
     except Exception:
         return jsonify(error="PDF support unavailable."), 500
-    return file_response(data, "application/pdf", f"{bundle['pr'].get('pr_no', 'PR')}.pdf",
-                         as_attachment=False)
+    name = bundle["pr"].get("pr_no", "PR") + ("-translated" if tx else "")
+    return file_response(data, "application/pdf", f"{name}.pdf", as_attachment=False)
+
+
+_TX_STAMP = {
+    "en": ("TRANSLATED COPY", "Machine translation · the official document is the original PDF"),
+    "ar": ("نسخة مترجمة", "ترجمة آلية · المستند الرسمي هو الـ PDF الأصلي"),
+    "tr": ("ÇEVİRİ KOPYASI", "Makine çevirisi · resmî belge orijinal PDF'tir"),
+}
+
+
+def _tx_bundle(bundle):
+    """The PR's typed text (title, items, conditions) in the reader's language, for the
+    'Translated PDF' (owner 2026-12-07). None when nothing needed translating, so the
+    plain original is served unstamped. Names, numbers and signatures are untouched."""
+    from app.ut import core as ut
+    lang = ut._reader_lang() or "en"
+    if lang not in _TX_STAMP:
+        lang = "en"
+    pr, items = dict(bundle["pr"]), [dict(i) for i in bundle["items"]]
+    slots = [(pr, k) for k in ("title", "request_for", "payment_condition", "delivery_condition")]
+    slots += [(it, k) for it in items for k in ("item", "description", "master_description")]
+    slots = [(d, k) for d, k in slots if isinstance(d.get(k), str) and d[k].strip()]
+    texts, out = [d[k] for d, k in slots], []
+    conn = get_db()
+    try:
+        for i in range(0, len(texts), ut.MAX_BATCH):        # one model call per 40, like /api/ut
+            out += ut.translate_many(conn, texts[i:i + ut.MAX_BATCH], lang)
+    finally:
+        conn.close()
+    if not any(out):
+        return None
+    for (d, k), t in zip(slots, out):
+        if t:
+            d[k] = t
+    return dict(bundle, pr=pr, items=items, tx_stamp=_TX_STAMP[lang])
 
 
 @bp.route("/pr/<int:pr_id>/po.pdf")
