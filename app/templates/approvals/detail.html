@@ -2374,11 +2374,10 @@
   </div>
 </div>
 
-<!-- Vendor quote comparison: full width below the two columns. Design 3
-     (owner 2026-12-06): the decision first (summary strip), the detail behind
-     three tabs (totals / per item / checks). Without JS the tab bar stays
-     hidden and the three panels stack; the script at the end of this panel
-     shows one at a time. Print shows all three. -->
+<!-- Vendor quote comparison: full width below the two columns. The decision
+     first (summary strip), then the quotes, the price per item (choose a
+     supplier per line) and the checks (justifications), all on the page:
+     the tabs were taken out 2026-12-07 (staff could not find them). -->
 <div class="panel mt-4 qt-panel" id="prQuotes">
   {% set can_add_q = can_purchasing and pr.status not in ('approved','po_issued','in_transit','partially_received','received','closed','cancelled') %}
   <div class="panel-head qt-head"><h3 id="qtTitle" data-i18n="proc.quotes">Vendor quotes</h3>
@@ -2393,20 +2392,6 @@
   {% set rule_ok = not q_short or pr.single_source_reason %}
   {% set has_mx = show_commercial and quote_matrix %}
   {% set has_chk = deviation or business_case_required or ejr_required or pr.single_source_reason or q_short %}
-  {#- The red dot: something on the Checks tab still needs doing. Nothing can
-      be done once the request is approved / ordered (rfq_locked). An off-plan
-      or over-coverage order needs action only through its §4.4 memo
-      (deviation.memo, set for exactly those findings that require one). -#}
-  {% set chk_due = not rfq_locked and (
-       (q_short and not pr.single_source_reason)
-       or (deviation and deviation.memo and not pr.deviation_memo)
-       or (business_case_required and not pr.business_case)
-       or (ejr_required and not (ejr_row and ejr_row.status == 'approved'))) %}
-  {#- The quote-wait banner and its notification link to #prQuotes: when the
-      request is short of quotes, that link opens the Checks tab, where the
-      quote rule and the single-source waiver live. -#}
-  {% set chk_first = q_short and not pr.single_source_reason and not rfq_locked %}
-  {% set tabbed = has_mx or has_chk %}
 
   {% if b.quotes %}
   {#- The decision, first. Chosen / lowest / gap are on the same basis as the
@@ -2469,15 +2454,6 @@
         {%- elif not qs.chosen %}<span data-i18n="proc.qx.none_chosen">None chosen yet</span>{% endif %}</div>
     </div>
     {% endif %}
-  </div>
-  {% endif %}
-
-  {% if tabbed %}
-  <div class="qt-tabs" role="tablist" aria-labelledby="qtTitle" data-qt-tabs{% if chk_first %} data-qt-first="qtTabChecks"{% endif %} hidden>
-    <button type="button" role="tab" id="qtTabTotals" aria-controls="qtTotals" aria-selected="true"><span data-i18n="proc.qx.tab_totals">Totals</span> <bdi class="qt-cnt">{{ b.quotes|length }}</bdi></button>
-    {% if has_mx %}<button type="button" role="tab" id="qtTabItems" aria-controls="qtItems" aria-selected="false" tabindex="-1"><span data-i18n="proc.qx.tab_items">Per item</span> <bdi class="qt-cnt">{{ quote_matrix.rows|length }}</bdi></button>{% endif %}
-    {% if has_chk %}<button type="button" role="tab" id="qtTabChecks" aria-controls="qtChecks" aria-selected="false" tabindex="-1"><span data-i18n="proc.qx.tab_checks">Checks</span>
-      {%- if chk_due %}<span class="qt-dot" aria-hidden="true"></span><span class="sr-only" data-i18n="proc.qx.needs_action">needs action</span>{% endif %}</button>{% endif %}
   </div>
   {% endif %}
 
@@ -2546,26 +2522,17 @@
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
               <button class="btn btn-ghost btn-sm" type="submit" data-i18n="proc.choose">Choose</button>
             </form>{% endif %}
-            {% if can_ed or can_rm %}
-            <details class="pr-more qt-more">
-              <summary class="btn btn-ghost btn-sm" aria-haspopup="menu" title="More" data-i18n-title="proc.more">
-                <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
-                <span class="sr-only"><span data-i18n="proc.more">More</span> — {{ q.vendor }}</span></summary>
-              <div class="pr-more-pop" role="menu">
-                {% if can_ed %}<a class="btn btn-ghost btn-sm" role="menuitem" href="#qtEdit{{ q.id }}" data-i18n="proc.quote.edit">Edit this quotation</a>{% endif %}
-                {#- Removing a price that is no longer on the table. The CHOSEN
-                    quotation cannot be removed — the request's price rests on
-                    it — but it can be corrected while the request is open. -#}
-                {% if can_rm %}
-                <form method="post"
-                      action="{{ url_for('approvals.delete_quote', pr_id=pr.id, quote_id=q.id) }}"
-                      onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('proc.quote.remove_q')) || 'Remove this quotation?')">
-                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                  <button class="btn btn-ghost btn-sm qt-danger" type="submit" role="menuitem"
-                          data-i18n="proc.quote.remove">Remove</button>
-                </form>{% endif %}
-              </div>
-            </details>{% endif %}
+            {#- Removing a price that is no longer on the table. The CHOSEN
+                quotation cannot be removed — the request's price rests on
+                it — but it can be corrected below while the request is open. -#}
+            {% if can_rm %}
+            <form method="post"
+                  action="{{ url_for('approvals.delete_quote', pr_id=pr.id, quote_id=q.id) }}"
+                  onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('proc.quote.remove_q')) || 'Remove this quotation?')">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="btn btn-ghost btn-sm qt-danger" type="submit"
+                      data-i18n="proc.quote.remove">Remove</button>
+            </form>{% endif %}
           </div></td>
         </tr>
         {#- Edit: any quotation, and the CHOSEN one too while the request is open
@@ -2959,84 +2926,29 @@
     </script>
     {% endif %}
   <script>
-  /* Quote tabs (WAI-ARIA tabs): one panel at a time. A link or the URL hash
-     pointing inside a panel opens that panel, and the form it names (#qtAdd,
-     #qtEdit<id>) opens too; so does a control the browser flags as invalid.
-     Closed add / edit forms are hidden (.qt-js) and opened from the header
-     button and the rows' More menus; closing one hands focus back to that
-     opener. The tab roles are set here, so the no-JS stack has none. The
-     panel itself (#prQuotes, the quote-wait link) opens data-qt-first. */
+  /* Everything in the quotes panel is on the page (no tabs: staff could not find
+     the per-item supplier choice and the justification, owner 2026-12-07).
+     A link or the URL hash naming the add form (#qtAdd) or a quote's edit row
+     (#qtEdit<id>) opens that form; so does a control the browser flags as invalid. */
   (function () {
     var qp = document.getElementById("prQuotes");
     if (!qp) return;
-    var bar = qp.querySelector("[data-qt-tabs]"),
-        tabs = bar ? [].slice.call(bar.querySelectorAll("[role=tab]")) : [];
-    function show(t, focus) {
-      tabs.forEach(function (x) {
-        var on = x === t;
-        x.setAttribute("aria-selected", on ? "true" : "false");
-        x.tabIndex = on ? 0 : -1;
-        document.getElementById(x.getAttribute("aria-controls")).hidden = !on;
-      });
-      if (focus) t.focus();
+    function open(el) {
+      if (!el || !qp.contains(el)) return;
+      var d = el.matches("details") ? el : (el.matches("tr.qt-edit") ? el.querySelector("details") : el.closest("details"));
+      if (d) d.open = true;
     }
     function byHash(h) {
       try { return h && h.length > 1 ? document.getElementById(decodeURIComponent(h.slice(1))) : null; }
       catch (err) { return null; }
     }
-    function reveal(el) {
-      if (el === qp && bar && bar.dataset.qtFirst) { show(document.getElementById(bar.dataset.qtFirst)); return bar; }
-      if (!el || el === qp || !qp.contains(el)) return null;
-      var p = el.closest("[role=tabpanel]");
-      if (p && tabs.length) show(document.getElementById(p.getAttribute("aria-labelledby")));
-      var d = el.matches("details") ? el : (el.matches("tr.qt-edit") ? el.querySelector("details") : null);
-      if (d) d.open = true;
-      return d || (el === p && tabs.length ? bar : el);   // a whole panel: show its tab bar too
-    }
-    tabs.forEach(function (t, i) {
-      t.addEventListener("click", function () { show(t); });
-      t.addEventListener("keydown", function (e) {
-        var rtl = getComputedStyle(bar).direction === "rtl", n = tabs.length;
-        var d = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1, Home: -i, End: n - 1 - i }[e.key];
-        if (d === undefined) return;
-        e.preventDefault();
-        show(tabs[(i + d + n) % n], true);
-      });
-    });
-    qp.classList.add("qt-js");
-    if (tabs.length) {
-      tabs.forEach(function (t) {
-        var p = document.getElementById(t.getAttribute("aria-controls"));
-        p.setAttribute("role", "tabpanel"); p.setAttribute("aria-labelledby", t.id); p.tabIndex = 0;
-      });
-      qp.classList.add("qt-tabbed"); bar.hidden = false; show(tabs[0]);
-    }
-    var start = reveal(byHash(location.hash));
-    if (start) start.scrollIntoView();
-    window.addEventListener("hashchange", function () {
-      var el = reveal(byHash(location.hash));
-      if (el) el.scrollIntoView();
-    });
-    // In-page links (Add quote, a row's Edit): the same hash twice fires no hashchange.
+    open(byHash(location.hash));
+    window.addEventListener("hashchange", function () { open(byHash(location.hash)); });
     qp.addEventListener("click", function (e) {
       var a = e.target.closest && e.target.closest("a[href^='#']");
-      var el = a && reveal(byHash(a.getAttribute("href")));
-      if (!el) return;
-      e.preventDefault();
-      el.scrollIntoView({ block: "start" });
-      var s = el.querySelector && el.querySelector("summary");
-      if (s) s.focus({ preventScroll: true });
+      if (a) open(byHash(a.getAttribute("href")));
     });
-    qp.addEventListener("invalid", function (e) { reveal(e.target); }, true);
-    // A closed add / edit form is hidden: send focus back to what opened it.
-    qp.addEventListener("toggle", function (e) {
-      var d = e.target, a = document.activeElement;
-      if (d.open || !(d.matches("details.qt-add") || d.closest("tr.qt-edit"))) return;
-      if (a && a !== document.body && !d.contains(a)) return;
-      var to = d.matches(".qt-add") ? qp.querySelector(".qt-add-btn")
-             : (d.closest("tr.qt-edit").previousElementSibling || qp).querySelector(".qt-more > summary");
-      if (to) to.focus();
-    }, true);
+    qp.addEventListener("invalid", function (e) { open(e.target); }, true);
   })();
   </script>
 </div>
