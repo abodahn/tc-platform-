@@ -3171,12 +3171,17 @@ def po_xlsx(pr_id):
 @permission_required("proc_view")
 def pr_pdf(pr_id):
     bundle, money = _pr_doc(pr_id)
-    tx = request.args.get("tx") == "1" and _tx_bundle(bundle)
+    tx = None
+    if request.args.get("tx") == "1":
+        try:
+            tx = _tx_bundle(bundle)
+        except Exception:                       # translation trouble: still give the original
+            tx = None
     try:
         data = pdfgen.pr_pdf(tx or bundle, money=money)
     except Exception:
         return jsonify(error="PDF support unavailable."), 500
-    name = bundle["pr"].get("pr_no", "PR") + ("-translated" if tx else "")
+    name = (bundle["pr"].get("pr_no") or "PR") + ("-translated" if tx else "")
     return file_response(data, "application/pdf", f"{name}.pdf", as_attachment=False)
 
 
@@ -3202,8 +3207,14 @@ def _tx_bundle(bundle):
     texts, out = [d[k] for d, k in slots], []
     conn = get_db()
     try:
-        for i in range(0, len(texts), ut.MAX_BATCH):        # one model call per 40, like /api/ut
-            out += ut.translate_many(conn, texts[i:i + ut.MAX_BATCH], lang)
+        i = 0
+        while i < len(texts):                   # batches within /api/ut's limits: 40 texts, 16k chars
+            j, chars = i, 0
+            while j < len(texts) and j - i < ut.MAX_BATCH and (j == i or chars + len(texts[j]) <= ut.MAX_CHARS):
+                chars += len(texts[j])
+                j += 1
+            out += ut.translate_many(conn, texts[i:j], lang)
+            i = j
     finally:
         conn.close()
     if not any(out):
