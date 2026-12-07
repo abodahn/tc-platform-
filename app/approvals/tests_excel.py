@@ -355,6 +355,8 @@ def run():                                          # noqa: C901 — one linear 
                              r'rfq\.xlsx)(\?[^"]*)?"' % pid, html):
             # view=1 opens the PDF in the in-app viewer; it is not a document parameter
             q = [x for x in (m.group(2) or "").replace("&amp;", "&").lstrip("?").split("&") if x and x != "view=1"]
+            if "tx=1" in q:        # the Translated PDF is a reading copy: no Excel twin by design
+                continue
             found.setdefault(m.group(1), []).append("?" + "&".join(q) if q else "")
         return found
 
