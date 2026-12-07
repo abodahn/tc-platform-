@@ -476,6 +476,9 @@
 .content.proc .req-change{display:grid;gap:12px;max-width:560px}
 .content.proc .req-change label{display:block;margin-bottom:4px}
 .content.proc .req-change :is(input,select){width:100%;min-width:0}
+/* reopen override: tick box beside its text, 44px touch row */
+.content.proc .req-change .ro-force{display:flex;gap:10px;align-items:flex-start;min-height:44px;margin:0;cursor:pointer}
+.content.proc .req-change .ro-force input{width:20px;height:20px;flex:none;margin:1px 0 0}
 .content.proc .rtv-settle summary{list-style:none}
 .content.proc .rtv-settle-f{display:grid;gap:8px;margin-top:8px;min-width:min(260px,80vw)}
 .content.proc .rtv-settle-f label{display:grid;gap:3px;font-size:12.5px}
@@ -1166,6 +1169,8 @@ table.atr .atr-row.is-warn td.atr-step{color:var(--warn)}
 /* The request's secondary actions (Share, Excel, Copy) under one More menu. */
 .content.proc .pr-more{position:relative}
 .content.proc .pr-more>summary{list-style:none}
+/* the dots take the text colour, so they show in the dark theme too */
+.content.proc .pr-more>summary svg{fill:currentColor}
 .content.proc .pr-more>summary::-webkit-details-marker{display:none}
 .content.proc .pr-more[open]>summary{border-color:var(--ink)}
 .content.proc .pr-more-pop{position:absolute;inset-inline-end:0;top:calc(100% + 6px);z-index:40;display:grid;gap:2px;
