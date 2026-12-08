@@ -18,7 +18,7 @@ from app.timefmt import local
 # Columns holding UTC instants (utcnow()/_now() producers); shown and exported in company time.
 _UTC_COLS = {"created_at", "updated_at", "closed_at", "occurred_at"}
 
-_PR_STATUS = ["draft", "pending", "approved", "rejected", "po_issued",
+_PR_STATUS = ["draft", "pending", "approved", "rejected", "po_issued", "in_transit",
               "partially_received", "received", "closed"]
 _PRIORITY = ["low", "medium", "high", "critical"]
 _SEVERITY = ["info", "warning", "critical"]

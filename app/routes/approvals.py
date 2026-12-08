@@ -3167,8 +3167,8 @@ def _po_doc(pr_id):
         abort(404)
     if not svc.money_view(_u(), bundle["pr"], bundle["steps"]):
         abort(403)
-    if bundle["pr"]["status"] not in ("approved", "po_issued", "partially_received",
-                                      "received", "closed"):
+    # ORDER_FLOW, not a hand list: the hand list missed 'in_transit' (PR-69, 2026-12-08)
+    if bundle["pr"]["status"] not in ("approved",) + C.ORDER_FLOW:
         abort(400, "The Purchase Order is available only after full approval.")
     pos = bundle.get("pos") or []
     want = request.args.get("po", type=int)

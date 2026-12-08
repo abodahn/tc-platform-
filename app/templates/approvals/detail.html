@@ -220,7 +220,7 @@
     {% endif %}
     <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.pr_pdf', pr_id=pr.id, view=1) }}" data-file-view>
       <svg class="ico"><use href="#i-report"></use></svg><span data-i18n="proc.pdf">PR PDF</span></a>
-    {% set _po_files = money and pr.status in ('approved','po_issued','closed') %}
+    {% set _po_files = money and pr.status in ('approved','po_issued','in_transit','closed') %}
     {% if _po_files %}
     <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.po_pdf', pr_id=pr.id, view=1) }}" data-file-view>
       <svg class="ico"><use href="#i-cart"></use></svg><span data-i18n="proc.po_pdf">PO PDF</span></a>
@@ -1888,7 +1888,7 @@
 {# Same statuses the po.pdf route accepts. _pos_for() synthesises an order from
    pr_requests.po_no, which survives a cancellation — so without this a request
    cancelled AFTER approval advertised a PO number and a PDF link answering 400. #}
-{% if (pos and pr.status in ('approved','po_issued','partially_received','received','closed'))
+{% if (pos and pr.status in ('approved','po_issued','in_transit','partially_received','received','closed'))
       or (pr.po_rev or 0) > 0 or (porev_rv and porev_rv.revs)
       or (can_purchasing and pr.status in ('po_issued','in_transit','partially_received')) %}
 <div class="panel mt-4">

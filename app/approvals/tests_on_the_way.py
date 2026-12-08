@@ -369,6 +369,12 @@ def run():
 
         # -- (2) who sees the dashboard, and money
         b_html = client("ow.buyer").get("/procurement/on-the-way").get_data(as_text=True)
+        # PO documents still open once it is on the way (PR-69 answered 400, 2026-12-08)
+        for ext in ("pdf", "xlsx"):
+            r = client("ow.buyer").get("/procurement/pr/%d/po.%s" % (p_today, ext))
+            assert r.status_code == 200, (ext, r.status_code)
+        d_html = client("ow.buyer").get("/procurement/pr/%d" % p_today).get_data(as_text=True)
+        assert "/procurement/pr/%d/po.pdf" % p_today in d_html
         for pid in (p_late, p_bob, p_part, p_today):
             assert pr_no[pid] in b_html, pid
         assert pr_no[p_wait] not in b_html
