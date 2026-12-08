@@ -378,7 +378,8 @@ def propose_revision(pr_id, po_id, posted_lines, delivery_date, reason, user,
             svc.notify_users(conn, _signers(conn, pr, first, {uname}), "warning",
                              "PO revision to sign",
                              f"{po['po_no']} (ref {pr['pr_no']}) Rev {rev_no} raises the order "
-                             f"to {new_grand:,.2f} {cur}: {reason}", link=_rev_link(pr_id))
+                             f"to {new_grand:,.2f} {cur}: {reason}", link=_rev_link(pr_id),
+                             personal=True)
             conn.commit()
             return True, "pending"
         conn.execute(
@@ -469,7 +470,8 @@ def sign_revision(rev_id, user, decision, comment=None, ip=None):
             svc.notify_users(conn, _signers(conn, pr, nxt, {rev["created_by"], uname}),
                              "warning", "PO revision to sign",
                              f"{rev['po_no']} (ref {pr['pr_no']}) Rev {rev['rev_no']} needs your "
-                             f"{C.stage_label(nxt['stage'])} approval.", link=_rev_link(pr["id"]))
+                             f"{C.stage_label(nxt['stage'])} approval.", link=_rev_link(pr["id"]),
+                             personal=True)
             conn.commit()
             return True, "advanced"
         # Last rung: the change goes live — re-checked against the order as it is now.

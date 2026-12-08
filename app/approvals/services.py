@@ -82,10 +82,12 @@ def audit(conn, pr_id, actor, action, detail="", ip=None):
 
 
 def notify_users(conn, usernames, severity, title, message, link=None, module="procurement",
-                 email=True):
+                 email=True, personal=False):
     """Send a per-user bell notification to each username (deduped, skips blanks),
     and, when SMTP is configured, an email to those who allow it (email=False:
-    the caller sends its own email for this event, e.g. _remind_email)."""
+    the caller sends its own email for this event, e.g. _remind_email).
+    personal=True: waiting for the reader's own signature or overdue at his step,
+    so it is still emailed to a user whose notif_prefs say only_mine."""
     targets = {u for u in usernames if u}
     for u in targets:
         conn.execute(
@@ -94,24 +96,25 @@ def notify_users(conn, usernames, severity, title, message, link=None, module="p
     if not email:
         return
     try:
-        _email_targets(conn, targets, title, message, link, module)
+        _email_targets(conn, targets, title, message, link, module, personal)
     except Exception:
         pass  # email is best-effort; never block the workflow
 
 
-def _email_enabled(prefs):
-    """Per-user email preference (default ON if unset)."""
+def _email_enabled(prefs, personal=False):
+    """Per-user email preference (default ON if unset). only_mine (owner
+    2026-12-08): email only what is personally the reader's (personal=True)."""
     if not prefs:
         return True
     try:
         import json
         p = json.loads(prefs) if isinstance(prefs, str) else prefs
-        return bool(p.get("email", True))
+        return bool(p.get("email", True)) and (personal or not p.get("only_mine"))
     except Exception:
         return True
 
 
-def _email_targets(conn, usernames, title, message, link, module="procurement"):
+def _email_targets(conn, usernames, title, message, link, module="procurement", personal=False):
     from config import Config
     if not getattr(Config, "SMTP_HOST", "") or not usernames:
         return
@@ -122,7 +125,7 @@ def _email_targets(conn, usernames, title, message, link, module="procurement"):
     # one email per language, so each reader gets the procurement text in theirs
     by_lang = {}
     for r in rows:
-        if r["email"] and _email_enabled(r["notif_prefs"]):
+        if r["email"] and _email_enabled(r["notif_prefs"], personal):
             lang = (r["lang_pref"] or "en") if module == "procurement" else "en"
             by_lang.setdefault(lang, []).append(r["email"])
     if not by_lang:
@@ -137,10 +140,11 @@ def _email_targets(conn, usernames, title, message, link, module="procurement"):
         send_email_to(recips, f"[TC Platform] {t}", body)
 
 
-def _remind_email(conn, usernames, build, important=False, link=None):
+def _remind_email(conn, usernames, build, important=False, link=None, personal=True):
     """One branded HTML email per reader language (reminder_emails builders):
     build(lang, url) -> (subject, html, text). Same audience rules as
-    _email_targets: active accounts with an address whose email pref is on."""
+    _email_targets: active accounts with an address whose email pref is on.
+    personal defaults True: these are sign prompts and overdue reminders."""
     from config import Config
     if not getattr(Config, "SMTP_HOST", "") or not usernames:
         return
@@ -151,7 +155,7 @@ def _remind_email(conn, usernames, build, important=False, link=None):
             tuple(usernames)).fetchall()
         by_lang = {}
         for r in rows:
-            if r["email"] and _email_enabled(r["notif_prefs"]):
+            if r["email"] and _email_enabled(r["notif_prefs"], personal):
                 by_lang.setdefault(r["lang_pref"] or "en", []).append(r["email"])
         base = (getattr(Config, "PUBLIC_URL", "") or "").rstrip("/")
         url = (base + link) if (base and link) else None
@@ -2444,7 +2448,8 @@ def _record_in_place(conn, pr_id, step, roles, signer, ip=None):
     notify_users(conn, sorted(told - {signer}),
                  "warning", "Signed in your place",
                  "%s: the super admin (%s) signed the %s step in your place."
-                 % (pr["pr_no"] if pr else pr_id, signer, label), link=_pr_link(pr_id))
+                 % (pr["pr_no"] if pr else pr_id, signer, label), link=_pr_link(pr_id),
+                 personal=True)
     return who
 
 
@@ -8800,10 +8805,10 @@ def add_delegation(from_user, to_user, from_date, to_date, note, user=None):
         notify_users(conn, [to_user], "info", "You can now sign for " + from_user,
                      f"{from_user} delegated their procurement signing to you, {window}. "
                      f"{waiting} request(s) are waiting on their rungs now.",
-                     link="/procurement/")
+                     link="/procurement/", personal=True)
         notify_users(conn, [from_user], "info", "Signing delegated to " + to_user,
                      f"{to_user} may sign for you, {window}. {waiting} request(s) are "
-                     f"waiting on your rungs now.", link="/procurement/")
+                     f"waiting on your rungs now.", link="/procurement/", personal=True)
         conn.commit()
         return True, ""
     finally:
@@ -9109,7 +9114,8 @@ def run_escalations():
                                      f"for {days} days; it will reach you after that signature.",
                                      link=link, email=False)
                         _remind_email(conn, heads, lambda lang, url: RE.heads_up(
-                            lang, pr["pr_no"], pr["title"], step["stage"], days, url), link=link)
+                            lang, pr["pr_no"], pr["title"], step["stage"], days, url), link=link,
+                            personal=False)   # not his step yet
                     _remind_email(conn, turn, lambda lang, url: RE.day4(
                         lang, pr["pr_no"], pr["title"], step["stage"], days, told, url),
                         important=True, link=sign)

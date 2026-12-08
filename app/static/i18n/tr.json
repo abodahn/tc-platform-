@@ -172,6 +172,7 @@
   "admin.entries": "kayıt",
   "admin.extra_perms": "Ek izinler (rolün üstünde)",
   "admin.extra_perms_hint": "Bu kullanıcıya rolünün ötesinde izinler verin.",
+  "admin.email_only_mine": "Yalnızca bu kişiyi ilgilendirenleri e-postayla gönder (imzasını bekleyen veya onda geciken)",
   "admin.eyebrow": "Yönetim",
   "admin.health_url": "Sağlık URL",
   "admin.integrations": "Entegrasyonlar",

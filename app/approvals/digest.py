@@ -217,6 +217,7 @@ def send(users, now=None):
     url = (base + "/procurement/aging") if base else None
     groups = {}
     for u in users:
+        # not personal: a user set to only_mine gets no digest
         if u.get("email") and svc._email_enabled(u.get("notif_prefs")):
             full = svc.money_view(u) == "full"
             # the savings line: the savings page's own gate (management, full money view)

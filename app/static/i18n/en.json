@@ -172,6 +172,7 @@
   "admin.entries": "entries",
   "admin.extra_perms": "Extra permissions (on top of the role)",
   "admin.extra_perms_hint": "Grant this specific user permissions beyond what their role gives.",
+  "admin.email_only_mine": "Email only what needs this person (waiting for their signature or overdue)",
   "admin.eyebrow": "Administration",
   "admin.health_url": "Health URL",
   "admin.integrations": "Integrations",

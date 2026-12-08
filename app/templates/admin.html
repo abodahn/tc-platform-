@@ -156,6 +156,7 @@
                         data-id="{{ u.id }}" data-username="{{ u.username }}"
                         data-name="{{ u.full_name or '' }}" data-email="{{ u.email or '' }}"
                         data-role="{{ u.role }}" data-extra='{{ u.extra_perms or "[]" }}'
+                        data-prefs='{{ u.notif_prefs or "{}" }}'
                         data-i18n="admin.edit">Edit</button>
                 <form method="post" action="{{ url_for('admin.toggle_user', uid=u.id) }}" style="display:inline">
                   <button class="btn btn-ghost btn-sm" type="submit" data-i18n="{{ 'admin.disable' if u.is_active else 'admin.enable' }}">{{ 'Disable' if u.is_active else 'Enable' }}</button>
@@ -232,6 +233,9 @@
         <select name="role" id="edRole">{% for k, lbl in roles %}<option value="{{ k }}">{{ lbl }}</option>{% endfor %}</select></div>
       <div class="field"><label data-i18n="admin.reset_pw">Reset password (optional)</label>
         <input name="password" id="edPass" type="password" autocomplete="new-password" data-i18n-ph="admin.reset_pw_ph" placeholder="Leave blank to keep current"></div>
+      <label class="flex gap" style="cursor:pointer;align-items:center;min-height:44px;flex-wrap:nowrap">
+        <input type="checkbox" name="only_mine" value="1" id="edOnlyMine" style="width:20px;height:20px;flex:none">
+        <span data-i18n="admin.email_only_mine">Email only what needs this person (waiting for their signature or overdue)</span></label>
       <details class="mt-2" open>
         <summary style="cursor:pointer;font-weight:600;color:var(--tc-red)" data-i18n="admin.extra_perms">Extra permissions (on top of the role)</summary>
         <p class="muted" style="font-size:12px;margin:6px 0" data-i18n="admin.extra_perms_hint">Grant this specific user permissions beyond what their role gives.</p>
@@ -456,6 +460,8 @@
       document.getElementById('edEmail').value = b.dataset.email || '';
       document.getElementById('edRole').value = b.dataset.role || 'normal_user';
       document.getElementById('edPass').value = '';
+      let prefs = {}; try { prefs = JSON.parse(b.getAttribute('data-prefs') || '{}') || {}; } catch(e){}
+      document.getElementById('edOnlyMine').checked = !!prefs.only_mine;
       // pre-check the user's extra permissions
       let extra = []; try { extra = JSON.parse(b.getAttribute('data-extra') || '[]'); } catch(e){}
       form.querySelectorAll('input.js-perm').forEach(p => { p.checked = extra.indexOf(p.value) >= 0; });

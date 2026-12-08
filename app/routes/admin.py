@@ -32,7 +32,7 @@ def index():
     conn = get_db()
     try:
         users = conn.execute(
-            "SELECT id, username, full_name, email, role, is_active, extra_perms, "
+            "SELECT id, username, full_name, email, role, is_active, extra_perms, notif_prefs, "
             "(sig_png IS NOT NULL AND sig_png<>'') AS has_sig FROM users ORDER BY id").fetchall()
         systems = conn.execute("SELECT * FROM systems ORDER BY sort_order").fetchall()
         audit = (conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 300").fetchall()
@@ -459,6 +459,7 @@ def edit_user(uid):
     # extra per-user permissions (granted on top of the role)
     extra = [p for p in f.getlist("perms[]") if p in PERMISSIONS]
     extra_json = json.dumps(extra)
+    only_mine = f.get("only_mine") == "1"
     from app.security import effective_roles as _eff
     if role not in _eff():
         flash("user_invalid", "error")
@@ -494,10 +495,20 @@ def edit_user(uid):
         else:
             conn.execute("UPDATE users SET full_name=?, email=?, role=?, extra_perms=? WHERE id=?",
                          (full_name, email, role, extra_json, uid))
+        # merged, so the user's own email on/off choice is kept
+        try:
+            prefs = json.loads(row["notif_prefs"] or "{}")
+        except ValueError:
+            prefs = {}
+        if not isinstance(prefs, dict):
+            prefs = {}
+        prefs["only_mine"] = only_mine
+        conn.execute("UPDATE users SET notif_prefs=? WHERE id=?", (json.dumps(prefs), uid))
         conn.commit()
         log_audit(current_user()["username"], "user_edit",
                   f"Edited {row['username']}: name={full_name}, role={role}, "
-                  f"+{len(extra)} extra perms" + (", password reset" if new_password else ""),
+                  f"+{len(extra)} extra perms, email only mine={'on' if only_mine else 'off'}"
+                  + (", password reset" if new_password else ""),
                   request.remote_addr or "")
         flash("user_saved", "success")
     finally:

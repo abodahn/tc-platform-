@@ -1018,13 +1018,21 @@ def quick_signature():
 @bp.route("/profile/notifications", methods=["POST"])
 @login_required
 def save_notif_prefs():
-    """Save the current user's notification preferences (currently: email on/off)."""
+    """Save the current user's notification preferences (currently: email on/off),
+    merged into the stored JSON so the admin-set only_mine flag survives."""
     import json as _json
     user = current_user()
     data = request.get_json(silent=True) or {}
-    prefs = {"email": bool(data.get("email", True))}
     conn = get_db()
     try:
+        row = conn.execute("SELECT notif_prefs FROM users WHERE id=?", (user["id"],)).fetchone()
+        try:
+            prefs = _json.loads(row["notif_prefs"] or "{}") if row else {}
+        except ValueError:
+            prefs = {}
+        if not isinstance(prefs, dict):
+            prefs = {}
+        prefs["email"] = bool(data.get("email", True))
         conn.execute("UPDATE users SET notif_prefs=? WHERE id=?",
                      (_json.dumps(prefs), user["id"]))
         conn.commit()

@@ -172,6 +172,7 @@
   "admin.entries": "سجلات",
   "admin.extra_perms": "صلاحيات إضافية (فوق الدور)",
   "admin.extra_perms_hint": "امنح هذا المستخدم صلاحيات تتجاوز ما يمنحه دوره.",
+  "admin.email_only_mine": "الإيميل بس للحاجات اللي تخصه (مستنية توقيعه أو متأخرة عنده)",
   "admin.eyebrow": "الإدارة",
   "admin.health_url": "رابط الصحة",
   "admin.integrations": "التكاملات",
