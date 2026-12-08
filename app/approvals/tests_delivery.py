@@ -165,7 +165,9 @@ def run():
         assert "proc.delivery.overdue" in mw and day(-3) in mw
         top = dl.recv_queue(get_db())[0]
         assert top["id"] == pid and top["days_late"] == 3, top
-        assert r_cli.get("/procurement/deliveries").status_code == 403
+        # open to everyone with procurement view, scoped (owner 2026-12-08)
+        rdv = r_cli.get("/procurement/deliveries")
+        assert rdv.status_code == 200 and a["po_no"] in rdv.get_data(as_text=True)
         dv = b_cli.get("/procurement/deliveries?late=1").get_data(as_text=True)
         assert a["po_no"] in dv and b["po_no"] not in dv
 

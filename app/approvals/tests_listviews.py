@@ -308,7 +308,12 @@ def main():
         ok("deliveries: grouped by supplier / status / month", 'data-lv-group-vendor="LV Supplier|' in dt
            and 'data-lv-group-status="po_issued|' in dt and 'data-lv-group-month="2026-10|' in dt, dt[:600])
         ok("deliveries: no money on the page", "data-lv-amount" not in dh)
-        refused("/procurement/deliveries", "lv.alice")
+        # open to every procurement viewer, but alice sees only what she raised
+        ah2 = GET("lv.alice", "/procurement/deliveries")
+        ok("deliveries: alice may open it, without bob's order", ah2.status_code == 200
+           and "/procurement/pr/%d#delivery" % o1 not in ah2.get_data(as_text=True), ah2.status_code)
+        ok("deliveries: department column and group", 'data-lv-col="dept"' in dh
+           and 'data-lv-group-dept="' in dt and 'data-lv-col="eta"' in dh)
 
         # new-item requests: no row page, so no data-lv-href
         from app.approvals import item_requests as IR

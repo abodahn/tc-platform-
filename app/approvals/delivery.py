@@ -188,7 +188,8 @@ def open_orders(conn, pr_id=None):
     at least one of its lines short. Late ones first, then by promised date."""
     _backfill(conn, pr_id)
     sql = ("SELECT o.*, p.pr_no, p.title, p.requester, p.status AS pr_status, "
-           "p.vendor AS head_vendor, p.source_module, p.source_ref "
+           "p.vendor AS head_vendor, p.source_module, p.source_ref, "
+           "p.department, p.req_del_date "
            "FROM pr_purchase_orders o JOIN pr_requests p ON p.id = o.pr_id "
            "WHERE p.is_active=1 AND p.status IN ('po_issued','in_transit','partially_received') "
            "AND COALESCE(o.status,'issued') <> 'cancelled'")

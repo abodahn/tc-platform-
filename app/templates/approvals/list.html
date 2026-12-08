@@ -146,7 +146,7 @@
       <span style="flex:1"></span>
       {% if not own_only %}<a class="btn btn-sm {{ 'btn-primary' if mine else 'btn-ghost' }}" href="{{ url_for('approvals.listing', **dict(keep, mine=(None if mine else 1))) }}" data-i18n="proc.mine">Mine only</a>{% endif %}
       <a class="btn btn-sm btn-ghost" href="{{ url_for('approvals.on_the_way') }}" data-i18n="otw.nav">On the way</a>
-      {% if can('proc_purchasing') %}<a class="btn btn-sm btn-ghost" href="{{ url_for('approvals.deliveries', late=1) }}" data-i18n="proc.delivery.late_nav">Late deliveries</a>{% endif %}
+      {% if can('proc_view') %}<a class="btn btn-sm btn-ghost" href="{{ url_for('approvals.deliveries', late=1) }}" data-i18n="proc.delivery.late_nav">Late deliveries</a>{% endif %}
       {#- Exports exactly what the filters above are showing, which is why it
           sits beside them and carries the same arguments. The count is on the
           button so nobody sends a colleague a file they think is the whole

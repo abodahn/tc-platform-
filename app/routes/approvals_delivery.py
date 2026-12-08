@@ -118,8 +118,10 @@ def po_cancel(po_id):
 
 @bp.route("/deliveries")
 @login_required
-@permission_required("proc_purchasing")
+@permission_required("proc_view")
 def deliveries():
+    # Open to everyone with procurement view (owner 2026-12-08), scoped like the
+    # request list and On the way: a plain requester sees the orders they raised.
     late_only = request.args.get("late") == "1"
     from app.db import get_db
     conn = get_db()
@@ -127,6 +129,9 @@ def deliveries():
         rows = dl.open_orders(conn)
     finally:
         conn.close()
+    own = otw._own_only(_u())
+    if own is not None:
+        rows = [r for r in rows if (r.get("requester") or "") == own]
     n_late = sum(1 for r in rows if r["days_late"] > 0)
     if late_only:
         rows = [r for r in rows if r["days_late"] > 0]
