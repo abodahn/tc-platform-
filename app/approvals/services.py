@@ -3065,10 +3065,16 @@ def _withdraw_signatures_on_changed_terms(conn, pr, before, uname, ip, why):
     audit(conn, pr["id"], uname, "signatures_recollected",
           "%s: the commercial terms changed (%s), so these signatures are withdrawn "
           "and must be given again: %s" % (why, "; ".join(changed), who), ip)
-    notify_users(conn, reapproval_users, "warning",
-                 "Re-approval needed on %s" % (pr["pr_no"] or "a request"),
-                 "The commercial terms changed after you approved, so your approval "
-                 "was withdrawn and is needed again.", link=_sign_link(pr["id"]))
+    # Whose withdrawn step is now the current rung waits for his own signature,
+    # and _prompt_rung excluded him: email him even under only_mine.
+    now_cur = new_seq if new_seq < (pr["current_seq"] or 0) else pr["current_seq"]
+    mine = {s["approver_user"] for s in steps if s["approver_user"] and s["seq"] == now_cur}
+    for users, personal in ((mine, True), (reapproval_users - mine, False)):
+        notify_users(conn, users, "warning",
+                     "Re-approval needed on %s" % (pr["pr_no"] or "a request"),
+                     "The commercial terms changed after you approved, so your approval "
+                     "was withdrawn and is needed again.", link=_sign_link(pr["id"]),
+                     personal=personal)
     return len(steps)
 
 

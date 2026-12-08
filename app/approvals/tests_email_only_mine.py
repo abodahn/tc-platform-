@@ -52,7 +52,7 @@ def _app():
     os.environ.setdefault("TC_ENV", "development")
     import config
     config.Config.DB_PATH = os.path.join(tempfile.mkdtemp(prefix="onlymine_"), "o.db")
-    os.environ.pop("DATABASE_URL", None)
+    config.Config.DATABASE_URL = ""  # config read DATABASE_URL/TC_DATABASE_URL at import: never a real DB
     from app import create_app
     from app.approvals import services as _whs  # noqa: E402
     _whs.wh_fields_missing = lambda items: []  # fixtures leave lines unclassified
@@ -202,6 +202,29 @@ def run():
             ok(title + ": only_mine skipped", not got(OM, title.split()[0]), [m["To"] for m in SENT])
             ok(title + ": normal user emailed", got(NORMAL, title.split()[0]))
             ok(title + ": bell kept for only_mine", bell("om_store", title))
+
+        print("\n--- signatures withdrawn: back on his desk -------------------")
+        c = get_db()
+        steps = c.execute("SELECT * FROM pr_steps WHERE pr_id=? ORDER BY seq", (pid,)).fetchall()
+        pivot = max(r["seq"] for r in steps if r["stage"] in C.DEMAND_STAGES
+                    or r["stage"] == svc.PRICING_GATE_STAGE)
+        above = [r for r in steps if r["seq"] > pivot and r["stage"] != C.ITEM_CONTROL_STAGE]
+        his, top = above[0], above[-1]
+        assert top["seq"] > his["seq"], [(r["seq"], r["stage"]) for r in steps]
+        c.execute("UPDATE pr_steps SET status='approved', approver_user='om_store' WHERE id=?",
+                  (his["id"],))
+        c.execute("UPDATE pr_requests SET current_seq=? WHERE id=?", (top["seq"], pid))
+        before = dict(svc._commercial_terms(c, pid), grand=-1.0)   # the total changed
+        pr2 = c.execute("SELECT * FROM pr_requests WHERE id=?", (pid,)).fetchone()
+        SENT.clear()
+        n = svc._withdraw_signatures_on_changed_terms(c, pr2, before, "rm_req", "", "test")
+        c.commit()
+        c.close()
+        ok("his signature withdrawn, his step current again",
+           n >= 1 and cur(pid)["id"] == his["id"], (n, cur(pid)))
+        ok("only_mine signer emailed 'Re-approval needed' (his signature)",
+           got(OM, "Re-approval needed"), [(m["Subject"], m["To"]) for m in SENT])
+        ok("requester still emailed (default prefs)", got("rm_req@example.test", "Re-approval needed"))
 
         print("\n--- weekly digest -------------------------------------------")
         SENT.clear()

@@ -51,7 +51,7 @@ def _app():
     os.environ.setdefault("TC_ENV", "development")
     import config
     config.Config.DB_PATH = os.path.join(tempfile.mkdtemp(prefix="remind_"), "r.db")
-    os.environ.pop("DATABASE_URL", None)
+    config.Config.DATABASE_URL = ""  # config read DATABASE_URL/TC_DATABASE_URL at import: never a real DB
     from app import create_app
     from app.approvals import services as _whs  # noqa: E402
     _whs.wh_fields_missing = lambda items: []  # fixtures leave lines unclassified; the gate: tests_whclass
