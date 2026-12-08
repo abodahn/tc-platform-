@@ -158,9 +158,9 @@ with app.app_context():
     cols = [r[1] for r in conn.execute("PRAGMA table_info(proc_item_control)").fetchall()]
     ok("proc_item_control has a requesters column", "requesters" in cols)
     IC.ensure_schema(conn)
-    ok("ensure_schema re-run: column and the three groups kept",
+    ok("ensure_schema re-run: column and every group kept",
        "requesters" in [r[1] for r in conn.execute("PRAGMA table_info(proc_item_control)")]
-       and len(IC.rows(conn)) == 3)
+       and len(IC.rows(conn)) == len(IC.GROUPS))
 
     print("\n--- open requests of the listed account, before the rule ---------------")
     o1 = raise_pr(chemreq, "Production", title="o1-at-store")
@@ -217,7 +217,7 @@ with app.app_context():
     ok("settings page: 'Add to open requests (3)'", m and m.group(1) == "3")
     ok("...the field shows the list, an add-account picker per card (no datalist), keyed",
        re.search(r'name="requesters" value="t\.chemreq"', page)
-       and page.count('class="ictl-req-add" data-for="r-') == 3 and 'list="ictl-users"' not in page
+       and page.count('class="ictl-req-add" data-for="r-') == len(IC.GROUPS) and 'list="ictl-users"' not in page
        and '<option value="t.chemreq">' in page
        and "proc.itemctl.req_hint" in page and "proc.itemctl.rule.6" in page)
     ok("the new keys have en/ar/tr text", all(

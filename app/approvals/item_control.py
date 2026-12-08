@@ -71,6 +71,9 @@ GROUPS = (
     ("sewing_cutting", "Sewing & Cutting",
      ("Sewing & Cutting", "Cutting & Sewing", "Sewing", "Cutting", "Cut & Sew", "Sew & Cut",
       "Sewing / Cutting", "الخياطة والقص", "الخياطة", "القص")),
+    # owner 2026-12-08: electrical requests get their own controller
+    ("electrical", "Electrical",
+     ("Electrical", "Electricity", "Electric", "Electrical Maintenance", "الكهرباء", "كهرباء")),
 )
 _BUILTIN = {k: names for k, _, names in GROUPS}
 _ORDER = {k: i for i, (k, _, _) in enumerate(GROUPS)}
@@ -128,7 +131,7 @@ def _split(aliases):
 
 
 def ensure_schema(conn):
-    """Create the table and seed the three groups (unassigned). Additive and
+    """Create the table and seed the groups (unassigned). Additive and
     idempotent: an existing row — an admin's assignment — is never touched."""
     try:
         conn.executescript(DDL)

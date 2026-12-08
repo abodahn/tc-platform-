@@ -92,7 +92,7 @@ DELIVERY_CONDITIONS = ["T&C Warehouse", "On-site / Factory floor", "Vendor premi
                        "Courier / Shipping", "Ex-Works (EXW)", "FOB", "CIF"]
 # Default department list (admins can add more via the responsibility matrix
 # settings; any department already used by a budget or matrix is merged in too).
-DEPARTMENTS = ["General Maintenance", "Production", "Cutting", "Sewing", "Finishing",
+DEPARTMENTS = ["General Maintenance", "Electrical", "Production", "Cutting", "Sewing", "Finishing",
                "Chemicals & Stones", "Embroidery", "Quality", "Warehouse", "IT", "Finance",
                "Human Resources", "Administration", "Procurement"]
 
@@ -132,7 +132,7 @@ def is_hr_department(department):
 
 
 # --- Item control rung (IT lead, 2026-11-26) ----------------------------------
-# Requests from General Maintenance, Chemicals & Stones and Sewing & Cutting are
+# Requests from General Maintenance, Chemicals & Stones, Sewing & Cutting and Electrical are
 # signed by that department's own item controller AFTER the Procurement Manager
 # and BEFORE the Plant Director (owner, 2026-12-06; was after the store). Signed by ASSIGNMENT (one named person per department group,
 # admin-editable in proc_item_control), not by role. submit_pr inserts it; see
