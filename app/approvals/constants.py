@@ -1513,9 +1513,13 @@ def vendor_key(v):
     order to the same company. Lives here because pdf.py and services.py both
     need it and constants.py is the leaf module both already import.
 
+    Inner whitespace is collapsed too: PR-41 typed 'TEAM WORK  CONTRACTING' (two
+    spaces) against the master's 'TEAM WORK CONTRACTING', and the PO was refused
+    as 'not in the vendor register' (owner 2026-12-08).
+
     NOT a display value: the first spelling seen stays the name that is printed.
     """
-    return (v or "").strip().lower()
+    return " ".join((v or "").split()).lower()
 
 
 # ===========================================================================
