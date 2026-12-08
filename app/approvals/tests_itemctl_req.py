@@ -331,6 +331,49 @@ with app.app_context():
        not [x for x in IC.run_backfill("chemicals_stones", padmin) if x["pr_id"] == cr
             and x["result"] == "added"] and len(ics(cr)) == 1)
 
+    print("\n--- Electrical: a listed account is Electrical's ALONE (owner 2026-12-08) ---")
+    elecreq = mk("t.elecreq", "normal_user")
+    elec = mk("t.elec", "normal_user")
+    EL = ("t.elec", "electrical")
+    set_row("general_maintenance", username="t.ctl", active=1)
+    set_row("electrical", username="", active=1, requesters="t.elecreq")
+
+    def live(pid):
+        return [(s["assignee"], s["ic_group"]) for s in steps(pid)
+                if s["stage"] == "item_control" and s["status"] != "skipped"]
+    old = raise_pr(elecreq, "General Maintenance", title="el-old")
+    ok("Electrical unassigned: the department's controller still signs", live(old) == [GM])
+    late = raise_pr(elecreq, "General Maintenance", title="el-late")
+    ok("...this one already waits for the GM controller", to_fm(late) == (True, "advanced")
+       and current(late)["assignee"] == "t.ctl")
+    set_row("electrical", username="t.elec")
+    IC.backfill(conn, next(r for r in IC.rows(conn) if r["group_key"] == "electrical"), "t.padmin")
+    ok("Electrical assigned: open requests carry GM + Electrical (before the clean-up)",
+       live(old) == [GM, EL] and live(late) == [GM, EL])
+    ok("new request: Electrical only, no GM rung on top",
+       live(raise_pr(elecreq, "General Maintenance", title="el-new")) == [EL])
+    ok("a CHM line still adds chemicals",
+       live(raise_pr(elecreq, "General Maintenance", chm=True, title="el-chm")) == [CH, EL])
+    ok("not listed: GM requests unchanged",
+       live(raise_pr(req, "General Maintenance", title="gm-plain")) == [GM])
+    ok("other groups keep department + listed (chemicals account under GM)",
+       live(raise_pr(chemreq, "General Maintenance", title="ch-gm")) == [GM, CH])
+    changed = IC.drop_unrouted(conn)
+    ok("clean-up takes GM off both open electrical requests", set(changed) == {old, late}
+       and live(old) == [EL] and live(late) == [EL])
+    ok("...kept in the history as skipped, with an audit note",
+       [s["status"] for s in steps(old) if s["stage"] == "item_control"
+        and s["assignee"] == "t.ctl"] == ["skipped"] and events(old, "item_control_dropped"))
+    ok("...the request that waited on GM now waits on Electrical",
+       current(late)["assignee"] == "t.elec" and current(late)["stage"] == "item_control")
+    ok("...and Electrical's signature moves it on",
+       sign(late, elec) == (True, "advanced") and current(late)["stage"] == "factory_manager")
+    ok("clean-up again: nothing to do", IC.drop_unrouted(conn) == [])
+    set_row("electrical", active=0)
+    ok("Electrical switched off: back to the department's controller",
+       live(raise_pr(elecreq, "General Maintenance", title="el-off")) == [GM])
+    set_row("electrical", active=1)
+
 conn.close()
 print("\n%d checks, %d passed, %d failed" % (len(PASS), sum(PASS), len(PASS) - sum(PASS)))
 sys.exit(0 if all(PASS) else 1)

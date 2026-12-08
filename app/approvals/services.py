@@ -9022,6 +9022,7 @@ def run_escalations():
     try:   # Item control after purchasing (2026-12-06): open ladders in order first
         from app.approvals import item_control as IC
         IC.reorder_open(conn)
+        IC.drop_unrouted(conn)       # owner 2026-12-08: a listed account's group alone
     except Exception:                                        # noqa: BLE001
         conn.rollback()
         log.exception("item control re-order pass failed")

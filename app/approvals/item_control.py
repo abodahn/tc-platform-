@@ -31,6 +31,11 @@ chemicals team account that files under Production or Warehouse. groups_for() is
 the one answer to "which groups does this request belong to": the department's
 group first, then the other groups in GROUPS order (listed requester, or CHM line
 for Chemicals & Stones). One rung per group and per person, same skip rules.
+EXCLUSIVE groups (owner, 2026-12-08: Electrical): an account such a group lists
+belongs to it ALONE while it is active and assigned — the department's group is not
+added on top (the electrical account files under General Maintenance and only
+Electrical signs). The other groups keep the 2026-11-28 rule: department + listed.
+drop_unrouted() takes the department rung off requests already open.
 
 Open requests (the ones submitted before a controller or the CHM rule existed)
 get the rung through backfill(): run on every save of a group with an active
@@ -217,6 +222,10 @@ def _resolve_group(conn, g, requester):
     return g, u["username"], ""
 
 
+# Groups whose listed requester accounts are theirs alone (no department rung on top).
+EXCLUSIVE = ("electrical",)
+
+
 def requester_list(row):
     """The requester accounts a group lists (as saved: canonical usernames)."""
     return _split(_f(row, "requesters"))
@@ -234,6 +243,10 @@ def groups_for(conn, department, requester, pr_id=None, _rows=None, _chm=None):
     is a prefetched set of CHM request ids (else one query for `pr_id`)."""
     groups = rows(conn) if _rows is None else _rows
     dept = group_for(conn, department, _rows=groups)
+    if dept and not _listed(dept, requester) and any(
+            g["group_key"] in EXCLUSIVE and _listed(g, requester) and g.get("active")
+            and g.get("username") for g in groups):
+        dept = None             # an EXCLUSIVE group's account is its alone (owner 2026-12-08)
     out = [dept] if dept else []
     for g in sorted(groups, key=lambda r: _ORDER.get(r["group_key"], len(_ORDER))):
         if dept and g["group_key"] == dept["group_key"]:
@@ -872,6 +885,99 @@ def _reorder_one(conn, pid):
         row = conn.execute("SELECT * FROM pr_steps WHERE id=?", (now_cur["id"],)).fetchall()
         svc._prompt_rung(conn, pr, row, "%s (%s) needs your %s approval." % (
             pr["pr_no"], pr["title"] or "", svc.stage_label(now_cur["stage"])))
+    return True
+
+
+def drop_unrouted(conn):
+    """Owner, 2026-12-08: open requests raised by an account an item-control group
+    lists still carry the department group's rung from before that rule. Marks such
+    a PENDING rung 'skipped' (kept in the history, never deleted) when groups_for()
+    no longer gives the request that group and another Item control rung stays.
+    Runs with reorder_open() at the head of every escalation pass; one query when
+    there is nothing to do. One transaction per request; idempotent. Returns the
+    request ids changed."""
+    ids = [r["pr_id"] for r in conn.execute(
+        "SELECT s.pr_id FROM pr_steps s JOIN pr_requests r ON r.id=s.pr_id "
+        "WHERE r.status='pending' AND s.stage=? AND s.status IN ('pending','approved') "
+        "GROUP BY s.pr_id HAVING COUNT(*)>1 AND SUM(CASE WHEN s.status='pending' "
+        "THEN 1 ELSE 0 END)>0", (STAGE,)).fetchall()]
+    if not ids:
+        return []
+    groups = rows(conn)
+    out = []
+    for pid in ids:
+        try:
+            if _drop_one(conn, pid, groups):
+                conn.commit()
+                out.append(pid)
+            else:
+                conn.rollback()                              # release the claim
+        except Exception:                                    # noqa: BLE001
+            conn.rollback()
+            _log.exception("item control drop failed on request %s", pid)
+    return out
+
+
+def _drop_one(conn, pid, groups):
+    from app.approvals import services as svc
+    if conn.execute("UPDATE pr_requests SET current_seq=current_seq WHERE id=? AND "
+                    "status='pending'", (pid,)).rowcount != 1:
+        return False
+    pr = dict(conn.execute("SELECT * FROM pr_requests WHERE id=?", (pid,)).fetchone())
+    want = {g["group_key"] for g in groups_for(conn, pr["department"], pr["requester"], pid,
+                                               _rows=groups)}
+    ics = [dict(s) for s in conn.execute(
+        "SELECT * FROM pr_steps WHERE pr_id=? AND stage=? AND status IN ('pending','approved') "
+        "ORDER BY seq, id", (pid, STAGE)).fetchall()]
+    key = {s["id"]: (_rung_group(conn, s, groups) or {}).get("group_key") for s in ics}
+    # ONLY the department group's rung that an EXCLUSIVE group now replaces; any other
+    # rung (a list edited since, a renamed department) is not this pass's business
+    dept = group_for(conn, pr["department"], _rows=groups)
+    if not dept or dept["group_key"] in want or not any(
+            g["group_key"] in EXCLUSIVE and g["group_key"] in want for g in groups):
+        return False
+    keep = [s for s in ics if key[s["id"]] in want]
+    drop = [s for s in ics if s["status"] == "pending" and key[s["id"]] == dept["group_key"]]
+    if not keep or not drop:
+        return False
+    cur = pr["current_seq"] or 0
+    gone = {s["id"] for s in drop}
+    at_cur = [s for s in drop if s["seq"] == cur]
+    nxt = None
+    if at_cur and not conn.execute(
+            "SELECT 1 FROM pr_steps WHERE pr_id=? AND seq=? AND status='pending' AND id NOT IN (%s)"
+            % ",".join("?" * len(gone)), [pid, cur] + list(gone)).fetchone():
+        if (svc._pr_field(pr, "hold_reason") or "").strip():
+            return False         # the current rung's signers may lift a hold: leave it
+        nxt = conn.execute(
+            "SELECT MIN(seq) m FROM pr_steps WHERE pr_id=? AND seq>? AND status='pending'",
+            (pid, cur)).fetchone()["m"]
+        if nxt is None:
+            return False         # it would approve the request: a person decides that
+    for s in drop:
+        conn.execute("UPDATE pr_steps SET status='skipped' WHERE id=? AND status='pending'",
+                     (s["id"],))
+        g = next((x for x in groups if x["group_key"] == key[s["id"]]), {})
+        svc.audit(conn, pid, "system", "item_control_dropped",
+                  "Item control for %s taken off (%s): the requester's account is routed to "
+                  "%s only." % (g.get("label") or key[s["id"]] or "the department",
+                                s.get("assignee") or "—",
+                                ", ".join(x.get("label") or x["group_key"] for x in groups
+                                          if x["group_key"] in want)))
+    svc._forget_step_views(conn, list(gone))
+    svc._clear_sign_prompts(conn, pr, at_cur)
+    if nxt is not None:
+        now = svc._now()
+        conn.execute("UPDATE pr_requests SET current_seq=? WHERE id=?", (nxt, pid))
+        conn.execute("UPDATE pr_steps SET activated_at=?, escalated=0, escalated_at=NULL, "
+                     "escalated2_at=NULL WHERE pr_id=? AND seq=? AND status='pending'",
+                     (now, pid, nxt))
+        nrows = conn.execute("SELECT * FROM pr_steps WHERE pr_id=? AND seq=? AND "
+                             "status='pending'", (pid, nxt)).fetchall()
+        svc._prompt_rung(conn, pr, nrows, "%s (%s) needs your %s approval." % (
+            pr["pr_no"], pr["title"] or "",
+            " + ".join(svc.stage_label(r["stage"]) for r in nrows)))
+    svc.stamp_step_actions(conn, pid)
     return True
 
 
