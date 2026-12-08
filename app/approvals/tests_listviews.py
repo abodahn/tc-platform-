@@ -315,6 +315,16 @@ def main():
            and "/procurement/pr/%d#delivery" % o1 not in ah2.get_data(as_text=True), ah2.status_code)
         ok("deliveries: department column and group", 'data-lv-col="dept"' in dh
            and 'data-lv-group-dept="' in dt and 'data-lv-col="eta"' in dh)
+        xr = GET("lv.buyer", "/procurement/deliveries.xlsx?late=1")
+        import io as _io, openpyxl as _ox
+        _ws = _ox.load_workbook(_io.BytesIO(xr.data)).active
+        _vals = [[c.value for c in r] for r in _ws.iter_rows()]
+        ok("deliveries: Excel export of the late list, with Department and ETA",
+           xr.status_code == 200 and _vals[0][3:6] == ["Department", "Vendor", "ETA"]
+           and any(v[0] == o1no and v[5] == "2026-10-20" for v in _vals[1:]), _vals[:3])
+        ax = GET("lv.alice", "/procurement/deliveries.xlsx")
+        ok("deliveries: alice's export has no one else's order", ax.status_code == 200
+           and o1no not in [r[0].value for r in _ox.load_workbook(_io.BytesIO(ax.data)).active.iter_rows()])
         ok("deliveries: the ETA typed on the request shows", ">2026-10-20<" in dh.split("/procurement/pr/%d#delivery" % o1, 1)[1].split("</tr>", 1)[0])
 
         # new-item requests: no row page, so no data-lv-href

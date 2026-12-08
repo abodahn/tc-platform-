@@ -294,6 +294,27 @@
       set(z * Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.002)), e.clientX, e.clientY);
       settle();
     }, { passive: false });
+    // Hand tool (owner 2026-12-08): with a mouse, drag the pages to move around a
+    // zoomed file instead of zooming out and in again. A finger already does this
+    // natively (touch-action pan-x pan-y), so touch and pen are left alone.
+    var drag = null;
+    pages.addEventListener("pointerdown", function (e) {
+      if (e.pointerType !== "mouse" || e.button !== 0) return;
+      drag = { x: e.clientX, y: e.clientY };
+      pages.classList.add("fv-grabbing");
+      e.preventDefault();                  // no text/image selection while dragging
+    });
+    window.addEventListener("pointermove", function (e) {
+      if (!drag) return;
+      pages.scrollLeft -= e.clientX - drag.x;
+      window.scrollBy(0, drag.y - e.clientY);
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+    });
+    function endDrag() { if (drag) { drag = null; pages.classList.remove("fv-grabbing"); } }
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
+    window.addEventListener("blur", endDrag);
     // The column changed width (phone turned, a scrollbar appeared once the
     // pages were laid out): keep the same zoom of the new width.
     function refit() {

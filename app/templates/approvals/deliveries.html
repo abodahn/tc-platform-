@@ -19,6 +19,11 @@
     <a class="btn btn-sm {{ 'btn-ghost' if late_only else 'btn-primary' }}" href="{{ url_for('approvals.deliveries') }}" data-i18n="proc.delivery.all_open">All open orders</a>
     <a class="btn btn-sm {{ 'btn-primary' if late_only else 'btn-ghost' }}" href="{{ url_for('approvals.deliveries', late=1) }}">
       <span data-i18n="proc.delivery.late_only">Late only</span> <span class="muted">({{ n_late }})</span></a>
+    {#- exports exactly the list below: same filter, same scope -#}
+    <a data-file-download class="btn btn-sm btn-ghost"
+       href="{{ url_for('approvals.deliveries_xlsx', late=1) if late_only else url_for('approvals.deliveries_xlsx') }}">
+      <svg class="ico"><use href="#i-report"></use></svg>
+      <span data-i18n="proc.export_xlsx">Export to Excel</span> <span class="muted">({{ rows|length }})</span></a>
   </div>
 </div>
 

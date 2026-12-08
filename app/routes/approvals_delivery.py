@@ -116,12 +116,10 @@ def po_cancel(po_id):
     return _back(pr_id)
 
 
-@bp.route("/deliveries")
-@login_required
-@permission_required("proc_view")
-def deliveries():
-    # Open to everyone with procurement view (owner 2026-12-08), scoped like the
-    # request list and On the way: a plain requester sees the orders they raised.
+def _delivery_rows():
+    """(late_only, rows, n_late) for the viewer. Open to everyone with procurement
+    view (owner 2026-12-08), scoped like the request list and On the way: a plain
+    requester sees the orders they raised."""
     late_only = request.args.get("late") == "1"
     from app.db import get_db
     conn = get_db()
@@ -135,6 +133,51 @@ def deliveries():
     n_late = sum(1 for r in rows if r["days_late"] > 0)
     if late_only:
         rows = [r for r in rows if r["days_late"] > 0]
+    return late_only, rows, n_late
+
+
+@bp.route("/deliveries.xlsx")
+@login_required
+@permission_required("proc_view")
+def deliveries_xlsx():
+    """The list on screen (same scope, same Late-only filter) as a workbook. No
+    money, like the page."""
+    import io
+    import openpyxl
+    from openpyxl.styles import Font
+    from openpyxl.utils import get_column_letter
+    from app.services.file_view import file_response
+    from app.approvals import xlsx as xlsxgen
+    late_only, rows, _n = _delivery_rows()
+    cols = ["Request", "PO", "Title", "Department", "Vendor", "ETA",
+            "Promised delivery", "Days late", "Status"]
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Late deliveries" if late_only else "Open orders"
+    ws.append(cols)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    ws.freeze_panes = "A2"
+    for r in rows:
+        ws.append([r.get("pr_no"), r.get("po_no"), r.get("title"), r.get("department"),
+                   r.get("vendor") or r.get("head_vendor"), r.get("eta"),
+                   r.get("promised_date"), r["days_late"] or None,
+                   (r.get("pr_status") or "").replace("_", " ").title()])
+    for i, label in enumerate(cols, start=1):
+        longest = max([len(label)] + [len(str(c.value or "")) for c in ws[get_column_letter(i)]])
+        ws.column_dimensions[get_column_letter(i)].width = min(max(longest + 2, 10), 42)
+    ws.auto_filter.ref = ws.dimensions
+    buf = io.BytesIO()
+    wb.save(buf)
+    return file_response(buf.getvalue(), xlsxgen.MIME,
+                         "late_deliveries.xlsx" if late_only else "open_orders.xlsx")
+
+
+@bp.route("/deliveries")
+@login_required
+@permission_required("proc_view")
+def deliveries():
+    late_only, rows, n_late = _delivery_rows()
     from app.approvals.guide import t
     return render_template("approvals/deliveries.html", active="proc_deliveries",
                            rows=rows, late_only=late_only, n_late=n_late,
