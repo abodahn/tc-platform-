@@ -298,6 +298,7 @@ def main():
         conn.execute("UPDATE pr_requests SET status='po_issued', vendor='LV Supplier' WHERE id=?", (o1,))
         conn.execute("INSERT INTO pr_purchase_orders (pr_id, po_no, vendor, status, issued_at, promised_date) "
                      "VALUES (?, 'PO-LV-1', 'LV Supplier', 'issued', '2026-10-01 09:00:00', '2026-10-15')", (o1,))
+        conn.execute("UPDATE pr_items SET eta='2026-10-20' WHERE pr_id=?", (o1,))
         conn.commit()
         conn.close()
         views_ok("proc-deliveries", "/procurement/deliveries", "lv.buyer")
@@ -314,6 +315,7 @@ def main():
            and "/procurement/pr/%d#delivery" % o1 not in ah2.get_data(as_text=True), ah2.status_code)
         ok("deliveries: department column and group", 'data-lv-col="dept"' in dh
            and 'data-lv-group-dept="' in dt and 'data-lv-col="eta"' in dh)
+        ok("deliveries: the ETA typed on the request shows", ">2026-10-20<" in dh.split("/procurement/pr/%d#delivery" % o1, 1)[1].split("</tr>", 1)[0])
 
         # new-item requests: no row page, so no data-lv-href
         from app.approvals import item_requests as IR

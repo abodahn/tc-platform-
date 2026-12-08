@@ -37,8 +37,8 @@
         <th data-i18n="proc.pr" data-lv-col="pr">Request</th>
         <th data-i18n="proc.department" data-lv-col="dept">Department</th>
         <th data-i18n="proc.vendor_l" data-lv-col="vendor">Vendor</th>
-        {#- the date the requester asked for on the request ("Required by"); the PR
-            PDF prints it as ETA too -#}
+        {#- the ETA typed on the request's lines, else its "Required by" date — the
+            same fallback the PR PDF prints -#}
         <th data-i18n="proc.hist_eta" data-lv-col="eta">ETA</th>
         <th data-i18n="proc.delivery.promised" data-lv-col="promised">Promised delivery</th>
         <th data-i18n="proc.status" data-lv-col="state">Status</th>
@@ -60,7 +60,7 @@
             <div class="muted" style="font-size:12px;overflow-wrap:anywhere">{{ (r.title or '')|ut }}</div></td>
           <td data-lv-card>{{ r.department or '—' }}</td>
           <td data-lv-card>{{ vend or '—' }}</td>
-          <td class="nw" data-lv-card>{{ (r.req_del_date or '')[:10] or '—' }}</td>
+          <td class="nw" data-lv-card>{{ r.eta or '—' }}</td>
           <td class="nw" data-lv-card>{{ r.promised_date or '—' }}</td>
           <td data-lv-card>
             {% if r.days_late %}<span class="badge b-rejected nw"><span data-i18n="proc.delivery.overdue">Overdue</span> {{ r.days_late }} <span data-i18n="proc.delivery.days">days</span></span>
