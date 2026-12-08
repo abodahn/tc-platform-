@@ -458,7 +458,10 @@
       document.getElementById('edUser').textContent = b.dataset.username;
       document.getElementById('edName').value = b.dataset.name || '';
       document.getElementById('edEmail').value = b.dataset.email || '';
-      document.getElementById('edRole').value = b.dataset.role || 'normal_user';
+      const edRole = document.getElementById('edRole');
+      edRole.value = b.dataset.role || 'normal_user';
+      // the tc-combobox overlay only repaints on change; without this it showed the first role (Super Admin)
+      edRole.dispatchEvent(new Event('change'));
       document.getElementById('edPass').value = '';
       let prefs = {}; try { prefs = JSON.parse(b.getAttribute('data-prefs') || '{}') || {}; } catch(e){}
       document.getElementById('edOnlyMine').checked = !!prefs.only_mine;
