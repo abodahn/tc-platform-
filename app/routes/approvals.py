@@ -277,10 +277,11 @@ def listing_xlsx():
 
     status = request.args.get("status", "all")
     user = _u()
-    mine = request.args.get("mine") == "1" or not svc.sees_all_prs(user)
+    signed = request.args.get("signed") == "1"
+    mine = (request.args.get("mine") == "1" or not svc.sees_all_prs(user)) and not signed
     f = _list_filters(user)
-    prs = svc.list_prs(status=status,
-                       requester=(user["username"] if mine else None), **f)
+    prs = svc.list_prs(status=status, requester=(user["username"] if mine else None),
+                       signer=(user["username"] if signed else ""), **f)
 
     levels = svc.money_views(user, prs)
     wb = openpyxl.Workbook()
@@ -385,9 +386,13 @@ def listing():
     status = request.args.get("status", "all")
     user = _u()
     own_only = not svc.sees_all_prs(user)
-    mine = request.args.get("mine") == "1" or own_only
+    # "Signed by me" (owner 2026-12-09): every request this user signed a step of,
+    # wherever it is now — open to everyone, including the requester-scoped.
+    signed = request.args.get("signed") == "1"
+    mine = (request.args.get("mine") == "1" or own_only) and not signed
     f = _list_filters(user)
-    prs = svc.list_prs(status=status, requester=(user["username"] if mine else None), **f)
+    prs = svc.list_prs(status=status, requester=(user["username"] if mine else None),
+                       signer=(user["username"] if signed else ""), **f)
     # Every link on the page (status chips, Mine, headers, Excel) keeps the rest.
     keep = {k: v for k, v in (("q", f["q"]), ("dept", f["dept"]), ("priority", f["priority"]),
                               ("from", f["date_from"]), ("to", f["date_to"]),
@@ -401,7 +406,8 @@ def listing():
                                in ("stage", "dept", "priority") else ""),
                               ("sort", f["sort"] if f["sort"] != "new" else ""),
                               ("status", status if status != "all" else ""),
-                              ("mine", "1" if mine else "")) if v}
+                              ("mine", "1" if mine else ""),
+                              ("signed", "1" if signed else "")) if v}
     steps = {}
     waiting = svc.waiting_on(prs, steps_out=steps)
     # The requester's own view: where each request is and when. Never costs the page.
@@ -419,7 +425,8 @@ def listing():
                            quick=[q for q in svc.QUICK_FILTERS
                                   if q != "overdue" or (user or {}).get("role") == "super_admin"],
                            ladder=C.LADDER_RANK,
-                           prs=prs, status=status, mine=mine, own_only=own_only, statuses=C.PR_STATUSES,
+                           prs=prs, status=status, mine=mine, own_only=own_only, signed=signed,
+                           statuses=C.PR_STATUSES,
                            money=svc.money_views(user, prs),
                            items=svc.items_preview(prs),
                            waiting=waiting, trk=trk,

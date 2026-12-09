@@ -3306,6 +3306,7 @@
   "proc.memo_save": "Save memo",
   "proc.method": "Method",
   "proc.mine": "Mine only",
+  "proc.signed_by_me": "Signed by me",
   "proc.monthly": "Monthly committed spend",
   "proc.my_queue": "Waiting for my approval",
   "proc.q.unpriced": "Not priced yet",

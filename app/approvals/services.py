@@ -1610,8 +1610,8 @@ def _quick_keep(conn, rows, quick):
 
 def list_prs(status=None, requester=None, limit=500, q="", dept="", priority="",
              date_from="", date_to="", sort="new", vendor="", cat="", cc="", kind="",
-             committed="", cur="", quick=""):
-    """The request register. Every filter is optional; `sort` is a LIST_SORTS
+             committed="", cur="", quick="", signer=""):
+    """The request register. `signer` = only requests that user signed a step of. Every filter is optional; `sort` is a LIST_SORTS
     key (anything else = newest first). `q` matches the PR number, title,
     requester, department or any line's item / description. vendor / cat / cc /
     kind / committed / cur are the analytics drill-down and count a request
@@ -1629,6 +1629,10 @@ def list_prs(status=None, requester=None, limit=500, q="", dept="", priority="",
         if requester:
             sql += " AND requester=?"
             args.append(requester)
+        if signer:
+            sql += (" AND EXISTS (SELECT 1 FROM pr_steps s WHERE s.pr_id = pr_requests.id"
+                    " AND s.status='approved' AND LOWER(COALESCE(s.approver_user,''))=LOWER(?))")
+            args.append(signer)
         q = (q or "").strip()[:100]
         if q:
             like = "%" + q.lower() + "%"
@@ -10949,9 +10953,25 @@ def can_view_pr(user, pr):
                      or (_pr_field(pr, "requester_user_id") is not None
                          and _pr_field(pr, "requester_user_id") == user.get("id"))):
         return True
+    # Anyone who signed a step may open it again (the "Signed by me" list, owner 2026-12-09).
+    if bool(un) and _signed_by(un, _pr_field(pr, "id")):
+        return True
     # The item controller opens the requests assigned to them and those they signed.
     from app.approvals import item_control as IC
     return IC.can_view(user, _pr_field(pr, "id"))
+
+
+def _signed_by(username, pr_id):
+    conn = get_db()
+    try:
+        return bool(conn.execute(
+            "SELECT 1 FROM pr_steps WHERE pr_id=? AND status='approved' "
+            "AND LOWER(COALESCE(approver_user,''))=LOWER(?) LIMIT 1", (pr_id, username)).fetchone())
+    except Exception:                                        # noqa: BLE001
+        conn.rollback()
+        return False
+    finally:
+        conn.close()
 
 
 # Route argument -> the table whose pr_id says which request a file/document belongs to.

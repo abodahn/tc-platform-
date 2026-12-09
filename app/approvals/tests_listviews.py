@@ -328,6 +328,22 @@ def main():
         _row = dh.split("/procurement/pr/%d#delivery" % o1, 1)[1].split("data-lv-href=", 1)[0]
         ok("deliveries: the ETA typed on the request shows", '<td class="nw" data-lv-card>2026-10-20</td>' in _row, _row[-600:])
         ok("deliveries: the + opens the order's lines", 'class="dl-items"' in _row and "dl-items-l" in _row, _row[:900])
+        # "Signed by me": alice signed a step of bob's order -> listed under signed=1 and openable
+        conn = get_db()
+        conn.execute("INSERT INTO pr_steps (pr_id, seq, stage, status, approver_user) "
+                     "VALUES (?, 99, 'item_control', 'approved', 'lv.alice')", (o1,))
+        conn.commit()
+        conn.close()
+        sg = GET("lv.alice", "/procurement/list?signed=1").get_data(as_text=True)
+        ok("signed by me: alice sees bob's request she signed", "/procurement/pr/%d" % o1 in sg)
+        ok("signed by me: ...but not in her own list", "/procurement/pr/%d\"" % o1
+           not in GET("lv.alice", "/procurement/list").get_data(as_text=True))
+        ok("signed by me: ...and may open it", GET("lv.alice", "/procurement/pr/%d" % o1).status_code == 200)
+        ok("signed by me: the tab is on the list", 'data-i18n="proc.signed_by_me"' in sg)
+        conn = get_db()
+        conn.execute("DELETE FROM pr_steps WHERE pr_id=? AND seq=99", (o1,))
+        conn.commit()
+        conn.close()
         _it = _ox.load_workbook(_io.BytesIO(xr.data))["Items"]
         _iv = [[c.value for c in r] for r in _it.iter_rows()]
         ok("deliveries: Excel Items sheet, one row per line of the order",

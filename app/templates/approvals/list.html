@@ -40,6 +40,7 @@
     <form method="get" action="{{ url_for('approvals.listing') }}" class="pl-filters" role="search">
       {% if status != 'all' %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
       {% if mine %}<input type="hidden" name="mine" value="1">{% endif %}
+      {% if signed %}<input type="hidden" name="signed" value="1">{% endif %}
       {% if f.quick %}<input type="hidden" name="qf" value="{{ f.quick }}">{% endif %}
       {#- Drill-down filters from the analytics charts: kept by Apply, shown as
           removable chips so the reader knows why the list is short. -#}
@@ -115,7 +116,7 @@
       <div class="pl-act">
         <button class="btn btn-primary" type="submit" data-i18n="proc.flt.apply">Apply</button>
         {% if filtered or f.sort != 'new' %}
-        <a class="btn btn-ghost" href="{{ url_for('approvals.listing', status=(status if status != 'all' else None), mine=(1 if mine else None)) }}"
+        <a class="btn btn-ghost" href="{{ url_for('approvals.listing', status=(status if status != 'all' else None), mine=(1 if mine else None), signed=(1 if signed else None)) }}"
            data-i18n="proc.flt.clear">Clear filters</a>
         {% endif %}
       </div>
@@ -144,7 +145,9 @@
       <a class="btn btn-sm {{ 'btn-primary' if status==s else 'btn-ghost' }}" href="{{ url_for('approvals.listing', **dict(keep, status=s)) }}"><span{% if proc_i18n_has('proc.status.' ~ s) %} data-i18n="proc.status.{{ s }}"{% endif %}>{{ s|replace('_',' ')|title }}</span></a>
       {% endfor %}
       <span style="flex:1"></span>
-      {% if not own_only %}<a class="btn btn-sm {{ 'btn-primary' if mine else 'btn-ghost' }}" href="{{ url_for('approvals.listing', **dict(keep, mine=(None if mine else 1))) }}" data-i18n="proc.mine">Mine only</a>{% endif %}
+      {% if not own_only %}<a class="btn btn-sm {{ 'btn-primary' if mine else 'btn-ghost' }}" href="{{ url_for('approvals.listing', **dict(keep, mine=(None if mine else 1), signed=None)) }}" data-i18n="proc.mine">Mine only</a>{% endif %}
+      {#- every request I signed a step of, wherever it is now (owner 2026-12-09) -#}
+      <a class="btn btn-sm {{ 'btn-primary' if signed else 'btn-ghost' }}" href="{{ url_for('approvals.listing', **dict(keep, signed=(None if signed else 1), mine=None)) }}" data-i18n="proc.signed_by_me">Signed by me</a>
       <a class="btn btn-sm btn-ghost" href="{{ url_for('approvals.on_the_way') }}" data-i18n="otw.nav">On the way</a>
       {% if can('proc_view') %}<a class="btn btn-sm btn-ghost" href="{{ url_for('approvals.deliveries', late=1) }}" data-i18n="proc.delivery.late_nav">Late deliveries</a>{% endif %}
       {#- Exports exactly what the filters above are showing, which is why it

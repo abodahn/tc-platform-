@@ -30,7 +30,10 @@
     </div>
   </div>
   {% if can('proc_view') or can('proc_create') %}
+  <div class="flex gap center wrap">
+  <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.listing', signed=1) }}" data-i18n="proc.signed_by_me">Signed by me</a>
   <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.guide') }}" data-i18n="proc.guide.mywork_link">How the procurement cycle works</a>
+  </div>
   {% endif %}
 </div>
 
