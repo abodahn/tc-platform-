@@ -373,6 +373,8 @@
       <b data-i18n="proc.sentback_label">Sent back.</b> {{ sb.reason|ut }}
       <div class="muted" style="font-size:12px">{{ stage_label(sb.frm) }} &rarr; {{ stage_label(sb.to) }} ·
         <span data-i18n="proc.sentback_by">Sent back by</span> {{ sb.actor }} · {{ sb.at }}</div>
+      {% if sbv and sbv.nums %}<div style="font-size:13px;margin-top:2px"><span data-i18n="proc.sb_lines_l">Lines to fix:</span>
+        {% for n in sbv.nums %}#{{ n }}{{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
     </div>
   </div>
 </div>
@@ -626,9 +628,11 @@
     {#- SEND BACK. Between holding and rejecting, because it is the move for
         "somebody below got this wrong" — which rejection answers far too
         bluntly: it tears the whole ladder down and lands on the requester's
-        desk. Here the approver names the rung and says why, and only the
-        signatures from that rung UP are withdrawn. Offered only when there IS a
-        rung behind: on the first rung there is nowhere to send it. -#}
+        desk. Here the approver names the rung and says why; only that rung and
+        the sender's reopen, the signatures in between stay, so it comes straight
+        back. Ticking lines sends it back for those lines only (the rest lock).
+        Offered only when there IS a rung behind: on the first rung there is
+        nowhere to send it. -#}
     {% if back_rungs %}
     <details class="mt-3">
       <summary style="cursor:pointer;color:var(--warn);font-weight:600"
@@ -650,11 +654,23 @@
                    placeholder="Why is it going back?" data-i18n-ph="proc.back_reason_ph">
           </div>
         </div>
+        {% if b['items']|length > 1 %}
+        <fieldset class="mt-2" style="border:0;padding:0;margin-inline:0;min-width:0">
+          <legend style="font-size:13px;font-weight:600;padding:0" data-i18n="proc.back_lines_l">Only these lines (optional)</legend>
+          <div class="flex wrap" style="gap:6px 16px">
+            {% for it in b['items'] %}
+            <label style="display:inline-flex;gap:6px;align-items:center;font-weight:400;overflow-wrap:anywhere">
+              <input type="checkbox" name="sb_lines" value="{{ it.id }}"> #{{ loop.index }} <bdi>{{ it.item|ut }}</bdi></label>
+            {% endfor %}
+          </div>
+          <div class="muted" style="font-size:12px" data-i18n="proc.back_lines_hint">Tick the lines to fix. None ticked = the whole request.</div>
+        </fieldset>
+        {% endif %}
         <button class="btn btn-ghost mt-2" type="submit"
                 style="border-color:var(--warn);color:var(--warn)"
                 data-i18n="proc.back">↩ Send back</button>
         <span class="muted" style="font-size:12px;margin-inline-start:8px"
-              data-i18n="proc.back_hint">Every signature from that step upward is withdrawn, including yours, and the people who gave them are told why. Steps below it are untouched.</span>
+              data-i18n="proc.back_hint">Only that step and yours are reopened. The signatures in between stay, and once that step signs it comes straight back to you.</span>
       </form>
     </details>
     {% endif %}
@@ -717,12 +733,14 @@
         </tr></thead>
         <tbody>
         {% for it in b['items'] %}
-          <tr>
+          {% set lk = ' class="sb-locked" data-sb-locked' if sbv and it.id in sbv.locked else '' %}
+          <tr{{ lk|safe }}>
             <td>{{ loop.index }}</td>
             <td><div style="font-weight:600">{{ it.item|ut }}</div>
               {% if it.description and it.description != it.item %}
               <div class="muted" style="font-size:12px">{{ it.description|ut }}</div>
               {% endif %}
+              {% if sbv and it.id in sbv.locked %}<div class="sb-lock" data-i18n="proc.sb_locked">Locked — not sent back</div>{% endif %}
             </td>
             <td><input type="number" name="whqty_{{ it.id }}" min="0" step="any"
                        value="{{ it.qty }}" style="max-width:120px">
@@ -776,7 +794,7 @@
               and capped in width: this row sits inside a table already wider
               than the viewport, so an unconstrained grid pushed the last fields
               off the right edge. -#}
-          <tr class="wh-detail">
+          <tr class="wh-detail{{ ' sb-locked' if lk }}"{{ ' data-sb-locked' if lk }}>
             <td></td>
             <td colspan="5" style="padding-top:0;padding-bottom:16px">
               <div class="wh-fields">
@@ -1041,9 +1059,10 @@
         </tr></thead>
         <tbody>
         {% for it in b['items'] %}
-          <tr>
+          <tr{% if sbv and it.id in sbv.locked %} class="sb-locked" data-sb-locked{% endif %}>
             <td class="pf-no">{{ loop.index }}</td>
             <td class="pf-item"><div class="pf-code"><bdi>{{ it.item|ut }}</bdi></div>
+                {% if sbv and it.id in sbv.locked %}<div class="sb-lock" data-i18n="proc.sb_locked">Locked — not sent back</div>{% endif %}
                 {#- A request line's identity IS its description now that the
                     item box is off the form, so the two are usually the same
                     string. Printing it twice reads as a bug on the one screen an
@@ -2025,12 +2044,15 @@
         </tr></thead>
         <tbody>
         {% for it in b['items'] %}
-          <tr>
+          {% set sbl = sbv.lines.get(it.id) if sbv else none %}
+          <tr{% if sbl %} class="sb-line"{% endif %}>
             <td>{{ loop.index }}</td>
             <td>{% if it.photo_att_id %}{% set ph = url_for('approvals.item_photo', pr_id=pr.id, line_id=it.id) %}
                 <a class="pr-photo" href="{{ ph }}?view=1" data-file-view data-i18n-title="proc.item_photo_view" title="Item photo">
                   <img src="{{ ph }}?inline=1" alt="" loading="lazy"></a>{% endif %}
                 <div style="font-weight:600">{{ it.item|ut }}</div>
+                {% if sbl and sbl.was.item %}<div class="sb-was"><span data-i18n="proc.sb_was">was</span> <bdi>{{ sbl.was.item }}</bdi></div>{% endif %}
+                {% if sbl and sbl.was.vendor %}<div class="sb-was"><span data-i18n="proc.sb_was">was</span> <bdi>{{ sbl.was.vendor }}</bdi></div>{% endif %}
                 {#- A request line's identity IS its description now that the
                     item box is off the form, so the two are usually the same
                     string. Printing it twice reads as a bug on the one screen an
@@ -2082,6 +2104,7 @@
                   <span data-i18n="ps.compare">Compare prices online</span></button>
                 {% endif %}</td>
             <td style="font-variant-numeric:tabular-nums">{{ it.qty }} {{ it.unit }}
+              {% if sbl and sbl.was.qty %}<div class="sb-was"><span data-i18n="proc.sb_was">was</span> <bdi>{{ sbl.was.qty }}</bdi></div>{% endif %}
               {#- What the store handed over off the shelf. Without this the line
                   just reads a smaller number than was asked for, and the only
                   explanation sits in the audit trail — which reads as though the
@@ -2106,9 +2129,11 @@
               {% endif %}
             </td>
             {% if show_commercial %}
-            <td style="font-variant-numeric:tabular-nums">{{ '{:,.2f}'.format(it.unit_price or 0) }}</td>
+            <td style="font-variant-numeric:tabular-nums">{{ '{:,.2f}'.format(it.unit_price or 0) }}
+              {% if sbl and sbl.was.unit_price %}<div class="sb-was"><span data-i18n="proc.sb_was">was</span> <bdi>{{ sbl.was.unit_price }}</bdi></div>{% endif %}</td>
             <td style="font-variant-numeric:tabular-nums">{% if it.disc_amount %}{{ '{:,.2f}'.format(it.disc_amount) }}
-              {%- if it.disc_type == 'pct' %} <span class="muted" style="font-size:11.5px">({{ '%g'|format(it.disc_value) }}%)</span>{% endif %}{% else %}—{% endif %}</td>
+              {%- if it.disc_type == 'pct' %} <span class="muted" style="font-size:11.5px">({{ '%g'|format(it.disc_value) }}%)</span>{% endif %}{% else %}—{% endif %}
+              {% if sbl and sbl.was.disc %}<div class="sb-was"><span data-i18n="proc.sb_was">was</span> <bdi>{{ sbl.was.disc }}</bdi></div>{% endif %}</td>
             <td style="font-variant-numeric:tabular-nums">{{ '{:,.2f}'.format(it.est_cost or 0) }}</td>
             {#- VAT on the line's real share: after its part of the total discount too -#}
             {% set lnet = ((it.qty or 0) * it.net_price) if (it.net_price is defined and it.net_price is not none) else (it.est_cost or 0) %}
@@ -3127,6 +3152,24 @@
 {% endif %}
 {% if pr.status in ('po_issued','in_transit','partially_received','received') and can_receive %}
 <script src="{{ url_for('static', filename='js/rcvscan.js') }}?v={{ static_v('js/rcvscan.js') }}" defer></script>
+{% endif %}
+{% if sbv %}
+{#- A send-back in force: its lines are highlighted with what they were; when it
+    is for chosen lines, the other lines' boxes are shut (the server refuses
+    them anyway: line_locked). A disabled box posts nothing, which every form
+    here reads as "leave this line alone". -#}
+<style>
+  tr.sb-line > td { background: rgba(217, 119, 6, .08); }
+  tr.sb-line > td:first-child { border-inline-start: 3px solid var(--warn); }
+  .sb-was { font-size: 12px; color: var(--muted); text-decoration: line-through; }
+  .sb-was span { text-decoration: none; display: inline-block; }
+  tr.sb-locked > td { opacity: .55; }
+  .sb-lock { font-size: 12px; color: var(--warn); font-weight: 600; margin-top: 2px; }
+</style>
+<script>
+document.querySelectorAll('tr[data-sb-locked] input, tr[data-sb-locked] select, tr[data-sb-locked] button')
+  .forEach(function (el) { el.disabled = true; });
+</script>
 {% endif %}
 
 {% endblock %}

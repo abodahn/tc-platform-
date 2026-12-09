@@ -157,9 +157,13 @@ MESSAGES = {
         "ar": "تعذّر الاستئناف (%s).",
         "tr": "Devam ettirilemedi (%s).",
     },
-    "Sent back to %s. Every signature from there up has been withdrawn and the people who gave them have been told.": {
-        "ar": "أُرجع الطلب إلى %s. وسُحبت كل التوقيعات من تلك المرحلة فما فوق، وأُبلغ أصحابها.",
-        "tr": "%s adımına geri gönderildi. O adımdan yukarıdaki tüm imzalar geri alındı ve imzalayanlara bildirildi.",
+    "Sent back to %s. Only that step and yours are reopened; the signatures in between stay, and it comes straight back to you.": {
+        "ar": "أُرجع الطلب إلى %s. أُعيد فتح تلك المرحلة ومرحلتك فقط؛ وتبقى التوقيعات التي بينهما كما هي، ثم يعود الطلب إليك مباشرةً.",
+        "tr": "%s adımına geri gönderildi. Yalnızca o adım ve sizin adımınız yeniden açıldı; aradaki imzalar yerinde kalır ve talep doğrudan size geri gelir.",
+    },
+    "This request was sent back for certain lines only, and this would change another line. Nothing was saved.": {
+        "ar": "أُرجع هذا الطلب لتعديل بنود محددة فقط، وهذا الإجراء يغيّر بندًا آخر. لم يُحفظ شيء.",
+        "tr": "Bu talep yalnızca belirli kalemler için geri gönderildi; bu işlem başka bir kalemi değiştirirdi. Hiçbir şey kaydedilmedi.",
     },
     "Say why it is going back. The rung receiving it needs to know what to look at.": {
         "ar": "اكتب سبب الإرجاع. المرحلة التي سيعود إليها تحتاج أن تعرف ما الذي تراجعه.",
