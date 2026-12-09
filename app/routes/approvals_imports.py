@@ -51,7 +51,9 @@ MSG = {
     "agreement_ceiling": "This line would take the agreement over its ceiling. Price it through the normal quotation process.",
 }
 # price_pr's own refusal under the same code means the REQUEST needs a rate.
-DRAW_MSG = dict(MSG, fx_required="Set this request's exchange rate to EGP before pricing it.")
+DRAW_MSG = dict(MSG, fx_required="Set this request's exchange rate to EGP before pricing it.",
+                line_locked="This request was sent back for certain lines only, and this "
+                            "would change another line. Nothing was saved.")
 OK = {
     "saved": "Shipment saved.",
     "added": "Charge recorded.",

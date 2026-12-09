@@ -25,6 +25,8 @@ TITLES = [
     (r"Approval stage cannot be signed", "مرحلة الموافقة مش ممكن تتوقّع", "Onay aşaması imzalanamıyor"),
     (r"Request priced", "تم تسعير الطلب", "Talep fiyatlandırıldı"),
     (r"Sent back: (.+)", r"مرتجع: \g<1>", r"Geri gönderildi: \g<1>"),
+    (r"Changed while sent back: (.+)", r"اتغيّر وهو مرتجع: \g<1>",
+     r"Geri gönderilmişken değişti: \g<1>"),
     (r"On hold: (.+)", r"معلّق: \g<1>", r"Beklemede: \g<1>"),
     (r"Resumed: (.+)", r"اتستأنف: \g<1>", r"Devam ediyor: \g<1>"),
     (r"Reopened: (.+)", r"اتفتح تاني: \g<1>", r"Yeniden açıldı: \g<1>"),
@@ -119,6 +121,15 @@ BODIES = [
      r"and is needed again\.",
      "الشروط التجارية اتغيّرت بعد موافقتك، فموافقتك اتسحبت ومحتاجينها تاني.",
      "Siz onayladıktan sonra ticari koşullar değişti; onayınız geri çekildi ve yeniden gerekiyor."),
+    # services._sb_tell_kept — a kept signature during a send-back
+    (r"(.+?) changed while it was sent back \(total (\S+) -> (\S+)\)\. Your approval stands; "
+     r"it goes straight back to (.+)\.",
+     r"\g<1> اتغيّر وهو مرتجع (الإجمالي \g<2> ← \g<3>). موافقتك لسه قائمة؛ وهيرجع على طول لـ \g<4>.",
+     r"\g<1>, geri gönderilmişken değişti (toplam \g<2> -> \g<3>). Onayınız geçerli; "
+     r"talep doğrudan \g<4> aşamasına döner."),
+    (r"(.+?) changed while it was sent back\. Your approval stands; it goes straight back to (.+)\.",
+     r"\g<1> اتغيّر وهو مرتجع. موافقتك لسه قائمة؛ وهيرجع على طول لـ \g<2>.",
+     r"\g<1>, geri gönderilmişken değişti. Onayınız geçerli; talep doğrudan \g<2> aşamasına döner."),
     (r"(\S+) has waited (\d+)h without commercial pricing — enter the value so it can move on\.",
      r"\g<1> مستني \g<2> ساعة من غير تسعير — اكتب القيمة عشان يكمّل.",
      r"\g<1> \g<2> saattir fiyatlandırılmadan bekliyor — ilerlemesi için tutarı girin."),

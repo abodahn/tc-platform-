@@ -9,6 +9,7 @@ platform-bell notification.
 """
 import base64
 import hashlib
+import json
 import logging
 import math
 import re
@@ -2873,7 +2874,8 @@ def submit_pr(pr_id, user, ip=None):
         stamp_step_actions(conn, pr_id)          # DOAM Table 5 (R / A / E)
         conn.execute(
             "UPDATE pr_requests SET status='pending', current_seq=1, submitted_at=?, "
-            "rejection_reason=NULL, agg_total=?, budget_state=?, budget_over_by=? WHERE id=?",
+            "rejection_reason=NULL, agg_total=?, budget_state=?, budget_over_by=?, "
+            "sendback_scope=NULL WHERE id=?",
             (now, _agg if _sibs else None, _bud["state"], _bud["over_by"], pr_id))
         if _sibs and _agg > _own:
             # Record it on the request, not just in a log: the approver about to
@@ -3049,6 +3051,13 @@ def _withdraw_signatures_on_changed_terms(conn, pr, before, uname, ip, why):
         "SELECT id, seq, stage, approver_user FROM pr_steps "
         "WHERE pr_id=? AND seq>? AND status='approved' AND stage<>? ORDER BY seq",
         (pr["id"], pivot, C.ITEM_CONTROL_STAGE)).fetchall()
+    # A send-back in force keeps the signatures between the two rungs it
+    # reopened (owner, 2026-12-09): their signers are told, not withdrawn.
+    sc = _sb_scope_db(conn, pr)
+    kept = _sb_kept(sc, steps)
+    if kept:
+        _sb_tell_kept(conn, pr, sc, kept, before["grand"], after["grand"])
+        steps = [s for s in steps if s["id"] not in {k["id"] for k in kept}]
     if not steps:
         return 0
     now = _now()
@@ -3104,11 +3113,17 @@ def _resort_future_rungs(conn, pr_id, cur_seq):
     """Put the pending rungs after the current one into LADDER_RANK order."""
     # Shared sequence numbers represent parallel rungs; preserve those groups.
     if cur_seq and not C.PARALLEL_GROUPS:
+        # A send-back keeps signed rungs above the current one: only the pending
+        # rungs past the last of them are re-sorted, so none lands on its seq.
+        # With none signed above, base == cur_seq, as it always was.
+        base = conn.execute(
+            "SELECT MAX(seq) m FROM pr_steps WHERE pr_id=? AND seq>? AND status='approved'",
+            (pr_id, cur_seq)).fetchone()["m"] or cur_seq
         future = conn.execute(
             "SELECT id, seq, stage FROM pr_steps WHERE pr_id=? AND status='pending' AND seq>?",
-            (pr_id, cur_seq)).fetchall()
+            (pr_id, base)).fetchall()
         future = sorted(future, key=lambda r: (C.ladder_rank(r["stage"]), r["seq"], r["id"]))
-        for seq, r in enumerate(future, cur_seq + 1):
+        for seq, r in enumerate(future, base + 1):
             if r["seq"] != seq:
                 conn.execute("UPDATE pr_steps SET seq=? WHERE id=?", (seq, r["id"]))
 
@@ -3119,7 +3134,8 @@ def _reconcile_value_ladder(conn, pr_id, department, total):
     by the current ladder before re-stamping their actions."""
     row = conn.execute(
         "SELECT id, current_seq, currency, fx_rate, requester, pr_no, department, "
-        "expenditure_kind, tax_rate FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
+        "expenditure_kind, tax_rate, status, sendback_scope FROM pr_requests WHERE id=?",
+        (pr_id,)).fetchone()
     cur_seq = (row["current_seq"] or 0) if row else 0
     # Read the OPEX/CAPEX flag here rather than making both callers pass it —
     # it lives on the row we are already fetching.
@@ -3155,8 +3171,12 @@ def _reconcile_value_ladder(conn, pr_id, department, total):
     # written at, so the CFO is asked to sign before the directors below it and
     # the ladder becomes a function of pricing HISTORY rather than of (value,
     # budget state). Signed / active rungs are never touched (seq > cur_seq).
+    # Never the rung a send-back in force came from: it re-reviews the change.
+    _sc0 = _sb_scope_db(conn, row) if row else None
+    _keep = (_sc0["seq"], _sc0["from_stage"]) if _sc0 else (-1, "")
     conn.execute("DELETE FROM pr_steps WHERE pr_id=? AND origin='unbudgeted' "
-                 "AND status='pending' AND seq>?", (pr_id, cur_seq))
+                 "AND status='pending' AND seq>? AND NOT (seq=? AND stage=?)",
+                 (pr_id, cur_seq) + _keep)
     # §4.3's single-source rung has exactly the same problem, and it was left
     # behind when Table 4's was fixed. "Approved one level above the value tier"
     # is a function of the CURRENT value, and it was computed once at the waiver
@@ -3166,7 +3186,8 @@ def _reconcile_value_ladder(conn, pr_id, department, total):
     # extra approval and the Board was never asked. Dropped here and re-derived
     # by apply_single_source_state below, against the ladder as it now stands.
     conn.execute("DELETE FROM pr_steps WHERE pr_id=? AND origin='single_source' "
-                 "AND status='pending' AND seq>?", (pr_id, cur_seq))
+                 "AND status='pending' AND seq>? AND NOT (seq=? AND stage=?)",
+                 (pr_id, cur_seq) + _keep)
     existing = conn.execute(
         "SELECT id, seq, stage, status, esc_role, approver_user, "
         "COALESCE(origin,'ladder') AS origin FROM pr_steps "
@@ -3180,6 +3201,12 @@ def _reconcile_value_ladder(conn, pr_id, department, total):
     have = {r["stage"] for r in existing}
     max_seq = max([r["seq"] for r in existing] or [0])
     now = _now()
+    # A send-back in force: the sender's rung must survive (it re-reviews the
+    # change the kept signatures were not asked about), and the kept rungs do not
+    # raise the floor (a value rung the new total needs is still added after them).
+    sc = _sb_scope(row, existing) if row else None
+    sender = (sc["seq"], sc["from_stage"]) if sc else None
+    kept_ids = {r["id"] for r in _sb_kept(sc, existing)}
     # 1) prune future, still-pending value rungs that no longer qualify
     for r in existing:
         if r["stage"] in VALUE_STAGES and r["stage"] not in target \
@@ -3188,7 +3215,7 @@ def _reconcile_value_ladder(conn, pr_id, department, total):
             # is not a value rung and must survive a re-price. Without this,
             # anyone able to price a request could strip its escalations by
             # saving the same price again, and nothing was written down.
-            if r["origin"] != "ladder":
+            if r["origin"] != "ladder" or (r["seq"], r["stage"]) == sender:
                 continue
             conn.execute("DELETE FROM pr_steps WHERE id=?", (r["id"],))
             audit(conn, pr_id, "system", "ladder_rung_removed",
@@ -3210,13 +3237,14 @@ def _reconcile_value_ladder(conn, pr_id, department, total):
     # never let them sign another one, so escalating onto them would deadlock.
     _live = [r["stage"] for r in existing
              if not (r["stage"] in VALUE_STAGES and r["stage"] not in target
-                     and r["status"] == "pending" and r["seq"] > cur_seq)]
+                     and r["status"] == "pending" and r["seq"] > cur_seq
+                     and (r["seq"], r["stage"]) != sender)]
     _esc = {r["stage"]: r["esc_role"] for r in existing}
     _holders = {s: stage_signers(conn, s, _csv_set(_esc.get(s)) or _roles.get(s) or ())
                 for s in dict.fromkeys(_live + list(target))}
     _busy = {r["approver_user"] for r in existing
              if r["status"] in ("approved", "rejected") and r["approver_user"]}
-    _floor = _ladder_floor(existing, cur_seq)
+    _floor = _ladder_floor([r for r in existing if r["id"] not in kept_ids], cur_seq)
     for s in target:
         if s not in have and C.ladder_rank(s) > _floor:
             nxt += 1
@@ -3349,6 +3377,12 @@ def price_pr(pr_id, prices, meta, user, ip=None, vendors=None, line_fields=None,
             if eff_fx <= 0 or abs(eff_fx - 1.0) < 1e-9:   # 1.0 == the unset default
                 return False, "fx_required"
         before = _commercial_terms(conn, pr_id)
+        sb_before = _sb_lines(conn, pr_id)
+        # A new currency re-denominates every locked line's price (a rate-only
+        # refresh stays allowed: the kept signers are told the total moved).
+        if (_sb_scope_db(conn, pr) or {}).get("lines") and \
+                eff_cur != str(pr["currency"] or "EGP").strip().upper():
+            return False, "line_locked"
         items = conn.execute(
             # the stored last-order price / lead days too: without them a blank box (= clear) never cleared
             "SELECT id, qty, unit_price, vendor, last_order_price, lead_time_days "
@@ -3455,6 +3489,9 @@ def price_pr(pr_id, prices, meta, user, ip=None, vendors=None, line_fields=None,
             conn.execute("UPDATE pr_items SET vendor=?, quote_id=NULL WHERE pr_id=? AND "
                          "(vendor IS NULL OR vendor='' OR vendor=?)",
                          (meta["vendor"], pr_id, pr["vendor"]))
+        if _sb_locked(conn, pr, sb_before):
+            conn.rollback()
+            return False, "line_locked"
 
         if pr["status"] == "pending":
             _withdraw_signatures_on_changed_terms(
@@ -3555,7 +3592,148 @@ def _at_or_past_pricing_gate(conn, pr_id, step):
 
 
 
-def send_back(pr_id, to_seq, reason, user, ip=None):
+# --- send-back in force (pr_requests.sendback_scope) ---------------------------
+# The line figures a send-back for chosen lines locks on every other line.
+_SB_FIELDS = ("qty", "unit_price", "vendor", "disc_type", "disc_value", "item", "description")
+
+
+def _sb_scope(pr, steps):
+    """The send-back still in force on this request, or None: the stored JSON
+    plus "seq", where the sender's rung sits NOW. Found by stage, the stored seq
+    only breaking ties, because re-pricing re-sequences future rungs. Over once
+    the request leaves pending or the sender's rung is no longer waiting."""
+    raw = _pr_field(pr, "sendback_scope")
+    if not raw or _pr_field(pr, "status") != "pending":
+        return None
+    try:
+        sc = json.loads(raw)
+    except ValueError:
+        return None
+    seqs = [s["seq"] for s in steps or []
+            if s["stage"] == sc.get("from_stage") and s["status"] == "pending"]
+    if not seqs:
+        return None
+    sc["seq"] = min(seqs, key=lambda q: abs(q - int(sc.get("from_seq") or 0)))
+    return sc
+
+
+def _sb_scope_db(conn, pr):
+    return _sb_scope(pr, conn.execute(
+        "SELECT seq, stage, status FROM pr_steps WHERE pr_id=?", (pr["id"],)).fetchall())
+
+
+def _sb_lines(conn, pr_id):
+    """{line id: its _SB_FIELDS}, normalised so a no-op rewrite (NULL vs 0, a
+    stray space, a type kept on a zero discount) is not read as a change."""
+    out = {}
+    for r in conn.execute("SELECT id, %s FROM pr_items WHERE pr_id=?"
+                          % ", ".join(_SB_FIELDS), (pr_id,)).fetchall():
+        v = {f: (round(float(r[f] or 0), 6) if f in ("qty", "unit_price", "disc_value")
+                 else str(r[f] or "").strip()) for f in _SB_FIELDS}
+        if not v["disc_value"]:
+            v["disc_type"] = ""
+        out[r["id"]] = v
+    return out
+
+
+def _sb_locked(conn, pr, before):
+    """Did a line OUTSIDE a send-back for chosen lines change since `before`
+    (_sb_lines taken ahead of the writes)? The caller then rolls back."""
+    sc = _sb_scope_db(conn, pr)
+    if not sc or not sc.get("lines"):
+        return False
+    after = _sb_lines(conn, pr["id"])
+    return any(str(i) not in sc["lines"] and after.get(i) != v for i, v in before.items())
+
+
+def _sb_quote_locked(conn, pr, quote_id):
+    """Would this quotation's line prices (as apply_chosen_quote carries them)
+    move a line that a send-back for chosen lines locked? Read-only."""
+    sc = _sb_scope_db(conn, pr)
+    if not sc or not sc.get("lines"):
+        return False
+    cur = _sb_lines(conn, pr["id"])
+    rows = []
+    for cols in (", disc_type, disc_value", ""):
+        try:
+            rows = conn.execute("SELECT pr_item_id, unit_price" + cols + " FROM "
+                                "pr_quote_lines WHERE quote_id=?", (quote_id,)).fetchall()
+            break
+        except Exception:
+            conn.rollback()
+    for l in rows:
+        v = cur.get(l["pr_item_id"])
+        if v is None or str(l["pr_item_id"]) in sc["lines"] or l["unit_price"] is None:
+            continue
+        p = float(l["unit_price"])
+        kind = l["disc_type"] if "disc_type" in l.keys() else None
+        dv = disc_off(v["qty"] * p, kind, l["disc_value"] if "disc_type" in l.keys() else None)[1]
+        if (abs(p - v["unit_price"]) > 1e-6 or abs(dv - v["disc_value"]) > 1e-6
+                or (dv and kind != v["disc_type"])):
+            return True
+    return False
+
+
+def _sb_kept(sc, steps):
+    """Of `steps` (signed rungs), the ones a send-back in force keeps: between
+    the rung it went back to and the sender's."""
+    if not sc:
+        return []
+    return [s for s in steps if int(sc.get("to_seq") or 0) < s["seq"] < sc["seq"]]
+
+
+def _sb_tell_kept(conn, pr, sc, kept, old, new):
+    """A change made during a send-back leaves the kept signatures standing
+    (owner, 2026-12-09); their signers are told what moved instead."""
+    users = {s["approver_user"] for s in kept if s["approver_user"]}
+    if users:
+        notify_users(conn, users, "info",
+                     "Changed while sent back: %s" % (pr["pr_no"] or "a request"),
+                     "%s changed while it was sent back%s. Your approval stands; it "
+                     "goes straight back to %s." % (
+                         pr["pr_no"] or "This request",
+                         " (total %s -> %s)" % (f"{old:,.2f}", f"{new:,.2f}")
+                         if abs(old - new) > 0.005 else "",
+                         stage_label(sc["from_stage"])),
+                     link=_pr_link(pr["id"]))
+
+
+def sendback_view(pr, items, steps, show_money):
+    """What the request page marks while a send-back is in force, or None:
+    "lines" {line id: {"n": line no, "was": {field: earlier value shown}}} for
+    the lines it was sent back for (only figures that moved; money only when
+    `show_money`), "nums" their line numbers, "locked" the other lines' ids
+    when it was sent back for chosen lines only."""
+    sc = _sb_scope(pr, steps)
+    if not sc:
+        return None
+    snap = sc.get("lines") or {}
+    out = {"lines": {}, "nums": [], "locked": set()}
+    for n, it in enumerate(items or [], 1):
+        old = snap.get(str(it["id"]))
+        if old is None:
+            if snap:
+                out["locked"].add(it["id"])
+            continue
+        was = {}
+        if abs(float(old.get("qty") or 0) - float(it["qty"] or 0)) > 1e-9:
+            was["qty"] = "%g" % float(old.get("qty") or 0)
+        for f in ("item", "vendor"):
+            if str(old.get(f) or "").strip() != str(it[f] or "").strip():
+                was[f] = old.get(f) or "—"
+        if show_money:
+            if abs(float(old.get("unit_price") or 0) - float(it["unit_price"] or 0)) > 1e-9:
+                was["unit_price"] = "{:,.2f}".format(float(old.get("unit_price") or 0))
+            ov, nv = float(old.get("disc_value") or 0), float(it["disc_value"] or 0)
+            if abs(ov - nv) > 1e-9 or (ov and old.get("disc_type") != it["disc_type"]):
+                was["disc"] = (("%g%%" % ov) if old.get("disc_type") == "pct"
+                               else "{:,.2f}".format(ov)) if ov else "—"
+        out["lines"][it["id"]] = {"n": n, "was": was}
+        out["nums"].append(n)
+    return out
+
+
+def send_back(pr_id, to_seq, reason, user, ip=None, lines=None):
     """Send a request BACK to an earlier rung, with a reason.
 
     The only way back used to be rejection, which tears the whole ladder down
@@ -3564,10 +3742,19 @@ def send_back(pr_id, to_seq, reason, user, ip=None):
     mis-recorded does not need the Managing Director's signature collected
     again from scratch; it needs the store to look at it again.
 
-    WHAT IT COSTS, paid rather than hidden: every signature from the chosen rung
-    UPWARD is withdrawn, including the sender's own. They were given on a request
-    that is now going to change. Rungs below the chosen one are untouched —
-    nothing about them is in question.
+    WHAT IT REOPENS: the chosen rung and the sender's own, nothing else. The
+    signatures in between stay, so once the chosen rung signs again the request
+    comes straight back to the sender (owner, 2026-12-09: the CFO sending a price
+    back to Purchasing must not wait for every director again). A change made
+    while it is back does not withdraw those kept signatures either; their
+    signers are told (_withdraw_signatures_on_changed_terms, warehouse_revise),
+    and a higher value rung the new total needs is still added on top.
+
+    `lines` (pr_items ids) sends it back for those lines only: every other line
+    is locked until the sender signs (price_pr, choose_quote, warehouse_revise,
+    issue_from_stock refuse with "line_locked"). Either way the send-back is kept
+    in pr_requests.sendback_scope, with the chosen lines' figures as they were,
+    so the request page can show the sender what moved.
 
     BACKWARDS ONLY. Sending a request "back" to a rung above the current one
     would be a way to skip the rungs in between, which is the one thing the
@@ -3606,23 +3793,40 @@ def send_back(pr_id, to_seq, reason, user, ip=None):
             (pr_id, to_seq)).fetchone()
         if not target:
             return False, "no_such_rung"
+        # Sent back again by the rung it was sent back TO (e.g. Purchasing -> Warehouse):
+        # the first sender's lock and "was" figures stay; only its own lines may go on.
+        prev = _sb_scope_db(conn, pr)
+        nested = bool(prev) and here != prev["seq"]
+        if nested and prev.get("lines") and (
+                not lines or not {str(x).strip() for x in lines} <= set(prev["lines"])):
+            return False, "line_locked"
 
         reopened = conn.execute(
-            "SELECT id, seq, stage, approver_user FROM pr_steps WHERE pr_id=? AND seq >= ? "
-            "ORDER BY seq", (pr_id, to_seq)).fetchall()
+            "SELECT id, seq, stage, approver_user FROM pr_steps WHERE pr_id=? AND seq IN (?,?) "
+            "ORDER BY seq", (pr_id, to_seq, here)).fetchall()
         conn.execute(
-            "UPDATE pr_steps SET status='pending', approver_user=NULL, "
-            "approver_role=NULL, acted_at=NULL, comment=NULL, "
+            "UPDATE pr_steps SET status='pending', approver_user=NULL, approver_name=NULL, "
+            "approver_role=NULL, sig_png=NULL, acted_at=NULL, comment=NULL, "
             "escalated=0, escalated_at=NULL, escalated2_at=NULL "
-            "WHERE pr_id=? AND seq >= ?", (pr_id, to_seq))
+            "WHERE pr_id=? AND seq IN (?,?)", (pr_id, to_seq, here))
         _forget_step_views(conn, [r["id"] for r in reopened])
-        conn.execute("UPDATE pr_requests SET current_seq=? WHERE id=?", (to_seq, pr_id))
+        want = {str(x).strip() for x in (lines or [])}
+        uname = (user or {}).get("username") or "system"
+        scope = {"from_stage": next(st for st in cur if can_act_step(user, st))["stage"],
+                 "from_seq": here, "to_seq": to_seq, "by": uname, "at": _now(),
+                 "total": _commercial_terms(conn, pr_id)["grand"],
+                 # only this request's own lines; their figures as they are now
+                 "lines": {str(r["id"]): {k: r[k] for k in _SB_FIELDS + ("est_cost", "net_price")}
+                           for r in conn.execute("SELECT * FROM pr_items WHERE pr_id=?",
+                                                 (pr_id,)).fetchall()
+                           if str(r["id"]) in want}}
+        conn.execute("UPDATE pr_requests SET current_seq=?, sendback_scope=? WHERE id=?",
+                     (to_seq, pr["sendback_scope"] if nested else json.dumps(scope), pr_id))
         # the overdue clock restarts: it has only just landed back on this desk
         conn.execute("UPDATE pr_steps SET activated_at=? WHERE pr_id=? AND seq=?",
                      (_now(), pr_id, to_seq))
         _clear_sign_prompts(conn, pr, cur)
 
-        uname = (user or {}).get("username") or "system"
         # the reopened rung is a sign prompt (Sign now, ?sign=1) — also alerts a signerless rung
         prompted = _prompt_rung(conn, pr, conn.execute(
             "SELECT * FROM pr_steps WHERE pr_id=? AND seq=?", (pr_id, to_seq)).fetchall(),
@@ -4126,7 +4330,8 @@ def act_on_step(pr_id, user, decision, comment=None, ip=None, nv_review=None):
             _record_sign_event(conn, pr, step, "reject", uname,
                                sig_name or user.get("full_name") or uname, now, ip)
             conn.execute(
-                "UPDATE pr_requests SET status='rejected', rejection_reason=? WHERE id=?",
+                "UPDATE pr_requests SET status='rejected', rejection_reason=?, "
+                "sendback_scope=NULL WHERE id=?",
                 (comment or f"Rejected at {stage_label(step['stage'])}", pr_id))
             audit(conn, pr_id, uname, "rejected",
                   f"{stage_label(step['stage'])} rejected: {comment or ''}", ip)
@@ -4144,6 +4349,7 @@ def act_on_step(pr_id, user, decision, comment=None, ip=None, nv_review=None):
         # ('reviewed' / 'approved' / 'endorsed'), so a Review can be told from an
         # Approve by a query and not only by reading the sentence.
         act = step_action_of(step)
+        sb = _sb_scope_db(conn, pr)
         cur = conn.execute(
             "UPDATE pr_steps SET status='approved', approver_user=?, approver_name=?, "
             "approver_role=?, comment=?, sig_png=?, acted_at=? WHERE id=? AND status='pending' "
@@ -4153,6 +4359,9 @@ def act_on_step(pr_id, user, decision, comment=None, ip=None, nv_review=None):
         if cur.rowcount == 0:  # concurrent approve/reject won the race; don't double-sign
             conn.rollback()
             return False, "not_pending"
+        if sb and step["stage"] == sb["from_stage"] and step["seq"] == sb["seq"]:
+            # the sender has seen the fix and signed: the send-back is over
+            conn.execute("UPDATE pr_requests SET sendback_scope=NULL WHERE id=?", (pr_id,))
         _record_sign_event(conn, pr, step, act, uname,
                            sig_name or user.get("full_name") or uname, now, ip)
         if nv:
@@ -4205,7 +4414,7 @@ def act_on_step(pr_id, user, decision, comment=None, ip=None, nv_review=None):
         po_no = doc_no("PO", pr_id)
         conn.execute(
             "UPDATE pr_requests SET status='approved', current_seq=0, approved_at=?, "
-            "po_no=? WHERE id=?", (now, po_no, pr_id))
+            "po_no=?, sendback_scope=NULL WHERE id=?", (now, po_no, pr_id))
         audit(conn, pr_id, uname, "fully_approved",
               f"All approvals complete. PO {po_no} drafted.", ip)
         # tell the requester it's approved, and purchasing that a PO is ready
@@ -6659,8 +6868,8 @@ def cancel_pr(pr_id, user, ip=None, is_purchasing=False, is_admin=False):
                      + (f" Its purchase order {pr['po_no'] or ''} is cancelled too — do not "
                         f"receive goods against it." if on_order else ""),
                      link=_pr_link(pr_id))
-        conn.execute("UPDATE pr_requests SET status='cancelled', current_seq=0 WHERE id=?",
-                     (pr_id,))
+        conn.execute("UPDATE pr_requests SET status='cancelled', current_seq=0, "
+                     "sendback_scope=NULL WHERE id=?", (pr_id,))
         conn.execute("UPDATE pr_purchase_orders SET status='cancelled' WHERE pr_id=?", (pr_id,))
         audit(conn, pr_id, uname, "cancelled", "Request and purchase orders cancelled", ip)
         conn.commit()
@@ -7518,11 +7727,17 @@ def choose_quote(pr_id, quote_id, user, ip=None):
         _bad = V.award_refusal(conn, q["vendor"])   # only an APPROVED supplier wins
         if _bad:
             return False, _bad
+        if _sb_quote_locked(conn, pr, quote_id):
+            return False, "line_locked"   # apply_chosen_quote would refuse it after the choice
         before = _commercial_terms(conn, pr_id)
+        sb_before = _sb_lines(conn, pr_id)
         conn.execute("UPDATE pr_quotes SET is_chosen=0 WHERE pr_id=?", (pr_id,))
         conn.execute("UPDATE pr_quotes SET is_chosen=1 WHERE id=?", (quote_id,))
         conn.execute("UPDATE pr_requests SET vendor=? WHERE id=?", (q["vendor"], pr_id))
         _sync_line_vendors(conn, pr_id, quote_id, q["vendor"])
+        if _sb_locked(conn, pr, sb_before):
+            conn.rollback()
+            return False, "line_locked"
         if pr["status"] == "pending":
             _withdraw_signatures_on_changed_terms(
                 conn, pr, before, (user or {}).get("username") or "system", ip,
@@ -7795,18 +8010,23 @@ def reaward_quote_lines(pr_id, quote_id, user, ip=None):
             (pr_id, quote_id)).fetchall()]
     finally:
         conn.close()
-    bad = ""
+    bad, applied = "", False
     for i in ids:
         ok, msg = award_quote_line(pr_id, i, quote_id, user, ip=ip)
         if ok:
+            applied = True
             continue
         bad = bad or msg
+        if msg == "line_locked":
+            continue   # the line is untouched and still that quotation's award
         conn = get_db()
         try:
             conn.execute("UPDATE pr_items SET quote_id=NULL WHERE id=?", (i,))
             conn.commit()
         finally:
             conn.close()
+    if bad == "line_locked" and applied:
+        bad = "line_locked_partial"
     return not bad, bad
 
 
@@ -8729,14 +8949,18 @@ def apply_budget_state(conn, pr_id, pr=None, ip=None):
         # request: the §4.3 / §4.4 rungs, and anything already signed or being
         # signed, are untouchable, which is the R3 invariant re-pricing must not
         # break. A control that never lets go is a control nobody keeps.
+        # ...except the rung a send-back in force came from (it re-reviews).
+        _sc = _sb_scope_db(conn, pr)
+        _gone_args = (pr_id, _pr_field(pr, "current_seq") or 0) + (
+            (_sc["seq"], _sc["from_stage"]) if _sc else (-1, ""))
         gone = conn.execute(
             "SELECT stage FROM pr_steps WHERE pr_id=? AND origin='unbudgeted' "
-            "AND status='pending' AND seq>?",
-            (pr_id, _pr_field(pr, "current_seq") or 0)).fetchall()
+            "AND status='pending' AND seq>? AND NOT (seq=? AND stage=?)",
+            _gone_args).fetchall()
         if gone:
             conn.execute("DELETE FROM pr_steps WHERE pr_id=? AND origin='unbudgeted' "
-                         "AND status='pending' AND seq>?",
-                         (pr_id, _pr_field(pr, "current_seq") or 0))
+                         "AND status='pending' AND seq>? AND NOT (seq=? AND stage=?)",
+                         _gone_args)
             audit(conn, pr_id, "system", "ladder_rung_removed",
                   "DOAM Table 4: the request is inside the approved budget again, "
                   "so " + ", ".join(stage_label(r["stage"]) for r in gone) +
@@ -10090,7 +10314,9 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
     is cleared and must be given again, and the value ladder is rebuilt in case
     the new total crosses a threshold. Signatures below are kept — they were
     given on what is still true. Nobody ends up having signed a figure that
-    moved underneath them. Returns (ok, msg).
+    moved underneath them. The one exception is a send-back in force: the
+    signatures it skipped stay and their signers are told (see send_back).
+    Returns (ok, msg).
     """
     conn = get_db()
     try:
@@ -10135,6 +10361,8 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
                     return False, "bad_safety_stock"
 
         changed = []
+        sb = _sb_scope_db(conn, pr)
+        sb_only = (sb or {}).get("lines")      # sent back for these lines only
         for row in conn.execute("SELECT * FROM pr_items WHERE pr_id=?",
                                 (pr_id,)).fetchall():
             new_q = qtys.get(row["id"], qtys.get(str(row["id"])))
@@ -10178,6 +10406,9 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
                 note.append("%s %s → %s" % (col.replace("_", " "),
                                             lbl.get(was, was) if was not in (None, "") else "—",
                                             lbl.get(val, val) if val not in (None, "") else "—"))
+            if sets and sb_only and str(row["id"]) not in sb_only:
+                conn.rollback()
+                return False, "line_locked"
             if sets:
                 conn.execute("UPDATE pr_items SET %s WHERE id=?" % ", ".join(sets),
                              tuple(args) + (row["id"],))
@@ -10211,12 +10442,18 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
                 "SELECT id, seq, stage, approver_user FROM pr_steps "
                 "WHERE pr_id=? AND seq > ? AND status <> 'pending' ORDER BY seq",
                 (pr_id, pr["current_seq"])).fetchall()
+            # a send-back in force keeps the signatures it skipped (see send_back)
+            kept = _sb_kept(sb, above)
+            if kept:
+                _sb_tell_kept(conn, pr, sb, kept, float(pr["total"] or 0),
+                              float(new_total or 0))
+                above = [st for st in above if st["id"] not in {k["id"] for k in kept}]
             for st in above:
                 conn.execute(
                     "UPDATE pr_steps SET status='pending', approver_user=NULL, "
-                    "approver_role=NULL, acted_at=NULL, comment=NULL, "
-                    "escalated=0, escalated_at=NULL, escalated2_at=NULL WHERE id=?",
-                    (st["id"],))
+                    "approver_name=NULL, approver_role=NULL, sig_png=NULL, acted_at=NULL, "
+                    "comment=NULL, escalated=0, escalated_at=NULL, escalated2_at=NULL "
+                    "WHERE id=?", (st["id"],))
             _forget_step_views(conn, [st["id"] for st in above])
             requoted = len(above)
             if requoted:
@@ -10308,6 +10545,7 @@ def issue_from_stock(pr_id, issues, user, ip=None):
         lines = [dict(r) for r in conn.execute(
             "SELECT id, item, qty, issued_qty, issued_from FROM pr_items WHERE pr_id=?",
             (pr_id,)).fetchall()]
+        sb_only = (_sb_scope_db(conn, pr) or {}).get("lines")   # sent back for these only
         done = []
         for ln in lines:
             spec = issues.get(ln["id"], issues.get(str(ln["id"])))
@@ -10323,6 +10561,9 @@ def issue_from_stock(pr_id, issues, user, ip=None):
             want = min(want, float(ln["qty"] or 0))     # never issue more than asked
             if want <= 0:
                 continue
+            if sb_only and str(ln["id"]) not in sb_only:
+                conn.rollback()
+                return False, "line_locked"
             sp = conn.execute(
                 "SELECT id, stock_qty, COALESCE(reserved_qty,0) AS res FROM "
                 "mnt_spare_parts WHERE code=? OR LOWER(code)=LOWER(?)",
@@ -10377,8 +10618,8 @@ def issue_from_stock(pr_id, issues, user, ip=None):
             # module already understands it, and a new status word would have to
             # be taught to all of them at once.
             conn.execute(
-                "UPDATE pr_requests SET status='closed', closed_at=?, current_seq=0 "
-                "WHERE id=?", (_now(), pr_id))
+                "UPDATE pr_requests SET status='closed', closed_at=?, current_seq=0, "
+                "sendback_scope=NULL WHERE id=?", (_now(), pr_id))
             _clear_sign_prompts(conn, pr, conn.execute(
                 "SELECT * FROM pr_steps WHERE pr_id=? AND seq=? AND status='pending'",
                 (pr_id, pr["current_seq"])).fetchall())
@@ -10449,6 +10690,9 @@ def reverse_stock_issue(pr_id, line_id, user, ip=None):
         _admin = _role == "super_admin" or user_has_permission(user, "proc_admin")
         if not can_act_step(user, {"stage": "warehouse", "pr_id": pr_id}) and not _admin:
             return False, "not_eligible"
+        sb_only = (_sb_scope_db(conn, pr) or {}).get("lines")
+        if sb_only and str(line_id) not in sb_only:
+            return False, "line_locked"
 
         returns = []
         for row in issue_rows or [{"spare_id": None, "source_code": code, "qty": issued}]:

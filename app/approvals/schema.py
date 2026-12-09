@@ -448,6 +448,10 @@ _PR_MIGRATIONS = [
     ("disc_value", "ALTER TABLE pr_requests ADD COLUMN disc_value REAL"),
     ("disc_amount", "ALTER TABLE pr_requests ADD COLUMN disc_amount REAL"),
     ("line_disc", "ALTER TABLE pr_requests ADD COLUMN line_disc REAL"),
+    # A send-back in force (services.send_back): JSON naming the sender's rung,
+    # the rung it went back to and the lines it is for, with their figures at
+    # that moment. NULL = none.
+    ("sendback_scope", "ALTER TABLE pr_requests ADD COLUMN sendback_scope TEXT"),
 ]
 
 # Verifiable signature events: one immutable row per approve/reject signature.

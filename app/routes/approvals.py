@@ -976,6 +976,7 @@ def reverse_stock_issue(pr_id, line_id):
            "not_eligible": "Only the warehouse rung or a procurement admin can "
                            "reverse an issue.",
            "line_not_found": "That line is not on this request.",
+           "line_locked": _LINE_LOCKED,
            "not_found": "That request no longer exists."}.get(msg, msg),
           "success" if ok else "error")
     return redirect(url_for("approvals.detail", pr_id=pr_id))
@@ -1019,6 +1020,7 @@ def issue_from_stock(pr_id):
            "not_eligible": "You are not one of the people who signs the warehouse "
                            "stage on this request.",
            "stock_would_go_negative": "That would take the shelf below zero.",
+           "line_locked": _LINE_LOCKED,
            "not_pending": "This request is not circulating.",
            "not_found": "That request no longer exists."}.get(msg, msg),
           "success" if ok else "error")
@@ -1063,6 +1065,7 @@ def warehouse_revise(pr_id):
                              "item or Non-stock item. Nothing was saved.",
            "bad_safety_stock": "Proposed safety stock must be a number of 0 or "
                                "more. Nothing was saved.",
+           "line_locked": _LINE_LOCKED,
            "not_pending": "This request is not circulating.",
            "not_found": "That request no longer exists."}.get(msg, msg),
           "success" if ok else "error")
@@ -1710,6 +1713,9 @@ def detail(pr_id):
                            back_rungs=(svc.rungs_behind(bundle["steps"],
                                                        pr.get("current_seq"))
                                        if actionable else []),
+                           # a send-back in force: its lines, what moved, what is locked
+                           sbv=svc.sendback_view(pr, bundle["items"], bundle["steps"],
+                                                 show_commercial),
                            act_why=act_why, act_sign=act_sign,
                            l2_domain=l2_dom, l2_note=l2_note,
                            # Rung names in the reader's language; English keeps
@@ -2091,7 +2097,9 @@ def _flash_not_applied(msg):
                                      "the other lines' prices to the quotation, or price "
                                      "the request in Pricing.",
            "demand_rungs_pending": "Its prices will apply once the warehouse has "
-                                   "checked the request — save the quotation again then."}
+                                   "checked the request — save the quotation again then.",
+           "line_locked": "Its prices were NOT applied: this request was sent back for "
+                          "certain lines only, and they would change another line."}
           .get(msg) or _QUOTE_ERRORS.get(msg)
           or "Its prices were not applied. Enter them in Pricing.",
           "error" if msg in ("quote_fx_required", "fx_required", "bad_currency",
@@ -2114,7 +2122,12 @@ _RFQ_ERRORS = {
     "not_found": "Request for quotation not found.",
     "unavailable": "Requests for quotation are not available on this database yet.",
 }
+# A send-back for chosen lines locks every other line (svc.send_back).
+_LINE_LOCKED = ("This request was sent back for certain lines only, and this would "
+                "change another line. Nothing was saved.")
+
 _QUOTE_ERRORS = {
+    "line_locked": _LINE_LOCKED,
     "chosen": "This is the chosen quotation. Choose another one first, then "
               "remove this.",
     "bad_currency": "Choose the quotation's currency from the list.",
@@ -2193,7 +2206,12 @@ def edit_quote(pr_id, quote_id):
         # A quotation lines were awarded from (per-line choice) carries its
         # corrected figures to those lines, the same way.
         ok2, msg2 = svc.reaward_quote_lines(pr_id, quote_id, _u(), ip=_ip())
-        if not ok2:
+        if msg2 == "line_locked":
+            _flash_not_applied(msg2)   # nothing moved, the award mark stays
+        elif msg2 == "line_locked_partial":
+            flash("Corrected prices were applied only to the lines this request was "
+                  "sent back for; the other lines are locked.", "warning")
+        elif not ok2:
             if msg2 in _QUOTE_ERRORS:
                 flash(_QUOTE_ERRORS[msg2], "error")
             flash("A line awarded from this quotation could not take its corrected "
@@ -2791,6 +2809,7 @@ def price(pr_id):
     flash("Pricing saved — the request now carries its commercial value and any "
           "value-based approvals have joined the ladder." if ok
           else {"locked": "This request can no longer be priced.",
+                "line_locked": _LINE_LOCKED,
                 "fx_required": "Foreign-currency request: enter the EGP exchange rate "
                                "before pricing, so the value approvals route on the true "
                                "EGP equivalent.",
@@ -3361,9 +3380,11 @@ def settle_return(ret_id):
 def send_back(pr_id):
     """Send a request back to a rung the approver picks, with a reason."""
     ok, msg = svc.send_back(pr_id, request.form.get("to_seq"),
-                            request.form.get("reason"), _u(), ip=_ip())
-    flash(("Sent back to %s. Every signature from there up has been withdrawn and "
-           "the people who gave them have been told." % msg) if ok
+                            request.form.get("reason"), _u(), ip=_ip(),
+                            lines=request.form.getlist("sb_lines"))
+    # The stage name goes LAST: messages.translate matches on the fixed opening.
+    flash(("Only that step and yours are reopened; the signatures in between stay, "
+           "and it comes straight back to you. Sent back to: " + msg) if ok
           else {"reason_required": "Say why it is going back. The rung receiving it "
                                    "needs to know what to look at.",
                 "not_backwards": "A request can only go BACKWARDS. Sending it forward "
@@ -3371,6 +3392,8 @@ def send_back(pr_id):
                 "no_such_rung": "That rung is not on this request's ladder.",
                 "forbidden": "Only somebody who could sign the live rung can send it back.",
                 "bad_target": "Choose a rung to send it back to.",
+                "line_locked": "This request was sent back to you for certain lines only. "
+                               "Tick only those lines to send it further back.",
                 }.get(msg, "Could not send it back (%s)." % msg),
           "success" if ok else "error")
     return redirect(url_for("approvals.detail", pr_id=pr_id))

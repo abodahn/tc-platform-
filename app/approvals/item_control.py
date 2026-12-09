@@ -760,13 +760,13 @@ def _plan(conn, pr, steps, g, who, groups, cache):
 def _insert(conn, pr, steps, anchor, g, who, actor, ip):
     """Write the rung in front of `anchor` (shifting it and every later rung one
     seq on) or after the last rung. Returns True when it is now the current rung.
-    Signed rungs sit below current_seq <= anchor seq, so the shift never moves one."""
+    Every row from the anchor on shifts, signed ones too: a send-back keeps the
+    signatures between the two rungs it reopened, above current_seq."""
     from app.approvals import services as svc
     pid, cur = pr["id"], pr["current_seq"] or 0
     if anchor:
         seq = anchor["seq"]
-        conn.execute("UPDATE pr_steps SET seq=seq+1 WHERE pr_id=? AND seq>=? AND status='pending'",
-                     (pid, seq))
+        conn.execute("UPDATE pr_steps SET seq=seq+1 WHERE pr_id=? AND seq>=?", (pid, seq))
     else:
         seq = max([s["seq"] for s in steps] or [0]) + 1
     now = svc._now()
