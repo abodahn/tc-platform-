@@ -1557,7 +1557,7 @@ def grn_pdf(bundle, grn=None):
     for it in items:
         if grn and not by_line.get(it.get("id")):
             continue
-        if rv(it) not in vendors:
+        if C.vendor_key(rv(it)) not in [C.vendor_key(v) for v in vendors]:   # "Nile" and "NILE" are one supplier
             vendors.append(rv(it))
         if ov(it) not in ordered_from:
             ordered_from.append(ov(it))

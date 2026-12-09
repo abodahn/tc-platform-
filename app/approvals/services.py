@@ -1320,7 +1320,11 @@ def get_pr(pr_id):
                     vs = [l.get("vendor") for l in json.loads(g.get("lines_json") or "[]")]
                 except Exception:
                     vs = []
-                g["vendors"] = ", ".join(dict.fromkeys(v for v in vs if v))
+                seen = {}
+                for v in vs:
+                    if v:
+                        seen.setdefault(C.vendor_key(v), v)   # "Nile" and "NILE" are one supplier
+                g["vendors"] = ", ".join(seen.values())
             quarantine = [dict(r) for r in conn.execute(
                 "SELECT * FROM pr_grn_quarantine WHERE pr_id=? ORDER BY id",
                 (pr_id,)).fetchall()]
