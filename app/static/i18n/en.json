@@ -3419,6 +3419,7 @@
   "proc.ready_po": "Fully approved.",
   "proc.reason": "Reason for rejection",
   "proc.recd": "Received",
+  "proc.recv_supplier": "Supplier received from",
   "proc.recd_by": "Received by",
   "proc.receipt_note": "Delivery note (optional)",
   "proc.receive": "Confirm delivery",

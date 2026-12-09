@@ -350,6 +350,53 @@ def run():                                          # noqa: C901 — one linear 
             "the cancelled request still advertises a Purchase Order panel whose "
             "PDF link answers 400")
 
+        # =================================================================
+        # 9. the supplier who actually delivered is typed per line at receipt
+        #    (owner decision: not necessarily the one on the request)
+        # =================================================================
+        import json
+        hose, hids = make("Hoses for the dye house", [
+            ("Hose", 5, 100, "Nilehouse"), ("Clamp", 10, 10, "Nilehouse")])
+        approve_and_issue(hose)
+        hose_po = q("SELECT po_no FROM pr_purchase_orders WHERE pr_id=?", hose)[0]["po_no"]
+        page = get("/procurement/pr/%d" % hose).get_data(as_text=True)
+        assert 'name="recv_vendor[]"' in page and 'id="rcvVendors"' in page, (
+            "the receive form has no per-line supplier field")
+        r = cli.post("/procurement/pr/%d/receive" % hose, data={
+            "_csrf": "tok", "recv_item_id[]": [str(hids[0]), str(hids[1])],
+            "recv_qty[]": ["2", "3"], "recv_vendor[]": ["  Kappa Hoses Co  ", ""]})
+        assert r.status_code == 302, r.status_code
+        hg = q("SELECT * FROM pr_grn WHERE pr_id=? ORDER BY id", hose)
+        lines = {l["item_id"]: l for l in json.loads(hg[-1]["lines_json"])}
+        assert lines[hids[0]]["vendor"] == "Kappa Hoses Co", lines
+        assert lines[hids[1]]["vendor"] == "Nilehouse", (
+            "an untyped line must store the order's supplier: %r" % lines)
+        t = _pdf_text(pdfgen.grn_pdf(svc.get_pr(hose), hg[-1]))
+        assert "Kappa Hoses Co" in t and "ORDERED FROM" in t and "VENDOR" in t, (
+            "a delivery from another supplier must be visible on the GRN")
+        assert hose_po in t, "the GRN lost the order's PO number: %s" % hose_po
+        assert svc.get_pr(hose)["grns"][-1]["vendors"] == "Kappa Hoses Co, Nilehouse"
+        assert "Kappa Hoses Co" in get("/procurement/pr/%d" % hose).get_data(as_text=True)
+        # the debit-note side stays on the ordered supplier
+        ok, msg = svc.receive_items(hose, {hids[0]: 1}, store, rejects={hids[0]: 1},
+                                    reject_reason="Split", suppliers={hids[0]: "Kappa Hoses Co"})
+        assert ok, msg
+        assert q("SELECT vendor FROM pr_returns WHERE pr_id=?", hose)[0]["vendor"] == "Nilehouse"
+        # service default: nothing typed -> the order's supplier, single-supplier shape
+        ok, msg = svc.receive_items(hose, {hids[1]: 1}, store)
+        assert ok, msg
+        hg = q("SELECT * FROM pr_grn WHERE pr_id=? ORDER BY id", hose)
+        assert json.loads(hg[-1]["lines_json"])[0]["vendor"] == "Nilehouse"
+        t = _pdf_text(pdfgen.grn_pdf(svc.get_pr(hose), hg[-1]))
+        assert "ORDERED FROM" not in t and t.count("VENDOR") == 1 and hose_po in t, (
+            "an unchanged supplier must print the plain single-supplier GRN")
+        # a GRN written before the field existed has no "vendor" key: still renders
+        old = dict(hg[-1])
+        old["lines_json"] = json.dumps([{k: v for k, v in l.items() if k != "vendor"}
+                                        for l in json.loads(old["lines_json"])])
+        t = _pdf_text(pdfgen.grn_pdf(svc.get_pr(hose), old))
+        assert "Nilehouse" in t and "ORDERED FROM" not in t and t.count("VENDOR") == 1
+
         print("PASS: every purchase order prints its own supplier, the debit note "
               "debits the supplier who shipped, no supplier can be billed or paid "
               "another's money, every order stays printable after delivery, the GRN "

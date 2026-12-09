@@ -3419,6 +3419,7 @@
   "proc.ready_po": "Tamamen onaylandı.",
   "proc.reason": "Ret nedeni",
   "proc.recd": "Teslim alınan",
+  "proc.recv_supplier": "Teslim alınan tedarikçi",
   "proc.recd_by": "Teslim alan",
   "proc.receipt_note": "Teslimat notu (isteğe bağlı)",
   "proc.receive": "Teslimatı onayla",

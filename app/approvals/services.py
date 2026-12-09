@@ -1314,6 +1314,17 @@ def get_pr(pr_id):
         try:
             grns = [dict(r) for r in conn.execute(
                 "SELECT * FROM pr_grn WHERE pr_id=? ORDER BY id", (pr_id,)).fetchall()]
+            import json
+            for g in grns:
+                try:
+                    vs = [l.get("vendor") for l in json.loads(g.get("lines_json") or "[]")]
+                except Exception:
+                    vs = []
+                seen = {}
+                for v in vs:
+                    if v:
+                        seen.setdefault(C.vendor_key(v), v)   # "Nile" and "NILE" are one supplier
+                g["vendors"] = ", ".join(seen.values())
             quarantine = [dict(r) for r in conn.execute(
                 "SELECT * FROM pr_grn_quarantine WHERE pr_id=? ORDER BY id",
                 (pr_id,)).fetchall()]
@@ -4970,7 +4981,7 @@ def pr_requester(conn, pr_id):
     return (row["requester"] if row else None) or ""
 
 def receive_items(pr_id, receipts, user, notes=None, ip=None, post_stock=True,
-                  rejects=None, reject_reason=None):
+                  rejects=None, reject_reason=None, suppliers=None):
     """Record a line-level goods receipt. `receipts` = {item_id: qty_ACCEPTED_now},
     `rejects` = {item_id: qty_REJECTED_now}. Adds the accepted quantity to each
     line's received_qty (capped at ordered), then sets the PR status to 'received'
@@ -5059,9 +5070,13 @@ def receive_items(pr_id, receipts, user, notes=None, ip=None, post_stock=True,
             within = round(min(rej, max(0.0, ordered - already - accepted)), 6)
             surplus = round(rej - within, 6)
             conn.execute("UPDATE pr_items SET received_qty=? WHERE id=?", (new_total, it["id"]))
+            # Who actually delivered, typed at the door — may differ from the order's
+            # supplier. Recorded on the GRN only; debit notes/payables stay on the order.
+            typed = str((suppliers or {}).get(str(it["id"])) or (suppliers or {}).get(it["id"]) or "").strip()[:120]
             grn_lines.append({"item_id": it["id"], "item": it["item"], "ordered": ordered,
                               "accepted": accepted, "quarantined": over, "rejected": rej,
-                              "rejected_surplus": surplus})
+                              "rejected_surplus": surplus,
+                              "vendor": typed or (it["vendor"] or pr["vendor"] or "").strip() or None})
             if within > 0:
                 reject_lines.append({"item_id": it["id"], "item": it["item"], "qty": within,
                                      "unit": it["unit"], "unit_price": net_unit_price(it)})
