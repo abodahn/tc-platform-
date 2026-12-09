@@ -157,9 +157,13 @@ MESSAGES = {
         "ar": "تعذّر الاستئناف (%s).",
         "tr": "Devam ettirilemedi (%s).",
     },
-    "Sent back to %s. Only that step and yours are reopened; the signatures in between stay, and it comes straight back to you.": {
-        "ar": "أُرجع الطلب إلى %s. أُعيد فتح تلك المرحلة ومرحلتك فقط؛ وتبقى التوقيعات التي بينهما كما هي، ثم يعود الطلب إليك مباشرةً.",
-        "tr": "%s adımına geri gönderildi. Yalnızca o adım ve sizin adımınız yeniden açıldı; aradaki imzalar yerinde kalır ve talep doğrudan size geri gelir.",
+    "Only that step and yours are reopened; the signatures in between stay, and it comes straight back to you. Sent back to:": {
+        "ar": "أُعيد فتح تلك المرحلة ومرحلتك فقط؛ وتبقى التوقيعات التي بينهما كما هي، ثم يعود الطلب إليك مباشرةً. أُرجع الطلب إلى:",
+        "tr": "Yalnızca o adım ve sizin adımınız yeniden açıldı; aradaki imzalar yerinde kalır ve talep doğrudan size geri gelir. Geri gönderildiği adım:",
+    },
+    "Its prices were NOT applied: this request was sent back for certain lines only, and they would change another line.": {
+        "ar": "لم تُطبَّق أسعاره: أُرجع هذا الطلب لتعديل بنود محددة فقط، وهذه الأسعار تغيّر بندًا آخر.",
+        "tr": "Fiyatları UYGULANMADI: bu talep yalnızca belirli kalemler için geri gönderildi ve bu fiyatlar başka bir kalemi değiştirirdi.",
     },
     "This request was sent back for certain lines only, and this would change another line. Nothing was saved.": {
         "ar": "أُرجع هذا الطلب لتعديل بنود محددة فقط، وهذا الإجراء يغيّر بندًا آخر. لم يُحفظ شيء.",

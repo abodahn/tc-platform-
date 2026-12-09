@@ -3119,7 +3119,8 @@ def _reconcile_value_ladder(conn, pr_id, department, total):
     by the current ladder before re-stamping their actions."""
     row = conn.execute(
         "SELECT id, current_seq, currency, fx_rate, requester, pr_no, department, "
-        "expenditure_kind, tax_rate FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
+        "expenditure_kind, tax_rate, status, sendback_scope FROM pr_requests WHERE id=?",
+        (pr_id,)).fetchone()
     cur_seq = (row["current_seq"] or 0) if row else 0
     # Read the OPEX/CAPEX flag here rather than making both callers pass it —
     # it lives on the row we are already fetching.
@@ -3180,6 +3181,12 @@ def _reconcile_value_ladder(conn, pr_id, department, total):
     have = {r["stage"] for r in existing}
     max_seq = max([r["seq"] for r in existing] or [0])
     now = _now()
+    # A send-back in force: the sender's rung must survive (it re-reviews the
+    # change the kept signatures were not asked about), and the kept rungs do not
+    # raise the floor (a value rung the new total needs is still added after them).
+    sc = _sb_scope(row, existing) if row else None
+    sender = (sc["seq"], sc["from_stage"]) if sc else None
+    kept_ids = {r["id"] for r in _sb_kept(sc, existing)}
     # 1) prune future, still-pending value rungs that no longer qualify
     for r in existing:
         if r["stage"] in VALUE_STAGES and r["stage"] not in target \
@@ -3188,7 +3195,7 @@ def _reconcile_value_ladder(conn, pr_id, department, total):
             # is not a value rung and must survive a re-price. Without this,
             # anyone able to price a request could strip its escalations by
             # saving the same price again, and nothing was written down.
-            if r["origin"] != "ladder":
+            if r["origin"] != "ladder" or (r["seq"], r["stage"]) == sender:
                 continue
             conn.execute("DELETE FROM pr_steps WHERE id=?", (r["id"],))
             audit(conn, pr_id, "system", "ladder_rung_removed",
@@ -3210,13 +3217,14 @@ def _reconcile_value_ladder(conn, pr_id, department, total):
     # never let them sign another one, so escalating onto them would deadlock.
     _live = [r["stage"] for r in existing
              if not (r["stage"] in VALUE_STAGES and r["stage"] not in target
-                     and r["status"] == "pending" and r["seq"] > cur_seq)]
+                     and r["status"] == "pending" and r["seq"] > cur_seq
+                     and (r["seq"], r["stage"]) != sender)]
     _esc = {r["stage"]: r["esc_role"] for r in existing}
     _holders = {s: stage_signers(conn, s, _csv_set(_esc.get(s)) or _roles.get(s) or ())
                 for s in dict.fromkeys(_live + list(target))}
     _busy = {r["approver_user"] for r in existing
              if r["status"] in ("approved", "rejected") and r["approver_user"]}
-    _floor = _ladder_floor(existing, cur_seq)
+    _floor = _ladder_floor([r for r in existing if r["id"] not in kept_ids], cur_seq)
     for s in target:
         if s not in have and C.ladder_rank(s) > _floor:
             nxt += 1
@@ -3611,6 +3619,34 @@ def _sb_locked(conn, pr, before):
         return False
     after = _sb_lines(conn, pr["id"])
     return any(str(i) not in sc["lines"] and after.get(i) != v for i, v in before.items())
+
+
+def _sb_quote_locked(conn, pr, quote_id):
+    """Would this quotation's line prices (as apply_chosen_quote carries them)
+    move a line that a send-back for chosen lines locked? Read-only."""
+    sc = _sb_scope_db(conn, pr)
+    if not sc or not sc.get("lines"):
+        return False
+    cur = _sb_lines(conn, pr["id"])
+    rows = []
+    for cols in (", disc_type, disc_value", ""):
+        try:
+            rows = conn.execute("SELECT pr_item_id, unit_price" + cols + " FROM "
+                                "pr_quote_lines WHERE quote_id=?", (quote_id,)).fetchall()
+            break
+        except Exception:
+            conn.rollback()
+    for l in rows:
+        v = cur.get(l["pr_item_id"])
+        if v is None or str(l["pr_item_id"]) in sc["lines"] or l["unit_price"] is None:
+            continue
+        p = float(l["unit_price"])
+        kind = l["disc_type"] if "disc_type" in l.keys() else None
+        dv = disc_off(v["qty"] * p, kind, l["disc_value"] if "disc_type" in l.keys() else None)[1]
+        if (abs(p - v["unit_price"]) > 1e-6 or abs(dv - v["disc_value"]) > 1e-6
+                or (dv and kind != v["disc_type"])):
+            return True
+    return False
 
 
 def _sb_kept(sc, steps):
@@ -7655,6 +7691,8 @@ def choose_quote(pr_id, quote_id, user, ip=None):
         _bad = V.award_refusal(conn, q["vendor"])   # only an APPROVED supplier wins
         if _bad:
             return False, _bad
+        if _sb_quote_locked(conn, pr, quote_id):
+            return False, "line_locked"   # apply_chosen_quote would refuse it after the choice
         before = _commercial_terms(conn, pr_id)
         sb_before = _sb_lines(conn, pr_id)
         conn.execute("UPDATE pr_quotes SET is_chosen=0 WHERE pr_id=?", (pr_id,))
@@ -7942,6 +7980,8 @@ def reaward_quote_lines(pr_id, quote_id, user, ip=None):
         if ok:
             continue
         bad = bad or msg
+        if msg == "line_locked":
+            continue   # the line is untouched and still that quotation's award
         conn = get_db()
         try:
             conn.execute("UPDATE pr_items SET quote_id=NULL WHERE id=?", (i,))
@@ -10535,8 +10575,8 @@ def issue_from_stock(pr_id, issues, user, ip=None):
             # module already understands it, and a new status word would have to
             # be taught to all of them at once.
             conn.execute(
-                "UPDATE pr_requests SET status='closed', closed_at=?, current_seq=0 "
-                "WHERE id=?", (_now(), pr_id))
+                "UPDATE pr_requests SET status='closed', closed_at=?, current_seq=0, "
+                "sendback_scope=NULL WHERE id=?", (_now(), pr_id))
             _clear_sign_prompts(conn, pr, conn.execute(
                 "SELECT * FROM pr_steps WHERE pr_id=? AND seq=? AND status='pending'",
                 (pr_id, pr["current_seq"])).fetchall())

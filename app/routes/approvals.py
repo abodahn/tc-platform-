@@ -2089,7 +2089,9 @@ def _flash_not_applied(msg):
                                      "the other lines' prices to the quotation, or price "
                                      "the request in Pricing.",
            "demand_rungs_pending": "Its prices will apply once the warehouse has "
-                                   "checked the request — save the quotation again then."}
+                                   "checked the request — save the quotation again then.",
+           "line_locked": "Its prices were NOT applied: this request was sent back for "
+                          "certain lines only, and they would change another line."}
           .get(msg) or _QUOTE_ERRORS.get(msg)
           or "Its prices were not applied. Enter them in Pricing.",
           "error" if msg in ("quote_fx_required", "fx_required", "bad_currency",
@@ -2196,7 +2198,9 @@ def edit_quote(pr_id, quote_id):
         # A quotation lines were awarded from (per-line choice) carries its
         # corrected figures to those lines, the same way.
         ok2, msg2 = svc.reaward_quote_lines(pr_id, quote_id, _u(), ip=_ip())
-        if not ok2:
+        if msg2 == "line_locked":
+            _flash_not_applied(msg2)   # nothing moved, the award mark stays
+        elif not ok2:
             if msg2 in _QUOTE_ERRORS:
                 flash(_QUOTE_ERRORS[msg2], "error")
             flash("A line awarded from this quotation could not take its corrected "
@@ -3363,8 +3367,9 @@ def send_back(pr_id):
     ok, msg = svc.send_back(pr_id, request.form.get("to_seq"),
                             request.form.get("reason"), _u(), ip=_ip(),
                             lines=request.form.getlist("sb_lines"))
-    flash(("Sent back to %s. Only that step and yours are reopened; the signatures in "
-           "between stay, and it comes straight back to you." % msg) if ok
+    # The stage name goes LAST: messages.translate matches on the fixed opening.
+    flash(("Only that step and yours are reopened; the signatures in between stay, "
+           "and it comes straight back to you. Sent back to: " + msg) if ok
           else {"reason_required": "Say why it is going back. The rung receiving it "
                                    "needs to know what to look at.",
                 "not_backwards": "A request can only go BACKWARDS. Sending it forward "

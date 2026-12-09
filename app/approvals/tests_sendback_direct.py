@@ -99,10 +99,11 @@ def run():
             seqs = [r["seq"] for r in q("SELECT seq FROM pr_steps WHERE pr_id=?", (pid,))]
             return len(seqs) == len(set(seqs))
 
-        def new_pr():
+        def new_pr(n=2):
             pid, _ = svc.create_pr({"title": "Toner", "department": "IT", "currency": "EGP"},
                                    [{"item": "Toner A", "unit": "Pcs", "qty": 10, "unit_price": 0},
-                                    {"item": "Toner B", "unit": "Pcs", "qty": 5, "unit_price": 0}],
+                                    {"item": "Toner B", "unit": "Pcs", "qty": 5, "unit_price": 0},
+                                    {"item": "Toner C", "unit": "Pcs", "qty": 2, "unit_price": 0}][:n],
                                    reqr, submit=False, priced=False)
             good, msg = svc.submit_pr(pid, reqr)
             assert good, msg
@@ -231,6 +232,135 @@ def run():
            q("SELECT qty FROM pr_items WHERE id=?", (a2,))[0]["qty"] == 8, msg)
         good, msg = svc.act_on_step(p2, signer["warehouse"], "reject", comment="no")
         ok("rejecting clears the scope", good and scope(p2) is None, (msg, scope(p2)))
+
+        def flashes(cl):
+            with cl.session_transaction() as s:
+                return [m for _c, m in s.get("_flashes") or []]
+
+        print("\n--- (f) the send-back form, two lines ticked --------------------")
+        p3, (a3, b3, c3) = new_pr(3)
+        while stage_at(p3) != C.PRICING_GATE_STAGE:
+            sign(p3)
+        good, msg = svc.price_pr(p3, {a3: 100, b3: 100, c3: 100}, {"tax_rate": "0"}, buyer,
+                                 vendors={a3: "Acme", b3: "Acme", c3: "Acme"})
+        assert good, msg
+        while stage_at(p3) != "cfo":
+            sign(p3)
+        pseq3 = rung(p3, C.PRICING_GATE_STAGE)["seq"]
+        page3 = "/procurement/pr/%d" % p3
+        cl = client("sb_cfo")
+        r = cl.post(page3 + "/send-back", data={"_csrf": "tok", "to_seq": str(pseq3),
+                                                "reason": "fix A and B",
+                                                "sb_lines": [str(a3), str(b3)]})
+        sc = json.loads(scope(p3) or "{}")
+        ok("the route saves both ticked lines", r.status_code == 302
+           and sorted(sc.get("lines") or {}) == sorted([str(a3), str(b3)]), sc)
+        fl = flashes(cl)
+        ok("...and flashes where it went", any(m.endswith("Sent back to: " + svc.stage_label(
+            C.PRICING_GATE_STAGE)) for m in fl), fl)
+        from app.approvals.messages import translate
+        ok("...in Arabic and Turkish too", fl and all(
+            translate(fl[-1], l) != fl[-1] and translate(fl[-1], l).endswith(
+                svc.stage_label(C.PRICING_GATE_STAGE)) for l in ("ar", "tr")),
+           [translate(fl[-1], l) for l in ("ar", "tr")] if fl else fl)
+
+        print("\n--- (g) choosing a quote that would move a locked line ----------")
+        def quote(prices):
+            good, msg = svc.add_quote(p3, {"payment_terms": "30 days", "vendor": "Acme",
+                                           "lines": prices}, buyer, filename="q.pdf",
+                                      content_type="application/pdf", content_b64="JVBERi0xLjQK")
+            assert good, msg
+            return q("SELECT MAX(id) m FROM pr_quotes WHERE pr_id=?", (p3,))[0]["m"]
+        chosen = lambda: q("SELECT id, is_chosen FROM pr_quotes WHERE pr_id=? ORDER BY id", (p3,))
+        head = lambda: q("SELECT vendor, total FROM pr_requests WHERE id=?", (p3,))[0]
+        items3 = lambda: q("SELECT id, unit_price, vendor FROM pr_items WHERE pr_id=? ORDER BY id", (p3,))
+        bad_q = quote({a3: 120, b3: 120, c3: 90})        # same supplier, C's price moves
+        was = (chosen(), head(), items3())
+        cl = client(buyer["username"])
+        r = cl.post(page3 + "/quote/%d/choose" % bad_q, data={"_csrf": "tok"})
+        ok("choosing it is refused up front", (chosen(), head(), items3()) == was,
+           (chosen(), head(), items3()))
+        fl = flashes(cl)
+        ok("...with the line-locked message, nothing claimed as saved",
+           fl == ["This request was sent back for certain lines only, and this would change "
+                  "another line. Nothing was saved."], fl)
+        ok_q = quote({a3: 120, b3: 120, c3: 100})        # C unchanged: allowed
+        r = cl.post(page3 + "/quote/%d/choose" % ok_q, data={"_csrf": "tok"})
+        ok("a quote that leaves C as it is can be chosen and applied",
+           {x["id"]: x["is_chosen"] for x in chosen()}.get(ok_q) == 1 and
+           [x["unit_price"] for x in items3()] == [120, 120, 100], (chosen(), items3()))
+
+        print("\n--- (h) a re-price must not prune the sender's rung -------------")
+        real_ladder = svc.dept_ladder
+        p4, (a4, b4) = new_pr()
+        while stage_at(p4) != C.PRICING_GATE_STAGE:
+            sign(p4)
+        good, msg = svc.price_pr(p4, {a4: 100, b4: 100}, {"tax_rate": "0"}, buyer)
+        assert good, msg
+        top = q("SELECT stage FROM pr_steps WHERE pr_id=? ORDER BY seq DESC LIMIT 1", (p4,))[0]["stage"]
+        while stage_at(p4) != top:
+            sign(p4)
+        good, msg = svc.send_back(p4, rung(p4, C.PRICING_GATE_STAGE)["seq"], "fix", signer[top])
+        assert good, msg
+        try:
+            # a value threshold above 0: the lower total no longer needs the top rung
+            svc.dept_ladder = lambda *x, **kw: [s for s in real_ladder(*x, **kw) if s != top]
+            good, msg = svc.price_pr(p4, {a4: 10, b4: 10}, {"tax_rate": "0"}, buyer,
+                                     vendors={a4: "Other Co", b4: "Other Co"})
+        finally:
+            svc.dept_ladder = real_ladder
+        ok("re-priced lower", good, msg)
+        ok("the sender's rung is still there, pending",
+           q("SELECT status FROM pr_steps WHERE pr_id=? AND stage=?", (p4, top)) ==
+           [{"status": "pending"}], q("SELECT seq, stage, status FROM pr_steps WHERE pr_id=?", (p4,)))
+        sign(p4)
+        ok("Purchasing signs -> back to the sender, not approved",
+           stage_at(p4) == top and q("SELECT status FROM pr_requests WHERE id=?", (p4,))[0]["status"]
+           == "pending", stage_at(p4))
+
+        print("\n--- (i) a rung the new total needs is added after the kept ones -")
+        p5, (a5, b5) = new_pr()
+        try:
+            svc.dept_ladder = lambda *x, **kw: [s for s in real_ladder(*x, **kw) if s != "control"]
+            while stage_at(p5) != C.PRICING_GATE_STAGE:
+                sign(p5)
+            good, msg = svc.price_pr(p5, {a5: 100, b5: 100}, {"tax_rate": "0"}, buyer)
+            assert good, msg
+        finally:
+            svc.dept_ladder = real_ladder
+        ok("priced without a Control rung",
+           not q("SELECT 1 FROM pr_steps WHERE pr_id=? AND stage='control'", (p5,)))
+        while stage_at(p5) != "ceo":
+            sign(p5)
+        good, msg = svc.send_back(p5, rung(p5, C.PRICING_GATE_STAGE)["seq"], "fix", signer["ceo"])
+        assert good, msg
+        good, msg = svc.price_pr(p5, {a5: 900, b5: 900}, {"tax_rate": "0"}, buyer)   # now needs Control
+        ladder = q("SELECT seq, stage, status FROM pr_steps WHERE pr_id=? ORDER BY seq", (p5,))
+        ctl = [x for x in ladder if x["stage"] == "control"]
+        ok("Control is added", good and ctl and ctl[0]["status"] == "pending", ladder)
+        ok("...after the kept CFO and before the CEO, no seq shared", ctl and
+           rung(p5, "cfo")["seq"] < ctl[0]["seq"] < rung(p5, "ceo")["seq"] and no_seq_twice(p5),
+           ladder)
+
+        print("\n--- (j) cancel and re-submit clear the send-back -----------------")
+        p6, (a6, b6) = new_pr()
+        sign(p6)
+        good, msg = svc.send_back(p6, 1, "recount", signer[stage_at(p6)], lines=[a6])
+        ok("sent back", good and scope(p6), msg)
+        good, msg = svc.cancel_pr(p6, reqr)
+        ok("cancelling clears the scope", good and scope(p6) is None, (msg, scope(p6)))
+        p7, (a7, b7) = new_pr()
+        sign(p7)
+        good, msg = svc.act_on_step(p7, signer[stage_at(p7)], "reject", comment="no")
+        assert good, msg
+        c0 = get_db()
+        c0.execute("UPDATE pr_requests SET sendback_scope=? WHERE id=?",
+                   (json.dumps({"from_stage": "warehouse", "from_seq": 1, "to_seq": 1,
+                                "lines": {str(a7): {}}}), p7))
+        c0.commit()
+        c0.close()
+        good, msg = svc.submit_pr(p7, reqr)
+        ok("re-submitting clears a left-over scope", good and scope(p7) is None, (msg, scope(p7)))
 
     print("\n%d/%d passed" % (sum(PASS), len(PASS)))
     print("RESULT: ALL GREEN" if all(PASS) else "RESULT: FAILURES ABOVE")
