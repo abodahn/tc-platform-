@@ -207,7 +207,8 @@ def open_orders(conn, pr_id=None):
     ids = sorted({p["pr_id"] for p in pos})
     items, counts = {}, {}
     for r in conn.execute(
-            "SELECT id, pr_id, vendor, qty, received_qty, eta FROM pr_items WHERE pr_id IN (%s)"
+            "SELECT id, pr_id, item, description, unit, vendor, qty, received_qty, eta "
+            "FROM pr_items WHERE pr_id IN (%s) ORDER BY id"
             % ",".join("?" * len(ids)), ids).fetchall():
         items.setdefault(r["pr_id"], []).append(r)
     for r in conn.execute(
@@ -224,6 +225,7 @@ def open_orders(conn, pr_id=None):
         # The ETA typed on the request (earliest line), else its Required-by date
         etas = sorted(str(i["eta"])[:10] for i in lines if i["eta"])
         p["eta"] = etas[0] if etas else ((p.get("req_del_date") or "")[:10] or None)
+        p["lines"] = [dict(i) for i in lines]   # the viewer's + list and the Excel Items sheet
         due = _d(p.get("promised_date"))
         p["days_late"] = (today - due).days if due and due < today else 0
         p["days_left"] = (due - today).days if due and due >= today else None

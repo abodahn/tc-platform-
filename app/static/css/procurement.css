@@ -612,6 +612,20 @@
 .content.proc .dl-row:last-child { border-bottom: 0; }
 .content.proc .dl-form { position: relative; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .content.proc .dl-form input[type="date"] { max-width: 100%; }
+/* Open orders: the + under each request opens its lines */
+.content.proc .dl-items { margin-top: 6px; font-size: 12.5px; }
+.content.proc .dl-items > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 6px;
+  color: var(--tc-red); font-weight: 600; min-height: 32px; }
+.content.proc .dl-items > summary::-webkit-details-marker { display: none; }
+.content.proc .dl-plus { display: inline-grid; place-items: center; width: 20px; height: 20px; border: 1px solid currentColor;
+  border-radius: 4px; line-height: 1; transition: transform .2s cubic-bezier(.25,1,.5,1); }
+.content.proc .dl-items[open] .dl-plus { transform: rotate(45deg); }
+.content.proc .dl-items-l { list-style: none; margin: 4px 0 0; padding: 0; }
+.content.proc .dl-items-l li { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 6px 0; border-top: 1px solid var(--line); }
+.content.proc .dl-it { flex: 1 1 100%; font-weight: 600; overflow-wrap: anywhere; }
+.content.proc .dl-f { font-variant-numeric: tabular-nums; }
+.content.proc .dl-items-l li.dl-done { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .content.proc .dl-plus { transition: none; } }
 
 /* ---- PO lane (porev): bulk signing, PO revisions ---- */
 .porev-tick { width: 44px; }

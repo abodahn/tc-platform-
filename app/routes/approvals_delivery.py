@@ -155,18 +155,31 @@ def deliveries_xlsx():
     ws = wb.active
     ws.title = "Late deliveries" if late_only else "Open orders"
     ws.append(cols)
-    for c in ws[1]:
-        c.font = Font(bold=True)
-    ws.freeze_panes = "A2"
     for r in rows:
         ws.append([r.get("pr_no"), r.get("po_no"), r.get("title"), r.get("department"),
                    r.get("vendor") or r.get("head_vendor"), r.get("eta"),
                    r.get("promised_date"), r["days_late"] or None,
                    (r.get("pr_status") or "").replace("_", " ").title()])
-    for i, label in enumerate(cols, start=1):
-        longest = max([len(label)] + [len(str(c.value or "")) for c in ws[get_column_letter(i)]])
-        ws.column_dimensions[get_column_letter(i)].width = min(max(longest + 2, 10), 42)
-    ws.auto_filter.ref = ws.dimensions
+    # every order's lines, one row each (owner 2026-12-09)
+    it = wb.create_sheet("Items")
+    it.append(["Request", "PO", "Department", "Vendor", "Item", "Description", "Unit",
+               "Qty", "Received", "Outstanding", "ETA", "Promised delivery", "Days late"])
+    for r in rows:
+        for i in r.get("lines") or []:
+            qty, got = float(i.get("qty") or 0), float(i.get("received_qty") or 0)
+            it.append([r.get("pr_no"), r.get("po_no"), r.get("department"),
+                       i.get("vendor") or r.get("vendor") or r.get("head_vendor"),
+                       i.get("item"), i.get("description"), i.get("unit"), qty, got,
+                       max(round(qty - got, 6), 0), (str(i.get("eta") or "")[:10] or r.get("eta")),
+                       r.get("promised_date"), r["days_late"] or None])
+    for sh in (ws, it):
+        for c in sh[1]:
+            c.font = Font(bold=True)
+        sh.freeze_panes = "A2"
+        for i, col in enumerate(sh.iter_cols(), start=1):
+            longest = max(len(str(c.value or "")) for c in col)
+            sh.column_dimensions[get_column_letter(i)].width = min(max(longest + 2, 10), 42)
+        sh.auto_filter.ref = sh.dimensions
     buf = io.BytesIO()
     wb.save(buf)
     return file_response(buf.getvalue(), xlsxgen.MIME,

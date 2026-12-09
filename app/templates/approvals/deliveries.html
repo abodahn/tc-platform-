@@ -62,7 +62,23 @@
             data-lv-group-month="{{ lvv((r.promised_date or '')[:7] or 'none', (r.promised_date or '')[:7] or 'No date', '' if r.promised_date else 'proc.delivery.no_date_short') }}">
           <td data-lv-primary><a href="{{ href }}" style="font-weight:600">{{ r.pr_no }}</a>
             <span class="muted nw" style="font-variant-numeric:tabular-nums">{{ r.po_no }}</span>
-            <div class="muted" style="font-size:12px;overflow-wrap:anywhere">{{ (r.title or '')|ut }}</div></td>
+            <div class="muted" style="font-size:12px;overflow-wrap:anywhere">{{ (r.title or '')|ut }}</div>
+            {%- if r.lines %}
+            <details class="dl-items">
+              <summary><span class="dl-plus" aria-hidden="true">+</span> {{ r.lines|length }} <span data-i18n="proc.items">Line items</span></summary>
+              <ul class="dl-items-l">
+              {% for i in r.lines %}
+                {% set left = (i.qty or 0) - (i.received_qty or 0) %}
+                <li{{ ' class=dl-done' if left <= 0 }}>
+                  <span class="dl-it">{{ (i.item or '')|ut }}{% if i.description %} <span class="muted">· {{ i.description|ut }}</span>{% endif %}</span>
+                  <span class="dl-f nw"><span class="muted" data-i18n="proc.qty">Qty</span> {{ '%g'|format(i.qty or 0) }} {{ i.unit or '' }}</span>
+                  <span class="dl-f nw"><span class="muted" data-i18n="proc.received">Received (GRN)</span> {{ '%g'|format(i.received_qty or 0) }}</span>
+                  <span class="dl-f nw"><span class="muted" data-i18n="proc.hist_eta">ETA</span> {{ (i.eta or '')[:10] or '—' }}</span>
+                </li>
+              {% endfor %}
+              </ul>
+            </details>
+            {%- endif %}</td>
           <td data-lv-card>{{ r.department or '—' }}</td>
           <td data-lv-card>{{ vend or '—' }}</td>
           <td class="nw" data-lv-card>{{ r.eta or '—' }}</td>

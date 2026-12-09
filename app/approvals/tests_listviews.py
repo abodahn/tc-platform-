@@ -325,7 +325,14 @@ def main():
         ax = GET("lv.alice", "/procurement/deliveries.xlsx")
         ok("deliveries: alice's export has no one else's order", ax.status_code == 200
            and o1no not in [r[0].value for r in _ox.load_workbook(_io.BytesIO(ax.data)).active.iter_rows()])
-        ok("deliveries: the ETA typed on the request shows", ">2026-10-20<" in dh.split("/procurement/pr/%d#delivery" % o1, 1)[1].split("</tr>", 1)[0])
+        _row = dh.split("/procurement/pr/%d#delivery" % o1, 1)[1].split("data-lv-href=", 1)[0]
+        ok("deliveries: the ETA typed on the request shows", '<td class="nw" data-lv-card>2026-10-20</td>' in _row, _row[-600:])
+        ok("deliveries: the + opens the order's lines", 'class="dl-items"' in _row and "dl-items-l" in _row, _row[:900])
+        _it = _ox.load_workbook(_io.BytesIO(xr.data))["Items"]
+        _iv = [[c.value for c in r] for r in _it.iter_rows()]
+        ok("deliveries: Excel Items sheet, one row per line of the order",
+           _iv[0][4:11] == ["Item", "Description", "Unit", "Qty", "Received", "Outstanding", "ETA"]
+           and any(v[0] == o1no and v[10] == "2026-10-20" and v[9] == v[7] for v in _iv[1:]), _iv[:3])
 
         # new-item requests: no row page, so no data-lv-href
         from app.approvals import item_requests as IR
