@@ -1481,7 +1481,7 @@
       <table class="tbl" style="margin-bottom:10px">
         <thead><tr><th data-i18n="proc.item">Item</th><th data-i18n="proc.ordered_qty">Ordered</th>
           <th data-i18n="proc.recd">Received</th><th data-i18n="proc.accept_now">Accept now</th>
-          <th data-i18n="proc.reject_now">Reject now</th></tr></thead>
+          <th data-i18n="proc.reject_now">Reject now</th><th data-i18n="proc.recv_supplier">Supplier received from</th></tr></thead>
         <tbody>
         {% for it in b['items'] %}
           <tr data-rcv-codes="{{ (rcv_codes.get(it.id) or [])|join(' ') }}" data-rcv-left="{{ '%g'|format([(it.qty or 0) - (it.received_qty or 0), 0]|max) }}">
@@ -1499,10 +1499,16 @@
               <input name="rej_qty[]" type="number" min="0" step="any" style="width:90px"
                      placeholder="0"{{ ' readonly' if it.id in dead }}>
             </td>
+            <td>
+              <input name="recv_vendor[]" list="rcvVendors" value="{{ it.vendor or pr.vendor or '' }}"
+                     maxlength="120" autocomplete="off" dir="auto" style="width:160px;max-width:40vw"
+                     title="Supplier received from" data-i18n-title="proc.recv_supplier"{{ ' readonly' if it.id in dead }}>
+            </td>
           </tr>
         {% endfor %}
         </tbody>
       </table>
+      <datalist id="rcvVendors">{% for v in vendors|rejectattr('status','in',['pending','blocked']) %}<option value="{{ v.name }}"></option>{% endfor %}</datalist>
       <div class="flex gap center wrap">
         <input name="notes" class="input" placeholder="Delivery note (optional)" data-i18n-ph="proc.receipt_note" style="min-width:200px">
         <input name="reject_reason" class="input" placeholder="Reason for rejection (required if rejecting)" data-i18n-ph="proc.reject_reason_ph" style="min-width:260px">
@@ -1523,7 +1529,7 @@
       <tbody>
       {% for g in b.grns %}
         <tr>
-          <td style="font-weight:600">{{ g.grn_no }}</td>
+          <td style="font-weight:600">{{ g.grn_no }}{% if g.vendors %}<div class="muted" style="font-size:11px;font-weight:400" dir="auto">{{ g.vendors }}</div>{% endif %}</td>
           <td class="muted">{{ g.created_at|lt(16) }}</td>
           <td>{{ '%g'|format(g.accepted_qty or 0) }}</td>
           <td style="{{ 'color:var(--crit);font-weight:600' if (g.quarantined_qty or 0) > 0 }}">{{ '%g'|format(g.quarantined_qty or 0) }}</td>

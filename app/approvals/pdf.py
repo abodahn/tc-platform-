@@ -1544,30 +1544,48 @@ def grn_pdf(bundle, grn=None):
     # One supplier -> its own name and its own order number (which is not
     # necessarily the header's). Several -> say so, and name the supplier on
     # every line instead.
-    vendors = []
+    # `ov` = the supplier the line was ordered from (owns the PO number);
+    # `rv` = the supplier typed at receipt (GRNs from before that field fall back to ov).
+    def ov(it):
+        return (it.get("vendor") or pr.get("vendor") or "").strip() or None
+
+    def rv(it):
+        return ((by_line.get(it.get("id")) or {}).get("vendor") or "").strip() or ov(it)
+
+    vendors, ordered_from = [], []
+    differs = False
     for it in items:
         if grn and not by_line.get(it.get("id")):
             continue
-        v = (it.get("vendor") or pr.get("vendor") or "").strip() or None
-        if v not in vendors:
-            vendors.append(v)
+        if rv(it) not in vendors:
+            vendors.append(rv(it))
+        if ov(it) not in ordered_from:
+            ordered_from.append(ov(it))
+        differs = differs or C.vendor_key(rv(it)) != C.vendor_key(ov(it))
     multi = len(vendors) > 1
     one = vendors[0] if len(vendors) == 1 else None
-    if multi:
-        vendor_cell = po_cell = "Several suppliers — see line vendor"
+    several = "Several suppliers — see line vendor"
+    vendor_cell = several if multi else (one or pr.get("vendor"))
+    if len(ordered_from) > 1:
+        po_cell = several
     else:
-        vendor_cell = one or pr.get("vendor")
+        want = C.vendor_key(ordered_from[0] if ordered_from else pr.get("vendor"))
         po_cell = next((p.get("po_no") for p in (bundle.get("pos") or [])
-                        if p.get("vendor") == vendor_cell and p.get("po_no")),
+                        if C.vendor_key(p.get("vendor")) == want and p.get("po_no")),
                        pr.get("po_no") or pr.get("pr_no"))
+    # A delivery from someone other than the ordered supplier must not read as
+    # an ordinary one: show both names and the per-line column.
+    show_col = multi or differs
 
     pairs = [
-        ("Vendor", vendor_cell), ("Department", pr.get("department")),
+        ("Received from" if differs else "Vendor", vendor_cell), ("Department", pr.get("department")),
         ("PO No", po_cell),
         ("Received by", (grn or {}).get("received_by") or pr.get("received_by")),
         ("Received at", received_at),
         ("Delivery condition", pr.get("delivery_condition")),
     ]
+    if differs:
+        pairs.insert(1, ("Ordered from", ", ".join(v or "—" for v in ordered_from)))
     pairs += _cost_object_pairs(pr)
     if grn:
         pairs.append(("Receipt no", "%s of this PO" % (grn.get("seq") or 1)))
@@ -1594,15 +1612,15 @@ def grn_pdf(bundle, grn=None):
         row = [str(len(rows) + 1), (it.get("item") or "", it.get("description") or ""),
                it.get("unit") or "", _fmt(ordered), _fmt(this_note), _fmt(rej),
                _fmt(quar), _fmt(max(0.0, ordered - received))]
-        if multi:
-            row.insert(2, (it.get("vendor") or pr.get("vendor") or "—"))
+        if show_col:
+            row.insert(2, rv(it) or "—")
         rows.append(row)
     # Same total width either way; only a multi-supplier delivery pays for the
     # extra column, so a single-supplier GRN prints exactly as it always has.
     cols = [(0.6, "#", "l"), (6.2, "ITEM / DESCRIPTION", "l"), (1.2, "UNIT", "l"),
             (1.7, "ORDERED", "r"), (1.8, "ACCEPTED", "r"), (1.7, "REJECTED", "r"),
             (2.0, "QUARANTINED", "r"), (2.1, "OUTSTANDING", "r")]
-    if multi:
+    if show_col:
         cols[1] = (4.4, "ITEM / DESCRIPTION", "l")
         cols.insert(2, (1.8, "VENDOR", "l"))
     y = _table(c, w, cm, y, cols, rows, h, pn, title="Received lines", wrap_col=1)

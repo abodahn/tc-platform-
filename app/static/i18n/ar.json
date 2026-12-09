@@ -3418,6 +3418,7 @@
   "proc.ready_po": "معتمد بالكامل.",
   "proc.reason": "سبب الرفض",
   "proc.recd": "المستلم",
+  "proc.recv_supplier": "المورّد الذي تم الاستلام منه",
   "proc.recd_by": "استلمها",
   "proc.receipt_note": "ملاحظة الاستلام (اختياري)",
   "proc.receive": "تأكيد الاستلام",

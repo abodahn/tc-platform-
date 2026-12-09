@@ -2920,6 +2920,9 @@ def receive(pr_id):
         return out
 
     receipts, rejects = _col("recv_qty[]"), _col("rej_qty[]")
+    vend = f.getlist("recv_vendor[]")
+    suppliers = {iid: vend[i].strip()[:120] for i, iid in enumerate(ids)
+                 if i < len(vend) and vend[i].strip()}
     if not receipts and not rejects:
         flash("Enter an accepted or a rejected quantity on at least one line.", "error")
         return redirect(url_for("approvals.detail", pr_id=pr_id))
@@ -2929,7 +2932,8 @@ def receive(pr_id):
         return redirect(url_for("approvals.detail", pr_id=pr_id))
     ok, msg = svc.receive_items(pr_id, receipts, _u(),
                                 notes=f.get("notes", "").strip() or None, ip=_ip(),
-                                rejects=rejects, reject_reason=reason or None)
+                                rejects=rejects, reject_reason=reason or None,
+                                suppliers=suppliers)
     flash({"received": "Delivery fully confirmed.", "partial": "Partial receipt recorded."}.get(msg, "Receipt recorded.")
           + (" Rejected goods returned to the supplier under a debit note." if rejects else "")
           if ok else _RECEIVE_ERR.get(msg, f"Could not record receipt ({msg})."),
