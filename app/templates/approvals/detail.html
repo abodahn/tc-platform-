@@ -1007,7 +1007,7 @@
       the CFO for prices) — the same form, filled with the current figures. -#}
   {% if reprice %}
   <div class="panel-head"><h3>🔎 <span data-i18n="proc.reprice_gate">Purchasing — change pricing</span></h3>
-    <span class="muted" style="font-size:12px" data-i18n="proc.reprice_hint">This request is back with Purchasing. The current prices are filled in: change what is needed (prices, previous price, supplier, terms) and press Save pricing, then sign. Signatures that the change affects are collected again.</span></div>
+    <span class="muted" style="font-size:12px" data-i18n="proc.reprice_hint">This request is back with Purchasing. The current prices are filled in: change what is needed (prices, previous price, supplier, terms) and press Save pricing, then sign. Once you sign, it goes straight back to whoever sent it back; the signatures in between stay, and those signers are told what changed.</span></div>
   {% else %}
   <div class="panel-head"><h3>🔎 <span data-i18n="proc.pricing_gate">Purchasing — enter pricing</span></h3>
     <span class="muted" style="font-size:12px" data-i18n="proc.pricing_gate_hint">This request carries no commercial value yet. Enter the unit prices — the value-based Finance / CFO / CEO approvals are added automatically from the total.</span></div>
@@ -1503,11 +1503,17 @@
       <table class="tbl" style="margin-bottom:10px">
         <thead><tr><th data-i18n="proc.item">Item</th><th data-i18n="proc.ordered_qty">Ordered</th>
           <th data-i18n="proc.recd">Received</th><th data-i18n="proc.accept_now">Accept now</th>
-          <th data-i18n="proc.reject_now">Reject now</th><th data-i18n="proc.recv_supplier">Supplier received from</th></tr></thead>
+          <th data-i18n="proc.reject_now">Reject now</th></tr></thead>
         <tbody>
         {% for it in b['items'] %}
           <tr data-rcv-codes="{{ (rcv_codes.get(it.id) or [])|join(' ') }}" data-rcv-left="{{ '%g'|format([(it.qty or 0) - (it.received_qty or 0), 0]|max) }}">
-            <td>{{ it.item|ut }}{% if it.id in dead %} <span class="badge b-cancelled" data-i18n="proc.delivery.cancelled">Cancelled</span>{% endif %}</td>
+            <td><span data-rcv-name>{{ it.item|ut }}</span>{% if it.id in dead %} <span class="badge b-cancelled" data-i18n="proc.delivery.cancelled">Cancelled</span>{% endif %}
+              {#- under the item, not a column of its own: a phone still shows Accept now -#}
+              <span class="muted" style="display:block;font-size:11px;margin-top:6px" data-i18n="proc.recv_supplier">Supplier received from</span>
+              <input name="recv_vendor[]" list="rcvVendors" value="{{ it.vendor or pr.vendor or '' }}"
+                     maxlength="120" autocomplete="off" dir="auto" style="display:block;width:100%;min-width:140px;margin-top:2px"
+                     placeholder="Supplier received from" data-i18n-ph="proc.recv_supplier" title="Supplier received from" data-i18n-title="proc.recv_supplier"{{ ' readonly' if it.id in dead }}>
+            </td>
             <td>{{ '%g'|format(it.qty or 0) }} {{ it.unit }}</td>
             <td>{{ '%g'|format(it.received_qty or 0) }}</td>
             <td>
@@ -1520,11 +1526,6 @@
             <td>
               <input name="rej_qty[]" type="number" min="0" step="any" style="width:90px"
                      placeholder="0"{{ ' readonly' if it.id in dead }}>
-            </td>
-            <td>
-              <input name="recv_vendor[]" list="rcvVendors" value="{{ it.vendor or pr.vendor or '' }}"
-                     maxlength="120" autocomplete="off" dir="auto" style="width:160px;max-width:40vw"
-                     title="Supplier received from" data-i18n-title="proc.recv_supplier"{{ ' readonly' if it.id in dead }}>
             </td>
           </tr>
         {% endfor %}

@@ -3393,7 +3393,7 @@
   "proc.pricing_gate": "Purchasing — enter pricing",
   "proc.pricing_gate_hint": "This request carries no commercial value yet. Enter the unit prices — the value-based Finance / CFO / CEO approvals are added automatically from the total.",
   "proc.reprice_gate": "Purchasing — change pricing",
-  "proc.reprice_hint": "This request is back with Purchasing. The current prices are filled in: change what is needed (prices, previous price, supplier, terms) and press Save pricing, then sign. Signatures that the change affects are collected again.",
+  "proc.reprice_hint": "This request is back with Purchasing. The current prices are filled in: change what is needed (prices, previous price, supplier, terms) and press Save pricing, then sign. Once you sign, it goes straight back to whoever sent it back; the signatures in between stay, and those signers are told what changed.",
   "proc.pricing_pending": "Pricing pending — Purchasing will add the commercial value.",
   "proc.qty": "Qty",
   "proc.quar.accept": "Accept as free issue",

@@ -3393,7 +3393,7 @@
   "proc.pricing_gate": "Satın Alma — fiyatlandırma girin",
   "proc.pricing_gate_hint": "Bu talebin henüz ticari değeri yok. Birim fiyatları girin — değere dayalı Finans / CFO / CEO onayları toplamdan otomatik olarak eklenir.",
   "proc.reprice_gate": "Satın Alma — fiyatları değiştir",
-  "proc.reprice_hint": "Bu talep Satın Alma'ya geri döndü. Mevcut fiyatlar doldurulmuş durumda: gerekeni değiştirin (fiyatlar, önceki fiyat, tedarikçi, koşullar), Fiyatları kaydet'e basın ve ardından imzalayın. Değişikliğin etkilediği imzalar yeniden toplanır.",
+  "proc.reprice_hint": "Bu talep Satın Alma'ya geri döndü. Mevcut fiyatlar doldurulmuş durumda: gerekeni değiştirin (fiyatlar, önceki fiyat, tedarikçi, koşullar), Fiyatları kaydet'e basın ve ardından imzalayın. İmzaladığınızda talep doğrudan geri gönderen kişiye döner; aradaki imzalar kalır ve sahiplerine neyin değiştiği bildirilir.",
   "proc.pricing_pending": "Fiyatlandırma bekliyor — Satın Alma ticari değeri ekleyecek.",
   "proc.qty": "Miktar",
   "proc.quar.accept": "Bedelsiz teslim olarak kabul et",

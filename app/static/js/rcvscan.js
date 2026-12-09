@@ -114,7 +114,7 @@
       // Focus only after a typed code: on a live scan the keyboard would cover the camera.
       if (!stream) q.focus({ preventScroll: true });
       say(tr("rcvscan.hit", "{item}: accept now {qty}.", {
-        item: (row.cells[0].textContent || "").trim(), qty: q.value }), "ok");
+        item: ((row.cells[0].querySelector("[data-rcv-name]") || row.cells[0]).textContent || "").trim(), qty: q.value }), "ok");
     }
 
     manual.addEventListener("keydown", function (e) {
