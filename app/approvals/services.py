@@ -3156,8 +3156,12 @@ def _reconcile_value_ladder(conn, pr_id, department, total):
     # written at, so the CFO is asked to sign before the directors below it and
     # the ladder becomes a function of pricing HISTORY rather than of (value,
     # budget state). Signed / active rungs are never touched (seq > cur_seq).
+    # Never the rung a send-back in force came from: it re-reviews the change.
+    _sc0 = _sb_scope_db(conn, row) if row else None
+    _keep = (_sc0["seq"], _sc0["from_stage"]) if _sc0 else (-1, "")
     conn.execute("DELETE FROM pr_steps WHERE pr_id=? AND origin='unbudgeted' "
-                 "AND status='pending' AND seq>?", (pr_id, cur_seq))
+                 "AND status='pending' AND seq>? AND NOT (seq=? AND stage=?)",
+                 (pr_id, cur_seq) + _keep)
     # §4.3's single-source rung has exactly the same problem, and it was left
     # behind when Table 4's was fixed. "Approved one level above the value tier"
     # is a function of the CURRENT value, and it was computed once at the waiver
@@ -3167,7 +3171,8 @@ def _reconcile_value_ladder(conn, pr_id, department, total):
     # extra approval and the Board was never asked. Dropped here and re-derived
     # by apply_single_source_state below, against the ladder as it now stands.
     conn.execute("DELETE FROM pr_steps WHERE pr_id=? AND origin='single_source' "
-                 "AND status='pending' AND seq>?", (pr_id, cur_seq))
+                 "AND status='pending' AND seq>? AND NOT (seq=? AND stage=?)",
+                 (pr_id, cur_seq) + _keep)
     existing = conn.execute(
         "SELECT id, seq, stage, status, esc_role, approver_user, "
         "COALESCE(origin,'ladder') AS origin FROM pr_steps "
@@ -3358,6 +3363,11 @@ def price_pr(pr_id, prices, meta, user, ip=None, vendors=None, line_fields=None,
                 return False, "fx_required"
         before = _commercial_terms(conn, pr_id)
         sb_before = _sb_lines(conn, pr_id)
+        # A new currency re-denominates every locked line's price (a rate-only
+        # refresh stays allowed: the kept signers are told the total moved).
+        if (_sb_scope_db(conn, pr) or {}).get("lines") and \
+                eff_cur != str(pr["currency"] or "EGP").strip().upper():
+            return False, "line_locked"
         items = conn.execute(
             # the stored last-order price / lead days too: without them a blank box (= clear) never cleared
             "SELECT id, qty, unit_price, vendor, last_order_price, lead_time_days "
@@ -7974,10 +7984,11 @@ def reaward_quote_lines(pr_id, quote_id, user, ip=None):
             (pr_id, quote_id)).fetchall()]
     finally:
         conn.close()
-    bad = ""
+    bad, applied = "", False
     for i in ids:
         ok, msg = award_quote_line(pr_id, i, quote_id, user, ip=ip)
         if ok:
+            applied = True
             continue
         bad = bad or msg
         if msg == "line_locked":
@@ -7988,6 +7999,8 @@ def reaward_quote_lines(pr_id, quote_id, user, ip=None):
             conn.commit()
         finally:
             conn.close()
+    if bad == "line_locked" and applied:
+        bad = "line_locked_partial"
     return not bad, bad
 
 
@@ -8910,14 +8923,18 @@ def apply_budget_state(conn, pr_id, pr=None, ip=None):
         # request: the §4.3 / §4.4 rungs, and anything already signed or being
         # signed, are untouchable, which is the R3 invariant re-pricing must not
         # break. A control that never lets go is a control nobody keeps.
+        # ...except the rung a send-back in force came from (it re-reviews).
+        _sc = _sb_scope_db(conn, pr)
+        _gone_args = (pr_id, _pr_field(pr, "current_seq") or 0) + (
+            (_sc["seq"], _sc["from_stage"]) if _sc else (-1, ""))
         gone = conn.execute(
             "SELECT stage FROM pr_steps WHERE pr_id=? AND origin='unbudgeted' "
-            "AND status='pending' AND seq>?",
-            (pr_id, _pr_field(pr, "current_seq") or 0)).fetchall()
+            "AND status='pending' AND seq>? AND NOT (seq=? AND stage=?)",
+            _gone_args).fetchall()
         if gone:
             conn.execute("DELETE FROM pr_steps WHERE pr_id=? AND origin='unbudgeted' "
-                         "AND status='pending' AND seq>?",
-                         (pr_id, _pr_field(pr, "current_seq") or 0))
+                         "AND status='pending' AND seq>? AND NOT (seq=? AND stage=?)",
+                         _gone_args)
             audit(conn, pr_id, "system", "ladder_rung_removed",
                   "DOAM Table 4: the request is inside the approved budget again, "
                   "so " + ", ".join(stage_label(r["stage"]) for r in gone) +
@@ -10647,6 +10664,9 @@ def reverse_stock_issue(pr_id, line_id, user, ip=None):
         _admin = _role == "super_admin" or user_has_permission(user, "proc_admin")
         if not can_act_step(user, {"stage": "warehouse", "pr_id": pr_id}) and not _admin:
             return False, "not_eligible"
+        sb_only = (_sb_scope_db(conn, pr) or {}).get("lines")
+        if sb_only and str(line_id) not in sb_only:
+            return False, "line_locked"
 
         returns = []
         for row in issue_rows or [{"spare_id": None, "source_code": code, "qty": issued}]:

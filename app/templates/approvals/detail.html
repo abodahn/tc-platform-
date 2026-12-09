@@ -1186,7 +1186,10 @@
       <div class="pf-foot">
       <div class="pf-head">
         <div class="field"><label data-i18n="proc.currency_l">Currency</label>
-          <select name="currency">{% for c in currencies %}<option value="{{ c }}" {{ 'selected' if pr.currency==c }}>{{ c }}</option>{% endfor %}</select></div>
+          {#- Sent back for chosen lines: a new currency would re-price the locked
+              lines too (price_pr refuses it); a disabled select posts nothing. -#}
+          <select name="currency"{{ ' disabled' if sbv and sbv.locked }}>{% for c in currencies %}<option value="{{ c }}" {{ 'selected' if pr.currency==c }}>{{ c }}</option>{% endfor %}</select>
+          {% if sbv and sbv.locked %}<div class="sb-lock" data-i18n="proc.sb_locked">Locked — not sent back</div>{% endif %}</div>
         {#- VAT is back by owner's request (2026-11-23): Yes = the company 14%.
             An unpriced request starts at Yes; a priced one keeps what it has.
             The rate feeds egp_commitment(), which is tax-inclusive on purpose. -#}

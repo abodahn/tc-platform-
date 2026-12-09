@@ -362,6 +362,153 @@ def run():
         good, msg = svc.submit_pr(p7, reqr)
         ok("re-submitting clears a left-over scope", good and scope(p7) is None, (msg, scope(p7)))
 
+        LL = ("This request was sent back for certain lines only, and this would change "
+              "another line. Nothing was saved.")
+
+        print("\n--- (k) put-back and agreement draw on a locked line -------------")
+        c0 = get_db()
+        c0.execute("INSERT INTO mnt_spare_parts (code, name, uom, stock_qty, reserved_qty, "
+                   "warehouse, bin, is_active) VALUES ('SP-SBT','Belt','Pcs',50,0,'Main','A',1)")
+        c0.execute("INSERT INTO proc_agreements (ref, vendor, valid_from, valid_to, currency, "
+                   "ceiling_value, status) VALUES ('FA-SBT','Agr Co','2026-01-01','2099-12-31',"
+                   "'EGP',1000000,'active')")
+        agr = c0.execute("SELECT id FROM proc_agreements WHERE ref='FA-SBT'").fetchone()["id"]
+        c0.execute("INSERT INTO proc_agreement_lines (agreement_id, item, unit, unit_price) "
+                   "VALUES (?,?,?,?)", (agr, "Toner B", "Pcs", 77))
+        al = c0.execute("SELECT id FROM proc_agreement_lines WHERE agreement_id=?",
+                        (agr,)).fetchone()["id"]
+        c0.commit()
+        c0.close()
+        p8, (a8, b8) = new_pr()
+        good, msg = svc.issue_from_stock(p8, {b8: {"code": "SP-SBT", "qty": 3}}, signer["warehouse"])
+        assert good, msg
+        while stage_at(p8) != C.PRICING_GATE_STAGE:
+            sign(p8)
+        good, msg = svc.send_back(p8, 1, "check A", buyer, lines=[str(a8)])
+        assert good, msg
+        b_line = lambda: q("SELECT qty, unit_price, vendor, issued_qty FROM pr_items WHERE id=?", (b8,))
+        b_was = b_line()
+        from app.approvals import imports as imp
+        real_va = svc.vendor_approved
+        svc.vendor_approved = lambda c, n: True
+        try:
+            r1 = svc.reverse_stock_issue(p8, b8, signer["warehouse"])
+            r2 = imp.draw_line(p8, b8, al, buyer)
+            cl = client(buyer["username"])
+            cl.post("/procurement/pr/%d/agreement/draw" % p8,
+                    data={"_csrf": "tok", "item_id": str(b8), "line_id": str(al)})
+            fl_draw = flashes(cl)
+        finally:
+            svc.vendor_approved = real_va
+        ok("putting back stock on locked line B: line_locked", r1 == (False, "line_locked"), r1)
+        ok("drawing locked line B from an agreement (unpriced): line_locked",
+           r2 == (False, "line_locked"), r2)
+        ok("...line B unchanged", b_line() == b_was, (b_was, b_line()))
+        ok("the draw route flashes the line-locked sentence", fl_draw == [LL], fl_draw)
+        cl = client("sb_warehouse")
+        cl.post("/procurement/pr/%d/reverse-issue/%d" % (p8, b8), data={"_csrf": "tok"})
+        fl = flashes(cl)
+        ok("the put-back route flashes it too", fl == [LL], fl)
+
+        print("\n--- (l) a currency switch is refused, a rate refresh is not ------")
+        p9, _ = svc.create_pr({"title": "Toner", "department": "IT", "currency": "USD"},
+                              [{"item": "Toner A", "unit": "Pcs", "qty": 10, "unit_price": 0},
+                               {"item": "Toner B", "unit": "Pcs", "qty": 5, "unit_price": 0}],
+                              reqr, submit=False, priced=False)
+        good, msg = svc.submit_pr(p9, reqr)
+        assert good, msg
+        a9, b9 = [r["id"] for r in q("SELECT id FROM pr_items WHERE pr_id=? ORDER BY seq, id", (p9,))]
+        while stage_at(p9) != C.PRICING_GATE_STAGE:
+            sign(p9)
+        good, msg = svc.price_pr(p9, {a9: 10, b9: 10}, {"tax_rate": "0", "fx_rate": "50"}, buyer)
+        assert good, msg
+        sign(p9)
+        good, msg = svc.send_back(p9, rung(p9, C.PRICING_GATE_STAGE)["seq"], "fix A",
+                                  signer[stage_at(p9)], lines=[str(a9)])
+        assert good, msg
+        hdr = lambda: q("SELECT currency, fx_rate FROM pr_requests WHERE id=?", (p9,))[0]
+        good, msg = svc.price_pr(p9, {a9: 9}, {"tax_rate": "0", "currency": "EUR", "fx_rate": "55"}, buyer)
+        ok("switching USD -> EUR: line_locked", (good, msg) == (False, "line_locked"), msg)
+        ok("...currency and rate unchanged", hdr() == {"currency": "USD", "fx_rate": 50.0}, hdr())
+        good, msg = svc.price_pr(p9, {a9: 9}, {"tax_rate": "0", "currency": "usd", "fx_rate": "51"}, buyer)
+        ok("the same currency with a fresh rate is allowed", good and hdr()["fx_rate"] == 51.0,
+           (msg, hdr()))
+        body = client(buyer["username"]).get("/procurement/pr/%d" % p9).get_data(as_text=True)
+        ok("the pricing form shows the currency locked", '<select name="currency" disabled>' in body)
+
+        print("\n--- (m) a quote awarded on two lines, corrected on both ----------")
+        p10, (a10, b10, c10) = new_pr(3)
+        while stage_at(p10) != C.PRICING_GATE_STAGE:
+            sign(p10)
+        good, msg = svc.price_pr(p10, {c10: 50}, {"tax_rate": "14"}, buyer)   # C by hand: not the whole offer
+        assert good, msg
+        good, msg = svc.add_quote(p10, {"payment_terms": "30 days", "vendor": "Acme",
+                                        "lines": {a10: 100, b10: 100}}, buyer, filename="q.pdf",
+                                  content_type="application/pdf", content_b64="JVBERi0xLjQK")
+        assert good, msg
+        qid = q("SELECT MAX(id) m FROM pr_quotes WHERE pr_id=?", (p10,))[0]["m"]
+        for i in (a10, b10):
+            good, msg = svc.award_quote_line(p10, i, qid, buyer)
+            assert good, msg
+        sign(p10)
+        good, msg = svc.send_back(p10, rung(p10, C.PRICING_GATE_STAGE)["seq"], "fix A",
+                                  signer[stage_at(p10)], lines=[str(a10)])
+        assert good, msg
+        cl = client(buyer["username"])
+        cl.post("/procurement/pr/%d/quote/%d/edit" % (p10, qid),
+                data={"_csrf": "tok", "uprice_%d" % a10: "110", "uprice_%d" % b10: "120"})
+        fl = flashes(cl)
+        PART = ("Corrected prices were applied only to the lines this request was sent back "
+                "for; the other lines are locked.")
+        its = q("SELECT id, unit_price, quote_id FROM pr_items WHERE pr_id=? ORDER BY seq, id", (p10,))
+        ok("line A took the corrected price, locked B kept its price and award",
+           [(x["unit_price"], x["quote_id"]) for x in its][:2] == [(110, qid), (100, qid)], its)
+        ok("...and the flash says only the sent-back lines were applied", PART in fl, fl)
+        ok("...in Arabic and Turkish too", all(translate(PART, l) != PART for l in ("ar", "tr")))
+
+        print("\n--- (n) budget control: the sender's Table 4 rung survives -------")
+        real_bc = C.BUDGET_CONTROL
+        try:
+            C.BUDGET_CONTROL = True
+            svc.set_budget("SBT", 1000)
+            svc.dept_ladder = lambda *x, **kw: [s for s in real_ladder(*x, **kw)
+                                                if C.DOAM_LEVEL.get(s) != "L1"]
+            p11, _ = svc.create_pr({"title": "Toner", "department": "SBT", "currency": "EGP"},
+                                   [{"item": "Toner A", "unit": "Pcs", "qty": 10, "unit_price": 0},
+                                    {"item": "Toner B", "unit": "Pcs", "qty": 5, "unit_price": 0}],
+                                   reqr, submit=False, priced=False)
+            good, msg = svc.submit_pr(p11, reqr)
+            assert good, msg
+            a11, b11 = [r["id"] for r in q("SELECT id FROM pr_items WHERE pr_id=? ORDER BY seq, id",
+                                           (p11,))]
+            while stage_at(p11) != C.PRICING_GATE_STAGE:
+                sign(p11)
+            good, msg = svc.price_pr(p11, {a11: 100, b11: 100}, {"tax_rate": "0"}, buyer)
+            assert good, msg
+            top11 = q("SELECT stage, origin FROM pr_steps WHERE pr_id=? ORDER BY seq DESC LIMIT 1",
+                      (p11,))[0]
+            ok("over budget: the top rung is Table 4's", top11["origin"] == "unbudgeted", top11)
+            while stage_at(p11) != top11["stage"]:
+                sign(p11)
+            good, msg = svc.send_back(p11, rung(p11, C.PRICING_GATE_STAGE)["seq"], "fix price",
+                                      signer[top11["stage"]])
+            assert good, msg
+            good, msg = svc.price_pr(p11, {a11: 1, b11: 1}, {"tax_rate": "0"}, buyer,
+                                     vendors={a11: "Other Co", b11: "Other Co"})
+            ok("re-priced inside the budget", good and q(
+                "SELECT budget_state s FROM pr_requests WHERE id=?", (p11,))[0]["s"] != "over_budget", msg)
+            ok("...the sender's rung is still there, pending",
+               q("SELECT status FROM pr_steps WHERE pr_id=? AND origin='unbudgeted'", (p11,)) ==
+               [{"status": "pending"}], q("SELECT seq, stage, status, origin FROM pr_steps "
+                                          "WHERE pr_id=? ORDER BY seq", (p11,)))
+            sign(p11)
+            ok("Purchasing signs -> back to the sender, not approved",
+               stage_at(p11) == top11["stage"] and q("SELECT status FROM pr_requests WHERE id=?",
+                                                    (p11,))[0]["status"] == "pending", stage_at(p11))
+        finally:
+            C.BUDGET_CONTROL = real_bc
+            svc.dept_ladder = real_ladder
+
     print("\n%d/%d passed" % (sum(PASS), len(PASS)))
     print("RESULT: ALL GREEN" if all(PASS) else "RESULT: FAILURES ABOVE")
     return all(PASS)

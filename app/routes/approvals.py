@@ -969,6 +969,7 @@ def reverse_stock_issue(pr_id, line_id):
            "not_eligible": "Only the warehouse rung or a procurement admin can "
                            "reverse an issue.",
            "line_not_found": "That line is not on this request.",
+           "line_locked": _LINE_LOCKED,
            "not_found": "That request no longer exists."}.get(msg, msg),
           "success" if ok else "error")
     return redirect(url_for("approvals.detail", pr_id=pr_id))
@@ -2200,6 +2201,9 @@ def edit_quote(pr_id, quote_id):
         ok2, msg2 = svc.reaward_quote_lines(pr_id, quote_id, _u(), ip=_ip())
         if msg2 == "line_locked":
             _flash_not_applied(msg2)   # nothing moved, the award mark stays
+        elif msg2 == "line_locked_partial":
+            flash("Corrected prices were applied only to the lines this request was "
+                  "sent back for; the other lines are locked.", "warning")
         elif not ok2:
             if msg2 in _QUOTE_ERRORS:
                 flash(_QUOTE_ERRORS[msg2], "error")

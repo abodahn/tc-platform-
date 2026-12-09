@@ -165,6 +165,10 @@ MESSAGES = {
         "ar": "لم تُطبَّق أسعاره: أُرجع هذا الطلب لتعديل بنود محددة فقط، وهذه الأسعار تغيّر بندًا آخر.",
         "tr": "Fiyatları UYGULANMADI: bu talep yalnızca belirli kalemler için geri gönderildi ve bu fiyatlar başka bir kalemi değiştirirdi.",
     },
+    "Corrected prices were applied only to the lines this request was sent back for; the other lines are locked.": {
+        "ar": "طُبِّقت الأسعار المصحّحة على البنود التي أُرجع الطلب لأجلها فقط؛ أما البنود الأخرى فمقفلة.",
+        "tr": "Düzeltilmiş fiyatlar yalnızca talebin geri gönderildiği kalemlere uygulandı; diğer kalemler kilitli.",
+    },
     "This request was sent back for certain lines only, and this would change another line. Nothing was saved.": {
         "ar": "أُرجع هذا الطلب لتعديل بنود محددة فقط، وهذا الإجراء يغيّر بندًا آخر. لم يُحفظ شيء.",
         "tr": "Bu talep yalnızca belirli kalemler için geri gönderildi; bu işlem başka bir kalemi değiştirirdi. Hiçbir şey kaydedilmedi.",
