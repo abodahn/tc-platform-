@@ -173,6 +173,10 @@ MESSAGES = {
         "ar": "أُرجع هذا الطلب لتعديل بنود محددة فقط، وهذا الإجراء يغيّر بندًا آخر. لم يُحفظ شيء.",
         "tr": "Bu talep yalnızca belirli kalemler için geri gönderildi; bu işlem başka bir kalemi değiştirirdi. Hiçbir şey kaydedilmedi.",
     },
+    "This request was sent back to you for certain lines only. Tick only those lines to send it further back.": {
+        "ar": "أُرجع إليك هذا الطلب لتعديل بنود محددة فقط. اختر تلك البنود فقط لإرجاعه لمرحلة أسبق.",
+        "tr": "Bu talep size yalnızca belirli kalemler için geri gönderildi. Daha geriye göndermek için yalnızca o kalemleri işaretleyin.",
+    },
     "Say why it is going back. The rung receiving it needs to know what to look at.": {
         "ar": "اكتب سبب الإرجاع. المرحلة التي سيعود إليها تحتاج أن تعرف ما الذي تراجعه.",
         "tr": "Neden geri gönderildiğini yazın. Talebi alacak basamağın neye bakacağını bilmesi gerekir.",

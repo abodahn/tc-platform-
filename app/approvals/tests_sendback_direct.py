@@ -509,6 +509,33 @@ def run():
             C.BUDGET_CONTROL = real_bc
             svc.dept_ladder = real_ladder
 
+        print("--- (o) sent back again by the rung it went to: the first lock stays")
+        po, (ao, bo) = new_pr()
+        while stage_at(po) != C.PRICING_GATE_STAGE:
+            sign(po)
+        good, msg = svc.price_pr(po, {ao: 100, bo: 100}, {"tax_rate": "0"}, buyer)
+        assert good, msg
+        sign(po)
+        sender_o = stage_at(po)
+        pseq = rung(po, C.PRICING_GATE_STAGE)["seq"]
+        good, msg = svc.send_back(po, pseq, "fix A", signer[sender_o], lines=[str(ao)])
+        assert good, msg
+        first = scope(po)
+        good, msg = svc.send_back(po, 1, "recheck B", buyer, lines=[str(bo)])
+        ok("Purchasing cannot send it further back for a locked line",
+           (good, msg) == (False, "line_locked") and scope(po) == first, (good, msg))
+        good, msg = svc.send_back(po, 1, "recheck all", buyer)
+        ok("...nor for the whole request", (good, msg) == (False, "line_locked"), (good, msg))
+        good, msg = svc.send_back(po, 1, "recheck A", buyer, lines=[str(ao)])
+        ok("...but may for the line it was sent back for, keeping the first scope",
+           good and stage_at(po) == "warehouse" and scope(po) == first, (good, msg))
+        ok("...B is still locked", svc.price_pr(po, {bo: 50}, {"tax_rate": "0"}, buyer)
+           == (False, "line_locked"))
+        while stage_at(po) != sender_o:
+            sign(po)
+        ok("...and it still ends at the first sender, with no seq twice",
+           stage_at(po) == sender_o and no_seq_twice(po), stage_at(po))
+
     print("\n%d/%d passed" % (sum(PASS), len(PASS)))
     print("RESULT: ALL GREEN" if all(PASS) else "RESULT: FAILURES ABOVE")
     return all(PASS)

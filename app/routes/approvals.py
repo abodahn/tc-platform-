@@ -3381,6 +3381,8 @@ def send_back(pr_id):
                 "no_such_rung": "That rung is not on this request's ladder.",
                 "forbidden": "Only somebody who could sign the live rung can send it back.",
                 "bad_target": "Choose a rung to send it back to.",
+                "line_locked": "This request was sent back to you for certain lines only. "
+                               "Tick only those lines to send it further back.",
                 }.get(msg, "Could not send it back (%s)." % msg),
           "success" if ok else "error")
     return redirect(url_for("approvals.detail", pr_id=pr_id))

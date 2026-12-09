@@ -3778,6 +3778,13 @@ def send_back(pr_id, to_seq, reason, user, ip=None, lines=None):
             (pr_id, to_seq)).fetchone()
         if not target:
             return False, "no_such_rung"
+        # Sent back again by the rung it was sent back TO (e.g. Purchasing -> Warehouse):
+        # the first sender's lock and "was" figures stay; only its own lines may go on.
+        prev = _sb_scope_db(conn, pr)
+        nested = bool(prev) and here != prev["seq"]
+        if nested and prev.get("lines") and (
+                not lines or not {str(x).strip() for x in lines} <= set(prev["lines"])):
+            return False, "line_locked"
 
         reopened = conn.execute(
             "SELECT id, seq, stage, approver_user FROM pr_steps WHERE pr_id=? AND seq IN (?,?) "
@@ -3799,7 +3806,7 @@ def send_back(pr_id, to_seq, reason, user, ip=None, lines=None):
                                                  (pr_id,)).fetchall()
                            if str(r["id"]) in want}}
         conn.execute("UPDATE pr_requests SET current_seq=?, sendback_scope=? WHERE id=?",
-                     (to_seq, json.dumps(scope), pr_id))
+                     (to_seq, pr["sendback_scope"] if nested else json.dumps(scope), pr_id))
         # the overdue clock restarts: it has only just landed back on this desk
         conn.execute("UPDATE pr_steps SET activated_at=? WHERE pr_id=? AND seq=?",
                      (_now(), pr_id, to_seq))
