@@ -32,8 +32,9 @@
     <div class="eyebrow" data-i18n="admin.eyebrow">Administration</div>
     <h1 data-i18n="admin.title">Admin Center</h1>
   </div>
-  {% if sees_audit %}  <a data-file-download class="btn btn-primary" href="{{ url_for('backup.download') }}"
-     data-i18n="admin.backup_btn">Download a backup</a>{% endif %}
+  {% if sees_audit %}<span class="flex gap wrap"><a class="btn btn-ghost" href="{{ url_for('admin.errors') }}" data-i18n="err.admin.title">Error codes</a>
+  <a data-file-download class="btn btn-primary" href="{{ url_for('backup.download') }}"
+     data-i18n="admin.backup_btn">Download a backup</a></span>{% endif %}
 </div>
 
 {% if sees_audit %}

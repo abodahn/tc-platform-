@@ -649,3 +649,72 @@ def garamento_reset():
     log_audit(current_user()["username"], "garamento_topic_reset", "", request.remote_addr or "")
     flash("Restored the default guidance topics.", "success")
     return redirect(url_for("admin.garamento"))
+
+
+# ==========================================================================
+# Error codes (owner, 2026-12-10): every 500 is kept under a code the person
+# reads off the error page; this lists them with the cause and the fix.
+# ==========================================================================
+def _super_admin_only():
+    if (current_user() or {}).get("role") != "super_admin":
+        abort(404)      # tracebacks carry request data: the super admin's alone
+
+
+@bp.route("/errors")
+@permission_required("access_admin")
+def errors():
+    _super_admin_only()
+    from app.services import errlog
+    rows = errlog.summary()
+    want = (request.args.get("code") or "").strip().upper()
+    return render_template("admin_errors.html", active="admin", rows=rows, want=want,
+                           statuses=errlog.STATUSES)
+
+
+@bp.route("/errors/<code>", methods=["POST"])
+@permission_required("access_admin")
+def error_fix(code):
+    _super_admin_only()
+    from app.services import errlog
+    f = request.form
+    errlog.save_fix(code.strip().upper()[:12], f.get("status", "open"),
+                    f.get("cause", "").strip(), f.get("fix", "").strip(),
+                    (current_user() or {}).get("username") or "")
+    flash("Saved.", "success")
+    return redirect(url_for("admin.errors", code=code) + "#" + code)
+
+
+@bp.route("/errors.xlsx")
+@permission_required("access_admin")
+def errors_xlsx():
+    """The problems sheet: one row per code, with its cause and how it was fixed."""
+    _super_admin_only()
+    import io
+    import openpyxl
+    from openpyxl.styles import Font, Alignment
+    from openpyxl.utils import get_column_letter
+    from app.services import errlog
+    from app.services.file_view import file_response
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Error codes"
+    ws.append(["Code", "Status", "What happened", "Cause", "How it is solved", "Times",
+               "First seen (CLT)", "Last seen (CLT)", "Page", "Users", "Where in the code"])
+    for r in errlog.summary():
+        ws.append([r["code"], r["status"], "%s: %s" % (r["exc_type"], r["message"]),
+                   r["cause"], r["fix"], r["n"], local(r["first_at"]), local(r["last_at"]),
+                   "%s %s" % (r["method"] or "", r["path"] or ""), r["users"], r["where_at"]])
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    ws.freeze_panes = "B2"
+    for i, col in enumerate(ws.iter_cols(), start=1):
+        longest = max(len(str(c.value or "")) for c in col)
+        ws.column_dimensions[get_column_letter(i)].width = min(max(longest + 2, 10), 60)
+        for c in col[1:]:
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+    ws.auto_filter.ref = ws.dimensions
+    buf = io.BytesIO()
+    wb.save(buf)
+    return file_response(buf.getvalue(),
+                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                         "error_codes.xlsx")

@@ -14,6 +14,8 @@
     <div class="brand-logo" style="margin:0 auto 20px;width:54px;height:54px"><img src="{{ url_for('static', filename=brand_logo) }}" alt="T&amp;C"></div>
     <h1 style="font-size:48px;margin:0;color:var(--tc-red)">{{ code }}</h1>
     <p class="muted">{{ message }}</p>
+    {% if err_code %}<p style="margin:10px 0 0;font-size:15px"><span data-i18n="err.code">Error code</span>: <b dir="ltr" style="font-family:ui-monospace,monospace;letter-spacing:.04em;user-select:all">{{ err_code }}</b></p>
+    <p class="muted" style="font-size:12.5px;margin-top:4px" data-i18n="err.code_hint">Send this code to IT so they can find exactly what happened.</p>{% endif %}
     {#- Back: the previous app page when there is one, else this page's parent (navback.js). #}
     {% set _nb_parent = navback_target(nav) %}
     <div class="err-actions mt-4">

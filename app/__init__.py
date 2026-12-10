@@ -456,13 +456,23 @@ def create_app():
         from werkzeug.exceptions import HTTPException
         if isinstance(e, HTTPException):
             return e
+        err_code = ""
         try:
-            from flask import request
+            from flask import request, g
+            from app.services import errlog
+            err_code = errlog.record(e, request.method, getattr(request, "path", ""),
+                                     ((getattr(g, "user", None) or {}).get("username") or ""))
+        except Exception:  # noqa: BLE001
+            app.logger.exception("error while recording 500")
+        try:
             from app.services.alerts import report_error
-            report_error(e, getattr(request, "path", ""))
+            report_error(e, ("%s [%s]" % (getattr(request, "path", ""), err_code)).strip())
         except Exception:  # noqa: BLE001
             app.logger.exception("error while reporting 500")
-        return render_template("error.html", code=500,
-                               message="Something went wrong. The team has been notified."), 500
+        try:
+            return render_template("error.html", code=500, err_code=err_code,
+                                   message="Something went wrong. The team has been notified."), 500
+        except Exception:  # noqa: BLE001 — the page itself failed: still give the code
+            return ("Something went wrong. Error code: %s" % err_code), 500
 
     return app

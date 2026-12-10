@@ -1373,6 +1373,12 @@ def init_db():
             _push_schema(conn)
         except Exception:
             conn.rollback()
+        # Error log — every 500 keeps a code the user can read off the screen
+        try:
+            from app.services.errlog import ensure_schema as _err_schema
+            _err_schema(conn)
+        except Exception:
+            conn.rollback()
         # In-app calls — call_rooms, call_members, call_signals
         try:
             from app.calls.schema import ensure_schema as _calls_schema
