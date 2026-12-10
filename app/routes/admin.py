@@ -665,10 +665,26 @@ def _super_admin_only():
 def errors():
     _super_admin_only()
     from app.services import errlog
-    rows = errlog.summary()
+    import traceback
     want = (request.args.get("code") or "").strip().upper()
-    return render_template("admin_errors.html", active="admin", rows=rows, want=want,
-                           statuses=errlog.STATUSES)
+    try:
+        rows = errlog.summary()
+        return render_template("admin_errors.html", active="admin", rows=rows, want=want,
+                               statuses=errlog.STATUSES)
+    except Exception:  # noqa: BLE001 - this page must still show what broke
+        from markupsafe import escape
+        try:
+            conn = get_db()
+            conn.rollback()
+            raw = [dict(r) for r in conn.execute(
+                "SELECT id, code, created_at, path, username, traceback FROM app_errors "
+                "ORDER BY id DESC LIMIT 20").fetchall()]
+        except Exception:  # noqa: BLE001
+            raw = []
+        return ("<pre dir='ltr' style='white-space:pre-wrap'>%s\n\n%s</pre>" % (
+            escape(traceback.format_exc()),
+            escape("\n\n".join("%(code)s  %(created_at)s  %(username)s  %(path)s\n%(traceback)s" % r
+                               for r in raw)))), 500
 
 
 @bp.route("/errors/<code>", methods=["POST"])
