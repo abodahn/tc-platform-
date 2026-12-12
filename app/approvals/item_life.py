@@ -69,8 +69,10 @@ def history(conn, key, *, me=None, exclude_pr_id=None):
         names = [t for t, sg in texts if sg[1] == q[1] and fz.same_sig(q, sg, known)][:300]
     by_text = (" OR i.item IN (%s) OR i.description IN (%s)" % (_ph(names), _ph(names))) if names else ""
     # the old exact-text match stays, so a cache a few minutes behind never loses one
-    like = "%".join(text.split()) if text else None
-    by_text += " OR LOWER(TRIM(i.item)) LIKE ? OR LOWER(TRIM(i.description)) LIKE ?"
+    like = "%".join(w.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+                    for w in text.split()) if text else None      # typed ! % _ stay literal
+    by_text += (" OR LOWER(TRIM(i.item)) LIKE ? ESCAPE '!'"
+                " OR LOWER(TRIM(i.description)) LIKE ? ESCAPE '!'")
     rows = conn.execute(
         "SELECT i.id AS line_id, i.pr_id, i.item, i.description, i.unit, i.qty, i.issued_qty, "
         "i.received_qty, i.vendor AS line_vendor, i.unit_price, i.net_price, i.item_id, "

@@ -89,17 +89,25 @@ def sig(s):
     return frozenset(t for t in tk if not _is_size(t)), tuple(t for t in tk if _is_size(t)), tuple(tk)
 
 
-def _rotations(seq):
-    return [seq[i:] + seq[:i] for i in range(len(seq))] or [seq]
+def _shape(sig_):
+    """How a sized text may be re-ordered: a single size at either end belongs to
+    the whole item, so it may sit at the other end ("A4 paper" / "paper A4");
+    anything else keeps its exact order, because a size in the middle, or two
+    sizes, belong to particular words ("cotton 60% polyester 40%")."""
+    words, sizes, seq = sig_
+    if len(sizes) == 1 and (seq[0] == sizes[0] or seq[-1] == sizes[0]):
+        return "end", sizes[0], tuple(t for t in seq if t != sizes[0])
+    return "seq", None, seq
 
 
 def key(s):
     """Exact spelling key: equal keys are the same text written differently
     (the same rule as same(), without the typing slips)."""
-    words, sizes, seq = sig(s)
-    if not sizes:
-        return "w:" + " ".join(sorted(words))
-    return "s:" + min(" ".join(r) for r in _rotations(seq))
+    sg = sig(s)
+    if not sg[1]:
+        return "w:" + " ".join(sorted(sg[0]))
+    kind, size, rest = _shape(sg)
+    return kind + ":" + (size or "") + "|" + " ".join(rest)
 
 
 _VOWELS = "aeiouاوي"
@@ -160,18 +168,16 @@ def _tok_eq(a, b, known):
 
 
 def same_sig(sa, sb, known=()):
-    """Without sizes the words may come in any order. With sizes, one text must
-    be the other read from another word ("A4 paper" / "paper A4", "10mm
-    needle" / "needle 10 mm"): a size never changes the word it belongs to, so
-    "cotton 60/40 polyester" is not "polyester 60/40 cotton"."""
+    """Without sizes the words may come in any order. With sizes see _shape()."""
     (wa, na, qa), (wb, nb, qb) = sa, sb
     if na != nb or not qa or not qb:
         return False
     if not na:
         return _set_eq(wa, wb, known)
-    if len(qa) != len(qb):
+    (ka, za, ra), (kb, zb, rb) = _shape(sa), _shape(sb)
+    if ka != kb or za != zb or len(ra) != len(rb):
         return False
-    return any(all(_tok_eq(x, y, known) for x, y in zip(qa, r)) for r in _rotations(qb))
+    return all(_tok_eq(x, y, known) for x, y in zip(ra, rb))
 
 
 def same(a, b, known=()):
@@ -214,29 +220,37 @@ def _in_order(qt, tt):
 def fits(q, text):
     """A type-ahead suggestion that keeps every size with its label: hits(),
     and when the query holds a size that is not at one end (or 2+ sizes) the
-    query's words must come in the text's order, read from any word."""
+    query's words must come in the text's own order."""
     qt = tokens(q)
     if not hits(q, text, qt):
         return False
     pos = [i for i, t in enumerate(qt) if _is_size(t)]
     if not pos or (len(pos) == 1 and pos[0] in (0, len(qt) - 1)):
         return True
-    tt = tokens(text)
-    return any(_in_order(qt, r) for r in _rotations(tt))
+    return _in_order(qt, tokens(text))
 
 
 def hits(q, text, qt=None):
-    """Type-ahead score of `text` for query `q` (0 = no): every query word
-    must be, start, or nearly be a word of the text."""
+    """Type-ahead score of `text` for query `q` (0 = no): every query word must
+    be, start, or nearly be its OWN word of the text (so the "s" of "polo shirt
+    s" cannot be answered by "shirt")."""
     qt = qt if qt is not None else tokens(q)
     tt = tokens(text)
     if not qt or not tt:
         return 0
-    score = 0
-    for i, w in enumerate(qt):
-        best = max(_word_score(w, t, i == len(qt) - 1) for t in tt)
+    used, score = set(), 0
+    # exact words first, so a short query word does not take a word another needs
+    for i in sorted(range(len(qt)), key=lambda i: -len(qt[i])):
+        last = i == len(qt) - 1
+        best, at = 0, None
+        for j, t in enumerate(tt):
+            if j not in used:
+                s = _word_score(qt[i], t, last)
+                if s > best:
+                    best, at = s, j
         if not best:
             return 0
+        used.add(at)
         score += best
     return score
 
@@ -358,7 +372,10 @@ if __name__ == "__main__":          # self-check: python -m app.approvals.fuzzy
           ("Fabric 60% cotton 40% polyester", "fabric 60% polyester 40% cotton"),
           ("bolt M8 nut M10", "nut M8 bolt M10"), ("Gloves size 10 pack 100", "Gloves pack 10 size 100"),
           ("pvc pipe 1 1/2 inch", "pvc pipe 1/2 inch"), ("Fabric cotton 60/40 polyester", "fabric polyester 60/40 cotton"),
-          ("cotton 60 40 polyester", "polyester 60 40 cotton"), ("Fabric cotton 65% 35% polyester", "Fabric polyester 65% 35% cotton")]
+          ("cotton 60 40 polyester", "polyester 60 40 cotton"), ("Fabric cotton 65% 35% polyester", "Fabric polyester 65% 35% cotton"),
+          ("Cotton 60% Polyester 40%", "60% Polyester 40% Cotton"), ("Bolt M8 Nut M10", "M8 Nut M10 Bolt"),
+          ("cotton 60/40 polyester", "polyester cotton 60/40"), ("cotton 60/40 polyester", "60/40 polyester cotton"),
+          ("60% Cotton 40% Polyester", "Cotton 40% Polyester 60%")]
     for a, b in yes:
         assert same(a, b), (a, b)
     for a, b in no:
@@ -367,6 +384,10 @@ if __name__ == "__main__":          # self-check: python -m app.approvals.fuzzy
     assert hits("scis", "Scissors 8 inch") and hits("sciso", "Scissors") and not hits("polo shirt l", "Polo Shirt 2XL")
     assert not fits("gloves size 10 pack 100", "Gloves pack 10 size 100") and fits("gloves size 10 pack 100", "Gloves size 10 pack 100")
     assert not fits("cotton 60% polyester 40%", "Fabric Cotton 40% Polyester 60%") and fits("a4 paper", "Copy Paper A4")
+    assert not fits("60% cotton 40% polyester", "Fabric Cotton 40% Polyester 60%")
+    assert not fits("cotton 60% polyester 40%", "Fabric 40% Cotton 60% Polyester")
+    assert not fits("polo shirt s", "Polo Shirt XL") and fits("polo shirt s", "Polo Shirt S")
+    assert not fits("socks s", "Socks XL") and fits("scis", "Scissors 8 inch")
     for a, b in yes + no:
         if sig(a)[2] and sig(b)[2]:
             assert (key(a) == key(b)) <= same(a, b), (a, b)      # equal keys never join different items
