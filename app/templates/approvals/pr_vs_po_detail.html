@@ -11,6 +11,14 @@
   .prpo-jr b { display: block; font-size: 13px; }
   .prpo-jr span { font-size: 12px; color: var(--muted); }
   .prpo-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  /* the life cycle is a long list (often 10+ steps): always a vertical timeline,
+     never procurement.css's desktop row of columns, which crushes it */
+  @media (min-width:1024px){
+    .trk-steps.prpo-tl{grid-auto-flow:row;grid-auto-columns:auto;gap:0}
+    .prpo-tl .trk-step{flex-direction:row;gap:10px;padding-block-end:14px}
+    .prpo-tl .trk-step:last-child{padding-block-end:0}
+    .prpo-tl .trk-step:not(:last-child)::after{top:24px;bottom:2px;inset-inline-start:11px;inset-inline-end:auto;width:2px;height:auto}
+  }
 </style>
 {% endblock %}
 {% block title %}{{ page_title }}{% endblock %}
@@ -56,12 +64,12 @@
   </div>
 </div>
 
-<div class="grid cols-2 mt-4">
+<div class="grid mt-4" style="gap:16px">
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="proc.prpo.timeline">Life cycle</h3><span class="muted">{{ r.timeline|length }}</span></div>
   <div class="panel-pad">
     {% if r.timeline %}
-    <ol class="trk-steps">
+    <ol class="trk-steps prpo-tl">
     {% for e in r.timeline %}
       {% set akey = 'proc.audit.' ~ e.key %}
       <li class="trk-step is-done">
