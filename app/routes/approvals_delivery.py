@@ -192,8 +192,12 @@ def deliveries_xlsx():
 def deliveries():
     late_only, rows, n_late = _delivery_rows()
     from app.approvals.guide import t
-    return render_template("approvals/deliveries.html", active="proc_deliveries",
+    buyer = user_can("proc_purchasing")
+    # the store reaches this page from its own "Receiving" entry; light that one
+    return render_template("approvals/deliveries.html",
+                           active="proc_deliveries" if buyer or not user_can("proc_receive") else "wh_receiving",
                            rows=rows, late_only=late_only, n_late=n_late,
+                           can_receive=buyer or user_can("proc_receive"),   # the request page's rule
                            page_title=t((_u() or {}).get("lang_pref") or "en",
                                         "proc.delivery.list_title"))
 

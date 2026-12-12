@@ -3194,6 +3194,7 @@
   "proc.delivery.email_cancel": "Email the cancellation to the supplier",
   "proc.delivery.cancel_btn": "Cancel order",
   "proc.delivery.late_nav": "Late deliveries",
+  "proc.delivery.recv_nav": "Receiving",
   "proc.delivery.list_title": "Open orders & late deliveries",
   "proc.delivery.list_sub": "Every purchase order still waiting for goods, the most overdue first, with the date the supplier promised.",
   "proc.delivery.all_open": "All open orders",

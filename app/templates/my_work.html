@@ -94,7 +94,7 @@
   <div class="panel">
     <div class="panel-head">
       <h3 data-i18n="mywork.recv_queue">Orders awaiting delivery</h3>
-      <span class="badge-count">{{ recv_queue|length }}</span>
+      <span class="badge-count">{{ recv_total or recv_queue|length }}</span>
     </div>
     <div class="panel-pad">
       {% for pr in recv_queue %}
@@ -113,7 +113,7 @@
         <span class="tag" data-i18n="otw.nav">On the way</span>
       </a>
       {% endif %}
-      <a href="{{ url_for('approvals.listing') }}" data-i18n="mywork.view_all">View all</a>
+      <a href="{{ url_for('approvals.deliveries') }}" data-i18n="mywork.view_all">View all</a>
     </div>
   </div>
   {% endif %}

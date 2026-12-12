@@ -87,6 +87,7 @@
             {% if r.days_late %}<span class="badge b-rejected nw"><span data-i18n="proc.delivery.overdue">Overdue</span> {{ r.days_late }} <span data-i18n="proc.delivery.days">days</span></span>
             {% elif r.days_left is not none %}<span class="badge b-pending nw"><span data-i18n="proc.delivery.due_in">Due in</span> {{ r.days_left }} <span data-i18n="proc.delivery.days">days</span></span>
             {% else %}<span class="muted" data-i18n="proc.delivery.no_date_short">No date</span>{% endif %}
+            {% if can_receive %}<div style="margin-top:6px"><a class="btn btn-sm btn-primary" href="{{ url_for('approvals.detail', pr_id=r.pr_id) }}#prReceive" data-i18n="otw.receive">Receive</a></div>{% endif %}
           </td>
         </tr>
       {% endfor %}

@@ -1321,6 +1321,10 @@ def search():
                 results.append({"type": "module", "name": _gt(lg, "nav.proc_guide"),
                                 "sub": _gt(lg, "nav.proc_home"),
                                 "url": url_for("approvals.guide")})
+            if (user_has_permission(user, "proc_receive")
+                    and fuzzy(" ".join(_gt(x, "proc.delivery.recv_nav") for x in ("en", "ar", "tr")))):
+                results.append({"type": "module", "name": _gt(lg, "proc.delivery.recv_nav"),
+                                "sub": _gt(lg, "nav.warehouse"), "url": url_for("approvals.deliveries")})
             # The savings tracker: the same gate as its route (management, full money view).
             if (user_has_permission(user, ("proc_pay", "proc_admin"))
                     and fuzzy(" ".join(_gt(x, k) for x in ("en", "ar", "tr")
@@ -1600,7 +1604,7 @@ def my_work():
             try:
                 from app.approvals.delivery import recv_queue
                 _all = recv_queue(conn, limit=None)               # overdue first
-                data["recv_queue"] = _all[:10]
+                data["recv_queue"], data["recv_total"] = _all[:10], len(_all)
                 # "N orders on the way, M late" -> the On the way dashboard
                 data["otw"] = {"n": sum(r["status"] == "in_transit" for r in _all),
                                "late": sum(r["status"] == "in_transit" and r["days_late"] > 0 for r in _all)}
