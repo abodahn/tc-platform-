@@ -53,9 +53,15 @@ _JOIN = [
 _TOK = re.compile(r"(?:[.,](?=\d))?[^\W_]*\d(?:[^\W_]|[.,/+](?=\d))*|[^\W\d_]+")
 
 
+_FRAC = {"½": "1/2", "¼": "1/4", "¾": "3/4", "⅓": "1/3", "⅔": "2/3", "⅛": "1/8", "⅜": "3/8",
+         "⅝": "5/8", "⅞": "7/8"}
+_FRAC_RX = re.compile(r"(\d)?\s*([%s])" % "".join(_FRAC))                 # 1½ -> 1+1/2, ½ -> 1/2
+
+
 def fold(s):
     """Normalised text: tokens joined by single spaces, sizes kept whole."""
-    s = unicodedata.normalize("NFKD", str(s or "").lower().translate(_MAP))
+    s = _FRAC_RX.sub(lambda m: (m.group(1) + "+" if m.group(1) else " ") + _FRAC[m.group(2)], str(s or ""))
+    s = unicodedata.normalize("NFKD", s.lower().translate(_MAP)).replace("\u2044", "/")
     s = "".join(c for c in s if not unicodedata.combining(c))
     for rx, rep in _JOIN:
         s = rx.sub(rep, s)
@@ -105,7 +111,10 @@ def _shape(sig_):
 def key(s):
     """Exact spelling key: equal keys are the same text written differently
     (the same rule as same(), without the typing slips)."""
-    kind, size, rest = _shape(sig(s))
+    sg = sig(s)
+    if not sg[2]:
+        return ""                     # no letters or digits: no key (callers fall back to plain text)
+    kind, size, rest = _shape(sg)
     return kind + ":" + (size or "") + "|" + " ".join(rest)
 
 
@@ -373,7 +382,7 @@ if __name__ == "__main__":          # self-check: python -m app.approvals.fuzzy
            ("Blouses", "blouse"), ("fuses 10A", "fuse 10 a"), ("phone cases", "phone case"), ("hoses", "hose"),
            ("glasses", "glass"), ("brushes", "brush"), ("drill ٥٫٥ mm", "drill 5.5mm"), ("---", "---"),
            ("Taping machine", "tapping machine"),          # neither is a catalogue word here
-           ("pipe 1-1/2 inch", "Pipe 1 1/2 inch")]
+           ("pipe 1-1/2 inch", "Pipe 1 1/2 inch"), ("pipe ½ inch", "pipe 1/2 inch"), ("pipe 1½ inch", "pipe 1 1/2 inch")]
     no = [("A4 paper", "A3 paper"), ("10mm needle", "12mm needle"), ("needle", "needle holder"),
           ("bolt M8", "belt M8"), ("carton 60x40x40", "carton 60x60x40"), ("carton 40x40", "carton 40x40x40"),
           ("pipe 1 1/2 inch", "pipe 1/2 inch"), ("needle 0.5mm", "needle 5.0mm"), ("bolt M8x20", "bolt M20x8"),
@@ -390,7 +399,8 @@ if __name__ == "__main__":          # self-check: python -m app.approvals.fuzzy
           ("Cotton 60% Polyester 40%", "60% Polyester 40% Cotton"), ("Bolt M8 Nut M10", "M8 Nut M10 Bolt"),
           ("cotton 60/40 polyester", "polyester cotton 60/40"), ("cotton 60/40 polyester", "60/40 polyester cotton"),
           ("60% Cotton 40% Polyester", "Cotton 40% Polyester 60%"), ("Label printer", "Printer labels"),
-          ("Woven label black on white", "Woven label white on black"), ("Oil pump", "Pump oil")]
+          ("Woven label black on white", "Woven label white on black"), ("Oil pump", "Pump oil"),
+          ("pipe ½ inch", "pipe 1-2 inch"), ("pipe 1½ inch", "pipe 11-2 inch"), ("valve ¾ inch", "valve 3-4 inch")]
     for a, b in yes:
         assert same(a, b), (a, b)
     for a, b in no:
@@ -403,6 +413,8 @@ if __name__ == "__main__":          # self-check: python -m app.approvals.fuzzy
     assert not fits("cotton 60% polyester 40%", "Fabric 40% Cotton 60% Polyester")
     assert not fits("polo shirt s", "Polo Shirt XL") and fits("polo shirt s", "Polo Shirt S")
     assert not fits("socks s", "Socks XL") and fits("scis", "Scissors 8 inch")
+    assert not fits("pipe 11", "Pipe 1½ inch") and not fits("valve 3-4", "Ball Valve ¾ inch")
+    assert key("-") == key("...") == key(None) == ""
     assert not fits("nut m8", "Bolt M8 Nut M10") and not fits("cotton 40%", "Fabric Cotton 60% Polyester 40%")
     assert not fits("35% pes", "Yarn 65% PES 35% COT") and not fits("60% cotton", "Fabric 40% cotton 60% polyester")
     assert not fits("gloves size 10", "Gloves pack 10 size 100") and fits("nut m10", "Bolt M8 Nut M10")

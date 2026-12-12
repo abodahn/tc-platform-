@@ -82,6 +82,10 @@ def run():
                     "Gloves size 10 pack 100", "Gloves pack 10 size 100"):
             svc.create_pr({"title": "fz", "department": "Sewing", "currency": "EGP"},
                           [{"item": txt, "qty": 1, "unit_price": 1}], me, submit=True, priced=True)
+        for item, desc in (("-", "Thread 40/2 white"), ("...", "Gloves size 10")):
+            svc.create_pr({"title": "fz", "department": "Sewing", "currency": "EGP"},
+                          [{"item": item, "description": desc, "qty": 1, "unit_price": 1}], me,
+                          submit=True, priced=True)
         conn = get_db()
         try:
             h = IL.history(conn, "SCISSORS 8 inch", me="fz_ann")
@@ -96,7 +100,9 @@ def run():
             ok("history: backslash / percent typed safely", IL.history(conn, "pipe 1\\", me="fz_ann")["rows"] == []
                and IL.history(conn, "100% cotton_", me="fz_ann")["rows"] == [])
             mine = IL.my_items(conn, "fz_ann")
-            ok("request again: spellings grouped", sorted(m["n"] for m in mine) == [1, 1, 1, 1, 1, 1, 1, 2, 2], mine)
+            ok("request again: symbol-only items keep their descriptions apart",
+               len([m for m in mine if m["item"] in ("-", "...")]) == 2, mine)
+            ok("request again: spellings grouped", sorted(m["n"] for m in mine) == [1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2], mine)
             ok("request again: no internal keys leak", all("_sig" not in m for m in mine), mine)
         finally:
             conn.close()

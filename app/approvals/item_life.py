@@ -185,9 +185,10 @@ def my_items(conn, username, limit=12):
             "FROM pr_items i JOIN pr_requests p ON p.id=i.pr_id WHERE p.is_active=1 "
             "AND LOWER(p.requester)=LOWER(?) AND p.created_at>=? AND p.status<>'draft' "
             "ORDER BY p.created_at DESC, i.id DESC LIMIT 1000", (username or "", since)).fetchall():
-        text = r["item"] or r["description"]
+        # the item text, or the description when the item is only symbols ("-", "...")
+        text = r["item"] if fz.key(r["item"]) else (r["description"] or r["item"])
         k = ("id", r["item_id"]) if r["item_id"] else ("t", fz.key(text))
-        if k[1] == "w:":                      # no letters or digits: plain text key
+        if not k[1]:                          # no letters or digits anywhere: plain text key
             k = ("n", _norm(text))
         if not k[1]:
             continue
