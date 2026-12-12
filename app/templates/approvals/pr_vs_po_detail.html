@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "approvals/_otw_macros.html" import dur %}
 {% block content_class %}proc{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/table-views.css') }}">
 <style>
   .prpo-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .prpo-jr { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
