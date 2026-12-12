@@ -3688,16 +3688,22 @@ def _sb_tell_kept(conn, pr, sc, kept, old, new):
     """A change made during a send-back leaves the kept signatures standing
     (owner, 2026-12-09); their signers are told what moved instead."""
     users = {s["approver_user"] for s in kept if s["approver_user"]}
-    if users:
-        notify_users(conn, users, "info",
-                     "Changed while sent back: %s" % (pr["pr_no"] or "a request"),
-                     "%s changed while it was sent back%s. Your approval stands; it "
-                     "goes straight back to %s." % (
-                         pr["pr_no"] or "This request",
-                         " (total %s -> %s)" % (f"{old:,.2f}", f"{new:,.2f}")
-                         if abs(old - new) > 0.005 else "",
-                         stage_label(sc["from_stage"])),
-                     link=_pr_link(pr["id"]))
+    total = (" (total %s -> %s)" % (f"{old:,.2f}", f"{new:,.2f}")
+             if abs(old - new) > 0.005 else "")
+    seen = set()
+    if users and total:  # the figures only to signers with a money view (no warehouse)
+        steps = conn.execute("SELECT * FROM pr_steps WHERE pr_id=?", (pr["id"],)).fetchall()
+        seen = {u for u in users if money_view(conn.execute(
+            "SELECT * FROM users WHERE username=?", (u,)).fetchone(), pr, steps)}
+    for group, extra in ((seen, total), (users - seen, "")):
+        if group:
+            notify_users(conn, group, "info",
+                         "Changed while sent back: %s" % (pr["pr_no"] or "a request"),
+                         "%s changed while it was sent back%s. Your approval stands; it "
+                         "goes straight back to %s." % (
+                             pr["pr_no"] or "This request", extra,
+                             stage_label(sc["from_stage"])),
+                         link=_pr_link(pr["id"]))
 
 
 def sendback_view(pr, items, steps, show_money):

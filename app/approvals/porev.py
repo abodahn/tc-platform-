@@ -375,11 +375,20 @@ def propose_revision(pr_id, po_id, posted_lines, delivery_date, reason, user,
                       + " -> ".join(C.stage_label(s) for s in stages) + f": {reason}", ip)
             first = conn.execute("SELECT * FROM pr_po_rev_steps WHERE rev_id=? AND seq=1",
                                  (rev_id,)).fetchone()
-            svc.notify_users(conn, _signers(conn, pr, first, {uname}), "warning",
+            signers = _signers(conn, pr, first, {uname})
+            # warehouse roles (NO_PRICE_ROLES, e.g. as a delegate) get the notice without the value
+            blind = {u for u in signers if (conn.execute(
+                "SELECT role FROM users WHERE username=?", (u,)).fetchone() or {"role": ""})["role"]
+                in C.NO_PRICE_ROLES}
+            svc.notify_users(conn, signers - blind, "warning",
                              "PO revision to sign",
                              f"{po['po_no']} (ref {pr['pr_no']}) Rev {rev_no} raises the order "
                              f"to {new_grand:,.2f} {cur}: {reason}", link=_rev_link(pr_id),
                              personal=True)
+            svc.notify_users(conn, blind, "warning", "PO revision to sign",
+                             f"{po['po_no']} (ref {pr['pr_no']}) Rev {rev_no} needs your "
+                             f"{C.stage_label(first['stage'])} approval: {reason}",
+                             link=_rev_link(pr_id), personal=True)
             conn.commit()
             return True, "pending"
         conn.execute(

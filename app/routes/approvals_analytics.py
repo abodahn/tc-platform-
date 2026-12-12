@@ -372,10 +372,11 @@ def analytics_data(key, fmt):
         money = {1} if full else ()
         heads = ([T("proc.analytics.col.supplier")] + ([T("proc.analytics.col.spend")] if full else [])
                  + [T("proc.analytics.col.pos"), T("proc.analytics.col.lead"), T("proc.analytics.col.ontime") + " %",
-                    T("proc.analytics.col.overdue"), T("proc.analytics.col.reject") + " %",
-                    T("proc.analytics.col.price_var") + " %"])
+                    T("proc.analytics.col.overdue"), T("proc.analytics.col.reject") + " %"]
+                 + ([T("proc.analytics.col.price_var") + " %"] if full else []))
         body = [[r["supplier"]] + ([r["spend"]] if full else [])
-                + [r["pos"], r["lead"], r["ontime"], r["overdue"], r["reject"], r["price_var"]] for r in rows]
+                + [r["pos"], r["lead"], r["ontime"], r["overdue"], r["reject"]]
+                + ([r["price_var"]] if full else []) for r in rows]
     elif key == "savings":
         s = an.savings_totals(f)
         heads = [T("proc.analytics.col.value"), "EGP"]

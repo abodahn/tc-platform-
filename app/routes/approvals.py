@@ -17,7 +17,7 @@ from flask import (Blueprint, render_template, request, redirect, url_for,
 from flask import flash as _flask_flash
 
 from app.services.file_view import file_response
-from app.auth import login_required, permission_required, current_user, user_can
+from app.auth import login_required, permission_required, current_user, user_can, price_blind
 # Module scope on purpose. This module used to import get_db inside each
 # function that needed it, and twice a helper called it without that line: the
 # NameError went into a bare `except` and the feature silently reported
@@ -1188,7 +1188,7 @@ def items():
                            rows=rows, total=total, page=page, per=per,
                            q=q, cat=cat, cats=cats, active_filter=active,
                            editing=editing, history=history,
-                           can_cost=user_can("proc_purchasing") or user_can("proc_admin"),
+                           can_cost=(user_can("proc_purchasing") or user_can("proc_admin")) and not price_blind(),
                            pages=max(1, (total + per - 1) // per))
 
 
@@ -1430,7 +1430,12 @@ def edit(pr_id):
                            dept_matrices=svc.all_dept_matrices(),
                            stage_labels=C.STAGE_LABELS, prefill=prefill,
                            hr_depts=_hr_depts(),
-                           editing=pr, edit_items=bundle["items"],
+                           # the page source must not carry prices the reader may not see
+                           editing=pr, edit_items=bundle["items"] if svc.money_view(_u(), pr) == "full" else [
+                               {k: v for k, v in it.items() if k not in (
+                                   "unit_price", "est_cost", "net_price", "disc_type", "disc_value",
+                                   "disc_amount", "last_order_price", "cost")}
+                               for it in bundle["items"]],
                            item_categories=svc.item_categories(),
                            can_price=_can_price())
 
@@ -1632,7 +1637,7 @@ def detail(pr_id):
     # solely when the reader holds proc_purchasing, so it never reaches a
     # requester's render context at all.
     item_costs = (svc.item_costs([it.get("item_id") for it in bundle["items"]])
-                  if can_purchasing else {})
+                  if can_purchasing and not price_blind() else {})
     # Purchasing can enter pricing while the PR is still being decided — and
     # change it whenever the request sits on Purchasing's own rung again: a
     # signer above who sends it back "for prices" lands it there already priced,
@@ -1706,6 +1711,7 @@ def detail(pr_id):
                                          for v in vendors if v.get("payment_terms")},
                            quote_terms=C.QUOTE_PAYMENT_TERMS, vat_rate=C.QUOTE_VAT_RATE,
                            b=bundle, pr=pr, actionable=actionable, has_sig=has_sig,
+                           wh_photos=_wh_photo_ids(bundle["attachments"]) if price_blind() else (),
                            # The rungs THIS request could go back to. Built from
                            # its own steps, not a generic ladder: a request whose
                            # value never reached the CFO has no CFO rung to
@@ -1805,7 +1811,7 @@ def detail(pr_id):
                            # reached the tier, on the SAME committed EGP figure
                            # the gate refuses on.
                            business_case_required=(
-                               is_priced and svc.egp_commitment(pr) > C.BUSINESS_CASE_OVER),
+                               is_priced and bool(money) and svc.egp_commitment(pr) > C.BUSINESS_CASE_OVER),
                            can_dispose=user_can("proc_admin"),
                            spare_live=spare_live, source_link=source_link,
                            item_costs=item_costs,
@@ -2970,6 +2976,29 @@ def receive(pr_id):
     return redirect(url_for("approvals.detail", pr_id=pr_id))
 
 
+_RCV_PHOTO = re.compile(r" delivery note\.(jpg|png|webp)$")   # the name given below
+
+
+def _wh_photo_ids(atts):
+    """Ids of the delivery-note photos the warehouse itself took on the receive
+    form: the only documents a price-blind reader may open. A quotation, an
+    invoice, or a photo a buyer took never qualifies."""
+    atts = [a for a in atts if _RCV_PHOTO.search(a["filename"] or "")
+            and (a["content_type"] or "").startswith("image/")]
+    if not atts:
+        return set()
+    conn = get_db()
+    try:
+        names = {a["uploaded_by"] for a in atts}
+        ph = ",".join("?" * len(names))
+        wh = {r["username"] for r in conn.execute(
+            f"SELECT username, role FROM users WHERE username IN ({ph})", tuple(names)).fetchall()
+            if r["role"] in C.NO_PRICE_ROLES}
+    finally:
+        conn.close()
+    return {a["id"] for a in atts if a["uploaded_by"] in wh}
+
+
 def _attach_receipt_photo(pr_id, photo):
     """The delivery note / invoice photo taken on the receive form, filed with the
     request's documents under the GRN it came with. Only real JPEG/PNG/WebP bytes
@@ -3524,7 +3553,8 @@ def download_attachment(att_id):
         abort(404)
     # PR documents are mostly supplier quotations: same gate as quote_file.
     bundle = svc.get_pr(row["pr_id"])
-    if not bundle or not svc.money_view(_u(), bundle["pr"], bundle["steps"]):
+    if not bundle or not (svc.money_view(_u(), bundle["pr"], bundle["steps"])
+                          or (price_blind() and _wh_photo_ids([row]))):
         abort(403)
     fastsign.record_files((_u() or {}).get("username"), row["pr_id"])
     try:

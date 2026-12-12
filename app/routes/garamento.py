@@ -38,7 +38,7 @@ def chat():
 
 
 @bp.post("/market-research")
-@permission_required("proc_view")
+@permission_required("proc_purchasing", "proc_price_search")
 def market_research():
     data = request.get_json(silent=True) or {}
     result = g.market_research(
@@ -56,7 +56,7 @@ def market_research():
 
 
 @bp.post("/market-research-bulk")
-@permission_required("proc_view")
+@permission_required("proc_purchasing", "proc_price_search")
 def market_research_bulk():
     data = request.get_json(silent=True) or {}
     items = data.get("items") or []

@@ -6,7 +6,7 @@
 <div id="porev" class="porev">
   {% set pend = rv.pending %}
   {% if pend %}
-  {% set pmoney = show_commercial or pend.can_sign %}
+  {% set pmoney = show_commercial or (pend.can_sign and money) %}
   <div class="porev-pending">
     <div class="flex between center wrap gap">
       <b>{{ pend.po_no }} · Rev {{ pend.rev_no }}</b>

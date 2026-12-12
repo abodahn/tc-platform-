@@ -1047,13 +1047,15 @@ def justification(jid):
         missing = ejr.missing_labels(conn, jid)
         missing_text = _labels(missing)
         prs = conn.execute(
-            "SELECT id, pr_no, title, status, total, currency FROM pr_requests "
-            "WHERE ejr_id=? AND is_active=1 ORDER BY id DESC", (jid,)).fetchall()
+            "SELECT id, pr_no, title, status, total, currency, requester, current_seq "
+            "FROM pr_requests WHERE ejr_id=? AND is_active=1 ORDER BY id DESC", (jid,)).fetchall()
     finally:
         conn.close()
+    from app.approvals.services import money_views
+    mv = money_views(_u(), prs)   # the total only for readers with a money view (no warehouse)
     return render_template("maintenance/justification.html", r=row, missing=missing,
                            missing_text=missing_text,
-                           prs=[dict(p) for p in prs],
+                           prs=[dict(p, total=(p["total"] or 0) if mv.get(p["id"]) else None) for p in prs],
                            can_decide=_can("maint_approve"), active="maint_ejr")
 
 

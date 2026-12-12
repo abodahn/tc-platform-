@@ -73,7 +73,7 @@ REPORTS = [
          filters=[_f("method", "Method", "y.method")]),
     dict(key="proc_budgets", group="Procurement", label="Department Budgets",
          desc="Annual department budgets on record.",
-         perm="proc_view", icon="i-wallet",
+         perm=MONEY_PERMS, icon="i-wallet",
          sql="SELECT department,period,amount,currency FROM proc_budgets {where} "
              "ORDER BY period DESC, department",
          columns=[("department", "Department"), ("period", "Year"), ("amount", "Budget"),

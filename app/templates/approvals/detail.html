@@ -1368,10 +1368,10 @@
 
 <!-- Foreign currency: EGP-equivalent threshold routing -->
 {% set fxr = pr.fx_rate or 1 %}
-{% if fxr != 1 or (can_purchasing and pr.currency != 'EGP' and pr.status in ('draft','rejected','pending')) %}
+{% if (fxr != 1 and show_commercial) or (can_purchasing and pr.currency != 'EGP' and pr.status in ('draft','rejected','pending')) %}
 <div class="panel mt-4">
   <div class="panel-head"><h3 data-i18n="proc.fx.title">Foreign currency</h3>
-    {% if fxr != 1 %}<span class="badge b-pending">1 {{ pr.currency }} = {{ '%g'|format(fxr) }} EGP</span>{% endif %}
+    {% if fxr != 1 and show_commercial %}<span class="badge b-pending">1 {{ pr.currency }} = {{ '%g'|format(fxr) }} EGP</span>{% endif %}
   </div>
   <div class="panel-pad">
     {% if show_commercial and fxr != 1 %}
@@ -1852,7 +1852,7 @@
 
     {# --- Advance payment authorisation (DOAM §4.3) --- #}
     {% if pr.status in ('po_issued','in_transit','partially_received','received') %}
-      {% if pr.advance_pct %}
+      {% if pr.advance_pct and money_full %}
       <div class="mt-2" style="font-size:12.5px;color:var(--muted)">
         <span data-i18n="proc.adv_authorised">Advance authorised</span>:
         <b style="font-variant-numeric:tabular-nums">{{ '{:.1f}'.format(pr.advance_pct) }}%</b>
@@ -2192,7 +2192,7 @@
           <span style="font-variant-numeric:tabular-nums;font-weight:600">{{ '{:,.2f}'.format(amounts.grand * pr.fx_rate) }} EGP</span></div>
         {% endif %}
       </div>
-      {% else %}
+      {% elif not is_priced %}
       <div class="flex gap center mt-3" style="font-size:12.5px;color:var(--muted)">
         <svg class="ico" style="flex:none"><use href="#i-clock"></use></svg>
         <span data-i18n="proc.pricing_pending">Pricing pending — Purchasing will add the commercial value.</span>
@@ -2394,7 +2394,7 @@
         {% if b.attachments %}
         <div class="flex gap wrap" style="margin-bottom:12px">
           {% for a in b.attachments %}
-          {% if money %}<a class="tag" href="{{ url_for('approvals.download_attachment', att_id=a.id, view=1) }}" data-file-view>📎 {{ a.filename }}</a>{% else %}<span class="tag">📎 {{ a.filename }}</span>{% endif %}
+          {% if money or a.id in wh_photos %}<a class="tag" href="{{ url_for('approvals.download_attachment', att_id=a.id, view=1) }}" data-file-view>📎 {{ a.filename }}</a>{% else %}<span class="tag">📎 {{ a.filename }}</span>{% endif %}
           {% endfor %}
         </div>
         {% endif %}
@@ -2772,7 +2772,7 @@
       <div class="mt-3" id="qtMemo">
         {% if pr.deviation_memo %}
           <span class="badge b-live" data-i18n="proc.memo_ok">Justification memo recorded</span>
-          <div class="mt-1" style="white-space:pre-wrap">{{ pr.deviation_memo|ut }}</div>
+          {% if show_commercial %}<div class="mt-1" style="white-space:pre-wrap">{{ pr.deviation_memo|ut }}</div>{% endif %}
         {% else %}
           <span class="badge b-critical" data-i18n="proc.memo_req">Justification memo required (§4.4)</span>
         {% endif %}

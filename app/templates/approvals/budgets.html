@@ -47,7 +47,7 @@
               {%- if money_full %} data-lv-amount="{{ '%.2f'|format(b.amount or 0) }}" data-lv-ccy="{{ b.currency or 'EGP' }}"{% endif %}>
             <td data-lv-primary style="font-weight:600">{{ b.department }}</td>
             <td data-lv-card>{{ b.period }}</td>
-            <td data-lv-card style="font-variant-numeric:tabular-nums">{{ '{:,.0f}'.format(b.amount or 0) }} {{ b.currency }}</td>
+            <td data-lv-card style="font-variant-numeric:tabular-nums">{{ '{:,.0f}'.format(b.amount or 0) ~ ' ' ~ (b.currency or '') if not price_blind() else '—' }}</td>
             <td style="font-variant-numeric:tabular-nums">{{ '{:,.0f}'.format(b.spent or 0) if money_full else '—' }}</td>
             <td data-lv-card style="min-width:130px">
               {% if money_full %}

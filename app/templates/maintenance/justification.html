@@ -127,7 +127,7 @@
         <tr>
           <td><a href="/procurement/pr/{{ p.id }}"><b>{{ p.pr_no }}</b></a></td>
           <td>{{ p.title|ut }}</td>
-          <td>{{ '%.2f'|format(p.total or 0) }} {{ p.currency or '' }}</td>
+          <td>{% if p.total is not none %}{{ '%.2f'|format(p.total) }} {{ p.currency or '' }}{% else %}—{% endif %}</td>
           <td>{{ p.status }}</td>
         </tr>
       {% else %}
