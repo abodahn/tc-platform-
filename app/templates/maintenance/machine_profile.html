@@ -15,7 +15,7 @@
 <div class="grid cols-4">
   <div class="kpi"><div class="kval">{{ m.breakdowns }}</div><div class="klabel">Breakdowns</div></div>
   <div class="kpi warn"><div class="kval">{{ m.total_downtime_min }}</div><div class="klabel">Downtime (min)</div></div>
-  <div class="kpi info"><div class="kval">{{ '%.0f'|format(m.cost_to_date or 0) }}</div><div class="klabel">Cost to date</div></div>
+  {% if not price_blind() %}<div class="kpi info"><div class="kval">{{ '%.0f'|format(m.cost_to_date or 0) }}</div><div class="klabel">Cost to date</div></div>{% endif %}
   <div class="kpi {{ 'good' if health_band=='good' else 'warn' }}">
     <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-activity"></use></svg></div>
       <span class="ktrend {{ 'up' if health_band=='good' else 'down' }}">{{ health_band|upper }}</span></div>

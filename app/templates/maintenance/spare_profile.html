@@ -13,7 +13,7 @@
   <div class="kpi"><div class="kval">{{ sp.stock_qty }}</div><div class="klabel" data-i18n="m.stock">Physical stock ({{ sp.uom }})</div></div>
   <div class="kpi {{ 'warn' if avail<=sp.reorder_level else 'good' }}"><div class="kval">{{ avail }}</div><div class="klabel"><span data-i18n="m.available">Available</span>{% if reserved %} · {{ reserved }} <span data-i18n="m.reserved">reserved</span>{% endif %}</div></div>
   <div class="kpi"><div class="kval">{{ sp.reorder_level }}</div><div class="klabel" data-i18n="m.reorder">Reorder level</div></div>
-  <div class="kpi info"><div class="kval">{{ '%.2f'|format(sp.avg_cost or 0) }}</div><div class="klabel" data-i18n="m.cost">Avg cost</div></div>
+  {% if not price_blind() %}<div class="kpi info"><div class="kval">{{ '%.2f'|format(sp.avg_cost or 0) }}</div><div class="klabel" data-i18n="m.cost">Avg cost</div></div>{% endif %}
 </div>
 
 {# Cross-module mesh: replenishment PRs still in flight for this spare #}
@@ -43,7 +43,7 @@
     <div class="panel accent"><div class="panel-head"><h3>Stock actions</h3></div><div class="panel-pad">
       <form method="post" action="{{ url_for('maintenance.spare_receive', sid=sp.id) }}">
         <div class="field"><label>Receive qty</label><input name="qty" type="number" step="any" min="0" value="0"></div>
-        <div class="field"><label>Price</label><input name="price" type="number" step="any"></div>
+        {% if not price_blind() %}<div class="field"><label>Price</label><input name="price" type="number" step="any"></div>{% endif %}
         <button class="btn btn-primary btn-block btn-sm">Receive stock</button></form>
       <div class="divider"></div>
       <form method="post" action="{{ url_for('maintenance.spare_adjust', sid=sp.id) }}">

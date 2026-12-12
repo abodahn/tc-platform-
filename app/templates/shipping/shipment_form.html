@@ -35,7 +35,7 @@
       <div class="field"><label data-i18n="shp.field.invoice_no">Invoice no</label><input name="invoice_no"></div>
       <div class="field"><label data-i18n="shp.field.invoice_date">Invoice date</label><input type="date" name="invoice_date"></div>
       <div class="field"><label data-i18n="shp.field.currency">Currency</label><input name="currency" placeholder="USD" data-i18n-ph="shp.ph.currency"></div>
-      <div class="field"><label data-i18n="shp.field.unit_price_hint">Unit price (blank = from order)</label><input type="number" name="unit_price" step="any" min="0"></div>
+      {% if not price_blind() %}<div class="field"><label data-i18n="shp.field.unit_price_hint">Unit price (blank = from order)</label><input type="number" name="unit_price" step="any" min="0"></div>{% endif %}
       <div class="field span-2"><label data-i18n="shp.field.lc">LC / payment reference</label><input name="lc_ref"></div>
       <div class="field span-2"><label data-i18n="shp.field.notes">Notes</label><input name="notes"></div>
     </div>

@@ -839,6 +839,8 @@ def report_view(key):
     spec = reports_svc.get(key)
     if not spec or not user_can(spec["perm"]) or (spec.get("super_only") and not _super_admin()):
         abort(404)
+    if price_blind():
+        spec = reports_svc.price_free(spec)
     result = reports_svc.run(key, request.args, limit=300)
     return render_template("report_view.html", spec=spec, rows=result["rows"],
                            count=result["count"], args=request.args, active="reports",
@@ -853,6 +855,8 @@ def report_export(key, fmt):
     if (not spec or not user_can(spec["perm"]) or fmt not in ("csv", "xlsx", "pdf")
             or (spec.get("super_only") and not _super_admin())):
         abort(404)
+    if price_blind():
+        spec = reports_svc.price_free(spec)
     result = reports_svc.run(key, request.args, limit=20000)
     try:
         payload, mime, ext = reports_svc.export(spec, result["rows"], fmt)

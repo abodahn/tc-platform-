@@ -211,6 +211,16 @@ def get(key):
     return _BY_KEY.get(key)
 
 
+# Owner, 2026-12-12: the warehouse (auth.price_blind) sees no money column in any report.
+_MONEY_COLS = {"total", "amount", "tax", "cost", "cost_to_date", "avg_cost"}
+
+
+def price_free(spec):
+    """Copy of `spec` without its money columns — the screen and every export
+    render spec["columns"] only, so this one cut covers all of them."""
+    return dict(spec, columns=[c for c in spec["columns"] if c[0] not in _MONEY_COLS])
+
+
 def catalog(can, super_admin=False):
     """Group reports the user may view. `can` is a callable(perm) -> bool; a
     super_only report (the audit log) is listed for the super admin alone."""

@@ -7,7 +7,7 @@ import time
 
 from flask import (Blueprint, render_template, request, redirect, url_for, flash, abort)
 
-from app.auth import login_required, permission_required, current_user
+from app.auth import login_required, permission_required, current_user, price_blind
 from app.shipping import services as svc
 from app.shipping.constants import (INCOTERMS, MODES, SHIPMENT_STATUS, CREATE_STATUS,
                                     QTY_TOLERANCE_PCT)
@@ -163,12 +163,21 @@ def reconciliation():
                            rows=svc.reconciliation(), tolerance=QTY_TOLERANCE_PCT)
 
 
+def _dataset(key):
+    """export_dataset minus the money columns for the warehouse (owner, 2026-12-12)."""
+    headers, rows = svc.export_dataset(key)
+    if headers is None or not price_blind():
+        return headers, rows
+    keep = [i for i, h in enumerate(headers) if h not in ("Unit Price", "Amount")]
+    return [headers[i] for i in keep], [[r[i] for i in keep] for r in rows]
+
+
 @bp.route("/export/<key>.csv")
 @login_required
 @permission_required("shp_view")
 def export_csv(key):
     from app.services.export import dispatch
-    resp = dispatch(svc.export_dataset, key, "shipping", "csv")
+    resp = dispatch(_dataset, key, "shipping", "csv")
     if resp is None:
         abort(404)
     return resp
@@ -179,7 +188,7 @@ def export_csv(key):
 @permission_required("shp_view")
 def api_json(key):
     from app.services.export import dispatch
-    resp = dispatch(svc.export_dataset, key, "shipping", "json")
+    resp = dispatch(_dataset, key, "shipping", "json")
     if resp is None:
         abort(404)
     return resp
