@@ -4,9 +4,11 @@ suggestions match the items even when the writing is different").
 
 The same thing gets typed many ways: "A4 Paper" / "paper a4" / "papers  A-4",
 "أكياس" / "اكياس", "مكنة" / "مكنه", "scisors" / "scissors". fold() makes the
-spelling-only differences vanish (case, spaces, punctuation, word order,
-Arabic/Persian/Turkish letter forms and diacritics, Arabic digits, plurals,
-the Arabic "ال").
+spelling-only differences vanish (case, spaces, punctuation, Arabic/Persian/
+Turkish letter forms and diacritics, Arabic digits, plurals, the Arabic "ال").
+Word order is NOT a spelling difference for same() ("label printer" is not
+"printer labels"); only a single size at one end may move ("A4 paper"). The
+type-ahead (hits) does accept words in any order, as a suggestion to pick from.
 
 SIZES ARE NEVER FUZZY. A size is one token: the number with whatever is glued
 to it and its unit ("m8", "a4", "60x40x40", ".5mm", "10mm" from "10 mm",
@@ -95,7 +97,7 @@ def _shape(sig_):
     anything else keeps its exact order, because a size in the middle, or two
     sizes, belong to particular words ("cotton 60% polyester 40%")."""
     words, sizes, seq = sig_
-    if len(sizes) == 1 and (seq[0] == sizes[0] or seq[-1] == sizes[0]):
+    if len(sizes) == 1 and len(seq) > 1 and (seq[0] == sizes[0] or seq[-1] == sizes[0]):
         return "end", sizes[0], tuple(t for t in seq if t != sizes[0])
     return "seq", None, seq
 
@@ -103,10 +105,7 @@ def _shape(sig_):
 def key(s):
     """Exact spelling key: equal keys are the same text written differently
     (the same rule as same(), without the typing slips)."""
-    sg = sig(s)
-    if not sg[1]:
-        return "w:" + " ".join(sorted(sg[0]))
-    kind, size, rest = _shape(sg)
+    kind, size, rest = _shape(sig(s))
     return kind + ":" + (size or "") + "|" + " ".join(rest)
 
 
@@ -168,12 +167,11 @@ def _tok_eq(a, b, known):
 
 
 def same_sig(sa, sb, known=()):
-    """Without sizes the words may come in any order. With sizes see _shape()."""
+    """Same words in the same order (word order can make another item: "label
+    printer" / "printer labels"); only a single size at one end may move."""
     (wa, na, qa), (wb, nb, qb) = sa, sb
     if na != nb or not qa or not qb:
         return False
-    if not na:
-        return _set_eq(wa, wb, known)
     (ka, za, ra), (kb, zb, rb) = _shape(sa), _shape(sb)
     if ka != kb or za != zb or len(ra) != len(rb):
         return False
@@ -217,26 +215,41 @@ def _in_order(qt, tt):
     return True
 
 
+def _run(qt, tt):
+    """Query tokens found as one unbroken run of the text, in order."""
+    n = len(qt)
+    return any(all(_word_score(qt[k], tt[i + k], k == n - 1) for k in range(n))
+               for i in range(len(tt) - n + 1))
+
+
 def fits(q, text):
-    """A type-ahead suggestion that keeps every size with its label: hits(),
-    and when the query holds a size that is not at one end (or 2+ sizes) the
-    query's words must come in the text's own order."""
+    """A type-ahead suggestion that keeps every size with its own label:
+    hits(), and when either side has a size that belongs to a particular word
+    (in the middle, or two sizes) the typed words must be one unbroken run of
+    the name — "cotton 40%" does not fit "Cotton 60% Polyester 40%"."""
+    q = str(q or "")[:MAX_CHARS]
     qt = tokens(q)
     if not hits(q, text, qt):
         return False
-    pos = [i for i, t in enumerate(qt) if _is_size(t)]
-    if not pos or (len(pos) == 1 and pos[0] in (0, len(qt) - 1)):
+    tt = tokens(text)
+    q_sizes = [i for i, t in enumerate(qt) if _is_size(t)]
+    if not q_sizes:
         return True
-    return _in_order(qt, tokens(text))
+    t_sig = sig(text)
+    if _shape(t_sig)[0] == "seq" and t_sig[1]:
+        return _run(qt, tt)
+    if len(q_sizes) == 1 and q_sizes[0] in (0, len(qt) - 1):
+        return True
+    return _run(qt, tt)
 
 
 def hits(q, text, qt=None):
     """Type-ahead score of `text` for query `q` (0 = no): every query word must
     be, start, or nearly be its OWN word of the text (so the "s" of "polo shirt
     s" cannot be answered by "shirt")."""
-    qt = qt if qt is not None else tokens(q)
+    qt = qt if qt is not None else tokens(str(q or "")[:MAX_CHARS])
     tt = tokens(text)
-    if not qt or not tt:
+    if not qt or not tt or len(qt) > MAX_WORDS * 2:
         return 0
     used, score = set(), 0
     # exact words first, so a short query word does not take a word another needs
@@ -264,6 +277,7 @@ def hits(q, text, qt=None):
 _CACHE = {}
 _TTL = 600
 MAX_WORDS = 8
+MAX_CHARS = 120      # a type-ahead query longer than this is not a search
 
 
 def _sig_values(row):
@@ -299,7 +313,7 @@ def index(rows, field="name"):
 
 def search(ix, q, limit=20, skip=()):
     """Rows of an index() that answer q, best score first, ids in `skip` left out."""
-    qt = list(dict.fromkeys(tokens(q)))[:MAX_WORDS]
+    qt = list(dict.fromkeys(tokens(str(q or "")[:MAX_CHARS])))[:MAX_WORDS]
     if not qt:
         return []
     total = None
@@ -359,7 +373,7 @@ if __name__ == "__main__":          # self-check: python -m app.approvals.fuzzy
            ("Blouses", "blouse"), ("fuses 10A", "fuse 10 a"), ("phone cases", "phone case"), ("hoses", "hose"),
            ("glasses", "glass"), ("brushes", "brush"), ("drill ٥٫٥ mm", "drill 5.5mm"), ("---", "---"),
            ("Taping machine", "tapping machine"),          # neither is a catalogue word here
-           ("pipe 1-1/2 inch", "Pipe 1 1/2 inch"), ("cotton polyester fabric", "fabric polyester cotton")]
+           ("pipe 1-1/2 inch", "Pipe 1 1/2 inch")]
     no = [("A4 paper", "A3 paper"), ("10mm needle", "12mm needle"), ("needle", "needle holder"),
           ("bolt M8", "belt M8"), ("carton 60x40x40", "carton 60x60x40"), ("carton 40x40", "carton 40x40x40"),
           ("pipe 1 1/2 inch", "pipe 1/2 inch"), ("needle 0.5mm", "needle 5.0mm"), ("bolt M8x20", "bolt M20x8"),
@@ -375,7 +389,8 @@ if __name__ == "__main__":          # self-check: python -m app.approvals.fuzzy
           ("cotton 60 40 polyester", "polyester 60 40 cotton"), ("Fabric cotton 65% 35% polyester", "Fabric polyester 65% 35% cotton"),
           ("Cotton 60% Polyester 40%", "60% Polyester 40% Cotton"), ("Bolt M8 Nut M10", "M8 Nut M10 Bolt"),
           ("cotton 60/40 polyester", "polyester cotton 60/40"), ("cotton 60/40 polyester", "60/40 polyester cotton"),
-          ("60% Cotton 40% Polyester", "Cotton 40% Polyester 60%")]
+          ("60% Cotton 40% Polyester", "Cotton 40% Polyester 60%"), ("Label printer", "Printer labels"),
+          ("Woven label black on white", "Woven label white on black"), ("Oil pump", "Pump oil")]
     for a, b in yes:
         assert same(a, b), (a, b)
     for a, b in no:
@@ -388,6 +403,10 @@ if __name__ == "__main__":          # self-check: python -m app.approvals.fuzzy
     assert not fits("cotton 60% polyester 40%", "Fabric 40% Cotton 60% Polyester")
     assert not fits("polo shirt s", "Polo Shirt XL") and fits("polo shirt s", "Polo Shirt S")
     assert not fits("socks s", "Socks XL") and fits("scis", "Scissors 8 inch")
+    assert not fits("nut m8", "Bolt M8 Nut M10") and not fits("cotton 40%", "Fabric Cotton 60% Polyester 40%")
+    assert not fits("35% pes", "Yarn 65% PES 35% COT") and not fits("60% cotton", "Fabric 40% cotton 60% polyester")
+    assert not fits("gloves size 10", "Gloves pack 10 size 100") and fits("nut m10", "Bolt M8 Nut M10")
+    assert fits("label printer", "Printer for labels") is not None and not fits("e" * 5000, "e")
     for a, b in yes + no:
         if sig(a)[2] and sig(b)[2]:
             assert (key(a) == key(b)) <= same(a, b), (a, b)      # equal keys never join different items

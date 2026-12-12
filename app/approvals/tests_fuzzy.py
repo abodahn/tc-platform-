@@ -47,6 +47,10 @@ def run():
     ok("same: label moved across a size -> no", not fz.same("Cotton 60% Polyester 40%", "60% Polyester 40% Cotton")
        and not fz.same("cotton 60/40 polyester", "polyester cotton 60/40"))
     ok("key: 60/40 and 40/60 fabric differ", fz.key("60% Cotton 40% Polyester") != fz.key("Cotton 40% Polyester 60%"))
+    ok("fits: a name with two sizes needs the typed words in order",
+       not fz.fits("nut m8", "Bolt M8 Nut M10") and not fz.fits("cotton 40%", "Fabric Cotton 60% Polyester 40%")
+       and fz.fits("nut m10", "Bolt M8 Nut M10"))
+    ok("same: word order without sizes matters", not fz.same("Label printer", "Printer labels"))
     ok("fits: one size letter cannot hide inside a word", not fz.fits("polo shirt s", "Polo Shirt XL"))
     ok("fits: type-ahead keeps sizes with labels", not fz.fits("gloves size 10 pack 100", "Gloves pack 10 size 100")
        and not fz.hits("polo shirt l", "Polo Shirt 2XL"))
@@ -65,7 +69,7 @@ def run():
                      "lang_pref, created_at) VALUES ('fz_ann', 'x', 'Ann', 'normal_user', 1, "
                      "'fz_ann@example.test', 'en', '2026-01-01')")
         uid = conn.execute("SELECT id FROM users WHERE username='fz_ann'").fetchone()["id"]
-        conn.execute("INSERT INTO proc_items (code, name, unit, active) VALUES ('PPR-A4', 'Copy Paper A4 80gsm', 'Ream', 1)")
+        conn.execute("INSERT INTO proc_items (code, name, unit, active) VALUES ('PPR-A4', 'Copy Paper A4', 'Ream', 1)")
         conn.execute("INSERT INTO proc_items (code, name, unit, active) VALUES ('BAG-01', 'أكياس بلاستيك', 'Pcs', 1)")
         conn.execute("INSERT INTO proc_items (code, name, unit, active) VALUES ('NDL-12', 'Needle 14 mm', 'Pcs', 1)")
         conn.execute("INSERT INTO proc_items (code, name, unit, active) VALUES ('NDL-14', 'Needle 12 mm', 'Pcs', 1)")
