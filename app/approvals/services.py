@@ -7098,11 +7098,14 @@ def _near_items(q, cat, skip, n):
         return []
     conn = get_db()
     try:
-        ix = fz.cached(
-            conn, "proc_items",
-            "SELECT id, code, name, unit, category_code, category_name FROM proc_items WHERE active=1",
-            "SELECT COUNT(*), MAX(id), SUM(active), SUM(LENGTH(COALESCE(name,''))) FROM proc_items",
-            fz.index)
+        near = [r["id"] for r in fz.search(fz.catalogue(conn), q, limit=500 if cat else n, skip=skip)]
+        if not near:
+            return []
+        # what is shown is read live (unit, category, an item switched off since the cache)
+        live = {r["id"]: r for r in conn.execute(
+            "SELECT id, code, name, unit, category_code, category_name FROM proc_items "
+            "WHERE active=1 AND id IN (%s)" % ",".join("?" * len(near))
+            + (" AND category_code=?" if cat else ""), near + ([cat] if cat else [])).fetchall()}
     except Exception:
         return []
     finally:
@@ -7110,8 +7113,7 @@ def _near_items(q, cat, skip, n):
     return [{"id": r["id"], "code": r["code"], "name": r["name"] or "",
              "unit": r["unit"] or "Pcs", "category_code": r["category_code"] or "",
              "category": r["category_name"] or "", "near": True}
-            for r in fz.search(ix, q, limit=500 if cat else n, skip=skip)
-            if not cat or r["category_code"] == cat][:n]
+            for r in (live[i] for i in near if i in live)][:n]
 
 
 def item_categories():

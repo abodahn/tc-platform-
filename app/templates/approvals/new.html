@@ -893,6 +893,11 @@
     if (e.target && e.target.name === 'item[]' && !e.target.value.trim()) openPicker(e.target);
   });
 
+  function foldTxt(x) {
+    return String(x || '').toLowerCase().replace(/[\u0623\u0625\u0622\u0671]/g, '\u0627')
+      .replace(/\u0629/g, '\u0647').replace(/\u0649/g, '\u064a').replace(/\u0640/g, '')
+      .replace(/\s+/g, ' ').trim();
+  }
   function runSearch(input, browsing) {
     var row = input.closest('.li-row'); if (!row) return;
     var d = drop(input); if (!d) return;
@@ -920,11 +925,14 @@
     for (var L = q.length - 1; L >= 2; L--) {
       var hit = CACHE[ck + q.slice(0, L).toLowerCase()];
       if (hit && !hit.more) {
-        var ql = q.toLowerCase();
-        var ls = hit.spares.filter(function (s) {
-            return (s.code + ' ' + s.name).toLowerCase().indexOf(ql) >= 0; });
-        var lc = hit.cat.filter(function (c) {
-            return (c.code + ' ' + c.name).toLowerCase().indexOf(ql) >= 0; });
+        // every typed word, in any order, with Arabic letter forms folded — the
+        // complete shorter set holds all of these, so the server is not needed
+        var qw = foldTxt(q).split(' ');
+        var has = function (x) {
+          var t = foldTxt(x.code + ' ' + x.name);
+          return qw.every(function (w) { return t.indexOf(w) >= 0; }); };
+        var ls = hit.spares.filter(has);
+        var lc = hit.cat.filter(has);
         // nothing left locally: ask the server, which also matches other spellings
         if (ls.length || lc.length) { render(input, d, ls, lc, false); return; }
         break;
@@ -957,6 +965,7 @@
             more: !!((both[1] || {}).has_more)
                   || ((both[1] && both[1].results) || []).some(function (c) { return c.near; })
                   || ((both[0] && both[0].results) || []).length >= 10
+                  || /[^\x00-\x7f]/.test(q)   // Arabic: the server folds letter forms, a substring set does not
           };
           render(input, d, (both[0] && both[0].results) || [],
                  (both[1] && both[1].results) || [], !!((both[1] || {}).has_more), q);

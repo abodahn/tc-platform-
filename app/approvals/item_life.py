@@ -65,8 +65,12 @@ def history(conn, key, *, me=None, exclude_pr_id=None):
             "SELECT DISTINCT item AS t FROM pr_items UNION SELECT DISTINCT description AS t FROM pr_items",
             "SELECT COUNT(*), MAX(id), SUM(LENGTH(COALESCE(item,''))+LENGTH(COALESCE(description,''))) "
             "FROM pr_items", fz.text_index)
-        names = [t for t, sg in texts if sg[1] == q[1] and fz.same_sig(q, sg)][:300]
+        known = fz.catalogue_words(conn)
+        names = [t for t, sg in texts if sg[1] == q[1] and fz.same_sig(q, sg, known)][:300]
     by_text = (" OR i.item IN (%s) OR i.description IN (%s)" % (_ph(names), _ph(names))) if names else ""
+    # the old exact-text match stays, so a cache a few minutes behind never loses one
+    like = "%".join(text.split()) if text else None
+    by_text += " OR LOWER(TRIM(i.item)) LIKE ? OR LOWER(TRIM(i.description)) LIKE ?"
     rows = conn.execute(
         "SELECT i.id AS line_id, i.pr_id, i.item, i.description, i.unit, i.qty, i.issued_qty, "
         "i.received_qty, i.vendor AS line_vendor, i.unit_price, i.net_price, i.item_id, "
@@ -76,8 +80,11 @@ def history(conn, key, *, me=None, exclude_pr_id=None):
         "WHERE p.is_active=1 AND (p.status<>'draft' OR LOWER(p.requester)=LOWER(?)) "
         "AND p.id<>? AND (i.item_id=?" + by_text + ") "
         "ORDER BY p.created_at DESC, i.id DESC LIMIT 2000",
-        [me or "", exclude_pr_id or 0, iid or -1] + names + names).fetchall()
-    rows = [dict(r) for r in rows][:ROW_CAP]
+        [me or "", exclude_pr_id or 0, iid or -1] + names + names + [like, like]).fetchall()
+    nameset = set(names)
+    rows = [dict(r) for r in rows
+            if (iid and r["item_id"] == iid) or r["item"] in nameset or r["description"] in nameset
+            or (text and text in (_norm(r["item"]), _norm(r["description"])))][:ROW_CAP]
     ids = list(dict.fromkeys(r["pr_id"] for r in rows))
     pos, grn, ms = {}, {}, {}
     if ids:
@@ -170,7 +177,7 @@ def _summary(rows, full):
 def my_items(conn, username, limit=12):
     """The user's own distinct lines of the last 12 months, most asked-for first."""
     since = (datetime.now(timezone.utc) - timedelta(days=365)).strftime("%Y-%m-%d %H:%M:%S")
-    seen = {}
+    seen, known = {}, fz.catalogue_words(conn)
     for r in conn.execute(
             "SELECT i.item, i.description, i.unit, i.item_id, i.spare_id, i.qty, i.issued_qty "
             "FROM pr_items i JOIN pr_requests p ON p.id=i.pr_id WHERE p.is_active=1 "
@@ -178,12 +185,14 @@ def my_items(conn, username, limit=12):
             "ORDER BY p.created_at DESC, i.id DESC LIMIT 1000", (username or "", since)).fetchall():
         text = r["item"] or r["description"]
         k = ("id", r["item_id"]) if r["item_id"] else ("t", fz.key(text))
-        if k[1] == "|" or not k[1]:
+        if k[1] == "|":                       # no letters or digits: plain text key
+            k = ("n", _norm(text))
+        if not k[1]:
             continue
         if k[0] == "t" and k not in seen:     # a typing slip of a text already seen joins it
             sg = fz.sig(text)
             k = next((x for x, v in seen.items() if x[0] == "t" and v["_sig"][1] == sg[1]
-                      and fz.same_sig(v["_sig"], sg)), k)
+                      and fz.same_sig(v["_sig"], sg, known)), k)
         if k not in seen:    # newest first: the first one seen carries the last qty
             seen[k] = {"item": r["item"] or "", "description": r["description"] or r["item"] or "",
                        "unit": r["unit"] or "", "item_id": r["item_id"], "spare_id": r["spare_id"],

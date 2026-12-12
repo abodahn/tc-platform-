@@ -8,50 +8,70 @@ spelling-only differences vanish (case, spaces, punctuation, word order,
 Arabic/Persian/Turkish letter forms and diacritics, Arabic digits, plurals,
 the Arabic "ال").
 
-SIZES ARE NEVER FUZZY. A number is one token with its x / . / "/" kept
-("60x40x40", "5.5", "1/2"), and the numbers of two texts must be the same
-list in the same order: "A4" is not "A3", "10mm" is not "100mm", "M8x20" is
-not "M20x8", "5.5 mm" is not "5 mm".
+SIZES ARE NEVER FUZZY. A size is one token: the number with whatever is glued
+to it and its unit ("m8", "a4", "60x40x40", ".5mm", "10mm" from "10 mm",
+"1/2"), and the sizes of two texts must be the same list in the same order:
+"A4" is not "A3", "10mm" is not "100mm", "M8 L20" is not "L8 M20", ".5mm" is
+not "5mm".
 
 Two strengths:
     same(a, b)   "this IS that item" — history, the requested-before hint,
-                 Request-again grouping. Only typing slips are forgiven: a
-                 missing/doubled letter inside the word, or two swapped
-                 neighbours, in words of 5+ letters (scisors, cotton/coton).
-                 No letter substitution: elastic/plastic, spring/string,
-                 motor/rotor, table/tablet stay different.
-    hits(q, t)   type-ahead suggestion; the user picks, so one substituted
-                 letter is also allowed (same first letter, 5+ letters).
+                 Request-again grouping. Only typing slips are forgiven, in
+                 words of 5+ letters: a doubled letter typed once or twice
+                 (scisors, coton), a vowel left out inside the word
+                 (بلاستك, machne), or two swapped neighbours (thraed). Never
+                 when both spellings are real words of the catalogue
+                 (taping / tapping), and never a different letter
+                 (elastic / plastic, spring / string, table / tablet).
+    hits(q, t)   type-ahead suggestion; the user picks, so one changed letter
+                 is also allowed (same first letter, 5+ letters).
 """
 import re
 import time
 import unicodedata
 
+from app.approvals.qtyflag import _norm
+
 _MAP = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ة": "ه", "ى": "ي",
                       "ؤ": "و", "ئ": "ي", "ـ": None, "ک": "ك", "ی": "ي", "ı": "i",
-                      "×": "x", "*": "x",
+                      "×": "x", "*": "x", "٫": ".", "٬": "",
                       **{chr(0x0660 + i): str(i) for i in range(10)},
                       **{chr(0x06F0 + i): str(i) for i in range(10)}})
-_DIGIT_X = re.compile(r"(?<=\d)\s*x\s*(?=\d)")                  # "60 x 40" -> "60x40"
-_TOK = re.compile(r"\d+(?:[.,/x]\d+)*|[^\W\d_]+")               # a whole size, or a word
+_UNITS = ("mm|cm|m|mtr|meter|metre|km|inch|in|ft|yd|yard|kg|g|gm|gr|gram|gsm|mg|ml|l|lt|ltr|"
+          "litre|liter|oz|lb|a|amp|v|volt|w|watt|kw|hp|kva|mah|ah|bar|psi|rpm|mic|micron|"
+          "denier|tex|ne|nm|pcs")
+_JOIN = [
+    (re.compile(r"(?<=\d)\s*x\s*(?=[.,]?\d)"), "x"),                         # 60 x 40 -> 60x40
+    (re.compile(r"(?<=\d)\s+(%s)\b" % _UNITS), r"\1"),                        # 10 mm   -> 10mm
+    (re.compile(r"(?<![^\W\d_])([^\W\d_])[-\s](?=\d)"), r"\1"),               # A-4     -> a4
+]
+# a size: optional leading decimal point, letters/digits with at least one digit,
+# continuing through . , / only when a digit follows; otherwise a plain word
+_TOK = re.compile(r"(?:[.,](?=\d))?[^\W_]*\d(?:[^\W_]|[.,/](?=\d))*|[^\W\d_]+")
 
 
 def fold(s):
     """Normalised text: tokens joined by single spaces, sizes kept whole."""
     s = unicodedata.normalize("NFKD", str(s or "").lower().translate(_MAP))
-    s = _DIGIT_X.sub("x", "".join(c for c in s if not unicodedata.combining(c)))
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    for rx, rep in _JOIN:
+        s = rx.sub(rep, s)
     return " ".join(t.replace(",", ".") for t in _TOK.findall(s))
 
 
+def _is_size(t):
+    return any(c.isdigit() for c in t)
+
+
 def _stem(t):
-    if t[0].isdigit():
+    if _is_size(t):
         return t
     if len(t) > 4 and t.startswith("ال"):
         return t[2:]
     if t.isascii() and len(t) > 3:
         if t.endswith("ies") and len(t) > 4:
             return t[:-3] + "y"
-        if t.endswith("es") and t[-3] in "sxz" or t.endswith(("ches", "shes")):
+        if t.endswith(("sses", "xes", "zzes", "ches", "shes")):
             return t[:-2]
         if t.endswith("s") and not t.endswith("ss"):
             return t[:-1]
@@ -63,9 +83,9 @@ def tokens(s):
 
 
 def sig(s):
-    """(word set, numbers in order) — what same() compares."""
+    """(word set, sizes in order) — what same() compares."""
     tk = tokens(s)
-    return frozenset(t for t in tk if not t[0].isdigit()), tuple(t for t in tk if t[0].isdigit())
+    return frozenset(t for t in tk if not _is_size(t)), tuple(t for t in tk if _is_size(t))
 
 
 def key(s):
@@ -74,12 +94,14 @@ def key(s):
     return " ".join(sorted(w)) + "|" + " ".join(n)
 
 
-def _slip(a, b):
-    """b is a with one typing slip: an inner letter dropped/doubled, or two
-    neighbours swapped. First and last letters stay put; 5+ letters."""
+_VOWELS = "aeiouاوي"
+
+
+def _slip(a, b, known=()):
+    """b is a with one typing slip (see the module note)."""
     if a == b:
         return True
-    if min(len(a), len(b)) < 5 or a[0] != b[0] or a[-1] != b[-1]:
+    if min(len(a), len(b)) < 5 or a[0] != b[0] or a[-1] != b[-1] or (a in known and b in known):
         return False
     if len(a) == len(b):
         d = [i for i in range(len(a)) if a[i] != b[i]]
@@ -87,7 +109,10 @@ def _slip(a, b):
     lo, hi = (a, b) if len(a) < len(b) else (b, a)
     if len(hi) - len(lo) != 1:
         return False
-    return any(hi[:i] + hi[i + 1:] == lo for i in range(1, len(hi) - 1))
+    # the extra letter is a doubled one (scissors/scisors) or a vowel left out
+    # inside the word (بلاستيك/بلاستك, machine/machne)
+    return any(hi[:i] + hi[i + 1:] == lo and (hi[i] == hi[i - 1] or hi[i] == hi[i + 1] or hi[i] in _VOWELS)
+               for i in range(1, len(hi) - 1))
 
 
 def _lev(a, b, cap):
@@ -107,33 +132,42 @@ def _lev(a, b, cap):
 
 def _near(a, b):
     """Type-ahead typo: letters only, 5+ letters, same first letter, 1 edit (2 from 8)."""
-    if a[0] != b[0] or a[0].isdigit() or min(len(a), len(b)) < 5:
+    if a[0] != b[0] or _is_size(a) or _is_size(b) or min(len(a), len(b)) < 5:
         return False
     cap = 1 if min(len(a), len(b)) < 8 else 2
     return _lev(a, b, cap) <= cap
 
 
-def same_sig(sa, sb):
+def same_sig(sa, sb, known=()):
     (wa, na), (wb, nb) = sa, sb
     if na != nb or not (wa or na) or not (wb or nb):
         return False
     if wa == wb:
         return True
-    return (all(x in wb or any(_slip(x, y) for y in wb) for x in wa)
-            and all(y in wa or any(_slip(y, x) for x in wa) for y in wb))
+    return (all(x in wb or any(_slip(x, y, known) for y in wb) for x in wa)
+            and all(y in wa or any(_slip(y, x, known) for x in wa) for y in wb))
 
 
-def same(a, b):
-    """Same item, any spelling (see the module note for what is forgiven)."""
-    return same_sig(sig(a), sig(b))
+def same(a, b, known=()):
+    """Same item, any spelling. Texts with no letters or digits fall back to
+    plain equality. `known`: catalogue words (catalogue_words())."""
+    sa, sb = sig(a), sig(b)
+    if not (sa[0] or sa[1]) or not (sb[0] or sb[1]):
+        return bool(_norm(a)) and _norm(a) == _norm(b)
+    return same_sig(sa, sb, known)
 
 
 def _word_score(w, t, last):
+    """How well query word w answers text word t: 3 equal, 2 prefix, 1 near, 0 no."""
     if w == t:
         return 3
-    if t.startswith(w) and (last or not w[0].isdigit()):   # a finished size must be whole
+    if _is_size(w):           # a size must be whole; only the word still being typed may be partial
+        return 2 if last and t.startswith(w) else 0
+    if _is_size(t):           # "inch" / "mm" typed alone meets the unit of "8inch" / "10mm"
+        return 2 if w == t.lstrip("0123456789./x") and len(w) >= 2 else 0
+    if t.startswith(w) and (last or len(w) >= 3):
         return 2
-    if not w[0].isdigit() and (_near(w, t) or (last and len(w) >= 5 and _near(w, t[:len(w)]))):
+    if _near(w, t) or (last and len(w) >= 5 and _near(w, t[:len(w)])):
         return 1
     return 0
 
@@ -158,9 +192,11 @@ def hits(q, text, qt=None):
 # Per-process copies of the tables the fallback scans, so a keystroke does not
 # drag 19k names across the ocean or re-tokenise them. Reloaded when the
 # table's signature (row count, max id, ...) changes, and at least every 10 min.
+# Only ids and names are cached: whatever is shown is re-read live by id.
 # --------------------------------------------------------------------------
 _CACHE = {}
 _TTL = 600
+MAX_WORDS = 8
 
 
 def _sig_values(row):
@@ -185,17 +221,18 @@ def cached(conn, name, sql, sig_sql, build):
 
 
 def index(rows, field="name"):
-    """Rows plus a word -> row positions map over code + name, for search()."""
+    """Rows plus a word -> row positions map over the NAME (codes are matched by
+    the SQL prefix search; their numbers are not sizes)."""
     vocab = {}
     for i, r in enumerate(rows):
-        for t in set(tokens("%s %s" % (r.get("code") or "", r.get(field) or ""))):
+        for t in set(tokens(r.get(field))):
             vocab.setdefault(t, []).append(i)
     return {"rows": rows, "vocab": vocab, "field": field}
 
 
 def search(ix, q, limit=20, skip=()):
     """Rows of an index() that answer q, best score first, ids in `skip` left out."""
-    qt = tokens(q)
+    qt = list(dict.fromkeys(tokens(q)))[:MAX_WORDS]
     if not qt:
         return []
     total = None
@@ -216,6 +253,21 @@ def search(ix, q, limit=20, skip=()):
     return [rows[i] for i in order[:limit]]
 
 
+def catalogue(conn):
+    """The active procurement catalogue, indexed (cached)."""
+    return cached(conn, "proc_items", "SELECT id, name FROM proc_items WHERE active=1",
+                  "SELECT COUNT(*), MAX(id), SUM(active), SUM(LENGTH(COALESCE(name,''))) FROM proc_items",
+                  index)
+
+
+def catalogue_words(conn):
+    """Real words of the catalogue: two of them are never one another's typo."""
+    try:
+        return catalogue(conn)["vocab"].keys()
+    except Exception:
+        return ()
+
+
 def text_index(rows):
     """[(text, sig)] for history(): distinct line texts, tokenised once."""
     return [(r["t"], sig(r["t"])) for r in rows if r.get("t")]
@@ -225,21 +277,32 @@ if __name__ == "__main__":          # self-check: python -m app.approvals.fuzzy
     yes = [("A4 Paper", "paper  a-4"), ("ورق A4", "الورق a4"), ("أكياس بلاستيك", "اكياس بلاستك"),
            ("مكنة خياطة", "مكنه خياطه"), ("Scissors", "scisors"), ("10mm needle", "needles 10 mm"),
            ("boxes", "box"), ("batteries", "battery"), ("ışık", "isik"), ("کیس", "كيس"),
-           ("carton 60 x 40", "Carton 60x40"), ("cotton thread", "coton thread"), ("thread", "thraed")]
+           ("carton 60 x 40", "Carton 60x40"), ("cotton thread", "coton thread"), ("thread", "thraed"),
+           ("Blouses", "blouse"), ("fuses 10A", "fuse 10 a"), ("phone cases", "phone case"), ("hoses", "hose"),
+           ("glasses", "glass"), ("brushes", "brush"), ("drill ٥٫٥ mm", "drill 5.5mm"), ("---", "---"),
+           ("Taping machine", "tapping machine")]          # neither is a catalogue word here
     no = [("A4 paper", "A3 paper"), ("10mm needle", "12mm needle"), ("needle", "needle holder"),
           ("bolt M8", "belt M8"), ("carton 60x40x40", "carton 60x60x40"), ("carton 40x40", "carton 40x40x40"),
           ("pipe 1 1/2 inch", "pipe 1/2 inch"), ("needle 0.5mm", "needle 5.0mm"), ("bolt M8x20", "bolt M20x8"),
           ("thread 40/2", "thread 2/40"), ("drill bit 5.5 mm", "drill bit 5 mm"), ("cable 2x2.5mm", "cable 2x5mm"),
           ("elastic band", "plastic band"), ("spring", "string"), ("motor belt", "rotor belt"),
-          ("switch", "stitch"), ("cable 5m", "table 5m"), ("drill", "grill"), ("table", "tablet")]
+          ("switch", "stitch"), ("cable 5m", "table 5m"), ("drill", "grill"), ("table", "tablet"),
+          ("needle .5mm", "needle 5mm"), ("bolt M8 L20", "bolt L8 M20"), ("steel rod 8mm 6m", "steel rod 8m 6mm"),
+          ("thread", "tread"), ("---", "--"), ("", ""), ("brush", "blush"), ("frame", "fame")]
     for a, b in yes:
         assert same(a, b), (a, b)
     for a, b in no:
         assert not same(a, b), (a, b)
+    assert not same("Taping machine", "tapping machine", known={"taping", "tapping", "machine"})
     assert hits("scis", "Scissors 8 inch") and hits("sciso", "Scissors") and hits("inch sciss", "Scissors 8 inch")
     assert hits("scisors", "Scissors") and hits("اكياس", "أكياس بلاستيك") and not hits("a3", "A4 paper")
     assert not hits("10mm needle", "100mm needle") and not hits("size 10 gloves", "gloves size 100")
     assert hits("needle 10", "needle 100") and not hits("glue", "blue paint") and not hits("bolt", "belt")
-    ix = index([{"id": 1, "code": "PPR-A4", "name": "Copy Paper A4"}, {"id": 2, "code": "SC-1", "name": "Scissors"}])
+    assert not hits("sticker a4", "STICKER A3 40*30") and not hits("m8 bolt", "Bolt M10 8 pcs")
+    assert hits("fuse 10a", "Fuses 10A") and hits("case phone", "Phone Cases")
+    ix = index([{"id": 1, "code": "PPR-A4", "name": "Copy Paper A4"}, {"id": 2, "code": "SC-1", "name": "Scissors"},
+                {"id": 3, "code": "NDL-12", "name": "Needle 14 mm"}, {"id": 4, "code": "NDL-14", "name": "Needle 12 mm"}])
     assert [r["id"] for r in search(ix, "a4 paper")] == [1] and [r["id"] for r in search(ix, "scisors")] == [2]
+    assert [r["id"] for r in search(ix, "needle 12 mm")] == [4]
+    assert _sig_values({"count": 5, "max": 9}) == (5, 9)
     print("fuzzy: OK")

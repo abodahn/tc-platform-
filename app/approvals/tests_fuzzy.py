@@ -35,6 +35,11 @@ def run():
        and not fz.same("spring", "string") and not fz.same("table", "tablet"))
     ok("hits: finished size is whole", not fz.hits("10mm needle", "100mm needle"))
     ok("PG row signature uses values", fz._sig_values({"count": 5, "max": 9}) == (5, 9))
+    ok("same: units/prefixes stay on their numbers", not fz.same("bolt M8 L20", "bolt L8 M20")
+       and not fz.same("needle .5mm", "needle 5mm") and fz.same("10mm needle", "needles 10 mm"))
+    ok("same: -se plurals", fz.same("Blouses", "blouse") and fz.same("fuses", "fuse"))
+    ok("same: two real catalogue words never merge",
+       not fz.same("taping machine", "tapping machine", known={"taping", "tapping"}))
 
     app = _app()
     with app.app_context():
@@ -48,6 +53,9 @@ def run():
         uid = conn.execute("SELECT id FROM users WHERE username='fz_ann'").fetchone()["id"]
         conn.execute("INSERT INTO proc_items (code, name, unit, active) VALUES ('PPR-A4', 'Copy Paper A4 80gsm', 'Ream', 1)")
         conn.execute("INSERT INTO proc_items (code, name, unit, active) VALUES ('BAG-01', 'أكياس بلاستيك', 'Pcs', 1)")
+        conn.execute("INSERT INTO proc_items (code, name, unit, active) VALUES ('NDL-12', 'Needle 14 mm', 'Pcs', 1)")
+        conn.execute("INSERT INTO proc_items (code, name, unit, active) VALUES ('NDL-14', 'Needle 12 mm', 'Pcs', 1)")
+        conn.execute("INSERT INTO proc_items (code, name, unit, active) VALUES ('OLD-1', 'Paper Old A4', 'Ream', 0)")
         conn.commit()
         conn.close()
         me = {"username": "fz_ann", "id": uid, "role": "normal_user"}
@@ -80,6 +88,16 @@ def run():
         ok("type-ahead: typo", [r["code"] for r in res] == ["PPR-A4"], res)
         res, _ = svc.search_items("paper a3")
         ok("type-ahead: other size -> nothing", res == [], res)
+        res, _ = svc.search_items("needle 12mm")
+        ok("type-ahead: code numbers are not sizes", [r["code"] for r in res] == ["NDL-14"], res)
+        res, _ = svc.search_items("old paper a4")
+        ok("type-ahead: switched-off item never offered", res == [], res)
+        conn = get_db()
+        conn.execute("UPDATE proc_items SET unit='Box' WHERE code='PPR-A4'")
+        conn.commit()
+        conn.close()
+        res, _ = svc.search_items("a4 paper")
+        ok("type-ahead: near rows read live (unit edit shows at once)", res and res[0]["unit"] == "Box", res)
         res, _ = svc.search_items("Copy")
         ok("type-ahead: exact hit not flagged near", res and not res[0].get("near"), res)
 
