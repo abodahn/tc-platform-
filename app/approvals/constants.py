@@ -890,6 +890,10 @@ PROC_PERMISSIONS = [
 # money-bearing reports gate on this one tuple.
 MONEY_PERMS = ("proc_purchasing", "proc_pay", "proc_admin")
 
+# Owner, 2026-12-12: nobody in the warehouse sees any price — not as a signer,
+# not as the requester, not on a quotation. Beats every grant but super_admin.
+NO_PRICE_ROLES = ("storekeeper", "warehouse_manager")
+
 # Who sees EVERY purchase request. Anyone else (a plain requester: proc_view /
 # proc_create only) sees just the requests they raised.
 ALL_PR_PERMS = ("proc_approve", "proc_purchasing", "proc_receive", "proc_pay", "proc_admin")

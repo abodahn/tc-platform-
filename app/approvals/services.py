@@ -838,6 +838,8 @@ def money_view(user, pr=None, steps=None, _deleg=None, _roles=None):
     if not user or (_pr_field(user, "account_status") or "active") != "active":
         return ""
     user = dict(user)
+    if user.get("role") in C.NO_PRICE_ROLES:
+        return ""
     if user.get("role") == "super_admin" or any(
             user_has_permission(user, perm) for perm in C.MONEY_PERMS):
         return "full"

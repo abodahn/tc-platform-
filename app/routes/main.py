@@ -20,7 +20,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 from config import Config
 from app.db import get_db, log_audit, utcnow
-from app.auth import login_required, permission_required, current_user, user_can
+from app.auth import login_required, permission_required, current_user, user_can, price_blind
 from app.security import (has_permission, role_label, ROLES, validate_password,
                           user_has_permission, system_scope)
 from app.navigation import NAV
@@ -243,6 +243,7 @@ def inject_globals():
         "notifications": notifs,
         "unread_count": unread,
         "can": user_can,
+        "price_blind": price_blind,
         "app_name": "TC Platform",
         "app_subtitle": "Unified Digital Operations, IT, AI & Business Control Center",
         "brand_logo": _brand_logo_file(),

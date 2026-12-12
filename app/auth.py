@@ -94,6 +94,14 @@ def user_can(permission):
     return bool(user) and user_has_permission(user, permission)
 
 
+def price_blind(user=None):
+    """Owner, 2026-12-12: the warehouse sees no price anywhere — purchase prices,
+    costs, stock value, quotations. True for storekeeper / warehouse_manager."""
+    from app.approvals.constants import NO_PRICE_ROLES
+    user = user if user is not None else current_user()
+    return bool(user) and (user.get("role") if hasattr(user, "get") else user["role"]) in NO_PRICE_ROLES
+
+
 def user_role_label():
     user = current_user()
     return role_label(user["role"]) if user else ""
