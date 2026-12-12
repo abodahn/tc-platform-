@@ -55,14 +55,17 @@ def history(conn, key, *, me=None, exclude_pr_id=None):
     iid, text, cat = _target(conn, key)
     if not iid and not text:
         return {"target": None, "rows": []}
-    # spelling-tolerant: compare the distinct line texts here, then fetch only those
-    # shortcut: distinct texts capped at 20k, move to a stored fold() key if pr_items outgrows it
+    # spelling-tolerant: the distinct line texts are tokenised once per process
+    # (fuzzy.cached, reloaded when pr_items changes) and compared here
     names = []
     if text:
-        names = [r["t"] for r in conn.execute(
-            "SELECT t FROM (SELECT DISTINCT item AS t FROM pr_items UNION "
-            "SELECT DISTINCT description AS t FROM pr_items) x LIMIT 20000").fetchall()
-            if r["t"] and fz.same(text, r["t"])][:300]
+        q = fz.sig(text)
+        texts = fz.cached(
+            conn, "pr_item_texts",
+            "SELECT DISTINCT item AS t FROM pr_items UNION SELECT DISTINCT description AS t FROM pr_items",
+            "SELECT COUNT(*), MAX(id), SUM(LENGTH(COALESCE(item,''))+LENGTH(COALESCE(description,''))) "
+            "FROM pr_items", fz.text_index)
+        names = [t for t, sg in texts if sg[1] == q[1] and fz.same_sig(q, sg)][:300]
     by_text = (" OR i.item IN (%s) OR i.description IN (%s)" % (_ph(names), _ph(names))) if names else ""
     rows = conn.execute(
         "SELECT i.id AS line_id, i.pr_id, i.item, i.description, i.unit, i.qty, i.issued_qty, "
@@ -173,14 +176,21 @@ def my_items(conn, username, limit=12):
             "FROM pr_items i JOIN pr_requests p ON p.id=i.pr_id WHERE p.is_active=1 "
             "AND LOWER(p.requester)=LOWER(?) AND p.created_at>=? AND p.status<>'draft' "
             "ORDER BY p.created_at DESC, i.id DESC LIMIT 1000", (username or "", since)).fetchall():
-        k = ("id", r["item_id"]) if r["item_id"] else ("t", fz.key(r["item"] or r["description"]))
-        if not k[1]:
+        text = r["item"] or r["description"]
+        k = ("id", r["item_id"]) if r["item_id"] else ("t", fz.key(text))
+        if k[1] == "|" or not k[1]:
             continue
-        if k[0] == "t" and k not in seen:     # a typo of a text already seen joins it
-            k = next((s for s in seen if s[0] == "t" and fz.same(s[1], k[1])), k)
+        if k[0] == "t" and k not in seen:     # a typing slip of a text already seen joins it
+            sg = fz.sig(text)
+            k = next((x for x, v in seen.items() if x[0] == "t" and v["_sig"][1] == sg[1]
+                      and fz.same_sig(v["_sig"], sg)), k)
         if k not in seen:    # newest first: the first one seen carries the last qty
             seen[k] = {"item": r["item"] or "", "description": r["description"] or r["item"] or "",
                        "unit": r["unit"] or "", "item_id": r["item_id"], "spare_id": r["spare_id"],
-                       "qty": float(r["qty"] or 0) + float(r["issued_qty"] or 0), "n": 0}
+                       "qty": float(r["qty"] or 0) + float(r["issued_qty"] or 0), "n": 0,
+                       "_sig": fz.sig(text)}
         seen[k]["n"] += 1
-    return sorted(seen.values(), key=lambda x: -x["n"])[:limit]
+    out = sorted(seen.values(), key=lambda x: -x["n"])[:limit]
+    for x in out:
+        x.pop("_sig", None)
+    return out

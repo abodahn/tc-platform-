@@ -7098,20 +7098,20 @@ def _near_items(q, cat, skip, n):
         return []
     conn = get_db()
     try:
-        rows = fz.cached_rows(
+        ix = fz.cached(
             conn, "proc_items",
             "SELECT id, code, name, unit, category_code, category_name FROM proc_items WHERE active=1",
-            "SELECT COUNT(*), MAX(id), SUM(active) FROM proc_items")
+            "SELECT COUNT(*), MAX(id), SUM(active), SUM(LENGTH(COALESCE(name,''))) FROM proc_items",
+            fz.index)
     except Exception:
         return []
     finally:
         conn.close()
-    if cat:
-        rows = [r for r in rows if r["category_code"] == cat]
     return [{"id": r["id"], "code": r["code"], "name": r["name"] or "",
              "unit": r["unit"] or "Pcs", "category_code": r["category_code"] or "",
              "category": r["category_name"] or "", "near": True}
-            for r in fz.search(rows, q, limit=n, skip=skip)]
+            for r in fz.search(ix, q, limit=500 if cat else n, skip=skip)
+            if not cat or r["category_code"] == cat][:n]
 
 
 def item_categories():

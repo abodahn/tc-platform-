@@ -29,6 +29,12 @@ def run():
     ok("same: typo + plural", fz.same("Scissors", "scisors"))
     ok("same: size differs -> no", not fz.same("A4 paper", "A3 paper") and not fz.same("10mm needle", "12mm needle"))
     ok("same: extra word -> no", not fz.same("needle", "needle holder"))
+    ok("same: size order / decimals -> no", not fz.same("carton 60x40x40", "carton 60x60x40")
+       and not fz.same("bolt M8x20", "bolt M20x8") and not fz.same("drill bit 5.5 mm", "drill bit 5 mm"))
+    ok("same: one-letter different word -> no", not fz.same("elastic band", "plastic band")
+       and not fz.same("spring", "string") and not fz.same("table", "tablet"))
+    ok("hits: finished size is whole", not fz.hits("10mm needle", "100mm needle"))
+    ok("PG row signature uses values", fz._sig_values({"count": 5, "max": 9}) == (5, 9))
 
     app = _app()
     with app.app_context():
@@ -45,7 +51,8 @@ def run():
         conn.commit()
         conn.close()
         me = {"username": "fz_ann", "id": uid, "role": "normal_user"}
-        for txt in ("Scissors 8 inch", "scisors 8 Inch", "اكياس بلاستيك", "أكياس بلاستك", "Scissors 10 inch"):
+        for txt in ("Scissors 8 inch", "scisors 8 Inch", "اكياس بلاستيك", "أكياس بلاستك", "Scissors 10 inch",
+                    "Elastic band 2cm", "Plastic band 2cm", "Carton 60x40x40", "carton 60x60x40"):
             svc.create_pr({"title": "fz", "department": "Sewing", "currency": "EGP"},
                           [{"item": txt, "qty": 1, "unit_price": 1}], me, submit=True, priced=True)
         conn = get_db()
@@ -55,8 +62,13 @@ def run():
             ok("history: typo line found, 10 inch left out", got == ["Scissors 8 inch", "scisors 8 Inch"], got)
             h = IL.history(conn, "أكياس بلاستيك", me="fz_ann")
             ok("history: Arabic spellings meet", len(h["rows"]) == 2, [r["item"] for r in h["rows"]])
+            h = IL.history(conn, "elastic band 2 cm", me="fz_ann")
+            ok("history: plastic band left out", [r["item"] for r in h["rows"]] == ["Elastic band 2cm"], h["rows"])
+            h = IL.history(conn, "CARTON 60 x 40 x 40", me="fz_ann")
+            ok("history: other carton size left out", [r["item"] for r in h["rows"]] == ["Carton 60x40x40"], h["rows"])
             mine = IL.my_items(conn, "fz_ann")
-            ok("request again: spellings grouped", sorted(m["n"] for m in mine) == [1, 2, 2], mine)
+            ok("request again: spellings grouped", sorted(m["n"] for m in mine) == [1, 1, 1, 1, 1, 2, 2], mine)
+            ok("request again: no internal keys leak", all("_sig" not in m for m in mine), mine)
         finally:
             conn.close()
         res, _ = svc.search_items("a4 paper")
@@ -64,7 +76,7 @@ def run():
         ok("type-ahead: flagged near", res and res[0].get("near"), res)
         res, _ = svc.search_items("اكياس")
         ok("type-ahead: Arabic alef", [r["code"] for r in res] == ["BAG-01"], res)
-        res, _ = svc.search_items("coppy pap")
+        res, _ = svc.search_items("paperr a4")
         ok("type-ahead: typo", [r["code"] for r in res] == ["PPR-A4"], res)
         res, _ = svc.search_items("paper a3")
         ok("type-ahead: other size -> nothing", res == [], res)
