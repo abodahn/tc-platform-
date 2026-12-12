@@ -163,7 +163,7 @@
           </form>
         </details>
         {% endif %}
-        {% if r.status in ('in_transit', 'partially_received') and can_receive %}
+        {% if r.status in ('po_issued', 'in_transit', 'partially_received') and can_receive %}
         <a class="btn btn-sm otw-btn" href="{{ url_for('approvals.detail', pr_id=r.id) }}#prReceive" data-i18n="otw.receive">Receive</a>
         {% endif %}
         <button class="otw-tog" type="button" aria-expanded="true" aria-controls="otwM{{ r.id }}" hidden>

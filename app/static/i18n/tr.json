@@ -3194,6 +3194,7 @@
   "proc.delivery.email_cancel": "İptali tedarikçiye e-postayla gönder",
   "proc.delivery.cancel_btn": "Siparişi iptal et",
   "proc.delivery.late_nav": "Geciken teslimatlar",
+  "proc.delivery.recv_nav": "Mal kabul",
   "proc.delivery.list_title": "Açık siparişler ve geciken teslimatlar",
   "proc.delivery.list_sub": "Hâlâ mal bekleyen tüm satın alma siparişleri, en çok geciken önce, tedarikçinin söz verdiği tarihle.",
   "proc.delivery.all_open": "Tüm açık siparişler",

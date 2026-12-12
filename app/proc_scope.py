@@ -49,7 +49,7 @@ SENIOR_ROLES = frozenset({"ceo", "managing_director", "board", "plant_director"}
 NAV_KEYS = frozenset(
     [it[0] for sec in NAV if sec["section"] == "nav.procurement_cycle" for it in sec["items"]]
     + [it[0] for sec in NAV for it in sec["items"] if it[4] in COMPANION_PERMS]
-    + ["my_work", "itsm", "calls", "chat", "hrm_hub"]
+    + ["my_work", "itsm", "calls", "chat", "hrm_hub", "wh_receiving"]
     + ["hrm_me_attendance", "hrm_me_leave", "hrm_me_requests", "hrm_team"]   # lane B: HR self-service
     + ["hrm_my_payslips"])          # lane C: an employee's own payslips
 

@@ -98,6 +98,8 @@ NAV = [
     # ---- Making it. Material in, then cut, sew, wash, inspect, ship ---
     {"section": "nav.g_factory", "items": [
         ("warehouse", "nav.warehouse", "server", "warehouse.index", "wh_view", "nav.b_materials"),
+        # The store's door to the orders waiting for goods (the open-orders list, rows -> receive form).
+        ("wh_receiving", "proc.delivery.recv_nav", "boxes", "approvals.deliveries", "proc_receive", "nav.b_materials"),
         ("wh_rolls", "nav.wh_rolls", "boxes", "warehouse.rolls", "wh_view", "nav.b_materials"),
         ("wh_fg", "nav.wh_fg", "kanban", "warehouse.fg", "wh_view", "nav.b_materials"),
         ("cutroom", "nav.cutroom", "target", "cutroom.index", "cut_view", "nav.b_make"),

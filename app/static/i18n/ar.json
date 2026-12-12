@@ -3194,6 +3194,7 @@
   "proc.delivery.email_cancel": "ابعت الإلغاء للمورد على الإيميل",
   "proc.delivery.cancel_btn": "إلغاء الأمر",
   "proc.delivery.late_nav": "التوريدات المتأخرة",
+  "proc.delivery.recv_nav": "الاستلام",
   "proc.delivery.list_title": "الأوامر المفتوحة والتوريدات المتأخرة",
   "proc.delivery.list_sub": "كل أوامر الشراء اللي لسه مستنية بضاعة، الأكتر تأخير الأول، ومعاها الميعاد اللي المورد وعد بيه.",
   "proc.delivery.all_open": "كل الأوامر المفتوحة",
