@@ -168,6 +168,8 @@
   {% else %}
   <span data-i18n="proc.hist_none">first order</span>
   {% endif %}
+  {#- every earlier request of this item: requested -> ordered -> received (item_life.py) -#}
+  <a href="{{ url_for('approvals.item_life', item_id=it.item_id) if it.item_id else url_for('approvals.item_life', q=it.item or it.description) }}" data-i18n="proc.itemlife.history_link">History</a>
 </div>
 {% endmacro %}
 
