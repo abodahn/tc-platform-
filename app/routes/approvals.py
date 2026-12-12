@@ -808,7 +808,7 @@ def api_spares():
                     "SELECT id, code, name, uom, stock_qty, reserved_qty, reorder_level "
                     "FROM mnt_spare_parts WHERE is_active=1 AND id IN (%s)" % ",".join("?" * len(near)),
                     near).fetchall()}
-                rows = list(rows) + [fresh[i] for i in near if i in fresh and fz.hits(q, fresh[i]["name"])]
+                rows = list(rows) + [fresh[i] for i in near if i in fresh and fz.fits(q, fresh[i]["name"])]
     except Exception:
         pass
     finally:

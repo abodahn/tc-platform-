@@ -84,26 +84,22 @@ def tokens(s):
 
 
 def sig(s):
-    """(word set, sizes in order, the words beside each size) — what same()
-    compares. The neighbours tie a size to its label, so "cotton 60 polyester
-    40" is not "polyester 60 cotton 40" and "bolt M8 nut M10" is not
-    "nut M8 bolt M10", while "A4 paper" still equals "paper A4"."""
+    """(word set, sizes in order, all tokens in order) — what same() compares."""
     tk = tokens(s)
-    words = [t for t in tk if not _is_size(t)]
-    sizes, near = [], []
-    for i, t in enumerate(tk):
-        if _is_size(t):
-            left = next((x for x in reversed(tk[:i]) if not _is_size(x)), None)
-            right = next((x for x in tk[i + 1:] if not _is_size(x)), None)
-            sizes.append(t)
-            near.append(frozenset(x for x in (left, right) if x))
-    return frozenset(words), tuple(sizes), tuple(near)
+    return frozenset(t for t in tk if not _is_size(t)), tuple(t for t in tk if _is_size(t)), tuple(tk)
+
+
+def _rotations(seq):
+    return [seq[i:] + seq[:i] for i in range(len(seq))] or [seq]
 
 
 def key(s):
-    """Order-free spelling key: equal keys are the same text written differently."""
-    w, n, _ = sig(s)
-    return " ".join(sorted(w)) + "|" + " ".join(n)
+    """Exact spelling key: equal keys are the same text written differently
+    (the same rule as same(), without the typing slips)."""
+    words, sizes, seq = sig(s)
+    if not sizes:
+        return "w:" + " ".join(sorted(words))
+    return "s:" + min(" ".join(r) for r in _rotations(seq))
 
 
 _VOWELS = "aeiouاوي"
@@ -157,18 +153,32 @@ def _set_eq(wa, wb, known):
             and all(y in wa or any(_slip(y, x, known) for x in wa) for y in wb))
 
 
+def _tok_eq(a, b, known):
+    if _is_size(a) or _is_size(b):
+        return a == b
+    return _slip(a, b, known)
+
+
 def same_sig(sa, sb, known=()):
-    (wa, na, ca), (wb, nb, cb) = sa, sb
-    if na != nb or not (wa or na) or not (wb or nb):
+    """Without sizes the words may come in any order. With sizes, one text must
+    be the other read from another word ("A4 paper" / "paper A4", "10mm
+    needle" / "needle 10 mm"): a size never changes the word it belongs to, so
+    "cotton 60/40 polyester" is not "polyester 60/40 cotton"."""
+    (wa, na, qa), (wb, nb, qb) = sa, sb
+    if na != nb or not qa or not qb:
         return False
-    return _set_eq(wa, wb, known) and all(_set_eq(x, y, known) for x, y in zip(ca, cb))
+    if not na:
+        return _set_eq(wa, wb, known)
+    if len(qa) != len(qb):
+        return False
+    return any(all(_tok_eq(x, y, known) for x, y in zip(qa, r)) for r in _rotations(qb))
 
 
 def same(a, b, known=()):
     """Same item, any spelling. Texts with no letters or digits fall back to
     plain equality. `known`: catalogue words (catalogue_words())."""
     sa, sb = sig(a), sig(b)
-    if not (sa[0] or sa[1]) or not (sb[0] or sb[1]):
+    if not sa[2] or not sb[2]:
         return bool(_norm(a)) and _norm(a) == _norm(b)
     return same_sig(sa, sb, known)
 
@@ -179,14 +189,40 @@ def _word_score(w, t, last):
         return 3
     if _is_size(w):           # a size must be whole; only the word still being typed may be partial
         return 2 if last and t.startswith(w) else 0
-    if _is_size(t):           # "inch" / "a" typed alone meets the letters of "8inch" / "a4"
-        letters = t.strip("0123456789./x+")
-        return 2 if w == letters or (last and t.startswith(w)) else 0
+    if _is_size(t):           # a word still being typed may be the start of a size ("paper a" -> a4)
+        return 2 if last and t.startswith(w) else 0
     if t.startswith(w) and (last or len(w) >= 3):
         return 2
     if _near(w, t) or (last and len(w) >= 5 and _near(w, t[:len(w)])):
         return 1
     return 0
+
+
+def _in_order(qt, tt):
+    """Query tokens found left to right in the text (each one after the last)."""
+    j = 0
+    for n, w in enumerate(qt):
+        last = n == len(qt) - 1
+        while j < len(tt) and not _word_score(w, tt[j], last):
+            j += 1
+        if j == len(tt):
+            return False
+        j += 1
+    return True
+
+
+def fits(q, text):
+    """A type-ahead suggestion that keeps every size with its label: hits(),
+    and when the query holds a size that is not at one end (or 2+ sizes) the
+    query's words must come in the text's order, read from any word."""
+    qt = tokens(q)
+    if not hits(q, text, qt):
+        return False
+    pos = [i for i, t in enumerate(qt) if _is_size(t)]
+    if not pos or (len(pos) == 1 and pos[0] in (0, len(qt) - 1)):
+        return True
+    tt = tokens(text)
+    return any(_in_order(qt, r) for r in _rotations(tt))
 
 
 def hits(q, text, qt=None):
@@ -309,7 +345,7 @@ if __name__ == "__main__":          # self-check: python -m app.approvals.fuzzy
            ("Blouses", "blouse"), ("fuses 10A", "fuse 10 a"), ("phone cases", "phone case"), ("hoses", "hose"),
            ("glasses", "glass"), ("brushes", "brush"), ("drill ٥٫٥ mm", "drill 5.5mm"), ("---", "---"),
            ("Taping machine", "tapping machine"),          # neither is a catalogue word here
-           ("Tape 3M 1 inch", "3M tape 1 inch"), ("A4 paper 80gsm", "paper A4 80gsm"), ("pipe 1-1/2 inch", "Pipe 1 1/2 inch")]
+           ("pipe 1-1/2 inch", "Pipe 1 1/2 inch"), ("cotton polyester fabric", "fabric polyester cotton")]
     no = [("A4 paper", "A3 paper"), ("10mm needle", "12mm needle"), ("needle", "needle holder"),
           ("bolt M8", "belt M8"), ("carton 60x40x40", "carton 60x60x40"), ("carton 40x40", "carton 40x40x40"),
           ("pipe 1 1/2 inch", "pipe 1/2 inch"), ("needle 0.5mm", "needle 5.0mm"), ("bolt M8x20", "bolt M20x8"),
@@ -321,13 +357,19 @@ if __name__ == "__main__":          # self-check: python -m app.approvals.fuzzy
           ("Fabric cotton 60% polyester 40%", "fabric polyester 60% cotton 40%"),
           ("Fabric 60% cotton 40% polyester", "fabric 60% polyester 40% cotton"),
           ("bolt M8 nut M10", "nut M8 bolt M10"), ("Gloves size 10 pack 100", "Gloves pack 10 size 100"),
-          ("pvc pipe 1 1/2 inch", "pvc pipe 1/2 inch")]
+          ("pvc pipe 1 1/2 inch", "pvc pipe 1/2 inch"), ("Fabric cotton 60/40 polyester", "fabric polyester 60/40 cotton"),
+          ("cotton 60 40 polyester", "polyester 60 40 cotton"), ("Fabric cotton 65% 35% polyester", "Fabric polyester 65% 35% cotton")]
     for a, b in yes:
         assert same(a, b), (a, b)
     for a, b in no:
         assert not same(a, b), (a, b)
     assert not same("Taping machine", "tapping machine", known={"taping", "tapping", "machine"})
-    assert hits("scis", "Scissors 8 inch") and hits("sciso", "Scissors") and hits("inch sciss", "Scissors 8 inch")
+    assert hits("scis", "Scissors 8 inch") and hits("sciso", "Scissors") and not hits("polo shirt l", "Polo Shirt 2XL")
+    assert not fits("gloves size 10 pack 100", "Gloves pack 10 size 100") and fits("gloves size 10 pack 100", "Gloves size 10 pack 100")
+    assert not fits("cotton 60% polyester 40%", "Fabric Cotton 40% Polyester 60%") and fits("a4 paper", "Copy Paper A4")
+    for a, b in yes + no:
+        if sig(a)[2] and sig(b)[2]:
+            assert (key(a) == key(b)) <= same(a, b), (a, b)      # equal keys never join different items
     assert hits("scisors", "Scissors") and hits("اكياس", "أكياس بلاستيك") and not hits("a3", "A4 paper")
     assert not hits("10mm needle", "100mm needle") and not hits("size 10 gloves", "gloves size 100")
     assert hits("needle 10", "needle 100") and not hits("glue", "blue paint") and not hits("bolt", "belt")

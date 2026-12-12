@@ -7114,7 +7114,7 @@ def _near_items(q, cat, skip, n):
              "unit": r["unit"] or "Pcs", "category_code": r["category_code"] or "",
              "category": r["category_name"] or "", "near": True}
             for r in (live[i] for i in near if i in live)
-            if fz.hits(q, r["name"])][:n]          # renamed since the cache: checked again
+            if fz.fits(q, r["name"])][:n]          # renamed since the cache, sizes kept with their labels
 
 
 def item_categories():

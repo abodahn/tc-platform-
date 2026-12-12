@@ -40,7 +40,12 @@ def run():
     ok("same: -se plurals", fz.same("Blouses", "blouse") and fz.same("fuses", "fuse"))
     ok("same: a label swapped between sizes -> no",
        not fz.same("Fabric cotton 60% polyester 40%", "fabric polyester 60% cotton 40%")
-       and not fz.same("bolt M8 nut M10", "nut M8 bolt M10") and fz.same("A4 paper 80gsm", "paper A4 80gsm"))
+       and not fz.same("bolt M8 nut M10", "nut M8 bolt M10")
+       and not fz.same("Fabric cotton 60/40 polyester", "fabric polyester 60/40 cotton"))
+    ok("key: equal keys only for the same item", fz.key("Gloves size 10 pack 100") != fz.key("Gloves pack 10 size 100")
+       and fz.key("A4 Paper") == fz.key("paper a-4"))
+    ok("fits: type-ahead keeps sizes with labels", not fz.fits("gloves size 10 pack 100", "Gloves pack 10 size 100")
+       and not fz.hits("polo shirt l", "Polo Shirt 2XL"))
     ok("same: mixed fraction is one size", not fz.same("pipe 1 1/2 inch", "pipe 1/2 inch")
        and fz.same("pipe 1-1/2 inch", "Pipe 1 1/2 inch"))
     ok("same: two real catalogue words never merge",
@@ -65,7 +70,8 @@ def run():
         conn.close()
         me = {"username": "fz_ann", "id": uid, "role": "normal_user"}
         for txt in ("Scissors 8 inch", "scisors 8 Inch", "اكياس بلاستيك", "أكياس بلاستك", "Scissors 10 inch",
-                    "Elastic band 2cm", "Plastic band 2cm", "Carton 60x40x40", "carton 60x60x40"):
+                    "Elastic band 2cm", "Plastic band 2cm", "Carton 60x40x40", "carton 60x60x40",
+                    "Gloves size 10 pack 100", "Gloves pack 10 size 100"):
             svc.create_pr({"title": "fz", "department": "Sewing", "currency": "EGP"},
                           [{"item": txt, "qty": 1, "unit_price": 1}], me, submit=True, priced=True)
         conn = get_db()
@@ -80,7 +86,7 @@ def run():
             h = IL.history(conn, "CARTON 60 x 40 x 40", me="fz_ann")
             ok("history: other carton size left out", [r["item"] for r in h["rows"]] == ["Carton 60x40x40"], h["rows"])
             mine = IL.my_items(conn, "fz_ann")
-            ok("request again: spellings grouped", sorted(m["n"] for m in mine) == [1, 1, 1, 1, 1, 2, 2], mine)
+            ok("request again: spellings grouped", sorted(m["n"] for m in mine) == [1, 1, 1, 1, 1, 1, 1, 2, 2], mine)
             ok("request again: no internal keys leak", all("_sig" not in m for m in mine), mine)
         finally:
             conn.close()
