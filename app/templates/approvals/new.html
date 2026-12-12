@@ -235,6 +235,10 @@
         <span class="li-photo-h" data-i18n="proc.photo">Photo</span>
         <span></span>
       </div>
+      {#- "Request again": this user's own recent lines (/api/my-items); hidden when there are none -#}
+      <div class="chips li-again" id="againChips" hidden>
+        <span class="muted" data-i18n="proc.itemlife.again">Request again:</span>
+      </div>
       <div id="rows"></div>
       {% if can_price %}
       <div class="total-bar mt-3">
@@ -377,6 +381,7 @@
       + '<button type="button" class="li-del" title="Remove">✕</button>'
       + '<output class="li-pack" hidden></output>'
       + '<output class="li-qtyflag" hidden role="status"></output>'
+      + '<output class="li-seen" hidden role="status"></output>'
       + '</div>';
   }
   // Item photo: one per line. The file input is named photo_<key> and the hidden
@@ -807,6 +812,15 @@
     }
   }
 
+  // The "Request again" chips (script below) fill the blank last line, else add one.
+  window.tcAddLine = function(it){
+    var r = rows.lastElementChild;
+    if (!r || r.querySelector('[name="description[]"]').value.trim()) { addRow(); r = rows.lastElementChild; }
+    fillRow(r, it); recalc();
+    r.querySelector('[name="description[]"]').dispatchEvent(new Event('change', {bubbles: true}));
+    return r;
+  };
+
   // Editing an existing draft: render all its line items.
   var EDIT_ITEMS = {{ (edit_items or [])|tojson }};
   if (EDIT_ITEMS && EDIT_ITEMS.length) {
@@ -1063,6 +1077,92 @@
   rows.addEventListener('change', onEdit);
   if (dept) dept.addEventListener('change', function(){ rows.querySelectorAll('.li-row').forEach(soon); });
   rows.querySelectorAll('.li-row').forEach(soon);    // edit / copy: judge what is already there
+})();
+</script>
+
+<script>
+(function () {
+  // Item life cycle (app/approvals/item_life.py). 1) under each line, a quiet
+  // "requested before" note, and a warning when an open request already holds
+  // the item; request numbers only of requests this user may open, a price only
+  // for a full money view (the endpoint decides). 2) "Request again" chips.
+  var rows = document.getElementById('rows');
+  if (!rows || !window.fetch) return;
+  var URL_ = {{ url_for('approvals.api_item_seen') | tojson }};
+  var MINE = {{ url_for('approvals.api_my_items') | tojson }};
+  var EXCLUDE = {{ (editing.id if editing else 0) | tojson }};
+  function T(k, en){ var v = window.tcT ? window.tcT(k) : k; return (v && v !== k) ? v : en; }
+  function fmtN(x){ return Number(x).toLocaleString('en-US', {maximumFractionDigits: 3}); }
+  function val(r, n){ var el = r.querySelector('[name="' + n + '"]'); return el ? el.value.trim() : ''; }
+  function el(tag, cls, text){ var e = document.createElement(tag); if (cls) e.className = cls;
+    if (text != null) e.textContent = text; return e; }
+  function iso(s){ return '\u2068' + s + '\u2069'; }      // numbers and dates stay LTR inside Arabic
+  function check(r){
+    var out = r.querySelector('.li-seen');
+    var item = val(r, 'item[]') || val(r, 'description[]'), iid = val(r, 'item_id[]');
+    if (!out) return;
+    if (!item && !iid) { out.hidden = true; return; }
+    var seq = (r._isSeq = (r._isSeq || 0) + 1);
+    var p = new URLSearchParams({item: item, item_id: iid, exclude: String(EXCLUDE || '')});
+    fetch(URL_ + '?' + p.toString(), {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
+      .then(function(res){ return res.ok ? res.json() : null; })
+      .then(function(d){
+        if (!d || seq !== r._isSeq) return;            // a newer keystroke won
+        out.textContent = '';
+        if (!d.times && !(d.open && d.open.length)) { out.hidden = true; return; }
+        (d.open || []).forEach(function(o){
+          var st = T('proc.status.' + o.status, String(o.status || '').replace(/_/g, ' '));
+          out.appendChild(el('span', 'badge b-pending li-seen-open', '\u26a0 ' + (o.pr_no
+            ? T('proc.itemlife.open_in', 'Already in open request') + ' ' + iso(o.pr_no) + ' (' + st + ')'
+            : T('proc.itemlife.open_other', 'Already in another open request') + ' (' + st + ')')));
+        });
+        if (d.times) {
+          var s = '\u21ba ' + T('proc.itemlife.seen', 'Requested before') + ' ' + iso(d.times) + ' '
+            + T('proc.itemlife.times', 'times');
+          if (d.last) s += ' — ' + T('proc.itemlife.last_on', 'last on') + ' ' + iso(d.last.date)
+            + ' (' + iso(fmtN(d.last.qty) + (d.last.unit ? ' ' + d.last.unit : '')) + ')';
+          if (d.lead_avg != null) s += ' · ' + T('proc.itemlife.avg_delivery', 'avg delivery') + ' '
+            + iso(d.lead_avg) + ' ' + T('proc.delivery.days', 'days');
+          if (d.price != null) s += ' · ' + T('proc.itemlife.last_price', 'last price') + ' '
+            + iso(fmtN(d.price) + ' ' + (d.currency || '')) + (d.supplier ? ' ' + T('proc.itemlife.from', 'from') + ' ' + d.supplier : '');
+          out.appendChild(el('span', null, s + ' · '));
+        }
+        var a = el('a', null, T('proc.itemlife.full_history', 'full history'));
+        a.href = d.url; a.target = '_blank'; a.rel = 'noopener';   // the draft stays untouched
+        out.appendChild(a);
+        out.hidden = false;
+      })
+      .catch(function(){ /* a hint, not a gate: stay silent offline */ });
+  }
+  function soon(r){ clearTimeout(r._isT); r._isT = setTimeout(function(){ check(r); }, 450); }
+  function onEdit(e){
+    var r = e.target.closest && e.target.closest('.li-row');
+    if (r && /^(description|item|item_id)\[\]$/.test(e.target.name || '')) soon(r);
+  }
+  rows.addEventListener('input', onEdit);
+  rows.addEventListener('change', onEdit);
+  rows.querySelectorAll('.li-row').forEach(soon);    // edit / copy: judge what is already there
+
+  var strip = document.getElementById('againChips');
+  if (!strip || !window.tcAddLine) return;
+  fetch(MINE, {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
+    .then(function(res){ return res.ok ? res.json() : null; })
+    .then(function(d){
+      var items = (d && d.items) || [];
+      items.forEach(function(it){
+        var b = el('button', 'chip', (it.description || it.item) + ' · ' + fmtN(it.qty) + (it.unit ? ' ' + it.unit : ''));
+        b.type = 'button';
+        b.addEventListener('click', function(){
+          var r = window.tcAddLine({item: it.item, description: it.description, unit: it.unit, qty: it.qty,
+                                    item_id: it.item_id, spare_id: it.spare_id});
+          var q = r && r.querySelector('[name="qty[]"]');
+          if (q) q.focus();
+        });
+        strip.appendChild(b);
+      });
+      strip.hidden = !items.length;
+    })
+    .catch(function(){});
 })();
 </script>
 

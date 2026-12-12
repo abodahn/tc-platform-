@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% from "_views.html" import lv_head, lv_bar, lvv %}
+{% block content_class %}proc{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}?v={{ static_v('css/procurement.css') }}">
+{{ lv_head('proc-itemlife') }}{% endblock %}
+{% block title %}{{ page_title }}{% endblock %}
+{% block content %}
+{#- An item's life cycle (app/approvals/item_life.py): every time it was asked
+    for -> ordered -> received. A request this viewer may not open shows its date,
+    department, quantity and status only; a price only where money_views allows. -#}
+{%- macro st(s) -%}<span class="badge b-{{ 'rejected' if s in ('rejected', 'cancelled') else ('approved' if s in ('received', 'closed') else 'pending') }} nw" data-i18n="proc.status.{{ s }}">{{ (s or '')|replace('_', ' ')|title }}</span>{%- endmacro -%}
+{%- set xq = {'item_id': request.args.get('item_id')} if request.args.get('item_id') else {'q': q} -%}
+
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="proc.settings_eyebrow">Procurement</div>
+    <h1 data-i18n="proc.itemlife.title">Item history</h1>
+    <div class="sub" data-i18n="proc.itemlife.sub">Every time an item was requested, ordered and received — how much, from whom and how long it took.</div>
+  </div>
+</div>
+
+<div class="panel">
+  <form class="panel-pad flex gap center wrap" method="get" action="{{ url_for('approvals.item_life') }}" role="search">
+    <input class="input" style="flex:1 1 240px;min-width:0" type="search" name="q" value="{{ q }}" maxlength="200"
+           placeholder="Item name or catalogue code" data-i18n-ph="proc.itemlife.search_ph" aria-label="Item name or catalogue code" autocomplete="off">
+    <button class="btn btn-primary" type="submit" data-i18n="proc.itemlife.search">Show history</button>
+    {% if h and h.rows %}
+    <a data-file-download class="btn btn-ghost" href="{{ url_for('approvals.item_life_xlsx', **xq) }}">
+      <svg class="ico"><use href="#i-report"></use></svg>
+      <span data-i18n="proc.export_xlsx">Export to Excel</span> <span class="muted">({{ h.rows|length }})</span></a>
+    {% endif %}
+  </form>
+  {% if matches %}
+  <div class="panel-pad chips" style="padding-top:0;align-items:center">
+    <span class="muted" data-i18n="proc.itemlife.matches">Catalogue matches</span>
+    {% for m in matches %}
+    <a class="chip" href="{{ url_for('approvals.item_life', item_id=m.id) }}"><bdi>{{ m.code }}</bdi> · {{ m.name }}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+{% if h %}
+{% set s = h.summary %}
+<h2 class="mt-4" style="font-size:18px;overflow-wrap:anywhere">{% if h.target.code %}<bdi class="muted">{{ h.target.code }}</bdi> · {% endif %}{{ (h.target.name or q)|ut }}</h2>
+{% if not h.rows %}
+<div class="panel mt-3"><div class="panel-pad muted" data-i18n="proc.itemlife.none">This item was never requested before.</div></div>
+{% else %}
+<div class="grid cols-4 mt-3">
+  <div class="kpi info">
+    <div class="kval">{{ s.times }}</div>
+    <div class="klabel" data-i18n="proc.itemlife.k_times">Times requested</div>
+  </div>
+  <div class="kpi">
+    <div class="kval">{{ '%g'|format(s.total_qty) }}</div>
+    <div class="klabel"><span data-i18n="proc.itemlife.k_qty">Total quantity</span>{% if s.last %} · {{ s.last.unit or '' }}{% endif %}</div>
+  </div>
+  <div class="kpi">
+    <div class="kval" style="font-size:22px"><bdi>{{ s.last.date if s.last else '—' }}</bdi></div>
+    <div class="klabel"><span data-i18n="proc.itemlife.k_last">Last requested</span>{% if s.last %} · {{ '%g'|format(s.last.qty_req) }} {{ s.last.unit or '' }}{% endif %}</div>
+  </div>
+  <div class="kpi good">
+    <div class="kval">{{ s.lead_avg if s.lead_avg is not none else '—' }}</div>
+    <div class="klabel"><span data-i18n="proc.itemlife.k_lead">Average delivery, days</span>{% if s.lead_min is not none %} · <bdi>{{ s.lead_min }}–{{ s.lead_max }}</bdi>{% endif %}</div>
+  </div>
+</div>
+
+<div class="panel mt-3"><div class="panel-pad flex gap wrap" style="row-gap:6px">
+  {% if s.suppliers %}<span><span class="muted" data-i18n="proc.itemlife.k_suppliers">Suppliers used</span>: <b>{{ s.suppliers|join(', ') }}</b></span>{% endif %}
+  {% if s.last_price is defined %}
+  <span><span class="muted" data-i18n="proc.itemlife.k_price">Last price</span>:
+    <b><bdi>{{ '{:,.2f}'.format(s.last_price) }} {{ s.last_currency or '' }}</bdi></b>{% if s.last_supplier %} · {{ s.last_supplier }}{% endif %}
+    {%- if s.price_change_pct is defined %} <span class="badge {{ 'b-rejected' if s.price_change_pct > 0 else 'b-approved' }} nw"><bdi>{{ '%+g'|format(s.price_change_pct) }}%</bdi> <span data-i18n="proc.itemlife.k_change">vs previous</span></span>{% endif %}</span>
+  {% endif %}
+  {% if s.open %}
+  <span><span class="muted" data-i18n="proc.itemlife.k_open">In open requests</span>:
+    {% for o in s.open %}{% if o.pr_no %}<a href="{{ url_for('approvals.detail', pr_id=o.pr_id) }}">{{ o.pr_no }}</a>{% else %}<span class="muted" data-i18n="proc.itemlife.other_req">another request</span>{% endif %} ({{ st(o.status) }}){{ ', ' if not loop.last }}{% endfor %}</span>
+  {% endif %}
+</div></div>
+
+{%- set money = h.rows|selectattr('money')|list|length > 0 %}
+<div class="panel mt-3">
+  {{ lv_bar('proc-itemlife') }}
+  <div class="panel-pad">
+    <div class="tbl-wrap">
+    <table class="tbl" data-lv-key="proc-itemlife"
+           data-lv-groups="status|Status|proc.status,dept|Department|proc.department,vendor|Vendor|proc.vendor_l,month|Month|lv.g.month"
+           data-lv-order="pending,approved,po_issued,in_transit,partially_received,received,closed,rejected,cancelled,draft">
+      <thead><tr>
+        <th data-i18n="proc.itemlife.c_date" data-lv-col="date">Requested</th>
+        <th data-i18n="proc.pr" data-lv-col="pr">Request</th>
+        <th data-i18n="proc.department" data-lv-col="dept">Department</th>
+        <th data-i18n="proc.qty" data-lv-col="qty">Qty</th>
+        <th data-i18n="proc.status" data-lv-col="state">Status</th>
+        <th data-i18n="proc.itemlife.c_ordered" data-lv-col="po">Ordered</th>
+        <th data-i18n="proc.itemlife.c_received" data-lv-col="recv">Received</th>
+        <th data-i18n="proc.itemlife.c_lead" data-lv-col="lead">Lead time</th>
+        {% if money %}<th data-i18n="proc.unit_price" data-lv-col="price">Unit price</th>{% endif %}
+      </tr></thead>
+      <tbody>
+      {% for r in h.rows %}
+        <tr data-lv-board="{{ lvv(r.status, r.status|replace('_', ' ')|title, 'proc.status.' ~ r.status) }}"
+            data-lv-group-status="{{ lvv(r.status, r.status|replace('_', ' ')|title, 'proc.status.' ~ r.status) }}"
+            data-lv-group-dept="{{ lvv(r.department or 'none', r.department or '—', '') }}"
+            data-lv-group-vendor="{{ lvv(r.supplier or 'none', r.supplier or '—', '' if r.supplier else 'lv.no_vendor') }}"
+            data-lv-group-month="{{ lvv((r.date or '')[:7] or 'none', (r.date or '')[:7] or '—', '') }}"
+            {%- if r.visible %} data-lv-href="{{ url_for('approvals.detail', pr_id=r.pr_id) }}" data-lv-preview="{{ url_for('approvals.preview', pr_id=r.pr_id) }}"{% endif %}>
+          <td data-lv-primary class="nw"><bdi>{{ r.date }}</bdi></td>
+          <td data-lv-card>{% if r.visible %}<a href="{{ url_for('approvals.detail', pr_id=r.pr_id) }}" style="font-weight:600">{{ r.pr_no }}</a>
+            <div class="muted" style="font-size:12px">{{ r.requester_name or r.requester or '' }}</div>
+            {% else %}<span class="muted" data-i18n="proc.itemlife.hidden">Someone else's request</span>{% endif %}</td>
+          <td data-lv-card>{{ r.department or '—' }}</td>
+          <td class="nw" data-lv-card><bdi>{{ '%g'|format(r.qty_req) }} {{ r.unit or '' }}</bdi></td>
+          <td data-lv-card>{{ st(r.status) }}</td>
+          <td data-lv-card>{% if r.po_no %}<bdi class="nw">{{ r.po_no }}</bdi> <span class="muted nw">{{ r.po_date|lt(10) }}</span>
+            {% if r.supplier %}<div class="muted" style="font-size:12px">{{ r.supplier }}</div>{% endif %}{% else %}—{% endif %}</td>
+          <td data-lv-card>{% if r.recv_date %}<bdi class="nw">{{ '%g'|format(r.received_qty or 0) }}</bdi> <span class="muted nw">{{ r.recv_date|lt(10) }}</span>{% else %}—{% endif %}</td>
+          <td class="nw" data-lv-card>{% if r.lead_days is not none %}<bdi>{{ r.lead_days }}</bdi> <span data-i18n="proc.delivery.days">days</span>{% else %}—{% endif %}</td>
+          {% if money %}<td class="nw" data-lv-card>{% if r.price is not none %}<bdi>{{ '{:,.2f}'.format(r.price) }} {{ r.currency or '' }}</bdi>{% else %}—{% endif %}</td>{% endif %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endif %}
+
+{% endblock %}

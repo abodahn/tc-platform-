@@ -921,6 +921,8 @@ _ITEM_MIGRATIONS = [
     # Catalogue mesh: a PR line may reference a proc_items row. OPTIONAL — a
     # free-text line leaves it NULL and behaves exactly as it always has.
     ("item_id", "ALTER TABLE pr_items ADD COLUMN item_id INTEGER"),
+    # item_life.history / the form's "requested before" hint look lines up by it.
+    ("ix_item_id", "CREATE INDEX IF NOT EXISTS ix_pr_items_item_id ON pr_items(item_id)"),
     # Line discount (pct | val off the LINE total qty x unit_price). unit_price
     # stays the list price, est_cost becomes the line net. net_price is what one
     # unit really costs after the line's discount AND its share of the request
