@@ -92,14 +92,14 @@ def run():
                 bundle = svc.get_pr(pr_id)
                 chk("Storekeeper signed a ladder step", any(
                     s["approver_user"] == users["store"]["username"] for s in bundle["steps"]))
-            expected = {"A": "own", "B": "", "store": "full", "buyer": "full",
+            expected = {"A": "own", "B": "", "store": "", "buyer": "full",  # owner 2026-12-12: warehouse sees no prices
                         "finance": "full", "admin": "full"}
             for name, level in expected.items():
                 chk(name + " money_view", svc.money_view(users[name], bundle["pr"],
                                                          bundle["steps"]) == level)
             chk("B batch hides money", not svc.money_views(users["B"], [bundle["pr"]])[pr_id])
-            chk("Storekeeper batch shows money", bool(svc.money_views(
-                users["store"], [bundle["pr"]])[pr_id]))
+            chk("Storekeeper batch hides money (warehouse is price-blind)", not svc.money_views(
+                users["store"], [bundle["pr"]])[pr_id])
             bundle = svc.get_pr(pr_id)
             current_seq = bundle["pr"]["current_seq"]
             warehouse = [s for s in bundle["steps"] if s["stage"] == "warehouse"]
@@ -128,7 +128,7 @@ def run():
             cur = [s for s in bundle["steps"] if s["seq"] == bundle["pr"]["current_seq"]]
             chk("warehouse_manager money follows the current rung",
                 svc.money_view(users["whm"], bundle["pr"], bundle["steps"])
-                == ("full" if cur and svc.can_act_step(users["whm"], cur[0]) else ""))
+                == "")  # price-blind role, whatever the rung
             if cur and cur[0]["stage"] in ("warehouse", "warehouse_manager"):
                 conn = get_db()
                 try:
@@ -143,8 +143,8 @@ def run():
             chk("warehouse_manager not signer sees no money once rung is past",
                 svc.money_view(users["whm"], bundle["pr"], bundle["steps"]) == "")
             chk("store2 batch hides money", not svc.money_views(users["store2"], [bundle["pr"]])[pr_id])
-            chk("store (personally signed) still sees full",
-                svc.money_view(users["store"], bundle["pr"], bundle["steps"]) == "full")
+            chk("store (personally signed) still sees no money",
+                svc.money_view(users["store"], bundle["pr"], bundle["steps"]) == "")
             chk("Inactive admin cannot see money", svc.money_view(
                 dict(users["admin"], account_status="suspended"), bundle["pr"], bundle["steps"]) == "")
             chk("No user cannot see money", svc.money_view(None, bundle["pr"], []) == "")
@@ -237,7 +237,7 @@ def run():
             with cl.session_transaction() as session:
                 session["uid"] = users[name]["id"]
                 session["ep"] = 0
-            detail_full = name in ("store", "buyer", "admin")
+            detail_full = name in ("buyer", "admin")
             global_full = name in ("buyer", "admin")
             r = cl.get("/procurement/pr/%d" % pr_id)
             html = r.get_data(as_text=True)
@@ -249,12 +249,12 @@ def run():
             chk(name + " detail budget badge remains", 'data-i18n="proc.unbudgeted"' in html)
             chk(name + " detail budget explanation remains", 'data-i18n="proc.unbud_none"' in html)
             chk(name + " committed request money visibility",
-                ("4,321" in html) == (name != "B" and name != "store2"))
+                ("4,321" in html) == (name not in ("B", "store2", "store")))
 
             r = cl.get("/procurement/budgets")
             html = r.get_data(as_text=True)
             chk(name + " budgets opens", r.status_code == 200, r.status_code)
-            chk(name + " budget amount stays visible", "98,765" in html)
+            chk(name + " budget amount visibility", ("98,765" in html) == (name not in ("store", "store2")))
             chk(name + " budgets spend visibility", ("4,321" in html) == global_full)
             chk(name + " budgets usage visibility", ('width:4%' in html) == global_full)
             if not global_full:

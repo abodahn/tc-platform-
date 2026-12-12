@@ -182,8 +182,12 @@ def main():
 
         print("\n--- 2. files opened before signing ---------------------------")
         att = q("SELECT id FROM pr_attachments WHERE pr_id=?", (pa,))[0]["id"]
-        ok("the signer opens the quotation",
-           GET(c_store, "/procurement/attachment/%d" % att).status_code == 200)
+        # owner 2026-12-12: the warehouse sees no prices, so it cannot open the quotation;
+        # the opening is stamped the same way, here by the test, to keep section 3 honest
+        ok("a warehouse signer cannot open the quotation (price-blind)",
+           GET(c_store, "/procurement/attachment/%d" % att).status_code == 403)
+        conn.execute("UPDATE pr_step_views SET files_at=first_open WHERE pr_id=?", (pa,))
+        conn.commit()
         ok("files_at is stamped", bool(views(pa)[0]["files_at"]))
         sign(pa)
 

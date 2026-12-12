@@ -712,6 +712,13 @@ _PHASE_PREFIX = (("quote_", "request"), ("rfq_", "request"), ("item_control", "a
                  ("invoice", "money"), ("payment", "money"))
 # Detail text a viewer without the full money view never sees (the old list's rule).
 _MONEY_DETAIL = ("invoice_added", "payment", "debit_note_settled")
+# What a price-blind reader (the warehouse) may still read: steps whose detail
+# never carries a price — the reason, the who/what, quantities.
+_NO_PRICE_DETAIL = ("approved", "reviewed", "endorsed", "rejected", "sent_back", "held",
+                    "resumed", "reopened", "submitted", "comment",
+                    "goods_received", "goods_rejected",
+                    "over_delivery_quarantined", "marked_in_transit", "stock_issue_reversed",
+                    "item_control_skipped", "cancelled")  # not created/closed/warehouse_revised: they carry totals
 
 
 def phase(action):
@@ -725,7 +732,7 @@ def phase(action):
     return "other"
 
 
-def audit_view(events, lang="en", money=""):
+def audit_view(events, lang="en", money="", blind=False):
     """The request's audit events oldest first, each with its phase, the actor's
     full name and role (one users query), the time since the previous step, and
     the detail only where the money rule allows it; plus the summary line."""
@@ -747,7 +754,8 @@ def audit_view(events, lang="en", money=""):
     for n, e in enumerate(evs, 1):
         u = people.get(e.get("actor"))
         act = e.get("action") or ""
-        show = e.get("detail") and (money == "full" or (money and act not in _MONEY_DETAIL))
+        show = e.get("detail") and (money == "full" or (money and act not in _MONEY_DETAIL)
+                                    or (blind and act in _NO_PRICE_DETAIL))
         rows.append({"n": n, "action": act, "phase": phase(act), "actor": e.get("actor") or "",
                      "name": (u["full_name"] if u else None) or e.get("actor") or "—",
                      "role": (roles.get(u["role"]) or u["role"]) if u and u["role"] else "",

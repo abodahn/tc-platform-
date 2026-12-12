@@ -1691,7 +1691,8 @@ def detail(pr_id):
         except Exception:
             pass
     # The super admin's trail as a table; [] for everyone else (emptied above).
-    atr = _otw.audit_view(bundle["events"], _lang, money) if bundle["events"] else None
+    atr = (_otw.audit_view(bundle["events"], _lang, money, blind=price_blind(user))
+           if bundle["events"] else None)
     _wh_review = bool(actionable and actionable.get("stage") in C.WAREHOUSE_STAGES)
     if _wh_review:                     # consumption hint, one query for all lines
         svc.attach_consumption(pr, bundle["items"])
