@@ -34,7 +34,7 @@
   <div class="sf-kpi"><div class="v">{{ d.materials }}</div><div class="l" data-i18n="wh.kpi.materials">Active materials</div></div>
   <div class="sf-kpi pb-kpi-a"><div class="v">{{ d.quarantine }}</div><div class="l" data-i18n="wh.kpi.quarantine">Rolls in quarantine</div></div>
   <div class="sf-kpi pb-kpi-g"><div class="v">{{ '{:,.0f}'.format(d.fg_packed) }}</div><div class="l" data-i18n="wh.kpi.packed">Total packed</div></div>
-  <div class="sf-kpi"><div class="v">{{ '{:,.0f}'.format(d.stock_value) }}</div><div class="l" data-i18n="wh.kpi.value">Stock value</div></div>
+  {% if not price_blind() %}<div class="sf-kpi"><div class="v">{{ '{:,.0f}'.format(d.stock_value) }}</div><div class="l" data-i18n="wh.kpi.value">Stock value</div></div>{% endif %}
 </div>
 
 <div class="grid cols-2 mt-4">

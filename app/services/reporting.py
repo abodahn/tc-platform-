@@ -50,7 +50,7 @@ PRESETS = ["all", "today", "week", "month", "quarter", "year", "custom"]
 # ---------------------------------------------------------------------------
 # Declaration helpers — a module builds its spec out of these
 # ---------------------------------------------------------------------------
-def col(key, en, ar, tr, kind="text", total=None):
+def col(key, en, ar, tr, kind="text", total=None, money=False):
     """A table column.
 
     key   — the SELECT alias it is read from (also the sort key). [a-z_][a-z0-9_]*
@@ -62,10 +62,11 @@ def col(key, en, ar, tr, kind="text", total=None):
             sub-query alias, e.g. "SUM(qty)".
     """
     _check_ident(key, "column key")
-    return {"key": key, "en": en, "ar": ar, "tr": tr, "kind": kind, "total": total}
+    return {"key": key, "en": en, "ar": ar, "tr": tr, "kind": kind, "total": total,
+            "money": money}
 
 
-def kpi(key, en, ar, tr, expr, kind="num", better="up"):
+def kpi(key, en, ar, tr, expr, kind="num", better="up", money=False):
     """A summary number.
 
     expr   — SQL aggregate over the report's FROM clause, e.g. "SUM(p.total)".
@@ -76,7 +77,7 @@ def kpi(key, en, ar, tr, expr, kind="num", better="up"):
     """
     _check_ident(key, "kpi key")
     return {"key": key, "en": en, "ar": ar, "tr": tr, "expr": expr,
-            "kind": kind, "better": better}
+            "kind": kind, "better": better, "money": money}
 
 
 def filt(name, en, ar, tr, sql_col, kind="text", op="like", options=None):
@@ -97,7 +98,7 @@ def filt(name, en, ar, tr, sql_col, kind="text", op="like", options=None):
             "kind": kind, "op": op, "options": options or []}
 
 
-def chart(kind, label_expr, value_expr, group_by, en, ar, tr, limit=CHART_LIMIT):
+def chart(kind, label_expr, value_expr, group_by, en, ar, tr, limit=CHART_LIMIT, money=False):
     """The report's ONE chart. Omit it when the data has no meaningful chart —
     a decorative chart is worse than no chart.
 
@@ -112,7 +113,7 @@ def chart(kind, label_expr, value_expr, group_by, en, ar, tr, limit=CHART_LIMIT)
         raise ValueError(f"reporting.chart: bad kind {kind!r}")
     return {"kind": kind, "label_expr": label_expr, "value_expr": value_expr,
             "group_by": group_by, "en": en, "ar": ar, "tr": tr,
-            "limit": int(limit)}
+            "limit": int(limit), "money": money}
 
 
 def _check_ident(v, what):
@@ -192,6 +193,16 @@ def register(key, module, module_label, title, title_ar, title_tr, perm,
 
 def get(key):
     return _REGISTRY.get(key)
+
+
+def without_money(spec):
+    """The spec minus every column/KPI/chart declared money=True — what a price-blind
+    reader (owner, 2026-12-12: the warehouse sees no price) gets on the page and in
+    every export. Sorting by a dropped column falls back to the default order."""
+    return {**spec,
+            "columns": [c for c in spec["columns"] if not c.get("money")],
+            "kpis": [k for k in spec["kpis"] if not k.get("money")],
+            "chart": None if (spec["chart"] or {}).get("money") else spec["chart"]}
 
 
 def all_reports():

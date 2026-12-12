@@ -12,7 +12,7 @@ import time
 
 from flask import Blueprint, render_template, request, redirect, url_for, flash, abort, Response
 
-from app.auth import login_required, permission_required, current_user, user_can
+from app.auth import login_required, permission_required, current_user, user_can, price_blind
 from app.warehouse import services as svc
 from app.warehouse.constants import MATERIAL_KINDS, ROLL_STATUS, SIZES, IMPORT_COLUMNS, UOMS, COUNT_REASONS, DEST_KINDS
 from app.tabular import ACCEPT, TableError, read_grid
@@ -53,7 +53,8 @@ def _int(v):
 @permission_required("wh_view")
 def index():
     _sweep_throttled()
-    return render_template("warehouse/dashboard.html", active="warehouse", d=svc.dashboard())
+    return render_template("warehouse/dashboard.html", active="warehouse",
+                           d=svc.dashboard(money=not price_blind()))
 
 
 @bp.route("/materials")
@@ -334,6 +335,10 @@ def receive_post():
         asked = min(delivered, line["outstanding"])
         form = form.copy()
         form["length_m" if roll else "qty"] = str(asked)
+        if price_blind() and not (form.get("unit_cost") or "").strip():
+            # The warehouse has no cost field (no prices for them); the PO line's
+            # price is what the procurement posting would have booked.
+            form["unit_cost"] = str(svc.po_line_unit_cost(line["pr_id"], line["item_id"]) or "")
 
     # Stock move FIRST. Booking the PO first and then failing the move (a duplicate
     # operator-typed roll number is the realistic case) left the PR marked received
@@ -480,7 +485,8 @@ def fg_post():
 @permission_required("wh_view")
 def export_csv(key):
     from app.services.export import dispatch
-    resp = dispatch(svc.export_dataset, key, "warehouse", "csv")
+    resp = dispatch(svc.export_dataset_no_price if price_blind() else svc.export_dataset,
+                    key, "warehouse", "csv")
     if resp is None:
         abort(404)
     return resp
@@ -491,7 +497,8 @@ def export_csv(key):
 @permission_required("wh_view")
 def api_json(key):
     from app.services.export import dispatch
-    resp = dispatch(svc.export_dataset, key, "warehouse", "json")
+    resp = dispatch(svc.export_dataset_no_price if price_blind() else svc.export_dataset,
+                    key, "warehouse", "json")
     if resp is None:
         abort(404)
     return resp

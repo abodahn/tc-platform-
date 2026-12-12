@@ -38,7 +38,7 @@
       <th style="text-align:right" data-i18n="wh.field.reserved">Reserved</th>
       <th style="text-align:right" data-i18n="wh.field.available">Available</th>
       <th style="text-align:right" data-i18n="wh.field.reorder">Reorder level</th>
-      <th style="text-align:right" data-i18n="wh.field.avgcost">Avg cost</th>
+      {% if not price_blind() %}<th style="text-align:right" data-i18n="wh.field.avgcost">Avg cost</th>{% endif %}
       {% if can('wh_manage') %}<th data-i18n="wh.field.adjust">Adjust</th>{% endif %}
     </tr></thead>
     <tbody>
@@ -54,7 +54,7 @@
           {% else %}{{ '{:,.1f}'.format(r.available) }}{% endif %}
           {% if r.quarantined > 0 %}<div class="muted" style="font-size:11px"><span data-i18n="wh.field.quarantined">quarantined:</span> {{ '{:,.1f}'.format(r.quarantined) }}</div>{% endif %}</td>
         <td style="text-align:right">{{ '{:,.0f}'.format(r.reorder_level or 0) }}</td>
-        <td style="text-align:right">{{ '{:,.3f}'.format(r.avg_cost or 0) }}</td>
+        {% if not price_blind() %}<td style="text-align:right">{{ '{:,.3f}'.format(r.avg_cost or 0) }}</td>{% endif %}
         {% if can('wh_manage') %}
         {# a roll-tracked header is DERIVED from its rolls: correct it on the roll #}
         <td class="whc-act whc-wide"><a class="btn btn-ghost btn-sm" href="{{ url_for('warehouse.material_edit', mid=r.id) }}" data-i18n="wh.action.edit">Edit</a>

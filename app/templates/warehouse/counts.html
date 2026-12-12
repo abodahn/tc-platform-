@@ -25,13 +25,13 @@
 <div class="panel-pad" style="overflow-x:auto"><table class="tbl whc-stack"><thead><tr>
   <th data-i18n="wh.issues.number">Request no.</th><th data-i18n="wh.field.material">Material</th>
   <th data-i18n="wh.field.rollno">Roll</th><th data-i18n="wh.field.qty">Quantity</th>
-  {% if can('wh_approve') %}<th data-i18n="wh.issues.value">Value (EGP)</th>{% endif %}<th data-i18n="wh.internal.destination">Destination</th>
+  {% if can('wh_approve') and not price_blind() %}<th data-i18n="wh.issues.value">Value (EGP)</th>{% endif %}<th data-i18n="wh.internal.destination">Destination</th>
   <th data-i18n="wh.field.reason">Reason</th><th data-i18n="wh.issues.requested_by">Requested by</th>
   <th data-i18n="wh.issues.requested_at">Requested at</th><th data-i18n="wh.field.status">Status</th>
   {% if deciding and can('wh_approve') %}<th data-i18n="wh.counts.decision">Decision</th>{% endif %}
 </tr></thead><tbody>{% for c in rows %}<tr>
   <td class="whc-key">{{ c.req_no }}</td><td>{{ c.code }} {{ c.uom }}</td><td class="whc-w2">{{ c.roll_no or '' }}</td><td>{{ c.qty }}</td>
-  {% if can('wh_approve') %}<td>{{ '{:,.2f}'.format(c.value or 0) }}</td>{% endif %}<td class="whc-w2"><span data-i18n="wh.dest.{{ c.dest_kind }}">{{ c.dest_kind|replace('_',' ')|title }}</span>: {{ c.dest_name }}</td>
+  {% if can('wh_approve') and not price_blind() %}<td>{{ '{:,.2f}'.format(c.value or 0) }}</td>{% endif %}<td class="whc-w2"><span data-i18n="wh.dest.{{ c.dest_kind }}">{{ c.dest_kind|replace('_',' ')|title }}</span>: {{ c.dest_name }}</td>
   <td class="whc-wide">{{ c.reason|ut }}</td><td>{{ c.requested_by }}</td><td class="whc-w2">{{ c.requested_at|lt }}</td>
   <td><span data-i18n="wh.count_status.{{ c.status }}">{{ c.status|title }}</span></td>
   {% if deciding and can('wh_approve') %}<td class="whc-act whc-wide">
@@ -54,9 +54,9 @@
   <div class="field"><label data-i18n="wh.counts.threshold">Automatic approval threshold (%)</label><input type="number" name="pct" min="0" max="100" step="any" value="{{ pct }}" required></div>
   <button class="btn btn-primary btn-sm" data-i18n="wh.action.save">Save</button></div>
 </form>
-<form class="panel mt-4" method="post" action="{{ url_for('warehouse.issue_limit') }}">
+{% if not price_blind() %}<form class="panel mt-4" method="post" action="{{ url_for('warehouse.issue_limit') }}">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}"><div class="panel-pad">
   <div class="field"><label data-i18n="wh.issues.limit">Internal-issue approval limit (EGP)</label><input type="number" name="limit" min="0" step="any" value="{{ issue_limit }}" required></div>
   <button class="btn btn-primary btn-sm" data-i18n="wh.action.save">Save</button></div>
-</form>{% endif %}
+</form>{% endif %}{% endif %}
 {% endblock %}

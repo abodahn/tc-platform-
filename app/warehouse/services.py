@@ -1348,7 +1348,8 @@ def stock_sweep():
         conn.close()
 
 
-def dashboard():
+def dashboard(money=True):
+    """money=False (a price-blind reader) leaves stock_value out — not even computed."""
     conn = get_db()
     try:
         def one(sql, args=()):
@@ -1367,9 +1368,10 @@ def dashboard():
             "fg_onhand": round(one("SELECT COALESCE(SUM(packed_qty)-SUM(shipped_qty),0) c "
                                    "FROM wh_fg"), 0),
             "fg_packed": round(one("SELECT COALESCE(SUM(packed_qty),0) c FROM wh_fg"), 0),
-            "stock_value": round(one("SELECT COALESCE(SUM(stock_qty*avg_cost),0) c "
-                                     "FROM wh_materials WHERE is_active=1"), 2),
         }
+        if money:
+            d["stock_value"] = round(one("SELECT COALESCE(SUM(stock_qty*avg_cost),0) c "
+                                         "FROM wh_materials WHERE is_active=1"), 2)
     finally:
         conn.close()
     d["low"] = list_materials(low_only=True)[:10]
@@ -1620,6 +1622,42 @@ def export_dataset(key):
                  for r in rows])
 
     return (None, None)
+
+
+_MONEY_HEADERS = {"Avg Cost", "Stock Value", "Unit Cost", "Remaining Value", "Value",
+                  "Value Issued"}
+
+
+def export_dataset_no_price(key):
+    """export_dataset() minus every cost/value column — for price-blind users
+    (owner, 2026-12-12: the warehouse sees no price)."""
+    headers, rows = export_dataset(key)
+    if headers is None:
+        return headers, rows
+    keep = [i for i, h in enumerate(headers) if h not in _MONEY_HEADERS]
+    return [headers[i] for i in keep], [[r[i] for i in keep] for r in rows]
+
+
+def po_line_unit_cost(pr_id, item_id):
+    """EGP stock cost of one PO line — the figure the procurement stock posting books
+    (net of discount, x FX, landed when that setting is on). 0.0 when unknown.
+    Used when a price-blind storekeeper receives against a PO without typing a cost."""
+    try:
+        from app.approvals.services import _pr_fx
+        from app.approvals.imports import stock_unit_cost
+        conn = get_db()
+        try:
+            r = conn.execute(
+                "SELECT COALESCE(i.net_price, i.unit_price) AS price, r.currency, r.fx_rate "
+                "FROM pr_items i JOIN pr_requests r ON r.id=i.pr_id WHERE i.id=? AND i.pr_id=?",
+                (item_id, pr_id)).fetchone()
+        finally:
+            conn.close()
+        price = _f(r["price"]) * _pr_fx(dict(r)) if r else 0.0
+        return stock_unit_cost(pr_id, item_id, price) if price > 0 else 0.0
+    except Exception:
+        log.warning("PO line cost unavailable PR %s line %s", pr_id, item_id, exc_info=True)
+        return 0.0
 
 
 # --- stock counts and operational ledger views -----------------------------
