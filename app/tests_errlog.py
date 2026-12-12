@@ -24,6 +24,11 @@ def boom_a():
     raise ValueError("boom a")
 
 
+def boom_sql():
+    from app.db import get_db
+    get_db().execute("SELECT no_such_col FROM users")
+
+
 def boom_b():
     raise KeyError("boom b")
 
@@ -71,6 +76,9 @@ def run():
            len(rows) == 3 and rows[0]["username"] == "err_admin" and rows[0]["path"] == "/__boom_a"
            and "tests_errlog.py" in rows[0]["where_at"] and "boom a" in rows[0]["traceback"], rows[:1])
 
+        w = errlog.where_of(_exc(boom_sql))
+        ok("a SQL error points at the caller, not the db.py wrapper",
+           "tests_errlog.py" in w and "boom_sql" in w, w)
         ok("an admin who is not the super admin cannot open the list",
            cl.get("/admin/errors").status_code in (403, 404) and cl.get("/admin/errors.xlsx").status_code in (403, 404),
            (cl.get("/admin/errors").status_code, cl.get("/admin/errors.xlsx").status_code))

@@ -49,8 +49,10 @@ def ensure_schema(conn):
 def where_of(exc):
     """The innermost frame inside the app: the line a fix starts from."""
     frames = _tb.extract_tb(exc.__traceback__) if exc.__traceback__ else []
+    # app/db.py is the SQL wrapper every query passes through: the fault is its caller
     ours = [f for f in frames if "/app/" in f.filename.replace("\\", "/")
-            and "/site-packages/" not in f.filename.replace("\\", "/")]
+            and "/site-packages/" not in f.filename.replace("\\", "/")
+            and not f.filename.replace("\\", "/").endswith("/app/db.py")]
     f = (ours or frames or [None])[-1]
     if f is None:
         return ""

@@ -10431,8 +10431,8 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
             new_total = conn.execute(
                 "SELECT COALESCE(SUM(COALESCE(qty,0) * COALESCE(unit_price,0)),0) t "
                 "FROM pr_items WHERE pr_id=?", (pr_id,)).fetchone()["t"]
-            conn.execute("UPDATE pr_items SET est_cost = ROUND(COALESCE(qty,0) * "
-                         "COALESCE(unit_price,0), 2) WHERE pr_id=?", (pr_id,))
+            conn.execute("UPDATE pr_items SET est_cost = ROUND(CAST(COALESCE(qty,0) * "
+                         "COALESCE(unit_price,0) AS NUMERIC), 2) WHERE pr_id=?", (pr_id,))
             conn.execute("UPDATE pr_requests SET total=? WHERE id=?",
                          (round(float(new_total or 0), 2), pr_id))
             # A discounted request is re-netted on the new quantities.
