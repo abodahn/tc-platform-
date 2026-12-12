@@ -60,11 +60,7 @@ def history(conn, key, *, me=None, exclude_pr_id=None):
     names = []
     if text:
         q = fz.sig(text)
-        texts = fz.cached(
-            conn, "pr_item_texts",
-            "SELECT DISTINCT item AS t FROM pr_items UNION SELECT DISTINCT description AS t FROM pr_items",
-            "SELECT COUNT(*), MAX(id), SUM(LENGTH(COALESCE(item,''))+LENGTH(COALESCE(description,''))) "
-            "FROM pr_items", fz.text_index)
+        texts = fz.line_texts(conn)
         known = fz.catalogue_words(conn)
         names = [t for t, sg in texts if sg[1] == q[1] and fz.same_sig(q, sg, known)][:300]
     by_text = (" OR i.item IN (%s) OR i.description IN (%s)" % (_ph(names), _ph(names))) if names else ""

@@ -106,6 +106,14 @@ def run():
             ok("request again: no internal keys leak", all("_sig" not in m for m in mine), mine)
         finally:
             conn.close()
+        import threading
+        fz._CACHE.clear()
+        fz.warm_async()
+        for th in threading.enumerate():
+            if th.name == "fuzzy-warm":
+                th.join(30)
+        ok("warm_async fills the caches in the background",
+           {"proc_items", "pr_item_texts"} <= set(fz._CACHE), sorted(fz._CACHE))
         res, _ = svc.search_items("a4 paper")
         ok("type-ahead: other word order", [r["code"] for r in res] == ["PPR-A4"], res)
         ok("type-ahead: flagged near", res and res[0].get("near"), res)

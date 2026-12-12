@@ -125,6 +125,8 @@ def api_item_seen():
 @permission_required("proc_create")
 def api_my_items():
     """"Request again": the user's own recent lines. No price, no other people."""
+    from app.approvals import fuzzy as fz
+    fz.warm_async()          # the form just opened: get the spelling caches ready for its hints
     conn = get_db()
     try:
         return jsonify({"items": IL.my_items(conn, (_u() or {}).get("username"))})

@@ -29,6 +29,7 @@ Two strengths:
                  is also allowed (same first letter, 5+ letters).
 """
 import re
+import threading
 import time
 import unicodedata
 
@@ -284,7 +285,7 @@ def hits(q, text, qt=None):
 # Only ids and names are cached: whatever is shown is re-read live by id.
 # --------------------------------------------------------------------------
 _CACHE = {}
-_TTL = 600
+_TTL = 3600         # the signature catches adds/removes/most edits; this is only the backstop
 MAX_WORDS = 8
 MAX_CHARS = 120      # a type-ahead query longer than this is not a search
 
@@ -372,6 +373,43 @@ def catalogue_words(conn):
 def text_index(rows):
     """[(text, sig)] for history(): distinct line texts, tokenised once."""
     return [(r["t"], sig(r["t"])) for r in rows if r.get("t")]
+
+
+def line_texts(conn):
+    """Every distinct PR line text (item and description), tokenised (cached)."""
+    return cached(conn, "pr_item_texts",
+                  "SELECT DISTINCT item AS t FROM pr_items UNION SELECT DISTINCT description AS t FROM pr_items",
+                  "SELECT COUNT(*), MAX(id), SUM(LENGTH(COALESCE(item,''))+LENGTH(COALESCE(description,''))) "
+                  "FROM pr_items", text_index)
+
+
+_WARMING = threading.Lock()
+
+
+def warm_async():
+    """Load the caches in the background (the request form calls this when it
+    opens), so the first hint of a worker does not wait seconds for them."""
+    if not _WARMING.acquire(blocking=False):
+        return
+
+    def run():
+        try:
+            from app.db import get_db       # outside a request: its own connection
+            conn = get_db()
+            try:
+                for load in (catalogue, spares, line_texts):
+                    try:
+                        load(conn)
+                    except Exception:
+                        pass
+            finally:
+                conn.close()
+        except Exception:
+            pass
+        finally:
+            _WARMING.release()
+
+    threading.Thread(target=run, daemon=True, name="fuzzy-warm").start()
 
 
 if __name__ == "__main__":          # self-check: python -m app.approvals.fuzzy
