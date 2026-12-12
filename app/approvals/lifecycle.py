@@ -65,6 +65,10 @@ def filters(a):
     """The query string, cleaned: dates must parse, status must be known."""
     a = a or {}
     d1, d2 = dl._d(a.get("from")), dl._d(a.get("to"))
+    if "from" not in a and "to" not in a and not (a.get("q") or "").strip():
+        # first open: the last 6 months, not the whole history (an emptied box = everything)
+        import datetime as _dt
+        d1 = _dt.date.today() - _dt.timedelta(days=183)
     st = a.get("st") or ""
     return {"from": d1.isoformat() if d1 else "", "to": d2.isoformat() if d2 else "",
             "dept": (a.get("dept") or "").strip()[:120], "sup": (a.get("sup") or "").strip()[:120],

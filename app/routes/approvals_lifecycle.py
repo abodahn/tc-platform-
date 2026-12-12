@@ -41,6 +41,7 @@ def pr_vs_po_detail(pr_id):
         abort(404)
     from app.approvals.guide import t
     return render_template("approvals/pr_vs_po_detail.html", active="proc_prpo", r=r,
+                           T=lambda k: t(_lang(), k),   # phone-card labels
                            page_title="%s · %s" % (r["pr_no"], t(_lang(), "proc.prpo.nav")))
 
 

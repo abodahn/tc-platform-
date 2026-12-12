@@ -1127,9 +1127,11 @@
             + iso(fmtN(d.price) + ' ' + (d.currency || '')) + (d.supplier ? ' ' + T('proc.itemlife.from', 'from') + ' ' + d.supplier : '');
           out.appendChild(el('span', null, s + ' · '));
         }
-        var a = el('a', null, T('proc.itemlife.full_history', 'full history'));
-        a.href = d.url; a.target = '_blank'; a.rel = 'noopener';   // the draft stays untouched
-        out.appendChild(a);
+        if (d.url) {   // no link for a creator without procurement view (the page would 403)
+          var a = el('a', null, T('proc.itemlife.full_history', 'full history'));
+          a.href = d.url; a.target = '_blank'; a.rel = 'noopener';   // the draft stays untouched
+          out.appendChild(a);
+        }
         out.hidden = false;
       })
       .catch(function(){ /* a hint, not a gate: stay silent offline */ });

@@ -91,7 +91,7 @@
   <div class="panel-head"><h3 data-i18n="proc.prpo.orders">Purchase orders</h3></div>
   <div class="panel-pad">
     {% if r.orders %}
-    <div class="tbl-wrap"><table class="tbl">
+    <div class="tbl-wrap"><table class="tbl lv-cards">
       <thead><tr>
         <th data-i18n="proc.prpo.po_no">PO no.</th>
         <th data-i18n="proc.vendor_l">Vendor</th>
@@ -104,13 +104,13 @@
       <tbody>
       {% for o in r.orders %}
         <tr>
-          <td class="prpo-num">{{ o.po_no }}{% if o.rev %} <span class="muted">Rev {{ o.rev }}</span>{% endif %}</td>
-          <td>{{ o.vendor or '—' }}</td>
-          <td class="prpo-num">{{ day(o.issued_at or r.po_at) }}</td>
-          <td class="prpo-num">{{ o.promised_date or '—' }}</td>
-          {% if r.money %}<td>{{ mo(o.grand) }} {{ o.currency or r.currency }}</td>{% endif %}
-          {% if r.money == 'full' %}<td>{{ mo(o.invoiced) }}</td><td>{{ mo(o.paid) }}</td>{% endif %}
-          <td>{% if o.state == 'cancelled' %}<span class="badge b-cancelled" data-i18n="proc.status.cancelled">Cancelled</span>
+          <td data-lv-primary class="prpo-num">{{ o.po_no }}{% if o.rev %} <span class="muted">Rev {{ o.rev }}</span>{% endif %}</td>
+          <td data-label="{{ T('proc.vendor_l') }}">{{ o.vendor or '—' }}</td>
+          <td data-label="{{ T('proc.prpo.po_date') }}" class="prpo-num">{{ day(o.issued_at or r.po_at) }}</td>
+          <td data-label="{{ T('proc.delivery.promised') }}" class="prpo-num">{{ o.promised_date or '—' }}</td>
+          {% if r.money %}<td data-label="{{ T('proc.prpo.po_value') }}">{{ mo(o.grand) }} {{ o.currency or r.currency }}</td>{% endif %}
+          {% if r.money == 'full' %}<td data-label="{{ T('proc.prpo.invoiced') }}">{{ mo(o.invoiced) }}</td><td data-label="{{ T('proc.prpo.paid') }}">{{ mo(o.paid) }}</td>{% endif %}
+          <td data-label="{{ T('proc.status') }}">{% if o.state == 'cancelled' %}<span class="badge b-cancelled" data-i18n="proc.status.cancelled">Cancelled</span>
               {% elif o.state == 'received' %}<span class="badge b-received" data-i18n="proc.status.received">Received</span>
               {% else %}<span class="badge b-pending" data-i18n="proc.prpo.b_open">Open</span>{% endif %}
               {% if o.late %}<span class="badge b-rejected nw"><span data-i18n="proc.prpo.late">Late</span> {{ o.late }} <span data-i18n="proc.delivery.days">days</span></span>{% endif %}</td>
@@ -134,7 +134,7 @@
 <div class="panel mt-4">
   <div class="panel-head"><h3 data-i18n="proc.prpo.lines">Lines: requested vs ordered vs received</h3></div>
   <div class="panel-pad">
-    <div class="tbl-wrap"><table class="tbl">
+    <div class="tbl-wrap"><table class="tbl lv-cards">
       <thead><tr>
         <th data-i18n="proc.item">Item</th>
         <th data-i18n="proc.unit">Unit</th>
@@ -150,16 +150,16 @@
       <tbody>
       {% for ln in r.lines %}
         <tr{% if ln.cancelled %} class="muted"{% endif %}>
-          <td style="overflow-wrap:anywhere">{{ (ln.item or '')|ut }}{% if ln.description and ln.description != ln.item %} <span class="muted">· {{ ln.description|ut }}</span>{% endif %}</td>
-          <td>{{ ln.unit or '' }}</td>
-          <td>{{ q(ln.req_qty) }}</td>
-          <td>{{ q(ln.po_qty) }}</td>
-          <td>{{ q(ln.rcv_qty) }}</td>
-          <td>{{ q(ln.rej_qty) }}</td>
-          <td>{{ q(ln.out_qty) }}</td>
-          <td>{{ ln.supplier or '—' }}</td>
-          <td class="prpo-num">{{ ln.po_no or '—' }}{% if ln.cancelled %} <span class="badge b-cancelled" data-i18n="proc.status.cancelled">Cancelled</span>{% endif %}</td>
-          {% if r.money %}<td>{{ mo(ln.est_unit) }}</td><td>{{ mo(ln.po_unit) }}</td><td>{{ mo(ln.value) }}</td>{% endif %}
+          <td data-lv-primary style="overflow-wrap:anywhere">{{ (ln.item or '')|ut }}{% if ln.description and ln.description != ln.item %} <span class="muted">· {{ ln.description|ut }}</span>{% endif %}</td>
+          <td data-label="{{ T('proc.unit') }}">{{ ln.unit or '' }}</td>
+          <td data-label="{{ T('proc.prpo.q_req') }}">{{ q(ln.req_qty) }}</td>
+          <td data-label="{{ T('proc.prpo.q_ord') }}">{{ q(ln.po_qty) }}</td>
+          <td data-label="{{ T('proc.prpo.q_rcv') }}">{{ q(ln.rcv_qty) }}</td>
+          <td data-label="{{ T('proc.prpo.q_rej') }}">{{ q(ln.rej_qty) }}</td>
+          <td data-label="{{ T('proc.prpo.q_out') }}">{{ q(ln.out_qty) }}</td>
+          <td data-label="{{ T('proc.vendor_l') }}">{{ ln.supplier or '—' }}</td>
+          <td data-label="{{ T('proc.prpo.po_no') }}" class="prpo-num">{{ ln.po_no or '—' }}{% if ln.cancelled %} <span class="badge b-cancelled" data-i18n="proc.status.cancelled">Cancelled</span>{% endif %}</td>
+          {% if r.money %}<td data-label="{{ T('proc.prpo.est_unit') }}">{{ mo(ln.est_unit) }}</td><td data-label="{{ T('proc.prpo.po_unit') }}">{{ mo(ln.po_unit) }}</td><td data-label="{{ T('proc.prpo.line_value') }}">{{ mo(ln.value) }}</td>{% endif %}
         </tr>
       {% endfor %}
       </tbody>

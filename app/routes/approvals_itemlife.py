@@ -8,7 +8,7 @@ import io
 
 from flask import jsonify, render_template, request, url_for
 
-from app.auth import login_required, permission_required
+from app.auth import login_required, permission_required, user_can
 from app.db import get_db
 from app.approvals import item_life as IL
 from app.approvals import services as svc
@@ -113,8 +113,8 @@ def api_item_seen():
     out = {"times": s["times"], "lead_avg": s["lead_avg"],
            "last": last and {"date": last["date"], "qty": last["qty_req"], "unit": last["unit"]},
            "open": [{"pr_no": o["pr_no"], "status": o["status"]} for o in s["open"]][:3],
-           "url": url_for("approvals.item_life", item_id=key) if isinstance(key, int)
-           else url_for("approvals.item_life", q=key)}
+           "url": (url_for("approvals.item_life", item_id=key) if isinstance(key, int)
+                   else url_for("approvals.item_life", q=key)) if user_can("proc_view") else ""}
     if h["money"] and s.get("last_price"):
         out.update(price=s["last_price"], currency=s["last_currency"], supplier=s["last_supplier"])
     return jsonify(out)

@@ -114,8 +114,8 @@
           <td data-lv-card>{{ st(r.status) }}</td>
           <td data-lv-card>{% if r.po_no %}<bdi class="nw">{{ r.po_no }}</bdi> <span class="muted nw">{{ r.po_date|lt(10) }}</span>
             {% if r.supplier %}<div class="muted" style="font-size:12px">{{ r.supplier }}</div>{% endif %}{% else %}—{% endif %}</td>
-          <td data-lv-card>{% if r.recv_date %}<bdi class="nw">{{ '%g'|format(r.received_qty or 0) }}</bdi> <span class="muted nw">{{ r.recv_date|lt(10) }}</span>{% else %}—{% endif %}</td>
-          <td class="nw" data-lv-card>{% if r.lead_days is not none %}<bdi>{{ r.lead_days }}</bdi> <span data-i18n="proc.delivery.days">days</span>{% else %}—{% endif %}</td>
+          <td data-lv-card>{% if r.recv_date and r.visible %}<bdi class="nw">{{ '%g'|format(r.received_qty or 0) }}</bdi> <span class="muted nw">{{ r.recv_date|lt(10) }}</span>{% else %}—{% endif %}</td>
+          <td class="nw" data-lv-card>{% if r.lead_days is not none and r.visible %}<bdi>{{ r.lead_days }}</bdi> <span data-i18n="proc.delivery.days">days</span>{% else %}—{% endif %}</td>
           {% if money %}<td class="nw" data-lv-card>{% if r.price is not none %}<bdi>{{ '{:,.2f}'.format(r.price) }} {{ r.currency or '' }}</bdi>{% else %}—{% endif %}</td>{% endif %}
         </tr>
       {% endfor %}
