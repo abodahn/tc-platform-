@@ -7113,7 +7113,8 @@ def _near_items(q, cat, skip, n):
     return [{"id": r["id"], "code": r["code"], "name": r["name"] or "",
              "unit": r["unit"] or "Pcs", "category_code": r["category_code"] or "",
              "category": r["category_name"] or "", "near": True}
-            for r in (live[i] for i in near if i in live)][:n]
+            for r in (live[i] for i in near if i in live)
+            if fz.hits(q, r["name"])][:n]          # renamed since the cache: checked again
 
 
 def item_categories():

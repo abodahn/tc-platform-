@@ -43,11 +43,12 @@ _UNITS = ("mm|cm|m|mtr|meter|metre|km|inch|in|ft|yd|yard|kg|g|gm|gr|gram|gsm|mg|
 _JOIN = [
     (re.compile(r"(?<=\d)\s*x\s*(?=[.,]?\d)"), "x"),                         # 60 x 40 -> 60x40
     (re.compile(r"(?<=\d)\s+(%s)\b" % _UNITS), r"\1"),                        # 10 mm   -> 10mm
-    (re.compile(r"(?<![^\W\d_])([^\W\d_])[-\s](?=\d)"), r"\1"),               # A-4     -> a4
+    (re.compile(r"(?<![^\W_])([^\W\d_])[-\s](?=\d)"), r"\1"),                 # A-4     -> a4 (not "3M 1")
+    (re.compile(r"(?<=\d)[-\s]+(?=\d+/\d)"), "+"),                               # 1 1/2   -> 1+1/2
 ]
 # a size: optional leading decimal point, letters/digits with at least one digit,
 # continuing through . , / only when a digit follows; otherwise a plain word
-_TOK = re.compile(r"(?:[.,](?=\d))?[^\W_]*\d(?:[^\W_]|[.,/](?=\d))*|[^\W\d_]+")
+_TOK = re.compile(r"(?:[.,](?=\d))?[^\W_]*\d(?:[^\W_]|[.,/+](?=\d))*|[^\W\d_]+")
 
 
 def fold(s):
@@ -83,14 +84,25 @@ def tokens(s):
 
 
 def sig(s):
-    """(word set, sizes in order) — what same() compares."""
+    """(word set, sizes in order, the words beside each size) — what same()
+    compares. The neighbours tie a size to its label, so "cotton 60 polyester
+    40" is not "polyester 60 cotton 40" and "bolt M8 nut M10" is not
+    "nut M8 bolt M10", while "A4 paper" still equals "paper A4"."""
     tk = tokens(s)
-    return frozenset(t for t in tk if not _is_size(t)), tuple(t for t in tk if _is_size(t))
+    words = [t for t in tk if not _is_size(t)]
+    sizes, near = [], []
+    for i, t in enumerate(tk):
+        if _is_size(t):
+            left = next((x for x in reversed(tk[:i]) if not _is_size(x)), None)
+            right = next((x for x in tk[i + 1:] if not _is_size(x)), None)
+            sizes.append(t)
+            near.append(frozenset(x for x in (left, right) if x))
+    return frozenset(words), tuple(sizes), tuple(near)
 
 
 def key(s):
     """Order-free spelling key: equal keys are the same text written differently."""
-    w, n = sig(s)
+    w, n, _ = sig(s)
     return " ".join(sorted(w)) + "|" + " ".join(n)
 
 
@@ -138,14 +150,18 @@ def _near(a, b):
     return _lev(a, b, cap) <= cap
 
 
-def same_sig(sa, sb, known=()):
-    (wa, na), (wb, nb) = sa, sb
-    if na != nb or not (wa or na) or not (wb or nb):
-        return False
+def _set_eq(wa, wb, known):
     if wa == wb:
         return True
     return (all(x in wb or any(_slip(x, y, known) for y in wb) for x in wa)
             and all(y in wa or any(_slip(y, x, known) for x in wa) for y in wb))
+
+
+def same_sig(sa, sb, known=()):
+    (wa, na, ca), (wb, nb, cb) = sa, sb
+    if na != nb or not (wa or na) or not (wb or nb):
+        return False
+    return _set_eq(wa, wb, known) and all(_set_eq(x, y, known) for x, y in zip(ca, cb))
 
 
 def same(a, b, known=()):
@@ -163,8 +179,9 @@ def _word_score(w, t, last):
         return 3
     if _is_size(w):           # a size must be whole; only the word still being typed may be partial
         return 2 if last and t.startswith(w) else 0
-    if _is_size(t):           # "inch" / "mm" typed alone meets the unit of "8inch" / "10mm"
-        return 2 if w == t.lstrip("0123456789./x") and len(w) >= 2 else 0
+    if _is_size(t):           # "inch" / "a" typed alone meets the letters of "8inch" / "a4"
+        letters = t.strip("0123456789./x+")
+        return 2 if w == letters or (last and t.startswith(w)) else 0
     if t.startswith(w) and (last or len(w) >= 3):
         return 2
     if _near(w, t) or (last and len(w) >= 5 and _near(w, t[:len(w)])):
@@ -260,12 +277,23 @@ def catalogue(conn):
                   index)
 
 
+def spares(conn):
+    """The active maintenance spare parts, indexed (cached)."""
+    return cached(conn, "mnt_spare_parts", "SELECT id, code, name FROM mnt_spare_parts WHERE is_active=1",
+                  "SELECT COUNT(*), MAX(id), SUM(is_active), SUM(LENGTH(COALESCE(name,''))) FROM mnt_spare_parts",
+                  index)
+
+
 def catalogue_words(conn):
-    """Real words of the catalogue: two of them are never one another's typo."""
-    try:
-        return catalogue(conn)["vocab"].keys()
-    except Exception:
-        return ()
+    """Real words of the catalogue and the spare parts: two of them are never
+    one another's typo."""
+    words = set()
+    for load in (catalogue, spares):
+        try:
+            words |= load(conn)["vocab"].keys()
+        except Exception:
+            pass
+    return words
 
 
 def text_index(rows):
@@ -280,7 +308,8 @@ if __name__ == "__main__":          # self-check: python -m app.approvals.fuzzy
            ("carton 60 x 40", "Carton 60x40"), ("cotton thread", "coton thread"), ("thread", "thraed"),
            ("Blouses", "blouse"), ("fuses 10A", "fuse 10 a"), ("phone cases", "phone case"), ("hoses", "hose"),
            ("glasses", "glass"), ("brushes", "brush"), ("drill ٥٫٥ mm", "drill 5.5mm"), ("---", "---"),
-           ("Taping machine", "tapping machine")]          # neither is a catalogue word here
+           ("Taping machine", "tapping machine"),          # neither is a catalogue word here
+           ("Tape 3M 1 inch", "3M tape 1 inch"), ("A4 paper 80gsm", "paper A4 80gsm"), ("pipe 1-1/2 inch", "Pipe 1 1/2 inch")]
     no = [("A4 paper", "A3 paper"), ("10mm needle", "12mm needle"), ("needle", "needle holder"),
           ("bolt M8", "belt M8"), ("carton 60x40x40", "carton 60x60x40"), ("carton 40x40", "carton 40x40x40"),
           ("pipe 1 1/2 inch", "pipe 1/2 inch"), ("needle 0.5mm", "needle 5.0mm"), ("bolt M8x20", "bolt M20x8"),
@@ -288,7 +317,11 @@ if __name__ == "__main__":          # self-check: python -m app.approvals.fuzzy
           ("elastic band", "plastic band"), ("spring", "string"), ("motor belt", "rotor belt"),
           ("switch", "stitch"), ("cable 5m", "table 5m"), ("drill", "grill"), ("table", "tablet"),
           ("needle .5mm", "needle 5mm"), ("bolt M8 L20", "bolt L8 M20"), ("steel rod 8mm 6m", "steel rod 8m 6mm"),
-          ("thread", "tread"), ("---", "--"), ("", ""), ("brush", "blush"), ("frame", "fame")]
+          ("thread", "tread"), ("---", "--"), ("", ""), ("brush", "blush"), ("frame", "fame"),
+          ("Fabric cotton 60% polyester 40%", "fabric polyester 60% cotton 40%"),
+          ("Fabric 60% cotton 40% polyester", "fabric 60% polyester 40% cotton"),
+          ("bolt M8 nut M10", "nut M8 bolt M10"), ("Gloves size 10 pack 100", "Gloves pack 10 size 100"),
+          ("pvc pipe 1 1/2 inch", "pvc pipe 1/2 inch")]
     for a, b in yes:
         assert same(a, b), (a, b)
     for a, b in no:
@@ -304,5 +337,8 @@ if __name__ == "__main__":          # self-check: python -m app.approvals.fuzzy
                 {"id": 3, "code": "NDL-12", "name": "Needle 14 mm"}, {"id": 4, "code": "NDL-14", "name": "Needle 12 mm"}])
     assert [r["id"] for r in search(ix, "a4 paper")] == [1] and [r["id"] for r in search(ix, "scisors")] == [2]
     assert [r["id"] for r in search(ix, "needle 12 mm")] == [4]
+    ix = index([{"id": 1, "name": "PVC Pipe 1 1/2 inch"}, {"id": 2, "name": "PVC Pipe 1/2 inch"},
+                {"id": 3, "name": "A4 Paper Sheet"}])
+    assert [r["id"] for r in search(ix, "pvc pipe 1/2 inch")] == [2] and [r["id"] for r in search(ix, "paper a")] == [3]
     assert _sig_values({"count": 5, "max": 9}) == (5, 9)
     print("fuzzy: OK")

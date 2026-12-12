@@ -38,6 +38,11 @@ def run():
     ok("same: units/prefixes stay on their numbers", not fz.same("bolt M8 L20", "bolt L8 M20")
        and not fz.same("needle .5mm", "needle 5mm") and fz.same("10mm needle", "needles 10 mm"))
     ok("same: -se plurals", fz.same("Blouses", "blouse") and fz.same("fuses", "fuse"))
+    ok("same: a label swapped between sizes -> no",
+       not fz.same("Fabric cotton 60% polyester 40%", "fabric polyester 60% cotton 40%")
+       and not fz.same("bolt M8 nut M10", "nut M8 bolt M10") and fz.same("A4 paper 80gsm", "paper A4 80gsm"))
+    ok("same: mixed fraction is one size", not fz.same("pipe 1 1/2 inch", "pipe 1/2 inch")
+       and fz.same("pipe 1-1/2 inch", "Pipe 1 1/2 inch"))
     ok("same: two real catalogue words never merge",
        not fz.same("taping machine", "tapping machine", known={"taping", "tapping"}))
 

@@ -801,16 +801,14 @@ def api_spares():
         if len(rows) < 10 and len(fz.fold(q)) >= 3:
             # the same part written differently / with a typo; names from a cached
             # copy, stock re-read live for the few that match
-            near = [r["id"] for r in fz.search(fz.cached(
-                conn, "mnt_spare_parts", "SELECT id, code, name FROM mnt_spare_parts WHERE is_active=1",
-                "SELECT COUNT(*), MAX(id), SUM(is_active), SUM(LENGTH(COALESCE(name,''))) FROM mnt_spare_parts",
-                fz.index), q, limit=10 - len(rows), skip={r["id"] for r in rows})]
+            near = [r["id"] for r in fz.search(fz.spares(conn), q, limit=10 - len(rows),
+                                                skip={r["id"] for r in rows})]
             if near:
                 fresh = {r["id"]: r for r in conn.execute(
                     "SELECT id, code, name, uom, stock_qty, reserved_qty, reorder_level "
                     "FROM mnt_spare_parts WHERE is_active=1 AND id IN (%s)" % ",".join("?" * len(near)),
                     near).fetchall()}
-                rows = list(rows) + [fresh[i] for i in near if i in fresh]
+                rows = list(rows) + [fresh[i] for i in near if i in fresh and fz.hits(q, fresh[i]["name"])]
     except Exception:
         pass
     finally:
