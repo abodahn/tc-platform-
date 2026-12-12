@@ -7,7 +7,8 @@ when the blueprint is imported. NOTHING here touches the database at import time
 
 Every report reads `wh_view`, the same permission that opens the module's own
 pages, and the engine enforces it identically on the HTML page and on the CSV,
-XLSX and PDF exports.
+XLSX and PDF exports. Columns/KPIs/charts marked money=True are dropped for
+price-blind users (the warehouse roles) by the hub, page and exports alike.
 
 Portability notes — this SQL runs on SQLite locally and PostgreSQL on Render:
   * no julianday()/AGE(): stock ageing is expressed as "oldest received first"
@@ -79,9 +80,9 @@ R.register(
         R.col("available", "Available", "المتاح", "Kullanılabilir", "num",
               total=f"SUM({_AVAIL})"),
         R.col("reorder_level", "Reorder level", "حد إعادة الطلب", "Sipariş seviyesi", "num"),
-        R.col("avg_cost", "Avg cost", "متوسط التكلفة", "Ortalama maliyet", "num"),
+        R.col("avg_cost", "Avg cost", "متوسط التكلفة", "Ortalama maliyet", "num", money=True),
         R.col("stock_value", "Stock value", "قيمة المخزون", "Stok değeri", "num",
-              total=f"SUM({_VALUE})"),
+              total=f"SUM({_VALUE})", money=True),
         R.col("supplier", "Supplier", "المورّد", "Tedarikçi"),
         R.col("warehouse", "Store", "المخزن", "Depo"),
     ],
@@ -89,7 +90,7 @@ R.register(
         R.kpi("materials", "Materials", "عدد الخامات", "Malzeme sayısı", "COUNT(*)",
               better="none"),
         R.kpi("stock_value", "Stock value", "قيمة المخزون", "Stok değeri", f"SUM({_VALUE})",
-              better="none"),
+              better="none", money=True),
         R.kpi("reserved", "Reserved", "المحجوز", "Rezerve", "SUM(COALESCE(m.reserved_qty,0))",
               better="none"),
         R.kpi("short", "Below reorder level", "تحت حد إعادة الطلب", "Sipariş seviyesi altında",
@@ -106,7 +107,7 @@ R.register(
     ],
     chart=R.chart("pareto", "m.code", f"SUM({_VALUE})", "m.code",
                   "Stock value by material", "قيمة المخزون حسب الخامة",
-                  "Malzemeye göre stok değeri"),
+                  "Malzemeye göre stok değeri", money=True),
     icon="i-report",
 )
 
@@ -219,10 +220,10 @@ R.register(
         R.col("issued_qty", "Issued (life)", "المصروف (كامل العمر)", "Çıkan (toplam)", "num",
               total="SUM(issued_qty)"),
         R.col("issued_value", "Issued value", "قيمة المصروف", "Çıkan değer", "num",
-              total="SUM(issued_value)"),
+              total="SUM(issued_value)", money=True),
         R.col("on_hand", "On hand", "المخزون", "Eldeki", "num", total="SUM(on_hand)"),
         R.col("stock_value", "Stock value", "قيمة المخزون", "Stok değeri", "num",
-              total="SUM(stock_value)"),
+              total="SUM(stock_value)", money=True),
     ],
     kpis=[
         R.kpi("materials", "Materials", "عدد الخامات", "Malzeme sayısı", "COUNT(*)",
@@ -230,10 +231,10 @@ R.register(
         R.kpi("never", "Never issued", "لم تُصرف مطلقًا", "Hiç çıkmamış",
               "SUM(CASE WHEN last_issue IS NULL THEN 1 ELSE 0 END)", better="down"),
         R.kpi("issued_value", "Issued value", "قيمة المصروف", "Çıkan değer",
-              "SUM(issued_value)", better="none"),
+              "SUM(issued_value)", better="none", money=True),
         R.kpi("idle_value", "Value never issued", "قيمة الراكد", "Hiç çıkmamış değer",
               "SUM(CASE WHEN last_issue IS NULL THEN stock_value ELSE 0 END)",
-              better="down"),
+              better="down", money=True),
     ],
     filters=[
         R.filt("kind", "Kind", "النوع", "Tür", "m.kind", "select", "=", _KIND_OPTS),
@@ -242,7 +243,7 @@ R.register(
     chart=R.chart("pareto", "m.code",
                   "COALESCE(SUM(-v.qty*COALESCE(v.unit_cost,0)),0)", "m.code",
                   "Issued value by material", "قيمة المصروف حسب الخامة",
-                  "Malzemeye göre çıkan değer"),
+                  "Malzemeye göre çıkan değer", money=True),
     icon="i-report",
 )
 

@@ -14,7 +14,7 @@ from flask import (Blueprint, abort, redirect, render_template, request,
                    send_file, url_for)
 import io
 
-from app.auth import current_user, login_required
+from app.auth import current_user, login_required, price_blind
 from app.security import user_has_permission
 from app.services import reporting
 
@@ -28,7 +28,7 @@ def _spec(key):
         abort(404)
     if not user_has_permission(current_user(), spec["perm"]):
         abort(403)
-    return spec
+    return reporting.without_money(spec) if price_blind() else spec
 
 
 def _lang():

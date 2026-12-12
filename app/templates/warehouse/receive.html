@@ -20,7 +20,7 @@
           {% for m in materials %}<option value="{{ m.id }}">{{ m.code }} — {{ m.name }}{% if m.color %} ({{ m.color }}){% endif %} · {{ 'roll' if m.roll_tracked else m.uom }}</option>{% endfor %}
         </select></div>
       <div class="field"><label data-i18n="wh.field.grn">Goods-receipt reference</label><input name="grn_ref"></div>
-      <div class="field"><label data-i18n="wh.field.unitcost">Unit cost</label><input type="number" step="any" name="unit_cost"></div>
+      {% if not price_blind() %}<div class="field"><label data-i18n="wh.field.unitcost">Unit cost</label><input type="number" step="any" name="unit_cost"></div>{% endif %}
     </div>
 
     <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="wh.recv.roll_hint">Roll-tracked materials (fabric, tape)</h3></div>
