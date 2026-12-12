@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% from "_views.html" import lv_head, lv_bar, lvv %}
+{% block content_class %}proc{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+<style>
+  .prpo-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .prpo-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+  .prpo-filters > div { flex: 1 1 170px; max-width: 280px; }
+  .prpo-filters .prpo-go { flex: 0 0 auto; min-width: 0; display: flex; gap: 8px; flex-wrap: wrap; }
+  @media (max-width: 480px) { .prpo-filters > div { flex-basis: 100%; max-width: none; } }
+  .prpo-filters label { display: block; margin-bottom: 4px; }
+  .prpo-filters select, .prpo-filters input { width: 100%; }
+  .prpo-filters select, .prpo-filters input, .prpo-filters .btn { min-height: 44px; }
+  .prpo-kv { display: grid; grid-template-columns: auto auto; gap: 1px 8px; justify-content: start; font-size: 12.5px; }
+  .prpo-kv > span:nth-child(odd) { color: var(--muted); }
+  .prpo-sub { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+</style>
+{{ lv_head('proc-prpo') }}{% endblock %}
+{% block title %}{{ page_title }}{% endblock %}
+{% block content %}
+{%- macro dd(x) -%}{% if x is none %}—{% else %}<bdi class="prpo-num">{{ '%.1f'|format(x) }}</bdi>&nbsp;<span data-i18n="track.days">days</span>{% endif %}{%- endmacro -%}
+{%- macro mo(x) -%}{% if x is none %}—{% else %}<bdi class="prpo-num">{{ '{:,.2f}'.format(x) }}</bdi>{% endif %}{%- endmacro -%}
+{%- macro day(ts) -%}{{ (ts|lt(10)) if ts else '—' }}{%- endmacro -%}
+{% set f = v.f %}
+{% set ST = {'': ('proc.prpo.st_po', 'With a purchase order'), 'open': ('proc.prpo.st_open', 'Open orders'),
+             'done': ('proc.prpo.st_done', 'Received or closed'), 'approved': ('proc.prpo.st_approved', 'Approved, no PO yet'),
+             'pending': ('proc.prpo.st_pending', 'Waiting for approval'), 'all': ('proc.prpo.st_all', 'Everything')} %}
+
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="proc.settings_eyebrow">Procurement</div>
+    <h1 data-i18n="proc.prpo.nav">PR vs PO</h1>
+    <div class="sub" data-i18n="proc.prpo.sub">Every order number from request to delivery: dates, days at each step, quantities requested, ordered, received and rejected.</div>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <a data-file-download class="btn btn-ghost" href="{{ url_for('approvals.pr_vs_po_xlsx', **xlsx_args) }}">
+      <svg class="ico"><use href="#i-report"></use></svg>
+      <span data-i18n="proc.export_xlsx">Export to Excel</span> <span class="muted">({{ v.rows|length }})</span></a>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-pad">
+    <form method="get" action="{{ url_for('approvals.pr_vs_po') }}" class="prpo-filters">
+      <div><label for="prpo-q" data-i18n="proc.prpo.f_q">PR / PO number or text</label>
+        <input id="prpo-q" type="search" name="q" value="{{ f.q }}" maxlength="100"></div>
+      <div><label for="prpo-st" data-i18n="proc.status">Status</label>
+        <select id="prpo-st" name="st">
+          {% for k, (key, en) in ST.items() %}<option value="{{ k }}" {% if f.st == k %}selected{% endif %} data-i18n="{{ key }}">{{ en }}</option>{% endfor %}
+        </select></div>
+      <div><label for="prpo-from" data-i18n="proc.prpo.f_from">PR date from</label>
+        <input id="prpo-from" type="date" name="from" value="{{ f['from'] }}"></div>
+      <div><label for="prpo-to" data-i18n="proc.prpo.f_to">PR date to</label>
+        <input id="prpo-to" type="date" name="to" value="{{ f.to }}"></div>
+      <div><label for="prpo-dept" data-i18n="proc.department">Department</label>
+        <select id="prpo-dept" name="dept"><option value="" data-i18n="proc.prpo.all">All</option>
+          {% for d in v.depts %}<option {% if f.dept == d %}selected{% endif %}>{{ d }}</option>{% endfor %}
+        </select></div>
+      <div><label for="prpo-sup" data-i18n="proc.vendor_l">Vendor</label>
+        <select id="prpo-sup" name="sup"><option value="" data-i18n="proc.prpo.all">All</option>
+          {% for s in v.suppliers %}<option {% if f.sup == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select></div>
+      <div class="prpo-go"><button class="btn btn-primary" type="submit" data-i18n="proc.prpo.apply">Apply</button>
+        <a class="btn btn-ghost" href="{{ url_for('approvals.pr_vs_po') }}" data-i18n="proc.prpo.reset">Reset</a></div>
+    </form>
+  </div>
+</div>
+
+{% set k = v.kpi %}
+<div class="grid cols-4 mt-4">
+  <div class="kpi info"><div class="kval prpo-num">{{ k.n }}</div><div class="klabel" data-i18n="proc.prpo.k_n">Orders</div></div>
+  <div class="kpi"><div class="kval">{{ dd(k.approve) }}</div><div class="klabel" data-i18n="proc.prpo.k_approve">Average days to approve</div></div>
+  <div class="kpi"><div class="kval">{{ dd(k.po) }}</div><div class="klabel" data-i18n="proc.prpo.k_po">Average days from approval to PO</div></div>
+  <div class="kpi"><div class="kval">{{ dd(k.recv) }}</div><div class="klabel" data-i18n="proc.prpo.k_recv">Average days from PO to received</div></div>
+  <div class="kpi"><div class="kval">{{ dd(k.total) }}</div><div class="klabel" data-i18n="proc.prpo.k_total">Average total cycle</div></div>
+  <div class="kpi {{ 'good' if k.on_time is not none and k.on_time >= 80 else 'warn' if k.on_time is not none else '' }}">
+    <div class="kval prpo-num">{{ '—' if k.on_time is none else k.on_time ~ '%' }}</div>
+    <div class="klabel"><span data-i18n="proc.prpo.k_ontime">Delivered on time</span>{% if k.n_late %} · {{ k.n_late }} <span data-i18n="proc.prpo.late">Late</span>{% endif %}</div></div>
+  {% if v.money_full %}
+  <div class="kpi"><div class="kval">{{ mo(k.po_value) }}</div><div class="klabel" data-i18n="proc.prpo.k_value">PO value (EGP)</div></div>
+  <div class="kpi"><div class="kval">{{ mo(k.variance) }}</div><div class="klabel" data-i18n="proc.prpo.k_var">PO vs estimate (EGP)</div></div>
+  {% endif %}
+</div>
+
+<div class="panel mt-4">
+  {% if v.rows %}{{ lv_bar('proc-prpo') }}{% endif %}
+  <div class="panel-pad">
+    {% if v.rows %}
+    <div class="tbl-wrap">
+    {#- Table views contract (static/js/table-views.js): phones get cards labelled
+        from the column heads. Money cells only where the row's money level allows. -#}
+    <table class="tbl" data-lv-key="proc-prpo"
+           data-lv-groups="vendor|Vendor|proc.vendor_l,dept|Department|proc.department,status|Status|proc.status,month|Month|lv.g.month"
+           data-lv-order="late,ontime,open,nodate">
+      <thead><tr>
+        <th data-i18n="proc.pr" data-lv-col="pr">Request</th>
+        <th data-i18n="proc.prpo.c_dates" data-lv-col="dates">Requested / approved</th>
+        <th data-i18n="proc.prpo.c_po" data-lv-col="po">Purchase order</th>
+        <th data-i18n="proc.prpo.c_eta" data-lv-col="eta">ETA / promised</th>
+        <th data-i18n="proc.prpo.c_recv" data-lv-col="recv">Received</th>
+        <th data-i18n="proc.prpo.c_qty" data-lv-col="qty">Quantities</th>
+        <th data-i18n="proc.status" data-lv-col="state">Status</th>
+        {% if v.any_money %}<th data-i18n="proc.prpo.c_money" data-lv-col="money">Value</th>{% endif %}
+      </tr></thead>
+      <tbody>
+      {% for r in v.rows %}
+        {% set href = url_for('approvals.pr_vs_po_detail', pr_id=r.id) %}
+        {% set sup = r.suppliers[0] if r.suppliers else '' %}
+        <tr data-lv-href="{{ href }}" data-lv-preview="{{ url_for('approvals.preview', pr_id=r.id) }}"
+            data-lv-board="{{ lvv('late', 'Late', 'proc.prpo.late') if r.late
+                              else (lvv('ontime', 'On time', 'proc.prpo.on_time') if r.on_time
+                              else (lvv('open', 'Open', 'proc.prpo.b_open') if r.promised
+                              else lvv('nodate', 'No date', 'proc.delivery.no_date_short'))) }}"
+            data-lv-group-vendor="{{ lvv(sup, sup, '' if sup else 'lv.no_vendor') }}"
+            data-lv-group-dept="{{ lvv(r.department or 'none', r.department or '—', '') }}"
+            data-lv-group-status="{{ lvv(r.status, r.status|replace('_', ' ')|title, 'proc.status.' ~ r.status) }}"
+            data-lv-group-month="{{ lvv((r.pr_date or '')[:7] or 'none', (r.pr_date or '')[:7] or '—', '') }}">
+          <td data-lv-primary><a href="{{ href }}" style="font-weight:600">{{ r.pr_no }}</a>
+            <div class="prpo-sub">{{ (r.title or '')|ut }}</div>
+            <div class="prpo-sub">{{ r.requester_name or '' }}{% if r.department %} · {{ r.department }}{% endif %}</div></td>
+          <td data-lv-card><div class="prpo-kv">
+            <span data-i18n="proc.prpo.pr_date">PR date</span><span class="prpo-num">{{ r.pr_date or '—' }}</span>
+            <span data-i18n="otw.st.approved">Approved</span><span class="prpo-num">{{ day(r.approved_at) }}</span>
+            <span data-i18n="proc.prpo.took">Took</span><span>{{ dd(r.d_approve) }}</span></div></td>
+          <td data-lv-card><div class="prpo-kv">
+            <span data-i18n="proc.prpo.po_no">PO no.</span><span class="prpo-num">{{ r.po_nos|join(', ') or '—' }}</span>
+            <span data-i18n="proc.prpo.po_date">PO date</span><span class="prpo-num">{{ day(r.po_at) }}</span>
+            <span data-i18n="proc.prpo.took">Took</span><span>{{ dd(r.d_po) }}</span>
+            <span data-i18n="proc.vendor_l">Vendor</span><span style="overflow-wrap:anywhere">{{ r.suppliers|join(', ') or '—' }}</span></div></td>
+          <td data-lv-card><div class="prpo-kv">
+            <span data-i18n="proc.hist_eta">ETA</span><span class="prpo-num">{{ r.eta or '—' }}</span>
+            <span data-i18n="proc.delivery.promised">Promised delivery</span><span class="prpo-num">{{ r.promised or '—' }}</span></div></td>
+          <td data-lv-card><div class="prpo-kv">
+            <span data-i18n="otw.st.received">Received</span><span class="prpo-num">{{ day(r.received_at) }}</span>
+            <span data-i18n="proc.prpo.took">Took</span><span>{{ dd(r.d_recv) }}</span>
+            <span data-i18n="proc.prpo.cycle">Total cycle</span><span>{{ dd(r.d_total) }}</span></div></td>
+          <td data-lv-card><div class="prpo-kv">
+            <span data-i18n="proc.prpo.q_req">Requested</span><span class="prpo-num">{{ '%g'|format(r.qty_req) }}</span>
+            <span data-i18n="proc.prpo.q_ord">Ordered</span><span class="prpo-num">{{ '%g'|format(r.qty_ord) }}</span>
+            <span data-i18n="proc.prpo.q_rcv">Received</span><span class="prpo-num">{{ '%g'|format(r.qty_rcv) }}</span>
+            <span data-i18n="proc.prpo.q_rej">Rejected</span><span class="prpo-num">{{ '%g'|format(r.qty_rej) }}</span></div></td>
+          <td data-lv-card>
+            <span class="badge b-{{ r.status }}"{% if proc_i18n_has('proc.status.' ~ r.status) %} data-i18n="proc.status.{{ r.status }}"{% endif %}>{{ r.status|replace('_', ' ')|title }}</span>
+            {% if r.late %}<div style="margin-top:4px"><span class="badge b-rejected nw"><span data-i18n="proc.prpo.late">Late</span> {{ r.late }} <span data-i18n="proc.delivery.days">days</span></span></div>
+            {% elif r.on_time %}<div style="margin-top:4px"><span class="badge b-approved nw" data-i18n="proc.prpo.on_time">On time</span></div>{% endif %}</td>
+          {% if v.any_money %}
+          <td data-lv-card>{% if r.money %}<div class="prpo-kv">
+            <span data-i18n="proc.prpo.est">Estimated</span><span>{{ mo(r.est) }} {{ r.currency }}</span>
+            <span data-i18n="proc.prpo.po_value">PO value</span><span>{{ mo(r.po_value) }}</span>
+            <span data-i18n="proc.prpo.variance">Variance</span><span>{{ mo(r.variance) }}</span>
+            {% if r.money == 'full' %}
+            <span data-i18n="proc.prpo.invoiced">Invoiced</span><span>{{ mo(r.invoiced) }}</span>
+            <span data-i18n="proc.prpo.paid">Paid</span><span>{{ mo(r.paid) }}</span>
+            <span data-i18n="proc.prpo.outstanding">Outstanding</span><span>{{ mo(r.outstanding) }}</span>
+            {% endif %}</div>{% else %}—{% endif %}</td>
+          {% endif %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+    <div class="muted" data-i18n="proc.prpo.none">No orders match these filters.</div>
+    {% endif %}
+  </div>
+</div>
+
+{% endblock %}

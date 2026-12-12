@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% from "approvals/_otw_macros.html" import dur %}
+{% block content_class %}proc{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+<style>
+  .prpo-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .prpo-jr { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+  .prpo-jr li { flex: 1 1 130px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-width: 0; }
+  .prpo-jr li.is-done { border-color: var(--ok); }
+  .prpo-jr li.is-current { border-color: var(--ink); }
+  .prpo-jr b { display: block; font-size: 13px; }
+  .prpo-jr span { font-size: 12px; color: var(--muted); }
+  .prpo-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+</style>
+{% endblock %}
+{% block title %}{{ page_title }}{% endblock %}
+{% block content %}
+{%- macro mo(x) -%}{% if x is none %}—{% else %}<bdi class="prpo-num">{{ '{:,.2f}'.format(x) }}</bdi>{% endif %}{%- endmacro -%}
+{%- macro day(ts) -%}{{ (ts|lt(10)) if ts else '—' }}{%- endmacro -%}
+{%- macro q(x) -%}{% if x is none %}—{% else %}<span class="prpo-num">{{ '%g'|format(x) }}</span>{% endif %}{%- endmacro -%}
+{% set JR = {'opened': 'otw.st.opened', 'approved': 'otw.st.approved', 'po_issued': 'otw.st.po_issued',
+             'in_transit': 'otw.st.in_transit', 'partly': 'proc.status.partially_received',
+             'received': 'otw.st.received', 'closed': 'proc.status.closed'} %}
+
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="proc.prpo.nav">PR vs PO</div>
+    <h1>{{ r.pr_no }}{% if r.po_nos %} <span class="muted prpo-num">· {{ r.po_nos|join(', ') }}</span>{% endif %}</h1>
+    <div class="sub">{{ (r.title or '')|ut }}</div>
+    <div class="sub prpo-meta">
+      <span>{{ r.requester_name or '' }}</span>{% if r.department %}<span>{{ r.department }}</span>{% endif %}
+      <span class="badge b-{{ r.status }}"{% if proc_i18n_has('proc.status.' ~ r.status) %} data-i18n="proc.status.{{ r.status }}"{% endif %}>{{ r.status|replace('_', ' ')|title }}</span>
+      {% if r.late %}<span class="badge b-rejected nw"><span data-i18n="proc.prpo.late">Late</span> {{ r.late }} <span data-i18n="proc.delivery.days">days</span></span>{% endif %}
+    </div>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="btn btn-ghost" href="{{ url_for('approvals.detail', pr_id=r.id) }}" data-i18n="proc.prpo.back">Open the request</a>
+    <a class="btn btn-ghost" href="{{ url_for('approvals.pr_vs_po') }}" data-i18n="proc.prpo.all_orders">All orders</a>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="proc.prpo.journey">Journey</h3>
+    {% if r.d_total is not none %}<span class="muted"><span data-i18n="proc.prpo.cycle">Total cycle</span> {{ dur(r.d_total * 24) }}</span>{% endif %}</div>
+  <div class="panel-pad">
+    <ol class="prpo-jr">
+    {% for s in r.journey %}
+      <li class="is-{{ s.state }}"{% if s.state == 'current' %} aria-current="step"{% endif %}>
+        <b data-i18n="{{ JR[s.key] }}">{{ s.key|replace('_', ' ')|title }}</b>
+        <span class="prpo-num">{{ s.day.isoformat() if s.day else '—' }}</span>
+        {% if s.took_h is not none %}<span> · <span data-i18n="track.took">took</span> {{ dur(s.took_h) }}</span>
+        {% elif s.waited_h is not none %}<span> · <span data-i18n="track.waiting">Waiting</span> {{ dur(s.waited_h) }}</span>{% endif %}
+      </li>
+    {% endfor %}
+    </ol>
+  </div>
+</div>
+
+<div class="grid cols-2 mt-4">
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="proc.prpo.timeline">Life cycle</h3><span class="muted">{{ r.timeline|length }}</span></div>
+  <div class="panel-pad">
+    {% if r.timeline %}
+    <ol class="trk-steps">
+    {% for e in r.timeline %}
+      {% set akey = 'proc.audit.' ~ e.key %}
+      <li class="trk-step is-done">
+        <span class="trk-dot" aria-hidden="true">{{ e.n }}</span>
+        <span class="trk-body">
+          <span class="trk-stage">{% if proc_i18n_has(akey) %}<span data-i18n="{{ akey }}">{{ e.key|replace('_', ' ')|capitalize }}</span>{% else %}{{ e.key|replace('_', ' ')|capitalize }}{% endif %}{% if e.stage %} · {{ e.stage }}{% endif %}{% if e.rev %} <span class="muted" data-i18n="proc.prpo.po_rev">(PO revision)</span>{% endif %}</span>
+          <span class="trk-meta">
+            {% if e.who %}<bdi>{{ e.who }}</bdi> · {% endif %}<time dir="ltr" title="{{ e.at|lt }}">{{ e.at|lt(16) }}</time>
+            {% if e.since_h is not none %} · <span data-i18n="proc.atr.since">Since previous step</span> {{ dur(e.since_h) }}{% endif %}
+          </span>
+          {% if e.doc or e.acc is defined or e.amount is defined %}
+          <span class="trk-meta">
+            {% if e.doc %}<bdi>{{ e.doc }}</bdi>{% endif %}
+            {% if e.acc is defined %} · <span data-i18n="proc.prpo.accepted">Accepted</span> {{ q(e.acc) }} · <span data-i18n="proc.prpo.q_rej">Rejected</span> {{ q(e.rej) }}{% endif %}
+            {% if e.amount is defined %} · {{ mo(e.amount) }} {{ e.currency or '' }}{% endif %}
+          </span>
+          {% endif %}
+        </span>
+      </li>
+    {% endfor %}
+    </ol>
+    {% else %}<div class="muted" data-i18n="proc.prpo.no_events">Nothing recorded yet.</div>{% endif %}
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="proc.prpo.orders">Purchase orders</h3></div>
+  <div class="panel-pad">
+    {% if r.orders %}
+    <div class="tbl-wrap"><table class="tbl">
+      <thead><tr>
+        <th data-i18n="proc.prpo.po_no">PO no.</th>
+        <th data-i18n="proc.vendor_l">Vendor</th>
+        <th data-i18n="proc.prpo.po_date">PO date</th>
+        <th data-i18n="proc.delivery.promised">Promised delivery</th>
+        {% if r.money %}<th data-i18n="proc.prpo.po_value">PO value</th>{% endif %}
+        {% if r.money == 'full' %}<th data-i18n="proc.prpo.invoiced">Invoiced</th><th data-i18n="proc.prpo.paid">Paid</th>{% endif %}
+        <th data-i18n="proc.status">Status</th>
+      </tr></thead>
+      <tbody>
+      {% for o in r.orders %}
+        <tr>
+          <td class="prpo-num">{{ o.po_no }}{% if o.rev %} <span class="muted">Rev {{ o.rev }}</span>{% endif %}</td>
+          <td>{{ o.vendor or '—' }}</td>
+          <td class="prpo-num">{{ day(o.issued_at or r.po_at) }}</td>
+          <td class="prpo-num">{{ o.promised_date or '—' }}</td>
+          {% if r.money %}<td>{{ mo(o.grand) }} {{ o.currency or r.currency }}</td>{% endif %}
+          {% if r.money == 'full' %}<td>{{ mo(o.invoiced) }}</td><td>{{ mo(o.paid) }}</td>{% endif %}
+          <td>{% if o.state == 'cancelled' %}<span class="badge b-cancelled" data-i18n="proc.status.cancelled">Cancelled</span>
+              {% elif o.state == 'received' %}<span class="badge b-received" data-i18n="proc.status.received">Received</span>
+              {% else %}<span class="badge b-pending" data-i18n="proc.prpo.b_open">Open</span>{% endif %}
+              {% if o.late %}<span class="badge b-rejected nw"><span data-i18n="proc.prpo.late">Late</span> {{ o.late }} <span data-i18n="proc.delivery.days">days</span></span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% if r.money %}
+    <p class="muted prpo-meta" style="margin-top:8px">
+      <span><span data-i18n="proc.prpo.est">Estimated</span> {{ mo(r.est) }} {{ r.currency }}</span>
+      <span><span data-i18n="proc.prpo.po_value">PO value</span> {{ mo(r.po_value) }}</span>
+      <span><span data-i18n="proc.prpo.variance">Variance</span> {{ mo(r.variance) }}</span>
+      {% if r.money == 'full' %}<span><span data-i18n="proc.prpo.outstanding">Outstanding</span> {{ mo(r.outstanding) }}</span>{% endif %}
+    </p>
+    {% endif %}
+    {% else %}<div class="muted" data-i18n="proc.prpo.no_po">No purchase order yet.</div>{% endif %}
+  </div>
+</div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="proc.prpo.lines">Lines: requested vs ordered vs received</h3></div>
+  <div class="panel-pad">
+    <div class="tbl-wrap"><table class="tbl">
+      <thead><tr>
+        <th data-i18n="proc.item">Item</th>
+        <th data-i18n="proc.unit">Unit</th>
+        <th data-i18n="proc.prpo.q_req">Requested</th>
+        <th data-i18n="proc.prpo.q_ord">Ordered</th>
+        <th data-i18n="proc.prpo.q_rcv">Received</th>
+        <th data-i18n="proc.prpo.q_rej">Rejected</th>
+        <th data-i18n="proc.prpo.q_out">Outstanding</th>
+        <th data-i18n="proc.vendor_l">Vendor</th>
+        <th data-i18n="proc.prpo.po_no">PO no.</th>
+        {% if r.money %}<th data-i18n="proc.prpo.est_unit">Est. unit price</th><th data-i18n="proc.prpo.po_unit">PO unit price</th><th data-i18n="proc.prpo.line_value">Line value</th>{% endif %}
+      </tr></thead>
+      <tbody>
+      {% for ln in r.lines %}
+        <tr{% if ln.cancelled %} class="muted"{% endif %}>
+          <td style="overflow-wrap:anywhere">{{ (ln.item or '')|ut }}{% if ln.description and ln.description != ln.item %} <span class="muted">· {{ ln.description|ut }}</span>{% endif %}</td>
+          <td>{{ ln.unit or '' }}</td>
+          <td>{{ q(ln.req_qty) }}</td>
+          <td>{{ q(ln.po_qty) }}</td>
+          <td>{{ q(ln.rcv_qty) }}</td>
+          <td>{{ q(ln.rej_qty) }}</td>
+          <td>{{ q(ln.out_qty) }}</td>
+          <td>{{ ln.supplier or '—' }}</td>
+          <td class="prpo-num">{{ ln.po_no or '—' }}{% if ln.cancelled %} <span class="badge b-cancelled" data-i18n="proc.status.cancelled">Cancelled</span>{% endif %}</td>
+          {% if r.money %}<td>{{ mo(ln.est_unit) }}</td><td>{{ mo(ln.po_unit) }}</td><td>{{ mo(ln.value) }}</td>{% endif %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </div>
+</div>
+
+{% endblock %}

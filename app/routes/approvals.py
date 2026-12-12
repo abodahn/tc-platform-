@@ -4013,6 +4013,7 @@ def reopen_rejected(pr_id):
 # Vendor approval / supplier documents / request comments (registers on bp).
 from app.routes import approvals_vendors as _approvals_vendors  # noqa: E402,F401
 from app.routes import approvals_delivery  # noqa: E402,F401  (delivery follow-up routes on bp)
+from app.routes import approvals_lifecycle  # noqa: E402,F401  (PR vs PO report routes on bp)
 
 
 from app.routes import approvals_imports  # noqa: E402,F401  imports + framework agreements

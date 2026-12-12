@@ -220,6 +220,10 @@
     {% endif %}
     <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.pr_pdf', pr_id=pr.id, view=1) }}" data-file-view>
       <svg class="ico"><use href="#i-report"></use></svg><span data-i18n="proc.pdf">PR PDF</span></a>
+    {% if can('proc_view') %}
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.pr_vs_po_detail', pr_id=pr.id) }}">
+      <svg class="ico"><use href="#i-clock"></use></svg><span data-i18n="proc.prpo.nav">PR vs PO</span></a>
+    {% endif %}
     {% set _po_files = money and pr.status in ('approved','po_issued','in_transit','closed') %}
     {% if _po_files %}
     <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.po_pdf', pr_id=pr.id, view=1) }}" data-file-view>

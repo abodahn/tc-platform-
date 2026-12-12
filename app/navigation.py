@@ -84,6 +84,8 @@ NAV = [
         ("proc_budgets", "nav.proc_budgets", "wallet", "approvals.budgets", "proc_view", "nav.b_suppliers"),
         ("proc_delegations", "nav.proc_delegations", "users", "approvals.delegations", "proc_view", "nav.b_suppliers"),
         ("proc_analytics", "nav.proc_analytics", "chart", "approvals.analytics", "proc_view", "nav.b_insight"),
+        # Every order number's life cycle; a plain requester sees their own, money per row.
+        ("proc_prpo", "proc.prpo.nav", "report", "approvals.pr_vs_po", "proc_view", "nav.b_insight"),
         # Management only: never an ordinary signer's menu (or bell, or My Work).
         # Time-in-stage is management data (owner rule): super_admin ("*") and proc_admin only.
         ("proc_bottleneck", "bn.nav", "chart", "proc_bottleneck.index", "proc_admin", "nav.b_insight"),

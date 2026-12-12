@@ -1329,6 +1329,11 @@ def search():
                     and fuzzy(" ".join(_gt(x, "proc.delivery.recv_nav") for x in ("en", "ar", "tr")))):
                 results.append({"type": "module", "name": _gt(lg, "proc.delivery.recv_nav"),
                                 "sub": _gt(lg, "nav.warehouse"), "url": url_for("approvals.deliveries")})
+            # PR vs PO: same gate as its route (proc_view; the page scopes the rows).
+            if fuzzy(" ".join(_gt(x, k) for x in ("en", "ar", "tr")
+                              for k in ("proc.prpo.nav", "proc.prpo.search_terms"))):
+                results.append({"type": "module", "name": _gt(lg, "proc.prpo.nav"),
+                                "sub": _gt(lg, "nav.proc_home"), "url": url_for("approvals.pr_vs_po")})
             # The savings tracker: the same gate as its route (management, full money view).
             if (user_has_permission(user, ("proc_pay", "proc_admin"))
                     and fuzzy(" ".join(_gt(x, k) for x in ("en", "ar", "tr")
