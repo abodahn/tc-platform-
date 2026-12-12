@@ -46,7 +46,8 @@ _STAGE_OF = {
 # --------------------------------------------------------------------------
 def can_see_cost(user):
     """Parts value / labour cost: maintenance managers, admins and procurement money roles."""
-    if not user:
+    from app.auth import price_blind
+    if not user or price_blind(user):
         return False
     from app.security import user_has_permission
     from app.approvals.constants import MONEY_PERMS

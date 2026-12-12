@@ -119,7 +119,7 @@
       <thead><tr>
         <th data-i18n="m.ejr_pr_no">Request</th>
         <th data-i18n="m.ejr_pr_title">Title</th>
-        <th data-i18n="m.ejr_pr_total">Total</th>
+        {% if not price_blind() %}<th data-i18n="m.ejr_pr_total">Total</th>{% endif %}
         <th data-i18n="m.ejr_status">Status</th>
       </tr></thead>
       <tbody>
@@ -127,7 +127,7 @@
         <tr>
           <td><a href="/procurement/pr/{{ p.id }}"><b>{{ p.pr_no }}</b></a></td>
           <td>{{ p.title|ut }}</td>
-          <td>{{ '%.2f'|format(p.total or 0) }} {{ p.currency or '' }}</td>
+          {% if not price_blind() %}<td>{{ '%.2f'|format(p.total or 0) }} {{ p.currency or '' }}</td>{% endif %}
           <td>{{ p.status }}</td>
         </tr>
       {% else %}

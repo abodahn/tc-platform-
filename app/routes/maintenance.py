@@ -16,7 +16,7 @@ from config import Config
 from app.db import get_db
 from app.timefmt import local, now_local
 from app.tabular import read_grid, TableError, ACCEPT, to_number
-from app.auth import login_required, current_user
+from app.auth import login_required, current_user, price_blind
 from app.security import user_has_permission, system_scope
 from app.services import file_view
 from app.maintenance import services as svc
@@ -1720,6 +1720,8 @@ def report_export(key):
     if not spec:
         abort(404)
     label, headers, sql = spec
+    if price_blind():
+        headers = [h for h in headers if h != "avg_cost"]
     rows = _all(sql)
     buf = io.StringIO()
     w = csv.writer(buf)
@@ -1738,6 +1740,8 @@ def report_pdf(key):
     if not spec:
         abort(404)
     label, headers, sql = spec
+    if price_blind():
+        headers = [h for h in headers if h != "avg_cost"]
     rows = _all(sql)
     try:
         from reportlab.lib.pagesizes import A4, landscape
