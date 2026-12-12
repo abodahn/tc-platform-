@@ -1,0 +1,79 @@
+# -*- coding: utf-8 -*-
+"""Spelling-tolerant item matching (app/approvals/fuzzy.py) in the places that
+use it: the "requested before" history, "request again" grouping, and the
+catalogue type-ahead. A different size must never match.
+
+    python -m app.approvals.tests_fuzzy
+"""
+import sys
+
+from app.approvals.tests_reminder_emails import _app
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+PASS = []
+
+
+def ok(label, cond, info=""):
+    PASS.append(bool(cond))
+    print(("  PASS  " if cond else "  FAIL  ") + label + ("" if cond else "  -> %r" % (info,)))
+
+
+def run():
+    from app.approvals import fuzzy as fz
+    ok("same: word order / case / dash", fz.same("A4 Paper", "paper  a-4"))
+    ok("same: Arabic letter forms", fz.same("أكياس بلاستيك", "اكياس بلاستك") and fz.same("مكنة", "مكنه"))
+    ok("same: typo + plural", fz.same("Scissors", "scisors"))
+    ok("same: size differs -> no", not fz.same("A4 paper", "A3 paper") and not fz.same("10mm needle", "12mm needle"))
+    ok("same: extra word -> no", not fz.same("needle", "needle holder"))
+
+    app = _app()
+    with app.app_context():
+        from app.db import get_db
+        from app.approvals import services as svc
+        from app.approvals import item_life as IL
+        conn = get_db()
+        conn.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, email, "
+                     "lang_pref, created_at) VALUES ('fz_ann', 'x', 'Ann', 'normal_user', 1, "
+                     "'fz_ann@example.test', 'en', '2026-01-01')")
+        uid = conn.execute("SELECT id FROM users WHERE username='fz_ann'").fetchone()["id"]
+        conn.execute("INSERT INTO proc_items (code, name, unit, active) VALUES ('PPR-A4', 'Copy Paper A4 80gsm', 'Ream', 1)")
+        conn.execute("INSERT INTO proc_items (code, name, unit, active) VALUES ('BAG-01', 'أكياس بلاستيك', 'Pcs', 1)")
+        conn.commit()
+        conn.close()
+        me = {"username": "fz_ann", "id": uid, "role": "normal_user"}
+        for txt in ("Scissors 8 inch", "scisors 8 Inch", "اكياس بلاستيك", "أكياس بلاستك", "Scissors 10 inch"):
+            svc.create_pr({"title": "fz", "department": "Sewing", "currency": "EGP"},
+                          [{"item": txt, "qty": 1, "unit_price": 1}], me, submit=True, priced=True)
+        conn = get_db()
+        try:
+            h = IL.history(conn, "SCISSORS 8 inch", me="fz_ann")
+            got = sorted(r["item"] for r in h["rows"])
+            ok("history: typo line found, 10 inch left out", got == ["Scissors 8 inch", "scisors 8 Inch"], got)
+            h = IL.history(conn, "أكياس بلاستيك", me="fz_ann")
+            ok("history: Arabic spellings meet", len(h["rows"]) == 2, [r["item"] for r in h["rows"]])
+            mine = IL.my_items(conn, "fz_ann")
+            ok("request again: spellings grouped", sorted(m["n"] for m in mine) == [1, 2, 2], mine)
+        finally:
+            conn.close()
+        res, _ = svc.search_items("a4 paper")
+        ok("type-ahead: other word order", [r["code"] for r in res] == ["PPR-A4"], res)
+        ok("type-ahead: flagged near", res and res[0].get("near"), res)
+        res, _ = svc.search_items("اكياس")
+        ok("type-ahead: Arabic alef", [r["code"] for r in res] == ["BAG-01"], res)
+        res, _ = svc.search_items("coppy pap")
+        ok("type-ahead: typo", [r["code"] for r in res] == ["PPR-A4"], res)
+        res, _ = svc.search_items("paper a3")
+        ok("type-ahead: other size -> nothing", res == [], res)
+        res, _ = svc.search_items("Copy")
+        ok("type-ahead: exact hit not flagged near", res and not res[0].get("near"), res)
+
+    print("\nALL GREEN" if all(PASS) else "\n%d FAILED" % PASS.count(False))
+    return all(PASS)
+
+
+if __name__ == "__main__":
+    sys.exit(0 if run() else 1)

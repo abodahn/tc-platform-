@@ -921,13 +921,13 @@
       var hit = CACHE[ck + q.slice(0, L).toLowerCase()];
       if (hit && !hit.more) {
         var ql = q.toLowerCase();
-        render(input, d,
-          hit.spares.filter(function (s) {
-            return (s.code + ' ' + s.name).toLowerCase().indexOf(ql) >= 0; }),
-          hit.cat.filter(function (c) {
-            return (c.code + ' ' + c.name).toLowerCase().indexOf(ql) >= 0; }),
-          false);
-        return;
+        var ls = hit.spares.filter(function (s) {
+            return (s.code + ' ' + s.name).toLowerCase().indexOf(ql) >= 0; });
+        var lc = hit.cat.filter(function (c) {
+            return (c.code + ' ' + c.name).toLowerCase().indexOf(ql) >= 0; });
+        // nothing left locally: ask the server, which also matches other spellings
+        if (ls.length || lc.length) { render(input, d, ls, lc, false); return; }
+        break;
       }
     }
     timer = setTimeout(function () {
@@ -953,7 +953,10 @@
           CACHE[ck + q.toLowerCase()] = {
             spares: (both[0] && both[0].results) || [],
             cat: (both[1] && both[1].results) || [],
+            // a near (other-spelling) match is not a prefix subset: never filter it locally
             more: !!((both[1] || {}).has_more)
+                  || ((both[1] && both[1].results) || []).some(function (c) { return c.near; })
+                  || ((both[0] && both[0].results) || []).length >= 10
           };
           render(input, d, (both[0] && both[0].results) || [],
                  (both[1] && both[1].results) || [], !!((both[1] || {}).has_more), q);

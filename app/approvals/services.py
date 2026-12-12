@@ -7081,9 +7081,37 @@ def search_items(q, category=None, limit=_ITEM_PAGE, offset=0):
     finally:
         conn.close()
     has_more = len(rows) > limit
+    out = [{"id": r["id"], "code": r["code"], "name": r["name"] or "",
+            "unit": r["unit"] or "Pcs", "category_code": r["category_code"] or "",
+            "category": r["category_name"] or ""} for r in rows[:limit]]
+    if q and not offset and len(out) < limit:
+        out += _near_items(q, cat, {r["id"] for r in out}, limit - len(out))
+    return out, has_more
+
+
+def _near_items(q, cat, skip, n):
+    """The same catalogue items written differently ("paper a4" for "A4 Paper",
+    "اكياس" for "أكياس", a typo). Flagged near=True so the picker does not
+    treat them as a complete prefix set."""
+    from app.approvals import fuzzy as fz
+    if len(fz.fold(q)) < 3 or n <= 0:
+        return []
+    conn = get_db()
+    try:
+        rows = fz.cached_rows(
+            conn, "proc_items",
+            "SELECT id, code, name, unit, category_code, category_name FROM proc_items WHERE active=1",
+            "SELECT COUNT(*), MAX(id), SUM(active) FROM proc_items")
+    except Exception:
+        return []
+    finally:
+        conn.close()
+    if cat:
+        rows = [r for r in rows if r["category_code"] == cat]
     return [{"id": r["id"], "code": r["code"], "name": r["name"] or "",
              "unit": r["unit"] or "Pcs", "category_code": r["category_code"] or "",
-             "category": r["category_name"] or ""} for r in rows[:limit]], has_more
+             "category": r["category_name"] or "", "near": True}
+            for r in fz.search(rows, q, limit=n, skip=skip)]
 
 
 def item_categories():

@@ -4,9 +4,10 @@ received, across all requests (owner 2026-12-12: "things that were requested
 before, tell me; suggest them again").
 
 One batched read, history(conn, key): a catalogue id (int) or the line text.
-Matches an equal item_id OR the same normalised text (qtyflag._norm) on the
-line's item or description, so a free-typed line meets the older ones that were
-linked to the catalogue later, and the other way round.
+Matches an equal item_id OR the same text written any way (fuzzy.same: case,
+spaces, word order, Arabic letter forms, a small typo) on the line's item or
+description, so a free-typed line meets the older ones that were linked to the
+catalogue later, and the other way round.
 
 for_user() applies the house rules on top: a request the viewer may not open
 shows date / department / qty / status only, and prices follow money_views.
@@ -15,6 +16,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from app.approvals import constants as C
+from app.approvals import fuzzy as fz
 from app.approvals import otw
 from app.approvals import services as svc
 from app.approvals import track
@@ -53,9 +55,15 @@ def history(conn, key, *, me=None, exclude_pr_id=None):
     iid, text, cat = _target(conn, key)
     if not iid and not text:
         return {"target": None, "rows": []}
-    # anchored at both ends (first word ... last word), so a short word does not pull
-    # the whole table over the wire; _norm equality below is the real test
-    like = "%".join(text.split()) if text else None
+    # spelling-tolerant: compare the distinct line texts here, then fetch only those
+    # shortcut: distinct texts capped at 20k, move to a stored fold() key if pr_items outgrows it
+    names = []
+    if text:
+        names = [r["t"] for r in conn.execute(
+            "SELECT t FROM (SELECT DISTINCT item AS t FROM pr_items UNION "
+            "SELECT DISTINCT description AS t FROM pr_items) x LIMIT 20000").fetchall()
+            if r["t"] and fz.same(text, r["t"])][:300]
+    by_text = (" OR i.item IN (%s) OR i.description IN (%s)" % (_ph(names), _ph(names))) if names else ""
     rows = conn.execute(
         "SELECT i.id AS line_id, i.pr_id, i.item, i.description, i.unit, i.qty, i.issued_qty, "
         "i.received_qty, i.vendor AS line_vendor, i.unit_price, i.net_price, i.item_id, "
@@ -63,12 +71,10 @@ def history(conn, key, *, me=None, exclude_pr_id=None):
         "p.status, p.current_seq, p.vendor AS head_vendor, p.po_no AS head_po, p.received_at, "
         "p.currency FROM pr_items i JOIN pr_requests p ON p.id=i.pr_id "
         "WHERE p.is_active=1 AND (p.status<>'draft' OR LOWER(p.requester)=LOWER(?)) "
-        "AND p.id<>? AND (i.item_id=? OR LOWER(TRIM(i.item)) LIKE ? OR LOWER(TRIM(i.description)) LIKE ?) "
+        "AND p.id<>? AND (i.item_id=?" + by_text + ") "
         "ORDER BY p.created_at DESC, i.id DESC LIMIT 2000",
-        (me or "", exclude_pr_id or 0, iid or -1, like, like)).fetchall()
-    rows = [dict(r) for r in rows
-            if (iid and r["item_id"] == iid)
-            or (text and text in (_norm(r["item"]), _norm(r["description"])))][:ROW_CAP]
+        [me or "", exclude_pr_id or 0, iid or -1] + names + names).fetchall()
+    rows = [dict(r) for r in rows][:ROW_CAP]
     ids = list(dict.fromkeys(r["pr_id"] for r in rows))
     pos, grn, ms = {}, {}, {}
     if ids:
@@ -167,9 +173,11 @@ def my_items(conn, username, limit=12):
             "FROM pr_items i JOIN pr_requests p ON p.id=i.pr_id WHERE p.is_active=1 "
             "AND LOWER(p.requester)=LOWER(?) AND p.created_at>=? AND p.status<>'draft' "
             "ORDER BY p.created_at DESC, i.id DESC LIMIT 1000", (username or "", since)).fetchall():
-        k = ("id", r["item_id"]) if r["item_id"] else ("t", _norm(r["item"] or r["description"]))
+        k = ("id", r["item_id"]) if r["item_id"] else ("t", fz.key(r["item"] or r["description"]))
         if not k[1]:
             continue
+        if k[0] == "t" and k not in seen:     # a typo of a text already seen joins it
+            k = next((s for s in seen if s[0] == "t" and fz.same(s[1], k[1])), k)
         if k not in seen:    # newest first: the first one seen carries the last qty
             seen[k] = {"item": r["item"] or "", "description": r["description"] or r["item"] or "",
                        "unit": r["unit"] or "", "item_id": r["item_id"], "spare_id": r["spare_id"],

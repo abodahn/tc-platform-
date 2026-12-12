@@ -796,6 +796,22 @@ def api_spares():
             "ORDER BY code LIMIT 10", (like, like)).fetchall()
     except Exception:
         rows = []
+    try:
+        from app.approvals import fuzzy as fz
+        if len(rows) < 10 and len(fz.fold(q)) >= 3:
+            # the same part written differently / with a typo; names from a cached
+            # copy, stock re-read live for the few that match
+            near = [r["id"] for r in fz.search(fz.cached_rows(
+                conn, "mnt_spare_parts", "SELECT id, code, name FROM mnt_spare_parts WHERE is_active=1",
+                "SELECT COUNT(*), MAX(id), SUM(is_active) FROM mnt_spare_parts"),
+                q, limit=10 - len(rows), skip={r["id"] for r in rows})]
+            if near:
+                fresh = {r["id"]: r for r in conn.execute(
+                    "SELECT id, code, name, uom, stock_qty, reserved_qty, reorder_level "
+                    "FROM mnt_spare_parts WHERE id IN (%s)" % ",".join("?" * len(near)), near).fetchall()}
+                rows = list(rows) + [fresh[i] for i in near if i in fresh]
+    except Exception:
+        pass
     finally:
         conn.close()
     return jsonify({"results": [{
