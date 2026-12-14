@@ -84,7 +84,7 @@ def sweep(conn):
     wd = core.work_date()
     hh = core.local_now().hour
     for l in svc.live(conn)["lines"]:
-        if l["alert"]:
+        if l["alert"] and l["scans"]:   # WIP carried from yesterday rings once the line works today, not overnight
             b = l["bottleneck"]
             core.bell_line(conn, l["line_id"], "gio:balance:bneck:%d:%s:%02d" % (l["line_id"], wd, hh), "warning",
                            "Bottleneck on %s" % l["name"],

@@ -190,12 +190,13 @@ I18N = {
     "gio.balance.will_push": ("Will be set", "هيتحدد", "Ayarlanacak"),
     "gio.balance.passed": ("Passed, no output", "عدّت، مفيش إنتاج", "Geçti, üretim yok"),
     "gio.balance.push": ("Push to MES targets", "ابعت للمستهدف في MES", "MES hedeflerine gönder"),
-    "gio.balance.push_note": ("Writes the realistic target into the MES hourly board for the hours still ahead that have "
-                              "no output yet. Hours with output are never changed.",
-                              "بيكتب المستهدف الواقعي في لوحة الساعات في MES للساعات الجاية اللي لسه مفيهاش إنتاج. "
-                              "الساعات اللي فيها إنتاج مش بتتغير أبداً.",
-                              "Gerçekçi hedefi, henüz üretimi olmayan kalan saatler için MES saatlik panosuna yazar. "
-                              "Üretimi olan saatler asla değişmez."),
+    "gio.balance.push_note": ("Replaces the MES target with the realistic one on the hours still ahead that already have "
+                              "a target and no output yet. It never adds hours to the board and never changes hours with "
+                              "output.",
+                              "بيغيّر مستهدف MES بالمستهدف الواقعي في الساعات الجاية اللي ليها مستهدف ولسه مفيهاش إنتاج. "
+                              "عمره ما بيضيف ساعات جديدة للوحة ولا بيغيّر ساعة فيها إنتاج.",
+                              "Hedefi olan ve henüz üretimi olmayan kalan saatlerde MES hedefini gerçekçi hedefle "
+                              "değiştirir. Panoya asla saat eklemez, üretimi olan saatleri asla değiştirmez."),
     "gio.balance.push_perm": ("A planner or the production manager can push these targets to the MES board.",
                               "المخطط أو مدير الإنتاج يقدر يبعت المستهدف ده للوحة MES.",
                               "Bu hedefleri MES panosuna planlamacı veya üretim müdürü gönderebilir."),
@@ -285,9 +286,12 @@ I18N = {
     "gio.balance.err.no_target": ("No realistic target: set the bulletin SMV and the line's operators first.",
                                   "مفيش مستهدف واقعي: حدد SMV النشرة وعمال الخط الأول.",
                                   "Gerçekçi hedef yok: önce bülten SMV'sini ve hattın operatörlerini girin."),
-    "gio.balance.err.nothing_to_push": ("Nothing to push — every remaining hour already has output, or the shift is over.",
-                                        "مفيش حاجة تتبعت — كل الساعات الباقية فيها إنتاج أو الوردية خلصت.",
-                                        "Gönderilecek bir şey yok — kalan her saatte üretim var ya da vardiya bitti."),
+    "gio.balance.err.nothing_to_push": ("Nothing to push — no remaining hour on the MES board has a target to replace "
+                                        "without output, or the shift is over.",
+                                        "مفيش حاجة تتبعت — مفيش ساعة باقية على لوحة MES ليها مستهدف ومن غير إنتاج، "
+                                        "أو الوردية خلصت.",
+                                        "Gönderilecek bir şey yok — MES panosunda hedefi olan ve üretimi olmayan kalan "
+                                        "saat yok ya da vardiya bitti."),
     "gio.balance.err.name": ("Give the operation a name.", "اكتب اسم العملية.", "Operasyona bir ad verin."),
     "gio.balance.err.smv": ("SMV must be a number above 0 and at most 60 minutes.",
                             "الـ SMV لازم رقم أكبر من 0 ولحد 60 دقيقة.",

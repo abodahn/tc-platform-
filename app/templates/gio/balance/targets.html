@@ -47,7 +47,7 @@
     <form method="post" action="{{ url_for('gio.balance_targets_push', line_id=t.line.id) }}" data-once>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button class="btn btn-primary gio-big" {{ 'disabled' if not t.pushable }}><span data-i18n="gio.balance.push">Push to MES targets</span> ({{ t.pushable }})</button>
-      <div class="muted" style="font-size:12px;margin-top:6px" data-i18n="gio.balance.push_note">Writes the realistic target into the MES hourly board for the hours still ahead that have no output yet. Hours with output are never changed.</div>
+      <div class="muted" style="font-size:12px;margin-top:6px" data-i18n="gio.balance.push_note">Replaces the MES target with the realistic one on the hours still ahead that already have a target and no output yet. It never adds hours to the board and never changes hours with output.</div>
     </form>
     {% else %}
     <div class="muted" data-i18n="gio.balance.push_perm">A planner or the production manager can push these targets to the MES board.</div>

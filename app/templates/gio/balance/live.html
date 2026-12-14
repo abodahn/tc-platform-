@@ -24,7 +24,7 @@
   <div class="panel-pad">
     {% if not l.flow %}
     <div class="muted" data-i18n="gio.balance.live_no_bulletin">No bulletin for the running order.</div>
-    {% elif not l.scans %}
+    {% elif not l.scans and not l.alert %}
     <div class="muted" data-i18n="gio.balance.live_no_scans">No operation scans yet today.</div>
     {% else %}
     <div class="gb-flow" role="list">

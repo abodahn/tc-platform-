@@ -113,6 +113,19 @@ def test_pure():
     check("allocate: level-1 operators used, not idle, not flagged training",
           not p5["idle"] and p5["training"] == 0 and len(p5["assign"][51]) >= 2, (p5["assign"], p5["idle"]))
 
+    # live flow: WIP is cumulative (yesterday's pile still waits), rejects consumed, rework not
+    fops = [{"id": 1, "seq": 1, "name": "A"}, {"id": 2, "seq": 2, "name": "B"}, {"id": 3, "seq": 3, "name": "C"}]
+    ln_ = {"id": 1, "name": "L"}
+    f0 = s._flow(ln_, 9, fops, None, {}, {}, 0, 60, {1: (500, 500), 2: (100, 130), 3: (90, 90)}, 3)
+    check("flow: carried-over WIP before op2 (500 good - 130 processed) alerts with no scans today",
+          [f["wip"] for f in f0["flow"]] == [None, 370, 10] and f0["alert"] and f0["bottleneck"]["op_id"] == 2,
+          ([f["wip"] for f in f0["flow"]], f0["bottleneck"]))
+    f1 = s._flow(ln_, 9, fops, None, {}, {}, 0, 60, {1: (50, 50), 2: (40, 40)}, 3)
+    check("flow: no scans today + WIP under limit -> no rate guess", not f1["alert"] and f1["bottleneck"] is None,
+          f1["bottleneck"])
+    f2 = s._flow(ln_, 9, fops, None, {1: 7, 2: 5, 3: 4}, {}, 3, 60, {}, 2)
+    check("flow: output = today's good at the line's output op, not the last op", f2["output"] == 5, f2["output"])
+
     # cycle times
     t0 = datetime(2026, 1, 5, 8, 0, 0)
     ts = lambda m: (t0 + timedelta(minutes=m)).strftime("%Y-%m-%d %H:%M:%S")  # noqa: E731
@@ -176,7 +189,7 @@ def bt_scans(conn, lid, oid, ops, emps):
     """op1: 100 good pcs by emps[0] at 1.0 min/pc (SMV 0.5 -> +100%); op2: 8 pcs -> WIP 92."""
     from app.gio import core
     wd = core.work_date()
-    base = datetime.now(timezone.utc) - timedelta(minutes=100)
+    base = datetime.now(timezone.utc) - timedelta(minutes=95)   # never a scan on the 60-min rate-window edge
     for i in range(10):
         t = (base + timedelta(minutes=10 * i)).strftime("%Y-%m-%d %H:%M:%S")
         conn.execute("INSERT INTO gio_scans (ts, work_date, hour_slot, line_id, order_id, op_id, employee_id, qty, "
@@ -410,23 +423,30 @@ def test_services(app):
     check("targets: planned efficiency from setting when no history", t["eff_src"] == "setting" and t["eff"] == 75.0)
     early = core.local_now().replace(hour=6, minute=0, second=0, microsecond=0)
     t0 = s.targets(conn, lid, early)
-    first = t0["hours"][0]["slot"]
-    conn.execute("INSERT INTO mes_hourly (line_id, work_date, hour_slot, order_id, target_qty, actual_qty, reject_qty, "
-                 "operators, smv, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                 (lid, core.work_date(), first, o1, 5, 40, 0, 5, 1.75, "t", core.now_utc()))
+    check("push: nothing on the MES board yet -> nothing pushable (never invents an hour)", t0["pushable"] == 0
+          and s.push_targets(conn, lid, user, early) == (False, "gio.balance.err.nothing_to_push"), t0["pushable"])
+    first, second, third = (h["slot"] for h in t0["hours"][:3])
+    for slot, tg, act, opers, by in ((first, 5, 40, 5, "t"), (second, 7, 0, 3, "gio-scan"), (third, 0, 0, 0, "gio-scan")):
+        conn.execute("INSERT INTO mes_hourly (line_id, work_date, hour_slot, order_id, target_qty, actual_qty, "
+                     "reject_qty, operators, smv, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                     (lid, core.work_date(), slot, o1, tg, act, 0, opers, 1.75, by, core.now_utc()))
     conn.commit()
     t0 = s.targets(conn, lid, early)
-    check("targets: hour with output not pushable", not t0["hours"][0]["pushable"] and t0["pushable"] ==
-          len(t0["hours"]) - 1, t0["pushable"])
+    check("targets: only an hour already carrying a target and no output is pushable",
+          [h["slot"] for h in t0["hours"] if h["pushable"]] == [second] and t0["tph"] != 7,
+          [h["slot"] for h in t0["hours"] if h["pushable"]])
     ok, key = s.push_targets(conn, lid, user, early)
     conn.commit()
     mh = {r["hour_slot"]: dict(r) for r in conn.execute(
-        "SELECT hour_slot, target_qty, actual_qty FROM mes_hourly WHERE line_id=? AND work_date=?",
-        (lid, core.work_date())).fetchall()}
+        "SELECT hour_slot, target_qty, actual_qty, operators, created_by FROM mes_hourly WHERE line_id=? "
+        "AND work_date=?", (lid, core.work_date())).fetchall()}
     check("push targets ok", ok, key)
     check("push: hour with output untouched", mh[first]["target_qty"] == 5 and mh[first]["actual_qty"] == 40, mh[first])
-    check("push: remaining hours get the realistic target",
-          all(mh[h["slot"]]["target_qty"] == t0["tph"] for h in t0["hours"][1:]), t0["tph"])
+    check("push: target replaced, rest of the hour kept (scan owner, operators)",
+          mh[second]["target_qty"] == t0["tph"] and mh[second]["created_by"] == "gio-scan"
+          and mh[second]["operators"] == 3 and mh[second]["actual_qty"] == 0, mh[second])
+    check("push: an empty 0-target hour stays 0 (no red hour to bell)", mh[third]["target_qty"] == 0, mh[third])
+    check("push: no future hour created", set(mh) == {first, second, third}, sorted(mh))
     late = core.local_now().replace(hour=23, minute=0, second=0, microsecond=0)
     check("push: nothing left late in the day", s.push_targets(conn, lid, user, late) ==
           (False, "gio.balance.err.nothing_to_push"))
@@ -443,6 +463,43 @@ def test_services(app):
           and "Spare op" in (s.last_log(conn, "op_delete", order_id=o2) or {}).get("detail", ""))
     ov = s.lines_overview(conn, "bt_sup")
     check("lines overview: my line first", ov and ov[0]["id"] == lid and ov[0]["mine"], ov[:1])
+
+    # a moved-away row (share 0, capture's one-tap move) is no placement; placed = distinct people
+    wd = core.work_date()
+    asg0 = s.assignments(conn, lid)
+    mine = {a["op_id"] for a in asg0 if a["employee_id"] == emps[0]}
+    free_op = next(o["id"] for o in ops if o["id"] not in mine)
+    conn.execute("INSERT INTO gio_assignments (work_date, line_id, order_id, op_id, employee_id, share_pct, source, "
+                 "created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                 (wd, lid, o1, free_op, emps[0], 0, "move", "t", core.now_utc()))
+    conn.commit()
+    asg1 = s.assignments(conn, lid)
+    check("assignments: share 0 = moved away, not read as 100%", len(asg1) == len(asg0)
+          and not any(a["employee_id"] == emps[0] and a["op_id"] == free_op for a in asg1))
+    a_cur = s.allocation(conn, lid)["current"]
+    check("allocation current: moved-away operator not shown on the old op",
+          not any(w["employee_id"] == emps[0] for r in a_cur["rows"] if r["op_id"] == free_op for w in r["who"]))
+    people_placed = len({a["employee_id"] for a in asg1})
+    ov = [r for r in s.lines_overview(conn, "bt_sup") if r["id"] == lid][0]
+    check("overview: placed today = distinct people with work (splits + share-0 rows not counted twice)",
+          ov["assigned"] == people_placed and people_placed <= ov["present"], (ov["assigned"], people_placed))
+
+    # live WIP on the ledger: yesterday's pile counts, a reject is consumed, rework still waits
+    yday = s._days_ago(wd, 1)
+    ts_ = core.now_utc()
+    for d, op, q, res in ((yday, ops[0]["id"], 200, "good"), (wd, ops[1]["id"], 20, "reject"),
+                          (wd, ops[1]["id"], 5, "rework")):
+        conn.execute("INSERT INTO gio_scans (ts, work_date, hour_slot, line_id, order_id, op_id, employee_id, qty, "
+                     "result, source, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                     (ts_, d, None, lid, o1, op, emps[3], q, res, "manual", "t"))
+    conn.commit()
+    lv3 = s.live_line(conn, core.line(conn, lid))
+    check("live: WIP cumulative across days, rejects consumed, rework not (300 - 8 - 20 = 272)",
+          [f["wip"] for f in lv3["flow"]] == [None, 272, 8], [f["wip"] for f in lv3["flow"]])
+    check("live: 'done' stays today's good pieces", [f["done"] for f in lv3["flow"]] == [100, 8, 0],
+          [f["done"] for f in lv3["flow"]])
+    conn.execute("DELETE FROM gio_scans WHERE created_by='t' AND employee_id=?", (emps[3],))
+    conn.commit()
     conn.close()
     return lid, o1, o2, ops
 
