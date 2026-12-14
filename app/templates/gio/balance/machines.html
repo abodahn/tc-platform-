@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Garments IO · {{ m.line.name }} · Machines{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/gio-balance.css') }}">{% endblock %}
+{% block content %}
+{% include "gio/balance/_line_nav.html" %}
+<div class="gb-meta">
+  <span><span data-i18n="gio.balance.running_order">Running order</span>: <b>{% if m.order %}{{ m.order.order_no }} · {{ m.order.style_ref or '' }}{% else %}—{% endif %}</b></span>
+  <span>{% if m.basis == 'assignments' %}<span data-i18n="gio.balance.mc_basis_asg">Need = operators placed today per machine type.</span>{% else %}<span data-i18n="gio.balance.mc_basis_bul">Need = bulletin operators per machine type (no placement today).</span>{% endif %}</span>
+</div>
+{% if not m.order_id %}
+{% include "gio/balance/_no_order.html" %}
+{% else %}
+<div class="gio-kpis">
+  <div class="gio-kpi"><div class="v">{{ m.need_total }}</div><div class="l" data-i18n="gio.balance.mc_need">Machines needed</div></div>
+  <div class="gio-kpi"><div class="v">{{ m.machines_total }}</div><div class="l" data-i18n="gio.balance.mc_on_line">Registered on this line</div></div>
+  <div class="gio-kpi {{ 'crit' if m.gap_total else 'ok' }}"><div class="v">{{ m.gap_total }}</div><div class="l" data-i18n="gio.balance.mc_gap">Short</div></div>
+  <div class="gio-kpi {{ 'warn' if m.down_total else '' }}"><div class="v">{{ m.down_total }}</div><div class="l" data-i18n="gio.kpi.down">Machines down</div></div>
+</div>
+<section class="panel">
+  <div class="panel-head"><h3 data-i18n="gio.balance.mc_by_type">Needed vs available, by machine type</h3></div>
+  {% if m.types %}
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr><th data-i18n="gio.balance.machine">Machine type</th><th class="gio-num" data-i18n="gio.balance.mc_need_s">Need</th>
+      <th class="gio-num" data-i18n="gio.balance.mc_ok">Running</th><th class="gio-num" data-i18n="gio.balance.mc_down_s">Down</th>
+      <th class="gio-num" data-i18n="gio.balance.mc_gap">Short</th><th data-i18n="gio.balance.ops">Operations</th></tr></thead>
+    <tbody>
+    {% for t in m.types %}
+    <tr class="{{ 'gb-bneck' if t.gap else '' }}">
+      <td><b>{{ t.label }}</b>{% if t.codes %}<div class="muted" style="font-size:12px">{{ t.codes|join(', ') }}</div>{% endif %}</td>
+      <td class="gio-num">{{ t.need }}</td><td class="gio-num">{{ t.ok }}</td>
+      <td class="gio-num">{% if t.down %}<span class="gio-chip warn" title="{{ t.down_codes|join(', ') }}">{{ t.down }}</span>{% else %}0{% endif %}</td>
+      <td class="gio-num">{% if t.gap %}<span class="gio-chip crit">{{ t.gap }}</span>{% else %}<span class="gio-chip ok">0</span>{% endif %}</td>
+      <td class="muted" style="font-size:12px">{{ t.ops|join(', ') }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if not m.machines_total %}
+  <div class="panel-pad muted" style="font-size:12px" data-i18n="gio.balance.mc_none_hint">No machine in the maintenance register has this line's name in its line field. Set the line on each machine in Maintenance so it counts here.</div>
+  {% endif %}
+  {% else %}
+  <div class="gio-empty"><b data-i18n="gio.balance.mc_no_types">The bulletin has no machine types</b>
+    <span data-i18n="gio.balance.mc_no_types_hint">Fill the machine column on the operation bulletin to compare against the line's machines.</span></div>
+  {% endif %}
+</section>
+
+<section class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="gio.balance.layout">Line layout</h3></div>
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr><th>#</th><th data-i18n="gio.operation">Operation</th><th data-i18n="gio.balance.machine">Machine type</th>
+      <th data-i18n="gio.operator">Operator</th><th data-i18n="gio.status">Status</th></tr></thead>
+    <tbody>
+    {% for r in m.layout %}
+    <tr>
+      <td>{{ r.seq }}</td><td>{{ r.name }}</td><td>{{ r.machine or '—' }}</td>
+      <td>{% for w in r.who %}<div>{% if w.station %}<b>{{ w.station }}</b> {% endif %}{{ w.name }}{% if w.share_pct and w.share_pct < 100 %} · {{ w.share_pct|int }}%{% endif %}</div>{% else %}<span class="muted">—</span>{% endfor %}</td>
+      <td>{% if not r.key %}<span class="muted" data-i18n="gio.balance.mc_unset">No machine set</span>{% elif r.short %}<span class="gio-chip crit" data-i18n="gio.balance.mc_short">Machine short</span>{% else %}<span class="gio-chip ok" data-i18n="gio.balance.mc_ready">Ready</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% if m.spare %}
+<p class="muted mt-4"><span data-i18n="gio.balance.mc_spare">Other machines on this line:</span> {% for x in m.spare %}{{ x.code }} ({{ x.type or x.name }}){% if x.down %} · <span data-i18n="gio.balance.mc_down_s">Down</span>{% endif %}{{ ', ' if not loop.last }}{% endfor %}</p>
+{% endif %}
+{% endif %}
+{% endblock %}

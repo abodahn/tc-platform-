@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Garments IO · {{ a.line.name }} · Allocation{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/gio-balance.css') }}">{% endblock %}
+{% block content %}
+{% include "gio/balance/_line_nav.html" %}
+{% set p = a.proposal %}{% set c = a.current %}
+<div class="gb-meta">
+  <span><span data-i18n="gio.balance.running_order">Running order</span>: <b>{% if a.order %}{{ a.order.order_no }} · {{ a.order.style_ref or '' }}{% else %}—{% endif %}</b></span>
+  <span><span data-i18n="gio.balance.present">Present</span>: <b>{{ a.present|length }}</b>{% if a.absent %} · <span data-i18n="gio.balance.absent">absent</span> {{ a.absent|length }}{% endif %}</span>
+  {% if a.last %}<span><span data-i18n="gio.balance.last_applied">Last applied</span>: {{ a.last.created_by }} · {{ a.last.ts|lt(16) }}</span>{% endif %}
+</div>
+
+{% if not a.order_id or not a.ops %}
+{% include "gio/balance/_no_order.html" %}
+{% elif not a.present %}
+<div class="panel"><div class="gio-empty"><b data-i18n="gio.balance.no_present">Nobody on this line is marked present today</b>
+  <span data-i18n="gio.balance.no_present_hint">Add operators to the line in Garments IO setup, or record today's attendance, then come back.</span></div></div>
+{% else %}
+<div class="gio-grid-2">
+  <section class="panel">
+    <div class="panel-head"><h3 data-i18n="gio.balance.proposal">AI proposal</h3></div>
+    <div class="panel-pad">
+      <div class="gio-kpis" style="margin-bottom:var(--sp-3)">
+        <div class="gio-kpi {{ 'ok' if c and p.output_per_hour > c.output_per_hour else '' }}"><div class="v">{{ p.output_per_hour or '—' }}</div><div class="l" data-i18n="gio.balance.exp_out">Expected pcs / hour</div></div>
+        <div class="gio-kpi"><div class="v">{{ (p.efficiency ~ '%') if p.efficiency else '—' }}</div><div class="l" data-i18n="gio.kpi.efficiency">Efficiency</div></div>
+      </div>
+      <div><span data-i18n="gio.balance.bottleneck">Bottleneck</span>: <b>{{ p.bottleneck_op or '—' }}</b>{% if p.bottleneck_pitch %} · {{ p.bottleneck_pitch }} <span data-i18n="gio.min">min</span>{% endif %}</div>
+      <div class="flex gap wrap mt-4">
+        {% if p.training %}<span class="gio-chip warn">{{ p.training }} <span data-i18n="gio.balance.in_training">placed without the skill (training)</span></span>{% endif %}
+        {% if p.unmanned %}<span class="gio-chip crit">{{ p.unmanned }} <span data-i18n="gio.balance.unmanned_ops">operations with nobody on them</span></span>{% endif %}
+        {% if a.idle %}<span class="gio-chip info">{{ a.idle|length }} <span data-i18n="gio.balance.idle">spare — no matching skill</span></span>{% endif %}
+      </div>
+      <form method="post" action="{{ url_for('gio.balance_allocate_apply', line_id=a.line.id) }}" class="mt-4" data-once>
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="order" value="{{ a.order_id }}">
+        <button class="btn btn-primary gio-big" {{ 'disabled' if not p.operators_used }} data-i18n="gio.balance.apply">Apply for today</button>
+        <div class="muted" style="font-size:12px;margin-top:6px" data-i18n="gio.balance.apply_note">Replaces today's placements on this line. Scans already recorded are not touched.</div>
+      </form>
+    </div>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h3 data-i18n="gio.balance.current">Current placement</h3></div>
+    <div class="panel-pad">
+      {% if c %}
+      <div class="gio-kpis" style="margin-bottom:var(--sp-3)">
+        <div class="gio-kpi"><div class="v">{{ c.output_per_hour or '—' }}</div><div class="l" data-i18n="gio.balance.exp_out">Expected pcs / hour</div></div>
+        <div class="gio-kpi"><div class="v">{{ (c.efficiency ~ '%') if c.efficiency else '—' }}</div><div class="l" data-i18n="gio.kpi.efficiency">Efficiency</div></div>
+      </div>
+      <div><span data-i18n="gio.balance.bottleneck">Bottleneck</span>: <b>{{ c.bottleneck_op or '—' }}</b></div>
+      {% if c.unmanned %}<div class="mt-4"><span class="gio-chip crit">{{ c.unmanned }} <span data-i18n="gio.balance.unmanned_ops">operations with nobody on them</span></span></div>{% endif %}
+      {% else %}
+      <div class="gio-empty"><b data-i18n="gio.balance.no_current">Nobody placed yet today</b>
+        <span data-i18n="gio.balance.no_current_hint">Apply the proposal to place operators in one tap.</span></div>
+      {% endif %}
+    </div>
+  </section>
+</div>
+
+<section class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="gio.balance.per_op">Per operation: who and why</h3></div>
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr><th>#</th><th data-i18n="gio.operation">Operation</th><th class="gio-num" data-i18n="gio.balance.smv">SMV</th>
+      <th data-i18n="gio.balance.proposal">AI proposal</th><th class="gio-num" data-i18n="gio.balance.pcs_hr">pcs / hour</th>
+      <th data-i18n="gio.balance.current">Current placement</th></tr></thead>
+    <tbody>
+    {% for r in p.rows %}
+    <tr class="{{ 'gb-bneck' if r.is_bottleneck else ('gb-gap' if r.unmanned else '') }}">
+      <td>{{ r.seq }}</td>
+      <td><b>{{ r.name }}</b>{% if r.skill %}<div class="muted" style="font-size:12px">{{ r.skill }}</div>{% endif %}</td>
+      <td class="gio-num">{{ r.smv }}</td>
+      <td>{% if r.who %}{% for w in r.who %}
+        <div>{{ w.name }} <span class="muted">{{ w.code }}</span>{% if w.share_pct < 100 %} · {{ w.share_pct }}%{% endif %}
+          <div class="gb-why">
+            {% if w.why == 'training' %}<span class="gio-chip warn" data-i18n="gio.balance.why.training">Training — no skill record</span>
+            {% elif w.why == 'split' %}<span data-i18n="gio.balance.why.split">Shares time with a light operation</span>
+            {% elif w.why == 'helper' %}<span data-i18n="gio.balance.why.helper">Extra hand on a heavy operation</span>
+            {% else %}<span data-i18n="gio.balance.why.best">Best available skill</span>{% endif %}
+            {% if w.level %} · L{{ w.level }}{% endif %} · {{ w.eff_pct }}%
+          </div></div>
+        {% endfor %}{% else %}<span class="gio-chip crit" data-i18n="gio.balance.nobody">Nobody</span>{% endif %}</td>
+      <td class="gio-num">{{ r.out_hr or '—' }}</td>
+      <td>{% for w in r.current %}<div>{{ w.name }}{% if w.share_pct < 100 %} · {{ w.share_pct }}%{% endif %}</div>{% else %}<span class="muted">—</span>{% endfor %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% if a.idle %}
+<p class="muted mt-4"><span data-i18n="gio.balance.idle_list">Not placed (no skill on this order's operations):</span> {% for e in a.idle %}{{ e.name }}{{ ', ' if not loop.last }}{% endfor %}</p>
+{% endif %}
+{% endif %}
+{% endblock %}
