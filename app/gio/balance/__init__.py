@@ -90,11 +90,15 @@ def sweep(conn):
                            "Bottleneck on %s" % l["name"],
                            "%s pcs waiting before %s (limit %s)" % (b["wip"], b["name"], l["threshold"]),
                            "/gio/balance/live")
+    sup = {l["id"]: l.get("supervisor_user") for l in core.lines(conn, active_only=False)}
     for i in svc.deviations(conn, wd, trend=False)["items"]:
         if not i["line_id"]:
             continue
-        core.bell_line(conn, i["line_id"], "gio:balance:smv:%d:%d:%s" % (i["employee_id"], i["op_id"], wd),
-                       "warning", "Slower than SMV: %s" % i["name"],
-                       "%s: %.2f min/pc vs SMV %.2f (+%s%%) on %d pcs" % (i["op_name"], i["actual"], i["smv"],
-                                                                           i["dev_pct"], i["pcs"]),
-                       "/gio/balance/deviations")
+        # the line's supervisor only (a broadcast copy per slow operator flooded every manager's
+        # bell); a line with no supervisor goes to the gio owners instead
+        s = sup.get(i["line_id"])
+        core.bell(conn, "gio:balance:smv:%d:%d:%s" % (i["employee_id"], i["op_id"], wd) + (":" + s if s else ""),
+                  "warning", "Slower than SMV: %s" % i["name"],
+                  "%s: %.2f min/pc vs SMV %.2f (+%s%%) on %d pcs" % (i["op_name"], i["actual"], i["smv"],
+                                                                      i["dev_pct"], i["pcs"]),
+                  "/gio/balance/deviations?line=%d" % i["line_id"], s)

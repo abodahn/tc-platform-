@@ -302,7 +302,11 @@ def test_services(app):
     m2 = conn.execute("SELECT COUNT(*) AS c FROM notifications WHERE ext_key LIKE ?",
                       ("gio:balance:smv:%d:%%" % emps[0],)).fetchone()["c"]
     check("sweep: bottleneck bell to supervisor + broadcast", n1 == 2, n1)
-    check("sweep: SMV deviation bell", m1 == 2, m1)
+    check("sweep: SMV deviation bell to the supervisor only (no manager broadcast per operator)", m1 == 1, m1)
+    smv_t = conn.execute("SELECT target_user, link FROM notifications WHERE ext_key LIKE ?",
+                         ("gio:balance:smv:%d:%%" % emps[0],)).fetchone()
+    check("sweep: SMV bell addressed + links to the line", smv_t and smv_t["target_user"] == "bt_sup"
+          and smv_t["link"].endswith("?line=%d" % lid), smv_t and dict(smv_t))
     check("sweep: idempotent", n1 == n2 and m1 == m2, (n2, m2))
     tgt = conn.execute("SELECT target_user FROM notifications WHERE ext_key LIKE ? AND target_user IS NOT NULL",
                        ("gio:balance:bneck:%d:%%" % lid,)).fetchone()
