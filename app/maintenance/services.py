@@ -135,7 +135,8 @@ def notify(conn, target_role, title, message, entity_type, entity_id,
     # also surface critical/warning items on the platform bell
     if bell and severity in ("critical", "warning"):
         # role-targeted, one row per user (own read state); nobody left -> super_admin
-        usernames = ([u for u in _role_usernames(conn, target_role) if u != exclude]
+        pick = _role_usernames if entity_type == "request" else _bell_usernames
+        usernames = ([u for u in pick(conn, target_role) if u != exclude]
                      or _role_usernames(conn, "super_admin"))
         if usernames:
             _PENDING_NOTES.setdefault(conn, []).append(
@@ -155,6 +156,21 @@ def _usernames_for(conn, names):
         if len(matches) == 1:
             usernames.append(matches[0]["username"])
     return list(dict.fromkeys(usernames))
+
+
+# The maintenance roles' bells go to whoever HOLDS the matching permission (role perms +
+# users.extra_perms), so a factory manager or a user granted maint_manage is told too.
+# Spare-request notices (entity 'request') stay by exact role name on purpose: an approval
+# rung is one role, and someone holding only the permission could not sign it.
+_BELL_PERM = {"maintenance_manager": "maint_manage", "maintenance_technician": "maint_technician",
+              "storekeeper": "maint_store"}
+
+
+def _bell_usernames(conn, role):
+    if role in _BELL_PERM:
+        from app.maintenance import people
+        return people.usernames(people.holders(conn, _BELL_PERM[role]))
+    return _role_usernames(conn, role)
 
 
 def _role_usernames(conn, role):
@@ -180,14 +196,15 @@ def _requester_usernames(conn, ticket_id):
 _PENDING_NOTES = {}
 
 
-def _notify_people(conn, usernames, title, message, link, args=(), actor=None):
+def _notify_people(conn, usernames, title, message, link, args=(), actor=None, email=True):
     """Queue a personal bell notice; _flush_notes sends it AFTER the workflow commits.
     Writing it mid-transaction risked a failed INSERT rolling back the workflow on
-    PostgreSQL (the shared connection rolls back the whole transaction on error)."""
+    PostgreSQL (the shared connection rolls back the whole transaction on error).
+    email=False: bell only (chatty progress notices; SMTP would stall the request)."""
     usernames = list(dict.fromkeys(name for name in usernames
                                    if name != (actor or {}).get("username")))
     if usernames:
-        _PENDING_NOTES.setdefault(conn, []).append((usernames, title, message, args, link, "info", True))
+        _PENDING_NOTES.setdefault(conn, []).append((usernames, title, message, args, link, "info", True, email))
 
 
 def _flush_notes(conn):
@@ -199,8 +216,9 @@ def _flush_notes(conn):
         from app.maintenance.messages import translate
         # a user already getting the personal notice skips the same-titled role copy
         personal = {(u, n[1]) for n in notes if n[6] for u in n[0]}
-        for usernames, title, message, args, link, severity, email in notes:
-            if not email:
+        # 7th = personal (dedupe); optional 8th = also email (defaults to personal)
+        for usernames, title, message, args, link, severity, own, *mail in notes:
+            if not own:
                 usernames = [u for u in usernames if (u, title) not in personal]
                 if not usernames:
                     continue
@@ -214,9 +232,9 @@ def _flush_notes(conn):
                 text = translate(message, lang)
                 if args:
                     text = text % tuple(args)
-                if email:
+                if own:
                     notify_users(conn, group, severity, translate(title, lang), text,
-                                 link=link, module="maintenance")
+                                 link=link, module="maintenance", email=mail[0] if mail else True)
                 else:
                     for username in group:
                         conn.execute(
@@ -284,6 +302,8 @@ def set_ticket_status(conn, ticket_id, target, user, ip=None, force=False, comme
     vals.append(ticket_id)
     conn.execute(f"UPDATE mnt_tickets SET {', '.join(sets)} WHERE id=?", vals)
     audit(conn, user, "ticket_status", "ticket", ticket_id, current, target, comment, ip)
+    from app.maintenance import notify_flow   # queued; the caller's _flush_notes sends it
+    notify_flow.stage_changed(conn, ticket_id, current, target, user, comment)
     return True, ""
 
 
@@ -603,6 +623,7 @@ def add_diagnosis(ticket_id, d, user, ip=None):
         set_ticket_status(conn, ticket_id, target, user, ip, force=True)
         audit(conn, user, "diagnosis_add", "ticket", ticket_id, None, d.get("root_cause"), ip=ip)
         conn.commit()
+        _flush_notes(conn)
         return True, ""
     finally:
         conn.close()
@@ -1111,6 +1132,7 @@ def issue_parts(request_id, received_by, user, ip=None):
                "request", request_id, "info", f"/maintenance/requests")
         audit(conn, user, "parts_issue", "request", request_id, None, "issued", ip=ip)
         conn.commit()
+        _flush_notes(conn)
         # Stock just dropped: raise auto-reorder PRs for the spares we issued
         # (targeted — not a full sweep; deduped; never blocks the issue).
         try:
@@ -1123,6 +1145,7 @@ def issue_parts(request_id, received_by, user, ip=None):
         conn.rollback()
         return False, f"error:{type(exc).__name__}"
     finally:
+        _PENDING_NOTES.pop(conn, None)   # rolled back: drop the queued notices too
         conn.close()
 
 
@@ -1140,8 +1163,10 @@ def confirm_receiving(request_id, user, ip=None):
             set_ticket_status(conn, req["ticket_id"], "repair", user, ip, force=True)
         audit(conn, user, "parts_received", "request", request_id, None, "received", ip=ip)
         conn.commit()
+        _flush_notes(conn)
         return True, ""
     finally:
+        _PENDING_NOTES.pop(conn, None)   # rolled back: drop the queued notices too
         conn.close()
 
 
@@ -1191,6 +1216,7 @@ def repair_proof(ticket_id, d, user, ip=None):
                f"{doc_no('MNT', ticket_id)} ready for test", "ticket", ticket_id, "info",
                f"/maintenance/tickets/{ticket_id}")
         conn.commit()
+        _flush_notes(conn)
         return True, ""
     finally:
         conn.close()
@@ -1322,12 +1348,19 @@ def reopen_ticket(ticket_id, user, ip=None, reason=None):
         conn.close()
 
 
-def add_comment(ticket_id, user, body):
+def add_comment(ticket_id, user, body, notify=False):
+    """notify=True (the ticket page's comment box) tells the requester and the assigned
+    technician. Off by default: the machine screen, TC Terminal and procurement write
+    comments and send their own notices."""
     conn = get_db()
     try:
         conn.execute("INSERT INTO mnt_comments (ticket_id,username,body,created_at) VALUES (?,?,?,?)",
                      (ticket_id, user.get("username"), body, _now()))
+        if notify:
+            from app.maintenance import notify_flow
+            notify_flow.comment_added(conn, ticket_id, user, body)
         conn.commit()
+        _flush_notes(conn)
     finally:
         conn.close()
 
