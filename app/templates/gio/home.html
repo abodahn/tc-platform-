@@ -24,7 +24,7 @@
   <div class="gio-kpi"><div class="v" data-k="achievement">{{ (s.achievement ~ '%') if s.achievement is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.achievement">Achievement</div></div>
   <div class="gio-kpi"><div class="v" data-k="efficiency">{{ (s.efficiency ~ '%') if s.efficiency is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.efficiency">Efficiency</div></div>
   <div class="gio-kpi"><div class="v" data-k="oee">{{ (s.oee ~ '%') if s.oee is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.oee">OEE</div></div>
-  <div class="gio-kpi {{ 'warn' if (s.dhu or 0) > 5 else '' }}"><div class="v" data-k="dhu">{{ s.dhu if s.dhu is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.dhu">DHU</div></div>
+  <div class="gio-kpi {{ 'warn' if s.dhu is not none and s.dhu > s.dhu_limit else '' }}"><div class="v" data-k="dhu">{{ s.dhu if s.dhu is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.dhu">DHU</div></div>
   <div class="gio-kpi"><div class="v" data-k="rft">{{ (s.rft ~ '%') if s.rft is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.rft">Right first time</div></div>
   <div class="gio-kpi {{ 'crit' if (s.down or 0) > 0 else 'ok' }}"><div class="v" data-k="down">{{ s.down if s.down is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.down">Machines down</div></div>
   <div class="gio-kpi"><div class="v" data-k="wip">{{ s.wip if s.wip is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.wip">WIP</div></div>
@@ -82,6 +82,10 @@
       var el = box.querySelector('[data-k="' + k + '"]');
       if (el) el.textContent = map[k] == null ? "—" : map[k];
     });
+    var dk = box.querySelector('[data-k="dhu"]');
+    if (dk) dk.parentNode.classList.toggle("warn", d.dhu != null && d.dhu > d.dhu_limit);
+    var mk = box.querySelector('[data-k="down"]');
+    if (mk && d.down != null) { mk.parentNode.classList.toggle("crit", d.down > 0); mk.parentNode.classList.toggle("ok", !d.down); }
   }
   setInterval(function () {
     if (document.hidden) return;

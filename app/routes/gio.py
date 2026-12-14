@@ -55,18 +55,40 @@ def _summary(conn):
                   "oee": d["t"]["oee"], "rag": d["t"]["rag"], "wip": d.get("wip_units")})
     except Exception:
         conn.rollback()
+    s["dhu_limit"] = core.setting(conn, "dhu_line_alert")
     try:
-        from app.quality import services as qc
-        q = qc.dashboard()
-        s.update({"dhu": q.get("dhu"), "rft": q.get("rft")})
+        s.update(_quality_today(conn, s["work_date"]))
     except Exception:
         conn.rollback()
     try:
-        from app.maintenance.mes_bridge import down_machines
-        s["down"] = len(down_machines())
+        from app.gio.floor.services import down_now
+        s["down"] = len(down_now(conn)[0])      # same set as the floor TV / overview / my-work
     except Exception:
         conn.rollback()
     return s
+
+
+def _quality_today(conn, wd):
+    """DHU / RFT for the production day, like the quality and floor boards: the piece
+    tally (gio_qc_pieces); no tally today -> today's /quality lots. {} if nothing checked."""
+    from app.quality.services import metrics
+    r = conn.execute("SELECT COUNT(*) AS u, COALESCE(SUM(CASE WHEN result<>'pass' THEN 1 ELSE 0 END),0) AS bad "
+                     "FROM gio_qc_pieces WHERE work_date=? AND voided=0", (wd,)).fetchone()
+    u, bad = int(r["u"] or 0), int(r["bad"] or 0)
+    if u:
+        n = conn.execute("SELECT COUNT(*) AS n FROM gio_qc_piece_defects d JOIN gio_qc_pieces p ON p.id=d.piece_id "
+                         "WHERE p.work_date=? AND p.voided=0", (wd,)).fetchone()["n"]
+    else:
+        r = conn.execute("SELECT COALESCE(SUM(units_inspected),0) AS u, COALESCE(SUM(defective_units),0) AS bad "
+                         "FROM qc_inspections WHERE inspection_date=?", (wd,)).fetchone()
+        u, bad = float(r["u"] or 0), float(r["bad"] or 0)
+        n = conn.execute("SELECT COALESCE(SUM(d.qty),0) AS n FROM qc_defects d JOIN qc_inspections i "
+                         "ON i.id=d.inspection_id WHERE i.inspection_date=? AND i.units_inspected>0",
+                         (wd,)).fetchone()["n"]
+    if not u:
+        return {}
+    m = metrics(u, bad, n or 0)
+    return {"dhu": m["dhu"], "rft": m["rft"]}
 
 
 def _alerts(user):

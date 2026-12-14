@@ -215,27 +215,34 @@ def _stage_rows(conn, order_id):
             add(r["color"], r["size"], "cut", r["q"])
     except Exception:
         conn.rollback()
-    # sewn: good pieces scanned at the bulletin's LAST operation; no scans -> the
-    # MES ledger (pieces that left sewing)
-    sewn_from_scans = False
+    # sewn: good pieces scanned at each line's OUTPUT operation (core.output_seq, the
+    # same op capture posts to MES); a colour/size with no such scans -> the MES
+    # ledger (pieces that left sewing)
+    scanned = set()
     try:
         ops = core.bulletin(conn, oid)
         if ops:
-            rows = conn.execute(
-                "SELECT b.color, b.size, SUM(s.qty) AS q FROM gio_scans s JOIN mes_bundles b ON b.id=s.bundle_id "
-                "WHERE s.order_id=? AND s.op_id=? AND s.voided=0 AND COALESCE(s.result,'good')='good' "
-                "GROUP BY b.color, b.size", (oid, ops[-1]["id"])).fetchall()
-            for r in rows:
-                add(r["color"], r["size"], "sewn", r["q"])
-                sewn_from_scans = True
+            seq_id = {o["seq"]: o["id"] for o in ops}
+            out_op = {}
+            for r in conn.execute(
+                    "SELECT s.line_id, s.op_id, b.color, b.size, SUM(s.qty) AS q FROM gio_scans s "
+                    "JOIN mes_bundles b ON b.id=s.bundle_id WHERE s.order_id=? AND s.voided=0 "
+                    "AND COALESCE(s.result,'good')='good' GROUP BY s.line_id, s.op_id, b.color, b.size",
+                    (oid,)).fetchall():
+                lid = r["line_id"]
+                if lid not in out_op:
+                    out_op[lid] = seq_id.get(core.output_seq(conn, lid, ops))
+                if r["op_id"] == out_op[lid]:
+                    add(r["color"], r["size"], "sewn", r["q"])
+                    scanned.add((_k(r["color"]), _k(r["size"])))
     except Exception:
         conn.rollback()
     try:
-        if not sewn_from_scans:
-            for r in conn.execute(
-                    "SELECT b.color, b.size, SUM(m.qty) AS q FROM mes_bundle_moves m "
-                    "JOIN mes_bundles b ON b.id=m.bundle_id WHERE b.order_id=? AND m.from_section='sewing' "
-                    "AND COALESCE(b.status,'')<>'rejected' GROUP BY b.color, b.size", (oid,)).fetchall():
+        for r in conn.execute(
+                "SELECT b.color, b.size, SUM(m.qty) AS q FROM mes_bundle_moves m "
+                "JOIN mes_bundles b ON b.id=m.bundle_id WHERE b.order_id=? AND m.from_section='sewing' "
+                "AND COALESCE(b.status,'')<>'rejected' GROUP BY b.color, b.size", (oid,)).fetchall():
+            if (_k(r["color"]), _k(r["size"])) not in scanned:
                 add(r["color"], r["size"], "sewn", r["q"])
         for r in conn.execute(
                 "SELECT b.color, b.size, SUM(m.qty) AS q FROM mes_bundle_moves m "
@@ -1076,8 +1083,10 @@ def trace(conn, code):
                        "LEFT JOIN pln_ops p ON p.id=s.op_id LEFT JOIN prob_employees e ON e.id=s.employee_id "
                        "LEFT JOIN mes_bundles b ON b.id=s.bundle_id WHERE s.voided=0 AND " + scan_where +
                        " ORDER BY s.ts, s.id LIMIT 400", scan_args)
-        # per operation totals are summed in SQL: the 400 detail rows above are a window, not the total
-        op_summary = _q(conn, "SELECT s.op_id, p.seq, p.name AS op_name, SUM(s.qty) AS qty, MIN(s.ts) AS first_ts, "
+        # per operation totals are summed in SQL: the 400 detail rows above are a window, not the total.
+        # rework is the same piece sent back and scanned again -> never counted as extra pieces
+        op_summary = _q(conn, "SELECT s.op_id, p.seq, p.name AS op_name, "
+                              "SUM(CASE WHEN s.result='rework' THEN 0 ELSE s.qty END) AS qty, MIN(s.ts) AS first_ts, "
                               "MAX(s.ts) AS last_ts FROM gio_scans s LEFT JOIN pln_ops p ON p.id=s.op_id "
                               "WHERE s.voided=0 AND " + scan_where + " GROUP BY s.op_id, p.seq, p.name", scan_args)
         who = {}
