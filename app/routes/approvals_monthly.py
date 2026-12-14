@@ -1,0 +1,89 @@
+"""
+TC Platform — monthly procurement report on the procurement blueprint (imported at
+the end of app/routes/approvals.py): the page, its Excel, the department-manager
+mapping (proc_admin) and the admin's "send me this report now". Logic and the
+money gate live in app/approvals/monthly_report.py.
+"""
+import io
+
+from flask import abort, redirect, render_template, request, send_file, url_for
+
+from app.auth import login_required, permission_required, user_can
+from app.db import get_db
+from app.approvals import monthly_report as MR
+from app.approvals import services as svc
+from app.approvals import xlsx as xlsxgen
+from app.approvals.messages import MESSAGES
+from app.routes.approvals import bp, _u, _ip, flash
+
+MESSAGES.update(MR.MESSAGES)        # flash() translates these like every other procurement message
+
+
+@bp.route("/monthly-report")
+@bp.route("/monthly-report.xlsx", endpoint="monthly_report_xlsx")
+@login_required
+@permission_required("proc_view")
+def monthly_report():
+    user = _u()
+    month = MR.month_arg(request.args.get("month"))
+    conn = get_db()
+    try:
+        v = MR.for_user(conn, user, month)
+        if v is None:
+            abort(403)
+        if request.endpoint == "approvals.monthly_report_xlsx":
+            return send_file(io.BytesIO(MR.xlsx(v)), mimetype=xlsxgen.MIME, as_attachment=True,
+                             download_name=MR.filename(month))
+        admin = user_can("proc_admin")
+        mgrs = MR.managers(conn) if admin else []
+        email_on = MR.email_on(conn)
+    finally:
+        conn.close()
+    lang = (user or {}).get("lang_pref") or "en"
+    cur = MR.current()
+    from app.approvals.item_control import picker_users
+    return render_template(
+        "approvals/monthly_report.html", active="proc_monthly", v=v,
+        label=MR.label(month, lang), prev=MR.shift(month, -1),
+        next=MR.shift(month, 1) if month < cur else None, cur=cur,
+        admin=admin, managers=mgrs,
+        departments=svc.list_departments() if admin else [],
+        users=picker_users() if admin else [],
+        email_on=email_on)
+
+
+@bp.route("/monthly-report/managers", methods=["POST"])
+@login_required
+@permission_required("proc_admin")
+def monthly_report_manager_add():
+    ok, code = MR.add_manager(request.form.get("department"), request.form.get("username"), _u(), ip=_ip())
+    if ok:
+        flash("Department manager added.", "success")
+    elif code == "duplicate":
+        flash("That person is already listed for this department.", "warning")
+    else:
+        flash("Choose a department from the list and an active user.", "error")
+    return redirect(url_for("approvals.monthly_report", month=request.form.get("month") or None) + "#managers")
+
+
+@bp.route("/monthly-report/managers/<int:row_id>/delete", methods=["POST"])
+@login_required
+@permission_required("proc_admin")
+def monthly_report_manager_remove(row_id):
+    if MR.remove_manager(row_id, _u(), ip=_ip()):
+        flash("Department manager removed.", "success")
+    return redirect(url_for("approvals.monthly_report", month=request.form.get("month") or None) + "#managers")
+
+
+@bp.route("/monthly-report/send-me", methods=["POST"])
+@login_required
+@permission_required("proc_admin")
+def monthly_report_send_me():
+    """Emails only the clicking admin, in his scope; no claim, no bell."""
+    month = MR.month_arg(request.form.get("month"))
+    if MR.send_to_user(_u(), month):
+        flash("The monthly report was sent to your email.", "success")
+    else:
+        flash("The report could not be emailed. Check that your account has an email address "
+              "and that email is set up.", "error")
+    return redirect(url_for("approvals.monthly_report", month=month))

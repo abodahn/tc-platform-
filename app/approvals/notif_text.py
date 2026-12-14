@@ -79,6 +79,8 @@ TITLES = [
     (r"Item (\S+) changed", r"الصنف \g<1> اتغيّر", r"\g<1> ürünü değişti"),
     # silent market check (market_check.py)
     (r"Cheaper in the market: (\S+)", r"أرخص في السوق: \g<1>", r"Piyasada daha ucuz: \g<1>"),
+    # monthly report (monthly_report.maybe_send_monthly)
+    (r"Monthly report ready: (\S+)", r"التقرير الشهري جاهز: \g<1>", r"Aylık rapor hazır: \g<1>"),
 ]
 
 BODIES = [
@@ -182,6 +184,8 @@ BODIES = [
     (r"(.+) may sign for you from (\S+) to (\S+)\.",
      r"\g<1> يقدر يوقّع بالنيابة عنك من \g<2> لحد \g<3>.",
      r"\g<1>, \g<2> - \g<3> arasında sizin yerinize imzalayabilir."),
+    (r"The procurement report for (\S+) is ready\.", r"تقرير المشتريات لشهر \g<1> جاهز.",
+     r"\g<1> satın alma raporu hazır."),
 ]
 
 _LANG_COL = {"ar": 1, "tr": 2}
