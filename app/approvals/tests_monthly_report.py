@@ -17,7 +17,9 @@ PostgreSQL-safe SQL; the live report (the running month by default, "day X of N"
 comparisons with last month, trend, top items, suppliers, pipeline, requests table,
 the keyed stamp that moves on a new request and never carries an amount, the
 quantities-only view of every new section, the nine Excel sheets, a constant query
-count, the page script parsing under node). SMTP is stubbed: no connection is ever opened.
+count, the page script parsing under node); a year and all months (period argument, sums
+over months, month-by-month rows, no comparison, quantities only, Excel By month, stamp,
+query count) and the compact requests list. SMTP is stubbed: no connection is ever opened.
 """
 import io
 import json
@@ -728,6 +730,163 @@ def main():
             conn.commit()
         ok("request titles: one translation-cache lookup for the page, not one per title %s" % seen,
            seen[0] == (200, 1) and seen[1][1] > 20)
+
+        print("\n--- 11. a year and all months; the compact requests list ----------")
+        now = datetime(2026, 12, 3, tzinfo=CAIRO)
+        ok("period argument: 'all', a started year, else the running month",
+           MR.month_arg("all", now) == "all" and MR.month_arg(" ALL ", now) == "all"
+           and MR.month_arg("2026", now) == "2026" and MR.month_arg("2025", now) == "2025"
+           and MR.month_arg("2027", now) == "2026-12" and MR.month_arg("1999", now) == "2026-12"
+           and MR.month_arg("20255", now) == "2026-12" and MR.month_arg("all'--", now) == "2026-12")
+        ok("period labels", MR.label("all") == "All months" and MR.label("2025", "ar") == "سنة 2025"
+           and MR.label("2025", "tr") == "2025 yılı" and MR.is_range("2025") and not MR.is_range("2025-03"))
+        b1, _ = pr("RangeDept", "approved", 1000, [("Bolt", "Pcs", 10, 100)], rdate="2025-03-10")
+        b2, _ = pr("RangeDept", "approved", 2000, [("Bolt", "pcs", 5, 400)], rdate="2025-05-04")
+        pr("RangeDept", "pending", 500, rdate="2025-05-20")
+        for per, amt in (("2025-03", 3000), ("2025-05", 4000), ("2025", 99999)):
+            conn.execute("INSERT INTO proc_budgets (department, period, currency, amount, created_at) "
+                         "VALUES ('RangeDept',?,'EGP',?,'2025-01-01')", (per, amt))
+        conn.execute("INSERT INTO pr_grn (grn_no, pr_id, seq, lines_json, accepted_qty, created_at) "
+                     "VALUES ('GRN-R1',?,1,'[]',0,'2025-05-31 22:30:00')", (b2,))   # 00:30 1 June Cairo
+        conn.commit()
+        y = MR.report(conn, "2025")
+        rd = {r["department"]: r for r in y["rows"]}.get("RangeDept") or {}
+        ok("year: spent, requests, approved summed over its months", near(rd.get("spent"), 3000)
+           and rd.get("requests") == 3 and rd.get("approved") == 2 and near(rd.get("reserved"), 500), rd)
+        ok("year: budget = the monthly rows inside it (the yearly row ignored)", near(rd.get("budget"), 7000)
+           and rd.get("remaining") == 3500, (rd.get("budget"), rd.get("remaining")))
+        ok("year: items summed across months", len(rd["items"]) == 1 and near(rd["items"][0]["qty"], 15)
+           and near(rd["items"][0]["egp"], 3000) and rd["items"][0]["requests"] == 2, rd["items"])
+        bm = y["by_month"]
+        ok("year: one row per month Jan..Dec, newest first", [x["month"] for x in bm]
+           == ["2025-%02d" % k for k in range(12, 0, -1)], [x["month"] for x in bm][:3])
+        bmm = {x["month"]: x for x in bm}
+        ok("by month: May 2 requests / 1 approved / 2,000, March 1,000, the June receipt",
+           bmm["2025-05"]["requests"] == 2 and bmm["2025-05"]["approved"] == 1 and near(bmm["2025-05"]["spent"], 2000)
+           and near(bmm["2025-03"]["spent"], 1000) and bmm["2025-06"]["receipts"] == 1
+           and bmm["2025-05"]["receipts"] == 0 and sum(x["requests"] for x in bm) == 3, bmm["2025-05"])
+        ok("by month: change vs the month before (April nothing -> May new; June -100%)",
+           bmm["2025-05"]["vs_spent"]["dir"] == "new" and bmm["2025-06"]["vs_spent"]["pct"] == -100
+           and bmm["2025-01"]["vs_spent"] is None, (bmm["2025-05"]["vs_spent"], bmm["2025-06"]["vs_spent"]))
+        ok("year: trend per month with a running total", y["trend"]["months"][0] == "2025-01"
+           and near(y["trend"]["cum"][-1], 3000) and near(y["trend"]["spent"][4], 2000) and "days" not in y["trend"])
+        ok("a range has no comparison: every vs is None, rows too",
+           y["range"] and all(x is None for x in y["vs"].values()) and "spent" in y["vs"]
+           and all(r["vs_spent"] is None for r in y["rows"]) and not y["same_days"], y["vs"])
+        ok("year = the sum of its single months (spent, requests)",
+           near(sum(MR.report(conn, "2026-%02d" % k)["totals"]["spent"] for k in range(1, 13)),
+                MR.report(conn, "2026")["totals"]["spent"])
+           and sum(MR.report(conn, "2026-%02d" % k)["totals"]["requests"] for k in range(1, 13))
+           == MR.report(conn, "2026")["totals"]["requests"])
+        al = MR.report(conn, "all")
+        ok("all months: 2025 + 2026, oldest data month .. this month",
+           al["totals"]["requests"] == y["totals"]["requests"] + MR.report(conn, "2026")["totals"]["requests"]
+           and al["by_month"][-1]["month"] == "2025-03" and al["by_month"][0]["month"] == MR.current()
+           and al["span"] == ("2025-03", MR.current()), al["span"])
+        qy = MR.report(conn, "2025", None, money=False)
+        ok("quantities only: no amount in the range sections",
+           all(x["spent"] is None and x["cum"] is None and x["vs_spent"] is None for x in qy["by_month"])
+           and set(qy["trend"]) == {"months", "requests"} and qy["suppliers"] == [])
+        ok("a manager's year: his departments only",
+           {r["department"] for r in MR.report(conn, "2025", ["Sewing"])["rows"]} == {"Sewing"}
+           and sum(x["requests"] for x in MR.report(conn, "2025", ["Sewing"])["by_month"]) == 0)
+
+        body = GET(cfo, "/procurement/monthly-report?month=2025").get_data(as_text=True)
+        need = ('id="by-month"', "mrep.s_by_month", "?month=2025-05", "3,000", "7,000", "mrep.s_trend_m\"",
+                "mrep.range_note", '<option value="2025" selected>', 'id="mr-seg"', "mrep.p_all")
+        ok("CFO year page: month by month, links to the months, totals, the picker",
+           not [n for n in need if n not in body], [n for n in need if n not in body])
+        ok("...no 'vs last month' anywhere on a range", "mrep.c_vs_last" not in body and "mrep.vs_last" not in body
+           and "mrep.c_vs_same_days" not in body and "mrep.send_me" not in body)
+        body = GET(cfo, "/procurement/monthly-report?month=all").get_data(as_text=True)
+        ok("all-months page: 200, 'All months' selected, both years listed",
+           'aria-current="page" data-i18n="mrep.p_all"' in body and "?month=2025-03" in body
+           and "?month=" + MR.current() in body)
+        body = GET(store, "/procurement/monthly-report?month=2025").get_data(as_text=True)
+        leak = [x for x in ("3,000", "2,000", "7,000", "1,000", "mrep.c_spent", "mrep.c_vs_prev_month",
+                            "mrep.k_spent", "mrep.c_cum") if x in re.sub(r"<script.*?</script>", "", body, flags=re.S)]
+        ok("storekeeper year page: by month, no amount", "mrep.s_by_month" in body and "mrep.s_trend_mn" in body
+           and not leak, leak)
+        data = json.loads(re.search(r'<script type="application/json" id="mr-data">(.*?)</script>', body, re.S).group(1))
+        ok("...and none in the chart data", set(data["trend"]) == {"months", "requests"} and len(data["mlabels"]) == 12)
+        x = GET(store, "/procurement/monthly-report.xlsx?month=all")
+        wb = openpyxl.load_workbook(io.BytesIO(x.get_data()))
+        cells = [c for ws in wb for row in ws.iter_rows(values_only=True) for c in row if c is not None]
+        ok("storekeeper Excel for all months: By month sheet, no amount, named for the period",
+           "By month" in wb.sheetnames and "Daily trend" not in wb.sheetnames and "Suppliers" not in wb.sheetnames
+           and not [c for c in cells if isinstance(c, str) and ("EGP" in c or "Spent" in c)]
+           and not [c for c in cells if isinstance(c, (int, float)) and c in (3000, 2000, 7000)]
+           and "procurement_monthly_report_all.xlsx" in x.headers.get("Content-Disposition", ""), wb.sheetnames)
+        x = GET(cfo, "/procurement/monthly-report.xlsx?month=2025")
+        wb = openpyxl.load_workbook(io.BytesIO(x.get_data()))
+        bym = {r[0]: r for r in wb["By month"].iter_rows(min_row=2, values_only=True)}
+        ok("CFO Excel for a year: By month with spend, no previous-month column, file name",
+           bym.get("May 2025", ())[3:4] == (2000,) and len(list(bym)) == 12
+           and wb["Summary KPIs"].max_column == 2
+           and not [c.value for c in wb["By department"][1] if "Previous" in str(c.value)]
+           and "procurement_monthly_report_2025.xlsx" in x.headers.get("Content-Disposition", ""),
+           (bym.get("May 2025"), wb["Summary KPIs"].max_column))
+        _, ja, _ = stamp(cfo, "all")
+        _, jy, _ = stamp(cfo, "2025")
+        ok("stamp for 'all' and a year", ja.get("month") == "all" and jy.get("month") == "2025"
+           and re.fullmatch(r"[0-9a-f]{20}", ja.get("stamp", "")))
+        pr("RangeDept", "pending", 10, rdate="2025-07-01")
+        ok("...a new request in 2025 moves both", stamp(cfo, "all")[1]["stamp"] != ja["stamp"]
+           and stamp(cfo, "2025")[1]["stamp"] != jy["stamp"] and stamp(store, "all")[0] == 200)
+        conn.execute("UPDATE users SET lang_pref='ar' WHERE id=?", (cfo["id"],))
+        conn.commit()
+        r = GET(cfo, "/procurement/monthly-report?month=all")
+        ok("Arabic all-months page renders", r.status_code == 200 and "كل الشهور" in r.get_data(as_text=True))
+        conn.execute("UPDATE users SET lang_pref='en' WHERE id=?", (cfo["id"],))
+        conn.commit()
+        keys = set()
+        for u, per in ((cfo, "all"), (store, "2025"), (mgr, "2025"), (admin, "all")):
+            keys |= set(I18N_KEY.findall(GET(u, "/procurement/monthly-report?month=" + per).get_data(as_text=True)))
+        missing = [k for k in sorted(keys) if any(k not in shipped[lg] for lg in ("en", "ar", "tr"))]
+        ok("every data-i18n key of the range pages is shipped (%d keys)" % len(keys), not missing, missing)
+        new_keys = ("mrep.p_all", "mrep.s_by_month", "mrep.f_search_ph", "mrep.more", "mrep.c_cum", "mrep.how_p")
+        sh = {lg: json.loads((REPO / "app" / "static" / "i18n" / ("%s.json" % lg)).read_text(encoding="utf-8"))
+              for lg in ("en", "ar", "tr")}
+        ok("the new keys in en / ar (Arabic script) / tr", all(k in sh["en"] and k in sh["tr"]
+                                                                and arabic.search(sh["ar"].get(k, "")) for k in new_keys))
+        N[0] = 0
+        RM.get_db = lambda: _Count(real())
+        try:
+            ok("all-months page renders", GET(cfo, "/procurement/monthly-report?month=all").status_code == 200)
+            n_all = N[0]
+            N[0] = 0
+            GET(cfo, "/procurement/monthly-report/stamp?month=all")
+            n_sall = N[0]
+        finally:
+            RM.get_db = real
+        ok("query count for all months stays a small constant: page %d (<= 16), stamp %d (<= 4)"
+           % (n_all, n_sall), 0 < n_all <= 16 and 0 < n_sall <= 4)
+        SENT.clear()
+        POST(admin, "/procurement/monthly-report/send-me", {"month": "all"})
+        att = [p.get_filename() for m in SENT for p in m.walk() if p.get_filename()]
+        ok("send me on a range emails the running month (the email is one month)",
+           att == ["procurement_monthly_report_%s.xlsx" % MR.current()], att)
+
+        # the requests list: the first rows, search, show more
+        body = GET(cfo, "/procurement/monthly-report?month=2026-11").get_data(as_text=True)
+        tbl = re.search(r'<table class="tbl mr-tbl" id="mr-reqs" data-cap="(\d+)">(.*?)</table>', body, re.S)
+        trs = re.findall(r"<tr data-dept[^>]*>", tbl.group(2)) if tbl else []
+        ok("requests list: %d rows, the first %s visible, the rest hidden until 'Show more'"
+           % (len(trs), tbl and tbl.group(1)), tbl and tbl.group(1) == str(MR.REQ_VISIBLE) and len(trs) > 15
+           and not [t for t in trs[:15] if " hidden" in t] and all(t.endswith(" hidden>") for t in trs[15:])
+           and 'id="mr-more"' in body and 'id="mr-all-rows"' in body)
+        ok("...a search box, a counter 'x of y', one dense line (title in a tooltip, no Lines column)",
+           'id="mr-f-q"' in body and 'data-i18n-ph="mrep.f_search_ph"' in body and 'id="mr-count-t"' in body
+           and 'class="mr-rq-title" dir="auto" title="' in body and "mrep.c_lines" not in body
+           and 'data-q="pr-mr' in body)
+        js = "\n".join(s for per in ("all", "2025", "2026-11") for s in re.findall(
+            r"<script>(.*?)</script>", GET(cfo, "/procurement/monthly-report?month=" + per).get_data(as_text=True), re.S)
+            if "mr-data" in s)
+        if node:
+            f = TMP / "mrep_range.js"
+            f.write_text(js, encoding="utf-8")
+            res = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
+            ok("the range page script is valid JavaScript", js and res.returncode == 0, res.stderr[:300])
         conn.close()
 
     print("\n================ %d passed, %d failed ================" % (len(PASS) - len(FAIL), len(FAIL)))

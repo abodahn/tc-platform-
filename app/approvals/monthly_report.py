@@ -10,6 +10,11 @@ approved, requests deferred out of the month, the items bought (quantity, EGP
 share, requests) and the items received (quantities only, from the GRNs dated
 in the month). There is no stock figure: the store system is not online yet.
 
+Besides one month the page takes ?month=YYYY (a whole year) and ?month=all (every
+month with data): the same sections summed over the range, a month-by-month table
+and chart, and no comparison with a previous period (2026-12-14). The email stays
+one month.
+
 The page opens on the running month, to date, and is computed on every request
 (no cache): a request raised a minute ago is in it. stamp() is a keyed fingerprint
 of the month the page polls, to offer a refresh when something moved.
@@ -51,6 +56,8 @@ SEND_HOUR = 8
 SETTING = "budget_monthly_report"
 _FMT = "%Y-%m-%d %H:%M:%S"
 _MONTH = re.compile(r"^20\d{2}-(0[1-9]|1[0-2])$")          # year 0 would crash datetime()
+_YEAR = re.compile(r"^20\d{2}$")
+ALL = "all"                                                   # ?month=all: every month that has data
 # Finance and management: every department with amounts (the board is not on it).
 MGMT_ROLES = ("cfo", "financial_controller", "financial_director", "finance_manager", "ceo",
               "managing_director", "plant_director", "factory_manager", "supply_chain_director",
@@ -60,6 +67,7 @@ EMAIL_ITEMS = 10                                              # top items in the
 TOP_ITEMS = 15
 TOP_SUPPLIERS = 12
 REQ_CAP = 200                                                 # requests table rows before 'show all'
+REQ_VISIBLE = 15                                              # rows the page shows before 'show more'
 WAITING = ("pending", "budget_review")                       # still being decided
 # the pipeline's bars after the ladder stages, in the order a request moves
 PIPE_STATUSES = ("budget_review", "deferred", "approved", "po_issued", "in_transit",
@@ -137,13 +145,37 @@ def last_closed(now=None):
 
 
 def month_arg(raw, now=None):
-    """A valid 'YYYY-MM' from the query string, else (and for a month that has not
-    started) the running Cairo month: the report is live, so it opens on today."""
-    raw, cur = (raw or "").strip(), current(now)
-    return raw if _MONTH.match(raw) and raw <= cur else cur
+    """The period from the query string: a 'YYYY-MM' or a 'YYYY' that has started, or
+    'all'; anything else the running Cairo month: the report is live, so it opens on today."""
+    raw, cur = (raw or "").strip().lower(), current(now)
+    if raw == ALL or (_YEAR.match(raw) and raw <= cur[:4]) or (_MONTH.match(raw) and raw <= cur):
+        return raw
+    return cur
+
+
+def is_range(period):
+    """True for a year or 'all' (many months), False for one month."""
+    return not _MONTH.match(period or "")
+
+
+def bounds(period):
+    """(first month, last month, the month before for the comparison or None)."""
+    if period == ALL:
+        return "2000-01", "2099-12", None                    # every month month_arg accepts
+    if _YEAR.match(period):
+        return period + "-01", period + "-12", None
+    return period, period, shift(period, -1)
+
+
+_PERIOD_NAMES = {"all": {"en": "All months", "ar": "كل الشهور", "tr": "Tüm aylar"},
+                 "year": {"en": "Year %s", "ar": "سنة %s", "tr": "%s yılı"}}
 
 
 def label(month, lang="en"):
+    if month == ALL:
+        return _PERIOD_NAMES["all"].get(lang) or _PERIOD_NAMES["all"]["en"]
+    if _YEAR.match(month):
+        return (_PERIOD_NAMES["year"].get(lang) or _PERIOD_NAMES["year"]["en"]) % month
     names = MONTHS.get(lang) or MONTHS["en"]
     return "%s %s" % (names[int(month[5:7]) - 1], month[:4])
 
@@ -246,11 +278,17 @@ def remove_manager(row_id, user, ip=None):
 # --------------------------------------------------------------------------
 # the figures
 # --------------------------------------------------------------------------
+_COLS_SEEN = []
+
+
 def _budget_cols(conn):
     """True once the monthly budget columns (budget_month, budget_exc, deferred_to) exist."""
     # shortcut: lets this lane run before the budget-engine lane's migration; drop after both ship
+    if _COLS_SEEN:                                       # columns are never dropped: ask once per process
+        return True
     try:
         conn.execute("SELECT budget_month, budget_exc, deferred_to FROM pr_requests WHERE 1=0").fetchall()
+        _COLS_SEEN.append(True)
         return True
     except Exception:                                    # noqa: BLE001
         conn.rollback()                                  # PostgreSQL: clear the aborted statement
@@ -291,14 +329,17 @@ def _blank_dept(d):
                      "deferred": 0, "receipts": 0, "received_lines": 0}}
 
 
-def collect(conn, month):
-    """Language-free figures of `month` (and its previous month, for the comparisons)
-    for every department, money included — report() scopes and gates. About ten
-    aggregate queries whatever the number of requests (each one a round trip on
-    PostgreSQL), never one per request."""
+def collect(conn, period):
+    """Language-free figures of `period` — one month (and its previous month, for the
+    comparisons), a year or 'all' — for every department, money included; report()
+    scopes and gates. About ten aggregate queries whatever the number of requests or
+    months (each one a round trip on PostgreSQL), never one per request or per month:
+    a range is read in one pass and grouped by month here."""
     cols = _budget_cols(conn)
     cm = charge_month_sql(cols)
-    prev = shift(month, -1)
+    first, last, prev = bounds(period)
+    lo_m = prev or first                               # the charge months read
+    rng = prev is None
     gross = svc._EGP_GROSS_SQL
     depts = {}
 
@@ -306,8 +347,10 @@ def collect(conn, month):
         name = (name or "").strip()
         return depts.setdefault(name, _blank_dept(name))
 
-    for r in conn.execute("SELECT department, SUM(amount) a FROM proc_budgets WHERE period=? "
-                          "GROUP BY department", (month,)).fetchall():
+    # monthly rows only ('YYYY-MM'): a yearly 'YYYY' row is not part of any month
+    for r in conn.execute("SELECT department, SUM(amount) a FROM proc_budgets WHERE period >= ? "
+                          "AND period <= ? AND period LIKE '____-__' GROUP BY department",
+                          (first, last)).fetchall():
         d(r["department"])["budget"] = float(r["a"] or 0)
 
     bcols = ", budget_month, budget_exc" if cols else ", NULL AS budget_month, NULL AS budget_exc"
@@ -316,7 +359,8 @@ def collect(conn, month):
             "SELECT id, pr_no, title, department, status, requester, requester_name, request_date, "
             "created_at, approved_at, pricing_status, hold_reason, vendor, po_no, "
             + gross + " AS egp, " + cm + " AS cmon" + bcols + " FROM pr_requests "
-            "WHERE status <> 'draft' AND " + cm + " IN (?,?) ORDER BY id", (month, prev)).fetchall():
+            "WHERE status <> 'draft' AND " + cm + " >= ? AND " + cm + " <= ? ORDER BY id",
+            (lo_m, last)).fetchall():
         x, egp, st = d(r["department"]), float(r["egp"] or 0), r["status"]
         rec = {"id": r["id"], "pr_no": r["pr_no"] or "", "title": r["title"] or "",
                "department": (r["department"] or "").strip(), "status": st,
@@ -325,7 +369,8 @@ def collect(conn, month):
                "egp": egp, "priced": (r["pricing_status"] or "priced") == "priced",
                "committed": st in COMMITTED, "vendor": (r["vendor"] or "").strip(),
                "po_no": (r["po_no"] or "").strip(), "hold": bool(r["hold_reason"]),
-               "stage": None, "lines": 0, "pos": set(), "last": r["cmon"] == prev}
+               "stage": None, "lines": 0, "pos": set(), "last": r["cmon"] == prev,
+               "cmon": r["cmon"], "exc": r["budget_exc"] == "approved" and r["budget_month"] == r["cmon"]}
         if rec["last"]:
             rec["day"] = _day(r["approved_at"] or r["request_date"] or r["created_at"], prev)
             rec["day_created"] = _day(r["request_date"] or r["created_at"], prev)
@@ -335,11 +380,14 @@ def collect(conn, month):
             if rec["committed"]:
                 p["approved"] += 1
                 p["spent"] += egp
-            if r["budget_exc"] == "approved" and r["budget_month"] == prev:
+            if rec["exc"]:
                 p["exceptions"] += 1
             continue
-        rec["day"] = _day(r["approved_at"] or r["request_date"] or r["created_at"], month)
-        rec["day_created"] = _day(r["request_date"] or r["created_at"], month)
+        if rng:                                        # a range is charted by month, not by day
+            rec["day"] = rec["day_created"] = None
+        else:
+            rec["day"] = _day(r["approved_at"] or r["request_date"] or r["created_at"], first)
+            rec["day_created"] = _day(r["request_date"] or r["created_at"], first)
         reqs.append(rec)
         x["requests"] += 1
         if rec["committed"]:
@@ -350,25 +398,28 @@ def collect(conn, month):
             x["waiting"] += 1
         if st == "pending" and rec["priced"]:          # priced, still being signed
             x["reserved"] += egp
-        if r["budget_exc"] == "approved" and r["budget_month"] == month:
+        if rec["exc"]:
             x["exceptions"] += 1
+    deferred = []                                      # (department, month deferred in, count)
     if cols:
         # a request deferred during M is sent to M+1 (deferred_to keeps its last deferral)
         for r in conn.execute("SELECT department, deferred_to, COUNT(*) n FROM pr_requests "
-                              "WHERE deferred_to IN (?,?) GROUP BY department, deferred_to",
-                              (shift(month, 1), month)).fetchall():
+                              "WHERE deferred_to >= ? AND deferred_to <= ? GROUP BY department, deferred_to",
+                              (shift(lo_m, 1), shift(last, 1))).fetchall():
             x = d(r["department"])
-            if r["deferred_to"] == month:
+            mon = shift(r["deferred_to"][:7], -1)
+            if mon == prev:
                 x["prev"]["deferred"] += r["n"]
             else:
                 x["deferred"] += r["n"]
+                deferred.append((x["department"], mon, r["n"]))
 
-    sub = "SELECT id FROM pr_requests WHERE status <> 'draft' AND " + cm + " IN (?,?)"
+    sub = "SELECT id FROM pr_requests WHERE status <> 'draft' AND " + cm + " >= ? AND " + cm + " <= ?"
     by_id = {r["id"]: r for r in reqs + prev_reqs}
     # purchase orders: one row per PO (a request split over suppliers has several);
     # an order placed before that table existed only has pr_requests.po_no
     for r in conn.execute("SELECT pr_id, po_no, vendor FROM pr_purchase_orders WHERE pr_id IN ("
-                          + sub + ")", (month, prev)).fetchall():
+                          + sub + ")", (lo_m, last)).fetchall():
         rec = by_id.get(r["pr_id"])
         if rec is not None and (r["po_no"] or "").strip():
             rec["pos"].add(((r["po_no"] or "").strip(), (r["vendor"] or "").strip()))
@@ -383,8 +434,8 @@ def collect(conn, month):
     for r in conn.execute(
             "SELECT s.pr_id, s.stage FROM pr_steps s JOIN pr_requests r ON r.id = s.pr_id "
             "WHERE s.status = 'pending' AND s.seq = r.current_seq AND s.pr_id IN "
-            "(SELECT id FROM pr_requests WHERE status = 'pending' AND " + cm + " = ?) "
-            "ORDER BY s.pr_id, s.seq, s.id", (month,)).fetchall():
+            "(SELECT id FROM pr_requests WHERE status = 'pending' AND " + cm + " >= ? AND " + cm + " <= ?) "
+            "ORDER BY s.pr_id, s.seq, s.id", (first, last)).fetchall():
         rec = cur.get(r["pr_id"])
         if rec is not None and not rec["stage"]:
             rec["stage"] = r["stage"]
@@ -395,8 +446,8 @@ def collect(conn, month):
     for r in conn.execute(
             "SELECT i.pr_id, i.item, i.description, i.unit, i.qty, i.unit_price, i.net_price, "
             "i.vendor, pi.name AS cat_name FROM pr_items i LEFT JOIN proc_items pi ON pi.id = i.item_id "
-            "WHERE i.pr_id IN (SELECT id FROM pr_requests WHERE status <> 'draft' AND " + cm + " = ?) "
-            "ORDER BY i.pr_id, i.seq, i.id", (month,)).fetchall():
+            "WHERE i.pr_id IN (SELECT id FROM pr_requests WHERE status <> 'draft' AND " + cm + " >= ? AND "
+            + cm + " <= ?) ORDER BY i.pr_id, i.seq, i.id", (first, last)).fetchall():
         lines.setdefault(r["pr_id"], []).append(r)
         if r["pr_id"] in cur:
             cur[r["pr_id"]]["lines"] += 1
@@ -421,11 +472,12 @@ def collect(conn, month):
             s["prs"].add(pid)
             s["pos"].update(p for p, v in rec["pos"] if _key(v or rec["vendor"]) == _key(sup))
 
-    # items received: the GRNs dated in M (accepted quantities; no stock figure),
-    # and the previous month's count for the comparison
-    lo, hi = _utc_bounds(month)
-    plo = _utc_bounds(prev)[0]
+    # items received: the GRNs dated in the period (accepted quantities; no stock
+    # figure), and for one month the previous month's count for the comparison
+    lo, hi = _utc_bounds(first)[0], _utc_bounds(last)[1]
+    plo = _utc_bounds(prev)[0] if prev else lo
     prev_grns = []                                     # (department, Cairo day, lines) of last month
+    grn_rows = []                                      # (department, Cairo month, lines) of the period
     grns = conn.execute(
         "SELECT g.pr_id, g.lines_json, g.created_at, p.department FROM pr_grn g "
         "JOIN pr_requests p ON p.id = g.pr_id WHERE g.created_at >= ? AND g.created_at < ?",
@@ -437,20 +489,21 @@ def collect(conn, month):
             "(SELECT pr_id FROM pr_grn WHERE created_at >= ? AND created_at < ?)", (lo, hi)).fetchall()}
         for g in grns:
             x = d(g["department"])
-            last = g["created_at"] < lo
+            was_prev = g["created_at"] < lo
             try:
                 gl = json.loads(g["lines_json"] or "[]")
             except (TypeError, ValueError):
                 gl = []
             gl = [l for l in (gl if isinstance(gl, list) else [])
                   if isinstance(l, dict) and float(l.get("accepted") or 0) > 0]
-            if last:
+            if was_prev:
                 x["prev"]["receipts"] += 1
                 x["prev"]["received_lines"] += len(gl)
                 prev_grns.append((x["department"], _day(g["created_at"], prev), len(gl)))
                 continue
             x["receipts"] += 1
             x["received_lines"] += len(gl)
+            grn_rows.append((x["department"], local(g["created_at"], 10, clt=False)[:7] if rng else first, len(gl)))
             for l in gl:
                 m = meta.get(l.get("item_id"))
                 name = ((m and (m["cat_name"] or m["item"])) or l.get("item") or "").strip() or "—"
@@ -458,7 +511,8 @@ def collect(conn, month):
                 it = x["received"].setdefault((_key(name), _key(unit)),
                                               {"item": name, "unit": unit, "qty": 0.0})
                 it["qty"] += float(l.get("accepted") or 0)
-    return {"depts": depts, "reqs": reqs, "prev_reqs": prev_reqs, "prev_grns": prev_grns}
+    return {"depts": depts, "reqs": reqs, "prev_reqs": prev_reqs, "prev_grns": prev_grns,
+            "grns": grn_rows, "deferred": deferred}
 
 
 def _state(pct):
@@ -482,16 +536,23 @@ _SUMS = ("requests", "approved", "waiting", "pos", "exceptions", "deferred", "re
 
 
 def report(conn, month, departments=None, money=True, now=None):
-    """The month as one reader may see it. departments None = all; money False drops
-    every amount (keys set to None, money-only sections empty, no list ordered by a
-    hidden value), so no template / sheet / email can show one."""
+    """The period (one month, a 'YYYY' year or 'all') as one reader may see it.
+    departments None = all; money False drops every amount (keys set to None,
+    money-only sections empty, no list ordered by a hidden value), so no template /
+    sheet / email can show one. A range has no comparison with a previous period
+    (every vs* is None) and is charted per month instead of per day."""
     raw = collect(conn, month)
     depts = raw["depts"]
+    rng = is_range(month)
+    today = current(now)
     # the month's clock: a running month is shown to date
-    n, today = ndays(month), current(now)
     is_current = month == today
-    upto = _local(now).day if is_current else n
-    pn = ndays(shift(month, -1))
+    if rng:
+        n = upto = pn = None
+    else:
+        n = ndays(month)
+        upto = _local(now).day if is_current else n
+        pn = ndays(shift(month, -1))
     if is_current and upto < n:
         # compare like with like: day 1..today of last month, not all of it (on the
         # 3rd every figure would read as a fall); POs, exceptions and deferrals carry
@@ -533,8 +594,8 @@ def report(conn, month, departments=None, money=True, now=None):
                "budget": b, "spent": round(x["spent"], 2), "reserved": round(x["reserved"], 2),
                "remaining": None if b is None else round(b - used, 2), "pct": pct, "state": _state(pct),
                "items_egp": round(sum(i["egp"] for i in items), 2),
-               "vs_spent": delta(x["spent"], x["prev"]["spent"], pct=True),
-               "vs_requests": delta(x["requests"], x["prev"]["requests"])}
+               "vs_spent": None if rng else delta(x["spent"], x["prev"]["spent"], pct=True),
+               "vs_requests": None if rng else delta(x["requests"], x["prev"]["requests"])}
         row.update({k: x[k] for k in _SUMS})
         if not money:
             for k in ("budget", "spent", "reserved", "remaining", "pct", "items_egp", "vs_spent"):
@@ -567,6 +628,8 @@ def report(conn, month, departments=None, money=True, now=None):
                       else (None if tot["budget"] is None else (100 if used > 0 else 0)))   # as a row does
         tot["state"] = _state(tot["pct"])
         vs["spent"] = delta(tot["spent"], sum(depts[r["department"]]["prev"]["spent"] for r in rows), pct=True)
+    if rng:
+        vs = dict.fromkeys(vs)                       # no previous period to compare a range with
 
     def cumulative(rs, days, stop):
         per = [0.0] * (days + 1)
@@ -578,16 +641,20 @@ def report(conn, month, departments=None, money=True, now=None):
             run += per[i]
             out.append(round(run, 2) if i <= stop else None)
         return out
-    per_day = [0] * n
-    for r in reqs:
-        if r["day_created"]:
-            per_day[r["day_created"] - 1] += 1
-    trend = {"days": n, "upto": upto, "requests": per_day[:upto] + [None] * (n - upto)}
-    if money:
-        prev_line = cumulative(prev_reqs, pn, pn)
-        if pn > n:                                   # 31 Jan's spend still counts on 28 Feb
-            prev_line = prev_line[:n - 1] + [prev_line[-1]]
-        trend.update(spent=cumulative(reqs, n, upto), prev=prev_line, budget=tot["budget"])
+    by_month = []
+    if rng:
+        trend, by_month = _months(month, reqs, raw, seen, money, today)
+    else:
+        per_day = [0] * n
+        for r in reqs:
+            if r["day_created"]:
+                per_day[r["day_created"] - 1] += 1
+        trend = {"days": n, "upto": upto, "requests": per_day[:upto] + [None] * (n - upto)}
+        if money:
+            prev_line = cumulative(prev_reqs, pn, pn)
+            if pn > n:                                   # 31 Jan's spend still counts on 28 Feb
+                prev_line = prev_line[:n - 1] + [prev_line[-1]]
+            trend.update(spent=cumulative(reqs, n, upto), prev=prev_line, budget=tot["budget"])
 
     # top items across the departments in scope
     agg = {}
@@ -649,7 +716,60 @@ def report(conn, month, departments=None, money=True, now=None):
     return {"month": month, "money": money, "all": departments is None,
             "departments": departments, "rows": rows, "totals": tot, "vs": vs,
             "is_current": is_current, "same_days": same_days, "day": upto, "ndays": n, "trend": trend,
-            "top_items": top, "suppliers": suppliers, "pipeline": pipeline, "requests": requests}
+            "top_items": top, "suppliers": suppliers, "pipeline": pipeline, "requests": requests,
+            "range": rng, "kind": "all" if month == ALL else ("year" if rng else "month"),
+            "by_month": by_month, "span": (trend["months"][0], trend["months"][-1]) if rng else (month, month)}
+
+
+def _months(period, reqs, raw, seen, money, today):
+    """(trend, by_month) of a range from the rows already read: per charge month the
+    requests, approved, spend, POs, exceptions, deferrals, and receipts by GRN month.
+    A year runs January .. this month (or its last month with data); 'all' its first
+    .. last month with data, this month included. by_month is newest first."""
+    first, last, _p = bounds(period)
+    mons = {}
+
+    def mo(k):
+        return mons.setdefault(k, {"month": k, "requests": 0, "approved": 0, "spent": 0.0, "pos": 0,
+                                   "receipts": 0, "exceptions": 0, "deferred": 0})
+    for r in reqs:
+        x = mo(r["cmon"])
+        x["requests"] += 1
+        x["pos"] += len(r["pos"])
+        x["exceptions"] += r["exc"]
+        if r["committed"]:
+            x["approved"] += 1
+            x["spent"] += r["egp"]
+    for dep, mon, _n in raw["grns"]:
+        if dep in seen:
+            mo(mon)["receipts"] += 1
+    for dep, mon, k in raw["deferred"]:
+        if dep in seen:
+            mo(mon)["deferred"] += k
+    have = sorted(k for k in mons if _MONTH.match(k or ""))
+    if period == ALL:
+        lo, hi = (have[0] if have else today), max([today] + have[-1:])
+    else:
+        lo, hi = first, max([min(last, today)] + have[-1:])
+    seq, m = [], lo
+    while m <= hi:
+        seq.append(m)
+        m = shift(m, 1)
+    out, run, before = [], 0.0, None
+    for k in seq:
+        x = dict(mo(k), spent=round(mo(k)["spent"], 2))
+        run += x["spent"]
+        x["cum"] = round(run, 2)
+        x["vs_spent"] = delta(x["spent"], before["spent"], pct=True) if before else None
+        before = x
+        out.append(x)
+    trend = {"months": seq, "requests": [x["requests"] for x in out]}
+    if money:
+        trend.update(spent=[x["spent"] for x in out], cum=[x["cum"] for x in out])
+    else:
+        for x in out:
+            x["spent"] = x["cum"] = x["vs_spent"] = None
+    return trend, out[::-1]
 
 
 def for_user(conn, user, month):
@@ -663,7 +783,8 @@ def stamp(conn, month, departments=None, money=True):
     server secret, and with no sum at all for a quantities-only reader, so it
     cannot be worked back to an amount."""
     cm = charge_month_sql(_budget_cols(conn))
-    where, args = "status <> 'draft' AND " + cm + " = ?", [month]
+    first, last, _p = bounds(month)
+    where, args = "status <> 'draft' AND " + cm + " >= ? AND " + cm + " <= ?", [first, last]
     if departments is not None:
         if not departments:
             return "0"
@@ -673,7 +794,7 @@ def stamp(conn, month, departments=None, money=True):
         "SELECT status, COUNT(*) n, MAX(id) mx, SUM(current_seq) sq, MAX(approved_at) a, "
         "MAX(received_at) rc" + (", SUM(total) t, SUM(COALESCE(budget_released,0)) br" if money else "")
         + " FROM pr_requests WHERE " + where + " GROUP BY status ORDER BY status", tuple(args)).fetchall()
-    lo, hi = _utc_bounds(month)
+    lo, hi = _utc_bounds(first)[0], _utc_bounds(last)[1]
     g = conn.execute("SELECT COUNT(*) n, MAX(g.id) mx FROM pr_grn g JOIN pr_requests p ON p.id = g.pr_id "
                      "WHERE g.created_at >= ? AND g.created_at < ?"
                      + ("" if departments is None else
@@ -687,6 +808,16 @@ def stamp(conn, month, departments=None, money=True):
 def stamp_for_user(conn, user, month):
     sc = scope(conn, user)
     return None if sc is None else stamp(conn, month, *sc)
+
+
+def years(conn, now=None):
+    """Years that have requests (newest first) for the period picker, the running
+    year always in. Not scoped: a year number tells nothing about a department."""
+    cur = current(now)[:4]
+    cm = charge_month_sql(_budget_cols(conn))
+    got = {str(r["y"]) for r in conn.execute(
+        "SELECT DISTINCT substr(" + cm + ",1,4) AS y FROM pr_requests WHERE status <> 'draft'").fetchall()}
+    return sorted({y for y in got if _YEAR.match(y) and y <= cur} | {cur}, reverse=True)
 
 
 # --------------------------------------------------------------------------
@@ -739,26 +870,37 @@ def xlsx(v):
            ("Receipts", t["receipts"], d("receipts")), ("Lines received", t["received_lines"], d("received_lines")),
            ("Exceptions approved", t["exceptions"], d("exceptions")),
            ("Deferred to next month", t["deferred"], d("deferred"))]
+    rng = v.get("range")
     pm = "Previous month, same days" if v["same_days"] else "Previous month"
-    ws = sheet("Summary KPIs", ["Measure", label(v["month"]), pm], kp)
-    ws.append([])
-    ws.append(["Month", v["month"] + (" (to day %d of %d)" % (v["day"], v["ndays"]) if v["is_current"] else " (closed)")])
+    if rng:                                        # a range is not compared with anything
+        ws = sheet("Summary KPIs", ["Measure", label(v["month"])], [k[:2] for k in kp])
+        ws.append([])
+        ws.append(["Period", "%s to %s" % v["span"]])
+    else:
+        ws = sheet("Summary KPIs", ["Measure", label(v["month"]), pm], kp)
+        ws.append([])
+        ws.append(["Month", v["month"] + (" (to day %d of %d)" % (v["day"], v["ndays"]) if v["is_current"] else " (closed)")])
     if m:
         for row in ws.iter_rows(min_row=2, max_row=len(kp) + 1):
             if "EGP" in str(row[0].value):
-                row[1].number_format = row[2].number_format = money_fmt
+                for c in row[1:]:
+                    c.number_format = money_fmt
 
-    mh = ["Budget (EGP)", "Spent (EGP)", "Reserved (EGP)", "Remaining (EGP)", "Used %",
-          pm + " spent (EGP)", "Change vs " + pm.lower() + " %"] if m else []
+    mh = ["Budget (EGP)", "Spent (EGP)", "Reserved (EGP)", "Remaining (EGP)", "Used %"] if m else []
+    if m and not rng:
+        mh += [pm + " spent (EGP)", "Change vs " + pm.lower() + " %"]
     head = ["Department"] + mh + ["Requests", "Approved", "Waiting", "Purchase orders",
                                   "Exceptions approved", "Deferred to next month", "Receipts"]
+
+    def vs_cols(x):
+        return [] if rng or not m else [x["prev"], x["pct"]]
     rows = [[r["department"] or "-"]
-            + ([r["budget"], r["spent"], r["reserved"], r["remaining"], r["pct"],
-                r["vs_spent"]["prev"], r["vs_spent"]["pct"]] if m else [])
+            + ([r["budget"], r["spent"], r["reserved"], r["remaining"], r["pct"]] if m else [])
+            + vs_cols(r["vs_spent"])
             + [r["requests"], r["approved"], r["waiting"], r["pos"], r["exceptions"], r["deferred"], r["receipts"]]
             for r in v["rows"]]
-    rows.append(["Total"] + ([t["budget"], t["spent"], t["reserved"], t["remaining"], t["pct"],
-                              vs["spent"]["prev"], vs["spent"]["pct"]] if m else [])
+    rows.append(["Total"] + ([t["budget"], t["spent"], t["reserved"], t["remaining"], t["pct"]] if m else [])
+                + vs_cols(vs.get("spent"))
                 + [t["requests"], t["approved"], t["waiting"], t["pos"], t["exceptions"], t["deferred"],
                    t["receipts"]])
     ws = sheet("By department", head, rows, egp=("Budget (EGP)", "Spent (EGP)", "Reserved (EGP)",
@@ -767,14 +909,23 @@ def xlsx(v):
         c.font = Font(bold=True)
 
     tr = v["trend"]
-    head = ["Day", "Requests raised"] + (["Spent to date (EGP)", "Last month to date (EGP)", "Budget (EGP)"] if m else [])
-    rows = []
-    for i in range(tr["days"]):
-        r = [i + 1, tr["requests"][i]]
-        if m:
-            r += [tr["spent"][i], tr["prev"][i] if i < len(tr["prev"]) else None, tr["budget"]]
-        rows.append(r)
-    sheet("Daily trend", head, rows, egp=("Spent to date (EGP)", "Last month to date (EGP)", "Budget (EGP)"))
+    if rng:
+        sheet("By month", ["Month", "Requests", "Approved"]
+              + (["Spent (EGP)", "Change vs the month before %"] if m else [])
+              + ["Purchase orders", "Receipts", "Exceptions approved", "Deferred to next month"],
+              [[label(x["month"]), x["requests"], x["approved"]]
+               + ([x["spent"], x["vs_spent"]["pct"] if x["vs_spent"] else None] if m else [])
+               + [x["pos"], x["receipts"], x["exceptions"], x["deferred"]] for x in v["by_month"]],
+              egp=("Spent (EGP)",))
+    else:
+        head = ["Day", "Requests raised"] + (["Spent to date (EGP)", "Last month to date (EGP)", "Budget (EGP)"] if m else [])
+        rows = []
+        for i in range(tr["days"]):
+            r = [i + 1, tr["requests"][i]]
+            if m:
+                r += [tr["spent"][i], tr["prev"][i] if i < len(tr["prev"]) else None, tr["budget"]]
+            rows.append(r)
+        sheet("Daily trend", head, rows, egp=("Spent to date (EGP)", "Last month to date (EGP)", "Budget (EGP)"))
 
     sheet("Top items", ["Item", "Departments", "Quantity", "Unit"] + (["Total (EGP)", "Average unit price (EGP)"] if m else [])
           + ["Requests"],

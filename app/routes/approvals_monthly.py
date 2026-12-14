@@ -49,6 +49,7 @@ def monthly_report():
             return send_file(io.BytesIO(MR.xlsx(v)), mimetype=xlsxgen.MIME, as_attachment=True,
                              download_name=MR.filename(month))
         stamp = MR.stamp_for_user(conn, user, month)
+        years = MR.years(conn)
         show_all = request.args.get("all") == "1"
         _prime_titles(conn, user, v["requests"] if show_all else v["requests"][:MR.REQ_CAP])
         admin = user_can("proc_admin")
@@ -58,15 +59,22 @@ def monthly_report():
         conn.close()
     lang = (user or {}).get("lang_pref") or "en"
     cur = MR.current()
+    if v["kind"] == "month":                    # the arrows step a month, a year, or nothing for 'all'
+        prev, nxt = MR.shift(month, -1), (MR.shift(month, 1) if month < cur else None)
+    elif v["kind"] == "year":
+        prev = str(int(month) - 1) if month > "2000" else None
+        nxt = str(int(month) + 1) if month < cur[:4] else None
+    else:
+        prev = nxt = None
     from app.approvals.item_control import picker_users
     from app.approvals.guide import t
     from app.timefmt import now_local
     return render_template(
         "approvals/monthly_report.html", active="proc_monthly", v=v, page_title=t(lang, "mrep.title"),
-        label=MR.label(month, lang), prev=MR.shift(month, -1),
-        next=MR.shift(month, 1) if month < cur else None, cur=cur,
-        stamp=stamp, plabel=MR.pipe_label, updated=now_local().strftime("%H:%M") + " CLT",
-        show_all=show_all, req_cap=MR.REQ_CAP,
+        label=MR.label(month, lang), mlabel=lambda m: MR.label(m, lang),
+        mlabels=[MR.label(m, lang) for m in v["trend"].get("months", ())], prev=prev, next=nxt, cur=cur,
+        years=years, stamp=stamp, plabel=MR.pipe_label, updated=now_local().strftime("%H:%M") + " CLT",
+        show_all=show_all, req_cap=MR.REQ_CAP, req_visible=MR.REQ_VISIBLE,
         admin=admin, managers=mgrs,
         departments=svc.list_departments() if admin else [],
         users=picker_users() if admin else [],
@@ -77,7 +85,7 @@ def monthly_report():
 @login_required
 @permission_required("proc_view")
 def monthly_report_stamp():
-    """{"stamp": "..."}: a keyed fingerprint of the month in the reader's scope — the
+    """{"stamp": "..."}: a keyed fingerprint of the period (month, year or all) in the reader's scope — the
     page polls it and offers a refresh when it changes. Never an amount."""
     month = MR.month_arg(request.args.get("month"))
     conn = get_db()
@@ -121,6 +129,8 @@ def monthly_report_manager_remove(row_id):
 def monthly_report_send_me():
     """Emails only the clicking admin, in his scope; no claim, no bell."""
     month = MR.month_arg(request.form.get("month"))
+    if MR.is_range(month):                       # the email is one month's report
+        month = MR.current()
     if MR.send_to_user(_u(), month):
         flash("The monthly report was sent to your email.", "success")
     else:
