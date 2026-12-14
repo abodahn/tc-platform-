@@ -550,6 +550,8 @@ def test_i18n():
         used |= set(re.findall(r'data-i18n(?:-ph)?="([^"]+)"', f.read_text(encoding="utf-8")))
     js = (ROOT / "app" / "static" / "js" / "gio-balance.js").read_text(encoding="utf-8")
     used |= set(re.findall(r'tr\("(gio\.balance\.[^"]+)"', js))
+    check("chart labels translate on the Yamazumi page (no dependency on gio-scan.js)",
+          "GioScan" not in js and "tcT" in js)
     py = (ROOT / "app" / "gio" / "balance" / "services.py").read_text(encoding="utf-8") + \
         (ROOT / "app" / "gio" / "balance" / "__init__.py").read_text(encoding="utf-8") + \
         (ROOT / "app" / "gio" / "balance" / "views.py").read_text(encoding="utf-8")

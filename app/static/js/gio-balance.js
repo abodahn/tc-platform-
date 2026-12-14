@@ -7,7 +7,8 @@
     var v = getComputedStyle(document.documentElement).getPropertyValue(name);
     return (v || "").trim() || fallback;
   }
-  function tr(k, en) { return root.GioScan ? root.GioScan.tr(k, en) : en; }
+  /* the Yamazumi page does not load gio-scan.js: translate through the platform directly */
+  function tr(k, en) { var v = root.tcT ? root.tcT(k) : k; return v && v !== k ? v : en; }
   var reduced = root.matchMedia && root.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function yamazumi(canvas, d) {
