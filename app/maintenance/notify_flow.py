@@ -72,6 +72,9 @@ TEXT = {
     T_REOPEN: {"ar": "البلاغ اتفتح تاني", "tr": "Talep yeniden açıldı"},
     "%s (%s) was reopened - please check it again": {
         "ar": "%s (%s) اتفتح تاني - بص عليه تاني لو سمحت", "tr": "%s (%s) yeniden açıldı - lütfen tekrar kontrol edin"},
+    "%s (%s) was reopened: %s - please check it again": {
+        "ar": "%s (%s) اتفتح تاني: %s - بص عليه تاني لو سمحت",
+        "tr": "%s (%s) yeniden açıldı: %s - lütfen tekrar kontrol edin"},
     T_COMMENT: {"ar": "تعليق جديد على بلاغ", "tr": "Talepte yeni yorum"},
     "%s (%s): %s wrote: %s": {"ar": "%s (%s): %s كتب: %s", "tr": "%s (%s): %s yazdı: %s"},
     T_PM: {"ar": "صيانة وقائية مطلوبة", "tr": "Önleyici bakım zamanı geldi"},
@@ -158,7 +161,11 @@ def _stage(conn, ticket_id, old, new, actor, comment=None):
 
     # --- the technician ---
     if new == "reopened":
-        tell(tech, T_REOPEN, "%s (%s) was reopened - please check it again")
+        reason = (comment or "").strip()
+        if reason:
+            tell(tech, T_REOPEN, "%s (%s) was reopened: %s - please check it again", (reason,))
+        else:
+            tell(tech, T_REOPEN, "%s (%s) was reopened - please check it again")
 
 
 def comment_added(conn, ticket_id, author, body):

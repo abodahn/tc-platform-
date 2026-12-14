@@ -1527,18 +1527,15 @@ def reopen_ticket(ticket_id, user, ip=None, reason=None):
         if not _claim(conn, ticket_id, ("resolved", "closed")):
             conn.rollback()
             return False, "wrong_status"
-        ok, msg = set_ticket_status(conn, ticket_id, "reopened", user, ip)
+        reason = (reason or "").strip() or None
+        # notify_flow.stage_changed tells the technician once, with this reason
+        ok, msg = set_ticket_status(conn, ticket_id, "reopened", user, ip, comment=reason)
         t = conn.execute("SELECT machine_id, ticket_no, assigned_to FROM mnt_tickets WHERE id=?",
                          (ticket_id,)).fetchone()
         if ok and t["machine_id"]:
             conn.execute("UPDATE mnt_machines SET status='under_maintenance' WHERE id=?",
                          (t["machine_id"],))
-        reason = (reason or "").strip() or None
         audit(conn, user, "ticket_reopen", "ticket", ticket_id, None, "reopened", comment=reason, ip=ip)
-        if ok:
-            _notify_people(conn, _usernames_for(conn, [t["assigned_to"]]), "Ticket reopened",
-                           "%s was reopened: %s", f"/maintenance/tickets/{ticket_id}",
-                           args=(t["ticket_no"], reason or "-"), actor=user)
         conn.commit()
         _flush_notes(conn)
         return ok, msg

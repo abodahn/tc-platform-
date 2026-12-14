@@ -232,7 +232,13 @@ with app.app_context():
     cm = client(mgr)
     r = cm.post("/maintenance/tickets/%d/move" % t7, json={"target": "under_review"},
                 headers={"X-CSRF-Token": cm.tok})
-    ck("kanban move answered", r.status_code == 200 and r.get_json()["ok"], r.status_code)
+    # the board only makes data-free moves (lane B): submitted -> under_review is refused, card rolls back
+    ck("kanban illegal move answered and refused", r.status_code == 200 and not r.get_json()["ok"], r.status_code)
+    move(t7, "assigned")
+    r = cm.post("/maintenance/tickets/%d/move" % t7, json={"target": "diagnosis"},
+                headers={"X-CSRF-Token": cm.tok})
+    ck("kanban legal move (assigned -> diagnosis) answered", r.status_code == 200 and r.get_json()["ok"],
+       r.status_code)
     ck("kanban submitted -> under review: managers NOT rung again (they got 'new ticket')",
        n(fm, translate(nf.T_NEED, "tr")) == k)
     from app.maintenance import machine_events as mev
