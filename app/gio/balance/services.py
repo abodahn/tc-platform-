@@ -24,7 +24,6 @@ from app.gio import core
 GAP_MAX_MIN = 20.0           # longer than this between two scans of one operator = a break
 MIN_DEV_PCS = 10             # SMV deviation needs at least this many pieces today
 TRAIN_EFF = 0.5              # assumed efficiency of an operator with no skill on an operation
-SKILLED_LEVEL = 2            # ppl_skills level 1 is a trainee
 MAX_OPS_PER_OPERATOR = 2     # an operator splits across at most two light operations
 SPLIT_STEPS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
 PART_STEPS = (0.2, 0.3, 0.5)
@@ -148,13 +147,16 @@ def skill_rows(conn, employee_ids):
 
 
 def capability(sk):
-    """(efficiency fraction, level, training?) of one operator on one operation."""
+    """(efficiency fraction, level, training?) of one operator on one operation.
+    'training' = no skill record at all. A level-1 record (the ppl_skills default) is a
+    real skill: its efficiency already makes it slower, and flagging it as training
+    left such operators idle and labelled "no skill record"."""
     if not sk:
         return TRAIN_EFF, 0, True
     lvl = core.as_int(sk.get("level"), 0, 9, 0)
     pct = core.as_float(sk.get("efficiency_pct"), 0, 1000)
     e = pct / 100.0 if pct else (lvl * 0.2 if lvl else TRAIN_EFF)
-    return min(max(e, 0.2), 1.5), lvl, lvl < SKILLED_LEVEL
+    return min(max(e, 0.2), 1.5), lvl, False
 
 
 def _op_key(op):

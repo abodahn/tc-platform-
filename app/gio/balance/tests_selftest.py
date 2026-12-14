@@ -103,7 +103,15 @@ def test_pure():
     check("allocate: empty ops / no operators", e1["output_per_hour"] == 0 and e2["unmanned"] == 3
           and e2["output_per_hour"] == 0, (e1["output_per_hour"], e2["unmanned"]))
     check("capability: no skill = training at 50%", s.capability(None) == (s.TRAIN_EFF, 0, True))
-    check("capability: level 1 is a trainee", s.capability({"level": 1, "efficiency_pct": 70})[2] is True)
+    check("capability: a level-1 record is a skill, not 'no skill record'",
+          s.capability({"level": 1, "efficiency_pct": 70}) == (0.7, 1, False))
+    # level 1 is the ppl_skills default: a spare level-1 operator must still help the heavy op
+    ops5 = [{"id": 51, "seq": 1, "name": "Heavy", "smv": 2.0, "skill_op": "sew"},
+            {"id": 52, "seq": 2, "name": "Light", "smv": 0.5, "skill_op": "sew"}]
+    p5 = s.allocate(ops5, [{"employee_id": e} for e in (1, 2, 3)],
+                    [{"employee_id": e, "operation": "sew", "level": 1, "efficiency_pct": 90} for e in (1, 2, 3)])
+    check("allocate: level-1 operators used, not idle, not flagged training",
+          not p5["idle"] and p5["training"] == 0 and len(p5["assign"][51]) >= 2, (p5["assign"], p5["idle"]))
 
     # cycle times
     t0 = datetime(2026, 1, 5, 8, 0, 0)
