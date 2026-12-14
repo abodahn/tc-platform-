@@ -468,6 +468,11 @@ def apply_allocation(conn, line_id, user, order_id=None):
     st = _stations(conn, lid)
     try:
         conn.execute("DELETE FROM gio_assignments WHERE work_date=? AND line_id=?", (wd, lid))
+        # an operator moved here from another line still has today's placement there; the
+        # unique (work_date, op_id, employee_id) index made the whole apply fail when both
+        # lines run the same order. One person sits on one line: the stale row goes.
+        emp = sorted({w["employee_id"] for _, w in rows})
+        conn.execute(f"DELETE FROM gio_assignments WHERE work_date=? AND employee_id IN ({_in(emp)})", [wd] + emp)
         for op_id, w in rows:
             conn.execute("INSERT INTO gio_assignments (work_date, line_id, order_id, op_id, employee_id, station, "
                          "share_pct, source, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",

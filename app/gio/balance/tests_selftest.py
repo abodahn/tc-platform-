@@ -336,11 +336,22 @@ def test_services(app):
     rows = conn.execute("SELECT * FROM gio_assignments WHERE work_date=? AND line_id=?",
                         (core.work_date(), lid)).fetchall()
     check("apply allocation", ok and rows and all(r["source"] == "ai" for r in rows), key)
+    lid_b = conn.execute("INSERT INTO production_lines (name, area, status, operators, updated_at) VALUES (?,?,?,?,?)",
+                         ("BT Line 10", "Sewing", "running", 1, core.now_utc())).lastrowid
+    moved = dict(rows[0])
+    conn.execute("DELETE FROM gio_assignments WHERE id=?", (moved["id"],))
+    conn.execute("INSERT INTO gio_assignments (work_date, line_id, order_id, op_id, employee_id, share_pct, source, "
+                 "created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                 (moved["work_date"], lid_b, moved["order_id"], moved["op_id"], moved["employee_id"], 100, "manual",
+                  "t", core.now_utc()))
+    conn.commit()
     ok2, _ = s.apply_allocation(conn, lid, user)
     conn.commit()
     rows2 = conn.execute("SELECT COUNT(*) AS c FROM gio_assignments WHERE work_date=? AND line_id=?",
                          (core.work_date(), lid)).fetchone()["c"]
     check("re-apply replaces, never duplicates", ok2 and rows2 == len(rows), (rows2, len(rows)))
+    check("apply: operator's stale same-op row on another line no longer blocks the apply",
+          ok2 and not conn.execute("SELECT 1 FROM gio_assignments WHERE line_id=?", (lid_b,)).fetchone())
     check("apply logged", s.last_log(conn, "allocate", line_id=lid) is not None)
     a = s.allocation(conn, lid)
     check("allocation: current = applied", a["current"] and a["current"]["output_per_hour"] ==
