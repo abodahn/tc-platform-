@@ -57,10 +57,10 @@ def my_work(conn, user):
     out = []
     wd = core.work_date()
     planner = _can(user, "gio_plan")
-    placed = {r["line_id"] for r in conn.execute("SELECT DISTINCT line_id FROM gio_assignments WHERE work_date=?",
-                                                 (wd,)).fetchall()}
+    placed = {r["line_id"] for r in conn.execute("SELECT DISTINCT line_id FROM gio_assignments WHERE work_date=? "
+                                                 "AND COALESCE(share_pct,100) > 0", (wd,)).fetchall()}
     for l in svc.live(conn, ids)["lines"]:
-        if l["alert"]:
+        if l["alert"] and l["scans"]:   # same gate as the bell: carried WIP matters once the line works today
             b = l["bottleneck"]
             out.append({"title": "Bottleneck on %s" % l["name"], "title_i18n": "gio.balance.mw.bottleneck",
                         "sub": "%s pcs waiting before %s" % (b["wip"], b["name"]),

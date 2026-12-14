@@ -867,19 +867,7 @@ def _live_lines(conn, lns, wd):
     # WIP is cumulative for the line + order (pieces that left op N-1 yesterday still wait
     # at op N today): forward = good at N-1, consumed at N = good + reject (rework is the
     # same piece sent back, still waiting). "done" / rate stay today's.
-    cum = {}
-    pairs = {(lid, o) for lid, o in oid_of.items() if o}
-    if pairs:
-        lids = sorted({p[0] for p in pairs})
-        out_in = ",".join("'%s'" % x for x in OUTPUT_RESULTS)
-        proc_in = ",".join("'%s'" % x for x in PROCESSED_RESULTS)
-        for r in conn.execute(
-                f"SELECT line_id, order_id, op_id, SUM(CASE WHEN result IN ({out_in}) THEN qty ELSE 0 END) AS fwd, "
-                f"SUM(CASE WHEN result IN ({proc_in}) THEN qty ELSE 0 END) AS used FROM gio_scans "
-                f"WHERE voided=0 AND line_id IN ({_in(lids)}) AND order_id IN ({_in(oids)}) "
-                "GROUP BY line_id, order_id, op_id", lids + oids).fetchall():
-            if (r["line_id"], r["order_id"]) in pairs:
-                cum[(r["line_id"], r["order_id"], r["op_id"])] = (int(r["fwd"] or 0), int(r["used"] or 0))
+    cum = core.op_wip(conn, [(lid, o) for lid, o in oid_of.items() if o], wd)   # one WIP rule (core)
     out = []
     for ln in lns:
         oid = oid_of[ln["id"]]

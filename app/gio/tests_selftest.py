@@ -58,6 +58,12 @@ def main():
         check("as_int guards", core.as_int("12") == 12 and core.as_int("x") is None and core.as_int(-1) is None
               and core.as_int("1e9") is None)
         check("as_float rejects nan/inf", core.as_float("nan") is None and core.as_float("inf") is None)
+        # one WIP rule: in front of op N = good out of N-1 minus (good + reject) at N, never negative
+        ops3 = [{"id": 1}, {"id": 2}, {"id": 3}]
+        w = core.wip_before(ops3, {1: (100, 100), 2: (60, 70), 3: (80, 80)})
+        check("wip_before: first op None, rejects consumed, clipped at 0",
+              w == {1: None, 2: 30, 3: 0}, w)
+        check("op_wip: no pairs -> {}", core.op_wip(conn, []) == {})
         # hour slot
         from datetime import datetime
         check("hour_slot 09:30 -> 09:00-10:00", core.hour_slot(datetime(2026, 1, 1, 9, 30)) == "09:00-10:00")

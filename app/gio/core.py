@@ -254,6 +254,52 @@ def output_seq(conn, line_id, ops):
     return want if want in seqs else max(seqs)
 
 
+def op_wip(conn, pairs, wd=None):
+    """THE work-in-progress rule (balance live, floor, assistant all use it).
+    pairs: iterable of (line_id, order_id). Returns {(line_id, order_id, op_id): (fwd, used)}
+    where fwd = good pieces that left the op and used = good + reject consumed at the op,
+    over the last wip_window_days local days (rework is the same piece, never counted).
+    WIP in front of op N = max(fwd(N-1) - used(N), 0).
+    shortcut: a fixed day window, so pieces missed by a scan age out instead of showing as
+    WIP forever; a style running longer than the window under-counts old WIP -> raise the setting."""
+    from datetime import date, timedelta
+    from app.gio.constants import OUTPUT_RESULTS, PROCESSED_RESULTS
+    pairs = {(as_id(l), as_id(o)) for l, o in (pairs or []) if as_id(l) and as_id(o)}
+    if not pairs:
+        return {}
+    wd = wd or work_date()
+    days = as_int(setting(conn, "wip_window_days", 7), lo=1, hi=366, default=7)
+    since = (date.fromisoformat(str(wd)[:10]) - timedelta(days=days - 1)).isoformat()
+    lids = sorted({p[0] for p in pairs})
+    oids = sorted({p[1] for p in pairs})
+    out_in = ",".join("'%s'" % x for x in OUTPUT_RESULTS)
+    proc_in = ",".join("'%s'" % x for x in PROCESSED_RESULTS)
+    res = {}
+    try:
+        for r in conn.execute(
+                f"SELECT line_id, order_id, op_id, SUM(CASE WHEN result IN ({out_in}) THEN qty ELSE 0 END) AS fwd, "
+                f"SUM(CASE WHEN result IN ({proc_in}) THEN qty ELSE 0 END) AS used FROM gio_scans "
+                f"WHERE voided=0 AND work_date>=? AND work_date<=? "
+                f"AND line_id IN ({','.join('?' * len(lids))}) AND order_id IN ({','.join('?' * len(oids))}) "
+                "GROUP BY line_id, order_id, op_id", [since, wd] + lids + oids).fetchall():
+            if (r["line_id"], r["order_id"]) in pairs:
+                res[(r["line_id"], r["order_id"], r["op_id"])] = (int(r["fwd"] or 0), int(r["used"] or 0))
+    except Exception:
+        conn.rollback()
+        return {}
+    return res
+
+
+def wip_before(ops, cum):
+    """ops in seq order + op_wip result for one line/order -> {op_id: wip in front of it} (first op: None)."""
+    out, prev = {}, None
+    for o in ops:
+        fwd, used = cum.get(o["id"], (0, 0))
+        out[o["id"]] = max(prev - used, 0) if prev is not None else None
+        prev = fwd
+    return out
+
+
 # ------------------------------------------------------------------ the bulletin
 def bulletin(conn, order_id):
     """The order's operation bulletin (planning.pln_ops), in sequence."""
