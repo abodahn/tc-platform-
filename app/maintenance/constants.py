@@ -43,7 +43,9 @@ TICKET_BOARD = [
     ("m.col_spare", "Spare & Approval",
      ["spare_required", "waiting_stock", "waiting_approval", "approved_issue"]),
     ("m.col_repair", "Repair / Testing", ["parts_issued", "repair", "testing"]),
-    ("m.col_done", "Resolved / Closed", ["resolved", "closed", "rejected", "cancelled"]),
+    # 'resolved' has its own column so the manager sees what waits for his Close.
+    ("mt2b.col_ready", "Ready to close", ["resolved"]),
+    ("mt2b.col_closed", "Closed", ["closed", "rejected", "cancelled"]),
 ]
 
 PRIORITIES = ["critical", "high", "medium", "low"]

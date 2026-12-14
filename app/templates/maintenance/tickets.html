@@ -12,25 +12,91 @@
   {% endif %}
 </div>
 
-{# Filters #}
-<form class="panel m-filters-form" style="margin-bottom:16px" method="get">
+{# Filters: open tickets by default; chips are the everyday queues. #}
+{% set sel = "height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 12px;max-width:100%" %}
+<form class="panel m-filters-form" style="margin-bottom:12px" method="get">
+  {% if f %}<input type="hidden" name="f" value="{{ f }}">{% endif %}
+  {% if view %}<input type="hidden" name="view" value="{{ view }}">{% endif %}
   <div class="panel-pad flex gap wrap center m-filters">
-    <select name="status" onchange="this.form.submit()" style="height:40px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 12px">
-      <option value="" data-i18n="m.all_statuses">All statuses</option>
-      {% for s in C.TICKET_STATUSES %}<option value="{{ s }}" data-i18n="mx.{{ s }}" {{ 'selected' if status==s }}>{{ s|mtext }}</option>{% endfor %}
+    <input type="search" name="q" value="{{ keep.q or '' }}" placeholder="Ticket, machine or problem" data-i18n-ph="mt2b.search_ph"
+           title="Search" data-i18n-title="mt2b.search" style="{{ sel }};flex:2 1 200px;min-width:0">
+    <select name="status" onchange="this.form.submit()" style="{{ sel }}" title="Status" data-i18n-title="m.status">
+      <option value="" data-i18n="mt2b.all_open">All open</option>
+      <option value="parts" data-i18n="mt2b.f_parts" {{ 'selected' if status=='parts' }}>Waiting parts</option>
+      {% for s in C.TICKET_STATUSES if s != 'draft' %}<option value="{{ s }}" data-i18n="mx.{{ s }}" {{ 'selected' if status==s }}>{{ s|mtext }}</option>{% endfor %}
     </select>
-    <select name="priority" onchange="this.form.submit()" style="height:40px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 12px">
+    <select name="priority" onchange="this.form.submit()" style="{{ sel }}" title="Priority" data-i18n-title="m.priority">
       <option value="" data-i18n="m.all_priorities">All priorities</option>
       {% for p in C.PRIORITIES %}<option value="{{ p }}" data-i18n="mx.{{ p }}" {{ 'selected' if priority==p }}>{{ p|mtext }}</option>{% endfor %}
     </select>
-    <span class="tag"><span data-count-plain>{{ tickets|length }}</span> <span data-i18n="nav.maint_tickets">tickets</span></span>
+    <select name="tech" onchange="this.form.submit()" style="{{ sel }}" title="Technician" data-i18n-title="mt2b.technician">
+      <option value="" data-i18n="mt2b.all_techs">All technicians</option>
+      {% for tc in techs %}<option value="{{ tc.name }}" {{ 'selected' if keep.tech==tc.name }}>{{ tc.name }}</option>{% endfor %}
+    </select>
+    {% if lines %}
+    <select name="line" onchange="this.form.submit()" style="{{ sel }}" title="Line" data-i18n-title="mt2b.line">
+      <option value="" data-i18n="mt2b.all_lines">All lines</option>
+      {% for ln in lines %}<option value="{{ ln }}" {{ 'selected' if keep.line==ln }}>{{ ln }}</option>{% endfor %}
+    </select>
+    {% endif %}
+    <label class="m-check" style="min-height:44px;display:flex;align-items:center;gap:8px">
+      <input type="checkbox" name="closed" value="1" onchange="this.form.submit()" {{ 'checked' if keep.closed }}>
+      <span data-i18n="mt2b.show_closed">Show closed too</span></label>
+    <button class="btn btn-ghost" style="min-height:44px" type="submit"><span data-i18n="mt2b.search">Search</span></button>
     <div class="spacer"></div>
-    <a data-file-download class="btn btn-ghost btn-sm" href="{{ url_for('maintenance.report_export', key='tickets') }}"><svg class="ico"><use href="#i-report"></use></svg><span data-i18n="m.export">Export CSV</span></a>
+    <a data-file-download class="btn btn-ghost btn-sm" style="min-height:44px" href="{{ url_for('maintenance.report_export', key='tickets') }}"><svg class="ico"><use href="#i-report"></use></svg><span data-i18n="m.export">Export CSV</span></a>
   </div>
 </form>
 
+{# Queues: one tap each. #}
+{% set chips = [('', 'mt2b.all_open', 'All open'), ('mine', 'mt2b.f_mine', 'Mine'),
+                ('none', 'mt2b.f_none', 'Unassigned'), ('reported', 'mt2b.f_reported', 'Reported by me'),
+                ('close', 'mt2b.f_close', 'Waiting to close'), ('parts', 'mt2b.f_parts', 'Waiting parts'),
+                ('overdue', 'mt2b.f_overdue', 'Overdue')] %}
+<nav class="flex gap wrap" style="margin-bottom:12px" title="Queues" data-i18n-title="mt2b.queues">
+  {% for val, key, label in chips %}
+  {# status 'open' is the same list as no status; a chip keeps the other filters but replaces the status #}
+  {% set on = f==val and status in ('', 'open') %}
+  <a class="btn btn-sm {{ 'btn-primary' if on else 'btn-ghost' }}" style="min-height:44px"
+     {% if on %}aria-current="page"{% endif %}
+     href="{{ url_for('maintenance.tickets', **dict(keep, f=val or None, status=None)) }}"><span data-i18n="{{ key }}">{{ label }}</span></a>
+  {% endfor %}
+</nav>
+
+<div class="flex gap wrap center" style="margin-bottom:12px">
+  <span class="tag"><span data-count-plain>{{ total }}</span> <span data-i18n="nav.maint_tickets">tickets</span></span>
+  <div class="spacer"></div>
+  <a class="btn btn-sm {{ 'btn-ghost' if view=='list' else 'btn-primary' }}" style="min-height:44px"
+     href="{{ url_for('maintenance.tickets', **dict(keep, view=None)) }}"><span data-i18n="mt2b.view_board">Board</span></a>
+  <a class="btn btn-sm {{ 'btn-primary' if view=='list' else 'btn-ghost' }}" style="min-height:44px"
+     href="{{ url_for('maintenance.tickets', **dict(keep, view='list')) }}"><span data-i18n="mt2b.view_list">List</span></a>
+</div>
+
+{% macro sla(t) -%}
+  {%- if t.overdue %}<span class="badge b-critical" data-i18n="mt2b.overdue">Overdue</span>
+  {%- elif t.resolution_due and t.status not in ('closed','cancelled','rejected','resolved','testing') %}<span class="muted" style="font-size:12px"><span data-i18n="mt2b.due">Due</span> {{ t.resolution_due|lt }}</span>{% endif -%}
+{%- endmacro %}
+{% macro agev(t) -%}
+  {%- if t.age %}<span class="muted" style="font-size:12px" title="{{ t.created_at|lt }}">{{ t.age[0] }}<span data-i18n="mt2b.u_{{ t.age[1] }}">{{ t.age[1] }}</span></span>{% endif -%}
+{%- endmacro %}
+
 {# Kanban board grouped into logical columns (C.TICKET_BOARD: the move endpoint
    renders from the same list, so columns and transitions can't drift apart). #}
+{% if view == 'list' %}
+<div class="panel"><div class="tbl-wrap"><table class="tbl">
+  <thead><tr><th>#</th><th data-i18n="m.machine">Machine</th><th data-i18n="mt2b.line">Line</th>
+    <th data-i18n="m.status">Status</th><th data-i18n="m.priority">Priority</th><th data-i18n="m.assigned_to">Assigned</th>
+    <th data-i18n="mt2b.age">Age</th><th data-i18n="mt2b.sla">SLA</th></tr></thead>
+  <tbody>{% for t in tickets %}
+    <tr><td><a href="{{ url_for('maintenance.ticket_detail', tid=t.id) }}"><b>{{ t.ticket_no }}</b></a></td>
+      <td>{{ t.machine_code or '—' }}</td><td>{{ t.line_no or '—' }}</td>
+      <td><span class="badge {{ mbadge(t.status) }}">{{ t.status|mhuman }}</span></td>
+      <td><span class="badge {{ mbadge(t.priority) }}">{{ t.priority|mhuman }}</span></td>
+      <td>{% if t.assigned_to %}{{ t.assigned_to }}{% else %}<span class="badge b-warning" data-i18n="mt2b.f_none">Unassigned</span>{% endif %}</td>
+      <td>{{ agev(t) }}</td><td>{{ sla(t) }}</td></tr>
+  {% else %}<tr><td colspan="8" class="empty muted" data-i18n="m.no_records">No records</td></tr>{% endfor %}</tbody>
+</table></div></div>
+{% else %}
 {% set groups = C.TICKET_BOARD %}
 {% set can_move = mcan('maint_manage') %}
 {% if can_move %}
@@ -57,6 +123,7 @@
           <span class="badge {{ mbadge(t.status) }}" data-mk-status>{{ t.status|mhuman }}</span>
           <span class="muted mk-who">{{ t.assigned_to or '—' }}</span>
         </div>
+        <div class="flex between center wrap" style="margin-top:6px;gap:6px">{{ sla(t) }}{{ agev(t) }}</div>
       </a>
       {% endfor %}
       <div class="empty muted mk-empty" style="padding:18px" data-i18n="m.no_records" {{ 'hidden' if col }}>No records</div>
@@ -65,9 +132,18 @@
   {% endfor %}
 </div>
 <div class="mk-live" role="status" aria-live="polite" id="mkLive"></div>
+{% endif %}
+
+{% if pages > 1 %}
+<nav class="flex gap center wrap mt-6" title="Pages" data-i18n-title="mt2b.pages">
+  {% if page > 1 %}<a class="btn btn-ghost" style="min-height:44px" href="{{ url_for('maintenance.tickets', **dict(keep, page=page-1)) }}"><span data-i18n="mt2b.prev">Previous</span></a>{% endif %}
+  <span class="tag">{{ page }} / {{ pages }}</span>
+  {% if page < pages %}<a class="btn btn-ghost" style="min-height:44px" href="{{ url_for('maintenance.tickets', **dict(keep, page=page+1)) }}"><span data-i18n="mt2b.next">Next</span></a>{% endif %}
+</nav>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}
 {# separate block scope -- re-check the permission rather than reusing can_move #}
-{% if mcan('maint_manage') %}<script src="{{ url_for('static', filename='js/tc-kanban.js') }}"></script>{% endif %}
+{% if mcan('maint_manage') and view != 'list' %}<script src="{{ url_for('static', filename='js/tc-kanban.js') }}"></script>{% endif %}
 {% endblock %}
