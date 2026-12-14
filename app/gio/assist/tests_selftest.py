@@ -180,6 +180,29 @@ def main():
         check("line_status: today's output/target/efficiency/order",
               d["today"] and l97.get("actual") == 25 and l97.get("target") == 30
               and l97.get("efficiency") == 50.0 and l97.get("order_no") == "SO-9701", l97)
+        wd0 = core.work_date()
+        ids = [x["id"] for x in core.lines(conn, active_only=False)]
+        ro = svc.running_orders(conn, ids, wd0)
+        check("running_orders (batched) == core.running_order for every line",
+              all(ro.get(i) == core.running_order(conn, i, wd0) for i in ids), ro)
+
+        class Counting:
+            def __init__(self, c):
+                self.c, self.n = c, 0
+
+            def execute(self, *a):
+                self.n += 1
+                return self.c.execute(*a)
+
+            def __getattr__(self, k):
+                return getattr(self.c, k)
+        cc = Counting(conn)
+        svc.bottlenecks(cc)
+        nb = cc.n
+        cc.n = 0
+        svc.line_status(cc)
+        check("no per-line query loop: bottlenecks <= 8 and line_status <= 8 queries (%d lines)" % len(ids),
+              nb <= 8 and cc.n <= 8, (nb, cc.n))
         b = svc.bottlenecks(conn)
         mine = [r for r in b["rows"] if r["line_id"] == S["line_id"]]
         check("bottlenecks: live WIP 56 in front of op B (rework went through it)", mine
@@ -188,6 +211,17 @@ def main():
         check("quality (lots fallback): DHU from today's lots, line rejects", q["basis"] == "lots"
               and q["units"] >= 200 and any(r["line_id"] == S["line_id"] and r["defects"] == 6 for r in q["lines"]), q)
         check("quality: top defect named", any(t[0] == "Assist skip stitch" for t in q["top"]), q["top"])
+        # the quality lane's piece tally, faked only inside this temp DB: a line with no checked pieces
+        # has NO DHU / RFT (was reported as DHU 0.00, RFT 0%)
+        conn.execute("CREATE TABLE gio_qc_pieces (id INTEGER PRIMARY KEY AUTOINCREMENT, line_id INTEGER, "
+                     "work_date TEXT, employee_id INTEGER, qty INTEGER, result TEXT, defect_code TEXT, voided INTEGER)")
+        conn.execute("INSERT INTO gio_qc_pieces (line_id, work_date, qty, result, voided) VALUES (?,?,?,?,0)",
+                     (S["line_id"] + 1000, wd0, 10, "good"))
+        q0 = svc.quality(conn, S["line_id"])
+        check("quality (pieces): a line with nothing checked has no DHU/RFT, not 0", q0["basis"] == "pieces"
+              and q0["units"] == 0 and q0["dhu"] is None and q0["rft"] is None, q0)
+        conn.execute("DROP TABLE gio_qc_pieces")
+        conn.commit()
         md = svc.machines_down(conn)
         check("machines_down: stopped test machine with open ticket + minutes",
               any(m["code"] == "AST-97" and m["ticket_no"] == "MNT-T97-4" and m["down_min"] is not None for m in md))
@@ -239,6 +273,18 @@ def main():
             r = gt.run("line_status", {"line": "line 555"}, sup)
             check("unknown line: filter problem for the model", not r["ok"]
                   and r["model"]["filter_problem"]["filter"] == "line")
+            r = gt.run("quality_today", {"line": "97"}, sup)
+            check("quality for ONE line: that line's rejects, not the factory DHU as if it were the line's",
+                  r["ok"] and r["ui"]["say"][0] == "gio.assist.say.quality_line"
+                  and r["ui"]["say"][1]["line"] == "Assist Test Line 97" and r["ui"]["say"][1]["defects"] == "6",
+                  r["ui"].get("say"))
+            real_md = svc.machines_down
+            svc.machines_down = lambda _c: [{"code": "X-1", "name": "", "line_name": "L", "status": "stopped",
+                                             "ticket_no": None, "down_min": None}]
+            r = gt.run("machines_down", {}, sup)
+            svc.machines_down = real_md
+            check("machine down with no open ticket: minutes '—', not '0 min'", r["ok"]
+                  and r["ui"]["say"][1]["min"] == "—", r["ui"].get("say"))
             r = gt.run("operator_summary", {}, sup)
             check("operator without code: refused (missing)", not r["ok"]
                   and r["model"]["filter_problem"]["missing"] == "code")
@@ -293,6 +339,17 @@ def main():
             check("unknown line: says so and lists the lines", "555" in a["text"] and "Assist Test Line 97" in a["text"])
             a = svc.ask(conn, "operator NOPE-999 today", boss)
             check("unknown operator: says so", "NOPE-999" in a["text"] and a["table"] is None, a["text"])
+            a = svc.ask(conn, "الخط 555 النهارده", boss)
+            check("Arabic unknown line quotes the number, not an English 'line 555'",
+                  '"555"' in a["text"] and "line 555" not in a["text"], a["text"])
+            a = svc.ask(conn, "order progress?", boss)
+            check("'order' with no number asks which order (not the generic help)",
+                  a.get("intent") == "order_progress" and a["text"] == I18N["gio.assist.say.missing_order_no"][0], a)
+            a = svc.ask(conn, "operator?", boss)
+            check("'operator' with no code asks for the code",
+                  a.get("intent") == "operator_summary" and a["text"] == I18N["gio.assist.say.missing_code"][0], a)
+            a = svc.ask(conn, "running order of line 97", boss)
+            check("'running order of line 97' still answers the line", a.get("intent") == "line_status", a)
             a = svc.ask(conn, "hello there", boss)
             check("no intent: help text, matched False", a["matched"] is False and "line 3" in a["text"])
             a = svc.ask(conn, "Which machines are down?", req)
@@ -384,6 +441,22 @@ def main():
     r = c.get("/gio/assist/ask?q=" + "line 97 today")
     check("ask ?q= answers server-side (no JS)", r.status_code == 200 and b"Assist Test Line 97" in r.data
           and b"MES hourly board" in r.data)
+    config.Config.OPENROUTER_API_KEY = "test-key"
+    del CALLS[:]
+    r = c.get("/gio/assist/ask?q=" + "line 97 today")
+    check("ask ?q= (a reload) never buys a model call, still answers offline", r.status_code == 200
+          and not CALLS and b"Assist Test Line 97" in r.data, len(CALLS))
+    config.Config.OPENROUTER_API_KEY = ""
+    from app.gio.assist import services as _svc
+    real_ask = _svc.ask
+
+    def boom(*_a, **_k):
+        raise RuntimeError("db gone")
+    _svc.ask = boom
+    r = c.get("/gio/assist/ask?q=line+97")
+    _svc.ask = real_ask
+    check("ask ?q= failure -> 200 with an error line, never a 500", r.status_code == 200
+          and b"gio.assist.err.failed" in r.data, r.status_code)
     r = c.get("/gio/assist/ask?q=" + "%3Cscript%3Ealert(1)%3C%2Fscript%3E")
     check("question is escaped in the page", r.status_code == 200 and b"<script>alert(1)" not in r.data)
     r = c.post("/gio/assist/ask.json", headers=H, json={"q": "Which machines are down?", "lang": "ar"})
@@ -445,6 +518,8 @@ def main():
     check("keys prefixed + placeholders identical in 3 languages", not bad, bad)
     js = (REPO / "app/static/js/gio-assist.js").read_text(encoding="utf-8")
     check("JS writes server text with textContent only", "innerHTML" not in js)
+    check("JS answer links: same-site paths only ('//host' refused)", r"/^\/(?![\/\\])/" in js
+          and 'charAt(0) !== "/"' not in js)
 
     failed = [nm for nm, ok in OK if not ok]
     print("\n%d checks, %d failed" % (len(OK), len(failed)))

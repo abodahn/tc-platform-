@@ -48,7 +48,7 @@
     node.querySelector(d.mode === "ai" ? ".ga-mode-ai" : ".ga-mode-off").hidden = false;
     var links = node.querySelector(".ga-links");
     (d.links || []).forEach(function (l) {
-      if (!l.url || l.url.charAt(0) !== "/") return;      // same-site links only
+      if (!/^\/(?![\/\\])/.test(l.url || "")) return;    // same-site paths only ("//host" is another site)
       var a = document.createElement("a");
       a.className = "btn btn-ghost btn-sm ga-link"; a.href = l.url; a.textContent = l.label;
       links.appendChild(a);

@@ -144,16 +144,64 @@ def resolve_line(conn, raw):
 
 
 # ================================================================ 1. data
+def running_orders(conn, line_ids, wd):
+    """core.running_order for many lines in 3 queries, not 3 per line (a far DB
+    makes a per-line loop seconds long). Same rule, same order: today's last scan,
+    else the line's last MES hour with an order, else the latest planning allocation."""
+    ids = sorted({i for i in line_ids if i})
+    out = {}
+    if not ids:
+        return out
+
+    def ph(xs):
+        return ",".join("?" * len(xs))
+    for r in _safe(conn, "SELECT line_id, order_id FROM gio_scans WHERE id IN (SELECT MAX(id) FROM gio_scans "
+                         "WHERE work_date=? AND order_id IS NOT NULL AND voided=0 AND line_id IN (%s) "
+                         "GROUP BY line_id)" % ph(ids), [wd] + ids):
+        out[r["line_id"]] = r["order_id"]
+    rest = [i for i in ids if not out.get(i)]
+    if rest:
+        last = {}
+        for r in _safe(conn, "SELECT h.line_id, h.order_id, h.work_date, h.hour_slot FROM mes_hourly h "
+                             "WHERE h.order_id IS NOT NULL AND h.line_id IN (%s) AND h.work_date=(SELECT "
+                             "MAX(h2.work_date) FROM mes_hourly h2 WHERE h2.line_id=h.line_id AND "
+                             "h2.order_id IS NOT NULL)" % ph(rest), rest):
+            k = (str(r["work_date"])[:10], r["hour_slot"] or "")
+            if r["line_id"] not in last or k > last[r["line_id"]][0]:
+                last[r["line_id"]] = (k, r["order_id"])
+        out.update({lid: v[1] for lid, v in last.items()})
+    rest = [i for i in ids if not out.get(i)]
+    if rest:
+        last = {}
+        for r in _safe(conn, "SELECT l.line_id, a.order_id, a.start_date FROM pln_allocations a JOIN pln_lines l "
+                             "ON l.id = a.pline_id WHERE l.line_id IN (%s) AND a.status <> 'cancelled' "
+                             "AND a.start_date <= ? AND a.order_id IS NOT NULL" % ph(rest), rest + [wd]):
+            k = str(r["start_date"])[:10]
+            if r["line_id"] not in last or k > last[r["line_id"]][0]:
+                last[r["line_id"]] = (k, r["order_id"])
+        out.update({lid: v[1] for lid, v in last.items()})
+    return out
+
+
+def _order_nos(conn, ids):
+    ids = sorted({i for i in ids if i})
+    if not ids:
+        return {}
+    return {r["id"]: r["order_no"] for r in _safe(
+        conn, "SELECT id, order_no FROM ord_orders WHERE id IN (%s)" % ",".join("?" * len(ids)), ids)}
+
+
 def line_status(conn, line_id=None):
     """Output vs target, efficiency and running order per line for the production
     day (today, else the last day with output — the MES board's own rule)."""
     from app.mes import services as mes
     wd = mes.resolve_date(None)
     rows, _dt = mes._rollup(conn, wd, core.as_id(line_id))
+    ro = running_orders(conn, [r["line_id"] for r in rows], wd)
+    nos = _order_nos(conn, ro.values())
     for r in rows:
-        oid = core.running_order(conn, r["line_id"], wd)
-        lab = core.order_label(conn, oid) if oid else None
-        r["order_id"], r["order_no"] = oid, (lab or {}).get("order_no")
+        oid = ro.get(r["line_id"])
+        r["order_id"], r["order_no"] = oid, nos.get(oid)
     return {"work_date": wd, "today": wd == core.work_date(), "lines": rows,
             "t": mes._totals(rows) if rows else None}
 
@@ -166,15 +214,24 @@ def bottlenecks(conn, wd=None):
     wd = wd or core.work_date()
     thr = core.setting(conn, "bottleneck_wip_pcs")
     out = []
-    for ln in core.lines(conn):
-        oid = core.running_order(conn, ln["id"], wd)
-        ops = core.bulletin(conn, oid) if oid else []
+    ls = core.lines(conn)
+    ro = running_orders(conn, [ln["id"] for ln in ls], wd)
+    oids = sorted({o for o in ro.values() if o})
+    bull, scans = {}, {}
+    if oids:     # every bulletin in one read, in core.bulletin's order
+        for r in _safe(conn, "SELECT id, order_id, seq, name, smv, operators FROM pln_ops WHERE order_id IN (%s) "
+                             "ORDER BY order_id, seq, id" % ",".join("?" * len(oids)), oids):
+            bull.setdefault(r["order_id"], []).append(r)
+        for r in _safe(conn, "SELECT line_id, order_id, op_id, SUM(qty) AS q FROM gio_scans WHERE work_date=? "
+                             "AND COALESCE(voided,0)=0 AND COALESCE(result,'good')<>'reject' "
+                             "GROUP BY line_id, order_id, op_id", (wd,)):
+            scans.setdefault((r["line_id"], r["order_id"]), {})[r["op_id"]] = int(_f(r["q"]))
+    for ln in ls:
+        oid = ro.get(ln["id"])
+        ops = bull.get(oid) or []
         if not ops:
             continue
-        done = {r["op_id"]: int(_f(r["q"])) for r in _safe(
-            conn, "SELECT op_id, SUM(qty) AS q FROM gio_scans WHERE line_id=? AND work_date=? AND order_id=? "
-                  "AND COALESCE(voided,0)=0 AND COALESCE(result,'good')<>'reject' GROUP BY op_id",
-            (ln["id"], wd, oid))}
+        done = scans.get((ln["id"], oid)) or {}
         if done:
             best = None
             for k in range(1, len(ops)):
@@ -256,8 +313,8 @@ def quality(conn, line_id=None, wd=None):
         lines = [{"line_id": k, "line": names.get(k) or "—", "checked": v["checked"], "defects": v["defects"],
                   "rate": round(v["defects"] / v["checked"] * 100, 2) if v["checked"] else 0.0}
                  for k, v in per.items() if not lid or k == lid]
-        return {"work_date": wd, "basis": "pieces", "units": units, "defects": defects, "dhu": m["dhu"],
-                "rft": m["rft"], "top": sorted(top.items(), key=lambda kv: -kv[1])[:5],
+        return {"work_date": wd, "basis": "pieces", "units": units, "defects": defects,
+                "dhu": m["dhu"] if units else None, "rft": m["rft"] if units else None, "top": sorted(top.items(), key=lambda kv: -kv[1])[:5],
                 "lines": sorted(lines, key=lambda r: -r["defects"])}
     ins = _safe(conn, "SELECT id, units_inspected, defective_units FROM qc_inspections WHERE inspection_date=?",
                 (wd,))
@@ -555,14 +612,18 @@ def tool_quality_today(a, ctx):
         q = quality(conn, lid)
         rows = [[l["line"], l["checked"], l["defects"], l["rate"]] for l in q["lines"][:25]]
         top = ", ".join("%s (%s)" % (k, _fi(v)) for k, v in q["top"][:3]) or "—"
-        if q["dhu"] is None and not q["lines"]:
+        w = q["lines"][0] if q["lines"] else None
+        if lid:      # one line asked: that line's own numbers, never the factory's DHU as if it were the line's
+            say = (["gio.assist.say.quality_line", {"line": w["line"], "defects": _fi(w["defects"]),
+                                                     "checked": _fi(w["checked"]), "rate": _fp(w["rate"]),
+                                                     "date": q["work_date"]}] if w and w["checked"]
+                   else ["gio.assist.say.no_quality", {"date": q["work_date"]}])
+        elif q["dhu"] is None and not (w and w["defects"]):
             say = ["gio.assist.say.no_quality", {"date": q["work_date"]}]
         elif q["dhu"] is None:
-            w = q["lines"][0]
             say = ["gio.assist.say.quality_lines", {"line": w["line"], "defects": _fi(w["defects"]),
                                                     "rate": _fp(w["rate"])}]
         else:
-            w = q["lines"][0] if q["lines"] and not lid else None
             say = ["gio.assist.say.quality_worst" if w and w["defects"] else "gio.assist.say.quality",
                    {"dhu": "%.2f" % q["dhu"], "rft": _fp(q["rft"]), "units": _fi(q["units"]), "top": top,
                     "line": (w or {}).get("line") or name or "", "defects": _fi((w or {}).get("defects")),
@@ -592,7 +653,7 @@ def tool_machines_down(a, ctx):
                          m["status"] if st.startswith("gio.assist.") else st,
                          m.get("ticket_no") or "—", m["down_min"]])
         say = (["gio.assist.say.machines", {"n": _fi(len(ms)), "first": rows[0][0],
-                                            "line": rows[0][1], "min": _fi(ms[0]["down_min"])}]
+                                            "line": rows[0][1], "min": "—" if ms[0]["down_min"] is None else _fi(ms[0]["down_min"])}]
                if ms else ["gio.assist.say.no_machines", {}])
         return {"cols": [("gio.assist.col.machine", "text"), ("gio.assist.col.line", "text"),
                          ("gio.assist.col.status", "text"), ("gio.assist.col.ticket", "text"),
@@ -741,7 +802,7 @@ def match(conn, q, user):
     line_no = m.group(1) if m else None
     line_arg = None
     if line_no:
-        line_arg = "line " + line_no
+        line_arg = line_no          # the bare number: a "not found" reply quotes it in the reader's language
     elif _has("mine", t):
         mine = core.user_lines(conn, (user or {}).get("username"))
         if mine:
@@ -770,6 +831,10 @@ def match(conn, q, user):
         return "quality_today", ({"line": line_arg} if line_arg else {})
     if line_arg or _has("line", t) or _has("mine", t):
         return "line_status", ({"line": line_arg} if line_arg else {})
+    if _has("order", t):            # "order?" with no number: ask which one instead of the generic help
+        return "order_progress", {}
+    if _has("operator", t):
+        return "operator_summary", {}
     return None, {}
 
 
@@ -839,14 +904,15 @@ def offline_answer(conn, q, user, lang):
             "source": tr(ui["source"], lang) if ui.get("source") else None, "asof": ui.get("asof") or asof()}
 
 
-def ask(conn, q, user, ui_lang="en"):
+def ask(conn, q, user, ui_lang="en", ai=True):
     """Answer one floor question. Garamento (with the production tools) when the
-    OpenRouter key is set; the deterministic matcher otherwise or when the AI fails."""
+    OpenRouter key is set and `ai` (the POST path only: a GET reload must not buy
+    another paid model call); the deterministic matcher otherwise or when the AI fails."""
     from app.services import garamento as g
     q = core.clean(q, MAX_Q)
     lang = detect_lang(q, ui_lang)
     out = None
-    if g.is_enabled():
+    if ai and g.is_enabled():
         try:
             r = g.chat([{"role": "user", "content": q}], user=user, lang=lang)
         except Exception:                                    # noqa: BLE001

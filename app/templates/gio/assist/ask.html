@@ -32,7 +32,7 @@
       <button type="button" class="ga-chip" data-ga-chip><span data-i18n="{{ c.key }}">{{ c.en }}</span>{% if c.arg %} <bdi>{{ c.arg }}</bdi>{% endif %}</button>
       {% endfor %}
     </div>
-    <output class="ga-err" id="gaErr" role="alert"></output>
+    <output class="ga-err" id="gaErr" role="alert">{% if err %}<span data-i18n="gio.assist.err.failed">Could not answer right now. Try again in a moment.</span>{% endif %}</output>
   </div>
 </form>
 

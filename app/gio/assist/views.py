@@ -19,17 +19,24 @@ def _ui_lang(user, raw=None):
 @login_required
 @permission_required("gio_view")
 def assist_ask():
-    """The Ask page. ?q= answers server-side too (works without JavaScript)."""
+    """The Ask page. ?q= answers server-side too (works without JavaScript), with the
+    offline matcher only: the JS path puts ?q= in the address bar, so a reload is a GET."""
     from app.services import garamento as g
     user = current_user()
     q = core.clean(request.args.get("q"), svc.MAX_Q)
+    ans, err = None, None
     conn = get_db()
     try:
         chips = svc.suggestions(conn, user)
-        ans = svc.ask(conn, q, user, _ui_lang(user, request.args.get("lang"))) if q else None
+        if q:
+            try:
+                ans = svc.ask(conn, q, user, _ui_lang(user, request.args.get("lang")), ai=False)
+            except Exception:                                # noqa: BLE001 — never a 500 on a question
+                conn.rollback()
+                err = "gio.assist.err.failed"
     finally:
         conn.close()
-    return render_template("gio/assist/ask.html", active="gio", q=q, ans=ans, chips=chips,
+    return render_template("gio/assist/ask.html", active="gio", q=q, ans=ans, chips=chips, err=err,
                            ai=g.is_enabled())
 
 
