@@ -46,7 +46,11 @@ def safe_back(default):
 def _summary(conn):
     """Live strip for the hub: output vs target, efficiency, OEE, DHU/RFT, machines
     down, WIP. Each block reads the owning module and drops out on failure."""
-    s = {"work_date": core.work_date()}
+    # every key the template reads exists (None = "—"): an empty factory (no MES, no checks
+    # today) must render dashes, not crash on a missing key
+    s = dict.fromkeys(("mes_date", "output", "target", "achievement", "efficiency", "oee", "rag", "wip",
+                       "dhu", "rft", "down"))
+    s["work_date"] = core.work_date()
     try:
         from app.mes import services as mes
         d = mes.dashboard(None)

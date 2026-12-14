@@ -161,6 +161,18 @@ def main():
         sess["ep"] = 0
     r = c.get("/gio/")
     check("hub 200", r.status_code == 200, r.status_code)
+    # empty factory (prod on day one): no checks today and no MES -> dashes, never a 500
+    import app.routes.gio as _hub
+    _q = _hub._quality_today
+    _hub._quality_today = lambda conn, wd: {}
+    try:
+        r0 = c.get("/gio/")
+        check("hub 200 with no quality data today", r0.status_code == 200, r0.status_code)
+        r0 = c.get("/gio/api/summary.json")
+        check("summary.json keeps dhu/rft keys (None)", r0.status_code == 200
+              and r0.get_json().get("dhu") is None and "rft" in r0.get_json(), r0.get_data(as_text=True)[:200])
+    finally:
+        _hub._quality_today = _q
     check("hub has title", b"Garments IO" in r.data)
     r = c.get("/gio/api/summary.json")
     check("summary json", r.status_code == 200 and r.is_json, r.status_code)
