@@ -764,7 +764,13 @@ def sync(conn, line_id, work_date, slots=None):
     existing = {r["hour_slot"]: dict(r) for r in conn.execute(
         "SELECT * FROM mes_hourly WHERE line_id=? AND work_date=?", (lid, wd)).fetchall()}
     hr_target = _hour_target(ln, existing.values())
-    live = core.hour_slot() if wd == core.work_date() else None
+    # No target for the running hour, nor for one not started yet (an early-start scan
+    # books into the first slot at 07:45): it would be bell-red forever (alert_sweep dedupes).
+    now = core.local_now()
+    nowk = now.strftime("%Y-%m-%d %H:%M")
+    no_target = {s for s in _slots() if "%s %s" % (wd, s[:5]) > nowk}
+    if wd == core.work_date(now):
+        no_target.add(core.hour_slot(now))
     # MES operators = the line's present roster (+ anyone else who scanned that hour): on
     # long-cycle ops many operators have no scan inside a given clock hour.
     roster = core.present_today(conn, [r["employee_id"] for r in core.line_operators(conn, lid)], wd)
@@ -792,7 +798,7 @@ def sync(conn, line_id, work_date, slots=None):
         good = p["good"]
         order_id = p["order"] or (ex or {}).get("order_id")
         if ex and int(ex.get("actual_qty") or 0) == good and (ex.get("order_id") == order_id) \
-                and not (slot != live and int(ex.get("target_qty") or 0) == 0 and hr_target):
+                and not (slot not in no_target and int(ex.get("target_qty") or 0) == 0 and hr_target):
             _sync_mark(conn, lid, wd, slot, order_id, good, "synced")
             continue
         # The running hour carries no target until it is over: mes.alert_sweep bells a
@@ -800,7 +806,7 @@ def sync(conn, line_id, work_date, slots=None):
         if ex and int(ex.get("target_qty") or 0) > 0:
             target = int(ex["target_qty"])
         else:
-            target = 0 if slot == live else hr_target
+            target = 0 if slot in no_target else hr_target
         data = {"line_id": lid, "work_date": wd, "hour_slot": slot, "order_id": order_id or "",
                 "target_qty": target, "actual_qty": good,
                 "reject_qty": min(int((ex or {}).get("reject_qty") or 0), good),
@@ -1071,7 +1077,10 @@ def my_line(conn, line_id):
     h_target = int(hr.get("target_qty") or 0) or (_hour_target(board["line"], hours) if slot else 0)
     h_actual = int(hr.get("actual_qty") or 0)
     now = core.local_now()
-    t_target = sum(int(h["target_qty"] or 0) for h in hours if h["hour_slot"] != slot) \
+    # "target so far": hours not started yet (an early-start scan's first slot) count nothing
+    nowk = now.strftime("%Y-%m-%d %H:%M")
+    t_target = sum(int(h["target_qty"] or 0) for h in hours
+                   if h["hour_slot"] != slot and "%s %s" % (wd, h["hour_slot"][:5]) <= nowk) \
         + (int(round(h_target * (now.minute * 60 + now.second) / 3600.0)) if slot else 0)
     t_actual = sum(int(h["actual_qty"] or 0) for h in hours)
     ranked = sorted([r for r in board["rows"] if r["today"] > 0], key=lambda r: -r["earned"])
