@@ -412,7 +412,7 @@ def i18n_tests():
         txt = f.read_text(encoding="utf-8")
         used |= set(k for k in re.findall(r'"(gio\.pack\.[a-z0-9_.]+)"', txt) if not k.endswith("."))
     js = (ROOT / "app" / "static" / "js" / "gio-pack.js").read_text(encoding="utf-8")
-    used |= set(re.findall(r'"(gio\.pack\.[a-z0-9_.]+)"', js))
+    used |= set(k for k in re.findall(r'"(gio\.pack\.[a-z0-9_.]+)"', js) if not k.endswith("."))
     used |= {"gio.pack.st." + s for s in ("planned", "packing", "closed", "shipped", "void")}   # data-i18n="gio.pack.st.{{ status }}"
     missing = sorted(k for k in used if k not in I18N)
     check("every gio.pack key used is defined (%d keys)" % len(used), not missing, missing)

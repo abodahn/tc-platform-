@@ -415,7 +415,7 @@ def pack_ready():
         conn.close()
     soon = [r for r in rows if r["risk"] == "crit"]
     return render_template("gio/pack/ready.html", active="gio", rows=rows, soon=soon,
-                           can=sum(1 for r in rows if r["can_ship"]), days=svc.SHIP_SOON_DAYS)
+                           n_can=sum(1 for r in rows if r["can_ship"]), days=svc.SHIP_SOON_DAYS)
 
 
 # -------------------------------------------------------------------- trace

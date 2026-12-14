@@ -105,8 +105,8 @@ def parse_grid(text):
         size = core.clean(parts[0], 20)
         qty = core.as_int(parts[1].replace(" ", ""), 0, core.MAX_QTY)
         if qty is None:
-            if not rows and not bad and n == 1:
-                continue                               # a header row
+            if not rows and not bad and not re.search(r"\d", parts[1]):
+                continue                               # a header row ("Size  Qty")
             bad.append(n)
             continue
         if _k(size) in seen:
@@ -388,7 +388,7 @@ def create_plan(conn, order_id, color, mode, ppc, ratio_text, dims, user):
     """Create the planned cartons + their contents. Returns (ok, key, n_cartons)."""
     p = plan_preview(conn, order_id, color, mode, ppc, ratio_text)
     if not p["ok"]:
-        return False, p["error"]
+        return False, p["error"], 0
     o = _order(conn, order_id)
     dims = tuple(dims or (None, None, None))
     nxt = conn.execute("SELECT COALESCE(MAX(carton_no),0) AS n FROM gio_pack_cartons WHERE order_id=?",

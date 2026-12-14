@@ -110,8 +110,7 @@ def _seed(conn):
         ok, _ = svc.save_breakdown(conn, oid, color, grid, user)
         if not ok:
             continue
-        ok, _ = svc.create_plan(conn, oid, color, mode, ppc, ratio, (58, 38, 30), user)
-        if not ok:
+        if not svc.create_plan(conn, oid, color, mode, ppc, ratio, (58, 38, 30), user)[0]:
             continue
         cartons = conn.execute("SELECT id FROM gio_pack_cartons WHERE order_id=? ORDER BY carton_no",
                                (oid,)).fetchall()
