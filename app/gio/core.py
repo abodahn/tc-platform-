@@ -12,6 +12,7 @@ Conventions (all lanes):
     services (mes.save_hourly, people.add_piece_rate, shipping.add_carton ...).
 """
 import importlib
+import copy
 import os
 from datetime import datetime, timezone
 
@@ -79,16 +80,41 @@ def clean(v, n=200):
 
 
 # ------------------------------------------------------------------------ settings
+def _memo(key, fn):
+    """Per-request cache for read-only GET/HEAD pages (prod DB is ~150 ms a round trip and
+    a page asks the same thing many times). Off outside a request and on writes (POST),
+    so a scan / save never reads its own stale value. Callers get a copy."""
+    try:
+        from flask import g, has_request_context, request
+        if not has_request_context() or request.method not in ("GET", "HEAD"):
+            return fn()
+        box = g.__dict__.setdefault("_gio_memo", {})
+    except Exception:
+        return fn()
+    if key not in box:
+        box[key] = fn()
+    return copy.deepcopy(box[key])
+
+
+def _settings_raw(conn):
+    def load():
+        try:
+            return {r["skey"]: r["svalue"] for r in conn.execute("SELECT skey, svalue FROM gio_settings").fetchall()}
+        except Exception:
+            conn.rollback()
+            return None
+    return _memo("settings", load)
+
+
 def setting(conn, key, default=None):
     if default is None:
         default = DEFAULTS.get(key)
-    try:
-        r = conn.execute("SELECT svalue FROM gio_settings WHERE skey=?", (key,)).fetchone()
-    except Exception:
+    allv = _settings_raw(conn)
+    if allv is None:
         return default
-    if not r or r["svalue"] is None:
+    raw = allv.get(key)
+    if raw is None:
         return default
-    raw = r["svalue"]
     if isinstance(default, bool):
         return str(raw).lower() in ("1", "true", "yes", "on")
     if isinstance(default, int) and not isinstance(default, bool):
@@ -99,6 +125,11 @@ def setting(conn, key, default=None):
 
 
 def set_setting(conn, key, value, user=None):
+    try:
+        from flask import g
+        g.__dict__.pop("_gio_memo", None)
+    except Exception:
+        pass
     row = conn.execute("SELECT id FROM gio_settings WHERE skey=?", (key,)).fetchone()
     if row:
         conn.execute("UPDATE gio_settings SET svalue=?, updated_by=?, updated_at=? WHERE id=?",
@@ -111,13 +142,12 @@ def set_setting(conn, key, value, user=None):
 # --------------------------------------------------------------------------- lines
 def lines(conn, active_only=True):
     """production_lines + their Garments IO setup, in display order."""
-    rows = conn.execute(
+    out = _memo("lines", lambda: [dict(r) for r in conn.execute(
         "SELECT p.id, p.name, p.area, p.status, p.operators, p.target_output, "
         "m.factory, m.garment_type, m.capture_mode, m.supervisor_user, m.display_order, "
         "COALESCE(m.active,1) AS active "
         "FROM production_lines p LEFT JOIN gio_line_meta m ON m.line_id = p.id "
-        "ORDER BY COALESCE(m.display_order,0), p.name").fetchall()
-    out = [dict(r) for r in rows]
+        "ORDER BY COALESCE(m.display_order,0), p.name").fetchall()])
     for r in out:
         r["garment_type"] = r.get("garment_type") or "jeans"
         r["capture_mode"] = r.get("capture_mode") or "manual"
@@ -344,9 +374,9 @@ def bulletin(conn, order_id):
     oid = as_id(order_id)
     if not oid:
         return []
-    return [dict(r) for r in conn.execute(
+    return _memo(("bulletin", oid), lambda: [dict(r) for r in conn.execute(
         "SELECT id, order_id, seq, name, smv, operators, machine, skill_op FROM pln_ops "
-        "WHERE order_id=? ORDER BY seq, id", (oid,)).fetchall()]
+        "WHERE order_id=? ORDER BY seq, id", (oid,)).fetchall()])
 
 
 def running_order(conn, line_id, wd=None):
@@ -354,6 +384,13 @@ def running_order(conn, line_id, wd=None):
     current planning allocation."""
     lid = as_id(line_id)
     wd = wd or work_date()
+    try:
+        from flask import has_request_context, request
+        batch = has_request_context() and request.method in ("GET", "HEAD")
+    except Exception:
+        batch = False
+    if batch:     # one page asks for every line: 3 queries for all of them, not 3 per line
+        return _memo(("running_orders", wd), lambda: running_orders(conn, wd)).get(lid)
     for sql, args in (
         ("SELECT order_id FROM gio_scans WHERE line_id=? AND work_date=? AND order_id IS NOT NULL "
          "AND voided=0 ORDER BY id DESC LIMIT 1", (lid, wd)),
@@ -371,6 +408,31 @@ def running_order(conn, line_id, wd=None):
         if r and r["order_id"]:
             return r["order_id"]
     return None
+
+
+def running_orders(conn, wd=None):
+    """{line_id: order_id} for every line, same precedence as running_order (last scan
+    today, else last MES hour, else the current planning allocation) in 3 queries."""
+    wd = wd or work_date()
+    out = {}
+    for sql, args in (
+        ("SELECT line_id, order_id FROM gio_scans WHERE id IN (SELECT MAX(id) FROM gio_scans "
+         "WHERE work_date=? AND order_id IS NOT NULL AND voided=0 GROUP BY line_id)", (wd,)),
+        ("SELECT line_id, order_id FROM (SELECT line_id, order_id, ROW_NUMBER() OVER "
+         "(PARTITION BY line_id ORDER BY work_date DESC, hour_slot DESC) AS rn FROM mes_hourly "
+         "WHERE order_id IS NOT NULL AND line_id IS NOT NULL) x WHERE rn = 1", ()),
+        ("SELECT line_id, order_id FROM (SELECT l.line_id AS line_id, a.order_id AS order_id, "
+         "ROW_NUMBER() OVER (PARTITION BY l.line_id ORDER BY a.start_date DESC) AS rn "
+         "FROM pln_allocations a JOIN pln_lines l ON l.id = a.pline_id "
+         "WHERE a.status <> 'cancelled' AND a.start_date <= ? AND l.line_id IS NOT NULL) x WHERE rn = 1", (wd,)),
+    ):
+        try:
+            for r in conn.execute(sql, args).fetchall():
+                if r["order_id"] and r["line_id"] not in out:
+                    out[r["line_id"]] = r["order_id"]
+        except Exception:
+            conn.rollback()
+    return out
 
 
 def order_label(conn, order_id):

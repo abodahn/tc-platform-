@@ -64,6 +64,19 @@ def main():
         check("wip_before: first op None, rejects consumed, clipped at 0",
               w == {1: None, 2: 30, 3: 0}, w)
         check("op_wip: no pairs -> {}", core.op_wip(conn, []) == {})
+        # per-request GET cache: the 3-query batch gives exactly what line-by-line gives
+        all_ids = [r["id"] for r in conn.execute("SELECT id FROM production_lines").fetchall()]
+        one_by_one = {lid: core.running_order(conn, lid) for lid in all_ids}
+        with app.test_request_context("/gio/", method="GET"):
+            batched = {lid: core.running_order(conn, lid) for lid in all_ids}
+            v0 = core.setting(conn, "tv_rotate_sec")
+            core.set_setting(conn, "tv_rotate_sec", "45", "t")
+            v1 = core.setting(conn, "tv_rotate_sec")
+        check("running_order batch == line by line", batched == one_by_one, (batched, one_by_one))
+        check("set_setting clears the request cache", v1 == 45 and v0 != 45, (v0, v1))
+        with app.test_request_context("/gio/x", method="POST"):
+            core.set_setting(conn, "tv_rotate_sec", "30", "t")
+            check("POST never cached", core.setting(conn, "tv_rotate_sec") == 30)
         # one day-quality rule: a day with a piece tally uses it, never tally + lots together
         qd = core.quality_by_day(conn, "2000-01-01", "2099-12-31")
         tdays = {str(r["d"])[:10] for r in conn.execute(

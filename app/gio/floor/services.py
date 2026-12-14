@@ -78,6 +78,10 @@ def _open_statuses():
 
 def line_map(conn):
     """normalised text -> production_lines.id: every line's own name, then the aliases."""
+    return core._memo("floor_line_map", lambda: _line_map(conn))
+
+
+def _line_map(conn):
     out = {_norm(r["name"]): r["id"] for r in conn.execute("SELECT id, name FROM production_lines").fetchall()}
     try:
         for r in conn.execute("SELECT alias, line_id FROM gio_floor_line_alias").fetchall():
@@ -88,7 +92,8 @@ def line_map(conn):
 
 
 def line_names(conn):
-    return {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM production_lines").fetchall()}
+    return core._memo("floor_line_names", lambda: {
+        r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM production_lines").fetchall()})
 
 
 # ============================================================ maintenance (MMS)
@@ -167,6 +172,13 @@ def _state(t):
 def down_now(conn, line_id=None):
     """Machines stopped right now: open stop tickets + machines flagged down with no
     open ticket. Longest down first. No names of people, no costs."""
+    out, sla = core._memo("floor_down_now", lambda: _down_now_all(conn))
+    if line_id:
+        out = [d for d in out if d["line_id"] == line_id]
+    return out, sla
+
+
+def _down_now_all(conn):
     sla = core.setting(conn, "response_sla_min")
     out, seen = [], set()
     for t in tickets(conn, open_only=True):
@@ -198,8 +210,6 @@ def down_now(conn, line_id=None):
                     "line_code": m["line_no"], "dept": m["department"], "since": None, "minutes": None,
                     "state": "no_ticket", "waited": None, "response_min": None, "over_sla": False,
                     "priority": None})
-    if line_id:
-        out = [d for d in out if d["line_id"] == line_id]
     out.sort(key=lambda d: (d["minutes"] is None, -(d["minutes"] or 0)))
     return out, sla
 

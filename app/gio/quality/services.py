@@ -1028,12 +1028,17 @@ def line_alerts(conn):
     out = []
     dhu_lim = core.setting(conn, "dhu_line_alert")
     rep_lim = core.setting(conn, "defect_repeat_alert")
+    tally = {x["line_id"]: x for x in conn.execute(
+        "SELECT line_id, COUNT(*) AS n, COALESCE(SUM(CASE WHEN result<>'pass' THEN 1 ELSE 0 END),0) AS d "
+        "FROM gio_qc_pieces WHERE ts>=? AND voided=0 GROUP BY line_id", (since,)).fetchall()}
+    defects = {}
+    for x in conn.execute(
+            "SELECT p.line_id, d.code, d.zone, d.employee_id FROM gio_qc_piece_defects d "
+            "JOIN gio_qc_pieces p ON p.id=d.piece_id WHERE p.ts>=? AND p.voided=0", (since,)).fetchall():
+        defects.setdefault(x["line_id"], []).append(dict(x))
     for ln in core.lines(conn):
-        r = conn.execute("SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN result<>'pass' THEN 1 ELSE 0 END),0) AS d "
-                         "FROM gio_qc_pieces WHERE line_id=? AND ts>=? AND voided=0", (ln["id"], since)).fetchone()
-        rows = [dict(x) for x in conn.execute(
-            "SELECT d.code, d.zone, d.employee_id FROM gio_qc_piece_defects d JOIN gio_qc_pieces p ON p.id=d.piece_id "
-            "WHERE p.line_id=? AND p.ts>=? AND p.voided=0", (ln["id"], since)).fetchall()]
+        r = tally.get(ln["id"]) or {"n": 0, "d": 0}
+        rows = defects.get(ln["id"], [])
         n = r["n"] or 0
         if n >= MIN_PIECES_LINE_ALERT:
             m = _metrics(n, r["d"], len(rows))
