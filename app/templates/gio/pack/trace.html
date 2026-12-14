@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+{% block title %}Trace a garment{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-pack.css') }}">
+{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow" data-i18n="gio.group.packing">Packing</div>
+    <h1 data-i18n="gio.pack.tile.trace">Trace a garment</h1>
+    <div class="sub" data-i18n="gio.pack.tr.sub">Scan or type a carton label, a bundle number or an order number: fabric, cutting, sewing, quality, wash, carton and shipment.</div>
+  </div>
+</div>
+
+<section class="panel">
+  <div class="panel-pad">
+    <form method="get" id="pkTraceForm" class="gio-scan" data-gio-scan>
+      <video data-gs-video hidden playsinline muted></video>
+      <button type="button" class="btn btn-ghost gio-big" data-gs-cam hidden aria-pressed="false"><span data-i18n="gio.pack.camera">Camera</span></button>
+      <label class="muted" for="pkTrCode" data-i18n="gio.pack.tr.label">Carton, bundle or order</label>
+      <div class="flex gap">
+        <input id="pkTrCode" name="code" value="{{ code }}" data-gs-input autocomplete="off" enterkeyhint="search" style="flex:1">
+        <button class="btn btn-primary gio-big" type="submit" data-i18n="gio.pack.tr.go">Trace</button>
+      </div>
+      <output data-gs-msg class="gs-msg"></output>
+    </form>
+  </div>
+</section>
+
+{% if code and not t %}
+<div class="panel mt-4"><div class="gio-empty">
+  <b data-i18n="gio.pack.tr.not_found">Nothing found for that code</b>
+  <span data-i18n="gio.pack.tr.not_found_d">Check the label, or try the order number (for example SO-1001).</span>
+</div></div>
+{% endif %}
+
+{% if t %}
+{% set h = t.hit %}
+<section class="panel mt-4">
+  <div class="panel-head">
+    <h3>
+      {% if h.kind == 'carton' %}<span data-i18n="gio.pack.carton">Carton</span> {{ h.carton.barcode }}
+      {% elif h.kind == 'bundle' %}<span data-i18n="gio.bundle">Bundle</span> {{ h.bundle.bundle_no }}
+      {% else %}<span data-i18n="gio.order">Order</span> {{ t.order.order_no }}{% endif %}
+    </h3>
+  </div>
+  <div class="panel-pad">
+    <div class="muted">{{ t.order.order_no }} · {{ t.order.style_ref or '' }} {{ t.order.style_name or '' }}{% if t.order.po_no %} · <span data-i18n="gio.pack.po">PO</span> {{ t.order.po_no }}{% endif %}{% if t.order.ship_date %} · {{ t.order.ship_date }}{% endif %}</div>
+    <div class="flex gap wrap mt-4">
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.pack_order', order_id=t.order.id) }}" data-i18n="gio.pack.order.open">Order grid</a>
+      {% if t.passport and can_passport %}<a class="btn btn-ghost btn-sm" href="{{ url_for('trace.passport', order_id=t.order.id) }}" data-i18n="gio.pack.tr.passport">Product passport</a>{% endif %}
+    </div>
+
+    <div class="pk-tl mt-4">
+      <section>
+        <h3><span data-i18n="gio.pack.tr.fabric">Fabric</span> <span class="gio-chip">{{ t.rolls|length + t.lots|length }}</span></h3>
+        {% if t.lots %}<div class="muted" style="font-size:var(--fs-sm)">{% for l in t.lots %}{{ l.lot_ref }} · {{ l.material or '' }}{% if l.country_of_origin %} ({{ l.country_of_origin }}){% endif %}{{ '; ' if not loop.last }}{% endfor %}</div>{% endif %}
+        {% if t.rolls %}
+        <div class="tbl-scroll"><table class="tbl"><thead><tr><th data-i18n="gio.pack.tr.roll">Roll</th><th data-i18n="gio.pack.tr.shade">Shade lot</th><th data-i18n="gio.pack.tr.supplier_lot">Supplier lot / grade</th><th class="gio-num" data-i18n="gio.pack.tr.meters">Metres</th><th data-i18n="gio.pack.tr.lay">Lay</th></tr></thead>
+          <tbody>{% for r in t.rolls[:60] %}<tr><td>{{ r.roll_no or r.roll_id }}</td><td>{{ r.shade_lot or '—' }}</td><td>{{ r.supplier_lot or '—' }}{% if r.grade %} · {{ r.grade }}{% endif %}</td><td class="gio-num">{{ r.meters or '' }}</td><td>{{ r.lay_no or '' }}</td></tr>{% endfor %}</tbody></table></div>
+        {% elif not t.lots %}<div class="muted" data-i18n="gio.pack.tr.none_rolls">No fabric rolls recorded on the lays.</div>{% endif %}
+      </section>
+
+      <section>
+        <h3><span data-i18n="gio.pack.tr.cutting">Cutting</span> <span class="gio-chip">{{ t.lays|length }}</span></h3>
+        {% if t.lays %}
+        <div class="tbl-scroll"><table class="tbl"><thead><tr><th data-i18n="gio.pack.tr.lay">Lay</th><th data-i18n="gio.date">Date</th><th class="gio-num" data-i18n="gio.pack.tr.plies">Plies</th><th data-i18n="gio.pack.color">Colour</th><th data-i18n="gio.status">Status</th></tr></thead>
+          <tbody>{% for l in t.lays[:40] %}<tr><td>{{ l.lay_no }}</td><td>{{ l.cut_date or '—' }}</td><td class="gio-num">{{ l.plies or '' }}</td><td>{{ l.colour or '' }}</td><td>{{ l.status or '' }}</td></tr>{% endfor %}</tbody></table></div>
+        {% else %}<div class="muted" data-i18n="gio.pack.tr.none_lays">No cutting lays recorded for this order.</div>{% endif %}
+      </section>
+
+      <section>
+        <h3><span data-i18n="gio.pack.tr.bundles">Bundles</span> <span class="gio-chip">{{ t.bundles|length }}</span></h3>
+        {% if t.bundles %}
+        <div class="tbl-scroll"><table class="tbl"><thead><tr><th data-i18n="gio.bundle">Bundle</th><th data-i18n="gio.pack.size">Size</th><th data-i18n="gio.pack.color">Colour</th><th class="gio-num" data-i18n="gio.qty">Qty</th><th data-i18n="gio.status">Status</th></tr></thead>
+          <tbody>{% for b in t.bundles[:60] %}<tr><td><a href="{{ url_for('gio.pack_trace', code=b.bundle_no) }}">{{ b.bundle_no }}</a></td><td>{{ b.size or '' }}</td><td>{{ b.color or '' }}</td><td class="gio-num">{{ b.qty or 0 }}</td><td>{{ b.status or '' }}</td></tr>{% endfor %}</tbody></table></div>
+        {% else %}<div class="muted" data-i18n="gio.pack.tr.none_bundles">No bundles for this order yet.</div>{% endif %}
+      </section>
+
+      <section>
+        <h3><span data-i18n="gio.pack.tr.sewing">Sewing operations</span> <span class="gio-chip">{{ t.ops|length }}</span></h3>
+        {% if h.kind == 'bundle' and t.ops %}
+        <div class="tbl-scroll"><table class="tbl"><thead><tr><th data-i18n="gio.operation">Operation</th><th data-i18n="gio.operator">Operator</th><th class="gio-num" data-i18n="gio.qty">Qty</th><th data-i18n="gio.pack.tr.result">Result</th><th data-i18n="gio.pack.tr.when">When</th></tr></thead>
+          <tbody>{% for s in t.ops %}<tr><td>{{ s.seq or '' }}. {{ s.op_name or '—' }}</td><td>{{ s.employee_name or s.employee_code or '—' }}</td><td class="gio-num">{{ s.qty }}</td><td>{{ s.result }}</td><td style="white-space:nowrap">{{ s.ts|lt(16) }}</td></tr>{% endfor %}</tbody></table></div>
+        {% elif t.op_summary %}
+        <div class="tbl-scroll"><table class="tbl"><thead><tr><th data-i18n="gio.operation">Operation</th><th class="gio-num" data-i18n="gio.pcs">pcs</th><th data-i18n="gio.pack.tr.operators">Operators</th><th data-i18n="gio.pack.tr.first">First</th><th data-i18n="gio.pack.tr.last">Last</th></tr></thead>
+          <tbody>{% for g in t.op_summary %}<tr><td>{{ g.seq or '' }}. {{ g.name }}</td><td class="gio-num">{{ g.qty }}</td><td>{{ g.operators[:4]|join(', ') }}{% if g.operators|length > 4 %} +{{ g.operators|length - 4 }}{% endif %}</td><td style="white-space:nowrap">{{ g.first|lt(16) }}</td><td style="white-space:nowrap">{{ g.last|lt(16) }}</td></tr>{% endfor %}</tbody></table></div>
+        {% else %}<div class="muted" data-i18n="gio.pack.tr.none_ops">No operation scans recorded for these bundles.</div>{% endif %}
+        {% if t.moves %}<div class="muted mt-4" style="font-size:var(--fs-sm)"><span data-i18n="gio.pack.tr.moves">Section moves</span>: {% for m in t.moves[-6:] %}{{ m.bundle_no }} {{ m.from_section }}→{{ m.to_section }} ({{ m.qty }}){{ ' · ' if not loop.last }}{% endfor %}</div>{% endif %}
+      </section>
+
+      <section>
+        <h3><span data-i18n="gio.pack.tr.quality">Quality</span> <span class="gio-chip">{{ t.qc|length + t.qc_pieces|length }}</span></h3>
+        {% if t.qc %}
+        <div class="tbl-scroll"><table class="tbl"><thead><tr><th data-i18n="gio.pack.tr.inspection">Inspection</th><th data-i18n="gio.pack.tr.stage">Stage</th><th class="gio-num" data-i18n="gio.pack.tr.inspected">Inspected</th><th class="gio-num" data-i18n="gio.pack.tr.defective">Defective</th><th data-i18n="gio.pack.tr.result">Result</th><th data-i18n="gio.date">Date</th></tr></thead>
+          <tbody>{% for q in t.qc %}<tr><td>{{ q.ref or q.id }}</td><td>{{ q.stage or '' }}</td><td class="gio-num">{{ q.units_inspected|int }}</td><td class="gio-num">{{ q.defective_units|int }}</td><td><span class="gio-chip {{ 'ok' if q.verdict == 'pass' else ('crit' if q.verdict == 'fail' else 'warn') }}">{{ q.verdict }}</span></td><td>{{ q.inspection_date or '' }}</td></tr>{% endfor %}</tbody></table></div>
+        {% endif %}
+        {% if t.qc_pieces %}
+        <div class="tbl-scroll"><table class="tbl"><thead><tr><th data-i18n="gio.bundle">Bundle</th><th data-i18n="gio.pack.tr.result">Result</th><th data-i18n="gio.pack.tr.defect">Defect</th><th data-i18n="gio.pack.tr.when">When</th></tr></thead>
+          <tbody>{% for q in t.qc_pieces[:60] %}<tr><td>{{ q.bundle_no or '' }}</td><td>{{ q.result or '' }}</td><td>{{ q.defect or '' }}</td><td>{{ q.when|lt(16) }}</td></tr>{% endfor %}</tbody></table></div>
+        {% endif %}
+        {% if not t.qc and not t.qc_pieces %}<div class="muted" data-i18n="gio.pack.tr.none_qc">No inspections recorded for this order.</div>{% endif %}
+      </section>
+
+      <section>
+        <h3><span data-i18n="gio.pack.tr.wash">Wash</span> <span class="gio-chip">{{ t.wash|length }}</span></h3>
+        {% if t.wash %}
+        <div class="tbl-scroll"><table class="tbl"><thead><tr><th data-i18n="gio.pack.tr.batch">Batch</th><th data-i18n="gio.pack.tr.machine">Machine</th><th data-i18n="gio.pack.tr.shade">Shade</th><th data-i18n="gio.pack.tr.when">When</th><th data-i18n="gio.status">Status</th></tr></thead>
+          <tbody>{% for w in t.wash %}<tr><td>{{ w.batch_no }}</td><td>{{ w.machine or '' }}</td><td>{{ w.shade or '' }}</td><td style="white-space:nowrap">{{ w.started_at|lt(16) }}</td><td>{{ w.status or '' }}{% if w.deviation %} <span class="gio-chip warn">{{ w.deviation }}</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+        {% else %}<div class="muted" data-i18n="gio.pack.tr.none_wash">No wash batches for this order.</div>{% endif %}
+      </section>
+
+      <section>
+        <h3><span data-i18n="gio.pack.cartons">Cartons</span> <span class="gio-chip">{{ t.cartons|length }}</span></h3>
+        {% if t.cartons %}
+        <div class="tbl-scroll"><table class="tbl"><thead><tr><th data-i18n="gio.pack.barcode">Barcode</th><th data-i18n="gio.pack.contents">Contents</th><th data-i18n="gio.status">Status</th><th data-i18n="gio.pack.tr.closed">Closed</th></tr></thead>
+          <tbody>{% for c in t.cartons[:80] %}<tr><td><a href="{{ url_for('gio.pack_trace', code=c.barcode) }}">{{ c.barcode }}</a></td><td>{{ c.color or '' }} · {{ c.ratio }}</td><td><span class="gio-chip {{ 'ok' if c.status in ('closed','shipped') else '' }}" data-i18n="gio.pack.st.{{ c.status }}">{{ c.status }}</span></td><td style="white-space:nowrap">{{ c.closed_at|lt(16) }}{% if c.closed_by %} · {{ c.closed_by }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+        {% else %}<div class="muted" data-i18n="gio.pack.tr.none_cartons">Not packed yet.</div>{% endif %}
+        {% if t.events %}
+        <details class="mt-4"><summary data-i18n="gio.pack.tr.events">Who packed this carton</summary>
+          <div class="tbl-scroll"><table class="tbl"><tbody>{% for e in t.events %}<tr><td>{{ e.size }}</td><td class="gio-num">{{ '+1' if e.delta > 0 else '−1' }}</td><td>{{ e.created_by or '' }}</td><td style="white-space:nowrap">{{ e.created_at|lt(19) }}</td></tr>{% endfor %}</tbody></table></div>
+        </details>
+        {% endif %}
+      </section>
+
+      <section>
+        <h3><span data-i18n="gio.pack.tr.shipment">Shipment</span> <span class="gio-chip">{{ t.shipments|length }}</span></h3>
+        {% if t.shipments %}
+        <div class="tbl-scroll"><table class="tbl"><thead><tr><th data-i18n="gio.pack.pl.shipment">Shipment</th><th data-i18n="gio.status">Status</th><th>ETD</th><th data-i18n="gio.pack.tr.mode">Mode</th><th data-i18n="gio.pack.tr.container">Container</th></tr></thead>
+          <tbody>{% for s in t.shipments %}<tr><td>{{ s.shipment_no or s.id }}</td><td>{{ s.status }}</td><td>{{ s.etd or '—' }}</td><td>{{ s.mode or '' }}</td><td>{{ s.container_no or '' }}</td></tr>{% endfor %}</tbody></table></div>
+        {% else %}<div class="muted" data-i18n="gio.pack.tr.none_ship">Not on a shipment yet.</div>{% endif %}
+      </section>
+    </div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/gio-scan.js') }}"></script>
+<script>
+(function () {
+  var f = document.getElementById("pkTraceForm");
+  if (!f || !window.GioScan) return;
+  GioScan.attach(f, { autofocus: !f.code.value, onCode: function (code) { f.code.value = code; f.submit(); return true; } });
+})();
+</script>
+{% endblock %}
