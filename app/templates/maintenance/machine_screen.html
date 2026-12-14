@@ -271,7 +271,7 @@
     <div class="ms-timer"><span class="ms-clock" data-tick="{{ mine.secs }}">{{ mine.elapsed_min }}′</span><span class="muted">{{ T('mf.you_working') }}</span></div>
     <details class="ms-sheet" data-sheet>
       <summary class="ms-btn primary"><span class="e" aria-hidden="true">✅</span>{{ T('mf.finish') }}</summary>
-      <form data-ms class="ms-sheet-body" method="post" action="{{ work_url }}" data-ok="mf.done">
+      <form data-ms class="ms-sheet-body" method="post" enctype="multipart/form-data" action="{{ work_url }}" data-ok="mf.done">
         {{ tid_field() }}<input type="hidden" name="action" value="finish">
         <div class="ms-prompt">{{ T('mf.what_cause') }}{{ spk() }}</div>
         <div class="ms-tiles">
@@ -281,6 +281,10 @@
           {% endfor %}
         </div>
         <textarea class="ms-note" name="note" maxlength="500" rows="2" placeholder="{{ tx('mf.note_ph') }}" data-i18n-ph="mf.note_ph"></textarea>
+        <div class="ms-media" style="grid-template-columns:1fr">
+          <label class="ms-btn" data-photo><span class="e" aria-hidden="true">📷</span><span data-i18n="mt2e.repair_photo">{{ tx('mt2e.repair_photo') }}</span>
+            <input type="file" name="photos" accept="image/*" capture="environment"></label>
+        </div>
         <div class="ms-prompt">{{ T('mf.running_q') }}{{ spk() }}</div>
         <div class="ms-two">
           <button class="ms-big good" type="submit" name="running" value="1"><span class="e" aria-hidden="true">✓</span>{{ T('mf.yes_running') }}</button>

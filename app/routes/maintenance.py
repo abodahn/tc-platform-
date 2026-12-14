@@ -362,8 +362,42 @@ def easy_report():
     """Picture-only 'Easy Report' for low-literacy floor workers (no reading/typing).
     Posts to the normal ticket_new endpoint, so it creates a standard ticket."""
     _require("maint_ticket_create")
-    machines = _all("SELECT id,code,name,type,area FROM mnt_machines WHERE is_active=1 ORDER BY code")
-    return render_template("maintenance/easy_report.html", machines=machines, active="maint_floor")
+    # The fleet is thousands of machines: never all of them as cards. ?q= searches code /
+    # name / line / area; with no search the worker's own recently reported machines come
+    # first, then the rest by code, EASY_CAP cards in all. ?machine=<id> (or code) skips step 1.
+    cols = "SELECT id,code,name,type,area,line_no FROM mnt_machines WHERE is_active=1"
+    q = (request.args.get("q") or "").strip()[:60]
+    pre_key = (request.args.get("machine") or "").strip()[:60]
+    pre = _one(cols + " AND (CAST(id AS TEXT)=? OR UPPER(code)=UPPER(?))", (pre_key, pre_key)) if pre_key else None
+    if q:
+        like = "%" + q.lower() + "%"
+        machines = _all(cols + " AND (LOWER(code) LIKE ? OR LOWER(name) LIKE ? OR LOWER(COALESCE(line_no,'')) "
+                        "LIKE ? OR LOWER(COALESCE(area,'')) LIKE ?) ORDER BY code LIMIT ?",
+                        (like, like, like, like, EASY_CAP))
+    else:
+        uid = (_u() or {}).get("id") or 0
+        mine = _all(cols + " AND id IN (SELECT machine_id FROM mnt_tickets WHERE requester_user_id=? "
+                    "AND machine_id IS NOT NULL) ORDER BY code LIMIT 12", (uid,))
+        seen = {m["id"] for m in mine}
+        machines = list(mine) + [m for m in _all(cols + " ORDER BY code LIMIT ?", (EASY_CAP,))
+                                 if m["id"] not in seen][:EASY_CAP - len(mine)]
+    if pre and all(m["id"] != pre["id"] for m in machines):
+        machines = [pre] + list(machines)
+    return render_template("maintenance/easy_report.html", machines=machines, q=q,
+                           pre=pre["id"] if pre else None, active="maint_floor")
+
+
+EASY_CAP = 48
+
+
+def _shift_now():
+    """The shift letter on the clock now (settings: shift_starts)."""
+    from app.maintenance import machine_screen as ms
+    conn = _db()
+    try:
+        return ms.current_shift(conn)
+    finally:
+        conn.close()
 
 
 @bp.route("/scan")
@@ -374,7 +408,9 @@ def scan():
     _require("maint_view")
     code = (request.args.get("code") or "").strip()
     if code:
-        m = _one("SELECT code FROM mnt_machines WHERE (code=? OR qr_token=?) AND is_active=1", (code, code))
+        # typed by hand on a phone: the case is whatever the keyboard gave
+        m = _one("SELECT code FROM mnt_machines WHERE (UPPER(code)=UPPER(?) OR qr_token=?) AND is_active=1",
+                 (code, code))
         if m:
             return redirect(url_for("maintenance.machine_screen", key=m["code"]))
         flash("m_machine_not_found", "error")
@@ -426,7 +462,7 @@ def ticket_new():
                 "priority": f.get("priority", "medium"), "severity": f.get("severity", "moderate"),
                 "safety_impact": f.get("safety_impact") == "on",
                 "production_stopped": f.get("production_stopped") == "on",
-                "est_downtime_min": f.get("est_downtime_min"), "shift": f.get("shift"),
+                "est_downtime_min": f.get("est_downtime_min"), "shift": f.get("shift") or _shift_now(),
                 "remarks": f.get("remarks"),
             }
             data["allow_duplicate"] = f.get("allow_duplicate") == "on"
@@ -440,9 +476,17 @@ def ticket_new():
                 # read the flash a green tick for a ticket that was never
                 # created, so that path gets a status code it can act on.
                 if (f.get("source") or "") == "easy":
+                    # a second worker on a machine already reported: the note and the
+                    # photo / voice go on the open ticket (and ring the technician)
+                    added = False
+                    if dup["id"]:
+                        from app.maintenance import machine_screen as ms
+                        files = [x for x in request.files.getlist("photos") if x and x.filename]
+                        ms.tell_again_signed(dup["id"], _u(), f.get("description"), files)
+                        added = True
                     return jsonify({"error": "duplicate_open",
                                     "ticket_no": dup_no,
-                                    "ticket_id": dup["id"]}), 409
+                                    "ticket_id": dup["id"], "added": added}), 409
                 flash(_msg("This machine already has an open ticket (%s). Tick "
                            "'create anyway' if this is a separate fault.")
                       % dup_no, "error")
@@ -452,6 +496,18 @@ def ticket_new():
                 svc.save_attachments(request.files.getlist("photos"), "ticket", tid, "issue", _u())
                 flash("m_ticket_created", "success")
                 if (f.get("source") or "") == "easy":
+                    # the tile the worker tapped is a seeded fault code (sew_needle...): keep it,
+                    # so Easy Report faults count in the fault insights like the QR ones
+                    code = (f.get("fault_code") or "").strip()[:40]
+                    if code:
+                        conn = _db()
+                        try:
+                            conn.execute("UPDATE mnt_tickets SET fault_code_id=(SELECT id FROM mnt_fault_codes "
+                                         "WHERE code=? AND kind='symptom' AND is_active=1) WHERE id=?",
+                                         (code, tid))
+                            conn.commit()
+                        finally:
+                            conn.close()
                     # Same reason as the 409: this caller reads a status, not
                     # a page. A redirect answers 200 whether it lands on the
                     # ticket or on /login after a session expiry, and only one
@@ -475,7 +531,7 @@ def ticket_new():
                              "WHERE id=?", (int(prefill),))) + machines
     return render_template("maintenance/ticket_new.html", machines=machines, prefill=prefill,
                            form=(request.form if request.method == "POST" else {}),
-                           dup=dup, active="maint_new")
+                           dup=dup, shift_now=_shift_now(), active="maint_new")
 
 
 @bp.route("/tickets/<int:tid>")
@@ -925,7 +981,11 @@ def machine_attach(mid):
 # --------------------------------------------------------------------------
 # Locations & needle economics — the two reference registers behind the machines
 # --------------------------------------------------------------------------
-@bp.route("/locations")
+LOC_LEVELS = ("site", "building", "floor", "department", "line")
+LOC_FIELDS = ("level", "department", "line_no", "label_en", "label_tr", "parent_code", "notes")
+
+
+@bp.route("/locations", methods=["GET", "POST"])
 @login_required
 def locations():
     """The place tree, with the machines standing in each place.
@@ -933,9 +993,54 @@ def locations():
     Machines carry `area` and `line_no` as free text, so the count is a MATCH,
     not a foreign key — and it is labelled that way on the page rather than
     presented as an exact figure it is not.
+
+    POST (maint_admin): add one place, or edit / hide one (?edit=<id> fills the form),
+    so a new line does not need an Excel import.
     """
     _require("maint_view")
+    if request.method == "POST":
+        _require("maint_admin")
+        f = request.form
+        vals = {k: " ".join((f.get(k) or "").split())[:120] or None for k in LOC_FIELDS}
+        if vals["level"] not in LOC_LEVELS:
+            vals["level"] = None
+        lid = svc._as_ticket_id(f.get("id"))
+        code = " ".join((f.get("code") or "").split()).upper()[:40]
+        conn = _db()
+        try:
+            if lid is not None:
+                old = conn.execute("SELECT * FROM mnt_locations WHERE id=?", (lid,)).fetchone()
+                if not old:
+                    abort(404)
+                if not vals["label_en"]:
+                    flash("mt2e.loc_need", "error")
+                    return redirect(url_for("maintenance.locations", edit=lid))
+                active = 0 if f.get("hide") == "1" else 1
+                conn.execute("UPDATE mnt_locations SET " + ", ".join(k + "=?" for k in LOC_FIELDS) +
+                             ", is_active=? WHERE id=?", (*[vals[k] for k in LOC_FIELDS], active, lid))
+                svc.audit(conn, _u(), "location_edit" if active else "location_hide", "location", lid,
+                          old["label_en"], vals["label_en"], ip=request.remote_addr)
+            else:
+                if not code or not vals["label_en"]:
+                    flash("mt2e.loc_need", "error")
+                    return redirect(url_for("maintenance.locations"))
+                if conn.execute("SELECT 1 FROM mnt_locations WHERE UPPER(code)=?", (code,)).fetchone():
+                    flash("mt2e.loc_exists", "error")
+                    return redirect(url_for("maintenance.locations", q=code))
+                cur = conn.execute("INSERT INTO mnt_locations (code," + ",".join(LOC_FIELDS) +
+                                   ",is_active,created_at) VALUES (?" + ",?" * len(LOC_FIELDS) + ",1,?)",
+                                   (code, *[vals[k] for k in LOC_FIELDS], svc._now()))
+                svc.audit(conn, _u(), "location_add", "location", cur.lastrowid, None, code,
+                          ip=request.remote_addr)
+            conn.commit()
+        finally:
+            conn.close()
+        flash("m_saved", "success")
+        return redirect(url_for("maintenance.locations"))
     q = (request.args.get("q") or "").strip()
+    edit = None
+    if request.args.get("edit") and _can("maint_admin"):
+        edit = _one("SELECT * FROM mnt_locations WHERE id=?", (svc._as_ticket_id(request.args.get("edit")),))
     conn = _db()
     try:
         sql = "SELECT * FROM mnt_locations WHERE is_active=1"
@@ -961,8 +1066,8 @@ def locations():
             "GROUP BY level ORDER BY c DESC").fetchall()
     finally:
         conn.close()
-    return render_template("maintenance/locations.html", rows=rows, q=q,
-                           levels=levels, active="maint_locations")
+    return render_template("maintenance/locations.html", rows=rows, q=q, edit=edit, loc_levels=LOC_LEVELS,
+                           can_admin=_can("maint_admin"), levels=levels, active="maint_locations")
 
 
 # --------------------------------------------------------------------------
@@ -2370,7 +2475,9 @@ def workflow_setting():
     finally:
         conn.close()
     flash("m_saved" if ok else msg, "success" if ok else "error")
-    return redirect(url_for("maintenance.workflow"))
+    # the same knobs are editable from Settings: go back where the admin was
+    return redirect(url_for("maintenance.settings" if request.form.get("back") == "settings"
+                            else "maintenance.workflow"))
 
 
 @bp.route("/workflow/text", methods=["POST"])
@@ -2396,14 +2503,40 @@ def workflow_text():
     return redirect(url_for("maintenance.workflow"))
 
 
-@bp.route("/settings")
+@bp.route("/settings", methods=["GET", "POST"])
 @login_required
 def settings():
+    """Only the settings the code really reads, each translated and explained: the
+    workflow knobs (saved through /workflow/setting), the shift start times (here),
+    the sticker switch (on Labels). Keys nothing reads are not shown."""
     _require("maint_admin")
+    from app.maintenance import machine_screen as ms
+    if request.method == "POST":
+        val = " ".join((request.form.get("shift_starts") or "").split())[:40]
+        starts = ms.parse_shift_starts(val)
+        if not starts:
+            flash("mt2e.shift_bad", "error")
+        else:
+            val = ",".join("%02d:%02d" % divmod(x, 60) for x in starts)
+            conn = _db()
+            try:
+                old = svc._setting(conn, "shift_starts")
+                if not conn.execute("UPDATE mnt_settings SET value=? WHERE key='shift_starts'", (val,)).rowcount:
+                    conn.execute("INSERT INTO mnt_settings (key,value) VALUES ('shift_starts',?)", (val,))
+                svc.audit(conn, _u(), "setting_change", "setting", None, old, "shift_starts=" + val,
+                          ip=request.remote_addr)
+                conn.commit()
+            finally:
+                conn.close()
+            flash("m_saved", "success")
+        return redirect(url_for("maintenance.settings"))
+    lang = _lang() if _lang() in ("en", "ar", "tr") else "en"
     conn = _db()
     try:
         matrix = conn.execute("SELECT * FROM mnt_approval_matrix ORDER BY id").fetchall()
-        sett = conn.execute("SELECT * FROM mnt_settings ORDER BY key").fetchall()
+        knobs = wf.page_data(conn, lang=lang)["settings"]
+        shift = {"value": svc._setting(conn, "shift_starts", ms.SHIFT_DEFAULT), "now": ms.current_shift(conn)}
+        public_on = svc._setting(conn, "public_qr_report", "1") == "1"
         counts = {
             "machines": conn.execute("SELECT COUNT(*) c FROM mnt_machines").fetchone()["c"],
             "spares": conn.execute("SELECT COUNT(*) c FROM mnt_spare_parts").fetchone()["c"],
@@ -2411,8 +2544,8 @@ def settings():
         }
     finally:
         conn.close()
-    return render_template("maintenance/settings.html", matrix=matrix, settings=sett,
-                           counts=counts, active="maint_settings")
+    return render_template("maintenance/settings.html", matrix=matrix, knobs=knobs, wf=wf, lang=lang,
+                           shift=shift, public_on=public_on, counts=counts, active="maint_settings")
 
 
 # --------------------------------------------------------------------------

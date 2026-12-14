@@ -44,6 +44,13 @@
   .er-done { text-align:center; padding:30px 16px; }
   .er-done .er-emoji { font-size:80px; }
   #erPhoto { display:none; }
+  .er-find { display:flex; gap:8px; margin:0 0 12px; }
+  .er-find input { flex:1 1 auto; min-width:0; min-height:52px; font-size:17px; padding:0 14px; border:2px solid var(--line);
+                   border-radius:14px; background:var(--panel); color:var(--ink); }
+  .er-findbtn { flex:0 0 auto; min-height:52px; min-width:52px; padding:0 14px; border:2px solid var(--line); border-radius:14px;
+                background:var(--panel); color:var(--ink); font-size:18px; font-weight:800; display:inline-flex;
+                align-items:center; justify-content:center; text-decoration:none; cursor:pointer; }
+  #erMachines + .er-sub, .er-find + .er-sub { display:inline-flex; min-height:44px; align-items:center; }
 </style>
 
 <div class="er-wrap">
@@ -58,12 +65,19 @@
 
   <div class="er-step on" data-step="0">
     <div class="er-prompt"><span data-i18n="m.easy_pick_machine">👆 Choose your machine</span><button class="er-spk flat" type="button" data-speak>🔊</button></div>
+    <form class="er-find" method="get" action="{{ url_for('maintenance.easy_report') }}" role="search">
+      <input type="search" name="q" value="{{ q }}" maxlength="60" inputmode="search" autocomplete="off"
+             aria-label="Machine number, name or line" data-i18n-ph="mt2e.easy_search_ph" placeholder="Machine number, name or line">
+      <button class="er-findbtn" type="submit" aria-label="Search">🔍</button>
+      <a class="er-findbtn" href="{{ url_for('maintenance.scan') }}" aria-label="Scan QR"><span aria-hidden="true">📷</span>&nbsp;<span data-i18n="mt2e.easy_scan">Scan</span></a>
+    </form>
+    {% if q %}<a class="er-sub" href="{{ url_for('maintenance.easy_report') }}" data-i18n="m.reg_clear">Clear</a>{% endif %}
     <div class="er-grid" id="erMachines">
       {% for mm in machines %}
       <div class="er-card" data-mid="{{ mm.id }}" data-mtype="{{ (mm.type or '')|lower }}">
         <div class="er-emoji er-m-emoji">🏭</div>
-        <div class="er-code">{{ mm.code }}</div>
-        <div class="er-sub">{{ mm.name }}</div>
+        <div class="er-code" dir="ltr">{{ mm.code }}</div>
+        <div class="er-sub">{{ mm.name }}{% if mm.line_no %} · {{ mm.line_no }}{% endif %}</div>
       </div>
       {% else %}
       <div class="er-sub" data-i18n="m.no_machines">No machines found.</div>
@@ -95,8 +109,8 @@
       <label class="er-mediabtn" id="erPhotoBtn" for="erPhoto"><span class="er-emoji">📸</span><span data-i18n="m.easy_take_photo">Take a photo</span></label>
       <input type="file" id="erPhoto" accept="image/*" capture="environment">
       <button class="er-mediabtn" id="erVoiceBtn" type="button"><span class="er-emoji">🎤</span><span id="erVoiceLabel" data-i18n="m.easy_record_voice">Record voice (optional)</span></button>
-      <button class="er-submit" id="erSubmit" type="button" disabled><span class="er-emoji" style="font-size:26px">✅</span><span data-i18n="m.easy_send">SEND</span></button>
-      <div class="er-sub" data-i18n="m.easy_need_photo">A photo is needed to send.</div>
+      <button class="er-submit" id="erSubmit" type="button"><span class="er-emoji" style="font-size:26px">✅</span><span data-i18n="m.easy_send">SEND</span></button>
+      <div class="er-sub" data-i18n="mt2e.easy_photo_helps">A photo helps the technician, but you can send without one.</div>
     </div>
   </div>
 
@@ -105,6 +119,7 @@
       <div class="er-emoji">👍</div>
       <div class="er-prompt" style="justify-content:center"><span data-i18n="m.easy_already">Already reported. Maintenance knows about this machine.</span><button class="er-spk flat" type="button" data-speak>🔊</button></div>
       <div class="er-sub" style="text-align:center" id="erDupNo"></div>
+      <div class="er-sub" style="text-align:center;font-size:15px;font-weight:700" id="erDupAdded" hidden data-i18n="mt2e.easy_added">Your report was added to it and the technician was told.</div>
       <button class="er-submit" style="background:var(--tc-red);max-width:320px;margin:10px auto" type="button" onclick="location.reload()"><span data-i18n="m.easy_again">Report another</span></button>
     </div>
   </div>
@@ -213,6 +228,10 @@
     c.addEventListener("click", function () { state.mid = c.dataset.mid; show(1); });
   });
 
+  // ?machine=<id>: the machine is already known (opened from its screen / a link) -> skip step 1
+  var PRE = {{ pre|tojson }};
+  if (PRE) { state.mid = String(PRE); }
+
   // categories
   var cg = document.getElementById("erCats");
   CATS.forEach(function (cat) {
@@ -242,6 +261,7 @@
     if (window.tcApplyI18n) window.tcApplyI18n();
   }
   if (window.tcApplyI18n) window.tcApplyI18n();
+  if (PRE) show(1, false);
 
   // stopped / running
   document.querySelectorAll('[data-stopped]').forEach(function (b) {
@@ -284,9 +304,11 @@
 
   // submit
   submitBtn.addEventListener("click", function () {
-    if (!state.photo || !state.cat) return;
+    if (!state.cat) return;
     submitBtn.disabled = true;
-    var desc = "[Easy] " + state.cat.t + (state.sub ? " → " + state.sub.t : "") + (state.stopped ? " — machine STOPPED" : "");
+    // in the worker's own language (the labels the screen showed), not the English source
+    var desc = "[Easy] " + T("me.cat_" + state.cat.k, state.cat.t) + (state.sub ? " → " + T("me.sub_" + state.sub.k, state.sub.t) : "")
+      + (state.stopped ? " — " + T("mt2e.easy_desc_stopped", "machine STOPPED") : "");
     var fd = new FormData();
     fd.append("_csrf", CSRF);
     fd.append("machine_id", state.mid || "");
@@ -295,7 +317,8 @@
     fd.append("priority", state.stopped ? "high" : "medium");
     fd.append("severity", state.stopped ? "major" : "moderate");
     fd.append("requester", "{{ (cu.full_name or cu.username)|e }}");
-    fd.append("shift", "A");
+    // no shift: the server takes it from the clock (settings: shift start times)
+    fd.append("fault_code", state.sub ? state.cat.k + "_" + state.sub.k : "other");
     fd.append("source", "easy");
     fd.append("description", desc);
     if (state.photo) fd.append("photos", state.photo);
@@ -309,6 +332,8 @@
           return r.json().catch(function () { return {}; }).then(function (j) {
             var el = document.getElementById("erDupNo");
             if (el) el.textContent = j.ticket_no || "";
+            var ad = document.getElementById("erDupAdded");
+            if (ad) ad.hidden = !j.added;
             submitBtn.disabled = false;
             show(6);
           });

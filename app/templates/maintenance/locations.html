@@ -26,6 +26,47 @@
   </div>
 </div>
 
+{% if can_admin %}
+{# add one place / edit one (maint_admin): a new line without an Excel import #}
+{% set e = edit or {} %}
+<details class="panel mt-3"{% if edit %} open{% endif %} id="locForm">
+  <summary class="panel-head" style="cursor:pointer;min-height:48px">
+    <h3>{% if edit %}<span data-i18n="mt2e.loc_edit">Edit place</span> · <span dir="ltr">{{ e.code }}</span>{% else %}<span data-i18n="mt2e.loc_add">Add a place</span>{% endif %}</h3></summary>
+  <form method="post" action="{{ url_for('maintenance.locations') }}" class="panel-pad">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {% if edit %}<input type="hidden" name="id" value="{{ e.id }}">{% endif %}
+    <div class="grid cols-3">
+      {% if not edit %}
+      <div class="field"><label data-i18n="cat.code">Code</label>
+        <input name="code" required maxlength="40" dir="ltr" placeholder="LINE-A-01" style="text-transform:uppercase"></div>
+      {% endif %}
+      <div class="field"><label data-i18n="m.loc_level">Level</label>
+        <select name="level"><option value=""></option>
+          {% for lv in loc_levels %}<option value="{{ lv }}" {{ 'selected' if e.level == lv }} data-i18n="mt2e.lvl_{{ lv }}">{{ lv|title }}</option>{% endfor %}</select></div>
+      <div class="field"><label data-i18n="mt2e.loc_label_en">Name (English)</label>
+        <input name="label_en" required maxlength="120" value="{{ e.label_en or '' }}"></div>
+      <div class="field"><label data-i18n="mt2e.loc_label_local">Name (local)</label>
+        <input name="label_tr" maxlength="120" value="{{ e.label_tr or '' }}"></div>
+      <div class="field"><label data-i18n="m.department">Department</label>
+        <input name="department" maxlength="120" value="{{ e.department or '' }}"></div>
+      <div class="field"><label data-i18n="m.line">Line</label>
+        <input name="line_no" maxlength="120" value="{{ e.line_no or '' }}"></div>
+      <div class="field"><label data-i18n="m.loc_parent">Within</label>
+        <input name="parent_code" maxlength="120" dir="ltr" value="{{ e.parent_code or '' }}"></div>
+    </div>
+    <div class="field"><label data-i18n="m.remarks">Remarks</label><input name="notes" maxlength="120" value="{{ e.notes or '' }}"></div>
+    <p class="muted" style="font-size:12.5px" data-i18n="mt2e.loc_hint">Type the line exactly as it is written on the machines (for example A01), so the machine count matches.</p>
+    <div class="flex gap wrap">
+      <button class="btn btn-primary" type="submit" style="min-height:44px" data-i18n="mwf.action.save">Save</button>
+      {% if edit %}
+      <button class="btn btn-ghost" type="submit" name="hide" value="1" style="min-height:44px" data-i18n="mt2e.loc_hide">Remove from the list</button>
+      <a class="btn btn-ghost" style="min-height:44px" href="{{ url_for('maintenance.locations') }}" data-i18n="m.cancel">Cancel</a>
+      {% endif %}
+    </div>
+  </form>
+</details>
+{% endif %}
+
 <div class="panel mt-3">
   <div class="panel-head"><h3 data-i18n="m.loc_list">Places on file</h3>
     <span class="muted" style="font-size:12px">{{ rows|length }}</span></div>
@@ -43,7 +84,7 @@
       <tbody>
       {% for r in rows %}
         <tr>
-          <td><b>{{ r.code }}</b></td>
+          <td><b>{{ r.code }}</b>{% if can_admin %}<div><a class="btn btn-ghost btn-sm" style="min-height:44px" href="{{ url_for('maintenance.locations', edit=r.id) }}#locForm" data-i18n="mwf.action.edit">Edit</a></div>{% endif %}</td>
           <td><span class="badge b-unknown">{{ r.level or '—' }}</span></td>
           <td>{{ r.label_en or r.label_tr or '—' }}
             {% if r.label_tr and r.label_tr != r.label_en %}<div class="muted" style="font-size:12px">{{ r.label_tr }}</div>{% endif %}</td>
