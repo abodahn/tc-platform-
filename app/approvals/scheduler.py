@@ -53,6 +53,8 @@ def _lazy(module, fn):
 
 def _sweeps():
     return (("escalations", _lazy("services", "run_escalations")),
+            # ---- maintenance lane D: due PM work orders (idempotent) + stalled spare-part reminders ----
+            ("mnt_parts_pm", lambda: importlib.import_module("app.maintenance.parts_flow").sweep()),
             ("aging_alerts", _lazy("aging", "run_aging_alerts")),
             ("quote_wait", _lazy("services", "run_quote_wait_sweep")),
             ("overdue_deliveries", _lazy("delivery", "run_overdue_alerts")),

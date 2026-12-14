@@ -1,35 +1,72 @@
 {% extends "base.html" %}
 {% block title %}Spare Part Requests{% endblock %}
-{% block head %}{% include "maintenance/_mobile.html" %}{% endblock %}
+{% block head %}{% include "maintenance/_mobile.html" %}
+<style>
+.mt2d .btn, .mt2d select, .mt2d input { min-height: 44px; }
+.mt2d-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.mt2d-tabs a { display: inline-flex; align-items: center; gap: 6px; }
+.mt2d-issue { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1 1 260px; }
+.mt2d-issue select { flex: 1 1 180px; min-width: 0; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 0 12px; }
+</style>{% endblock %}
 {% block content %}
+<div class="mt2d">
 <div class="page-head"><div><div class="eyebrow" data-i18n="nav.maintenance">Maintenance</div>
   <h1 data-i18n="nav.maint_requests">Spare Part Requests</h1></div></div>
 
+<nav class="mt2d-tabs" aria-label="filter">
+  {% for key, label, fb in [('open','mt2d.tab_open','Open'), ('todo','mt2d.tab_todo','To issue'),
+                            ('receipt','mt2d.tab_receipt','Waiting receipt'), ('stock','mt2d.tab_stock','Out of stock'),
+                            ('wait','mt2d.tab_wait','Waiting approval'), ('all','mt2d.tab_all','All')] %}
+  <a class="btn btn-sm {{ 'btn-primary' if tab==key else 'btn-ghost' }}" href="{{ url_for('maintenance.requests', s=key) }}"
+     {% if tab==key %}aria-current="page"{% endif %}><span data-i18n="{{ label }}">{{ fb }}</span>{% if counts.get(key) is not none %} <span class="tag">{{ counts[key] }}</span>{% endif %}</a>
+  {% endfor %}
+</nav>
+
 <div class="grid cols-1" style="gap:14px">
   {% for r in reqs %}
-  <div class="panel">
-    <div class="panel-head">
+  <div class="panel" id="req-{{ r.id }}">
+    <div class="panel-head" style="flex-wrap:wrap;gap:6px">
       <h3>{{ r.request_no }} <span class="badge {{ mbadge(r.status) }}">{{ r.status|mhuman }}</span></h3>
       <span class="muted">{{ r.technician }} · {{ r.urgency|mhuman }} · {{ r.created_at|lt }}</span>
     </div>
-    <div class="tbl-wrap"><table class="tbl">
+    {% if r.reason %}<div class="panel-pad muted" style="padding-bottom:0"><span data-i18n="m.reason">Reason</span>: {{ r.reason|ut }}</div>{% endif %}
+    <div class="tbl-wrap" style="overflow-x:auto"><table class="tbl">
       <thead><tr><th data-i18n="m.part">Part</th><th data-i18n="m.qty">Requested</th>
-        <th data-i18n="m.qty_approved">Approved</th><th data-i18n="m.qty_issued">Issued</th><th>Avail@req</th></tr></thead>
+        <th data-i18n="m.qty_approved">Approved</th><th data-i18n="m.qty_issued">Issued</th><th data-i18n="mt2d.avail_at_req">In stock when asked</th></tr></thead>
       <tbody>{% for it in items[r.id] %}<tr><td>{{ it.part_code }} · {{ it.part_name }}</td>
         <td>{{ it.qty_requested }} {{ it.uom }}</td><td>{{ it.qty_approved }}</td><td>{{ it.qty_issued }}</td>
         <td>{{ it.available_at_request }}</td></tr>{% endfor %}</tbody></table></div>
     <div class="panel-pad flex gap wrap center">
-      <a class="btn btn-ghost btn-sm" href="{{ url_for('maintenance.ticket_detail', tid=r.ticket_id) }}" data-i18n="m.open_ticket">Open ticket</a>
+      {% if r.ticket_id %}<a class="btn btn-ghost btn-sm" href="{{ url_for('maintenance.ticket_detail', tid=r.ticket_id) }}" data-i18n="m.open_ticket">Open ticket</a>{% endif %}
       {% if r.status=='approved' and mcan('maint_store') %}
-      <form method="post" action="{{ url_for('maintenance.request_issue', rid=r.id) }}" class="flex gap center">
-        <input name="received_by" placeholder="Received by (technician)" style="height:38px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 12px">
+      {% set default_rb = assigned.get(r.ticket_id) or r.technician %}
+      <form method="post" action="{{ url_for('maintenance.request_issue', rid=r.id) }}" class="mt2d-issue">
+        <input type="hidden" name="s" value="{{ tab }}">
+        <label class="sr-only" for="rb{{ r.id }}" data-i18n="mt2d.received_by">Received by (technician)</label>
+        <select id="rb{{ r.id }}" name="received_by" required>
+          <option value="" data-i18n="mt2d.pick_receiver">Who takes the part?</option>
+          {% set names = techs|map(attribute='name')|list %}
+          {% if default_rb and default_rb not in names %}<option value="{{ default_rb }}" selected>{{ default_rb }}</option>{% endif %}
+          {% for tch in techs %}<option value="{{ tch.name }}" {{ 'selected' if tch.name==default_rb }}>{{ tch.name }}</option>{% endfor %}
+        </select>
         <button class="btn btn-primary btn-sm"><svg class="ico"><use href="#i-check"></use></svg><span data-i18n="m.issue">Issue</span></button>
       </form>
       {% elif r.status=='issued' and mcan('maint_technician') %}
       <form method="post" action="{{ url_for('maintenance.request_receive', rid=r.id) }}">
+        <input type="hidden" name="s" value="{{ tab }}">
         <button class="btn btn-primary btn-sm" data-i18n="m.receive">Confirm receiving</button></form>
       {% elif r.status=='out_of_stock' %}
       <span class="badge b-critical" data-i18n="m.ai_out_purchase">Out of stock — purchase recommendation</span>
+      {% for p in req_prs.get(r.id, []) %}
+      <a class="tag" href="{{ url_for('approvals.detail', pr_id=p.id) }}" style="padding:6px 10px">🛒 {{ p.pr_no }}{% if p.po_no %} · {{ p.po_no }}{% endif %} ·
+        <span{% if proc_i18n_has('proc.status.' ~ p.status) %} data-i18n="proc.status.{{ p.status }}"{% endif %}>{{ p.status|replace('_',' ')|title }}</span></a>
+      {% else %}<span class="muted" data-i18n="mt2d.no_pr_yet">No purchase request yet</span>{% endfor %}
+      {% endif %}
+      {% if cancel_ok.get(r.id) %}
+      <form method="post" action="{{ url_for('maintenance.request_cancel', rid=r.id) }}" style="margin-inline-start:auto"
+            onsubmit="return confirm((window.tcT && tcT('mt2d.cancel_confirm')) || 'Cancel this spare request?')">
+        <input type="hidden" name="s" value="{{ tab }}">
+        <button class="btn btn-ghost btn-sm" style="color:var(--crit)" data-i18n="mt2d.cancel_request">Cancel request</button></form>
       {% endif %}
     </div>
     {% if r.status=='out_of_stock' and alts.get(r.id) %}
@@ -45,5 +82,7 @@
     {% endif %}
   </div>
   {% else %}<div class="panel"><div class="empty" data-i18n="m.no_records">No requests yet</div></div>{% endfor %}
+</div>
+{% if reqs|length >= limit %}<div class="muted mt-3"><span data-i18n="sf.showing">Showing</span> {{ limit }}</div>{% endif %}
 </div>
 {% endblock %}

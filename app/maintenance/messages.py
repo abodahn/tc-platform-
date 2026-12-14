@@ -40,6 +40,53 @@ MESSAGES = {
     "Spare request rejected": {"ar": "تم رفض طلب قطع الغيار", "tr": "Yedek parça talebi reddedildi"},
     "Spare request returned": {"ar": "تمت إعادة طلب قطع الغيار للتوضيح", "tr": "Yedek parça talebi açıklama için iade edildi"},
     "Spare request approved": {"ar": "تمت الموافقة على طلب قطع الغيار", "tr": "Yedek parça talebi onaylandı"},
+    # --- parts / store / PM notices (fix lane D) ---
+    "Spare part not in stock": {"ar": "القطعة مش موجودة في المخزن", "tr": "Yedek parça stokta yok"},
+    "%s: the part is not in the store. It is being bought; you will be told when it arrives.": {
+        "ar": "%s: القطعة مش موجودة في المخزن. بيتم شراؤها، وهنبلغك أول ما توصل.",
+        "tr": "%s: parça depoda yok. Satın alınıyor; geldiğinde size bildirilecek.",
+    },
+    "%s was sent back with a question: %s": {
+        "ar": "%s رجع لك بسؤال: %s",
+        "tr": "%s bir soruyla geri gönderildi: %s",
+    },
+    "%s approved. The store will issue the parts.": {
+        "ar": "تمت الموافقة على %s. المخزن هيصرف القطع.",
+        "tr": "%s onaylandı. Depo parçaları verecek.",
+    },
+    "Spare parts issued": {"ar": "تم صرف قطع الغيار", "tr": "Yedek parçalar verildi"},
+    "%s: parts issued. Collect them from the store and confirm receiving.": {
+        "ar": "%s: القطع اتصرفت. استلمها من المخزن وأكّد الاستلام.",
+        "tr": "%s: parçalar verildi. Depodan alın ve teslim aldığınızı onaylayın.",
+    },
+    "Parts returned to store": {"ar": "قطع رجعت للمخزن", "tr": "Parçalar depoya iade edildi"},
+    "%s: %s x %s returned by the technician. Please check the shelf.": {
+        "ar": "%s: الفني رجّع %s عدد %s. راجع الرف من فضلك.",
+        "tr": "%s: teknisyen %s x %s iade etti. Lütfen rafı kontrol edin.",
+    },
+    "Spare request cancelled": {"ar": "تم إلغاء طلب قطع الغيار", "tr": "Yedek parça talebi iptal edildi"},
+    "%s was cancelled. Do not issue it.": {
+        "ar": "تم إلغاء %s. متصرفوش.",
+        "tr": "%s iptal edildi. Vermeyin.",
+    },
+    "Preventive maintenance due": {"ar": "صيانة وقائية مطلوبة", "tr": "Önleyici bakım zamanı"},
+    "%s: %s is due on %s.": {
+        "ar": "%s: %s ميعادها يوم %s.",
+        "tr": "%s: %s için tarih %s.",
+    },
+    "Spare request still waiting": {"ar": "طلب قطع الغيار لسه مستني", "tr": "Yedek parça talebi hâlâ bekliyor"},
+    "%s is still waiting for approval.": {
+        "ar": "%s لسه مستني الموافقة.",
+        "tr": "%s hâlâ onay bekliyor.",
+    },
+    "%s is approved and still waiting to be issued.": {
+        "ar": "%s متوافق عليه ولسه مستني الصرف من المخزن.",
+        "tr": "%s onaylandı ve hâlâ depodan verilmeyi bekliyor.",
+    },
+    "%s: parts were issued. Please confirm you received them.": {
+        "ar": "%s: القطع اتصرفت. أكّد إنك استلمتها من فضلك.",
+        "tr": "%s: parçalar verildi. Lütfen teslim aldığınızı onaylayın.",
+    },
     "Ticket closed": {"ar": "تم إغلاق التذكرة", "tr": "Talep kapatıldı"},
     "Spare part arrived": {"ar": "وصلت قطعة الغيار", "tr": "Yedek parça geldi"},
     "Parts arrived": {"ar": "وصلت قطع الغيار", "tr": "Parçalar geldi"},
