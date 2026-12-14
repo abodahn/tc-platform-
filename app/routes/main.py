@@ -189,6 +189,8 @@ def visible_nav_for(user):
         from app.hrm.comp.common import nav_hidden as _hrm_f_hidden
         _hide += _hrm_f_hidden(user)
         # ---- end lane F ----
+        from app.approvals.monthly_report import nav_hidden as _mrep_hidden
+        _hide += _mrep_hidden(user)
         from app import proc_scope
         _only = proc_scope.NAV_KEYS if proc_scope.is_procurement_only(user) else None
         for section in NAV:
@@ -1343,6 +1345,14 @@ def search():
                     results.append({"type": "module", "name": _gt(lg, "sav.nav"),
                                     "sub": _gt(lg, "nav.proc_home"),
                                     "url": url_for("approvals.savings")})
+            # Monthly report: the page's own scope (finance / management / warehouse / mapped managers).
+            if fuzzy(" ".join(_gt(x, k) for x in ("en", "ar", "tr")
+                              for k in ("mrep.nav", "mrep.search_terms"))):
+                from app.approvals.monthly_report import nav_hidden as _mrep_hidden
+                if not _mrep_hidden(user):
+                    results.append({"type": "module", "name": _gt(lg, "mrep.nav"),
+                                    "sub": _gt(lg, "nav.proc_home"),
+                                    "url": url_for("approvals.monthly_report")})
             # Item history: every procurement viewer (rows they may not open are masked there).
             if fuzzy(" ".join(_gt(x, k) for x in ("en", "ar", "tr")
                               for k in ("proc.itemlife.nav", "proc.itemlife.search_terms"))):

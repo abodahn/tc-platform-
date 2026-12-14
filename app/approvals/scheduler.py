@@ -57,6 +57,7 @@ def _sweeps():
             ("quote_wait", _lazy("services", "run_quote_wait_sweep")),
             ("overdue_deliveries", _lazy("delivery", "run_overdue_alerts")),
             ("weekly_digest", _lazy("digest", "maybe_send_weekly")),
+            ("monthly_report", _lazy("monthly_report", "maybe_send_monthly")),
             # queued / retryable market checks: drained in their own thread + lease,
             # so a slow web search never holds this pass
             ("market_checks", _lazy("market_check", "kick")),
