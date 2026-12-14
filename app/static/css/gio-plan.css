@@ -1,0 +1,66 @@
+/* Garments IO plan lane — only what gio.css does not cover: the period filter,
+   the load Gantt and the impact verdicts. Logical properties throughout (RTL mirrors). */
+
+.gp-filter { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; margin-bottom: var(--sp-4); }
+.gp-filter input, .gp-filter select { min-height: 48px; }
+.gp-filter label { display: inline-flex; gap: 6px; align-items: center; font-size: var(--fs-sm); color: var(--muted); }
+.gp-filter .btn { min-height: 48px; }
+.gp-seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden;
+  background: var(--panel); }
+.gp-seg a { min-height: 48px; padding: 0 14px; display: inline-flex; align-items: center; color: inherit;
+  text-decoration: none; font-weight: 600; font-size: var(--fs-sm); white-space: nowrap; }
+.gp-seg a + a { border-inline-start: 1px solid var(--line); }
+.gp-seg a[aria-current="page"] { background: var(--ink); color: var(--panel); }
+.gp-seg a:focus-visible { outline: 2px solid var(--tc-red); outline-offset: -2px; }
+
+.gp-note { padding: var(--sp-3) var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--panel-2); margin-bottom: var(--sp-4); font-size: var(--fs-sm); }
+.gp-note.warn { background: var(--warn-bg); border-color: transparent; color: var(--ink); }
+
+/* Load Gantt: lines x days, allocation bars under each line */
+.gp-gantt { display: grid; grid-template-columns: 150px repeat(var(--n), minmax(30px, 1fr));
+  min-width: calc(150px + var(--n) * 30px); font-size: var(--fs-xs); }
+.gp-gantt .hd { font-weight: 600; color: var(--muted); text-align: center; padding: 4px 0;
+  border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.gp-gantt .ln { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--panel); padding: 6px 8px;
+  font-weight: 650; border-bottom: 1px solid var(--line-2); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.gp-gantt .ln.sub { font-weight: 400; border-bottom: 0; padding: 0; }
+.gp-gantt .c { min-height: 30px; display: grid; place-items: center; border-bottom: 1px solid var(--line-2);
+  border-inline-start: 1px solid var(--line-2); font-variant-numeric: tabular-nums; color: var(--muted); }
+.gp-gantt .c.on { color: var(--ink-2); }
+.gp-gantt .c.hi { background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+.gp-gantt .c.over { background: var(--crit-bg); color: var(--crit); font-weight: 700; }
+.gp-gantt .c.na { background: repeating-linear-gradient(45deg, transparent 0 4px, var(--line-2) 4px 5px); }
+.gp-bar { min-height: 26px; margin: 2px 1px; border-radius: var(--r-sm); background: var(--panel-2);
+  border: 1px solid var(--ink-2); padding: 0 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  line-height: 24px; color: inherit; text-decoration: none; }
+.gp-bar.late { border-color: var(--crit); background: var(--crit-bg); color: var(--crit); font-weight: 600; }
+.gp-legend { display: flex; flex-wrap: wrap; gap: var(--sp-3); font-size: var(--fs-xs); color: var(--muted);
+  margin-top: var(--sp-2); }
+.gp-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px;
+  margin-inline-end: 4px; border: 1px solid var(--line); }
+
+/* Impact verdicts */
+.gp-better { color: var(--ok); font-weight: 650; }
+.gp-worse { color: var(--crit); font-weight: 650; }
+
+/* Proposal cards (one level, no nesting) */
+.gp-prop { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-4); background: var(--panel); }
+.gp-prop + .gp-prop { margin-top: var(--sp-3); }
+.gp-prop h4 { margin: 0 0 4px; font-size: var(--fs-md); }
+.gp-opts { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  margin-top: var(--sp-3); }
+.gp-opt { border-top: 1px solid var(--line); padding-top: var(--sp-3); display: grid; gap: var(--sp-2); align-content: start; }
+.gp-opt b { font-size: var(--fs-sm); }
+.gp-opt .btn, .gp-prop .btn { min-height: 48px; }
+.gp-opt input, .gp-opt select, .gp-prop input { min-height: 48px; width: 100%; }
+.gp-facts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: 6px; }
+
+.gp-num-cell { font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+.gp-score { font-weight: 700; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 640px) {
+  .gp-filter label { flex: 1 1 140px; }
+  .gp-filter input[type="date"] { flex: 1; }
+}

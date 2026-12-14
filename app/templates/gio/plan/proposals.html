@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Garments IO · Re-plan proposals{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/gio-plan.css') }}">{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+{% set kinds = {'behind': ('gio.plan.kind.behind', 'Line behind plan', 'warn'), 'machine_down': ('gio.plan.kind.machine_down', 'Machines down', 'crit'), 'absenteeism': ('gio.plan.kind.absenteeism', 'Operators absent', 'warn')} %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow" data-i18n="gio.title">Garments IO</div>
+    <h1 data-i18n="gio.plan.prop.title">Re-plan proposals</h1>
+    <div class="sub" data-i18n="gio.plan.prop.sub">Found automatically every few minutes: lines more than 10% behind plan, machines down over 2 hours, and lines under 80% attendance. Choose one fix or dismiss.</div>
+  </div>
+  <div class="gio-actions">
+    <form method="post" action="{{ url_for('gio.plan_proposals_scan') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-ghost btn-sm" style="min-height:48px" data-i18n="gio.plan.prop.scan">Check now</button>
+    </form>
+  </div>
+</div>
+
+{% if not open_ %}
+<div class="panel"><div class="gio-empty">
+  <b data-i18n="gio.plan.prop.none">No re-plan needed right now</b>
+  <span data-i18n="gio.plan.prop.none_d">Every running allocation is on pace. Proposals appear here, in the bell and in My work as soon as a line slips.</span>
+</div></div>
+{% endif %}
+
+{% for p in open_ %}{% set k = kinds.get(p.kind, (p.kind, p.kind, '')) %}{% set pj = p.proposal or {} %}
+<article class="gp-prop" id="p{{ p.id }}">
+  <div class="flex gap center wrap">
+    <span class="gio-chip {{ k[2] }}" data-i18n="{{ k[0] }}">{{ k[1] }}</span>
+    <span class="muted gio-num">{{ p.created_at|lt(16) }}</span>
+  </div>
+  <h4 class="mt-4">{{ names.get(p.line_id, '') }} · <a href="/planning/orders/{{ p.order_id }}">{{ p.order.order_no or ('#' ~ p.order_id) }}</a>
+    {% if p.order.ship_date %}<span class="muted">· <span data-i18n="gio.plan.ship_date">Ship date</span> {{ p.order.ship_date }}</span>{% endif %}</h4>
+  <div class="muted">{{ p.reason }}</div>
+  <div class="gp-facts">
+    <span class="gio-chip"><span data-i18n="gio.plan.prop.remaining">Remaining</span>&nbsp;{{ '{:,}'.format(pj.remaining_qty or 0) }}</span>
+    <span class="gio-chip"><span data-i18n="gio.plan.prop.pace">Pace</span>&nbsp;{{ ((pj.ratio or 0) * 100)|round|int }}%</span>
+    <span class="gio-chip"><span data-i18n="gio.plan.prop.planned_end">Planned end</span>&nbsp;{{ pj.old_end }}</span>
+    <span class="gio-chip crit"><span data-i18n="gio.plan.prop.new_end">At this pace</span>&nbsp;{{ pj.new_end }} (+{{ pj.slip_days }})</span>
+  </div>
+
+  <div class="gp-opts">
+    <form class="gp-opt" method="post" action="{{ url_for('gio.plan_proposal_apply', pid=p.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="decision" value="extend">
+      <b data-i18n="gio.plan.opt.extend">Move the end date</b>
+      <span class="muted"><span data-i18n="gio.plan.opt.extend_d">Shift this allocation by</span> {{ pj.slip_days }} <span data-i18n="gio.plan.days">days</span> → {{ pj.new_end }}</span>
+      <button class="btn btn-ghost" data-i18n="gio.plan.opt.apply_extend">Apply new end date</button>
+    </form>
+    <form class="gp-opt" method="post" action="{{ url_for('gio.plan_proposal_apply', pid=p.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="decision" value="split">
+      <b data-i18n="gio.plan.opt.split">Move pieces to another line</b>
+      {% set sp = pj.split %}
+      {% set others = plines|rejectattr('id', 'equalto', p.pline_id)|list %}
+      {% if others %}
+      <label class="field"><span data-i18n="gio.plan.opt.to_line">To line</span>
+        <select name="target_pline">{% for l in others %}<option value="{{ l.id }}" {{ 'selected' if sp and sp.pline_id == l.id }}>{{ l.name }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="gio.qty">Qty</span>
+        <input type="number" name="move_qty" min="1" step="1" inputmode="numeric" value="{{ (sp.qty if sp and sp.qty else pj.remaining_qty) or 1 }}" required></label>
+      {% if sp %}<span class="muted">{% if sp.feasible %}<span class="gio-chip ok" data-i18n="gio.plan.opt.fits">Fits before the planned end</span>{% else %}<span class="gio-chip warn" data-i18n="gio.plan.opt.tight">That line is tight too</span>{% endif %} {{ '{:,}'.format(sp.free_min) }} <span data-i18n="gio.plan.opt.free_min">free min</span></span>{% endif %}
+      <button class="btn btn-ghost" data-i18n="gio.plan.opt.apply_split">Split to that line</button>
+      {% else %}
+      <span class="muted" data-i18n="gio.plan.opt.no_other">No other line with capacity.</span>
+      {% endif %}
+    </form>
+    <form class="gp-opt" method="post" action="{{ url_for('gio.plan_proposal_apply', pid=p.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="decision" value="overtime">
+      <b data-i18n="gio.plan.opt.overtime">Overtime</b>
+      <span class="muted">{{ pj.overtime_hours }} <span data-i18n="gio.plan.opt.ot_d">h per operator per day, for</span> {{ pj.overtime_days }} <span data-i18n="gio.plan.days">days</span></span>
+      {% if not pj.overtime_ok %}<span class="gio-chip warn" data-i18n="gio.plan.opt.ot_too_much">More than 4 h a day — combine with another fix</span>{% endif %}
+      <button class="btn btn-ghost" data-i18n="gio.plan.opt.apply_ot">Approve overtime</button>
+    </form>
+  </div>
+  <form class="flex gap center wrap mt-4" method="post" action="{{ url_for('gio.plan_proposal_dismiss', pid=p.id) }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input name="note" minlength="3" maxlength="300" required placeholder="Why no change is needed" data-i18n-ph="gio.plan.prop.dismiss_ph" style="flex:1 1 220px;min-height:48px">
+    <button class="btn btn-ghost btn-sm" style="min-height:48px" data-i18n="gio.plan.prop.dismiss">Dismiss</button>
+  </form>
+</article>
+{% endfor %}
+
+{% if done %}
+<section class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="gio.plan.prop.history">Decided</h3></div>
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr><th data-i18n="gio.date">Date</th><th data-i18n="gio.plan.prop.what">What</th><th data-i18n="gio.status">Status</th><th data-i18n="gio.plan.prop.by">By</th></tr></thead>
+    <tbody>{% for p in done %}{% set k = kinds.get(p.kind, (p.kind, p.kind, '')) %}<tr id="p{{ p.id }}">
+      <td class="gio-num">{{ p.decided_at|lt(16) }}</td>
+      <td><span data-i18n="{{ k[0] }}">{{ k[1] }}</span> · {{ names.get(p.line_id, '') }} · {{ p.order.order_no or ('#' ~ p.order_id) }}
+        {% if p.decision_note %}<div class="muted">{{ p.decision_note|ut }}</div>{% endif %}</td>
+      <td>{% if p.status == 'applied' %}<span class="gio-chip ok" data-i18n="gio.plan.dec.{{ p.decision }}">{{ p.decision }}</span>{% else %}<span class="gio-chip" data-i18n="gio.plan.prop.dismissed">Dismissed</span>{% endif %}</td>
+      <td>{{ p.decided_by or '' }}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+{% endblock %}

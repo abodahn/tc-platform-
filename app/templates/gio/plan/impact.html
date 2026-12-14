@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Garments IO · Impact{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/gio-plan.css') }}">{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+{% set labels = {
+  'efficiency': ('gio.kpi.efficiency', 'Efficiency', '%'), 'oee': ('gio.kpi.oee', 'OEE', '%'),
+  'ppo': ('gio.plan.k.ppo', 'Pieces per operator', ''), 'mpw': ('gio.plan.k.mpw', 'Earned min per worker', ''),
+  'pieces_per_day': ('gio.plan.k.pieces_day', 'Pieces per day', ''), 'dhu': ('gio.kpi.dhu', 'DHU', ''),
+  'rft': ('gio.kpi.rft', 'Right first time', '%'), 'downtime_per_day': ('gio.plan.k.downtime_day', 'Downtime per day (min)', ''),
+  'wasted_cost_per_day': ('gio.plan.k.wasted_day', 'Wasted-time cost per day (EGP)', ''),
+  'cpm': ('gio.plan.k.cpm', 'Cost per earned minute (EGP)', ''), 'otd': ('gio.plan.k.otd', 'On-time delivery', '%') } %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow" data-i18n="gio.title">Garments IO</div>
+    <h1 data-i18n="gio.plan.imp.title">Before / after impact</h1>
+    <div class="sub" data-i18n="gio.plan.imp.sub">A frozen baseline period compared with the current period, KPI by KPI.</div>
+  </div>
+  <div class="gio-actions"><a class="btn btn-ghost btn-sm" href="{{ url_for('gio.plan_leadership') }}" data-i18n="gio.plan.tile.leadership">Leadership dashboard</a></div>
+</div>
+
+{% if not baselines %}
+<div class="panel"><div class="gio-empty">
+  <b data-i18n="gio.plan.imp.none">No baseline yet</b>
+  <span data-i18n="gio.plan.imp.none_d">A manager freezes a past period (for example the month before Garments IO went live) as the baseline. Every later period is then compared with it.</span>
+</div></div>
+{% else %}
+<form class="gp-filter" method="get" action="{{ url_for('gio.plan_impact') }}">
+  <label><span data-i18n="gio.plan.imp.baseline">Baseline</span>
+    <select name="b" onchange="this.form.submit()">
+      {% for x in baselines %}<option value="{{ x.id }}" {{ 'selected' if b and b.id == x.id }}>{{ x.name }} · {{ x.date_from }} → {{ x.date_to }}{% if x.line_id %} · {{ names.get(x.line_id, '') }}{% endif %}</option>{% endfor %}
+    </select></label>
+  <input type="hidden" name="p" value="{{ p }}">
+  {% if p == 'custom' %}<input type="hidden" name="from" value="{{ d1 }}"><input type="hidden" name="to" value="{{ d2 }}">{% endif %}
+  <noscript><button class="btn btn-ghost btn-sm" data-i18n="gio.plan.apply">Apply</button></noscript>
+</form>
+{% set ep = 'gio.plan_impact' %}{% set extra = {'b': b.id} %}
+{% include "gio/plan/_period.html" %}
+
+{% if res %}
+{% if res.thin %}
+<div class="gp-note warn" role="status" data-i18n="gio.plan.imp.thin">Less than half the days in one of the periods have production data — read the comparison with care.</div>
+{% endif %}
+<section class="panel">
+  <div class="panel-head"><h3><span data-i18n="gio.plan.imp.compare">Baseline vs current</span></h3>
+    <span class="muted gio-num">{{ b.date_from }} → {{ b.date_to }} &nbsp;|&nbsp; {{ d1 }} → {{ d2 }}</span></div>
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr><th data-i18n="gio.plan.imp.kpi">KPI</th>
+      <th class="gio-num"><span data-i18n="gio.plan.imp.before">Before</span><div class="muted" style="font-weight:400">{{ res.cov_before[0] }}/{{ res.cov_before[1] }} <span data-i18n="gio.plan.imp.days">days with data</span></div></th>
+      <th class="gio-num"><span data-i18n="gio.plan.imp.after">Now</span><div class="muted" style="font-weight:400">{{ res.cov_after[0] }}/{{ res.cov_after[1] }} <span data-i18n="gio.plan.imp.days">days with data</span></div></th>
+      <th class="gio-num" data-i18n="gio.plan.imp.change">Change</th><th class="gio-num">%</th></tr></thead>
+    <tbody>
+    {% for r in res.rows %}{% set lb = labels[r.kpi] %}
+    <tr>
+      <td><b data-i18n="{{ lb[0] }}">{{ lb[1] }}</b></td>
+      <td class="gio-num">{{ (r.before ~ lb[2]) if r.before is not none else '—' }}</td>
+      <td class="gio-num">{{ (r.after ~ lb[2]) if r.after is not none else '—' }}</td>
+      <td class="gio-num {{ 'gp-better' if r.verdict == 'better' else ('gp-worse' if r.verdict == 'worse' else '') }}">
+        {% if r.delta is not none %}{{ '%+g'|format(r.delta) }}{% else %}—{% endif %}</td>
+      <td class="gio-num {{ 'gp-better' if r.verdict == 'better' else ('gp-worse' if r.verdict == 'worse' else '') }}">
+        {% if r.pct is not none %}{{ '%+.1f'|format(r.pct) }}%{% else %}—{% endif %}
+        {% if r.verdict == 'better' %}<span class="gio-chip ok" data-i18n="gio.plan.imp.better">better</span>{% elif r.verdict == 'worse' %}<span class="gio-chip crit" data-i18n="gio.plan.imp.worse">worse</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if b.notes %}<div class="panel-pad muted">{{ b.notes }}</div>{% endif %}
+</section>
+{% if can_manage %}
+<form method="post" action="{{ url_for('gio.plan_baseline_void', bid=b.id) }}" class="mt-4" onsubmit="var k='gio.plan.imp.void_q',v=window.tcT?tcT(k):k;return confirm(v&&v!==k?v:this.dataset.q)" data-q="Retire this baseline? It stays in the record.">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <button class="btn btn-ghost btn-sm" data-i18n="gio.plan.imp.void">Retire this baseline</button>
+</form>
+{% endif %}
+{% endif %}
+{% endif %}
+
+{% if can_manage %}
+<section class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="gio.plan.imp.set">Set a baseline</h3></div>
+  <div class="panel-pad">
+    <p class="muted" data-i18n="gio.plan.imp.set_d">Pick a finished period. Its KPIs are frozen now and never change, even if old data is edited later.</p>
+    <form method="post" action="{{ url_for('gio.plan_baseline_create') }}" class="gio-grid-2">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field"><span data-i18n="gio.plan.imp.name">Name</span><input name="name" maxlength="120" required placeholder="Before Garments IO" data-i18n-ph="gio.plan.imp.name_ph"></label>
+      <label class="field"><span data-i18n="gio.line">Line</span>
+        <select name="line_id"><option value="" data-i18n="gio.all_lines">All lines</option>
+          {% for l in lines %}<option value="{{ l.id }}">{{ l.name }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="gio.plan.from">From</span><input type="date" name="from" value="{{ def_from }}" max="{{ max_to }}" required></label>
+      <label class="field"><span data-i18n="gio.plan.to">To</span><input type="date" name="to" value="{{ def_to }}" max="{{ max_to }}" required></label>
+      <label class="field"><span data-i18n="gio.plan.imp.notes">Notes</span><input name="notes" maxlength="500"></label>
+      <div class="flex center"><button class="btn btn-primary gio-big" data-i18n="gio.plan.imp.freeze">Freeze baseline</button></div>
+    </form>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
