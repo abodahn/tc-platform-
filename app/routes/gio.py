@@ -4,6 +4,7 @@ page, contributed by the lanes (app/gio/<lane>/views.py registers its routes on
 this same blueprint and lists its tiles in app/gio/<lane>/__init__.py TILES).
 """
 import importlib
+import os
 import time
 
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
@@ -11,7 +12,7 @@ from flask import Blueprint, abort, flash, jsonify, redirect, render_template, r
 from app.auth import current_user, login_required, permission_required
 from app.db import get_db
 from app.gio import core
-from app.gio.constants import CAPTURE_MODES, DEFAULTS, GARMENT_TYPES, LANES
+from app.gio.constants import CAPTURE_MODES, DEFAULTS, GARMENT_TYPES, GROUP_ORDER, LANES
 
 bp = Blueprint("gio", __name__, url_prefix="/gio")
 
@@ -109,9 +110,8 @@ def index():
         mine = core.user_lines(conn, user.get("username"))
     finally:
         conn.close()
-    order = ["floor", "quality", "engineering", "packing", "management", "machines", "setup"]
-    groups = [(g, groups[g]) for g in order if g in groups] + \
-             [(g, v) for g, v in groups.items() if g not in order]
+    groups = [(g, groups[g]) for g in GROUP_ORDER if g in groups] + \
+             [(g, v) for g, v in groups.items() if g not in GROUP_ORDER]
     return render_template("gio/home.html", active="gio", s=s, groups=groups,
                            alerts=_alerts(user), mine=mine)
 
@@ -167,6 +167,32 @@ def setup():
         conn.close()
     return render_template("gio/setup.html", active="gio", lines=ls, settings=settings,
                            garment_types=GARMENT_TYPES, capture_modes=CAPTURE_MODES)
+
+
+# per-line pages whose closest row a name match would get wrong
+_NAV_NEAR = {"gio.balance_line": "gio_balance_yamazumi", "gio.balance_allocate": "gio_balance_allocate",
+             "gio.capture_line": "gio_capture_my_line"}
+
+
+@bp.app_template_global()
+def gio_nav_key(endpoint, active=None):
+    """Sidebar key for a /gio page: its own entry when it has one, else the hub."""
+    if not (endpoint or "").startswith("gio."):
+        return active
+    from app.navigation import GIO_NAV_KEYS
+    if endpoint in GIO_NAV_KEYS:
+        return GIO_NAV_KEYS[endpoint]
+    if endpoint in _NAV_NEAR:
+        return _NAV_NEAR[endpoint]
+    # a detail page (an order, a line) lights its own lane's closest row: gio.pack_order -> pack_orders
+    lane = endpoint.split(".", 1)[1].split("_", 1)[0] + "_"
+    best, key = 0, "gio"
+    for ep, k in GIO_NAV_KEYS.items():
+        if ep.startswith("gio." + lane):
+            n = len(os.path.commonprefix([ep, endpoint]))
+            if n > best:
+                best, key = n, k
+    return key
 
 
 # Lane routes register on this blueprint (import AFTER bp exists).

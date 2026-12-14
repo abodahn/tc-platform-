@@ -37,6 +37,18 @@ from app.hrm.constants import HUB_PERMS
 from app.hrm.desks import (DESK_PEOPLE, DESK_TIME, DESK_PAY, DESK_HIRING, DESK_GROWTH, DESK_REL,
                             DESK_SETUP)
 
+def _gio_items():
+    from app.gio.constants import GROUP_ORDER
+    from app.gio.core import _collect
+    tiles = sorted(_collect("TILES"), key=lambda t: GROUP_ORDER.index(t["group"]) if t["group"] in GROUP_ORDER
+                   else len(GROUP_ORDER))
+    items = [("gio", "nav.gio_home", "grid", "gio.index", "gio_view", "gio.group.floor")]
+    items += [("gio_%s_%s" % (t["lane"], t["key"]), t["i18n"], t.get("icon") or "grid", t["endpoint"],
+               t.get("perm") or "gio_view", "gio.group." + t["group"]) for t in tiles]
+    items.append(("gio_setup", "nav.gio_setup", "settings", "gio.setup", "gio_manage", "gio.group.setup"))
+    return items
+
+
 NAV = [
     # ---- Where a shift starts -----------------------------------------
     {"section": "nav.g_home", "items": [
@@ -103,8 +115,6 @@ NAV = [
 
     # ---- Making it. Material in, then cut, sew, wash, inspect, ship ---
     {"section": "nav.g_factory", "items": [
-        # Garments IO: ONE entry, the hub — every floor tool is a tile on it.
-        ("gio", "nav.gio", "factory", "gio.index", "gio_view", "nav.b_make"),
         ("warehouse", "nav.warehouse", "server", "warehouse.index", "wh_view", "nav.b_materials"),
         # The store's door to the orders waiting for goods (the open-orders list, rows -> receive form).
         ("wh_receiving", "proc.delivery.recv_nav", "boxes", "approvals.deliveries", "proc_receive", "nav.b_materials"),
@@ -120,6 +130,12 @@ NAV = [
         ("shipping", "nav.shipping", "cart", "shipping.index", "shp_view", "nav.b_out"),
         ("trace", "nav.trace", "map", "trace.index", "trc_view", "nav.b_out"),
     ]},
+
+    # ---- Garments IO: the floor system, its own section ----------------
+    # Built from the lanes' TILES (one list feeds the hub and the sidebar), banded
+    # by hub group; each row carries the tile's own permission, so a line
+    # supervisor sees the scan pages and an inspector the quality ones.
+    {"section": "nav.g_gio", "items": _gio_items()},
 
     # ---- Keeping it running. Nineteen items, so they are banded -------
     {"section": "nav.maintenance", "items": [
@@ -429,3 +445,7 @@ def band_of(item):
     """The band label for an item, or None. Items are 5- or 6-tuples, so this
     is the one place that difference is handled."""
     return item[5] if len(item) > 5 else None
+
+
+# endpoint -> sidebar key for the Garments IO section (pages without their own row light the hub)
+GIO_NAV_KEYS = {it[3]: it[0] for sec in NAV if sec["section"] == "nav.g_gio" for it in sec["items"]}

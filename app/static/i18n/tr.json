@@ -14573,5 +14573,8 @@
   "gio.capture.board.borrowed": "Başka hattan",
   "gio.capture.my.target_now": "Şu ana kadarki hedef",
   "gio.plan.lead.smv_differs": "Verim, MES panosu gibi her MES saatine girilen SMV ile hesaplanır. Planlanan SMV'si farklı olan siparişler:",
-  "gio.assist.say.bottleneck_rate": "Sınırı aşan yığılma yok. Son saatin en yavaş adımı: {line} hattında \"{op}\", {rate} adet ({wip} adet bekliyor)."
+  "gio.assist.say.bottleneck_rate": "Sınırı aşan yığılma yok. Son saatin en yavaş adımı: {line} hattında \"{op}\", {rate} adet ({wip} adet bekliyor).",
+  "nav.g_gio": "Garments IO",
+  "nav.gio_home": "Genel bakış",
+  "nav.gio_setup": "Hatlar ve eşikler"
 }

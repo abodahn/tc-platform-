@@ -11,6 +11,9 @@ from app.gio.constants import LANES
 I18N = {
     # --- navigation / hub ---
     "nav.gio": ("Garments IO", "Garments IO", "Garments IO"),
+    "nav.g_gio": ("Garments IO", "Garments IO", "Garments IO"),
+    "nav.gio_home": ("Overview", "نظرة عامة", "Genel bakış"),
+    "nav.gio_setup": ("Lines & thresholds", "الخطوط والحدود", "Hatlar ve eşikler"),
     "gio.title": ("Garments IO", "Garments IO", "Garments IO"),
     "gio.eyebrow": ("Floor to shipment, one place", "من الصالة للشحن في مكان واحد", "Üretimden sevkiyata tek yerde"),
     "gio.sub": ("Production, quality, packing and machines — live, per line, per operator.",

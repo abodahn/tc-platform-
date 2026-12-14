@@ -14573,5 +14573,8 @@
   "gio.capture.board.borrowed": "From another line",
   "gio.capture.my.target_now": "Target so far",
   "gio.plan.lead.smv_differs": "Efficiency uses the SMV typed on each MES hour, like the MES board. Orders whose planned SMV is different:",
-  "gio.assist.say.bottleneck_rate": "No pile-up over the limit. Slowest step in the last hour: \"{op}\" on {line}, {rate} pcs ({wip} pcs waiting)."
+  "gio.assist.say.bottleneck_rate": "No pile-up over the limit. Slowest step in the last hour: \"{op}\" on {line}, {rate} pcs ({wip} pcs waiting).",
+  "nav.g_gio": "Garments IO",
+  "nav.gio_home": "Overview",
+  "nav.gio_setup": "Lines & thresholds"
 }

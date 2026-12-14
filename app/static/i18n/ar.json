@@ -14573,5 +14573,8 @@
   "gio.capture.board.borrowed": "من خط تاني",
   "gio.capture.my.target_now": "التارجت لحد دلوقتي",
   "gio.plan.lead.smv_differs": "الكفاءة محسوبة بالـSMV المكتوب على كل ساعة في الـMES، زي لوحة الـMES. أوردرات الـSMV المخطط بتاعها مختلف:",
-  "gio.assist.say.bottleneck_rate": "مفيش تكدس فوق الحد. أبطأ خطوة في آخر ساعة: \"{op}\" على {line}، {rate} قطعة ({wip} قطعة مستنية)."
+  "gio.assist.say.bottleneck_rate": "مفيش تكدس فوق الحد. أبطأ خطوة في آخر ساعة: \"{op}\" على {line}، {rate} قطعة ({wip} قطعة مستنية).",
+  "nav.g_gio": "Garments IO",
+  "nav.gio_home": "نظرة عامة",
+  "nav.gio_setup": "الخطوط والحدود"
 }

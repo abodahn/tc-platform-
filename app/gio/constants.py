@@ -68,6 +68,9 @@ PROCESSED_RESULTS = ("good", "reject")
 SCAN_SOURCES = ("camera", "manual", "device", "supervisor")
 
 # --- default thresholds (every one overridable in gio_settings) ----------------
+# hub groups and sidebar bands, in floor-first order (one list for both)
+GROUP_ORDER = ("floor", "quality", "machines", "packing", "engineering", "management", "setup")
+
 DEFAULTS = {
     "smv_deviation_pct": 20.0,      # actual min/piece above SMV by more than this -> alert
     "dhu_line_alert": 8.0,          # line DHU in the last hour above this -> alert
