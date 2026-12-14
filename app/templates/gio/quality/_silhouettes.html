@@ -1,0 +1,9 @@
+{# The garment's views side by side (front, back). Needs garment, views, zone_en. #}
+<div class="gq-sils{% if tap is defined and tap %} gq-tap{% endif %}">
+  {% for v in views %}
+  <figure class="gq-sil" data-view="{{ v }}">
+    {% include "gio/quality/_sil_" ~ garment ~ "_" ~ v ~ ".html" %}
+    <figcaption class="muted" data-i18n="gio.quality.view.{{ v }}">{{ v|capitalize }}</figcaption>
+  </figure>
+  {% endfor %}
+</div>

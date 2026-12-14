@@ -1,0 +1,26 @@
+{# Shared GET filter bar: date range, line, order, defect code, stage. #}
+<form class="panel panel-pad gq-filters" method="get">
+  {% if extra_hidden %}{% for k, v in extra_hidden.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}{% endif %}
+  <label class="field"><span data-i18n="gio.quality.f.from">From</span><input type="date" name="d1" value="{{ f.d1 }}"></label>
+  <label class="field"><span data-i18n="gio.quality.f.to">To</span><input type="date" name="d2" value="{{ f.d2 }}"></label>
+  <label class="field"><span data-i18n="gio.quality.f.line">Line</span>
+    <select name="line"><option value="" data-i18n="gio.quality.f.all_lines">All lines</option>
+      {% for l in lines %}<option value="{{ l.id }}" {{ 'selected' if f.line_id == l.id }}>{{ l.name }}</option>{% endfor %}
+    </select></label>
+  <label class="field"><span data-i18n="gio.quality.f.order">Order</span>
+    <select name="order"><option value="" data-i18n="gio.quality.f.all_orders">All orders</option>
+      {% for o in orders %}<option value="{{ o.id }}" {{ 'selected' if f.order_id == o.id }}>{{ o.order_no }}{% if o.style_name %} · {{ o.style_name }}{% endif %}</option>{% endfor %}
+    </select></label>
+  <label class="field"><span data-i18n="gio.quality.f.code">Defect</span>
+    <select name="code"><option value="" data-i18n="gio.quality.f.all_codes">All defects</option>
+      {% for c in codes %}<option value="{{ c.code }}" {{ 'selected' if f.code == c.code }} data-loc-en="{{ c.code }} · {{ c.name_en }}" data-loc-ar="{{ c.code }} · {{ c.name_ar }}" data-loc-tr="{{ c.code }} · {{ c.name_tr }}">{{ c.code }} · {{ c.name_en }}</option>{% endfor %}
+    </select></label>
+  <label class="field"><span data-i18n="gio.quality.f.stage">Stage</span>
+    <select name="stage"><option value="" data-i18n="gio.quality.f.all_stages">Inline and end-line</option>
+      <option value="inline" {{ 'selected' if f.stage == 'inline' }} data-i18n="gio.quality.stage.inline">Inline</option>
+      <option value="endline" {{ 'selected' if f.stage == 'endline' }} data-i18n="gio.quality.stage.endline">End-line</option>
+    </select></label>
+  {% if garments %}<label class="field"><span data-i18n="gio.quality.f.garment">Garment</span>
+    <select name="garment">{% for g in garments %}<option value="{{ g }}" {{ 'selected' if garment == g }} data-i18n="gio.garment.{{ g }}">{{ g|capitalize }}</option>{% endfor %}</select></label>{% endif %}
+  <div class="gq-filters-go"><button class="btn btn-primary" type="submit" data-i18n="gio.quality.f.apply">Apply</button></div>
+</form>

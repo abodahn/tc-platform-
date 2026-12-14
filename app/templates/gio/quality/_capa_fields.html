@@ -1,0 +1,23 @@
+{# The CAPA text fields (new + edit). Needs pre (dict) and users. #}
+<label class="field"><span data-i18n="gio.quality.capa.problem">Problem</span>
+  <textarea name="problem" rows="3" required maxlength="1000">{{ pre.problem or '' }}</textarea></label>
+<fieldset class="gq-why panel-pad" style="border:1px solid var(--line);border-radius:var(--r-md)">
+  <legend data-i18n="gio.quality.capa.five_why">5 why — ask "why?" until you reach the real cause</legend>
+  {% for i in range(1, 6) %}
+  <label class="field"><span><span data-i18n="gio.quality.capa.why">Why</span> {{ i }}</span>
+    <input name="why{{ i }}" maxlength="300" value="{{ pre['why' ~ i] or '' }}"></label>
+  {% endfor %}
+</fieldset>
+<label class="field mt-4"><span data-i18n="gio.quality.capa.root">Root cause</span>
+  <textarea name="root_cause" rows="2" maxlength="1000">{{ pre.root_cause or '' }}</textarea></label>
+<label class="field"><span data-i18n="gio.quality.capa.action">Corrective action (fix it now)</span>
+  <textarea name="action" rows="2" maxlength="1000">{{ pre.action or '' }}</textarea></label>
+<label class="field"><span data-i18n="gio.quality.capa.preventive">Preventive action (stop it coming back)</span>
+  <textarea name="preventive" rows="2" maxlength="1000">{{ pre.preventive or '' }}</textarea></label>
+<div class="gio-grid-2">
+  <label class="field"><span data-i18n="gio.quality.capa.owner">Owner</span>
+    <input name="owner_user" list="gqUsers" required maxlength="80" value="{{ pre.owner_user or '' }}" autocomplete="off"></label>
+  <label class="field"><span data-i18n="gio.quality.capa.due">Due</span>
+    <input type="date" name="due_date" required value="{{ pre.due_date or '' }}"></label>
+</div>
+<datalist id="gqUsers">{% for u in users %}<option value="{{ u }}">{% endfor %}</datalist>

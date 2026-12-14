@@ -1,0 +1,10 @@
+{# Quality lane tabs. qtab = the current page key. #}
+<nav class="gq-tabs" aria-label="Quality">
+  <a href="{{ url_for('gio.index') }}" data-i18n="gio.quality.nav.hub">Garments IO</a>
+  {% if can('gio_inspect') %}<a href="{{ url_for('gio.quality_check') }}"{% if qtab == 'check' %} aria-current="page"{% endif %} data-i18n="gio.quality.nav.check">Inspect</a>{% endif %}
+  <a href="{{ url_for('gio.quality_board') }}"{% if qtab == 'board' %} aria-current="page"{% endif %} data-i18n="gio.quality.nav.board">Board</a>
+  <a href="{{ url_for('gio.quality_heatmap') }}"{% if qtab == 'heatmap' %} aria-current="page"{% endif %} data-i18n="gio.quality.nav.heatmap">Heatmap</a>
+  <a href="{{ url_for('gio.quality_pareto') }}"{% if qtab == 'pareto' %} aria-current="page"{% endif %} data-i18n="gio.quality.nav.pareto">Pareto</a>
+  <a href="{{ url_for('gio.quality_capa') }}"{% if qtab == 'capa' %} aria-current="page"{% endif %} data-i18n="gio.quality.nav.capa">CAPA</a>
+  {% if can('gio_manage') %}<a href="{{ url_for('gio.quality_codes') }}"{% if qtab == 'codes' %} aria-current="page"{% endif %} data-i18n="gio.quality.nav.codes">Defect codes</a>{% endif %}
+</nav>
