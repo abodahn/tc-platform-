@@ -21,7 +21,7 @@
 <div class="gio-kpis hub" id="gioKpis" aria-live="polite">
   <div class="gio-kpi {{ 'ok' if s.rag=='green' else ('warn' if s.rag=='amber' else ('crit' if s.rag=='red' else '')) }}">
     <div class="v" data-k="output">{{ s.output if s.output is not none else '—' }}</div>
-    <div class="l">{% if stale %}<span data-i18n="gio.kpi.last_day">Last production day</span> · <span class="gio-num" data-k="mes_date">{{ s.mes_date }}</span>{% else %}<span data-i18n="gio.kpi.output">Output today</span>{% endif %}</div>
+    <div class="l"><span data-stale{% if not stale %} hidden{% endif %}><span data-i18n="gio.kpi.last_day">Last production day</span> · <span class="gio-num" data-k="mes_date">{{ s.mes_date or '' }}</span></span><span data-fresh{% if stale %} hidden{% endif %} data-i18n="gio.kpi.output">Output today</span></div>
     <div class="d"><span data-i18n="gio.kpi.target">Target</span> <span data-k="target">{{ s.target if s.target is not none else '—' }}</span></div>
   </div>
   <div class="gio-kpi"><div class="v" data-k="achievement">{{ (s.achievement ~ '%') if s.achievement is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.achievement">Achievement</div></div>
@@ -90,6 +90,10 @@
       var el = box.querySelector('[data-k="' + k + '"]');
       if (el) el.textContent = map[k] == null ? "—" : map[k];
     });
+    // the label must follow the numbers across the factory-day rollover
+    var st = !!(d.mes_date && d.mes_date !== d.work_date);
+    box.querySelector("[data-stale]").hidden = !st;
+    box.querySelector("[data-fresh]").hidden = st;
     var dk = box.querySelector('[data-k="dhu"]');
     if (dk) dk.parentNode.classList.toggle("warn", d.dhu != null && d.dhu_limit != null && d.dhu > d.dhu_limit);
     var mk = box.querySelector('[data-k="down"]');

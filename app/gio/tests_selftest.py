@@ -183,11 +183,16 @@ def main():
         _hub._summary = lambda conn: _fake(conn, {"mes_date": "2000-01-01", "down_old": 3})
         h = c.get("/gio/").get_data(as_text=True)
         check("hub stale day -> 'Last production day' + date",
-              'data-i18n="gio.kpi.last_day"' in h and "2000-01-01" in h and 'data-i18n="gio.kpi.output"' not in h)
+              "<span data-stale><span data-i18n=\"gio.kpi.last_day\"" in h and "2000-01-01" in h
+              and '<span data-fresh hidden data-i18n="gio.kpi.output"' in h)
+        check("hub refresh toggles the stale/fresh label", "d.mes_date !== d.work_date" in h
+              and '"[data-stale]").hidden = !st' in h)
         od = h.split('id="gioDownOld"')[1][:300]
         check("hub down_old link shown", "floor/machines" in od and ">3</span>" in od and " hidden>" not in od, od)
-        _hub._summary = lambda conn: _fake(conn, {"down_old": None})
+        _hub._summary = lambda conn: _fake(conn, {"down_old": None, "mes_date": None})
         h = c.get("/gio/").get_data(as_text=True)
+        check("hub fresh day -> 'Output today' shown, stale label hidden",
+              "<span data-stale hidden>" in h and '<span data-fresh data-i18n="gio.kpi.output"' in h)
         check("hub down_old None -> link hidden", ' hidden>' in h.split('id="gioDownOld"')[1][:200])
         check("hub 4x2 strip + guide link", 'class="gio-kpis hub"' in h and 'href="/gio/guide"' in h)
         tiles = h.split('class="gio-tiles"')[1].split("</section>")[0]
