@@ -171,7 +171,7 @@
 {%- macro dl(x, pct=False) -%}
   {%- if x is not none -%}
   {%- if x.dir == 'flat' -%}<span class="mr-d is-flat"><span data-i18n="mrep.same_as_last">Same as last month</span></span>
-  {%- elif x.dir == 'new' -%}<span class="mr-d"><span class="ar" aria-hidden="true">▲</span><span data-i18n="mrep.new_vs_last">None last month</span></span>
+  {%- elif x.dir == 'new' -%}<span class="mr-d"><span class="ar" aria-hidden="true">▲</span><span data-i18n="mrep.new_vs_last">New — nothing last month</span></span>
   {%- else -%}<span class="mr-d"><span class="ar" aria-hidden="true">{{ '▲' if x.dir == 'up' else '▼' }}</span><bdi>{% if pct and x.pct is not none %}{{ '{:+d}'.format(x.pct) }}%{% else %}{{ '{:+,.0f}'.format(x.diff) }}{% endif %}</bdi> {% if v.same_days %}<span data-i18n="mrep.vs_same_days">vs the same days last month</span>{% else %}<span data-i18n="mrep.vs_last">vs last month</span>{% endif %}</span>
   {%- endif -%}
   {%- endif -%}
@@ -401,7 +401,7 @@
         {% endif %}
       </table>
     </div>
-    {% if v.money %}<p class="mr-note" data-i18n="mrep.how">Spent = approved, ordered, on the way, received and closed requests charged to this month, VAT included, in EGP. Reserved = requests that passed the budget check and are still being signed. Remaining = Budget − Spent − Reserved.</p>{% endif %}
+    {% if v.money %}<p class="mr-note" data-i18n="mrep.how">Spent = approved, ordered, on the way, received and closed requests charged to this month, VAT included, in EGP. Reserved = priced requests still being signed. Remaining = Budget − Spent − Reserved.</p>{% endif %}
     {% else %}
     <p class="muted" data-i18n="mrep.empty">Nothing was requested, bought or received in this month.</p>
     {% endif %}

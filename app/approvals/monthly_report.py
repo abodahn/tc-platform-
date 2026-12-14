@@ -4,7 +4,7 @@ Monthly procurement report per department (owner request 2026-12-14).
 
 For one Cairo month 'YYYY-MM': per department the monthly budget, what was
 spent (committed — the budget_status() status set and _EGP_GROSS_SQL: VAT in,
-FX to EGP, minus budget_released), what is reserved (passed the budget gate,
+FX to EGP, minus budget_released), what is reserved (priced,
 still in the approval cycle), the requests raised / approved, budget exceptions
 approved, requests deferred out of the month, the items bought (quantity, EGP
 share, requests) and the items received (quantities only, from the GRNs dated
@@ -348,7 +348,7 @@ def collect(conn, month):
             prs[r["id"]] = (x, egp, rec)
         if st in WAITING:
             x["waiting"] += 1
-        if st == "pending" and rec["priced"] and r["budget_month"] == month:
+        if st == "pending" and rec["priced"]:          # priced, still being signed
             x["reserved"] += egp
         if r["budget_exc"] == "approved" and r["budget_month"] == month:
             x["exceptions"] += 1
