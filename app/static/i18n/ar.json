@@ -3131,6 +3131,8 @@
   "proc.analytics.s.label_desc": "ي ← أ / الأحدث الأول",
   "proc.analytics.st.draft": "مسودة",
   "proc.analytics.st.pending": "قيد الاعتماد",
+  "proc.analytics.st.budget_review": "مراجعة الموازنة",
+  "proc.analytics.st.deferred": "مؤجّل",
   "proc.analytics.st.approved": "معتمد",
   "proc.analytics.st.rejected": "مرفوض",
   "proc.analytics.st.po_issued": "تحت التوريد",

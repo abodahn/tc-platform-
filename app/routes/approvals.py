@@ -2912,6 +2912,8 @@ def set_fx(pr_id):
           if ok else
           {"bad_rate": "Enter a valid FX rate greater than zero.",
            "locked": "The FX rate is locked once the request is approved.",
+           "budget_locked": "This request is waiting for Finance's monthly budget "
+                            "decision, so its price cannot change now.",
            }.get(res, f"Could not set the FX rate ({res})."),
           "success" if ok else "error")
     return redirect(url_for("approvals.detail", pr_id=pr_id))

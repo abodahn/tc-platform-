@@ -3131,6 +3131,8 @@
   "proc.analytics.s.label_desc": "Z → A / newest first",
   "proc.analytics.st.draft": "Draft",
   "proc.analytics.st.pending": "Pending approval",
+  "proc.analytics.st.budget_review": "Budget review",
+  "proc.analytics.st.deferred": "Deferred",
   "proc.analytics.st.approved": "Approved",
   "proc.analytics.st.rejected": "Rejected",
   "proc.analytics.st.po_issued": "On order",

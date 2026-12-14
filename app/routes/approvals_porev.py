@@ -63,6 +63,9 @@ _BULK_ERR = dict(APPROVE_REFUSALS, **{
 _BULK_OK = {
     "advanced": "Approved — routed to the next approver.",
     "partial": "Approved & signed. Waiting on the co-approver at this stage.",
+    "budget_review": "Approved. This request is over the department's monthly "
+                     "budget, so it now waits for Finance (CFO) to approve an "
+                     "exception or defer it to next month.",
     "approved": "Final approval complete. Purchase Order drafted.",
 }
 

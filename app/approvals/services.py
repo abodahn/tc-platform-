@@ -2900,7 +2900,11 @@ def submit_pr(pr_id, user, ip=None):
         conn.execute(
             "UPDATE pr_requests SET status='pending', current_seq=1, submitted_at=?, "
             "rejection_reason=NULL, agg_total=?, budget_state=?, budget_over_by=?, "
-            "sendback_scope=NULL WHERE id=?",
+            # a rebuilt ladder is a new decision: the old monthly charge and any
+            # CFO exception granted for the old lines no longer stand
+            "sendback_scope=NULL, budget_month=NULL, "
+            "budget_exc=CASE WHEN budget_exc IN ('approved','review') THEN NULL ELSE budget_exc END "
+            "WHERE id=?",
             (now, _agg if _sibs else None, _bud["state"], _bud["over_by"], pr_id))
         if _sibs and _agg > _own:
             # Record it on the request, not just in a log: the approver about to
@@ -4805,6 +4809,9 @@ def set_fx(pr_id, rate, user, ip=None):
         if pr["status"] in ("approved", "po_issued", "in_transit",
                             "partially_received", "received", "closed", "cancelled"):
             return False, "locked"
+        # the rate moves the EGP value the CFO stage's budget decision rests on
+        if pr["status"] in ("budget_review", "deferred"):
+            return False, "budget_locked"
         before = _commercial_terms(conn, pr_id)
         conn.execute("UPDATE pr_requests SET fx_rate=? WHERE id=?", (rate, pr_id))
         uname = (user or {}).get("username")

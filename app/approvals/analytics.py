@@ -729,8 +729,14 @@ def budget_vs_actual(f, today=None, conn=None):
     own = conn is None
     conn = conn or get_db()
     try:
-        args, sql = [year], ("SELECT COALESCE(TRIM(department), '') AS d, SUM(COALESCE(amount, 0)) AS a "
-                             "FROM proc_budgets WHERE period = ?")
+        # A year with an annual row keeps it; a year with only monthly rows
+        # ('YYYY-MM', 2026-12-14) is their sum (same rule as reports.proc_budget).
+        args, sql = [year, year, year, year + "-%"], (
+            "SELECT COALESCE(TRIM(department), '') AS d, "
+            "CASE WHEN SUM(CASE WHEN period = ? THEN 1 ELSE 0 END) > 0 "
+            "THEN SUM(CASE WHEN period = ? THEN COALESCE(amount, 0) ELSE 0 END) "
+            "ELSE SUM(COALESCE(amount, 0)) END AS a "
+            "FROM proc_budgets WHERE (period = ? OR period LIKE ? ESCAPE '!')")
         if f.get("dept"):
             sql += " AND COALESCE(TRIM(department), '') = ?"
             args.append(f["dept"])
@@ -1281,6 +1287,8 @@ I18N = {
     "proc.analytics.s.label_desc": ("Z → A / newest first", "ي ← أ / الأحدث الأول", "Z → A / en yeni önce"),
     "proc.analytics.st.draft": ("Draft", "مسودة", "Taslak"),
     "proc.analytics.st.pending": ("Pending approval", "قيد الاعتماد", "Onay bekliyor"),
+    "proc.analytics.st.budget_review": ("Budget review", "مراجعة الموازنة", "Bütçe incelemesi"),
+    "proc.analytics.st.deferred": ("Deferred", "مؤجّل", "Ertelendi"),
     "proc.analytics.st.approved": ("Approved", "معتمد", "Onaylandı"),
     "proc.analytics.st.rejected": ("Rejected", "مرفوض", "Reddedildi"),
     "proc.analytics.st.po_issued": ("On order", "تحت التوريد", "Siparişte"),

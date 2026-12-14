@@ -201,6 +201,10 @@ def run():
         li = q("SELECT id FROM pr_items WHERE pr_id=?", (po,))[0]["id"]
         ok("price is locked meanwhile",
            svc.price_pr(po, {li: 1}, {"tax_rate": "0"}, buyer) == (False, "budget_locked"))
+        fx0 = pr(po)["fx_rate"]
+        res = svc.set_fx(po, 50, buyer)
+        ok("so is the FX rate (it moves the EGP value)",
+           res == (False, "budget_locked") and pr(po)["fx_rate"] == fx0, (res, pr(po)["fx_rate"]))
         ok("the next rung cannot sign it", not svc.act_on_step(po, signer[nxt[0]["stage"]], "approve")[0])
         ok("the CFO queue lists it", [x["id"] for x in svc.budget_exception_queue(cfo)] == [po])
         ok("the requester's queue does not", svc.budget_exception_queue(reqr) == [])
@@ -283,6 +287,22 @@ def run():
         ok("cancel still works at budget_review",
            svc.cancel_pr(pd2, reqr)[0] and pr(pd2)["status"] == "cancelled")
 
+        # rejected after the exception, edited and resubmitted: a rebuilt ladder
+        # is a new decision, the old exception must not wave it through
+        good, msg = svc.act_on_step(po, signer[stage_at(po)], "reject", comment="wrong item")
+        ok("the excepted request is rejected further up", good and pr(po)["status"] == "rejected", msg)
+        good, msg = svc.submit_pr(po, reqr)
+        r = pr(po)
+        ok("resubmitting clears the old charge month and exception",
+           good and r["budget_exc"] is None and r["budget_month"] is None, (msg, r["budget_exc"]))
+        while stage_at(po) != C.PRICING_GATE_STAGE:
+            sign(po)
+        li = q("SELECT id FROM pr_items WHERE pr_id=?", (po,))[0]["id"]
+        svc.price_pr(po, {li: 700}, {"tax_rate": "0"}, buyer)
+        ok("so the gate weighs it again (700 over the 600 left)", sign(po) == "budget_review"
+           and pr(po)["status"] == "budget_review", pr(po)["status"])
+        svc.cancel_pr(po, reqr)
+
         # ---- strip + API -----------------------------------------------------
         print("\n--- strip and API ------------------------------------------")
         s = svc.budget_strip("IT", MONTH, "full")
@@ -362,6 +382,36 @@ def run():
             ("%d-01" % year,))[0]["amount"] == 10)
         ok("and the upload's blank March removed the row",
            not q("SELECT 1 FROM proc_budgets WHERE department='IT' AND period=?", ("%d-03" % year,)))
+
+        # the yearly reports read monthly rows as their year, not as 12 more rows
+        from app.services import reporting as R
+        from app.approvals import analytics as an
+        c = get_db()
+        c.execute("INSERT INTO proc_budgets (department, period, currency, amount, created_at) "
+                  "VALUES ('MBROLL', ?, 'EGP', 100, 'x'), ('MBROLL', ?, 'EGP', 250, 'x')",
+                  ("%d-01" % year, "%d-02" % year))
+        c.commit(); c.close()
+        rows = R.run(R.get("proc_budget"), {"department": "MBROLL"})["rows"]
+        ok("budget report: monthly rows roll up into one row for the year",
+           len(rows) == 1 and rows[0]["period"] == str(year) and abs(rows[0]["budget"] - 350) < 0.01,
+           rows)
+        svc.set_budget("MBROLL", 1000, period=str(year))
+        rows = R.run(R.get("proc_budget"), {"department": "MBROLL"})["rows"]
+        ok("an annual row, where one exists, stays the year's budget",
+           len(rows) == 1 and abs(rows[0]["budget"] - 1000) < 0.01, rows)
+        _y, bva = an.budget_vs_actual({"dept": "MBROLL", "period": "custom",
+                                       "from": "%d-01-01" % year, "to": "%d-12-31" % year})
+        ok("analytics budget vs actual uses the same rule",
+           [abs(b["budget"] - 1000) < 0.01 for b in bva if b["dept"] == "MBROLL"] == [True], bva)
+        c = get_db(); c.execute("DELETE FROM proc_budgets WHERE period=? AND department='MBROLL'",
+                                (str(year),)); c.commit(); c.close()
+        _y, bva = an.budget_vs_actual({"dept": "MBROLL", "period": "custom",
+                                       "from": "%d-01-01" % year, "to": "%d-12-31" % year})
+        ok("and with monthly rows only, their sum",
+           [abs(b["budget"] - 350) < 0.01 for b in bva if b["dept"] == "MBROLL"] == [True], bva)
+        ok("analytics labels the new statuses",
+           an.label("status", "budget_review", "ar") != "budget_review"
+           and an.label("status", "deferred", "tr") != "deferred")
 
         rv = adm.post("/procurement/budgets/settings", data={
             "_csrf": "tok", "key": svc.MB_REPORT, "value": "1", "year": str(year)})
