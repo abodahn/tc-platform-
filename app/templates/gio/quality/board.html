@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Line & operator quality · Garments IO{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-quality.css') }}">
+{% endblock %}
+{% block content %}
+{% set qtab = 'board' %}
+{% include "gio/quality/_nav.html" %}
+<div class="gio-head">
+  <div>
+    <h1 data-i18n="gio.quality.board.title">Line & operator quality</h1>
+    <div class="sub" data-i18n="gio.quality.board.sub">Every line and every operator, worst first. DHU = defects per 100 pieces checked.</div>
+  </div>
+  <form method="get" class="flex gap center">
+    <label class="field" style="margin:0"><span data-i18n="gio.date">Date</span><input type="date" name="date" value="{{ b.work_date }}" max="{{ today }}"></label>
+    <button class="btn btn-ghost" type="submit" style="min-height:44px;align-self:flex-end" data-i18n="gio.quality.f.apply">Apply</button>
+  </form>
+</div>
+
+{% if alerts %}
+<section class="panel" aria-labelledby="gqAlH">
+  <div class="panel-head"><h3 id="gqAlH" data-i18n="gio.quality.board.alerts">Alerts in the last hour</h3></div>
+  <div class="panel-pad gio-alerts">
+    {% for a in alerts %}
+    <div class="gio-alert warning">
+      <span class="dot" aria-hidden="true"></span>
+      <span>
+        <b>{{ a.line }}</b> ·
+        {% if a.kind == 'dhu' %}<span data-i18n="gio.quality.board.alert_dhu">DHU above the limit</span> <b class="gio-num">{{ a.dhu }}</b> / {{ a.limit }} ({{ a.checked }} <span data-i18n="gio.pcs">pcs</span>)
+        {% else %}<b>{{ a.label }}</b> ×{{ a.n }}{% if a.zone %} · <span data-i18n="gio.quality.zone.{{ a.zone }}">{{ zone_en.get(a.zone, a.zone) }}</span>{% endif %}{% endif %}
+      </span>
+      {% if can_capa %}<a class="btn btn-ghost btn-sm when" href="{{ url_for('gio.quality_capa_new', line=a.line_id, code=a.code or '') }}" data-i18n="gio.quality.capa.open_for">Open CAPA</a>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section class="panel mt-4" aria-labelledby="gqLinesH">
+  <div class="panel-head"><h3 id="gqLinesH" data-i18n="gio.quality.board.lines">Lines</h3></div>
+  {% if not b.lines %}
+  <div class="gio-empty"><b data-i18n="gio.quality.check.no_lines">No production lines are set up yet</b></div>
+  {% else %}
+  <div class="tbl-scroll">
+    <table class="tbl">
+      <thead><tr>
+        <th data-i18n="gio.line">Line</th>
+        <th class="gio-num" data-i18n="gio.quality.k.checked">Checked</th>
+        <th class="gio-num" data-i18n="gio.quality.k.dhu_short">DHU</th>
+        <th class="gio-num" data-i18n="gio.quality.k.rft">Right first time</th>
+        <th data-i18n="gio.quality.board.top">Top defect</th>
+        <th data-i18n="gio.quality.board.trend">DHU by hour</th>
+        <th class="gio-num" data-i18n="gio.quality.board.rework_min">Rework min</th>
+        <th class="gio-num" data-i18n="gio.quality.board.scrap">Scrap pcs</th>
+        {% if show_cost %}<th class="gio-num" data-i18n="gio.quality.board.rework_cost">Rework cost (EGP)</th>
+        <th class="gio-num" data-i18n="gio.quality.board.scrap_cost">Scrap cost</th>{% endif %}
+      </tr></thead>
+      <tbody>
+      {% for r in b.lines %}
+      <tr>
+        <td><a href="{{ url_for('gio.quality_pareto', line=r.line_id, d1=b.work_date, d2=b.work_date) }}">{{ r.name }}</a></td>
+        {% if r.checked %}
+        <td class="gio-num">{{ r.checked }}</td>
+        <td class="gio-num"><span class="gio-chip {{ 'crit' if r.dhu > lim.dhu_line_alert else ('warn' if r.dhu > lim.dhu_line_alert / 2 else 'ok') }}">{{ r.dhu }}</span></td>
+        <td class="gio-num">{{ r.rft }}%</td>
+        <td>{% if r.top_label %}{{ r.top_label }} <span class="muted">×{{ r.top_n }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+        <td>{% if r.trend|length > 1 %}<svg class="gq-spark" viewBox="0 0 120 28" role="img" aria-label="{{ r.trend|map('last')|join(', ') }}"><polyline points="{{ r.spark }}"/></svg>{% else %}<span class="muted">{{ r.trend[0][1] if r.trend else '—' }}</span>{% endif %}</td>
+        <td class="gio-num">{{ r.rework_min }}</td>
+        <td class="gio-num">{{ r.scrap }}</td>
+        {% if show_cost %}
+        <td class="gio-num">{{ r.rework_cost if r.rework_cost is not none else '—' }}</td>
+        <td class="gio-num">{% if r.scrap_cost is none %}—{% else %}{{ r.scrap_cost }} {{ r.scrap_cur }}{% if r.scrap_partial %}<span class="muted">*</span>{% endif %}{% endif %}</td>
+        {% endif %}
+        {% else %}
+        <td colspan="{{ 9 if show_cost else 7 }}" class="muted" data-i18n="gio.quality.board.no_checks">No pieces checked yet on this line.</td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if show_cost %}
+  <div class="panel-pad muted" style="font-size:var(--fs-sm)">
+    {% if not b.cost_rate %}<span data-i18n="gio.quality.board.no_rate">Rework cost needs the labour and overhead cost per minute in Garments IO setup.</span>{% endif %}
+    <span data-i18n="gio.quality.board.scrap_note">Scrap cost = scrapped pieces × the order's estimated cost per piece (Costing). * = some orders have no cost sheet.</span>
+  </div>
+  {% endif %}
+  {% endif %}
+</section>
+
+<section class="panel mt-4" aria-labelledby="gqOpsH">
+  <div class="panel-head"><h3 id="gqOpsH" data-i18n="gio.quality.board.operators">Operators</h3></div>
+  {% if not b.operators %}
+  <div class="gio-empty">
+    <b data-i18n="gio.quality.board.no_ops">No operator quality yet</b>
+    <span data-i18n="gio.quality.board.no_ops_d">Operators appear when inline checks name them, or when end-line defects are tapped on a zone of an operation they sit on today.</span>
+  </div>
+  {% else %}
+  <div class="tbl-scroll">
+    <table class="tbl">
+      <thead><tr>
+        <th data-i18n="gio.operator">Operator</th><th data-i18n="gio.operation">Operation</th><th data-i18n="gio.line">Line</th>
+        <th class="gio-num" data-i18n="gio.quality.k.checked">Checked</th><th class="gio-num" data-i18n="gio.quality.board.caused">Defects caused</th>
+        <th class="gio-num" data-i18n="gio.quality.k.dhu_short">DHU</th><th class="gio-num" data-i18n="gio.quality.board.score">Quality score</th>
+        <th data-i18n="gio.quality.board.top">Top defect</th>
+      </tr></thead>
+      <tbody>
+      {% for o in b.operators %}
+      <tr>
+        <td><b>{{ o.code or '' }}</b> {{ o.name or '' }}</td>
+        <td>{{ o.op or '—' }}</td><td>{{ o.line or '—' }}</td>
+        <td class="gio-num">{{ o.checked }}</td><td class="gio-num">{{ o.defects }}</td>
+        <td class="gio-num">{{ o.dhu if o.dhu is not none else '—' }}</td>
+        <td class="gio-num">{% if o.score is not none %}<span class="gq-score {{ 'ok' if o.score >= 80 else ('warn' if o.score >= 50 else 'crit') }}">{{ o.score }}</span>{% else %}—{% endif %}</td>
+        <td>{{ o.top_label or '—' }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="panel-pad muted" style="font-size:var(--fs-sm)" data-i18n="gio.quality.board.score_note">Quality score = 100 − 5 × weighted DHU (minor 1, major 2, critical 5). 80+ good, under 50 needs coaching.</div>
+  {% endif %}
+</section>
+{% endblock %}

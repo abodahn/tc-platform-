@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}{{ c.ref }} · CAPA{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-quality.css') }}">
+{% endblock %}
+{% block content %}
+{% set qtab = 'capa' %}
+{% set back_parent = url_for('gio.quality_capa') %}
+{% include "gio/quality/_nav.html" %}
+{% set locked = c.voided or c.status == 'verified' %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow">{{ c.ref }}</div>
+    <h1>{{ (c.problem or '')[:120] }}</h1>
+    <div class="sub flex gap wrap center">
+      <span class="gio-chip {{ {'open': 'warn', 'in_progress': 'info', 'done': 'info', 'verified': 'ok'}[c.status] }}" data-i18n="gio.quality.capa.s_{{ c.status }}">{{ c.status }}</span>
+      {% if c.overdue %}<span class="gio-chip crit" data-i18n="gio.quality.capa.st_overdue">Overdue</span>{% endif %}
+      {% if c.voided %}<span class="gio-chip" data-i18n="gio.quality.capa.voided">Cancelled</span> <span class="muted">{{ c.void_reason }}</span>{% endif %}
+      {% if ln %}<span>{{ ln.name }}</span>{% endif %}
+      {% if code %}<span data-loc-en="{{ code.code }} · {{ code.name_en }}" data-loc-ar="{{ code.code }} · {{ code.name_ar }}" data-loc-tr="{{ code.code }} · {{ code.name_tr }}">{{ code.code }} · {{ code.name_en }}</span>{% endif %}
+      {% if order %}<span>{{ order.order_no }}</span>{% endif %}
+    </div>
+  </div>
+</div>
+
+<section class="panel" aria-labelledby="gqEffH">
+  <div class="panel-head"><h3 id="gqEffH" data-i18n="gio.quality.capa.eff">Did it work?</h3></div>
+  <div class="panel-pad">
+    <div class="gq-eff">
+      <div class="gio-kpi"><div class="v gio-num">{{ eff.before.dhu if eff.before.dhu is not none else '—' }}</div>
+        <div class="l"><span data-i18n="gio.quality.capa.before">DHU 7 days before</span> · {{ eff.before.defects }}/{{ eff.before.checked }}</div></div>
+      <div class="gio-kpi {{ 'ok' if eff.verdict == 'better' else ('crit' if eff.verdict == 'worse' else '') }}"><div class="v gio-num">{{ eff.after.dhu if eff.after.dhu is not none else '—' }}</div>
+        <div class="l"><span data-i18n="gio.quality.capa.after">DHU after the action</span> · {{ eff.after.defects }}/{{ eff.after.checked }} · {{ eff.after.days }}/7 <span data-i18n="gio.quality.capa.days">days</span></div></div>
+      <div class="gio-kpi"><div class="v gio-num">{{ (eff.change_pct ~ '%') if eff.change_pct is not none else '—' }}</div>
+        <div class="l" data-i18n="gio.quality.capa.eff_{{ eff.verdict }}">{{ eff.verdict }}</div></div>
+    </div>
+    <p class="muted mt-4" data-i18n="gio.quality.capa.eff_note">Counted for this CAPA's line and defect from the Inspect tally, 7 days either side of the day the action was marked done.</p>
+    {% if c.status == 'verified' %}<p><span data-i18n="gio.quality.capa.verified_by">Verified by</span> <b>{{ c.verified_by }}</b> · {{ c.verified_at|lt(16) }}</p>{% endif %}
+  </div>
+</section>
+
+{% if can_edit and not locked %}
+<section class="panel mt-4" aria-labelledby="gqStH">
+  <div class="panel-head"><h3 id="gqStH" data-i18n="gio.quality.capa.next">Next step</h3></div>
+  <div class="panel-pad gq-actions">
+    {% if c.status == 'open' %}
+    <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="op" value="start">
+      <button class="btn btn-primary" type="submit" data-i18n="gio.quality.capa.do_start">Start working on it</button></form>
+    {% endif %}
+    {% if c.status in ('open', 'in_progress') %}
+    <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="op" value="done">
+      <button class="btn {{ 'btn-primary' if c.status == 'in_progress' else 'btn-ghost' }}" type="submit" data-i18n="gio.quality.capa.do_done">Action done</button></form>
+    {% endif %}
+    {% if c.status == 'done' %}
+    <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="op" value="verify">
+      <button class="btn btn-primary" type="submit" data-i18n="gio.quality.capa.do_verify">Verify it worked</button></form>
+    <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="op" value="reopen">
+      <button class="btn btn-ghost" type="submit" data-i18n="gio.quality.capa.do_reopen">Not fixed — reopen</button></form>
+    {% endif %}
+  </div>
+</section>
+
+<details class="panel mt-4 gq-edit">
+  <summary class="panel-pad"><b data-i18n="gio.quality.capa.edit">Root cause, actions, owner and due date</b></summary>
+  <form class="panel-pad" method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="op" value="save">
+    {% set pre = c %}
+    {% include "gio/quality/_capa_fields.html" %}
+    <button class="btn btn-primary" type="submit" data-i18n="gio.save">Save</button>
+  </form>
+</details>
+
+<details class="panel mt-4 gq-edit">
+  <summary class="panel-pad"><span data-i18n="gio.quality.capa.void">Cancel this CAPA (opened by mistake)</span></summary>
+  <form class="panel-pad" method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="op" value="void">
+    <label class="field"><span data-i18n="gio.quality.capa.void_reason">Why cancel it?</span><input name="void_reason" required maxlength="300"></label>
+    <button class="btn btn-ghost" type="submit" data-i18n="gio.quality.capa.do_void">Cancel CAPA</button>
+  </form>
+</details>
+{% else %}
+<section class="panel mt-4"><div class="panel-pad gio-grid-2">
+  {% for k, en in [('why1', 'Why 1'), ('why2', 'Why 2'), ('why3', 'Why 3'), ('why4', 'Why 4'), ('why5', 'Why 5'), ('root_cause', 'Root cause'), ('action', 'Corrective action (fix it now)'), ('preventive', 'Preventive action (stop it coming back)')] %}
+  {% if c[k] %}<div><div class="muted" data-i18n="gio.quality.capa.f_{{ k }}">{{ en }}</div><div>{{ c[k] }}</div></div>{% endif %}
+  {% endfor %}
+  <div><div class="muted" data-i18n="gio.quality.capa.owner">Owner</div><div>{{ c.owner_user or '—' }}</div></div>
+  <div><div class="muted" data-i18n="gio.quality.capa.due">Due</div><div>{{ c.due_date or '—' }}</div></div>
+</div></section>
+{% endif %}
+<p class="muted mt-4" style="font-size:var(--fs-sm)"><span data-i18n="gio.quality.capa.created">Opened by</span> {{ c.created_by }} · {{ c.created_at|lt(16) }}</p>
+{% endblock %}

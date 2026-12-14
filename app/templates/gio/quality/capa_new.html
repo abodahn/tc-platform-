@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}New CAPA · Garments IO{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-quality.css') }}">
+{% endblock %}
+{% block content %}
+{% set qtab = 'capa' %}
+{% include "gio/quality/_nav.html" %}
+<div class="gio-head">
+  <div>
+    <h1 data-i18n="gio.quality.capa.new">New CAPA</h1>
+    <div class="sub" data-i18n="gio.quality.capa.new_sub">The problem is filled in from the data. Check it, name an owner and a due date, then create.</div>
+  </div>
+</div>
+<form class="panel panel-pad" method="post" action="{{ url_for('gio.quality_capa_new') }}">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="gio-grid-2">
+    <label class="field"><span data-i18n="gio.quality.capa.source">Source</span>
+      <select name="source_type">
+        {% for k, en in [('code', 'Defect'), ('line', 'Line'), ('order', 'Order'), ('other', 'Other')] %}
+        <option value="{{ k }}" {{ 'selected' if pre.source_type == k }} data-i18n="gio.quality.capa.src_{{ k }}">{{ en }}</option>{% endfor %}
+      </select></label>
+    <label class="field"><span data-i18n="gio.quality.f.code">Defect</span>
+      <select name="code"><option value="" data-i18n="gio.quality.capa.no_code">— none —</option>
+        {% for c in codes %}<option value="{{ c.code }}" {{ 'selected' if pre.code == c.code }} data-loc-en="{{ c.code }} · {{ c.name_en }}" data-loc-ar="{{ c.code }} · {{ c.name_ar }}" data-loc-tr="{{ c.code }} · {{ c.name_tr }}">{{ c.code }} · {{ c.name_en }}</option>{% endfor %}
+      </select></label>
+    <label class="field"><span data-i18n="gio.quality.f.line">Line</span>
+      <select name="line_id"><option value="" data-i18n="gio.quality.capa.no_line">— all lines —</option>
+        {% for l in lines %}<option value="{{ l.id }}" {{ 'selected' if pre.line_id == l.id }}>{{ l.name }}</option>{% endfor %}
+      </select></label>
+    <label class="field"><span data-i18n="gio.quality.f.order">Order</span>
+      <select name="order_id"><option value="" data-i18n="gio.quality.check.no_order">No order</option>
+        {% for o in orders %}<option value="{{ o.id }}" {{ 'selected' if pre.order_id == o.id }}>{{ o.order_no }}</option>{% endfor %}
+      </select></label>
+  </div>
+  {% include "gio/quality/_capa_fields.html" %}
+  <div class="gq-actions mt-4">
+    <button class="btn btn-primary gio-big" type="submit" data-i18n="gio.quality.capa.create">Create CAPA</button>
+    <a class="btn btn-ghost" href="{{ url_for('gio.quality_capa') }}" data-i18n="gio.cancel">Cancel</a>
+  </div>
+</form>
+{% endblock %}

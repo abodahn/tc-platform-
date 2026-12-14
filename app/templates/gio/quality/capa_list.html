@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}CAPA · Garments IO{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-quality.css') }}">
+{% endblock %}
+{% block content %}
+{% set qtab = 'capa' %}
+{% include "gio/quality/_nav.html" %}
+<div class="gio-head">
+  <div>
+    <h1 data-i18n="gio.quality.capa.title">Corrective actions (CAPA)</h1>
+    <div class="sub" data-i18n="gio.quality.capa.sub">Find the root cause, fix it, then prove the DHU went down.</div>
+  </div>
+  {% if can_edit %}<div class="gio-actions"><a class="btn btn-primary" href="{{ url_for('gio.quality_capa_new') }}" data-i18n="gio.quality.capa.new">New CAPA</a></div>{% endif %}
+</div>
+<nav class="gq-tabs" aria-label="Status">
+  {% for k, en in [('active', 'Open'), ('overdue', 'Overdue'), ('done', 'Waiting verification'), ('verified', 'Verified'), ('all', 'All')] %}
+  <a href="{{ url_for('gio.quality_capa', status=k, mine='1' if mine else None) }}"{% if st == k %} aria-current="page"{% endif %} data-i18n="gio.quality.capa.st_{{ k }}">{{ en }}</a>
+  {% endfor %}
+  <a href="{{ url_for('gio.quality_capa', status=st, mine=None if mine else '1') }}"{% if mine %} aria-current="page"{% endif %} data-i18n="gio.quality.capa.mine">Mine</a>
+</nav>
+{% if not rows %}
+<div class="panel"><div class="gio-empty">
+  <b data-i18n="gio.quality.capa.empty">No corrective actions here</b>
+  <span data-i18n="gio.quality.capa.empty_d">Open one from a Pareto bar, a board alert, or with New CAPA.</span>
+</div></div>
+{% else %}
+<div class="panel"><div class="tbl-scroll">
+  <table class="tbl">
+    <thead><tr><th data-i18n="gio.quality.capa.ref">Ref</th><th data-i18n="gio.quality.capa.problem">Problem</th><th data-i18n="gio.line">Line</th>
+      <th data-i18n="gio.quality.capa.owner">Owner</th><th data-i18n="gio.quality.capa.due">Due</th><th data-i18n="gio.status">Status</th></tr></thead>
+    <tbody>
+    {% for c in rows %}
+    <tr>
+      <td><a href="{{ url_for('gio.quality_capa_detail', capa_id=c.id) }}"><b>{{ c.ref }}</b></a></td>
+      <td>{{ (c.problem or '')[:110] }}</td>
+      <td>{{ lnames.get(c.line_id, '—') if c.line_id else '—' }}</td>
+      <td>{{ c.owner_user or '—' }}</td>
+      <td class="gio-num">{{ c.due_date or '—' }}{% if c.overdue %} <span class="gio-chip crit" data-i18n="gio.quality.capa.st_overdue">Overdue</span>{% endif %}</td>
+      <td><span class="gio-chip {{ {'open': 'warn', 'in_progress': 'info', 'done': 'info', 'verified': 'ok'}[c.status] }}" data-i18n="gio.quality.capa.s_{{ c.status }}">{{ c.status }}</span></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div></div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,109 @@
+/* Garments IO — Quality lane. Builds on gio.css. Colour = state only:
+   --ok pass, --warn defect, --crit scrap / heat; T&C red marks focus and the
+   one primary button per screen. Logical properties so Arabic mirrors. */
+
+.gq-tabs { display: flex; gap: var(--sp-1); overflow-x: auto; margin-bottom: var(--sp-3);
+  padding-bottom: 2px; scrollbar-width: thin; }
+.gq-tabs a { flex: 0 0 auto; min-height: 44px; display: inline-flex; align-items: center; padding: 0 14px;
+  border-radius: var(--r-pill); color: var(--ink-2); text-decoration: none; font-weight: 600;
+  font-size: var(--fs-sm); border: 1px solid transparent; }
+.gq-tabs a:hover { border-color: var(--line); }
+.gq-tabs a[aria-current="page"] { background: var(--panel); border-color: var(--line); color: var(--ink); }
+.gq-tabs a:focus-visible { outline: 2px solid var(--tc-red); outline-offset: 2px; }
+
+label.field { display: block; }
+label.field > span:first-child, .gq-lbl { display: block; font-size: 12.5px; font-weight: 600;
+  margin-bottom: 6px; color: var(--ink-2); }
+.field textarea { width: 100%; }
+
+/* --- inspection screen -------------------------------------------------------------- */
+.gq-row { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: flex-end; }
+.gq-row > * { flex: 1 1 240px; margin-bottom: 0; }
+.gq-setup .field select, .gq-setup .field input { height: 52px; font-size: var(--fs-md); }
+.gq-seg { display: flex; gap: var(--sp-2); }
+.gq-seg > a, .gq-seg > button { flex: 1 1 0; display: grid; place-items: center; text-align: center;
+  border: 1px solid var(--line); background: var(--panel); color: inherit; text-decoration: none; min-height: 52px; }
+.gq-seg > .on { border-color: var(--tc-red); box-shadow: inset 0 0 0 1px var(--tc-red); background: var(--sidebar-active); }
+.gq-scan input[data-gs-input] { flex: 1 1 auto; min-width: 0; }
+.gq-ops button { min-height: 64px; text-align: start; }
+.gq-ops button span { line-height: 1.25; }
+
+.gq-counters { margin-top: var(--sp-4); }
+.gq-tally { display: grid; gap: var(--sp-3); justify-items: stretch; }
+.gq-pass { width: 100%; min-height: 72px; font-size: var(--fs-xl); border: 0; cursor: pointer;
+  background: var(--ok); color: #fff; }
+.gq-pass:hover { filter: brightness(1.05); }
+.gq-pass:focus-visible { outline: 3px solid var(--tc-red); outline-offset: 3px; }
+.gq-pass:disabled, .gq-codes button:disabled { opacity: .55; cursor: progress; }
+.gq-status { min-height: 1.5em; font-weight: 600; }
+.gq-after .btn { min-height: 48px; }
+.gq-after .on { border-color: var(--tc-red); box-shadow: inset 0 0 0 1px var(--tc-red); }
+.gq-hint { margin: 0; }
+.gq-views .btn { min-height: 48px; }
+.gq-nozone { min-height: 52px; white-space: normal; }
+
+/* silhouettes */
+.gq-sils { display: flex; flex-wrap: wrap; gap: var(--sp-4); justify-content: center; }
+.gq-sil { margin: 0; flex: 1 1 240px; max-width: 340px; text-align: center; }
+.gq-sil svg { width: 100%; height: auto; display: block; }
+.gq-sil figcaption { font-size: var(--fs-sm); margin-top: 4px; }
+.gq-z { fill: var(--panel-2); stroke: var(--ink-2); stroke-width: 1.2; stroke-linejoin: round; }
+.gq-tap .gq-z { cursor: pointer; }
+.gq-tap .gq-z:hover, .gq-tap .gq-z:focus-visible { fill: color-mix(in srgb, var(--tc-red) 22%, var(--panel));
+  stroke: var(--tc-red); stroke-width: 2; outline: none; }
+/* heat: one hue (--crit), five steps; h0 = nothing found */
+.gq-z.h1, .gq-sw.h1 { fill: color-mix(in srgb, var(--crit) 14%, var(--panel)); background: color-mix(in srgb, var(--crit) 14%, var(--panel)); }
+.gq-z.h2, .gq-sw.h2 { fill: color-mix(in srgb, var(--crit) 32%, var(--panel)); background: color-mix(in srgb, var(--crit) 32%, var(--panel)); }
+.gq-z.h3, .gq-sw.h3 { fill: color-mix(in srgb, var(--crit) 52%, var(--panel)); background: color-mix(in srgb, var(--crit) 52%, var(--panel)); }
+.gq-z.h4, .gq-sw.h4 { fill: color-mix(in srgb, var(--crit) 72%, var(--panel)); background: color-mix(in srgb, var(--crit) 72%, var(--panel)); }
+.gq-z.h5, .gq-sw.h5 { fill: var(--crit); background: var(--crit); }
+.gq-sw.h0 { background: var(--panel-2); }
+.gq-legend { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; font-size: var(--fs-sm); color: var(--muted); }
+.gq-sw { display: inline-block; width: 28px; height: 14px; border-radius: 3px; border: 1px solid var(--line); vertical-align: middle; }
+
+/* defect sheet (bottom sheet on a phone, centred panel on a desk) */
+.gq-sheet { position: fixed; inset: 0; z-index: 80; background: color-mix(in srgb, #000 45%, transparent);
+  display: flex; align-items: flex-end; justify-content: center; }
+.gq-sheet[hidden] { display: none; }
+.gq-sheet-in { background: var(--panel); width: 100%; max-width: 720px; max-height: 86vh; overflow-y: auto;
+  border-radius: var(--r-lg) var(--r-lg) 0 0; padding: var(--sp-4); display: grid; gap: var(--sp-3); }
+.gq-sheet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--sp-3); }
+.gq-sheet-head h3 { margin: 2px 0 0; font-size: var(--fs-lg); }
+.gq-sheet-head .btn { min-height: 48px; }
+.gq-scrap { min-height: 52px; white-space: normal; }
+.gq-scrap[aria-pressed="true"] { background: var(--crit-bg); color: var(--crit); border-color: var(--crit); }
+.gq-codes { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.gq-codes .gq-code { display: grid; gap: 2px; align-content: center; justify-items: start; text-align: start; padding: 10px 12px; }
+.gq-codes .gq-code small { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.gq-codes .sev-critical { border-color: color-mix(in srgb, var(--crit) 45%, var(--line)); }
+@media (min-width: 900px) {
+  .gq-sheet { align-items: center; }
+  .gq-sheet-in { border-radius: var(--r-lg); }
+}
+
+/* --- analysis pages ------------------------------------------------------------------- */
+.gq-filters { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  align-items: end; margin-bottom: var(--sp-4); }
+.gq-filters .field { margin-bottom: 0; }
+.gq-filters-go .btn { width: 100%; min-height: 44px; }
+.gq-spark { width: 120px; height: 28px; display: block; }
+.gq-spark polyline { fill: none; stroke: var(--ink-2); stroke-width: 1.6; stroke-linejoin: round; }
+.gq-score { font-weight: 700; font-variant-numeric: tabular-nums; }
+.gq-score.ok { color: var(--ok); } .gq-score.warn { color: var(--warn); } .gq-score.crit { color: var(--crit); }
+.gq-why { display: grid; gap: var(--sp-2); }
+.gq-why .field { margin-bottom: 0; }
+.gq-eff { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.gq-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.gq-actions .btn, .gq-actions button { min-height: 48px; }
+details.gq-edit > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: var(--sp-2); }
+
+@media (max-width: 640px) {
+  .gq-hide-sm { display: none; }
+  .gq-sil { max-width: 100%; }
+}
+@media (min-width: 641px) {
+  .gq-views { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gq-pass:hover { filter: none; }
+}

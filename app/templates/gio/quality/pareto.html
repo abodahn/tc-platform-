@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}Pareto · Garments IO{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-quality.css') }}">
+{% endblock %}
+{% block content %}
+{% set qtab = 'pareto' %}
+{% include "gio/quality/_nav.html" %}
+<div class="gio-head">
+  <div>
+    <h1 data-i18n="gio.quality.pareto.title">Pareto</h1>
+    <div class="sub" data-i18n="gio.quality.pareto.sub">The few causes behind most defects. Fix the bars left of the 80% line first.</div>
+  </div>
+</div>
+<div class="gq-seg mt-4" role="group" aria-label="Group by" style="max-width:560px;margin-bottom:var(--sp-3)">
+  {% for k, en in [('code', 'By defect'), ('op', 'By operation'), ('operator', 'By operator')] %}
+  <a class="btn btn-ghost{% if by == k %} on{% endif %}" {% if by == k %}aria-current="true"{% endif %}
+     href="{{ url_for('gio.quality_pareto', by=k, d1=f.d1, d2=f.d2, line=f.line_id or '', order=f.order_id or '', code=f.code or '', stage=f.stage or '') }}"
+     data-i18n="gio.quality.pareto.by_{{ k }}">{{ en }}</a>
+  {% endfor %}
+</div>
+{% set extra_hidden = {'by': by} %}
+{% include "gio/quality/_filters.html" %}
+
+{% if not rows %}
+<div class="panel"><div class="gio-empty">
+  <b data-i18n="gio.quality.pareto.empty">Nothing to rank yet</b>
+  <span data-i18n="gio.quality.pareto.empty_d">No defects match these filters. By operation and by operator need inline checks or end-line defects tapped on a zone.</span>
+</div></div>
+{% else %}
+<section class="panel panel-pad" aria-labelledby="gqParH">
+  <h2 id="gqParH" class="sr-only" data-i18n="gio.quality.pareto.chart">Pareto chart</h2>
+  <div class="gio-chart"><canvas id="gqPareto" aria-describedby="gqParT" role="img"></canvas></div>
+  {% if by == 'code' and can_capa %}<p class="muted" data-i18n="gio.quality.pareto.click">Tap a bar to open a corrective action (CAPA) for that defect.</p>{% endif %}
+</section>
+<section class="panel mt-4" aria-labelledby="gqParT">
+  <div class="panel-head"><h3 id="gqParT" data-i18n="gio.quality.pareto.table">Ranking</h3></div>
+  <div class="tbl-scroll">
+    <table class="tbl">
+      <thead><tr><th class="gio-num">#</th><th data-i18n="gio.quality.pareto.item">Item</th><th class="gio-num" data-i18n="gio.quality.heat.count">Defects</th>
+        <th class="gio-num" data-i18n="gio.quality.heat.share">Share</th><th class="gio-num" data-i18n="gio.quality.pareto.cum">Cumulative</th><th></th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+      <tr>
+        <td class="gio-num">{{ r.rank }}</td>
+        <td>{{ r.label }}{% if loop.first or rows[loop.index0 - 1].cum_pct < 80 %} <span class="gio-chip crit" data-i18n="gio.quality.pareto.vital">Vital few</span>{% endif %}</td>
+        <td class="gio-num">{{ r.qty|round(0)|int }}</td><td class="gio-num">{{ r.pct }}%</td><td class="gio-num">{{ r.cum_pct }}%</td>
+        <td>{% if by == 'code' and can_capa %}<a class="btn btn-ghost btn-sm" href="{{ url_for('gio.quality_capa_new', code=r.key, line=f.line_id or '', order=f.order_id or '') }}" data-i18n="gio.quality.capa.open_for">Open CAPA</a>{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<script type="application/json" id="gqParData">{{ {
+  "labels": rows|map(attribute='label')|list, "qty": rows|map(attribute='qty')|list,
+  "cum": rows|map(attribute='cum_pct')|list, "keys": rows|map(attribute='key')|list,
+  "capa": (url_for('gio.quality_capa_new') if (by == 'code' and can_capa) else None),
+  "line": f.line_id, "order": f.order_id
+}|tojson }}</script>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if rows %}
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script>
+(function () {
+  var el = document.getElementById("gqPareto"), raw = document.getElementById("gqParData");
+  if (!el || !raw || !window.Chart) return;
+  var d = JSON.parse(raw.textContent);
+  var cs = getComputedStyle(document.documentElement);
+  function v(n, f) { return (cs.getPropertyValue(n) || "").trim() || f; }
+  var crit = v("--crit", "#be123c"), ink = v("--ink-2", "#334155"), mute = v("--line", "#cbd5e1"), txt = v("--muted", "#64748b");
+  var vital = d.cum.map(function (c, i) { return i === 0 || d.cum[i - 1] < 80; });
+  var tr = function (k, en) { return window.GioScan ? GioScan.tr(k, en) : ((window.tcT && tcT(k) !== k) ? tcT(k) : en); };
+  var rtl = document.documentElement.dir === "rtl";
+  var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var chart = new Chart(el, {
+    data: {
+      labels: d.labels,
+      datasets: [
+        { type: "bar", label: tr("gio.quality.heat.count", "Defects"), data: d.qty, yAxisID: "y", order: 2,
+          backgroundColor: vital.map(function (x) { return x ? crit : mute; }), borderRadius: 3 },
+        { type: "line", label: tr("gio.quality.pareto.cum", "Cumulative"), data: d.cum, yAxisID: "y2", order: 1,
+          borderColor: ink, backgroundColor: ink, pointRadius: 3, tension: 0 },
+        { type: "line", label: "80%", data: d.cum.map(function () { return 80; }), yAxisID: "y2", order: 0,
+          borderColor: txt, borderDash: [6, 4], borderWidth: 1, pointRadius: 0 }
+      ]
+    },
+    options: {
+      maintainAspectRatio: false, animation: reduce ? false : undefined,
+      scales: {
+        x: { reverse: rtl, ticks: { color: txt, autoSkip: false, maxRotation: 60 } },
+        y: { position: rtl ? "right" : "left", beginAtZero: true, ticks: { color: txt, precision: 0 } },
+        y2: { position: rtl ? "left" : "right", min: 0, max: 100, grid: { drawOnChartArea: false },
+              ticks: { color: txt, callback: function (x) { return x + "%"; } } }
+      },
+      plugins: { legend: { labels: { color: txt } } },
+      onClick: function (e, els) {
+        if (!d.capa || !els.length) return;
+        var i = els[0].index;
+        location.href = d.capa + "?code=" + encodeURIComponent(d.keys[i]) + (d.line ? "&line=" + d.line : "") + (d.order ? "&order=" + d.order : "");
+      }
+    }
+  });
+  el.parentNode.style.height = Math.max(260, Math.min(420, 120 + d.labels.length * 18)) + "px";
+  chart.resize();
+})();
+</script>
+{% endif %}
+{% endblock %}

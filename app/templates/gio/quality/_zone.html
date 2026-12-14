@@ -1,0 +1,5 @@
+{# One tappable / heat-coloured garment zone. Import WITH context: reads zone_en,
+   heat (zone -> 0..5 level, heatmap) and tap (true on the inspection screen). #}
+{% macro z(zone, d) -%}
+<path class="gq-z{% if heat is defined and heat %} h{{ heat.get(zone, 0) }}{% endif %}" data-zone="{{ zone }}" d="{{ d }}"{% if tap is defined and tap %} tabindex="0" role="button"{% endif %}><title data-i18n="gio.quality.zone.{{ zone }}">{{ zone_en[zone] }}</title></path>
+{%- endmacro %}
