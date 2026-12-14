@@ -573,7 +573,7 @@ def test_i18n():
     used |= set(re.findall(r'tr\("(gio\.balance\.[^"]+)"', js))
     src = "".join(f.read_text(encoding="utf-8") for f in tdir.glob("*.html")) + \
         (ROOT / "app" / "static" / "css" / "gio-balance.css").read_text(encoding="utf-8")
-    small = [int(x) for x in re.findall(r"min-height:\s*(\d+)px", src) if int(x) < 48]
+    small = [int(x) for x in re.findall(r"min-height:\s*(\d+)px", src) if 10 <= int(x) < 48]  # under 10px = decorative (sparkline bars)
     check("tap targets: no control under 48px high", not small, small)
     check("chart labels translate on the Yamazumi page (no dependency on gio-scan.js)",
           "GioScan" not in js and "tcT" in js)
