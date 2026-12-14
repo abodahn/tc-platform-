@@ -516,11 +516,44 @@ def review_fixes_test(conn, core, svc, fx):
     hours = [dict(r) for r in conn.execute("SELECT hour_slot, target_qty FROM mes_hourly WHERE line_id=? AND work_date=?",
                                            (lid, wd)).fetchall()]
     ht = svc._hour_target(core.line(conn, lid), hours)
-    others = sum(int(r["target_qty"] or 0) for r in hours if r["hour_slot"] != live)
+    others = sum(int(r["target_qty"] or 0) for r in hours if r["hour_slot"] != live and r["hour_slot"] < live)
     check("my line: live hour shows the hourly target", ht > 0 and ml["hour"]["target"] == ht
           and ml["hour"]["pct"] is not None, ml["hour"])
     check("my line: day target = finished hours + elapsed part of the live hour",
           ml["day"]["target"] == others + int(round(ht * 0.5)), (ml["day"], others, ht))
+    # --- fix2: an early-start scan (07:45) books into the first slot but gives it NO target:
+    # target 100 / actual 5 was bell-red forever (mes alert_sweep dedupes on mes:red:<id>)
+    from app.mes import services as mes
+    first = svc._slots()[0]
+    conn.execute("DELETE FROM mes_hourly WHERE line_id=? AND work_date=? AND hour_slot=?", (lid, wd, first))
+    conn.execute("DELETE FROM gio_capture_sync WHERE line_id=? AND work_date=? AND hour_slot=?", (lid, wd, first))
+    conn.commit()
+    t0745 = t1130.replace(hour=int(first[:2]) - 1, minute=45)
+    real_utc = svc._utc_now
+    core.local_now, svc._utc_now = (lambda: t0745), (lambda: t0745.astimezone(timezone.utc))
+    try:
+        ok, s = rs(conn, {"employee_id": emps[2], "bundle_id": bx["id"], "op_id": ops[2], "qty": 2, "line_id": lid}, "admin")
+        h = dict(conn.execute("SELECT * FROM mes_hourly WHERE line_id=? AND work_date=? AND hour_slot=?",
+                              (lid, wd, first)).fetchone() or {})
+        ml = svc.my_line(conn, lid)
+    finally:
+        core.local_now, svc._utc_now = real_local, real_utc
+    check("early-start scan: first slot gets actual, target 0", ok and h.get("actual_qty") == 2
+          and h.get("target_qty") == 0, (ok, s, h))
+    mes.alert_sweep(wd)
+    check("early-start scan: mes alert_sweep raises no red bell", h and not conn.execute(
+        "SELECT COUNT(*) AS c FROM notifications WHERE ext_key=?", ("mes:red:%s" % h.get("id"),)).fetchone()["c"])
+    check("early-start scan: My line shows no red (hour + day so far)", ml["hour"]["rag"] != "red"
+          and ml["day"]["rag"] != "red" and ml["day"]["target"] == 0, (ml["hour"], ml["day"]))
+    # once the hour is over, a later sync gives it the line's hourly target
+    core.local_now = lambda: t0745.replace(hour=int(first[:2]) + 1, minute=10)
+    try:
+        svc.sync(conn, lid, wd, [first])
+    finally:
+        core.local_now = real_local
+    check("early-start hour: target filled after it is over", conn.execute(
+        "SELECT target_qty FROM mes_hourly WHERE line_id=? AND work_date=? AND hour_slot=?",
+        (lid, wd, first)).fetchone()["target_qty"] > 0)
 
 
 def routes_test(app, fx, data):
