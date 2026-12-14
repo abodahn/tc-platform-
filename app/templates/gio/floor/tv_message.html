@@ -1,0 +1,11 @@
+{% extends "gio/floor/tv_base.html" %}
+{# Shown on a TV link instead of the board: public links are off, the viewer may not
+   open boards, or the link was revoked. Never says which of the last two. #}
+{% block body %}
+<main class="tv-msg">
+  <div class="tv-brand"><b>T&amp;C</b> <span>{{ tx('gio.floor.tv.brand') }}</span></div>
+  <h1>{{ tx(key) }}</h1>
+  <p>{{ tx(key ~ '_d') }}</p>
+  {% if key == 'gio.floor.tv.private' %}<a class="tv-btn" href="{{ login }}">{{ tx('gio.floor.tv.sign_in') }}</a>{% endif %}
+</main>
+{% endblock %}
