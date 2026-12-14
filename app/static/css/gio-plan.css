@@ -5,8 +5,8 @@
 .gp-filter input, .gp-filter select { min-height: 48px; }
 .gp-filter label { display: inline-flex; gap: 6px; align-items: center; font-size: var(--fs-sm); color: var(--muted); }
 .gp-filter .btn { min-height: 48px; }
-.gp-seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden;
-  background: var(--panel); }
+.gp-seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-md);
+  max-width: 100%; overflow-x: auto; background: var(--panel); }  /* 375px / long Arabic labels scroll, never clip */
 .gp-seg a { min-height: 48px; padding: 0 14px; display: inline-flex; align-items: center; color: inherit;
   text-decoration: none; font-weight: 600; font-size: var(--fs-sm); white-space: nowrap; }
 .gp-seg a + a { border-inline-start: 1px solid var(--line); }

@@ -202,11 +202,12 @@ def _otd(conn, d1, d2):
     if not due:
         return {"otd": None, "due": 0, "on_time": 0, "late": []}
     ids = [o["id"] for o in due]
+    from app.timefmt import local
     shipped = {}
     for r in _rows(conn, "SELECT order_id, MIN(dispatched_at) AS d FROM shp_shipments "
                          "WHERE dispatched_at IS NOT NULL AND order_id IN (%s) GROUP BY order_id"
                          % ",".join("?" * len(ids)), ids):
-        shipped[r["order_id"]] = str(r["d"])[:10]
+        shipped[r["order_id"]] = local(r["d"], 10, clt=False)    # UTC stamp -> Cairo day
     on_time, late, counted = 0, [], 0
     for o in due:
         sd = str(o["ship_date"])[:10]
@@ -548,6 +549,8 @@ def confirm_schedule(conn, order_id, pline_id, qty, start, user):
         return False, "gio.plan.err.qty_over"
     if not o["smv_use"]:
         return False, "gio.plan.err.no_smv"
+    if not any(ln["id"] == pline_id and ln["capacity"] > 0 for ln in pl.list_lines(active_only=True)):
+        return False, "gio.plan.err.line"      # retired / zero-capacity line: never load work onto it
     conn.commit()        # SQLite: planning writes on its own connection
     ok, res = pl.create_allocation({"order_id": order_id, "pline_id": pline_id, "qty": qty,
                                     "start_date": str(start), "smv": o["smv_use"],
@@ -642,11 +645,32 @@ def _build(a, act, ratio, t, alt_lines, grid_by_id, facts):
             "split": split, "facts": facts}
 
 
+def _absent_base(roster, planned_ops):
+    """Heads to measure attendance against. Only the registered roster can be marked present,
+    so a line with 40 planned operators but 10 on the roster is judged on those 10."""
+    planned = int(planned_ops or 0)
+    return min(planned, roster) if planned and roster else (planned or roster)
+
+
+def _close_stale(conn, who):
+    """Open proposals whose allocation was cancelled (re-planned here or in planning) are
+    closed with who/when, so they neither linger in My work nor block a fresh proposal."""
+    try:
+        conn.execute("UPDATE gio_plan_proposals SET status='dismissed', decision_note=?, decided_by=?, "
+                     "decided_at=? WHERE status='open' AND allocation_id IN "
+                     "(SELECT id FROM pln_allocations WHERE status='cancelled')",
+                     ("Superseded: the allocation was re-planned", who, core.now_utc()))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+
+
 def detect(conn, user="system"):
     """Find lines behind plan, machines down > 2 h and absenteeism; open one proposal per
     (kind, allocation) per day and bell the planners once. Returns the new proposal ids."""
     from app.planning import services as pl
     t = today()
+    _close_stale(conn, user)
     allocs = _alloc_active(conn, t)
     if not allocs:
         return []
@@ -724,7 +748,7 @@ def detect(conn, user="system"):
                     a["line_name"], len(d["machines"]), d["hours"], label)))
         if plid in present_by_line:
             present, roster = present_by_line[plid]
-            planned = int(a["operators"] or 0) or roster
+            planned = _absent_base(roster, a["operators"])
             if planned and present < planned * ABSENT_PRESENT_PCT / 100.0:
                 p = _build(a, act, present / planned, t, same, grid_by_id,
                            {"present": present, "planned": planned})
@@ -734,8 +758,8 @@ def detect(conn, user="system"):
 
     new_ids = []
     for kind, a, p, reason in found:
-        if _rows(conn, "SELECT id FROM gio_plan_proposals WHERE kind=? AND allocation_id=? "
-                       "AND (status='open' OR work_date=?)", (kind, a["id"], str(t))):
+        if _rows(conn, "SELECT id FROM gio_plan_proposals WHERE kind=? AND order_id=? AND pline_id=? "
+                       "AND (status='open' OR work_date=?)", (kind, a["order_id"], a["pline_id"], str(t))):
             continue
         cur = conn.execute(
             "INSERT INTO gio_plan_proposals (work_date, kind, line_id, pline_id, allocation_id, order_id, reason, "
@@ -743,6 +767,7 @@ def detect(conn, user="system"):
             (str(t), kind, a["prod_line_id"], a["pline_id"], a["id"], a["order_id"], reason[:300],
              json.dumps(p), "open", user, core.now_utc()))
         pid = cur.lastrowid
+        conn.commit()          # keep the proposal even if the bell insert has to roll back
         new_ids.append(pid)
         core.bell(conn, "gio:plan:proposal:%s:%s:%s" % (kind, a["id"], t), "warning",
                   "Re-plan needed: %s" % a["line_name"], reason, "/gio/plan/proposals#p%s" % pid)
@@ -840,6 +865,7 @@ def apply_proposal(conn, pid, decision, user, move_qty=None, target_pline=None, 
                  (decision, core.clean(note, 300) or None, json.dumps(a, default=str), json.dumps(result),
                   user, core.now_utc(), pid))
     conn.commit()
+    _close_stale(conn, user)
     return True, "gio.plan.msg.applied"
 
 
@@ -995,7 +1021,7 @@ def scorecard(conn, d1, d2, line_id=None):
 
 def _cell(v):
     s = "" if v is None else v
-    if isinstance(s, str) and s[:1] in ("=", "+", "-", "@"):
+    if isinstance(s, str) and s[:1] in ("=", "+", "-", "@", "\t", "\r"):
         return "'" + s     # CSV formula injection guard
     return s
 
@@ -1019,9 +1045,11 @@ def scorecard_csv_rows(sc, with_money):
 # ============================================================ hub hooks
 def sweep(conn, force=False):
     t = today()
-    if force or _LAST["snap"] != str(t):
+    key = core.local_now().strftime("%Y-%m-%d %H")
+    if force or _LAST["snap"] != key:
         snapshot_missing(conn, t)
-        _LAST["snap"] = str(t)
+        snapshot_day(conn, t - timedelta(days=1))    # hours booked late for yesterday land in the drop check
+        _LAST["snap"] = key
     if force or time.time() - _LAST["detect"] >= DETECT_EVERY:
         _LAST["detect"] = time.time()
         detect(conn)

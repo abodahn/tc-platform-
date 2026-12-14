@@ -139,6 +139,29 @@ def main():
         filled = svc.snapshot_missing(conn)
         check("snapshot_missing fills only missing days", filled == 5 and svc.snapshot_missing(conn) == 0, filled)
 
+        # late hours for yesterday reach the snapshot on the next hourly sweep (no false KPI drop)
+        conn.execute("INSERT INTO mes_hourly (line_id, order_id, work_date, hour_slot, target_qty, actual_qty, "
+                     "reject_qty, operators, smv, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                     (lx, o_kpi, str(y), "12:00-13:00", 40, 15, 0, 20, 99.0, "test", core.now_utc()))
+        conn.commit()
+        svc._LAST["snap"], svc._LAST["detect"] = "stale", 9e18
+        svc.sweep(conn)
+        svc._LAST["detect"] = 0.0
+        check("hourly sweep refreshes yesterday", svc.snapshots(conn, y, lx).get("pieces") == 75,
+              svc.snapshots(conn, y, lx).get("pieces"))
+        conn.execute("DELETE FROM mes_hourly WHERE work_date=? AND hour_slot='12:00-13:00'", (str(y),))
+        conn.commit()
+        svc.snapshot_day(conn, y)
+        # on-time delivery: dispatched_at is UTC, the ship date is a Cairo day
+        o_late = _order(conn, "SO-T-OTD", 10, str(y2))
+        conn.execute("INSERT INTO shp_shipments (order_id, status, dispatched_at) VALUES (?,?,?)",
+                     (o_late, "shipped", "%s 23:30:00" % y2))      # 01:30 next day in Cairo
+        conn.commit()
+        otd = svc._otd(conn, y2, y2)
+        check("OTD reads the UTC dispatch as the Cairo day (late)", any(x["id"] == o_late for x in otd["late"]), otd)
+        conn.execute("UPDATE ord_orders SET status='cancelled' WHERE id=?", (o_late,))
+        conn.commit()
+
         # ---------------------------------------------------------------- baselines + impact
         check("baseline needs a name", svc.create_baseline(conn, "", y2, y, None, "t") == (False, "gio.plan.err.name"))
         check("baseline must be past", svc.create_baseline(conn, "B", y2, t, None, "t")[1] == "gio.plan.err.baseline_past")
@@ -171,6 +194,13 @@ def main():
         okc = svc.confirm_schedule(conn, o_s, best["pline_id"], 1000, svc.parse_date(best["start"]), "t")
         check("confirm creates allocation", okc == (True, "gio.plan.msg.scheduled"), okc)
         check("order leaves the list", not any(o["id"] == o_s for o in svc.schedulable(conn)))
+        conn.execute("INSERT INTO pln_lines (code, name, section, operators, working_minutes, efficiency_pct, active, "
+                     "created_at) VALUES (?,?,?,?,?,?,?,?)", ("OLD", "Retired line", "Sewing", 30, 480, 70, 0, "x"))
+        conn.commit()
+        old_pl = conn.execute("SELECT id FROM pln_lines WHERE code='OLD'").fetchone()["id"]
+        o_r = _order(conn, "SO-T-RET", 100, str(t + timedelta(days=45)), smv=10.0)
+        check("confirm onto a retired line refused", svc.confirm_schedule(conn, o_r, old_pl, 100, t, "t")
+              == (False, "gio.plan.err.line"))
         check("confirm twice refused", svc.confirm_schedule(conn, o_s, best["pline_id"], 10, t, "t")[1]
               == "gio.plan.err.order_planned")
         g = svc.gantt(conn, 21)
@@ -228,7 +258,15 @@ def main():
         live = conn.execute("SELECT SUM(qty) q FROM pln_allocations WHERE order_id=? AND status<>'cancelled'",
                             (o_b,)).fetchone()["q"]
         check("split keeps the order quantity", float(live) == 2000.0, live)
-        check("stale proposal refused", svc.apply_proposal(conn, pb["id"], "extend", "t")[1] == "gio.plan.err.alloc_gone")
+        st_pb = conn.execute("SELECT status, decided_by FROM gio_plan_proposals WHERE id=?", (pb["id"],)).fetchone()
+        check("other open proposal on the re-planned allocation closed with who", st_pb["status"] == "dismissed"
+              and st_pb["decided_by"] == "t", dict(st_pb))
+        check("stale proposal refused", svc.apply_proposal(conn, pb["id"], "extend", "t")[1] == "gio.plan.err.not_open")
+        refire = svc.detect(conn, "t")
+        check("re-plan does not re-ring the same order/line today",
+              not [x for x in svc.proposals(conn) if x["order_id"] == o_b], refire)
+        check("absenteeism judged on the registered roster", svc._absent_base(10, 40) == 10
+              and svc._absent_base(40, 30) == 30 and svc._absent_base(12, 0) == 12 and svc._absent_base(0, 25) == 25)
         check("applied twice refused", svc.apply_proposal(conn, pm["id"], "extend", "t")[1] == "gio.plan.err.not_open")
         keep = conn.execute("SELECT id FROM pln_allocations WHERE order_id=? AND pline_id=? AND status<>'cancelled'",
                             (o_b, plx)).fetchone()["id"]
@@ -306,10 +344,11 @@ def main():
               and svc.weights(conn)["eff"] == 50.0)
         h, rows = svc.scorecard_csv_rows(sc, False)
         check("CSV without money for no-cost users", "incentive_preview" not in h and len(rows) == len(sc["rows"]))
-        check("CSV formula guard", svc._cell("=HYPERLINK(1)") == "'=HYPERLINK(1)")
+        check("CSV formula guard", svc._cell("=HYPERLINK(1)") == "'=HYPERLINK(1)" and svc._cell("\t=1") == "'\t=1")
 
         # ---------------------------------------------------------------- hooks + cost visibility
         admin = dict(conn.execute("SELECT * FROM users WHERE role='super_admin' ORDER BY id LIMIT 1").fetchone())
+        _prop("behind", keep2)            # one open proposal for the hooks below
         check("search finds proposals", any("Test Line X" in r["name"] for r in svc.search(conn, "test line", admin)))
         check("search needs gio_plan", svc.search(conn, "test line", {"role": "quality_inspector"}) == [])
         mw = svc.my_work(conn, admin)
