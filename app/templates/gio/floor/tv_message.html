@@ -1,20 +1,11 @@
-<!doctype html>
+{% extends "gio/floor/tv_base.html" %}
 {# Shown on a TV link instead of the board: public links are off, the viewer may not
    open boards, or the link was revoked. Never says which of the last two. #}
-<html lang="{{ lang }}" dir="{{ 'rtl' if lang == 'ar' else 'ltr' }}">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
-<title>{{ tx('gio.floor.tv.brand') }}</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-floor-tv.css') }}">
-</head>
-<body>
+{% block body %}
 <main class="tv-msg">
   <div class="tv-brand"><b>T&amp;C</b> <span>{{ tx('gio.floor.tv.brand') }}</span></div>
   <h1>{{ tx(key) }}</h1>
   <p>{{ tx(key ~ '_d') }}</p>
   {% if key == 'gio.floor.tv.private' %}<a class="tv-btn" href="{{ login }}">{{ tx('gio.floor.tv.sign_in') }}</a>{% endif %}
 </main>
-</body>
-</html>
+{% endblock %}

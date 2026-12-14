@@ -1,17 +1,7 @@
-<!doctype html>
-{# Floor TV player (no base.html): dark, 16:9, huge numbers, no navigation.
-   Strings are rendered server-side (tx) and handed to the player as T, so a TV
-   with no login and no app.js still speaks Arabic / Turkish. #}
-<html lang="{{ lang }}" dir="{{ 'rtl' if lang == 'ar' else 'ltr' }}">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
-<meta name="referrer" content="no-referrer">
-<title>{{ title }} · {{ tx('gio.floor.tv.brand') }}</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-floor-tv.css') }}">
-</head>
-<body>
+{% extends "gio/floor/tv_base.html" %}
+{# The board player: huge numbers, screens rotate; T = pre-translated strings for the JS. #}
+{% block title %}{{ title }} · {{ tx('gio.floor.tv.brand') }}{% endblock %}
+{% block body %}
 <div class="tv" id="tv">
   <header class="tv-top">
     <div class="tv-brand"><b>T&amp;C</b> <span>{{ tx('gio.floor.tv.brand') }}</span></div>
@@ -31,5 +21,4 @@
 </div>
 <script id="tvConf" type="application/json">{{ {"screens": screens, "data": data_url, "rotate": rotate, "stale": stale_sec, "lang": lang, "T": T}|tojson }}</script>
 <script src="{{ url_for('static', filename='js/gio-floor.js') }}"></script>
-</body>
-</html>
+{% endblock %}
