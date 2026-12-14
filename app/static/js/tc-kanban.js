@@ -93,8 +93,10 @@
         if (byKeyboard) card.focus();
         if (res) applyResult(card, res);
         var why = res && res.error ? tr(res.error, "m.kb_failed") : T("m.kb_failed");
-        toast(why, "error");
+        toast(why, res && res.goto ? "" : "error");
         say(why);
+        // assign / test / close need a form: open the ticket page that has it
+        if (res && res.goto) setTimeout(function () { window.location.href = res.goto; }, 900);
       });
   }
 

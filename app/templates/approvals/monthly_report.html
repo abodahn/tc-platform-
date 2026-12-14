@@ -1,0 +1,926 @@
+{% extends "base.html" %}
+{% block content_class %}proc{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+<style>
+  .mr-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.mr-num, th.mr-num { text-align: end; }
+  /* month bar */
+  .mr-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+  .mr-step { display: flex; align-items: center; gap: 6px; }
+  .mr-step .btn { min-width: 44px; min-height: 44px; justify-content: center; }
+  .mr-step .btn[aria-disabled="true"] { opacity: .4; pointer-events: none; }
+  [dir="rtl"] .mr-arr { display: inline-block; transform: scaleX(-1); }
+  .mr-month { font-size: 18px; font-weight: 700; margin: 0 6px; }
+  .mr-pick { display: flex; gap: 8px; align-items: center; margin-inline-start: auto; }
+  .mr-pick input { min-height: 44px; font-size: 16px; }
+  .mr-pick .btn { min-height: 44px; }
+  .mr-pick select { min-height: 44px; font-size: 16px; }
+  .mr-picks { display: flex; flex-wrap: wrap; gap: 8px 10px; margin-inline-start: auto; }
+  .mr-picks .mr-pick { margin-inline-start: 0; }
+  /* period: this month / this year / all months */
+  .mr-seg { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: var(--r-pill); }
+  .mr-seg a { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 38px; padding: 0 14px;
+    border-radius: var(--r-pill); color: var(--ink-2); font-weight: 600; font-size: 13.5px; text-decoration: none; white-space: nowrap; }
+  .mr-seg a:hover { background: var(--line-2); }
+  .mr-seg a[aria-current="page"] { background: var(--info-bg); color: var(--info); box-shadow: inset 0 0 0 1px var(--info); }
+  .mr-seg a:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+  .mr-meta { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 12px; font-size: 13px; }
+  .mr-live { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); }
+  .mr-live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .mr-live.is-closed::before { background: var(--soft-ink); }
+  .mr-fresh { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border: 1px solid var(--info);
+    border-radius: var(--r-pill); background: var(--info-bg); color: var(--info); font: inherit; font-weight: 700; cursor: pointer; }
+  .mr-fresh[hidden] { display: none; }
+  .mr-fresh:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+  @media (prefers-reduced-motion: no-preference) { .mr-fresh:not([hidden]) { animation: mr-in .2s ease-out; } }
+  @keyframes mr-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+  /* KPI strip */
+  .mr-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .mr-kpi { padding: 14px 16px; border-radius: var(--r-md); box-shadow: none; display: flex; flex-direction: column; gap: 4px; }
+  .mr-kpi .klabel { margin: 0; font-size: 12.5px; line-height: 1.35; color: var(--muted); font-weight: 600; }
+  .mr-kpi .kval { margin: 2px 0 0; font-size: 24px; letter-spacing: -.5px; line-height: 1.15; overflow-wrap: anywhere; }
+  .mr-kpi .kval small { font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
+  .mr-kpi.is-crit .kval { color: var(--crit); }
+  .mr-kpi.is-warn .kval { color: var(--warn); }
+  .mr-ksub { font-size: 12px; color: var(--muted); line-height: 1.4; }
+  .mr-d { font-size: 12px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .mr-d .ar { display: inline-block; width: 1em; text-align: center; }
+  .mr-d.is-flat { color: var(--muted); font-weight: 500; }
+  .mr-kpi .mr-meter { margin-top: 4px; }
+  .mr-meter { height: 7px; min-width: 80px; border-radius: 5px; background: var(--line-2); overflow: hidden; }
+  .mr-meter > span { display: block; height: 100%; border-radius: inherit; }
+  .mr-meter .ok { background: var(--ok); } .mr-meter .warn { background: var(--warn); } .mr-meter .crit { background: var(--crit); }
+  /* sections */
+  .mr-h { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+  .mr-h h3 { margin: 0; }
+  .mr-h .muted { font-size: 12.5px; }
+  .mr-two { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
+  @media (min-width: 1200px) { .mr-two.has-side { grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); } }
+  .mr-two > .panel { margin: 0; }
+  .mr-note { font-size: 12.5px; color: var(--muted); margin: 10px 0 0; max-width: 80ch; line-height: 1.5; }
+  /* trend */
+  .mr-chart { position: relative; height: 280px; }
+  details.mr-tbl-alt > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--muted); font-size: 13px; }
+  .mr-days { width: 100%; font-size: 13px; border-collapse: collapse; }
+  .mr-days th, .mr-days td { padding: 5px 6px; text-align: end; border-bottom: 1px solid var(--line-2); }
+  .mr-days th:first-child, .mr-days td:first-child { text-align: start; }
+  .mr-days-wrap { max-height: 320px; overflow: auto; }
+  /* department table */
+  .mr-use { display: grid; gap: 4px; min-width: 130px; }
+  .mr-use small { color: var(--muted); font-size: 11.5px; }
+  .mr-use .badge, .mr-use .tag { white-space: nowrap; }
+  .mr-k { display: none; }
+  tfoot td { font-weight: 700; border-top: 1px solid var(--line); }
+  a.mr-dlink { color: inherit; font-weight: 700; text-decoration: none; }
+  a.mr-dlink:hover, a.mr-dlink:focus-visible { text-decoration: underline; }
+  .mr-vs { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  /* bars (suppliers, pipeline) */
+  .mr-list { list-style: none; margin: 0; padding: 0; }
+  .mr-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center;
+    padding: 9px 0; border-bottom: 1px solid var(--line-2); min-height: 44px; }
+  .mr-list > li:last-child { border-bottom: 0; }
+  .mr-list .mr-lname { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+  .mr-list .mr-lsub { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+  .mr-list .mr-track { grid-column: 1 / -1; height: 6px; border-radius: 999px; background: var(--line-2); overflow: hidden; }
+  .mr-list .mr-track > span { display: block; height: 100%; border-radius: inherit; background: var(--info); }
+  .mr-pipe { display: grid; gap: 22px; grid-template-columns: minmax(0, 1fr); }
+  @media (min-width: 900px) { .mr-pipe { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .mr-pipe h4 { margin: 0 0 4px; font-size: 13px; color: var(--ink-2); }
+  .mr-pipe .mr-row { display: grid; grid-template-columns: minmax(120px, 13em) minmax(0, 1fr) 3.5em; gap: 10px; align-items: center;
+    min-height: 36px; font-size: 13.5px; }
+  .mr-pipe .mr-row .mr-track { height: 10px; border-radius: 3px; background: var(--line-2); overflow: hidden; }
+  .mr-pipe .mr-row .mr-track > span { display: block; height: 100%; border-radius: 3px; background: var(--info); min-width: 3px; }
+  .mr-pipe .is-done .mr-track > span { background: var(--ok); }
+  .mr-pipe .is-stop .mr-track > span { background: var(--soft-ink); }
+  .mr-pipe .is-wait .mr-track > span { background: var(--warn); }
+  .mr-pipe .mr-row b { text-align: end; font-variant-numeric: tabular-nums; }
+  /* requests */
+  .badge.b-received { background: var(--ok-bg); color: var(--ok); }
+  .badge.b-budget_review, .badge.b-deferred { background: var(--warn-bg); color: var(--warn); }
+  #mr-reqs td.mr-name a { font-weight: 700; }
+  .mr-filters { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: end; margin-bottom: 10px; }
+  .mr-filters .field { margin: 0; flex: 1 1 160px; max-width: 230px; min-width: 0; }
+  .mr-filters .field.mr-f-q { flex: 2 1 220px; max-width: 340px; }
+  .mr-filters select, .mr-filters input { width: 100%; min-height: 40px; font-size: 16px; }
+  .mr-count { font-size: 12.5px; color: var(--muted); margin-inline-start: auto; align-self: center; white-space: nowrap; }
+  /* requests: one dense line per request */
+  #mr-reqs { font-size: 13px; }
+  #mr-reqs th, #mr-reqs td { padding-block: 6px; white-space: nowrap; vertical-align: middle; }
+  #mr-reqs td.mr-name a { font-weight: 700; }
+  .mr-rq-title { display: inline-block; vertical-align: bottom; max-width: 22ch; margin-inline-start: 8px; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12.5px; }
+  #mr-reqs th, #mr-reqs td { padding-inline: 8px; }
+  @media (max-width: 1500px) and (min-width: 768px) { .mr-rq-title { max-width: 16ch; } }
+  .mr-clip { display: inline-block; vertical-align: bottom; max-width: 13ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mr-more-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .mr-more-bar .btn { min-height: 40px; }
+  th button.mr-sort { all: unset; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; font: inherit; }
+  th button.mr-sort:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; border-radius: 4px; }
+  th[aria-sort="ascending"] .mr-sort::after { content: "▲"; font-size: 9px; }
+  th[aria-sort="descending"] .mr-sort::after { content: "▼"; font-size: 9px; }
+  /* items per department */
+  details.mr-dept { border-top: 1px solid var(--line-2); }
+  details.mr-dept:first-of-type { border-top: 0; }
+  details.mr-dept > summary { cursor: pointer; list-style: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 4px 12px; align-items: center; padding: 12px 0; min-height: 44px; }
+  details.mr-dept > summary::-webkit-details-marker { display: none; }
+  details.mr-dept > summary::before { content: "▸"; color: var(--muted); grid-row: 1 / span 2; }
+  details.mr-dept[open] > summary::before { content: "▾"; }
+  [dir="rtl"] details.mr-dept > summary::before { content: "◂"; }
+  [dir="rtl"] details.mr-dept[open] > summary::before { content: "▾"; }
+  details.mr-dept:target > summary, details.mr-dept.is-hit > summary { color: var(--info); }
+  .mr-dname { font-weight: 700; overflow-wrap: anywhere; }
+  .mr-dsum { grid-column: 2 / -1; color: var(--muted); font-size: 12.5px; }
+  .mr-sub { font-size: 13px; font-weight: 700; margin: 6px 0 4px; color: var(--muted); }
+  .mr-inner { padding: 0 0 14px; }
+  /* managers */
+  .mr-mgr { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; align-items: end; }
+  .mr-mgr select, .mr-mgr .btn { min-height: 44px; font-size: 16px; width: 100%; }
+  .mr-mlist { list-style: none; margin: 0 0 14px; padding: 0; }
+  .mr-mlist li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line-2); min-height: 44px; }
+  .mr-mlist li > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  .mr-mlist .btn { min-height: 40px; }
+  @media (min-width: 768px) {
+    .content.proc table.mr-tbl th, .content.proc table.mr-tbl td { padding-inline: 9px; }
+    .content.proc table.mr-tbl th { letter-spacing: .2px; white-space: normal; vertical-align: bottom; line-height: 1.3; }
+    .content.proc table.mr-tbl th:first-child, .content.proc table.mr-tbl td:first-child { padding-inline-start: 4px; }
+    .mr-use { min-width: 100px; }
+    .mr-use small { display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: center; }
+    .mr-use .badge { padding: 2px 8px; font-size: 11px; }
+  }
+  @media (max-width: 767.98px) {
+    .mr-picks { margin-inline-start: 0; width: 100%; }
+    .mr-pick { margin-inline-start: 0; width: 100%; }
+    .mr-picks .mr-pick { flex: 1 1 100%; }
+    .mr-pick input, .mr-pick select { flex: 1 1 auto; min-width: 0; }
+    .mr-seg { display: flex; width: 100%; }
+    .mr-seg a { flex: 1 1 0; min-width: 0; padding: 0 6px; min-height: 42px; white-space: normal; text-align: center; line-height: 1.2; }
+    .mr-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .mr-kpi { padding: 12px 12px; }
+    .mr-kpi .kval { font-size: 20px; }
+    .mr-chart { height: 230px; }
+    .mr-pipe .mr-row { grid-template-columns: minmax(0, 9em) minmax(0, 1fr) 2.6em; }
+    .mr-filters .field { max-width: none; flex: 1 1 calc(50% - 5px); }
+    .mr-filters .field.mr-f-q { max-width: none; flex-basis: 100%; }
+    .mr-count { margin-inline-start: 0; }
+    table.mr-tbl, table.mr-tbl tbody, table.mr-tbl tfoot, table.mr-tbl tr, table.mr-tbl td { display: block; width: 100%; }
+    table.mr-tbl thead { display: none; }
+    table.mr-tbl tr { padding: 10px 0; border-bottom: 1px solid var(--line-2); }
+    table.mr-tbl tr[hidden] { display: none; }
+    table.mr-tbl td { display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 3px 0 !important; border: 0 !important; background: none !important; text-align: start; }
+    table.mr-tbl td.mr-name { font-weight: 700; font-size: 15px; display: block; }
+    table.mr-tbl td:empty { display: none; }
+    .mr-k { display: inline; color: var(--muted); font-size: 12.5px; font-weight: 600; flex: 0 0 auto; }
+    .mr-use { min-width: 0; flex: 1 1 auto; max-width: 62%; }
+    .mr-rq-title { max-width: none; white-space: normal; }
+    /* department cards: two figures per line, so a department fits on one screen */
+    table.mr-grid tbody tr, table.mr-grid tfoot tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; }
+    table.mr-grid td.mr-name, table.mr-grid td.mr-wide { grid-column: 1 / -1; }
+    table.mr-grid td { flex-wrap: wrap; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; }
+    table.mr-grid td.mr-wide .mr-use { max-width: none; }
+    /* requests: a two-line card — number, title, value / date, department, status, waiting for */
+    #mr-reqs tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 9px 0; }
+    #mr-reqs tbody tr[hidden] { display: none; }
+    #mr-reqs tbody tr::after { content: ""; order: 2; flex: 0 0 100%; height: 0; }
+    #mr-reqs td { display: block; width: auto; min-width: 0; padding: 0 !important; font-size: 12.5px; color: var(--muted); }
+    #mr-reqs td.mr-name { order: 1; flex: 1 1 0; display: flex; align-items: baseline; font-size: 14px; color: inherit; }
+    #mr-reqs td.mr-name .mr-rq-title { flex: 1 1 auto; min-width: 0; max-width: none; }
+    #mr-reqs td.mr-rq-val { order: 1; flex: 0 0 auto; font-size: 13.5px; font-weight: 700; color: var(--ink); }
+    #mr-reqs td.mr-rq-date, #mr-reqs td.mr-rq-dept, #mr-reqs td.mr-rq-st, #mr-reqs td.mr-rq-wait { order: 3; }
+    #mr-reqs td.mr-rq-who, #mr-reqs td.is-empty { display: none; }
+    #mr-reqs .mr-clip { max-width: 11ch; }
+    #mr-reqs .badge, #mr-reqs .tag { font-size: 11px; padding: 1px 7px; }
+    #mr-reqs .mr-rq-wait .tag { display: inline-block; max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+  }
+</style>{% endblock %}
+{% block title %}{{ page_title }}{% endblock %}
+{% block content %}
+{%- macro egp(x) %}<bdi class="mr-num">{{ '{:,.0f}'.format(x) if x is not none else '—' }}</bdi>{% endmacro -%}
+{%- macro qty(x) %}<bdi class="mr-num">{{ ('{:,.3f}'.format(x)).rstrip('0').rstrip('.') }}</bdi>{% endmacro -%}
+{%- macro chip(st) -%}
+  {%- if st == 'crit' %}<span class="badge b-rejected" data-i18n="mrep.st_crit">Budget used up</span>
+  {%- elif st == 'warn' %}<span class="badge b-pending" data-i18n="mrep.st_warn">Almost used</span>
+  {%- elif st == 'ok' %}<span class="badge b-approved" data-i18n="mrep.st_ok">Within budget</span>
+  {%- else %}<span class="tag" data-i18n="mrep.st_none">No budget set</span>{% endif -%}
+{%- endmacro -%}
+{#- change against the previous month: a percentage for money, a count difference otherwise -#}
+{%- macro dl(x, pct=False) -%}
+  {%- if x is not none -%}
+  {%- if x.dir == 'flat' -%}<span class="mr-d is-flat"><span data-i18n="mrep.same_as_last">Same as last month</span></span>
+  {%- elif x.dir == 'new' -%}<span class="mr-d"><span class="ar" aria-hidden="true">▲</span><span data-i18n="mrep.new_vs_last">New — nothing last month</span></span>
+  {%- else -%}<span class="mr-d"><span class="ar" aria-hidden="true">{{ '▲' if x.dir == 'up' else '▼' }}</span><bdi>{% if pct and x.pct is not none %}{{ '{:+d}'.format(x.pct) }}%{% else %}{{ '{:+,.0f}'.format(x.diff) }}{% endif %}</bdi> {% if v.same_days %}<span data-i18n="mrep.vs_same_days">vs the same days last month</span>{% else %}<span data-i18n="mrep.vs_last">vs last month</span>{% endif %}</span>
+  {%- endif -%}
+  {%- endif -%}
+{%- endmacro -%}
+{%- macro status_badge(s) -%}<span class="badge b-{{ s }}"{% if proc_i18n_has('proc.status.' ~ s) %} data-i18n="proc.status.{{ s }}"{% elif proc_i18n_has('mrep.p_' ~ s) %} data-i18n="mrep.p_{{ s }}"{% endif %}>{{ plabel(s) }}</span>{%- endmacro -%}
+{%- macro pipe_name(key, stage) -%}
+  {%- if stage and proc_i18n_has('proc.analytics.stg.' ~ key) %}<span data-i18n="proc.analytics.stg.{{ key }}">{{ plabel(key) }}</span>
+  {%- elif proc_i18n_has('mrep.p_' ~ key) %}<span data-i18n="mrep.p_{{ key }}">{{ plabel(key) }}</span>
+  {%- elif proc_i18n_has('proc.status.' ~ key) %}<span data-i18n="proc.status.{{ key }}">{{ plabel(key) }}</span>
+  {%- else %}<span>{{ plabel(key) }}</span>{% endif -%}
+{%- endmacro -%}
+{%- macro dname(d) %}{% if d %}{{ d }}{% else %}<span data-i18n="mrep.no_dept">No department</span>{% endif %}{% endmacro -%}
+{%- set T = v.totals -%}{%- set VS = v.vs -%}
+
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="proc.settings_eyebrow">Procurement</div>
+    <h1 data-i18n="mrep.title">Monthly report</h1>
+    <div class="sub" data-i18n="mrep.sub2">Live: spending against the monthly budgets, where every request stands, the items bought and what arrived — updated with every order.</div>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="btn btn-ghost" data-file-download href="{{ url_for('approvals.monthly_report_xlsx', month=v.month) }}" data-i18n="mrep.xlsx">Download Excel</a>
+    {% if admin and not v.range %}
+    <form method="post" action="{{ url_for('approvals.monthly_report_send_me') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="month" value="{{ v.month }}">
+      <button class="btn btn-ghost" type="submit" data-i18n="mrep.send_me">Send me this report now</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-pad">
+    <div class="mr-bar">
+      {%- set yr = v.kind == 'year' -%}
+      {%- set pk, pt = ('mrep.prev_y', 'Previous year') if yr else ('mrep.prev', 'Previous month') -%}
+      {%- set nk, nt = ('mrep.next_y', 'Next year') if yr else ('mrep.next', 'Next month') -%}
+      <div class="mr-step">
+        {% if prev %}<a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.monthly_report', month=prev) }}" data-i18n-title="{{ pk }}" title="{{ pt }}"><span class="mr-arr" aria-hidden="true">‹</span><span class="sr-only" data-i18n="{{ pk }}">{{ pt }}</span></a>
+        {% else %}<span class="btn btn-ghost btn-sm" aria-disabled="true" title="{{ pt }}" data-i18n-title="{{ pk }}"><span class="mr-arr" aria-hidden="true">‹</span><span class="sr-only" data-i18n="{{ pk }}">{{ pt }}</span></span>{% endif %}
+        <h2 class="mr-month" style="margin:0"><bdi>{{ label }}</bdi></h2>
+        {% if next %}<a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.monthly_report', month=next) }}" data-i18n-title="{{ nk }}" title="{{ nt }}"><span class="mr-arr" aria-hidden="true">›</span><span class="sr-only" data-i18n="{{ nk }}">{{ nt }}</span></a>
+        {% else %}<span class="btn btn-ghost btn-sm" aria-disabled="true" title="{{ nt }}" data-i18n-title="{{ nk }}"><span class="mr-arr" aria-hidden="true">›</span><span class="sr-only" data-i18n="{{ nk }}">{{ nt }}</span></span>{% endif %}
+      </div>
+      <nav class="mr-seg" id="mr-seg" aria-labelledby="mr-seg-l">
+        <span id="mr-seg-l" class="sr-only" data-i18n="mrep.period">Period</span>
+        <a href="{{ url_for('approvals.monthly_report', month=cur) }}"{% if v.month == cur %} aria-current="page"{% endif %} data-i18n="mrep.p_this_month">This month</a>
+        <a href="{{ url_for('approvals.monthly_report', month=cur[:4]) }}"{% if v.month == cur[:4] %} aria-current="page"{% endif %}><span data-i18n="mrep.p_year">Year</span> <bdi class="mr-num">{{ cur[:4] }}</bdi></a>
+        <a href="{{ url_for('approvals.monthly_report', month='all') }}"{% if v.kind == 'all' %} aria-current="page"{% endif %} data-i18n="mrep.p_all">All months</a>
+      </nav>
+      <div class="mr-picks">
+        <form class="mr-pick" method="get" action="{{ url_for('approvals.monthly_report') }}">
+          <label class="sr-only" for="mr-month" data-i18n="mrep.month">Month</label>
+          <input id="mr-month" type="month" name="month" value="{{ v.month if v.kind == 'month' else cur }}" max="{{ cur }}">
+          <button class="btn btn-primary" type="submit" data-i18n="mrep.show">Show</button>
+        </form>
+        <form class="mr-pick" method="get" action="{{ url_for('approvals.monthly_report') }}">
+          <label class="sr-only" for="mr-year" data-i18n="mrep.p_pick_year">Whole year</label>
+          <select id="mr-year" name="month">
+            {% for y in years %}<option value="{{ y }}"{% if v.month == y %} selected{% endif %}>{{ y }}</option>{% endfor %}
+          </select>
+          <button class="btn btn-ghost" type="submit" data-i18n="mrep.show_year">Show year</button>
+        </form>
+      </div>
+    </div>
+    <div class="mr-meta">
+      {% if v.is_current %}
+      <span class="badge b-in_transit"><span data-i18n="mrep.so_far">This month so far</span> — <span data-i18n="mrep.day">day</span> <bdi class="mr-num">{{ v.day }}</bdi> <span data-i18n="mrep.of">of</span> <bdi class="mr-num">{{ v.ndays }}</bdi></span>
+      {% elif v.range %}<span class="tag"><bdi>{{ mlabel(v.span[0]) }}</bdi> – <bdi>{{ mlabel(v.span[1]) }}</bdi></span>
+      <span class="tag" data-i18n="mrep.range_note">Totals for the whole period</span>
+      {% else %}<span class="tag" data-i18n="mrep.closed">Closed month</span>{% endif %}
+      <span class="mr-live{{ '' if v.is_current else ' is-closed' }}"><span data-i18n="mrep.updated">Last updated</span> <bdi class="mr-num">{{ updated }}</bdi></span>
+      <button type="button" class="mr-fresh" id="mr-fresh" hidden aria-live="polite"><span data-i18n="mrep.fresh">New activity — Refresh</span></button>
+      {% if not v.money %}<span class="badge b-pending" data-i18n="mrep.qty_only">Quantities only — prices are hidden for warehouse roles</span>
+      {% elif v.all %}<span class="tag" data-i18n="mrep.scope_all">All departments</span>
+      {% else %}<span class="tag"><span data-i18n="mrep.scope_mine">Your departments</span>: <bdi>{{ v.departments|join(', ') }}</bdi></span>{% endif %}
+    </div>
+  </div>
+</div>
+
+{# ---- a. KPI strip ------------------------------------------------------- #}
+<section class="mt-4" aria-labelledby="mr-kpi-h">
+  <h3 id="mr-kpi-h" class="sr-only" data-i18n="mrep.s_kpis">The month at a glance</h3>
+  <div class="mr-kpis">
+    {% if v.money %}
+    <div class="kpi mr-kpi">
+      <div class="klabel"><span data-i18n="mrep.k_spent">Spent</span> · EGP</div>
+      <div class="kval mr-num">{{ '{:,.0f}'.format(T.spent) }}</div>
+      {{ dl(VS.spent, True) }}
+    </div>
+    <div class="kpi mr-kpi">
+      <div class="klabel"><span data-i18n="mrep.k_reserved">Reserved</span> · EGP</div>
+      <div class="kval mr-num">{{ '{:,.0f}'.format(T.reserved) }}</div>
+      <div class="mr-ksub" data-i18n="mrep.k_reserved_sub">Priced, still being signed</div>
+    </div>
+    <div class="kpi mr-kpi{{ ' is-crit' if T.state == 'crit' else (' is-warn' if T.state == 'warn' else '') }}">
+      <div class="klabel" data-i18n="mrep.k_budget_used">Budget used</div>
+      {% if T.budget is not none %}
+      <div class="kval mr-num">{{ T.pct }}%</div>
+      <div class="mr-meter" role="img" aria-label="{{ T.pct }}%"><span class="{{ T.state }}" style="width:{{ [T.pct, 100]|min }}%"></span></div>
+      <div class="mr-ksub"><span data-i18n="mrep.of_budget">of budget</span> <bdi class="mr-num">{{ '{:,.0f}'.format(T.budget) }}</bdi> EGP</div>
+      {% else %}
+      <div class="kval">—</div>
+      <div class="mr-ksub" data-i18n="mrep.no_budgets">No monthly budget set yet</div>
+      {% endif %}
+    </div>
+    <div class="kpi mr-kpi{{ ' is-crit' if T.remaining is not none and T.remaining < 0 else '' }}">
+      <div class="klabel"><span data-i18n="mrep.c_remaining">Remaining</span> · EGP</div>
+      <div class="kval mr-num">{{ '{:,.0f}'.format(T.remaining) if T.remaining is not none else '—' }}</div>
+      <div class="mr-ksub" data-i18n="mrep.k_remaining_sub">Budget − spent − reserved</div>
+    </div>
+    {% endif %}
+    <div class="kpi mr-kpi">
+      <div class="klabel" data-i18n="mrep.k_raised">Requests raised</div>
+      <div class="kval mr-num">{{ T.requests }}</div>
+      {{ dl(VS.requests) }}
+    </div>
+    <div class="kpi mr-kpi">
+      <div class="klabel" data-i18n="mrep.c_approved">Approved</div>
+      <div class="kval mr-num">{{ T.approved }}</div>
+      {{ dl(VS.approved) }}
+    </div>
+    <div class="kpi mr-kpi{{ ' is-warn' if T.waiting else '' }}">
+      <div class="klabel" data-i18n="mrep.k_waiting">Waiting in the cycle</div>
+      <div class="kval mr-num">{{ T.waiting }}</div>
+      <div class="mr-ksub" data-i18n="mrep.k_waiting_sub">Still being signed right now</div>
+    </div>
+    <div class="kpi mr-kpi">
+      <div class="klabel" data-i18n="mrep.k_pos">Purchase orders</div>
+      <div class="kval mr-num">{{ T.pos }}</div>
+      {{ dl(VS.pos) }}
+    </div>
+    <div class="kpi mr-kpi">
+      <div class="klabel" data-i18n="mrep.k_received">Received</div>
+      <div class="kval mr-num">{{ T.receipts }} <small><bdi>{{ T.received_lines }}</bdi> <span data-i18n="mrep.lines">lines</span></small></div>
+      {{ dl(VS.receipts) }}
+    </div>
+    <div class="kpi mr-kpi">
+      <div class="klabel" data-i18n="mrep.k_exceptions">Budget exceptions approved</div>
+      <div class="kval mr-num">{{ T.exceptions }}</div>
+      {{ dl(VS.exceptions) }}
+    </div>
+    <div class="kpi mr-kpi">
+      <div class="klabel" data-i18n="mrep.k_deferred">Deferred to next month</div>
+      <div class="kval mr-num">{{ T.deferred }}</div>
+      {{ dl(VS.deferred) }}
+    </div>
+  </div>
+</section>
+
+{# ---- b. trend ------------------------------------------------------------ #}
+<div class="panel mt-4">
+  <div class="panel-head mr-h">
+    {% if v.range and v.money %}<h3 id="mr-trend-h" data-i18n="mrep.s_trend_m">Spending month by month</h3>
+    <span class="muted" data-i18n="mrep.s_trend_m_hint">Spent in each month, and the running total</span>
+    {% elif v.range %}<h3 id="mr-trend-h" data-i18n="mrep.s_trend_mn">Requests raised per month</h3>
+    {% elif v.money %}<h3 id="mr-trend-h" data-i18n="mrep.s_trend">Spending through the month</h3>
+    <span class="muted" data-i18n="mrep.s_trend_hint">Cumulative spend by day, against the budget and last month</span>
+    {% else %}<h3 id="mr-trend-h" data-i18n="mrep.s_trend_n">Requests raised per day</h3>{% endif %}
+  </div>
+  <div class="panel-pad">
+    <div class="mr-chart"><canvas id="mr-chart" role="img" aria-labelledby="mr-trend-h" aria-describedby="mr-trend-alt"></canvas></div>
+    <details class="mr-tbl-alt" id="mr-trend-alt">
+      <summary data-i18n="mrep.as_table">Show as a table</summary>
+      <div class="mr-days-wrap">
+        {% if v.range %}
+        <table class="mr-days">
+          <thead><tr><th data-i18n="mrep.month">Month</th><th data-i18n="mrep.c_raised">Raised</th>
+            {% if v.money %}<th data-i18n="mrep.c_spent">Spent</th><th data-i18n="mrep.c_cum">Running total</th>{% endif %}</tr></thead>
+          <tbody>
+          {% for m in v.trend.months %}
+            <tr><td><bdi>{{ mlabel(m) }}</bdi></td><td class="mr-num">{{ v.trend.requests[loop.index0] }}</td>
+              {% if v.money %}<td>{{ egp(v.trend.spent[loop.index0]) }}</td><td>{{ egp(v.trend.cum[loop.index0]) }}</td>{% endif %}</tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <table class="mr-days">
+          <thead><tr><th data-i18n="mrep.c_day">Day</th><th data-i18n="mrep.c_raised">Raised</th>
+            {% if v.money %}<th data-i18n="mrep.c_spent_to_date">Spent to date</th><th data-i18n="mrep.c_last_month">Last month</th>{% endif %}</tr></thead>
+          <tbody>
+          {% for i in range(v.trend.days) %}
+            {% if v.trend.requests[i] is not none %}
+            <tr><td class="mr-num">{{ i + 1 }}</td><td class="mr-num">{{ v.trend.requests[i] }}</td>
+              {% if v.money %}<td>{{ egp(v.trend.spent[i]) }}</td><td>{{ egp(v.trend.prev[i] if i < v.trend.prev|length else none) }}</td>{% endif %}</tr>
+            {% endif %}
+          {% endfor %}
+          </tbody>
+        </table>
+        {% endif %}
+      </div>
+    </details>
+  </div>
+</div>
+
+{# ---- b2. month by month (a year or all months) --------------------------- #}
+{% if v.range %}
+<div class="panel mt-4" id="by-month">
+  <div class="panel-head mr-h"><h3 data-i18n="mrep.s_by_month">Month by month</h3><span class="tag mr-num">{{ v.by_month|length }}</span>
+    <span class="muted" data-i18n="mrep.s_by_month_hint">Newest first — open a month for its full report</span></div>
+  <div class="panel-pad">
+    <div class="tbl-wrap">
+      <table class="tbl mr-tbl mr-grid" id="mr-months">
+        <thead><tr>
+          <th data-i18n="mrep.month">Month</th>
+          <th class="mr-num" data-i18n="mrep.c_requests">Requests</th>
+          <th class="mr-num" data-i18n="mrep.c_approved">Approved</th>
+          {% if v.money %}<th class="mr-num" data-i18n="mrep.c_spent">Spent</th><th class="mr-num" data-i18n="mrep.c_vs_prev_month">vs the month before</th>{% endif %}
+          <th class="mr-num" data-i18n="mrep.k_pos">Purchase orders</th>
+          <th class="mr-num" data-i18n="mrep.c_receipts">Receipts</th>
+          <th class="mr-num" data-i18n="mrep.c_exceptions">Exceptions</th>
+          <th class="mr-num" data-i18n="mrep.c_deferred">Deferred</th>
+        </tr></thead>
+        <tbody>
+        {% for x in v.by_month %}
+          <tr>
+            <td class="mr-name"><a class="mr-dlink" href="{{ url_for('approvals.monthly_report', month=x.month) }}"><bdi>{{ mlabel(x.month) }}</bdi></a></td>
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_requests">Requests</span><bdi>{{ x.requests }}</bdi></td>
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_approved">Approved</span><bdi>{{ x.approved }}</bdi></td>
+            {% if v.money %}
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_spent">Spent</span><b>{{ egp(x.spent) }}</b></td>
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_vs_prev_month">vs the month before</span><span class="mr-vs">{% if x.vs_spent is none or x.vs_spent.dir == 'flat' %}—{% elif x.vs_spent.pct is not none %}<span aria-hidden="true">{{ '▲' if x.vs_spent.dir == 'up' else '▼' }}</span> <bdi>{{ '{:+d}'.format(x.vs_spent.pct) }}%</bdi>{% else %}<span data-i18n="mrep.new">New</span>{% endif %}</span></td>
+            {% endif %}
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.k_pos">Purchase orders</span><bdi>{{ x.pos }}</bdi></td>
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_receipts">Receipts</span><bdi>{{ x.receipts }}</bdi></td>
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_exceptions">Exceptions</span><bdi>{{ x.exceptions }}</bdi></td>
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_deferred">Deferred</span><bdi>{{ x.deferred }}</bdi></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{# ---- c. departments ------------------------------------------------------ #}
+<div class="panel mt-4">
+  <div class="panel-head mr-h"><h3 data-i18n="mrep.by_dept">By department</h3><span class="tag mr-num">{{ v.rows|length }}</span>
+    <span class="muted">{% if v.money %}<span data-i18n="mrep.sorted_spent">Biggest spender first</span>{% else %}<span data-i18n="mrep.sorted_reqs">Most requests first</span>{% endif %}</span></div>
+  <div class="panel-pad">
+    {% if v.rows %}
+    <div class="tbl-wrap">
+      <table class="tbl mr-tbl mr-grid">
+        <thead><tr>
+          <th data-i18n="mrep.c_dept">Department</th>
+          {% if v.money %}
+          <th class="mr-num" data-i18n="mrep.c_budget">Budget</th>
+          <th class="mr-num" data-i18n="mrep.c_spent">Spent</th>
+          <th class="mr-num" data-i18n="mrep.c_reserved">Reserved</th>
+          <th class="mr-num" data-i18n="mrep.c_remaining">Remaining</th>
+          <th data-i18n="mrep.c_used">Used</th>
+          {% if v.range %}{% elif v.same_days %}<th class="mr-num" data-i18n="mrep.c_vs_same_days">vs same days last month</th>{% else %}<th class="mr-num" data-i18n="mrep.c_vs_last">vs last month</th>{% endif %}
+          {% endif %}
+          <th class="mr-num" data-i18n="mrep.c_requests">Requests</th>
+          <th class="mr-num" data-i18n="mrep.c_approved">Approved</th>
+          <th class="mr-num" data-i18n="mrep.c_waiting">Waiting</th>
+          <th class="mr-num" data-i18n="mrep.c_exceptions">Exceptions</th>
+          <th class="mr-num" data-i18n="mrep.c_deferred">Deferred</th>
+        </tr></thead>
+        <tbody>
+        {% for r in v.rows %}
+          <tr>
+            <td class="mr-name"><a class="mr-dlink" href="#mr-d-{{ loop.index }}" data-open="mr-d-{{ loop.index }}">{{ dname(r.department) }}</a></td>
+            {% if v.money %}
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_budget">Budget</span>{{ egp(r.budget) }}</td>
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_spent">Spent</span><b>{{ egp(r.spent) }}</b></td>
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_reserved">Reserved</span>{{ egp(r.reserved) }}</td>
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_remaining">Remaining</span>{% if r.remaining is not none and r.remaining < 0 %}<b style="color:var(--crit)">{{ egp(r.remaining) }}</b>{% else %}{{ egp(r.remaining) }}{% endif %}</td>
+            <td class="mr-wide"><span class="mr-k" data-i18n="mrep.c_used">Used</span>
+              <div class="mr-use">
+                {% if r.pct is not none %}
+                <div class="mr-meter" role="img" aria-label="{{ r.pct }}%"><span class="{{ r.state }}" style="width:{{ [r.pct, 100]|min }}%"></span></div>
+                <small><bdi class="mr-num">{{ r.pct }}%</bdi> {{ chip(r.state) }}</small>
+                {% else %}{{ chip(None) }}{% endif %}
+              </div></td>
+            {% if not v.range %}<td class="mr-num">{% if v.same_days %}<span class="mr-k" data-i18n="mrep.c_vs_same_days">vs same days last month</span>{% else %}<span class="mr-k" data-i18n="mrep.c_vs_last">vs last month</span>{% endif %}<span class="mr-vs">{% if r.vs_spent.dir == 'flat' %}—{% elif r.vs_spent.pct is not none %}<span aria-hidden="true">{{ '▲' if r.vs_spent.dir == 'up' else '▼' }}</span> <bdi>{{ '{:+d}'.format(r.vs_spent.pct) }}%</bdi>{% else %}<span data-i18n="mrep.new">New</span>{% endif %}</span></td>{% endif %}
+            {% endif %}
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_requests">Requests</span><bdi>{{ r.requests }}</bdi></td>
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_approved">Approved</span><bdi>{{ r.approved }}</bdi></td>
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_waiting">Waiting</span><bdi>{{ r.waiting }}</bdi></td>
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_exceptions">Exceptions</span><bdi>{{ r.exceptions }}</bdi></td>
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_deferred">Deferred</span><bdi>{{ r.deferred }}</bdi></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+        {% if v.rows|length > 1 %}
+        <tfoot><tr>
+          <td class="mr-name" data-i18n="mrep.total">Total</td>
+          {% if v.money %}
+          <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_budget">Budget</span>{{ egp(T.budget) }}</td>
+          <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_spent">Spent</span>{{ egp(T.spent) }}</td>
+          <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_reserved">Reserved</span>{{ egp(T.reserved) }}</td>
+          <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_remaining">Remaining</span>{{ egp(T.remaining) }}</td>
+          <td>{% if T.pct is not none %}<span class="mr-k" data-i18n="mrep.c_used">Used</span><bdi class="mr-num">{{ T.pct }}%</bdi>{% endif %}</td>
+          {% if not v.range %}<td class="mr-num">{% if v.same_days %}<span class="mr-k" data-i18n="mrep.c_vs_same_days">vs same days last month</span>{% else %}<span class="mr-k" data-i18n="mrep.c_vs_last">vs last month</span>{% endif %}<span class="mr-vs">{% if VS.spent.pct is not none %}<bdi>{{ '{:+d}'.format(VS.spent.pct) }}%</bdi>{% else %}—{% endif %}</span></td>{% endif %}
+          {% endif %}
+          <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_requests">Requests</span><bdi>{{ T.requests }}</bdi></td>
+          <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_approved">Approved</span><bdi>{{ T.approved }}</bdi></td>
+          <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_waiting">Waiting</span><bdi>{{ T.waiting }}</bdi></td>
+          <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_exceptions">Exceptions</span><bdi>{{ T.exceptions }}</bdi></td>
+          <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_deferred">Deferred</span><bdi>{{ T.deferred }}</bdi></td>
+        </tr></tfoot>
+        {% endif %}
+      </table>
+    </div>
+    {% if v.money and v.range %}<p class="mr-note" data-i18n="mrep.how_p">Spent = approved, ordered, on the way, received and closed requests charged to a month of this period, VAT included, in EGP. Budget = the monthly budgets of these months added up. Reserved = priced requests still being signed.</p>{% elif v.money %}<p class="mr-note" data-i18n="mrep.how">Spent = approved, ordered, on the way, received and closed requests charged to this month, VAT included, in EGP. Reserved = priced requests still being signed. Remaining = Budget − Spent − Reserved.</p>{% endif %}
+    {% else %}
+    {% if v.range %}<p class="muted" data-i18n="mrep.empty_p">Nothing was requested, bought or received in this period.</p>{% else %}<p class="muted" data-i18n="mrep.empty">Nothing was requested, bought or received in this month.</p>{% endif %}
+    {% endif %}
+  </div>
+</div>
+
+{# ---- d + e. top items, suppliers ---------------------------------------- #}
+{% if v.top_items or v.suppliers %}
+<div class="mr-two mt-4{{ ' has-side' if v.money and v.suppliers }}">
+  <div class="panel">
+    <div class="panel-head mr-h">
+      {% if v.money %}<h3 data-i18n="mrep.s_top_value">Top items by value</h3>{% else %}<h3 data-i18n="mrep.s_top_qty">Top items by quantity</h3>{% endif %}
+      {% if v.range %}<span class="muted" data-i18n="mrep.s_top_hint_p">Approved in this period, all departments in your view</span>{% else %}<span class="muted" data-i18n="mrep.s_top_hint">Approved for this month, all departments in your view</span>{% endif %}
+    </div>
+    <div class="panel-pad">
+      {% if v.top_items %}
+      <div class="tbl-wrap">
+        <table class="tbl mr-tbl mr-grid">
+          <thead><tr>
+            <th data-i18n="mrep.c_item">Item</th>
+            <th data-i18n="mrep.c_depts">Departments</th>
+            <th class="mr-num" data-i18n="mrep.c_qty">Quantity</th>
+            {% if v.money %}<th class="mr-num" data-i18n="mrep.c_total_egp">Total EGP</th><th class="mr-num" data-i18n="mrep.c_avg">Avg unit price</th>{% endif %}
+            <th class="mr-num" data-i18n="mrep.c_requests">Requests</th>
+          </tr></thead>
+          <tbody>
+          {% for i in v.top_items %}
+            <tr>
+              <td class="mr-name">{{ i.item }}</td>
+              <td><span class="mr-k" data-i18n="mrep.c_depts">Departments</span><span><bdi>{{ i.departments|join(', ') or '—' }}</bdi></span></td>
+              <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_qty">Quantity</span><span>{{ qty(i.qty) }} {{ i.unit }}</span></td>
+              {% if v.money %}
+              <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_total_egp">Total EGP</span><b>{{ egp(i.egp) }}</b></td>
+              <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_avg">Avg unit price</span><bdi class="mr-num">{{ '{:,.2f}'.format(i.avg) if i.avg is not none else '—' }}</bdi></td>
+              {% endif %}
+              <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_requests">Requests</span><bdi>{{ i.requests }}</bdi></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% elif v.range %}<p class="muted" data-i18n="mrep.none_bought_p">Nothing approved in this period.</p>{% else %}<p class="muted" data-i18n="mrep.none_bought">Nothing approved for this month.</p>{% endif %}
+    </div>
+  </div>
+  {% if v.money and v.suppliers %}
+  <div class="panel">
+    <div class="panel-head mr-h"><h3 data-i18n="mrep.s_suppliers">Top suppliers by value</h3></div>
+    <div class="panel-pad">
+      <ul class="mr-list">
+      {% for s in v.suppliers %}
+        <li>
+          <span class="mr-lname">{% if s.name %}<bdi>{{ s.name }}</bdi>{% else %}<span class="muted" data-i18n="mrep.no_supplier">No supplier recorded</span>{% endif %}</span>
+          <b>{{ egp(s.egp) }}</b>
+          <span class="mr-track" aria-hidden="true"><span style="width:{{ s.share }}%"></span></span>
+          <span class="mr-lsub"><bdi class="mr-num">{{ s.share }}%</bdi> · <bdi class="mr-num">{{ s.pos }}</bdi> <span data-i18n="mrep.n_pos">purchase orders</span> · <bdi class="mr-num">{{ s.requests }}</bdi> <span data-i18n="mrep.n_reqs">requests</span></span>
+        </li>
+      {% endfor %}
+      </ul>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+{# ---- f. pipeline --------------------------------------------------------- #}
+<div class="panel mt-4">
+  <div class="panel-head mr-h">{% if v.range %}<h3 data-i18n="mrep.s_pipeline_p">Where this period's requests are now</h3>{% else %}<h3 data-i18n="mrep.s_pipeline">Where this month's requests are now</h3>{% endif %}</div>
+  <div class="panel-pad">
+    {% if v.pipeline %}
+    {% set pmax = v.pipeline|map(attribute='n')|max %}
+    <div class="mr-pipe">
+      {% for grp, key, fb in (('cycle', 'mrep.p_cycle', 'Still being decided'), ('done', 'mrep.p_done', 'Finished or stopped')) %}
+      {% set bars = v.pipeline|selectattr('group', 'equalto', grp)|list %}
+      <div>
+        <h4 data-i18n="{{ key }}">{{ fb }}</h4>
+        {% if bars %}
+        {% for p in bars %}
+        <div class="mr-row{{ ' is-done' if grp == 'done' and p.key not in ('rejected', 'cancelled') }}{{ ' is-stop' if p.key in ('rejected', 'cancelled') }}{{ ' is-wait' if p.key in ('hold', 'budget_review', 'deferred') }}">
+          {{ pipe_name(p.key, p.stage) }}
+          <span class="mr-track" aria-hidden="true"><span style="width:{{ (100 * p.n / pmax)|round(1) }}%"></span></span>
+          <b>{{ p.n }}</b>
+        </div>
+        {% endfor %}
+        {% else %}<p class="muted" style="margin:0" data-i18n="mrep.p_none">None</p>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}{% if v.range %}<p class="muted" style="margin:0" data-i18n="mrep.no_requests_p">No requests in this period.</p>{% else %}<p class="muted" style="margin:0" data-i18n="mrep.no_requests">No requests in this month yet.</p>{% endif %}{% endif %}
+  </div>
+</div>
+
+{# ---- g. requests: one dense line each, the first few, search + filters --- #}
+<div class="panel mt-4" id="requests">
+  <div class="panel-head mr-h">{% if v.range %}<h3 data-i18n="mrep.s_requests_p">Requests in this period</h3>{% else %}<h3 data-i18n="mrep.s_requests">Requests of the month</h3>{% endif %}<span class="tag mr-num"><bdi>{{ v.requests|length }}</bdi></span></div>
+  <div class="panel-pad">
+    {% if v.requests %}
+    {% set shown = v.requests if show_all else v.requests[:req_cap] %}
+    <div class="mr-filters">
+      <div class="field mr-f-q"><label for="mr-f-q" data-i18n="mrep.f_search">Search</label>
+        <input id="mr-f-q" type="search" autocomplete="off" enterkeyhint="search" placeholder="PR no, title or requester" data-i18n-ph="mrep.f_search_ph"></div>
+      <div class="field"><label for="mr-f-dept" data-i18n="mrep.c_dept">Department</label>
+        <select id="mr-f-dept"><option value="" data-i18n="mrep.f_all_depts">All departments</option>
+          {% for d in shown|map(attribute='department')|unique|sort %}<option value="{{ d }}">{{ d or '—' }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="mr-f-status" data-i18n="mrep.c_status">Status</label>
+        <select id="mr-f-status"><option value="" data-i18n="mrep.f_all_status">All statuses</option>
+          {% for s in shown|map(attribute='status')|unique|sort %}<option value="{{ s }}"{% if proc_i18n_has('proc.status.' ~ s) %} data-i18n="proc.status.{{ s }}"{% elif proc_i18n_has('mrep.p_' ~ s) %} data-i18n="mrep.p_{{ s }}"{% endif %}>{{ plabel(s) }}</option>{% endfor %}</select></div>
+      <span class="mr-count" id="mr-count" aria-live="polite"><bdi id="mr-count-n">{{ [shown|length, req_visible]|min }}</bdi> <span data-i18n="mrep.of">of</span> <bdi id="mr-count-t">{{ shown|length }}</bdi> <span data-i18n="mrep.shown">shown</span></span>
+    </div>
+    <div class="tbl-wrap">
+      <table class="tbl mr-tbl" id="mr-reqs" data-cap="{{ req_visible }}">
+        <thead><tr>
+          <th aria-sort="none"><button type="button" class="mr-sort" data-k="no"><span data-i18n="mrep.c_request">Request</span></button></th>
+          <th aria-sort="descending"><button type="button" class="mr-sort" data-k="date"><span data-i18n="mrep.c_date">Date</span></button></th>
+          <th aria-sort="none"><button type="button" class="mr-sort" data-k="dept"><span data-i18n="mrep.c_dept">Department</span></button></th>
+          <th data-i18n="mrep.c_requester">Requester</th>
+          <th aria-sort="none"><button type="button" class="mr-sort" data-k="status"><span data-i18n="mrep.c_status">Status</span></button></th>
+          <th data-i18n="mrep.c_waiting_for">Waiting for</th>
+          {% if v.money %}<th class="mr-num" aria-sort="none"><button type="button" class="mr-sort" data-k="val"><span data-i18n="mrep.c_value">Value (EGP)</span></button></th>{% endif %}
+        </tr></thead>
+        <tbody>
+        {% for r in shown %}
+          <tr data-dept="{{ r.department }}" data-status="{{ r.status }}" data-no="{{ r.pr_no }}" data-date="{{ r.date }}"{% if v.money %} data-val="{{ r.egp if r.egp is not none else -1 }}"{% endif %} data-q="{{ (r.pr_no ~ ' ' ~ r.title ~ ' ' ~ r.requester)|lower }}"{% if loop.index > req_visible %} hidden{% endif %}>
+            <td class="mr-name"><a href="{{ url_for('approvals.detail', pr_id=r.id) }}"><bdi>{{ r.pr_no }}</bdi></a>{% if r.title %}<span class="mr-rq-title" dir="auto" title="{{ r.title }}">{{ r.title|ut }}</span>{% endif %}</td>
+            <td class="mr-num mr-rq-date">{{ r.date|lt(10) }}</td>
+            <td class="mr-rq-dept"><bdi class="mr-clip" title="{{ r.department }}">{{ r.department or '—' }}</bdi></td>
+            <td class="mr-rq-who"><bdi class="mr-clip" title="{{ r.requester }}">{{ r.requester or '—' }}</bdi></td>
+            <td class="mr-rq-st">{{ status_badge(r.status) }}</td>
+            <td class="mr-rq-wait{{ '' if r.hold or r.stage else ' is-empty' }}">
+              {%- if r.hold %}<span class="badge b-pending" data-i18n="proc.waiting_hold">On hold</span>
+              {%- elif r.stage %}<span class="tag">{{ pipe_name(r.stage, True) }}</span>
+              {%- else %}<span class="muted">—</span>{% endif %}</td>
+            {% if v.money %}<td class="mr-num mr-rq-val">{% if r.priced %}{{ egp(r.egp) }}{% else %}<span class="muted" data-i18n="proc.q.unpriced">Not priced yet</span>{% endif %}</td>{% endif %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="muted" id="mr-none" style="margin:10px 0 0" hidden data-i18n="mrep.none_match">No request matches.</p>
+    <div class="mr-more-bar">
+      <button type="button" class="btn btn-ghost" id="mr-more"{% if shown|length <= req_visible %} hidden{% endif %}><span data-i18n="mrep.more">Show more</span> (<bdi id="mr-more-n">{{ [shown|length - req_visible, 25]|min }}</bdi>)</button>
+      <button type="button" class="btn btn-ghost" id="mr-all-rows"{% if shown|length <= req_visible %} hidden{% endif %}><span data-i18n="mrep.show_all">Show all</span></button>
+      {% if not show_all and v.requests|length > req_cap %}
+      <a class="btn btn-ghost" href="{{ url_for('approvals.monthly_report', month=v.month, all=1) }}#requests"><span data-i18n="mrep.load_all">Load every request</span> (<bdi>{{ v.requests|length }}</bdi>)</a>
+      {% endif %}
+    </div>
+    {% else %}{% if v.range %}<p class="muted" style="margin:0" data-i18n="mrep.no_requests_p">No requests in this period.</p>{% else %}<p class="muted" style="margin:0" data-i18n="mrep.no_requests">No requests in this month yet.</p>{% endif %}{% endif %}
+  </div>
+</div>
+
+{# ---- h. items per department -------------------------------------------- #}
+{% if v.rows %}
+<div class="panel mt-4">
+  <div class="panel-head mr-h"><h3 data-i18n="mrep.items">Items per department</h3><span class="muted" data-i18n="mrep.items_hint">Open a department to see what it bought and received</span></div>
+  <div class="panel-pad">
+    {% for r in v.rows %}
+    <details class="mr-dept" id="mr-d-{{ loop.index }}"{% if v.rows|length == 1 %} open{% endif %}>
+      <summary>
+        <span class="mr-dname">{{ dname(r.department) }}</span>
+        {% if v.money %}{{ egp(r.items_egp) }}{% else %}<span></span>{% endif %}
+        <span class="mr-dsum"><bdi class="mr-num">{{ r['items']|length }}</bdi> <span data-i18n="mrep.n_items">items bought</span> · <bdi class="mr-num">{{ r.received|length }}</bdi> <span data-i18n="mrep.n_received">items received</span></span>
+      </summary>
+      <div class="mr-inner">
+        {% if v.range %}<div class="mr-sub" data-i18n="mrep.bought_p">Bought (approved in this period)</div>{% else %}<div class="mr-sub" data-i18n="mrep.bought">Bought (approved in this month's budget)</div>{% endif %}
+        {% if r['items'] %}
+        <div class="tbl-wrap">
+          <table class="tbl mr-tbl">
+            <thead><tr>
+              <th data-i18n="mrep.c_item">Item</th>
+              <th class="mr-num" data-i18n="mrep.c_qty">Quantity</th>
+              {% if v.money %}<th class="mr-num" data-i18n="mrep.c_egp">EGP</th>{% endif %}
+              <th class="mr-num" data-i18n="mrep.c_requests">Requests</th>
+            </tr></thead>
+            <tbody>
+            {% for i in r['items'] %}
+              <tr>
+                <td class="mr-name" style="font-weight:600">{{ i.item }}</td>
+                <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_qty">Quantity</span><span>{{ qty(i.qty) }} {{ i.unit }}</span></td>
+                {% if v.money %}<td class="mr-num"><span class="mr-k" data-i18n="mrep.c_egp">EGP</span>{{ egp(i.egp) }}</td>{% endif %}
+                <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_requests">Requests</span><bdi>{{ i.requests }}</bdi></td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% elif v.range %}<p class="muted" style="margin:0 0 8px" data-i18n="mrep.none_bought_p">Nothing approved in this period.</p>{% else %}<p class="muted" style="margin:0 0 8px" data-i18n="mrep.none_bought">Nothing approved for this month.</p>{% endif %}
+        {% if v.range %}<div class="mr-sub" data-i18n="mrep.received_p">Received in this period</div>{% else %}<div class="mr-sub" data-i18n="mrep.received">Received in this month</div>{% endif %}
+        {% if r.received %}
+        <div class="tbl-wrap">
+          <table class="tbl mr-tbl">
+            <thead><tr><th data-i18n="mrep.c_item">Item</th><th class="mr-num" data-i18n="mrep.c_qty_recv">Quantity received</th></tr></thead>
+            <tbody>
+            {% for i in r.received %}
+              <tr><td class="mr-name" style="font-weight:600">{{ i.item }}</td>
+                  <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_qty_recv">Quantity received</span><span>{{ qty(i.qty) }} {{ i.unit }}</span></td></tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% elif v.range %}<p class="muted" style="margin:0" data-i18n="mrep.none_received_p">Nothing received in this period.</p>{% else %}<p class="muted" style="margin:0" data-i18n="mrep.none_received">Nothing received in this month.</p>{% endif %}
+      </div>
+    </details>
+    {% endfor %}
+    <p class="mr-note" data-i18n="mrep.no_stock">Stock levels are not shown yet: the store system is not online.</p>
+  </div>
+</div>
+{% endif %}
+
+{% if admin %}
+<div class="panel mt-4" id="managers">
+  <div class="panel-head"><h3 data-i18n="mrep.mgr_title">Department managers</h3></div>
+  <div class="panel-pad">
+    <p class="muted" style="margin:0 0 12px;max-width:75ch" data-i18n="mrep.mgr_help">A department manager sees this report for his own departments, with amounts, and gets it by email every month. Finance and management see every department; the warehouse sees quantities only.</p>
+    <p style="margin:0 0 14px">
+      <span data-i18n="mrep.email_state">Automatic email on the 1st of each month:</span>
+      {% if email_on %}<span class="badge b-approved" data-i18n="mrep.on">On</span>{% else %}<span class="badge b-pending" data-i18n="mrep.off">Off</span>{% endif %}
+      <a href="{{ url_for('approvals.budgets') }}" data-i18n="mrep.switch_where">Switch it on the Budgets page</a>
+    </p>
+    {% if managers %}
+    <ul class="mr-mlist">
+      {% for m in managers %}
+      <li>
+        <span><b>{{ m.department }}</b> — {{ m.name }} <span class="muted">(<bdi>{{ m.username }}</bdi>)</span></span>
+        <form method="post" action="{{ url_for('approvals.monthly_report_manager_remove', row_id=m.id) }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input type="hidden" name="month" value="{{ v.month }}">
+          <button class="btn btn-ghost btn-sm" type="submit" data-i18n="mrep.remove">Remove</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted" data-i18n="mrep.mgr_none">No department managers yet.</p>{% endif %}
+    <form class="mr-mgr" method="post" action="{{ url_for('approvals.monthly_report_manager_add') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="month" value="{{ v.month }}">
+      <div class="field" style="margin:0"><label for="mr-dept" data-i18n="mrep.c_dept">Department</label>
+        <select id="mr-dept" name="department" required>
+          <option value="" data-i18n="mrep.pick_dept">Choose a department</option>
+          {% for d in departments %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
+        </select></div>
+      <div class="field" style="margin:0"><label for="mr-user" data-i18n="mrep.c_manager">Manager</label>
+        <select id="mr-user" name="username" required>
+          <option value="" data-i18n="mrep.pick_user">Choose a person</option>
+          {% for un, name in users %}<option value="{{ un }}">{{ name }} ({{ un }})</option>{% endfor %}
+        </select></div>
+      <div><button class="btn btn-primary" type="submit" data-i18n="mrep.add">Add manager</button></div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<script type="application/json" id="mr-data">{{ {'money': v.money, 'month': v.month, 'stamp': stamp,
+  'stampUrl': url_for('approvals.monthly_report_stamp', month=v.month),
+  'trend': v.trend, 'mlabels': mlabels}|tojson }}</script>
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script>
+(function () {
+  var D = JSON.parse(document.getElementById("mr-data").textContent);
+  var T = function (k, f) { var s = window.tcT ? tcT(k) : ""; return s && s !== k ? s : f; };
+
+  /* live: ask every 60 s (only while the tab is in front) whether the month moved */
+  var pill = document.getElementById("mr-fresh"), last = Date.now(), busy = false;
+  function check() {
+    if (busy || document.visibilityState !== "visible" || !pill.hidden) return;
+    busy = true; last = Date.now();
+    fetch(D.stampUrl, { credentials: "same-origin", headers: { Accept: "application/json" }, cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { if (j && j.stamp && j.stamp !== D.stamp) pill.hidden = false; })
+      .catch(function () {})
+      .then(function () { busy = false; });
+  }
+  pill.addEventListener("click", function () { location.reload(); });
+  setInterval(check, 60000);
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible" && Date.now() - last > 60000) check();
+  });
+
+  /* a department name opens its items below */
+  document.querySelectorAll("a[data-open]").forEach(function (a) {
+    a.addEventListener("click", function () {
+      var d = document.getElementById(a.getAttribute("data-open"));
+      if (d) { d.open = true; d.classList.add("is-hit"); }
+    });
+  });
+
+  /* requests: search + department + status filters, sort by a column; the first
+     rows only (data-cap), "Show more" adds a batch, "Show all" the rest */
+  var tb = document.querySelector("#mr-reqs tbody");
+  if (tb) {
+    var $ = function (id) { return document.getElementById(id); };
+    var fd = $("mr-f-dept"), fs = $("mr-f-status"), fq = $("mr-f-q");
+    var cnt = $("mr-count-n"), tot = $("mr-count-t"), more = $("mr-more"), moreN = $("mr-more-n"),
+        allRows = $("mr-all-rows"), none = $("mr-none");
+    var CAP = parseInt($("mr-reqs").getAttribute("data-cap"), 10) || 15, STEP = 25, limit = CAP;
+    Array.prototype.forEach.call(tb.rows, function (tr) {       // the shown (maybe translated) title too
+      var t = tr.querySelector(".mr-rq-title");
+      tr.setAttribute("data-qq", (tr.dataset.q || "") + " " + (t ? t.textContent.toLowerCase() : ""));
+    });
+    var view = function () {
+      var q = (fq.value || "").trim().toLowerCase(), m = 0, n = 0;
+      Array.prototype.forEach.call(tb.rows, function (tr) {
+        var hit = (!fd.value || tr.dataset.dept === fd.value) && (!fs.value || tr.dataset.status === fs.value)
+          && (!q || tr.getAttribute("data-qq").indexOf(q) >= 0);
+        if (hit) m++;
+        tr.hidden = !(hit && m <= limit);
+        if (!tr.hidden) n++;
+      });
+      cnt.textContent = n; tot.textContent = m;
+      more.hidden = allRows.hidden = m <= n;
+      moreN.textContent = Math.min(STEP, m - n);
+      none.hidden = m > 0;
+    };
+    var reset = function () { limit = CAP; view(); };
+    fd.addEventListener("change", reset); fs.addEventListener("change", reset); fq.addEventListener("input", reset);
+    more.addEventListener("click", function () { limit += STEP; view(); });
+    allRows.addEventListener("click", function () { limit = Infinity; view(); });
+    document.querySelectorAll("#mr-reqs .mr-sort").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var th = b.closest("th"), k = b.dataset.k;
+        var dir = th.getAttribute("aria-sort") === "descending" ? "ascending" : "descending";
+        document.querySelectorAll("#mr-reqs th[aria-sort]").forEach(function (h) { h.setAttribute("aria-sort", "none"); });
+        th.setAttribute("aria-sort", dir);
+        var rows = Array.prototype.slice.call(tb.rows), sign = dir === "ascending" ? 1 : -1;
+        rows.sort(function (a, c) {
+          var x = a.dataset[k] || "", y = c.dataset[k] || "";
+          if (k === "val") return sign * (parseFloat(x) - parseFloat(y));
+          return sign * x.localeCompare(y, undefined, { numeric: true });
+        });
+        rows.forEach(function (r) { tb.appendChild(r); });
+        view();
+      });
+    });
+    view();
+  }
+
+  /* the trend chart (a table of the same figures sits under it): one month by day,
+     a year / all months by month — spend bars + running total, or requests */
+  var el = document.getElementById("mr-chart");
+  if (!el || !window.Chart) return;
+  var tr = D.trend, rtl = document.documentElement.dir === "rtl", byMonth = !!tr.months;
+  var nf = new Intl.NumberFormat("en", { maximumFractionDigits: 0 });
+  var labels = [];
+  if (byMonth) labels = D.mlabels; else for (var i = 1; i <= tr.days; i++) labels.push(String(i));
+  var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var sets;
+  if (byMonth && D.money) sets = [
+    { key: "mon", type: "bar", label: T("mrep.l_month_spent", "Spent in the month"), data: tr.spent, yAxisID: "y",
+      borderRadius: 3, maxBarThickness: 28, order: 2 },
+    { key: "cum", type: "line", label: T("mrep.c_cum", "Running total"), data: tr.cum, yAxisID: "y2",
+      borderWidth: 2, pointRadius: 2, tension: .2, fill: false, order: 1 }];
+  else if (D.money) sets = [
+    { key: "cur", label: T("mrep.l_this", "This month"), data: tr.spent, borderWidth: 2.5, pointRadius: 0, tension: .2, fill: false },
+    { key: "prev", label: T("mrep.l_last", "Last month"), data: tr.prev.slice(0, tr.days), borderWidth: 1.5, borderDash: [5, 4], pointRadius: 0, tension: .2, fill: false }];
+  else sets = [{ key: "req", label: T("mrep.l_raised", "Requests raised"), data: tr.requests, borderRadius: 3, maxBarThickness: 22 }];
+  if (D.money && !byMonth && tr.budget) sets.push({ key: "bud", label: T("mrep.l_budget", "Budget"), data: labels.map(function () { return tr.budget; }),
+    borderWidth: 1.5, borderDash: [2, 3], pointRadius: 0, fill: false });
+  var money = function (val) { return nf.format(val); };
+  var scales = { x: { reverse: rtl, grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: byMonth ? 8 : 11 } },
+                 y: { position: rtl ? "right" : "left", beginAtZero: true, ticks: { precision: 0, callback: money } } };
+  if (byMonth && D.money) scales.y2 = { position: rtl ? "left" : "right", beginAtZero: true, grid: { drawOnChartArea: false },
+                                        ticks: { precision: 0, callback: money } };
+  Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+  var chart = new Chart(el, {
+    type: D.money && !byMonth ? "line" : "bar",
+    data: { labels: labels, datasets: sets },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: reduce ? false : { duration: 250 },
+      interaction: { mode: "index", intersect: false },
+      layout: { padding: { left: 6, right: 10 } },
+      plugins: { legend: { display: D.money, position: "bottom", rtl: rtl, labels: { boxWidth: 14, boxHeight: byMonth ? 10 : 2 } },
+                 tooltip: { rtl: rtl, callbacks: {
+                   title: function (it) { return byMonth ? it[0].label : T("mrep.day", "day") + " " + it[0].label; },
+                   label: function (c) { return c.dataset.label + ": " + nf.format(c.raw) + (D.money ? " EGP" : ""); } } } },
+      scales: scales
+    }
+  });
+  // app.js settles data-theme (auto -> light/dark) after this runs and the toggle
+  // changes it without a reload: re-read the tokens whenever it changes
+  function paint() {
+    var cs = getComputedStyle(document.documentElement);
+    var css = function (k, f) { return (cs.getPropertyValue(k) || "").trim() || f; };
+    var col = { cur: css("--info", "#1d4ed8"), prev: css("--soft-ink", "#8a8f99"), bud: css("--crit", "#be123c"),
+                req: css("--info", "#1d4ed8"), mon: css("--info", "#1d4ed8"), cum: css("--ink-2", "#344054") };
+    chart.data.datasets.forEach(function (s) { s.borderColor = s.backgroundColor = col[s.key]; });
+    var ink = css("--muted", "#667085");
+    Object.keys(chart.options.scales).forEach(function (k) { chart.options.scales[k].ticks.color = ink; });
+    chart.options.plugins.legend.labels.color = ink;
+    chart.options.scales.y.grid = { color: css("--line-2", "#eef1f5") };
+    chart.update("none");
+  }
+  paint();
+  new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  // the dictionary loads after this runs (and again on a language switch): relabel then
+  var names = { cur: ["mrep.l_this", "This month"], prev: ["mrep.l_last", "Last month"],
+                bud: ["mrep.l_budget", "Budget"], req: ["mrep.l_raised", "Requests raised"],
+                mon: ["mrep.l_month_spent", "Spent in the month"], cum: ["mrep.c_cum", "Running total"] };
+  document.addEventListener("tc:i18n", function () {
+    chart.data.datasets.forEach(function (s) { s.label = T(names[s.key][0], names[s.key][1]); });
+    var r = document.documentElement.dir === "rtl";
+    chart.options.scales.x.reverse = r;
+    chart.options.scales.y.position = r ? "right" : "left";
+    if (chart.options.scales.y2) chart.options.scales.y2.position = r ? "left" : "right";
+    chart.options.plugins.legend.rtl = chart.options.plugins.tooltip.rtl = r;
+    chart.update("none");
+  });
+})();
+</script>
+{% endblock %}

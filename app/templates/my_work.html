@@ -564,12 +564,37 @@
     </div>
     <div class="panel-pad">
       {% for t in my_tickets %}
-      <a class="row-line" href="{{ url_for('maintenance.ticket_detail', tid=t.id) }}"
-         style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
+      {# 'try': the reporter tries the machine on its screen; otherwise the ticket page #}
+      <a class="row-line" href="{{ url_for('maintenance.machine_screen', key=t.machine_code) if t.turn == 'try' and t.machine_code else url_for('maintenance.ticket_detail', tid=t.id) }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;min-height:44px;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
         <span><b>{{ t.ticket_no }}</b> · {{ t.machine_code or '' }}</span>
-        <span class="tag">{{ t.status }}</span>
+        <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          {% if t.turn == 'try' %}<span class="badge b-critical" data-i18n="mf.try_it">Try the machine</span>
+          {% elif t.turn == 'fix' %}<span class="badge b-warning" data-i18n="mt2b.your_turn">Your turn</span>{% endif %}
+          <span class="tag">{{ t.status|mhuman }}</span>
+        </span>
       </a>
       {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  {# ── Maintenance tickets tested OK, waiting for a manager to close ── #}
+  {% if maint_close %}
+  <div class="panel">
+    <div class="panel-head">
+      <h3 data-i18n="mt2b.close_queue">Waiting for you to close</h3>
+      <span class="badge-count">{{ maint_close|length }}</span>
+    </div>
+    <div class="panel-pad">
+      {% for t in maint_close %}
+      <a class="row-line" href="{{ url_for('maintenance.ticket_detail', tid=t.id) }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;min-height:44px;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
+        <span><b>{{ t.ticket_no }}</b> · {{ t.machine_code or '' }}</span>
+        <span class="muted">{{ t.testing_done_at|lt if t.testing_done_at else '' }}</span>
+      </a>
+      {% endfor %}
+      <a href="{{ url_for('maintenance.tickets', f='close') }}" data-i18n="mywork.view_all">View all</a>
     </div>
   </div>
   {% endif %}
@@ -599,7 +624,7 @@
 
 </div>
 
-{% if not (my_labour or wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or preorders_n or prob_pending or hrm_tasks or hra_items or hrm_pay_items or hrm_d_items or hrm_e_items or hrm_f_items or hrm_g_items or hrm_eng_items or hrm_i_items or (hrm_time and (hrm_time.excs or hrm_time.queue_n)) or alerts or my_prs or my_tickets or my_pm
+{% if not (my_labour or wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or preorders_n or prob_pending or hrm_tasks or hra_items or hrm_pay_items or hrm_d_items or hrm_e_items or hrm_f_items or hrm_g_items or hrm_eng_items or hrm_i_items or (hrm_time and (hrm_time.excs or hrm_time.queue_n)) or alerts or my_prs or my_tickets or my_pm or maint_close
            or late_milestones or cmp_caps or cmp_expiring or gio_items
            or recv_queue or store_issue or po_queue or stuck_postings or pay_queue or agr_queue) %}
 <div class="panel"><div class="panel-pad muted" data-i18n="mywork.empty">

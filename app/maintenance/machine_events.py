@@ -204,6 +204,7 @@ def _walk(tid, steps, actor, comment, cancel=False):
             if not ok:
                 break
         conn.commit()
+        svc._flush_notes(conn)
     finally:
         conn.close()
 

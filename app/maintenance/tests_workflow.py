@@ -227,7 +227,15 @@ with app.app_context():
         ck("duplicate guard reads OFF", wf.dup_guard_on(c) is False)
     finally:
         c.close()
-    # the ladder override really drives a new request end-to-end
+    # the ladder override really drives a new request end-to-end (somebody must hold the
+    # overridden role: a rung nobody can sign goes to the fallback approver, lane D 2026-12-14)
+    c = db()
+    try:
+        c.execute("INSERT INTO users (username,full_name,role,password_hash,is_active) "
+                  "VALUES ('wf_prodmgr','Prod Mgr','production_manager','',1)")
+        c.commit()
+    finally:
+        c.close()
     tid2, _ = new_ticket("Override run: needles", machine_id=1, priority="low")
     rid2, err = svc.create_request(tid2, [{"spare_id": spare("SP-001")["id"], "qty": 2}],
                                    "needles", "normal", MGR)

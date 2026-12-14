@@ -153,7 +153,8 @@ def main():
     cl.post(f"/maintenance/pm/{newp['id']}/checklist", data={"_csrf": "t", "item": "Check oil"})
     ck("manager adds a checklist item",
        q("SELECT 1 FROM mnt_pm_checklist WHERE plan_id=? AND item='Check oil'", (newp["id"],)))
-    ck("settings stay admin-only", cl.get("/maintenance/settings").status_code == 403)
+    # owner decision 2026-12-14: the maintenance manager holds maint_admin (settings)
+    ck("maintenance manager may open settings", cl.get("/maintenance/settings").status_code == 200)
     ck("pm page renders", cl.get("/maintenance/pm").status_code == 200)
     tc = client(tid_u)
     ck("technician still cannot add a machine",

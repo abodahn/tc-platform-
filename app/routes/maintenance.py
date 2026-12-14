@@ -24,6 +24,9 @@ from app.maintenance import constants as C
 from app.maintenance import ai as ai_engine
 from app.maintenance import workflow as wf
 from app.maintenance import eng_justification as ejr
+from app.maintenance import queues as mq
+from app.maintenance import parts_flow as pflow
+from app.maintenance import people
 
 bp = Blueprint("maintenance", __name__, url_prefix="/maintenance")
 
@@ -222,19 +225,28 @@ def dashboard():
         month_start = (now_local().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
                        .astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
         kpis = {
-            "open_tickets": c("SELECT COUNT(*) c FROM mnt_tickets WHERE status NOT IN ('closed','cancelled','rejected')"),
-            "critical": c("SELECT COUNT(*) c FROM mnt_tickets WHERE priority='critical' AND status NOT IN ('closed','cancelled')"),
+            # every work tile counts exactly what its link lists (is_active + queues.ticket_where)
+            "open_tickets": c("SELECT COUNT(*) c FROM mnt_tickets WHERE is_active=1 AND status NOT IN ('closed','cancelled','rejected')"),
+            "critical": c("SELECT COUNT(*) c FROM mnt_tickets WHERE is_active=1 AND priority='critical' "
+                          "AND status NOT IN ('closed','cancelled','rejected')"),
+            "unassigned": c("SELECT COUNT(*) c FROM mnt_tickets WHERE is_active=1 AND COALESCE(assigned_to,'')='' "
+                            "AND status NOT IN ('closed','cancelled','rejected')"),
+            "to_close": c("SELECT COUNT(*) c FROM mnt_tickets WHERE is_active=1 AND status='resolved'"),
+            "overdue": c("SELECT COUNT(*) c FROM mnt_tickets WHERE " + mq.ticket_where({"f": "overdue"}, _u())[0],
+                         mq.ticket_where({"f": "overdue"}, _u())[1]),
             "machines_stopped": c("SELECT COUNT(*) c FROM mnt_machines WHERE status='stopped'"),
             "under_maint": c("SELECT COUNT(*) c FROM mnt_machines WHERE status='under_maintenance'"),
-            "waiting_spare": c("SELECT COUNT(*) c FROM mnt_tickets WHERE status IN ('waiting_stock','spare_required','waiting_approval')"),
+            "waiting_spare": c("SELECT COUNT(*) c FROM mnt_tickets WHERE is_active=1 AND status IN (%s)"
+                               % ",".join("?" * len(mq.PARTS)), mq.PARTS),
             "pending_appr": c("SELECT COUNT(*) c FROM mnt_approvals WHERE status='pending'"),
             "low_stock": c("SELECT COUNT(*) c FROM mnt_spare_parts WHERE stock_qty <= reorder_level AND stock_qty > 0"),
             "out_stock": c("SELECT COUNT(*) c FROM mnt_spare_parts WHERE stock_qty <= 0"),
             "pm_overdue": c("SELECT COUNT(*) c FROM mnt_pm_plans WHERE active=1 AND next_due < ?",
                             (now_local().date().isoformat(),)),
-            # "this month" = since the 1st (company time); these used to sum ALL time under a monthly label
+            # "this month" = since the 1st (company time); these used to sum ALL time under a monthly label.
+            # Only tickets that stopped production: the machine meter counts the same (close_ticket).
             "downtime_month": c("SELECT COALESCE(SUM(total_downtime_min),0) c FROM mnt_tickets "
-                                "WHERE status='closed' AND closed_at >= ?", (month_start,)),
+                                "WHERE status='closed' AND production_stopped=1 AND closed_at >= ?", (month_start,)),
             "cost_month": c("SELECT COALESCE(SUM(cost),0) c FROM mnt_tickets "
                             "WHERE COALESCE(closed_at, created_at) >= ?", (month_start,)),
         }
@@ -254,6 +266,7 @@ def dashboard():
         by_priority = conn.execute("SELECT priority, COUNT(*) c FROM mnt_tickets GROUP BY priority").fetchall()
         downtime_machine = conn.execute(
             "SELECT machine_code, SUM(total_downtime_min) d FROM mnt_tickets WHERE total_downtime_min>0 "
+            "AND production_stopped=1 "
             "GROUP BY machine_code ORDER BY d DESC LIMIT 6").fetchall()
         machines_raw = conn.execute("SELECT * FROM mnt_machines ORDER BY status, code").fetchall()
         health = svc.machine_health_bulk(conn, machines_raw)   # TWO queries, not 2N
@@ -274,13 +287,15 @@ def dashboard():
         # which on external PostgreSQL is what 502'd every authenticated page.
         kpis["ai_at_risk"] = sum(1 for r in ai_engine.risk_ranking(conn, candidates_only=True)
                                  if r["band"] == "high")
+        workload = mq.workload(conn)
         from app.maintenance import preorders as _po
         _po.weekly_bell(conn)   # one bell per week at most; throttled, never raises
     finally:
         conn.close()
     return render_template("maintenance/dashboard.html", kpis=kpis, by_status=by_status,
                            by_priority=by_priority, downtime_machine=downtime_machine,
-                           machines=machines, recent=recent, low=low, active="maint_dashboard")
+                           machines=machines, recent=recent, low=low, workload=workload,
+                           active="maint_dashboard")
 
 
 # --------------------------------------------------------------------------
@@ -339,21 +354,30 @@ def floor():
     """Phone-first 'My Work' screen for technicians/operators on the factory floor."""
     _require("maint_view")
     u = _u()
-    name = u.get("full_name") or u.get("username")
+    me = mq.me(u)
+    now = mq.now_utc()
     conn = _db()
     try:
-        mine = conn.execute(
-            "SELECT * FROM mnt_tickets WHERE is_active=1 AND assigned_to=? "
+        mine = mq.decorate(conn.execute(
+            "SELECT * FROM mnt_tickets WHERE is_active=1 AND assigned_to IN (?,?) "
             "AND status NOT IN ('closed','cancelled','rejected') ORDER BY "
             "CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, id DESC",
-            (name,)).fetchall()
-        open_tickets = conn.execute(
+            me).fetchall(), now)
+        # line leaders: what I reported and where it stands
+        reported = mq.decorate(conn.execute(
+            "SELECT * FROM mnt_tickets WHERE is_active=1 AND (requester_user_id=? OR requester IN (?,?)) "
+            "AND status NOT IN ('closed','cancelled','rejected') ORDER BY id DESC LIMIT 12",
+            (u.get("id") or -1, *me)).fetchall(), now)
+        open_tickets = mq.decorate(conn.execute(
             "SELECT * FROM mnt_tickets WHERE is_active=1 AND status NOT IN ('closed','cancelled','rejected') "
-            "ORDER BY id DESC LIMIT 12").fetchall()
+            "ORDER BY id DESC LIMIT 12").fetchall(), now)
     finally:
         conn.close()
-    return render_template("maintenance/floor.html", mine=mine, open_tickets=open_tickets,
-                           active="maint_floor")
+    # testing / resolved: the technician's part is done, the next step is someone else's
+    return render_template("maintenance/floor.html",
+                           mine=[t for t in mine if t["status"] not in mq.WAITING_OTHERS],
+                           mine_waiting=[t for t in mine if t["status"] in mq.WAITING_OTHERS],
+                           reported=reported, open_tickets=open_tickets, active="maint_floor")
 
 
 @bp.route("/easy")
@@ -362,8 +386,44 @@ def easy_report():
     """Picture-only 'Easy Report' for low-literacy floor workers (no reading/typing).
     Posts to the normal ticket_new endpoint, so it creates a standard ticket."""
     _require("maint_ticket_create")
-    machines = _all("SELECT id,code,name,type,area FROM mnt_machines WHERE is_active=1 ORDER BY code")
-    return render_template("maintenance/easy_report.html", machines=machines, active="maint_floor")
+    # The fleet is thousands of machines: never all of them as cards. ?q= searches code /
+    # name / line / area; with no search the worker's own recently reported machines come
+    # first (latest report first), then the rest by code, EASY_CAP cards in all. ?machine=<id> (or code) skips step 1.
+    cols = "SELECT id,code,name,type,area,line_no FROM mnt_machines WHERE is_active=1"
+    q = (request.args.get("q") or "").strip()[:60]
+    pre_key = (request.args.get("machine") or "").strip()[:60]
+    pre = _one(cols + " AND (CAST(id AS TEXT)=? OR UPPER(code)=UPPER(?))", (pre_key, pre_key)) if pre_key else None
+    if q:
+        like = "%" + q.lower() + "%"
+        machines = _all(cols + " AND (LOWER(code) LIKE ? OR LOWER(name) LIKE ? OR LOWER(COALESCE(line_no,'')) "
+                        "LIKE ? OR LOWER(COALESCE(area,'')) LIKE ?) ORDER BY code LIMIT ?",
+                        (like, like, like, like, EASY_CAP))
+    else:
+        uid = (_u() or {}).get("id") or 0
+        mine = _all("SELECT m.id,m.code,m.name,m.type,m.area,m.line_no FROM mnt_machines m JOIN "
+                    "(SELECT machine_id, MAX(id) mx FROM mnt_tickets WHERE requester_user_id=? "
+                    "AND machine_id IS NOT NULL GROUP BY machine_id) r ON r.machine_id=m.id "
+                    "WHERE m.is_active=1 ORDER BY r.mx DESC LIMIT 12", (uid,))
+        seen = {m["id"] for m in mine}
+        machines = list(mine) + [m for m in _all(cols + " ORDER BY code LIMIT ?", (EASY_CAP,))
+                                 if m["id"] not in seen][:EASY_CAP - len(mine)]
+    if pre and all(m["id"] != pre["id"] for m in machines):
+        machines = [pre] + list(machines)
+    return render_template("maintenance/easy_report.html", machines=machines, q=q,
+                           pre=pre["id"] if pre else None, active="maint_floor")
+
+
+EASY_CAP = 48
+
+
+def _shift_now():
+    """The shift letter on the clock now (settings: shift_starts)."""
+    from app.maintenance import machine_screen as ms
+    conn = _db()
+    try:
+        return ms.current_shift(conn)
+    finally:
+        conn.close()
 
 
 @bp.route("/scan")
@@ -374,7 +434,9 @@ def scan():
     _require("maint_view")
     code = (request.args.get("code") or "").strip()
     if code:
-        m = _one("SELECT code FROM mnt_machines WHERE (code=? OR qr_token=?) AND is_active=1", (code, code))
+        # typed by hand on a phone: the case is whatever the keyboard gave
+        m = _one("SELECT code FROM mnt_machines WHERE (UPPER(code)=UPPER(?) OR qr_token=?) AND is_active=1",
+                 (code, code))
         if m:
             return redirect(url_for("maintenance.machine_screen", key=m["code"]))
         flash("m_machine_not_found", "error")
@@ -385,18 +447,29 @@ def scan():
 @login_required
 def tickets():
     _require("maint_view")
-    status = request.args.get("status", "")
-    priority = request.args.get("priority", "")
-    q = "SELECT * FROM mnt_tickets WHERE is_active=1"
-    args = []
-    if status:
-        q += " AND status=?"; args.append(status)
-    if priority:
-        q += " AND priority=?"; args.append(priority)
-    q += " ORDER BY id DESC"
-    rows = _all(q, args)
-    return render_template("maintenance/tickets.html", tickets=rows, status=status,
-                           priority=priority, active="maint_tickets")
+    a = request.args
+    pg = a.get("page") or ""
+    page = max(1, int(pg)) if pg.isdecimal() and len(pg) < 7 else 1
+    now = mq.now_utc()
+    where, args = mq.ticket_where(a, _u(), now)
+    conn = _db()
+    try:
+        total = conn.execute("SELECT COUNT(*) c FROM mnt_tickets WHERE " + where, args).fetchone()["c"]
+        rows = conn.execute("SELECT * FROM mnt_tickets WHERE " + where + " ORDER BY id DESC LIMIT ? OFFSET ?",
+                            (*args, mq.PAGE, (page - 1) * mq.PAGE)).fetchall()
+        techs = mq.people.technicians(conn)
+        lines = [r["line_no"] for r in conn.execute(
+            "SELECT DISTINCT line_no FROM mnt_tickets WHERE is_active=1 AND COALESCE(line_no,'')<>'' "
+            "ORDER BY line_no").fetchall()]
+    finally:
+        conn.close()
+    pages = max(1, -(-total // mq.PAGE))
+    # only our own filter names go back into url_for (never _external/_scheme/_anchor)
+    keep = {k: a[k] for k in ("q", "status", "priority", "f", "tech", "line", "closed", "view") if a.get(k)}
+    return render_template("maintenance/tickets.html", tickets=mq.decorate(rows, now), total=total,
+                           page=page, pages=pages, keep=keep, techs=techs, lines=lines,
+                           status=a.get("status", ""), priority=a.get("priority", ""),
+                           f=a.get("f", ""), view=a.get("view", ""), active="maint_tickets")
 
 
 @bp.route("/tickets/new", methods=["GET", "POST"])
@@ -440,9 +513,17 @@ def ticket_new():
                 # read the flash a green tick for a ticket that was never
                 # created, so that path gets a status code it can act on.
                 if (f.get("source") or "") == "easy":
+                    # a second worker on a machine already reported: the note and the
+                    # photo / voice go on the open ticket (and ring the technician)
+                    added = False
+                    if dup["id"]:
+                        from app.maintenance import machine_screen as ms
+                        files = [x for x in request.files.getlist("photos") if x and x.filename]
+                        ms.tell_again_signed(dup["id"], _u(), f.get("description"), files)
+                        added = True
                     return jsonify({"error": "duplicate_open",
                                     "ticket_no": dup_no,
-                                    "ticket_id": dup["id"]}), 409
+                                    "ticket_id": dup["id"], "added": added}), 409
                 flash(_msg("This machine already has an open ticket (%s). Tick "
                            "'create anyway' if this is a separate fault.")
                       % dup_no, "error")
@@ -452,6 +533,18 @@ def ticket_new():
                 svc.save_attachments(request.files.getlist("photos"), "ticket", tid, "issue", _u())
                 flash("m_ticket_created", "success")
                 if (f.get("source") or "") == "easy":
+                    # the tile the worker tapped is a seeded fault code (sew_needle...): keep it,
+                    # so Easy Report faults count in the fault insights like the QR ones
+                    code = (f.get("fault_code") or "").strip()[:40]
+                    if code:
+                        conn = _db()
+                        try:
+                            conn.execute("UPDATE mnt_tickets SET fault_code_id=(SELECT id FROM mnt_fault_codes "
+                                         "WHERE code=? AND kind='symptom' AND is_active=1) WHERE id=?",
+                                         (code, tid))
+                            conn.commit()
+                        finally:
+                            conn.close()
                     # Same reason as the 409: this caller reads a status, not
                     # a page. A redirect answers 200 whether it lands on the
                     # ticket or on /login after a session expiry, and only one
@@ -475,7 +568,7 @@ def ticket_new():
                              "WHERE id=?", (int(prefill),))) + machines
     return render_template("maintenance/ticket_new.html", machines=machines, prefill=prefill,
                            form=(request.form if request.method == "POST" else {}),
-                           dup=dup, active="maint_new")
+                           dup=dup, shift_now=_shift_now(), active="maint_new")
 
 
 @bp.route("/tickets/<int:tid>")
@@ -510,11 +603,23 @@ def ticket_detail(tid):
             req_items[r["id"]] = conn.execute("SELECT * FROM mnt_request_items WHERE request_id=?", (r["id"],)).fetchall()
             approvals[r["id"]] = conn.execute("SELECT * FROM mnt_approvals WHERE request_id=? ORDER BY level", (r["id"],)).fetchall()
         machine = conn.execute("SELECT * FROM mnt_machines WHERE id=?", (t["machine_id"],)).fetchone() if t["machine_id"] else None
-        spares = conn.execute("SELECT id,code,name,stock_qty,uom FROM mnt_spare_parts WHERE is_active=1 ORDER BY code").fetchall()
+        # the first few parts only; the rest come from /api/lookup/spares as the user types
+        # (rendering the whole catalogue 4x made this page ~700 KB on a phone)
+        keep = sorted({it["spare_id"] for items in req_items.values() for it in items if it["spare_id"]})
+        spares = conn.execute("SELECT id,code,name,stock_qty,uom FROM mnt_spare_parts WHERE is_active=1 "
+                              "ORDER BY code LIMIT 25").fetchall()
+        keep = [k for k in keep if k not in {s_["id"] for s_ in spares}]
+        if keep:   # parts already on a returned request stay selectable for the resubmit
+            spares += conn.execute("SELECT id,code,name,stock_qty,uom FROM mnt_spare_parts WHERE id IN (%s)"
+                                   % ",".join("?" * len(keep)), tuple(keep)).fetchall()
         attachments = conn.execute(
             "SELECT * FROM mnt_attachments WHERE entity_type='ticket' AND entity_id=? ORDER BY id", (tid,)).fetchall()
         rc_suggest = ai_engine.suggest_root_cause(conn, t["machine_id"], t["issue_category"]) if t["machine_id"] else None
-        tech_rec = ai_engine.recommend_technician(conn, t["issue_category"])
+        techs = _tech_options(conn)
+        tech_names = {o["value"] for o in techs}
+        # the AI ranking is only a hint, and only for people who really are technicians
+        tech_rec = [r for r in ai_engine.recommend_technician(conn, t["issue_category"]) if r["name"] in tech_names]
+        life = _lifecycle(conn, t)
         mttr = ai_engine.estimate_repair_time(conn, t["machine_id"], t["issue_category"])
         sla_risk = ai_engine.ticket_sla_risk(conn, t)
         # cross-module mesh: purchase requests raised from THIS ticket
@@ -531,34 +636,332 @@ def ticket_detail(tid):
                            audit=audit, reqs=reqs, req_items=req_items, approvals=approvals,
                            machine=machine, spares=spares, attachments=attachments,
                            rc_suggest=rc_suggest, tech_rec=tech_rec, mttr=mttr, sla_risk=sla_risk,
-                           proc_prs=proc_prs, issued_parts=issued_parts, can_test=_can_test(),
-                           test_failed=test_failed, active="maint_tickets")
+                           proc_prs=proc_prs, issued_parts=issued_parts, can_test=_may_test(t),
+                           test_failed=test_failed, techs=techs, life=life, active="maint_tickets",
+                           **life["ctx"])
+
+
+# ---- ticket lifecycle: who may act, and from which status --------------------
+# Each classic action names the statuses it may start from. A stale phone tab, the
+# Back button or a double tap posts an old form; refusing it here keeps a closed
+# ticket closed (the services stay permissive: the machine screen and TC Terminal
+# call them from other states).
+DIAG_FROM = ("assigned", "diagnosis", "reopened")
+REJECT_FROM = ("submitted", "under_review", "reopened")
+PARTS_FROM = ("spare_required", "repair")
+
+
+def _ticket_or_404(tid):
+    t = _one("SELECT * FROM mnt_tickets WHERE id=?", (tid,))
+    if not t:
+        abort(404)
+    return t
+
+
+def _back(tid):
+    return redirect(url_for("maintenance.ticket_detail", tid=tid))
+
+
+def _stale(t, statuses):
+    """None when the ticket is still in one of `statuses`; else a 'the job moved on' redirect."""
+    if t["status"] in statuses:
+        return None
+    flash("mt2a.wrong_status", "error")
+    return _back(t["id"])
+
+
+def _me_names():
+    u = _u() or {}
+    return {n for n in ((u.get("full_name") or "").strip(), u.get("username")) if n}
+
+
+def _is_requester(t):
+    u = _u() or {}
+    return bool(t["requester_user_id"]) and t["requester_user_id"] == u.get("id")
+
+
+def _tech_options(conn):
+    """Assign select: real technicians only (by permission). The stored value is the full
+    name, or the username when two technicians share a full name (else nobody is notified)."""
+    from app.maintenance import people
+    techs = people.technicians(conn)
+    counts = {}
+    for p in techs:
+        counts[p["name"]] = counts.get(p["name"], 0) + 1
+    load = {r["a"]: r["n"] for r in conn.execute(
+        "SELECT assigned_to a, COUNT(*) n FROM mnt_tickets WHERE is_active=1 AND status IN (%s) "
+        "GROUP BY assigned_to" % ",".join("?" * len(svc.OPEN_TICKET_STATUSES)),
+        svc.OPEN_TICKET_STATUSES).fetchall()}
+    out = []
+    for p in techs:
+        value = p["name"] if counts[p["name"]] == 1 else p["username"]
+        out.append({"value": value, "label": p["name"] if value == p["name"] else
+                    "%s (%s)" % (p["name"], p["username"]),
+                    "load": load.get(value, 0), "username": p["username"]})
+    return out
+
+
+def _is_fixer(t, u):
+    """Did this user do (or own) the repair? The person who fixed it does not test it."""
+    if (t["assigned_to"] or "").strip() in _me_names():
+        return True
+    conn = _db()
+    try:
+        return bool(conn.execute("SELECT 1 FROM mnt_labour WHERE ticket_id=? AND user_id=? LIMIT 1",
+                                 (t["id"], u.get("id"))).fetchone()
+                    or conn.execute("SELECT 1 FROM mnt_audit WHERE entity_type='ticket' AND entity_id=? "
+                                    "AND action='repair_complete' AND username=? LIMIT 1",
+                                    (t["id"], u.get("username"))).fetchone())
+    finally:
+        conn.close()
+
+
+def _may_test(t):
+    """Who may try the machine after a repair -- ONE rule for the ticket page, the machine
+    screen and its hand-back: the requester; or a tester (technician / manager / production
+    supervisor) who is not the one who fixed it. Managers and supervisors always may."""
+    u = _u() or {}
+    if not t:
+        return False
+    if _can("maint_manage") or u.get("role") == "production_supervisor":
+        return True
+    if _can_test() and _is_fixer(t, u):   # a technician who reported AND fixed it still may not
+        return False
+    return _is_requester(t) or _can_test()
+
+
+def _reopen_window_ok(conn, t):
+    """The requester may say 'it broke again' within reopen_window_days of the repair."""
+    try:
+        days = float(svc._setting(conn, "reopen_window_days", "7"))
+    except (TypeError, ValueError):
+        days = 7.0
+    since = svc._parse_dt(t["closed_at"] or t["testing_done_at"] or t["repair_done_at"])
+    if not since:
+        return False
+    from datetime import datetime, timedelta, timezone
+    return datetime.now(timezone.utc).replace(tzinfo=None) - since <= timedelta(days=days)
+
+
+def _lifecycle(conn, t):
+    """What the ticket page needs to say what happens next, who must act, and the step history."""
+    from app.maintenance import people
+    from app.maintenance import machine_screen as ms
+    u = _u() or {}
+    st = t["status"]
+    tech = (t["assigned_to"] or "").strip()
+
+    def names(rows):
+        return [{"name": r["name"], "username": r["username"]} for r in rows]
+
+    def person(name):
+        if not name:
+            return []
+        un = svc._usernames_for(conn, [name])
+        return [{"name": name, "username": un[0] if un else ""}]
+
+    managers = names(people.managers(conn))
+    if st in ("draft", "submitted", "under_review", "reopened") or (st == "assigned" and not tech):
+        key, en, who = "mt2a.next_assign", "A maintenance manager must give this job to a technician.", managers
+    elif st in ("assigned", "diagnosis"):
+        key, en, who = "mt2a.next_start", "The technician must go to the machine, start the work and find the fault.", person(tech)
+    elif st == "spare_required":
+        key, en, who = "mt2a.next_parts", "The technician must ask for the spare part, or start the repair without it.", person(tech)
+    elif st == "waiting_approval":
+        rung = conn.execute(
+            "SELECT a.approver_role FROM mnt_approvals a JOIN mnt_requests r ON r.id=a.request_id "
+            "WHERE r.ticket_id=? AND a.status='pending' ORDER BY a.level LIMIT 1", (t["id"],)).fetchone()
+        who = [{"name": (r["full_name"] or r["username"]), "username": r["username"]} for r in conn.execute(
+            "SELECT username, full_name FROM users WHERE is_active=1 AND role=? ORDER BY username",
+            (rung["approver_role"],)).fetchall()] if rung else managers
+        key, en = "mt2a.next_approval", "The spare part request is waiting for approval."
+    elif st == "waiting_stock":
+        key, en, who = "mt2a.next_stock", "The part is not in the store; it is being bought. Waiting for it to arrive.", \
+            names(people.holders(conn, "maint_store", fallback_admins=True))
+    elif st == "approved_issue":
+        key, en, who = "mt2a.next_issue", "The store must hand the parts to the technician.", \
+            names(people.holders(conn, "maint_store", fallback_admins=True))
+    elif st == "parts_issued":
+        key, en, who = "mt2a.next_receive", "The technician must confirm he received the parts (button on the parts request on this page).", person(tech)
+    elif st == "repair":
+        key, en, who = "mt2a.next_repair", "The technician is repairing. When finished he presses Complete repair.", person(tech)
+    elif st == "testing":
+        key, en = "mt2a.next_test", "Try the machine: the person who reported it, a supervisor or a manager says if it works."
+        who = [{"name": t["requester"] or "", "username": ""}] if t["requester"] else []
+        if t["requester_user_id"]:
+            r = conn.execute("SELECT username FROM users WHERE id=?", (t["requester_user_id"],)).fetchone()
+            if r and who:
+                who[0]["username"] = r["username"]
+    elif st == "resolved":
+        key, en, who = "mt2a.next_close", "Repaired and tested. A maintenance manager must close the ticket.", managers
+    elif st == "closed":
+        key, en, who = "mt2a.next_closed", "Done. The ticket is closed.", []
+    elif st == "cancelled":
+        key, en, who = "mt2a.next_cancelled", "This report was cancelled.", []
+    elif st == "rejected":
+        key, en, who = "mt2a.next_rejected", "This report was refused.", []
+    else:
+        key, en, who = "m.view_only", "", []
+    mine = bool(u.get("username")) and any(w["username"] == u.get("username") for w in who)
+    if st == "testing" and _may_test(t):
+        mine = True
+    more = max(0, len(who) - 3)
+
+    last = {r["action"]: r for r in conn.execute(
+        "SELECT action, comment, old_value, new_value, username, created_at FROM mnt_audit "
+        "WHERE entity_type='ticket' AND entity_id=? AND action IN "
+        "('ticket_cancel','ticket_reopen','ticket_assign','ticket_reassign') ORDER BY id", (t["id"],)).fetchall()}
+    steps = [(k, t[c]) for k, c in (
+        ("mt2a.st_reported", "created_at"), ("mt2a.st_assigned", "assigned_at"),
+        ("mt2a.st_diagnosis", "diag_done_at"), ("mt2a.st_approval", "approval_started_at"),
+        ("mt2a.st_approved", "approval_done_at"), ("mt2a.st_issued", "issued_at"),
+        ("mt2a.st_repair", "repair_started_at"), ("mt2a.st_repaired", "repair_done_at"),
+        ("mt2a.st_tested", "testing_done_at"), ("mt2a.st_closed", "closed_at"),
+        ("mt2a.st_reopened", "reopened_at")) if t[c]]
+    if "ticket_cancel" in last:
+        steps.append(("mt2a.st_cancelled", last["ticket_cancel"]["created_at"]))
+    steps.sort(key=lambda x: x[1] or "")
+    now = svc._now()
+    end = t["closed_at"] if st == "closed" else (
+        last["ticket_cancel"]["created_at"] if st == "cancelled" and "ticket_cancel" in last else None)
+    open_ = st in svc.OPEN_TICKET_STATUSES
+    times = {
+        "response": svc._minutes_between(t["created_at"], t["assigned_at"]) if t["assigned_at"] else None,
+        "repair": svc.repair_minutes(t) if t["repair_done_at"] else None,
+        "elapsed": svc._minutes_between(t["created_at"], end or now),
+        "downtime": t["total_downtime_min"] if st == "closed" else None,
+        "due": t["resolution_due"],
+        "overdue": bool(open_ and t["resolution_due"] and t["resolution_due"] < now),
+    }
+    sess = ms._open_sessions(conn, ticket_id=t["id"])
+    my_session = any(x["user_id"] == u.get("id") for x in sess)
+    ctx = {
+        "tech_mine": tech in _me_names(),
+        "is_requester": _is_requester(t),
+        "can_take": _can("maint_technician") and not tech and st in svc.ASSIGNABLE,
+        "can_reassign": _can("maint_manage") and st in svc.ASSIGNABLE,
+        "can_cancel": st in svc.CANCELLABLE and (_can("maint_manage") or (_is_requester(t) and st == "submitted")),
+        "can_reopen": st in ("resolved", "closed") and (
+            _can("maint_manage") or (_is_requester(t) and _reopen_window_ok(conn, t))),
+        "can_start": _can("maint_technician") and st in ms.STARTABLE and not my_session,
+        "can_pause": _can("maint_technician") and my_session,
+        "working": len(sess),
+        "see_cost": ms.can_see_cost(u),
+        "cancel_info": last.get("ticket_cancel"),
+        "reopen_info": last.get("ticket_reopen") if st not in ("resolved", "closed") else None,
+    }
+    return {"key": key, "en": en, "who": who[:3], "more": more, "mine": mine,
+            "steps": steps, "times": times, "ctx": ctx}
 
 
 @bp.route("/tickets/<int:tid>/assign", methods=["POST"])
 @login_required
 def ticket_assign(tid):
+    """Assign, or hand over (reassign) in any open status. Real technicians only."""
     _require("maint_manage")
+    t = _ticket_or_404(tid)
+    if (stale := _stale(t, svc.ASSIGNABLE)):
+        return stale
     f = request.form
-    svc.review_assign(tid, f.get("technician"), f.get("priority"),
-                      f.get("response_due"), f.get("resolution_due"), _u(), request.remote_addr)
-    flash("m_assigned", "success")
-    return redirect(url_for("maintenance.ticket_detail", tid=tid))
+    who = (f.get("technician") or "").strip()
+    conn = _db()
+    try:
+        valid = {o["value"] for o in _tech_options(conn)}
+    finally:
+        conn.close()
+    if who not in valid:
+        flash("mt2a.pick_technician", "error")
+        return _back(tid)
+    ok, msg = svc.review_assign(tid, who, f.get("priority"),
+                                f.get("response_due"), f.get("resolution_due"), _u(), request.remote_addr)
+    flash("m_assigned" if ok else "mt2a." + msg, "success" if ok else "error")
+    return _back(tid)
+
+
+@bp.route("/tickets/<int:tid>/take", methods=["POST"])
+@login_required
+def ticket_take(tid):
+    """'Take it': a technician assigns an unassigned ticket to himself."""
+    _require("maint_technician")
+    t = _ticket_or_404(tid)
+    if (stale := _stale(t, svc.ASSIGNABLE)):
+        return stale
+    from app.maintenance import people
+    me = people.label(_u())
+    conn = _db()
+    try:
+        # atomic claim: of two technicians tapping together only one gets it
+        won = conn.execute("UPDATE mnt_tickets SET assigned_to=? WHERE id=? AND "
+                           "(assigned_to IS NULL OR assigned_to='')", (me, tid)).rowcount == 1
+        conn.commit()
+    finally:
+        conn.close()
+    if not won:
+        flash("mt2a.already_taken", "error")
+        return _back(tid)
+    ok, msg = svc.review_assign(tid, me, None, None, None, _u(), request.remote_addr)
+    flash("mt2a.taken" if ok else "mt2a." + msg, "success" if ok else "error")
+    return _back(tid)
+
+
+@bp.route("/tickets/<int:tid>/work", methods=["POST"])
+@login_required
+def ticket_work(tid):
+    """Start / Pause from the ticket page: the machine screen's own service (labour timer)."""
+    _require("maint_technician")
+    _ticket_or_404(tid)
+    from app.maintenance import machine_screen as ms
+    if request.form.get("action") == "pause":
+        ok, msg = ms.pause_work(tid, _u(), request.remote_addr)
+    else:
+        ok, msg = ms.start_work(tid, _u(), request.remote_addr)
+    flash(("mt2a.started" if request.form.get("action") != "pause" else "mt2a.paused") if ok
+          else "mt2a." + msg, "success" if ok else "error")
+    return _back(tid)
 
 
 @bp.route("/tickets/<int:tid>/reject", methods=["POST"])
 @login_required
 def ticket_reject(tid):
     _require("maint_manage")
+    if (stale := _stale(_ticket_or_404(tid), REJECT_FROM)):
+        return stale
     ok, msg = svc.reject_ticket(tid, request.form.get("reason"), _u(), request.remote_addr)
     flash("m_rejected" if ok else msg, "success" if ok else "error")
-    return redirect(url_for("maintenance.ticket_detail", tid=tid))
+    return _back(tid)
+
+
+@bp.route("/tickets/<int:tid>/cancel", methods=["POST"])
+@login_required
+def ticket_cancel(tid):
+    """Withdraw a wrong or duplicate report: a manager in any open status, the requester
+    while nobody has picked it up yet (submitted)."""
+    _require("maint_view")
+    t = _ticket_or_404(tid)
+    if _can("maint_manage"):
+        allowed = svc.CANCELLABLE
+    elif _is_requester(t):
+        allowed = ("submitted",)
+    else:
+        abort(403)
+    if (stale := _stale(t, allowed)):
+        return stale
+    ok, msg = svc.cancel_ticket(tid, request.form.get("reason"), request.form.get("duplicate_of"),
+                                _u(), request.remote_addr, allowed=allowed)
+    if ok:
+        from app.maintenance import machine_screen as ms
+        ms.pause_work(tid, _u(), request.remote_addr, reason="cancel", everyone=True)
+    flash("mt2a.cancelled" if ok else "mt2a." + msg,
+          "success" if ok else "error")
+    return _back(tid)
 
 
 @bp.route("/tickets/<int:tid>/diagnosis", methods=["POST"])
 @login_required
 def ticket_diagnosis(tid):
     _require("maint_technician")
+    if (stale := _stale(_ticket_or_404(tid), DIAG_FROM)):
+        return stale
     f = request.form
     svc.add_diagnosis(tid, {
         "fault_found": f.get("fault_found"), "root_cause": f.get("root_cause"),
@@ -568,7 +971,7 @@ def ticket_diagnosis(tid):
         "est_repair_min": f.get("est_repair_min"), "notes": f.get("notes"),
     }, _u(), request.remote_addr)
     flash("m_saved", "success")
-    return redirect(url_for("maintenance.ticket_detail", tid=tid))
+    return _back(tid)
 
 
 def _can_test():
@@ -611,7 +1014,17 @@ def request_resubmit(rid):
 @bp.route("/tickets/<int:tid>/return-parts", methods=["POST"])
 @login_required
 def ticket_return_parts(tid):
-    _require("maint_store")
+    # the technician holding the leftover brings it back too (the store gets a bell to check),
+    # but only a technician of THIS ticket: any other one could raise stock with nothing on the shelf
+    _require_any("maint_store", "maint_technician")
+    if not _can("maint_store"):
+        conn = _db()
+        try:
+            mine = _ticket_tech(conn, tid)
+        finally:
+            conn.close()
+        if not mine:
+            abort(403)
     ok, msg = svc.return_parts(tid, request.form.get("spare_id"), request.form.get("qty"),
                                request.form.get("reason"), _u(), request.remote_addr)
     flash("m_parts_returned" if ok else msg, "success" if ok else "error")
@@ -622,6 +1035,8 @@ def ticket_return_parts(tid):
 @login_required
 def ticket_request_parts(tid):
     _require("maint_technician")
+    if (stale := _stale(_ticket_or_404(tid), PARTS_FROM)):
+        return stale
     # must have a diagnosis first
     if not _one("SELECT id FROM mnt_diagnosis WHERE ticket_id=?", (tid,)):
         flash("m_need_diagnosis", "error")
@@ -640,58 +1055,98 @@ def ticket_request_parts(tid):
 @login_required
 def ticket_repair(tid):
     _require("maint_technician")
+    if (stale := _stale(_ticket_or_404(tid), ("repair",))):
+        return stale
     f = request.form
+    from app.maintenance import machine_screen as ms
+    fresh = ms.stop_for_finish(tid)   # the timer stops here too, as on the machine screen
     svc.repair_proof(tid, {
         "action_performed": f.get("action_performed"),
         "old_part_returned": f.get("old_part_returned") == "on",
         "machine_running": f.get("machine_running"), "final_notes": f.get("final_notes"),
-        "labour_hours": f.get("labour_hours"),
+        "labour_hours": (f.get("labour_hours") or "").strip() or (fresh / 60.0 if fresh else None),
     }, _u(), request.remote_addr)
     svc.save_attachments(request.files.getlist("photos"), "ticket", tid, "repair", _u())
     flash("m_saved", "success")
-    return redirect(url_for("maintenance.ticket_detail", tid=tid))
+    return _back(tid)
 
 
 @bp.route("/tickets/<int:tid>/test", methods=["POST"])
 @login_required
 def ticket_test(tid):
-    if not _can_test():
+    """Record the test. close=1 ('Works - pass and close', managers only) closes right after a pass."""
+    t = _ticket_or_404(tid)
+    if not _may_test(t):
         abort(403)
+    if (stale := _stale(t, ("testing",))):
+        return stale
     f = request.form
     ok, msg = svc.record_test(tid, {"test_result": f.get("test_result"), "safety_check": f.get("safety_check"),
                           "machine_running": f.get("machine_running"), "reason": f.get("test_reason")}, _u(), request.remote_addr)
+    if ok and f.get("close") == "1" and _can("maint_manage") and \
+            _one("SELECT status FROM mnt_tickets WHERE id=?", (tid,))["status"] == "resolved":
+        from app.maintenance import machine_screen as ms
+        ok, msg = ms.close(tid, _u(), request.remote_addr)
+        flash("m_closed" if ok else msg, "success" if ok else "error")
+        return _back(tid)
     flash("m_saved" if ok else msg, "success" if ok else "error")
-    return redirect(url_for("maintenance.ticket_detail", tid=tid))
+    return _back(tid)
 
 
 @bp.route("/tickets/<int:tid>/close", methods=["POST"])
 @login_required
 def ticket_close(tid):
     _require("maint_manage")
-    ok, msg = svc.close_ticket(tid, _u(), request.remote_addr)
+    _ticket_or_404(tid)
+    from app.maintenance import machine_screen as ms
+    ok, msg = ms.close(tid, _u(), request.remote_addr)   # close_ticket + ends running timers
     flash("m_closed" if ok else msg, "success" if ok else "error")
-    return redirect(url_for("maintenance.ticket_detail", tid=tid))
+    return _back(tid)
 
 
 @bp.route("/tickets/<int:tid>/reopen", methods=["POST"])
 @login_required
 def ticket_reopen(tid):
-    _require("maint_manage")
-    svc.reopen_ticket(tid, _u(), request.remote_addr)
-    flash("m_saved", "success")
-    return redirect(url_for("maintenance.ticket_detail", tid=tid))
+    """'It broke again': a manager, or the requester within reopen_window_days. Reason required."""
+    _require("maint_view")
+    t = _ticket_or_404(tid)
+    if not _can("maint_manage"):
+        conn = _db()
+        try:
+            ok_window = _is_requester(t) and _reopen_window_ok(conn, t)
+        finally:
+            conn.close()
+        if not ok_window:
+            abort(403)
+    if (stale := _stale(t, ("resolved", "closed"))):
+        return stale
+    reason = (request.form.get("reason") or "").strip()
+    if not reason:
+        flash("mt2a.reason_required", "error")
+        return _back(tid)
+    ok, msg = svc.reopen_ticket(tid, _u(), request.remote_addr, reason=reason)
+    flash("mt2a.reopened" if ok else "mt2a." + msg, "success" if ok else "error")
+    return _back(tid)
+
+
+# A drag may only make moves that need no data. Everything else (reject, cancel,
+# a parts request, a test) stays on the ticket page, where its form asks for the
+# reason / technician / result and runs its side effects.
+_BOARD_SAFE = {("assigned", "diagnosis"), ("diagnosis", "repair")}
+# Dropping here is accepted but opens the ticket page: assign needs a technician,
+# resolved needs a test result, closed needs close_ticket's accounting.
+_BOARD_FORM = {"assigned", "resolved", "closed"}
 
 
 def _board_target(current, statuses):
-    """First status in a kanban column that is a LEGAL move from `current`.
+    """First status in a kanban column the board may move `current` to.
 
-    The column's primary status is not always reachable — the board groups
-    several statuses per column and the transition graph does not follow that
-    grouping. Returns None when the column cannot accept the card at all, which
-    is what greys it out on the board.
+    Legal in the transition table AND either a data-free move or one that the
+    board hands to the ticket page's form. None greys the column out.
     """
     for st in statuses:
-        if st != current and svc.can_transition(current, st):
+        if (st != current and svc.can_transition(current, st)
+                and ((current, st) in _BOARD_SAFE or st in _BOARD_FORM)):
             return st
     return None
 
@@ -722,18 +1177,25 @@ def ticket_move(tid):
             target = _board_target(cur, C.TICKET_BOARD[int(col)][2]) or ""
         else:
             target = str(body.get("target") or "").strip()
-        if target not in C.TICKET_STATUSES:
+            target = target if _board_target(cur, [target]) else ""
+        goto = None
+        if target in _BOARD_FORM:
+            # the card goes back; the user finishes the move on the ticket page's form
+            ok, msg = False, "mt2b.kb_use_form"
+            goto = url_for("maintenance.ticket_detail", tid=tid)
+        elif target not in C.TICKET_STATUSES:
             ok, msg = False, "invalid_transition"
         else:
             ok, msg = svc.set_ticket_status(conn, tid, target, _u(), request.remote_addr)
             if ok:
                 conn.commit()
+                svc._flush_notes(conn)
         row = conn.execute("SELECT status FROM mnt_tickets WHERE id=?", (tid,)).fetchone()
     finally:
         conn.close()
     status = row["status"] if row else None
     return jsonify({
-        "ok": ok, "error": msg, "status": status,
+        "ok": ok, "error": msg, "status": status, "goto": goto,
         "status_label": mtext(status) if status else "",
         "badge": _BADGE.get(status, "b-unknown"),
         # columns this ticket may now be dropped on, by board index
@@ -789,7 +1251,7 @@ def ticket_comment(tid):
     _require("maint_view")
     body = (request.form.get("body") or "").strip()
     if body:
-        svc.add_comment(tid, _u(), body)
+        svc.add_comment(tid, _u(), body, notify=True)
     return redirect(url_for("maintenance.ticket_detail", tid=tid))
 
 
@@ -925,7 +1387,11 @@ def machine_attach(mid):
 # --------------------------------------------------------------------------
 # Locations & needle economics — the two reference registers behind the machines
 # --------------------------------------------------------------------------
-@bp.route("/locations")
+LOC_LEVELS = ("site", "building", "floor", "department", "line")
+LOC_FIELDS = ("level", "department", "line_no", "label_en", "label_tr", "parent_code", "notes")
+
+
+@bp.route("/locations", methods=["GET", "POST"])
 @login_required
 def locations():
     """The place tree, with the machines standing in each place.
@@ -933,9 +1399,60 @@ def locations():
     Machines carry `area` and `line_no` as free text, so the count is a MATCH,
     not a foreign key — and it is labelled that way on the page rather than
     presented as an exact figure it is not.
+
+    POST (maint_admin): add one place, or edit / hide one (?edit=<id> fills the form),
+    so a new line does not need an Excel import.
     """
     _require("maint_view")
+    if request.method == "POST":
+        _require("maint_admin")
+        f = request.form
+        vals = {k: " ".join((f.get(k) or "").split())[:120] or None for k in LOC_FIELDS}
+        if vals["level"] not in LOC_LEVELS:
+            vals["level"] = None
+        lid = svc._as_ticket_id(f.get("id"))
+        code = " ".join((f.get("code") or "").split()).upper()[:40]
+        conn = _db()
+        try:
+            if lid is not None:
+                old = conn.execute("SELECT * FROM mnt_locations WHERE id=?", (lid,)).fetchone()
+                if not old:
+                    abort(404)
+                if not vals["label_en"]:
+                    flash("A place needs a code and a name.", "error")
+                    return redirect(url_for("maintenance.locations", edit=lid))
+                active = 0 if f.get("hide") == "1" else 1
+                conn.execute("UPDATE mnt_locations SET " + ", ".join(k + "=?" for k in LOC_FIELDS) +
+                             ", is_active=? WHERE id=?", (*[vals[k] for k in LOC_FIELDS], active, lid))
+                svc.audit(conn, _u(), "location_edit" if active else "location_hide", "location", lid,
+                          old["label_en"], vals["label_en"], ip=request.remote_addr)
+            else:
+                if not code or not vals["label_en"]:
+                    flash("A place needs a code and a name.", "error")
+                    return redirect(url_for("maintenance.locations"))
+                clash = conn.execute("SELECT id,is_active FROM mnt_locations WHERE UPPER(code)=?",
+                                     (code,)).fetchone()
+                if clash and not clash["is_active"]:
+                    # removed earlier: open it in the edit form; saving it brings it back
+                    flash("This place was removed from the list. Press Save to bring it back.", "info")
+                    return redirect(url_for("maintenance.locations", edit=clash["id"]))
+                if clash:
+                    flash("A place with this code already exists.", "error")
+                    return redirect(url_for("maintenance.locations", q=code))
+                cur = conn.execute("INSERT INTO mnt_locations (code," + ",".join(LOC_FIELDS) +
+                                   ",is_active,created_at) VALUES (?" + ",?" * len(LOC_FIELDS) + ",1,?)",
+                                   (code, *[vals[k] for k in LOC_FIELDS], svc._now()))
+                svc.audit(conn, _u(), "location_add", "location", cur.lastrowid, None, code,
+                          ip=request.remote_addr)
+            conn.commit()
+        finally:
+            conn.close()
+        flash("m_saved", "success")
+        return redirect(url_for("maintenance.locations"))
     q = (request.args.get("q") or "").strip()
+    edit = None
+    if request.args.get("edit") and _can("maint_admin"):
+        edit = _one("SELECT * FROM mnt_locations WHERE id=?", (svc._as_ticket_id(request.args.get("edit")),))
     conn = _db()
     try:
         sql = "SELECT * FROM mnt_locations WHERE is_active=1"
@@ -961,8 +1478,8 @@ def locations():
             "GROUP BY level ORDER BY c DESC").fetchall()
     finally:
         conn.close()
-    return render_template("maintenance/locations.html", rows=rows, q=q,
-                           levels=levels, active="maint_locations")
+    return render_template("maintenance/locations.html", rows=rows, q=q, edit=edit, loc_levels=LOC_LEVELS,
+                           can_admin=_can("maint_admin"), levels=levels, active="maint_locations")
 
 
 # --------------------------------------------------------------------------
@@ -1270,13 +1787,31 @@ def spare_receive(sid):
 @login_required
 def requests():
     _require("maint_view")
+    tab = request.args.get("s") or "open"
+    if tab not in pflow.REQUEST_TABS:
+        tab = "open"
     conn = _db()
     try:
-        rows = conn.execute("SELECT * FROM mnt_requests ORDER BY id DESC").fetchall()
-        items, alts = {}, {}
+        # the store's queue first (approved / issued / short), not every request ever
+        rows, counts = pflow.requests_page(conn, tab)
+        items, alts = pflow.request_lines(conn, [r["id"] for r in rows]), {}
+        short = [it["spare_id"] for r in rows if r["status"] == "out_of_stock" for it in items[r["id"]]]
+        prs = pflow.linked_prs(conn, short)
+        req_prs = {r["id"]: pflow.prs_for(prs, {it["spare_id"] for it in items[r["id"]]})
+                   for r in rows if r["status"] == "out_of_stock"}
+        techs = people.technicians(conn)
+        tids = sorted({r["ticket_id"] for r in rows if r["ticket_id"]})
+        assigned = {t["id"]: t["assigned_to"] for t in conn.execute(
+            "SELECT id, assigned_to FROM mnt_tickets WHERE id IN (%s)" % ",".join("?" * len(tids)),
+            tuple(tids)).fetchall()} if tids else {}
+        # who may cancel, worked out in Python: one identity lookup, not 1-5 queries per row
+        mgr = _req_manager()
+        mine = pflow.viewer_names(conn, _u()) if not mgr and _can("maint_technician") else set()
+        cancel_ok = {r["id"]: r["status"] in svc.OPEN_REQUEST_STATUSES and (
+            mgr or bool({(r["technician"] or "").strip(), (assigned.get(r["ticket_id"]) or "").strip()} & mine))
+            for r in rows}
         for r in rows:
-            its = conn.execute("SELECT * FROM mnt_request_items WHERE request_id=?", (r["id"],)).fetchall()
-            items[r["id"]] = its
+            its = items[r["id"]]
             if r["status"] == "out_of_stock":
                 # suggest in-stock substitutes for each unavailable line
                 sug = []
@@ -1292,16 +1827,46 @@ def requests():
     finally:
         conn.close()
     return render_template("maintenance/requests.html", reqs=rows, items=items, alts=alts,
-                           active="maint_requests")
+                           tab=tab, counts=counts, req_prs=req_prs, techs=techs, assigned=assigned,
+                           cancel_ok=cancel_ok, limit=pflow.REQUEST_LIMIT, active="maint_requests")
+
+
+def _req_manager():
+    return _can("maint_manage") or _can("maint_admin")
+
+
+def _can_cancel(conn, req):
+    """Manager, or the technician who raised the request / works its ticket."""
+    return _req_manager() or (_can("maint_technician") and pflow.may_cancel(conn, req, _u(), False))
+
+
+def _ticket_tech(conn, tid):
+    """The viewer is the ticket's assigned technician or raised one of its spare requests."""
+    t = conn.execute("SELECT assigned_to FROM mnt_tickets WHERE id=?", (tid,)).fetchone()
+    names = [t["assigned_to"] if t else None] + [r["technician"] for r in conn.execute(
+        "SELECT DISTINCT technician FROM mnt_requests WHERE ticket_id=?", (tid,)).fetchall()]
+    return _u().get("username") in svc._usernames_for(conn, names)
+
+
+def _back_to_requests():
+    nxt = request.form.get("next") or ""
+    # only our own pages: never an open redirect
+    if nxt.startswith("/maintenance/") and not nxt.startswith("//"):
+        return redirect(nxt)
+    return redirect(url_for("maintenance.requests", s=request.form.get("s") or None))
 
 
 @bp.route("/requests/<int:rid>/issue", methods=["POST"])
 @login_required
 def request_issue(rid):
     _require("maint_store")
-    ok, msg = svc.issue_parts(rid, request.form.get("received_by"), _u(), request.remote_addr)
+    received_by = (request.form.get("received_by") or "").strip()
+    if not received_by:   # who physically took the part must be on the voucher
+        flash("mt2d.err_received_by", "error")
+        return _back_to_requests()
+    ok, msg = svc.issue_parts(rid, received_by, _u(), request.remote_addr)
     flash("m_issued" if ok else msg, "success" if ok else "error")
-    return redirect(url_for("maintenance.requests"))
+    return _back_to_requests()
 
 
 @bp.route("/requests/<int:rid>/receive", methods=["POST"])
@@ -1310,7 +1875,39 @@ def request_receive(rid):
     _require("maint_technician")
     ok, msg = svc.confirm_receiving(rid, _u(), request.remote_addr)
     flash("m_received" if ok else msg, "success" if ok else "error")
-    return redirect(url_for("maintenance.requests"))
+    return _back_to_requests()
+
+
+@bp.route("/requests/<int:rid>/cancel", methods=["POST"])
+@login_required
+def request_cancel(rid):
+    _require_any("maint_technician", "maint_manage", "maint_admin")
+    ok, msg = pflow.cancel_request(rid, _u(), request.remote_addr, manager=_req_manager())
+    if msg == "not_found":
+        abort(404)
+    flash("mt2d.req_cancelled" if ok else msg, "success" if ok else "error")
+    return _back_to_requests()
+
+
+@bp.app_template_global("mnt_ticket_parts")
+def mnt_ticket_parts(ticket_id):
+    """Part status of one ticket for maintenance/_ticket_parts_status.html (the ticket page
+    includes it, so that page's route needs no change). None when the ticket is gone."""
+    conn = _db()
+    try:
+        data = pflow.ticket_parts(conn, ticket_id)
+        if not data:
+            return None
+        admin = _can("maint_admin")
+        for r in data["reqs"]:
+            r["can_cancel"] = r["status"] in svc.OPEN_REQUEST_STATUSES and _can_cancel(conn, r)
+            r["can_sign"] = bool(r["rung"]) and _can("maint_approve") and (
+                admin or svc._rung_signer_ok(conn, _u(), r["rung"]["approver_role"]))
+        data["can_return"] = data["returnable"] and (
+            _can("maint_store") or (_can("maint_technician") and _ticket_tech(conn, ticket_id)))
+    finally:
+        conn.close()
+    return data
 
 
 @bp.route("/approvals")
@@ -1319,21 +1916,17 @@ def approvals():
     _require("maint_approve")
     conn = _db()
     try:
-        rows = conn.execute(
-            """SELECT a.*, r.request_no, r.ticket_id, t.machine_code
-               FROM mnt_approvals a JOIN mnt_requests r ON r.id=a.request_id
-               LEFT JOIN mnt_tickets t ON t.id=r.ticket_id
-               WHERE a.status='pending' AND r.status NOT IN ('rejected','returned','cancelled') ORDER BY a.id""").fetchall()
-        items = {}
-        for a in rows:
-            items[a["request_id"]] = conn.execute(
-                "SELECT * FROM mnt_request_items WHERE request_id=?", (a["request_id"],)).fetchall()
+        # only the rung next in line that THIS user may sign; the rest only produced errors
+        rows = pflow.approval_queue(conn, _u(), is_admin=_can("maint_admin"))
+        items = pflow.request_lines(conn, sorted({a["request_id"] for a in rows}))
+        values = {rid: sum((it["avg_cost"] or 0) * (it["qty_requested"] or 0) for it in its)
+                  for rid, its in items.items()}
         history = conn.execute(
-            "SELECT a.*, r.request_no FROM mnt_approvals a JOIN mnt_requests r ON r.id=a.request_id "
+            "SELECT a.*, r.request_no, r.ticket_id FROM mnt_approvals a JOIN mnt_requests r ON r.id=a.request_id "
             "WHERE a.status!='pending' ORDER BY a.id DESC LIMIT 30").fetchall()
     finally:
         conn.close()
-    return render_template("maintenance/approvals.html", approvals=rows, items=items,
+    return render_template("maintenance/approvals.html", approvals=rows, items=items, values=values,
                            history=history, active="maint_approvals")
 
 
@@ -1393,6 +1986,14 @@ def pm():
         total_wos = conn.execute(
             "SELECT COUNT(*) c FROM mnt_pm_work_orders w "
             "JOIN mnt_machines m ON m.id=w.machine_id").fetchone()["c"]
+        # the completion sheet lists each open order's checklist (pass / fail / n.a.)
+        wo_plans = sorted({w["plan_id"] for w in wos if w["status"] != "completed" and w["plan_id"]})
+        wo_checks = {pid: [] for pid in wo_plans}
+        if wo_plans:
+            for row in conn.execute(
+                    "SELECT * FROM mnt_pm_checklist WHERE plan_id IN (%s) ORDER BY plan_id, sort"
+                    % ",".join("?" * len(wo_plans)), tuple(wo_plans)).fetchall():
+                wo_checks[row["plan_id"]].append(row)
     finally:
         conn.close()
     # Overdue and due-soon first, then the rest — and cap what is rendered. All
@@ -1406,7 +2007,7 @@ def pm():
     checklists = {k: v for k, v in checklists.items() if k in keep}
     return render_template("maintenance/pm.html", plans=plans, checklists=checklists,
                            total_plans=total_plans, shown_plans=len(plans),
-                           wos=wos, total_wos=total_wos, active="maint_pm")
+                           wos=wos, total_wos=total_wos, wo_checks=wo_checks, active="maint_pm")
 
 
 @bp.route("/pm/new", methods=["POST"])
@@ -1492,18 +2093,19 @@ def pm_generate(pid):
     _require("maint_manage")
     conn = _db()
     try:
-        p = conn.execute("SELECT * FROM mnt_pm_plans WHERE id=?", (pid,)).fetchone()
-        if p:
-            n = conn.execute("SELECT COUNT(*) c FROM mnt_pm_work_orders").fetchone()["c"] + 1
-            conn.execute(
-                """INSERT INTO mnt_pm_work_orders (pm_no,plan_id,machine_id,scheduled_date,status,
-                   assigned_to,created_at) VALUES (?,?,?,?,?,?,datetime('now'))""",
-                (svc.doc_no("PM", n), pid, p["machine_id"], p["next_due"], "scheduled",
-                 p["assigned_to"]))
-            conn.commit()
-            flash("m_saved", "success")
+        wid, err = pflow.pm_generate(conn, pid, _u(), request.remote_addr)
+        conn.commit()
+        svc._flush_notes(conn)
+    except Exception:
+        svc._PENDING_NOTES.pop(conn, None)
+        conn.rollback()
+        raise
     finally:
         conn.close()
+    if err == "not_found":
+        abort(404)
+    # a double tap lands on the order the first tap made
+    flash("mt2d.pm_open_exists" if err else "m_saved", "error" if err else "success")
     return redirect(url_for("maintenance.pm"))
 
 
@@ -1511,8 +2113,19 @@ def pm_generate(pid):
 @login_required
 def pm_complete(wid):
     _require("maint_technician")
-    ok, msg = svc.complete_pm_wo(wid, request.form.get("notes"), _u(), request.remote_addr)
-    flash("m_saved" if ok else "m_pm_already_completed", "success" if ok else "error")
+    wo = _one("SELECT plan_id FROM mnt_pm_work_orders WHERE id=?", (wid,))
+    if not wo:
+        abort(404)
+    results = []
+    for ci in _all("SELECT id, item FROM mnt_pm_checklist WHERE plan_id=? ORDER BY sort", (wo["plan_id"],)):
+        val = request.form.get("res_%d" % ci["id"])
+        if val in ("pass", "fail", "na"):
+            results.append((ci["item"], val))
+    ok, msg = svc.complete_pm_wo(wid, request.form.get("notes"), _u(), request.remote_addr, results=results)
+    if ok:
+        svc.save_attachments(request.files.getlist("photos"), "pm_wo", wid, "pm_proof", _u())
+    flash("m_saved" if ok else {"notes_required": "mt2d.err_pm_notes"}.get(msg, "m_pm_already_completed"),
+          "success" if ok else "error")
     return redirect(url_for("maintenance.pm"))
 
 
@@ -1685,7 +2298,7 @@ M_REPORTS = {
                 "total_downtime_min,created_at FROM mnt_tickets ORDER BY id DESC"),
     "downtime": ("Machine downtime", ["machine_code", "tickets", "downtime_min"],
                  "SELECT machine_code, COUNT(*) tickets, SUM(total_downtime_min) downtime_min "
-                 "FROM mnt_tickets GROUP BY machine_code ORDER BY downtime_min DESC"),
+                 "FROM mnt_tickets WHERE production_stopped=1 GROUP BY machine_code ORDER BY downtime_min DESC"),
     "consumption": ("Spare parts consumption", ["part_code", "part_name", "qty_issued"],
                     "SELECT part_code, part_name, SUM(qty_issued) qty_issued FROM mnt_vouchers "
                     "GROUP BY part_code, part_name ORDER BY qty_issued DESC"),
@@ -2370,7 +2983,9 @@ def workflow_setting():
     finally:
         conn.close()
     flash("m_saved" if ok else msg, "success" if ok else "error")
-    return redirect(url_for("maintenance.workflow"))
+    # the same knobs are editable from Settings: go back where the admin was
+    return redirect(url_for("maintenance.settings" if request.form.get("back") == "settings"
+                            else "maintenance.workflow"))
 
 
 @bp.route("/workflow/text", methods=["POST"])
@@ -2396,14 +3011,40 @@ def workflow_text():
     return redirect(url_for("maintenance.workflow"))
 
 
-@bp.route("/settings")
+@bp.route("/settings", methods=["GET", "POST"])
 @login_required
 def settings():
+    """Only the settings the code really reads, each translated and explained: the
+    workflow knobs (saved through /workflow/setting), the shift start times (here),
+    the sticker switch (on Labels). Keys nothing reads are not shown."""
     _require("maint_admin")
+    from app.maintenance import machine_screen as ms
+    if request.method == "POST":
+        val = " ".join((request.form.get("shift_starts") or "").split())[:40]
+        starts = ms.parse_shift_starts(val)
+        if not starts:
+            flash("Write 1 to 3 shift start times, like 07:00,15:00,23:00.", "error")
+        else:
+            val = ",".join("%02d:%02d" % divmod(x, 60) for x in starts)
+            conn = _db()
+            try:
+                old = svc._setting(conn, "shift_starts")
+                if not conn.execute("UPDATE mnt_settings SET value=? WHERE key='shift_starts'", (val,)).rowcount:
+                    conn.execute("INSERT INTO mnt_settings (key,value) VALUES ('shift_starts',?)", (val,))
+                svc.audit(conn, _u(), "setting_change", "setting", None, old, "shift_starts=" + val,
+                          ip=request.remote_addr)
+                conn.commit()
+            finally:
+                conn.close()
+            flash("m_saved", "success")
+        return redirect(url_for("maintenance.settings"))
+    lang = _lang() if _lang() in ("en", "ar", "tr") else "en"
     conn = _db()
     try:
         matrix = conn.execute("SELECT * FROM mnt_approval_matrix ORDER BY id").fetchall()
-        sett = conn.execute("SELECT * FROM mnt_settings ORDER BY key").fetchall()
+        knobs = wf.page_data(conn, lang=lang)["settings"]
+        shift = {"value": svc._setting(conn, "shift_starts", ms.SHIFT_DEFAULT), "now": ms.current_shift(conn)}
+        public_on = svc._setting(conn, "public_qr_report", "1") == "1"
         counts = {
             "machines": conn.execute("SELECT COUNT(*) c FROM mnt_machines").fetchone()["c"],
             "spares": conn.execute("SELECT COUNT(*) c FROM mnt_spare_parts").fetchone()["c"],
@@ -2411,8 +3052,8 @@ def settings():
         }
     finally:
         conn.close()
-    return render_template("maintenance/settings.html", matrix=matrix, settings=sett,
-                           counts=counts, active="maint_settings")
+    return render_template("maintenance/settings.html", matrix=matrix, knobs=knobs, wf=wf, lang=lang,
+                           shift=shift, public_on=public_on, counts=counts, active="maint_settings")
 
 
 # --------------------------------------------------------------------------
@@ -2459,3 +3100,4 @@ def qr(kind, eid):
 
 from app.routes import maintenance_preorders  # noqa: E402,F401  suggested pre-orders (routes on bp)
 from app.routes import maintenance_machine  # noqa: E402,F401  the one machine screen (routes on bp)
+from app.routes import maintenance_heatmap  # noqa: E402,F401  the machine heat map (routes on bp)

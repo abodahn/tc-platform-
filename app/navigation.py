@@ -92,6 +92,9 @@ NAV = [
         ("proc_fastsign", "fastsign.nav", "clock", "approvals.fastsign_report", ("proc_pay", "proc_admin"), "nav.b_insight"),
         ("proc_savings", "sav.nav", "wallet", "approvals.savings", ("proc_pay", "proc_admin"), "nav.b_insight"),
         ("proc_itemlife", "proc.itemlife.nav", "clock", "approvals.item_life", "proc_view", "nav.b_insight"),
+        # Finance / management / warehouse (no prices) and mapped department managers;
+        # routes.main hides it from everyone else (monthly_report.nav_hidden).
+        ("proc_monthly", "mrep.nav", "report", "approvals.monthly_report", "proc_view", "nav.b_insight"),
         ("proc_workflow", "nav.proc_workflow", "map", "approvals.workflow", "proc_view", "nav.b_setup"),
         ("proc_guide", "nav.proc_guide", "book", "approvals.guide", "proc_view", "nav.b_setup"),
         ("proc_settings", "nav.proc_settings", "settings", "approvals.settings", "proc_admin", "nav.b_setup"),
@@ -138,6 +141,7 @@ NAV = [
         ("maint_locations", "nav.maint_locations", "map", "maintenance.locations", "maint_view", "nav.b_assets"),
         ("maint_needle", "nav.maint_needle", "wallet", "maintenance.needle_costs", "maint_view", "nav.b_assets"),
         ("maint_labels", "mf.nav_labels", "qr", "maintenance.labels", "maint_view", "nav.b_assets"),
+        ("maint_heatmap", "mt2f.nav", "map", "maintenance.heatmap", "maint_view", "nav.b_insight"),
         ("maint_ai", "nav.maint_ai", "sparkles", "maintenance.ai_insights", "maint_view", "nav.b_insight"),
         ("maint_reports", "nav.maint_reports", "chart", "maintenance.reports", "maint_view", "nav.b_insight"),
         ("maint_insights", "mf.nav_insights", "trend", "maintenance.insights", "maint_view", "nav.b_insight"),

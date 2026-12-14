@@ -1,6 +1,21 @@
 {% extends "base.html" %}
 {% block title %}{{ t.ticket_no }}{% endblock %}
-{% block head %}{% include "maintenance/_mobile.html" %}{% endblock %}
+{% block head %}{% include "maintenance/_mobile.html" %}
+<style>
+.m2-next { border-inline-start: 6px solid var(--tc-red); }
+.m2-next.is-mine { background: color-mix(in srgb, var(--tc-red) 7%, var(--panel)); }
+.m2-next .m2-next-text { font-size: 17px; font-weight: 700; margin: 4px 0 6px; overflow-wrap: anywhere; }
+.m2-next .m2-next-who { font-size: 14px; overflow-wrap: anywhere; }
+.m2-next .m2-next-go { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.m2-act .btn, .m2-next .btn { min-height: 44px; }
+.m2-act summary { padding: 12px 0; cursor: pointer; }
+.m2-act form + form, .m2-act form + details, .m2-act details + details { margin-top: 12px; }
+.m2-steps { list-style: none; margin: 0; padding: 0; }
+.m2-steps li { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid var(--line-2); font-size: 13px; }
+.m2-big { display: grid; grid-template-columns: 1fr; gap: 10px; }
+.m2-late { color: var(--tc-red); font-weight: 700; }
+</style>
+{% endblock %}
 {% macro part_row(item=none, required=false) %}
 <div class="grid cols-2">
   <div class="field"><label><span data-i18n="m.part">Spare part</span>
@@ -9,6 +24,21 @@
     </select></label></div>
   <div class="field"><label><span data-i18n="m.qty">Quantity</span><input name="qty" type="number" min="0.000001" step="any" value="{{ item.qty_requested if item else ('1' if required else '') }}" {{ 'required' if required }}></label></div>
 </div>
+{% endmacro %}
+{% macro yn(v) %}{% if v %}<span data-i18n="mt2a.yes">Yes</span>{% else %}<span data-i18n="mt2a.no">No</span>{% endif %}{% endmacro %}
+{% macro word(v) %}{% set k = {'Pass': 'mt2a.pass', 'Fail': 'mt2a.fail', 'OK': 'mt2a.ok', 'Not OK': 'mt2a.not_ok', 'Yes': 'mt2a.yes', 'No': 'mt2a.no', 'Partial': 'mt2a.partial'}.get(v) %}{% if k %}<span data-i18n="{{ k }}">{{ v }}</span>{% else %}{{ v or '—' }}{% endif %}{% endmacro %}
+{% macro dur(m) %}{% if m is none %}—{% elif m >= 1440 %}{{ m // 1440 }} <span data-i18n="mt2a.d">d</span> {{ (m % 1440) // 60 }} <span data-i18n="mt2a.h">h</span>{% elif m >= 60 %}{{ m // 60 }} <span data-i18n="mt2a.h">h</span> {{ m % 60 }} <span data-i18n="mt2a.min">min</span>{% else %}{{ m }} <span data-i18n="mt2a.min">min</span>{% endif %}{% endmacro %}
+{% macro tech_select(selected='') %}
+  {% if techs %}
+  <div class="field"><label><span data-i18n="m.technician">Technician</span>
+    <select name="technician" required>
+      <option value="" data-i18n="mt2a.choose">— choose —</option>
+      {% for o in techs %}<option value="{{ o.value }}" {{ 'selected' if o.value == selected }}>{{ o.label }} · {{ o.load }}</option>{% endfor %}
+    </select></label>
+    <div class="muted" style="font-size:12px" data-i18n="mt2a.load_hint">The number is how many open jobs the technician has now.</div></div>
+  {% else %}
+  <p class="muted" style="font-size:13px" data-i18n="mt2a.no_techs">No technicians yet: give users the Maintenance Technician role in Admin &gt; Users.</p>
+  {% endif %}
 {% endmacro %}
 {% macro part_lines(items=[]) %}
   {{ part_row(items[0] if items else none, true) }}
@@ -20,7 +50,7 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <div class="eyebrow">{{ t.work_order_no or 'Work order' }}</div>
+    <div class="eyebrow">{% if t.work_order_no %}{{ t.work_order_no }}{% else %}<span data-i18n="mt2a.work_order">Work order</span>{% endif %}</div>
     <h1>{{ t.ticket_no }}<span class="m-h1-sep"> · </span><span class="badge {{ mbadge(t.status) }}" style="font-size:14px;vertical-align:middle">{{ t.status|mhuman }}</span>
       {% if sla_risk and sla_risk >= 60 %}<span class="badge {{ 'b-critical' if sla_risk>=100 else 'b-warning' }}" style="font-size:13px;vertical-align:middle"><svg class="ico" style="width:12px;height:12px"><use href="#i-sparkles"></use></svg> <span data-i18n="m.ai_sla_risk">SLA risk</span> {{ sla_risk }}%</span>{% endif %}</h1>
     <div class="sub">{{ t.machine_code }} · {{ t.department or '—' }} · <span class="badge {{ mbadge(t.priority) }}">{{ t.priority|mhuman }}</span></div>
@@ -53,7 +83,26 @@
   </div>
 </div>
 
-<div class="grid cols-3 m-detail">
+{# What happens next, and WHO must act (in plain words) #}
+<div class="panel m2-next{{ ' is-mine' if life.mine }}" id="m2Next">
+  <div class="panel-pad">
+    <div class="muted" style="font-size:12px;font-weight:700;text-transform:uppercase" data-i18n="mt2a.next_step">Next step</div>
+    <div class="m2-next-text" data-i18n="{{ life.key }}">{{ life.en }}</div>
+    {% if life.who %}<div class="m2-next-who"><span data-i18n="mt2a.who_acts">Who must act</span>:
+      <b>{% for w in life.who %}{{ w.name }}{{ ', ' if not loop.last }}{% endfor %}</b>{% if life.more %} <span class="muted">+{{ life.more }}</span>{% endif %}</div>{% endif %}
+    {% if life.mine %}<div class="mt-2"><span class="badge b-warning" data-i18n="mt2a.your_turn">It is your turn</span></div>{% endif %}
+    {% if t.status == 'cancelled' and cancel_info %}<div class="mt-2" style="overflow-wrap:anywhere"><b data-i18n="m.reason">Reason</b>: {{ cancel_info.comment|ut }}
+      {% if cancel_info.old_value %} · <span data-i18n="mt2a.duplicate_of">Same fault as ticket</span> <b>{{ cancel_info.old_value }}</b>{% endif %}
+      <div class="muted" style="font-size:12px">{{ cancel_info.username }} · {{ cancel_info.created_at|lt }}</div></div>{% endif %}
+    {% if t.status == 'rejected' and t.rejection_reason %}<div class="mt-2" style="overflow-wrap:anywhere"><b data-i18n="m.reason">Reason</b>: {{ t.rejection_reason|ut }}</div>{% endif %}
+    {% if reopen_info and reopen_info.comment %}<div class="mt-2" style="overflow-wrap:anywhere"><span class="badge b-warning" data-i18n="mx.reopened">Reopened</span> {{ reopen_info.comment|ut }}
+      <div class="muted" style="font-size:12px">{{ reopen_info.username }} · {{ reopen_info.created_at|lt }}</div></div>{% endif %}
+    {% if t.machine_id and t.machine_code %}<div class="m2-next-go">
+      <a class="btn btn-ghost" href="{{ url_for('maintenance.machine_screen', key=t.machine_code) }}"><svg class="ico"><use href="#i-qr"></use></svg><span data-i18n="mt2a.open_machine">Open the machine screen</span></a></div>{% endif %}
+  </div>
+</div>
+
+<div class="grid cols-3 m-detail mt-4">
   {# ---- Left: info, diagnosis, requests, comments ---- #}
   <div class="span-2">
     <div class="panel accent m-issue">
@@ -65,17 +114,46 @@
           <div><div class="muted" data-i18n="m.area">Area</div><b>{{ t.area or '—' }}</b></div>
           <div><div class="muted" data-i18n="m.line">Line</div><b>{{ t.line_no or '—' }}</b></div>
           <div><div class="muted" data-i18n="m.issue_category">Category</div><b>{{ t.issue_category|mhuman }}</b></div>
-          <div><div class="muted" data-i18n="m.safety">Safety</div><b>{{ 'Yes' if t.safety_impact else 'No' }}</b></div>
-          <div><div class="muted" data-i18n="m.prod_stopped">Prod. stopped</div><b>{{ 'Yes' if t.production_stopped else 'No' }}</b></div>
+          <div><div class="muted" data-i18n="m.safety">Safety</div><b>{{ yn(t.safety_impact) }}</b></div>
+          <div><div class="muted" data-i18n="m.prod_stopped">Prod. stopped</div><b>{{ yn(t.production_stopped) }}</b></div>
           <div><div class="muted" data-i18n="m.assigned_to">Assigned</div><b>{{ t.assigned_to or '—' }}</b></div>
           <div><div class="muted" data-i18n="m.shift">Shift</div><b>{{ t.shift or '—' }}</b></div>
           <div><div class="muted" data-i18n="m.created">Created</div><b>{{ t.created_at|lt }}</b></div>
+          <div><div class="muted" data-i18n="mt2a.due">Must be fixed by</div><b class="{{ 'm2-late' if life.times.overdue }}">{{ t.resolution_due|lt if t.resolution_due else '—' }}</b>{% if life.times.overdue %} <span class="badge b-critical" data-i18n="mt2a.late">Late</span>{% endif %}</div>
           <div><div class="muted flex gap center" style="gap:5px"><svg class="ico" style="width:12px;height:12px;color:var(--tc-red)"><use href="#i-sparkles"></use></svg><span data-i18n="m.ai_est_repair">AI est. repair</span></div>
-            <b>{% if mttr.minutes %}~{{ mttr.minutes }} min{% else %}—{% endif %}</b></div>
+            <b>{% if mttr.minutes %}~{{ mttr.minutes }} <span data-i18n="mt2a.min">min</span>{% else %}—{% endif %}</b></div>
         </div>
-        {% if t.rejection_reason %}<div class="mt-3"><span class="badge b-critical">Rejected</span> {{ t.rejection_reason|ut }}</div>{% endif %}
+        {% if t.rejection_reason %}<div class="mt-3"><span class="badge b-critical" data-i18n="mx.rejected">Rejected</span> {{ t.rejection_reason|ut }}</div>{% endif %}
         {% if test_failed %}<div class="mt-3" id="mTestFailed" style="overflow-wrap:anywhere"><span class="badge b-warning" data-i18n="m.test_failed_badge">Test failed</span> {{ test_failed.comment|ut }}
           <div class="muted" style="font-size:12px">{{ test_failed.username }} · {{ test_failed.created_at|lt }}</div></div>{% endif %}
+      </div>
+    </div>
+
+    {# Every step with its time, durations, and what the technician / test said #}
+    <div class="panel mt-4">
+      <div class="panel-head"><h3 data-i18n="mt2a.steps_title">Steps and times</h3></div>
+      <div class="panel-pad">
+        <div class="grid cols-3 m-facts">
+          <div><div class="muted" data-i18n="mt2a.elapsed">Time since report</div><b>{{ dur(life.times.elapsed) }}</b></div>
+          <div><div class="muted" data-i18n="mt2a.response">Time until assigned</div><b>{{ dur(life.times.response) }}</b></div>
+          <div><div class="muted" data-i18n="mt2a.repair_time">Repair time</div><b>{{ dur(life.times.repair) }}</b></div>
+          <div><div class="muted" data-i18n="mt2a.downtime">Downtime</div><b>{{ dur(life.times.downtime) }}</b></div>
+          <div><div class="muted" data-i18n="mt2a.labour">Hands-on time</div><b>{{ dur(t.labour_min) if t.labour_min else '—' }}</b></div>
+          {% if see_cost %}<div><div class="muted" data-i18n="mt2a.cost">Cost</div><b>{{ '%.2f'|format(t.cost or 0) }}</b></div>{% endif %}
+          {% if working %}<div><div class="muted" data-i18n="mt2a.working_now">Working now</div><b>{{ working }}</b></div>{% endif %}
+        </div>
+        <ul class="m2-steps mt-3">
+          {% for key, at in life.steps %}<li><span data-i18n="{{ key }}">{{ key.split('.')[-1] }}</span><span class="muted">{{ at|lt }}</span></li>{% endfor %}
+        </ul>
+        {% if t.action_performed or t.final_notes or t.test_result %}
+        <div class="grid cols-2 m-facts mt-3" style="overflow-wrap:anywhere">
+          {% if t.action_performed %}<div><div class="muted" data-i18n="m.action_performed">Action performed</div><b>{{ t.action_performed|ut }}</b></div>{% endif %}
+          {% if t.final_notes %}<div><div class="muted" data-i18n="mt2a.final_notes">Final notes</div><b>{{ t.final_notes|ut }}</b></div>{% endif %}
+          {% if t.machine_running %}<div><div class="muted" data-i18n="m.machine_running">Machine running</div><b>{{ word(t.machine_running) }}</b></div>{% endif %}
+          {% if t.action_performed %}<div><div class="muted" data-i18n="mt2a.old_part_returned">Old part returned</div><b>{{ yn(t.old_part_returned) }}</b></div>{% endif %}
+          {% if t.test_result %}<div><div class="muted" data-i18n="m.test_result">Test result</div><b>{{ word(t.test_result) }}</b>{% if t.safety_check %} · {{ word(t.safety_check) }}{% endif %}</div>{% endif %}
+        </div>
+        {% endif %}
       </div>
     </div>
 
@@ -89,7 +167,7 @@
           <div class="flex between"><b>{{ d.fault_found|ut }}</b><span class="tag">{{ d.root_cause|mhuman }}</span></div>
           <p class="muted" style="font-size:13px;margin:6px 0">{{ d.diagnosis|ut }}</p>
           <div class="m-diag-meta" style="font-size:12px"><b data-i18n="m.required_action">Action</b>: {{ d.required_action|ut }} ·
-            <b data-i18n="m.spare_needed">Spare needed</b>: {{ 'Yes' if d.spare_needed else 'No' }} · {{ d.technician }} · {{ d.created_at|lt }}</div>
+            <b data-i18n="m.spare_needed">Spare needed</b>: {{ yn(d.spare_needed) }} · {{ d.technician }} · {{ d.created_at|lt }}</div>
         </div>
         {% endfor %}
       </div>
@@ -113,6 +191,9 @@
       </div>
     </div>
     {% endif %}
+
+    {# part status for this ticket (lane D's include; nothing when absent) #}
+    {% include "maintenance/_ticket_parts_status.html" ignore missing %}
 
     {# Spare requests + approval timeline #}
     {% for r in reqs %}
@@ -209,10 +290,31 @@
     {# Workflow actions (contextual) #}
     <div class="panel accent m-actions">
       <div class="panel-head"><h3 data-i18n="m.scenario">Workflow actions</h3></div>
-      <div class="panel-pad">
-        {% if t.status in ['submitted','under_review','reopened'] and mcan('maint_manage') %}
+      <div class="panel-pad m2-act">
+        {% set ns = namespace(any=false) %}
+        {% set early = t.status in ['draft','submitted','under_review','reopened'] %}
+        {% set mgr = mcan('maint_manage') %}
+        {% set tec = mcan('maint_technician') %}
+
+        {# technician: take the job / start / pause (the same timer as the machine screen).
+           A manager on a new ticket gets the assign form first (he can pick himself there). #}
+        {% if can_take and not (early and mgr) %}{% set ns.any = true %}
+          <form method="post" action="{{ url_for('maintenance.ticket_take', tid=t.id) }}">
+            <button class="btn btn-ghost btn-block"><svg class="ico"><use href="#i-check"></use></svg><span data-i18n="mt2a.take">Take this job (assign to me)</span></button></form>
+        {% endif %}
+        {% if can_start and not (early and mgr) %}{% set ns.any = true %}
+          <form method="post" action="{{ url_for('maintenance.ticket_work', tid=t.id) }}">
+            <input type="hidden" name="action" value="start">
+            <button class="btn btn-primary btn-block"><span data-i18n="mt2a.start">Start work</span></button></form>
+        {% elif can_pause %}{% set ns.any = true %}
+          <form method="post" action="{{ url_for('maintenance.ticket_work', tid=t.id) }}">
+            <input type="hidden" name="action" value="pause">
+            <button class="btn btn-ghost btn-block"><span data-i18n="mt2a.pause">Pause (I stop working for now)</span></button></form>
+        {% endif %}
+
+        {% if early and mgr %}{% set ns.any = true %}
           {% if tech_rec %}
-          <div class="ai-suggest">
+          <div class="ai-suggest mt-3">
             <div class="flex gap center" style="margin-bottom:4px">
               <svg class="ico" style="width:15px;height:15px;color:var(--tc-red)"><use href="#i-sparkles"></use></svg>
               <b style="font-size:12px" data-i18n="m.ai_recommends_tech">AI recommends</b>
@@ -220,26 +322,25 @@
             <div style="font-size:12.5px"><b>{{ tech_rec[0].name }}</b>
               <span class="muted">· <span data-i18n="m.ai_load">load</span> {{ tech_rec[0].open_load }} · <span data-i18n="m.ai_skill">skill</span> {{ tech_rec[0].skill }}</span></div>
           </div>
-          <form method="post" action="{{ url_for('maintenance.ticket_assign', tid=t.id) }}">
-            <div class="field"><label data-i18n="m.technician">Technician</label>
-              <input name="technician" value="{{ tech_rec[0].name }}" list="techList" required>
-              <datalist id="techList">{% for tr in tech_rec %}<option value="{{ tr.name }}">{% endfor %}</datalist></div>
-          {% else %}
-          <form method="post" action="{{ url_for('maintenance.ticket_assign', tid=t.id) }}">
-            <div class="field"><label data-i18n="m.technician">Technician</label><input name="technician" value="Technician A" required></div>
           {% endif %}
+          <form method="post" action="{{ url_for('maintenance.ticket_assign', tid=t.id) }}" class="mt-3">
+            {{ tech_select(t.assigned_to or '') }}
             <div class="field"><label data-i18n="m.priority">Priority</label>
               <select name="priority">{% for p in C.PRIORITIES %}<option value="{{ p }}" data-i18n="mx.{{ p }}" {{ 'selected' if p==t.priority }}>{{ p|mtext }}</option>{% endfor %}</select></div>
-            <button class="btn btn-primary btn-block"><svg class="ico"><use href="#i-check"></use></svg><span data-i18n="m.assign">Assign</span></button>
+            {% if techs %}<button class="btn btn-primary btn-block"><svg class="ico"><use href="#i-check"></use></svg><span data-i18n="m.assign">Assign</span></button>{% endif %}
           </form>
-          <details class="mt-3"><summary class="muted" style="cursor:pointer;font-size:12.5px" data-i18n="m.reject">Reject</summary>
+          {% if t.status in ['submitted','under_review','reopened'] %}
+          <details class="mt-3"><summary class="muted" style="cursor:pointer;font-size:13px" data-i18n="m.reject">Reject</summary>
             <form method="post" action="{{ url_for('maintenance.ticket_reject', tid=t.id) }}" class="mt-2">
               <div class="field"><input name="reason" data-i18n-ph="m.reject_reason" placeholder="Reason (required)" required></div>
-              <button class="btn btn-ghost btn-block btn-sm" data-i18n="m.reject">Reject</button></form></details>
+              <p class="muted" style="font-size:12px" data-i18n="mt2a.reject_hint">The person who reported it sees this reason. Use Cancel instead for a mistake or a duplicate.</p>
+              <button class="btn btn-ghost btn-block" data-i18n="m.reject">Reject</button></form></details>
+          {% endif %}
 
-        {% elif t.status in ['assigned','diagnosis'] and mcan('maint_technician') %}
+        {% elif t.status in ['assigned','diagnosis','reopened'] and tec %}{% set ns.any = true %}
+          {% if not tech_mine and t.assigned_to %}<p class="muted" style="font-size:12.5px"><span data-i18n="mt2a.not_yours">This job is assigned to</span> <b>{{ t.assigned_to }}</b>.</p>{% endif %}
           {% if rc_suggest and rc_suggest.causes %}
-          <div class="ai-suggest">
+          <div class="ai-suggest mt-3">
             <div class="flex gap center" style="margin-bottom:4px">
               <svg class="ico" style="width:15px;height:15px;color:var(--tc-red)"><use href="#i-sparkles"></use></svg>
               <b style="font-size:12px" data-i18n="m.ai_suggests">AI suggests</b>
@@ -253,17 +354,18 @@
             </div>
           </div>
           {% endif %}
-          <form method="post" action="{{ url_for('maintenance.ticket_diagnosis', tid=t.id) }}">
+          <form method="post" action="{{ url_for('maintenance.ticket_diagnosis', tid=t.id) }}" class="mt-3">
             <div class="field"><label data-i18n="m.fault">Fault found</label><input name="fault_found" required></div>
             <div class="field"><label data-i18n="m.root_cause">Root cause</label>
               <select name="root_cause">{% for rc in C.ROOT_CAUSES %}<option value="{{ rc }}" data-i18n="mx.{{ rc }}">{{ rc|mtext }}</option>{% endfor %}</select></div>
             <div class="field"><label data-i18n="m.diagnosis">Diagnosis</label><input name="diagnosis"></div>
             <div class="field"><label data-i18n="m.required_action">Required action</label><input name="required_action"></div>
-            <label class="m-check" style="display:flex;gap:8px;align-items:center;margin-bottom:12px;font-size:13px"><input type="checkbox" name="spare_needed" style="width:auto;height:auto"> <span data-i18n="m.spare_needed">Spare parts needed</span></label>
+            <label class="m-check" style="display:flex;gap:8px;align-items:center;margin-bottom:12px;font-size:13px;min-height:44px"><input type="checkbox" name="spare_needed" style="width:auto;height:auto"> <span data-i18n="m.spare_needed">Spare parts needed</span></label>
             <button class="btn btn-primary btn-block"><span data-i18n="m.add_diagnosis">Add diagnosis</span></button>
           </form>
 
-        {% elif t.status=='spare_required' and mcan('maint_technician') %}
+        {% elif t.status=='spare_required' and tec %}{% set ns.any = true %}
+          <p class="muted" style="font-size:12.5px" data-i18n="mt2a.no_parts_hint">Found the part, or it is not needed? Press Start work to repair without asking for parts.</p>
           <form method="post" action="{{ url_for('maintenance.ticket_request_parts', tid=t.id) }}">
             {{ part_lines() }}
             <div>
@@ -274,14 +376,15 @@
             <button class="btn btn-primary btn-block"><svg class="ico"><use href="#i-cart"></use></svg><span data-i18n="m.request_parts">Request spare parts</span></button>
           </form>
 
-        {% elif t.status=='repair' and mcan('maint_technician') %}
+        {% elif t.status=='repair' and tec %}{% set ns.any = true %}
+          {% if not tech_mine and t.assigned_to %}<p class="muted" style="font-size:12.5px"><span data-i18n="mt2a.not_yours">This job is assigned to</span> <b>{{ t.assigned_to }}</b>.</p>{% endif %}
           <form method="post" enctype="multipart/form-data" action="{{ url_for('maintenance.ticket_repair', tid=t.id) }}">
             <div class="field"><label data-i18n="m.action_performed">Action performed</label><input name="action_performed" required></div>
             <div class="field"><label data-i18n="m.labour_hours">Labour hours (optional)</label><input type="number" name="labour_hours" step="0.25" min="0"></div>
             <div class="field"><label data-i18n="m.machine_running">Machine running</label>
-              <select name="machine_running"><option>Yes</option><option>Partial</option><option>No</option></select></div>
-            <label class="m-check" style="display:flex;gap:8px;align-items:center;margin-bottom:12px;font-size:13px"><input type="checkbox" name="old_part_returned" style="width:auto;height:auto"> Old part returned</label>
-            <div class="field"><label>Final notes</label><input name="final_notes"></div>
+              <select name="machine_running"><option value="Yes" data-i18n="mt2a.yes">Yes</option><option value="Partial" data-i18n="mt2a.partial">Partial</option><option value="No" data-i18n="mt2a.no">No</option></select></div>
+            <label class="m-check" style="display:flex;gap:8px;align-items:center;margin-bottom:12px;font-size:13px;min-height:44px"><input type="checkbox" name="old_part_returned" style="width:auto;height:auto"> <span data-i18n="mt2a.old_part_returned">Old part returned</span></label>
+            <div class="field"><label data-i18n="mt2a.final_notes">Final notes</label><input name="final_notes"></div>
             <div class="field"><label data-i18n="m.proof_photo">Repair photo</label>
               <input type="file" name="photos" accept="image/*" capture="environment" multiple style="height:auto;padding:9px;border:1px dashed var(--line);border-radius:var(--r-md);background:var(--panel);width:100%"></div>
             <button class="btn btn-primary btn-block"><span data-i18n="m.complete_repair">Complete repair</span></button>
@@ -295,32 +398,70 @@
             </form>
           </details>
 
-        {% elif t.status=='testing' and can_test %}
+        {% elif t.status=='testing' and can_test %}{% set ns.any = true %}
+          {% if is_requester and not (tec or mgr) %}
+          {# the person who reported it: two big buttons, like the machine screen #}
+          <p style="font-size:14px;font-weight:600" data-i18n="mt2a.try_machine">Try the machine. Does it work now?</p>
+          <div class="m2-big">
+            <form method="post" action="{{ url_for('maintenance.ticket_test', tid=t.id) }}">
+              <input type="hidden" name="test_result" value="Pass"><input type="hidden" name="safety_check" value="OK"><input type="hidden" name="machine_running" value="Yes">
+              <button class="btn btn-primary btn-block" data-i18n="mt2a.works">It works fine</button></form>
+            <form method="post" action="{{ url_for('maintenance.ticket_test', tid=t.id) }}">
+              <input type="hidden" name="test_result" value="Fail"><input type="hidden" name="machine_running" value="No">
+              <div class="field"><label><span data-i18n="mt2a.still_problem_why">What is still wrong?</span><input name="test_reason" required></label></div>
+              <button class="btn btn-ghost btn-block" data-i18n="mt2a.still_problem">Still has a problem - send back</button></form>
+          </div>
+          {% else %}
           <form method="post" action="{{ url_for('maintenance.ticket_test', tid=t.id) }}">
             <div class="field"><label data-i18n="m.test_result">Test result</label>
-              <select name="test_result"><option>Pass</option><option>Fail</option></select></div>
-            <div class="field"><label data-i18n="m.safety">Safety check</label>
-              <select name="safety_check"><option>OK</option><option>Not OK</option></select></div>
+              <select name="test_result"><option value="Pass" data-i18n="mt2a.pass">Pass</option><option value="Fail" data-i18n="mt2a.fail">Fail</option></select></div>
+            <div class="field"><label data-i18n="mt2a.safety_check">Safety check</label>
+              <select name="safety_check"><option value="OK" data-i18n="mt2a.ok">OK</option><option value="Not OK" data-i18n="mt2a.not_ok">Not OK</option></select></div>
             <div class="field"><label data-i18n="m.machine_running">Machine running</label>
-              <select name="machine_running"><option>Yes</option><option>No</option></select></div>
+              <select name="machine_running"><option value="Yes" data-i18n="mt2a.yes">Yes</option><option value="No" data-i18n="mt2a.no">No</option></select></div>
             <div class="field"><label><span data-i18n="m.test_reason">Reason (required if the test fails)</span><input name="test_reason"></label></div>
             <button class="btn btn-primary btn-block"><span data-i18n="m.record_test">Record test</span></button>
+            {% if mgr %}<button class="btn btn-ghost btn-block mt-2" name="close" value="1"><svg class="ico"><use href="#i-check"></use></svg><span data-i18n="mt2a.pass_close">Passed - record and close the ticket</span></button>{% endif %}
           </form>
+          {% endif %}
 
-        {% elif t.status=='resolved' and mcan('maint_manage') %}
+        {% elif t.status=='resolved' and mgr %}{% set ns.any = true %}
           <form method="post" action="{{ url_for('maintenance.ticket_close', tid=t.id) }}">
-            <p class="muted" style="font-size:12.5px">Repair tested &amp; resolved. Confirm closure.</p>
+            <p class="muted" style="font-size:12.5px" data-i18n="mt2a.close_hint">Repaired and tested. Check the steps on this page, then close the ticket.</p>
             <button class="btn btn-primary btn-block"><svg class="ico"><use href="#i-check"></use></svg><span data-i18n="m.close">Close ticket</span></button>
           </form>
 
-        {% elif t.status in ['parts_issued'] %}
-          <p class="muted" style="font-size:13px">Parts issued — technician to confirm receiving (see request above).</p>
+        {% elif t.status == 'parts_issued' %}
+          <p class="muted" style="font-size:13px" data-i18n="mt2a.wait_receive">The store gave out the parts. The technician must confirm he received them (button on the parts request on this page).</p>
         {% elif t.status in ['waiting_approval','approved_issue','waiting_stock'] %}
-          <p class="muted" style="font-size:13px">Awaiting approval / storekeeper issue. See Approvals &amp; Requests.</p>
-        {% elif t.status=='closed' and mcan('maint_manage') %}
-          <form method="post" action="{{ url_for('maintenance.ticket_reopen', tid=t.id) }}">
-            <button class="btn btn-ghost btn-block btn-sm"><span data-i18n="m.reopen">Reopen</span></button></form>
-        {% else %}
+          <p class="muted" style="font-size:13px" data-i18n="mt2a.wait_parts">Waiting for the spare part: approval, the store, or buying it.</p>
+        {% endif %}
+
+        {# hand the job to another technician, in any open status #}
+        {% if can_reassign and not early %}{% set ns.any = true %}
+          <details class="mt-3"><summary style="cursor:pointer;font-weight:600" data-i18n="mt2a.reassign">Give to another technician</summary>
+            <form method="post" action="{{ url_for('maintenance.ticket_assign', tid=t.id) }}" class="mt-2">
+              {{ tech_select(t.assigned_to or '') }}
+              {% if techs %}<button class="btn btn-ghost btn-block" data-i18n="mt2a.reassign_btn">Hand over</button>{% endif %}
+            </form></details>
+        {% endif %}
+
+        {% if can_reopen %}{% set ns.any = true %}
+          <details class="mt-3"><summary style="cursor:pointer;font-weight:600" data-i18n="mt2a.reopen_q">It broke again? Reopen</summary>
+            <form method="post" action="{{ url_for('maintenance.ticket_reopen', tid=t.id) }}" class="mt-2">
+              <div class="field"><label><span data-i18n="mt2a.reopen_why">What happened? (required)</span><input name="reason" required maxlength="500"></label></div>
+              <button class="btn btn-ghost btn-block"><span data-i18n="m.reopen">Reopen</span></button></form></details>
+        {% endif %}
+
+        {% if can_cancel %}{% set ns.any = true %}
+          <details class="mt-3"><summary class="muted" style="cursor:pointer" {% if is_requester and not mgr %}data-i18n="mt2a.cancel_mine">Cancel my report{% else %}data-i18n="mt2a.cancel_q">Cancel ticket (mistake or duplicate){% endif %}</summary>
+            <form method="post" action="{{ url_for('maintenance.ticket_cancel', tid=t.id) }}" class="mt-2">
+              <div class="field"><label><span data-i18n="mt2a.cancel_why">Why? (required)</span><input name="reason" required maxlength="500"></label></div>
+              <div class="field"><label><span data-i18n="mt2a.duplicate_of_opt">Same fault as ticket no. (optional)</span><input name="duplicate_of" maxlength="40" placeholder="MNT-..."></label></div>
+              <button class="btn btn-ghost btn-block" data-i18n="mt2a.cancel_btn">Cancel the ticket</button></form></details>
+        {% endif %}
+
+        {% if not ns.any %}
           <p class="muted" style="font-size:13px" data-i18n="m.view_only">No action available for your role at this stage.</p>
         {% endif %}
       </div>

@@ -235,8 +235,12 @@ def run():
         os.environ.pop("TC_CRON_TOKEN")
         S._sweeps = real
         ok("the real pass includes the digest and the overdue sweeps",
-           [n for n, _ in S._sweeps()] == ["escalations", "aging_alerts", "quote_wait",
-                                          "overdue_deliveries", "weekly_digest", "market_checks",
+           [n for n, _ in S._sweeps()] == ["escalations",
+                                          "mnt_parts_pm",        # maintenance lane D: PM + stalled parts
+                                          "aging_alerts", "quote_wait",
+                                          "overdue_deliveries", "weekly_digest",
+                                          "monthly_report",     # monthly report email (1st, 08:00 Cairo)
+                                          "market_checks",
                                           "hrm_lifecycle",      # HR lane A
                                           "hrm_time_daily_build",   # lane B
                                           "hrm_day90",           # HR lane D: day-90 reminder
@@ -245,6 +249,7 @@ def run():
                                           "hrm_g_sweep",         # HR lane G
                                           "hrm_engage",          # HR lane H
                                           "hrm_adm_settings_due", "hrm_trv_passports",   # HR lane I
+                                          "maintenance_alerts",
                                           "integrated_notifications"])   # system alerts -> bell without a browser
 
         # ---------------- schedule boundary ----------------

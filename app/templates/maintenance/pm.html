@@ -1,6 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Preventive Maintenance{% endblock %}
-{% block head %}{% include "maintenance/_mobile.html" %}{% endblock %}
+{% block head %}{% include "maintenance/_mobile.html" %}
+<style>
+.mt2d-pm .btn { min-height: 44px; }
+.mt2d-pmdone summary { min-height: 44px; display: inline-flex; align-items: center; cursor: pointer; }
+.mt2d-pmdone .field textarea { width: 100%; min-height: 70px; }
+.mt2d-pmrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line-2); }
+.mt2d-pmrow > span { flex: 1 1 160px; min-width: 0; }
+.mt2d-pmrow select { min-height: 44px; flex: 0 1 140px; }
+</style>{% endblock %}
 {% block content %}
 <div class="page-head"><div><div class="eyebrow" data-i18n="nav.maintenance">Maintenance</div>
   <h1 data-i18n="nav.maint_pm">Preventive Maintenance</h1></div>
@@ -32,10 +40,10 @@
     <div class="panel-head"><h3>{{ p.title }}</h3>
       <span class="badge {{ mbadge(p.pm_status) }}">{{ p.pm_status|mhuman }}</span></div>
     <div class="panel-pad">
-      <div class="muted m-pm-meta" style="font-size:12.5px">{{ p.mcode }} · {{ p.mname }} · next due {{ p.next_due }}</div>
+      <div class="muted m-pm-meta" style="font-size:12.5px">{{ p.mcode }} · {{ p.mname }} · <span data-i18n="m.next_due">Next due</span> {{ p.next_due }}</div>
       <div class="mt-3"><b style="font-size:12.5px" data-i18n="m.checklist">Checklist</b>
         {% for ci in checklists[p.id] %}<div class="mhealth"><svg class="ico" style="width:15px;height:15px;color:var(--muted)"><use href="#i-check"></use></svg>
-          <span class="m-pm-item" style="font-size:12.5px">{{ ci.item }}{% if ci.photo_required %} <span class="tag">photo</span>{% endif %}</span></div>{% endfor %}</div>
+          <span class="m-pm-item" style="font-size:12.5px">{{ ci.item }}{% if ci.photo_required %} <span class="tag" data-i18n="mt2d.photo">photo</span>{% endif %}</span></div>{% endfor %}</div>
       {% if mcan('maint_manage') or mcan('maint_admin') %}
       <form method="post" action="{{ url_for('maintenance.pm_checklist_add', pid=p.id) }}" class="mt-3 flex gap wrap center m-pm-add">
         <div class="field"><label data-i18n="m.checklist_item">Checklist item</label><input name="item" required></div>
@@ -45,7 +53,7 @@
       {% endif %}
       {% if mcan('maint_manage') %}
       <form method="post" action="{{ url_for('maintenance.pm_generate', pid=p.id) }}" class="mt-3">
-        <button class="btn btn-primary btn-sm"><svg class="ico"><use href="#i-refresh"></use></svg>Generate work order</button></form>
+        <button class="btn btn-primary btn-sm"><svg class="ico"><use href="#i-refresh"></use></svg><span data-i18n="mt2d.pm_generate">Generate work order</span></button></form>
       {% endif %}
     </div>
   </div>
@@ -54,13 +62,29 @@
 
 {% if total_plans > shown_plans %}<div class="muted"><span data-i18n="sf.showing">Showing</span> {{ shown_plans }} / {{ total_plans }}</div>{% endif %}
 
-<div class="panel mt-6"><div class="panel-head"><h3>PM work orders</h3></div>
-  <div class="tbl-wrap"><table class="tbl"><thead><tr><th>#</th><th data-i18n="m.machine">Machine</th>
+<div class="panel mt-6 mt2d-pm"><div class="panel-head"><h3 data-i18n="mt2d.pm_work_orders">PM work orders</h3></div>
+  <div class="tbl-wrap" style="overflow-x:auto"><table class="tbl"><thead><tr><th>#</th><th data-i18n="m.machine">Machine</th>
     <th data-i18n="m.next_due">Scheduled</th><th data-i18n="m.status">Status</th><th data-i18n="m.assigned_to">Assigned</th><th data-i18n="m.actions">Actions</th></tr></thead>
     <tbody>{% for w in wos %}<tr><td>{{ w.pm_no }}</td><td>{{ w.mcode }}</td><td>{{ w.scheduled_date }}</td>
       <td><span class="badge {{ mbadge(w.status) }}">{{ w.status|mhuman }}</span></td><td>{{ w.assigned_to }}</td>
-      <td>{% if w.status!='completed' and mcan('maint_technician') %}<form method="post" action="{{ url_for('maintenance.pm_complete', wid=w.id) }}" style="display:inline">
-        <button class="btn btn-ghost btn-sm">Complete</button></form>{% else %}—{% endif %}</td></tr>
+      <td>{% if w.status!='completed' and mcan('maint_technician') %}
+        <details class="mt2d-pmdone"><summary class="btn btn-ghost btn-sm" data-i18n="mt2d.pm_complete">Complete</summary>
+        <form method="post" enctype="multipart/form-data" action="{{ url_for('maintenance.pm_complete', wid=w.id) }}" class="mt-2" style="min-width:min(320px,80vw)">
+          {% for ci in wo_checks.get(w.plan_id, []) %}
+          <div class="mt2d-pmrow"><span>{{ ci.item }}</span>
+            <select name="res_{{ ci.id }}" aria-label="{{ ci.item }}">
+              <option value="pass" data-i18n="mt2d.res_pass">OK</option>
+              <option value="fail" data-i18n="mt2d.res_fail">Not OK</option>
+              <option value="na" data-i18n="mt2d.res_na">Not done</option>
+            </select></div>
+          {% endfor %}
+          <div class="field mt-2"><label for="pn{{ w.id }}" data-i18n="mt2d.pm_notes">What did you do? (required)</label>
+            <textarea id="pn{{ w.id }}" name="notes" required></textarea></div>
+          <div class="field"><label for="pp{{ w.id }}" data-i18n="mt2d.pm_photo">Photo (optional)</label>
+            <input id="pp{{ w.id }}" type="file" name="photos" accept="image/*" capture="environment" multiple style="height:auto;padding:9px;width:100%"></div>
+          <button class="btn btn-primary btn-block" data-i18n="mt2d.pm_complete_save">Save — work order done</button>
+        </form></details>
+      {% else %}—{% endif %}</td></tr>
     {% else %}<tr><td colspan="6"><div class="empty muted" data-i18n="m.no_records">No work orders</div></td></tr>{% endfor %}</tbody></table></div></div>
 {% if total_wos > wos|length %}<div class="muted"><span data-i18n="sf.showing">Showing</span> {{ wos|length }} / {{ total_wos }}</div>{% endif %}
 {% endblock %}

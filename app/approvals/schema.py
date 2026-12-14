@@ -452,6 +452,21 @@ _PR_MIGRATIONS = [
     # the rung it went back to and the lines it is for, with their figures at
     # that moment. NULL = none.
     ("sendback_scope", "ALTER TABLE pr_requests ADD COLUMN sendback_scope TEXT"),
+    # Monthly department budgets (owner 2026-12-14). budget_month: the Cairo
+    # month (YYYY-MM) a request is charged to, set when it passes the monthly
+    # gate, when the CFO stage approves an exception, or when it comes back from
+    # a deferral. NULL = charged by its request date. budget_exc: 'review' |
+    # 'approved' | 'deferred' (the CFO stage's exception), with who / when / note.
+    ("budget_month", "ALTER TABLE pr_requests ADD COLUMN budget_month TEXT"),
+    ("budget_exc", "ALTER TABLE pr_requests ADD COLUMN budget_exc TEXT"),
+    ("budget_exc_by", "ALTER TABLE pr_requests ADD COLUMN budget_exc_by TEXT"),
+    ("budget_exc_at", "ALTER TABLE pr_requests ADD COLUMN budget_exc_at TEXT"),
+    ("budget_exc_note", "ALTER TABLE pr_requests ADD COLUMN budget_exc_note TEXT"),
+    ("deferred_to", "ALTER TABLE pr_requests ADD COLUMN deferred_to TEXT"),
+    ("defer_count", "ALTER TABLE pr_requests ADD COLUMN defer_count INTEGER DEFAULT 0"),
+    # who last changed a budget row (the monthly grid / Excel upload)
+    ("updated_by", "ALTER TABLE proc_budgets ADD COLUMN updated_by TEXT"),
+    ("updated_at", "ALTER TABLE proc_budgets ADD COLUMN updated_at TEXT"),
 ]
 
 # Verifiable signature events: one immutable row per approve/reject signature.
@@ -1274,6 +1289,8 @@ def create_and_seed(conn):
     _market_check.ensure_schema(conn)          # background market-price checks
     from app.approvals import fastsign as _fastsign
     _fastsign.ensure_schema(conn)              # who opened a rung before signing it
+    from app.approvals import monthly_report as _monthly_report
+    _monthly_report.ensure_schema(conn)        # department managers of the monthly report
     # The DOAM authority roles used to be seeded into custom_roles here. They
     # are now registered in code (constants.PROC_ROLE_PERMS -> security's RBAC
     # merge), which is the registry can_act() reads: a role that exists only as
