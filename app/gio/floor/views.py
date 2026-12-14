@@ -266,7 +266,6 @@ def floor_tv_display(token):
 
 @bp.route("/floor/tv/<token>/data.json")
 def floor_tv_display_data(token):
-    sweep_throttled()   # throttled globally (2 min); a running TV keeps alerts flowing
     conn = get_db()
     try:
         ok, why = _tv_allowed(conn)
@@ -275,6 +274,9 @@ def floor_tv_display_data(token):
         d = svc.display_by_token(conn, token)
         if not d:
             return _bad("gio.floor.tv.unknown", 404)
+        # only a real, allowed TV drives the sweep (throttled globally to 2 min); a
+        # stranger guessing tokens must not make the server run every lane's alert checks
+        sweep_throttled()
         screen = core.clean(request.args.get("screen"), 20)
         if screen not in d["playlist"]["screens"]:
             return _bad()

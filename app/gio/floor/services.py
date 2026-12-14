@@ -115,7 +115,7 @@ def _decorate(r, lmap, names, sla, now, open_st):
     d["response_min"] = _mins(d["created_at"], d["responded_at"]) if stamps else None
     d["waiting_min"] = _mins(d["created_at"], now) if (d["is_open"] and not stamps) else None
     rm = _mins(d["repair_started_at"], d["repair_done_at"])
-    d["repair_min"] = rm if rm else (int(d["total_downtime_min"] or 0) or None if d["repair_done_at"]
+    d["repair_min"] = rm if rm is not None else (int(d["total_downtime_min"] or 0) or None if d["repair_done_at"]
                                      or d["status"] == "closed" else None)
     if d["is_open"]:
         d["down_min"] = (_mins(d["created_at"], now) or 0) if d["production_stopped"] else 0

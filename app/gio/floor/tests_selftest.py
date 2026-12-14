@@ -113,6 +113,13 @@ def main():
         check("top machines include TZM-01", any(m["code"] == "TZM-01" for m in k["top"]))
         check("trend has 30 daily buckets", len(k["trend"]["labels"]) == 30 and len(k["trend"]["breakdowns"]) == 30)
 
+        quick = svc._decorate({"id": 1, "ticket_no": "X", "status": "closed", "priority": "low", "production_stopped": 1,
+                               "created_at": ago(90), "assigned_to": None, "diag_started_at": None,
+                               "repair_started_at": ago(60), "repair_done_at": ago(60), "closed_at": ago(50),
+                               "total_downtime_min": 90, "t_line": None, "t_dept": None, "machine_id": None,
+                               "machine_code": "Q", "m_code": None, "m_name": None, "m_type": None, "m_dept": None,
+                               "m_line": None, "m_status": None}, {}, {}, 15, svc._utcnow(), ())
+        check("a repair done within the minute is MTTR 0, not the whole downtime", quick["repair_min"] == 0, quick["repair_min"])
         down, sla = svc.down_now(conn, lz)
         a = next((x for x in down if x["ticket_id"] == ta), None)
         check("down_now shows ticket A waiting, over SLA", a and a["state"] == "waiting" and a["over_sla"]
@@ -394,7 +401,9 @@ def main():
     r = anon.get("/gio/floor/tv/%s" % token)
     check("TV token anonymous + public off -> polite 403 with sign-in", r.status_code == 403
           and b"/auth/login" in r.data or (r.status_code == 403 and b"login" in r.data), r.status_code)
+    gio_routes._SWEEP_AT[0] = 0
     r = anon.get("/gio/floor/tv/%s/data.json?screen=line" % token)
+    check("refused TV poll does not run the hub sweep", gio_routes._SWEEP_AT[0] == 0)
     check("TV data anonymous + public off -> 403 json", r.status_code == 403 and
           r.get_json()["error_key"] == "gio.floor.tv.private")
     with app.app_context():
