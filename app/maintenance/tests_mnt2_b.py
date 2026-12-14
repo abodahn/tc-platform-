@@ -257,6 +257,26 @@ with app.app_context():
     ck("url_for control args from the query string are not echoed into links",
        "javascript:" not in h and "#x" not in h and "_scheme" not in h)
     x("UPDATE mnt_tickets SET is_active=0 WHERE line_no='LBP'")
+    # queue chips carry the other filters, replace the status; status=open = 'All open'
+    _, h = page(cm, "/maintenance/tickets?q=needle&line=LB2&tech=Tech+One&priority=high&closed=1&status=closed&view=list&page=2")
+    nav = h.split('data-i18n-title="mt2b.queues"')[1].split("</nav>")[0]
+    mine = [a for a in re.findall(r'href="([^"]*)"', nav) if "f=mine" in a]
+    ck("chip link keeps q / line / tech / priority / closed / view",
+       mine and all(k in mine[0] for k in ("q=needle", "line=LB2", "tech=Tech", "priority=high", "closed=1", "view=list")), mine)
+    ck("chip link drops status and page", mine and "status=" not in mine[0] and "page=" not in mine[0], mine)
+    ck("a non-open status highlights no chip", "aria-current" not in nav)
+    for url in ("/maintenance/tickets?status=open", "/maintenance/tickets"):
+        nav = page(cm, url)[1].split('data-i18n-title="mt2b.queues"')[1].split("</nav>")[0]
+        cur = re.search(r'aria-current="page"\s+href="[^"]*"><span data-i18n="([^"]+)"', nav)
+        ck("%s highlights the All open chip" % url, cur and cur.group(1) == "mt2b.all_open", nav[:300])
+    nav = page(ct, "/maintenance/tickets?f=mine&status=open")[1].split('data-i18n-title="mt2b.queues"')[1].split("</nav>")[0]
+    cur = re.search(r'aria-current="page"\s+href="[^"]*"><span data-i18n="([^"]+)"', nav)
+    ck("f=mine&status=open highlights Mine", cur and cur.group(1) == "mt2b.f_mine")
+    form = h.split("m-filters-form")[1].split("</form>")[0]
+    ck("no hard-coded English aria-label in the filter bar / queue / pager navs",
+       'aria-label="' not in form and 'aria-label="Queues"' not in h and 'aria-label="Pages"' not in h)
+    ck("filter controls named via translated title",
+       all('data-i18n-title="%s"' % k in form for k in ("mt2b.search", "m.status", "m.priority", "mt2b.technician", "mt2b.line")))
 
     # ------------------------------------------------------------------ (3)
     print("\n(3) dashboard")

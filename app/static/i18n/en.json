@@ -12638,5 +12638,7 @@
   "mt2b.waiting_others_sub": "The machine is being tried, or the manager has to close the ticket. Nothing to do for you.",
   "mt2b.working_on": "Working on now",
   "mt2b.workload": "Technicians now",
-  "mt2b.your_turn": "Your turn"
+  "mt2b.your_turn": "Your turn",
+  "mt2b.pages": "Pages",
+  "mt2b.queues": "Queues"
 }

@@ -12638,5 +12638,7 @@
   "mt2b.waiting_others_sub": "Makine deneniyor ya da yönetici talebi kapatacak. Sizin yapacağınız bir şey yok.",
   "mt2b.working_on": "Şu an üzerinde çalıştığı",
   "mt2b.workload": "Teknisyenler şu an",
-  "mt2b.your_turn": "Sıra sizde"
+  "mt2b.your_turn": "Sıra sizde",
+  "mt2b.pages": "Sayfalar",
+  "mt2b.queues": "Kuyruklar"
 }

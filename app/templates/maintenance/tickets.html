@@ -19,22 +19,22 @@
   {% if view %}<input type="hidden" name="view" value="{{ view }}">{% endif %}
   <div class="panel-pad flex gap wrap center m-filters">
     <input type="search" name="q" value="{{ keep.q or '' }}" placeholder="Ticket, machine or problem" data-i18n-ph="mt2b.search_ph"
-           aria-label="Search" style="{{ sel }};flex:2 1 200px;min-width:0">
-    <select name="status" onchange="this.form.submit()" style="{{ sel }}" aria-label="Status">
+           title="Search" data-i18n-title="mt2b.search" style="{{ sel }};flex:2 1 200px;min-width:0">
+    <select name="status" onchange="this.form.submit()" style="{{ sel }}" title="Status" data-i18n-title="m.status">
       <option value="" data-i18n="mt2b.all_open">All open</option>
       <option value="parts" data-i18n="mt2b.f_parts" {{ 'selected' if status=='parts' }}>Waiting parts</option>
       {% for s in C.TICKET_STATUSES if s != 'draft' %}<option value="{{ s }}" data-i18n="mx.{{ s }}" {{ 'selected' if status==s }}>{{ s|mtext }}</option>{% endfor %}
     </select>
-    <select name="priority" onchange="this.form.submit()" style="{{ sel }}" aria-label="Priority">
+    <select name="priority" onchange="this.form.submit()" style="{{ sel }}" title="Priority" data-i18n-title="m.priority">
       <option value="" data-i18n="m.all_priorities">All priorities</option>
       {% for p in C.PRIORITIES %}<option value="{{ p }}" data-i18n="mx.{{ p }}" {{ 'selected' if priority==p }}>{{ p|mtext }}</option>{% endfor %}
     </select>
-    <select name="tech" onchange="this.form.submit()" style="{{ sel }}" aria-label="Technician">
+    <select name="tech" onchange="this.form.submit()" style="{{ sel }}" title="Technician" data-i18n-title="mt2b.technician">
       <option value="" data-i18n="mt2b.all_techs">All technicians</option>
       {% for tc in techs %}<option value="{{ tc.name }}" {{ 'selected' if keep.tech==tc.name }}>{{ tc.name }}</option>{% endfor %}
     </select>
     {% if lines %}
-    <select name="line" onchange="this.form.submit()" style="{{ sel }}" aria-label="Line">
+    <select name="line" onchange="this.form.submit()" style="{{ sel }}" title="Line" data-i18n-title="mt2b.line">
       <option value="" data-i18n="mt2b.all_lines">All lines</option>
       {% for ln in lines %}<option value="{{ ln }}" {{ 'selected' if keep.line==ln }}>{{ ln }}</option>{% endfor %}
     </select>
@@ -53,11 +53,13 @@
                 ('none', 'mt2b.f_none', 'Unassigned'), ('reported', 'mt2b.f_reported', 'Reported by me'),
                 ('close', 'mt2b.f_close', 'Waiting to close'), ('parts', 'mt2b.f_parts', 'Waiting parts'),
                 ('overdue', 'mt2b.f_overdue', 'Overdue')] %}
-<nav class="flex gap wrap" style="margin-bottom:12px" aria-label="Queues">
+<nav class="flex gap wrap" style="margin-bottom:12px" title="Queues" data-i18n-title="mt2b.queues">
   {% for val, key, label in chips %}
-  <a class="btn btn-sm {{ 'btn-primary' if f==val and not status else 'btn-ghost' }}" style="min-height:44px"
-     {% if f==val and not status %}aria-current="page"{% endif %}
-     href="{{ url_for('maintenance.tickets', f=val or None, view=view or None) }}"><span data-i18n="{{ key }}">{{ label }}</span></a>
+  {# status 'open' is the same list as no status; a chip keeps the other filters but replaces the status #}
+  {% set on = f==val and status in ('', 'open') %}
+  <a class="btn btn-sm {{ 'btn-primary' if on else 'btn-ghost' }}" style="min-height:44px"
+     {% if on %}aria-current="page"{% endif %}
+     href="{{ url_for('maintenance.tickets', **dict(keep, f=val or None, status=None)) }}"><span data-i18n="{{ key }}">{{ label }}</span></a>
   {% endfor %}
 </nav>
 
@@ -133,7 +135,7 @@
 {% endif %}
 
 {% if pages > 1 %}
-<nav class="flex gap center wrap mt-6" aria-label="Pages">
+<nav class="flex gap center wrap mt-6" title="Pages" data-i18n-title="mt2b.pages">
   {% if page > 1 %}<a class="btn btn-ghost" style="min-height:44px" href="{{ url_for('maintenance.tickets', **dict(keep, page=page-1)) }}"><span data-i18n="mt2b.prev">Previous</span></a>{% endif %}
   <span class="tag">{{ page }} / {{ pages }}</span>
   {% if page < pages %}<a class="btn btn-ghost" style="min-height:44px" href="{{ url_for('maintenance.tickets', **dict(keep, page=page+1)) }}"><span data-i18n="mt2b.next">Next</span></a>{% endif %}
