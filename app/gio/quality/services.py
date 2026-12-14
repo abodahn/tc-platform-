@@ -757,6 +757,59 @@ def board(conn, wd=None, show_cost=False, lang="en"):
     return {"work_date": wd, "lines": lines_out, "operators": out_ops, "cost_rate": lab_cost}
 
 
+def operator_quality(conn, d1, d2, line_id=None):
+    """board()'s operator rows summed over [d1, d2] in 3 queries (no per-day board() loop):
+    {employee_id: {checked, defects, dhu, score}}. Same attribution per day as board(): inline
+    pieces at the operator + defects by d.employee_id + the end-line pieces of the line the
+    operator is assigned to that day. line_id keeps only the operator-days on that line."""
+    s1, s2 = str(d1)[:10], str(d2)[:10]
+    pieces = conn.execute(
+        "SELECT work_date, line_id, stage, employee_id, COUNT(*) AS c, MIN(id) AS mid FROM gio_qc_pieces "
+        "WHERE work_date>=? AND work_date<=? AND voided=0 GROUP BY work_date, line_id, stage, employee_id "
+        "ORDER BY mid", (s1, s2)).fetchall()
+    dfx = conn.execute(
+        "SELECT p.work_date, d.employee_id, p.line_id, d.severity, COUNT(*) AS c, MIN(d.id) AS mid "
+        "FROM gio_qc_piece_defects d JOIN gio_qc_pieces p ON p.id=d.piece_id "
+        "WHERE p.work_date>=? AND p.work_date<=? AND p.voided=0 AND d.employee_id IS NOT NULL "
+        "GROUP BY p.work_date, d.employee_id, p.line_id, d.severity ORDER BY mid", (s1, s2)).fetchall()
+    assigned = {(str(r["work_date"])[:10], r["employee_id"]): r["line_id"] for r in conn.execute(
+        "SELECT work_date, employee_id, line_id FROM gio_assignments WHERE work_date>=? AND work_date<=?",
+        (s1, s2)).fetchall()}
+    endline, days = {}, {}          # (day, line) -> end-line pieces ; (day, emp) -> board() slot
+
+    def slot(dd, eid):
+        return days.setdefault((dd, eid), {"checked": 0, "defects": 0, "weighted": 0,
+                                           "line_id": assigned.get((dd, eid))})
+    for p in pieces:
+        dd = str(p["work_date"])[:10]
+        if p["stage"] == "endline":
+            endline[(dd, p["line_id"])] = endline.get((dd, p["line_id"]), 0) + int(p["c"])
+        if p["stage"] == "inline" and p["employee_id"]:
+            s = slot(dd, p["employee_id"])
+            s["checked"] += int(p["c"])
+            s["line_id"] = s["line_id"] or p["line_id"]
+    for d in dfx:
+        s = slot(str(d["work_date"])[:10], d["employee_id"])
+        s["defects"] += int(d["c"])
+        s["weighted"] += SEV_WEIGHT.get(d["severity"], 1) * int(d["c"])
+        s["line_id"] = s["line_id"] or d["line_id"]
+    out = {}
+    for (dd, eid), s in days.items():
+        if (dd, s["line_id"]) in endline and assigned.get((dd, eid)) == s["line_id"]:
+            s["checked"] += endline[(dd, s["line_id"])]
+        if line_id and s["line_id"] != line_id:
+            continue
+        a = out.setdefault(eid, {"checked": 0, "defects": 0, "weighted": 0})
+        for k in a:
+            a[k] += s[k]
+    for a in out.values():
+        c = a["checked"]
+        a["dhu"] = round(a["defects"] / c * 100, 2) if c else None
+        a["score"] = max(0, round(100 - 5 * (a.pop("weighted") / c * 100))) if c else None
+        a.pop("weighted", None)
+    return out
+
+
 def can_see_cost(user):
     from app.auth import price_blind
     from app.security import user_has_permission
