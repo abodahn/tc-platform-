@@ -1451,6 +1451,9 @@ def record_test(ticket_id, d, user, ip=None):
                            "%s failed its test: %s", link, args=(ticket["ticket_no"], reason), actor=user)
         else:
             audit(conn, user, "test_record", "ticket", ticket_id, None, "resolved", ip=ip)
+            # it works: the machine shows running now, not only once a manager closes the ticket
+            if (d.get("machine_running") or "Yes").strip().lower() not in ("no", "0", "false"):
+                _machine_running_if_free(conn, ticket_id)
             notify(conn, "maintenance_manager", "Ticket resolved - awaiting closure",
                    f"{doc_no('MNT', ticket_id)} resolved", "ticket", ticket_id, "info", link)
         conn.commit()

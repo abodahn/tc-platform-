@@ -209,7 +209,7 @@ with app.app_context():
     b2 = page(c2, A)
     ck("another technician (not the fixer) may test", "maintenance/tickets/%d/test" % A in b2)
     post(cr, "/maintenance/tickets/%d/test" % A, {"test_result": "Pass", "safety_check": "OK", "machine_running": "Yes"})
-    ck("requester 'works' -> resolved", st(A) == "resolved")
+    ck("requester 'works' -> resolved, machine shows running before the close", st(A) == "resolved" and mstatus(M1) == "running")
     post(cr, "/maintenance/tickets/%d/test" % A, {"test_result": "Fail", "test_reason": "stale"})
     ck("stale test post on resolved does nothing", st(A) == "resolved")
     bm = page(cm, A)
