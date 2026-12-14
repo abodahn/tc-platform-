@@ -37,6 +37,10 @@
     var r = box.querySelector('[data-c="rft"]');
     if (r) r.textContent = c.rft + "%";
   }
+  function errKey(d) {
+    var k = d && (d.error_key || d.error);
+    return (!k || k === "gio.err.network") ? "gio.quality.err.network" : k;
+  }
   function lock(on) {
     S.busy = on;
     document.querySelectorAll("#gqPass, #gqCodes button, .gq-nozone").forEach(function (b) { b.disabled = on; });
@@ -94,7 +98,7 @@
             scanner.say(T("gio.quality.check.operator_set", "Operator") + " " + (d.code || "") + " " + (d.name || ""), "ok");
           }
           return true;
-        }, function () { scanner.say(T("gio.err.network", "No connection — try again."), "crit"); return false; });
+        }, function () { scanner.say(T("gio.quality.err.network", "No connection — try again."), "crit"); return false; });
     }
   }) : null;
 
@@ -130,7 +134,7 @@
       lock(false);
       if (!d || !d.ok) {
         GioScan.feedback(false);
-        say(T(d && (d.error_key || d.error) || "gio.err.network", "Not saved — try again."), "crit");
+        say(T(errKey(d), "Not saved — try again."), "crit");
         return;
       }
       GioScan.feedback(true);
@@ -162,7 +166,7 @@
     lock(true);
     GioScan.post(D.api.void, { piece_id: S.last }).then(function (d) {
       lock(false);
-      if (!d || !d.ok) { say(T(d && d.error_key || "gio.err.network", "Could not undo."), "crit"); return; }
+      if (!d || !d.ok) { say(T(errKey(d), "Could not undo."), "crit"); return; }
       paint(d.counters);
       S.last = null;
       afterEl.hidden = true;

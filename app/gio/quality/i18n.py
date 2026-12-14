@@ -365,4 +365,6 @@ I18N = {
                                "Yapıldı demeden önce düzeltici faaliyeti yazın."),
     "gio.quality.err.reason": ("Say why it is cancelled.", "قول ليه بتلغيها.", "Neden iptal edildiğini yazın."),
     "gio.quality.err.transition": ("That step is not possible now.", "الخطوة دي مش ممكنة دلوقتي.", "Bu adım şu an mümkün değil."),
+    "gio.quality.err.network": ("No connection — not saved, try again.", "مفيش اتصال — ماتحفظش، جرّب تاني.",
+                                "Bağlantı yok — kaydedilmedi, tekrar deneyin."),
 }
