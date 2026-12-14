@@ -279,6 +279,25 @@ def main():
         r = c.get("/gio/floor/tv/live/data.json?screen=%s&line=%d" % (s, lz))
         check("live data %s ok" % s, r.status_code == 200 and r.is_json and r.get_json()["ok"]
               and r.get_json()["data"]["screen"] == s)
+    # a running TV drives the throttled sweep: a new stop bells the supervisor without anyone opening /gio
+    import app.routes.gio as gio_routes
+    with app.app_context():
+        from app.db import get_db
+        conn = get_db()
+        tc_id = conn.execute("INSERT INTO mnt_tickets (ticket_no, machine_id, machine_code, priority, production_stopped, "
+                             "status, created_at, is_active) VALUES (?,?,?,?,?,?,?,?)",
+                             ("MNT-T-C", mid2, "TZM-02", "high", 1, "submitted", ago(3), 1)).lastrowid
+        conn.commit()
+        conn.close()
+    gio_routes._SWEEP_AT[0] = 0
+    r = c.get("/gio/floor/tv/live/data.json?screen=machines")
+    with app.app_context():
+        from app.db import get_db
+        conn = get_db()
+        belled = conn.execute("SELECT COUNT(*) c FROM notifications WHERE ext_key LIKE ?",
+                              ("gio:floor:down:%d:%%" % tc_id,)).fetchone()["c"]
+        conn.close()
+    check("TV poll runs the sweep: new stop belled", r.status_code == 200 and belled >= 1, belled)
     r = c.get("/gio/floor/tv/live/data.json?screen=evil")
     check("live data bad screen 400 json", r.status_code == 400 and r.get_json()["error_key"] == "gio.err.bad_value")
     r = c.get("/gio/floor/tv/live/data.json?screen=line&line=abc")

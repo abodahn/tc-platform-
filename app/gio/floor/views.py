@@ -12,7 +12,7 @@ from app.auth import current_user, login_required, permission_required
 from app.db import get_db
 from app.gio import core
 from app.gio.floor import services as svc
-from app.routes.gio import bp, flash_res, safe_back
+from app.routes.gio import bp, flash_res, safe_back, sweep_throttled
 from app.security import user_has_permission
 
 _KEYS = {}
@@ -55,6 +55,7 @@ def _bad(key="gio.err.bad_value", code=400):
 @login_required
 @permission_required("gio_view")
 def floor_overview():
+    sweep_throttled()   # a stop must not wait for someone to open the hub
     user = current_user()
     conn = get_db()
     try:
@@ -74,6 +75,7 @@ def floor_overview():
 @login_required
 @permission_required("gio_view")
 def floor_machines():
+    sweep_throttled()   # a stop must not wait for someone to open the hub
     days = core.as_int(request.args.get("days"), 1, 366, 30)
     group = core.clean(request.args.get("group"), 20) or "line"
     conn = get_db()
@@ -107,6 +109,7 @@ def floor_alias():
 @login_required
 @permission_required("gio_view")
 def floor_downtime():
+    sweep_throttled()   # a stop must not wait for someone to open the hub
     user = current_user()
     lid = core.as_id(request.args.get("line"))
     conn = get_db()
@@ -228,6 +231,7 @@ def floor_tv_live():
 @login_required
 @permission_required("gio_view")
 def floor_tv_live_data():
+    sweep_throttled()   # a running TV keeps machine-stop alerts flowing
     screen = core.clean(request.args.get("screen"), 20)
     if screen not in svc.SCREENS:
         return _bad()
@@ -264,6 +268,7 @@ def floor_tv_display(token):
 
 @bp.route("/floor/tv/<token>/data.json")
 def floor_tv_display_data(token):
+    sweep_throttled()   # throttled globally (2 min); a running TV keeps alerts flowing
     conn = get_db()
     try:
         ok, why = _tv_allowed(conn)
