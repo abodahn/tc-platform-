@@ -72,6 +72,15 @@ def _slots():
     return HOUR_SLOTS
 
 
+def _book_slot(local_dt):
+    """The MES hour a scan is booked to: its own slot, an early start -> the first slot,
+    overtime -> the last slot (else off-shift output never reached MES).
+    shortcut: MES has no overtime slot, so the last hour's efficiency reads high on an
+    overtime day; upgrade when mes HOUR_SLOTS gets an overtime slot."""
+    s = _slots()
+    return core.hour_slot(local_dt) or (s[0] if local_dt.hour < int(s[0][:2]) else s[-1])
+
+
 def _prev_slot(slot):
     s = _slots()
     return s[s.index(slot) - 1] if slot in s and s.index(slot) > 0 else None
@@ -429,12 +438,16 @@ def bundle_ops(conn, bundle):
 
 
 def _progress(ops, done, qty):
-    """ops + good/rework/reject/remaining from done = {op_id: {result: qty}}."""
+    """ops + good/rework/reject/cap/remaining from done = {op_id: {result: qty}}.
+    A piece rejected at an operation leaves the bundle: every later operation (higher
+    seq) can only get cap = qty - the rejects before it."""
     qty = core.as_int(qty, 0, MAX_QTY, 0)
     for op in ops:
         d = done.get(op["id"], {})
         op["good"], op["rework"], op["reject"] = d.get("good", 0), d.get("rework", 0), d.get("reject", 0)
-        op["remaining"] = max(0, qty - op["good"] - op["reject"])
+    for op in ops:
+        op["cap"] = max(0, qty - sum(o["reject"] for o in ops if o["seq"] < op["seq"]))
+        op["remaining"] = max(0, op["cap"] - op["good"] - op["reject"])
     return ops
 
 
@@ -561,7 +574,7 @@ def record_scan(conn, data, by, source="manual", device=None):
     if not _line_ok(conn, lid):
         return False, "gio.err.no_line"
     ts, local_dt = _scan_time(data, source == "device" or str(data.get("queued") or "") in ("1", "true", "True"))
-    wd, slot = core.work_date(local_dt), core.hour_slot(local_dt)
+    wd, slot = core.work_date(local_dt), _book_slot(local_dt)
     try:
         cur = conn.execute(
             "INSERT INTO gio_scans (ts, work_date, hour_slot, line_id, order_id, bundle_id, op_id, employee_id, "
@@ -573,7 +586,7 @@ def record_scan(conn, data, by, source="manual", device=None):
         if result != "rework":   # two phones on one bundle at once: the later one must not overshoot
             used = conn.execute("SELECT COALESCE(SUM(qty),0) AS q FROM gio_scans WHERE bundle_id=? AND op_id=? "
                                 "AND voided=0 AND result<>'rework'", (b["id"], op["id"])).fetchone()["q"]
-            if int(used or 0) > core.as_int(b.get("qty"), 0, MAX_QTY, 0):
+            if int(used or 0) > op["cap"]:
                 conn.rollback()
                 return False, "gio.capture.err.qty_over"
         if not b.get("line_id"):
@@ -705,10 +718,18 @@ def _sync_mark(conn, line_id, wd, slot, order_id, qty, status, detail=None):
                      "updated_at) VALUES (?,?,?,?,?,?,?,?)", (line_id, wd, slot, order_id, qty, status, detail, now))
 
 
+def _hour_target(ln, hours):
+    """The line's per-hour target: the largest target already on an MES hour today,
+    else the line's daily target spread over the slots."""
+    typed = [int(r["target_qty"] or 0) for r in hours if int(r["target_qty"] or 0) > 0]
+    return max(typed) if typed else int(round((core.as_int(ln.get("target_output"), 0, MAX_QTY, 0) or 0)
+                                              / len(_slots())))
+
+
 def sync(conn, line_id, work_date, slots=None):
     """Scan line -> mes_hourly: good pieces at the output operation per hour slot, via
-    mes.save_hourly. A hand-typed hour (created_by is not gio-scan) is never
-    overwritten: it is recorded as a conflict. Commits."""
+    mes.save_hourly. A hand-typed hour (created_by is not gio-scan and it has an actual)
+    is never overwritten: it is recorded as a conflict. A target-only hour is filled. Commits."""
     from app.mes import services as mes
     ln = core.line(conn, line_id)
     if not ln or ln["capture_mode"] != "scan":
@@ -742,22 +763,27 @@ def sync(conn, line_id, work_date, slots=None):
             per.setdefault(slot, {"good": 0, "emps": set(), "last": 0, "order": None})
     existing = {r["hour_slot"]: dict(r) for r in conn.execute(
         "SELECT * FROM mes_hourly WHERE line_id=? AND work_date=?", (lid, wd)).fetchall()}
-    typed = [int(r["target_qty"] or 0) for r in existing.values() if int(r["target_qty"] or 0) > 0]
-    hr_target = max(typed) if typed else int(round((core.as_int(ln.get("target_output"), 0, MAX_QTY, 0) or 0)
-                                                   / len(_slots())))
+    hr_target = _hour_target(ln, existing.values())
     live = core.hour_slot() if wd == core.work_date() else None
+    # MES operators = the line's present roster (+ anyone else who scanned that hour): on
+    # long-cycle ops many operators have no scan inside a given clock hour.
+    roster = core.present_today(conn, [r["employee_id"] for r in core.line_operators(conn, lid)], wd)
     synced, conflicts = 0, []
     for slot, p in sorted(per.items()):
         if slot not in _slots() or (want and slot not in want):
             continue
         ex = existing.get(slot)
-        if ex and (ex.get("created_by") or "") != SCAN_BY:
+        pv = prev.get(slot)
+        # Not created by the scans: a hand-typed hour stays the supervisor's. A row that only
+        # carries a target (actual 0, e.g. pushed targets) is ours to fill, and so is one we
+        # filled before (a later hand edit of it is caught just below).
+        if ex and (ex.get("created_by") or "") != SCAN_BY and int(ex.get("actual_qty") or 0) \
+                and not (pv and (pv["status"] == "synced" or pv["detail"] == EDITED)):
             conflicts.append(slot)
             _sync_mark(conn, lid, wd, slot, p["order"], p["good"], "conflict", core.clean(ex.get("created_by"), 80))
             continue
         # A scan-made hour corrected later in the MES form keeps created_by gio-scan, but its
         # actual no longer equals what the sync wrote last: it is the supervisor's hour now.
-        pv = prev.get(slot)
         if ex and pv and (pv["detail"] == EDITED or (pv["status"] == "synced"
                                                      and int(pv["qty"] or 0) != int(ex.get("actual_qty") or 0))):
             conflicts.append(slot)
@@ -778,7 +804,7 @@ def sync(conn, line_id, work_date, slots=None):
         data = {"line_id": lid, "work_date": wd, "hour_slot": slot, "order_id": order_id or "",
                 "target_qty": target, "actual_qty": good,
                 "reject_qty": min(int((ex or {}).get("reject_qty") or 0), good),
-                "operators": len(p["emps"]) or int((ex or {}).get("operators") or 0),
+                "operators": len(roster | p["emps"]) or int((ex or {}).get("operators") or 0),
                 "smv": smvs.get(order_id) or float((ex or {}).get("smv") or 0),
                 "notes": (ex or {}).get("notes") or "Garments IO scans"}
         conn.commit()
@@ -887,7 +913,7 @@ def line_board(conn, line_id, wd=None):
         o = _operator_by_id(conn, eid)
         if o:
             people[eid] = {"employee_id": eid, "badge": o["badge"], "station": o["station"],
-                           "employee_code": o["code"], "employee_name": o["name"]}
+                           "employee_code": o["code"], "employee_name": o["name"], "borrowed": True}
     current = {}
     for r in conn.execute("SELECT employee_id, op_id, share_pct FROM gio_assignments WHERE work_date=? "
                           "AND line_id=? ORDER BY id", (wd, ln["id"])).fetchall():
@@ -913,13 +939,18 @@ def line_board(conn, line_id, wd=None):
         idle = bool(here and slot and not warm and (not st.get("last_ts") or st["last_ts"] < idle_cut))
         rows.append({"employee_id": eid, "name": p.get("employee_name"), "code": p.get("employee_code"),
                      "badge": p.get("badge"), "station": p.get("station"), "present": here, "idle": idle,
+                     "borrowed": bool(p.get("borrowed")),
                      "hour": st.get("hour", 0), "today": st.get("today", 0), "earned": round(st.get("earned", 0.0), 1),
                      "op_id": op_id, "op_name": names.get(op_id), "last_ts": st.get("last_ts"),
                      "idle_min": _minutes_since(st["last_ts"]) if st.get("last_ts") else None})
     rows.sort(key=lambda r: (not r["idle"], not r["present"], r["station"] or "~", r["name"] or ""))
     return {"line": ln, "work_date": wd, "slot": slot, "rows": rows, "ops": ops, "order_id": order_id,
             "order": core.order_label(conn, order_id), "output_seq": output_seq(conn, ln["id"], ops),
-            "kpi": {"present": sum(1 for r in rows if r["present"]), "absent": sum(1 for r in rows if not r["present"]),
+            # present/absent = the line's own roster (as balance and floor count it); operators
+            # borrowed from another line today are a separate "helping" count
+            "kpi": {"present": sum(1 for r in rows if r["present"] and not r["borrowed"]),
+                    "absent": sum(1 for r in rows if not r["present"] and not r["borrowed"]),
+                    "helping": sum(1 for r in rows if r["borrowed"]),
                     "idle": sum(1 for r in rows if r["idle"]), "hour": sum(r["hour"] for r in rows),
                     "today": sum(r["today"] for r in rows)}}
 
@@ -1035,9 +1066,14 @@ def my_line(conn, line_id):
         "SELECT hour_slot, target_qty, actual_qty, reject_qty, created_by FROM mes_hourly "
         "WHERE line_id=? AND work_date=? ORDER BY hour_slot", (lid, wd)).fetchall()]
     hr = next((h for h in hours if h["hour_slot"] == slot), None) or {}
-    t_target = sum(int(h["target_qty"] or 0) for h in hours)
+    # the running hour has no MES target yet (sync writes 0 until it is over): use the line's
+    # hourly target, and count only the part of it that has elapsed in the day's target
+    h_target = int(hr.get("target_qty") or 0) or (_hour_target(board["line"], hours) if slot else 0)
+    h_actual = int(hr.get("actual_qty") or 0)
+    now = core.local_now()
+    t_target = sum(int(h["target_qty"] or 0) for h in hours if h["hour_slot"] != slot) \
+        + (int(round(h_target * (now.minute * 60 + now.second) / 3600.0)) if slot else 0)
     t_actual = sum(int(h["actual_qty"] or 0) for h in hours)
-    h_target, h_actual = int(hr.get("target_qty") or 0), int(hr.get("actual_qty") or 0)
     ranked = sorted([r for r in board["rows"] if r["today"] > 0], key=lambda r: -r["earned"])
     conflicts = [dict(r) for r in conn.execute(
         "SELECT hour_slot, detail FROM gio_capture_sync WHERE line_id=? AND work_date=? AND status='conflict' "

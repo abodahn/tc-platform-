@@ -422,6 +422,107 @@ def _stuck_block(conn, core, svc, cap, fx, bs, b0, wd, lid):
                                                                       for t in cap.TILES))
 
 
+def review_fixes_test(conn, core, svc, fx):
+    """Review findings: upstream rejects net out downstream, off-shift scans reach MES,
+    target-only MES hours are filled by scans, MES operators = present roster,
+    My line live-hour target, borrowed operators outside present/absent."""
+    from app.timefmt import TZ
+    lid, emps, ops, wd = fx["lid"], fx["emps"], fx["ops"], core.work_date()
+    now = core.now_utc()
+    cur = conn.execute("INSERT INTO cut_lays (lay_no, order_id, plies, size_ratio, status, created_at) "
+                       "VALUES (?,?,?,?,?,?)", ("LAY-T-3", fx["oid"], 10, "M:2", "cut", now))
+    conn.commit()
+    ok, n = svc.generate_bundles(conn, cur.lastrowid, 20, str(lid), "t")
+    bx = dict(conn.execute("SELECT * FROM mes_bundles WHERE lay_id=?", (cur.lastrowid,)).fetchone())
+    rs = svc.record_scan
+    # --- 437: 18 good + 2 reject at op 1 -> ops 2 and 3 only get 18
+    rs(conn, {"employee_id": emps[0], "bundle_id": bx["id"], "op_id": ops[0], "qty": 18, "line_id": lid}, "admin")
+    rs(conn, {"employee_id": emps[0], "bundle_id": bx["id"], "op_id": ops[0], "qty": 2, "result": "reject",
+              "line_id": lid}, "admin")
+    bo = svc.bundle_ops(conn, bx)
+    check("upstream rejects net out: op 2/3 remaining 18", [o["remaining"] for o in bo] == [0, 18, 18],
+          [(o["cap"], o["remaining"]) for o in bo])
+    ok, d = svc.lookup(conn, bx["bundle_no"])
+    check("upstream rejects: default qty 18 (no phantom pieces)", ok and d["qty"] == 18, d.get("qty"))
+    check("upstream rejects: 19 at op 2 refused", rs(conn, {"employee_id": emps[1], "bundle_id": bx["id"],
+                                                            "op_id": ops[1], "qty": 19, "line_id": lid}, "admin")
+          == (False, "gio.capture.err.qty_over"))
+    ok, s = rs(conn, {"employee_id": emps[1], "bundle_id": bx["id"], "op_id": ops[1], "line_id": lid}, "admin")
+    check("upstream rejects: one-tap scan books 18", ok and s["qty"] == 18 and s["remaining"] == 0, s)
+    real_ops = svc.bundle_ops
+    svc.bundle_ops = lambda c, b: [dict(o, remaining=20) for o in real_ops(c, b)]
+    try:
+        raced = rs(conn, {"employee_id": emps[1], "bundle_id": bx["id"], "op_id": ops[1], "qty": 1, "line_id": lid}, "admin")
+    finally:
+        svc.bundle_ops = real_ops
+    check("upstream rejects: overshoot guard uses the netted cap", raced == (False, "gio.capture.err.qty_over"), raced)
+    # --- 564: off-shift scans are booked to the nearest MES hour
+    d0 = datetime(2026, 1, 5, 0, 0, tzinfo=TZ)
+    check("book slot: in shift / early start / overtime",
+          svc._book_slot(d0.replace(hour=10, minute=15)) == "10:00-11:00"
+          and svc._book_slot(d0.replace(hour=7, minute=40)) == svc._slots()[0]
+          and svc._book_slot(d0.replace(hour=16, minute=30)) == svc._slots()[-1])
+    real_now = svc._utc_now
+    svc._utc_now = lambda: svc._shift_start_utc(wd) + timedelta(hours=9, minutes=30)   # 17:30 overtime
+    try:
+        ok, s = rs(conn, {"employee_id": emps[2], "bundle_id": bx["id"], "op_id": ops[2], "qty": 3, "line_id": lid}, "admin")
+    finally:
+        svc._utc_now = real_now
+    sl = conn.execute("SELECT hour_slot FROM gio_scans WHERE id=?", (s["scan_id"],)).fetchone()["hour_slot"]
+    check("overtime scan booked to the last MES hour", ok and sl == svc._slots()[-1], sl)
+    # --- balance:815 (capture side): a target-only MES hour by a person is filled by the scans
+    slot = "13:00-14:00"
+    conn.execute("DELETE FROM mes_hourly WHERE line_id=? AND work_date=? AND hour_slot=?", (lid, wd, slot))
+    conn.execute("INSERT INTO mes_hourly (line_id, work_date, hour_slot, target_qty, actual_qty, operators, created_by, "
+                 "created_at) VALUES (?,?,?,?,?,?,?,?)", (lid, wd, slot, 120, 0, 2, "planner", now))
+    ok, s = rs(conn, {"employee_id": emps[2], "bundle_id": bx["id"], "op_id": ops[2], "qty": 10, "line_id": lid}, "admin")
+    conn.execute("UPDATE gio_scans SET hour_slot=? WHERE id=?", (slot, s["scan_id"]))
+    conn.commit()
+    res = svc.sync(conn, lid, wd, [slot])
+    h = dict(conn.execute("SELECT * FROM mes_hourly WHERE line_id=? AND work_date=? AND hour_slot=?",
+                          (lid, wd, slot)).fetchone())
+    check("target-only hour by a person: scans fill actual, target kept", slot not in res["conflicts"]
+          and h["actual_qty"] == 10 and h["target_qty"] == 120, (res, h))
+    check("target-only hour: re-sync stays ours", svc.sync(conn, lid, wd, [slot])["conflicts"] == [])
+    # --- 792: MES operators = present roster + that hour's scanners
+    roster = core.present_today(conn, [r["employee_id"] for r in core.line_operators(conn, lid)], wd)
+    check("MES operators = present roster, not hour scanners", h["operators"] == len(roster | {emps[2]})
+          and h["operators"] >= 3, (h["operators"], roster))
+    conn.execute("UPDATE mes_hourly SET actual_qty=9 WHERE line_id=? AND work_date=? AND hour_slot=?", (lid, wd, slot))
+    conn.commit()
+    res = svc.sync(conn, lid, wd, [slot])
+    check("filled hour then hand-typed -> conflict, kept", slot in res["conflicts"] and conn.execute(
+        "SELECT actual_qty FROM mes_hourly WHERE line_id=? AND work_date=? AND hour_slot=?",
+        (lid, wd, slot)).fetchone()["actual_qty"] == 9, res)
+    # --- 897: a borrowed operator is "helping", not present/absent of this line
+    ok, s = rs(conn, {"employee_id": emps[4], "bundle_id": bx["id"], "op_id": ops[2], "qty": 1, "line_id": lid}, "admin")
+    bd = svc.line_board(conn, lid)
+    own = [r for r in bd["rows"] if not r["borrowed"]]
+    check("board: borrowed operator listed + flagged", ok and any(r["employee_id"] == emps[4] and r["borrowed"]
+                                                                 for r in bd["rows"]))
+    check("board: present/absent = own roster, helping separate", bd["kpi"]["present"] + bd["kpi"]["absent"] == len(own)
+          == len(core.line_operators(conn, lid)) and bd["kpi"]["helping"] == 1, bd["kpi"])
+    # --- 1048: My line at 11:30 -> live hour has the line's hourly target; day target counts half of it
+    live = "11:00-12:00"
+    conn.execute("DELETE FROM mes_hourly WHERE line_id=? AND work_date=? AND hour_slot=?", (lid, wd, live))
+    conn.commit()
+    real_local = core.local_now
+    t1130 = datetime.combine(datetime.fromisoformat(wd).date(), datetime.min.time(), tzinfo=TZ).replace(hour=11, minute=30)
+    core.local_now = lambda: t1130
+    try:
+        ml = svc.my_line(conn, lid)
+    finally:
+        core.local_now = real_local
+    hours = [dict(r) for r in conn.execute("SELECT hour_slot, target_qty FROM mes_hourly WHERE line_id=? AND work_date=?",
+                                           (lid, wd)).fetchall()]
+    ht = svc._hour_target(core.line(conn, lid), hours)
+    others = sum(int(r["target_qty"] or 0) for r in hours if r["hour_slot"] != live)
+    check("my line: live hour shows the hourly target", ht > 0 and ml["hour"]["target"] == ht
+          and ml["hour"]["pct"] is not None, ml["hour"])
+    check("my line: day target = finished hours + elapsed part of the live hour",
+          ml["day"]["target"] == others + int(round(ht * 0.5)), (ml["day"], others, ht))
+
+
 def routes_test(app, fx, data):
     from app.db import get_db
     c = app.test_client()
@@ -628,6 +729,7 @@ def main():
         check("lane schema idempotent + output_op_seq column", "output_op_seq" in cols)
         fx = fixtures(conn, core)
         data = services_test(conn, core, svc, cap, fx)
+        review_fixes_test(conn, core, svc, fx)
         conn.close()
     routes_test(app, fx, data)
     i18n_test()

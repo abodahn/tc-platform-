@@ -24,6 +24,7 @@
 <div class="gio-kpis">
   <div class="gio-kpi ok"><div class="v">{{ bd.kpi.present }}</div><div class="l" data-i18n="gio.capture.board.present">Present</div></div>
   <div class="gio-kpi {{ 'warn' if bd.kpi.absent else '' }}"><div class="v">{{ bd.kpi.absent }}</div><div class="l" data-i18n="gio.capture.board.absent">Absent</div></div>
+  {% if bd.kpi.helping %}<div class="gio-kpi"><div class="v">{{ bd.kpi.helping }}</div><div class="l" data-i18n="gio.capture.board.helping">Helping from other lines</div></div>{% endif %}
   <div class="gio-kpi {{ 'warn' if bd.kpi.idle else '' }}"><div class="v">{{ bd.kpi.idle }}</div><div class="l"><span data-i18n="gio.capture.board.idle">Idle over</span> {{ idle_min }} <span data-i18n="gio.min">min</span></div></div>
   <div class="gio-kpi"><div class="v">{{ bd.kpi.hour if bd.slot else '—' }}</div><div class="l" data-i18n="gio.capture.board.hour_pcs">Good operation-pieces this hour (all stations)</div></div>
   <div class="gio-kpi"><div class="v">{{ bd.kpi.today }}</div><div class="l" data-i18n="gio.capture.board.today_pcs">Good operation-pieces today (all stations)</div></div>
@@ -42,7 +43,8 @@
       <td><b>{{ r.name or r.code }}</b><div class="muted" style="font-size:12px">{{ r.station or '' }}{% if r.station %} · {% endif %}{{ r.badge or r.code }}</div></td>
       <td>{% if not r.present %}<span class="gio-chip" data-i18n="gio.capture.board.absent">Absent</span>
           {% elif r.idle %}<span class="gio-chip warn" data-i18n="gio.capture.board.idle_chip">Idle</span>
-          {% else %}<span class="gio-chip ok" data-i18n="gio.capture.board.working">Working</span>{% endif %}</td>
+          {% else %}<span class="gio-chip ok" data-i18n="gio.capture.board.working">Working</span>{% endif %}
+          {% if r.borrowed %}<span class="gio-chip" data-i18n="gio.capture.board.borrowed">From another line</span>{% endif %}</td>
       <td>{{ r.op_name or '—' }}</td>
       <td class="gio-num">{{ r.hour }}</td><td class="gio-num"><b>{{ r.today }}</b></td>
       <td>{% if r.last_ts %}{{ r.last_ts|lt(16) }}{% else %}<span class="muted">—</span>{% endif %}</td>
