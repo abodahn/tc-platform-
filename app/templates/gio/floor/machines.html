@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+{% block title %}Machine response{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-floor.css') }}">
+{% endblock %}
+{% macro mins(v) %}{{ v if v is not none else '—' }}{% endmacro %}
+{% block content %}
+{% set t = k.total %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow"><a href="{{ url_for('gio.index') }}" data-i18n="gio.title">Garments IO</a></div>
+    <h1 data-i18n="gio.floor.machines.title">Machine response</h1>
+    <div class="sub" data-i18n="gio.floor.machines.sub">How fast maintenance answers a stop and how long repairs take, from the maintenance tickets' own timestamps.</div>
+  </div>
+  <div class="gio-actions">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.floor_downtime') }}" data-i18n="gio.floor.tile.downtime">Downtime now</a>
+  </div>
+</div>
+
+<nav class="gfl-filter" aria-label="Period">
+  {% for w in windows %}
+  <a href="{{ url_for('gio.floor_machines', days=w, group=k.group) }}" {% if k.days == w %}aria-current="page"{% endif %}><span>{{ w }}</span> <span data-i18n="gio.floor.days">days</span></a>
+  {% endfor %}
+</nav>
+
+<div class="gio-kpis">
+  <div class="gio-kpi"><div class="v">{{ t.breakdowns }}</div><div class="l" data-i18n="gio.floor.k.breakdowns">Breakdowns</div></div>
+  <div class="gio-kpi {{ 'crit' if t.open else 'ok' }}"><div class="v">{{ t.open }}</div><div class="l" data-i18n="gio.floor.k.open">Open now</div></div>
+  <div class="gio-kpi {{ 'crit' if t.response is not none and t.response > k.sla else ('ok' if t.response is not none else '') }}"><div class="v">{{ mins(t.response) }}</div><div class="l"><span data-i18n="gio.floor.k.response">Mean response</span> (<span data-i18n="gio.min">min</span>)</div><div class="d"><span data-i18n="gio.floor.k.target">Target</span> {{ k.sla }}</div></div>
+  <div class="gio-kpi {{ 'ok' if (t.sla_pct or 0) >= 90 else ('warn' if (t.sla_pct or 0) >= 70 else ('crit' if t.sla_pct is not none else '')) }}"><div class="v">{{ (t.sla_pct ~ '%') if t.sla_pct is not none else '—' }}</div><div class="l" data-i18n="gio.floor.k.sla">Response on time</div></div>
+  <div class="gio-kpi"><div class="v">{{ mins(t.mttr) }}</div><div class="l"><span data-i18n="gio.floor.k.mttr">MTTR</span> (<span data-i18n="gio.min">min</span>)</div></div>
+  <div class="gio-kpi"><div class="v">{{ t.mtbf_h if t.mtbf_h is not none else '—' }}</div><div class="l"><span data-i18n="gio.floor.k.mtbf">MTBF</span> (<span data-i18n="gio.floor.hours">h</span>)</div></div>
+</div>
+
+{% if down %}
+<section class="panel" aria-labelledby="hDown">
+  <div class="panel-head"><h3 id="hDown" data-i18n="gio.floor.down_now">Stopped right now</h3><span class="gio-chip crit">{{ down|length }}</span></div>
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr><th data-i18n="gio.floor.machine">Machine</th><th data-i18n="gio.line">Line</th><th class="gio-num" data-i18n="gio.floor.min_down">Min down</th><th data-i18n="gio.status">Status</th></tr></thead>
+    <tbody>
+    {% for m in down %}
+    <tr>
+      <td><b>{{ m.code }}</b>{% if m.name %} <span class="muted">{{ m.name }}</span>{% endif %}</td>
+      <td>{{ m.line_name or m.line_code or '—' }}</td>
+      <td class="gio-num">{{ mins(m.minutes) }}</td>
+      <td>{% if m.ticket_id and can('maint_view') %}<a href="/maintenance/tickets/{{ m.ticket_id }}">{% endif %}<span class="gio-chip {{ 'crit' if m.over_sla else ('warn' if m.state == 'waiting' else 'info') }}" data-i18n="gio.floor.tv.st_{{ m.state }}">{{ m.state }}</span>{% if m.ticket_id and can('maint_view') %}</a>{% endif %}
+        {% if m.waited is not none %}<span class="muted">{{ m.waited }} <span data-i18n="gio.min">min</span></span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
+
+<section class="panel mt-4" aria-labelledby="hGroups">
+  <div class="panel-head">
+    <h3 id="hGroups" data-i18n="gio.floor.machines.by">Per group</h3>
+    <nav class="gfl-seg" aria-label="Group">
+      {% for g in groups %}<a href="{{ url_for('gio.floor_machines', days=k.days, group=g) }}" {% if k.group == g %}aria-current="page"{% endif %} data-i18n="gio.floor.group.{{ g }}">{{ g }}</a>{% endfor %}
+    </nav>
+  </div>
+  {% if k.groups %}
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr>
+      <th data-i18n="gio.floor.group.{{ k.group }}">{{ k.group }}</th>
+      <th class="gio-num" data-i18n="gio.floor.k.machines">Machines</th>
+      <th class="gio-num" data-i18n="gio.floor.k.breakdowns">Breakdowns</th>
+      <th class="gio-num" data-i18n="gio.floor.k.open">Open now</th>
+      <th class="gio-num"><span data-i18n="gio.floor.k.response">Mean response</span></th>
+      <th class="gio-num" data-i18n="gio.floor.k.sla">Response on time</th>
+      <th class="gio-num" data-i18n="gio.floor.k.mttr">MTTR</th>
+      <th class="gio-num" data-i18n="gio.floor.k.mtbf">MTBF</th>
+      <th class="gio-num" data-i18n="gio.floor.k.down_min">Downtime (min)</th>
+    </tr></thead>
+    <tbody>
+    {% for g in k.groups %}
+    <tr>
+      <td>{% if g.key %}{{ g.key }}{% else %}<span class="muted" data-i18n="gio.floor.unassigned">Not set</span>{% endif %}</td>
+      <td class="gio-num">{{ g.machines }}</td>
+      <td class="gio-num">{{ g.breakdowns }}</td>
+      <td class="gio-num">{% if g.open %}<span class="gio-chip crit">{{ g.open }}</span>{% else %}0{% endif %}</td>
+      <td class="gio-num {{ 'gfl-crit' if g.response is not none and g.response > k.sla else '' }}">{{ mins(g.response) }}</td>
+      <td class="gio-num">{{ (g.sla_pct ~ '%') if g.sla_pct is not none else '—' }}</td>
+      <td class="gio-num">{{ mins(g.mttr) }}</td>
+      <td class="gio-num">{{ g.mtbf_h if g.mtbf_h is not none else '—' }}</td>
+      <td class="gio-num">{{ g.down_min }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <p class="muted gfl-note" data-i18n="gio.floor.machines.note">Response = report to technician hands-on. MTTR = repair start to repair done. MTBF = machine hours in the period less downtime, per breakdown. Times in minutes unless marked.</p>
+  {% else %}
+  <div class="gio-empty"><b data-i18n="gio.floor.machines.empty">No breakdowns in this period</b><span data-i18n="gio.floor.machines.empty_d">Stops reported from the machine screen or QR sticker show up here with their response and repair times.</span></div>
+  {% endif %}
+</section>
+
+<section class="panel mt-4" aria-labelledby="hTrend">
+  <div class="panel-head"><h3 id="hTrend" data-i18n="gio.floor.machines.trend">Trend per day</h3></div>
+  <div class="panel-pad"><div class="gio-chart"><canvas id="gflTrend" aria-label="Trend" role="img"></canvas></div></div>
+</section>
+
+<div class="gio-grid-2 mt-4">
+  <section class="panel" aria-labelledby="hTop">
+    <div class="panel-head"><h3 id="hTop" data-i18n="gio.floor.machines.top">Machines that stop most</h3></div>
+    {% if k.top %}
+    <div class="tbl-scroll"><table class="tbl">
+      <thead><tr><th data-i18n="gio.floor.machine">Machine</th><th data-i18n="gio.line">Line</th><th class="gio-num" data-i18n="gio.floor.k.breakdowns">Breakdowns</th><th class="gio-num" data-i18n="gio.floor.k.mttr">MTTR</th><th class="gio-num" data-i18n="gio.floor.k.down_min">Downtime (min)</th></tr></thead>
+      <tbody>{% for m in k.top %}
+      <tr><td><b>{{ m.code }}</b>{% if m.type %} <span class="muted">{{ m.type }}</span>{% endif %}</td><td>{{ m.line or '—' }}</td>
+        <td class="gio-num">{{ m.breakdowns }}</td><td class="gio-num">{{ mins(m.mttr) }}</td><td class="gio-num">{{ m.down_min }}</td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+    {% else %}<div class="gio-empty" data-i18n="gio.floor.machines.empty">No breakdowns in this period</div>{% endif %}
+  </section>
+  <section class="panel" aria-labelledby="hTech">
+    <div class="panel-head"><h3 id="hTech" data-i18n="gio.floor.machines.techs">Response per technician</h3></div>
+    {% if k.techs %}
+    <div class="tbl-scroll"><table class="tbl">
+      <thead><tr><th data-i18n="gio.floor.technician">Technician</th><th class="gio-num" data-i18n="gio.floor.k.jobs">Jobs</th><th class="gio-num" data-i18n="gio.floor.k.response">Mean response</th><th class="gio-num" data-i18n="gio.floor.k.sla">Response on time</th><th class="gio-num" data-i18n="gio.floor.k.mttr">MTTR</th></tr></thead>
+      <tbody>{% for x in k.techs %}
+      <tr><td>{{ x.who }}</td><td class="gio-num">{{ x.breakdowns }}</td><td class="gio-num">{{ mins(x.response) }}</td>
+        <td class="gio-num">{{ (x.sla_pct ~ '%') if x.sla_pct is not none else '—' }}</td><td class="gio-num">{{ mins(x.mttr) }}</td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+    {% else %}<div class="gio-empty" data-i18n="gio.floor.machines.no_tech">No ticket has a technician assigned in this period.</div>{% endif %}
+  </section>
+</div>
+
+{% if k.unmapped %}
+<section class="panel mt-4" id="unmapped" aria-labelledby="hUnm">
+  <div class="panel-head"><h3 id="hUnm" data-i18n="gio.floor.unmapped.title">Machine line codes not linked to a line</h3><span class="gio-chip warn">{{ k.unmapped|length }}</span></div>
+  <div class="panel-pad">
+    <p class="muted" data-i18n="gio.floor.unmapped.sub">A stop on these machines reaches no line supervisor and counts on no line. Link each code to its production line once.</p>
+    <div class="tbl-scroll"><table class="tbl">
+      <thead><tr><th data-i18n="gio.floor.unmapped.code">Code in the machine register</th><th class="gio-num" data-i18n="gio.floor.k.machines">Machines</th>{% if can('gio_manage') %}<th data-i18n="gio.line">Line</th>{% endif %}</tr></thead>
+      <tbody>{% for u in k.unmapped %}
+      <tr><td><b>{{ u.code }}</b></td><td class="gio-num">{{ u.machines }}</td>
+        {% if can('gio_manage') %}<td>
+          <form method="post" action="{{ url_for('gio.floor_alias') }}" class="flex gap center wrap">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="alias" value="{{ u.code }}">
+            <label class="sr-only" for="al{{ loop.index }}" data-i18n="gio.line">Line</label>
+            <select id="al{{ loop.index }}" name="line_id" required class="gfl-select">
+              <option value="" data-i18n="gio.floor.pick_line">Pick a line</option>
+              {% for l in lines %}<option value="{{ l.id }}">{{ l.name }}</option>{% endfor %}
+            </select>
+            <button class="btn btn-primary btn-sm" type="submit" data-i18n="gio.floor.link">Link</button>
+          </form>
+        </td>{% endif %}</tr>
+      {% endfor %}</tbody>
+    </table></div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script id="gflTrendData" type="application/json">{{ k.trend|tojson }}</script>
+<script>
+(function () {
+  var el = document.getElementById("gflTrend");
+  if (!el || !window.Chart) return;
+  var d = JSON.parse(document.getElementById("gflTrendData").textContent);
+  function tr(k, en) { var v = window.tcT ? window.tcT(k) : k; return v && v !== k ? v : en; }
+  var css = getComputedStyle(document.documentElement);
+  var ink = css.getPropertyValue("--ink-2").trim() || "#555", crit = css.getPropertyValue("--crit").trim() || "#b91c1c",
+      info = css.getPropertyValue("--info").trim() || "#2563eb";
+  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  new Chart(el, {
+    data: { labels: d.labels.map(function (s) { return s.slice(5); }), datasets: [
+      { type: "bar", label: tr("gio.floor.k.breakdowns", "Breakdowns"), data: d.breakdowns, backgroundColor: ink, yAxisID: "n" },
+      { type: "line", label: tr("gio.floor.k.response", "Mean response") + " (min)", data: d.response, borderColor: crit, backgroundColor: crit, spanGaps: true, yAxisID: "m" },
+      { type: "line", label: tr("gio.floor.k.mttr", "MTTR") + " (min)", data: d.mttr, borderColor: info, backgroundColor: info, spanGaps: true, yAxisID: "m" }
+    ] },
+    options: { maintainAspectRatio: false, animation: reduce ? false : undefined, interaction: { mode: "index", intersect: false },
+      scales: { n: { position: "left", beginAtZero: true, ticks: { precision: 0 } },
+                m: { position: "right", beginAtZero: true, grid: { drawOnChartArea: false } } } }
+  });
+})();
+</script>
+{% endblock %}

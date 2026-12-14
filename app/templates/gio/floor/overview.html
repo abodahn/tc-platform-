@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Floor overview{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-floor.css') }}">
+{% endblock %}
+{% block content %}
+{% set rag_tone = {'red': 'crit', 'amber': 'warn', 'green': 'ok', 'none': ''} %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow"><a href="{{ url_for('gio.index') }}" data-i18n="gio.title">Garments IO</a> · <span data-i18n="gio.today">Today</span> {{ d.work_date }}</div>
+    <h1 data-i18n="gio.floor.overview.title">Floor overview</h1>
+    <div class="sub" data-i18n="gio.floor.overview.sub">Every line on one page. Red needs action now, amber needs watching.</div>
+  </div>
+  <div class="gio-actions">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.floor_downtime') }}" data-i18n="gio.floor.tile.downtime">Downtime now</a>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.floor_tv') }}" data-i18n="gio.floor.tile.tv">TV screens</a>
+  </div>
+</div>
+
+<div class="gio-kpis">
+  <div class="gio-kpi"><div class="v">{{ d.totals.output }}</div><div class="l"><span data-i18n="gio.kpi.output">Output today</span> · <span data-i18n="gio.kpi.target">Target</span> {{ d.totals.target or '—' }}</div></div>
+  <div class="gio-kpi"><div class="v">{{ (d.totals.pct ~ '%') if d.totals.pct is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.achievement">Achievement</div></div>
+  <div class="gio-kpi {{ 'crit' if d.totals.red else 'ok' }}"><div class="v">{{ d.totals.red }}</div><div class="l" data-i18n="gio.floor.overview.red_lines">Lines needing action</div></div>
+  <div class="gio-kpi {{ 'crit' if d.totals.down else 'ok' }}"><div class="v">{{ d.totals.down }}</div><div class="l" data-i18n="gio.kpi.down">Machines down</div></div>
+</div>
+
+{% if d.factories %}
+<nav class="gfl-filter" aria-label="Factory">
+  <a href="{{ url_for('gio.floor_overview') }}" {% if not d.factory %}aria-current="page"{% endif %} data-i18n="gio.floor.all_factories">All factories</a>
+  {% for f in d.factories %}
+  <a href="{{ url_for('gio.floor_overview', factory=f) }}" {% if d.factory == f %}aria-current="page"{% endif %}>{{ f }}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+
+{% if d.lines %}
+<div class="gfl-lines">
+  {% for ln in d.lines %}
+  <article class="gfl-line {{ rag_tone[ln.status] }}" aria-labelledby="ln{{ ln.id }}">
+    <header>
+      <h2 id="ln{{ ln.id }}">{{ ln.name }}</h2>
+      {% if ln.mine %}<span class="gio-chip info" data-i18n="gio.floor.mine">My line</span>{% endif %}
+      <span class="gio-chip {{ rag_tone[ln.status] }}" data-i18n="gio.floor.rag.{{ ln.status }}">{{ ln.status }}</span>
+    </header>
+    <div class="gfl-out">
+      <span class="big">{{ ln.output }}</span>
+      <span class="muted">/ {{ ln.target or '—' }} <span data-i18n="gio.pcs">pcs</span></span>
+      <span class="pct">{{ (ln.pct ~ '%') if ln.pct is not none else '' }}</span>
+    </div>
+    <div class="gio-bar {{ rag_tone[ln.rag] if ln.rag in rag_tone else '' }}" role="img" aria-label="{{ ln.pct or 0 }}%"><i style="width:{{ [ln.pct or 0, 100]|min }}%"></i></div>
+    <dl class="gfl-stats">
+      <div><dt data-i18n="gio.kpi.efficiency">Efficiency</dt><dd>{{ (ln.efficiency ~ '%') if ln.efficiency is not none else '—' }}</dd></div>
+      <div><dt data-i18n="gio.kpi.dhu">DHU</dt><dd class="{{ 'crit' if 'dhu' in ln.alerts else '' }}">{{ ln.dhu if ln.dhu is not none else '—' }}</dd></div>
+      <div><dt data-i18n="gio.kpi.down">Machines down</dt><dd class="{{ 'crit' if ln.down else '' }}">{{ ln.down }}</dd></div>
+      <div><dt data-i18n="gio.floor.present">Present</dt><dd>{{ ln.present }}/{{ ln.operators }}</dd></div>
+    </dl>
+    <div class="gfl-order muted">
+      {% if ln.order_no %}<span data-i18n="gio.order">Order</span> {{ ln.order_no }}{% if ln.style %} · {{ ln.style }}{% endif %}
+      {% else %}<span data-i18n="gio.floor.no_order">No running order today</span>{% endif %}
+    </div>
+    {% if ln.alerts %}
+    <ul class="gfl-alerts" aria-label="Alerts">
+      {% for a in ln.alerts %}<li class="gio-chip {{ 'crit' if a in ('down','dhu') else 'warn' }}" data-i18n="gio.floor.alert.{{ a }}">{{ a }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+    <footer>
+      {% if ln.down %}<a class="btn btn-sm btn-ghost" href="{{ url_for('gio.floor_downtime', line=ln.id) }}" data-i18n="gio.floor.see_down">See stopped machines</a>{% endif %}
+      <a class="btn btn-sm btn-ghost" href="{{ url_for('gio.floor_tv_live', line=ln.id) }}" data-i18n="gio.floor.open_tv">Open on TV</a>
+    </footer>
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<div class="panel"><div class="gio-empty">
+  <b data-i18n="gio.floor.overview.empty">No active lines yet</b>
+  <span data-i18n="gio.floor.overview.empty_d">Add production lines and switch them on in Garments IO setup; they appear here with today's numbers.</span>
+  {% if can('gio_manage') %}<div class="mt-4"><a class="btn btn-primary" href="{{ url_for('gio.setup') }}" data-i18n="gio.group.setup">Setup</a></div>{% endif %}
+</div></div>
+{% endif %}
+{% endblock %}

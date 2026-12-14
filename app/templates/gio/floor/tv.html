@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+{% block title %}TV screens{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-floor.css') }}">
+{% endblock %}
+{% block content %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow"><a href="{{ url_for('gio.index') }}" data-i18n="gio.title">Garments IO</a></div>
+    <h1 data-i18n="gio.floor.tv.page_title">TV screens</h1>
+    <div class="sub" data-i18n="gio.floor.tv.page_sub">Full-screen boards for the floor: big numbers readable from across the hall, refreshed every 30 seconds, rotating by themselves.</div>
+  </div>
+</div>
+
+<section class="panel" aria-labelledby="hPlay">
+  <div class="panel-head"><h3 id="hPlay" data-i18n="gio.floor.tv.open_now">Open a screen on this device</h3></div>
+  <div class="panel-pad">
+    <form method="get" action="{{ url_for('gio.floor_tv_live') }}" class="gfl-form" id="gflLive">
+      <div class="field">
+        <label for="tvLine" data-i18n="gio.line">Line</label>
+        <select id="tvLine" name="line" class="gfl-select">
+          <option value="" data-i18n="gio.all_lines">All lines</option>
+          {% for l in lines %}<option value="{{ l.id }}" {% if l.id == my_line %}selected{% endif %}>{{ l.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <fieldset class="gfl-checks">
+        <legend data-i18n="gio.floor.tv.screens">Screens</legend>
+        {% for s in screens %}
+        <label><input type="checkbox" value="{{ s }}" checked data-screen> <span data-i18n="gio.floor.tv.s_{{ s }}">{{ s }}</span></label>
+        {% endfor %}
+      </fieldset>
+      <input type="hidden" name="screens" value="{{ screens|join(',') }}">
+      <button class="btn btn-primary gio-big" type="submit" data-i18n="gio.floor.tv.play">Play full screen</button>
+    </form>
+    <p class="muted gfl-note"><span data-i18n="gio.floor.tv.rotate_note">Each screen shows for</span> {{ rotate }} <span data-i18n="gio.floor.tv.seconds">seconds</span>.</p>
+  </div>
+</section>
+
+{% if manage %}
+<section class="panel mt-4" aria-labelledby="hDisp">
+  <div class="panel-head"><h3 id="hDisp" data-i18n="gio.floor.tv.displays">Floor TVs</h3></div>
+  <div class="panel-pad">
+    {% if public %}
+    <p class="gio-chip warn" data-i18n="gio.floor.tv.public_on">TV links open without sign-in. Anyone with a link sees that board.</p>
+    {% else %}
+    <p class="muted"><span data-i18n="gio.floor.tv.public_off">TV links need a signed-in user until an admin enables public TV links in setup.</span>
+      <a href="{{ url_for('gio.setup') }}" data-i18n="gio.group.setup">Setup</a></p>
+    {% endif %}
+
+    {% if displays %}
+    <div class="tbl-scroll"><table class="tbl">
+      <thead><tr><th data-i18n="gio.floor.tv.name">Name</th><th data-i18n="gio.floor.tv.screens">Screens</th><th data-i18n="gio.line">Line</th><th data-i18n="gio.floor.tv.last_seen">Last seen</th><th data-i18n="gio.actions">Actions</th></tr></thead>
+      <tbody>
+      {% for d in displays %}
+      <tr id="d{{ d.id }}" class="{{ '' if d.active else 'muted' }}">
+        <td><b>{{ d.name }}</b> <span class="tag">{{ d.lang|upper }}</span>{% if not d.active %} <span class="gio-chip" data-i18n="gio.floor.tv.revoked">Revoked</span>{% endif %}</td>
+        <td>{% for s in d.playlist.screens %}<span class="gio-chip" data-i18n="gio.floor.tv.s_{{ s }}">{{ s }}</span> {% endfor %}</td>
+        <td>{{ d.line_name or '' }}{% if not d.line_name %}<span data-i18n="gio.all_lines">All lines</span>{% endif %}</td>
+        <td>{{ d.last_seen_at|lt(16) if d.last_seen_at else '—' }}</td>
+        <td>
+          {% if d.active %}
+          {% set link = url_for('gio.floor_tv_display', token=d.token, _external=True) %}
+          <div class="flex gap center wrap">
+            <label class="sr-only" for="lk{{ d.id }}" data-i18n="gio.floor.tv.link">Link</label>
+            <input id="lk{{ d.id }}" class="gfl-link" type="text" readonly value="{{ link }}">
+            <button class="btn btn-ghost btn-sm" type="button" data-copy="lk{{ d.id }}" data-i18n="gio.floor.tv.copy">Copy link</button>
+            <a class="btn btn-ghost btn-sm" href="{{ link }}" target="_blank" rel="noopener" data-i18n="gio.open">Open</a>
+            <form method="post" action="{{ url_for('gio.floor_display_revoke', did=d.id) }}" data-confirm>
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="btn btn-ghost btn-sm" type="submit" data-i18n="gio.floor.tv.revoke">Revoke</button>
+            </form>
+          </div>
+          {% else %}<span class="muted">{{ d.revoked_by or '' }} {{ d.revoked_at|lt(16) if d.revoked_at else '' }}</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+    <div class="gio-empty"><b data-i18n="gio.floor.tv.no_displays">No floor TV yet</b><span data-i18n="gio.floor.tv.no_displays_d">Add one below, then open its link once on the TV's browser and leave it running.</span></div>
+    {% endif %}
+
+    <h4 class="mt-4" data-i18n="gio.floor.tv.add">Add a floor TV</h4>
+    <form method="post" action="{{ url_for('gio.floor_display_create') }}" class="gfl-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="field">
+        <label for="dName" data-i18n="gio.floor.tv.name">Name</label>
+        <input id="dName" name="name" required maxlength="80" placeholder="Sewing hall TV 1">
+      </div>
+      <div class="field">
+        <label for="dLine" data-i18n="gio.line">Line</label>
+        <select id="dLine" name="line_id" class="gfl-select">
+          <option value="" data-i18n="gio.all_lines">All lines</option>
+          {% for l in lines %}<option value="{{ l.id }}">{{ l.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="dLang" data-i18n="gio.floor.tv.lang">Language</label>
+        <select id="dLang" name="lang" class="gfl-select">
+          <option value="ar">العربية</option><option value="en">English</option><option value="tr">Türkçe</option>
+        </select>
+      </div>
+      <fieldset class="gfl-checks">
+        <legend data-i18n="gio.floor.tv.screens">Screens</legend>
+        {% for s in screens %}<label><input type="checkbox" name="screens" value="{{ s }}" checked> <span data-i18n="gio.floor.tv.s_{{ s }}">{{ s }}</span></label>{% endfor %}
+      </fieldset>
+      <button class="btn btn-primary" type="submit" data-i18n="gio.floor.tv.create">Create TV link</button>
+    </form>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  function tr(k, en) { var v = window.tcT ? window.tcT(k) : k; return v && v !== k ? v : en; }
+  var live = document.getElementById("gflLive");
+  if (live) live.addEventListener("submit", function () {
+    var picked = [].slice.call(live.querySelectorAll("[data-screen]:checked")).map(function (c) { return c.value; });
+    live.querySelector("input[name=screens]").value = picked.join(",");
+  });
+  document.querySelectorAll("[data-copy]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var inp = document.getElementById(b.getAttribute("data-copy"));
+      function done() { b.textContent = tr("gio.floor.tv.copied", "Copied"); }
+      if (navigator.clipboard) navigator.clipboard.writeText(inp.value).then(done, function () { inp.select(); });
+      else { inp.select(); try { document.execCommand("copy"); done(); } catch (e) {} }
+    });
+  });
+  document.querySelectorAll("form[data-confirm]").forEach(function (f) {
+    f.addEventListener("submit", function (e) {
+      if (!confirm(tr("gio.floor.tv.revoke_q", "Revoke this TV link? The TV stops updating at once."))) e.preventDefault();
+    });
+  });
+})();
+</script>
+{% endblock %}

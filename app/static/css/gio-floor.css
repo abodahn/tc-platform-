@@ -1,0 +1,73 @@
+/* Garments IO / floor lane — overview, downtime, machines, TV admin pages.
+   On top of gio.css. Phone first: one column, 48px targets; state colour only. */
+
+/* filter chips (factory, period) */
+.gfl-filter { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-bottom: var(--sp-4); }
+.gfl-filter a, .gfl-seg a { min-height: 48px; display: inline-flex; align-items: center; padding: 0 16px;
+  border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--panel); color: inherit;
+  text-decoration: none; font-weight: 600; white-space: nowrap; }
+.gfl-filter a[aria-current], .gfl-seg a[aria-current] { border-color: var(--ink-2); background: var(--panel-2);
+  box-shadow: inset 0 0 0 1px var(--ink-2); }
+.gfl-filter a:focus-visible, .gfl-seg a:focus-visible { outline: 2px solid var(--tc-red); outline-offset: 2px; }
+.gfl-seg { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-inline-start: auto; }
+.gfl-seg a { min-height: 40px; padding: 0 12px; font-size: var(--fs-sm); }
+
+/* one card per line (a line is an object, so cards are right here) */
+.gfl-lines { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.gfl-line { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-4);
+  display: flex; flex-direction: column; gap: var(--sp-3); }
+.gfl-line.crit { border-color: color-mix(in srgb, var(--crit) 55%, var(--line)); }
+.gfl-line.warn { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
+.gfl-line.ok { border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); }
+.gfl-line header { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+.gfl-line h2 { margin: 0; font-size: var(--fs-lg); font-weight: 700; margin-inline-end: auto; }
+.gfl-out { display: flex; align-items: baseline; gap: var(--sp-2); font-variant-numeric: tabular-nums; }
+.gfl-out .big { font-size: var(--fs-3xl); font-weight: 800; line-height: 1; }
+.gfl-out .pct { margin-inline-start: auto; font-size: var(--fs-xl); font-weight: 700; }
+.gfl-line.crit .gfl-out .pct { color: var(--crit); }
+.gfl-line.warn .gfl-out .pct { color: var(--warn); }
+.gfl-line.ok .gfl-out .pct { color: var(--ok); }
+.gfl-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: var(--sp-2); margin: 0; }
+.gfl-stats div { background: var(--panel-2); border-radius: var(--r-sm); padding: 8px 10px; }
+.gfl-stats dt { color: var(--muted); font-size: var(--fs-xs); }
+.gfl-stats dd { margin: 2px 0 0; font-size: var(--fs-lg); font-weight: 700; font-variant-numeric: tabular-nums; }
+.gfl-stats dd.crit, .gfl-crit { color: var(--crit); }
+.gfl-order { font-size: var(--fs-sm); }
+.gfl-alerts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.gfl-line footer { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: auto; }
+.gfl-line footer .btn { min-height: 44px; display: inline-flex; align-items: center; }
+
+/* stopped machines */
+.gfl-mlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.gfl-mrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: var(--r-sm); min-height: 48px; }
+.gfl-mrow.crit { border-color: color-mix(in srgb, var(--crit) 55%, var(--line)); background: var(--crit-bg); }
+.gfl-mrow .code { font-weight: 700; direction: ltr; unicode-bidi: isolate; }
+.gfl-mrow .name { flex: 1 1 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gfl-mrow .mins { font-weight: 700; }
+.gfl-reasons { list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); }
+.gfl-reasons li { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--line-2); }
+
+/* forms */
+.gfl-form { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: end; }
+.gfl-form .field label { display: block; font-size: var(--fs-sm); color: var(--muted); margin-bottom: 4px; }
+.gfl-form input[type=text], .gfl-form input:not([type]), .gfl-select { width: 100%; min-height: 48px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); color: var(--ink); font: inherit; }
+.gfl-checks { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px 12px; margin: 0;
+  display: flex; flex-wrap: wrap; gap: 4px 16px; grid-column: 1 / -1; }
+.gfl-checks legend { font-size: var(--fs-sm); color: var(--muted); padding: 0 4px; }
+.gfl-checks label { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.gfl-checks input { width: 20px; height: 20px; }
+.gfl-link { min-height: 40px; width: 22ch; max-width: 100%; padding: 0 8px; border: 1px solid var(--line);
+  border-radius: var(--r-sm); background: var(--panel-2); color: var(--muted); font-size: var(--fs-xs); direction: ltr; }
+.gfl-note { font-size: var(--fs-sm); margin: var(--sp-3) var(--sp-4); }
+.gio-empty > span { display: block; max-width: 56ch; margin: 0 auto; }
+
+@media (max-width: 640px) {
+  .gfl-lines { grid-template-columns: 1fr; }
+  .gfl-seg { margin-inline-start: 0; width: 100%; }
+  .gfl-form { grid-template-columns: 1fr; }
+}
+@media (pointer: coarse) {
+  .gfl-line .btn, .gfl-mrow .btn, .tbl td .btn, .gfl-seg a { min-height: 48px; display: inline-flex; align-items: center; }
+}
