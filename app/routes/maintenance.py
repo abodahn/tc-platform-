@@ -364,7 +364,7 @@ def easy_report():
     _require("maint_ticket_create")
     # The fleet is thousands of machines: never all of them as cards. ?q= searches code /
     # name / line / area; with no search the worker's own recently reported machines come
-    # first, then the rest by code, EASY_CAP cards in all. ?machine=<id> (or code) skips step 1.
+    # first (latest report first), then the rest by code, EASY_CAP cards in all. ?machine=<id> (or code) skips step 1.
     cols = "SELECT id,code,name,type,area,line_no FROM mnt_machines WHERE is_active=1"
     q = (request.args.get("q") or "").strip()[:60]
     pre_key = (request.args.get("machine") or "").strip()[:60]
@@ -376,8 +376,10 @@ def easy_report():
                         (like, like, like, like, EASY_CAP))
     else:
         uid = (_u() or {}).get("id") or 0
-        mine = _all(cols + " AND id IN (SELECT machine_id FROM mnt_tickets WHERE requester_user_id=? "
-                    "AND machine_id IS NOT NULL) ORDER BY code LIMIT 12", (uid,))
+        mine = _all("SELECT m.id,m.code,m.name,m.type,m.area,m.line_no FROM mnt_machines m JOIN "
+                    "(SELECT machine_id, MAX(id) mx FROM mnt_tickets WHERE requester_user_id=? "
+                    "AND machine_id IS NOT NULL GROUP BY machine_id) r ON r.machine_id=m.id "
+                    "WHERE m.is_active=1 ORDER BY r.mx DESC LIMIT 12", (uid,))
         seen = {m["id"] for m in mine}
         machines = list(mine) + [m for m in _all(cols + " ORDER BY code LIMIT ?", (EASY_CAP,))
                                  if m["id"] not in seen][:EASY_CAP - len(mine)]
@@ -462,7 +464,7 @@ def ticket_new():
                 "priority": f.get("priority", "medium"), "severity": f.get("severity", "moderate"),
                 "safety_impact": f.get("safety_impact") == "on",
                 "production_stopped": f.get("production_stopped") == "on",
-                "est_downtime_min": f.get("est_downtime_min"), "shift": f.get("shift") or _shift_now(),
+                "est_downtime_min": f.get("est_downtime_min"), "shift": f.get("shift"),
                 "remarks": f.get("remarks"),
             }
             data["allow_duplicate"] = f.get("allow_duplicate") == "on"
@@ -1024,7 +1026,13 @@ def locations():
                 if not code or not vals["label_en"]:
                     flash("A place needs a code and a name.", "error")
                     return redirect(url_for("maintenance.locations"))
-                if conn.execute("SELECT 1 FROM mnt_locations WHERE UPPER(code)=?", (code,)).fetchone():
+                clash = conn.execute("SELECT id,is_active FROM mnt_locations WHERE UPPER(code)=?",
+                                     (code,)).fetchone()
+                if clash and not clash["is_active"]:
+                    # removed earlier: open it in the edit form; saving it brings it back
+                    flash("This place was removed from the list. Press Save to bring it back.", "info")
+                    return redirect(url_for("maintenance.locations", edit=clash["id"]))
+                if clash:
                     flash("A place with this code already exists.", "error")
                     return redirect(url_for("maintenance.locations", q=code))
                 cur = conn.execute("INSERT INTO mnt_locations (code," + ",".join(LOC_FIELDS) +

@@ -283,19 +283,23 @@ _TOKEN_OK = re.compile(r"[A-Za-z0-9_-]{8,40}")
 # per IP per 10 min: every phone on the factory Wi-Fi shares ONE public address, so this is
 # only a ceiling against a script; the per-machine 2-minute limit is the real flood guard
 QR_IP_MAX = 30
+# sticker actions per machine per 10 min once it already has an open ticket: a second worker
+# is still recorded, but someone hopping IPs cannot flood the ticket's comment thread
+QR_AGAIN_MAX = 5
 
 
 def _qr_user(lang):
     return {"id": None, "username": QR_USER, "full_name": "QR", "role": "", "lang_pref": lang}
 
 
-def _qr_throttle(conn, machine_id, ip, per_machine=True):
-    """'wait' (this machine, < 2 min) | 'busy' (this ip, QR_IP_MAX in 10 min) | None. Counts
-    mnt_audit 'qr_report' rows (one per accepted sticker action)."""
+def _qr_throttle(conn, machine_id, ip, per_machine=True, machine_max=1, machine_minutes=2):
+    """'wait' (this machine, machine_max in machine_minutes) | 'busy' (this ip, QR_IP_MAX in
+    10 min) | None. Counts mnt_audit 'qr_report' rows (one per accepted sticker action)."""
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     recent = "SELECT COUNT(*) n FROM mnt_audit WHERE action='qr_report' AND created_at>=? AND "
     if per_machine and conn.execute(recent + "entity_type='machine' AND entity_id=?",
-                    ((now - timedelta(minutes=2)).strftime(_TS), machine_id)).fetchone()["n"]:
+                    ((now - timedelta(minutes=machine_minutes)).strftime(_TS), machine_id)
+                                    ).fetchone()["n"] >= machine_max:
         return "wait"
     if ip and conn.execute(recent + "ip=?", ((now - timedelta(minutes=10)).strftime(_TS), ip)
                            ).fetchone()["n"] >= QR_IP_MAX:
@@ -399,9 +403,10 @@ def public_report(machine_id, fault_code_id, stopped, reporter, note, ip, lang="
             return None, "machine_not_found"
         mid = m["id"]
         t = open_ticket(conn, mid)
-        # already reported: the second worker's name and note are always kept (per-IP
-        # ceiling only); the machine's 2-minute window just mutes the second bell
-        if (held := _qr_throttle(conn, mid, ip, per_machine=not t)):
+        # already reported: a second worker's name and note are kept (up to QR_AGAIN_MAX per
+        # machine in 10 min); the machine's 2-minute window just mutes the second bell
+        if (held := _qr_throttle(conn, mid, ip, machine_max=QR_AGAIN_MAX if t else 1,
+                                 machine_minutes=10 if t else 2)):
             return None, held
         quiet = bool(t) and _qr_throttle(conn, mid, None) == "wait"
         if not t and not _code(conn, fault_code_id, "symptom"):
@@ -480,19 +485,20 @@ def tell_again_signed(ticket_id, user, body, files=None):
 
 
 # Shift letters from the clock: mnt_settings.shift_starts = the start times (Cairo, HH:MM) of
-# shifts A, B, C. Before the first start of the day is still the last (night) shift.
+# shifts A, B, C in that order (A may be the night shift). Before the earliest start of the
+# day it is still the shift that started latest the evening before.
 SHIFT_DEFAULT = "07:00,15:00,23:00"
 
 
 def parse_shift_starts(value):
-    """'07:00,15:00,23:00' -> [420, 900, 1380] (sorted, 1-3 distinct times) | None when invalid."""
+    """'23:00,07:00,15:00' -> [1380, 420, 900] (typed order = A, B, C; 1-3 distinct times) | None when invalid."""
     out = []
     for part in str(value or "").split(","):
         mt = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*", part)
         if not mt or int(mt.group(1)) > 23 or int(mt.group(2)) > 59:
             return None
         out.append(int(mt.group(1)) * 60 + int(mt.group(2)))
-    return sorted(out) if 1 <= len(out) <= 3 and len(set(out)) == len(out) else None
+    return out if 1 <= len(out) <= 3 and len(set(out)) == len(out) else None
 
 
 def current_shift(conn, now=None):
@@ -502,11 +508,9 @@ def current_shift(conn, now=None):
         or parse_shift_starts(SHIFT_DEFAULT)
     now = now or now_local()
     mins = now.hour * 60 + now.minute
-    idx = len(starts) - 1
-    for i, st in enumerate(starts):
-        if mins >= st:
-            idx = i
-    return "ABC"[idx]
+    # the latest start at or before now; none yet today -> the latest start overall (wraps midnight)
+    started = [st for st in starts if st <= mins] or starts
+    return "ABC"[starts.index(max(started))]
 
 
 def start_work(ticket_id, user, ip=None):

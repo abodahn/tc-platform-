@@ -36,6 +36,7 @@ MESSAGES = {
     "Write 1 to 3 shift start times, like 07:00,15:00,23:00.": {"ar": "اكتب من 1 لـ 3 مواعيد لبداية الورديات، زي 07:00,15:00,23:00.", "tr": "07:00,15:00,23:00 gibi 1 ile 3 arası vardiya başlangıç saati yazın."},
     "A place needs a code and a name.": {"ar": "المكان لازم يكون له كود واسم.", "tr": "Bir yerin kodu ve adı olmalı."},
     "A place with this code already exists.": {"ar": "فيه مكان بنفس الكود ده.", "tr": "Bu koda sahip bir yer zaten var."},
+    "This place was removed from the list. Press Save to bring it back.": {"ar": "المكان ده اتشال من القايمة قبل كده. دوس حفظ عشان يرجع.", "tr": "Bu yer listeden kaldırılmıştı. Geri getirmek için Kaydet'e basın."},
     "Reported again": {"ar": "بلاغ تاني على نفس المكنة", "tr": "Tekrar bildirildi"},
     "%s (%s): another worker reported this machine again": {"ar": "%s (%s): عامل تاني بلّغ عن نفس المكنة", "tr": "%s (%s): başka bir çalışan bu makineyi tekrar bildirdi"},
     "%s (%s): another worker reported this machine again - the machine is stopped": {"ar": "%s (%s): عامل تاني بلّغ عن نفس المكنة - المكنة واقفة", "tr": "%s (%s): başka bir çalışan bu makineyi tekrar bildirdi - makine duruyor"},

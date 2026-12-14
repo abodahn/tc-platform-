@@ -18,8 +18,9 @@
 
     <div class="divider"></div>
     <div class="muted" style="font-size:13px" data-i18n="m.scan_manual">Or enter the machine code manually</div>
-    <form method="get" class="flex gap center mt-3" style="justify-content:center">
-      <input name="code" placeholder="M-001" aria-label="Machine code" autocapitalize="characters" required style="height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 14px;font-size:16px;text-transform:uppercase">
+    <form method="get" class="flex gap center mt-3" style="justify-content:center;position:relative">
+      <label class="sr-only" for="scanCode" data-i18n="m.machine_code">Machine code</label>
+      <input id="scanCode" name="code" placeholder="M-001" autocapitalize="characters" required style="height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 14px;font-size:16px;text-transform:uppercase">
       <button class="btn btn-primary"><svg class="ico"><use href="#i-target"></use></svg><span data-i18n="m.go">Go</span></button>
     </form>
   </div>

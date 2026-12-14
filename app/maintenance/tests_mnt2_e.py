@@ -209,6 +209,12 @@ with app.app_context():
     finally:
         c.close()
     ck("shift taken from the clock (not a hard-coded A)", t2 and t2["shift"] == now_shift, (t2 and t2["shift"], now_shift))
+    from app.maintenance import services as svc
+    tid_b, _e = svc.create_ticket({"description": "svc shift kept", "shift": "B"}, SUP2)
+    tid_n, _e2 = svc.create_ticket({"description": "svc no shift"}, SUP2)
+    ck("create_ticket keeps a given shift, fills a missing one from the clock",
+       one("SELECT shift FROM mnt_tickets WHERE id=?", (tid_b,))["shift"] == "B"
+       and one("SELECT shift FROM mnt_tickets WHERE id=?", (tid_n,))["shift"] == now_shift, (_e, _e2))
     M3 = machine("E-003")
     r = post(c1, "/maintenance/tickets/new", dict(easy, machine_id=str(M3), fault_code="no_such_code"))
     ck("unknown fault code -> ticket still created, no fault code",
@@ -230,6 +236,11 @@ with app.app_context():
     ck("no search -> at most EASY_CAP cards (not the whole fleet)", 0 < n_cards <= 48, n_cards)
     ck("the worker's own reported machines come first",
        b.find(">E-001<") != -1 and b.find(">E-001<") < b.find(">Z-000<"), (b.find(">E-001<"), b.find(">Z-000<")))
+    ck("own machines: latest report first (E-003 before E-002 before E-001, not code order)",
+       -1 < b.find(">E-003<") < b.find(">E-002<") < b.find(">E-001<"),
+       (b.find(">E-003<"), b.find(">E-002<"), b.find(">E-001<")))
+    ck("requester index exists", any(r["name"] == "ix_mnt_ticket_requester"
+                                     for r in q("SELECT name FROM sqlite_master WHERE type='index'")))
     ck("search box + Scan button on the page", 'name="q"' in b and "/maintenance/scan" in b)
     b = c1.get("/maintenance/easy?q=kansai").get_data(as_text=True)
     ck("search by name finds it, only it", "K-777" in b and b.count('class="er-card"') == 1, b.count('class="er-card"'))
@@ -248,7 +259,7 @@ with app.app_context():
     # ------------------------------------------------------------------
     print("\n(4) shift helpers + settings editor")
     ck("parse '07:00,15:00,23:00'", ms.parse_shift_starts("07:00,15:00,23:00") == [420, 900, 1380])
-    ck("parse sorts and trims", ms.parse_shift_starts(" 15:00, 6:30 ") == [390, 900])
+    ck("parse keeps typed order (A, B, C) and trims", ms.parse_shift_starts(" 15:00, 6:30 ") == [900, 390])
     ck("parse refuses junk / 25:00 / 4 shifts / duplicates / empty",
        all(ms.parse_shift_starts(v) is None for v in ("abc", "25:00", "07:61", "1:00,2:00,3:00,4:00", "07:00,07:00", "")))
 
@@ -275,6 +286,15 @@ with app.app_context():
        one("SELECT value FROM mnt_settings WHERE key='shift_starts'")["value"] == "06:00,14:00,22:00")
     ck("manager without maint_admin -> 403 on settings POST",
        post(client(MGR), "/maintenance/settings", {"shift_starts": "08:00"}).status_code == 403)
+    post(ca, "/maintenance/settings", {"shift_starts": "23:00,07:00,15:00"})
+    ck("night-first order saved as typed",
+       one("SELECT value FROM mnt_settings WHERE key='shift_starts'")["value"] == "23:00,07:00,15:00")
+    c = get_db()
+    try:
+        got = [ms.current_shift(c, _T(h, m)) for h, m in ((23, 0), (2, 0), (6, 59), (7, 0), (14, 59), (15, 0), (22, 59))]
+    finally:
+        c.close()
+    ck("A = night shift when typed first (23-07 A, 07-15 B, 15-23 C)", got == ["A", "A", "A", "B", "B", "C", "C"], got)
     x("UPDATE mnt_settings SET value='zzz' WHERE key='shift_starts'")
     c = get_db()
     try:
@@ -296,6 +316,8 @@ with app.app_context():
                                                      "reporter": "Ali", "lang": "ar"})
     ck("first QR report -> new", done(r) == "new", r.headers.get("Location"))
     T5 = one("SELECT id FROM mnt_tickets WHERE machine_id=?", (M5,))["id"]
+    ck("QR-opened ticket gets the shift from the clock",
+       one("SELECT shift FROM mnt_tickets WHERE id=?", (T5,))["shift"] in ("A", "B", "C"))
     x("UPDATE mnt_tickets SET assigned_to=? WHERE id=?", (TECH["full_name"], T5))
     bq = bells(TECH["username"], "Reported again from QR")
     r = post(A2, "/maintenance/q/%s/report" % tok5, {"reporter": "Sara", "note": "oil leak", "lang": "ar"})
@@ -319,6 +341,19 @@ with app.app_context():
     post(A1, "/maintenance/q/%s/report" % tok6, {"fault_code_id": fc("sew_thread"), "stopped": "0"})
     ck("a NEW ticket on a machine is still throttled per machine (2 min)",
        one("SELECT COUNT(*) n FROM mnt_tickets WHERE machine_id=?", (M6,))["n"] == 1)
+    # open ticket: 'again' comments capped per machine (QR_AGAIN_MAX in 10 min), whatever the IP
+    x("UPDATE mnt_audit SET created_at=? WHERE action='qr_report'", (ago(11),))
+    n0 = one("SELECT COUNT(*) n FROM mnt_comments WHERE ticket_id=?", (T5,))["n"]
+    res = [done(post(anon("10.9.0.%d" % i), "/maintenance/q/%s/report" % tok5,
+                     {"reporter": "W%d" % i, "note": "flood", "lang": "ar"})) for i in range(ms.QR_AGAIN_MAX + 2)]
+    ck("open ticket: %d 'again' from different IPs, then 'wait'" % ms.QR_AGAIN_MAX,
+       res == ["again"] * ms.QR_AGAIN_MAX + ["wait", "wait"], res)
+    ck("no comments past the per-machine cap",
+       one("SELECT COUNT(*) n FROM mnt_comments WHERE ticket_id=?", (T5,))["n"] == n0 + ms.QR_AGAIN_MAX)
+    x("UPDATE mnt_audit SET created_at=? WHERE action='qr_report'", (ago(11),))
+    ck("after 10 minutes 'again' is accepted again",
+       done(post(anon("10.9.1.1"), "/maintenance/q/%s/report" % tok5, {"reporter": "Z", "lang": "ar"})) == "again")
+    x("UPDATE mnt_audit SET created_at=? WHERE action='qr_report'", (ago(11),))
 
     # ------------------------------------------------------------------
     print("\n(6) QR hand-back needs the tester's name")
@@ -436,6 +471,16 @@ with app.app_context():
     post(ca, "/maintenance/locations", {"id": str(row["id"]), "label_en": "Line B-02 (new)", "hide": "1"})
     ck("hide -> is_active 0, gone from the list", one("SELECT is_active FROM mnt_locations WHERE id=?", (row["id"],))
        ["is_active"] == 0 and "LINE-B-02" not in ca.get("/maintenance/locations").get_data(as_text=True))
+    r = post(ca, "/maintenance/locations", {"code": "line-b-02", "label_en": "Line B02 again"})
+    ck("re-adding a removed code opens its edit form (not 'already exists')",
+       r.status_code == 302 and "edit=%d" % row["id"] in r.headers.get("Location", ""), r.headers.get("Location"))
+    ck("still one row with that code", one("SELECT COUNT(*) n FROM mnt_locations WHERE UPPER(code)='LINE-B-02'")["n"] == 1)
+    post(ca, "/maintenance/locations", {"id": str(row["id"]), "label_en": "Line B-02 (new)", "level": "line"})
+    ck("saving the edit form brings it back",
+       one("SELECT is_active FROM mnt_locations WHERE id=?", (row["id"],))["is_active"] == 1
+       and "LINE-B-02" in ca.get("/maintenance/locations").get_data(as_text=True))
+    r = post(ca, "/maintenance/locations", {"code": "LINE-B-02", "label_en": "dup"})
+    ck("active duplicate still refused (?q=)", "q=LINE-B-02" in r.headers.get("Location", ""), r.headers.get("Location"))
     ck("edit of an unknown id -> 404", post(ca, "/maintenance/locations", {"id": "999999", "label_en": "x"}).status_code == 404)
     ck("manager (no maint_admin) POST -> 403",
        post(client(MGR), "/maintenance/locations", {"code": "M-X", "label_en": "x"}).status_code == 403)
@@ -450,6 +495,11 @@ with app.app_context():
        and "say('mt2e.scan_scanning'" in b and "noLive('mt2e.scan_no_camera'" in b)
     ck("no hard-coded English textContent left", 'msg.textContent = "' not in b)
     ck("phone-camera tip present", 'data-i18n="mt2e.scan_tip"' in b)
+    eb = c1.get("/maintenance/easy").get_data(as_text=True)
+    ck("screen-reader text is translatable (no English-only aria-label on scan / easy search)",
+       'aria-label="' not in b.split('id="scanCode"')[0].split("<form")[-1] and 'data-i18n="m.machine_code"' in b
+       and 'aria-label="Search"' not in eb and 'aria-label="Scan QR"' not in eb
+       and 'aria-label="Machine number' not in eb and 'class="sr-only" data-i18n="m.reg_search"' in eb)
     r = c1.get("/maintenance/scan?code=e-001")
     ck("manual code in lower case -> machine screen", r.status_code == 302 and "/maintenance/m/E-001" in r.headers["Location"],
        r.headers.get("Location"))

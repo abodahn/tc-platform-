@@ -356,6 +356,10 @@ def create_ticket(data, user, ip=None, submit=True):
                 overridden = dup["ticket_no"]
 
         priority = data.get("priority", "medium")
+        shift = data.get("shift")
+        if not shift:      # QR sticker / machine screen / Terminal pass none: take it from the clock
+            from app.maintenance import machine_screen as ms   # here: machine_screen imports this module
+            shift = ms.current_shift(conn)
         cur = conn.execute(
             """INSERT INTO mnt_tickets
                (requester,requester_user_id,department,area,line_no,machine_id,machine_code,
@@ -369,7 +373,7 @@ def create_ticket(data, user, ip=None, submit=True):
              priority, data.get("severity", "moderate"),
              1 if data.get("safety_impact") else 0,
              1 if data.get("production_stopped") else 0,
-             int(data.get("est_downtime_min") or 0), data.get("shift"),
+             int(data.get("est_downtime_min") or 0), shift,
              data.get("remarks"), "submitted" if submit else "draft", _now()))
         tid = cur.lastrowid
         # Start the SLA clock at creation (scaled by priority) -- previously the

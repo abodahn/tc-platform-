@@ -67,9 +67,9 @@
     <div class="er-prompt"><span data-i18n="m.easy_pick_machine">👆 Choose your machine</span><button class="er-spk flat" type="button" data-speak>🔊</button></div>
     <form class="er-find" method="get" action="{{ url_for('maintenance.easy_report') }}" role="search">
       <input type="search" name="q" value="{{ q }}" maxlength="60" inputmode="search" autocomplete="off"
-             aria-label="Machine number, name or line" data-i18n-ph="mt2e.easy_search_ph" placeholder="Machine number, name or line">
-      <button class="er-findbtn" type="submit" aria-label="Search">🔍</button>
-      <a class="er-findbtn" href="{{ url_for('maintenance.scan') }}" aria-label="Scan QR"><span aria-hidden="true">📷</span>&nbsp;<span data-i18n="mt2e.easy_scan">Scan</span></a>
+             data-i18n-ph="mt2e.easy_search_ph" placeholder="Machine number, name or line">
+      <button class="er-findbtn" type="submit" style="position:relative"><span aria-hidden="true">🔍</span><span class="sr-only" data-i18n="m.reg_search">Search</span></button>
+      <a class="er-findbtn" href="{{ url_for('maintenance.scan') }}"><span aria-hidden="true">📷</span>&nbsp;<span data-i18n="mt2e.easy_scan">Scan</span></a>
     </form>
     {% if q %}<a class="er-sub" href="{{ url_for('maintenance.easy_report') }}" data-i18n="m.reg_clear">Clear</a>{% endif %}
     <div class="er-grid" id="erMachines">
