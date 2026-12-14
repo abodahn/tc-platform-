@@ -243,6 +243,21 @@ def services_tests(app):
               and t["ops"][0].get("employee_code"), t and len(t["ops"]))
     t = svc.trace(conn, "TST 900/1")
     check("trace order no", t and t["hit"]["kind"] == "order" and t["order"]["id"] == oid)
+    # fabric chain: wh_rolls -> cut_lay_rolls -> cut_lays -> mes_bundles (lay_id)
+    rid = conn.execute("INSERT INTO wh_rolls (roll_no, material_id, supplier_lot, shade_lot, grade) VALUES (?,?,?,?,?)",
+                       ("R-T1", 1, "SUP-LOT-9", "A1", "A")).lastrowid
+    lay = conn.execute("INSERT INTO cut_lays (order_id, lay_no, plies) VALUES (?,?,?)", (oid, "LAY-T1", 40)).lastrowid
+    conn.execute("INSERT INTO cut_lay_rolls (lay_id, roll_id, roll_no, shade_lot, meters) VALUES (?,?,?,?,?)",
+                 (lay, rid, "R-T1", "A1", 80))
+    conn.execute("INSERT INTO mes_bundles (bundle_no, order_id, size, color, qty, lay_id) VALUES (?,?,?,?,?,?)",
+                 ("BT-TRACE-1", oid, "30", "Blue", 20, lay))
+    conn.commit()
+    t = svc.trace(conn, "bt-trace-1")
+    check("trace bundle -> lay -> roll with supplier lot", t and t["lays"] and t["rolls"]
+          and t["rolls"][0].get("supplier_lot") == "SUP-LOT-9" and "unit_cost" not in t["rolls"][0],
+          t and t["rolls"])
+    t = svc.trace(conn, "CTN-TST9001-0001")
+    check("trace carton reaches the fabric roll of its bundles", t and any(r.get("roll_no") == "R-T1" for r in t["rolls"]))
     check("trace unknown -> None", svc.trace(conn, "NOPE-404") is None and svc.trace(conn, "") is None)
 
     # --- hub hooks

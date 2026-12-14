@@ -964,8 +964,15 @@ def trace(conn, code):
     else:
         lays = _q(conn, "SELECT * FROM cut_lays WHERE order_id=? ORDER BY id", (oid,))
     lids = [x["id"] for x in lays]
-    rolls = _q(conn, "SELECT r.*, l.lay_no FROM cut_lay_rolls r LEFT JOIN cut_lays l ON l.id=r.lay_id "
-                     "WHERE r.lay_id IN (%s) ORDER BY r.id" % ",".join("?" * len(lids)), lids) if lids else []
+    rolls = []
+    if lids:
+        marks = ",".join("?" * len(lids))
+        # the warehouse roll behind each lay roll (supplier lot, grade); never its cost
+        rolls = _q(conn, "SELECT r.*, l.lay_no, w.supplier_lot, w.grade FROM cut_lay_rolls r "
+                         "LEFT JOIN cut_lays l ON l.id=r.lay_id LEFT JOIN wh_rolls w ON w.id=r.roll_id "
+                         "WHERE r.lay_id IN (%s) ORDER BY r.id" % marks, lids) or \
+            _q(conn, "SELECT r.*, l.lay_no FROM cut_lay_rolls r LEFT JOIN cut_lays l ON l.id=r.lay_id "
+                     "WHERE r.lay_id IN (%s) ORDER BY r.id" % marks, lids)
     ops = []
     if bids:
         ops = _q(conn, "SELECT s.ts, s.qty, s.result, s.station, s.bundle_id, p.seq, p.name AS op_name, "

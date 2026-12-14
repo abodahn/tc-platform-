@@ -246,6 +246,7 @@ I18N = {
     "gio.pack.tr.roll": ("Roll", "الرول", "Top"),
     "gio.pack.tr.shade": ("Shade lot", "لوط اللون", "Ton lotu"),
     "gio.pack.tr.meters": ("Metres", "متر", "Metre"),
+    "gio.pack.tr.supplier_lot": ("Supplier lot / grade", "لوط المورد / الدرجة", "Tedarikçi lotu / kalite"),
     "gio.pack.tr.lay": ("Lay", "الفرشة", "Pastal"),
     "gio.pack.tr.none_rolls": ("No fabric rolls recorded on the lays.", "مفيش رولات قماش متسجلة على الفرشات.",
                                "Pastallarda kayıtlı kumaş topu yok."),

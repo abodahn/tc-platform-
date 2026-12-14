@@ -58,8 +58,8 @@
         <h3><span data-i18n="gio.pack.tr.fabric">Fabric</span> <span class="gio-chip">{{ t.rolls|length + t.lots|length }}</span></h3>
         {% if t.lots %}<div class="muted" style="font-size:var(--fs-sm)">{% for l in t.lots %}{{ l.lot_ref }} · {{ l.material or '' }}{% if l.country_of_origin %} ({{ l.country_of_origin }}){% endif %}{{ '; ' if not loop.last }}{% endfor %}</div>{% endif %}
         {% if t.rolls %}
-        <div class="tbl-scroll"><table class="tbl"><thead><tr><th data-i18n="gio.pack.tr.roll">Roll</th><th data-i18n="gio.pack.tr.shade">Shade lot</th><th class="gio-num" data-i18n="gio.pack.tr.meters">Metres</th><th data-i18n="gio.pack.tr.lay">Lay</th></tr></thead>
-          <tbody>{% for r in t.rolls[:60] %}<tr><td>{{ r.roll_no or r.roll_id }}</td><td>{{ r.shade_lot or '—' }}</td><td class="gio-num">{{ r.meters or '' }}</td><td>{{ r.lay_no or '' }}</td></tr>{% endfor %}</tbody></table></div>
+        <div class="tbl-scroll"><table class="tbl"><thead><tr><th data-i18n="gio.pack.tr.roll">Roll</th><th data-i18n="gio.pack.tr.shade">Shade lot</th><th data-i18n="gio.pack.tr.supplier_lot">Supplier lot / grade</th><th class="gio-num" data-i18n="gio.pack.tr.meters">Metres</th><th data-i18n="gio.pack.tr.lay">Lay</th></tr></thead>
+          <tbody>{% for r in t.rolls[:60] %}<tr><td>{{ r.roll_no or r.roll_id }}</td><td>{{ r.shade_lot or '—' }}</td><td>{{ r.supplier_lot or '—' }}{% if r.grade %} · {{ r.grade }}{% endif %}</td><td class="gio-num">{{ r.meters or '' }}</td><td>{{ r.lay_no or '' }}</td></tr>{% endfor %}</tbody></table></div>
         {% elif not t.lots %}<div class="muted" data-i18n="gio.pack.tr.none_rolls">No fabric rolls recorded on the lays.</div>{% endif %}
       </section>
 
