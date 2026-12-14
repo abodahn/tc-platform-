@@ -466,6 +466,8 @@ def main():
         keys.add("gio.plan.dec." + d)
     missing = sorted(k for k in keys if k not in I18N or not all(x.strip() for x in I18N[k]))
     check("every gio.plan key has en/ar/tr (%d keys)" % len(keys), not missing, missing)
+    sided = [k for k, v in I18N.items() if re.search(r"on the (left|right)", v[0])]
+    check("no left/right directions in copy (RTL + phone stack)", not sided, sided)
     from app.gio.i18n_keys import I18N as HUB
     used_hub = set()
     for f in tdir.glob("*.html"):

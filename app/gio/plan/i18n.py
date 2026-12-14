@@ -123,7 +123,7 @@ I18N = {
                                    "الأوردرات الجديدة بتظهر هنا أول ما تتسجل في الأوردرات.",
                                    "Yeni siparişler Siparişler'e girilir girilmez burada görünür."),
     "gio.plan.sch.proposal": ("Proposal", "الاقتراح", "Öneri"),
-    "gio.plan.sch.pick": ("Pick an order on the left", "اختار أوردر من القايمة", "Listeden bir sipariş seçin"),
+    "gio.plan.sch.pick": ("Pick an order from the list", "اختار أوردر من القايمة", "Listeden bir sipariş seçin"),
     "gio.plan.sch.set_smv": ("Set the SMV in planning", "حدد الـSMV في التخطيط", "SMV'yi planlamada girin"),
     "gio.plan.sch.not_before": ("Not before", "مش قبل", "En erken"),
     "gio.plan.sch.recalc": ("Recalculate", "احسب تاني", "Yeniden hesapla"),

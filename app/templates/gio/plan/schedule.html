@@ -39,7 +39,7 @@
     <div class="panel-head"><h3 data-i18n="gio.plan.sch.proposal">Proposal</h3></div>
     <div class="panel-pad">
     {% if not prop %}
-      <div class="gio-empty"><b data-i18n="gio.plan.sch.pick">Pick an order on the left</b></div>
+      <div class="gio-empty"><b data-i18n="gio.plan.sch.pick">Pick an order from the list</b></div>
     {% elif not prop.ok %}
       <div class="gp-note warn" role="alert"><span data-i18n="{{ prop.error_key }}">This order cannot be scheduled yet.</span>
         {% if prop.error_key == 'gio.plan.err.no_smv' and prop.order %}<a href="/planning/orders/{{ prop.order.id }}" data-i18n="gio.plan.sch.set_smv">Set the SMV in planning</a>{% endif %}</div>

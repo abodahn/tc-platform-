@@ -191,7 +191,7 @@
         ]
       },
       options: { maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
-        scales: { y: { beginAtZero: true }, y1: { beginAtZero: true, position: "right", grid: { drawOnChartArea: false } } } }
+        scales: { y: { beginAtZero: true }, y1: { beginAtZero: true, position: document.dir === "rtl" ? "left" : "right", grid: { drawOnChartArea: false } } } }
     });
   }
   var rs = JSON.parse(document.getElementById("gpReasonData").textContent || "[]");
