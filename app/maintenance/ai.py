@@ -68,9 +68,11 @@ def _risk_prefetch(conn, machines):
             "health": machine_health_bulk(conn, machines)}
 
 
-def predict_machine_risk(conn, machine, prefetch=None):
+def predict_machine_risk(conn, machine, prefetch=None, recommend=True):
     """Risk for one machine. Pass `prefetch` from _risk_prefetch to score a whole
-    fleet without issuing four queries per machine; the arithmetic is identical."""
+    fleet without issuing four queries per machine; the arithmetic is identical.
+    recommend=False skips the advice: its root-cause lookup is one query per
+    repeat-failure machine, and the heat map scores the fleet without advice."""
     mid = machine["id"]
     now = _now()
     if prefetch is not None:
@@ -138,7 +140,8 @@ def predict_machine_risk(conn, machine, prefetch=None):
         from datetime import timedelta
         next_failure = (dates[-1] + timedelta(days=mtbf_days)).strftime("%Y-%m-%d")
 
-    rec = _recommendation(conn, machine, risk, predicted_days, pm_overdue, open_crit, recent_90)
+    rec = (_recommendation(conn, machine, risk, predicted_days, pm_overdue, open_crit, recent_90)
+           if recommend else None)
     confidence = "high" if n_fail >= 4 else ("medium" if n_fail >= 2 else "low")
 
     return {

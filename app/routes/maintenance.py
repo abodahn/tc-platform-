@@ -3100,3 +3100,4 @@ def qr(kind, eid):
 
 from app.routes import maintenance_preorders  # noqa: E402,F401  suggested pre-orders (routes on bp)
 from app.routes import maintenance_machine  # noqa: E402,F401  the one machine screen (routes on bp)
+from app.routes import maintenance_heatmap  # noqa: E402,F401  the machine heat map (routes on bp)
