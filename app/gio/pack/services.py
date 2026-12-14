@@ -155,8 +155,10 @@ def save_breakdown(conn, order_id, color, text, user):
     uname = (user or {}).get("username")
     now = core.now_utc()
     existing = {_k(r["size"]): r for r in conn.execute(
-        "SELECT id, size FROM gio_pack_breakdown WHERE order_id=? AND UPPER(color)=?",
+        "SELECT id, size, color FROM gio_pack_breakdown WHERE order_id=? AND UPPER(color)=? ORDER BY id",
         (o["id"], _k(color))).fetchall()}
+    if existing:                         # "indigo" re-pasted keeps the colour as first written ("Indigo")
+        color = next(iter(existing.values()))["color"]
     for size, qty, sku in rows:
         r = existing.pop(_k(size), None)
         if r:

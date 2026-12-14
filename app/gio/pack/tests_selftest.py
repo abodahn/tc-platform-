@@ -94,6 +94,10 @@ def services_tests(app):
     conn.commit()
     g = {r["size"]: r["qty"] for r in svc.grid_rows(conn, oid, "blue")}
     check("grid saved + left-out size goes to 0 (kept)", ok and ok2 and g == {"30": 105, "32": 50, "36": 0}, g)
+    svc.save_breakdown(conn, oid, "BLUE", "30\t105\t5012345678900\n32\t50\n38\t0", admin)
+    conn.commit()
+    cols = {r["color"] for r in conn.execute("SELECT color FROM gio_pack_breakdown WHERE order_id=?", (oid,)).fetchall()}
+    check("grid: colour re-typed in another case keeps one spelling", cols == {"Blue"}, cols)
 
     # --- plan maths
     p = svc.plan_preview(conn, oid, "Blue", "solid", 50, "")
