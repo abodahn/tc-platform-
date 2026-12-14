@@ -19,6 +19,20 @@ from app.routes.approvals import bp, _u, _ip, flash
 MESSAGES.update(MR.MESSAGES)        # flash() translates these like every other procurement message
 
 
+def _prime_titles(conn, user, rows):
+    """One cache lookup for every request title the page shows through |ut, which
+    otherwise does one query per title (200 round trips on PostgreSQL)."""
+    from flask import g
+    from app.ut import core as UT
+    lang = (user or {}).get("lang_pref")
+    titles = {r["title"] for r in rows if r["title"] and UT.needs(r["title"], lang)}
+    if titles:
+        got = UT.cached(conn, titles, lang)
+        memo = g.setdefault("_ut_memo", {})
+        for t in titles:
+            memo[(lang, t)] = got.get(t)
+
+
 @bp.route("/monthly-report")
 @bp.route("/monthly-report.xlsx", endpoint="monthly_report_xlsx")
 @login_required
@@ -35,6 +49,8 @@ def monthly_report():
             return send_file(io.BytesIO(MR.xlsx(v)), mimetype=xlsxgen.MIME, as_attachment=True,
                              download_name=MR.filename(month))
         stamp = MR.stamp_for_user(conn, user, month)
+        show_all = request.args.get("all") == "1"
+        _prime_titles(conn, user, v["requests"] if show_all else v["requests"][:MR.REQ_CAP])
         admin = user_can("proc_admin")
         mgrs = MR.managers(conn) if admin else []
         email_on = MR.email_on(conn)
@@ -50,7 +66,7 @@ def monthly_report():
         label=MR.label(month, lang), prev=MR.shift(month, -1),
         next=MR.shift(month, 1) if month < cur else None, cur=cur,
         stamp=stamp, plabel=MR.pipe_label, updated=now_local().strftime("%H:%M") + " CLT",
-        show_all=request.args.get("all") == "1", req_cap=MR.REQ_CAP,
+        show_all=show_all, req_cap=MR.REQ_CAP,
         admin=admin, managers=mgrs,
         departments=svc.list_departments() if admin else [],
         users=picker_users() if admin else [],

@@ -50,7 +50,7 @@ TZ = ZoneInfo("Africa/Cairo")
 SEND_HOUR = 8
 SETTING = "budget_monthly_report"
 _FMT = "%Y-%m-%d %H:%M:%S"
-_MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+_MONTH = re.compile(r"^20\d{2}-(0[1-9]|1[0-2])$")          # year 0 would crash datetime()
 # Finance and management: every department with amounts (the board is not on it).
 MGMT_ROLES = ("cfo", "financial_controller", "financial_director", "finance_manager", "ceo",
               "managing_director", "plant_director", "factory_manager", "supply_chain_director",
@@ -328,6 +328,7 @@ def collect(conn, month):
                "stage": None, "lines": 0, "pos": set(), "last": r["cmon"] == prev}
         if rec["last"]:
             rec["day"] = _day(r["approved_at"] or r["request_date"] or r["created_at"], prev)
+            rec["day_created"] = _day(r["request_date"] or r["created_at"], prev)
             prev_reqs.append(rec)
             p = x["prev"]
             p["requests"] += 1
@@ -424,6 +425,7 @@ def collect(conn, month):
     # and the previous month's count for the comparison
     lo, hi = _utc_bounds(month)
     plo = _utc_bounds(prev)[0]
+    prev_grns = []                                     # (department, Cairo day, lines) of last month
     grns = conn.execute(
         "SELECT g.pr_id, g.lines_json, g.created_at, p.department FROM pr_grn g "
         "JOIN pr_requests p ON p.id = g.pr_id WHERE g.created_at >= ? AND g.created_at < ?",
@@ -445,6 +447,7 @@ def collect(conn, month):
             if last:
                 x["prev"]["receipts"] += 1
                 x["prev"]["received_lines"] += len(gl)
+                prev_grns.append((x["department"], _day(g["created_at"], prev), len(gl)))
                 continue
             x["receipts"] += 1
             x["received_lines"] += len(gl)
@@ -455,7 +458,7 @@ def collect(conn, month):
                 it = x["received"].setdefault((_key(name), _key(unit)),
                                               {"item": name, "unit": unit, "qty": 0.0})
                 it["qty"] += float(l.get("accepted") or 0)
-    return {"depts": depts, "reqs": reqs, "prev_reqs": prev_reqs}
+    return {"depts": depts, "reqs": reqs, "prev_reqs": prev_reqs, "prev_grns": prev_grns}
 
 
 def _state(pct):
@@ -484,6 +487,29 @@ def report(conn, month, departments=None, money=True, now=None):
     hidden value), so no template / sheet / email can show one."""
     raw = collect(conn, month)
     depts = raw["depts"]
+    # the month's clock: a running month is shown to date
+    n, today = ndays(month), current(now)
+    is_current = month == today
+    upto = _local(now).day if is_current else n
+    pn = ndays(shift(month, -1))
+    if is_current and upto < n:
+        # compare like with like: day 1..today of last month, not all of it (on the
+        # 3rd every figure would read as a fall); POs, exceptions and deferrals carry
+        # no day to cut at, so they get no comparison while the month runs
+        cut = min(upto, pn)
+        for x in depts.values():
+            x["prev"].update(spent=0.0, requests=0, approved=0, receipts=0, received_lines=0)
+        for r in raw["prev_reqs"]:
+            p = depts[r["department"]]["prev"]
+            if (r["day_created"] or 0) <= cut:
+                p["requests"] += 1
+            if r["committed"] and (r["day"] or 0) <= cut:
+                p["approved"] += 1
+                p["spent"] += r["egp"]
+        for dep, day, nl in raw["prev_grns"]:
+            if (day or 0) <= cut:
+                depts[dep]["prev"]["receipts"] += 1
+                depts[dep]["prev"]["received_lines"] += nl
     if departments is not None:
         keep = set(departments)
         depts = {k: v for k, v in depts.items() if k in keep}
@@ -526,6 +552,9 @@ def report(conn, month, departments=None, money=True, now=None):
     ptot = {k: sum(depts[r["department"]]["prev"][k] for r in rows)
             for k in ("requests", "approved", "pos", "exceptions", "deferred", "receipts", "received_lines")}
     vs = {k: delta(tot[k], ptot[k]) for k in ptot}
+    same_days = is_current and upto < n
+    if same_days:
+        vs.update(pos=None, exceptions=None, deferred=None)
     if money:
         budgeted = [r for r in rows if r["has_budget"]]
         tot.update(budget=sum(r["budget"] for r in budgeted) if budgeted else None,
@@ -535,15 +564,9 @@ def report(conn, month, departments=None, money=True, now=None):
                             round(tot["budget"] - sum(r["spent"] + r["reserved"] for r in budgeted), 2))
         used = sum(r["spent"] + r["reserved"] for r in budgeted)
         tot["pct"] = (round(100 * used / tot["budget"]) if tot["budget"]
-                      else (None if tot["budget"] is None else 0))
+                      else (None if tot["budget"] is None else (100 if used > 0 else 0)))   # as a row does
         tot["state"] = _state(tot["pct"])
         vs["spent"] = delta(tot["spent"], sum(depts[r["department"]]["prev"]["spent"] for r in rows), pct=True)
-
-    # the month's clock: a running month is shown to date
-    n, today = ndays(month), current(now)
-    is_current = month == today
-    upto = _local(now).day if is_current else n
-    pn = ndays(shift(month, -1))
 
     def cumulative(rs, days, stop):
         per = [0.0] * (days + 1)
@@ -561,8 +584,10 @@ def report(conn, month, departments=None, money=True, now=None):
             per_day[r["day_created"] - 1] += 1
     trend = {"days": n, "upto": upto, "requests": per_day[:upto] + [None] * (n - upto)}
     if money:
-        trend.update(spent=cumulative(reqs, n, upto), prev=cumulative(prev_reqs, pn, pn),
-                     budget=tot["budget"])
+        prev_line = cumulative(prev_reqs, pn, pn)
+        if pn > n:                                   # 31 Jan's spend still counts on 28 Feb
+            prev_line = prev_line[:n - 1] + [prev_line[-1]]
+        trend.update(spent=cumulative(reqs, n, upto), prev=prev_line, budget=tot["budget"])
 
     # top items across the departments in scope
     agg = {}
@@ -623,7 +648,7 @@ def report(conn, month, departments=None, money=True, now=None):
 
     return {"month": month, "money": money, "all": departments is None,
             "departments": departments, "rows": rows, "totals": tot, "vs": vs,
-            "is_current": is_current, "day": upto, "ndays": n, "trend": trend,
+            "is_current": is_current, "same_days": same_days, "day": upto, "ndays": n, "trend": trend,
             "top_items": top, "suppliers": suppliers, "pipeline": pipeline, "requests": requests}
 
 
@@ -714,7 +739,8 @@ def xlsx(v):
            ("Receipts", t["receipts"], d("receipts")), ("Lines received", t["received_lines"], d("received_lines")),
            ("Exceptions approved", t["exceptions"], d("exceptions")),
            ("Deferred to next month", t["deferred"], d("deferred"))]
-    ws = sheet("Summary KPIs", ["Measure", label(v["month"]), "Previous month"], kp)
+    pm = "Previous month, same days" if v["same_days"] else "Previous month"
+    ws = sheet("Summary KPIs", ["Measure", label(v["month"]), pm], kp)
     ws.append([])
     ws.append(["Month", v["month"] + (" (to day %d of %d)" % (v["day"], v["ndays"]) if v["is_current"] else " (closed)")])
     if m:
@@ -723,7 +749,7 @@ def xlsx(v):
                 row[1].number_format = row[2].number_format = money_fmt
 
     mh = ["Budget (EGP)", "Spent (EGP)", "Reserved (EGP)", "Remaining (EGP)", "Used %",
-          "Spent last month (EGP)", "Change vs last month %"] if m else []
+          pm + " spent (EGP)", "Change vs " + pm.lower() + " %"] if m else []
     head = ["Department"] + mh + ["Requests", "Approved", "Waiting", "Purchase orders",
                                   "Exceptions approved", "Deferred to next month", "Receipts"]
     rows = [[r["department"] or "-"]
@@ -736,7 +762,7 @@ def xlsx(v):
                 + [t["requests"], t["approved"], t["waiting"], t["pos"], t["exceptions"], t["deferred"],
                    t["receipts"]])
     ws = sheet("By department", head, rows, egp=("Budget (EGP)", "Spent (EGP)", "Reserved (EGP)",
-                                                  "Remaining (EGP)", "Spent last month (EGP)"))
+                                                  "Remaining (EGP)", pm + " spent (EGP)"))
     for c in ws[ws.max_row]:
         c.font = Font(bold=True)
 

@@ -508,8 +508,9 @@ def main():
            and tr["days"] == 30 and len(tr["spent"]) == 30 and None not in tr["spent"])
         ok("trend: cumulative spend by day (500 on day 1, 7,780 from day 5)", near(tr["spent"][0], 500)
            and near(tr["spent"][3], 500) and near(tr["spent"][4], 7780) and near(tr["spent"][29], 7780), tr["spent"][:6])
-        ok("trend: last month cumulative and the budget line", len(tr["prev"]) == 31 and near(tr["prev"][9], 1000)
-           and near(tr["prev"][30], 1000) and near(tr["budget"], 10000))
+        ok("trend: last month cumulative (on this month's 30 days) and the budget line",
+           len(tr["prev"]) == 30 and near(tr["prev"][9], 1000)
+           and near(tr["prev"][29], 1000) and near(tr["budget"], 10000))
         ok("trend: requests raised per day", sum(x or 0 for x in tr["requests"]) == 6 and tr["requests"][4] == 4,
            tr["requests"][:6])
         top = v["top_items"]
@@ -663,6 +664,70 @@ def main():
         ok("every data-i18n key of the new sections is shipped (%d keys)" % len(keys), not missing, missing)
         ok("pipeline labels have Arabic text", all(arabic.search(shipped["ar"]["mrep.p_" + k])
                                                   for k in ("hold", "pending", "budget_review", "deferred")))
+
+        print("\n--- 10. review fixes ---------------------------------------------")
+        from app.approvals import constants as C
+        nolabel = [(s, lg) for s in C.STAGE_LABELS for lg in ("en", "ar", "tr")
+                   if "proc.analytics.stg." + s not in shipped[lg] and "mrep.p_" + s not in shipped[lg]]
+        ok("every ladder stage has a pipeline label in 3 languages (the board too)", not nolabel, nolabel)
+        early = MR.report(conn, "2026-11", now=datetime(2026, 11, 5, 12, tzinfo=CAIRO))
+        ok("running month on the 5th: compared with 1-5 October, not all of it",
+           early["same_days"] and early["vs"]["spent"]["prev"] == 0 and early["vs"]["spent"]["dir"] == "new"
+           and early["vs"]["requests"]["prev"] == 0 and early["vs"]["pos"] is None
+           and early["vs"]["exceptions"] is None, early["vs"])
+        wb = openpyxl.load_workbook(io.BytesIO(MR.xlsx(early)))
+        ok("...and the Excel says so", wb["Summary KPIs"]["C1"].value == "Previous month, same days")
+        mid = MR.report(conn, "2026-11", now=datetime(2026, 11, 15, 12, tzinfo=CAIRO))
+        ok("...on the 15th the 10 October order is in", near(mid["vs"]["spent"]["prev"], 1000)
+           and mid["vs"]["requests"]["prev"] == 1 and mid["vs"]["approved"]["prev"] == 1, mid["vs"]["spent"])
+        end = MR.report(conn, "2026-11", now=datetime(2026, 11, 30, 12, tzinfo=CAIRO))
+        ok("...on the last day: all of October, every comparison back", not end["same_days"]
+           and near(end["vs"]["spent"]["prev"], 1000) and end["vs"]["pos"] is not None)
+        if datetime.now(CAIRO).day < MR.ndays(cur):
+            body = GET(cfo, "/procurement/monthly-report").get_data(as_text=True)
+            ok("running-month page labels the comparison 'same days'", "mrep.c_vs_same_days" in body
+               and 'data-i18n="mrep.c_vs_last"' not in body)
+        oct31, _ = pr("Cutting", "approved", 200, rdate="2026-10-31")
+        tp = MR.report(conn, "2026-11")["trend"]["prev"]
+        ok("a 31-day last month folds its 31st into day 30", len(tp) == 30 and near(tp[28], 1000)
+           and near(tp[29], 1200), tp[-3:])
+        conn.execute("DELETE FROM pr_requests WHERE id=?", (oct31,))
+        conn.execute("INSERT INTO proc_budgets (department, period, currency, amount, created_at) "
+                     "VALUES ('Cutting','2026-11','EGP',0,'2026-11-01')")
+        conn.commit()
+        z = MR.report(conn, "2026-11", ["Cutting"])
+        ok("a zero budget with spend reads 100% used in the total as in the row",
+           z["totals"]["pct"] == 100 and z["totals"]["state"] == "crit" and z["rows"][0]["pct"] == 100, z["totals"])
+        conn.execute("DELETE FROM proc_budgets WHERE department='Cutting'")
+        conn.commit()
+        ok("a year-0 month falls back instead of crashing", MR.month_arg("0000-05") == MR.current()
+           and GET(cfo, "/procurement/monthly-report?month=0001-01").status_code == 200
+           and GET(cfo, "/procurement/monthly-report/stamp?month=0000-01").status_code == 200)
+        from app.ut import core as UT
+        calls, real_cached = [0], UT.cached
+
+        def counting(c, texts, lang):
+            calls[0] += 1
+            return real_cached(c, texts, lang)
+        conn.execute("UPDATE pr_requests SET title='Spare parts for the sewing line ' || id")   # words, not codes
+        conn.execute("UPDATE users SET lang_pref='ar' WHERE id=?", (cfo["id"],))
+        conn.commit()
+        UT.cached = counting
+        seen, real_prime = [], RM._prime_titles
+        try:
+            for prime in (real_prime, lambda *a: None):           # with the fix, then without it
+                RM._prime_titles = prime
+                calls[0] = 0
+                g.pop("_ut_memo", None)
+                r = GET(cfo, "/procurement/monthly-report?month=2026-11")
+                seen.append((r.status_code, calls[0]))
+        finally:
+            RM._prime_titles = real_prime
+            UT.cached = real_cached
+            conn.execute("UPDATE users SET lang_pref='en' WHERE id=?", (cfo["id"],))
+            conn.commit()
+        ok("request titles: one translation-cache lookup for the page, not one per title %s" % seen,
+           seen[0] == (200, 1) and seen[1][1] > 20)
         conn.close()
 
     print("\n================ %d passed, %d failed ================" % (len(PASS) - len(FAIL), len(FAIL)))

@@ -172,7 +172,7 @@
   {%- if x is not none -%}
   {%- if x.dir == 'flat' -%}<span class="mr-d is-flat"><span data-i18n="mrep.same_as_last">Same as last month</span></span>
   {%- elif x.dir == 'new' -%}<span class="mr-d"><span class="ar" aria-hidden="true">▲</span><span data-i18n="mrep.new_vs_last">None last month</span></span>
-  {%- else -%}<span class="mr-d"><span class="ar" aria-hidden="true">{{ '▲' if x.dir == 'up' else '▼' }}</span><bdi>{% if pct and x.pct is not none %}{{ '{:+d}'.format(x.pct) }}%{% else %}{{ '{:+,.0f}'.format(x.diff) }}{% endif %}</bdi> <span data-i18n="mrep.vs_last">vs last month</span></span>
+  {%- else -%}<span class="mr-d"><span class="ar" aria-hidden="true">{{ '▲' if x.dir == 'up' else '▼' }}</span><bdi>{% if pct and x.pct is not none %}{{ '{:+d}'.format(x.pct) }}%{% else %}{{ '{:+,.0f}'.format(x.diff) }}{% endif %}</bdi> {% if v.same_days %}<span data-i18n="mrep.vs_same_days">vs the same days last month</span>{% else %}<span data-i18n="mrep.vs_last">vs last month</span>{% endif %}</span>
   {%- endif -%}
   {%- endif -%}
 {%- endmacro -%}
@@ -347,7 +347,7 @@
           <th class="mr-num" data-i18n="mrep.c_reserved">Reserved</th>
           <th class="mr-num" data-i18n="mrep.c_remaining">Remaining</th>
           <th data-i18n="mrep.c_used">Used</th>
-          <th class="mr-num" data-i18n="mrep.c_vs_last">vs last month</th>
+          {% if v.same_days %}<th class="mr-num" data-i18n="mrep.c_vs_same_days">vs same days last month</th>{% else %}<th class="mr-num" data-i18n="mrep.c_vs_last">vs last month</th>{% endif %}
           {% endif %}
           <th class="mr-num" data-i18n="mrep.c_requests">Requests</th>
           <th class="mr-num" data-i18n="mrep.c_approved">Approved</th>
@@ -371,7 +371,7 @@
                 <small><bdi class="mr-num">{{ r.pct }}%</bdi> {{ chip(r.state) }}</small>
                 {% else %}{{ chip(None) }}{% endif %}
               </div></td>
-            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_vs_last">vs last month</span><span class="mr-vs">{% if r.vs_spent.dir == 'flat' %}—{% elif r.vs_spent.pct is not none %}<span aria-hidden="true">{{ '▲' if r.vs_spent.dir == 'up' else '▼' }}</span> <bdi>{{ '{:+d}'.format(r.vs_spent.pct) }}%</bdi>{% else %}<span data-i18n="mrep.new">New</span>{% endif %}</span></td>
+            <td class="mr-num">{% if v.same_days %}<span class="mr-k" data-i18n="mrep.c_vs_same_days">vs same days last month</span>{% else %}<span class="mr-k" data-i18n="mrep.c_vs_last">vs last month</span>{% endif %}<span class="mr-vs">{% if r.vs_spent.dir == 'flat' %}—{% elif r.vs_spent.pct is not none %}<span aria-hidden="true">{{ '▲' if r.vs_spent.dir == 'up' else '▼' }}</span> <bdi>{{ '{:+d}'.format(r.vs_spent.pct) }}%</bdi>{% else %}<span data-i18n="mrep.new">New</span>{% endif %}</span></td>
             {% endif %}
             <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_requests">Requests</span><bdi>{{ r.requests }}</bdi></td>
             <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_approved">Approved</span><bdi>{{ r.approved }}</bdi></td>
@@ -390,7 +390,7 @@
           <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_reserved">Reserved</span>{{ egp(T.reserved) }}</td>
           <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_remaining">Remaining</span>{{ egp(T.remaining) }}</td>
           <td>{% if T.pct is not none %}<span class="mr-k" data-i18n="mrep.c_used">Used</span><bdi class="mr-num">{{ T.pct }}%</bdi>{% endif %}</td>
-          <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_vs_last">vs last month</span><span class="mr-vs">{% if VS.spent.pct is not none %}<bdi>{{ '{:+d}'.format(VS.spent.pct) }}%</bdi>{% else %}—{% endif %}</span></td>
+          <td class="mr-num">{% if v.same_days %}<span class="mr-k" data-i18n="mrep.c_vs_same_days">vs same days last month</span>{% else %}<span class="mr-k" data-i18n="mrep.c_vs_last">vs last month</span>{% endif %}<span class="mr-vs">{% if VS.spent.pct is not none %}<bdi>{{ '{:+d}'.format(VS.spent.pct) }}%</bdi>{% else %}—{% endif %}</span></td>
           {% endif %}
           <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_requests">Requests</span><bdi>{{ T.requests }}</bdi></td>
           <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_approved">Approved</span><bdi>{{ T.approved }}</bdi></td>
