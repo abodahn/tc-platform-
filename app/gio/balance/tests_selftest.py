@@ -272,6 +272,11 @@ def test_services(app):
           and all(w["severity"] in ("info", "warning", "critical") for w in mw))
     mw_sup = lane.my_work(conn, sup)
     check("my_work: supervisor sees own line only", mw_sup and all("/%d" % lid in w["url"] for w in mw_sup), mw_sup)
+    check("my_work: supervisor without gio_plan never linked to the allocation page (403)",
+          mw_sup and not any(w["url"].endswith("/allocate") for w in mw_sup), [w["url"] for w in mw_sup])
+    lv_all = [l for l in s.live(conn)["lines"] if l["line_id"] == lid]
+    check("live(): batched result = single-line result", lv_all and lv_all[0]["flow"] == lv["flow"]
+          and lv_all[0]["scans"] == lv["scans"] == 12, (lv_all and lv_all[0]["scans"], lv["scans"]))
     check("my_work: no gio_view -> nothing", lane.my_work(conn, {"username": "x", "role": "normal_user"}) == [])
     sr = lane.search(conn, "bt-style", admin)
     check("search: bulletin found", any(r["url"] == "/gio/balance/order/%d/bulletin" % o1 for r in sr), sr)

@@ -56,18 +56,22 @@ def my_work(conn, user):
             return []
     out = []
     wd = core.work_date()
+    planner = _can(user, "gio_plan")
+    placed = {r["line_id"] for r in conn.execute("SELECT DISTINCT line_id FROM gio_assignments WHERE work_date=?",
+                                                 (wd,)).fetchall()}
     for l in svc.live(conn, ids)["lines"]:
         if l["alert"]:
             b = l["bottleneck"]
             out.append({"title": "Bottleneck on %s" % l["name"], "title_i18n": "gio.balance.mw.bottleneck",
                         "sub": "%s pcs waiting before %s" % (b["wip"], b["name"]),
                         "url": "/gio/balance/line/%d" % l["line_id"], "severity": "critical", "badge": b["wip"]})
-        if l["scans"] and not conn.execute("SELECT 1 FROM gio_assignments WHERE work_date=? AND line_id=?",
-                                           (wd, l["line_id"])).fetchone():
+        if l["scans"] and l["line_id"] not in placed:
+            # a supervisor without gio_plan would get a 403 on the allocation page
             out.append({"title": "No operator allocation today: %s" % l["name"],
                         "title_i18n": "gio.balance.mw.no_alloc",
                         "sub": "%d scans today, nobody planned" % l["scans"],
-                        "url": "/gio/balance/line/%d/allocate" % l["line_id"], "severity": "warning",
+                        "url": "/gio/balance/line/%d%s" % (l["line_id"], "/allocate" if planner else ""),
+                        "severity": "warning",
                         "badge": None})
     return out
 

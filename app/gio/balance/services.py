@@ -814,26 +814,57 @@ def push_targets(conn, line_id, user, now=None):
 
 
 # ------------------------------------------------------- live WIP + bottleneck
-def live_line(conn, ln, wd=None):
-    wd = wd or core.work_date()
+def _live_lines(conn, lns, wd):
+    """Live state of many lines in a fixed number of queries (scans are aggregated in
+    the DB, never fetched row by row; the running order comes from today's last scan,
+    core.running_order only for lines that have not scanned today)."""
     thr = core.setting(conn, "bottleneck_wip_pcs")
-    oid = core.running_order(conn, ln["id"], wd)
-    ops = core.bulletin(conn, oid) if oid else []
-    lab = core.order_label(conn, oid) if oid else None
+    since = (datetime.now(timezone.utc) - timedelta(minutes=60)).strftime("%Y-%m-%d %H:%M:%S")
+    agg, last = {}, {}
+    for r in conn.execute(
+            "SELECT line_id, order_id, op_id, "
+            "SUM(CASE WHEN result='good' THEN qty ELSE 0 END) AS done, "
+            "SUM(CASE WHEN result='good' AND ts>=? THEN qty ELSE 0 END) AS hr, "
+            "SUM(CASE WHEN result='good' THEN 1 ELSE 0 END) AS n, MAX(id) AS last_id "
+            "FROM gio_scans WHERE work_date=? AND voided=0 AND order_id IS NOT NULL "
+            "GROUP BY line_id, order_id, op_id", (since, wd)).fetchall():
+        agg[(r["line_id"], r["order_id"], r["op_id"])] = r
+        if r["last_id"] > last.get(r["line_id"], (0, None))[0]:
+            last[r["line_id"]] = (r["last_id"], r["order_id"])
+    oid_of = {ln["id"]: (last.get(ln["id"]) or (0, None))[1] or core.running_order(conn, ln["id"], wd)
+              for ln in lns}
+    oids = sorted({o for o in oid_of.values() if o})
+    ops_of, lab = {}, {}
+    if oids:
+        for r in conn.execute("SELECT id, order_id, seq, name, smv, operators, machine, skill_op FROM pln_ops "
+                              f"WHERE order_id IN ({_in(oids)}) ORDER BY seq, id", oids).fetchall():
+            ops_of.setdefault(r["order_id"], []).append(dict(r))
+        lab = {r["id"]: dict(r) for r in conn.execute(
+            f"SELECT id, order_no, style_ref FROM ord_orders WHERE id IN ({_in(oids)})", oids).fetchall()}
+    out = []
+    for ln in lns:
+        oid = oid_of[ln["id"]]
+        done, hour, n = {}, {}, 0
+        for o in ops_of.get(oid, []):
+            r = agg.get((ln["id"], oid, o["id"]))
+            if r:
+                done[o["id"]], hour[o["id"]] = int(r["done"] or 0), int(r["hr"] or 0)
+                n += int(r["n"] or 0)
+        out.append(_flow(ln, oid, ops_of.get(oid, []), lab.get(oid), done, hour, n, thr))
+    return out
+
+
+def live_line(conn, ln, wd=None):
+    return _live_lines(conn, [ln], wd or core.work_date())[0]
+
+
+def _flow(ln, oid, ops, lab, done, hour, n_scans, thr):
     out = {"line_id": ln["id"], "name": ln["name"], "order_id": oid,
            "order_no": (lab or {}).get("order_no"), "style": (lab or {}).get("style_ref"),
            "flow": [], "bottleneck": None, "alert": False, "scans": 0, "threshold": thr, "output": 0}
     if not ops:
         return out
-    since = (datetime.now(timezone.utc) - timedelta(minutes=60)).strftime("%Y-%m-%d %H:%M:%S")
-    rows = conn.execute("SELECT op_id, qty, ts FROM gio_scans WHERE line_id=? AND work_date=? AND order_id=? "
-                        "AND voided=0 AND result='good'", (ln["id"], wd, oid)).fetchall()
-    done, hour = {}, {}
-    for r in rows:
-        q = core.as_int(r["qty"], 0, core.MAX_QTY, 0)
-        done[r["op_id"]] = done.get(r["op_id"], 0) + q
-        if str(r["ts"]) >= since:
-            hour[r["op_id"]] = hour.get(r["op_id"], 0) + q
+    rows = n_scans
     prev = None
     for o in ops:
         d = done.get(o["id"], 0)
@@ -841,7 +872,7 @@ def live_line(conn, ln, wd=None):
                             "rate_hr": hour.get(o["id"], 0),
                             "wip": max(prev - d, 0) if prev is not None else None})
         prev = d
-    out["scans"] = len(rows)
+    out["scans"] = rows
     out["output"] = out["flow"][-1]["done"]
     if rows:
         tail = [f for f in out["flow"][1:] if f["wip"]]
@@ -864,14 +895,12 @@ def live_line(conn, ln, wd=None):
 
 def live(conn, line_ids=None):
     wd = core.work_date()
-    out = []
-    for ln in core.lines(conn):
-        if line_ids is not None and ln["id"] not in line_ids:
-            continue
-        try:
-            out.append(live_line(conn, ln, wd))
-        except Exception:
-            conn.rollback()
+    lns = [ln for ln in core.lines(conn) if line_ids is None or ln["id"] in line_ids]
+    try:
+        out = _live_lines(conn, lns, wd) if lns else []
+    except Exception:
+        conn.rollback()
+        out = []
     out.sort(key=lambda l: (not l["alert"], not l["scans"], l["name"] or ""))
     return {"work_date": wd, "lines": out, "as_of": core.now_utc()}
 
@@ -1084,17 +1113,22 @@ def copy_bulletin(conn, order_id, from_id, user):
 # ---------------------------------------------------------------- overview
 def lines_overview(conn, username):
     wd = core.work_date()
-    mine = {l["id"] for l in core.user_lines(conn, username)}
+    lns = core.lines(conn)
+    mine = {l["id"] for l in lns if username and (l.get("supervisor_user") or "").lower() == username.lower()}
+    roster = {}   # same rows as core.line_operators, all lines in one query
+    for r in conn.execute("SELECT o.line_id, o.employee_id FROM gio_operators o JOIN prob_employees e "
+                          "ON e.id = o.employee_id WHERE o.active=1").fetchall():
+        roster.setdefault(r["line_id"], []).append(r["employee_id"])
+    here = core.present_today(conn, [e for ids in roster.values() for e in ids], wd)
+    n_asg = {r["line_id"]: r["c"] for r in conn.execute(
+        "SELECT line_id, COUNT(*) AS c FROM gio_assignments WHERE work_date=? GROUP BY line_id", (wd,)).fetchall()}
     out = []
-    for ln in core.lines(conn):
-        lv = live_line(conn, ln, wd)
-        roster = core.line_operators(conn, ln["id"])
-        present = core.present_today(conn, [o["employee_id"] for o in roster], wd)
-        n_asg = conn.execute("SELECT COUNT(*) AS c FROM gio_assignments WHERE work_date=? AND line_id=?",
-                             (wd, ln["id"])).fetchone()["c"]
+    for ln, lv in zip(lns, _live_lines(conn, lns, wd) if lns else []):
+        ids = roster.get(ln["id"], [])
         out.append({"id": ln["id"], "name": ln["name"], "area": ln.get("area"), "mine": ln["id"] in mine,
                     "order_id": lv["order_id"], "order_no": lv["order_no"], "style": lv["style"],
-                    "n_ops": len(lv["flow"]), "roster": len(roster), "present": len(present),
-                    "assigned": n_asg, "scans": lv["scans"], "bottleneck": lv["bottleneck"], "alert": lv["alert"]})
+                    "n_ops": len(lv["flow"]), "roster": len(ids), "present": sum(1 for e in ids if e in here),
+                    "assigned": n_asg.get(ln["id"], 0), "scans": lv["scans"], "bottleneck": lv["bottleneck"],
+                    "alert": lv["alert"]})
     out.sort(key=lambda r: (not r["mine"], not r["alert"], r["name"] or ""))
     return out
