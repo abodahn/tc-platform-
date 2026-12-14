@@ -570,6 +570,12 @@ def record_scan(conn, data, by, source="manual", device=None):
             (ts, wd, slot, lid, b.get("order_id"), b["id"], op["id"], emp["employee_id"], emp.get("station"),
              qty, result, source, core.clean(device, 60) or None, uid, core.clean(by, 80)))
         sid = cur.lastrowid
+        if result != "rework":   # two phones on one bundle at once: the later one must not overshoot
+            used = conn.execute("SELECT COALESCE(SUM(qty),0) AS q FROM gio_scans WHERE bundle_id=? AND op_id=? "
+                                "AND voided=0 AND result<>'rework'", (b["id"], op["id"])).fetchone()["q"]
+            if int(used or 0) > core.as_int(b.get("qty"), 0, MAX_QTY, 0):
+                conn.rollback()
+                return False, "gio.capture.err.qty_over"
         if not b.get("line_id"):
             conn.execute("UPDATE mes_bundles SET line_id=? WHERE id=? AND line_id IS NULL", (lid, b["id"]))
         conn.commit()

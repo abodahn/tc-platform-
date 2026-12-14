@@ -180,6 +180,15 @@ def services_test(conn, core, svc, cap, fx):
           and s1["result"] == "good", s1)
     ok, dup = rs(conn, {"badge": "OP-T9001", "bundle": b0["bundle_no"], "line_id": lid, "uid": "u-1"}, "admin")
     check("scan idempotent on uid", ok and dup.get("duplicate") and dup["scan_id"] == s1["scan_id"])
+    real_ops = svc.bundle_ops   # a second phone read the bundle before the first scan landed
+    svc.bundle_ops = lambda c, b: [dict(o, remaining=20) for o in real_ops(c, b)]
+    try:
+        raced = rs(conn, {"employee_id": emps[1], "bundle_id": b0["id"], "op_id": ops[0], "qty": 5}, "admin")
+    finally:
+        svc.bundle_ops = real_ops
+    check("simultaneous scans cannot overshoot the bundle", raced == (False, "gio.capture.err.qty_over") and
+          conn.execute("SELECT COALESCE(SUM(qty),0) q FROM gio_scans WHERE bundle_id=? AND op_id=? AND voided=0",
+                       (b0["id"], ops[0])).fetchone()["q"] == 20, raced)
     check("op done refused", rs(conn, {"badge": "OP-T9001", "bundle_id": b0["id"], "op_id": ops[0]}, "admin")
           == (False, "gio.capture.err.op_done"))
     check("qty over remaining refused", rs(conn, {"employee_id": emps[1], "bundle_id": b0["id"], "op_id": ops[1],
