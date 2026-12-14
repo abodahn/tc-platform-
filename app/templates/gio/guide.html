@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Garments IO · How to use it{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<style>
+.gio-guide { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+.gio-guide .panel { margin: 0; }
+.gio-guide ol { margin: 0; padding-inline-start: 1.4em; display: grid; gap: var(--sp-3); }
+.gio-guide li p { margin: 0 0 6px; }
+</style>{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+{# (title key, english, [(step key, english, endpoint, link label key, link english)]) #}
+{% set roles = [
+  ("gio.guide.sup", "Line supervisor", [
+    ("gio.guide.sup.1", "At the start of the shift open My line: today's order, target and people.", "gio.capture_my_line", "gio.capture.tile.my_line", "My line"),
+    ("gio.guide.sup.2", "Print bundle tickets for the order and put one on each bundle.", "gio.capture_tickets", "gio.capture.tile.tickets", "Bundle tickets"),
+    ("gio.guide.sup.3", "Make sure every operator has a badge. Add new people in Operators & badges.", "gio.capture_operators", "gio.capture.tile.operators", "Operators & badges"),
+    ("gio.guide.sup.4", "After each operation the operator scans the badge, then the bundle ticket.", "gio.capture_scan", "gio.capture.tile.scan", "Scan station"),
+    ("gio.guide.sup.5", "Watch My line during the day: hours behind target and stopped machines show in red.", "gio.capture_my_line", "gio.capture.tile.my_line", "My line"),
+  ]),
+  ("gio.guide.qa", "Quality inspector", [
+    ("gio.guide.qa.1", "Open Inspect and pick your line.", "gio.quality_check", "gio.quality.tile.check", "Inspect"),
+    ("gio.guide.qa.2", "Check each piece. For a fault, tap the defect code and where it is on the garment.", "gio.quality_check", "gio.quality.tile.check", "Inspect"),
+    ("gio.guide.qa.3", "A line or operator over the limit shows on the quality board. Tell the supervisor.", "gio.quality_board", "gio.quality.tile.board", "Line & operator quality"),
+    ("gio.guide.qa.4", "For a fault that keeps coming back, open a corrective action (CAPA).", "gio.quality_capa", "gio.quality.tile.capa", "CAPA"),
+  ]),
+  ("gio.guide.pack", "Packing", [
+    ("gio.guide.pack.1", "Open Carton planning and pick the order to plan its cartons.", "gio.pack_orders", "gio.pack.tile.plan", "Carton planning"),
+    ("gio.guide.pack.2", "At the packing station scan the carton, then each piece into it.", "gio.pack_station", "gio.pack.tile.station", "Packing station"),
+    ("gio.guide.pack.3", "Close the carton when it is full and start the next one.", "gio.pack_station", "gio.pack.tile.station", "Packing station"),
+    ("gio.guide.pack.4", "Before the truck, check Ready to ship: it shows which orders are fully packed.", "gio.pack_ready", "gio.pack.tile.ready", "Ready to ship"),
+  ]),
+  ("gio.guide.pm", "Production manager", [
+    ("gio.guide.pm.1", "Finish setup once: link the lines, name each line's supervisor, set the alert limits.", "gio.setup", "nav.gio_setup", "Lines & thresholds"),
+    ("gio.guide.pm.2", "Register the operators on each line with their badges.", "gio.capture_operators", "gio.capture.tile.operators", "Operators & badges"),
+    ("gio.guide.pm.3", "Schedule the orders onto the lines.", "gio.plan_schedule", "gio.plan.tile.schedule", "Schedule orders"),
+    ("gio.guide.pm.4", "Every morning read the leadership dashboard: output, efficiency, quality, machines.", "gio.plan_leadership", "gio.plan.tile.leadership", "Leadership dashboard"),
+  ]),
+] %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow" data-i18n="gio.title">Garments IO</div>
+    <h1 data-i18n="gio.guide.title">How to use Garments IO</h1>
+    <p class="sub" data-i18n="gio.guide.sub">Pick your job. Do the steps in order; each button opens the right page.</p>
+  </div>
+</div>
+
+<div class="gio-guide">
+  {% for key, en, steps in roles %}
+  <section class="panel" aria-labelledby="hg{{ loop.index }}">
+    <div class="panel-head"><h3 id="hg{{ loop.index }}" data-i18n="{{ key }}">{{ en }}</h3></div>
+    <div class="panel-pad">
+      <ol>
+        {% for sk, sen, ep, lk, len_ in steps %}
+        <li><p data-i18n="{{ sk }}">{{ sen }}</p>
+          <a class="btn btn-ghost btn-sm" href="{{ url_for(ep) }}" data-i18n="{{ lk }}">{{ len_ }}</a></li>
+        {% endfor %}
+      </ol>
+    </div>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

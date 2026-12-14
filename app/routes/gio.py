@@ -10,8 +10,9 @@ import time
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
 
 from app.auth import current_user, login_required, permission_required
-from app.db import get_db
+from app.db import get_db, log_audit
 from app.gio import core
+from app.security import user_has_permission
 from app.gio.constants import CAPTURE_MODES, DEFAULTS, GARMENT_TYPES, GROUP_ORDER, LANES
 
 bp = Blueprint("gio", __name__, url_prefix="/gio")
@@ -108,12 +109,17 @@ def index():
         for t in core.tiles(user):
             groups.setdefault(t.get("group") or "floor", []).append(t)
         mine = core.user_lines(conn, user.get("username"))
+        ready = None
+        if user_has_permission(user, "gio_manage"):
+            ready = core.readiness(conn)
+            if all(r["done"] for r in ready):
+                ready = None
     finally:
         conn.close()
     groups = [(g, groups[g]) for g in GROUP_ORDER if g in groups] + \
              [(g, v) for g, v in groups.items() if g not in GROUP_ORDER]
     return render_template("gio/home.html", active="gio", s=s, groups=groups,
-                           alerts=_alerts(user), mine=mine)
+                           alerts=_alerts(user), mine=mine, ready=ready)
 
 
 @bp.route("/api/summary.json")
@@ -160,13 +166,42 @@ def setup():
                     core.set_setting(conn, k, int(v) if isinstance(dflt, int) else v, user["username"])
                 conn.commit()
                 flash("gio.err.bad_value" if bad else "gio.msg.saved", "error" if bad else "success")
+            elif kind == "link_lines":
+                f = request.form
+                added, linked = core.link_lines(conn, f.getlist("add"),
+                                                list(zip(f.getlist("code"), f.getlist("link_to"))), user["username"])
+                conn.commit()
+                if added or linked:
+                    log_audit(user["username"], "gio_link_lines", "added %d, linked %d" % (added, linked),
+                              request.remote_addr or "")
+                    flash(_say("gio.setup.msg.linked", user, added=added, linked=linked), "success")
+                else:
+                    flash("gio.setup.msg.nothing", "error")
+                return redirect(url_for("gio.setup") + "#link-lines")
             return redirect(url_for("gio.setup"))
         ls = core.lines(conn, active_only=False)
         settings = {k: core.setting(conn, k) for k in DEFAULTS}
+        unlinked = core.unlinked_lines(conn)
     finally:
         conn.close()
     return render_template("gio/setup.html", active="gio", lines=ls, settings=settings,
-                           garment_types=GARMENT_TYPES, capture_modes=CAPTURE_MODES)
+                           garment_types=GARMENT_TYPES, capture_modes=CAPTURE_MODES, unlinked=unlinked)
+
+
+def _say(key, user, **kw):
+    """A flash with numbers in it: app.js only translates whole keys, so fill it here.
+    shortcut: uses the saved language preference (English when unset)."""
+    from app.gio.i18n_keys import I18N
+    langs = ("en", "ar", "tr")
+    lang = user.get("lang_pref") if user.get("lang_pref") in langs else "en"
+    return I18N[key][langs.index(lang)].format(**kw)
+
+
+@bp.route("/guide")
+@login_required
+@permission_required("gio_view")
+def guide():
+    return render_template("gio/guide.html", active="gio")
 
 
 # per-line pages whose closest row a name match would get wrong

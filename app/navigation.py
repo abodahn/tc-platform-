@@ -45,6 +45,7 @@ def _gio_items():
     items = [("gio", "nav.gio_home", "grid", "gio.index", "gio_view", "gio.group.floor")]
     items += [("gio_%s_%s" % (t["lane"], t["key"]), t["i18n"], t.get("icon") or "grid", t["endpoint"],
                t.get("perm") or "gio_view", "gio.group." + t["group"]) for t in tiles]
+    items.append(("gio_guide", "nav.gio_guide", "book", "gio.guide", "gio_view", "gio.group.setup"))
     items.append(("gio_setup", "nav.gio_setup", "settings", "gio.setup", "gio_manage", "gio.group.setup"))
     return items
 

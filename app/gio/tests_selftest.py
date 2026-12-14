@@ -143,6 +143,31 @@ def main():
         check("hub DHU colour limit = dhu_line_alert setting",
               sm.get("dhu_limit") == core.setting(conn, "dhu_line_alert"), sm.get("dhu_limit"))
         conn.rollback()
+        # setup & onboarding: readiness checklist + linking maintenance line codes
+        rd = core.readiness(conn)
+        check("readiness: 6 steps with bools", len(rd) == 6 and all(isinstance(x["done"], bool) for x in rd)
+              and [x["key"] for x in rd] == list(core.READY_STEPS), rd)
+        for code, mc in (("ZQ New 1", "ZQM-1"), ("zq  new 1", "ZQM-2"), ("ZQ-LINK", "ZQM-3")):
+            conn.execute("INSERT INTO mnt_machines (code, name, type, department, line_no, status, is_active, "
+                         "created_at) VALUES (?,?,?,?,?,?,?,?)", (mc, "t", "Sewing", "Sewing Q", code, "running", 1,
+                                                                  core.now_utc()))
+        ul = {u["code"]: u for u in core.unlinked_lines(conn)}
+        check("unlinked: spellings merged, count + department",
+              ul.get("ZQ New 1", {}).get("machines") == 2 and ul["ZQ New 1"]["department"] == "Sewing Q"
+              and "ZQ-LINK" in ul, ul)
+        check("readiness: unlinked lines -> step open with a count",
+              next(x for x in core.readiness(conn) if x["key"] == "lines_linked")["n"] >= 2)
+        res = core.link_lines(conn, ["zq new 1", "ZQ-LINK", "NOT-A-MACHINE-LINE"], [("ZQ-LINK", lid), ("ZQ New 1", "")], "t")
+        check("link_lines: 1 added, 1 linked (link wins, unknown code ignored)", res == (1, 1), res)
+        nl = conn.execute("SELECT name, area FROM production_lines WHERE name=?", ("ZQ New 1",)).fetchone()
+        check("link_lines: line created as written", nl and nl["area"] == "Sewing Q", dict(nl) if nl else None)
+        check("link_lines: alias saved", conn.execute("SELECT line_id FROM gio_floor_line_alias WHERE alias=?",
+                                                      ("zq-link",)).fetchone()["line_id"] == lid)
+        check("link_lines: nothing left, re-run adds nothing",
+              not {"ZQ New 1", "ZQ-LINK"} & {u["code"] for u in core.unlinked_lines(conn)}
+              and core.link_lines(conn, ["ZQ New 1"], [], "t") == (0, 0)
+              and conn.execute("SELECT COUNT(*) c FROM production_lines WHERE name='NOT-A-MACHINE-LINE'").fetchone()["c"] == 0)
+        conn.rollback()
         check("demo_allowed off prod", core.demo_allowed())
         os.environ["TC_ENV"] = "production"
         check("demo blocked on prod", not core.demo_allowed())
@@ -178,6 +203,13 @@ def main():
     check("summary json", r.status_code == 200 and r.is_json, r.status_code)
     r = c.get("/gio/setup")
     check("setup 200", r.status_code == 200, r.status_code)
+    check("setup shows the link-lines panel", b'id="link-lines"' in r.data)
+    r = c.get("/gio/guide")
+    check("guide 200", r.status_code == 200 and b"gio.guide.sup.1" in r.data, r.status_code)
+    with c.session_transaction() as sess:
+        sess["_csrf_token"] = "tok"
+    r = c.post("/gio/setup", data={"_csrf": "tok", "kind": "link_lines"})
+    check("link_lines POST with nothing chosen -> back to setup", r.status_code == 302, r.status_code)
     r = c.get("/search?q=garments")
     check("search ok", r.status_code == 200)
     r = c.get("/my-work")

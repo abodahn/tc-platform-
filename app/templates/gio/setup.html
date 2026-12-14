@@ -10,7 +10,40 @@
   </div>
 </div>
 
-<section class="panel">
+<section class="panel" id="link-lines" aria-labelledby="hLink">
+  <div class="panel-head"><h3 id="hLink" data-i18n="gio.setup.link.title">Maintenance lines not linked yet</h3>
+    {% if unlinked %}<span class="gio-chip warn">{{ unlinked|length }}</span>{% endif %}</div>
+  <div class="panel-pad">
+    {% if unlinked %}
+    <p class="muted" data-i18n="gio.setup.link.sub">These line codes come from the machine register in Maintenance. Tick a code to add it as a new production line, or pick the line it already is. Then a machine stop reaches the right supervisor.</p>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="kind" value="link_lines">
+      <div class="tbl-scroll"><table class="tbl">
+        <thead><tr><th data-i18n="gio.setup.link.code">Line code</th><th class="gio-num" data-i18n="gio.floor.k.machines">Machines</th>
+          <th data-i18n="gio.setup.link.dept">Main department</th><th data-i18n="gio.setup.link.add">Add as production line</th>
+          <th data-i18n="gio.setup.link.to">Or link to existing line</th></tr></thead>
+        <tbody>{% for u in unlinked %}
+        <tr><td><b>{{ u.code }}</b><input type="hidden" name="code" value="{{ u.code }}"></td>
+          <td class="gio-num">{{ u.machines }}</td><td>{{ u.department or '—' }}</td>
+          <td><label class="flex gap center"><input type="checkbox" name="add" value="{{ u.code }}">
+            <span class="sr-only" data-i18n="gio.setup.link.add">Add as production line</span></label></td>
+          <td><label class="sr-only" for="lk{{ loop.index }}" data-i18n="gio.setup.link.to">Or link to existing line</label>
+            <select id="lk{{ loop.index }}" name="link_to">
+              <option value="" data-i18n="gio.setup.link.pick">Not now</option>
+              {% for l in lines %}<option value="{{ l.id }}">{{ l.name }}</option>{% endfor %}
+            </select></td></tr>
+        {% endfor %}</tbody>
+      </table></div>
+      <div class="mt-4"><button class="btn btn-primary" data-i18n="gio.setup.link.submit">Save</button></div>
+    </form>
+    {% else %}
+    <div class="gio-empty"><b data-i18n="gio.setup.link.empty_t">Every maintenance line is linked</b>
+      <span data-i18n="gio.setup.link.empty">Machine stops already reach a production line.</span></div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="panel mt-4" id="lines">
   <div class="panel-head"><h3 data-i18n="gio.setup.lines">Lines</h3></div>
   <div class="panel-pad">
     <p class="muted" data-i18n="gio.setup.lines_sub">How each production line is run: garment type, scanning or manual entry, and who supervises it.</p>

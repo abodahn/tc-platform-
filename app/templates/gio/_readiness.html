@@ -1,0 +1,36 @@
+{# Get-started card for the hub. index() passes `ready` (core.readiness) only to gio_manage
+   users while a step is still open. Include with: {% if ready %}{% include "gio/_readiness.html" %}{% endif %} #}
+{% set n_done = ready|selectattr('done')|list|length %}
+<style>
+.gio-ready ol { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+.gio-ready li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) 0; border-top: 1px solid var(--line); }
+.gio-ready li:first-child { border-top: 0; }
+.gio-ready .mk { flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-grid; place-items: center;
+  border: 2px solid var(--line-2); }
+.gio-ready .mk svg { width: 14px; height: 14px; }
+.gio-ready li.done .mk { background: var(--ok-bg); border-color: var(--ok); color: var(--ok); }
+.gio-ready .lbl { flex: 1 1 12rem; min-width: 0; }
+.gio-ready li.done .lbl { color: var(--muted); }
+.gio-ready .gio-bar { margin: var(--sp-2) 0 var(--sp-3); }
+</style>
+<section class="panel gio-ready mt-4" aria-labelledby="hReady">
+  <div class="panel-head"><h3 id="hReady" data-i18n="gio.ready.title">Get started</h3>
+    <span class="gio-chip warn">{{ n_done }}/{{ ready|length }} <span data-i18n="gio.ready.steps_done">steps done</span></span></div>
+  <div class="panel-pad">
+    <p class="muted" data-i18n="gio.ready.sub">Finish these once so Garments IO shows your real factory.</p>
+    <div class="gio-bar ok" role="presentation"><i style="width:{{ (n_done * 100 / (ready|length))|round|int }}%"></i></div>
+    <ol>
+      {% for r in ready %}
+      <li class="{{ 'done' if r.done }}">
+        <span class="mk" aria-hidden="true">{% if r.done %}<svg><use href="#i-check"/></svg>{% endif %}</span>
+        <span class="lbl"><span data-i18n="{{ r.i18n }}">{{ r.en }}</span>
+          {% if r.done %}<span class="sr-only" data-i18n="gio.ready.done">Done</span>{% endif %}
+          {% if not r.done and r.n %}<span class="gio-chip warn"><span data-i18n="gio.ready.left">Left</span>: {{ r.n }}</span>{% endif %}</span>
+        {% if not r.done %}<a class="btn btn-ghost btn-sm" href="{{ r.link }}" data-i18n="gio.ready.go">Fix it</a>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    <p class="mt-3"><a href="{{ url_for('gio.guide') }}" data-i18n="gio.guide.title">How to use Garments IO</a></p>
+  </div>
+</section>

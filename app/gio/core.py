@@ -546,3 +546,115 @@ def sweep(conn):
                 conn.commit()
             except Exception:
                 conn.rollback()
+
+
+# ------------------------------------------------------------------ setup / onboarding
+def unlinked_lines(conn):
+    """Maintenance line codes (mnt_machines.line_no) that reach no production line:
+    [{code (most common spelling), machines, department (the most common one)}]."""
+    from collections import Counter
+    from app.gio.floor.services import _norm, line_map
+    lmap = line_map(conn)
+    try:
+        rows = conn.execute("SELECT line_no, department FROM mnt_machines WHERE is_active=1 AND line_no IS NOT NULL "
+                            "AND COALESCE(status,'') <> 'decommissioned'").fetchall()
+    except Exception:
+        conn.rollback()
+        return []
+    agg = {}
+    for r in rows:
+        k = _norm(r["line_no"])
+        if not k or k in lmap:
+            continue
+        a = agg.setdefault(k, [0, Counter(), Counter()])
+        a[0] += 1
+        a[1][" ".join(str(r["line_no"]).split())] += 1
+        if (r["department"] or "").strip():
+            a[2][r["department"].strip()] += 1
+    return [{"code": a[1].most_common(1)[0][0], "machines": a[0],
+             "department": a[2].most_common(1)[0][0] if a[2] else ""} for _, a in sorted(agg.items())]
+
+
+def link_lines(conn, add_codes, links, user):
+    """Setup bulk action. links: [(code, line_id)] -> an alias (floor save_alias);
+    add_codes -> one production_lines row each, named as written. Only codes that are
+    still unlinked count (the boundary check); a row linked AND ticked is linked only.
+    Returns (added, linked); the caller commits."""
+    from app.gio.floor.services import _norm, save_alias
+    open_ = {_norm(u["code"]): u for u in unlinked_lines(conn)}
+    names = {_norm(r["name"]) for r in conn.execute("SELECT name FROM production_lines").fetchall()}
+    added = linked = 0
+    for code, lid in links:
+        k = _norm(clean(code, 80))
+        if k in open_ and as_id(lid) and save_alias(conn, open_[k]["code"], lid, user)[0]:
+            open_.pop(k)
+            linked += 1
+    for code in add_codes:
+        k = _norm(clean(code, 80))
+        if k not in open_ or k in names:
+            continue
+        u = open_.pop(k)
+        # same columns as app/routes/production.py add_line
+        conn.execute("INSERT INTO production_lines (name, area, status, shift, target_output, actual_output, "
+                     "operators, notes, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                     (u["code"], u["department"], "running", "A", 0, 0, 0, "", now_utc()))
+        names.add(k)
+        added += 1
+    return added, linked
+
+
+READY_STEPS = ("lines_linked", "supervisors", "operators", "bulletin", "roles", "defect_codes")
+
+
+def readiness(conn):
+    """Get-started checklist for the hub: [{key, done, n (still to do, or None), link, i18n, en}].
+    One query per step; a step whose query fails shows as not done, never a 500."""
+    from app.gio.constants import GIO_ROLE_PERMS
+    from app.gio.i18n_keys import I18N
+    act = lines(conn)
+    ids = [r["id"] for r in act]
+
+    def unlinked():
+        n = len(unlinked_lines(conn))
+        return n == 0, n
+
+    def supervisors():
+        n = sum(1 for r in act if not (r.get("supervisor_user") or "").strip())
+        return bool(act) and n == 0, n
+
+    def operators():
+        if not ids:
+            return False, None
+        r = conn.execute("SELECT COUNT(*) AS c FROM gio_operators WHERE active=1 AND line_id IN (%s)"
+                         % ",".join("?" * len(ids)), ids).fetchone()
+        return r["c"] > 0, None
+
+    def bulletin_():
+        r = conn.execute("SELECT 1 AS x FROM ord_orders o WHERE COALESCE(o.status,'') NOT IN "
+                         "('closed','cancelled','shipped') AND EXISTS (SELECT 1 FROM pln_ops p "
+                         "WHERE p.order_id=o.id) LIMIT 1").fetchone()
+        return bool(r), None
+
+    def roles():
+        rs = sorted(set(GIO_ROLE_PERMS) | {"production_manager"})
+        r = conn.execute("SELECT COUNT(*) AS c FROM users WHERE COALESCE(is_active,1)=1 AND role IN (%s)"
+                         % ",".join("?" * len(rs)), rs).fetchone()
+        return r["c"] > 0, None
+
+    def codes():
+        r = conn.execute("SELECT COUNT(*) AS c FROM gio_defect_codes WHERE COALESCE(active,1)=1").fetchone()
+        return r["c"] > 0, None
+
+    links = {"lines_linked": "/gio/setup#link-lines", "supervisors": "/gio/setup#lines",
+             "operators": "/gio/capture/operators", "bulletin": "/gio/balance/bulletins",
+             "roles": "/admin/", "defect_codes": "/gio/quality/codes"}
+    out = []
+    for key, fn in zip(READY_STEPS, (unlinked, supervisors, operators, bulletin_, roles, codes)):
+        try:
+            done, n = fn()
+        except Exception:
+            conn.rollback()
+            done, n = False, None
+        out.append({"key": key, "done": bool(done), "n": n, "link": links[key], "i18n": "gio.ready." + key,
+                    "en": I18N["gio.ready." + key][0]})
+    return out
