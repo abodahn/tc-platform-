@@ -508,10 +508,11 @@ def _gio_defects(conn, f, by=("code",)):
     return [dict(r) for r in conn.execute(q + " GROUP BY " + ", ".join(cols), args).fetchall()]
 
 
-def _qc_fallback(conn, f):
+def _qc_fallback(conn, f, line_ids=None):
     """qc_defects from inspections this lane does not own (lines not on the tally,
-    AQL audits). They carry no line, so a line filter excludes them."""
-    if f.get("line_id"):
+    AQL audits). They carry no line, so a line filter excludes them. line_ids (a
+    garment's lines) keeps only inspections of orders that ran on those lines (MES)."""
+    if f.get("line_id") or (line_ids is not None and not line_ids):
         return []
     q = ("SELECT d.defect_type, d.zone, d.severity, d.qty, i.stage FROM qc_defects d "
          "JOIN qc_inspections i ON i.id=d.inspection_id WHERE i.inspection_date>=? AND i.inspection_date<=? "
@@ -523,6 +524,10 @@ def _qc_fallback(conn, f):
     if f.get("stage"):
         q += " AND i.stage=?"
         args.append(QC_STAGE[f["stage"]])
+    if line_ids is not None:
+        ids = sorted(line_ids)
+        q += " AND i.order_id IN (SELECT order_id FROM mes_hourly WHERE line_id IN (%s))" % ",".join("?" * len(ids))
+        args.extend(ids)
     try:
         rows = [dict(r) for r in conn.execute(q, args).fetchall()]
     except Exception:
@@ -549,10 +554,11 @@ def heatmap(conn, f, garment=None):
     counts = {}
     total = unzoned = 0.0
     rows = _gio_defects(conn, f, ("zone", "line_id"))
+    ids = None
     if garment and not f.get("line_id"):
         ids = {ln["id"] for ln in core.lines(conn, active_only=False) if garment_of(ln) == garment}
         rows = [r for r in rows if r["line_id"] in ids]
-    for r in rows + _qc_fallback(conn, f):
+    for r in rows + _qc_fallback(conn, f, ids):   # AQL defects of other garments stay out too
         q = float(r["qty"] or 0)
         total += q
         if r["zone"]:

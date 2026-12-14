@@ -369,6 +369,25 @@ def main():
         check("tally defects are counted in SQL (one row per code)", len(gd) == len({x["code"] for x in gd})
               and any(x["qty"] > 1 for x in gd), gd[:3])
         check("pareto total = tally + fallback", abs(sum(r["qty"] for r in S.pareto(conn, fa, "code")) - (fb2 + g2)) < 0.01)
+        # heatmap for one garment: AQL defects only from orders that ran on that garment's lines
+        hj0, hs0 = S.heatmap(conn, fa, "jeans")["total"], S.heatmap(conn, fa, "shirt")["total"]
+        o9 = conn.execute("INSERT INTO ord_orders (order_no, buyer, qty, status, created_by, created_at) "
+                          "VALUES (?,?,?,?,?,?)", ("QA-HEAT-1", "Demo Buyer", 100, "in_production", "test",
+                                                   core.now_utc())).lastrowid
+        conn.commit()
+        f9 = qcs.create_inspection({"stage": "final", "lot_size": 100, "units_inspected": 20, "defective_units": 2,
+                                    "inspection_date": wd, "order_id": o9}, admin)
+        qcs.add_defect(f9, {"defect_type": "Zipper defect", "qty": 7, "severity": "major"}, admin)
+        hj1 = S.heatmap(conn, fa, "jeans")["total"]
+        check("heatmap: AQL defects of an order on no jeans line stay out (%s==%s)" % (hj0, hj1), hj1 == hj0)
+        conn.execute("INSERT INTO mes_hourly (line_id, order_id, work_date, hour_slot, actual_qty) VALUES (?,?,?,?,?)",
+                     (lid, o9, "2020-01-01", "08:00-09:00", 10))
+        conn.commit()
+        hj2, hs2 = S.heatmap(conn, fa, "jeans")["total"], S.heatmap(conn, fa, "shirt")["total"]
+        check("heatmap: AQL defects of an order on a jeans line count for jeans only (%s->%s, shirt %s==%s)"
+              % (hj0, hj2, hs0, hs2), hj2 == hj0 + 7 and hs2 == hs0)
+        check("pareto (no garment) still counts every AQL defect",
+              abs(sum(r["qty"] for r in S.pareto(conn, fa, "code")) - (fb2 + g2 + 7)) < 0.01)
 
         # ---- board + cost
         core.set_setting(conn, "labour_cost_per_min", "2.5", "t")
@@ -406,6 +425,10 @@ def main():
         check("line alert: repeated code with zone + operator", rep and rep["zone"] == "side_seam_l"
               and rep["employee_id"] == emps[0], rep)
         check("operator alert", any(o["employee_id"] == emps[0] for o in S.operator_alerts(conn)))
+        # one operator-quality definition: the alert carries board()'s DHU/score, never its own
+        bops = {o["employee_id"]: o for o in S.board(conn)["operators"]}
+        check("operator alert = board() operator row (DHU + score)",
+              all(bops.get(o["employee_id"]) == o for o in S.operator_alerts(conn)))
         S.sweep(conn)
         n_dhu = conn.execute("SELECT COUNT(*) c FROM notifications WHERE ext_key LIKE ?",
                              ("gio:quality:dhu:%d:%%" % lid,)).fetchone()["c"]

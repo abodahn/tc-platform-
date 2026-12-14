@@ -322,12 +322,43 @@ def services_tests(app):
           t and [s_["id"] for s_ in t["shipments"]])
     t = svc.trace(conn, "TST 900/1")
     check("trace order no", t and t["hit"]["kind"] == "order" and t["order"]["id"] == oid)
-    so = conn.execute("SELECT order_id, SUM(qty) q FROM gio_scans WHERE voided=0 AND order_id IS NOT NULL "
+    so = conn.execute("SELECT order_id, SUM(CASE WHEN result='rework' THEN 0 ELSE qty END) q FROM gio_scans "
+                      "WHERE voided=0 AND order_id IS NOT NULL "
                       "GROUP BY order_id ORDER BY COUNT(*) DESC LIMIT 1").fetchone()
     if so:
         t = svc.trace(conn, conn.execute("SELECT order_no FROM ord_orders WHERE id=?", (so["order_id"],)).fetchone()[0])
         check("trace order: per-operation totals cover every scan (%s)" % so["q"],
               t and sum(g_["qty"] for g_ in t["op_summary"]) == so["q"], t and sum(g_["qty"] for g_ in t["op_summary"]))
+    # sewn = good pieces at each line's OUTPUT op (core.output_seq), MES fallback per colour/size
+    o5 = _order(conn, "TST 950/1", 30, 40)
+    op5 = [conn.execute("INSERT INTO pln_ops (order_id, seq, name, smv) VALUES (?,?,?,?)",
+                        (o5, q_, "Op %d" % q_, 1.0)).lastrowid for q_ in (1, 2, 3)]
+    ln5 = conn.execute("INSERT INTO production_lines (name, area, status) VALUES (?,?,?)",
+                       ("Pack Test Line", "Sewing", "running")).lastrowid
+    conn.execute("INSERT INTO gio_line_meta (line_id, garment_type, capture_mode, active, output_op_seq) "
+                 "VALUES (?,?,?,?,?)", (ln5, "jeans", "scan", 1, 2))
+    bb = {sz: conn.execute("INSERT INTO mes_bundles (bundle_no, order_id, size, color, qty) VALUES (?,?,?,?,?)",
+                           ("BT-SEW-" + sz, o5, sz, "Blue", 10)).lastrowid for sz in ("30", "32")}
+
+    def scan5(bid, op, q_, res="good"):
+        conn.execute("INSERT INTO gio_scans (ts, work_date, line_id, order_id, bundle_id, op_id, qty, result) "
+                     "VALUES (?,?,?,?,?,?,?,?)", ("2026-01-01 08:00:00", "2026-01-01", ln5, o5, bid, op, q_, res))
+    scan5(bb["30"], op5[1], 10)
+    scan5(bb["30"], op5[2], 4)                 # last op, not the line's output op
+    for sz, q_ in (("30", 9), ("32", 8)):
+        conn.execute("INSERT INTO mes_bundle_moves (bundle_id, from_section, to_section, qty) VALUES (?,?,?,?)",
+                     (bb[sz], "sewing", "washing", q_))
+    for q_, res in ((3, "rework"), (7, "good"), (3, "good")):
+        scan5(bb["32"], op5[0], q_, res)       # rework comes back and is scanned again
+    conn.commit()
+    st5 = svc._stage_rows(conn, o5)
+    check("sewn: the line's output op (seq 2), not the bulletin's last op",
+          st5.get((svc._k("Blue"), "30"), {}).get("sewn") == 10, st5)
+    check("sewn: a size with no output scans falls back to MES moves",
+          st5.get((svc._k("Blue"), "32"), {}).get("sewn") == 8, st5)
+    t = svc.trace(conn, "bt-sew-32")
+    g5 = next((g_ for g_ in (t or {}).get("op_summary", []) if g_["seq"] == 1), None)
+    check("trace: rework is not extra pieces (10 for a bundle of 10)", g5 and g5["qty"] == 10, g5)
     # fabric chain: wh_rolls -> cut_lay_rolls -> cut_lays -> mes_bundles (lay_id)
     rid = conn.execute("INSERT INTO wh_rolls (roll_no, material_id, supplier_lot, shade_lot, grade) VALUES (?,?,?,?,?)",
                        ("R-T1", 1, "SUP-LOT-9", "A1", "A")).lastrowid

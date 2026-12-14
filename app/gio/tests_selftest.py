@@ -88,6 +88,35 @@ def main():
         r = conn.execute("SELECT COUNT(*) c FROM notifications WHERE ext_key LIKE 'gio:test:line%'").fetchone()["c"]
         check("bell_line addresses supervisor + one broadcast", r == 2, r)
         conn.commit()
+        # hub strip: DHU/RFT of ONE production day (tally first, else that day's /quality lots)
+        from app.routes import gio as hub
+        d0 = "2020-02-02"
+        check("hub quality: nothing checked -> no figure", hub._quality_today(conn, d0) == {})
+        iid = conn.execute("INSERT INTO qc_inspections (stage, units_inspected, defective_units, inspection_date) "
+                           "VALUES (?,?,?,?)", ("final", 100, 5, d0)).lastrowid
+        conn.execute("INSERT INTO qc_defects (inspection_id, defect_type, qty) VALUES (?,?,?)", (iid, "Other", 8))
+        q = hub._quality_today(conn, d0)
+        check("hub quality: day's /quality lots when no tally (DHU 8, RFT 95)",
+              q.get("dhu") == 8.0 and q.get("rft") == 95.0, q)
+        for i, res in enumerate(("pass", "pass", "pass", "defect")):
+            pid = conn.execute("INSERT INTO gio_qc_pieces (ts, work_date, hour_slot, line_id, stage, result) "
+                               "VALUES (?,?,?,?,?,?)", ("2020-02-02 08:00:00", d0, "08:00-09:00", lid, "endline",
+                                                        res)).lastrowid
+        for _ in range(2):
+            conn.execute("INSERT INTO gio_qc_piece_defects (piece_id, code) VALUES (?,?)", (pid, "ST03"))
+        q = hub._quality_today(conn, d0)
+        check("hub quality: the piece tally wins (DHU 50, RFT 75)", q.get("dhu") == 50.0 and q.get("rft") == 75.0, q)
+        check("hub quality: other days never leak in", hub._quality_today(conn, "2020-02-03") == {})
+        # hub 'machines down' = the floor's down_now set (stop ticket with no machine counts)
+        from app.gio.floor.services import down_now
+        conn.execute("INSERT INTO mnt_tickets (ticket_no, status, production_stopped, is_active, machine_code, "
+                     "created_at) VALUES (?,?,?,?,?,?)", ("T-HUB-1", "submitted", 1, 1, "TYPED-1", core.now_utc()))
+        sm = hub._summary(conn)
+        n_down = len(down_now(conn)[0])
+        check("hub down = floor down_now (%s)" % n_down, sm.get("down") == n_down and n_down >= 1, sm.get("down"))
+        check("hub DHU colour limit = dhu_line_alert setting",
+              sm.get("dhu_limit") == core.setting(conn, "dhu_line_alert"), sm.get("dhu_limit"))
+        conn.rollback()
         check("demo_allowed off prod", core.demo_allowed())
         os.environ["TC_ENV"] = "production"
         check("demo blocked on prod", not core.demo_allowed())
