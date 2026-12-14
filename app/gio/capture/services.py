@@ -672,18 +672,7 @@ def void_scan(conn, scan_id, by, manager=False):
 
 # ---------------------------------------------------------------- MES hourly sync
 def output_seq(conn, line_id, ops):
-    """The line's output operation: gio_line_meta.output_op_seq when it is on the
-    bulletin, else the last operation."""
-    seqs = [o["seq"] for o in ops]
-    if not seqs:
-        return None
-    try:
-        r = conn.execute("SELECT output_op_seq FROM gio_line_meta WHERE line_id=?", (line_id,)).fetchone()
-        want = r["output_op_seq"] if r else None
-    except Exception:
-        conn.rollback()
-        want = None
-    return want if want in seqs else max(seqs)
+    return core.output_seq(conn, line_id, ops)
 
 
 def set_output_op(conn, line_id, seq, user):

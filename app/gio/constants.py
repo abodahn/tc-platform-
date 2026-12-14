@@ -59,6 +59,12 @@ GIO_ROLE_LABELS = {
 GARMENT_TYPES = ("jeans", "shirt", "jacket", "tee", "other")
 CAPTURE_MODES = ("manual", "scan")          # scan lines post their hourly output from scans
 SCAN_RESULTS = ("good", "rework", "reject")
+# One meaning everywhere (output, earned minutes, WIP, DHU base, piece-rate):
+#   good   = a finished piece at that operation (output, earned minutes, pay)
+#   reject = the piece left the flow at that operation (processed, never output)
+#   rework = the same piece sent back; it is NOT another piece (never output, never processed)
+OUTPUT_RESULTS = ("good",)
+PROCESSED_RESULTS = ("good", "reject")
 SCAN_SOURCES = ("camera", "manual", "device", "supervisor")
 
 # --- default thresholds (every one overridable in gio_settings) ----------------

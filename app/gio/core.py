@@ -237,6 +237,23 @@ def present_today(conn, employee_ids, wd=None):
     return {i for i in ids if marked.get(i, "present") in ("present", "late")}
 
 
+def output_seq(conn, line_id, ops):
+    """The line's output operation (the one whose good pieces are the line's output):
+    gio_line_meta.output_op_seq when it is on the bulletin, else the last operation.
+    Every lane must use this, never max(seq) on its own."""
+    seqs = [o["seq"] for o in (ops or [])]
+    if not seqs:
+        return None
+    try:
+        r = conn.execute("SELECT output_op_seq FROM gio_line_meta WHERE line_id=?",
+                         (as_id(line_id) or 0,)).fetchone()
+        want = r["output_op_seq"] if r else None
+    except Exception:
+        conn.rollback()
+        want = None
+    return want if want in seqs else max(seqs)
+
+
 # ------------------------------------------------------------------ the bulletin
 def bulletin(conn, order_id):
     """The order's operation bulletin (planning.pln_ops), in sequence."""
