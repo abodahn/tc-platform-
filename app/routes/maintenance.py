@@ -728,6 +728,7 @@ def ticket_move(tid):
             ok, msg = svc.set_ticket_status(conn, tid, target, _u(), request.remote_addr)
             if ok:
                 conn.commit()
+                svc._flush_notes(conn)
         row = conn.execute("SELECT status FROM mnt_tickets WHERE id=?", (tid,)).fetchone()
     finally:
         conn.close()
@@ -789,7 +790,7 @@ def ticket_comment(tid):
     _require("maint_view")
     body = (request.form.get("body") or "").strip()
     if body:
-        svc.add_comment(tid, _u(), body)
+        svc.add_comment(tid, _u(), body, notify=True)
     return redirect(url_for("maintenance.ticket_detail", tid=tid))
 
 
