@@ -147,6 +147,7 @@ def done(r):
 
 with app.app_context():
     MGR = mkuser("e_mgr", "maintenance_manager")
+    FM = mkuser("e_fm", "factory_manager")        # maint_manage, no maint_admin
     TECH = mkuser("e_tech", "maintenance_technician")
     SUP1 = mkuser("e_sup1", "production_supervisor")
     SUP2 = mkuser("e_sup2", "production_supervisor")
@@ -285,7 +286,7 @@ with app.app_context():
     ck("invalid shift starts refused, old value kept",
        one("SELECT value FROM mnt_settings WHERE key='shift_starts'")["value"] == "06:00,14:00,22:00")
     ck("manager without maint_admin -> 403 on settings POST",
-       post(client(MGR), "/maintenance/settings", {"shift_starts": "08:00"}).status_code == 403)
+       post(client(FM), "/maintenance/settings", {"shift_starts": "08:00"}).status_code == 403)
     post(ca, "/maintenance/settings", {"shift_starts": "23:00,07:00,15:00"})
     ck("night-first order saved as typed",
        one("SELECT value FROM mnt_settings WHERE key='shift_starts'")["value"] == "23:00,07:00,15:00")
@@ -444,7 +445,7 @@ with app.app_context():
        and r.headers["Location"].endswith("/maintenance/settings"), r.headers.get("Location"))
     r = post(ca, "/maintenance/workflow/setting", {"key": "response_sla_hours", "value": "4"})
     ck("...and from Workflow still returns to Workflow", r.headers.get("Location", "").endswith("/maintenance/workflow"))
-    ck("manager (no maint_admin) -> 403", client(MGR).get("/maintenance/settings").status_code == 403)
+    ck("manager (no maint_admin) -> 403", client(FM).get("/maintenance/settings").status_code == 403)
 
     # ------------------------------------------------------------------
     print("\n(10) locations add / edit / hide")
@@ -483,12 +484,15 @@ with app.app_context():
     ck("active duplicate still refused (?q=)", "q=LINE-B-02" in r.headers.get("Location", ""), r.headers.get("Location"))
     ck("edit of an unknown id -> 404", post(ca, "/maintenance/locations", {"id": "999999", "label_en": "x"}).status_code == 404)
     ck("manager (no maint_admin) POST -> 403",
-       post(client(MGR), "/maintenance/locations", {"code": "M-X", "label_en": "x"}).status_code == 403)
-    b = client(MGR).get("/maintenance/locations").get_data(as_text=True)
+       post(client(FM), "/maintenance/locations", {"code": "M-X", "label_en": "x"}).status_code == 403)
+    b = client(FM).get("/maintenance/locations").get_data(as_text=True)
     ck("non-admin sees the list but no add/edit form", 'id="locForm"' not in b and "Places on file" in b)
     ck("viewer can still read the list", cv.get("/maintenance/locations").status_code == 200)
 
     # ------------------------------------------------------------------
+    ck("maintenance manager now holds maint_admin (owner decision 2026-12-14)",
+       client(MGR).get("/maintenance/settings").status_code == 200)
+
     print("\n(11) scan page")
     b = c1.get("/maintenance/scan").get_data(as_text=True)
     ck("fallback messages go through say() with mt2e keys", "noLive('mt2e.scan_unsupported'" in b

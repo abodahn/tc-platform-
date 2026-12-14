@@ -117,7 +117,8 @@ MAINT_PERMISSIONS = [
 # Map new maintenance roles -> the maintenance permissions they hold.
 MAINT_ROLE_PERMS = {
     "maintenance_manager": ["maint_view", "maint_ticket_create", "maint_manage",
-                            "maint_approve", "maint_technician"],
+                            "maint_approve", "maint_technician",
+                            "maint_admin"],  # settings/master data: owner decision 2026-12-14
     "maintenance_technician": ["maint_view", "maint_ticket_create", "maint_technician"],
     "storekeeper": ["maint_view", "maint_store", "maint_approve"],
     "production_supervisor": ["maint_view", "maint_ticket_create"],
