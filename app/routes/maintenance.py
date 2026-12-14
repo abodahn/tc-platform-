@@ -25,6 +25,8 @@ from app.maintenance import ai as ai_engine
 from app.maintenance import workflow as wf
 from app.maintenance import eng_justification as ejr
 from app.maintenance import queues as mq
+from app.maintenance import parts_flow as pflow
+from app.maintenance import people
 
 bp = Blueprint("maintenance", __name__, url_prefix="/maintenance")
 
@@ -954,7 +956,17 @@ def request_resubmit(rid):
 @bp.route("/tickets/<int:tid>/return-parts", methods=["POST"])
 @login_required
 def ticket_return_parts(tid):
-    _require("maint_store")
+    # the technician holding the leftover brings it back too (the store gets a bell to check),
+    # but only a technician of THIS ticket: any other one could raise stock with nothing on the shelf
+    _require_any("maint_store", "maint_technician")
+    if not _can("maint_store"):
+        conn = _db()
+        try:
+            mine = _ticket_tech(conn, tid)
+        finally:
+            conn.close()
+        if not mine:
+            abort(403)
     ok, msg = svc.return_parts(tid, request.form.get("spare_id"), request.form.get("qty"),
                                request.form.get("reason"), _u(), request.remote_addr)
     flash("m_parts_returned" if ok else msg, "success" if ok else "error")
@@ -1660,13 +1672,31 @@ def spare_receive(sid):
 @login_required
 def requests():
     _require("maint_view")
+    tab = request.args.get("s") or "open"
+    if tab not in pflow.REQUEST_TABS:
+        tab = "open"
     conn = _db()
     try:
-        rows = conn.execute("SELECT * FROM mnt_requests ORDER BY id DESC").fetchall()
-        items, alts = {}, {}
+        # the store's queue first (approved / issued / short), not every request ever
+        rows, counts = pflow.requests_page(conn, tab)
+        items, alts = pflow.request_lines(conn, [r["id"] for r in rows]), {}
+        short = [it["spare_id"] for r in rows if r["status"] == "out_of_stock" for it in items[r["id"]]]
+        prs = pflow.linked_prs(conn, short)
+        req_prs = {r["id"]: pflow.prs_for(prs, {it["spare_id"] for it in items[r["id"]]})
+                   for r in rows if r["status"] == "out_of_stock"}
+        techs = people.technicians(conn)
+        tids = sorted({r["ticket_id"] for r in rows if r["ticket_id"]})
+        assigned = {t["id"]: t["assigned_to"] for t in conn.execute(
+            "SELECT id, assigned_to FROM mnt_tickets WHERE id IN (%s)" % ",".join("?" * len(tids)),
+            tuple(tids)).fetchall()} if tids else {}
+        # who may cancel, worked out in Python: one identity lookup, not 1-5 queries per row
+        mgr = _req_manager()
+        mine = pflow.viewer_names(conn, _u()) if not mgr and _can("maint_technician") else set()
+        cancel_ok = {r["id"]: r["status"] in svc.OPEN_REQUEST_STATUSES and (
+            mgr or bool({(r["technician"] or "").strip(), (assigned.get(r["ticket_id"]) or "").strip()} & mine))
+            for r in rows}
         for r in rows:
-            its = conn.execute("SELECT * FROM mnt_request_items WHERE request_id=?", (r["id"],)).fetchall()
-            items[r["id"]] = its
+            its = items[r["id"]]
             if r["status"] == "out_of_stock":
                 # suggest in-stock substitutes for each unavailable line
                 sug = []
@@ -1682,16 +1712,46 @@ def requests():
     finally:
         conn.close()
     return render_template("maintenance/requests.html", reqs=rows, items=items, alts=alts,
-                           active="maint_requests")
+                           tab=tab, counts=counts, req_prs=req_prs, techs=techs, assigned=assigned,
+                           cancel_ok=cancel_ok, limit=pflow.REQUEST_LIMIT, active="maint_requests")
+
+
+def _req_manager():
+    return _can("maint_manage") or _can("maint_admin")
+
+
+def _can_cancel(conn, req):
+    """Manager, or the technician who raised the request / works its ticket."""
+    return _req_manager() or (_can("maint_technician") and pflow.may_cancel(conn, req, _u(), False))
+
+
+def _ticket_tech(conn, tid):
+    """The viewer is the ticket's assigned technician or raised one of its spare requests."""
+    t = conn.execute("SELECT assigned_to FROM mnt_tickets WHERE id=?", (tid,)).fetchone()
+    names = [t["assigned_to"] if t else None] + [r["technician"] for r in conn.execute(
+        "SELECT DISTINCT technician FROM mnt_requests WHERE ticket_id=?", (tid,)).fetchall()]
+    return _u().get("username") in svc._usernames_for(conn, names)
+
+
+def _back_to_requests():
+    nxt = request.form.get("next") or ""
+    # only our own pages: never an open redirect
+    if nxt.startswith("/maintenance/") and not nxt.startswith("//"):
+        return redirect(nxt)
+    return redirect(url_for("maintenance.requests", s=request.form.get("s") or None))
 
 
 @bp.route("/requests/<int:rid>/issue", methods=["POST"])
 @login_required
 def request_issue(rid):
     _require("maint_store")
-    ok, msg = svc.issue_parts(rid, request.form.get("received_by"), _u(), request.remote_addr)
+    received_by = (request.form.get("received_by") or "").strip()
+    if not received_by:   # who physically took the part must be on the voucher
+        flash("mt2d.err_received_by", "error")
+        return _back_to_requests()
+    ok, msg = svc.issue_parts(rid, received_by, _u(), request.remote_addr)
     flash("m_issued" if ok else msg, "success" if ok else "error")
-    return redirect(url_for("maintenance.requests"))
+    return _back_to_requests()
 
 
 @bp.route("/requests/<int:rid>/receive", methods=["POST"])
@@ -1700,7 +1760,39 @@ def request_receive(rid):
     _require("maint_technician")
     ok, msg = svc.confirm_receiving(rid, _u(), request.remote_addr)
     flash("m_received" if ok else msg, "success" if ok else "error")
-    return redirect(url_for("maintenance.requests"))
+    return _back_to_requests()
+
+
+@bp.route("/requests/<int:rid>/cancel", methods=["POST"])
+@login_required
+def request_cancel(rid):
+    _require_any("maint_technician", "maint_manage", "maint_admin")
+    ok, msg = pflow.cancel_request(rid, _u(), request.remote_addr, manager=_req_manager())
+    if msg == "not_found":
+        abort(404)
+    flash("mt2d.req_cancelled" if ok else msg, "success" if ok else "error")
+    return _back_to_requests()
+
+
+@bp.app_template_global("mnt_ticket_parts")
+def mnt_ticket_parts(ticket_id):
+    """Part status of one ticket for maintenance/_ticket_parts_status.html (the ticket page
+    includes it, so that page's route needs no change). None when the ticket is gone."""
+    conn = _db()
+    try:
+        data = pflow.ticket_parts(conn, ticket_id)
+        if not data:
+            return None
+        admin = _can("maint_admin")
+        for r in data["reqs"]:
+            r["can_cancel"] = r["status"] in svc.OPEN_REQUEST_STATUSES and _can_cancel(conn, r)
+            r["can_sign"] = bool(r["rung"]) and _can("maint_approve") and (
+                admin or svc._rung_signer_ok(conn, _u(), r["rung"]["approver_role"]))
+        data["can_return"] = data["returnable"] and (
+            _can("maint_store") or (_can("maint_technician") and _ticket_tech(conn, ticket_id)))
+    finally:
+        conn.close()
+    return data
 
 
 @bp.route("/approvals")
@@ -1709,21 +1801,17 @@ def approvals():
     _require("maint_approve")
     conn = _db()
     try:
-        rows = conn.execute(
-            """SELECT a.*, r.request_no, r.ticket_id, t.machine_code
-               FROM mnt_approvals a JOIN mnt_requests r ON r.id=a.request_id
-               LEFT JOIN mnt_tickets t ON t.id=r.ticket_id
-               WHERE a.status='pending' AND r.status NOT IN ('rejected','returned','cancelled') ORDER BY a.id""").fetchall()
-        items = {}
-        for a in rows:
-            items[a["request_id"]] = conn.execute(
-                "SELECT * FROM mnt_request_items WHERE request_id=?", (a["request_id"],)).fetchall()
+        # only the rung next in line that THIS user may sign; the rest only produced errors
+        rows = pflow.approval_queue(conn, _u(), is_admin=_can("maint_admin"))
+        items = pflow.request_lines(conn, sorted({a["request_id"] for a in rows}))
+        values = {rid: sum((it["avg_cost"] or 0) * (it["qty_requested"] or 0) for it in its)
+                  for rid, its in items.items()}
         history = conn.execute(
-            "SELECT a.*, r.request_no FROM mnt_approvals a JOIN mnt_requests r ON r.id=a.request_id "
+            "SELECT a.*, r.request_no, r.ticket_id FROM mnt_approvals a JOIN mnt_requests r ON r.id=a.request_id "
             "WHERE a.status!='pending' ORDER BY a.id DESC LIMIT 30").fetchall()
     finally:
         conn.close()
-    return render_template("maintenance/approvals.html", approvals=rows, items=items,
+    return render_template("maintenance/approvals.html", approvals=rows, items=items, values=values,
                            history=history, active="maint_approvals")
 
 
@@ -1783,6 +1871,14 @@ def pm():
         total_wos = conn.execute(
             "SELECT COUNT(*) c FROM mnt_pm_work_orders w "
             "JOIN mnt_machines m ON m.id=w.machine_id").fetchone()["c"]
+        # the completion sheet lists each open order's checklist (pass / fail / n.a.)
+        wo_plans = sorted({w["plan_id"] for w in wos if w["status"] != "completed" and w["plan_id"]})
+        wo_checks = {pid: [] for pid in wo_plans}
+        if wo_plans:
+            for row in conn.execute(
+                    "SELECT * FROM mnt_pm_checklist WHERE plan_id IN (%s) ORDER BY plan_id, sort"
+                    % ",".join("?" * len(wo_plans)), tuple(wo_plans)).fetchall():
+                wo_checks[row["plan_id"]].append(row)
     finally:
         conn.close()
     # Overdue and due-soon first, then the rest — and cap what is rendered. All
@@ -1796,7 +1892,7 @@ def pm():
     checklists = {k: v for k, v in checklists.items() if k in keep}
     return render_template("maintenance/pm.html", plans=plans, checklists=checklists,
                            total_plans=total_plans, shown_plans=len(plans),
-                           wos=wos, total_wos=total_wos, active="maint_pm")
+                           wos=wos, total_wos=total_wos, wo_checks=wo_checks, active="maint_pm")
 
 
 @bp.route("/pm/new", methods=["POST"])
@@ -1882,18 +1978,19 @@ def pm_generate(pid):
     _require("maint_manage")
     conn = _db()
     try:
-        p = conn.execute("SELECT * FROM mnt_pm_plans WHERE id=?", (pid,)).fetchone()
-        if p:
-            n = conn.execute("SELECT COUNT(*) c FROM mnt_pm_work_orders").fetchone()["c"] + 1
-            conn.execute(
-                """INSERT INTO mnt_pm_work_orders (pm_no,plan_id,machine_id,scheduled_date,status,
-                   assigned_to,created_at) VALUES (?,?,?,?,?,?,datetime('now'))""",
-                (svc.doc_no("PM", n), pid, p["machine_id"], p["next_due"], "scheduled",
-                 p["assigned_to"]))
-            conn.commit()
-            flash("m_saved", "success")
+        wid, err = pflow.pm_generate(conn, pid, _u(), request.remote_addr)
+        conn.commit()
+        svc._flush_notes(conn)
+    except Exception:
+        svc._PENDING_NOTES.pop(conn, None)
+        conn.rollback()
+        raise
     finally:
         conn.close()
+    if err == "not_found":
+        abort(404)
+    # a double tap lands on the order the first tap made
+    flash("mt2d.pm_open_exists" if err else "m_saved", "error" if err else "success")
     return redirect(url_for("maintenance.pm"))
 
 
@@ -1901,8 +1998,19 @@ def pm_generate(pid):
 @login_required
 def pm_complete(wid):
     _require("maint_technician")
-    ok, msg = svc.complete_pm_wo(wid, request.form.get("notes"), _u(), request.remote_addr)
-    flash("m_saved" if ok else "m_pm_already_completed", "success" if ok else "error")
+    wo = _one("SELECT plan_id FROM mnt_pm_work_orders WHERE id=?", (wid,))
+    if not wo:
+        abort(404)
+    results = []
+    for ci in _all("SELECT id, item FROM mnt_pm_checklist WHERE plan_id=? ORDER BY sort", (wo["plan_id"],)):
+        val = request.form.get("res_%d" % ci["id"])
+        if val in ("pass", "fail", "na"):
+            results.append((ci["item"], val))
+    ok, msg = svc.complete_pm_wo(wid, request.form.get("notes"), _u(), request.remote_addr, results=results)
+    if ok:
+        svc.save_attachments(request.files.getlist("photos"), "pm_wo", wid, "pm_proof", _u())
+    flash("m_saved" if ok else {"notes_required": "mt2d.err_pm_notes"}.get(msg, "m_pm_already_completed"),
+          "success" if ok else "error")
     return redirect(url_for("maintenance.pm"))
 
 

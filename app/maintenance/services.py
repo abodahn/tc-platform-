@@ -75,12 +75,25 @@ def _minutes_between(a, b):
     return max(0, int((end - start).total_seconds() // 60))
 
 
+RETURN_WINDOW_DAYS = 7   # unused parts may go back to the store up to a week after the close
+
+
+def return_window_open(closed_at):
+    closed = _parse_dt(closed_at)
+    return bool(closed) and datetime.now(timezone.utc).replace(tzinfo=None) - closed \
+        <= timedelta(days=RETURN_WINDOW_DAYS)
+
+
 def repair_minutes(row):
     minutes = _minutes_between(row["repair_started_at"], row["repair_done_at"])
     return minutes if minutes and minutes > 0 else row["total_downtime_min"] or None
 
 
-def complete_pm_wo(wid, notes, user, ip=None):
+def complete_pm_wo(wid, notes, user, ip=None, results=None):
+    """results: optional [(checklist item text, 'pass'|'fail'|'na')] -> mnt_pm_results."""
+    notes = (notes or "").strip()
+    if not notes:   # a PM closed with one tap proves nothing: say what was done
+        return False, "notes_required"
     conn = get_db()
     try:
         now = _now()
@@ -89,6 +102,9 @@ def complete_pm_wo(wid, notes, user, ip=None):
             "WHERE id=? AND COALESCE(status,'')<>'completed'", (now, notes, wid))
         if claimed.rowcount != 1:
             return False, "already_completed"
+        for item, result in results or []:
+            conn.execute("INSERT INTO mnt_pm_results (pm_wo_id,item,result) VALUES (?,?,?)",
+                         (wid, item, result))
         plan = conn.execute(
             "SELECT p.* FROM mnt_pm_plans p JOIN mnt_pm_work_orders w ON w.plan_id=p.id "
             "WHERE w.id=?", (wid,)).fetchone()
@@ -191,6 +207,45 @@ def _requester_usernames(conn, ticket_id):
                             (ticket["requester_user_id"],)).fetchone()
         return [user["username"]] if user else []
     return _usernames_for(conn, [ticket["requester"]])
+
+
+def _tech_usernames(conn, ticket_id, technician=None):
+    """Who works the parts: the request's technician + the ticket's assigned one, by name."""
+    t = conn.execute("SELECT assigned_to FROM mnt_tickets WHERE id=?", (ticket_id,)).fetchone() \
+        if ticket_id else None
+    return _usernames_for(conn, [technician, t["assigned_to"] if t else None])
+
+
+def _fallback_approver_role(conn, prefer=()):
+    """Role of an active user who may both approve and manage maintenance (one already on the
+    ladder first): signs a rung whose own role nobody holds (e.g. no factory_manager account),
+    so it never waits forever."""
+    from app.maintenance import people
+    managers = set(people.usernames(people.managers(conn, fallback_admins=False)))
+    roles = [p["role"] for p in people.holders(conn, "maint_approve")
+             if p["username"] in managers and p["role"]]
+    return next((r for r in roles if r in prefer), roles[0] if roles else None)
+
+
+def _staffed_roles(conn, roles):
+    """Approval rungs with nobody in their role go to the fallback approver (deduplicated)."""
+    fallback, out = None, []
+    for role in roles:
+        if role and not _role_usernames(conn, role):
+            fallback = fallback or _fallback_approver_role(conn, prefer=roles)
+            role = fallback or role
+        if role not in out:
+            out.append(role)
+    return out
+
+
+def _rung_signer_ok(conn, user, rung_role):
+    """May `user` sign a rung of `rung_role`? Its own role, or the fallback approver
+    when nobody holds that role."""
+    role = (user or {}).get("role")
+    if not rung_role or role == rung_role:
+        return True
+    return not _role_usernames(conn, rung_role) and role == _fallback_approver_role(conn)
 
 
 _PENDING_NOTES = {}
@@ -515,24 +570,86 @@ def _machine_running_if_free(conn, ticket_id):
                  "('stopped','under_maintenance','waiting_spare','under_testing')", (t["machine_id"],))
 
 
-def _release_ticket_reservations(conn, ticket_id):
-    """Free any parts reserved by this ticket's still-approved (unissued) requests,
-    and mark those requests cancelled -- so cancelling/rejecting a ticket can't
-    strand reserved stock as permanently unavailable. Requests still on their way
-    (waiting for approval, sent back, out of stock) are cancelled too, with their
-    open approval rungs: approving one later would reopen the dead ticket."""
-    reqs = conn.execute("SELECT id FROM mnt_requests WHERE ticket_id=? AND status='approved'",
-                        (ticket_id,)).fetchall()
-    for r in reqs:
+# Spare requests that still wait on somebody (issued/received parts already left the store).
+OPEN_REQUEST_STATUSES = ("submitted", "waiting_approval", "returned", "out_of_stock", "approved")
+_PARTS_STAGES = ("spare_required", "waiting_stock", "waiting_approval", "approved_issue", "parts_issued")
+
+
+def _cancel_request_row(conn, rid, status):
+    """Cancel one open request: pending rungs cancelled, an approved one frees its reserved
+    parts. Claimed on the status it was read with, so a double cancel releases once."""
+    if conn.execute("UPDATE mnt_requests SET status='cancelled', decided_at=? WHERE id=? AND status=?",
+                    (_now(), rid, status)).rowcount != 1:
+        return False
+    if status == "approved":
         for it in conn.execute("SELECT spare_id, qty_approved FROM mnt_request_items "
-                                "WHERE request_id=? AND spare_id IS NOT NULL", (r["id"],)).fetchall():
+                                "WHERE request_id=? AND spare_id IS NOT NULL", (rid,)).fetchall():
             _reserve(conn, it["spare_id"], -(it["qty_approved"] or 0))
-        conn.execute("UPDATE mnt_requests SET status='cancelled' WHERE id=?", (r["id"],))
-    conn.execute("UPDATE mnt_approvals SET status='cancelled' WHERE status='pending' AND request_id IN "
-                 "(SELECT id FROM mnt_requests WHERE ticket_id=? AND status IN "
-                 "('submitted','waiting_approval','returned','out_of_stock'))", (ticket_id,))
-    conn.execute("UPDATE mnt_requests SET status='cancelled' WHERE ticket_id=? AND status IN "
-                 "('submitted','waiting_approval','returned','out_of_stock')", (ticket_id,))
+    conn.execute("UPDATE mnt_approvals SET status='cancelled' WHERE request_id=? AND status='pending'", (rid,))
+    return True
+
+
+def _note_open_prs(conn, ticket_id):
+    """A purchase request raised for this ticket may still be buying a part nobody needs now."""
+    try:
+        prs = conn.execute(
+            "SELECT pr_no FROM pr_requests WHERE source_module='maintenance' AND source_ref=? "
+            "AND is_active=1 AND status NOT IN ('rejected','cancelled','closed','received')",
+            (f"ticket:{ticket_id}",)).fetchall()
+    except Exception:
+        return
+    if prs:
+        conn.execute("INSERT INTO mnt_comments (ticket_id,username,body,created_at) VALUES (?,?,?,?)",
+                     (ticket_id, "system", _system_text(
+                         conn, "Purchase request still open: %s. Cancel it in Procurement if the part "
+                         "is no longer needed.", ", ".join(p["pr_no"] for p in prs)), _now()))
+
+
+_BLOCKING = (("returned", "spare_required"), ("out_of_stock", "waiting_stock"),
+             ("submitted", "waiting_approval"), ("waiting_approval", "waiting_approval"),
+             ("approved", "approved_issue"), ("issued", "parts_issued"))
+
+
+def _parts_target(conn, ticket_id, default=None):
+    """The ticket stage its most blocking spare request needs; `default` when none is open."""
+    have = {r["status"] for r in conn.execute(
+        "SELECT status FROM mnt_requests WHERE ticket_id=?", (ticket_id,)).fetchall()}
+    return next((target for req_status, target in _BLOCKING if req_status in have), default)
+
+
+def _system_text(conn, template, *args):
+    """English text for a ticket comment / history line. Its Arabic and Turkish (messages.py)
+    go into the |ut cache, so the timeline shows them in the reader's language at once."""
+    from app.maintenance.messages import MESSAGES
+    from app.ut.core import _hash
+    text = template % args
+    for lang, tpl in (MESSAGES.get(template) or {}).items():
+        conn.execute("INSERT OR IGNORE INTO ut_cache (src_hash, lang, text, created_at) VALUES (?,?,?,?)",
+                     (_hash(text), lang, tpl % args, _now()))
+    return text
+
+
+def _sync_ticket_from_requests(conn, ticket_id, user, ip=None, empty=None, comment=None):
+    """A ticket in a parts stage follows its most blocking request, not the last one written."""
+    t = conn.execute("SELECT status FROM mnt_tickets WHERE id=?", (ticket_id,)).fetchone()
+    if not t or t["status"] not in _PARTS_STAGES:
+        return
+    target = _parts_target(conn, ticket_id, empty)
+    if target:
+        set_ticket_status(conn, ticket_id, target, user, ip, force=True, comment=comment)
+
+
+def _release_ticket_reservations(conn, ticket_id):
+    """The ticket is closing / cancelled / rejected: every spare request still waiting on
+    somebody is cancelled (an approved one frees its reserved parts), so nothing is left
+    on the approver's or the store's list and no reserved stock is stranded."""
+    cancelled = 0
+    ph = ",".join("?" * len(OPEN_REQUEST_STATUSES))
+    for r in conn.execute(f"SELECT id, status FROM mnt_requests WHERE ticket_id=? AND status IN ({ph})",
+                          (ticket_id, *OPEN_REQUEST_STATUSES)).fetchall():
+        cancelled += _cancel_request_row(conn, r["id"], r["status"])
+    if cancelled:
+        _note_open_prs(conn, ticket_id)
 
 
 def reject_ticket(ticket_id, reason, user, ip=None):
@@ -662,6 +779,7 @@ def _route_request(conn, rid, ticket_id, items, user, ip=None, any_out=None):
         any_out = any(it["qty_requested"] > available_qty(conn, it["spare_id"])
                   for it in conn.execute("SELECT spare_id,qty_requested FROM mnt_request_items WHERE request_id=?",
                                          (rid,)).fetchall())
+    req = conn.execute("SELECT technician FROM mnt_requests WHERE id=?", (rid,)).fetchone()
     if any_out:
         conn.execute("UPDATE mnt_requests SET status='out_of_stock' WHERE id=?", (rid,))
         set_ticket_status(conn, ticket_id, "waiting_stock", user, ip, force=True)
@@ -670,9 +788,13 @@ def _route_request(conn, rid, ticket_id, items, user, ip=None, any_out=None):
                "warning", f"/maintenance/requests")
         notify(conn, "maintenance_manager", "Out-of-stock spare request",
                f"{doc_no('SPR', rid)} requires purchase", "request", rid, "warning")
+        _notify_people(conn, _tech_usernames(conn, ticket_id, req["technician"] if req else None),
+                       "Spare part not in stock",
+                       "%s: the part is not in the store. It is being bought; you will be told when it arrives.",
+                       f"/maintenance/tickets/{ticket_id}", args=(doc_no('SPR', rid),), actor=user)
     else:
-        # generate approval steps
-        roles = _pick_matrix_levels(conn, items)
+        # generate approval steps (a rung nobody can sign goes to the fallback approver)
+        roles = _staffed_roles(conn, _pick_matrix_levels(conn, items))
         for i, role in enumerate(roles, start=1):
             conn.execute(
                 "INSERT INTO mnt_approvals (request_id,level,approver_role,status,created_at) "
@@ -689,6 +811,8 @@ def _route_request(conn, rid, ticket_id, items, user, ip=None, any_out=None):
         _notify_people(conn, people, "Spare request awaiting approval",
                        "%s needs your approval", "/maintenance/approvals",
                        args=(doc_no('SPR', rid),), actor=user)
+    # another request of the same ticket may block harder (out of stock beats waiting approval)
+    _sync_ticket_from_requests(conn, ticket_id, user, ip)
     return any_out
 
 
@@ -720,8 +844,10 @@ def create_request(ticket_id, items, reason, urgency, user, ip=None):
         return None, "bad_ticket_id"
     conn = get_db()
     try:
-        t = conn.execute("SELECT machine_id,machine_code,work_order_no FROM mnt_tickets WHERE id=?",
+        t = conn.execute("SELECT machine_id,machine_code,work_order_no,status FROM mnt_tickets WHERE id=?",
                          (ticket_id,)).fetchone()
+        if t and t["status"] in ("closed", "cancelled", "rejected"):
+            return None, "ticket_closed"   # a part for a finished job would be bought for nothing
         cur = conn.execute(
             """INSERT INTO mnt_requests (ticket_id,work_order_no,machine_id,technician,reason,
                urgency,status,created_at) VALUES (?,?,?,?,?,?,?,?)""",
@@ -834,7 +960,7 @@ def _resume_waiting_requests(spare_id, user):
                         for i in conn.execute("SELECT spare_id,qty_approved FROM mnt_request_items WHERE request_id=?", (rid,)).fetchall():
                             _reserve(conn, i["spare_id"], -(i["qty_approved"] or 0))
                         continue
-                    set_ticket_status(conn, tid, "approved_issue", user, force=True)
+                    set_ticket_status(conn, tid, _parts_target(conn, tid, "approved_issue"), user, force=True)
                     notify(conn, "storekeeper", "Spare request approved - ready to issue",
                            f"{req['request_no']} approved", "request", rid, "warning", "/maintenance/requests")
                     _notify_people(conn, _requester_usernames(conn, tid) + _usernames_for(conn, [req["assigned_to"]]),
@@ -885,7 +1011,9 @@ def return_parts(ticket_id, spare_id, qty, reason, user, ip=None):
         # issued-quantity check below (SQLite takes its write lock here too).
         conn.execute("UPDATE mnt_tickets SET cost=cost WHERE id=?", (ticket_id,))
         t = conn.execute("SELECT * FROM mnt_tickets WHERE id=?", (ticket_id,)).fetchone()
-        if not t or t["status"] in ('closed','cancelled','rejected'):
+        # leftovers usually come back after the test: a closed ticket takes returns for a week
+        if not t or t["status"] in ('cancelled', 'rejected') or (
+                t["status"] == 'closed' and not return_window_open(t["closed_at"])):
             conn.rollback()
             return False, "ticket_closed"
         issued = conn.execute("SELECT -COALESCE(SUM(qty),0) n FROM mnt_stock_movements "
@@ -913,9 +1041,30 @@ def return_parts(ticket_id, spare_id, qty, reason, user, ip=None):
         value = round(qty * cost, 2)
         conn.execute("UPDATE mnt_tickets SET cost=CASE WHEN COALESCE(cost,0)-? < 0 THEN 0 "
                      "ELSE COALESCE(cost,0)-? END WHERE id=?", (value, value, ticket_id))
+        if t["status"] == 'closed' and t["machine_id"] and (t["machine_rolled"] or 0):
+            # the close already charged the machine: take the returned value back off it
+            new_cost = round(conn.execute("SELECT cost FROM mnt_tickets WHERE id=?",
+                                          (ticket_id,)).fetchone()["cost"] or 0, 2)
+            delta = round(new_cost - (t["cost_rolled"] if t["cost_rolled"] is not None else new_cost), 2)
+            if delta:
+                conn.execute("UPDATE mnt_machines SET cost_to_date=CASE WHEN COALESCE(cost_to_date,0)+? < 0 "
+                             "THEN 0 ELSE COALESCE(cost_to_date,0)+? END WHERE id=?",
+                             (delta, delta, t["machine_id"]))
+            conn.execute("UPDATE mnt_tickets SET cost_rolled=? WHERE id=?", (new_cost, ticket_id))
         audit(conn, user, 'parts_return', 'ticket', ticket_id, comment=comment, ip=ip)
         audit(conn, user, 'stock_return', 'spare', spare_id, None, qty, comment=comment, ip=ip)
+        from app.security import user_has_permission
+        if not user_has_permission(user, "maint_store"):
+            # a technician brought it back: the store checks the shelf
+            from app.maintenance import people
+            code = conn.execute("SELECT code FROM mnt_spare_parts WHERE id=?", (spare_id,)).fetchone()
+            _notify_people(conn, people.usernames(people.holders(conn, "maint_store")),
+                           "Parts returned to store",
+                           "%s: %s x %s returned by the technician. Please check the shelf.",
+                           f"/maintenance/tickets/{ticket_id}",
+                           args=(t["ticket_no"], code["code"] if code else spare_id, f"{qty:g}"), actor=user)
         conn.commit()
+        _flush_notes(conn)
         _resume_waiting_requests(spare_id, user)
         return True, ""
     finally:
@@ -947,8 +1096,7 @@ def decide_approval(approval_id, decision, comment, user, ip=None, is_admin=Fals
         # (admins exempt). Without this, any approver could sign every level,
         # collapsing the multi-level matrix into one signature.
         is_admin = is_admin or (user or {}).get("role") == "super_admin"
-        if not is_admin and ap["approver_role"] and \
-                (user or {}).get("role") != ap["approver_role"]:
+        if not is_admin and not _rung_signer_ok(conn, user, ap["approver_role"]):
             return False, "wrong_role"
         # Rungs sign in order: level 2 can't sign while level 1 is still pending.
         if conn.execute("SELECT 1 FROM mnt_approvals WHERE request_id=? AND status='pending' "
@@ -957,12 +1105,16 @@ def decide_approval(approval_id, decision, comment, user, ip=None, is_admin=Fals
         if decision == "reject":
             if not (comment or "").strip():
                 return False, "reason_required"
-            conn.execute("UPDATE mnt_approvals SET status='rejected',comment=?,decided_at=?,"
-                         "approver_user=? WHERE id=?",
-                         (comment, _now(), user.get("username"), approval_id))
+            if conn.execute("UPDATE mnt_approvals SET status='rejected',comment=?,decided_at=?,"
+                            "approver_user=? WHERE id=? AND status='pending'",
+                            (comment, _now(), user.get("username"), approval_id)).rowcount != 1:
+                conn.rollback()
+                return False, "already_decided"
             conn.execute("UPDATE mnt_approvals SET status='cancelled' WHERE request_id=? AND status='pending'", (rid,))
-            conn.execute("UPDATE mnt_requests SET status='rejected',decided_at=? WHERE id=?",
-                         (_now(), rid))
+            if conn.execute("UPDATE mnt_requests SET status='rejected',decided_at=? "
+                            "WHERE id=? AND status='waiting_approval'", (_now(), rid)).rowcount != 1:
+                conn.rollback()
+                return False, "request_closed"
             req = conn.execute("SELECT ticket_id, technician FROM mnt_requests WHERE id=?",
                                (rid,)).fetchone()
             told = []
@@ -972,7 +1124,7 @@ def decide_approval(approval_id, decision, comment, user, ip=None, is_admin=Fals
                 ticket_id = req["ticket_id"]
                 # the ticket's requester and the technician who raised the spare request
                 told = [u for u in (list(_requester_usernames(conn, ticket_id))
-                                    + _usernames_for(conn, [req["technician"]]))
+                                    + _tech_usernames(conn, ticket_id, req["technician"]))
                         if u != (user or {}).get("username")]
                 _notify_people(conn, told, "Spare request rejected",
                                "%s: %s", f"/maintenance/tickets/{ticket_id}",
@@ -987,19 +1139,32 @@ def decide_approval(approval_id, decision, comment, user, ip=None, is_admin=Fals
             return True, ""
 
         if decision == "return":
-            conn.execute("UPDATE mnt_approvals SET status='returned',comment=?,decided_at=?,"
-                         "approver_user=? WHERE id=?",
-                         (comment, _now(), user.get("username"), approval_id))
-            conn.execute("UPDATE mnt_requests SET status='returned' WHERE id=?", (rid,))
-            notify(conn, "maintenance_technician", "Spare request returned",
-                   f"Request {rid} returned for clarification", "request", rid, "info")
-            req = conn.execute("SELECT ticket_id FROM mnt_requests WHERE id=?", (rid,)).fetchone()
+            if not (comment or "").strip():   # the technician has to know what to answer
+                return False, "reason_required"
+            if conn.execute("UPDATE mnt_approvals SET status='returned',comment=?,decided_at=?,"
+                            "approver_user=? WHERE id=? AND status='pending'",
+                            (comment, _now(), user.get("username"), approval_id)).rowcount != 1:
+                conn.rollback()
+                return False, "already_decided"
+            if conn.execute("UPDATE mnt_requests SET status='returned' WHERE id=? AND status='waiting_approval'",
+                            (rid,)).rowcount != 1:
+                conn.rollback()
+                return False, "request_closed"
+            req = conn.execute("SELECT ticket_id, technician FROM mnt_requests WHERE id=?", (rid,)).fetchone()
+            told = []
             if req:
                 ticket_id = req["ticket_id"]
-                _notify_people(conn, _requester_usernames(conn, ticket_id), "Spare request returned",
-                               "%s returned for clarification",
+                # the technician must answer now: the ticket no longer waits on the approver
+                _sync_ticket_from_requests(conn, ticket_id, user, ip, comment=comment)
+                told = [u for u in _tech_usernames(conn, ticket_id, req["technician"])
+                        if u != (user or {}).get("username")]
+                _notify_people(conn, told, "Spare request returned",
+                               "%s was sent back with a question: %s",
                                f"/maintenance/tickets/{ticket_id}",
-                               args=(doc_no('SPR', rid),), actor=user)
+                               args=(doc_no('SPR', rid), comment or "-"), actor=user)
+            notify(conn, "maintenance_technician", "Spare request returned",
+                   f"Request {rid} returned for clarification", "request", rid, "warning",
+                   f"/maintenance/tickets/{req['ticket_id']}" if req else None, bell=not told)
             audit(conn, user, "approval_return", "request", rid, None, "returned",
                   comment=comment, ip=ip)
             conn.commit()
@@ -1007,37 +1172,53 @@ def decide_approval(approval_id, decision, comment, user, ip=None, is_admin=Fals
             return True, ""
 
         any_out = False
-        # approve
-        conn.execute("UPDATE mnt_approvals SET status='approved',comment=?,decided_at=?,"
-                     "approver_user=? WHERE id=?",
-                     (comment, _now(), user.get("username"), approval_id))
+        # approve (claimed on 'pending': a cancel that committed meanwhile wins)
+        if conn.execute("UPDATE mnt_approvals SET status='approved',comment=?,decided_at=?,"
+                        "approver_user=? WHERE id=? AND status='pending'",
+                        (comment, _now(), user.get("username"), approval_id)).rowcount != 1:
+            conn.rollback()
+            return False, "already_decided"
         pending = conn.execute("SELECT COUNT(*) c FROM mnt_approvals WHERE request_id=? "
                               "AND status='pending'", (rid,)).fetchone()["c"]
         if pending == 0:
             # fully approved -> set approved qty = requested, ready for storekeeper to issue
             conn.execute("UPDATE mnt_request_items SET qty_approved=qty_requested WHERE request_id=?",
                          (rid,))
-            req = conn.execute("SELECT ticket_id FROM mnt_requests WHERE id=?", (rid,)).fetchone()
+            req = conn.execute("SELECT ticket_id, technician FROM mnt_requests WHERE id=?", (rid,)).fetchone()
+            techs = _tech_usernames(conn, req["ticket_id"], req["technician"]) if req else []
             short = not _reserve_request(conn, rid)
             if short:
                 any_out = True
-                conn.execute("UPDATE mnt_requests SET status='out_of_stock',decided_at=? WHERE id=?",
-                             (_now(), rid))
+                if conn.execute("UPDATE mnt_requests SET status='out_of_stock',decided_at=? "
+                                "WHERE id=? AND status='waiting_approval'", (_now(), rid)).rowcount != 1:
+                    conn.rollback()
+                    return False, "request_closed"
                 if req:
-                    set_ticket_status(conn, req["ticket_id"], "waiting_stock", user, ip, force=True)
+                    set_ticket_status(conn, req["ticket_id"], _parts_target(conn, req["ticket_id"], "waiting_stock"),
+                                      user, ip, force=True)
+                    _notify_people(conn, techs, "Spare part not in stock",
+                                   "%s: the part is not in the store. It is being bought; you will be told when it arrives.",
+                                   f"/maintenance/tickets/{req['ticket_id']}",
+                                   args=(doc_no('SPR', rid),), actor=user)
                 notify(conn, "storekeeper", "Approved request is now out of stock",
                        f"Request {rid} was approved but stock ran out meanwhile - replenish first",
                        "request", rid, "warning", "/maintenance/requests")
                 notify(conn, "maintenance_manager", "Approved request needs purchase",
                        f"Request {rid}: parts no longer available", "request", rid, "warning")
             else:
-                conn.execute("UPDATE mnt_requests SET status='approved',decided_at=? WHERE id=?",
-                             (_now(), rid))
+                if conn.execute("UPDATE mnt_requests SET status='approved',decided_at=? "
+                                "WHERE id=? AND status='waiting_approval'", (_now(), rid)).rowcount != 1:
+                    conn.rollback()   # also undoes the reservation just made
+                    return False, "request_closed"
                 if req:
-                    set_ticket_status(conn, req["ticket_id"], "approved_issue", user, ip, force=True)
+                    # another request of the ticket may still block (out of stock, sent back...)
+                    set_ticket_status(conn, req["ticket_id"], _parts_target(conn, req["ticket_id"], "approved_issue"),
+                                      user, ip, force=True)
                     ticket_id = req["ticket_id"]
-                    _notify_people(conn, _requester_usernames(conn, ticket_id), "Spare request approved",
-                                   "%s approved", f"/maintenance/tickets/{ticket_id}",
+                    # the technician collects the part, not the worker who reported the fault
+                    _notify_people(conn, techs, "Spare request approved",
+                                   "%s approved. The store will issue the parts.",
+                                   f"/maintenance/tickets/{ticket_id}",
                                    args=(doc_no('SPR', rid),), actor=user)
                 notify(conn, "storekeeper", "Spare request approved - ready to issue",
                        f"Request {rid} approved", "request", rid, "warning",
@@ -1047,7 +1228,8 @@ def decide_approval(approval_id, decision, comment, user, ip=None, is_admin=Fals
                 "SELECT approver_role FROM mnt_approvals WHERE request_id=? AND status='pending' "
                 "ORDER BY level, id LIMIT 1", (rid,)).fetchone()
             if next_rung:
-                _notify_people(conn, _role_usernames(conn, next_rung["approver_role"]),
+                _notify_people(conn, _role_usernames(conn, next_rung["approver_role"])
+                               or _role_usernames(conn, _fallback_approver_role(conn)),
                                "Spare request awaiting approval",
                                "%s needs your approval", "/maintenance/approvals",
                                args=(doc_no('SPR', rid),), actor=user)
@@ -1125,11 +1307,20 @@ def issue_parts(request_id, received_by, user, ip=None):
         if req["ticket_id"] and parts_cost:
             conn.execute("UPDATE mnt_tickets SET cost=COALESCE(cost,0)+? WHERE id=?",
                          (round(parts_cost, 2), req["ticket_id"]))
+        told = []
         if req["ticket_id"]:
-            set_ticket_status(conn, req["ticket_id"], "parts_issued", user, ip, force=True)
+            set_ticket_status(conn, req["ticket_id"], _parts_target(conn, req["ticket_id"], "parts_issued"),
+                              user, ip, force=True)
+            told = _tech_usernames(conn, req["ticket_id"], req["technician"])
+            _notify_people(conn, told, "Spare parts issued",
+                           "%s: parts issued. Collect them from the store and confirm receiving.",
+                           f"/maintenance/tickets/{req['ticket_id']}",
+                           args=(req["request_no"],), actor=user)
         notify(conn, "maintenance_technician", "Spare parts issued",
                f"Parts issued for {req['request_no']} - confirm receiving",
-               "request", request_id, "info", f"/maintenance/requests")
+               "request", request_id, "info",
+               f"/maintenance/tickets/{req['ticket_id']}" if req["ticket_id"] else "/maintenance/requests",
+               bell=not told)
         audit(conn, user, "parts_issue", "request", request_id, None, "issued", ip=ip)
         conn.commit()
         _flush_notes(conn)
@@ -1142,6 +1333,7 @@ def issue_parts(request_id, received_by, user, ip=None):
             pass
         return True, ""
     except Exception as exc:  # pragma: no cover - safety rollback
+        _PENDING_NOTES.pop(conn, None)
         conn.rollback()
         return False, f"error:{type(exc).__name__}"
     finally:
@@ -1160,7 +1352,9 @@ def confirm_receiving(request_id, user, ip=None):
         conn.execute("UPDATE mnt_vouchers SET received_at=? WHERE request_id=?", (_now(), request_id))
         if req["ticket_id"]:
             conn.execute("UPDATE mnt_tickets SET received_at=? WHERE id=?", (_now(), req["ticket_id"]))
-            set_ticket_status(conn, req["ticket_id"], "repair", user, ip, force=True)
+            # repair only when no other request of the ticket still waits for parts
+            set_ticket_status(conn, req["ticket_id"], _parts_target(conn, req["ticket_id"], "repair"),
+                              user, ip, force=True)
         audit(conn, user, "parts_received", "request", request_id, None, "received", ip=ip)
         conn.commit()
         _flush_notes(conn)

@@ -235,7 +235,9 @@ def run():
         os.environ.pop("TC_CRON_TOKEN")
         S._sweeps = real
         ok("the real pass includes the digest and the overdue sweeps",
-           [n for n, _ in S._sweeps()] == ["escalations", "aging_alerts", "quote_wait",
+           [n for n, _ in S._sweeps()] == ["escalations",
+                                          "mnt_parts_pm",        # maintenance lane D: PM + stalled parts
+                                          "aging_alerts", "quote_wait",
                                           "overdue_deliveries", "weekly_digest", "market_checks",
                                           "hrm_lifecycle",      # HR lane A
                                           "hrm_time_daily_build",   # lane B
