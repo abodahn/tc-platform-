@@ -292,6 +292,17 @@ def main():
         lk = conn.execute("SELECT qc_defect_id FROM gio_qc_piece_defects WHERE id=?", (cd_id,)).fetchone()[0]
         check("pushed-but-unlinked defect is linked, not re-added", lk and lk > 0 and conn.execute(
             "SELECT COUNT(*) c FROM qc_defects WHERE inspection_id=?", (iid,)).fetchone()["c"] == n0, (lk, n0))
+        # a push that blows up releases its claim, and the next sync pushes it
+        real_add = S._qcs().add_defect
+        S._qcs().add_defect = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db down"))
+        ok, r = piece(result="defect", defects=[{"code": "ST07", "zone": "fly"}])
+        S._qcs().add_defect = real_add
+        bd_id = conn.execute("SELECT id, qc_defect_id FROM gio_qc_piece_defects WHERE piece_id=?",
+                             (r["piece_id"],)).fetchone()
+        check("failed push releases the claim (NULL, not stuck at 0)", bd_id["qc_defect_id"] is None, bd_id["qc_defect_id"])
+        S.sync_rollup(conn, lid, wd, S.slot_now(), "endline", admin)
+        check("next sync pushes it", (conn.execute("SELECT qc_defect_id FROM gio_qc_piece_defects WHERE id=?",
+                                                   (bd_id["id"],)).fetchone()[0] or 0) > 0)
         # undo
         ok, r = piece(result="defect", defects=[{"code": "WA04", "zone": "front_panel_r"}])
         vid = r["piece_id"]

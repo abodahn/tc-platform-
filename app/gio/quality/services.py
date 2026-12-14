@@ -454,10 +454,13 @@ def _sync(conn, line_id, wd, slot, stage, user):
                 conn.rollback()
                 continue
             conn.commit()
-            ok, _ = qcs.add_defect(iid, {"defect_type": cd.get("qc_type") or "Other",
-                                         "section": cd.get("qc_section"),
-                                         "severity": d["severity"] or cd.get("severity") or "minor", "qty": 1,
-                                         "notes": note}, user)
+            try:
+                ok, _ = qcs.add_defect(iid, {"defect_type": cd.get("qc_type") or "Other",
+                                             "section": cd.get("qc_section"),
+                                             "severity": d["severity"] or cd.get("severity") or "minor", "qty": 1,
+                                             "notes": note}, user)
+            except Exception:
+                ok = False   # e.g. no DB connection: release the claim so the next sync pushes it
             if not ok:
                 conn.execute("UPDATE gio_qc_piece_defects SET qc_defect_id=NULL WHERE id=?", (d["id"],))
                 conn.commit()
