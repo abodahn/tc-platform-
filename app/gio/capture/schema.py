@@ -50,3 +50,9 @@ def create_and_seed(conn):
             conn.commit()
         except Exception:
             conn.rollback()
+    # lays() counts bundles per lay and generate checks "already made" on every preview
+    try:
+        conn.execute("CREATE INDEX IF NOT EXISTS ix_mes_bundles_lay ON mes_bundles(lay_id)")
+        conn.commit()
+    except Exception:
+        conn.rollback()

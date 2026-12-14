@@ -129,7 +129,9 @@
         <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="kind" value="bulk">
         <label><span data-i18n="gio.capture.ops.dept">Department / section</span>
           <select name="dept" required>
-            {% for d in depts %}<option value="{{ d.department }}||{{ d.section or '' }}">{{ d.department }}{% if d.section %} / {{ d.section }}{% endif %} ({{ d.n }})</option>{% endfor %}
+            {# whole department first (its real head-count), then each named section #}
+            {% for g in depts|groupby('department') %}<option value="{{ g.grouper }}||">{{ g.grouper }} ({{ g.list|sum(attribute='n') }})</option>
+            {% for d in g.list if d.section %}<option value="{{ d.department }}||{{ d.section }}">{{ d.department }} / {{ d.section }} ({{ d.n }})</option>{% endfor %}{% endfor %}
           </select></label>
         <label><span data-i18n="gio.line">Line</span>
           <select name="line_id" required>

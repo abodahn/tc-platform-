@@ -29,8 +29,10 @@ MAX_BUNDLES = 2000     # one lay never makes more tickets than this
 MAX_BULK = 500
 PR_MAX_MIN = 120       # one scan never claims more paid minutes than this (breaks, lunch)
 SCAN_BY = "gio-scan"   # mes_hourly.created_by / people created_by for scan-made rows
+EDITED = "edited in MES"  # gio_capture_sync.detail: a scan-made hour a person corrected by hand
 GEN_BY = "gio-capture"  # mes_bundles.created_by for bundles generated from a lay
 CLIENT_TS_BACK_H = 12  # an offline-queued scan keeps its own time if not older than this
+PR_BACK_DAYS = 7       # the piece-rate feed looks back this far (index on work_date, not the whole ledger)
 
 _FMT = "%Y-%m-%d %H:%M:%S"
 _BADGE_RE = re.compile(r"^[A-Z0-9][A-Z0-9_.\-]{1,39}$")
@@ -368,10 +370,14 @@ def generate_bundles(conn, lay_id, bundle_size, line_id, user):
                 # numbered from the row id, exactly like mes.create_bundle (never collides)
                 conn.execute("UPDATE mes_bundles SET bundle_no=? WHERE id=?", ("BDL-%06d" % bid, bid))
                 n += 1
+        # a double-clicked Create: the other request's bundles are already there -> undo ours
+        if conn.execute("SELECT COUNT(*) AS c FROM mes_bundles WHERE lay_id=?", (lay["id"],)).fetchone()["c"] != n:
+            conn.rollback()
+            return False, "gio.capture.err.lay_done"
         conn.commit()
     except Exception:
         conn.rollback()
-        raise
+        return False, "gio.capture.err.server"
     return True, n
 
 
@@ -400,7 +406,9 @@ def bundle_by_code(conn, code):
     c = core.norm_code(code)
     if not c:
         return None
-    r = conn.execute("SELECT * FROM mes_bundles WHERE UPPER(bundle_no)=?", (c,)).fetchone()
+    # exact first: it uses the UNIQUE index (UPPER() alone reads the whole table per scan)
+    r = conn.execute("SELECT * FROM mes_bundles WHERE bundle_no=?", (c,)).fetchone() or \
+        conn.execute("SELECT * FROM mes_bundles WHERE UPPER(bundle_no)=?", (c,)).fetchone()
     return dict(r) if r else None
 
 
@@ -417,7 +425,12 @@ def bundle_ops(conn, bundle):
     for r in conn.execute("SELECT op_id, result, COALESCE(SUM(qty),0) AS q FROM gio_scans "
                           "WHERE bundle_id=? AND voided=0 GROUP BY op_id, result", (bundle["id"],)).fetchall():
         done.setdefault(r["op_id"], {})[r["result"]] = int(r["q"] or 0)
-    qty = core.as_int(bundle.get("qty"), 0, MAX_QTY, 0)
+    return _progress(ops, done, bundle.get("qty"))
+
+
+def _progress(ops, done, qty):
+    """ops + good/rework/reject/remaining from done = {op_id: {result: qty}}."""
+    qty = core.as_int(qty, 0, MAX_QTY, 0)
     for op in ops:
         d = done.get(op["id"], {})
         op["good"], op["rework"], op["reject"] = d.get("good", 0), d.get("rework", 0), d.get("reject", 0)
@@ -478,11 +491,13 @@ def _operator_by_id(conn, employee_id):
             "name": r["employee_name"], "line_id": r["line_id"], "station": r["station"]}
 
 
-def _scan_time(data):
-    """(utc text, local dt) — a queued offline scan keeps its own clock when sane."""
+def _scan_time(data, trust_client=False):
+    """(utc text, local dt) — a queued offline scan (or a buffering reader) keeps its
+    own clock when sane; a live tap always gets the server clock, so a phone with a
+    wrong clock cannot book scans into another hour or slip past the undo window."""
     from app.timefmt import TZ
     now = _utc_now()
-    at = core.as_float((data or {}).get("at"), 0, 1e14)
+    at = core.as_float((data or {}).get("at"), 0, 1e14) if trust_client else None
     if at:
         t = datetime.fromtimestamp(at / 1000.0, timezone.utc)
         if now - timedelta(hours=CLIENT_TS_BACK_H) <= t <= now + timedelta(minutes=2):
@@ -545,7 +560,7 @@ def record_scan(conn, data, by, source="manual", device=None):
     lid = core.as_id(data.get("line_id")) or emp.get("line_id") or b.get("line_id")
     if not _line_ok(conn, lid):
         return False, "gio.err.no_line"
-    ts, local_dt = _scan_time(data)
+    ts, local_dt = _scan_time(data, source == "device" or str(data.get("queued") or "") in ("1", "true", "True"))
     wd, slot = core.work_date(local_dt), core.hour_slot(local_dt)
     try:
         cur = conn.execute(
@@ -721,10 +736,12 @@ def sync(conn, line_id, work_date, slots=None):
             p["good"] += int(r["qty"] or 0)
         if r["id"] > p["last"]:
             p["last"], p["order"] = r["id"], oid
+    prev = {r["hour_slot"]: dict(r) for r in conn.execute(
+        "SELECT hour_slot, qty, status, detail FROM gio_capture_sync WHERE line_id=? AND work_date=?", (lid, wd)).fetchall()}
     # an hour the scans wrote before whose scans were all voided goes back to 0
-    for r in conn.execute("SELECT hour_slot FROM gio_capture_sync WHERE line_id=? AND work_date=? "
-                          "AND status='synced'", (lid, wd)).fetchall():
-        per.setdefault(r["hour_slot"], {"good": 0, "emps": set(), "last": 0, "order": None})
+    for slot, pv in prev.items():
+        if pv["status"] == "synced":
+            per.setdefault(slot, {"good": 0, "emps": set(), "last": 0, "order": None})
     existing = {r["hour_slot"]: dict(r) for r in conn.execute(
         "SELECT * FROM mes_hourly WHERE line_id=? AND work_date=?", (lid, wd)).fetchall()}
     typed = [int(r["target_qty"] or 0) for r in existing.values() if int(r["target_qty"] or 0) > 0]
@@ -739,6 +756,14 @@ def sync(conn, line_id, work_date, slots=None):
         if ex and (ex.get("created_by") or "") != SCAN_BY:
             conflicts.append(slot)
             _sync_mark(conn, lid, wd, slot, p["order"], p["good"], "conflict", core.clean(ex.get("created_by"), 80))
+            continue
+        # A scan-made hour corrected later in the MES form keeps created_by gio-scan, but its
+        # actual no longer equals what the sync wrote last: it is the supervisor's hour now.
+        pv = prev.get(slot)
+        if ex and pv and (pv["detail"] == EDITED or (pv["status"] == "synced"
+                                                     and int(pv["qty"] or 0) != int(ex.get("actual_qty") or 0))):
+            conflicts.append(slot)
+            _sync_mark(conn, lid, wd, slot, p["order"], p["good"], "conflict", EDITED)
             continue
         good = p["good"]
         order_id = p["order"] or (ex or {}).get("order_id")
@@ -791,10 +816,11 @@ def feed_piece_rate(conn, employee_id=None, older_than_min=UNDO_MIN, limit=300):
     """Good scans whose undo window has closed -> people.add_piece_rate, once each.
     Returns the number posted. Skips (with the people reason) what people refuses."""
     from app.people import services as people
+    since = (date.fromisoformat(core.work_date()) - timedelta(days=PR_BACK_DAYS)).isoformat()
     sql = ("SELECT s.* FROM gio_scans s LEFT JOIN gio_capture_pr_links k ON k.scan_id = s.id "
-           "WHERE k.id IS NULL AND s.voided=0 AND s.result='good' AND s.ts <= ? "
+           "WHERE k.id IS NULL AND s.voided=0 AND s.result='good' AND s.ts <= ? AND s.work_date >= ? "
            "AND s.employee_id IS NOT NULL AND s.op_id IS NOT NULL")
-    args = [_ago(older_than_min)]
+    args = [_ago(older_than_min), since]
     if core.as_id(employee_id):
         sql += " AND s.employee_id=?"
         args.append(core.as_id(employee_id))
@@ -823,7 +849,9 @@ def feed_piece_rate(conn, employee_id=None, older_than_min=UNDO_MIN, limit=300):
             conn.rollback()
             ok, res = False, "error"
         if ok:
-            conn.execute("UPDATE gio_capture_pr_links SET pr_id=?, status='posted', updated_at=? WHERE scan_id=?",
+            # a scan voided while it was being posted stays 'reversal_needed' (HR must see it)
+            conn.execute("UPDATE gio_capture_pr_links SET pr_id=?, updated_at=?, "
+                         "status=CASE WHEN status='pending' THEN 'posted' ELSE status END WHERE scan_id=?",
                          (res, core.now_utc(), s["id"]))
             posted += 1
         else:
@@ -928,31 +956,71 @@ def move_operator(conn, line_id, employee_id, op_id, user):
     return True, "gio.capture.msg.moved"
 
 
+def _in(conn, sql, ids):
+    """Run sql with one IN (?,...) list of ids (<= a few hundred)."""
+    ids = list(ids)
+    if not ids:
+        return []
+    return conn.execute(sql.replace("(?)", "(" + ",".join("?" * len(ids)) + ")"), ids).fetchall()
+
+
 def stuck_bundles(conn, line_id=None, minutes=STUCK_MIN, limit=200):
-    """Bundles last scanned more than `minutes` ago that have not finished the line's
-    output operation (and are not rejected/completed)."""
-    since = (date.fromisoformat(core.work_date()) - timedelta(days=STUCK_DAYS)).isoformat()
-    rows = conn.execute("SELECT bundle_id, MAX(id) AS last_id, MAX(ts) AS last_ts FROM gio_scans "
-                        "WHERE voided=0 AND work_date>=? AND bundle_id IS NOT NULL GROUP BY bundle_id "
-                        "HAVING MAX(ts) < ? ORDER BY MAX(ts) LIMIT ?",
-                        (since, _ago(minutes), limit)).fetchall()
-    out = []
+    """Bundles with no scan for `minutes` of SHIFT time that have not finished the line's
+    output operation (and are not rejected/completed). Time off shift does not count:
+    WIP that waited overnight is not stuck, and nothing is stuck while the floor is shut
+    (else every WIP bundle would bell each evening and each morning).
+    Batched: a handful of queries whatever the number of bundles (the sweep runs every 2 min)."""
+    from app.timefmt import TZ
+    now = _utc_now()
+    local = now.astimezone(TZ)
+    if core.hour_slot(local) is None:
+        return []
+    wd = core.work_date(local)
+    floor = _shift_start_utc(wd)
+    cut = now - timedelta(minutes=minutes)
+    if floor > cut:
+        return []
+    since = (date.fromisoformat(wd) - timedelta(days=STUCK_DAYS)).isoformat()
+    lid = core.as_id(line_id)
+    sql = ("SELECT bundle_id, MAX(id) AS last_id, MAX(ts) AS last_ts FROM gio_scans "
+           "WHERE voided=0 AND work_date>=? AND bundle_id IS NOT NULL")
+    args = [since]
+    if lid:   # filter in SQL: a Python filter after LIMIT lost this line's bundles behind other lines'
+        sql += " AND bundle_id IN (SELECT bundle_id FROM gio_scans WHERE line_id=? AND work_date>=? AND voided=0)"
+        args += [lid, since]
+    rows = conn.execute(sql + " GROUP BY bundle_id HAVING MAX(ts) < ? ORDER BY MAX(ts) LIMIT ?",
+                        args + [cut.strftime(_FMT), limit]).fetchall()
+    if not rows:
+        return []
+    last_line = {r["id"]: r["line_id"] for r in _in(conn, "SELECT id, line_id FROM gio_scans WHERE id IN (?)",
+                                                     [r["last_id"] for r in rows])}
+    bids = [r["bundle_id"] for r in rows]
+    bundles = {r["id"]: dict(r) for r in _in(conn, "SELECT * FROM mes_bundles WHERE id IN (?)", bids)}
+    done = {}
+    for r in _in(conn, "SELECT bundle_id, op_id, result, COALESCE(SUM(qty),0) AS q FROM gio_scans "
+                       "WHERE voided=0 AND bundle_id IN (?) GROUP BY bundle_id, op_id, result", bids):
+        done.setdefault(r["bundle_id"], {}).setdefault(r["op_id"], {})[r["result"]] = int(r["q"] or 0)
+    bulletins, seqs, out = {}, {}, []
     for r in rows:
-        last = conn.execute("SELECT line_id FROM gio_scans WHERE id=?", (r["last_id"],)).fetchone()
-        lid = last["line_id"] if last else None
-        if core.as_id(line_id) and lid != core.as_id(line_id):
+        ln = last_line.get(r["last_id"])
+        if lid and ln != lid:
             continue
-        b = _bundle(conn, r["bundle_id"])
+        b = bundles.get(r["bundle_id"])
         if not b or b.get("status") in ("completed", "rejected"):
             continue
-        ops = bundle_ops(conn, b)
-        seq = output_seq(conn, lid, ops)
-        out_op = next((o for o in ops if o["seq"] == seq), None)
+        oid = b.get("order_id")
+        if oid not in bulletins:
+            bulletins[oid] = core.bulletin(conn, oid)
+        ops = _progress([dict(o) for o in bulletins[oid]], done.get(b["id"], {}), b.get("qty"))
+        if (ln, oid) not in seqs:
+            seqs[(ln, oid)] = output_seq(conn, ln, ops)
+        out_op = next((o for o in ops if o["seq"] == seqs[(ln, oid)]), None)
         if not out_op or out_op["remaining"] <= 0:
             continue
         nxt = next((o for o in ops if o["remaining"] > 0), None)
-        out.append({"bundle_id": b["id"], "bundle_no": b["bundle_no"], "line_id": lid, "last_ts": r["last_ts"],
-                    "minutes": _minutes_since(r["last_ts"]), "qty": b.get("qty"),
+        waited_from = max(_parse(r["last_ts"]) or floor, floor)
+        out.append({"bundle_id": b["id"], "bundle_no": b["bundle_no"], "line_id": ln, "last_ts": r["last_ts"],
+                    "minutes": int((now - waited_from).total_seconds() // 60), "qty": b.get("qty"),
                     "next_op": "%s %s" % (nxt["seq"], nxt["name"]) if nxt else None})
     return out
 

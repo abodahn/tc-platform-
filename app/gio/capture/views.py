@@ -132,6 +132,9 @@ def capture_device_scan():
     if not isinstance(body, dict):
         return _err("gio.capture.err.bad_payload")
     device = core.clean(body.get("device"), 60) or "device"
+    if body.get("uid") not in (None, ""):   # readers count 1, 2, 3...: one reader's uid must not hit another's scan
+        body["uid"] = core.clean("%s:%s" % (device, core.clean(body.get("uid"), 40)), 64)
+    body.pop("client_uid", None)
     conn = get_db()
     try:
         try:

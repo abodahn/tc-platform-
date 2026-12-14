@@ -181,7 +181,8 @@
     queuedChip.hidden = !q.length;
     $("[data-q]", queuedChip).textContent = q.length;
   }
-  function enqueue(body) { var q = queue(); q.push(body); store(q); }
+  // queued: the server keeps the tap time ("at") only for scans that waited on the device
+  function enqueue(body) { var q = queue(); body.queued = 1; q.push(body); store(q); }
   var flushing = false;
   function flush() {
     var q = queue();
@@ -192,7 +193,12 @@
     (function next() {
       if (!q.length) { flushing = false; store(q); if (dropped) scanner.say(t("gio.capture.js.dropped", "Some queued scans were refused — check the last scans list."), "warn"); return; }
       GS.post(app.getAttribute("data-scan"), q[0]).then(function (d) {
-        if (retryable(d)) { flushing = false; store(q); return; }
+        if (d.error === "gio.err.network") { flushing = false; store(q); return; }
+        if (retryable(d)) {   // server error: to the back of the queue (one bad scan never blocks the rest), retry next round
+          var it = q.shift(); it.tries = (it.tries || 0) + 1;
+          if (it.tries < 30) q.push(it); else dropped++;
+          flushing = false; store(q); return;
+        }
         if (!d.ok) dropped++;
         if (d.ok && d.recent && +q[0].line_id === line) renderRecent(d.recent);
         q.shift(); store(q); next();

@@ -154,6 +154,14 @@ def services_test(conn, core, svc, cap, fx):
           and b0["line_id"] == lid and b0["origin_section"] == "cutting" and b0["section"] == "sewing"
           and b0["created_by"] == "gio-capture" and b0["bundle_no"] == "BDL-%06d" % b0["id"], b0)
     check("never twice for one lay", svc.generate_bundles(conn, fx["lay"], 20, "", "t") == (False, "gio.capture.err.lay_done"))
+    real_pv = svc.lay_preview   # a double-clicked Create: the second request previewed before the first committed
+    svc.lay_preview = lambda c, l, z=None: dict(real_pv(c, l, z), problems=[], existing=0)
+    try:
+        raced = svc.generate_bundles(conn, fx["lay"], 20, "", "t")
+    finally:
+        svc.lay_preview = real_pv
+    check("double-submit race: second batch rolled back", raced == (False, "gio.capture.err.lay_done") and conn.execute(
+        "SELECT COUNT(*) c FROM mes_bundles WHERE lay_id=?", (fx["lay"],)).fetchone()["c"] == 5, raced)
     tk = svc.tickets(conn, lay_id=fx["lay"])
     check("ticket sheet: 5 tickets x 3 coupons", len(tk) == 5 and len(tk[0]["ops"]) == 3)
     check("ticket for one bundle", len(svc.tickets(conn, bundle_id=b0["id"])) == 1 and svc.tickets(conn) == [])
@@ -243,6 +251,14 @@ def services_test(conn, core, svc, cap, fx):
     check("sync target from line target / slots", h and h["target_qty"] > 0, h and h["target_qty"])
     check("sync idempotent", svc.sync(conn, lid, wd)["conflicts"] == [] and conn.execute(
         "SELECT COUNT(*) c FROM mes_hourly WHERE line_id=? AND work_date=?", (lid, wd)).fetchone()["c"] >= 1)
+    conn.execute("UPDATE mes_hourly SET actual_qty=18 WHERE line_id=? AND work_date=? AND hour_slot='09:00-10:00'", (lid, wd))
+    conn.commit()   # a supervisor corrects the scan-made hour in the MES form (created_by stays gio-scan)
+    res = svc.sync(conn, lid, wd)
+    h = conn.execute("SELECT actual_qty FROM mes_hourly WHERE line_id=? AND work_date=? AND hour_slot='09:00-10:00'",
+                     (lid, wd)).fetchone()
+    check("hand-corrected scan hour not overwritten -> conflict", "09:00-10:00" in res["conflicts"]
+          and h["actual_qty"] == 18, (res, h["actual_qty"]))
+    check("hand-corrected hour stays the supervisor's", "09:00-10:00" in svc.sync(conn, lid, wd)["conflicts"])
     conn.execute("INSERT INTO mes_hourly (line_id, work_date, hour_slot, target_qty, actual_qty, created_by, created_at) "
                  "VALUES (?,?,?,?,?,?,?)", (lid, wd, "10:00-11:00", 100, 77, "admin", core.now_utc()))
     ok, s5 = rs(conn, {"employee_id": emps[2], "bundle_id": bs[1]["id"], "op_id": ops[2], "qty": 5}, "admin")
@@ -261,6 +277,38 @@ def services_test(conn, core, svc, cap, fx):
     check("output op bad input", svc.set_output_op(conn, lid, "x", "t") == (False, "gio.err.bad_value")
           and svc.set_output_op(conn, 999999, 1, "t") == (False, "gio.err.no_line"))
     svc.set_output_op(conn, lid, "", "t")
+    # ------------------------------------------------- client clock (offline queue)
+    at = int((datetime.now(timezone.utc) - timedelta(minutes=90)).timestamp() * 1000)
+    ok, live = rs(conn, {"employee_id": emps[3], "bundle_id": bs[4]["id"], "op_seq": 1, "qty": 2, "at": at}, "admin")
+    ts_live = conn.execute("SELECT ts FROM gio_scans WHERE id=?", (live["scan_id"],)).fetchone()["ts"]
+    check("live tap ignores the phone clock", ok and ts_live >= _ago(2), ts_live)
+    from app.people import services as people
+    real_add = people.add_piece_rate
+    racing_sid = []
+
+    def racing(data, user):   # the scan is undone while its piece-rate row is being written
+        sid = conn.execute("SELECT scan_id FROM gio_capture_pr_links WHERE status='pending'").fetchone()["scan_id"]
+        racing_sid.append(sid)
+        svc.void_scan(conn, sid, "admin", True)
+        return real_add(data, user)
+    people.add_piece_rate = racing
+    try:   # the queued scan is past the undo window, so record_scan feeds piece-rate at once
+        ok, qd = rs(conn, {"employee_id": emps[3], "bundle_id": bs[4]["id"], "op_seq": 1, "qty": 2, "at": at,
+                           "queued": 1}, "admin")
+    finally:
+        people.add_piece_rate = real_add
+    ts_q = conn.execute("SELECT ts FROM gio_scans WHERE id=?", (qd["scan_id"],)).fetchone()["ts"]
+    check("queued offline scan keeps its tap time", ok and _ago(92) <= ts_q <= _ago(88), ts_q)
+    lk = conn.execute("SELECT * FROM gio_capture_pr_links WHERE scan_id=?", (qd["scan_id"],)).fetchone()
+    check("void during posting keeps the HR reversal flag", racing_sid == [qd["scan_id"]] and lk
+          and lk["status"] == "reversal_needed" and lk["pr_id"],
+          dict(lk) if lk else None)
+    old_wd = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d")
+    cur = conn.execute("INSERT INTO gio_scans (ts, work_date, line_id, order_id, bundle_id, op_id, employee_id, qty, "
+                       "result, voided) VALUES (?,?,?,?,?,?,?,?,?,0)",
+                       (old_wd + " 09:00:00", old_wd, lid, fx["oid"], bs[4]["id"], ops[0], emps[3], 1, "good"))
+    old_sid = cur.lastrowid
+    conn.commit()
     # ----------------------------------------------------------- piece rate
     n_fresh = svc.feed_piece_rate(conn, employee_id=emps[0])
     check("piece rate waits for the undo window", n_fresh == 0, n_fresh)
@@ -270,6 +318,8 @@ def services_test(conn, core, svc, cap, fx):
     check("good scan -> ppl_piece_rate row, linked", posted >= 1 and lk and lk["status"] == "posted" and pr
           and pr["pieces"] == 20 and pr["employee_id"] == emps[0] and pr["operation"] == "Pocket hem",
           (posted, dict(lk) if lk else None))
+    check("piece-rate feed reads a bounded window (30-day-old scan untouched)", conn.execute(
+        "SELECT 1 FROM gio_capture_pr_links WHERE scan_id=?", (old_sid,)).fetchone() is None)
     check("rework scan not paid", conn.execute("SELECT 1 FROM gio_capture_pr_links WHERE scan_id=?",
                                                (s2["scan_id"],)).fetchone() is None)
     n_pr = conn.execute("SELECT COUNT(*) c FROM ppl_piece_rate").fetchone()["c"]
@@ -306,11 +356,30 @@ def services_test(conn, core, svc, cap, fx):
           == (False, "gio.capture.err.op_not_in_bulletin"))
     check("move: unknown operator / line", svc.move_operator(conn, lid, 999999, ops[0], "a")[0] is False
           and svc.move_operator(conn, 999999, emps[0], ops[0], "a") == (False, "gio.err.no_line"))
-    # stuck: bundle 2 last scanned 2 h ago, output op not done
-    conn.execute("UPDATE gio_scans SET ts=? WHERE id=?", (_ago(120), s5["scan_id"]))
+    # stuck: the clock is pinned to 11:00 factory time so the test does not depend on when it runs
+    T = svc._shift_start_utc(wd) + timedelta(hours=3)
+    real_now = svc._utc_now
+    conn.execute("UPDATE gio_scans SET ts=? WHERE id=?", ((T - timedelta(minutes=120)).strftime("%Y-%m-%d %H:%M:%S"),
+                                                          s5["scan_id"]))
     conn.commit()
+    svc._utc_now = lambda: T - timedelta(hours=4)    # 07:00, before the shift
+    check("nothing is stuck off shift", svc.stuck_bundles(conn, lid) == [])
+    svc._utc_now = lambda: T - timedelta(hours=2, minutes=30)    # 08:30: first hour of the shift
+    check("nothing is stuck in the shift's first hour (overnight WIP)", svc.stuck_bundles(conn, lid) == [])
+    svc._utc_now = lambda: T
+    try:
+        _stuck_block(conn, core, svc, cap, fx, bs, b0, wd, lid)
+    finally:
+        svc._utc_now = real_now
+    return {"b0": b0, "bs": bs}
+
+
+def _stuck_block(conn, core, svc, cap, fx, bs, b0, wd, lid):
     stuck = svc.stuck_bundles(conn, lid)
-    check("stuck bundle found (> 60 min, output op open)", any(s["bundle_id"] == bs[1]["id"] for s in stuck), stuck)
+    check("stuck bundle found (> 60 min, output op open)", any(s["bundle_id"] == bs[1]["id"] and s["minutes"] == 120
+                                                             for s in stuck), stuck)
+    check("stuck: other line's bundles not listed", not any(s["bundle_id"] == bs[1]["id"]
+                                                            for s in svc.stuck_bundles(conn, fx["lid_b"])))
     check("finished bundle not stuck", not any(s["bundle_id"] == b0["id"] for s in stuck))
     ml = svc.my_line(conn, lid)
     check("my line: hour/day/top/stuck", ml and "pct" in ml["day"] and ml["day"]["actual"] >= 20 and ml["top"]
@@ -338,7 +407,6 @@ def services_test(conn, core, svc, cap, fx):
     check("sweep bells a stuck bundle once (supervisor + broadcast)", n1 == 2 and n2 == 2, (n1, n2))
     check("tiles: 4, endpoints capture_*", len(cap.TILES) == 4 and all(t["endpoint"].startswith("gio.capture_")
                                                                       for t in cap.TILES))
-    return {"b0": b0, "bs": bs}
 
 
 def routes_test(app, fx, data):
@@ -385,6 +453,11 @@ def routes_test(app, fx, data):
     check("ticket sheet carries QR + coupons", r.data.count(b"gc-qr") == 5 and b"gc-coupon" in r.data)
     r = c.get("/gio/capture/operators/badges?line=%d" % lid)
     check("badge cards carry QR", b"gc-qr" in r.data and b"OP-T9001" in r.data)
+    r = c.get("/gio/capture/operators")
+    check("bulk picker: whole department with its full head-count, then sections",
+          b'value="Test Sewing||">Test Sewing (6)' in r.data and b'value="Test Sewing||Line T"' in r.data)
+    js = (ROOT / "app" / "static" / "js" / "gio-capture.js").read_text(encoding="utf-8")
+    check("offline queue marks scans queued (server trusts 'at' only then)", "body.queued = 1" in js)
     r = c.get("/gio/capture/scan?line=%d" % lid)
     check("scan page: operator pad + csrf", b"data-emp=" in r.data and b"_csrf" in r.data and b"gio-capture.js" in r.data)
     check("hub shows capture tiles", b"gio.capture.tile.scan" in c.get("/gio/").data)
@@ -433,6 +506,11 @@ def routes_test(app, fx, data):
         r = anon.post("/gio/capture/api/device-scan", json=dev, headers={"X-Device-Token": "secret-test-token"})
         check("device api scan without session/CSRF", r.status_code == 200 and r.json["ok"] and r.json["scan"]["qty"] == 5,
               r.get_data(as_text=True)[:200])
+        r2 = anon.post("/gio/capture/api/device-scan", json=dict(dev, device="RFID-02"),
+                       headers={"X-Device-Token": "secret-test-token"})
+        check("device uid scoped per reader (same uid, other reader = new scan)", r2.status_code == 200
+              and not r2.json["scan"].get("duplicate") and r2.json["scan"]["scan_id"] != r.json["scan"]["scan_id"],
+              r2.get_data(as_text=True)[:200])
         r = anon.post("/gio/capture/api/device-scan", json=dict(dev, uid="d-2", qty=999),
                       headers={"X-Device-Token": "secret-test-token"})
         check("device api guards qty", r.status_code == 400 and r.json["error_key"] == "gio.capture.err.qty_over")
@@ -440,7 +518,7 @@ def routes_test(app, fx, data):
         os.environ.pop("TC_GIO_DEVICE_TOKEN", None)
     with app.app_context():
         conn = get_db()
-        s = conn.execute("SELECT source, device, created_by FROM gio_scans WHERE client_uid='d-1'").fetchone()
+        s = conn.execute("SELECT source, device, created_by FROM gio_scans WHERE client_uid='RFID-01:d-1'").fetchone()
         conn.close()
     check("device scan recorded as device", s and s["source"] == "device" and s["device"] == "RFID-01")
     # --- form posts
