@@ -42,7 +42,7 @@
   </div>
   <div class="gio-kpi {{ tone(d.day.rag) }}">
     <div class="v">{{ d.day.actual }}</div>
-    <div class="l"><span data-i18n="gio.capture.my.today">Today</span> · <span data-i18n="gio.kpi.target">Target</span> {{ d.day.target if d.day.target else '—' }}</div>
+    <div class="l"><span data-i18n="gio.capture.my.today">Today</span> · {% if bd.slot %}<span data-i18n="gio.capture.my.target_now">Target so far</span>{% else %}<span data-i18n="gio.kpi.target">Target</span>{% endif %} {{ d.day.target if d.day.target else '—' }}</div>
     {% if d.day.pct is not none %}<div class="d">{{ d.day.pct }}%</div>{% endif %}
   </div>
   <div class="gio-kpi {{ 'warn' if bd.kpi.idle else 'ok' }}"><div class="v">{{ bd.kpi.present }}<span class="muted" style="font-size:var(--fs-md)"> / {{ bd.kpi.present + bd.kpi.absent }}</span></div>
