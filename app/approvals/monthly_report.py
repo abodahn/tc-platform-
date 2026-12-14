@@ -353,6 +353,7 @@ def collect(conn, period):
                           (first, last)).fetchall():
         d(r["department"])["budget"] = float(r["a"] or 0)
 
+    gate = cols and svc.monthly_control_on(conn)
     bcols = ", budget_month, budget_exc" if cols else ", NULL AS budget_month, NULL AS budget_exc"
     reqs, prev_reqs, prs = [], [], {}
     for r in conn.execute(
@@ -396,7 +397,8 @@ def collect(conn, period):
             prs[r["id"]] = (x, egp, rec)
         if st in WAITING:
             x["waiting"] += 1
-        if st == "pending" and rec["priced"]:          # priced, still being signed
+        # priced, still being signed; once the monthly gate is on only what passed it (as budget_status counts it)
+        if st == "pending" and rec["priced"] and (not gate or r["budget_month"] == r["cmon"]):
             x["reserved"] += egp
         if rec["exc"]:
             x["exceptions"] += 1
