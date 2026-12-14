@@ -150,18 +150,44 @@ def main():
                          (now, wd, "09:00-10:00", lz, oid, op, qty, res, "manual", "test"))
         conn.commit()
         wip = svc.line_wip(conn, lz, oid)
-        check("line_wip by hand: op A 0, op B 20", [w["wip"] for w in wip] == [0, 20] and
-              [w["done"] for w in wip] == [100, 80], wip)
+        # rework is the same piece (not done); op B's front = 100 good at A - 70 processed at B
+        check("line_wip by hand: done = good only, op B WIP 30 (rework never done)",
+              [w["wip"] for w in wip] == [0, 30] and [w["done"] for w in wip] == [100, 70], wip)
         q = svc.line_quality(conn).get(lz) or {}
-        check("quality by hand: DHU 15/80, RFT 65/80", q.get("day") and q["day"]["checked"] == 80
-              and q["day"]["dhu"] == round(15 / 80 * 100, 1) and q["day"]["rft"] == round(65 / 80 * 100, 1)
-              and q["source"] == "scans", q)
+        # one population: 175 processed (105 at A + 70 at B), 15 defects (5 reject + 10 rework)
+        check("quality by hand: DHU 15/175, RFT 160/175 (rework never an extra unit)", q.get("day")
+              and q["day"]["checked"] == 175 and q["day"]["dhu"] == round(15 / 175 * 100, 1)
+              and q["day"]["rft"] == round(160 / 175 * 100, 1) and q["source"] == "scans", q)
         lb = svc.line_board(conn, lz)
         lzb = lb["lines"][0] if lb["lines"] else {}
-        check("line board Z: output 80 from scans, order shown", lzb.get("output") == 80 and lzb.get("source") == "scans"
+        check("line board Z: output 70 good at the output op (10 rework not output), order shown",
+              lzb.get("output") == 70 and lzb.get("source") == "scans"
               and lzb.get("order_no") == "TZ-ORD-1" and lzb.get("style") == "STY-Z", lzb)
-        check("line board Z: 8 hourly bars, 09-10 = 80", len(lzb.get("hours", [])) == 8 and
-              next(h for h in lzb["hours"] if h["slot"] == "09:00-10:00")["actual"] == 80)
+        check("line board Z: 8 hourly bars, 09-10 = 70", len(lzb.get("hours", [])) == 8 and
+              next(h for h in lzb["hours"] if h["slot"] == "09:00-10:00")["actual"] == 70)
+        conn.execute("UPDATE gio_line_meta SET output_op_seq=1 WHERE line_id=?", (lz,))
+        conn.commit()
+        check("line board Z: the configured output op (seq 1) is the output, not max(seq)",
+              svc.line_board(conn, lz)["lines"][0]["output"] == 100)
+        conn.execute("UPDATE gio_line_meta SET output_op_seq=NULL WHERE line_id=?", (lz,))
+        conn.commit()
+        xid = conn.execute("INSERT INTO gio_scans (ts, work_date, hour_slot, line_id, order_id, op_id, qty, result, "
+                           "source, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                           (now, wd, "09:00-10:00", lz, oid, op1, 100, "rework", "manual", "t")).lastrowid
+        qd = (svc.line_quality(conn).get(lz) or {}).get("day") or {}
+        check("scan DHU: 100 rework at op A -> 115/175 (was 115 over 70 last-op pieces = 164)",
+              qd.get("checked") == 175 and qd.get("dhu") == round(115 / 175 * 100, 1), qd)
+        conn.execute("DELETE FROM gio_scans WHERE id=?", (xid,))
+        conn.commit()
+        T9 = datetime(2026, 1, 5, 9, 15)
+        check("quality slot = quality lane's: MES slot on shift, clock hour in overtime",
+              svc._qc_slot(T9) == "09:00-10:00" and svc._qc_slot(datetime(2026, 1, 5, 17, 5)) == "17:00-18:00")
+        try:
+            from app.gio.quality.services import slot_now
+            check("floor slot == quality.slot_now (overtime 17:05)",
+                  svc._qc_slot(datetime(2026, 1, 5, 17, 5)) == slot_now(datetime(2026, 1, 5, 17, 5)))
+        except ImportError:
+            pass
         from app.mes.constants import HOUR_SLOTS
         due = svc.target_so_far(400, HOUR_SLOTS)
         check("line board Z: machines down = 1, target = the share due so far (not the whole day)",
@@ -186,6 +212,34 @@ def main():
         check("overview Z red: down + dhu", oz and oz["status"] == "red" and "down" in oz["alerts"]
               and "dhu" in oz["alerts"] and oz["mine"], oz and oz["alerts"])
         check("overview: my line first", ov["lines"][0]["id"] == lz)
+        check("overview totals: target only from lines working today",
+              ov["totals"]["target"] == sum(x["target"] for x in ov["lines"] if x["source"]), ov["totals"])
+        # line Y: no data today, big target -> grey and outside the totals
+        ly = conn.execute("INSERT INTO production_lines (name, area, status, operators, target_output) "
+                          "VALUES (?,?,?,?,?)", ("Test Line Y", "Sewing", "running", 10, 8000)).lastrowid
+        core.save_line_meta(conn, ly, {"garment_type": "jeans", "capture_mode": "scan", "factory": "Factory 9",
+                                       "active": "1"}, "t")
+        conn.commit()
+        ov2 = svc.overview(conn, None, "admin")
+        oy = next((x for x in ov2["lines"] if x["id"] == ly), None)
+        check("idle line Y not in the target total", oy and oy["source"] is None and oy["target"] > 0
+              and ov2["totals"]["target"] == ov["totals"]["target"], (oy and oy["target"], ov2["totals"]))
+        # one rejected piece on line Y: DHU 100 on 1 piece is noise, not a red line
+        conn.execute("INSERT INTO gio_scans (ts, work_date, hour_slot, line_id, order_id, op_id, qty, result, "
+                     "source, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                     (now, wd, svc._qc_slot(), ly, oid, op1, 1, "reject", "manual", "t"))
+        conn.commit()
+        oy = next(x for x in svc.overview(conn, None, "admin")["lines"] if x["id"] == ly)
+        qy = next(x for x in svc.quality_board(conn, ly)["lines"])
+        check("DHU on 1 checked piece: no dhu alert (overview + TV quality)", "dhu" not in oy["alerts"]
+              and oy["status"] != "red" and not qy["alert"], (oy["alerts"], qy))
+        core.set_setting(conn, "dhu_min_checked", 1, "t")
+        oy = next(x for x in svc.overview(conn, None, "admin")["lines"] if x["id"] == ly)
+        check("dhu_min_checked setting lowers the minimum", "dhu" in oy["alerts"], oy["alerts"])
+        core.set_setting(conn, "dhu_min_checked", 10, "t")
+        conn.execute("DELETE FROM gio_scans WHERE line_id=?", (ly,))
+        conn.execute("UPDATE gio_line_meta SET active=0 WHERE line_id=?", (ly,))
+        conn.commit()
         check("overview factory filter", [x["id"] for x in svc.overview(conn, "Factory 9", "admin")["lines"]] == [lz])
         check("factories listed", "Factory 9" in ov["factories"])
         # the quality lane's own piece tally wins over the scan fallback (table read guarded)
@@ -215,8 +269,9 @@ def main():
         demo = [b for b in svc.bottleneck_board(conn)["lines"] if b["id"] != lz]
         if demo:
             ops = demo[0]["ops"]
-            check("demo WIP follows ledger", all(ops[i]["wip"] == max(0, ops[i - 1]["done"] - ops[i]["done"])
-                                                 for i in range(1, len(ops))))
+            check("demo WIP follows ledger (good at k-1 minus good+reject at k)",
+                  all(ops[i]["wip"] == max(0, ops[i - 1]["done"] - ops[i]["done"] - ops[i]["reject"])
+                      for i in range(1, len(ops))))
         import types
         fake_pkg, fake = types.ModuleType("app.gio.pack"), types.ModuleType("app.gio.pack.services")
         fake.ready_board = lambda c: [{"id": 1, "order_no": "PK-1", "buyer": "Demo Buyer", "po_no": "PO-9",
@@ -313,6 +368,12 @@ def main():
         conn.commit()
         ids = {r["username"]: r["id"] for r in conn.execute("SELECT id, username FROM users").fetchall()}
         token = d["token"]
+        conn.execute("INSERT INTO mes_downtime (line_id, work_date, reason, minutes, created_by, created_at) "
+                     "VALUES (?,?,?,?,?,?)", (lz, core.work_date(), "machine", 60, "t", now))
+        conn.commit()
+        ldz = svc.line_downtime(conn)
+        lost_exp = int(round(sum(x["booked"] for x in ldz["lines"])))
+        live_now = sum(x["live"] for x in ldz["lines"])
         demo_token = conn.execute("SELECT token FROM gio_floor_displays WHERE created_by='seed'").fetchone()["token"]
         conn.close()
 
@@ -333,6 +394,11 @@ def main():
                 "/gio/floor/tv/live?screens=line,evil&line=%d&lang=ar" % lz, "/gio/floor/tv/live?line=abc&lang=zz"):
         r = c.get(url)
         check("GET %s 200" % url, r.status_code == 200, r.status_code)
+    r = c.get("/gio/floor/downtime")
+    m = re.search(r'<div class="v">(\d+)</div><div class="l"><span data-i18n="gio.floor.lost_today">', r.data.decode())
+    check("downtime: 'minutes lost' = MES-booked line minutes only, live machine-minutes not added",
+          m and int(m.group(1)) == lost_exp and live_now > 0 and b'data-i18n="gio.floor.live_min"' in r.data,
+          (m and m.group(1), lost_exp, live_now))
     r = c.get("/gio/floor/overview")
     check("overview shows Test Line Z", b"Test Line Z" in r.data and b"gio.floor.alert.down" in r.data)
     r = c.get("/gio/floor/overview?factory=Nowhere")

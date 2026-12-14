@@ -26,11 +26,13 @@
   </div>
 </div>
 
-{% set ns = namespace(down=0, lost=0) %}
-{% for x in d.lines %}{% set ns.down = ns.down + x.machines|length %}{% set ns.lost = ns.lost + x.booked + x.live %}{% endfor %}
+{# booked = line-minutes in MES; live = machine-minutes since midnight: different units, never added #}
+{% set ns = namespace(down=0, lost=0, live=0) %}
+{% for x in d.lines %}{% set ns.down = ns.down + x.machines|length %}{% set ns.lost = ns.lost + x.booked %}{% set ns.live = ns.live + x.live %}{% endfor %}
 <div class="gio-kpis">
   <div class="gio-kpi {{ 'crit' if ns.down else 'ok' }}"><div class="v">{{ ns.down }}</div><div class="l" data-i18n="gio.kpi.down">Machines down</div></div>
   <div class="gio-kpi"><div class="v">{{ ns.lost|round|int }}</div><div class="l"><span data-i18n="gio.floor.lost_today">Minutes lost today</span></div></div>
+  <div class="gio-kpi {{ 'crit' if ns.live else '' }}"><div class="v">{{ ns.live }}</div><div class="l" data-i18n="gio.floor.live_min">Stopped now (min today)</div></div>
   {% if d.unlinked %}<div class="gio-kpi warn"><div class="v">{{ d.unlinked|length }}</div><div class="l" data-i18n="gio.floor.unlinked">Down, not linked to a line</div></div>{% endif %}
 </div>
 
