@@ -29,6 +29,7 @@ I18N = {
     "gio.capture.scan.sub": ("Scan the operator badge, then the bundle, then tap the result.",
                              "امسح كارت العامل، وبعدين البندل، وبعدين اضغط النتيجة.",
                              "Önce operatör kartını, sonra demeti okutun, ardından sonuca dokunun."),
+    "gio.capture.scan.camera": ("Camera", "الكاميرا", "Kamera"),
     "gio.capture.scan.box": ("Scan a badge or a bundle", "امسح كارت أو بندل", "Kart veya demet okutun"),
     "gio.capture.scan.change": ("Change", "غيّر", "Değiştir"),
     "gio.capture.scan.no_lines": ("No production line is set up yet", "لسه مفيش خط إنتاج متسجل",

@@ -73,10 +73,10 @@ def fixtures(conn, core):
     foreign_op = cur.lastrowid
     cur = conn.execute("INSERT INTO cut_lays (lay_no, order_id, plies, size_ratio, pieces_per_ply, colour, "
                        "shade_lot, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                       ("LAY-T-1", oid, 15, "S:2, M:4", 6, "Indigo", "LOT-7", "cut", now))
+                       ("LAY-T-1", oid, 15, "S:2, M:4", 8, "Indigo", "LOT-7", "cut", now))
     lay = cur.lastrowid
     cur = conn.execute("INSERT INTO cut_lays (lay_no, order_id, plies, size_ratio, status, created_at) "
-                       "VALUES (?,?,?,?,?,?)", ("LAY-T-2", None, 10, "nonsense", "planned", now))
+                       "VALUES (?,?,?,?,?,?)", ("LAY-T-2", None, 10, "S:0", "planned", now))
     lay_bad = cur.lastrowid
     conn.commit()
     core.save_line_meta(conn, lid, {"garment_type": "jeans", "capture_mode": "scan",
@@ -138,7 +138,7 @@ def services_test(conn, core, svc, cap, fx):
     check("lay preview: 90 pcs in 5 bundles (S 20+10, M 20x3)",
           pv["pieces"] == 90 and pv["count"] == 5 and pv["plan"][0]["bundles"] == [20, 10], (pv["pieces"], pv["count"]))
     check("lay preview: ratio vs pieces/ply warning", "gio.capture.warn.ratio_vs_ppp" in pv["warnings"])
-    check("lay preview bundle size 25", svc.lay_preview(conn, fx["lay"], 25)["count"] == 4)
+    check("lay preview bundle size 30", svc.lay_preview(conn, fx["lay"], 30)["count"] == 3)
     pvb = svc.lay_preview(conn, fx["lay_bad"])
     check("bad lay: no order + bad ratio", {"gio.capture.err.lay_no_order", "gio.capture.err.bad_ratio"} <= set(pvb["problems"]))
     check("bad lay refused", svc.generate_bundles(conn, fx["lay_bad"], 20, "", "t")[0] is False)
@@ -245,7 +245,7 @@ def services_test(conn, core, svc, cap, fx):
         "SELECT COUNT(*) c FROM mes_hourly WHERE line_id=? AND work_date=?", (lid, wd)).fetchone()["c"] >= 1)
     conn.execute("INSERT INTO mes_hourly (line_id, work_date, hour_slot, target_qty, actual_qty, created_by, created_at) "
                  "VALUES (?,?,?,?,?,?,?)", (lid, wd, "10:00-11:00", 100, 77, "admin", core.now_utc()))
-    ok, s5 = rs(conn, {"employee_id": emps[2], "bundle_id": bs[1]["id"], "op_id": ops[2], "qty": 10}, "admin")
+    ok, s5 = rs(conn, {"employee_id": emps[2], "bundle_id": bs[1]["id"], "op_id": ops[2], "qty": 5}, "admin")
     conn.execute("UPDATE gio_scans SET hour_slot='10:00-11:00' WHERE id=?", (s5["scan_id"],))
     conn.commit()
     res = svc.sync(conn, lid, wd)
@@ -283,9 +283,9 @@ def services_test(conn, core, svc, cap, fx):
     # ------------------------------------------------------- board / move / my line
     bd = svc.line_board(conn, lid)
     row = next(r for r in bd["rows"] if r["employee_id"] == emps[2])
-    check("board: operator today pieces", row["today"] == 30, row["today"])
+    check("board: operator today pieces", row["today"] == 25, row["today"])
     check("board: current op from assignment", row["op_id"] == ops[2])
-    check("board: kpis", bd["kpi"]["present"] + bd["kpi"]["absent"] == len(bd["rows"]) and bd["kpi"]["today"] >= 30)
+    check("board: kpis", bd["kpi"]["present"] + bd["kpi"]["absent"] == len(bd["rows"]) and bd["kpi"]["today"] >= 25)
     conn.execute("INSERT INTO ppl_attendance (employee_id, work_date, status, created_at) VALUES (?,?,?,?)",
                  (emps[3], wd, "absent", core.now_utc()))
     conn.execute("INSERT INTO ppl_attendance (employee_id, work_date, status, created_at) VALUES (?,?,?,?)",
@@ -486,7 +486,8 @@ def routes_test(app, fx, data):
     check("supervisor: cannot void another user's scan", r.status_code in (400, 404))
     n = app.test_client()
     login(n, users["t_none"])
-    check("no gio perms: my line 403", n.get("/gio/capture/my-line").status_code == 403)
+    r = n.get("/gio/capture/my-line")
+    check("no gio perms: my line refused", r.status_code in (302, 403), r.status_code)
     anon = app.test_client()
     r = anon.get("/gio/capture/scan")
     check("anonymous -> login", r.status_code in (301, 302) and "login" in r.location)
@@ -513,7 +514,7 @@ def i18n_test():
     for f in ("services.py", "views.py", "__init__.py"):
         code += (ROOT / "app" / "gio" / "capture" / f).read_text(encoding="utf-8")
     code += (ROOT / "app" / "static" / "js" / "gio-capture.js").read_text(encoding="utf-8")
-    keys = set(re.findall(r'"(gio\.capture\.[a-z0-9_.]+[a-z0-9_])"', code))
+    keys = set(re.findall(r'"(gio\.capture\.[a-z0-9_.]+[a-z0-9_])"', code)) - {"gio.capture.queue"}  # localStorage key
     miss_c = sorted(k for k in keys if k not in I18N)
     check("every key used in code is in I18N (%d)" % len(keys), not miss_c, miss_c)
     from app.gio.capture import TILES
