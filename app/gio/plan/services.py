@@ -165,23 +165,8 @@ def _agg(cells, lab, ovh):
 
 
 def _quality(conn, d1, d2):
-    """{day: (units, defective, defects)} from the QMS (inspected lots only)."""
-    from datetime import timedelta as _td
-    hi = str(d2 + _td(days=1))
-    out = {}
-    for r in _rows(conn, "SELECT inspection_date AS d, units_inspected AS u, defective_units AS dv "
-                         "FROM qc_inspections WHERE inspection_date>=? AND inspection_date<? "
-                         "AND COALESCE(units_inspected,0)>0", (str(d1), hi)):
-        k = str(r["d"])[:10]
-        u, dv, q = out.get(k, (0.0, 0.0, 0.0))
-        out[k] = (u + float(r["u"] or 0), dv + float(r["dv"] or 0), q)
-    for r in _rows(conn, "SELECT i.inspection_date AS d, f.qty AS q FROM qc_defects f "
-                         "JOIN qc_inspections i ON i.id=f.inspection_id WHERE i.inspection_date>=? "
-                         "AND i.inspection_date<? AND COALESCE(i.units_inspected,0)>0", (str(d1), hi)):
-        k = str(r["d"])[:10]
-        u, dv, q = out.get(k, (0.0, 0.0, 0.0))
-        out[k] = (u, dv, q + float(r["q"] or 0))
-    return out
+    """{day: (units, defective, defects)}: the shared day rule (piece tally, else lots) = hub."""
+    return core.quality_by_day(conn, d1, d2)
 
 
 def _qmetrics(parts):

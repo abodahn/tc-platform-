@@ -290,6 +290,44 @@ def op_wip(conn, pairs, wd=None):
     return res
 
 
+def quality_by_day(conn, d1, d2):
+    """THE day-quality rule (hub, leadership, plan trend): {day: (units, defective, defects)}.
+    A day with a piece tally (gio_qc_pieces) uses it; a day without one uses that day's
+    /quality lots. Never both (the tally is also rolled up into lots). 4 queries, any window."""
+    lo, hi = str(d1)[:10], str(d2)[:10]
+    tally, lots = {}, {}
+    try:
+        for r in conn.execute("SELECT work_date AS d, COUNT(*) AS u, "
+                              "SUM(CASE WHEN result<>'pass' THEN 1 ELSE 0 END) AS bad FROM gio_qc_pieces "
+                              "WHERE voided=0 AND work_date>=? AND work_date<=? GROUP BY work_date", (lo, hi)).fetchall():
+            tally[str(r["d"])[:10]] = [float(r["u"] or 0), float(r["bad"] or 0), 0.0]
+        for r in conn.execute("SELECT p.work_date AS d, COUNT(*) AS n FROM gio_qc_piece_defects f "
+                              "JOIN gio_qc_pieces p ON p.id=f.piece_id WHERE p.voided=0 AND p.work_date>=? "
+                              "AND p.work_date<=? GROUP BY p.work_date", (lo, hi)).fetchall():
+            if str(r["d"])[:10] in tally:
+                tally[str(r["d"])[:10]][2] = float(r["n"] or 0)
+    except Exception:
+        conn.rollback()
+        tally = {}
+    try:
+        for r in conn.execute("SELECT inspection_date AS d, SUM(units_inspected) AS u, SUM(defective_units) AS bad "
+                              "FROM qc_inspections WHERE inspection_date>=? AND inspection_date<=? "
+                              "AND COALESCE(units_inspected,0)>0 GROUP BY inspection_date", (lo, hi)).fetchall():
+            lots[str(r["d"])[:10]] = [float(r["u"] or 0), float(r["bad"] or 0), 0.0]
+        for r in conn.execute("SELECT i.inspection_date AS d, SUM(f.qty) AS n FROM qc_defects f "
+                              "JOIN qc_inspections i ON i.id=f.inspection_id WHERE i.inspection_date>=? "
+                              "AND i.inspection_date<=? AND COALESCE(i.units_inspected,0)>0 "
+                              "GROUP BY i.inspection_date", (lo, hi)).fetchall():
+            if str(r["d"])[:10] in lots:
+                lots[str(r["d"])[:10]][2] = float(r["n"] or 0)
+    except Exception:
+        conn.rollback()
+        lots = {}
+    out = {d: tuple(v) for d, v in lots.items() if v[0] > 0}
+    out.update({d: tuple(v) for d, v in tally.items() if v[0] > 0})
+    return out
+
+
 def wip_before(ops, cum):
     """ops in seq order + op_wip result for one line/order -> {op_id: wip in front of it} (first op: None)."""
     out, prev = {}, None

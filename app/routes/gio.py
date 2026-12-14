@@ -69,22 +69,11 @@ def _summary(conn):
 
 
 def _quality_today(conn, wd):
-    """DHU / RFT for the production day, like the quality and floor boards: the piece
-    tally (gio_qc_pieces); no tally today -> today's /quality lots. {} if nothing checked."""
+    """DHU / RFT for the production day: the shared day rule (core.quality_by_day: piece
+    tally, else today's /quality lots) = leadership. {} if nothing checked."""
+    from app.gio import core
     from app.quality.services import metrics
-    r = conn.execute("SELECT COUNT(*) AS u, COALESCE(SUM(CASE WHEN result<>'pass' THEN 1 ELSE 0 END),0) AS bad "
-                     "FROM gio_qc_pieces WHERE work_date=? AND voided=0", (wd,)).fetchone()
-    u, bad = int(r["u"] or 0), int(r["bad"] or 0)
-    if u:
-        n = conn.execute("SELECT COUNT(*) AS n FROM gio_qc_piece_defects d JOIN gio_qc_pieces p ON p.id=d.piece_id "
-                         "WHERE p.work_date=? AND p.voided=0", (wd,)).fetchone()["n"]
-    else:
-        r = conn.execute("SELECT COALESCE(SUM(units_inspected),0) AS u, COALESCE(SUM(defective_units),0) AS bad "
-                         "FROM qc_inspections WHERE inspection_date=?", (wd,)).fetchone()
-        u, bad = float(r["u"] or 0), float(r["bad"] or 0)
-        n = conn.execute("SELECT COALESCE(SUM(d.qty),0) AS n FROM qc_defects d JOIN qc_inspections i "
-                         "ON i.id=d.inspection_id WHERE i.inspection_date=? AND i.units_inspected>0",
-                         (wd,)).fetchone()["n"]
+    u, bad, n = core.quality_by_day(conn, wd, wd).get(str(wd)[:10], (0, 0, 0))
     if not u:
         return {}
     m = metrics(u, bad, n or 0)

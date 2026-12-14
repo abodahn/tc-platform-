@@ -64,6 +64,13 @@ def main():
         check("wip_before: first op None, rejects consumed, clipped at 0",
               w == {1: None, 2: 30, 3: 0}, w)
         check("op_wip: no pairs -> {}", core.op_wip(conn, []) == {})
+        # one day-quality rule: a day with a piece tally uses it, never tally + lots together
+        qd = core.quality_by_day(conn, "2000-01-01", "2099-12-31")
+        tdays = {str(r["d"])[:10] for r in conn.execute(
+            "SELECT DISTINCT work_date AS d FROM gio_qc_pieces WHERE voided=0").fetchall()}
+        ok = all(qd[d][0] == conn.execute("SELECT COUNT(*) c FROM gio_qc_pieces WHERE voided=0 AND work_date=?",
+                                          (d,)).fetchone()["c"] for d in tdays if d in qd)
+        check("quality_by_day: tally days count tally pieces only", ok and set(tdays) <= set(qd), (tdays, qd))
         # hour slot
         from datetime import datetime
         check("hour_slot 09:30 -> 09:00-10:00", core.hour_slot(datetime(2026, 1, 1, 9, 30)) == "09:00-10:00")
