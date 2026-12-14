@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}My line{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-capture.css') }}">{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+{% if not d %}
+<div class="gio-head"><div><h1 data-i18n="gio.capture.tile.my_line">My line</h1></div></div>
+<div class="panel"><div class="gio-empty">
+  <b data-i18n="gio.capture.scan.no_lines">No production line is set up yet</b>
+  <span data-i18n="gio.capture.scan.no_lines_d">Ask the production manager to add lines in Garments IO setup, then come back here.</span>
+</div></div>
+{% else %}
+{% set bd = d.board %}
+<div class="gio-head">
+  <div>
+    <h1>{{ bd.line.name }}</h1>
+    <div class="sub">{% if bd.order %}<span data-i18n="gio.order">Order</span> {{ bd.order.order_no }}{% if bd.order.style_ref %} · {{ bd.order.style_ref }}{% endif %} · {% endif %}{{ bd.work_date }}{% if bd.slot %} · {{ bd.slot }}{% endif %}
+      {% if bd.line.capture_mode == 'scan' %} · <span class="gio-chip info" data-i18n="gio.capture.my.scan_line">Output from scans</span>{% endif %}</div>
+  </div>
+</div>
+
+{% if lines|length > 1 %}
+<nav class="gc-lines" aria-label="Lines">
+  {% for l in lines %}{% if not mine or l.id in mine or l.id == line_id %}<a class="btn btn-ghost btn-sm" href="{{ url_for('gio.capture_my_line', line=l.id) }}" {{ 'aria-current=page' if l.id == line_id }}>{{ l.name }}</a>{% endif %}{% endfor %}
+</nav>
+{% endif %}
+
+<div class="gc-big-actions">
+  {% if can('gio_entry') %}<a class="btn btn-primary gio-big" href="{{ url_for('gio.capture_scan', line=line_id) }}">
+    <svg class="ico" aria-hidden="true"><use href="#i-qr"/></svg><span data-i18n="gio.capture.scan.title">Scan station</span></a>{% endif %}
+  <a class="btn btn-ghost gio-big" href="{{ url_for('gio.capture_line', line_id=line_id) }}">
+    <svg class="ico" aria-hidden="true"><use href="#i-users"/></svg><span data-i18n="gio.capture.board.title">Line board</span></a>
+</div>
+
+{% macro tone(rag) %}{{ {'green':'ok','amber':'warn','red':'crit'}.get(rag, '') }}{% endmacro %}
+<div class="gio-kpis">
+  <div class="gio-kpi {{ tone(d.hour.rag) }}">
+    <div class="v">{% if bd.slot %}{{ d.hour.actual }}{% else %}—{% endif %}</div>
+    <div class="l"><span data-i18n="gio.capture.my.this_hour">This hour</span> · <span data-i18n="gio.kpi.target">Target</span> {{ d.hour.target if d.hour.target else '—' }}</div>
+    {% if d.hour.pct is not none %}<div class="d">{{ d.hour.pct }}%</div>{% endif %}
+  </div>
+  <div class="gio-kpi {{ tone(d.day.rag) }}">
+    <div class="v">{{ d.day.actual }}</div>
+    <div class="l"><span data-i18n="gio.capture.my.today">Today</span> · <span data-i18n="gio.kpi.target">Target</span> {{ d.day.target if d.day.target else '—' }}</div>
+    {% if d.day.pct is not none %}<div class="d">{{ d.day.pct }}%</div>{% endif %}
+  </div>
+  <div class="gio-kpi {{ 'warn' if bd.kpi.idle else 'ok' }}"><div class="v">{{ bd.kpi.present }}<span class="muted" style="font-size:var(--fs-md)"> / {{ bd.kpi.present + bd.kpi.absent }}</span></div>
+    <div class="l" data-i18n="gio.capture.board.present">Present</div>{% if bd.kpi.idle %}<div class="d">{{ bd.kpi.idle }} <span data-i18n="gio.capture.board.idle_chip">Idle</span></div>{% endif %}</div>
+  <a class="gio-kpi {{ 'crit' if d.stuck else 'ok' }}" href="#gcStuck"><div class="v">{{ d.stuck|length }}</div>
+    <div class="l"><span data-i18n="gio.capture.my.stuck">Bundles stuck over</span> {{ stuck_min }} <span data-i18n="gio.min">min</span></div></a>
+</div>
+
+{% if d.conflicts %}
+<section class="panel" role="note">
+  <div class="panel-pad">
+    <span class="gio-chip warn" data-i18n="gio.capture.my.conflict">Hand-typed hours</span>
+    <span data-i18n="gio.capture.my.conflict_d">These hours were typed in MES by hand, so the scans did not overwrite them:</span>
+    <b>{% for c in d.conflicts %}{{ c.hour_slot }}{% if c.detail %} ({{ c.detail }}){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</b>
+  </div>
+</section>
+{% endif %}
+
+<div class="gio-grid-2 mt-4">
+  <section class="panel">
+    <div class="panel-head"><h3 data-i18n="gio.capture.my.top">Top operators today</h3></div>
+    <div class="panel-pad">
+      {% if d.top %}
+      <ol class="gc-rank">{% for r in d.top %}<li><span><b>{{ r.name or r.code }}</b> <span class="muted">{{ r.op_name or '' }}</span></span>
+        <span class="gio-num"><b>{{ r.today }}</b> <span class="muted" data-i18n="gio.pcs">pcs</span> · {{ r.earned }} <span class="muted" data-i18n="gio.min">min</span></span></li>{% endfor %}</ol>
+      {% else %}<p class="muted" data-i18n="gio.capture.my.no_rank">No good pieces scanned today yet.</p>{% endif %}
+    </div>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h3 data-i18n="gio.capture.my.bottom">Need help today</h3></div>
+    <div class="panel-pad">
+      {% if d.bottom %}
+      <ol class="gc-rank">{% for r in d.bottom %}<li><span><b>{{ r.name or r.code }}</b> <span class="muted">{{ r.op_name or '' }}</span></span>
+        <span class="gio-num"><b>{{ r.today }}</b> <span class="muted" data-i18n="gio.pcs">pcs</span> · {{ r.earned }} <span class="muted" data-i18n="gio.min">min</span></span></li>{% endfor %}</ol>
+      {% else %}<p class="muted" data-i18n="gio.capture.my.no_bottom">Shown once more than three operators have scanned today.</p>{% endif %}
+    </div>
+  </section>
+</div>
+
+<section class="panel mt-4" id="gcStuck">
+  <div class="panel-head"><h3 data-i18n="gio.capture.my.stuck_h">Stuck bundles</h3></div>
+  {% if d.stuck %}
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr><th data-i18n="gio.bundle">Bundle</th><th data-i18n="gio.capture.bd.next">Next operation</th>
+      <th class="gio-num" data-i18n="gio.capture.my.waiting">Waiting (min)</th><th class="gio-num" data-i18n="gio.qty">Qty</th></tr></thead>
+    <tbody>
+    {% for s in d.stuck %}
+    <tr><td><a href="{{ url_for('gio.capture_bundle', bundle_id=s.bundle_id) }}"><b class="gc-code">{{ s.bundle_no }}</b></a></td>
+      <td>{{ s.next_op or '—' }}</td><td class="gio-num"><b>{{ s.minutes }}</b></td><td class="gio-num">{{ s.qty }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="gio-empty"><b data-i18n="gio.capture.my.no_stuck">Every bundle on this line is moving</b>
+    <span data-i18n="gio.capture.my.no_stuck_d">A bundle shows here when nobody has scanned it for an hour.</span></div>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

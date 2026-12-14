@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Bundle tickets · print{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-capture.css') }}">{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.capture_tickets') %}
+<div class="gio-head gc-noprint">
+  <div>
+    <h1 data-i18n="gio.capture.tk.print">Print tickets</h1>
+    <div class="sub" data-i18n="gio.capture.tk.print_sub">One ticket travels with each bundle. If scanning is down, operators tear off their coupon instead.</div>
+  </div>
+  <div class="gio-actions">
+    <button type="button" class="btn btn-primary" onclick="window.print()">
+      <svg class="ico" aria-hidden="true"><use href="#i-qr"/></svg><span data-i18n="gio.capture.print">Print</span></button>
+  </div>
+</div>
+<p class="muted gc-noprint"><span data-num="{{ items|length }}">{{ items|length }}</span> <span data-i18n="gio.capture.tk.tickets_n">tickets</span></p>
+<div class="gc-sheet gc-tickets">
+  {% for it in items %}{% set b = it.b %}
+  <article class="gc-ticket">
+    <div class="gc-ticket-head">
+      <div>{{ it.qr|safe }}</div>
+      <div>
+        <div class="gc-code" style="font-size:20px">{{ b.bundle_no }}</div>
+        <dl>
+          <dt data-i18n="gio.order">Order</dt><dd>{{ b.order_no or '—' }}{% if b.style_ref %} · {{ b.style_ref }}{% endif %}</dd>
+          <dt data-i18n="gio.capture.tk.size">Size</dt><dd>{{ b.size or '—' }}</dd>
+          <dt data-i18n="gio.capture.tk.colour">Colour</dt><dd>{{ b.color or '—' }}{% if b.shade_lot %} · {{ b.shade_lot }}{% endif %}</dd>
+          <dt data-i18n="gio.qty">Qty</dt><dd>{{ b.qty }}</dd>
+          {% if b.lay_no %}<dt data-i18n="gio.capture.tk.lay">Lay</dt><dd>{{ b.lay_no }}</dd>{% endif %}
+        </dl>
+      </div>
+    </div>
+    {% if it.ops %}
+    <div class="gc-coupons">
+      {% for op in it.ops %}
+      <div class="gc-coupon"><b>{{ op.seq }} · {{ op.name }}</b><span class="gc-code">{{ b.bundle_no }}</span> · {{ b.qty }}</div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="gc-small" data-i18n="gio.capture.tk.no_coupons">No operation bulletin for this order yet, so no coupons.</p>
+    {% endif %}
+  </article>
+  {% endfor %}
+</div>
+{% endblock %}
