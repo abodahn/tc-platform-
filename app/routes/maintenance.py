@@ -1058,11 +1058,13 @@ def ticket_repair(tid):
     if (stale := _stale(_ticket_or_404(tid), ("repair",))):
         return stale
     f = request.form
+    from app.maintenance import machine_screen as ms
+    fresh = ms.stop_for_finish(tid)   # the timer stops here too, as on the machine screen
     svc.repair_proof(tid, {
         "action_performed": f.get("action_performed"),
         "old_part_returned": f.get("old_part_returned") == "on",
         "machine_running": f.get("machine_running"), "final_notes": f.get("final_notes"),
-        "labour_hours": f.get("labour_hours"),
+        "labour_hours": (f.get("labour_hours") or "").strip() or (fresh / 60.0 if fresh else None),
     }, _u(), request.remote_addr)
     svc.save_attachments(request.files.getlist("photos"), "ticket", tid, "repair", _u())
     flash("m_saved", "success")

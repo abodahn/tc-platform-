@@ -338,7 +338,11 @@ with app.app_context():
     post(c1, "/maintenance/tickets/%d/work" % F, {"action": "pause"})
 
     print("\n(7b) manager 'pass and close'")
+    post(c1, "/maintenance/tickets/%d/work" % F, {"action": "start"})   # timer left running
     post(c1, "/maintenance/tickets/%d/repair" % F, {"action_performed": "belt", "machine_running": "Yes"})
+    ck("Complete repair on the page stops the timer (as the machine screen does)",
+       st(F) == "testing" and one("SELECT COUNT(*) n FROM mnt_labour WHERE ticket_id=? AND ended_at IS NULL",
+                                  (F,))["n"] == 0)
     bm = page(cm, F)
     ck("manager sees 'Passed - record and close'", "mt2a.pass_close" in bm)
     post(cm, "/maintenance/tickets/%d/test" % F, {"test_result": "Pass", "safety_check": "OK",

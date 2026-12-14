@@ -668,6 +668,25 @@ def finish_work(ticket_id, cause_code_id, running, note, user, ip=None):
         "labour_hours": fresh / 60.0, "old_part_returned": ""}, user, ip)
 
 
+def stop_for_finish(ticket_id):
+    """The ticket page's "Complete repair": end every open session as finish_work does.
+    -> this cycle's not-yet-charged minutes (0 if the ticket is not in repair)."""
+    if (tid := _as_ticket_id(ticket_id)) is None:
+        return 0
+    conn = get_db()
+    try:
+        t = _ticket(conn, tid)
+        if not t or t["status"] != "repair":
+            return 0
+        _end_sessions(conn, _open_sessions(conn, ticket_id=tid), "finish")
+        fresh = _labour_total(conn, tid, since=t["repair_done_at"], unpaid=True)
+        conn.execute("UPDATE mnt_tickets SET labour_min=? WHERE id=?", (_labour_total(conn, tid), tid))
+        conn.commit()
+        return fresh
+    finally:
+        conn.close()
+
+
 def hand_back(ticket_id, ok, reason, user, ip=None):
     """The worker tries the machine: ok -> resolved; not ok (reason required) -> back to repair."""
     if (tid := _as_ticket_id(ticket_id)) is None:
