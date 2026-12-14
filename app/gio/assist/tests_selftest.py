@@ -249,6 +249,9 @@ def main():
         op = svc.operator_summary(conn, S["badge"].lower())
         check("operator_summary by badge: good/rework/reject/earned", op and op["good"] == 170 and op["rework"] == 4
               and op["reject"] == 2 and abs(op["earned_min"] - (100 * .5 + 44 * 1.2 + 30 * .6)) < 0.01, op)
+        from app.gio.plan.services import minutes_worked
+        check("operator_summary minutes worked = the plan scorecard's shared rule",
+              op and abs(op["worked_min"] - minutes_worked(op["work_date"])) <= 1, op and op["worked_min"])
         check("operator_summary: no pay in the payload", "incentive" not in json.dumps(op)
               and "999.99" not in json.dumps(op))
         check("operator_summary unknown -> None", svc.operator_summary(conn, "NOPE-000") is None)

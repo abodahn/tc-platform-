@@ -84,22 +84,24 @@ def main():
                      ("Test Line X", "Sewing", "running", 20))
         lx = conn.execute("SELECT id FROM production_lines WHERE name='Test Line X'").fetchone()["id"]
         core.save_line_meta(conn, lx, {"factory": "Factory 2", "supervisor_user": "sup_x", "active": "1"}, "t")
-        o_kpi = _order(conn, "SO-T-KPI", 5000, str(t + timedelta(days=60)), smv=10.0)
+        o_kpi = _order(conn, "SO-T-KPI", 5000, str(t + timedelta(days=60)), smv=12.0)
         y, y2 = t - timedelta(days=1), t - timedelta(days=2)
         slots = ["08:00-09:00", "09:00-10:00", "10:00-11:00", "11:00-12:00"]
         for s in slots:   # day before: 30 pcs/h, 20 ops; yesterday: 15 pcs/h (efficiency halves)
             conn.execute("INSERT INTO mes_hourly (line_id, order_id, work_date, hour_slot, target_qty, actual_qty, "
                          "reject_qty, operators, smv, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                         (lx, o_kpi, str(y2), s, 40, 30, 1, 20, 99.0, "test", core.now_utc()))
+                         (lx, o_kpi, str(y2), s, 40, 30, 1, 20, 10.0, "test", core.now_utc()))
             conn.execute("INSERT INTO mes_hourly (line_id, order_id, work_date, hour_slot, target_qty, actual_qty, "
                          "reject_qty, operators, smv, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                         (lx, o_kpi, str(y), s, 40, 15, 0, 20, 99.0, "test", core.now_utc()))
+                         (lx, o_kpi, str(y), s, 40, 15, 0, 20, 10.0, "test", core.now_utc()))
         conn.execute("INSERT INTO mes_downtime (line_id, work_date, reason, minutes, created_by, created_at) "
                      "VALUES (?,?,?,?,?,?)", (lx, str(y), "machine_breakdown", 30, "test", core.now_utc()))
         conn.commit()
-        k = svc.compute(conn, y2, y2, lx)["total"]
+        kd = svc.compute(conn, y2, y2, lx)
+        k = kd["total"]
         check("pieces summed", k["pieces"] == 120, k["pieces"])
-        check("earned uses canonical SMV (10, not typed 99)", k["earned_min"] == 1200.0, k["earned_min"])
+        check("earned uses the hour's SMV like MES (10, not planned 12)", k["earned_min"] == 1200.0, k["earned_min"])
+        check("planned SMV that differs is flagged, not used", kd["smv_differs"] == 1, kd["smv_differs"])
         check("available = operators x 60 x hours", k["avail_min"] == 4800.0, k["avail_min"])
         check("efficiency = earned/available", k["efficiency"] == 25.0, k["efficiency"])
         check("OEE computed", k["oee"] is not None and 0 < k["oee"] <= 100, k["oee"])
@@ -126,6 +128,31 @@ def main():
         check("empty period -> no data, no crash", svc.compute(conn, t - timedelta(days=400),
                                                                t - timedelta(days=399))["total"]["has_data"] == 0)
 
+        # workers = core.present_today over the line roster (unmarked = present), same as the floor
+        conn.execute("INSERT INTO production_lines (name, area, status, operators) VALUES (?,?,?,?)",
+                     ("Test Line W", "Sewing", "running", 4))
+        lw = conn.execute("SELECT id FROM production_lines WHERE name='Test Line W'").fetchone()["id"]
+        wids = []
+        for i in range(4):
+            cur = conn.execute("INSERT INTO prob_employees (employee_code, employee_name, department) VALUES (?,?,?)",
+                               ("TW%02d" % i, "Roster %02d" % i, "Production"))
+            wids.append(cur.lastrowid)
+            conn.execute("INSERT INTO gio_operators (employee_id, badge, line_id, station, active, created_by, "
+                         "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                         (cur.lastrowid, "TWB%02d" % i, lw, "S%d" % i, 1, "t", "x", "x"))
+        conn.execute("INSERT INTO mes_hourly (line_id, order_id, work_date, hour_slot, target_qty, actual_qty, "
+                     "reject_qty, operators, smv, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                     (lw, o_kpi, str(y2), slots[0], 40, 30, 0, 10, 10.0, "test", core.now_utc()))
+        for e, st in ((wids[0], "late"), (wids[1], "absent")):      # only exceptions marked
+            conn.execute("INSERT INTO ppl_attendance (employee_id, work_date, status) VALUES (?,?,?)", (e, str(y2), st))
+        conn.commit()
+        kw = svc.compute(conn, y2, y2, lw)["total"]
+        want = len(core.present_today(conn, wids, str(y2)))
+        check("workers = present_today over the roster (3 of 4, unmarked count)", kw["workers"] == want == 3,
+              (kw["workers"], want))
+        conn.execute("DELETE FROM mes_hourly WHERE line_id=?", (lw,))
+        conn.commit()
+
         # ---------------------------------------------------------------- snapshots + drops
         n1 = svc.snapshot_day(conn, y)
         c1 = conn.execute("SELECT COUNT(*) c FROM gio_plan_kpi_daily WHERE work_date=?", (str(y),)).fetchone()["c"]
@@ -142,7 +169,7 @@ def main():
         # late hours for yesterday reach the snapshot on the next hourly sweep (no false KPI drop)
         conn.execute("INSERT INTO mes_hourly (line_id, order_id, work_date, hour_slot, target_qty, actual_qty, "
                      "reject_qty, operators, smv, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                     (lx, o_kpi, str(y), "12:00-13:00", 40, 15, 0, 20, 99.0, "test", core.now_utc()))
+                     (lx, o_kpi, str(y), "12:00-13:00", 40, 15, 0, 20, 10.0, "test", core.now_utc()))
         conn.commit()
         svc._LAST["snap"], svc._LAST["detect"] = "stale", 9e18
         svc.sweep(conn)
@@ -223,7 +250,9 @@ def main():
         from datetime import datetime, timezone
         three_h = (datetime.now(timezone.utc) - timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S")
         conn.execute("INSERT INTO mnt_machines (code, name, line_no, status, is_active, created_at) VALUES (?,?,?,?,?,?)",
-                     ("TST-M1", "SNLS test", "test line x", "stopped", 1, three_h))
+                     ("TST-M1", "SNLS test", "TLX  01", "stopped", 1, three_h))
+        conn.execute("INSERT INTO gio_floor_line_alias (alias, line_id, created_by, created_at, updated_at) "
+                     "VALUES (?,?,?,?,?)", ("tlx 01", lx, "t", "x", "x"))     # matches only through the alias
         mid = conn.execute("SELECT id FROM mnt_machines WHERE code='TST-M1'").fetchone()["id"]
         conn.execute("INSERT INTO mnt_tickets (ticket_no, machine_id, line_no, status, is_active, created_at) "
                      "VALUES (?,?,?,?,?,?)", ("MT-TST-1", mid, "Test Line X", "in_progress", 1, three_h))
@@ -231,7 +260,7 @@ def main():
         new = svc.detect(conn, "t")
         props = {p["kind"]: p for p in svc.proposals(conn) if p["allocation_id"] == aid}
         check("behind-plan proposal", "behind" in props, list(props))
-        check("machine-down proposal (> 2 h)", "machine_down" in props, list(props))
+        check("machine-down proposal (> 2 h) via a floor line alias", "machine_down" in props, list(props))
         pb = props.get("behind") or {}
         pj = pb.get("proposal") or {}
         check("proposal carries new end, slip, overtime, split",
@@ -305,9 +334,17 @@ def main():
         check("balanced score none", svc.balanced_score({"eff": None}, {"eff": 40}) is None)
         op = conn.execute("SELECT employee_id, line_id FROM gio_operators WHERE active=1 ORDER BY id LIMIT 1").fetchone()
         bop = conn.execute("SELECT id FROM pln_ops ORDER BY id LIMIT 1").fetchone()
-        conn.execute("INSERT INTO gio_scans (ts, work_date, line_id, op_id, employee_id, qty, result, source, created_by) "
-                     "VALUES (?,?,?,?,?,?,?,?,?)", (core.now_utc(), str(t), op["line_id"], bop["id"], op["employee_id"],
-                                                    20, "good", "manual", "test"))
+        bsmv = float(conn.execute("SELECT smv FROM pln_ops WHERE id=?", (bop["id"],)).fetchone()["smv"] or 0)
+        conn.execute("DELETE FROM gio_scans WHERE employee_id=? AND work_date>=?", (op["employee_id"], str(y)))
+        conn.execute("DELETE FROM ppl_piece_rate WHERE employee_id=? AND work_date>=?", (op["employee_id"], str(y)))
+        conn.execute("DELETE FROM ppl_attendance WHERE employee_id=? AND work_date>=?", (op["employee_id"], str(y)))
+        sids = []
+        for qty, res in ((20, "good"), (5, "rework"), (5, "good")):
+            cur = conn.execute("INSERT INTO gio_scans (ts, work_date, line_id, op_id, employee_id, qty, result, source, "
+                               "created_by) VALUES (?,?,?,?,?,?,?,?,?)",
+                               (core.now_utc(), str(t), op["line_id"], bop["id"], op["employee_id"], qty, res,
+                                "manual", "test"))
+            sids.append(cur.lastrowid)
         conn.commit()
         # merged build: the quality lane's demo seeds tally pieces; start this part from none
         for _t in ("gio_qc_piece_defects", "gio_qc_pieces"):
@@ -324,6 +361,35 @@ def main():
         check("incentive preview computed", any(r["incentive"] is not None for r in sc["rows"] if r["earned_min"] > 0))
         e0 = next(r for r in sc["rows"] if r["employee_id"] == op["employee_id"])
         check("scan DHU used without QC checks", e0["dhu_source"] == "scan" and e0["dhu"] is not None, e0["dhu"])
+        check("rework is not output: 25 good pcs, earned on good only", e0["pieces"] == 25
+              and abs(e0["earned_min"] - round(25 * bsmv, 1)) < 0.05, (e0["pieces"], e0["earned_min"]))
+        check("scan DHU denominator = good + reject (rework counted once)", e0["dhu"] == round(5 / 25 * 100, 1), e0["dhu"])
+        # one minutes-worked rule: elapsed shift today, attendance hours / full shift for a closed day
+        check("minutes_worked closed day: full shift / attendance hours",
+              svc.minutes_worked(str(y)) == 480 and svc.minutes_worked(str(y), 6) == 360)
+        check("minutes_worked today = elapsed shift (<= shift)", 0 <= svc.minutes_worked(str(t)) <= 480)
+        check("scorecard today uses the shared rule", abs(e0["minutes_worked"] - svc.minutes_worked(str(t))) <= 1,
+              (e0["minutes_worked"], svc.minutes_worked(str(t))))
+        from app.gio.assist import services as asvc
+        osum = asvc.operator_summary(conn, conn.execute("SELECT employee_code FROM prob_employees WHERE id=?",
+                                                        (op["employee_id"],)).fetchone()["employee_code"])
+        check("assistant uses the same minutes worked", osum and abs(osum["worked_min"] - e0["minutes_worked"]) <= 1,
+              (osum and osum["worked_min"], e0["minutes_worked"]))
+        # a piece-rate row posted from a scan never replaces the day (unposted scans still count);
+        # a piece-rate row entered outside Garments IO is added
+        cur = conn.execute("INSERT INTO ppl_piece_rate (employee_id, work_date, operation, pieces, smv, minutes_worked, "
+                           "earned_minutes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                           (op["employee_id"], str(t), "posted", 20, bsmv, 30, 20 * bsmv, "test", "x"))
+        conn.execute("INSERT INTO gio_capture_pr_links (scan_id, pr_id, status, created_at, updated_at) "
+                     "VALUES (?,?,?,?,?)", (sids[0], cur.lastrowid, "posted", "x", "x"))
+        conn.execute("INSERT INTO ppl_piece_rate (employee_id, work_date, operation, pieces, smv, minutes_worked, "
+                     "earned_minutes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                     (op["employee_id"], str(y), "manual", 7, 1, 300, 7, "test", "x"))
+        conn.commit()
+        e2 = next(r for r in svc.scorecard(conn, t, t)["rows"] if r["employee_id"] == op["employee_id"])
+        check("posted piece-rate does not drop unposted scans (25, not 20)", e2["pieces"] == 25, e2["pieces"])
+        e3 = next(r for r in svc.scorecard(conn, y, t)["rows"] if r["employee_id"] == op["employee_id"])
+        check("manual piece-rate row added on its own day", e3["pieces"] == 32 and e3["days"] == 2, (e3["pieces"], e3["days"]))
         # quality lane tables (minimal shape) -> inline QC checks win over scan results
         conn.executescript("CREATE TABLE IF NOT EXISTS gio_qc_pieces (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, "
                            "work_date TEXT, hour_slot TEXT, line_id INTEGER, stage TEXT, employee_id INTEGER, "
@@ -343,7 +409,22 @@ def main():
         conn.commit()
         e1 = next(r for r in svc.scorecard(conn, t, t)["rows"] if r["employee_id"] == op["employee_id"])
         check("QC-check DHU preferred (2 defects / 9 live pieces)", e1["dhu_source"] == "qc"
-              and e1["dhu"] == round(2 / 9 * 100, 1), (e1["dhu_source"], e1["dhu"]))
+              and e1["dhu"] == round(2 / 9 * 100, 2), (e1["dhu_source"], e1["dhu"]))
+        from app.gio.quality.services import board
+        bo = next((o for o in board(conn, str(t))["operators"] if o["employee_id"] == op["employee_id"]), None)
+        check("scorecard Defects/100 + quality part = quality board", bo and e1["dhu"] == bo["dhu"]
+              and e1["parts"]["quality"] == round(bo["score"]), (e1["dhu"], e1["parts"], bo))
+        # an end-line defect blamed on the operator counts on both screens (board attribution)
+        cur = conn.execute("INSERT INTO gio_qc_pieces (ts, work_date, hour_slot, line_id, stage, employee_id, result, "
+                           "voided) VALUES (?,?,?,?,?,?,?,?)", (core.now_utc(), str(t), "09:00-10:00", op["line_id"],
+                                                                "endline", None, "defect", 0))
+        conn.execute("INSERT INTO gio_qc_piece_defects (piece_id, code, employee_id) VALUES (?,?,?)",
+                     (cur.lastrowid, "SKIP", op["employee_id"]))
+        conn.commit()
+        e4 = next(r for r in svc.scorecard(conn, t, t)["rows"] if r["employee_id"] == op["employee_id"])
+        bo = next((o for o in board(conn, str(t))["operators"] if o["employee_id"] == op["employee_id"]), None)
+        check("end-line defect attributed like the board", bo and bo["defects"] == 3 and e4["dhu"] == bo["dhu"],
+              (e4["dhu"], bo and bo["dhu"]))
         check("weights refuse junk", svc.save_weights(conn, {"eff": "x", "quality": 1, "att": 1, "skill": 1}, "t")[0] is False)
         check("weights refuse all zero", svc.save_weights(conn, {"eff": 0, "quality": 0, "att": 0, "skill": 0}, "t")[1]
               == "gio.plan.err.weights")
