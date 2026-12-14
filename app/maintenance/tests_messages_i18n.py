@@ -77,8 +77,8 @@ def flash_literals(path):
                 for arg in ([node.args[0]] if not isinstance(node.args[0], ast.IfExp)
                             else [node.args[0].body, node.args[0].orelse]):
                     s = (text(arg) or "").strip()
-                    # an m_* key is resolved in the browser, not here
-                    if len(s) >= 10 and not re.fullmatch(r"m_[a-z0-9_]+", s):
+                    # an m_* or dotted i18n key (mt2a.cancelled) is resolved in the browser, not here
+                    if len(s) >= 10 and not re.fullmatch(r"m_[a-z0-9_]+|[a-z0-9]+\.[a-z0-9_.]+", s):
                         out.add(s)
             self.generic_visit(node)
 

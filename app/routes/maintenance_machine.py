@@ -22,7 +22,7 @@ from app.maintenance import services as svc
 from app.maintenance.services import _parse_dt
 from app.services.reports import _cell
 from app.timefmt import now_local
-from app.routes.maintenance import bp, _can, _can_test, _lang, _u, _require, _require_any, flash
+from app.routes.maintenance import bp, _can, _can_test, _may_test, _lang, _u, _require, _require_any, flash
 
 PARTS_WAIT = ("spare_required", "waiting_stock", "waiting_approval", "approved_issue", "parts_issued")
 LABEL_CAP = 300
@@ -151,17 +151,13 @@ def machine_screen(key):
         snap = ms.snapshot(conn, m, u)
         lang = _lang() if _lang() in ("en", "ar", "tr") else "en"
         t = snap["ticket"]
-        # the technician who did the repair does not "try" his own job: the worker,
-        # a supervisor or a manager does (the hand-back the timeline promises)
-        fixer = bool(t) and not (_can("maint_manage") or u.get("role") == "production_supervisor") and             conn.execute("SELECT 1 FROM mnt_labour WHERE ticket_id=? AND user_id=? LIMIT 1",
-                         (t["id"], u.get("id"))).fetchone() is not None
+        # who may try the machine: one rule with the ticket page (routes.maintenance._may_test)
         perms = {
             "report": _can("maint_ticket_create"), "tech": _can("maint_technician"),
             "close": _can("maint_manage"),
             "time": _can("maint_manage"),     # a supervisor types a technician's time (no phone)
             "move": _can("maint_ticket_create") or _can("maint_technician") or _can("maint_manage"),
-            "test": bool(t) and (bool(t.get("requester_user_id") and t["requester_user_id"] == u.get("id"))
-                                 or (_can_test() and not fixer)),
+            "test": _may_test(t),
         }
         st = t["status"] if t else None
         mine = snap["my_session"] if snap["my_session"] and t and snap["my_session"]["ticket_id"] == t["id"] else None
@@ -291,7 +287,7 @@ def machine_handback(key):
     m = _machine(key)
     t = _ticket_on(m, request.form.get("ticket_id"))
     u = _u()
-    if not (_can_test() or (t and t["requester_user_id"] and t["requester_user_id"] == u.get("id"))):
+    if not (_may_test(t) if t else _can_test()):   # the fixer may not pass his own repair here either
         abort(403)
     if not t:
         return _reply(m["code"], False, "wrong_machine", 404)

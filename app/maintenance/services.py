@@ -35,6 +35,18 @@ OPEN_TICKET_STATUSES = (
 # and override them; this name stays as the module's constant reference.
 _SLA_FACTOR = wf.SLA_FACTOR
 
+from app.maintenance.messages import MESSAGES as _MESSAGES   # noqa: E402
+_MESSAGES.update({
+    "Job handed over": {"ar": "الشغلانة اتحولت لفني تاني", "tr": "İş devredildi"},
+    "%s was given to %s": {"ar": "%s اتحولت إلى %s", "tr": "%s, %s kişisine verildi"},
+    "Report refused": {"ar": "البلاغ اترفض", "tr": "Bildirim reddedildi"},
+    "%s was refused: %s": {"ar": "البلاغ %s اترفض: %s", "tr": "%s reddedildi: %s"},
+    "Ticket cancelled": {"ar": "البلاغ اتلغى", "tr": "Talep iptal edildi"},
+    "%s was cancelled: %s": {"ar": "البلاغ %s اتلغى: %s", "tr": "%s iptal edildi: %s"},
+    "Ticket reopened": {"ar": "البلاغ اتفتح تاني", "tr": "Talep yeniden açıldı"},
+    "%s was reopened: %s": {"ar": "البلاغ %s اتفتح تاني: %s", "tr": "%s yeniden açıldı: %s"},
+})
+
 
 def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
@@ -408,26 +420,51 @@ def create_ticket(data, user, ip=None, submit=True):
         conn.close()
 
 
+# Assigning from these moves the ticket to 'assigned'; any later OPEN status keeps its
+# status and only changes the technician (a hand-over), so a stale tab or a reassign
+# can never drag a ticket in repair/testing back to 'assigned'.
+ASSIGN_EARLY = ("draft", "submitted", "under_review", "reopened", "assigned")
+ASSIGNABLE = OPEN_TICKET_STATUSES + ("draft",)
+
+
 def review_assign(ticket_id, technician, priority, response_due, resolution_due, user, ip=None):
     if (ticket_id := _as_ticket_id(ticket_id)) is None:
         return False, "bad_ticket_id"
     conn = get_db()
     try:
-        ok, msg = set_ticket_status(conn, ticket_id, "assigned", user, ip, force=True)
+        t = conn.execute("SELECT status, assigned_to, ticket_no FROM mnt_tickets WHERE id=?",
+                         (ticket_id,)).fetchone()
+        if not t:
+            return False, "ticket_not_found"
+        if t["status"] not in ASSIGNABLE:      # closed / resolved / cancelled / rejected
+            return False, "wrong_status"
+        old = (t["assigned_to"] or "").strip()
+        if t["status"] in ASSIGN_EARLY:
+            set_ticket_status(conn, ticket_id, "assigned", user, ip, force=True)
         wo = doc_no("WO", ticket_id)
         conn.execute(
             "UPDATE mnt_tickets SET assigned_to=?, work_order_no=?, priority=COALESCE(?,priority),"
             " response_due=COALESCE(?,response_due), resolution_due=COALESCE(?,resolution_due), "
             "reviewed_at=COALESCE(reviewed_at,?) WHERE id=?",
             (technician, wo, priority or None, response_due or None, resolution_due or None, _now(), ticket_id))
-        audit(conn, user, "ticket_assign", "ticket", ticket_id, None, technician, ip=ip)
+        handover = bool(old) and old != (technician or "").strip()
+        audit(conn, user, "ticket_reassign" if handover else "ticket_assign", "ticket", ticket_id,
+              old if handover else None, technician, ip=ip)
+        link = f"/maintenance/tickets/{ticket_id}"
+        no = t["ticket_no"] or doc_no("MNT", ticket_id)
         notify(conn, "maintenance_technician", "Work order assigned",
-               f"{doc_no('MNT', ticket_id)} assigned to you", "ticket", ticket_id,
-               "info", f"/maintenance/tickets/{ticket_id}")
+               f"{no} assigned to you", "ticket", ticket_id, "info", link)
         _notify_people(conn, _usernames_for(conn, [technician]), "Work order assigned",
-                       "%s assigned to you",
-                       f"/maintenance/tickets/{ticket_id}",
-                       args=(doc_no('MNT', ticket_id),), actor=user)
+                       "%s assigned to you", link, args=(no,), actor=user)
+        if handover:   # the old technician's timer stops here, not at the stale sweep
+            from app.maintenance import machine_screen as ms
+            for un in _usernames_for(conn, [old]):
+                u_row = conn.execute("SELECT id FROM users WHERE username=?", (un,)).fetchone()
+                if u_row:
+                    ms._end_sessions(conn, ms._open_sessions(conn, ticket_id=ticket_id, user_id=u_row["id"]),
+                                     "handover")
+            _notify_people(conn, _usernames_for(conn, [old]), "Job handed over",
+                           "%s was given to %s", link, args=(no, technician), actor=user)
         conn.commit()
         _flush_notes(conn)
         return True, ""
@@ -435,10 +472,35 @@ def review_assign(ticket_id, technician, priority, response_due, resolution_due,
         conn.close()
 
 
+def _claim(conn, ticket_id, statuses):
+    """Lock the ticket row only while it is still in one of `statuses` (a no-op UPDATE):
+    of a double submit or two stale tabs, only the first one gets past this."""
+    return conn.execute(
+        "UPDATE mnt_tickets SET status=status WHERE id=? AND status IN (%s)" % ",".join("?" * len(statuses)),
+        (ticket_id, *statuses)).rowcount == 1
+
+
+def _machine_running_if_free(conn, ticket_id):
+    """Rejected / cancelled report: the machine runs again, unless another ticket on it is
+    still being worked (then that ticket owns the machine's status)."""
+    t = conn.execute("SELECT machine_id FROM mnt_tickets WHERE id=?", (ticket_id,)).fetchone()
+    if not t or not t["machine_id"]:
+        return
+    if conn.execute(
+            "SELECT 1 FROM mnt_tickets WHERE machine_id=? AND id<>? AND is_active=1 AND status IN (%s) LIMIT 1"
+            % ",".join("?" * len(OPEN_TICKET_STATUSES)),
+            (t["machine_id"], ticket_id, *OPEN_TICKET_STATUSES)).fetchone():
+        return
+    conn.execute("UPDATE mnt_machines SET status='running' WHERE id=? AND status IN "
+                 "('stopped','under_maintenance','waiting_spare','under_testing')", (t["machine_id"],))
+
+
 def _release_ticket_reservations(conn, ticket_id):
     """Free any parts reserved by this ticket's still-approved (unissued) requests,
     and mark those requests cancelled -- so cancelling/rejecting a ticket can't
-    strand reserved stock as permanently unavailable."""
+    strand reserved stock as permanently unavailable. Requests still on their way
+    (waiting for approval, sent back, out of stock) are cancelled too, with their
+    open approval rungs: approving one later would reopen the dead ticket."""
     reqs = conn.execute("SELECT id FROM mnt_requests WHERE ticket_id=? AND status='approved'",
                         (ticket_id,)).fetchall()
     for r in reqs:
@@ -446,6 +508,11 @@ def _release_ticket_reservations(conn, ticket_id):
                                 "WHERE request_id=? AND spare_id IS NOT NULL", (r["id"],)).fetchall():
             _reserve(conn, it["spare_id"], -(it["qty_approved"] or 0))
         conn.execute("UPDATE mnt_requests SET status='cancelled' WHERE id=?", (r["id"],))
+    conn.execute("UPDATE mnt_approvals SET status='cancelled' WHERE status='pending' AND request_id IN "
+                 "(SELECT id FROM mnt_requests WHERE ticket_id=? AND status IN "
+                 "('submitted','waiting_approval','returned','out_of_stock'))", (ticket_id,))
+    conn.execute("UPDATE mnt_requests SET status='cancelled' WHERE ticket_id=? AND status IN "
+                 "('submitted','waiting_approval','returned','out_of_stock')", (ticket_id,))
 
 
 def reject_ticket(ticket_id, reason, user, ip=None):
@@ -459,8 +526,60 @@ def reject_ticket(ticket_id, reason, user, ip=None):
         _release_ticket_reservations(conn, ticket_id)
         ok, msg = set_ticket_status(conn, ticket_id, "rejected", user, ip, force=True, comment=reason)
         audit(conn, user, "ticket_reject", "ticket", ticket_id, None, reason, comment=reason, ip=ip)
+        if ok:
+            _machine_running_if_free(conn, ticket_id)
+            _notify_people(conn, _requester_usernames(conn, ticket_id), "Report refused",
+                           "%s was refused: %s", f"/maintenance/tickets/{ticket_id}",
+                           args=(doc_no("MNT", ticket_id), reason), actor=user)
         conn.commit()
+        _flush_notes(conn)
         return ok, msg
+    finally:
+        conn.close()
+
+
+# Cancel = a wrong or duplicate report withdrawn (not a refusal): any still-open status.
+CANCELLABLE = ASSIGNABLE
+
+
+def cancel_ticket(ticket_id, reason, duplicate_of, user, ip=None, allowed=CANCELLABLE):
+    """-> (ok, err). Reason required; duplicate_of = optional ticket no (or id) it repeats.
+    `allowed` narrows the starting statuses (the requester may cancel only while submitted)."""
+    reason = (reason or "").strip()
+    if not reason:
+        return False, "reason_required"
+    if (ticket_id := _as_ticket_id(ticket_id)) is None:
+        return False, "bad_ticket_id"
+    conn = get_db()
+    try:
+        dup_no = None
+        dup = (duplicate_of or "").strip()
+        if dup:
+            row = conn.execute("SELECT id, ticket_no FROM mnt_tickets WHERE UPPER(ticket_no)=?",
+                               (dup.upper(),)).fetchone()
+            if not row and dup.isdigit() and len(dup) <= 9:   # longer overflows the PG int id
+                row = conn.execute("SELECT id, ticket_no FROM mnt_tickets WHERE id=?", (int(dup),)).fetchone()
+            if not row or row["id"] == ticket_id:
+                return False, "dup_not_found"
+            dup_no = row["ticket_no"]
+        if not _claim(conn, ticket_id, allowed):
+            conn.rollback()
+            return False, "wrong_status"
+        if conn.execute("SELECT -COALESCE(SUM(qty),0) n FROM mnt_stock_movements WHERE ticket_id=? "
+                        "AND type IN ('issue','return')", (ticket_id,)).fetchone()["n"] > 0:
+            conn.rollback()   # parts are still with the technician: return them to the store first
+            return False, "parts_out"
+        t = conn.execute("SELECT ticket_no, assigned_to FROM mnt_tickets WHERE id=?", (ticket_id,)).fetchone()
+        _release_ticket_reservations(conn, ticket_id)
+        set_ticket_status(conn, ticket_id, "cancelled", user, ip, force=True, comment=reason)
+        audit(conn, user, "ticket_cancel", "ticket", ticket_id, dup_no, "cancelled", comment=reason, ip=ip)
+        _machine_running_if_free(conn, ticket_id)
+        who = _requester_usernames(conn, ticket_id) + _usernames_for(conn, [t["assigned_to"]])
+        _notify_people(conn, who, "Ticket cancelled", "%s was cancelled: %s",
+                       f"/maintenance/tickets/{ticket_id}", args=(t["ticket_no"], reason), actor=user)
+        conn.commit()
+        _flush_notes(conn)
+        return True, ""
     finally:
         conn.close()
 
@@ -794,6 +913,10 @@ def decide_approval(approval_id, decision, comment, user, ip=None, is_admin=Fals
                 "SELECT 1 FROM mnt_approvals WHERE request_id=? AND status IN ('rejected','returned')",
                 (rid,)).fetchone():
             return False, "request_closed"
+        tk = conn.execute("SELECT t.status FROM mnt_tickets t JOIN mnt_requests r ON r.ticket_id=t.id "
+                          "WHERE r.id=?", (rid,)).fetchone()
+        if tk and tk["status"] in ('cancelled', 'rejected', 'closed'):
+            return False, "request_closed"   # approving would drag the dead ticket back open
         # Idempotency: a decided row can never be decided again. Re-approving an
         # already-approved request used to re-run the reservation loop and
         # inflate reserved_qty (double-click / refresh-repost = broken stock).
@@ -1171,18 +1294,29 @@ def close_ticket(ticket_id, user, ip=None):
         conn.close()
 
 
-def reopen_ticket(ticket_id, user, ip=None):
+def reopen_ticket(ticket_id, user, ip=None, reason=None):
+    """Only a repaired ticket (resolved / closed) comes back; the technician who had it is told."""
     if (ticket_id := _as_ticket_id(ticket_id)) is None:
         return False, "bad_ticket_id"
     conn = get_db()
     try:
-        ok, msg = set_ticket_status(conn, ticket_id, "reopened", user, ip, force=True)
-        if ok and (m := conn.execute("SELECT machine_id FROM mnt_tickets WHERE id=?",
-                                      (ticket_id,)).fetchone())["machine_id"]:
+        if not _claim(conn, ticket_id, ("resolved", "closed")):
+            conn.rollback()
+            return False, "wrong_status"
+        ok, msg = set_ticket_status(conn, ticket_id, "reopened", user, ip)
+        t = conn.execute("SELECT machine_id, ticket_no, assigned_to FROM mnt_tickets WHERE id=?",
+                         (ticket_id,)).fetchone()
+        if ok and t["machine_id"]:
             conn.execute("UPDATE mnt_machines SET status='under_maintenance' WHERE id=?",
-                         (m["machine_id"],))
-        audit(conn, user, "ticket_reopen", "ticket", ticket_id, None, "reopened", ip=ip)
+                         (t["machine_id"],))
+        reason = (reason or "").strip() or None
+        audit(conn, user, "ticket_reopen", "ticket", ticket_id, None, "reopened", comment=reason, ip=ip)
+        if ok:
+            _notify_people(conn, _usernames_for(conn, [t["assigned_to"]]), "Ticket reopened",
+                           "%s was reopened: %s", f"/maintenance/tickets/{ticket_id}",
+                           args=(t["ticket_no"], reason or "-"), actor=user)
         conn.commit()
+        _flush_notes(conn)
         return ok, msg
     finally:
         conn.close()
