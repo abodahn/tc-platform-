@@ -45,8 +45,9 @@ from app.db import get_db, _is_pg
 COMMITTED = ("approved", "po_issued", "in_transit", "partially_received", "received", "closed")
 OPEN = ("approved", "po_issued", "in_transit", "partially_received")
 DELIVERY_OPEN = ("po_issued", "in_transit", "partially_received")
-STATUSES = ("draft", "pending", "approved", "rejected", "po_issued", "in_transit",
-            "partially_received", "received", "closed", "cancelled")
+STATUSES = ("draft", "pending", "budget_review", "deferred", "approved", "rejected",
+            "po_issued", "in_transit", "partially_received", "received", "closed", "cancelled")
+
 UNASSIGNED = "(unassigned)"
 
 

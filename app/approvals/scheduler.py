@@ -60,6 +60,8 @@ def _sweeps():
             # queued / retryable market checks: drained in their own thread + lease,
             # so a slow web search never holds this pass
             ("market_checks", _lazy("market_check", "kick")),
+            ("budget_deferrals", _lazy("services", "release_deferred")),   # monthly budget
+
             # --- HR lane A: effective-dated job changes + contract expiry / reminders ---
             ("hrm_lifecycle", lambda: importlib.import_module("app.hrm.core.services").lifecycle_sweep()),
             # --- lane B: HR daily attendance build (once per Cairo day; absences -> exceptions) ---
