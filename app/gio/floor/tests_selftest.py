@@ -284,6 +284,8 @@ def main():
         conn.execute("UPDATE gio_line_meta SET active=0 WHERE line_id=?", (lx,))
         conn.commit()
         check("overview factory filter", [x["id"] for x in svc.overview(conn, "Factory 9", "admin")["lines"]] == [lz])
+        check("overview total down = hub (every stopped machine, mapped to a line or not)",
+              svc.overview(conn, None, "admin")["totals"]["down"] == len(svc.down_now(conn)[0]))
         check("factories listed", "Factory 9" in ov["factories"])
         # the quality lane's own piece tally wins over the scan fallback (table read guarded)
         conn.executescript("""

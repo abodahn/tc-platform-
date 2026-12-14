@@ -794,7 +794,9 @@ def overview(conn, factory=None, username=None):
     tot_t = sum(x["target"] for x in out if x["source"])   # like the hub: only lines working today
     return {"work_date": board["work_date"], "lines": out, "factories": factories, "factory": factory,
             "totals": {"output": tot_o, "target": tot_t, "pct": _pct(tot_o, tot_t),
-                       "down": sum(x["down"] for x in out),
+                       # all factories: every stopped machine, even one not mapped to a line (= hub);
+                       # one factory: only what can be placed on its lines
+                       "down": sum(x["down"] for x in out) if factory else len(down_now(conn)[0]),
                        "red": sum(1 for x in out if x["status"] == "red"),
                        "alerts": sum(len(x["alerts"]) for x in out)}}
 
