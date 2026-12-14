@@ -21,6 +21,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 
 from app.gio import core
+from app.gio.constants import OUTPUT_RESULTS, PROCESSED_RESULTS
 
 LANGS = ("en", "ar", "tr")
 MAX_Q = 300                 # characters of a question
@@ -144,10 +145,11 @@ def resolve_line(conn, raw):
 
 
 # ================================================================ 1. data
-def running_orders(conn, line_ids, wd):
+def running_orders(conn, line_ids, wd, last_scan=None):
     """core.running_order for many lines in 3 queries, not 3 per line (a far DB
     makes a per-line loop seconds long). Same rule, same order: today's last scan,
-    else the line's last MES hour with an order, else the latest planning allocation."""
+    else the line's last MES hour with an order, else the latest planning allocation.
+    last_scan: {line_id: order_id} of today's last scan when the caller already read it."""
     ids = sorted({i for i in line_ids if i})
     out = {}
     if not ids:
@@ -155,9 +157,11 @@ def running_orders(conn, line_ids, wd):
 
     def ph(xs):
         return ",".join("?" * len(xs))
-    for r in _safe(conn, "SELECT line_id, order_id FROM gio_scans WHERE id IN (SELECT MAX(id) FROM gio_scans "
+    if last_scan is not None:
+        out.update({i: last_scan[i] for i in ids if last_scan.get(i)})
+    for r in ([] if last_scan is not None else _safe(conn, "SELECT line_id, order_id FROM gio_scans WHERE id IN (SELECT MAX(id) FROM gio_scans "
                          "WHERE work_date=? AND order_id IS NOT NULL AND voided=0 AND line_id IN (%s) "
-                         "GROUP BY line_id)" % ph(ids), [wd] + ids):
+                         "GROUP BY line_id)" % ph(ids), [wd] + ids)):
         out[r["line_id"]] = r["order_id"]
     rest = [i for i in ids if not out.get(i)]
     if rest:
@@ -207,49 +211,65 @@ def line_status(conn, line_id=None):
 
 
 def bottlenecks(conn, wd=None):
-    """Per line, the operation the work piles up in front of. Live from today's
-    scans (WIP = previous op done - this op done); a line with no scans falls back
-    to its bulletin's static bottleneck (highest SMV / operators pitch)."""
+    """Per line, the operation /gio/balance/live names (same rule): core.op_wip +
+    core.wip_before = pieces waiting in front of each op; the biggest pile at or over
+    bottleneck_wip_pcs is the bottleneck, else (scans today) the slowest op in the last
+    hour. A line with no scans today falls back to its bulletin's static bottleneck."""
     from app.planning.services import balance_metrics
     wd = wd or core.work_date()
-    thr = core.setting(conn, "bottleneck_wip_pcs")
+    thr = core.setting(conn, "bottleneck_wip_pcs") or 0
     out = []
     ls = core.lines(conn)
-    ro = running_orders(conn, [ln["id"] for ln in ls], wd)
+    since = (datetime.now(timezone.utc) - timedelta(minutes=60)).strftime("%Y-%m-%d %H:%M:%S")
+    good = ",".join("'%s'" % x for x in OUTPUT_RESULTS)
+    agg, last = {}, {}
+    for r in _safe(conn, "SELECT line_id, order_id, op_id, SUM(CASE WHEN result IN (%s) THEN qty ELSE 0 END) AS done, "
+                         "SUM(CASE WHEN result IN (%s) AND ts>=? THEN qty ELSE 0 END) AS hr, "
+                         "SUM(CASE WHEN result IN (%s) THEN 1 ELSE 0 END) AS n, MAX(id) AS last_id FROM gio_scans "
+                         "WHERE work_date=? AND voided=0 AND order_id IS NOT NULL GROUP BY line_id, order_id, op_id"
+                         % (good, good, good), (since, wd)):
+        agg[(r["line_id"], r["order_id"], r["op_id"])] = r
+        if r["last_id"] > last.get(r["line_id"], (0, None))[0]:
+            last[r["line_id"]] = (r["last_id"], r["order_id"])
+    ro = running_orders(conn, [ln["id"] for ln in ls], wd, last_scan={k: v[1] for k, v in last.items()})
     oids = sorted({o for o in ro.values() if o})
-    bull, scans = {}, {}
+    bull = {}
     if oids:     # every bulletin in one read, in core.bulletin's order
         for r in _safe(conn, "SELECT id, order_id, seq, name, smv, operators FROM pln_ops WHERE order_id IN (%s) "
                              "ORDER BY order_id, seq, id" % ",".join("?" * len(oids)), oids):
             bull.setdefault(r["order_id"], []).append(r)
-        for r in _safe(conn, "SELECT line_id, order_id, op_id, SUM(qty) AS q FROM gio_scans WHERE work_date=? "
-                             "AND COALESCE(voided,0)=0 AND COALESCE(result,'good')<>'reject' "
-                             "GROUP BY line_id, order_id, op_id", (wd,)):
-            scans.setdefault((r["line_id"], r["order_id"]), {})[r["op_id"]] = int(_f(r["q"]))
+    cum = core.op_wip(conn, [(lid, o) for lid, o in ro.items() if o], wd)   # one WIP rule (core)
     for ln in ls:
         oid = ro.get(ln["id"])
         ops = bull.get(oid) or []
         if not ops:
             continue
-        done = scans.get((ln["id"], oid)) or {}
-        if done:
-            best = None
-            for k in range(1, len(ops)):
-                wip = max(0, done.get(ops[k - 1]["id"], 0) - done.get(ops[k]["id"], 0))
-                if best is None or wip > best["wip"]:
-                    best = {"op": ops[k]["name"], "seq": ops[k]["seq"], "done": done.get(ops[k]["id"], 0),
-                            "wip": wip}
-            if best and best["wip"] > 0:
-                out.append(dict(best, line_id=ln["id"], line=ln["name"], order_id=oid, basis="scan",
-                                alert=best["wip"] >= (thr or 0)))
-            continue
-        bm = balance_metrics(ops)
-        if bm["bottleneck_op"]:
-            out.append({"line_id": ln["id"], "line": ln["name"], "order_id": oid, "op": bm["bottleneck_op"],
-                        "seq": None, "done": None, "wip": None, "basis": "plan",
-                        "pitch": round(bm["bottleneck_time"], 2), "out_hr": bm["output_per_hour"],
-                        "alert": False})
-    out.sort(key=lambda r: (r["basis"] != "scan", -(r.get("wip") or 0), -(r.get("pitch") or 0)))
+        today = {o["id"]: agg.get((ln["id"], oid, o["id"])) for o in ops}
+        n = sum(int(_f(r["n"])) for r in today.values() if r)
+        wip = core.wip_before(ops, {o["id"]: cum[(ln["id"], oid, o["id"])] for o in ops
+                                    if (ln["id"], oid, o["id"]) in cum})
+
+        def row(o, kind):
+            t = today.get(o["id"])
+            return {"op": o["name"], "seq": o["seq"], "done": int(_f(t["done"])) if t else 0,
+                    "wip": wip.get(o["id"]) or 0, "rate_hr": int(_f(t["hr"])) if t else 0, "kind": kind,
+                    "line_id": ln["id"], "line": ln["name"], "order_id": oid, "basis": "scan"}
+        tail = [o for o in ops[1:] if wip.get(o["id"])]
+        worst = max(tail, key=lambda o: (wip[o["id"]], -(o["seq"] or 0))) if tail else None
+        if worst and wip[worst["id"]] >= thr:
+            out.append(dict(row(worst, "wip"), alert=True))
+        elif n:      # the slowest rate needs today's scans (balance live's rule)
+            rate = {o["id"]: int(_f(today[o["id"]]["hr"])) if today.get(o["id"]) else 0 for o in ops}
+            slow = min([ops[0]] + tail, key=lambda o: (rate[o["id"]], o["seq"] or 0))
+            out.append(dict(row(slow, "rate"), alert=False))
+        else:
+            bm = balance_metrics(ops)
+            if bm["bottleneck_op"]:
+                out.append({"line_id": ln["id"], "line": ln["name"], "order_id": oid, "op": bm["bottleneck_op"],
+                            "seq": None, "done": None, "wip": None, "basis": "plan",
+                            "pitch": round(bm["bottleneck_time"], 2), "out_hr": bm["output_per_hour"],
+                            "alert": False})
+    out.sort(key=lambda r: (not r["alert"], r["basis"] != "scan", -(r.get("wip") or 0), -(r.get("pitch") or 0)))
     return {"work_date": wd, "rows": out, "threshold": thr}
 
 
@@ -386,10 +406,10 @@ def operator_summary(conn, code, wd=None):
     eid = op["employee_id"]
     scans = _safe(conn, "SELECT s.qty, s.result, p.smv, p.name FROM gio_scans s LEFT JOIN pln_ops p ON p.id=s.op_id "
                         "WHERE s.employee_id=? AND s.work_date=? AND COALESCE(s.voided,0)=0", (eid, wd))
-    good = sum(int(_f(s["qty"])) for s in scans if (s["result"] or "good") == "good")
+    good = sum(int(_f(s["qty"])) for s in scans if (s["result"] or "good") in OUTPUT_RESULTS)
     rework = sum(int(_f(s["qty"])) for s in scans if s["result"] == "rework")
     reject = sum(int(_f(s["qty"])) for s in scans if s["result"] == "reject")
-    earned = sum(_f(s["qty"]) * _f(s["smv"]) for s in scans if s["result"] != "reject")
+    earned = sum(_f(s["qty"]) * _f(s["smv"]) for s in scans if (s["result"] or "good") in OUTPUT_RESULTS)
     worked = round(_minutes_worked(conn, eid, wd))
     eff = round(earned / worked * 100, 1) if scans and worked >= 15 else None
     ops = sorted({s["name"] for s in scans if s["name"]})
@@ -405,8 +425,8 @@ def operator_summary(conn, code, wd=None):
         dhu = round(sum(p["defects"] for p in mine) / checked * 100, 2) if checked else None
         qbasis = "pieces"
     else:
-        total = good + rework + reject
-        dhu = round((rework + reject) / total * 100, 2) if total else None
+        total = sum(int(_f(s["qty"])) for s in scans if (s["result"] or "good") in PROCESSED_RESULTS)
+        dhu = round((rework + reject) / total * 100, 2) if total else None     # rework is not another piece
         qbasis = "scans"
     skills = _safe(conn, "SELECT operation, level, efficiency_pct FROM ppl_skills WHERE employee_id=? "
                          "ORDER BY efficiency_pct DESC, level DESC LIMIT 3", (eid,))
@@ -577,8 +597,10 @@ def tool_bottlenecks_now(a, ctx):
             say = ["gio.assist.say.no_bottleneck", {}]
         else:
             b = d["rows"][0]
-            say = (["gio.assist.say.bottleneck", {"line": b["line"], "op": b["op"], "wip": _fi(b["wip"]),
-                                                   "done": _fi(b["done"])}] if b["basis"] == "scan"
+            say = (["gio.assist.say.bottleneck_rate", {"line": b["line"], "op": b["op"], "rate": _fi(b["rate_hr"]),
+                                                        "wip": _fi(b["wip"])}] if b.get("kind") == "rate"
+                   else ["gio.assist.say.bottleneck", {"line": b["line"], "op": b["op"], "wip": _fi(b["wip"]),
+                                                       "done": _fi(b["done"])}] if b["basis"] == "scan"
                    else ["gio.assist.say.bottleneck_plan", {"line": b["line"], "op": b["op"],
                                                             "pitch": "%.2f" % b["pitch"], "out": _fi(b["out_hr"])}])
         return {"cols": [("gio.assist.col.line", "text"), ("gio.assist.col.operation", "text"),
@@ -1103,8 +1125,8 @@ def _ins_op_improve(conn, wd, user):
     if not best:     # no piece-rate records: earned minutes from today's scans vs the days before
         rows = _safe(conn, "SELECT s.employee_id, s.work_date, SUM(s.qty * COALESCE(p.smv,0)) AS e FROM gio_scans s "
                            "LEFT JOIN pln_ops p ON p.id=s.op_id WHERE s.work_date>=? AND s.work_date<=? "
-                           "AND COALESCE(s.voided,0)=0 AND COALESCE(s.result,'good')<>'reject' "
-                           "GROUP BY s.employee_id, s.work_date", ((wd - timedelta(days=7)).isoformat(), wd.isoformat()))
+                           "AND COALESCE(s.voided,0)=0 AND COALESCE(s.result,'good') IN (%s) "
+                           "GROUP BY s.employee_id, s.work_date" % ",".join("'%s'" % x for x in OUTPUT_RESULTS), ((wd - timedelta(days=7)).isoformat(), wd.isoformat()))
         per = {}
         for r in rows:
             per.setdefault(r["employee_id"], {})[str(r["work_date"])[:10]] = _f(r["e"])

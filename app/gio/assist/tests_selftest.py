@@ -205,8 +205,21 @@ def main():
               nb <= 8 and cc.n <= 8, (nb, cc.n))
         b = svc.bottlenecks(conn)
         mine = [r for r in b["rows"] if r["line_id"] == S["line_id"]]
-        check("bottlenecks: live WIP 56 in front of op B (rework went through it)", mine
-              and mine[0]["op"] == "Assist op B" and mine[0]["wip"] == 56 and mine[0]["basis"] == "scan", mine)
+        check("bottlenecks: core WIP rule, 60 in front of op B (100 good at A - 40 good at B; rework not consumed)",
+              mine and mine[0]["op"] == "Assist op B" and mine[0]["wip"] == 60 and mine[0]["basis"] == "scan"
+              and mine[0]["kind"] == "wip" and mine[0]["alert"], mine)
+        from app.gio.balance import services as bal
+        bl = [x for x in bal.live(conn, [S["line_id"]])["lines"] if x["line_id"] == S["line_id"]]
+        check("bottlenecks names the same op + WIP as /gio/balance/live", mine and bl and bl[0]["bottleneck"]
+              and bl[0]["bottleneck"]["name"] == mine[0]["op"] and bl[0]["bottleneck"]["wip"] == mine[0]["wip"],
+              (mine, bl and bl[0]["bottleneck"]))
+        core.set_setting(conn, "bottleneck_wip_pcs", "500", "t")
+        mine2 = [r for r in svc.bottlenecks(conn)["rows"] if r["line_id"] == S["line_id"]]
+        bl2 = [x for x in bal.live(conn, [S["line_id"]])["lines"] if x["line_id"] == S["line_id"]]
+        core.set_setting(conn, "bottleneck_wip_pcs", "60", "t")
+        check("under the threshold: slowest op in the last hour, same as balance live", mine2 and bl2
+              and mine2[0]["kind"] == "rate" and not mine2[0]["alert"] and bl2[0]["bottleneck"]
+              and bl2[0]["bottleneck"]["name"] == mine2[0]["op"], (mine2, bl2 and bl2[0]["bottleneck"]))
         # merged build: the quality lane's demo seeds tally pieces; this check is about the
         # fallback, so empty them in this throwaway DB first
         for _t in ("gio_qc_piece_defects", "gio_qc_pieces"):
@@ -248,7 +261,14 @@ def main():
               any(m["code"] == "AST-97" and m["ticket_no"] == "MNT-T97-4" and m["down_min"] is not None for m in md))
         op = svc.operator_summary(conn, S["badge"].lower())
         check("operator_summary by badge: good/rework/reject/earned", op and op["good"] == 170 and op["rework"] == 4
-              and op["reject"] == 2 and abs(op["earned_min"] - (100 * .5 + 44 * 1.2 + 30 * .6)) < 0.01, op)
+              and op["reject"] == 2 and abs(op["earned_min"] - (100 * .5 + 40 * 1.2 + 30 * .6)) < 0.01, op)
+        check("operator_summary: earned minutes from good scans only (rework is the same piece)",
+              op and abs(op["earned_min"] - 116.0) < 0.01, op and op["earned_min"])
+        check("operator_summary: scan DHU base = good + reject (rework not another piece)",
+              op and op["quality_basis"] == "scans" and op["dhu"] == round(6 / 172 * 100, 2), op and op["dhu"])
+        _src = (REPO / "app/gio/assist/services.py").read_text(encoding="utf-8")
+        check("no assist scan counter treats rework as output (no <>'reject' / != 'reject')",
+              "<>'reject'" not in _src and '!= "reject"' not in _src)
         from app.gio.plan.services import minutes_worked
         check("operator_summary minutes worked = the plan scorecard's shared rule",
               op and abs(op["worked_min"] - minutes_worked(op["work_date"])) <= 1, op and op["worked_min"])
