@@ -9,7 +9,7 @@ import os
 import re
 import sys
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="gio_floor_"))
@@ -28,6 +28,7 @@ config.Config.DB_PATH = TMP / "platform.db"
 from app import create_app  # noqa: E402
 
 OK = []
+JS = (ROOT / "app" / "static" / "js" / "gio-floor.js").read_text(encoding="utf-8")
 
 
 def check(name, cond, detail=""):
@@ -154,10 +155,10 @@ def main():
         check("line_wip by hand: done = good only, op B WIP 30 (rework never done)",
               [w["wip"] for w in wip] == [0, 30] and [w["done"] for w in wip] == [100, 70], wip)
         q = svc.line_quality(conn).get(lz) or {}
-        # one population: 175 processed (105 at A + 70 at B), 15 defects (5 reject + 10 rework)
-        check("quality by hand: DHU 15/175, RFT 160/175 (rework never an extra unit)", q.get("day")
-              and q["day"]["checked"] == 175 and q["day"]["dhu"] == round(15 / 175 * 100, 1)
-              and q["day"]["rft"] == round(160 / 175 * 100, 1) and q["source"] == "scans", q)
+        # per 100 garments: 105 entered (busiest op = A: 100 good + 5 reject), 15 defects (5 reject + 10 rework)
+        check("quality by hand: DHU 15/105 garments, RFT 90/105 (not over 175 op-passes)", q.get("day")
+              and q["day"]["checked"] == 105 and q["day"]["dhu"] == round(15 / 105 * 100, 1)
+              and q["day"]["rft"] == round(90 / 105 * 100, 1) and q["source"] == "scans", q)
         lb = svc.line_board(conn, lz)
         lzb = lb["lines"][0] if lb["lines"] else {}
         check("line board Z: output 70 good at the output op (10 rework not output), order shown",
@@ -175,8 +176,8 @@ def main():
                            "source, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
                            (now, wd, "09:00-10:00", lz, oid, op1, 100, "rework", "manual", "t")).lastrowid
         qd = (svc.line_quality(conn).get(lz) or {}).get("day") or {}
-        check("scan DHU: 100 rework at op A -> 115/175 (was 115 over 70 last-op pieces = 164)",
-              qd.get("checked") == 175 and qd.get("dhu") == round(115 / 175 * 100, 1), qd)
+        check("scan DHU: 100 rework at op A -> 115 per 105 garments (rework adds no garment)",
+              qd.get("checked") == 105 and qd.get("dhu") == round(115 / 105 * 100, 1), qd)
         conn.execute("DELETE FROM gio_scans WHERE id=?", (xid,))
         conn.commit()
         T9 = datetime(2026, 1, 5, 9, 15)
@@ -239,6 +240,48 @@ def main():
         core.set_setting(conn, "dhu_min_checked", 10, "t")
         conn.execute("DELETE FROM gio_scans WHERE line_id=?", (ly,))
         conn.execute("UPDATE gio_line_meta SET active=0 WHERE line_id=?", (ly,))
+        conn.commit()
+        # --- line X: a 5-op order. DHU per 100 GARMENTS, not per op-pass; TV quality shows the judged figure ---
+        lx = conn.execute("INSERT INTO production_lines (name, area, status, operators, target_output) "
+                          "VALUES (?,?,?,?,?)", ("Test Line X", "Sewing", "running", 10, 400)).lastrowid
+        core.save_line_meta(conn, lx, {"garment_type": "jeans", "capture_mode": "scan", "active": "1"}, "t")
+        ox = conn.execute("INSERT INTO ord_orders (order_no, buyer, style_ref, qty, status, created_by, created_at) "
+                          "VALUES (?,?,?,?,?,?,?)", ("TX-ORD-1", "Demo Buyer", "STY-X", 500, "in_production",
+                                                     "test", now)).lastrowid
+        xops = [conn.execute("INSERT INTO pln_ops (order_id, seq, name, smv, operators, created_at) "
+                             "VALUES (?,?,?,?,?,?)", (ox, i, "X%d" % i, 0.5, 1, now)).lastrowid for i in range(1, 6)]
+        cs = svc._qc_slot()
+        other = "06:00-07:00" if cs != "06:00-07:00" else "05:00-06:00"
+        rows = [(0, 55, "good", cs), (1, 55, "good", cs), (1, 10, "rework", cs), (2, 50, "good", cs),
+                (2, 5, "reject", cs), (3, 50, "good", cs), (4, 50, "good", cs), (0, 20, "good", other)]
+        old_wd = (date.fromisoformat(wd) - timedelta(days=400)).isoformat()
+        for i, qty, res, sl in rows + [(1, 999, "good", "OLD")]:
+            conn.execute("INSERT INTO gio_scans (ts, work_date, hour_slot, line_id, order_id, op_id, qty, result, "
+                         "source, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                         (now, old_wd if sl == "OLD" else wd, "09:00-10:00" if sl == "OLD" else sl,
+                          lx, ox, xops[i], qty, res, "manual", "t"))
+        conn.commit()
+        qx = svc.line_quality(conn).get(lx) or {}
+        check("5-op DHU per garment: day 15/75 entered, hour 15/55 (old sum-over-ops gave 15/285)",
+              qx.get("day", {}).get("checked") == 75 and qx["day"]["dhu"] == 20.0
+              and qx.get("hour", {}).get("checked") == 55 and qx["hour"]["dhu"] == round(15 / 55 * 100, 1), qx)
+        bx = svc.quality_board(conn, lx)["lines"][0]
+        check("5-op line: DHU over limit 8 -> alert fires; TV gets the judged hour figure + basis",
+              bx["alert"] and bx["basis"] == "hour" and bx["cur"] == qx["hour"], bx)
+        core.set_setting(conn, "dhu_min_checked", 60, "t")
+        bx = svc.quality_board(conn, lx)["lines"][0]
+        check("hour under min checked: TV figure = the day, basis 'day' (never hour label on day numbers)",
+              bx["basis"] == "day" and bx["cur"] == qx["day"] and bx["alert"], bx)
+        core.set_setting(conn, "dhu_min_checked", 10, "t")
+        check("TV quality card labels by basis", 'l.basis === "hour"' in JS and "l.cur ||" in JS)
+        wx = svc.line_wip(conn, lx, ox)
+        cum = {k[2]: v for k, v in core.op_wip(conn, [(lx, ox)]).items()}
+        ref = core.wip_before(core.bulletin(conn, ox), cum)
+        check("line_wip = core.op_wip + wip_before (window drops the 400-day-old 999)",
+              [w["wip"] for w in wx] == [0, 20, 0, 0, 0] and [w["wip"] for w in wx[1:]] == [ref[o] for o in xops[1:]]
+              and [w["done"] for w in wx] == [75, 55, 50, 50, 50] and wx[2]["reject"] == 5, wx)
+        conn.execute("DELETE FROM gio_scans WHERE line_id=?", (lx,))
+        conn.execute("UPDATE gio_line_meta SET active=0 WHERE line_id=?", (lx,))
         conn.commit()
         check("overview factory filter", [x["id"] for x in svc.overview(conn, "Factory 9", "admin")["lines"]] == [lz])
         check("factories listed", "Factory 9" in ov["factories"])

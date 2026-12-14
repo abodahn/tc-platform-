@@ -528,9 +528,9 @@ def line_board(conn, line_id=None, wd=None):
 def line_quality(conn, wd=None):
     """{line_id: {"hour": {...}, "day": {...}, "source": ...}} — DHU / RFT now and today.
     Quality lane's piece tally first (gio_qc_pieces, read guarded: the lane may not be
-    in this build); else scan results (rework + reject per 100 pieces processed, both
-    counted at every operation: one population; rework is the same piece, not another
-    unit); else MES rejects."""
+    in this build); else scan results (rework + reject at every operation per 100 GARMENTS
+    that entered the line = the busiest op's good + reject per order; rework is the same
+    piece, not another unit); else MES rejects."""
     wd = wd or core.work_date()
     slot = _qc_slot()
     out = {}
@@ -569,24 +569,34 @@ def line_quality(conn, wd=None):
         conn.rollback()     # quality lane not installed
 
     scans = _scan_rows(conn, wd)
-    acc = {}
+    acc, proc = {}, {}
     for s in scans:
-        a = acc.setdefault(s["line_id"], {"u": 0, "d": 0, "uh": 0, "dh": 0})
+        a = acc.setdefault(s["line_id"], {"d": 0, "dh": 0})
         q = int(s["q"] or 0)
         if s["result"] in PROCESSED_RESULTS:
-            a["u"] += q
+            p = proc.setdefault((s["line_id"], s["order_id"], s["op_id"]), [0, 0])
+            p[0] += q
             if s["hour_slot"] == slot:
-                a["uh"] += q
+                p[1] += q
         if s["result"] in ("rework", "reject"):
             a["d"] += q
             if s["hour_slot"] == slot:
                 a["dh"] += q
+    # per 100 GARMENTS: pieces that entered = the busiest op's processed count per (line, order),
+    # not the sum over every op (that is ~N ops x pieces and hides DHU behind the op count)
+    pcs = {}
+    for (lid, oid, _op), (u, uh) in proc.items():
+        m = pcs.setdefault((lid, oid), [0, 0])
+        m[0], m[1] = max(m[0], u), max(m[1], uh)
+    for (lid, _oid), (u, uh) in pcs.items():
+        a = acc.setdefault(lid, {"d": 0, "dh": 0})
+        a["u"], a["uh"] = a.get("u", 0) + u, a.get("uh", 0) + uh
     tallied = set(out)          # the quality lane's own count wins for its lines
     for lid, a in acc.items():
         if lid in tallied:
             continue
-        put(lid, "day", a["u"], a["d"], "scans")
-        put(lid, "hour", a["uh"], a["dh"], "scans")
+        put(lid, "day", a.get("u", 0), a["d"], "scans")
+        put(lid, "hour", a.get("uh", 0), a["dh"], "scans")
     for lid, h in _hour_rows(conn, wd).items():
         if lid in out:
             continue
@@ -608,38 +618,28 @@ def quality_board(conn, line_id=None, wd=None):
             continue
         e = q.get(ln["id"]) or {}
         cur, enough = _current_quality(e, min_n)
+        # cur = the figure the alert judged; basis says which label the TV must show with it
         out.append({"id": ln["id"], "name": ln["name"], "hour": e.get("hour"), "day": e.get("day"),
+                    "cur": cur, "basis": (None if not cur else "hour" if cur is e.get("hour") else "day"),
                     "source": e.get("source"), "alert": bool(enough and cur["dhu"] > lim)})
     return {"limit": lim, "slot": core.hour_slot(), "lines": out}
 
 
-def line_wip(conn, line_id, order_id):
-    """WIP in front of each operation of the running order: [{seq, name, done, reject, wip}],
-    computed here from the scan ledger: in front of op k = good at op k-1 minus processed
-    (good + reject) at op k; in front of op 1 = pieces issued in bundles minus processed at
-    op 1. A reject left the line; a rework is the same piece, still in front of its op."""
+def line_wip(conn, line_id, order_id, wd=None):
+    """WIP in front of each operation of the running order: [{seq, name, done, reject, wip}]
+    by THE WIP rule (core.op_wip + core.wip_before, same as balance live and the assistant):
+    good at op N-1 minus good + reject at op N over wip_window_days. Nothing is in front of
+    op 1 by this rule (0). A rework is the same piece, never done, never processed."""
     ops = core.bulletin(conn, order_id)
     if not ops:
         return []
-    done, rej = {}, {}
-    try:
-        for r in conn.execute("SELECT op_id, result, SUM(qty) AS q FROM gio_scans WHERE line_id=? AND order_id=? "
-                              "AND voided=0 GROUP BY op_id, result", (line_id, order_id)).fetchall():
-            if r["result"] in OUTPUT_RESULTS:
-                done[r["op_id"]] = done.get(r["op_id"], 0) + int(r["q"] or 0)
-            elif r["result"] in PROCESSED_RESULTS:
-                rej[r["op_id"]] = rej.get(r["op_id"], 0) + int(r["q"] or 0)
-        issued = conn.execute("SELECT COALESCE(SUM(qty),0) AS q FROM mes_bundles WHERE line_id=? AND order_id=? "
-                              "AND status <> 'rejected'", (line_id, order_id)).fetchone()["q"] or 0
-    except Exception:
-        conn.rollback()
-        issued = 0
-    out, prev = [], int(issued or 0)
-    for i, op in enumerate(ops):
-        d, x = done.get(op["id"], 0), rej.get(op["id"], 0)
-        wip = max(0, prev - d - x) if (i or prev) else 0
-        out.append({"seq": op["seq"], "name": op["name"], "done": d, "reject": x, "wip": wip})
-        prev = d
+    cum = {k[2]: v for k, v in core.op_wip(conn, [(line_id, order_id)], wd).items()}
+    before = core.wip_before(ops, cum)
+    out = []
+    for op in ops:
+        fwd, used = cum.get(op["id"], (0, 0))
+        out.append({"seq": op["seq"], "name": op["name"], "done": fwd, "reject": max(used - fwd, 0),
+                    "wip": before.get(op["id"]) or 0})
     return out
 
 
@@ -651,7 +651,7 @@ def bottleneck_board(conn, line_id=None, wd=None):
         if line_id and ln["id"] != line_id:
             continue
         oid = core.running_order(conn, ln["id"], wd)
-        ops = line_wip(conn, ln["id"], oid) if oid else []
+        ops = line_wip(conn, ln["id"], oid, wd) if oid else []
         if not ops:
             continue
         worst = max(ops, key=lambda o: o["wip"])

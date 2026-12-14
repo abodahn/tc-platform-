@@ -75,14 +75,14 @@
     if (!ls.length) return empty("no_quality", "No quality checks recorded today.");
     var c = cols(ls.length);
     return '<div class="tv-grid n' + c + '">' + ls.map(function (l) {
-      var cur = l.hour || l.day;
+      var cur = l.cur || l.hour || l.day, hr = l.cur ? l.basis === "hour" : !!l.hour;  // the figure the alert judged
       return '<section class="tv-card ' + (l.alert ? "crit" : "ok") + '"><h2>' + esc(l.name) + " <small>" +
-        esc(l.hour ? t("this_hour", "This hour") : t("today", "Today")) + "</small></h2>" +
+        esc(hr ? t("this_hour", "This hour") : t("today", "Today")) + "</small></h2>" +
         '<div class="tv-big"><span class="v ' + (l.alert ? "t-crit" : "") + '">' + n(cur.dhu) + '</span><span class="of">' +
         esc(t("dhu", "DHU")) + '</span><span class="p ' + (l.alert ? "t-crit" : "t-ok") + '">' + n(cur.rft) + "% " +
         esc(t("rft", "RFT")) + "</span></div>" +
         '<div class="tv-row"><span>' + esc(t("checked", "Checked")) + " <b>" + n(cur.checked) + "</b></span>" +
-        (l.day && l.hour ? "<span>" + esc(t("today", "Today")) + " <b>" + n(l.day.dhu) + "</b></span>" : "") +
+        (l.day && hr ? "<span>" + esc(t("today", "Today")) + " <b>" + n(l.day.dhu) + "</b></span>" : "") +
         "<span>" + esc(t("limit", "Limit")) + " <b>" + n(d.limit) + "</b></span></div></section>";
     }).join("") + "</div>";
   };
