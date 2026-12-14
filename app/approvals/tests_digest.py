@@ -249,7 +249,7 @@ def run():
                                           "hrm_learn_certs", "hrm_perf_lc",   # HR lane E
                                           "hrm_g_sweep",         # HR lane G
                                           "hrm_engage",          # HR lane H
-                                          "hrm_adm_settings_due", "hrm_trv_passports",   # HR lane I
+                                          "hrm_adm_settings_due", "hrm_trv_passports", "gio_sweep",   # HR lane I
                                           "maintenance_alerts",
                                           "integrated_notifications"])   # system alerts -> bell without a browser
 
