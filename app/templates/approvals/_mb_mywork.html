@@ -1,0 +1,22 @@
+{#- /my-work: requests over their department's monthly budget, waiting for this
+    user's decision (the CFO stage). The reader holds that authority, so the
+    figures are theirs to see. -#}
+{% if mb_queue %}
+<div class="panel" id="mbQueue">
+  <div class="panel-head">
+    <h3 data-i18n="mb.mw_title">Budget exceptions waiting for you</h3>
+    <span class="badge-count">{{ mb_queue|length }}</span>
+  </div>
+  <div class="panel-pad">
+    {% for pr in mb_queue %}
+    <a class="row-line" href="{{ url_for('approvals.detail', pr_id=pr.id) }}#mbReview"
+       style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
+      <span style="min-width:0"><b><bdi dir="ltr">{{ pr.pr_no }}</bdi></b> &middot; <bdi>{{ pr.department or '—' }}</bdi>
+        <span class="muted" style="display:block;font-size:12px"><bdi>{{ mb_month(pr._month) }}</bdi> &middot;
+          <bdi dir="ltr" style="font-variant-numeric:tabular-nums">{{ '{:,.0f}'.format(pr._value) }} EGP</bdi></span></span>
+      <span class="badge b-rejected nw"><span data-i18n="mb.over_by">Over by</span> <bdi dir="ltr" style="font-variant-numeric:tabular-nums">{{ '{:,.0f}'.format(pr._over_by) }}</bdi></span>
+    </a>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}

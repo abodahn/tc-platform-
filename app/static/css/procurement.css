@@ -1316,3 +1316,44 @@ table.atr .atr-row.is-warn td.atr-step{color:var(--warn)}
   .content.proc .qt-add-btn,.content.proc .qt-add,.content.proc .qt-edit{display:none !important}
   .content.proc .qt-panel .qt-pane[hidden]{display:block !important}
 }
+
+/* ===== Monthly department budgets (budgets grid, request strip, CFO decision) ===== */
+.content.proc .mb-strip{display:grid;gap:8px}
+.content.proc .mb-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px}
+.content.proc .mb-head b{font-size:var(--fs-sm,13px)}
+.content.proc .mb-bar{height:8px;border-radius:6px;background:var(--line-2);overflow:hidden}
+.content.proc .mb-bar>i{display:block;block-size:100%;background:var(--ok);border-radius:inherit}
+.content.proc .mb-strip[data-state="warn"] .mb-bar>i{background:var(--warn)}
+.content.proc .mb-strip[data-state="crit"] .mb-bar>i{background:var(--crit)}
+.content.proc .mb-figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px 16px;margin:0}
+.content.proc .mb-figs>div{min-width:0}
+.content.proc .mb-figs dt{font-size:var(--fs-xs,11px);color:var(--muted);text-transform:none}
+.content.proc .mb-figs dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.content.proc .mb-figs .mb-over dd{color:var(--crit)}
+.content.proc .mb-pct{font-size:var(--fs-xs,12px);color:var(--muted);font-variant-numeric:tabular-nums}
+.content.proc .mb-mini{margin-top:6px;padding:8px 10px;border:1px solid var(--line-2);border-radius:8px}
+.content.proc .mb-review .mb-act{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.content.proc .mb-review textarea{width:100%;min-height:64px;font-size:16px}
+/* the grid: 12 months scroll inside their own box; the department stays put */
+.content.proc .mb-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line-2);border-radius:8px}
+.content.proc table.mb-grid{border-collapse:separate;border-spacing:0;min-width:100%;font-variant-numeric:tabular-nums}
+.content.proc table.mb-grid th,.content.proc table.mb-grid td{padding:6px 8px;border-bottom:1px solid var(--line-2);text-align:end;white-space:nowrap;vertical-align:top}
+.content.proc table.mb-grid thead th{position:sticky;top:0;background:var(--panel);font-size:var(--fs-xs,12px);color:var(--muted);z-index:1}
+.content.proc table.mb-grid .mb-dept{position:sticky;inset-inline-start:0;background:var(--panel);text-align:start;font-weight:600;z-index:2;min-width:140px;max-width:200px;white-space:normal;box-shadow:inset -1px 0 0 var(--line-2)}
+[dir="rtl"] .content.proc table.mb-grid .mb-dept{box-shadow:inset 1px 0 0 var(--line-2)}
+.content.proc table.mb-grid thead .mb-dept{z-index:3}
+.content.proc table.mb-grid input{width:96px;font-size:16px;text-align:end;font-variant-numeric:tabular-nums;padding:6px 8px;min-height:40px}
+.content.proc table.mb-grid .mb-sp{display:block;font-size:11px;color:var(--muted);font-weight:400}
+.content.proc table.mb-grid .mb-sp.warn{color:var(--warn)}
+.content.proc table.mb-grid .mb-sp.crit{color:var(--crit)}
+.content.proc table.mb-grid .mb-tot{font-weight:700;background:var(--line-2)}
+.content.proc table.mb-grid tfoot td,.content.proc table.mb-grid tfoot th{font-weight:700;border-top:2px solid var(--line-2)}
+.content.proc .mb-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.content.proc .mb-toggle{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 0;border-bottom:1px solid var(--line-2)}
+.content.proc .mb-toggle:last-child{border-bottom:0}
+.content.proc .mb-toggle .mb-why{flex:1 1 260px;font-size:var(--fs-xs,12px);color:var(--muted)}
+.content.proc .mb-toggle form{margin:0}
+@media (max-width:720px){
+  .content.proc .mb-tools .btn,.content.proc .mb-review .mb-act .btn{min-height:44px;flex:1 1 auto;justify-content:center}
+  .content.proc table.mb-grid .mb-dept{min-width:110px;max-width:130px}
+}

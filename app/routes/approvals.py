@@ -372,6 +372,9 @@ def _lv_board(pr, w):
         return key, label, "proc.analytics.stg." + key
     if st == "pending":
         return "pending", "Pending approval", "proc.status.pending"
+    if st in ("budget_review", "deferred"):
+        return st, C.status_label(st), "proc.status." + st
+
     if st in ("draft", "rejected"):
         return "requester", "With requester", "lv.b.requester"
     if st == "cancelled":
@@ -1752,6 +1755,8 @@ def detail(pr_id):
                            quote_matrix=svc.quote_matrix(bundle["items"], bundle.get("quotes", [])),
                            budget=svc.budget_status(pr.get("department")) if money == "full" and C.BUDGET_CONTROL else None,
                            budget_on=C.BUDGET_CONTROL,
+                           # monthly budget (owner 2026-12-14): the strip, and the CFO stage's panel
+                           mb=_mb_view(pr, money, user),
                            can_purchasing=can_purchasing, can_receive=can_receive, is_priced=is_priced,
                            rcv_codes=rcv_codes,
                            # Offering a form the viewer cannot submit is worse
@@ -2493,20 +2498,7 @@ def quote_file(quote_id):
 # --------------------------------------------------------------------------
 # Budgets
 # --------------------------------------------------------------------------
-@bp.route("/budgets", methods=["GET"])
-@login_required
-@permission_required("proc_view")
-def budgets():
-    money_full = svc.money_view(_u()) == "full"
-    rows = svc.list_budgets()
-    if money_full:
-        for b in rows:
-            st = svc.budget_status(b["department"], b["period"])
-            b["spent"] = st["spent"] if st else 0
-            b["remaining"] = st["remaining"] if st else None
-            b["pct"] = st["pct"] if st else 0
-    return render_template("approvals/budgets.html", active="proc_budgets",
-                           budgets=rows, money_full=money_full, can_manage=user_can("proc_admin"))
+# GET /budgets (the monthly grid) lives in app/routes/approvals_mbudget.py.
 
 
 @bp.route("/budgets", methods=["POST"])
@@ -2769,6 +2761,9 @@ def approve(pr_id):
         flash(refusal_text(msg), "error")
     else:
         flash({"advanced": "Approved — routed to the next approver.",
+               "budget_review": "Approved. This request is over the department's monthly "
+                                "budget, so it now waits for Finance (CFO) to approve an "
+                                "exception or defer it to next month.",
                "partial": "Approved & signed. Waiting on the co-approver at this stage.",
                "approved": "Final approval complete. Purchase Order drafted."}.get(msg, "Approved."),
               "success")
@@ -2831,6 +2826,8 @@ def price(pr_id):
     flash("Pricing saved — the request now carries its commercial value and any "
           "value-based approvals have joined the ladder." if ok
           else {"locked": "This request can no longer be priced.",
+                "budget_locked": "This request is waiting for Finance's monthly budget "
+                                 "decision, so its price cannot change now.",
                 "line_locked": _LINE_LOCKED,
                 "fx_required": "Foreign-currency request: enter the EGP exchange rate "
                                "before pricing, so the value approvals route on the true "
@@ -4039,6 +4036,8 @@ from app.routes import approvals_porev as _porev  # noqa: E402,F401  PO lane rou
 from app.routes import approvals_analytics  # noqa: E402,F401  (analytics routes on bp)
 from app.routes import approvals_itemctl  # noqa: E402,F401  Item control rung (settings + access)
 from app.routes import approvals_itemlife  # noqa: E402,F401  item life cycle + form hints
+from app.routes.approvals_mbudget import _mb_view  # noqa: E402  monthly budgets (lane A)
+
 
 
 # Requesters see only their own requests. One guard for every procurement URL

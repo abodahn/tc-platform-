@@ -1398,6 +1398,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible,
 /* On the way: the order has left the supplier but nothing is in the building
    yet, so it reads as in-progress rather than done. */
 .b-in_transit       { background: var(--info-bg); color: var(--info); }
+/* monthly budget: waiting for the CFO stage / moved to next month */
+.b-budget_review    { background: var(--warn-bg); color: var(--warn); }
+.b-deferred         { background: var(--info-bg); color: var(--info); }
+
 .b-rejected         { background: var(--crit-bg); color: var(--crit); }
 .b-draft,
 .b-cancelled,
