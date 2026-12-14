@@ -14062,5 +14062,6 @@
   "gio.assist.ins.m.remaining": "Pieces still to sew",
   "gio.assist.ins.m.days_left": "Days to ship",
   "gio.assist.ins.m.days_needed": "Days needed at this pace",
-  "gio.assist.ins.m.rate": "Good pcs per day"
+  "gio.assist.ins.m.rate": "Good pcs per day",
+  "gio.pack.work.ship_late": "Ship date passed, not fully packed"
 }

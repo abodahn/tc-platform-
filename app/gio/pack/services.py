@@ -1182,7 +1182,9 @@ def my_work(conn, user):
                         "severity": "warning", "badge": "%dh" % int(c["hours"])})
     for r in ready_board(conn):
         if r["risk"] == "crit":
-            out.append({"title": "Ships soon, not fully packed", "title_i18n": "gio.pack.work.ship_soon",
+            late = (r.get("days") or 0) < 0
+            out.append({"title": "Ship date passed, not fully packed" if late else "Ships soon, not fully packed",
+                        "title_i18n": "gio.pack.work.ship_late" if late else "gio.pack.work.ship_soon",
                         "sub": "%s · %s%%" % (r["order_no"], r["pct"]), "url": "/gio/pack/ready",
                         "severity": "critical", "badge": "%dd" % r["days"]})
     return out
@@ -1201,8 +1203,15 @@ def sweep(conn):
                       "/gio/pack/station?carton=%d" % c["id"])
     for r in ready_board(conn):
         if r["risk"] == "crit":
-            core.bell(conn, "gio:pack:ship_risk:%d:%s" % (r["id"], wd), "critical",
-                      "Ships soon, not fully packed",
-                      "%s ships %s (%d day(s)) and is %.0f%% packed." % (r["order_no"], r.get("ship_date") or "", r["days"],
-                                                                         r["pct"]),
-                      "/gio/pack/ready")
+            if (r.get("days") or 0) < 0:
+                core.bell(conn, "gio:pack:ship_risk:%d:%s" % (r["id"], wd), "critical",
+                          "Ship date passed, not fully packed",
+                          "%s was due %s (%d day(s) ago) and is %.0f%% packed." % (
+                              r["order_no"], r.get("ship_date") or "", -r["days"], r["pct"]),
+                          "/gio/pack/ready")
+            else:
+                core.bell(conn, "gio:pack:ship_risk:%d:%s" % (r["id"], wd), "critical",
+                          "Ships soon, not fully packed",
+                          "%s ships %s (%d day(s)) and is %.0f%% packed." % (
+                              r["order_no"], r.get("ship_date") or "", r["days"], r["pct"]),
+                          "/gio/pack/ready")

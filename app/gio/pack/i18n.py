@@ -355,6 +355,8 @@ I18N = {
                                   "Gönderildi, ancak sevkiyat bazı kolileri reddetti — burada kapalı kaldılar; ağırlıklarını kontrol edip tekrar gönderin."),
     # --- my work ---
     "gio.pack.work.open": ("Carton open too long", "كرتونة مفتوحة من مدة طويلة", "Koli uzun süredir açık"),
+    "gio.pack.work.ship_late": ("Ship date passed, not fully packed", "معاد الشحن فات ولسه متعبّاش كله",
+                                "Sevk tarihi geçti, paketleme bitmedi"),
     "gio.pack.work.ship_soon": ("Ships soon, not fully packed", "هيتشحن قريب ولسه متعبّاش كله",
                                 "Yakında sevk, tamamı paketlenmedi"),
 }

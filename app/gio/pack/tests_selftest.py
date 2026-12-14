@@ -375,6 +375,17 @@ def services_tests(app):
     check("search short query -> []", pack.search(conn, "ct", u) == [])
     w = pack.my_work(conn, u)
     check("my_work: ship-soon order", any(i["title_i18n"] == "gio.pack.work.ship_soon" for i in w), w)
+    # an order whose ship date has passed is "late", never "ships soon" with negative days
+    _sd = conn.execute("SELECT ship_date FROM ord_orders WHERE id=?", (oid,)).fetchone()["ship_date"]
+    conn.execute("UPDATE ord_orders SET ship_date='2020-01-01' WHERE id=?", (oid,))
+    conn.commit()
+    wl = [i for i in pack.my_work(conn, u) if (i.get("sub") or "").startswith("TST 900/1")]
+    check("my_work: past ship date -> ship_late, not ship_soon",
+          any(i["title_i18n"] == "gio.pack.work.ship_late" for i in wl)
+          and not any(i["title_i18n"] == "gio.pack.work.ship_soon" for i in wl),
+          (wl, [(r["order_no"], r["days"], r["pct"], r["risk"]) for r in svc.ready_board(conn)]))
+    conn.execute("UPDATE ord_orders SET ship_date=? WHERE id=?", (_sd, oid))
+    conn.commit()
     conn.execute("UPDATE gio_pack_cartons SET opened_at='2020-01-01 00:00:00' WHERE id=?", (c32,))
     conn.execute("UPDATE gio_pack_cartons SET status='packing' WHERE id=?", (c32,))
     conn.commit()

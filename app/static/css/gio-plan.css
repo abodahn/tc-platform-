@@ -3,7 +3,8 @@
 
 .gp-filter { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; margin-bottom: var(--sp-4); }
 .gp-filter input, .gp-filter select { min-height: 48px; }
-.gp-filter label { display: inline-flex; gap: 6px; align-items: center; font-size: var(--fs-sm); color: var(--muted); }
+.gp-filter label { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: var(--fs-sm); color: var(--muted);
+  max-width: 100%; min-width: 0; }
 .gp-filter .btn { min-height: 48px; }
 .gp-seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-md);
   max-width: 100%; overflow-x: auto; background: var(--panel); }  /* 375px / long Arabic labels scroll, never clip */

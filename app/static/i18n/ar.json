@@ -14062,5 +14062,6 @@
   "gio.assist.ins.m.remaining": "قطع لسه هتتخيط",
   "gio.assist.ins.m.days_left": "أيام للشحن",
   "gio.assist.ins.m.days_needed": "أيام محتاجها بالمعدل ده",
-  "gio.assist.ins.m.rate": "قطع سليمة في اليوم"
+  "gio.assist.ins.m.rate": "قطع سليمة في اليوم",
+  "gio.pack.work.ship_late": "معاد الشحن فات ولسه متعبّاش كله"
 }

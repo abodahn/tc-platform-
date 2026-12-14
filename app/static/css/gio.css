@@ -4,6 +4,11 @@
    - colour carries state only (ok / warn / crit / info), T&C red = primary action;
    - everything logical-property based so Arabic (RTL) mirrors for free. */
 
+/* Tables wrapped in .tbl-scroll by the template are skipped by app.js initTables
+   (it only turns on scrolling for wrappers it adds itself), so the box must scroll
+   on its own or a wide table pushes the whole phone page sideways. */
+.content .tbl-scroll:not(.tbl-hint) { overflow-x: auto; overscroll-behavior-x: contain; }
+
 /* app.css .btn / .flex set display and so beat the UA [hidden] rule */
 .content [hidden] { display: none !important; }
 
