@@ -80,10 +80,11 @@ def floor_machines():
     try:
         k = svc.machine_kpis(conn, days if days in svc.WINDOWS else 30, group if group in svc.GROUPS else "line")
         down, _ = svc.down_now(conn)
+        old, _ = svc.down_now(conn, old=True)
         ls = core.lines(conn)
     finally:
         conn.close()
-    return render_template("gio/floor/machines.html", active="gio", k=k, down=down, lines=ls,
+    return render_template("gio/floor/machines.html", active="gio", k=k, down=down, old=old, lines=ls,
                            windows=svc.WINDOWS, groups=svc.GROUPS)
 
 

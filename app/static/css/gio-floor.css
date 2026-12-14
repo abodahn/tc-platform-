@@ -71,3 +71,5 @@
 @media (pointer: coarse) {
   .gfl-line .btn, .gfl-mrow .btn, .tbl td .btn, .gfl-seg a { min-height: 48px; display: inline-flex; align-items: center; }
 }
+/* stop tickets left open past stale_down_days: listed, but quieter than a live stop */
+.gfl-old td { color: var(--muted); }

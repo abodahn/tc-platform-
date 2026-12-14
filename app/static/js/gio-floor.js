@@ -88,7 +88,9 @@
   };
   R.machines = function (d) {
     var head = '<div class="tv-counts"><div class="' + (d.count ? "crit" : "ok") + '"><div class="v">' + n(d.count) +
-      '</div><div class="l">' + esc(t("down", "Machines down")) + "</div></div>" +
+      '</div><div class="l">' + esc(t("down", "Machines down")) +
+      (d.old ? "<br><small>+" + n(d.old) + " " + esc(t("old_open", "old open tickets")) + " (" + n(d.old_days) + "+ " +
+        esc(t("days", "days")) + ")</small>" : "") + "</div></div>" +
       '<div class="' + (d.waiting ? "crit" : "ok") + '"><div class="v">' + n(d.waiting) + '</div><div class="l">' +
       esc(t("st_waiting", "Waiting for technician")) + "</div></div>" +
       '<div class="' + (d.over_sla ? "crit" : "ok") + '"><div class="v">' + n(d.over_sla) + '</div><div class="l">' +

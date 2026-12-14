@@ -205,4 +205,12 @@ I18N = {
                                "يا إما اتلغى يا إما مكتوب غلط. اطلب الرابط الحالي من أدمن Garments IO.",
                                "İptal edilmiş ya da yanlış yazılmış. Güncel bağlantıyı Garments IO yöneticisinden isteyin."),
     "gio.floor.tv.sign_in": ("Sign in", "تسجيل الدخول", "Giriş yap"),
+    # --- stop tickets left open past stale_down_days ---
+    "gio.set.stale_down_days": ("Stop ticket counts as old after (days)", "تذكرة التوقف تعتبر قديمة بعد (يوم)",
+                                "Duruş kaydı şu süreden sonra eski sayılır (gün)"),
+    "gio.floor.old_open": ("old open tickets", "تذاكر قديمة لسه مفتوحة", "eski açık kayıt"),
+    "gio.floor.open_for": ("Open", "مفتوحة من", "Açık"),
+    "gio.floor.check_ticket": ("check the ticket", "راجع التذكرة", "kaydı kontrol edin"),
+    "gio.floor.tv.old_open": ("old open tickets", "تذاكر قديمة لسه مفتوحة", "eski açık kayıt"),
+    "gio.floor.tv.days": ("days", "يوم", "gün"),
 }

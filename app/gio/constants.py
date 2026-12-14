@@ -81,6 +81,7 @@ DEFAULTS = {
     "labour_cost_per_min": 0.0,     # EGP per paid operator minute (0 = not set -> CPM hidden)
     "overhead_cost_per_min": 0.0,   # EGP per paid operator minute, factory overhead
     "response_sla_min": 15,         # maintenance: report -> technician starts
+    "stale_down_days": 7,           # stop ticket open longer than this = forgotten, not counted as down (0 = off)
     "tv_rotate_sec": 20,            # TV: seconds per screen
     "tv_public": 0,                 # TV token links work without login (owner switch, off)
 }
