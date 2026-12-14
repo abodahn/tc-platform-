@@ -95,7 +95,10 @@ def parse_grid(text):
         line = raw.strip()
         if not line:
             continue
-        parts = [p.strip() for p in re.split(r"\t|;|,", line)]
+        # an Excel paste is tab-separated, and its numbers may carry a thousands comma
+        # ("1,200"): only split on ; or , when there is no tab
+        sep = r"\t" if "\t" in line else r";|,"
+        parts = [p.strip() for p in re.split(sep, line)]
         if len(parts) == 1:
             parts = line.split()
         parts = [p for p in parts if p != ""]
@@ -103,7 +106,9 @@ def parse_grid(text):
             bad.append(n)
             continue
         size = core.clean(parts[0], 20)
-        qty = core.as_int(parts[1].replace(" ", ""), 0, core.MAX_QTY)
+        q = parts[1].replace(" ", "").replace(",", "") if sep == r"\t" else parts[1].replace(" ", "")
+        # whole pieces only: "1.200" or "12.7" is refused, never truncated to 1 / 12
+        qty = core.as_int(q, 0, core.MAX_QTY) if re.match(r"^\d+(\.0+)?$", q) else None
         if qty is None:
             if not rows and not bad and not re.search(r"\d", parts[1]):
                 continue                               # a header row ("Size  Qty")
@@ -452,8 +457,11 @@ def carton(conn, carton_id):
     c["pcs_packed"] = sum(i["qty_packed"] for i in items)
     c["pcs_planned"] = sum(i["qty_planned"] for i in items)
     c["complete"] = c["pcs_planned"] > 0 and c["pcs_packed"] >= c["pcs_planned"]
-    c["of"] = conn.execute("SELECT COUNT(*) AS n FROM gio_pack_cartons WHERE order_id=? AND status<>'void'",
-                           (c["order_id"],)).fetchone()["n"]
+    # "n of N": numbers are never reused after a void, so N is the highest live number
+    # (a count would print "15 / 10" once a plan was voided and redone)
+    c["of"] = conn.execute("SELECT COALESCE(MAX(carton_no),0) AS n FROM gio_pack_cartons WHERE order_id=? "
+                           "AND status<>'void'", (c["order_id"],)).fetchone()["n"]
+    _shown_status(conn, [c])
     c["ratio"] = " ".join("%s:%d" % (i["size"], i["qty_planned"]) for i in items)
     return c
 
@@ -497,7 +505,21 @@ def order_cartons(conn, order_id, status=None):
             r["items"] = its
             r["pcs_packed"] = sum(i["qty_packed"] for i in its)
             r["ratio"] = " ".join("%s:%d" % (i["size"], i["qty_planned"]) for i in its)
+        _shown_status(conn, rows)
     return rows
+
+
+def _shown_status(conn, cartons):
+    """A closed carton whose shipment has left reads 'shipped' at once. Pages are GETs
+    and never write; sweep() / send_to_shipping persist the status (sync_shipped)."""
+    sids = sorted({c["shipment_id"] for c in cartons if c.get("status") == "closed" and c.get("shipment_id")})
+    if not sids:
+        return
+    gone = {r["id"] for r in _q(conn, "SELECT id FROM shp_shipments WHERE id IN (%s) AND status IN ('dispatched',"
+                                      "'delivered')" % ",".join("?" * len(sids)), sids)}
+    for c in cartons:
+        if c.get("status") == "closed" and c.get("shipment_id") in gone:
+            c["status"] = "shipped"
 
 
 def _resolve_size(conn, c, code):
@@ -657,19 +679,28 @@ def packing_list(conn, order_id):
         else:
             g = {"sig": sig, "first": c["carton_no"], "last": c["carton_no"], "cartons": 1,
                  "color": c["color"], "per": packed, "pcs_per": sum(packed.values()), "ids": [c["id"]],
-                 "net": 0.0, "gross": 0.0, "cbm": 0.0, "shipment_id": c.get("shipment_id"),
+                 "net": 0.0, "gross": 0.0, "n_net": 0, "n_gross": 0, "cbm": 0.0,
+                 "shipment_id": c.get("shipment_id"),
                  "dims": (c.get("length_cm"), c.get("width_cm"), c.get("height_cm")),
                  "mode": c.get("pack_mode"), "short": False}
             groups.append(g)
-        g["net"] += core.as_float(c.get("net_kg"), 0, MAX_KG, 0) or 0
-        g["gross"] += core.as_float(c.get("gross_kg"), 0, MAX_KG, 0) or 0
+        for k, col in (("net", "net_kg"), ("gross", "gross_kg")):
+            v = core.as_float(c.get(col), 0, MAX_KG)
+            if v:
+                g[k] += v
+                g["n_" + k] += 1
         g["cbm"] += _cbm(c)
         g["short"] = g["short"] or bool(c.get("short_reason"))
     for g in groups:
         g["range"] = str(g["first"]) if g["first"] == g["last"] else "%d-%d" % (g["first"], g["last"])
         g["pcs"] = g["pcs_per"] * g["cartons"]
         g["by_size"] = {s: g["per"].get(s, 0) * g["cartons"] for s in sizes}
-        g["net"], g["gross"], g["cbm"] = round(g["net"], 2), round(g["gross"], 2), round(g["cbm"], 3)
+        # weights are per carton on a packing list: the mean of the WEIGHED cartons of the
+        # range (an unweighed carton is not 0 kg), times the cartons for the range total
+        for k in ("net", "gross"):
+            g[k + "_per"] = round(g[k] / g["n_" + k], 3) if g["n_" + k] else 0.0
+            g[k] = round(g[k + "_per"] * g["cartons"], 2)
+        g["cbm"] = round(g["cbm"], 3)
         del g["sig"]
     tot = {"cartons": sum(g["cartons"] for g in groups), "pcs": sum(g["pcs"] for g in groups),
            "net": round(sum(g["net"] for g in groups), 2), "gross": round(sum(g["gross"] for g in groups), 2),
@@ -682,6 +713,11 @@ def packing_list(conn, order_id):
             "unsent": unsent, "open": live - len(cartons)}
 
 
+def _xl(v):
+    """Typed text (colour, size, order no) must never become a spreadsheet formula."""
+    return "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@") else v
+
+
 def packing_list_xlsx(pl):
     """openpyxl workbook bytes of a packing list."""
     from openpyxl import Workbook
@@ -690,21 +726,24 @@ def packing_list_xlsx(pl):
     ws = wb.active
     ws.title = "Packing list"
     o = pl["order"]
-    ws.append(["Packing list", o.get("order_no") or ""])
-    ws.append(["Buyer PO", o.get("po_no") or "", "Style", o.get("style_ref") or o.get("style_name") or ""])
-    ws.append(["Ship date", o.get("ship_date") or ""])
+
+    def row(vals):
+        ws.append([_xl(v) for v in vals])
+    row(["Packing list", o.get("order_no") or ""])
+    row(["Buyer PO", o.get("po_no") or "", "Style", o.get("style_ref") or o.get("style_name") or ""])
+    row(["Ship date", o.get("ship_date") or ""])
     ws.append([])
     head = ["Cartons", "Colour"] + list(pl["sizes"]) + ["Pcs / carton", "No. of cartons", "Total pcs",
                                                         "N.W. (kg)", "G.W. (kg)", "CBM"]
-    ws.append(head)
+    row(head)
     for c in ws[ws.max_row]:
         c.font = Font(bold=True)
     for g in pl["groups"]:
-        ws.append([g["range"], g["color"]] + [g["per"].get(s, 0) for s in pl["sizes"]] +
-                  [g["pcs_per"], g["cartons"], g["pcs"], g["net"], g["gross"], g["cbm"]])
+        row([g["range"], g["color"]] + [g["per"].get(s, 0) for s in pl["sizes"]] +
+            [g["pcs_per"], g["cartons"], g["pcs"], g["net"], g["gross"], g["cbm"]])
     t = pl["total"]
-    ws.append(["Total", ""] + [t["by_size"][s] for s in pl["sizes"]] +
-              ["", t["cartons"], t["pcs"], t["net"], t["gross"], t["cbm"]])
+    row(["Total", ""] + [t["by_size"][s] for s in pl["sizes"]] +
+        ["", t["cartons"], t["pcs"], t["net"], t["gross"], t["cbm"]])
     for c in ws[ws.max_row]:
         c.font = Font(bold=True)
     buf = io.BytesIO()
@@ -754,25 +793,27 @@ def send_to_shipping(conn, order_id, shipment_id, user):
         if not sid:
             sid = shp.create_shipment({"order_id": o["id"], "status": "packed",
                                        "notes": "Garments IO packing list"}, user)
-        style = o.get("style_ref") or o.get("style_name") or o.get("order_no") or "-"
+        style = _style(o)
         pl = packing_list(conn, o["id"])
         ids = {c["id"] for c in claimed}
-        lines, sent = 0, []
+        lines, sent, skipped = 0, [], 0
         for g in pl["groups"]:
             gids = [i for i in g["ids"] if i in ids]
             if not gids or len(gids) != len(g["ids"]):
                 continue                       # a range never mixes sent and unsent cartons
             sizes = [s for s in pl["sizes"] if g["per"].get(s)]
-            n = g["cartons"]
+            net, gross = g["net_per"], g["gross_per"]
+            if net and gross and gross < net:  # weighed on different cartons: say nothing, not a lie
+                net = gross = 0
             ok, why = shp.add_carton(sid, {
                 "carton_no": g["range"], "style": style, "colour": g["color"] or "",
                 "size": sizes[0] if len(sizes) == 1 else " ".join("%s:%d" % (s, g["per"][s]) for s in sizes),
-                "qty_per_carton": g["pcs_per"], "cartons": n,
-                "net_weight": round(g["net"] / n, 3) if g["net"] else "",
-                "gross_weight": round(g["gross"] / n, 3) if g["gross"] else "",
+                "qty_per_carton": g["pcs_per"], "cartons": g["cartons"],
+                "net_weight": net or "", "gross_weight": gross or "",
                 "length_cm": g["dims"][0] or "", "width_cm": g["dims"][1] or "",
                 "height_cm": g["dims"][2] or ""}, user)
             if not ok:
+                skipped += len(gids)
                 continue
             lines += 1
             for cid in gids:
@@ -787,7 +828,12 @@ def send_to_shipping(conn, order_id, shipment_id, user):
     if not sent:
         return False, "gio.pack.err.ship_refused", {"shipment_id": sid}
     return True, "gio.pack.msg.sent", {"shipment_id": sid, "cartons": len(sent), "lines": lines,
-                                       "fg_failed": fg_failed}
+                                       "fg_failed": fg_failed, "skipped": skipped}
+
+
+def _style(o):
+    """The finished-goods style key; pack and ship movements must use the same one."""
+    return o.get("style_ref") or o.get("style_name") or o.get("order_no") or "-"
 
 
 def post_fg(conn, o, carton_ids, user):
@@ -796,7 +842,7 @@ def post_fg(conn, o, carton_ids, user):
         from app.warehouse import services as wh
     except Exception:
         return 0
-    style = o.get("style_ref") or o.get("style_name") or o.get("order_no") or "-"
+    style = _style(o)
     failed = 0
     for cid in carton_ids:
         claim = conn.execute("UPDATE gio_pack_cartons SET fg_posted=2 WHERE id=? AND COALESCE(fg_posted,0)=0",
@@ -816,6 +862,47 @@ def post_fg(conn, o, carton_ids, user):
                 ok = False
             good = good and ok
         conn.execute("UPDATE gio_pack_cartons SET fg_posted=? WHERE id=?", (1 if good else 3, cid))
+        conn.commit()
+        failed += 0 if good else 1
+    return failed
+
+
+def post_fg_shipped(conn, limit=200):
+    """Ship assorted cartons out of finished goods once their shipment has left.
+    Shipping posts the 'ship' movement from its own packing-list line, but an assorted
+    line's size reads "30:2 32:4", which matches no wh_fg row (we booked the pieces per
+    real size), so shipping's own post is refused and on-hand would never go down.
+    Solid cartons are left to shipping. Once per carton (fg_shipped); COMMITS."""
+    try:
+        from app.warehouse import services as wh
+    except Exception:
+        return 0
+    rows = _q(conn, "SELECT c.id FROM gio_pack_cartons c WHERE c.status='shipped' AND c.fg_posted=1 "
+                    "AND COALESCE(c.fg_shipped,0)=0 AND (SELECT COUNT(*) FROM gio_pack_carton_items i "
+                    "WHERE i.carton_id=c.id AND i.qty_packed>0)>1 ORDER BY c.id LIMIT ?", (limit,))
+    conn.commit()
+    failed, orders = 0, {}
+    for r in rows:
+        claim = conn.execute("UPDATE gio_pack_cartons SET fg_shipped=2 WHERE id=? AND COALESCE(fg_shipped,0)=0",
+                             (r["id"],))
+        conn.commit()
+        if (claim.rowcount or 0) < 1:
+            continue
+        c = carton(conn, r["id"])
+        if c["order_id"] not in orders:
+            orders[c["order_id"]] = _order(conn, c["order_id"]) or {}
+        good = True
+        for it in c["items"]:
+            if it["qty_packed"] <= 0:
+                continue
+            try:
+                ok, _ = wh.fg_move(c["order_id"], _style(orders[c["order_id"]]), c.get("color") or "", it["size"],
+                                   it["qty_packed"], "ship", {"username": "gio-pack"},
+                                   notes="Carton %s shipped (assorted)" % c["barcode"])
+            except Exception:
+                ok = False
+            good = good and ok
+        conn.execute("UPDATE gio_pack_cartons SET fg_shipped=? WHERE id=?", (1 if good else 3, r["id"]))
         conn.commit()
         failed += 0 if good else 1
     return failed
@@ -958,7 +1045,7 @@ def trace(conn, code):
             bundles = [b for b in bundles if _k(b.get("size")) in sizes and (not col or _k(b.get("color")) == col)]
     bundles = bundles[:200]
     bids = [b["id"] for b in bundles]
-    lay_ids = sorted({b.get("lay_id") for b in bundles if b.get("lay_id")})
+    lay_ids = sorted({b.get("lay_id") for b in bundles if b.get("lay_id")}) if hit["kind"] != "order" else []
     if lay_ids:
         lays = _q(conn, "SELECT * FROM cut_lays WHERE id IN (%s) ORDER BY id" % ",".join("?" * len(lay_ids)), lay_ids)
     else:
@@ -973,19 +1060,39 @@ def trace(conn, code):
                          "WHERE r.lay_id IN (%s) ORDER BY r.id" % marks, lids) or \
             _q(conn, "SELECT r.*, l.lay_no FROM cut_lay_rolls r LEFT JOIN cut_lays l ON l.id=r.lay_id "
                      "WHERE r.lay_id IN (%s) ORDER BY r.id" % marks, lids)
-    ops = []
-    if bids:
+    # scans: the whole order for an order trace, else the traced bundles
+    if hit["kind"] == "order":
+        scan_where, scan_args = "s.order_id=?", [oid]
+    elif bids:
+        scan_where, scan_args = "s.bundle_id IN (%s)" % ",".join("?" * len(bids)), list(bids)
+    else:
+        scan_where, scan_args = None, []
+    ops, op_summary = [], []
+    if scan_where:
         ops = _q(conn, "SELECT s.ts, s.qty, s.result, s.station, s.bundle_id, p.seq, p.name AS op_name, "
                        "e.employee_code, e.employee_name, b.bundle_no FROM gio_scans s "
                        "LEFT JOIN pln_ops p ON p.id=s.op_id LEFT JOIN prob_employees e ON e.id=s.employee_id "
-                       "LEFT JOIN mes_bundles b ON b.id=s.bundle_id WHERE s.voided=0 AND s.bundle_id IN (%s) "
-                       "ORDER BY s.ts, s.id LIMIT 400" % ",".join("?" * len(bids)), bids)
+                       "LEFT JOIN mes_bundles b ON b.id=s.bundle_id WHERE s.voided=0 AND " + scan_where +
+                       " ORDER BY s.ts, s.id LIMIT 400", scan_args)
+        # per operation totals are summed in SQL: the 400 detail rows above are a window, not the total
+        op_summary = _q(conn, "SELECT s.op_id, p.seq, p.name AS op_name, SUM(s.qty) AS qty, MIN(s.ts) AS first_ts, "
+                              "MAX(s.ts) AS last_ts FROM gio_scans s LEFT JOIN pln_ops p ON p.id=s.op_id "
+                              "WHERE s.voided=0 AND " + scan_where + " GROUP BY s.op_id, p.seq, p.name", scan_args)
+        who = {}
+        for r in _q(conn, "SELECT DISTINCT s.op_id, e.employee_code, e.employee_name FROM gio_scans s "
+                          "LEFT JOIN prob_employees e ON e.id=s.employee_id WHERE s.voided=0 AND " + scan_where +
+                          " LIMIT 3000", scan_args):
+            who.setdefault(r["op_id"], set()).add(r["employee_name"] or r["employee_code"] or "—")
+        op_summary = sorted(({"seq": r["seq"], "name": r["op_name"] or "—", "qty": int(r["qty"] or 0),
+                              "operators": sorted(who.get(r["op_id"], ())), "first": r["first_ts"],
+                              "last": r["last_ts"]} for r in op_summary),
+                            key=lambda g: (g["seq"] or 0, g["name"]))
     moves = _q(conn, "SELECT m.*, b.bundle_no FROM mes_bundle_moves m JOIN mes_bundles b ON b.id=m.bundle_id "
                      "WHERE m.bundle_id IN (%s) ORDER BY m.moved_at, m.id LIMIT 300"
                % ",".join("?" * len(bids)), bids) if bids else []
     qc = _q(conn, "SELECT id, ref, stage, verdict, units_inspected, defective_units, inspection_date, inspector "
                   "FROM qc_inspections WHERE order_id=? ORDER BY inspection_date, id", (oid,))
-    qc_pieces = _gio_quality(conn, oid, bids)
+    qc_pieces = _gio_quality(conn, oid, bids if hit["kind"] != "order" else None)
     wash = _q(conn, "SELECT batch_no, machine, started_at, ended_at, shade, status, deviation FROM wsh_batches "
                     "WHERE order_id=? ORDER BY started_at, id", (oid,))
     if hit["carton"]:
@@ -1002,45 +1109,37 @@ def trace(conn, code):
         events = _q(conn, "SELECT size, delta, code, created_by, created_at FROM gio_pack_events "
                           "WHERE carton_id=? ORDER BY id DESC LIMIT 200", (hit["carton"]["id"],))
     sids = sorted({c.get("shipment_id") for c in cartons if c.get("shipment_id")})
-    ships = _q(conn, "SELECT id, shipment_no, status, etd, eta, mode, destination, container_no FROM shp_shipments "
-                     "WHERE id IN (%s) OR order_id=? ORDER BY id" % (",".join("?" * len(sids)) or "NULL"),
-               sids + [oid])
+    ship_sql = "SELECT id, shipment_no, status, etd, eta, mode, destination, container_no FROM shp_shipments WHERE "
+    if hit["carton"]:      # a carton is on one shipment (or none yet), not on every shipment of its order
+        ships = _q(conn, ship_sql + "id=?", sids) if sids else []
+    else:
+        ships = _q(conn, ship_sql + "id IN (%s) OR order_id=? ORDER BY id" % (",".join("?" * len(sids)) or "NULL"),
+                   sids + [oid])
     passport = None
     p = _q(conn, "SELECT id FROM trc_passports WHERE order_id=?", (oid,))
     lots = _q(conn, "SELECT l.lot_ref, l.material, l.country_of_origin FROM trc_order_lots x "
                     "JOIN trc_lots l ON l.id=x.lot_id WHERE x.order_id=? ORDER BY l.id", (oid,))
     if p or lots:
         passport = {"order_id": oid, "lots": lots}
-    op_summary = {}
-    for s in ops:
-        g = op_summary.setdefault((s.get("seq") or 0, s.get("op_name") or "—"),
-                                  {"seq": s.get("seq"), "name": s.get("op_name") or "—", "qty": 0,
-                                   "operators": set(), "first": s["ts"], "last": s["ts"]})
-        g["qty"] += int(s.get("qty") or 0)
-        g["operators"].add(s.get("employee_name") or s.get("employee_code") or "—")
-        g["last"] = s["ts"]
-    op_summary = [dict(v, operators=sorted(v["operators"])) for _, v in sorted(op_summary.items())]
     return {"hit": hit, "order": o, "lots": lots, "rolls": rolls, "lays": lays, "bundles": bundles,
             "ops": ops, "op_summary": op_summary, "moves": moves, "qc": qc, "qc_pieces": qc_pieces,
             "wash": wash, "cartons": cartons, "events": events, "shipments": ships, "passport": passport}
 
 
 def _gio_quality(conn, order_id, bundle_ids):
-    """Piece-level QC from the Garments IO quality lane, if that lane is built and
-    exposes trace_rows(conn, order_id, bundle_ids) -> [{when, result, defect, by, bundle_no}]."""
-    try:
-        import importlib
-        mod = importlib.import_module("app.gio.quality.services")
-    except Exception:
+    """Piece-level QC from the Garments IO quality lane (gio_qc_pieces + its defect
+    lines) -> [{when, result, stage, defect, bundle_no}]. The lane is built in parallel:
+    no table yet -> [] (the read is guarded and rolled back)."""
+    if bundle_ids is not None and not bundle_ids:
         return []
-    fn = getattr(mod, "trace_rows", None)
-    if not fn:
-        return []
-    try:
-        return list(fn(conn, order_id, bundle_ids) or [])[:300]
-    except Exception:
-        conn.rollback()
-        return []
+    q = ("SELECT p.ts, p.result, p.stage, b.bundle_no, d.code AS defect FROM gio_qc_pieces p "
+         "LEFT JOIN mes_bundles b ON b.id=p.bundle_id LEFT JOIN gio_qc_piece_defects d ON d.piece_id=p.id "
+         "WHERE COALESCE(p.voided,0)=0 AND p.order_id=?")
+    args = [order_id]
+    if bundle_ids:
+        q += " AND p.bundle_id IN (%s)" % ",".join("?" * len(bundle_ids))
+        args += list(bundle_ids)
+    return [dict(r, when=r["ts"]) for r in _q(conn, q + " ORDER BY p.ts DESC, p.id DESC LIMIT 300", args)]
 
 
 # --------------------------------------------------- hub: search / work / bell
@@ -1089,6 +1188,8 @@ def my_work(conn, user):
 
 def sweep(conn):
     sync_shipped(conn)
+    conn.commit()
+    post_fg_shipped(conn)
     wd = core.work_date()
     for c in open_cartons(conn, 200):
         if c["hours"] >= OPEN_HOURS:

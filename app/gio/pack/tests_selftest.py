@@ -71,6 +71,12 @@ def services_tests(app):
     check("parse_grid: sku kept, dup / bad lines flagged", rows == [("30", 10, "5012345678900")] and bad == [2, 3, 4],
           (rows, bad))
     check("parse_grid: negative / huge qty refused", svc.parse_grid("30\t-1")[1] and svc.parse_grid("30\t1e12")[1])
+    rows, bad = svc.parse_grid("30\t1,200\n32\t2,500\t5012345678900")
+    check("parse_grid: Excel thousands comma kept whole (1,200 -> 1200, not 1 + sku 200)",
+          rows == [("30", 1200, ""), ("32", 2500, "5012345678900")] and not bad, (rows, bad))
+    check("parse_grid: decimals refused, never truncated", svc.parse_grid("30\t1.200")[1] == [1]
+          and svc.parse_grid("30\t12.7")[1] == [1] and svc.parse_grid("30\t12.0")[0] == [("30", 12, "")])
+    check("parse_grid: comma CSV without tab still works", svc.parse_grid("30,12\n32;5")[0] == [("30", 12, ""), ("32", 5, "")])
     check("parse_ratio ok", svc.parse_ratio("30:2, 32:4;34=4") == [("30", 2), ("32", 4), ("34", 4)])
     check("parse_ratio bad", svc.parse_ratio("30-2") is None and svc.parse_ratio("") is None
           and svc.parse_ratio("30:2,30:1") is None and svc.parse_ratio("30:0") is None)
@@ -104,7 +110,10 @@ def services_tests(app):
           a["ok"] and len(a["cartons"]) == 52 and a["partial"] == 1 and a["pcs"] == 155 and not a["left"], a.get("pcs"))
     check("assorted: size not in grid", svc.plan_preview(conn, oid, "Blue", "assorted", None, "30:2,40:1")["error"]
           == "gio.pack.err.ratio_size")
-    check("too many cartons refused", svc.plan_preview(conn, oid, "Blue", "solid", 1, "")["ok"] is True)
+    check("one piece per carton is fine", svc.plan_preview(conn, oid, "Blue", "solid", 1, "")["ok"] is True)
+    keep, svc.MAX_CARTONS = svc.MAX_CARTONS, 3
+    check("too many cartons refused", svc.plan_preview(conn, oid, "Blue", "solid", 1, "")["error"] == "gio.pack.err.too_many")
+    svc.MAX_CARTONS = keep
     res = svc.create_plan(conn, oid, "Blue", "solid", 50, "", (60, 40, 30), admin)
     conn.commit()
     cartons = svc.order_cartons(conn, oid)
@@ -232,6 +241,69 @@ def services_tests(app):
     check("void again -> nothing", svc.void_planned(conn, oid2, "Navy", admin)[0] is False)
     check("after void the colour can be planned again", svc.plan_preview(conn, oid2, "Navy", "solid", 10, "")["ok"])
 
+    # --- "n of N" after a void: numbers are not reused, so N is the highest live number
+    svc.create_plan(conn, oid2, "Navy", "solid", 10, "", (50, 40, 30), admin)
+    conn.commit()
+    navy = [c for c in svc.order_cartons(conn, oid2) if c["status"] == "planned"]
+    last = svc.carton(conn, navy[-1]["id"])
+    check("carton n of N never reads n > N after a void (%s / %s)" % (last["carton_no"], last["of"]),
+          last["carton_no"] == last["of"] == 37 and len(navy) == 6)
+
+    # --- weights: per-carton mean of the WEIGHED cartons (an unweighed carton is not 0 kg)
+    s1, s2 = navy[0]["id"], navy[1]["id"]
+    for cid_, tag in ((s1, "w1"), (s2, "w2")):
+        for n in range(10):
+            svc.pack_piece(conn, cid_, size="S", client_uid="%s-%d" % (tag, n), user=admin)
+    svc.close_carton(conn, s1, 5.0, 4.5, "", admin)
+    svc.close_carton(conn, s2, None, None, "", admin)
+    conn.commit()
+    g = [x for x in svc.packing_list(conn, oid2)["groups"] if s1 in x["ids"]][0]
+    check("packing list: range of 2, one weighed -> 5.0/4.5 per carton, 10/9 total",
+          g["cartons"] == 2 and (g["gross_per"], g["net_per"], g["gross"], g["net"]) == (5.0, 4.5, 10.0, 9.0), g)
+    ok, key, info = svc.send_to_shipping(conn, oid2, "new", admin)
+    ln = conn.execute("SELECT * FROM shp_cartons WHERE shipment_id=? AND carton_no=?",
+                      (info.get("shipment_id"), g["range"])).fetchone()
+    check("shipping line carries the per-carton weight (not halved by the unweighed carton)",
+          ok and ln and (ln["gross_weight"], ln["net_weight"], ln["cartons"]) == (5.0, 4.5, 2), ln and dict(ln))
+
+    # --- assorted cartons leave finished goods when their shipment leaves
+    from app.shipping import services as shp
+    oid4 = _order(conn, "TST-ASSORT", 30, qty=8)
+    svc.save_breakdown(conn, oid4, "Ecru", "S\t4\nM\t4", admin)
+    svc.create_plan(conn, oid4, "Ecru", "assorted", None, "S:1,M:1", None, admin)
+    a4 = svc.order_cartons(conn, oid4)
+    for c_ in a4[:2]:
+        for sz in ("S", "M"):
+            svc.pack_piece(conn, c_["id"], size=sz, client_uid="a4-%d-%s" % (c_["id"], sz), user=admin)
+        svc.close_carton(conn, c_["id"], None, None, "", admin)
+    conn.commit()
+    ok, key, info = svc.send_to_shipping(conn, oid4, "new", admin)
+    sid4 = info.get("shipment_id")
+    ln = conn.execute("SELECT size FROM shp_cartons WHERE shipment_id=?", (sid4,)).fetchone()
+    check("assorted range goes to shipping as one line 'S:1 M:1'", ok and ln and ln["size"] == "S:1 M:1", ln and dict(ln))
+    conn.commit()
+    shp.update_shipment(sid4, {"status": "dispatched"}, admin)      # shipping's own FG post cannot match "S:1 M:1"
+    from app.gio import pack as pack_mod
+    for _ in range(2):
+        pack_mod.sweep(conn)
+        conn.commit()
+    fg = {r["size"]: (r["packed_qty"], r["shipped_qty"]) for r in conn.execute(
+        "SELECT size, packed_qty, shipped_qty FROM wh_fg WHERE order_id=?", (oid4,)).fetchall()}
+    check("assorted cartons shipped out of finished goods once (sweep x2)", fg == {"S": (2, 2), "M": (2, 2)}, fg)
+    check("fg_shipped flag + carton shipped", all(c_["fg_shipped"] == 1 and c_["status"] == "shipped"
+                                                  for c_ in svc.order_cartons(conn, oid4)[:2]))
+
+    # --- spreadsheet export never turns typed text into a formula
+    import io as _io
+    from openpyxl import load_workbook
+    pl_x = svc.packing_list(conn, oid2)
+    pl_x["order"] = dict(pl_x["order"], order_no="=HYPERLINK(\"http://x\",\"x\")")
+    pl_x["groups"][0]["color"] = "+cmd"
+    ws = load_workbook(_io.BytesIO(svc.packing_list_xlsx(pl_x))).active
+    cells = [c_ for r_ in ws.iter_rows() for c_ in r_ if c_.value is not None]
+    check("xlsx: no formula cells from typed text", not any(c_.data_type == "f" for c_ in cells)
+          and ws["B1"].value.startswith("'="), [c_.coordinate for c_ in cells if c_.data_type == "f"])
+
     # --- trace
     t = svc.trace(conn, "CTN-TST9001-0001")
     check("trace carton -> order, carton, shipment, events", t and t["hit"]["kind"] == "carton" and t["shipments"]
@@ -241,8 +313,17 @@ def services_tests(app):
         t = svc.trace(conn, b["bundle_no"].lower())
         check("trace bundle -> operations with operator", t and t["hit"]["kind"] == "bundle" and t["ops"]
               and t["ops"][0].get("employee_code"), t and len(t["ops"]))
+    t = svc.trace(conn, "CTN-TST9001-0001")
+    check("trace carton: only the carton's own shipment", t and [s_["id"] for s_ in t["shipments"]] == [sid],
+          t and [s_["id"] for s_ in t["shipments"]])
     t = svc.trace(conn, "TST 900/1")
     check("trace order no", t and t["hit"]["kind"] == "order" and t["order"]["id"] == oid)
+    so = conn.execute("SELECT order_id, SUM(qty) q FROM gio_scans WHERE voided=0 AND order_id IS NOT NULL "
+                      "GROUP BY order_id ORDER BY COUNT(*) DESC LIMIT 1").fetchone()
+    if so:
+        t = svc.trace(conn, conn.execute("SELECT order_no FROM ord_orders WHERE id=?", (so["order_id"],)).fetchone()[0])
+        check("trace order: per-operation totals cover every scan (%s)" % so["q"],
+              t and sum(g_["qty"] for g_ in t["op_summary"]) == so["q"], t and sum(g_["qty"] for g_ in t["op_summary"]))
     # fabric chain: wh_rolls -> cut_lay_rolls -> cut_lays -> mes_bundles (lay_id)
     rid = conn.execute("INSERT INTO wh_rolls (roll_no, material_id, supplier_lot, shade_lot, grade) VALUES (?,?,?,?,?)",
                        ("R-T1", 1, "SUP-LOT-9", "A1", "A")).lastrowid
@@ -256,6 +337,26 @@ def services_tests(app):
     check("trace bundle -> lay -> roll with supplier lot", t and t["lays"] and t["rolls"]
           and t["rolls"][0].get("supplier_lot") == "SUP-LOT-9" and "unit_cost" not in t["rolls"][0],
           t and t["rolls"])
+    # piece-level QC of the Garments IO quality lane (built in parallel): read when its table exists
+    check("trace without the quality lane table -> no piece rows, no error", t and t["qc_pieces"] == [])
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS gio_qc_pieces (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL,
+            work_date TEXT NOT NULL, hour_slot TEXT NOT NULL, line_id INTEGER NOT NULL, order_id INTEGER,
+            bundle_id INTEGER, stage TEXT NOT NULL, op_id INTEGER, employee_id INTEGER, inspector TEXT,
+            result TEXT NOT NULL DEFAULT 'pass', client_uid TEXT, voided INTEGER DEFAULT 0, voided_by TEXT,
+            voided_at TEXT);
+        CREATE TABLE IF NOT EXISTS gio_qc_piece_defects (id INTEGER PRIMARY KEY AUTOINCREMENT,
+            piece_id INTEGER NOT NULL, code TEXT NOT NULL, zone TEXT, severity TEXT, op_id INTEGER,
+            employee_id INTEGER, qc_defect_id INTEGER, created_at TEXT);""")
+    bt = conn.execute("SELECT id FROM mes_bundles WHERE bundle_no='BT-TRACE-1'").fetchone()["id"]
+    pid = conn.execute("INSERT INTO gio_qc_pieces (ts, work_date, hour_slot, line_id, order_id, bundle_id, stage, "
+                       "result) VALUES (?,?,?,?,?,?,?,?)", ("2026-01-01 08:00:00", "2026-01-01", "08:00-09:00", 1,
+                                                            oid, bt, "endline", "defect")).lastrowid
+    conn.execute("INSERT INTO gio_qc_piece_defects (piece_id, code) VALUES (?,?)", (pid, "OPEN-SEAM"))
+    conn.commit()
+    t = svc.trace(conn, "bt-trace-1")
+    check("trace bundle shows the quality lane's piece checks", t and len(t["qc_pieces"]) == 1
+          and t["qc_pieces"][0]["defect"] == "OPEN-SEAM" and t["qc_pieces"][0]["when"], t and t["qc_pieces"])
     t = svc.trace(conn, "CTN-TST9001-0001")
     check("trace carton reaches the fabric roll of its bundles", t and any(r.get("roll_no") == "R-T1" for r in t["rolls"]))
     check("trace unknown -> None", svc.trace(conn, "NOPE-404") is None and svc.trace(conn, "") is None)
@@ -388,6 +489,36 @@ def route_tests(app, oid, c30):
                         (o3,)).fetchone()["c"]
     conn.close()
     check("ship POST sent the closed carton", sent == 1, sent)
+    conn = get_db()
+    conn.execute("UPDATE shp_shipments SET status='dispatched' WHERE id=(SELECT shipment_id FROM gio_pack_cartons "
+                 "WHERE id=?)", (ctn[0]["id"],))
+    conn.commit()
+    conn.close()
+    r = c.get("/gio/pack/order/%d" % o3)
+    r2 = c.get("/gio/pack/order/%d/packing-list" % o3)
+    r3 = c.get("/gio/pack/ready")
+    conn = get_db()
+    st = conn.execute("SELECT status FROM gio_pack_cartons WHERE id=?", (ctn[0]["id"],)).fetchone()["status"]
+    conn.close()
+    check("GET pages never write: carton reads 'shipped', the row is left to the sweep",
+          r.status_code == r2.status_code == r3.status_code == 200 and st == "closed"
+          and b'data-i18n="gio.pack.st.shipped"' in r.data, st)
+    j = c.post("/gio/pack/api/scan", json={"size": "S", "carton_id": ctn[1]["id"], "delta": "7",
+                                           "client_uid": "bad-delta"}, headers=H).json
+    check("api scan: unknown delta refused, not counted as +1", not j["ok"] and j["error_key"] == "gio.err.bad_value", j)
+    from app.gio.pack import views as pv
+
+    def boom(*a, **k):
+        raise RuntimeError("unique index")
+    keep_cp, keep_sb = pv.svc.create_plan, pv.svc.save_breakdown
+    pv.svc.create_plan, pv.svc.save_breakdown = boom, boom
+    try:
+        r = c.post("/gio/pack/order/%d/plan" % o3, data={"_csrf": "tok", "color": "Stone", "mode": "solid", "ppc": "5"})
+        r2 = c.post("/gio/pack/order/%d/grid" % o3, data={"_csrf": "tok", "color": "Stone", "grid": "S\t12"})
+    finally:
+        pv.svc.create_plan, pv.svc.save_breakdown = keep_cp, keep_sb
+    check("plan / grid POST: a DB clash redirects with a message, never 500",
+          r.status_code in (302, 303) and r2.status_code in (302, 303), (r.status_code, r2.status_code))
     r = c.post("/gio/pack/order/%d/ship" % o3, data={"_csrf": "tok", "shipment_id": "abc"})
     check("ship POST bad shipment id -> redirect", r.status_code in (302, 303))
     r = c.post("/gio/pack/order/%d/void" % o3, data={"_csrf": "tok", "color": "Stone"})

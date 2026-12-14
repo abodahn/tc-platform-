@@ -47,7 +47,8 @@
 .pk-mode input:checked + span { font-weight: 700; }
 
 /* Carton labels: A6 one per page, or 2-up on A4 */
-.pk-sheet { display: grid; gap: 12px; justify-content: center; }
+/* a label is wider than a phone (A6 = 105mm, the A4 pair 190mm): scroll it, never the page */
+.pk-sheet { display: grid; gap: 12px; justify-content: start; justify-content: safe center; overflow-x: auto; }
 .pk-label { width: 105mm; height: 148mm; box-sizing: border-box; padding: 6mm; background: #fff; color: #000;
   border: 1px dashed #999; display: flex; flex-direction: column; gap: 3mm; font-family: inherit;
   break-inside: avoid; page-break-inside: avoid; overflow: hidden; }
@@ -68,7 +69,7 @@
   body * { visibility: hidden !important; }
   .pk-print, .pk-print * { visibility: visible !important; }
   .pk-print { position: absolute; inset-inline-start: 0; top: 0; width: 100%; }
-  .pk-sheet { gap: 0; display: block; }
+  .pk-sheet { gap: 0; display: block; overflow: visible; }
   .pk-label { border: none; margin: 0 auto; page-break-after: always; break-after: page; }
   .a4 .pk-label { page-break-after: auto; break-after: auto; height: 138mm; }
   .a4 .pk-label:nth-child(2n) { page-break-after: always; break-after: page; }

@@ -89,8 +89,6 @@ def pack_order(order_id):
     conn = get_db()
     try:
         _order_or_404(conn, order_id)
-        svc.sync_shipped(conn, order_id)
-        conn.commit()
         bd = svc.breakdown(conn, order_id)
         cartons = svc.order_cartons(conn, order_id)
         color = core.clean(request.args.get("color"), 40) or (svc.colors(conn, order_id) or [""])[0]
@@ -109,10 +107,14 @@ def pack_grid_save(order_id):
     try:
         _order_or_404(conn, order_id)
         color = core.clean(request.form.get("color"), 40)
-        res = svc.save_breakdown(conn, order_id, color, core.clean(request.form.get("grid"), 8000),
-                                 current_user())
-        if res[0]:
-            conn.commit()
+        try:
+            res = svc.save_breakdown(conn, order_id, color, core.clean(request.form.get("grid"), 8000),
+                                     current_user())
+            if res[0]:
+                conn.commit()
+        except Exception:          # a concurrent save of the same size hit the unique index
+            conn.rollback()
+            res = (False, "gio.pack.err.try_again")
         flash_res(res)
     finally:
         conn.close()
@@ -158,9 +160,13 @@ def pack_plan_create(order_id):
     conn = get_db()
     try:
         _order_or_404(conn, order_id)
-        res = svc.create_plan(conn, order_id, color, mode, ppc, ratio, _dims(), current_user())
-        if res[0]:
-            conn.commit()
+        try:
+            res = svc.create_plan(conn, order_id, color, mode, ppc, ratio, _dims(), current_user())
+            if res[0]:
+                conn.commit()
+        except Exception:          # two plans at once took the same carton numbers (unique index)
+            conn.rollback()
+            res = (False, "gio.pack.err.try_again", 0)
         flash_res(res[:2])
     finally:
         conn.close()
@@ -200,7 +206,7 @@ def pack_labels(order_id):
     try:
         o = _order_or_404(conn, order_id)
         rows = [c for c in svc.order_cartons(conn, order_id) if c["status"] != "void"]
-        of = len(rows)
+        of = max([c["carton_no"] for c in rows] or [0])     # numbers are not reused after a void
         if cid:
             rows = [c for c in rows if c["id"] == cid]
         if lo:
@@ -275,7 +281,10 @@ def pack_api_scan():
         return _json(False, "gio.err.bad_value")
     code = core.clean(data.get("code"), 120)
     size = core.clean(data.get("size"), 20)
-    delta = -1 if str(data.get("delta")) == "-1" else 1
+    delta = {None: 1, "": 1, "1": 1, "+1": 1, "-1": -1}.get(None if data.get("delta") is None
+                                                           else str(data.get("delta")).strip(), 0)
+    if not delta:
+        return _json(False, "gio.err.bad_value")
     cid = core.as_id(data.get("carton_id"))
     uid = core.clean(data.get("client_uid"), 64)
     conn = get_db()
@@ -353,8 +362,6 @@ def pack_list(order_id):
     conn = get_db()
     try:
         _order_or_404(conn, order_id)
-        svc.sync_shipped(conn, order_id)
-        conn.commit()
         pl = svc.packing_list(conn, order_id)
     finally:
         conn.close()
@@ -398,6 +405,8 @@ def pack_ship(order_id):
     flash(key, "success" if ok else "error")
     if ok and info.get("fg_failed"):
         flash("gio.pack.err.fg_partial", "warning")
+    if ok and info.get("skipped"):
+        flash("gio.pack.err.ship_partial", "warning")
     return redirect(url_for("gio.pack_list", order_id=order_id))
 
 
@@ -408,8 +417,6 @@ def pack_ship(order_id):
 def pack_ready():
     conn = get_db()
     try:
-        svc.sync_shipped(conn)
-        conn.commit()
         rows = svc.ready_board(conn)
     finally:
         conn.close()

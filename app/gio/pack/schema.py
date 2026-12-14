@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS gio_pack_cartons (
     shipment_id INTEGER,                   -- shp_shipments.id once sent to shipping
     push_token TEXT,                       -- claim while a send-to-shipping runs (no double push)
     fg_posted INTEGER DEFAULT 0,           -- finished goods 'pack' movement done
+    fg_shipped INTEGER DEFAULT 0,          -- assorted carton shipped out of finished goods
     created_by TEXT, created_at TEXT,
     opened_at TEXT,
     closed_by TEXT, closed_at TEXT,
@@ -78,6 +79,12 @@ CREATE INDEX IF NOT EXISTS ix_gio_pack_ev_ctn ON gio_pack_events(carton_id);
 def create_and_seed(conn):
     conn.executescript(SCHEMA)
     conn.commit()
+    for col in ("fg_shipped INTEGER DEFAULT 0",):      # added after the first build
+        try:
+            conn.execute("ALTER TABLE gio_pack_cartons ADD COLUMN " + col)
+            conn.commit()
+        except Exception:
+            conn.rollback()
     if core.demo_allowed():
         try:
             _seed(conn)

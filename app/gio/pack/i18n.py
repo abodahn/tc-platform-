@@ -350,6 +350,9 @@ I18N = {
     "gio.pack.err.fg_partial": ("Sent, but some cartons could not be booked into finished goods — tell the warehouse.",
                                 "اتبعتت، بس فيه كراتين متسجلتش في مخزن المنتج التام — بلّغ المخزن.",
                                 "Gönderildi, ancak bazı koliler mamul stoğuna kaydedilemedi — depoya bildirin."),
+    "gio.pack.err.ship_partial": ("Sent, but shipping refused some cartons — they stay closed here; check their weights and send again.",
+                                  "اتبعتت، بس الشحن رفض شوية كراتين — فضلوا مقفولين هنا؛ راجع أوزانهم وابعت تاني.",
+                                  "Gönderildi, ancak sevkiyat bazı kolileri reddetti — burada kapalı kaldılar; ağırlıklarını kontrol edip tekrar gönderin."),
     # --- my work ---
     "gio.pack.work.open": ("Carton open too long", "كرتونة مفتوحة من مدة طويلة", "Koli uzun süredir açık"),
     "gio.pack.work.ship_soon": ("Ships soon, not fully packed", "هيتشحن قريب ولسه متعبّاش كله",
