@@ -13,7 +13,7 @@ Operator quality score = 100 - 5 x weighted DHU (minor 1, major 2, critical 5), 
 Rework minutes = per rework defect, the SMV of the operation that must redo it
 (that op, else the order bulletin's mean op SMV).
 """
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from app.gio import core
 
@@ -111,7 +111,7 @@ def _iso(v):
 
 
 def _ago_utc(minutes):
-    return (datetime.utcnow() - timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
+    return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 # ------------------------------------------------------------------- defect codes
