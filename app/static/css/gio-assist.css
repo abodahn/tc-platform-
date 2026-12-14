@@ -1,0 +1,47 @@
+/* Garments IO · assist lane (ask the floor + daily insights). On top of gio.css.
+   Phone first: one column at 375px, 48px tap targets, logical properties for RTL. */
+
+.ga-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.ga-input { flex: 1 1 220px; min-width: 0; min-height: 56px; font-size: var(--fs-lg); padding: 10px 14px;
+  border: 2px solid var(--line); border-radius: var(--r-md); background: var(--panel); color: var(--ink); }
+.ga-input:focus { border-color: var(--tc-red); outline: none; }
+.ga-row .gio-big { flex: 0 0 auto; }
+
+.ga-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-3); }
+.ga-chip { min-height: 48px; padding: 8px 14px; border: 1px solid var(--line); border-radius: var(--r-pill);
+  background: var(--panel); color: inherit; font: inherit; cursor: pointer; text-align: start; }
+.ga-chip:hover { border-color: var(--ink-2); }
+.ga-chip:focus-visible, .ga-open:focus-visible, .ga-link:focus-visible { outline: 2px solid var(--tc-red); outline-offset: 2px; }
+.ga-err { display: block; min-height: 1.2em; margin-top: var(--sp-2); color: var(--crit); font-weight: 600; }
+
+.ga-list { display: grid; gap: var(--sp-3); margin-top: var(--sp-4); }
+.ga-q { color: var(--muted); font-size: var(--fs-sm); }
+.ga-text { font-size: var(--fs-lg); line-height: 1.5; margin: 4px 0 var(--sp-3); max-width: 75ch; }
+.ga-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: var(--sp-3);
+  color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.ga-link, .ga-open { min-height: 48px; display: inline-flex; align-items: center; }
+.ga-busy { opacity: .6; }
+
+.ga-asof-line { margin: 0 0 var(--sp-3); font-variant-numeric: tabular-nums; }
+.ga-cards { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+.ga-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md);
+  padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-2); }
+.ga-card.critical { border-color: color-mix(in srgb, var(--crit) 45%, var(--line)); }
+.ga-card.warning { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+.ga-card-head { display: flex; gap: var(--sp-2); align-items: flex-start; justify-content: space-between; }
+.ga-card-head h2 { margin: 0; font-size: var(--fs-md); line-height: 1.3; }
+.ga-subject { font-weight: 650; font-size: var(--fs-lg); overflow-wrap: anywhere; }
+.ga-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: var(--sp-2); margin: 0; }
+.ga-metrics dt { color: var(--muted); font-size: var(--fs-xs); }
+.ga-metrics dd { margin: 0; font-weight: 700; font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }
+.ga-metrics div:first-child dd { font-size: var(--fs-2xl); line-height: 1.1; }
+.ga-card.critical .ga-metrics div:first-child dd { color: var(--crit); }
+.ga-card.warning .ga-metrics div:first-child dd { color: var(--warn); }
+.ga-card.ok .ga-metrics div:first-child dd { color: var(--ok); }
+.ga-hint { margin: 0; font-size: var(--fs-sm); }
+.ga-open { align-self: flex-start; margin-top: auto; }
+
+@media (max-width: 640px) {
+  .ga-row .gio-big { flex: 1 1 100%; }
+  .ga-chip { flex: 1 1 100%; }
+}
