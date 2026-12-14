@@ -104,6 +104,10 @@ def static_checks():
     check("css: [hidden] beats .flex/.btn on the tally screen", ".gq-after[hidden]" in css and ".gq-scan [hidden]" in css)
     check("js: Undo stays reachable after a Pass (afterEl hidden only by Undo)", js.count("afterEl.hidden = true") == 1)
     check("js: changing the order reloads the inline op list", "reloadFor(" in js and "&order=" in js)
+    check("js: inline not blocked when the line has no op or operator to pick", "canPick" in js)
+    small = [f.name for f in list(TPL.glob("*.html")) + [ROOT / "app" / "static" / "css" / "gio-quality.css"]
+             if re.search(r"min-height:\s*4[0-7]px", f.read_text(encoding="utf-8"))]
+    check("tap targets >= 48px", not small, small)
 
     # silhouettes draw exactly the zones the services accept
     for g, views in S.ZONES.items():

@@ -59,7 +59,7 @@
             <form method="post" action="{{ url_for('gio.quality_code_save', code_id=r.id) }}" class="mt-4">
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
               {{ code_fields(r) }}
-              <label class="flex gap center mt-4" style="min-height:44px"><input type="checkbox" name="active" value="1" {{ 'checked' if r.active }}> <span data-i18n="gio.quality.codes.active">In use (shown to inspectors)</span></label>
+              <label class="flex gap center mt-4" style="min-height:48px"><input type="checkbox" name="active" value="1" {{ 'checked' if r.active }}> <span data-i18n="gio.quality.codes.active">In use (shown to inspectors)</span></label>
               <button class="btn btn-primary mt-4" type="submit" data-i18n="gio.save">Save</button>
             </form>
           </details>

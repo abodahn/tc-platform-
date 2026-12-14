@@ -4,7 +4,7 @@
 
 .gq-tabs { display: flex; gap: var(--sp-1); overflow-x: auto; margin-bottom: var(--sp-3);
   padding-bottom: 2px; scrollbar-width: thin; }
-.gq-tabs a { flex: 0 0 auto; min-height: 44px; display: inline-flex; align-items: center; padding: 0 14px;
+.gq-tabs a { flex: 0 0 auto; min-height: 48px; display: inline-flex; align-items: center; padding: 0 14px;
   border-radius: var(--r-pill); color: var(--ink-2); text-decoration: none; font-weight: 600;
   font-size: var(--fs-sm); border: 1px solid transparent; }
 .gq-tabs a:hover { border-color: var(--line); }
@@ -87,7 +87,7 @@ label.field > span:first-child, .gq-lbl { display: block; font-size: 12.5px; fon
 .gq-filters { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   align-items: end; margin-bottom: var(--sp-4); }
 .gq-filters .field { margin-bottom: 0; }
-.gq-filters-go .btn { width: 100%; min-height: 44px; }
+.gq-filters-go .btn { width: 100%; min-height: 48px; }
 .gq-spark { width: 120px; height: 28px; display: block; }
 .gq-spark polyline { fill: none; stroke: var(--ink-2); stroke-width: 1.6; stroke-linejoin: round; }
 .gq-score { font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -97,7 +97,7 @@ label.field > span:first-child, .gq-lbl { display: block; font-size: 12.5px; fon
 .gq-eff { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
 .gq-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .gq-actions .btn, .gq-actions button { min-height: 48px; }
-details.gq-edit > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: var(--sp-2); }
+details.gq-edit > summary { cursor: pointer; min-height: 48px; display: flex; align-items: center; gap: var(--sp-2); }
 
 @media (max-width: 640px) {
   .gq-hide-sm { display: none; }

@@ -125,9 +125,11 @@
   /* --- saving ---------------------------------------------------------------------- */
   function send(result, defects) {
     if (S.busy) return;
-    if (D.stage === "inline" && opSel && !S.op_id && !S.employee_id) {
+    /* inline needs an op or an operator — unless the line has neither to pick from */
+    var canPick = (opSel && opSel.options.length > 1) || document.querySelector(".gq-ops [data-emp]");
+    if (D.stage === "inline" && canPick && !S.op_id && !S.employee_id) {
       say(T("gio.quality.check.need_op", "Pick the operation or the operator first."), "warn");
-      opSel.focus();
+      if (opSel) opSel.focus();
       return;
     }
     lock(true);
