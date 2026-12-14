@@ -249,6 +249,7 @@ def run():
                                           "hrm_g_sweep",         # HR lane G
                                           "hrm_engage",          # HR lane H
                                           "hrm_adm_settings_due", "hrm_trv_passports",   # HR lane I
+                                          "maintenance_alerts",
                                           "integrated_notifications"])   # system alerts -> bell without a browser
 
         # ---------------- schedule boundary ----------------
