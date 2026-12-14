@@ -12609,12 +12609,10 @@
   "mt2e.lbl_no_public2": "Mobil veri kullanan telefonlar yerel adresi açamaz. Yazdırmadan önce BT'den TC_PUBLIC_URL ayarlamasını isteyin.",
   "mt2e.loc_add": "Yer ekle",
   "mt2e.loc_edit": "Yeri düzenle",
-  "mt2e.loc_exists": "Bu koda sahip bir yer zaten var.",
   "mt2e.loc_hide": "Listeden kaldır",
   "mt2e.loc_hint": "Makine sayısının eşleşmesi için hattı makinelerde yazdığı gibi yazın (örneğin A01).",
   "mt2e.loc_label_en": "Ad (İngilizce)",
   "mt2e.loc_label_local": "Ad (yerel)",
-  "mt2e.loc_need": "Kod ve ad zorunludur.",
   "mt2e.lvl_site": "Tesis",
   "mt2e.lvl_building": "Bina",
   "mt2e.lvl_floor": "Kat",
@@ -12659,6 +12657,5 @@
   "mt2e.set_sla_factor": "Bu öncelik için SLA saatlerini çarpar (0,5 = sürenin yarısı).",
   "mt2e.set_users": "Kullanıcılar ve roller",
   "mt2e.set_what": "Ne işe yarar",
-  "mt2e.set_where": "Nereden değiştirilir",
-  "mt2e.shift_bad": "07:00,15:00,23:00 gibi 1 ile 3 arası başlangıç saati yazın."
+  "mt2e.set_where": "Nereden değiştirilir"
 }

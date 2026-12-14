@@ -12609,12 +12609,10 @@
   "mt2e.lbl_no_public2": "Phones on mobile data cannot open a local address. Ask IT to set TC_PUBLIC_URL before printing.",
   "mt2e.loc_add": "Add a place",
   "mt2e.loc_edit": "Edit place",
-  "mt2e.loc_exists": "A place with this code already exists.",
   "mt2e.loc_hide": "Remove from the list",
   "mt2e.loc_hint": "Type the line exactly as it is written on the machines (for example A01), so the machine count matches.",
   "mt2e.loc_label_en": "Name (English)",
   "mt2e.loc_label_local": "Name (local)",
-  "mt2e.loc_need": "Code and name are required.",
   "mt2e.lvl_site": "Site",
   "mt2e.lvl_building": "Building",
   "mt2e.lvl_floor": "Floor",
@@ -12659,6 +12657,5 @@
   "mt2e.set_sla_factor": "Multiplies the SLA hours for this priority (0.5 = half the time).",
   "mt2e.set_users": "Users & roles",
   "mt2e.set_what": "What it does",
-  "mt2e.set_where": "Where to change things",
-  "mt2e.shift_bad": "Write 1 to 3 start times like 07:00,15:00,23:00."
+  "mt2e.set_where": "Where to change things"
 }

@@ -1013,7 +1013,7 @@ def locations():
                 if not old:
                     abort(404)
                 if not vals["label_en"]:
-                    flash("mt2e.loc_need", "error")
+                    flash("A place needs a code and a name.", "error")
                     return redirect(url_for("maintenance.locations", edit=lid))
                 active = 0 if f.get("hide") == "1" else 1
                 conn.execute("UPDATE mnt_locations SET " + ", ".join(k + "=?" for k in LOC_FIELDS) +
@@ -1022,10 +1022,10 @@ def locations():
                           old["label_en"], vals["label_en"], ip=request.remote_addr)
             else:
                 if not code or not vals["label_en"]:
-                    flash("mt2e.loc_need", "error")
+                    flash("A place needs a code and a name.", "error")
                     return redirect(url_for("maintenance.locations"))
                 if conn.execute("SELECT 1 FROM mnt_locations WHERE UPPER(code)=?", (code,)).fetchone():
-                    flash("mt2e.loc_exists", "error")
+                    flash("A place with this code already exists.", "error")
                     return redirect(url_for("maintenance.locations", q=code))
                 cur = conn.execute("INSERT INTO mnt_locations (code," + ",".join(LOC_FIELDS) +
                                    ",is_active,created_at) VALUES (?" + ",?" * len(LOC_FIELDS) + ",1,?)",
@@ -2515,7 +2515,7 @@ def settings():
         val = " ".join((request.form.get("shift_starts") or "").split())[:40]
         starts = ms.parse_shift_starts(val)
         if not starts:
-            flash("mt2e.shift_bad", "error")
+            flash("Write 1 to 3 shift start times, like 07:00,15:00,23:00.", "error")
         else:
             val = ",".join("%02d:%02d" % divmod(x, 60) for x in starts)
             conn = _db()

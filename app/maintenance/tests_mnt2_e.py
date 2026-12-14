@@ -467,6 +467,16 @@ with app.app_context():
     finally:
         config.Config.PUBLIC_URL = ""
 
+    print("\n(12b) Arabic readers")
+    x("UPDATE users SET lang_pref='ar' WHERE username IN ('e_itm','e_sup1')")
+    ca_ar, c1_ar = client(ITM), client(SUP1)
+    for cl_, url in ((ca_ar, "/maintenance/settings"), (ca_ar, "/maintenance/locations"), (ca_ar, "/maintenance/labels"),
+                     (c1_ar, "/maintenance/easy"), (c1_ar, "/maintenance/tickets/new"), (c1_ar, "/maintenance/scan")):
+        r = cl_.get(url)
+        ck("ar: %s -> 200, RTL" % url, r.status_code == 200 and 'dir="rtl"' in r.get_data(as_text=True), r.status_code)
+    b = ca_ar.get("/maintenance/settings").get_data(as_text=True)
+    ck("ar: knob names rendered in Arabic server-side", re.search(r'data-loc-ar="[^"]*[؀-ۿ]', b) is not None)
+
 # ----------------------------------------------------------------------
 print("\n(13) i18n")
 I18N = ROOT / "app" / "static" / "i18n"
