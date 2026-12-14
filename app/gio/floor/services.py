@@ -24,6 +24,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from app.gio import core
+from app.gio.constants import OUTPUT_RESULTS, PROCESSED_RESULTS
 
 SCREENS = ("line", "bottleneck", "quality", "machines", "packing")
 LANGS = ("en", "ar", "tr")
@@ -374,19 +375,34 @@ def _hour_rows(conn, wd):
     return out
 
 
-def _last_ops(conn, order_ids):
-    """pln_ops ids that are the last operation of their order (a piece leaving the line)."""
-    ids = [i for i in order_ids if i]
-    if not ids:
-        return set()
-    q = ",".join("?" * len(ids))
-    try:
-        return {r["id"] for r in conn.execute(
-            f"SELECT p.id FROM pln_ops p WHERE p.order_id IN ({q}) AND p.seq = "
-            f"(SELECT MAX(p2.seq) FROM pln_ops p2 WHERE p2.order_id = p.order_id)", ids).fetchall()}
-    except Exception:
-        conn.rollback()
-        return set()
+def _output_ops(conn, scans):
+    """{(line_id, pln_ops id)} of each line's output operation (core.output_seq: the line's
+    configured output op, else the last op) for the orders in these scans."""
+    out = set()
+    for lid, oid in {(s["line_id"], s["order_id"]) for s in scans if s["order_id"]}:
+        try:
+            ops = core.bulletin(conn, oid)
+        except Exception:
+            conn.rollback()
+            continue
+        seq = core.output_seq(conn, lid, ops)
+        out |= {(lid, o["id"]) for o in ops if o["seq"] == seq}
+    return out
+
+
+def _qc_slot(dt=None):
+    """The hour the quality lane stamps pieces with (quality.slot_now): the MES slot, or
+    the clock hour off-shift, so overtime keeps its own 'this hour'."""
+    dt = dt or core.local_now()
+    return core.hour_slot(dt) or "%02d:00-%02d:00" % (dt.hour, dt.hour + 1)
+
+
+def _current_quality(e, min_n):
+    """(figures to show, alert allowed): this hour once it has min_n pieces checked, else
+    the day; a DHU over fewer than min_n pieces is noise, never an alert."""
+    h, d = (e or {}).get("hour"), (e or {}).get("day")
+    cur = h if h and h["checked"] >= min_n else (d or h)
+    return cur, bool(cur and cur["checked"] >= min_n)
 
 
 def _scan_rows(conn, wd):
@@ -462,10 +478,10 @@ def line_board(conn, line_id=None, wd=None):
         roll = {}
     hrs = _hour_rows(conn, wd)
     scans = _scan_rows(conn, wd)
-    last = _last_ops(conn, {s["order_id"] for s in scans})
+    last = _output_ops(conn, scans)
     scan_out = {}
     for s in scans:
-        if s["op_id"] in last and s["result"] != "reject":
+        if (s["line_id"], s["op_id"]) in last and s["result"] in OUTPUT_RESULTS:
             d = scan_out.setdefault(s["line_id"], {})
             d[s["hour_slot"]] = d.get(s["hour_slot"], 0) + int(s["q"] or 0)
     down, _ = down_now(conn)
@@ -512,10 +528,11 @@ def line_board(conn, line_id=None, wd=None):
 def line_quality(conn, wd=None):
     """{line_id: {"hour": {...}, "day": {...}, "source": ...}} — DHU / RFT now and today.
     Quality lane's piece tally first (gio_qc_pieces, read guarded: the lane may not be
-    in this build); else scan results (defects at any operation per 100 pieces leaving
-    the line); else MES rejects."""
+    in this build); else scan results (rework + reject per 100 pieces processed, both
+    counted at every operation: one population; rework is the same piece, not another
+    unit); else MES rejects."""
     wd = wd or core.work_date()
-    slot = core.hour_slot()
+    slot = _qc_slot()
     out = {}
 
     def put(lid, key, units, defects, source, defective=None):
@@ -552,12 +569,11 @@ def line_quality(conn, wd=None):
         conn.rollback()     # quality lane not installed
 
     scans = _scan_rows(conn, wd)
-    last = _last_ops(conn, {s["order_id"] for s in scans})
     acc = {}
     for s in scans:
         a = acc.setdefault(s["line_id"], {"u": 0, "d": 0, "uh": 0, "dh": 0})
         q = int(s["q"] or 0)
-        if s["op_id"] in last and s["result"] != "reject":
+        if s["result"] in PROCESSED_RESULTS:
             a["u"] += q
             if s["hour_slot"] == slot:
                 a["uh"] += q
@@ -584,31 +600,35 @@ def line_quality(conn, wd=None):
 
 def quality_board(conn, line_id=None, wd=None):
     lim = core.setting(conn, "dhu_line_alert")
+    min_n = core.setting(conn, "dhu_min_checked", 10)   # = the quality lane's line-alert minimum
     q = line_quality(conn, wd)
     out = []
     for ln in core.lines(conn):
         if line_id and ln["id"] != line_id:
             continue
         e = q.get(ln["id"]) or {}
-        cur = e.get("hour") or e.get("day")
+        cur, enough = _current_quality(e, min_n)
         out.append({"id": ln["id"], "name": ln["name"], "hour": e.get("hour"), "day": e.get("day"),
-                    "source": e.get("source"), "alert": bool(cur and cur["dhu"] > lim)})
+                    "source": e.get("source"), "alert": bool(enough and cur["dhu"] > lim)})
     return {"limit": lim, "slot": core.hour_slot(), "lines": out}
 
 
 def line_wip(conn, line_id, order_id):
-    """WIP in front of each operation of the running order: [{seq, name, done, wip}],
-    computed here from the scan ledger (done at op k-1 minus done at op k; in front of
-    op 1 = pieces issued to the line in bundles minus done at op 1)."""
+    """WIP in front of each operation of the running order: [{seq, name, done, reject, wip}],
+    computed here from the scan ledger: in front of op k = good at op k-1 minus processed
+    (good + reject) at op k; in front of op 1 = pieces issued in bundles minus processed at
+    op 1. A reject left the line; a rework is the same piece, still in front of its op."""
     ops = core.bulletin(conn, order_id)
     if not ops:
         return []
-    done = {}
+    done, rej = {}, {}
     try:
-        for r in conn.execute("SELECT op_id, SUM(qty) AS q FROM gio_scans WHERE line_id=? AND order_id=? "
-                              "AND voided=0 AND result <> 'reject' GROUP BY op_id",
-                              (line_id, order_id)).fetchall():
-            done[r["op_id"]] = int(r["q"] or 0)
+        for r in conn.execute("SELECT op_id, result, SUM(qty) AS q FROM gio_scans WHERE line_id=? AND order_id=? "
+                              "AND voided=0 GROUP BY op_id, result", (line_id, order_id)).fetchall():
+            if r["result"] in OUTPUT_RESULTS:
+                done[r["op_id"]] = done.get(r["op_id"], 0) + int(r["q"] or 0)
+            elif r["result"] in PROCESSED_RESULTS:
+                rej[r["op_id"]] = rej.get(r["op_id"], 0) + int(r["q"] or 0)
         issued = conn.execute("SELECT COALESCE(SUM(qty),0) AS q FROM mes_bundles WHERE line_id=? AND order_id=? "
                               "AND status <> 'rejected'", (line_id, order_id)).fetchone()["q"] or 0
     except Exception:
@@ -616,9 +636,9 @@ def line_wip(conn, line_id, order_id):
         issued = 0
     out, prev = [], int(issued or 0)
     for i, op in enumerate(ops):
-        d = done.get(op["id"], 0)
-        wip = max(0, prev - d) if (i or prev) else 0
-        out.append({"seq": op["seq"], "name": op["name"], "done": d, "wip": wip})
+        d, x = done.get(op["id"], 0), rej.get(op["id"], 0)
+        wip = max(0, prev - d - x) if (i or prev) else 0
+        out.append({"seq": op["seq"], "name": op["name"], "done": d, "reject": x, "wip": wip})
         prev = d
     return out
 
@@ -736,6 +756,7 @@ def overview(conn, factory=None, username=None):
     qual = line_quality(conn)
     lim_dhu = core.setting(conn, "dhu_line_alert")
     lim_wip = core.setting(conn, "bottleneck_wip_pcs")
+    min_n = core.setting(conn, "dhu_min_checked", 10)   # = the quality lane's line-alert minimum
     metas = {r["id"]: r for r in core.lines(conn)}
     mine = {r["id"] for r in core.user_lines(conn, username)} if username else set()
     factories = sorted({(m.get("factory") or "") for m in metas.values() if m.get("factory")})
@@ -743,8 +764,7 @@ def overview(conn, factory=None, username=None):
     for b in board["lines"]:
         if factory and (metas.get(b["id"], {}).get("factory") or "") != factory:
             continue
-        q = qual.get(b["id"]) or {}
-        cur = q.get("hour") or q.get("day")
+        cur, enough = _current_quality(qual.get(b["id"]), min_n)
         wip = line_wip(conn, b["id"], b["order_id"]) if b["order_id"] else []
         worst = max((o["wip"] for o in wip), default=0)
         alerts = []
@@ -752,7 +772,7 @@ def overview(conn, factory=None, username=None):
             alerts.append("down")
         if b["red_hours"]:
             alerts.append("red_hours")
-        if cur and cur["dhu"] > lim_dhu:
+        if enough and cur["dhu"] > lim_dhu:
             alerts.append("dhu")
         if worst > lim_wip:
             alerts.append("bottleneck")
@@ -771,7 +791,7 @@ def overview(conn, factory=None, username=None):
     out.sort(key=lambda x: (not x["mine"], {"red": 0, "amber": 1, "green": 2, "none": 3}[x["status"]],
                             x["name"] or ""))
     tot_o = sum(x["output"] for x in out)
-    tot_t = sum(x["target"] for x in out)
+    tot_t = sum(x["target"] for x in out if x["source"])   # like the hub: only lines working today
     return {"work_date": board["work_date"], "lines": out, "factories": factories, "factory": factory,
             "totals": {"output": tot_o, "target": tot_t, "pct": _pct(tot_o, tot_t),
                        "down": sum(x["down"] for x in out),
