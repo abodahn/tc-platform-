@@ -1,0 +1,108 @@
+/* Garments IO / capture — scan station, boards and the printed tickets / badges.
+   Builds on gio.css. Logical properties only (Arabic mirrors). Tap targets >= 48px. */
+
+.gc-h { font-size: var(--fs-md); font-weight: 700; margin: 0 0 var(--sp-3); }
+.gc-tap { min-height: 48px; min-width: 48px; justify-content: center; }
+.gc-linepick select { min-height: 44px; min-width: 160px; }
+.gc-note { font-size: var(--fs-xs); margin: var(--sp-3) 0 0; }
+
+/* scan station: one column on phones, scan + steps beside the recent list on desktop */
+.gc-app { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr); align-items: start; }
+.gc-main { display: grid; gap: var(--sp-4); min-width: 0; }
+@media (min-width: 1024px) { .gc-app { grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); } }
+.gc-scanrow { display: flex; gap: var(--sp-2); align-items: stretch; }
+.gc-scanrow input { flex: 1 1 auto; min-width: 0; }
+.gc-state { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
+.gc-state:empty { display: none; }
+
+.gc-who { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+  padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-2); }
+.gc-who b { font-size: var(--fs-lg); }
+.gio-pad button span small, .gio-pad a span small { display: block; font-size: var(--fs-xs); font-weight: 500;
+  color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.gio-pad button:disabled { opacity: .45; cursor: not-allowed; }
+.gc-absent { opacity: .55; border-style: dashed !important; }
+.gc-bmeta { margin: -6px 0 var(--sp-3); font-variant-numeric: tabular-nums; }
+.gc-ops { margin-bottom: var(--sp-3); }
+
+.gc-qty { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; margin-bottom: var(--sp-3); }
+.gc-qty .gc-qlabel { font-weight: 600; margin-inline-end: var(--sp-1); }
+.gc-qty input { width: 6.5em; min-height: 52px; font-size: var(--fs-xl); text-align: center;
+  font-variant-numeric: tabular-nums; border: 2px solid var(--line); border-radius: var(--r-md);
+  background: var(--panel); color: var(--ink); }
+.gc-qty input:focus { border-color: var(--tc-red); outline: none; }
+.gc-qty .btn { font-size: var(--fs-xl); padding: 0 14px; }
+
+.gc-results { display: grid; gap: var(--sp-2); grid-template-columns: 2fr 1fr 1fr; }
+.gc-results .btn { justify-content: center; min-height: 64px; }
+.gc-rework { background: var(--warn-bg); color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
+.gc-reject { background: var(--crit-bg); color: var(--crit); border: 1px solid color-mix(in srgb, var(--crit) 35%, transparent); }
+.gc-results .btn:focus-visible, .gc-tap:focus-visible { outline: 2px solid var(--tc-red); outline-offset: 2px; }
+
+.gc-recent { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.gc-recent li { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line-2); }
+.gc-rmain { flex: 1 1 auto; min-width: 0; }
+.gc-rmain b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gc-rmain small { color: var(--muted); }
+.gc-rqty { font-weight: 700; min-width: 2.5em; }
+.gc-void .gc-rmain, .gc-void .gc-rqty { text-decoration: line-through; color: var(--muted); }
+
+/* boards */
+.gc-lines { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-bottom: var(--sp-4); }
+.gc-lines a { min-height: 40px; display: inline-flex; align-items: center; }
+.gc-lines a[aria-current="page"] { border-color: var(--tc-red); box-shadow: inset 0 0 0 1px var(--tc-red); }
+tr.gc-idle td { background: var(--warn-bg); }
+tr.gc-away td { color: var(--muted); }
+.gc-move { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: nowrap; }
+.gc-move select { min-height: 44px; max-width: 220px; }
+.gc-rank { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+.gc-rank li { display: flex; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line-2); }
+.gc-big-actions { display: grid; gap: var(--sp-2); grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-bottom: var(--sp-4); }
+.gc-big-actions .btn { justify-content: center; }
+.gc-form { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); align-items: end; }
+.gc-form label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); font-weight: 600; }
+.gc-form input, .gc-form select { min-height: 44px; width: 100%; }
+.gc-inline { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+.gc-inline input, .gc-inline select { min-height: 40px; }
+.gc-problems { display: grid; gap: var(--sp-2); margin: 0 0 var(--sp-3); padding: 0; list-style: none; }
+
+/* printed sheets */
+.gc-sheet { display: grid; gap: 10px; }
+.gc-badges { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.gc-badge, .gc-ticket { background: #fff; color: #101114; border: 1px dashed #9aa0a6; border-radius: var(--r-md);
+  padding: 10px; break-inside: avoid; page-break-inside: avoid; }
+.gc-badge { display: grid; grid-template-columns: 84px 1fr; gap: 10px; align-items: center; }
+.gc-qr { width: 100%; height: auto; display: block; aspect-ratio: 1; }
+.gc-qr path { fill: #000; }
+.gc-code { font-weight: 800; font-size: 15px; letter-spacing: .02em; direction: ltr; overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums; }
+.gc-name { font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; }
+.gc-small { font-size: 11px; color: #3c4043; }
+.gc-ticket-head { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: start; }
+.gc-ticket-head dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 4px 0 0; font-size: 12px; }
+.gc-ticket-head dt { color: #3c4043; }
+.gc-ticket-head dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.gc-coupons { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 0;
+  margin-top: 8px; border-top: 1px dashed #9aa0a6; }
+.gc-coupon { padding: 5px 6px; border-inline-end: 1px dashed #9aa0a6; border-bottom: 1px dashed #9aa0a6; font-size: 11px;
+  line-height: 1.25; min-height: 52px; }
+.gc-coupon b { display: block; font-size: 12px; }
+.gc-coupon .gc-code { font-size: 11px; font-weight: 700; }
+@media print {
+  @page { size: A4; margin: 8mm; }
+  .sidebar, .topbar, .gio-head .gio-actions, .gc-noprint, .flash, .toasts, .gm-launch, .gm-panel, .npop, .navback { display: none !important; }
+  .content, .main, body { background: #fff !important; padding: 0 !important; margin: 0 !important; }
+  .gc-badges { grid-template-columns: repeat(3, 1fr); gap: 3mm; }
+  .gc-tickets { grid-template-columns: 1fr 1fr; gap: 3mm; }
+  .gc-badge, .gc-ticket { border-radius: 1.5mm; padding: 2.5mm; }
+}
+@media (max-width: 640px) {
+  .gc-results { grid-template-columns: 1fr 1fr; }
+  .gc-results .btn-primary { grid-column: 1 / -1; }
+  .gc-linepick select { min-width: 0; width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gc-app * { transition: none !important; }
+}

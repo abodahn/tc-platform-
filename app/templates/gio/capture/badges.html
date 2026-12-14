@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Operator badges{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-capture.css') }}">{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.capture_operators') %}
+<div class="gio-head">
+  <div>
+    <h1 data-i18n="gio.capture.badges.title">Operator badges</h1>
+    <div class="sub gc-noprint" data-i18n="gio.capture.badges.sub">Print, cut along the dashed line and put each one in the operator's card holder.</div>
+  </div>
+  <div class="gio-actions">
+    <button type="button" class="btn btn-primary" onclick="window.print()" {{ 'disabled' if not rows }}>
+      <svg class="ico" aria-hidden="true"><use href="#i-qr"/></svg><span data-i18n="gio.capture.print">Print</span></button>
+  </div>
+</div>
+<p class="muted gc-noprint"><span data-num="{{ rows|length }}">{{ rows|length }}</span> <span data-i18n="gio.capture.badges.n">badges</span>{% if line %} · {{ line.name }}{% endif %}{% if rows|length >= 300 %} · <span data-i18n="gio.capture.badges.cap">Only the first 300 are shown. Pick one line to print the rest.</span>{% endif %}</p>
+{% if rows %}
+<div class="gc-sheet gc-badges">
+  {% for r in rows %}
+  <div class="gc-badge">
+    <div>{{ r.qr|safe }}</div>
+    <div>
+      <div class="gc-code">{{ r.badge or r.employee_code }}</div>
+      <div class="gc-name">{{ r.employee_name or '' }}</div>
+      <div class="gc-small">{{ r.employee_code }}{% if r.line_name %} · {{ r.line_name }}{% endif %}{% if r.station %} · {{ r.station }}{% endif %}</div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="panel"><div class="gio-empty"><b data-i18n="gio.capture.ops.none">No operators match</b>
+  <span data-i18n="gio.capture.badges.none_d">Add operators first, then print their badges here.</span></div></div>
+{% endif %}
+{% endblock %}

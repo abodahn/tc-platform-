@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Line board · {{ bd.line.name }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-capture.css') }}">{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.capture_my_line', line=bd.line.id) %}
+<div class="gio-head">
+  <div>
+    <h1><span data-i18n="gio.capture.board.title">Line board</span> · {{ bd.line.name }}</h1>
+    <div class="sub">{% if bd.order %}<span data-i18n="gio.order">Order</span> {{ bd.order.order_no }}{% if bd.order.style_ref %} · {{ bd.order.style_ref }}{% endif %} · {% endif %}{{ bd.work_date }}{% if bd.slot %} · {{ bd.slot }}{% endif %}</div>
+  </div>
+  <div class="gio-actions">
+    {% if can('gio_entry') %}<a class="btn btn-primary btn-sm" href="{{ url_for('gio.capture_scan', line=bd.line.id) }}" data-i18n="gio.capture.scan.title">Scan station</a>{% endif %}
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.capture_my_line', line=bd.line.id) }}" data-i18n="gio.capture.tile.my_line">My line</a>
+  </div>
+</div>
+
+{% if lines|length > 1 %}
+<nav class="gc-lines" aria-label="Lines">
+  {% for l in lines %}<a class="btn btn-ghost btn-sm" href="{{ url_for('gio.capture_line', line_id=l.id) }}" {{ 'aria-current=page' if l.id == bd.line.id }}>{{ l.name }}</a>{% endfor %}
+</nav>
+{% endif %}
+
+<div class="gio-kpis">
+  <div class="gio-kpi ok"><div class="v">{{ bd.kpi.present }}</div><div class="l" data-i18n="gio.capture.board.present">Present</div></div>
+  <div class="gio-kpi {{ 'warn' if bd.kpi.absent else '' }}"><div class="v">{{ bd.kpi.absent }}</div><div class="l" data-i18n="gio.capture.board.absent">Absent</div></div>
+  <div class="gio-kpi {{ 'warn' if bd.kpi.idle else '' }}"><div class="v">{{ bd.kpi.idle }}</div><div class="l"><span data-i18n="gio.capture.board.idle">Idle over</span> {{ idle_min }} <span data-i18n="gio.min">min</span></div></div>
+  <div class="gio-kpi"><div class="v">{{ bd.kpi.hour if bd.slot else '—' }}</div><div class="l" data-i18n="gio.capture.board.hour_pcs">Good pieces this hour</div></div>
+  <div class="gio-kpi"><div class="v">{{ bd.kpi.today }}</div><div class="l" data-i18n="gio.capture.board.today_pcs">Good pieces today</div></div>
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h3 data-i18n="gio.capture.board.people">Operators on the line</h3></div>
+  {% if bd.rows %}
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr><th data-i18n="gio.operator">Operator</th><th data-i18n="gio.status">Status</th><th data-i18n="gio.capture.board.now_on">Working on</th>
+      <th class="gio-num" data-i18n="gio.capture.board.hour">This hour</th><th class="gio-num" data-i18n="gio.capture.board.today">Today</th>
+      <th data-i18n="gio.capture.board.last">Last scan</th>{% if can('gio_entry') and bd.ops %}<th data-i18n="gio.capture.board.move">Move to</th>{% endif %}</tr></thead>
+    <tbody>
+    {% for r in bd.rows %}
+    <tr class="{{ 'gc-idle' if r.idle else ('gc-away' if not r.present else '') }}">
+      <td><b>{{ r.name or r.code }}</b><div class="muted" style="font-size:12px">{{ r.station or '' }}{% if r.station %} · {% endif %}{{ r.badge or r.code }}</div></td>
+      <td>{% if not r.present %}<span class="gio-chip" data-i18n="gio.capture.board.absent">Absent</span>
+          {% elif r.idle %}<span class="gio-chip warn" data-i18n="gio.capture.board.idle_chip">Idle</span>
+          {% else %}<span class="gio-chip ok" data-i18n="gio.capture.board.working">Working</span>{% endif %}</td>
+      <td>{{ r.op_name or '—' }}</td>
+      <td class="gio-num">{{ r.hour }}</td><td class="gio-num"><b>{{ r.today }}</b></td>
+      <td>{% if r.last_ts %}{{ r.last_ts|lt(16) }}{% else %}<span class="muted">—</span>{% endif %}</td>
+      {% if can('gio_entry') and bd.ops %}
+      <td>
+        <form method="post" action="{{ url_for('gio.capture_line_move', line_id=bd.line.id) }}" class="gc-move">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="employee_id" value="{{ r.employee_id }}">
+          <select name="op_id" aria-label="Operation">
+            {% for o in bd.ops %}<option value="{{ o.id }}" {{ 'selected' if o.id == r.op_id }}>{{ o.seq }} {{ o.name }}</option>{% endfor %}
+          </select>
+          <button class="btn btn-ghost btn-sm gc-tap" data-i18n="gio.capture.board.move_btn">Move</button>
+        </form>
+      </td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="gio-empty"><b data-i18n="gio.capture.board.empty">No operators on this line</b>
+    <span data-i18n="gio.capture.board.empty_d">Add operators to this line under Operators &amp; badges, or start scanning: anyone who scans here shows up.</span></div>
+  {% endif %}
+</section>
+
+{% if can('gio_manage') and bd.ops %}
+<section class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="gio.capture.board.output_op">Output operation</h3></div>
+  <div class="panel-pad">
+    <p class="muted" data-i18n="gio.capture.board.output_op_d">Good pieces at this operation are the line's hourly output in MES (scan lines only). Default: the last operation.</p>
+    <form method="post" action="{{ url_for('gio.capture_line_output_op', line_id=bd.line.id) }}" class="gc-inline">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <select name="seq" aria-label="Output operation"><option value="" data-i18n="gio.capture.board.last_op">Last operation</option>
+        {% for o in bd.ops %}<option value="{{ o.seq }}" {{ 'selected' if o.seq == bd.output_seq and not loop.last }}>{{ o.seq }} {{ o.name }}</option>{% endfor %}
+      </select>
+      <button class="btn btn-ghost btn-sm gc-tap" data-i18n="gio.save">Save</button>
+    </form>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
