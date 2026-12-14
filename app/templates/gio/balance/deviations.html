@@ -19,11 +19,11 @@
   </form>
 </div>
 <div class="gio-kpis">
-  <div class="gio-kpi {{ 'warn' if d.items else 'ok' }}"><div class="v">{{ d.items|length }}</div><div class="l" data-i18n="gio.balance.dev_count">Over standard</div></div>
+  <div class="gio-kpi {{ 'warn' if d['items'] else 'ok' }}"><div class="v">{{ d['items']|length }}</div><div class="l" data-i18n="gio.balance.dev_count">Over standard</div></div>
   <div class="gio-kpi"><div class="v">{{ d.checked }}</div><div class="l" data-i18n="gio.balance.dev_checked">Operator × operation checked</div></div>
 </div>
 <section class="panel">
-  {% if d.items %}
+  {% if d['items'] %}
   <div class="tbl-scroll"><table class="tbl">
     <thead><tr>
       <th data-i18n="gio.operator">Operator</th><th data-i18n="gio.operation">Operation</th>
@@ -31,7 +31,7 @@
       <th class="gio-num" data-i18n="gio.balance.dev_pct">Over by</th><th class="gio-num" data-i18n="gio.pcs">pcs</th>
       <th data-i18n="gio.balance.trend7">Last 7 days</th></tr></thead>
     <tbody>
-    {% for i in d.items %}
+    {% for i in d['items'] %}
     <tr>
       <td><b>{{ i.name }}</b><div class="muted" style="font-size:12px">{{ i.code }}{% if i.line_name %} · {{ i.line_name }}{% endif %}</div></td>
       <td>{{ i.op_name }}</td>

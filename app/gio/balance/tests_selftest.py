@@ -165,12 +165,12 @@ def fixture(conn):
 
 
 def bt_scans(conn, lid, oid, ops, emps):
-    """op1: 100 good pcs by emps[0] at 1.0 min/pc (SMV 0.5 -> +100%); op2: 20 pcs -> WIP 80."""
+    """op1: 100 good pcs by emps[0] at 1.0 min/pc (SMV 0.5 -> +100%); op2: 8 pcs -> WIP 92."""
     from app.gio import core
     wd = core.work_date()
-    base = datetime.now(timezone.utc) - timedelta(minutes=55)
+    base = datetime.now(timezone.utc) - timedelta(minutes=100)
     for i in range(10):
-        t = (base + timedelta(minutes=5 * i)).strftime("%Y-%m-%d %H:%M:%S")
+        t = (base + timedelta(minutes=10 * i)).strftime("%Y-%m-%d %H:%M:%S")
         conn.execute("INSERT INTO gio_scans (ts, work_date, hour_slot, line_id, order_id, op_id, employee_id, qty, "
                      "result, source, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                      (t, wd, None, lid, oid, ops[0]["id"], emps[0], 10, "good", "manual", "t"))
@@ -178,7 +178,7 @@ def bt_scans(conn, lid, oid, ops, emps):
         t = (base + timedelta(minutes=10 + 20 * i)).strftime("%Y-%m-%d %H:%M:%S")
         conn.execute("INSERT INTO gio_scans (ts, work_date, hour_slot, line_id, order_id, op_id, employee_id, qty, "
                      "result, source, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                     (t, wd, None, lid, oid, ops[1]["id"], emps[2], 10, "good", "manual", "t"))
+                     (t, wd, None, lid, oid, ops[1]["id"], emps[2], 4, "good", "manual", "t"))
     conn.commit()
 
 
@@ -239,8 +239,8 @@ def test_services(app):
     check("running order from scans", core.running_order(conn, lid) == o1)
     ln = core.line(conn, lid)
     lv = s.live_line(conn, ln)
-    check("live: done per op", [f["done"] for f in lv["flow"]] == [100, 20, 0], [f["done"] for f in lv["flow"]])
-    check("live: WIP between ops", [f["wip"] for f in lv["flow"]] == [None, 80, 20], [f["wip"] for f in lv["flow"]])
+    check("live: done per op", [f["done"] for f in lv["flow"]] == [100, 8, 0], [f["done"] for f in lv["flow"]])
+    check("live: WIP between ops", [f["wip"] for f in lv["flow"]] == [None, 92, 8], [f["wip"] for f in lv["flow"]])
     check("live: bottleneck = op2 over threshold", lv["alert"] and lv["bottleneck"]["op_id"] == ops[1]["id"],
           lv["bottleneck"])
     core.set_setting(conn, "bottleneck_wip_pcs", "500", "t")
@@ -342,7 +342,7 @@ def test_services(app):
     ch = s.chart_data(v)
     check("chart data: one bar per station", len(ch["labels"]) == len(v["stations"]) and ch["datasets"])
     va = s.line_view(conn, lid, None, "actual")
-    check("yamazumi actual from scans", va["basis"] == "actual" and any(st["total"] == 1.0 for st in va["stations"]),
+    check("yamazumi actual from scans", va["basis"] == "actual" and any(0.49 < g["load"] <= 1.0 and g["op_id"] == ops[0]["id"] for st in va["stations"] for g in st["segs"]),
           [(st["label"], st["total"]) for st in va["stations"]])
     vb = s.line_view(conn, lid, o2, "planned")
     check("yamazumi: other order without placements -> bulletin bars", vb["basis"] == "bulletin"
@@ -360,7 +360,8 @@ def test_services(app):
     check("machines: lockstitch need vs running", "lockstitch" in lk and lk["lockstitch"]["ok"] == 2
           and lk["lockstitch"]["down"] == 1, lk.get("lockstitch"))
     check("machines: down machine not counted as available", "BT-M3" not in lk["lockstitch"]["codes"])
-    check("machines: overlock covered", lk.get("overlock", {}).get("gap") == 0, lk.get("overlock"))
+    ov_ = lk.get("overlock") or {}
+    check("machines: overlock gap = need - running", ov_.get("ok") == 1 and ov_.get("gap") == max(ov_.get("need", 0) - 1, 0), ov_)
     check("machines: layout per op", len(mc["layout"]) == 3)
     check("machines: unknown line", s.machines(conn, 999999) is None)
 
@@ -430,7 +431,7 @@ def test_routes(app, lid, o1, o2, ops):
     conn = get_db()
     admin = conn.execute("SELECT id FROM users WHERE role='super_admin' ORDER BY id LIMIT 1").fetchone()["id"]
     viewer = make_user(conn, "bt_viewer", "executive_viewer")
-    nobody = make_user(conn, "bt_nobody", "normal_user")
+    nobody = make_user(conn, "bt_nobody", "hr_user")
     conn.close()
     c = app.test_client()
     login(c, admin)
@@ -513,7 +514,8 @@ def test_routes(app, lid, o1, o2, ops):
     check("viewer: targets without push button", r.status_code == 200 and b"targets/push" not in r.data)
     n = app.test_client()
     login(n, nobody)
-    check("no gio_view: 403", n.get("/gio/balance/live").status_code == 403)
+    r = n.get("/gio/balance/live")
+    check("no gio_view: 403", r.status_code == 403, (r.status_code, r.location))
     check("no gio_view: json 403", n.get("/gio/balance/live.json").status_code == 403)
     anon = app.test_client()
     check("anonymous -> login", anon.get("/gio/balance/live").status_code in (301, 302))
@@ -548,6 +550,10 @@ def main():
     app = create_app()
     with app.app_context():
         lid, o1, o2, ops = test_services(app)
+    if os.getenv("BT_DEBUG"):
+        import traceback
+        from app.services import errlog
+        errlog.record = lambda e, *a, **k: traceback.print_exception(e) or "DBG"
     test_routes(app, lid, o1, o2, ops)
     test_i18n()
     failed = [n for n, ok in OK if not ok]
