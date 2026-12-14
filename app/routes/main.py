@@ -1309,6 +1309,11 @@ def search():
                 if fuzzy(f"{t['ticket_no']} {t['machine_code']} {t['description']}"):
                     results.append({"type": "ticket", "name": f"{t['ticket_no']} · {t['machine_code']}",
                                     "sub": "Ticket", "url": url_for("maintenance.ticket_detail", tid=t["id"])})
+            from app.approvals.guide import t as _gt
+            if fuzzy(" ".join(_gt(x, k) for x in ("en", "ar", "tr") for k in ("mt2f.nav", "mt2f.search_terms"))):
+                lg = user.get("lang_pref") or "en"
+                results.append({"type": "module", "name": _gt(lg, "mt2f.nav"),
+                                "sub": _gt(lg, "nav.maintenance"), "url": url_for("maintenance.heatmap")})
         from app.maintenance.preorders import can_review as _pp_review
         if _pp_review(user):
             from app.approvals.guide import t as _gt
