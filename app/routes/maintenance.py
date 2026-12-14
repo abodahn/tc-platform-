@@ -630,13 +630,11 @@ def _may_test(t):
     u = _u() or {}
     if not t:
         return False
-    if _is_requester(t):
-        return True
-    if not _can_test():
-        return False
     if _can("maint_manage") or u.get("role") == "production_supervisor":
         return True
-    return not _is_fixer(t, u)
+    if _can_test() and _is_fixer(t, u):   # a technician who reported AND fixed it still may not
+        return False
+    return _is_requester(t) or _can_test()
 
 
 def _reopen_window_ok(conn, t):
@@ -731,8 +729,8 @@ def _lifecycle(conn, t):
         steps.append(("mt2a.st_cancelled", last["ticket_cancel"]["created_at"]))
     steps.sort(key=lambda x: x[1] or "")
     now = svc._now()
-    end = t["closed_at"] or (last["ticket_cancel"]["created_at"] if st == "cancelled" and "ticket_cancel" in last
-                             else None)
+    end = t["closed_at"] if st == "closed" else (
+        last["ticket_cancel"]["created_at"] if st == "cancelled" and "ticket_cancel" in last else None)
     open_ = st in svc.OPEN_TICKET_STATUSES
     times = {
         "response": svc._minutes_between(t["created_at"], t["assigned_at"]) if t["assigned_at"] else None,
@@ -860,7 +858,7 @@ def ticket_cancel(tid):
     if ok:
         from app.maintenance import machine_screen as ms
         ms.pause_work(tid, _u(), request.remote_addr, reason="cancel", everyone=True)
-    flash("mt2a.cancelled" if ok else ("mt2a." + msg if msg in ("dup_not_found", "wrong_status") else msg),
+    flash("mt2a.cancelled" if ok else "mt2a." + msg,
           "success" if ok else "error")
     return _back(tid)
 

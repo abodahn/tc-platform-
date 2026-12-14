@@ -12690,5 +12690,6 @@
   "mt2a.wait_receive": "The store gave out the parts. The technician must confirm he received them (button on the parts request on this page).",
   "mt2a.work_order": "Work order",
   "mt2a.working_now": "Working now",
-  "mt2a.reason_required": "Please write the reason."
+  "mt2a.reason_required": "Please write the reason.",
+  "mt2a.parts_out": "The technician still has parts from the store for this job. Return them to the store first, then cancel."
 }

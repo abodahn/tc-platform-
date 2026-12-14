@@ -395,13 +395,118 @@ with app.app_context():
     ca = client(AR)
     ck("Arabic user: page renders RTL", 'dir="rtl"' in ca.get("/maintenance/tickets/%d" % G).get_data(as_text=True))
 
+    print("\n(11) review round: cancel side effects, test rule, times, hand-over timer")
+
+    def flashes(cl):
+        with cl.session_transaction() as s_:
+            return [m for _, m in s_.pop("_flashes", [])]
+
+    M4 = machine("A2-004")
+    # cancel in waiting_approval: the pending request and its rungs are cancelled, approving later refused
+    H = report(M4, REQ, dup=True)
+    x("UPDATE mnt_tickets SET status='waiting_approval', assigned_to='Tarek One' WHERE id=?", (H,))
+    rq2 = x("INSERT INTO mnt_requests (request_no,ticket_id,status,created_at) "
+            "VALUES ('SPR-A2b',?,'waiting_approval','2026-01-01')", (H,))
+    rq3 = x("INSERT INTO mnt_requests (request_no,ticket_id,status,created_at) "
+            "VALUES ('SPR-A2c',?,'returned','2026-01-01')", (H,))
+    ap2 = x("INSERT INTO mnt_approvals (request_id,level,approver_role,status,created_at) "
+            "VALUES (?,1,'maintenance_manager','pending','2026-01-01')", (rq2,))
+    post(cm, "/maintenance/tickets/%d/cancel" % H, {"reason": "wrong machine"})
+    ck("manager cancels in waiting_approval", st(H) == "cancelled")
+    ck("pending + returned requests cancelled with the ticket",
+       one("SELECT status FROM mnt_requests WHERE id=?", (rq2,))["status"] == "cancelled"
+       and one("SELECT status FROM mnt_requests WHERE id=?", (rq3,))["status"] == "cancelled")
+    ck("its pending approval rung cancelled (leaves the approvers' queue)",
+       one("SELECT status FROM mnt_approvals WHERE id=?", (ap2,))["status"] == "cancelled")
+    ok_, msg_ = svc.decide_approval(ap2, "approve", "", MGR, is_admin=True)
+    ck("approving it later is refused; the ticket stays cancelled",
+       not ok_ and st(H) == "cancelled", (ok_, msg_, st(H)))
+    # old data: a cancelled ticket whose request was left waiting before this fix
+    rq4 = x("INSERT INTO mnt_requests (request_no,ticket_id,status,created_at) "
+            "VALUES ('SPR-A2d',?,'waiting_approval','2026-01-01')", (H,))
+    ap4 = x("INSERT INTO mnt_approvals (request_id,level,approver_role,status,created_at) "
+            "VALUES (?,1,'maintenance_manager','pending','2026-01-01')", (rq4,))
+    ok_, msg_ = svc.decide_approval(ap4, "approve", "", MGR, is_admin=True)
+    ck("decide_approval refuses any request of a cancelled ticket (stale rows)",
+       not ok_ and msg_ == "request_closed" and st(H) == "cancelled"
+       and one("SELECT status FROM mnt_approvals WHERE id=?", (ap4,))["status"] == "pending", (ok_, msg_))
+
+    # parts still with the technician: cancel refused until they are returned
+    I = report(M4, REQ, dup=True)
+    x("UPDATE mnt_tickets SET status='parts_issued', assigned_to='Tarek One' WHERE id=?", (I,))
+    sp2 = x("INSERT INTO mnt_spare_parts (code,name,stock_qty,reserved_qty,uom,is_active,created_at) "
+            "VALUES ('A2-SP2','bobbin',5,0,'pcs',1,'2026-01-01')")
+    x("INSERT INTO mnt_stock_movements (spare_id,type,qty,ticket_id,created_at) VALUES (?,'issue',-2,?,'2026-01-01')",
+      (sp2, I))
+    flashes(cm)
+    post(cm, "/maintenance/tickets/%d/cancel" % I, {"reason": "not needed"})
+    ck("parts out: cancel refused, status kept, 'return the parts first' shown",
+       st(I) == "parts_issued" and "mt2a.parts_out" in flashes(cm))
+    x("INSERT INTO mnt_stock_movements (spare_id,type,qty,ticket_id,created_at) VALUES (?,'return',2,?,'2026-01-02')",
+      (sp2, I))
+    post(cm, "/maintenance/tickets/%d/cancel" % I, {"reason": "not needed"})
+    ck("after the parts are returned the cancel goes through", st(I) == "cancelled")
+
+    # duplicate-of: a long number is 'not found', never a crash
+    J = report(M4, REQ, dup=True)
+    ok_, msg_ = svc.cancel_ticket(J, "dup", "99999999999", MGR)
+    ck("duplicate_of 99999999999 -> dup_not_found (no int overflow)", not ok_ and msg_ == "dup_not_found", msg_)
+    r_ = post(cm, "/maintenance/tickets/%d/cancel" % J, {"reason": "dup", "duplicate_of": "99999999999"})
+    ck("same via the page: redirect, not a 500", r_.status_code == 302 and st(J) != "cancelled", r_.status_code)
+    flashes(cm)
+    post(cm, "/maintenance/tickets/%d/cancel" % J, {"reason": "   "})
+    ck("blank reason: translated key flashed, never the raw code",
+       flashes(cm) == ["mt2a.reason_required"] and st(J) != "cancelled")
+
+    # a technician who reported the fault himself and fixed it may not pass it
+    K = report(M4, T2, dup=True)
+    post(cm, "/maintenance/tickets/%d/assign" % K, {"technician": "Tamer Two"})
+    post(c2, "/maintenance/tickets/%d/diagnosis" % K, {"fault_found": "loose belt"})
+    post(c2, "/maintenance/tickets/%d/repair" % K, {"action_performed": "belt tightened", "machine_running": "Yes"})
+    ck("self-reported job reached testing", st(K) == "testing")
+    ck("reporter-fixer gets no test form", "maintenance/tickets/%d/test" % K not in page(c2, K))
+    ck("reporter-fixer POST /test -> 403",
+       post(c2, "/maintenance/tickets/%d/test" % K, {"test_result": "Pass"}).status_code == 403 and st(K) == "testing")
+    ck("reporter-fixer refused on the machine-screen hand-back",
+       post(c2, "/maintenance/m/A2-004/handback", {"ticket_id": K, "ok": "1"}).status_code == 403 and st(K) == "testing")
+    ck("another technician may test it", "maintenance/tickets/%d/test" % K in page(c1, K))
+
+    # reopened ticket: 'time since report' keeps running, not frozen at the old close
+    L = report(M4, REQ, dup=True)
+    three = (datetime.now(timezone.utc) - timedelta(days=3)).strftime(TS)
+    two = (datetime.now(timezone.utc) - timedelta(days=2)).strftime(TS)
+    x("UPDATE mnt_tickets SET status='reopened', created_at=?, closed_at=?, reopened_at=? WHERE id=?",
+      (three, two, two, L))
+    bl = page(cm, L)
+    ck("reopened: elapsed counts to now (3 d), not to the old close (1 d)",
+       re.search(r'mt2a.elapsed">Time since report</div><b>3 <span', bl) is not None)
+    x("UPDATE mnt_tickets SET status='closed' WHERE id=?", (L,))
+    ck("closed: elapsed stops at the close (1 d)",
+       re.search(r'mt2a.elapsed">Time since report</div><b>1 <span', page(cm, L)) is not None)
+
+    # hand-over mid-repair ends the old technician's timer
+    N = report(M4, REQ, dup=True)
+    post(cm, "/maintenance/tickets/%d/assign" % N, {"technician": "Tarek One"})
+    post(c1, "/maintenance/tickets/%d/work" % N, {"action": "start"})
+    ck("Tarek's session open", one("SELECT COUNT(*) n FROM mnt_labour WHERE ticket_id=? AND user_id=? "
+                                   "AND ended_at IS NULL", (N, T1["id"]))["n"] == 1)
+    post(cm, "/maintenance/tickets/%d/assign" % N, {"technician": "Tamer Two"})
+    ck("hand-over ends the old technician's session (reason handover)",
+       one("SELECT COUNT(*) n FROM mnt_labour WHERE ticket_id=? AND user_id=? AND ended_at IS NULL",
+           (N, T1["id"]))["n"] == 0
+       and one("SELECT end_reason FROM mnt_labour WHERE ticket_id=? AND user_id=?", (N, T1["id"]))["end_reason"]
+       == "handover")
+    post(cm, "/maintenance/tickets/%d/assign" % N, {"technician": "Tamer Two", "priority": "high"})
+    ck("re-saving the same technician is not a hand-over", tk(N)["assigned_to"] == "Tamer Two")
+
 I18N = ROOT / "app" / "static" / "i18n"
 raw = {lg: (I18N / f"{lg}.json").read_bytes() for lg in ("en", "ar", "tr")}
 dicts = {lg: json.loads(b.decode("utf-8")) for lg, b in raw.items()}
 used = set()
 for p in ("templates/maintenance/ticket_detail.html", "routes/maintenance.py"):
     used |= set(re.findall(r"\bmt2a\.[a-z_]+", (ROOT / "app" / p).read_text(encoding="utf-8")))
-used |= {"mt2a." + c for c in ("wrong_status", "ticket_not_found", "bad_ticket_id", "no_session", "dup_not_found")}
+used |= {"mt2a." + c for c in ("wrong_status", "ticket_not_found", "bad_ticket_id", "no_session", "dup_not_found",
+                                  "parts_out", "reason_required")}
 missing = sorted(k for k in used for lg in dicts if k not in dicts[lg])
 ck("every mt2a.* key used is in en, ar and tr", not missing, missing[:8])
 ck("Arabic mt2a.* are Arabic script",

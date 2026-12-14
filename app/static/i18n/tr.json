@@ -12690,5 +12690,6 @@
   "mt2a.wait_receive": "Depo parçaları verdi. Teknisyen teslim aldığını onaylamalı (bu sayfadaki parça talebindeki düğme).",
   "mt2a.work_order": "İş emri",
   "mt2a.working_now": "Şu an çalışan",
-  "mt2a.reason_required": "Lütfen nedeni yazın."
+  "mt2a.reason_required": "Lütfen nedeni yazın.",
+  "mt2a.parts_out": "Teknisyende bu iş için depodan alınmış parçalar var. Önce parçaları depoya iade edin, sonra iptal edin."
 }

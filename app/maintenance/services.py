@@ -456,7 +456,13 @@ def review_assign(ticket_id, technician, priority, response_due, resolution_due,
                f"{no} assigned to you", "ticket", ticket_id, "info", link)
         _notify_people(conn, _usernames_for(conn, [technician]), "Work order assigned",
                        "%s assigned to you", link, args=(no,), actor=user)
-        if handover:
+        if handover:   # the old technician's timer stops here, not at the stale sweep
+            from app.maintenance import machine_screen as ms
+            for un in _usernames_for(conn, [old]):
+                u_row = conn.execute("SELECT id FROM users WHERE username=?", (un,)).fetchone()
+                if u_row:
+                    ms._end_sessions(conn, ms._open_sessions(conn, ticket_id=ticket_id, user_id=u_row["id"]),
+                                     "handover")
             _notify_people(conn, _usernames_for(conn, [old]), "Job handed over",
                            "%s was given to %s", link, args=(no, technician), actor=user)
         conn.commit()
@@ -492,7 +498,9 @@ def _machine_running_if_free(conn, ticket_id):
 def _release_ticket_reservations(conn, ticket_id):
     """Free any parts reserved by this ticket's still-approved (unissued) requests,
     and mark those requests cancelled -- so cancelling/rejecting a ticket can't
-    strand reserved stock as permanently unavailable."""
+    strand reserved stock as permanently unavailable. Requests still on their way
+    (waiting for approval, sent back, out of stock) are cancelled too, with their
+    open approval rungs: approving one later would reopen the dead ticket."""
     reqs = conn.execute("SELECT id FROM mnt_requests WHERE ticket_id=? AND status='approved'",
                         (ticket_id,)).fetchall()
     for r in reqs:
@@ -500,6 +508,11 @@ def _release_ticket_reservations(conn, ticket_id):
                                 "WHERE request_id=? AND spare_id IS NOT NULL", (r["id"],)).fetchall():
             _reserve(conn, it["spare_id"], -(it["qty_approved"] or 0))
         conn.execute("UPDATE mnt_requests SET status='cancelled' WHERE id=?", (r["id"],))
+    conn.execute("UPDATE mnt_approvals SET status='cancelled' WHERE status='pending' AND request_id IN "
+                 "(SELECT id FROM mnt_requests WHERE ticket_id=? AND status IN "
+                 "('submitted','waiting_approval','returned','out_of_stock'))", (ticket_id,))
+    conn.execute("UPDATE mnt_requests SET status='cancelled' WHERE ticket_id=? AND status IN "
+                 "('submitted','waiting_approval','returned','out_of_stock')", (ticket_id,))
 
 
 def reject_ticket(ticket_id, reason, user, ip=None):
@@ -544,7 +557,7 @@ def cancel_ticket(ticket_id, reason, duplicate_of, user, ip=None, allowed=CANCEL
         if dup:
             row = conn.execute("SELECT id, ticket_no FROM mnt_tickets WHERE UPPER(ticket_no)=?",
                                (dup.upper(),)).fetchone()
-            if not row and dup.isdigit():
+            if not row and dup.isdigit() and len(dup) <= 9:   # longer overflows the PG int id
                 row = conn.execute("SELECT id, ticket_no FROM mnt_tickets WHERE id=?", (int(dup),)).fetchone()
             if not row or row["id"] == ticket_id:
                 return False, "dup_not_found"
@@ -552,6 +565,10 @@ def cancel_ticket(ticket_id, reason, duplicate_of, user, ip=None, allowed=CANCEL
         if not _claim(conn, ticket_id, allowed):
             conn.rollback()
             return False, "wrong_status"
+        if conn.execute("SELECT -COALESCE(SUM(qty),0) n FROM mnt_stock_movements WHERE ticket_id=? "
+                        "AND type IN ('issue','return')", (ticket_id,)).fetchone()["n"] > 0:
+            conn.rollback()   # parts are still with the technician: return them to the store first
+            return False, "parts_out"
         t = conn.execute("SELECT ticket_no, assigned_to FROM mnt_tickets WHERE id=?", (ticket_id,)).fetchone()
         _release_ticket_reservations(conn, ticket_id)
         set_ticket_status(conn, ticket_id, "cancelled", user, ip, force=True, comment=reason)
@@ -896,6 +913,10 @@ def decide_approval(approval_id, decision, comment, user, ip=None, is_admin=Fals
                 "SELECT 1 FROM mnt_approvals WHERE request_id=? AND status IN ('rejected','returned')",
                 (rid,)).fetchone():
             return False, "request_closed"
+        tk = conn.execute("SELECT t.status FROM mnt_tickets t JOIN mnt_requests r ON r.ticket_id=t.id "
+                          "WHERE r.id=?", (rid,)).fetchone()
+        if tk and tk["status"] in ('cancelled', 'rejected', 'closed'):
+            return False, "request_closed"   # approving would drag the dead ticket back open
         # Idempotency: a decided row can never be decided again. Re-approving an
         # already-approved request used to re-run the reservation loop and
         # inflate reserved_qty (double-click / refresh-repost = broken stock).
