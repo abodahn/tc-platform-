@@ -643,17 +643,23 @@ def bottleneck_board(conn, line_id=None, wd=None):
 
 
 def packing_board(conn):
-    """Open orders: pieces packed vs ordered. Pack lane first (its ready_board, when the
-    lane is in this build), else shipping cartons. Whitelisted fields only: the lane's
-    rows carry buyer / PO, which a public TV must never show."""
+    """Open orders: pieces packed vs ordered, by ship date. Orders with a carton plan in
+    the pack lane use it (its ready_board, when the lane is in this build); every other
+    open order falls back to shipping cartons, so an order is never missing from the TV
+    just because nobody planned its cartons yet. Whitelisted fields only: the lane's rows
+    carry buyer / PO, which a public TV must never show."""
+    out, seen, source = [], set(), "shipping"
     try:
         from app.gio.pack import services as psvc
         res = psvc.ready_board(conn)
-        if isinstance(res, list) and res:
-            return {"orders": [{"order_no": r.get("order_no"), "style": r.get("style_ref") or r.get("style_name"),
-                                "qty": int(r.get("ordered") or r.get("qty") or 0), "packed": int(r.get("packed") or 0),
-                                "pct": r.get("pct"), "ship_date": r.get("ship_date")} for r in res[:14]],
-                    "source": "pack"}
+        if isinstance(res, list):
+            for r in res:
+                seen.add(r.get("order_no"))
+                out.append({"order_no": r.get("order_no"), "style": r.get("style_ref") or r.get("style_name"),
+                            "qty": int(r.get("ordered") or r.get("qty") or 0), "packed": int(r.get("packed") or 0),
+                            "pct": r.get("pct"), "ship_date": r.get("ship_date")})
+            if res:
+                source = "pack"
     except Exception:
         conn.rollback()     # pack lane not installed (or an older one)
     try:
@@ -663,17 +669,19 @@ def packing_board(conn):
             " JOIN shp_shipments s ON s.id = c.shipment_id "
             " WHERE s.order_id = o.id AND COALESCE(s.status,'') <> 'cancelled') AS packed "
             "FROM ord_orders o WHERE o.status IN ('confirmed','in_production') "
-            "ORDER BY COALESCE(o.ship_date,'9999-12-31'), o.id LIMIT 14").fetchall()
+            "ORDER BY COALESCE(o.ship_date,'9999-12-31'), o.id LIMIT 40").fetchall()
     except Exception:
         conn.rollback()
         rows = []
-    out = []
     for r in rows:
+        if r["order_no"] in seen:
+            continue
         qty, packed = float(r["qty"] or 0), float(r["packed"] or 0)
         out.append({"order_no": r["order_no"], "style": r["style_ref"] or r["style_name"],
                     "qty": int(qty), "packed": int(packed), "pct": _pct(min(packed, qty), qty),
                     "ship_date": r["ship_date"]})
-    return {"orders": out, "source": "shipping"}
+    out.sort(key=lambda o: (o.get("ship_date") or "9999-12-31", o.get("order_no") or ""))
+    return {"orders": out[:14], "source": source}
 
 
 def machines_screen(conn, line_id=None):

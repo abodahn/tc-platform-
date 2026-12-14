@@ -146,7 +146,12 @@
       headers: { "Content-Type": "application/json", "X-CSRF-Token": tok, "Accept": "application/json" },
       body: JSON.stringify(body || {})
     }).then(function (r) {
-      return r.json().catch(function () { return { ok: false, error: "gio.err.network" }; });
+      // Signed out (bounced to /login) or a stale CSRF token (an HTML 400/403 page):
+      // retrying with this page cannot help, the user must reload / sign in.
+      // A JSON 400/403 is a real answer from the route and is passed through.
+      if (r.redirected && /\/login/.test(r.url)) return { ok: false, error: "gio.err.auth" };
+      var auth = r.status === 400 || r.status === 401 || r.status === 403;
+      return r.json().catch(function () { return { ok: false, error: auth ? "gio.err.auth" : "gio.err.network" }; });
     }, function () { return { ok: false, error: "gio.err.network" }; });
   }
 

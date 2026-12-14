@@ -207,20 +207,41 @@ def main():
         mine = [r for r in b["rows"] if r["line_id"] == S["line_id"]]
         check("bottlenecks: live WIP 56 in front of op B (rework went through it)", mine
               and mine[0]["op"] == "Assist op B" and mine[0]["wip"] == 56 and mine[0]["basis"] == "scan", mine)
+        # merged build: the quality lane's demo seeds tally pieces; this check is about the
+        # fallback, so empty them in this throwaway DB first
+        for _t in ("gio_qc_piece_defects", "gio_qc_pieces"):
+            try:
+                conn.execute("DELETE FROM " + _t)
+                conn.commit()
+            except Exception:
+                conn.rollback()
         q = svc.quality(conn)
         check("quality (lots fallback): DHU from today's lots, line rejects", q["basis"] == "lots"
               and q["units"] >= 200 and any(r["line_id"] == S["line_id"] and r["defects"] == 6 for r in q["lines"]), q)
         check("quality: top defect named", any(t[0] == "Assist skip stitch" for t in q["top"]), q["top"])
-        # the quality lane's piece tally, faked only inside this temp DB: a line with no checked pieces
+        # the quality lane's real piece tally (merged build): a line with no checked pieces
         # has NO DHU / RFT (was reported as DHU 0.00, RFT 0%)
-        conn.execute("CREATE TABLE gio_qc_pieces (id INTEGER PRIMARY KEY AUTOINCREMENT, line_id INTEGER, "
-                     "work_date TEXT, employee_id INTEGER, qty INTEGER, result TEXT, defect_code TEXT, voided INTEGER)")
-        conn.execute("INSERT INTO gio_qc_pieces (line_id, work_date, qty, result, voided) VALUES (?,?,?,?,0)",
-                     (S["line_id"] + 1000, wd0, 10, "good"))
+        conn.execute("INSERT INTO gio_qc_pieces (ts, work_date, hour_slot, line_id, stage, result, voided) "
+                     "VALUES (?,?,?,?,?,?,0)", ("2026-01-01 08:00:00", wd0, "08:00-09:00", S["line_id"] + 1000,
+                                                "endline", "pass"))
         q0 = svc.quality(conn, S["line_id"])
         check("quality (pieces): a line with nothing checked has no DHU/RFT, not 0", q0["basis"] == "pieces"
               and q0["units"] == 0 and q0["dhu"] is None and q0["rft"] is None, q0)
-        conn.execute("DROP TABLE gio_qc_pieces")
+        # two defects on one piece: 2 checked, 1 bad piece, 2 defects -> DHU 100, RFT 50, code named
+        pid = conn.execute("INSERT INTO gio_qc_pieces (ts, work_date, hour_slot, line_id, stage, result, voided) "
+                           "VALUES (?,?,?,?,?,?,0)", ("2026-01-01 08:10:00", wd0, "08:00-09:00", S["line_id"],
+                                                      "endline", "defect")).lastrowid
+        for code in ("SKIP", "OPEN"):
+            conn.execute("INSERT INTO gio_qc_piece_defects (piece_id, code) VALUES (?,?)", (pid, code))
+        conn.execute("INSERT INTO gio_qc_pieces (ts, work_date, hour_slot, line_id, stage, result, voided) "
+                     "VALUES (?,?,?,?,?,?,0)", ("2026-01-01 08:20:00", wd0, "08:00-09:00", S["line_id"],
+                                                "endline", "pass"))
+        q1 = svc.quality(conn, S["line_id"])
+        check("quality (pieces, real schema): units 2, defects 2, DHU 100, RFT 50, codes named",
+              q1["units"] == 2 and q1["defects"] == 2 and q1["dhu"] == 100.0 and q1["rft"] == 50.0
+              and {t[0] for t in q1["top"]} == {"SKIP", "OPEN"}, q1)
+        conn.execute("DELETE FROM gio_qc_piece_defects")
+        conn.execute("DELETE FROM gio_qc_pieces")
         conn.commit()
         md = svc.machines_down(conn)
         check("machines_down: stopped test machine with open ticket + minutes",
@@ -234,6 +255,19 @@ def main():
         p = svc.order_progress(conn, "so-9701")
         check("order_progress: ordered / sewn good / days left", p and p["qty"] == 5000
               and p["sewn"] == 7 * 30 + 25 - 6 and p["days_left"] == 5, p)
+        cid = conn.execute("INSERT INTO gio_pack_cartons (order_id, carton_no, barcode, status) VALUES (?,?,?,?)",
+                           (S["order_id"], 1, "CTN-T97-0001", "closed")).lastrowid
+        conn.execute("INSERT INTO gio_pack_carton_items (carton_id, size, qty_planned, qty_packed) VALUES (?,?,?,?)",
+                     (cid, "32", 12, 12))
+        conn.execute("INSERT INTO gio_pack_carton_items (carton_id, size, qty_planned, qty_packed) VALUES (?,?,?,?)",
+                     (cid, "34", 12, 7))
+        vid = conn.execute("INSERT INTO gio_pack_cartons (order_id, carton_no, barcode, status) VALUES (?,?,?,?)",
+                           (S["order_id"], 2, "CTN-T97-0002", "void")).lastrowid
+        conn.execute("INSERT INTO gio_pack_carton_items (carton_id, size, qty_planned, qty_packed) VALUES (?,?,?,?)",
+                     (vid, "32", 12, 12))
+        conn.commit()
+        pk = svc.order_progress(conn, "so-9701")
+        check("order_progress: packed = real carton items (19), void carton ignored", pk["packed"] == 19, pk)
         check("order_progress by digits only", svc.order_progress(conn, "9701")["order_id"] == S["order_id"])
         check("order_progress unknown -> None", svc.order_progress(conn, "SO-0000001") is None)
         dt = svc.downtime(conn, 7)

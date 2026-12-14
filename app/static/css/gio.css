@@ -4,6 +4,9 @@
    - colour carries state only (ok / warn / crit / info), T&C red = primary action;
    - everything logical-property based so Arabic (RTL) mirrors for free. */
 
+/* app.css .btn / .flex set display and so beat the UA [hidden] rule */
+.content [hidden] { display: none !important; }
+
 .gio-head { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: flex-end;
   justify-content: space-between; margin-bottom: var(--sp-4); }
 .gio-head h1 { margin: 2px 0 4px; font-size: var(--fs-2xl); line-height: 1.2; text-wrap: balance; }

@@ -309,6 +309,13 @@ def main():
                      "VALUES (?,?,?,?,?,?,?,?,?)", (core.now_utc(), str(t), op["line_id"], bop["id"], op["employee_id"],
                                                     20, "good", "manual", "test"))
         conn.commit()
+        # merged build: the quality lane's demo seeds tally pieces; start this part from none
+        for _t in ("gio_qc_piece_defects", "gio_qc_pieces"):
+            try:
+                conn.execute("DELETE FROM " + _t)
+                conn.commit()
+            except Exception:
+                conn.rollback()
         sc = svc.scorecard(conn, t, t)
         check("scorecard has the roster", len(sc["rows"]) > 0, len(sc["rows"]))
         scored = [r for r in sc["rows"] if r["score"] is not None]

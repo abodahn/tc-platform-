@@ -254,32 +254,28 @@ def bottlenecks(conn, wd=None):
 
 
 def _qc_pieces(conn, d0, d1):
-    """The quality lane's piece tally between two days, read defensively: None when
-    the table is absent or lacks a line column (then callers fall back to qc_*)."""
-    rows = _safe(conn, "SELECT * FROM gio_qc_pieces WHERE work_date>=? AND work_date<=? "
-                       "ORDER BY id DESC LIMIT 50000", (d0, d1))
-    if not rows:
-        try:
-            conn.execute("SELECT 1 FROM gio_qc_pieces WHERE 1=0").fetchall()
-            return []
-        except Exception:                                    # noqa: BLE001
-            conn.rollback()
-            return None
-    if "line_id" not in rows[0]:
+    """The quality lane's piece tally (app/gio/quality/schema.py) between two days.
+    One entry per (piece, defect code): {line_id, work_date, employee_id, qty, defects,
+    bad, code}; a passed piece is one entry with defects 0 and code "". None when the
+    table is absent (callers fall back to qc_*); [] when it exists but is empty."""
+    try:
+        rows = conn.execute(
+            "SELECT p.id, p.line_id, p.work_date, p.employee_id, p.result, d.code "
+            "FROM gio_qc_pieces p LEFT JOIN gio_qc_piece_defects d ON d.piece_id = p.id "
+            "WHERE p.work_date >= ? AND p.work_date <= ? AND COALESCE(p.voided, 0) = 0 "
+            "ORDER BY p.id DESC LIMIT 50000", (d0, d1)).fetchall()
+    except Exception:                                        # noqa: BLE001
+        conn.rollback()
         return None
-    out = []
+    out, seen = [], set()
     for r in rows:
-        if r.get("voided"):
-            continue
-        qty = core.as_int(r.get("qty"), 0, 100000, 1) if "qty" in r else 1
-        res = str(r.get("result") or "").lower()
-        n = r.get("defects", r.get("defect_count"))
-        defects = core.as_int(n, 0, 100000, 0) if n is not None else (
-            qty if res in ("defect", "rework", "reject", "fail", "repair") else 0)
-        out.append({"line_id": r.get("line_id"), "work_date": str(r.get("work_date"))[:10],
-                    "employee_id": r.get("employee_id"), "qty": qty, "defects": defects,
-                    "bad": 1 if defects else 0,
-                    "code": core.clean(r.get("defect_code") or r.get("defect_type") or r.get("defect") or "", 80)})
+        first = r["id"] not in seen          # a piece counts once in qty, each defect once
+        seen.add(r["id"])
+        bad = str(r["result"] or "") in ("defect", "reject")
+        code = core.clean(r["code"] or "", 80)
+        out.append({"line_id": r["line_id"], "work_date": str(r["work_date"])[:10],
+                    "employee_id": r["employee_id"], "qty": 1 if first else 0,
+                    "defects": 1 if code else 0, "bad": 1 if (bad and first) else 0, "code": code})
     return out
 
 
@@ -299,7 +295,7 @@ def quality(conn, line_id=None, wd=None):
     if pcs:
         sel = [p for p in pcs if not lid or p["line_id"] == lid]
         units, defects = sum(p["qty"] for p in sel), sum(p["defects"] for p in sel)
-        bad = sum(p["qty"] if p["defects"] else 0 for p in sel)
+        bad = sum(p["bad"] for p in sel)
         m = qs.metrics(units, min(bad, units), defects)
         top = {}
         for p in sel:
@@ -444,16 +440,14 @@ def find_order(conn, raw, exact=False):
 
 
 def _packed_from_cartons(conn, oid):
-    """Pieces packed per the packing lane (gio_pack_cartons), None when absent."""
-    rows = _safe(conn, "SELECT * FROM gio_pack_cartons WHERE order_id=?", (oid,))
-    if not rows:
+    """Pieces packed per the packing lane (app/gio/pack/schema.py), None when the
+    order has no carton plan there (or the tables are absent)."""
+    rows = _safe(conn, "SELECT COUNT(DISTINCT c.id) AS n, SUM(i.qty_packed) AS q FROM gio_pack_cartons c "
+                       "LEFT JOIN gio_pack_carton_items i ON i.carton_id = c.id "
+                       "WHERE c.order_id=? AND c.status <> 'void'", (oid,))
+    if not rows or not rows[0]["n"]:
         return None
-    n = 0
-    for r in rows:
-        if r.get("voided") or str(r.get("status") or "").lower() in ("void", "voided", "cancelled"):
-            continue
-        n += int(_f(r.get("qty", r.get("pieces", r.get("pcs")))))
-    return n
+    return int(_f(rows[0]["q"]))
 
 
 def order_progress(conn, order_no):

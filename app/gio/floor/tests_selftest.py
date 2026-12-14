@@ -229,8 +229,12 @@ def main():
         finally:
             sys.modules.pop("app.gio.pack", None)
             sys.modules.pop("app.gio.pack.services", None)
-        check("pack lane rows used, buyer/PO stripped for the TV", pkl["source"] == "pack" and pkl["orders"][0]["qty"] == 120
-              and pkl["orders"][0]["pct"] == 50.0 and "Demo Buyer" not in json.dumps(pkl) and "PO-9" not in json.dumps(pkl), pkl)
+        pk1 = next((o for o in pkl["orders"] if o["order_no"] == "PK-1"), {})
+        check("pack lane rows used, buyer/PO stripped for the TV", pkl["source"] == "pack" and pk1.get("qty") == 120
+              and pk1.get("pct") == 50.0 and "Demo Buyer" not in json.dumps(pkl) and "PO-9" not in json.dumps(pkl), pkl)
+        check("orders without a carton plan still listed next to pack rows (sorted by ship date)",
+              any(o["order_no"] == "TZ-ORD-1" for o in pkl["orders"])
+              and [o["ship_date"] or "9999" for o in pkl["orders"]] == sorted(o["ship_date"] or "9999" for o in pkl["orders"]))
         pk = svc.packing_board(conn)
         check("packing board lists TZ-ORD-1 (0 packed of 500)", any(o["order_no"] == "TZ-ORD-1" and o["qty"] == 500
                                                                     and o["packed"] == 0 for o in pk["orders"]), pk)

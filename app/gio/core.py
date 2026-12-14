@@ -363,6 +363,16 @@ def my_work(conn, user):
     return _collect("my_work", conn, user)
 
 
+def sweep_all():
+    """Scheduler entry: run every lane's sweep on its own connection."""
+    from app.db import get_db
+    conn = get_db()
+    try:
+        sweep(conn)
+    finally:
+        conn.close()
+
+
 def sweep(conn):
     """Run every lane's alert sweep (throttled by the caller)."""
     for m in lane_modules():

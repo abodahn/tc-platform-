@@ -165,6 +165,10 @@
           " · " + (s.qty || "") + " " + t("gio.pcs", "pcs"), "ok");
         renderRecent(d.recent || []);
         clearBundle();
+      } else if (d.error === "gio.err.auth") {   // keep it on the phone; sent after sign-in
+        enqueue(body);
+        GS.feedback(false);
+        scanner.say(t("gio.err.auth", "Your session expired — reload the page and sign in again."), "crit");
       } else if (retryable(d)) {
         enqueue(body);
         scanner.say(t("gio.capture.js.queued", "No connection — saved on this device, will send automatically."), "warn");
@@ -198,6 +202,11 @@
       if (!q.length) { flushing = false; store(q); if (dropped) scanner.say(t("gio.capture.js.dropped", "Some queued scans were refused — check the last scans list."), "warn"); return; }
       GS.post(app.getAttribute("data-scan"), q[0]).then(function (d) {
         if (d.error === "gio.err.network") { flushing = false; store(q); return; }
+        if (d.error === "gio.err.auth") {   // never drop queued scans for an expired session
+          flushing = false; store(q);
+          scanner.say(t("gio.err.auth", "Your session expired — reload the page and sign in again."), "crit");
+          return;
+        }
         if (retryable(d)) {   // server error: to the back of the queue (one bad scan never blocks the rest), retry next round
           var it = q.shift(); it.tries = (it.tries || 0) + 1;
           if (it.tries < 30) q.push(it); else dropped++;

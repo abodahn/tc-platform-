@@ -80,6 +80,8 @@ def _sweeps():
             # ---- HR lane I: dated HR settings changes take effect; passport-expiry warnings ----
             ("hrm_adm_settings_due", lambda: importlib.import_module("app.hrm.admin.services").apply_due()),
             ("hrm_trv_passports", lambda: importlib.import_module("app.hrm.travel.services").expiry_sweep()),
+            # ---- Garments IO: every lane's floor alerts (bottlenecks, DHU, machine stops, CAPA ...) ----
+            ("gio_sweep", lambda: importlib.import_module("app.gio.core").sweep_all()),
             # the four systems' alerts reach the bell (and so Web Push) even when no
             # browser is open to poll /notifications/feed; own thread, throttled
             ("integrated_notifications",
