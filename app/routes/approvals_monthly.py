@@ -6,7 +6,7 @@ money gate live in app/approvals/monthly_report.py.
 """
 import io
 
-from flask import abort, redirect, render_template, request, send_file, url_for
+from flask import abort, jsonify, redirect, render_template, request, send_file, url_for
 
 from app.auth import login_required, permission_required, user_can
 from app.db import get_db
@@ -28,12 +28,13 @@ def monthly_report():
     month = MR.month_arg(request.args.get("month"))
     conn = get_db()
     try:
-        v = MR.for_user(conn, user, month)
+        v = MR.for_user(conn, user, month)      # computed on every request: new orders show at once
         if v is None:
             abort(403)
         if request.endpoint == "approvals.monthly_report_xlsx":
             return send_file(io.BytesIO(MR.xlsx(v)), mimetype=xlsxgen.MIME, as_attachment=True,
                              download_name=MR.filename(month))
+        stamp = MR.stamp_for_user(conn, user, month)
         admin = user_can("proc_admin")
         mgrs = MR.managers(conn) if admin else []
         email_on = MR.email_on(conn)
@@ -43,14 +44,36 @@ def monthly_report():
     cur = MR.current()
     from app.approvals.item_control import picker_users
     from app.approvals.guide import t
+    from app.timefmt import now_local
     return render_template(
         "approvals/monthly_report.html", active="proc_monthly", v=v, page_title=t(lang, "mrep.title"),
         label=MR.label(month, lang), prev=MR.shift(month, -1),
         next=MR.shift(month, 1) if month < cur else None, cur=cur,
+        stamp=stamp, plabel=MR.pipe_label, updated=now_local().strftime("%H:%M") + " CLT",
+        show_all=request.args.get("all") == "1", req_cap=MR.REQ_CAP,
         admin=admin, managers=mgrs,
         departments=svc.list_departments() if admin else [],
         users=picker_users() if admin else [],
         email_on=email_on)
+
+
+@bp.route("/monthly-report/stamp")
+@login_required
+@permission_required("proc_view")
+def monthly_report_stamp():
+    """{"stamp": "..."}: a keyed fingerprint of the month in the reader's scope — the
+    page polls it and offers a refresh when it changes. Never an amount."""
+    month = MR.month_arg(request.args.get("month"))
+    conn = get_db()
+    try:
+        s = MR.stamp_for_user(conn, _u(), month)
+    finally:
+        conn.close()
+    if s is None:
+        abort(403)
+    resp = jsonify({"month": month, "stamp": s})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @bp.route("/monthly-report/managers", methods=["POST"])

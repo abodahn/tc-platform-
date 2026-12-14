@@ -10,6 +10,10 @@ approved, requests deferred out of the month, the items bought (quantity, EGP
 share, requests) and the items received (quantities only, from the GRNs dated
 in the month). There is no stock figure: the store system is not online yet.
 
+The page opens on the running month, to date, and is computed on every request
+(no cache): a request raised a minute ago is in it. stamp() is a keyed fingerprint
+of the month the page polls, to offer a refresh when something moved.
+
 Who sees what (scope()): warehouse roles (C.NO_PRICE_ROLES) every department,
 quantities only; full money readers and management every department with
 amounts; a department manager (proc_dept_managers, kept by proc_admin on the
@@ -22,7 +26,10 @@ slept; the INSERT of 'monthrep:YYYY-MM' into proc_job_runs is the once-only
 claim (digest.maybe_send_weekly's pattern). One message per recipient, in his
 language, with the Excel attached, plus one bell row.
 """
+import hashlib
+import hmac
 import io
+import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
@@ -35,6 +42,7 @@ from app.accounts.emails import _shell, _i
 from app.approvals import constants as C
 from app.approvals import services as svc
 from app.approvals.analytics import COMMITTED
+from app.timefmt import local
 
 log = logging.getLogger("tc.procurement.monthly_report")
 
@@ -48,7 +56,14 @@ MGMT_ROLES = ("cfo", "financial_controller", "financial_director", "finance_mana
               "managing_director", "plant_director", "factory_manager", "supply_chain_director",
               "purchasing_manager")
 _IN_COMMITTED = ",".join("'%s'" % s for s in COMMITTED)      # module constants, never user input
-EMAIL_ITEMS = 10                                              # top lines per department in the email
+EMAIL_ITEMS = 10                                              # top items in the email
+TOP_ITEMS = 15
+TOP_SUPPLIERS = 12
+REQ_CAP = 200                                                 # requests table rows before 'show all'
+WAITING = ("pending", "budget_review")                       # still being decided
+# the pipeline's bars after the ladder stages, in the order a request moves
+PIPE_STATUSES = ("budget_review", "deferred", "approved", "po_issued", "in_transit",
+                 "partially_received", "received", "closed", "rejected", "cancelled")
 
 MONTHS = {
     "en": ("January", "February", "March", "April", "May", "June", "July", "August",
@@ -122,9 +137,10 @@ def last_closed(now=None):
 
 
 def month_arg(raw, now=None):
-    """A valid 'YYYY-MM' from the query string, else the last closed month."""
-    raw = (raw or "").strip()
-    return raw if _MONTH.match(raw) else last_closed(now)
+    """A valid 'YYYY-MM' from the query string, else (and for a month that has not
+    started) the running Cairo month: the report is live, so it opens on today."""
+    raw, cur = (raw or "").strip(), current(now)
+    return raw if _MONTH.match(raw) and raw <= cur else cur
 
 
 def label(month, lang="en"):
@@ -251,15 +267,38 @@ def _key(s):
     return " ".join(str(s or "").lower().split())
 
 
+def ndays(month):
+    return (datetime(int(shift(month, 1)[:4]), int(shift(month, 1)[5:7]), 1)
+            - datetime(int(month[:4]), int(month[5:7]), 1)).days
+
+
+def _day(value, month):
+    """Day of `month` (1..N, Cairo) a stored UTC timestamp or a date falls on; earlier
+    clamps to 1, later to N, nothing to None."""
+    s = local(value, 10, clt=False) if value else ""
+    if len(s) < 10:
+        return None
+    if s[:7] == month:
+        return int(s[8:10])
+    return 1 if s[:7] < month else ndays(month)
+
+
 def _blank_dept(d):
     return {"department": d, "budget": None, "spent": 0.0, "reserved": 0.0, "requests": 0,
-            "approved": 0, "exceptions": 0, "deferred": 0, "receipts": 0, "items": {}, "received": {}}
+            "approved": 0, "waiting": 0, "pos": 0, "exceptions": 0, "deferred": 0, "receipts": 0,
+            "received_lines": 0, "items": {}, "received": {}, "suppliers": {},
+            "prev": {"spent": 0.0, "requests": 0, "approved": 0, "pos": 0, "exceptions": 0,
+                     "deferred": 0, "receipts": 0, "received_lines": 0}}
 
 
 def collect(conn, month):
-    """Language-free figures for every department, money included (report() gates)."""
+    """Language-free figures of `month` (and its previous month, for the comparisons)
+    for every department, money included — report() scopes and gates. About ten
+    aggregate queries whatever the number of requests (each one a round trip on
+    PostgreSQL), never one per request."""
     cols = _budget_cols(conn)
     cm = charge_month_sql(cols)
+    prev = shift(month, -1)
     gross = svc._EGP_GROSS_SQL
     depts = {}
 
@@ -271,81 +310,152 @@ def collect(conn, month):
                           "GROUP BY department", (month,)).fetchall():
         d(r["department"])["budget"] = float(r["a"] or 0)
 
-    prs = {}
+    bcols = ", budget_month, budget_exc" if cols else ", NULL AS budget_month, NULL AS budget_exc"
+    reqs, prev_reqs, prs = [], [], {}
     for r in conn.execute(
-            "SELECT id, department, status, " + gross + " AS egp FROM pr_requests "
-            "WHERE status <> 'draft' AND " + cm + " = ?", (month,)).fetchall():
-        x = d(r["department"])
+            "SELECT id, pr_no, title, department, status, requester, requester_name, request_date, "
+            "created_at, approved_at, pricing_status, hold_reason, vendor, po_no, "
+            + gross + " AS egp, " + cm + " AS cmon" + bcols + " FROM pr_requests "
+            "WHERE status <> 'draft' AND " + cm + " IN (?,?) ORDER BY id", (month, prev)).fetchall():
+        x, egp, st = d(r["department"]), float(r["egp"] or 0), r["status"]
+        rec = {"id": r["id"], "pr_no": r["pr_no"] or "", "title": r["title"] or "",
+               "department": (r["department"] or "").strip(), "status": st,
+               "requester": r["requester_name"] or r["requester"] or "",
+               "date": r["request_date"] or r["created_at"] or "",
+               "egp": egp, "priced": (r["pricing_status"] or "priced") == "priced",
+               "committed": st in COMMITTED, "vendor": (r["vendor"] or "").strip(),
+               "po_no": (r["po_no"] or "").strip(), "hold": bool(r["hold_reason"]),
+               "stage": None, "lines": 0, "pos": set(), "last": r["cmon"] == prev}
+        if rec["last"]:
+            rec["day"] = _day(r["approved_at"] or r["request_date"] or r["created_at"], prev)
+            prev_reqs.append(rec)
+            p = x["prev"]
+            p["requests"] += 1
+            if rec["committed"]:
+                p["approved"] += 1
+                p["spent"] += egp
+            if r["budget_exc"] == "approved" and r["budget_month"] == prev:
+                p["exceptions"] += 1
+            continue
+        rec["day"] = _day(r["approved_at"] or r["request_date"] or r["created_at"], month)
+        rec["day_created"] = _day(r["request_date"] or r["created_at"], month)
+        reqs.append(rec)
         x["requests"] += 1
-        if r["status"] in COMMITTED:
+        if rec["committed"]:
             x["approved"] += 1
-            x["spent"] += float(r["egp"] or 0)
-            prs[r["id"]] = (x, float(r["egp"] or 0))
+            x["spent"] += egp
+            prs[r["id"]] = (x, egp, rec)
+        if st in WAITING:
+            x["waiting"] += 1
+        if st == "pending" and rec["priced"] and r["budget_month"] == month:
+            x["reserved"] += egp
+        if r["budget_exc"] == "approved" and r["budget_month"] == month:
+            x["exceptions"] += 1
     if cols:
-        for r in conn.execute(
-                "SELECT department, SUM(" + gross + ") s FROM pr_requests WHERE status='pending' "
-                "AND pricing_status='priced' AND budget_month=? GROUP BY department", (month,)).fetchall():
-            d(r["department"])["reserved"] += float(r["s"] or 0)
-        for r in conn.execute("SELECT department, COUNT(*) n FROM pr_requests WHERE budget_exc='approved' "
-                              "AND budget_month=? GROUP BY department", (month,)).fetchall():
-            d(r["department"])["exceptions"] += r["n"]
         # a request deferred during M is sent to M+1 (deferred_to keeps its last deferral)
-        for r in conn.execute("SELECT department, COUNT(*) n FROM pr_requests WHERE deferred_to=? "
-                              "GROUP BY department", (shift(month, 1),)).fetchall():
-            d(r["department"])["deferred"] += r["n"]
+        for r in conn.execute("SELECT department, deferred_to, COUNT(*) n FROM pr_requests "
+                              "WHERE deferred_to IN (?,?) GROUP BY department, deferred_to",
+                              (shift(month, 1), month)).fetchall():
+            x = d(r["department"])
+            if r["deferred_to"] == month:
+                x["prev"]["deferred"] += r["n"]
+            else:
+                x["deferred"] += r["n"]
 
-    # items bought: each request's committed EGP shared over its lines by line value
+    sub = "SELECT id FROM pr_requests WHERE status <> 'draft' AND " + cm + " IN (?,?)"
+    by_id = {r["id"]: r for r in reqs + prev_reqs}
+    # purchase orders: one row per PO (a request split over suppliers has several);
+    # an order placed before that table existed only has pr_requests.po_no
+    for r in conn.execute("SELECT pr_id, po_no, vendor FROM pr_purchase_orders WHERE pr_id IN ("
+                          + sub + ")", (month, prev)).fetchall():
+        rec = by_id.get(r["pr_id"])
+        if rec is not None and (r["po_no"] or "").strip():
+            rec["pos"].add(((r["po_no"] or "").strip(), (r["vendor"] or "").strip()))
+    for rec in by_id.values():
+        if not rec["pos"] and rec["po_no"]:
+            rec["pos"].add((rec["po_no"], rec["vendor"]))
+        x = d(rec["department"])
+        (x["prev"] if rec["last"] else x)["pos"] += len(rec["pos"])
+
+    # the stage each request of M is waiting on right now (pipeline + requests table)
+    cur = {r["id"]: r for r in reqs}
+    for r in conn.execute(
+            "SELECT s.pr_id, s.stage FROM pr_steps s JOIN pr_requests r ON r.id = s.pr_id "
+            "WHERE s.status = 'pending' AND s.seq = r.current_seq AND s.pr_id IN "
+            "(SELECT id FROM pr_requests WHERE status = 'pending' AND " + cm + " = ?) "
+            "ORDER BY s.pr_id, s.seq, s.id", (month,)).fetchall():
+        rec = cur.get(r["pr_id"])
+        if rec is not None and not rec["stage"]:
+            rec["stage"] = r["stage"]
+
+    # lines of M: the count per request, and for committed ones the items bought,
+    # each request's committed EGP shared over its lines by line value
     lines = {}
     for r in conn.execute(
             "SELECT i.pr_id, i.item, i.description, i.unit, i.qty, i.unit_price, i.net_price, "
-            "pi.name AS cat_name FROM pr_items i LEFT JOIN proc_items pi ON pi.id = i.item_id "
-            "WHERE i.pr_id IN (SELECT id FROM pr_requests WHERE status IN (" + _IN_COMMITTED + ") "
-            "AND " + cm + " = ?) ORDER BY i.pr_id, i.seq, i.id", (month,)).fetchall():
+            "i.vendor, pi.name AS cat_name FROM pr_items i LEFT JOIN proc_items pi ON pi.id = i.item_id "
+            "WHERE i.pr_id IN (SELECT id FROM pr_requests WHERE status <> 'draft' AND " + cm + " = ?) "
+            "ORDER BY i.pr_id, i.seq, i.id", (month,)).fetchall():
         lines.setdefault(r["pr_id"], []).append(r)
+        if r["pr_id"] in cur:
+            cur[r["pr_id"]]["lines"] += 1
     for pid, ls in lines.items():
         if pid not in prs:
             continue
-        x, egp = prs[pid]
+        x, egp, rec = prs[pid]
         w = [float(l["qty"] or 0) * float(l["net_price"] or l["unit_price"] or 0) for l in ls]
         tw = sum(w)
         for l, wi in zip(ls, w):
             name = (l["cat_name"] or l["item"] or l["description"] or "").strip() or "—"
             unit = (l["unit"] or "").strip()
+            share = egp * wi / tw if tw > 0 else egp / len(ls)
             it = x["items"].setdefault((_key(name), _key(unit)),
                                        {"item": name, "unit": unit, "qty": 0.0, "egp": 0.0, "prs": set()})
             it["qty"] += float(l["qty"] or 0)
-            it["egp"] += egp * wi / tw if tw > 0 else egp / len(ls)
+            it["egp"] += share
             it["prs"].add(pid)
+            sup = (l["vendor"] or "").strip() or rec["vendor"]
+            s = x["suppliers"].setdefault(_key(sup), {"name": sup, "egp": 0.0, "prs": set(), "pos": set()})
+            s["egp"] += share
+            s["prs"].add(pid)
+            s["pos"].update(p for p, v in rec["pos"] if _key(v or rec["vendor"]) == _key(sup))
 
-    # items received: the GRNs dated in M (accepted quantities; no stock figure)
+    # items received: the GRNs dated in M (accepted quantities; no stock figure),
+    # and the previous month's count for the comparison
     lo, hi = _utc_bounds(month)
+    plo = _utc_bounds(prev)[0]
     grns = conn.execute(
-        "SELECT g.pr_id, g.lines_json, p.department FROM pr_grn g JOIN pr_requests p ON p.id = g.pr_id "
-        "WHERE g.created_at >= ? AND g.created_at < ?", (lo, hi)).fetchall()
+        "SELECT g.pr_id, g.lines_json, g.created_at, p.department FROM pr_grn g "
+        "JOIN pr_requests p ON p.id = g.pr_id WHERE g.created_at >= ? AND g.created_at < ?",
+        (plo, hi)).fetchall()
     if grns:
         meta = {r["id"]: r for r in conn.execute(
             "SELECT i.id, i.item, i.unit, pi.name AS cat_name FROM pr_items i "
             "LEFT JOIN proc_items pi ON pi.id = i.item_id WHERE i.pr_id IN "
             "(SELECT pr_id FROM pr_grn WHERE created_at >= ? AND created_at < ?)", (lo, hi)).fetchall()}
-        import json
         for g in grns:
             x = d(g["department"])
-            x["receipts"] += 1
+            last = g["created_at"] < lo
             try:
                 gl = json.loads(g["lines_json"] or "[]")
             except (TypeError, ValueError):
                 gl = []
-            for l in gl if isinstance(gl, list) else []:
-                qty = float((l or {}).get("accepted") or 0)
-                if qty <= 0:
-                    continue
+            gl = [l for l in (gl if isinstance(gl, list) else [])
+                  if isinstance(l, dict) and float(l.get("accepted") or 0) > 0]
+            if last:
+                x["prev"]["receipts"] += 1
+                x["prev"]["received_lines"] += len(gl)
+                continue
+            x["receipts"] += 1
+            x["received_lines"] += len(gl)
+            for l in gl:
                 m = meta.get(l.get("item_id"))
                 name = ((m and (m["cat_name"] or m["item"])) or l.get("item") or "").strip() or "—"
                 unit = ((m and m["unit"]) or "").strip()
                 it = x["received"].setdefault((_key(name), _key(unit)),
                                               {"item": name, "unit": unit, "qty": 0.0})
-                it["qty"] += qty
-    return depts
+                it["qty"] += float(l.get("accepted") or 0)
+    return {"depts": depts, "reqs": reqs, "prev_reqs": prev_reqs}
 
 
 def _state(pct):
@@ -354,17 +464,37 @@ def _state(pct):
     return "crit" if pct >= 100 else ("warn" if pct >= 80 else "ok")
 
 
-def report(conn, month, departments=None, money=True):
+def delta(cur, prev, pct=False):
+    """{'diff', 'pct', 'dir'} of this month against the previous one; pct None when
+    the previous month had nothing to compare with."""
+    cur, prev = cur or 0, prev or 0
+    out = {"diff": round(cur - prev, 2), "pct": round(100.0 * (cur - prev) / prev) if prev else None,
+           "dir": "up" if cur > prev else ("down" if cur < prev else "flat"), "prev": prev}
+    if pct and out["pct"] is None and cur:
+        out["dir"] = "new"
+    return out
+
+
+_SUMS = ("requests", "approved", "waiting", "pos", "exceptions", "deferred", "receipts", "received_lines")
+
+
+def report(conn, month, departments=None, money=True, now=None):
     """The month as one reader may see it. departments None = all; money False drops
-    every amount (keys set to None), so no template / sheet / email can show one."""
+    every amount (keys set to None, money-only sections empty, no list ordered by a
+    hidden value), so no template / sheet / email can show one."""
     raw = collect(conn, month)
+    depts = raw["depts"]
     if departments is not None:
-        raw = {k: v for k, v in raw.items() if k in departments}
+        keep = set(departments)
+        depts = {k: v for k, v in depts.items() if k in keep}
         for k in departments:                      # a manager sees his department even when quiet
-            raw.setdefault(k, _blank_dept(k))
+            depts.setdefault(k, _blank_dept(k))
+    seen = set(depts)
+    reqs = [r for r in raw["reqs"] if r["department"] in seen]
+    prev_reqs = [r for r in raw["prev_reqs"] if r["department"] in seen]
     rows = []
-    for name in sorted(raw, key=lambda s: (not s, s.lower())):
-        x = raw[name]
+    for name in sorted(depts, key=lambda s: (not s, s.lower())):
+        x = depts[name]
         items = sorted(({"item": i["item"], "unit": i["unit"], "qty": round(i["qty"], 3),
                          "egp": round(i["egp"], 2), "requests": len(i["prs"])}
                         for i in x["items"].values()),
@@ -373,21 +503,29 @@ def report(conn, month, departments=None, money=True):
                            for i in x["received"].values()), key=lambda i: (-i["qty"], i["item"].lower()))
         b, used = x["budget"], x["spent"] + x["reserved"]
         pct = round(100 * used / b) if b else (None if b is None else (100 if used > 0 else 0))
-        row = {"department": name, "requests": x["requests"], "approved": x["approved"],
-               "exceptions": x["exceptions"], "deferred": x["deferred"], "receipts": x["receipts"],
-               "items": items, "received": received, "has_budget": b is not None,
+        row = {"department": name, "items": items, "received": received, "has_budget": b is not None,
                "budget": b, "spent": round(x["spent"], 2), "reserved": round(x["reserved"], 2),
                "remaining": None if b is None else round(b - used, 2), "pct": pct, "state": _state(pct),
-               "items_egp": round(sum(i["egp"] for i in items), 2)}
+               "items_egp": round(sum(i["egp"] for i in items), 2),
+               "vs_spent": delta(x["spent"], x["prev"]["spent"], pct=True),
+               "vs_requests": delta(x["requests"], x["prev"]["requests"])}
+        row.update({k: x[k] for k in _SUMS})
         if not money:
-            for k in ("budget", "spent", "reserved", "remaining", "pct", "items_egp"):
+            for k in ("budget", "spent", "reserved", "remaining", "pct", "items_egp", "vs_spent"):
                 row[k] = None
             row["state"] = None
             for i in items:
                 i["egp"] = None
             items.sort(key=lambda i: (-i["qty"], i["item"].lower()))   # the EGP order would rank the spend
         rows.append(row)
-    tot = {k: sum(r[k] for r in rows) for k in ("requests", "approved", "exceptions", "deferred", "receipts")}
+    # biggest first: by spend for money readers, by requests for the warehouse
+    rows.sort(key=(lambda r: (-r["spent"], -r["requests"], (r["department"] or "~").lower())) if money
+              else (lambda r: (-r["requests"], (r["department"] or "~").lower())))
+
+    tot = {k: sum(r[k] for r in rows) for k in _SUMS}
+    ptot = {k: sum(depts[r["department"]]["prev"][k] for r in rows)
+            for k in ("requests", "approved", "pos", "exceptions", "deferred", "receipts", "received_lines")}
+    vs = {k: delta(tot[k], ptot[k]) for k in ptot}
     if money:
         budgeted = [r for r in rows if r["has_budget"]]
         tot.update(budget=sum(r["budget"] for r in budgeted) if budgeted else None,
@@ -395,8 +533,98 @@ def report(conn, month, departments=None, money=True):
                    reserved=round(sum(r["reserved"] for r in rows), 2))
         tot["remaining"] = (None if tot["budget"] is None else
                             round(tot["budget"] - sum(r["spent"] + r["reserved"] for r in budgeted), 2))
+        used = sum(r["spent"] + r["reserved"] for r in budgeted)
+        tot["pct"] = (round(100 * used / tot["budget"]) if tot["budget"]
+                      else (None if tot["budget"] is None else 0))
+        tot["state"] = _state(tot["pct"])
+        vs["spent"] = delta(tot["spent"], sum(depts[r["department"]]["prev"]["spent"] for r in rows), pct=True)
+
+    # the month's clock: a running month is shown to date
+    n, today = ndays(month), current(now)
+    is_current = month == today
+    upto = _local(now).day if is_current else n
+    pn = ndays(shift(month, -1))
+
+    def cumulative(rs, days, stop):
+        per = [0.0] * (days + 1)
+        for r in rs:
+            if r["committed"] and r["day"]:
+                per[r["day"]] += r["egp"]
+        out, run = [], 0.0
+        for i in range(1, days + 1):
+            run += per[i]
+            out.append(round(run, 2) if i <= stop else None)
+        return out
+    per_day = [0] * n
+    for r in reqs:
+        if r["day_created"]:
+            per_day[r["day_created"] - 1] += 1
+    trend = {"days": n, "upto": upto, "requests": per_day[:upto] + [None] * (n - upto)}
+    if money:
+        trend.update(spent=cumulative(reqs, n, upto), prev=cumulative(prev_reqs, pn, pn),
+                     budget=tot["budget"])
+
+    # top items across the departments in scope
+    agg = {}
+    for name, x in depts.items():
+        for k, i in x["items"].items():
+            a = agg.setdefault(k, {"item": i["item"], "unit": i["unit"], "qty": 0.0, "egp": 0.0,
+                                   "prs": set(), "depts": set()})
+            a["qty"] += i["qty"]
+            a["egp"] += i["egp"]
+            a["prs"] |= i["prs"]
+            a["depts"].add(name)
+    top = [{"item": a["item"], "unit": a["unit"], "qty": round(a["qty"], 3), "requests": len(a["prs"]),
+            "departments": sorted(a["depts"], key=lambda s: s.lower()),
+            "egp": round(a["egp"], 2) if money else None,
+            "avg": round(a["egp"] / a["qty"], 2) if money and a["qty"] else None}
+           for a in agg.values()]
+    top.sort(key=(lambda i: (-i["egp"], i["item"].lower())) if money
+             else (lambda i: (-i["qty"], i["item"].lower())))
+    top = top[:TOP_ITEMS]
+
+    suppliers = []
+    if money:
+        sagg = {}
+        for x in depts.values():
+            for k, s in x["suppliers"].items():
+                a = sagg.setdefault(k, {"name": s["name"], "egp": 0.0, "prs": set(), "pos": set()})
+                a["egp"] += s["egp"]
+                a["prs"] |= s["prs"]
+                a["pos"] |= s["pos"]
+        whole = sum(a["egp"] for a in sagg.values()) or 0
+        suppliers = sorted(({"name": a["name"], "egp": round(a["egp"], 2), "requests": len(a["prs"]),
+                             "pos": len(a["pos"]),
+                             "share": round(100 * a["egp"] / whole, 1) if whole else 0}
+                            for a in sagg.values()), key=lambda s: (-s["egp"], s["name"].lower()))[:TOP_SUPPLIERS]
+
+    at_stage, at_status = {}, {}
+    for r in reqs:
+        if r["status"] == "pending":
+            k = "hold" if r["hold"] else (r["stage"] or "pending")
+            at_stage[k] = at_stage.get(k, 0) + 1
+        else:
+            at_status[r["status"]] = at_status.get(r["status"], 0) + 1
+    order = [k for k in PIPE_STATUSES if k in at_status] + sorted(k for k in at_status if k not in PIPE_STATUSES)
+    pipeline = ([{"key": k, "n": at_stage[k], "group": "cycle", "stage": True}
+                 for k in sorted((k for k in at_stage if k not in ("hold", "pending")), key=C.ladder_rank)]
+                + [{"key": k, "n": at_stage[k], "group": "cycle", "stage": False}
+                   for k in ("hold", "pending") if k in at_stage]
+                + [{"key": k, "n": at_status[k], "group": "cycle" if k in WAITING + ("deferred",) else "done",
+                    "stage": False} for k in order])
+
+    requests = [{"id": r["id"], "pr_no": r["pr_no"], "title": r["title"], "department": r["department"],
+                 "status": r["status"], "requester": r["requester"], "date": r["date"],
+                 "stage": r["stage"] if r["status"] == "pending" and not r["hold"] else None,
+                 "hold": r["hold"] and r["status"] == "pending", "lines": r["lines"],
+                 "egp": (round(r["egp"], 2) if r["priced"] else None) if money else None,
+                 "priced": r["priced"]}
+                for r in sorted(reqs, key=lambda r: (r["date"], r["id"]), reverse=True)]
+
     return {"month": month, "money": money, "all": departments is None,
-            "departments": departments, "rows": rows, "totals": tot}
+            "departments": departments, "rows": rows, "totals": tot, "vs": vs,
+            "is_current": is_current, "day": upto, "ndays": n, "trend": trend,
+            "top_items": top, "suppliers": suppliers, "pipeline": pipeline, "requests": requests}
 
 
 def for_user(conn, user, month):
@@ -404,55 +632,151 @@ def for_user(conn, user, month):
     return None if sc is None else report(conn, month, *sc)
 
 
+def stamp(conn, month, departments=None, money=True):
+    """A cheap fingerprint of the month's requests and receipts as one reader sees
+    them; the page polls it and offers a refresh when it moves. Keyed with the
+    server secret, and with no sum at all for a quantities-only reader, so it
+    cannot be worked back to an amount."""
+    cm = charge_month_sql(_budget_cols(conn))
+    where, args = "status <> 'draft' AND " + cm + " = ?", [month]
+    if departments is not None:
+        if not departments:
+            return "0"
+        where += " AND department IN (%s)" % ",".join("?" * len(departments))
+        args += list(departments)
+    rows = conn.execute(
+        "SELECT status, COUNT(*) n, MAX(id) mx, SUM(current_seq) sq, MAX(approved_at) a, "
+        "MAX(received_at) rc" + (", SUM(total) t, SUM(COALESCE(budget_released,0)) br" if money else "")
+        + " FROM pr_requests WHERE " + where + " GROUP BY status ORDER BY status", tuple(args)).fetchall()
+    lo, hi = _utc_bounds(month)
+    g = conn.execute("SELECT COUNT(*) n, MAX(g.id) mx FROM pr_grn g JOIN pr_requests p ON p.id = g.pr_id "
+                     "WHERE g.created_at >= ? AND g.created_at < ?"
+                     + ("" if departments is None else
+                        " AND p.department IN (%s)" % ",".join("?" * len(departments))),
+                     (lo, hi) + tuple(departments or ())).fetchone()
+    raw = json.dumps([[str(r[k]) for k in r.keys()] for r in list(rows) + [g]])
+    key = str(getattr(Config, "SECRET_KEY", "") or "tc").encode()
+    return hmac.new(key, raw.encode(), hashlib.sha256).hexdigest()[:20]
+
+
+def stamp_for_user(conn, user, month):
+    sc = scope(conn, user)
+    return None if sc is None else stamp(conn, month, *sc)
+
+
 # --------------------------------------------------------------------------
 # Excel
 # --------------------------------------------------------------------------
+def pipe_label(key):
+    """English name of a pipeline bar (the page translates through i18n)."""
+    if key in C.STAGE_LABELS:
+        return C.STAGE_LABELS[key]
+    return {"hold": "On hold", "pending": "Being signed", "budget_review": "Finance — budget exception",
+            "deferred": "Deferred to next month"}.get(key) or C.status_label(key)
+
+
 def xlsx(v):
-    """Sheets By department / Items / Received; money columns only when v['money']."""
+    """Summary KPIs / By department / Daily trend / Top items / Suppliers / Pipeline /
+    Requests / Items / Received. A quantities-only reader gets no money column and no
+    Suppliers sheet (it is only money)."""
     import openpyxl
     from openpyxl.styles import Font
-    from app.services.reports import _cell        # department / item text is typed by people
+    from app.services.reports import _cell        # department / item / title text is typed by people
     money_fmt = "#,##0.00"
-    m = v["money"]
+    m, t, vs = v["money"], v["totals"], v["vs"]
     wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "By department"
-    head = ["Department"] + (["Budget (EGP)", "Spent (EGP)", "Reserved (EGP)", "Remaining (EGP)", "Used %"]
-                             if m else []) + ["Requests", "Approved", "Exceptions approved",
-                                              "Deferred to next month", "Receipts"]
-    ws.append(head)
-    for r in v["rows"]:
-        ws.append([_cell(r["department"] or "-")]
-                  + ([r["budget"], r["spent"], r["reserved"], r["remaining"], r["pct"]] if m else [])
-                  + [r["requests"], r["approved"], r["exceptions"], r["deferred"], r["receipts"]])
-    t = v["totals"]
-    ws.append(["Total"] + ([t["budget"], t["spent"], t["reserved"], t["remaining"], None] if m else [])
-              + [t["requests"], t["approved"], t["exceptions"], t["deferred"], t["receipts"]])
-    ws2 = wb.create_sheet("Items")
-    ws2.append(["Department", "Item", "Unit", "Quantity"] + (["EGP"] if m else []) + ["Requests"])
-    for r in v["rows"]:
-        for i in r["items"]:
-            ws2.append([_cell(r["department"] or "-"), _cell(i["item"]), _cell(i["unit"]), i["qty"]]
-                       + ([i["egp"]] if m else []) + [i["requests"]])
-    ws3 = wb.create_sheet("Received")
-    ws3.append(["Department", "Item", "Unit", "Quantity received"])
-    for r in v["rows"]:
-        for i in r["received"]:
-            ws3.append([_cell(r["department"] or "-"), _cell(i["item"]), _cell(i["unit"]), i["qty"]])
-    for sh in (ws, ws2, ws3):
-        for c in sh[1]:
+    money_cols = {}                                # sheet title -> column letters holding EGP
+
+    def sheet(title, head, rows, egp=()):
+        ws = wb.active if wb.active.title == "Sheet" else wb.create_sheet(title)
+        ws.title = title
+        ws.append(head)
+        for r in rows:
+            ws.append([_cell(c) for c in r])
+        for c in ws[1]:
             c.font = Font(bold=True)
-        sh.freeze_panes = "A2"
-        for i, c in enumerate(sh[1]):
-            sh.column_dimensions[openpyxl.utils.get_column_letter(i + 1)].width = 34 if i in (0, 1) else 16
+        ws.freeze_panes = "A2"
+        for i in range(len(head)):
+            ws.column_dimensions[openpyxl.utils.get_column_letter(i + 1)].width = 34 if i in (0, 1) else 16
+        money_cols[title] = [openpyxl.utils.get_column_letter(head.index(h) + 1) for h in egp if h in head]
+        return ws
+
+    def d(key):
+        x = vs.get(key)
+        return None if not x else x["prev"]
+    kp = []
     if m:
-        for col in "BCDE":
-            for c in ws[col][1:]:
-                c.number_format = money_fmt
-        for c in ws2["E"][1:]:
-            c.number_format = money_fmt
+        kp += [("Spent (EGP)", t["spent"], d("spent")), ("Reserved (EGP)", t["reserved"], None),
+               ("Budget (EGP)", t["budget"], None), ("Budget used %", t["pct"], None),
+               ("Remaining (EGP)", t["remaining"], None)]
+    kp += [("Requests", t["requests"], d("requests")), ("Approved", t["approved"], d("approved")),
+           ("Waiting in the cycle", t["waiting"], None), ("Purchase orders", t["pos"], d("pos")),
+           ("Receipts", t["receipts"], d("receipts")), ("Lines received", t["received_lines"], d("received_lines")),
+           ("Exceptions approved", t["exceptions"], d("exceptions")),
+           ("Deferred to next month", t["deferred"], d("deferred"))]
+    ws = sheet("Summary KPIs", ["Measure", label(v["month"]), "Previous month"], kp)
+    ws.append([])
+    ws.append(["Month", v["month"] + (" (to day %d of %d)" % (v["day"], v["ndays"]) if v["is_current"] else " (closed)")])
+    if m:
+        for row in ws.iter_rows(min_row=2, max_row=len(kp) + 1):
+            if "EGP" in str(row[0].value):
+                row[1].number_format = row[2].number_format = money_fmt
+
+    mh = ["Budget (EGP)", "Spent (EGP)", "Reserved (EGP)", "Remaining (EGP)", "Used %",
+          "Spent last month (EGP)", "Change vs last month %"] if m else []
+    head = ["Department"] + mh + ["Requests", "Approved", "Waiting", "Purchase orders",
+                                  "Exceptions approved", "Deferred to next month", "Receipts"]
+    rows = [[r["department"] or "-"]
+            + ([r["budget"], r["spent"], r["reserved"], r["remaining"], r["pct"],
+                r["vs_spent"]["prev"], r["vs_spent"]["pct"]] if m else [])
+            + [r["requests"], r["approved"], r["waiting"], r["pos"], r["exceptions"], r["deferred"], r["receipts"]]
+            for r in v["rows"]]
+    rows.append(["Total"] + ([t["budget"], t["spent"], t["reserved"], t["remaining"], t["pct"],
+                              vs["spent"]["prev"], vs["spent"]["pct"]] if m else [])
+                + [t["requests"], t["approved"], t["waiting"], t["pos"], t["exceptions"], t["deferred"],
+                   t["receipts"]])
+    ws = sheet("By department", head, rows, egp=("Budget (EGP)", "Spent (EGP)", "Reserved (EGP)",
+                                                  "Remaining (EGP)", "Spent last month (EGP)"))
     for c in ws[ws.max_row]:
         c.font = Font(bold=True)
+
+    tr = v["trend"]
+    head = ["Day", "Requests raised"] + (["Spent to date (EGP)", "Last month to date (EGP)", "Budget (EGP)"] if m else [])
+    rows = []
+    for i in range(tr["days"]):
+        r = [i + 1, tr["requests"][i]]
+        if m:
+            r += [tr["spent"][i], tr["prev"][i] if i < len(tr["prev"]) else None, tr["budget"]]
+        rows.append(r)
+    sheet("Daily trend", head, rows, egp=("Spent to date (EGP)", "Last month to date (EGP)", "Budget (EGP)"))
+
+    sheet("Top items", ["Item", "Departments", "Quantity", "Unit"] + (["Total (EGP)", "Average unit price (EGP)"] if m else [])
+          + ["Requests"],
+          [[i["item"], ", ".join(x or "-" for x in i["departments"]), i["qty"], i["unit"]]
+           + ([i["egp"], i["avg"]] if m else []) + [i["requests"]] for i in v["top_items"]],
+          egp=("Total (EGP)", "Average unit price (EGP)"))
+    if m:
+        sheet("Suppliers", ["Supplier", "Purchase orders", "Requests", "Total (EGP)", "Share %"],
+              [[s["name"] or "(no supplier recorded)", s["pos"], s["requests"], s["egp"], s["share"]]
+               for s in v["suppliers"]], egp=("Total (EGP)",))
+    sheet("Pipeline", ["Where the month's requests are now", "Requests"],
+          [[pipe_label(p["key"]), p["n"]] for p in v["pipeline"]])
+    sheet("Requests", ["Request", "Date", "Department", "Requester", "Title", "Status", "Waiting for", "Lines"]
+          + (["Value (EGP, VAT incl.)"] if m else []),
+          [[r["pr_no"], r["date"][:10], r["department"] or "-", r["requester"], r["title"],
+            C.status_label(r["status"]), "On hold" if r["hold"] else (pipe_label(r["stage"]) if r["stage"] else ""),
+            r["lines"]] + ([r["egp"]] if m else []) for r in v["requests"]],
+          egp=("Value (EGP, VAT incl.)",))
+    sheet("Items", ["Department", "Item", "Unit", "Quantity"] + (["EGP"] if m else []) + ["Requests"],
+          [[r["department"] or "-", i["item"], i["unit"], i["qty"]] + ([i["egp"]] if m else []) + [i["requests"]]
+           for r in v["rows"] for i in r["items"]], egp=("EGP",))
+    sheet("Received", ["Department", "Item", "Unit", "Quantity received"],
+          [[r["department"] or "-", i["item"], i["unit"], i["qty"]] for r in v["rows"] for i in r["received"]])
+    if m:
+        for title, letters in money_cols.items():
+            for col in letters:
+                for c in wb[title][col][1:]:
+                    c.number_format = money_fmt
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -499,9 +823,20 @@ def build(lang, v, url=None):
         lines.append(L("Spent", "المصروف", "Harcanan") + ": " + _n(t["spent"]) + " EGP"
                      + ("" if t["budget"] is None else
                         " / " + L("budget", "الميزانية", "bütçe") + " " + _n(t["budget"]) + " EGP"))
-    lines.append(L(f"Requests: {t['requests']} · approved: {t['approved']} · receipts: {t['receipts']}",
-                   f"الطلبات: {t['requests']} · المعتمد: {t['approved']} · الاستلامات: {t['receipts']}",
-                   f"Talepler: {t['requests']} · onaylanan: {t['approved']} · teslim alımlar: {t['receipts']}"))
+    lines.append(L(f"Requests: {t['requests']} · approved: {t['approved']} · waiting: {t['waiting']} · "
+                   f"purchase orders: {t['pos']} · receipts: {t['receipts']}",
+                   f"الطلبات: {t['requests']} · المعتمد: {t['approved']} · مستني: {t['waiting']} · "
+                   f"أوامر الشراء: {t['pos']} · الاستلامات: {t['receipts']}",
+                   f"Talepler: {t['requests']} · onaylanan: {t['approved']} · bekleyen: {t['waiting']} · "
+                   f"satın alma siparişleri: {t['pos']} · teslim alımlar: {t['receipts']}"))
+    if t["exceptions"] or t["deferred"]:
+        lines.append(L(f"Budget exceptions approved: {t['exceptions']} · deferred to next month: {t['deferred']}",
+                       f"استثناءات ميزانية اتوافق عليها: {t['exceptions']} · اتأجل للشهر الجاي: {t['deferred']}",
+                       f"Onaylanan bütçe istisnaları: {t['exceptions']} · sonraki aya ertelenen: {t['deferred']}"))
+    if v["is_current"]:
+        lines.append(L(f"This month so far — day {v['day']} of {v['ndays']}",
+                       f"الشهر لحد دلوقتي — يوم {v['day']} من {v['ndays']}",
+                       f"Bu ay şu ana kadar — {v['ndays']} günün {v['day']}. günü"))
     if not m:
         lines.append(L("Quantities only — prices are not shown to warehouse roles.",
                        "كميات بس — الأسعار مش بتظهر لأدوار المخزن.",
@@ -510,33 +845,38 @@ def build(lang, v, url=None):
     dept = L("Department", "القسم", "Departman")
     if m:
         head = [dept, L("Budget", "الميزانية", "Bütçe"), L("Spent", "المصروف", "Harcanan"),
-                L("Used", "المستخدم", "Kullanılan"), L("Remaining", "المتبقي", "Kalan")]
+                L("Used", "المستخدم", "Kullanılan"), L("Remaining", "المتبقي", "Kalan"),
+                L("Requests", "الطلبات", "Talepler")]
         rows = [(escape(r["department"] or "—"), _n(r["budget"]), _n(r["spent"]),
-                 "—" if r["pct"] is None else "%d%%" % r["pct"], _n(r["remaining"])) for r in v["rows"]]
+                 "—" if r["pct"] is None else "%d%%" % r["pct"], _n(r["remaining"]), r["requests"])
+                for r in v["rows"]]
     else:
         head = [dept, L("Requests", "الطلبات", "Talepler"), L("Approved", "المعتمد", "Onaylanan"),
-                L("Receipts", "الاستلامات", "Teslim alımlar")]
-        rows = [(escape(r["department"] or "—"), r["requests"], r["approved"], r["receipts"]) for r in v["rows"]]
+                L("Waiting", "مستني", "Bekleyen"), L("Receipts", "الاستلامات", "Teslim alımlar")]
+        rows = [(escape(r["department"] or "—"), r["requests"], r["approved"], r["waiting"], r["receipts"])
+                for r in v["rows"]]
     body += f'<h2 style="font-size:15px;margin:18px 0 8px">{escape(L("By department", "حسب القسم", "Departmana göre"))}</h2>'
     body += _table(head, rows, lang)
-    for r in v["rows"]:
-        if not r["items"]:
-            continue
-        body += f'<h2 style="font-size:14px;margin:16px 0 6px">{escape(r["department"] or "—")} · ' \
-                f'{escape(L("items bought", "الأصناف المشتراة", "satın alınan kalemler"))}</h2>'
+    if v["top_items"]:
+        body += '<h2 style="font-size:15px;margin:18px 0 8px">' + escape(
+            L("Top items by value", "أعلى الأصناف قيمة", "Değere göre en büyük kalemler") if m else
+            L("Top items by quantity", "أعلى الأصناف كمية", "Miktara göre en büyük kalemler")) + "</h2>"
         ih = [L("Item", "الصنف", "Kalem"), L("Qty", "الكمية", "Miktar")] + \
             ([L("EGP", "جنيه", "EGP")] if m else []) + [L("Requests", "الطلبات", "Talepler")]
         body += _table(ih, [(escape(i["item"]), escape(_q(i["qty"]) + (" " + i["unit"] if i["unit"] else "")))
                             + ((_n(i["egp"]),) if m else ()) + (i["requests"],)
-                            for i in r["items"][:EMAIL_ITEMS]], lang)
+                            for i in v["top_items"][:EMAIL_ITEMS]], lang)
     if not v["rows"]:
         body += "<p>" + escape(L("Nothing was requested in this month.", "مفيش طلبات في الشهر ده.",
                                  "Bu ay hiçbir şey talep edilmedi.")) + "</p>"
-    foot = escape(L("The attached Excel has every item and every receipt. Stock levels are not in this "
+    foot = escape(L("The attached Excel has every section: departments, daily trend, items, suppliers, "
+                    "pipeline, requests and receipts. Stock levels are not in this "
                     "report yet: the store system is not online.",
-                    "ملف الإكسيل المرفق فيه كل الأصناف وكل الاستلامات. أرصدة المخزن مش في التقرير لسه: "
+                    "ملف الإكسيل المرفق فيه كل الأجزاء: الأقسام والحركة اليومية والأصناف والموردين "
+                    "ومراحل الطلبات والطلبات والاستلامات. أرصدة المخزن مش في التقرير لسه: "
                     "نظام المخزن لسه مش أونلاين.",
-                    "Ekteki Excel'de tüm kalemler ve tüm teslim alımlar var. Stok seviyeleri henüz bu "
+                    "Ekteki Excel'de tüm bölümler var: departmanlar, günlük gidişat, kalemler, tedarikçiler, "
+                    "süreç, talepler ve teslim alımlar. Stok seviyeleri henüz bu "
                     "raporda yok: depo sistemi çevrimiçi değil."))
     cta = L("Open the monthly report", "افتح التقرير الشهري", "Aylık raporu aç")
     html = _shell(lang, heading, body, cta if url else None, url, foot)

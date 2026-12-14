@@ -13,7 +13,11 @@ Cairo, once, later in the month if never claimed, switched off = nothing, one
 message per recipient in his language with the Excel attached, only_mine still
 mailed, email-off and board left out, bell row once); the admin's send-me button;
 sidebar + search; i18n (3 languages, Arabic script, flash messages, bell text);
-PostgreSQL-safe SQL. SMTP is stubbed: no connection is ever opened.
+PostgreSQL-safe SQL; the live report (the running month by default, "day X of N",
+comparisons with last month, trend, top items, suppliers, pipeline, requests table,
+the keyed stamp that moves on a new request and never carries an amount, the
+quantities-only view of every new section, the nine Excel sheets, a constant query
+count, the page script parsing under node). SMTP is stubbed: no connection is ever opened.
 """
 import io
 import json
@@ -206,8 +210,12 @@ def main():
         ok("00:30 on 1 Dec Cairo (22:30Z on 30 Nov) is already December",
            MR.current(datetime(2026, 11, 30, 22, 30, tzinfo=ZoneInfo("UTC"))) == "2026-12")
         ok("shift across the year", MR.shift("2026-12", 1) == "2027-01" and MR.shift("2027-01", -1) == "2026-12")
-        ok("bad month argument falls back", MR.month_arg("2026-13", datetime(2026, 12, 3, tzinfo=CAIRO)) == "2026-11"
-           and MR.month_arg("x';--") == MR.last_closed())
+        ok("bad or future month argument falls back to the running month",
+           MR.month_arg("2026-13", datetime(2026, 12, 3, tzinfo=CAIRO)) == "2026-12"
+           and MR.month_arg("2027-05", datetime(2026, 12, 3, tzinfo=CAIRO)) == "2026-12"
+           and MR.month_arg("2026-11", datetime(2026, 12, 3, tzinfo=CAIRO)) == "2026-11"
+           and MR.month_arg("x';--") == MR.current())
+        ok("days in a month", MR.ndays("2026-02") == 28 and MR.ndays("2028-02") == 29 and MR.ndays("2026-12") == 31)
         ok("month names", MR.label("2026-11", "ar") == "نوفمبر 2026" and MR.label("2026-02", "tr") == "Şubat 2026")
 
         print("\n--- 2. figures --------------------------------------------------")
@@ -252,8 +260,8 @@ def main():
         conn.execute("DELETE FROM pr_requests WHERE id=?", (cheap,))
         conn.commit()
         m = MR.report(conn, "2026-11", ["Sewing", "Quality"])
-        ok("a manager's view: his departments only, quiet ones listed",
-           [r["department"] for r in m["rows"]] == ["Quality", "Sewing"])
+        ok("a manager's view: his departments only, quiet ones listed, biggest spender first",
+           [r["department"] for r in m["rows"]] == ["Sewing", "Quality"])
         ok("December carries the request charged there", near(
             {r["department"]: r for r in MR.report(conn, "2026-12")["rows"]}["Sewing"]["spent"], 9000))
 
@@ -284,7 +292,8 @@ def main():
         x = GET(mgr, "/procurement/monthly-report.xlsx?month=2026-11")
         wb = openpyxl.load_workbook(io.BytesIO(x.get_data()))
         ok("manager Excel: sheets, money columns, own department only",
-           wb.sheetnames == ["By department", "Items", "Received"]
+           wb.sheetnames == ["Summary KPIs", "By department", "Daily trend", "Top items", "Suppliers",
+                             "Pipeline", "Requests", "Items", "Received"]
            and "Spent (EGP)" in [c.value for c in wb["By department"][1]]
            and {r[0] for r in wb["By department"].iter_rows(min_row=2, values_only=True)} - {"Total"} == {"Sewing"})
         for who in (req, board):
@@ -467,6 +476,193 @@ def main():
                                + MR.charge_month_sql() + " = ?")
         ok("the charge-month query translates", "%s" in pg and "?" not in pg, pg)
         ok("new table has an id primary key", "id INTEGER PRIMARY KEY AUTOINCREMENT" in MR.DDL)
+
+        print("\n--- 9. the live report: sections, comparisons, stamp, speed -----")
+        conn.execute("UPDATE pr_items SET vendor='Acme Needles Co' WHERE pr_id=? AND seq=1", (a,))
+        conn.execute("UPDATE pr_items SET vendor='Thread House' WHERE pr_id=? AND seq=2", (a,))
+        for po, ven in (("PO-MR1", "Acme Needles Co"), ("PO-MR2", "Thread House")):
+            conn.execute("INSERT INTO pr_purchase_orders (pr_id, po_no, vendor, issued_at) VALUES (?,?,?,?)",
+                         (a, po, ven, "2026-11-06 09:00:00"))
+        rsv = conn.execute("SELECT id FROM pr_requests WHERE status='pending' AND pricing_status='priced' "
+                           "AND department='Sewing'").fetchone()["id"]
+        conn.execute("UPDATE pr_requests SET current_seq=2 WHERE id=?", (rsv,))
+        conn.execute("INSERT INTO pr_steps (pr_id, seq, stage, status) VALUES (?,1,'purchasing','approved')", (rsv,))
+        conn.execute("INSERT INTO pr_steps (pr_id, seq, stage, status) VALUES (?,2,'cfo','pending')", (rsv,))
+        conn.commit()
+        octo, _ = pr("Sewing", "approved", 1000, rdate="2026-10-10")              # last month, for the comparison
+        v = MR.report(conn, "2026-11")
+        rows = {r["department"]: r for r in v["rows"]}
+        ok("departments sorted by spend (Cutting 5,000 before Sewing 2,780)",
+           [r["department"] for r in v["rows"]] == ["Cutting", "Sewing"], [r["department"] for r in v["rows"]])
+        ok("vs last month: spent +678% overall, Sewing +178%, Cutting new",
+           v["vs"]["spent"]["pct"] == 678 and rows["Sewing"]["vs_spent"]["pct"] == 178
+           and rows["Cutting"]["vs_spent"]["dir"] == "new", (v["vs"]["spent"], rows["Sewing"]["vs_spent"]))
+        ok("vs last month: requests 6 against 1", v["vs"]["requests"]["diff"] == 5
+           and v["vs"]["requests"]["prev"] == 1, v["vs"]["requests"])
+        ok("waiting = the two pending", v["totals"]["waiting"] == 2 and rows["Sewing"]["waiting"] == 2)
+        ok("purchase orders: two POs of one request", v["totals"]["pos"] == 2 and rows["Sewing"]["pos"] == 2)
+        ok("received lines counted", v["totals"]["received_lines"] == 2 and v["vs"]["receipts"]["prev"] == 0,
+           (v["totals"]["received_lines"], v["vs"]["receipts"]))
+        tr = v["trend"]
+        ok("trend: a closed month runs to its last day", not v["is_current"] and v["day"] == 30
+           and tr["days"] == 30 and len(tr["spent"]) == 30 and None not in tr["spent"])
+        ok("trend: cumulative spend by day (500 on day 1, 7,780 from day 5)", near(tr["spent"][0], 500)
+           and near(tr["spent"][3], 500) and near(tr["spent"][4], 7780) and near(tr["spent"][29], 7780), tr["spent"][:6])
+        ok("trend: last month cumulative and the budget line", len(tr["prev"]) == 31 and near(tr["prev"][9], 1000)
+           and near(tr["prev"][30], 1000) and near(tr["budget"], 10000))
+        ok("trend: requests raised per day", sum(x or 0 for x in tr["requests"]) == 6 and tr["requests"][4] == 4,
+           tr["requests"][:6])
+        top = v["top_items"]
+        ok("top items by value: Blade first, average price, departments",
+           top[0]["item"] == "Blade" and near(top[0]["egp"], 5000) and near(top[0]["avg"], 5000 / 3)
+           and top[0]["departments"] == ["Cutting"], top[:2])
+        sup = {s["name"]: s for s in v["suppliers"]}
+        ok("suppliers from the line vendor, POs per supplier, shares",
+           near(sup["Acme Needles Co"]["egp"], 1140) and sup["Acme Needles Co"]["pos"] == 1
+           and near(sup["Thread House"]["egp"], 1140) and near(sup[""]["egp"], 5500)
+           and abs(sum(s["share"] for s in v["suppliers"]) - 100) < 0.5, v["suppliers"])
+        pipe = {p["key"]: p for p in v["pipeline"]}
+        ok("pipeline: the ladder stage now, then the statuses",
+           pipe.get("cfo", {}).get("n") == 1 and pipe["cfo"]["stage"] and pipe.get("pending", {}).get("n") == 1
+           and pipe["deferred"]["n"] == 1 and pipe["approved"]["n"] == 1 and pipe["po_issued"]["n"] == 1
+           and pipe["received"]["n"] == 1 and pipe["received"]["group"] == "done"
+           and sum(p["n"] for p in v["pipeline"]) == 6, v["pipeline"])
+        rq = {r["id"]: r for r in v["requests"]}
+        ok("requests table: every request of the month, stage, lines, value",
+           len(rq) == 6 and rq[rsv]["stage"] == "cfo" and rq[a]["lines"] == 2 and near(rq[a]["egp"], 2280)
+           and rq[a]["requester"] and octo not in rq)
+        q = MR.report(conn, "2026-11", None, money=False)
+        ok("quantities only: no money section, no money key, ranked by count / quantity",
+           q["suppliers"] == [] and "spent" not in q["trend"] and "spent" not in q["vs"]
+           and all(r["egp"] is None for r in q["requests"]) and all(i["egp"] is None and i["avg"] is None
+                                                                   for i in q["top_items"])
+           and q["top_items"][0]["item"] == "Needle  DBx1"
+           and [r["department"] for r in q["rows"]] == ["Sewing", "Cutting"], [i["item"] for i in q["top_items"]])
+
+        body = GET(cfo, "/procurement/monthly-report?month=2026-11").get_data(as_text=True)
+        need = ("mrep.s_trend\"", "mrep.by_dept", "mrep.s_top_value", "mrep.s_suppliers", "mrep.s_pipeline",
+                "mrep.s_requests", "mrep.items\"", "Acme Needles Co", "PR-MR001", "/procurement/pr/%d" % a,
+                "mrep.closed", "+178%")
+        ok("CFO page: every section, suppliers, the comparison", not [n for n in need if n not in body],
+           [n for n in need if n not in body])
+        ok("no Python object leaks into the page", "built-in method" not in body and "<bound method" not in body)
+        body = GET(mgr, "/procurement/monthly-report?month=2026-11").get_data(as_text=True)
+        ok("manager page: the sections, his department's figures only", "mrep.s_suppliers" in body
+           and "Acme Needles Co" in body and "Blade" not in body and "5,000" not in body and "PR-MR001" in body)
+        body = GET(store, "/procurement/monthly-report?month=2026-11").get_data(as_text=True)
+        ok("storekeeper page: count chart, top by quantity, pipeline, requests",
+           "mrep.s_trend_n" in body and "mrep.s_top_qty" in body and "mrep.s_pipeline" in body
+           and "PR-MR001" in body)
+        leak = [x for x in AMOUNTS + ("7,780", "5,500", "1,640", "Acme Needles Co", "Thread House",
+                                       "mrep.s_suppliers", "mrep.c_value", "mrep.k_spent", "+178%")
+                if x in body]
+        ok("...no amount, no supplier total, no money column", not leak, leak)
+        data = json.loads(re.search(r'<script type="application/json" id="mr-data">(.*?)</script>', body, re.S).group(1))
+        ok("...and none in the chart data", set(data["trend"]) == {"days", "upto", "requests"})
+        x = GET(store, "/procurement/monthly-report.xlsx?month=2026-11")
+        wb = openpyxl.load_workbook(io.BytesIO(x.get_data()))
+        cells = [c for ws in wb for row in ws.iter_rows(values_only=True) for c in row if c is not None]
+        ok("storekeeper Excel: the sections, no Suppliers sheet, no amount",
+           wb.sheetnames == ["Summary KPIs", "By department", "Daily trend", "Top items", "Pipeline",
+                             "Requests", "Items", "Received"]
+           and not [c for c in cells if isinstance(c, str) and ("EGP" in c or "Acme" in c)]
+           and not [c for c in cells if isinstance(c, (int, float)) and c in (2780, 7780, 5000, 2280, 1140, 5500)],
+           wb.sheetnames)
+        x = GET(cfo, "/procurement/monthly-report.xlsx?month=2026-11")
+        wb = openpyxl.load_workbook(io.BytesIO(x.get_data()))
+        sup_rows = list(wb["Suppliers"].iter_rows(min_row=2, values_only=True))
+        ok("CFO Excel: summary, daily trend, suppliers, pipeline, requests",
+           ("Spent (EGP)", 7780, 1000) in [tuple(r[:3]) for r in wb["Summary KPIs"].iter_rows(values_only=True)]
+           and wb["Daily trend"].max_row == 31 and any(r[0] == "Acme Needles Co" for r in sup_rows)
+           and ("CFO", 1) in [tuple(r) for r in wb["Pipeline"].iter_rows(values_only=True)]
+           and wb["Requests"].max_row == 7, [tuple(r) for r in wb["Pipeline"].iter_rows(values_only=True)])
+
+        # the running month: the default view, labelled, and live
+        cur = MR.current()
+        today = datetime.now(CAIRO).strftime("%Y-%m-%d")
+        r = GET(cfo, "/procurement/monthly-report")
+        body = r.get_data(as_text=True)
+        ok("no month given: the running month, 'so far — day X of N'", r.status_code == 200
+           and MR.label(cur) in body and "mrep.so_far" in body and "mrep.closed" not in body
+           and ">%d</bdi> <span data-i18n=\"mrep.of\"" % datetime.now(CAIRO).day in body)
+        ok("...next month disabled, last updated in Cairo time", 'aria-disabled="true"' in body
+           and "CLT</bdi>" in body)
+        cv = MR.report(conn, cur)
+        ok("running month trend stops today", cv["is_current"] and cv["day"] == datetime.now(CAIRO).day
+           and (cv["day"] == cv["ndays"] or cv["trend"]["spent"][-1] is None))
+
+        def stamp(u, month=cur):
+            resp = GET(u, "/procurement/monthly-report/stamp?month=" + month)
+            return resp.status_code, (resp.get_json() or {}), resp.get_data(as_text=True)
+        code, j1, raw1 = stamp(cfo)
+        _, s1, _ = stamp(store)
+        ok("stamp: JSON with a short keyed hash", code == 200 and set(j1) == {"month", "stamp"}
+           and re.fullmatch(r"[0-9a-f]{20}", j1["stamp"]) and j1["month"] == cur)
+        ok("stamp refused to a reader with no scope", stamp(req)[0] == 403)
+        new, _ = pr("Sewing", "pending", 4321.5, [("Pins", "Box", 3, 1440.5)], rdate=today)
+        _, j2, raw2 = stamp(cfo)
+        _, s2, raw_s = stamp(store)
+        ok("a new request moves the stamp (finance and warehouse)", j2["stamp"] != j1["stamp"]
+           and s2["stamp"] != s1["stamp"])
+        ok("...and the stamp carries no amount", "4321" not in raw2 + raw_s and "4,321" not in raw2 + raw_s)
+        conn.execute("UPDATE pr_requests SET total=9999 WHERE id=?", (new,))
+        conn.commit()
+        ok("a price change moves the money reader's stamp only",
+           stamp(cfo)[1]["stamp"] != j2["stamp"] and stamp(store)[1]["stamp"] == s2["stamp"])
+        ok("the manager's stamp follows his departments only",
+           stamp(mgr)[1]["stamp"] != MR.stamp(conn, cur, None, True))
+        body = GET(cfo, "/procurement/monthly-report").get_data(as_text=True)
+        ok("the page shows the new request at once (no cache)", "PR-MR%03d" % seq[0] in body)
+
+        # speed: a handful of aggregate queries, whatever the number of requests
+        from app.routes import approvals_monthly as RM
+
+        class _Count:
+            def __init__(self, c):
+                object.__setattr__(self, "_c", c)
+
+            def execute(self, sql, params=()):
+                N[0] += 1
+                return self._c.execute(sql, params)
+
+            def __getattr__(self, k):
+                return getattr(object.__getattribute__(self, "_c"), k)
+        for _ in range(40):
+            pr("Cutting", "approved", 10, [("Tape", "Roll", 1, 10)], rdate="2026-11-12")
+        real = RM.get_db
+        N = [0]
+        RM.get_db = lambda: _Count(real())
+        try:
+            ok("page renders", GET(cfo, "/procurement/monthly-report?month=2026-11").status_code == 200)
+            n_page = N[0]
+            N[0] = 0
+            GET(cfo, "/procurement/monthly-report/stamp?month=2026-11")
+            n_stamp = N[0]
+        finally:
+            RM.get_db = real
+        ok("query count is a small constant: page %d (<= 16), stamp %d (<= 4)" % (n_page, n_stamp),
+           0 < n_page <= 16 and 0 < n_stamp <= 4)
+
+        # the inline script parses (node --check)
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        js = "\n".join(s for s in re.findall(r"<script>(.*?)</script>", GET(cfo, "/procurement/monthly-report")
+                                             .get_data(as_text=True), re.S) if "mr-data" in s)
+        if node:
+            f = TMP / "mrep.js"
+            f.write_text(js, encoding="utf-8")
+            res = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
+            ok("the page script is valid JavaScript", js and res.returncode == 0, res.stderr[:300])
+        else:
+            print("  SKIP  node not installed: JavaScript syntax not checked")
+        keys = set()
+        for u in (cfo, store, mgr):
+            keys |= set(I18N_KEY.findall(GET(u, "/procurement/monthly-report?month=2026-11").get_data(as_text=True)))
+        missing = [k for k in sorted(keys) if any(k not in shipped[lg] for lg in ("en", "ar", "tr"))]
+        ok("every data-i18n key of the new sections is shipped (%d keys)" % len(keys), not missing, missing)
+        ok("pipeline labels have Arabic text", all(arabic.search(shipped["ar"]["mrep.p_" + k])
+                                                  for k in ("hold", "pending", "budget_review", "deferred")))
         conn.close()
 
     print("\n================ %d passed, %d failed ================" % (len(PASS) - len(FAIL), len(FAIL)))
