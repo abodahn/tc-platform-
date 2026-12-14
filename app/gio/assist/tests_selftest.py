@@ -116,14 +116,15 @@ def seed(conn):
                      "total_downtime_min, created_at) VALUES (?,?,?,?,?,1,?,?)",
                      ("MNT-T97-%d" % k, mid, "AST-97", "repair" if k == 4 else "closed", "high", 40,
                       (utc - timedelta(days=k % 3, minutes=30 + k)).strftime("%Y-%m-%d %H:%M:%S")))
-    other = conn.execute("SELECT id FROM prob_employees WHERE id<>? ORDER BY id LIMIT 1", (eid,)).fetchone()["id"]
+    other = conn.execute("SELECT id FROM prob_employees WHERE id<>? AND id NOT IN (SELECT employee_id FROM "
+                         "ppl_piece_rate WHERE employee_id IS NOT NULL) ORDER BY id LIMIT 1", (eid,)).fetchone()["id"]
     for k in range(10):
         day = wd - timedelta(days=k)
         good = k < 7
         conn.execute("INSERT INTO ppl_piece_rate (employee_id, work_date, operation, pieces, smv, minutes_worked, "
                      "earned_minutes, efficiency_pct, incentive, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                     (other, day.isoformat(), "Side seam", 100, 1, 480, 400 if good else 240,
-                      83.3 if good else 50, 999.99, "test", now))
+                     (other, day.isoformat(), "Side seam", 100, 1, 480, 470 if good else 240,
+                      97.9 if good else 50, 999.99, "test", now))
     for k in range(7, 14):
         conn.execute("INSERT INTO ppl_piece_rate (employee_id, work_date, operation, pieces, smv, minutes_worked, "
                      "earned_minutes, efficiency_pct, incentive, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -343,7 +344,7 @@ def main():
             check("order_risk: SO-9701 cannot be sewn in 5 days", by.get("order_risk", {}).get("subject") == "SO-9701"
                   and by["order_risk"]["severity"] == "warning", by.get("order_risk"))
             check("op_improve: piece-rate efficiency up", "op_improve" in by
-                  and by["op_improve"]["metrics"][0]["value"] == "83.3%", by.get("op_improve"))
+                  and by["op_improve"]["metrics"][0]["value"] == "97.9%", by.get("op_improve"))
             check("cards ranked by score, each with a link and a bell sentence",
                   [c["score"] for c in ins["cards"]] == sorted((c["score"] for c in ins["cards"]), reverse=True)
                   and all(c["url"] and c["bell"] for c in ins["cards"]))
