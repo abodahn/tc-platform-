@@ -10,7 +10,7 @@
   <form method="get" class="flex gap center wrap">
     <input type="hidden" name="mode" value="{{ v.mode }}">
     <label class="sr-only" for="gbOrder" data-i18n="gio.order">Order</label>
-    <select id="gbOrder" name="order" onchange="this.form.submit()" style="min-height:40px">
+    <select id="gbOrder" name="order" onchange="this.form.submit()" style="min-height:48px">
       {% for o in v.orders if o.n_ops %}<option value="{{ o.id }}" {{ 'selected' if o.id == v.order_id }}>{{ o.order_no }} · {{ o.style_ref or '' }}</option>{% endfor %}
     </select>
     <noscript><button class="btn btn-ghost btn-sm" data-i18n="gio.open">Open</button></noscript>

@@ -571,6 +571,10 @@ def test_i18n():
         used |= set(re.findall(r'data-i18n(?:-ph)?="([^"]+)"', f.read_text(encoding="utf-8")))
     js = (ROOT / "app" / "static" / "js" / "gio-balance.js").read_text(encoding="utf-8")
     used |= set(re.findall(r'tr\("(gio\.balance\.[^"]+)"', js))
+    src = "".join(f.read_text(encoding="utf-8") for f in tdir.glob("*.html")) + \
+        (ROOT / "app" / "static" / "css" / "gio-balance.css").read_text(encoding="utf-8")
+    small = [int(x) for x in re.findall(r"min-height:\s*(\d+)px", src) if int(x) < 48]
+    check("tap targets: no control under 48px high", not small, small)
     check("chart labels translate on the Yamazumi page (no dependency on gio-scan.js)",
           "GioScan" not in js and "tcT" in js)
     py = (ROOT / "app" / "gio" / "balance" / "services.py").read_text(encoding="utf-8") + \

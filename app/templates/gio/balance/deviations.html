@@ -11,7 +11,7 @@
   </div>
   <form method="get" class="gio-actions">
     <label class="sr-only" for="gbDevLine" data-i18n="gio.line">Line</label>
-    <select id="gbDevLine" name="line" onchange="this.form.submit()" style="min-height:44px">
+    <select id="gbDevLine" name="line" onchange="this.form.submit()" style="min-height:48px">
       <option value="" data-i18n="gio.all_lines">All lines</option>
       {% for l in lines %}<option value="{{ l.id }}" {{ 'selected' if l.id == line_id }}>{{ l.name }}</option>{% endfor %}
     </select>

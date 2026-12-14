@@ -78,7 +78,7 @@
     <form method="post" action="{{ url_for('gio.balance_bulletin_copy', order_id=b.order.id) }}" data-once class="flex gap center wrap">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <label class="sr-only" for="gbFrom" data-i18n="gio.order">Order</label>
-      <select id="gbFrom" name="from_order" style="min-height:44px">
+      <select id="gbFrom" name="from_order" style="min-height:48px">
         {% for s in b.sources %}<option value="{{ s.id }}">{{ s.order_no }} · {{ s.n_ops }} ops</option>{% endfor %}
       </select>
       <button class="btn btn-primary" data-i18n="gio.balance.copy">Copy bulletin</button>

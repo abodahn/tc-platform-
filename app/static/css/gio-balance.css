@@ -12,7 +12,7 @@
 /* two-way toggle (planned / actual) */
 .gb-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-pill); padding: 3px;
   background: var(--panel-2); }
-.gb-toggle a { min-height: 40px; display: inline-flex; align-items: center; padding: 0 var(--sp-4);
+.gb-toggle a { min-height: 48px; display: inline-flex; align-items: center; padding: 0 var(--sp-4);
   border-radius: var(--r-pill); color: var(--ink-2); text-decoration: none; font-weight: 600; }
 .gb-toggle a[aria-current="true"] { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
 
@@ -46,7 +46,7 @@
 .gb-spark i.none { background: var(--line); opacity: 1; }
 
 /* bulletin editor rows */
-.gb-edit input, .gb-edit select { min-height: 40px; padding: 4px 8px; border: 1px solid var(--line);
+.gb-edit input, .gb-edit select { min-height: 48px; padding: 4px 8px; border: 1px solid var(--line);
   border-radius: var(--r-sm); background: var(--panel); color: var(--ink); font: inherit; width: 100%; }
 .gb-edit .w-seq { width: 64px; } .gb-edit .w-num { width: 84px; } .gb-edit .w-name { min-width: 180px; }
 .gb-edit .w-mc { min-width: 130px; } .gb-edit .w-sk { min-width: 150px; }
