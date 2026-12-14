@@ -276,6 +276,9 @@ def machine_work(key):
     elif action == "finish":
         ok, err = ms.finish_work(t["id"], f.get("cause_code_id"), f.get("running") != "0",
                                  f.get("note"), u, ip)
+        if ok:      # optional repair photo: proof for whoever tests / closes it
+            svc.save_attachments([x for x in request.files.getlist("photos") if x and x.filename],
+                                 "ticket", t["id"], "repair", u)
     else:
         return _reply(m["code"], False, "bad_action")
     return _reply(m["code"], ok, err)
@@ -547,6 +550,8 @@ def labels():
     return render_template("maintenance/labels.html", rows=rows[:LABEL_CAP], more=len(rows) > LABEL_CAP,
                            cap=LABEL_CAP, f=f, opts=opts, filtered=any(f.values()), public_on=public_on, tx=_tr(),
                            public_url="" if sticker_here() else _public_url(),
+                           # no PUBLIC_URL: the stickers point at whatever address this page was opened on
+                           no_public=request.url_root.rstrip("/") if not _public_url() else "",
                            can_admin=_can("maint_admin"), can_rotate=_can("maint_manage") or _can("maint_admin"),
                            active="maint_labels")
 
@@ -591,7 +596,7 @@ def labels_new_code(mid):
 # account). The token is secret (secrets.token_urlsafe), the page shows the machine and
 # its open ticket's stage only, CSRF still applies, ms.public_report throttles.
 # --------------------------------------------------------------------------
-_PUB_DONE = ("new", "again", "wait", "busy", "off", "err", "tested", "back", "reason")
+_PUB_DONE = ("new", "again", "wait", "busy", "off", "err", "tested", "back", "reason", "who")
 
 
 def _public_url():
@@ -684,6 +689,7 @@ def public_handback(token):
         on = _public_on(conn)
     finally:
         conn.close()
-    res = ms.public_handback(m["id"], f.get("ok") == "1", f.get("reason"), _client_ip(), lang) if on else "off"
+    res = ms.public_handback(m["id"], f.get("ok") == "1", f.get("reason"), _client_ip(), lang,
+                             tester=f.get("tester")) if on else "off"
     return redirect(url_for("maintenance.public_report", token=token, lang=lang,
                             done=res if res in _PUB_DONE else "err"))

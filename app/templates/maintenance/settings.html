@@ -1,10 +1,27 @@
 {% extends "base.html" %}
 {% block title %}Maintenance Settings{% endblock %}
 {% block head %}{% include "maintenance/_mobile.html" %}{% endblock %}
+{# Only settings the code really reads. Each one: its name in the reader's language, what it
+   does, its value, and (maint_admin) a Save button. The workflow knobs post to the same
+   /workflow/setting endpoint as the Workflow page, so both pages change the same value. #}
+{% macro loc(key) %}{% set L = wf.label('setting', key) %}<span data-loc-en="{{ L.en }}" data-loc-ar="{{ L.ar }}" data-loc-tr="{{ L.tr }}">{{ L[lang] }}</span>{% endmacro %}
 {% block content %}
+{% set WHAT = {
+  'labour_rate_per_hour': ('mt2e.set_labour_rate', 'Cost of one technician hour. Used to put a labour cost on each repair. 0 = no labour cost.'),
+  'response_sla_hours': ('mt2e.set_response_sla', 'Hours allowed to start work on a new ticket (medium priority).'),
+  'resolution_sla_hours': ('mt2e.set_resolution_sla', 'Hours allowed to fix a ticket (medium priority).'),
+  'sla_factor_critical': ('mt2e.set_sla_factor', 'Multiplies the SLA hours for this priority (0.5 = half the time).'),
+  'sla_factor_high': ('mt2e.set_sla_factor', 'Multiplies the SLA hours for this priority (0.5 = half the time).'),
+  'sla_factor_medium': ('mt2e.set_sla_factor', 'Multiplies the SLA hours for this priority (0.5 = half the time).'),
+  'sla_factor_low': ('mt2e.set_sla_factor', 'Multiplies the SLA hours for this priority (0.5 = half the time).'),
+  'critical_cost_threshold': ('mt2e.set_cost_threshold', 'A spare request worth this much or more needs the longer approval ladder.'),
+  'auto_reorder_pr': ('mt2e.set_auto_reorder', 'On: when a spare part falls to its reorder level, a purchase request is raised by itself.'),
+  'duplicate_ticket_guard': ('mt2e.set_dup_guard', 'On: a machine that already has an open ticket cannot get a second one by mistake.'),
+  'ejr_gate': ('mt2e.set_ejr_gate', 'On: spare-part purchases need a signed engineering justification report.'),
+  'preorder_risk_threshold': ('mt2e.set_preorder_risk', 'Machines with a failure risk at or above this score (0-100) get suggested spare parts.'),
+} %}
 <div class="page-head"><div><div class="eyebrow" data-i18n="nav.maintenance">Maintenance</div>
-  <h1 data-i18n="nav.maint_settings">Settings / Master Data</h1></div>
-  <a class="btn btn-ghost" style="min-height:48px" href="{{ url_for('maintenance.fault_codes') }}"><svg class="ico"><use href="#i-wrench"></use></svg><span data-i18n="mf.fc_title">Fault codes</span></a></div>
+  <h1 data-i18n="nav.maint_settings">Settings / Master Data</h1></div></div>
 
 <div class="grid cols-3">
   <div class="kpi"><div class="kval" data-count="{{ counts.machines }}">0</div><div class="klabel" data-i18n="nav.maint_machines">Machines</div></div>
@@ -12,22 +29,80 @@
   <div class="kpi good"><div class="kval" data-count="{{ counts.tickets }}">0</div><div class="klabel" data-i18n="nav.maint_tickets">Tickets</div></div>
 </div>
 
-<div class="panel accent mt-6"><div class="panel-head"><h3>Approval matrix</h3></div>
-  <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Request type</th><th>Part criticality</th>
-    <th>Cost threshold</th><th>Levels</th><th>Escalation (h)</th><th data-i18n="m.status">Active</th></tr></thead>
+{# ---- where each kind of setup lives ---- #}
+<div class="panel accent mt-6"><div class="panel-head"><h3 data-i18n="mt2e.set_where">Where to change things</h3></div>
+  <div class="panel-pad" style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+    {% for href, key, en, hint_key, hint in [
+      (url_for('maintenance.workflow'), 'nav.maint_workflow', 'Workflow & Governance', 'mt2e.set_link_workflow', 'Approval steps, who signs, SLA and switches.'),
+      (url_for('maintenance.import_page'), 'nav.maint_import', 'Import', 'mt2e.set_link_import', 'Load machines, spare parts, locations and PM plans from Excel.'),
+      (url_for('maintenance.locations'), 'nav.maint_locations', 'Locations', 'mt2e.set_link_locations', 'Add or fix lines, halls and departments.'),
+      (url_for('maintenance.fault_codes'), 'mf.fc_title', 'Fault codes', 'mt2e.set_link_faults', 'The fault pictures workers tap, and repair causes.'),
+      (url_for('maintenance.labels'), 'mt2e.set_labels', 'QR stickers', 'mt2e.set_link_labels', 'Print machine stickers; switch no-login reporting on or off.'),
+      (url_for('admin.index'), 'mt2e.set_users', 'Users & roles', 'mt2e.set_link_users', 'Who is a technician, manager or storekeeper (Admin).'),
+    ] %}
+    <a class="btn btn-ghost" style="min-height:56px;height:auto;flex-direction:column;align-items:flex-start;gap:2px;white-space:normal;text-align:start;padding:10px 14px" href="{{ href }}">
+      <b data-i18n="{{ key }}">{{ en }}</b><span class="muted" style="font-size:12px;font-weight:400" data-i18n="{{ hint_key }}">{{ hint }}</span></a>
+    {% endfor %}
+  </div></div>
+
+{# ---- the live settings ---- #}
+<div class="panel mt-6"><div class="panel-head"><h3 data-i18n="mt2e.set_live">Settings in use</h3>
+  <span class="muted" style="font-size:12px" data-i18n="mwf.settings.hint">Every value falls back to its default when no override is stored, and a bad value is ignored in favour of the default.</span></div>
+  <div class="tbl-wrap"><table class="tbl"><thead><tr>
+    <th data-i18n="mwf.col.setting">Rule</th><th data-i18n="mt2e.set_what">What it does</th>
+    <th data-i18n="mwf.col.effective">In force</th><th data-i18n="mwf.col.change">Change</th></tr></thead>
+    <tbody>
+    {% for s in knobs %}{% set w = WHAT.get(s.key) %}
+    <tr>
+      <td><b>{{ loc(s.key) }}</b></td>
+      <td class="muted" style="font-size:12.5px;white-space:normal;min-width:200px">{% if w %}<span data-i18n="{{ w[0] }}">{{ w[1] }}</span>{% endif %}</td>
+      <td><b>{% if s.kind == 'bool' %}<span data-i18n="{{ 'mwf.on' if s.value else 'mwf.off' }}">{{ 'On' if s.value else 'Off' }}</span>{% else %}{{ '%g'|format(s.value) }}{% endif %}</b></td>
+      <td>
+        <form method="post" action="{{ url_for('maintenance.workflow_setting') }}" class="flex gap center wrap">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="key" value="{{ s.key }}">
+          <input type="hidden" name="back" value="settings">
+          {% if s.kind == 'bool' %}
+          <select name="value" style="min-height:44px"><option value="1"{% if s.value %} selected{% endif %} data-i18n="mwf.on">On</option>
+            <option value="0"{% if not s.value %} selected{% endif %} data-i18n="mwf.off">Off</option></select>
+          {% else %}
+          <input type="number" name="value" step="any" min="0" value="{{ '%g'|format(s.value) }}" style="max-width:110px;min-height:44px">
+          {% endif %}
+          <button class="btn btn-primary btn-sm" style="min-height:44px" data-i18n="mwf.action.save">Save</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+    <tr>
+      <td><b data-i18n="mt2e.set_shift">Shift start times</b></td>
+      <td class="muted" style="font-size:12.5px;white-space:normal;min-width:200px"><span data-i18n="mt2e.set_shift_what">When shifts A, B and C start (Cairo time, e.g. 07:00,15:00,23:00). New tickets get the shift from the clock.</span>
+        <div><span data-i18n="mt2e.set_shift_now">Shift now</span>: <b>{{ shift.now }}</b></div></td>
+      <td><b dir="ltr">{{ shift.value }}</b></td>
+      <td>
+        <form method="post" action="{{ url_for('maintenance.settings') }}" class="flex gap center wrap">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input type="text" name="shift_starts" value="{{ shift.value }}" maxlength="40" dir="ltr" required
+                 pattern="\s*\d{1,2}:\d{2}\s*(,\s*\d{1,2}:\d{2}\s*){0,2}" style="max-width:190px;min-height:44px">
+          <button class="btn btn-primary btn-sm" style="min-height:44px" data-i18n="mwf.action.save">Save</button>
+        </form>
+      </td>
+    </tr>
+    <tr>
+      <td><b data-i18n="mf.pub_setting">Anyone can report a fault from the sticker, without signing in</b></td>
+      <td class="muted" style="font-size:12.5px;white-space:normal;min-width:200px"><span data-i18n="mt2e.set_public_qr_what">Workers without an account scan the machine sticker and report in 3 taps.</span></td>
+      <td><b class="badge {{ 'b-ok' if public_on else 'b-crit' }}" data-i18n="{{ 'mf.pub_state_on' if public_on else 'mf.pub_state_off' }}">{{ 'On' if public_on else 'Off' }}</b></td>
+      <td><a class="btn btn-ghost btn-sm" style="min-height:44px" href="{{ url_for('maintenance.labels') }}" data-i18n="mt2e.set_labels">QR stickers</a></td>
+    </tr>
+    </tbody></table></div></div>
+
+{# ---- approval matrix (read-only here; the ladder is edited on the Workflow page) ---- #}
+<div class="panel mt-6"><div class="panel-head"><h3 data-i18n="mt2e.set_matrix">Approval matrix</h3>
+  <a class="btn btn-ghost btn-sm" style="min-height:44px" href="{{ url_for('maintenance.workflow') }}" data-i18n="nav.maint_workflow">Workflow &amp; Governance</a></div>
+  <div class="tbl-wrap"><table class="tbl"><thead><tr><th data-i18n="mt2e.set_rule_name">Name</th><th data-i18n="mt2e.set_req_type">Request type</th>
+    <th data-i18n="mt2e.set_part_crit">Part criticality</th><th data-i18n="mt2e.set_cost_thr">Cost threshold</th>
+    <th data-i18n="mt2e.set_levels">Levels</th><th data-i18n="mt2e.set_escalation">Escalation (h)</th><th data-i18n="m.status">Status</th></tr></thead>
     <tbody>{% for r in matrix %}<tr><td><b>{{ r.name }}</b></td><td>{{ r.request_type|mhuman }}</td>
       <td>{{ r.part_criticality|mhuman if r.part_criticality else '—' }}</td><td>{{ r.cost_threshold }}</td>
-      <td>{% for lv in r.levels.split(',') %}<span class="tag">{{ lv|mhuman }}</span> {% endfor %}</td>
-      <td>{{ r.escalation_hours }}</td><td><span class="badge {{ 'b-live' if r.active else 'b-unknown' }}">{{ 'Active' if r.active else 'Inactive' }}</span></td></tr>{% endfor %}</tbody></table></div></div>
-
-<div class="panel mt-6"><div class="panel-head"><h3>Module settings</h3></div>
-  <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Key</th><th>Value</th></tr></thead>
-    <tbody>{% for s in settings %}<tr><td>{{ s.key|mhuman }}</td><td><b>{{ s.value }}</b></td></tr>{% endfor %}</tbody></table></div></div>
-
-<div class="panel mt-6"><div class="panel-pad muted" style="font-size:13px">
-  Master-data categories (machine types, spare categories, root causes, issue categories, units) are
-  managed as controlled enumerations and rendered in all three languages. Roles, permissions and the
-  approval matrix integrate with the platform RBAC. Excel import/export for machines and spare parts
-  is on the module roadmap; CSV export is available now in Reports.
-</div></div>
+      <td>{% for lv in (r.levels or '').split(',') if lv %}<span class="tag">{{ lv|mhuman }}</span> {% endfor %}</td>
+      <td>{{ r.escalation_hours }}</td><td><span class="badge {{ 'b-live' if r.active else 'b-unknown' }}" data-i18n="{{ 'mt2e.active' if r.active else 'mt2e.inactive' }}">{{ 'Active' if r.active else 'Inactive' }}</span></td></tr>
+    {% else %}<tr><td colspan="7" class="muted" data-i18n="mt2e.set_matrix_empty">No rule stored: the built-in ladder is used (see Workflow &amp; Governance).</td></tr>{% endfor %}</tbody></table></div></div>
 {% endblock %}
