@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Garments IO · Operation bulletins{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/gio-balance.css') }}">{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow" data-i18n="gio.balance.title">Line engineering</div>
+    <h1 data-i18n="gio.balance.tile.bulletins">Operation bulletins</h1>
+    <div class="sub" data-i18n="gio.balance.bul_sub">Every sewing operation of an order: sequence, SMV, operators, machine and the skill it needs.</div>
+  </div>
+  <form method="get" class="gio-actions" role="search">
+    <label class="sr-only" for="gbQ" data-i18n="gio.balance.find">Order or style</label>
+    <input id="gbQ" name="q" value="{{ q }}" maxlength="60" placeholder="Order or style" data-i18n-ph="gio.balance.find" style="min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel);color:var(--ink)">
+    <button class="btn btn-ghost" data-i18n="gio.balance.find_btn">Find</button>
+  </form>
+</div>
+<section class="panel">
+  {% if rows %}
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr><th data-i18n="gio.order">Order</th><th data-i18n="gio.style">Style</th><th data-i18n="gio.status">Status</th>
+      <th class="gio-num" data-i18n="gio.balance.ops">Operations</th><th class="gio-num" data-i18n="gio.balance.order_smv">Garment SMV (min)</th><th></th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr>
+      <td><b>{{ r.order_no }}</b></td>
+      <td>{{ r.style_ref or '' }} <span class="muted">{{ r.style_name or '' }}</span></td>
+      <td><span class="tag">{{ r.status or '' }}</span></td>
+      <td class="gio-num">{{ r.n_ops or '—' }}</td>
+      <td class="gio-num">{{ r.smv|round(2) if r.n_ops else '—' }}</td>
+      <td><a class="btn {{ 'btn-ghost' if r.n_ops else 'btn-ghost' }} btn-sm" href="{{ url_for('gio.balance_bulletin', order_id=r.id) }}">{% if r.n_ops %}<span data-i18n="gio.open">Open</span>{% else %}<span data-i18n="gio.balance.build">Build</span>{% endif %}</a></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="gio-empty"><b data-i18n="gio.balance.no_orders">No orders found</b>
+    <span data-i18n="gio.balance.no_orders_hint">Try another order number or style, or create the order in Orders first.</span></div>
+  {% endif %}
+</section>
+{% endblock %}

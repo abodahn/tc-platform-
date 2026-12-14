@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}Garments IO · {{ b.order.order_no }} · Bulletin{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/gio-balance.css') }}">{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.balance_bulletins') %}
+{% set edit = can('gio_plan') %}
+{% set bm = b.bm %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow" data-i18n="gio.balance.tile.bulletins">Operation bulletins</div>
+    <h1>{{ b.order.order_no }} <span class="muted" style="font-weight:500">{{ b.order.style_ref or '' }}</span></h1>
+    <div class="sub">{{ b.order.style_name or '' }}{% if b.order.qty %} · {{ b.order.qty }} <span data-i18n="gio.pcs">pcs</span>{% endif %}</div>
+  </div>
+</div>
+
+{% if b.ops %}
+<div class="gio-kpis">
+  <div class="gio-kpi"><div class="v">{{ bm.total_smv }}</div><div class="l" data-i18n="gio.balance.order_smv">Garment SMV (min)</div></div>
+  <div class="gio-kpi"><div class="v">{{ bm.total_operators }}</div><div class="l" data-i18n="gio.balance.operators">Operators</div></div>
+  <div class="gio-kpi"><div class="v">{{ bm.output_per_hour or '—' }}</div><div class="l" data-i18n="gio.balance.theo_out">Theoretical output / hour</div></div>
+  <div class="gio-kpi {{ 'ok' if bm.line_efficiency >= 85 else 'warn' }}"><div class="v">{{ bm.line_efficiency }}%</div><div class="l" data-i18n="gio.balance.line_eff">Balance efficiency</div></div>
+  <div class="gio-kpi"><div class="v" style="font-size:var(--fs-lg)">{{ bm.bottleneck_op or '—' }}</div><div class="l" data-i18n="gio.balance.bottleneck">Bottleneck</div></div>
+  <div class="gio-kpi {{ 'warn' if b.unmapped else 'ok' }}"><div class="v">{{ b.unmapped }}</div><div class="l" data-i18n="gio.balance.unmapped">Operations without a skill</div></div>
+</div>
+{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><h3 data-i18n="gio.balance.bulletin">Bulletin</h3>
+    {% if b.unmapped and edit %}<span class="muted" style="font-size:12px" data-i18n="gio.balance.suggest_note">Blue boxes hold a suggested skill — check it and save the row.</span>{% endif %}</div>
+  {% if b.ops %}
+  <div class="tbl-scroll"><table class="tbl gb-edit">
+    <thead><tr><th>#</th><th data-i18n="gio.operation">Operation</th><th class="gio-num" data-i18n="gio.balance.smv">SMV</th>
+      <th class="gio-num" data-i18n="gio.balance.operators">Operators</th><th class="gio-num" data-i18n="gio.balance.pitch_min">Pitch time (min)</th>
+      <th data-i18n="gio.balance.machine">Machine type</th><th data-i18n="gio.balance.skill">Skill</th>{% if edit %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for o in bm.rows %}{% set x = b.ops[loop.index0] %}
+    <tr class="{{ 'gb-bneck' if o.is_bottleneck else '' }}">
+      {% if edit %}
+      <td><input class="w-seq" form="op{{ o.id }}" name="seq" type="number" min="0" max="9999" value="{{ o.seq }}" aria-label="Sequence"></td>
+      <td><input class="w-name" form="op{{ o.id }}" name="name" maxlength="120" required value="{{ o.name }}" aria-label="Operation"></td>
+      <td><input class="w-num" form="op{{ o.id }}" name="smv" type="number" step="0.001" min="0.001" max="60" required value="{{ o.smv }}" aria-label="SMV"></td>
+      <td><input class="w-num" form="op{{ o.id }}" name="operators" type="number" min="0" max="50" value="{{ o.operators }}" aria-label="Operators"></td>
+      <td class="gio-num">{{ o.pitch }}</td>
+      <td><input class="w-mc" form="op{{ o.id }}" name="machine" maxlength="60" list="gbMachines" value="{{ o.machine or '' }}" aria-label="Machine type"></td>
+      <td><select class="w-sk {{ 'gb-suggest' if x.suggest }}" form="op{{ o.id }}" name="skill_op" aria-label="Skill">
+        <option value="">—</option>
+        {% for s in b.skills %}<option value="{{ s }}" {{ 'selected' if s == (x.skill_op or x.suggest) }}>{{ s }}</option>{% endfor %}
+      </select></td>
+      <td><div class="flex gap">
+        <form id="op{{ o.id }}" method="post" action="{{ url_for('gio.balance_op_save', op_id=o.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="btn btn-ghost btn-sm" data-i18n="gio.save">Save</button></form>
+        {% if not x.used %}
+        <form method="post" action="{{ url_for('gio.balance_op_delete', op_id=o.id) }}" onsubmit="var k='gio.balance.remove_q',v=window.tcT?tcT(k):k;return confirm(v&&v!==k?v:this.dataset.q)" data-q="Remove this operation from the bulletin?">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="btn btn-ghost btn-sm" data-i18n="gio.balance.remove">Remove</button></form>
+        {% endif %}
+      </div></td>
+      {% else %}
+      <td>{{ o.seq }}</td><td><b>{{ o.name }}</b></td><td class="gio-num">{{ o.smv }}</td><td class="gio-num">{{ o.operators }}</td>
+      <td class="gio-num">{{ o.pitch }}</td><td>{{ o.machine or '—' }}</td>
+      <td>{% if x.skill_op %}{{ x.skill_op }}{% else %}<span class="muted">—</span>{% endif %}</td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="gio-empty"><b data-i18n="gio.balance.empty_bul">This order has no bulletin yet</b>
+    <span data-i18n="gio.balance.empty_bul_hint">Copy it from another order of the same style, or add the operations one by one below.</span></div>
+  {% endif %}
+</section>
+
+{% if edit %}
+{% if b.sources %}
+<section class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="gio.balance.copy_h">Copy from the same style</h3></div>
+  <div class="panel-pad">
+    <form method="post" action="{{ url_for('gio.balance_bulletin_copy', order_id=b.order.id) }}" class="flex gap center wrap">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="sr-only" for="gbFrom" data-i18n="gio.order">Order</label>
+      <select id="gbFrom" name="from_order" style="min-height:44px">
+        {% for s in b.sources %}<option value="{{ s.id }}">{{ s.order_no }} · {{ s.n_ops }} ops</option>{% endfor %}
+      </select>
+      <button class="btn btn-primary" data-i18n="gio.balance.copy">Copy bulletin</button>
+    </form>
+  </div>
+</section>
+{% endif %}
+<section class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="gio.balance.add_op">Add an operation</h3></div>
+  <div class="panel-pad">
+    <form method="post" action="{{ url_for('gio.balance_op_add', order_id=b.order.id) }}" class="gb-add">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="field"><label for="gbSeq">#</label><input id="gbSeq" name="seq" type="number" min="0" max="9999" placeholder="{{ (b.ops|length) + 1 }}"></div>
+      <div class="field"><label for="gbName" data-i18n="gio.operation">Operation</label><input id="gbName" name="name" maxlength="120" required></div>
+      <div class="field"><label for="gbSmv" data-i18n="gio.balance.smv">SMV</label><input id="gbSmv" name="smv" type="number" step="0.001" min="0.001" max="60" required></div>
+      <div class="field"><label for="gbOps" data-i18n="gio.balance.operators">Operators</label><input id="gbOps" name="operators" type="number" min="0" max="50" value="1"></div>
+      <div class="field"><label for="gbMc" data-i18n="gio.balance.machine">Machine type</label><input id="gbMc" name="machine" maxlength="60" list="gbMachines"></div>
+      <div class="field"><label for="gbSk" data-i18n="gio.balance.skill">Skill</label>
+        <select id="gbSk" name="skill_op"><option value="">—</option>{% for s in b.skills %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+      <div><button class="btn btn-primary" data-i18n="gio.balance.add">Add</button></div>
+    </form>
+  </div>
+</section>
+<datalist id="gbMachines">{% for m in b.machine_types %}<option value="{{ m }}">{% endfor %}</datalist>
+{% endif %}
+{% endblock %}

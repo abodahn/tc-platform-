@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}Garments IO · {{ v.line.name }} · Yamazumi{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/gio-balance.css') }}">{% endblock %}
+{% block content %}
+{% include "gio/balance/_line_nav.html" %}
+{% set m = v.m %}
+<div class="gb-meta">
+  <span><span data-i18n="gio.balance.running_order">Running order</span>:
+    <b>{% if v.order %}{{ v.order.order_no }} · {{ v.order.style_ref or '' }}{% else %}—{% endif %}</b></span>
+  <form method="get" class="flex gap center wrap">
+    <input type="hidden" name="mode" value="{{ v.mode }}">
+    <label class="sr-only" for="gbOrder" data-i18n="gio.order">Order</label>
+    <select id="gbOrder" name="order" onchange="this.form.submit()" style="min-height:40px">
+      {% for o in v.orders if o.n_ops %}<option value="{{ o.id }}" {{ 'selected' if o.id == v.order_id }}>{{ o.order_no }} · {{ o.style_ref or '' }}</option>{% endfor %}
+    </select>
+    <noscript><button class="btn btn-ghost btn-sm" data-i18n="gio.open">Open</button></noscript>
+  </form>
+  <span class="gb-toggle" role="group" aria-label="Planned or actual">
+    <a href="{{ url_for('gio.balance_line', line_id=v.line.id, order=v.order_id, mode='planned') }}" {% if v.mode=='planned' %}aria-current="true"{% endif %} data-i18n="gio.balance.planned">Planned (SMV)</a>
+    <a href="{{ url_for('gio.balance_line', line_id=v.line.id, order=v.order_id, mode='actual') }}" {% if v.mode=='actual' %}aria-current="true"{% endif %} data-i18n="gio.balance.actual">Actual (measured)</a>
+  </span>
+</div>
+
+{% if not v.order_id or not v.ops %}
+{% include "gio/balance/_no_order.html" %}
+{% else %}
+<div class="gio-kpis">
+  <div class="gio-kpi {{ 'ok' if m.line_efficiency >= 85 else ('warn' if m.line_efficiency >= 70 else 'crit') if m.line_efficiency else '' }}">
+    <div class="v">{{ m.line_efficiency ~ '%' if m.line_efficiency else '—' }}</div><div class="l" data-i18n="gio.balance.line_eff">Balance efficiency</div></div>
+  <div class="gio-kpi"><div class="v">{{ (m.balance_loss ~ '%') if m.balance_loss is not none else '—' }}</div><div class="l" data-i18n="gio.balance.balance_loss">Balance loss</div></div>
+  <div class="gio-kpi"><div class="v">{{ m.output_per_hour or '—' }}</div><div class="l" data-i18n="gio.balance.theo_out">Theoretical output / hour</div></div>
+  <div class="gio-kpi"><div class="v">{{ m.pitch or '—' }}</div><div class="l" data-i18n="gio.balance.pitch_min">Pitch time (min)</div></div>
+  <div class="gio-kpi"><div class="v">{{ m.takt or '—' }}</div><div class="l" data-i18n="gio.balance.takt_min">Takt for today's target (min)</div>
+    {% if m.tph %}<div class="d">{{ m.tph }} <span data-i18n="gio.balance.pcs_hr">pcs / hour</span></div>{% endif %}</div>
+  <div class="gio-kpi {{ 'crit' if m.bottleneck_op else '' }}"><div class="v" style="font-size:var(--fs-lg)">{{ m.bottleneck_op or '—' }}</div>
+    <div class="l"><span data-i18n="gio.balance.bottleneck">Bottleneck</span>{% if m.bottleneck_time %} · {{ m.bottleneck_time }} <span data-i18n="gio.min">min</span>{% endif %}</div></div>
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h3 data-i18n="gio.balance.yamazumi_h">Work per station</h3>
+    <span class="muted" style="font-size:12px">
+      {% if v.basis == 'bulletin' %}<span data-i18n="gio.balance.basis_bulletin">From the bulletin: one bar per operation (SMV ÷ operators). Apply an allocation to see each operator.</span>
+      {% elif v.basis == 'assignments' %}<span data-i18n="gio.balance.basis_asg">From today's placements: SMV × each operator's share.</span>
+      {% else %}<span data-i18n="gio.balance.basis_actual">Measured today: median minutes per piece between an operator's scans (breaks over 20 min ignored).</span>{% endif %}
+    </span></div>
+  <div class="panel-pad">
+    {% if v.stations %}
+    <div class="gio-chart" style="height:320px">
+      <canvas id="gbYama" role="img" aria-label="Yamazumi chart: work content per station against pitch and takt"></canvas>
+    </div>
+    <p class="muted" style="font-size:12px"><span data-i18n="gio.balance.legend">Dashed line: pitch (perfectly balanced). Solid line: takt for today's target. Red stations cannot make the target.</span></p>
+    {% else %}
+    <div class="gio-empty"><b data-i18n="gio.balance.no_actual">No measured cycles yet today</b>
+      <span data-i18n="gio.balance.no_actual_hint">Cycle times appear once operators have scanned two bundles each. Switch to Planned to see the bulletin.</span></div>
+    {% endif %}
+  </div>
+</section>
+
+{% if v.stations %}
+<section class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="gio.balance.stations">Stations</h3></div>
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr><th data-i18n="gio.balance.station">Station</th><th data-i18n="gio.balance.work">Work</th>
+      <th class="gio-num" data-i18n="gio.balance.load_min">Load (min / pc)</th><th data-i18n="gio.status">Status</th></tr></thead>
+    <tbody>
+    {% for s in v.stations %}
+    <tr>
+      <td><b>{{ s.label }}</b><div class="muted" style="font-size:12px">{{ s.sub }}</div></td>
+      <td>{% for g in s.segs %}<div>{{ g.name }} <span class="muted">{{ g.load }}</span></div>{% endfor %}</td>
+      <td class="gio-num"><b>{{ s.total }}</b></td>
+      <td>{% if s.over_takt %}<span class="gio-chip crit" data-i18n="gio.balance.over_takt">Over takt</span>
+        {% elif m.pitch and s.total > m.pitch * 1.15 %}<span class="gio-chip warn" data-i18n="gio.balance.heavy">Heavy</span>
+        {% elif m.pitch and s.total < m.pitch * 0.7 %}<span class="gio-chip info" data-i18n="gio.balance.light">Light — can help</span>
+        {% else %}<span class="gio-chip ok" data-i18n="gio.balance.balanced">Balanced</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
+{% if m.unmanned %}
+<p class="mt-4"><span class="gio-chip warn">{{ m.unmanned }} <span data-i18n="gio.balance.unmanned_ops">operations with nobody on them</span></span></p>
+{% endif %}
+{% endif %}
+<script type="application/json" id="gbChartData">{{ chart|tojson }}</script>
+{% endblock %}
+{% block scripts %}
+{% if v.stations %}
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/gio-balance.js') }}"></script>
+<script>GioBalance.yamazumi(document.getElementById("gbYama"), JSON.parse(document.getElementById("gbChartData").textContent));</script>
+{% endif %}
+{% endblock %}

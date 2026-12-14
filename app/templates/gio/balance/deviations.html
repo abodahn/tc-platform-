@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Garments IO · SMV deviations{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/gio-balance.css') }}">{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow"><span data-i18n="gio.today">Today</span> · {{ d.work_date }}</div>
+    <h1 data-i18n="gio.balance.tile.deviations">SMV deviations</h1>
+    <div class="sub"><span data-i18n="gio.balance.dev_sub">Operators whose measured time per piece is over the standard by more than</span> {{ d.threshold|round(0)|int }}% <span data-i18n="gio.balance.dev_sub2">on at least</span> {{ d.min_pcs }} <span data-i18n="gio.pcs">pcs</span>.</div>
+  </div>
+  <form method="get" class="gio-actions">
+    <label class="sr-only" for="gbDevLine" data-i18n="gio.line">Line</label>
+    <select id="gbDevLine" name="line" onchange="this.form.submit()" style="min-height:44px">
+      <option value="" data-i18n="gio.all_lines">All lines</option>
+      {% for l in lines %}<option value="{{ l.id }}" {{ 'selected' if l.id == line_id }}>{{ l.name }}</option>{% endfor %}
+    </select>
+    <noscript><button class="btn btn-ghost btn-sm" data-i18n="gio.open">Open</button></noscript>
+  </form>
+</div>
+<div class="gio-kpis">
+  <div class="gio-kpi {{ 'warn' if d.items else 'ok' }}"><div class="v">{{ d.items|length }}</div><div class="l" data-i18n="gio.balance.dev_count">Over standard</div></div>
+  <div class="gio-kpi"><div class="v">{{ d.checked }}</div><div class="l" data-i18n="gio.balance.dev_checked">Operator × operation checked</div></div>
+</div>
+<section class="panel">
+  {% if d.items %}
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr>
+      <th data-i18n="gio.operator">Operator</th><th data-i18n="gio.operation">Operation</th>
+      <th class="gio-num" data-i18n="gio.balance.smv">SMV</th><th class="gio-num" data-i18n="gio.balance.actual_min">Actual (min)</th>
+      <th class="gio-num" data-i18n="gio.balance.dev_pct">Over by</th><th class="gio-num" data-i18n="gio.pcs">pcs</th>
+      <th data-i18n="gio.balance.trend7">Last 7 days</th></tr></thead>
+    <tbody>
+    {% for i in d.items %}
+    <tr>
+      <td><b>{{ i.name }}</b><div class="muted" style="font-size:12px">{{ i.code }}{% if i.line_name %} · {{ i.line_name }}{% endif %}</div></td>
+      <td>{{ i.op_name }}</td>
+      <td class="gio-num">{{ i.smv }}</td><td class="gio-num">{{ i.actual }}</td>
+      <td class="gio-num"><span class="gio-chip {{ 'crit' if i.dev_pct >= d.threshold * 2 else 'warn' }}">+{{ i.dev_pct }}%</span></td>
+      <td class="gio-num">{{ i.pcs }}</td>
+      <td><span class="gb-spark" role="img" aria-label="{% for t in i.trend %}{{ t.d[5:] }} {{ t.dev if t.dev is not none else '-' }}%{{ ', ' if not loop.last }}{% endfor %}">
+        {% for t in i.trend %}<i class="{{ 'none' if t.dev is none else ('over' if t.dev > d.threshold else '') }}" style="height:{{ [t.h, 8]|max if t.dev is not none else 8 }}%"></i>{% endfor %}
+      </span></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="gio-empty"><b data-i18n="gio.balance.dev_none">Everyone is within standard today</b>
+    <span data-i18n="gio.balance.dev_none_hint">Deviations show here once operators have scanned at least 10 pieces of one operation. Lines that do not scan are not measured.</span></div>
+  {% endif %}
+</section>
+{% endblock %}
