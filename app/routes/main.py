@@ -1430,6 +1430,13 @@ def search():
             except Exception:
                 pass
         # --- end HR lane A ---
+        # --- Garments IO: bundles, operators, cartons, CAPAs ... (each lane's search()) ---
+        if user_has_permission(user, "gio_view") and not proc_only:
+            try:
+                from app.gio import core as _gio
+                results.extend(_gio.search(conn, q, user))
+            except Exception:
+                conn.rollback()
         # --- lane B: time & leave requests and shifts ---
         if user_has_permission(user, "hrm_time_view"):
             _scan("SELECT r.id, r.ref, r.kind, r.status, e.employee_code, e.employee_name FROM hrm_time_requests r "
@@ -1892,6 +1899,18 @@ def my_work():
         except Exception:
             pass
 
+    # Garments IO: open CAPAs, cartons to close, re-plans to approve ... (each lane's my_work()).
+    if user_has_permission(user, "gio_view"):
+        try:
+            from app.gio import core as _gio
+            conn = get_db()
+            try:
+                data["gio_items"] = _gio.my_work(conn, user)[:12]
+            finally:
+                conn.close()
+        except Exception:
+            pass
+
     try:
         notifs, _unread = _unread_notifications(user)   # scope applied in bell_scope
         data["alerts"] = [n for n in notifs if not n["is_read"]][:8]
@@ -1915,7 +1934,8 @@ def my_work():
                      + len(data["pay_queue"]) + len(data["my_prs_action"])
                      + len(data["rev_queue"])
                      + (1 if data.get("preorders_n") else 0)
-                     + len(data.get("agr_queue") or []))
+                     + len(data.get("agr_queue") or [])
+                     + len(data.get("gio_items") or []))
     from app.calls import services as _calls
     if _calls.allowed(user):
         try:

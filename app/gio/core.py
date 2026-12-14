@@ -1,0 +1,375 @@
+"""
+Garments IO — the shared toolbox every lane uses. Keep it small and boring:
+time, settings, lines, operators, the bulletin, the bell, and the lane registry.
+
+Conventions (all lanes):
+  * services return (ok, i18n_key_or_payload); routes flash the key, app.js translates;
+  * timestamps stored UTC "YYYY-MM-DD HH:MM:SS"; the production day + hour slot are
+    Cairo (the MES board's clock) — use now_utc() / work_date() / hour_slot();
+  * the bell goes through bell(): deduped on ext_key, module "gio", optionally
+    addressed to one user (target_user) so a line supervisor gets HIS line;
+  * read other modules through their services; write to them only through their
+    services (mes.save_hourly, people.add_piece_rate, shipping.add_carton ...).
+"""
+import importlib
+import os
+from datetime import datetime, timezone
+
+from app.gio.constants import DEFAULTS, LANES, MAX_ID, MAX_QTY
+
+
+# --------------------------------------------------------------------------- time
+def now_utc():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def local_now():
+    from app.timefmt import now_local
+    return now_local()
+
+
+def work_date(dt=None):
+    """The production day in factory time (ISO)."""
+    return (dt or local_now()).date().isoformat()
+
+
+def hour_slot(dt=None):
+    """The MES board slot ("09:00-10:00") the local time falls in; None off-shift."""
+    from app.mes.constants import HOUR_SLOTS
+    dt = dt or local_now()
+    h = dt.hour
+    for s in HOUR_SLOTS:
+        a, b = s.split("-")
+        if int(a[:2]) <= h < int(b[:2]):
+            return s
+    return None
+
+
+# ------------------------------------------------------------------- parsing guards
+def as_int(v, lo=0, hi=MAX_QTY, default=None):
+    try:
+        if v is None or str(v).strip() == "":
+            return default
+        n = int(float(str(v).strip()))
+    except (TypeError, ValueError):
+        return default
+    if n < lo or n > hi:
+        return default
+    return n
+
+
+def as_id(v):
+    return as_int(v, 1, MAX_ID)
+
+
+def as_float(v, lo=0.0, hi=1e9, default=None):
+    try:
+        if v is None or str(v).strip() == "":
+            return default
+        f = float(str(v).strip())
+    except (TypeError, ValueError):
+        return default
+    if f != f or f in (float("inf"), float("-inf")) or f < lo or f > hi:
+        return default
+    return f
+
+
+def clean(v, n=200):
+    return (str(v or "").strip())[:n]
+
+
+# ------------------------------------------------------------------------ settings
+def setting(conn, key, default=None):
+    if default is None:
+        default = DEFAULTS.get(key)
+    try:
+        r = conn.execute("SELECT svalue FROM gio_settings WHERE skey=?", (key,)).fetchone()
+    except Exception:
+        return default
+    if not r or r["svalue"] is None:
+        return default
+    raw = r["svalue"]
+    if isinstance(default, bool):
+        return str(raw).lower() in ("1", "true", "yes", "on")
+    if isinstance(default, int) and not isinstance(default, bool):
+        return as_int(raw, -10 ** 9, 10 ** 9, default)
+    if isinstance(default, float):
+        return as_float(raw, -1e12, 1e12, default)
+    return raw
+
+
+def set_setting(conn, key, value, user=None):
+    row = conn.execute("SELECT id FROM gio_settings WHERE skey=?", (key,)).fetchone()
+    if row:
+        conn.execute("UPDATE gio_settings SET svalue=?, updated_by=?, updated_at=? WHERE id=?",
+                     (str(value), user, now_utc(), row["id"]))
+    else:
+        conn.execute("INSERT INTO gio_settings (skey, svalue, updated_by, updated_at) VALUES (?,?,?,?)",
+                     (key, str(value), user, now_utc()))
+
+
+# --------------------------------------------------------------------------- lines
+def lines(conn, active_only=True):
+    """production_lines + their Garments IO setup, in display order."""
+    rows = conn.execute(
+        "SELECT p.id, p.name, p.area, p.status, p.operators, p.target_output, "
+        "m.factory, m.garment_type, m.capture_mode, m.supervisor_user, m.display_order, "
+        "COALESCE(m.active,1) AS active "
+        "FROM production_lines p LEFT JOIN gio_line_meta m ON m.line_id = p.id "
+        "ORDER BY COALESCE(m.display_order,0), p.name").fetchall()
+    out = [dict(r) for r in rows]
+    for r in out:
+        r["garment_type"] = r.get("garment_type") or "jeans"
+        r["capture_mode"] = r.get("capture_mode") or "manual"
+    return [r for r in out if r["active"]] if active_only else out
+
+
+def line(conn, line_id):
+    lid = as_id(line_id)
+    if not lid:
+        return None
+    for r in lines(conn, active_only=False):
+        if r["id"] == lid:
+            return r
+    return None
+
+
+def save_line_meta(conn, line_id, data, user):
+    from app.gio.constants import CAPTURE_MODES, GARMENT_TYPES
+    lid = as_id(line_id)
+    if not lid or not conn.execute("SELECT 1 FROM production_lines WHERE id=?", (lid,)).fetchone():
+        return False, "gio.err.no_line"
+    gt = clean(data.get("garment_type"), 20) or "jeans"
+    cm = clean(data.get("capture_mode"), 20) or "manual"
+    if gt not in GARMENT_TYPES or cm not in CAPTURE_MODES:
+        return False, "gio.err.bad_value"
+    vals = (clean(data.get("factory"), 80) or None, gt, cm,
+            clean(data.get("supervisor_user"), 80) or None,
+            as_int(data.get("display_order"), 0, 9999, 0),
+            1 if str(data.get("active") or "") in ("1", "on", "true") else 0, user, now_utc())
+    if conn.execute("SELECT 1 FROM gio_line_meta WHERE line_id=?", (lid,)).fetchone():
+        conn.execute("UPDATE gio_line_meta SET factory=?, garment_type=?, capture_mode=?, "
+                     "supervisor_user=?, display_order=?, active=?, updated_by=?, updated_at=? "
+                     "WHERE line_id=?", vals + (lid,))
+    else:
+        conn.execute("INSERT INTO gio_line_meta (factory, garment_type, capture_mode, supervisor_user, "
+                     "display_order, active, updated_by, updated_at, line_id) VALUES (?,?,?,?,?,?,?,?,?)",
+                     vals + (lid,))
+    return True, "gio.msg.saved"
+
+
+def user_lines(conn, username):
+    """Lines this user supervises (gio_line_meta.supervisor_user)."""
+    if not username:
+        return []
+    return [r for r in lines(conn) if (r.get("supervisor_user") or "").lower() == username.lower()]
+
+
+# ----------------------------------------------------------------------- operators
+def employee(conn, employee_id):
+    eid = as_id(employee_id)
+    if not eid:
+        return None
+    r = conn.execute("SELECT id, employee_code, employee_name, department, section "
+                     "FROM prob_employees WHERE id=? AND COALESCE(is_deleted,0)=0", (eid,)).fetchone()
+    return dict(r) if r else None
+
+
+_AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
+def norm_code(code):
+    """Scanned / typed code -> canonical form (mirrors GioScan.norm in gio-scan.js):
+    Arabic-Indic digits to ASCII, no whitespace, upper case."""
+    return "".join(clean(code, 120).translate(_AR_DIGITS).split()).upper()
+
+
+def find_operator(conn, code):
+    """Badge / card / employee code -> {employee_id, code, name, line_id, station}.
+    Accepts the gio badge, the HR card number or the employee code (Arabic digits ok)."""
+    c = norm_code(code)
+    if not c:
+        return None
+    r = conn.execute(
+        "SELECT o.employee_id, o.badge, o.line_id, o.station, e.employee_code, e.employee_name "
+        "FROM gio_operators o JOIN prob_employees e ON e.id = o.employee_id "
+        "WHERE o.active=1 AND (UPPER(o.badge)=? OR UPPER(e.employee_code)=?)", (c, c)).fetchone()
+    if not r:
+        try:
+            r = conn.execute(
+                "SELECT o.employee_id, o.badge, o.line_id, o.station, e.employee_code, e.employee_name "
+                "FROM prob_employees e JOIN gio_operators o ON o.employee_id = e.id "
+                "WHERE o.active=1 AND UPPER(COALESCE(e.card_no,''))=?", (c,)).fetchone()
+        except Exception:
+            conn.rollback()
+            r = None
+    if not r:
+        return None
+    return {"employee_id": r["employee_id"], "badge": r["badge"], "code": r["employee_code"],
+            "name": r["employee_name"], "line_id": r["line_id"], "station": r["station"]}
+
+
+def line_operators(conn, line_id):
+    return [dict(r) for r in conn.execute(
+        "SELECT o.employee_id, o.badge, o.station, e.employee_code, e.employee_name "
+        "FROM gio_operators o JOIN prob_employees e ON e.id = o.employee_id "
+        "WHERE o.active=1 AND o.line_id=? ORDER BY o.station, e.employee_name",
+        (as_id(line_id) or 0,)).fetchall()]
+
+
+def present_today(conn, employee_ids, wd=None):
+    """Subset of employee_ids marked present/late in ppl_attendance for the day.
+    No attendance row at all for the day -> everyone counts (attendance not kept)."""
+    ids = [i for i in (employee_ids or []) if i]
+    if not ids:
+        return set()
+    wd = wd or work_date()
+    q = ",".join("?" * len(ids))
+    try:
+        rows = conn.execute(f"SELECT employee_id, status FROM ppl_attendance WHERE work_date=? "
+                            f"AND employee_id IN ({q})", [wd] + ids).fetchall()
+    except Exception:
+        conn.rollback()
+        return set(ids)
+    if not rows:
+        return set(ids)
+    marked = {r["employee_id"]: r["status"] for r in rows}
+    return {i for i in ids if marked.get(i, "present") in ("present", "late")}
+
+
+# ------------------------------------------------------------------ the bulletin
+def bulletin(conn, order_id):
+    """The order's operation bulletin (planning.pln_ops), in sequence."""
+    oid = as_id(order_id)
+    if not oid:
+        return []
+    return [dict(r) for r in conn.execute(
+        "SELECT id, order_id, seq, name, smv, operators, machine, skill_op FROM pln_ops "
+        "WHERE order_id=? ORDER BY seq, id", (oid,)).fetchall()]
+
+
+def running_order(conn, line_id, wd=None):
+    """The order a line is working today: last scan, else last MES hour, else the
+    current planning allocation."""
+    lid = as_id(line_id)
+    wd = wd or work_date()
+    for sql, args in (
+        ("SELECT order_id FROM gio_scans WHERE line_id=? AND work_date=? AND order_id IS NOT NULL "
+         "AND voided=0 ORDER BY id DESC LIMIT 1", (lid, wd)),
+        ("SELECT order_id FROM mes_hourly WHERE line_id=? AND order_id IS NOT NULL "
+         "ORDER BY work_date DESC, hour_slot DESC LIMIT 1", (lid,)),
+        ("SELECT a.order_id FROM pln_allocations a JOIN pln_lines l ON l.id = a.pline_id "
+         "WHERE l.line_id=? AND a.status <> 'cancelled' AND a.start_date <= ? "
+         "ORDER BY a.start_date DESC LIMIT 1", (lid, wd)),
+    ):
+        try:
+            r = conn.execute(sql, args).fetchone()
+        except Exception:
+            conn.rollback()
+            continue
+        if r and r["order_id"]:
+            return r["order_id"]
+    return None
+
+
+def order_label(conn, order_id):
+    r = conn.execute("SELECT order_no, buyer, style_ref, style_name FROM ord_orders WHERE id=?",
+                     (as_id(order_id) or 0,)).fetchone()
+    return dict(r) if r else None
+
+
+# ---------------------------------------------------------------------------- bell
+def bell(conn, ext_key, severity, title, message, link="/gio", target_user=None):
+    """One bell row per ext_key, forever (dedupe a re-run sweep / refresh).
+    title/message are i18n-friendly English; push follows automatically."""
+    if ext_key and conn.execute("SELECT 1 FROM notifications WHERE ext_key=?", (ext_key,)).fetchone():
+        return False
+    try:
+        conn.execute("INSERT INTO notifications (severity, module, title, message, link, ext_key, "
+                     "created_at, target_user) VALUES (?,?,?,?,?,?,?,?)",
+                     (severity, "gio", title, message, link, ext_key, now_utc(), target_user))
+    except Exception:
+        conn.rollback()
+        conn.execute("INSERT INTO notifications (severity, module, title, message, link, ext_key, "
+                     "created_at) VALUES (?,?,?,?,?,?,?)",
+                     (severity, "gio", title, message, link, ext_key, now_utc()))
+    return True
+
+
+def bell_line(conn, line_id, ext_key, severity, title, message, link="/gio"):
+    """Address the line's supervisor if it has one, else broadcast to gio owners."""
+    ln = line(conn, line_id)
+    sup = (ln or {}).get("supervisor_user")
+    bell(conn, ext_key + (":" + sup if sup else ""), severity, title, message, link, sup)
+    if sup:   # the managers still see it once
+        bell(conn, ext_key, severity, title, message, link, None)
+
+
+# -------------------------------------------------------------------------- demo
+def demo_allowed():
+    """Demo seed only off production (dev, beta, tests). Never on the live DB."""
+    env = (os.getenv("TC_ENV") or "development").lower()
+    return env != "production" or (os.getenv("TC_BETA") or "").lower() in ("1", "true", "yes")
+
+
+# ---------------------------------------------------------------------- registry
+_LANES_CACHE = {}
+
+
+def lane_modules():
+    """Imported lane packages (app.gio.<lane>) that exist in this build."""
+    if _LANES_CACHE:
+        return list(_LANES_CACHE.values())
+    for name in LANES:
+        try:
+            _LANES_CACHE[name] = importlib.import_module(f"app.gio.{name}")
+        except ModuleNotFoundError as e:
+            if e.name not in (f"app.gio.{name}",):
+                raise
+    return list(_LANES_CACHE.values())
+
+
+def _collect(attr, *args):
+    out = []
+    for m in lane_modules():
+        fn = getattr(m, attr, None)
+        if not fn:
+            continue
+        try:
+            res = fn(*args) if callable(fn) else fn
+        except Exception:
+            try:
+                args[0].rollback()
+            except Exception:
+                pass
+            continue
+        if res:
+            out.extend(res)
+    return out
+
+
+def tiles(user):
+    """Hub tiles the user may open: [{lane, key, i18n, en, icon, endpoint, perm, desc_i18n, desc_en, group}]."""
+    from app.security import user_has_permission
+    return [t for t in _collect("TILES") if user_has_permission(user, t.get("perm") or "gio_view")]
+
+
+def search(conn, q, user):
+    return _collect("search", conn, q, user)
+
+
+def my_work(conn, user):
+    """[{title, sub, url, severity}] — things waiting on this user across the lanes."""
+    return _collect("my_work", conn, user)
+
+
+def sweep(conn):
+    """Run every lane's alert sweep (throttled by the caller)."""
+    for m in lane_modules():
+        fn = getattr(m, "sweep", None)
+        if fn:
+            try:
+                fn(conn)
+                conn.commit()
+            except Exception:
+                conn.rollback()

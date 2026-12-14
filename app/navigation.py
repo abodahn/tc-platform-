@@ -100,6 +100,8 @@ NAV = [
 
     # ---- Making it. Material in, then cut, sew, wash, inspect, ship ---
     {"section": "nav.g_factory", "items": [
+        # Garments IO: ONE entry, the hub — every floor tool is a tile on it.
+        ("gio", "nav.gio", "factory", "gio.index", "gio_view", "nav.b_make"),
         ("warehouse", "nav.warehouse", "server", "warehouse.index", "wh_view", "nav.b_materials"),
         # The store's door to the orders waiting for goods (the open-orders list, rows -> receive form).
         ("wh_receiving", "proc.delivery.recv_nav", "boxes", "approvals.deliveries", "proc_receive", "nav.b_materials"),

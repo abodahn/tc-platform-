@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Garments IO · Setup{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow" data-i18n="gio.title">Garments IO</div>
+    <h1 data-i18n="gio.setup.title">Garments IO setup</h1>
+  </div>
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h3 data-i18n="gio.setup.lines">Lines</h3></div>
+  <div class="panel-pad">
+    <p class="muted" data-i18n="gio.setup.lines_sub">How each production line is run: garment type, scanning or manual entry, and who supervises it.</p>
+    <div class="tbl-scroll"><table class="tbl">
+      <thead><tr>
+        <th data-i18n="gio.line">Line</th><th data-i18n="gio.setup.factory">Factory</th>
+        <th data-i18n="gio.setup.garment">Garment</th><th data-i18n="gio.setup.capture">Output capture</th>
+        <th data-i18n="gio.setup.supervisor">Supervisor (username)</th><th data-i18n="gio.setup.order">Order on screen</th>
+        <th data-i18n="gio.setup.active">Active</th><th></th></tr></thead>
+      <tbody>
+      {% for l in lines %}
+      <tr>
+        <td><b>{{ l.name }}</b><div class="muted" style="font-size:12px">{{ l.area or '' }}</div></td>
+        <td colspan="7" style="padding:0">
+          <form method="post" class="flex gap center wrap" style="padding:8px">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="kind" value="line"><input type="hidden" name="line_id" value="{{ l.id }}">
+            <input name="factory" value="{{ l.factory or '' }}" maxlength="80" style="width:120px" aria-label="Factory">
+            <select name="garment_type" aria-label="Garment">
+              {% for g in garment_types %}<option value="{{ g }}" {{ 'selected' if l.garment_type==g }} data-i18n="gio.garment.{{ g }}">{{ g }}</option>{% endfor %}
+            </select>
+            <select name="capture_mode" aria-label="Output capture">
+              {% for c in capture_modes %}<option value="{{ c }}" {{ 'selected' if l.capture_mode==c }} data-i18n="gio.capture.{{ c }}">{{ c }}</option>{% endfor %}
+            </select>
+            <input name="supervisor_user" value="{{ l.supervisor_user or '' }}" maxlength="80" style="width:140px" aria-label="Supervisor">
+            <input name="display_order" type="number" min="0" max="9999" value="{{ l.display_order or 0 }}" style="width:70px" aria-label="Order">
+            <label class="flex gap center"><input type="checkbox" name="active" value="1" {{ 'checked' if l.active }}><span data-i18n="gio.setup.active">Active</span></label>
+            <button class="btn btn-primary btn-sm" data-i18n="gio.save">Save</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="gio.setup.thresholds">Alert thresholds</h3></div>
+  <div class="panel-pad">
+    <p class="muted" data-i18n="gio.setup.thresholds_sub">When the floor should warn a supervisor. Change only with the production manager.</p>
+    <form method="post" class="gio-grid-2">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="kind" value="thresholds">
+      {% for k, v in settings.items() %}
+      {% if k == 'tv_public' %}
+      <label class="field flex gap center"><input type="checkbox" name="tv_public" value="1" {{ 'checked' if v and v|int }}>
+        <span data-i18n="gio.set.tv_public">TV links work without login</span></label>
+      {% else %}
+      <div class="field"><label for="set_{{ k }}" data-i18n="gio.set.{{ k }}">{{ k }}</label>
+        <input id="set_{{ k }}" name="{{ k }}" type="number" step="any" min="0" value="{{ v }}"></div>
+      {% endif %}
+      {% endfor %}
+      <div><button class="btn btn-primary" data-i18n="gio.save">Save</button></div>
+    </form>
+  </div>
+</section>
+{% endblock %}

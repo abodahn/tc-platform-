@@ -1429,6 +1429,12 @@ def init_db():
                 _m.create_and_seed(conn)
             except Exception:
                 conn.rollback()
+        # --- Garments IO: reads mes/quality/planning/people tables, so after them ---
+        try:
+            from app.gio.schema import create_and_seed as _gio_create_and_seed
+            _gio_create_and_seed(conn)
+        except Exception:
+            conn.rollback()
         # --- HR lane A: employee file / job change / exit tables (after app.hrm.schema) ---
         try:
             from app.hrm.core.schema import create_and_seed as _hra_create_and_seed

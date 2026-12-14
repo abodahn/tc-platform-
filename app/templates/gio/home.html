@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}Garments IO{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">{% endblock %}
+{% block content %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow" data-i18n="gio.eyebrow">Floor to shipment, one place</div>
+    <h1 data-i18n="gio.title">Garments IO</h1>
+    <div class="sub" data-i18n="gio.sub">Production, quality, packing and machines — live, per line, per operator.</div>
+  </div>
+  <div class="gio-actions">
+    {% if can('gio_manage') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('gio.setup') }}"><span data-i18n="gio.group.setup">Setup</span></a>{% endif %}
+  </div>
+</div>
+
+{# Live strip — the numbers come from the owning modules (MES, Quality, Maintenance). #}
+<div class="gio-kpis" id="gioKpis" aria-live="polite">
+  {% set ach = s.achievement %}
+  <div class="gio-kpi {{ 'ok' if s.rag=='green' else ('warn' if s.rag=='amber' else ('crit' if s.rag=='red' else '')) }}">
+    <div class="v" data-k="output">{{ s.output if s.output is not none else '—' }}</div>
+    <div class="l"><span data-i18n="gio.kpi.output">Output today</span> · <span data-i18n="gio.kpi.target">Target</span> <span data-k="target">{{ s.target if s.target is not none else '—' }}</span></div>
+    {% if s.mes_date and s.mes_date != s.work_date %}<div class="d"><span data-i18n="gio.asof">As of</span> {{ s.mes_date }}</div>{% endif %}
+  </div>
+  <div class="gio-kpi"><div class="v" data-k="achievement">{{ (s.achievement ~ '%') if s.achievement is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.achievement">Achievement</div></div>
+  <div class="gio-kpi"><div class="v" data-k="efficiency">{{ (s.efficiency ~ '%') if s.efficiency is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.efficiency">Efficiency</div></div>
+  <div class="gio-kpi"><div class="v" data-k="oee">{{ (s.oee ~ '%') if s.oee is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.oee">OEE</div></div>
+  <div class="gio-kpi {{ 'warn' if (s.dhu or 0) > 5 else '' }}"><div class="v" data-k="dhu">{{ s.dhu if s.dhu is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.dhu">DHU</div></div>
+  <div class="gio-kpi"><div class="v" data-k="rft">{{ (s.rft ~ '%') if s.rft is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.rft">Right first time</div></div>
+  <div class="gio-kpi {{ 'crit' if (s.down or 0) > 0 else 'ok' }}"><div class="v" data-k="down">{{ s.down if s.down is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.down">Machines down</div></div>
+  <div class="gio-kpi"><div class="v" data-k="wip">{{ s.wip if s.wip is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.wip">WIP</div></div>
+</div>
+
+<section class="panel" aria-labelledby="gioAlertsH">
+  <div class="panel-head"><h3 id="gioAlertsH" data-i18n="gio.alerts">Needs attention now</h3></div>
+  <div class="panel-pad">
+    {% if alerts %}
+    <div class="gio-alerts">
+      {% for a in alerts %}
+      <a class="gio-alert {{ a.severity }}" href="{{ a.link or url_for('gio.index') }}">
+        <span class="dot" aria-hidden="true"></span>
+        <span><b>{{ a.title|ut }}</b>{% if a.message %} · <span class="muted">{{ (a.message or '')[:140]|ut }}</span>{% endif %}</span>
+        <span class="when">{{ a.created_at|lt(16) }}</span>
+      </a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="muted" data-i18n="gio.alerts_none">All quiet — no open alerts on the floor.</div>
+    {% endif %}
+  </div>
+</section>
+
+{% for g, items in groups %}
+<section class="gio-group" aria-labelledby="gioG{{ loop.index }}">
+  <h2 id="gioG{{ loop.index }}" data-i18n="gio.group.{{ g }}">{{ g|capitalize }}</h2>
+  <div class="gio-tiles">
+    {% for t in items %}
+    <a class="gio-tile {{ 'primary' if t.primary else '' }}" href="{{ url_for(t.endpoint) }}">
+      <span class="ic" aria-hidden="true"><svg><use href="#i-{{ t.icon or 'grid' }}"/></svg></span>
+      <span>
+        <span class="t" data-i18n="{{ t.i18n }}">{{ t.en }}</span>
+        {% if t.desc_i18n %}<span class="s" style="display:block" data-i18n="{{ t.desc_i18n }}">{{ t.desc_en }}</span>{% endif %}
+      </span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endfor %}
+{% if not groups %}
+<div class="panel mt-4"><div class="gio-empty"><b data-i18n="gio.none">Nothing yet</b></div></div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+/* Refresh the live strip every 60 s while the tab is visible — no full reload. */
+(function () {
+  var box = document.getElementById("gioKpis"); if (!box) return;
+  function pct(v) { return v == null ? "—" : v + "%"; }
+  function paint(d) {
+    var map = { output: d.output, target: d.target, achievement: pct(d.achievement), efficiency: pct(d.efficiency),
+                oee: pct(d.oee), dhu: d.dhu, rft: pct(d.rft), down: d.down, wip: d.wip };
+    Object.keys(map).forEach(function (k) {
+      var el = box.querySelector('[data-k="' + k + '"]');
+      if (el) el.textContent = map[k] == null ? "—" : map[k];
+    });
+  }
+  setInterval(function () {
+    if (document.hidden) return;
+    fetch("{{ url_for('gio.api_summary') }}", { credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : null; }).then(function (d) { if (d) paint(d); })
+      .catch(function () {});
+  }, 60000);
+})();
+</script>
+{% endblock %}

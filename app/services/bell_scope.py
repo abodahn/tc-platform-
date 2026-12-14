@@ -47,6 +47,7 @@ MODULE_OWNERS = {
     "costing": ("cost_manage",),
     "cutroom": ("cut_manage",),
     "mes": ("mes_entry",),
+    "gio": ("gio_plan", "gio_manage"),               # line rows are addressed to the supervisor
     "plm": ("plm_manage", "plm_approve"),
     "quality": ("qc_inspect", "pln_plan"),            # AQL fail / DHU: QC + production fixes it
     "shipping": ("shp_manage",),
