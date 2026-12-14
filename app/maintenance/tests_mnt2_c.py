@@ -16,6 +16,8 @@ Run:  python -m app.maintenance.tests_mnt2_c
      an empty comment / a user without maint_view adds and tells nothing.
   7. background sweep: SLA breach + PM due, idempotent, grouped; registered in the scheduler.
   8. a failing notice never breaks a status move; every new bell string has ar + tr.
+  9. review fixes: no stale reject reason, no re-ring inside 'New', parts flush, progress
+     notices and comments are bell-only (no SMTP in the request), DB error -> savepoint.
 """
 import os
 import re
@@ -201,6 +203,11 @@ with app.app_context():
     ck("reject: Arabic wording", rb and "اترفض" in rb[0]["message"])
     move(t2, "submitted", req)
     ck("resubmitted, nobody assigned: managers told", all(n(u, translate(nf.T_NEED, u["lang_pref"])) == 1 for u in MGRS))
+    k = n(req, UPD)
+    move(t2, "rejected")     # e.g. kanban 'Resolved / Closed' drop: no reason given
+    lb = bells(req, UPD)[-1]["message"]
+    ck("rejected without a reason: told, without the OLD reason",
+       n(req, UPD) == k + 1 and "اترفض" in lb and "operator error" not in lb and ":" not in lb.split(")", 1)[1], lb)
     t3 = ticket(desc="C parts")
     svc.review_assign(t3, tech["full_name"], None, None, None, mgr)
     k = n(req, UPD)
@@ -226,8 +233,8 @@ with app.app_context():
     r = cm.post("/maintenance/tickets/%d/move" % t7, json={"target": "under_review"},
                 headers={"X-CSRF-Token": cm.tok})
     ck("kanban move answered", r.status_code == 200 and r.get_json()["ok"], r.status_code)
-    ck("kanban move to under review (no technician): managers told at once",
-       n(fm, translate(nf.T_NEED, "tr")) == k + 1)
+    ck("kanban submitted -> under review: managers NOT rung again (they got 'new ticket')",
+       n(fm, translate(nf.T_NEED, "tr")) == k)
     from app.maintenance import machine_events as mev
     t8 = ticket(desc="C terminal")
     k = n(req, UPD)
@@ -311,14 +318,56 @@ with app.app_context():
     ck("sweep registered in the background pass (thread + /api/cron/tick)",
        "maintenance_alerts" in dict(scheduler._sweeps()))
 
+    print("7b. parts flush, email only where it matters")
+    t13 = ticket(desc="C receive")
+    x("UPDATE mnt_tickets SET assigned_to=? WHERE id=?", (tech["full_name"], t13))
+    rq = x("INSERT INTO mnt_requests (request_no,ticket_id,status,created_at) VALUES ('C-RQ-1',?,'issued','2026-01-01')", (t13,))
+    k = n(req, UPD)
+    ok, _ = svc.confirm_receiving(rq, store)
+    ck("confirm_receiving flushes the notices its status move queued",
+       ok and n(req, UPD) == k + 1 and q("SELECT status FROM mnt_tickets WHERE id=?", (t13,))[0]["status"] == "repair")
+    ck("confirm_receiving leaves nothing queued", not any(svc._PENDING_NOTES.values()))
+    ok, why = svc.confirm_receiving(rq, store)
+    ck("confirm_receiving twice: refused, nothing queued", not ok and why == "not_issued" and not any(svc._PENDING_NOTES.values()))
+    k = n(req, UPD)
+    move(t13, "parts_issued", store)
+    ck("parts issued (from outside the parts stages): no 'waiting for a spare part'", n(req, UPD) == k)
+    ok, why = svc.issue_parts(999999, "x", store)
+    ck("issue_parts on a missing request: refused, nothing queued", not ok and not any(svc._PENDING_NOTES.values()))
+
+    import app.approvals.services as asvc
+    sent, orig_nu = [], asvc.notify_users
+    asvc.notify_users = lambda c, users, sev, title, msg, **kw: (sent.append((title, kw.get("email", True))),
+                                                                  orig_nu(c, users, sev, title, msg, **kw))[1]
+    try:
+        t14 = ticket(desc="C email")
+        svc.review_assign(t14, tech["full_name"], None, None, None, mgr)
+        move(t14, "repair", tech); move(t14, "testing", tech)
+        svc.add_comment(t14, tech, "C mail comment", notify=True)
+    finally:
+        asvc.notify_users = orig_nu
+    mails = {t: e for t, e in sent}
+    ck("'a technician is on it' is bell only (no email)", mails.get(UPD) is False, sent)
+    ck("comment notice is bell only (no email)", mails.get(COM) is False, sent)
+    ck("'please try the machine' is still emailed", mails.get(translate(nf.T_TRY, "ar")) is True, sent)
+    ck("'assigned to you' (service notice) still emailed", any(e for t, e in sent if t not in (UPD, COM)), sent)
+
     print("8. robustness + language")
     orig = people.managers
     people.managers = lambda *a, **k: 1 / 0
     try:
         t12 = ticket(desc="C robust")
-        ok = move(t12, "under_review")
+        ok = move(t12, "resolved")    # 'ready to close' asks people.managers
         ck("a failing notice never breaks the status move",
-           ok and q("SELECT status FROM mnt_tickets WHERE id=?", (t12,))[0]["status"] == "under_review")
+           ok and q("SELECT status FROM mnt_tickets WHERE id=?", (t12,))[0]["status"] == "resolved")
+    finally:
+        people.managers = orig
+    people.managers = lambda conn, *a, **k: conn.execute("SELECT no_such_column FROM mnt_tickets").fetchall()
+    try:
+        t15 = ticket(desc="C robust db")
+        ok = move(t15, "resolved")
+        ck("a DATABASE error inside the notice (savepoint) never breaks the status move",
+           ok and q("SELECT status FROM mnt_tickets WHERE id=?", (t15,))[0]["status"] == "resolved")
     finally:
         people.managers = orig
     ck("every bell string has ar + tr", all(MESSAGES.get(k, {}).get("ar") and MESSAGES.get(k, {}).get("tr") for k in nf.TEXT))

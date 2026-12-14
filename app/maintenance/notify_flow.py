@@ -54,6 +54,8 @@ TEXT = {
         "ar": "%s (%s): مستنيين قطعة غيار", "tr": "%s (%s): yedek parça bekleniyor"},
     "%s (%s) was not accepted: %s": {
         "ar": "%s (%s) البلاغ اترفض: %s", "tr": "%s (%s) kabul edilmedi: %s"},
+    "%s (%s) was not accepted": {
+        "ar": "%s (%s) البلاغ اترفض", "tr": "%s (%s) kabul edilmedi"},
     "%s (%s) was cancelled": {
         "ar": "%s (%s) البلاغ اتلغى", "tr": "%s (%s) iptal edildi"},
     T_TRY: {"ar": "جرّب المكنة لو سمحت", "tr": "Lütfen makineyi deneyin"},
@@ -82,7 +84,7 @@ for _k, _v in TEXT.items():
 
 def _ticket(conn, ticket_id):
     return conn.execute(
-        "SELECT ticket_no, machine_code, assigned_to, rejection_reason FROM mnt_tickets WHERE id=?",
+        "SELECT ticket_no, machine_code, assigned_to FROM mnt_tickets WHERE id=?",
         (ticket_id,)).fetchone()
 
 
@@ -90,15 +92,26 @@ def _managers(conn):
     return people.usernames(people.managers(conn))
 
 
-def stage_changed(conn, ticket_id, old_status, new_status, actor):
-    """Queue the notices for one status move. Never raises into the workflow."""
+def stage_changed(conn, ticket_id, old_status, new_status, actor, comment=None):
+    """Queue the notices for one status move. Never raises into the workflow: the
+    savepoint keeps a failed SELECT from aborting the caller's PostgreSQL transaction.
+    shortcut: a SHARED PG connection (db wrapper) rolls the whole transaction back on any
+    statement error before we get here; _stage only reads known columns, so that stays
+    theoretical - upgrade by giving the wrapper savepoint awareness if it ever bites."""
+    conn.execute("SAVEPOINT mnt_note")
     try:
-        _stage(conn, ticket_id, old_status, new_status, actor)
+        _stage(conn, ticket_id, old_status, new_status, actor, comment)
+        conn.execute("RELEASE SAVEPOINT mnt_note")
     except Exception:                                        # noqa: BLE001
         log.warning("stage notice for ticket %s failed", ticket_id, exc_info=True)
+        try:
+            conn.execute("ROLLBACK TO SAVEPOINT mnt_note")
+            conn.execute("RELEASE SAVEPOINT mnt_note")
+        except Exception:                                    # noqa: BLE001
+            log.warning("stage notice savepoint already gone (ticket %s)", ticket_id)
 
 
-def _stage(conn, ticket_id, old, new, actor):
+def _stage(conn, ticket_id, old, new, actor, comment=None):
     t = _ticket(conn, ticket_id)
     if not t:
         return
@@ -106,22 +119,28 @@ def _stage(conn, ticket_id, old, new, actor):
     link = f"/maintenance/tickets/{ticket_id}"
     tech = svc._usernames_for(conn, [t["assigned_to"]])
 
-    def tell(who, title, msg, extra=(), url=link):
-        svc._notify_people(conn, who, title, msg, url, args=args + tuple(extra), actor=actor)
+    def tell(who, title, msg, extra=(), url=link, email=True):
+        svc._notify_people(conn, who, title, msg, url, args=args + tuple(extra), actor=actor,
+                           email=email)
 
     # --- the person who reported it ---
     req = svc._requester_usernames(conn, ticket_id)
     if new in WORK and old in PRE_WORK:
-        tell(req, T_UPDATE, "%s (%s): a technician is on it")
-    elif new in PARTS and old not in PARTS:
-        tell(req, T_UPDATE, "%s (%s): waiting for a spare part")
+        tell(req, T_UPDATE, "%s (%s): a technician is on it", email=False)
+    elif new in PARTS and old not in PARTS and new != "parts_issued":   # issued = not waiting
+        tell(req, T_UPDATE, "%s (%s): waiting for a spare part", email=False)
     elif new == "testing":
         # the machine screen is where "Works fine / Still has a problem" lives; a QR
         # reporter has no account, so the managers (who may record the test) are asked
         url = f"/maintenance/m/{quote(t['machine_code'])}" if t["machine_code"] else link
         tell(req or _managers(conn), T_TRY, "%s (%s) is fixed - please try it and confirm", url=url)
     elif new == "rejected":
-        tell(req, T_UPDATE, "%s (%s) was not accepted: %s", ((t["rejection_reason"] or "-").strip(),))
+        # the reason only from THIS move (reject_ticket passes it); the column may be stale
+        reason = (comment or "").strip()
+        if reason:
+            tell(req, T_UPDATE, "%s (%s) was not accepted: %s", (reason,))
+        else:
+            tell(req, T_UPDATE, "%s (%s) was not accepted")
     elif new == "cancelled":
         tell(req, T_UPDATE, "%s (%s) was cancelled")
     elif new == "closed":   # close_ticket() tells the requester itself and never comes here
@@ -129,7 +148,7 @@ def _stage(conn, ticket_id, old, new, actor):
                            args=args[:1], actor=actor)
 
     # --- the managers ---
-    if new in NEEDS_TECH and not (t["assigned_to"] or "").strip():
+    if new in NEEDS_TECH and old not in NEEDS_TECH and not (t["assigned_to"] or "").strip():
         tell(_managers(conn), T_NEED, "%s (%s) has no technician yet")
     elif new == "resolved":
         tell(_managers(conn), T_CLOSE, "%s (%s) passed its test - please close it")
@@ -155,7 +174,7 @@ def comment_added(conn, ticket_id, author, body):
                        f"/maintenance/tickets/{ticket_id}",
                        args=(t["ticket_no"] or svc.doc_no("MNT", ticket_id), t["machine_code"] or "-",
                              name, text[:140] + ("..." if len(text) > 140 else "")),
-                       actor=author)
+                       actor=author, email=False)
 
 
 # --- background sweep (scheduler thread + /api/cron/tick) --------------------

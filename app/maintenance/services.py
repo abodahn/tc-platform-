@@ -184,14 +184,15 @@ def _requester_usernames(conn, ticket_id):
 _PENDING_NOTES = {}
 
 
-def _notify_people(conn, usernames, title, message, link, args=(), actor=None):
+def _notify_people(conn, usernames, title, message, link, args=(), actor=None, email=True):
     """Queue a personal bell notice; _flush_notes sends it AFTER the workflow commits.
     Writing it mid-transaction risked a failed INSERT rolling back the workflow on
-    PostgreSQL (the shared connection rolls back the whole transaction on error)."""
+    PostgreSQL (the shared connection rolls back the whole transaction on error).
+    email=False: bell only (chatty progress notices; SMTP would stall the request)."""
     usernames = list(dict.fromkeys(name for name in usernames
                                    if name != (actor or {}).get("username")))
     if usernames:
-        _PENDING_NOTES.setdefault(conn, []).append((usernames, title, message, args, link, "info", True))
+        _PENDING_NOTES.setdefault(conn, []).append((usernames, title, message, args, link, "info", True, email))
 
 
 def _flush_notes(conn):
@@ -203,8 +204,9 @@ def _flush_notes(conn):
         from app.maintenance.messages import translate
         # a user already getting the personal notice skips the same-titled role copy
         personal = {(u, n[1]) for n in notes if n[6] for u in n[0]}
-        for usernames, title, message, args, link, severity, email in notes:
-            if not email:
+        # 7th = personal (dedupe); optional 8th = also email (defaults to personal)
+        for usernames, title, message, args, link, severity, own, *mail in notes:
+            if not own:
                 usernames = [u for u in usernames if (u, title) not in personal]
                 if not usernames:
                     continue
@@ -218,9 +220,9 @@ def _flush_notes(conn):
                 text = translate(message, lang)
                 if args:
                     text = text % tuple(args)
-                if email:
+                if own:
                     notify_users(conn, group, severity, translate(title, lang), text,
-                                 link=link, module="maintenance")
+                                 link=link, module="maintenance", email=mail[0] if mail else True)
                 else:
                     for username in group:
                         conn.execute(
@@ -289,7 +291,7 @@ def set_ticket_status(conn, ticket_id, target, user, ip=None, force=False, comme
     conn.execute(f"UPDATE mnt_tickets SET {', '.join(sets)} WHERE id=?", vals)
     audit(conn, user, "ticket_status", "ticket", ticket_id, current, target, comment, ip)
     from app.maintenance import notify_flow   # queued; the caller's _flush_notes sends it
-    notify_flow.stage_changed(conn, ticket_id, current, target, user)
+    notify_flow.stage_changed(conn, ticket_id, current, target, user, comment)
     return True, ""
 
 
@@ -1008,6 +1010,7 @@ def issue_parts(request_id, received_by, user, ip=None):
                "request", request_id, "info", f"/maintenance/requests")
         audit(conn, user, "parts_issue", "request", request_id, None, "issued", ip=ip)
         conn.commit()
+        _flush_notes(conn)
         # Stock just dropped: raise auto-reorder PRs for the spares we issued
         # (targeted — not a full sweep; deduped; never blocks the issue).
         try:
@@ -1020,6 +1023,7 @@ def issue_parts(request_id, received_by, user, ip=None):
         conn.rollback()
         return False, f"error:{type(exc).__name__}"
     finally:
+        _PENDING_NOTES.pop(conn, None)   # rolled back: drop the queued notices too
         conn.close()
 
 
@@ -1037,8 +1041,10 @@ def confirm_receiving(request_id, user, ip=None):
             set_ticket_status(conn, req["ticket_id"], "repair", user, ip, force=True)
         audit(conn, user, "parts_received", "request", request_id, None, "received", ip=ip)
         conn.commit()
+        _flush_notes(conn)
         return True, ""
     finally:
+        _PENDING_NOTES.pop(conn, None)   # rolled back: drop the queued notices too
         conn.close()
 
 
