@@ -37,6 +37,8 @@ label.field > span:first-child, .gq-lbl { display: block; font-size: 12.5px; fon
 .gq-pass:disabled, .gq-codes button:disabled { opacity: .55; cursor: progress; }
 .gq-status { min-height: 1.5em; font-weight: 600; }
 .gq-after .btn { min-height: 48px; }
+/* .flex / .btn set display, which beats the browser's [hidden] rule */
+.gq-after[hidden], .gq-after [hidden], .gq-scan [hidden] { display: none; }
 .gq-after .on { border-color: var(--tc-red); box-shadow: inset 0 0 0 1px var(--tc-red); }
 .gq-hint { margin: 0; }
 .gq-views .btn { min-height: 48px; }

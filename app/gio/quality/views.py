@@ -62,7 +62,11 @@ def quality_check():
         ctx = {"lines": ls, "ln": ln, "stage": stage}
         if ln:
             garment = S.garment_of(ln)
-            oid = core.running_order(conn, ln["id"])
+            # ?order= (picked on the screen) else the running order; the op list follows it
+            oid = core.as_id(request.args.get("order"))
+            if oid and not conn.execute("SELECT 1 FROM ord_orders WHERE id=?", (oid,)).fetchone():
+                oid = None
+            oid = oid or core.running_order(conn, ln["id"])
             operators = core.line_operators(conn, ln["id"])
             for o in operators:
                 o["op_id"] = S.operator_op_today(conn, o["employee_id"], ln["id"])
@@ -165,7 +169,7 @@ def quality_heatmap():
         ctx = _filter_ctx(conn, f)
         ln = core.line(conn, f["line_id"]) if f["line_id"] else None
         garment = S.garment_of(ln) if ln else (f["garment"] or "jeans")
-        h = S.heatmap(conn, f)
+        h = S.heatmap(conn, f, garment)
         heat = {z: S.heat_level(n, h["max"]) for z, n in h["zones"].items()}
     finally:
         conn.close()

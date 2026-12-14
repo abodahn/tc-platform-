@@ -52,9 +52,13 @@
     location.href = D.api.check + "?line=" + encodeURIComponent(lineSel.value) + "&stage=" + D.stage;
   });
   var orderSel = $("gqOrder");
+  function reloadFor(orderId) {   /* the operation list is the order's bulletin: reload it */
+    location.href = D.api.check + "?line=" + D.line_id + "&stage=" + D.stage + (orderId ? "&order=" + orderId : "");
+  }
   if (orderSel) orderSel.addEventListener("change", function () {
     S.order_id = orderSel.value ? Number(orderSel.value) : null;
     S.bundle_id = null;
+    if (D.stage === "inline") reloadFor(S.order_id);
   });
   var opSel = $("gqOp");
   if (opSel) opSel.addEventListener("change", function () { S.op_id = opSel.value ? Number(opSel.value) : null; });
@@ -86,6 +90,7 @@
             return false;
           }
           if (d.kind === "bundle") {
+            if (D.stage === "inline" && d.order_id && d.order_id !== S.order_id) { reloadFor(d.order_id); return true; }
             S.bundle_id = d.bundle_id;
             if (d.order_id) {
               S.order_id = d.order_id;
@@ -140,14 +145,14 @@
       GioScan.feedback(true);
       S.last = d.piece_id;
       paint(d.counters);
+      afterEl.hidden = false;   /* Undo stays reachable after a mis-tapped Pass */
+      $("gqMore").hidden = result === "pass";
       if (result === "pass") {
         say(T("gio.quality.check.saved_pass", "Pass saved."), "ok");
-        afterEl.hidden = true;
       } else {
         var c = CODES.filter(function (x) { return x.code === defects[0].code; })[0] || { code: defects[0].code };
         say((result === "reject" ? T("gio.quality.check.saved_scrap", "Scrap saved") : T("gio.quality.check.saved_defect", "Defect saved")) +
             ": " + codeName(c) + " · " + zoneName(defects[0].zone), result === "reject" ? "crit" : "warn");
-        afterEl.hidden = false;
       }
       setAppend(false);
     });

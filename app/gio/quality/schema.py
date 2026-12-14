@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS gio_qc_piece_defects (
     severity TEXT,
     op_id INTEGER,                         -- operation held responsible (inline: checked op;
     employee_id INTEGER,                   --   end-line: zone -> bulletin op -> today's operator)
-    qc_defect_id INTEGER,                  -- qc_defects.id once rolled up into /quality
+    qc_defect_id INTEGER,                  -- qc_defects.id once rolled up into /quality (0 = being pushed)
+    client_uid TEXT,                       -- the request that added it (retry of "add another defect")
     created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_gio_qc_pd_piece ON gio_qc_piece_defects(piece_id);
@@ -146,6 +147,13 @@ SEED_CODES = [
 
 def create_and_seed(conn):
     conn.executescript(SCHEMA)
+    conn.commit()
+    try:   # additive: tables created before the column existed
+        conn.execute("ALTER TABLE gio_qc_piece_defects ADD COLUMN client_uid TEXT")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_gio_qc_pd_uid ON gio_qc_piece_defects(client_uid)")
     conn.commit()
     _seed_codes(conn)
     conn.commit()

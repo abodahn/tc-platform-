@@ -282,11 +282,9 @@ def record_piece(conn, data, user):
         return False, "gio.quality.err.result"
     uid = core.clean(data.get("client_uid"), 64) or None
     if uid:
-        prev = conn.execute("SELECT id FROM gio_qc_pieces WHERE client_uid=?", (uid,)).fetchone()
-        if prev:   # a double tap / retry — already applied
-            p = conn.execute("SELECT * FROM gio_qc_pieces WHERE id=?", (prev["id"],)).fetchone()
-            return True, {"piece_id": p["id"], "dup": True,
-                          "counters": hour_counters(conn, p["line_id"], p["stage"], p["work_date"], p["hour_slot"])}
+        dup = _dup(conn, uid)
+        if dup:   # a double tap / retry — already applied
+            return True, dup
     wd, slot, now = core.work_date(), slot_now(), core.now_utc()
 
     append_to = core.as_id(data.get("piece_id"))
@@ -316,31 +314,54 @@ def record_piece(conn, data, user):
         op_id = emp_id = None
         if stage == "inline":
             op_id = core.as_id(data.get("op_id"))
-            if op_id and not conn.execute("SELECT 1 FROM pln_ops WHERE id=?", (op_id,)).fetchone():
-                return False, "gio.quality.err.op"
+            if op_id:
+                o = conn.execute("SELECT order_id FROM pln_ops WHERE id=?", (op_id,)).fetchone()
+                if not o:
+                    return False, "gio.quality.err.op"
+                if order_id and o["order_id"] != order_id:   # an op from another order's bulletin
+                    return False, "gio.quality.err.op_order"
+                order_id = o["order_id"]
             emp_id = core.as_id(data.get("employee_id"))
             if emp_id and not core.employee(conn, emp_id):
                 return False, "gio.quality.err.operator"
             if emp_id and not op_id:
                 op_id = operator_op_today(conn, emp_id, ln["id"], wd)
-        cur = conn.execute(
-            "INSERT INTO gio_qc_pieces (ts, work_date, hour_slot, line_id, order_id, bundle_id, stage, op_id, "
-            "employee_id, inspector, result, client_uid) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (now, wd, slot, ln["id"], order_id, bundle_id, stage, op_id, emp_id, uname, result, uid))
+        try:
+            cur = conn.execute(
+                "INSERT INTO gio_qc_pieces (ts, work_date, hour_slot, line_id, order_id, bundle_id, stage, op_id, "
+                "employee_id, inspector, result, client_uid) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (now, wd, slot, ln["id"], order_id, bundle_id, stage, op_id, emp_id, uname, result, uid))
+        except Exception:   # the same uid landed a moment ago (unique index): answer as a retry
+            conn.rollback()
+            dup = _dup(conn, uid) if uid else None
+            return (True, dup) if dup else (False, "gio.err.bad_value")
         piece = {"id": cur.lastrowid, "line_id": ln["id"], "order_id": order_id, "stage": stage,
                  "op_id": op_id, "employee_id": emp_id, "work_date": wd, "hour_slot": slot}
-    for code, zone, sev in defects:
+    for i, (code, zone, sev) in enumerate(defects):
         if piece["stage"] == "inline" and (piece["op_id"] or piece["employee_id"]):
             aop, aemp = piece["op_id"], piece["employee_id"]
         else:
             aop, aemp = attribute(conn, piece["line_id"], piece["order_id"], piece["work_date"], zone)
+        # the request's uid rides on its first defect, so a retried "add another defect" applies once
         conn.execute("INSERT INTO gio_qc_piece_defects (piece_id, code, zone, severity, op_id, employee_id, "
-                     "created_at) VALUES (?,?,?,?,?,?,?)", (piece["id"], code, zone, sev, aop, aemp, now))
+                     "client_uid, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                     (piece["id"], code, zone, sev, aop, aemp, uid if i == 0 else None, now))
     conn.commit()
     sync_rollup(conn, piece["line_id"], piece["work_date"], piece["hour_slot"], piece["stage"], user)
     return True, {"piece_id": piece["id"],
                   "counters": hour_counters(conn, piece["line_id"], piece["stage"],
                                             piece["work_date"], piece["hour_slot"])}
+
+
+def _dup(conn, uid):
+    """A request already applied (double tap / retry) -> its answer, else None."""
+    r = conn.execute("SELECT id FROM gio_qc_pieces WHERE client_uid=?", (uid,)).fetchone() or \
+        conn.execute("SELECT piece_id AS id FROM gio_qc_piece_defects WHERE client_uid=?", (uid,)).fetchone()
+    if not r:
+        return None
+    p = conn.execute("SELECT * FROM gio_qc_pieces WHERE id=?", (r["id"],)).fetchone()
+    return {"piece_id": p["id"], "dup": True,
+            "counters": hour_counters(conn, p["line_id"], p["stage"], p["work_date"], p["hour_slot"])}
 
 
 def void_piece(conn, piece_id, user, manager=False):
@@ -354,7 +375,7 @@ def void_piece(conn, piece_id, user, manager=False):
                  (user.get("username"), core.now_utc(), p["id"]))
     # The rolled-up qc_defects rows stay (never deleted); qty 0 takes them out of every sum.
     for r in conn.execute("SELECT qc_defect_id FROM gio_qc_piece_defects WHERE piece_id=? "
-                          "AND qc_defect_id IS NOT NULL", (p["id"],)).fetchall():
+                          "AND qc_defect_id IS NOT NULL AND qc_defect_id<>0", (p["id"],)).fetchall():
         conn.execute("UPDATE qc_defects SET qty=0, notes=? WHERE id=?",
                      ("Garments IO: voided by %s" % user.get("username"), r["qc_defect_id"]))
     conn.commit()
@@ -415,19 +436,34 @@ def _sync(conn, line_id, wd, slot, stage, user):
     qcs.record_result(iid, c["u"] or 0, c["d"] or 0, user)
     cmap = code_map(conn)
     pend = conn.execute(
-        "SELECT d.id, d.code, d.zone, d.severity FROM gio_qc_piece_defects d JOIN gio_qc_pieces p ON p.id=d.piece_id "
+        "SELECT d.id, d.code, d.zone, d.severity, d.qc_defect_id FROM gio_qc_piece_defects d "
+        "JOIN gio_qc_pieces p ON p.id=d.piece_id "
         "WHERE p.line_id=? AND p.work_date=? AND p.hour_slot=? AND p.stage=? AND p.voided=0 "
-        "AND d.qc_defect_id IS NULL ORDER BY d.id", (line_id, wd, slot, stage)).fetchall()
+        "AND (d.qc_defect_id IS NULL OR d.qc_defect_id=0) ORDER BY d.id", (line_id, wd, slot, stage)).fetchall()
     for d in pend:
         cd = cmap.get(d["code"]) or {}
         note = "Garments IO #%d %s" % (d["id"], d["code"])
-        ok, _ = qcs.add_defect(iid, {"defect_type": cd.get("qc_type") or "Other", "section": cd.get("qc_section"),
-                                     "severity": d["severity"] or cd.get("severity") or "minor", "qty": 1,
-                                     "notes": note}, user)
-        if not ok:
-            continue
-        q = conn.execute("SELECT id FROM qc_defects WHERE inspection_id=? AND notes=? ORDER BY id DESC LIMIT 1",
+        q = conn.execute("SELECT id FROM qc_defects WHERE inspection_id=? AND notes=? ORDER BY id LIMIT 1",
                          (iid, note)).fetchone()
+        if not q:
+            if d["qc_defect_id"] == 0:
+                continue   # claimed by a request pushing it right now; linked on a later sync
+            # Claim before pushing: two inspectors on one line/hour would otherwise both push it.
+            if conn.execute("UPDATE gio_qc_piece_defects SET qc_defect_id=0 WHERE id=? AND qc_defect_id IS NULL",
+                            (d["id"],)).rowcount != 1:
+                conn.rollback()
+                continue
+            conn.commit()
+            ok, _ = qcs.add_defect(iid, {"defect_type": cd.get("qc_type") or "Other",
+                                         "section": cd.get("qc_section"),
+                                         "severity": d["severity"] or cd.get("severity") or "minor", "qty": 1,
+                                         "notes": note}, user)
+            if not ok:
+                conn.execute("UPDATE gio_qc_piece_defects SET qc_defect_id=NULL WHERE id=?", (d["id"],))
+                conn.commit()
+                continue
+            q = conn.execute("SELECT id FROM qc_defects WHERE inspection_id=? AND notes=? ORDER BY id LIMIT 1",
+                             (iid, note)).fetchone()
         if q:
             conn.execute("UPDATE qc_defects SET zone=? WHERE id=?", (d["zone"], q["id"]))
             conn.execute("UPDATE gio_qc_piece_defects SET qc_defect_id=? WHERE id=?", (q["id"], d["id"]))
@@ -497,10 +533,16 @@ def code_label(cmap, code, lang="en"):
     return c.get("name_" + lang) or c.get("name_en") or code or "—"
 
 
-def heatmap(conn, f):
+def heatmap(conn, f, garment=None):
+    """Zone counts for the garment drawn. With no line filter only the lines making that
+    garment count, so a tee's 'hem' never paints the jeans."""
     counts = {}
     total = unzoned = 0.0
-    for r in _gio_defects(conn, f) + _qc_fallback(conn, f):
+    rows = _gio_defects(conn, f)
+    if garment and not f.get("line_id"):
+        ids = {ln["id"] for ln in core.lines(conn, active_only=False) if garment_of(ln) == garment}
+        rows = [r for r in rows if r["line_id"] in ids]
+    for r in rows + _qc_fallback(conn, f):
         q = r.get("qty", 1)
         total += q
         if r["zone"]:
@@ -835,7 +877,9 @@ def _window_dhu(conn, line_id, code, d1, d2):
 
 def effectiveness(conn, c):
     """DHU of the CAPA's line + code, 7 days before the action vs 7 days after it."""
-    anchor = date.fromisoformat((c.get("done_at") or c.get("created_at") or core.now_utc())[:10])
+    from app.timefmt import local
+    # done_at is UTC; the windows are production days (Cairo), like work_date
+    anchor = date.fromisoformat(local(c.get("done_at") or c.get("created_at") or core.now_utc(), 10, clt=False))
     today = core.local_now().date()
     before = _window_dhu(conn, c.get("line_id"), c.get("code"),
                          (anchor - timedelta(days=7)).isoformat(), (anchor - timedelta(days=1)).isoformat())
@@ -998,7 +1042,14 @@ def sweep(conn):
 
 
 # ------------------------------------------------------------------- hub hooks
+def _gio_user(user):
+    from app.security import user_has_permission
+    return bool(user) and user_has_permission(user, "gio_view")
+
+
 def my_work(conn, user):
+    if not _gio_user(user):   # the hub asks every lane for every user; these links need gio_view
+        return []
     me = (user or {}).get("username")
     out = []
     for c in capa_list(conn, status="active", owner=me, limit=20):
@@ -1024,7 +1075,7 @@ def my_work(conn, user):
 
 def search(conn, q, user):
     q = core.clean(q, 80)
-    if len(q) < 2:
+    if len(q) < 2 or not _gio_user(user):
         return []
     like = "%" + q.lower() + "%"
     out = []
