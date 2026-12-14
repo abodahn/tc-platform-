@@ -118,7 +118,11 @@
     var url = app.getAttribute("data-lookup") + "?code=" + encodeURIComponent(code) +
       (st.emp ? "&employee_id=" + st.emp : "");
     return fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } })
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        // signed out (shift change, expired session): show the sign-in page, not a fake "offline"
+        if (r.redirected && /\/login/.test(r.url)) { location.reload(); return { ok: false }; }
+        return r.json();
+      })
       .then(function (d) {
         if (!d.ok) { scanner.say(t(d.error_key, "This code is not a known badge or bundle."), "crit"); return false; }
         if (d.kind === "operator") { setOperator(d.operator.employee_id, d.operator.name || d.operator.code, d.operator.badge); return true; }

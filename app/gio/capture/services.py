@@ -721,9 +721,12 @@ def sync(conn, line_id, work_date, slots=None):
     lid, wd = ln["id"], str(work_date)[:10]
     want = {s for s in (slots or []) if s} or None
     per, outs, smvs = {}, {}, {}
-    for r in conn.execute("SELECT id, hour_slot, order_id, op_id, employee_id, qty, result FROM gio_scans "
-                          "WHERE line_id=? AND work_date=? AND voided=0 AND hour_slot IS NOT NULL",
-                          (lid, wd)).fetchall():
+    sql, args = ("SELECT id, hour_slot, order_id, op_id, employee_id, qty, result FROM gio_scans "
+                 "WHERE line_id=? AND work_date=? AND voided=0 AND hour_slot IS NOT NULL"), [lid, wd]
+    if want:   # after a scan only its hour(s) are re-counted, not the whole day
+        sql += " AND hour_slot IN (%s)" % ",".join("?" * len(want))
+        args += sorted(want)
+    for r in conn.execute(sql, args).fetchall():
         oid = r["order_id"]
         if oid not in outs:
             ops = core.bulletin(conn, oid)
@@ -905,12 +908,14 @@ def line_board(conn, line_id, wd=None):
         for o in conn.execute(f"SELECT id, seq, name FROM pln_ops WHERE id IN ({q})", list(want)).fetchall():
             names[o["id"]] = "%s %s" % (o["seq"], o["name"])
     idle_cut = _ago(IDLE_MIN)
+    # the first IDLE_MIN minutes of the shift nobody is idle yet (no scan yet is not idleness)
+    warm = slot and _shift_start_utc(wd).strftime(_FMT) > idle_cut
     rows = []
     for eid, p in people.items():
         st = stats.get(eid, {})
         op_id = current.get(eid) or st.get("last_op")
         here = eid in present
-        idle = bool(here and slot and (not st.get("last_ts") or st["last_ts"] < idle_cut))
+        idle = bool(here and slot and not warm and (not st.get("last_ts") or st["last_ts"] < idle_cut))
         rows.append({"employee_id": eid, "name": p.get("employee_name"), "code": p.get("employee_code"),
                      "badge": p.get("badge"), "station": p.get("station"), "present": here, "idle": idle,
                      "hour": st.get("hour", 0), "today": st.get("today", 0), "earned": round(st.get("earned", 0.0), 1),

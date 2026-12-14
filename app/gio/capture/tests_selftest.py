@@ -259,6 +259,8 @@ def services_test(conn, core, svc, cap, fx):
     check("hand-corrected scan hour not overwritten -> conflict", "09:00-10:00" in res["conflicts"]
           and h["actual_qty"] == 18, (res, h["actual_qty"]))
     check("hand-corrected hour stays the supervisor's", "09:00-10:00" in svc.sync(conn, lid, wd)["conflicts"])
+    check("sync of one empty hour touches nothing else", svc.sync(conn, lid, wd, ["15:00-16:00"])
+          == {"synced": 0, "conflicts": []})
     conn.execute("INSERT INTO mes_hourly (line_id, work_date, hour_slot, target_qty, actual_qty, created_by, created_at) "
                  "VALUES (?,?,?,?,?,?,?)", (lid, wd, "10:00-11:00", 100, 77, "admin", core.now_utc()))
     ok, s5 = rs(conn, {"employee_id": emps[2], "bundle_id": bs[1]["id"], "op_id": ops[2], "qty": 5}, "admin")
@@ -366,6 +368,8 @@ def services_test(conn, core, svc, cap, fx):
     check("nothing is stuck off shift", svc.stuck_bundles(conn, lid) == [])
     svc._utc_now = lambda: T - timedelta(hours=2, minutes=30)    # 08:30: first hour of the shift
     check("nothing is stuck in the shift's first hour (overnight WIP)", svc.stuck_bundles(conn, lid) == [])
+    svc._utc_now = lambda: svc._shift_start_utc(wd) + timedelta(minutes=10)
+    check("nobody is idle in the shift's first 30 min", svc.line_board(conn, lid)["kpi"]["idle"] == 0)
     svc._utc_now = lambda: T
     try:
         _stuck_block(conn, core, svc, cap, fx, bs, b0, wd, lid)
