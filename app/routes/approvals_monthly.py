@@ -42,8 +42,9 @@ def monthly_report():
     lang = (user or {}).get("lang_pref") or "en"
     cur = MR.current()
     from app.approvals.item_control import picker_users
+    from app.approvals.guide import t
     return render_template(
-        "approvals/monthly_report.html", active="proc_monthly", v=v,
+        "approvals/monthly_report.html", active="proc_monthly", v=v, page_title=t(lang, "mrep.title"),
         label=MR.label(month, lang), prev=MR.shift(month, -1),
         next=MR.shift(month, 1) if month < cur else None, cur=cur,
         admin=admin, managers=mgrs,

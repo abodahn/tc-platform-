@@ -174,6 +174,7 @@ def nav_hidden(user):
     try:
         return () if managed(conn, user.get("username")) else ("proc_monthly",)
     except Exception:                                    # noqa: BLE001  the sidebar must not fail
+        conn.rollback()                                  # PostgreSQL: keep the request's shared connection usable
         return ("proc_monthly",)
     finally:
         conn.close()
@@ -384,6 +385,7 @@ def report(conn, month, departments=None, money=True):
             row["state"] = None
             for i in items:
                 i["egp"] = None
+            items.sort(key=lambda i: (-i["qty"], i["item"].lower()))   # the EGP order would rank the spend
         rows.append(row)
     tot = {k: sum(r[k] for r in rows) for k in ("requests", "approved", "exceptions", "deferred", "receipts")}
     if money:

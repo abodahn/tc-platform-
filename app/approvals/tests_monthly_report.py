@@ -241,6 +241,16 @@ def main():
            all(r[k] is None for r in q["rows"] for k in ("budget", "spent", "reserved", "remaining", "pct"))
            and all(i["egp"] is None for r in q["rows"] for i in r["items"])
            and "spent" not in q["totals"], q["totals"])
+        cheap, _ = pr("Sewing", "approved", 100, [("Buttons", "Pcs", 1000, 0.1)])   # most pieces, least EGP
+
+        def order(money):
+            return [i["item"] for r in MR.report(conn, "2026-11", None, money)["rows"]
+                    if r["department"] == "Sewing" for i in r["items"]]
+        ok("quantities-only lists follow the quantity, not the hidden EGP ranking",
+           order(False)[0] == "Buttons" and order(True)[-1] == "Buttons", (order(False), order(True)))
+        conn.execute("DELETE FROM pr_items WHERE pr_id=?", (cheap,))
+        conn.execute("DELETE FROM pr_requests WHERE id=?", (cheap,))
+        conn.commit()
         m = MR.report(conn, "2026-11", ["Sewing", "Quality"])
         ok("a manager's view: his departments only, quiet ones listed",
            [r["department"] for r in m["rows"]] == ["Quality", "Sewing"])
@@ -294,7 +304,9 @@ def main():
         for lg in ("ar", "tr"):
             conn.execute("UPDATE users SET lang_pref=? WHERE id=?", (lg, cfo["id"]))
             conn.commit()
-            ok("[%s] page renders" % lg, GET(cfo, "/procurement/monthly-report?month=2026-11").status_code == 200)
+            r = GET(cfo, "/procurement/monthly-report?month=2026-11")
+            ok("[%s] page renders, tab title translated" % lg, r.status_code == 200
+               and "<title>Monthly report" not in r.get_data(as_text=True))
         conn.execute("UPDATE users SET lang_pref='en' WHERE id=?", (cfo["id"],))
         conn.commit()
         ok("an empty month renders", GET(cfo, "/procurement/monthly-report?month=2020-01").status_code == 200)
@@ -400,6 +412,25 @@ def main():
             return any(it[0] == "proc_monthly" for sec in visible_nav_for(u) for it in sec["items"])
         ok("shown to finance, warehouse, mapped manager", in_nav(cfo) and in_nav(store) and in_nav(mgr))
         ok("hidden from a plain requester and the board", not in_nav(req) and not in_nav(board))
+
+        class _BrokenConn:                       # e.g. the table missing on PostgreSQL
+            rolled = False
+
+            def execute(self, *a):
+                raise RuntimeError("no such table")
+
+            def rollback(self):
+                _BrokenConn.rolled = True
+
+            def close(self):
+                pass
+        real_get_db, MR.get_db = MR.get_db, lambda: _BrokenConn()
+        try:
+            hidden = MR.nav_hidden(req)
+        finally:
+            MR.get_db = real_get_db
+        ok("a failed sidebar check hides the entry and rolls back the shared connection",
+           hidden == ("proc_monthly",) and _BrokenConn.rolled)
         hit = lambda u: any(h["url"].endswith("/procurement/monthly-report")      # noqa: E731
                             for h in GET(u, "/search?q=monthly%20report").get_json()["results"])
         ok("global search finds it for the CFO, not for a plain requester", hit(cfo) and not hit(req))
