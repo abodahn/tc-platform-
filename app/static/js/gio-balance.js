@@ -64,7 +64,7 @@
     h += '</span></div><div class="panel-pad">';
     if (!l.flow.length) {
       h += '<div class="muted">' + esc(tr("gio.balance.live_no_bulletin", "No bulletin for the running order.")) + "</div>";
-    } else if (!l.scans) {
+    } else if (!l.scans && !l.alert) {
       h += '<div class="muted">' + esc(tr("gio.balance.live_no_scans", "No operation scans yet today.")) + "</div>";
     } else {
       h += '<div class="gb-flow" role="list">';

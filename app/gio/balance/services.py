@@ -20,6 +20,7 @@ import statistics
 from datetime import date, datetime, timedelta, timezone
 
 from app.gio import core
+from app.gio.constants import OUTPUT_RESULTS, PROCESSED_RESULTS
 
 GAP_MAX_MIN = 20.0           # longer than this between two scans of one operator = a break
 MIN_DEV_PCS = 10             # SMV deviation needs at least this many pieces today
@@ -407,9 +408,12 @@ def allocate(ops, operators, skills):
 
 # ------------------------------------------------------------ assignments
 def assignments(conn, line_id, wd=None):
+    """Today's placements that still carry work: share_pct 0 = moved away (capture's
+    one-tap move keeps the old row at 0), NULL = the whole operation (100)."""
     return [dict(r) for r in conn.execute(
         "SELECT id, op_id, employee_id, share_pct, station, source, order_id, created_by, created_at "
-        "FROM gio_assignments WHERE work_date=? AND line_id=? ORDER BY station, id",
+        "FROM gio_assignments WHERE work_date=? AND line_id=? AND COALESCE(share_pct,100) > 0 "
+        "ORDER BY station, id",
         (wd or core.work_date(), line_id)).fetchall()]
 
 
@@ -774,7 +778,7 @@ def targets(conn, line_id, now=None):
     tph = int(present * 60 * eff / 100.0 / smv) if present and smv > 0 else 0
     mes = {}
     try:
-        for r in conn.execute("SELECT hour_slot, target_qty, actual_qty, reject_qty, operators, notes "
+        for r in conn.execute("SELECT hour_slot, order_id, target_qty, actual_qty, reject_qty, operators, smv, notes "
                               "FROM mes_hourly WHERE line_id=? AND work_date=?", (ln["id"], wd)).fetchall():
             mes[r["hour_slot"]] = dict(r)
     except Exception:
@@ -785,9 +789,14 @@ def targets(conn, line_id, now=None):
         r = mes.get(slot) or {}
         has_out = (r.get("actual_qty") or 0) > 0
         remaining = now.hour < b
+        # Only an hour already on the board with a target gets a new one: a new row would sit
+        # under the pusher's name (capture.sync then refuses the scans as hand-typed), count
+        # operator minutes before they are worked, and a target on an empty hour is a red hour
+        # mes.alert_sweep bells once, forever. Such an hour is already red, so no new bell.
         hours.append({"slot": slot, "mes_target": r.get("target_qty"), "actual": r.get("actual_qty"),
-                      "notes": r.get("notes"), "realistic": tph, "has_output": has_out, "remaining": remaining,
-                      "pushable": remaining and not has_out and tph > 0 and bool(oid),
+                      "row": r or None, "realistic": tph, "has_output": has_out, "remaining": remaining,
+                      "pushable": remaining and not has_out and tph > 0 and bool(oid)
+                      and (r.get("target_qty") or 0) > 0 and r.get("target_qty") != tph,
                       "gap": (r.get("actual_qty") or 0) - tph if has_out else None})
     return {"line": ln, "work_date": wd, "order_id": oid, "order": core.order_label(conn, oid) if oid else None,
             "smv": smv, "present": present, "headcount": headcount, "present_src": src,
@@ -797,8 +806,10 @@ def targets(conn, line_id, now=None):
 
 
 def push_targets(conn, line_id, user, now=None):
-    """Write the realistic target into mes_hourly for today's remaining hours that
-    have no output yet — through the MES's own save_hourly (its checks apply)."""
+    """Replace the MES target with the realistic one on today's remaining hours that are
+    already on the board with a target and no output yet — through the MES's own
+    save_hourly (its checks apply), every other field of the hour kept as it is.
+    Never creates an hour (see targets())."""
     t = targets(conn, line_id, now)
     if not t:
         return False, "gio.err.no_line"
@@ -812,10 +823,12 @@ def push_targets(conn, line_id, user, now=None):
     conn.commit()   # nothing of ours pending while the MES writes (own connection on SQLite)
     from app.mes import services as mes
     for h in slots:
+        r = h["row"]
         ok, key = mes.save_hourly({"line_id": t["line"]["id"], "work_date": t["work_date"], "hour_slot": h["slot"],
-                                   "order_id": t["order_id"], "target_qty": t["tph"], "actual_qty": 0,
-                                   "reject_qty": 0, "operators": t["present"], "smv": round(t["smv"], 2),
-                                   "notes": h["notes"]}, user)
+                                   "order_id": r["order_id"] or t["order_id"], "target_qty": t["tph"],
+                                   "actual_qty": r["actual_qty"] or 0, "reject_qty": r["reject_qty"] or 0,
+                                   "operators": r["operators"] or 0, "smv": r["smv"] or 0,
+                                   "notes": r["notes"]}, user)
         if not ok:
             return False, key
     _log(conn, "push_targets", user, t["line"]["id"], t["order_id"], None,
@@ -851,16 +864,36 @@ def _live_lines(conn, lns, wd):
             ops_of.setdefault(r["order_id"], []).append(dict(r))
         lab = {r["id"]: dict(r) for r in conn.execute(
             f"SELECT id, order_no, style_ref FROM ord_orders WHERE id IN ({_in(oids)})", oids).fetchall()}
+    # WIP is cumulative for the line + order (pieces that left op N-1 yesterday still wait
+    # at op N today): forward = good at N-1, consumed at N = good + reject (rework is the
+    # same piece sent back, still waiting). "done" / rate stay today's.
+    cum = {}
+    pairs = {(lid, o) for lid, o in oid_of.items() if o}
+    if pairs:
+        lids = sorted({p[0] for p in pairs})
+        out_in = ",".join("'%s'" % x for x in OUTPUT_RESULTS)
+        proc_in = ",".join("'%s'" % x for x in PROCESSED_RESULTS)
+        for r in conn.execute(
+                f"SELECT line_id, order_id, op_id, SUM(CASE WHEN result IN ({out_in}) THEN qty ELSE 0 END) AS fwd, "
+                f"SUM(CASE WHEN result IN ({proc_in}) THEN qty ELSE 0 END) AS used FROM gio_scans "
+                f"WHERE voided=0 AND line_id IN ({_in(lids)}) AND order_id IN ({_in(oids)}) "
+                "GROUP BY line_id, order_id, op_id", lids + oids).fetchall():
+            if (r["line_id"], r["order_id"]) in pairs:
+                cum[(r["line_id"], r["order_id"], r["op_id"])] = (int(r["fwd"] or 0), int(r["used"] or 0))
     out = []
     for ln in lns:
         oid = oid_of[ln["id"]]
-        done, hour, n = {}, {}, 0
-        for o in ops_of.get(oid, []):
+        ops = ops_of.get(oid, [])
+        done, hour, n, c = {}, {}, 0, {}
+        for o in ops:
             r = agg.get((ln["id"], oid, o["id"]))
             if r:
                 done[o["id"]], hour[o["id"]] = int(r["done"] or 0), int(r["hr"] or 0)
                 n += int(r["n"] or 0)
-        out.append(_flow(ln, oid, ops_of.get(oid, []), lab.get(oid), done, hour, n, thr))
+            if (ln["id"], oid, o["id"]) in cum:
+                c[o["id"]] = cum[(ln["id"], oid, o["id"])]
+        out.append(_flow(ln, oid, ops, lab.get(oid), done, hour, n, thr, c,
+                         core.output_seq(conn, ln["id"], ops) if ops else None))
     return out
 
 
@@ -868,34 +901,35 @@ def live_line(conn, ln, wd=None):
     return _live_lines(conn, [ln], wd or core.work_date())[0]
 
 
-def _flow(ln, oid, ops, lab, done, hour, n_scans, thr):
+def _flow(ln, oid, ops, lab, done, hour, n_scans, thr, cum=None, out_seq=None):
+    """cum: op_id -> (good to date, good + reject to date) for the line + order."""
     out = {"line_id": ln["id"], "name": ln["name"], "order_id": oid,
            "order_no": (lab or {}).get("order_no"), "style": (lab or {}).get("style_ref"),
            "flow": [], "bottleneck": None, "alert": False, "scans": 0, "threshold": thr, "output": 0}
     if not ops:
         return out
     rows = n_scans
+    cum = cum or {}
     prev = None
     for o in ops:
-        d = done.get(o["id"], 0)
-        out["flow"].append({"op_id": o["id"], "seq": o["seq"], "name": o["name"], "done": d,
+        fwd, used = cum.get(o["id"], (0, 0))
+        out["flow"].append({"op_id": o["id"], "seq": o["seq"], "name": o["name"], "done": done.get(o["id"], 0),
                             "rate_hr": hour.get(o["id"], 0),
-                            "wip": max(prev - d, 0) if prev is not None else None})
-        prev = d
+                            "wip": max(prev - used, 0) if prev is not None else None})
+        prev = fwd
     out["scans"] = rows
-    out["output"] = out["flow"][-1]["done"]
-    if rows:
-        tail = [f for f in out["flow"][1:] if f["wip"]]
-        worst = max(tail, key=lambda f: (f["wip"], -f["seq"] if f["seq"] is not None else 0)) if tail else None
-        if worst and worst["wip"] >= thr:
-            out["bottleneck"] = {"op_id": worst["op_id"], "name": worst["name"], "wip": worst["wip"], "kind": "wip"}
-            out["alert"] = True
-        else:
-            fed = [out["flow"][0]] + tail
-            slow = min(fed, key=lambda f: (f["rate_hr"], f["seq"] or 0)) if fed else None
-            if slow:
-                out["bottleneck"] = {"op_id": slow["op_id"], "name": slow["name"], "wip": slow["wip"] or 0,
-                                     "rate_hr": slow["rate_hr"], "kind": "rate"}
+    out["output"] = next((f["done"] for f in reversed(out["flow"]) if f["seq"] == out_seq), 0)
+    tail = [f for f in out["flow"][1:] if f["wip"]]
+    worst = max(tail, key=lambda f: (f["wip"], -f["seq"] if f["seq"] is not None else 0)) if tail else None
+    if worst and worst["wip"] >= thr:
+        out["bottleneck"] = {"op_id": worst["op_id"], "name": worst["name"], "wip": worst["wip"], "kind": "wip"}
+        out["alert"] = True
+    elif rows:      # the slowest rate needs today's scans
+        fed = [out["flow"][0]] + tail
+        slow = min(fed, key=lambda f: (f["rate_hr"], f["seq"] or 0)) if fed else None
+        if slow:
+            out["bottleneck"] = {"op_id": slow["op_id"], "name": slow["name"], "wip": slow["wip"] or 0,
+                                 "rate_hr": slow["rate_hr"], "kind": "rate"}
     for f in out["flow"]:
         f["is_bottleneck"] = bool(out["bottleneck"]) and f["op_id"] == out["bottleneck"]["op_id"]
         f["state"] = ("crit" if f["is_bottleneck"] and out["alert"] else
@@ -1134,7 +1168,8 @@ def lines_overview(conn, username):
         roster.setdefault(r["line_id"], []).append(r["employee_id"])
     here = core.present_today(conn, [e for ids in roster.values() for e in ids], wd)
     n_asg = {r["line_id"]: r["c"] for r in conn.execute(
-        "SELECT line_id, COUNT(*) AS c FROM gio_assignments WHERE work_date=? GROUP BY line_id", (wd,)).fetchall()}
+        "SELECT line_id, COUNT(DISTINCT employee_id) AS c FROM gio_assignments WHERE work_date=? "
+        "AND COALESCE(share_pct,100) > 0 GROUP BY line_id", (wd,)).fetchall()}
     out = []
     for ln, lv in zip(lns, _live_lines(conn, lns, wd) if lns else []):
         ids = roster.get(ln["id"], [])

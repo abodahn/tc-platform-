@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS gio_balance_log (
     created_by TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_gio_balance_log ON gio_balance_log(action, line_id, order_id);
+-- live WIP is cumulative per line + order (all days), not one day of scans
+CREATE INDEX IF NOT EXISTS ix_gio_scans_line_order ON gio_scans(line_id, order_id, op_id);
 """
 
 
