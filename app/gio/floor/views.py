@@ -60,11 +60,9 @@ def floor_overview():
     conn = get_db()
     try:
         factory = core.clean(request.args.get("factory"), 80) or None
-        d = svc.overview(conn, None, user.get("username"))
-        if factory and factory not in d["factories"]:
-            factory = None
-        if factory:
-            d = svc.overview(conn, factory, user.get("username"))
+        d = svc.overview(conn, factory, user.get("username"))
+        if factory and factory not in d["factories"]:   # unknown factory: show all (rare second pass)
+            d = svc.overview(conn, None, user.get("username"))
     finally:
         conn.close()
     return render_template("gio/floor/overview.html", active="gio", d=d)

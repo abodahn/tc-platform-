@@ -133,7 +133,11 @@
         document.getElementById("tvUpd").textContent = hhmm(new Date());
       })
       .catch(function () { /* keep the last picture; the stale badge tells the truth */ })
-      .then(function () { busy = false; });
+      .then(function () {
+        busy = false;
+        // rotated while this fetch was in flight: the new screen was never asked for
+        if (screens[idx] !== s) load();
+      });
   }
 
   function show(i) {

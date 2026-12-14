@@ -155,7 +155,19 @@ def main():
               and lzb.get("order_no") == "TZ-ORD-1" and lzb.get("style") == "STY-Z", lzb)
         check("line board Z: 8 hourly bars, 09-10 = 80", len(lzb.get("hours", [])) == 8 and
               next(h for h in lzb["hours"] if h["slot"] == "09:00-10:00")["actual"] == 80)
-        check("line board Z: machines down = 1, target from line master", lzb.get("down") == 1 and lzb.get("target") == 400)
+        from app.mes.constants import HOUR_SLOTS
+        due = svc.target_so_far(400, HOUR_SLOTS)
+        check("line board Z: machines down = 1, target = the share due so far (not the whole day)",
+              lzb.get("down") == 1 and abs((lzb.get("target") or 0) - due) <= 1, (lzb.get("target"), due))
+        T = lambda h, m=0: datetime(2026, 1, 5, h, m)  # noqa: E731
+        check("target_so_far: before shift 0, 10:30 = 2.5/8, after shift all",
+              svc.target_so_far(400, HOUR_SLOTS, T(7)) == 0 and svc.target_so_far(400, HOUR_SLOTS, T(10, 30)) == 125
+              and svc.target_so_far(400, HOUR_SLOTS, T(17)) == 400 and svc.target_so_far(0, HOUR_SLOTS, T(12)) == 0)
+        check("scan line hourly bars carry the per-slot target", all(h["target"] == 50 for h in lzb.get("hours", [])))
+        full = svc.line_board(conn)
+        same = all(b["operators"] == len(core.line_operators(conn, b["id"])) and b["present"] == len(core.present_today(
+            conn, [o["employee_id"] for o in core.line_operators(conn, b["id"])])) for b in full["lines"])
+        check("batched operators/present == per-line core helpers", same and full["lines"])
         bb = svc.bottleneck_board(conn, lz)
         check("bottleneck Z = Op B (20 pcs, under limit 60)", bb["lines"] and bb["lines"][0]["bottleneck"]["name"] == "Op B"
               and not bb["lines"][0]["flagged"], bb)
@@ -169,12 +181,49 @@ def main():
         check("overview: my line first", ov["lines"][0]["id"] == lz)
         check("overview factory filter", [x["id"] for x in svc.overview(conn, "Factory 9", "admin")["lines"]] == [lz])
         check("factories listed", "Factory 9" in ov["factories"])
+        # the quality lane's own piece tally wins over the scan fallback (table read guarded)
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS gio_qc_pieces (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL,
+              work_date TEXT NOT NULL, hour_slot TEXT NOT NULL, line_id INTEGER NOT NULL, order_id INTEGER,
+              bundle_id INTEGER, stage TEXT NOT NULL, op_id INTEGER, employee_id INTEGER, inspector TEXT,
+              result TEXT NOT NULL DEFAULT 'pass', client_uid TEXT, voided INTEGER DEFAULT 0, voided_by TEXT,
+              voided_at TEXT);
+            CREATE TABLE IF NOT EXISTS gio_qc_piece_defects (id INTEGER PRIMARY KEY AUTOINCREMENT,
+              piece_id INTEGER NOT NULL, code TEXT NOT NULL, zone TEXT, severity TEXT, op_id INTEGER,
+              employee_id INTEGER, qc_defect_id INTEGER, created_at TEXT);""")
+        pids = []
+        for res in ("pass", "pass", "pass", "defect", "reject"):
+            pids.append(conn.execute("INSERT INTO gio_qc_pieces (ts, work_date, hour_slot, line_id, stage, result, voided) "
+                                     "VALUES (?,?,?,?,?,?,?)", (now, wd, "09:00-10:00", lz, "endline", res,
+                                                                1 if res == "reject" else 0)).lastrowid)
+        for code in ("BRK", "SKP"):
+            conn.execute("INSERT INTO gio_qc_piece_defects (piece_id, code, created_at) VALUES (?,?,?)",
+                         (pids[3], code, now))
+        conn.commit()
+        q = svc.line_quality(conn).get(lz) or {}
+        check("quality lane tally: 4 live pieces, 2 defects on 1 -> DHU 50, RFT 75 (voided ignored)",
+              q.get("source") == "quality" and q["day"]["checked"] == 4 and q["day"]["dhu"] == 50.0
+              and q["day"]["rft"] == 75.0, q)
         # demo scan line: the ledger rule wip[k] = done[k-1] - done[k]
         demo = [b for b in svc.bottleneck_board(conn)["lines"] if b["id"] != lz]
         if demo:
             ops = demo[0]["ops"]
             check("demo WIP follows ledger", all(ops[i]["wip"] == max(0, ops[i - 1]["done"] - ops[i]["done"])
                                                  for i in range(1, len(ops))))
+        import types
+        fake_pkg, fake = types.ModuleType("app.gio.pack"), types.ModuleType("app.gio.pack.services")
+        fake.ready_board = lambda c: [{"id": 1, "order_no": "PK-1", "buyer": "Demo Buyer", "po_no": "PO-9",
+                                       "style_ref": "S1", "qty": 100, "ordered": 120, "packed": 60, "pct": 50.0,
+                                       "ship_date": "2026-12-31"}]
+        fake_pkg.services = fake
+        sys.modules["app.gio.pack"], sys.modules["app.gio.pack.services"] = fake_pkg, fake
+        try:
+            pkl = svc.packing_board(conn)
+        finally:
+            sys.modules.pop("app.gio.pack", None)
+            sys.modules.pop("app.gio.pack.services", None)
+        check("pack lane rows used, buyer/PO stripped for the TV", pkl["source"] == "pack" and pkl["orders"][0]["qty"] == 120
+              and pkl["orders"][0]["pct"] == 50.0 and "Demo Buyer" not in json.dumps(pkl) and "PO-9" not in json.dumps(pkl), pkl)
         pk = svc.packing_board(conn)
         check("packing board lists TZ-ORD-1 (0 packed of 500)", any(o["order_no"] == "TZ-ORD-1" and o["qty"] == 500
                                                                     and o["packed"] == 0 for o in pk["orders"]), pk)
@@ -211,6 +260,10 @@ def main():
         check("search hidden for viewers", svc.search(conn, "hall", {"role": "normal_user"}) == [])
 
         # --- sweep + my work ---
+        td = conn.execute("INSERT INTO mnt_tickets (ticket_no, machine_id, machine_code, priority, production_stopped, "
+                          "status, created_at, is_active) VALUES (?,?,?,?,?,?,?,?)",
+                          ("MNT-T-D", mid2, "TZM-02", "low", 0, "submitted", ago(40), 1)).lastrowid
+        conn.commit()
         svc.sweep(conn)
         conn.commit()
         n_down = conn.execute("SELECT COUNT(*) c FROM notifications WHERE ext_key LIKE ?",
@@ -238,6 +291,9 @@ def main():
                                                              x["severity"] == "critical" for x in mw), mw)
         check("my_work: machine down on my line", any(x["title_i18n"] == "gio.floor.mw.down" and
                                                       "TZM-01" in x["sub"] for x in mw))
+        check("non-stop ticket over SLA: no bell, no my-work item (PM requests are not floor alarms)",
+              not conn.execute("SELECT 1 FROM notifications WHERE ext_key LIKE ?", ("gio:floor:%%:%d:%%" % td,)).fetchone()
+              and not any(x["url"] == "/maintenance/tickets/%d" % td for x in mw))
         check("my_work: nothing for a stranger", svc.my_work(conn, {"username": "nobody", "role": "normal_user"}) == [])
         conn.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at) "
                      "VALUES (?,?,?,?,?,?)", ("qc_t", "x", "QC Test", "quality_inspector", 1, now))
@@ -268,6 +324,8 @@ def main():
         check("GET %s 200" % url, r.status_code == 200, r.status_code)
     r = c.get("/gio/floor/overview")
     check("overview shows Test Line Z", b"Test Line Z" in r.data and b"gio.floor.alert.down" in r.data)
+    r = c.get("/gio/floor/overview?factory=Nowhere")
+    check("unknown factory falls back to every line", r.status_code == 200 and b"Test Line Z" in r.data)
     r = c.get("/gio/floor/machines")
     check("machines page shows KPIs + chart data", b"gflTrendData" in r.data and b"TZM-01" in r.data)
     r = c.get("/gio/floor/tv")
@@ -421,6 +479,7 @@ def main():
     used |= {"gio.floor.tv.st_" + x for x in ("waiting", "working", "parts", "testing", "no_ticket")}
     used |= {k + "_d" for k in ("gio.floor.tv.private", "gio.floor.tv.forbidden", "gio.floor.tv.unknown")}
     used |= {t["i18n"] for t in TILES} | {t["desc_i18n"] for t in TILES}
+    check("TV player re-loads a screen that rotated in while a fetch was in flight", "if (screens[idx] !== s) load();" in js)
     missing = sorted(k for k in used if k not in I18N)
     check("every lane key defined (%d used)" % len(used), not missing, missing)
     blank = sorted(k for k, v in I18N.items() if len(v) != 3 or not all((x or "").strip() for x in v))

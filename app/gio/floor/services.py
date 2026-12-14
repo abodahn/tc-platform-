@@ -169,7 +169,7 @@ def down_now(conn, line_id=None):
     sla = core.setting(conn, "response_sla_min")
     out, seen = [], set()
     for t in tickets(conn, open_only=True):
-        if not (t["production_stopped"] or (t["m_status"] in DOWN_STATUSES)):
+        if not _is_stop(t):
             continue
         if t["machine_id"]:
             seen.add(t["machine_id"])
@@ -400,6 +400,56 @@ def _scan_rows(conn, wd):
         return []
 
 
+def target_so_far(day_target, slots, now=None):
+    """The share of a day target due by `now` (local): finished slots + the running
+    slot pro rata. Comparing output-so-far with the WHOLE day's target paints every
+    scan-fed line red all morning."""
+    if not day_target or not slots:
+        return 0
+    now = now or core.local_now()
+    due = 0.0
+    for s in slots:
+        a, b = int(s[:2]), int(s.split("-")[1][:2])
+        if now.hour >= b:
+            due += 1
+        elif now.hour >= a:
+            due += (now.hour - a + now.minute / 60.0) / max(1, b - a)
+    return int(round(day_target * due / len(slots)))
+
+
+def _line_people(conn, line_ids, wd):
+    """{line_id: (assigned, present)} in two queries, not two per line."""
+    out = {lid: (0, 0) for lid in line_ids}
+    try:
+        rows = conn.execute("SELECT o.line_id, o.employee_id FROM gio_operators o JOIN prob_employees e "
+                            "ON e.id = o.employee_id WHERE o.active=1").fetchall()
+    except Exception:
+        conn.rollback()
+        return out
+    by = {}
+    for r in rows:
+        if r["line_id"] in out:
+            by.setdefault(r["line_id"], []).append(r["employee_id"])
+    # one call over every line gives the same answer as per line: an unmarked id counts present
+    present = core.present_today(conn, [e for ids in by.values() for e in ids], wd)
+    for lid, ids in by.items():
+        out[lid] = (len(ids), sum(1 for e in ids if e in present))
+    return out
+
+
+def _labels(conn, order_ids):
+    ids = sorted({i for i in order_ids if i})
+    if not ids:
+        return {}
+    try:
+        return {r["id"]: dict(r) for r in conn.execute(
+            "SELECT id, order_no, style_ref, style_name FROM ord_orders WHERE id IN (%s)"
+            % ",".join("?" * len(ids)), ids).fetchall()}
+    except Exception:
+        conn.rollback()
+        return {}
+
+
 def line_board(conn, line_id=None, wd=None):
     """Per line today: output vs target, hourly bars, efficiency, running order, operators present."""
     from app.mes import services as mes
@@ -420,30 +470,33 @@ def line_board(conn, line_id=None, wd=None):
             d[s["hour_slot"]] = d.get(s["hour_slot"], 0) + int(s["q"] or 0)
     down, _ = down_now(conn)
     now_slot = core.hour_slot()
+    lns = [ln for ln in core.lines(conn) if not line_id or ln["id"] == line_id]
+    orders = {ln["id"]: core.running_order(conn, ln["id"], wd) for ln in lns}
+    labels = _labels(conn, orders.values())
+    people = _line_people(conn, [ln["id"] for ln in lns], wd)
     out = []
-    for ln in core.lines(conn):
-        if line_id and ln["id"] != line_id:
-            continue
+    for ln in lns:
         r, h = roll.get(ln["id"]), hrs.get(ln["id"], {})
         source = "hourly" if h else ("scans" if scan_out.get(ln["id"]) else None)
+        day_t = int(ln.get("target_output") or 0)
+        per_slot = int(round(day_t / len(HOUR_SLOTS))) if day_t else 0
         hours = []
         for slot in HOUR_SLOTS:
             if source == "hourly":
                 c = h.get(slot) or {}
                 a, t = int(c.get("actual_qty") or 0), int(c.get("target_qty") or 0)
             else:
-                a, t = int(scan_out.get(ln["id"], {}).get(slot, 0)), 0
+                a, t = int(scan_out.get(ln["id"], {}).get(slot, 0)), per_slot
             hours.append({"slot": slot, "actual": a, "target": t, "rag": mes.rag_for(a, t),
                           "now": slot == now_slot})
         if source == "hourly" and r:
             output, target, eff = r["actual"], r["target"], r["efficiency"]
         else:
             output = sum(scan_out.get(ln["id"], {}).values())     # off-shift scans count too
-            target, eff = int(ln.get("target_output") or 0), None
-        oid = core.running_order(conn, ln["id"], wd)
-        lab = core.order_label(conn, oid) if oid else None
-        ops = core.line_operators(conn, ln["id"])
-        present = core.present_today(conn, [o["employee_id"] for o in ops], wd)
+            target, eff = target_so_far(day_t, HOUR_SLOTS), None  # like MES: the target due so far
+        oid = orders[ln["id"]]
+        lab = labels.get(oid)
+        n_ops, n_present = people.get(ln["id"], (0, 0))
         out.append({"id": ln["id"], "name": ln["name"], "factory": ln.get("factory"), "source": source,
                     "output": output, "target": target,
                     "pct": mes.achievement(output, target) if (target and source) else None,
@@ -451,32 +504,52 @@ def line_board(conn, line_id=None, wd=None):
                     "red_hours": (r or {}).get("red_hours", 0) if source == "hourly" else 0,
                     "order_id": oid, "order_no": (lab or {}).get("order_no"),
                     "style": (lab or {}).get("style_ref") or (lab or {}).get("style_name"),
-                    "operators": len(ops), "present": len(present), "hours": hours,
+                    "operators": n_ops, "present": n_present, "hours": hours,
                     "down": sum(1 for d in down if d["line_id"] == ln["id"])})
     return {"work_date": wd, "slot": now_slot, "lines": out}
 
 
 def line_quality(conn, wd=None):
     """{line_id: {"hour": {...}, "day": {...}, "source": ...}} — DHU / RFT now and today.
-    Quality lane first (its own piece-level tally); else scan results (defects at any
-    operation per 100 pieces leaving the line); else MES rejects."""
+    Quality lane's piece tally first (gio_qc_pieces, read guarded: the lane may not be
+    in this build); else scan results (defects at any operation per 100 pieces leaving
+    the line); else MES rejects."""
     wd = wd or core.work_date()
-    try:
-        from app.gio.quality import services as qsvc
-        res = qsvc.line_quality(conn, wd)
-        if isinstance(res, dict):
-            return res
-    except Exception:
-        conn.rollback()
     slot = core.hour_slot()
     out = {}
 
-    def put(lid, key, units, defects, source):
+    def put(lid, key, units, defects, source, defective=None):
         if units <= 0:
             return
+        bad = min(defects if defective is None else defective, units)
         e = out.setdefault(lid, {"hour": None, "day": None, "source": source})
         e[key] = {"checked": units, "defects": defects, "dhu": round(defects / units * 100.0, 1),
-                  "rft": round(max(0.0, (units - min(defects, units)) / units * 100.0), 1)}
+                  "rft": round(max(0.0, (units - bad) / units * 100.0), 1)}
+
+    try:
+        acc = {}
+        for r in conn.execute("SELECT line_id, hour_slot, COUNT(*) AS u, "
+                              "SUM(CASE WHEN result <> 'pass' THEN 1 ELSE 0 END) AS bad FROM gio_qc_pieces "
+                              "WHERE work_date=? AND voided=0 GROUP BY line_id, hour_slot", (wd,)).fetchall():
+            a = acc.setdefault(r["line_id"], {"u": 0, "b": 0, "d": 0, "uh": 0, "bh": 0, "dh": 0})
+            a["u"] += int(r["u"] or 0)
+            a["b"] += int(r["bad"] or 0)
+            if r["hour_slot"] == slot:
+                a["uh"] += int(r["u"] or 0)
+                a["bh"] += int(r["bad"] or 0)
+        for r in conn.execute("SELECT p.line_id, p.hour_slot, COUNT(*) AS n FROM gio_qc_piece_defects d "
+                              "JOIN gio_qc_pieces p ON p.id = d.piece_id WHERE p.work_date=? AND p.voided=0 "
+                              "GROUP BY p.line_id, p.hour_slot", (wd,)).fetchall():
+            a = acc.get(r["line_id"])
+            if a:
+                a["d"] += int(r["n"] or 0)
+                if r["hour_slot"] == slot:
+                    a["dh"] += int(r["n"] or 0)
+        for lid, a in acc.items():
+            put(lid, "day", a["u"], a["d"], "quality", a["b"])
+            put(lid, "hour", a["uh"], a["dh"], "quality", a["bh"])
+    except Exception:
+        conn.rollback()     # quality lane not installed
 
     scans = _scan_rows(conn, wd)
     last = _last_ops(conn, {s["order_id"] for s in scans})
@@ -492,7 +565,10 @@ def line_quality(conn, wd=None):
             a["d"] += q
             if s["hour_slot"] == slot:
                 a["dh"] += q
+    tallied = set(out)          # the quality lane's own count wins for its lines
     for lid, a in acc.items():
+        if lid in tallied:
+            continue
         put(lid, "day", a["u"], a["d"], "scans")
         put(lid, "hour", a["uh"], a["dh"], "scans")
     for lid, h in _hour_rows(conn, wd).items():
@@ -521,16 +597,9 @@ def quality_board(conn, line_id=None, wd=None):
 
 
 def line_wip(conn, line_id, order_id):
-    """WIP in front of each operation of the running order: [{seq, name, done, wip}].
-    Balance lane first; else from the scan ledger (done at op k-1 minus done at op k;
-    in front of op 1 = pieces issued to the line in bundles minus done at op 1)."""
-    try:
-        from app.gio.balance import services as bsvc
-        res = bsvc.wip_by_op(conn, line_id, order_id)
-        if isinstance(res, list):
-            return res
-    except Exception:
-        conn.rollback()
+    """WIP in front of each operation of the running order: [{seq, name, done, wip}],
+    computed here from the scan ledger (done at op k-1 minus done at op k; in front of
+    op 1 = pieces issued to the line in bundles minus done at op 1)."""
     ops = core.bulletin(conn, order_id)
     if not ops:
         return []
@@ -574,14 +643,19 @@ def bottleneck_board(conn, line_id=None, wd=None):
 
 
 def packing_board(conn):
-    """Open orders: pieces packed vs ordered. Pack lane first, else shipping cartons."""
+    """Open orders: pieces packed vs ordered. Pack lane first (its ready_board, when the
+    lane is in this build), else shipping cartons. Whitelisted fields only: the lane's
+    rows carry buyer / PO, which a public TV must never show."""
     try:
         from app.gio.pack import services as psvc
-        res = psvc.order_progress(conn)
-        if isinstance(res, list):
-            return {"orders": res[:14], "source": "pack"}
+        res = psvc.ready_board(conn)
+        if isinstance(res, list) and res:
+            return {"orders": [{"order_no": r.get("order_no"), "style": r.get("style_ref") or r.get("style_name"),
+                                "qty": int(r.get("ordered") or r.get("qty") or 0), "packed": int(r.get("packed") or 0),
+                                "pct": r.get("pct"), "ship_date": r.get("ship_date")} for r in res[:14]],
+                    "source": "pack"}
     except Exception:
-        conn.rollback()
+        conn.rollback()     # pack lane not installed (or an older one)
     try:
         rows = conn.execute(
             "SELECT o.id, o.order_no, o.style_ref, o.style_name, o.qty, o.ship_date, "
@@ -793,6 +867,10 @@ def touch_display(conn, display_id):
 
 
 # ============================================================ alerts + my work
+def _is_stop(t):
+    return bool(t["production_stopped"] or t["m_status"] in DOWN_STATUSES)
+
+
 def _maint_owners(conn):
     from app.security import user_has_permission
     try:
@@ -810,19 +888,22 @@ def sweep(conn):
     maintenance owners, once per ticket. Stable ext_keys; core.bell dedupes."""
     from app.timefmt import local
     since = (_utcnow() - timedelta(hours=SWEEP_LOOKBACK_H)).strftime("%Y-%m-%d %H:%M:%S")
-    owners = None
-    for t in tickets(conn, since=since, open_only=True):
+    # a PM request or a running machine is not a floor alarm
+    stops = [t for t in tickets(conn, since=since, open_only=True) if _is_stop(t)]
+    late = [t for t in stops if t["responded_at"] is None and t["sla_state"] == "missed"]
+    # owners are read BEFORE any bell is written: a failed read rolls back, and on
+    # PostgreSQL that would silently drop the bells already inserted in this sweep
+    owners = _maint_owners(conn) if late else []
+    for t in stops:
         day = local(t["created_at"], 10)
         where = t["code"] or t["ticket_no"]
-        if t["line_id"] and (t["production_stopped"] or t["m_status"] in DOWN_STATUSES):
+        if t["line_id"]:
             core.bell_line(conn, t["line_id"], "gio:floor:down:%s:%s" % (t["id"], day), "critical",
                            "Machine stopped on %s" % t["line_name"],
                            "%s stopped (%s). Maintenance ticket %s." % (where, t["m_name"] or "machine",
                                                                        t["ticket_no"]),
                            "/gio/floor/downtime?line=%s" % t["line_id"])
-        if t["responded_at"] is None and t["sla_state"] == "missed":
-            if owners is None:
-                owners = _maint_owners(conn)
+        if t in late:
             title = "No technician yet: %s" % where
             msg = "%s waiting %s min (target %s min)%s." % (
                 t["ticket_no"], t["waiting_min"], core.setting(conn, "response_sla_min"),
@@ -841,7 +922,7 @@ def my_work(conn, user):
     out = []
     if user_has_permission(user, "maint_manage"):
         for t in tickets(conn, open_only=True):
-            if t["responded_at"] is None and t["sla_state"] == "missed":
+            if _is_stop(t) and t["responded_at"] is None and t["sla_state"] == "missed":
                 out.append({"title": "Breakdown waiting for a technician",
                             "title_i18n": "gio.floor.mw.sla",
                             "sub": " · ".join(x for x in (t["code"], t["line_name"] or t["line_code"]) if x),
