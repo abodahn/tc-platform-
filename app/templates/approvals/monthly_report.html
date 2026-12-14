@@ -107,9 +107,11 @@
   #mr-reqs { font-size: 13px; }
   #mr-reqs th, #mr-reqs td { padding-block: 6px; white-space: nowrap; vertical-align: middle; }
   #mr-reqs td.mr-name a { font-weight: 700; }
-  .mr-rq-title { display: inline-block; vertical-align: bottom; max-width: 28ch; margin-inline-start: 8px; overflow: hidden;
+  .mr-rq-title { display: inline-block; vertical-align: bottom; max-width: 22ch; margin-inline-start: 8px; overflow: hidden;
     text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12.5px; }
-  .mr-clip { display: inline-block; vertical-align: bottom; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #mr-reqs th, #mr-reqs td { padding-inline: 8px; }
+  @media (max-width: 1500px) and (min-width: 768px) { .mr-rq-title { max-width: 16ch; } }
+  .mr-clip { display: inline-block; vertical-align: bottom; max-width: 13ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mr-more-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   .mr-more-bar .btn { min-height: 40px; }
   th button.mr-sort { all: unset; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; font: inherit; }
