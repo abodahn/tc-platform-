@@ -475,6 +475,10 @@ def test_routes(app, lid, o1, o2, ops):
     check("yamazumi has the chart + data", b'id="gbYama"' in r.data and b"gbChartData" in r.data)
     r = c.get("/gio/balance/order/%d/bulletin" % o1)
     check("bulletin editor for planner", b"balance/op/" in r.data and b'name="_csrf"' in r.data)
+    once = lambda html, act: re.search(rb'<form[^>]*action="[^"]*' + act + rb'"[^>]*data-once', html)  # noqa: E731
+    check("double tap guarded: add op / apply allocation / push targets (data-once)",
+          once(r.data, rb"/op") and once(c.get("/gio/balance/line/%d/allocate" % lid).data, rb"/allocate/apply")
+          and once(c.get("/gio/balance/line/%d/targets" % lid).data, rb"/targets/push"))
     for url in ("/gio/balance/line/999999", "/gio/balance/line/999999/allocate", "/gio/balance/line/999999/machines",
                 "/gio/balance/line/999999/targets", "/gio/balance/order/999999/bulletin"):
         check("404 %s" % url, c.get(url).status_code == 404)

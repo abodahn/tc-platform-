@@ -75,7 +75,7 @@
 <section class="panel mt-4">
   <div class="panel-head"><h3 data-i18n="gio.balance.copy_h">Copy from the same style</h3></div>
   <div class="panel-pad">
-    <form method="post" action="{{ url_for('gio.balance_bulletin_copy', order_id=b.order.id) }}" class="flex gap center wrap">
+    <form method="post" action="{{ url_for('gio.balance_bulletin_copy', order_id=b.order.id) }}" data-once class="flex gap center wrap">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <label class="sr-only" for="gbFrom" data-i18n="gio.order">Order</label>
       <select id="gbFrom" name="from_order" style="min-height:44px">
@@ -89,7 +89,7 @@
 <section class="panel mt-4">
   <div class="panel-head"><h3 data-i18n="gio.balance.add_op">Add an operation</h3></div>
   <div class="panel-pad">
-    <form method="post" action="{{ url_for('gio.balance_op_add', order_id=b.order.id) }}" class="gb-add">
+    <form method="post" action="{{ url_for('gio.balance_op_add', order_id=b.order.id) }}" class="gb-add" data-once>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <div class="field"><label for="gbSeq">#</label><input id="gbSeq" name="seq" type="number" min="0" max="9999" placeholder="{{ (b.ops|length) + 1 }}"></div>
       <div class="field"><label for="gbName" data-i18n="gio.operation">Operation</label><input id="gbName" name="name" maxlength="120" required></div>

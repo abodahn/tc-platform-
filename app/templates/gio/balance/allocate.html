@@ -30,7 +30,7 @@
         {% if p.unmanned %}<span class="gio-chip crit">{{ p.unmanned }} <span data-i18n="gio.balance.unmanned_ops">operations with nobody on them</span></span>{% endif %}
         {% if a.idle %}<span class="gio-chip info">{{ a.idle|length }} <span data-i18n="gio.balance.idle">spare — no matching skill</span></span>{% endif %}
       </div>
-      <form method="post" action="{{ url_for('gio.balance_allocate_apply', line_id=a.line.id) }}" class="mt-4">
+      <form method="post" action="{{ url_for('gio.balance_allocate_apply', line_id=a.line.id) }}" class="mt-4" data-once>
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="order" value="{{ a.order_id }}">
         <button class="btn btn-primary gio-big" {{ 'disabled' if not p.operators_used }} data-i18n="gio.balance.apply">Apply for today</button>

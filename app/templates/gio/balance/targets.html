@@ -44,7 +44,7 @@
   </table></div>
   <div class="panel-pad">
     {% if can('gio_plan') %}
-    <form method="post" action="{{ url_for('gio.balance_targets_push', line_id=t.line.id) }}">
+    <form method="post" action="{{ url_for('gio.balance_targets_push', line_id=t.line.id) }}" data-once>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button class="btn btn-primary gio-big" {{ 'disabled' if not t.pushable }}><span data-i18n="gio.balance.push">Push to MES targets</span> ({{ t.pushable }})</button>
       <div class="muted" style="font-size:12px;margin-top:6px" data-i18n="gio.balance.push_note">Writes the realistic target into the MES hourly board for the hours still ahead that have no output yet. Hours with output are never changed.</div>
