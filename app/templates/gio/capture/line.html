@@ -25,8 +25,8 @@
   <div class="gio-kpi ok"><div class="v">{{ bd.kpi.present }}</div><div class="l" data-i18n="gio.capture.board.present">Present</div></div>
   <div class="gio-kpi {{ 'warn' if bd.kpi.absent else '' }}"><div class="v">{{ bd.kpi.absent }}</div><div class="l" data-i18n="gio.capture.board.absent">Absent</div></div>
   <div class="gio-kpi {{ 'warn' if bd.kpi.idle else '' }}"><div class="v">{{ bd.kpi.idle }}</div><div class="l"><span data-i18n="gio.capture.board.idle">Idle over</span> {{ idle_min }} <span data-i18n="gio.min">min</span></div></div>
-  <div class="gio-kpi"><div class="v">{{ bd.kpi.hour if bd.slot else '—' }}</div><div class="l" data-i18n="gio.capture.board.hour_pcs">Good pieces this hour</div></div>
-  <div class="gio-kpi"><div class="v">{{ bd.kpi.today }}</div><div class="l" data-i18n="gio.capture.board.today_pcs">Good pieces today</div></div>
+  <div class="gio-kpi"><div class="v">{{ bd.kpi.hour if bd.slot else '—' }}</div><div class="l" data-i18n="gio.capture.board.hour_pcs">Good operation-pieces this hour (all stations)</div></div>
+  <div class="gio-kpi"><div class="v">{{ bd.kpi.today }}</div><div class="l" data-i18n="gio.capture.board.today_pcs">Good operation-pieces today (all stations)</div></div>
 </div>
 
 <section class="panel">
