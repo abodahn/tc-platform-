@@ -1,0 +1,86 @@
+/* Garments IO / pack — packing station rows, carton labels, print sheets.
+   Builds on gio.css. Logical properties only (Arabic mirrors). */
+
+/* Station: one row per size — size | packed / planned | -1 | +1 */
+.pk-rows { display: grid; gap: var(--sp-2); }
+.pk-row { display: grid; grid-template-columns: minmax(64px, 1fr) minmax(90px, 1.2fr) 56px minmax(88px, 1.4fr);
+  gap: var(--sp-2); align-items: center; padding: var(--sp-2); border: 1px solid var(--line);
+  border-radius: var(--r-md); background: var(--panel); }
+.pk-row.full { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+.pk-row .sz { font-size: var(--fs-xl); font-weight: 700; }
+.pk-row .cnt { font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }
+.pk-row .cnt b { font-size: var(--fs-xl); }
+.pk-row button { min-height: 56px; border-radius: var(--r-md); border: 1px solid var(--line);
+  background: var(--panel-2); color: var(--ink); font-size: var(--fs-lg); font-weight: 700; cursor: pointer; }
+.pk-row button.plus { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+.pk-row button:disabled { opacity: .4; cursor: not-allowed; }
+.pk-row button:focus-visible { outline: 2px solid var(--tc-red); outline-offset: 2px; }
+.pk-ctn-head { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); align-items: baseline;
+  justify-content: space-between; margin-bottom: var(--sp-3); }
+.pk-ctn-head .bc { font-size: var(--fs-xl); font-weight: 700; font-variant-numeric: tabular-nums;
+  letter-spacing: .02em; overflow-wrap: anywhere; }
+.pk-total { font-size: var(--fs-2xl); font-weight: 700; font-variant-numeric: tabular-nums; }
+.pk-close { display: grid; gap: var(--sp-2); grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  align-items: end; margin-top: var(--sp-3); }
+.pk-close input { min-height: 48px; width: 100%; font-size: var(--fs-md); }
+.pk-close .wide { grid-column: 1 / -1; }
+.pk-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.pk-chips a { min-height: 48px; display: inline-flex; flex-direction: column; justify-content: center;
+  padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel);
+  color: inherit; text-decoration: none; font-variant-numeric: tabular-nums; }
+.pk-chips a small { color: var(--muted); }
+.pk-chips a:focus-visible { outline: 2px solid var(--tc-red); outline-offset: 2px; }
+.pk-grid textarea { width: 100%; min-height: 180px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: var(--fs-md); tab-size: 8; }
+.pk-stage th, .pk-stage td { text-align: end; font-variant-numeric: tabular-nums; }
+.pk-stage th:first-child, .pk-stage td:first-child { text-align: start; }
+.pk-stage tfoot td { font-weight: 700; }
+.pk-gap { color: var(--crit); }
+.pk-tl { display: grid; gap: var(--sp-3); }
+.pk-tl > section { padding-top: var(--sp-3); border-top: 1px solid var(--line); }
+.pk-tl > section:first-child { border-top: 0; padding-top: 0; }
+.pk-tl h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-md); display: flex; gap: var(--sp-2); align-items: center; }
+.pk-tl h3 .gio-chip { font-weight: 600; }
+.pk-mode { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.pk-mode label { min-height: 48px; display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px;
+  border: 1px solid var(--line); border-radius: var(--r-md); cursor: pointer; }
+.pk-mode input:checked + span { font-weight: 700; }
+
+/* Carton labels: A6 one per page, or 2-up on A4 */
+.pk-sheet { display: grid; gap: 12px; justify-content: center; }
+.pk-label { width: 105mm; height: 148mm; box-sizing: border-box; padding: 6mm; background: #fff; color: #000;
+  border: 1px dashed #999; display: flex; flex-direction: column; gap: 3mm; font-family: inherit;
+  break-inside: avoid; page-break-inside: avoid; overflow: hidden; }
+.a4 .pk-label { width: 190mm; height: 135mm; flex-direction: row; flex-wrap: wrap; align-content: flex-start; }
+.pk-label .top { display: flex; gap: 4mm; align-items: flex-start; width: 100%; }
+.pk-label .qr { flex: 0 0 38mm; width: 38mm; height: 38mm; }
+.a4 .pk-label .qr { flex-basis: 50mm; width: 50mm; height: 50mm; }
+.pk-label .qr svg { width: 100%; height: 100%; display: block; }
+.pk-label .bc { font: 700 15pt/1.1 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.pk-label .n { font-size: 26pt; font-weight: 800; line-height: 1; margin-top: 2mm; }
+.pk-label table { width: 100%; border-collapse: collapse; font-size: 10pt; }
+.pk-label th, .pk-label td { border: 1px solid #000; padding: 1mm 2mm; text-align: start; }
+.pk-label td.q { text-align: end; font-variant-numeric: tabular-nums; }
+.pk-label .kv { display: grid; grid-template-columns: auto 1fr; gap: 1mm 3mm; font-size: 10.5pt; width: 100%; }
+.pk-label .kv b { white-space: nowrap; }
+
+@media print {
+  body * { visibility: hidden !important; }
+  .pk-print, .pk-print * { visibility: visible !important; }
+  .pk-print { position: absolute; inset-inline-start: 0; top: 0; width: 100%; }
+  .pk-sheet { gap: 0; display: block; }
+  .pk-label { border: none; margin: 0 auto; page-break-after: always; break-after: page; }
+  .a4 .pk-label { page-break-after: auto; break-after: auto; height: 138mm; }
+  .a4 .pk-label:nth-child(2n) { page-break-after: always; break-after: page; }
+  .pk-noprint { display: none !important; }
+  .pk-doc { color: #000; }
+  .pk-doc .tbl th, .pk-doc .tbl td { border: 1px solid #000; }
+}
+
+@media (max-width: 640px) {
+  .pk-row { grid-template-columns: 1fr 1fr 56px 1.3fr; }
+  .pk-label { transform-origin: top center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pk-row { transition: none; }
+}
