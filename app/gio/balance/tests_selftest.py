@@ -360,6 +360,14 @@ def test_services(app):
     vb = s.line_view(conn, lid, o2, "planned")
     check("yamazumi: other order without placements -> bulletin bars", vb["basis"] == "bulletin"
           and len(vb["stations"]) == 3)
+    o2ops = core.bulletin(conn, o2)
+    s.save_op(conn, o2ops[0]["id"], {"name": o2ops[0]["name"], "smv": "1.5", "operators": "1",
+                                     "skill_op": o2ops[0]["skill_op"] or ""}, user)
+    conn.commit()
+    vb2, tr_ = s.line_view(conn, lid, o2, "planned"), s.targets(conn, lid)
+    exp_tph = int(tr_["present"] * 60 * tr_["eff"] / 100.0 / s.order_smv(conn, o2))
+    check("yamazumi: other order -> takt from that order's SMV, not the running one",
+          vb2["m"]["tph"] == exp_tph and exp_tph != tr_["tph"], (vb2["m"]["tph"], exp_tph, tr_["tph"]))
     check("yamazumi: unknown line", s.line_view(conn, 999999) is None)
 
     # machines

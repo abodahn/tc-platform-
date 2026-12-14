@@ -602,8 +602,11 @@ def line_view(conn, line_id, order_id=None, mode="planned"):
     m["balance_loss"] = round(100.0 - m["line_efficiency"], 1) if m["line_efficiency"] else None
     m["stations"] = n
     m["total"] = round(total, 3)
-    t = targets(conn, ln["id"])
-    tph = (t or {}).get("tph") or 0
+    t = targets(conn, ln["id"]) or {}
+    tph = t.get("tph") or 0
+    if oid and oid != t.get("order_id"):   # viewing another order: takt from ITS garment SMV
+        osmv = order_smv(conn, oid)
+        tph = int((t.get("present") or 0) * 60 * (t.get("eff") or 0) / 100.0 / osmv) if osmv > 0 else 0
     m["tph"] = tph
     m["takt"] = round(60.0 / tph, 3) if tph else None
     for s in stations:
