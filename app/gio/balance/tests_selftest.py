@@ -215,7 +215,9 @@ def test_services(app):
                      ({"name": "x", "smv": "99"}, "gio.balance.err.smv"),
                      ({"name": "x", "smv": "abc"}, "gio.balance.err.smv"),
                      ({"name": "x", "smv": 1, "operators": "-1"}, "gio.balance.err.operators"),
-                     ({"name": "x", "smv": 1, "skill_op": "Not a skill"}, "gio.balance.err.skill")]:
+                     ({"name": "x", "smv": 1, "skill_op": "Not a skill"}, "gio.balance.err.skill"),
+                     ({"name": "x", "smv": 1, "seq": "-3"}, "gio.balance.err.seq"),
+                     ({"name": "x", "smv": 1, "seq": "abc"}, "gio.balance.err.seq")]:
         check("add_op rejects %s" % key.split(".")[-1], s.add_op(conn, o1, bad, user) == (False, key))
     check("add_op unknown order", s.add_op(conn, 999999, {"name": "x", "smv": 1}, user)[0] is False)
     ok, _ = s.save_op(conn, ops[2]["id"], {"name": "Hem bottom", "smv": "0.45", "operators": "1",

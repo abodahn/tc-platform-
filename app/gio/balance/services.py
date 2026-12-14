@@ -1034,7 +1034,10 @@ def _op_fields(conn, data):
     n = 1 if raw_ops is None or str(raw_ops).strip() == "" else core.as_int(raw_ops, 0, MAX_OP_OPERATORS)
     if n is None:
         return None, "gio.balance.err.operators"
-    seq = core.as_int(data.get("seq"), 0, 9999)
+    raw_seq = data.get("seq")
+    seq = core.as_int(raw_seq, 0, 9999)
+    if seq is None and raw_seq is not None and str(raw_seq).strip():
+        return None, "gio.balance.err.seq"   # a typo'd sequence must not be silently dropped
     skill = core.clean(data.get("skill_op"), 120) or None
     if skill and skill not in skill_names(conn):
         return None, "gio.balance.err.skill"

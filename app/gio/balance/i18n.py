@@ -294,6 +294,8 @@ I18N = {
                             "SMV 0'dan büyük ve en fazla 60 dakika olmalı."),
     "gio.balance.err.operators": ("Operators must be a whole number from 0 to 50.", "عدد العمال لازم رقم صحيح من 0 لـ 50.",
                                   "Operatör sayısı 0 ile 50 arasında tam sayı olmalı."),
+    "gio.balance.err.seq": ("Sequence must be a whole number from 0 to 9999.", "الترتيب لازم رقم صحيح من 0 لـ 9999.",
+                            "Sıra 0 ile 9999 arasında bir tam sayı olmalı."),
     "gio.balance.err.skill": ("Pick a skill from the list.", "اختار مهارة من القايمة.", "Listeden bir beceri seçin."),
     "gio.balance.err.in_use": ("This operation already has scans or placements — it cannot be removed. Edit it instead.",
                                "العملية دي عليها مسح أو توزيع — مينفعش تتشال. عدّلها بدل كده.",
