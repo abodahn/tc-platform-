@@ -87,6 +87,12 @@ MESSAGES = {
         "ar": "%s: القطع اتصرفت. أكّد إنك استلمتها من فضلك.",
         "tr": "%s: parçalar verildi. Lütfen teslim aldığınızı onaylayın.",
     },
+    # ticket timeline lines written by the system (seeded into the |ut cache: services._system_text)
+    "Purchase request still open: %s. Cancel it in Procurement if the part is no longer needed.": {
+        "ar": "طلب الشراء لسه مفتوح: %s. لو القطعة مش محتاجينها خلاص، الغيه من المشتريات.",
+        "tr": "Satın alma talebi hâlâ açık: %s. Parçaya artık gerek yoksa Satın Alma'dan iptal edin.",
+    },
+    "%s cancelled": {"ar": "تم إلغاء %s", "tr": "%s iptal edildi"},
     "Ticket closed": {"ar": "تم إغلاق التذكرة", "tr": "Talep kapatıldı"},
     "Spare part arrived": {"ar": "وصلت قطعة الغيار", "tr": "Yedek parça geldi"},
     "Parts arrived": {"ar": "وصلت قطع الغيار", "tr": "Parçalar geldi"},

@@ -22,6 +22,11 @@ Run:  python -m app.maintenance.tests_mnt2_d
   9. stalled-parts reminder once; scheduler runs the sweep.
  10. the ticket-page include renders status / PR / cancel by permission.
  11. every mt2d.* key in en/ar/tr (Arabic script, CRLF), every new notice translated.
+ 12. review round: the ticket page shows the include; approve / issue / receive keep the
+     ticket on its most blocking request (an out-of-stock one resumes on receipt); a cancel
+     that lands mid-approval wins; only the ticket's own technician returns parts; the
+     requests list works out "may cancel" without per-row queries; no backlog burst on the
+     first tick; PR links only with proc_view; system timeline lines in ar/tr.
 """
 import json
 import os
@@ -350,7 +355,10 @@ with app.app_context():
     ck("assignee told by name", bells(TECH, "Preventive maintenance due"))
     ck("technician cannot generate (403)", post(ct, "/maintenance/pm/%d/generate" % plan).status_code == 403)
     plan2 = x("INSERT INTO mnt_pm_plans (machine_id,title,frequency,interval_days,assigned_to,next_due,active,created_at) "
-              "VALUES (?,?,?,?,?,?,1,?)", (M1, "D grease", "weekly", 7, "Omar Other", "2000-01-01", ago()))
+              "VALUES (?,?,?,?,?,?,1,?)", (M1, "D grease", "weekly", 7, "Omar Other",
+                                          (datetime.now(timezone.utc) - timedelta(days=2)).date().isoformat(), ago()))
+    plan_old = x("INSERT INTO mnt_pm_plans (machine_id,title,frequency,interval_days,assigned_to,next_due,active,created_at) "
+                 "VALUES (?,?,?,?,?,?,1,?)", (M1, "D backlog", "weekly", 7, "Omar Other", "2000-01-01", ago()))
     plan3 = x("INSERT INTO mnt_pm_plans (machine_id,title,frequency,interval_days,assigned_to,next_due,active,created_at) "
               "VALUES (?,?,?,?,?,?,1,?)", (M1, "D future", "weekly", 7, None, "2999-01-01", ago()))
     c = get_db()
@@ -359,9 +367,10 @@ with app.app_context():
         again = pf.pm_generate_due(c)
     finally:
         c.close()
-    ck("tick makes the due plan's order (and not the future one, nor a second for the open plan)",
+    ck("tick makes the due plan's order (not the future one, not the years-old backlog, nor a second for the open plan)",
        len(q("SELECT 1 FROM mnt_pm_work_orders WHERE plan_id=?", (plan2,))) == 1
        and not q("SELECT 1 FROM mnt_pm_work_orders WHERE plan_id=?", (plan3,))
+       and not q("SELECT 1 FROM mnt_pm_work_orders WHERE plan_id=?", (plan_old,))
        and len(q("SELECT 1 FROM mnt_pm_work_orders WHERE plan_id=?", (plan,))) == 1, made)
     ck("second tick adds nothing", again == 0, again)
     wid = wos[0]["id"]
@@ -414,6 +423,148 @@ with app.app_context():
     ck("signer sees 'waiting for <role> since' and a link to sign",
        "mt2d.waiting_for" in h2 and "mt2d.go_sign" in h2)
     ck("no part requests -> nothing rendered", render_as(TECH, ticket(M1, "D-001", REQ, TECH)).strip() == "")
+
+    print("\n(12) review round")
+    # the ticket page itself: lane A adds the include line to ticket_detail.html
+    detail_src = (ROOT / "app" / "templates" / "maintenance" / "ticket_detail.html").read_text(encoding="utf-8")
+    if "_ticket_parts_status.html" in detail_src:
+        ck("GET ticket page shows the part status panel",
+           "mt2d.parts_status" in client(TECH2).get("/maintenance/tickets/%d" % t3b).get_data(as_text=True))
+    else:
+        print("  skip ticket page GET: the include line is lane A's (mnt2-A), not in this branch yet")
+
+    # approve / issue / receive follow the most blocking request
+    SHORT2 = spare("D-SP-S2", 0)
+    t12 = ticket(M1, "D-001", REQ, TECH)
+    ra, _ = svc.create_request(t12, [{"spare_id": SHORT2, "qty": 1}], "a", "normal", TECH)
+    rb, _ = svc.create_request(t12, [{"spare_id": NORMAL, "qty": 1}], "b", "normal", TECH)
+    svc.decide_approval(rungs(rb)[0]["id"], "approve", "", MGR)
+    ck("approve B: ticket stays waiting_stock while A is out of stock", status(t12) == "waiting_stock", status(t12))
+    svc.issue_parts(rb, "Tarek Tech", STORE)
+    ck("issue B: still waiting_stock", status(t12) == "waiting_stock", status(t12))
+    svc.confirm_receiving(rb, TECH)
+    ck("receive B: still waiting_stock, not repair", status(t12) == "waiting_stock", status(t12))
+    svc.receive_stock(SHORT2, 5, 10, STORE)
+    ck("stock arrives: A resumes into its ladder and the ticket follows it",
+       rstatus(ra) == "waiting_approval" and status(t12) == "waiting_approval", (rstatus(ra), status(t12)))
+    svc.decide_approval(rungs(ra)[0]["id"], "approve", "", MGR)
+    svc.issue_parts(ra, "Tarek Tech", STORE)
+    svc.confirm_receiving(ra, TECH)
+    ck("last request received -> repair", status(t12) == "repair", status(t12))
+
+    # a cancel (or close) that commits between the checks and the update wins
+    t13 = ticket(M1, "D-001", REQ, TECH)
+    r13, _ = svc.create_request(t13, [{"spare_id": NORMAL, "qty": 2}], "x", "normal", TECH)
+    a13 = rungs(r13)[0]["id"]
+    before = reserved(NORMAL)
+    real_ok = svc._rung_signer_ok
+    try:
+        svc._rung_signer_ok = lambda c, u, role: (x("UPDATE mnt_requests SET status='cancelled' WHERE id=?",
+                                                    (r13,)), True)[1]
+        res = svc.decide_approval(a13, "approve", "", MGR)
+        ck("request cancelled mid-approval -> refused, nothing reserved, rung untouched",
+           res == (False, "request_closed") and rstatus(r13) == "cancelled" and reserved(NORMAL) == before
+           and rungs(r13)[0]["status"] == "pending" and status(t13) != "approved_issue", (res, reserved(NORMAL)))
+        x("UPDATE mnt_requests SET status='waiting_approval' WHERE id=?", (r13,))
+        svc._rung_signer_ok = lambda c, u, role: (x("UPDATE mnt_approvals SET status='approved' WHERE id=?",
+                                                    (a13,)), True)[1]
+        res = svc.decide_approval(a13, "approve", "", MGR)
+        ck("rung signed by someone else mid-approval -> already_decided, request untouched",
+           res == (False, "already_decided") and rstatus(r13) == "waiting_approval" and reserved(NORMAL) == before, res)
+        x("UPDATE mnt_approvals SET status='pending' WHERE id=?", (a13,))
+        svc._rung_signer_ok = lambda c, u, role: (x("UPDATE mnt_requests SET status='cancelled' WHERE id=?",
+                                                    (r13,)), True)[1]
+        ck("return of a request cancelled mid-way refused",
+           svc.decide_approval(a13, "return", "why?", MGR) == (False, "request_closed") and rstatus(r13) == "cancelled")
+    finally:
+        svc._rung_signer_ok = real_ok
+
+    # returns: the store, or a technician of THIS ticket
+    t14 = ticket(M1, "D-001", REQ, TECH)
+    r14, _ = svc.create_request(t14, [{"spare_id": NORMAL, "qty": 2}], "x", "normal", TECH)
+    svc.decide_approval(rungs(r14)[0]["id"], "approve", "", MGR)
+    svc.issue_parts(r14, "Tarek Tech", STORE)
+    stock0 = one("SELECT stock_qty FROM mnt_spare_parts WHERE id=?", (NORMAL,))["stock_qty"]
+    rr = post(ct2, "/maintenance/tickets/%d/return-parts" % t14, {"spare_id": NORMAL, "qty": 1, "reason": "x"})
+    ck("a technician not on the ticket cannot return its parts (403, stock unchanged)",
+       rr.status_code == 403 and one("SELECT stock_qty FROM mnt_spare_parts WHERE id=?", (NORMAL,))["stock_qty"] == stock0)
+    ck("... and gets no return form on the ticket", "return-parts" not in render_as(TECH2, t14))
+    ck("the ticket's technician gets the form", "return-parts" in render_as(TECH, t14))
+    post(ct, "/maintenance/tickets/%d/return-parts" % t14, {"spare_id": NORMAL, "qty": 1, "reason": "spare left"})
+    ck("the ticket's technician returns", one("SELECT stock_qty FROM mnt_spare_parts WHERE id=?", (NORMAL,))
+       ["stock_qty"] == stock0 + 1)
+    post(cs, "/maintenance/tickets/%d/return-parts" % t14, {"spare_id": NORMAL, "qty": 1, "reason": "store"})
+    ck("the store still returns on any ticket", one("SELECT stock_qty FROM mnt_spare_parts WHERE id=?", (NORMAL,))
+       ["stock_qty"] == stock0 + 2)
+
+    # requests list: may-cancel without per-row queries, same answer as may_cancel()
+    t15 = ticket(M1, "D-001", REQ, TECH)
+    r15, _ = svc.create_request(t15, [{"spare_id": NORMAL, "qty": 1}], "x", "normal", TECH)
+    cancel_url = "/maintenance/requests/%d/cancel" % r15
+    ck("list: own technician sees Cancel", cancel_url in ct.get("/maintenance/requests").get_data(as_text=True))
+    ck("list: another technician does not", cancel_url not in ct2.get("/maintenance/requests").get_data(as_text=True))
+    ck("list: manager does", cancel_url in cm.get("/maintenance/requests").get_data(as_text=True))
+    c = get_db()
+    try:
+        ck("viewer_names: username + unique full name", pf.viewer_names(c, TECH) == {"d_tech", "Tarek Tech"})
+        mkuser("d_twin", "maintenance_technician", "Tarek Tech")
+        ck("viewer_names: a shared full name is not his (as _usernames_for)",
+           pf.viewer_names(c, TECH) == {"d_tech"} and "d_tech" not in svc._usernames_for(c, ["Tarek Tech"]))
+    finally:
+        c.close()
+    x("UPDATE users SET is_active=0 WHERE username='d_twin'")
+
+    # no burst on the first tick: old stalls are backlog, not reminders
+    t16 = ticket(M1, "D-001", REQ, TECH)
+    r16, _ = svc.create_request(t16, [{"spare_id": NORMAL, "qty": 1}], "x", "normal", TECH)
+    x("UPDATE mnt_approvals SET created_at=? WHERE request_id=?", (ago(days=30), r16))
+    c = get_db()
+    try:
+        pf.stall_sweep(c)
+    finally:
+        c.close()
+    ck("a 30-day-old stalled rung sends no reminder",
+       not q("SELECT 1 FROM mnt_notifications WHERE entity_type='stall_approval' AND entity_id=?", (rungs(r16)[0]["id"],)))
+
+    # PR links only for people who may open them
+    PROC = mkuser("d_proc", "maintenance_technician", "Pia Proc", extra='["proc_view"]')
+    real_prs = pf.linked_prs
+    try:
+        pf.linked_prs = lambda c, ids: [{"id": 4242, "pr_no": "PR-T-4242", "status": "submitted", "po_no": None,
+                                         "spare_id": s} for s in ids]
+        with app.test_request_context("/"):
+            from flask import url_for
+            pr_url = url_for("approvals.detail", pr_id=4242)
+        hn, hp = render_as(TECH2, t3b), render_as(PROC, t3b)
+        ck("no proc_view: PR shown as text, no link", "PR-T-4242" in hn and pr_url not in hn)
+        ck("proc_view: PR is a link", 'href="%s"' % pr_url in hp)
+        listing = ct2.get("/maintenance/requests?s=stock").get_data(as_text=True)
+        ck("requests list: PR text without a link for a technician", "PR-T-4242" in listing and pr_url not in listing)
+    finally:
+        pf.linked_prs = real_prs
+
+    # system lines on the ticket timeline reach ar / tr readers
+    from app.ut.core import _hash
+    req4 = one("SELECT request_no FROM mnt_requests WHERE id=?", (r4,))["request_no"]
+    ar = one("SELECT text FROM ut_cache WHERE src_hash=? AND lang='ar'", (_hash("%s cancelled" % req4),))
+    tr = one("SELECT text FROM ut_cache WHERE src_hash=? AND lang='tr'", (_hash("%s cancelled" % req4),))
+    ck("'SPR-x cancelled' has its Arabic and Turkish in the |ut cache",
+       ar and req4 in ar["text"] and re.search(r"[؀-ۿ]", ar["text"]) and tr and "iptal" in tr["text"])
+    c = get_db()
+    try:
+        txt = svc._system_text(c, "Purchase request still open: %s. Cancel it in Procurement if the part "
+                                  "is no longer needed.", "PR-T-1")
+        c.commit()
+    finally:
+        c.close()
+    ar = one("SELECT text FROM ut_cache WHERE src_hash=? AND lang='ar'", (_hash(txt),))
+    ck("open-PR note: English stored, Arabic cached", txt.startswith("Purchase request still open: PR-T-1")
+       and ar and "PR-T-1" in ar["text"])
+    with app.test_request_context("/"):
+        from app.ut.core import ut_filter
+        g.user = dict(one("SELECT * FROM users WHERE id=?", (TECH["id"],)), lang_pref="ar")
+        shown = str(ut_filter(txt))
+    ck("|ut shows the Arabic to an Arabic reader without a model call", "PR-T-1" in shown and re.search(r"[؀-ۿ]", shown))
 
 I18N = ROOT / "app" / "static" / "i18n"
 raw = {lg: (I18N / f"{lg}.json").read_bytes() for lg in ("en", "ar", "tr")}

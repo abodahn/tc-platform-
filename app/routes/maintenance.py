@@ -613,8 +613,17 @@ def request_resubmit(rid):
 @bp.route("/tickets/<int:tid>/return-parts", methods=["POST"])
 @login_required
 def ticket_return_parts(tid):
-    # the technician holding the leftover brings it back too (the store gets a bell to check)
+    # the technician holding the leftover brings it back too (the store gets a bell to check),
+    # but only a technician of THIS ticket: any other one could raise stock with nothing on the shelf
     _require_any("maint_store", "maint_technician")
+    if not _can("maint_store"):
+        conn = _db()
+        try:
+            mine = _ticket_tech(conn, tid)
+        finally:
+            conn.close()
+        if not mine:
+            abort(403)
     ok, msg = svc.return_parts(tid, request.form.get("spare_id"), request.form.get("qty"),
                                request.form.get("reason"), _u(), request.remote_addr)
     flash("m_parts_returned" if ok else msg, "success" if ok else "error")
@@ -1290,7 +1299,12 @@ def requests():
         assigned = {t["id"]: t["assigned_to"] for t in conn.execute(
             "SELECT id, assigned_to FROM mnt_tickets WHERE id IN (%s)" % ",".join("?" * len(tids)),
             tuple(tids)).fetchall()} if tids else {}
-        cancel_ok = {r["id"]: r["status"] in svc.OPEN_REQUEST_STATUSES and _can_cancel(conn, r) for r in rows}
+        # who may cancel, worked out in Python: one identity lookup, not 1-5 queries per row
+        mgr = _req_manager()
+        mine = pflow.viewer_names(conn, _u()) if not mgr and _can("maint_technician") else set()
+        cancel_ok = {r["id"]: r["status"] in svc.OPEN_REQUEST_STATUSES and (
+            mgr or bool({(r["technician"] or "").strip(), (assigned.get(r["ticket_id"]) or "").strip()} & mine))
+            for r in rows}
         for r in rows:
             its = items[r["id"]]
             if r["status"] == "out_of_stock":
@@ -1319,6 +1333,14 @@ def _req_manager():
 def _can_cancel(conn, req):
     """Manager, or the technician who raised the request / works its ticket."""
     return _req_manager() or (_can("maint_technician") and pflow.may_cancel(conn, req, _u(), False))
+
+
+def _ticket_tech(conn, tid):
+    """The viewer is the ticket's assigned technician or raised one of its spare requests."""
+    t = conn.execute("SELECT assigned_to FROM mnt_tickets WHERE id=?", (tid,)).fetchone()
+    names = [t["assigned_to"] if t else None] + [r["technician"] for r in conn.execute(
+        "SELECT DISTINCT technician FROM mnt_requests WHERE ticket_id=?", (tid,)).fetchall()]
+    return _u().get("username") in svc._usernames_for(conn, names)
 
 
 def _back_to_requests():
@@ -1376,7 +1398,8 @@ def mnt_ticket_parts(ticket_id):
             r["can_cancel"] = r["status"] in svc.OPEN_REQUEST_STATUSES and _can_cancel(conn, r)
             r["can_sign"] = bool(r["rung"]) and _can("maint_approve") and (
                 admin or svc._rung_signer_ok(conn, _u(), r["rung"]["approver_role"]))
-        data["can_return"] = data["returnable"] and (_can("maint_store") or _can("maint_technician"))
+        data["can_return"] = data["returnable"] and (
+            _can("maint_store") or (_can("maint_technician") and _ticket_tech(conn, ticket_id)))
     finally:
         conn.close()
     return data

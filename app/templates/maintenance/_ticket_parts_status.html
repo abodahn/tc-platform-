@@ -30,8 +30,8 @@
       {% if r.status=='out_of_stock' %}
       <div class="mt2d-acts">
         {% for p in r.prs %}
-        <a class="tag" href="{{ url_for('approvals.detail', pr_id=p.id) }}" style="padding:8px 10px">🛒 {{ p.pr_no }}{% if p.po_no %} · {{ p.po_no }}{% endif %} ·
-          <span{% if proc_i18n_has('proc.status.' ~ p.status) %} data-i18n="proc.status.{{ p.status }}"{% endif %}>{{ p.status|replace('_',' ')|title }}</span></a>
+        {% set pv = mcan('proc_view') %}<{{ 'a' if pv else 'span' }} class="tag"{% if pv %} href="{{ url_for('approvals.detail', pr_id=p.id) }}"{% endif %} style="padding:8px 10px">🛒 {{ p.pr_no }}{% if p.po_no %} · {{ p.po_no }}{% endif %} ·
+          <span{% if proc_i18n_has('proc.status.' ~ p.status) %} data-i18n="proc.status.{{ p.status }}"{% endif %}>{{ p.status|replace('_',' ')|title }}</span></{{ 'a' if pv else 'span' }}>
         {% else %}<span class="muted" data-i18n="mt2d.no_pr_yet">No purchase request yet</span>{% endfor %}
       </div>
       {% endif %}

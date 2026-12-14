@@ -18,6 +18,9 @@ log = logging.getLogger("tc.maintenance")
 SYSTEM = {"username": "system", "role": ""}
 _PR_OPEN = "p.is_active=1 AND p.status NOT IN ('rejected','cancelled','closed','received')"
 STALL_DEFAULT_HOURS = 24
+# The tick never works off an old backlog in one burst (first run after deploy): PM plans
+# overdue longer than this, and items stalled longer than threshold + this, are left alone.
+BACKLOG_DAYS = 3
 
 
 def _utcnow():
@@ -32,6 +35,22 @@ def may_cancel(conn, req, user, manager):
     t = conn.execute("SELECT assigned_to FROM mnt_tickets WHERE id=?", (req["ticket_id"],)).fetchone()
     return (user or {}).get("username") in svc._usernames_for(
         conn, [req["technician"], t["assigned_to"] if t else None])
+
+
+def viewer_names(conn, user):
+    """The names svc._usernames_for() resolves to this user: his username, and his full name
+    when no other active user has it (as username or full name). For list pages: no per-row query."""
+    u = (user or {}).get("username")
+    if not u:
+        return set()
+    names = {u}
+    me = conn.execute("SELECT full_name FROM users WHERE username=?", (u,)).fetchone()
+    fn = ((me["full_name"] if me else None) or "").strip()
+    if fn and not conn.execute("SELECT 1 FROM users WHERE is_active=1 AND username=?", (fn,)).fetchone():
+        same = conn.execute("SELECT username FROM users WHERE is_active=1 AND full_name=?", (fn,)).fetchall()
+        if len(same) == 1 and same[0]["username"] == u:
+            names.add(fn)
+    return names
 
 
 def cancel_request(rid, user, ip=None, manager=False):
@@ -50,7 +69,7 @@ def cancel_request(rid, user, ip=None, manager=False):
         if tid:
             # nothing else open: the technician goes on with the repair (he can still ask for more)
             svc._sync_ticket_from_requests(conn, tid, user, ip, empty="repair",
-                                           comment="%s cancelled" % req["request_no"])
+                                           comment=svc._system_text(conn, "%s cancelled", req["request_no"]))
             svc._note_open_prs(conn, tid)
         if req["status"] == "approved":   # the store must not issue it any more
             svc._notify_people(conn, people.usernames(people.holders(conn, "maint_store")),
@@ -223,15 +242,15 @@ def pm_generate(conn, plan_id, user, ip=None):
 
 
 def pm_generate_due(conn):
-    """Work orders for every active plan due today or earlier that has none open. Idempotent:
+    """Work orders for every active plan due today (or up to BACKLOG_DAYS late) that has none open. Idempotent:
     a second tick finds the open order and adds nothing. Returns how many were made."""
-    today = now_local().date().isoformat()
+    today = now_local().date()
     made = 0
     for p in conn.execute(
             "SELECT id FROM mnt_pm_plans p WHERE active=1 AND next_due IS NOT NULL AND next_due<>'' "
-            "AND next_due<=? AND NOT EXISTS (SELECT 1 FROM mnt_pm_work_orders w WHERE w.plan_id=p.id "
+            "AND next_due<=? AND next_due>=? AND NOT EXISTS (SELECT 1 FROM mnt_pm_work_orders w WHERE w.plan_id=p.id "
             "AND COALESCE(w.status,'') NOT IN ('completed','cancelled','missed')) ORDER BY next_due, id",
-            (today,)).fetchall():
+            (today.isoformat(), (today - timedelta(days=BACKLOG_DAYS)).isoformat())).fetchall():
         wid, err = pm_generate(conn, p["id"], SYSTEM)
         made += 0 if err else 1
     conn.commit()
@@ -255,6 +274,11 @@ def _older(stamp, hours):
     return bool(d) and _utcnow() - d > timedelta(hours=hours)
 
 
+def _stalled(stamp, hours):
+    """Past the threshold but not part of the old backlog (no reminder burst after a deploy)."""
+    return _older(stamp, hours) and not _older(stamp, hours + BACKLOG_DAYS * 24)
+
+
 def _remind_once(conn, kind, entity_id, usernames, title, message, link, args):
     """One reminder per stalled item, ever: the mnt_notifications row is the dedupe key."""
     if conn.execute("SELECT 1 FROM mnt_notifications WHERE entity_type=? AND entity_id=?",
@@ -273,7 +297,7 @@ def stall_sweep(conn):
     for a in approval_queue(conn, None, is_admin=True):
         prev = conn.execute("SELECT MAX(decided_at) d FROM mnt_approvals WHERE request_id=? AND level<?",
                             (a["request_id"], a["level"] or 1)).fetchone()["d"]
-        if _older(prev or a["created_at"], hours):
+        if _stalled(prev or a["created_at"], hours):
             who = (svc._role_usernames(conn, a["approver_role"])
                    or svc._role_usernames(conn, svc._fallback_approver_role(conn)))
             sent += _remind_once(conn, "stall_approval", a["id"], who + managers,
@@ -282,7 +306,7 @@ def stall_sweep(conn):
     store = people.usernames(people.holders(conn, "maint_store"))
     for r in conn.execute("SELECT id, request_no, ticket_id, technician, status, decided_at, created_at "
                           "FROM mnt_requests WHERE status IN ('approved','issued')").fetchall():
-        if not _older(r["decided_at"] or r["created_at"], hours):
+        if not _stalled(r["decided_at"] or r["created_at"], hours):
             continue
         if r["status"] == "approved":
             sent += _remind_once(conn, "stall_issue", r["id"], store, "Spare request still waiting",
