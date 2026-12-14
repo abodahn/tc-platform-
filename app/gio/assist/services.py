@@ -356,15 +356,12 @@ def machines_down(conn):
     return rows
 
 
-def _shift_minutes(wd):
-    """Minutes of the shift elapsed on the production day (whole shift for a past day)."""
-    from app.mes.constants import HOUR_SLOTS
-    start, end = int(HOUR_SLOTS[0][:2]), int(HOUR_SLOTS[-1].split("-")[1][:2])
-    if wd != core.work_date():
-        return (end - start) * 60
-    now = core.local_now()
-    m = (min(max(now.hour, start), end) - start) * 60 + (now.minute if start <= now.hour < end else 0)
-    return max(0, m)
+def _minutes_worked(conn, eid, wd):
+    """The plan scorecard's minutes-worked rule (one rule for both screens): elapsed shift
+    today, attendance hours or the full shift for a closed day."""
+    from app.gio.plan.services import minutes_worked
+    a = _safe(conn, "SELECT worked_hours FROM ppl_attendance WHERE employee_id=? AND work_date=?", (eid, wd))
+    return minutes_worked(wd, a[0]["worked_hours"] if a else None)
 
 
 def find_employee(conn, code):
@@ -393,7 +390,7 @@ def operator_summary(conn, code, wd=None):
     rework = sum(int(_f(s["qty"])) for s in scans if s["result"] == "rework")
     reject = sum(int(_f(s["qty"])) for s in scans if s["result"] == "reject")
     earned = sum(_f(s["qty"]) * _f(s["smv"]) for s in scans if s["result"] != "reject")
-    worked = _shift_minutes(wd)
+    worked = round(_minutes_worked(conn, eid, wd))
     eff = round(earned / worked * 100, 1) if scans and worked >= 15 else None
     ops = sorted({s["name"] for s in scans if s["name"]})
     pr = _safe(conn, "SELECT SUM(earned_minutes) AS e, SUM(minutes_worked) AS w, SUM(pieces) AS p FROM ppl_piece_rate "

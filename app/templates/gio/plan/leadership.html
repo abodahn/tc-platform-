@@ -26,6 +26,13 @@
 </div>
 {% endif %}
 
+{% if d.smv_differs %}
+<div class="gp-note" role="note">
+  <span data-i18n="gio.plan.lead.smv_differs">Efficiency uses the SMV typed on each MES hour, like the MES board. Orders whose planned SMV is different:</span>
+  <b class="gio-num">{{ d.smv_differs }}</b>
+</div>
+{% endif %}
+
 {% if not t.has_data %}
 <div class="panel"><div class="gio-empty">
   <b data-i18n="gio.plan.lead.empty">No production booked in this period</b>
@@ -46,10 +53,10 @@
   <a class="gio-kpi" href="/mes/?date={{ d.d2 }}">
     <div class="v">{{ (t.oee ~ '%') if t.oee is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.oee">OEE</div></a>
   <a class="gio-kpi" href="/people/attendance">
-    <div class="v">{{ t.mpw if t.mpw is not none else '—' }}</div><div class="l" data-i18n="gio.plan.k.mpw">Earned min per worker</div>
+    <div class="v">{{ t.mpw if t.mpw is not none else '—' }}</div><div class="l" data-i18n="gio.plan.k.mpw">Earned min per worker-day</div>
     <div class="d">{{ t.workers }} <span data-i18n="gio.plan.k.worker_days">worker-days</span></div></a>
   <a class="gio-kpi" href="/mes/board?date={{ d.d2 }}">
-    <div class="v">{{ t.ppo if t.ppo is not none else '—' }}</div><div class="l" data-i18n="gio.plan.k.ppo">Pieces per operator</div></a>
+    <div class="v">{{ t.ppo if t.ppo is not none else '—' }}</div><div class="l" data-i18n="gio.plan.k.ppo">Pieces per operator-day</div></a>
   <a class="gio-kpi" href="/quality/">
     <div class="v">{{ (t.rft ~ '%') if t.rft is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.rft">Right first time</div>
     {% if t.rft_source == 'mes' %}<div class="d" data-i18n="gio.plan.k.rft_mes">from MES rejects</div>{% endif %}</a>
@@ -105,7 +112,7 @@
     <thead><tr><th data-i18n="gio.line">Line</th><th data-i18n="gio.setup.factory">Factory</th>
       <th class="gio-num" data-i18n="gio.plan.k.pieces">Pieces</th><th class="gio-num" data-i18n="gio.plan.k.earned">earned min</th>
       <th class="gio-num" data-i18n="gio.kpi.efficiency">Efficiency</th><th class="gio-num" data-i18n="gio.kpi.oee">OEE</th>
-      <th class="gio-num" data-i18n="gio.plan.k.good">Good %</th><th class="gio-num" data-i18n="gio.plan.k.mpw">Earned min per worker</th>
+      <th class="gio-num" data-i18n="gio.plan.k.good">Good %</th><th class="gio-num" data-i18n="gio.plan.k.mpw">Earned min per worker-day</th>
       <th class="gio-num" data-i18n="gio.plan.k.downtime">Downtime (min)</th>
       {% if show_cost %}<th class="gio-num" data-i18n="gio.plan.k.wasted_cost">Wasted-time cost (EGP)</th><th class="gio-num" data-i18n="gio.plan.k.cpm">Cost per earned minute (EGP)</th>{% endif %}
     </tr></thead>
@@ -133,7 +140,7 @@
   <div class="tbl-scroll"><table class="tbl">
     <thead><tr><th data-i18n="gio.setup.factory">Factory</th><th class="gio-num" data-i18n="gio.plan.k.pieces">Pieces</th>
       <th class="gio-num" data-i18n="gio.kpi.efficiency">Efficiency</th><th class="gio-num" data-i18n="gio.kpi.oee">OEE</th>
-      <th class="gio-num" data-i18n="gio.plan.k.ppo">Pieces per operator</th><th class="gio-num" data-i18n="gio.plan.k.downtime">Downtime (min)</th>
+      <th class="gio-num" data-i18n="gio.plan.k.ppo">Pieces per operator-day</th><th class="gio-num" data-i18n="gio.plan.k.downtime">Downtime (min)</th>
       {% if show_cost %}<th class="gio-num" data-i18n="gio.plan.k.cpm">Cost per earned minute (EGP)</th>{% endif %}</tr></thead>
     <tbody>{% for f in d.factories %}<tr>
       <td><b>{{ f.factory or '—' }}</b></td><td class="gio-num">{{ '{:,}'.format(f.pieces) }}</td>

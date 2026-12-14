@@ -3,12 +3,12 @@ Garments IO plan lane — all logic. Routes validate input, these functions comp
 
 Sources (read through their owning modules, never copied):
   output / earned minutes   mes_hourly rows, rolled up by planning.services.measured with the
-                            canonical SMV from app.services.smv (the hour's typed SMV only when
-                            no order SMV is set anywhere)
+                            SMV stored on each hour (the record MES, hub, floor and assist use);
+                            orders whose planned SMV differs are only counted (smv_differs)
   OEE                       mes.services.oee_parts (same clamp rules as the MES dashboard)
   downtime                  mes_downtime (reason-coded)
   RFT / DHU                 qc_inspections + qc_defects via quality.services.metrics
-  attendance / workers      ppl_attendance x gio_operators (line roster)
+  attendance / workers      core.present_today over the line roster (unmarked = present)
   on-time delivery          ord_orders.ship_date vs first shp_shipments.dispatched_at
   schedule + re-plan        planning.services (what_if, board, create/delete_allocation)
   incentive                 people.services.compute_incentive / incentive_summary
@@ -22,9 +22,11 @@ import time
 from datetime import date, timedelta
 
 from app.gio import core
+from app.gio.constants import OUTPUT_RESULTS, PROCESSED_RESULTS
 
 PERIODS = ("today", "7", "30", "90", "custom")
 SHIFT_MIN = 480                     # one MES shift: 8 hourly slots x 60 min
+MIN_WORKED = 15                     # fewer minutes worked than this -> no efficiency yet (assist too)
 MAX_SPAN_DAYS = 366
 DETECT_EVERY = 600                  # s between disruption scans from the hub sweep
 BEHIND_PCT = 10.0                   # actual cumulative this far under plan -> proposal
@@ -236,16 +238,18 @@ def compute(conn, d1, d2, line_id=None):
                          "FROM mes_hourly WHERE work_date>=? AND work_date<=?", (s1, s2))
     down = _rows(conn, "SELECT line_id, work_date, reason, SUM(minutes) AS m FROM mes_downtime "
                        "WHERE work_date>=? AND work_date<=? GROUP BY line_id, work_date, reason", (s1, s2))
-    att = _rows(conn, "SELECT o.line_id, a.work_date, COUNT(*) AS c FROM ppl_attendance a "
-                      "JOIN gio_operators o ON o.employee_id=a.employee_id WHERE o.active=1 "
-                      "AND a.work_date>=? AND a.work_date<=? AND a.status IN ('present','late') "
-                      "GROUP BY o.line_id, a.work_date", (s1, s2))
+    roster = {}
+    for r in _rows(conn, "SELECT o.line_id, o.employee_id FROM gio_operators o JOIN prob_employees e "
+                         "ON e.id=o.employee_id WHERE o.active=1"):
+        roster.setdefault(r["line_id"], []).append(r["employee_id"])
     if line_id:
         hourly = [r for r in hourly if r["line_id"] == line_id]
         down = [r for r in down if r["line_id"] == line_id]
-        att = [r for r in att if r["line_id"] == line_id]
+    # the hour's SMV is the record; only count the orders whose planned SMV says otherwise
     srcs = sources_for_orders(conn, list({r["order_id"] for r in hourly if r["order_id"]}))
     canon = {oid: resolve(v)["smv"] for oid, v in srcs.items()}
+    smv_differs = len({r["order_id"] for r in hourly if canon.get(r["order_id"]) and r["smv"]
+                       and abs(float(canon[r["order_id"]]) - float(r["smv"])) > 0.001})
 
     cells = {}
 
@@ -253,14 +257,18 @@ def compute(conn, d1, d2, line_id=None):
         return cells.setdefault((lid, str(day)[:10]), {"line_id": lid, "day": str(day)[:10], "rows": [],
                                                       "down_by": {}, "att": 0})
     for r in hourly:
-        r["smv"] = canon.get(r["order_id"]) or r["smv"]
         cell(r["line_id"], r["work_date"])["rows"].append(r)
     for r in down:
         c = cell(r["line_id"], r["work_date"])
         c["down_by"][r["reason"] or "other"] = c["down_by"].get(r["reason"] or "other", 0.0) + float(r["m"] or 0)
-    for r in att:
-        if (r["line_id"], str(r["work_date"])[:10]) in cells:
-            cells[(r["line_id"], str(r["work_date"])[:10])]["att"] = int(r["c"] or 0)
+    # present heads per line-day: the floor's rule (core.present_today), one call per day
+    used = {k[0] for k in cells}
+    everyone = [e for lid, ids in roster.items() if lid in used for e in ids]
+    for day in sorted({k[1] for k in cells}):
+        present = core.present_today(conn, everyone, day) if everyone else set()
+        for (lid, dd), c in cells.items():
+            if dd == day:
+                c["att"] = sum(1 for e in roster.get(lid, []) if e in present)
 
     reasons = {}
     for c in cells.values():
@@ -334,7 +342,7 @@ def compute(conn, d1, d2, line_id=None):
     return {"d1": s1, "d2": s2, "period_days": n, "line_id": line_id, "total": total, "lines": per_line,
             "factories": factories, "series": series, "reasons": rs, "cost_by_reason": cost_by_reason,
             "otd": otd, "qc_units": qm["units"] if qm else 0, "labour_set": lab > 0,
-            "cost_set": (lab + ovh) > 0}
+            "cost_set": (lab + ovh) > 0, "smv_differs": smv_differs}
 
 
 # ============================================================ snapshots
@@ -652,6 +660,21 @@ def _absent_base(roster, planned_ops):
     return min(planned, roster) if planned and roster else (planned or roster)
 
 
+def _norm(s):
+    return " ".join(str(s or "").split()).lower()
+
+
+def _line_lookup(conn):
+    """normalised line text -> production_lines.id, honouring the floor lane's aliases
+    (the same map the floor overview uses for down machines)."""
+    try:
+        from app.gio.floor.services import line_map
+        return line_map(conn)
+    except Exception:
+        conn.rollback()
+        return {_norm(ln["name"]): ln["id"] for ln in core.lines(conn, active_only=False)}
+
+
 def _close_stale(conn, who):
     """Open proposals whose allocation was cancelled (re-planned here or in planning) are
     closed with who/when, so they neither linger in My work nor block a fresh proposal."""
@@ -674,8 +697,7 @@ def detect(conn, user="system"):
     allocs = _alloc_active(conn, t)
     if not allocs:
         return []
-    prod_lines = {ln["id"]: ln for ln in core.lines(conn, active_only=False)}
-    by_name = {(ln["name"] or "").strip().lower(): ln["id"] for ln in prod_lines.values()}
+    by_name = _line_lookup(conn)
     oids = list({a["order_id"] for a in allocs})
     mes = _rows(conn, "SELECT work_date, actual_qty, reject_qty, operators, smv, order_id, line_id "
                       "FROM mes_hourly WHERE order_id IN (%s) AND work_date>=?" % ",".join("?" * len(oids)),
@@ -692,7 +714,7 @@ def detect(conn, user="system"):
     now = core.now_utc()
     down_by_line = {}
     for m in dm:
-        lid = by_name.get((m.get("line_name") or m.get("line_no") or "").strip().lower())
+        lid = by_name.get(_norm(m.get("line_name"))) or by_name.get(_norm(m.get("line_no")))
         st = since.get(m.get("ticket_id"))
         if not lid or not st:
             continue
@@ -915,6 +937,45 @@ def balanced_score(parts, w):
     return round(num / den) if den else None
 
 
+def minutes_worked(wd, worked_hours=None):
+    """The one minutes-worked rule for an operator-day (scorecard and assistant): today = shift
+    minutes elapsed so far (capped by attendance hours when set); a closed day = attendance
+    worked hours, else the full shift."""
+    from app.mes.constants import HOUR_SLOTS
+    wh = float(worked_hours or 0) * 60.0
+    if str(wd)[:10] == core.work_date():
+        start, end = int(HOUR_SLOTS[0][:2]), int(HOUR_SLOTS[-1].split("-")[1][:2])
+        now = core.local_now()
+        el = max(0, (min(max(now.hour, start), end) - start) * 60 + (now.minute if start <= now.hour < end else 0))
+        return float(min(el, wh) if wh > 0 else el)
+    return wh if wh > 0 else float(SHIFT_MIN)
+
+
+def _board_quality(conn, s1, s2):
+    """{employee_id: [checked, defects, score x checked, scored checked]} summed over the quality
+    lane's board() for each day in the window that has QC pieces. One day = board() exactly."""
+    try:
+        from app.gio.quality.services import board
+    except ImportError:
+        return {}
+    out = {}
+    for r in _rows(conn, "SELECT DISTINCT work_date AS d FROM gio_qc_pieces WHERE work_date>=? AND work_date<=? "
+                         "AND COALESCE(voided,0)=0", (s1, s2)):
+        try:
+            ops = board(conn, str(r["d"])[:10])["operators"]
+        except Exception:
+            conn.rollback()
+            continue
+        for o in ops:
+            a = out.setdefault(o["employee_id"], [0, 0, 0.0, 0])
+            a[0] += o["checked"] or 0
+            a[1] += o["defects"] or 0
+            if o["score"] is not None and o["checked"]:
+                a[2] += o["score"] * o["checked"]
+                a[3] += o["checked"]
+    return out
+
+
 def scorecard(conn, d1, d2, line_id=None):
     from app.people.services import compute_incentive, incentive_summary
     s1, s2 = str(d1), str(d2)
@@ -928,45 +989,51 @@ def scorecard(conn, d1, d2, line_id=None):
                         "SUM(s.qty * COALESCE(p.smv,0)) AS em FROM gio_scans s LEFT JOIN pln_ops p ON p.id=s.op_id "
                         "WHERE COALESCE(s.voided,0)=0 AND s.work_date>=? AND s.work_date<=? "
                         "GROUP BY s.employee_id, s.work_date, s.result", (s1, s2))
-    pr = _rows(conn, "SELECT employee_id, work_date, SUM(pieces) AS pcs, SUM(earned_minutes) AS em, "
-                     "SUM(minutes_worked) AS mw FROM ppl_piece_rate WHERE work_date>=? AND work_date<=? "
-                     "GROUP BY employee_id, work_date", (s1, s2))
+    # piece-rate rows the capture lane posted ARE those scans (posted or not yet, the scan counts);
+    # only rows entered outside Garments IO are added on top
+    pr_sql = ("SELECT employee_id, work_date, SUM(pieces) AS pcs, SUM(earned_minutes) AS em, "
+              "SUM(minutes_worked) AS mw FROM ppl_piece_rate r WHERE work_date>=? AND work_date<=? %s "
+              "GROUP BY employee_id, work_date")
+    try:
+        pr = [dict(x) for x in conn.execute(pr_sql % "AND NOT EXISTS (SELECT 1 FROM gio_capture_pr_links k "
+                                                     "WHERE k.pr_id = r.id)", (s1, s2)).fetchall()]
+    except Exception:          # no capture lane: nothing was posted from scans
+        conn.rollback()
+        pr = _rows(conn, pr_sql % "", (s1, s2))
     att = _rows(conn, "SELECT employee_id, work_date, status, worked_hours FROM ppl_attendance "
                       "WHERE work_date>=? AND work_date<=?", (s1, s2))
     skills = {r["employee_id"]: int(r["c"] or 0) for r in _rows(
         conn, "SELECT employee_id, COUNT(*) AS c FROM ppl_skills WHERE COALESCE(level,0)>=2 GROUP BY employee_id")}
-    # Inline QC checks from the quality lane (when installed): pieces checked per operator and
-    # defects held against them. Preferred over scan rework/reject results.
-    qc_checked = {r["employee_id"]: float(r["c"] or 0) for r in _rows(
-        conn, "SELECT employee_id, COUNT(*) AS c FROM gio_qc_pieces WHERE COALESCE(voided,0)=0 AND stage='inline' "
-              "AND employee_id IS NOT NULL AND work_date>=? AND work_date<=? GROUP BY employee_id", (s1, s2))}
-    qc_defects = {r["employee_id"]: float(r["c"] or 0) for r in _rows(
-        conn, "SELECT p.employee_id, COUNT(*) AS c FROM gio_qc_piece_defects d JOIN gio_qc_pieces p ON p.id=d.piece_id "
-              "WHERE COALESCE(p.voided,0)=0 AND p.stage='inline' AND p.employee_id IS NOT NULL "
-              "AND p.work_date>=? AND p.work_date<=? GROUP BY p.employee_id", (s1, s2))}
+    # QC checks from the quality lane: its board() is the operator DHU/score of record.
+    # Preferred over scan rework/reject results.
+    bq = _board_quality(conn, s1, s2)
     recorded = {r["employee_id"]: r for r in incentive_summary(s1, s2)["rows"]}
     w = weights(conn)
     alert = core.setting(conn, "operator_dhu_alert") or 10.0
 
     day = {}            # (emp, day) -> {em, pcs, mw, src}
-    qual = {}           # emp -> [total, defective]
+    qual = {}           # emp -> [processed, defective]
     for r in scans:
         e = r["employee_id"]
         if e not in ids:
             continue
         q = float(r["q"] or 0)
         qa = qual.setdefault(e, [0.0, 0.0])
-        qa[0] += q
+        if r["result"] in PROCESSED_RESULTS:     # a rework is the same piece again, not another one
+            qa[0] += q
         if r["result"] in ("rework", "reject"):
             qa[1] += q
-        if r["result"] != "reject":
-            d = day.setdefault((e, str(r["work_date"])[:10]), {"em": 0.0, "pcs": 0.0, "mw": 0.0, "src": "scan"})
+        d = day.setdefault((e, str(r["work_date"])[:10]), {"em": 0.0, "pcs": 0.0, "mw": 0.0, "src": "scan"})
+        if r["result"] in OUTPUT_RESULTS:
             d["em"] += float(r["em"] or 0)
             d["pcs"] += q
     for r in pr:
         if r["employee_id"] in ids:
-            day[(r["employee_id"], str(r["work_date"])[:10])] = {
-                "em": float(r["em"] or 0), "pcs": float(r["pcs"] or 0), "mw": float(r["mw"] or 0), "src": "piece_rate"}
+            d = day.setdefault((r["employee_id"], str(r["work_date"])[:10]),
+                               {"em": 0.0, "pcs": 0.0, "mw": 0.0, "src": "piece_rate"})
+            d["em"] += float(r["em"] or 0)
+            d["pcs"] += float(r["pcs"] or 0)
+            d["mw"] += float(r["mw"] or 0)
     attd = {}
     for r in att:
         if r["employee_id"] not in ids:
@@ -980,10 +1047,8 @@ def scorecard(conn, d1, d2, line_id=None):
             a["absent"] += 1
     tot = {}            # emp -> [earned, worked, pieces, days]
     for (e, dd), d in day.items():
-        if d["src"] == "scan":
-            ar = attd.get((e, dd))
-            wh = float((ar or {}).get("worked_hours") or 0)
-            d["mw"] = wh * 60.0 if wh > 0 else float(SHIFT_MIN)
+        if d["src"] == "scan":      # one rule with the assistant (minutes_worked)
+            d["mw"] = minutes_worked(dd, (attd.get((e, dd)) or {}).get("worked_hours"))
         t = tot.setdefault(e, [0.0, 0.0, 0.0, 0])
         t[0] += d["em"]
         t[1] += d["mw"]
@@ -994,19 +1059,22 @@ def scorecard(conn, d1, d2, line_id=None):
     for o in ops:
         e = o["employee_id"]
         em, mw, pcs, days = tot.get(e, [0.0, 0.0, 0.0, 0])
-        eff = round(em / mw * 100, 1) if mw > 0 else None
-        if qc_checked.get(e):
-            dhu, dhu_src = round(qc_defects.get(e, 0.0) / qc_checked[e] * 100, 1), "qc"
+        eff = round(em / mw * 100, 1) if mw >= MIN_WORKED else None
+        b = bq.get(e)
+        if b and b[0]:
+            dhu, dhu_src = round(b[1] / b[0] * 100, 2), "qc"
+            qscore = b[2] / b[3] if b[3] else None
         else:
             q = qual.get(e)
             dhu, dhu_src = (round(q[1] / q[0] * 100, 1), "scan") if q and q[0] > 0 else (None, None)
+            qscore = None if dhu is None else max(0.0, 100.0 - 5.0 * dhu)    # board()'s score formula
         a = attd.get(("sum", e))
         att_pct = round(a["present"] / (a["present"] + a["absent"]) * 100, 1) if a and (a["present"] + a["absent"]) else None
         sk = skills.get(e, 0)
         parts = {"eff": None if eff is None else min(eff, 100.0),
-                 "quality": None if dhu is None else max(0.0, 100.0 * (1 - dhu / (2.0 * alert))),
+                 "quality": qscore,
                  "att": att_pct, "skill": min(sk, 5) / 5.0 * 100.0}
-        inc = compute_incentive(em, 1, mw) if mw > 0 else None
+        inc = compute_incentive(em, 1, mw) if mw >= MIN_WORKED else None
         rec = recorded.get(e)
         out.append({**o, "earned_min": round(em, 1), "minutes_worked": round(mw), "pieces": int(pcs), "days": days,
                     "efficiency": eff, "dhu": dhu, "dhu_source": dhu_src, "attendance": att_pct, "skills": sk,
