@@ -57,6 +57,8 @@ I18N = {
     "gio.plan.k.pieces": ("Pieces", "قطع", "Adet"),
     "gio.plan.k.earned": ("earned min", "دقايق مكتسبة", "kazanılan dk"),
     "gio.plan.k.target": ("target", "المستهدف", "hedef"),
+    "gio.plan.k.earned_avail": ("earned / available min", "دقايق مكتسبة / متاحة", "kazanılan / mevcut dk"),
+    "gio.plan.sc.dhu_qc": ("from QC checks", "من فحص الجودة", "KK kontrollerinden"),
     "gio.plan.k.mpw": ("Earned min per worker", "دقايق مكتسبة لكل عامل", "İşçi başına kazanılan dk"),
     "gio.plan.k.worker_days": ("worker-days", "يوم-عامل", "işçi-gün"),
     "gio.plan.k.ppo": ("Pieces per operator", "قطع لكل عامل", "Operatör başına adet"),

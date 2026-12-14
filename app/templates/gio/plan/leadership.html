@@ -41,6 +41,7 @@
   {% set e = t.efficiency %}
   <a class="gio-kpi {{ '' if e is none else ('ok' if e >= target else ('warn' if e >= target - 15 else 'crit')) }}" href="/mes/?date={{ d.d2 }}">
     <div class="v">{{ (e ~ '%') if e is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.efficiency">Efficiency</div>
+    <div class="d"><span class="gio-num">{{ '{:,.0f}'.format(t.earned_min or 0) }} / {{ '{:,.0f}'.format(t.avail_min or 0) }}</span> <span data-i18n="gio.plan.k.earned_avail">earned / available min</span></div>
     <div class="d"><span data-i18n="gio.plan.k.target">target</span> {{ target }}%</div></a>
   <a class="gio-kpi" href="/mes/?date={{ d.d2 }}">
     <div class="v">{{ (t.oee ~ '%') if t.oee is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.oee">OEE</div></a>

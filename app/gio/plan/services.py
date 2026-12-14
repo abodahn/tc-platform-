@@ -909,6 +909,15 @@ def scorecard(conn, d1, d2, line_id=None):
                       "WHERE work_date>=? AND work_date<=?", (s1, s2))
     skills = {r["employee_id"]: int(r["c"] or 0) for r in _rows(
         conn, "SELECT employee_id, COUNT(*) AS c FROM ppl_skills WHERE COALESCE(level,0)>=2 GROUP BY employee_id")}
+    # Inline QC checks from the quality lane (when installed): pieces checked per operator and
+    # defects held against them. Preferred over scan rework/reject results.
+    qc_checked = {r["employee_id"]: float(r["c"] or 0) for r in _rows(
+        conn, "SELECT employee_id, COUNT(*) AS c FROM gio_qc_pieces WHERE COALESCE(voided,0)=0 AND stage='inline' "
+              "AND employee_id IS NOT NULL AND work_date>=? AND work_date<=? GROUP BY employee_id", (s1, s2))}
+    qc_defects = {r["employee_id"]: float(r["c"] or 0) for r in _rows(
+        conn, "SELECT p.employee_id, COUNT(*) AS c FROM gio_qc_piece_defects d JOIN gio_qc_pieces p ON p.id=d.piece_id "
+              "WHERE COALESCE(p.voided,0)=0 AND p.stage='inline' AND p.employee_id IS NOT NULL "
+              "AND p.work_date>=? AND p.work_date<=? GROUP BY p.employee_id", (s1, s2))}
     recorded = {r["employee_id"]: r for r in incentive_summary(s1, s2)["rows"]}
     w = weights(conn)
     alert = core.setting(conn, "operator_dhu_alert") or 10.0
@@ -960,8 +969,11 @@ def scorecard(conn, d1, d2, line_id=None):
         e = o["employee_id"]
         em, mw, pcs, days = tot.get(e, [0.0, 0.0, 0.0, 0])
         eff = round(em / mw * 100, 1) if mw > 0 else None
-        q = qual.get(e)
-        dhu = round(q[1] / q[0] * 100, 1) if q and q[0] > 0 else None
+        if qc_checked.get(e):
+            dhu, dhu_src = round(qc_defects.get(e, 0.0) / qc_checked[e] * 100, 1), "qc"
+        else:
+            q = qual.get(e)
+            dhu, dhu_src = (round(q[1] / q[0] * 100, 1), "scan") if q and q[0] > 0 else (None, None)
         a = attd.get(("sum", e))
         att_pct = round(a["present"] / (a["present"] + a["absent"]) * 100, 1) if a and (a["present"] + a["absent"]) else None
         sk = skills.get(e, 0)
@@ -971,7 +983,7 @@ def scorecard(conn, d1, d2, line_id=None):
         inc = compute_incentive(em, 1, mw) if mw > 0 else None
         rec = recorded.get(e)
         out.append({**o, "earned_min": round(em, 1), "minutes_worked": round(mw), "pieces": int(pcs), "days": days,
-                    "efficiency": eff, "dhu": dhu, "attendance": att_pct, "skills": sk,
+                    "efficiency": eff, "dhu": dhu, "dhu_source": dhu_src, "attendance": att_pct, "skills": sk,
                     "parts": {k: (None if v is None else round(v)) for k, v in parts.items()},
                     "score": balanced_score(parts, w), "incentive": inc["incentive"] if inc else None,
                     "incentive_recorded": rec["incentive"] if rec else None})

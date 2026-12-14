@@ -277,6 +277,28 @@ def main():
         check("scores within 0..100", scored and all(0 <= r["score"] <= 100 for r in scored))
         check("scan operators earn minutes", any(r["earned_min"] > 0 for r in sc["rows"]))
         check("incentive preview computed", any(r["incentive"] is not None for r in sc["rows"] if r["earned_min"] > 0))
+        e0 = next(r for r in sc["rows"] if r["employee_id"] == op["employee_id"])
+        check("scan DHU used without QC checks", e0["dhu_source"] == "scan" and e0["dhu"] == 0.0, e0["dhu"])
+        # quality lane tables (minimal shape) -> inline QC checks win over scan results
+        conn.executescript("CREATE TABLE IF NOT EXISTS gio_qc_pieces (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, "
+                           "work_date TEXT, hour_slot TEXT, line_id INTEGER, stage TEXT, employee_id INTEGER, "
+                           "result TEXT, voided INTEGER DEFAULT 0);"
+                           "CREATE TABLE IF NOT EXISTS gio_qc_piece_defects (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                           "piece_id INTEGER, code TEXT, employee_id INTEGER);")
+        pids = []
+        for i in range(10):
+            cur = conn.execute("INSERT INTO gio_qc_pieces (ts, work_date, hour_slot, line_id, stage, employee_id, result, "
+                               "voided) VALUES (?,?,?,?,?,?,?,?)", (core.now_utc(), str(t), "08:00-09:00", op["line_id"],
+                                                                    "inline", op["employee_id"],
+                                                                    "defect" if i < 2 else "pass", 1 if i == 9 else 0))
+            pids.append(cur.lastrowid)
+        for pid_ in pids[:2]:
+            conn.execute("INSERT INTO gio_qc_piece_defects (piece_id, code, employee_id) VALUES (?,?,?)",
+                         (pid_, "SKIP", op["employee_id"]))
+        conn.commit()
+        e1 = next(r for r in svc.scorecard(conn, t, t)["rows"] if r["employee_id"] == op["employee_id"])
+        check("QC-check DHU preferred (2 defects / 9 live pieces)", e1["dhu_source"] == "qc"
+              and e1["dhu"] == round(2 / 9 * 100, 1), (e1["dhu_source"], e1["dhu"]))
         check("weights refuse junk", svc.save_weights(conn, {"eff": "x", "quality": 1, "att": 1, "skill": 1}, "t")[0] is False)
         check("weights refuse all zero", svc.save_weights(conn, {"eff": 0, "quality": 0, "att": 0, "skill": 0}, "t")[1]
               == "gio.plan.err.weights")

@@ -50,7 +50,7 @@
       <td class="gio-num">{% if r.score is not none %}<span class="gio-chip {{ 'ok' if r.score >= 75 else ('warn' if r.score >= 50 else 'crit') }} gp-score">{{ r.score }}</span>{% else %}—{% endif %}</td>
       <td class="gio-num">{{ '{:,.0f}'.format(r.earned_min) }}<div class="muted">{{ r.days }} <span data-i18n="gio.plan.days">days</span></div></td>
       <td class="gio-num">{{ (r.efficiency ~ '%') if r.efficiency is not none else '—' }}</td>
-      <td class="gio-num">{{ r.dhu if r.dhu is not none else '—' }}</td>
+      <td class="gio-num">{{ r.dhu if r.dhu is not none else '—' }}{% if r.dhu_source == 'qc' %}<div class="muted" data-i18n="gio.plan.sc.dhu_qc">from QC checks</div>{% endif %}</td>
       <td class="gio-num">{{ (r.attendance ~ '%') if r.attendance is not none else '—' }}</td>
       <td class="gio-num"><a href="/people/skills">{{ r.skills }}</a></td>
       {% if show_cost %}<td class="gio-num">{{ '{:,.2f}'.format(r.incentive) if r.incentive is not none else '—' }}</td>
