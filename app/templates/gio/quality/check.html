@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}Inspect · Garments IO{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-quality.css') }}">
+{% endblock %}
+{% block content %}
+{% set qtab = 'check' %}
+{% include "gio/quality/_nav.html" %}
+<div class="gio-head">
+  <div>
+    <h1 data-i18n="gio.quality.check.title">Inspect</h1>
+    <div class="sub" data-i18n="gio.quality.check.sub">One piece at a time: Pass, or tap the spot on the garment and pick the defect.</div>
+  </div>
+</div>
+
+{% if not ln %}
+<div class="panel"><div class="gio-empty">
+  <b data-i18n="gio.quality.check.no_lines">No production lines are set up yet</b>
+  <span data-i18n="gio.quality.check.no_lines_d">Ask the production manager to add the lines in Garments IO setup, then come back here.</span>
+</div></div>
+{% else %}
+<section class="panel panel-pad gq-setup" aria-labelledby="gqSetupH">
+  <h2 id="gqSetupH" class="sr-only" data-i18n="gio.quality.check.setup">What you are checking</h2>
+  <div class="gq-row">
+    <label class="field gq-line"><span data-i18n="gio.quality.f.line">Line</span>
+      <select id="gqLine" aria-describedby="gqLineHint">
+        {% for l in lines %}<option value="{{ l.id }}" {{ 'selected' if l.id == ln.id }}>{{ l.name }}</option>{% endfor %}
+      </select></label>
+    <div class="gq-seg" role="group" aria-label="Stage">
+      <a class="gio-big{% if stage == 'inline' %} on{% endif %}" href="{{ url_for('gio.quality_check', line=ln.id, stage='inline') }}"
+         {% if stage == 'inline' %}aria-current="true"{% endif %} data-i18n="gio.quality.stage.inline">Inline</a>
+      <a class="gio-big{% if stage == 'endline' %} on{% endif %}" href="{{ url_for('gio.quality_check', line=ln.id, stage='endline') }}"
+         {% if stage == 'endline' %}aria-current="true"{% endif %} data-i18n="gio.quality.stage.endline">End-line</a>
+    </div>
+  </div>
+  <span id="gqLineHint" class="sr-only" data-i18n="gio.quality.check.line_hint">Changing the line reloads the screen.</span>
+
+  <div class="gq-row mt-4">
+    <label class="field gq-order"><span data-i18n="gio.quality.f.order">Order</span>
+      <select id="gqOrder">
+        <option value="" data-i18n="gio.quality.check.no_order">No order</option>
+        {% if order_id and not (orders|selectattr('id', 'equalto', order_id)|list) %}<option value="{{ order_id }}" selected>{{ order.order_no if order else order_id }}</option>{% endif %}
+        {% for o in orders %}<option value="{{ o.id }}" {{ 'selected' if o.id == order_id }}>{{ o.order_no }}{% if o.style_name %} · {{ o.style_name }}{% endif %}</option>{% endfor %}
+      </select></label>
+    <div class="gio-scan gq-scan" data-gio-scan>
+      <label for="gqScanIn" class="gq-lbl" data-i18n="gio.quality.check.scan">Scan a bundle ticket or an operator badge</label>
+      <video data-gs-video hidden playsinline muted></video>
+      <div class="flex gap">
+        <input id="gqScanIn" data-gs-input autocomplete="off" inputmode="text" placeholder="BDL-… / OP-…">
+        <button type="button" class="btn btn-ghost" data-gs-cam hidden aria-pressed="false"><span data-i18n="gio.quality.check.camera">Camera</span></button>
+      </div>
+      <output data-gs-msg class="gs-msg" id="gqScanMsg"></output>
+    </div>
+  </div>
+
+  {% if stage == 'inline' %}
+  <div class="mt-4">
+    <label class="field"><span data-i18n="gio.quality.check.operation">Operation checked</span>
+      <select id="gqOp">
+        <option value="" data-i18n="gio.quality.check.pick_op">Pick the operation</option>
+        {% for o in ops %}<option value="{{ o.id }}">{{ o.seq }} · {{ o.name }}</option>{% endfor %}
+      </select></label>
+    {% if operators %}
+    <div class="gq-lbl mt-4" id="gqOpsH" data-i18n="gio.quality.check.operator">Operator whose work you check</div>
+    <div class="gio-pad gq-ops" role="group" aria-labelledby="gqOpsH">
+      {% for o in operators %}
+      <button type="button" data-emp="{{ o.employee_id }}" data-op="{{ o.op_id or '' }}" aria-pressed="false">
+        <span><b>{{ o.station or '' }}</b> {{ o.employee_code }}<br><span class="muted">{{ o.employee_name }}</span></span>
+      </button>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="muted mt-4" data-i18n="gio.quality.check.no_operators">No operators are linked to this line yet — scan the badge, or check without an operator.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+
+<div class="gio-kpis gq-counters" id="gqCounters" aria-live="polite">
+  <div class="gio-kpi"><div class="v" data-c="checked">{{ counters.checked }}</div><div class="l"><span data-i18n="gio.quality.k.checked">Checked</span> · <span data-c="slot">{{ counters.slot }}</span></div></div>
+  <div class="gio-kpi"><div class="v" data-c="defective">{{ counters.defective }}</div><div class="l" data-i18n="gio.quality.k.defective">Defective pieces</div></div>
+  <div class="gio-kpi"><div class="v" data-c="dhu">{{ counters.dhu }}</div><div class="l" data-i18n="gio.quality.k.dhu">DHU this hour</div></div>
+  <div class="gio-kpi"><div class="v" data-c="rft">{{ counters.rft }}%</div><div class="l" data-i18n="gio.quality.k.rft">Right first time</div></div>
+</div>
+
+<section class="panel panel-pad gq-tally" aria-labelledby="gqTallyH">
+  <h2 id="gqTallyH" class="sr-only" data-i18n="gio.quality.check.this_piece">This piece</h2>
+  <button type="button" class="gq-pass gio-big" id="gqPass" data-i18n="gio.quality.check.pass">Pass</button>
+  <div class="gq-status" id="gqStatus" role="status" aria-live="polite"></div>
+  <div class="gq-after flex gap wrap" id="gqAfter" hidden>
+    <button type="button" class="btn btn-ghost" id="gqMore" aria-pressed="false" data-i18n="gio.quality.check.more">Add another defect to this piece</button>
+    <button type="button" class="btn btn-ghost" id="gqUndo" data-i18n="gio.quality.check.undo">Undo last piece</button>
+  </div>
+  <p class="muted gq-hint" data-i18n="gio.quality.check.tap_hint">Defect? Tap where it is on the garment.</p>
+  {% if views|length > 1 %}
+  <div class="gq-seg gq-views" role="group" aria-label="View">
+    {% for v in views %}<button type="button" class="btn btn-ghost{% if loop.first %} on{% endif %}" data-show-view="{{ v }}" aria-pressed="{{ 'true' if loop.first else 'false' }}" data-i18n="gio.quality.view.{{ v }}">{{ v|capitalize }}</button>{% endfor %}
+  </div>
+  {% endif %}
+  {% set tap = true %}
+  {% include "gio/quality/_silhouettes.html" %}
+  <button type="button" class="btn btn-ghost gq-nozone" data-zone="" data-i18n="gio.quality.check.no_zone">Defect not on one spot (measurement, shade, label)</button>
+</section>
+
+<div class="gq-sheet" id="gqSheet" role="dialog" aria-modal="true" aria-labelledby="gqSheetH" hidden>
+  <div class="gq-sheet-in">
+    <div class="gq-sheet-head">
+      <div>
+        <div class="muted" data-i18n="gio.quality.check.where">Where</div>
+        <h3 id="gqSheetH">—</h3>
+      </div>
+      <button type="button" class="btn btn-ghost" id="gqSheetX" data-i18n="gio.cancel">Cancel</button>
+    </div>
+    <button type="button" class="btn btn-ghost gq-scrap" id="gqScrap" aria-pressed="false" data-i18n="gio.quality.check.scrap">Scrap this piece (cannot be repaired)</button>
+    <div class="gio-pad gq-codes" id="gqCodes" role="group" aria-labelledby="gqSheetH"></div>
+  </div>
+</div>
+
+<script type="application/json" id="gqData">{{ {
+  "api": {"piece": url_for('gio.quality_api_piece'), "void": url_for('gio.quality_api_void'),
+          "lookup": url_for('gio.quality_api_lookup'), "counters": url_for('gio.quality_api_counters'),
+          "check": url_for('gio.quality_check')},
+  "line_id": ln.id, "stage": stage, "order_id": order_id,
+  "freq": freq, "zone_en": zone_en
+}|tojson }}</script>
+<script type="application/json" id="gqCodesData">{{ codes|tojson }}</script>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/gio-scan.js') }}"></script>
+<script src="{{ url_for('static', filename='js/gio-quality.js') }}"></script>
+{% endblock %}

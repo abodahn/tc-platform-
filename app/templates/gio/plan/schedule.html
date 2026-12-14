@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Garments IO · Schedule orders{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/gio-plan.css') }}">{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+{% set st_cls = {'on_time': 'ok', 'at_risk': 'warn', 'late': 'crit', 'no_ship_date': 'info'} %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow" data-i18n="gio.title">Garments IO</div>
+    <h1 data-i18n="gio.plan.sch.title">Schedule orders</h1>
+    <div class="sub" data-i18n="gio.plan.sch.sub">Pick an order: the system proposes the line and start date that finish it soonest without overloading a line.</div>
+  </div>
+  <div class="gio-actions"><a class="btn btn-ghost btn-sm" href="/planning/" data-i18n="gio.plan.sch.planning">Open planning</a></div>
+</div>
+
+<div class="gio-grid-2">
+  <section class="panel">
+    <div class="panel-head"><h3 data-i18n="gio.plan.sch.orders">Orders waiting for a line</h3><span class="badge-count">{{ orders|length }}</span></div>
+    {% if orders %}
+    <div class="tbl-scroll"><table class="tbl">
+      <thead><tr><th data-i18n="gio.order">Order</th><th data-i18n="gio.plan.ship_date">Ship date</th>
+        <th class="gio-num" data-i18n="gio.plan.sch.unplanned">To plan</th><th class="gio-num">SMV</th></tr></thead>
+      <tbody>{% for o in orders %}
+      <tr {% if o.id == oid %}aria-current="true" style="background:var(--panel-2)"{% endif %}>
+        <td><a href="{{ url_for('gio.plan_schedule', order_id=o.id, days=days) }}"><b>{{ o.order_no }}</b></a>
+          <div class="muted">{{ o.buyer or '' }} {{ o.style_ref or '' }}</div></td>
+        <td class="gio-num">{{ o.ship_date or '—' }}</td>
+        <td class="gio-num">{{ '{:,.0f}'.format(o.unplanned_qty) }}<div class="muted">/ {{ '{:,.0f}'.format(o.qty or 0) }}</div></td>
+        <td class="gio-num">{% if o.smv_use %}{{ o.smv_use }}{% else %}<span class="gio-chip warn" data-i18n="gio.plan.sch.no_smv">No SMV</span>{% endif %}</td>
+      </tr>{% endfor %}</tbody>
+    </table></div>
+    {% else %}
+    <div class="gio-empty"><b data-i18n="gio.plan.sch.all_planned">Every open order is on a line</b>
+      <span data-i18n="gio.plan.sch.all_planned_d">New orders appear here as soon as they are entered in Orders.</span></div>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h3 data-i18n="gio.plan.sch.proposal">Proposal</h3></div>
+    <div class="panel-pad">
+    {% if not prop %}
+      <div class="gio-empty"><b data-i18n="gio.plan.sch.pick">Pick an order from the list</b></div>
+    {% elif not prop.ok %}
+      <div class="gp-note warn" role="alert"><span data-i18n="{{ prop.error_key }}">This order cannot be scheduled yet.</span>
+        {% if prop.error_key == 'gio.plan.err.no_smv' and prop.order %}<a href="/planning/orders/{{ prop.order.id }}" data-i18n="gio.plan.sch.set_smv">Set the SMV in planning</a>{% endif %}</div>
+    {% else %}
+      {% set o = prop.order %}
+      <p><b>{{ o.order_no }}</b> · {{ o.buyer or '' }} · <span data-i18n="gio.plan.ship_date">Ship date</span> <b class="gio-num">{{ o.ship_date or '—' }}</b></p>
+      <form method="get" action="{{ url_for('gio.plan_schedule') }}" class="gp-filter">
+        <input type="hidden" name="order_id" value="{{ o.id }}"><input type="hidden" name="days" value="{{ days }}">
+        <label><span data-i18n="gio.qty">Qty</span><input type="number" name="qty" min="1" max="{{ o.unplanned_qty|int }}" step="1" value="{{ prop.qty|int }}" inputmode="numeric" style="width:110px"></label>
+        <label><span data-i18n="gio.plan.sch.not_before">Not before</span><input type="date" name="start" value="{{ prop.start }}"></label>
+        <button class="btn btn-ghost btn-sm" data-i18n="gio.plan.sch.recalc">Recalculate</button>
+      </form>
+      {% if prop.best %}{% set x = prop.best %}
+      <div class="gp-prop">
+        <h4><span data-i18n="gio.plan.sch.best">Best line</span>: {{ x.name }}</h4>
+        <div class="gp-facts">
+          <span class="gio-chip {{ st_cls.get(x.status, '') }}" data-i18n="gio.plan.st.{{ x.status }}">{{ x.status|replace('_',' ') }}</span>
+          <span class="gio-chip"><span data-i18n="gio.plan.sch.start">Start</span>&nbsp;{{ x.start }}</span>
+          <span class="gio-chip"><span data-i18n="gio.plan.sch.finish">Finish</span>&nbsp;{{ x.finish }}</span>
+          <span class="gio-chip">{{ x.days }} <span data-i18n="gio.plan.days">days</span></span>
+          {% if x.overload_days %}<span class="gio-chip crit">{{ x.overload_days }} <span data-i18n="gio.plan.sch.over_days">overloaded days</span></span>{% endif %}
+        </div>
+        <p class="muted mt-4">{{ x.operators }} <span data-i18n="gio.plan.sch.ops">operators</span> × {{ x.working_minutes }} <span data-i18n="gio.min">min</span> × {{ x.efficiency_pct }}% = {{ '{:,.0f}'.format(x.capacity) }} <span data-i18n="gio.plan.sch.min_day">min/day</span>{% if x.measured_eff is not none %} · <span data-i18n="gio.plan.sch.measured">measured</span> {{ x.measured_eff }}%{% endif %}</p>
+        <form method="post" action="{{ url_for('gio.plan_schedule_confirm') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input type="hidden" name="order_id" value="{{ o.id }}"><input type="hidden" name="pline_id" value="{{ x.pline_id }}">
+          <input type="hidden" name="qty" value="{{ prop.qty }}"><input type="hidden" name="start_date" value="{{ x.start }}">
+          <button class="btn btn-primary gio-big"><span data-i18n="gio.plan.sch.confirm">Load onto this line</span></button>
+        </form>
+      </div>
+      {% if prop.options|length > 1 %}
+      <div class="tbl-scroll mt-4"><table class="tbl">
+        <thead><tr><th data-i18n="gio.plan.sch.other">Other lines</th><th data-i18n="gio.plan.sch.finish">Finish</th><th data-i18n="gio.status">Status</th><th></th></tr></thead>
+        <tbody>{% for y in prop.options[1:] %}<tr>
+          <td><b>{{ y.name }}</b><div class="muted gio-num">{{ y.start }} · {{ y.peak_pct }}% <span data-i18n="gio.plan.sch.peak">peak load</span></div></td>
+          <td class="gio-num">{{ y.finish }}</td>
+          <td><span class="gio-chip {{ st_cls.get(y.status, '') }}" data-i18n="gio.plan.st.{{ y.status }}">{{ y.status|replace('_',' ') }}</span></td>
+          <td><form method="post" action="{{ url_for('gio.plan_schedule_confirm') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="order_id" value="{{ o.id }}"><input type="hidden" name="pline_id" value="{{ y.pline_id }}">
+            <input type="hidden" name="qty" value="{{ prop.qty }}"><input type="hidden" name="start_date" value="{{ y.start }}">
+            <button class="btn btn-ghost btn-sm" style="min-height:48px" data-i18n="gio.plan.sch.use">Use</button></form></td>
+        </tr>{% endfor %}</tbody>
+      </table></div>
+      {% endif %}
+      {% else %}
+      <div class="gio-empty"><b data-i18n="gio.plan.sch.no_lines">No line has capacity</b>
+        <span data-i18n="gio.plan.sch.no_lines_d">Set operators, minutes and efficiency for the lines in planning.</span>
+        <div class="mt-4"><a class="btn btn-ghost btn-sm" href="/planning/lines" data-i18n="gio.plan.sch.lines">Planning lines</a></div></div>
+      {% endif %}
+    {% endif %}
+    </div>
+  </section>
+</div>
+
+<section class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="gio.plan.sch.board">Line load</h3>
+    <nav class="gp-seg" aria-label="Days">{% for n in (14, 21, 28) %}<a href="{{ url_for('gio.plan_schedule', order_id=oid, days=n) }}" {% if days == n %}aria-current="page"{% endif %}>{{ n }} <span data-i18n="gio.plan.days">days</span></a>{% endfor %}</nav></div>
+  <div class="panel-pad">
+    {% if board.grid %}
+    <div class="tbl-scroll">
+      <div class="gp-gantt" style="--n: {{ board.dates|length }}">
+        <div class="ln hd"></div>
+        {% for dt in board.dates %}<div class="hd">{{ dt[8:10] }}<br>{{ dt[5:7] }}</div>{% endfor %}
+        {% for g in board.grid %}
+          <div class="ln" title="{{ g.line.name }}">{{ g.line.code or g.line.name }}{% if g.over_days %} <span class="gio-chip crit">{{ g.over_days }}</span>{% endif %}</div>
+          {% for c in g.cells %}<div class="c {{ 'na' if c.no_cap else ('over' if c.over else ('hi' if c.pct >= 85 else ('on' if c.minutes > 0 else ''))) }}">{{ (c.pct|round|int) if c.minutes > 0 else '' }}</div>{% endfor %}
+          {% for bar in g.bars %}
+          <div class="ln sub"></div>
+          <a class="gp-bar {{ 'late' if bar.late }}" style="grid-column: {{ bar.c1 + 2 }} / {{ bar.c2 + 3 }}" href="/planning/orders/{{ bar.order_id }}" title="{{ bar.order_no }} · {{ bar.start }} → {{ bar.end }}">{{ bar.order_no }} · {{ '{:,.0f}'.format(bar.qty or 0) }}</a>
+          {% endfor %}
+        {% endfor %}
+      </div>
+    </div>
+    <div class="gp-legend">
+      <span><i style="background:var(--warn-bg)"></i><span data-i18n="gio.plan.sch.lg_hi">85%+ loaded</span></span>
+      <span><i style="background:var(--crit-bg)"></i><span data-i18n="gio.plan.sch.lg_over">Overloaded (conflict)</span></span>
+      <span><i style="background:var(--crit-bg);border-color:var(--crit)"></i><span data-i18n="gio.plan.sch.lg_late">Finishes after ship date</span></span>
+      <span data-i18n="gio.plan.sch.lg_pct">Numbers = % of the line's daily capacity</span>
+    </div>
+    {% else %}
+    <div class="gio-empty"><b data-i18n="gio.plan.sch.no_board">No planning lines yet</b>
+      <span data-i18n="gio.plan.sch.no_lines_d">Set operators, minutes and efficiency for the lines in planning.</span></div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

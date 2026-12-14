@@ -283,19 +283,23 @@ _TOKEN_OK = re.compile(r"[A-Za-z0-9_-]{8,40}")
 # per IP per 10 min: every phone on the factory Wi-Fi shares ONE public address, so this is
 # only a ceiling against a script; the per-machine 2-minute limit is the real flood guard
 QR_IP_MAX = 30
+# sticker actions per machine per 10 min once it already has an open ticket: a second worker
+# is still recorded, but someone hopping IPs cannot flood the ticket's comment thread
+QR_AGAIN_MAX = 5
 
 
 def _qr_user(lang):
     return {"id": None, "username": QR_USER, "full_name": "QR", "role": "", "lang_pref": lang}
 
 
-def _qr_throttle(conn, machine_id, ip, per_machine=True):
-    """'wait' (this machine, < 2 min) | 'busy' (this ip, QR_IP_MAX in 10 min) | None. Counts
-    mnt_audit 'qr_report' rows (one per accepted sticker action)."""
+def _qr_throttle(conn, machine_id, ip, per_machine=True, machine_max=1, machine_minutes=2):
+    """'wait' (this machine, machine_max in machine_minutes) | 'busy' (this ip, QR_IP_MAX in
+    10 min) | None. Counts mnt_audit 'qr_report' rows (one per accepted sticker action)."""
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     recent = "SELECT COUNT(*) n FROM mnt_audit WHERE action='qr_report' AND created_at>=? AND "
     if per_machine and conn.execute(recent + "entity_type='machine' AND entity_id=?",
-                    ((now - timedelta(minutes=2)).strftime(_TS), machine_id)).fetchone()["n"]:
+                    ((now - timedelta(minutes=machine_minutes)).strftime(_TS), machine_id)
+                                    ).fetchone()["n"] >= machine_max:
         return "wait"
     if ip and conn.execute(recent + "ip=?", ((now - timedelta(minutes=10)).strftime(_TS), ip)
                            ).fetchone()["n"] >= QR_IP_MAX:
@@ -354,16 +358,24 @@ def public_stage(conn, machine_id):
     return STAGES[st], t["testing_done_at"] if st == 4 else None
 
 
-def _tell_again(tid, user, body):
+def _tell_again(tid, user, body, bell=True, easy=False):
     """'Still waiting? Tell them again': a comment AND a bell to the assigned technician
-    (every technician when nobody is assigned), like a failed test."""
+    (every technician when nobody is assigned), like a failed test. bell=False: the
+    comment only (the same machine was already rung inside the 2-minute window)."""
     svc.add_comment(tid, user, body)
+    if not bell:
+        return tid, "again"
     conn = get_db()
     try:
         t = _ticket(conn, tid)
-        title = "Reported again from QR"
-        msg = ("%s (%s): reported again from the machine sticker - the machine is stopped"
-               if t["production_stopped"] else "%s (%s): reported again from the machine sticker")
+        if easy:
+            title = "Reported again"
+            msg = ("%s (%s): another worker reported this machine again - the machine is stopped"
+                   if t["production_stopped"] else "%s (%s): another worker reported this machine again")
+        else:
+            title = "Reported again from QR"
+            msg = ("%s (%s): reported again from the machine sticker - the machine is stopped"
+                   if t["production_stopped"] else "%s (%s): reported again from the machine sticker")
         args, link = (t["ticket_no"], t["machine_code"] or ""), f"/maintenance/tickets/{tid}"
         who = svc._usernames_for(conn, [t["assigned_to"]])
         svc.notify(conn, "maintenance_technician", title, msg % args, "ticket", tid,
@@ -390,9 +402,13 @@ def public_report(machine_id, fault_code_id, stopped, reporter, note, ip, lang="
         if not m:
             return None, "machine_not_found"
         mid = m["id"]
-        if (held := _qr_throttle(conn, mid, ip)):
-            return None, held
         t = open_ticket(conn, mid)
+        # already reported: a second worker's name and note are kept (up to QR_AGAIN_MAX per
+        # machine in 10 min); the machine's 2-minute window just mutes the second bell
+        if (held := _qr_throttle(conn, mid, ip, machine_max=QR_AGAIN_MAX if t else 1,
+                                 machine_minutes=10 if t else 2)):
+            return None, held
+        quiet = bool(t) and _qr_throttle(conn, mid, None) == "wait"
         if not t and not _code(conn, fault_code_id, "symptom"):
             return None, "bad_fault_code"
         svc.audit(conn, user, "qr_report", "machine", mid, None, reporter or None, ip=ip)
@@ -400,11 +416,12 @@ def public_report(machine_id, fault_code_id, stopped, reporter, note, ip, lang="
     finally:
         conn.close()
 
-    def again(tid):
-        return _tell_again(tid, user, "reported again from QR" + "".join(" - " + s for s in (reporter, note) if s))
+    def again(tid, bell=True):
+        return _tell_again(tid, user, "reported again from QR" + "".join(" - " + s for s in (reporter, note) if s),
+                           bell=bell)
 
     if t:
-        return again(t["id"])
+        return again(t["id"], bell=not quiet)
     tid, err = report_fault(mid, fault_code_id, stopped, note, None, user, ip,
                             requester="QR: " + reporter if reporter else "QR")
     if err.startswith("duplicate_open"):      # opened between our check and the insert
@@ -417,10 +434,13 @@ def public_report(machine_id, fault_code_id, stopped, reporter, note, ip, lang="
     return (tid, "new") if not err else (None, err)
 
 
-def public_handback(machine_id, ok, reason, ip, lang="ar"):
+def public_handback(machine_id, ok, reason, ip, lang="ar", tester=None):
     """The worker tries the machine from the sticker (no account): hand_back as the QR user.
-    -> 'tested' | 'back' | 'reason' (not ok, no reason) | 'wait' / 'busy' | an error key."""
+    'Works fine' needs the tester's name: it is kept on the ticket (comment + audit) so the
+    manager who closes it knows who said so.
+    -> 'tested' | 'back' | 'reason' (not ok, no reason) | 'who' (ok, no name) | 'wait' / 'busy' | an error key."""
     reason = (reason or "").strip()[:300]
+    tester = " ".join(str(tester or "").split())[:60]
     ip = (ip or "")[:64]
     user = _qr_user(lang)
     conn = get_db()
@@ -432,16 +452,65 @@ def public_handback(machine_id, ok, reason, ip, lang="ar"):
             return "wrong_status"
         if not ok and not reason:
             return "reason"          # before the throttle: a missed reason must not lock 2 minutes
+        if ok and not tester:
+            return "who"
         # per-IP only: the 'testing' status already makes a hand-back one-shot, and the
         # machine's own 2-minute report window must not block trying the fixed machine
         if (held := _qr_throttle(conn, m["id"], ip, per_machine=False)):
             return held
-        svc.audit(conn, user, "qr_report", "machine", m["id"], None, "handback", ip=ip)
+        svc.audit(conn, user, "qr_report", "machine", m["id"], None, "handback", comment=tester or None, ip=ip)
         conn.commit()
     finally:
         conn.close()
     done, err = hand_back(t["id"], ok, reason, user, ip)
+    if done and ok:
+        svc.add_comment(t["id"], user, "tried from the QR sticker - works fine - " + tester)
     return ("tested" if ok else "back") if done else (err or "generic")
+
+
+def tell_again_signed(ticket_id, user, body, files=None):
+    """A signed-in worker (Easy Report) reports a machine that is already open: the note and
+    the photo / voice go on the open ticket instead of being dropped. The technician is rung
+    at most once per 2 minutes per ticket, so a crowd of taps is one bell. -> files saved."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=2)).strftime(_TS)
+    conn = get_db()
+    try:
+        quiet = conn.execute("SELECT 1 FROM mnt_comments WHERE ticket_id=? AND body LIKE ? AND created_at>=? "
+                             "LIMIT 1", (ticket_id, "reported again%", cutoff)).fetchone() is not None
+    finally:
+        conn.close()
+    n = svc.save_attachments(files, "ticket", ticket_id, "issue", user) if files else 0
+    _tell_again(ticket_id, user, ("reported again: " + (body or "").strip())[:600], bell=not quiet, easy=True)
+    return n
+
+
+# Shift letters from the clock: mnt_settings.shift_starts = the start times (Cairo, HH:MM) of
+# shifts A, B, C in that order (A may be the night shift). Before the earliest start of the
+# day it is still the shift that started latest the evening before.
+SHIFT_DEFAULT = "07:00,15:00,23:00"
+
+
+def parse_shift_starts(value):
+    """'23:00,07:00,15:00' -> [1380, 420, 900] (typed order = A, B, C; 1-3 distinct times) | None when invalid."""
+    out = []
+    for part in str(value or "").split(","):
+        mt = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*", part)
+        if not mt or int(mt.group(1)) > 23 or int(mt.group(2)) > 59:
+            return None
+        out.append(int(mt.group(1)) * 60 + int(mt.group(2)))
+    return out if 1 <= len(out) <= 3 and len(set(out)) == len(out) else None
+
+
+def current_shift(conn, now=None):
+    """'A' / 'B' / 'C' for the local (Cairo) time `now` (default: the clock)."""
+    from app.timefmt import now_local
+    starts = parse_shift_starts(svc._setting(conn, "shift_starts", SHIFT_DEFAULT)) \
+        or parse_shift_starts(SHIFT_DEFAULT)
+    now = now or now_local()
+    mins = now.hour * 60 + now.minute
+    # the latest start at or before now; none yet today -> the latest start overall (wraps midnight)
+    started = [st for st in starts if st <= mins] or starts
+    return "ABC"[starts.index(max(started))]
 
 
 def start_work(ticket_id, user, ip=None):
@@ -597,6 +666,25 @@ def finish_work(ticket_id, cause_code_id, running, note, user, ip=None):
         "action_performed": _name(cause, "en") + (" - " + note if note else ""),
         "machine_running": "Yes" if running else "No",
         "labour_hours": fresh / 60.0, "old_part_returned": ""}, user, ip)
+
+
+def stop_for_finish(ticket_id):
+    """The ticket page's "Complete repair": end every open session as finish_work does.
+    -> this cycle's not-yet-charged minutes (0 if the ticket is not in repair)."""
+    if (tid := _as_ticket_id(ticket_id)) is None:
+        return 0
+    conn = get_db()
+    try:
+        t = _ticket(conn, tid)
+        if not t or t["status"] != "repair":
+            return 0
+        _end_sessions(conn, _open_sessions(conn, ticket_id=tid), "finish")
+        fresh = _labour_total(conn, tid, since=t["repair_done_at"], unpaid=True)
+        conn.execute("UPDATE mnt_tickets SET labour_min=? WHERE id=?", (_labour_total(conn, tid), tid))
+        conn.commit()
+        return fresh
+    finally:
+        conn.close()
 
 
 def hand_back(ticket_id, ok, reason, user, ip=None):

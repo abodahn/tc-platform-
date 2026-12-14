@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block title %}Scan station{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-capture.css') }}">{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+<div class="gio-head">
+  <div>
+    <h1 data-i18n="gio.capture.scan.title">Scan station</h1>
+    <div class="sub" data-i18n="gio.capture.scan.sub">Scan the operator badge, then the bundle, then tap the result.</div>
+  </div>
+  {% if lines %}
+  <div class="gio-actions">
+    <form method="get" class="gc-linepick">
+      <label for="gcLine" class="sr-only" data-i18n="gio.line">Line</label>
+      <select id="gcLine" name="line" onchange="this.form.submit()">
+        {% for l in lines %}<option value="{{ l.id }}" {{ 'selected' if l.id == line_id }}>{{ l.name }}</option>{% endfor %}
+      </select>
+      <noscript><button class="btn btn-ghost btn-sm" data-i18n="gio.open">Open</button></noscript>
+    </form>
+    {% if line %}<a class="btn btn-ghost btn-sm" href="{{ url_for('gio.capture_line', line_id=line.id) }}" data-i18n="gio.capture.board.title">Line board</a>{% endif %}
+  </div>
+  {% endif %}
+</div>
+
+{% if not line %}
+<div class="panel"><div class="gio-empty">
+  <b data-i18n="gio.capture.scan.no_lines">No production line is set up yet</b>
+  <span data-i18n="gio.capture.scan.no_lines_d">Ask the production manager to add lines in Garments IO setup, then come back here.</span>
+</div></div>
+{% else %}
+<div id="gcApp" class="gc-app" data-line="{{ line.id }}"
+     data-lookup="{{ url_for('gio.capture_lookup') }}" data-scan="{{ url_for('gio.capture_api_scan') }}"
+     data-void="{{ url_for('gio.capture_api_void', scan_id=0) }}">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <script type="application/json" id="gcMsgs">{{ msgs|tojson }}</script>
+  <script type="application/json" id="gcRecent">{{ recent|tojson }}</script>
+
+  <div class="gc-main">
+    <section class="panel" aria-labelledby="gcScanH">
+      <div class="panel-pad">
+        <h2 id="gcScanH" class="gc-h" data-i18n="gio.capture.scan.box">Scan a badge or a bundle</h2>
+        <div class="gio-scan" data-gio-scan>
+          <video data-gs-video hidden playsinline muted></video>
+          <div class="gc-scanrow">
+            <input data-gs-input autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go"
+                   inputmode="text" maxlength="60" aria-labelledby="gcScanH"
+                   placeholder="OP-1001 / BDL-000123">
+            <button type="button" class="btn btn-ghost gio-big" data-gs-cam hidden aria-pressed="false">
+              <svg class="ico" aria-hidden="true"><use href="#i-qr"/></svg><span data-i18n="gio.capture.scan.camera">Camera</span></button>
+          </div>
+          <output data-gs-msg class="gs-msg" aria-live="polite"></output>
+        </div>
+        <div class="gc-state" aria-live="polite">
+          <span class="gio-chip" id="gcQueued" hidden><span data-i18n="gio.capture.scan.queued">Waiting to send</span>: <b data-q>0</b></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="gcOpH">
+      <div class="panel-pad">
+        <h2 id="gcOpH" class="gc-h" data-i18n="gio.operator">Operator</h2>
+        <div class="gc-who" id="gcWho" hidden>
+          <div><b data-who-name></b> <span class="muted" data-who-badge></span></div>
+          <button type="button" class="btn btn-ghost btn-sm gc-tap" data-act="change-op" data-i18n="gio.capture.scan.change">Change</button>
+        </div>
+        <div id="gcOpPad">
+          {% if operators %}
+          <div class="gio-pad gc-oppad">
+            {% for o in operators %}
+            <button type="button" data-emp="{{ o.employee_id }}" data-name="{{ o.employee_name or o.employee_code }}"
+                    data-badge="{{ o.badge or '' }}" class="{{ '' if o.present else 'gc-absent' }}">
+              <span>{{ o.employee_name or o.employee_code }}<small>{{ o.station or '' }}{% if o.station %} · {% endif %}{{ o.badge or o.employee_code }}</small></span>
+            </button>
+            {% endfor %}
+          </div>
+          {% else %}
+          <p class="muted" data-i18n="gio.capture.scan.no_ops">No operators on this line yet. Scan a badge, or add operators under Operators &amp; badges.</p>
+          {% endif %}
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="gcBdlH" id="gcBundle" hidden>
+      <div class="panel-pad">
+        <h2 id="gcBdlH" class="gc-h"><span data-i18n="gio.bundle">Bundle</span> <span data-b-no></span></h2>
+        <div class="muted gc-bmeta" data-b-meta></div>
+        <p class="gs-msg gs-warn" data-b-offline hidden data-i18n="gio.capture.scan.offline_bundle">No connection: the scan will be saved with the suggested operation and the full quantity.</p>
+        <div class="gio-pad gc-ops" data-ops role="group" aria-label="Operation"></div>
+        <div class="gc-qty">
+          <span class="gc-qlabel" data-i18n="gio.qty">Qty</span>
+          <button type="button" class="btn btn-ghost gc-tap" data-act="minus" aria-label="-1">&minus;</button>
+          <input type="number" inputmode="numeric" min="1" step="1" data-qty aria-label="Qty">
+          <button type="button" class="btn btn-ghost gc-tap" data-act="plus" aria-label="+1">+</button>
+          <span class="muted" data-left></span>
+        </div>
+        <div class="gc-results">
+          <button type="button" class="btn btn-primary gio-big" data-result="good" data-i18n="gio.capture.res.good">Good</button>
+          <button type="button" class="btn gio-big gc-rework" data-result="rework" data-i18n="gio.capture.res.rework">Rework</button>
+          <button type="button" class="btn gio-big gc-reject" data-result="reject" data-i18n="gio.capture.res.reject">Reject</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="panel gc-side" aria-labelledby="gcRecentH">
+    <div class="panel-head"><h3 id="gcRecentH" data-i18n="gio.capture.scan.recent">Last scans on this line</h3></div>
+    <div class="panel-pad">
+      <ol class="gc-recent" id="gcRecentList"></ol>
+      <p class="muted gc-recent-empty" id="gcRecentEmpty" data-i18n="gio.capture.scan.recent_none">No scans yet today. Your first scan will show here.</p>
+      <p class="muted gc-note"><span data-i18n="gio.capture.scan.undo_note">You can undo your own scan for</span> {{ undo_min }} <span data-i18n="gio.min">min</span>.</p>
+    </div>
+  </section>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/gio-scan.js') }}"></script>
+<script src="{{ url_for('static', filename='js/gio-capture.js') }}"></script>
+{% endblock %}

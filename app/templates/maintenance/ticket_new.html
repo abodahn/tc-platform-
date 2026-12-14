@@ -36,28 +36,14 @@
 
 <form method="post" enctype="multipart/form-data" class="panel accent m-form" style="max-width:980px">
   <div class="panel-pad">
-    <div class="grid cols-3">
-      <div class="field" style="grid-column:span 1">
-        <label data-i18n="m.machine">Machine</label>
-        <select name="machine_id" id="machineSel" data-src="/api/lookup/machines">
-          <option value="">—</option>
-          {% for mm in machines %}<option value="{{ mm.id }}" data-dept="{{ mm.department or '' }}" data-area="{{ mm.area or '' }}" data-line="{{ mm.line_no or '' }}" {{ 'selected' if prefill and prefill|string==mm.id|string }}>{{ mm.code }} · {{ mm.name }}</option>{% endfor %}
-        </select>
-      </div>
-      <div class="field"><label data-i18n="m.requester">Requester</label><input name="requester" value="{{ v('requester', cu.full_name or cu.username) }}"></div>
-      <div class="field"><label data-i18n="m.shift">Shift</label>
-        <select name="shift">{% for sh in ["A","B","C"] %}<option {{ sel("shift", sh) }}>{{ sh }}</option>{% endfor %}</select></div>
-
-      <div class="field"><label data-i18n="m.department">Department</label><input name="department" value="{{ v('department') }}"></div>
-      <div class="field"><label data-i18n="m.area">Production area</label><input name="area" value="{{ v('area') }}"></div>
-      <div class="field"><label data-i18n="m.line">Line</label><input name="line_no" value="{{ v('line_no') }}"></div>
-
-      <div class="field"><label data-i18n="m.issue_category">Issue category</label>
-        <select name="issue_category">{% for c in C.ISSUE_CATEGORIES %}<option value="{{ c }}" data-i18n="mx.{{ c }}" {{ sel("issue_category", c) }}>{{ c|mtext }}</option>{% endfor %}</select></div>
-      <div class="field"><label data-i18n="m.priority">Priority</label>
-        <select name="priority">{% for p in C.PRIORITIES %}<option value="{{ p }}" data-i18n="mx.{{ p }}" {{ sel("priority", p) if form else ('selected' if p=='medium') }}>{{ p|mtext }}</option>{% endfor %}</select></div>
-      <div class="field"><label data-i18n="m.severity">Severity</label>
-        <select name="severity">{% for s in C.SEVERITIES %}<option value="{{ s }}" data-i18n="mx.{{ s }}" {{ sel("severity", s) if form else ('selected' if s=='moderate') }}>{{ s|mtext }}</option>{% endfor %}</select></div>
+    {# essentials first (a line leader on a phone): machine, what is wrong, stopped?, photo.
+       Everything else is filled from the machine / the clock and sits under "More details". #}
+    <div class="field">
+      <label data-i18n="m.machine">Machine</label>
+      <select name="machine_id" id="machineSel" data-src="/api/lookup/machines">
+        <option value="">—</option>
+        {% for mm in machines %}<option value="{{ mm.id }}" data-dept="{{ mm.department or '' }}" data-area="{{ mm.area or '' }}" data-line="{{ mm.line_no or '' }}" {{ 'selected' if prefill and prefill|string==mm.id|string }}>{{ mm.code }} · {{ mm.name }}</option>{% endfor %}
+      </select>
     </div>
 
     <div class="field"><label data-i18n="m.description">Issue description</label>
@@ -73,16 +59,36 @@
     </div>
 
     <div class="grid cols-3">
-      <div class="field"><label data-i18n="m.est_downtime">Estimated downtime (min)</label><input name="est_downtime_min" type="number" min="0" value="{{ v('est_downtime_min', '0') }}"></div>
-      <div class="field" style="display:flex;align-items:flex-end"><label class="m-check" style="display:flex;gap:8px;margin:0;align-items:center"><input type="checkbox" name="safety_impact" {{ chk("safety_impact") }} style="width:auto;height:auto"> <span data-i18n="m.safety">Safety impact</span></label></div>
-      <div class="field" style="display:flex;align-items:flex-end"><label class="m-check" style="display:flex;gap:8px;margin:0;align-items:center"><input type="checkbox" name="production_stopped" {{ chk("production_stopped") }} style="width:auto;height:auto"> <span data-i18n="m.prod_stopped">Production stopped</span></label></div>
+      <div class="field" style="display:flex;align-items:flex-end"><label class="m-check" style="display:flex;gap:8px;margin:0;align-items:center;min-height:44px"><input type="checkbox" name="production_stopped" {{ chk("production_stopped") }} style="width:auto;height:auto"> <span data-i18n="m.prod_stopped">Production stopped</span></label></div>
+      <div class="field" style="display:flex;align-items:flex-end"><label class="m-check" style="display:flex;gap:8px;margin:0;align-items:center;min-height:44px"><input type="checkbox" name="safety_impact" {{ chk("safety_impact") }} style="width:auto;height:auto"> <span data-i18n="m.safety">Safety impact</span></label></div>
     </div>
-    <div class="field"><label data-i18n="m.remarks">Remarks</label><input name="remarks" value="{{ v('remarks') }}"></div>
     <div class="field">
       <label data-i18n="m.photos">Photos (issue)</label>
       <input type="file" name="photos" accept="image/*" capture="environment" multiple
              style="height:auto;padding:10px;border:1px dashed var(--line);border-radius:var(--r-md);background:var(--panel);width:100%">
     </div>
+
+    <details class="mt-3" id="moreDetails">
+      <summary class="btn btn-ghost" style="min-height:44px;cursor:pointer"><span data-i18n="mt2e.more_details">More details (optional)</span></summary>
+      <div class="grid cols-3 mt-3">
+        <div class="field"><label data-i18n="m.requester">Requester</label><input name="requester" value="{{ v('requester', cu.full_name or cu.username) }}"></div>
+        <div class="field"><label data-i18n="m.shift">Shift</label>
+          <select name="shift">{% for sh in ["A","B","C"] %}<option {{ sel("shift", sh) if form else ('selected' if sh == shift_now) }}>{{ sh }}</option>{% endfor %}</select></div>
+        <div class="field"><label data-i18n="m.issue_category">Issue category</label>
+          <select name="issue_category">{% for c in C.ISSUE_CATEGORIES %}<option value="{{ c }}" data-i18n="mx.{{ c }}" {{ sel("issue_category", c) }}>{{ c|mtext }}</option>{% endfor %}</select></div>
+
+        <div class="field"><label data-i18n="m.department">Department</label><input name="department" value="{{ v('department') }}"></div>
+        <div class="field"><label data-i18n="m.area">Production area</label><input name="area" value="{{ v('area') }}"></div>
+        <div class="field"><label data-i18n="m.line">Line</label><input name="line_no" value="{{ v('line_no') }}"></div>
+
+        <div class="field"><label data-i18n="m.priority">Priority</label>
+          <select name="priority">{% for p in C.PRIORITIES %}<option value="{{ p }}" data-i18n="mx.{{ p }}" {{ sel("priority", p) if form else ('selected' if p=='medium') }}>{{ p|mtext }}</option>{% endfor %}</select></div>
+        <div class="field"><label data-i18n="m.severity">Severity</label>
+          <select name="severity">{% for s in C.SEVERITIES %}<option value="{{ s }}" data-i18n="mx.{{ s }}" {{ sel("severity", s) if form else ('selected' if s=='moderate') }}>{{ s|mtext }}</option>{% endfor %}</select></div>
+        <div class="field"><label data-i18n="m.est_downtime">Estimated downtime (min)</label><input name="est_downtime_min" type="number" min="0" value="{{ v('est_downtime_min', '0') }}"></div>
+      </div>
+      <div class="field"><label data-i18n="m.remarks">Remarks</label><input name="remarks" value="{{ v('remarks') }}"></div>
+    </details>
 {% if dup %}
     <div class="field" style="background:var(--warn-bg);border-radius:12px;padding:12px 14px">
       <label class="m-check" style="display:flex;gap:9px;margin:0;align-items:flex-start;cursor:pointer">

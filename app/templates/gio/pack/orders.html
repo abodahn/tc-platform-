@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Packing lists' if mode == 'lists' else 'Carton planning' }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-pack.css') }}">
+{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow" data-i18n="gio.group.packing">Packing</div>
+    {% if mode == 'lists' %}
+    <h1 data-i18n="gio.pack.tile.lists">Packing lists</h1>
+    <div class="sub" data-i18n="gio.pack.lists.sub">Every order with closed cartons. Open one to print it, export it to Excel or send it to shipping.</div>
+    {% else %}
+    <h1 data-i18n="gio.pack.tile.plan">Carton planning</h1>
+    <div class="sub" data-i18n="gio.pack.orders.sub">Pick an order: enter its size grid, plan the cartons, print the labels.</div>
+    {% endif %}
+  </div>
+  <form class="gio-actions" method="get" role="search">
+    <input name="q" value="{{ q }}" placeholder="SO-1001" aria-label="Order no" style="min-height:44px;width:160px">
+    <button class="btn btn-ghost btn-sm" type="submit" data-i18n="gio.pack.find">Find</button>
+  </form>
+</div>
+
+<section class="panel">
+  <div class="panel-head">{% if mode == 'lists' %}<h3 data-i18n="gio.pack.lists.title">Orders with closed cartons</h3>{% else %}<h3 data-i18n="gio.pack.orders.active">Orders being packed</h3>{% endif %}</div>
+  {% if rows %}
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr>
+      <th data-i18n="gio.order">Order</th><th data-i18n="gio.style">Style</th>
+      <th data-i18n="gio.pack.ship_date">Ship date</th>
+      <th class="gio-num" data-i18n="gio.pack.packed_pct">Packed</th>
+      <th class="gio-num" data-i18n="gio.pack.cartons_closed">Cartons closed</th>
+      <th></th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr>
+      <td><a href="{{ url_for('gio.pack_order', order_id=r.id) }}"><b>{{ r.order_no }}</b></a></td>
+      <td>{{ r.style_ref or r.style_name or '' }}</td>
+      <td>{{ r.ship_date or '—' }}{% if r.days is not none %} <span class="gio-chip {{ r.risk }}">{{ r.days }}<span data-i18n="gio.pack.d">d</span></span>{% endif %}</td>
+      <td class="gio-num">{% if r.pct is not none %}{{ r.pct }}%{% else %}—{% endif %}</td>
+      <td class="gio-num">{{ r.cartons.done }} / {{ r.cartons.live }}</td>
+      <td style="white-space:nowrap">
+        {% if mode == 'lists' %}
+        <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.pack_list', order_id=r.id) }}" data-i18n="gio.pack.open_list">Open list</a>
+        {% else %}
+        <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.pack_order', order_id=r.id) }}" data-i18n="gio.open">Open</a>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="gio-empty">
+    {% if mode == 'lists' %}
+    <b data-i18n="gio.pack.lists.none">No closed cartons yet</b>
+    <span data-i18n="gio.pack.lists.none_d">A packing list builds itself as cartons are closed at the packing station.</span>
+    {% else %}
+    <b data-i18n="gio.pack.orders.none">No order has a size grid yet</b>
+    <span data-i18n="gio.pack.orders.none_d">Pick an order below and paste its size breakdown from Excel.</span>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+
+{% if mode == 'orders' %}
+<section class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="gio.pack.orders.start">Start an order</h3></div>
+  {% if others %}
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr><th data-i18n="gio.order">Order</th><th data-i18n="gio.style">Style</th>
+      <th class="gio-num" data-i18n="gio.qty">Qty</th><th data-i18n="gio.pack.ship_date">Ship date</th><th></th></tr></thead>
+    <tbody>
+    {% for r in others[:60] %}
+    <tr>
+      <td><b>{{ r.order_no }}</b></td><td>{{ r.style_ref or r.style_name or '' }}</td>
+      <td class="gio-num">{{ '{:,.0f}'.format(r.qty or 0) }}</td><td>{{ r.ship_date or '—' }}</td>
+      <td><a class="btn btn-ghost btn-sm" href="{{ url_for('gio.pack_order', order_id=r.id) }}#grid" data-i18n="gio.pack.enter_grid">Enter size grid</a></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="gio-empty"><span data-i18n="gio.pack.orders.no_open">No other open orders.</span></div>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

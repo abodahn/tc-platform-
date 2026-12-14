@@ -85,6 +85,8 @@ TITLES = [
     (r"Budget exception approved: (.+)", r"اتوافق على استثناء الموازنة: \g<1>", r"Bütçe istisnası onaylandı: \g<1>"),
     (r"Deferred to next month: (.+)", r"اتأجّل للشهر الجاي: \g<1>", r"Gelecek aya ertelendi: \g<1>"),
     (r"Back from deferral: (.+)", r"رجع من التأجيل: \g<1>", r"Ertelemeden döndü: \g<1>"),
+    # monthly report (monthly_report.maybe_send_monthly)
+    (r"Monthly report ready: (\S+)", r"التقرير الشهري جاهز: \g<1>", r"Aylık rapor hazır: \g<1>"),
 ]
 
 BODIES = [
@@ -204,6 +206,8 @@ BODIES = [
     (r"(\S+) is back in the approval ladder for (\S+)\.",
      r"\g<1> رجع لسلسلة الموافقات على شهر \g<2>.",
      r"\g<1>, \g<2> için onay sırasına geri döndü."),
+    (r"The procurement report for (\S+) is ready\.", r"تقرير المشتريات لشهر \g<1> جاهز.",
+     r"\g<1> satın alma raporu hazır."),
 ]
 
 

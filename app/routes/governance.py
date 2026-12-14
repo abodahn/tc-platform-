@@ -146,7 +146,7 @@ MODULE_PREFIXES = [
     ("users_", "Accounts / Users"), ("ppl_", "People"), ("wh_", "Warehouse"),
     ("shp_", "Shipping"), ("trc_", "Traceability"), ("pln_", "Planning"),
     ("cost_", "Costing"), ("plm_", "PLM"), ("cut_", "Cut room"),
-    ("mes_", "Shop floor"), ("wsh_", "Wash"), ("qc_", "Quality"),
+    ("mes_", "Shop floor"), ("gio_", "Garments IO"), ("wsh_", "Wash"), ("qc_", "Quality"),
     ("cmp_", "Compliance"),
     ("hrm_core_", "HR · Employee records"), ("hrm_time_", "HR · Time & leave"),
     ("hrm_payroll_", "HR · Payroll"), ("hrm_recruit_", "HR · Recruitment"),
@@ -169,7 +169,7 @@ CANONICAL_SUFFIX = {"view": "view", "manage": "change",
 # here is shown to the reader on the page as an explicit exception, so the RACI
 # never silently guesses. A suffix absent from BOTH maps stays unclassified.
 SUFFIX_EXCEPTIONS = {
-    "entry": "change", "create": "change", "inspect": "change", "plan": "change",
+    "entry": "change", "create": "change", "inspect": "change", "plan": "change", "pack": "change",
     "store": "change", "technician": "change", "ticket_create": "change",
     "purchasing": "change", "evaluate": "change", "import": "change",
     "suspend": "change", "unlock": "change", "assign_role": "change",

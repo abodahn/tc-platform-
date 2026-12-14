@@ -110,8 +110,8 @@
   {% else %}
     {% if done %}
     {% set look = {'new': ('ok', '✅'), 'again': ('ok', '📣'), 'wait': ('warn', '⏳'), 'busy': ('bad', '✋'), 'err': ('bad', '⚠️'), 'off': ('bad', '⚠️'),
-                   'tested': ('ok', '✅'), 'back': ('ok', '↩️'), 'reason': ('warn', '✍️')}[done] %}
-    <div class="pr-msg {{ look[0] }}" role="status"><span class="e" aria-hidden="true">{{ look[1] }}</span><span>{{ tx('mf.pub_done_' ~ ('err' if done == 'off' else done)) }}</span></div>
+                   'tested': ('ok', '✅'), 'back': ('ok', '↩️'), 'reason': ('warn', '✍️'), 'who': ('warn', '✍️')}[done] %}
+    <div class="pr-msg {{ look[0] }}" role="status"><span class="e" aria-hidden="true">{{ look[1] }}</span><span>{{ tx('mt2e.pub_done_who') if done == 'who' else tx('mf.pub_done_' ~ ('err' if done == 'off' else done)) }}</span></div>
     {% endif %}
 
     {% if stage == 'tested' %}
@@ -128,7 +128,10 @@
         <div class="pr-prompt">{{ tx('mf.try_it') }}</div>
         <form method="post" action="{{ url_for('maintenance.public_handback', token=token) }}">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="lang" value="{{ lang }}"><input type="hidden" name="ok" value="1">
-          <button class="pr-big ok" type="submit"><span class="e" aria-hidden="true">✅</span>{{ tx('mf.works_fine') }}</button>
+          {# who says it works: kept on the ticket for the manager who closes it #}
+          <label class="pr-field">{{ tx('mt2e.pub_tester') }}
+            <input type="text" name="tester" maxlength="60" autocomplete="name" required></label>
+          <button class="pr-big ok" type="submit" style="margin-top:12px"><span class="e" aria-hidden="true">✅</span>{{ tx('mf.works_fine') }}</button>
         </form>
         <details class="pr-sheet"{% if done == 'reason' %} open{% endif %}>
           <summary class="pr-big bad"><span class="e" aria-hidden="true">❌</span>{{ tx('mf.still_bad') }}</summary>
@@ -141,8 +144,12 @@
         </details>
         {% endif %}
       {% elif done not in ('new', 'again', 'wait', 'busy') %}
-      <form method="post" action="{{ url_for('maintenance.public_report_post', token=token) }}">
+      <form class="pr-form" method="post" action="{{ url_for('maintenance.public_report_post', token=token) }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="lang" value="{{ lang }}">
+        <label class="pr-field">{{ tx('mf.pub_name') }}
+          <input type="text" name="reporter" maxlength="60" autocomplete="name"></label>
+        <label class="pr-field">{{ tx('mf.note_ph') }}
+          <input type="text" name="note" maxlength="300"></label>
         <button class="pr-btn" type="submit"><span aria-hidden="true">📣</span>{{ tx('mf.pub_tell_again') }}</button>
       </form>
       {% endif %}

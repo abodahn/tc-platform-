@@ -259,6 +259,7 @@ def create_app():
     from app.routes.cutroom import bp as cutroom_bp
     from app.routes.mes import bp as mes_bp
     from app.routes.quality import bp as quality_bp
+    from app.routes.gio import bp as gio_bp
     from app.routes.wash import bp as wash_bp
     from app.routes.trace import bp as trace_bp
     from app.routes.shipping import bp as shipping_bp
@@ -292,6 +293,7 @@ def create_app():
     app.register_blueprint(cutroom_bp)
     app.register_blueprint(mes_bp)
     app.register_blueprint(quality_bp)
+    app.register_blueprint(gio_bp)
     app.register_blueprint(wash_bp)
     app.register_blueprint(trace_bp)
     app.register_blueprint(shipping_bp)

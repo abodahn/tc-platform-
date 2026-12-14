@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Daily insights{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-assist.css') }}">
+{% endblock %}
+{% block content %}
+{% set tone = {'critical': 'crit', 'warning': 'warn', 'info': 'info', 'ok': 'ok'} %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow"><a href="{{ url_for('gio.index') }}" data-i18n="gio.title">Garments IO</a></div>
+    <h1 data-i18n="gio.assist.ins.title">Daily insights</h1>
+    <div class="sub" data-i18n="gio.assist.ins.sub">Rule-based checks on today's floor data, each with the number, what it is compared with, and where to look.</div>
+  </div>
+  <div class="gio-actions">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.assist_ask') }}"><span data-i18n="gio.assist.tile.ask">Ask the floor</span></a>
+  </div>
+</div>
+
+<p class="muted ga-asof-line">
+  <span data-i18n="gio.assist.ins.day">Production day</span> <b>{{ d.work_date }}</b>
+  {% if d.data_date != d.work_date %} · <span data-i18n="gio.assist.ins.line_data">Line figures from</span> <b>{{ d.data_date }}</b>{% endif %}
+  · <span data-i18n="gio.asof">As of</span> {{ d.asof }}
+</p>
+
+{% if d.cards %}
+<div class="ga-cards">
+  {% for c in d.cards %}
+  <article class="ga-card {{ c.severity }}">
+    <div class="ga-card-head">
+      <h2 data-i18n="{{ c.title_key }}">{{ c.title_en }}</h2>
+      <span class="gio-chip {{ tone[c.severity] }}" data-i18n="gio.assist.sev.{{ c.severity }}">{{ c.severity }}</span>
+    </div>
+    <div class="ga-subject" dir="auto">{{ c.subject }}</div>
+    <dl class="ga-metrics">
+      {% for m in c.metrics %}
+      <div><dt data-i18n="{{ m.key }}">{{ m.en }}</dt><dd>{{ m.value }}</dd></div>
+      {% endfor %}
+    </dl>
+    {% if c.hint_key %}<p class="muted ga-hint" data-i18n="{{ c.hint_key }}">{{ c.hint_en }}</p>{% endif %}
+    {% if c.url %}<a class="btn btn-ghost btn-sm ga-open" href="{{ c.url }}"><span data-i18n="gio.assist.open">Open</span></a>{% endif %}
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<div class="panel"><div class="gio-empty">
+  <b data-i18n="gio.assist.ins.none">Nothing unusual on the floor today.</b>
+  <span data-i18n="gio.assist.ins.none_sub">Insights appear once lines book their hourly output, quality records defects and maintenance logs tickets. Check again after the first two hours of the shift.</span>
+</div></div>
+{% endif %}
+
+{% if d.quiet %}
+<section class="panel mt-4" aria-labelledby="gaQuietH">
+  <div class="panel-head"><h3 id="gaQuietH" data-i18n="gio.assist.ins.quiet">Checked — nothing to flag</h3></div>
+  <div class="panel-pad flex gap wrap">
+    {% for k in d.quiet %}<span class="gio-chip" data-i18n="{{ k.key }}">{{ k.en }}</span>{% endfor %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}

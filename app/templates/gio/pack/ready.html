@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Ready to ship{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-pack.css') }}">
+{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow" data-i18n="gio.group.packing">Packing</div>
+    <h1 data-i18n="gio.pack.tile.ready">Ready to ship</h1>
+    <div class="sub" data-i18n="gio.pack.ready.sub">Orders by ship date. An order can ship when every carton is closed, it is fully packed and the final audit passed.</div>
+  </div>
+  <div class="gio-actions">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.pack_lists') }}" data-i18n="gio.pack.tile.lists">Packing lists</a>
+  </div>
+</div>
+
+<div class="gio-kpis">
+  <div class="gio-kpi"><div class="v">{{ rows|length }}</div><div class="l" data-i18n="gio.pack.ready.orders">Orders in packing</div></div>
+  <div class="gio-kpi {{ 'ok' if n_can else '' }}"><div class="v">{{ n_can }}</div><div class="l" data-i18n="gio.pack.ready.can">Can ship</div></div>
+  {% if late %}<div class="gio-kpi crit"><div class="v">{{ late|length }}</div><div class="l" data-i18n="gio.pack.work.ship_late">Ship date passed, not fully packed</div></div>{% endif %}
+  <div class="gio-kpi {{ 'crit' if soon else 'ok' }}"><div class="v">{{ soon|length }}</div><div class="l"><span data-i18n="gio.pack.ready.risk">At risk: ships within</span> {{ days }} <span data-i18n="gio.pack.ready.days">days, not fully packed</span></div></div>
+</div>
+
+<section class="panel">
+  {% if rows %}
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr>
+      <th data-i18n="gio.order">Order</th><th data-i18n="gio.pack.ship_date">Ship date</th>
+      <th style="min-width:140px" data-i18n="gio.pack.packed_pct">Packed</th>
+      <th class="gio-num" data-i18n="gio.pack.cartons_closed">Cartons closed</th>
+      <th data-i18n="gio.pack.ready.final">Final audit</th>
+      <th data-i18n="gio.pack.ready.missing">Missing by size</th>
+      <th data-i18n="gio.pack.ready.can">Can ship</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr>
+      <td><a href="{{ url_for('gio.pack_order', order_id=r.id) }}"><b>{{ r.order_no }}</b></a>
+        <div class="muted" style="font-size:var(--fs-xs)">{{ r.style_ref or r.style_name or '' }}</div></td>
+      <td style="white-space:nowrap">{{ r.ship_date or '—' }}
+        {% if r.days is not none %}<div><span class="gio-chip {{ r.risk }}">{% if r.days < 0 %}<span data-i18n="gio.pack.ready.late">late</span> {{ -r.days }}<span data-i18n="gio.pack.d">d</span>{% else %}{{ r.days }}<span data-i18n="gio.pack.d">d</span>{% endif %}</span></div>{% endif %}</td>
+      <td>
+        <div class="flex gap center"><b class="gio-num" style="min-width:52px">{{ r.pct }}%</b>
+          <div class="gio-bar {{ 'ok' if r.pct >= 100 else ('crit' if r.risk == 'crit' else '') }}" style="flex:1" role="img" aria-label="{{ r.pct }}%"><i style="width:{{ r.pct }}%"></i></div></div>
+        <div class="muted" style="font-size:var(--fs-xs)">{{ '{:,}'.format(r.packed) }} / {{ '{:,}'.format(r.ordered) }}</div>
+      </td>
+      <td class="gio-num">{{ r.cartons.done }} / {{ r.cartons.live }}</td>
+      <td>
+        {% if r.final == 'pass' %}<span class="gio-chip ok" data-i18n="gio.pack.ready.pass">Passed</span>
+        {% elif r.final == 'fail' %}<span class="gio-chip crit" data-i18n="gio.pack.ready.fail">Failed</span>
+        {% elif r.final == 'pending' %}<span class="gio-chip warn" data-i18n="gio.pack.ready.pending">In progress</span>
+        {% else %}<span class="gio-chip" data-i18n="gio.pack.ready.none">Not done</span>{% endif %}
+      </td>
+      <td style="font-variant-numeric:tabular-nums">{% if r.missing %}{% for s, q in r.missing[:8] %}<span style="white-space:nowrap">{{ s }}: <b class="pk-gap">{{ q }}</b></span>{{ ' · ' if not loop.last }}{% endfor %}{% if r.missing|length > 8 %} …{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td>{% if r.can_ship %}<span class="gio-chip ok" data-i18n="gio.pack.ready.yes">Can ship</span>{% elif r.risk == 'crit' %}<span class="gio-chip crit" data-i18n="gio.pack.ready.no_risk">Not ready</span>{% else %}<span class="gio-chip" data-i18n="gio.pack.ready.no">Not yet</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="gio-empty">
+    <b data-i18n="gio.pack.orders.none">No order has a size grid yet</b>
+    <span data-i18n="gio.pack.ready.none_d">Orders appear here once their size grid is entered in Carton planning.</span>
+    {% if can('gio_pack') %}<div class="mt-4"><a class="btn btn-primary" href="{{ url_for('gio.pack_orders') }}" data-i18n="gio.pack.tile.plan">Carton planning</a></div>{% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

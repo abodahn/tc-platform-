@@ -53,10 +53,13 @@ def _lazy(module, fn):
 
 def _sweeps():
     return (("escalations", _lazy("services", "run_escalations")),
+            # ---- maintenance lane D: due PM work orders (idempotent) + stalled spare-part reminders ----
+            ("mnt_parts_pm", lambda: importlib.import_module("app.maintenance.parts_flow").sweep()),
             ("aging_alerts", _lazy("aging", "run_aging_alerts")),
             ("quote_wait", _lazy("services", "run_quote_wait_sweep")),
             ("overdue_deliveries", _lazy("delivery", "run_overdue_alerts")),
             ("weekly_digest", _lazy("digest", "maybe_send_weekly")),
+            ("monthly_report", _lazy("monthly_report", "maybe_send_monthly")),
             # queued / retryable market checks: drained in their own thread + lease,
             # so a slow web search never holds this pass
             ("market_checks", _lazy("market_check", "kick")),
@@ -82,6 +85,10 @@ def _sweeps():
             # ---- HR lane I: dated HR settings changes take effect; passport-expiry warnings ----
             ("hrm_adm_settings_due", lambda: importlib.import_module("app.hrm.admin.services").apply_due()),
             ("hrm_trv_passports", lambda: importlib.import_module("app.hrm.travel.services").expiry_sweep()),
+            # ---- Garments IO: every lane's floor alerts (bottlenecks, DHU, machine stops, CAPA ...) ----
+            ("gio_sweep", lambda: importlib.import_module("app.gio.core").sweep_all()),
+            # maintenance: SLA breaches + preventive maintenance due (were dashboard-load only)
+            ("maintenance_alerts", lambda: importlib.import_module("app.maintenance.notify_flow").sweep()),
             # the four systems' alerts reach the bell (and so Web Push) even when no
             # browser is open to poll /notifications/feed; own thread, throttled
             ("integrated_notifications",

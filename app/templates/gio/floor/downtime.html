@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Downtime now{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-floor.css') }}">
+{% endblock %}
+{% macro machine_row(m) %}
+<li class="gfl-mrow {{ 'crit' if m.over_sla else '' }}">
+  <span class="code">{{ m.code }}</span>
+  <span class="muted name">{{ m.name or '' }}</span>
+  <span class="gio-chip {{ 'crit' if m.over_sla else ('warn' if m.state == 'waiting' else 'info') }}" data-i18n="gio.floor.tv.st_{{ m.state }}">{{ m.state }}</span>
+  <span class="gio-num mins">{% if m.minutes is not none %}{{ m.minutes }} <span data-i18n="gio.min">min</span>{% else %}—{% endif %}</span>
+  {% if m.ticket_id and can('maint_view') %}<a class="btn btn-ghost btn-sm" href="/maintenance/tickets/{{ m.ticket_id }}">{{ m.ticket_no }}</a>{% endif %}
+</li>
+{% endmacro %}
+{% block content %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow"><a href="{{ url_for('gio.index') }}" data-i18n="gio.title">Garments IO</a> · <span data-i18n="gio.today">Today</span> {{ d.work_date }}</div>
+    <h1 data-i18n="gio.floor.downtime.title">Downtime now</h1>
+    <div class="sub"><span data-i18n="gio.floor.downtime.sub">Machines stopped this minute, and the minutes each line lost today.</span> <span data-i18n="gio.floor.k.target">Target</span> {{ d.sla }} <span data-i18n="gio.min">min</span>.</div>
+  </div>
+  <div class="gio-actions">
+    {% if line_id %}<a class="btn btn-ghost btn-sm" href="{{ url_for('gio.floor_downtime') }}" data-i18n="gio.all_lines">All lines</a>{% endif %}
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.floor_machines') }}" data-i18n="gio.floor.tile.machines">Machine response</a>
+  </div>
+</div>
+
+{# booked = line-minutes in MES; live = machine-minutes since midnight: different units, never added #}
+{% set ns = namespace(down=0, lost=0, live=0) %}
+{% for x in d.lines %}{% set ns.down = ns.down + x.machines|length %}{% set ns.lost = ns.lost + x.booked %}{% set ns.live = ns.live + x.live %}{% endfor %}
+<div class="gio-kpis">
+  <div class="gio-kpi {{ 'crit' if ns.down else 'ok' }}"><div class="v">{{ ns.down }}</div><div class="l" data-i18n="gio.kpi.down">Machines down</div></div>
+  <div class="gio-kpi"><div class="v">{{ ns.lost|round|int }}</div><div class="l"><span data-i18n="gio.floor.lost_today">Minutes lost today</span></div></div>
+  <div class="gio-kpi {{ 'crit' if ns.live else '' }}"><div class="v">{{ ns.live }}</div><div class="l" data-i18n="gio.floor.live_min">Stopped now (min today)</div></div>
+  {% if d.unlinked %}<div class="gio-kpi warn"><div class="v">{{ d.unlinked|length }}</div><div class="l" data-i18n="gio.floor.unlinked">Down, not linked to a line</div></div>{% endif %}
+</div>
+
+{% if d.lines %}
+<div class="gfl-lines">
+  {% for x in d.lines %}
+  <article class="gfl-line {{ 'crit' if x.machines else '' }}" aria-labelledby="dl{{ x.line_id }}">
+    <header>
+      <h2 id="dl{{ x.line_id }}">{{ x.name }}</h2>
+      {% if x.line_id in mine %}<span class="gio-chip info" data-i18n="gio.floor.mine">My line</span>{% endif %}
+      {% if x.machines %}<span class="gio-chip crit"><span>{{ x.machines|length }}</span> <span data-i18n="gio.floor.stopped">stopped</span></span>
+      {% else %}<span class="gio-chip ok" data-i18n="gio.floor.all_running">All running</span>{% endif %}
+    </header>
+    <dl class="gfl-stats">
+      <div><dt data-i18n="gio.floor.live_min">Stopped now (min today)</dt><dd class="{{ 'crit' if x.live else '' }}">{{ x.live }}</dd></div>
+      <div><dt data-i18n="gio.floor.booked_min">Booked in MES (min)</dt><dd>{{ x.booked|round|int }}</dd></div>
+    </dl>
+    {% if x.machines %}<ul class="gfl-mlist">{% for m in x.machines %}{{ machine_row(m) }}{% endfor %}</ul>{% endif %}
+    {% if x.reasons %}
+    <ul class="gfl-reasons">{% for r in x.reasons %}<li><span data-i18n="mes.reason.{{ r.reason }}">{{ r.reason|replace('_', ' ') }}</span><span class="gio-num">{{ r.minutes|round|int }}</span></li>{% endfor %}</ul>
+    {% endif %}
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<div class="panel"><div class="gio-empty">
+  <b data-i18n="gio.floor.overview.empty">No active lines yet</b>
+  <span data-i18n="gio.floor.overview.empty_d">Add production lines and switch them on in Garments IO setup; they appear here with today's numbers.</span>
+</div></div>
+{% endif %}
+
+{% if d.unlinked %}
+<section class="panel mt-4" aria-labelledby="hUnl">
+  <div class="panel-head"><h3 id="hUnl" data-i18n="gio.floor.unlinked">Down, not linked to a line</h3></div>
+  <div class="panel-pad">
+    <ul class="gfl-mlist">{% for m in d.unlinked %}{{ machine_row(m) }}{% endfor %}</ul>
+    <p class="muted"><span data-i18n="gio.floor.unlinked_d">Link the machine's line code once and its stops reach the line supervisor.</span>
+      <a href="{{ url_for('gio.floor_machines') }}#unmapped" data-i18n="gio.floor.unmapped.title">Machine line codes not linked to a line</a></p>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+/* A supervisor leaves this open: refresh every 60 s while visible. */
+setInterval(function () { if (!document.hidden) location.reload(); }, 60000);
+</script>
+{% endblock %}

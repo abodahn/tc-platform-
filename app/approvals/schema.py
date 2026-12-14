@@ -1290,6 +1290,8 @@ def create_and_seed(conn):
     _market_check.ensure_schema(conn)          # background market-price checks
     from app.approvals import fastsign as _fastsign
     _fastsign.ensure_schema(conn)              # who opened a rung before signing it
+    from app.approvals import monthly_report as _monthly_report
+    _monthly_report.ensure_schema(conn)        # department managers of the monthly report
     # The DOAM authority roles used to be seeded into custom_roles here. They
     # are now registered in code (constants.PROC_ROLE_PERMS -> security's RBAC
     # merge), which is the registry can_act() reads: a role that exists only as

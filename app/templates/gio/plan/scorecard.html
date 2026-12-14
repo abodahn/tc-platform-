@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Garments IO · Operator scorecard{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/gio-plan.css') }}">{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+{% set w = sc.weights %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow" data-i18n="gio.title">Garments IO</div>
+    <h1 data-i18n="gio.plan.sc.title">Operator scorecard</h1>
+    <div class="sub"><span data-i18n="gio.plan.sc.sub">Balanced score out of 100: efficiency, quality, attendance and versatility.</span>
+      <span class="gio-num">{{ sc.d1 }} → {{ sc.d2 }}</span></div>
+  </div>
+  <div class="gio-actions">
+    <a class="btn btn-ghost btn-sm" style="min-height:48px;display:inline-flex;align-items:center" href="{{ url_for('gio.plan_scorecard_csv', **qs) }}" data-i18n="gio.plan.sc.export">Export to Excel (CSV)</a>
+  </div>
+</div>
+
+{% set ep = 'gio.plan_scorecard' %}{% set d1 = sc.d1 %}{% set d2 = sc.d2 %}
+{% include "gio/plan/_period.html" %}
+
+<div class="gp-note">
+  <span data-i18n="gio.plan.sc.weights">Weights</span>:
+  <span data-i18n="gio.kpi.efficiency">Efficiency</span> {{ w.eff|round|int }} ·
+  <span data-i18n="gio.plan.sc.quality">Quality</span> {{ w.quality|round|int }} ·
+  <span data-i18n="gio.plan.sc.attendance">Attendance</span> {{ w.att|round|int }} ·
+  <span data-i18n="gio.plan.sc.versatility">Versatility</span> {{ w.skill|round|int }}.
+  <span data-i18n="gio.plan.sc.how">Quality is the quality board's operator score (100 minus 5 per weighted defect per 100 pieces); 5 qualified skills is full versatility. A missing part is left out, not counted as zero.</span>
+</div>
+
+{% if sc.rows %}
+<section class="panel">
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr>
+      <th data-i18n="gio.operator">Operator</th><th data-i18n="gio.line">Line</th>
+      <th class="gio-num" data-i18n="gio.plan.sc.score">Score</th>
+      <th class="gio-num" data-i18n="gio.plan.k.earned">earned min</th>
+      <th class="gio-num" data-i18n="gio.kpi.efficiency">Efficiency</th>
+      <th class="gio-num" data-i18n="gio.plan.sc.dhu">Defects /100</th>
+      <th class="gio-num" data-i18n="gio.plan.sc.attendance">Attendance</th>
+      <th class="gio-num" data-i18n="gio.plan.sc.skills">Skills</th>
+      {% if show_cost %}<th class="gio-num" data-i18n="gio.plan.sc.incentive">Incentive preview (EGP)</th>
+      <th class="gio-num" data-i18n="gio.plan.sc.recorded">Recorded in People (EGP)</th>{% endif %}
+    </tr></thead>
+    <tbody>
+    {% for r in sc.rows %}
+    <tr>
+      <td><b>{{ r.employee_name }}</b><div class="muted gio-num">{{ r.employee_code }}{% if r.station %} · {{ r.station }}{% endif %}</div></td>
+      <td>{{ names.get(r.line_id, '—') }}</td>
+      <td class="gio-num">{% if r.score is not none %}<span class="gio-chip {{ 'ok' if r.score >= 75 else ('warn' if r.score >= 50 else 'crit') }} gp-score">{{ r.score }}</span>{% else %}—{% endif %}</td>
+      <td class="gio-num">{{ '{:,.0f}'.format(r.earned_min) }}<div class="muted">{{ r.days }} <span data-i18n="gio.plan.days">days</span></div></td>
+      <td class="gio-num">{{ (r.efficiency ~ '%') if r.efficiency is not none else '—' }}</td>
+      <td class="gio-num">{{ r.dhu if r.dhu is not none else '—' }}{% if r.dhu_source == 'qc' %}<div class="muted" data-i18n="gio.plan.sc.dhu_qc">from QC checks</div>{% endif %}</td>
+      <td class="gio-num">{{ (r.attendance ~ '%') if r.attendance is not none else '—' }}</td>
+      <td class="gio-num"><a href="/people/skills">{{ r.skills }}</a></td>
+      {% if show_cost %}<td class="gio-num">{{ '{:,.2f}'.format(r.incentive) if r.incentive is not none else '—' }}</td>
+      <td class="gio-num">{{ '{:,.2f}'.format(r.incentive_recorded) if r.incentive_recorded is not none else '—' }}</td>{% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if show_cost %}<div class="panel-pad muted"><span data-i18n="gio.plan.sc.inc_note">Preview only — nothing is posted to payroll. Earned minutes above the threshold × rate:</span>
+    <span class="gio-num">{{ sc.threshold }}% · {{ sc.rate }} EGP/min</span></div>{% endif %}
+</section>
+{% else %}
+<div class="panel"><div class="gio-empty">
+  <b data-i18n="gio.plan.sc.empty">No operators on the floor roster</b>
+  <span data-i18n="gio.plan.sc.empty_d">Add operators to lines in Garments IO setup; their scans, piece-rate and attendance then build the score.</span>
+</div></div>
+{% endif %}
+
+{% if can_manage %}
+<section class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="gio.plan.sc.set_weights">Score weights</h3></div>
+  <div class="panel-pad">
+    <form method="post" action="{{ url_for('gio.plan_scorecard_weights') }}" class="gio-grid-2">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field"><span data-i18n="gio.kpi.efficiency">Efficiency</span><input type="number" name="eff" min="0" max="100" step="1" value="{{ w.eff|round|int }}" required></label>
+      <label class="field"><span data-i18n="gio.plan.sc.quality">Quality</span><input type="number" name="quality" min="0" max="100" step="1" value="{{ w.quality|round|int }}" required></label>
+      <label class="field"><span data-i18n="gio.plan.sc.attendance">Attendance</span><input type="number" name="att" min="0" max="100" step="1" value="{{ w.att|round|int }}" required></label>
+      <label class="field"><span data-i18n="gio.plan.sc.versatility">Versatility</span><input type="number" name="skill" min="0" max="100" step="1" value="{{ w.skill|round|int }}" required></label>
+      <div class="flex center"><button class="btn btn-primary gio-big" data-i18n="gio.save">Save</button></div>
+    </form>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

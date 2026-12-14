@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Defect codes · Garments IO{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-quality.css') }}">
+{% endblock %}
+{% macro code_fields(r) %}
+<div class="gq-filters" style="margin:0">
+  <label class="field"><span data-i18n="gio.quality.codes.name_en">Name (English)</span><input name="name_en" required maxlength="120" value="{{ r.name_en or '' }}"></label>
+  <label class="field"><span data-i18n="gio.quality.codes.name_ar">Name (Arabic)</span><input name="name_ar" required maxlength="120" dir="rtl" value="{{ r.name_ar or '' }}"></label>
+  <label class="field"><span data-i18n="gio.quality.codes.name_tr">Name (Turkish)</span><input name="name_tr" required maxlength="120" value="{{ r.name_tr or '' }}"></label>
+  <label class="field"><span data-i18n="gio.quality.codes.category">Category</span>
+    <select name="category">{% for c in categories %}<option value="{{ c }}" {{ 'selected' if r.category == c }} data-i18n="gio.quality.cat.{{ c }}">{{ c }}</option>{% endfor %}</select></label>
+  <label class="field"><span data-i18n="gio.quality.codes.severity">Severity</span>
+    <select name="severity">{% for s in severities %}<option value="{{ s }}" {{ 'selected' if r.severity == s }} data-i18n="gio.quality.sev.{{ s }}">{{ s }}</option>{% endfor %}</select></label>
+  <label class="field"><span data-i18n="gio.quality.codes.zone">Usual zone</span>
+    <select name="default_zone"><option value="" data-i18n="gio.quality.check.whole">Whole garment</option>
+      {% for z, en in zone_en.items() %}<option value="{{ z }}" {{ 'selected' if r.default_zone == z }} data-i18n="gio.quality.zone.{{ z }}">{{ en }}</option>{% endfor %}</select></label>
+  <label class="field"><span data-i18n="gio.quality.codes.qc_type">Counts in Quality as</span>
+    <select name="qc_type">{% for t in qc_types %}<option value="{{ t }}" {{ 'selected' if r.qc_type == t }}>{{ t }}</option>{% endfor %}</select></label>
+  <label class="field"><span data-i18n="gio.quality.codes.qc_section">Section that causes it</span>
+    <select name="qc_section"><option value="">—</option>{% for t in qc_sections %}<option value="{{ t }}" {{ 'selected' if r.qc_section == t }}>{{ t }}</option>{% endfor %}</select></label>
+  <label class="field"><span data-i18n="gio.quality.codes.sort">Order in lists</span><input type="number" name="sort" min="0" max="99999" value="{{ r.sort or 0 }}"></label>
+</div>
+{% endmacro %}
+{% block content %}
+{% set qtab = 'codes' %}
+{% include "gio/quality/_nav.html" %}
+<div class="gio-head">
+  <div>
+    <h1 data-i18n="gio.quality.codes.title">Defect codes</h1>
+    <div class="sub" data-i18n="gio.quality.codes.sub">What inspectors pick from. Each code counts in the Quality module as one of its defect types, so old reports stay whole. Codes are never deleted — switch one off instead.</div>
+  </div>
+</div>
+
+<details class="panel gq-edit">
+  <summary class="panel-pad"><b data-i18n="gio.quality.codes.add">Add a defect code</b></summary>
+  <form class="panel-pad" method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label class="field" style="max-width:220px"><span data-i18n="gio.quality.codes.code">Code</span><input name="code" required maxlength="12" pattern="[A-Za-z0-9\-]+" placeholder="ST20"></label>
+    {{ code_fields({'category': 'stitching', 'severity': 'minor', 'qc_type': 'Other', 'sort': 999}) }}
+    <button class="btn btn-primary mt-4" type="submit" data-i18n="gio.save">Save</button>
+  </form>
+</details>
+
+<div class="panel mt-4">
+  <div class="tbl-scroll">
+    <table class="tbl">
+      <thead><tr><th data-i18n="gio.quality.codes.code">Code</th><th data-i18n="gio.quality.codes.name">Name</th><th data-i18n="gio.quality.codes.category">Category</th>
+        <th data-i18n="gio.quality.codes.severity">Severity</th><th data-i18n="gio.quality.codes.qc_type">Counts in Quality as</th>
+        <th class="gio-num" data-i18n="gio.quality.codes.used">Times used</th><th data-i18n="gio.status">Status</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+      <tr>
+        <td><b>{{ r.code }}</b></td>
+        <td>
+          <details class="gq-edit">
+            <summary><span data-loc-en="{{ r.name_en }}" data-loc-ar="{{ r.name_ar }}" data-loc-tr="{{ r.name_tr }}">{{ r.name_en }}</span></summary>
+            <form method="post" action="{{ url_for('gio.quality_code_save', code_id=r.id) }}" class="mt-4">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              {{ code_fields(r) }}
+              <label class="flex gap center mt-4" style="min-height:48px"><input type="checkbox" name="active" value="1" {{ 'checked' if r.active }}> <span data-i18n="gio.quality.codes.active">In use (shown to inspectors)</span></label>
+              <button class="btn btn-primary mt-4" type="submit" data-i18n="gio.save">Save</button>
+            </form>
+          </details>
+        </td>
+        <td data-i18n="gio.quality.cat.{{ r.category }}">{{ r.category }}</td>
+        <td><span class="gio-chip {{ 'crit' if r.severity == 'critical' else ('warn' if r.severity == 'major' else '') }}" data-i18n="gio.quality.sev.{{ r.severity }}">{{ r.severity }}</span></td>
+        <td>{{ r.qc_type }}</td>
+        <td class="gio-num">{{ used.get(r.code, 0) }}</td>
+        <td>{% if r.active %}<span class="gio-chip ok" data-i18n="gio.quality.codes.on">In use</span>{% else %}<span class="gio-chip" data-i18n="gio.quality.codes.off">Switched off</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

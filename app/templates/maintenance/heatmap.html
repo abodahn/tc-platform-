@@ -1,0 +1,531 @@
+{% extends "base.html" %}
+{% block title %}Machine heat map{% endblock %}
+{% block head %}{% include "maintenance/_mobile.html" %}
+<style>
+  /* State colours: a heat scale, hottest first. OK machines stay a quiet tint so the
+     few that need someone are what the eye finds. */
+  .hm { --s-stopped: #ED1C24; --s-repair: #F26B1D; --s-pm_overdue: #8B5CF6; --s-pm_due: #F5A524;
+        --s-at_risk: #E2C21B; --s-ok: #16A34A; --s-idle: #98A2B3; --cell: 44px; --gap: 5px; }
+  .hm-sw { width: 14px; height: 14px; border-radius: 4px; flex: none; background: var(--sw); }
+
+  /* --- head + live line --- */
+  .hm-live { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .hm-live .muted { font-size: 13px; }
+  .hm-live .btn { min-height: 44px; }
+
+  /* --- state chips (they are the legend too) --- */
+  .hm-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .hm-chip { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px;
+             border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+             font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+             transition: background-color .18s ease-out, border-color .18s ease-out, opacity .18s ease-out; }
+  .hm-chip b { font-variant-numeric: tabular-nums; font-weight: 800; }
+  .hm-chip:hover { border-color: var(--ink-2); }
+  .hm-chip[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  .hm-chip.zero { opacity: .55; }
+  .hm-chip:focus-visible, .hm-cell:focus-visible, .hm-ln:focus-visible, .hm-x:focus-visible {
+    outline: 3px solid var(--ink); outline-offset: 2px; }
+
+  /* --- filters --- */
+  .hm-f { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+  .hm-f label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; min-width: 0; flex: 1 1 140px; }
+  .hm-f .hm-q { flex: 2 1 220px; }
+  .hm-f input, .hm-f select { min-height: 44px; width: 100%; }
+  .hm-f .btn { min-height: 44px; white-space: nowrap; }
+  .hm-note { font-size: 12.5px; color: var(--muted); margin-top: 10px; }
+
+  /* --- lines summary --- */
+  .hm-lines { display: grid; gap: 4px; }
+  .hm-ln { display: grid; grid-template-columns: minmax(80px, 160px) minmax(0, 1fr); gap: 4px 14px; align-items: center; width: 100%;
+           min-height: 44px; padding: 6px 10px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink);
+           font: inherit; text-align: start; cursor: pointer; }
+  .hm-ln:hover { background: var(--panel-2); }
+  .hm-ln .n { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hm-ln .n small { display: block; font-weight: 500; color: var(--muted); font-size: 12px; }
+  .hm-ln .v { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .hm-ln .c { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .hm-bar { display: flex; height: 10px; border-radius: var(--r-pill); overflow: hidden; background: var(--line-2); }
+  .hm-bar i { display: block; height: 100%; background: var(--sw); }
+
+  /* --- the map: areas, then production lines drawn as tracks --- */
+  .hm-area { margin-top: 18px; }
+  .hm-area > h3 { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 0 0 8px; font-size: 16px; }
+  .hm-area > h3 .muted { font-size: 12.5px; font-weight: 500; }
+  .hm-track { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: center; gap: 10px;
+              padding: 6px 0; border-top: 1px solid var(--line-2); }
+  .hm-tag { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: var(--r-sm);
+            background: #0B0C10; color: #fff; min-width: 0; }
+  .hm-tag b { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hm-tag span { font-size: 12px; color: #C9CED8; font-variant-numeric: tabular-nums; }
+  :root[data-theme="dark"] .hm-tag { background: #1B2030; }
+  .hm-rail { position: relative; overflow: hidden; border-radius: var(--r-sm); }
+  .hm-scroll { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; padding: 8px 6px; }
+  .hm-cells { position: relative; display: flex; gap: var(--gap); width: max-content; isolation: isolate; padding-inline-end: 22px; }
+  /* the conveyor: a line drawn through the cells, with the flow arrow at its end */
+  .hm-cells::before { content: ""; position: absolute; inset-inline: 0 8px; top: 50%; height: 3px; margin-top: -1.5px;
+                      background: var(--line); border-radius: 2px; z-index: -2; }
+  .hm-cells::after { content: ""; position: absolute; inset-inline-end: 2px; top: 50%; margin-top: -6px; width: 10px; height: 12px;
+                     background: var(--line); clip-path: polygon(0 0, 100% 50%, 0 100%); z-index: -2; }
+  [dir="rtl"] .hm-cells::after { clip-path: polygon(100% 0, 0 50%, 100% 100%); }
+
+  .hm-cell { position: relative; width: var(--cell); height: var(--cell); flex: none; display: grid; place-items: center;
+             padding: 0; border: 1px solid transparent; border-radius: 9px; cursor: pointer; font: inherit;
+             font-size: 11.5px; font-weight: 700; letter-spacing: -.2px; font-variant-numeric: tabular-nums;
+             background: var(--bgc); color: var(--fg, #fff); transition: transform .15s ease-out, opacity .2s ease-out; }
+  .hm-cell:hover { transform: translateY(-2px); }
+  .hm-cell.dim { opacity: .16; }
+  .hm-cell.sel { box-shadow: 0 0 0 3px var(--panel), 0 0 0 5px var(--ink); }
+  .hm-cell.s-stopped { --bgc: var(--s-stopped); }
+  .hm-cell.s-repair { --bgc: var(--s-repair); }
+  .hm-cell.s-pm_overdue { --bgc: var(--s-pm_overdue); }
+  .hm-cell.s-pm_due { --bgc: var(--s-pm_due); --fg: #1F1300; }
+  .hm-cell.s-at_risk { --bgc: var(--s-at_risk); --fg: #1C1700; }
+  .hm-cell.s-ok { --bgc: rgba(22,163,74,.14); --fg: #0B5A2A; border-color: rgba(22,163,74,.32); }
+  .hm-cell.s-idle { --bgc: transparent; --fg: var(--muted); border: 1px dashed var(--s-idle); }
+  :root[data-theme="dark"] .hm-cell.s-ok { --bgc: rgba(34,197,94,.14); --fg: #86EFAC; border-color: rgba(34,197,94,.3); }
+
+  /* --- motion: only the few hot cells move, and only transform / opacity --- */
+  .hm-cell.s-stopped::after { content: ""; position: absolute; inset: -1px; border-radius: 10px; border: 2px solid var(--s-stopped);
+                              animation: hm-pulse 1.6s cubic-bezier(.16,1,.3,1) infinite; pointer-events: none; }
+  .hm-cell.s-repair::after { content: ""; position: absolute; inset: -5px; border-radius: 13px; background: var(--s-repair);
+                             filter: blur(6px); z-index: -1; opacity: .25; animation: hm-glow 2.6s ease-in-out infinite alternate; pointer-events: none; }
+  .hm-cell.s-pm_overdue::after { content: ""; position: absolute; top: 4px; inset-inline-end: 4px; width: 7px; height: 7px;
+                                 border-radius: 50%; background: #fff; animation: hm-blink 1.4s steps(2, jump-none) infinite; pointer-events: none; }
+  @keyframes hm-pulse { from { transform: scale(1); opacity: .9; } to { transform: scale(1.45); opacity: 0; } }
+  @keyframes hm-glow { from { opacity: .18; } to { opacity: .7; } }
+  @keyframes hm-blink { from { opacity: 1; } to { opacity: .2; } }
+  /* one scan along every line when the map first draws */
+  .hm-scan .hm-rail::after { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; width: 28%; pointer-events: none;
+                             background: linear-gradient(90deg, transparent, rgba(237,28,36,.16), transparent);
+                             transform: translateX(-100%); animation: hm-sweep 1.3s cubic-bezier(.25,1,.5,1) forwards; }
+  [dir="rtl"] .hm-scan .hm-rail::after { animation-name: hm-sweep-rtl; }
+  @keyframes hm-sweep { to { transform: translateX(400%); opacity: 0; } }
+  @keyframes hm-sweep-rtl { from { transform: translateX(100%); } to { transform: translateX(-400%); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    .hm-cell, .hm-chip, .hm-panel, .hm-back { transition: none !important; }
+    .hm-cell::after, .hm-scan .hm-rail::after { animation: none !important; }
+    .hm-cell.s-repair::after { opacity: .45; }
+    .hm-cell:hover { transform: none; }
+  }
+
+  .hm-empty, .hm-load { padding: 28px 16px; text-align: center; color: var(--muted); }
+  .hm-skel { height: 56px; border-radius: var(--r-sm); background: var(--line-2); margin-top: 8px; }
+
+  /* --- details: side panel on desktop, bottom sheet on phones --- */
+  .hm-panel { position: fixed; z-index: 210; background: var(--panel); color: var(--ink); box-shadow: var(--shadow-strong);
+              display: flex; flex-direction: column; visibility: hidden;
+              transition: transform .24s cubic-bezier(.25,1,.5,1), visibility 0s linear .24s; }
+  .hm-panel.open { visibility: visible; transform: none; transition: transform .24s cubic-bezier(.25,1,.5,1), visibility 0s; }
+  .hm-back { position: fixed; inset: 0; background: rgba(2,6,23,.45); z-index: 205; opacity: 0; visibility: hidden;
+             transition: opacity .2s ease-out, visibility 0s linear .2s; }
+  .hm-back.open { opacity: 1; visibility: visible; transition: opacity .2s ease-out, visibility 0s; }
+  @media (min-width: 900px) {
+    .hm-panel { top: var(--topbar-h); bottom: 0; inset-inline-end: 0; width: min(420px, 100vw);
+                border-inline-start: 1px solid var(--line); transform: translateX(105%); }
+    [dir="rtl"] .hm-panel { transform: translateX(-105%); }
+    [dir="rtl"] .hm-panel.open { transform: none; }
+    .hm-back { display: none; }
+  }
+  @media (max-width: 899.98px) {
+    .hm-panel { inset-inline: 0; bottom: 0; max-height: 86vh; max-height: 86dvh; border-radius: 18px 18px 0 0; transform: translateY(105%); }
+    .hm-panel::before { content: ""; width: 40px; height: 4px; border-radius: 2px; background: var(--line); margin: 8px auto 0; flex: none; }
+  }
+  .hm-ph { display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px 12px; border-bottom: 1px solid var(--line-2); }
+  .hm-ph h2 { margin: 0; font-size: 18px; overflow-wrap: anywhere; }
+  .hm-ph .muted { font-size: 13px; }
+  .hm-x { margin-inline-start: auto; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid var(--line);
+          border-radius: var(--r-md); background: var(--panel); color: var(--ink); cursor: pointer; font-size: 22px; line-height: 1; }
+  .hm-pb { overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px 16px; }
+  .hm-sec { padding: 12px 0; border-bottom: 1px solid var(--line-2); }
+  .hm-sec:last-child { border-bottom: 0; }
+  .hm-sec h4 { margin: 0 0 8px; font-size: 13px; color: var(--muted); font-weight: 700; }
+  .hm-dl { display: grid; grid-template-columns: minmax(110px, 40%) 1fr; gap: 6px 12px; margin: 0; font-size: 13.5px; }
+  .hm-dl dt { color: var(--muted); }
+  .hm-dl dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .hm-state { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--r-pill);
+              font-size: 12.5px; font-weight: 700; background: var(--panel-2); border: 1px solid var(--line); }
+  .hm-risk { height: 8px; border-radius: var(--r-pill); background: var(--line-2); overflow: hidden; margin: 4px 0 8px; }
+  .hm-risk i { display: block; height: 100%; background: var(--sw); transform-origin: 0 50%; }
+  [dir="rtl"] .hm-risk i { transform-origin: 100% 50%; }
+  .hm-why { margin: 0; padding-inline-start: 18px; font-size: 13.5px; }
+  .hm-why li { margin: 3px 0; }
+  .hm-faults { list-style: none; margin: 0; padding: 0; font-size: 13.5px; }
+  .hm-faults li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px dashed var(--line-2); }
+  .hm-faults li:first-child { border-top: 0; }
+  .hm-faults .muted { font-size: 12.5px; white-space: nowrap; }
+  .hm-acts { display: grid; gap: 8px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line-2); }
+  .hm-acts .btn { min-height: 44px; justify-content: center; }
+  @media (max-width: 599.98px) {
+    .hm-track { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+    .hm-tag { flex-direction: row; align-items: baseline; justify-content: space-between; }
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="hm" id="hm" data-url="{{ url_for('maintenance.heatmap_json') }}"
+     data-detail="{{ url_for('maintenance.heatmap_machine', mid=0) }}"
+     data-screen="{{ url_for('maintenance.machine_screen', key='__K__') }}"
+     data-ticket="{{ url_for('maintenance.ticket_detail', tid=0) }}"
+     data-report="{{ 1 if can_report else 0 }}">
+<div class="page-head">
+  <div><div class="eyebrow" data-i18n="nav.maintenance">Maintenance</div>
+    <h1 data-i18n="mt2f.nav">Machine heat map</h1>
+    <div class="sub" data-i18n="mt2f.sub">Every machine, line by line. Red needs someone now. Tap a machine for its details.</div></div>
+  <div class="hm-live">
+    <span class="muted" aria-live="polite"><span data-i18n="mt2f.updated">Updated</span> <bdi id="hmWhen">…</bdi></span>
+    <button type="button" class="btn btn-ghost" id="hmRefresh"><svg class="ico"><use href="#i-refresh"></use></svg><span data-i18n="mt2f.refresh">Refresh now</span></button>
+  </div>
+</div>
+
+{% set en_labels = {"stopped": "Stopped", "repair": "Being repaired", "pm_overdue": "PM overdue", "pm_due": "PM due soon",
+                    "at_risk": "At risk", "ok": "Running OK", "idle": "Out of service"} %}
+<div class="panel"><div class="panel-pad">
+  <div class="hm-chips" id="hmChips" role="group" aria-label="Show only this colour" data-i18n-title="mt2f.filter_state">
+    {% for s in states %}<button type="button" class="hm-chip" data-state="{{ s }}" aria-pressed="false">
+      <span class="hm-sw" style="--sw:var(--s-{{ s }})"></span><span data-i18n="mt2f.st_{{ s }}">{{ en_labels[s] }}</span> <b>0</b></button>{% endfor %}
+  </div>
+  <form class="hm-f" id="hmForm" onsubmit="return false">
+    <label class="hm-q"><span data-i18n="mt2f.search">Search</span>
+      <input type="search" id="hmQ" maxlength="60" autocomplete="off" data-i18n-ph="mt2f.search_ph" placeholder="Machine code or name"></label>
+    <label><span data-i18n="mf.area">Area</span><select id="hmArea"><option value="" data-i18n="mt2f.any">All</option></select></label>
+    <label><span data-i18n="mf.line">Line</span><select id="hmLine"><option value="" data-i18n="mt2f.any">All</option></select></label>
+    <label><span data-i18n="mf.type">Machine type</span><select id="hmType"><option value="" data-i18n="mt2f.any">All</option></select></label>
+    <button type="button" class="btn btn-ghost" id="hmClear"><span data-i18n="mt2f.clear">Clear filters</span></button>
+  </form>
+  <div class="hm-note"><span data-i18n="mt2f.legend_note">Red pulse: stopped now. Orange glow: being repaired. Blinking dot: PM overdue.</span>
+    <span data-i18n="mt2f.risk_rule">At risk: AI risk score</span> ≥ {{ risk_at }} · <span data-i18n="mt2f.pm_soon_rule">PM due soon: within</span> {{ pm_soon_days }} <span data-i18n="mt2f.days">days</span></div>
+</div></div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="mt2f.lines_title">Lines that need attention</h3><span class="muted" id="hmLinesN"></span></div>
+  <div class="panel-pad"><div class="hm-lines" id="hmLines"><div class="hm-skel"></div><div class="hm-skel"></div></div>
+    <button type="button" class="btn btn-ghost mt-2" id="hmLinesMore" style="display:none;min-height:44px"></button></div>
+</div>
+
+<div class="panel mt-4"><div class="panel-pad">
+  <div class="hm-note" style="margin-top:0" data-i18n="mt2f.tracks_hint">Each row is a production line. Swipe a line sideways to see all its machines.</div>
+  <div id="hmMap"><div class="hm-load" data-i18n="mt2f.loading">Loading the machines…</div></div>
+</div></div>
+
+<div class="hm-back" id="hmBack"></div>
+<aside class="hm-panel" id="hmPanel" role="dialog" aria-modal="false" aria-labelledby="hmPTitle" aria-hidden="true">
+  <div class="hm-ph"><div style="min-width:0"><h2 id="hmPTitle"></h2><div class="muted" id="hmPSub"></div><div id="hmPState" class="mt-2"></div></div>
+    <button type="button" class="hm-x" id="hmClose" aria-label="Close" data-i18n-title="mt2f.close">×</button></div>
+  <div class="hm-pb" id="hmPBody"></div>
+  <div class="hm-acts" id="hmPActs"></div>
+</aside>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  "use strict";
+  var root = document.getElementById("hm");
+  var STATES = {{ states|list|tojson }};
+  var HEAT = {stopped: 0, repair: 1, pm_overdue: 2, pm_due: 3, at_risk: 4, ok: 5, idle: 6};
+  var REFRESH_MS = 60000;
+  var $ = function (id) { return document.getElementById(id); };
+  var mapEl = $("hmMap"), linesEl = $("hmLines"), panel = $("hmPanel"), back = $("hmBack");
+  var data = null, firstDraw = true, selId = null, lastFocus = null, showAllLines = false, timer = null;
+  var f = {state: "", q: "", area: "", line: "", type: ""};
+
+  function T(k, fb) { var v = window.tcT && window.tcT(k); return (v && v !== k) ? v : (fb != null ? fb : k); }
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]; }); }
+  function stLabel(s) { return T("mt2f.st_" + s, s); }
+  function mx(v) { return v ? T("mx." + v, String(v).replace(/_/g, " ")) : "—"; }
+  function noArea(a) { return a || T("mt2f.no_area", "No area"); }
+  function noLine(l) { return l || T("mt2f.no_line", "No line"); }
+  function age(min) {
+    if (min == null) return "—";
+    if (min < 60) return min + " " + T("mt2f.u_min", "min");
+    if (min < 1440) return Math.floor(min / 60) + " " + T("mt2f.u_h", "h") + " " + (min % 60) + " " + T("mt2f.u_min", "min");
+    return Math.floor(min / 1440) + " " + T("mt2f.u_d", "d") + " " + Math.floor((min % 1440) / 60) + " " + T("mt2f.u_h", "h");
+  }
+  var cmp = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"}).compare;
+  function tail(code) { code = String(code || ""); var m = code.match(/[^-_\s/.]+$/); var t = m ? m[0] : code; return t.length > 4 ? t.slice(-4) : t; }
+
+  /* ---------- filtering ---------- */
+  function baseMatch(m) {       // everything except the state chip
+    if (f.area && (m.area || "") !== f.area) return false;
+    if (f.line && (m.line || "") !== f.line) return false;
+    if (f.type && (m.type || "") !== f.type) return false;
+    if (f.q) { var q = f.q.toLowerCase();
+      if ((m.code || "").toLowerCase().indexOf(q) < 0 && (m.name || "").toLowerCase().indexOf(q) < 0) return false; }
+    return true;
+  }
+
+  function fillSelect(sel, values, keep, blankLabel) {
+    var cur = keep || "";
+    var html = '<option value="">' + esc(T("mt2f.any", "All")) + "</option>";
+    values.forEach(function (v) { html += '<option value="' + esc(v) + '"' + (v === cur ? " selected" : "") + ">" + esc(v || blankLabel) + "</option>"; });
+    sel.innerHTML = html;
+    if (cur && values.indexOf(cur) < 0) { sel.value = ""; return ""; }
+    return cur;
+  }
+  function uniq(list) { var s = {}; list.forEach(function (v) { s[v] = 1; }); return Object.keys(s).sort(cmp); }
+  function drawSelects() {
+    var ms = data.machines;
+    f.area = fillSelect($("hmArea"), uniq(ms.map(function (m) { return m.area || ""; })), f.area, T("mt2f.no_area", "No area"));
+    f.line = fillSelect($("hmLine"), uniq(ms.filter(function (m) { return !f.area || (m.area || "") === f.area; })
+                                         .map(function (m) { return m.line || ""; })), f.line, T("mt2f.no_line", "No line"));
+    f.type = fillSelect($("hmType"), uniq(ms.map(function (m) { return m.type || ""; }).filter(Boolean)), f.type, "");
+  }
+
+  /* ---------- drawing ---------- */
+  function groups(list) {
+    var areas = {};
+    list.forEach(function (m) {
+      var a = m.area || "", l = m.line || "";
+      (areas[a] = areas[a] || {})[l] = (areas[a][l] || []);
+      areas[a][l].push(m);
+    });
+    return Object.keys(areas).sort(function (x, y) { return (!x) - (!y) || cmp(x, y); }).map(function (a) {
+      return {area: a, lines: Object.keys(areas[a]).sort(function (x, y) { return (!x) - (!y) || cmp(x, y); }).map(function (l) {
+        return {line: l, ms: areas[a][l].sort(function (p, q) { return cmp(p.loc || "", q.loc || "") || cmp(p.code, q.code); })};
+      })};
+    });
+  }
+  function tally(ms) { var c = {}; STATES.forEach(function (s) { c[s] = 0; }); ms.forEach(function (m) { c[m.state]++; }); return c; }
+  function worst(c) { return c.stopped * 1e8 + c.repair * 1e6 + c.pm_overdue * 1e4 + c.pm_due * 100 + c.at_risk; }
+
+  function draw() {
+    if (!data) return;
+    var base = data.machines.filter(baseMatch);
+    var counts = tally(base);
+    document.querySelectorAll(".hm-chip").forEach(function (b) {
+      var s = b.getAttribute("data-state");
+      b.querySelector("b").textContent = counts[s];
+      b.classList.toggle("zero", !counts[s]);
+      b.setAttribute("aria-pressed", f.state === s ? "true" : "false");
+    });
+    drawLines(base);
+    // scroll positions survive the 60-second redraw
+    var keep = {};
+    mapEl.querySelectorAll(".hm-scroll").forEach(function (s) { keep[s.getAttribute("data-k")] = s.scrollLeft; });
+    if (!data.machines.length) { mapEl.innerHTML = '<div class="hm-empty">' + esc(T("mt2f.empty_all", "No machines registered yet.")) + "</div>"; return; }
+    var html = "", shown = 0;
+    groups(base).forEach(function (g) {
+      var lines = g.lines.filter(function (ln) { return !f.state || ln.ms.some(function (m) { return m.state === f.state; }); });
+      if (!lines.length) return;
+      var ac = tally([].concat.apply([], lines.map(function (ln) { return ln.ms; })));
+      html += '<section class="hm-area"><h3>' + esc(noArea(g.area)) + ' <span class="muted">' + summary(ac) + "</span></h3>";
+      lines.forEach(function (ln) {
+        var k = g.area + "\u0001" + ln.line, first = true;
+        html += '<div class="hm-track" data-k="' + esc(k) + '"><div class="hm-tag"><b title="' + esc(noLine(ln.line)) + '">' + esc(noLine(ln.line)) +
+                "</b><span>" + ln.ms.length + " " + esc(T("mt2f.machines", "machines")) + "</span></div>" +
+                '<div class="hm-rail"><div class="hm-scroll" data-k="' + esc(k) + '"><div class="hm-cells" role="group" aria-label="' + esc(noArea(g.area) + " · " + noLine(ln.line)) + '">';
+        ln.ms.forEach(function (m) {
+          var dim = f.state && m.state !== f.state, tab = (!dim && first) ? 0 : -1;
+          if (!dim) first = false;
+          shown += dim ? 0 : 1;
+          html += '<button type="button" class="hm-cell s-' + m.state + (dim ? " dim" : "") + (m.id === selId ? " sel" : "") +
+                  '" data-id="' + m.id + '" tabindex="' + tab + '" aria-label="' + esc(m.code + " " + (m.name || "") + " — " + stLabel(m.state)) +
+                  '" title="' + esc(m.code + " · " + (m.name || "") + " · " + stLabel(m.state)) + '">' + esc(tail(m.code)) + "</button>";
+        });
+        html += "</div></div></div></div>";
+      });
+      html += "</section>";
+    });
+    mapEl.innerHTML = shown ? html : '<div class="hm-empty">' + esc(T("mt2f.empty", "No machine matches these filters.")) + "</div>";
+    mapEl.querySelectorAll(".hm-scroll").forEach(function (s) { var v = keep[s.getAttribute("data-k")]; if (v) s.scrollLeft = v; });
+    if (firstDraw) {
+      firstDraw = false;
+      mapEl.classList.add("hm-scan");
+      setTimeout(function () { mapEl.classList.remove("hm-scan"); }, 1600);
+    }
+  }
+  function summary(c) {
+    var out = [];
+    ["stopped", "repair", "pm_overdue", "pm_due", "at_risk"].forEach(function (s) { if (c[s]) out.push(c[s] + " " + stLabel(s)); });
+    return esc(out.join(" · ") || T("mt2f.all_ok", "All running"));
+  }
+  function drawLines(base) {
+    var rows = [];
+    groups(base).forEach(function (g) { g.lines.forEach(function (ln) { rows.push({area: g.area, line: ln.line, n: ln.ms.length, c: tally(ln.ms)}); }); });
+    rows.sort(function (a, b) { return worst(b.c) - worst(a.c) || cmp(a.area + a.line, b.area + b.line); });
+    $("hmLinesN").textContent = rows.length ? rows.length + " " + T("mt2f.lines_n", "lines") : "";
+    var limit = showAllLines ? rows.length : 6, html = "";
+    rows.slice(0, limit).forEach(function (r) {
+      var bar = "";
+      STATES.forEach(function (s) { if (r.c[s]) bar += '<i style="--sw:var(--s-' + s + ');width:' + (100 * r.c[s] / r.n).toFixed(2) + '%"></i>'; });
+      html += '<button type="button" class="hm-ln" data-area="' + esc(r.area) + '" data-line="' + esc(r.line) + '"><span class="n">' + esc(noLine(r.line)) +
+              "<small>" + esc(noArea(r.area)) + '</small></span><span class="v"><span class="hm-bar" aria-hidden="true">' + bar + '</span><span class="c">' + summary(r.c) + "</span></span></button>";
+    });
+    linesEl.innerHTML = html || '<div class="hm-empty">' + esc(T("mt2f.empty", "No machine matches these filters.")) + "</div>";
+    var more = $("hmLinesMore");
+    more.style.display = rows.length <= 6 ? "none" : "";
+    more.textContent = showAllLines ? T("mt2f.lines_less", "Show fewer") : T("mt2f.lines_more", "Show all lines") + " (" + rows.length + ")";
+  }
+
+  /* ---------- details panel ---------- */
+  function byId(id) { for (var i = 0; i < data.machines.length; i++) if (data.machines[i].id === id) return data.machines[i]; return null; }
+  function row(dt, dd) { return "<dt>" + esc(dt) + "</dt><dd>" + dd + "</dd>"; }
+  function why(list, crit) {
+    var items = (list || []).map(function (w) {
+      var k = w[0], v = w[1];
+      return "<li>" + esc(T("mt2f.why_" + k, k).replace("{n}", v)) + "</li>";
+    });
+    if (crit) items.push("<li>" + esc(T("mt2f.why_critical", "Critical machine")) + "</li>");
+    return items.length ? '<ul class="hm-why">' + items.join("") + "</ul>" : '<div class="muted">' + esc(T("mt2f.why_none", "No warning signs.")) + "</div>";
+  }
+  function screenUrl(code) { return root.getAttribute("data-screen").replace("__K__", encodeURIComponent(code)); }
+
+  function fillPanel(m, d) {
+    $("hmPTitle").textContent = m.code;
+    $("hmPSub").textContent = [m.name, m.type].filter(Boolean).join(" · ");
+    $("hmPState").innerHTML = '<span class="hm-state"><span class="hm-sw" style="--sw:var(--s-' + m.state + ')"></span>' + esc(stLabel(m.state)) + "</span>";
+    var h = '<section class="hm-sec"><h4>' + esc(T("mt2f.machine", "Machine")) + '</h4><dl class="hm-dl">';
+    if (d && (d.brand || d.model)) h += row(T("mt2f.brand_model", "Brand / model"), esc([d.brand, d.model].filter(Boolean).join(" / ")));
+    h += row(T("mt2f.where", "Where"), esc([noArea(m.area), noLine(m.line), m.loc].filter(Boolean).join(" · ")));
+    h += row(T("mt2f.status", "Machine status"), esc(mx(m.status || "running")));
+    if (d) h += row(T("mt2f.criticality", "Criticality"), esc(mx(d.criticality)));
+    h += "</dl></section>";
+
+    var t = m.ticket;
+    h += '<section class="hm-sec"><h4>' + esc(T("mt2f.ticket", "Open report")) + "</h4>";
+    if (t) {
+      h += '<dl class="hm-dl">' + row(T("mt2f.ticket_no", "Report no."), "<bdi>" + esc(t.no || "") + "</bdi>") +
+           (t.fault || t.cat ? row(T("mt2f.fault", "Fault"), esc(t.fault || mx(t.cat))) : "") +
+           row(T("mt2f.stage", "Stage"), esc(T("mf.stage_" + t.stage, t.stage)) + ' <span class="muted">(' + esc(mx(t.status)) + ")</span>") +
+           row(T("mt2f.age", "Open for"), esc(age(t.age_min))) +
+           row(T("mt2f.tech", "Technician"), t.tech ? esc(t.tech) : '<span class="muted">' + esc(T("mt2f.tech_none", "Not assigned yet")) + "</span>") +
+           row(T("mt2f.priority", "Priority"), esc(mx(t.priority))) +
+           row(T("mt2f.prod_stopped", "Production stopped"), esc(t.stopped ? T("mt2f.yes", "Yes") : T("mt2f.no", "No"))) + "</dl>";
+    } else if (m.fixed) {
+      h += '<div class="muted">' + esc(T("mt2f.fixed_wait", "Fixed, waiting for the manager to close it.")) + "</div>";
+    } else {
+      h += '<div class="muted">' + esc(T("mt2f.ticket_none", "No open report.")) + "</div>";
+    }
+    h += "</section>";
+
+    h += '<section class="hm-sec"><h4>' + esc(T("mt2f.pm", "Preventive maintenance")) + "</h4>";
+    if (m.pm) {
+      h += '<dl class="hm-dl">' + row(T("mt2f.pm_next", "Next due"), "<bdi>" + esc(m.pm.due) + "</bdi>") +
+           (m.pm.late_days ? row(T("mt2f.pm_late", "Days late"), '<span style="color:var(--crit)">' + m.pm.late_days + "</span>") : "") +
+           (m.pm.title ? row(T("mt2f.pm_plan", "Plan"), esc(m.pm.title)) : "") +
+           (m.pm.wo ? row(T("mt2f.pm_wo", "Work order"), "<bdi>" + esc(m.pm.wo) + "</bdi>") : "") + "</dl>";
+    } else {
+      h += '<div class="muted">' + esc(T("mt2f.pm_none", "No PM plan.")) + "</div>";
+    }
+    h += "</section>";
+
+    var risk = d ? d.risk : (m.risk || 0);
+    var rc = risk >= {{ risk_at }} ? "var(--s-stopped)" : risk >= 33 ? "var(--s-pm_due)" : "var(--s-ok)";
+    h += '<section class="hm-sec"><h4>' + esc(T("mt2f.risk", "Failure risk")) + "</h4>" +
+         '<div style="display:flex;justify-content:space-between;font-weight:700"><span>' + risk + " / 100</span>" +
+         (d ? '<span class="muted" style="font-weight:500">' + esc(T("mt2f.health", "Health")) + " " + d.health + "</span>" : "") + "</div>" +
+         '<div class="hm-risk"><i style="--sw:' + rc + ";transform:scaleX(" + (risk / 100) + ')"></i></div>' +
+         '<div class="muted" style="font-size:12.5px;margin-bottom:4px">' + esc(T("mt2f.why", "Why")) + "</div>" +
+         why(d ? d.why : m.why, d && d.criticality === "critical") + "</section>";
+
+    h += '<section class="hm-sec"><h4>' + esc(T("mt2f.history", "History")) + "</h4>";
+    if (!d) {
+      h += '<div class="hm-skel" aria-hidden="true"></div><div class="muted mt-2">' + esc(T("mt2f.loading_detail", "Loading details…")) + "</div>";
+    } else {
+      h += '<dl class="hm-dl">' +
+           row(T("mt2f.mtbf", "Time between breakdowns"), d.mtbf ? esc(d.mtbf + " " + T("mt2f.days", "days")) : '<span class="muted">' + esc(T("mt2f.mtbf_none", "Not enough history")) + "</span>") +
+           row(T("mt2f.f90", "Breakdowns (90 days)"), String(d.f90)) +
+           row(T("mt2f.downtime", "Downtime 90 days / total"), esc(age(d.downtime_90) + " / " + age(d.downtime_total))) +
+           (d.next_failure ? row(T("mt2f.next_failure", "Expected next breakdown"), "<bdi>" + esc(d.next_failure) + "</bdi>") : "") +
+           (d.cost_to_date != null ? row(T("mt2f.cost", "Cost to date"), "<bdi>" + esc(d.cost_to_date.toLocaleString()) + "</bdi>") : "") + "</dl>" +
+           '<div class="muted mt-2" style="font-size:12.5px">' + esc(T("mt2f.last_faults", "Last faults")) + "</div>";
+      h += d.faults.length ? '<ul class="hm-faults">' + d.faults.map(function (x) {
+        return "<li><span>" + esc(x.fault || (x.cat ? mx(x.cat) : x.desc) || "—") + ' <span class="muted"><bdi>' + esc(x.no || "") + "</bdi> · " + esc(mx(x.status)) +
+               '</span></span><span class="muted"><bdi>' + esc((x.at || "").slice(0, 10)) + "</bdi></span></li>"; }).join("") + "</ul>"
+        : '<div class="muted">' + esc(T("mt2f.no_faults", "No faults recorded.")) + "</div>";
+    }
+    h += "</section>";
+    $("hmPBody").innerHTML = h;
+
+    var a = '<a class="btn btn-primary" href="' + esc(screenUrl(m.code)) + '"><svg class="ico"><use href="#i-target"></use></svg>' + esc(T("mt2f.open_screen", "Open machine screen")) + "</a>";
+    if (t) a += '<a class="btn btn-ghost" href="' + esc(root.getAttribute("data-ticket").replace(/0$/, t.id)) + '"><svg class="ico"><use href="#i-report"></use></svg>' + esc(T("mt2f.open_ticket", "Open the report")) + "</a>";
+    else if (root.getAttribute("data-report") === "1") a += '<a class="btn btn-ghost" href="' + esc(screenUrl(m.code)) + '#report"><svg class="ico"><use href="#i-alert"></use></svg>' + esc(T("mt2f.report", "Report a fault")) + "</a>";
+    $("hmPActs").innerHTML = a;
+  }
+
+  var detailSeq = 0;
+  function openPanel(id, cell) {
+    var m = byId(id); if (!m) return;
+    selId = id; lastFocus = cell || lastFocus;
+    mapEl.querySelectorAll(".hm-cell.sel").forEach(function (c) { c.classList.remove("sel"); });
+    if (cell) cell.classList.add("sel");
+    fillPanel(m, null);
+    panel.classList.add("open"); back.classList.add("open");
+    panel.setAttribute("aria-hidden", "false");
+    panel.setAttribute("aria-modal", window.matchMedia("(max-width: 899.98px)").matches ? "true" : "false");
+    $("hmClose").focus({preventScroll: true});
+    var seq = ++detailSeq;
+    fetch(root.getAttribute("data-detail").replace(/0\.json$/, id + ".json"), {headers: {"Accept": "application/json"}, credentials: "same-origin"})
+      .then(function (r) { if (!r.ok) throw r; return r.json(); })
+      .then(function (d) { if (seq === detailSeq && selId === id) fillPanel(byId(id) || m, d); })
+      .catch(function () { if (seq === detailSeq) { var s = $("hmPBody").querySelector(".hm-skel"); if (s) s.outerHTML = '<div class="muted">' + esc(T("mt2f.load_err", "Could not load.")) + "</div>"; } });
+  }
+  function closePanel() {
+    if (!panel.classList.contains("open")) return;
+    panel.classList.remove("open"); back.classList.remove("open");
+    panel.setAttribute("aria-hidden", "true");
+    selId = null;
+    mapEl.querySelectorAll(".hm-cell.sel").forEach(function (c) { c.classList.remove("sel"); });
+    if (lastFocus && document.contains(lastFocus)) lastFocus.focus({preventScroll: true});
+  }
+
+  /* ---------- data ---------- */
+  function load() {
+    return fetch(root.getAttribute("data-url"), {headers: {"Accept": "application/json"}, credentials: "same-origin"})
+      .then(function (r) { if (!r.ok) throw r; return r.json(); })
+      .then(function (d) {
+        data = d;
+        drawSelects(); draw();
+        var now = new Date();
+        $("hmWhen").textContent = ("0" + now.getHours()).slice(-2) + ":" + ("0" + now.getMinutes()).slice(-2);
+        if (selId != null) { var m = byId(selId); if (m) { var c = mapEl.querySelector('.hm-cell[data-id="' + selId + '"]'); if (c) c.classList.add("sel"); } else closePanel(); }
+      })
+      .catch(function () {
+        if (!data) mapEl.innerHTML = '<div class="hm-empty">' + esc(T("mt2f.load_err", "Could not load the map. It will try again in a minute.")) + "</div>";
+        else if (window.tcToast) window.tcToast(T("mt2f.load_err", "Could not load the map. It will try again in a minute."), "error");
+      });
+  }
+  function schedule() { clearInterval(timer); timer = setInterval(function () { if (!document.hidden) load(); }, REFRESH_MS); }
+
+  /* ---------- events ---------- */
+  $("hmChips").addEventListener("click", function (e) {
+    var b = e.target.closest(".hm-chip"); if (!b) return;
+    var s = b.getAttribute("data-state"); f.state = f.state === s ? "" : s; draw();
+  });
+  var qTimer;
+  $("hmQ").addEventListener("input", function () { clearTimeout(qTimer); var v = this.value.trim(); qTimer = setTimeout(function () { f.q = v; draw(); }, 160); });
+  $("hmArea").addEventListener("change", function () { f.area = this.value; f.line = ""; drawSelects(); draw(); });
+  $("hmLine").addEventListener("change", function () { f.line = this.value; draw(); });
+  $("hmType").addEventListener("change", function () { f.type = this.value; draw(); });
+  $("hmClear").addEventListener("click", function () { f = {state: "", q: "", area: "", line: "", type: ""}; $("hmQ").value = ""; drawSelects(); draw(); });
+  $("hmRefresh").addEventListener("click", function () { load(); schedule(); });
+  $("hmLinesMore").addEventListener("click", function () { showAllLines = !showAllLines; if (data) drawLines(data.machines.filter(baseMatch)); });
+  linesEl.addEventListener("click", function (e) {
+    var b = e.target.closest(".hm-ln"); if (!b) return;
+    f.area = b.getAttribute("data-area"); f.line = b.getAttribute("data-line"); drawSelects(); draw();
+    var tr = mapEl.querySelector(".hm-track"); if (tr) tr.scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center"});
+  });
+  mapEl.addEventListener("click", function (e) { var c = e.target.closest(".hm-cell"); if (c) openPanel(+c.getAttribute("data-id"), c); });
+  // one tab stop per line; arrows walk the line in reading order (right-to-left in Arabic)
+  mapEl.addEventListener("keydown", function (e) {
+    var c = e.target.closest(".hm-cell"); if (!c) return;
+    var keys = {ArrowRight: 1, ArrowLeft: -1, Home: "first", End: "last"};
+    if (!(e.key in keys)) return;
+    var cells = Array.prototype.filter.call(c.parentNode.children, function (x) { return !x.classList.contains("dim"); });
+    var i = cells.indexOf(c), rtl = document.documentElement.dir === "rtl", step = keys[e.key];
+    var j = step === "first" ? 0 : step === "last" ? cells.length - 1 : i + (rtl ? -step : step);
+    if (j < 0 || j >= cells.length) return;
+    e.preventDefault();
+    c.tabIndex = -1; cells[j].tabIndex = 0; cells[j].focus();
+  });
+  $("hmClose").addEventListener("click", closePanel);
+  back.addEventListener("click", closePanel);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closePanel(); });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden && data) load(); });
+  document.addEventListener("tc:i18n", function () { if (data) { drawSelects(); draw(); if (selId != null) { var m = byId(selId); if (m) fillPanel(m, null); } } });
+
+  load(); schedule();
+})();
+</script>
+{% endblock %}

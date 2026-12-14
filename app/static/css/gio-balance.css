@@ -1,0 +1,69 @@
+/* Garments IO — line engineering (balance lane). Extends gio.css; logical properties only. */
+
+/* line sub-navigation: Yamazumi / Allocation / Machines / Targets */
+.gb-tabs { display: flex; gap: var(--sp-1); overflow-x: auto; border-bottom: 1px solid var(--line);
+  margin-bottom: var(--sp-4); scrollbar-width: none; }
+.gb-tabs a { flex: 0 0 auto; min-height: 48px; display: inline-flex; align-items: center; padding: 0 var(--sp-4);
+  color: var(--muted); text-decoration: none; font-weight: 600; border-bottom: 2px solid transparent;
+  margin-bottom: -1px; }
+.gb-tabs a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--ink); }
+.gb-tabs a:focus-visible { outline: 2px solid var(--tc-red); outline-offset: -2px; }
+
+/* two-way toggle (planned / actual) */
+.gb-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-pill); padding: 3px;
+  background: var(--panel-2); }
+.gb-toggle a { min-height: 48px; display: inline-flex; align-items: center; padding: 0 var(--sp-4);
+  border-radius: var(--r-pill); color: var(--ink-2); text-decoration: none; font-weight: 600; }
+.gb-toggle a[aria-current="true"] { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+
+.gb-meta { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); align-items: center; color: var(--muted);
+  font-size: var(--fs-sm); margin-bottom: var(--sp-3); }
+.gb-meta b { color: var(--ink); }
+
+/* live flow strip: operations left to right (mirrors in RTL), WIP badge between */
+.gb-flow { display: flex; align-items: stretch; gap: 0; overflow-x: auto; padding-bottom: var(--sp-2);
+  overscroll-behavior-x: contain; }
+.gb-op { flex: 0 0 auto; min-width: 104px; max-width: 150px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  padding: var(--sp-2); background: var(--panel); display: flex; flex-direction: column; gap: 2px; }
+.gb-op .nm { font-size: var(--fs-xs); color: var(--ink-2); line-height: 1.25; min-height: 2.5em; }
+.gb-op .v { font-weight: 700; font-variant-numeric: tabular-nums; font-size: var(--fs-lg); }
+.gb-op .r { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.gb-op.crit { border-color: var(--crit); background: var(--crit-bg); }
+.gb-op.crit .v { color: var(--crit); }
+.gb-op.slow { border-color: var(--warn); }
+.gb-wip { flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; align-items: center;
+  padding: 0 4px; min-width: 44px; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.gb-wip b { display: block; padding: 2px 8px; border-radius: var(--r-pill); background: var(--panel-2);
+  border: 1px solid var(--line); color: var(--ink-2); }
+.gb-wip.warn b { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+.gb-wip.crit b { background: var(--crit-bg); color: var(--crit); border-color: transparent; }
+.gb-line + .gb-line { margin-top: var(--sp-4); }
+
+/* trend sparkline (7 days) */
+.gb-spark { display: inline-flex; align-items: flex-end; gap: 2px; height: 24px; vertical-align: middle; }
+.gb-spark i { display: block; width: 6px; min-height: 2px; background: var(--ink-2); border-radius: 1px; opacity: .55; }
+.gb-spark i.over { background: var(--warn); opacity: 1; }
+.gb-spark i.none { background: var(--line); opacity: 1; }
+
+/* bulletin editor rows */
+.gb-edit input, .gb-edit select { min-height: 48px; padding: 4px 8px; border: 1px solid var(--line);
+  border-radius: var(--r-sm); background: var(--panel); color: var(--ink); font: inherit; width: 100%; }
+.gb-edit .w-seq { width: 64px; } .gb-edit .w-num { width: 84px; } .gb-edit .w-name { min-width: 180px; }
+.gb-edit .w-mc { min-width: 130px; } .gb-edit .w-sk { min-width: 150px; }
+.gb-edit td { vertical-align: middle; }
+.gb-suggest { border-color: var(--info) !important; }
+.gb-add { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); align-items: end; }
+.gb-add .field { margin-bottom: 0; }
+
+.gb-who { display: flex; flex-wrap: wrap; gap: 4px; }
+.gb-why { font-size: var(--fs-xs); color: var(--muted); }
+tr.gb-bneck td { background: var(--crit-bg); }
+tr.gb-gap td { background: var(--warn-bg); }
+
+@media (max-width: 640px) {
+  .gb-op { min-width: 92px; }
+  .gb-add { grid-template-columns: 1fr 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gb-flow { scroll-behavior: auto; }
+}

@@ -31,18 +31,25 @@
   </a>
 </div>
 
-{# My assigned work #}
-<h3 class="mt-6" data-i18n="m.my_work">My assigned work</h3>
-<div class="floor-list mt-3">
-  {% for t in mine %}
+{% macro card(t, show_no=False) %}
   <a class="floor-card {{ t.priority }}" href="{{ url_for('maintenance.ticket_detail', tid=t.id) }}">
     <div class="fc-main">
-      <div class="fc-top"><b>{{ t.machine_code }}</b><span class="badge {{ mbadge(t.priority) }}">{{ t.priority|mhuman }}</span></div>
+      <div class="fc-top"><b>{% if show_no %}{{ t.ticket_no }} · {% endif %}{{ t.machine_code }}</b><span class="badge {{ mbadge(t.priority) }}">{{ t.priority|mhuman }}</span></div>
       <div class="fc-desc">{{ (t.description or '')[:80]|ut }}</div>
-      <span class="badge {{ mbadge(t.status) }}">{{ t.status|mhuman }}</span>
+      <div class="flex gap wrap center">
+        <span class="badge {{ mbadge(t.status) }}">{{ t.status|mhuman }}</span>
+        {% if t.overdue %}<span class="badge b-critical" data-i18n="mt2b.overdue">Overdue</span>{% endif %}
+        {% if t.age %}<span class="muted" style="font-size:12px">{{ t.age[0] }}<span data-i18n="mt2b.u_{{ t.age[1] }}">{{ t.age[1] }}</span></span>{% endif %}
+      </div>
     </div>
     <svg class="ico fc-arrow"><use href="#i-external"></use></svg>
   </a>
+{% endmacro %}
+
+{# My assigned work: only what I can act on now #}
+<h3 class="mt-6" data-i18n="m.my_work">My assigned work</h3>
+<div class="floor-list mt-3">
+  {% for t in mine %}{{ card(t) }}
   {% else %}
   <div class="panel"><div class="empty">
     <svg class="ico"><use href="#i-check"></use></svg>
@@ -50,6 +57,24 @@
   </div></div>
   {% endfor %}
 </div>
+
+{# Repaired by me: now waiting for the test or for the manager to close #}
+{% if mine_waiting %}
+<h3 class="mt-6" data-i18n="mt2b.waiting_others">Done by you, waiting for others</h3>
+<p class="muted" data-i18n="mt2b.waiting_others_sub">The machine is being tried, or the manager has to close the ticket. Nothing to do for you.</p>
+<div class="floor-list mt-3">
+  {% for t in mine_waiting %}{{ card(t) }}{% endfor %}
+</div>
+{% endif %}
+
+{# What I reported (line leaders) #}
+{% if reported %}
+<h3 class="mt-6" data-i18n="mt2b.my_reports">My reports</h3>
+<div class="floor-list mt-3">
+  {% for t in reported %}{{ card(t, True) }}{% endfor %}
+</div>
+<a class="btn btn-ghost mt-3" style="min-height:44px" href="{{ url_for('maintenance.tickets', f='reported', closed=1, view='list') }}"><span data-i18n="mt2b.all_my_reports">All my reports</span></a>
+{% endif %}
 
 {# Other open tickets #}
 <h3 class="mt-6" data-i18n="m.open_tickets">Open tickets</h3>

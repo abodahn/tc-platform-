@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Defect heatmap · Garments IO{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-quality.css') }}">
+{% endblock %}
+{% block content %}
+{% set qtab = 'heatmap' %}
+{% include "gio/quality/_nav.html" %}
+<div class="gio-head">
+  <div>
+    <h1 data-i18n="gio.quality.heat.title">Defect heatmap</h1>
+    <div class="sub" data-i18n="gio.quality.heat.sub">Where on the garment the defects are found. Darker means more defects.</div>
+  </div>
+</div>
+{% include "gio/quality/_filters.html" %}
+
+<div class="gio-kpis">
+  <div class="gio-kpi"><div class="v gio-num">{{ h.total|round(0)|int }}</div><div class="l" data-i18n="gio.quality.heat.total">Defects in the period</div></div>
+  <div class="gio-kpi"><div class="v gio-num">{{ (h.total - h.unzoned)|round(0)|int }}</div><div class="l" data-i18n="gio.quality.heat.zoned">On a spot of the garment</div></div>
+  <div class="gio-kpi"><div class="v gio-num">{{ h.unzoned|round(0)|int }}</div><div class="l" data-i18n="gio.quality.heat.unzoned">Whole garment / no spot</div></div>
+</div>
+
+{% if not h.total %}
+<div class="panel"><div class="gio-empty">
+  <b data-i18n="gio.quality.heat.empty">No defects in this period</b>
+  <span data-i18n="gio.quality.heat.empty_d">Widen the dates or clear a filter. Defects appear here as soon as inspectors tap them on the Inspect screen.</span>
+</div></div>
+{% else %}
+<div class="gio-grid-2">
+  <section class="panel panel-pad" aria-labelledby="gqHeatH">
+    <h2 id="gqHeatH" class="sr-only" data-i18n="gio.quality.heat.map">Heatmap</h2>
+    {% include "gio/quality/_silhouettes.html" %}
+    <div class="gq-legend mt-4" aria-hidden="true">
+      <span data-i18n="gio.quality.heat.fewer">Fewer</span>
+      {% for i in range(0, 6) %}<span class="gq-sw h{{ i }}"></span>{% endfor %}
+      <span data-i18n="gio.quality.heat.more">More</span>
+      <span>· <span data-i18n="gio.quality.heat.max">Most in one zone</span>: <b class="gio-num">{{ h.max|round(0)|int }}</b></span>
+    </div>
+  </section>
+  <section class="panel" aria-labelledby="gqHeatT">
+    <div class="panel-head"><h3 id="gqHeatT" data-i18n="gio.quality.heat.table">Defects by zone</h3></div>
+    <div class="tbl-scroll">
+      <table class="tbl">
+        <thead><tr><th data-i18n="gio.quality.heat.zone">Zone</th><th class="gio-num" data-i18n="gio.quality.heat.count">Defects</th><th class="gio-num" data-i18n="gio.quality.heat.share">Share</th><th><span class="sr-only" data-i18n="gio.quality.heat.level">Level</span></th></tr></thead>
+        <tbody>
+        {% for r in h.rows %}
+          <tr><td{% if r.zone in zone_en %} data-i18n="gio.quality.zone.{{ r.zone }}"{% endif %}>{{ zone_en.get(r.zone, r.zone) }}</td>
+              <td class="gio-num">{{ r.n|round(0)|int }}</td><td class="gio-num">{{ r.pct }}%</td>
+              <td><span class="gq-sw h{{ heat.get(r.zone, 0) }}" aria-hidden="true"></span></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+{% endif %}
+{% endblock %}

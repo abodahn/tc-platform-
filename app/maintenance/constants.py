@@ -43,7 +43,9 @@ TICKET_BOARD = [
     ("m.col_spare", "Spare & Approval",
      ["spare_required", "waiting_stock", "waiting_approval", "approved_issue"]),
     ("m.col_repair", "Repair / Testing", ["parts_issued", "repair", "testing"]),
-    ("m.col_done", "Resolved / Closed", ["resolved", "closed", "rejected", "cancelled"]),
+    # 'resolved' has its own column so the manager sees what waits for his Close.
+    ("mt2b.col_ready", "Ready to close", ["resolved"]),
+    ("mt2b.col_closed", "Closed", ["closed", "rejected", "cancelled"]),
 ]
 
 PRIORITIES = ["critical", "high", "medium", "low"]
@@ -115,7 +117,8 @@ MAINT_PERMISSIONS = [
 # Map new maintenance roles -> the maintenance permissions they hold.
 MAINT_ROLE_PERMS = {
     "maintenance_manager": ["maint_view", "maint_ticket_create", "maint_manage",
-                            "maint_approve", "maint_technician"],
+                            "maint_approve", "maint_technician",
+                            "maint_admin"],  # settings/master data: owner decision 2026-12-14
     "maintenance_technician": ["maint_view", "maint_ticket_create", "maint_technician"],
     "storekeeper": ["maint_view", "maint_store", "maint_approve"],
     "production_supervisor": ["maint_view", "maint_ticket_create"],

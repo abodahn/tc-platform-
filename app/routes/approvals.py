@@ -4039,7 +4039,7 @@ from app.routes import approvals_analytics  # noqa: E402,F401  (analytics routes
 from app.routes import approvals_itemctl  # noqa: E402,F401  Item control rung (settings + access)
 from app.routes import approvals_itemlife  # noqa: E402,F401  item life cycle + form hints
 from app.routes.approvals_mbudget import _mb_view  # noqa: E402  monthly budgets (lane A)
-
+from app.routes import approvals_monthly  # noqa: E402,F401  monthly report + department managers
 
 
 # Requesters see only their own requests. One guard for every procurement URL
