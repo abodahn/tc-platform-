@@ -486,8 +486,15 @@ def parse_filters(args, default_days=7):
             "garment": garment if garment in ZONES else None}
 
 
-def _gio_defects(conn, f):
-    q = ("SELECT d.code, d.zone, d.severity, d.op_id, d.employee_id, p.line_id, p.order_id, p.stage, p.result "
+_GROUP_COLS = {"code": "d.code", "zone": "d.zone", "op_id": "d.op_id", "employee_id": "d.employee_id",
+               "line_id": "p.line_id"}
+
+
+def _gio_defects(conn, f, by=("code",)):
+    """Tally defects counted in SQL, grouped by `by` -> [{<by cols>, qty}]. A year's range
+    is up to a few hundred thousand rows, so they are never pulled into Python one by one."""
+    cols = [_GROUP_COLS[k] for k in by]
+    q = ("SELECT " + ", ".join("%s AS %s" % (c, k) for c, k in zip(cols, by)) + ", COUNT(*) AS qty "
          "FROM gio_qc_piece_defects d JOIN gio_qc_pieces p ON p.id=d.piece_id "
          "WHERE p.voided=0 AND p.work_date>=? AND p.work_date<=?")
     args = [f["d1"], f["d2"]]
@@ -495,7 +502,7 @@ def _gio_defects(conn, f):
         if f.get(k):
             q += " AND %s=?" % col
             args.append(f[k])
-    return [dict(r) for r in conn.execute(q, args).fetchall()]
+    return [dict(r) for r in conn.execute(q + " GROUP BY " + ", ".join(cols), args).fetchall()]
 
 
 def _qc_fallback(conn, f):
@@ -538,12 +545,12 @@ def heatmap(conn, f, garment=None):
     garment count, so a tee's 'hem' never paints the jeans."""
     counts = {}
     total = unzoned = 0.0
-    rows = _gio_defects(conn, f)
+    rows = _gio_defects(conn, f, ("zone", "line_id"))
     if garment and not f.get("line_id"):
         ids = {ln["id"] for ln in core.lines(conn, active_only=False) if garment_of(ln) == garment}
         rows = [r for r in rows if r["line_id"] in ids]
     for r in rows + _qc_fallback(conn, f):
-        q = r.get("qty", 1)
+        q = float(r["qty"] or 0)
         total += q
         if r["zone"]:
             counts[r["zone"]] = counts.get(r["zone"], 0) + q
@@ -565,14 +572,12 @@ def heat_level(n, mx):
 def pareto(conn, f, by="code", lang="en"):
     """by code | op | operator -> app.quality.services.pareto rows + label/key."""
     cmap = code_map(conn)
-    rows = _gio_defects(conn, f)
     if by == "code":
-        rows = rows + _qc_fallback(conn, f)
-        keyed = [{"defect_type": r["code"] or "?", "qty": r.get("qty", 1)} for r in rows]
-    elif by == "op":
-        keyed = [{"defect_type": str(r["op_id"]), "qty": 1} for r in rows if r["op_id"]]
+        rows = _gio_defects(conn, f, ("code",)) + _qc_fallback(conn, f)
+        keyed = [{"defect_type": r["code"] or "?", "qty": r["qty"]} for r in rows]
     else:
-        keyed = [{"defect_type": str(r["employee_id"]), "qty": 1} for r in rows if r["employee_id"]]
+        col = "op_id" if by == "op" else "employee_id"
+        keyed = [{"defect_type": str(r[col]), "qty": r["qty"]} for r in _gio_defects(conn, f, (col,)) if r[col]]
     out = _qcs().pareto(keyed)
     names = {}
     if by == "op" and out:

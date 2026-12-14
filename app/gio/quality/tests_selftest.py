@@ -345,11 +345,14 @@ def main():
         rows = S.pareto(conn, S.parse_filters({"line": str(lid)}), "code")
         check("fallback skipped under a line filter", not any(r["key"] == "TR04" for r in rows))
         fa = S.parse_filters({})
-        fb1, g1 = sum(x["qty"] for x in S._qc_fallback(conn, fa)), len(S._gio_defects(conn, fa))
+        fb1, g1 = sum(x["qty"] for x in S._qc_fallback(conn, fa)), sum(x["qty"] for x in S._gio_defects(conn, fa))
         piece(result="defect", defects=[{"code": "ST05", "zone": "hem_l"}])
-        fb2, g2 = sum(x["qty"] for x in S._qc_fallback(conn, fa)), len(S._gio_defects(conn, fa))
+        fb2, g2 = sum(x["qty"] for x in S._qc_fallback(conn, fa)), sum(x["qty"] for x in S._gio_defects(conn, fa))
         check("owned inspections not counted twice (fallback %s==%s, tally %d->%d)" % (fb1, fb2, g1, g2),
               fb1 == fb2 and g2 == g1 + 1)
+        gd = S._gio_defects(conn, fa)
+        check("tally defects are counted in SQL (one row per code)", len(gd) == len({x["code"] for x in gd})
+              and any(x["qty"] > 1 for x in gd), gd[:3])
         check("pareto total = tally + fallback", abs(sum(r["qty"] for r in S.pareto(conn, fa, "code")) - (fb2 + g2)) < 0.01)
 
         # ---- board + cost
