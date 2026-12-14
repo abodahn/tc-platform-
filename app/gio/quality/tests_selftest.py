@@ -99,6 +99,12 @@ def static_checks():
     missing = sorted(k for k in pykeys if not has(k))
     check("i18n: %d service/view result keys exist" % len(pykeys), not missing, missing)
 
+    # review fixes, static side
+    css = (ROOT / "app" / "static" / "css" / "gio-quality.css").read_text(encoding="utf-8")
+    check("css: [hidden] beats .flex/.btn on the tally screen", ".gq-after[hidden]" in css and ".gq-scan [hidden]" in css)
+    check("js: Undo stays reachable after a Pass (afterEl hidden only by Undo)", js.count("afterEl.hidden = true") == 1)
+    check("js: changing the order reloads the inline op list", "reloadFor(" in js and "&order=" in js)
+
     # silhouettes draw exactly the zones the services accept
     for g, views in S.ZONES.items():
         for v, zs in views.items():
@@ -208,6 +214,12 @@ def main():
         ok, r = piece(result="defect", piece_id=pid, defects=[{"code": "ST01", "zone": "inseam_r"}])
         check("second defect appended to the same piece", ok and r["piece_id"] == pid
               and r["counters"]["checked"] == 2 and r["counters"]["defects"] == 2, r)
+        nd0 = conn.execute("SELECT COUNT(*) c FROM gio_qc_piece_defects WHERE piece_id=?", (pid,)).fetchone()["c"]
+        ok1, _ = piece(result="defect", piece_id=pid, defects=[{"code": "ST04", "zone": "fly"}], client_uid="app-1")
+        ok2, r2 = piece(result="defect", piece_id=pid, defects=[{"code": "ST04", "zone": "fly"}], client_uid="app-1")
+        nd1 = conn.execute("SELECT COUNT(*) c FROM gio_qc_piece_defects WHERE piece_id=?", (pid,)).fetchone()["c"]
+        check("retried 'add another defect' (same uid) applied once", ok1 and ok2 and r2.get("dup") and nd1 == nd0 + 1,
+              (nd0, nd1, r2))
         check("bad: pass with defects", piece(defects=[{"code": "ST03"}]) == (False, "gio.quality.err.result"))
         check("bad: defect without defects", piece(result="defect") == (False, "gio.quality.err.result"))
         check("bad: zone not on jeans", piece(result="defect", defects=[{"code": "ST03", "zone": "collar"}])
@@ -229,6 +241,15 @@ def main():
         prow = conn.execute("SELECT * FROM gio_qc_pieces WHERE id=?", (r["piece_id"],)).fetchone()
         check("inline: operator's op filled from today's assignment", ok and prow["op_id"] == side["id"], dict(prow))
         check("inline: bad op", piece(stage="inline", op_id=999999) == (False, "gio.quality.err.op"))
+        cur = conn.execute("INSERT INTO pln_ops (order_id, seq, name, smv) VALUES (?,?,?,?)",
+                           ((oid or 0) + 987654, 1, "QA op of another order", 0.5))
+        foreign_op = cur.lastrowid
+        conn.commit()
+        check("inline: op from another order's bulletin refused",
+              piece(stage="inline", op_id=foreign_op) == (False, "gio.quality.err.op_order"))
+        ok, r = piece(stage="inline", op_id=side["id"])
+        check("inline: op of the piece's order accepted", ok and conn.execute(
+            "SELECT op_id FROM gio_qc_pieces WHERE id=?", (r["piece_id"],)).fetchone()["op_id"] == side["id"])
         check("inline: bad operator", piece(stage="inline", employee_id=999999) == (False, "gio.quality.err.operator"))
         ok, r = piece(stage="inline", employee_id=emps[0], result="defect", defects=[{"code": "ST03", "zone": None}])
         d = conn.execute("SELECT * FROM gio_qc_piece_defects WHERE piece_id=?", (r["piece_id"],)).fetchone()
@@ -251,6 +272,22 @@ def main():
         S.sync_rollup(conn, lid, wd, S.slot_now(), "endline", admin)
         check("re-sync does not double count", len(conn.execute("SELECT id FROM qc_defects WHERE inspection_id=?",
                                                                  (iid,)).fetchall()) == nd)
+        # a defect another request has claimed (0) is not pushed a second time
+        ok, r = piece(result="defect", defects=[{"code": "ST02", "zone": "inseam_l"}])
+        cd_id = conn.execute("SELECT id FROM gio_qc_piece_defects WHERE piece_id=?", (r["piece_id"],)).fetchone()["id"]
+        conn.execute("UPDATE gio_qc_piece_defects SET qc_defect_id=0 WHERE id=?", (cd_id,))
+        conn.execute("UPDATE qc_defects SET notes='moved' WHERE notes=?", ("Garments IO #%d ST02" % cd_id,))
+        conn.commit()
+        n0 = conn.execute("SELECT COUNT(*) c FROM qc_defects WHERE inspection_id=?", (iid,)).fetchone()["c"]
+        S.sync_rollup(conn, lid, wd, S.slot_now(), "endline", admin)
+        check("claimed defect not pushed twice", conn.execute("SELECT COUNT(*) c FROM qc_defects WHERE inspection_id=?",
+                                                              (iid,)).fetchone()["c"] == n0)
+        conn.execute("UPDATE qc_defects SET notes=? WHERE notes='moved'", ("Garments IO #%d ST02" % cd_id,))
+        conn.commit()
+        S.sync_rollup(conn, lid, wd, S.slot_now(), "endline", admin)
+        lk = conn.execute("SELECT qc_defect_id FROM gio_qc_piece_defects WHERE id=?", (cd_id,)).fetchone()[0]
+        check("pushed-but-unlinked defect is linked, not re-added", lk and lk > 0 and conn.execute(
+            "SELECT COUNT(*) c FROM qc_defects WHERE inspection_id=?", (iid,)).fetchone()["c"] == n0, (lk, n0))
         # undo
         ok, r = piece(result="defect", defects=[{"code": "WA04", "zone": "front_panel_r"}])
         vid = r["piece_id"]
@@ -285,6 +322,10 @@ def main():
         f = S.parse_filters({"line": str(lid)})
         h = S.heatmap(conn, f)
         check("heatmap counts zones", h["zones"].get("side_seam_l") == 1 and h["unzoned"] >= 1 and h["max"] >= 1, h)
+        h_j = S.heatmap(conn, S.parse_filters({}), "jeans")
+        h_s = S.heatmap(conn, S.parse_filters({}), "shirt")
+        check("heatmap without a line counts only that garment's lines",
+              h_j["zones"].get("side_seam_l", 0) >= 1 and not h_s["zones"].get("side_seam_l"), (h_j["zones"], h_s["zones"]))
         check("heat level scale", S.heat_level(0, 5) == 0 and S.heat_level(5, 5) == 5 and S.heat_level(1, 50) == 1)
         rows = S.pareto(conn, f, "code")
         check("pareto by code: ST03 first, cum 100", rows and rows[0]["key"] == "ST03" and rows[-1]["cum_pct"] == 100.0,
@@ -401,6 +442,10 @@ def main():
         e = S.effectiveness(conn, {"line_id": lid, "code": "ST03", "done_at": (today - timedelta(days=3)).isoformat() + " 10:00:00"})
         check("effectiveness windows: 7d before, days after", e["before"]["d2"] == (today - timedelta(days=4)).isoformat()
               and e["after"]["days"] == 3 and e["after"]["checked"] > 0, e)
+        late = (today - timedelta(days=3)).isoformat() + " 23:30:00"   # 01:30 next day in Cairo
+        e = S.effectiveness(conn, {"line_id": lid, "code": "ST03", "done_at": late})
+        check("effectiveness anchor is the Cairo day of done_at", e["anchor"] == (today - timedelta(days=2)).isoformat(),
+              e["anchor"])
         ok, cid2 = S.capa_create(conn, dict(good, due_date=(today - timedelta(days=2)).isoformat(), problem="Late one"), admin)
         conn.commit()
         check("capa: void needs a reason", S.capa_update(conn, cid2, "void", {}, admin) == (False, "gio.quality.err.reason"))
@@ -429,6 +474,9 @@ def main():
         check("search defect code by name", any("ST03" in x["name"] for x in S.search(conn, "open seam", admin)))
         check("search defect code in Arabic", any("ST03" in x["name"] for x in S.search(conn, "خياطة مفتوحة", admin)))
         check("search too short", S.search(conn, "a", admin) == [])
+        nobody = {"username": "nobody", "role": "normal_user"}
+        check("search / my_work empty without gio_view",
+              S.search(conn, "late one", nobody) == [] and S.my_work(conn, nobody) == [])
 
         # ---- defect code master
         nc = {"code": "QX1", "name_en": "Test fault", "name_ar": "عيب تجربة", "name_tr": "Test hatası",
@@ -490,6 +538,10 @@ def main():
     check("inline shows operation + operator pad", b'id="gqOp"' in r.data and b'QA-BADGE-1' not in r.data
           and b'data-emp=' in r.data)
     get("/gio/quality/check?line=abc&stage=bogus")
+    r = get("/gio/quality/check?line=%d&stage=inline&order=%s" % (lid, oid))
+    check("check page takes ?order= and lists its bulletin", ('"order_id": %s' % oid).encode() in r.data
+          and ('value="%d"' % side["id"]).encode() in r.data, r.data.count(b"order_id"))
+    get("/gio/quality/check?line=%d&stage=inline&order=999999" % lid)
     r = c.post("/gio/quality/api/piece", json={"line_id": lid, "stage": "endline", "result": "pass",
                                                "client_uid": "route-1"}, headers=H)
     check("api piece ok", r.status_code == 200 and r.json["ok"] and r.json["counters"]["checked"] >= 1, r.data[:200])
