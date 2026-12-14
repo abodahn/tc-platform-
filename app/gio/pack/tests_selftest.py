@@ -518,6 +518,16 @@ def route_tests(app, oid, c30):
     check("GET pages never write: carton reads 'shipped', the row is left to the sweep",
           r.status_code == r2.status_code == r3.status_code == 200 and st == "closed"
           and b'data-i18n="gio.pack.st.shipped"' in r.data, st)
+    conn = get_db()
+    _sd = conn.execute("SELECT ship_date FROM ord_orders WHERE id=?", (oid,)).fetchone()["ship_date"]
+    conn.execute("UPDATE ord_orders SET ship_date='2020-01-01' WHERE id=?", (oid,))
+    conn.commit()
+    rl = c.get("/gio/pack/ready")
+    conn.execute("UPDATE ord_orders SET ship_date=? WHERE id=?", (_sd, oid))
+    conn.commit()
+    conn.close()
+    check("ready page: a past ship date gets its own 'ship date passed' card",
+          rl.status_code == 200 and b'data-i18n="gio.pack.work.ship_late"' in rl.data)
     j = c.post("/gio/pack/api/scan", json={"size": "S", "carton_id": ctn[1]["id"], "delta": "7",
                                            "client_uid": "bad-delta"}, headers=H).json
     check("api scan: unknown delta refused, not counted as +1", not j["ok"] and j["error_key"] == "gio.err.bad_value", j)

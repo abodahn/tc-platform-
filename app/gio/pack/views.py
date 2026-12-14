@@ -420,8 +420,10 @@ def pack_ready():
         rows = svc.ready_board(conn)
     finally:
         conn.close()
-    soon = [r for r in rows if r["risk"] == "crit"]
-    return render_template("gio/pack/ready.html", active="gio", rows=rows, soon=soon,
+    crit = [r for r in rows if r["risk"] == "crit"]
+    late = [r for r in crit if (r["days"] or 0) < 0]          # past ship date: not "ships within N days"
+    soon = [r for r in crit if (r["days"] or 0) >= 0]
+    return render_template("gio/pack/ready.html", active="gio", rows=rows, soon=soon, late=late,
                            n_can=sum(1 for r in rows if r["can_ship"]), days=svc.SHIP_SOON_DAYS)
 
 

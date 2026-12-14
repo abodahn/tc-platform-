@@ -20,6 +20,7 @@
 <div class="gio-kpis">
   <div class="gio-kpi"><div class="v">{{ rows|length }}</div><div class="l" data-i18n="gio.pack.ready.orders">Orders in packing</div></div>
   <div class="gio-kpi {{ 'ok' if n_can else '' }}"><div class="v">{{ n_can }}</div><div class="l" data-i18n="gio.pack.ready.can">Can ship</div></div>
+  {% if late %}<div class="gio-kpi crit"><div class="v">{{ late|length }}</div><div class="l" data-i18n="gio.pack.work.ship_late">Ship date passed, not fully packed</div></div>{% endif %}
   <div class="gio-kpi {{ 'crit' if soon else 'ok' }}"><div class="v">{{ soon|length }}</div><div class="l"><span data-i18n="gio.pack.ready.risk">At risk: ships within</span> {{ days }} <span data-i18n="gio.pack.ready.days">days, not fully packed</span></div></div>
 </div>
 
