@@ -39,6 +39,12 @@
 <div class="grid cols-4 m-kpis">
   {{ k('', 'kanban', kpis.open_tickets, 'm.open_tickets',
        url_for('maintenance.tickets', status='open')) }}
+  {{ k('warn', 'users', kpis.unassigned, 'mt2b.f_none',
+       url_for('maintenance.tickets', f='none')) }}
+  {{ k('warn', 'clock', kpis.overdue, 'mt2b.overdue',
+       url_for('maintenance.tickets', f='overdue')) }}
+  {{ k('info', 'check', kpis.to_close, 'mt2b.f_close',
+       url_for('maintenance.tickets', f='close')) }}
   {{ k('warn', 'alert', kpis.critical, 'm.critical',
        url_for('maintenance.tickets', priority='critical')) }}
   {{ k('info', 'check', kpis.pending_appr, 'm.pending_appr',
@@ -54,7 +60,7 @@
   {{ k('info', 'settings', kpis.under_maint, 'm.under_maint',
        url_for('maintenance.machines', status='under_maintenance')) }}
   {{ k('warn', 'cart', kpis.waiting_spare, 'm.waiting_spare',
-       url_for('maintenance.machines', status='waiting_spare')) }}
+       url_for('maintenance.tickets', status='parts')) }}
   {{ k('warn', 'alert', kpis.out_stock, 'm.out_stock',
        url_for('maintenance.spares', stock='out')) }}
 </div>
@@ -63,9 +69,27 @@
 <div class="grid cols-4 m-kpis">
   {{ k('warn', 'boxes', kpis.low_stock, 'm.low_stock',
        url_for('maintenance.spares', stock='low')) }}
-  {{ k('', 'clock', kpis.downtime_month, 'm.downtime_month') }}
+  {{ k('', 'clock', kpis.downtime_month, 'mt2b.downtime_stopped') }}
   {{ k('good', 'trend', kpis.mttr, 'm.mttr') }}
   {{ k('good', 'shield', kpis.sla, 'm.sla', '', '%') }}
+</div>
+
+{# Who is on what right now: technicians by permission, open jobs and the running session. #}
+<div class="panel mt-6">
+  <div class="panel-head"><h3 data-i18n="mt2b.workload">Technicians now</h3>
+    <a class="tag" href="{{ url_for('maintenance.tickets', f='none') }}"><span data-i18n="mt2b.f_none">Unassigned</span>: {{ kpis.unassigned }}</a></div>
+  <div class="tbl-wrap"><table class="tbl">
+    <thead><tr><th data-i18n="mt2b.technician">Technician</th><th data-i18n="mt2b.open_jobs">Open jobs</th>
+      <th data-i18n="mt2b.working_on">Working on now</th></tr></thead>
+    <tbody>{% for w in workload %}
+      <tr><td><b>{{ w.name }}</b></td>
+        <td><a href="{{ url_for('maintenance.tickets', tech=w.name) }}" style="display:inline-block;min-width:44px;min-height:44px;line-height:44px"><b>{{ w.open }}</b></a></td>
+        <td>{% if w.now %}<a href="{{ url_for('maintenance.ticket_detail', tid=w.now.ticket_id) }}"><b>{{ w.now.machine_code or w.now.ticket_no }}</b></a>
+            <span class="muted">· {{ w.now.ticket_no }} · <span data-i18n="mf.since">since</span> {{ w.now.started_at|lt }}</span>
+          {% elif w.open %}<span class="muted" data-i18n="mt2b.not_started">Has jobs, not working on one now</span>
+          {% else %}<span class="badge b-live" data-i18n="mt2b.free">Free</span>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="3" class="empty muted" data-i18n="mt2b.no_techs">No user has the technician permission yet.</td></tr>{% endfor %}</tbody>
+  </table></div>
 </div>
 
 <a class="ai-banner mt-6" href="{{ url_for('maintenance.ai_insights') }}">

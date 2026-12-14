@@ -33,6 +33,13 @@ MESSAGES = {
     "Reported again from QR": {"ar": "بلاغ تاني من كود المكنة", "tr": "QR'dan tekrar bildirildi"},
     "%s (%s): reported again from the machine sticker": {"ar": "%s (%s): العامل بلّغ تاني من استيكر المكنة", "tr": "%s (%s): makine etiketinden tekrar bildirildi"},
     "%s (%s): reported again from the machine sticker - the machine is stopped": {"ar": "%s (%s): العامل بلّغ تاني من استيكر المكنة - المكنة واقفة", "tr": "%s (%s): makine etiketinden tekrar bildirildi - makine duruyor"},
+    "Write 1 to 3 shift start times, like 07:00,15:00,23:00.": {"ar": "اكتب من 1 لـ 3 مواعيد لبداية الورديات، زي 07:00,15:00,23:00.", "tr": "07:00,15:00,23:00 gibi 1 ile 3 arası vardiya başlangıç saati yazın."},
+    "A place needs a code and a name.": {"ar": "المكان لازم يكون له كود واسم.", "tr": "Bir yerin kodu ve adı olmalı."},
+    "A place with this code already exists.": {"ar": "فيه مكان بنفس الكود ده.", "tr": "Bu koda sahip bir yer zaten var."},
+    "This place was removed from the list. Press Save to bring it back.": {"ar": "المكان ده اتشال من القايمة قبل كده. دوس حفظ عشان يرجع.", "tr": "Bu yer listeden kaldırılmıştı. Geri getirmek için Kaydet'e basın."},
+    "Reported again": {"ar": "بلاغ تاني على نفس المكنة", "tr": "Tekrar bildirildi"},
+    "%s (%s): another worker reported this machine again": {"ar": "%s (%s): عامل تاني بلّغ عن نفس المكنة", "tr": "%s (%s): başka bir çalışan bu makineyi tekrar bildirdi"},
+    "%s (%s): another worker reported this machine again - the machine is stopped": {"ar": "%s (%s): عامل تاني بلّغ عن نفس المكنة - المكنة واقفة", "tr": "%s (%s): başka bir çalışan bu makineyi tekrar bildirdi - makine duruyor"},
     "Spare request resumed": {"ar": "تم استئناف طلب قطع الغيار", "tr": "Yedek parça talebi devam ediyor"},
     "%s: stock arrived, the request is back in the flow": {"ar": "%s: وصل المخزون وتم استئناف إجراءات الطلب", "tr": "%s: stok geldi, talep sürece geri döndü"},
     "Work order assigned": {"ar": "تم إسناد أمر العمل", "tr": "İş emri atandı"},
@@ -40,6 +47,59 @@ MESSAGES = {
     "Spare request rejected": {"ar": "تم رفض طلب قطع الغيار", "tr": "Yedek parça talebi reddedildi"},
     "Spare request returned": {"ar": "تمت إعادة طلب قطع الغيار للتوضيح", "tr": "Yedek parça talebi açıklama için iade edildi"},
     "Spare request approved": {"ar": "تمت الموافقة على طلب قطع الغيار", "tr": "Yedek parça talebi onaylandı"},
+    # --- parts / store / PM notices (fix lane D) ---
+    "Spare part not in stock": {"ar": "القطعة مش موجودة في المخزن", "tr": "Yedek parça stokta yok"},
+    "%s: the part is not in the store. It is being bought; you will be told when it arrives.": {
+        "ar": "%s: القطعة مش موجودة في المخزن. بيتم شراؤها، وهنبلغك أول ما توصل.",
+        "tr": "%s: parça depoda yok. Satın alınıyor; geldiğinde size bildirilecek.",
+    },
+    "%s was sent back with a question: %s": {
+        "ar": "%s رجع لك بسؤال: %s",
+        "tr": "%s bir soruyla geri gönderildi: %s",
+    },
+    "%s approved. The store will issue the parts.": {
+        "ar": "تمت الموافقة على %s. المخزن هيصرف القطع.",
+        "tr": "%s onaylandı. Depo parçaları verecek.",
+    },
+    "Spare parts issued": {"ar": "تم صرف قطع الغيار", "tr": "Yedek parçalar verildi"},
+    "%s: parts issued. Collect them from the store and confirm receiving.": {
+        "ar": "%s: القطع اتصرفت. استلمها من المخزن وأكّد الاستلام.",
+        "tr": "%s: parçalar verildi. Depodan alın ve teslim aldığınızı onaylayın.",
+    },
+    "Parts returned to store": {"ar": "قطع رجعت للمخزن", "tr": "Parçalar depoya iade edildi"},
+    "%s: %s x %s returned by the technician. Please check the shelf.": {
+        "ar": "%s: الفني رجّع %s عدد %s. راجع الرف من فضلك.",
+        "tr": "%s: teknisyen %s x %s iade etti. Lütfen rafı kontrol edin.",
+    },
+    "Spare request cancelled": {"ar": "تم إلغاء طلب قطع الغيار", "tr": "Yedek parça talebi iptal edildi"},
+    "%s was cancelled. Do not issue it.": {
+        "ar": "تم إلغاء %s. متصرفوش.",
+        "tr": "%s iptal edildi. Vermeyin.",
+    },
+    "Preventive maintenance due": {"ar": "صيانة وقائية مطلوبة", "tr": "Önleyici bakım zamanı"},
+    "%s: %s is due on %s.": {
+        "ar": "%s: %s ميعادها يوم %s.",
+        "tr": "%s: %s için tarih %s.",
+    },
+    "Spare request still waiting": {"ar": "طلب قطع الغيار لسه مستني", "tr": "Yedek parça talebi hâlâ bekliyor"},
+    "%s is still waiting for approval.": {
+        "ar": "%s لسه مستني الموافقة.",
+        "tr": "%s hâlâ onay bekliyor.",
+    },
+    "%s is approved and still waiting to be issued.": {
+        "ar": "%s متوافق عليه ولسه مستني الصرف من المخزن.",
+        "tr": "%s onaylandı ve hâlâ depodan verilmeyi bekliyor.",
+    },
+    "%s: parts were issued. Please confirm you received them.": {
+        "ar": "%s: القطع اتصرفت. أكّد إنك استلمتها من فضلك.",
+        "tr": "%s: parçalar verildi. Lütfen teslim aldığınızı onaylayın.",
+    },
+    # ticket timeline lines written by the system (seeded into the |ut cache: services._system_text)
+    "Purchase request still open: %s. Cancel it in Procurement if the part is no longer needed.": {
+        "ar": "طلب الشراء لسه مفتوح: %s. لو القطعة مش محتاجينها خلاص، الغيه من المشتريات.",
+        "tr": "Satın alma talebi hâlâ açık: %s. Parçaya artık gerek yoksa Satın Alma'dan iptal edin.",
+    },
+    "%s cancelled": {"ar": "تم إلغاء %s", "tr": "%s iptal edildi"},
     "Ticket closed": {"ar": "تم إغلاق التذكرة", "tr": "Talep kapatıldı"},
     "Spare part arrived": {"ar": "وصلت قطعة الغيار", "tr": "Yedek parça geldi"},
     "Parts arrived": {"ar": "وصلت قطع الغيار", "tr": "Parçalar geldi"},

@@ -1085,6 +1085,15 @@ input:focus-visible, select:focus-visible, textarea:focus-visible,
   .topbar .user .meta { display: none; }
   .topbar .search { min-width: 180px; }
 }
+/* Docked sidebar + small laptop: the search box became too wide for the bar and pushed
+   the avatar off-screen (sideways scroll on every page). Search folds to its icon, as on phones. */
+@media (min-width: 1024px) and (max-width: 1199.98px) {
+  .topbar { gap: 10px; padding: 0 16px; }
+  .topbar .search { display: none; }
+  .topbar .search-toggle { display: grid; }
+  .topbar.search-open { flex-wrap: wrap; height: auto; padding-block: 9px; row-gap: 8px; }
+  .topbar.search-open .search { display: block; order: 9; flex: 1 1 100%; max-width: none; }
+}
 
 /* ---- Drawer navigation: tablets and phones ---- */
 @media (max-width: 1023.98px) {

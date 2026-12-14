@@ -139,6 +139,7 @@ NAV = [
         ("maint_locations", "nav.maint_locations", "map", "maintenance.locations", "maint_view", "nav.b_assets"),
         ("maint_needle", "nav.maint_needle", "wallet", "maintenance.needle_costs", "maint_view", "nav.b_assets"),
         ("maint_labels", "mf.nav_labels", "qr", "maintenance.labels", "maint_view", "nav.b_assets"),
+        ("maint_heatmap", "mt2f.nav", "map", "maintenance.heatmap", "maint_view", "nav.b_insight"),
         ("maint_ai", "nav.maint_ai", "sparkles", "maintenance.ai_insights", "maint_view", "nav.b_insight"),
         ("maint_reports", "nav.maint_reports", "chart", "maintenance.reports", "maint_view", "nav.b_insight"),
         ("maint_insights", "mf.nav_insights", "trend", "maintenance.insights", "maint_view", "nav.b_insight"),

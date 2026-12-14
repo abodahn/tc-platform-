@@ -1,0 +1,66 @@
+{# Part status of the ticket `t` (included by ticket_detail.html in its parts area).
+   Data from the mnt_ticket_parts() Jinja global (routes/maintenance.py), so the ticket
+   page's route needs no change. Who/what each spare request waits on, since when, the
+   purchase request it waits for, and the actions the viewer may take on it. #}
+{% set mp = mnt_ticket_parts(t.id) %}
+{% if mp and (mp.reqs or mp.can_return) %}
+<style>
+.mt2d-parts .btn, .mt2d-parts select, .mt2d-parts input { min-height: 44px; }
+.mt2d-prow { padding: 10px 0; border-bottom: 1px solid var(--line-2); }
+.mt2d-prow:last-child { border-bottom: 0; }
+.mt2d-prow .mt2d-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.mt2d-q { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--panel-2, rgba(0,0,0,.04)); overflow-wrap: anywhere; }
+</style>
+<div class="panel mt-4 mt2d-parts" id="mt2d-parts">
+  <div class="panel-head"><h3>🔧 <span data-i18n="mt2d.parts_status">Spare parts for this ticket</span></h3></div>
+  <div class="panel-pad">
+    {% for r in mp.reqs %}
+    <div class="mt2d-prow">
+      <div class="flex gap wrap center"><b>{{ r.request_no }}</b> <span class="badge {{ mbadge(r.status) }}">{{ r.status|mhuman }}</span></div>
+      <div class="muted" style="font-size:13px;margin-top:4px">
+        {% if r.rung %}<span data-i18n="mt2d.waiting_for">Waiting for</span> {{ r.rung.approver_role|mhuman }} · <span data-i18n="mt2d.since">since</span> {{ r.since|lt }}
+        {% elif r.status=='approved' %}<span data-i18n="mt2d.wait_store">Waiting for the store to issue it</span> · <span data-i18n="mt2d.since">since</span> {{ r.since|lt }}
+        {% elif r.status=='issued' %}<span data-i18n="mt2d.wait_receive">Issued. The technician must confirm receiving.</span> · {{ r.since|lt }}
+        {% elif r.status=='out_of_stock' %}<span data-i18n="mt2d.wait_purchase">Not in the store. Waiting for purchase.</span> · <span data-i18n="mt2d.since">since</span> {{ r.since|lt }}
+        {% elif r.status=='returned' %}<span data-i18n="mt2d.wait_answer">Sent back with a question. Answer it and send again, or cancel it.</span>
+        {% elif r.status=='submitted' %}<span data-i18n="mt2d.wait_route">Being sent for approval.</span>
+        {% endif %}
+      </div>
+      {% if r.question %}<div class="mt2d-q">❓ {{ r.question|ut }}</div>{% endif %}
+      {% if r.status=='out_of_stock' %}
+      <div class="mt2d-acts">
+        {% for p in r.prs %}
+        {% set pv = mcan('proc_view') %}<{{ 'a' if pv else 'span' }} class="tag"{% if pv %} href="{{ url_for('approvals.detail', pr_id=p.id) }}"{% endif %} style="padding:8px 10px">🛒 {{ p.pr_no }}{% if p.po_no %} · {{ p.po_no }}{% endif %} ·
+          <span{% if proc_i18n_has('proc.status.' ~ p.status) %} data-i18n="proc.status.{{ p.status }}"{% endif %}>{{ p.status|replace('_',' ')|title }}</span></{{ 'a' if pv else 'span' }}>
+        {% else %}<span class="muted" data-i18n="mt2d.no_pr_yet">No purchase request yet</span>{% endfor %}
+      </div>
+      {% endif %}
+      {% if r.can_sign or (r.status=='approved' and mcan('maint_store')) or r.can_cancel %}
+      <div class="mt2d-acts">
+        {% if r.can_sign %}<a class="btn btn-primary btn-sm" href="{{ url_for('maintenance.approvals') }}#ap-{{ r.rung.id }}" data-i18n="mt2d.go_sign">Open in Approvals</a>{% endif %}
+        {% if r.status=='approved' and mcan('maint_store') %}<a class="btn btn-primary btn-sm" href="{{ url_for('maintenance.requests', s='todo') }}#req-{{ r.id }}" data-i18n="mt2d.go_issue">Issue at the store</a>{% endif %}
+        {% if r.can_cancel %}
+        <form method="post" action="{{ url_for('maintenance.request_cancel', rid=r.id) }}"
+              onsubmit="return confirm((window.tcT && tcT('mt2d.cancel_confirm')) || 'Cancel this spare request?')">
+          <input type="hidden" name="next" value="{{ url_for('maintenance.ticket_detail', tid=t.id) }}">
+          <button class="btn btn-ghost btn-sm" style="color:var(--crit)" data-i18n="mt2d.cancel_request">Cancel request</button></form>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+
+    {% if mp.can_return and (mp.ticket.status=='closed' or not mcan('maint_store')) %}
+    <form method="post" action="{{ url_for('maintenance.ticket_return_parts', tid=t.id) }}" class="mt-3">
+      <b style="font-size:13px" data-i18n="mt2d.return_unused">Return unused parts to the store</b>
+      <div class="field mt-2"><label for="mt2dRs" data-i18n="m.part">Spare part</label><select id="mt2dRs" name="spare_id" required>
+        {% for p in mp.issued %}<option value="{{ p.spare_id }}">{{ p.code }} · {{ p.name }} ({{ p.qty }})</option>{% endfor %}
+      </select></div>
+      <div class="field"><label for="mt2dRq" data-i18n="m.qty">Quantity</label><input id="mt2dRq" name="qty" type="number" min="0.000001" step="any" required></div>
+      <div class="field"><label for="mt2dRr" data-i18n="m.reason">Reason</label><input id="mt2dRr" name="reason" required></div>
+      <button class="btn btn-primary btn-block" data-i18n="m.return_parts">Return parts to store</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endif %}

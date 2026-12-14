@@ -229,9 +229,10 @@ with app.app_context():
     ck("'tell them again' (no fault code) on an open ticket -> again", done(r) == "again", done(r))
 
     print("\n(5) throttle")
-    r = report(A, t1, {})
-    ck("same machine within 2 min -> wait, no comment", done(r) == "wait"
-       and len(q("SELECT 1 FROM mnt_comments WHERE ticket_id=?", (t["id"],))) == len(cm) + 1, done(r))
+    r = report(A, t1, {"reporter": "Worker 9", "note": "smoke"})
+    # mnt2-E: a second worker within 2 min keeps the note (comment), the bell stays quiet
+    ck("same machine within 2 min -> again, note kept as a comment", done(r) == "again"
+       and len(q("SELECT 1 FROM mnt_comments WHERE ticket_id=?", (t["id"],))) == len(cm) + 2, done(r))
     free_throttle()
     B = anon("10.0.0.99")
     res = []
@@ -393,12 +394,12 @@ with app.app_context():
        done(r))
     ok2, err2 = ms.finish_work(t4t, cause, True, "", TECH)
     # no free_throttle(): a sticker action seconds ago must not block trying the fixed machine
-    r = hb({"ok": "1"})
+    r = hb({"ok": "1", "tester": "Line leader 3"})
     ck("works -> resolved (even right after another sticker action)", ok2 and done(r) == "tested"
        and one("SELECT status FROM mnt_tickets WHERE id=?", (t4t,))["status"] == "resolved", (done(r), err2))
     ck("handback audited as the QR user", one("SELECT 1 FROM mnt_audit WHERE action='test_record' AND entity_id=? "
                                               "AND username='qr_public'", (t4t,)))
-    r = hb({"ok": "1"})
+    r = hb({"ok": "1", "tester": "Line leader 3"})
     ck("handback on a ticket not in testing -> refused", done(r) == "err", done(r))
     b = A.get("/maintenance/q/%s?lang=en" % t4).get_data(as_text=True)
     ck("resolved: 'fixed' banner with the time, and a NEW fault can be reported",

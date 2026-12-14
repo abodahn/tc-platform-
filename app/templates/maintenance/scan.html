@@ -13,11 +13,14 @@
   <div class="panel-pad">
     <video id="scanVideo" playsinline muted></video>
     <div id="scanMsg" class="muted mt-3" style="font-size:13px" data-i18n="m.scan_starting">Starting camera…</div>
+    {# iPhone (Safari) and Firefox cannot read a QR inside the page: their own camera app can #}
+    <div id="scanTip" class="mt-3" style="font-size:15px;font-weight:700" hidden data-i18n="mt2e.scan_tip">Open your phone's camera app and point it at the machine sticker. It will open the machine page.</div>
 
     <div class="divider"></div>
     <div class="muted" style="font-size:13px" data-i18n="m.scan_manual">Or enter the machine code manually</div>
-    <form method="get" class="flex gap center mt-3" style="justify-content:center">
-      <input name="code" placeholder="M-001" style="height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 14px;font-size:16px;text-transform:uppercase">
+    <form method="get" class="flex gap center mt-3" style="justify-content:center;position:relative">
+      <label class="sr-only" for="scanCode" data-i18n="m.machine_code">Machine code</label>
+      <input id="scanCode" name="code" placeholder="M-001" autocapitalize="characters" required style="height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 14px;font-size:16px;text-transform:uppercase">
       <button class="btn btn-primary"><svg class="ico"><use href="#i-target"></use></svg><span data-i18n="m.go">Go</span></button>
     </form>
   </div>
@@ -28,21 +31,23 @@
 (function(){
   const video = document.getElementById('scanVideo');
   const msg = document.getElementById('scanMsg');
-  function say(k, fallback){ const v = (window.tcT && window.tcT(k)) || fallback; msg.textContent = v; }
-  if (!('BarcodeDetector' in window)) {
-    msg.textContent = "Live scan isn't supported on this browser — use manual entry below.";
-    video.style.display = 'none';
+  // the dictionary answers the key itself when it has no entry: keep the English then
+  function say(k, fallback){ const v = window.tcT && window.tcT(k); msg.setAttribute('data-i18n', k); msg.textContent = (v && v !== k) ? v : fallback; }
+  function noLive(k, fallback){ say(k, fallback); video.style.display = 'none';
+    const tip = document.getElementById('scanTip'); if (tip) tip.hidden = false; }
+  if (!('BarcodeDetector' in window) || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+    noLive('mt2e.scan_unsupported', "Live scan isn't supported on this browser — use manual entry below.");
     return;
   }
   let stream, detector, stop = false;
   navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
     .then(s => {
       stream = s; video.srcObject = s; video.play();
-      msg.textContent = "Scanning… hold steady over the QR code.";
+      say('mt2e.scan_scanning', "Scanning… hold steady over the QR code.");
       detector = new BarcodeDetector({ formats: ['qr_code'] });
       tick();
     })
-    .catch(() => { msg.textContent = "Camera unavailable — use manual entry below."; video.style.display='none'; });
+    .catch(() => { noLive('mt2e.scan_no_camera', "Camera unavailable — use manual entry below."); });
   async function tick(){
     if (stop) return;
     try {

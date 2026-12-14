@@ -102,6 +102,7 @@ CREATE INDEX IF NOT EXISTS ix_mnt_ticket_status ON mnt_tickets(status);
 CREATE INDEX IF NOT EXISTS ix_mnt_ticket_prio ON mnt_tickets(priority);
 CREATE INDEX IF NOT EXISTS ix_mnt_ticket_created ON mnt_tickets(created_at);
 CREATE INDEX IF NOT EXISTS ix_mnt_ticket_dept ON mnt_tickets(department);
+CREATE INDEX IF NOT EXISTS ix_mnt_ticket_requester ON mnt_tickets(requester_user_id);
 
 CREATE TABLE IF NOT EXISTS mnt_diagnosis (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -1311,6 +1311,11 @@ def search():
                 if fuzzy(f"{t['ticket_no']} {t['machine_code']} {t['description']}"):
                     results.append({"type": "ticket", "name": f"{t['ticket_no']} · {t['machine_code']}",
                                     "sub": "Ticket", "url": url_for("maintenance.ticket_detail", tid=t["id"])})
+            from app.approvals.guide import t as _gt
+            if fuzzy(" ".join(_gt(x, k) for x in ("en", "ar", "tr") for k in ("mt2f.nav", "mt2f.search_terms"))):
+                lg = user.get("lang_pref") or "en"
+                results.append({"type": "module", "name": _gt(lg, "mt2f.nav"),
+                                "sub": _gt(lg, "nav.maintenance"), "url": url_for("maintenance.heatmap")})
         from app.maintenance.preorders import can_review as _pp_review
         if _pp_review(user):
             from app.approvals.guide import t as _gt
@@ -1723,8 +1728,10 @@ def my_work():
         try:
             conn = get_db()
             try:
-                data["my_tickets"] = conn.execute(
-                    "SELECT id, ticket_no, machine_code, status, priority, created_at "
+                from app.maintenance import queues as _mq
+                data["my_tickets"] = [dict(t, turn=_mq.my_turn(t, user)) for t in conn.execute(
+                    "SELECT id, ticket_no, machine_code, status, priority, created_at, "
+                    "assigned_to, requester, requester_user_id "
                     # tickets store the display name (and the id since requester_user_id
                     # was added), so matching the username alone found nothing
                     "FROM mnt_tickets WHERE is_active=1 "
@@ -1732,7 +1739,9 @@ def my_work():
                     "AND status NOT IN ('closed','cancelled','rejected') "
                     "ORDER BY id DESC LIMIT 8",
                     (user.get("id"), user["username"], user.get("full_name") or user["username"],
-                     user["username"], user.get("full_name") or user["username"])).fetchall()
+                     user["username"], user.get("full_name") or user["username"])).fetchall()]
+                if user_has_permission(user, "maint_manage"):
+                    data["maint_close"] = _mq.close_queue(conn)   # tested OK, waiting for Close
                 data["my_pm"] = conn.execute(
                     "SELECT w.id, w.pm_no, w.scheduled_date, w.status, m.code AS mcode "
                     "FROM mnt_pm_work_orders w LEFT JOIN mnt_machines m ON m.id = w.machine_id "
@@ -1924,6 +1933,8 @@ def my_work():
                      + len(data["po_queue"]) + len(data["stuck_postings"])
                      + len(data["pay_queue"]) + len(data["my_prs_action"])
                      + len(data["rev_queue"])
+                     + len(data.get("maint_close") or [])
+                     + sum(1 for t in data["my_tickets"] if t.get("turn"))
                      + (1 if data.get("preorders_n") else 0)
                      + len(data.get("agr_queue") or []))
     from app.calls import services as _calls
