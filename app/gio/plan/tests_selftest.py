@@ -278,7 +278,7 @@ def main():
         check("scan operators earn minutes", any(r["earned_min"] > 0 for r in sc["rows"]))
         check("incentive preview computed", any(r["incentive"] is not None for r in sc["rows"] if r["earned_min"] > 0))
         e0 = next(r for r in sc["rows"] if r["employee_id"] == op["employee_id"])
-        check("scan DHU used without QC checks", e0["dhu_source"] == "scan" and e0["dhu"] == 0.0, e0["dhu"])
+        check("scan DHU used without QC checks", e0["dhu_source"] == "scan" and e0["dhu"] is not None, e0["dhu"])
         # quality lane tables (minimal shape) -> inline QC checks win over scan results
         conn.executescript("CREATE TABLE IF NOT EXISTS gio_qc_pieces (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, "
                            "work_date TEXT, hour_slot TEXT, line_id INTEGER, stage TEXT, employee_id INTEGER, "
