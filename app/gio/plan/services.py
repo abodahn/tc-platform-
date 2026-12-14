@@ -227,6 +227,25 @@ def _otd(conn, d1, d2):
             "on_time": on_time, "late": late[:12]}
 
 
+def _present_by_day(conn, employee_ids, days, s1, s2):
+    """{day: core.present_today(conn, employee_ids, day)} for every day, from ONE attendance read."""
+    ids = [i for i in (employee_ids or []) if i]
+    if not ids:
+        return {d: set() for d in days}
+    try:
+        rows = conn.execute("SELECT employee_id, work_date, status FROM ppl_attendance WHERE work_date>=? "
+                            "AND work_date<=? AND employee_id IN (%s)" % ",".join("?" * len(ids)),
+                            [s1, s2] + ids).fetchall()
+    except Exception:
+        conn.rollback()
+        rows = []
+    marked = {}
+    for r in rows:
+        marked.setdefault(str(r["work_date"])[:10], {})[r["employee_id"]] = r["status"]
+    # present_today: no row that day -> everyone; else unmarked = present, marked only if present/late
+    return {d: {i for i in ids if marked.get(d, {}).get(i, "present") in ("present", "late")} for d in days}
+
+
 def compute(conn, d1, d2, line_id=None):
     """Every leadership number for [d1, d2], optionally one production line."""
     from app.planning.services import measured
@@ -261,14 +280,12 @@ def compute(conn, d1, d2, line_id=None):
     for r in down:
         c = cell(r["line_id"], r["work_date"])
         c["down_by"][r["reason"] or "other"] = c["down_by"].get(r["reason"] or "other", 0.0) + float(r["m"] or 0)
-    # present heads per line-day: the floor's rule (core.present_today), one call per day
+    # present heads per line-day: the floor's rule (core.present_today), one read for the window
     used = {k[0] for k in cells}
     everyone = [e for lid, ids in roster.items() if lid in used for e in ids]
-    for day in sorted({k[1] for k in cells}):
-        present = core.present_today(conn, everyone, day) if everyone else set()
-        for (lid, dd), c in cells.items():
-            if dd == day:
-                c["att"] = sum(1 for e in roster.get(lid, []) if e in present)
+    present = _present_by_day(conn, everyone, {k[1] for k in cells}, s1, s2)
+    for (lid, dd), c in cells.items():
+        c["att"] = sum(1 for e in roster.get(lid, []) if e in present.get(dd, ()))
 
     reasons = {}
     for c in cells.values():
@@ -952,28 +969,14 @@ def minutes_worked(wd, worked_hours=None):
 
 
 def _board_quality(conn, s1, s2):
-    """{employee_id: [checked, defects, score x checked, scored checked]} summed over the quality
-    lane's board() for each day in the window that has QC pieces. One day = board() exactly."""
+    """{employee_id: {checked, defects, dhu, score}} over the window: the quality lane's
+    operator_quality() (board()'s operator rows over a range, fixed number of queries)."""
     try:
-        from app.gio.quality.services import board
-    except ImportError:
+        from app.gio.quality.services import operator_quality
+        return operator_quality(conn, s1, s2)
+    except Exception:          # no quality lane / tables yet
+        conn.rollback()
         return {}
-    out = {}
-    for r in _rows(conn, "SELECT DISTINCT work_date AS d FROM gio_qc_pieces WHERE work_date>=? AND work_date<=? "
-                         "AND COALESCE(voided,0)=0", (s1, s2)):
-        try:
-            ops = board(conn, str(r["d"])[:10])["operators"]
-        except Exception:
-            conn.rollback()
-            continue
-        for o in ops:
-            a = out.setdefault(o["employee_id"], [0, 0, 0.0, 0])
-            a[0] += o["checked"] or 0
-            a[1] += o["defects"] or 0
-            if o["score"] is not None and o["checked"]:
-                a[2] += o["score"] * o["checked"]
-                a[3] += o["checked"]
-    return out
 
 
 def scorecard(conn, d1, d2, line_id=None):
@@ -990,16 +993,18 @@ def scorecard(conn, d1, d2, line_id=None):
                         "WHERE COALESCE(s.voided,0)=0 AND s.work_date>=? AND s.work_date<=? "
                         "GROUP BY s.employee_id, s.work_date, s.result", (s1, s2))
     # piece-rate rows the capture lane posted ARE those scans (posted or not yet, the scan counts);
-    # only rows entered outside Garments IO are added on top
+    # only rows entered outside Garments IO are added on top. A scan-feeder row is skipped by its
+    # author too: its link may still be pending (pr_id NULL) or orphaned
+    from app.gio.capture.services import SCAN_BY
     pr_sql = ("SELECT employee_id, work_date, SUM(pieces) AS pcs, SUM(earned_minutes) AS em, "
-              "SUM(minutes_worked) AS mw FROM ppl_piece_rate r WHERE work_date>=? AND work_date<=? %s "
-              "GROUP BY employee_id, work_date")
+              "SUM(minutes_worked) AS mw FROM ppl_piece_rate r WHERE work_date>=? AND work_date<=? "
+              "AND COALESCE(r.created_by, '') <> ? %s GROUP BY employee_id, work_date")
     try:
         pr = [dict(x) for x in conn.execute(pr_sql % "AND NOT EXISTS (SELECT 1 FROM gio_capture_pr_links k "
-                                                     "WHERE k.pr_id = r.id)", (s1, s2)).fetchall()]
+                                                     "WHERE k.pr_id = r.id)", (s1, s2, SCAN_BY)).fetchall()]
     except Exception:          # no capture lane: nothing was posted from scans
         conn.rollback()
-        pr = _rows(conn, pr_sql % "", (s1, s2))
+        pr = _rows(conn, pr_sql % "", (s1, s2, SCAN_BY))
     att = _rows(conn, "SELECT employee_id, work_date, status, worked_hours FROM ppl_attendance "
                       "WHERE work_date>=? AND work_date<=?", (s1, s2))
     skills = {r["employee_id"]: int(r["c"] or 0) for r in _rows(
@@ -1061,9 +1066,8 @@ def scorecard(conn, d1, d2, line_id=None):
         em, mw, pcs, days = tot.get(e, [0.0, 0.0, 0.0, 0])
         eff = round(em / mw * 100, 1) if mw >= MIN_WORKED else None
         b = bq.get(e)
-        if b and b[0]:
-            dhu, dhu_src = round(b[1] / b[0] * 100, 2), "qc"
-            qscore = b[2] / b[3] if b[3] else None
+        if b and b["checked"]:
+            dhu, dhu_src, qscore = b["dhu"], "qc", b["score"]
         else:
             q = qual.get(e)
             dhu, dhu_src = (round(q[1] / q[0] * 100, 1), "scan") if q and q[0] > 0 else (None, None)

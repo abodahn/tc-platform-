@@ -429,6 +429,12 @@ def main():
         bops = {o["employee_id"]: o for o in S.board(conn)["operators"]}
         check("operator alert = board() operator row (DHU + score)",
               all(bops.get(o["employee_id"]) == o for o in S.operator_alerts(conn)))
+        # range version (plan scorecard): one day == board()'s operator rows, end-line + assigned line incl.
+        oq = S.operator_quality(conn, wd, wd)
+        same = {e: {k: o[k] for k in ("checked", "defects", "dhu", "score")} for e, o in bops.items()}
+        check("operator_quality(day) == board() operator rows", oq == same and len(oq) >= 1, (oq, same))
+        lq = S.operator_quality(conn, wd, wd, line_id=lid)
+        check("operator_quality line filter", lq and all(same[e] == v for e, v in lq.items()), lq)
         S.sweep(conn)
         n_dhu = conn.execute("SELECT COUNT(*) c FROM notifications WHERE ext_key LIKE ?",
                              ("gio:quality:dhu:%d:%%" % lid,)).fetchone()["c"]

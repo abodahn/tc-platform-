@@ -150,6 +150,15 @@ def main():
         want = len(core.present_today(conn, wids, str(y2)))
         check("workers = present_today over the roster (3 of 4, unmarked count)", kw["workers"] == want == 3,
               (kw["workers"], want))
+        # one attendance read for the window = present_today day by day (marked day, unmarked day, absent-only)
+        conn.execute("INSERT INTO ppl_attendance (employee_id, work_date, status) VALUES (?,?,?)",
+                     (wids[2], str(y), "absent"))
+        conn.commit()
+        days = [str(y2 - timedelta(days=1)), str(y2), str(y)]
+        pb = svc._present_by_day(conn, wids, set(days), days[0], days[-1])
+        check("_present_by_day == core.present_today on every day",
+              all(pb[d] == core.present_today(conn, wids, d) for d in days) and len(pb[days[0]]) == 4
+              and len(pb[str(y)]) == 3, {d: sorted(pb[d]) for d in days})
         conn.execute("DELETE FROM mes_hourly WHERE line_id=?", (lw,))
         conn.commit()
 
@@ -390,6 +399,17 @@ def main():
         check("posted piece-rate does not drop unposted scans (25, not 20)", e2["pieces"] == 25, e2["pieces"])
         e3 = next(r for r in svc.scorecard(conn, y, t)["rows"] if r["employee_id"] == op["employee_id"])
         check("manual piece-rate row added on its own day", e3["pieces"] == 32 and e3["days"] == 2, (e3["pieces"], e3["days"]))
+        # a scan-feeder row whose link is still pending (pr_id NULL) or orphaned is not counted twice
+        from app.gio.capture.services import SCAN_BY
+        conn.execute("INSERT INTO gio_capture_pr_links (scan_id, pr_id, status, created_at, updated_at) "
+                     "VALUES (?,?,?,?,?)", (sids[1], None, "pending", "x", "x"))
+        for _ in range(2):          # one for the pending link, one orphan (no link at all)
+            conn.execute("INSERT INTO ppl_piece_rate (employee_id, work_date, operation, pieces, smv, minutes_worked, "
+                         "earned_minutes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                         (op["employee_id"], str(t), "scan", 5, bsmv, 10, 5 * bsmv, SCAN_BY, "x"))
+        conn.commit()
+        e5 = next(r for r in svc.scorecard(conn, y, t)["rows"] if r["employee_id"] == op["employee_id"])
+        check("pending/orphan scan-feeder piece-rate not double counted (still 32)", e5["pieces"] == 32, e5["pieces"])
         # quality lane tables (minimal shape) -> inline QC checks win over scan results
         conn.executescript("CREATE TABLE IF NOT EXISTS gio_qc_pieces (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, "
                            "work_date TEXT, hour_slot TEXT, line_id INTEGER, stage TEXT, employee_id INTEGER, "
