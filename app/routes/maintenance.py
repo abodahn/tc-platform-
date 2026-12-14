@@ -24,6 +24,7 @@ from app.maintenance import constants as C
 from app.maintenance import ai as ai_engine
 from app.maintenance import workflow as wf
 from app.maintenance import eng_justification as ejr
+from app.maintenance import queues as mq
 
 bp = Blueprint("maintenance", __name__, url_prefix="/maintenance")
 
@@ -222,19 +223,28 @@ def dashboard():
         month_start = (now_local().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
                        .astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
         kpis = {
-            "open_tickets": c("SELECT COUNT(*) c FROM mnt_tickets WHERE status NOT IN ('closed','cancelled','rejected')"),
-            "critical": c("SELECT COUNT(*) c FROM mnt_tickets WHERE priority='critical' AND status NOT IN ('closed','cancelled')"),
+            # every work tile counts exactly what its link lists (is_active + queues.ticket_where)
+            "open_tickets": c("SELECT COUNT(*) c FROM mnt_tickets WHERE is_active=1 AND status NOT IN ('closed','cancelled','rejected')"),
+            "critical": c("SELECT COUNT(*) c FROM mnt_tickets WHERE is_active=1 AND priority='critical' "
+                          "AND status NOT IN ('closed','cancelled','rejected')"),
+            "unassigned": c("SELECT COUNT(*) c FROM mnt_tickets WHERE is_active=1 AND COALESCE(assigned_to,'')='' "
+                            "AND status NOT IN ('closed','cancelled','rejected')"),
+            "to_close": c("SELECT COUNT(*) c FROM mnt_tickets WHERE is_active=1 AND status='resolved'"),
+            "overdue": c("SELECT COUNT(*) c FROM mnt_tickets WHERE " + mq.ticket_where({"f": "overdue"}, _u())[0],
+                         mq.ticket_where({"f": "overdue"}, _u())[1]),
             "machines_stopped": c("SELECT COUNT(*) c FROM mnt_machines WHERE status='stopped'"),
             "under_maint": c("SELECT COUNT(*) c FROM mnt_machines WHERE status='under_maintenance'"),
-            "waiting_spare": c("SELECT COUNT(*) c FROM mnt_tickets WHERE status IN ('waiting_stock','spare_required','waiting_approval')"),
+            "waiting_spare": c("SELECT COUNT(*) c FROM mnt_tickets WHERE is_active=1 AND status IN (%s)"
+                               % ",".join("?" * len(mq.PARTS)), mq.PARTS),
             "pending_appr": c("SELECT COUNT(*) c FROM mnt_approvals WHERE status='pending'"),
             "low_stock": c("SELECT COUNT(*) c FROM mnt_spare_parts WHERE stock_qty <= reorder_level AND stock_qty > 0"),
             "out_stock": c("SELECT COUNT(*) c FROM mnt_spare_parts WHERE stock_qty <= 0"),
             "pm_overdue": c("SELECT COUNT(*) c FROM mnt_pm_plans WHERE active=1 AND next_due < ?",
                             (now_local().date().isoformat(),)),
-            # "this month" = since the 1st (company time); these used to sum ALL time under a monthly label
+            # "this month" = since the 1st (company time); these used to sum ALL time under a monthly label.
+            # Only tickets that stopped production: the machine meter counts the same (close_ticket).
             "downtime_month": c("SELECT COALESCE(SUM(total_downtime_min),0) c FROM mnt_tickets "
-                                "WHERE status='closed' AND closed_at >= ?", (month_start,)),
+                                "WHERE status='closed' AND production_stopped=1 AND closed_at >= ?", (month_start,)),
             "cost_month": c("SELECT COALESCE(SUM(cost),0) c FROM mnt_tickets "
                             "WHERE COALESCE(closed_at, created_at) >= ?", (month_start,)),
         }
@@ -254,6 +264,7 @@ def dashboard():
         by_priority = conn.execute("SELECT priority, COUNT(*) c FROM mnt_tickets GROUP BY priority").fetchall()
         downtime_machine = conn.execute(
             "SELECT machine_code, SUM(total_downtime_min) d FROM mnt_tickets WHERE total_downtime_min>0 "
+            "AND production_stopped=1 "
             "GROUP BY machine_code ORDER BY d DESC LIMIT 6").fetchall()
         machines_raw = conn.execute("SELECT * FROM mnt_machines ORDER BY status, code").fetchall()
         health = svc.machine_health_bulk(conn, machines_raw)   # TWO queries, not 2N
@@ -274,13 +285,15 @@ def dashboard():
         # which on external PostgreSQL is what 502'd every authenticated page.
         kpis["ai_at_risk"] = sum(1 for r in ai_engine.risk_ranking(conn, candidates_only=True)
                                  if r["band"] == "high")
+        workload = mq.workload(conn)
         from app.maintenance import preorders as _po
         _po.weekly_bell(conn)   # one bell per week at most; throttled, never raises
     finally:
         conn.close()
     return render_template("maintenance/dashboard.html", kpis=kpis, by_status=by_status,
                            by_priority=by_priority, downtime_machine=downtime_machine,
-                           machines=machines, recent=recent, low=low, active="maint_dashboard")
+                           machines=machines, recent=recent, low=low, workload=workload,
+                           active="maint_dashboard")
 
 
 # --------------------------------------------------------------------------
@@ -339,21 +352,30 @@ def floor():
     """Phone-first 'My Work' screen for technicians/operators on the factory floor."""
     _require("maint_view")
     u = _u()
-    name = u.get("full_name") or u.get("username")
+    me = mq.me(u)
+    now = mq.now_utc()
     conn = _db()
     try:
-        mine = conn.execute(
-            "SELECT * FROM mnt_tickets WHERE is_active=1 AND assigned_to=? "
+        mine = mq.decorate(conn.execute(
+            "SELECT * FROM mnt_tickets WHERE is_active=1 AND assigned_to IN (?,?) "
             "AND status NOT IN ('closed','cancelled','rejected') ORDER BY "
             "CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, id DESC",
-            (name,)).fetchall()
-        open_tickets = conn.execute(
+            me).fetchall(), now)
+        # line leaders: what I reported and where it stands
+        reported = mq.decorate(conn.execute(
+            "SELECT * FROM mnt_tickets WHERE is_active=1 AND (requester_user_id=? OR requester IN (?,?)) "
+            "AND status NOT IN ('closed','cancelled','rejected') ORDER BY id DESC LIMIT 12",
+            (u.get("id") or -1, *me)).fetchall(), now)
+        open_tickets = mq.decorate(conn.execute(
             "SELECT * FROM mnt_tickets WHERE is_active=1 AND status NOT IN ('closed','cancelled','rejected') "
-            "ORDER BY id DESC LIMIT 12").fetchall()
+            "ORDER BY id DESC LIMIT 12").fetchall(), now)
     finally:
         conn.close()
-    return render_template("maintenance/floor.html", mine=mine, open_tickets=open_tickets,
-                           active="maint_floor")
+    # testing / resolved: the technician's part is done, the next step is someone else's
+    return render_template("maintenance/floor.html",
+                           mine=[t for t in mine if t["status"] not in mq.WAITING_OTHERS],
+                           mine_waiting=[t for t in mine if t["status"] in mq.WAITING_OTHERS],
+                           reported=reported, open_tickets=open_tickets, active="maint_floor")
 
 
 @bp.route("/easy")
@@ -385,18 +407,29 @@ def scan():
 @login_required
 def tickets():
     _require("maint_view")
-    status = request.args.get("status", "")
-    priority = request.args.get("priority", "")
-    q = "SELECT * FROM mnt_tickets WHERE is_active=1"
-    args = []
-    if status:
-        q += " AND status=?"; args.append(status)
-    if priority:
-        q += " AND priority=?"; args.append(priority)
-    q += " ORDER BY id DESC"
-    rows = _all(q, args)
-    return render_template("maintenance/tickets.html", tickets=rows, status=status,
-                           priority=priority, active="maint_tickets")
+    a = request.args
+    pg = a.get("page") or ""
+    page = max(1, int(pg)) if pg.isdecimal() and len(pg) < 7 else 1
+    now = mq.now_utc()
+    where, args = mq.ticket_where(a, _u(), now)
+    conn = _db()
+    try:
+        total = conn.execute("SELECT COUNT(*) c FROM mnt_tickets WHERE " + where, args).fetchone()["c"]
+        rows = conn.execute("SELECT * FROM mnt_tickets WHERE " + where + " ORDER BY id DESC LIMIT ? OFFSET ?",
+                            (*args, mq.PAGE, (page - 1) * mq.PAGE)).fetchall()
+        techs = mq.people.technicians(conn)
+        lines = [r["line_no"] for r in conn.execute(
+            "SELECT DISTINCT line_no FROM mnt_tickets WHERE is_active=1 AND COALESCE(line_no,'')<>'' "
+            "ORDER BY line_no").fetchall()]
+    finally:
+        conn.close()
+    pages = max(1, -(-total // mq.PAGE))
+    # only our own filter names go back into url_for (never _external/_scheme/_anchor)
+    keep = {k: a[k] for k in ("q", "status", "priority", "f", "tech", "line", "closed", "view") if a.get(k)}
+    return render_template("maintenance/tickets.html", tickets=mq.decorate(rows, now), total=total,
+                           page=page, pages=pages, keep=keep, techs=techs, lines=lines,
+                           status=a.get("status", ""), priority=a.get("priority", ""),
+                           f=a.get("f", ""), view=a.get("view", ""), active="maint_tickets")
 
 
 @bp.route("/tickets/new", methods=["GET", "POST"])
@@ -682,16 +715,24 @@ def ticket_reopen(tid):
     return redirect(url_for("maintenance.ticket_detail", tid=tid))
 
 
-def _board_target(current, statuses):
-    """First status in a kanban column that is a LEGAL move from `current`.
+# A drag may only make moves that need no data. Everything else (reject, cancel,
+# a parts request, a test) stays on the ticket page, where its form asks for the
+# reason / technician / result and runs its side effects.
+_BOARD_SAFE = {("assigned", "diagnosis"), ("diagnosis", "repair")}
+# Dropping here is accepted but opens the ticket page: assign needs a technician,
+# resolved needs a test result, closed needs close_ticket's accounting.
+_BOARD_FORM = {"assigned", "resolved", "closed"}
 
-    The column's primary status is not always reachable — the board groups
-    several statuses per column and the transition graph does not follow that
-    grouping. Returns None when the column cannot accept the card at all, which
-    is what greys it out on the board.
+
+def _board_target(current, statuses):
+    """First status in a kanban column the board may move `current` to.
+
+    Legal in the transition table AND either a data-free move or one that the
+    board hands to the ticket page's form. None greys the column out.
     """
     for st in statuses:
-        if st != current and svc.can_transition(current, st):
+        if (st != current and svc.can_transition(current, st)
+                and ((current, st) in _BOARD_SAFE or st in _BOARD_FORM)):
             return st
     return None
 
@@ -722,7 +763,13 @@ def ticket_move(tid):
             target = _board_target(cur, C.TICKET_BOARD[int(col)][2]) or ""
         else:
             target = str(body.get("target") or "").strip()
-        if target not in C.TICKET_STATUSES:
+            target = target if _board_target(cur, [target]) else ""
+        goto = None
+        if target in _BOARD_FORM:
+            # the card goes back; the user finishes the move on the ticket page's form
+            ok, msg = False, "mt2b.kb_use_form"
+            goto = url_for("maintenance.ticket_detail", tid=tid)
+        elif target not in C.TICKET_STATUSES:
             ok, msg = False, "invalid_transition"
         else:
             ok, msg = svc.set_ticket_status(conn, tid, target, _u(), request.remote_addr)
@@ -733,7 +780,7 @@ def ticket_move(tid):
         conn.close()
     status = row["status"] if row else None
     return jsonify({
-        "ok": ok, "error": msg, "status": status,
+        "ok": ok, "error": msg, "status": status, "goto": goto,
         "status_label": mtext(status) if status else "",
         "badge": _BADGE.get(status, "b-unknown"),
         # columns this ticket may now be dropped on, by board index
@@ -1685,7 +1732,7 @@ M_REPORTS = {
                 "total_downtime_min,created_at FROM mnt_tickets ORDER BY id DESC"),
     "downtime": ("Machine downtime", ["machine_code", "tickets", "downtime_min"],
                  "SELECT machine_code, COUNT(*) tickets, SUM(total_downtime_min) downtime_min "
-                 "FROM mnt_tickets GROUP BY machine_code ORDER BY downtime_min DESC"),
+                 "FROM mnt_tickets WHERE production_stopped=1 GROUP BY machine_code ORDER BY downtime_min DESC"),
     "consumption": ("Spare parts consumption", ["part_code", "part_name", "qty_issued"],
                     "SELECT part_code, part_name, SUM(qty_issued) qty_issued FROM mnt_vouchers "
                     "GROUP BY part_code, part_name ORDER BY qty_issued DESC"),
