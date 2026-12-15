@@ -206,6 +206,33 @@ def main():
               and r0.get_json().get("dhu") is None and "rft" in r0.get_json(), r0.get_data(as_text=True)[:200])
     finally:
         _hub._quality_today = _q
+    # hub layout: stale MES day relabels the output card; old down tickets get a link
+    _s = _hub._summary
+    def _fake(conn, extra):
+        d = _s(conn)
+        d.update(extra)
+        return d
+    try:
+        _hub._summary = lambda conn: _fake(conn, {"mes_date": "2000-01-01", "down_old": 3})
+        h = c.get("/gio/").get_data(as_text=True)
+        check("hub stale day -> 'Last production day' + date",
+              "<span data-stale><span data-i18n=\"gio.kpi.last_day\"" in h and "2000-01-01" in h
+              and '<span data-fresh hidden data-i18n="gio.kpi.output"' in h)
+        check("hub refresh toggles the stale/fresh label", "d.mes_date !== d.work_date" in h
+              and '"[data-stale]").hidden = !st' in h)
+        od = h.split('id="gioDownOld"')[1][:300]
+        check("hub down_old link shown", "floor/machines" in od and ">3</span>" in od and " hidden>" not in od, od)
+        _hub._summary = lambda conn: _fake(conn, {"down_old": None, "mes_date": None})
+        h = c.get("/gio/").get_data(as_text=True)
+        check("hub fresh day -> 'Output today' shown, stale label hidden",
+              "<span data-stale hidden>" in h and '<span data-fresh data-i18n="gio.kpi.output"' in h)
+        check("hub down_old None -> link hidden", ' hidden>' in h.split('id="gioDownOld"')[1][:200])
+        check("hub 4x2 strip + guide link", 'class="gio-kpis hub"' in h and 'href="/gio/guide"' in h)
+        tiles = h.split('class="gio-tiles"')[1].split("</section>")[0]
+        check("hub group leads with its primary tile", 'class="gio-tile primary"' in tiles
+              and tiles.index('class="gio-tile ') == tiles.index('class="gio-tile primary"'))
+    finally:
+        _hub._summary = _s
     check("hub has title", b"Garments IO" in r.data)
     r = c.get("/gio/api/summary.json")
     check("summary json", r.status_code == 200 and r.is_json, r.status_code)
