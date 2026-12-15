@@ -53,7 +53,7 @@ a.gio-kpi:focus-visible { outline: 2px solid var(--tc-red); outline-offset: 2px;
   .gio-kpis.hub { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .gio-kpi.lead { grid-column: 1 / -1; grid-row: auto; }
 }
-.gio-kpi-more { display: inline-flex; align-items: center; min-height: 24px; color: var(--muted);
+.gio-kpi-more { display: inline-flex; align-items: center; gap: .3em; min-height: 24px; color: var(--muted);
   text-decoration: underline; text-underline-offset: 2px; align-self: flex-start; }
 .gio-kpi-more:hover { color: var(--ink); }
 .gio-kpi-more:focus-visible { outline: 2px solid var(--tc-red); outline-offset: 2px; border-radius: 4px; }
