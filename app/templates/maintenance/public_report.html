@@ -104,10 +104,7 @@
     </div>
   </header>
 
-  {% if decom %}
-    {# out of service: no report form, nothing to tell again #}
-    <div class="pr-msg warn" role="status"><span class="e" aria-hidden="true">🚫</span><span>{{ tx('mf.err_machine_decommissioned') }}</span></div>
-  {% elif not on %}
+  {% if not on %}
     <div class="pr-msg warn"><span class="e" aria-hidden="true">🙋</span><span>{{ tx('mf.pub_off') }}</span></div>
     <a class="pr-btn primary" href="{{ login }}">{{ tx('mf.pub_signin') }}</a>
   {% else %}
@@ -146,7 +143,7 @@
           </form>
         </details>
         {% endif %}
-      {% elif done not in ('new', 'again', 'wait', 'busy') %}
+      {% elif done not in ('new', 'again', 'wait', 'busy') and not decom %}
       <form class="pr-form" method="post" action="{{ url_for('maintenance.public_report_post', token=token) }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="lang" value="{{ lang }}">
         <label class="pr-field">{{ tx('mf.pub_name') }}
@@ -156,6 +153,9 @@
         <button class="pr-btn" type="submit"><span aria-hidden="true">📣</span>{{ tx('mf.pub_tell_again') }}</button>
       </form>
       {% endif %}
+    {% elif decom %}
+      {# out of service: no NEW report; an open ticket above still shows its tracker / hand-back #}
+      <div class="pr-msg warn" role="status"><span class="e" aria-hidden="true">🚫</span><span>{{ tx('mf.err_machine_decommissioned') }}</span></div>
     {% else %}
       <form class="pr-form" method="post" action="{{ url_for('maintenance.public_report_post', token=token) }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="lang" value="{{ lang }}">

@@ -259,6 +259,18 @@ with app.app_context():
        "mf.err_machine_decommissioned" in page or "out of service" in page.lower(), page[:300])
     ck("QR page: no report form", f"/maintenance/q/{tok}/report" not in page)
     ck("the machine is still decommissioned", mstatus(M5) == "decommissioned")
+    # an open ticket waiting for the worker's try: the sticker still shows the hand-back
+    M5b = machine("A-005B")
+    ticket(M5b, status="testing")
+    x("UPDATE mnt_machines SET status='decommissioned' WHERE id=?", (M5b,))
+    c_ = get_db()
+    try:
+        tok5b = ms.ensure_qr_token(c_, M5b)
+    finally:
+        c_.close()
+    page = anon("10.0.0.7").get(f"/maintenance/q/{tok5b}").get_data(as_text=True)
+    ck("QR page, decommissioned + ticket at 'done': hand-back form still there",
+       f"/maintenance/q/{tok5b}/handback" in page and f"/maintenance/q/{tok5b}/report" not in page, page[-600:])
     new_keys = json.loads((ROOT / "i18n_new.json").read_text(encoding="utf-8"))
     k = new_keys.get("mf.err_machine_decommissioned", {})
     ck("new message key in en / ar / tr", k.get("en") and re.search(r"[\u0600-\u06ff]", k.get("ar", ""))
@@ -291,6 +303,20 @@ with app.app_context():
     ck("production not stopped: the reopen adds nothing; machine meter untouched",
        one("SELECT total_downtime_min d FROM mnt_tickets WHERE id=?", (T8,))["d"] == 60
        and one("SELECT total_downtime_min d FROM mnt_machines WHERE id=?", (M8,))["d"] == 0)
+
+    # reviewer repro: closed, reopened, resolved, reopened AGAIN from resolved, resolved, closed
+    M10 = machine("A-0R2")
+    T10 = ticket(M10, created_at=ago(1000), status="resolved", testing_done_at=ago(900), machine_running="Yes")
+    svc.close_ticket(T10, MGR)
+    svc.reopen_ticket(T10, MGR, reason="again")
+    x("UPDATE mnt_tickets SET reopened_at=?, status='resolved', testing_done_at=? WHERE id=?", (ago(600), ago(500), T10))
+    svc.reopen_ticket(T10, MGR, reason="again from resolved")
+    x("UPDATE mnt_tickets SET reopened_at=?, status='resolved', testing_done_at=? WHERE id=?", (ago(400), ago(300), T10))
+    svc.close_ticket(T10, MGR)
+    t10 = one("SELECT total_downtime_min d FROM mnt_tickets WHERE id=?", (T10,))["d"]
+    m10 = one("SELECT total_downtime_min d, breakdowns b FROM mnt_machines WHERE id=?", (M10,))
+    ck("two reopens before the re-close: 100+100+100 = 300 on ticket and machine, one breakdown",
+       t10 == 300 and m10["d"] == 300 and m10["b"] == 1, (t10, dict(m10)))
 
     # ------------------------------------------------------------------
     print("\n(4) bad numbers in the ticket forms")

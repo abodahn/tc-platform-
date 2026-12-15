@@ -1567,8 +1567,22 @@ def reopen_ticket(ticket_id, user, ip=None, reason=None):
             conn.rollback()
             return False, "wrong_status"
         reason = (reason or "").strip() or None
+        prev = conn.execute("SELECT status,closed_at,reopened_at,testing_done_at,production_stopped,"
+                            "machine_id,machine_rolled FROM mnt_tickets WHERE id=?", (ticket_id,)).fetchone()
         # notify_flow.stage_changed tells the technician once, with this reason
         ok, msg = set_ticket_status(conn, ticket_id, "reopened", user, ip, comment=reason)
+        if (ok and prev["status"] == "resolved" and prev["closed_at"] and prev["reopened_at"]
+                and prev["production_stopped"]):
+            # reopening again before the re-close: reopened_at is about to be overwritten, so
+            # bank the outage of the earlier reopen (reopened -> its test) now; close_ticket
+            # only adds the LAST reopen's window. The machine meter gets it the same way.
+            banked = _minutes_between(prev["reopened_at"], prev["testing_done_at"]) or 0
+            if banked:
+                conn.execute("UPDATE mnt_tickets SET total_downtime_min=COALESCE(total_downtime_min,0)+? "
+                             "WHERE id=?", (banked, ticket_id))
+                if prev["machine_id"] and prev["machine_rolled"]:
+                    conn.execute("UPDATE mnt_machines SET total_downtime_min=total_downtime_min+? WHERE id=?",
+                                 (banked, prev["machine_id"]))
         t = conn.execute("SELECT machine_id, ticket_no, assigned_to FROM mnt_tickets WHERE id=?",
                          (ticket_id,)).fetchone()
         if ok and t["machine_id"]:
