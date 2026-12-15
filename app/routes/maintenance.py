@@ -63,6 +63,31 @@ def _why(code, fallback_template):
     return said or (_msg(fallback_template) % code)
 
 
+# Refusal codes the services return that have no i18n key app.js could resolve:
+# shown as a sentence messages.py translates. "code:detail" fills the %s.
+_REFUSALS = {
+    "already_decided": "This approval was already decided (maybe a double tap). Nothing was changed.",
+    "not_found": "This record no longer exists. Refresh the page.",
+    "spare_not_found": "This spare part no longer exists.",
+    "invalid_qty": "A quantity on this request is not valid.",
+    "bad_ticket_id": "That ticket does not exist.",
+    "error": "Something went wrong and nothing was saved. Please try again.",
+    "bad_number": "Enter a valid number (0 or more).",
+    "below_reserved": "Stock cannot go below the %s reserved for approved requests. "
+                      "Issue or cancel those requests first.",
+}
+
+
+def _refusal(code):
+    """A service refusal code as something a reader understands; i18n keys pass through."""
+    head, _, detail = str(code or "").partition(":")
+    text = _REFUSALS.get(head)
+    if not text:
+        return code
+    text = _msg(text)
+    return text % detail if "%s" in text else text
+
+
 def _labels(text):
     """The "still needed" field list in the reader's language.
 
@@ -606,11 +631,12 @@ def ticket_detail(tid):
         # the first few parts only; the rest come from /api/lookup/spares as the user types
         # (rendering the whole catalogue 4x made this page ~700 KB on a phone)
         keep = sorted({it["spare_id"] for items in req_items.values() for it in items if it["spare_id"]})
-        spares = conn.execute("SELECT id,code,name,stock_qty,uom FROM mnt_spare_parts WHERE is_active=1 "
+        avail = "COALESCE(stock_qty,0)-COALESCE(reserved_qty,0) AS avail"   # what can still be promised
+        spares = conn.execute("SELECT id,code,name,uom," + avail + " FROM mnt_spare_parts WHERE is_active=1 "
                               "ORDER BY code LIMIT 25").fetchall()
         keep = [k for k in keep if k not in {s_["id"] for s_ in spares}]
         if keep:   # parts already on a returned request stay selectable for the resubmit
-            spares += conn.execute("SELECT id,code,name,stock_qty,uom FROM mnt_spare_parts WHERE id IN (%s)"
+            spares += conn.execute("SELECT id,code,name,uom," + avail + " FROM mnt_spare_parts WHERE id IN (%s)"
                                    % ",".join("?" * len(keep)), tuple(keep)).fetchall()
         attachments = conn.execute(
             "SELECT * FROM mnt_attachments WHERE entity_type='ticket' AND entity_id=? ORDER BY id", (tid,)).fetchall()
@@ -927,7 +953,7 @@ def ticket_reject(tid):
     if (stale := _stale(_ticket_or_404(tid), REJECT_FROM)):
         return stale
     ok, msg = svc.reject_ticket(tid, request.form.get("reason"), _u(), request.remote_addr)
-    flash("m_rejected" if ok else msg, "success" if ok else "error")
+    flash("m_rejected" if ok else _refusal(msg), "success" if ok else "error")
     return _back(tid)
 
 
@@ -1007,7 +1033,7 @@ def request_resubmit(rid):
     items, err = _parse_part_lines(request.form)
     ok, msg = (False, err) if err else svc.resubmit_request(
         rid, items, request.form.get("reason"), _u(), request.remote_addr)
-    flash("m_request_resubmitted" if ok else msg, "success" if ok else "error")
+    flash("m_request_resubmitted" if ok else _refusal(msg), "success" if ok else "error")
     return redirect(url_for("maintenance.ticket_detail", tid=req["ticket_id"]))
 
 
@@ -1027,7 +1053,7 @@ def ticket_return_parts(tid):
             abort(403)
     ok, msg = svc.return_parts(tid, request.form.get("spare_id"), request.form.get("qty"),
                                request.form.get("reason"), _u(), request.remote_addr)
-    flash("m_parts_returned" if ok else msg, "success" if ok else "error")
+    flash("m_parts_returned" if ok else _refusal(msg), "success" if ok else "error")
     return redirect(url_for("maintenance.ticket_detail", tid=tid))
 
 
@@ -1047,7 +1073,7 @@ def ticket_request_parts(tid):
         flash(err, "error")
     else:
         rid, err = svc.create_request(tid, items, f.get("reason"), f.get("urgency"), _u(), request.remote_addr)
-        flash(err or "m_request_created", "error" if err else "success")
+        flash(_refusal(err) or "m_request_created", "error" if err else "success")
     return redirect(url_for("maintenance.ticket_detail", tid=tid))
 
 
@@ -1087,9 +1113,9 @@ def ticket_test(tid):
             _one("SELECT status FROM mnt_tickets WHERE id=?", (tid,))["status"] == "resolved":
         from app.maintenance import machine_screen as ms
         ok, msg = ms.close(tid, _u(), request.remote_addr)
-        flash("m_closed" if ok else msg, "success" if ok else "error")
+        flash("m_closed" if ok else _refusal(msg), "success" if ok else "error")
         return _back(tid)
-    flash("m_saved" if ok else msg, "success" if ok else "error")
+    flash("m_saved" if ok else _refusal(msg), "success" if ok else "error")
     return _back(tid)
 
 
@@ -1100,7 +1126,7 @@ def ticket_close(tid):
     _ticket_or_404(tid)
     from app.maintenance import machine_screen as ms
     ok, msg = ms.close(tid, _u(), request.remote_addr)   # close_ticket + ends running timers
-    flash("m_closed" if ok else msg, "success" if ok else "error")
+    flash("m_closed" if ok else _refusal(msg), "success" if ok else "error")
     return _back(tid)
 
 
@@ -1674,8 +1700,12 @@ def spares():
         _require_any("maint_store", "maint_manage")
         f = request.form
         code = (f.get("code") or "").strip()
+        nums = {k: svc._number(f.get(k) or 0) for k in
+                ("stock_qty", "min_level", "reorder_level", "max_level", "avg_cost")}
         if not code:
             flash("m_code_required", "error")
+        elif None in nums.values():
+            flash(_refusal("bad_number"), "error")
         elif _one("SELECT id FROM mnt_spare_parts WHERE code=?", (code,)):
             flash("m_code_exists", "error")
         else:
@@ -1686,16 +1716,15 @@ def spares():
                        reorder_level,max_level,avg_cost,criticality,warehouse,bin,qr_token,created_at)
                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))""",
                     (code, f.get("name"), f.get("category", "other"), f.get("uom", "pcs"),
-                     0, float(f.get("min_level") or 0),
-                     float(f.get("reorder_level") or 0), float(f.get("max_level") or 0),
-                     float(f.get("avg_cost") or 0), f.get("criticality", "medium"),
+                     0, nums["min_level"], nums["reorder_level"], nums["max_level"],
+                     nums["avg_cost"], f.get("criticality", "medium"),
                      f.get("warehouse"), f.get("bin"), "PQR" + code.replace("-", "")))
-                qty = float(f.get("stock_qty") or 0)
+                qty = nums["stock_qty"]
                 if qty > 0:
                     ok, msg = svc._move_stock(conn, cur.lastrowid, 'opening', qty, _u(), notes='Opening balance')
                     if not ok:
                         conn.rollback()
-                        flash(msg, "error")
+                        flash(_refusal(msg), "error")
                         return redirect(url_for("maintenance.spares"))
                 svc.audit(conn, _u(), 'spare_create', 'spare', cur.lastrowid, None, code)
                 conn.commit()
@@ -1766,7 +1795,7 @@ def spare_adjust(sid):
     _require("maint_store")
     ok, msg = svc.adjust_stock(sid, request.form.get("new_qty") or 0,
                                request.form.get("reason"), _u(), request.remote_addr)
-    flash("m_saved" if ok else msg, "success" if ok else "error")
+    flash("m_saved" if ok else _refusal(msg), "success" if ok else "error")
     return redirect(url_for("maintenance.spare_profile", sid=sid))
 
 
@@ -1776,7 +1805,7 @@ def spare_receive(sid):
     _require("maint_store")
     ok, msg = svc.receive_stock(sid, request.form.get("qty") or 0,
                                 request.form.get("price"), _u(), request.remote_addr)
-    flash("m_saved" if ok else msg, "success" if ok else "error")
+    flash("m_saved" if ok else _refusal(msg), "success" if ok else "error")
     return redirect(url_for("maintenance.spare_profile", sid=sid))
 
 
@@ -1865,7 +1894,7 @@ def request_issue(rid):
         flash("mt2d.err_received_by", "error")
         return _back_to_requests()
     ok, msg = svc.issue_parts(rid, received_by, _u(), request.remote_addr)
-    flash("m_issued" if ok else msg, "success" if ok else "error")
+    flash("m_issued" if ok else _refusal(msg), "success" if ok else "error")
     return _back_to_requests()
 
 
@@ -1874,7 +1903,7 @@ def request_issue(rid):
 def request_receive(rid):
     _require("maint_technician")
     ok, msg = svc.confirm_receiving(rid, _u(), request.remote_addr)
-    flash("m_received" if ok else msg, "success" if ok else "error")
+    flash("m_received" if ok else _refusal(msg), "success" if ok else "error")
     return _back_to_requests()
 
 
@@ -1885,7 +1914,7 @@ def request_cancel(rid):
     ok, msg = pflow.cancel_request(rid, _u(), request.remote_addr, manager=_req_manager())
     if msg == "not_found":
         abort(404)
-    flash("mt2d.req_cancelled" if ok else msg, "success" if ok else "error")
+    flash("mt2d.req_cancelled" if ok else _refusal(msg), "success" if ok else "error")
     return _back_to_requests()
 
 
@@ -1938,7 +1967,7 @@ def approval_decide(aid):
     # admins may sign any level; everyone else only the level matching their role
     ok, msg = svc.decide_approval(aid, decision, request.form.get("comment"), _u(),
                                   request.remote_addr, is_admin=_can("maint_admin"))
-    flash("m_saved" if ok else msg, "success" if ok else "error")
+    flash("m_saved" if ok else _refusal(msg), "success" if ok else "error")
     return redirect(url_for("maintenance.approvals"))
 
 
@@ -2982,7 +3011,7 @@ def workflow_setting():
             ok, msg = wf.set_setting(conn, key, request.form.get("value"), _u())
     finally:
         conn.close()
-    flash("m_saved" if ok else msg, "success" if ok else "error")
+    flash("m_saved" if ok else _refusal(msg), "success" if ok else "error")
     # the same knobs are editable from Settings: go back where the admin was
     return redirect(url_for("maintenance.settings" if request.form.get("back") == "settings"
                             else "maintenance.workflow"))
@@ -3007,7 +3036,7 @@ def workflow_text():
                                   tr=request.form.get("explanation_tr"))
     finally:
         conn.close()
-    flash("m_saved" if ok else msg, "success" if ok else "error")
+    flash("m_saved" if ok else _refusal(msg), "success" if ok else "error")
     return redirect(url_for("maintenance.workflow"))
 
 
