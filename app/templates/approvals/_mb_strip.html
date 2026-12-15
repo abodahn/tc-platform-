@@ -1,0 +1,32 @@
+{#- The monthly department budget strip (owner 2026-12-14). `s` is
+    services.budget_strip(): amounts only when it carries them (a reader who may
+    see this money), otherwise the % bar and the state chip. The warehouse roles
+    never get here (the route passes None). Labels sit in their own
+    data-i18n spans: app.js replaces a labelled element's whole text. -#}
+{% macro mb_strip(s, dept) %}
+{% if s %}
+<div class="mb-strip" data-state="{{ s.state }}">
+  <div class="mb-head">
+    <b><bdi>{{ dept or '—' }}</bdi> · <span data-i18n="mb.month_budget">Monthly budget</span> · <bdi>{{ mb_month(s.month) }}</bdi></b>
+    {% if s.state == 'none' %}<span class="badge b-draft" data-i18n="mb.state.none">No budget set</span>
+    {% elif s.state == 'crit' %}<span class="badge b-rejected" data-i18n="mb.state.crit">Budget used up</span>
+    {% elif s.state == 'warn' %}<span class="badge b-pending" data-i18n="mb.state.warn">Almost used</span>
+    {% else %}<span class="badge b-approved" data-i18n="mb.state.ok">Within budget</span>{% endif %}
+  </div>
+  {% if s.state == 'none' %}
+  <div class="muted" style="font-size:12px" data-i18n="mb.none">No budget set for this month — the request is not checked against a budget.</div>
+  {% else %}
+  <div class="mb-bar" role="img" aria-label="{{ s.pct }}%"><i style="inline-size:{{ [s.pct, 100]|min }}%"></i></div>
+  {% if s.amount is defined %}
+  <dl class="mb-figs">
+    <div><dt data-i18n="mb.budget">Budget</dt><dd><bdi dir="ltr">{{ '{:,.0f}'.format(s.amount) }}</bdi></dd></div>
+    <div><dt data-i18n="mb.spent">Spent</dt><dd><bdi dir="ltr">{{ '{:,.0f}'.format(s.spent) }}</bdi></dd></div>
+    <div><dt data-i18n="mb.reserved">Reserved</dt><dd><bdi dir="ltr">{{ '{:,.0f}'.format(s.reserved) }}</bdi></dd></div>
+    <div class="{{ 'mb-over' if s.remaining < 0 }}"><dt data-i18n="mb.remaining">Remaining</dt><dd><bdi dir="ltr">{{ '{:,.0f}'.format(s.remaining) }} {{ s.currency }}</bdi></dd></div>
+  </dl>
+  {% endif %}
+  <div class="mb-pct"><bdi dir="ltr">{{ s.pct }}%</bdi> <span data-i18n="mb.used">used (spent + reserved)</span></div>
+  {% endif %}
+</div>
+{% endif %}
+{% endmacro %}

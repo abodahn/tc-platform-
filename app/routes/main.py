@@ -578,7 +578,8 @@ def _factory_pulse(user):
         total = int(r["total"] or 0)
         if not total:
             return None
-        mine = len(proc.my_queue(user) or [])
+        mine = len(proc.my_queue(user) or []) + len(proc.budget_exception_queue(user) or [])
+
         return [tile("pr_sign", "check", "exec.pr_sign", mine,
                      url_for("approvals.index"), "crit" if mine else "good",
                      total, "exec.scope_prs")]
@@ -1698,6 +1699,13 @@ def my_work():
         except Exception:
             pass
 
+    if user_has_permission(user, "proc_view"):   # monthly budget: the CFO stage's decisions
+        try:
+            from app.approvals import services as proc
+            data["mb_queue"] = proc.budget_exception_queue(user)
+        except Exception:
+            pass
+
     if user_has_permission(user, "maint_approve"):
         try:
             conn = get_db()
@@ -1956,7 +1964,8 @@ def my_work():
                      + sum(1 for t in data["my_tickets"] if t.get("turn"))
                      + (1 if data.get("preorders_n") else 0)
                      + len(data.get("agr_queue") or [])
-                     + len(data.get("gio_items") or []))
+                     + len(data.get("gio_items") or [])
+                     + len(data.get("mb_queue") or []))
     from app.calls import services as _calls
     if _calls.allowed(user):
         try:

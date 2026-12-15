@@ -229,9 +229,13 @@ _SPENT_SUM = f"SUM({_PAID_EGP})"
 # drive and both sides hang off them.
 # COALESCE on department, not the raw column: NULL = NULL is false in SQL, so a
 # request with no department would otherwise fall out of its own report.
+# Monthly budget rows ('YYYY-MM', 2026-12-14) roll up into their year: a year
+# with an annual 'YYYY' row keeps exactly that figure, a year with only monthly
+# rows reports their sum. Without this every month became its own report row.
+_YEAR = "substr(COALESCE(period,''),1,4)"
 _KEYS = (
-    "(SELECT COALESCE(department,'') AS department, COALESCE(period,'') AS period "
-    "FROM proc_budgets GROUP BY COALESCE(department,''), COALESCE(period,'') "
+    "(SELECT COALESCE(department,'') AS department, " + _YEAR + " AS period "
+    "FROM proc_budgets GROUP BY COALESCE(department,''), " + _YEAR + " "
     "UNION "
     "SELECT COALESCE(department,''), "
     "substr(COALESCE(request_date, created_at), 1, 4) "
@@ -242,9 +246,11 @@ _KEYS = (
 # proc_budgets has no unique key: two rows for the same department+year must add
 # up once, not multiply every PR row through the join.
 _BUDGETS = ("(SELECT COALESCE(department,'') AS department, "
-            "COALESCE(period,'') AS period, SUM(COALESCE(amount,0)) AS amount "
-            "FROM proc_budgets GROUP BY COALESCE(department,''), "
-            "COALESCE(period,'')) b")
+            + _YEAR + " AS period, "
+            "CASE WHEN SUM(CASE WHEN LENGTH(COALESCE(period,'')) = 4 THEN 1 ELSE 0 END) > 0 "
+            "THEN SUM(CASE WHEN LENGTH(COALESCE(period,'')) = 4 THEN COALESCE(amount,0) ELSE 0 END) "
+            "ELSE SUM(COALESCE(amount,0)) END AS amount "
+            "FROM proc_budgets GROUP BY COALESCE(department,''), " + _YEAR + ") b")
 
 R.register(**_common(
     key="proc_budget", perm=C.MONEY_PERMS,   # carries request money

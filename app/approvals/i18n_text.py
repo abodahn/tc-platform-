@@ -514,6 +514,10 @@ DOC_TR = {
 STATUS_AR = {
     "draft": "قيد الاستكمال من مقدّم الطلب — لم يدخل سلسلة الموافقات بعد.",
     "pending": "داخل سلسلة الموافقات، في انتظار توقيع المرحلة الحالية.",
+    "budget_review": "الطلب ده أكبر من الموازنة الشهرية للإدارة: المالية (مرحلة المدير المالي) "
+                     "توافق على استثناء أو تأجّله للشهر الجاي قبل ما الموافقات تكمّل.",
+    "deferred": "المالية أجّلته للشهر الجاي لأن الموازنة الشهرية خلصت. "
+                "هيرجع لسلسلة الموافقات لوحده أول يوم في الشهر ده.",
     "approved": "وقّعت كل المراحل المطلوبة؛ وتم تجهيز رقم أمر شراء (PO).",
     "rejected": "رفضته إحدى المراحل مع ذكر السبب؛ ويرتد إلى مقدّم الطلب الذي "
                 "يمكنه التصحيح وإعادة الإرسال (وهذا يبني سلسلة الموافقات من جديد).",
@@ -528,6 +532,10 @@ STATUS_AR = {
 STATUS_TR = {
     "draft": "Talep eden tarafından dolduruluyor — henüz onay zincirinde değil.",
     "pending": "Zincirde; mevcut aşamanın imzası bekleniyor.",
+    "budget_review": "Departmanın aylık bütçesinin üzerinde: zincir devam etmeden önce Finans "
+                     "(CFO aşaması) bir istisnayı onaylar ya da talebi gelecek aya erteler.",
+    "deferred": "Aylık bütçe dolduğu için Finans tarafından gelecek aya ertelendi. "
+                "O ayın 1'inde zincire kendiliğinden geri döner.",
     "approved": "Gereken tüm aşamalar imzaladı; bir PO numarası hazırlandı.",
     "rejected": "Bir aşama gerekçesiyle reddetti; talep, düzeltip yeniden "
                 "gönderebilecek olan talep edene geri döner (bu, zinciri "
@@ -612,17 +620,20 @@ STATUS_LABEL = {
            "rejected": "Rejected", "po_issued": "On order",
            "in_transit": "On the way",
            "partially_received": "Partially received", "received": "Received",
-           "closed": "Closed", "cancelled": "Cancelled"},
+           "closed": "Closed", "cancelled": "Cancelled",
+           "budget_review": "Budget review", "deferred": "Deferred"},
     "ar": {"draft": "مسوَّدة", "pending": "قيد الموافقة", "approved": "معتمد",
            "rejected": "مرفوض", "po_issued": "صدر أمر الشراء",
            "in_transit": "في الطريق",
            "partially_received": "مستلم جزئيًا", "received": "مستلم",
-           "closed": "مغلق", "cancelled": "ملغى"},
+           "closed": "مغلق", "cancelled": "ملغى",
+           "budget_review": "مراجعة الموازنة", "deferred": "مؤجّل"},
     "tr": {"draft": "Taslak", "pending": "Onay bekliyor", "approved": "Onaylandı",
            "rejected": "Reddedildi", "po_issued": "Siparişte",
            "in_transit": "Yolda",
            "partially_received": "Kısmen teslim alındı", "received": "Teslim alındı",
-           "closed": "Kapatıldı", "cancelled": "İptal edildi"}
+           "closed": "Kapatıldı", "cancelled": "İptal edildi",
+           "budget_review": "Bütçe incelemesi", "deferred": "Ertelendi"}
 }
 
 # Full titles of the configurable rules (the short tag forms stay on their
@@ -639,6 +650,8 @@ SETTING_LABEL = {
            "show_cost_center": "Show ‘Cost centre’ on requests",
            "show_delivery_condition": "Show ‘Delivery condition’ on requests",
            "allow_self_approval": "Allow approving your own request (temporary)",
+           "budget_monthly_control": "Monthly budget control (over budget waits for the CFO)",
+           "budget_monthly_report": "Monthly budget report email",
            "landed_cost_to_stock": "Post landed cost into stock average cost",
            "market_check_enabled": "Check request prices online in the background",
            "market_check_cheaper_pct": "Warn Finance when a store is cheaper by (%)",
@@ -659,6 +672,8 @@ SETTING_LABEL = {
            "show_cost_center": "إظهار «مركز التكلفة» في الطلبات",
            "show_delivery_condition": "إظهار «شرط التسليم» في الطلبات",
            "allow_self_approval": "السماح بالموافقة على طلبك الخاص (مؤقت)",
+           "budget_monthly_control": "مراقبة الموازنة الشهرية (اللي فوق الموازنة يستنى المدير المالي)",
+           "budget_monthly_report": "إيميل تقرير الموازنة الشهري",
            "landed_cost_to_stock": "تحميل التكلفة الكاملة للاستيراد على متوسط تكلفة المخزون",
            "market_check_enabled": "مراجعة أسعار الطلبات أونلاين في الخلفية",
            "market_check_cheaper_pct": "تنبيه المالية لما متجر يكون أرخص بنسبة (%)",
@@ -679,6 +694,9 @@ SETTING_LABEL = {
            "show_cost_center": "Taleplerde ‘Masraf merkezi’ göster",
            "show_delivery_condition": "Taleplerde ‘Teslim koşulu’ göster",
            "allow_self_approval": "Kendi talebini onaylamaya izin ver (geçici)",
+           "budget_monthly_control": "Aylık bütçe kontrolü (bütçe aşımı CFO'yu bekler)",
+           "budget_monthly_report": "Aylık bütçe raporu e-postası",
+
            "landed_cost_to_stock": "Varış maliyetini stok ortalama maliyetine yansıt",
            "market_check_enabled": "Talep fiyatlarını arka planda çevrimiçi kontrol et",
            "market_check_cheaper_pct": "Bir mağaza şu oranda ucuzsa Finans'ı uyar (%)",

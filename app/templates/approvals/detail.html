@@ -4,6 +4,7 @@
 {% if ps_queries is not none %}<link rel="stylesheet" href="{{ url_for('static', filename='css/price-search.css') }}?v={{ static_v('css/price-search.css') }}">{% endif %}{% endblock %}
 {% block title %}{{ pr.pr_no }}{% endblock %}
 {% block content %}
+{% from "approvals/_mb_strip.html" import mb_strip %}
 
 {#- The purchase history behind one request line: how long the shelf lasts, what
     is already on its way, and what the part cost last time. Facts, not fields —
@@ -405,6 +406,12 @@
 </div>
 {% endif %}
 
+{#- Monthly department budget (owner 2026-12-14): the month this request is
+    charged to, or the current month while it is not charged yet. -#}
+{% if mb and mb.strip %}
+<div class="panel mt-2"><div class="panel-pad">{{ mb_strip(mb.strip, pr.department) }}</div></div>
+{% endif %}
+
 {# DOAM Table 4 — budgeted or unbudgeted, and if unbudgeted, by how much. The
    panel now renders for a department with NO budget row too: "nothing is set"
    is the fact the CFO and CEO rungs are signing against. #}
@@ -554,7 +561,53 @@
 </div>
 {% endif %}
 
+{#- Monthly budget: over the month, the CFO stage decides (approve an exception
+    or defer it to next month); a deferred request says when it comes back. -#}
+{% if pr.status == 'budget_review' %}
+<div class="panel mt-4 mb-review" id="mbReview" style="border-color:var(--warn)">
+  <div class="panel-head"><h3 data-i18n="mb.review_h">Over the monthly budget — Finance decides</h3>
+    <span class="badge b-budget_review" data-i18n="proc.status.budget_review">Budget review</span></div>
+  <div class="panel-pad">
+    {% if mb and mb.fig %}
+    <div class="muted" style="font-size:12px;margin-bottom:8px"><span data-i18n="mb.month_budget">Monthly budget</span> · <bdi>{{ pr.department or '—' }}</bdi> · <bdi>{{ mb_month(mb.now) }}</bdi></div>
+    <dl class="mb-figs">
+      <div><dt data-i18n="mb.budget">Budget</dt><dd><bdi dir="ltr">{{ '{:,.0f}'.format(mb.fig.amount) }}</bdi></dd></div>
+      <div><dt data-i18n="mb.spent">Spent</dt><dd><bdi dir="ltr">{{ '{:,.0f}'.format(mb.fig.spent) }}</bdi></dd></div>
+      <div><dt data-i18n="mb.reserved">Reserved</dt><dd><bdi dir="ltr">{{ '{:,.0f}'.format(mb.fig.reserved) }}</bdi></dd></div>
+      <div><dt data-i18n="mb.this_request">This request</dt><dd><bdi dir="ltr">{{ '{:,.0f}'.format(mb.fig.value) }}</bdi></dd></div>
+      <div class="mb-over"><dt data-i18n="mb.over_by">Over by</dt><dd><bdi dir="ltr">{{ '{:,.0f}'.format(mb.fig.over_by) }} EGP</bdi></dd></div>
+    </dl>
+    {% endif %}
+    {% if mb and mb.can_decide %}
+    <form method="post" action="{{ url_for('approvals.budget_exception', pr_id=pr.id) }}" style="margin-top:10px">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="field"><label for="mbNote" data-i18n="mb.note_l">Note (recommended when you defer)</label>
+        <textarea id="mbNote" name="note" maxlength="1000" dir="auto"></textarea></div>
+      <div class="mb-act">
+        <button class="btn btn-primary" type="submit" name="decision" value="approve" data-i18n="mb.approve_btn">Approve exception</button>
+        <button class="btn btn-ghost" type="submit" name="decision" value="defer"><span data-i18n="mb.defer_btn">Defer to</span> <bdi>{{ mb_month(mb.next) }}</bdi></button>
+      </div>
+    </form>
+    {% else %}
+    <p class="muted" style="margin:0" data-i18n="mb.waiting_fin">Waiting for Finance — this request is over the department's monthly budget. Finance approves it now or defers it to next month.</p>
+    {% endif %}
+  </div>
+</div>
+{% elif pr.status == 'deferred' %}
+<div class="panel mt-4" id="mbDeferred" style="border-color:var(--info)">
+  <div class="panel-pad flex gap center wrap" style="gap:12px">
+    <span class="badge b-deferred" data-i18n="proc.status.deferred">Deferred</span>
+    <div style="flex:1 1 260px">
+      <div style="font-weight:600"><span data-i18n="mb.deferred_to">Deferred to</span> <bdi>{{ mb_month(pr.deferred_to) }}</bdi></div>
+      <div class="muted" style="font-size:12px"><span data-i18n="mb.comes_back">The monthly budget was used up. It comes back into the approvals automatically on</span> <bdi>1 {{ mb_month(pr.deferred_to) }}</bdi>.</div>
+      {% if pr.budget_exc_note %}<div style="font-size:12px;margin-top:4px" dir="auto">{{ pr.budget_exc_note|ut }}</div>{% endif %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
 {% with cm_where = 'top' %}{% include "approvals/_comments.html" %}{% endwith %}
+
 {% include "approvals/_vendor_flags.html" %}
 {% include "approvals/_newvendor.html" %}
 

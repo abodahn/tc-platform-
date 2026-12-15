@@ -1255,3 +1255,53 @@ MESSAGES.update(_VMSG)
 # Item control lane: the settings page messages.
 from app.approvals.item_control import MESSAGES as _ICMSG  # noqa: E402
 MESSAGES.update(_ICMSG)
+# Monthly department budgets (lane A): the budgets page, the CFO decision, the gate.
+MESSAGES.update({
+    "Approved. This request is over the department's monthly budget, so it now waits for Finance (CFO) to approve an exception or defer it to next month.": {
+        "ar": "اتوافق. الطلب ده أكبر من الموازنة الشهرية للإدارة، فهو دلوقتي مستني المالية (المدير المالي) توافق على استثناء أو تأجّله للشهر الجاي.",
+        "tr": "Onaylandı. Bu talep departmanın aylık bütçesinin üzerinde; şimdi Finansın (CFO) bir istisnayı onaylamasını ya da gelecek aya ertelemesini bekliyor."},
+    "This request is waiting for Finance's monthly budget decision, so its price cannot change now.": {
+        "ar": "الطلب ده مستني قرار المالية على الموازنة الشهرية، فمينفعش تغيّر سعره دلوقتي.",
+        "tr": "Bu talep Finansın aylık bütçe kararını bekliyor, bu yüzden fiyatı şimdi değiştirilemez."},
+    "Exception approved — the approvals continue.": {
+        "ar": "اتوافق على الاستثناء — الموافقات مكمّلة.",
+        "tr": "İstisna onaylandı — onaylar devam ediyor."},
+    "Deferred to next month. It comes back by itself on the 1st.": {
+        "ar": "اتأجّل للشهر الجاي. هيرجع لوحده يوم 1.",
+        "tr": "Gelecek aya ertelendi. Ayın 1'inde kendiliğinden geri döner."},
+    "Only Finance (the CFO stage) can decide a budget exception.": {
+        "ar": "المالية بس (مرحلة المدير المالي) هي اللي تقرّر استثناء الموازنة.",
+        "tr": "Bütçe istisnasına yalnızca Finans (CFO aşaması) karar verebilir."},
+    "You raised this request, so you cannot decide its budget exception.": {
+        "ar": "إنت اللي عامل الطلب ده، فمينفعش تقرّر استثناء الموازنة بتاعه.",
+        "tr": "Bu talebi siz açtınız, bu yüzden bütçe istisnasına siz karar veremezsiniz."},
+    "This request is not waiting for a budget decision any more.": {
+        "ar": "الطلب ده مبقاش مستني قرار على الموازنة.",
+        "tr": "Bu talep artık bir bütçe kararı beklemiyor."},
+    "Nothing was saved. This department is not in the department list:": {
+        "ar": "متحفظش حاجة. الإدارة دي مش في قايمة الإدارات:",
+        "tr": "Hiçbir şey kaydedilmedi. Bu departman departman listesinde yok:"},
+    "Nothing was saved. Enter each budget as a number of 0 or more (no commas). Check:": {
+        "ar": "متحفظش حاجة. اكتب كل موازنة كرقم من 0 أو أكتر (من غير فواصل). راجع:",
+        "tr": "Hiçbir şey kaydedilmedi. Her bütçeyi 0 veya daha büyük bir sayı olarak girin (virgülsüz). Kontrol edin:"},
+    "Nothing was saved. This file is for another year:": {
+        "ar": "متحفظش حاجة. الملف ده لسنة تانية:",
+        "tr": "Hiçbir şey kaydedilmedi. Bu dosya başka bir yıl için:"},
+    "Nothing was saved. The file needs a header row that starts with Department, then the 12 months. Download the template and fill it in.": {
+        "ar": "متحفظش حاجة. الملف محتاج صف عناوين يبدأ بـ Department وبعده الـ 12 شهر. نزّل القالب واملاه.",
+        "tr": "Hiçbir şey kaydedilmedi. Dosyada Department ile başlayan ve ardından 12 ayı içeren bir başlık satırı olmalı. Şablonu indirip doldurun."},
+    "Nothing was saved. The file could not be read:": {
+        "ar": "متحفظش حاجة. الملف متقريش:",
+        "tr": "Hiçbir şey kaydedilmedi. Dosya okunamadı:"},
+    "Nothing was saved. The file is larger than 3 MB.": {
+        "ar": "متحفظش حاجة. الملف أكبر من 3 ميجا.",
+        "tr": "Hiçbir şey kaydedilmedi. Dosya 3 MB'tan büyük."},
+    "Budgets saved. Changes:": {
+        "ar": "الموازنات اتحفظت. عدد التغييرات:",
+        "tr": "Bütçeler kaydedildi. Değişiklik sayısı:"},
+    "No changes — the budgets are as they were.": {
+        "ar": "مفيش تغيير — الموازنات زي ما هي.",
+        "tr": "Değişiklik yok — bütçeler olduğu gibi."},
+    "Nothing to save.": {"ar": "مفيش حاجة تتحفظ.", "tr": "Kaydedilecek bir şey yok."},
+    "Setting saved.": {"ar": "الإعداد اتحفظ.", "tr": "Ayar kaydedildi."},
+})

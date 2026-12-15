@@ -79,6 +79,12 @@ TITLES = [
     (r"Item (\S+) changed", r"الصنف \g<1> اتغيّر", r"\g<1> ürünü değişti"),
     # silent market check (market_check.py)
     (r"Cheaper in the market: (\S+)", r"أرخص في السوق: \g<1>", r"Piyasada daha ucuz: \g<1>"),
+    # monthly department budget (services: _tell_budget_review, budget_exception, release)
+    (r"Budget exception needed: (.+)", r"محتاج استثناء من الموازنة: \g<1>", r"Bütçe istisnası gerekli: \g<1>"),
+    (r"Waiting for Finance: (.+)", r"مستني المالية: \g<1>", r"Finans bekleniyor: \g<1>"),
+    (r"Budget exception approved: (.+)", r"اتوافق على استثناء الموازنة: \g<1>", r"Bütçe istisnası onaylandı: \g<1>"),
+    (r"Deferred to next month: (.+)", r"اتأجّل للشهر الجاي: \g<1>", r"Gelecek aya ertelendi: \g<1>"),
+    (r"Back from deferral: (.+)", r"رجع من التأجيل: \g<1>", r"Ertelemeden döndü: \g<1>"),
     # monthly report (monthly_report.maybe_send_monthly)
     (r"Monthly report ready: (\S+)", r"التقرير الشهري جاهز: \g<1>", r"Aylık rapor hazır: \g<1>"),
 ]
@@ -184,9 +190,26 @@ BODIES = [
     (r"(.+) may sign for you from (\S+) to (\S+)\.",
      r"\g<1> يقدر يوقّع بالنيابة عنك من \g<2> لحد \g<3>.",
      r"\g<1>, \g<2> - \g<3> arasında sizin yerinize imzalayabilir."),
+    # monthly department budget
+    (r"(\S+) \((.+)\) is over the (\S+) monthly budget by (\S+) EGP\. Approve the exception or defer it to next month\.",
+     r"\g<1> (\g<2>) أكبر من موازنة شهر \g<3> بمقدار \g<4> جنيه. وافق على الاستثناء أو أجّله للشهر الجاي.",
+     r"\g<1> (\g<2>), \g<3> aylık bütçesini \g<4> EGP aşıyor. İstisnayı onaylayın ya da gelecek aya erteleyin."),
+    (r"(\S+) is over the (\S+) monthly budget of (.+)\. Finance decides whether it goes ahead now or next month\.",
+     r"\g<1> أكبر من موازنة \g<3> لشهر \g<2>. المالية هتقرّر يمشي دلوقتي ولا الشهر الجاي.",
+     r"\g<1>, \g<3> departmanının \g<2> aylık bütçesinin üzerinde. Finans şimdi mi yoksa gelecek ay mı ilerleyeceğine karar verir."),
+    (r"Finance approved going over the (\S+) monthly budget for (\S+)\. The approvals continue\.",
+     r"المالية وافقت إن \g<2> يعدّي موازنة شهر \g<1>. الموافقات مكمّلة.",
+     r"Finans, \g<2> için \g<1> aylık bütçesinin aşılmasını onayladı. Onaylar devam ediyor."),
+    (r"(\S+) is deferred to (\S+) because the (\S+) monthly budget is used up\. It comes back automatically on (\S+)\.",
+     r"\g<1> اتأجّل لشهر \g<2> عشان موازنة شهر \g<3> خلصت. هيرجع لوحده يوم \g<4>.",
+     r"\g<1>, \g<3> aylık bütçesi dolduğu için \g<2> ayına ertelendi. \g<4> tarihinde kendiliğinden geri döner."),
+    (r"(\S+) is back in the approval ladder for (\S+)\.",
+     r"\g<1> رجع لسلسلة الموافقات على شهر \g<2>.",
+     r"\g<1>, \g<2> için onay sırasına geri döndü."),
     (r"The procurement report for (\S+) is ready\.", r"تقرير المشتريات لشهر \g<1> جاهز.",
      r"\g<1> satın alma raporu hazır."),
 ]
+
 
 _LANG_COL = {"ar": 1, "tr": 2}
 _TITLES = [(re.compile(p, re.S), a, t) for p, a, t in TITLES]

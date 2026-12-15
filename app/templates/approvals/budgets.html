@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_views.html" import lv_head, lv_bar, lvv %}
 {% block content_class %}proc{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}?v={{ static_v('css/procurement.css') }}">
 {{ lv_head('proc-budgets') }}{% endblock %}
 {% block title %}Budgets{% endblock %}
 {% block content %}
@@ -9,17 +9,168 @@
 <div class="page-head">
   <div>
     <h1 data-i18n="proc.budgets_title">Department Budgets</h1>
-    <div class="sub" data-i18n="proc.budgets_sub">Annual budgets and how much each department has committed so far.</div>
+    <div class="sub" data-i18n="mb.page_sub">Each department's budget per month, and how much of it is spent or reserved by requests still being approved.</div>
   </div>
-  {% if can_manage %}<a class="btn btn-primary btn-sm" href="#bud-add" data-i18n="proc.set_budget">Set a budget</a>{% endif %}
+  <form method="get" action="{{ url_for('approvals.budgets') }}" class="flex gap center" style="gap:8px">
+    <label for="mbYear" class="muted" style="font-size:12px" data-i18n="mb.year">Year</label>
+    <select id="mbYear" name="year" onchange="this.form.submit()" style="font-size:16px;min-height:40px">
+      {% for y in years %}<option value="{{ y }}" {{ 'selected' if y == year }}>{{ y }}</option>{% endfor %}
+    </select>
+    <noscript><button class="btn btn-ghost btn-sm" type="submit" data-i18n="mb.show">Show</button></noscript>
+  </form>
 </div>
 
-<div class="panel">
-  <div class="panel-head"><h3 data-i18n="proc.budget_list">Budgets</h3>
-    <span class="muted">{{ budgets|length }}</span></div>
-  {% if budgets %}{{ lv_bar('proc-budgets') }}{% endif %}
+{#- The two switches (procurement admin). Both start OFF: Finance loads the
+    numbers first, then the control is switched on. -#}
+{% if can_manage %}
+<div class="panel" id="mbSwitches">
+  <div class="panel-head"><h3 data-i18n="mb.switches">Monthly budget switches</h3></div>
   <div class="panel-pad">
-    {% if budgets %}
+    {% for key, on, title, why_key, why in [
+         ('budget_monthly_control', toggles.control, 'mb.sw_control', 'mb.sw_control_why',
+          'On: when Purchasing signs, a request over its department\'s monthly budget waits for Finance (CFO) to approve an exception or defer it to next month. A department with no budget for the month is not checked.'),
+         ('budget_monthly_report', toggles.report, 'mb.sw_report', 'mb.sw_report_why',
+          'On: the monthly budget report is emailed on the 1st of each month. The report page and Excel work either way.')] %}
+    <div class="mb-toggle">
+      <b data-i18n="{{ title }}">{{ 'Monthly budget control' if key == 'budget_monthly_control' else 'Monthly report email' }}</b>
+      {% if on %}<span class="badge b-approved" data-i18n="mb.on">On</span>{% else %}<span class="badge b-draft" data-i18n="mb.off">Off</span>{% endif %}
+      <span class="mb-why" data-i18n="{{ why_key }}">{{ why }}</span>
+      <form method="post" action="{{ url_for('approvals.budgets_settings') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="key" value="{{ key }}">
+        <input type="hidden" name="year" value="{{ year }}">
+        <input type="hidden" name="value" value="{{ '0' if on else '1' }}">
+        <button class="btn btn-sm {{ 'btn-ghost' if on else 'btn-primary' }}" type="submit">{% if on %}<span data-i18n="mb.turn_off">Turn off</span>{% else %}<span data-i18n="mb.turn_on">Turn on</span>{% endif %}</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{% if changes %}
+<div class="panel mt-4" id="mbChanges">
+  <div class="panel-head"><h3 data-i18n="mb.changes">What changed</h3><span class="badge-count">{{ changes|length }}</span></div>
+  <div class="panel-pad"><div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th data-i18n="proc.dept">Department</th><th data-i18n="mb.month">Month</th>
+        <th style="text-align:end" data-i18n="mb.before">Before</th><th style="text-align:end" data-i18n="mb.after">After</th></tr></thead>
+      <tbody>
+      {% for d, p, old, new in changes %}
+        <tr><td><bdi>{{ d }}</bdi></td><td><bdi>{{ mb_month(p) }}</bdi></td>
+          <td style="text-align:end;font-variant-numeric:tabular-nums">{{ '—' if old is none else '{:,.2f}'.format(old) }}</td>
+          <td style="text-align:end;font-variant-numeric:tabular-nums">{{ '—' if new is none else '{:,.2f}'.format(new) }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div></div>
+</div>
+{% endif %}
+
+{% if grid %}
+{%- set ns = namespace(cols=[0.0] * 12, total=0.0) -%}
+<div class="panel mt-4" id="mbGrid">
+  <div class="panel-head" style="flex-wrap:wrap;gap:8px">
+    <h3><span data-i18n="mb.grid_title">Monthly budgets</span> <bdi>{{ year }}</bdi></h3>
+    {% if grid.last %}<span class="muted" style="font-size:12px"><span data-i18n="mb.last_change">Last change</span> <bdi>{{ grid.last[0] or '—' }}</bdi> · {{ grid.last[1]|lt(16) }}</span>{% endif %}
+  </div>
+  <div class="panel-pad">
+    {% if can_edit %}
+    <div class="mb-tools" style="margin-bottom:10px">
+      <a data-file-download class="btn btn-ghost btn-sm" href="{{ url_for('approvals.budgets_template', year=year) }}" data-i18n="mb.download">Download Excel template</a>
+      <form method="post" action="{{ url_for('approvals.budgets_upload') }}" enctype="multipart/form-data" class="mb-tools">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="year" value="{{ year }}">
+        <input type="file" name="file" accept=".xlsx,.xls,.csv" required aria-label="Excel file" data-i18n-title="mb.file" style="max-width:240px">
+        <button class="btn btn-sm" type="submit" data-i18n="mb.upload">Upload Excel</button>
+      </form>
+    </div>
+    <div class="muted" style="font-size:12px;margin-bottom:8px" data-i18n="mb.edit_hint">Amounts in EGP, VAT included. Leave a month empty for no budget (that month is not checked). An upload replaces every month in the file — all or nothing.</div>
+    <form method="post" action="{{ url_for('approvals.budgets_grid_save') }}" id="mbGridForm">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="year" value="{{ year }}">
+    {% else %}
+    <div class="muted" style="font-size:12px;margin-bottom:8px" data-i18n="mb.read_hint">Amounts in EGP, VAT included. Under each budget: spent so far that month.</div>
+    {% endif %}
+    <div class="mb-scroll">
+      <table class="mb-grid">
+        <thead><tr>
+          <th class="mb-dept" scope="col" data-i18n="proc.dept">Department</th>
+          {% for m in grid.months %}<th scope="col"><bdi>{{ mb_month(m, false) }}</bdi></th>{% endfor %}
+          <th scope="col" class="mb-tot" data-i18n="mb.total">Total</th>
+        </tr></thead>
+        <tbody>
+        {% for d in grid.depts %}
+          {%- set row = grid.rows[d] -%}
+          {%- set rtot = row|select('number')|sum -%}
+          <tr>
+            <th class="mb-dept" scope="row"><bdi>{{ d }}</bdi>{% if can_edit %}<input type="hidden" name="d_{{ loop.index0 }}" value="{{ d }}">{% endif %}</th>
+            {% set di = loop.index0 %}
+            {% for v in row %}
+              {%- if v is number %}{% set ns.cols = ns.cols[:loop.index0] + [ns.cols[loop.index0] + v] + ns.cols[loop.index0 + 1:] %}{% endif -%}
+              {%- set sp = grid.spent.get(d, [])[loop.index0] if grid.spent else none -%}
+              <td>
+                {% if can_edit %}<input name="c_{{ di }}_{{ loop.index }}" inputmode="decimal" autocomplete="off"
+                       value="{{ '' if v is none else ('%d'|format(v|int) if v == v|int else '%.2f'|format(v)) }}"
+                       aria-label="{{ d }} {{ mb_month(grid.months[loop.index0]) }}" data-mb-col="{{ loop.index0 }}">
+                {% else %}<bdi dir="ltr">{{ '—' if v is none else '{:,.0f}'.format(v) }}</bdi>{% endif %}
+                {% if sp is not none and (sp or v is not none) %}
+                  {%- set tone = 'crit' if (v is not none and sp > v) else ('warn' if (v and sp >= 0.8 * v) else '') -%}
+                  <span class="mb-sp {{ tone }}"><span data-i18n="mb.spent">Spent</span> <bdi dir="ltr">{{ '{:,.0f}'.format(sp) }}</bdi></span>
+                {% endif %}
+              </td>
+            {% endfor %}
+            {% set ns.total = ns.total + rtot %}
+            <td class="mb-tot"><bdi dir="ltr" data-mb-rowtot>{{ '{:,.0f}'.format(rtot) }}</bdi></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+        <tfoot><tr>
+          <th class="mb-dept" scope="row" data-i18n="mb.total">Total</th>
+          {% for c in ns.cols %}<td><bdi dir="ltr" data-mb-coltot="{{ loop.index0 }}">{{ '{:,.0f}'.format(c) }}</bdi></td>{% endfor %}
+          <td class="mb-tot"><bdi dir="ltr" data-mb-alltot>{{ '{:,.0f}'.format(ns.total) }}</bdi></td>
+        </tr></tfoot>
+      </table>
+    </div>
+    {% if can_edit %}
+      <div class="mb-tools" style="margin-top:10px"><button class="btn btn-primary" type="submit" data-i18n="mb.save_all">Save all</button></div>
+    </form>
+    <script>
+    (function(){
+      // Live row / column totals while typing. The server recomputes everything on save.
+      var f = document.getElementById('mbGridForm'); if (!f) return;
+      function n(v){ v = String(v || '').trim(); var x = v === '' ? 0 : Number(v); return isFinite(x) && x >= 0 ? x : 0; }
+      function fmt(x){ return Math.round(x).toLocaleString('en-US'); }
+      function recalc(){
+        var cols = [0,0,0,0,0,0,0,0,0,0,0,0], all = 0;
+        f.querySelectorAll('tbody tr').forEach(function(tr){
+          var t = 0;
+          tr.querySelectorAll('input[data-mb-col]').forEach(function(i){
+            var v = n(i.value); t += v; cols[+i.getAttribute('data-mb-col')] += v;
+          });
+          var o = tr.querySelector('[data-mb-rowtot]'); if (o) o.textContent = fmt(t);
+          all += t;
+        });
+        cols.forEach(function(c, k){ var o = f.querySelector('[data-mb-coltot="' + k + '"]'); if (o) o.textContent = fmt(c); });
+        var a = f.querySelector('[data-mb-alltot]'); if (a) a.textContent = fmt(all);
+      }
+      f.addEventListener('input', function(e){ if (e.target.matches('input[data-mb-col]')) recalc(); });
+    })();
+    </script>
+    {% endif %}
+  </div>
+</div>
+{% else %}
+<div class="panel mt-4"><div class="panel-pad muted" data-i18n="mb.no_figures">Budget figures are shown to Finance and Purchasing.</div></div>
+{% endif %}
+
+{#- The old yearly budgets ('YYYY'), read only — shown only while any exist. -#}
+{% if budgets %}
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="mb.old_title">Annual budgets (old)</h3>
+    <span class="muted">{{ budgets|length }}</span></div>
+  {{ lv_bar('proc-budgets') }}
+  <div class="panel-pad">
     <div class="tbl-wrap">
       {#- Table views contract (static/js/table-views.js). Usage (spent / pct) is
           full-money only, so only full-money readers get the usage board and a
@@ -62,25 +213,6 @@
         </tbody>
       </table>
     </div>
-    {% else %}
-    <div class="muted" data-i18n="proc.no_budgets">No budgets set yet.</div>
-    {% endif %}
-  </div>
-</div>
-
-{% if can_manage %}
-<div class="panel mt-4" id="bud-add" style="max-width:640px">
-  <div class="panel-head"><h3 data-i18n="proc.set_budget">Set a budget</h3></div>
-  <div class="panel-pad">
-    <form method="post" action="{{ url_for('approvals.save_budget') }}">
-      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <div class="field"><label data-i18n="proc.dept">Department *</label><input name="department" required autocomplete="off"></div>
-      <div class="grid cols-2">
-        <div class="field"><label data-i18n="proc.period">Year</label><input name="period" placeholder="e.g. 2026" autocomplete="off"></div>
-        <div class="field"><label data-i18n="proc.budget_amt">Amount *</label><input name="amount" type="number" step="any" min="0" required></div>
-      </div>
-      <button class="btn btn-primary" type="submit" data-i18n="proc.save_budget">Save budget</button>
-    </form>
   </div>
 </div>
 {% endif %}

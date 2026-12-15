@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content_class %}proc{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}?v={{ static_v('css/procurement.css') }}">{% endblock %}
 {% block title %}New Request{% endblock %}
 {% block content %}
 
@@ -167,7 +167,11 @@
             <option value=""></option>
             {% for d in departments %}<option value="{{ d }}" {{ 'selected' if prefill.department==d }}>{{ d }}</option>{% endfor %}
             {% if prefill.department and prefill.department not in departments %}<option value="{{ prefill.department }}" selected>{{ prefill.department }}</option>{% endif %}
-          </select></div>
+          </select>
+          {#- The department's monthly budget, refreshed when the department changes
+              (api_dept_budget): amounts for Finance/Purchasing, the % bar for others,
+              nothing for the warehouse roles. Fails soft: no answer, no strip. -#}
+          <div id="mbStrip" class="mb-strip mb-mini" hidden aria-live="polite"></div></div>
         <div class="field"><label data-i18n="proc.date_l">Request date</label>
           <input type="date" name="request_date" value="{{ delivery_today() }}"></div>
         {#- No supplier on a request form. Choosing one is a sourcing decision
@@ -1174,6 +1178,68 @@
 })();
 </script>
 
+<script>
+(function () {
+  // Monthly department budget under the Department field. Text only (textContent),
+  // so nothing the server sends is ever parsed as HTML.
+  var box = document.getElementById('mbStrip'), dept = document.getElementById('deptSel');
+  if (!box || !dept || !window.fetch) return;
+  var URL_ = {{ url_for('approvals.api_dept_budget') | tojson }};
+  function T(k, en){ var v = window.tcT ? window.tcT(k) : k; return (v && v !== k) ? v : en; }
+  function el(tag, cls, text){ var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function num(x){ return Math.round(Number(x) || 0).toLocaleString('en-US'); }
+  function ltr(text){ var b = el('bdi', null, text); b.setAttribute('dir', 'ltr'); return b; }
+  var CHIP = {none: ['b-draft', 'mb.state.none', 'No budget set'], ok: ['b-approved', 'mb.state.ok', 'Within budget'],
+              warn: ['b-pending', 'mb.state.warn', 'Almost used'], crit: ['b-rejected', 'mb.state.crit', 'Budget used up']};
+  var seq = 0;
+  function show(d){
+    box.textContent = '';
+    if (!d || !d.state) { box.hidden = true; return; }
+    box.setAttribute('data-state', d.state);
+    var head = el('div', 'mb-head'), b = el('b');
+    b.appendChild(el('span', null, T('mb.month_budget', 'Monthly budget') + ' · '));
+    b.appendChild(el('bdi', null, d.label || d.month));
+    var c = CHIP[d.state] || CHIP.ok;
+    head.appendChild(b); head.appendChild(el('span', 'badge ' + c[0], T(c[1], c[2])));
+    box.appendChild(head);
+    if (d.state === 'none') {
+      box.appendChild(el('div', 'muted', T('mb.none', 'No budget set for this month — the request is not checked against a budget.')));
+    } else {
+      var bar = el('div', 'mb-bar'), fill = el('i');
+      fill.style.inlineSize = Math.min(Number(d.pct) || 0, 100) + '%';
+      bar.appendChild(fill); box.appendChild(bar);
+      if (d.amount != null) {
+        var dl = el('dl', 'mb-figs');
+        [['mb.budget', 'Budget', d.amount], ['mb.spent', 'Spent', d.spent], ['mb.reserved', 'Reserved', d.reserved],
+         ['mb.remaining', 'Remaining', d.remaining]].forEach(function(f){
+          var w = el('div'); if (f[0] === 'mb.remaining' && f[2] < 0) w.className = 'mb-over';
+          w.appendChild(el('dt', null, T(f[0], f[1])));
+          var dd = el('dd'); dd.appendChild(ltr(num(f[2]) + (f[0] === 'mb.remaining' ? ' ' + (d.currency || 'EGP') : '')));
+          w.appendChild(dd); dl.appendChild(w);
+        });
+        box.appendChild(dl);
+      }
+      var p = el('div', 'mb-pct'); p.appendChild(ltr((Number(d.pct) || 0) + '%'));
+      p.appendChild(el('span', null, ' ' + T('mb.used', 'used (spent + reserved)')));
+      box.appendChild(p);
+    }
+    box.hidden = false;
+  }
+  function load(){
+    var my = ++seq;
+    if (!dept.value) { show(null); return; }
+    fetch(URL_ + '?department=' + encodeURIComponent(dept.value),
+          {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(d){ if (my === seq) show(d); })
+      .catch(function(){ if (my === seq) show(null); });
+  }
+  dept.addEventListener('change', load);
+  load();
+})();
+</script>
+
 <script src="{{ url_for('static', filename='js/english-only.js') }}"></script>
+
 <script src="{{ url_for('static', filename='js/rcvscan.js') }}?v={{ static_v('js/rcvscan.js') }}" defer></script>
 {% endblock %}

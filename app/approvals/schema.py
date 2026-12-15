@@ -151,7 +151,8 @@ CREATE INDEX IF NOT EXISTS ix_pr_quotes_pr ON pr_quotes(pr_id);
 -- ===== Department budgets (per year) =====
 CREATE TABLE IF NOT EXISTS proc_budgets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    department TEXT, period TEXT,          -- 'YYYY'
+    department TEXT, period TEXT,          -- 'YYYY' (old yearly) or 'YYYY-MM' (monthly)
+
     currency TEXT DEFAULT 'EGP', amount REAL DEFAULT 0,
     notes TEXT, created_at TEXT
 );

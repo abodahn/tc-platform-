@@ -229,6 +229,17 @@ def main():
         ok("spent = committed gross, charge month (2,280 + 500)", near(sw["spent"], 2780), sw["spent"])
         ok("reserved = priced pending charged to the month", near(sw["reserved"], 1000), sw["reserved"])
         ok("remaining = budget - spent - reserved", near(sw["remaining"], 6220), sw["remaining"])
+        gid, _ = pr("Gate", "pending", 400, bm=None)                               # priced, not past the gate
+        ok("gate off: a priced pending request is reserved",
+           near({r["department"]: r for r in MR.report(conn, "2026-11")["rows"]}["Gate"]["reserved"], 400))
+        conn.execute("INSERT INTO proc_settings (key, value) VALUES (?, ?)", ("budget_monthly_control", "1"))
+        conn.commit()
+        ok("gate on: only what passed the gate is reserved (as budget_status)",
+           near({r["department"]: r for r in MR.report(conn, "2026-11")["rows"]}["Gate"]["reserved"], 0)
+           and near({r["department"]: r for r in MR.report(conn, "2026-11")["rows"]}["Sewing"]["reserved"], 1000))
+        conn.execute("DELETE FROM proc_settings WHERE key = ?", ("budget_monthly_control",))
+        conn.execute("DELETE FROM pr_requests WHERE id = ?", (gid,))
+        conn.commit()
         ok("percent used and state", sw["pct"] == 38 and sw["state"] == "ok", (sw["pct"], sw["state"]))
         ok("requests counted without drafts / other months (5)", sw["requests"] == 5, sw["requests"])
         ok("approved = committed (2)", sw["approved"] == 2, sw["approved"])
