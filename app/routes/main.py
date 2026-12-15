@@ -23,6 +23,7 @@ from app.db import get_db, log_audit, utcnow
 from app.auth import login_required, permission_required, current_user, user_can, price_blind
 from app.security import (has_permission, role_label, ROLES, validate_password,
                           user_has_permission, system_scope)
+from app.maintenance.constants import QR_PUBLIC_ENDPOINTS
 from app.navigation import NAV
 from app.services import health as health_svc
 from app.services import seed_content as sc
@@ -122,7 +123,7 @@ def _enforce_system_scope():
     scope = system_scope(current_user())
     if scope is None:
         return
-    if request.blueprint in _SCOPE_OK_BLUEPRINTS:
+    if request.blueprint in _SCOPE_OK_BLUEPRINTS or request.endpoint in QR_PUBLIC_ENDPOINTS:
         return
     # ---- HR lane H: an emergency check-in reaches every account, scope-locked ones too ----
     if request.endpoint in ("hrm_engage.emergency", "hrm_engage.emergency_respond"):
@@ -1308,10 +1309,27 @@ def search():
                 if fuzzy(f"{s['code']} {s['name']}"):
                     results.append({"type": "spare", "name": f"{s['code']} · {s['name']}",
                                     "sub": "Spare part", "url": url_for("maintenance.spare_profile", sid=s["id"])})
-            for t in conn.execute("SELECT id,ticket_no,machine_code,description FROM mnt_tickets WHERE is_active=1 ORDER BY id DESC LIMIT 200"):
-                if fuzzy(f"{t['ticket_no']} {t['machine_code']} {t['description']}"):
-                    results.append({"type": "ticket", "name": f"{t['ticket_no']} · {t['machine_code']}",
-                                    "sub": "Ticket", "url": url_for("maintenance.ticket_detail", tid=t["id"])})
+            # Tickets: the whole table in SQL (not the newest N + fuzzy, where every
+            # MNT-2026-0011xx looked like MNT-2026-001100). Exact, then prefix ticket /
+            # work-order number first, and those go ahead of machines and spares.
+            esc = q.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+            has, pre = "%" + esc + "%", esc + "%"
+            no, wo = "LOWER(ticket_no)", "LOWER(COALESCE(work_order_no,''))"
+            hits = []
+            for t in conn.execute(
+                    "SELECT id,ticket_no,machine_code,description, CASE WHEN " + no + "=? OR " + wo + "=? THEN 0 "
+                    "WHEN " + no + " LIKE ? ESCAPE '!' OR " + wo + " LIKE ? ESCAPE '!' THEN 1 ELSE 2 END AS rk "
+                    "FROM mnt_tickets WHERE is_active=1 AND (" + no + " LIKE ? ESCAPE '!' OR " + wo
+                    + " LIKE ? ESCAPE '!' OR LOWER(COALESCE(machine_code,'')) LIKE ? ESCAPE '!' "
+                    "OR LOWER(COALESCE(description,'')) LIKE ? ESCAPE '!') ORDER BY rk, id DESC LIMIT 20",
+                    (q, q, pre, pre, has, has, has, has)):
+                hits.append((t["rk"], {"type": "ticket", "name": f"{t['ticket_no']} · {t['machine_code']}",
+                                       "sub": "Ticket", "url": url_for("maintenance.ticket_detail", tid=t["id"])}))
+            if hits and hits[0][0] == 0:     # an exact number: that ticket alone, not every lookalike
+                hits = [h for h in hits if h[0] == 0]
+            first = sum(1 for r in results if r["type"] == "module")
+            results[first:first] = [h for rk, h in hits if rk < 2]
+            results.extend(h for rk, h in hits if rk == 2)
             from app.approvals.guide import t as _gt
             if fuzzy(" ".join(_gt(x, k) for x in ("en", "ar", "tr") for k in ("mt2f.nav", "mt2f.search_terms"))):
                 lg = user.get("lang_pref") or "en"
