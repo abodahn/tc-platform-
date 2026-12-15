@@ -172,6 +172,9 @@ def run():
         ex("UPDATE pr_requests SET hold_reason=NULL WHERE id=?", (pid,))
         ex("UPDATE pr_steps SET stage='ceo' WHERE id=?", (step["id"],))
         ok("CEO rung: no button", R.page_state(prow(), steps(), req) is None)
+        ex("UPDATE pr_steps SET stage='cfo' WHERE id=?", (step["id"],))
+        ok("CFO rung: no button", R.page_state(prow(), steps(), req) is None)
+        ok("CFO rung: send refused", R.send(pid, req) == (False, "not_due"))
 
     n = len(PASS)
     print("\n%d/%d passed" % (sum(PASS), n))

@@ -818,6 +818,9 @@ SLA_HOURS_PER_STAGE = 48       # a stage older than this is overdue
 SLA_WARN_HOURS = 24            # amber "due soon" threshold
 # Owner rule (2026-11-28): the top signatures are never chased by overdue emails.
 NO_REMINDER_STAGES = frozenset({"ceo", "bod"})
+# The Reminder button (remind.py) also skips the CFO (owner 2026-12-15); the
+# overdue emails above still reach the CFO.
+NO_REMIND_BUTTON_STAGES = NO_REMINDER_STAGES | {"cfo"}
 # Weekly management digest (approvals/digest.py): these roles plus every
 # proc_admin holder. The roles signing NO_REMINDER_STAGES are left out, like the
 # reminders. Money appears only for readers money_view() lets see it.

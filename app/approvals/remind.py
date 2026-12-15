@@ -5,7 +5,8 @@ that pushes to their phone/PC with a sound and stays on screen.
 
 One reminder per request every COOLDOWN_H hours (from anyone), so it cannot be
 used to spam. Never while on hold (the wait is deliberate) and never at the top
-signatures (C.NO_REMINDER_STAGES, same rule as the reminder emails)."""
+signatures (C.NO_REMIND_BUTTON_STAGES: CEO, Board and — owner 2026-12-15 — the
+CFO, though the overdue emails still reach the CFO)."""
 from app.db import get_db
 from app.approvals import constants as C
 from app.approvals import services as svc
@@ -29,7 +30,7 @@ def _base(pr, rungs):
     """(days, stages) when this request may be buzzed at all, else None."""
     if pr["status"] != "pending" or (pr.get("hold_reason") or "").strip() or not rungs:
         return None
-    if any(s["stage"] in C.NO_REMINDER_STAGES for s in rungs):
+    if any(s["stage"] in C.NO_REMIND_BUTTON_STAGES for s in rungs):
         return None
     days = _age_days(rungs, pr)
     if days is None or days * 24 < C.SLA_HOURS_PER_STAGE:
