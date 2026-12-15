@@ -221,6 +221,20 @@
       {% else %}<span data-i18n="calls.call_signer">Call the approver</span>{% endif %}
     </button>
     {% endif %}
+    {#- Reminder (owner 2026-12-15): buzz whose turn it is once it has waited 2+ days. -#}
+    {% if remind %}
+    {% if remind.sent %}
+    <span class="btn btn-ghost btn-sm" aria-disabled="true" style="opacity:.65;cursor:default">
+      <svg class="ico" aria-hidden="true"><use href="#i-bell"></use></svg><span data-i18n="proc.remind.sent">Reminder sent</span></span>
+    {% else %}
+    <form method="post" action="{{ url_for('approvals.remind_signer', pr_id=pr.id) }}" style="display:inline">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-sm pr-remind" title="Waiting {{ remind.days }} days — send a reminder with a sound" data-i18n-title="proc.remind.tip">
+        <svg class="ico" aria-hidden="true"><use href="#i-bell"></use></svg><span data-i18n="proc.remind.btn">Reminder</span>
+        <bdi class="pr-remind-d">{{ remind.days }}<span data-i18n="proc.remind.d">d</span></bdi></button>
+    </form>
+    {% endif %}
+    {% endif %}
     <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.pr_pdf', pr_id=pr.id, view=1) }}" data-file-view>
       <svg class="ico"><use href="#i-report"></use></svg><span data-i18n="proc.pdf">PR PDF</span></a>
     {% if can('proc_view') %}

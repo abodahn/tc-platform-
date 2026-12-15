@@ -116,6 +116,32 @@ MESSAGES = {
     'Stock posting retry completed.': {'ar': 'تمت إعادة محاولة ترحيل المخزون.', 'tr': 'Stok aktarımı yeniden denendi.'},
     'Some stock postings still need attention. Check the store before retrying.': {'ar': 'في ترحيلات مخزون لسه محتاجة مراجعة. راجع المخزن قبل ما تحاول تاني.', 'tr': 'Bazı stok aktarımlarının incelenmesi gerekiyor. Yeniden denemeden önce depoyu kontrol edin.'},
 
+    # --- Reminder button (approvals/remind.py) ------------------------------
+    "Reminder sent — they got a notification with a sound.": {
+        "ar": "اتبعت الريمايندر — وصله إشعار بصوت.",
+        "tr": "Hatırlatma gönderildi — sesli bir bildirim aldı.",
+    },
+    "A reminder was already sent in the last 4 hours.": {
+        "ar": "اتبعت ريمايندر بالفعل في آخر 4 ساعات.",
+        "tr": "Son 4 saat içinde zaten bir hatırlatma gönderildi.",
+    },
+    "A reminder can be sent once a request has waited 2 days at one signature.": {
+        "ar": "الريمايندر بيتبعت لما الطلب يستنى يومين عند نفس التوقيع.",
+        "tr": "Hatırlatma, talep bir imzada 2 gün beklediğinde gönderilebilir.",
+    },
+    "You cannot open this request.": {
+        "ar": "مش مسموحلك تفتح الطلب ده.",
+        "tr": "Bu talebi açamazsınız.",
+    },
+    "There is nobody to remind at this signature.": {
+        "ar": "مفيش حد نبعتله ريمايندر عند التوقيع ده.",
+        "tr": "Bu imzada hatırlatılacak kimse yok.",
+    },
+    "Could not send the reminder.": {
+        "ar": "ماقدرناش نبعت الريمايندر.",
+        "tr": "Hatırlatma gönderilemedi.",
+    },
+
     # --- Hold, Resume and Send back (spec: hold & reject options) -----------
     "Put on hold. It stays in the queue and nobody can sign it until it is resumed — the requester has been told why.": {
         "ar": "تم التعليق. يبقى الطلب في قائمة الانتظار ولا يستطيع أحد التوقيع عليه حتى يُستأنف — وقد أُبلغ مقدّم الطلب بالسبب.",

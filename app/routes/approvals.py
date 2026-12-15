@@ -420,7 +420,13 @@ def listing():
                if mine and (_u() or {}).get("role") == "super_admin" else {})
     except Exception:
         trk = {}
+    try:
+        from app.approvals import remind as _remind
+        remind = _remind.list_state(prs, steps, waiting, user)
+    except Exception:
+        remind = {}
     return render_template("approvals/list.html", active="proc_list",
+                           remind=remind,
                            f=f, keep=keep, depts=svc.list_departments(),
                            value_sort=svc.money_view(user) == "full",
                            filtered=any(f[k] for k in ("q", "dept", "priority", "date_from", "date_to",
@@ -1714,7 +1720,13 @@ def detail(pr_id):
     _wh_review = bool(actionable and actionable.get("stage") in C.WAREHOUSE_STAGES)
     if _wh_review:                     # consumption hint, one query for all lines
         svc.attach_consumption(pr, bundle["items"])
+    try:      # Reminder button (2+ days at one signature) — never costs the page
+        from app.approvals import remind as _remind
+        remind = _remind.page_state(pr, bundle["steps"], user)
+    except Exception:
+        remind = None
     return render_template("approvals/detail.html", active="proc_list", sign_now=sign_now,
+                           remind=remind,
                            trk=trk, atr=atr, reasons=reasons,
                            req_users=(svc.active_users_brief() if (user or {}).get("role") == "super_admin" else []),
                            stock_issues=svc.stock_posting_issues(pr_id),
@@ -3440,6 +3452,25 @@ def send_back(pr_id):
                                "Tick only those lines to send it further back.",
                 }.get(msg, "Could not send it back (%s)." % msg),
           "success" if ok else "error")
+    return redirect(url_for("approvals.detail", pr_id=pr_id))
+
+
+@bp.route("/pr/<int:pr_id>/remind", methods=["POST"])
+@login_required
+def remind_signer(pr_id):
+    """Reminder button: buzz whose turn it is on a request stuck 2+ days."""
+    from app.approvals import remind as _remind
+    ok, code = _remind.send(pr_id, _u(), ip=_ip())
+    flash("Reminder sent — they got a notification with a sound." if ok
+          else {"too_soon": "A reminder was already sent in the last 4 hours.",
+                "not_due": "A reminder can be sent once a request has waited 2 days at one signature.",
+                "forbidden": "You cannot open this request.",
+                "nobody": "There is nobody to remind at this signature.",
+                }.get(code, "Could not send the reminder."),
+          "success" if ok else "error")
+    nxt = request.form.get("next") or ""
+    if nxt.startswith("/procurement") and "\\" not in nxt:
+        return redirect(nxt)
     return redirect(url_for("approvals.detail", pr_id=pr_id))
 
 

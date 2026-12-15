@@ -1357,3 +1357,15 @@ table.atr .atr-row.is-warn td.atr-step{color:var(--warn)}
   .content.proc .mb-tools .btn,.content.proc .mb-review .mb-act .btn{min-height:44px;flex:1 1 auto;justify-content:center}
   .content.proc table.mb-grid .mb-dept{min-width:110px;max-width:130px}
 }
+
+/* Reminder button (owner 2026-12-15): on a request stuck 2+ days at one signature */
+.content.proc .pl-remind-f{display:block;margin-top:4px}
+.content.proc .pl-remind{font:inherit;font-size:12px;font-weight:700;cursor:pointer;min-height:30px;
+  padding:3px 10px;border-radius:999px;border:1px solid var(--warn);background:var(--warn-bg,#fffbeb);color:var(--warn)}
+@media (hover:hover){.content.proc button.pl-remind:hover{background:var(--warn);color:#fff}}
+.content.proc .pl-remind:focus-visible,.content.proc .pr-remind:focus-visible{outline:2px solid var(--tc-red);outline-offset:2px}
+.content.proc .pl-remind.is-sent{display:inline-block;margin-top:4px;cursor:default;border-style:dashed;opacity:.75}
+.content.proc .pr-remind{border:1px solid var(--warn);background:var(--warn-bg,#fffbeb);color:var(--warn);font-weight:700}
+@media (hover:hover){.content.proc .pr-remind:hover{background:var(--warn);color:#fff}}
+.content.proc .pr-remind-d{font-size:11px;opacity:.8;margin-inline-start:2px}
+:root[data-theme="dark"] .content.proc .pl-remind,:root[data-theme="dark"] .content.proc .pr-remind{color:#fbbf24;border-color:#fbbf24;background:rgba(251,191,36,.12)}

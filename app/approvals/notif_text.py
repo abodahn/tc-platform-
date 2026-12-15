@@ -62,6 +62,7 @@ TITLES = [
     (r"Pricing pending", "التسعير متأخر", "Fiyatlandırma bekliyor"),
     (r"Quotes needed before the next signature", "محتاجين عروض أسعار قبل التوقيع اللي جاي",
      "Sonraki imzadan önce teklif gerekli"),
+    (r"Reminder: (\S+)", r"ريمايندر: \g<1>", r"Hatırlatma: \g<1>"),
     (r"Approval overdue \(level 2\)", "الموافقة متأخرة (المستوى 2)", "Onay gecikti (2. seviye)"),
     (r"Approval overdue", "الموافقة متأخرة", "Onay gecikti"),
     (r"Coming to you: (.+)", r"جاي لك: \g<1>", r"Size geliyor: \g<1>"),
@@ -138,6 +139,10 @@ BODIES = [
     (r"(.+?) changed while it was sent back\. Your approval stands; it goes straight back to (.+)\.",
      r"\g<1> اتغيّر وهو مرتجع. موافقتك لسه قائمة؛ وهيرجع على طول لـ \g<2>.",
      r"\g<1>, geri gönderilmişken değişti. Onayınız geçerli; talep doğrudan \g<2> aşamasına döner."),
+    # approvals/remind.py — the Reminder button
+    (r"(.+?) is waiting on (\S+) — it has been at (.+?) for (\d+) days\. Please sign it\.",
+     r"\g<1> مستني \g<2> — بقاله \g<4> يوم عند \g<3>. ياريت توقّعه.",
+     r"\g<1>, \g<2> için bekliyor — \g<4> gündür \g<3> aşamasında. Lütfen imzalayın."),
     (r"(\S+) has waited (\d+)h without commercial pricing — enter the value so it can move on\.",
      r"\g<1> مستني \g<2> ساعة من غير تسعير — اكتب القيمة عشان يكمّل.",
      r"\g<1> \g<2> saattir fiyatlandırılmadan bekliyor — ilerlemesi için tutarı girin."),

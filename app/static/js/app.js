@@ -560,13 +560,14 @@
       if (!soundOn) return; arm(); if (!actx) return;
       try {
         const now = actx.currentTime;
-        const tones = sev === "critical" ? [880, 1245, 880, 1245] : (sev === "warning" ? [784, 1047] : [659, 988]);
+        const tones = sev === "buzz" ? [988, 740, 988, 740, 988, 740] :
+          sev === "critical" ? [880, 1245, 880, 1245] : (sev === "warning" ? [784, 1047] : [659, 988]);
         tones.forEach((f, i) => {
           const o = actx.createOscillator(), g = actx.createGain();
-          o.type = "sine"; o.frequency.value = f; o.connect(g); g.connect(actx.destination);
+          o.type = sev === "buzz" ? "square" : "sine"; o.frequency.value = f; o.connect(g); g.connect(actx.destination);
           const ts = now + i * 0.15;
           g.gain.setValueAtTime(0.0001, ts);
-          g.gain.exponentialRampToValueAtTime(0.22, ts + 0.02);
+          g.gain.exponentialRampToValueAtTime(sev === "buzz" ? 0.14 : 0.22, ts + 0.02);
           g.gain.exponentialRampToValueAtTime(0.0001, ts + 0.16);
           o.start(ts); o.stop(ts + 0.18);
         });
@@ -678,7 +679,10 @@
           fresh.forEach(prependBell);                  // ascending insert -> newest ends on top
           if (fresh.length) {
             const top = fresh[fresh.length - 1];
-            chime(top.severity);
+            // a Reminder (approvals/remind.py, link carries buzz=1) gets its own louder sound
+            const buzz = fresh.some(n => typeof n.link === "string" && n.link.indexOf("buzz=1") >= 0);
+            chime(buzz ? "buzz" : top.severity);
+            if (buzz && navigator.vibrate) { try { navigator.vibrate([500, 200, 500, 200, 500]); } catch (e) {} }
             bell.classList.add("ring"); setTimeout(() => bell.classList.remove("ring"), 900);
             fresh.forEach(popup);
             fresh.forEach(desktop);
@@ -689,6 +693,10 @@
     }
     poll();
     setInterval(poll, 60000);
+    // a Reminder push reached this device: show it now instead of at the next minute
+    if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", (e) => {
+      if (e.data && e.data.type === "tc-buzz") poll();
+    });
     // Catch up as soon as the tab is shown again (throttled so tab-flipping does not spam).
     let lastShown = Date.now();
     document.addEventListener("visibilitychange", () => {
