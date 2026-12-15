@@ -5764,6 +5764,7 @@
   "proc.cm.locked": "ملف مقفول — ممكن يكون فيه أسعار",
   "proc.cm.bad_type": "مش PDF أو صورة أو إكسل",
   "proc.cm.empty": "اكتب تعليق أو ارفق ملف.",
+  "proc.cm.empty_file": "ملف فاضي",
   "proc.vendors.cm_reply": "رُد",
   "proc.vendors.cm_post": "انشر التعليق",
   "proc.vendors.checks": "مراجعة الموردين",

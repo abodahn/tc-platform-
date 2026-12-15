@@ -5764,6 +5764,7 @@
   "proc.cm.locked": "Locked file — it may show prices",
   "proc.cm.bad_type": "not a PDF, photo or Excel file",
   "proc.cm.empty": "Write a comment or attach a file.",
+  "proc.cm.empty_file": "empty file",
   "proc.vendors.cm_reply": "Reply",
   "proc.vendors.cm_post": "Post comment",
   "proc.vendors.checks": "Supplier checks",

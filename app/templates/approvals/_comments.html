@@ -76,12 +76,14 @@
       var OK = /\.(pdf|png|jpe?g|webp|xlsx|csv)$/i, MAX = 3 * 1024 * 1024;
       var t = function (k, d) { var v = window.tcT ? window.tcT(k) : k; return v === k ? d : v; };
       inp.addEventListener("change", function () {
+        body.setCustomValidity("");   // a file alone is a valid post: drop the empty-post message
         list.innerHTML = "";
         var fs = Array.prototype.slice.call(inp.files || []);
         fs.forEach(function (f) {
           var li = document.createElement("li");
           li.textContent = f.name + " (" + Math.max(1, Math.round(f.size / 1024)) + " KB)";
           if (!OK.test(f.name)) { li.className = "is-bad"; li.textContent += " — " + t("proc.cm.bad_type", "not a PDF, photo or Excel file"); }
+          else if (!f.size) { li.className = "is-bad"; li.textContent += " — " + t("proc.cm.empty_file", "empty file"); }
           else if (f.size > MAX) { li.className = "is-bad"; li.textContent += " — " + t("proc.cm.too_big", "over 3 MB"); }
           list.appendChild(li);
         });

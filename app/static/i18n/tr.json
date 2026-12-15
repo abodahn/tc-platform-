@@ -5764,6 +5764,7 @@
   "proc.cm.locked": "Kilitli dosya — fiyat içerebilir",
   "proc.cm.bad_type": "PDF, fotoğraf veya Excel değil",
   "proc.cm.empty": "Bir yorum yazın veya dosya ekleyin.",
+  "proc.cm.empty_file": "boş dosya",
   "proc.vendors.cm_reply": "Yanıtla",
   "proc.vendors.cm_post": "Yorumu gönder",
   "proc.vendors.checks": "Tedarikçi kontrolleri",

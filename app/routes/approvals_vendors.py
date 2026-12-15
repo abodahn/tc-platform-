@@ -100,9 +100,9 @@ def add_comment(pr_id):
 @login_required
 @permission_required("proc_view")
 def comment_file(file_id):
-    """A file sent with a comment: for anyone who may open the request. A reader
-    who must see no price (storekeeper / warehouse manager) opens only the files
-    they sent themselves — a buyer's file is often a priced quotation."""
+    """A file sent with a comment: the sender's own always; somebody else's only
+    with the request's money view (vendors.comment_file_open) — a buyer's file is
+    often a priced quotation, so it takes the request documents' gate."""
     row = V.get_comment_file(file_id)
     if not row:
         abort(404)
