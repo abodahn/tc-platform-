@@ -22,7 +22,8 @@
   <div class="gio-kpi"><div class="v">{{ d.totals.output }}</div><div class="l"><span data-i18n="gio.kpi.output">Output today</span> · <span data-i18n="gio.kpi.target">Target</span> {{ d.totals.target or '—' }}</div></div>
   <div class="gio-kpi"><div class="v">{{ (d.totals.pct ~ '%') if d.totals.pct is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.achievement">Achievement</div></div>
   <div class="gio-kpi {{ 'crit' if d.totals.red else 'ok' }}"><div class="v">{{ d.totals.red }}</div><div class="l" data-i18n="gio.floor.overview.red_lines">Lines needing action</div></div>
-  <div class="gio-kpi {{ 'crit' if d.totals.down else 'ok' }}"><div class="v">{{ d.totals.down }}</div><div class="l" data-i18n="gio.kpi.down">Machines down</div></div>
+  <div class="gio-kpi {{ 'crit' if d.totals.down else 'ok' }}"><div class="v">{{ d.totals.down }}</div><div class="l" data-i18n="gio.kpi.down">Machines down</div>
+    {% if d.totals.down_old %}<div class="d"><a class="muted" href="{{ url_for('gio.floor_machines') }}#hDown">+{{ d.totals.down_old }} <span data-i18n="gio.floor.old_open">old open tickets</span> ({{ d.old_days }}+ <span data-i18n="gio.floor.days">days</span>)</a></div>{% endif %}</div>
 </div>
 
 {% if d.factories %}

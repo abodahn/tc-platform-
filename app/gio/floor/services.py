@@ -169,10 +169,14 @@ def _state(t):
     return "working"
 
 
-def down_now(conn, line_id=None):
+def down_now(conn, line_id=None, old=False):
     """Machines stopped right now: open stop tickets + machines flagged down with no
-    open ticket. Longest down first. No names of people, no costs."""
+    open ticket. Longest down first. No names of people, no costs.
+    A stop ticket open longer than stale_down_days is 'old' (left open, nobody closed it):
+    old=False -> current stops only, the ONE set every 'machines down' count uses (hub,
+    overview, TV, line cards, my-work); old=True -> only those old tickets."""
     out, sla = core._memo("floor_down_now", lambda: _down_now_all(conn))
+    out = [d for d in out if d["stale"] == old]
     if line_id:
         out = [d for d in out if d["line_id"] == line_id]
     return out, sla
@@ -180,19 +184,22 @@ def down_now(conn, line_id=None):
 
 def _down_now_all(conn):
     sla = core.setting(conn, "response_sla_min")
+    days = core.setting(conn, "stale_down_days")
     out, seen = [], set()
     for t in tickets(conn, open_only=True):
         if not _is_stop(t):
             continue
         if t["machine_id"]:
             seen.add(t["machine_id"])
+        mins = _mins(t["created_at"], _utcnow())
         out.append({"ticket_id": t["id"], "ticket_no": t["ticket_no"], "machine_id": t["machine_id"],
                     "code": t["code"], "name": t["m_name"], "line_id": t["line_id"],
                     "line_name": t["line_name"], "line_code": t["line_code"], "dept": t["dept"],
-                    "since": t["created_at"], "minutes": _mins(t["created_at"], _utcnow()),
+                    "since": t["created_at"], "minutes": mins,
                     "state": _state(t), "waited": t["waiting_min"], "response_min": t["response_min"],
                     "over_sla": t["sla_state"] == "missed" and t["responded_at"] is None,
-                    "priority": t["priority"]})
+                    "priority": t["priority"],
+                    "stale": bool(days > 0 and mins is not None and mins > days * 1440)})
     lmap, names = line_map(conn), line_names(conn)
     try:
         rows = conn.execute("SELECT id, code, name, line_no, department, status FROM mnt_machines "
@@ -209,7 +216,7 @@ def _down_now_all(conn):
                     "name": m["name"], "line_id": lid, "line_name": names.get(lid),
                     "line_code": m["line_no"], "dept": m["department"], "since": None, "minutes": None,
                     "state": "no_ticket", "waited": None, "response_min": None, "over_sla": False,
-                    "priority": None})
+                    "priority": None, "stale": False})
     out.sort(key=lambda d: (d["minutes"] is None, -(d["minutes"] or 0)))
     return out, sla
 
@@ -719,7 +726,8 @@ def machines_screen(conn, line_id=None):
     return {"sla": sla, "down": [{k: d[k] for k in ("code", "name", "line_name", "line_code", "minutes",
                                                     "state", "waited", "over_sla")} for d in down[:16]],
             "count": len(down), "waiting": sum(1 for d in down if d["state"] == "waiting"),
-            "over_sla": sum(1 for d in down if d["over_sla"])}
+            "over_sla": sum(1 for d in down if d["over_sla"]),
+            "old": len(down_now(conn, line_id, old=True)[0]), "old_days": core.setting(conn, "stale_down_days")}
 
 
 def screen_data(conn, screen, line_id=None):
@@ -802,11 +810,14 @@ def overview(conn, factory=None, username=None):
                             x["name"] or ""))
     tot_o = sum(x["output"] for x in out)
     tot_t = sum(x["target"] for x in out if x["source"])   # like the hub: only lines working today
+    old, ids = down_now(conn, old=True)[0], {x["id"] for x in out}
     return {"work_date": board["work_date"], "lines": out, "factories": factories, "factory": factory,
+            "old_days": core.setting(conn, "stale_down_days"),
             "totals": {"output": tot_o, "target": tot_t, "pct": _pct(tot_o, tot_t),
                        # all factories: every stopped machine, even one not mapped to a line (= hub);
                        # one factory: only what can be placed on its lines
                        "down": sum(x["down"] for x in out) if factory else len(down_now(conn)[0]),
+                       "down_old": sum(1 for d in old if d["line_id"] in ids) if factory else len(old),
                        "red": sum(1 for x in out if x["status"] == "red"),
                        "alerts": sum(len(x["alerts"]) for x in out)}}
 
@@ -961,13 +972,13 @@ def my_work(conn, user):
     from app.security import user_has_permission
     out = []
     if user_has_permission(user, "maint_manage"):
-        for t in tickets(conn, open_only=True):
-            if _is_stop(t) and t["responded_at"] is None and t["sla_state"] == "missed":
+        for d in down_now(conn)[0]:   # current stops only: tickets left open past stale_down_days are not urgent
+            if d["over_sla"]:
                 out.append({"title": "Breakdown waiting for a technician",
                             "title_i18n": "gio.floor.mw.sla",
-                            "sub": " · ".join(x for x in (t["code"], t["line_name"] or t["line_code"]) if x),
-                            "url": "/maintenance/tickets/%s" % t["id"], "severity": "critical",
-                            "badge": "%s min" % t["waiting_min"]})
+                            "sub": " · ".join(x for x in (d["code"], d["line_name"] or d["line_code"]) if x),
+                            "url": "/maintenance/tickets/%s" % d["ticket_id"], "severity": "critical",
+                            "badge": "%s min" % d["waited"]})
     mine = {r["id"] for r in core.user_lines(conn, (user or {}).get("username"))}
     if mine:
         down, _ = down_now(conn)

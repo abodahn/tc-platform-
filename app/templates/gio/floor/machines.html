@@ -33,9 +33,10 @@
   <div class="gio-kpi"><div class="v">{{ t.mtbf_h if t.mtbf_h is not none else '—' }}</div><div class="l"><span data-i18n="gio.floor.k.mtbf">MTBF</span> (<span data-i18n="gio.floor.hours">h</span>)</div></div>
 </div>
 
-{% if down %}
+{% if down or old %}
 <section class="panel" aria-labelledby="hDown">
-  <div class="panel-head"><h3 id="hDown" data-i18n="gio.floor.down_now">Stopped right now</h3><span class="gio-chip crit">{{ down|length }}</span></div>
+  <div class="panel-head"><h3 id="hDown" data-i18n="gio.floor.down_now">Stopped right now</h3><span class="gio-chip {{ 'crit' if down else 'ok' }}">{{ down|length }}</span>
+    {% if old %}<span class="muted">+{{ old|length }} <span data-i18n="gio.floor.old_open">old open tickets</span></span>{% endif %}</div>
   <div class="tbl-scroll"><table class="tbl">
     <thead><tr><th data-i18n="gio.floor.machine">Machine</th><th data-i18n="gio.line">Line</th><th class="gio-num" data-i18n="gio.floor.min_down">Min down</th><th data-i18n="gio.status">Status</th></tr></thead>
     <tbody>
@@ -46,6 +47,14 @@
       <td class="gio-num">{{ mins(m.minutes) }}</td>
       <td>{% if m.ticket_id and can('maint_view') %}<a href="/maintenance/tickets/{{ m.ticket_id }}">{% endif %}<span class="gio-chip {{ 'crit' if m.over_sla else ('warn' if m.state == 'waiting' else 'info') }}" data-i18n="gio.floor.tv.st_{{ m.state }}">{{ m.state }}</span>{% if m.ticket_id and can('maint_view') %}</a>{% endif %}
         {% if m.waited is not none %}<span class="muted">{{ m.waited }} <span data-i18n="gio.min">min</span></span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    {% for m in old %}
+    <tr class="gfl-old">
+      <td><b>{{ m.code or m.ticket_no }}</b>{% if m.name %} <span class="muted">{{ m.name }}</span>{% endif %}</td>
+      <td>{{ m.line_name or m.line_code or '—' }}</td>
+      <td class="gio-num">{{ mins(m.minutes) }}</td>
+      <td>{% if can('maint_view') %}<a href="/maintenance/tickets/{{ m.ticket_id }}">{% endif %}<span class="gio-chip"><span data-i18n="gio.floor.open_for">Open</span> {{ m.minutes // 1440 }} <span data-i18n="gio.floor.days">days</span> — <span data-i18n="gio.floor.check_ticket">check the ticket</span></span>{% if can('maint_view') %}</a>{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>

@@ -131,6 +131,27 @@ def main():
         a = next((x for x in svc.down_now(conn, lz)[0] if x["ticket_id"] == ta), None)
         check("responded ticket -> working, not over SLA", a and a["state"] == "working" and not a["over_sla"], a)
         conn.execute("UPDATE mnt_tickets SET repair_started_at=NULL, status='submitted' WHERE id=?", (ta,))
+        # a stop ticket left open 10 days (> stale_down_days 7): listed as old, never counted as down
+        mid3 = conn.execute("INSERT INTO mnt_machines (code, name, type, department, line_no, status, is_active, "
+                            "created_at) VALUES (?,?,?,?,?,?,?,?)",
+                            ("TZM-03", "Old ticket test", "Overlock", "Sewing Z", "TZ-1", "stopped", 1, now)).lastrowid
+        ts = conn.execute("INSERT INTO mnt_tickets (ticket_no, machine_id, machine_code, priority, production_stopped, "
+                          "status, created_at, is_active) VALUES (?,?,?,?,?,?,?,?)",
+                          ("MNT-T-S", mid3, "TZM-03", "high", 1, "submitted", ago(10 * 24 * 60), 1)).lastrowid
+        th = conn.execute("INSERT INTO mnt_tickets (ticket_no, machine_code, line_no, priority, production_stopped, "
+                          "status, created_at, is_active) VALUES (?,?,?,?,?,?,?,?)",
+                          ("MNT-T-H", "TZM-HR", "TZ-1", "high", 1, "submitted", ago(60), 1)).lastrowid
+        conn.commit()
+        cur_z, old_z = svc.down_now(conn, lz)[0], svc.down_now(conn, lz, old=True)[0]
+        check("10-day-old stop ticket is old: not in down_now, only in old=True (machine not re-listed as no-ticket)",
+              not any(x["ticket_id"] == ts or x["machine_id"] == mid3 for x in cur_z)
+              and [x["ticket_id"] for x in old_z] == [ts] and old_z[0]["stale"], (cur_z, old_z))
+        check("1-hour-old stop counts as down", any(x["ticket_id"] == th and not x["stale"] for x in cur_z), cur_z)
+        core.set_setting(conn, "stale_down_days", 0, "t")
+        check("stale_down_days 0 = off: the old ticket counts again",
+              any(x["ticket_id"] == ts for x in svc.down_now(conn, lz)[0]) and not svc.down_now(conn, lz, old=True)[0])
+        core.set_setting(conn, "stale_down_days", 7, "t")
+        conn.execute("UPDATE mnt_tickets SET is_active=0 WHERE id=?", (th,))   # keep the hand numbers below
         conn.commit()
         ld = svc.line_downtime(conn)
         z = next((x for x in ld["lines"] if x["line_id"] == lz), None)
@@ -346,6 +367,12 @@ def main():
         check("screen unknown -> None", svc.screen_data(conn, "evil") is None)
         c1 = svc.cached_screen(conn, "machines")
         check("cache returns same object within 15 s", svc.cached_screen(conn, "machines") is c1)
+        from app.routes.gio import _summary
+        sm, ovt, tvm = _summary(conn), svc.overview(conn, None, "admin")["totals"], svc.machines_screen(conn)
+        check("hub down = overview down = TV down = down_now (old ticket left out, counted apart)",
+              sm["down"] == ovt["down"] == tvm["count"] == len(svc.down_now(conn)[0])
+              and sm["down_old"] == ovt["down_old"] == tvm["old"] == len(svc.down_now(conn, old=True)[0]) >= 1
+              and not any(x["code"] == "TZM-03" for x in tvm["down"]), (sm["down"], ovt, tvm["count"], tvm["old"]))
 
         # --- displays ---
         from werkzeug.datastructures import MultiDict
@@ -400,6 +427,8 @@ def main():
         mw = svc.my_work(conn, admin)
         check("my_work: SLA item for maintenance owner", any(x["title_i18n"] == "gio.floor.mw.sla" and
                                                              x["severity"] == "critical" for x in mw), mw)
+        check("my_work: 10-day-old stop ticket is not a 'waiting for a technician' item",
+              not any(x["url"] == "/maintenance/tickets/%d" % ts for x in mw), mw)
         check("my_work: machine down on my line", any(x["title_i18n"] == "gio.floor.mw.down" and
                                                       "TZM-01" in x["sub"] for x in mw))
         check("non-stop ticket over SLA: no bell, no my-work item (PM requests are not floor alarms)",
@@ -450,6 +479,14 @@ def main():
     check("unknown factory falls back to every line", r.status_code == 200 and b"Test Line Z" in r.data)
     r = c.get("/gio/floor/machines")
     check("machines page shows KPIs + chart data", b"gflTrendData" in r.data and b"TZM-01" in r.data)
+    check("machines page lists the old ticket after current stops, muted, linked to the ticket",
+          r.data.find(b"TZM-01") < r.data.find(b'class="gfl-old"') < r.data.find(b"TZM-03")
+          and b'data-i18n="gio.floor.check_ticket"' in r.data and b"/maintenance/tickets/%d" % ts in r.data
+          and b'data-i18n="gio.floor.old_open"' in r.data)
+    r = c.get("/gio/floor/overview")
+    check("overview: +N old open tickets note links to the machines page",
+          b'data-i18n="gio.floor.old_open"' in r.data and b"/gio/floor/machines#hDown" in r.data)
+    check("TV machines screen shows the old-ticket note", 't("old_open"' in JS and "d.old ?" in JS)
     r = c.get("/gio/floor/tv")
     check("TV page lists displays with links (manager)", token.encode() in r.data and b"Hall TV" in r.data)
     r = c.get("/gio/floor/tv/live?lang=ar")
@@ -608,7 +645,8 @@ def main():
     check("every lane key defined (%d used)" % len(used), not missing, missing)
     blank = sorted(k for k, v in I18N.items() if len(v) != 3 or not all((x or "").strip() for x in v))
     check("every key has en/ar/tr", not blank, blank)
-    check("keys prefixed gio.floor.", all(k.startswith("gio.floor.") for k in I18N))
+    check("keys prefixed gio.floor. (or the lane's own gio.set. setting label)",
+          all(k.startswith("gio.floor.") or k == "gio.set.stale_down_days" for k in I18N))
     other = set(re.findall(r'data-i18n="((?!gio\.floor\.)[a-z0-9_.]+)"', html)) - {"x"}
     from app.gio.i18n_keys import all_keys
     allk = all_keys()

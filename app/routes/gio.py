@@ -51,7 +51,7 @@ def _summary(conn):
     # every key the template reads exists (None = "—"): an empty factory (no MES, no checks
     # today) must render dashes, not crash on a missing key
     s = dict.fromkeys(("mes_date", "output", "target", "achievement", "efficiency", "oee", "rag", "wip",
-                       "dhu", "rft", "down"))
+                       "dhu", "rft", "down", "down_old"))
     s["work_date"] = core.work_date()
     try:
         from app.mes import services as mes
@@ -69,6 +69,7 @@ def _summary(conn):
     try:
         from app.gio.floor.services import down_now
         s["down"] = len(down_now(conn)[0])      # same set as the floor TV / overview / my-work
+        s["down_old"] = len(down_now(conn, old=True)[0])   # stop tickets left open > stale_down_days
     except Exception:
         conn.rollback()
     return s
