@@ -421,26 +421,77 @@ def can_comment(conn, user, pr):
     return any(s["status"] == "pending" and svc.can_act_step(u, s) for s in steps)
 
 
+# Files on a comment: up to COMMENT_FILES of them, each a document or photo of
+# at most MAX_DOC (3 MB, like a quotation file).
+COMMENT_FILES = 3
+COMMENT_FILE_EXT = (".pdf", ".png", ".jpg", ".jpeg", ".webp", ".xlsx", ".csv")
+
+
+def check_comment_files(files):
+    """None when every (filename, content_type, raw) is acceptable, else a code."""
+    if len(files) > COMMENT_FILES:
+        return "comment_files_many"
+    for name, _mime, raw in files:
+        if not str(name or "").lower().endswith(COMMENT_FILE_EXT):
+            return "comment_file_type"
+        if not raw:
+            return "vendor_doc_empty"
+        if len(raw) > MAX_DOC:
+            return "comment_file_large"
+    return None
+
+
 def list_comments(pr_id, limit=200):
     conn = get_db()
     try:
-        return [dict(r) for r in conn.execute(
+        rows = [dict(r) for r in conn.execute(
             "SELECT id, author, body, created_at FROM pr_comments WHERE pr_id=? "
             "ORDER BY id DESC LIMIT ?", (pr_id, int(limit))).fetchall()]
+        by_c = {}
+        for f in conn.execute(   # names and sizes only: the bytes are fetched on open
+                "SELECT id, comment_id, filename, size, uploaded_by FROM pr_comment_files "
+                "WHERE pr_id=? ORDER BY id", (pr_id,)).fetchall():
+            by_c.setdefault(f["comment_id"], []).append(dict(f))
+        for r in rows:
+            r["files"] = by_c.get(r["id"], [])
+        return rows
     finally:
         conn.close()
 
 
-def add_comment(pr_id, body, user, ip=None):
-    """Post a comment. Returns (ok, code). Notifies: on hold -> whoever held it
+def comment_file_open(user, row):
+    """May this reader open this comment file? Everyone who sees the thread, except
+    a price-blind reader (app.auth.price_blind) on a file somebody else sent."""
+    from app.auth import price_blind
+    me = (user or {}).get("username")
+    return not price_blind(user) or (bool(me) and row.get("uploaded_by") == me)
+
+
+def get_comment_file(file_id):
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT * FROM pr_comment_files WHERE id=?", (file_id,)).fetchone()
+        return dict(r) if r else None
+    finally:
+        conn.close()
+
+
+def add_comment(pr_id, body, user, ip=None, files=()):
+    """Post a comment, with up to COMMENT_FILES files [(filename, content_type,
+    raw bytes)]. Returns (ok, code). Notifies: on hold -> whoever held it
     and the current-stage signers; anyone but the requester -> the requester;
     the requester (not on hold) -> the current-stage signers."""
+    import base64
     from app.approvals import services as svc
     body = str(body or "").strip()
-    if not body:
+    files = [f for f in (files or ()) if f and f[0]]
+    if not body and not files:
         return False, "comment_required"
     if len(body) > COMMENT_MAX:
         return False, "comment_too_long"
+    bad = check_comment_files(files)
+    if bad:
+        return False, bad
     conn = get_db()
     try:
         pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
@@ -450,9 +501,17 @@ def add_comment(pr_id, body, user, ip=None):
         if not can_comment(conn, user, pr):
             return False, "comment_forbidden"
         me = _uname(user)
-        conn.execute("INSERT INTO pr_comments (pr_id, author, body, created_at) VALUES (?,?,?,?)",
-                     (pr_id, me, body, _now()))
-        svc.audit(conn, pr_id, me, "comment", body[:300], ip)
+        now = _now()
+        cid = conn.execute("INSERT INTO pr_comments (pr_id, author, body, created_at) VALUES (?,?,?,?)",
+                           (pr_id, me, body, now)).lastrowid
+        for name, mime, raw in files:
+            conn.execute("INSERT INTO pr_comment_files (comment_id, pr_id, filename, content_type, "
+                         "size, content_b64, uploaded_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                         (cid, pr_id, str(name)[:200], mime or "application/octet-stream",
+                          len(raw), base64.b64encode(raw).decode("ascii"), me, now))
+        names = ", ".join(str(n)[:80] for n, _m, _r in files)
+        svc.audit(conn, pr_id, me, "comment",
+                  (body[:300] + (" [files: %s]" % names if files else "")).strip(), ip)
         requester = svc._requester_people(conn, pr)
         signers = set()
         for st in _current_steps(conn, pr):
@@ -467,7 +526,8 @@ def add_comment(pr_id, body, user, ip=None):
             told |= signers or _last_hands(conn, pr)
         svc.notify_users(conn, told - {me, None}, "info",
                          "New comment on %s" % (pr.get("pr_no") or "a request"),
-                         "%s: %s" % (me, body[:300]), link=svc._pr_link(pr_id))
+                         "%s: %s" % (me, (body[:300] + ("  📎 %d" % len(files) if files else "")).strip()),
+                         link=svc._pr_link(pr_id))
         conn.commit()
         return True, ""
     finally:

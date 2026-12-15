@@ -862,6 +862,18 @@ CREATE TABLE IF NOT EXISTS pr_comments (
     created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_pr_comments_pr ON pr_comments(pr_id);
+
+-- Files sent with a comment (owner 2026-12-15). Their own table: pr_attachments
+-- is the request's document list (quotations) and is money-gated.
+CREATE TABLE IF NOT EXISTS pr_comment_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    comment_id INTEGER NOT NULL,
+    pr_id INTEGER NOT NULL,
+    filename TEXT, content_type TEXT, size INTEGER DEFAULT 0,
+    content_b64 TEXT,
+    uploaded_by TEXT, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_pr_comment_files_c ON pr_comment_files(comment_id);
 """
 
 
