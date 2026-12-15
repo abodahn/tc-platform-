@@ -179,6 +179,8 @@ with app.app_context():
     ck("all 7 exports 200", all(v.status_code == 200 for v in res.values()),
        {k: v.status_code for k, v in res.items()})
     ck("all 7 exports start with the UTF-8 BOM", all(v.get_data().startswith(b"\xef\xbb\xbf") for v in res.values()))
+    ck("one charset in Content-Type", all(v.headers["Content-Type"] == "text/csv; charset=utf-8" for v in res.values()),
+       res["inventory"].headers["Content-Type"])
     inv = res["inventory"].get_data().decode("utf-8-sig")
     ck("Arabic survives", "إبرة ماكينة" in inv)
     ck("formula cell neutralised", "'=1+2" in inv and "\n=1+2" not in inv, inv[:200])
@@ -197,6 +199,9 @@ with app.app_context():
     ck("spare profile: stock actions keyed",
        all(f'data-i18n="mf12.{k}"' in src for k in ("stock_actions", "receive_qty", "receive_stock",
                                                     "adjust_qty", "adjust_stock", "compatible_machines")))
+
+    src = (ROOT / "app/templates/maintenance/ai.html").read_text(encoding="utf-8")
+    ck("ai page: no bare MTBF / 'd' unit", "(MTBF {{" not in src and "}}d" not in src and "' d'" not in src)
 
     new = json.loads((ROOT / "i18n_new.json").read_text(encoding="utf-8"))
     en = json.loads((ROOT / "app/static/i18n/en.json").read_text(encoding="utf-8"))

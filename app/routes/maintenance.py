@@ -2346,7 +2346,7 @@ def report_export(key):
     for r in rows:   # _cell: codes / names / comments are typed by people -> no formula injection
         w.writerow([_cell(local(r[h]) if h.endswith("_at") else r[h]) for h in headers])
     # utf-8-sig: without the BOM Excel reads the file as the local codepage and garbles Arabic
-    return Response(buf.getvalue().encode("utf-8-sig"), mimetype="text/csv; charset=utf-8",
+    return Response(buf.getvalue().encode("utf-8-sig"), mimetype="text/csv",
                     headers={"Content-Disposition": f"attachment; filename=mnt_{key}.csv"})
 
 
@@ -2586,7 +2586,7 @@ def import_template(kind):
         w.writerow(spec["headers"])
         w.writerow(spec["example"])
         return Response(buf.getvalue().encode("utf-8-sig"),
-                        mimetype="text/csv; charset=utf-8",
+                        mimetype="text/csv",
                         headers={"Content-Disposition": f"attachment; filename=tc_{kind}_template.csv"})
     import openpyxl
     wb = openpyxl.Workbook()

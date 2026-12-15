@@ -51,10 +51,10 @@
           <span class="badge {{ 'b-critical' if r.band=='high' else ('b-warning' if r.band=='medium' else 'b-live') }}" style="margin-top:4px" data-i18n="m.ai_band_{{ r.band }}">{{ r.band }}</span>
         </td>
         <td>{% if r.next_failure %}{{ r.next_failure }}{% if r.predicted_days is not none %}<br><span class="muted" style="font-size:11px">~{{ r.predicted_days }} d</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
-        <td>{{ (r.mtbf_days ~ ' d') if r.mtbf_days else '—' }}</td>
+        <td>{% if r.mtbf_days %}{{ r.mtbf_days }} <span data-i18n="mt2b.u_d">d</span>{% else %}—{% endif %}</td>
         <td>
           <span data-i18n="m.{{ r.recommendation[0] }}">{{ r.recommendation[0]|mtext }}</span>
-          {% if 'days' in r.recommendation[1] %} (~{{ r.recommendation[1]['days'] }}d){% endif %}
+          {% if 'days' in r.recommendation[1] %} (~{{ r.recommendation[1]['days'] }}<span data-i18n="mt2b.u_d">d</span>){% endif %}
           {% if 'cause' in r.recommendation[1] %} — <span data-i18n="mx.{{ r.recommendation[1]['cause'] }}">{{ r.recommendation[1]['cause']|mtext }}</span>{% endif %}
         </td>
         <td><span class="tag" data-i18n="mx.{{ r.confidence }}">{{ r.confidence|mtext }}</span></td>
@@ -111,7 +111,7 @@
       {% for o in pm_opt %}
       <div class="mhealth"><svg class="ico" style="color:var(--warn)"><use href="#i-refresh"></use></svg>
         <div style="flex:1;font-size:12.5px"><b>{{ o.mcode }}</b> · {{ o.title }}<br>
-          <span class="muted" style="font-size:11px"><span data-i18n="m.ai_shorten">shorten</span> {{ o.current }}d → {{ o.suggested }}d (MTBF {{ o.mtbf }}d)</span></div></div>
+          <span class="muted" style="font-size:11px"><span data-i18n="m.ai_shorten">shorten</span> {{ o.current }}<span data-i18n="mt2b.u_d">d</span> → {{ o.suggested }}<span data-i18n="mt2b.u_d">d</span> (<span data-i18n="gio.floor.k.mtbf">MTBF</span> {{ o.mtbf }}<span data-i18n="mt2b.u_d">d</span>)</span></div></div>
       {% else %}<div class="empty muted" data-i18n="m.ai_pm_ok">PM intervals look appropriate.</div>{% endfor %}
     </div>
   </div>
