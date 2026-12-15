@@ -3522,6 +3522,7 @@
   "proc.porev.email": "Email the revised PO to the supplier",
   "proc.porev.who": "Who confirms an increase (super admin)",
   "proc.porev.who_auto": "As the system decides",
+  "proc.porev.wait_tag": "PO price change",
   "proc.porev.rule": "Lower quantities or prices and a new date apply at once. A total above the approved value",
   "proc.porev.rule2": "goes to the approvers first.",
   "proc.porev.save": "Save revision",

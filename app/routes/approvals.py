@@ -1725,8 +1725,13 @@ def detail(pr_id):
         remind = _remind.page_state(pr, bundle["steps"], user)
     except Exception:
         remind = None
+    try:      # a pending PO revision: whose confirmation it waits for (header badge)
+        rev_wait = svc.waiting_on([dict(pr)]).get(pr["id"])
+        rev_wait = rev_wait if (rev_wait or {}).get("kind") == "revision" else None
+    except Exception:
+        rev_wait = None
     return render_template("approvals/detail.html", active="proc_list", sign_now=sign_now,
-                           remind=remind,
+                           remind=remind, rev_wait=rev_wait,
                            trk=trk, atr=atr, reasons=reasons,
                            req_users=(svc.active_users_brief() if (user or {}).get("role") == "super_admin" else []),
                            stock_issues=svc.stock_posting_issues(pr_id),

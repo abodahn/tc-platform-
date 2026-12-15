@@ -199,6 +199,14 @@
             data-i18n="proc.prio_{{ 'top' if pr.priority == 'top_urgent' else 'urgent' }}">
         {{ '🔴 Top urgent' if pr.priority == 'top_urgent' else '🟠 Urgent' }}</span>
       {% endif %}
+      {#- A PO revision waiting for a rung (owner 2026-12-15): the request is past its
+          ladder, so say here whose confirmation it waits for. -#}
+      {% set _rw = rev_wait %}
+      {% if _rw %}
+      <a class="badge b-pending" href="#porev" style="text-decoration:none">
+        <span data-i18n="proc.waiting_for">Waiting for</span>: {% for key, label in _rw.stages %}<span{% if proc_i18n_has('proc.analytics.stg.' ~ key) %} data-i18n="proc.analytics.stg.{{ key }}"{% endif %}>{{ label }}</span>{% endfor %}
+        · <span data-i18n="proc.porev.wait_tag">PO price change</span> <bdi>{{ _rw.po_no }}</bdi></a>
+      {% endif %}
       {#- Unusual quantity (qtyflag.py): a count here, the reason on the line. -#}
       {% set qf_n = (qty_flags or {}).values()|selectattr('status','equalto','flag')|list|length %}
       {% if qf_n %}

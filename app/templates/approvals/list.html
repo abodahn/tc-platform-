@@ -234,6 +234,8 @@
               {% elif w.kind == 'requester' %}<span class="tag" data-i18n="proc.waiting_requester">Requester</span>
               {% elif w.kind == 'budget' %}<span class="badge b-budget_review" data-i18n="mb.wait_budget">Finance — budget exception</span>
               {% elif w.kind == 'deferred' %}<span class="badge b-deferred"><span data-i18n="mb.deferred_to">Deferred to</span> <bdi>{{ mb_month(w.month) }}</bdi></span>
+              {% elif w.kind == 'revision' %}{% for key, label in w.stages %}<span class="tag"{% if proc_i18n_has('proc.analytics.stg.' ~ key) %} data-i18n="proc.analytics.stg.{{ key }}"{% endif %}>{{ label }}</span>{% endfor %}
+                <span class="badge b-pending" data-i18n="proc.porev.wait_tag">PO price change</span>
 
               {% else %}
                 {% for key, label in w.stages %}<span class="tag"{% if proc_i18n_has('proc.analytics.stg.' ~ key) %} data-i18n="proc.analytics.stg.{{ key }}"{% endif %}>{{ label }}</span>{% endfor %}

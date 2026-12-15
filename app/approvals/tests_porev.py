@@ -483,7 +483,12 @@ def run():
         assert q("SELECT unit_price FROM pr_items WHERE id=?", xl)[0]["unit_price"] == 745   # unchanged until signed
         assert any("exception" in r["detail"] for r in q(
             "SELECT detail FROM pr_events WHERE pr_id=? AND action='po_revision_requested'", xa))
+        prx = q("SELECT * FROM pr_requests WHERE id=?", xa)[0]
+        w = svc.waiting_on([prx])[xa]
+        assert w["kind"] == "revision" and w["stages"][0][0] == "cfo" and w["po_no"], w
+        assert w["users"] and prx["requester"] not in w["users"], w
         sign_all(rv["id"], "x")
+        assert xa not in svc.waiting_on([q("SELECT * FROM pr_requests WHERE id=?", xa)[0]])
         assert q("SELECT unit_price FROM pr_items WHERE id=?", xl)[0]["unit_price"] == 760
         assert q("SELECT status FROM pr_po_revisions WHERE id=?", rv["id"])[0]["status"] == "applied"
         # a decrease ignores the choice: applies at once

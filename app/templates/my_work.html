@@ -531,12 +531,13 @@
          style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
         <span><b>{{ pr.pr_no }}</b> · {{ (pr.title or '')|ut }}
           {% set w = my_wait.get(pr.id) %}
-          {% if w and w.kind == 'sign' and w.who %}<span class="muted" style="display:block;font-size:12px"><span data-i18n="mywork.waiting_for">Waiting for</span>: {{ w.who|join(', ') }}</span>{% endif %}
+          {% if w and w.kind in ('sign', 'revision') and w.who %}<span class="muted" style="display:block;font-size:12px"><span data-i18n="mywork.waiting_for">Waiting for</span>: {{ w.who|join(', ') }}</span>{% endif %}
           {% if my_track.get(pr.id) %}<span class="muted" style="display:block;font-size:12px">{% with t = my_track[pr.id] %}{% include "approvals/_track_line.html" %}{% endwith %}</span>{% endif %}</span>
         {% if w and w.kind == 'requester' %}<span class="badge b-rejected" data-i18n="mywork.needs_you">Needs your action</span>
         {% elif w and w.kind == 'hold' %}<span class="badge b-pending" data-i18n="proc.waiting_hold">On hold</span>
         {% elif w and w.kind == 'budget' %}<span class="badge b-budget_review" data-i18n="mb.wait_budget">Finance — budget exception</span>
         {% elif w and w.kind == 'deferred' %}<span class="badge b-deferred"><span data-i18n="mb.deferred_to">Deferred to</span> <bdi>{{ mb_month(w.month) }}</bdi></span>
+        {% elif w and w.kind == 'revision' %}<span class="badge b-pending" data-i18n="proc.porev.wait_tag">PO price change</span>
         {% else %}<span class="badge b-{{ pr.status }}"{% if proc_i18n_has('proc.status.' ~ pr.status) %} data-i18n="proc.status.{{ pr.status }}"{% endif %}>{{ pr.status|replace('_',' ')|title }}</span>{% endif %}
       </a>
       {% endfor %}

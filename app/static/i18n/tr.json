@@ -3522,6 +3522,7 @@
   "proc.porev.email": "Revize PO'yu tedarikçiye e-postayla gönder",
   "proc.porev.who": "Artışı kim onaylar (süper yönetici)",
   "proc.porev.who_auto": "Sistemin belirlediği gibi",
+  "proc.porev.wait_tag": "SA fiyat değişikliği",
   "proc.porev.rule": "Düşen miktar veya fiyatlar ve yeni tarih hemen uygulanır. Onaylı değerin üzerindeki bir toplam",
   "proc.porev.rule2": "önce onaylayanlara gider.",
   "proc.porev.save": "Revizyonu kaydet",

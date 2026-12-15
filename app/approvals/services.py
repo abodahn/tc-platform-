@@ -1749,6 +1749,7 @@ def waiting_on(prs, steps_out=None):
         elif p.get("status") == "deferred":
             out[p["id"]] = {"kind": "deferred", "stage": None, "who": [],
                             "month": p.get("deferred_to") or ""}
+    _revision_waits(prs, out)
     review = [p for p in prs if p.get("status") == "budget_review"]
     if review:
         conn = get_db()
@@ -1815,6 +1816,36 @@ def waiting_on(prs, steps_out=None):
                         "users": sorted({u for _, ppl in rungs for u in ppl
                                          if u != p.get("requester")})}
     return out
+
+
+def _revision_waits(prs, out):
+    """kind 'revision' (owner 2026-12-15): an issued order whose PO revision waits
+    for a rung — the request itself is past its ladder, so without this the list
+    shows nobody. `po_no` = the order being revised."""
+    ids = [p["id"] for p in prs if p["id"] not in out
+           and p.get("status") in ("po_issued", "in_transit", "partially_received")]
+    if not ids:
+        return
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT v.pr_id, v.po_no, s.stage, s.esc_role FROM pr_po_revisions v "
+            "JOIN pr_po_rev_steps s ON s.rev_id = v.id AND s.status = 'pending' "
+            "WHERE v.status = 'pending' AND v.pr_id IN (%s) ORDER BY s.seq DESC"
+            % ",".join("?" * len(ids)), tuple(ids)).fetchall()
+        req = {p["id"]: p.get("requester") for p in prs}
+        for r in rows:          # seq DESC: the lowest pending rung is written last
+            ppl = set(eligible_approvers(conn, r["stage"], roles=_csv_set(r["esc_role"]) or None))
+            ppl.discard(req.get(r["pr_id"]))
+            names = {x["username"]: x["full_name"] or x["username"] for x in conn.execute(
+                "SELECT username, full_name FROM users WHERE username IN (%s)"
+                % ",".join("?" * len(ppl)), tuple(ppl)).fetchall()} if ppl else {}
+            out[r["pr_id"]] = {"kind": "revision", "po_no": r["po_no"],
+                               "stage": stage_label(r["stage"]),
+                               "stages": [(r["stage"], stage_label(r["stage"]))],
+                               "who": sorted(names.get(u, u) for u in ppl), "users": sorted(ppl)}
+    finally:
+        conn.close()
 
 
 def items_preview(prs, shown=3):
