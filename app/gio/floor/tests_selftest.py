@@ -427,6 +427,8 @@ def main():
         mw = svc.my_work(conn, admin)
         check("my_work: SLA item for maintenance owner", any(x["title_i18n"] == "gio.floor.mw.sla" and
                                                              x["severity"] == "critical" for x in mw), mw)
+        check("my_work: 10-day-old stop ticket is not a 'waiting for a technician' item",
+              not any(x["url"] == "/maintenance/tickets/%d" % ts for x in mw), mw)
         check("my_work: machine down on my line", any(x["title_i18n"] == "gio.floor.mw.down" and
                                                       "TZM-01" in x["sub"] for x in mw))
         check("non-stop ticket over SLA: no bell, no my-work item (PM requests are not floor alarms)",

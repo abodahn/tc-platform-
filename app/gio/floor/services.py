@@ -972,13 +972,13 @@ def my_work(conn, user):
     from app.security import user_has_permission
     out = []
     if user_has_permission(user, "maint_manage"):
-        for t in tickets(conn, open_only=True):
-            if _is_stop(t) and t["responded_at"] is None and t["sla_state"] == "missed":
+        for d in down_now(conn)[0]:   # current stops only: tickets left open past stale_down_days are not urgent
+            if d["over_sla"]:
                 out.append({"title": "Breakdown waiting for a technician",
                             "title_i18n": "gio.floor.mw.sla",
-                            "sub": " · ".join(x for x in (t["code"], t["line_name"] or t["line_code"]) if x),
-                            "url": "/maintenance/tickets/%s" % t["id"], "severity": "critical",
-                            "badge": "%s min" % t["waiting_min"]})
+                            "sub": " · ".join(x for x in (d["code"], d["line_name"] or d["line_code"]) if x),
+                            "url": "/maintenance/tickets/%s" % d["ticket_id"], "severity": "critical",
+                            "badge": "%s min" % d["waited"]})
     mine = {r["id"] for r in core.user_lines(conn, (user or {}).get("username"))}
     if mine:
         down, _ = down_now(conn)
