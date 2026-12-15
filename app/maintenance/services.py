@@ -1581,12 +1581,17 @@ def adjust_stock(spare_id, new_qty, reason, user, ip=None):
         return False, "bad_number"
     conn = get_db()
     try:
+        # lock the row before reading: a reservation committing between this read and the
+        # absolute write below would leave available negative (same pattern as _unpost)
+        conn.execute("UPDATE mnt_spare_parts SET stock_qty=stock_qty WHERE id=?", (spare_id,))
         sp = conn.execute("SELECT stock_qty, reserved_qty FROM mnt_spare_parts WHERE id=?",
                           (spare_id,)).fetchone()
         if not sp:
+            conn.rollback()
             return False, "not_found"
         # below what approved requests hold, available goes negative and they can't be issued
         if new_qty < (sp["reserved_qty"] or 0):
+            conn.rollback()
             return False, "below_reserved:%g" % (sp["reserved_qty"] or 0)
         delta = new_qty - (sp["stock_qty"] or 0)
         ok, msg = _move_stock(conn, spare_id, "adjustment", delta, user, notes=reason)

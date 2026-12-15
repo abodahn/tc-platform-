@@ -134,6 +134,46 @@ with app.app_context():
     ok, _ = svc.adjust_stock(S1, 3, "recount", STORE)
     ck("adjust down to exactly the reserved qty is allowed", ok and sp(S1)["stock_qty"] == 3)
 
+    # race: an approval reserves 3 (guarded UPDATE) between adjust's read and its write
+    import sqlite3
+    SR = spare("F12-RACE", 5)
+    raced = {}
+
+    class _Racer:
+        def __init__(self, conn):
+            self._c = conn
+
+        def __getattr__(self, name):
+            return getattr(self._c, name)
+
+        def execute(self, sql, *a):
+            if sql.startswith("SELECT stock_qty, reserved_qty") and "tried" not in raced:
+                raced["tried"] = True
+                row = self._c.execute(sql, *a).fetchone()      # adjust has read stock 5 ...
+                other = sqlite3.connect(str(config.Config.DB_PATH), timeout=0.2)
+                try:
+                    other.execute("UPDATE mnt_spare_parts SET reserved_qty=COALESCE(reserved_qty,0)+3 "
+                                  "WHERE id=? AND COALESCE(stock_qty,0)-COALESCE(reserved_qty,0)>=3", (SR,))
+                    other.commit()
+                    raced["reserved"] = True
+                except sqlite3.OperationalError:        # locked: adjust holds the row
+                    raced["reserved"] = False
+                finally:
+                    other.close()
+                return type("Cur", (), {"fetchone": lambda _s: row})()   # ... and acts on it
+            return self._c.execute(sql, *a)
+
+    _real_get_db = svc.get_db
+    svc.get_db = lambda: _Racer(_real_get_db())
+    try:
+        svc.adjust_stock(SR, 1, "recount", STORE)
+    finally:
+        svc.get_db = _real_get_db
+    r = sp(SR)
+    ck("concurrent reservation cannot slip between adjust's read and write (available >= 0)",
+       raced.get("tried") and (r["stock_qty"] or 0) - (r["reserved_qty"] or 0) >= 0,
+       (raced, r["stock_qty"], r["reserved_qty"]))
+
     # 2 -- part picker shows available ---------------------------------------------------
     print("2. part picker shows available")
     S2 = spare("F12-AVL", 10, reserved=7)
@@ -183,6 +223,13 @@ with app.app_context():
     ck("every _REFUSALS sentence has ar + tr in messages.py",
        all(MESSAGES.get(t, {}).get("ar") and MESSAGES.get(t, {}).get("tr") for t in rm._REFUSALS.values()))
     print("     (codes outside this lane still raw: %s)" % ", ".join(raw))
+    for key, val, code in (("response_sla_hours", "abc", "not_a_number"),
+                           ("response_sla_hours", "-5", "out_of_range"),
+                           ("no_such_knob", "1", "unknown_setting")):
+        post(admin, "/maintenance/workflow/setting", {"key": key, "value": val})
+        f = flashes(admin)
+        ck(f"workflow setting {key}={val!r}: Arabic sentence, no raw {code!r}",
+           len(f) == 1 and ARABIC.search(f[0]) and code not in f[0], f)
 
     # 4 -- numeric input ---------------------------------------------------------------------
     print("4. numeric validation")

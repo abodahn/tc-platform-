@@ -75,6 +75,10 @@ _REFUSALS = {
     "bad_number": "Enter a valid number (0 or more).",
     "below_reserved": "Stock cannot go below the %s reserved for approved requests. "
                       "Issue or cancel those requests first.",
+    # workflow.set_setting / reset_setting
+    "not_a_number": "Enter a valid number.",
+    "out_of_range": "That value is outside the allowed range. Nothing was changed.",
+    "unknown_setting": "This setting does not exist. Refresh the page.",
 }
 
 

@@ -207,6 +207,18 @@ MESSAGES = {
         "ar": "الرصيد مينفعش يقل عن %s محجوزين لطلبات متوافق عليها. اصرف الطلبات دي أو الغيها الأول.",
         "tr": "Stok, onaylı talepler için ayrılan %s miktarın altına inemez. Önce bu talepleri çıkışa verin veya iptal edin.",
     },
+    "Enter a valid number.": {
+        "ar": "اكتب رقم صحيح.",
+        "tr": "Geçerli bir sayı girin.",
+    },
+    "That value is outside the allowed range. Nothing was changed.": {
+        "ar": "القيمة دي برّه الحدود المسموحة. مفيش حاجة اتغيرت.",
+        "tr": "Bu değer izin verilen aralığın dışında. Hiçbir şey değiştirilmedi.",
+    },
+    "This setting does not exist. Refresh the page.": {
+        "ar": "الإعداد ده مش موجود. اعمل تحديث للصفحة.",
+        "tr": "Bu ayar mevcut değil. Sayfayı yenileyin.",
+    },
 }
 
 
