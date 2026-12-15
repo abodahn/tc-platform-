@@ -14703,5 +14703,17 @@
   "gio.floor.open_for": "Open",
   "gio.floor.check_ticket": "check the ticket",
   "gio.floor.tv.old_open": "old open tickets",
-  "gio.floor.tv.days": "days"
+  "gio.floor.tv.days": "days",
+  "mtd.title": "Demo data",
+  "mtd.what": "Records the system created for training (machines M-001 to M-005, spare parts SP-001 to SP-010, 3 sample tickets, 2 PM plans). Real data is not touched.",
+  "mtd.del": "Will be deleted",
+  "mtd.hide": "Will be hidden (still linked to a real record)",
+  "mtd.kept": "Tickets kept (they used real stock)",
+  "mtd.plans": "PM plans deleted",
+  "mtd.none": "No demo data left.",
+  "mtd.type": "Type DELETE to confirm. This cannot be undone.",
+  "mtd.btn": "Delete demo data",
+  "mtd.machines": "Machines",
+  "mtd.spares": "Spare parts",
+  "mtd.tickets": "Tickets"
 }

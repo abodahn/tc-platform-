@@ -3050,10 +3050,40 @@ def settings():
             "spares": conn.execute("SELECT COUNT(*) c FROM mnt_spare_parts").fetchone()["c"],
             "tickets": conn.execute("SELECT COUNT(*) c FROM mnt_tickets").fetchone()["c"],
         }
+        demo = None
+        if _u().get("role") == "super_admin":
+            from app.maintenance import demo_data
+            demo = demo_data.summary(demo_data.plan(conn))
     finally:
         conn.close()
     return render_template("maintenance/settings.html", matrix=matrix, knobs=knobs, wf=wf, lang=lang,
-                           shift=shift, public_on=public_on, counts=counts, active="maint_settings")
+                           shift=shift, public_on=public_on, counts=counts, demo=demo,
+                           active="maint_settings")
+
+
+@bp.route("/settings/remove-demo", methods=["POST"])
+@login_required
+def remove_demo():
+    """Super admin only: delete the seeded demo machines/spares/tickets (see demo_data)."""
+    if _u().get("role") != "super_admin":
+        abort(403)
+    if request.form.get("confirm") != "DELETE":
+        flash("Type DELETE to confirm.", "error")
+        return redirect(url_for("maintenance.settings"))
+    from app.maintenance import demo_data
+    conn = _db()
+    try:
+        done = demo_data.remove(conn)
+        svc.audit(conn, _u(), "demo_removed", "setting", None, None,
+                  "machines=%s spares=%s tickets=%s hidden=%s" % (
+                      ",".join(done["del_machines"]), ",".join(done["del_spares"]),
+                      ",".join(done["del_tickets"]), ",".join(done["hide_machines"] + done["hide_spares"])),
+                  ip=request.remote_addr)
+        conn.commit()
+    finally:
+        conn.close()
+    flash("m_saved", "success")
+    return redirect(url_for("maintenance.settings"))
 
 
 # --------------------------------------------------------------------------

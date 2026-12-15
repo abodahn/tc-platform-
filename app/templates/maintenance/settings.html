@@ -105,4 +105,29 @@
       <td>{% for lv in (r.levels or '').split(',') if lv %}<span class="tag">{{ lv|mhuman }}</span> {% endfor %}</td>
       <td>{{ r.escalation_hours }}</td><td><span class="badge {{ 'b-live' if r.active else 'b-unknown' }}" data-i18n="{{ 'mt2e.active' if r.active else 'mt2e.inactive' }}">{{ 'Active' if r.active else 'Inactive' }}</span></td></tr>
     {% else %}<tr><td colspan="7" class="muted" data-i18n="mt2e.set_matrix_empty">No rule stored: the built-in ladder is used (see Workflow &amp; Governance).</td></tr>{% endfor %}</tbody></table></div></div>
+{# ---- demo data (super admin only; app/maintenance/demo_data.py) ---- #}
+{% if demo %}
+<div class="panel mt-6"><div class="panel-head"><h3 data-i18n="mtd.title">Demo data</h3></div>
+  <div style="padding:0 18px 18px">
+  {% set any_left = demo.del_machines or demo.hide_machines or demo.del_spares or demo.hide_spares or demo.del_tickets %}
+  {% if any_left %}
+    <p class="muted" style="white-space:normal" data-i18n="mtd.what">Records the system created for training. Real data is not touched.</p>
+    <p><b data-i18n="mtd.del">Will be deleted</b>:
+      {% if demo.del_machines %}<br><span data-i18n="mtd.machines">Machines</span>: <span dir="ltr">{{ demo.del_machines|join(", ") }}</span>{% endif %}
+      {% if demo.del_spares %}<br><span data-i18n="mtd.spares">Spare parts</span>: <span dir="ltr">{{ demo.del_spares|join(", ") }}</span>{% endif %}
+      {% if demo.del_tickets %}<br><span data-i18n="mtd.tickets">Tickets</span>: <span dir="ltr">{{ demo.del_tickets|join(", ") }}</span>{% endif %}
+      {% if demo.plans %}<br><span data-i18n="mtd.plans">PM plans deleted</span>: {{ demo.plans }}{% endif %}</p>
+    {% if demo.hide_machines or demo.hide_spares %}<p><b data-i18n="mtd.hide">Will be hidden</b>: <span dir="ltr">{{ (demo.hide_machines + demo.hide_spares)|join(", ") }}</span></p>{% endif %}
+    {% if demo.kept_tickets %}<p><b data-i18n="mtd.kept">Tickets kept</b>: <span dir="ltr">{{ demo.kept_tickets|join(", ") }}</span></p>{% endif %}
+    <form method="post" action="{{ url_for('maintenance.remove_demo') }}" class="flex gap center wrap">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="muted" style="white-space:normal" data-i18n="mtd.type">Type DELETE to confirm. This cannot be undone.</label>
+      <input type="text" name="confirm" required pattern="DELETE" autocomplete="off" dir="ltr" style="max-width:160px;min-height:44px">
+      <button class="btn btn-primary btn-sm" style="min-height:44px" data-i18n="mtd.btn">Delete demo data</button>
+    </form>
+  {% else %}
+    <p class="muted" data-i18n="mtd.none">No demo data left.</p>
+  {% endif %}
+  </div></div>
+{% endif %}
 {% endblock %}

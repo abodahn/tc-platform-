@@ -34,6 +34,7 @@ MESSAGES = {
     "%s (%s): reported again from the machine sticker": {"ar": "%s (%s): العامل بلّغ تاني من استيكر المكنة", "tr": "%s (%s): makine etiketinden tekrar bildirildi"},
     "%s (%s): reported again from the machine sticker - the machine is stopped": {"ar": "%s (%s): العامل بلّغ تاني من استيكر المكنة - المكنة واقفة", "tr": "%s (%s): makine etiketinden tekrar bildirildi - makine duruyor"},
     "Write 1 to 3 shift start times, like 07:00,15:00,23:00.": {"ar": "اكتب من 1 لـ 3 مواعيد لبداية الورديات، زي 07:00,15:00,23:00.", "tr": "07:00,15:00,23:00 gibi 1 ile 3 arası vardiya başlangıç saati yazın."},
+    "Type DELETE to confirm.": {"ar": "اكتب DELETE للتأكيد.", "tr": "Onaylamak için DELETE yazın."},
     "A place needs a code and a name.": {"ar": "المكان لازم يكون له كود واسم.", "tr": "Bir yerin kodu ve adı olmalı."},
     "A place with this code already exists.": {"ar": "فيه مكان بنفس الكود ده.", "tr": "Bu koda sahip bir yer zaten var."},
     "This place was removed from the list. Press Save to bring it back.": {"ar": "المكان ده اتشال من القايمة قبل كده. دوس حفظ عشان يرجع.", "tr": "Bu yer listeden kaldırılmıştı. Geri getirmek için Kaydet'e basın."},
