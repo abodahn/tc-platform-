@@ -149,7 +149,7 @@ def _enforce_password_change():
     if not flagged:
         return
     if (request.blueprint == "auth"
-            or request.endpoint in _PW_CHANGE_OK):
+            or request.endpoint in _PW_CHANGE_OK or request.endpoint in QR_PUBLIC_ENDPOINTS):
         return
     if request.method == "GET" and request.accept_mimetypes.accept_html:
         flash("pw_must_change", "error")
@@ -1327,9 +1327,12 @@ def search():
                                        "sub": "Ticket", "url": url_for("maintenance.ticket_detail", tid=t["id"])}))
             if hits and hits[0][0] == 0:     # an exact number: that ticket alone, not every lookalike
                 hits = [h for h in hits if h[0] == 0]
+            # a short letter-only query ('m', 'wo') is a prefix of every number: don't let
+            # it push machines/spares out; real number searches (digit or 4+ chars) go first
+            top = 2 if len(q) >= 4 or any(c.isdigit() for c in q) else 1
             first = sum(1 for r in results if r["type"] == "module")
-            results[first:first] = [h for rk, h in hits if rk < 2]
-            results.extend(h for rk, h in hits if rk == 2)
+            results[first:first] = [h for rk, h in hits if rk < top]
+            results.extend(h for rk, h in hits if rk >= top)
             from app.approvals.guide import t as _gt
             if fuzzy(" ".join(_gt(x, k) for x in ("en", "ar", "tr") for k in ("mt2f.nav", "mt2f.search_terms"))):
                 lg = user.get("lang_pref") or "en"

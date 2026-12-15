@@ -187,6 +187,29 @@ with app.app_context():
     t = one("SELECT requester FROM mnt_tickets WHERE machine_id=?", (mid,))
     ck("typed reporter name kept", t and t["requester"] == "QR: Mona", t and dict(t))
     ck("anonymous still works", anon("10.9.1.1").get("/maintenance/q/%s" % tok).status_code == 200)
+    ck("signed-in, no maintenance role: no dead-end staff / sign-in link",
+       b"/login" not in cl.get("/maintenance/q/%s" % tok).data)
+    ck("anonymous: staff / sign-in link still shown", b"/login" in anon("10.9.1.2").get("/maintenance/q/%s" % tok).data)
+    # an account that must still change its starting password can use the sticker too
+    PW = mkuser("b_pw", "normal_user")
+    x("UPDATE users SET must_change_password=1 WHERE id=?", (PW["id"],))
+    mid = machine("FB-010")
+    c = get_db()
+    try:
+        tok = ms.ensure_qr_token(c, mid)
+    finally:
+        c.close()
+    cl = client(PW)
+    cl.ip = "10.9.0.10"
+    r = cl.get("/maintenance/q/%s" % tok)
+    ck("must_change_password: GET sticker page -> 200", r.status_code == 200, (r.status_code, r.headers.get("Location")))
+    with cl.session_transaction() as s:
+        cl.tok = s.get("_csrf_token")
+    r = post(cl, "/maintenance/q/%s/report" % tok, {"fault_code_id": fc("sew_thread"), "stopped": "1"})
+    ck("must_change_password: POST report saved", done(r) == "new" and one(
+        "SELECT id FROM mnt_tickets WHERE machine_id=?", (mid,)), (r.status_code, r.headers.get("Location")))
+    ck("must_change_password: other pages still go to the profile",
+       cl.get("/maintenance/floor", headers={"Accept": "text/html"}).headers.get("Location", "").endswith("/profile"))
 
     print("\n(2) global search finds any ticket by number")
     target = make_ticket("MNT-2026-001100", wo="WO-777123")
@@ -214,6 +237,14 @@ with app.app_context():
     ck("prefix match returns a capped list", 0 < len(res) <= 25, len(res))
     ck("LIKE wildcards are escaped ('%' finds nothing)", not [h for h in hits("%25") if h["type"] == "ticket"])
     ck("description words still searchable", [h for h in hits("belt slipping") if h["type"] == "ticket"])
+    for n in range(30):
+        machine("MX-%03d" % n, "Juki")
+    res = hits("m")
+    ck("short letter query ('m'): machines are not pushed out by ticket prefix hits",
+       sum(h["type"] == "machine" for h in res) >= 10, [h["type"] for h in res])
+    res = hits("MNT-2026-001100")
+    ck("exact number still ahead of machines", res and [h["type"] for h in res if h["type"] != "module"][0] == "ticket",
+       [h["type"] for h in res])
     cn = client(NORM)
     ck("no maint_view -> no tickets in search",
        not [h for h in (cn.get("/search?q=MNT-2026-001100").get_json() or {}).get("results", []) if h["type"] == "ticket"])

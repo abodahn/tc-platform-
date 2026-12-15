@@ -660,7 +660,8 @@ def public_report(token):
         tiles=tiles, lang=lang,
         tx=_tr(lang), stages=ms.STAGES[:4], done=done if done in _PUB_DONE else None,
         emoji=_emoji(m["type"]),
-        login=url_for("auth.login", next=url_for("maintenance.machine_screen", key=m["code"])))
+        # signed in already (no maintenance role, else redirected above): the staff link leads nowhere
+        login=None if _u() else url_for("auth.login", next=url_for("maintenance.machine_screen", key=m["code"])))
 
 
 @bp.route("/q/<token>/report", methods=["POST"])
