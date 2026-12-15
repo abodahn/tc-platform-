@@ -7,7 +7,7 @@
 /* Tables wrapped in .tbl-scroll by the template are skipped by app.js initTables
    (it only turns on scrolling for wrappers it adds itself), so the box must scroll
    on its own or a wide table pushes the whole phone page sideways. */
-.content .tbl-scroll:not(.tbl-hint) { overflow-x: auto; overscroll-behavior-x: contain; }
+.content .tbl-scroll:not(.tbl-hint) { overflow-x: auto; overscroll-behavior-x: contain; position: relative; } /* keeps .sr-only labels inside the scroller (RTL) */
 
 /* app.css .btn / .flex set display and so beat the UA [hidden] rule */
 .content [hidden] { display: none !important; }
@@ -60,7 +60,7 @@ a.gio-kpi:focus-visible { outline: 2px solid var(--tc-red); outline-offset: 2px;
 
 /* Hub: one panel per group, compact launcher rows inside (icon, title, one-line note).
    Tiles share column widths across groups (auto-fill) so the eye scans straight down. */
-.gio-groups { display: grid; gap: var(--sp-4); margin-top: var(--sp-5); }
+.gio-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); margin-top: var(--sp-5); }
 .gio-group { padding: var(--sp-3) var(--sp-3) var(--sp-2); }
 .gio-group > h2 { font-size: var(--fs-md); font-weight: 700; margin: 0 0 var(--sp-2); padding-inline: var(--sp-2);
   color: var(--ink-2); }
