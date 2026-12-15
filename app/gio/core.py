@@ -608,11 +608,29 @@ READY_STEPS = ("lines_linked", "supervisors", "operators", "bulletin", "roles", 
 
 def readiness(conn):
     """Get-started checklist for the hub: [{key, done, n (still to do, or None), link, i18n, en}].
-    One query per step; a step whose query fails shows as not done, never a 500."""
+    The four yes/no probes share one round trip (the DB is far from the web box online);
+    a failing query shows its steps as not done, never a 500."""
     from app.gio.constants import GIO_ROLE_PERMS
     from app.gio.i18n_keys import I18N
     act = lines(conn)
-    ids = [r["id"] for r in act]
+    ids = [r["id"] for r in act] or [0]  # 0 matches no line: keeps IN () valid
+    rs = sorted(set(GIO_ROLE_PERMS) | {"production_manager"})
+    try:
+        p = conn.execute(
+            "SELECT CASE WHEN EXISTS (SELECT 1 FROM gio_operators WHERE active=1 AND line_id IN (%s)) "
+            "THEN 1 ELSE 0 END AS ops, "
+            "CASE WHEN EXISTS (SELECT 1 FROM ord_orders o WHERE COALESCE(o.status,'') NOT IN "
+            "('closed','cancelled','shipped') AND EXISTS (SELECT 1 FROM pln_ops p WHERE p.order_id=o.id)) "
+            "THEN 1 ELSE 0 END AS bul, "
+            "CASE WHEN EXISTS (SELECT 1 FROM users WHERE COALESCE(is_active,1)=1 AND role IN (%s)) "
+            "THEN 1 ELSE 0 END AS rol, "
+            "CASE WHEN EXISTS (SELECT 1 FROM gio_defect_codes WHERE COALESCE(active,1)=1) "
+            "THEN 1 ELSE 0 END AS cod" % (",".join("?" * len(ids)), ",".join("?" * len(rs))),
+            ids + rs).fetchone()
+        probe = {k: bool(p[k]) for k in ("ops", "bul", "rol", "cod")}
+    except Exception:
+        conn.rollback()
+        probe = {}
 
     def unlinked():
         n = len(unlinked_lines(conn))
@@ -622,34 +640,14 @@ def readiness(conn):
         n = sum(1 for r in act if not (r.get("supervisor_user") or "").strip())
         return bool(act) and n == 0, n
 
-    def operators():
-        if not ids:
-            return False, None
-        r = conn.execute("SELECT COUNT(*) AS c FROM gio_operators WHERE active=1 AND line_id IN (%s)"
-                         % ",".join("?" * len(ids)), ids).fetchone()
-        return r["c"] > 0, None
-
-    def bulletin_():
-        r = conn.execute("SELECT 1 AS x FROM ord_orders o WHERE COALESCE(o.status,'') NOT IN "
-                         "('closed','cancelled','shipped') AND EXISTS (SELECT 1 FROM pln_ops p "
-                         "WHERE p.order_id=o.id) LIMIT 1").fetchone()
-        return bool(r), None
-
-    def roles():
-        rs = sorted(set(GIO_ROLE_PERMS) | {"production_manager"})
-        r = conn.execute("SELECT COUNT(*) AS c FROM users WHERE COALESCE(is_active,1)=1 AND role IN (%s)"
-                         % ",".join("?" * len(rs)), rs).fetchone()
-        return r["c"] > 0, None
-
-    def codes():
-        r = conn.execute("SELECT COUNT(*) AS c FROM gio_defect_codes WHERE COALESCE(active,1)=1").fetchone()
-        return r["c"] > 0, None
+    def flag(k):
+        return lambda: (probe.get(k, False), None)
 
     links = {"lines_linked": "/gio/setup#link-lines", "supervisors": "/gio/setup#lines",
              "operators": "/gio/capture/operators", "bulletin": "/gio/balance/bulletins",
              "roles": "/admin/", "defect_codes": "/gio/quality/codes"}
     out = []
-    for key, fn in zip(READY_STEPS, (unlinked, supervisors, operators, bulletin_, roles, codes)):
+    for key, fn in zip(READY_STEPS, (unlinked, supervisors, flag("ops"), flag("bul"), flag("rol"), flag("cod"))):
         try:
             done, n = fn()
         except Exception:

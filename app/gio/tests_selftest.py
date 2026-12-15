@@ -147,6 +147,14 @@ def main():
         rd = core.readiness(conn)
         check("readiness: 6 steps with bools", len(rd) == 6 and all(isinstance(x["done"], bool) for x in rd)
               and [x["key"] for x in rd] == list(core.READY_STEPS), rd)
+        # the 4 yes/no probes run as one query: each must still match its own table
+        rdk = {x["key"]: x["done"] for x in rd}
+        has_codes = conn.execute("SELECT COUNT(*) c FROM gio_defect_codes WHERE COALESCE(active,1)=1").fetchone()["c"] > 0
+        check("readiness: batched defect-codes probe matches the table", rdk["defect_codes"] == has_codes, rdk)
+        conn.execute("UPDATE gio_defect_codes SET active=0")
+        check("readiness: no active defect codes -> step open",
+              not next(x for x in core.readiness(conn) if x["key"] == "defect_codes")["done"])
+        conn.rollback()
         for code, mc in (("ZQ New 1", "ZQM-1"), ("zq  new 1", "ZQM-2"), ("ZQ-LINK", "ZQM-3")):
             conn.execute("INSERT INTO mnt_machines (code, name, type, department, line_no, status, is_active, "
                          "created_at) VALUES (?,?,?,?,?,?,?,?)", (mc, "t", "Sewing", "Sewing Q", code, "running", 1,
