@@ -82,8 +82,8 @@
     <label><span data-i18n="mf.fc_kind">Kind</span><select name="kind">
       <option value="symptom" data-i18n="mf.fc_symptom">Symptom (worker)</option><option value="cause" data-i18n="mf.fc_cause">Cause (technician)</option></select></label>
     <label><span data-i18n="mf.fc_group">Category</span><select name="grp">
-      <optgroup label="symptom">{% for c in cats %}<option value="{{ c }}" {{ 'selected' if c == pre.grp }}>{{ c|mtext }}</option>{% endfor %}</optgroup>
-      <optgroup label="cause">{% for c in causes %}<option value="{{ c }}">{{ c|mtext }}</option>{% endfor %}</optgroup></select></label>
+      <optgroup label="symptom">{% for c in cats %}<option value="{{ c }}" data-i18n="mx.{{ c }}" {{ 'selected' if c == pre.grp }}>{{ c|mtext }}</option>{% endfor %}</optgroup>
+      <optgroup label="cause">{% for c in causes %}<option value="{{ c }}" data-i18n="mx.{{ c }}">{{ c|mtext }}</option>{% endfor %}</optgroup></select></label>
     <label><span data-i18n="mf.fc_icon">Emoji</span><input name="icon" maxlength="8" placeholder="🪡"></label>
     <label><span>English</span><input name="name_en" required maxlength="80" value="{{ pre.name_en }}"></label>
     <label><span>العربية</span><input name="name_ar" maxlength="80" dir="rtl" value="{{ pre.name_ar }}"></label>
@@ -112,7 +112,7 @@
       <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="action" value="edit"><input type="hidden" name="id" value="{{ r.id }}">
       <input type="hidden" name="kind" value="{{ r.kind }}">
       <label><span data-i18n="mf.fc_group">Category</span><select name="grp">
-        {% for c in (cats if kind == 'symptom' else causes) %}<option value="{{ c }}" {{ 'selected' if c == r.grp }}>{{ c|mtext }}</option>{% endfor %}</select></label>
+        {% for c in (cats if kind == 'symptom' else causes) %}<option value="{{ c }}" data-i18n="mx.{{ c }}" {{ 'selected' if c == r.grp }}>{{ c|mtext }}</option>{% endfor %}</select></label>
       <label><span data-i18n="mf.fc_icon">Emoji</span><input name="icon" maxlength="8" value="{{ r.icon or '' }}"></label>
       <label><span>English</span><input name="name_en" required maxlength="80" value="{{ r.name_en or '' }}"></label>
       <label><span>العربية</span><input name="name_ar" maxlength="80" dir="rtl" value="{{ r.name_ar or '' }}"></label>

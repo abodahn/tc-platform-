@@ -40,22 +40,22 @@
 
   <div>
     {% if mcan('maint_store') %}
-    <div class="panel accent"><div class="panel-head"><h3>Stock actions</h3></div><div class="panel-pad">
+    <div class="panel accent"><div class="panel-head"><h3 data-i18n="mf12.stock_actions">Stock actions</h3></div><div class="panel-pad">
       <form method="post" action="{{ url_for('maintenance.spare_receive', sid=sp.id) }}">
-        <div class="field"><label>Receive qty</label><input name="qty" type="number" step="any" min="0" value="0"></div>
-        {% if not price_blind() %}<div class="field"><label>Price</label><input name="price" type="number" step="any"></div>{% endif %}
-        <button class="btn btn-primary btn-block btn-sm">Receive stock</button></form>
+        <div class="field"><label data-i18n="mf12.receive_qty">Receive qty</label><input name="qty" type="number" step="any" min="0" value="0"></div>
+        {% if not price_blind() %}<div class="field"><label data-i18n="mf12.price">Price</label><input name="price" type="number" step="any"></div>{% endif %}
+        <button class="btn btn-primary btn-block btn-sm" data-i18n="mf12.receive_stock">Receive stock</button></form>
       <div class="divider"></div>
       <form method="post" action="{{ url_for('maintenance.spare_adjust', sid=sp.id) }}">
-        <div class="field"><label>Adjust to qty</label><input name="new_qty" type="number" step="any" value="{{ sp.stock_qty }}"></div>
+        <div class="field"><label data-i18n="mf12.adjust_qty">Adjust to qty</label><input name="new_qty" type="number" step="any" value="{{ sp.stock_qty }}"></div>
         <div class="field"><label data-i18n="m.reason">Reason (required)</label><input name="reason" required></div>
-        <button class="btn btn-ghost btn-block btn-sm">Adjust stock</button></form>
+        <button class="btn btn-ghost btn-block btn-sm" data-i18n="mf12.adjust_stock">Adjust stock</button></form>
     </div></div>
     {% endif %}
     <div class="panel mt-4 qr-card"><div class="panel-pad">
       <img src="{{ url_for('maintenance.qr', kind='spare', eid=sp.id) }}" alt="QR">
       <button class="btn btn-ghost btn-sm mt-2" onclick="window.print()" data-i18n="m.print_qr">Print QR</button></div></div>
-    <div class="panel mt-4"><div class="panel-head"><h3>Compatible machines</h3></div><div class="panel-pad">
+    <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="mf12.compatible_machines">Compatible machines</h3></div><div class="panel-pad">
       {% for mm in machines %}<div class="mhealth"><svg class="ico" style="color:var(--tc-red)"><use href="#i-factory"></use></svg>
         <a href="{{ url_for('maintenance.machine_profile', mid=mm.id) }}" style="font-size:13px">{{ mm.code }} · {{ mm.name }}</a></div>
       {% else %}<div class="empty muted" data-i18n="m.no_records">No records</div>{% endfor %}</div></div>
