@@ -110,7 +110,7 @@ def comment_file(file_id):
     user = _u() or {}
     if not bundle or not svc.can_view_pr(user, bundle["pr"]):
         abort(403)
-    if not V.comment_file_open(user, row):
+    if not V.comment_file_open(user, row, svc.money_view(user, bundle["pr"], bundle["steps"])):
         abort(403)
     try:
         raw = base64.b64decode(row["content_b64"] or "")
@@ -150,11 +150,6 @@ def proc_vendor_flags(bundle):
         return V.request_flags(bundle)
     except Exception:
         return []
-
-
-@bp.app_template_global()
-def proc_comment_file_open(row):
-    return V.comment_file_open(_u() or {}, row)
 
 
 @bp.app_template_global()

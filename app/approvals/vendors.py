@@ -459,12 +459,14 @@ def list_comments(pr_id, limit=200):
         conn.close()
 
 
-def comment_file_open(user, row):
-    """May this reader open this comment file? Everyone who sees the thread, except
-    a price-blind reader (app.auth.price_blind) on a file somebody else sent."""
-    from app.auth import price_blind
+def comment_file_open(user, row, money):
+    """May this reader open this comment file? Their own, always. Somebody else's
+    only with the request's money view (`money` = services.money_view for this
+    reader and request): a buyer's file is often a priced quotation, so it takes
+    the same gate as the request's documents (download_attachment). money_view is
+    already '' for the price-blind warehouse roles."""
     me = (user or {}).get("username")
-    return not price_blind(user) or (bool(me) and row.get("uploaded_by") == me)
+    return (bool(me) and row.get("uploaded_by") == me) or bool(money)
 
 
 def get_comment_file(file_id):
@@ -509,9 +511,10 @@ def add_comment(pr_id, body, user, ip=None, files=()):
                          "size, content_b64, uploaded_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
                          (cid, pr_id, str(name)[:200], mime or "application/octet-stream",
                           len(raw), base64.b64encode(raw).decode("ascii"), me, now))
-        names = ", ".join(str(n)[:80] for n, _m, _r in files)
+        # the count only: the trail is shown to price-blind readers and a
+        # quotation's file name often carries the supplier and the amount
         svc.audit(conn, pr_id, me, "comment",
-                  (body[:300] + (" [files: %s]" % names if files else "")).strip(), ip)
+                  (body[:300] + (" [%d file(s)]" % len(files) if files else "")).strip(), ip)
         requester = svc._requester_people(conn, pr)
         signers = set()
         for st in _current_steps(conn, pr):
@@ -545,8 +548,14 @@ def comments_context(pr, user):
     try:
         can = can_comment(conn, user, pr)
         mine = bool(me) and (me == pr.get("requester") or me in svc._requester_people(conn, pr))
+        steps = [dict(s) for s in conn.execute("SELECT * FROM pr_steps WHERE pr_id=?", (pr["id"],))]
     finally:
         conn.close()
-    return {"rows": list_comments(pr["id"]), "can_post": can,
+    money = svc.money_view(user, pr, steps) if user else ""
+    rows = list_comments(pr["id"])
+    for r in rows:
+        for f in r["files"]:
+            f["can_open"] = comment_file_open(user, f, money)
+    return {"rows": rows, "can_post": can,
             "is_requester": mine,
             "max": COMMENT_MAX}

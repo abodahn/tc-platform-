@@ -1385,5 +1385,6 @@ table.atr .atr-row.is-warn td.atr-step{color:var(--warn)}
 .content.proc .cm-limits{font-size:12px}
 .content.proc .cm-picked{flex-basis:100%;margin:0;padding:0;list-style:none;font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px 12px}
 .content.proc .cm-picked li::before{content:"\1F4CE\00A0"}
+.content.proc .cm-picked li{min-width:0;overflow-wrap:anywhere}
 .content.proc .cm-picked li.is-bad{color:var(--crit);font-weight:600}
 :root[data-theme="dark"] .content.proc .cm-picked li.is-bad{color:#fb7185}

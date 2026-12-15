@@ -88,9 +88,15 @@ def run():
 
         print("\n--- who may open ---------------------------------------------")
         f_req = rows[0]["files"][0]
-        ok("price-blind reader: not someone else's file", not V.comment_file_open(U["cf_store"], f_req))
-        ok("price-blind reader: own file", V.comment_file_open(U["cf_store"], dict(f_req, uploaded_by="cf_store")))
-        ok("anyone else may", V.comment_file_open(U["cf_buy"], f_req))
+        ok("no money view: not someone else's file", not V.comment_file_open(U["cf_store"], f_req, ""))
+        ok("no money view: own file", V.comment_file_open(U["cf_store"], dict(f_req, uploaded_by="cf_store"), ""))
+        ok("with the money view: may", V.comment_file_open(U["cf_buy"], f_req, "full"))
+        steps = q("SELECT * FROM pr_steps WHERE pr_id=?", (pid,))
+        prr = q("SELECT * FROM pr_requests WHERE id=?", (pid,))[0]
+        ok("storekeeper has no money view on it", svc.money_view(U["cf_store"], prr, steps) == "")
+        trail = q("SELECT detail FROM pr_events WHERE pr_id=? AND action='comment'", (pid,))
+        ok("audit trail carries the count, never the names",
+           any("[2 file(s)]" in r["detail"] for r in trail) and not any("a.png" in r["detail"] for r in trail), trail)
 
         print("\n--- pages -----------------------------------------------------")
         def client(user):
@@ -112,6 +118,15 @@ def run():
         ok("outsider gets 403", r.status_code in (302, 403), r.status_code)
         g.pop("user", None)
         ok("missing file is 404", cl.get("/procurement/comment-file/999999").status_code == 404)
+        sk = client(U["cf_store"])
+        g.pop("user", None)
+        r = sk.get("/procurement/comment-file/%d?download=1" % f_req["id"])
+        ok("storekeeper cannot open a requester's file", r.status_code == 403, r.status_code)
+        g.pop("user", None)
+        html = sk.get("/procurement/pr/%d" % pid).get_data(as_text=True)
+        ok("storekeeper sees a locked chip without the name",
+           "proc.cm.locked" in html and ">a.png<" not in html
+           and "/procurement/comment-file/" not in html, "proc.cm.locked" in html)
         with cl.session_transaction() as s:
             tok = s.get("_csrf_token")
         g.pop("user", None)
