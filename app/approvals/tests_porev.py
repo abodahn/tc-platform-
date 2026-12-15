@@ -456,6 +456,45 @@ def run():
         dash = client(admin["id"]).get("/maintenance/").get_data(as_text=True)
         assert "porev-spare" in dash and "spare=%d" % sid in dash, "maintenance low stock lacks PR link"
 
+        # ==============================================================
+        # (X) super admin names the confirming rung (owner 2026-12-15, CFO exception)
+        # ==============================================================
+        xa, (xl,) = make("Paper", [("A4 Paper", 100, 745, "Fake Paper Co")])
+        approve_and_issue(xa)
+        admin = {"username": "t.admin", "role": "super_admin", "id": 2}
+        assert "cfo" in porev.confirm_choices() and "bod" not in porev.confirm_choices()
+        ex("UPDATE proc_settings SET value='0' WHERE key='po_rev_tolerance_pct'")
+        # a buyer's confirm_stage is ignored: the system's own rungs (as Rev 1 on PR-15 -> CEO)
+        ok, res = porev.propose_revision(xa, None, {xl: {"unit_price": "752"}}, "", "today price",
+                                         buyer, confirm_stage="cfo")
+        assert (ok, res) == (True, "pending"), res
+        brv = q("SELECT * FROM pr_po_revisions WHERE pr_id=? AND status='pending'", xa)[0]
+        assert brv["stages"] != "cfo" and "exception" not in (q(
+            "SELECT detail FROM pr_events WHERE pr_id=? AND action='po_revision_requested' "
+            "ORDER BY id DESC", xa)[0]["detail"]), brv["stages"]
+        assert porev.cancel_revision(brv["id"], buyer)[0]
+        # the super admin's choice sends even a small raise to that ONE rung
+        ok, res = porev.propose_revision(xa, None, {xl: {"unit_price": "760"}}, "", "CFO asked",
+                                         admin, confirm_stage="cfo")
+        assert (ok, res) == (True, "pending"), res
+        rv = q("SELECT * FROM pr_po_revisions WHERE pr_id=? AND status='pending'", xa)[0]
+        assert rv["stages"] == "cfo", rv["stages"]
+        assert [r["stage"] for r in q("SELECT stage FROM pr_po_rev_steps WHERE rev_id=?", rv["id"])] == ["cfo"]
+        assert q("SELECT unit_price FROM pr_items WHERE id=?", xl)[0]["unit_price"] == 745   # unchanged until signed
+        assert any("exception" in r["detail"] for r in q(
+            "SELECT detail FROM pr_events WHERE pr_id=? AND action='po_revision_requested'", xa))
+        sign_all(rv["id"], "x")
+        assert q("SELECT unit_price FROM pr_items WHERE id=?", xl)[0]["unit_price"] == 760
+        assert q("SELECT status FROM pr_po_revisions WHERE id=?", rv["id"])[0]["status"] == "applied"
+        # a decrease ignores the choice: applies at once
+        ok, res = porev.propose_revision(xa, None, {xl: {"unit_price": "750"}}, "", "lower",
+                                         admin, confirm_stage="cfo")
+        assert (ok, res) == (True, "applied"), res
+        # an unknown rung is ignored (the system's own rungs decide)
+        ok, res = porev.propose_revision(xa, None, {xl: {"unit_price": "751"}}, "", "x",
+                                         admin, confirm_stage="nobody")
+        assert (ok, res) == (True, "applied"), res
+
         # every message the routes flash exists in Arabic and Turkish
         import ast
         src = Path(__file__).resolve().parents[1] / "routes" / "approvals_porev.py"

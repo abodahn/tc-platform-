@@ -91,7 +91,8 @@ def porev_propose(pr_id):
                 lines.setdefault(key[len(prefix):], {})[field] = val
     ok, res = porev.propose_revision(pr_id, f.get("po_id"), lines, f.get("delivery_date"),
                                      f.get("reason"), _u(), ip=_ip(),
-                                     email=f.get("email") == "1")
+                                     email=f.get("email") == "1",
+                                     confirm_stage=(f.get("confirm_stage") or "").strip() or None)
     flash(_REV_OK.get(res, "PO revised.") if ok else
           _REV_ERR.get(_code(res)) or APPROVE_REFUSALS.get(_code(res),
                                                        f"Could not revise the PO ({res})."),
@@ -216,3 +217,9 @@ def porev_low_stock():
 @bp.app_template_global()
 def porev_spare(spare_id):
     return porev.spare_low(spare_id)
+
+
+@bp.app_template_global()
+def porev_confirm_choices():
+    """[(stage, label)] a super admin may name to confirm a PO increase."""
+    return [(s, porev_stage(s)) for s in porev.confirm_choices()]

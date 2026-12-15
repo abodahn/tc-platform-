@@ -245,11 +245,21 @@ def _increase_stages(conn, pr, after):
     return stages
 
 
+def confirm_choices():
+    """The rungs a super admin may name to confirm an increase (live value rungs)."""
+    return [s for s in C.VALUE_STAGES if s not in C.RETIRED_STAGES]
+
+
 def propose_revision(pr_id, po_id, posted_lines, delivery_date, reason, user,
-                     ip=None, email=False):
+                     ip=None, email=False, confirm_stage=None):
     """A buyer revises ONE order. `posted_lines` = {item_id: {"qty", "unit_price"}}
     (a blank box keeps the line's value). Returns (True, "applied"|"pending")
-    or (False, code)."""
+    or (False, code).
+
+    confirm_stage (owner 2026-12-15, a CFO-requested exception on one order): a
+    SUPER ADMIN may name the one rung that confirms an increase instead of the
+    rungs _increase_stages picks — even within the tolerance. Ignored for anyone
+    else and for a revision that does not raise the order; audited as an exception."""
     reason = (reason or "").strip()
     if not reason:
         return False, "reason_required"
@@ -327,13 +337,15 @@ def propose_revision(pr_id, po_id, posted_lines, delivery_date, reason, user,
             return False, "below_billed"
         tol = _f(svc.num_setting(conn, "po_rev_tolerance_pct"))
         stages = []
-        if new_grand > approved * (1 + tol / 100.0) + 0.005:
+        pick = (confirm_stage if (user or {}).get("role") == "super_admin"
+                and confirm_stage in confirm_choices() and new_grand > approved + 0.005 else None)
+        if pick or new_grand > approved * (1 + tol / 100.0) + 0.005:
             after = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
             bad = _gate_refusal(conn, after)
             if bad:
                 conn.rollback()
                 return False, bad
-            stages = _increase_stages(conn, pr, after)
+            stages = [pick] if pick else _increase_stages(conn, pr, after)
         rev_no = _rev_no(pr, po)
         snapshot = svc._json_dumps({
             "items": [{k: it[k] for k in ("id", "item", "qty", "unit_price", "est_cost")}
@@ -372,7 +384,9 @@ def propose_revision(pr_id, po_id, posted_lines, delivery_date, reason, user,
             svc.audit(conn, pr_id, uname, "po_revision_requested",
                       f"{po['po_no']} Rev {rev_no} raises the order from {old_grand:,.2f} to "
                       f"{new_grand:,.2f} {cur} (approved {approved:,.2f}) — waiting for "
-                      + " -> ".join(C.stage_label(s) for s in stages) + f": {reason}", ip)
+                      + " -> ".join(C.stage_label(s) for s in stages) + f": {reason}"
+                      + (" (confirming signature named by the super admin — exception)"
+                         if pick else ""), ip)
             first = conn.execute("SELECT * FROM pr_po_rev_steps WHERE rev_id=? AND seq=1",
                                  (rev_id,)).fetchone()
             signers = _signers(conn, pr, first, {uname})

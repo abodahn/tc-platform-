@@ -85,6 +85,15 @@
         <div class="field"><label class="porev-chk"><input type="checkbox" name="email" value="1">
           <span data-i18n="proc.porev.email">Email the revised PO to the supplier</span></label></div>
       </div>
+      {#- Super admin only (owner 2026-12-15): name the one signature that confirms an
+          increase, as an audited exception to the rungs the system would pick. -#}
+      {% if cu and cu.role == 'super_admin' %}
+      <div class="field"><label for="porevWho{{ loop.index }}" data-i18n="proc.porev.who">Who confirms an increase (super admin)</label>
+        <select id="porevWho{{ loop.index }}" name="confirm_stage">
+          <option value="" data-i18n="proc.porev.who_auto">As the system decides</option>
+          {% for s, lbl in porev_confirm_choices() %}<option value="{{ s }}"{% if proc_i18n_has('proc.analytics.stg.' ~ s) %} data-i18n="proc.analytics.stg.{{ s }}"{% endif %}>{{ lbl }}</option>{% endfor %}
+        </select></div>
+      {% endif %}
       <div class="field"><label for="porevReason{{ loop.index }}" data-i18n="proc.po.reason">Reason for revision *</label>
         <textarea id="porevReason{{ loop.index }}" name="reason" rows="2" required maxlength="500"
                   placeholder="What changed and why?" data-i18n-ph="proc.po.reason_ph"></textarea></div>
