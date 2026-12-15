@@ -20,6 +20,8 @@
   {% set gm_on = cu and not (request.path ~ '/').startswith('/hr/') %}
   {% if gm_on %}<link rel="stylesheet" href="{{ url_for('static', filename='css/garamento.css') }}">{% endif %}
   {% block head %}{% endblock %}
+  {#- Garments IO motion layer: .gmo arms the reveal start states, .gmo-done (2.4 s, or at once on a reload) releases them -#}
+  {% if (request.endpoint or '').startswith('gio.') %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-motion.css') }}"><script>(function(h,p){var n=p&&p.getEntriesByType&&p.getEntriesByType('navigation')[0];h.classList.add('gmo');if(n&&n.type==='reload')h.classList.add('gmo-done');setTimeout(function(){h.classList.add('gmo-done')},2400)})(document.documentElement,window.performance)</script><script src="{{ url_for('static', filename='js/gio-motion.js') }}" defer></script>{% endif %}
   <script>
     window.TC_CFG = {
       staticBase: "{{ url_for('static', filename='')|trim('/') }}",

@@ -231,9 +231,21 @@ def main():
         tiles = h.split('class="gio-tiles"')[1].split("</section>")[0]
         check("hub group leads with its primary tile", 'class="gio-tile primary"' in tiles
               and tiles.index('class="gio-tile ') == tiles.index('class="gio-tile primary"'))
+        # motion layer: numbers are still rendered server-side (the count-up only animates them)
+        _hub._summary = lambda conn: _fake(conn, {"output": 4321, "down_old": None, "mes_date": None})
+        h = c.get("/gio/").get_data(as_text=True)
+        check("hub KPI number rendered without JS", 'data-k="output">4321</div>' in h)
     finally:
         _hub._summary = _s
     check("hub has title", b"Garments IO" in r.data)
+    check("gio page loads the motion layer (css + js)",
+          b"css/gio-motion.css" in r.data and b"js/gio-motion.js" in r.data)
+    r_home = c.get("/", follow_redirects=True)
+    check("non-gio page does not load the motion layer",
+          r_home.status_code == 200 and b"gio-motion" not in r_home.data, r_home.status_code)
+    motion_css = (Path(__file__).resolve().parents[1] / "static" / "css" / "gio-motion.css").read_text(encoding="utf-8")
+    check("gio-motion.css has a prefers-reduced-motion: reduce block",
+          "@media (prefers-reduced-motion: reduce)" in motion_css)
     r = c.get("/gio/api/summary.json")
     check("summary json", r.status_code == 200 and r.is_json, r.status_code)
     r = c.get("/gio/setup")

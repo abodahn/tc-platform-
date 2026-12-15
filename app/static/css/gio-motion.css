@@ -1,0 +1,173 @@
+/* Garments IO — shared motion layer (loaded by base.html on gio.* pages only).
+   Every reveal enhances content that is already visible: the start states apply only
+   while <html> has .gmo and not yet .gmo-done (an inline head script adds both, the
+   second after 2.4 s), so no-JS, failed JS and background tabs all show the page.
+   Animated properties: opacity, transform, filter, clip-path, stroke-dashoffset.
+   prefers-reduced-motion: reduce -> opacity fades <= 150 ms only, no loops. */
+
+:root {
+  --gmo-ease: cubic-bezier(.22, 1, .36, 1);      /* ease-out-quint */
+  --gmo-expo: cubic-bezier(.16, 1, .3, 1);
+  --gmo-dir: 1;                                    /* -1 under RTL: slides mirror */
+  --gmo-lift: 0 1px 0 rgba(16, 24, 40, .03), 0 1px 3px rgba(16, 24, 40, .06), 0 10px 24px -14px rgba(16, 24, 40, .2);
+  --gmo-glow: drop-shadow(0 8px 14px rgba(237, 28, 36, .14)) drop-shadow(0 2px 4px rgba(16, 24, 40, .08));
+  --gmo-mesh-a: rgba(237, 28, 36, .11); --gmo-mesh-b: rgba(200, 16, 46, .07); --gmo-mesh-c: rgba(255, 49, 84, .06);
+  --gmo-sheen: rgba(255, 255, 255, .6);
+}
+[dir="rtl"] { --gmo-dir: -1; }
+:root[data-theme="dark"] {
+  --gmo-lift: inset 0 1px 0 rgba(255, 255, 255, .03), 0 1px 3px rgba(0, 0, 0, .4), 0 12px 28px -14px rgba(0, 0, 0, .65);
+  --gmo-glow: drop-shadow(0 8px 16px rgba(255, 49, 84, .18)) drop-shadow(0 2px 4px rgba(0, 0, 0, .4));
+  --gmo-mesh-a: rgba(237, 28, 36, .16); --gmo-mesh-b: rgba(200, 16, 46, .11); --gmo-mesh-c: rgba(255, 49, 84, .08);
+  --gmo-sheen: rgba(255, 255, 255, .09);
+}
+
+/* stagger index: first 12 children of the revealed lists; the rest share the last slot */
+:is(.content, .gio-kpis, .gio-groups, .gio-alerts, .gio-grid-2, .gb-spark, .nav-sub, tbody) > :nth-child(2) { --gmo-i: 1; }
+:is(.content, .gio-kpis, .gio-groups, .gio-alerts, .gio-grid-2, .gb-spark, .nav-sub, tbody) > :nth-child(3) { --gmo-i: 2; }
+:is(.content, .gio-kpis, .gio-groups, .gio-alerts, .gio-grid-2, .gb-spark, .nav-sub, tbody) > :nth-child(4) { --gmo-i: 3; }
+:is(.content, .gio-kpis, .gio-groups, .gio-alerts, .gio-grid-2, .gb-spark, .nav-sub, tbody) > :nth-child(5) { --gmo-i: 4; }
+:is(.content, .gio-kpis, .gio-groups, .gio-alerts, .gio-grid-2, .gb-spark, .nav-sub, tbody) > :nth-child(6) { --gmo-i: 5; }
+:is(.content, .gio-kpis, .gio-groups, .gio-alerts, .gio-grid-2, .gb-spark, .nav-sub, tbody) > :nth-child(7) { --gmo-i: 6; }
+:is(.content, .gio-kpis, .gio-groups, .gio-alerts, .gio-grid-2, .gb-spark, .nav-sub, tbody) > :nth-child(8) { --gmo-i: 7; }
+:is(.content, .gio-kpis, .gio-groups, .gio-alerts, .gio-grid-2, .gb-spark, .nav-sub, tbody) > :nth-child(9) { --gmo-i: 8; }
+:is(.content, .gio-kpis, .gio-groups, .gio-alerts, .gio-grid-2, .gb-spark, .nav-sub, tbody) > :nth-child(10) { --gmo-i: 9; }
+:is(.content, .gio-kpis, .gio-groups, .gio-alerts, .gio-grid-2, .gb-spark, .nav-sub, tbody) > :nth-child(11) { --gmo-i: 10; }
+:is(.content, .gio-kpis, .gio-groups, .gio-alerts, .gio-grid-2, .gb-spark, .nav-sub, tbody) > :nth-child(n+12) { --gmo-i: 11; }
+
+/* ---------------------------------------------------------- premium surfaces (static) */
+.gio-kpi { position: relative; box-shadow: var(--gmo-lift); }
+.gio-head { position: relative; isolation: isolate; }
+/* ambient light behind the page title: inserted by gio-motion.js, kept off the text
+   column by the mask so muted copy keeps its AA contrast; off on phones */
+.gmo-mesh { position: absolute; inset: -14px -18px -10px; z-index: -1; border-radius: var(--r-lg);
+  overflow: hidden; pointer-events: none; contain: strict;
+  -webkit-mask-image: linear-gradient(to right, transparent 46%, #000 88%);
+          mask-image: linear-gradient(to right, transparent 46%, #000 88%); }
+[dir="rtl"] .gmo-mesh { -webkit-mask-image: linear-gradient(to left, transparent 46%, #000 88%);
+          mask-image: linear-gradient(to left, transparent 46%, #000 88%); }
+.gmo-mesh i { position: absolute; inset: -40%; background:
+    radial-gradient(38% 52% at 74% 34%, var(--gmo-mesh-a), transparent 70%),
+    radial-gradient(28% 44% at 92% 78%, var(--gmo-mesh-b), transparent 70%),
+    radial-gradient(30% 46% at 58% 86%, var(--gmo-mesh-c), transparent 70%); }
+[dir="rtl"] .gmo-mesh i { scale: -1 1; }
+@media (max-width: 640px) { .gmo-mesh { display: none; } }
+
+/* live dot after the title on pages whose numbers refresh themselves */
+.gmo-live { display: inline-block; position: relative; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--ok); margin-inline-start: 10px; vertical-align: .18em; }
+.gmo-live::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--ok); opacity: 0; }
+
+/* hover-only lifts (touch screens never get a stuck hover) */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  a.gio-kpi, .gio-tile, .gio-alerts.rows a.gio-alert {
+    transition: transform .22s var(--gmo-ease), filter .22s var(--gmo-ease), background-color .15s ease, border-color .15s ease; }
+  a.gio-kpi:hover, .gio-tile:hover { transform: translate3d(0, -2px, 0); filter: var(--gmo-glow); }
+  .gio-alerts.rows a.gio-alert:hover { transform: translate3d(calc(3px * var(--gmo-dir)), 0, 0); }
+  .gio-tile .ic { transition: background-color .2s ease, border-color .2s ease, color .2s ease, box-shadow .25s ease; }
+  .gio-tile .ic svg { transition: transform .32s var(--gmo-ease); }
+  .gio-tile:hover .ic { border-color: color-mix(in srgb, var(--tc-red) 45%, var(--line)); color: var(--tc-red); }
+  .gio-tile:hover .ic svg { transform: translate3d(0, -1px, 0) scale(1.12); }
+  .gio-tile.primary:hover .ic { color: var(--on-red); box-shadow: 0 0 0 4px rgba(237, 28, 36, .16); }
+  /* primary tiles: one slow sheen across the surface, under the text */
+  .gio-tile.primary { position: relative; overflow: hidden; }
+  .gio-tile.primary > * { position: relative; z-index: 1; }
+  .gio-tile.primary::before { content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(105deg, transparent 32%, var(--gmo-sheen) 50%, transparent 68%);
+    transform: translate3d(calc(-101% * var(--gmo-dir)), 0, 0); }
+  .gio-tile.primary:hover::before { transform: translate3d(calc(101% * var(--gmo-dir)), 0, 0);
+    transition: transform 1.1s var(--gmo-ease); }
+}
+
+/* --------------------------------------------------------------------- motion */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes gmoRise { from { opacity: 0; transform: translate3d(0, 10px, 0); } to { opacity: 1; transform: none; } }
+  @keyframes gmoFade { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes gmoSlide { from { opacity: 0; transform: translate3d(calc(-14px * var(--gmo-dir)), 0, 0); } to { opacity: 1; transform: none; } }
+  @keyframes gmoWipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+  @keyframes gmoWipeR { from { clip-path: inset(0 0 0 100%); } to { clip-path: inset(0 0 0 0); } }
+  @keyframes gmoGrowY { from { transform: scaleY(0); } to { transform: none; } }
+  @keyframes gmoDraw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  @keyframes gmoMesh { from { transform: translate3d(-4%, -3%, 0) rotate(0deg); } to { transform: translate3d(4%, 3%, 0) rotate(7deg); } }
+  @keyframes gmoBreath { 0% { transform: scale(1); opacity: .55; } 70%, 100% { transform: scale(2.8); opacity: 0; } }
+  @keyframes gmoRing { 0%, 100% { opacity: 0; } 50% { opacity: .9; } }
+  @keyframes gmoTick { 0% { opacity: 0; } 25% { opacity: 1; } 100% { opacity: 0; } }
+  @keyframes gmoShake { 10%, 90% { transform: translate3d(-1px, 0, 0); } 20%, 80% { transform: translate3d(2px, 0, 0); }
+    30%, 50%, 70% { transform: translate3d(-5px, 0, 0); } 40%, 60% { transform: translate3d(5px, 0, 0); } }
+  @keyframes gmoRipple { from { transform: scale(0); opacity: .9; } to { transform: scale(16); opacity: 0; } }
+  @keyframes gmoActive { from { background-color: transparent; } }
+  @keyframes gmoIco { 0% { transform: scale(.6); } 60% { transform: scale(1.15); } 100% { transform: none; } }
+
+  /* 1. orchestrated entrance: header -> KPI cards -> panels / rows (first ~12 only) */
+  html.gmo:not(.gmo-done) .content > .gio-head { animation: gmoRise .5s var(--gmo-ease) both; }
+  html.gmo:not(.gmo-done) .content > :not(.gio-head, .gio-kpis, .gio-groups, script, style, link) {
+    animation: gmoRise .5s var(--gmo-ease) both; animation-delay: calc(140ms + var(--gmo-i, 0) * 55ms); }
+  html.gmo:not(.gmo-done) .gio-kpis > * {
+    animation: gmoRise .5s var(--gmo-ease) both; animation-delay: calc(90ms + var(--gmo-i, 0) * 45ms); }
+  html.gmo:not(.gmo-done) .gio-groups > * {
+    animation: gmoRise .55s var(--gmo-ease) both; animation-delay: calc(220ms + var(--gmo-i, 0) * 60ms); }
+  html.gmo:not(.gmo-done) .gio-alerts > * {
+    animation: gmoSlide .45s var(--gmo-ease) both; animation-delay: calc(260ms + var(--gmo-i, 0) * 45ms); }
+  html.gmo:not(.gmo-done) .content tbody > tr:nth-child(-n+12) {
+    animation: gmoFade .4s ease-out both; animation-delay: calc(260ms + var(--gmo-i, 0) * 22ms); }
+  html.gmo:not(.gmo-done) .gq-sil .gq-z { animation: gmoFade .6s ease-out .3s both; }
+
+  /* 3. bars and charts draw in from their origin (RTL-aware) */
+  html.gmo:not(.gmo-done) :is(.gio-bar > i, .gp-bar) { animation: gmoWipe .9s var(--gmo-expo) .3s both; }
+  html.gmo:not(.gmo-done)[dir="rtl"] :is(.gio-bar > i, .gp-bar) { animation-name: gmoWipeR; }
+  html.gmo:not(.gmo-done) .gb-spark i { transform-origin: 50% 100%;
+    animation: gmoGrowY .6s var(--gmo-ease) both; animation-delay: calc(300ms + var(--gmo-i, 0) * 40ms); }
+  html.gmo:not(.gmo-done) polyline.gmo-draw { animation: gmoDraw 1.1s var(--gmo-ease) .35s both; }
+  .gio-bar > i { transform-origin: 0 50%; }
+  [dir="rtl"] .gio-bar > i { transform-origin: 100% 50%; }
+
+  /* 4. live feel: ambient loops (paused with the tab, see .gmo-hidden) */
+  .gmo-mesh i { animation: gmoMesh 22s ease-in-out infinite alternate; }
+  .gmo-live::after { animation: gmoBreath 2.4s ease-out infinite; }
+  .gio-kpi.crit::after { content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--crit) 30%, transparent), 0 0 18px color-mix(in srgb, var(--crit) 28%, transparent);
+    opacity: 0; animation: gmoRing 2.8s ease-in-out infinite; }
+  .gio-alert.critical .dot, .gb-op.crit { position: relative; }
+  .gio-alert.critical .dot::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--crit);
+    animation: gmoBreath 2.4s ease-out infinite; }
+  .gb-op.crit::after { content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--crit) 28%, transparent); opacity: 0; animation: gmoRing 2.8s ease-in-out infinite; }
+  /* a live refresh changed this card's number */
+  .gio-kpi.gmo-tick::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    background: color-mix(in srgb, var(--tc-red) 7%, transparent); animation: gmoTick .9s ease-out both; }
+
+  /* 7. station feedback (gio-motion.js picks the tone from the result the page shows) */
+  .gmo-shake { animation: gmoShake .38s cubic-bezier(.36, .07, .19, .97) both; }
+  .gmo-fx-ripple { position: fixed; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%;
+    background: color-mix(in srgb, var(--gmo-c) 32%, transparent); pointer-events: none; z-index: 100;
+    animation: gmoRipple .65s var(--gmo-ease) forwards; }
+
+  /* 8. sidebar: the Garments IO section's rows follow its expand / collapse */
+  .nav-section[data-section="nav.g_gio"] .nav-item {
+    transition: background .16s ease, color .16s ease, opacity .24s ease, transform .3s var(--gmo-ease);
+    transition-delay: 0s, 0s, calc(var(--gmo-i, 0) * 18ms), calc(var(--gmo-i, 0) * 18ms); }
+  .app:not(.collapsed) .nav-section[data-section="nav.g_gio"].sec-collapsed .nav-item { opacity: 0; transform: translate3d(calc(-8px * var(--gmo-dir)), 0, 0);
+    transition-delay: 0s; }
+  .nav.nav-booting .nav-section[data-section="nav.g_gio"] .nav-item { transition: none !important; }
+  .nav-section[data-section="nav.g_gio"] .nav-item.active { animation: gmoActive .5s var(--gmo-ease) .1s both; }
+  .nav-section[data-section="nav.g_gio"] .nav-item.active .ico { animation: gmoIco .5s var(--gmo-ease) .15s both; }
+}
+/* the edge glow is an opacity fade, so it stays (shorter) under reduced motion */
+.gmo-fx-edge { position: fixed; inset: 0; pointer-events: none; z-index: 100; opacity: 0;
+  box-shadow: inset 0 0 0 3px var(--gmo-c), inset 0 0 28px color-mix(in srgb, var(--gmo-c) 38%, transparent);
+  animation: gmoEdgeR .7s ease-out forwards; }
+@keyframes gmoEdgeR { 0% { opacity: 0; } 18% { opacity: 1; } 100% { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  @keyframes gmoFadeR { from { opacity: 0; } to { opacity: 1; } }
+  html.gmo:not(.gmo-done) :is(.content > *, .gio-kpis > *, .gio-groups > *) { animation: gmoFadeR .15s ease-out both; }
+  .gmo-fx-edge { animation-duration: .15s; }
+}
+
+/* background tab: ambient loops stop burning battery on floor phones */
+html.gmo-hidden *, html.gmo-hidden *::before, html.gmo-hidden *::after { animation-play-state: paused !important; }
+
+@media print {
+  .gmo-mesh, .gmo-live, .gmo-fx-edge, .gmo-fx-ripple { display: none !important; }
+  html.gmo * { animation: none !important; }
+}

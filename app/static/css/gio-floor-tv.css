@@ -21,7 +21,7 @@ body { font: 1.6vw/1.25 system-ui, -apple-system, "Segoe UI", Tahoma, Arial, san
 .tv-meta { display: flex; align-items: center; gap: 1.4vw; white-space: nowrap; }
 .tv-upd { font-size: 1.2vw; color: var(--muted); }
 .tv-upd b { color: var(--ink); }
-.tv-clock { font-size: 2.6vw; font-weight: 800; letter-spacing: .02em; direction: ltr; unicode-bidi: isolate; }
+.tv-clock { font-size: 3.2vw; font-weight: 800; letter-spacing: .02em; direction: ltr; unicode-bidi: isolate; }
 .tv-stale { background: var(--crit); color: #1a0505; font-weight: 900; font-size: 1.3vw; padding: .3vw 1vw; border-radius: 99px; }
 
 .tv-main { min-height: 0; overflow: hidden; }
@@ -129,7 +129,48 @@ body { font: 1.6vw/1.25 system-ui, -apple-system, "Segoe UI", Tahoma, Arial, san
   .tv-chip { font-size: 3.4vw; } .tv-bar { height: 4vw; grid-column: 1 / -1; }
   .tv-empty { font-size: 5vw; } .tv-empty small { font-size: 3.6vw; }
 }
+/* Motion (gio-motion.js): a screen change crossfades (old screen out on top, new one
+   slides in, cards stagger, bars grow); a 30 s refresh of the same screen does not
+   replay it, numbers just move old -> new. Red cards breathe, never flash. */
+.tv-main { position: relative; }
+.gmo-tv-old { position: absolute; inset: 0; pointer-events: none; }
+.gmo-sec { width: 2vw; height: 2vw; flex: 0 0 auto; transform: rotate(-90deg); }
+@media (max-aspect-ratio: 1/1) { .gmo-sec { width: 5vw; height: 5vw; } }
+.gmo-sec circle { fill: none; stroke: var(--line); stroke-width: 2.2; }
+.gmo-sec .hand { stroke: var(--red); stroke-linecap: round; stroke-dasharray: 60; stroke-dashoffset: 60; }
+.tv-dots i { transition: transform .35s cubic-bezier(.22,1,.36,1), background-color .35s ease; }
+.tv-dots i.on { transform: scale(1.45); }
+.tv-card.crit, .tv-counts .crit, .tv-list li.crit { position: relative; }
+html.gmo-hidden *, html.gmo-hidden *::before, html.gmo-hidden *::after { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: no-preference) {
-  .tv-main > * { animation: tvIn .35s ease-out; }
-  @keyframes tvIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes tvIn { from { opacity: 0; transform: translate3d(calc(4% * var(--tv-dir, 1)), 0, 0); } to { opacity: 1; transform: none; } }
+  @keyframes tvOut { from { opacity: 1; } to { opacity: 0; transform: translate3d(calc(-3% * var(--tv-dir, 1)), 0, 0); } }
+  @keyframes tvCard { from { opacity: 0; transform: translate3d(0, 1.2vw, 0) scale(.98); } to { opacity: 1; transform: none; } }
+  @keyframes tvGrow { from { transform: scaleY(0); } to { transform: none; } }
+  @keyframes tvWipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+  @keyframes tvWipeR { from { clip-path: inset(0 0 0 100%); } to { clip-path: inset(0 0 0 0); } }
+  @keyframes tvRing { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+  @keyframes tvTick { from { opacity: .25; transform: translate3d(0, -30%, 0); } to { opacity: 1; transform: none; } }
+  @keyframes tvSec { to { stroke-dashoffset: 0; } }
+  [dir="rtl"] { --tv-dir: -1; }
+  .gmo-tv-old { animation: tvOut .55s ease-in forwards; }
+  .tv-main.tv-enter > :not(.gmo-tv-old) { animation: tvIn .6s cubic-bezier(.22,1,.36,1) both; }
+  .tv-enter :is(.tv-grid, .tv-rows, .tv-counts, .tv-list) > * { animation: tvCard .55s cubic-bezier(.22,1,.36,1) both; }
+  .tv-enter :is(.tv-grid, .tv-rows, .tv-counts, .tv-list) > :nth-child(2) { animation-delay: 60ms; }
+  .tv-enter :is(.tv-grid, .tv-rows, .tv-counts, .tv-list) > :nth-child(3) { animation-delay: 120ms; }
+  .tv-enter :is(.tv-grid, .tv-rows, .tv-counts, .tv-list) > :nth-child(4) { animation-delay: 180ms; }
+  .tv-enter :is(.tv-grid, .tv-rows, .tv-counts, .tv-list) > :nth-child(5) { animation-delay: 240ms; }
+  .tv-enter :is(.tv-grid, .tv-rows, .tv-counts, .tv-list) > :nth-child(6) { animation-delay: 300ms; }
+  .tv-enter :is(.tv-grid, .tv-rows, .tv-counts, .tv-list) > :nth-child(n+7) { animation-delay: 360ms; }
+  .tv-enter :is(.tv-hours i, .tv-strip i) { transform-origin: 50% 100%; animation: tvGrow .8s cubic-bezier(.16,1,.3,1) .3s both; }
+  .tv-enter .tv-bar i { animation: tvWipe .9s cubic-bezier(.16,1,.3,1) .3s both; }
+  [dir="rtl"] .tv-enter .tv-bar i { animation-name: tvWipeR; }
+  /* red = a calm inner glow that breathes every 2.6 s */
+  :is(.tv-card.crit, .tv-counts .crit, .tv-list li.crit)::after { content: ""; position: absolute; inset: 0; border-radius: inherit;
+    pointer-events: none; box-shadow: inset 0 0 2.2vw rgba(248, 113, 113, .35); opacity: 0; animation: tvRing 2.6s ease-in-out infinite; }
+  .tv-clock.tv-tick { animation: tvTick .5s cubic-bezier(.22,1,.36,1); }
+  .gmo-sec .hand { animation: tvSec 60s linear infinite; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gmo-sec { display: none; }
 }
