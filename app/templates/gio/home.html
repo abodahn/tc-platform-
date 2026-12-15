@@ -19,12 +19,14 @@
 {% set stale = s.mes_date and s.mes_date != s.work_date %}
 {% set down_old = s.get('down_old') or 0 %}
 <div class="gio-kpis hub" id="gioKpis" aria-live="polite">
-  <div class="gio-kpi {{ 'ok' if s.rag=='green' else ('warn' if s.rag=='amber' else ('crit' if s.rag=='red' else '')) }}">
-    <div class="v" data-k="output">{{ s.output if s.output is not none else '—' }}</div>
+  {# the lead: output against target, the one number the floor is judged on #}
+  {% set tone = 'ok' if s.rag=='green' else ('warn' if s.rag=='amber' else ('crit' if s.rag=='red' else '')) %}
+  <div class="gio-kpi lead {{ tone }}">
     <div class="l"><span data-stale{% if not stale %} hidden{% endif %}><span data-i18n="gio.kpi.last_day">Last production day</span> · <span class="gio-num" data-k="mes_date">{{ s.mes_date or '' }}</span></span><span data-fresh{% if stale %} hidden{% endif %} data-i18n="gio.kpi.output">Output today</span></div>
-    <div class="d"><span data-i18n="gio.kpi.target">Target</span> <span data-k="target">{{ s.target if s.target is not none else '—' }}</span></div>
+    <div class="v" data-k="output">{{ s.output if s.output is not none else '—' }}</div>
+    <div class="gio-lead-meta"><span><span data-i18n="gio.kpi.target">Target</span> <b data-k="target">{{ s.target if s.target is not none else '—' }}</b></span><span><span data-i18n="gio.kpi.achievement">Achievement</span> <b data-k="achievement">{{ (s.achievement ~ '%') if s.achievement is not none else '—' }}</b></span></div>
+    <div class="gio-bar {{ tone }}" id="gioLeadBar" role="presentation"><i style="width: {{ [[s.achievement or 0, 0]|max, 100]|min }}%"></i></div>
   </div>
-  <div class="gio-kpi"><div class="v" data-k="achievement">{{ (s.achievement ~ '%') if s.achievement is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.achievement">Achievement</div></div>
   <div class="gio-kpi"><div class="v" data-k="efficiency">{{ (s.efficiency ~ '%') if s.efficiency is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.efficiency">Efficiency</div></div>
   <div class="gio-kpi"><div class="v" data-k="oee">{{ (s.oee ~ '%') if s.oee is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.oee">OEE</div></div>
   <div class="gio-kpi {{ 'warn' if s.dhu is not none and s.dhu_limit is not none and s.dhu > s.dhu_limit else '' }}"><div class="v" data-k="dhu">{{ s.dhu if s.dhu is not none else '—' }}</div><div class="l" data-i18n="gio.kpi.dhu">DHU</div></div>
@@ -94,6 +96,12 @@
     var st = !!(d.mes_date && d.mes_date !== d.work_date);
     box.querySelector("[data-stale]").hidden = !st;
     box.querySelector("[data-fresh]").hidden = st;
+    var bar = document.getElementById("gioLeadBar");
+    if (bar) {
+      bar.firstElementChild.style.width = Math.max(0, Math.min(100, d.achievement || 0)) + "%";
+      var tone = { green: "ok", amber: "warn", red: "crit" }[d.rag] || "";
+      [bar, bar.parentNode].forEach(function (n) { n.classList.remove("ok", "warn", "crit"); if (tone) n.classList.add(tone); });
+    }
     var dk = box.querySelector('[data-k="dhu"]');
     if (dk) dk.parentNode.classList.toggle("warn", d.dhu != null && d.dhu_limit != null && d.dhu > d.dhu_limit);
     var mk = box.querySelector('[data-k="down"]');

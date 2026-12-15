@@ -227,7 +227,7 @@ def main():
         check("hub fresh day -> 'Output today' shown, stale label hidden",
               "<span data-stale hidden>" in h and '<span data-fresh data-i18n="gio.kpi.output"' in h)
         check("hub down_old None -> link hidden", ' hidden>' in h.split('id="gioDownOld"')[1][:200])
-        check("hub 4x2 strip + guide link", 'class="gio-kpis hub"' in h and 'href="/gio/guide"' in h)
+        check("hub KPI strip + guide link", 'class="gio-kpis hub"' in h and 'href="/gio/guide"' in h)
         tiles = h.split('class="gio-tiles"')[1].split("</section>")[0]
         check("hub group leads with its primary tile", 'class="gio-tile primary"' in tiles
               and tiles.index('class="gio-tile ') == tiles.index('class="gio-tile primary"'))
