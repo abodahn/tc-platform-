@@ -48,15 +48,26 @@
     return out;
   }
   function easeExpo(t) { return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t); }
+  /* aria-busy on the enclosing live region while any tween in it runs, so screen
+     readers announce the final figure, not the in-between frames (counted per region;
+     the region is kept on el because the TV detaches nodes mid-tween) */
+  function busy(el, on) {
+    var r = on ? (el.__gmoLr = el.closest("[aria-live]")) : el.__gmoLr;
+    if (!r) return;
+    r.__gmoN = Math.max(0, (r.__gmoN || 0) + (on ? 1 : -1));
+    if (r.__gmoN) r.setAttribute("aria-busy", "true"); else r.removeAttribute("aria-busy");
+  }
+  function stop(el) { if (el.__gmoRaf) { cancelAnimationFrame(el.__gmoRaf); el.__gmoRaf = 0; busy(el, false); } }
   function tween(el, items, froms, dur, delay) {
-    if (el.__gmoRaf) cancelAnimationFrame(el.__gmoRaf);
+    stop(el);
+    busy(el, true);
     var t0 = null;
     function put(it, s) { it.node.__gmo = s; if (it.node.nodeValue !== s) it.node.nodeValue = s; }
     function step(ts) {
       if (t0 === null) t0 = ts + (delay || 0);
       var k = Math.max(0, Math.min(1, (ts - t0) / dur)), e = easeExpo(k);
       items.forEach(function (it, i) { put(it, k >= 1 ? it.fin : fmt(it.p, froms[i] + (it.p.v - froms[i]) * e)); });
-      el.__gmoRaf = k < 1 ? requestAnimationFrame(step) : 0;
+      if (k < 1) el.__gmoRaf = requestAnimationFrame(step); else { el.__gmoRaf = 0; busy(el, false); }
     }
     el.__gmoRaf = requestAnimationFrame(step);
   }
@@ -70,7 +81,7 @@
     new MutationObserver(function () {
       var items = nums(el);
       if (items.length && items.every(function (it) { return it.node.__gmo === it.node.nodeValue; })) return;
-      if (el.__gmoRaf) { cancelAnimationFrame(el.__gmoRaf); el.__gmoRaf = 0; }
+      stop(el);
       var prev = el.__gmoTo || [];
       el.__gmoTo = items.map(function (it) { return it.p.v; });
       var froms = items.map(function (it, i) { return prev[i] != null ? prev[i] : 0; });
@@ -80,8 +91,13 @@
       restart(el.closest(".gio-kpi"), "gmo-tick", 950);
     }).observe(el, { childList: true, characterData: true, subtree: true });
   }
-  var NUM_SEL = ".gio-kpi .v, .gio-kpi [data-k], .gp-score, .gb-op .v, .gb-wip b";
+  // .gb-wip b is left out: a content-sized pill in a flex row, growing digits would shove
+  // the operations after it sideways (refreshes still slide old -> new through carry())
+  var NUM_SEL = ".gio-kpi .v, .gio-kpi [data-k], .gp-score, .gb-op .v";
   function initNumbers() {
+    // a reload (gmo-done set at once) or late JS: the real figures are already on screen,
+    // so do not drop them to 0 and count up again (downtime board reloads every 60 s)
+    var fresh = !html.classList.contains("gmo-done"), fold = window.innerHeight || 0;
     var els = $$(NUM_SEL).filter(function (el) {   // outermost only: never tween one node twice
       var up = el.parentElement && el.parentElement.closest(NUM_SEL);
       return !up;
@@ -89,7 +105,8 @@
     els.forEach(function (el) {
       var card = el.closest(".gio-kpis > *"), i = 0;
       if (card) i = Math.min(11, [].indexOf.call(card.parentNode.children, card));
-      countUp(el, card ? 120 + i * 45 : 200);
+      // below the fold (long scorecards): nobody sees it, so no rAF loop for it
+      if (fresh && el.getBoundingClientRect().top < fold) countUp(el, card ? 120 + i * 45 : 200);
       watch(el);
     });
   }
@@ -144,6 +161,9 @@
       var dot = doc.createElement("span");
       dot.className = "gmo-live"; dot.setAttribute("aria-hidden", "true");
       h1.appendChild(dot);
+      // the h1 carries data-i18n: app.js rewrites its textContent on boot and on every
+      // language switch, which drops the dot; put it back each time
+      new MutationObserver(function () { if (!dot.parentNode) h1.appendChild(dot); }).observe(h1, { childList: true });
     }
     if (!still()) $$(".gq-spark polyline").forEach(function (p) { p.setAttribute("pathLength", "1"); p.classList.add("gmo-draw"); });
     // progress bars a script resizes (packing station): FLIP the width change with a transform
