@@ -242,7 +242,7 @@
                 {% if rm %}{% if rm.sent %}<span class="pl-remind is-sent" data-i18n="proc.remind.sent">Reminder sent</span>
                 {% else %}<form method="post" action="{{ url_for('approvals.remind_signer', pr_id=pr.id) }}" class="pl-remind-f">
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ request.full_path }}">
-                  <button type="submit" class="pl-remind" title="Waiting {{ rm.days }} days — send a reminder with a sound" data-i18n-title="proc.remind.tip">&#128276; <span data-i18n="proc.remind.btn">Reminder</span> <bdi>{{ rm.days }}<span data-i18n="proc.remind.d">d</span></bdi></button>
+                  <button type="submit" class="pl-remind" title="Waiting {{ rm.days }} days — send a reminder with a sound" data-i18n-title="proc.remind.tip">&#128276; <span data-i18n="proc.remind.btn">Reminder</span> <bdi>{{ rm.days }} <span data-i18n="proc.remind.days">days</span></bdi></button>
                 </form>{% endif %}{% endif %}
                 {% if trk.get(pr.id) %}<div class="pl-trk muted">{% with t = trk[pr.id], no_stage = 1 %}{% include "approvals/_track_line.html" %}{% endwith %}</div>{% endif %}
               {% endif %}

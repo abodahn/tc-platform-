@@ -3733,7 +3733,7 @@
   "proc.remind.btn": "Hatırlat",
   "proc.remind.sent": "Hatırlatma gönderildi",
   "proc.remind.tip": "2+ gündür bekliyor — sesli hatırlatma gönder",
-  "proc.remind.d": "g",
+  "proc.remind.days": "gün",
   "push.title": "Bu cihazda bildirimler",
   "push.hint": "Size yönelik bir şey geldiğinde, uygulama kapalıyken bile bu telefonda veya bilgisayarda bildirim alın.",
   "push.ios_hint": "iPhone veya iPad'de: Paylaş'a dokunun, \"Ana Ekrana Ekle\"yi seçin, uygulamayı Ana Ekrandan açın ve bildirimleri buradan etkinleştirin.",

@@ -231,7 +231,7 @@
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button type="submit" class="btn btn-sm pr-remind" title="Waiting {{ remind.days }} days — send a reminder with a sound" data-i18n-title="proc.remind.tip">
         <svg class="ico" aria-hidden="true"><use href="#i-bell"></use></svg><span data-i18n="proc.remind.btn">Reminder</span>
-        <bdi class="pr-remind-d">{{ remind.days }}<span data-i18n="proc.remind.d">d</span></bdi></button>
+        <bdi class="pr-remind-d">{{ remind.days }} <span data-i18n="proc.remind.days">days</span></bdi></button>
     </form>
     {% endif %}
     {% endif %}

@@ -3733,7 +3733,7 @@
   "proc.remind.btn": "Reminder",
   "proc.remind.sent": "Reminder sent",
   "proc.remind.tip": "Waiting 2+ days — send a reminder with a sound",
-  "proc.remind.d": "d",
+  "proc.remind.days": "days",
   "push.title": "Notifications on this device",
   "push.hint": "Get a notification on this phone or computer when something is addressed to you, even when the app is closed.",
   "push.ios_hint": "On iPhone or iPad: tap Share, choose \"Add to Home Screen\", open the app from your Home Screen, then enable notifications here.",
