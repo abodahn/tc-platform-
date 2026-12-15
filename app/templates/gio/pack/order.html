@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}{{ o.order_no }} · Packing{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-pack.css') }}">
+{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.pack_orders') %}
+{% set t = bd.total %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow" data-i18n="gio.pack.order.eyebrow">Order size grid and cartons</div>
+    <h1>{{ o.order_no }}</h1>
+    <div class="sub">{{ o.style_ref or '' }} {{ o.style_name or '' }}{% if o.po_no %} · <span data-i18n="gio.pack.po">PO</span> {{ o.po_no }}{% endif %}{% if o.ship_date %} · <span data-i18n="gio.pack.ship_date">Ship date</span> {{ o.ship_date }}{% endif %}</div>
+  </div>
+  <div class="gio-actions">
+    {% if can('gio_pack') %}
+    <a class="btn btn-primary btn-sm" href="{{ url_for('gio.pack_plan', order_id=o.id, color=color or None) }}" data-i18n="gio.pack.plan_cartons">Plan cartons</a>
+    {% if bd.cartons_live %}<a class="btn btn-ghost btn-sm" href="{{ url_for('gio.pack_labels', order_id=o.id) }}" data-i18n="gio.pack.labels">Labels</a>{% endif %}
+    {% endif %}
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.pack_list', order_id=o.id) }}" data-i18n="gio.pack.tile.lists">Packing lists</a>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.pack_trace', code=o.order_no) }}" data-i18n="gio.pack.tile.trace">Trace a garment</a>
+  </div>
+</div>
+
+<div class="gio-kpis">
+  <div class="gio-kpi"><div class="v">{{ '{:,}'.format(t.ordered) }}</div><div class="l" data-i18n="gio.pack.stage.ordered">Ordered</div>
+    {% if bd.order_qty and t.ordered and t.ordered != bd.order_qty %}<div class="d"><span data-i18n="gio.pack.order_header">Order header</span> {{ '{:,}'.format(bd.order_qty) }}</div>{% endif %}</div>
+  <div class="gio-kpi"><div class="v">{{ '{:,}'.format(t.cut) }}</div><div class="l" data-i18n="gio.pack.stage.cut">Cut</div></div>
+  <div class="gio-kpi"><div class="v">{{ '{:,}'.format(t.sewn) }}</div><div class="l" data-i18n="gio.pack.stage.sewn">Sewn</div></div>
+  <div class="gio-kpi"><div class="v">{{ '{:,}'.format(t.finished) }}</div><div class="l" data-i18n="gio.pack.stage.finished">Finished</div></div>
+  <div class="gio-kpi {{ 'ok' if t.ordered and t.packed >= t.ordered else '' }}"><div class="v">{{ '{:,}'.format(t.packed) }}</div><div class="l" data-i18n="gio.pack.stage.packed">Packed</div></div>
+  <div class="gio-kpi"><div class="v">{{ '{:,}'.format(t.shipped) }}</div><div class="l" data-i18n="gio.pack.stage.shipped">Shipped</div></div>
+  <div class="gio-kpi"><div class="v">{{ bd.cartons_done }} / {{ bd.cartons_live }}</div><div class="l" data-i18n="gio.pack.cartons_closed">Cartons closed</div></div>
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h3 data-i18n="gio.pack.order.grid_title">Colour × size: ordered against every stage</h3></div>
+  {% if bd.groups %}
+  {% for g in bd.groups %}
+  <div class="panel-pad" style="padding-bottom:0"><b>{{ g.color }}</b></div>
+  <div class="tbl-scroll"><table class="tbl pk-stage">
+    <thead><tr>
+      <th data-i18n="gio.pack.size">Size</th>
+      <th data-i18n="gio.pack.stage.ordered">Ordered</th><th data-i18n="gio.pack.stage.cut">Cut</th>
+      <th data-i18n="gio.pack.stage.sewn">Sewn</th><th data-i18n="gio.pack.stage.finished">Finished</th>
+      <th data-i18n="gio.pack.stage.planned">In cartons (plan)</th><th data-i18n="gio.pack.stage.packed">Packed</th>
+      <th data-i18n="gio.pack.stage.shipped">Shipped</th><th data-i18n="gio.pack.to_pack">Still to pack</th></tr></thead>
+    <tbody>
+    {% for r in g.rows %}
+    <tr>
+      <td><b>{{ r.size }}</b></td><td>{{ r.ordered }}</td>
+      <td class="{{ 'pk-gap' if r.ordered and r.cut < r.ordered else '' }}">{{ r.cut }}</td>
+      <td>{{ r.sewn }}</td><td>{{ r.finished }}</td><td>{{ r.planned }}</td><td>{{ r.packed }}</td>
+      <td>{{ r.shipped }}</td><td class="{{ 'pk-gap' if r.to_pack else '' }}">{{ r.to_pack }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot><tr><td data-i18n="gio.pack.total">Total</td><td>{{ g.total.ordered }}</td><td>{{ g.total.cut }}</td>
+      <td>{{ g.total.sewn }}</td><td>{{ g.total.finished }}</td><td>{{ g.total.planned }}</td>
+      <td>{{ g.total.packed }}</td><td>{{ g.total.shipped }}</td><td>{{ g.total.to_pack }}</td></tr></tfoot>
+  </table></div>
+  {% endfor %}
+  <div class="panel-pad muted" style="font-size:var(--fs-sm)" data-i18n="gio.pack.order.sources">Cut = bundles cut (MES). Sewn = good pieces scanned at the last operation, or pieces that left sewing. Finished = pieces moved into packing. Packed and shipped = cartons here.</div>
+  {% else %}
+  <div class="gio-empty">
+    <b data-i18n="gio.pack.order.no_grid">No size grid yet</b>
+    <span data-i18n="gio.pack.order.no_grid_d">Paste the order's sizes and quantities from Excel below — one colour at a time.</span>
+  </div>
+  {% endif %}
+</section>
+
+{% if can('gio_pack') %}
+<section class="panel mt-4" id="grid">
+  <div class="panel-head"><h3 data-i18n="gio.pack.grid.title">Size grid (paste from Excel)</h3></div>
+  <div class="panel-pad pk-grid">
+    <form method="post" action="{{ url_for('gio.pack_grid_save', order_id=o.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="field">
+        <label for="pkColor" data-i18n="gio.pack.color">Colour</label>
+        <input id="pkColor" name="color" value="{{ color }}" maxlength="40" list="pkColors" required style="min-height:44px;max-width:260px">
+        <datalist id="pkColors">{% for g in bd.groups %}<option value="{{ g.color }}">{% endfor %}</datalist>
+      </div>
+      {% if bd.groups|length > 1 %}
+      <div class="flex gap wrap" style="margin:8px 0">
+        {% for g in bd.groups %}<a class="gio-chip {{ 'info' if g.color|upper == color|upper else '' }}" href="{{ url_for('gio.pack_order', order_id=o.id, color=g.color) }}#grid">{{ g.color }}</a>{% endfor %}
+      </div>
+      {% endif %}
+      <div class="field">
+        <label for="pkGrid" data-i18n="gio.pack.grid.label">One size per line: size, tab, quantity (optional third column: SKU or EAN on the piece tag)</label>
+        <textarea id="pkGrid" name="grid" spellcheck="false" placeholder="30&#9;300&#10;32&#9;400&#10;34&#9;300">{{ grid }}</textarea>
+      </div>
+      <p class="muted" style="font-size:var(--fs-sm)" data-i18n="gio.pack.grid.help">Copy the two columns from Excel and paste. Saving replaces this colour's grid; a size you leave out goes to zero. A size cannot go below what is already planned into cartons.</p>
+      <button class="btn btn-primary" type="submit" data-i18n="gio.save">Save</button>
+    </form>
+  </div>
+</section>
+{% endif %}
+
+<section class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="gio.pack.cartons">Cartons</h3></div>
+  {% set live = cartons|rejectattr('status', 'equalto', 'void')|list %}
+  {% if live %}
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr><th data-i18n="gio.pack.no">No.</th><th data-i18n="gio.pack.barcode">Barcode</th>
+      <th data-i18n="gio.pack.color">Colour</th><th data-i18n="gio.pack.contents">Contents</th>
+      <th class="gio-num" data-i18n="gio.pack.stage.packed">Packed</th><th data-i18n="gio.status">Status</th>
+      <th class="gio-num" data-i18n="gio.pack.gross">Gross kg</th><th></th></tr></thead>
+    <tbody>
+    {% for c in live[:300] %}
+    <tr>
+      <td class="gio-num">{{ c.carton_no }}</td>
+      <td style="font-variant-numeric:tabular-nums">{{ c.barcode }}</td>
+      <td>{{ c.color or '' }}</td>
+      <td>{{ c.ratio }}{% if c.short_reason %} <span class="gio-chip warn" title="{{ c.short_reason }}" data-i18n="gio.pack.short">Short</span>{% endif %}</td>
+      <td class="gio-num">{{ c.pcs_packed }} / {{ c.pcs_planned }}</td>
+      <td><span class="gio-chip {{ 'ok' if c.status in ('closed','shipped') else ('info' if c.status == 'packing' else '') }}" data-i18n="gio.pack.st.{{ c.status }}">{{ c.status }}</span></td>
+      <td class="gio-num">{{ c.gross_kg if c.gross_kg is not none else '—' }}</td>
+      <td style="white-space:nowrap">
+        {% if can('gio_pack') and c.status in ('planned','packing') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('gio.pack_station', carton=c.id) }}" data-i18n="gio.pack.pack_it">Pack</a>{% endif %}
+        {% if can('gio_pack') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('gio.pack_labels', order_id=o.id, carton=c.id) }}" data-i18n="gio.pack.label">Label</a>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if live|length > 300 %}<div class="panel-pad muted"><span data-i18n="gio.pack.first_300">Showing the first 300 cartons.</span></div>{% endif %}
+  {% else %}
+  <div class="gio-empty">
+    <b data-i18n="gio.pack.no_cartons">No cartons planned</b>
+    <span data-i18n="gio.pack.no_cartons_d">Save the size grid, then use Plan cartons to create them.</span>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

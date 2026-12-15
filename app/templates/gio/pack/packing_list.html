@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}{{ o.order_no }} · Packing list{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-pack.css') }}">
+{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.pack_lists') %}
+{% set t = pl.total %}
+<div class="gio-head pk-noprint">
+  <div>
+    <div class="eyebrow">{{ o.order_no }}</div>
+    <h1 data-i18n="gio.pack.pl.title">Packing list</h1>
+    <div class="sub" data-i18n="gio.pack.pl.sub">Built from the closed cartons. Open cartons are not on it until they are closed.</div>
+  </div>
+  <div class="gio-actions">
+    <button class="btn btn-ghost btn-sm" type="button" onclick="window.print()" {{ 'disabled' if not pl.groups }} data-i18n="gio.pack.print">Print</button>
+    {% if pl.groups %}<a class="btn btn-ghost btn-sm" data-file-download href="{{ url_for('gio.pack_list_xlsx', order_id=o.id) }}" data-i18n="gio.pack.pl.excel">Excel</a>{% endif %}
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.pack_order', order_id=o.id) }}" data-i18n="gio.pack.order.open">Order grid</a>
+  </div>
+</div>
+
+<div class="gio-kpis pk-noprint">
+  <div class="gio-kpi"><div class="v">{{ t.cartons }}</div><div class="l" data-i18n="gio.pack.cartons">Cartons</div></div>
+  <div class="gio-kpi"><div class="v">{{ '{:,}'.format(t.pcs) }}</div><div class="l" data-i18n="gio.pcs">pcs</div></div>
+  <div class="gio-kpi {{ 'warn' if pl.open else '' }}"><div class="v">{{ pl.open }}</div><div class="l" data-i18n="gio.pack.pl.open">Cartons not closed yet</div></div>
+  <div class="gio-kpi {{ '' if pl.unsent else 'ok' }}"><div class="v">{{ pl.unsent }}</div><div class="l" data-i18n="gio.pack.pl.unsent">Closed, not sent to shipping</div></div>
+</div>
+
+{% if can('gio_pack') and pl.unsent %}
+<section class="panel pk-noprint">
+  <div class="panel-head"><h3 data-i18n="gio.pack.pl.send">Send to shipping</h3></div>
+  <div class="panel-pad">
+    <form method="post" action="{{ url_for('gio.pack_ship', order_id=o.id) }}" class="flex gap wrap center">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label for="pkShp" class="muted" data-i18n="gio.pack.pl.shipment">Shipment</label>
+      <select id="pkShp" name="shipment_id" style="min-height:48px">
+        <option value="new" data-i18n="gio.pack.pl.new_shipment">New shipment</option>
+        {% for s in shipments %}<option value="{{ s.id }}">{{ s.shipment_no or s.id }} · {{ s.status }}{% if s.etd %} · ETD {{ s.etd }}{% endif %}</option>{% endfor %}
+      </select>
+      <button class="btn btn-primary gio-big" type="submit"><span data-i18n="gio.pack.pl.send_n">Send closed cartons</span> ({{ pl.unsent }})</button>
+    </form>
+    <p class="muted" style="font-size:var(--fs-sm)" data-i18n="gio.pack.pl.send_d">Adds each range of identical cartons to the shipment's packing list and books the pieces into finished goods. A carton is never sent twice.</p>
+  </div>
+</section>
+{% endif %}
+
+<section class="panel mt-4 pk-print pk-doc">
+  <div class="panel-pad">
+    <div class="flex gap wrap" style="justify-content:space-between;border-bottom:2px solid var(--ink);padding-bottom:10px;margin-bottom:12px">
+      <div><b style="font-size:var(--fs-lg)"><span data-i18n="gio.pack.pl.title">Packing list</span> · {{ o.order_no }}</b>
+        <div class="muted">{% if o.po_no %}<span data-i18n="gio.pack.po">PO</span> {{ o.po_no }} · {% endif %}{{ o.style_ref or '' }} {{ o.style_name or '' }}</div></div>
+      <div style="text-align:end"><b>{{ t.cartons }} <span data-i18n="gio.pack.cartons">Cartons</span></b>
+        <div class="muted">{{ '{:,}'.format(t.pcs) }} <span data-i18n="gio.pcs">pcs</span>{% if o.ship_date %} · {{ o.ship_date }}{% endif %}</div></div>
+    </div>
+    {% if pl.groups %}
+    <div class="tbl-scroll"><table class="tbl pk-stage">
+      <thead><tr>
+        <th data-i18n="gio.pack.pl.range">Carton no.</th><th data-i18n="gio.pack.color">Colour</th>
+        {% for s in pl.sizes %}<th>{{ s }}</th>{% endfor %}
+        <th data-i18n="gio.pack.pl.per">Pcs / carton</th><th data-i18n="gio.pack.cartons">Cartons</th>
+        <th data-i18n="gio.pack.pl.pcs">Total pcs</th><th data-i18n="gio.pack.net">Net kg</th>
+        <th data-i18n="gio.pack.gross">Gross kg</th><th>CBM</th></tr></thead>
+      <tbody>
+      {% for g in pl.groups %}
+      <tr>
+        <td>{{ g.range }}{% if g.shipment_id %} <span class="gio-chip ok pk-noprint" data-i18n="gio.pack.pl.sent">sent</span>{% endif %}{% if g.short %} <span class="gio-chip warn pk-noprint" data-i18n="gio.pack.short">Short</span>{% endif %}</td>
+        <td>{{ g.color }}</td>
+        {% for s in pl.sizes %}<td>{{ g.per.get(s, '') }}</td>{% endfor %}
+        <td>{{ g.pcs_per }}</td><td>{{ g.cartons }}</td><td>{{ '{:,}'.format(g.pcs) }}</td>
+        <td>{{ '%.2f'|format(g.net) }}</td><td>{{ '%.2f'|format(g.gross) }}</td><td>{{ '%.3f'|format(g.cbm) }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+      <tfoot><tr><td data-i18n="gio.pack.total">Total</td><td></td>
+        {% for s in pl.sizes %}<td>{{ '{:,}'.format(t.by_size[s]) }}</td>{% endfor %}
+        <td></td><td>{{ t.cartons }}</td><td>{{ '{:,}'.format(t.pcs) }}</td>
+        <td>{{ '%.2f'|format(t.net) }}</td><td>{{ '%.2f'|format(t.gross) }}</td><td>{{ '%.3f'|format(t.cbm) }}</td></tr></tfoot>
+    </table></div>
+    <p class="muted" style="font-size:var(--fs-sm)" data-i18n="gio.pack.pl.size_note">Size columns show pieces per carton; the total row shows all pieces of that size.</p>
+    {% else %}
+    <div class="gio-empty">
+      <b data-i18n="gio.pack.lists.none">No closed cartons yet</b>
+      <span data-i18n="gio.pack.lists.none_d">A packing list builds itself as cartons are closed at the packing station.</span>
+      {% if can('gio_pack') %}<div class="mt-4 pk-noprint"><a class="btn btn-primary" href="{{ url_for('gio.pack_station') }}" data-i18n="gio.pack.tile.station">Packing station</a></div>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

@@ -194,6 +194,7 @@
   {% endif %}
 
   {% include "approvals/_imports_mywork.html" %}
+  {% include "approvals/_mb_mywork.html" %}
 
   {# ── Approvals waiting for my signature (bulk sign) + PO revisions to sign ── #}
   {% include "approvals/_porev_my_work.html" %}
@@ -230,6 +231,25 @@
         <span><span data-i18n="pp.mywork_line">Pre-order suggestions to review</span>: <b>{{ preorders_n }}</b></span>
         <span class="tag" data-i18n="pp.review">Review</span>
       </a>
+    </div>
+  </div>
+  {% endif %}
+
+  {# ── Garments IO: floor actions waiting on me (CAPAs, cartons, re-plans ...) ── #}
+  {% if gio_items %}
+  <div class="panel">
+    <div class="panel-head">
+      <h3 data-i18n="nav.gio">Garments IO</h3>
+      <span class="badge-count">{{ gio_items|length }}</span>
+    </div>
+    <div class="panel-pad">
+      {% for g in gio_items %}
+      <a class="row-line" href="{{ g.url }}"
+         style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
+        <span><b {% if g.title_i18n %}data-i18n="{{ g.title_i18n }}"{% endif %}>{{ g.title }}</b>{% if g.sub %} · {{ g.sub }}{% endif %}</span>
+        <span class="tag" style="font-variant-numeric:tabular-nums;{{ 'background:#be123c18;color:#be123c' if g.severity=='critical' else ('background:#b4530918;color:#b45309' if g.severity=='warning' else '') }}">{{ g.badge or '' }}</span>
+      </a>
+      {% endfor %}
     </div>
   </div>
   {% endif %}
@@ -511,10 +531,13 @@
          style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit">
         <span><b>{{ pr.pr_no }}</b> · {{ (pr.title or '')|ut }}
           {% set w = my_wait.get(pr.id) %}
-          {% if w and w.kind == 'sign' and w.who %}<span class="muted" style="display:block;font-size:12px"><span data-i18n="mywork.waiting_for">Waiting for</span>: {{ w.who|join(', ') }}</span>{% endif %}
+          {% if w and w.kind in ('sign', 'revision') and w.who %}<span class="muted" style="display:block;font-size:12px"><span data-i18n="mywork.waiting_for">Waiting for</span>: {{ w.who|join(', ') }}</span>{% endif %}
           {% if my_track.get(pr.id) %}<span class="muted" style="display:block;font-size:12px">{% with t = my_track[pr.id] %}{% include "approvals/_track_line.html" %}{% endwith %}</span>{% endif %}</span>
         {% if w and w.kind == 'requester' %}<span class="badge b-rejected" data-i18n="mywork.needs_you">Needs your action</span>
         {% elif w and w.kind == 'hold' %}<span class="badge b-pending" data-i18n="proc.waiting_hold">On hold</span>
+        {% elif w and w.kind == 'budget' %}<span class="badge b-budget_review" data-i18n="mb.wait_budget">Finance — budget exception</span>
+        {% elif w and w.kind == 'deferred' %}<span class="badge b-deferred"><span data-i18n="mb.deferred_to">Deferred to</span> <bdi>{{ mb_month(w.month) }}</bdi></span>
+        {% elif w and w.kind == 'revision' %}<span class="badge b-pending" data-i18n="proc.porev.wait_tag">PO price change</span>
         {% else %}<span class="badge b-{{ pr.status }}"{% if proc_i18n_has('proc.status.' ~ pr.status) %} data-i18n="proc.status.{{ pr.status }}"{% endif %}>{{ pr.status|replace('_',' ')|title }}</span>{% endif %}
       </a>
       {% endfor %}
@@ -606,8 +629,8 @@
 </div>
 
 {% if not (my_labour or wh_issues or wh_counts or sign_queue or rev_queue or maint_approvals or preorders_n or prob_pending or hrm_tasks or hra_items or hrm_pay_items or hrm_d_items or hrm_e_items or hrm_f_items or hrm_g_items or hrm_eng_items or hrm_i_items or (hrm_time and (hrm_time.excs or hrm_time.queue_n)) or alerts or my_prs or my_tickets or my_pm or maint_close
-           or late_milestones or cmp_caps or cmp_expiring
-           or recv_queue or store_issue or po_queue or stuck_postings or pay_queue or agr_queue) %}
+           or late_milestones or cmp_caps or cmp_expiring or gio_items
+           or recv_queue or store_issue or po_queue or stuck_postings or pay_queue or agr_queue or mb_queue) %}
 <div class="panel"><div class="panel-pad muted" data-i18n="mywork.empty">
   Nothing to show yet — new approvals, tickets and alerts assigned to you will appear here.
 </div></div>

@@ -11,6 +11,8 @@ from datetime import date as _date, datetime as _dt, timezone as _tz
 PR_STATUSES = [
     "draft",       # being filled by the requester
     "pending",     # in the approval ladder, waiting on the current stage
+    "budget_review",  # over the department's monthly budget: waits for the CFO stage
+    "deferred",    # the CFO stage moved it to next month; it comes back on the 1st
     "approved",    # every required stage approved
     "rejected",    # a stage rejected it (bounces back to the requester)
     "po_issued",   # ON ORDER — the PO is placed with the supplier
@@ -29,6 +31,8 @@ STATUS_LABELS = {
     "po_issued": "On order",
     "in_transit": "On the way",
     "partially_received": "Partially received",
+    "budget_review": "Budget review",
+    "deferred": "Deferred",
 }
 
 
@@ -1566,6 +1570,12 @@ WORKFLOW_SETTINGS = {
     # DOAM 3.4 forbids approving your own request. Default OFF; a plant short of
     # staff may switch it on TEMPORARILY so a lone signer is not blocked.
     "allow_self_approval": {"kind": "bool", "default": False},
+    # Monthly department budgets (owner 2026-12-14). Both OFF until Finance has
+    # loaded the numbers. control: a priced request over its department's month
+    # waits for the CFO stage; report: the automatic monthly report email.
+    "budget_monthly_control": {"kind": "bool", "default": False},
+    "budget_monthly_report": {"kind": "bool", "default": False},
+
     # --- approval aging (app/approvals/aging.py) -----------------------------
     # DAYS, not hours. SLA_HOURS_PER_STAGE above is the escalation engine's unit
     # and stays that way; a buyer chasing a signature counts in days, and the
@@ -1881,6 +1891,10 @@ DOC_SECTIONS = {
 STATUS_MEANING = {
     "draft": "Being filled in by the requester — not yet in the approval ladder.",
     "pending": "In the ladder, waiting on the signature of the current stage.",
+    "budget_review": "Over the department's monthly budget: Finance (the CFO stage) approves "
+                     "an exception or defers it to next month before the ladder continues.",
+    "deferred": "Moved to next month by Finance because the monthly budget is used up. "
+                "It comes back into the ladder automatically on the 1st of that month.",
     "approved": "Every required stage has signed; a PO number has been drafted.",
     "rejected": "A stage rejected it with a reason; it bounces back to the requester, "
                 "who can correct and resubmit (which rebuilds the ladder from scratch).",

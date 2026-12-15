@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Garments IO · {{ t.line.name }} · Targets{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/gio-balance.css') }}">{% endblock %}
+{% block content %}
+{% include "gio/balance/_line_nav.html" %}
+<div class="gb-meta">
+  <span><span data-i18n="gio.balance.running_order">Running order</span>: <b>{% if t.order %}{{ t.order.order_no }} · {{ t.order.style_ref or '' }}{% else %}—{% endif %}</b></span>
+  {% if t.last %}<span><span data-i18n="gio.balance.last_pushed">Last pushed</span>: {{ t.last.created_by }} · {{ t.last.ts|lt(16) }}</span>{% endif %}
+</div>
+{% if not t.order_id %}
+{% include "gio/balance/_no_order.html" %}
+{% else %}
+<div class="gio-kpis">
+  <div class="gio-kpi"><div class="v">{{ t.tph or '—' }}</div><div class="l" data-i18n="gio.balance.tph">Realistic target / hour</div></div>
+  <div class="gio-kpi"><div class="v">{{ t.present }}{% if t.present_src == 'roster' %}<span class="muted" style="font-size:var(--fs-md)"> / {{ t.headcount }}</span>{% endif %}</div>
+    <div class="l"><span data-i18n="gio.balance.present">Present</span>{% if t.present_src == 'line' %} <span data-i18n="gio.balance.from_line">(line headcount)</span>{% endif %}</div></div>
+  <div class="gio-kpi"><div class="v">{{ t.eff|round(1) }}%</div>
+    <div class="l">{% if t.eff_src == 'history' %}<span data-i18n="gio.balance.eff_hist">Efficiency, last 5 days</span>{% else %}<span data-i18n="gio.balance.eff_set">Planned efficiency (no history)</span>{% endif %}</div></div>
+  <div class="gio-kpi"><div class="v">{{ t.smv|round(2) if t.smv else '—' }}</div><div class="l" data-i18n="gio.balance.order_smv">Garment SMV (min)</div></div>
+</div>
+<p class="muted" style="font-size:12px"><span data-i18n="gio.balance.tph_rule">Target per hour = present operators × 60 × efficiency ÷ garment SMV.</span>
+  {% if t.present %}{{ t.present }} × 60 × {{ t.eff|round(1) }}% ÷ {{ t.smv|round(2) }} = <b>{{ t.tph }}</b>{% endif %}</p>
+
+<section class="panel">
+  <div class="panel-head"><h3 data-i18n="gio.balance.by_hour">Hour by hour</h3></div>
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr><th data-i18n="gio.balance.hour">Hour</th><th class="gio-num" data-i18n="gio.balance.mes_target">MES target</th>
+      <th class="gio-num" data-i18n="gio.balance.tph_s">Realistic</th><th class="gio-num" data-i18n="gio.balance.actual_out">Actual</th>
+      <th data-i18n="gio.status">Status</th></tr></thead>
+    <tbody>
+    {% for h in t.hours %}
+    <tr>
+      <td>{{ h.slot }}</td>
+      <td class="gio-num">{{ h.mes_target if h.mes_target is not none else '—' }}</td>
+      <td class="gio-num">{{ h.realistic or '—' }}</td>
+      <td class="gio-num">{{ h.actual if h.actual is not none else '—' }}</td>
+      <td>{% if h.has_output %}<span class="gio-chip {{ 'ok' if h.gap >= 0 else 'warn' }}">{{ '+' if h.gap >= 0 }}{{ h.gap }}</span>
+        {% elif h.pushable %}<span class="gio-chip info" data-i18n="gio.balance.will_push">Will be set</span>
+        {% elif not h.remaining %}<span class="muted" data-i18n="gio.balance.passed">Passed, no output</span>
+        {% else %}<span class="muted">—</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <div class="panel-pad">
+    {% if can('gio_plan') %}
+    <form method="post" action="{{ url_for('gio.balance_targets_push', line_id=t.line.id) }}" data-once>
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-primary gio-big" {{ 'disabled' if not t.pushable }}><span data-i18n="gio.balance.push">Push to MES targets</span> ({{ t.pushable }})</button>
+      <div class="muted" style="font-size:12px;margin-top:6px" data-i18n="gio.balance.push_note">Replaces the MES target with the realistic one on the hours still ahead that already have a target and no output yet. It never adds hours to the board and never changes hours with output.</div>
+    </form>
+    {% else %}
+    <div class="muted" data-i18n="gio.balance.push_perm">A planner or the production manager can push these targets to the MES board.</div>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}

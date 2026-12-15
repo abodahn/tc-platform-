@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Garments IO · Live bottlenecks{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/gio-balance.css') }}">{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow"><span data-i18n="gio.live">Live</span> · <span id="gbStamp">{{ d.as_of|lt(16) }}</span></div>
+    <h1 data-i18n="gio.balance.tile.live">Live bottlenecks</h1>
+    <div class="sub" data-i18n="gio.balance.live_sub">Good pieces done per operation today and the pile waiting in front of each one. Refreshes every minute.</div>
+  </div>
+</div>
+<p class="muted" style="font-size:12px"><span data-i18n="gio.balance.live_rule">Red: WIP in front of an operation at or over the limit of</span> {{ d.lines[0].threshold if d.lines else '' }} <span data-i18n="gio.pcs">pcs</span>.</p>
+<div id="gbLive" aria-live="polite">
+{% for l in d.lines %}
+<section class="panel gb-line" data-line="{{ l.line_id }}">
+  <div class="panel-head"><h3>{{ l.name }}</h3>
+    <span>
+      {% if l.order_no %}<span class="muted">{{ l.order_no }} · {{ l.style or '' }}</span>{% endif %}
+      {% if l.alert %}<span class="gio-chip crit"><span data-i18n="gio.balance.bottleneck">Bottleneck</span>: {{ l.bottleneck.name }} · {{ l.bottleneck.wip }}</span>
+      {% elif l.bottleneck %}<span class="gio-chip warn"><span data-i18n="gio.balance.slowest">Slowest</span>: {{ l.bottleneck.name }}</span>{% endif %}
+    </span>
+  </div>
+  <div class="panel-pad">
+    {% if not l.flow %}
+    <div class="muted" data-i18n="gio.balance.live_no_bulletin">No bulletin for the running order.</div>
+    {% elif not l.scans and not l.alert %}
+    <div class="muted" data-i18n="gio.balance.live_no_scans">No operation scans yet today.</div>
+    {% else %}
+    <div class="gb-flow" role="list">
+      {% for f in l.flow %}
+      {% if not loop.first %}<div class="gb-wip {{ 'crit' if f.wip >= l.threshold else ('warn' if f.wip >= l.threshold / 2 else '') }}" aria-hidden="true"><b>{{ f.wip }}</b></div>{% endif %}
+      <div class="gb-op {{ ('crit' if l.alert else 'slow') if f.is_bottleneck else '' }}" role="listitem">
+        <span class="nm">{{ f.seq }}. {{ f.name }}</span><span class="v">{{ f.done }}</span>
+        <span class="r">{{ f.rate_hr }} <span data-i18n="gio.balance.per_hr">/ hr</span>{% if not loop.first %} · WIP {{ f.wip }}{% endif %}</span>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+</section>
+{% else %}
+<div class="panel"><div class="gio-empty"><b data-i18n="gio.balance.no_lines">No active lines</b>
+  <span data-i18n="gio.balance.no_lines_hint">Add production lines and switch them on in Garments IO setup.</span></div></div>
+{% endfor %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/gio-scan.js') }}"></script>
+<script src="{{ url_for('static', filename='js/gio-balance.js') }}"></script>
+<script>GioBalance.live(document.getElementById("gbLive"), "{{ url_for('gio.balance_live_json') }}", document.getElementById("gbStamp"));</script>
+{% endblock %}

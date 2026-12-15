@@ -372,6 +372,9 @@ def _lv_board(pr, w):
         return key, label, "proc.analytics.stg." + key
     if st == "pending":
         return "pending", "Pending approval", "proc.status.pending"
+    if st in ("budget_review", "deferred"):
+        return st, C.status_label(st), "proc.status." + st
+
     if st in ("draft", "rejected"):
         return "requester", "With requester", "lv.b.requester"
     if st == "cancelled":
@@ -417,7 +420,13 @@ def listing():
                if mine and (_u() or {}).get("role") == "super_admin" else {})
     except Exception:
         trk = {}
+    try:
+        from app.approvals import remind as _remind
+        remind = _remind.list_state(prs, steps, waiting, user)
+    except Exception:
+        remind = {}
     return render_template("approvals/list.html", active="proc_list",
+                           remind=remind,
                            f=f, keep=keep, depts=svc.list_departments(),
                            value_sort=svc.money_view(user) == "full",
                            filtered=any(f[k] for k in ("q", "dept", "priority", "date_from", "date_to",
@@ -1711,7 +1720,18 @@ def detail(pr_id):
     _wh_review = bool(actionable and actionable.get("stage") in C.WAREHOUSE_STAGES)
     if _wh_review:                     # consumption hint, one query for all lines
         svc.attach_consumption(pr, bundle["items"])
+    try:      # Reminder button (2+ days at one signature) — never costs the page
+        from app.approvals import remind as _remind
+        remind = _remind.page_state(pr, bundle["steps"], user)
+    except Exception:
+        remind = None
+    try:      # a pending PO revision: whose confirmation it waits for (header badge)
+        rev_wait = svc.waiting_on([dict(pr)]).get(pr["id"])
+        rev_wait = rev_wait if (rev_wait or {}).get("kind") == "revision" else None
+    except Exception:
+        rev_wait = None
     return render_template("approvals/detail.html", active="proc_list", sign_now=sign_now,
+                           remind=remind, rev_wait=rev_wait,
                            trk=trk, atr=atr, reasons=reasons,
                            req_users=(svc.active_users_brief() if (user or {}).get("role") == "super_admin" else []),
                            stock_issues=svc.stock_posting_issues(pr_id),
@@ -1752,6 +1772,8 @@ def detail(pr_id):
                            quote_matrix=svc.quote_matrix(bundle["items"], bundle.get("quotes", [])),
                            budget=svc.budget_status(pr.get("department")) if money == "full" and C.BUDGET_CONTROL else None,
                            budget_on=C.BUDGET_CONTROL,
+                           # monthly budget (owner 2026-12-14): the strip, and the CFO stage's panel
+                           mb=_mb_view(pr, money, user),
                            can_purchasing=can_purchasing, can_receive=can_receive, is_priced=is_priced,
                            rcv_codes=rcv_codes,
                            # Offering a form the viewer cannot submit is worse
@@ -2493,20 +2515,7 @@ def quote_file(quote_id):
 # --------------------------------------------------------------------------
 # Budgets
 # --------------------------------------------------------------------------
-@bp.route("/budgets", methods=["GET"])
-@login_required
-@permission_required("proc_view")
-def budgets():
-    money_full = svc.money_view(_u()) == "full"
-    rows = svc.list_budgets()
-    if money_full:
-        for b in rows:
-            st = svc.budget_status(b["department"], b["period"])
-            b["spent"] = st["spent"] if st else 0
-            b["remaining"] = st["remaining"] if st else None
-            b["pct"] = st["pct"] if st else 0
-    return render_template("approvals/budgets.html", active="proc_budgets",
-                           budgets=rows, money_full=money_full, can_manage=user_can("proc_admin"))
+# GET /budgets (the monthly grid) lives in app/routes/approvals_mbudget.py.
 
 
 @bp.route("/budgets", methods=["POST"])
@@ -2769,6 +2778,9 @@ def approve(pr_id):
         flash(refusal_text(msg), "error")
     else:
         flash({"advanced": "Approved — routed to the next approver.",
+               "budget_review": "Approved. This request is over the department's monthly "
+                                "budget, so it now waits for Finance (CFO) to approve an "
+                                "exception or defer it to next month.",
                "partial": "Approved & signed. Waiting on the co-approver at this stage.",
                "approved": "Final approval complete. Purchase Order drafted."}.get(msg, "Approved."),
               "success")
@@ -2831,6 +2843,8 @@ def price(pr_id):
     flash("Pricing saved — the request now carries its commercial value and any "
           "value-based approvals have joined the ladder." if ok
           else {"locked": "This request can no longer be priced.",
+                "budget_locked": "This request is waiting for Finance's monthly budget "
+                                 "decision, so its price cannot change now.",
                 "line_locked": _LINE_LOCKED,
                 "fx_required": "Foreign-currency request: enter the EGP exchange rate "
                                "before pricing, so the value approvals route on the true "
@@ -2915,6 +2929,8 @@ def set_fx(pr_id):
           if ok else
           {"bad_rate": "Enter a valid FX rate greater than zero.",
            "locked": "The FX rate is locked once the request is approved.",
+           "budget_locked": "This request is waiting for Finance's monthly budget "
+                            "decision, so its price cannot change now.",
            }.get(res, f"Could not set the FX rate ({res})."),
           "success" if ok else "error")
     return redirect(url_for("approvals.detail", pr_id=pr_id))
@@ -3441,6 +3457,25 @@ def send_back(pr_id):
                                "Tick only those lines to send it further back.",
                 }.get(msg, "Could not send it back (%s)." % msg),
           "success" if ok else "error")
+    return redirect(url_for("approvals.detail", pr_id=pr_id))
+
+
+@bp.route("/pr/<int:pr_id>/remind", methods=["POST"])
+@login_required
+def remind_signer(pr_id):
+    """Reminder button: buzz whose turn it is on a request stuck 2+ days."""
+    from app.approvals import remind as _remind
+    ok, code = _remind.send(pr_id, _u(), ip=_ip())
+    flash("Reminder sent — they got a notification with a sound." if ok
+          else {"too_soon": "A reminder was already sent in the last 4 hours.",
+                "not_due": "A reminder can be sent once a request has waited 2 days at one signature.",
+                "forbidden": "You cannot open this request.",
+                "nobody": "There is nobody to remind at this signature.",
+                }.get(code, "Could not send the reminder."),
+          "success" if ok else "error")
+    nxt = request.form.get("next") or ""
+    if nxt.startswith("/procurement") and "\\" not in nxt:
+        return redirect(nxt)
     return redirect(url_for("approvals.detail", pr_id=pr_id))
 
 
@@ -4039,6 +4074,8 @@ from app.routes import approvals_porev as _porev  # noqa: E402,F401  PO lane rou
 from app.routes import approvals_analytics  # noqa: E402,F401  (analytics routes on bp)
 from app.routes import approvals_itemctl  # noqa: E402,F401  Item control rung (settings + access)
 from app.routes import approvals_itemlife  # noqa: E402,F401  item life cycle + form hints
+from app.routes.approvals_mbudget import _mb_view  # noqa: E402  monthly budgets (lane A)
+from app.routes import approvals_monthly  # noqa: E402,F401  monthly report + department managers
 
 
 # Requesters see only their own requests. One guard for every procurement URL

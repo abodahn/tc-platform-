@@ -7,7 +7,18 @@
       <li class="cm-item{% if cu and c.author == cu.username %} is-mine{% endif %}">
         <div class="cm-meta"><b>{{ c.author }}</b>{% if c.author == pr.requester %} · <span data-i18n="proc.vendors.cm_requester">requester</span>{% endif %}
           · <bdi dir="ltr">{{ c.created_at|lt(16) }}</bdi></div>
-        <div class="cm-body">{{ c.body|ut }}</div>
+        {% if c.body %}<div class="cm-body">{{ c.body|ut }}</div>{% endif %}
+        {% if c.files %}<div class="cm-files">
+          {% for f in c.files %}{% set kb = ((f.size or 0) / 1024)|round(0, 'ceil')|int %}
+          {% if f.can_open %}
+          <a class="cm-file" href="{{ url_for('approvals.comment_file', file_id=f.id, view=1) }}" data-file-view>
+            <svg class="ico" aria-hidden="true"><use href="#i-clip"></use></svg><bdi>{{ f.filename }}</bdi>
+            <span class="cm-fsize"><bdi dir="ltr">{{ '%.1f MB'|format(kb / 1024) if kb >= 1024 else kb ~ ' KB' }}</bdi></span></a>
+          {% else %}
+          {#- no file name either: a quotation's name often carries the amount -#}
+          <span class="cm-file is-locked">&#128274; <span data-i18n="proc.cm.locked">Locked file — it may show prices</span></span>
+          {% endif %}{% endfor %}
+        </div>{% endif %}
       </li>
 {% endmacro %}
 {% set cm_top = cm_where == 'top' %}
@@ -35,18 +46,66 @@
     <div class="muted" style="font-size:12.5px" data-i18n="proc.vendors.cm_none">No comments yet. Ask or answer a question about this request here.</div>
     {% endif %}
     {% if cm.can_post %}
-    <form method="post" action="{{ url_for('approvals.add_comment', pr_id=pr.id) }}" class="cm-form">
+    <form method="post" action="{{ url_for('approvals.add_comment', pr_id=pr.id) }}" class="cm-form" enctype="multipart/form-data">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       {% set reply = cm_top and cm.is_requester %}
       <label for="cmBody" class="sr-only" data-i18n="proc.vendors.{{ 'cm_reply_l' if reply else 'cm_add_l' }}">{{ 'Reply to the approver' if reply else 'Add a comment' }}</label>
-      <textarea id="cmBody" name="body" required maxlength="{{ cm.max|default(1000) }}"
+      <textarea id="cmBody" name="body" maxlength="{{ cm.max|default(1000) }}"
                 placeholder="{{ 'Answer the question that put this on hold…' if reply else 'Write a comment…' }}"
                 data-i18n-ph="proc.vendors.{{ 'cm_reply_ph' if reply else 'cm_ph' }}"></textarea>
+      {#- Files (owner 2026-12-15): up to 3, PDF / photo / Excel, 3 MB each. A
+          comment may be a file alone; the server refuses an empty post. -#}
+      <div class="cm-attach-row">
+        <label class="btn btn-ghost btn-sm cm-attach">
+          <svg class="ico" aria-hidden="true"><use href="#i-clip"></use></svg><span data-i18n="proc.cm.attach">Attach files</span>
+          <input type="file" name="files" multiple class="sr-only" data-cm-files
+                 accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.csv,image/jpeg,image/png,image/webp"></label>
+        <span class="muted cm-limits" data-i18n="proc.cm.limits">Up to 3 files · PDF, photo or Excel · 3 MB each</span>
+        <ul class="cm-picked" data-cm-picked hidden></ul>
+      </div>
       <div class="cm-foot">
         <span class="muted" style="font-size:12px" data-i18n="proc.vendors.cm_note">Everyone on this request can read it; the people concerned are notified.</span>
         <button class="btn btn-primary btn-sm" type="submit" data-i18n="proc.vendors.{{ 'cm_reply' if reply else 'cm_post' }}">{{ 'Reply' if reply else 'Post comment' }}</button>
       </div>
     </form>
+    <script>
+    (function () {
+      var form = document.currentScript.previousElementSibling;
+      var inp = form.querySelector("[data-cm-files]"), list = form.querySelector("[data-cm-picked]");
+      var body = form.querySelector("textarea[name=body]");
+      var OK = /\.(pdf|png|jpe?g|webp|xlsx|csv)$/i, MAX = 3 * 1024 * 1024;
+      var t = function (k, d) { var v = window.tcT ? window.tcT(k) : k; return v === k ? d : v; };
+      inp.addEventListener("change", function () {
+        body.setCustomValidity("");   // a file alone is a valid post: drop the empty-post message
+        list.innerHTML = "";
+        var fs = Array.prototype.slice.call(inp.files || []);
+        fs.forEach(function (f) {
+          var li = document.createElement("li");
+          li.textContent = f.name + " (" + Math.max(1, Math.round(f.size / 1024)) + " KB)";
+          if (!OK.test(f.name)) { li.className = "is-bad"; li.textContent += " — " + t("proc.cm.bad_type", "not a PDF, photo or Excel file"); }
+          else if (!f.size) { li.className = "is-bad"; li.textContent += " — " + t("proc.cm.empty_file", "empty file"); }
+          else if (f.size > MAX) { li.className = "is-bad"; li.textContent += " — " + t("proc.cm.too_big", "over 3 MB"); }
+          list.appendChild(li);
+        });
+        if (fs.length > 3) {
+          var li = document.createElement("li"); li.className = "is-bad";
+          li.textContent = t("proc.cm.too_many", "Choose 3 files at most."); list.appendChild(li);
+        }
+        list.hidden = !fs.length;
+      });
+      body.addEventListener("input", function () { body.setCustomValidity(""); });
+      form.addEventListener("submit", function (e) {
+        // stop here rather than lose the typed text to a server refusal + reload
+        if (list.querySelector(".is-bad")) { e.preventDefault(); list.scrollIntoView({ block: "nearest" }); return; }
+        // a file alone is a comment; nothing at all is not
+        if (!body.value.trim() && !(inp.files && inp.files.length)) {
+          e.preventDefault();
+          body.setCustomValidity(t("proc.cm.empty", "Write a comment or attach a file."));
+          body.reportValidity();
+        }
+      });
+    })();
+    </script>
     {% endif %}
   </div>
 </div>

@@ -63,6 +63,15 @@ self.addEventListener("push", (e) => {
     jobs.push(self.clients.matchAll({ type: "window", includeUncontrolled: true })
       .then((list) => list.forEach((c) => c.postMessage({ type: "tc-call", url: opts.data.url }))));
   }
+  if (d.kind === "buzz") {
+    // a Reminder from someone waiting on this person's signature: stays on screen and
+    // vibrates; an open page plays the reminder sound at once (app.js)
+    opts.requireInteraction = true;
+    opts.renotify = true;
+    opts.vibrate = [500, 200, 500, 200, 500];
+    jobs.push(self.clients.matchAll({ type: "window", includeUncontrolled: true })
+      .then((list) => list.forEach((c) => c.postMessage({ type: "tc-buzz", url: opts.data.url }))));
+  }
   if (d.kind === "chat") {
     // a message: one notification per chat (a burst collapses into the newest), and
     // an open page refreshes its unread badge at once

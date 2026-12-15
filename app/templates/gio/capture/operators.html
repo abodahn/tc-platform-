@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}Operators &amp; badges{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-capture.css') }}">{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+<div class="gio-head">
+  <div>
+    <h1 data-i18n="gio.capture.ops.title">Operators &amp; badges</h1>
+    <div class="sub" data-i18n="gio.capture.ops.sub">The people who scan on the floor: their badge, home line and station.</div>
+  </div>
+  <div class="gio-actions">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.capture_badges', line=f.line or '', q=f.q or '') }}">
+      <svg class="ico" aria-hidden="true"><use href="#i-qr"/></svg><span data-i18n="gio.capture.ops.print">Print badges</span></a>
+  </div>
+</div>
+
+<section class="panel">
+  <div class="panel-pad">
+    <form method="get" class="gc-form">
+      <label><span data-i18n="gio.line">Line</span>
+        <select name="line"><option value="" data-i18n="gio.all_lines">All lines</option>
+          {% for l in lines %}<option value="{{ l.id }}" {{ 'selected' if l.id == f.line }}>{{ l.name }}</option>{% endfor %}
+        </select></label>
+      <label><span data-i18n="gio.capture.ops.find">Badge, code or name</span>
+        <input type="search" name="q" value="{{ f.q }}" maxlength="60"></label>
+      <label class="flex gap center" style="flex-direction:row;min-height:44px">
+        <input type="checkbox" name="inactive" value="1" {{ 'checked' if f.inactive }}>
+        <span data-i18n="gio.capture.ops.show_off">Show switched-off operators</span></label>
+      <button class="btn btn-ghost" style="min-height:44px" data-i18n="gio.capture.apply">Apply</button>
+    </form>
+  </div>
+</section>
+
+<section class="panel mt-4">
+  <div class="panel-head"><h3><span data-i18n="gio.capture.ops.list">Operators</span> <span class="gio-chip">{{ rows|length }}</span></h3></div>
+  {% if rows %}
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr>
+      <th data-i18n="gio.capture.ops.badge">Badge</th><th data-i18n="gio.operator">Operator</th>
+      <th data-i18n="gio.line">Line</th><th data-i18n="gio.capture.ops.station">Station</th>
+      <th data-i18n="gio.status">Status</th>{% if manage %}<th data-i18n="gio.actions">Actions</th>{% endif %}
+    </tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr>
+      <td class="gc-code">{{ r.badge or '—' }}</td>
+      <td><b>{{ r.employee_name or '' }}</b><div class="muted" style="font-size:12px">{{ r.employee_code }}{% if r.department %} · {{ r.department }}{% endif %}{% if r.section %} · {{ r.section }}{% endif %}</div></td>
+      <td>{{ r.line_name or '—' }}</td>
+      <td>{{ r.station or '—' }}</td>
+      <td>{% if r.active %}<span class="gio-chip ok" data-i18n="gio.capture.ops.on">Active</span>{% else %}<span class="gio-chip" data-i18n="gio.capture.ops.off">Switched off</span>{% endif %}</td>
+      {% if manage %}
+      <td>
+        <div class="gc-inline">
+          <form method="post" action="{{ url_for('gio.capture_operators_post') }}" class="gc-inline">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="kind" value="save">
+            <input type="hidden" name="employee_id" value="{{ r.employee_id }}">
+            <input name="badge" value="{{ r.badge or '' }}" maxlength="40" style="width:120px" aria-label="Badge">
+            <select name="line_id" aria-label="Line"><option value="">—</option>
+              {% for l in lines %}<option value="{{ l.id }}" {{ 'selected' if l.id == r.line_id }}>{{ l.name }}</option>{% endfor %}</select>
+            <input name="station" value="{{ r.station or '' }}" maxlength="20" style="width:70px" aria-label="Station">
+            <button class="btn btn-ghost btn-sm" data-i18n="gio.save">Save</button>
+          </form>
+          <form method="post" action="{{ url_for('gio.capture_operators_post') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="employee_id" value="{{ r.employee_id }}">
+            {% if r.active %}<input type="hidden" name="kind" value="off"><button class="btn btn-ghost btn-sm" data-i18n="gio.capture.ops.turn_off">Switch off</button>
+            {% else %}<input type="hidden" name="kind" value="on"><button class="btn btn-ghost btn-sm" data-i18n="gio.capture.ops.turn_on">Switch on</button>{% endif %}
+          </form>
+        </div>
+      </td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="gio-empty"><b data-i18n="gio.capture.ops.none">No operators match</b>
+    <span data-i18n="gio.capture.ops.none_d">Add people below: search one employee, or add a whole department to a line.</span></div>
+  {% endif %}
+</section>
+
+{% if manage %}
+<div class="gio-grid-2 mt-4">
+  <section class="panel">
+    <div class="panel-head"><h3 data-i18n="gio.capture.ops.add">Add one employee</h3></div>
+    <div class="panel-pad">
+      <form method="get" class="gc-inline">
+        <input type="hidden" name="line" value="{{ f.line or '' }}">
+        <input type="search" name="eq" value="{{ f.eq }}" maxlength="60" style="flex:1 1 180px;min-height:44px"
+               aria-label="Employee code or name" placeholder="TC-1001">
+        <button class="btn btn-ghost" style="min-height:44px"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg><span data-i18n="gio.capture.ops.search">Search employees</span></button>
+      </form>
+      {% if f.eq %}
+        {% if found %}
+        <div class="tbl-scroll mt-4"><table class="tbl">
+          <tbody>
+          {% for e in found %}
+          <tr>
+            <td><b>{{ e.employee_name or '' }}</b><div class="muted" style="font-size:12px">{{ e.employee_code }}{% if e.department %} · {{ e.department }}{% endif %}{% if e.line_name %} · {{ e.line_name }}{% endif %}</div></td>
+            <td>
+              <form method="post" action="{{ url_for('gio.capture_operators_post') }}" class="gc-inline">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="kind" value="save">
+                <input type="hidden" name="employee_id" value="{{ e.id }}">
+                <input name="badge" value="{{ e.badge or '' }}" placeholder="OP-{{ e.employee_code }}" maxlength="40" style="width:120px" aria-label="Badge">
+                <select name="line_id" aria-label="Line"><option value="">—</option>
+                  {% for l in lines %}<option value="{{ l.id }}" {{ 'selected' if l.id == f.line }}>{{ l.name }}</option>{% endfor %}</select>
+                <input name="station" maxlength="20" style="width:70px" aria-label="Station" placeholder="S01">
+                <button class="btn btn-primary btn-sm" data-i18n="{{ 'gio.save' if e.badge else 'gio.capture.ops.add_btn' }}">{{ 'Save' if e.badge else 'Add' }}</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+        {% else %}
+        <p class="muted mt-4" data-i18n="gio.capture.ops.no_emp">No employee matches. Check the code, or add the person in HR first.</p>
+        {% endif %}
+      {% else %}
+      <p class="muted mt-4" data-i18n="gio.capture.ops.add_d">The badge defaults to OP- plus the employee code. Leave it empty to use that.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h3 data-i18n="gio.capture.ops.bulk">Add a whole department to a line</h3></div>
+    <div class="panel-pad">
+      {% if depts %}
+      <form method="post" action="{{ url_for('gio.capture_operators_post') }}" class="gc-form">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="kind" value="bulk">
+        <label><span data-i18n="gio.capture.ops.dept">Department / section</span>
+          <select name="dept" required>
+            {# whole department first (its real head-count), then each named section #}
+            {% for g in depts|groupby('department') %}<option value="{{ g.grouper }}||">{{ g.grouper }} ({{ g.list|sum(attribute='n') }})</option>
+            {% for d in g.list if d.section %}<option value="{{ d.department }}||{{ d.section }}">{{ d.department }} / {{ d.section }} ({{ d.n }})</option>{% endfor %}{% endfor %}
+          </select></label>
+        <label><span data-i18n="gio.line">Line</span>
+          <select name="line_id" required>
+            {% for l in lines %}<option value="{{ l.id }}" {{ 'selected' if l.id == f.line }}>{{ l.name }}</option>{% endfor %}
+          </select></label>
+        <button class="btn btn-primary" style="min-height:44px" data-i18n="gio.capture.ops.bulk_btn">Add all to line</button>
+      </form>
+      <p class="muted mt-4" data-i18n="gio.capture.ops.bulk_d">People already on another line move to this one. Badges are OP- plus the employee code.</p>
+      {% else %}
+      <p class="muted" data-i18n="gio.capture.ops.no_depts">No employees with a department yet. They come from HR.</p>
+      {% endif %}
+    </div>
+  </section>
+</div>
+
+{% if flags %}
+<section class="panel mt-4" id="pr-flags">
+  <div class="panel-head"><h3 data-i18n="gio.capture.ops.flags">Undone scans already in piece-rate</h3></div>
+  <div class="panel-pad">
+    <p class="muted" data-i18n="gio.capture.ops.flags_d">These scans were undone after they reached the piece-rate records. Ask HR to correct the listed piece-rate rows.</p>
+    <div class="tbl-scroll"><table class="tbl">
+      <thead><tr><th data-i18n="gio.date">Date</th><th data-i18n="gio.operator">Operator</th><th class="gio-num" data-i18n="gio.qty">Qty</th>
+        <th data-i18n="gio.capture.ops.pr_row">Piece-rate row</th><th data-i18n="gio.capture.ops.why">Why</th></tr></thead>
+      <tbody>
+      {% for x in flags %}
+      <tr><td>{{ x.work_date }}</td><td>{{ x.employee_name or '' }} <span class="muted">{{ x.employee_code or '' }}</span></td>
+        <td class="gio-num">{{ x.qty }}</td><td>#{{ x.pr_id or '—' }}</td><td class="muted">{{ x.reason or '' }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </div>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

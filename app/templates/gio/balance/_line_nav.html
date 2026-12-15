@@ -1,0 +1,17 @@
+{# Line header + sub-navigation shared by the four line pages (expects v.line, tab). #}
+{% set back_parent = url_for('gio.balance_index', all=1) %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow" data-i18n="gio.balance.title">Line engineering</div>
+    <h1>{{ v.line.name }}</h1>
+  </div>
+  <div class="gio-actions">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.balance_index', all=1) }}" data-i18n="gio.balance.other_line">Other line</a>
+  </div>
+</div>
+<nav class="gb-tabs" aria-label="Line engineering">
+  <a href="{{ url_for('gio.balance_line', line_id=v.line.id) }}" {% if tab=='yamazumi' %}aria-current="page"{% endif %} data-i18n="gio.balance.tab.yamazumi">Yamazumi</a>
+  {% if can('gio_plan') %}<a href="{{ url_for('gio.balance_allocate', line_id=v.line.id) }}" {% if tab=='allocate' %}aria-current="page"{% endif %} data-i18n="gio.balance.tab.allocate">Allocation</a>{% endif %}
+  <a href="{{ url_for('gio.balance_machines', line_id=v.line.id) }}" {% if tab=='machines' %}aria-current="page"{% endif %} data-i18n="gio.balance.tab.machines">Machines</a>
+  <a href="{{ url_for('gio.balance_targets', line_id=v.line.id) }}" {% if tab=='targets' %}aria-current="page"{% endif %} data-i18n="gio.balance.tab.targets">Targets</a>
+</nav>

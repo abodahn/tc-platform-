@@ -11,6 +11,9 @@
     <span class="badge b-{{ 'rejected' if pr.priority == 'top_urgent' else 'pending' }}" data-i18n="proc.prio_{{ 'top' if pr.priority == 'top_urgent' else 'urgent' }}">{{ 'Top urgent' if pr.priority == 'top_urgent' else 'Urgent' }}</span>
     {% endif %}
     {% if waiting and waiting.kind == 'hold' %}<span class="badge b-pending" data-i18n="proc.waiting_hold">On hold</span>
+    {% elif waiting and waiting.kind == 'budget' %}<span class="badge b-budget_review" data-i18n="mb.wait_budget">Finance — budget exception</span>
+    {% elif waiting and waiting.kind == 'deferred' %}<span class="badge b-deferred"><span data-i18n="mb.deferred_to">Deferred to</span> <bdi>{{ mb_month(waiting.month) }}</bdi></span>
+
     {% elif waiting and waiting.kind == 'nobody' %}<span class="pl-nobody" data-i18n="proc.waiting_nobody">No signer — admin must assign</span>{% endif %}
   </div>
   <h2 id="lv-pv-h" class="lv-pv-title" dir="auto">{% if pr.title %}{{ pr.title|ut }}{% else %}{{ pr.pr_no }}{% endif %}</h2>

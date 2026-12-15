@@ -15,7 +15,10 @@ the analytics workspace shows — with the CURRENT user's scope:
   * amounts only for a full-money viewer (services.money_view == "full");
     everyone else gets counts and amounts_hidden;
   * maintenance needs maint_view (never for procurement-only users),
-    warehouse needs wh_view. No cost price ever leaves the warehouse tool.
+    warehouse needs wh_view. No cost price ever leaves the warehouse tool;
+  * production (the Garments IO floor: lines, bottlenecks, quality, machines
+    down, operators, orders, downtime) needs gio_view; the data functions live in
+    app.gio.assist.services and never return a price, a cost or a salary.
 
 Tool results are DATA handed back to the model: they never pick a tool, an
 argument or a permission. The period is resolved here, deterministically, from
@@ -164,6 +167,9 @@ _TXT = {}
 
 def text(key, lang="en"):
     lang = lang if lang in ("en", "ar", "tr") else "en"
+    if key.startswith("gio.assist."):        # the production tools' labels live with their lane
+        from app.gio.assist.services import tr
+        return tr(key, lang)
     if lang not in _TXT:
         try:
             p = Path(__file__).resolve().parents[1] / "static" / "i18n" / ("%s.json" % lang)
@@ -193,6 +199,7 @@ def _scope(user):
     return {"proc": user_has_permission(user, "proc_view"),
             "maint": user_has_permission(user, "maint_view") and not is_procurement_only(user),
             "wh": user_has_permission(user, "wh_view"),
+            "prod": user_has_permission(user, "gio_view"),
             "sees_all": svc.sees_all_prs(user),
             "money": svc.money_view(user) == "full"}
 
@@ -202,7 +209,7 @@ def available(user):
     if not user:
         return False
     s = _scope(user)
-    return s["proc"] or s["maint"] or s["wh"]
+    return s["proc"] or s["maint"] or s["wh"] or s["prod"]
 
 
 # --------------------------------------------------------------------------
@@ -525,6 +532,16 @@ def t_warehouse_low_stock(a, ctx):
             "links": [{"key": "ask.link.materials", "url": _url("warehouse.materials", low=1)}]}
 
 
+def _prod(name):
+    """A production tool: app.gio.assist.services.tool_<name>(args, ctx), imported
+    on first use (the gio lane imports this module, not the other way round)."""
+    def fn(a, ctx):
+        from app.gio.assist import services as gs
+        return getattr(gs, "tool_" + name)(a, ctx)
+    fn.__name__ = "t_" + name
+    return fn
+
+
 # --------------------------------------------------------------------------
 # the catalogue (the ONLY things the model can ask for)
 # --------------------------------------------------------------------------
@@ -580,6 +597,40 @@ CATALOGUE = {
         "area": "wh", "period": False, "fn": t_warehouse_low_stock,
         "desc": "Warehouse materials at or below their reorder level now (fabric, trim, accessory).",
         "args": {"kind": ("enum", ("fabric", "trim", "accessory")), "top": _TOP}},
+    "line_status": {
+        "area": "prod", "period": False, "fn": _prod("line_status"),
+        "desc": ("Sewing lines TODAY: output vs target (pieces), achievement %, efficiency %, rejects and "
+                 "the running order, for one line (line: its number or name, e.g. '3') or every line. "
+                 "Use for 'how is line 3 doing', 'how much did we produce today'."),
+        "args": {"line": ("str", 40)}},
+    "bottlenecks_now": {
+        "area": "prod", "period": False, "fn": _prod("bottlenecks_now"),
+        "desc": ("Where work piles up NOW: per line, the operation with the most pieces waiting in front of "
+                 "it (live from today's scans), else the bulletin's slowest operation."),
+        "args": {"top": _TOP}},
+    "quality_today": {
+        "area": "prod", "period": False, "fn": _prod("quality_today"),
+        "desc": ("Quality TODAY: DHU, right-first-time %, top defects, and defects per line (worst first). "
+                 "Use for 'which line has the most defects today'. Optional line."),
+        "args": {"line": ("str", 40)}},
+    "machines_down": {
+        "area": "prod", "period": False, "fn": _prod("machines_down"),
+        "desc": "Machines stopped or under maintenance right now, with their line, open ticket and minutes down.",
+        "args": {"top": _TOP}},
+    "operator_summary": {
+        "area": "prod", "period": False, "fn": _prod("operator_summary"),
+        "desc": ("One sewing operator TODAY by badge or employee code: good pieces, rework/rejects, earned "
+                 "minutes, efficiency (today and last 30 days), quality and skills. Never pay."),
+        "args": {"code": ("str", 40)}},
+    "order_progress": {
+        "area": "prod", "period": False, "fn": _prod("order_progress"),
+        "desc": ("One order by its number (e.g. SO-1001) or PO: ordered, cut, sewn (good), packed and "
+                 "shipped pieces, ship date and days left."),
+        "args": {"order_no": ("str", 40)}},
+    "downtime_reasons": {
+        "area": "prod", "period": False, "fn": _prod("downtime_reasons"),
+        "desc": "Production downtime minutes by reason over the last N days (default 7).",
+        "args": {"days": ("int", 1, 90)}},
 }
 
 
@@ -665,6 +716,8 @@ def chips(user):
         out.append("ask.chip.maint")
     if s["wh"]:
         out.append("ask.chip.stock")
+    if s["prod"]:
+        out.append("gio.assist.chip.lines")
     return out[:4]
 
 
@@ -682,6 +735,10 @@ def scope_note(user):
         parts.append("no warehouse data")
     if not s["proc"]:
         parts.append("no procurement data")
+    if s["prod"]:
+        parts.append("production floor figures (line output and efficiency, bottlenecks, quality/DHU and "
+                     "defects, machines down, operators, order progress, downtime) ARE platform data: answer "
+                     "them with the production tools")
     return "; ".join(parts)
 
 
@@ -724,6 +781,9 @@ def run(name, raw_args, user, question="", lang="en", today=None):
           "period": {"key": period, "from": lo, "to": hi} if period else None,
           "filters": res.get("filters") or {}, "notes": notes,
           "links": [x for x in res.get("links", []) if x.get("url")]}
+    for k in ("say", "source", "asof"):          # production tools: sentence + where / when
+        if res.get(k):
+            ui[k] = res[k]
     model = {"tool": name, "args": args,
              "period": {"from": lo or "beginning", "to": hi or "today"} if period else "now",
              "scope": "own requests only" if "ask.note.own" in notes else "company-wide",
@@ -732,4 +792,8 @@ def run(name, raw_args, user, question="", lang="en", today=None):
              "columns": [en(c[0]) for c in res["cols"]], "rows": res["rows"],
              "total": res.get("total"), "matches": res.get("matches"), "filters": ui["filters"],
              "method": en(res["how"])}
+    if res.get("source"):
+        model.update({"source": en(res["source"]), "as_of": res.get("asof"),
+                      "production_day": res.get("work_date"), "summary": res.get("summary"),
+                      "days": res.get("period_days")})
     return {"ok": True, "ui": ui, "model": model}

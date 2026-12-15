@@ -1,0 +1,160 @@
+/* Garments IO — shared look for every /gio screen. Builds on tokens.css + app.css
+   (.panel, .tbl, .btn, .sf-kpi, .tag). Rules:
+   - floor screens are used standing up, on a phone, with gloves: targets >= 48px;
+   - colour carries state only (ok / warn / crit / info), T&C red = primary action;
+   - everything logical-property based so Arabic (RTL) mirrors for free. */
+
+/* Tables wrapped in .tbl-scroll by the template are skipped by app.js initTables
+   (it only turns on scrolling for wrappers it adds itself), so the box must scroll
+   on its own or a wide table pushes the whole phone page sideways. */
+.content .tbl-scroll:not(.tbl-hint) { overflow-x: auto; overscroll-behavior-x: contain; position: relative; } /* keeps .sr-only labels inside the scroller (RTL) */
+
+/* app.css .btn / .flex set display and so beat the UA [hidden] rule */
+.content [hidden] { display: none !important; }
+
+.gio-head { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: flex-end;
+  justify-content: space-between; margin-bottom: var(--sp-4); }
+.gio-head h1 { margin: 2px 0 4px; font-size: var(--fs-2xl); line-height: 1.2; text-wrap: balance; }
+.gio-head .sub { color: var(--muted); max-width: 70ch; }
+.gio-head .eyebrow { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
+.gio-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+
+/* KPI strip — numbers first, label under, state as a thin tone */
+.gio-kpis { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  margin-bottom: var(--sp-4); }
+.gio-kpi { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md);
+  padding: var(--sp-3) var(--sp-4); min-height: 84px; display: flex; flex-direction: column;
+  justify-content: center; text-decoration: none; color: inherit; }
+.gio-kpi .v { font-size: var(--fs-2xl); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.gio-kpi .l { color: var(--muted); font-size: var(--fs-sm); margin-top: 4px; }
+.gio-kpi .d { color: var(--muted); font-size: var(--fs-xs); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.gio-kpi.ok { border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); }
+.gio-kpi.ok .v { color: var(--ok); }
+.gio-kpi.warn { border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); }
+.gio-kpi.warn .v { color: var(--warn); }
+.gio-kpi.crit { border-color: color-mix(in srgb, var(--crit) 40%, var(--line)); background: var(--crit-bg); }
+.gio-kpi.crit .v { color: var(--crit); }
+a.gio-kpi:hover { border-color: var(--ink-2); }
+a.gio-kpi:focus-visible { outline: 2px solid var(--tc-red); outline-offset: 2px; }
+/* Hub strip: the output card leads (2x2) beside six supporting cards = 5x2, no orphans;
+   3 columns on tablets, 2 on phones, the lead always spans the full first row there */
+.gio-kpis.hub { grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: minmax(96px, auto); }
+.gio-kpi.lead { grid-column: span 2; grid-row: span 2; justify-content: space-between; gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-5); }
+.gio-kpi.lead .l { margin: 0; color: var(--ink-2); font-weight: 600; }
+.gio-kpi.lead .v { font-size: clamp(40px, 4.4vw, 60px); letter-spacing: -0.02em; line-height: 1; }
+.gio-kpi.lead.crit .v, .gio-kpi.lead.warn .v, .gio-kpi.lead.ok .v { color: inherit; }
+.gio-lead-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-1) var(--sp-4);
+  color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.gio-lead-meta b { color: var(--ink); font-weight: 700; }
+.gio-kpi.lead .gio-bar { height: 10px; }
+.gio-kpi.lead:not(.ok, .warn, .crit) .gio-bar > i { background: var(--tc-red); }
+@media (max-width: 1100px) {
+  .gio-kpis.hub { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .gio-kpi.lead { grid-column: 1 / -1; grid-row: auto; }
+}
+.gio-kpi-more { display: inline-flex; align-items: center; gap: .3em; min-height: 24px; color: var(--muted);
+  text-decoration: underline; text-underline-offset: 2px; align-self: flex-start; }
+.gio-kpi-more:hover { color: var(--ink); }
+.gio-kpi-more:focus-visible { outline: 2px solid var(--tc-red); outline-offset: 2px; border-radius: 4px; }
+
+/* Hub: one panel per group, compact launcher rows inside (icon, title, one-line note).
+   Tiles share column widths across groups (auto-fill) so the eye scans straight down. */
+.gio-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); margin-top: var(--sp-5); }
+.gio-group { padding: var(--sp-3) var(--sp-3) var(--sp-2); }
+.gio-group > h2 { font-size: var(--fs-md); font-weight: 700; margin: 0 0 var(--sp-2); padding-inline: var(--sp-2);
+  color: var(--ink-2); }
+.gio-tiles { display: grid; gap: var(--sp-1) var(--sp-2);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
+.gio-tile { display: flex; gap: var(--sp-3); align-items: center; min-height: 56px; padding: var(--sp-2);
+  border: 1px solid transparent; border-radius: var(--r-md); color: inherit; text-decoration: none;
+  transition: background-color .15s ease, border-color .15s ease; }
+.gio-tile:hover { background: var(--panel-2); border-color: var(--line); }
+.gio-tile:focus-visible { outline: 2px solid var(--tc-red); outline-offset: 1px; }
+.gio-tile .ic { flex: 0 0 36px; height: 36px; border-radius: var(--r-sm); display: grid; place-items: center;
+  background: var(--panel-2); color: var(--ink-2); border: 1px solid var(--line); }
+.gio-tile .ic svg { width: 18px; height: 18px; }
+.gio-tile .tx { min-width: 0; flex: 1; }
+.gio-tile .t { display: block; font-weight: 650; line-height: 1.3; }
+.gio-tile .s { display: block; color: var(--muted); font-size: var(--fs-sm); line-height: 1.35; margin-top: 1px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the lane's main screen: filled surface + red mark, first in its group */
+.gio-tile.primary { background: var(--panel-2); border-color: var(--line); }
+.gio-tile.primary:hover { border-color: var(--ink-2); }
+.gio-tile.primary .ic { background: var(--tc-red); border-color: var(--tc-red); color: var(--on-red); }
+.gio-tile.primary .t { font-weight: 700; }
+
+/* Alert list */
+.gio-alerts { display: grid; gap: var(--sp-2); }
+.gio-alert { display: flex; gap: var(--sp-3); align-items: center; padding: var(--sp-3);
+  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel);
+  color: inherit; text-decoration: none; }
+.gio-alert .dot { flex: 0 0 10px; height: 10px; border-radius: 50%; background: var(--info); }
+.gio-alert.warning .dot { background: var(--warn); }
+.gio-alert.critical .dot { background: var(--crit); }
+.gio-alert .when { margin-inline-start: auto; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.gio-alert.ok .dot { background: var(--ok); }
+/* Hub alerts: borderless rows (same hover vocabulary as the tiles), message capped at 2 lines */
+.gio-alerts.rows { gap: 2px; padding: var(--sp-2); }
+.gio-alerts.rows .gio-alert { border-color: transparent; background: none; padding: var(--sp-2) var(--sp-3);
+  min-height: 48px; border-radius: var(--r-md); }
+.gio-alerts.rows a.gio-alert:hover { background: var(--panel-2); }
+.gio-alerts.rows a.gio-alert:focus-visible { outline: 2px solid var(--tc-red); outline-offset: -2px; }
+.gio-alert .tx { flex: 1; min-width: 0; line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.gio-hub-alerts .panel-head { padding-block: var(--sp-3); }
+
+/* State chips */
+.gio-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: var(--r-pill);
+  font-size: var(--fs-xs); font-weight: 600; background: var(--panel-2); color: var(--ink-2);
+  border: 1px solid var(--line); white-space: nowrap; }
+.gio-chip.ok { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.gio-chip.warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+.gio-chip.crit { background: var(--crit-bg); color: var(--crit); border-color: transparent; }
+.gio-chip.info { background: var(--info-bg); color: var(--info); border-color: transparent; }
+
+/* Floor screens: big buttons, big numbers */
+.gio-big { min-height: 56px; font-size: var(--fs-lg); font-weight: 650; padding: 12px 18px;
+  border-radius: var(--r-md); }
+.gio-pad { display: grid; gap: var(--sp-2); grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+.gio-pad button, .gio-pad a { min-height: 64px; border-radius: var(--r-md); border: 1px solid var(--line);
+  background: var(--panel); font-size: var(--fs-md); font-weight: 600; color: inherit; cursor: pointer;
+  display: grid; place-items: center; text-align: center; padding: 8px; text-decoration: none; }
+.gio-pad button[aria-pressed="true"], .gio-pad .on { border-color: var(--tc-red); background: var(--sidebar-active);
+  box-shadow: inset 0 0 0 1px var(--tc-red); }
+.gio-pad button:focus-visible, .gio-pad a:focus-visible { outline: 2px solid var(--tc-red); outline-offset: 2px; }
+
+/* Scanner box (gio-scan.js) */
+.gio-scan { display: grid; gap: var(--sp-2); }
+.gio-scan video { width: 100%; max-height: 46vh; border-radius: var(--r-md); background: #000; object-fit: cover; }
+.gio-scan input[data-gs-input] { width: 100%; min-height: 56px; font-size: var(--fs-xl); padding: 10px 14px;
+  border: 2px solid var(--line); border-radius: var(--r-md); background: var(--panel); color: var(--ink);
+  font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.gio-scan input[data-gs-input]:focus { border-color: var(--tc-red); outline: none; }
+.gs-msg { min-height: 1.4em; font-size: var(--fs-sm); color: var(--muted); }
+.gs-ok { color: var(--ok); font-weight: 600; }
+.gs-warn { color: var(--warn); font-weight: 600; }
+.gs-crit { color: var(--crit); font-weight: 600; }
+
+/* Bars (progress / share) */
+.gio-bar { height: 8px; border-radius: var(--r-pill); background: var(--line-2); overflow: hidden; }
+.gio-bar > i { display: block; height: 100%; background: var(--ink-2); border-radius: inherit; }
+.gio-bar.ok > i { background: var(--ok); } .gio-bar.warn > i { background: var(--warn); }
+.gio-bar.crit > i { background: var(--crit); }
+
+.gio-grid-2 { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+.gio-empty { padding: var(--sp-6); text-align: center; color: var(--muted); }
+.gio-empty b { display: block; color: var(--ink-2); margin-bottom: 4px; }
+.gio-num { font-variant-numeric: tabular-nums; text-align: end; }
+.gio-chart { position: relative; min-height: 260px; }
+
+@media (max-width: 640px) {
+  .gio-head h1 { font-size: var(--fs-xl); }
+  .gio-kpis, .gio-kpis.hub { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gio-kpi.lead .v { font-size: 40px; }
+  .gio-group { padding-inline: var(--sp-2); }
+  .gio-alert .when { align-self: flex-start; padding-top: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gio-tile { transition: none; }
+}

@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}{{ o.order_no }} · Carton plan{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-pack.css') }}">
+{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.pack_order', order_id=o.id) %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow">{{ o.order_no }}{% if o.style_ref %} · {{ o.style_ref }}{% endif %}</div>
+    <h1 data-i18n="gio.pack.plan.title">Carton plan</h1>
+    <div class="sub" data-i18n="gio.pack.plan.sub">The system works out how many cartons, what goes in each, and the last partial carton. Check the preview, then create.</div>
+  </div>
+  <div class="gio-actions">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.pack_order', order_id=o.id, color=color or None) }}" data-i18n="gio.back">Back</a>
+  </div>
+</div>
+
+{% if not colors %}
+<div class="panel"><div class="gio-empty">
+  <b data-i18n="gio.pack.order.no_grid">No size grid yet</b>
+  <span data-i18n="gio.pack.plan.need_grid">Enter the order's size grid first; cartons are planned from it.</span>
+  <div class="mt-4"><a class="btn btn-primary" href="{{ url_for('gio.pack_order', order_id=o.id) }}#grid" data-i18n="gio.pack.enter_grid">Enter size grid</a></div>
+</div></div>
+{% else %}
+<div class="gio-grid-2">
+  <section class="panel">
+    <div class="panel-head"><h3 data-i18n="gio.pack.plan.what">What to pack</h3></div>
+    <div class="panel-pad">
+      <form method="get">
+        <input type="hidden" name="go" value="1">
+        <div class="field">
+          <label data-i18n="gio.pack.color">Colour</label>
+          <div class="pk-mode">
+            {% for c in colors %}
+            <label><input type="radio" name="color" value="{{ c }}" {{ 'checked' if k(c) == k(color) }}><span>{{ c }}</span></label>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="field mt-4">
+          <label data-i18n="gio.pack.plan.mode">How each carton is packed</label>
+          <div class="pk-mode">
+            <label><input type="radio" name="mode" value="solid" {{ 'checked' if mode == 'solid' }}><span data-i18n="gio.pack.mode.solid">Solid — one size per carton</span></label>
+            <label><input type="radio" name="mode" value="assorted" {{ 'checked' if mode == 'assorted' }}><span data-i18n="gio.pack.mode.assorted">Assorted — a size ratio per carton</span></label>
+          </div>
+        </div>
+        <div class="field mt-4">
+          <label for="pkPpc" data-i18n="gio.pack.plan.ppc">Pieces per carton (solid)</label>
+          <input id="pkPpc" name="ppc" type="number" min="1" max="1000" inputmode="numeric" value="{{ ppc or '' }}" style="min-height:48px;max-width:160px">
+        </div>
+        <div class="field mt-4">
+          <label for="pkRatio" data-i18n="gio.pack.plan.ratio">Ratio per carton (assorted), e.g. 30:2, 32:4, 34:4</label>
+          <input id="pkRatio" name="ratio" value="{{ ratio }}" maxlength="300" autocomplete="off" style="min-height:48px;width:100%">
+        </div>
+        <button class="btn btn-ghost gio-big mt-4" type="submit" data-i18n="gio.pack.plan.preview">Preview</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h3><span data-i18n="gio.pack.plan.left">Still to plan</span> · {{ color }}</h3></div>
+    <div class="tbl-scroll"><table class="tbl pk-stage">
+      <thead><tr><th data-i18n="gio.pack.size">Size</th><th data-i18n="gio.pack.stage.ordered">Ordered</th>
+        <th data-i18n="gio.pack.stage.planned">In cartons (plan)</th><th data-i18n="gio.pack.plan.left">Still to plan</th></tr></thead>
+      <tbody>
+      {% for r in grid if r.qty > 0 %}
+      {% set p = planned.get(k(r.size), 0) %}
+      <tr><td><b>{{ r.size }}</b></td><td>{{ r.qty }}</td><td>{{ p }}</td><td>{{ [r.qty - p, 0]|max }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% if n_planned %}
+    <div class="panel-pad">
+      <form method="post" action="{{ url_for('gio.pack_plan_void', order_id=o.id) }}" onsubmit="var k='gio.pack.plan.void_q',v=window.tcT?tcT(k):k;return confirm(v&&v!==k?v:this.getAttribute('data-q'))"
+            data-q="Void the planned cartons of this colour that have nothing packed?">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="color" value="{{ color }}">
+        <button class="btn btn-ghost btn-sm" type="submit"><span data-i18n="gio.pack.plan.void">Void unpacked planned cartons</span> ({{ n_planned }})</button>
+      </form>
+      <p class="muted" style="font-size:var(--fs-sm)" data-i18n="gio.pack.plan.void_d">Use this to redo a wrong plan. Voided cartons are kept and their numbers are not reused.</p>
+    </div>
+    {% endif %}
+  </section>
+</div>
+
+{% if preview %}
+<section class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="gio.pack.plan.result">The plan</h3></div>
+  <div class="panel-pad">
+    {% if not preview.ok %}
+    <div class="gs-crit" role="alert" data-i18n="{{ preview.error }}">{{ preview.error }}</div>
+    {% else %}
+    <div class="gio-kpis">
+      <div class="gio-kpi"><div class="v">{{ preview.cartons|length }}</div><div class="l" data-i18n="gio.pack.cartons">Cartons</div></div>
+      <div class="gio-kpi"><div class="v">{{ preview.full }}</div><div class="l" data-i18n="gio.pack.plan.full">Full cartons</div></div>
+      <div class="gio-kpi {{ 'warn' if preview.partial else '' }}"><div class="v">{{ preview.partial }}</div><div class="l" data-i18n="gio.pack.plan.partial">Last partial carton(s)</div></div>
+      <div class="gio-kpi"><div class="v">{{ '{:,}'.format(preview.pcs) }}</div><div class="l" data-i18n="gio.pcs">pcs</div></div>
+    </div>
+    {% if preview.left %}
+    <p class="gs-warn"><span data-i18n="gio.pack.plan.not_in_ratio">Not planned (size missing from the ratio or left over):</span>
+      {% for s, q in preview.left.items() %}{{ s }}: {{ q }}{{ ', ' if not loop.last }}{% endfor %}</p>
+    {% endif %}
+    <div class="tbl-scroll"><table class="tbl">
+      <thead><tr><th data-i18n="gio.pack.cartons">Cartons</th><th data-i18n="gio.pack.contents">Contents</th><th class="gio-num" data-i18n="gio.pcs">pcs</th></tr></thead>
+      <tbody>
+      {% for g in preview.ranges %}
+      <tr><td>{{ g.first }}{% if g.last > g.first %}–{{ g.last }}{% endif %}</td>
+        <td>{{ g.sig }}{% if g.partial %} <span class="gio-chip warn" data-i18n="gio.pack.plan.partial_one">partial</span>{% endif %}</td>
+        <td class="gio-num">{{ g.pcs }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    <p class="muted" style="font-size:var(--fs-sm)" data-i18n="gio.pack.plan.numbering">Numbers are relative to this plan; cartons continue after the order's last carton.</p>
+
+    <form method="post" action="{{ url_for('gio.pack_plan_create', order_id=o.id) }}" class="mt-4">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="color" value="{{ color }}"><input type="hidden" name="mode" value="{{ mode }}">
+      <input type="hidden" name="ppc" value="{{ ppc or '' }}"><input type="hidden" name="ratio" value="{{ ratio }}">
+      <div class="field">
+        <label data-i18n="gio.pack.plan.dims">Carton size L × W × H (cm, optional — used for CBM)</label>
+        <div class="flex gap wrap">
+          <input name="length_cm" inputmode="decimal" placeholder="L" aria-label="L" style="width:90px;min-height:48px">
+          <input name="width_cm" inputmode="decimal" placeholder="W" aria-label="W" style="width:90px;min-height:48px">
+          <input name="height_cm" inputmode="decimal" placeholder="H" aria-label="H" style="width:90px;min-height:48px">
+        </div>
+      </div>
+      <button class="btn btn-primary gio-big mt-4" type="submit"><span data-i18n="gio.pack.plan.create">Create cartons</span> ({{ preview.cartons|length }})</button>
+    </form>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

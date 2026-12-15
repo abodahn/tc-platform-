@@ -1566,8 +1566,11 @@ LIST_SORTS = {
     "dept": "LOWER(COALESCE(department, '')) ASC, id DESC",
     "status": "status ASC, id DESC",
     # Where the request waits: pending rungs in ladder order (the earliest stage
-    # of the current rung), then on hold, back with the requester, the rest.
+    # of the current rung), then on hold, the CFO stage's budget decision,
+    # deferred to next month, back with the requester, the rest.
     "waiting": ("CASE WHEN status = 'pending' AND COALESCE(hold_reason, '') <> '' THEN 100 "
+                "WHEN status = 'budget_review' THEN 110 WHEN status = 'deferred' THEN 120 "
+
                 "WHEN status = 'pending' THEN COALESCE((SELECT MIN(CASE s.stage "
                 + " ".join("WHEN '%s' THEN %d" % (st, n) for n, st in enumerate(C.LADDER_RANK))
                 + " ELSE 50 END) FROM pr_steps s WHERE s.pr_id = pr_requests.id "
@@ -1727,7 +1730,9 @@ def waiting_on(prs, steps_out=None):
     names], "kind": ...}}. The list shows `stages` only (no names); /my-work and
     tests read `who`, and `who` is what tells 'sign' from 'nobody'. kind: 'sign' (a pending rung: who may sign it,
     delegates included, never the requester), 'nobody' (a pending rung nobody
-    may sign), 'requester' (draft / sent back), 'hold'. Others are absent.
+    may sign), 'requester' (draft / sent back), 'hold', 'budget' (waiting for the
+    CFO stage's monthly-budget decision; `who` = its signers), 'deferred'
+    (`month` = the 'YYYY-MM' it comes back in). Others are absent.
     Signer sets are computed once per (stage, escalated roles), so a long list
     costs a handful of queries, not one per row. `steps_out`, if given, is filled
     with {pr_id: [every step row]} of the live pending requests, from the same
@@ -1741,6 +1746,25 @@ def waiting_on(prs, steps_out=None):
             out[p["id"]] = {"kind": "requester", "stage": None,
                             "who": [p.get("requester_name") or p.get("requester") or ""],
                             "users": [p.get("requester") or ""]}
+        elif p.get("status") == "deferred":
+            out[p["id"]] = {"kind": "deferred", "stage": None, "who": [],
+                            "month": p.get("deferred_to") or ""}
+    _revision_waits(prs, out)
+    review = [p for p in prs if p.get("status") == "budget_review"]
+    if review:
+        conn = get_db()
+        try:
+            cfo = set(eligible_approvers(conn, "cfo"))
+            names = {r["username"]: r["full_name"] or r["username"] for r in conn.execute(
+                "SELECT username, full_name FROM users WHERE username IN (%s)"
+                % ",".join("?" * len(cfo)), tuple(cfo)).fetchall()} if cfo else {}
+        finally:
+            conn.close()
+        for p in review:
+            ppl = sorted(cfo - {p.get("requester")})
+            out[p["id"]] = {"kind": "budget", "stage": stage_label("cfo"),
+                            "stages": [("cfo", stage_label("cfo"))],
+                            "who": sorted(names.get(u, u) for u in ppl), "users": ppl}
     pend = [p for p in pend if p["id"] not in out]
     if not pend:
         return out
@@ -1792,6 +1816,36 @@ def waiting_on(prs, steps_out=None):
                         "users": sorted({u for _, ppl in rungs for u in ppl
                                          if u != p.get("requester")})}
     return out
+
+
+def _revision_waits(prs, out):
+    """kind 'revision' (owner 2026-12-15): an issued order whose PO revision waits
+    for a rung — the request itself is past its ladder, so without this the list
+    shows nobody. `po_no` = the order being revised."""
+    ids = [p["id"] for p in prs if p["id"] not in out
+           and p.get("status") in ("po_issued", "in_transit", "partially_received")]
+    if not ids:
+        return
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT v.pr_id, v.po_no, s.stage, s.esc_role FROM pr_po_revisions v "
+            "JOIN pr_po_rev_steps s ON s.rev_id = v.id AND s.status = 'pending' "
+            "WHERE v.status = 'pending' AND v.pr_id IN (%s) ORDER BY s.seq DESC"
+            % ",".join("?" * len(ids)), tuple(ids)).fetchall()
+        req = {p["id"]: p.get("requester") for p in prs}
+        for r in rows:          # seq DESC: the lowest pending rung is written last
+            ppl = set(eligible_approvers(conn, r["stage"], roles=_csv_set(r["esc_role"]) or None))
+            ppl.discard(req.get(r["pr_id"]))
+            names = {x["username"]: x["full_name"] or x["username"] for x in conn.execute(
+                "SELECT username, full_name FROM users WHERE username IN (%s)"
+                % ",".join("?" * len(ppl)), tuple(ppl)).fetchall()} if ppl else {}
+            out[r["pr_id"]] = {"kind": "revision", "po_no": r["po_no"],
+                               "stage": stage_label(r["stage"]),
+                               "stages": [(r["stage"], stage_label(r["stage"]))],
+                               "who": sorted(names.get(u, u) for u in ppl), "users": sorted(ppl)}
+    finally:
+        conn.close()
 
 
 def items_preview(prs, shown=3):
@@ -2877,7 +2931,11 @@ def submit_pr(pr_id, user, ip=None):
         conn.execute(
             "UPDATE pr_requests SET status='pending', current_seq=1, submitted_at=?, "
             "rejection_reason=NULL, agg_total=?, budget_state=?, budget_over_by=?, "
-            "sendback_scope=NULL WHERE id=?",
+            # a rebuilt ladder is a new decision: the old monthly charge and any
+            # CFO exception granted for the old lines no longer stand
+            "sendback_scope=NULL, budget_month=NULL, "
+            "budget_exc=CASE WHEN budget_exc IN ('approved','review') THEN NULL ELSE budget_exc END "
+            "WHERE id=?",
             (now, _agg if _sibs else None, _bud["state"], _bud["over_by"], pr_id))
         if _sibs and _agg > _own:
             # Record it on the request, not just in a log: the approver about to
@@ -3334,6 +3392,10 @@ def price_pr(pr_id, prices, meta, user, ip=None, vendors=None, line_fields=None,
         if pr["status"] in ("approved", "po_issued", "in_transit",
                              "partially_received", "received", "closed", "cancelled"):
             return False, "locked"
+        # Waiting for the CFO stage's monthly-budget decision: the value that
+        # decision rests on may not move under it.
+        if pr["status"] in ("budget_review", "deferred"):
+            return False, "budget_locked"
 
         # --- segregation of duties on the PRICING GATE ------------------------
         # Pricing is not a signature, so the self-approval rule never covered it
@@ -4406,6 +4468,12 @@ def act_on_step(pr_id, user, decision, comment=None, ip=None, nv_review=None):
             (pr_id, step["seq"])).fetchone()["m"]
         if nxt_seq is not None:
             conn.execute("UPDATE pr_requests SET current_seq=? WHERE id=?", (nxt_seq, pr_id))
+            # Monthly budget gate (owner 2026-12-14): the value is final once the
+            # Purchasing rung is signed. Over the month -> the request waits for
+            # the CFO stage at budget_review, its next rung NOT started yet.
+            if step["stage"] == PRICING_GATE_STAGE and _monthly_gate(conn, pr_id, ip) == "review":
+                conn.commit()
+                return True, "budget_review"
             conn.execute("UPDATE pr_steps SET activated_at=? WHERE pr_id=? AND seq=?",
                          (now, pr_id, nxt_seq))
             _reescalate_dual_role(conn, pr_id, pr, nxt_seq)
@@ -4772,6 +4840,9 @@ def set_fx(pr_id, rate, user, ip=None):
         if pr["status"] in ("approved", "po_issued", "in_transit",
                             "partially_received", "received", "closed", "cancelled"):
             return False, "locked"
+        # the rate moves the EGP value the CFO stage's budget decision rests on
+        if pr["status"] in ("budget_review", "deferred"):
+            return False, "budget_locked"
         before = _commercial_terms(conn, pr_id)
         conn.execute("UPDATE pr_requests SET fx_rate=? WHERE id=?", (rate, pr_id))
         uname = (user or {}).get("username")
@@ -6861,6 +6932,8 @@ def cancel_pr(pr_id, user, ip=None, is_purchasing=False, is_admin=False):
         elif not (is_owner or is_purchasing or is_admin):
             return False, "forbidden"
         told = _requester_people(conn, pr)
+        if pr["status"] == "budget_review":
+            _clear_mb_prompts(conn, pr)        # the CFO stage's decision is moot now
         if pr["status"] == "pending":
             cur = conn.execute(
                 "SELECT * FROM pr_steps WHERE pr_id=? AND seq=? AND status='pending'",
@@ -8819,7 +8892,7 @@ _EGP_GROSS_SQL = ("(COALESCE(total,0) - COALESCE(budget_released,0)) "
                   "* (1 + COALESCE(tax_rate,0)/100.0)")
 
 
-def budget_status(department, period=None, extra=0.0, conn=None):
+def budget_status(department, period=None, extra=0.0, conn=None, exclude=None):
     """Return {amount, spent, remaining, pct, over} for a department+period.
     'spent' = committed spend (approved / po_issued / closed) this period; 'extra'
     lets a not-yet-submitted PR test whether it would breach.
@@ -8828,10 +8901,19 @@ def budget_status(department, period=None, extra=0.0, conn=None):
     the transaction that writes the ladder, and on SQLite a second connection
     would read the pre-transaction snapshot (or block on the writer's lock), so
     the answer has to come from the same connection the ladder is being built on.
+
+    A 'YYYY-MM' period is a MONTH (monthly budgets, owner 2026-12-14): spent is
+    matched on the request's charge month (_CHARGE_MONTH), and `reserved` adds
+    the requests still circulating that already passed the monthly gate
+    (pending, priced, budget_month = this month), `exclude` = a request id left
+    out of reserved (the one being weighed). remaining = amount - spent -
+    reserved - extra. A 'YYYY' period keeps the yearly shape exactly.
     """
     if not department:
         return None
     period = period or _period()
+    if len(str(period)) == 7:
+        return _month_status(department, str(period), extra, conn, exclude)
     own_conn = conn is None
     conn = conn or get_db()
     try:
@@ -8845,6 +8927,7 @@ def budget_status(department, period=None, extra=0.0, conn=None):
         if own_conn:
             conn.close()
     if not b:
+
         return {"amount": None, "spent": spent, "remaining": None, "pct": None,
                 "over": False, "currency": "EGP", "period": period}
     amount = b["amount"] or 0
@@ -9048,6 +9131,513 @@ def unbudgeted_note(bud, department, kind=None):
                 f"(already committed {float(st.get('spent') or 0):,.2f}). " + tail)
     return (f"UNBUDGETED: no approved {period} budget exists for "
             f"{department or '—'}. §4.1 is the BUDGETED ladder. " + tail)
+
+
+# --------------------------------------------------------------------------
+# Monthly department budgets (owner 2026-12-14)
+# --------------------------------------------------------------------------
+# Spent = committed spend (the same statuses and the same _EGP_GROSS_SQL as the
+# yearly budget). Reserved = requests still circulating that already passed the
+# monthly gate. Remaining = budget - spent - reserved. The gate runs when the
+# Purchasing rung is complete (the value is final there); over the month, the
+# request waits at a request-level status for the CFO stage, never as a pr_steps
+# row (a CFO who signed an exception row could not sign the real CFO rung later:
+# dual role, and the re-sort / floor rules would move that row).
+#
+# The month a request is charged to: the month it passed the gate (or the CFO
+# stage's exception, or its return from a deferral), else its request date's.
+_CHARGE_MONTH = "COALESCE(budget_month, substr(COALESCE(request_date, created_at),1,7))"
+_COMMITTED_IN = "('approved','po_issued','in_transit','partially_received','received','closed')"
+MB_CONTROL, MB_REPORT = "budget_monthly_control", "budget_monthly_report"
+_MB_TITLE = "Budget exception needed: %s"
+_MONTH_NAMES = {
+    "en": ("January", "February", "March", "April", "May", "June", "July",
+           "August", "September", "October", "November", "December"),
+    "ar": ("يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو",
+           "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"),
+    "tr": ("Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz",
+           "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"),
+}
+
+
+def _month(now=None):
+    """The CAIRO month 'YYYY-MM' of `now` (default: this moment). UTC would put
+    00:00-02:00 on the 1st in the previous month."""
+    if now is None:
+        return now_local().strftime("%Y-%m")
+    from app.timefmt import TZ
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return now.astimezone(TZ).strftime("%Y-%m")
+
+
+def _next_month(ym):
+    y, m = int(ym[:4]), int(ym[5:7])
+    return "%04d-%02d" % (y + (m == 12), m % 12 + 1)
+
+
+def month_label(ym, lang="en", year=True):
+    """'2027-01' -> 'January 2027' (year=False: 'January') in the reader's
+    language; junk comes back as is."""
+    try:
+        y, m = int(str(ym)[:4]), int(str(ym)[5:7])
+        name = _MONTH_NAMES.get(lang, _MONTH_NAMES["en"])[m - 1]
+        return "%s %d" % (name, y) if year else name
+    except (TypeError, ValueError, IndexError):
+        return str(ym or "")
+
+
+
+def monthly_control_on(conn=None):
+    """Is the monthly budget gate switched on (proc_settings, default off)?"""
+    own = conn is None
+    conn = conn or get_db()
+    try:
+        return bool_setting(conn, MB_CONTROL)
+    finally:
+        if own:
+            conn.close()
+
+
+def _month_status(department, month, extra, conn, exclude):
+    own_conn = conn is None
+    conn = conn or get_db()
+    try:
+        b = conn.execute("SELECT amount, currency FROM proc_budgets WHERE department=? AND period=?",
+                         (department, month)).fetchone()
+        spent = conn.execute(
+            "SELECT COALESCE(SUM(" + _EGP_GROSS_SQL + "),0) s FROM pr_requests WHERE department=? "
+            "AND status IN " + _COMMITTED_IN + " AND " + _CHARGE_MONTH + "=?",
+            (department, month)).fetchone()["s"]
+        reserved = conn.execute(
+            "SELECT COALESCE(SUM(" + _EGP_GROSS_SQL + "),0) s FROM pr_requests WHERE department=? "
+            "AND status='pending' AND pricing_status='priced' AND budget_month=? AND id<>?",
+            (department, month, int(exclude or 0))).fetchone()["s"]
+    finally:
+        if own_conn:
+            conn.close()
+    spent, reserved = float(spent or 0), float(reserved or 0)
+    if not b:
+        return {"amount": None, "spent": spent, "reserved": reserved, "remaining": None,
+                "pct": None, "over": False, "currency": "EGP", "period": month, "monthly": True}
+    amount = float(b["amount"] or 0)
+    projected = spent + reserved + float(extra or 0)
+    pct = round(100 * projected / amount) if amount else (100 if projected > 0 else 0)
+    return {"amount": amount, "spent": spent, "reserved": reserved,
+            "remaining": amount - projected, "pct": pct, "over": projected > amount + 0.005,
+            "currency": b["currency"] or "EGP", "period": month, "monthly": True}
+
+
+def _monthly_verdict(conn, pr, month):
+    """(verdict, status, over_by) for one priced request against `month`:
+    'no_budget' (no row: not controlled), 'fits' or 'over'. The request itself is
+    left out of reserved, so a re-check never counts it twice."""
+    st = budget_status(_pr_field(pr, "department"), month, conn=conn,
+                       exclude=_pr_field(pr, "id"))
+    if not st or st.get("amount") is None:
+        return "no_budget", st, 0.0
+    room = st["amount"] - st["spent"] - st["reserved"]
+    over_by = round(egp_commitment(pr) - room, 2)
+    return ("over" if over_by > 0.005 else "fits"), st, max(over_by, 0.0)
+
+
+def _tell_budget_review(conn, pr, month, over_by):
+    """The CFO stage hears it is their decision (bell + email in their language,
+    personal: it is addressed to them); the requester hears where it waits."""
+    pr_no, dept = pr["pr_no"], _pr_field(pr, "department") or "—"
+    cfo = set(eligible_approvers(conn, "cfo")) - {pr["requester"]}
+    if cfo:
+        notify_users(conn, cfo, "warning", _MB_TITLE % pr_no,
+                     "%s (%s) is over the %s monthly budget by %s EGP. Approve the "
+                     "exception or defer it to next month." % (pr_no, dept, month,
+                                                               "{:,.2f}".format(over_by)),
+                     link=_pr_link(pr["id"]), personal=True)
+    else:
+        _alert_no_signer(conn, pr, ["cfo"])
+    notify_users(conn, _requester_people(conn, pr), "info", "Waiting for Finance: %s" % pr_no,
+                 "%s is over the %s monthly budget of %s. Finance decides whether it goes "
+                 "ahead now or next month." % (pr_no, month, dept), link=_pr_link(pr["id"]))
+
+
+def _clear_mb_prompts(conn, pr):
+    conn.execute("UPDATE notifications SET is_read=1 WHERE module='procurement' AND link=? "
+                 "AND title=? AND COALESCE(is_read,0)=0",
+                 (_pr_link(pr["id"]), _MB_TITLE % pr["pr_no"]))
+
+
+def _monthly_gate(conn, pr_id, ip=None):
+    """The monthly budget gate, run by act_on_step when the Purchasing rung is
+    complete and a next rung exists. Caller commits. Returns 'review' when the
+    request is parked for the CFO stage (the caller must NOT activate the next
+    rung), else None (the ladder continues exactly as before).
+
+    Off unless budget_monthly_control is on; a department with no budget row for
+    the month is not controlled; an exception the CFO stage already approved
+    for this same month is not asked again (a re-sign after a send-back)."""
+    if not bool_setting(conn, MB_CONTROL):
+        return None
+    pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
+    if not pr or (_pr_field(pr, "pricing_status") or "priced") != "priced":
+        return None
+    month = _month()
+    if _pr_field(pr, "budget_exc") == "approved" and _pr_field(pr, "budget_month") == month:
+        return None
+    verdict, st, over_by = _monthly_verdict(conn, pr, month)
+    dept = _pr_field(pr, "department") or "—"
+    if verdict == "no_budget":
+        return None
+    if verdict == "fits":
+        conn.execute("UPDATE pr_requests SET budget_month=?, budget_state='budgeted', "
+                     "budget_over_by=NULL WHERE id=?", (month, pr_id))
+        audit(conn, pr_id, "system", "budget_month",
+              "Inside the %s monthly budget of %s: charged to %s." % (month, dept, month), ip)
+        return None
+    conn.execute("UPDATE pr_requests SET status='budget_review', budget_exc='review', "
+                 "budget_state='over_budget', budget_over_by=?, budget_month=NULL WHERE id=?",
+                 (over_by, pr_id))
+    audit(conn, pr_id, "system", "budget_review",
+          "Over the %s monthly budget of %s by %s EGP (budget %s, spent %s, reserved %s). "
+          "Waiting for Finance (the CFO stage) to approve an exception or defer it."
+          % (month, dept, "{:,.2f}".format(over_by), "{:,.2f}".format(st["amount"]),
+             "{:,.2f}".format(st["spent"]), "{:,.2f}".format(st["reserved"])), ip)
+    _tell_budget_review(conn, pr, month, over_by)
+    return "review"
+
+
+def _activate_current(conn, pr, message):
+    """Start the clock on the request's current rung and prompt its signers —
+    what resume_request does after a hold. Caller commits."""
+    seq, now = pr["current_seq"], _now()
+    conn.execute("UPDATE pr_steps SET activated_at=?, escalated=0, escalated_at=NULL, "
+                 "escalated2_at=NULL WHERE pr_id=? AND seq=? AND status='pending'",
+                 (now, pr["id"], seq))
+    _reescalate_dual_role(conn, pr["id"], pr, seq)
+    rows = conn.execute("SELECT * FROM pr_steps WHERE pr_id=? AND seq=? AND status='pending'",
+                        (pr["id"], seq)).fetchall()
+    if rows:
+        _prompt_rung(conn, pr, rows, message % " + ".join(stage_label(r["stage"]) for r in rows))
+    return rows
+
+
+def budget_exception(pr_id, decision, note, user, ip=None):
+    """The CFO stage's decision on a request over its monthly budget:
+    'approve' (it goes on now, charged to this month, the ladder resumes at the
+    rung it stopped before) or 'defer' (it waits for next month and comes back
+    on the 1st by itself, release_deferred). Returns (ok, code)."""
+    if decision not in ("approve", "defer"):
+        return False, "bad_decision"
+    uname = (user or {}).get("username")
+    conn = get_db()
+    try:
+        pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
+        if not pr:
+            return False, "not_found"
+        if pr["status"] != "budget_review":
+            return False, "not_in_review"
+        if not can_act(user, "cfo"):
+            return False, "forbidden"
+        if pr["requester"] == uname:     # DOAM §3.4: never on your own request
+            return False, "self_approval"
+        note = (note or "").strip()[:1000] or None
+        now, month = _now(), _month()
+        pr_no = pr["pr_no"]
+        if decision == "approve":
+            verdict, _st, over_by = _monthly_verdict(conn, pr, month)
+            over = verdict == "over"
+            cur = conn.execute(
+                "UPDATE pr_requests SET status='pending', budget_exc='approved', budget_exc_by=?, "
+                "budget_exc_at=?, budget_exc_note=?, budget_month=?, budget_state=?, "
+                "budget_over_by=? WHERE id=? AND status='budget_review'",
+                (uname, now, note, month, "over_budget" if over else "budgeted",
+                 over_by if over else None, pr_id))
+            if cur.rowcount != 1:
+                conn.rollback()
+                return False, "not_in_review"
+            audit(conn, pr_id, uname, "budget_exception_approved",
+                  "Monthly budget exception approved for %s (over by %s EGP)%s"
+                  % (month, "{:,.2f}".format(over_by), (" — " + note) if note else ""), ip)
+            _clear_mb_prompts(conn, pr)
+            _activate_current(conn, pr, pr_no + " needs your %s approval.")
+            notify_users(conn, _requester_people(conn, pr), "info",
+                         "Budget exception approved: %s" % pr_no,
+                         "Finance approved going over the %s monthly budget for %s. "
+                         "The approvals continue." % (month, pr_no), link=_pr_link(pr_id))
+            conn.commit()
+            from app.approvals import item_control as IC
+            IC.reorder_one(conn, pr_id)
+            return True, "approved"
+        to = _next_month(month)
+        cur = conn.execute(
+            "UPDATE pr_requests SET status='deferred', budget_exc='deferred', budget_exc_by=?, "
+            "budget_exc_at=?, budget_exc_note=?, deferred_to=?, "
+            "defer_count=COALESCE(defer_count,0)+1, budget_month=NULL "
+            "WHERE id=? AND status='budget_review'", (uname, now, note, to, pr_id))
+        if cur.rowcount != 1:
+            conn.rollback()
+            return False, "not_in_review"
+        audit(conn, pr_id, uname, "budget_deferred",
+              "Deferred to %s: the %s monthly budget is used up%s"
+              % (to, month, (" — " + note) if note else ""), ip)
+        _clear_mb_prompts(conn, pr)
+        notify_users(conn, _requester_people(conn, pr), "warning",
+                     "Deferred to next month: %s" % pr_no,
+                     "%s is deferred to %s because the %s monthly budget is used up. "
+                     "It comes back automatically on %s-01." % (pr_no, to, month, to),
+                     link=_pr_link(pr_id), personal=True)
+        conn.commit()
+        return True, "deferred"
+    finally:
+        conn.close()
+
+
+def _release_one(conn, pid, month, on):
+    pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pid,)).fetchone()
+    if not pr or pr["status"] != "deferred":
+        return None
+    verdict, _st, over_by = _monthly_verdict(conn, pr, month) if on else ("off", None, 0.0)
+    if verdict == "over":
+        if conn.execute("UPDATE pr_requests SET status='budget_review', budget_exc='review', "
+                        "budget_state='over_budget', budget_over_by=? "
+                        "WHERE id=? AND status='deferred'", (over_by, pid)).rowcount != 1:
+            return None
+        audit(conn, pid, "system", "budget_review",
+              "Back from deferral in %s, but still over the %s monthly budget by %s EGP. "
+              "Waiting for Finance again." % (month, month, "{:,.2f}".format(over_by)))
+        _tell_budget_review(conn, pr, month, over_by)
+        return "review"
+    if conn.execute("UPDATE pr_requests SET status='pending', budget_month=?, budget_state=?, "
+                    "budget_over_by=NULL WHERE id=? AND status='deferred'",
+                    (month, "budgeted" if verdict == "fits" else _pr_field(pr, "budget_state"),
+                     pid)).rowcount != 1:
+        return None
+    audit(conn, pid, "system", "budget_released",
+          "Back from deferral: charged to %s and back in the approval ladder." % month)
+    _activate_current(conn, pr, pr["pr_no"] + " needs your %s approval.")
+    notify_users(conn, _requester_people(conn, pr), "info", "Back from deferral: %s" % pr["pr_no"],
+                 "%s is back in the approval ladder for %s." % (pr["pr_no"], month),
+                 link=_pr_link(pid), personal=True)
+    return "released"
+
+
+def release_deferred(now=None):
+    """Scheduler sweep: every request deferred to this Cairo month (or earlier)
+    comes back. Inside the new month's budget (or the control is off, or the
+    department has no row) -> pending at the rung it stopped before, its signers
+    prompted; still over -> the CFO stage decides again. Idempotent: each row
+    moves once (UPDATE ... WHERE status='deferred'), so a second run, or two
+    processes, change nothing. One transaction per request."""
+    month = _month(now)
+    out = {"released": 0, "review": 0}
+    conn = get_db()
+    try:
+        ids = [r["id"] for r in conn.execute(
+            "SELECT id FROM pr_requests WHERE status='deferred' AND COALESCE(deferred_to,'')<>'' "
+            "AND deferred_to<=? ORDER BY id", (month,)).fetchall()]
+        if not ids:
+            return out
+        on = bool_setting(conn, MB_CONTROL)
+        from app.approvals import item_control as IC
+        for pid in ids:
+            try:
+                r = _release_one(conn, pid, month, on)
+                conn.commit()
+            except Exception:                                    # noqa: BLE001
+                conn.rollback()
+                log.exception("release_deferred: request %s", pid)
+                continue
+            if r:
+                out[r] += 1
+            if r == "released":
+                IC.reorder_one(conn, pid)
+        return out
+    finally:
+        conn.close()
+
+
+def budget_exception_queue(user):
+    """Requests waiting for THIS user's budget-exception decision (the CFO stage,
+    never their own), with the figures the decision rests on."""
+    if not user or not can_act(user, "cfo"):
+        return []
+    uname = user.get("username")
+    conn = get_db()
+    try:
+        rows = conn.execute("SELECT * FROM pr_requests WHERE status='budget_review' "
+                            "AND COALESCE(is_active,1)=1 ORDER BY id").fetchall()
+        month, out = _month(), []
+        for r in rows:
+            if r["requester"] == uname:
+                continue
+            _v, st, over_by = _monthly_verdict(conn, r, month)
+            d = dict(r)
+            d.update(_month=month, _value=egp_commitment(r), _over_by=over_by,
+                     _budget=(st or {}).get("amount"))
+            out.append(d)
+        return out
+    finally:
+        conn.close()
+
+
+def budget_strip(department, month=None, level="full"):
+    """The monthly budget strip for a department: None = show nothing.
+    level 'full' -> amounts (budget, spent, reserved, remaining); 'pct' -> the
+    % bar and state only. Shown while the monthly control is on (a department
+    with no row then reads 'no budget set') or a row exists for the month."""
+    if not level or not department:
+        return None
+    month = month or _month()
+    conn = get_db()
+    try:
+        on = bool_setting(conn, MB_CONTROL)
+        st = budget_status(department, month, conn=conn)
+    finally:
+        conn.close()
+    if st["amount"] is None:
+        return {"month": month, "state": "none", "on": on} if on else None
+    pct = st["pct"] or 0
+    out = {"month": month, "on": on, "pct": pct,
+           "state": "crit" if pct >= 100 else "warn" if pct >= 80 else "ok"}
+    if level == "full":
+        out.update({k: st[k] for k in ("amount", "spent", "reserved", "remaining", "currency")})
+    return out
+
+
+def month_grid(year, with_spent=False):
+    """The budget entry grid for one year: {"months": [...12 'YYYY-MM'], "depts",
+    "rows": {dept: [amount | None] * 12}, "spent": {dept: [EGP] * 12} (with_spent
+    only), "last": (by, at) of the latest change}. Departments: the request
+    form's list plus any that only has a monthly row."""
+    months = ["%04d-%02d" % (year, m) for m in range(1, 13)]
+    depts = list_departments()
+    conn = get_db()
+    try:
+        rows = conn.execute("SELECT department, period, amount, updated_by, updated_at "
+                            "FROM proc_budgets WHERE period LIKE ? ESCAPE '!' ORDER BY id",
+                            ("%04d-%%" % year,)).fetchall()
+        spent = conn.execute(
+            "SELECT department, " + _CHARGE_MONTH + " AS m, COALESCE(SUM(" + _EGP_GROSS_SQL
+            + "),0) s FROM pr_requests WHERE status IN " + _COMMITTED_IN + " AND "
+            + _CHARGE_MONTH + " LIKE ? ESCAPE '!' GROUP BY department, " + _CHARGE_MONTH,
+            ("%04d-%%" % year,)).fetchall() if with_spent else []
+    finally:
+        conn.close()
+    grid, last = {d: [None] * 12 for d in depts}, None
+    for r in rows:
+        p = str(r["period"] or "")
+        if len(p) != 7 or not p[5:7].isdigit() or not 1 <= int(p[5:7]) <= 12:
+            continue
+        cells = grid.setdefault(r["department"], [None] * 12)
+        if cells[int(p[5:7]) - 1] is None:          # a duplicate row: the first one wins
+            cells[int(p[5:7]) - 1] = float(r["amount"] or 0)
+        if r["updated_at"] and (last is None or r["updated_at"] > last[1]):
+            last = (r["updated_by"], r["updated_at"])
+    sp = {}
+    for r in spent:
+        m = str(r["m"] or "")
+        if r["department"] and len(m) == 7 and m[5:7].isdigit() and 1 <= int(m[5:7]) <= 12:
+            sp.setdefault(r["department"], [0.0] * 12)[int(m[5:7]) - 1] += float(r["s"] or 0)
+    return {"months": months, "depts": list(grid), "rows": grid,
+            "spent": {d: sp.get(d, [0.0] * 12) for d in grid} if with_spent else {},
+            "last": last}
+
+
+def save_month_budgets(year, cells, user=None, ip=None):
+    """Write the monthly grid, ALL OR NOTHING. cells: {(department, 1..12): text};
+    blank = no budget for that month (an existing row is removed), else a number
+    >= 0. Unknown departments and bad numbers refuse the whole save. Returns
+    (ok, code, detail): detail = [(dept, 'YYYY-MM', old, new)] on success, the
+    offending department / cell otherwise."""
+    known = set(month_grid(year)["depts"])   # the form's list + any with a monthly row
+    clean = {}
+    for (dept, m), raw in cells.items():
+        dept = (dept or "").strip()
+        if dept not in known:
+            return False, "unknown_dept", dept
+        s = str(raw if raw is not None else "").strip()
+        if s == "":
+            clean[(dept, m)] = None
+            continue
+        v = _money(s)
+        if v is None:
+            return False, "bad_amount", "%s %04d-%02d" % (dept, year, m)
+        clean[(dept, m)] = round(v, 2)
+    uname, now = (user or {}).get("username"), _now()
+    conn = get_db()
+    try:
+        have = {}
+        for r in conn.execute("SELECT department, period, amount FROM proc_budgets "
+                              "WHERE period LIKE ? ESCAPE '!' ORDER BY id",
+                              ("%04d-%%" % year,)).fetchall():
+            p = str(r["period"] or "")
+            if len(p) == 7 and p[5:7].isdigit():
+                have.setdefault((r["department"], int(p[5:7])), float(r["amount"] or 0))
+        changes = []
+        for (dept, m), v in sorted(clean.items()):
+            period, old = "%04d-%02d" % (year, m), have.get((dept, m))
+            key_exists = (dept, m) in have
+            if v is None:
+                if key_exists:
+                    conn.execute("DELETE FROM proc_budgets WHERE department=? AND period=?",
+                                 (dept, period))
+                    changes.append((dept, period, old, None))
+            elif not key_exists:
+                conn.execute("INSERT INTO proc_budgets (department, period, currency, amount, "
+                             "created_at, updated_by, updated_at) VALUES (?,?,?,?,?,?,?)",
+                             (dept, period, "EGP", v, now, uname, now))
+                changes.append((dept, period, None, v))
+            elif abs(old - v) > 0.004:
+                conn.execute("UPDATE proc_budgets SET amount=?, updated_by=?, updated_at=? "
+                             "WHERE department=? AND period=?", (v, uname, now, dept, period))
+                changes.append((dept, period, old, v))
+        if changes:
+            fmt = lambda x: "—" if x is None else "{:,.2f}".format(x)
+            _wf_audit(conn, uname, "wf_budget", ("Monthly budgets %d: %d change(s) — %s" % (
+                year, len(changes), "; ".join("%s %s: %s -> %s" % (d, p, fmt(o), fmt(n))
+                                               for d, p, o, n in changes)))[:2000], ip)
+        conn.commit()
+        return True, "", changes
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def month_template_xlsx(year):
+    """The grid as an Excel file to fill in: Department + the 12 months of
+    `year`, current values in place (blank = no budget)."""
+    from app.approvals.xlsx import _Sheet, MONEY
+    g = month_grid(year)
+    sh = _Sheet("Budgets %d" % year)
+    sh.table([("Department", None)] + [(m, MONEY) for m in g["months"]],
+             [[d] + g["rows"][d] for d in g["depts"]])
+    return sh.save()
+
+
+def parse_month_upload(raw, year):
+    """(cells, None) from an uploaded budget file (xlsx / xls / csv), or
+    (None, (code, detail)). Header row: 'Department' then the 12 months, by
+    position; a header naming another year's months is refused."""
+    from app.tabular import read_grid
+    try:
+        rows, _meta = read_grid(raw)
+    except Exception as exc:                                     # noqa: BLE001
+        return None, ("unreadable", str(exc)[:200])
+    hdr = next((i for i, r in enumerate(rows)
+                if r and str(r[0] or "").strip().lower() == "department"), None)
+    if hdr is None:
+        return None, ("no_header", "")
+    head = [str(x or "").strip() for x in rows[hdr]]
+    if len(head) > 1 and re.match(r"^\d{4}-\d{2}$", head[1]) and head[1][:4] != str(year):
+        return None, ("other_year", head[1][:4])
+    cells = {}
+    for r in rows[hdr + 1:]:
+        dept = str((r[0] if r else "") or "").strip()
+        if not dept:
+            continue
+        for m in range(1, 13):
+            cells[(dept, m)] = r[m] if len(r) > m else ""
+    return cells, None
 
 
 # --------------------------------------------------------------------------

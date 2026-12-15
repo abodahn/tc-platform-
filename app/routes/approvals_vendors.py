@@ -85,11 +85,38 @@ def vendor_doc(doc_id):
 @login_required
 @permission_required("proc_view")
 def add_comment(pr_id):
-    ok, code = V.add_comment(pr_id, request.form.get("body"), _u(), ip=_ip())
+    files = []
+    for f in request.files.getlist("files")[:V.COMMENT_FILES + 1]:   # one over the cap -> refused
+        if f and f.filename:
+            files.append((f.filename, f.mimetype, f.read(V.MAX_DOC + 1)))
+    ok, code = V.add_comment(pr_id, request.form.get("body"), _u(), ip=_ip(), files=files)
     if code == "not_found":
         abort(404)
     _flash_code(ok, code, "comment_saved_flash")
     return redirect(url_for("approvals.detail", pr_id=pr_id) + "#prComments")
+
+
+@bp.route("/comment-file/<int:file_id>")
+@login_required
+@permission_required("proc_view")
+def comment_file(file_id):
+    """A file sent with a comment: the sender's own always; somebody else's only
+    with the request's money view (vendors.comment_file_open) — a buyer's file is
+    often a priced quotation, so it takes the request documents' gate."""
+    row = V.get_comment_file(file_id)
+    if not row:
+        abort(404)
+    bundle = svc.get_pr(row["pr_id"])
+    user = _u() or {}
+    if not bundle or not svc.can_view_pr(user, bundle["pr"]):
+        abort(403)
+    if not V.comment_file_open(user, row, svc.money_view(user, bundle["pr"], bundle["steps"])):
+        abort(403)
+    try:
+        raw = base64.b64decode(row["content_b64"] or "")
+    except Exception:
+        abort(404)
+    return file_response(raw, row["content_type"], row["filename"] or "file")
 
 
 # --- template helpers ------------------------------------------------------

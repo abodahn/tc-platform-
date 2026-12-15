@@ -296,6 +296,9 @@ _merge_module_rbac(USERS_PERMISSIONS, USERS_ROLE_PERMS, USERS_ROLE_LABELS)
 # PPL_ROLE_PERMS is deliberately NOT merged: it would hand factory-wide /people access to existing line-manager roles (today's behaviour wins).
 # After procurement: factory_manager / ceo are reused, not re-created.
 _merge_module_rbac(HRM_PERMISSIONS, HRM_ROLE_PERMS, HRM_ROLE_LABELS)
+from app.gio.constants import (  # noqa: E402
+    GIO_PERMISSIONS, GIO_ROLE_PERMS, GIO_ROLE_LABELS)
+_merge_module_rbac(GIO_PERMISSIONS, GIO_ROLE_PERMS, GIO_ROLE_LABELS)
 
 
 # --- The manufacturing modules' permissions ---------------------------------
@@ -474,6 +477,12 @@ for _p, _d in _MODULE_PERM_DESC.items():
 for _p, _l in HRM_PERMISSION_LABELS.items():
     PERMISSION_LABELS.setdefault(_p, _l)
 
+from app.gio.constants import GIO_PERMISSION_LABELS, GIO_PERMISSION_DESC  # noqa: E402
+for _p, _l in GIO_PERMISSION_LABELS.items():
+    PERMISSION_LABELS.setdefault(_p, _l)
+for _p, _d in GIO_PERMISSION_DESC.items():
+    PERMISSION_DESC.setdefault(_p, _d)
+
 
 def permission_label(p):
     return PERMISSION_LABELS.get(p, p.replace("_", " ").capitalize())
@@ -501,6 +510,7 @@ _PERM_GROUPS = [
     ("plm_", "Product Development"),
     ("cut_", "Production Floor"),
     ("mes_", "Production Floor"),
+    ("gio_", "Production Floor"),
     ("wsh_", "Production Floor"),
     ("qc_", "Quality & Compliance"),
     ("cmp_", "Quality & Compliance"),

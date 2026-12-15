@@ -1,0 +1,18 @@
+<!doctype html>
+{# Floor TV shell (no base.html): dark, 16:9, no navigation, RTL aware. Strings are
+   rendered server-side with tx(), so a TV with no login and no app.js still
+   speaks Arabic / Turkish. Pages: tv_play.html (the boards), tv_message.html. #}
+<html lang="{{ lang }}" dir="{{ 'rtl' if lang == 'ar' else 'ltr' }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>{% block title %}{{ tx('gio.floor.tv.brand') }}{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-floor-tv.css') }}">
+<script src="{{ url_for('static', filename='js/gio-motion.js') }}" defer></script>
+</head>
+<body>
+{% block body %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Ask the floor{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-assist.css') }}">
+{% endblock %}
+{% block content %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow"><a href="{{ url_for('gio.index') }}" data-i18n="gio.title">Garments IO</a></div>
+    <h1 data-i18n="gio.assist.ask.title">Ask the floor</h1>
+    <div class="sub" data-i18n="gio.assist.ask.sub">Ask about output, efficiency, defects, bottlenecks, machines, operators or orders — in Arabic, English or Turkish.</div>
+  </div>
+  <div class="gio-actions">
+    {% if ai %}<span class="gio-chip info" data-i18n="gio.assist.mode.ai">AI with live data</span>
+    {% else %}<span class="gio-chip" data-i18n="gio.assist.mode.offline">Offline answers from live data</span>{% endif %}
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.assist_insights') }}"><span data-i18n="gio.assist.tile.insights">Daily insights</span></a>
+  </div>
+</div>
+
+<form class="panel" method="get" action="{{ url_for('gio.assist_ask') }}" id="gaForm" role="search">
+  <div class="panel-pad">
+    <label class="sr-only" for="gaQ" data-i18n="gio.assist.ask.label">Your question</label>
+    <div class="ga-row">
+      <input id="gaQ" name="q" class="ga-input" type="search" maxlength="300" autocomplete="off" dir="auto"
+             value="{{ q }}" placeholder="e.g. How is line 3 doing today?" data-i18n-ph="gio.assist.ask.ph" required>
+      <button class="btn btn-primary gio-big" type="submit" id="gaGo"><span data-i18n="gio.assist.ask.go">Ask</span></button>
+    </div>
+    <div class="ga-chips" role="group" aria-labelledby="gaChipsH">
+      <span class="sr-only" id="gaChipsH" data-i18n="gio.assist.ask.chips">Suggested questions</span>
+      {% for c in chips %}
+      <button type="button" class="ga-chip" data-ga-chip><span data-i18n="{{ c.key }}">{{ c.en }}</span>{% if c.arg %} <bdi>{{ c.arg }}</bdi>{% endif %}</button>
+      {% endfor %}
+    </div>
+    <output class="ga-err" id="gaErr" role="alert">{% if err %}<span data-i18n="gio.assist.err.failed">Could not answer right now. Try again in a moment.</span>{% endif %}</output>
+  </div>
+</form>
+
+<div class="ga-list" id="gaList" aria-live="polite">
+  {% if ans %}
+  <article class="panel ga-answer">
+    <div class="panel-pad">
+      <div class="ga-q" dir="auto">{{ q }}</div>
+      <p class="ga-text" dir="auto">{{ ans.text }}</p>
+      {% if ans.table and ans.table.rows %}
+      <div class="tbl-scroll"><table class="tbl">
+        <thead><tr>{% for c in ans.table.cols %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for r in ans.table.rows %}<tr>{% for v in r %}<td{% if ans.table.kinds[loop.index0] in ('int','num') %} class="gio-num"{% endif %}>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table></div>
+      {% endif %}
+      <div class="ga-meta">
+        {% if ans.source %}<span><span data-i18n="gio.assist.source">Source</span>: {{ ans.source }}</span> ·{% endif %}
+        <span><span data-i18n="gio.asof">As of</span> {{ ans.asof }}</span> ·
+        {% if ans.mode == 'ai' %}<span data-i18n="gio.assist.mode.ai">AI with live data</span>{% else %}<span data-i18n="gio.assist.mode.offline">Offline answers from live data</span>{% endif %}
+      </div>
+      {% if ans.links %}<div class="flex gap wrap mt-4">{% for l in ans.links %}<a class="btn btn-ghost btn-sm ga-link" href="{{ l.url }}">{{ l.label }}</a>{% endfor %}</div>{% endif %}
+    </div>
+  </article>
+  {% elif not q %}
+  <div class="panel" id="gaEmpty"><div class="gio-empty">
+    <b data-i18n="gio.assist.ask.empty">Tap a question above, or type your own.</b>
+    <span data-i18n="gio.assist.ask.empty_sub">Answers come from today's MES, scans, quality checks, maintenance and orders — with the numbers and where they came from.</span>
+  </div></div>
+  {% endif %}
+</div>
+
+<template id="gaTpl">
+  <article class="panel ga-answer">
+    <div class="panel-pad">
+      <div class="ga-q" dir="auto"></div>
+      <p class="ga-text" dir="auto"></p>
+      <div class="tbl-scroll" hidden><table class="tbl"><thead><tr></tr></thead><tbody></tbody></table></div>
+      <div class="ga-meta">
+        <span class="ga-src" hidden><span data-i18n="gio.assist.source">Source</span>: <span></span> ·</span>
+        <span><span data-i18n="gio.asof">As of</span> <span class="ga-asof"></span></span> ·
+        <span class="ga-mode-ai" data-i18n="gio.assist.mode.ai" hidden>AI with live data</span>
+        <span class="ga-mode-off" data-i18n="gio.assist.mode.offline" hidden>Offline answers from live data</span>
+      </div>
+      <div class="flex gap wrap mt-4 ga-links"></div>
+    </div>
+  </article>
+</template>
+<span hidden id="gaBusy" data-i18n="gio.assist.ask.busy">Looking at the floor…</span>
+<span hidden id="gaErrEmpty" data-i18n="gio.assist.err.empty">Type a question first.</span>
+<span hidden id="gaErrLong" data-i18n="gio.assist.err.too_long">That question is too long — keep it under 300 characters.</span>
+<span hidden id="gaErrFail" data-i18n="gio.assist.err.failed">Could not answer right now. Try again in a moment.</span>
+<span hidden id="gaErrNet" data-i18n="gio.assist.err.network">No connection — try again.</span>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/gio-scan.js') }}"></script>
+<script src="{{ url_for('static', filename='js/gio-assist.js') }}"></script>
+{% endblock %}

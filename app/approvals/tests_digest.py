@@ -238,7 +238,10 @@ def run():
            [n for n, _ in S._sweeps()] == ["escalations",
                                           "mnt_parts_pm",        # maintenance lane D: PM + stalled parts
                                           "aging_alerts", "quote_wait",
-                                          "overdue_deliveries", "weekly_digest", "market_checks",
+                                          "overdue_deliveries", "weekly_digest",
+                                          "monthly_report",     # monthly report email (1st, 08:00 Cairo)
+                                          "market_checks",
+                                          "budget_deferrals",   # monthly budget lane A
                                           "hrm_lifecycle",      # HR lane A
                                           "hrm_time_daily_build",   # lane B
                                           "hrm_day90",           # HR lane D: day-90 reminder
@@ -246,7 +249,8 @@ def run():
                                           "hrm_learn_certs", "hrm_perf_lc",   # HR lane E
                                           "hrm_g_sweep",         # HR lane G
                                           "hrm_engage",          # HR lane H
-                                          "hrm_adm_settings_due", "hrm_trv_passports",   # HR lane I
+                                          "hrm_adm_settings_due", "hrm_trv_passports", "gio_sweep",   # HR lane I
+                                          "maintenance_alerts",
                                           "integrated_notifications"])   # system alerts -> bell without a browser
 
         # ---------------- schedule boundary ----------------

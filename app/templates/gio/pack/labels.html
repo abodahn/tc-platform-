@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}{{ o.order_no }} · Carton labels{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-pack.css') }}">
+<style>@page { size: {{ 'A6' if layout == 'a6' else 'A4' }}; margin: {{ '0' if layout == 'a6' else '8mm' }}; }</style>
+{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.pack_order', order_id=o.id) %}
+<div class="gio-head pk-noprint">
+  <div>
+    <div class="eyebrow">{{ o.order_no }}</div>
+    <h1 data-i18n="gio.pack.labels.title">Carton labels</h1>
+    <div class="sub" data-i18n="gio.pack.labels.sub">A6 = one label per page (label printer). A4 = two labels per sheet. Shipping marks print in English.</div>
+  </div>
+  <div class="gio-actions">
+    <button class="btn btn-primary btn-sm" type="button" onclick="window.print()" {{ 'disabled' if not rows }} data-i18n="gio.pack.print">Print</button>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.pack_order', order_id=o.id) }}" data-i18n="gio.back">Back</a>
+  </div>
+</div>
+
+<form class="panel pk-noprint" method="get">
+  <div class="panel-pad flex gap wrap center">
+    <div class="pk-mode">
+      <label><input type="radio" name="layout" value="a6" {{ 'checked' if layout == 'a6' }}><span data-i18n="gio.pack.labels.a6">A6, one per page</span></label>
+      <label><input type="radio" name="layout" value="a4" {{ 'checked' if layout == 'a4' }}><span data-i18n="gio.pack.labels.a4">A4, two per sheet</span></label>
+    </div>
+    <label class="flex gap center"><span data-i18n="gio.pack.labels.from">From carton</span>
+      <input name="from" type="number" min="1" inputmode="numeric" value="{{ lo or '' }}" style="width:90px;min-height:44px"></label>
+    <label class="flex gap center"><span data-i18n="gio.pack.labels.to">to</span>
+      <input name="to" type="number" min="1" inputmode="numeric" value="{{ hi or '' }}" style="width:90px;min-height:44px"></label>
+    <button class="btn btn-ghost btn-sm" type="submit" data-i18n="gio.pack.labels.show">Show</button>
+    <span class="muted">{{ rows|length }} <span data-i18n="gio.pack.labels.count">labels</span></span>
+  </div>
+</form>
+
+{% if rows %}
+<div class="pk-print mt-4">
+  <div class="pk-sheet {{ layout }}">
+    {# Shipping marks are read by the buyer and the forwarder: English by convention. #}
+    {% for c in rows %}
+    <article class="pk-label" lang="en" dir="ltr">
+      <div class="top">
+        <div class="qr" aria-hidden="true">{{ c.qr|safe }}</div>
+        <div>
+          <div class="bc">{{ c.barcode }}</div>
+          <div class="n">{{ c.carton_no }} / {{ of }}</div>
+          <div style="font-size:9pt">CARTON NO. / TOTAL</div>
+        </div>
+      </div>
+      <div class="kv">
+        <b>ORDER</b><span>{{ o.order_no }}</span>
+        <b>BUYER PO</b><span>{{ o.po_no or '—' }}</span>
+        <b>STYLE</b><span>{{ o.style_ref or '' }} {{ o.style_name or '' }}</span>
+        <b>COLOUR</b><span>{{ c.color or '—' }}</span>
+      </div>
+      <table>
+        <thead><tr><th>SIZE</th>{% for i in c['items'] %}<th>{{ i.size }}</th>{% endfor %}<th>TOTAL</th></tr></thead>
+        <tbody><tr><th>PCS</th>
+          {% for i in c['items'] %}<td class="q">{{ i.qty_packed if c.status in ('closed','shipped') else i.qty_planned }}</td>{% endfor %}
+          <td class="q"><b>{{ c.pcs_packed if c.status in ('closed','shipped') else c.pcs_planned }}</b></td></tr></tbody>
+      </table>
+      <div class="kv">
+        <b>G.W.</b><span>{{ '%.2f'|format(c.gross_kg) if c.gross_kg is not none else '______' }} KG</span>
+        <b>N.W.</b><span>{{ '%.2f'|format(c.net_kg) if c.net_kg is not none else '______' }} KG</span>
+        {% if c.length_cm %}<b>MEAS.</b><span>{{ c.length_cm|round(0)|int }} × {{ c.width_cm|round(0)|int }} × {{ c.height_cm|round(0)|int }} CM</span>{% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+</div>
+{% else %}
+<div class="panel mt-4"><div class="gio-empty">
+  <b data-i18n="gio.pack.no_cartons">No cartons planned</b>
+  <span data-i18n="gio.pack.labels.none_d">Plan the order's cartons first, or widen the carton range.</span>
+</div></div>
+{% endif %}
+{% endblock %}

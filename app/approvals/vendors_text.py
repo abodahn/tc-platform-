@@ -25,6 +25,9 @@ UI_FLASH = {
         "comment_required_flash": "Write the comment first.",
         "comment_too_long_flash": "The comment is too long (max 1000 characters).",
         "comment_forbidden_flash": "Only the requester, the signers, buyers and admins can comment on this request.",
+        "comment_files_many_flash": "Attach 3 files at most to one comment.",
+        "comment_file_type_flash": "Attach a PDF, a photo (PNG, JPG, WEBP) or an Excel/CSV file.",
+        "comment_file_large_flash": "A file is too large (max 3 MB each).",
     },
     "ar": {
         "vendor_pending_flash": "المورد ده لسه مستني الاعتماد. لازم الحسابات أو مسؤول المشتريات يعتمده من صفحة الموردين قبل ما نختاره أو نرسّي عليه أو نطلع له أمر شراء أو ندفع له.",
@@ -44,6 +47,9 @@ UI_FLASH = {
         "comment_required_flash": "اكتب التعليق الأول.",
         "comment_too_long_flash": "التعليق طويل قوي (الحد الأقصى 1000 حرف).",
         "comment_forbidden_flash": "مقدّم الطلب والموقّعين والمشتريات والمسؤولين بس هم اللي يقدروا يعلّقوا على الطلب ده.",
+        "comment_files_many_flash": "ارفق 3 ملفات بالكتير في التعليق الواحد.",
+        "comment_file_type_flash": "ارفق ملف PDF أو صورة (PNG أو JPG أو WEBP) أو إكسل/CSV.",
+        "comment_file_large_flash": "فيه ملف كبير قوي (الحد الأقصى 3 ميجا للملف).",
     },
     "tr": {
         "vendor_pending_flash": "Bu tedarikçi hâlâ onay bekliyor. Seçilmeden, kalem verilmeden, sipariş açılmadan veya ödeme yapılmadan önce Finans ya da bir satın alma yöneticisi Tedarikçiler sayfasından onaylamalıdır.",
@@ -63,6 +69,9 @@ UI_FLASH = {
         "comment_required_flash": "Önce yorumu yazın.",
         "comment_too_long_flash": "Yorum çok uzun (en fazla 1000 karakter).",
         "comment_forbidden_flash": "Bu talebe yalnızca talep eden, imzacılar, satın alma ve yöneticiler yorum yazabilir.",
+        "comment_files_many_flash": "Bir yoruma en fazla 3 dosya ekleyin.",
+        "comment_file_type_flash": "PDF, fotoğraf (PNG, JPG, WEBP) veya Excel/CSV dosyası ekleyin.",
+        "comment_file_large_flash": "Bir dosya çok büyük (her biri en fazla 3 MB).",
     },
 }
 

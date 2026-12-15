@@ -189,6 +189,8 @@ def visible_nav_for(user):
         from app.hrm.comp.common import nav_hidden as _hrm_f_hidden
         _hide += _hrm_f_hidden(user)
         # ---- end lane F ----
+        from app.approvals.monthly_report import nav_hidden as _mrep_hidden
+        _hide += _mrep_hidden(user)
         from app import proc_scope
         _only = proc_scope.NAV_KEYS if proc_scope.is_procurement_only(user) else None
         for section in NAV:
@@ -576,7 +578,8 @@ def _factory_pulse(user):
         total = int(r["total"] or 0)
         if not total:
             return None
-        mine = len(proc.my_queue(user) or [])
+        mine = len(proc.my_queue(user) or []) + len(proc.budget_exception_queue(user) or [])
+
         return [tile("pr_sign", "check", "exec.pr_sign", mine,
                      url_for("approvals.index"), "crit" if mine else "good",
                      total, "exec.scope_prs")]
@@ -1348,6 +1351,14 @@ def search():
                     results.append({"type": "module", "name": _gt(lg, "sav.nav"),
                                     "sub": _gt(lg, "nav.proc_home"),
                                     "url": url_for("approvals.savings")})
+            # Monthly report: the page's own scope (finance / management / warehouse / mapped managers).
+            if fuzzy(" ".join(_gt(x, k) for x in ("en", "ar", "tr")
+                              for k in ("mrep.nav", "mrep.search_terms"))):
+                from app.approvals.monthly_report import nav_hidden as _mrep_hidden
+                if not _mrep_hidden(user):
+                    results.append({"type": "module", "name": _gt(lg, "mrep.nav"),
+                                    "sub": _gt(lg, "nav.proc_home"),
+                                    "url": url_for("approvals.monthly_report")})
             # Item history: every procurement viewer (rows they may not open are masked there).
             if fuzzy(" ".join(_gt(x, k) for x in ("en", "ar", "tr")
                               for k in ("proc.itemlife.nav", "proc.itemlife.search_terms"))):
@@ -1435,6 +1446,13 @@ def search():
             except Exception:
                 pass
         # --- end HR lane A ---
+        # --- Garments IO: bundles, operators, cartons, CAPAs ... (each lane's search()) ---
+        if user_has_permission(user, "gio_view") and not proc_only:
+            try:
+                from app.gio import core as _gio
+                results.extend(_gio.search(conn, q, user))
+            except Exception:
+                conn.rollback()
         # --- lane B: time & leave requests and shifts ---
         if user_has_permission(user, "hrm_time_view"):
             _scan("SELECT r.id, r.ref, r.kind, r.status, e.employee_code, e.employee_name FROM hrm_time_requests r "
@@ -1681,6 +1699,13 @@ def my_work():
         except Exception:
             pass
 
+    if user_has_permission(user, "proc_view"):   # monthly budget: the CFO stage's decisions
+        try:
+            from app.approvals import services as proc
+            data["mb_queue"] = proc.budget_exception_queue(user)
+        except Exception:
+            pass
+
     if user_has_permission(user, "maint_approve"):
         try:
             conn = get_db()
@@ -1901,6 +1926,18 @@ def my_work():
         except Exception:
             pass
 
+    # Garments IO: open CAPAs, cartons to close, re-plans to approve ... (each lane's my_work()).
+    if user_has_permission(user, "gio_view"):
+        try:
+            from app.gio import core as _gio
+            conn = get_db()
+            try:
+                data["gio_items"] = _gio.my_work(conn, user)[:12]
+            finally:
+                conn.close()
+        except Exception:
+            pass
+
     try:
         notifs, _unread = _unread_notifications(user)   # scope applied in bell_scope
         data["alerts"] = [n for n in notifs if not n["is_read"]][:8]
@@ -1926,7 +1963,9 @@ def my_work():
                      + len(data.get("maint_close") or [])
                      + sum(1 for t in data["my_tickets"] if t.get("turn"))
                      + (1 if data.get("preorders_n") else 0)
-                     + len(data.get("agr_queue") or []))
+                     + len(data.get("agr_queue") or [])
+                     + len(data.get("gio_items") or [])
+                     + len(data.get("mb_queue") or []))
     from app.calls import services as _calls
     if _calls.allowed(user):
         try:

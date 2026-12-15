@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}Packing station{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-pack.css') }}">
+{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+<div class="gio-head">
+  <div>
+    <div class="eyebrow" data-i18n="gio.group.packing">Packing</div>
+    <h1 data-i18n="gio.pack.tile.station">Packing station</h1>
+    <div class="sub" data-i18n="gio.pack.st.sub">Scan the carton label, then scan each piece (or tap +1). Close the carton when it is full.</div>
+  </div>
+  <div class="gio-actions">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.pack_orders') }}" data-i18n="gio.pack.tile.plan">Carton planning</a>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.pack_ready') }}" data-i18n="gio.pack.tile.ready">Ready to ship</a>
+  </div>
+</div>
+
+<div id="pkStation" data-scan="{{ url_for('gio.pack_api_scan') }}" data-close="{{ url_for('gio.pack_api_close') }}"
+     data-carton='{{ c|tojson if c else "null" }}'>
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <section class="panel">
+    <div class="panel-pad">
+      <div class="gio-scan" data-gio-scan>
+        <video data-gs-video hidden playsinline muted></video>
+        <button type="button" class="btn btn-ghost gio-big" data-gs-cam hidden aria-pressed="false"><span data-i18n="gio.pack.camera">Camera</span></button>
+        <label class="muted" for="pkCode" data-i18n="gio.pack.st.scan_label">Scan a carton label or a piece</label>
+        <input id="pkCode" data-gs-input autocomplete="off" inputmode="text" enterkeyhint="go">
+        <output data-gs-msg class="gs-msg" aria-live="assertive"></output>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel mt-4" id="pkCarton" {{ 'hidden' if not c }} aria-live="polite">
+    <div class="panel-pad">
+      <div class="pk-ctn-head">
+        <div>
+          <div class="bc" data-k="bc">{{ c.barcode if c else '' }}</div>
+          <div class="muted" data-k="order"></div>
+        </div>
+        <div class="flex gap center wrap">
+          <span class="muted"><span data-i18n="gio.pack.carton">Carton</span> <b data-k="no"></b></span>
+          <span class="gio-chip" data-k="status"></span>
+        </div>
+      </div>
+      <div class="flex gap center wrap" style="justify-content:space-between;margin-bottom:8px">
+        <span class="pk-total" data-k="total"></span>
+        <span class="muted" data-i18n="gio.pack.st.pcs_packed">pieces packed</span>
+      </div>
+      <div class="gio-bar" data-k="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i style="width:0"></i></div>
+      <div class="pk-rows mt-4" data-k="rows"></div>
+
+      <form data-k="close" class="pk-close" novalidate>
+        <div class="field">
+          <label for="pkGross" data-i18n="gio.pack.gross">Gross kg</label>
+          <input id="pkGross" name="gross_kg" inputmode="decimal" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="pkNet" data-i18n="gio.pack.net">Net kg</label>
+          <input id="pkNet" name="net_kg" inputmode="decimal" autocomplete="off">
+        </div>
+        <div class="field wide">
+          <label for="pkReason" data-i18n="gio.pack.st.reason">Why is this carton short?</label>
+          <input id="pkReason" name="reason" maxlength="200" autocomplete="off">
+        </div>
+        <button type="submit" class="btn btn-primary gio-big wide"><span data-i18n="gio.pack.st.close">Close carton</span></button>
+      </form>
+
+      <div class="flex gap wrap mt-4">
+        <a class="btn btn-ghost btn-sm" data-k="label" data-base="{{ url_for('gio.pack_labels', order_id=0) }}" href="#" data-i18n="gio.pack.print_label">Print label</a>
+        {% if can('gio_manage') %}
+        <form method="post" data-k="reopen" data-base="{{ url_for('gio.pack_reopen', carton_id=0) }}" action="#" hidden>
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="btn btn-ghost btn-sm" type="submit" data-i18n="gio.pack.st.reopen">Reopen carton</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  <div class="gio-grid-2 mt-4">
+    <section class="panel">
+      <div class="panel-head"><h3 data-i18n="gio.pack.st.open">Open cartons</h3></div>
+      <div class="panel-pad">
+        {% if opened %}
+        <div class="pk-chips">
+          {% for o in opened %}
+          <a href="{{ url_for('gio.pack_station', carton=o.id) }}">
+            <b>{{ o.barcode }}</b>
+            <small>{{ o.order_no or '' }} · {{ o.color or '' }} · {{ o.pcs_packed }}/{{ o.pcs_planned }}{% if o.hours >= open_hours %} · <span class="gs-warn">{{ o.hours|int }}h</span>{% endif %}</small>
+          </a>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="muted" data-i18n="gio.pack.st.no_open">No carton is being packed right now.</div>
+        {% endif %}
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h3 data-i18n="gio.pack.st.next">Next to pack</h3></div>
+      <div class="panel-pad">
+        {% if nxt %}
+        <div class="pk-chips">
+          {% for o in nxt %}
+          <a href="{{ url_for('gio.pack_station', carton=o.id) }}">
+            <b>{{ o.barcode }}</b>
+            <small>{{ o.order_no or '' }} · {{ o.color or '' }} · {{ o.pcs_planned }} <span data-i18n="gio.pcs">pcs</span>{% if o.ship_date %} · {{ o.ship_date }}{% endif %}</small>
+          </a>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="gio-empty">
+          <b data-i18n="gio.pack.st.no_plan">No planned cartons</b>
+          <span data-i18n="gio.pack.st.no_plan_d">Open an order in Carton planning, enter its size grid and plan the cartons.</span>
+          <div class="mt-4"><a class="btn btn-primary" href="{{ url_for('gio.pack_orders') }}" data-i18n="gio.pack.tile.plan">Carton planning</a></div>
+        </div>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/gio-scan.js') }}"></script>
+<script src="{{ url_for('static', filename='js/gio-pack.js') }}"></script>
+{% endblock %}

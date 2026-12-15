@@ -104,11 +104,12 @@ def _html_to_text(html):
 
 
 def send_html_to(recipients, subject: str, html: str, text: str = None,
-                 important: bool = False) -> bool:
+                 important: bool = False, attachments=None) -> bool:
     """Send a branded HTML email (with a plain-text fallback) to specific recipients.
     Reuses the platform SMTP config. Header-injection safe. No-op when SMTP isn't
     configured. Never logs the body or any token/secret it may contain.
-    important=True flags it High importance in Outlook / Gmail / Apple Mail."""
+    important=True flags it High importance in Outlook / Gmail / Apple Mail.
+    attachments = [(filename, bytes, mimetype), ...] as in send_email_to."""
     recips = [r for r in (recipients or []) if r and "@" in r and "\n" not in r and "\r" not in r]
     if not (Config.SMTP_HOST and recips):
         log.info("EMAIL (skipped — SMTP not configured / no recipients): %s", _safe_header(subject))
@@ -124,6 +125,10 @@ def send_html_to(recipients, subject: str, html: str, text: str = None,
             msg["Priority"] = "urgent"
         msg.set_content(text or _html_to_text(html))
         msg.add_alternative(html, subtype="html")
+        for fname, data, mime in (attachments or []):
+            maintype, _, subtype = (mime or "application/octet-stream").partition("/")
+            msg.add_attachment(data, maintype=maintype, subtype=subtype or "octet-stream",
+                               filename=fname)
         with smtplib.SMTP(Config.SMTP_HOST, Config.SMTP_PORT, timeout=15) as s:
             if Config.SMTP_TLS:
                 s.starttls(context=ssl.create_default_context())

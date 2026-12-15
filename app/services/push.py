@@ -295,10 +295,13 @@ def _trim(text, n):
 
 
 def payload_for(row):
-    return {"title": _trim(row.get("title"), 100) or APP_TITLE,
-            "body": _trim(row.get("message"), 180),
-            "url": safe_url(row.get("link")),
-            "tag": "tc-n-%s" % row.get("id")}
+    p = {"title": _trim(row.get("title"), 100) or APP_TITLE,
+         "body": _trim(row.get("message"), 180),
+         "url": safe_url(row.get("link")),
+         "tag": "tc-n-%s" % row.get("id")}
+    if "buzz=1" in (row.get("link") or ""):   # approvals/remind.py: stay on screen + vibrate
+        p["kind"] = "buzz"
+    return p
 
 
 def _lang(code):

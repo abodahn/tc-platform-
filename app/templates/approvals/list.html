@@ -200,7 +200,7 @@
         {% set href = url_for('approvals.detail', pr_id=pr.id) %}
         {% set bk = board[pr.id] %}
         {% set prio = pr.priority or 'normal' %}
-        <tr onclick="if(!event.target.closest('a'))location.href='{{ href }}'"
+        <tr onclick="if(!event.target.closest('a,form'))location.href='{{ href }}'"
             data-lv-href="{{ href }}" data-lv-preview="{{ url_for('approvals.preview', pr_id=pr.id) }}"
             data-lv-board="{{ lvv(*bk) }}" data-lv-group-stage="{{ lvv(*bk) }}"
             data-lv-group-status="{{ lvv(pr.status, status_label(pr.status), 'proc.status.' ~ pr.status) }}"
@@ -232,9 +232,20 @@
             {% else %}<span class="pl-wlbl"><span data-i18n="proc.waiting_for">Waiting for</span>:</span>
               {% if w.kind == 'hold' %}<span class="badge b-pending" data-i18n="proc.waiting_hold">On hold</span>
               {% elif w.kind == 'requester' %}<span class="tag" data-i18n="proc.waiting_requester">Requester</span>
+              {% elif w.kind == 'budget' %}<span class="badge b-budget_review" data-i18n="mb.wait_budget">Finance — budget exception</span>
+              {% elif w.kind == 'deferred' %}<span class="badge b-deferred"><span data-i18n="mb.deferred_to">Deferred to</span> <bdi>{{ mb_month(w.month) }}</bdi></span>
+              {% elif w.kind == 'revision' %}{% for key, label in w.stages %}<span class="tag"{% if proc_i18n_has('proc.analytics.stg.' ~ key) %} data-i18n="proc.analytics.stg.{{ key }}"{% endif %}>{{ label }}</span>{% endfor %}
+                <span class="badge b-pending" data-i18n="proc.porev.wait_tag">PO price change</span>
+
               {% else %}
                 {% for key, label in w.stages %}<span class="tag"{% if proc_i18n_has('proc.analytics.stg.' ~ key) %} data-i18n="proc.analytics.stg.{{ key }}"{% endif %}>{{ label }}</span>{% endfor %}
                 {% if w.kind == 'nobody' %}<span class="pl-nobody" data-i18n="proc.waiting_nobody">No signer — admin must assign</span>{% endif %}
+                {% set rm = remind.get(pr.id) %}
+                {% if rm %}{% if rm.sent %}<span class="pl-remind is-sent" data-i18n="proc.remind.sent">Reminder sent</span>
+                {% else %}<form method="post" action="{{ url_for('approvals.remind_signer', pr_id=pr.id) }}" class="pl-remind-f">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ url_for('approvals.listing', **keep) }}">
+                  <button type="submit" class="pl-remind" title="Waiting {{ rm.days }} days — send a reminder with a sound" data-i18n-title="proc.remind.tip">&#128276; <span data-i18n="proc.remind.btn">Reminder</span> <bdi>{{ rm.days }} <span data-i18n="proc.remind.days">days</span></bdi></button>
+                </form>{% endif %}{% endif %}
                 {% if trk.get(pr.id) %}<div class="pl-trk muted">{% with t = trk[pr.id], no_stage = 1 %}{% include "approvals/_track_line.html" %}{% endwith %}</div>{% endif %}
               {% endif %}
             {% endif %}

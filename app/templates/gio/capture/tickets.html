@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Bundle tickets{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/gio.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gio-capture.css') }}">{% endblock %}
+{% block content %}
+{% set back_parent = url_for('gio.index') %}
+<div class="gio-head">
+  <div>
+    <h1 data-i18n="gio.capture.tk.title">Bundle tickets</h1>
+    <div class="sub" data-i18n="gio.capture.tk.sub">Pick a cut lay, check the bundles, create them once, then print one QR ticket per bundle.</div>
+  </div>
+</div>
+
+{% if pv %}
+{% set lay = pv.lay %}
+<section class="panel" aria-labelledby="gcPvH">
+  <div class="panel-head"><h3 id="gcPvH"><span data-i18n="gio.capture.tk.lay">Lay</span> {{ lay.lay_no or lay.id }}</h3>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('gio.capture_tickets') }}" data-i18n="gio.capture.tk.all_lays">All lays</a></div>
+  <div class="panel-pad">
+    <div class="gio-kpis">
+      <div class="gio-kpi"><div class="v">{{ pv.order.order_no if pv.order else '—' }}</div><div class="l" data-i18n="gio.order">Order</div></div>
+      <div class="gio-kpi"><div class="v">{{ lay.plies or 0 }}</div><div class="l" data-i18n="gio.capture.tk.plies">Plies</div></div>
+      <div class="gio-kpi"><div class="v">{{ pv.pieces }}</div><div class="l" data-i18n="gio.capture.tk.pieces">Pieces</div></div>
+      <div class="gio-kpi {{ 'ok' if pv.existing else '' }}"><div class="v">{{ pv.existing or pv.count }}</div>
+        <div class="l" data-i18n="{{ 'gio.capture.tk.made' if pv.existing else 'gio.capture.tk.to_make' }}">{{ 'Bundles made' if pv.existing else 'Bundles to make' }}</div></div>
+    </div>
+    <p class="muted"><span data-i18n="gio.capture.tk.ratio">Size ratio</span>: <b>{{ lay.size_ratio or '—' }}</b>
+      {% if lay.colour %} · {{ lay.colour }}{% endif %}{% if lay.shade_lot %} · <span data-i18n="gio.capture.tk.shade">Shade lot</span> {{ lay.shade_lot }}{% endif %}</p>
+
+    {% if pv.problems or pv.warnings %}
+    <ul class="gc-problems">
+      {% for p in pv.problems %}<li class="gio-chip crit" data-i18n="{{ p }}">{{ p }}</li>{% endfor %}
+      {% for w in pv.warnings %}<li class="gio-chip warn" data-i18n="{{ w }}">{{ w }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if pv.plan %}
+    <div class="tbl-scroll"><table class="tbl">
+      <thead><tr><th data-i18n="gio.capture.tk.size">Size</th><th class="gio-num" data-i18n="gio.capture.tk.ratio_n">Ratio</th>
+        <th class="gio-num" data-i18n="gio.capture.tk.pieces">Pieces</th><th data-i18n="gio.capture.tk.bundles">Bundles</th></tr></thead>
+      <tbody>
+      {% for p in pv.plan %}
+      <tr><td><b>{{ p.size }}</b></td><td class="gio-num">{{ p.ratio }}</td><td class="gio-num">{{ p.pieces }}</td>
+        <td class="muted">{{ p.bundles|length }} × {% set qs = p.bundles|unique|list %}{{ qs|join(' / ') }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% endif %}
+
+    {% if pv.existing %}
+    <div class="gc-big-actions mt-4">
+      <a class="btn btn-primary gio-big" href="{{ url_for('gio.capture_tickets_print', lay=lay.id) }}">
+        <svg class="ico" aria-hidden="true"><use href="#i-qr"/></svg><span data-i18n="gio.capture.tk.print">Print tickets</span></a>
+    </div>
+    {% else %}
+    <form method="get" class="gc-inline mt-4">
+      <input type="hidden" name="lay" value="{{ lay.id }}">
+      <label class="gc-inline"><span data-i18n="gio.capture.tk.size_lbl">Pieces per bundle</span>
+        <input type="number" name="size" min="1" max="{{ max_size }}" value="{{ pv.bundle_size }}" style="width:90px"></label>
+      <button class="btn btn-ghost btn-sm" data-i18n="gio.capture.tk.recalc">Recalculate</button>
+    </form>
+    {% if not pv.problems %}
+    <form method="post" action="{{ url_for('gio.capture_tickets_generate') }}" class="gc-form mt-4">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="lay_id" value="{{ lay.id }}"><input type="hidden" name="bundle_size" value="{{ pv.bundle_size }}">
+      <label><span data-i18n="gio.capture.tk.line">Sewing line (optional)</span>
+        <select name="line_id"><option value="" data-i18n="gio.capture.tk.line_later">Decide at the first scan</option>
+          {% for l in lines %}<option value="{{ l.id }}">{{ l.name }}</option>{% endfor %}</select></label>
+      <button class="btn btn-primary gio-big"><span data-i18n="gio.capture.tk.create">Create bundles</span> ({{ pv.count }})</button>
+    </form>
+    {% endif %}
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+
+<section class="panel {{ 'mt-4' if pv }}">
+  <div class="panel-head"><h3 data-i18n="gio.capture.tk.lays">Cut lays</h3></div>
+  {% if lays %}
+  <div class="tbl-scroll"><table class="tbl">
+    <thead><tr><th data-i18n="gio.capture.tk.lay">Lay</th><th data-i18n="gio.order">Order</th><th data-i18n="gio.capture.tk.ratio">Size ratio</th>
+      <th class="gio-num" data-i18n="gio.capture.tk.plies">Plies</th><th data-i18n="gio.status">Status</th><th class="gio-num" data-i18n="gio.capture.tk.bundles">Bundles</th><th></th></tr></thead>
+    <tbody>
+    {% for l in lays %}
+    <tr>
+      <td><b>{{ l.lay_no or l.id }}</b><div class="muted" style="font-size:12px">{{ l.colour or '' }}{% if l.shade_lot %} · {{ l.shade_lot }}{% endif %}</div></td>
+      <td>{{ l.order_no or '—' }}<div class="muted" style="font-size:12px">{{ l.style_ref or '' }}</div></td>
+      <td>{{ l.size_ratio or '—' }}</td>
+      <td class="gio-num">{{ l.plies or 0 }}</td>
+      <td><span class="gio-chip">{{ l.status or '' }}</span></td>
+      <td class="gio-num">{% if l.bundles %}<span class="gio-chip ok">{{ l.bundles }}</span>{% else %}—{% endif %}</td>
+      <td>{% if l.bundles %}<a class="btn btn-ghost btn-sm" href="{{ url_for('gio.capture_tickets_print', lay=l.id) }}" data-i18n="gio.capture.print">Print</a>
+          {% else %}<a class="btn btn-ghost btn-sm" href="{{ url_for('gio.capture_tickets', lay=l.id) }}" data-i18n="gio.capture.tk.make">Make bundles</a>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="gio-empty"><b data-i18n="gio.capture.tk.no_lays">No cut lays yet</b>
+    <span data-i18n="gio.capture.tk.no_lays_d">The cut room records lays in Cut room. Each lay with a size ratio and plies can be turned into bundles here.</span></div>
+  {% endif %}
+</section>
+{% endblock %}
