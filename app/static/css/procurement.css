@@ -661,6 +661,20 @@
 /* "Where is my request?" tracker (approvals/_track.html). A vertical list on a
    phone or tablet, one row of steps on a desktop (a ladder never wraps mid-line); state = marker + words, never colour alone. */
 .trk-top{display:grid;gap:4px;margin-bottom:12px}
+/* folded tracker: the summary is the whole header row, one tap to open */
+.trk-fold>summary{list-style:none;cursor:pointer;display:block}
+.trk-fold>summary::-webkit-details-marker{display:none}
+.trk-sum .trk-top{margin-bottom:0}
+.trk-fold>summary:focus-visible{outline:2px solid var(--tc-red,#c8102e);outline-offset:-2px;border-radius:inherit}
+.trk-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.trk-tgl{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;font-weight:600;color:var(--muted);white-space:nowrap}
+.trk-chev{width:14px;height:14px;transform:rotate(90deg);transition:transform .2s cubic-bezier(.22,1,.36,1)}
+.trk-fold[open] .trk-chev{transform:rotate(-90deg)}
+.trk-fold:not([open]) .trk-tgl-c,.trk-fold[open] .trk-tgl-o{display:none}
+.trk-fold[open] .trk-dlv-1{display:none}
+.trk-in{padding-top:0}
+.trk-in>.trk-top:empty{display:none}
+@media (prefers-reduced-motion:reduce){.trk-chev{transition:none}}
 .trk-title{margin:0;font-size:15px}
 .trk-now{margin:0;font-size:14px;line-height:1.5}
 .trk-wait.is-warn{color:var(--warn);font-weight:600}
