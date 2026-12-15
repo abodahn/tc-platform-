@@ -12931,5 +12931,17 @@
   "mt2f.u_min": "dk",
   "mt2f.u_h": "sa",
   "mt2f.u_d": "g",
-  "mt2f.why_health": "Sağlığı düşük ({n}/100): açık bildirimler, geçmiş arızalar veya durumu"
+  "mt2f.why_health": "Sağlığı düşük ({n}/100): açık bildirimler, geçmiş arızalar veya durumu",
+  "mtd.title": "Demo veriler",
+  "mtd.what": "Sistemin eğitim için oluşturduğu kayıtlar (M-001 – M-005 makineler, SP-001 – SP-010 yedek parçalar, 3 örnek arıza, 2 periyodik bakım planı). Gerçek veriye dokunulmaz.",
+  "mtd.del": "Silinecek",
+  "mtd.hide": "Gizlenecek (gerçek bir kayda bağlı)",
+  "mtd.kept": "Korunan arızalar (gerçek stok kullandı)",
+  "mtd.plans": "Silinecek bakım planları",
+  "mtd.none": "Demo veri kalmadı.",
+  "mtd.type": "Onaylamak için DELETE yazın. Geri alınamaz.",
+  "mtd.btn": "Demo verileri sil",
+  "mtd.machines": "Makineler",
+  "mtd.spares": "Yedek parçalar",
+  "mtd.tickets": "Arızalar"
 }

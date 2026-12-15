@@ -531,6 +531,8 @@ def create_and_seed(conn):
         _seed_fault_codes(conn)
     except Exception:
         conn.rollback()
+    if conn.execute("SELECT 1 FROM mnt_settings WHERE key='demo_removed'").fetchone():
+        return  # an admin removed the demo data; never put it back
     if conn.execute("SELECT COUNT(*) c FROM mnt_machines").fetchone()["c"] > 0:
         return  # already seeded; never overwrite
 
