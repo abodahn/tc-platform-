@@ -650,6 +650,7 @@ def public_report(token):
     done = request.args.get("done")
     return render_template(
         "maintenance/public_report.html", m=m, token=token, on=on, stage=stage, fixed_at=fixed_at,
+        decom=svc.machine_out_of_service(m),
         tiles=tiles, lang=lang,
         tx=_tr(lang), stages=ms.STAGES[:4], done=done if done in _PUB_DONE else None,
         emoji=_emoji(m["type"]),

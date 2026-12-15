@@ -438,6 +438,11 @@ import json  # noqa: E402
 I18N = ROOT / "app" / "static" / "i18n"
 raw = {lg: (I18N / f"{lg}.json").read_bytes() for lg in ("en", "ar", "tr")}
 dicts = {lg: json.loads(b.decode("utf-8")) for lg, b in raw.items()}
+# keys a fix lane adds go to i18n_new.json first (merged into the files on integration)
+if (ROOT / "i18n_new.json").exists():
+    for _k, _v in json.loads((ROOT / "i18n_new.json").read_text(encoding="utf-8")).items():
+        for lg in dicts:
+            dicts[lg].setdefault(_k, _v.get(lg))
 used = set()
 for p in ("templates/maintenance/public_report.html", "templates/maintenance/labels.html",
           "routes/maintenance_machine.py"):

@@ -397,10 +397,12 @@ def public_report(machine_id, fault_code_id, stopped, reporter, note, ip, lang="
     user = _qr_user(lang)
     conn = get_db()
     try:
-        m = conn.execute("SELECT id FROM mnt_machines WHERE id=? AND is_active=1",
+        m = conn.execute("SELECT id, status, is_active FROM mnt_machines WHERE id=? AND is_active=1",
                          (_as_ticket_id(machine_id),)).fetchone()
         if not m:
             return None, "machine_not_found"
+        if svc.machine_out_of_service(m):   # before 'again': an out-of-service machine takes no reports
+            return None, "machine_decommissioned"
         mid = m["id"]
         t = open_ticket(conn, mid)
         # already reported: a second worker's name and note are kept (up to QR_AGAIN_MAX per
@@ -609,13 +611,9 @@ def need_parts(ticket_id, items, user, ip=None):
                 clean.append({"spare_id": sid, "qty": qty})
         if not clean:
             return None, "no_items"
-        has_diag = conn.execute("SELECT 1 FROM mnt_diagnosis WHERE ticket_id=?", (tid,)).fetchone()
-        fc = _code(conn, t["fault_code_id"], "symptom") if t["fault_code_id"] else None
-        fault = _name(fc, "en") if fc else (t["description"] or "")[:200]
     finally:
         conn.close()
-    if not has_diag:
-        svc.add_diagnosis(tid, {"fault_found": fault, "root_cause": "unknown", "spare_needed": 1}, user, ip)
+    fault = ensure_diagnosis(tid, user, ip)
     rid, err = svc.create_request(tid, clean, fault, "urgent" if t["production_stopped"] else "normal",
                                   user, ip)
     if err:
@@ -623,6 +621,22 @@ def need_parts(ticket_id, items, user, ip=None):
     # the ticket now waits for approval / stock: nobody's clock may keep running on it
     pause_work(tid, user, ip, reason="parts", everyone=True)
     return rid, ""
+
+
+def ensure_diagnosis(tid, user, ip=None):
+    """'Start work' goes straight to repair with no diagnosis; a parts request needs one, so
+    the minimal one (fault = the reported fault, cause unknown) is added. -> the fault text."""
+    conn = get_db()
+    try:
+        t = _ticket(conn, tid)
+        has_diag = conn.execute("SELECT 1 FROM mnt_diagnosis WHERE ticket_id=?", (tid,)).fetchone()
+        fc = _code(conn, t["fault_code_id"], "symptom") if t["fault_code_id"] else None
+        fault = _name(fc, "en") if fc else (t["description"] or "")[:200]
+    finally:
+        conn.close()
+    if not has_diag:
+        svc.add_diagnosis(tid, {"fault_found": fault, "root_cause": "unknown", "spare_needed": 1}, user, ip)
+    return fault
 
 
 def parts_received(request_id, user, ip=None):

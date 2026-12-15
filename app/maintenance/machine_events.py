@@ -177,7 +177,7 @@ def _machine_status(machine, status, tid=None):
                 % ",".join("?" * len(svc.OPEN_TICKET_STATUSES)),
                 (machine["id"], tid or 0, *svc.OPEN_TICKET_STATUSES)).fetchone():
             return
-        conn.execute("UPDATE mnt_machines SET status=? WHERE id=?", (status, machine["id"]))
+        conn.execute("UPDATE mnt_machines SET status=? WHERE id=?" + svc.NOT_DECOM, (status, machine["id"]))
         conn.commit()
     finally:
         conn.close()
@@ -272,6 +272,8 @@ def _open(ev, uid, machine, actor, category):
         _link(uid, r["id"], opened=False)
         svc.add_comment(r["id"], actor, "TC Terminal: %s reported on this machine (%s)" % (what, ev["machine_code"]))
         return r["id"], "joined_open_ticket"
+    if err == "machine_decommissioned":   # out of service: kept as handled, never retried
+        return None, err
     if err:
         raise RuntimeError(err)   # 500: the bridge keeps the event and sends it again
     _link(uid, tid, opened=True)

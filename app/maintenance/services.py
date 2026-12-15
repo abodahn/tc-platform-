@@ -75,6 +75,25 @@ def _minutes_between(a, b):
     return max(0, int((end - start).total_seconds() // 60))
 
 
+def form_minutes(value, hi=43200):
+    """A minutes field typed on a form ('1.5', 'abc', '-3', '1e9'): rounded, garbage -> 0,
+    clamped to 0..hi (30 days). int() of the raw text used to answer HTTP 500."""
+    try:
+        n = float(str(value).strip())
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(int(round(n)), hi)) if math.isfinite(n) else 0
+
+
+def machine_out_of_service(m):
+    """Decommissioned or archived (is_active=0): takes no fault reports, never runs again."""
+    return bool(m) and ((m["status"] or "") == "decommissioned" or not m["is_active"])
+
+
+# appended to every automatic machine status change: a decommissioned machine stays so
+NOT_DECOM = " AND COALESCE(status,'')<>'decommissioned'"
+
+
 RETURN_WINDOW_DAYS = 7   # unused parts may go back to the store up to a week after the close
 
 
@@ -424,6 +443,9 @@ def create_ticket(data, user, ip=None, submit=True):
         # (the guard itself is switchable from Workflow & Governance; default ON,
         # so with no override row this is the same unconditional check as before)
         mid = data.get("machine_id") or None
+        if mid and machine_out_of_service(conn.execute(
+                "SELECT status, is_active FROM mnt_machines WHERE id=?", (mid,)).fetchone()):
+            return None, "machine_decommissioned"
         # Looked up whether or not the override is set, because a control that
         # can be overridden from the screen has to leave a trace saying it was:
         # the override is now offered on the form after a refusal, and "a second
@@ -460,7 +482,7 @@ def create_ticket(data, user, ip=None, submit=True):
              priority, data.get("severity", "moderate"),
              1 if data.get("safety_impact") else 0,
              1 if data.get("production_stopped") else 0,
-             int(data.get("est_downtime_min") or 0), shift,
+             form_minutes(data.get("est_downtime_min")), shift,
              data.get("remarks"), "submitted" if submit else "draft", _now()))
         tid = cur.lastrowid
         # Start the SLA clock at creation (scaled by priority) -- previously the
@@ -482,7 +504,7 @@ def create_ticket(data, user, ip=None, submit=True):
             conn.execute("UPDATE mnt_tickets SET ticket_no=? WHERE id=?", (doc_no("MNT", tid), tid))
         # if machine reported as production-stopped, reflect machine status
         if mid and data.get("production_stopped"):
-            conn.execute("UPDATE mnt_machines SET status='stopped' WHERE id=?", (mid,))
+            conn.execute("UPDATE mnt_machines SET status='stopped' WHERE id=?" + NOT_DECOM, (mid,))
         audit(conn, user, "ticket_create", "ticket", tid, None, doc_no("MNT", tid), ip=ip)
         if overridden:
             audit(conn, user, "duplicate_override", "ticket", tid,
@@ -570,7 +592,7 @@ def _machine_running_if_free(conn, ticket_id):
             % ",".join("?" * len(OPEN_TICKET_STATUSES)),
             (t["machine_id"], ticket_id, *OPEN_TICKET_STATUSES)).fetchone():
         return
-    conn.execute("UPDATE mnt_machines SET status='running' WHERE id=? AND status IN "
+    conn.execute("UPDATE mnt_machines SET status='running' WHERE id=? AND is_active=1 AND status IN "
                  "('stopped','under_maintenance','waiting_spare','under_testing')", (t["machine_id"],))
 
 
@@ -738,7 +760,7 @@ def add_diagnosis(ticket_id, d, user, ip=None):
              d.get("root_cause"), d.get("diagnosis"), d.get("required_action"),
              1 if d.get("spare_needed") else 0, 1 if d.get("temp_fix") else 0,
              1 if d.get("can_run_partial") else 0, 1 if d.get("safety_risk") else 0,
-             int(d.get("est_repair_min") or 0), d.get("notes"), _now()))
+             form_minutes(d.get("est_repair_min")), d.get("notes"), _now()))
         conn.execute("UPDATE mnt_tickets SET diag_done_at=? WHERE id=?", (_now(), ticket_id))
         target = "spare_required" if d.get("spare_needed") else "repair"
         set_ticket_status(conn, ticket_id, target, user, ip, force=True)
@@ -1469,7 +1491,8 @@ def close_ticket(ticket_id, user, ip=None):
     conn = get_db()
     try:
         t = conn.execute("SELECT status,machine_id,created_at,cost,production_stopped,machine_rolled, "
-                         "testing_done_at,repair_done_at,cost_rolled "
+                         "testing_done_at,repair_done_at,cost_rolled,closed_at,reopened_at,"
+                         "total_downtime_min,machine_running "
                          "FROM mnt_tickets WHERE id=?", (ticket_id,)).fetchone()
         if not t:
             return False, "not_found"
@@ -1481,9 +1504,18 @@ def close_ticket(ticket_id, user, ip=None):
         _release_ticket_reservations(conn, ticket_id)
         now = _now()
         end = t["testing_done_at"] or t["repair_done_at"] or now
-        downtime = _minutes_between(t["created_at"], end)
-        if downtime is None:
-            downtime = _minutes_between(t["created_at"], now) or 0
+        added = 0   # what this close adds to the machine's downtime meter (re-close only)
+        if t["closed_at"] and t["reopened_at"]:
+            # closed before and reopened: the first close already counted created -> first
+            # test. Add only the new outage (reopened -> this test), and only when production
+            # stopped -- the days the machine ran between close and reopen are not downtime.
+            if t["production_stopped"]:
+                added = _minutes_between(t["reopened_at"], end) or 0
+            downtime = (t["total_downtime_min"] or 0) + added
+        else:
+            downtime = _minutes_between(t["created_at"], end)
+            if downtime is None:
+                downtime = _minutes_between(t["created_at"], now) or 0
         cost = round(t["cost"] or 0, 2)
         conn.execute("UPDATE mnt_tickets SET status='closed', closed_at=?, total_downtime_min=? WHERE id=?",
                      (now, downtime, ticket_id))
@@ -1499,18 +1531,22 @@ def close_ticket(ticket_id, user, ip=None):
             # machine a second time.
             machine_downtime = downtime if t["production_stopped"] else 0
             conn.execute(
-                "UPDATE mnt_machines SET status='running', breakdowns=breakdowns+1, "
+                "UPDATE mnt_machines SET breakdowns=breakdowns+1, "
                 "total_downtime_min=total_downtime_min+?, cost_to_date=cost_to_date+? WHERE id=?",
                 (machine_downtime, cost, t["machine_id"]))
             conn.execute("UPDATE mnt_tickets SET machine_rolled=1, cost_rolled=? WHERE id=?",
                          (cost, ticket_id))
         elif t["machine_id"]:
             delta = round(cost - (t["cost_rolled"] if t["cost_rolled"] is not None else cost), 2)
-            if delta != 0:
-                conn.execute("UPDATE mnt_machines SET cost_to_date=cost_to_date+? WHERE id=?",
-                             (delta, t["machine_id"]))
+            if delta or added:
+                conn.execute("UPDATE mnt_machines SET cost_to_date=cost_to_date+?, "
+                             "total_downtime_min=total_downtime_min+? WHERE id=?",
+                             (delta, added, t["machine_id"]))
             conn.execute("UPDATE mnt_tickets SET cost_rolled=? WHERE id=?", (cost, ticket_id))
-            conn.execute("UPDATE mnt_machines SET status='running' WHERE id=?", (t["machine_id"],))
+        # same rule as record_test: not when the last test said it does not run, not while
+        # another ticket still holds the machine, never a decommissioned / archived one
+        if t["machine_id"] and (t["machine_running"] or "Yes").strip().lower() not in ("no", "0", "false"):
+            _machine_running_if_free(conn, ticket_id)
         audit(conn, user, "ticket_close", "ticket", ticket_id, t["status"], "closed", ip=ip)
         conn.commit()
         _flush_notes(conn)
@@ -1536,7 +1572,7 @@ def reopen_ticket(ticket_id, user, ip=None, reason=None):
         t = conn.execute("SELECT machine_id, ticket_no, assigned_to FROM mnt_tickets WHERE id=?",
                          (ticket_id,)).fetchone()
         if ok and t["machine_id"]:
-            conn.execute("UPDATE mnt_machines SET status='under_maintenance' WHERE id=?",
+            conn.execute("UPDATE mnt_machines SET status='under_maintenance' WHERE id=?" + NOT_DECOM,
                          (t["machine_id"],))
         audit(conn, user, "ticket_reopen", "ticket", ticket_id, None, "reopened", comment=reason, ip=ip)
         conn.commit()

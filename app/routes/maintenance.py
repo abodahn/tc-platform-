@@ -527,6 +527,10 @@ def ticket_new():
                 flash(_msg("This machine already has an open ticket (%s). Tick "
                            "'create anyway' if this is a separate fault.")
                       % dup_no, "error")
+            elif err == "machine_decommissioned":
+                if (f.get("source") or "") == "easy":   # fetch() caller: a status, not a page
+                    return jsonify({"error": err}), 422   # 409 means "duplicate" there
+                flash("mf.err_machine_decommissioned", "error")
             elif err:
                 flash("m_desc_required", "error")
             else:
@@ -1037,15 +1041,14 @@ def ticket_request_parts(tid):
     _require("maint_technician")
     if (stale := _stale(_ticket_or_404(tid), PARTS_FROM)):
         return stale
-    # must have a diagnosis first
-    if not _one("SELECT id FROM mnt_diagnosis WHERE ticket_id=?", (tid,)):
-        flash("m_need_diagnosis", "error")
-        return redirect(url_for("maintenance.ticket_detail", tid=tid))
     f = request.form
     items, err = _parse_part_lines(f)
     if err:
         flash(err, "error")
     else:
+        # 'Start work' skips the diagnosis step: add the minimal one, as the machine screen does
+        from app.maintenance import machine_screen as ms
+        ms.ensure_diagnosis(tid, _u(), request.remote_addr)
         rid, err = svc.create_request(tid, items, f.get("reason"), f.get("urgency"), _u(), request.remote_addr)
         flash(err or "m_request_created", "error" if err else "success")
     return redirect(url_for("maintenance.ticket_detail", tid=tid))

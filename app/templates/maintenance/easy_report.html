@@ -347,6 +347,11 @@
             show(5);
           });
         }
+        if (r.status === 422) {   // machine out of service: nothing to retry
+          submitBtn.disabled = false;
+          alert(T("mf.err_machine_decommissioned", "This machine is out of service (decommissioned). It cannot take new fault reports."));
+          return;
+        }
         throw 0;
       })
       .catch(function () { submitBtn.disabled = false; alert(T("m.easy_send_failed", "Could not send. Please try again.")); });

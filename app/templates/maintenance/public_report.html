@@ -104,7 +104,10 @@
     </div>
   </header>
 
-  {% if not on %}
+  {% if decom %}
+    {# out of service: no report form, nothing to tell again #}
+    <div class="pr-msg warn" role="status"><span class="e" aria-hidden="true">🚫</span><span>{{ tx('mf.err_machine_decommissioned') }}</span></div>
+  {% elif not on %}
     <div class="pr-msg warn"><span class="e" aria-hidden="true">🙋</span><span>{{ tx('mf.pub_off') }}</span></div>
     <a class="pr-btn primary" href="{{ login }}">{{ tx('mf.pub_signin') }}</a>
   {% else %}

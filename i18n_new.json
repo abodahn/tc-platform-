@@ -1,0 +1,7 @@
+{
+  "mf.err_machine_decommissioned": {
+    "en": "This machine is out of service (decommissioned). It cannot take new fault reports.",
+    "ar": "المكنة دي خارج الخدمة (متكهّنة). مينفعش يتعمل عليها بلاغ عطل جديد.",
+    "tr": "Bu makine hizmet dışı (kullanımdan kaldırıldı). Yeni arıza bildirimi alamaz."
+  }
+}
