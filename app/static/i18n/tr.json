@@ -5179,6 +5179,7 @@
   "proc.back_hint": "Yalnızca o adım ve sizin adımınız yeniden açılır. Aradaki imzalar kalır; o adım imzaladığında talep doğrudan size döner.",
   "proc.back_lines_l": "Yalnızca bu kalemler (isteğe bağlı)",
   "proc.back_lines_hint": "Düzeltilecek kalemleri işaretleyin. Hiçbiri işaretlenmezse talebin tamamı geri gider.",
+  "proc.back_lines_nest": "Size yalnızca işaretli satırlar için geri geldi; yalnızca onlar daha geriye gönderilebilir.",
   "proc.sb_lines_l": "Düzeltilecek kalemler:",
   "proc.sb_was": "önceki",
   "proc.sb_locked": "Kilitli — geri gönderilmedi",

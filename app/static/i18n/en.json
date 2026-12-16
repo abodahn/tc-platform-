@@ -5179,6 +5179,7 @@
   "proc.back_hint": "Only that step and yours are reopened. The signatures in between stay, and once that step signs it comes straight back to you.",
   "proc.back_lines_l": "Only these lines (optional)",
   "proc.back_lines_hint": "Tick the lines to fix. None ticked = the whole request.",
+  "proc.back_lines_nest": "It came back to you for the ticked lines only, so only those can go further back.",
   "proc.sb_lines_l": "Lines to fix:",
   "proc.sb_was": "was",
   "proc.sb_locked": "Locked — not sent back",

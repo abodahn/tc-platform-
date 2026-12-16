@@ -524,10 +524,8 @@ def run():
         good, msg = svc.send_back(po, 1, "recheck B", buyer, lines=[str(bo)])
         ok("Purchasing cannot send it further back for a locked line",
            (good, msg) == (False, "line_locked") and scope(po) == first, (good, msg))
-        good, msg = svc.send_back(po, 1, "recheck all", buyer)
-        ok("...nor for the whole request", (good, msg) == (False, "line_locked"), (good, msg))
-        good, msg = svc.send_back(po, 1, "recheck A", buyer, lines=[str(ao)])
-        ok("...but may for the line it was sent back for, keeping the first scope",
+        good, msg = svc.send_back(po, 1, "recheck", buyer)
+        ok("...nothing ticked: it goes back for the line it came for, keeping the first scope",
            good and stage_at(po) == "warehouse" and scope(po) == first, (good, msg))
         ok("...B is still locked", svc.price_pr(po, {bo: 50}, {"tax_rate": "0"}, buyer)
            == (False, "line_locked"))
