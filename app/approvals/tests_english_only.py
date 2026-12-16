@@ -27,13 +27,20 @@ def run():
                      ("item[]", ""), ("item_id[]", ""), ("spare_id[]", ""), ("description[]", "Battery"),
                      ("item[]", ""), ("item_id[]", ""), ("spare_id[]", ""), ("description[]", "بطارية ٤٨ فولت")])
     assert arabic_in_form(bad) == ["Title", "Line 2 description"], arabic_in_form(bad)
-    # A catalogue pick keeps its master name even when it is Arabic.
+    # An Arabic hidden item (copy / Request again / edit, linked or not) is replaced by
+    # the English description when saved, so it passes; with no description it is refused.
     pick = MultiDict([("title", "Spare"), ("item[]", "SP-1 — ماكينة"), ("item_id[]", "5"),
                       ("spare_id[]", ""), ("description[]", "Needle")])
     assert arabic_in_form(pick) == []
-    typed = MultiDict([("title", "Spare"), ("item[]", "ماكينة"), ("item_id[]", ""),
-                       ("spare_id[]", ""), ("description[]", "Needle")])
-    assert arabic_in_form(typed) == ["Line 1 item"]
+    bare = MultiDict([("title", "Spare"), ("item[]", "SP-1 — ماكينة"), ("item_id[]", "5"),
+                      ("spare_id[]", "7"), ("description[]", "")])
+    assert arabic_in_form(bare) == ["Line 1 item"], arabic_in_form(bare)
+    from app.routes.approvals import _parse_items
+    assert _parse_items(pick)[0]["item"] == "Needle", _parse_items(pick)
+    # The request-for picker's value is checked too (it can carry typed text).
+    rf = MultiDict([("title", "Spare"), ("request_for", "ماكينة ٣"), ("request_for_free", ""),
+                    ("item[]", ""), ("description[]", "Needle")])
+    assert arabic_in_form(rf) == ["Request for"], arabic_in_form(rf)
     # PR-2026-000059: an old request's stored line supplier (hidden vendor[]) may be
     # Arabic; the requester never typed it, so it must not block the edit.
     kept = MultiDict([("title", "Spare"), ("item[]", "Needle"), ("item_id[]", ""),

@@ -8,10 +8,13 @@ machine/line, unit) are not free text.
 from app.approvals.arabic_pdf import has_arabic
 
 # Header fields a requester types, with the label used in the refusal.
-_HEADER = (("title", "Title"), ("request_for_free", "Request for"), ("vendor", "Suggested vendor"),
+_HEADER = (("title", "Title"), ("request_for_free", "Request for"), ("request_for", "Request for"),
+           ("vendor", "Suggested vendor"),
            ("notes", "Notes"), ("so_no", "Sales order"), ("forecast_ref", "Forecast ref"),
            ("cost_center", "Cost centre"), ("asset_code", "Asset code"))
-# Line fields; item[] only counts when the line is not a catalogue / spare pick.
+# Line fields. item[] is a hidden box (a copy, Request-again or edit refills it, link
+# or not): an Arabic one is replaced by the line's English description when saved
+# (routes._parse_items), so it only counts when the line has no description.
 # vendor[] is NOT checked: a hidden field carrying the supplier Purchasing stored on
 # the line (an edit/copy of an old request), not text the requester typed.
 _LINE = (("description[]", "description"), ("item_notes[]", "notes"))
@@ -19,13 +22,10 @@ _LINE = (("description[]", "description"), ("item_notes[]", "notes"))
 
 def arabic_in_form(form):
     """Labels of the fields holding Arabic text, e.g. ["Title", "Line 2 description"]."""
-    bad = [label for key, label in _HEADER if has_arabic(form.get(key, ""))]
-    items = form.getlist("item[]")
-    picked = [bool((a or "").strip() or (b or "").strip()) for a, b in
-              zip(form.getlist("item_id[]") + [""] * len(items),
-                  form.getlist("spare_id[]") + [""] * len(items))]
-    for i, name in enumerate(items):
-        if not (picked[i] if i < len(picked) else False) and has_arabic(name):
+    bad = list(dict.fromkeys(label for key, label in _HEADER if has_arabic(form.get(key, ""))))
+    descs = form.getlist("description[]")
+    for i, name in enumerate(form.getlist("item[]")):
+        if has_arabic(name) and not (descs[i].strip() if i < len(descs) else ""):
             bad.append("Line %d item" % (i + 1))
     for key, label in _LINE:
         for i, v in enumerate(form.getlist(key)):

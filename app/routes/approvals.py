@@ -707,6 +707,7 @@ def _unpack(unit, qty):
 
 
 def _parse_items(f, can_price=False, can_buy=False):
+    from app.approvals.arabic_pdf import has_arabic
     items = []
     names = f.getlist("item[]"); descs = f.getlist("description[]")
     units = f.getlist("unit[]"); qtys = f.getlist("qty[]")
@@ -734,7 +735,9 @@ def _parse_items(f, can_price=False, can_buy=False):
             # is what the PDFs print, what the off-catalogue queue groups by, and
             # what Purchasing read when they assign the Optima code. Leaving it
             # blank would put an unnamed line on a purchase order.
-            "item": name or desc,
+            # An Arabic hidden name (a refilled old line) gives way to the English
+            # description: requests are English only (english_only.py).
+            "item": (name if not has_arabic(name) else "") or desc,
             "description": desc,
             # A REQUESTER states WHAT they need and HOW MANY, and nothing else
             # about the line. Unit of measure, stock on hand and the supplier are
@@ -914,7 +917,8 @@ def item_request_create():
     data["category_name"] = names.get(cat, "")
     req_id, err = ir.create_item_request(data, _u(), ip=_ip())
     if err:
-        flash("Type the name of the item you need.", "error")
+        flash("Write the item name and reason in English only. Arabic text is not accepted."
+              if err == "arabic_text" else "Type the name of the item you need.", "error")
         return redirect(url_for("approvals.item_request_new",
                                 name=request.form.get("name", "")))
     return redirect(url_for("approvals.item_request_new", sent=1))
@@ -1089,6 +1093,8 @@ def warehouse_revise(pr_id):
                              "item or Non-stock item. Nothing was saved.",
            "bad_safety_stock": "Proposed safety stock must be a number of 0 or "
                                "more. Nothing was saved.",
+           "arabic_text": "Write the item and description in English only. "
+                          "Arabic text is not accepted. Nothing was saved.",
            "line_locked": _LINE_LOCKED,
            "not_pending": "This request is not circulating.",
            "not_found": "That request no longer exists."}.get(msg, msg),

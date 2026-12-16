@@ -10990,6 +10990,17 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
                     ok_ss = False
                 if not ok_ss:
                     return False, "bad_safety_stock"
+        # English only: the store may not write Arabic into a line's item or
+        # description. Text already stored is posted back unchanged and passes.
+        from app.approvals.arabic_pdf import has_arabic
+        stored = {str(r["id"]): r for r in conn.execute(
+            "SELECT id, item, description FROM pr_items WHERE pr_id=?", (pr_id,)).fetchall()}
+        for lid, posted in (fields or {}).items():
+            for col in ("item", "description"):
+                v = str(posted.get(col) or "").strip()
+                was = str((stored.get(str(lid)) or {col: ""})[col] or "").strip()
+                if has_arabic(v) and v != was:
+                    return False, "arabic_text"
 
         changed = []
         sb = _sb_scope_db(conn, pr)
