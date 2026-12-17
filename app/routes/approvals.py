@@ -2902,7 +2902,10 @@ def issue_po(pr_id):
     ok, res = svc.issue_po(pr_id, _u(), ip=_ip(), force=_override)
     ui = svc.labels((_u() or {}).get("lang_pref") or "en")["ui"]
     if not ok and res in ("vendor_required", "vendor_not_in_master"):
+        # PR-134 (2026-12-17): name the supplier(s) the master lacks, or nobody knows which to fix
+        _missing = svc.missing_master_vendors(pr_id) if res == "vendor_not_in_master" else []
         flash((ui.get(str(res) + "_flash") or f"Could not issue PO ({res}).")
+              + (" [" + ", ".join(_missing) + "]" if _missing else "")
               + " " + url_for("approvals.vendors"), "error")
         return redirect(url_for("approvals.detail", pr_id=pr_id))
     flash(f"Purchase Order {res} issued." if ok else ui.get(str(res) + "_flash") or
