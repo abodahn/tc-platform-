@@ -173,6 +173,7 @@
   "admin.extra_perms": "Ek izinler (rolün üstünde)",
   "admin.extra_perms_hint": "Bu kullanıcıya rolünün ötesinde izinler verin.",
   "admin.email_only_mine": "Yalnızca bu kişiyi ilgilendirenleri e-postayla gönder (imzasını bekleyen veya onda geciken)",
+  "admin.email_off": "Hiç e-posta yok (zil ve telefon bildirimleri gelmeye devam eder)",
   "admin.eyebrow": "Yönetim",
   "admin.health_url": "Sağlık URL",
   "admin.integrations": "Entegrasyonlar",

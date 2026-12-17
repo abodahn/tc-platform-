@@ -267,6 +267,17 @@ def run():
         call("rm_admin", "post", "/admin/users/%d/edit" % ids["om_edit"], data=form)
         ok("unticked: only_mine cleared, email choice kept",
            prefs("om_edit") == {"email": False, "x": 1, "only_mine": False}, prefs("om_edit"))
+        # Admin "No emails at all" (owner 2026-12-17: stop the CEO's emails)
+        ok("Edit dialog has the no-emails box", 'name="email_off"' in page)
+        call("rm_admin", "post", "/admin/users/%d/edit" % ids["om_edit"],
+             data=dict(form, email_off_shown="1"))
+        ok("box shown + unticked: emails back on", prefs("om_edit")["email"] is True, prefs("om_edit"))
+        call("rm_admin", "post", "/admin/users/%d/edit" % ids["om_edit"],
+             data=dict(form, email_off_shown="1", email_off="1"))
+        ok("ticked: no emails, not even personal ones", prefs("om_edit")["email"] is False
+           and not svc._email_enabled(json.dumps(prefs("om_edit")), True), prefs("om_edit"))
+        ok("audit records it", q("SELECT 1 FROM audit_logs WHERE action='user_edit' "
+                                 "AND detail LIKE '%emails=off%'"))
 
     print("\n" + ("RESULT: ALL GREEN" if all(PASS) else "RESULT: FAILURES ABOVE")
           + " (%d/%d)" % (sum(PASS), len(PASS)))
