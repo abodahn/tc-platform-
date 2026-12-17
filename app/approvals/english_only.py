@@ -20,13 +20,19 @@ _HEADER = (("title", "Title"), ("request_for_free", "Request for"), ("request_fo
 _LINE = (("description[]", "description"), ("item_notes[]", "notes"))
 
 
+def code_head(name):
+    """The "CODE" of a "CODE — name" line, when that code has no Arabic; else ""."""
+    head, sep, _ = (name or "").partition(" — ")
+    return head.strip() if sep and head.strip() and not has_arabic(head) else ""
+
+
 def arabic_in_form(form):
     """Labels of the fields holding Arabic text, e.g. ["Title", "Line 2 description"]."""
     bad = list(dict.fromkeys(label for key, label in _HEADER if has_arabic(form.get(key, ""))))
     descs = form.getlist("description[]")
     for i, name in enumerate(form.getlist("item[]")):
         if has_arabic(name) and not (descs[i].strip() if i < len(descs) else ""):
-            bad.append("Line %d item" % (i + 1))
+            bad.append("Line %d description" % (i + 1))   # item[] is hidden: the fix is typing one
     for key, label in _LINE:
         for i, v in enumerate(form.getlist(key)):
             if has_arabic(v):

@@ -2396,6 +2396,10 @@ def update_pr(pr_id, header, items, user, ip=None, can_price=True):
             else:
                 claimed.add(lid)
                 old = existing[lid]
+                from app.approvals.arabic_pdf import has_arabic
+                if (float(old["issued_qty"] or 0) > 0 and has_arabic(old["item"] or "")
+                        and str(it.get("item_id") or "").strip() == str(old["item_id"] or "")):
+                    it["item"] = old["item"]   # issued: its name is frozen, Arabic or not
                 # An issued line must stay the same item, or its issue reads as another item's.
                 if float(old["issued_qty"] or 0) > 0 and (
                         (it.get("item") or "") != (old["item"] or "")
@@ -10993,12 +10997,13 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
         # English only: the store may not write Arabic into a line's item or
         # description. Text already stored is posted back unchanged and passes.
         from app.approvals.arabic_pdf import has_arabic
+        _n = lambda s: " ".join(str(s or "").split())   # a text box drops line breaks
         stored = {str(r["id"]): r for r in conn.execute(
             "SELECT id, item, description FROM pr_items WHERE pr_id=?", (pr_id,)).fetchall()}
         for lid, posted in (fields or {}).items():
             for col in ("item", "description"):
-                v = str(posted.get(col) or "").strip()
-                was = str((stored.get(str(lid)) or {col: ""})[col] or "").strip()
+                v = _n(posted.get(col))
+                was = _n((stored.get(str(lid)) or {col: ""})[col])
                 if has_arabic(v) and v != was:
                     return False, "arabic_text"
 

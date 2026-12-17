@@ -91,7 +91,7 @@
         <div class="field" id="rfPickWrap" style="display:none">
           <label id="rfPickLabel" data-i18n="proc.rf_pick_l">Which one</label>
           <input type="hidden" name="request_for" id="rfPickValue"
-                 value="{{ prefill.request_for or '' }}">
+                 value="{{ prefill.request_for if prefill.request_for_kind != 'other' else '' }}">
           <div class="chips" id="rfPickChips"></div>
           <select id="rfPick" data-search
                   data-src="/api/lookup/request-for?kind=machine" data-free>

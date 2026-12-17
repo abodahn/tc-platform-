@@ -708,6 +708,7 @@ def _unpack(unit, qty):
 
 def _parse_items(f, can_price=False, can_buy=False):
     from app.approvals.arabic_pdf import has_arabic
+    from app.approvals import english_only
     items = []
     names = f.getlist("item[]"); descs = f.getlist("description[]")
     units = f.getlist("unit[]"); qtys = f.getlist("qty[]")
@@ -736,8 +737,9 @@ def _parse_items(f, can_price=False, can_buy=False):
             # what Purchasing read when they assign the Optima code. Leaving it
             # blank would put an unnamed line on a purchase order.
             # An Arabic hidden name (a refilled old line) gives way to the English
-            # description: requests are English only (english_only.py).
-            "item": (name if not has_arabic(name) else "") or desc,
+            # description, keeping its "CODE — " head: requests are English only.
+            "item": (name if not has_arabic(name) else
+                     " — ".join(x for x in (english_only.code_head(name), desc) if x)) or desc,
             "description": desc,
             # A REQUESTER states WHAT they need and HOW MANY, and nothing else
             # about the line. Unit of measure, stock on hand and the supplier are
@@ -1438,6 +1440,8 @@ def edit(pr_id):
     if pr["requester"] != (_u() or {}).get("username") and not user_can("proc_admin"):
         abort(403)
     prefill = {"title": pr.get("title"), "request_for": pr.get("request_for"),
+               # without the kind the Request-for box opens hidden and its value can't be seen
+               "request_for_kind": pr.get("request_for_kind") or ("other" if pr.get("request_for") else ""),
                "department": pr.get("department"), "notes": pr.get("notes"),
                "vendor": pr.get("vendor"), "payment_condition": pr.get("payment_condition"),
                "delivery_condition": pr.get("delivery_condition"), "currency": pr.get("currency"),

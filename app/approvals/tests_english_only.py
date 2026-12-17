@@ -34,9 +34,11 @@ def run():
     assert arabic_in_form(pick) == []
     bare = MultiDict([("title", "Spare"), ("item[]", "SP-1 — ماكينة"), ("item_id[]", "5"),
                       ("spare_id[]", "7"), ("description[]", "")])
-    assert arabic_in_form(bare) == ["Line 1 item"], arabic_in_form(bare)
+    assert arabic_in_form(bare) == ["Line 1 description"], arabic_in_form(bare)
     from app.routes.approvals import _parse_items
-    assert _parse_items(pick)[0]["item"] == "Needle", _parse_items(pick)
+    assert _parse_items(pick)[0]["item"] == "SP-1 — Needle", _parse_items(pick)
+    plain = MultiDict([("item[]", "زيت ماكينة"), ("description[]", "Machine oil")])
+    assert _parse_items(plain)[0]["item"] == "Machine oil", _parse_items(plain)
     # The request-for picker's value is checked too (it can carry typed text).
     rf = MultiDict([("title", "Spare"), ("request_for", "ماكينة ٣"), ("request_for_free", ""),
                     ("item[]", ""), ("description[]", "Needle")])
