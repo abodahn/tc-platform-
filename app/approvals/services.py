@@ -4734,6 +4734,21 @@ def po_exposure(conn, pr, po):
             "payable": round(max(0.0, min(received_grand, ordered - debit_open)), 2)}
 
 
+def missing_master_vendors(pr_id):
+    """The supplier names on a request (per line, else the header) with no vendor-master
+    row: exactly what issue_po refuses as vendor_not_in_master, named for the message."""
+    conn = get_db()
+    try:
+        pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
+        if not pr:
+            return []
+        items = conn.execute("SELECT * FROM pr_items WHERE pr_id=?", (pr_id,)).fetchall()
+        known = {C.vendor_key(r["name"]) for r in conn.execute("SELECT name FROM proc_vendors").fetchall()}
+        return [v for v in po_groups(items, pr) if C.vendor_key(v) and C.vendor_key(v) not in known]
+    finally:
+        conn.close()
+
+
 def issue_po(pr_id, user, ip=None, force=False):
     """Mark an approved PR's PO as issued (purchasing action). When an explicit
     department budget exists and this PO would leave it exceeded, issuing is

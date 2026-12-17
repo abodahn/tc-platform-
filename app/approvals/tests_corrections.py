@@ -111,6 +111,8 @@ def run():
         # ---- 3. PO only to an active master vendor ----------------------------
         p_bad, _ = approve("Unknown supplier", vendor="Nobody Ltd")
         assert svc.issue_po(p_bad, buyer) == (False, "vendor_not_in_master")
+        # ...and the refusal can name it (PR-134, 2026-12-17)
+        assert svc.missing_master_vendors(p_bad) == ["Nobody Ltd"], svc.missing_master_vendors(p_bad)
         # a doubled inner space still names the master vendor (PR-41, 2026-12-08)
         assert svc.create_vendor({"name": "Spaced Vendor Co"}, buyer)[0]
         p_sp, _ = approve("Spaced supplier", vendor="Spaced  Vendor   Co ")
