@@ -19,6 +19,7 @@ from app.tabular import read_grid, TableError, ACCEPT, to_number
 from app.auth import login_required, current_user, price_blind
 from app.security import user_has_permission, system_scope
 from app.services import file_view
+from app.services.reports import _cell
 from app.maintenance import services as svc
 from app.maintenance import constants as C
 from app.maintenance import ai as ai_engine
@@ -1990,10 +1991,10 @@ def pm():
     soon = today + timedelta(days=7)
 
     def _pm_status(next_due):
-        try:
-            d = datetime.strptime((next_due or "")[:10], "%Y-%m-%d").date()
-        except (ValueError, TypeError):
+        iso = svc.iso_day(next_due)
+        if not iso:
             return "scheduled"
+        d = datetime.strptime(iso, "%Y-%m-%d").date()
         if d < today:
             return "overdue"
         if d <= soon:
@@ -2075,9 +2076,10 @@ def pm_plan_new():
                     raise ValueError
                 raw_due = (f.get("next_due") or "").strip()
                 if raw_due:
-                    due = datetime.strptime(raw_due, "%Y-%m-%d").date()
-                    if due.isoformat() != raw_due:
+                    iso = svc.iso_day(raw_due)       # stored ISO whatever was typed
+                    if not iso:
                         raise ValueError
+                    due = datetime.strptime(iso, "%Y-%m-%d").date()
                 else:
                     due = now_local().date() + timedelta(days=interval)
             except (ValueError, OverflowError):
@@ -2377,9 +2379,10 @@ def report_export(key):
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(headers)
-    for r in rows:
-        w.writerow([local(r[h]) if h.endswith("_at") else r[h] for h in headers])
-    return Response(buf.getvalue(), mimetype="text/csv",
+    for r in rows:   # _cell: codes / names / comments are typed by people -> no formula injection
+        w.writerow([_cell(local(r[h]) if h.endswith("_at") else r[h]) for h in headers])
+    # utf-8-sig: without the BOM Excel reads the file as the local codepage and garbles Arabic
+    return Response(buf.getvalue().encode("utf-8-sig"), mimetype="text/csv",
                     headers={"Content-Disposition": f"attachment; filename=mnt_{key}.csv"})
 
 
@@ -2619,7 +2622,7 @@ def import_template(kind):
         w.writerow(spec["headers"])
         w.writerow(spec["example"])
         return Response(buf.getvalue().encode("utf-8-sig"),
-                        mimetype="text/csv; charset=utf-8",
+                        mimetype="text/csv",
                         headers={"Content-Disposition": f"attachment; filename=tc_{kind}_template.csv"})
     import openpyxl
     wb = openpyxl.Workbook()
@@ -2868,14 +2871,22 @@ def import_run(kind):
                     errors.append(f"Row {i}: interval_days is not a positive number: "
                                   f"{str(d.get('interval_days') or '').strip() or '(blank)'}")
                     continue
+                dates, bad = {}, False
+                for col in ("last_done", "next_due"):    # stored ISO, or the heat map 500s
+                    raw = str(d.get(col) or "").strip()
+                    dates[col] = svc.iso_day(raw) if raw else None
+                    if raw and not dates[col]:
+                        errors.append(f"Row {i}: {col} is not a date (use YYYY-MM-DD or DD/MM/YYYY): {raw}")
+                        bad = True
+                if bad:
+                    continue
                 active = str(d.get("active") or "1").strip().lower()
                 conn.execute(
                     "INSERT INTO mnt_pm_plans (machine_id,title,frequency,interval_days,"
                     "assigned_to,last_done,next_due,active,created_at) "
                     "VALUES (?,?,?,?,?,?,?,?,datetime('now'))",
                     (mid, title, (d.get("frequency") or "monthly"), int(days),
-                     (d.get("assigned_to") or None), (d.get("last_done") or None),
-                     (d.get("next_due") or None),
+                     (d.get("assigned_to") or None), dates["last_done"], dates["next_due"],
                      0 if active in ("0", "no", "false", "hayır", "لا") else 1))
                 added += 1
             svc.audit(conn, _u(), "import", "pm_plans", 0, None, f"+{added}",

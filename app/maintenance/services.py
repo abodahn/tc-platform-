@@ -64,6 +64,23 @@ def _parse_dt(s):
         return None
 
 
+def iso_day(v):
+    """A PM date as 'YYYY-MM-DD', or None when it cannot be read. Accepts ISO and the
+    day-first forms the plan import lets in (14/12/2026, 14-12-2026, 14.12.2026), with or
+    without a time part, and date/datetime objects. One bad cell must never 500 a page."""
+    if isinstance(v, datetime):
+        return v.date().isoformat()
+    if hasattr(v, "isoformat"):
+        return v.isoformat()[:10]
+    s = str(v or "").strip().replace("T", " ").split(" ")[0]
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(s, fmt).date().isoformat()
+        except ValueError:
+            pass
+    return None
+
+
 def _year():
     return datetime.now(timezone.utc).year
 

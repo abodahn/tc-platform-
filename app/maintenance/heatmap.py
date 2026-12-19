@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from app.maintenance import ai
 from app.maintenance import machine_screen as ms
-from app.maintenance.services import OPEN_TICKET_STATUSES, _parse_dt
+from app.maintenance.services import OPEN_TICKET_STATUSES, _parse_dt, iso_day
 from app.timefmt import now_local
 
 STATES = ("stopped", "repair", "pm_overdue", "pm_due", "at_risk", "ok", "idle")
@@ -86,13 +86,13 @@ def fleet(conn, today=None, lang="en"):
     pm = {}     # machine_id -> (earliest next_due, plan title)
     for p in conn.execute("SELECT machine_id, title, next_due FROM mnt_pm_plans "
                           "WHERE active=1 AND next_due IS NOT NULL AND next_due<>''").fetchall():
-        d = str(p["next_due"])[:10]
-        if p["machine_id"] not in pm or d < pm[p["machine_id"]][0]:
+        d = iso_day(p["next_due"])      # an imported '14/12/2026' must not 500 the whole map
+        if d and (p["machine_id"] not in pm or d < pm[p["machine_id"]][0]):
             pm[p["machine_id"]] = (d, p["title"])
     wo = {}     # machine_id -> (earliest scheduled date of an open PM work order, pm_no)
     for w in conn.execute("SELECT machine_id, pm_no, scheduled_date FROM mnt_pm_work_orders "
                           "WHERE status NOT IN ('completed','cancelled') AND scheduled_date IS NOT NULL").fetchall():
-        d = str(w["scheduled_date"])[:10]
+        d = iso_day(w["scheduled_date"])
         if d and (w["machine_id"] not in wo or d < wo[w["machine_id"]][0]):
             wo[w["machine_id"]] = (d, w["pm_no"])
 

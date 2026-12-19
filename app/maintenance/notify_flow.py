@@ -199,7 +199,7 @@ def pm_due(conn=None):
         for p in conn.execute(
                 "SELECT p.id, p.title, p.assigned_to, p.next_due, m.code mcode FROM mnt_pm_plans p "
                 "LEFT JOIN mnt_machines m ON m.id=p.machine_id WHERE p.active=1").fetchall():
-            due = (p["next_due"] or "")[:10]
+            due = svc.iso_day(p["next_due"])     # unreadable date: skipped, never a crash
             if not due or due > today:
                 continue
             what = "%s (%s)" % (p["title"] or "PM", p["mcode"] or "-")

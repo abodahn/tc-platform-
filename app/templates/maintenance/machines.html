@@ -52,7 +52,7 @@
 <div class="panel"><div class="tbl-wrap"><table class="tbl">
   <thead><tr><th data-i18n="m.machine_code">Code</th><th data-i18n="m.machine_name">Name</th>
     <th data-i18n="m.department">Dept</th><th data-i18n="m.criticality">Criticality</th>
-    <th data-i18n="m.status">Status</th><th>Breakdowns</th><th>Downtime</th><th data-i18n="m.actions">Actions</th></tr></thead>
+    <th data-i18n="m.status">Status</th><th data-i18n="mf.breakdowns">Breakdowns</th><th data-i18n="mt2a.downtime">Downtime</th><th data-i18n="m.actions">Actions</th></tr></thead>
   <tbody>{% for m in machines %}
     <tr><td><a href="{{ url_for('maintenance.machine_profile', mid=m.id) }}"><b>{{ m.code }}</b></a></td>
       <td>{{ m.name }}</td><td>{{ m.department }}</td>

@@ -3,7 +3,7 @@
 {% block head %}{% include "maintenance/_mobile.html" %}{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><div class="eyebrow">{{ m.type or 'Machine' }}</div>
+  <div><div class="eyebrow">{% if m.type %}{{ m.type }}{% else %}<span data-i18n="m.machine">Machine</span>{% endif %}</div>
     <h1>{{ m.code }} · {{ m.name }} <span class="badge {{ mbadge(m.status) }}" style="font-size:13px;vertical-align:middle">{{ m.status|mhuman }}</span></h1>
     <div class="sub">{{ m.department }} · {{ m.area }} · {{ m.line_no }}</div></div>
   <div style="display:flex;flex-wrap:wrap;gap:8px">
@@ -13,20 +13,20 @@
 </div>
 
 <div class="grid cols-4">
-  <div class="kpi"><div class="kval">{{ m.breakdowns }}</div><div class="klabel">Breakdowns</div></div>
-  <div class="kpi warn"><div class="kval">{{ m.total_downtime_min }}</div><div class="klabel">Downtime (min)</div></div>
-  {% if not price_blind() %}<div class="kpi info"><div class="kval">{{ '%.0f'|format(m.cost_to_date or 0) }}</div><div class="klabel">Cost to date</div></div>{% endif %}
+  <div class="kpi"><div class="kval">{{ m.breakdowns }}</div><div class="klabel" data-i18n="mf.breakdowns">Breakdowns</div></div>
+  <div class="kpi warn"><div class="kval">{{ m.total_downtime_min }}</div><div class="klabel" data-i18n="prod.downtime_min">Downtime (min)</div></div>
+  {% if not price_blind() %}<div class="kpi info"><div class="kval">{{ '%.0f'|format(m.cost_to_date or 0) }}</div><div class="klabel" data-i18n="mt2f.cost">Cost to date</div></div>{% endif %}
   <div class="kpi {{ 'good' if health_band=='good' else 'warn' }}">
     <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-activity"></use></svg></div>
-      <span class="ktrend {{ 'up' if health_band=='good' else 'down' }}">{{ health_band|upper }}</span></div>
+      <span class="ktrend {{ 'up' if health_band=='good' else 'down' }}" data-i18n="mf12.band_{{ health_band }}">{{ {'good': 'Good', 'warn': 'Watch', 'crit': 'Critical'}.get(health_band, health_band) }}</span></div>
     <div class="kval">{{ health }}</div><div class="klabel" data-i18n="m.health">Health score</div></div>
 </div>
 
 <div class="grid cols-3 mt-6">
   <div class="panel span-2">
-    <div class="panel-head"><h3>Maintenance history</h3></div>
+    <div class="panel-head"><h3 data-i18n="mf12.maint_history">Maintenance history</h3></div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>#</th><th data-i18n="m.priority">Priority</th>
-      <th data-i18n="m.status">Status</th><th>Downtime</th><th data-i18n="m.created">Created</th></tr></thead>
+      <th data-i18n="m.status">Status</th><th data-i18n="mt2a.downtime">Downtime</th><th data-i18n="m.created">Created</th></tr></thead>
       <tbody>{% for t in tickets %}<tr><td><a href="{{ url_for('maintenance.ticket_detail', tid=t.id) }}">{{ t.ticket_no }}</a></td>
         <td><span class="badge {{ mbadge(t.priority) }}">{{ t.priority|mhuman }}</span></td>
         <td><span class="badge {{ mbadge(t.status) }}">{{ t.status|mhuman }}</span></td>
@@ -39,10 +39,10 @@
       <div class="muted mt-2" style="font-size:12px"><span data-i18n="mf.qr_opens_screen">Scan → machine screen</span> · {{ m.code }}</div>
       <button class="btn btn-ghost btn-sm mt-2" onclick="window.print()"><svg class="ico"><use href="#i-report"></use></svg><span data-i18n="m.print_qr">Print QR</span></button>
     </div></div>
-    <div class="panel mt-4"><div class="panel-head"><h3>Info</h3></div><div class="panel-pad">
+    <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="mf12.info">Info</h3></div><div class="panel-pad">
       <table class="tbl">
         <tr><td class="muted" data-i18n="m.brand">Brand</td><td>{{ m.brand }} {{ m.model }}</td></tr>
-        <tr><td class="muted">Serial</td><td>{{ m.serial }}</td></tr>
+        <tr><td class="muted" data-i18n="mf.serial">Serial</td><td>{{ m.serial }}</td></tr>
         <tr><td class="muted" data-i18n="m.asset_tag">Asset tag</td><td>{{ m.asset_tag or '—' }}
           {% if mcan('maint_admin') or mcan('maint_manage') %}
           <form method="post" action="{{ url_for('maintenance.machine_asset_tag', mid=m.id) }}" class="flex gap center mt-2">
@@ -55,7 +55,7 @@
           <td><a href="{{ reg_asset.link }}">{{ reg_asset.name }} · {{ reg_asset.system_name }}</a></td></tr>
         {% elif m.asset_tag %}<tr><td colspan="2" class="muted" data-i18n="m.registry_not_found">Not found in the asset registry</td></tr>{% endif %}
         <tr><td class="muted" data-i18n="m.location">Location</td><td>{{ m.location }}</td></tr>
-        <tr><td class="muted">Next PM</td><td>{{ m.next_pm_date or '—' }}</td></tr>
+        <tr><td class="muted" data-i18n="mf.next_pm">Next PM</td><td>{{ m.next_pm_date or '—' }}</td></tr>
         {% if m.legacy_card_no %}<tr><td class="muted" data-i18n="m.reg_card">Card no (FIRMA NO)</td><td>{{ m.legacy_card_no }}</td></tr>{% endif %}
         {% if m.needle_system %}<tr><td class="muted" data-i18n="m.reg_needle">Needle system</td><td>{{ m.needle_system }}</td></tr>{% endif %}
         {% if m.meter_reading is not none %}<tr><td class="muted" data-i18n="m.reg_meter">Meter reading</td><td>{{ '%.0f'|format(m.meter_reading) }}{% if m.meter_reading_at %} <span class="muted">· {{ m.meter_reading_at }}</span>{% endif %}</td></tr>{% endif %}
@@ -69,14 +69,14 @@
 </div>
 
 <div class="grid cols-2 mt-6">
-  <div class="panel"><div class="panel-head"><h3>Compatible spare parts</h3></div>
-    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Code</th><th>Name</th><th data-i18n="m.stock">Stock</th></tr></thead>
+  <div class="panel"><div class="panel-head"><h3 data-i18n="mf12.compatible_spares">Compatible spare parts</h3></div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th data-i18n="items.code">Code</th><th data-i18n="items.name">Name</th><th data-i18n="m.stock">Stock</th></tr></thead>
       <tbody>{% for s in spares %}<tr><td><a href="{{ url_for('maintenance.spare_profile', sid=s.id) }}">{{ s.code }}</a></td><td>{{ s.name }}</td>
         <td><span class="badge {{ 'b-critical' if s.stock_qty<=0 else ('b-warning' if s.stock_qty<=s.reorder_level else 'b-live') }}">{{ s.stock_qty }}</span></td></tr>
       {% else %}<tr><td colspan="3"><div class="empty muted" data-i18n="m.no_records">No records</div></td></tr>{% endfor %}</tbody></table></div></div>
-  <div class="panel"><div class="panel-head"><h3>PM plans</h3></div><div class="panel-pad">
+  <div class="panel"><div class="panel-head"><h3 data-i18n="mf12.pm_plans">PM plans</h3></div><div class="panel-pad">
     {% for p in pm %}<div class="mhealth"><svg class="ico" style="color:var(--info)"><use href="#i-refresh"></use></svg>
-      <div style="flex:1;font-size:13px">{{ p.title }}<br><span class="muted" style="font-size:11px">{{ p.frequency|mhuman }} · next {{ p.next_due }}</span></div></div>
+      <div style="flex:1;font-size:13px">{{ p.title }}<br><span class="muted" style="font-size:11px">{{ p.frequency|mhuman }} · <span data-i18n="mf12.next_on">next</span> <bdi>{{ p.next_due }}</bdi></span></div></div>
     {% else %}<div class="empty muted" data-i18n="m.no_records">No records</div>{% endfor %}</div></div>
 </div>
 
