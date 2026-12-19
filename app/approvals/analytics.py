@@ -1525,6 +1525,8 @@ I18N = {
                                "İlk 500 gösteriliyor. Gerisini görmek için filtreleri daraltın veya talep listesini açın."),
     "proc.analytics.req.export": ("Export to Excel", "صدّر لإكسل", "Excel'e aktar"),
     "proc.analytics.req.open_list": ("Open in the requests list", "افتح في قائمة الطلبات", "Talep listesinde aç"),
+    "proc.analytics.req.show": ("Show requests", "اعرض الطلبات", "Talepleri göster"),
+    "proc.analytics.req.hide": ("Hide requests", "اخفي الطلبات", "Talepleri gizle"),
     "proc.analytics.req.none": ("No requests match.", "مفيش طلبات مطابقة.", "Eşleşen talep yok."),
     "proc.analytics.req.c.pr": ("Request", "الطلب", "Talep"),
     "proc.analytics.req.c.title": ("Title", "العنوان", "Başlık"),

@@ -3200,6 +3200,8 @@
   "proc.analytics.req.cap": "ظاهر أول 500 بس. ضيّق الفلاتر أو افتح قائمة الطلبات عشان تشوف الباقي.",
   "proc.analytics.req.export": "صدّر لإكسل",
   "proc.analytics.req.open_list": "افتح في قائمة الطلبات",
+  "proc.analytics.req.show": "اعرض الطلبات",
+  "proc.analytics.req.hide": "اخفي الطلبات",
   "proc.analytics.req.none": "مفيش طلبات مطابقة.",
   "proc.analytics.req.c.pr": "الطلب",
   "proc.analytics.req.c.title": "العنوان",

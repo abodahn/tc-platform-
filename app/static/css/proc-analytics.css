@@ -140,6 +140,12 @@
 
 /* ---- all requests ------------------------------------------------------------ */
 .content.proc .an-reqs { margin-bottom: 16px; }
+.content.proc .an-reqs .an-card-head { padding-bottom: 16px; }
+.content.proc .an-reqs > .an-card-body[hidden] { display: none; }
+.content.proc .an-req-fold .ico { transition: transform .2s ease; }  /* i-chevron points down */
+.content.proc .an-req-fold[aria-expanded="true"] .ico { transform: rotate(180deg); }
+.content.proc .an-req-fold[aria-expanded="false"] .an-fold-hide,
+.content.proc .an-req-fold[aria-expanded="true"] .an-fold-show { display: none; }
 .content.proc .an-req-bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 10px; }
 .content.proc .an-req-bar .field { margin: 0; }
 .content.proc .an-req-q { flex: 1 1 240px; }

@@ -467,7 +467,19 @@
 
   /* ---------- reveal on first sight (IntersectionObserver; fallback: at once) ---------- */
   var watched = document.querySelectorAll(".content.proc .an-kpi, .an-dec, [data-spec], [data-an-reqs], .an-related, .an-price > .an-card");
-  var reqs = document.querySelectorAll("[data-an-reqs]");
+  // All requests: folded by default; the table is fetched the first time it is opened.
+  document.querySelectorAll("[data-an-reqs]").forEach(function (box) {
+    var btn = box.querySelector("[data-an-fold]"), body = box.querySelector("#an-req-body");
+    if (!btn || !body) return;
+    btn.addEventListener("click", function () {
+      var open = btn.getAttribute("aria-expanded") !== "true";
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      body.hidden = !open;
+      if (!open) return;
+      loadReqs(box);
+      if (MOTION) play(body, [{ opacity: 0, transform: "translateY(-6px)" }, { opacity: 1, transform: "none" }], 0, 260);
+    });
+  });
   if ("IntersectionObserver" in window) {
     var io = new IntersectionObserver(function (entries) {
       var i = 0;
@@ -478,14 +490,8 @@
       });
     });
     watched.forEach(function (el) { io.observe(el); });
-    // the requests table starts loading a little before it scrolls into view
-    var near = new IntersectionObserver(function (entries) {
-      entries.forEach(function (e) { if (e.isIntersecting) { near.unobserve(e.target); loadReqs(e.target); } });
-    }, { rootMargin: "0px 0px 400px 0px" });
-    reqs.forEach(function (el) { near.observe(el); });
   } else {
     watched.forEach(function (el) { reveal(el, 0); });
-    reqs.forEach(loadReqs);
   }
   // Theme switch: the palette is read from CSS variables, so redraw.
   new MutationObserver(function (m) {
