@@ -208,6 +208,7 @@
     var card = b.closest("[data-spec]");
     if (!card._anDrawn) drawCard(card, false);
     setView(card, b.getAttribute("data-view"));
+    if (b.getAttribute("data-view") === "table") card.querySelectorAll(".eff .fill").forEach(grow);
     var c = charts[card.getAttribute("data-spec")];
     if (c) c.resize();
   });
@@ -362,6 +363,7 @@
   }
   function grow(el, i) {       // a bar grows from inline-start (width runs that way in RTL too)
     var w = el.style.width;
+    if (el.closest(".an-table[hidden]")) return;      // a hidden table: grown when it is shown
     if (w && once(el, "grow")) play(el, [{ width: "0%" }, { width: w }], 160 + Math.min(i, 12) * 60, 800);
   }
   function slideRows(box) {
@@ -421,8 +423,16 @@
       timer = setTimeout(function () { q = qIn.value.trim().toLowerCase(); limit = PAGE; apply(); }, 120);
     });
     stIn.addEventListener("change", function () { st = stIn.value; limit = PAGE; apply(); });
-    more.addEventListener("click", function () { limit += PAGE; apply(); });
-    all.addEventListener("click", function () { limit = Infinity; apply(); });
+    function page(btn, next) {
+      var old = limit;
+      limit = next; apply();
+      if (!btn.hidden) return;
+      var vis = rows.filter(function (r) { return !r.hidden; }), r = vis[old] || vis[vis.length - 1];
+      var a = r && r.querySelector("a");
+      if (a) a.focus();                 // the button is gone: focus the first row it revealed
+    }
+    more.addEventListener("click", function () { page(more, limit + PAGE); });
+    all.addEventListener("click", function () { page(all, Infinity); });
     var heads = Array.prototype.slice.call(table.tHead.rows[0].cells);
     heads.forEach(function (th, col) {
       var btn = th.querySelector(".an-sort");
@@ -478,5 +488,8 @@
     reqs.forEach(loadReqs);
   }
   // Theme switch: the palette is read from CSS variables, so redraw.
-  new MutationObserver(drawAll).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  new MutationObserver(function (m) {
+    var now = document.documentElement.getAttribute("data-theme");
+    if (m.some(function (r) { return r.oldValue !== now; })) drawAll();
+  }).observe(document.documentElement, { attributes: true, attributeOldValue: true, attributeFilter: ["data-theme"] });
 })();

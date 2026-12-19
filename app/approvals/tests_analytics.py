@@ -383,6 +383,12 @@ def run():
             sig.get("stuck", {}).get("n", 0) >= 1 and sig.get("approved_no_po", {}).get("n") == 3, sig)
         chk("decisions: no value and no money signal without money",
             all(s["egp"] is None for s in sig.values()) and not {"price_rises", "over_budget"} & set(sig), sig)
+        # warn above overdue (the knobs are independent): overdue rows still count in n
+        c.execute("INSERT INTO proc_settings (key, value) VALUES ('aging_warn_days', '3650'), ('aging_overdue_days', '1')")
+        st = {s["key"]: s for s in an.decisions(f, kk, money=False, conn=c)}.get("stuck") or {}
+        chk("decisions: stuck counts overdue rows when warn > overdue",
+            st.get("n", 0) >= 1 and st["n"] >= st["arg"]["c"] >= 1 and st["arg"]["w"] == 1, st)
+        c.execute("DELETE FROM proc_settings WHERE key IN ('aging_warn_days', 'aging_overdue_days')")
         sig_m = {s["key"]: s for s in an.decisions(f, kk, money=True, conn=c)}
         chk("decisions: approved-without-PO value for money users", near(sig_m["approved_no_po"]["egp"], 220), sig_m)
         chk("competed spend: share of committed spend with 2+ full quotes",

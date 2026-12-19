@@ -829,27 +829,27 @@ def _ts(col):
     return "REPLACE(SUBSTR(COALESCE(%s, ''), 1, 19), 'T', ' ')" % col
 
 
-def decisions(f, k, suppliers=(), prices=None, budget=(), money=False, links=None,
-              today=None, conn=None, now=None):
-    """The "Needs your decision" panel: [{key, level, n, egp, href, arg}], worst
-    first; only signals with something to act on. `egp` is None unless `money`.
-
-    Filtered (the page's S request set): stuck, budget_review, approved_no_po,
-    unpriced, on_hold, po_rev_pending (one statement below), late_pos (= the
-    overdue KPI), suppliers_red (the page's supplier table), price_rises and
-    over_budget (the page's price / budget figures; budget is the whole year
-    the filter ends in, its own grain). Nothing here is global."""
+def pr_signals(f, today=None, conn=None, now=None):
+    """The per-department counts behind the decisions panel AND the rejections
+    card, in two statements (the aging knobs, then one grouped pass over S):
+    (rows, warn_days, overdue_days)."""
     from datetime import datetime, timedelta, timezone
     from app.approvals import services as svc
     today_s = (today or date.today()).isoformat()
-    rng = date_range(f, today)
-    w_sql, w_args = _with("S", f, rng, today_s, conn)
+    w_sql, w_args = _with("S", f, date_range(f, today), today_s, conn)
     where, f_args = _fact_where("S", f)
     own = conn is None
     conn = conn or get_db()
     try:
-        warn = int(svc.num_setting(conn, "aging_warn_days"))
-        od = int(svc.num_setting(conn, "aging_overdue_days"))
+        try:
+            knobs = {r["key"]: r["value"] for r in conn.execute(
+                "SELECT key, value FROM proc_settings WHERE key IN (?, ?)",
+                ("aging_warn_days", "aging_overdue_days")).fetchall()}
+        except Exception:                       # noqa: BLE001  settings table not created yet
+            knobs = {}
+        warn = int(svc.num_setting(None, "aging_warn_days", rows=knobs))
+        od = int(svc.num_setting(None, "aging_overdue_days", rows=knobs))
+        low = min(warn, od)                     # the knobs are independent: either band counts
         t = (now or datetime.now(timezone.utc)).replace(tzinfo=None)   # stored timestamps are UTC
         cut = lambda days: (t - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
         # held requests are their own signal, not "stuck" (the list's overdue chip does the same)
@@ -857,7 +857,11 @@ def decisions(f, k, suppliers=(), prices=None, budget=(), money=False, links=Non
                  "COALESCE(a.act, p.submitted_at) IS NOT NULL AND " + _ts("COALESCE(a.act, p.submitted_at)") + " <= ?")
         late_ok = "p.status = 'approved' AND COALESCE(p.approved_at, '') <> '' AND " + _ts("p.approved_at") + " <= ?"
         hold = "p.status = 'pending' AND COALESCE(p.hold_reason, '') <> ''"
-        sql = (w_sql + "SELECT "
+        sql = (w_sql + "SELECT d.department AS department, "
+               "SUM(CASE WHEN d.status <> 'draft' THEN 1 ELSE 0 END) AS n, "
+               "SUM(CASE WHEN d.status = 'rejected' THEN 1 ELSE 0 END) AS rejected, "
+               "SUM(CASE WHEN d.status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled, "
+               "SUM(COALESCE(e.n, 0)) AS sent_back, "
                "SUM(CASE WHEN " + stuck + " THEN 1 ELSE 0 END) AS st_crit, "
                "SUM(CASE WHEN " + stuck + " THEN 1 ELSE 0 END) AS st_n, "
                "SUM(CASE WHEN " + stuck + " THEN " + _GROSS + " END) AS st_egp, "
@@ -869,17 +873,43 @@ def decisions(f, k, suppliers=(), prices=None, budget=(), money=False, links=Non
                "THEN 1 ELSE 0 END) AS unp_n, "
                "SUM(CASE WHEN " + hold + " THEN 1 ELSE 0 END) AS hold_n, "
                "SUM(CASE WHEN " + hold + " THEN " + _GROSS + " END) AS hold_egp, "
-               "(SELECT COUNT(*) FROM pr_po_revisions v WHERE v.status = 'pending' "
-               "AND v.pr_id IN (SELECT f.pr_id FROM S f" + where + ")) AS rev_n "
-               "FROM pr_requests p LEFT JOIN (SELECT st.pr_id AS pr_id, MIN(st.activated_at) AS act "
+               "SUM(COALESCE(v.n, 0)) AS rev_n "
+               "FROM (SELECT DISTINCT f.pr_id AS pr_id, f.department AS department, f.status AS status "
+               "FROM S f" + where + ") d JOIN pr_requests p ON p.id = d.pr_id "
+               "LEFT JOIN (SELECT st.pr_id AS pr_id, MIN(st.activated_at) AS act "
                "FROM pr_steps st JOIN pr_requests r ON r.id = st.pr_id WHERE st.status = 'pending' "
                "AND st.seq = r.current_seq AND r.status = 'pending' GROUP BY st.pr_id) a ON a.pr_id = p.id "
-               "WHERE p.id IN (SELECT f.pr_id FROM S f" + where + ")")
-        r = dict(conn.execute(sql, w_args + [cut(od), cut(warn), cut(warn), cut(3), cut(3)]
-                              + f_args + f_args).fetchone() or {})
+               "LEFT JOIN (SELECT pr_id, COUNT(*) AS n FROM pr_events WHERE action = 'sent_back' "
+               "AND pr_id IN (SELECT pr_id FROM S) GROUP BY pr_id) e ON e.pr_id = d.pr_id "
+               "LEFT JOIN (SELECT pr_id, COUNT(*) AS n FROM pr_po_revisions WHERE status = 'pending' "
+               "GROUP BY pr_id) v ON v.pr_id = d.pr_id "
+               "GROUP BY d.department")
+        rows = [dict(r) for r in conn.execute(
+            sql, w_args + [cut(od), cut(low), cut(low), cut(3), cut(3)] + f_args).fetchall()]
     finally:
         if own:
             conn.close()
+    return rows, warn, od
+
+
+def decisions(f, k, suppliers=(), prices=None, budget=(), money=False, links=None,
+              today=None, conn=None, now=None, sig=None):
+    """The "Needs your decision" panel: [{key, level, n, egp, href, arg}], worst
+    first; only signals with something to act on. `egp` is None unless `money`.
+    `sig` = pr_signals(...) when the caller already ran it.
+
+    Filtered (the page's S request set): stuck, budget_review, approved_no_po,
+    unpriced, on_hold, po_rev_pending (pr_signals), late_pos (= the overdue
+    KPI), suppliers_red (the page's supplier table), price_rises and
+    over_budget (the page's price / budget figures; budget is the whole year
+    the filter ends in, its own grain). Nothing here is global — but the
+    late_pos link (/deliveries?late=1) lists every late order, it has no filters."""
+    rows, warn, od = sig or pr_signals(f, today, conn, now)
+    r = {}
+    for row in rows:
+        for key, v in row.items():
+            if key != "department" and v is not None:
+                r[key] = (r.get(key) or 0) + v
     links = links or {}
     n = lambda key: int(r.get(key) or 0)
     egp = lambda key: (_num(r.get(key)) or 0.0) if money else None
@@ -889,7 +919,7 @@ def decisions(f, k, suppliers=(), prices=None, budget=(), money=False, links=Non
         if cnt:
             out.append({"key": key, "level": level, "n": int(cnt), "egp": value if money else None,
                         "href": links.get(key), "arg": arg})
-    add("stuck", "crit" if n("st_crit") else "warn", n("st_n"), egp("st_egp"), w=warn, o=od, c=n("st_crit"))
+    add("stuck", "crit" if n("st_crit") else "warn", n("st_n"), egp("st_egp"), w=min(warn, od), o=od, c=n("st_crit"))
     add("budget_review", "warn", n("br_n"), egp("br_egp"))
     add("approved_no_po", "warn", n("anp_n"), egp("anp_egp"))
     add("unpriced", "warn", n("unp_n"))
@@ -910,28 +940,10 @@ def decisions(f, k, suppliers=(), prices=None, budget=(), money=False, links=Non
     return out
 
 
-def rejections(f, today=None, conn=None):
+def rejections(f, today=None, conn=None, sig=None):
     """Per department: requests (drafts left out), rejected, cancelled, sent back
     (pr_events 'sent_back', every time) and the rejection rate, over S."""
-    today_s = (today or date.today()).isoformat()
-    w_sql, w_args = _with("S", f, date_range(f, today), today_s, conn)
-    where, f_args = _fact_where("S", f)
-    sql = (w_sql + "SELECT d.department AS department, "
-           "SUM(CASE WHEN d.status <> 'draft' THEN 1 ELSE 0 END) AS n, "
-           "SUM(CASE WHEN d.status = 'rejected' THEN 1 ELSE 0 END) AS rejected, "
-           "SUM(CASE WHEN d.status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled, "
-           "SUM(COALESCE(e.n, 0)) AS sent_back "
-           "FROM (SELECT DISTINCT f.pr_id AS pr_id, f.department AS department, f.status AS status "
-           "FROM S f" + where + ") d LEFT JOIN (SELECT pr_id, COUNT(*) AS n FROM pr_events "
-           "WHERE action = 'sent_back' AND pr_id IN (SELECT pr_id FROM S) GROUP BY pr_id) e "
-           "ON e.pr_id = d.pr_id GROUP BY d.department")
-    own = conn is None
-    conn = conn or get_db()
-    try:
-        rows = [dict(r) for r in conn.execute(sql, w_args + f_args).fetchall()]
-    finally:
-        if own:
-            conn.close()
+    rows = (sig or pr_signals(f, today, conn))[0]
     out = []
     for r in rows:
         n_, rej, can, sb = (int(r[x] or 0) for x in ("n", "rejected", "cancelled", "sent_back"))
@@ -1463,20 +1475,20 @@ I18N = {
                                            "زيادة عن موازنة الإدارة الشهرية: المالية لازم توافق أو تأجل أو ترفض.",
                                            "Departmanın aylık bütçesini aşıyor: Finans onaylamalı, ertelemeli veya reddetmeli."),
     "proc.analytics.dec.approved_no_po": ("Approved, no purchase order yet", "اتعتمد ولسه مفيش أمر شراء", "Onaylı, henüz sipariş yok"),
-    "proc.analytics.dec.approved_no_po_d": ("Approved more than 3 days ago and still without a PO.",
-                                            "اتعتمد من أكتر من 3 أيام ولسه من غير أمر شراء.",
-                                            "3 günden uzun süre önce onaylandı ve hâlâ siparişi yok."),
+    "proc.analytics.dec.approved_no_po_d": ("Approved more than 3 days ago and still without a PO. The link opens every approved request.",
+                                            "اتعتمد من أكتر من 3 أيام ولسه من غير أمر شراء. اللينك بيفتح كل الطلبات المعتمدة.",
+                                            "3 günden uzun süre önce onaylandı ve hâlâ siparişi yok. Bağlantı tüm onaylı talepleri açar."),
     "proc.analytics.dec.unpriced": ("Waiting for prices", "مستني التسعير", "Fiyat bekleyen"),
-    "proc.analytics.dec.unpriced_d": ("Pending requests Purchasing has not priced yet.",
-                                      "طلبات تحت الاعتماد المشتريات لسه ما سعّرتهاش.",
-                                      "Satın Almanın henüz fiyatlamadığı bekleyen talepler."),
+    "proc.analytics.dec.unpriced_d": ("Pending requests Purchasing has not priced yet. The link opens every pending request.",
+                                      "طلبات تحت الاعتماد المشتريات لسه ما سعّرتهاش. اللينك بيفتح كل الطلبات تحت الاعتماد.",
+                                      "Satın Almanın henüz fiyatlamadığı bekleyen talepler. Bağlantı tüm bekleyen talepleri açar."),
     "proc.analytics.dec.on_hold": ("On hold", "متوقف مؤقتاً", "Beklemede"),
     "proc.analytics.dec.on_hold_d": ("Pending requests someone put on hold.", "طلبات تحت الاعتماد حد وقّفها مؤقتاً.",
                                      "Birinin beklemeye aldığı bekleyen talepler."),
     "proc.analytics.dec.late_pos": ("Late purchase orders", "أوامر شراء متأخرة", "Geciken siparişler"),
-    "proc.analytics.dec.late_pos_d": ("Still on order after the required delivery date.",
-                                      "لسه تحت التوريد بعد تاريخ التسليم المطلوب.",
-                                      "İstenen teslim tarihinden sonra hâlâ siparişte."),
+    "proc.analytics.dec.late_pos_d": ("Still on order after the required delivery date. The link lists every late order, without these filters.",
+                                      "لسه تحت التوريد بعد تاريخ التسليم المطلوب. اللينك بيعرض كل الأوامر المتأخرة من غير الفلاتر دي.",
+                                      "İstenen teslim tarihinden sonra hâlâ siparişte. Bağlantı bu filtreler olmadan tüm geciken siparişleri listeler."),
     "proc.analytics.dec.po_rev_pending": ("PO price changes waiting", "تعديلات أسعار أوامر شراء مستنية", "Bekleyen sipariş fiyat değişiklikleri"),
     "proc.analytics.dec.po_rev_pending_d": ("Purchase orders raised after approval, waiting for a signature.",
                                             "أوامر شراء قيمتها زادت بعد الاعتماد ومستنية توقيع.",

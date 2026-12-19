@@ -254,7 +254,7 @@
   .content.proc .an-req-tbl thead th { padding: 0; border: 0; background: none; }
   .content.proc .an-req-tbl thead th:not([data-sort]) { display: none; }
   .content.proc .an-req-tbl thead .an-sort {
-    min-height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-pill);
+    min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-pill);
     background: var(--panel-2); font-size: 12.5px;
   }
   .content.proc .an-req-tbl tbody tr {
@@ -263,7 +263,9 @@
   }
   .content.proc .an-req-tbl tbody tr[hidden] { display: none; }
   .content.proc .an-req-tbl tbody tr::after { content: ""; order: 3; flex-basis: 100%; height: 0; }
-  .content.proc .an-req-tbl tbody td { padding: 0; border: 0; order: 4; font-size: 12.5px; color: var(--muted); background: none; }
+  .content.proc .an-req-tbl tbody td { padding: 0; border: 0; order: 4; font-size: 12.5px; color: var(--muted); background: none;
+    white-space: normal; }               /* app.css makes .tbl-wrap tables nowrap on phones */
+  .content.proc .an-req-tbl .an-r-wait { min-width: 0; }
   .content.proc .an-req-tbl td.an-r-no { order: 1; font-size: 14px; }
   .content.proc .an-req-tbl td.an-r-title { order: 1; flex: 1 1 0; min-width: 0; max-width: none; color: var(--ink); font-size: 14px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

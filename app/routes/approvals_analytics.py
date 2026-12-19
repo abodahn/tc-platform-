@@ -191,7 +191,7 @@ def dashboard_page():
     ]
     reports = [r for r in an.visible_reports(user, full) if r.get("pinned")]
     base = _list_base(f)
-    links = _decision_links(user, base)
+    links = _decision_links(f, base)
     from app.db import get_db
     conn = get_db()
     try:
@@ -208,11 +208,12 @@ def dashboard_page():
                 specs.append(spec)
             stages = an.stage_times(f, conn=conn)
             suppliers = an.supplier_performance(f, conn=conn, money=full)
-            rejects = an.rejections(f, conn=conn)
+            sig = an.pr_signals(f, conn=conn)        # decisions + rejections: one grouped statement
+            rejects = an.rejections(f, sig=sig)
             year, budget = an.budget_vs_actual(f, conn=conn) if full else (None, [])
             prices = an.price_history(f, rise, request.args.get("item", "")[:200], conn=conn) if full else None
             # money signals (price rises, budget, EGP values) only when `full`
-            dec = an.decisions(f, k, suppliers, prices, budget, money=full, links=links, conn=conn)
+            dec = an.decisions(f, k, suppliers, prices, budget, money=full, links=links, sig=sig)
         savings = k["quotes"] if full else None
         options = an.filter_options(conn)
         # Pinned reports keep their OWN saved filters (shown on each card).
@@ -291,12 +292,13 @@ def dashboard_page():
         reset_url=url_for("approvals.analytics"), keep_extra={"rise": request.args.get("rise")} if request.args.get("rise") else {})
 
 
-def _decision_links(user, base):
-    """Where each "Needs your decision" line opens. The list's overdue chip is the
-    super admin's only (owner 2026-11-28), everyone else gets the pending list."""
+def _decision_links(f, base):
+    """Where each "Needs your decision" line opens. Stuck = the aging screen
+    (proc_view, both bands, the department filter). Unpriced / approved-no-PO
+    open the wider pending / approved list (it has no such filter): their
+    lines say so."""
     lst = lambda **kw: url_for("approvals.listing", **dict(base, **kw))
-    sa = (user or {}).get("role") == "super_admin"
-    return {"stuck": lst(status="pending", qf="overdue") if sa else lst(status="pending"),
+    return {"stuck": url_for("proc_aging.index", **({"dept": f["dept"]} if f["dept"] else {})),
             "budget_review": lst(status="budget_review"), "approved_no_po": lst(status="approved"),
             "unpriced": lst(status="pending"), "on_hold": lst(status="pending", qf="hold"),
             "late_pos": url_for("approvals.deliveries", late=1),     # proc_view, like this page
