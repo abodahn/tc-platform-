@@ -3200,6 +3200,8 @@
   "proc.analytics.req.cap": "Showing the first 500. Narrow the filters or open the requests list to see the rest.",
   "proc.analytics.req.export": "Export to Excel",
   "proc.analytics.req.open_list": "Open in the requests list",
+  "proc.analytics.req.show": "Show requests",
+  "proc.analytics.req.hide": "Hide requests",
   "proc.analytics.req.none": "No requests match.",
   "proc.analytics.req.c.pr": "Request",
   "proc.analytics.req.c.title": "Title",

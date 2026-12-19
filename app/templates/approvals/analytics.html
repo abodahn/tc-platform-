@@ -280,7 +280,7 @@
 </div>
 {% endif %}
 
-{#- Every request behind these filters, loaded when the panel nears the screen
+{#- Every request behind these filters: folded by default, loaded on first open
     (approvals.analytics_requests: the list page's scope and money rules). -#}
 <section class="panel an-card an-reqs" id="an-reqs" aria-labelledby="an-h-reqs" data-an-reqs
          data-src="{{ url_for('approvals.analytics_requests', **fx) }}">
@@ -290,13 +290,17 @@
       <p class="an-card-sub" data-i18n="proc.analytics.req.sub">{{ T('proc.analytics.req.sub') }}</p>
     </div>
     <div class="an-card-tools">
+      <button type="button" class="btn btn-sm an-req-fold" aria-expanded="false" aria-controls="an-req-body" data-an-fold>
+        <svg class="ico" aria-hidden="true"><use href="#i-chevron"></use></svg>
+        <span class="an-fold-show" data-i18n="proc.analytics.req.show">{{ T('proc.analytics.req.show') }}</span>
+        <span class="an-fold-hide" data-i18n="proc.analytics.req.hide">{{ T('proc.analytics.req.hide') }}</span></button>
       <a data-file-download class="btn btn-ghost btn-sm" href="{{ url_for('approvals.listing_xlsx', **list_base) }}">
         <svg class="ico" aria-hidden="true"><use href="#i-download"></use></svg>
         <span data-i18n="proc.analytics.req.export">{{ T('proc.analytics.req.export') }}</span></a>
       <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.listing', **list_base) }}" data-i18n="proc.analytics.req.open_list">{{ T('proc.analytics.req.open_list') }}</a>
     </div>
   </header>
-  <div class="an-card-body">
+  <div class="an-card-body" id="an-req-body" hidden>
     <div class="an-req-bar" role="search">
       <div class="field an-req-q">
         <label class="sr-only" for="an-req-q" data-i18n="proc.analytics.req.search">{{ T('proc.analytics.req.search') }}</label>
