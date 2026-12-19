@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% from "approvals/_analytics_card.html" import card %}
 {% block content_class %}proc{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/proc-analytics.css') }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}?v={{ static_v('css/procurement.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/proc-analytics.css') }}?v={{ static_v('css/proc-analytics.css') }}">{% endblock %}
 {% block title %}{{ T('proc.analytics.title') }}{% endblock %}
 {% block content %}
 {% set fx = dict(fargs) %}
@@ -40,38 +40,77 @@
   {% if show_money %}
   <a class="kpi kpi-link an-kpi good" id="committed_spend" href="{{ lst_c }}">
     <div class="klabel" data-i18n="proc.analytics.k.spend">{{ T('proc.analytics.k.spend') }}</div>
-    <div class="kval" data-num="{{ k.spend|round|int }}">{{ '{:,.0f}'.format(k.spend) }}</div></a>
+    <div class="kval" data-num="{{ k.spend|round|int }}" data-an-count="{{ k.spend|round|int }}">{{ '{:,.0f}'.format(k.spend) }}</div></a>
   {% endif %}
   <a class="kpi kpi-link an-kpi" href="{{ lst }}">
     <div class="klabel" data-i18n="proc.analytics.k.requests">{{ T('proc.analytics.k.requests') }}</div>
-    <div class="kval" data-num="{{ k.requests }}">{{ '{:,}'.format(k.requests) }}</div></a>
+    <div class="kval" data-num="{{ k.requests }}" data-an-count="{{ k.requests }}">{{ '{:,}'.format(k.requests) }}</div></a>
   <div class="kpi an-kpi">
     <div class="klabel" data-i18n="proc.analytics.k.pos">{{ T('proc.analytics.k.pos') }}</div>
-    <div class="kval" data-num="{{ k.pos }}">{{ '{:,}'.format(k.pos) }}</div></div>
+    <div class="kval" data-num="{{ k.pos }}" data-an-count="{{ k.pos }}">{{ '{:,}'.format(k.pos) }}</div></div>
   <div class="kpi an-kpi info">
     <div class="klabel" data-i18n="proc.analytics.k.cycle">{{ T('proc.analytics.k.cycle') }}</div>
-    <div class="kval">{{ k.cycle if k.cycle is not none else '—' }}</div></div>
+    <div class="kval"{% if k.cycle is not none %} data-an-count="{{ k.cycle }}" data-dec="1"{% endif %}>{{ k.cycle if k.cycle is not none else '—' }}</div></div>
   <div class="kpi an-kpi info">
     <div class="klabel" data-i18n="proc.analytics.k.lead">{{ T('proc.analytics.k.lead') }}</div>
-    <div class="kval">{{ k.lead if k.lead is not none else '—' }}</div></div>
+    <div class="kval"{% if k.lead is not none %} data-an-count="{{ k.lead }}" data-dec="1"{% endif %}>{{ k.lead if k.lead is not none else '—' }}</div></div>
   {% if show_money %}
   <div class="kpi an-kpi good">
     <div class="klabel" data-i18n="proc.analytics.k.savings">{{ T('proc.analytics.k.savings') }}</div>
-    <div class="kval" data-num="{{ k.vs_first|round|int }}">{{ '{:,.0f}'.format(k.vs_first) }}</div>
+    <div class="kval" data-num="{{ k.vs_first|round|int }}" data-an-count="{{ k.vs_first|round|int }}">{{ '{:,.0f}'.format(k.vs_first) }}</div>
     <div class="an-ksub"><span data-i18n="proc.analytics.k.vs_hi">{{ T('proc.analytics.k.vs_hi') }}</span>: {{ '{:,.0f}'.format(k.savings) }}</div>
     {% if k.missed > 0 %}<div class="an-ksub"><span data-i18n="proc.analytics.k.missed">{{ T('proc.analytics.k.missed') }}</span>: {{ '{:,.0f}'.format(k.missed) }}</div>{% endif %}</div>
+  <div class="kpi an-kpi info">
+    <div class="klabel" data-i18n="proc.analytics.k.competed">{{ T('proc.analytics.k.competed') }}</div>
+    <div class="kval"{% if k.competed is not none %} data-an-count="{{ k.competed }}" data-dec="1" data-suf="%"{% endif %}>{{ (k.competed|string + '%') if k.competed is not none else '—' }}</div>
+    <div class="an-ksub" data-i18n="proc.analytics.k.competed_sub">{{ T('proc.analytics.k.competed_sub') }}</div></div>
   {% endif %}
   <div class="kpi an-kpi {{ 'good' if (k.ontime or 0) >= 90 else 'warn' }}">
     <div class="klabel" data-i18n="proc.analytics.k.ontime">{{ T('proc.analytics.k.ontime') }}</div>
-    <div class="kval">{{ (k.ontime|string + '%') if k.ontime is not none else '—' }}</div></div>
+    <div class="kval"{% if k.ontime is not none %} data-an-count="{{ k.ontime }}" data-dec="1" data-suf="%"{% endif %}>{{ (k.ontime|string + '%') if k.ontime is not none else '—' }}</div></div>
   {% if show_money %}
   <a class="kpi kpi-link an-kpi" href="{{ lst_o }}">
     <div class="klabel" data-i18n="proc.analytics.k.open">{{ T('proc.analytics.k.open') }}</div>
-    <div class="kval" data-num="{{ k.open_commit|round|int }}">{{ '{:,.0f}'.format(k.open_commit) }}</div></a>
+    <div class="kval" data-num="{{ k.open_commit|round|int }}" data-an-count="{{ k.open_commit|round|int }}">{{ '{:,.0f}'.format(k.open_commit) }}</div></a>
   {% endif %}
   <div class="kpi an-kpi {{ 'warn' if k.overdue else '' }}">
     <div class="klabel" data-i18n="proc.analytics.k.overdue">{{ T('proc.analytics.k.overdue') }}</div>
-    <div class="kval" data-num="{{ k.overdue }}">{{ k.overdue }}</div></div>
+    <div class="kval" data-num="{{ k.overdue }}" data-an-count="{{ k.overdue }}">{{ k.overdue }}</div></div>
+</section>
+
+{#- Needs your decision: what is waiting or going wrong in these filters, worst
+    first (analytics.decisions). Money lines and EGP values reach money users only. -#}
+<section class="panel an-dec" aria-labelledby="an-h-dec">
+  <header class="an-card-head">
+    <div class="an-card-title">
+      <h2 id="an-h-dec" data-i18n="proc.analytics.dec.title">{{ T('proc.analytics.dec.title') }}</h2>
+      {% if dec %}<p class="an-card-sub" data-i18n="proc.analytics.dec.sub">{{ T('proc.analytics.dec.sub') }}</p>{% endif %}
+    </div>
+  </header>
+  {% if dec %}
+  {% set dmax = dec|map(attribute='n')|max %}
+  <ol class="an-dec-list" role="list">
+    {% for s in dec %}
+    <li>
+      {% set tag = 'a' if s.href else 'div' %}
+      <{{ tag }} class="an-dec-row lvl-{{ s.level }}"{% if s.href %} href="{{ s.href }}"{% endif %}>
+        <span class="an-dec-dot" aria-hidden="true"></span>
+        <span class="an-dec-main">
+          <span class="an-dec-title"><b class="an-dec-n" data-num="{{ s.n }}" data-an-count="{{ s.n }}">{{ s.n }}</b>
+            <span data-i18n="proc.analytics.dec.{{ s.key }}">{{ T('proc.analytics.dec.' ~ s.key) }}</span></span>
+          <span class="an-dec-mean">{{ T('proc.analytics.dec.' ~ s.key ~ '_d').format(**s.arg) }}</span>
+          <span class="an-dec-bar" aria-hidden="true"><i style="width:{{ [100 * s.n / dmax, 4]|max|round(1) }}%"></i></span>
+        </span>
+        {% if s.egp %}<span class="an-dec-egp">{% if s.key == 'over_budget' %}<span class="an-mut" data-i18n="proc.analytics.dec.over_by">{{ T('proc.analytics.dec.over_by') }}</span> {% endif %}<bdi dir="ltr">{{ '{:,.0f}'.format(s.egp) }} EGP</bdi></span>{% endif %}
+        {% if s.href %}<svg class="ico an-dec-go" aria-hidden="true"><use href="#i-chevron"></use></svg>{% endif %}
+      </{{ tag }}>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="an-dec-clear"><svg class="ico" aria-hidden="true"><use href="#i-check"></use></svg>
+    <span data-i18n="proc.analytics.dec.clear">{{ T('proc.analytics.dec.clear') }}</span></p>
+  {% endif %}
 </section>
 
 {% if pinned %}
@@ -101,6 +140,25 @@
         <tr><th scope="row">{{ s.label }}</th><td class="num">{{ s.hours if s.hours is not none else '—' }}</td>
           <td class="num">{{ s.rejected }}</td><td class="num">{{ s.waiting }}</td></tr>
       {% else %}<tr><td colspan="4" class="muted" data-i18n="proc.analytics.empty">{{ T('proc.analytics.empty') }}</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  {% endcall %}
+
+  {% call card(extra.rejects, T, xlsx=url_for('approvals.analytics_data', key='rejections', fmt='xlsx', **fx), csv=url_for('approvals.analytics_data', key='rejections', fmt='csv', **fx), sub=T('proc.analytics.c.rejects_sub'), server_table=True) %}
+    <table class="tbl an-tbl">
+      <thead><tr><th scope="col" data-i18n="proc.analytics.f.dept">{{ T('proc.analytics.f.dept') }}</th>
+        <th scope="col" class="num" data-i18n="proc.analytics.col.n">{{ T('proc.analytics.col.n') }}</th>
+        <th scope="col" class="num" data-i18n="proc.analytics.col.reject">{{ T('proc.analytics.col.reject') }}</th>
+        <th scope="col" class="num" data-i18n="proc.analytics.col.sent_back">{{ T('proc.analytics.col.sent_back') }}</th>
+        <th scope="col" class="num" data-i18n="proc.analytics.col.cancelled">{{ T('proc.analytics.col.cancelled') }}</th>
+        <th scope="col" class="num" data-i18n="proc.analytics.col.rate">{{ T('proc.analytics.col.rate') }}</th></tr></thead>
+      <tbody>
+      {% for r in rejects %}
+        <tr><th scope="row">{% if r.dept %}<a href="{{ url_for('approvals.listing', **dict(list_base, dept=r.dept)) }}">{{ r.dept }}</a>{% else %}{{ T('proc.analytics.none') }}{% endif %}</th>
+          <td class="num">{{ r.n }}</td><td class="num {{ 'an-bad' if r.rejected }}">{{ r.rejected }}</td>
+          <td class="num">{{ r.sent_back }}</td><td class="num">{{ r.cancelled }}</td>
+          <td class="num">{{ (r.rate|string + '%') if r.rate is not none else '—' }}</td></tr>
+      {% else %}<tr><td colspan="6" class="muted" data-i18n="proc.analytics.empty">{{ T('proc.analytics.empty') }}</td></tr>{% endfor %}
       </tbody>
     </table>
   {% endcall %}
@@ -147,6 +205,8 @@
       <th scope="col" class="num" data-i18n="proc.analytics.col.ontime">{{ T('proc.analytics.col.ontime') }}</th>
       <th scope="col" class="num" data-i18n="proc.analytics.col.overdue">{{ T('proc.analytics.col.overdue') }}</th>
       <th scope="col" class="num" data-i18n="proc.analytics.col.reject">{{ T('proc.analytics.col.reject') }}</th>
+      <th scope="col" class="num" data-i18n="proc.analytics.col.fill">{{ T('proc.analytics.col.fill') }}</th>
+      <th scope="col" class="num" data-i18n="proc.analytics.col.score">{{ T('proc.analytics.col.score') }}</th>
       {% if show_money %}<th scope="col" class="num" data-i18n="proc.analytics.col.price_var">{{ T('proc.analytics.col.price_var') }}</th>{% endif %}</tr></thead>
     <tbody>
     {% for r in suppliers %}
@@ -157,8 +217,10 @@
         <td class="num">{{ (r.ontime|string + '% (' + r.ontime_n|string + ')') if r.ontime is not none else '—' }}</td>
         <td class="num {{ 'an-bad' if r.overdue }}">{{ r.overdue }}</td>
         <td class="num">{{ (r.reject|string + '%') if r.reject is not none else '—' }}</td>
+        <td class="num">{{ (r.fill|string + '%') if r.fill is not none else '—' }}</td>
+        <td class="num">{{ r.score if r.score is not none else '—' }}</td>
         {% if show_money %}<td class="num">{{ ('%+.1f'|format(r.price_var) + '%') if r.price_var is not none else '—' }}</td>{% endif %}</tr>
-    {% else %}<tr><td colspan="8" class="muted" data-i18n="proc.analytics.empty">{{ T('proc.analytics.empty') }}</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="10" class="muted" data-i18n="proc.analytics.empty">{{ T('proc.analytics.empty') }}</td></tr>{% endfor %}
     </tbody>
   </table>
 {% endcall %}
@@ -218,6 +280,59 @@
 </div>
 {% endif %}
 
+{#- Every request behind these filters, loaded when the panel nears the screen
+    (approvals.analytics_requests: the list page's scope and money rules). -#}
+<section class="panel an-card an-reqs" id="an-reqs" aria-labelledby="an-h-reqs" data-an-reqs
+         data-src="{{ url_for('approvals.analytics_requests', **fx) }}">
+  <header class="an-card-head">
+    <div class="an-card-title">
+      <h3 id="an-h-reqs" data-i18n="proc.analytics.req.title">{{ T('proc.analytics.req.title') }}</h3>
+      <p class="an-card-sub" data-i18n="proc.analytics.req.sub">{{ T('proc.analytics.req.sub') }}</p>
+    </div>
+    <div class="an-card-tools">
+      <a data-file-download class="btn btn-ghost btn-sm" href="{{ url_for('approvals.listing_xlsx', **list_base) }}">
+        <svg class="ico" aria-hidden="true"><use href="#i-download"></use></svg>
+        <span data-i18n="proc.analytics.req.export">{{ T('proc.analytics.req.export') }}</span></a>
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.listing', **list_base) }}" data-i18n="proc.analytics.req.open_list">{{ T('proc.analytics.req.open_list') }}</a>
+    </div>
+  </header>
+  <div class="an-card-body">
+    <div class="an-req-bar" role="search">
+      <div class="field an-req-q">
+        <label class="sr-only" for="an-req-q" data-i18n="proc.analytics.req.search">{{ T('proc.analytics.req.search') }}</label>
+        <input id="an-req-q" type="search" autocomplete="off" placeholder="{{ T('proc.analytics.req.search_ph') }}" disabled>
+      </div>
+      <div class="field">
+        <label class="sr-only" for="an-req-st" data-i18n="proc.analytics.f.status">{{ T('proc.analytics.f.status') }}</label>
+        <select id="an-req-st" disabled>
+          <option value="" data-i18n="proc.analytics.any">{{ T('proc.analytics.any') }}</option>
+          {% for s in statuses %}<option value="{{ s }}">{{ an.label('status', s, lang) }}</option>{% endfor %}
+        </select>
+      </div>
+      <span class="an-req-count muted" aria-live="polite" data-an-req-count></span>
+    </div>
+    <div class="an-req-box" data-an-req-box>
+      <p class="an-empty" data-i18n="proc.analytics.req.loading">{{ T('proc.analytics.req.loading') }}</p>
+    </div>
+    <p class="an-empty" data-an-req-none hidden data-i18n="proc.analytics.req.none">{{ T('proc.analytics.req.none') }}</p>
+    <div class="an-req-more">
+      <button type="button" class="btn btn-ghost btn-sm" data-an-more hidden data-i18n="proc.analytics.req.more">{{ T('proc.analytics.req.more') }}</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-an-all hidden data-i18n="proc.analytics.req.all">{{ T('proc.analytics.req.all') }}</button>
+    </div>
+  </div>
+</section>
+
+{% if related %}
+<nav class="panel an-related" aria-labelledby="an-h-rel">
+  <div class="panel-pad">
+    <h3 id="an-h-rel" data-i18n="proc.analytics.rel.title">{{ T('proc.analytics.rel.title') }}</h3>
+    <ul class="an-chips" role="list">
+      {% for key, href in related %}<li><a class="btn btn-ghost btn-sm" href="{{ href }}" data-i18n="{{ key }}">{{ T(key) }}</a></li>{% endfor %}
+    </ul>
+  </div>
+</nav>
+{% endif %}
+
 <details class="panel an-defs">
   <summary data-i18n="proc.analytics.define">{{ T('proc.analytics.define') }}</summary>
   <div class="panel-pad">
@@ -249,7 +364,8 @@
 {% for kk, s in extra.items() %}{% set _ = specmap.update({kk: s}) %}{% endfor %}
 <script type="application/json" id="an-data">{{ {'specs': specmap, 'list': url_for('approvals.listing'), 'lang': lang,
   'L': {'others': T('proc.analytics.others'), 'n': T('proc.analytics.col.n'), 'empty': T('proc.analytics.empty'),
-        'days': T('proc.analytics.u.days'), 'h': T('proc.analytics.u.hours')}}|tojson }}</script>
-<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
-<script src="{{ url_for('static', filename='js/proc-analytics.js') }}"></script>
+        'days': T('proc.analytics.u.days'), 'h': T('proc.analytics.u.hours'),
+        'req_count': T('proc.analytics.req.count'), 'req_error': T('proc.analytics.req.error')}}|tojson }}</script>
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}?v={{ static_v('vendor/chart.umd.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/proc-analytics.js') }}?v={{ static_v('js/proc-analytics.js') }}"></script>
 {% endblock %}

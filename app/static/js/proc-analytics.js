@@ -2,8 +2,11 @@
    Draws every chart card from the JSON specs the server put in #an-data,
    gives each a Chart / Table toggle, sends a click on a bar, slice or table row
    to the request list filtered to it, runs the report builder live, and turns
-   the filter bar into a bottom sheet on phones. No network libraries: Chart.js
-   is the vendored copy (works offline). */
+   the filter bar into a bottom sheet on phones, loads the All requests table
+   when it nears the screen, and adds motion that only enhances what is already
+   drawn (count-up, rise-in, charts drawn on first sight) — none at all under
+   prefers-reduced-motion, and every animation ends on its final value. No
+   network libraries: Chart.js is the vendored copy (works offline). */
 (function () {
   "use strict";
   var el = document.getElementById("an-data");
@@ -14,6 +17,8 @@
   var NL = lang === "ar" ? "ar-u-nu-latn" : lang;
   var RTL = document.documentElement.dir === "rtl";
   var REDUCE = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var MOTION = !REDUCE && !!(Element.prototype.animate && window.requestAnimationFrame);
+  var EASE = "cubic-bezier(.22, 1, .36, 1)";
   var charts = {};
 
   function css(name, fallback) {
@@ -89,7 +94,10 @@
   }
 
   /* ---------- one chart ---------- */
-  function draw(card, spec) {
+  // anim: the first draw of a card on screen (900 ms, each point a little after
+  // the one before); redraws (theme, builder, toggles) are instant.
+  function draw(card, spec, anim) {
+    card._anDrawn = true;
     var key = card.getAttribute("data-spec");
     if (charts[key]) { charts[key].destroy(); delete charts[key]; }
     var canvasBox = card.querySelector(".an-canvas"), empty = card.querySelector(".an-empty"),
@@ -143,7 +151,9 @@
       type: round ? spec.chart : (line ? "line" : "bar"),
       data: { labels: spec.labels, datasets: datasets },
       options: {
-        responsive: true, maintainAspectRatio: false, animation: REDUCE ? false : { duration: 350 },
+        responsive: true, maintainAspectRatio: false,
+        animation: anim && MOTION && !document.hidden ? { duration: 900, easing: "easeOutQuart",
+          delay: function (c) { return c.type === "data" && c.mode === "default" ? Math.min(c.dataIndex, 20) * 45 + c.datasetIndex * 90 : 0; } } : false,
         indexAxis: hbar ? "y" : "x", locale: NL, cutout: spec.chart === "doughnut" ? "60%" : undefined,
         interaction: { mode: round ? "point" : "nearest", intersect: round || !line },
         onClick: function (e, els) {
@@ -184,17 +194,19 @@
     });
   }
 
-  function drawAll() {
-    document.querySelectorAll("[data-spec]").forEach(function (card) {
-      var spec = (DATA.specs || {})[card.getAttribute("data-spec")];
-      if (spec) draw(card, spec);
-    });
+  function drawCard(card, anim) {
+    var spec = (DATA.specs || {})[card.getAttribute("data-spec")];
+    if (spec) draw(card, spec, anim);
+  }
+  function drawAll() {      // theme switch: redraw what is already drawn, at once
+    document.querySelectorAll("[data-spec]").forEach(function (card) { if (card._anDrawn) drawCard(card, false); });
   }
 
   document.addEventListener("click", function (e) {
     var b = e.target.closest && e.target.closest(".an-toggle [data-view]");
     if (!b) return;
     var card = b.closest("[data-spec]");
+    if (!card._anDrawn) drawCard(card, false);
     setView(card, b.getAttribute("data-view"));
     var c = charts[card.getAttribute("data-spec")];
     if (c) c.resize();
@@ -309,7 +321,162 @@
     f.addEventListener("submit", function (e) { if (!window.confirm(f.getAttribute("data-an-confirm"))) e.preventDefault(); });
   });
 
-  drawAll();
+  /* ---------- numbers: formatted the way app.js formats [data-num] ---------- */
+  function fmtNum(v, dec) {
+    var l = document.documentElement.lang || lang;       // app.js's language, which may differ from DATA.lang
+    return Number(v).toLocaleString(l === "ar" ? "ar-u-nu-latn" : l, { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  }
+  // Every element animates once: an IntersectionObserver batch can list a box twice.
+  function once(el, tag) { if (el["_an" + tag]) return false; el["_an" + tag] = 1; return true; }
+
+  // Count-up to the TARGET attribute (never the current text, which app.js may
+  // be rewriting); the last frame — or a timer, when a background tab pauses
+  // requestAnimationFrame — always writes the final, formatted value.
+  function countUp(el) {
+    if (!once(el, "cnt")) return;
+    var to = parseFloat(el.getAttribute("data-an-count"));
+    if (isNaN(to)) return;
+    var dec = +el.getAttribute("data-dec") || 0, suf = el.getAttribute("data-suf") || "", done = false, t0 = null, ms = 900;
+    function end() { done = true; el.textContent = fmtNum(to, dec) + suf; }
+    if (!MOTION || document.hidden || !to) { end(); return; }
+    function step(ts) {
+      if (done) return;
+      if (t0 === null) t0 = ts;
+      var p = Math.min(1, (ts - t0) / ms);
+      if (p >= 1) { end(); return; }
+      el.textContent = fmtNum(to * (1 - Math.pow(1 - p, 4)), dec) + suf;
+      requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+    setTimeout(function () { if (!done) end(); }, ms + 400);
+  }
+
+  // WAAPI with fill "backwards": the element is in its normal, visible state
+  // before and after; only the delay and the run are drawn from the keyframes.
+  function play(el, frames, delay, ms) {
+    if (!MOTION || document.hidden) return;
+    try { el.animate(frames, { duration: ms || 480, delay: delay || 0, easing: EASE, fill: "backwards" }); } catch (e) { /* old engine */ }
+  }
+  function rise(el, i) {
+    if (once(el, "rise")) play(el, [{ opacity: 0, transform: "translateY(14px)" }, { opacity: 1, transform: "none" }], Math.min(i, 8) * 70);
+  }
+  function grow(el, i) {       // a bar grows from inline-start (width runs that way in RTL too)
+    var w = el.style.width;
+    if (w && once(el, "grow")) play(el, [{ width: "0%" }, { width: w }], 160 + Math.min(i, 12) * 60, 800);
+  }
+  function slideRows(box) {
+    var dx = (RTL ? 16 : -16) + "px";
+    box.querySelectorAll(".an-dec-row").forEach(function (r, i) {
+      if (once(r, "slide")) play(r, [{ opacity: 0, transform: "translateX(" + dx + ")" }, { opacity: 1, transform: "none" }], 120 + Math.min(i, 10) * 70, 420);
+    });
+  }
+
+  function reveal(el, i) {
+    rise(el, i);
+    if (el.hasAttribute("data-an-count")) countUp(el);
+    el.querySelectorAll("[data-an-count]").forEach(countUp);
+    if (el.hasAttribute("data-spec") && !el._anDrawn) drawCard(el, true);
+    el.querySelectorAll(".eff .fill, .an-dec-bar > i").forEach(grow);
+    if (el.classList.contains("an-dec")) slideRows(el);
+  }
+
+  /* ---------- All requests: lazy table with search, status, sort, paging ---------- */
+  function loadReqs(box) {
+    if (!once(box, "load")) return;
+    var holder = box.querySelector("[data-an-req-box]");
+    function fail() {
+      holder.textContent = "";
+      var p = document.createElement("p"); p.className = "an-empty"; p.textContent = L.req_error || "";
+      holder.appendChild(p);
+    }
+    fetch(box.getAttribute("data-src"), { credentials: "same-origin", headers: { "Accept": "text/html" } })
+      .then(function (r) { if (!r.ok || r.redirected) throw new Error(r.status); return r.text(); })
+      .then(function (html) { holder.innerHTML = html; initReqs(box, holder); })   // our own server-rendered, escaped fragment
+      .catch(fail);
+  }
+
+  function initReqs(box, holder) {
+    var table = holder.querySelector("[data-an-req-table]"), none = box.querySelector("[data-an-req-none]");
+    var count = box.querySelector("[data-an-req-count]"), more = box.querySelector("[data-an-more]"),
+        all = box.querySelector("[data-an-all]"), qIn = box.querySelector("#an-req-q"), stIn = box.querySelector("#an-req-st");
+    if (!table) { none.hidden = false; count.textContent = ""; return; }
+    var tbody = table.tBodies[0], rows = Array.prototype.slice.call(tbody.rows), PAGE = 50, limit = PAGE, q = "", st = "";
+    rows.forEach(function (r) { r._t = r.textContent.toLowerCase(); });
+    function apply() {
+      var shown = 0, n = 0;
+      rows.forEach(function (r) {
+        var ok = (!st || r.getAttribute("data-st") === st) && (!q || r._t.indexOf(q) >= 0);
+        if (ok) n++;
+        r.hidden = !ok || n > limit;
+        if (!r.hidden) shown++;
+      });
+      count.textContent = (L.req_count || "{shown} / {n}").replace("{shown}", fmtNum(shown, 0)).replace("{n}", fmtNum(n, 0));
+      more.hidden = all.hidden = n <= limit;
+      none.hidden = n > 0;
+    }
+    var timer = null;
+    qIn.disabled = stIn.disabled = false;
+    qIn.addEventListener("input", function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () { q = qIn.value.trim().toLowerCase(); limit = PAGE; apply(); }, 120);
+    });
+    stIn.addEventListener("change", function () { st = stIn.value; limit = PAGE; apply(); });
+    more.addEventListener("click", function () { limit += PAGE; apply(); });
+    all.addEventListener("click", function () { limit = Infinity; apply(); });
+    var heads = Array.prototype.slice.call(table.tHead.rows[0].cells);
+    heads.forEach(function (th, col) {
+      var btn = th.querySelector(".an-sort");
+      if (!btn) return;
+      btn.addEventListener("click", function () {
+        var asc = th.getAttribute("aria-sort") !== "ascending", numeric = th.getAttribute("data-sort") === "num";
+        heads.forEach(function (h) { h.removeAttribute("aria-sort"); });
+        th.setAttribute("aria-sort", asc ? "ascending" : "descending");
+        function key(r) {
+          var c = r.cells[col], v = c.getAttribute("data-sv");
+          if (v === null) v = numeric ? null : c.textContent.trim().toLowerCase();
+          return numeric && v !== null ? parseFloat(v) : v;
+        }
+        rows.sort(function (a, b) {
+          var x = key(a), y = key(b);
+          if (x === y) return 0;
+          if (x === null) return 1;             // no value (hidden amount): always last
+          if (y === null) return -1;
+          return (numeric ? x - y : String(x).localeCompare(String(y), NL)) * (asc ? 1 : -1);
+        });
+        rows.forEach(function (r) { tbody.appendChild(r); });
+        apply();
+      });
+    });
+    apply();
+    if (MOTION && !document.hidden) {
+      rows.slice(0, PAGE).forEach(function (r, i) {
+        if (!r.hidden) play(r, [{ opacity: 0 }, { opacity: 1 }], Math.min(i, 30) * 18, 320);
+      });
+    }
+  }
+
+  /* ---------- reveal on first sight (IntersectionObserver; fallback: at once) ---------- */
+  var watched = document.querySelectorAll(".content.proc .an-kpi, .an-dec, [data-spec], [data-an-reqs], .an-related, .an-price > .an-card");
+  var reqs = document.querySelectorAll("[data-an-reqs]");
+  if ("IntersectionObserver" in window) {
+    var io = new IntersectionObserver(function (entries) {
+      var i = 0;
+      entries.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        io.unobserve(e.target);
+        reveal(e.target, i++);
+      });
+    });
+    watched.forEach(function (el) { io.observe(el); });
+    // the requests table starts loading a little before it scrolls into view
+    var near = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) { if (e.isIntersecting) { near.unobserve(e.target); loadReqs(e.target); } });
+    }, { rootMargin: "0px 0px 400px 0px" });
+    reqs.forEach(function (el) { near.observe(el); });
+  } else {
+    watched.forEach(function (el) { reveal(el, 0); });
+    reqs.forEach(loadReqs);
+  }
   // Theme switch: the palette is read from CSS variables, so redraw.
   new MutationObserver(drawAll).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 })();

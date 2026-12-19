@@ -359,6 +359,84 @@ def run():
     chk("Excel: budget % column is not money", all(v == MONEY for col, v in fm.items() if col in (3, 4))
         and all(v != MONEY for col, v in fm.items() if col == 5), fm)
 
+    print("\ndecisions, all requests, new insights")
+    with app.app_context():
+        c = get_db()
+        # AN-9: a rejected IT request; AN-1 was sent back once before it went on
+        c.execute("INSERT INTO pr_requests (%s) VALUES (%s)" % (cols, ph),
+                  ("AN-9", "t9", "IT", "Fake Supplier A", "rejected", 50, 0, "EGP", 1, 0, "2026-10-09",
+                   "2026-10-09 08:00:00", "2026-10-09 08:00:00", None, 1, None, None, "", "opex"))
+        c.execute("INSERT INTO pr_events (pr_id, actor, action, detail, created_at) "
+                  "VALUES (?, 'an.fake', 'sent_back', 'Sent back from Fake stage', '2026-10-06 08:00:00')", (pid["AN-1"],))
+        c.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at, extra_perms) "
+                  "VALUES ('an.store', 'x', 'an.store', 'storekeeper', 1, '2026-01-01', ?)",
+                  ('["proc_view","proc_receive","proc_purchasing"]',))
+        ids["an.store"] = c.execute("SELECT id FROM users WHERE username='an.store'").fetchone()["id"]
+        c.commit()
+        rej = {r["dept"]: r for r in an.rejections(f, conn=c)}
+        chk("rejections: per department, sent back counted from pr_events",
+            rej.get("IT", {}).get("rejected") == 1 and rej["IT"]["sent_back"] == 1
+            and rej["IT"]["rate"] == round(100.0 / rej["IT"]["n"], 1), rej)
+        kk = an.kpis(f, conn=c)
+        sig = {s["key"]: s for s in an.decisions(f, kk, money=False, conn=c)}
+        chk("decisions: stuck pending and approved-without-PO are flagged",
+            sig.get("stuck", {}).get("n", 0) >= 1 and sig.get("approved_no_po", {}).get("n") == 3, sig)
+        chk("decisions: no value and no money signal without money",
+            all(s["egp"] is None for s in sig.values()) and not {"price_rises", "over_budget"} & set(sig), sig)
+        sig_m = {s["key"]: s for s in an.decisions(f, kk, money=True, conn=c)}
+        chk("decisions: approved-without-PO value for money users", near(sig_m["approved_no_po"]["egp"], 220), sig_m)
+        chk("competed spend: share of committed spend with 2+ full quotes",
+            kk["competed"] is not None and 0 < kk["competed"] <= 100, kk.get("competed"))
+        chk("supplier table carries fill rate and score", all("fill" in x and "score" in x
+                                                              for x in an.supplier_performance(f, conn=c)))
+        c.close()
+
+    def dec_html(body):
+        m = re.search(r'aria-labelledby="an-h-dec">(.*?)</section>', body, re.S)
+        return m.group(1) if m else ""
+    body = adm.get("/procurement/analytics?period=all").get_data(as_text=True)
+    chk("admin: the decisions panel is on the page", 'id="an-h-dec"' in body and "an-dec-row" in body)
+    chk("admin: decision lines carry values", "an-dec-egp" in dec_html(body) and "EGP" in dec_html(body))
+    chk("admin: competed spend KPI", 'data-i18n="proc.analytics.k.competed"' in body)
+    chk("admin: related reports include bottlenecks", 'data-i18n="proc.analytics.rel.bottlenecks"' in body)
+    chk("admin: supplier fill rate column", 'data-i18n="proc.analytics.col.fill"' in body)
+    sb = staff.get("/procurement/analytics?period=all").get_data(as_text=True)
+    sd = dec_html(sb)
+    chk("staff: the decisions panel is shown", 'id="an-h-dec"' in sb and "an-dec-row" in sd)
+    chk("staff: no amount or EGP in the decisions panel", sd and "EGP" not in sd and "an-dec-egp" not in sd
+        and "price_rises" not in sd and "over_budget" not in sd, sd[:300])
+    chk("staff: no competed spend, no management reports",
+        "proc.analytics.k.competed" not in sb and "proc.analytics.rel.bottlenecks" not in sb
+        and "proc.analytics.rel.savings" not in sb and "proc.analytics.rel.fastsign" not in sb)
+    chk("staff: still no money figure anywhere", "5,340" not in sb and "5340" not in sb)
+    chk("the page lazy-loads the requests table", "/procurement/analytics/requests" in body and "data-an-reqs" in body)
+    r = adm.get("/procurement/analytics/requests?period=all")
+    fb = r.get_data(as_text=True)
+    chk("requests fragment: 200 for an analytics viewer", r.status_code == 200 and "AN-1" in fb and "AN-9" in fb, r.status_code)
+    chk("requests fragment: amounts for a money user", "1,000" in fb and 'an-r-val" data-sv' in fb)
+    for who, cli in (("staff without money", staff), ("a storekeeper (price-blind)", client(ids["an.store"]))):
+        r = cli.get("/procurement/analytics/requests?period=all")
+        fb = r.get_data(as_text=True)
+        chk("requests fragment: 200 and no amount for " + who,
+            r.status_code == 200 and "AN-1" in fb and 'an-r-val" data-sv' not in fb
+            and "1,000" not in fb and "5,000" not in fb, r.status_code)
+    r = client(ids["an.store"]).get("/procurement/analytics?period=all")
+    kb = r.get_data(as_text=True)
+    chk("a price-blind storekeeper (even with money perms) gets the counts-only page",
+        r.status_code == 200 and "committed_spend" not in kb and "an-dec-egp" not in kb
+        and "5,340" not in kb and "proc.analytics.k.competed" not in kb, r.status_code)
+    chk("requests fragment: 403 for a plain requester",
+        plain.get("/procurement/analytics/requests?period=all").status_code == 403)
+    r = adm.get("/procurement/analytics/requests?period=all&dept=Warehouse")
+    chk("requests fragment follows the page filters", "AN-4" in r.get_data(as_text=True)
+        and "AN-1" not in r.get_data(as_text=True))
+    r = adm.get("/procurement/analytics/data/rejections.csv?period=all")
+    chk("rejections export: CSV", r.status_code == 200 and "IT" in r.get_data(as_text=True), r.status_code)
+    r = adm.get("/procurement/analytics/data/rejections.xlsx?period=all")
+    chk("rejections export: Excel", r.status_code == 200 and r.data[:2] == b"PK", r.status_code)
+    chk("rejections export for staff (counts only)",
+        staff.get("/procurement/analytics/data/rejections.csv?period=all").status_code == 200)
+
     print("\nsaved reports")
     def save(cli, **data):
         data.setdefault("_csrf", "tok")
@@ -427,6 +505,12 @@ def run():
     gaps = [(lang, key) for key in an.I18N for lang in packs if not packs[lang].get(key)]
     chk("every analytics key is in en/ar/tr.json", not gaps, gaps[:3])
     chk("each key has three different-script entries", all(len(v) == 3 and all(v) for v in an.I18N.values()))
+    new = ("proc.analytics.dec.title", "proc.analytics.dec.clear", "proc.analytics.req.title",
+           "proc.analytics.c.rejects", "proc.analytics.k.competed", "proc.analytics.rel.title")
+    chk("the new panels' keys are in en/ar/tr.json", all(packs[lg].get(kk) for kk in new for lg in packs))
+    crlf = all(b"\n" not in open(ROOT / "app" / "static" / "i18n" / ("%s.json" % lg), "rb").read().replace(b"\r\n", b"")
+               for lg in ("en", "ar", "tr"))
+    chk("i18n packs keep CRLF line endings", crlf)
     used = set()
     for name in ("analytics.html", "analytics_builder.html", "_analytics_card.html", "_analytics_filters.html"):
         src = open(ROOT / "app" / "templates" / "approvals" / name, encoding="utf-8").read()

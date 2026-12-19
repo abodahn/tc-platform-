@@ -268,6 +268,7 @@ def _cte_s(f, rng, today):
         "CASE WHEN %(qok)s THEN qs.hi * sh.frac END AS q_hi, "
         "CASE WHEN %(qok)s THEN qs.lo * sh.frac END AS q_lo, "
         "CASE WHEN %(qok)s THEN qs.chosen * sh.frac END AS q_chosen, "
+        "COALESCE(qs.n, 0) AS nq, "
         "%(lead)s AS lead_d, "
         "CASE WHEN COALESCE(p.received_at, '') <> '' AND COALESCE(p.req_del_date, '') <> '' THEN "
         "(CASE WHEN SUBSTR(p.received_at, 1, 10) <= SUBSTR(p.req_del_date, 1, 10) THEN 1.0 ELSE 0.0 END) "
@@ -641,6 +642,8 @@ def kpis(f, today=None, conn=None):
            "SUM(f.q_hi - f.q_chosen) AS savings, SUM(f.q_chosen - f.q_lo) AS missed, "
            "SUM(f.q_first - f.q_chosen) AS vs_first, SUM(f.q_first) AS q_first, SUM(f.q_hi) AS q_hi, "
            "SUM(f.q_lo) AS q_lo, SUM(f.q_chosen) AS q_chosen, "
+           # competed: committed value whose request had >= 2 full-coverage quotes (_QUOTES)
+           "SUM(CASE WHEN f.nq >= 2 THEN f.v ELSE 0 END) AS competed, "
            + wavg % {"c": "cyc"} + " AS cyc, " + wavg % {"c": "lead_d"} + " AS lead_d, "
            + wavg % {"c": "ontime"} + " AS ontime, "
            "COUNT(DISTINCT CASE WHEN f.overdue = 1 THEN COALESCE(f.po_key, 'pr' || CAST(f.pr_id AS TEXT)) END) "
@@ -653,9 +656,10 @@ def kpis(f, today=None, conn=None):
             aw, aa = _with("A", f, rng, today_s, conn)
             awhere, af = _fact_where("A", f)
             r2 = conn.execute(aw + "SELECT SUM(f.va) AS spend, SUM(CASE WHEN f.status IN (%s) THEN f.va "
-                              "ELSE 0 END) AS open_commit FROM A f%s" % (_OPEN_SQL, awhere),
+                              "ELSE 0 END) AS open_commit, SUM(CASE WHEN f.nq >= 2 THEN f.va ELSE 0 END) "
+                              "AS competed FROM A f%s" % (_OPEN_SQL, awhere),
                               aa + af).fetchone()
-            r["spend"], r["open_commit"] = r2["spend"], r2["open_commit"]
+            r["spend"], r["open_commit"], r["competed"] = r2["spend"], r2["open_commit"], r2["competed"]
     finally:
         if own:
             conn.close()
@@ -667,7 +671,10 @@ def kpis(f, today=None, conn=None):
                        "lo": _num(r.get("q_lo")) or 0.0, "chosen": _num(r.get("q_chosen")) or 0.0},
             "cycle": _num(r.get("cyc"), 1), "lead": _num(r.get("lead_d"), 1),
             "ontime": _num((r.get("ontime") or 0) * 100, 1) if r.get("ontime") is not None else None,
-            "overdue": int(r.get("overdue") or 0)}
+            "overdue": int(r.get("overdue") or 0),
+            # % of committed spend that went through competition (money: the caller strips it)
+            "competed": (_num(100.0 * float(r.get("competed") or 0) / float(r["spend"]), 1)
+                         if _num(r.get("spend")) else None)}
 
 
 def stage_times(f, today=None, conn=None):
@@ -806,7 +813,132 @@ def supplier_performance(f, today=None, conn=None, top=10, money=True):
                     "ontime": ot.get("pct"), "ontime_n": int(ot.get("n") or 0),
                     "overdue": int(r["overdue"] or 0),
                     "reject": (card.get("rejection") or {}).get("pct"),
+                    "fill": (card.get("quantity") or {}).get("pct"),
+                    "score": card.get("score"),
                     "price_var": (card.get("price_variance") or {}).get("pct")})
+    return out
+
+
+# Gross EGP of a request whatever its status (_VALUE is 0 before approval).
+_GROSS = ("((COALESCE(p.total, 0) - COALESCE(p.budget_released, 0)) * (1 + COALESCE(p.tax_rate, 0) / 100.0) * %s)"
+          % _FX)
+
+
+def _ts(col):
+    """A timestamp column as 'YYYY-MM-DD HH:MM:SS' text (comparable as a string)."""
+    return "REPLACE(SUBSTR(COALESCE(%s, ''), 1, 19), 'T', ' ')" % col
+
+
+def decisions(f, k, suppliers=(), prices=None, budget=(), money=False, links=None,
+              today=None, conn=None, now=None):
+    """The "Needs your decision" panel: [{key, level, n, egp, href, arg}], worst
+    first; only signals with something to act on. `egp` is None unless `money`.
+
+    Filtered (the page's S request set): stuck, budget_review, approved_no_po,
+    unpriced, on_hold, po_rev_pending (one statement below), late_pos (= the
+    overdue KPI), suppliers_red (the page's supplier table), price_rises and
+    over_budget (the page's price / budget figures; budget is the whole year
+    the filter ends in, its own grain). Nothing here is global."""
+    from datetime import datetime, timedelta, timezone
+    from app.approvals import services as svc
+    today_s = (today or date.today()).isoformat()
+    rng = date_range(f, today)
+    w_sql, w_args = _with("S", f, rng, today_s, conn)
+    where, f_args = _fact_where("S", f)
+    own = conn is None
+    conn = conn or get_db()
+    try:
+        warn = int(svc.num_setting(conn, "aging_warn_days"))
+        od = int(svc.num_setting(conn, "aging_overdue_days"))
+        t = (now or datetime.now(timezone.utc)).replace(tzinfo=None)   # stored timestamps are UTC
+        cut = lambda days: (t - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+        # held requests are their own signal, not "stuck" (the list's overdue chip does the same)
+        stuck = ("p.status = 'pending' AND COALESCE(p.hold_reason, '') = '' AND "
+                 "COALESCE(a.act, p.submitted_at) IS NOT NULL AND " + _ts("COALESCE(a.act, p.submitted_at)") + " <= ?")
+        late_ok = "p.status = 'approved' AND COALESCE(p.approved_at, '') <> '' AND " + _ts("p.approved_at") + " <= ?"
+        hold = "p.status = 'pending' AND COALESCE(p.hold_reason, '') <> ''"
+        sql = (w_sql + "SELECT "
+               "SUM(CASE WHEN " + stuck + " THEN 1 ELSE 0 END) AS st_crit, "
+               "SUM(CASE WHEN " + stuck + " THEN 1 ELSE 0 END) AS st_n, "
+               "SUM(CASE WHEN " + stuck + " THEN " + _GROSS + " END) AS st_egp, "
+               "SUM(CASE WHEN p.status = 'budget_review' THEN 1 ELSE 0 END) AS br_n, "
+               "SUM(CASE WHEN p.status = 'budget_review' THEN " + _GROSS + " END) AS br_egp, "
+               "SUM(CASE WHEN " + late_ok + " THEN 1 ELSE 0 END) AS anp_n, "
+               "SUM(CASE WHEN " + late_ok + " THEN " + _VALUE + " END) AS anp_egp, "
+               "SUM(CASE WHEN p.status = 'pending' AND COALESCE(p.pricing_status, 'priced') <> 'priced' "
+               "THEN 1 ELSE 0 END) AS unp_n, "
+               "SUM(CASE WHEN " + hold + " THEN 1 ELSE 0 END) AS hold_n, "
+               "SUM(CASE WHEN " + hold + " THEN " + _GROSS + " END) AS hold_egp, "
+               "(SELECT COUNT(*) FROM pr_po_revisions v WHERE v.status = 'pending' "
+               "AND v.pr_id IN (SELECT f.pr_id FROM S f" + where + ")) AS rev_n "
+               "FROM pr_requests p LEFT JOIN (SELECT st.pr_id AS pr_id, MIN(st.activated_at) AS act "
+               "FROM pr_steps st JOIN pr_requests r ON r.id = st.pr_id WHERE st.status = 'pending' "
+               "AND st.seq = r.current_seq AND r.status = 'pending' GROUP BY st.pr_id) a ON a.pr_id = p.id "
+               "WHERE p.id IN (SELECT f.pr_id FROM S f" + where + ")")
+        r = dict(conn.execute(sql, w_args + [cut(od), cut(warn), cut(warn), cut(3), cut(3)]
+                              + f_args + f_args).fetchone() or {})
+    finally:
+        if own:
+            conn.close()
+    links = links or {}
+    n = lambda key: int(r.get(key) or 0)
+    egp = lambda key: (_num(r.get(key)) or 0.0) if money else None
+    out = []
+
+    def add(key, level, cnt, value=None, **arg):
+        if cnt:
+            out.append({"key": key, "level": level, "n": int(cnt), "egp": value if money else None,
+                        "href": links.get(key), "arg": arg})
+    add("stuck", "crit" if n("st_crit") else "warn", n("st_n"), egp("st_egp"), w=warn, o=od, c=n("st_crit"))
+    add("budget_review", "warn", n("br_n"), egp("br_egp"))
+    add("approved_no_po", "warn", n("anp_n"), egp("anp_egp"))
+    add("unpriced", "warn", n("unp_n"))
+    add("on_hold", "warn", n("hold_n"), egp("hold_egp"))
+    add("late_pos", "crit", int((k or {}).get("overdue") or 0))
+    add("po_rev_pending", "warn", n("rev_n"))
+    red = [s for s in suppliers or () if s.get("ontime") is not None
+           and int(s.get("ontime_n") or 0) >= 3 and s["ontime"] < 70]
+    add("suppliers_red", "crit", len(red), names=", ".join(s["supplier"] for s in red[:3]))
+    if money:
+        add("price_rises", "warn", len((prices or {}).get("alerts") or ()))
+        over = [b for b in budget or () if b.get("pct") is not None and b["pct"] >= 100]
+        near = [b for b in budget or () if b.get("pct") is not None and 80 <= b["pct"] < 100]
+        add("over_budget", "crit" if over else "warn", len(over) + len(near),
+            round(sum(b["actual"] - b["budget"] for b in over), 2), c=len(over))
+    rank = {"crit": 0, "warn": 1, "ok": 2}
+    out.sort(key=lambda s: rank[s["level"]])     # stable: the order above within a level
+    return out
+
+
+def rejections(f, today=None, conn=None):
+    """Per department: requests (drafts left out), rejected, cancelled, sent back
+    (pr_events 'sent_back', every time) and the rejection rate, over S."""
+    today_s = (today or date.today()).isoformat()
+    w_sql, w_args = _with("S", f, date_range(f, today), today_s, conn)
+    where, f_args = _fact_where("S", f)
+    sql = (w_sql + "SELECT d.department AS department, "
+           "SUM(CASE WHEN d.status <> 'draft' THEN 1 ELSE 0 END) AS n, "
+           "SUM(CASE WHEN d.status = 'rejected' THEN 1 ELSE 0 END) AS rejected, "
+           "SUM(CASE WHEN d.status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled, "
+           "SUM(COALESCE(e.n, 0)) AS sent_back "
+           "FROM (SELECT DISTINCT f.pr_id AS pr_id, f.department AS department, f.status AS status "
+           "FROM S f" + where + ") d LEFT JOIN (SELECT pr_id, COUNT(*) AS n FROM pr_events "
+           "WHERE action = 'sent_back' AND pr_id IN (SELECT pr_id FROM S) GROUP BY pr_id) e "
+           "ON e.pr_id = d.pr_id GROUP BY d.department")
+    own = conn is None
+    conn = conn or get_db()
+    try:
+        rows = [dict(r) for r in conn.execute(sql, w_args + f_args).fetchall()]
+    finally:
+        if own:
+            conn.close()
+    out = []
+    for r in rows:
+        n_, rej, can, sb = (int(r[x] or 0) for x in ("n", "rejected", "cancelled", "sent_back"))
+        if rej or can or sb:
+            out.append({"dept": r["department"] or "", "n": n_, "rejected": rej, "cancelled": can,
+                        "sent_back": sb, "rate": round(100.0 * rej / n_, 1) if n_ else None})
+    out.sort(key=lambda x: (-(x["rejected"] + x["sent_back"] + x["cancelled"]), x["dept"].lower()))
     return out
 
 
@@ -1313,4 +1445,111 @@ I18N = {
     "proc.analytics.stg.ceo": ("CEO", "الرئيس التنفيذي", "Genel Müdür"),
     "proc.analytics.u.days": ("days", "يوم", "gün"),
     "proc.analytics.u.hours": ("h", "س", "sa"),
+    # --- needs your decision (2026-12-19) ---
+    "proc.analytics.dec.title": ("Needs your decision", "محتاج قرارك", "Kararınızı bekliyor"),
+    "proc.analytics.dec.sub": ("What is waiting or going wrong in these filters, worst first. Open a line to act on it.",
+                               "اللي مستني أو ماشي غلط في الفلاتر دي، الأخطر الأول. افتح أي سطر عشان تتصرف فيه.",
+                               "Bu filtrelerde bekleyen veya ters giden işler, en kötüsü başta. Harekete geçmek için bir satırı açın."),
+    "proc.analytics.dec.clear": ("All clear: nothing needs your decision in these filters.",
+                                 "كله تمام: مفيش حاجة محتاجة قرارك في الفلاتر دي.",
+                                 "Her şey yolunda: bu filtrelerde kararınızı bekleyen bir şey yok."),
+    "proc.analytics.dec.over_by": ("Over by", "زيادة", "Aşım"),
+    "proc.analytics.dec.stuck": ("Waiting too long on a signature", "مستني توقيع بقاله كتير", "İmzada çok uzun bekleyen"),
+    "proc.analytics.dec.stuck_d": ("On the same signature for {w}+ days; {c} of them past {o} days (overdue).",
+                                   "على نفس التوقيع بقالهم {w} يوم أو أكتر؛ منهم {c} عدّوا {o} يوم (متأخرين).",
+                                   "Aynı imzada {w}+ gündür; {c} tanesi {o} günü geçti (gecikmiş)."),
+    "proc.analytics.dec.budget_review": ("Waiting for a budget decision", "مستني قرار الموازنة", "Bütçe kararı bekleyen"),
+    "proc.analytics.dec.budget_review_d": ("Over the department's monthly budget: Finance must allow, defer or refuse them.",
+                                           "زيادة عن موازنة الإدارة الشهرية: المالية لازم توافق أو تأجل أو ترفض.",
+                                           "Departmanın aylık bütçesini aşıyor: Finans onaylamalı, ertelemeli veya reddetmeli."),
+    "proc.analytics.dec.approved_no_po": ("Approved, no purchase order yet", "اتعتمد ولسه مفيش أمر شراء", "Onaylı, henüz sipariş yok"),
+    "proc.analytics.dec.approved_no_po_d": ("Approved more than 3 days ago and still without a PO.",
+                                            "اتعتمد من أكتر من 3 أيام ولسه من غير أمر شراء.",
+                                            "3 günden uzun süre önce onaylandı ve hâlâ siparişi yok."),
+    "proc.analytics.dec.unpriced": ("Waiting for prices", "مستني التسعير", "Fiyat bekleyen"),
+    "proc.analytics.dec.unpriced_d": ("Pending requests Purchasing has not priced yet.",
+                                      "طلبات تحت الاعتماد المشتريات لسه ما سعّرتهاش.",
+                                      "Satın Almanın henüz fiyatlamadığı bekleyen talepler."),
+    "proc.analytics.dec.on_hold": ("On hold", "متوقف مؤقتاً", "Beklemede"),
+    "proc.analytics.dec.on_hold_d": ("Pending requests someone put on hold.", "طلبات تحت الاعتماد حد وقّفها مؤقتاً.",
+                                     "Birinin beklemeye aldığı bekleyen talepler."),
+    "proc.analytics.dec.late_pos": ("Late purchase orders", "أوامر شراء متأخرة", "Geciken siparişler"),
+    "proc.analytics.dec.late_pos_d": ("Still on order after the required delivery date.",
+                                      "لسه تحت التوريد بعد تاريخ التسليم المطلوب.",
+                                      "İstenen teslim tarihinden sonra hâlâ siparişte."),
+    "proc.analytics.dec.po_rev_pending": ("PO price changes waiting", "تعديلات أسعار أوامر شراء مستنية", "Bekleyen sipariş fiyat değişiklikleri"),
+    "proc.analytics.dec.po_rev_pending_d": ("Purchase orders raised after approval, waiting for a signature.",
+                                            "أوامر شراء قيمتها زادت بعد الاعتماد ومستنية توقيع.",
+                                            "Onaydan sonra artırılan ve imza bekleyen siparişler."),
+    "proc.analytics.dec.suppliers_red": ("Suppliers delivering late", "موردين بيتأخروا في التسليم", "Geç teslim eden tedarikçiler"),
+    "proc.analytics.dec.suppliers_red_d": ("On time below 70% over 3 or more deliveries: {names}",
+                                           "الالتزام بالميعاد أقل من 70% في 3 تسليمات أو أكتر: {names}",
+                                           "3 veya daha fazla teslimatta zamanında teslim %70'in altında: {names}"),
+    "proc.analytics.dec.price_rises": ("Price rises", "زيادات في الأسعار", "Fiyat artışları"),
+    "proc.analytics.dec.price_rises_d": ("Items whose latest price rose more than the alert threshold.",
+                                         "أصناف آخر سعر ليها زاد أكتر من نسبة التنبيه.",
+                                         "Son fiyatı uyarı eşiğinden fazla artan kalemler."),
+    "proc.analytics.dec.over_budget": ("Departments near or over budget", "إدارات قربت أو عدّت الموازنة", "Bütçesine yaklaşan veya aşan departmanlar"),
+    "proc.analytics.dec.over_budget_d": ("{c} at or over 100% of the year's budget, the rest above 80%.",
+                                         "{c} وصلوا 100% أو أكتر من موازنة السنة، والباقي عدّوا 80%.",
+                                         "{c} tanesi yıllık bütçenin %100'üne ulaştı veya aştı, diğerleri %80'in üstünde."),
+    # --- all requests panel ---
+    "proc.analytics.req.title": ("All requests", "كل الطلبات", "Tüm talepler"),
+    "proc.analytics.req.sub": ("Every request in these filters. Search, sort and open any of them.",
+                               "كل الطلبات اللي في الفلاتر دي. دوّر ورتّب وافتح أي طلب.",
+                               "Bu filtrelerdeki tüm talepler. Arayın, sıralayın ve istediğinizi açın."),
+    "proc.analytics.req.search": ("Search requests", "دوّر في الطلبات", "Taleplerde ara"),
+    "proc.analytics.req.search_ph": ("PR number, title, requester or department", "رقم الطلب أو العنوان أو مقدّم الطلب أو الإدارة",
+                                     "Talep no, başlık, talep eden veya departman"),
+    "proc.analytics.req.loading": ("Loading requests…", "بيحمّل الطلبات…", "Talepler yükleniyor…"),
+    "proc.analytics.req.error": ("The requests could not be loaded. Reload the page to try again.",
+                                 "الطلبات ما اتحمّلتش. حدّث الصفحة وجرّب تاني.",
+                                 "Talepler yüklenemedi. Tekrar denemek için sayfayı yenileyin."),
+    "proc.analytics.req.count": ("{shown} of {n} shown", "ظاهر {shown} من {n}", "{n} talepten {shown} gösteriliyor"),
+    "proc.analytics.req.more": ("Show more", "اعرض أكتر", "Daha fazla göster"),
+    "proc.analytics.req.all": ("Show all", "اعرض الكل", "Tümünü göster"),
+    "proc.analytics.req.cap": ("Showing the first 500. Narrow the filters or open the requests list to see the rest.",
+                               "ظاهر أول 500 بس. ضيّق الفلاتر أو افتح قائمة الطلبات عشان تشوف الباقي.",
+                               "İlk 500 gösteriliyor. Gerisini görmek için filtreleri daraltın veya talep listesini açın."),
+    "proc.analytics.req.export": ("Export to Excel", "صدّر لإكسل", "Excel'e aktar"),
+    "proc.analytics.req.open_list": ("Open in the requests list", "افتح في قائمة الطلبات", "Talep listesinde aç"),
+    "proc.analytics.req.none": ("No requests match.", "مفيش طلبات مطابقة.", "Eşleşen talep yok."),
+    "proc.analytics.req.c.pr": ("Request", "الطلب", "Talep"),
+    "proc.analytics.req.c.title": ("Title", "العنوان", "Başlık"),
+    "proc.analytics.req.c.wait": ("Waiting for", "مستني مين", "Bekleyen"),
+    "proc.analytics.req.c.value": ("Value (EGP)", "القيمة (ج.م)", "Değer (EGP)"),
+    "proc.analytics.req.c.date": ("Date", "التاريخ", "Tarih"),
+    "proc.analytics.req.c.age": ("Age (days)", "العمر (يوم)", "Yaş (gün)"),
+    "proc.analytics.req.unpriced": ("Not priced yet", "لسه ما اتسعّرش", "Henüz fiyatlanmadı"),
+    "proc.analytics.req.w.hold": ("On hold", "متوقف مؤقتاً", "Beklemede"),
+    "proc.analytics.req.w.requester": ("With requester", "عند مقدّم الطلب", "Talep edende"),
+    "proc.analytics.req.w.budget": ("Finance: budget decision", "المالية: قرار الموازنة", "Finans: bütçe kararı"),
+    "proc.analytics.req.w.deferred": ("Deferred to", "متأجل لـ", "Ertelendi:"),
+    "proc.analytics.req.w.nobody": ("No signer", "مفيش حد يوقّع", "İmzalayan yok"),
+    "proc.analytics.req.w.revision": ("PO price change", "تعديل سعر أمر الشراء", "Sipariş fiyat değişikliği"),
+    # --- new insights ---
+    "proc.analytics.k.competed": ("Competed spend", "الإنفاق بمنافسة", "Rekabetli harcama"),
+    "proc.analytics.k.competed_sub": ("of committed spend had 2+ full quotes", "من الإنفاق المرتبط كان عليه عرضين كاملين أو أكتر",
+                                      "taahhüt edilen harcamanın 2+ tam teklifi vardı"),
+    "proc.analytics.col.fill": ("Fill rate", "نسبة التوريد الكامل", "Karşılama oranı"),
+    "proc.analytics.col.score": ("Score", "التقييم", "Puan"),
+    "proc.analytics.c.rejects": ("Rejected and sent back, by department", "المرفوض والمرتجع حسب الإدارة",
+                                 "Departmana göre reddedilen ve geri gönderilen"),
+    "proc.analytics.c.rejects_sub": ("How often each department's requests are rejected, cancelled or sent back for changes. Rate = rejected ÷ submitted requests.",
+                                     "كل إدارة طلباتها بتترفض أو تتلغي أو ترجع للتعديل قد إيه. النسبة = المرفوض ÷ الطلبات المرسلة.",
+                                     "Her departmanın talepleri ne sıklıkla reddediliyor, iptal ediliyor veya düzeltme için geri gönderiliyor. Oran = reddedilen ÷ gönderilen talepler."),
+    "proc.analytics.col.sent_back": ("Sent back", "اترجع للتعديل", "Geri gönderilen"),
+    "proc.analytics.col.cancelled": ("Cancelled", "ملغي", "İptal"),
+    "proc.analytics.col.rate": ("Rejection rate", "نسبة الرفض", "Ret oranı"),
+    "proc.analytics.rel.title": ("Related reports", "تقارير ليها علاقة", "İlgili raporlar"),
+    "proc.analytics.rel.aging": ("Approval aging", "زمن انتظار الاعتمادات", "Onay bekleme süresi"),
+    "proc.analytics.rel.bottlenecks": ("Bottlenecks", "نقط الاختناق", "Darboğazlar"),
+    "proc.analytics.rel.savings": ("Savings", "التوفير", "Tasarruf"),
+    "proc.analytics.rel.prpo": ("PR vs PO", "الطلب مقابل أمر الشراء", "Talep / sipariş"),
+    "proc.analytics.rel.otw": ("On the way", "في الطريق", "Yolda"),
+    "proc.analytics.rel.late": ("Late deliveries", "التسليمات المتأخرة", "Geciken teslimatlar"),
+    "proc.analytics.rel.fastsign": ("Fast signatures", "التوقيعات السريعة", "Hızlı imzalar"),
+    "proc.analytics.rel.monthly": ("Monthly report", "التقرير الشهري", "Aylık rapor"),
+    "proc.analytics.rel.itemlife": ("Item history", "تاريخ الصنف", "Kalem geçmişi"),
+    "proc.analytics.rel.budgets": ("Budgets", "الموازنات", "Bütçeler"),
 }

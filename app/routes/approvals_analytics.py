@@ -20,7 +20,7 @@ from urllib.parse import parse_qs
 
 from flask import abort, jsonify, redirect, render_template, request, send_file, url_for
 
-from app.auth import login_required, permission_required
+from app.auth import login_required, permission_required, price_blind
 from app.approvals import analytics as an
 from app.approvals import services as svc
 from app.routes.approvals import bp, flash, _u
@@ -190,6 +190,8 @@ def dashboard_page():
         ("status", "proc.analytics.c.status", {"d1": "status", "m": "requests", "chart": "doughnut", "top": 12}, False),
     ]
     reports = [r for r in an.visible_reports(user, full) if r.get("pinned")]
+    base = _list_base(f)
+    links = _decision_links(user, base)
     from app.db import get_db
     conn = get_db()
     try:
@@ -206,9 +208,12 @@ def dashboard_page():
                 specs.append(spec)
             stages = an.stage_times(f, conn=conn)
             suppliers = an.supplier_performance(f, conn=conn, money=full)
+            rejects = an.rejections(f, conn=conn)
+            year, budget = an.budget_vs_actual(f, conn=conn) if full else (None, [])
+            prices = an.price_history(f, rise, request.args.get("item", "")[:200], conn=conn) if full else None
+            # money signals (price rises, budget, EGP values) only when `full`
+            dec = an.decisions(f, k, suppliers, prices, budget, money=full, links=links, conn=conn)
         savings = k["quotes"] if full else None
-        year, budget = an.budget_vs_actual(f, conn=conn) if full else (None, [])
-        prices = an.price_history(f, rise, request.args.get("item", "")[:200], conn=conn) if full else None
         options = an.filter_options(conn)
         # Pinned reports keep their OWN saved filters (shown on each card).
         pinned = []
@@ -231,7 +236,9 @@ def dashboard_page():
     pinned = [p for p in pinned if p is not None]
     for s in stages:
         s["label"] = an.stage_name(s["stage"], lang)
-    base = _list_base(f)
+    for s in dec:
+        if s["key"] == "suppliers_red" and s["n"] == 1:    # one supplier: straight to its requests
+            s["href"] = url_for("approvals.listing", **dict(base, vendor=s["arg"]["names"]))
     base_c = _list_base(f, "1")
 
     def mini(key, title, labels, series, chart, unit="", dp=None, money=False, colors=None, b=None):
@@ -244,7 +251,14 @@ def dashboard_page():
                             "hbar", "h", colors=["hot"] + ["base"] * max(0, len(timed) - 1)),
              "ontime": mini("ontime", T("proc.analytics.c.suppliers"), [r["supplier"] for r in suppliers],
                             [{"label": T("proc.analytics.col.ontime"), "data": [r["ontime"] for r in suppliers]}],
-                            "hbar", "%", dp=[{"vendor": r["supplier"]} for r in suppliers])}
+                            "hbar", "%", dp=[{"vendor": r["supplier"]} for r in suppliers]),
+             "rejects": mini("rejects", T("proc.analytics.c.rejects"),
+                             [r["dept"] or T("proc.analytics.none") for r in rejects[:12]],
+                             [{"label": T("proc.analytics.col.reject"), "data": [r["rejected"] for r in rejects[:12]]},
+                              {"label": T("proc.analytics.col.sent_back"), "data": [r["sent_back"] for r in rejects[:12]]},
+                              {"label": T("proc.analytics.col.cancelled"), "data": [r["cancelled"] for r in rejects[:12]]}],
+                             "hbar", dp=[{"dept": r["dept"]} if r["dept"] else None for r in rejects[:12]],
+                             colors=["hot", "base", "muted"])}
     if full:
         extra["savings"] = mini("savings", T("proc.analytics.c.savings"),
                                 [T("proc.analytics.q." + q) for q in ("first", "hi", "lo", "chosen")],
@@ -263,16 +277,83 @@ def dashboard_page():
                               "line", "EGP", dp=[{"q": prices["item_name"][:100]} if prices["item_name"] else None
                                                  for _p in prices["points"]], money=True, b=base_c)
     if not full:
-        k = {key: v for key, v in k.items() if key not in ("spend", "open_commit", "savings", "missed", "vs_first", "quotes")}
+        k = {key: v for key, v in k.items()
+             if key not in ("spend", "open_commit", "savings", "missed", "vs_first", "quotes", "competed")}
     return render_template(
         "approvals/analytics.html", active="proc_analytics", T=T, lang=lang,
         f=f, fargs=an.filter_args(f), rng=an.date_range(f), options=options,
         statuses=an.STATUSES, periods=an.PERIODS, show_money=full,
         k=k, specs=specs, stages=stages, suppliers=suppliers, savings=savings,
         year=year, budget=budget, prices=prices, rise=rise, pinned=pinned, pin_over=pin_over,
+        dec=dec, rejects=rejects, related=_related(user, full),
         pin_limit=PIN_LIMIT, extra=extra, list_base=base, list_committed=base_c,
         list_open=_list_base(f, "open"), an=an,
         reset_url=url_for("approvals.analytics"), keep_extra={"rise": request.args.get("rise")} if request.args.get("rise") else {})
+
+
+def _decision_links(user, base):
+    """Where each "Needs your decision" line opens. The list's overdue chip is the
+    super admin's only (owner 2026-11-28), everyone else gets the pending list."""
+    lst = lambda **kw: url_for("approvals.listing", **dict(base, **kw))
+    sa = (user or {}).get("role") == "super_admin"
+    return {"stuck": lst(status="pending", qf="overdue") if sa else lst(status="pending"),
+            "budget_review": lst(status="budget_review"), "approved_no_po": lst(status="approved"),
+            "unpriced": lst(status="pending"), "on_hold": lst(status="pending", qf="hold"),
+            "late_pos": url_for("approvals.deliveries", late=1),     # proc_view, like this page
+            "po_rev_pending": None,                                  # no all-requests view of it
+            "suppliers_red": "#an-h-ontime", "price_rises": "#an-h-alerts", "over_budget": "#an-h-budget"}
+
+
+def _related(user, full):
+    """[(i18n key, url)] of the insight pages this viewer may open: each one's
+    own route check, repeated here (never a link to a 403)."""
+    from app.approvals import monthly_report as MR
+    has = lambda *perms: any(svc.user_has_permission(user, p) for p in perms)
+    mgmt = has("proc_pay", "proc_admin") and full          # savings / fast signatures
+    rows = [("aging", "proc_aging.index", {}, True),
+            ("bottlenecks", "proc_bottleneck.index", {}, has("proc_admin")),
+            ("savings", "approvals.savings", {}, mgmt),
+            ("prpo", "approvals.pr_vs_po", {}, True),
+            ("otw", "approvals.on_the_way", {}, True),
+            ("late", "approvals.deliveries", {"late": 1}, True),
+            ("fastsign", "approvals.fastsign_report", {}, mgmt),
+            ("monthly", "approvals.monthly_report", {}, "proc_monthly" not in MR.nav_hidden(user)),
+            ("itemlife", "approvals.item_life", {}, True),
+            ("budgets", "approvals.budgets", {}, True)]
+    # True = proc_view, which this page's own decorator already required
+    return [("proc.analytics.rel." + key, url_for(ep, **kw)) for key, ep, kw, ok in rows if ok]
+
+
+# --------------------------------------------------------------------------
+# all requests (lazy fragment)
+# --------------------------------------------------------------------------
+@bp.route("/analytics/requests")
+@login_required
+@permission_required("proc_view")
+def analytics_requests():
+    """The requests behind the page's filters, for the in-page table. The list
+    page's own rules: requester scope, a row's amount only with that row's money
+    view and a priced request, never for the warehouse roles."""
+    user, lang = _u(), _lang()
+    f = an.parse_filters(request.args)
+    lo, hi = an.date_range(f)
+    prs = svc.list_prs(status=f["status"] or "all",
+                       requester=None if svc.sees_all_prs(user) else user["username"],
+                       date_from=lo, date_to=hi, dept=f["dept"], vendor=f["vendor"],
+                       cat=f["cat"], cc=f["cc"], cur=f["cur"])
+    money = {} if price_blind(user) else svc.money_views(user, prs)
+    waiting = svc.waiting_on(prs)
+    rows = []
+    for pr in prs:
+        shown = money.get(pr["id"]) in ("full", "own") and (pr.get("pricing_status") or "priced") == "priced"
+        fx = 1.0 if (pr.get("currency") or "EGP").upper() == "EGP" else float(pr.get("fx_rate") or 1)
+        hrs = svc._age_hours(pr.get("submitted_at") or pr.get("created_at"))
+        rows.append({"pr": pr, "w": waiting.get(pr["id"]),
+                     "egp": round(float(pr.get("total") or 0) * fx, 2) if shown else None,
+                     "unpriced": (pr.get("pricing_status") or "priced") != "priced",
+                     "age": int(hrs // 24) if hrs is not None else None})
+    return render_template("approvals/_analytics_requests.html", rows=rows, T=_T(lang), an=an, lang=lang,
+                           capped=len(prs) >= 500, has_amount=any(r["egp"] is not None for r in rows))
 
 
 # --------------------------------------------------------------------------
@@ -346,7 +427,7 @@ def analytics_run(fmt):
     return _send(fmt, "procurement_%s_by_%s" % (cfg["m"], cfg["d1"]), spec["cols"], _flat(spec), title, money)
 
 
-_DATASETS = ("stages", "suppliers", "savings", "budget", "price_alerts")
+_DATASETS = ("stages", "suppliers", "savings", "budget", "price_alerts", "rejections")
 
 
 @bp.route("/analytics/data/<key>.<fmt>")
@@ -372,11 +453,18 @@ def analytics_data(key, fmt):
         money = {1} if full else ()
         heads = ([T("proc.analytics.col.supplier")] + ([T("proc.analytics.col.spend")] if full else [])
                  + [T("proc.analytics.col.pos"), T("proc.analytics.col.lead"), T("proc.analytics.col.ontime") + " %",
-                    T("proc.analytics.col.overdue"), T("proc.analytics.col.reject") + " %"]
+                    T("proc.analytics.col.overdue"), T("proc.analytics.col.reject") + " %",
+                    T("proc.analytics.col.fill") + " %", T("proc.analytics.col.score")]
                  + ([T("proc.analytics.col.price_var") + " %"] if full else []))
         body = [[r["supplier"]] + ([r["spend"]] if full else [])
-                + [r["pos"], r["lead"], r["ontime"], r["overdue"], r["reject"]]
+                + [r["pos"], r["lead"], r["ontime"], r["overdue"], r["reject"], r["fill"], r["score"]]
                 + ([r["price_var"]] if full else []) for r in rows]
+    elif key == "rejections":
+        rows = an.rejections(f)
+        heads = [T("proc.analytics.f.dept"), T("proc.analytics.col.n"), T("proc.analytics.col.reject"),
+                 T("proc.analytics.col.sent_back"), T("proc.analytics.col.cancelled"),
+                 T("proc.analytics.col.rate") + " %"]
+        body = [[r["dept"] or "—", r["n"], r["rejected"], r["sent_back"], r["cancelled"], r["rate"]] for r in rows]
     elif key == "savings":
         s = an.savings_totals(f)
         heads = [T("proc.analytics.col.value"), "EGP"]

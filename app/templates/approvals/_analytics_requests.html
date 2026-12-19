@@ -1,0 +1,51 @@
+{#- The analytics page's "All requests" table (approvals.analytics_requests),
+    fetched into #an-reqs by proc-analytics.js. Text is rendered in the reader's
+    language here: app.js translates data-i18n once, before this arrives.
+    data-sv = the sort key of a cell; a Value cell carries one only when its
+    amount is shown, so sorting can never rank by a hidden figure. -#}
+{% if capped %}<p class="an-note" data-an-cap>{{ T('proc.analytics.req.cap') }}</p>{% endif %}
+{% if rows %}
+<div class="tbl-wrap">
+<table class="tbl an-tbl an-req-tbl" data-an-req-table>
+  <thead><tr>
+    <th scope="col" data-sort="num"><button type="button" class="an-sort">{{ T('proc.analytics.req.c.pr') }}</button></th>
+    <th scope="col" data-sort="text"><button type="button" class="an-sort">{{ T('proc.analytics.req.c.title') }}</button></th>
+    <th scope="col" data-sort="text"><button type="button" class="an-sort">{{ T('proc.analytics.f.dept') }}</button></th>
+    <th scope="col" data-sort="text"><button type="button" class="an-sort">{{ T('proc.analytics.dim.requester') }}</button></th>
+    <th scope="col" data-sort="text"><button type="button" class="an-sort">{{ T('proc.analytics.f.status') }}</button></th>
+    <th scope="col">{{ T('proc.analytics.req.c.wait') }}</th>
+    {% if has_amount %}<th scope="col" class="num" data-sort="num"><button type="button" class="an-sort">{{ T('proc.analytics.req.c.value') }}</button></th>
+    {% else %}<th scope="col" class="num">{{ T('proc.analytics.req.c.value') }}</th>{% endif %}
+    <th scope="col" data-sort="text"><button type="button" class="an-sort">{{ T('proc.analytics.req.c.date') }}</button></th>
+    <th scope="col" class="num" data-sort="num"><button type="button" class="an-sort">{{ T('proc.analytics.req.c.age') }}</button></th>
+  </tr></thead>
+  <tbody>
+  {% for r in rows %}{% set pr = r.pr %}{% set w = r.w %}
+    <tr data-st="{{ pr.status }}">
+      <td class="an-r-no" data-sv="{{ pr.id }}"><a href="{{ url_for('approvals.detail', pr_id=pr.id) }}">{{ pr.pr_no or ('#' ~ pr.id) }}</a></td>
+      <td class="an-r-title" dir="auto">{{ pr.title|ut if pr.title else '—' }}</td>
+      <td class="an-r-dept"><bdi>{{ pr.department or '—' }}</bdi></td>
+      <td class="an-r-req"><bdi>{{ pr.requester_name or pr.requester or '—' }}</bdi></td>
+      <td class="an-r-st"><span class="badge b-{{ pr.status }}">{{ an.label('status', pr.status, lang) }}</span></td>
+      <td class="an-r-wait">
+        {%- if not w %}<span class="muted">—</span>
+        {%- elif w.kind == 'hold' %}<span class="badge b-pending">{{ T('proc.analytics.req.w.hold') }}</span>
+        {%- elif w.kind == 'requester' %}<span class="tag">{{ T('proc.analytics.req.w.requester') }}</span>
+        {%- elif w.kind == 'budget' %}<span class="badge b-budget_review">{{ T('proc.analytics.req.w.budget') }}</span>
+        {%- elif w.kind == 'deferred' %}<span class="badge b-deferred">{{ T('proc.analytics.req.w.deferred') }} <bdi>{{ mb_month(w.month) }}</bdi></span>
+        {%- else %}{% for key, _label in (w.stages or []) %}<span class="tag">{{ an.stage_name(key, lang) }}</span>{% endfor %}
+          {%- if w.kind == 'revision' %} <span class="badge b-pending">{{ T('proc.analytics.req.w.revision') }}</span>{% endif %}
+          {%- if w.kind == 'nobody' %} <span class="an-mut">{{ T('proc.analytics.req.w.nobody') }}</span>{% endif %}
+        {%- endif %}</td>
+      <td class="num an-r-val"{% if r.egp is not none %} data-sv="{{ r.egp }}"{% endif %}>
+        {%- if r.unpriced %}<span class="an-mut">{{ T('proc.analytics.req.unpriced') }}</span>
+        {%- elif r.egp is not none %}<bdi dir="ltr">{{ '{:,.0f}'.format(r.egp) }}</bdi>
+        {%- else %}—{% endif %}</td>
+      <td class="an-r-date nw" data-sv="{{ (pr.request_date or pr.created_at or '')[:10] }}">{{ pr.request_date or pr.created_at|lt(10) }}</td>
+      <td class="num an-r-age" data-sv="{{ r.age if r.age is not none else -1 }}">{% if r.age is not none %}{{ r.age }}<span class="an-r-unit"> {{ T('proc.analytics.u.days') }}</span>{% else %}—{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
