@@ -736,15 +736,18 @@
           </div>
         </div>
         {% if b['items']|length > 1 %}
+        {#- Sent back to this rung for chosen lines: only those may go further back (send_back's lock). -#}
+        {% set sb_nest = sbv and sbv.locked and sbv.seq != pr.current_seq %}
         <fieldset class="mt-2" style="border:0;padding:0;margin-inline:0;min-width:0">
           <legend style="font-size:13px;font-weight:600;padding:0" data-i18n="proc.back_lines_l">Only these lines (optional)</legend>
           <div class="flex wrap" style="gap:6px 16px">
             {% for it in b['items'] %}
             <label style="display:inline-flex;gap:6px;align-items:center;font-weight:400;overflow-wrap:anywhere">
-              <input type="checkbox" name="sb_lines" value="{{ it.id }}"> #{{ loop.index }} <bdi>{{ it.item|ut }}</bdi></label>
+              <input type="checkbox" name="sb_lines" value="{{ it.id }}"{% if sb_nest %}{{ ' disabled' if it.id in sbv.locked else ' checked' }}{% endif %}> #{{ loop.index }} <bdi>{{ it.item|ut }}</bdi></label>
             {% endfor %}
           </div>
-          <div class="muted" style="font-size:12px" data-i18n="proc.back_lines_hint">Tick the lines to fix. None ticked = the whole request.</div>
+          {% if sb_nest %}<div class="muted" style="font-size:12px" data-i18n="proc.back_lines_nest">It came back to you for the ticked lines only, so only those can go further back.</div>
+          {% else %}<div class="muted" style="font-size:12px" data-i18n="proc.back_lines_hint">Tick the lines to fix. None ticked = the whole request.</div>{% endif %}
         </fieldset>
         {% endif %}
         <button class="btn btn-ghost mt-2" type="submit"

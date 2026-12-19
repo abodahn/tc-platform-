@@ -460,6 +460,7 @@ def edit_user(uid):
     extra = [p for p in f.getlist("perms[]") if p in PERMISSIONS]
     extra_json = json.dumps(extra)
     only_mine = f.get("only_mine") == "1"
+    email_off = f.get("email_off") == "1"
     from app.security import effective_roles as _eff
     if role not in _eff():
         flash("user_invalid", "error")
@@ -503,11 +504,14 @@ def edit_user(uid):
         if not isinstance(prefs, dict):
             prefs = {}
         prefs["only_mine"] = only_mine
+        if f.get("email_off_shown") == "1":     # a form without the box keeps the user's choice
+            prefs["email"] = not email_off      # same switch as the user's own profile toggle
         conn.execute("UPDATE users SET notif_prefs=? WHERE id=?", (json.dumps(prefs), uid))
         conn.commit()
         log_audit(current_user()["username"], "user_edit",
                   f"Edited {row['username']}: name={full_name}, role={role}, "
-                  f"+{len(extra)} extra perms, email only mine={'on' if only_mine else 'off'}"
+                  f"+{len(extra)} extra perms, email only mine={'on' if only_mine else 'off'}, "
+                  f"emails={'off' if email_off else 'on'}" 
                   + (", password reset" if new_password else ""),
                   request.remote_addr or "")
         flash("user_saved", "success")

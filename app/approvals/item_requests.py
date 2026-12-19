@@ -166,6 +166,9 @@ def create_item_request(data, user, ip=None):
     name = (data.get("name") or "").strip()[:200]
     if not name:
         return None, "name_required"
+    from app.approvals.arabic_pdf import has_arabic
+    if has_arabic(name) or has_arabic(data.get("reason") or ""):
+        return None, "arabic_text"     # requests and the catalogue are English only
     who = (user or {}).get("username") or "system"
     cat = (data.get("category_code") or "").strip()[:40]
     conn = get_db()

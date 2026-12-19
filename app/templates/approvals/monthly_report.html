@@ -34,19 +34,71 @@
   .mr-fresh:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
   @media (prefers-reduced-motion: no-preference) { .mr-fresh:not([hidden]) { animation: mr-in .2s ease-out; } }
   @keyframes mr-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
-  /* KPI strip */
-  .mr-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
-  .mr-kpi { padding: 14px 16px; border-radius: var(--r-md); box-shadow: none; display: flex; flex-direction: column; gap: 4px; }
-  .mr-kpi .klabel { margin: 0; font-size: 12.5px; line-height: 1.35; color: var(--muted); font-weight: 600; }
-  .mr-kpi .kval { margin: 2px 0 0; font-size: 24px; letter-spacing: -.5px; line-height: 1.15; overflow-wrap: anywhere; }
-  .mr-kpi .kval small { font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
-  .mr-kpi.is-crit .kval { color: var(--crit); }
-  .mr-kpi.is-warn .kval { color: var(--warn); }
-  .mr-ksub { font-size: 12px; color: var(--muted); line-height: 1.4; }
+  /* the period at a glance: money hero, request path, signals */
   .mr-d { font-size: 12px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
   .mr-d .ar { display: inline-block; width: 1em; text-align: center; }
   .mr-d.is-flat { color: var(--muted); font-weight: 500; }
-  .mr-kpi .mr-meter { margin-top: 4px; }
+  .mr-hero { display: grid; gap: 18px 32px; align-items: center; padding: 22px 26px; margin: 0;
+    grid-template-columns: minmax(0, 1.1fr) auto minmax(0, 1.4fr); }
+  .mr-hl { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .mr-big { display: block; margin: 4px 0 6px; font-size: clamp(34px, 4.2vw, 52px); font-weight: 750; line-height: 1;
+    letter-spacing: -.03em; color: var(--ink); }
+  .mr-ring-box { position: relative; width: 148px; height: 148px; flex: none; }
+  .mr-ring { width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+  .mr-ring circle { fill: none; stroke-width: 12; }
+  .mr-ring .t { stroke: var(--line-2); }
+  .mr-ring .s { stroke: var(--ok); stroke-linecap: round; }
+  .mr-ring .r { stroke: var(--ok); opacity: .38; }
+  .mr-ring .s.warn, .mr-ring .r.warn { stroke: var(--warn); } .mr-ring .s.crit, .mr-ring .r.crit { stroke: var(--crit); }
+  .mr-ring-c { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 2px; }
+  .mr-ring-c b { font-size: 28px; line-height: 1; letter-spacing: -.02em; }
+  .mr-ring-c small { font-size: 11.5px; color: var(--muted); font-weight: 600; max-width: 10ch; line-height: 1.25; }
+  .mr-ring-box.is-crit .mr-ring-c b { color: var(--crit); } .mr-ring-box.is-warn .mr-ring-c b { color: var(--warn); }
+  .mr-ring-none { width: 148px; display: grid; place-content: center; text-align: center; min-height: 120px; padding: 10px;
+    border: 1px dashed var(--line); border-radius: 50%; aspect-ratio: 1; font-size: 12.5px; color: var(--muted); }
+  .mr-leg { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .mr-leg li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 0 10px; align-items: center; padding: 7px 0;
+    border-bottom: 1px solid var(--line-2); font-size: 13.5px; }
+  .mr-leg li:last-child { border-bottom: 0; }
+  .mr-leg li > b { font-size: 15px; }
+  .mr-leg small { grid-column: 2 / -1; color: var(--muted); font-size: 11.5px; }
+  .mr-leg .sw { width: 10px; height: 10px; border-radius: 3px; background: var(--line-2); box-shadow: inset 0 0 0 1px var(--line); }
+  .mr-leg .sw.s { background: var(--ok); box-shadow: none; } .mr-leg .sw.r { background: var(--ok); opacity: .38; box-shadow: none; }
+  .mr-leg .sw.warn { background: var(--warn); } .mr-leg .sw.crit { background: var(--crit); }
+  .mr-leg .is-neg > b { color: var(--crit); }
+  .mr-leg .mr-leg-b { color: var(--muted); font-size: 12.5px; }
+  .mr-glance { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); margin-top: 14px; }
+  /* the request path: raised -> approved -> ordered -> received */
+  .mr-flow { list-style: none; margin: 0; padding: 22px 18px 18px; position: relative;
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .mr-flow::before { content: ""; position: absolute; top: 31px; inset-inline: 12.5%; height: 2px; border-radius: 2px;
+    background: linear-gradient(90deg, var(--info), var(--ok)); opacity: .55; transform-origin: left; }
+  [dir="rtl"] .mr-flow::before { background: linear-gradient(-90deg, var(--info), var(--ok)); transform-origin: right; }
+  .mr-fs { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; min-width: 0; padding: 0 6px; }
+  .mr-fs .dot { width: 20px; height: 20px; border-radius: 50%; background: var(--panel); border: 2px solid var(--info);
+    display: grid; place-items: center; margin-bottom: 8px; position: relative; z-index: 1; }
+  .mr-fs .dot::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--info); }
+  .mr-fs:last-child .dot { border-color: var(--ok); } .mr-fs:last-child .dot::after { background: var(--ok); }
+  .mr-fs .lbl { font-size: 12.5px; font-weight: 600; color: var(--muted); line-height: 1.3; }
+  .mr-fs .n { font-size: 30px; font-weight: 750; line-height: 1.1; letter-spacing: -.02em; }
+  .mr-fs .n small { font-size: 12.5px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
+  .mr-sigs { display: grid; gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .mr-sig { margin: 0; padding: 12px 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; }
+  .mr-sig .lbl { font-size: 12.5px; font-weight: 600; color: var(--muted); line-height: 1.3; }
+  .mr-sig .n { grid-row: span 2; font-size: 26px; font-weight: 750; letter-spacing: -.02em; }
+  .mr-sig .sub { font-size: 11.5px; color: var(--muted); }
+  .mr-sig.is-warn { background: var(--warn-bg); border-color: transparent; } .mr-sig.is-warn .n { color: var(--warn); }
+  .mr-sig .mr-d { font-size: 11.5px; }
+  .mr-sp { display: inline-grid; gap: 4px; justify-items: end; min-width: 90px; }
+  .mr-sp .mr-track { width: 100%; height: 4px; border-radius: 4px; background: var(--line-2); overflow: hidden; }
+  .mr-sp .mr-track > span { display: block; height: 100%; border-radius: inherit; background: var(--info); }
+  /* motion: only ever on top of what is already drawn (the script adds it) */
+  .mr-meter > span, .mr-track > span { transform-origin: left; }
+  [dir="rtl"] .mr-meter > span, [dir="rtl"] .mr-track > span { transform-origin: right; }
+  .content.proc .panel { transition: box-shadow .25s cubic-bezier(.22,1,.36,1); }
+  .mr-hero:hover, .mr-flow:hover { box-shadow: var(--shadow); }
+  table.mr-tbl tbody tr { transition: background-color .15s ease; }
+  @media (prefers-reduced-motion: reduce) { .content.proc .panel, table.mr-tbl tbody tr { transition: none; } }
   .mr-meter { height: 7px; min-width: 80px; border-radius: 5px; background: var(--line-2); overflow: hidden; }
   .mr-meter > span { display: block; height: 100%; border-radius: inherit; }
   .mr-meter .ok { background: var(--ok); } .mr-meter .warn { background: var(--warn); } .mr-meter .crit { background: var(--crit); }
@@ -155,10 +207,20 @@
     .mr-pick input, .mr-pick select { flex: 1 1 auto; min-width: 0; }
     .mr-seg { display: flex; width: 100%; }
     .mr-seg a { flex: 1 1 0; min-width: 0; padding: 0 6px; min-height: 42px; white-space: normal; text-align: center; line-height: 1.2; }
-    .mr-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-    .mr-kpi { padding: 12px 12px; }
-    .mr-kpi .kval { font-size: 20px; }
     .mr-chart { height: 230px; }
+    .mr-hero { grid-template-columns: auto minmax(0, 1fr); padding: 16px; gap: 14px 16px; }
+    .mr-hero-main { grid-column: 1 / -1; }
+    .mr-ring-box, .mr-ring-none { width: 112px; height: 112px; }
+    .mr-ring-c b { font-size: 22px; }
+    .mr-flow { grid-template-columns: minmax(0, 1fr); padding: 14px 16px; gap: 0; }
+    .mr-flow::before { top: 24px; bottom: 24px; inset-inline: auto; inset-inline-start: 25px; width: 2px; height: auto;
+      background: linear-gradient(180deg, var(--info), var(--ok)); transform-origin: top; }
+    [dir="rtl"] .mr-flow::before { background: linear-gradient(180deg, var(--info), var(--ok)); transform-origin: top; }
+    .mr-fs { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; text-align: start; gap: 0 12px; padding: 8px 0; }
+    .mr-fs .dot { margin: 0; grid-row: span 2; }
+    .mr-fs .n { font-size: 22px; grid-row: span 2; text-align: end; }
+    .mr-fs .mr-d { grid-column: 2; }
+    .mr-sigs { grid-template-columns: minmax(0, 1fr); }
     .mr-pipe .mr-row { grid-template-columns: minmax(0, 9em) minmax(0, 1fr) 2.6em; }
     .mr-filters .field { max-width: none; flex: 1 1 calc(50% - 5px); }
     .mr-filters .field.mr-f-q { max-width: none; flex-basis: 100%; }
@@ -290,78 +352,76 @@
   </div>
 </div>
 
-{# ---- a. KPI strip ------------------------------------------------------- #}
+{# ---- a. the period at a glance: money hero, the request path, signals --- #}
 <section class="mt-4" aria-labelledby="mr-kpi-h">
   <h3 id="mr-kpi-h" class="sr-only" data-i18n="mrep.s_kpis">The month at a glance</h3>
-  <div class="mr-kpis">
-    {% if v.money %}
-    <div class="kpi mr-kpi">
-      <div class="klabel"><span data-i18n="mrep.k_spent">Spent</span> · EGP</div>
-      <div class="kval mr-num">{{ '{:,.0f}'.format(T.spent) }}</div>
+  {% if v.money %}
+  {%- set B = T.budget -%}
+  <div class="panel mr-hero" data-rv>
+    <div class="mr-hero-main">
+      <div class="mr-hl"><span data-i18n="mrep.k_spent">Spent</span> · EGP</div>
+      <b class="mr-big mr-num" data-to="{{ T.spent }}">{{ '{:,.0f}'.format(T.spent) }}</b>
       {{ dl(VS.spent, True) }}
     </div>
-    <div class="kpi mr-kpi">
-      <div class="klabel"><span data-i18n="mrep.k_reserved">Reserved</span> · EGP</div>
-      <div class="kval mr-num">{{ '{:,.0f}'.format(T.reserved) }}</div>
-      <div class="mr-ksub" data-i18n="mrep.k_reserved_sub">Priced, still being signed</div>
+    {% if B %}
+    {%- set C = 326.73 -%}{%- set fs = [T.spent / B, 1]|min -%}{%- set fr = [[(T.reserved or 0) / B, 1 - fs]|min, 0]|max -%}
+    <div class="mr-ring-box{{ ' is-crit' if T.state == 'crit' else (' is-warn' if T.state == 'warn' else '') }}" role="img" aria-label="{{ T.pct }}%">
+      <svg class="mr-ring" viewBox="0 0 120 120" aria-hidden="true">
+        <circle class="t" cx="60" cy="60" r="52"/>
+        <circle class="r {{ T.state }}" cx="60" cy="60" r="52" stroke-dasharray="{{ '%.2f'|format(fr * C) }} {{ C }}" stroke-dashoffset="{{ '%.2f'|format(-fs * C) }}"/>
+        <circle class="s {{ T.state }}" cx="60" cy="60" r="52" stroke-dasharray="{{ '%.2f'|format(fs * C) }} {{ C }}"/>
+      </svg>
+      <div class="mr-ring-c"><b class="mr-num" data-to="{{ T.pct }}" data-to-suf="%">{{ T.pct }}%</b><small data-i18n="mrep.k_budget_used">Budget used</small></div>
     </div>
-    <div class="kpi mr-kpi{{ ' is-crit' if T.state == 'crit' else (' is-warn' if T.state == 'warn' else '') }}">
-      <div class="klabel" data-i18n="mrep.k_budget_used">Budget used</div>
-      {% if T.budget is not none %}
-      <div class="kval mr-num">{{ T.pct }}%</div>
-      <div class="mr-meter" role="img" aria-label="{{ T.pct }}%"><span class="{{ T.state }}" style="width:{{ [T.pct, 100]|min }}%"></span></div>
-      <div class="mr-ksub"><span data-i18n="mrep.of_budget">of budget</span> <bdi class="mr-num">{{ '{:,.0f}'.format(T.budget) }}</bdi> EGP</div>
-      {% else %}
-      <div class="kval">—</div>
-      <div class="mr-ksub" data-i18n="mrep.no_budgets">No monthly budget set yet</div>
-      {% endif %}
-    </div>
-    <div class="kpi mr-kpi{{ ' is-crit' if T.remaining is not none and T.remaining < 0 else '' }}">
-      <div class="klabel"><span data-i18n="mrep.c_remaining">Remaining</span> · EGP</div>
-      <div class="kval mr-num">{{ '{:,.0f}'.format(T.remaining) if T.remaining is not none else '—' }}</div>
-      <div class="mr-ksub" data-i18n="mrep.k_remaining_sub">Budget − spent − reserved</div>
-    </div>
+    {% else %}
+    <div class="mr-ring-none" data-i18n="mrep.no_budgets">No monthly budget set yet</div>
     {% endif %}
-    <div class="kpi mr-kpi">
-      <div class="klabel" data-i18n="mrep.k_raised">Requests raised</div>
-      <div class="kval mr-num">{{ T.requests }}</div>
-      {{ dl(VS.requests) }}
-    </div>
-    <div class="kpi mr-kpi">
-      <div class="klabel" data-i18n="mrep.c_approved">Approved</div>
-      <div class="kval mr-num">{{ T.approved }}</div>
-      {{ dl(VS.approved) }}
-    </div>
-    <div class="kpi mr-kpi{{ ' is-warn' if T.waiting else '' }}">
-      <div class="klabel" data-i18n="mrep.k_waiting">Waiting in the cycle</div>
-      <div class="kval mr-num">{{ T.waiting }}</div>
-      <div class="mr-ksub" data-i18n="mrep.k_waiting_sub">Still being signed right now</div>
-    </div>
-    <div class="kpi mr-kpi">
-      <div class="klabel" data-i18n="mrep.k_pos">Purchase orders</div>
-      <div class="kval mr-num">{{ T.pos }}</div>
-      {{ dl(VS.pos) }}
-    </div>
-    <div class="kpi mr-kpi">
-      <div class="klabel" data-i18n="mrep.k_received">Received</div>
-      <div class="kval mr-num">{{ T.receipts }} <small><bdi>{{ T.received_lines }}</bdi> <span data-i18n="mrep.lines">lines</span></small></div>
-      {{ dl(VS.receipts) }}
-    </div>
-    <div class="kpi mr-kpi">
-      <div class="klabel" data-i18n="mrep.k_exceptions">Budget exceptions approved</div>
-      <div class="kval mr-num">{{ T.exceptions }}</div>
-      {{ dl(VS.exceptions) }}
-    </div>
-    <div class="kpi mr-kpi">
-      <div class="klabel" data-i18n="mrep.k_deferred">Deferred to next month</div>
-      <div class="kval mr-num">{{ T.deferred }}</div>
-      {{ dl(VS.deferred) }}
+    <ul class="mr-leg">
+      <li><i class="sw s {{ T.state }}"></i><span data-i18n="mrep.k_spent">Spent</span><b>{{ egp(T.spent) }}</b></li>
+      <li><i class="sw r {{ T.state }}"></i><span data-i18n="mrep.k_reserved">Reserved</span><b>{{ egp(T.reserved) }}</b>
+        <small data-i18n="mrep.k_reserved_sub">Priced, still being signed</small></li>
+      <li class="{{ 'is-neg' if T.remaining is not none and T.remaining < 0 }}"><i class="sw"></i><span data-i18n="mrep.c_remaining">Remaining</span><b>{{ egp(T.remaining) }}</b>
+        <small data-i18n="mrep.k_remaining_sub">Budget − spent − reserved</small></li>
+      {% if B %}<li class="mr-leg-b"><i></i><span data-i18n="mrep.of_budget">of budget</span><span><bdi class="mr-num">{{ '{:,.0f}'.format(B) }}</bdi> EGP</span></li>{% endif %}
+    </ul>
+  </div>
+  {% endif %}
+  <div class="mr-glance">
+    <ol class="panel mr-flow" data-rv>
+      {% for key, fb, n, d in (('mrep.k_raised', 'Requests raised', T.requests, VS.requests),
+                               ('mrep.c_approved', 'Approved', T.approved, VS.approved),
+                               ('mrep.k_pos', 'Purchase orders', T.pos, VS.pos),
+                               ('mrep.k_received', 'Received', T.receipts, VS.receipts)) %}
+      <li class="mr-fs">
+        <span class="dot" aria-hidden="true"></span>
+        <span class="lbl" data-i18n="{{ key }}">{{ fb }}</span>
+        <b class="n mr-num"><span data-to="{{ n }}">{{ n }}</span>{% if loop.last %} <small><bdi>{{ T.received_lines }}</bdi> <span data-i18n="mrep.lines">lines</span></small>{% endif %}</b>
+        {{ dl(d) }}
+      </li>
+      {% endfor %}
+    </ol>
+    <div class="mr-sigs">
+      <div class="panel mr-sig{{ ' is-warn' if T.waiting else '' }}" data-rv>
+        <span class="lbl" data-i18n="mrep.k_waiting">Waiting in the cycle</span>
+        <b class="n mr-num" data-to="{{ T.waiting }}">{{ T.waiting }}</b>
+        <span class="sub" data-i18n="mrep.k_waiting_sub">Still being signed right now</span>
+      </div>
+      <div class="panel mr-sig" data-rv>
+        <span class="lbl" data-i18n="mrep.k_exceptions">Budget exceptions approved</span>
+        <b class="n mr-num" data-to="{{ T.exceptions }}">{{ T.exceptions }}</b>
+        {{ dl(VS.exceptions) }}
+      </div>
+      <div class="panel mr-sig" data-rv>
+        <span class="lbl" data-i18n="mrep.k_deferred">Deferred to next month</span>
+        <b class="n mr-num" data-to="{{ T.deferred }}">{{ T.deferred }}</b>
+        {{ dl(VS.deferred) }}
+      </div>
     </div>
   </div>
 </section>
 
 {# ---- b. trend ------------------------------------------------------------ #}
-<div class="panel mt-4">
+<div class="panel mt-4" data-rv>
   <div class="panel-head mr-h">
     {% if v.range and v.money %}<h3 id="mr-trend-h" data-i18n="mrep.s_trend_m">Spending month by month</h3>
     <span class="muted" data-i18n="mrep.s_trend_m_hint">Spent in each month, and the running total</span>
@@ -407,7 +467,7 @@
 
 {# ---- b2. month by month (a year or all months) --------------------------- #}
 {% if v.range %}
-<div class="panel mt-4" id="by-month">
+<div class="panel mt-4" id="by-month" data-rv>
   <div class="panel-head mr-h"><h3 data-i18n="mrep.s_by_month">Month by month</h3><span class="tag mr-num">{{ v.by_month|length }}</span>
     <span class="muted" data-i18n="mrep.s_by_month_hint">Newest first — open a month for its full report</span></div>
   <div class="panel-pad">
@@ -424,13 +484,14 @@
           <th class="mr-num" data-i18n="mrep.c_deferred">Deferred</th>
         </tr></thead>
         <tbody>
+        {%- set smax = (v.by_month|map(attribute='spent')|select|max) if v.money else 0 -%}
         {% for x in v.by_month %}
           <tr>
             <td class="mr-name"><a class="mr-dlink" href="{{ url_for('approvals.monthly_report', month=x.month) }}"><bdi>{{ mlabel(x.month) }}</bdi></a></td>
             <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_requests">Requests</span><bdi>{{ x.requests }}</bdi></td>
             <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_approved">Approved</span><bdi>{{ x.approved }}</bdi></td>
             {% if v.money %}
-            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_spent">Spent</span><b>{{ egp(x.spent) }}</b></td>
+            <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_spent">Spent</span><span class="mr-sp"><b>{{ egp(x.spent) }}</b>{% if smax %}<span class="mr-track" aria-hidden="true"><span style="width:{{ (100 * (x.spent or 0) / smax)|round(1) }}%"></span></span>{% endif %}</span></td>
             <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_vs_prev_month">vs the month before</span><span class="mr-vs">{% if x.vs_spent is none or x.vs_spent.dir == 'flat' %}—{% elif x.vs_spent.pct is not none %}<span aria-hidden="true">{{ '▲' if x.vs_spent.dir == 'up' else '▼' }}</span> <bdi>{{ '{:+d}'.format(x.vs_spent.pct) }}%</bdi>{% else %}<span data-i18n="mrep.new">New</span>{% endif %}</span></td>
             {% endif %}
             <td class="mr-num"><span class="mr-k" data-i18n="mrep.k_pos">Purchase orders</span><bdi>{{ x.pos }}</bdi></td>
@@ -447,7 +508,7 @@
 {% endif %}
 
 {# ---- c. departments ------------------------------------------------------ #}
-<div class="panel mt-4">
+<div class="panel mt-4" data-rv>
   <div class="panel-head mr-h"><h3 data-i18n="mrep.by_dept">By department</h3><span class="tag mr-num">{{ v.rows|length }}</span>
     <span class="muted">{% if v.money %}<span data-i18n="mrep.sorted_spent">Biggest spender first</span>{% else %}<span data-i18n="mrep.sorted_reqs">Most requests first</span>{% endif %}</span></div>
   <div class="panel-pad">
@@ -525,7 +586,7 @@
 
 {# ---- d + e. top items, suppliers ---------------------------------------- #}
 {% if v.top_items or v.suppliers %}
-<div class="mr-two mt-4{{ ' has-side' if v.money and v.suppliers }}">
+<div data-rv class="mr-two mt-4{{ ' has-side' if v.money and v.suppliers }}">
   <div class="panel">
     <div class="panel-head mr-h">
       {% if v.money %}<h3 data-i18n="mrep.s_top_value">Top items by value</h3>{% else %}<h3 data-i18n="mrep.s_top_qty">Top items by quantity</h3>{% endif %}
@@ -546,7 +607,7 @@
           {% for i in v.top_items %}
             <tr>
               <td class="mr-name">{{ i.item }}</td>
-              <td><span class="mr-k" data-i18n="mrep.c_depts">Departments</span><span><bdi>{{ i.departments|join(', ') or '—' }}</bdi></span></td>
+              <td class="mr-wide"><span class="mr-k" data-i18n="mrep.c_depts">Departments</span><span><bdi>{{ i.departments|join(', ') or '—' }}</bdi></span></td>
               <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_qty">Quantity</span><span>{{ qty(i.qty) }} {{ i.unit }}</span></td>
               {% if v.money %}
               <td class="mr-num"><span class="mr-k" data-i18n="mrep.c_total_egp">Total EGP</span><b>{{ egp(i.egp) }}</b></td>
@@ -582,7 +643,7 @@
 {% endif %}
 
 {# ---- f. pipeline --------------------------------------------------------- #}
-<div class="panel mt-4">
+<div class="panel mt-4" data-rv>
   <div class="panel-head mr-h">{% if v.range %}<h3 data-i18n="mrep.s_pipeline_p">Where this period's requests are now</h3>{% else %}<h3 data-i18n="mrep.s_pipeline">Where this month's requests are now</h3>{% endif %}</div>
   <div class="panel-pad">
     {% if v.pipeline %}
@@ -793,6 +854,51 @@
     if (document.visibilityState === "visible" && Date.now() - last > 60000) check();
   });
 
+  /* motion — only on top of what the server already drew: if anything fails, the
+     page simply shows its final figures. Off for reduced motion and hidden tabs. */
+  var still = (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches)
+              || document.visibilityState !== "visible" || !Element.prototype.animate || !window.IntersectionObserver;
+  var EASE = "cubic-bezier(.22,1,.36,1)", fmt = new Intl.NumberFormat("en", { maximumFractionDigits: 0 });
+  function countUp(el) {
+    var to = parseFloat(el.getAttribute("data-to")), end = el.textContent, suf = el.getAttribute("data-to-suf") || "";
+    if (!isFinite(to) || to === 0) return;
+    var t0 = performance.now(), dur = 1100;
+    (function step(t) {
+      var k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 4);
+      el.textContent = k < 1 ? fmt.format(to * e) + suf : end;
+      if (k < 1) requestAnimationFrame(step);
+    })(t0);
+    setTimeout(function () { el.textContent = end; }, dur + 150);   // never left half-way (throttled tab)
+  }
+  function play(box, i) {
+    if (box.mrPlayed) return; box.mrPlayed = true;              // one batch can list a box twice
+    var d = Math.min(i, 6) * 70;
+    if (box.hasAttribute("data-rv")) box.animate([{ opacity: 0, transform: "translateY(14px)" }, { opacity: 1, transform: "none" }],
+                                                 { duration: 600, delay: d, easing: EASE, fill: "backwards" });
+    box.querySelectorAll("[data-to]").forEach(countUp);   // (not data-count: app.js counts those itself)
+    box.querySelectorAll(".mr-meter > span, .mr-track > span").forEach(function (b, j) {
+      b.animate([{ transform: "scaleX(0)" }, { transform: "none" }], { duration: 900, delay: d + 150 + Math.min(j, 12) * 45, easing: EASE, fill: "backwards" });
+    });
+    var ring = box.querySelectorAll(".mr-ring .s, .mr-ring .r");
+    ring.forEach(function (c, j) {
+      var to = c.getAttribute("stroke-dasharray"), C = to.split(" ")[1];
+      c.animate([{ strokeDasharray: "0 " + C }, { strokeDasharray: to }], { duration: 1100, delay: d + 120 + j * 900, easing: EASE, fill: "backwards" });
+    });
+    if (box.classList.contains("mr-flow")) {
+      box.querySelectorAll(".mr-fs").forEach(function (s, j) {
+        s.animate([{ opacity: 0, transform: "scale(.92)" }, { opacity: 1, transform: "none" }],
+                  { duration: 500, delay: d + 200 + j * 160, easing: EASE, fill: "backwards" });
+      });
+    }
+  }
+  if (!still) {
+    var seen = 0, io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) { if (e.isIntersecting) { io.unobserve(e.target); play(e.target, seen++); } });
+      setTimeout(function () { seen = 0; }, 400);
+    }, { rootMargin: "0px 0px -8% 0px" });
+    document.querySelectorAll("[data-rv]").forEach(function (b) { io.observe(b); });
+  }
+
   /* a department name opens its items below */
   document.querySelectorAll("a[data-open]").forEach(function (a) {
     a.addEventListener("click", function () {
@@ -878,11 +984,19 @@
   if (byMonth && D.money) scales.y2 = { position: rtl ? "left" : "right", beginAtZero: true, grid: { drawOnChartArea: false },
                                         ticks: { precision: 0, callback: money } };
   Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+  function tones() {
+    var cs = getComputedStyle(document.documentElement);
+    var css = function (k, f) { return (cs.getPropertyValue(k) || "").trim() || f; };
+    return { css: css, col: { cur: css("--info", "#1d4ed8"), prev: css("--soft-ink", "#8a8f99"), bud: css("--crit", "#be123c"),
+             req: css("--info", "#1d4ed8"), mon: css("--info", "#1d4ed8"), cum: css("--ink-2", "#344054") } };
+  }
+  sets.forEach(function (s) { s.borderColor = s.backgroundColor = tones().col[s.key]; });   // its colours from the first frame
   var chart = new Chart(el, {
     type: D.money && !byMonth ? "line" : "bar",
     data: { labels: labels, datasets: sets },
     options: {
-      responsive: true, maintainAspectRatio: false, animation: reduce ? false : { duration: 250 },
+      responsive: true, maintainAspectRatio: false, animation: reduce ? false : { duration: 900, easing: "easeOutQuart",
+        delay: function (c) { return c.type === "data" && c.mode === "default" ? c.dataIndex * 45 + c.datasetIndex * 120 : 0; } },
       interaction: { mode: "index", intersect: false },
       layout: { padding: { left: 6, right: 10 } },
       plugins: { legend: { display: D.money, position: "bottom", rtl: rtl, labels: { boxWidth: 14, boxHeight: byMonth ? 10 : 2 } },
@@ -895,10 +1009,7 @@
   // app.js settles data-theme (auto -> light/dark) after this runs and the toggle
   // changes it without a reload: re-read the tokens whenever it changes
   function paint() {
-    var cs = getComputedStyle(document.documentElement);
-    var css = function (k, f) { return (cs.getPropertyValue(k) || "").trim() || f; };
-    var col = { cur: css("--info", "#1d4ed8"), prev: css("--soft-ink", "#8a8f99"), bud: css("--crit", "#be123c"),
-                req: css("--info", "#1d4ed8"), mon: css("--info", "#1d4ed8"), cum: css("--ink-2", "#344054") };
+    var tn = tones(), css = tn.css, col = tn.col;
     chart.data.datasets.forEach(function (s) { s.borderColor = s.backgroundColor = col[s.key]; });
     var ink = css("--muted", "#667085");
     Object.keys(chart.options.scales).forEach(function (k) { chart.options.scales[k].ticks.color = ink; });

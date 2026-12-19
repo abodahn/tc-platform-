@@ -10,10 +10,16 @@
 {%- macro trk_date(d) -%}<time datetime="{{ d.isoformat() }}" data-trk-date>{{ d.isoformat() }}</time>{%- endmacro -%}
 {% if trk and (trk.rungs or trk.delivery or trk.state in ('draft', 'held', 'rejected', 'cancelled')) %}
 {% set cur = trk.rungs|selectattr('state', 'equalto', 'current')|first %}
+{#- Folded to one line by default (owner 2026-12-15: it took most of the screen);
+    the summary keeps the status and the delivery date, the reader's choice is
+    remembered in this browser. -#}
 <section class="panel mt-2 trk" id="prTrack" aria-labelledby="trkTitle">
-  <div class="panel-pad">
+  <details class="trk-fold" data-trk-fold>
+  <summary class="trk-sum panel-pad">
     <div class="trk-top">
-      <h2 class="trk-title" id="trkTitle" data-i18n="track.title">Where is my request?</h2>
+      <div class="trk-head"><h2 class="trk-title" id="trkTitle" data-i18n="track.title">Where is my request?</h2>
+        <span class="trk-tgl"><span class="trk-tgl-o" data-i18n="track.show">Show details</span><span class="trk-tgl-c" data-i18n="track.hide">Hide details</span>
+          <svg class="ico trk-chev" aria-hidden="true"><use href="#i-chevron"></use></svg></span></div>
       <p class="trk-now" role="status">
       {% if trk.state == 'complete' %}
         <span data-i18n="track.complete">Fully approved</span>{% if trk.approved_on %} · {{ trk_date(trk.approved_on) }}{% endif %}
@@ -24,6 +30,15 @@
         {% if trk.eta %}<span class="trk-eta">· <span data-i18n="track.eta">Expected approval</span> ≈ <b>{{ trk_date(trk.eta) }}</b></span>{% endif %}
       {% endif %}
       </p>
+      {% if trk.delivery and (trk.delivery.date or trk.delivery.late) %}
+      <p class="trk-now trk-dlv-1"><span data-i18n="otw.trk_title">Delivery</span>:
+        <span data-i18n="otw.expected">Expected arrival</span> <b><time datetime="{{ trk.delivery.date }}" data-trk-date>{{ trk.delivery.date }}</time></b>
+        {% with c = trk.delivery %}{% include "approvals/_otw_chip.html" %}{% endwith %}</p>
+      {% endif %}
+    </div>
+  </summary>
+  <div class="panel-pad trk-in">
+    <div class="trk-top">
       {% if trk.eta %}
       <p class="trk-note" data-i18n="track.estimate">Estimate, from how long each step took on requests approved in the last 90 days.</p>
       {% elif trk.state in ('draft', 'held', 'rejected', 'cancelled') %}
@@ -99,6 +114,16 @@
     </div>
     {% endif %}
   </div>
+  </details>
 </section>
+<script>
+(function () {
+  var d = document.querySelector('[data-trk-fold]'); if (!d) return;
+  try { if (localStorage.getItem('tc.trk.open') === '1') d.open = true; } catch (e) {}
+  d.addEventListener('toggle', function () {
+    try { localStorage.setItem('tc.trk.open', d.open ? '1' : '0'); } catch (e) {}
+  });
+})();
+</script>
 {% include "approvals/_track_js.html" %}
 {% endif %}

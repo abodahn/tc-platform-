@@ -2396,6 +2396,10 @@ def update_pr(pr_id, header, items, user, ip=None, can_price=True):
             else:
                 claimed.add(lid)
                 old = existing[lid]
+                from app.approvals.arabic_pdf import has_arabic
+                if (float(old["issued_qty"] or 0) > 0 and has_arabic(old["item"] or "")
+                        and str(it.get("item_id") or "").strip() == str(old["item_id"] or "")):
+                    it["item"] = old["item"]   # issued: its name is frozen, Arabic or not
                 # An issued line must stay the same item, or its issue reads as another item's.
                 if float(old["issued_qty"] or 0) > 0 and (
                         (it.get("item") or "") != (old["item"] or "")
@@ -3778,7 +3782,7 @@ def sendback_view(pr, items, steps, show_money):
     if not sc:
         return None
     snap = sc.get("lines") or {}
-    out = {"lines": {}, "nums": [], "locked": set()}
+    out = {"lines": {}, "nums": [], "locked": set(), "seq": sc.get("seq")}
     for n, it in enumerate(items or [], 1):
         old = snap.get(str(it["id"]))
         if old is None:
@@ -3867,6 +3871,8 @@ def send_back(pr_id, to_seq, reason, user, ip=None, lines=None):
         # the first sender's lock and "was" figures stay; only its own lines may go on.
         prev = _sb_scope_db(conn, pr)
         nested = bool(prev) and here != prev["seq"]
+        if nested and prev.get("lines") and not lines:
+            lines = list(prev["lines"])   # nothing ticked: back for the same lines it came for
         if nested and prev.get("lines") and (
                 not lines or not {str(x).strip() for x in lines} <= set(prev["lines"])):
             return False, "line_locked"
@@ -4726,6 +4732,21 @@ def po_exposure(conn, pr, po):
     return {"ordered": ordered, "invoiced": invoiced, "paid": paid,
             "received_grand": received_grand, "debit_open": debit_open,
             "payable": round(max(0.0, min(received_grand, ordered - debit_open)), 2)}
+
+
+def missing_master_vendors(pr_id):
+    """The supplier names on a request (per line, else the header) with no vendor-master
+    row: exactly what issue_po refuses as vendor_not_in_master, named for the message."""
+    conn = get_db()
+    try:
+        pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
+        if not pr:
+            return []
+        items = conn.execute("SELECT * FROM pr_items WHERE pr_id=?", (pr_id,)).fetchall()
+        known = {C.vendor_key(r["name"]) for r in conn.execute("SELECT name FROM proc_vendors").fetchall()}
+        return [v for v in po_groups(items, pr) if C.vendor_key(v) and C.vendor_key(v) not in known]
+    finally:
+        conn.close()
 
 
 def issue_po(pr_id, user, ip=None, force=False):
@@ -10988,6 +11009,18 @@ def warehouse_revise(pr_id, qtys, stocks, user, ip=None, fields=None):
                     ok_ss = False
                 if not ok_ss:
                     return False, "bad_safety_stock"
+        # English only: the store may not write Arabic into a line's item or
+        # description. Text already stored is posted back unchanged and passes.
+        from app.approvals.arabic_pdf import has_arabic
+        _n = lambda s: " ".join(str(s or "").split())   # a text box drops line breaks
+        stored = {str(r["id"]): r for r in conn.execute(
+            "SELECT id, item, description FROM pr_items WHERE pr_id=?", (pr_id,)).fetchall()}
+        for lid, posted in (fields or {}).items():
+            for col in ("item", "description"):
+                v = _n(posted.get(col))
+                was = _n((stored.get(str(lid)) or {col: ""})[col])
+                if has_arabic(v) and v != was:
+                    return False, "arabic_text"
 
         changed = []
         sb = _sb_scope_db(conn, pr)

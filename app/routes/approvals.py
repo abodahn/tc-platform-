@@ -707,6 +707,8 @@ def _unpack(unit, qty):
 
 
 def _parse_items(f, can_price=False, can_buy=False):
+    from app.approvals.arabic_pdf import has_arabic
+    from app.approvals import english_only
     items = []
     names = f.getlist("item[]"); descs = f.getlist("description[]")
     units = f.getlist("unit[]"); qtys = f.getlist("qty[]")
@@ -734,7 +736,10 @@ def _parse_items(f, can_price=False, can_buy=False):
             # is what the PDFs print, what the off-catalogue queue groups by, and
             # what Purchasing read when they assign the Optima code. Leaving it
             # blank would put an unnamed line on a purchase order.
-            "item": name or desc,
+            # An Arabic hidden name (a refilled old line) gives way to the English
+            # description, keeping its "CODE — " head: requests are English only.
+            "item": (name if not has_arabic(name) else
+                     " — ".join(x for x in (english_only.code_head(name), desc) if x)) or desc,
             "description": desc,
             # A REQUESTER states WHAT they need and HOW MANY, and nothing else
             # about the line. Unit of measure, stock on hand and the supplier are
@@ -914,7 +919,8 @@ def item_request_create():
     data["category_name"] = names.get(cat, "")
     req_id, err = ir.create_item_request(data, _u(), ip=_ip())
     if err:
-        flash("Type the name of the item you need.", "error")
+        flash("Write the item name and reason in English only. Arabic text is not accepted."
+              if err == "arabic_text" else "Type the name of the item you need.", "error")
         return redirect(url_for("approvals.item_request_new",
                                 name=request.form.get("name", "")))
     return redirect(url_for("approvals.item_request_new", sent=1))
@@ -1089,6 +1095,8 @@ def warehouse_revise(pr_id):
                              "item or Non-stock item. Nothing was saved.",
            "bad_safety_stock": "Proposed safety stock must be a number of 0 or "
                                "more. Nothing was saved.",
+           "arabic_text": "Write the item and description in English only. "
+                          "Arabic text is not accepted. Nothing was saved.",
            "line_locked": _LINE_LOCKED,
            "not_pending": "This request is not circulating.",
            "not_found": "That request no longer exists."}.get(msg, msg),
@@ -1432,6 +1440,8 @@ def edit(pr_id):
     if pr["requester"] != (_u() or {}).get("username") and not user_can("proc_admin"):
         abort(403)
     prefill = {"title": pr.get("title"), "request_for": pr.get("request_for"),
+               # without the kind the Request-for box opens hidden and its value can't be seen
+               "request_for_kind": pr.get("request_for_kind") or ("other" if pr.get("request_for") else ""),
                "department": pr.get("department"), "notes": pr.get("notes"),
                "vendor": pr.get("vendor"), "payment_condition": pr.get("payment_condition"),
                "delivery_condition": pr.get("delivery_condition"), "currency": pr.get("currency"),
@@ -2892,7 +2902,10 @@ def issue_po(pr_id):
     ok, res = svc.issue_po(pr_id, _u(), ip=_ip(), force=_override)
     ui = svc.labels((_u() or {}).get("lang_pref") or "en")["ui"]
     if not ok and res in ("vendor_required", "vendor_not_in_master"):
+        # PR-134 (2026-12-17): name the supplier(s) the master lacks, or nobody knows which to fix
+        _missing = svc.missing_master_vendors(pr_id) if res == "vendor_not_in_master" else []
         flash((ui.get(str(res) + "_flash") or f"Could not issue PO ({res}).")
+              + (" [" + ", ".join(_missing) + "]" if _missing else "")
               + " " + url_for("approvals.vendors"), "error")
         return redirect(url_for("approvals.detail", pr_id=pr_id))
     flash(f"Purchase Order {res} issued." if ok else ui.get(str(res) + "_flash") or

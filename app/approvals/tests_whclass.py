@@ -151,6 +151,23 @@ def main():
     why = svc.warehouse_revise(pr_id, {}, {}, dict(q("SELECT * FROM users WHERE id=?", wh["id"])),
                                fields={line: {"item_class": "x"}})[1]
     ok("service says why", why == "bad_item_class", why)
+    # English only (PR-2026-000134): the store may not type Arabic into item/description.
+    wh_u = dict(q("SELECT * FROM users WHERE id=?", wh["id"]))
+    before = dict(q("SELECT item, description, item_class FROM pr_items WHERE id=?", line))
+    for col in ("item", "description"):
+        why = svc.warehouse_revise(pr_id, {}, {}, wh_u,
+                                   fields={line: {col: "زيت ماكينة", "item_class": "stock"}})[1]
+        ok("Arabic %s is refused" % col, why == "arabic_text", why)
+    ok("...and nothing was written", dict(q("SELECT item, description, item_class FROM pr_items "
+                                            "WHERE id=?", line)) == before)
+    c = svc.get_db(); c.execute("UPDATE pr_items SET item=? WHERE id=?", ("زيت قديم", line))
+    c.commit(); c.close()
+    why = svc.warehouse_revise(pr_id, {}, {}, wh_u,
+                               fields={line: {"item": "زيت قديم", "item_class": "new_stock"}})[1]
+    ok("Arabic already stored, posted back unchanged, still saves", why != "arabic_text", why)
+    c = svc.get_db(); c.execute("UPDATE pr_items SET item=?, item_class='new_stock' WHERE id=?",
+                         (before["item"], line))
+    c.commit(); c.close()
     wc.post("/procurement/pr/%d/warehouse" % pr_id, data={"whitem_class_%d" % line: "",
                                                          "whsafety_stock_%d" % line: ""})
     row = q("SELECT item_class, safety_stock FROM pr_items WHERE id=?", line)

@@ -237,6 +237,10 @@
       <label class="flex gap" style="cursor:pointer;align-items:center;min-height:44px;flex-wrap:nowrap">
         <input type="checkbox" name="only_mine" value="1" id="edOnlyMine" style="width:20px;height:20px;flex:none">
         <span data-i18n="admin.email_only_mine">Email only what needs this person (waiting for their signature or overdue)</span></label>
+      <label class="flex gap" style="cursor:pointer;align-items:center;min-height:44px;flex-wrap:nowrap">
+        <input type="hidden" name="email_off_shown" value="1">
+        <input type="checkbox" name="email_off" value="1" id="edEmailOff" style="width:20px;height:20px;flex:none">
+        <span data-i18n="admin.email_off">No emails at all (the bell and phone notifications still come)</span></label>
       <details class="mt-2" open>
         <summary style="cursor:pointer;font-weight:600;color:var(--tc-red)" data-i18n="admin.extra_perms">Extra permissions (on top of the role)</summary>
         <p class="muted" style="font-size:12px;margin:6px 0" data-i18n="admin.extra_perms_hint">Grant this specific user permissions beyond what their role gives.</p>
@@ -466,6 +470,7 @@
       document.getElementById('edPass').value = '';
       let prefs = {}; try { prefs = JSON.parse(b.getAttribute('data-prefs') || '{}') || {}; } catch(e){}
       document.getElementById('edOnlyMine').checked = !!prefs.only_mine;
+      document.getElementById('edEmailOff').checked = prefs.email === false;
       // pre-check the user's extra permissions
       let extra = []; try { extra = JSON.parse(b.getAttribute('data-extra') || '[]'); } catch(e){}
       form.querySelectorAll('input.js-perm').forEach(p => { p.checked = extra.indexOf(p.value) >= 0; });

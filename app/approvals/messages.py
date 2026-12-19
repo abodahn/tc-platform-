@@ -32,6 +32,8 @@ next is not worth translating carefully.
 # that choice honest.
 MESSAGES = {
     "Write the request in English only. Arabic text is not accepted in: ": {"ar": "اكتب الطلب بالإنجليزي بس. الكتابة بالعربي مش مقبولة في: ", "tr": "Talebi yalnızca İngilizce yazın. Arapça metin kabul edilmiyor: "},
+    "Write the item and description in English only. Arabic text is not accepted. Nothing was saved.": {"ar": "اكتب الصنف والوصف بالإنجليزي بس. الكتابة بالعربي مش مقبولة. ماتحفظش حاجة.", "tr": "Kalemi ve açıklamayı yalnızca İngilizce yazın. Arapça metin kabul edilmiyor. Hiçbir şey kaydedilmedi."},
+    "Write the item name and reason in English only. Arabic text is not accepted.": {"ar": "اكتب اسم الصنف والسبب بالإنجليزي بس. الكتابة بالعربي مش مقبولة.", "tr": "Kalem adını ve gerekçeyi yalnızca İngilizce yazın. Arapça metin kabul edilmiyor."},
     "The request is saved, but a photo was not attached: it must be a JPEG, PNG or WebP photo of 3 MB or less. Line:": {"ar": "الطلب اتحفظ، بس فيه صورة متضافتش: لازم تكون صورة JPEG أو PNG أو WebP وحجمها 3 ميجا أو أقل. البند:", "tr": "Talep kaydedildi, ancak bir fotoğraf eklenmedi: 3 MB veya daha küçük bir JPEG, PNG ya da WebP fotoğraf olmalıdır. Kalem:"},
     "That purchase order is cancelled, so it cannot be revised.": {"ar": "أمر الشراء ده ملغي، فمش ممكن يتعدّل.", "tr": "Bu satın alma siparişi iptal edildi, revize edilemez."},
     # --- Imports + framework agreements (app/routes/approvals_imports.py) ---
