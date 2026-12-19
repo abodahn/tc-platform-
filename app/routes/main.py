@@ -1328,7 +1328,9 @@ def search():
                 hits.append((t["rk"], {"type": "ticket", "name": f"{t['ticket_no']} · {t['machine_code']}",
                                        "sub": "Ticket", "url": url_for("maintenance.ticket_detail", tid=t["id"])}))
             # spare requests (SPR-), engineering justifications (EJR-), PM work orders: by number,
-            # ranked like a ticket number (tables / columns are literals, only q is a parameter)
+            # ranked like a ticket number (tables / columns are literals, only q is a parameter).
+            # Inside the number only for a pure number ('000033'): 'pr-20' is in every 'spr-2026-..'
+            nhit = has if not any(c.isalpha() for c in q) else pre
             for col, sql, kind, sub_, link in (
                     ("r.request_no", "SELECT r.id, r.request_no num, r.ticket_id ref FROM mnt_requests r "
                      "JOIN mnt_tickets t ON t.id=r.ticket_id AND t.is_active=1 WHERE ", "spare_request",
@@ -1339,16 +1341,17 @@ def search():
                     ("pm_no", "SELECT id, pm_no num, id ref FROM mnt_pm_work_orders WHERE ", "pm_work_order",
                      "PM work order", lambda r: url_for("maintenance.pm"))):
                 for r in conn.execute(sql + "LOWER(COALESCE(" + col + ",'')) LIKE ? ESCAPE '!' "
-                                      "ORDER BY 1 DESC LIMIT 20", (has,)).fetchall():
+                                      "ORDER BY 1 DESC LIMIT 20", (nhit,)).fetchall():
                     num = (r["num"] or "").lower()
                     hits.append((0 if num == q else 1 if num.startswith(q) else 2,
                                  {"type": kind, "name": r["num"], "sub": sub_, "url": link(r)}))
             hits.sort(key=lambda h: h[0])    # stable: newest first inside a rank
             if hits and hits[0][0] == 0:     # an exact number: that document alone, not every lookalike
                 hits = [h for h in hits if h[0] == 0]
-            # a short letter-only query ('m', 'wo') is a prefix of every number: don't let
-            # it push machines/spares out; real number searches (digit or 4+ chars) go first
-            top = 3 if len(q) >= 4 or any(c.isdigit() for c in q) else 1
+            # only exact / prefix numbers go ahead of machines and spares (rank 2 'holds the
+            # digits' and 3 'mentions it' follow, own number first). A short letter-only query
+            # ('m', 'wo') is a prefix of every number: then exact only
+            top = 2 if len(q) >= 4 or any(c.isdigit() for c in q) else 1
             first = sum(1 for r in results if r["type"] == "module")
             results[first:first] = [h for rk, h in hits if rk < top]
             results.extend(h for rk, h in hits if rk >= top)

@@ -100,7 +100,7 @@
   <div class="tbl-wrap"><table class="tbl"><thead><tr><th data-i18n="mt2e.set_rule_name">Name</th><th data-i18n="mt2e.set_req_type">Request type</th>
     <th data-i18n="mt2e.set_part_crit">Part criticality</th><th data-i18n="mt2e.set_cost_thr">Cost threshold</th>
     <th data-i18n="mt2e.set_levels">Levels</th><th data-i18n="mt2e.set_escalation">Escalation (h)</th><th data-i18n="m.status">Status</th></tr></thead>
-    <tbody>{% for r in matrix %}{% set L = wf.label('matrix', r.name, r.name) %}<tr><td><b data-loc-en="{{ L.en }}" data-loc-ar="{{ L.ar }}" data-loc-tr="{{ L.tr }}">{{ L[lang] }}</b></td><td>{{ r.request_type|mhuman }}</td>
+    <tbody>{% for r in matrix %}{% set L = wf.label('matrix', r.name or '', r.name or '') %}<tr><td><b data-loc-en="{{ L.en }}" data-loc-ar="{{ L.ar }}" data-loc-tr="{{ L.tr }}">{{ L[lang] }}</b></td><td>{{ r.request_type|mhuman }}</td>
       <td>{{ r.part_criticality|mhuman if r.part_criticality else '—' }}</td><td>{{ r.cost_threshold }}</td>
       <td>{% for lv in (r.levels or '').split(',') if lv %}<span class="tag">{{ lv|mhuman }}</span> {% endfor %}</td>
       <td>{{ r.escalation_hours }}</td><td><span class="badge {{ 'b-live' if r.active else 'b-unknown' }}" data-i18n="{{ 'mt2e.active' if r.active else 'mt2e.inactive' }}">{{ 'Active' if r.active else 'Inactive' }}</span></td></tr>

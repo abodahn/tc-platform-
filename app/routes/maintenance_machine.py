@@ -638,6 +638,12 @@ def _signed_name(typed):
     return typed or (u and (u.get("full_name") or u.get("username"))) or ""
 
 
+def _fixer_here(conn, m):
+    """Signed in as the technician who repaired this machine's ticket now in testing."""
+    t = ms.open_ticket(conn, m["id"]) if _u() else None
+    return bool(t and t["status"] == "testing" and not _may_test(t) and _is_fixer(t, _u()))
+
+
 @bp.route("/q/<token>")
 def public_report(token):
     conn = get_db()
@@ -652,9 +658,11 @@ def public_report(token):
         stage, fixed_at = ms.public_stage(conn, m["id"]) if on else (None, None)
         # tried OK: say so, and still let a NEW fault be reported
         tiles = _tiles(ms.fault_codes(conn, "symptom", lang)) if on and stage in (None, "tested") else []
+        # the signed-in fixer sees the refusal up front, not the hand-back buttons
+        fixer = on and stage == "done" and _fixer_here(conn, m)
     finally:
         conn.close()
-    done = request.args.get("done")
+    done = "fixer" if fixer else request.args.get("done")
     return render_template(
         "maintenance/public_report.html", m=m, token=token, on=on, stage=stage, fixed_at=fixed_at,
         decom=svc.machine_out_of_service(m),
@@ -696,10 +704,10 @@ def public_handback(token):
         if not m:
             abort(404)
         on = _public_on(conn)
-        t = ms.open_ticket(conn, m["id"]) if on and _u() else None
+        fixer = on and _fixer_here(conn, m)
     finally:
         conn.close()
-    if t and t["status"] == "testing" and not _may_test(t) and _is_fixer(t, _u()):
+    if fixer:
         res = "fixer"   # signed in as the one who repaired it: the ticket page's one-test rule
     else:
         res = ms.public_handback(m["id"], f.get("ok") == "1", f.get("reason"), _client_ip(), lang,

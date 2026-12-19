@@ -506,6 +506,29 @@ def _normalise_pm_dates(conn):
     conn.commit()
 
 
+def _bank_legacy_reopens(conn):
+    """Once per database (mnt_settings 'reopen_banked'): a ticket reopened from 'resolved'
+    by the old code before its first close banked nothing, and close_ticket now counts only
+    the reopen -> test window. Bank created -> the last passed test before that reopen (the
+    'test_record' audit), else -> the reopen itself, as reopen_ticket does today.
+    shortcut: several old reopens bank created -> last test as one window, exact per-reopen
+    windows would need the full test history."""
+    if conn.execute("SELECT 1 FROM mnt_settings WHERE key='reopen_banked'").fetchone():
+        return
+    from app.maintenance.services import _minutes_between
+    for t in conn.execute("SELECT id, created_at, reopened_at FROM mnt_tickets WHERE reopened_at IS NOT NULL "
+                          "AND closed_at IS NULL AND COALESCE(total_downtime_min,0)=0 "
+                          "AND status NOT IN ('cancelled','rejected')").fetchall():
+        tests = [a["created_at"] for a in conn.execute(
+            "SELECT created_at FROM mnt_audit WHERE entity_type='ticket' AND entity_id=? "
+            "AND action='test_record'", (t["id"],)).fetchall() if (a["created_at"] or "") <= t["reopened_at"]]
+        banked = _minutes_between(t["created_at"], max(tests) if tests else t["reopened_at"]) or 0
+        if banked:
+            conn.execute("UPDATE mnt_tickets SET total_downtime_min=? WHERE id=?", (banked, t["id"]))
+    conn.execute("INSERT OR IGNORE INTO mnt_settings (key,value) VALUES ('reopen_banked','1')")
+    conn.commit()
+
+
 def create_and_seed(conn):
     """Create maintenance tables, run column migrations, and seed sample data."""
     conn.executescript(SCHEMA)
@@ -557,6 +580,10 @@ def create_and_seed(conn):
         conn.rollback()
     try:
         _normalise_pm_dates(conn)
+    except Exception:
+        conn.rollback()
+    try:
+        _bank_legacy_reopens(conn)
     except Exception:
         conn.rollback()
     if conn.execute("SELECT 1 FROM mnt_settings WHERE key='demo_removed'").fetchone():

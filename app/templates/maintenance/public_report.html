@@ -126,7 +126,7 @@
       </ol>
       <div class="pr-msg"><span class="e" aria-hidden="true">{{ ['📣','🔧','🔩','🧪'][at] }}</span><span>{{ tx('mf.wait_' ~ stage) }}</span></div>
       {% if stage == 'done' %}
-        {% if done not in ('tested', 'back') %}
+        {% if done not in ('tested', 'back', 'fixer') %}
         <div class="pr-prompt">{{ tx('mf.try_it') }}</div>
         <form method="post" action="{{ url_for('maintenance.public_handback', token=token) }}">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="lang" value="{{ lang }}"><input type="hidden" name="ok" value="1">

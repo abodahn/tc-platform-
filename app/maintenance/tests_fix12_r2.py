@@ -16,6 +16,11 @@ Run:  python -m app.maintenance.tests_fix12_r2
  10. Spare page: the unit sits outside the translated 'Physical stock' span.
  11. Settings matrix shows the translated built-in rule names; spares units translated.
  12. Global search finds SPR / EJR / PM numbers; own-number tickets rank above description mentions.
+Review round 3:
+ R1. Boot banks tickets reopened from 'resolved' by the old code before their first close (once).
+ R2. Public QR page: a signed-in fixer sees the refusal, not the hand-back buttons.
+ R3. Search: 'number holds the digits' hits stay behind machines; 'pr-20' is not an SPR hit.
+ R4. Settings matrix: a rule with no name shows blank, not 'None'.
 """
 import io
 import json
@@ -386,6 +391,67 @@ with app.app_context():
     own, men = f"/maintenance/tickets/{TN}", f"/maintenance/tickets/{TM}"
     pos = [next((i for i, u in enumerate(urls) if u.endswith(s)), None) for s in (own, men)]
     ck("own-number ticket ranks above a description mention", None not in pos and pos[0] < pos[1], urls[:6])
+
+    # ------------------------------------------------------------------
+    print("\n(R1) legacy reopen-before-first-close banked at boot")
+    MR = machine("R2-R1")
+    TL = ticket(MR, status="testing", created_at=ago(5 * 1440), reopened_at=ago(60), total_downtime_min=0,
+                repair_done_at=ago(5))
+    for at in (ago(5 * 1440 - 120), ago(10)):    # the pass before the reopen, and one after it
+        x("INSERT INTO mnt_audit (username,action,entity_type,entity_id,new_value,created_at) "
+          "VALUES ('x','test_record','ticket',?,'resolved',?)", (TL, at))
+    TL2 = ticket(MR, status="reopened", created_at=ago(300), reopened_at=ago(100), total_downtime_min=0)
+    TL3 = ticket(MR, status="reopened", created_at=ago(300), reopened_at=ago(100), total_downtime_min=40)
+    ck("boot set the once-flag", one("SELECT value FROM mnt_settings WHERE key='reopen_banked'") is not None)
+    c_ = get_db()
+    try:
+        schema._bank_legacy_reopens(c_)
+        ck("flag set: nothing banked", one("SELECT total_downtime_min d FROM mnt_tickets WHERE id=?", (TL,))["d"] == 0)
+        c_.execute("DELETE FROM mnt_settings WHERE key='reopen_banked'")
+        c_.commit()
+        schema._bank_legacy_reopens(c_)
+        schema._bank_legacy_reopens(c_)
+    finally:
+        c_.close()
+    dts = [one("SELECT total_downtime_min d FROM mnt_tickets WHERE id=?", (t_,))["d"] for t_ in (TL, TL2, TL3)]
+    ck("created -> last test before the reopen (120), no test -> reopen (200), already banked untouched",
+       dts == [120, 200, 40], dts)
+    x("UPDATE mnt_tickets SET status='resolved', testing_done_at=? WHERE id=?", (ago(0), TL))
+    svc.close_ticket(TL, MGR)
+    d1 = one("SELECT total_downtime_min d FROM mnt_tickets WHERE id=?", (TL,))["d"]
+    d2 = one("SELECT total_downtime_min d FROM mnt_machines WHERE id=?", (MR,))["d"]
+    ck("close: 120 + reopen window 60 = 180, machine meter equals the ticket", d1 == 180 and d2 == 180, (d1, d2))
+
+    print("\n(R2) public QR page: the signed-in fixer sees the refusal up front")
+    OUT = mkuser("r2_out", "itsm_user")                  # no maint_view: not redirected to the screen
+    tok3 = "R2TOKEN0003"
+    MQ = machine("R2-QR3", token=tok3)
+    TQ = ticket(MQ, status="testing", assigned_to=OUT["full_name"], repair_done_at=ago(5))
+    page = client(OUT).get(f"/maintenance/q/{tok3}?lang=en").get_data(as_text=True)
+    ck("fixer: refusal shown, no hand-back form",
+       "You did this repair" in page and "/handback" not in page, page[-600:])
+    page = anon("10.9.0.3").get(f"/maintenance/q/{tok3}?lang=en").get_data(as_text=True)
+    ck("anonymous worker still gets the hand-back form", "/handback" in page and "You did this repair" not in page)
+
+    print("\n(R3) search ranking")
+    digits4 = digits[-4:]
+    machine("SW-" + digits4, name="Ranker")
+    res = search(cm, digits4)
+    types = [r_["type"] for r_ in res]
+    mpos = next((i for i, r_ in enumerate(res) if r_["type"] == "machine" and ("SW-" + digits4) in r_["name"]), None)
+    tpos = next((i for i, r_ in enumerate(res) if r_["url"].endswith(own)), None)
+    ck("a machine whose code holds the digits comes before a ticket whose number only holds them",
+       None not in (mpos, tpos) and mpos < tpos, types[:10])
+    ck("'pr-20' is not a spare-request hit (every SPR-2026-.. holds it)",
+       not any(r_["type"] == "spare_request" for r_ in search(cm, "pr-20")))
+    ck("an SPR is still found by its digits alone",
+       any(r_["type"] == "spare_request" and r_["name"] == RQ for r_ in search(cm, RQ.split("-")[-1])))
+
+    print("\n(R4) settings matrix, rule with no name")
+    x("INSERT INTO mnt_approval_matrix (name,request_type,levels,active,created_at) VALUES (NULL,?,?,1,?)",
+      ("spare_issue", "maintenance_manager", ago(0)))
+    page = ca.get("/maintenance/settings").get_data(as_text=True)
+    ck("no 'None' in the name column", 'data-loc-en="None"' not in page and "<b data-loc-en=\"\" " in page)
 
 # ----------------------------------------------------------------------
 print("\n(i18n) new keys")
