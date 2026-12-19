@@ -66,7 +66,8 @@ SOURCES = {
         "perm": "maint_view",
         "sql": "SELECT id AS value, code || ' · ' || COALESCE(name,'') AS label, "
                "COALESCE(category,'') AS hint, COALESCE(uom,'') AS uom, "
-               "stock_qty AS stock FROM mnt_spare_parts",
+               # available, not physical: what approved requests hold is already promised
+               "COALESCE(stock_qty,0)-COALESCE(reserved_qty,0) AS stock FROM mnt_spare_parts",
         "where": "is_active=1",
         "search": ("code", "name", "category", "brand"),
         "order": "code",

@@ -174,6 +174,51 @@ MESSAGES = {
         "ar": "لهذه الماكينة تذكرة مفتوحة بالفعل (%s). إن كان هذا عطلاً آخر، فعلّم «إنشاء على أي حال».",
         "tr": "Bu makinenin zaten açık bir talebi var (%s). Bu ayrı bir arızaysa «yine de oluştur» kutusunu işaretleyin.",
     },
+    # refusal codes from the spare / approval services (routes/maintenance.py _REFUSALS)
+    "This approval was already decided (maybe a double tap). Nothing was changed.": {
+        "ar": "الموافقة دي اتاخد فيها قرار خلاص (يمكن الزرار اتداس مرتين). ماحصلش أي تغيير.",
+        "tr": "Bu onay zaten verilmiş (belki iki kez dokunuldu). Hiçbir şey değişmedi.",
+    },
+    "This record no longer exists. Refresh the page.": {
+        "ar": "السجل ده مبقاش موجود. اعمل تحديث للصفحة.",
+        "tr": "Bu kayıt artık yok. Sayfayı yenileyin.",
+    },
+    "This spare part no longer exists.": {
+        "ar": "قطعة الغيار دي مبقتش موجودة.",
+        "tr": "Bu yedek parça artık yok.",
+    },
+    "A quantity on this request is not valid.": {
+        "ar": "فيه كمية في الطلب ده مش صحيحة.",
+        "tr": "Bu talepteki bir miktar geçerli değil.",
+    },
+    "That ticket does not exist.": {
+        "ar": "التذكرة دي مش موجودة.",
+        "tr": "Bu iş emri yok.",
+    },
+    "Something went wrong and nothing was saved. Please try again.": {
+        "ar": "حصلت مشكلة وماتحفظش حاجة. جرّب تاني لو سمحت.",
+        "tr": "Bir sorun oldu ve hiçbir şey kaydedilmedi. Lütfen tekrar deneyin.",
+    },
+    "Enter a valid number (0 or more).": {
+        "ar": "اكتب رقم صحيح (صفر أو أكتر).",
+        "tr": "Geçerli bir sayı girin (0 veya daha fazla).",
+    },
+    "Stock cannot go below the %s reserved for approved requests. Issue or cancel those requests first.": {
+        "ar": "الرصيد مينفعش يقل عن %s محجوزين لطلبات متوافق عليها. اصرف الطلبات دي أو الغيها الأول.",
+        "tr": "Stok, onaylı talepler için ayrılan %s miktarın altına inemez. Önce bu talepleri çıkışa verin veya iptal edin.",
+    },
+    "Enter a valid number.": {
+        "ar": "اكتب رقم صحيح.",
+        "tr": "Geçerli bir sayı girin.",
+    },
+    "That value is outside the allowed range. Nothing was changed.": {
+        "ar": "القيمة دي برّه الحدود المسموحة. مفيش حاجة اتغيرت.",
+        "tr": "Bu değer izin verilen aralığın dışında. Hiçbir şey değiştirilmedi.",
+    },
+    "This setting does not exist. Refresh the page.": {
+        "ar": "الإعداد ده مش موجود. اعمل تحديث للصفحة.",
+        "tr": "Bu ayar mevcut değil. Sayfayı yenileyin.",
+    },
 }
 
 

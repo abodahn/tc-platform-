@@ -1614,15 +1614,36 @@ def add_comment(ticket_id, user, body, notify=False):
 
 
 # --- stock operations ------------------------------------------------------
+def _number(value):
+    """A finite, non-negative float from a form value, or None. float() alone takes
+    'nan'/'inf' and raises (HTTP 500) on 'abc'."""
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return None
+    return n if math.isfinite(n) and n >= 0 else None
+
+
 def adjust_stock(spare_id, new_qty, reason, user, ip=None):
     if not (reason or "").strip():
         return False, "reason_required"
+    if (new_qty := _number(new_qty)) is None:
+        return False, "bad_number"
     conn = get_db()
     try:
-        sp = conn.execute("SELECT stock_qty FROM mnt_spare_parts WHERE id=?", (spare_id,)).fetchone()
+        # lock the row before reading: a reservation committing between this read and the
+        # absolute write below would leave available negative (same pattern as _unpost)
+        conn.execute("UPDATE mnt_spare_parts SET stock_qty=stock_qty WHERE id=?", (spare_id,))
+        sp = conn.execute("SELECT stock_qty, reserved_qty FROM mnt_spare_parts WHERE id=?",
+                          (spare_id,)).fetchone()
         if not sp:
+            conn.rollback()
             return False, "not_found"
-        delta = float(new_qty) - (sp["stock_qty"] or 0)
+        # below what approved requests hold, available goes negative and they can't be issued
+        if new_qty < (sp["reserved_qty"] or 0):
+            conn.rollback()
+            return False, "below_reserved:%g" % (sp["reserved_qty"] or 0)
+        delta = new_qty - (sp["stock_qty"] or 0)
         ok, msg = _move_stock(conn, spare_id, "adjustment", delta, user, notes=reason)
         if not ok:
             conn.rollback()
@@ -1895,21 +1916,18 @@ def _notify_spare_arrived(spare_id, qty, skip_ticket=None):
 def receive_stock(spare_id, qty, price, user, ip=None, skip_ticket=None):
     conn = get_db()
     try:
-        try:
-            qty = float(qty)
-        except (TypeError, ValueError):
-            return False, "bad_qty"
-        if qty <= 0:
+        qty = _number(qty)
+        if not qty:
             # A receipt adds stock, full stop. abs() used to silently turn a
-            # mistyped negative into a positive receive.
+            # mistyped negative into a positive receive; 'nan' used to pass.
             return False, "bad_qty"
-        # Coerce price safely: the manual receive form sends a raw string. A blank
-        # means "no price update"; a literal "0" must NOT drag avg_cost to zero, and a
-        # non-numeric entry must not 500. (The bridge already passes a real float.)
-        try:
-            price = float(price) if str(price).strip() not in ("", "None") else 0.0
-        except (TypeError, ValueError):
+        # The manual receive form sends a raw string. A blank means "no price
+        # update" and so does a literal "0" (it must NOT drag avg_cost to zero);
+        # a negative, nan or non-numeric price is refused, not silently dropped.
+        if str(price).strip() in ("", "None"):
             price = 0.0
+        elif (price := _number(price)) is None:
+            return False, "bad_number"
         sp = conn.execute("SELECT stock_qty, avg_cost FROM mnt_spare_parts WHERE id=?",
                           (spare_id,)).fetchone()
         if not sp:
