@@ -631,6 +631,13 @@ def _client_ip():
     return ((xff[-hops] if 0 < hops <= len(xff) else request.remote_addr) or "")[:64]
 
 
+def _signed_name(typed):
+    """The name typed on the sticker form, else the signed-in account's name (staff with no
+    maintenance role use the sticker too), else '' (anonymous)."""
+    typed, u = " ".join(str(typed or "").split()), _u()
+    return typed or (u and (u.get("full_name") or u.get("username"))) or ""
+
+
 @bp.route("/q/<token>")
 def public_report(token):
     conn = get_db()
@@ -654,7 +661,8 @@ def public_report(token):
         tiles=tiles, lang=lang,
         tx=_tr(lang), stages=ms.STAGES[:4], done=done if done in _PUB_DONE else None,
         emoji=_emoji(m["type"]),
-        login=url_for("auth.login", next=url_for("maintenance.machine_screen", key=m["code"])))
+        # signed in already (no maintenance role, else redirected above): the staff link leads nowhere
+        login=None if _u() else url_for("auth.login", next=url_for("maintenance.machine_screen", key=m["code"])))
 
 
 @bp.route("/q/<token>/report", methods=["POST"])
@@ -672,7 +680,7 @@ def public_report_post(token):
     res = "off"
     if on:
         _tid, res = ms.public_report(m["id"], f.get("fault_code_id"), f.get("stopped") == "1",
-                                     f.get("reporter"), f.get("note"), _client_ip(), lang)
+                                     _signed_name(f.get("reporter")), f.get("note"), _client_ip(), lang)
     return redirect(url_for("maintenance.public_report", token=token, lang=lang,
                             done=res if res in _PUB_DONE else "err"))
 
@@ -691,6 +699,6 @@ def public_handback(token):
     finally:
         conn.close()
     res = ms.public_handback(m["id"], f.get("ok") == "1", f.get("reason"), _client_ip(), lang,
-                             tester=f.get("tester")) if on else "off"
+                             tester=_signed_name(f.get("tester"))) if on else "off"
     return redirect(url_for("maintenance.public_report", token=token, lang=lang,
                             done=res if res in _PUB_DONE else "err"))

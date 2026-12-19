@@ -103,6 +103,11 @@ PM_FREQUENCY_DAYS = {"daily": 1, "weekly": 7, "monthly": 30, "quarterly": 90, "y
 PM_STATUSES = ["scheduled", "due_soon", "overdue", "in_progress", "completed",
                "missed", "cancelled"]
 
+# The machine sticker's public pages (no sign-in). Every account may use them like an
+# anonymous worker, so the role/scope guards (main, proc_scope) let these through.
+QR_PUBLIC_ENDPOINTS = frozenset({"maintenance.public_report", "maintenance.public_report_post",
+                                 "maintenance.public_handback"})
+
 # --- Permissions (added to platform RBAC) ----------------------------------
 MAINT_PERMISSIONS = [
     "maint_view",          # see the module, dashboard, lists

@@ -106,7 +106,9 @@
 
   {% if not on %}
     <div class="pr-msg warn"><span class="e" aria-hidden="true">🙋</span><span>{{ tx('mf.pub_off') }}</span></div>
+    {% if login %}
     <a class="pr-btn primary" href="{{ login }}">{{ tx('mf.pub_signin') }}</a>
+    {% endif %}
   {% else %}
     {% if done %}
     {% set look = {'new': ('ok', '✅'), 'again': ('ok', '📣'), 'wait': ('warn', '⏳'), 'busy': ('bad', '✋'), 'err': ('bad', '⚠️'), 'off': ('bad', '⚠️'),
@@ -198,7 +200,9 @@
         </div>
       </form>
     {% endif %}
+    {% if login %}
     <a class="pr-staff" href="{{ login }}"><span aria-hidden="true">🔧</span>&nbsp;{{ tx('mf.pub_staff') }}</a>
+    {% endif %}
   {% endif %}
 </main>
 <script>

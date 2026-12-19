@@ -25,6 +25,7 @@ procurement-only.
 """
 from flask import abort, g, redirect, request, session, url_for
 
+from app.maintenance.constants import QR_PUBLIC_ENDPOINTS
 from app.navigation import NAV
 from app.security import system_scope, user_permissions
 
@@ -103,7 +104,7 @@ _OK_ENDPOINTS = frozenset({
     "main.profile", "main.change_password", "main.save_notif_prefs",
     "main.save_signature", "main.quick_signature", "main.clear_signature",
     "lookup.departments", "lookup.request_for", "lookup.wh_stock",
-})
+}) | QR_PUBLIC_ENDPOINTS     # the machine sticker: anyone may report a broken machine
 # /api/lookup/<kind>: only the sources procurement pages use (not orders, machines).
 _OK_LOOKUPS = frozenset({"items", "vendors", "users"})
 # Endpoints keyed by system: the IT Service Desk only.
