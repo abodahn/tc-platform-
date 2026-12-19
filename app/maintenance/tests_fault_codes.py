@@ -229,7 +229,7 @@ with app.app_context():
        and "code=hook_timing_slipped" in body and 'data-i18n="mf.fc_make"' in body)
     body = cm.get("/maintenance/fault-codes?code=hook_timing_slipped&grp=motor&name_en=Hook+timing+slipped").get_data(as_text=True)
     ck("the link pre-fills the add form", 'value="hook_timing_slipped"' in body and 'value="Hook timing slipped"' in body
-       and 'value="motor" selected' in body)
+       and re.search(r'value="motor"[^>]*\bselected\b', body))
 
     print("\n(6) TC Terminal mapping")
     hook = codes()["sew_hook_fc"]
