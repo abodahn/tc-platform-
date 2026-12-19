@@ -482,6 +482,30 @@ def _seed_fault_codes(conn):
     conn.commit()
 
 
+# PM date columns that are compared as 'YYYY-MM-DD' strings (dashboard, ai risk, scheduler)
+_PM_DATE_COLS = (("mnt_pm_plans", "next_due"), ("mnt_pm_plans", "last_done"),
+                 ("mnt_pm_work_orders", "scheduled_date"))
+
+
+def _normalise_pm_dates(conn):
+    """Once per database (mnt_settings 'pm_dates_iso'): PM dates stored before the import
+    wrote ISO ('14/12/2026', '2026-12-15 00:00:00') become 'YYYY-MM-DD' with the same
+    day-first reader the pages use (services.iso_day). Unreadable values stay as they are.
+    Only rows not already shaped YYYY-MM-DD are read, so a clean database costs 3 SELECTs."""
+    if conn.execute("SELECT 1 FROM mnt_settings WHERE key='pm_dates_iso'").fetchone():
+        return
+    from app.maintenance.services import iso_day
+    for tbl, col in _PM_DATE_COLS:      # module constants, never user input
+        rows = conn.execute(f"SELECT id, {col} v FROM {tbl} WHERE {col} IS NOT NULL AND {col}<>'' "
+                            f"AND NOT (LENGTH({col})=10 AND {col} LIKE '____-__-__')").fetchall()
+        for r in rows:
+            day = iso_day(r["v"])
+            if day and day != r["v"]:
+                conn.execute(f"UPDATE {tbl} SET {col}=? WHERE id=?", (day, r["id"]))
+    conn.execute("INSERT OR IGNORE INTO mnt_settings (key,value) VALUES ('pm_dates_iso','1')")
+    conn.commit()
+
+
 def create_and_seed(conn):
     """Create maintenance tables, run column migrations, and seed sample data."""
     conn.executescript(SCHEMA)
@@ -529,6 +553,10 @@ def create_and_seed(conn):
     _wf_ensure(conn)
     try:
         _seed_fault_codes(conn)
+    except Exception:
+        conn.rollback()
+    try:
+        _normalise_pm_dates(conn)
     except Exception:
         conn.rollback()
     if conn.execute("SELECT 1 FROM mnt_settings WHERE key='demo_removed'").fetchone():

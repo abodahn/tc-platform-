@@ -10,7 +10,7 @@
 
 {% set reserved = sp.reserved_qty or 0 %}{% set avail = (sp.stock_qty or 0) - reserved %}
 <div class="grid cols-4">
-  <div class="kpi"><div class="kval">{{ sp.stock_qty or 0 }}</div><div class="klabel" data-i18n="m.stock">Physical stock ({{ sp.uom }})</div></div>
+  <div class="kpi"><div class="kval">{{ sp.stock_qty or 0 }}</div><div class="klabel"><span data-i18n="m.stock">Physical stock</span> ({{ sp.uom|mhuman }})</div></div>
   <div class="kpi {{ 'warn' if avail<=(sp.reorder_level or 0) else 'good' }}"><div class="kval">{{ avail }}</div><div class="klabel"><span data-i18n="m.available">Available</span>{% if reserved %} · {{ reserved }} <span data-i18n="m.reserved">reserved</span>{% endif %}</div></div>
   <div class="kpi"><div class="kval">{{ sp.reorder_level or 0 }}</div><div class="klabel" data-i18n="m.reorder">Reorder level</div></div>
   {% if not price_blind() %}<div class="kpi info"><div class="kval">{{ '%.2f'|format(sp.avg_cost or 0) }}</div><div class="klabel" data-i18n="m.cost">Avg cost</div></div>{% endif %}
@@ -68,7 +68,7 @@
         <div class="mhealth"><svg class="ico" style="color:var(--ok)"><use href="#i-boxes"></use></svg>
           <div style="flex:1;font-size:12.5px"><a href="{{ url_for('maintenance.spare_profile', sid=a.id) }}">{{ a.code }}</a> · {{ a.name }}
             {% if a.shares_machine %}<span class="tag" data-i18n="m.ai_same_machine">same machine</span>{% endif %}</div>
-          <span class="badge b-live">{{ a.stock }} {{ a.uom }}</span></div>
+          <span class="badge b-live">{{ a.stock }} {{ a.uom|mhuman }}</span></div>
         {% else %}<div class="empty muted" data-i18n="m.ai_no_alt">No in-stock substitutes found.</div>{% endfor %}
       </div>
     </div>

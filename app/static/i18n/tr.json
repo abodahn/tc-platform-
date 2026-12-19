@@ -14742,5 +14742,6 @@
   "mf12.rep_inventory": "Stok bakiyesi",
   "mf12.rep_lowstock": "Düşük stok",
   "mf12.rep_approvals": "Onay geçmişi",
-  "mf12.rep_stock": "Stok hareketleri"
+  "mf12.rep_stock": "Stok hareketleri",
+  "mf.pub_done_fixer": "Bu onarımı siz yaptınız, testini siz onaylayamazsınız. Makineyi arızayı bildiren çalışan veya şef denesin."
 }

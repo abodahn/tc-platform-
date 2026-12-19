@@ -255,8 +255,10 @@ with app.app_context():
     finally:
         c_.close()
     page = anon("10.0.0.8").get(f"/maintenance/q/{tok}").get_data(as_text=True)
+    # the key is folded into the i18n files now (2e6ce608): the page shows its Arabic text, not the key
+    _ar = json.loads((ROOT / "app/static/i18n/ar.json").read_text(encoding="utf-8"))
     ck("QR page shows the out-of-service message",
-       "mf.err_machine_decommissioned" in page or "out of service" in page.lower(), page[:300])
+       _ar["mf.err_machine_decommissioned"] in page or "out of service" in page.lower(), page[:300])
     ck("QR page: no report form", f"/maintenance/q/{tok}/report" not in page)
     ck("the machine is still decommissioned", mstatus(M5) == "decommissioned")
     # an open ticket waiting for the worker's try: the sticker still shows the hand-back
@@ -271,7 +273,8 @@ with app.app_context():
     page = anon("10.0.0.7").get(f"/maintenance/q/{tok5b}").get_data(as_text=True)
     ck("QR page, decommissioned + ticket at 'done': hand-back form still there",
        f"/maintenance/q/{tok5b}/handback" in page and f"/maintenance/q/{tok5b}/report" not in page, page[-600:])
-    new_keys = json.loads((ROOT / "i18n_new.json").read_text(encoding="utf-8"))
+    new_keys = {"mf.err_machine_decommissioned": {lg: json.loads((ROOT / f"app/static/i18n/{lg}.json").read_text(
+        encoding="utf-8")).get("mf.err_machine_decommissioned") for lg in ("en", "ar", "tr")}}   # folded in 2e6ce608
     k = new_keys.get("mf.err_machine_decommissioned", {})
     ck("new message key in en / ar / tr", k.get("en") and re.search(r"[\u0600-\u06ff]", k.get("ar", ""))
        and k.get("tr") and k["tr"] != k["en"])

@@ -14742,5 +14742,6 @@
   "mf12.rep_inventory": "Inventory balance",
   "mf12.rep_lowstock": "Low stock",
   "mf12.rep_approvals": "Approval history",
-  "mf12.rep_stock": "Stock movements"
+  "mf12.rep_stock": "Stock movements",
+  "mf.pub_done_fixer": "You did this repair, so you cannot pass its test. Ask the worker who reported it or the supervisor to try the machine."
 }

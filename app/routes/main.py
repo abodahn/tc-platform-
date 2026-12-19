@@ -1316,20 +1316,39 @@ def search():
             has, pre = "%" + esc + "%", esc + "%"
             no, wo = "LOWER(ticket_no)", "LOWER(COALESCE(work_order_no,''))"
             hits = []
+            # rk 2 = the number holds the digits ('0011'), 3 = only machine / description mention it
             for t in conn.execute(
                     "SELECT id,ticket_no,machine_code,description, CASE WHEN " + no + "=? OR " + wo + "=? THEN 0 "
-                    "WHEN " + no + " LIKE ? ESCAPE '!' OR " + wo + " LIKE ? ESCAPE '!' THEN 1 ELSE 2 END AS rk "
+                    "WHEN " + no + " LIKE ? ESCAPE '!' OR " + wo + " LIKE ? ESCAPE '!' THEN 1 "
+                    "WHEN " + no + " LIKE ? ESCAPE '!' OR " + wo + " LIKE ? ESCAPE '!' THEN 2 ELSE 3 END AS rk "
                     "FROM mnt_tickets WHERE is_active=1 AND (" + no + " LIKE ? ESCAPE '!' OR " + wo
                     + " LIKE ? ESCAPE '!' OR LOWER(COALESCE(machine_code,'')) LIKE ? ESCAPE '!' "
                     "OR LOWER(COALESCE(description,'')) LIKE ? ESCAPE '!') ORDER BY rk, id DESC LIMIT 20",
-                    (q, q, pre, pre, has, has, has, has)):
+                    (q, q, pre, pre, has, has, has, has, has, has)):
                 hits.append((t["rk"], {"type": "ticket", "name": f"{t['ticket_no']} · {t['machine_code']}",
                                        "sub": "Ticket", "url": url_for("maintenance.ticket_detail", tid=t["id"])}))
-            if hits and hits[0][0] == 0:     # an exact number: that ticket alone, not every lookalike
+            # spare requests (SPR-), engineering justifications (EJR-), PM work orders: by number,
+            # ranked like a ticket number (tables / columns are literals, only q is a parameter)
+            for col, sql, kind, sub_, link in (
+                    ("r.request_no", "SELECT r.id, r.request_no num, r.ticket_id ref FROM mnt_requests r "
+                     "JOIN mnt_tickets t ON t.id=r.ticket_id AND t.is_active=1 WHERE ", "spare_request",
+                     "Spare request", lambda r: url_for("maintenance.ticket_detail", tid=r["ref"])),
+                    ("ejr_no", "SELECT id, ejr_no num, id ref FROM mnt_eng_justifications WHERE is_active=1 AND ",
+                     "justification", "Engineering justification",
+                     lambda r: url_for("maintenance.justification", jid=r["ref"])),
+                    ("pm_no", "SELECT id, pm_no num, id ref FROM mnt_pm_work_orders WHERE ", "pm_work_order",
+                     "PM work order", lambda r: url_for("maintenance.pm"))):
+                for r in conn.execute(sql + "LOWER(COALESCE(" + col + ",'')) LIKE ? ESCAPE '!' "
+                                      "ORDER BY 1 DESC LIMIT 20", (has,)).fetchall():
+                    num = (r["num"] or "").lower()
+                    hits.append((0 if num == q else 1 if num.startswith(q) else 2,
+                                 {"type": kind, "name": r["num"], "sub": sub_, "url": link(r)}))
+            hits.sort(key=lambda h: h[0])    # stable: newest first inside a rank
+            if hits and hits[0][0] == 0:     # an exact number: that document alone, not every lookalike
                 hits = [h for h in hits if h[0] == 0]
             # a short letter-only query ('m', 'wo') is a prefix of every number: don't let
             # it push machines/spares out; real number searches (digit or 4+ chars) go first
-            top = 2 if len(q) >= 4 or any(c.isdigit() for c in q) else 1
+            top = 3 if len(q) >= 4 or any(c.isdigit() for c in q) else 1
             first = sum(1 for r in results if r["type"] == "module")
             results[first:first] = [h for rk, h in hits if rk < top]
             results.extend(h for rk, h in hits if rk >= top)

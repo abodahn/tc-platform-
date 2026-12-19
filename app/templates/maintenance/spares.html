@@ -21,7 +21,7 @@
     <div class="field"><label data-i18n="m.category">Category</label>
       <select name="category">{% for c in C.SPARE_CATEGORIES %}<option value="{{ c }}" data-i18n="mx.{{ c }}">{{ c|mtext }}</option>{% endfor %}</select></div>
     <div class="field"><label data-i18n="m.uom">Unit</label>
-      <select name="uom">{% for u in C.UOM %}<option value="{{ u }}">{{ u }}</option>{% endfor %}</select></div>
+      <select name="uom">{% for u in C.UOM %}<option value="{{ u }}" data-i18n="mx.{{ u }}">{{ u }}</option>{% endfor %}</select></div>
     <div class="field"><label data-i18n="m.stock">Stock</label><input name="stock_qty" type="number" step="any" value="0"></div>
     <div class="field"><label data-i18n="m.min">Min</label><input name="min_level" type="number" step="any" value="0"></div>
     <div class="field"><label data-i18n="m.reorder">Reorder</label><input name="reorder_level" type="number" step="any" value="0"></div>
@@ -38,8 +38,8 @@
     {% set reserved = s.reserved_qty or 0 %}{% set avail = (s.stock_qty or 0) - reserved %}
     <tr><td><a href="{{ url_for('maintenance.spare_profile', sid=s.id) }}"><b>{{ s.code }}</b></a></td>
       <td>{{ s.name }}</td><td><span class="tag">{{ s.category|mhuman }}</span></td>
-      <td>{{ s.stock_qty }} {{ s.uom }}{% if reserved %} <span class="muted" style="font-size:11px" data-i18n-title="m.reserved" title="Reserved">({{ reserved }} <span data-i18n="mt2d.reserved_short">reserved</span>)</span>{% endif %}</td>
-      <td><span class="badge {{ 'b-critical' if avail<=0 else ('b-warning' if avail<=s.reorder_level else 'b-live') }}">{{ avail }} {{ s.uom }}</span></td>
+      <td>{{ s.stock_qty }} {{ s.uom|mhuman }}{% if reserved %} <span class="muted" style="font-size:11px" data-i18n-title="m.reserved" title="Reserved">({{ reserved }} <span data-i18n="mt2d.reserved_short">reserved</span>)</span>{% endif %}</td>
+      <td><span class="badge {{ 'b-critical' if avail<=0 else ('b-warning' if avail<=(s.reorder_level or 0) else 'b-live') }}">{{ avail }} {{ s.uom|mhuman }}</span></td>
       <td>{{ s.reorder_level }}</td><td><span class="badge {{ mbadge(s.criticality) }}">{{ s.criticality|mhuman }}</span></td>
       {% if not price_blind() %}<td>{{ '%.2f'|format(s.avg_cost or 0) }}</td>{% endif %}
       <td><a class="btn btn-ghost btn-sm" href="{{ url_for('maintenance.spare_profile', sid=s.id) }}" data-i18n="m.view">View</a></td></tr>

@@ -112,7 +112,7 @@
   {% else %}
     {% if done %}
     {% set look = {'new': ('ok', '✅'), 'again': ('ok', '📣'), 'wait': ('warn', '⏳'), 'busy': ('bad', '✋'), 'err': ('bad', '⚠️'), 'off': ('bad', '⚠️'),
-                   'tested': ('ok', '✅'), 'back': ('ok', '↩️'), 'reason': ('warn', '✍️'), 'who': ('warn', '✍️')}[done] %}
+                   'tested': ('ok', '✅'), 'back': ('ok', '↩️'), 'reason': ('warn', '✍️'), 'who': ('warn', '✍️'), 'fixer': ('bad', '✋')}[done] %}
     <div class="pr-msg {{ look[0] }}" role="status"><span class="e" aria-hidden="true">{{ look[1] }}</span><span>{{ tx('mt2e.pub_done_who') if done == 'who' else tx('mf.pub_done_' ~ ('err' if done == 'off' else done)) }}</span></div>
     {% endif %}
 

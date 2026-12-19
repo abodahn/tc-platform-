@@ -429,6 +429,8 @@ def _move_stock(conn, spare_id, mtype, qty, user, ticket_id=None, request_id=Non
         return False, "spare_not_found"
     before = sp["stock_qty"] or 0
     after = before + qty
+    if not math.isfinite(after):   # 1e308 + 1e308 is inf: never stored
+        return False, "bad_qty"
     if after < 0:
         return False, "stock_would_go_negative"
     conn.execute("UPDATE mnt_spare_parts SET stock_qty=? WHERE id=?", (after, spare_id))
@@ -1522,10 +1524,10 @@ def close_ticket(ticket_id, user, ip=None):
         now = _now()
         end = t["testing_done_at"] or t["repair_done_at"] or now
         added = 0   # what this close adds to the machine's downtime meter (re-close only)
-        if t["closed_at"] and t["reopened_at"]:
-            # closed before and reopened: the first close already counted created -> first
-            # test. Add only the new outage (reopened -> this test), and only when production
-            # stopped -- the days the machine ran between close and reopen are not downtime.
+        if t["reopened_at"]:
+            # reopened: the close or the reopen before already banked created -> first test
+            # (reopen_ticket). Add only the new outage (reopened -> this test), and only when
+            # production stopped -- the time the machine ran before the reopen is not downtime.
             if t["production_stopped"]:
                 added = _minutes_between(t["reopened_at"], end) or 0
             downtime = (t["total_downtime_min"] or 0) + added
@@ -1584,22 +1586,27 @@ def reopen_ticket(ticket_id, user, ip=None, reason=None):
             conn.rollback()
             return False, "wrong_status"
         reason = (reason or "").strip() or None
-        prev = conn.execute("SELECT status,closed_at,reopened_at,testing_done_at,production_stopped,"
-                            "machine_id,machine_rolled FROM mnt_tickets WHERE id=?", (ticket_id,)).fetchone()
+        prev = conn.execute("SELECT status,created_at,reopened_at,testing_done_at,repair_done_at,"
+                            "production_stopped,machine_id,machine_rolled FROM mnt_tickets WHERE id=?",
+                            (ticket_id,)).fetchone()
         # notify_flow.stage_changed tells the technician once, with this reason
         ok, msg = set_ticket_status(conn, ticket_id, "reopened", user, ip, comment=reason)
-        if (ok and prev["status"] == "resolved" and prev["closed_at"] and prev["reopened_at"]
-                and prev["production_stopped"]):
-            # reopening again before the re-close: reopened_at is about to be overwritten, so
-            # bank the outage of the earlier reopen (reopened -> its test) now; close_ticket
-            # only adds the LAST reopen's window. The machine meter gets it the same way.
-            banked = _minutes_between(prev["reopened_at"], prev["testing_done_at"]) or 0
-            if banked:
+        if ok and prev["status"] == "resolved":
+            # reopened before the (re-)close: bank the outage so far now -- close_ticket adds
+            # only the window from the LAST reopen. First time: created -> first test (as the
+            # first close counts it); after an earlier reopen: that reopen -> its test, only
+            # when production stopped. The machine meter gets it once the ticket is rolled.
+            end = prev["testing_done_at"] or prev["repair_done_at"] or _now()
+            if not prev["reopened_at"]:   # never closed: the meter starts here, as a first close sets it
+                banked = _minutes_between(prev["created_at"], end) or 0
+                conn.execute("UPDATE mnt_tickets SET total_downtime_min=? WHERE id=?", (banked, ticket_id))
+            else:
+                banked = (_minutes_between(prev["reopened_at"], end) or 0) if prev["production_stopped"] else 0
                 conn.execute("UPDATE mnt_tickets SET total_downtime_min=COALESCE(total_downtime_min,0)+? "
                              "WHERE id=?", (banked, ticket_id))
-                if prev["machine_id"] and prev["machine_rolled"]:
-                    conn.execute("UPDATE mnt_machines SET total_downtime_min=total_downtime_min+? WHERE id=?",
-                                 (banked, prev["machine_id"]))
+            if banked and prev["machine_id"] and prev["machine_rolled"]:
+                conn.execute("UPDATE mnt_machines SET total_downtime_min=total_downtime_min+? WHERE id=?",
+                             (banked, prev["machine_id"]))
         t = conn.execute("SELECT machine_id, ticket_no, assigned_to FROM mnt_tickets WHERE id=?",
                          (ticket_id,)).fetchone()
         if ok and t["machine_id"]:
@@ -1964,6 +1971,9 @@ def receive_stock(spare_id, qty, price, user, ip=None, skip_ticket=None):
             old_avg = sp["avg_cost"] or 0
             total = before + qty
             new_avg = ((before * old_avg) + (qty * price)) / total if total > 0 else price
+            if not math.isfinite(new_avg):
+                conn.rollback()
+                return False, "bad_number"
             conn.execute("UPDATE mnt_spare_parts SET last_price=?, avg_cost=? WHERE id=?",
                          (price, round(new_avg, 4), spare_id))
         audit(conn, user, "stock_receive", "spare", spare_id, None, qty, ip=ip)

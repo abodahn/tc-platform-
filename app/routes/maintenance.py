@@ -595,11 +595,12 @@ def ticket_new():
     if request.method == "POST":
         # come back on the machine that was chosen, not the one in the URL
         prefill = request.form.get("machine_id") or prefill
+    live = "is_active=1" + svc.NOT_DECOM   # an archived / decommissioned machine takes no new ticket
     machines = list(_all("SELECT id,code,name,department,area,line_no FROM mnt_machines "
-                         "WHERE is_active=1 ORDER BY code LIMIT 25"))
+                         "WHERE " + live + " ORDER BY code LIMIT 25"))
     if prefill.isdigit() and not any(str(m["id"]) == prefill for m in machines):
         machines = list(_all("SELECT id,code,name,department,area,line_no FROM mnt_machines "
-                             "WHERE id=?", (int(prefill),))) + machines
+                             "WHERE id=? AND " + live, (int(prefill),))) + machines
     return render_template("maintenance/ticket_new.html", machines=machines, prefill=prefill,
                            form=(request.form if request.method == "POST" else {}),
                            dup=dup, shift_now=_shift_now(), active="maint_new")
@@ -1074,13 +1075,18 @@ def ticket_request_parts(tid):
         return stale
     f = request.form
     items, err = _parse_part_lines(f)
-    if err:
-        flash(err, "error")
+    # only active spares, as the machine screen: an unknown id must not add a diagnosis or an empty request
+    items = [it for it in items if _one("SELECT 1 FROM mnt_spare_parts WHERE id=? AND is_active=1",
+                                        (it["spare_id"],))]
+    if err or not items:
+        flash(err or "no_items", "error")
     else:
         # 'Start work' skips the diagnosis step: add the minimal one, as the machine screen does
         from app.maintenance import machine_screen as ms
         ms.ensure_diagnosis(tid, _u(), request.remote_addr)
         rid, err = svc.create_request(tid, items, f.get("reason"), f.get("urgency"), _u(), request.remote_addr)
+        if not err:   # the ticket now waits for approval / stock: nobody's clock keeps running
+            ms.pause_work(tid, _u(), request.remote_addr, reason="parts", everyone=True)
         flash(_refusal(err) or "m_request_created", "error" if err else "success")
     return redirect(url_for("maintenance.ticket_detail", tid=tid))
 
@@ -1801,7 +1807,7 @@ def spare_profile(sid):
 @login_required
 def spare_adjust(sid):
     _require("maint_store")
-    ok, msg = svc.adjust_stock(sid, request.form.get("new_qty") or 0,
+    ok, msg = svc.adjust_stock(sid, request.form.get("new_qty"),   # blank is refused, not 0
                                request.form.get("reason"), _u(), request.remote_addr)
     flash("m_saved" if ok else _refusal(msg), "success" if ok else "error")
     return redirect(url_for("maintenance.spare_profile", sid=sid))
@@ -2333,10 +2339,11 @@ M_REPORTS = {
     "tickets": ("Maintenance tickets", ["ticket_no", "machine_code", "priority", "status",
                 "assigned_to", "department", "total_downtime_min", "created_at"],
                 "SELECT ticket_no,machine_code,priority,status,assigned_to,department,"
-                "total_downtime_min,created_at FROM mnt_tickets ORDER BY id DESC"),
+                "total_downtime_min,created_at FROM mnt_tickets WHERE COALESCE(is_active,1)=1 ORDER BY id DESC"),
     "downtime": ("Machine downtime", ["machine_code", "tickets", "downtime_min"],
                  "SELECT machine_code, COUNT(*) tickets, SUM(total_downtime_min) downtime_min "
-                 "FROM mnt_tickets WHERE production_stopped=1 GROUP BY machine_code ORDER BY downtime_min DESC"),
+                 "FROM mnt_tickets WHERE production_stopped=1 AND COALESCE(is_active,1)=1 "
+                 "AND status NOT IN ('cancelled','rejected') GROUP BY machine_code ORDER BY downtime_min DESC"),
     "consumption": ("Spare parts consumption", ["part_code", "part_name", "qty_issued"],
                     "SELECT part_code, part_name, SUM(qty_issued) qty_issued FROM mnt_vouchers "
                     "GROUP BY part_code, part_name ORDER BY qty_issued DESC"),

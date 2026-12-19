@@ -72,7 +72,7 @@
   <div class="panel"><div class="panel-head"><h3 data-i18n="mf12.compatible_spares">Compatible spare parts</h3></div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th data-i18n="items.code">Code</th><th data-i18n="items.name">Name</th><th data-i18n="m.stock">Stock</th></tr></thead>
       <tbody>{% for s in spares %}<tr><td><a href="{{ url_for('maintenance.spare_profile', sid=s.id) }}">{{ s.code }}</a></td><td>{{ s.name }}</td>
-        <td><span class="badge {{ 'b-critical' if s.stock_qty<=0 else ('b-warning' if s.stock_qty<=s.reorder_level else 'b-live') }}">{{ s.stock_qty }}</span></td></tr>
+        <td><span class="badge {{ 'b-critical' if (s.stock_qty or 0)<=0 else ('b-warning' if (s.stock_qty or 0)<=(s.reorder_level or 0) else 'b-live') }}">{{ s.stock_qty or 0 }}</span></td></tr>
       {% else %}<tr><td colspan="3"><div class="empty muted" data-i18n="m.no_records">No records</div></td></tr>{% endfor %}</tbody></table></div></div>
   <div class="panel"><div class="panel-head"><h3 data-i18n="mf12.pm_plans">PM plans</h3></div><div class="panel-pad">
     {% for p in pm %}<div class="mhealth"><svg class="ico" style="color:var(--info)"><use href="#i-refresh"></use></svg>

@@ -203,17 +203,17 @@ with app.app_context():
     src = (ROOT / "app/templates/maintenance/ai.html").read_text(encoding="utf-8")
     ck("ai page: no bare MTBF / 'd' unit", "(MTBF {{" not in src and "}}d" not in src and "' d'" not in src)
 
-    new = json.loads((ROOT / "i18n_new.json").read_text(encoding="utf-8"))
-    en = json.loads((ROOT / "app/static/i18n/en.json").read_text(encoding="utf-8"))
+    # i18n_new.json was folded into the i18n files (2e6ce608): check the keys there
+    files = {lg: json.loads((ROOT / f"app/static/i18n/{lg}.json").read_text(encoding="utf-8")) for lg in ("en", "ar", "tr")}
+    en = files["en"]
     used = set()
     for p in (ROOT / "app/templates/maintenance").glob("*.html"):
         used |= set(re.findall(r'data-i18n(?:-title|-ph)?="(mf12\.[a-z0-9_]+)', p.read_text(encoding="utf-8")))
     used |= {"mf12.band_" + b for b in ("good", "warn", "crit")} | {"mf12.rep_" + k for k in keys}
     used = {k for k in used if not k.endswith("_")}
-    ck("every mf12.* key used is in i18n_new.json", used <= set(new), sorted(used - set(new)))
-    ck("every i18n_new key has en/ar/tr, ar in Arabic script",
-       all(v.get("en") and v.get("tr") and re.search(r"[؀-ۿ]", v.get("ar") or "") for v in new.values()))
-    ck("no i18n_new key clashes with en.json", not (set(new) & set(en)))
+    ck("every mf12.* key used is in en.json", used <= set(en), sorted(used - set(en)))
+    ck("every mf12.* key has en/ar/tr, ar in Arabic script",
+       all(files["en"].get(k) and files["tr"].get(k) and re.search(r"[؀-ۿ]", files["ar"].get(k) or "") for k in used))
     reused = ("mf.breakdowns", "prod.downtime_min", "mt2f.cost", "mt2a.downtime", "mf.serial", "mf.next_pm",
               "items.code", "items.name", "gio.floor.k.mtbf", "mf.back", "m.machine")
     ck("reused keys exist in en.json", all(k in en for k in reused), [k for k in reused if k not in en])

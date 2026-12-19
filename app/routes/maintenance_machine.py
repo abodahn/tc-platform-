@@ -22,7 +22,7 @@ from app.maintenance import services as svc
 from app.maintenance.services import _parse_dt
 from app.services.reports import _cell
 from app.timefmt import now_local
-from app.routes.maintenance import bp, _can, _can_test, _may_test, _lang, _u, _require, _require_any, flash
+from app.routes.maintenance import bp, _can, _can_test, _is_fixer, _may_test, _lang, _u, _require, _require_any, flash
 
 PARTS_WAIT = ("spare_required", "waiting_stock", "waiting_approval", "approved_issue", "parts_issued")
 LABEL_CAP = 300
@@ -596,7 +596,7 @@ def labels_new_code(mid):
 # account). The token is secret (secrets.token_urlsafe), the page shows the machine and
 # its open ticket's stage only, CSRF still applies, ms.public_report throttles.
 # --------------------------------------------------------------------------
-_PUB_DONE = ("new", "again", "wait", "busy", "off", "err", "tested", "back", "reason", "who")
+_PUB_DONE = ("new", "again", "wait", "busy", "off", "err", "tested", "back", "reason", "who", "fixer")
 
 
 def _public_url():
@@ -696,9 +696,13 @@ def public_handback(token):
         if not m:
             abort(404)
         on = _public_on(conn)
+        t = ms.open_ticket(conn, m["id"]) if on and _u() else None
     finally:
         conn.close()
-    res = ms.public_handback(m["id"], f.get("ok") == "1", f.get("reason"), _client_ip(), lang,
-                             tester=_signed_name(f.get("tester"))) if on else "off"
+    if t and t["status"] == "testing" and not _may_test(t) and _is_fixer(t, _u()):
+        res = "fixer"   # signed in as the one who repaired it: the ticket page's one-test rule
+    else:
+        res = ms.public_handback(m["id"], f.get("ok") == "1", f.get("reason"), _client_ip(), lang,
+                                 tester=_signed_name(f.get("tester"))) if on else "off"
     return redirect(url_for("maintenance.public_report", token=token, lang=lang,
                             done=res if res in _PUB_DONE else "err"))

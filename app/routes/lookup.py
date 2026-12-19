@@ -90,6 +90,8 @@ SOURCES = {
         "order": "id DESC",
     },
 }
+# the new-ticket picker: a decommissioned machine takes no new faults (create_ticket refuses it)
+SOURCES["service_machines"] = dict(SOURCES["machines"], where="is_active=1 AND COALESCE(status,'')<>'decommissioned'")
 
 
 def _like(q):
