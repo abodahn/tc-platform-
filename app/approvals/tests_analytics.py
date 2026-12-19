@@ -395,6 +395,8 @@ def run():
             kk["competed"] is not None and 0 < kk["competed"] <= 100, kk.get("competed"))
         chk("supplier table carries fill rate and score", all("fill" in x and "score" in x
                                                               for x in an.supplier_performance(f, conn=c)))
+        chk("score (it folds in price variance) is money-only",
+            all(x["score"] is None for x in an.supplier_performance(f, conn=c, money=False)))
         c.close()
 
     def dec_html(body):

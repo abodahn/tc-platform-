@@ -814,7 +814,7 @@ def supplier_performance(f, today=None, conn=None, top=10, money=True):
                     "overdue": int(r["overdue"] or 0),
                     "reject": (card.get("rejection") or {}).get("pct"),
                     "fill": (card.get("quantity") or {}).get("pct"),
-                    "score": card.get("score"),
+                    "score": card.get("score") if money else None,  # score folds in price variance
                     "price_var": (card.get("price_variance") or {}).get("pct")})
     return out
 

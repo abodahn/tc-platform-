@@ -206,7 +206,7 @@
       <th scope="col" class="num" data-i18n="proc.analytics.col.overdue">{{ T('proc.analytics.col.overdue') }}</th>
       <th scope="col" class="num" data-i18n="proc.analytics.col.reject">{{ T('proc.analytics.col.reject') }}</th>
       <th scope="col" class="num" data-i18n="proc.analytics.col.fill">{{ T('proc.analytics.col.fill') }}</th>
-      <th scope="col" class="num" data-i18n="proc.analytics.col.score">{{ T('proc.analytics.col.score') }}</th>
+      {% if show_money %}<th scope="col" class="num" data-i18n="proc.analytics.col.score">{{ T('proc.analytics.col.score') }}</th>{% endif %}
       {% if show_money %}<th scope="col" class="num" data-i18n="proc.analytics.col.price_var">{{ T('proc.analytics.col.price_var') }}</th>{% endif %}</tr></thead>
     <tbody>
     {% for r in suppliers %}
@@ -218,7 +218,7 @@
         <td class="num {{ 'an-bad' if r.overdue }}">{{ r.overdue }}</td>
         <td class="num">{{ (r.reject|string + '%') if r.reject is not none else '—' }}</td>
         <td class="num">{{ (r.fill|string + '%') if r.fill is not none else '—' }}</td>
-        <td class="num">{{ r.score if r.score is not none else '—' }}</td>
+        {% if show_money %}<td class="num">{{ r.score if r.score is not none else '—' }}</td>{% endif %}
         {% if show_money %}<td class="num">{{ ('%+.1f'|format(r.price_var) + '%') if r.price_var is not none else '—' }}</td>{% endif %}</tr>
     {% else %}<tr><td colspan="10" class="muted" data-i18n="proc.analytics.empty">{{ T('proc.analytics.empty') }}</td></tr>{% endfor %}
     </tbody>

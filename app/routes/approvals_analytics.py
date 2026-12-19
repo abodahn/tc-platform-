@@ -456,11 +456,11 @@ def analytics_data(key, fmt):
         heads = ([T("proc.analytics.col.supplier")] + ([T("proc.analytics.col.spend")] if full else [])
                  + [T("proc.analytics.col.pos"), T("proc.analytics.col.lead"), T("proc.analytics.col.ontime") + " %",
                     T("proc.analytics.col.overdue"), T("proc.analytics.col.reject") + " %",
-                    T("proc.analytics.col.fill") + " %", T("proc.analytics.col.score")]
-                 + ([T("proc.analytics.col.price_var") + " %"] if full else []))
+                    T("proc.analytics.col.fill") + " %"]
+                 + ([T("proc.analytics.col.score"), T("proc.analytics.col.price_var") + " %"] if full else []))
         body = [[r["supplier"]] + ([r["spend"]] if full else [])
-                + [r["pos"], r["lead"], r["ontime"], r["overdue"], r["reject"], r["fill"], r["score"]]
-                + ([r["price_var"]] if full else []) for r in rows]
+                + [r["pos"], r["lead"], r["ontime"], r["overdue"], r["reject"], r["fill"]]
+                + ([r["score"], r["price_var"]] if full else []) for r in rows]
     elif key == "rejections":
         rows = an.rejections(f)
         heads = [T("proc.analytics.f.dept"), T("proc.analytics.col.n"), T("proc.analytics.col.reject"),
