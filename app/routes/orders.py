@@ -7,7 +7,7 @@ import time
 
 from flask import (Blueprint, render_template, request, redirect, url_for, flash, abort)
 
-from app.auth import login_required, permission_required, current_user
+from app.auth import login_required, permission_required, current_user, price_blind
 from app.orders import services as svc
 from app.orders.constants import ORDER_STATUS
 
@@ -78,11 +78,12 @@ def detail(order_id):
     bundle = svc.get_order(order_id)
     if not bundle:
         abort(404)
-    return render_template("orders/order_detail.html", active="orders", **bundle,
-                           statuses=ORDER_STATUS, x=_order_360(order_id, bundle["order"]))
+    money = not price_blind()          # owner 2026-12-12: warehouse roles see no price
+    return render_template("orders/order_detail.html", active="orders", **bundle, money=money,
+                           statuses=ORDER_STATUS, x=_order_360(order_id, bundle["order"], money))
 
 
-def _order_360(order_id, order):
+def _order_360(order_id, order, money=True):
     """One cross-module snapshot of an order: margin, material, cut, quality, WIP,
     shipment, traceability.
 
@@ -111,7 +112,8 @@ def _order_360(order_id, order):
                 "has_actual": bool(s.get("has_actual")),
                 "variance": (round(act.get("total", 0) - est.get("total", 0), 2)
                              if s.get("has_actual") else None)}
-    block("costing", _cost)
+    if money:
+        block("costing", _cost)
 
     def _cut():
         from app.cutroom import services as cu
@@ -133,7 +135,8 @@ def _order_360(order_id, order):
     def _mat():
         from app.warehouse import services as wh
         return wh.issued_for_order(order_id)
-    block("material", _mat)
+    if money:          # the material tile shows only the issued value
+        block("material", _mat)
 
     def _plan():
         from app.planning import services as pl
