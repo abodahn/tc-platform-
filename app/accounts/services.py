@@ -495,9 +495,13 @@ def verify_email(raw):
         if not u:
             conn.commit()
             return "verify_invalid"
-        if u["account_status"] == C.AccountStatus.ACTIVE:
+        if u["account_status"] != C.AccountStatus.PENDING_VERIFICATION:
             conn.commit()
-            return "verify_already"
+            # an old link must not revive a rejected/suspended signup (PLT-02)
+            return {C.AccountStatus.ACTIVE: "verify_already",
+                    C.AccountStatus.EMAIL_VERIFIED: "verify_pending_approval",
+                    C.AccountStatus.PENDING_APPROVAL: "verify_pending_approval"}.get(
+                u["account_status"], "verify_invalid")
         mode = get_setting("registration_mode", C.RegistrationMode.EMAIL_THEN_ADMIN)
         now = utcnow()
         needs_approval = mode in (C.RegistrationMode.EMAIL_THEN_ADMIN, C.RegistrationMode.ADMIN_ONLY)
@@ -834,15 +838,29 @@ def approve(admin, uid, role=None, scope_department=None, scope_section=None):
         if not u:
             return False, "not_found"
         u = dict(u)
-        role = role or get_setting("default_role", "normal_user") or "normal_user"
+        role = role or u["role"]   # omitted role keeps the signup role
         if not _role_ok(admin, role):
             return False, "forbidden_role"
+        from app.security import user_has_permission
+        # users_approve alone (it_manager) may approve as-is; changing role/scope needs users_assign_role
+        if not user_has_permission(admin, "users_assign_role"):
+            if role != u["role"] or scope_department or scope_section:
+                return False, "forbidden_role"
+            # blank scope fields must not clear a scope an IT director already set
+            scope_department, scope_section = u.get("scope_department"), u.get("scope_section")
         now = utcnow()
-        conn.execute("UPDATE users SET account_status=?, is_active=1, role=?, scope_department=?, "
-                     "scope_section=?, approved_by=?, approved_at=?, rejected_by=NULL, rejected_at=NULL, "
-                     "rejection_reason=NULL, email_verified_at=COALESCE(email_verified_at,?) WHERE id=?",
-                     (C.AccountStatus.ACTIVE, role, scope_department or None, scope_section or None,
-                      (admin or {}).get("username"), now, now, uid))
+        # status guard in the UPDATE: only a pending signup can be approved (no re-activating
+        # suspended/rejected accounts, no double approval racing in parallel)
+        cur = conn.execute("UPDATE users SET account_status=?, is_active=1, role=?, scope_department=?, "
+                           "scope_section=?, approved_by=?, approved_at=?, rejected_by=NULL, rejected_at=NULL, "
+                           "rejection_reason=NULL, email_verified_at=COALESCE(email_verified_at,?) "
+                           "WHERE id=? AND account_status IN (?,?,?)",
+                           (C.AccountStatus.ACTIVE, role, scope_department or None, scope_section or None,
+                            (admin or {}).get("username"), now, now, uid,
+                            C.AccountStatus.PENDING_VERIFICATION, C.AccountStatus.EMAIL_VERIFIED,
+                            C.AccountStatus.PENDING_APPROVAL))
+        if cur.rowcount == 0:
+            return False, "not_pending"
         conn.commit()
     finally:
         conn.close()

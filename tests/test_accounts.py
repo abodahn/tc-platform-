@@ -187,3 +187,96 @@ def test_existing_username_login_unbroken(app):
     c = app.test_client()
     r = _login(c, Config.ADMIN_USER, ADMIN_PW)
     assert r.status_code == 302 and c.get("/").status_code == 200
+
+
+# ------------------------------------------------- approve guards (PLT-02)
+def _mkuser(app, username, role, status, active):
+    with app.app_context():
+        from app.db import get_db
+        from werkzeug.security import generate_password_hash
+        cc = get_db()
+        cc.execute("INSERT INTO users (username,password_hash,full_name,email,role,is_active,account_status,"
+                   "created_at) VALUES (?,?,?,?,?,?,?,datetime('now'))",
+                   (username, generate_password_hash("Itm!Pass#2026x"), username, username + "@example.com",
+                    role, active, status))
+        cc.commit()
+        uid = cc.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()["id"]
+        cc.close()
+    return uid
+
+
+def _state(app, uid):
+    with app.app_context():
+        from app.db import get_db
+        cc = get_db()
+        r = cc.execute("SELECT account_status,role,is_active FROM users WHERE id=?", (uid,)).fetchone()
+        cc.close()
+    return r["account_status"], r["role"], r["is_active"]
+
+
+def _approve(c, uid, **data):
+    data["_csrf"] = _tok(c, "/admin/registrations")
+    r = c.post("/admin/registrations/%d/approve" % uid, data=data, follow_redirects=True)
+    return r.get_data(as_text=True)
+
+
+@pytest.fixture(scope="module")
+def itm(app):
+    _mkuser(app, "itm_plt02", "it_manager", "active", 1)
+    c = app.test_client()
+    assert _login(c, "itm_plt02", "Itm!Pass#2026x").status_code == 302
+    return c
+
+
+def test_approve_refuses_non_pending_accounts(app, itm):
+    for st, act in (("suspended", 0), ("active", 1), ("rejected", 0)):
+        uid = _mkuser(app, "np_" + st, "normal_user", st, act)
+        body = _approve(itm, uid, role="normal_user")
+        assert "not_pending" in body
+        assert _state(app, uid) == (st, "normal_user", act)
+
+
+def test_it_manager_cannot_change_role_or_scope_on_approve(app, itm):
+    uid = _mkuser(app, "pend_role", "normal_user", "pending_approval", 0)
+    assert "forbidden_role" in _approve(itm, uid, role="cfo")
+    assert "forbidden_role" in _approve(itm, uid, role="normal_user", scope_department="Finance")
+    assert _state(app, uid) == ("pending_approval", "normal_user", 0)
+    _approve(itm, uid, role="normal_user")              # unchanged role: allowed
+    assert _state(app, uid) == ("active", "normal_user", 1)
+
+
+def test_super_admin_may_assign_role_on_approve(app):
+    uid = _mkuser(app, "pend_sa", "normal_user", "email_verified", 0)
+    ac = app.test_client()
+    assert _login(ac, Config.ADMIN_USER, ADMIN_PW).status_code == 302
+    _approve(ac, uid, role="cfo")
+    assert _state(app, uid) == ("active", "cfo", 1)
+    assert "not_pending" in _approve(ac, uid, role="cfo")   # double approval refused
+
+
+def test_it_manager_approve_keeps_existing_scope(app, itm):
+    uid = _mkuser(app, "pend_scope", "normal_user", "pending_approval", 0)
+    with app.app_context():
+        from app.db import get_db
+        cc = get_db()
+        cc.execute("UPDATE users SET scope_department='Finance' WHERE id=?", (uid,))
+        cc.commit()
+        _approve(itm, uid, role="normal_user")             # blank scope fields
+        r = cc.execute("SELECT account_status,scope_department FROM users WHERE id=?", (uid,)).fetchone()
+        cc.close()
+    assert (r["account_status"], r["scope_department"]) == ("active", "Finance")
+
+
+def test_old_verify_link_does_not_revive_rejected_signup(app):
+    c = app.test_client()
+    _signup(c, email="rej.link@tcgarments.com", employee_id="E-7302")
+    t = CAP["v"].split("token=")[1]
+    with app.app_context():
+        from app.db import get_db
+        cc = get_db()
+        uid = cc.execute("SELECT id FROM users WHERE email='rej.link@tcgarments.com'").fetchone()["id"]
+        cc.execute("UPDATE users SET account_status='rejected' WHERE id=?", (uid,))
+        cc.commit()
+        cc.close()
+    assert "Verification problem" in c.get("/verify-email?token=" + t).get_data(as_text=True)
+    assert _state(app, uid)[0] == "rejected"
