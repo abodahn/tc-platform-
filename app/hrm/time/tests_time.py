@@ -660,6 +660,7 @@ def run():
         c.execute("UPDATE hrm_att_exceptions SET created_at='2026-01-01 00:00:00' WHERE work_date LIKE ?", (P + "%",))
         c.commit()
         c.close()
+        csrf_ok("closable month as T&A", ta.get(f"/hr/time/periods?period={P}"))
         rr = post(ta, "/hr/time/periods/close", {"period": P})
         c = get_db()
         tot = k.closed_totals(c, P)

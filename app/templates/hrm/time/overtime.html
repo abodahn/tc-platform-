@@ -37,13 +37,13 @@
     <input type="hidden" name="period" value="{{ period }}">
     {% if rows %}
     <table class="tbl" data-lv-key="hrt-ot" data-lv-groups="cat|Category|hrm.time.col.category">
-      <thead><tr><th data-lv-label="Pick"></th><th data-i18n="hrm.time.col.employee">Employee</th><th data-i18n="hrm.time.col.date">Date</th>
+      <thead><tr><th data-lv-label="Pick" data-lv-tableonly="hrt-ot"></th><th data-i18n="hrm.time.col.employee">Employee</th><th data-i18n="hrm.time.col.date">Date</th>
         <th data-i18n="hrm.time.col.category">Category</th><th data-i18n="hrm.time.col.minutes">Minutes</th>
         <th data-i18n="hrm.time.ot.month_total">Month so far</th><th data-i18n="hrm.time.col.status">Status</th></tr></thead>
       <tbody>
       {% for o in rows %}
       <tr data-lv-board="{{ o.status }}|{{ o.status }}|hrm.time.os.{{ o.status }}" data-lv-group-cat="{{ o.category }}|{{ o.category }}|hrm.time.ot.{{ o.category }}">
-        <td>{% if o.status == 'pending' and not closed and (can_manage or can_approve) %}<input type="checkbox" name="ot_id" value="{{ o.id }}" aria-label="Pick" style="width:22px;height:22px">{% endif %}</td>
+        <td data-lv-tableonly="hrt-ot">{% if o.status == 'pending' and not closed and (can_manage or can_approve) %}<input type="checkbox" name="ot_id" value="{{ o.id }}" aria-label="Pick" style="width:22px;height:22px">{% endif %}</td>
         <td data-lv-primary>{{ o.employee_code }} · {{ o.employee_name }}</td><td>{{ o.work_date }}</td>
         <td>{{ tag('hrm.time.ot', o.category) }}</td>
         <td>{{ o.minutes }}{% if o.over_day %} <span class="tag t-rejected" data-i18n="hrm.time.ot.over_day">Over daily cap</span>{% endif %}</td>
@@ -53,8 +53,8 @@
       </tbody>
     </table>
     {% if not closed and (can_manage or can_approve) %}
-    <div class="field mt-4"><input name="reason" maxlength="300" aria-label="Reason" data-i18n-ph="hrm.time.det.reason_reject" placeholder="Reason (required to reject)" style="width:100%"></div>
-    <div class="acts"><button class="btn btn-primary" name="decision" value="approve" data-i18n="hrm.time.ot.approve">Approve picked</button>
+    <div class="field mt-4" data-lv-tableonly="hrt-ot"><input name="reason" maxlength="300" aria-label="Reason" data-i18n-ph="hrm.time.det.reason_reject" placeholder="Reason (required to reject)" style="width:100%"></div>
+    <div class="acts" data-lv-tableonly="hrt-ot"><button class="btn btn-primary" name="decision" value="approve" data-i18n="hrm.time.ot.approve">Approve picked</button>
       <button class="btn btn-ghost" name="decision" value="reject" data-i18n="hrm.time.ot.reject">Reject picked</button></div>
     {% endif %}
     {% else %}<div class="muted" data-i18n="hrm.time.ot.none">No overtime matches.</div>{% endif %}

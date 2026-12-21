@@ -59,8 +59,8 @@
   <div class="panel-head"><h3 data-i18n="hrm.leave.adm.hr_days">Leave that also needs HR</h3></div>
   <form class="panel-pad" method="post" action="{{ url_for('hrm_time.settings_save') }}">{{ csrf() }}<input type="hidden" name="back" value="leave_admin">
     <div class="forms"><div class="field"><label for="hd" data-i18n="hrm.leave.adm.hr_days_l">Requests longer than (days) go to the HR manager after the direct manager</label>
-      <input id="hd" name="time.leave_hr_days" inputmode="decimal" maxlength="10" value="{{ st.get('time.leave_hr_days') or '' }}" data-i18n-ph="hrm.time.set.unset" placeholder="Not set" {{ 'disabled' if not (can_manage or can_approve) }}></div></div>
-    {% if can_manage or can_approve %}<div class="acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.time.save">Save</button></div>{% endif %}
+      <input id="hd" name="time.leave_hr_days" inputmode="decimal" maxlength="10" value="{{ st.get('time.leave_hr_days') or '' }}" data-i18n-ph="hrm.time.set.unset" placeholder="Not set" {{ 'disabled' if not can_approve }}></div></div>
+    {% if can_approve %}<div class="acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.time.save">Save</button></div>{% endif %}
     <p class="muted-s" data-i18n="hrm.leave.adm.hr_days_n">Empty: the direct manager's decision is final.</p>
   </form>
 </div>
