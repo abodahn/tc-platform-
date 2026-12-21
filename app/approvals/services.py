@@ -6853,6 +6853,12 @@ def email_po_to_vendor(pr_id, user, pdf_bytes=None, ip=None, po_id=None):
     if pr["status"] not in ("approved", "po_issued", "in_transit", "received", "closed")             and not (po_id and pr["status"] == "partially_received"):
         return False, "not_approved"
     pos = bundle.get("pos") or []
+    # One document but lines for another supplier (a split request still at
+    # 'approved' has only the stand-in order): its PDF would carry every line.
+    head = pr.get("vendor")
+    if len(pos) == 1 and {C.vendor_key(it.get("vendor") or head) for it in bundle["items"]} \
+            - {C.vendor_key(pos[0].get("vendor"))}:
+        return False, "issue_first"
     if po_id:
         pos = [p for p in pos if p.get("id") == po_id]
     if not pos:

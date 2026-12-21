@@ -1022,6 +1022,10 @@ MESSAGES = {
         "ar": "أمر الشراء PO غير جاهز للإرسال بعد.",
         "tr": "PO henüz gönderilmeye hazır değil.",
     },
+    "This request buys from more than one supplier. Issue the purchase orders first, then each supplier gets only its own order.": {
+        "ar": "هذا الطلب يشتري من أكثر من مورّد. أصدِر أوامر الشراء أولًا، وبعدها يستلم كل مورّد أمره فقط.",
+        "tr": "Bu talep birden fazla tedarikçiden alım yapıyor. Önce satın alma siparişlerini düzenleyin, ardından her tedarikçi yalnızca kendi siparişini alır.",
+    },
     "The department budget for this period is exceeded — an administrator must issue this PO (or raise the budget).": {
         "ar": "تم تجاوز موازنة الإدارة لهذه الفترة. يلزم مسؤول لإصدار أمر الشراء PO، أو زيادة الموازنة.",
         "tr": "Bu dönemin departman bütçesi aşıldı. Bu PO'yu bir yönetici düzenlemeli ya da bütçe artırılmalı.",

@@ -87,7 +87,7 @@ def run():
             assert ok, "pricing failed: %s" % msg
             return pr_id, ids
 
-        def approve_and_issue(pr_id):
+        def approve_and_issue(pr_id, issue=True):
             """Walk the REAL ladder, one distinct signer per stage."""
             svc.set_single_source(pr_id, "Sole authorised supplier for these parts", buyer)
             for _ in range(20):
@@ -103,6 +103,8 @@ def run():
                                 "id": 100 + pr_id}, "approve", "ok")
                     assert ok, "ladder stuck at %s: %s" % (s["stage"], msg)
             drafted = q("SELECT po_no FROM pr_requests WHERE id=?", pr_id)[0]["po_no"]
+            if not issue:
+                return drafted, None
             # issue_po needs every supplier on the vendor master
             _c = get_db(); _c.execute("INSERT OR IGNORE INTO proc_vendors (name, is_active, created_at) "
                 "SELECT DISTINCT TRIM(COALESCE(i.vendor, r.vendor)), 1, '2026-01-01' FROM pr_items i "
@@ -279,7 +281,14 @@ def run():
             "SELECT vendor FROM pr_items WHERE pr_id=? ORDER BY seq, id", pick_id)] \
             == ["RealSupplier", "OtherPick"], \
             "the line must follow the vendor Purchasing chose, and only that line"
-        approve_and_issue(pick_id)
+        # PROC-01: at 'approved' there is only the stand-in order, addressed to
+        # the header supplier, so emailing it would send OtherPick's line too.
+        approve_and_issue(pick_id, issue=False)
+        assert svc.email_po_to_vendor(pick_id, buyer) == (False, "issue_first")
+        assert not q("SELECT id FROM pr_events WHERE pr_id=? AND action='po_emailed'",
+                     pick_id), "a refused send must not log a po_emailed event"
+        ok, res = svc.issue_po(pick_id, buyer)
+        assert ok, "issue_po refused: %s" % res
         pk = q("SELECT * FROM pr_purchase_orders WHERE pr_id=? ORDER BY id", pick_id)
         assert [p["vendor"] for p in pk] == ["RealSupplier", "OtherPick"], \
             "the ORDER names the supplier Purchasing chose: %r" % [p["vendor"] for p in pk]
@@ -292,6 +301,13 @@ def run():
             "SELECT detail FROM pr_events WHERE pr_id=? AND action='po_emailed'", pick_id))
         assert "real@example.com" in trail and "suggested@example.com" not in trail, \
             "the PO was emailed to a supplier who was NOT selected: %s" % trail
+        assert "other@example.com" in trail, "each supplier gets its own order: %s" % trail
+        for p in b4["pos"]:
+            t = _pdf_text(pdfgen.po_pdf(b4, p))
+            mine, theirs = (("Pumpbearing", "Pumpgasket") if p["vendor"] == "RealSupplier"
+                            else ("Pumpgasket", "Pumpbearing"))
+            assert mine in t and theirs not in t, \
+                "%s carries another supplier's line" % p["po_no"]
 
         # =================================================================
         # 6. The orders must SUM to the request that authorised them: per-vendor
