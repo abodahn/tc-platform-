@@ -13,12 +13,14 @@ TC Platform — JSON API.
 """
 import hmac
 import os
+import re
 import sys
 from flask import Blueprint, jsonify, request, current_app
 from werkzeug.security import check_password_hash
 
 from config import Config
-from app.db import get_db, pg_host_kind, pg_internal_failure, pg_db_region
+from app.db import get_db, log_audit, pg_host_kind, pg_internal_failure, pg_db_region
+from app.accounts import services as accsvc
 from app.auth import login_required
 from app.security import has_permission
 from app.services import health as health_svc
@@ -155,26 +157,46 @@ def integrations_sync():
     """
     from app.db import _INTEGRATION_ENDPOINTS
 
+    # One global bucket on purpose: a per-IP key would trust X-Forwarded-For,
+    # which the caller can rotate. GO_ONLINE.ps1 calls this once per run, and
+    # TUNNEL_WATCHDOG.ps1 can re-run it every ~2 min (~32/h) while a system is
+    # down, so the cap sits well above that; the account lockout limits guessing.
+    allowed, retry = accsvc.rate_check("sync:all", 60, 3600, 3600)
+    if not allowed:
+        return jsonify({"ok": False, "error": "rate_limited", "retry_after": retry}), 429
+
     data = request.get_json(silent=True) or {}
     username = (data.get("username") or "").strip()
     password = data.get("password") or ""
     systems = data.get("systems") or {}
+    ip = request.remote_addr or ""
+    # Every refusal answers the same, so a guess never learns the password was right.
+    denied = jsonify({"ok": False, "error": "invalid_credentials"}), 401
 
     conn = get_db()
     try:
         row = conn.execute(
             "SELECT * FROM users WHERE username = ? AND is_active = 1", (username,)
         ).fetchone()
+        if row and accsvc.is_login_locked(row):
+            return denied
         if not row or not check_password_hash(row["password_hash"], password):
-            return jsonify({"ok": False, "error": "invalid_credentials"}), 401
-        if not has_permission(row["role"], "manage_integrations"):
-            return jsonify({"ok": False, "error": "forbidden"}), 403
+            if row:
+                accsvc.record_login_failure(row["id"])
+                log_audit(username, "login_failed", "Integrations sync: invalid credentials", ip)
+            return denied
+        if (not has_permission(row["role"], "manage_integrations")
+                or accsvc.login_block_reason(row)):
+            return denied
+        accsvc.on_login_success(row["id"])
 
         updated = []
         for key, base in systems.items():
             base = (base or "").strip().rstrip("/")
             ep = _INTEGRATION_ENDPOINTS.get(key)
-            if not base or not ep:
+            # Only quick-tunnel URLs (what GO_ONLINE.ps1 makes); other hosts go
+            # through Admin > Integrations, which needs a session and CSRF.
+            if not base or not ep or not re.fullmatch(r"https://[a-z0-9-]+\.trycloudflare\.com", base):
                 continue
             _port, hpath = ep
             health_url = base + "/" if hpath in ("", "/") else base + hpath
