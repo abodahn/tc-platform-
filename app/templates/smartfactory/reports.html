@@ -17,7 +17,7 @@
     ('costing','sf.rep_costing','Floor conversion cost — produced, scrap, minute rate and cost per piece.'),
     ('wash','sf.rep_wash','Executed wash lots — load, water, chemicals, heat index and deviations.')
   ] %}
-  {% for key,label,desc in cards %}
+  {% for key,label,desc in cards if not (key == 'costing' and price_blind()) %}
   <div class="panel">
     <div class="panel-head"><h3 data-i18n="{{ label }}">{{ key|capitalize }}</h3></div>
     <div class="panel-pad">

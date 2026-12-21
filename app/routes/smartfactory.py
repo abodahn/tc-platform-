@@ -31,7 +31,7 @@ Viewing needs `view_dashboard`; the (now redirecting) entry routes still need
 from flask import (Blueprint, render_template, request, redirect, url_for, flash,
                    send_file, abort)
 
-from app.auth import login_required, permission_required, current_user
+from app.auth import login_required, permission_required, current_user, price_blind
 from app.smartfactory import services as svc
 from app.smartfactory import approvals as appr
 
@@ -157,6 +157,8 @@ def workforce():
 @login_required
 @permission_required("view_dashboard")
 def costing():
+    if price_blind():          # owner 2026-12-12: warehouse roles see no cost
+        abort(403)
     return render_template("smartfactory/costing.html", active="sf_costing", **svc.costing())
 
 
@@ -173,6 +175,8 @@ def ai():
 @login_required
 @permission_required("view_dashboard")
 def intelligence():
+    if price_blind():
+        abort(403)
     return render_template("smartfactory/intelligence.html", active="sf_intel",
                            bridge=svc.efficiency_bridge(), bank=svc.minute_bank(), ship=svc.ship_risk())
 
@@ -188,6 +192,8 @@ def intelligence():
 @login_required
 @permission_required("view_dashboard")
 def approvals():
+    if price_blind():
+        abort(403)
     status = request.args.get("status", "open")
     return render_template("smartfactory/approvals.html", active="sf_approvals",
                            rows=appr.list_approvals(status), status=status,
@@ -235,6 +241,8 @@ def report_export(kind, fmt):
     """Same four downloads, now of the REAL records. The owning modules export
     their own datasets too (/mes/export, /quality/export, /wash/export); these stay
     because they are the cross-module cut /factory presents on one screen."""
+    if kind == "costing" and price_blind():   # before datasets: it builds costing eagerly
+        abort(403)
     import io
     import csv
     datasets = {
