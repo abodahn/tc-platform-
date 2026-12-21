@@ -4,7 +4,7 @@ import io
 
 import pytest
 
-from _support import login_admin, get_csrf
+from _support import login_admin, login_as, get_csrf
 
 
 @pytest.fixture()
@@ -152,3 +152,78 @@ def test_store_owner_scoping(bi):
         everyone = [d["name"] for d in store.list_datasets()]
         assert "A" in alice and "B" not in alice        # scoped
         assert "A" in everyone and "B" in everyone       # admin/all view
+
+
+def test_save_rejects_unsafe_chart_id(bi):
+    a, c = bi
+    r, tok = _upload(c)
+    dsid = r.get_json()["dataset_id"]
+    bad = {"name": "X", "kpis": [], "charts": [{"id": '" onmouseover=alert(1) x="', "type": "bar"}]}
+    r = c.post("/bi/dashboard/save", json={"dataset_id": dsid, "spec": bad},
+               headers={"X-CSRF-Token": tok})
+    assert r.status_code == 400
+    # the client escape also covers dashboards stored before the server check
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "app/static/js/bi.js").read_text(encoding="utf-8")
+    assert '.replace(/"/g, "&quot;")' in js
+
+
+def _admin_objects(a, c):
+    """As admin: a dataset, a saved dashboard, an alert and a digest."""
+    from config import Config
+    from app.db import get_db
+    with a.app_context():
+        conn = get_db()
+        conn.execute("UPDATE users SET email=? WHERE username=?", ("bi-admin@platform.test", Config.ADMIN_USER))
+        conn.commit()
+        conn.close()
+    r, tok = _upload(c)
+    dsid = r.get_json()["dataset_id"]
+    spec = c.get(f"/bi/api/dataset/{dsid}").get_json()["dashboard"]
+    did = c.post("/bi/dashboard/save", json={"dataset_id": dsid, "name": "D", "spec": spec},
+                 headers={"X-CSRF-Token": tok}).get_json()["id"]
+    aid = c.post("/bi/alert", json={"dataset_id": dsid, "column_name": "Sales", "op": ">", "threshold": 1},
+                 headers={"X-CSRF-Token": tok}).get_json()["id"]
+    dg = c.post("/bi/digest", json={"dashboard_id": did, "recipients": "x@outside.example, BI-Admin@platform.test"},
+                headers={"X-CSRF-Token": tok})
+    assert dg.status_code == 200
+    return dsid, did, aid, dg.get_json()["id"], spec
+
+
+def test_non_owner_cannot_reach_others_bi_objects(bi):
+    a, c = bi
+    dsid, did, aid, dgid, spec = _admin_objects(a, c)
+    # normal_user is procurement-only and never reaches /bi; take a non-admin who does
+    login_as(c, a, "production_manager")
+    tok = get_csrf(c)
+    h = {"X-CSRF-Token": tok}
+    assert c.get(f"/bi/dashboard/{did}").status_code == 403
+    assert c.post("/bi/dashboard/save", json={"dash_id": did, "spec": spec}, headers=h).status_code == 403
+    assert c.post(f"/bi/dashboard/{did}/pin", json={"pinned": True}, headers=h).status_code == 403
+    assert c.post(f"/bi/dashboard/{did}/delete", headers=h).status_code == 403
+    assert c.get(f"/bi/api/dataset/{dsid}/alerts").status_code == 403
+    assert c.post("/bi/alert", json={"dataset_id": dsid, "column_name": "Sales"}, headers=h).status_code == 403
+    assert c.post(f"/bi/alert/{aid}/delete", headers=h).status_code == 403
+    assert c.post("/bi/digest", json={"dashboard_id": did, "recipients": "a@b.c"}, headers=h).status_code == 403
+    assert c.post(f"/bi/digest/{dgid}/send", headers=h).status_code == 403
+    assert c.post(f"/bi/digest/{dgid}/delete", headers=h).status_code == 403
+    # the admin still reaches everything
+    login_admin(c)
+    assert c.get(f"/bi/dashboard/{did}").status_code == 200
+
+
+def test_digest_only_mails_platform_users(bi, monkeypatch):
+    a, c = bi
+    dsid, did, aid, dgid, spec = _admin_objects(a, c)
+    from app.services.bi import jobs, store
+    sent = {}
+    monkeypatch.setattr(jobs, "_send_email_to", lambda to, subj, body: sent.setdefault("to", to) and True)
+    with a.app_context():
+        # a digest stored before the rule, still holding an outside address
+        old = store.create_digest(did, "x@outside.example,bi-admin@platform.test", "weekly", "admin")
+        assert jobs.send_digest(old)
+    assert sent["to"] == ["bi-admin@platform.test"]
+    tok = get_csrf(c)
+    r = c.post("/bi/digest", json={"dashboard_id": did, "recipients": "x@outside.example"},
+               headers={"X-CSRF-Token": tok})
+    assert r.status_code == 400

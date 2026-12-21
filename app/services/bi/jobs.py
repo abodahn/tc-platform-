@@ -139,6 +139,23 @@ def _digest_body(dash, ds, lang="en"):
     return "\n".join(lines)
 
 
+def platform_recipients(raw):
+    """Keep only addresses of active platform users (case-insensitive), so a
+    digest never mails company data outside. Checked again at every send, which
+    also covers digests stored before this rule."""
+    wanted = [e.strip() for e in (raw or "").split(",") if e.strip()]
+    if not wanted:
+        return []
+    conn = get_db()
+    try:
+        rows = conn.execute("SELECT LOWER(email) AS e FROM users "
+                            "WHERE is_active=1 AND email IS NOT NULL AND email<>''").fetchall()
+    finally:
+        conn.close()
+    allowed = {r["e"] for r in rows}
+    return [e for e in wanted if e.lower() in allowed]
+
+
 def send_digest(digest_id):
     """Send one digest now. Returns True on send."""
     digests = {d["id"]: d for d in store.list_digests()}
@@ -151,7 +168,7 @@ def send_digest(digest_id):
     ds = store.get_dataset(dash["dataset_id"])
     if not ds:
         return False
-    recipients = [e.strip() for e in (d["recipients"] or "").split(",") if e.strip()]
+    recipients = platform_recipients(d["recipients"])
     ok = _send_email_to(recipients, f"[TC Platform] {dash['name']} — dashboard digest",
                         _digest_body(dash, ds, dash.get("lang", "en")))
     if ok:
