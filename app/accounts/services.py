@@ -834,15 +834,27 @@ def approve(admin, uid, role=None, scope_department=None, scope_section=None):
         if not u:
             return False, "not_found"
         u = dict(u)
-        role = role or get_setting("default_role", "normal_user") or "normal_user"
+        role = role or u["role"]   # omitted role keeps the signup role
         if not _role_ok(admin, role):
             return False, "forbidden_role"
+        from app.security import user_has_permission
+        # users_approve alone (it_manager) may approve as-is; changing role/scope needs users_assign_role
+        if not user_has_permission(admin, "users_assign_role") and (
+                role != u["role"] or scope_department or scope_section):
+            return False, "forbidden_role"
         now = utcnow()
-        conn.execute("UPDATE users SET account_status=?, is_active=1, role=?, scope_department=?, "
-                     "scope_section=?, approved_by=?, approved_at=?, rejected_by=NULL, rejected_at=NULL, "
-                     "rejection_reason=NULL, email_verified_at=COALESCE(email_verified_at,?) WHERE id=?",
-                     (C.AccountStatus.ACTIVE, role, scope_department or None, scope_section or None,
-                      (admin or {}).get("username"), now, now, uid))
+        # status guard in the UPDATE: only a pending signup can be approved (no re-activating
+        # suspended/rejected accounts, no double approval racing in parallel)
+        cur = conn.execute("UPDATE users SET account_status=?, is_active=1, role=?, scope_department=?, "
+                           "scope_section=?, approved_by=?, approved_at=?, rejected_by=NULL, rejected_at=NULL, "
+                           "rejection_reason=NULL, email_verified_at=COALESCE(email_verified_at,?) "
+                           "WHERE id=? AND account_status IN (?,?,?)",
+                           (C.AccountStatus.ACTIVE, role, scope_department or None, scope_section or None,
+                            (admin or {}).get("username"), now, now, uid,
+                            C.AccountStatus.PENDING_VERIFICATION, C.AccountStatus.EMAIL_VERIFIED,
+                            C.AccountStatus.PENDING_APPROVAL))
+        if cur.rowcount == 0:
+            return False, "not_pending"
         conn.commit()
     finally:
         conn.close()
