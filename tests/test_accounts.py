@@ -252,3 +252,31 @@ def test_super_admin_may_assign_role_on_approve(app):
     _approve(ac, uid, role="cfo")
     assert _state(app, uid) == ("active", "cfo", 1)
     assert "not_pending" in _approve(ac, uid, role="cfo")   # double approval refused
+
+
+def test_it_manager_approve_keeps_existing_scope(app, itm):
+    uid = _mkuser(app, "pend_scope", "normal_user", "pending_approval", 0)
+    with app.app_context():
+        from app.db import get_db
+        cc = get_db()
+        cc.execute("UPDATE users SET scope_department='Finance' WHERE id=?", (uid,))
+        cc.commit()
+        _approve(itm, uid, role="normal_user")             # blank scope fields
+        r = cc.execute("SELECT account_status,scope_department FROM users WHERE id=?", (uid,)).fetchone()
+        cc.close()
+    assert (r["account_status"], r["scope_department"]) == ("active", "Finance")
+
+
+def test_old_verify_link_does_not_revive_rejected_signup(app):
+    c = app.test_client()
+    _signup(c, email="rej.link@tcgarments.com", employee_id="E-7302")
+    t = CAP["v"].split("token=")[1]
+    with app.app_context():
+        from app.db import get_db
+        cc = get_db()
+        uid = cc.execute("SELECT id FROM users WHERE email='rej.link@tcgarments.com'").fetchone()["id"]
+        cc.execute("UPDATE users SET account_status='rejected' WHERE id=?", (uid,))
+        cc.commit()
+        cc.close()
+    assert "Verification problem" in c.get("/verify-email?token=" + t).get_data(as_text=True)
+    assert _state(app, uid)[0] == "rejected"

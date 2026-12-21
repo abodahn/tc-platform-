@@ -495,9 +495,13 @@ def verify_email(raw):
         if not u:
             conn.commit()
             return "verify_invalid"
-        if u["account_status"] == C.AccountStatus.ACTIVE:
+        if u["account_status"] != C.AccountStatus.PENDING_VERIFICATION:
             conn.commit()
-            return "verify_already"
+            # an old link must not revive a rejected/suspended signup (PLT-02)
+            return {C.AccountStatus.ACTIVE: "verify_already",
+                    C.AccountStatus.EMAIL_VERIFIED: "verify_pending_approval",
+                    C.AccountStatus.PENDING_APPROVAL: "verify_pending_approval"}.get(
+                u["account_status"], "verify_invalid")
         mode = get_setting("registration_mode", C.RegistrationMode.EMAIL_THEN_ADMIN)
         now = utcnow()
         needs_approval = mode in (C.RegistrationMode.EMAIL_THEN_ADMIN, C.RegistrationMode.ADMIN_ONLY)
@@ -839,9 +843,11 @@ def approve(admin, uid, role=None, scope_department=None, scope_section=None):
             return False, "forbidden_role"
         from app.security import user_has_permission
         # users_approve alone (it_manager) may approve as-is; changing role/scope needs users_assign_role
-        if not user_has_permission(admin, "users_assign_role") and (
-                role != u["role"] or scope_department or scope_section):
-            return False, "forbidden_role"
+        if not user_has_permission(admin, "users_assign_role"):
+            if role != u["role"] or scope_department or scope_section:
+                return False, "forbidden_role"
+            # blank scope fields must not clear a scope an IT director already set
+            scope_department, scope_section = u.get("scope_department"), u.get("scope_section")
         now = utcnow()
         # status guard in the UPDATE: only a pending signup can be approved (no re-activating
         # suspended/rejected accounts, no double approval racing in parallel)
