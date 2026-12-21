@@ -208,7 +208,7 @@ def dashboard_page():
                 specs.append(spec)
             stages = an.stage_times(f, conn=conn)
             suppliers = an.supplier_performance(f, conn=conn, money=full)
-            sig = an.pr_signals(f, conn=conn)        # decisions + rejections: one grouped statement
+            sig = an.pr_signals(f, conn=conn)        # decisions + rejections: one grouped statement
             rejects = an.rejections(f, sig=sig)
             year, budget = an.budget_vs_actual(f, conn=conn) if full else (None, [])
             prices = an.price_history(f, rise, request.args.get("item", "")[:200], conn=conn) if full else None
@@ -372,13 +372,16 @@ def _overdue():
                  with_due_soon=request.args.get("soon") == "1", lang=_lang())
     money = {} if price_blind(user) else svc.money_views(
         user, [{"id": r["pr_id"], "requester": r["requester"], "current_seq": r["seq"],
-                "status": "pending"} for r in d["approvals"]])
+                "status": "pending"} for r in d["approvals"]]
+        + [{"id": r["pr_id"], "requester": r["requester"], "current_seq": 0,
+            "status": "approved"} for r in d["no_po"]])
     priced = lambda r: money.get(r["pr_id"]) in ("full", "own") and \
         (r.get("pricing_status") or "priced") == "priced"
-    for r in d["approvals"]:
+    rows = d["approvals"] + d["no_po"]
+    for r in rows:
         r["show_money"] = priced(r)
-    d["value_egp"] = round(sum(r["value_egp"] for r in d["approvals"] if r["show_money"]), 2)
-    d["any_money"] = any(r["show_money"] for r in d["approvals"])
+    d["value_egp"] = round(sum(r["value_egp"] for r in rows if r["show_money"]), 2)
+    d["any_money"] = any(r["show_money"] for r in rows)
     return d
 
 
@@ -390,7 +393,8 @@ def analytics_overdue():
     d = _overdue()
     return render_template("approvals/overdue.html", d=d, T=_T(lang), lang=lang,
                            rule=an.t("proc.analytics.ovd.rule", lang).format(
-                               warn=d["warn_days"], overdue=d["overdue_days"]),
+                               warn=d["warn_days"], overdue=d["overdue_days"],
+                               nopo=an.NO_PO_DAYS),
                            active="proc_overdue")
 
 
@@ -435,6 +439,26 @@ def analytics_overdue_xlsx():
         for n, i in enumerate(r["items"], start=1):
             _add(ai, [r["pr_no"], r["department"], r["stage_label"], r["days_on_rung"], n,
                        i["item"], i["description"], i["qty"], i["unit"], i["current_stock"],
+                       i["vendor"] or r.get("vendor"), (i["eta"] or "")[:10], i["notes"]]
+                      + (([i["unit_cost"], i["line_total"], r["currency"]] if r["show_money"]
+                          else [None, None, None]) if m else []))
+    npo = wb.create_sheet("Approved, no PO")
+    _add(npo, ["Request", "Title", "Department", "Requester", "Priority", "Approved on",
+                "Days since approved", "Required by", "Supplier", "Lines"]
+               + (["Value (EGP)"] if m else []))
+    for r in d["no_po"]:
+        _add(npo, [r["pr_no"], r["title"], r["department"], r["requester_name"] or r["requester"],
+                    r.get("priority"), (r["approved_at"] or "")[:10], r["days_since_approved"],
+                    (r.get("req_del_date") or "")[:10], r.get("vendor"), len(r["items"])]
+                   + ([r["value_egp"] if r["show_money"] else None] if m else []))
+    ni = wb.create_sheet("No-PO items")
+    _add(ni, ["Request", "Department", "Days since approved", "#", "Item", "Description", "Qty",
+               "Unit", "In stock", "Supplier", "ETA", "Notes"]
+              + (["Unit price", "Line total", "Currency"] if m else []))
+    for r in d["no_po"]:
+        for n, i in enumerate(r["items"], start=1):
+            _add(ni, [r["pr_no"], r["department"], r["days_since_approved"], n, i["item"],
+                       i["description"], i["qty"], i["unit"], i["current_stock"],
                        i["vendor"] or r.get("vendor"), (i["eta"] or "")[:10], i["notes"]]
                       + (([i["unit_cost"], i["line_total"], r["currency"]] if r["show_money"]
                           else [None, None, None]) if m else []))

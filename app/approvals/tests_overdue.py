@@ -47,6 +47,19 @@ def run():
                      "(SELECT current_seq FROM pr_requests WHERE id=?)", (pid, pid))
         conn.commit()
         conn.close()
+        from datetime import datetime, timedelta, timezone
+        utc = lambda days: (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+        nopo = {}
+        for tag, status, days in (("old", "approved", 10), ("new", "approved", 0), ("po", "po_issued", 10)):
+            q, qno = svc.create_pr({"title": "OVD nopo " + tag, "department": "IT", "currency": "EGP"},
+                                   [{"item": "OVD-NOPO-" + tag.upper(), "qty": 1, "unit_price": 4321}],
+                                   user, submit=True, priced=True)
+            conn = get_db()
+            conn.execute("UPDATE pr_requests SET status=?, current_seq=0, approved_at=? WHERE id=?",
+                         (status, utc(days), q))
+            conn.commit()
+            conn.close()
+            nopo[tag] = qno
 
         def client(who):
             from flask import g
@@ -63,12 +76,21 @@ def run():
         ok("the stuck request is listed", no in html)
         ok("its item lines are shown", "OVD-THREAD" in html and "OVD-NEEDLE" in html)
         ok("money shown to a full money view", "98,765.00" in html)
+        ok("approved 10 days ago without a PO is listed, with its line",
+           nopo["old"] in html and "OVD-NOPO-OLD" in html)
+        ok("approved today is not late yet; a PO-issued one is not listed",
+           nopo["new"] not in html and nopo["po"] not in html)
         x = sa.get("/procurement/analytics/overdue.xlsx")
         ok("Excel downloads", x.status_code == 200, x.status_code)
         import openpyxl
         wb = openpyxl.load_workbook(io.BytesIO(x.data))
-        ok("Excel has the four sheets", wb.sheetnames == ["Overdue approvals", "Approval items",
-                                                          "Late deliveries", "Delivery items"], wb.sheetnames)
+        ok("Excel has the six sheets", wb.sheetnames == ["Overdue approvals", "Approval items",
+                                                         "Approved, no PO", "No-PO items",
+                                                         "Late deliveries", "Delivery items"], wb.sheetnames)
+        ok("Excel lists the no-PO request and its line",
+           any(row[0] == nopo["old"] for row in wb["Approved, no PO"].iter_rows(values_only=True))
+           and any(row[0] == nopo["old"] and row[4] == "OVD-NOPO-OLD"
+                   for row in wb["No-PO items"].iter_rows(values_only=True)))
         items = [row for row in wb["Approval items"].iter_rows(values_only=True) if row[0] == no]
         ok("Excel lists every line", len(items) == 2, items)
         cell = [c for c in wb["Approval items"][2] if c.value and str(c.value).startswith("=40")]

@@ -829,6 +829,11 @@ def _ts(col):
     return "REPLACE(SUBSTR(COALESCE(%s, ''), 1, 19), 'T', ' ')" % col
 
 
+# Approved this many days ago and still without a PO = a decision signal here and
+# a section of the Overdue report (overdue.py) — one number, so they always agree.
+NO_PO_DAYS = 3
+
+
 def pr_signals(f, today=None, conn=None, now=None):
     """The per-department counts behind the decisions panel AND the rejections
     card, in two statements (the aging knobs, then one grouped pass over S):
@@ -885,7 +890,7 @@ def pr_signals(f, today=None, conn=None, now=None):
                "GROUP BY pr_id) v ON v.pr_id = d.pr_id "
                "GROUP BY d.department")
         rows = [dict(r) for r in conn.execute(
-            sql, w_args + [cut(od), cut(low), cut(low), cut(3), cut(3)] + f_args).fetchall()]
+            sql, w_args + [cut(od), cut(low), cut(low), cut(NO_PO_DAYS), cut(NO_PO_DAYS)] + f_args).fetchall()]
     finally:
         if own:
             conn.close()
@@ -1568,8 +1573,8 @@ I18N = {
     "proc.analytics.rel.budgets": ("Budgets", "الموازنات", "Bütçeler"),
     "proc.analytics.rel.overdue": ("Overdue report", "تقرير المتأخرات", "Gecikme raporu"),
     "proc.analytics.ovd.title": ("Overdue report", "تقرير المتأخرات", "Gecikme raporu"),
-    "proc.analytics.ovd.sub": ("Every request held up past its time — stuck on a signature or still waiting for goods — with all of its item lines.", "كل طلب متأخر عن وقته — واقف على توقيع أو لسه مستني البضاعة — ومعاه كل بنوده.", "Süresini aşan her talep — imzada bekleyen ya da hâlâ mal bekleyen — tüm kalemleriyle."),
-    "proc.analytics.ovd.rule": ("Overdue = {overdue} days or more on the same rung (due soon from {warn}), or past the promised delivery date.", "المتأخر = {overdue} يوم أو أكثر على نفس المرحلة (يقترب من التأخر من {warn})، أو عدّى ميعاد التسليم المتفق عليه.", "Gecikmiş = aynı basamakta {overdue} gün veya daha fazla (yaklaşan: {warn} günden itibaren) ya da söz verilen teslim tarihi geçmiş."),
+    "proc.analytics.ovd.sub": ("Every request held up past its time — stuck on a signature, approved with no purchase order, or still waiting for goods — with all of its item lines.", "كل طلب متأخر عن وقته — واقف على توقيع، أو اتعتمد ومفيش أمر شراء، أو لسه مستني البضاعة — ومعاه كل بنوده.", "Süresini aşan her talep — imzada bekleyen, onaylanıp siparişi açılmayan ya da hâlâ mal bekleyen — tüm kalemleriyle."),
+    "proc.analytics.ovd.rule": ("Overdue = {overdue} days or more on the same rung (due soon from {warn}), approved {nopo} days or more with no purchase order, or past the promised delivery date.", "المتأخر = {overdue} يوم أو أكثر على نفس المرحلة (يقترب من التأخر من {warn})، أو اتعتمد من {nopo} أيام أو أكثر ومفيش أمر شراء، أو عدّى ميعاد التسليم المتفق عليه.", "Gecikmiş = aynı basamakta {overdue} gün veya daha fazla (yaklaşan: {warn} günden itibaren), {nopo} gün veya daha uzun süredir onaylı ama siparişsiz ya da söz verilen teslim tarihi geçmiş."),
     "proc.analytics.ovd.k_appr": ("Overdue approvals", "اعتمادات متأخرة", "Geciken onaylar"),
     "proc.analytics.ovd.k_late": ("Late deliveries", "تسليمات متأخرة", "Geciken teslimatlar"),
     "proc.analytics.ovd.k_items": ("Item lines involved", "البنود المتأثرة", "İlgili kalemler"),
@@ -1584,6 +1589,11 @@ I18N = {
     "proc.analytics.ovd.open_all": ("Open all", "افتح الكل", "Tümünü aç"),
     "proc.analytics.ovd.close_all": ("Close all", "اقفل الكل", "Tümünü kapat"),
     "proc.analytics.ovd.s_appr": ("Stuck on a signature", "واقف على توقيع", "İmzada bekleyen"),
+    "proc.analytics.ovd.s_nopo": ("Approved, no purchase order", "اتعتمد ولسه مفيش أمر شراء", "Onaylı, henüz sipariş yok"),
+    "proc.analytics.ovd.k_nopo": ("Approved, no PO", "معتمد بدون أمر شراء", "Onaylı, siparişsiz"),
+    "proc.analytics.ovd.none_nopo": ("Every approved request has its purchase order.", "كل الطلبات المعتمدة اتعملها أمر شراء.", "Onaylanan her talebin siparişi var."),
+    "proc.analytics.ovd.approved_on": ("Approved on", "اتعتمد في", "Onay tarihi"),
+    "proc.analytics.ovd.since_approved": ("Since approved", "من وقت الاعتماد", "Onaydan beri"),
     "proc.analytics.ovd.s_late": ("Waiting for goods", "مستني البضاعة", "Mal bekleyen"),
     "proc.analytics.ovd.signers": ("Who can sign", "مين يقدر يوقّع", "Kim imzalayabilir"),
     "proc.analytics.ovd.nobody": ("No one can sign this rung", "مفيش حد يقدر يوقّع المرحلة دي", "Bu basamağı imzalayabilecek kimse yok"),

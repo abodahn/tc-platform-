@@ -1,3 +1,6 @@
+/* five KPI cards: one row on desktop, wraps cleanly down to one per row on a phone */
+.grid.ovd-kpis { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+
 /* Overdue report (/procurement/analytics/overdue). Rows are <details>: the
    summary is the one-line verdict, the body holds every item line. */
 .content.proc .ovd-tools { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: end; }
