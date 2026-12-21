@@ -58,7 +58,7 @@ def _no_po(conn, dept):
     from app.approvals.analytics import NO_PO_DAYS
     sql, args = _NO_PO_SQL, ()
     if dept:
-        sql, args = sql + " AND department = ?", (dept,)
+        sql, args = sql + " AND TRIM(department) = ?", (dept,)
     out = []
     for r in conn.execute(sql, args).fetchall():
         d = dict(r)

@@ -830,7 +830,7 @@ def _ts(col):
 
 
 # Approved this many days ago and still without a PO = a decision signal here and
-# a section of the Overdue report (overdue.py) — one number, so they always agree.
+# a section of the Overdue report (overdue.py) — one threshold for both (the panel also applies its period filters).
 NO_PO_DAYS = 3
 
 
