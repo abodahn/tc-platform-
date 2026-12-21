@@ -14,7 +14,7 @@
     <div class="sub" data-i18n="proc.analytics.ovd.sub">{{ T('proc.analytics.ovd.sub') }}</div>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
-    <a class="btn btn-primary btn-sm" href="{{ url_for('approvals.analytics_overdue_xlsx', **args) }}">
+    <a data-file-download class="btn btn-primary btn-sm" href="{{ url_for('approvals.analytics_overdue_xlsx', **args) }}">
       <svg class="ico" aria-hidden="true"><use href="#i-download"></use></svg>
       <span data-i18n="proc.analytics.ovd.export">{{ T('proc.analytics.ovd.export') }}</span></a>
     <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.index') }}" data-i18n="proc.analytics.back">{{ T('proc.analytics.back') }}</a>
