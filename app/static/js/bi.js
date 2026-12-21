@@ -21,7 +21,7 @@
     return fetch(url, { method: "POST", headers: { "X-CSRF-Token": CSRF, "Content-Type": "application/json" },
       body: JSON.stringify(body || {}) });
   }
-  function esc(s) { var d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; }
+  function esc(s) { var d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
   function fmt(v, format) {
     if (v == null || isNaN(v)) return "—";
     if (format === "percent") return (Math.round(v * 10) / 10) + "%";

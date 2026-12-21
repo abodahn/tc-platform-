@@ -66,13 +66,31 @@ def _resolve_broadcast(ext_key):
         conn.close()
 
 
+def _owner_may_read(owner, *owners):
+    """Background-job twin of the route owner check: `owner` (who set up the
+    alert/digest) must own every object in the chain, or be an active admin.
+    Stops rows created before the route checks from leaking another's data."""
+    if owner and all(o == owner for o in owners):
+        return True
+    if not owner:
+        return False
+    from app.security import user_has_permission
+    conn = get_db()
+    try:
+        u = conn.execute("SELECT * FROM users WHERE username=? AND is_active=1 "
+                         "AND COALESCE(account_status,'active')='active'", (owner,)).fetchone()
+    finally:
+        conn.close()
+    return bool(u) and user_has_permission(dict(u), "access_admin")
+
+
 def evaluate_alerts():
     """Check every BI alert; raise a notification on a fresh breach. Returns the
     number of new breach notifications created."""
     created = 0
     for a in store.list_alerts():
         ds = store.get_dataset(a["dataset_id"])
-        if not ds:
+        if not ds or not _owner_may_read(a.get("owner"), ds["meta"].get("owner")):
             continue
         try:
             val = analyze.kpi_value(ds["columns"], ds["rows"], a["column_name"], a["agg"])
@@ -139,6 +157,24 @@ def _digest_body(dash, ds, lang="en"):
     return "\n".join(lines)
 
 
+def platform_recipients(raw):
+    """Keep only addresses of active platform users (case-insensitive), so a
+    digest never mails company data outside. Checked again at every send, which
+    also covers digests stored before this rule."""
+    wanted = [e.strip() for e in (raw or "").split(",") if e.strip()]
+    if not wanted:
+        return []
+    conn = get_db()
+    try:
+        rows = conn.execute("SELECT LOWER(email) AS e FROM users "
+                            "WHERE is_active=1 AND COALESCE(account_status,'active')='active' "
+                            "AND email IS NOT NULL AND email<>''").fetchall()
+    finally:
+        conn.close()
+    allowed = {r["e"] for r in rows}
+    return [e for e in wanted if e.lower() in allowed]
+
+
 def send_digest(digest_id):
     """Send one digest now. Returns True on send."""
     digests = {d["id"]: d for d in store.list_digests()}
@@ -149,9 +185,9 @@ def send_digest(digest_id):
     if not dash:
         return False
     ds = store.get_dataset(dash["dataset_id"])
-    if not ds:
+    if not ds or not _owner_may_read(d.get("owner"), dash.get("owner"), ds["meta"].get("owner")):
         return False
-    recipients = [e.strip() for e in (d["recipients"] or "").split(",") if e.strip()]
+    recipients = platform_recipients(d["recipients"])
     ok = _send_email_to(recipients, f"[TC Platform] {dash['name']} — dashboard digest",
                         _digest_body(dash, ds, dash.get("lang", "en")))
     if ok:

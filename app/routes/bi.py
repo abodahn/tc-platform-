@@ -17,9 +17,10 @@ from flask import (Blueprint, render_template, request, redirect, url_for,
                    jsonify, abort, send_file, Response)
 
 import hmac
+import re
 
 from app.auth import login_required, permission_required, current_user, user_can
-from app.db import log_audit
+from app.db import get_db, log_audit
 from app.services.bi import (analyze, insights, jobs, profiler, query,
                              reader, recommender, store)
 from app.tabular import ACCEPT
@@ -33,17 +34,53 @@ def _me():
     return u["username"] if u else "system"
 
 
+def _int_or_400(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        abort(400)
+
+
 def _get_dataset_or_403(ds_id):
     """Load a dataset, enforcing ownership: a non-admin may only reach datasets
-    they created (admins reach any). 404 if missing, 403 if not permitted."""
-    ds = store.get_dataset(ds_id)
+    they created (admins reach any). 404 if missing, 403 if not permitted.
+    Deny by default: a row with no owner is admin-only."""
+    ds = store.get_dataset(_int_or_400(ds_id))
     if not ds:
         abort(404)
-    if not user_can("access_admin"):
-        owner = ds["meta"].get("owner")
-        if owner and owner != _me():
-            abort(403)
+    if not user_can("access_admin") and ds["meta"].get("owner") != _me():
+        abort(403)
     return ds
+
+
+_OWNED_TABLES = ("bi_dashboards", "bi_alerts", "bi_digests")
+
+
+def _own_or_403(table, rid):
+    """Ownership gate for dashboards / alerts / digests (same rule as datasets).
+    `table` is always one of the fixed names above, never user input."""
+    assert table in _OWNED_TABLES
+    conn = get_db()
+    try:
+        row = conn.execute(f"SELECT owner FROM {table} WHERE id=?",
+                           (_int_or_400(rid),)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        abort(404)
+    if not user_can("access_admin") and row["owner"] != _me():
+        abort(403)
+    return row
+
+
+# Every id the recommender (k_rows, k_<n>, c<n>) and the smart search
+# (q<ts>-<n>) produce; ids land in HTML attributes, so nothing else is stored.
+_SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,40}")
+
+
+def _spec_ids_ok(spec):
+    items = list(spec.get("charts") or []) + list(spec.get("kpis") or [])
+    return all(isinstance(i, dict) and isinstance(i.get("id"), str) and _SAFE_ID.fullmatch(i["id"]) for i in items)
 
 
 # --- pages ------------------------------------------------------------------
@@ -70,12 +107,11 @@ def dataset(ds_id):
 @bp.route("/dashboard/<int:dash_id>")
 @permission_required("open_module")
 def dashboard(dash_id):
+    _own_or_403("bi_dashboards", dash_id)
     d = store.get_dashboard(dash_id)
     if not d:
         abort(404)
-    ds = store.get_dataset(d["dataset_id"])
-    if not ds:
-        abort(404)
+    ds = _get_dataset_or_403(d["dataset_id"])
     return render_template("bi/dashboard.html", active="bi", dataset=ds["meta"],
                            dashboard=d["spec"], quality=ds["quality"], saved=d,
                            columns=ds["profile"]["columns"])
@@ -208,6 +244,12 @@ def dashboard_save():
     dash_id = body.get("dash_id")
     if not dataset_id and not dash_id:
         return jsonify(error="dataset_id required"), 400
+    if not isinstance(spec, dict) or not _spec_ids_ok(spec):
+        return jsonify(error="Invalid chart id."), 400
+    if dash_id:
+        _own_or_403("bi_dashboards", dash_id)   # an update never moves the dataset
+    else:
+        _get_dataset_or_403(dataset_id)
     new_id = store.save_dashboard(name, dataset_id, spec, _me(), lang, dash_id)
     log_audit(_me(), "bi_dashboard_save", f"dashboard={new_id}")
     return jsonify(id=new_id, redirect=url_for("bi.dashboard", dash_id=new_id))
@@ -216,6 +258,7 @@ def dashboard_save():
 @bp.route("/dashboard/<int:dash_id>/pin", methods=["POST"])
 @permission_required("open_module")
 def dashboard_pin(dash_id):
+    _own_or_403("bi_dashboards", dash_id)
     body = request.get_json(silent=True) or {}
     store.pin_dashboard(dash_id, bool(body.get("pinned", True)))
     return jsonify(ok=True)
@@ -224,6 +267,7 @@ def dashboard_pin(dash_id):
 @bp.route("/dashboard/<int:dash_id>/delete", methods=["POST"])
 @permission_required("open_module")
 def dashboard_delete(dash_id):
+    _own_or_403("bi_dashboards", dash_id)
     store.delete_dashboard(dash_id)
     return jsonify(ok=True)
 
@@ -340,6 +384,7 @@ def _wrap(text, width):
 @bp.route("/api/dataset/<int:ds_id>/alerts")
 @permission_required("open_module")
 def api_alerts(ds_id):
+    _get_dataset_or_403(ds_id)
     return jsonify(alerts=store.list_alerts(ds_id))
 
 
@@ -347,6 +392,7 @@ def api_alerts(ds_id):
 @permission_required("open_module")
 def alert_create():
     b = request.get_json(silent=True) or {}
+    _get_dataset_or_403(b.get("dataset_id"))
     try:
         aid = store.create_alert(b.get("name") or b.get("column_name"), b["dataset_id"],
                                  b["column_name"], b.get("agg", "sum"), b.get("op", ">"),
@@ -359,6 +405,7 @@ def alert_create():
 @bp.route("/alert/<int:alert_id>/delete", methods=["POST"])
 @permission_required("open_module")
 def alert_delete(alert_id):
+    _own_or_403("bi_alerts", alert_id)
     store.delete_alert(alert_id)
     return jsonify(ok=True)
 
@@ -368,8 +415,12 @@ def alert_delete(alert_id):
 @permission_required("open_module")
 def digest_create():
     b = request.get_json(silent=True) or {}
+    _own_or_403("bi_dashboards", b.get("dashboard_id"))
+    recipients = jobs.platform_recipients(b.get("recipients", ""))
+    if not recipients:
+        return jsonify(error="Recipients must be active platform users' emails."), 400
     try:
-        did = store.create_digest(b["dashboard_id"], b.get("recipients", ""),
+        did = store.create_digest(b["dashboard_id"], ", ".join(recipients),
                                   b.get("cadence", "weekly"), _me())
     except Exception as exc:  # noqa: BLE001
         return jsonify(error=str(exc)), 400
@@ -379,6 +430,7 @@ def digest_create():
 @bp.route("/digest/<int:digest_id>/send", methods=["POST"])
 @permission_required("open_module")
 def digest_send(digest_id):
+    _own_or_403("bi_digests", digest_id)
     ok = jobs.send_digest(digest_id)
     return jsonify(ok=ok, configured=bool(os.getenv("TC_SMTP_HOST")))
 
@@ -386,6 +438,7 @@ def digest_send(digest_id):
 @bp.route("/digest/<int:digest_id>/delete", methods=["POST"])
 @permission_required("open_module")
 def digest_delete(digest_id):
+    _own_or_403("bi_digests", digest_id)
     store.delete_digest(digest_id)
     return jsonify(ok=True)
 
