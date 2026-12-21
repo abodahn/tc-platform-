@@ -188,6 +188,12 @@ def run():
         def post(cli, url, data=None, **kw):
             return cli.post(url, data={"_csrf": "tok", **(data or {})}, **kw)
 
+        def csrf_ok(label, rr, need=True):
+            # every form's own _csrf input must carry the session token (app.js skips forms that already have one)
+            vals = [re.search(r'value="([^"]*)"', i) for i in re.findall(r'<input[^>]*name="_csrf"[^>]*>', rr.get_data(as_text=True))]
+            check(f"{label}: every _csrf input carries the token", (vals or not need) and all(v and v.group(1) == "tok" for v in vals),
+                  [v.group(1) if v else None for v in vals])
+
         hr, ta, req, mgr, other, four, plain, pay = (client(n) for n in (
             "t.hrm", "t.ta", "t.req", "t.mgr", "t.other", "t.four", "t.plain", "t.pay"))
 
@@ -197,10 +203,13 @@ def run():
         for p in pages:
             rr = hr.get(p)
             check(f"{p} 200 for the HR manager", rr.status_code == 200, rr.status_code)
+            csrf_ok(p, rr, need=False)   # the HR manager may see a page read-only
         for tab in ("rules", "calendar", "accrual", "ledger"):
             rr = hr.get(f"/hr/time/leave-admin?tab={tab}&preview_year={y}&employee_id={emp['TT-1']}")
             check(f"leave-admin {tab} renders", rr.status_code == 200, rr.status_code)
         check("T&A officer opens the console", ta.get("/hr/time/console").status_code == 200)
+        for p in pages:
+            csrf_ok(f"{p} as T&A", ta.get(p), need=p != "/hr/time/periods")   # no month is closable yet
         for p in pages:
             check(f"{p} refused to an employee", req.get(p).status_code in (302, 403))
         for p in ("/hr/me/attendance", "/hr/me/leave", "/hr/me/catalogue", "/hr/me/time-requests",
@@ -357,6 +366,9 @@ def run():
         check("IDOR: another employee cannot decide it", post(other, f"/hr/me/time-requests/{t1['id']}/decide",
                                                              {"decision": "approve"}).status_code == 404)
         check("the manager sees the request", mgr.get(f"/hr/me/time-requests/{t1['id']}").status_code == 200)
+        csrf_ok("pending request detail as the manager", mgr.get(f"/hr/me/time-requests/{t1['id']}"))
+        csrf_ok("the new-leave form", req.get("/hr/me/time-requests/new?kind=leave"))
+        csrf_ok("team attendance as the manager", mgr.get("/hr/team/attendance"))
         team = mgr.get("/hr/team/attendance").get_data(as_text=True)
         check("team view: own reports only", "TT-1" in team and "TT-4" in team and "TT-3" not in team)
         check("team view lists the waiting request", t1["ref"] in team)
@@ -648,6 +660,7 @@ def run():
         c.execute("UPDATE hrm_att_exceptions SET created_at='2026-01-01 00:00:00' WHERE work_date LIKE ?", (P + "%",))
         c.commit()
         c.close()
+        csrf_ok("closable month as T&A", ta.get(f"/hr/time/periods?period={P}"))
         rr = post(ta, "/hr/time/periods/close", {"period": P})
         c = get_db()
         tot = k.closed_totals(c, P)
@@ -764,6 +777,8 @@ def run():
                           f"/hr/me/time-requests/{t1['id']}"]:
             rr = hr.get(p)
             check(f"{p} renders with data", rr.status_code == 200, rr.status_code)
+            csrf_ok(f"{p} with data", rr, need=False)
+            csrf_ok(f"{p} with data as T&A", ta.get(p), need=False)
 
         review_fixes(app, get_db, k, wf, C, DV, E, L, R, emp, uid, U, client, post, sid, dev)
 
