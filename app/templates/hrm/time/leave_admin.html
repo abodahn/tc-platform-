@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "hrm/time/_m.html" import css, tag, csrf, blocked, lname %}
+{% from "hrm/time/_m.html" import css, tag, csrf, blocked, lname with context %}
 {% from "_views.html" import lv_head, lv_bar %}
 {% block title %}Leave administration{% endblock %}
 {% set back_parent = url_for('hrm.hub') %}

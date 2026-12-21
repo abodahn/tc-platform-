@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "hrm/_wfr.html" import wfr %}
-{% from "hrm/time/_m.html" import css, tag, req_label, csrf %}
+{% from "hrm/time/_m.html" import css, tag, req_label, csrf with context %}
 {% block title %}{{ r.ref }}{% endblock %}
 {% set back_parent = url_for('hrm_time.my_requests') if mine else url_for('hrm_time.team') %}
 {% block head %}{{ css() }}{% endblock %}

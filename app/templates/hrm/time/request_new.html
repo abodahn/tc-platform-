@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "hrm/time/_m.html" import css, tag, nolink, lname, csrf %}
+{% from "hrm/time/_m.html" import css, tag, nolink, lname, csrf with context %}
 {% block title %}New request{% endblock %}
 {% set back_parent = url_for('hrm_time.catalogue') %}
 {% block head %}{{ css() }}{% endblock %}
