@@ -13,12 +13,25 @@ URL = "/api/integrations/sync"
 PW = "Tc@12345"
 
 
+@pytest.fixture()
+def app(tmp_path, monkeypatch):
+    # Own SQLite file: never touch a DATABASE_URL the shell may have set.
+    from config import Config
+    monkeypatch.setattr(Config, "DB_PATH", tmp_path / "sync.db")
+    monkeypatch.setattr(Config, "DATABASE_URL", "")
+    from app import create_app
+    a = create_app()
+    a.config["TESTING"] = True
+    return a
+
+
 def _reset(app):
     with app.app_context():
         conn = get_db()
         try:
-            conn.execute("DELETE FROM auth_ratelimit")
-            conn.execute("UPDATE users SET failed_login_count=0, locked_until=NULL")
+            conn.execute("DELETE FROM auth_ratelimit WHERE bucket='sync:all'")
+            conn.execute("UPDATE users SET failed_login_count=0, locked_until=NULL "
+                         "WHERE username IN ('sync_admin','sync_plain')")
             conn.commit()
         finally:
             conn.close()
@@ -70,7 +83,7 @@ def test_only_trycloudflare_urls_are_saved(app, sync):
         "https://abc-def.trycloudflare.com"
 
 
-def test_rate_limited_after_30(sync):
-    for _ in range(30):
+def test_rate_limited_after_60(sync):
+    for _ in range(60):
         assert sync("nobody-here", "x").status_code == 401
     assert sync("sync_admin", PW).status_code == 429

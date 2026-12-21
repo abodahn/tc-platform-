@@ -158,8 +158,10 @@ def integrations_sync():
     from app.db import _INTEGRATION_ENDPOINTS
 
     # One global bucket on purpose: a per-IP key would trust X-Forwarded-For,
-    # which the caller can rotate. GO_ONLINE.ps1 calls this once per run.
-    allowed, retry = accsvc.rate_check("sync:all", 30, 3600, 3600)
+    # which the caller can rotate. GO_ONLINE.ps1 calls this once per run, and
+    # TUNNEL_WATCHDOG.ps1 can re-run it every ~2 min (~32/h) while a system is
+    # down, so the cap sits well above that; the account lockout limits guessing.
+    allowed, retry = accsvc.rate_check("sync:all", 60, 3600, 3600)
     if not allowed:
         return jsonify({"ok": False, "error": "rate_limited", "retry_after": retry}), 429
 
