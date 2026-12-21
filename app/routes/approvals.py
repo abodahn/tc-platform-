@@ -2956,7 +2956,9 @@ def email_po(pr_id):
     ok, res = svc.email_po_to_vendor(pr_id, _u(), ip=_ip())
     if not ok:
         flash({"no_vendor_email": "No email on file for this vendor — add one in Vendors.",
-               "not_approved": "The PO isn't ready to send yet."}.get(res)
+               "not_approved": "The PO isn't ready to send yet.",
+               "issue_first": "This request buys from more than one supplier. Issue the "
+                              "purchase orders first, then each supplier gets only its own order."}.get(res)
               or _QUOTE_ERRORS.get(res) or f"Could not send ({res}).", "error")
     elif res == "sent":
         flash("Purchase Order emailed to the vendor.", "success")
