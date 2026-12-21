@@ -1,0 +1,249 @@
+{% extends "base.html" %}
+{% block content_class %}proc{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}?v={{ static_v('css/procurement.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/proc-overdue.css') }}?v={{ static_v('css/proc-overdue.css') }}">{% endblock %}
+{% block title %}{{ T('proc.analytics.ovd.title') }}{% endblock %}
+{% block content %}
+{% set args = {} %}{% if d.dept %}{% set _ = args.update(dept=d.dept) %}{% endif %}{% if d.due_soon %}{% set _ = args.update(soon=1) %}{% endif %}
+{% macro n(v) %}{{ '%g'|format(v or 0) }}{% endmacro %}
+{% macro money(v, ccy) %}<bdi dir="ltr">{{ '{:,.2f}'.format(v or 0) }} {{ ccy or 'EGP' }}</bdi>{% endmacro %}
+
+<div class="page-head">
+  <div>
+    <h1 data-i18n="proc.analytics.ovd.title">{{ T('proc.analytics.ovd.title') }}</h1>
+    <div class="sub" data-i18n="proc.analytics.ovd.sub">{{ T('proc.analytics.ovd.sub') }}</div>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="btn btn-primary btn-sm" href="{{ url_for('approvals.analytics_overdue_xlsx', **args) }}">
+      <svg class="ico" aria-hidden="true"><use href="#i-download"></use></svg>
+      <span data-i18n="proc.analytics.ovd.export">{{ T('proc.analytics.ovd.export') }}</span></a>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.index') }}" data-i18n="proc.analytics.back">{{ T('proc.analytics.back') }}</a>
+  </div>
+</div>
+
+<div class="grid cols-4">
+  <div class="kpi{{ ' warn' if d.approvals else '' }}">
+    <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-clock"></use></svg></div>
+      <span class="ktrend b-critical">{{ d.overdue_days }}+</span></div>
+    <div class="kval">{{ d.approvals|length }}</div>
+    <div class="klabel" data-i18n="proc.analytics.ovd.k_appr">{{ T('proc.analytics.ovd.k_appr') }}</div>
+  </div>
+  <div class="kpi{{ ' warn' if d.deliveries else '' }}">
+    <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-boxes"></use></svg></div></div>
+    <div class="kval">{{ d.deliveries|length }}</div>
+    <div class="klabel" data-i18n="proc.analytics.ovd.k_late">{{ T('proc.analytics.ovd.k_late') }}</div>
+  </div>
+  <div class="kpi">
+    <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-report"></use></svg></div></div>
+    <div class="kval">{{ d.n_items }}</div>
+    <div class="klabel" data-i18n="proc.analytics.ovd.k_items">{{ T('proc.analytics.ovd.k_items') }}</div>
+  </div>
+  <div class="kpi">
+    <div class="ktop"><div class="kicon"><svg class="ico"><use href="#i-wallet"></use></svg></div></div>
+    <div class="kval">{{ '{:,.0f}'.format(d.value_egp) if d.any_money else '—' }}</div>
+    <div class="klabel" data-i18n="proc.analytics.ovd.k_value">{{ T('proc.analytics.ovd.k_value') }}</div>
+  </div>
+</div>
+
+<div class="panel mt-4"><div class="panel-pad">
+  <form method="get" action="{{ url_for('approvals.analytics_overdue') }}" class="ovd-tools" role="search">
+    <div>
+      <label for="ovd-dept" data-i18n="proc.analytics.ovd.dept">{{ T('proc.analytics.ovd.dept') }}</label>
+      <select id="ovd-dept" name="dept">
+        <option value="" data-i18n="proc.analytics.ovd.all_depts">{{ T('proc.analytics.ovd.all_depts') }}</option>
+        {% for x in d.departments %}<option value="{{ x }}" {% if x == d.dept %}selected{% endif %}>{{ x }}</option>{% endfor %}
+      </select>
+    </div>
+    <label class="ovd-check"><input type="checkbox" name="soon" value="1" {% if d.due_soon %}checked{% endif %}>
+      <span data-i18n="proc.analytics.ovd.due_soon">{{ T('proc.analytics.ovd.due_soon') }}</span></label>
+    <button class="btn btn-primary btn-sm" type="submit" data-i18n="proc.analytics.ovd.apply">{{ T('proc.analytics.ovd.apply') }}</button>
+    {% if args %}<a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.analytics_overdue') }}" data-i18n="proc.analytics.ovd.clear">{{ T('proc.analytics.ovd.clear') }}</a>{% endif %}
+    <div class="ovd-search">
+      <label for="ovd-q" class="sr-only" data-i18n="proc.analytics.ovd.search">{{ T('proc.analytics.ovd.search') }}</label>
+      <input id="ovd-q" type="search" autocomplete="off" data-ovd-q
+             placeholder="{{ T('proc.analytics.ovd.search') }}" data-i18n-placeholder="proc.analytics.ovd.search">
+    </div>
+  </form>
+  <div class="ovd-rule">{{ rule }}</div>
+</div></div>
+
+{# ---------------- stuck on a signature ---------------- #}
+<section class="panel mt-4" data-ovd-sec>
+  <div class="panel-head ovd-sec-head">
+    <h3><span data-i18n="proc.analytics.ovd.s_appr">{{ T('proc.analytics.ovd.s_appr') }}</span>
+      <span class="tag" data-ovd-count>{{ d.approvals|length }}</span></h3>
+    {% if d.approvals %}<div class="ovd-acts">
+      <button type="button" class="btn btn-ghost btn-sm" data-ovd-all="1" data-i18n="proc.analytics.ovd.open_all">{{ T('proc.analytics.ovd.open_all') }}</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-ovd-all="0" data-i18n="proc.analytics.ovd.close_all">{{ T('proc.analytics.ovd.close_all') }}</button>
+    </div>{% endif %}
+  </div>
+  <div class="panel-pad">
+    {% if d.approvals %}
+    <div class="ovd-list">
+    {% for r in d.approvals %}
+      {% set crit = r.level == 'overdue' %}
+      <details class="ovd-row{{ ' is-crit' if crit }}" style="--i:{{ loop.index0 }}"
+               data-ovd-text="{{ ([r.pr_no, r.title, r.department, r.stage_label, r.signers.role_names, r.requester_name or r.requester] + r.signers.people + (r['items']|map(attribute='item')|list) + (r['items']|map(attribute='description')|list) + (r['items']|map(attribute='vendor')|list))|reject('none')|join(' ')|lower }}">
+        <summary>
+          <span class="ovd-days{{ ' is-crit' if crit }}"><b>{{ n(r.days_on_rung) }}</b><small data-i18n="proc.analytics.ovd.days">{{ T('proc.analytics.ovd.days') }}</small></span>
+          <span class="ovd-pr"><b>{{ r.pr_no }}</b><span>{{ r.title|ut }}</span></span>
+          <span>{{ r.department or '—' }}</span>
+          <span><b>{{ r.seq }}. {{ r.stage_label }}</b>
+            <div class="ovd-sub clamp-2">{{ r.signers.people|join(', ') if r.signers.people else T('proc.analytics.ovd.nobody') }}</div></span>
+          <span class="ovd-num">{% if r.show_money %}{{ money(r.value_egp, 'EGP') }}{% else %}—{% endif %}</span>
+          <span class="ovd-lines">{{ r['items']|length }} <span data-i18n="proc.analytics.ovd.lines">{{ T('proc.analytics.ovd.lines') }}</span></span>
+          <svg class="ico ovd-chev" aria-hidden="true"><use href="#i-chevron"></use></svg>
+        </summary>
+        <div class="ovd-body">
+          <dl class="ovd-meta">
+            <div><dt data-i18n="proc.analytics.ovd.requester">{{ T('proc.analytics.ovd.requester') }}</dt><dd>{{ r.requester_name or r.requester or '—' }}</dd></div>
+            <div><dt data-i18n="proc.analytics.ovd.signers">{{ T('proc.analytics.ovd.signers') }}</dt><dd>{{ r.signers.role_names or '—' }}</dd></div>
+            <div><dt data-i18n="proc.analytics.ovd.submitted">{{ T('proc.analytics.ovd.submitted') }}</dt><dd>{{ r.submitted_at|lt if r.submitted_at else '—' }}</dd></div>
+            <div><dt data-i18n="proc.analytics.ovd.rung_since">{{ T('proc.analytics.ovd.rung_since') }}</dt><dd>{{ r.activated_at|lt if r.activated_at else '—' }}</dd></div>
+            <div><dt data-i18n="proc.analytics.ovd.since_submit">{{ T('proc.analytics.ovd.since_submit') }}</dt><dd>{{ n(r.days_since_submit) }} {{ T('proc.analytics.ovd.days') }}</dd></div>
+            {% if r.req_del_date %}<div><dt data-i18n="proc.analytics.ovd.required_by">{{ T('proc.analytics.ovd.required_by') }}</dt><dd><bdi dir="ltr">{{ r.req_del_date[:10] }}</bdi></dd></div>{% endif %}
+            {% if r.priority and r.priority != 'normal' %}<div><dt data-i18n="proc.analytics.ovd.priority">{{ T('proc.analytics.ovd.priority') }}</dt><dd>{{ r.priority|title }}</dd></div>{% endif %}
+          </dl>
+          {% if r['items'] %}
+          <div class="ovd-items"><table>
+            <thead><tr>
+              <th>#</th>
+              <th data-i18n="proc.analytics.ovd.i_item">{{ T('proc.analytics.ovd.i_item') }}</th>
+              <th data-i18n="proc.analytics.ovd.i_desc">{{ T('proc.analytics.ovd.i_desc') }}</th>
+              <th class="ovd-num" data-i18n="proc.analytics.ovd.i_qty">{{ T('proc.analytics.ovd.i_qty') }}</th>
+              <th data-i18n="proc.analytics.ovd.i_unit">{{ T('proc.analytics.ovd.i_unit') }}</th>
+              <th class="ovd-num" data-i18n="proc.analytics.ovd.i_stock">{{ T('proc.analytics.ovd.i_stock') }}</th>
+              <th data-i18n="proc.analytics.ovd.vendor">{{ T('proc.analytics.ovd.vendor') }}</th>
+              {% if r.show_money %}
+              <th class="ovd-num" data-i18n="proc.analytics.ovd.i_price">{{ T('proc.analytics.ovd.i_price') }}</th>
+              <th class="ovd-num" data-i18n="proc.analytics.ovd.i_total">{{ T('proc.analytics.ovd.i_total') }}</th>
+              {% endif %}
+              <th data-i18n="proc.analytics.ovd.i_notes">{{ T('proc.analytics.ovd.i_notes') }}</th>
+            </tr></thead>
+            <tbody>
+            {% for i in r['items'] %}
+              <tr>
+                <td class="ovd-num">{{ loop.index }}</td>
+                <td>{{ i.item or '—' }}</td>
+                <td>{{ i.description or '' }}</td>
+                <td class="ovd-num">{{ n(i.qty) }}</td>
+                <td>{{ i.unit or '' }}</td>
+                <td class="ovd-num">{{ n(i.current_stock) }}</td>
+                <td>{{ i.vendor or r.vendor or '—' }}</td>
+                {% if r.show_money %}
+                <td class="ovd-num">{{ money(i.unit_cost, r.currency) }}</td>
+                <td class="ovd-num">{{ money(i.line_total, r.currency) }}</td>
+                {% endif %}
+                <td>{{ i.notes or '' }}</td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table></div>
+          {% else %}<div class="ovd-empty" data-i18n="proc.analytics.ovd.no_items">{{ T('proc.analytics.ovd.no_items') }}</div>{% endif %}
+          <div class="ovd-foot"><a class="btn btn-sm" href="{{ url_for('approvals.detail', pr_id=r.pr_id) }}" data-i18n="proc.analytics.ovd.open_pr">{{ T('proc.analytics.ovd.open_pr') }}</a></div>
+        </div>
+      </details>
+    {% endfor %}
+    </div>
+    <div class="ovd-empty" data-ovd-nomatch hidden data-i18n="proc.analytics.ovd.no_match">{{ T('proc.analytics.ovd.no_match') }}</div>
+    {% else %}
+    <div class="ovd-empty" data-i18n="proc.analytics.ovd.none_appr">{{ T('proc.analytics.ovd.none_appr') }}</div>
+    {% endif %}
+  </div>
+</section>
+
+{# ---------------- waiting for goods ---------------- #}
+<section class="panel mt-4" data-ovd-sec>
+  <div class="panel-head ovd-sec-head">
+    <h3><span data-i18n="proc.analytics.ovd.s_late">{{ T('proc.analytics.ovd.s_late') }}</span>
+      <span class="tag" data-ovd-count>{{ d.deliveries|length }}</span></h3>
+    {% if d.deliveries %}<div class="ovd-acts">
+      <button type="button" class="btn btn-ghost btn-sm" data-ovd-all="1" data-i18n="proc.analytics.ovd.open_all">{{ T('proc.analytics.ovd.open_all') }}</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-ovd-all="0" data-i18n="proc.analytics.ovd.close_all">{{ T('proc.analytics.ovd.close_all') }}</button>
+    </div>{% endif %}
+  </div>
+  <div class="panel-pad">
+    {% if d.deliveries %}
+    <div class="ovd-list">
+    {% for p in d.deliveries %}
+      {% set lines = p.lines or [] %}
+      {% set sup = p.vendor or p.head_vendor %}
+      <details class="ovd-row is-crit" style="--i:{{ loop.index0 }}"
+               data-ovd-text="{{ ([p.pr_no, p.po_no, p.title, p.department, sup] + (lines|map(attribute='item')|list) + (lines|map(attribute='description')|list))|reject('none')|join(' ')|lower }}">
+        <summary>
+          <span class="ovd-days is-crit"><b>{{ p.days_late }}</b><small data-i18n="proc.analytics.ovd.late_by">{{ T('proc.analytics.ovd.late_by') }}</small></span>
+          <span class="ovd-pr"><b>{{ p.pr_no }}{% if p.po_no %} · <bdi dir="ltr">{{ p.po_no }}</bdi>{% endif %}</b><span>{{ p.title|ut }}</span></span>
+          <span>{{ p.department or '—' }}</span>
+          <span><b>{{ sup or '—' }}</b><div class="ovd-sub"><span data-i18n="proc.analytics.ovd.promised">{{ T('proc.analytics.ovd.promised') }}</span>: <bdi dir="ltr">{{ (p.promised_date or '—')[:10] }}</bdi></div></span>
+          <span class="ovd-sub">{{ (p.pr_status or '')|replace('_', ' ')|title }}</span>
+          <span class="ovd-lines">{{ lines|length }} <span data-i18n="proc.analytics.ovd.lines">{{ T('proc.analytics.ovd.lines') }}</span></span>
+          <svg class="ico ovd-chev" aria-hidden="true"><use href="#i-chevron"></use></svg>
+        </summary>
+        <div class="ovd-body">
+          {% if lines %}
+          <div class="ovd-items"><table>
+            <thead><tr>
+              <th>#</th>
+              <th data-i18n="proc.analytics.ovd.i_item">{{ T('proc.analytics.ovd.i_item') }}</th>
+              <th data-i18n="proc.analytics.ovd.i_desc">{{ T('proc.analytics.ovd.i_desc') }}</th>
+              <th data-i18n="proc.analytics.ovd.i_unit">{{ T('proc.analytics.ovd.i_unit') }}</th>
+              <th class="ovd-num" data-i18n="proc.analytics.ovd.i_qty">{{ T('proc.analytics.ovd.i_qty') }}</th>
+              <th class="ovd-num" data-i18n="proc.analytics.ovd.i_received">{{ T('proc.analytics.ovd.i_received') }}</th>
+              <th class="ovd-num" data-i18n="proc.analytics.ovd.i_outstanding">{{ T('proc.analytics.ovd.i_outstanding') }}</th>
+              <th data-i18n="proc.analytics.ovd.i_eta">{{ T('proc.analytics.ovd.i_eta') }}</th>
+            </tr></thead>
+            <tbody>
+            {% for i in lines %}
+              <tr>
+                <td class="ovd-num">{{ loop.index }}</td>
+                <td>{{ i.item or '—' }}</td>
+                <td>{{ i.description or '' }}</td>
+                <td>{{ i.unit or '' }}</td>
+                <td class="ovd-num">{{ n(i.qty) }}</td>
+                <td class="ovd-num">{{ n(i.received_qty) }}</td>
+                <td class="ovd-num{{ ' is-short' if i.outstanding > 0 }}">{{ n(i.outstanding) }}</td>
+                <td><bdi dir="ltr">{{ (i.eta or '')[:10] or '—' }}</bdi></td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table></div>
+          {% else %}<div class="ovd-empty" data-i18n="proc.analytics.ovd.no_items">{{ T('proc.analytics.ovd.no_items') }}</div>{% endif %}
+          <div class="ovd-foot"><a class="btn btn-sm" href="{{ url_for('approvals.detail', pr_id=p.pr_id) }}" data-i18n="proc.analytics.ovd.open_pr">{{ T('proc.analytics.ovd.open_pr') }}</a></div>
+        </div>
+      </details>
+    {% endfor %}
+    </div>
+    <div class="ovd-empty" data-ovd-nomatch hidden data-i18n="proc.analytics.ovd.no_match">{{ T('proc.analytics.ovd.no_match') }}</div>
+    {% else %}
+    <div class="ovd-empty" data-i18n="proc.analytics.ovd.none_late">{{ T('proc.analytics.ovd.none_late') }}</div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var q = document.querySelector('[data-ovd-q]');
+  var secs = [].slice.call(document.querySelectorAll('[data-ovd-sec]'));
+  function filter() {
+    var term = (q && q.value || '').trim().toLowerCase();
+    secs.forEach(function (sec) {
+      var rows = [].slice.call(sec.querySelectorAll('.ovd-row')), shown = 0;
+      rows.forEach(function (r) {
+        var hit = !term || (r.getAttribute('data-ovd-text') || '').indexOf(term) > -1;
+        r.hidden = !hit; if (hit) shown++;
+      });
+      var c = sec.querySelector('[data-ovd-count]'); if (c) c.textContent = shown;
+      var nm = sec.querySelector('[data-ovd-nomatch]'); if (nm) nm.hidden = !rows.length || shown > 0;
+    });
+  }
+  if (q) q.addEventListener('input', filter);
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-ovd-all]'); if (!b) return;
+    var open = b.getAttribute('data-ovd-all') === '1';
+    b.closest('[data-ovd-sec]').querySelectorAll('.ovd-row:not([hidden])').forEach(function (r) { r.open = open; });
+  });
+})();
+</script>
+{% endblock %}

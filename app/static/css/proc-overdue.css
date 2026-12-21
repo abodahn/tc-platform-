@@ -1,0 +1,75 @@
+/* Overdue report (/procurement/analytics/overdue). Rows are <details>: the
+   summary is the one-line verdict, the body holds every item line. */
+.content.proc .ovd-tools { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: end; }
+.content.proc .ovd-tools .ovd-check { display: inline-flex; gap: 8px; align-items: center; min-height: 40px; font-size: var(--fs-sm); cursor: pointer; }
+.content.proc .ovd-tools .ovd-check input { width: 18px; height: 18px; margin: 0; }
+.content.proc .ovd-search { flex: 1 1 260px; }
+.content.proc .ovd-search input { width: 100%; }
+.content.proc .ovd-rule { font-size: var(--fs-xs); color: var(--muted); margin-top: 10px; }
+
+.content.proc .ovd-sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.content.proc .ovd-sec-head h3 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.content.proc .ovd-sec-head .ovd-acts { display: flex; gap: 6px; }
+
+.content.proc .ovd-list { display: flex; flex-direction: column; gap: 8px; }
+.content.proc .ovd-row { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel);
+  animation: ovd-rise .42s cubic-bezier(.22, 1, .36, 1) both; animation-delay: calc(min(var(--i, 0), 14) * 28ms); }
+.content.proc .ovd-row[hidden] { display: none; }
+.content.proc .ovd-row.is-crit { border-color: color-mix(in srgb, var(--crit) 38%, var(--line)); }
+.content.proc .ovd-row > summary { list-style: none; cursor: pointer; display: grid; align-items: center; gap: 6px 14px;
+  grid-template-columns: 92px minmax(180px, 2.2fr) minmax(110px, 1fr) minmax(150px, 1.6fr) minmax(90px, .9fr) 70px 18px;
+  padding: 12px 14px; border-radius: inherit; }
+.content.proc .ovd-row > summary::-webkit-details-marker { display: none; }
+.content.proc .ovd-row > summary:hover { background: var(--panel-soft); }
+.content.proc .ovd-row > summary:focus-visible { outline: 2px solid var(--tc-red); outline-offset: 2px; }
+.content.proc .ovd-row[open] > summary { border-bottom: 1px solid var(--line); border-end-start-radius: 0; border-end-end-radius: 0; }
+.content.proc .ovd-days { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; min-width: 76px;
+  padding: 6px 8px; border-radius: var(--r-sm); background: var(--warn-bg); color: var(--warn); line-height: 1.1; }
+.content.proc .ovd-days.is-crit { background: var(--crit-bg); color: var(--crit); }
+.content.proc .ovd-days b { font-size: var(--fs-xl); font-variant-numeric: tabular-nums; }
+.content.proc .ovd-days small { font-size: 11px; }
+.content.proc .ovd-pr b { display: block; }
+.content.proc .ovd-pr span, .content.proc .ovd-sub { color: var(--muted); font-size: var(--fs-xs); }
+.content.proc .ovd-num { font-variant-numeric: tabular-nums; text-align: end; }
+.content.proc .ovd-lines { font-size: var(--fs-xs); color: var(--muted); text-align: end; }
+.content.proc .ovd-chev { transition: transform .22s cubic-bezier(.22, 1, .36, 1); color: var(--muted); }
+.content.proc .ovd-row[open] .ovd-chev { transform: rotate(180deg); }
+
+.content.proc .ovd-body { padding: 12px 14px 14px; animation: ovd-open .26s cubic-bezier(.22, 1, .36, 1); }
+.content.proc .ovd-meta { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 12px; font-size: var(--fs-sm); }
+.content.proc .ovd-meta div { display: flex; gap: 6px; }
+.content.proc .ovd-meta dt { color: var(--muted); }
+.content.proc .ovd-meta dd { margin: 0; font-weight: 600; }
+.content.proc .ovd-items { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-sm); }
+.content.proc .ovd-items table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: var(--fs-sm); }
+.content.proc .ovd-items th { text-align: start; font-weight: 600; color: var(--muted); background: var(--panel-soft); white-space: nowrap; }
+.content.proc .ovd-items th, .content.proc .ovd-items td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.content.proc .ovd-items tr:last-child td { border-bottom: 0; }
+.content.proc .ovd-items td.ovd-num, .content.proc .ovd-items th.ovd-num { text-align: end; white-space: nowrap; }
+.content.proc .ovd-items td:nth-child(2) { white-space: nowrap; font-weight: 600; }
+.content.proc .ovd-items .is-short { color: var(--crit); font-weight: 600; }
+.content.proc .ovd-foot { display: flex; justify-content: flex-end; margin-top: 10px; }
+.content.proc .ovd-empty { color: var(--muted); padding: 6px 2px; }
+
+@keyframes ovd-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes ovd-open { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+@media (max-width: 1100px) {
+  .content.proc .ovd-row > summary { grid-template-columns: 86px minmax(0, 1fr) minmax(0, 1fr) 18px; }
+  .content.proc .ovd-row > summary .ovd-pr { grid-column: 2 / 4; }
+  .content.proc .ovd-row > summary .ovd-chev { grid-column: 4; grid-row: 1; }
+  .content.proc .ovd-row > summary .ovd-num, .content.proc .ovd-row > summary .ovd-lines { text-align: start; }
+}
+@media (max-width: 767.98px) {
+  .content.proc .ovd-row > summary { grid-template-columns: 76px minmax(0, 1fr) 18px; padding: 12px; }
+  .content.proc .ovd-row > summary .ovd-pr { grid-column: 2; }
+  .content.proc .ovd-row > summary .ovd-chev { grid-column: 3; }
+  .content.proc .ovd-row > summary > :not(.ovd-days):not(.ovd-pr):not(.ovd-chev) { grid-column: 2 / 4; }
+  .content.proc .ovd-days { min-width: 68px; grid-row: span 2; align-self: start; }
+  .content.proc .ovd-body { padding: 12px; }
+  .content.proc .ovd-sec-head .ovd-acts .btn, .content.proc .ovd-tools .btn { min-height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .content.proc .ovd-row, .content.proc .ovd-body { animation: none; }
+  .content.proc .ovd-chev { transition: none; }
+}

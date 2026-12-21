@@ -102,6 +102,8 @@ NAV = [
         # Management only: never an ordinary signer's menu (or bell, or My Work).
         # Time-in-stage is management data (owner rule): super_admin ("*") and proc_admin only.
         ("proc_bottleneck", "bn.nav", "chart", "proc_bottleneck.index", "proc_admin", "nav.b_insight"),
+        # Every late approval and late delivery with its item lines; same rule (time-in-stage).
+        ("proc_overdue", "proc.analytics.ovd.title", "alert", "approvals.analytics_overdue", "proc_admin", "nav.b_insight"),
         ("proc_fastsign", "fastsign.nav", "clock", "approvals.fastsign_report", ("proc_pay", "proc_admin"), "nav.b_insight"),
         ("proc_savings", "sav.nav", "wallet", "approvals.savings", ("proc_pay", "proc_admin"), "nav.b_insight"),
         ("proc_itemlife", "proc.itemlife.nav", "clock", "approvals.item_life", "proc_view", "nav.b_insight"),

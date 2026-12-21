@@ -1385,6 +1385,11 @@ def search():
                               for k in ("proc.prpo.nav", "proc.prpo.search_terms"))):
                 results.append({"type": "module", "name": _gt(lg, "proc.prpo.nav"),
                                 "sub": _gt(lg, "nav.proc_home"), "url": url_for("approvals.pr_vs_po")})
+            # The overdue report: the same gate as its route (proc_admin; all requests).
+            if (user_has_permission(user, "proc_admin")
+                    and fuzzy(" ".join(_gt(x, "proc.analytics.ovd.title") for x in ("en", "ar", "tr")))):
+                results.append({"type": "module", "name": _gt(lg, "proc.analytics.ovd.title"),
+                                "sub": _gt(lg, "nav.proc_home"), "url": url_for("approvals.analytics_overdue")})
             # The savings tracker: the same gate as its route (management, full money view).
             if (user_has_permission(user, ("proc_pay", "proc_admin"))
                     and fuzzy(" ".join(_gt(x, k) for x in ("en", "ar", "tr")

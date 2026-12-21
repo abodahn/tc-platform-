@@ -313,6 +313,7 @@ def _related(user, full):
     has = lambda *perms: any(svc.user_has_permission(user, p) for p in perms)
     mgmt = has("proc_pay", "proc_admin") and full          # savings / fast signatures
     rows = [("aging", "proc_aging.index", {}, True),
+            ("overdue", "approvals.analytics_overdue", {}, has("proc_admin")),
             ("bottlenecks", "proc_bottleneck.index", {}, has("proc_admin")),
             ("savings", "approvals.savings", {}, mgmt),
             ("prpo", "approvals.pr_vs_po", {}, True),
@@ -356,6 +357,107 @@ def analytics_requests():
                      "age": int(hrs // 24) if hrs is not None else None})
     return render_template("approvals/_analytics_requests.html", rows=rows, T=_T(lang), an=an, lang=lang,
                            capped=len(prs) >= 500, has_amount=any(r["egp"] is not None for r in rows))
+
+
+# --------------------------------------------------------------------------
+# overdue report: late approvals + late deliveries, with every item line
+# --------------------------------------------------------------------------
+def _overdue():
+    """(data, money) for the viewer. Time-in-stage is management data (owner
+    rule, as the bottleneck screen), so the routes need proc_admin; prices on a
+    line follow that request's money view, never for the warehouse roles."""
+    from app.approvals import overdue as OV
+    user = _u()
+    d = OV.build(dept=(request.args.get("dept") or "").strip() or None,
+                 with_due_soon=request.args.get("soon") == "1", lang=_lang())
+    money = {} if price_blind(user) else svc.money_views(
+        user, [{"id": r["pr_id"], "requester": r["requester"], "current_seq": r["seq"],
+                "status": "pending"} for r in d["approvals"]])
+    priced = lambda r: money.get(r["pr_id"]) in ("full", "own") and \
+        (r.get("pricing_status") or "priced") == "priced"
+    for r in d["approvals"]:
+        r["show_money"] = priced(r)
+    d["value_egp"] = round(sum(r["value_egp"] for r in d["approvals"] if r["show_money"]), 2)
+    d["any_money"] = any(r["show_money"] for r in d["approvals"])
+    return d
+
+
+@bp.route("/analytics/overdue")
+@login_required
+@permission_required("proc_admin")
+def analytics_overdue():
+    lang = _lang()
+    d = _overdue()
+    return render_template("approvals/overdue.html", d=d, T=_T(lang), lang=lang,
+                           rule=an.t("proc.analytics.ovd.rule", lang).format(
+                               warn=d["warn_days"], overdue=d["overdue_days"]),
+                           active="proc_overdue")
+
+
+@bp.route("/analytics/overdue.xlsx")
+@login_required
+@permission_required("proc_admin")
+def analytics_overdue_xlsx():
+    """The page as a workbook: one sheet per kind of late, one per their lines."""
+    import openpyxl
+    from openpyxl.styles import Font
+    from openpyxl.utils import get_column_letter
+    from app.services.file_view import file_response
+    from app.approvals import xlsx as xlsxgen
+    d = _overdue()
+    m = d["any_money"]
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Overdue approvals"
+    ws.append(["Request", "Title", "Department", "Requester", "Priority", "Rung", "Who can sign",
+               "Days on rung", "Days since submitted", "Submitted", "On rung since", "Required by",
+               "Lines"] + (["Value (EGP)"] if m else []))
+    for r in d["approvals"]:
+        ws.append([r["pr_no"], r["title"], r["department"], r["requester_name"] or r["requester"],
+                   r.get("priority"), r["stage_label"],
+                   r["signers"]["role_names"] + (" — " + ", ".join(r["signers"]["people"])
+                                                 if r["signers"]["people"] else ""),
+                   r["days_on_rung"], r["days_since_submit"], (r["submitted_at"] or "")[:10],
+                   (r["activated_at"] or "")[:10], (r.get("req_del_date") or "")[:10],
+                   len(r["items"])] + ([r["value_egp"] if r["show_money"] else None] if m else []))
+    ai = wb.create_sheet("Approval items")
+    ai.append(["Request", "Department", "Rung", "Days on rung", "#", "Item", "Description", "Qty",
+               "Unit", "In stock", "Supplier", "ETA", "Notes"]
+              + (["Unit price", "Line total", "Currency"] if m else []))
+    for r in d["approvals"]:
+        for n, i in enumerate(r["items"], start=1):
+            ai.append([r["pr_no"], r["department"], r["stage_label"], r["days_on_rung"], n,
+                       i["item"], i["description"], i["qty"], i["unit"], i["current_stock"],
+                       i["vendor"] or r.get("vendor"), (i["eta"] or "")[:10], i["notes"]]
+                      + (([i["unit_cost"], i["line_total"], r["currency"]] if r["show_money"]
+                          else [None, None, None]) if m else []))
+    ld = wb.create_sheet("Late deliveries")
+    ld.append(["Request", "PO", "Title", "Department", "Supplier", "Promised delivery",
+               "Days late", "Status"])
+    for p in d["deliveries"]:
+        ld.append([p.get("pr_no"), p.get("po_no"), p.get("title"), p.get("department"),
+                   p.get("vendor") or p.get("head_vendor"), p.get("promised_date"), p["days_late"],
+                   (p.get("pr_status") or "").replace("_", " ").title()])
+    li = wb.create_sheet("Delivery items")
+    li.append(["Request", "PO", "Supplier", "Item", "Description", "Unit", "Qty", "Received",
+               "Outstanding", "ETA", "Days late"])
+    for p in d["deliveries"]:
+        for i in p.get("lines") or []:
+            li.append([p.get("pr_no"), p.get("po_no"), i.get("vendor") or p.get("vendor")
+                       or p.get("head_vendor"), i.get("item"), i.get("description"), i.get("unit"),
+                       i.get("qty"), i.get("received_qty") or 0, i["outstanding"],
+                       (str(i.get("eta") or "")[:10] or None), p["days_late"]])
+    for sh in wb.worksheets:
+        for c in sh[1]:
+            c.font = Font(bold=True)
+        sh.freeze_panes = "A2"
+        for n, col in enumerate(sh.iter_cols(), start=1):
+            longest = max(len(str(c.value or "")) for c in col)
+            sh.column_dimensions[get_column_letter(n)].width = min(max(longest + 2, 10), 42)
+        sh.auto_filter.ref = sh.dimensions
+    buf = io.BytesIO()
+    wb.save(buf)
+    return file_response(buf.getvalue(), xlsxgen.MIME, "overdue_report.xlsx")
 
 
 # --------------------------------------------------------------------------
