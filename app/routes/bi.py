@@ -80,7 +80,7 @@ _SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,40}")
 
 def _spec_ids_ok(spec):
     items = list(spec.get("charts") or []) + list(spec.get("kpis") or [])
-    return all(isinstance(i, dict) and _SAFE_ID.fullmatch(str(i.get("id", ""))) for i in items)
+    return all(isinstance(i, dict) and isinstance(i.get("id"), str) and _SAFE_ID.fullmatch(i["id"]) for i in items)
 
 
 # --- pages ------------------------------------------------------------------

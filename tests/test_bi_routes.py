@@ -227,3 +227,22 @@ def test_digest_only_mails_platform_users(bi, monkeypatch):
     r = c.post("/bi/digest", json={"dashboard_id": did, "recipients": "x@outside.example"},
                headers={"X-CSRF-Token": tok})
     assert r.status_code == 400
+
+
+def test_jobs_skip_rows_that_cross_owners(bi, monkeypatch):
+    """Rows made before the route checks (non-admin on someone else's data)
+    must not be sent or evaluated by the background jobs."""
+    a, c = bi
+    dsid, did, aid, dgid, spec = _admin_objects(a, c)
+    from _support import ensure_user
+    from app.services.bi import jobs, store
+    ensure_user(a, "t_production_manager", "production_manager")
+    monkeypatch.setattr(jobs, "_send_email_to", lambda to, subj, body: True)
+    with a.app_context():
+        assert jobs.send_digest(dgid)                    # admin's own digest still goes
+        bad = store.create_digest(did, "bi-admin@platform.test", "weekly", "t_production_manager")
+        assert not jobs.send_digest(bad)
+        al = store.create_alert("x", dsid, "Sales", "sum", ">", 1, "t_production_manager")
+        jobs.evaluate_alerts()
+        states = {x["id"]: x["last_state"] for x in store.list_alerts(dsid)}
+        assert states[aid] == "breach" and states[al] != "breach"
