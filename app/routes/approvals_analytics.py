@@ -406,14 +406,21 @@ def analytics_overdue_xlsx():
     from app.approvals import xlsx as xlsxgen
     d = _overdue()
     m = d["any_money"]
+
+    def _add(sh, row):
+        """Typed text: strip what openpyxl refuses, keep =/+/-/@ as text (xlsx.put's rules)."""
+        sh.append([xlsxgen._ILLEGAL.sub("", v) if isinstance(v, str) else v for v in row])
+        for c in sh[sh.max_row]:
+            if isinstance(c.value, str) and c.value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+                c.data_type, c.quotePrefix = "s", True
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Overdue approvals"
-    ws.append(["Request", "Title", "Department", "Requester", "Priority", "Rung", "Who can sign",
+    _add(ws, ["Request", "Title", "Department", "Requester", "Priority", "Rung", "Who can sign",
                "Days on rung", "Days since submitted", "Submitted", "On rung since", "Required by",
                "Lines"] + (["Value (EGP)"] if m else []))
     for r in d["approvals"]:
-        ws.append([r["pr_no"], r["title"], r["department"], r["requester_name"] or r["requester"],
+        _add(ws, [r["pr_no"], r["title"], r["department"], r["requester_name"] or r["requester"],
                    r.get("priority"), r["stage_label"],
                    r["signers"]["role_names"] + (" — " + ", ".join(r["signers"]["people"])
                                                  if r["signers"]["people"] else ""),
@@ -421,29 +428,29 @@ def analytics_overdue_xlsx():
                    (r["activated_at"] or "")[:10], (r.get("req_del_date") or "")[:10],
                    len(r["items"])] + ([r["value_egp"] if r["show_money"] else None] if m else []))
     ai = wb.create_sheet("Approval items")
-    ai.append(["Request", "Department", "Rung", "Days on rung", "#", "Item", "Description", "Qty",
+    _add(ai, ["Request", "Department", "Rung", "Days on rung", "#", "Item", "Description", "Qty",
                "Unit", "In stock", "Supplier", "ETA", "Notes"]
               + (["Unit price", "Line total", "Currency"] if m else []))
     for r in d["approvals"]:
         for n, i in enumerate(r["items"], start=1):
-            ai.append([r["pr_no"], r["department"], r["stage_label"], r["days_on_rung"], n,
+            _add(ai, [r["pr_no"], r["department"], r["stage_label"], r["days_on_rung"], n,
                        i["item"], i["description"], i["qty"], i["unit"], i["current_stock"],
                        i["vendor"] or r.get("vendor"), (i["eta"] or "")[:10], i["notes"]]
                       + (([i["unit_cost"], i["line_total"], r["currency"]] if r["show_money"]
                           else [None, None, None]) if m else []))
     ld = wb.create_sheet("Late deliveries")
-    ld.append(["Request", "PO", "Title", "Department", "Supplier", "Promised delivery",
+    _add(ld, ["Request", "PO", "Title", "Department", "Supplier", "Promised delivery",
                "Days late", "Status"])
     for p in d["deliveries"]:
-        ld.append([p.get("pr_no"), p.get("po_no"), p.get("title"), p.get("department"),
+        _add(ld, [p.get("pr_no"), p.get("po_no"), p.get("title"), p.get("department"),
                    p.get("vendor") or p.get("head_vendor"), p.get("promised_date"), p["days_late"],
                    (p.get("pr_status") or "").replace("_", " ").title()])
     li = wb.create_sheet("Delivery items")
-    li.append(["Request", "PO", "Supplier", "Item", "Description", "Unit", "Qty", "Received",
+    _add(li, ["Request", "PO", "Supplier", "Item", "Description", "Unit", "Qty", "Received",
                "Outstanding", "ETA", "Days late"])
     for p in d["deliveries"]:
         for i in p.get("lines") or []:
-            li.append([p.get("pr_no"), p.get("po_no"), i.get("vendor") or p.get("vendor")
+            _add(li, [p.get("pr_no"), p.get("po_no"), i.get("vendor") or p.get("vendor")
                        or p.get("head_vendor"), i.get("item"), i.get("description"), i.get("unit"),
                        i.get("qty"), i.get("received_qty") or 0, i["outstanding"],
                        (str(i.get("eta") or "")[:10] or None), p["days_late"]])

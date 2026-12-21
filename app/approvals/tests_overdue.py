@@ -38,7 +38,8 @@ def run():
         conn.close()
         user = {"username": "ov_alice", "id": ids["ov_alice"], "role": "normal_user"}
         pid, no = svc.create_pr({"title": "OVD stuck", "department": "IT", "currency": "EGP"},
-                                [{"item": "OVD-THREAD", "qty": 5, "unit_price": 98765},
+                                [{"item": "OVD-THREAD", "qty": 5, "unit_price": 98765,
+                                  "description": "=40/2 cotton\x0b pasted"},
                                  {"item": "OVD-NEEDLE", "qty": 2, "unit_price": 10}],
                                 user, submit=True, priced=True)
         conn = get_db()
@@ -70,6 +71,9 @@ def run():
                                                           "Late deliveries", "Delivery items"], wb.sheetnames)
         items = [row for row in wb["Approval items"].iter_rows(values_only=True) if row[0] == no]
         ok("Excel lists every line", len(items) == 2, items)
+        cell = [c for c in wb["Approval items"][2] if c.value and str(c.value).startswith("=40")]
+        ok("typed '=' stays text, control chars stripped",
+           cell and cell[0].data_type == "s" and "\x0b" not in cell[0].value, [(c.value, c.data_type) for c in cell])
         ok("department filter narrows", no not in sa.get(
             "/procurement/analytics/overdue?dept=Nowhere").get_data(as_text=True))
         c1 = client("ov_alice").get("/procurement/analytics/overdue").status_code
