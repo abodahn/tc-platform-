@@ -205,6 +205,10 @@ MESSAGES = {
         "ar": "أُرجع إليك هذا الطلب لتعديل بنود محددة فقط. اختر تلك البنود فقط لإرجاعه لمرحلة أسبق.",
         "tr": "Bu talep size yalnızca belirli kalemler için geri gönderildi. Daha geriye göndermek için yalnızca o kalemleri işaretleyin.",
     },
+    "Sent back to the requester. They edit the request and submit it again; the approvals start from the first step.": {
+        "ar": "أُرجع الطلب إلى مقدّم الطلب. سيعدّله ويقدّمه من جديد، وتبدأ الموافقات من أول مرحلة.",
+        "tr": "Talep sahibine geri gönderildi. Talebi düzenleyip yeniden gönderir; onaylar ilk adımdan başlar.",
+    },
     "Say why it is going back. The rung receiving it needs to know what to look at.": {
         "ar": "اكتب سبب الإرجاع. المرحلة التي سيعود إليها تحتاج أن تعرف ما الذي تراجعه.",
         "tr": "Neden geri gönderildiğini yazın. Talebi alacak basamağın neye bakacağını bilmesi gerekir.",

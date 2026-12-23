@@ -755,7 +755,7 @@ def draw_line(pr_id, pr_item_id, agr_line_id, user, ip=None):
         who = _uname(user)
         if pr["requester"] == who and not _admin(user):
             return False, "self_pricing"            # same rule as the pricing gate
-        sb_only = (svc._sb_scope_db(conn, pr) or {}).get("lines")
+        sb_only = svc._sb_only(pr, svc._sb_scope_db(conn, pr))
         if sb_only and str(pr_item_id) not in sb_only:
             return False, "line_locked"             # a send-back for other lines
         al = conn.execute("SELECT * FROM proc_agreement_lines WHERE id=?", (agr_line_id,)).fetchone()

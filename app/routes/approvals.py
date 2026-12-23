@@ -1558,6 +1558,17 @@ def pr_next(pr_id):
     return redirect(url_for("approvals.detail", pr_id=nxt))
 
 
+def _back_to_requester(pr, step):
+    """May this signer return the request to whoever raised it (svc.send_back, to_seq 0)?"""
+    if not step or step["stage"] != C.PRICING_GATE_STAGE:
+        return False
+    conn = get_db()
+    try:
+        return svc.requester_can_fix(conn, pr)
+    finally:
+        conn.close()
+
+
 @bp.route("/pr/<int:pr_id>")
 @login_required
 @permission_required("proc_view")
@@ -1707,6 +1718,8 @@ def detail(pr_id):
     # The audit trail is the super admin's alone (owner, 2026-11-29). The reasons
     # it carried are lifted out first, then the rows are not sent to anyone else.
     reasons = svc.pr_reasons(bundle["events"], pr, show_commercial, bundle["steps"])
+    # Every send-back, drawn over the ladder (owner, 2026-12-23).
+    sb_hist = svc.sendback_history(bundle["events"], pr, bundle["steps"], reasons, show_commercial)
     # The Warehouse Manager reads the trail too (owner, 2026-12-06).
     if (user or {}).get("role") not in ("super_admin", "warehouse_manager"):
         bundle["events"] = []
@@ -1742,7 +1755,7 @@ def detail(pr_id):
         rev_wait = None
     return render_template("approvals/detail.html", active="proc_list", sign_now=sign_now,
                            remind=remind, rev_wait=rev_wait,
-                           trk=trk, atr=atr, reasons=reasons,
+                           trk=trk, atr=atr, reasons=reasons, sb_hist=sb_hist,
                            req_users=(svc.active_users_brief() if (user or {}).get("role") == "super_admin" else []),
                            stock_issues=svc.stock_posting_issues(pr_id),
                            stock_skipped=svc.stock_posting_issues(pr_id, ("skipped",)),
@@ -1765,6 +1778,7 @@ def detail(pr_id):
                            back_rungs=(svc.rungs_behind(bundle["steps"],
                                                        pr.get("current_seq"))
                                        if actionable else []),
+                           back_req=_back_to_requester(pr, actionable),
                            # a send-back in force: its lines, what moved, what is locked
                            sbv=svc.sendback_view(pr, bundle["items"], bundle["steps"],
                                                  show_commercial),
@@ -2734,6 +2748,7 @@ APPROVE_REFUSALS = {
                               "business case before this request is signed. "
                               "Record it first.",
     "no_active_step": "No active approval step.",
+    "on_hold": "This request is on hold. Open it and resume it before signing.",
     # The DOAM §6 gate answers with the maintenance module's codes.
     # Without these three they reached the buyer raw, inside an
     # otherwise translated sentence: "Could not approve
@@ -3459,8 +3474,10 @@ def send_back(pr_id):
                             request.form.get("reason"), _u(), ip=_ip(),
                             lines=request.form.getlist("sb_lines"))
     # The stage name goes LAST: messages.translate matches on the fixed opening.
-    flash(("Only that step and yours are reopened; the signatures in between stay, "
-           "and it comes straight back to you. Sent back to: " + msg) if ok
+    flash("Sent back to the requester. They edit the request and submit it again; the "
+          "approvals start from the first step." if ok and request.form.get("to_seq") == "0"
+          else ("Only that step and yours are reopened; the signatures in between stay, "
+                "and it comes straight back to you. Sent back to: " + msg) if ok
           else {"reason_required": "Say why it is going back. The rung receiving it "
                                    "needs to know what to look at.",
                 "not_backwards": "A request can only go BACKWARDS. Sending it forward "
@@ -3470,7 +3487,7 @@ def send_back(pr_id):
                 "bad_target": "Choose a rung to send it back to.",
                 "line_locked": "This request was sent back to you for certain lines only. "
                                "Tick only those lines to send it further back.",
-                }.get(msg, "Could not send it back (%s)." % msg),
+                }.get(msg) or APPROVE_REFUSALS.get(msg, "Could not send it back (%s)." % msg),
           "success" if ok else "error")
     return redirect(url_for("approvals.detail", pr_id=pr_id))
 

@@ -1,0 +1,25 @@
+{#- The record under the ladder: every send-back, oldest first. sendback.js reads
+    data-from / data-to (dot numbers, 0 = requester) and draws the arcs above. -#}
+<div class="sbk-log" id="prSendBacks">
+  <div class="sbk-head">
+    <h4><span data-i18n="proc.sbk.title">Sent back</span> <span class="tag">{{ sb_hist|length }}</span></h4>
+    <button type="button" class="btn btn-ghost btn-sm" data-sbk-play hidden>
+      <svg class="ico" aria-hidden="true"><use href="#i-play"></use></svg>
+      <span data-i18n="proc.sbk.replay">Replay</span></button>
+  </div>
+  <ol>
+  {% for r in sb_hist %}
+    <li class="{{ 'is-live' if r.live }}" data-n="{{ r.n }}"{% if r.to_i is not none %} data-from="{{ r.from_i }}" data-to="{{ r.to_i }}"{% endif %}>
+      <span class="sbk-n">{{ r.n }}</span>
+      <div class="sbk-txt">
+        <div class="sbk-route"><b>{{ stage_label(r.frm) }}</b> <span class="sbk-arw" aria-hidden="true">&rarr;</span>
+          <span class="sr-only" data-i18n="proc.back_to_l">Back to</span> <b>{{ stage_label(r.to) }}</b>
+          {% if r.live %}<span class="sbk-chip" data-i18n="proc.sbk.live">Waiting there now</span>{% endif %}</div>
+        {% if r.reason %}<div class="sbk-why">{{ r.reason|ut }}</div>{% endif %}
+        <div class="sbk-meta">{{ r.actor }} · {{ r.at }}</div>
+      </div>
+    </li>
+  {% endfor %}
+  </ol>
+</div>
+<script src="{{ url_for('static', filename='js/sendback.js') }}?v={{ static_v('js/sendback.js') }}" defer></script>

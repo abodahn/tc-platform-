@@ -1,0 +1,57 @@
+/* Send-backs over the approval ladder (sendback.js draws, _sendbacks.html lists).
+   Without the script the list alone still tells the whole story. */
+.sbk { overflow-x: auto; overflow-y: hidden; }
+.sbk-in { position: relative; min-width: calc(var(--n) * 92px); padding-top: var(--sbk-h, 0px); }
+.sbk .stepper { flex-wrap: nowrap; }
+.sbk-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 2; }
+.sbk-arc { --c: var(--muted); color: var(--c); }
+.sbk-arc.is-live { --c: var(--warn); }
+.sbk-arc path.sbk-line { fill: none; stroke: var(--c); stroke-width: 2; stroke-linecap: round; }
+.sbk-arc.is-live path.sbk-line { stroke-width: 2.5; }
+.sbk-arc path.sbk-tip { fill: var(--c); }
+.sbk-arc .sbk-badge rect { fill: var(--panel); stroke: var(--c); stroke-width: 1.5; }
+.sbk-arc .sbk-badge text { fill: var(--c); font-size: 12px; font-weight: 700; text-anchor: middle; dominant-baseline: central; font-variant-numeric: tabular-nums; }
+.sbk-arc .sbk-tip, .sbk-arc .sbk-badge { transition: opacity .28s cubic-bezier(.22, 1, .36, 1); }
+.sbk-arc.is-wait .sbk-line, .sbk-arc.is-wait .sbk-tip, .sbk-arc.is-wait .sbk-badge,
+.sbk-arc.is-run .sbk-tip, .sbk-arc.is-run .sbk-badge { opacity: 0; }
+/* the request itself, travelling back */
+.sbk-doc { opacity: 0; }
+.sbk-doc.is-on { opacity: 1; }
+.sbk-doc rect { fill: var(--tc-red); stroke: var(--panel); stroke-width: 1.5; }
+.sbk-doc path { stroke: #fff; stroke-width: 1.5; stroke-linecap: round; }
+.sbk .step.sbk-hit .dot { animation: sbk-hit .7s cubic-bezier(.22, 1, .36, 1); }
+@keyframes sbk-hit { 0% { box-shadow: 0 0 0 0 rgba(180, 83, 9, .55); } 100% { box-shadow: 0 0 0 16px rgba(180, 83, 9, 0); } }
+
+.sbk-log { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.sbk-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.sbk-head .btn[hidden] { display: none; }
+.sbk-head h4 { margin: 0; font-size: 14px; display: flex; gap: 8px; align-items: center; }
+.sbk-log ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.sbk-log li { display: flex; gap: 10px; align-items: flex-start; }
+.sbk-n { flex: none; min-width: 24px; height: 24px; border-radius: 12px; display: grid; place-items: center; font-size: 12px; font-weight: 700;
+  border: 1.5px solid var(--muted); color: var(--muted); font-variant-numeric: tabular-nums; }
+.sbk-log li.is-live .sbk-n { border-color: var(--warn); color: var(--warn); }
+.sbk-txt { min-width: 0; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+[dir="rtl"] .sbk-arw { display: inline-block; transform: scaleX(-1); }
+.sbk-chip { display: inline-block; margin-inline-start: 6px; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--warn-bg); color: var(--warn); }
+.sbk-meta { font-size: 12px; color: var(--muted); }
+:root[data-theme="dark"] .sbk-arc.is-live { --c: #fbbf24; }
+:root[data-theme="dark"] .sbk-log li.is-live .sbk-n, :root[data-theme="dark"] .sbk-chip { color: #fbbf24; border-color: #fbbf24; }
+
+/* phones: the ladder is a column, so the arcs run beside it */
+@media (max-width: 640px) {
+  .sbk { overflow: visible; }
+  .sbk-in { min-width: 0; padding-top: 0; padding-inline-start: var(--sbk-h, 0px); }
+  .sbk-head .btn { min-height: 44px; }
+}
+/* paper cannot scroll and the dots reflow: the list alone tells it there */
+@media print {
+  .sbk { overflow: visible; }
+  .sbk-in { min-width: 0; padding: 0; }
+  .sbk .stepper { flex-wrap: wrap; }
+  .sbk-svg, .sbk-head .btn { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sbk .step.sbk-hit .dot { animation: none; }
+  .sbk-arc .sbk-tip, .sbk-arc .sbk-badge { transition: none; }
+}
