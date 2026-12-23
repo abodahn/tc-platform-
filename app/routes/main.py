@@ -1423,10 +1423,12 @@ def search():
         if user_has_permission(user, "proc_view"):
             from app.approvals import services as _proc_svc
             _all_prs = _proc_svc.sees_all_prs(user)   # a requester finds only their own
+            _hr = _proc_svc.hr_depts(user)            # the HR Director: Human Resources' too
             for pr in conn.execute(
                     "SELECT id,pr_no,title,status FROM pr_requests WHERE is_active=1 "
-                    + ("" if _all_prs else "AND LOWER(requester)=LOWER(?) ")
-                    + "ORDER BY id DESC LIMIT 300", (() if _all_prs else (user["username"],))):
+                    + ("" if _all_prs else "AND (LOWER(requester)=LOWER(?)%s) " % (
+                        " OR department IN (%s)" % ",".join("?" * len(_hr)) if _hr else ""))
+                    + "ORDER BY id DESC LIMIT 300", (() if _all_prs else (user["username"], *_hr))):
                 if fuzzy(f"{pr['pr_no']} {pr['title']}"):
                     results.append({"type": "pr", "name": f"{pr['pr_no']} · {pr['title'] or ''}",
                                     "sub": "Purchase request",

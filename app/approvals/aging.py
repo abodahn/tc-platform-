@@ -126,7 +126,7 @@ def _days(ts):
     return None if hrs is None else hrs / HOURS_PER_DAY
 
 
-def _pending_rows(conn, department=None, stage=None):
+def _pending_rows(conn, department=None, stage=None, user=None):
     sql, args = _PENDING_SQL, []
     if department:
         sql += " AND p.department = ?"
@@ -134,7 +134,11 @@ def _pending_rows(conn, department=None, stage=None):
     if stage:
         sql += " AND s.stage = ?"
         args.append(stage)
-    return [dict(r) for r in conn.execute(sql, tuple(args)).fetchall()]
+    rows = [dict(r) for r in conn.execute(sql, tuple(args)).fetchall()]
+    if user and svc.hr_scoped(user):     # the HR Director: Human Resources' and their own
+        rows = [r for r in rows if C.is_hr_department(r["department"])
+                or r["requester"] == user.get("username")]
+    return rows
 
 
 def _aged(row, warn_days, overdue_days):
@@ -198,19 +202,20 @@ def t(key, lang="en"):
     return I18N[key][idx]
 
 
-def aging_view(department=None, stage=None, lang="en"):
-    """Everything the /procurement/aging screen renders, longest wait first."""
+def aging_view(department=None, stage=None, lang="en", user=None):
+    """Everything the /procurement/aging screen renders, longest wait first.
+    `user` = the reader, when the rows must follow their request scope."""
     conn = get_db()
     try:
         warn = int(svc.num_setting(conn, "aging_warn_days"))
         overdue = int(svc.num_setting(conn, "aging_overdue_days"))
         rows = [_aged(r, warn, overdue)
-                for r in _pending_rows(conn, department, stage)]
+                for r in _pending_rows(conn, department, stage, user)]
         signers = _signers(conn, rows, lang)
         # The filter options come from the UNFILTERED pending set: options built
         # from `rows` would vanish the moment one was picked, leaving no way back
         # except editing the URL. Unfiltered, the rows in hand ARE that set.
-        every = rows if not (department or stage) else _pending_rows(conn)
+        every = rows if not (department or stage) else _pending_rows(conn, user=user)
     finally:
         conn.close()
 
@@ -312,7 +317,7 @@ def index():
         log.warning("aging alerts skipped", exc_info=True)
     v = aging_view(department=(request.args.get("dept") or "").strip() or None,
                    stage=(request.args.get("stage") or "").strip() or None,
-                   lang=user.get("lang_pref") or "en")
+                   lang=user.get("lang_pref") or "en", user=user)
     # Money follows the request list's rule (it was shown to every proc_view
     # reader): a row's value only with a money view on that request, the
     # all-requests total only for a reader who sees all money.

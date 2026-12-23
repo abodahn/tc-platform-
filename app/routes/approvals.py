@@ -162,7 +162,7 @@ def index():
     queue.sort(key=lambda p: (_rank.get(p.get("priority") or "normal", 2),
                               -(p.get("_age_hours") or 0)))
     svc.mark_quote_wait(queue)   # 'Waiting for Purchasing (quotes)' badges (stamp-based, cheap)
-    recent = svc.list_prs(limit=12, requester=(None if svc.sees_all_prs(user) else user["username"]))
+    recent = svc.list_prs(limit=12, **svc.list_scope(user))
     return render_template(
         "approvals/index.html", active="procurement",
         kpi=svc.counts(user), queue=queue, recent=recent,
@@ -278,10 +278,10 @@ def listing_xlsx():
     status = request.args.get("status", "all")
     user = _u()
     signed = request.args.get("signed") == "1"
-    mine = (request.args.get("mine") == "1" or not svc.sees_all_prs(user)) and not signed
+    mine = (request.args.get("mine") == "1" or not (svc.sees_all_prs(user) or svc.hr_depts(user))) and not signed
     f = _list_filters(user)
-    prs = svc.list_prs(status=status, requester=(user["username"] if mine else None),
-                       signer=(user["username"] if signed else ""), **f)
+    prs = svc.list_prs(status=status, signer=(user["username"] if signed else ""),
+                       **({} if signed else svc.list_scope(user, mine)), **f)
 
     levels = svc.money_views(user, prs)
     wb = openpyxl.Workbook()
@@ -388,14 +388,14 @@ def _lv_board(pr, w):
 def listing():
     status = request.args.get("status", "all")
     user = _u()
-    own_only = not svc.sees_all_prs(user)
+    own_only = not (svc.sees_all_prs(user) or svc.hr_depts(user))
     # "Signed by me" (owner 2026-12-09): every request this user signed a step of,
     # wherever it is now — open to everyone, including the requester-scoped.
     signed = request.args.get("signed") == "1"
     mine = (request.args.get("mine") == "1" or own_only) and not signed
     f = _list_filters(user)
-    prs = svc.list_prs(status=status, requester=(user["username"] if mine else None),
-                       signer=(user["username"] if signed else ""), **f)
+    prs = svc.list_prs(status=status, signer=(user["username"] if signed else ""),
+                       **({} if signed else svc.list_scope(user, mine)), **f)
     # Every link on the page (status chips, Mine, headers, Excel) keeps the rest.
     keep = {k: v for k, v in (("q", f["q"]), ("dept", f["dept"]), ("priority", f["priority"]),
                               ("from", f["date_from"]), ("to", f["date_to"]),
