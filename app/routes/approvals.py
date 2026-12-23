@@ -2940,7 +2940,7 @@ def set_fx(pr_id):
     ok, res = svc.set_fx(pr_id, request.form.get("fx_rate", ""), _u(), ip=_ip())
     flash("FX rate saved — approval thresholds now route on the EGP equivalent."
           if ok else
-          {"bad_rate": "Enter a valid FX rate greater than zero.",
+          {"bad_rate": "Enter the real FX rate (a number above 0, not 1).",
            "locked": "The FX rate is locked once the request is approved.",
            "budget_locked": "This request is waiting for Finance's monthly budget "
                             "decision, so its price cannot change now.",

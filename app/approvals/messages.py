@@ -579,9 +579,9 @@ MESSAGES = {
         "ar": "المبرر الهندسي",
         "tr": "Teknik gerekçe",
     },
-    "Enter a valid FX rate greater than zero.": {
-        "ar": "أدخل سعر صرف FX صحيحًا أكبر من صفر.",
-        "tr": "Sıfırdan büyük geçerli bir FX kuru girin.",
+    "Enter the real FX rate (a number above 0, not 1).": {
+        "ar": "أدخل سعر صرف FX الفعلي (رقم أكبر من 0 وليس 1).",
+        "tr": "Gerçek FX kurunu girin (0'dan büyük ve 1 olmayan bir sayı).",
     },
     "Enter an accepted or a rejected quantity on at least one line.": {
         "ar": "أدخل كمية مقبولة أو مرفوضة في سطر واحد على الأقل.",

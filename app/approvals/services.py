@@ -3432,17 +3432,11 @@ def price_pr(pr_id, prices, meta, user, ip=None, vendors=None, line_fields=None,
         # ladder. EGP requests are unaffected.
         eff_cur = str(meta.get("currency") or pr["currency"] or "EGP").strip().upper()
         if eff_cur != "EGP":
-            _mfx = meta.get("fx_rate")
-            try:
-                _mfx = float(_mfx) if (_mfx is not None and str(_mfx).strip() != "") else 0.0
-            except (TypeError, ValueError):
-                _mfx = 0.0
-            try:
-                _pfx = float(pr["fx_rate"] or 1)
-            except (TypeError, ValueError):
-                _pfx = 1.0
-            eff_fx = _mfx if _mfx > 0 else _pfx
-            if eff_fx <= 0 or abs(eff_fx - 1.0) < 1e-9:   # 1.0 == the unset default
+            eff_fx = meta.get("fx_rate")
+            if str("" if eff_fx is None else eff_fx).strip() == "" and \
+                    eff_cur == str(pr["currency"] or "EGP").strip().upper():
+                eff_fx = pr["fx_rate"]   # blank box: the stored rate, only for the same currency
+            if _valid_fx(eff_fx) is None:
                 return False, "fx_required"
         before = _commercial_terms(conn, pr_id)
         sb_before = _sb_lines(conn, pr_id)
@@ -3531,14 +3525,9 @@ def price_pr(pr_id, prices, meta, user, ip=None, vendors=None, line_fields=None,
             sets.append("tax_rate=?"); params.append(float(tax_rate or 0))
         # FX rate (EGP per unit of the PR currency) — Purchasing may set it while
         # pricing so the value ladder below routes on the true EGP equivalent.
-        fx_rate = meta.get("fx_rate")
-        if fx_rate is not None and str(fx_rate).strip() != "":
-            try:
-                fx_val = float(fx_rate)
-            except (TypeError, ValueError):
-                fx_val = 0.0
-            if fx_val > 0:
-                sets.append("fx_rate=?"); params.append(fx_val)
+        fx_val = _valid_fx(meta.get("fx_rate"))
+        if fx_val:
+            sets.append("fx_rate=?"); params.append(fx_val)
         for col in ("payment_condition", "vendor", "currency"):
             val = meta.get(col)
             if val:
@@ -4846,7 +4835,7 @@ def set_fx(pr_id, rate, user, ip=None):
         rate = float(rate)
     except (TypeError, ValueError):
         return False, "bad_rate"
-    if rate <= 0:
+    if not math.isfinite(rate) or rate <= 0:
         return False, "bad_rate"
     conn = get_db()
     try:
@@ -4858,6 +4847,8 @@ def set_fx(pr_id, rate, user, ip=None):
         _bad = _refuse_self_commercial(pr, user, "fx")
         if _bad:
             return False, _bad
+        if str(pr["currency"] or "EGP").strip().upper() != "EGP" and _valid_fx(rate) is None:
+            return False, "bad_rate"
         if pr["status"] in ("approved", "po_issued", "in_transit",
                             "partially_received", "received", "closed", "cancelled"):
             return False, "locked"
