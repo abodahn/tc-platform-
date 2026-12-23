@@ -4,6 +4,8 @@
     python -m app.tests_maint_mode
 """
 import sys
+import threading
+import time
 
 from app.approvals.tests_reminder_emails import _app
 
@@ -78,7 +80,32 @@ def run():
     ok("cron and device endpoints are not shut", out.post("/api/cron/tick").status_code == 404
        and (out.post("/hr/api/punches", json={}).get_json() or {}).get("error") == "disabled")
 
+    r = user.post("/gio/capture/api/scan", data={"_csrf": "tok"}, headers={"Accept": "application/json"})
+    ok("a scan station gets no JSON, so it keeps its queued scans", r.status_code == 503 and not r.is_json)
+    r = user.post("/procurement/pr/1/warehouse", data={"_csrf": "tok"}, headers=HTML)
+    body = r.get_data(as_text=True)
+    ok("a refused save says so and reopens on the home page",
+       maint_mode.TEXT["ar"]["lost"] in body and "location.replace('/')" in body)
+    maint_mode._cache.update(at=None, state=None)
+    real, slow = maint_mode.get_db, []
+    maint_mode.get_db = lambda: (slow.append(1), time.sleep(0.5), real())[2]
+    codes = []
+    ts = [threading.Thread(target=lambda: codes.append(client("mm_user").get("/my-work", headers=HTML).status_code))
+          for _ in range(4)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    ok("a restarted server lets nobody through while it reads the switch", codes == [503] * 4 and len(slow) == 1, (codes, slow))
+    maint_mode.get_db = lambda: slow.append(1) or 1 / 0
+    maint_mode._cache["at"], n = 1.0, len(slow)
+    ok("the host's health check never touches the database for it",
+       out.get("/api/health").get_json()["maintenance"] is True and len(slow) == n)
+    ok("database down: the last known answer stands", out.get("/api/health?maintenance=1").get_json()["maintenance"] is True
+       and len(slow) == n + 1)
+    maint_mode.get_db = real
+
     ok("the sign-in page still opens", out.get("/login", headers=HTML).status_code == 200)
+    ok("...and the forgotten-password pages, not sign-up", [out.get(u, headers=HTML).status_code for u in
+       ("/forgot-password", "/reset-password?token=x", "/signup")] == [200, 200, 503])
     fresh = client()
     fresh.post("/login", data={"_csrf": "tok", "username": "mm_super", "password": "mm-test-pass"}, headers=HTML)
     page = fresh.get("/", headers=HTML)
