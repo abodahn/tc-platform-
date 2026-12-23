@@ -1117,6 +1117,8 @@ def return_parts(ticket_id, spare_id, qty, reason, user, ip=None):
 
 
 def decide_approval(approval_id, decision, comment, user, ip=None, is_admin=False):
+    if decision not in ("approve", "return", "reject"):   # a missing choice is never an approval
+        return False, "bad_decision"
     conn = get_db()
     try:
         ap = conn.execute("SELECT * FROM mnt_approvals WHERE id=?", (approval_id,)).fetchone()

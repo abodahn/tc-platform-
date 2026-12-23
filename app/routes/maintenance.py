@@ -68,6 +68,7 @@ def _why(code, fallback_template):
 # shown as a sentence messages.py translates. "code:detail" fills the %s.
 _REFUSALS = {
     "already_decided": "This approval was already decided (maybe a double tap). Nothing was changed.",
+    "bad_decision": "Choose Approve, Return or Reject.",
     "not_found": "This record no longer exists. Refresh the page.",
     "spare_not_found": "This spare part no longer exists.",
     "invalid_qty": "A quantity on this request is not valid.",

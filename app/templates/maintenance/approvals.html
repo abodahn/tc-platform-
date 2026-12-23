@@ -30,7 +30,7 @@
         <td>{{ it.qty_requested }} {{ it.uom }}</td><td>{{ it.available_at_request }}</td>
         {% if not price_blind() %}<td>{{ '%.2f'|format(it.avg_cost or 0) }}</td>{% endif %}</tr>{% endfor %}</tbody></table></div>
     <form method="post" action="{{ url_for('maintenance.approval_decide', aid=a.id) }}" class="panel-pad">
-      <div class="field"><label for="c{{ a.id }}" data-i18n="m.comment">Comment (required for reject/return)</label><input id="c{{ a.id }}" name="comment"></div>
+      <div class="field"><label for="c{{ a.id }}" data-i18n="m.comment">Comment (required for reject/return)</label><textarea id="c{{ a.id }}" name="comment" rows="2"></textarea></div>
       <div class="flex gap wrap m-decide">
         <button class="btn btn-primary btn-sm" name="decision" value="approve"><svg class="ico"><use href="#i-check"></use></svg><span data-i18n="m.approve">Approve</span></button>
         <button class="btn btn-ghost btn-sm" name="decision" value="return" data-i18n="m.return">Return</button>
