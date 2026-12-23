@@ -119,7 +119,10 @@ def _move_stock(conn, mtype, qty, user, material_id=None, roll_id=None, fg_id=No
 
     Targets: a finished-goods SKU (fg_id), a roll (roll_id — moves the roll AND its
     material header in the same call so the two can never diverge), or a material
-    header alone (material_id, quantity-tracked trims). Returns (ok, msg)."""
+    header alone (material_id, quantity-tracked trims). Returns (ok, msg).
+
+    Every counter is locked BEFORE it is read: the new balance is computed here and
+    written back whole, so an unlocked read would erase a movement committed between."""
     qty = _f(qty)
     if qty == 0:
         return False, "zero_qty"
@@ -137,6 +140,7 @@ def _move_stock(conn, mtype, qty, user, material_id=None, roll_id=None, fg_id=No
         conn.execute(f"UPDATE wh_fg SET {col}=COALESCE({col},0)+?, updated_at=? WHERE id=?",
                      (abs(qty), _now(), fg_id))
     elif roll_id:
+        _lock(conn, None, roll_id)
         r = conn.execute("SELECT material_id,length_m,remaining_m,reserved_m,status FROM wh_rolls "
                          "WHERE id=?", (roll_id,)).fetchone()
         if not r:
@@ -145,6 +149,7 @@ def _move_stock(conn, mtype, qty, user, material_id=None, roll_id=None, fg_id=No
         # roll_id=<fabric A roll>&material_id=<fabric B> would otherwise cut A's
         # metres out of B's header and break header == SUM(rolls) on both.
         material_id = r["material_id"]
+        _lock(conn, material_id)                # roll, then header (see _lock)
         m = conn.execute("SELECT stock_qty, reserved_qty FROM wh_materials WHERE id=?",
                          (material_id,)).fetchone()
         if not m:
@@ -169,6 +174,7 @@ def _move_stock(conn, mtype, qty, user, material_id=None, roll_id=None, fg_id=No
         conn.execute("UPDATE wh_materials SET stock_qty=? WHERE id=?",
                      (round(max(0.0, hdr), 6), material_id))
     elif material_id:
+        _lock(conn, material_id)
         m = conn.execute("SELECT stock_qty, reserved_qty, roll_tracked FROM wh_materials "
                          "WHERE id=?", (material_id,)).fetchone()
         if not m:

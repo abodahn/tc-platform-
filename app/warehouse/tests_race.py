@@ -152,6 +152,40 @@ ck(q("SELECT reserved_qty AS n FROM wh_materials WHERE id=?", trim)["n"] == 5
    and q("SELECT COALESCE(SUM(qty),0) AS n FROM wh_allocations WHERE material_id=?", trim)["n"] == 5,
    "only the rival's 5 is committed to the order")
 
+# ------------------------------------------------------------------ WH-07
+def count_of(mid, roll_id=None):
+    return lambda: svc.adjust_stock(mid, -5, "race", U, roll_id=roll_id)
+
+
+def ledger(mid):
+    h = q("SELECT stock_qty AS n FROM wh_materials WHERE id=?", mid)["n"]
+    r = q("SELECT COALESCE(SUM(remaining_m),0) AS n FROM wh_rolls WHERE material_id=?", mid)["n"]
+    m = q("SELECT COALESCE(SUM(qty),0) AS n FROM wh_movements WHERE material_id=?", mid)["n"]
+    return h, r, m
+
+
+for title, marker, same_roll in (
+        ("two rolls of one fabric: the header keeps both movements",
+         "SELECT stock_qty, reserved_qty FROM wh_materials", False),
+        ("the same roll twice: the roll keeps both movements",
+         "SELECT material_id,length_m,remaining_m", True)):
+    head(title)
+    fab = material("FAB%d" % same_roll, 1)
+    ok, nos = svc.receive_rolls(fab, {"unit_cost": 1}, [{"length_m": 50}, {"length_m": 50}], U)
+    assert ok, nos
+    r1, r2 = (q("SELECT id FROM wh_rolls WHERE roll_no=?", n)["id"] for n in nos)
+    a, b = race(svc, marker, count_of(None, r1), count_of(None, r1 if same_roll else r2))
+    ck(a[0] and b[0], "both movements are accepted", f"{a} {b}")
+    ck(ledger(fab) == (90, 90, 90), "header == rolls == ledger == 90", str(ledger(fab)))
+
+head("a counted material twice: the header keeps both movements")
+trim = material("CNT")
+assert svc.receive_qty(trim, 100, 1, U)[0]
+a, b = race(svc, "SELECT stock_qty, reserved_qty, roll_tracked FROM wh_materials",
+            count_of(trim), count_of(trim))
+ck(a[0] and b[0], "both movements are accepted", f"{a} {b}")
+ck(ledger(trim) == (90, 0, 90), "header == ledger == 90", str(ledger(trim)))
+
 print()
 if FAILS:
     print("FAILURES:")
