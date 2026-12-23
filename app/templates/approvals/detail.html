@@ -1484,7 +1484,7 @@
 {% if pr.status == 'approved' and can_purchasing %}
 <div class="panel mt-4"><div class="panel-pad flex between center wrap gap">
   <div><b data-i18n="proc.ready_po">Fully approved.</b> <span class="muted">PO {{ pr.po_no }} is drafted and ready to issue.</span></div>
-  <form method="post" action="{{ url_for('approvals.issue_po', pr_id=pr.id) }}">
+  <form method="post" action="{{ url_for('approvals.issue_po', pr_id=pr.id) }}" data-once>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <button class="btn btn-primary" type="submit" data-advance><svg class="ico"><use href="#i-cart"></use></svg><span data-i18n="proc.issue_po">Issue Purchase Order</span></button>
   </form>
@@ -1557,7 +1557,7 @@
 
     {% if pr.status in ('po_issued','in_transit','partially_received','received') and can_receive %}
     {% set dead = delivery_dead(pr.id) %}
-    <form method="post" id="prReceive" action="{{ url_for('approvals.receive', pr_id=pr.id) }}" enctype="multipart/form-data">
+    <form method="post" id="prReceive" action="{{ url_for('approvals.receive', pr_id=pr.id) }}" enctype="multipart/form-data" data-once>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       {# Phone-first receiving: scan or type a line's code to count it in, and
          photograph the delivery note. rcvscan.js drives it; the Scan button stays
