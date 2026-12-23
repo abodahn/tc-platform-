@@ -297,7 +297,7 @@ def receive_post():
     # Same rule as the procurement receiving tab: a stock-in that names a PO is
     # booked ON that PO — capped at the outstanding quantity, excess quarantined,
     # its own GRN number allocated. post_stock=False because we book the stock
-    # ourselves right after, keeping the roll/lot detail the bridge cannot carry.
+    # ourselves, keeping the roll/lot detail the bridge cannot carry.
     line = svc.po_line_for(form.get("grn_ref"), mid)
     if line and line.get("rejected"):
         _proc_flash("That reference belongs to a purchase request that was rejected. Nothing "
@@ -322,7 +322,27 @@ def receive_post():
             flash("Receipt rejected (bad_qty).", "error")
             return redirect(url_for("warehouse.receive"))
     delivered = sum(svc.qty_of(r["length_m"]) for r in roll_rows) if roll else svc.qty_of(form.get("qty"))
-    asked, quarantined = delivered, 0.0
+    user, unit_cost, ref = _u(), form.get("unit_cost"), form.get("grn_ref")
+    done = None                        # (ok, msg) of the stock move, once it was tried
+
+    def book(qty, conn=None):
+        nonlocal done
+        if not roll:
+            done = svc.receive_qty(mid, qty, unit_cost, user, grn_ref=ref, conn=conn)
+            return done
+        allowance, capped = svc.qty_of(qty), []
+        for row in roll_rows:
+            if allowance <= 1e-6:     # float residue must not mint a micro-roll
+                break
+            length = min(svc.qty_of(row["length_m"]), allowance)
+            capped.append(dict(row, length_m=length))
+            allowance = round(allowance - length, 6)
+        common = {k: form.get(k) for k in ("grade", "received_at", "warehouse", "notes")}
+        done = svc.receive_rolls(mid, dict(common, grn_ref=ref, unit_cost=unit_cost), capped,
+                                 user, conn=conn)
+        return done
+
+    quarantined = 0.0
     if line and delivered > 0:
         # Booking a PO receipt requires receiving rights as well as wh_manage.
         # Refuse instead of quietly booking unreferenced free stock.
@@ -331,52 +351,54 @@ def receive_post():
                         "PO needs receiving rights — use the Receiving tab on the "
                         "request, or receive here without the PO reference.", "error")
             return redirect(url_for("warehouse.receive"))
-        quarantined = max(0.0, delivered - line["outstanding"])
-        asked = min(delivered, line["outstanding"])
-        form = form.copy()
-        form["length_m" if roll else "qty"] = str(asked)
-        if price_blind() and not (form.get("unit_cost") or "").strip():
+        if price_blind() and not (unit_cost or "").strip():
             # The warehouse has no cost field (no prices for them); the PO line's
             # price is what the procurement posting would have booked.
-            form["unit_cost"] = str(svc.po_line_unit_cost(line["pr_id"], line["item_id"]) or "")
+            unit_cost = str(svc.po_line_unit_cost(line["pr_id"], line["item_id"]) or "")
+        ref = svc._stock_ref(ref)
+        quarantined = delivered
 
-    # Stock move FIRST. Booking the PO first and then failing the move (a duplicate
-    # operator-typed roll number is the realistic case) left the PR marked received
-    # with nothing on the shelf — and the three-way match then made that phantom
-    # delivery payable. Nothing is booked unless the goods actually landed.
-    ok, msg = True, ""
-    if line and asked <= 0:
-        pass                       # the whole delivery is over the order: quarantine only
-    elif roll:
-        allowance = asked
-        capped = []
-        for row in roll_rows:
-            if allowance <= 1e-6:     # float residue must not mint a micro-roll
-                break
-            length = min(svc.qty_of(row["length_m"]), allowance)
-            capped.append(dict(row, length_m=length))
-            allowance = round(allowance - length, 6)
-        common = {k: form.get(k) for k in ("grn_ref", "unit_cost", "grade", "received_at", "warehouse", "notes")}
-        ok, msg = svc.receive_rolls(mid, common, capped, _u())
-        flash(f"{len(msg)} rolls received." if ok else f"Receipt rejected ({msg}).",
-              "success" if ok else "error")
-    else:
-        ok, msg = svc.receive_qty(mid, form.get("qty"), form.get("unit_cost"), _u(),
-                                  grn_ref=form.get("grn_ref"))
-        flash("Goods received." if ok else f"Receipt rejected ({msg}).",
-              "success" if ok else "error")
-    if ok and line and delivered > 0:
+        def stock(conn, accepted):
+            nonlocal quarantined
+            quarantined = round(delivered - accepted[line["item_id"]], 6)
+            return book(accepted[line["item_id"]], conn)
+
+        # One transaction under the order's lock: receive_items decides what the order
+        # still takes, stock() books exactly that, and neither stands without the other.
+        # A receipt with no goods (a duplicate operator-typed roll number is the
+        # realistic case) would be payable through the three-way match.
         from app.approvals import services as psvc
-        # the RAW delivered quantity: receive_items does its own capping and is
-        # what writes the quarantine row for the excess.
-        pok, pmsg = psvc.receive_items(line["pr_id"], {line["item_id"]: delivered}, _u(),
-                                       notes=form.get("notes") or None, post_stock=False)
+        try:
+            # the RAW delivered quantity: receive_items does its own capping and is
+            # what writes the quarantine row for the excess.
+            pok, pmsg = psvc.receive_items(line["pr_id"], {line["item_id"]: delivered}, user,
+                                           notes=form.get("notes") or None, post_stock=False,
+                                           stock=stock)
+        except Exception as exc:
+            # Lock timeout / deadlock on PostgreSQL, a busy file on SQLite; the rest is a bug.
+            if getattr(exc, "pgcode", None) not in ("55P03", "40P01") \
+                    and "database is locked" not in str(exc):
+                raise
+            _proc_flash("Nothing was booked: somebody else is updating this purchase order right "
+                        "now. Wait a moment, then receive again.", "error")
+            return redirect(url_for("warehouse.receive"))
         if not pok:
-            _proc_flash(f"Stock booked, but the purchase order refused the receipt ({pmsg}).",
-                        "error")
-        elif quarantined > 0:
-            _proc_flash(f"Quarantined, not added to stock - over the ordered quantity: "
-                        f"{quarantined:g}", "warning")
+            quarantined = 0.0
+            if pmsg == "po_cancelled":
+                _proc_flash("That purchase order was cancelled. Nothing can be received against it - "
+                            "receive here without the reference.", "error")
+            elif not done:
+                _proc_flash("Nothing was booked: the purchase order did not accept this receipt. "
+                            "Open the request to check its status, then receive again.", "error")
+    else:
+        book(delivered if roll else form.get("qty"))
+    if done:
+        ok, msg = done
+        good = f"{len(msg)} rolls received." if roll and ok else "Goods received."
+        flash(good if ok else f"Receipt rejected ({msg}).", "success" if ok else "error")
+    if quarantined > 0:
+        _proc_flash(f"Quarantined, not added to stock - over the ordered quantity: "
+                    f"{quarantined:g}", "warning")
     return redirect(url_for("warehouse.rolls" if roll else "warehouse.materials"))
 
 

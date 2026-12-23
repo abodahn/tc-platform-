@@ -88,18 +88,28 @@ def notify_users(conn, usernames, severity, title, message, link=None, module="p
     and, when SMTP is configured, an email to those who allow it (email=False:
     the caller sends its own email for this event, e.g. _remind_email).
     personal=True: waiting for the reader's own signature or overdue at his step,
-    so it is still emailed to a user whose notif_prefs say only_mine."""
+    so it is still emailed to a user whose notif_prefs say only_mine.
+    email=<list>: the email is added to that list for the caller to send after its
+    commit (_send_queued), so a transaction that is rolled back mails nobody."""
     targets = {u for u in usernames if u}
     for u in targets:
         conn.execute(
             "INSERT INTO notifications (severity, module, title, message, target_user, link, created_at) "
             "VALUES (?,?,?,?,?,?,?)", (severity, module, title, message, u, link, _now()))
+    if isinstance(email, list):
+        email.append((targets, title, message, link, module, personal))
+        return
     if not email:
         return
-    try:
-        _email_targets(conn, targets, title, message, link, module, personal)
-    except Exception:
-        pass  # email is best-effort; never block the workflow
+    _send_queued(conn, [(targets, title, message, link, module, personal)])
+
+
+def _send_queued(conn, mails):
+    for mail in mails:
+        try:
+            _email_targets(conn, *mail)
+        except Exception:
+            pass  # email is best-effort; never block the workflow
 
 
 def _email_enabled(prefs, personal=False):
@@ -5050,7 +5060,7 @@ def revise_po(pr_id, reason, user, ip=None):
         conn.close()
 
 
-def _record_grn(conn, pr_id, pr, lines, user, notes=None, reject_reason=None):
+def _record_grn(conn, pr_id, pr, lines, user, notes=None, reject_reason=None, email=True):
     """Allocate and persist ONE Goods Received Note for ONE receipt event.
 
     `lines` = [{item_id, item, ordered, accepted, quarantined}] for the lines that
@@ -5091,11 +5101,12 @@ def _record_grn(conn, pr_id, pr, lines, user, notes=None, reject_reason=None):
         buyers = set(_perm_holders(conn, "proc_purchasing")) - {uname}
         notify_users(conn, buyers, "warning", "Over-delivery awaiting decision",
                      f"{grn_no} ({pr['pr_no']}): {detail}. Not added to stock — accept or "
-                     f"return it.", link=_pr_link(pr_id))
+                     f"return it.", link=_pr_link(pr_id), email=email)
         notify_users(conn, _requester_people(conn, pr) - buyers - {uname},
                      "warning", "Over-delivery quarantined",
                      f"{pr['pr_no']}: the supplier delivered more than ordered "
-                     f"({detail}). Held in quarantine on {grn_no}.", link=_pr_link(pr_id))
+                     f"({detail}). Held in quarantine on {grn_no}.", link=_pr_link(pr_id),
+                     email=email)
 
     # Rejected AND surplus: goods the order never covered, refused at the door and
     # sent straight back. Recorded here rather than on a debit note because there
@@ -5122,7 +5133,7 @@ def _record_grn(conn, pr_id, pr, lines, user, notes=None, reject_reason=None):
                      "warning", "Surplus delivery rejected",
                      f"{grn_no} ({pr['pr_no']}): {detail} was above the ordered quantity "
                      f"and was refused. Not stocked, not payable, no debit note.",
-                     link=_pr_link(pr_id))
+                     link=_pr_link(pr_id), email=email)
     return grn_id, grn_no
 
 
@@ -5415,7 +5426,7 @@ def pr_requester(conn, pr_id):
     return (row["requester"] if row else None) or ""
 
 def receive_items(pr_id, receipts, user, notes=None, ip=None, post_stock=True,
-                  rejects=None, reject_reason=None, suppliers=None):
+                  rejects=None, reject_reason=None, suppliers=None, stock=None):
     """Record a line-level goods receipt. `receipts` = {item_id: qty_ACCEPTED_now},
     `rejects` = {item_id: qty_REJECTED_now}. Adds the accepted quantity to each
     line's received_qty (capped at ordered), then sets the PR status to 'received'
@@ -5437,8 +5448,11 @@ def receive_items(pr_id, receipts, user, notes=None, ip=None, post_stock=True,
 
     post_stock=False when the CALLER books the stock itself (the warehouse door
     keeps roll/lot data the bridge cannot carry) — the PR bookkeeping, the GRN and
-    the quarantine still happen here so both doors obey one rule."""
+    the quarantine still happen here so both doors obey one rule. That caller passes
+    stock(conn, {item_id: accepted}) -> (ok, msg): it books the stock on THIS
+    transaction (no commit, no other connection), and its refusal undoes the receipt."""
     rejects = rejects or {}
+    mails = []
     conn = get_db()
     try:
         # Same lock cancel_pr takes: a second receipt waits, then reads the first one's received_qty.
@@ -5530,7 +5544,7 @@ def receive_items(pr_id, receipts, user, notes=None, ip=None, post_stock=True,
             (new_status, now if fully else pr["received_at"],
              user.get("username") if user else "system", notes, pr_id))
         grn_id, grn_no = _record_grn(conn, pr_id, pr, grn_lines, user, notes,
-                                     reject_reason)
+                                     reject_reason, email=mails)
         if reject_lines:
             _record_return(conn, pr_id, pr, reject_lines, reject_reason, user, grn_id)
         audit(conn, pr_id, user.get("username") if user else "system", "goods_received",
@@ -5541,14 +5555,20 @@ def receive_items(pr_id, receipts, user, notes=None, ip=None, post_stock=True,
             buyers = set(_perm_holders(conn, "proc_purchasing")) - {booker}
             notify_users(conn, buyers, "info", "Goods received - record the invoice",
                          f"{pr['pr_no']}: {'full' if fully else 'partial'} receipt booked "
-                         f"({grn_no}). Record the supplier invoice.", link=_pr_link(pr_id))
+                         f"({grn_no}). Record the supplier invoice.", link=_pr_link(pr_id),
+                         email=mails)
             notify_users(conn, _requester_people(conn, pr) - buyers - {booker}, "info",
                          "Delivery confirmed" if fully else "Partial delivery received",
                          f"{pr['pr_no']} fully received ({grn_no})." if fully else
                          f"{pr['pr_no']}: part of the order arrived ({grn_no}); the rest "
-                         f"is still outstanding.", link=_pr_link(pr_id))
+                         f"is still outstanding.", link=_pr_link(pr_id), email=mails)
         if post_stock:
             _queue_stock_postings(conn, pr_id, "grn:%s" % grn_id, effective, grn_id=grn_id)
+        elif stock and effective:      # last: the material stays locked only until the commit
+            ok, msg = stock(conn, effective)
+            if not ok:
+                conn.rollback()
+                return False, msg
         conn.commit()
         if post_stock:
             post_stock_postings(pr_id, user)
@@ -5558,7 +5578,11 @@ def receive_items(pr_id, receipts, user, notes=None, ip=None, post_stock=True,
             if any(float(v or 0) > 0 for v in effective.values()) and                     str(pr["source_ref"] or "").startswith("ticket:"):
                 from app.maintenance.procure_bridge import notify_ticket_parts_arrived
                 notify_ticket_parts_arrived(pr_id)
+        _send_queued(conn, mails)
         return True, ("received" if fully else "partial")
+    except Exception:
+        conn.rollback()      # PostgreSQL shares this connection: the error page would commit half a receipt
+        raise
     finally:
         conn.close()
 

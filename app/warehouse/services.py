@@ -921,14 +921,18 @@ def _stock_ref(ref):
         conn.close()
 
 
-def receive_qty(material_id, qty, price, user, grn_ref=None, notes=None):
-    """Receive a quantity-tracked material (trims, thread, labels). Returns (ok, msg)."""
+def receive_qty(material_id, qty, price, user, grn_ref=None, notes=None, conn=None):
+    """Receive a quantity-tracked material (trims, thread, labels). Returns (ok, msg).
+
+    conn = the caller's open transaction: the caller commits, undoes it all on a
+    refusal, and has already put grn_ref through _stock_ref."""
     qty = _f(qty, -1)
     if qty <= 0:
         return False, "bad_qty"          # a receipt adds stock, full stop — no abs()
     price = _price(price)
-    grn_ref = _stock_ref(grn_ref)
-    conn = get_db()
+    own = conn is None
+    if own:
+        grn_ref, conn = _stock_ref(grn_ref), get_db()
     try:
         conn.execute("UPDATE wh_materials SET code=code WHERE id=?", (material_id,))
         m = conn.execute("SELECT stock_qty, roll_tracked, is_active FROM wh_materials WHERE id=?",
@@ -948,13 +952,15 @@ def receive_qty(material_id, qty, price, user, grn_ref=None, notes=None):
             return False, msg
         _apply_avg_cost(conn, material_id, before, qty, price)
         conn.execute("UPDATE wh_materials SET low_alerted=0 WHERE id=?", (material_id,))
-        conn.commit()
+        if own:
+            conn.commit()
         return True, "received"
     except Exception:
         conn.rollback()
         return False, "receipt_failed"
     finally:
-        conn.close()
+        if own:
+            conn.close()
 
 
 def _insert_roll(conn, material_id, data, length, price, status="available"):
@@ -977,9 +983,11 @@ def _insert_roll(conn, material_id, data, length, price, status="available"):
     return rid, roll_no
 
 
-def receive_rolls(material_id, common, rolls, user):
-    grn_ref = _stock_ref(common.get("grn_ref"))
-    conn = get_db()
+def receive_rolls(material_id, common, rolls, user, conn=None):
+    """Receive rolls, all or none. conn: as in receive_qty."""
+    own, grn_ref = conn is None, common.get("grn_ref")
+    if own:
+        grn_ref, conn = _stock_ref(grn_ref), get_db()
     row_no = 1
     try:
         conn.execute("UPDATE wh_materials SET code=code WHERE id=?", (material_id,))
@@ -1018,14 +1026,16 @@ def receive_rolls(material_id, common, rolls, user):
             before += length
             numbers.append(roll_no)
         conn.execute("UPDATE wh_materials SET low_alerted=0 WHERE id=?", (material_id,))
-        conn.commit()
+        if own:
+            conn.commit()
         return True, numbers
     except Exception:
         conn.rollback()
         log.warning("roll receipt failed", exc_info=True)
         return False, f"receipt_failed (row {row_no})"
     finally:
-        conn.close()
+        if own:
+            conn.close()
 
 
 def receive_roll(material_id, data, user):

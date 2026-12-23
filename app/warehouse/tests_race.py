@@ -36,10 +36,11 @@ config.Config.DATABASE_URL = PG
 
 from app import create_app                                 # noqa: E402
 
-create_app()
+APP = create_app()
 from app.db import get_db, init_db                         # noqa: E402
 if PG:
     init_db()                          # create_app() leaves this to the first request on PostgreSQL
+from app.approvals import services as psvc                 # noqa: E402
 from app.shipping import services as shp                   # noqa: E402
 from app.warehouse import services as svc                  # noqa: E402
 
@@ -232,6 +233,138 @@ a, b = race(svc, "SELECT packed_qty, shipped_qty FROM wh_fg",
 ck(sorted([a, b]) == [(False, "fg_would_go_negative"), (True, "ship")],
    "one ships, the other is refused", f"{a} {b}")
 ck(fg("L")["shipped_qty"] == 30, "never more shipped than packed", str(fg("L")))
+
+# ------------------------------------------------------------------ WH-RECV-RACE
+# Through the real /warehouse/receive route: outside an app context every request has
+# its own connection, as two users' requests do.
+def person(role, lang="en"):
+    name = "race_%s_%s_%s" % (role, lang, TAG)
+    uid = ins("INSERT INTO users (username, password_hash, full_name, role, is_active, email, "
+              "lang_pref, created_at) VALUES (?,'x',?,?,1,?,?,'2026-01-01')",
+              name, name, role, name + "@example.test", lang)
+
+    def post(mid, ref, **form):
+        cl = APP.test_client()
+        with cl.session_transaction() as s:
+            s["uid"], s["ep"], s["_csrf_token"] = uid, 0, "tok"
+        r = cl.post("/warehouse/receive", data=dict(form, material_id=mid, grn_ref=ref, _csrf="tok"))
+        with cl.session_transaction() as s:
+            return r.status_code, [m for _, m in s.pop("_flashes", [])]
+    return post
+
+
+def order(mid, qty, price=3):
+    """An issued purchase order with one line for this material."""
+    n = q("SELECT COUNT(*) AS n FROM pr_requests")["n"]
+    ref = "PO-RACE-%s-%d" % (TAG, n)
+    pid = ins("INSERT INTO pr_requests (pr_no, po_no, title, status, currency, vendor, created_at) VALUES "
+              "(?,?,'race','po_issued','EGP','Race Supplier','2026-12-01 08:00:00')", "PR" + ref[2:], ref)
+    ins("INSERT INTO pr_items (pr_id, item, qty, unit_price) VALUES (?,?,?,?)", pid,
+        q("SELECT code FROM wh_materials WHERE id=?", mid)["code"], qty, price)
+    return pid, ref
+
+
+def booked(pid, mid):
+    """(stock, received on the order, in quarantine, receipts)"""
+    return (ledger(mid)[0], q("SELECT received_qty AS n FROM pr_items WHERE pr_id=?", pid)["n"] or 0,
+            q("SELECT COALESCE(SUM(qty),0) AS n FROM pr_grn_quarantine WHERE pr_id=?", pid)["n"],
+            q("SELECT COUNT(*) AS n FROM pr_grn WHERE pr_id=?", pid)["n"])
+
+
+keeper, keeper_ar = person("storekeeper"), person("storekeeper", "ar")
+READ = "SELECT id, item, qty, received_qty, vendor FROM pr_items"        # the route's own look at the order
+INSIDE = "SELECT * FROM pr_items WHERE pr_id=?"                          # receive_items, holding the request
+
+for title, module, marker in (("both had read the order", svc, READ),
+                              ("one is already booking", psvc, INSIDE)):
+    head("one PO line received by two people at once - " + title)
+    trim = material("PO%d" % len(marker))
+    pid, ref = order(trim, 10)
+    a, b = race(module, marker, lambda: keeper(trim, ref, qty="10"), lambda: keeper(trim, ref, qty="7"))
+    ck(booked(pid, trim) == (10, 10, 7, 2), "stock 10, received 10, quarantine 7, two receipts",
+       f"{booked(pid, trim)} {a} {b}")
+    ck(ledger(trim)[2] == 10, "the stock ledger agrees", str(ledger(trim)))
+    ck(q("SELECT avg_cost AS n FROM wh_materials WHERE id=?", trim)["n"] == 3,
+       "booked at the order's price though the storekeeper typed none")
+
+head("rolls: the second delivery is cut to what the first one left")
+fab = material("POFAB", 1)
+pid, ref = order(fab, 100)
+lots = lambda n: {"length_m": ["40", "20"], "shade_lot": ["L%d" % n, "M%d" % n],            # noqa: E731
+                  "supplier_lot": ["S", "S"], "bin": ["B1", "B2"], "roll_no": ["", ""], "width_cm": ["", ""]}
+a, b = race(svc, READ, lambda: keeper(fab, ref, **lots(1)), lambda: keeper(fab, ref, **lots(2)))
+ck(ledger(fab) == (100, 100, 100) and booked(pid, fab) == (100, 100, 20, 2),
+   "100 in stock on rolls, 20 in quarantine", f"{ledger(fab)} {booked(pid, fab)} {a} {b}")
+ck(q("SELECT COUNT(*) AS n FROM wh_rolls WHERE material_id=? AND bin='B1' AND shade_lot LIKE 'L%' "
+     "AND length_m=40 AND grn_ref=?", fab, ref)["n"] == 2
+   and q("SELECT COUNT(*) AS n FROM wh_rolls WHERE material_id=?", fab)["n"] == 3,
+   "shade lot, bin and reference are kept, and no empty roll is made")
+
+head("two orders for one material at once: both are booked")
+trim = material("POTWO")
+(p1, r1), (p2, r2) = order(trim, 10), order(trim, 5)
+a, b = race(psvc, "UPDATE wh_materials SET code=code", lambda: keeper(trim, r1, qty="10"),
+            lambda: keeper(trim, r2, qty="5"))
+ck(booked(p1, trim) == (15, 10, 0, 1) and booked(p2, trim) == (15, 5, 0, 1), "10 + 5 in stock", f"{a} {b}")
+
+head("the order is cancelled while the goods are being received: nothing is booked")
+for code, who, words in (("POCAN", keeper, "Nothing was booked"), ("POCANAR", keeper_ar, "\u0644\u0645 \u064a\u062a\u0645")):
+    trim = material(code)
+    pid, ref = order(trim, 10)
+    a, _ = race(svc, READ, lambda: who(trim, ref, qty="10"),
+                lambda: ins("UPDATE pr_requests SET status='cancelled' WHERE id=?", pid))
+    ck(booked(pid, trim) == (0, 0, 0, 0), "no stock, no receipt", f"{booked(pid, trim)}")
+    ck(len(a[1]) == 1 and a[1][0].startswith(words), "and the person is told so, in their language",
+       ascii(a[1]))
+
+head("the order stays locked by somebody else: the person is told, nothing is booked")
+trim = material("POLOCK")
+pid, ref = order(trim, 10)
+holder = get_db()
+holder.execute("UPDATE pr_requests SET paid_amount=paid_amount WHERE id=?", (pid,))
+try:
+    a = keeper(trim, ref, qty="10")
+finally:
+    holder.rollback()
+    holder.close()
+ck(a[0] == 302 and len(a[1]) == 1 and "somebody else is updating" in a[1][0]
+   and booked(pid, trim) == (0, 0, 0, 0), "refused with the reason", f"{a} {booked(pid, trim)}")
+a = keeper(trim, ref, qty="10")
+ck(booked(pid, trim) == (10, 10, 0, 1), "and it goes through a moment later", f"{a} {booked(pid, trim)}")
+
+head("the receipt fails half-way: no stock without a receipt, no receipt without stock")
+trim = material("POERR")
+pid, ref = order(trim, 10)
+real = psvc._record_grn
+
+
+def broken(*args, **kw):
+    raise RuntimeError("receipt failed")
+
+
+psvc._record_grn = broken
+try:
+    a = keeper(trim, ref, qty="10")
+finally:
+    psvc._record_grn = real
+ck(a[0] == 500 and booked(pid, trim) == (0, 0, 0, 0), "a crash in the receipt books nothing",
+   f"{a} {booked(pid, trim)}")
+
+fab = material("PODUP", 1)
+pid, ref = order(fab, 100)
+assert svc.receive_rolls(fab, {}, [{"length_m": 1, "roll_no": "DUP" + TAG}], U)[0]
+mails, real = [], psvc._email_targets
+psvc._email_targets = lambda conn, targets, title, *rest, **kw: mails.append(title)
+try:
+    a = keeper(fab, ref, length_m=["50", "50"], roll_no=["", "DUP" + TAG])
+    ck(booked(pid, fab) == (1, 0, 0, 0) and "duplicate_roll_no (row 2)" in a[1][0],
+       "a duplicate roll number books neither roll nor receipt", f"{a} {booked(pid, fab)}")
+    ck(mails == [], "and nobody is emailed that the goods arrived", str(mails))
+    keeper(fab, ref, length_m=["50", "60"], roll_no=["", ""])
+    ck(booked(pid, fab) == (101, 100, 10, 1) and len(mails) >= 1,
+       "the corrected form books both sides and the emails go", f"{booked(pid, fab)} {mails}")
+finally:
+    psvc._email_targets = real
 
 print()
 if FAILS:
