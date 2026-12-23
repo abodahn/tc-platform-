@@ -424,6 +424,9 @@ def _reserve(conn, spare_id, qty):
 def _move_stock(conn, spare_id, mtype, qty, user, ticket_id=None, request_id=None,
                 machine_id=None, notes=None, approved_by=None, unit_cost=None):
     """Apply a signed stock delta and record a movement. Returns (ok, msg)."""
+    # lock the row before reading, as adjust_stock does: the write below is absolute, so a
+    # second move that read the same 'before' would wipe the first one out
+    conn.execute("UPDATE mnt_spare_parts SET stock_qty=stock_qty WHERE id=?", (spare_id,))
     sp = conn.execute("SELECT stock_qty FROM mnt_spare_parts WHERE id=?", (spare_id,)).fetchone()
     if not sp:
         return False, "spare_not_found"
@@ -1067,6 +1070,7 @@ def return_parts(ticket_id, spare_id, qty, reason, user, ip=None):
         if qty > issued:
             conn.rollback()
             return False, "exceeds_issued"
+        conn.execute("UPDATE mnt_spare_parts SET stock_qty=stock_qty WHERE id=?", (spare_id,))   # avg_cost too
         sp = conn.execute("SELECT stock_qty,avg_cost FROM mnt_spare_parts WHERE id=?", (spare_id,)).fetchone()
         cost_row = conn.execute("SELECT -SUM(qty*COALESCE(unit_cost,?)) value,-SUM(qty) qty "
                                 # net of earlier returns: what is still out, at what it cost
@@ -1311,6 +1315,9 @@ def issue_parts(request_id, received_by, user, ip=None):
                             (request_id,)).fetchall()
         ticket = conn.execute("SELECT id,machine_code FROM mnt_tickets WHERE id=?",
                              (req["ticket_id"],)).fetchone()
+        # always in id order, so two issues sharing parts cannot deadlock
+        for sid in sorted({it["spare_id"] for it in items if it["spare_id"]}):
+            conn.execute("UPDATE mnt_spare_parts SET stock_qty=stock_qty WHERE id=?", (sid,))
         # validate all first (fail fast, no partial writes)
         for it in items:
             qty = it["qty_approved"] or it["qty_requested"]
@@ -1957,9 +1964,11 @@ def receive_stock(spare_id, qty, price, user, ip=None, skip_ticket=None):
             price = 0.0
         elif (price := _number(price)) is None:
             return False, "bad_number"
+        conn.execute("UPDATE mnt_spare_parts SET stock_qty=stock_qty WHERE id=?", (spare_id,))   # avg_cost too
         sp = conn.execute("SELECT stock_qty, avg_cost FROM mnt_spare_parts WHERE id=?",
                           (spare_id,)).fetchone()
         if not sp:
+            conn.rollback()
             return False, "not_found"
         before = sp["stock_qty"] or 0
         ok, msg = _move_stock(conn, spare_id, "purchase_receiving", qty, user,

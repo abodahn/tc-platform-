@@ -147,6 +147,64 @@ got = race(lambda: svc.confirm_receiving(R8b, U), lambda: svc.confirm_receiving(
 ck("two receipts: one counts", got == ((True, ""), (False, "not_issued")) and status(T8b) == "repair",
    (got, status(T8b)))
 
+print("\n(MNT-06) two stock moves on one part at the same moment")
+
+
+def part(sid):
+    return tuple(one("SELECT stock_qty, avg_cost FROM mnt_spare_parts WHERE id=?", (sid,)).values())
+
+
+def moves(sid):
+    c = get_db()
+    try:
+        return [(r["before_qty"], r["after_qty"]) for r in c.execute(
+            "SELECT before_qty, after_qty FROM mnt_stock_movements WHERE spare_id=? ORDER BY id", (sid,)).fetchall()]
+    finally:
+        c.close()
+
+
+def move(sid, qty):
+    c = svc.get_db()
+    try:
+        res = svc._move_stock(c, sid, "adjustment", qty, U)
+        c.commit()
+        return res
+    finally:
+        c.close()
+
+
+def approved(tid, *lines):
+    rid = x("INSERT INTO mnt_requests (request_no,ticket_id,status,created_at) VALUES (?,?,'approved','2026-01-01')",
+            ("R6-%d" % time.time_ns(), tid))
+    for sid, qty in lines:
+        x("INSERT INTO mnt_request_items (request_id,spare_id,part_code,part_name,qty_requested,qty_approved) "
+          "VALUES (?,?,'p','p',?,?)", (rid, sid, qty, qty))
+    return rid
+
+
+S6 = spare("S6", 10)
+got = race(lambda: move(S6, 5), lambda: move(S6, 3))
+ck("+5 and +3 both count and the movements chain", got == ((True, ""), (True, "")) and part(S6)[0] == 18
+   and moves(S6) == [(10, 15), (15, 18)], (got, part(S6), moves(S6)))
+
+S6b = spare("S6B", 10, cost=10)
+got = race(lambda: svc.receive_stock(S6b, 10, 20, U), lambda: svc.receive_stock(S6b, 20, 40, U))
+ck("two receipts: quantity and average cost are both right", got == ((True, ""), (True, "")) and part(S6b) == (40, 27.5),
+   (got, part(S6b)))
+
+S6c = spare("S6C", 10, cost=10)
+T6 = ticket("parts_issued", machine("R6"))
+svc.issue_parts(approved(T6, (S6c, 4)), "x", U)
+got = race(lambda: svc.receive_stock(S6c, 6, 20, U), lambda: svc.return_parts(T6, S6c, 4, "unused", U))
+ck("a receipt and a return: quantity and average cost are both right",
+   got == ((True, ""), (True, "")) and part(S6c) == (16, 13.75), (got, part(S6c)))
+
+S6d = spare("S6D", 5)
+ra, rb = approved(T6, (S6d, 4)), approved(ticket("approved_issue"), (S6d, 4))
+got = race(lambda: svc.issue_parts(ra, "x", U), lambda: svc.issue_parts(rb, "x", U))
+ck("5 on the shelf, two issues of 4: the second is refused", got == ((True, ""), (False, "insufficient_stock"))
+   and part(S6d)[0] == 1, (got, part(S6d)))
+
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
 if FAIL:
     print("FAILED:", *FAIL, sep="\n  ")
