@@ -882,9 +882,14 @@ def reject(admin, uid, reason):
             return False, "not_found"
         u = dict(u)
         now = utcnow()
-        conn.execute("UPDATE users SET account_status=?, is_active=0, rejected_by=?, rejected_at=?, "
-                     "rejection_reason=? WHERE id=?",
-                     (C.AccountStatus.REJECTED, (admin or {}).get("username"), now, reason.strip(), uid))
+        # same guard as approve(): only a pending signup can be rejected, never a live account
+        cur = conn.execute("UPDATE users SET account_status=?, is_active=0, rejected_by=?, rejected_at=?, "
+                           "rejection_reason=? WHERE id=? AND account_status IN (?,?,?)",
+                           (C.AccountStatus.REJECTED, (admin or {}).get("username"), now, reason.strip(), uid,
+                            C.AccountStatus.PENDING_VERIFICATION, C.AccountStatus.EMAIL_VERIFIED,
+                            C.AccountStatus.PENDING_APPROVAL))
+        if cur.rowcount == 0:
+            return False, "not_pending"
         conn.commit()
     finally:
         conn.close()

@@ -45,6 +45,13 @@ _GRAND = f"({_SUB} * (1 + COALESCE(p.tax_rate,0)/100.0))"
 _IS_EGP = "UPPER(TRIM(COALESCE(p.currency,'EGP'))) = 'EGP'"
 _FX = "(CASE WHEN COALESCE(p.fx_rate,1) > 0 THEN COALESCE(p.fx_rate,1) ELSE 1 END)"
 _EGP = f"(CASE WHEN {_IS_EGP} THEN {_GRAND} ELSE {_GRAND} * {_FX} END)"
+
+
+def _egp(x):
+    """A money expression in the order's currency, as EGP: the only form that may be SUMmed."""
+    return f"(CASE WHEN {_IS_EGP} THEN ({x}) ELSE ({x}) * {_FX} END)"
+
+
 _PAID_EGP = (f"(CASE WHEN {_IS_EGP} THEN COALESCE(p.paid_amount,0) "
              f"ELSE COALESCE(p.paid_amount,0) * {_FX} END)")
 # three_way_match's VALUE tolerance, expressed without a MAX() aggregate
@@ -53,8 +60,11 @@ _PAID_EGP = (f"(CASE WHEN {_IS_EGP} THEN COALESCE(p.paid_amount,0) "
 # thing: DOAM = max(2% of value, 500 EGP); pre-DOAM = max(1%, 1).
 _TOL_PCT = C.MATCH_TOLERANCE_PCT if C.DOAM_IN_FORCE else 1.0
 _TOL_ABS = C.MATCH_TOLERANCE_ABS if C.DOAM_IN_FORCE else 1.0
-_TOL = (f"(CASE WHEN {_GRAND}*{_TOL_PCT / 100.0!r} > {_TOL_ABS!r} "
-        f"THEN {_GRAND}*{_TOL_PCT / 100.0!r} ELSE {_TOL_ABS!r} END)")
+# The 500 floor is EGP, so a foreign order divides it by its rate (C.match_tolerance_value).
+_TOL_ABS_SQL = (f"(CASE WHEN {_IS_EGP} THEN {_TOL_ABS!r} ELSE {_TOL_ABS!r} / {_FX} END)"
+                if C.DOAM_IN_FORCE else repr(_TOL_ABS))
+_TOL = (f"(CASE WHEN {_GRAND}*{_TOL_PCT / 100.0!r} > {_TOL_ABS_SQL} "
+        f"THEN {_GRAND}*{_TOL_PCT / 100.0!r} ELSE {_TOL_ABS_SQL} END)")
 
 # Statuses that represent real money the company has committed to spend. EXACTLY
 # the set services.budget_status() gates a new request against — a request still
@@ -387,10 +397,11 @@ R.register(**_common(
 # ---------------------------------------------------------------------------
 # 4. Receipts, invoices, payments — 3-way-match exposure and what is unpaid
 # ---------------------------------------------------------------------------
+# Void invoices are left out, as in services.three_way_match().
 _INV = ("LEFT JOIN (SELECT pr_id, "
         "SUM(COALESCE(amount,0)+COALESCE(tax,0)) AS inv_gross, "
         "SUM(COALESCE(amount,0)) AS inv_net "
-        "FROM pr_invoices GROUP BY pr_id) i ON i.pr_id = p.id")
+        "FROM pr_invoices WHERE COALESCE(status,'') <> 'void' GROUP BY pr_id) i ON i.pr_id = p.id")
 _ITM = ("LEFT JOIN (SELECT pr_id, SUM(COALESCE(qty,0)) AS ord_qty, "
         "SUM(COALESCE(received_qty,0)) AS rcv_qty, "
         "SUM(COALESCE(received_qty,0)*COALESCE(net_price,unit_price,0)) AS rcv_val "
@@ -442,19 +453,22 @@ R.register(**_common(
           "%g%% of value or %g EGP, whichever is greater, and %g%% of quantity. "
           "Outstanding is net of open debit notes (Debited back): that value is "
           "held back by the payment gate, so counting it as owed "
-          "overstates exposure."
+          "overstates exposure. Each row is in its own currency; the totals, "
+          "the summary figures and the chart are in EGP."
           % (_TOL_PCT, _TOL_ABS, C.MATCH_QTY_TOLERANCE_PCT)),
     desc_ar=("المطلوب مقابل المستلم مقابل المفوتر مقابل المدفوع، للطلبات التي "
              "وصلت لأمر الشراء. الزيادة في الفوترة والنقص في التوريد تظهر كمبالغ "
              "بنفس سماحية المطابقة الثلاثية: %g%% من القيمة أو %g جنيه أيهما "
              "أكبر، و%g%% من الكمية. المتبقي للسداد بعد خصم الإشعارات المدينة "
-             "المفتوحة، لأن بوابة الدفع تحجز هذه القيمة." % (_TOL_PCT, _TOL_ABS,
+             "المفتوحة، لأن بوابة الدفع تحجز هذه القيمة. كل صف بعملته، "
+             "والإجماليات وأرقام الملخص والرسم البياني بالجنيه المصري." % (_TOL_PCT, _TOL_ABS,
                                         C.MATCH_QTY_TOLERANCE_PCT)),
     desc_tr=("Sipariş / teslim / fatura / ödeme karşılaştırması, sipariş "
              "aşamasına gelen talepler için. Fazla faturalama ve eksik teslimat "
              "tutar olarak, 3'lü mutabakatın uyguladığı toleranslarla: değerin "
              "%%%g'i veya %g EGP (hangisi büyükse) ve miktarın %%%g'i. Bakiye, açık "
-             "borç dekontları düşülerek hesaplanır; o tutarı ödeme kapısı zaten tutar."
+             "borç dekontları düşülerek hesaplanır; o tutarı ödeme kapısı zaten tutar. "
+             "Her satır kendi para birimindedir; toplamlar, özet rakamlar ve grafik EGP'dir."
              % (_TOL_PCT, _TOL_ABS, C.MATCH_QTY_TOLERANCE_PCT)),
     select=(
         "p.pr_no AS pr_no, p.vendor AS vendor, p.department AS department, "
@@ -482,21 +496,21 @@ R.register(**_common(
         R.col("status", "Status", "الحالة", "Durum"),
         R.col("currency", "Currency", "العملة", "Para birimi"),
         R.col("grand", "Ordered", "المطلوب", "Sipariş", "num",
-              total=f"SUM({_GRAND})"),
+              total=f"SUM({_EGP})"),
         R.col("received_value", "Received value", "قيمة المستلم", "Teslim değeri",
-              "num", total="SUM(COALESCE(t.rcv_val,0))"),
+              "num", total=f"SUM({_egp('COALESCE(t.rcv_val,0)')})"),
         R.col("invoiced", "Invoiced", "المفوتر", "Faturalanan", "num",
-              total="SUM(COALESCE(i.inv_gross,0))"),
+              total=f"SUM({_egp('COALESCE(i.inv_gross,0)')})"),
         R.col("paid", "Paid", "المدفوع", "Ödenen", "num",
-              total="SUM(COALESCE(p.paid_amount,0))"),
+              total=f"SUM({_PAID_EGP})"),
         R.col("dn_open", "Debited back", "إشعارات مدينة مفتوحة", "Borç dekontu",
-              "num", total=f"SUM({_DN_OPEN})"),
+              "num", total=f"SUM({_egp(_DN_OPEN)})"),
         R.col("outstanding", "Outstanding", "المتبقي للسداد", "Bakiye", "num",
-              total=f"SUM({_OUTSTANDING})"),
+              total=f"SUM({_egp(_OUTSTANDING)})"),
         R.col("over_billed", "Over-billed", "زيادة فوترة", "Fazla fatura", "num",
-              total=f"SUM({_OVER_BILLED})"),
+              total=f"SUM({_egp(_OVER_BILLED)})"),
         R.col("over_received", "Invoiced over receipt", "مفوتر أكثر من المستلم",
-              "Teslimden fazla fatura", "num", total=f"SUM({_OVER_RECEIVED})"),
+              "Teslimden fazla fatura", "num", total=f"SUM({_egp(_OVER_RECEIVED)})"),
         R.col("short_qty", "Short qty", "نقص الكمية", "Eksik miktar", "num",
               total=f"SUM({_SHORT_QTY})"),
         R.col("payment_status", "Payment", "حالة السداد", "Ödeme"),
@@ -512,12 +526,12 @@ R.register(**_common(
                "text", "="),
     ],
     kpis=[
-        R.kpi("ordered", "Ordered", "المطلوب", "Sipariş", f"SUM({_GRAND})"),
-        R.kpi("invoiced", "Invoiced", "المفوتر", "Faturalanan",
-              "SUM(COALESCE(i.inv_gross,0))"),
-        R.kpi("paid", "Paid", "المدفوع", "Ödenen", "SUM(COALESCE(p.paid_amount,0))"),
-        R.kpi("outstanding", "Outstanding", "المتبقي للسداد", "Bakiye",
-              f"SUM({_OUTSTANDING})", better="down"),
+        R.kpi("ordered", "Ordered (EGP)", "المطلوب (ج.م)", "Sipariş (EGP)", f"SUM({_EGP})"),
+        R.kpi("invoiced", "Invoiced (EGP)", "المفوتر (ج.م)", "Faturalanan (EGP)",
+              f"SUM({_egp('COALESCE(i.inv_gross,0)')})"),
+        R.kpi("paid", "Paid (EGP)", "المدفوع (ج.م)", "Ödenen (EGP)", f"SUM({_PAID_EGP})"),
+        R.kpi("outstanding", "Outstanding (EGP)", "المتبقي للسداد (ج.م)", "Bakiye (EGP)",
+              f"SUM({_egp(_OUTSTANDING)})", better="down"),
         R.kpi("exceptions", "Match exceptions", "استثناءات المطابقة",
               "Mutabakat istisnası",
               f"SUM(CASE WHEN {_HAS_INVOICE} AND ({_OVER_BILLED} > 0 "
@@ -525,9 +539,9 @@ R.register(**_common(
               f"THEN 1 ELSE 0 END)",
               better="down"),
     ],
-    chart=R.chart("pareto", "p.vendor", f"SUM({_EXPOSURE})", "p.vendor",
-                  "Outstanding by supplier", "المتبقي حسب المورد",
-                  "Tedarikçiye göre bakiye"),
+    chart=R.chart("pareto", "p.vendor", f"SUM({_egp(_EXPOSURE)})", "p.vendor",
+                  "Outstanding by supplier (EGP)", "المتبقي حسب المورد (ج.م)",
+                  "Tedarikçiye göre bakiye (EGP)"),
     views=_views("payment_status", ["payment_status", "status", "vendor", "department"],
                  amount="outstanding", ccy_col="currency",
                  order=_PAY_ORDER + _ST_ORDER, open_=["unpaid", "partial"],

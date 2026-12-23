@@ -57,6 +57,11 @@ def run():
         a, a_no = mk("pp_alice", "PRPO alice received")
         b, b_no = mk("pp_bob", "PRPO bob late")
         c, c_no = mk("pp_alice", "PRPO alice pending")
+        s_id, _ = svc.create_pr({"title": "PRPO split", "department": "IT", "currency": "EGP"},
+                                [{"item": "Split one", "qty": 5, "unit_price": 10},
+                                 {"item": "Split two", "qty": 3, "unit_price": 10}],
+                                {"username": "pp_bob", "id": ids["pp_bob"], "role": "normal_user"},
+                                submit=True, priced=True)
         conn = get_db()
         conn.execute("UPDATE pr_requests SET status='received', vendor='PP Supplier', po_no=?, "
                      "created_at='2026-10-01 08:00:00', approved_at='2026-10-03 08:00:00', "
@@ -82,6 +87,21 @@ def run():
         conn.execute("INSERT INTO pr_purchase_orders (pr_id, po_no, vendor, currency, grand, status, issued_at, "
                      "promised_date) VALUES (?, ?, 'PP Other', 'EGP', 493825, 'issued', "
                      "'2026-11-02 08:00:00', '2026-11-10')", (b, "PO-PP-%d" % b))
+        # One request, two suppliers' orders: the header vendor covers the line that names
+        # none, and only that first order is fully received.
+        conn.execute("UPDATE pr_requests SET status='partially_received', vendor='PP Split A', po_no=? "
+                     "WHERE id=?", ("PO-PP-SA", s_id))
+        for no, v, g in (("PO-PP-SA", "PP Split A", 50), ("PO-PP-SB", "PP Split B", 30)):
+            conn.execute("INSERT INTO pr_purchase_orders (pr_id, po_no, vendor, currency, grand, status, "
+                         "issued_at, promised_date) VALUES (?, ?, ?, 'EGP', ?, 'issued', '2026-11-02 08:00:00', "
+                         "'2026-11-10')", (s_id, no, v, g))
+        conn.execute("UPDATE pr_items SET vendor=NULL, received_qty=5 WHERE pr_id=? AND item='Split one'", (s_id,))
+        conn.execute("UPDATE pr_items SET vendor='PP Split B', received_qty=0 WHERE pr_id=? AND item='Split two'",
+                     (s_id,))
+        s_one = conn.execute("SELECT id FROM pr_items WHERE pr_id=? AND item='Split one'", (s_id,)).fetchone()["id"]
+        conn.execute("INSERT INTO pr_grn (grn_no, pr_id, seq, lines_json, accepted_qty, quarantined_qty, "
+                     "received_by, created_at) VALUES ('GRN-PP-S', ?, 1, ?, 5, 0, 'pp_keeper', "
+                     "'2026-11-12 08:00:00')", (s_id, json.dumps([{"item_id": s_one, "accepted": 5}])))
         conn.commit()
         conn.close()
 
@@ -135,6 +155,21 @@ def run():
     ok("buyer: Excel has money columns", "PO value" in heads and "Invoiced" in heads, heads)
     tl = [[c.value for c in row] for row in wb["Timeline"].iter_rows(min_row=2)]
     ok("buyer: Timeline sheet times in CLT", tl and all(str(t[5]).endswith(" CLT") for t in tl), tl[:1])
+
+    # --- a request split over two suppliers (PAP-03) ------------------------------
+    try:
+        r = GET("pp_buyer", "/procurement/pr-vs-po/%d" % s_id)
+        ok("split request: detail opens", r.status_code == 200 and "PO-PP-SB" in r.get_data(as_text=True),
+           r.status_code)
+        with app.app_context():
+            sp = LC.detail(sa, s_id)["orders"]
+            st = {o["po_no"]: o["state"] for o in sp}
+            late = {o["po_no"]: o["late"] for o in sp}
+        ok("split request: A received, B still open", st == {"PO-PP-SA": "received", "PO-PP-SB": "open"}, st)
+        ok("split request: A's lateness stops at its own receipt, B's runs on",
+           late["PO-PP-SA"] == 2 and late["PO-PP-SB"] > 2, late)
+    except KeyError as e:
+        ok("split request: detail opens", False, e)
 
     # --- storekeeper: no money anywhere ------------------------------------------
     r = GET("pp_keeper", "/procurement/pr-vs-po")

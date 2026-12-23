@@ -344,6 +344,59 @@ with app.app_context():
     conn.commit()
     conn.close()
 
+    # Mixed currencies: only EGP may be added up. EGP 1,000 + USD 100 at fx 50 (5,000).
+    # The USD order is invoiced 112 gross: 12 over, and the floor is 500 EGP / 50 = 10 USD.
+    # Its second invoice (900) is void, which three_way_match does not count.
+    conn = get_db()
+    for no, ccy, total, fx, paid in (("RPT-MIX-E", "EGP", 1000, 1, 100), ("RPT-MIX-U", "USD", 100, 50, 20)):
+        conn.execute("INSERT INTO pr_requests (pr_no,title,department,vendor,status,currency,"
+                     "total,tax_rate,fx_rate,paid_amount,payment_status,created_at,is_active) "
+                     "VALUES (?,'Mixed','RPTDEPT',?,'po_issued',?,?,0,?,?,'partial',"
+                     "'2026-01-01 00:00:00',1)", (no, "RPTMIX " + ccy, ccy, total, fx, paid))
+    mix = {r["pr_no"]: r["id"] for r in conn.execute(
+        "SELECT id, pr_no FROM pr_requests WHERE pr_no LIKE 'RPT-MIX-%'").fetchall()}
+    for no, price in (("RPT-MIX-E", 1000), ("RPT-MIX-U", 100)):
+        conn.execute("INSERT INTO pr_items (pr_id,seq,item,qty,received_qty,unit_price) "
+                     "VALUES (?,1,'Mixed',1,1,?)", (mix[no], price))
+    for no, amount, st in (("M1", 112, "received"), ("M2", 900, "void")):
+        conn.execute("INSERT INTO pr_invoices (pr_id,invoice_no,amount,tax,currency,status,created_at) "
+                     "VALUES (?,?,?,0,'USD',?,'2026-01-02 00:00:00')", (mix["RPT-MIX-U"], no, amount, st))
+    conn.execute("INSERT INTO pr_invoices (pr_id,invoice_no,amount,tax,currency,status,created_at) "
+                 "VALUES (?,'M3',400,0,'EGP','void','2026-01-02 00:00:00')", (mix["RPT-MIX-E"],))
+    conn.execute("INSERT INTO pr_returns (pr_id,total,status) VALUES (?,10,'open')", (mix["RPT-MIX-U"],))
+    conn.commit()
+    conn.close()
+    m = R.run(R.get("proc_payables"), {"vendor": "RPTMIX"})
+    km = {k["key"]: k["value"] for k in m["kpis"]}
+    tm, usd = m["totals"], next(r for r in m["rows"] if r["currency"] == "USD")
+    ok("KPI ordered = 1,000 + 100 x 50 = 6,000 EGP", near(km.get("ordered"), 6000))
+    ok("KPI invoiced = 112 x 50 = 5,600 EGP (void invoices left out)", near(km.get("invoiced"), 5600))
+    ok("KPI paid = 100 + 20 x 50 = 1,100 EGP", near(km.get("paid"), 1100))
+    ok("KPI outstanding = 900 + (100 - 10 - 20) x 50 = 4,400 EGP", near(km.get("outstanding"), 4400))
+    ok("column totals are EGP too", near(tm.get("grand"), 6000) and near(tm.get("invoiced"), 5600)
+       and near(tm.get("paid"), 1100) and near(tm.get("outstanding"), 4400)
+       and near(tm.get("received_value"), 6000) and near(tm.get("dn_open"), 500)
+       and near(tm.get("over_billed"), 600) and near(tm.get("over_received"), 600))
+    ok("the USD row stays in USD", near(usd["grand"], 100) and near(usd["invoiced"], 112)
+       and near(usd["outstanding"], 70))
+    ok("12 USD over a 100 USD order is over-billed: the floor is 10 USD, not 500",
+       near(usd["over_billed"], 12) and near(km.get("exceptions"), 1))
+    ok("supplier chart is in EGP", dict(zip(m["chart"]["labels"], m["chart"]["values"]))
+       == {"RPTMIX USD": 3500, "RPTMIX EGP": 900})
+    from app.approvals import services as svc
+    tw = svc.three_way_match(mix["RPT-MIX-U"])
+    ok("three_way_match agrees: over-billed, 112 invoiced",
+       near(tw["invoiced"], 112) and any(f.startswith("Over-billing") for f in tw["flags"]))
+    ok("money KPI labels say EGP in all three languages", all(
+        "(EGP)" in k["en"] and "(ج.م)" in k["ar"] and "(EGP)" in k["tr"]
+        for k in R.get("proc_payables")["kpis"] if k["key"] != "exceptions"))
+    conn = get_db()
+    for t in ("pr_items", "pr_invoices", "pr_returns"):
+        conn.execute("DELETE FROM %s WHERE pr_id IN (?,?)" % t, tuple(mix.values()))
+    conn.execute("DELETE FROM pr_requests WHERE pr_no LIKE 'RPT-MIX-%'")
+    conn.commit()
+    conn.close()
+
     # =====================================================================
     print("\n-- edge cases --")
     for k in KEYS:
