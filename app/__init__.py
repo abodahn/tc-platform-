@@ -149,6 +149,9 @@ def create_app():
     # CSRF protection for all state-changing requests
     from app.csrf import init_csrf
     init_csrf(app)
+    # Ahead of every blueprint's own guards: nobody but a super admin gets past it.
+    from app import maint_mode
+    maint_mode.init_app(app)
 
     _static_versions = {}
     _static_root = os.path.realpath(app.static_folder)

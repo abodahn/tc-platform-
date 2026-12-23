@@ -19,6 +19,7 @@ from flask import Blueprint, jsonify, request, current_app
 from werkzeug.security import check_password_hash
 
 from config import Config
+from app import maint_mode
 from app.db import get_db, log_audit, pg_host_kind, pg_internal_failure, pg_db_region
 from app.accounts import services as accsvc
 from app.auth import login_required
@@ -82,6 +83,10 @@ def health():
         # bootstrap may still be pending, in which case every data page returns
         # the 503 "database unavailable" screen. Ops needs both facts.
         "schema_ready": bool(getattr(current_app, "_db_ready", False)),
+        # ?maintenance=1 is that page asking whether it may reload. The host's own
+        # check gets the last known answer and never waits for the database.
+        "maintenance": bool(maint_mode.state() if request.args.get("maintenance")
+                            else maint_mode.last_known()),
         # Why the bootstrap failed, if it did. Without this the only symptom is
         # schema_ready:false and no way to find the cause from outside.
         "bootstrap_error": getattr(current_app, "_db_boot_error", None),
