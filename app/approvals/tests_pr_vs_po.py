@@ -93,10 +93,15 @@ def run():
                      "WHERE id=?", ("PO-PP-SA", s_id))
         for no, v, g in (("PO-PP-SA", "PP Split A", 50), ("PO-PP-SB", "PP Split B", 30)):
             conn.execute("INSERT INTO pr_purchase_orders (pr_id, po_no, vendor, currency, grand, status, "
-                         "issued_at) VALUES (?, ?, ?, 'EGP', ?, 'issued', '2026-11-02 08:00:00')", (s_id, no, v, g))
+                         "issued_at, promised_date) VALUES (?, ?, ?, 'EGP', ?, 'issued', '2026-11-02 08:00:00', "
+                         "'2026-11-10')", (s_id, no, v, g))
         conn.execute("UPDATE pr_items SET vendor=NULL, received_qty=5 WHERE pr_id=? AND item='Split one'", (s_id,))
         conn.execute("UPDATE pr_items SET vendor='PP Split B', received_qty=0 WHERE pr_id=? AND item='Split two'",
                      (s_id,))
+        s_one = conn.execute("SELECT id FROM pr_items WHERE pr_id=? AND item='Split one'", (s_id,)).fetchone()["id"]
+        conn.execute("INSERT INTO pr_grn (grn_no, pr_id, seq, lines_json, accepted_qty, quarantined_qty, "
+                     "received_by, created_at) VALUES ('GRN-PP-S', ?, 1, ?, 5, 0, 'pp_keeper', "
+                     "'2026-11-12 08:00:00')", (s_id, json.dumps([{"item_id": s_one, "accepted": 5}])))
         conn.commit()
         conn.close()
 
@@ -157,8 +162,12 @@ def run():
         ok("split request: detail opens", r.status_code == 200 and "PO-PP-SB" in r.get_data(as_text=True),
            r.status_code)
         with app.app_context():
-            st = {o["po_no"]: o["state"] for o in LC.detail(sa, s_id)["orders"]}
+            sp = LC.detail(sa, s_id)["orders"]
+            st = {o["po_no"]: o["state"] for o in sp}
+            late = {o["po_no"]: o["late"] for o in sp}
         ok("split request: A received, B still open", st == {"PO-PP-SA": "received", "PO-PP-SB": "open"}, st)
+        ok("split request: A's lateness stops at its own receipt, B's runs on",
+           late["PO-PP-SA"] == 2 and late["PO-PP-SB"] > 2, late)
     except KeyError as e:
         ok("split request: detail opens", False, e)
 
