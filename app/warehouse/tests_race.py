@@ -332,6 +332,15 @@ ck(a[0] == 302 and len(a[1]) == 1 and "somebody else is updating" in a[1][0]
 a = keeper(trim, ref, qty="10")
 ck(booked(pid, trim) == (10, 10, 0, 1), "and it goes through a moment later", f"{a} {booked(pid, trim)}")
 
+head("a delivery after an over-delivery bought within tolerance")
+trim = material("POTOL")
+pid, ref = order(trim, 100)
+keeper(trim, ref, qty="105")
+psvc.resolve_quarantine(q("SELECT id FROM pr_grn_quarantine WHERE pr_id=?", pid)["id"], "accept_tolerance", U)
+a = keeper(trim, ref, qty="2")
+ck(booked(pid, trim) == (105, 105, 7, 2), "105 stay received, only the 2 new ones go to quarantine",
+   f"{a} {booked(pid, trim)}")
+
 head("the receipt fails half-way: no stock without a receipt, no receipt without stock")
 trim = material("POERR")
 pid, ref = order(trim, 10)
@@ -349,6 +358,30 @@ finally:
     psvc._record_grn = real
 ck(a[0] == 500 and booked(pid, trim) == (0, 0, 0, 0), "a crash in the receipt books nothing",
    f"{a} {booked(pid, trim)}")
+
+if PG:       # only there does one swallowed error undo the statements before it
+    from app import security
+    trim = material("POROLE")
+    pid, ref = order(trim, 10)
+
+    def stale(*args, **kw):            # the role cache expires after the receipt is written ...
+        out = real(*args, **kw)
+        security._ROLES_AT = 0
+        return out
+
+    holder = get_db()                  # ... and its refresh fails: a deploy is altering the table
+    holder.execute("LOCK TABLE custom_roles IN ACCESS EXCLUSIVE MODE")
+    security._ROLES_TTL = 3600         # until then the cached roles serve
+    psvc._record_grn = stale
+    try:
+        a = keeper(trim, ref, qty="10")
+    finally:
+        psvc._record_grn, security._ROLES_TTL = real, 20.0
+        holder.rollback()
+        holder.close()
+        security.refresh_db_roles()
+    ck(booked(pid, trim) == (0, 0, 0, 0) and a[1][0].startswith("Nothing was booked"),
+       "a receipt the database already undid books no stock", f"{a} {booked(pid, trim)}")
 
 fab = material("PODUP", 1)
 pid, ref = order(fab, 100)

@@ -5501,11 +5501,12 @@ def receive_items(pr_id, receipts, user, notes=None, ip=None, post_stock=True,
             if ordered <= 0:
                 continue    # never book receipts against a zero-quantity line
             already = float(it["received_qty"] or 0)
-            new_total = min(ordered, already + add)
+            # already > ordered: an over-delivery bought within tolerance (resolve_quarantine).
+            new_total = max(already, min(ordered, already + add))
             accepted = round(max(0.0, new_total - already), 6)
             # The excess is what the truncation used to swallow. It is recorded,
             # never stocked: `effective` (what goes to the store) stays capped.
-            over = round(max(0.0, (already + add) - ordered), 6)
+            over = round(max(0.0, (already + add) - max(ordered, already)), 6)
             if accepted > 0:
                 effective[it["id"]] = accepted
             # A rejection is split at the SAME ordered ceiling the acceptance is.
@@ -5562,6 +5563,11 @@ def receive_items(pr_id, receipts, user, notes=None, ip=None, post_stock=True,
                          f"{pr['pr_no']} fully received ({grn_no})." if fully else
                          f"{pr['pr_no']}: part of the order arrived ({grn_no}); the rest "
                          f"is still outstanding.", link=_pr_link(pr_id), email=mails)
+        # PostgreSQL: a failed read that a helper above swallowed (the role cache, an email
+        # lookup) has already rolled the shared connection back. Never stock without the receipt.
+        if not conn.execute("SELECT 1 FROM pr_grn WHERE id=?", (grn_id,)).fetchone():
+            conn.rollback()
+            return False, "receipt_failed"
         if post_stock:
             _queue_stock_postings(conn, pr_id, "grn:%s" % grn_id, effective, grn_id=grn_id)
         elif stock and effective:      # last: the material stays locked only until the commit
