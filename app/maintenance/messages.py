@@ -28,6 +28,7 @@ wrong, which is the worst moment to make somebody parse a formal sentence.
 
 # English source (a TEMPLATE where the message carries data) -> {"ar", "tr"}
 MESSAGES = {
+    "Safety fault - act now": {"ar": "عطل خطر على السلامة - اتحرك دلوقتي", "tr": "Güvenlik arızası - hemen harekete geçin"},
     "Repair test failed": {"ar": "فشل اختبار الإصلاح", "tr": "Onarım testi başarısız"},
     "%s failed its test: %s": {"ar": "فشل اختبار %s: %s", "tr": "%s testte başarısız oldu: %s"},
     "Reported again from QR": {"ar": "بلاغ تاني من كود المكنة", "tr": "QR'dan tekrar bildirildi"},
@@ -35,6 +36,7 @@ MESSAGES = {
     "%s (%s): reported again from the machine sticker - the machine is stopped": {"ar": "%s (%s): العامل بلّغ تاني من استيكر المكنة - المكنة واقفة", "tr": "%s (%s): makine etiketinden tekrar bildirildi - makine duruyor"},
     "Write 1 to 3 shift start times, like 07:00,15:00,23:00.": {"ar": "اكتب من 1 لـ 3 مواعيد لبداية الورديات، زي 07:00,15:00,23:00.", "tr": "07:00,15:00,23:00 gibi 1 ile 3 arası vardiya başlangıç saati yazın."},
     "Type DELETE to confirm.": {"ar": "اكتب DELETE للتأكيد.", "tr": "Onaylamak için DELETE yazın."},
+    "Choose Approve, Return or Reject.": {"ar": "اختار اعتماد أو إرجاع أو رفض.", "tr": "Onayla, İade veya Reddet'i seçin."},
     "A place needs a code and a name.": {"ar": "المكان لازم يكون له كود واسم.", "tr": "Bir yerin kodu ve adı olmalı."},
     "A place with this code already exists.": {"ar": "فيه مكان بنفس الكود ده.", "tr": "Bu koda sahip bir yer zaten var."},
     "This place was removed from the list. Press Save to bring it back.": {"ar": "المكان ده اتشال من القايمة قبل كده. دوس حفظ عشان يرجع.", "tr": "Bu yer listeden kaldırılmıştı. Geri getirmek için Kaydet'e basın."},

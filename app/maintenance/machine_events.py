@@ -215,7 +215,10 @@ def _assign(tid, t, actor):
 
 
 def _resolve(tid, actor, machine, test):
-    svc.record_test(tid, test, actor)
+    ok, _ = svc.record_test(tid, test, actor)
+    if not ok:   # somebody moved the ticket meanwhile: the machine follows them, not this event
+        svc.add_comment(tid, actor, "TC Terminal: repair finished by %s" % actor["full_name"])
+        return tid, "comment"
     _machine_status(machine, "running", tid)
     return tid, "resolved"
 

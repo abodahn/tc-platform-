@@ -326,12 +326,12 @@ with app.app_context():
 
     print("7b. parts flush, email only where it matters")
     t13 = ticket(desc="C receive")
-    x("UPDATE mnt_tickets SET assigned_to=? WHERE id=?", (tech["full_name"], t13))
+    x("UPDATE mnt_tickets SET assigned_to=?, status='parts_issued' WHERE id=?", (tech["full_name"], t13))
     rq = x("INSERT INTO mnt_requests (request_no,ticket_id,status,created_at) VALUES ('C-RQ-1',?,'issued','2026-01-01')", (t13,))
     k = n(req, UPD)
     ok, _ = svc.confirm_receiving(rq, store)
-    ck("confirm_receiving flushes the notices its status move queued",
-       ok and n(req, UPD) == k + 1 and q("SELECT status FROM mnt_tickets WHERE id=?", (t13,))[0]["status"] == "repair")
+    ck("confirm_receiving: parts_issued -> repair, the requester already knew the work began",
+       ok and n(req, UPD) == k and q("SELECT status FROM mnt_tickets WHERE id=?", (t13,))[0]["status"] == "repair")
     ck("confirm_receiving leaves nothing queued", not any(svc._PENDING_NOTES.values()))
     ok, why = svc.confirm_receiving(rq, store)
     ck("confirm_receiving twice: refused, nothing queued", not ok and why == "not_issued" and not any(svc._PENDING_NOTES.values()))
