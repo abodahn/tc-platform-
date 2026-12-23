@@ -1,0 +1,61 @@
+{#- Standalone on purpose: base.html would draw a menu that leads nowhere. -#}
+<!DOCTYPE html>
+<html lang="{{ lang }}" dir="{{ 'rtl' if lang == 'ar' else 'ltr' }}">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ t.title }} · TC Platform</title>
+  <link rel="icon" href="{{ url_for('static', filename='img/favicon.png') }}">
+  <style>
+    :root { --bg: #f4f5f8; --ink: #14161a; --muted: #545b67; --line: #d5d9e1; --red: #d3141b; --panel: #fff; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0f1116; --ink: #f0f2f6; --muted: #a9b1bf; --line: #323945; --red: #ff5a5f; --panel: #1a1e26; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--ink);
+      font: 17px/1.65 "Segoe UI", system-ui, -apple-system, Roboto, "Noto Sans Arabic", sans-serif; text-align: center; }
+    main { width: 100%; max-width: 560px; }
+    .logo { width: 64px; height: 64px; object-fit: contain; }
+    .seam { display: block; width: 100%; max-width: 420px; height: 56px; margin: 20px auto 12px; overflow: visible; }
+    .cloth { stroke: var(--line); stroke-width: 2; }
+    .thread { stroke: var(--red); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 12 10; }
+    .cover { fill: var(--bg); animation: sew 7s linear infinite; }
+    .needle { animation: sew 7s linear infinite; }
+    .needle g { animation: stitch .35s ease-in-out infinite alternate; }
+    .needle path { stroke: var(--ink); fill: none; stroke-width: 2.5; stroke-linecap: round; }
+    @keyframes sew { from { transform: translateX(0); } 92%, to { transform: translateX(400px); } }
+    @keyframes stitch { from { transform: translateY(-9px); } to { transform: translateY(3px); } }
+    h1 { margin: 0 0 8px; font-size: clamp(26px, 6vw, 36px); line-height: 1.25; text-wrap: balance; }
+    p { margin: 0 auto 12px; max-width: 46ch; color: var(--muted); text-wrap: pretty; }
+    .note { margin: 18px auto; padding: 14px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); overflow-wrap: anywhere; white-space: pre-line; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 24px; }
+    .row a { min-height: 44px; display: inline-flex; align-items: center; padding: 0 20px; border-radius: 10px; font-weight: 600; font-size: 15px; text-decoration: none; color: var(--ink); border: 1px solid var(--line); }
+    .row a:first-child { background: #d3141b; border-color: #d3141b; color: #fff; }
+    .row a:focus-visible { outline: 3px solid var(--red); outline-offset: 3px; }
+    @media (prefers-reduced-motion: reduce) { .cover { display: none; } .needle, .needle g { animation: none; } .needle { transform: translateX(400px); } }
+  </style>
+</head>
+<body>
+<main>
+  <img class="logo" src="{{ url_for('static', filename=brand_logo) }}" alt="T&amp;C Garments">
+  <svg class="seam" viewBox="0 0 420 56" aria-hidden="true">
+    <line class="cloth" x1="0" y1="46" x2="420" y2="46"></line>
+    <line class="thread" x1="8" y1="38" x2="412" y2="38"></line>
+    <svg x="0" y="30" width="420" height="14" overflow="hidden"><rect class="cover" x="10" y="0" width="420" height="14"></rect></svg>
+    <g class="needle"><g><path d="M10 0 V38 M7.500 6 a2.500 4 0 1 1 5 0 a2.500 4 0 1 1 -5 0"></path></g></g>
+  </svg>
+  <h1>{{ t.h }}</h1>
+  <p>{{ t.p }}</p>
+  {% if note %}<div class="note" dir="auto">{{ note }}</div>{% endif %}
+  <p>{{ t.auto }}</p>
+  <div class="row">
+    <a href="">{{ t.retry }}</a>
+    {% if signed_in %}<a href="{{ url_for('auth.logout') }}">{{ t.logout }}</a>
+    {% else %}<a href="{{ url_for('auth.login') }}">{{ t.login }}</a>{% endif %}
+  </div>
+</main>
+<script>
+  setInterval(function () {
+    fetch('{{ url_for("api.health") }}', { cache: 'no-store' }).then(function (r) { return r.json(); })
+      .then(function (d) { if (d.ok && !d.maintenance) location.replace(location.href); }).catch(function () {});
+  }, 15000);
+</script>
+</body>
+</html>

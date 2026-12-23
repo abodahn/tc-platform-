@@ -37,6 +37,25 @@
      data-i18n="admin.backup_btn">Download a backup</a></span>{% endif %}
 </div>
 
+{% if sees_audit and not maint_state() %}{# while it is on, base.html's bar on every page turns it off #}
+<div class="panel" style="margin-bottom:18px" id="maintMode">
+  <div class="panel-head"><h3 data-i18n="maint.title">Maintenance mode</h3></div>
+  <form class="panel-pad" method="post" action="{{ url_for('admin.maintenance_mode') }}"
+        onsubmit="return confirm(window.tcT ? tcT('maint.confirm') : 'Close the system for everyone except super admins?')">
+    <input type="hidden" name="on" value="1">
+    <p class="muted" style="margin-top:0;max-width:70ch" data-i18n="maint.hint">Everyone except super admins sees an “under maintenance” page until you turn it off. Anyone in the middle of a form loses what they have not saved, so warn them first.</p>
+    <div class="flex wrap" style="gap:12px;align-items:flex-end">
+      <div class="field" style="flex:1 1 280px;margin-bottom:0">
+        <label for="maintNote" data-i18n="maint.note">Message for people (optional)</label>
+        <input id="maintNote" name="note" maxlength="300" autocomplete="off" dir="auto"
+               data-i18n-ph="maint.note_ph" placeholder="For example: back at 5 pm">
+      </div>
+      <button class="btn btn-ghost" type="submit" style="border-color:var(--warn);color:var(--warn)" data-i18n="maint.turn_on">Turn on maintenance mode</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+
 {% if sees_audit %}
 <div class="panel accent" style="margin-bottom:18px">
   <div class="panel-head"><h3 data-i18n="admin.backup_h">Backup</h3></div>
