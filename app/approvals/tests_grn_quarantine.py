@@ -59,6 +59,26 @@ def run():
             assert ok, "pricing failed: %s" % msg
             return pr_id, li
 
+        def make_split(title, lines):
+            """One request, a supplier per line: [(item, qty, unit, vendor)]."""
+            conn = get_db()
+            for _i, _q, _u, v in lines:
+                conn.execute("INSERT OR IGNORE INTO proc_vendors (name, is_active, created_at) "
+                             "VALUES (?,1,'2026-01-01')", (v,))
+            conn.commit()
+            conn.close()
+            pr_id, _ = svc.create_pr(
+                {"title": title, "department": "Maintenance", "vendor": lines[0][3]},
+                [{"item": i, "qty": q, "unit_price": 0, "vendor": v} for i, q, _u, v in lines],
+                {"username": "tech", "id": 9}, priced=False)
+            conn = get_db()
+            ids = [r["id"] for r in conn.execute(
+                "SELECT id FROM pr_items WHERE pr_id=? ORDER BY seq, id", (pr_id,)).fetchall()]
+            conn.close()
+            ok, msg = svc.price_pr(pr_id, {i: l[2] for i, l in zip(ids, lines)}, {"tax_rate": 0}, buyer)
+            assert ok, "pricing failed: %s" % msg
+            return pr_id, ids
+
         def approve_all(pr_id):
             """Walk the REAL ladder to po_issued — one distinct signer per stage,
             because segregation of duties refuses a second stage from one person."""
@@ -387,6 +407,50 @@ def run():
         assert r.status_code == 302
         assert status(j) == "received" and abs(recd(lj) - 10) < 1e-6, (status(j), recd(lj))
         assert len(grns(j)[0]) == 1
+
+        # ==== PAP-07: a split request's second order number is a PO number too ===
+        # Same material on both suppliers' orders, plus one line only the second has.
+        assert wsvc.create_material({"code": "TC-TRIM-2", "name": "Woven Label 20mm",
+                                     "kind": "trim", "uom": "pcs"}, store)[0]
+        label = one("SELECT id, name FROM wh_materials WHERE code='TC-TRIM-2'")
+        k, (ka, kb, kl, kf) = make_split("Two suppliers", [
+            (trim["name"], 10, 20, "Split Supplier A"), (trim["name"], 6, 21, "Split Supplier B"),
+            (label["name"], 4, 5, "Split Supplier B"), (fab["name"], 30, 40, "Split Supplier B")])
+        po_k = approve_all(k)
+        assert one("SELECT vendor FROM pr_purchase_orders WHERE po_no=?", po_k + "-2")["vendor"] == "Split Supplier B"
+
+        def hit(ref, mat):
+            return (wsvc.po_line_for(ref, mat["id"]) or {}).get("item_id")
+        assert hit(po_k + "-2", trim) == kb, "the second order's number must find ITS supplier's line"
+        assert hit(" " + po_k.lower() + "-2 ", trim) == kb
+        assert hit(po_k, trim) == ka, "the first order's number finds the first supplier's line"
+        assert wsvc.po_line_for(po_k + "-9", trim["id"]) is None, "no such order"
+        # The primary number is also the request's: a line only B has still books on the
+        # request, as it always did, instead of turning into uncontrolled free stock.
+        assert hit(po_k, label) == kl and hit(po_k + "-2", label) == kl
+        pr_k = one("SELECT pr_no FROM pr_requests WHERE id=?", k)["pr_no"]
+        assert hit(pr_k, trim) == ka and hit(pr_k, label) == kl, "the request number is unchanged"
+
+        before = stock(trim["id"])
+        r = cl.post("/warehouse/receive",
+                    data={"material_id": str(trim["id"]), "qty": "8", "unit_cost": "21",
+                          "grn_ref": po_k + "-2", "_csrf": tok})
+        assert r.status_code == 302
+        assert (recd(ka), recd(kb)) == (0, 6), "booked on supplier B's line: %r" % ((recd(ka), recd(kb)),)
+        gk, qk = grns(k)
+        assert len(gk) == 1 and len(qk) == 1 and abs(qk[0]["qty"] - 2) < 1e-6, (gk, qk)
+        assert abs((stock(trim["id"]) - before) - 6) < 1e-6
+        before_f = stock(fab["id"])
+        r = cl.post("/warehouse/receive",
+                    data={"material_id": str(fab["id"]), "length_m": "30", "roll_no": "R-SPLIT-1",
+                          "unit_cost": "40", "grn_ref": po_k + "-2", "_csrf": tok})
+        assert r.status_code == 302 and recd(kf) == 30, recd(kf)
+        # ...and a receipt booked through that number can be taken back out of stock
+        for line_id, n, mat, was in ((kb, 6, trim, before), (kf, 30, fab, before_f)):
+            ok, msg = svc.reverse_receipt(k, line_id, n, "Counted wrong", buyer)
+            assert ok, msg
+            assert recd(line_id) == 0 and abs(stock(mat["id"]) - was) < 1e-6, (
+                "the reversal left the goods in stock: %r" % (stock(mat["id"]) - was))
 
         print("GRN numbering + over-delivery quarantine: all checks passed")
         return True

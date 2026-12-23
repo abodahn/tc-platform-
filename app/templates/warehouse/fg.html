@@ -55,7 +55,7 @@
 </div></div>
 
 {% if can('wh_manage') %}
-<form class="panel mt-4" method="post" action="{{ url_for('warehouse.fg_post') }}">
+<form class="panel mt-4" method="post" action="{{ url_for('warehouse.fg_post') }}" data-once>
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <div class="panel-head"><h3 data-i18n="wh.fg.update">Pack or ship</h3></div>
   <div class="panel-pad">

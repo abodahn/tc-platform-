@@ -112,6 +112,47 @@ def run():
         for bad in (0, -1, None, "x"):
             assert C.match_tolerance_value(1000.0, fx_rate=bad) == 500.0, bad
 
+        # ---- a rate that is no rate never reaches the ladder ------------------
+        def foreign():
+            pid, _ = svc.create_pr(
+                {"title": "Servo drive", "department": "General Maintenance",
+                 "currency": "USD"},
+                [{"item": "Servo drive", "qty": 1, "unit_price": 0, "item_id": iid}],
+                {"username": "tech", "id": 9}, submit=True, priced=False)
+            conn = get_db()
+            li = conn.execute("SELECT id FROM pr_items WHERE pr_id=?", (pid,)).fetchone()["id"]
+            conn.close()
+            return pid, li
+
+        def state(pid):
+            conn = get_db()
+            pr = conn.execute("SELECT fx_rate, total, currency, pricing_status FROM pr_requests "
+                              "WHERE id=?", (pid,)).fetchone()
+            rungs = [r["stage"] for r in conn.execute(
+                "SELECT stage FROM pr_steps WHERE pr_id=? ORDER BY seq, id", (pid,)).fetchall()]
+            conn.close()
+            return dict(pr), rungs
+
+        pid, li = foreign()
+        before = state(pid)
+        for bad in ("nan", "inf", "-inf", 1.0, "1", 0, -5, "x", ""):
+            assert svc.set_fx(pid, bad, buyer) == (False, "bad_rate"), bad
+        for bad in ("nan", "inf", "1", "0", "x", "", None):
+            assert svc.price_pr(pid, {li: 24}, {"fx_rate": bad}, buyer) == (False, "fx_required"), bad
+        assert state(pid) == before, "a refused rate changed the request"
+        assert svc.set_fx(pid, 50.5, buyer) == (True, "fx_set")
+        # a filled but invalid box is refused, not silently replaced by the stored rate
+        before = state(pid)
+        for bad in ("nan", "inf", "1"):
+            assert svc.price_pr(pid, {li: 24}, {"fx_rate": bad}, buyer) == (False, "fx_required"), bad
+        # and the stored USD rate is not a EUR rate
+        assert svc.price_pr(pid, {li: 24}, {"currency": "EUR"}, buyer) == (False, "fx_required")
+        assert state(pid) == before, "a refused rate changed the request"
+        ok, msg = svc.price_pr(pid, {li: 24}, {"fx_rate": ""}, buyer)   # blank keeps the stored one
+        assert ok and state(pid)[0]["fx_rate"] == 50.5, (msg, state(pid))
+        ok, msg = svc.price_pr(pid, {li: 24}, {"currency": "EUR", "fx_rate": "60"}, buyer)
+        assert ok and state(pid)[0]["fx_rate"] == 60, (msg, state(pid))
+
         print("EGP 1,200 ->", egp_line["grade"], egp_rungs)
         print("USD    24 ->", usd_line["grade"], usd_rungs, "(same money, same outcome)")
         print("PASS: grading and match tolerance are currency-correct")

@@ -424,6 +424,9 @@ def _reserve(conn, spare_id, qty):
 def _move_stock(conn, spare_id, mtype, qty, user, ticket_id=None, request_id=None,
                 machine_id=None, notes=None, approved_by=None, unit_cost=None):
     """Apply a signed stock delta and record a movement. Returns (ok, msg)."""
+    # lock the row before reading, as adjust_stock does: the write below is absolute, so a
+    # second move that read the same 'before' would wipe the first one out
+    conn.execute("UPDATE mnt_spare_parts SET stock_qty=stock_qty WHERE id=?", (spare_id,))
     sp = conn.execute("SELECT stock_qty FROM mnt_spare_parts WHERE id=?", (spare_id,)).fetchone()
     if not sp:
         return False, "spare_not_found"
@@ -483,6 +486,9 @@ def create_ticket(data, user, ip=None, submit=True):
                 # nothing, and recording it would be a false signal.
                 overridden = dup["ticket_no"]
 
+        # a safety report is critical whatever screen it came from (none of them asks for it)
+        if data.get("issue_category") == "safety":
+            data = dict(data, safety_impact=True, priority="critical", severity="critical")
         priority = data.get("priority", "medium")
         shift = data.get("shift")
         if not shift:      # QR sticker / machine screen / Terminal pass none: take it from the clock
@@ -530,9 +536,10 @@ def create_ticket(data, user, ip=None, submit=True):
                   overridden, doc_no("MNT", tid),
                   comment="raised while %s was still open" % overridden, ip=ip)
         if submit:
-            notify(conn, "maintenance_manager", "New maintenance ticket",
+            safety = data.get("safety_impact")
+            notify(conn, "maintenance_manager", "Safety fault - act now" if safety else "New maintenance ticket",
                    f"{doc_no('MNT', tid)} on {data.get('machine_code') or 'a machine'}",
-                   "ticket", tid, "warning", f"/maintenance/tickets/{tid}")
+                   "ticket", tid, "critical" if safety else "warning", f"/maintenance/tickets/{tid}")
         conn.commit()
         _flush_notes(conn)
         return tid, ""
@@ -1067,6 +1074,7 @@ def return_parts(ticket_id, spare_id, qty, reason, user, ip=None):
         if qty > issued:
             conn.rollback()
             return False, "exceeds_issued"
+        conn.execute("UPDATE mnt_spare_parts SET stock_qty=stock_qty WHERE id=?", (spare_id,))   # avg_cost too
         sp = conn.execute("SELECT stock_qty,avg_cost FROM mnt_spare_parts WHERE id=?", (spare_id,)).fetchone()
         cost_row = conn.execute("SELECT -SUM(qty*COALESCE(unit_cost,?)) value,-SUM(qty) qty "
                                 # net of earlier returns: what is still out, at what it cost
@@ -1117,6 +1125,8 @@ def return_parts(ticket_id, spare_id, qty, reason, user, ip=None):
 
 
 def decide_approval(approval_id, decision, comment, user, ip=None, is_admin=False):
+    if decision not in ("approve", "return", "reject"):   # a missing choice is never an approval
+        return False, "bad_decision"
     conn = get_db()
     try:
         ap = conn.execute("SELECT * FROM mnt_approvals WHERE id=?", (approval_id,)).fetchone()
@@ -1309,6 +1319,9 @@ def issue_parts(request_id, received_by, user, ip=None):
                             (request_id,)).fetchall()
         ticket = conn.execute("SELECT id,machine_code FROM mnt_tickets WHERE id=?",
                              (req["ticket_id"],)).fetchone()
+        # always in id order, so two issues sharing parts cannot deadlock
+        for sid in sorted({it["spare_id"] for it in items if it["spare_id"]}):
+            conn.execute("UPDATE mnt_spare_parts SET stock_qty=stock_qty WHERE id=?", (sid,))
         # validate all first (fail fast, no partial writes)
         for it in items:
             qty = it["qty_approved"] or it["qty_requested"]
@@ -1389,17 +1402,18 @@ def issue_parts(request_id, received_by, user, ip=None):
 def confirm_receiving(request_id, user, ip=None):
     conn = get_db()
     try:
-        req = conn.execute("SELECT ticket_id,status FROM mnt_requests WHERE id=?",
-                          (request_id,)).fetchone()
-        if not req or req["status"] != "issued":
+        if conn.execute("UPDATE mnt_requests SET status='received' WHERE id=? AND status='issued'",
+                        (request_id,)).rowcount != 1:
+            conn.rollback()
             return False, "not_issued"
-        conn.execute("UPDATE mnt_requests SET status='received' WHERE id=?", (request_id,))
+        req = conn.execute("SELECT ticket_id FROM mnt_requests WHERE id=?", (request_id,)).fetchone()
         conn.execute("UPDATE mnt_vouchers SET received_at=? WHERE request_id=?", (_now(), request_id))
         if req["ticket_id"]:
-            conn.execute("UPDATE mnt_tickets SET received_at=? WHERE id=?", (_now(), req["ticket_id"]))
-            # repair only when no other request of the ticket still waits for parts
-            set_ticket_status(conn, req["ticket_id"], _parts_target(conn, req["ticket_id"], "repair"),
-                              user, ip, force=True)
+            # also locks a live ticket, so a cancel cannot slip in before the status move below
+            conn.execute("UPDATE mnt_tickets SET received_at=? WHERE id=? "
+                         "AND status NOT IN ('closed','cancelled','rejected')", (_now(), req["ticket_id"]))
+            # repair only from a parts stage, and only when no other request still waits for parts
+            _sync_ticket_from_requests(conn, req["ticket_id"], user, ip, empty="repair")
         audit(conn, user, "parts_received", "request", request_id, None, "received", ip=ip)
         conn.commit()
         _flush_notes(conn)
@@ -1471,6 +1485,9 @@ def record_test(ticket_id, d, user, ip=None):
         return False, "reason_required"
     conn = get_db()
     try:
+        if not _claim(conn, ticket_id, ("testing",)):   # a late test never reopens a finished ticket
+            conn.rollback()
+            return False, "wrong_status"
         conn.execute("UPDATE mnt_tickets SET test_result=?, safety_check=?, machine_running=? WHERE id=?",
                      (d.get("test_result"), d.get("safety_check"), d.get("machine_running"), ticket_id))
         ok, msg = set_ticket_status(conn, ticket_id, "repair" if failed else "resolved",
@@ -1509,14 +1526,13 @@ def close_ticket(ticket_id, user, ip=None):
         return False, "bad_ticket_id"
     conn = get_db()
     try:
+        if not _claim(conn, ticket_id, ("resolved",)):   # two closes: only the first charges the machine
+            conn.rollback()
+            return False, "must_be_resolved"
         t = conn.execute("SELECT status,machine_id,created_at,cost,production_stopped,machine_rolled, "
                          "testing_done_at,repair_done_at,cost_rolled,closed_at,reopened_at,"
                          "total_downtime_min,machine_running "
                          "FROM mnt_tickets WHERE id=?", (ticket_id,)).fetchone()
-        if not t:
-            return False, "not_found"
-        if t["status"] != "resolved":
-            return False, "must_be_resolved"
         # Closing the work order cancels any approved-but-never-issued part
         # requests: their reservations would otherwise strand stock as
         # unavailable forever (the release used to happen only on reject).
@@ -1952,9 +1968,11 @@ def receive_stock(spare_id, qty, price, user, ip=None, skip_ticket=None):
             price = 0.0
         elif (price := _number(price)) is None:
             return False, "bad_number"
+        conn.execute("UPDATE mnt_spare_parts SET stock_qty=stock_qty WHERE id=?", (spare_id,))   # avg_cost too
         sp = conn.execute("SELECT stock_qty, avg_cost FROM mnt_spare_parts WHERE id=?",
                           (spare_id,)).fetchone()
         if not sp:
+            conn.rollback()
             return False, "not_found"
         before = sp["stock_qty"] or 0
         ok, msg = _move_stock(conn, spare_id, "purchase_receiving", qty, user,

@@ -88,7 +88,7 @@
               {% else %}<span class="tag" style="background:#be123c18;color:#be123c" data-i18n="trc.badge.no_supplier">no supplier</span>{% endif %}</td>
             <td class="muted">{{ n.country_of_origin or n.partner_country or '—' }}</td>
             {% if can('trc_manage') %}<td style="text-align:right">
-              {% if loop.first %}<form method="post" action="{{ url_for('trace.passport_unlink_lot', order_id=order.id, link_id=ch.link_id) }}">
+              {% if loop.first %}<form method="post" action="{{ url_for('trace.passport_unlink_lot', order_id=order.id, link_id=ch.link_id) }}" data-once>
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <button class="btn btn-ghost btn-sm" data-i18n="trc.action.unlink">Unlink</button></form>{% endif %}</td>{% endif %}
           </tr>
@@ -147,7 +147,7 @@
 
 {% if can('trc_manage') %}
 <div class="grid cols-2 mt-4">
-  <form class="panel" method="post" action="{{ url_for('trace.passport_save', order_id=order.id) }}">
+  <form class="panel" method="post" action="{{ url_for('trace.passport_save', order_id=order.id) }}" data-once>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <div class="panel-head"><h3 data-i18n="trc.action.edit_passport">Passport declaration</h3></div>
     <div class="panel-pad">
@@ -164,7 +164,7 @@
   </form>
 
   <div>
-    <form class="panel" method="post" action="{{ url_for('trace.passport_link_lot', order_id=order.id) }}">
+    <form class="panel" method="post" action="{{ url_for('trace.passport_link_lot', order_id=order.id) }}" data-once>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <div class="panel-head"><h3 data-i18n="trc.action.link_lot">Link a material lot</h3></div>
       <div class="panel-pad">
@@ -176,7 +176,7 @@
       </div>
     </form>
 
-    <form class="panel mt-4" method="post" action="{{ url_for('trace.passport_esg', order_id=order.id) }}">
+    <form class="panel mt-4" method="post" action="{{ url_for('trace.passport_esg', order_id=order.id) }}" data-once>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <div class="panel-head"><h3 data-i18n="trc.action.add_esg">Record ESG consumption</h3></div>
       <div class="panel-pad">

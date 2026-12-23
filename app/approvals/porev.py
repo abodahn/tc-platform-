@@ -103,6 +103,8 @@ def _orders(conn, pr, user):
 
 def _apply_lines(conn, pr_id, lines):
     """Write the revised quantities / prices and re-derive the request total."""
+    # Request first, then its lines: the order receive_items locks in (else a deadlock).
+    conn.execute("UPDATE pr_requests SET paid_amount=paid_amount WHERE id=?", (pr_id,))
     for sid, ch in lines.items():
         row = conn.execute("SELECT unit_price FROM pr_items WHERE id=? AND pr_id=?",
                            (int(sid), pr_id)).fetchone()

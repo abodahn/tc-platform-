@@ -68,6 +68,7 @@ def _why(code, fallback_template):
 # shown as a sentence messages.py translates. "code:detail" fills the %s.
 _REFUSALS = {
     "already_decided": "This approval was already decided (maybe a double tap). Nothing was changed.",
+    "bad_decision": "Choose Approve, Return or Reject.",
     "not_found": "This record no longer exists. Refresh the page.",
     "spare_not_found": "This spare part no longer exists.",
     "invalid_qty": "A quantity on this request is not valid.",
@@ -1123,6 +1124,8 @@ def ticket_test(tid):
     f = request.form
     ok, msg = svc.record_test(tid, {"test_result": f.get("test_result"), "safety_check": f.get("safety_check"),
                           "machine_running": f.get("machine_running"), "reason": f.get("test_reason")}, _u(), request.remote_addr)
+    if msg == "wrong_status":   # tested by someone else since the check above
+        msg = "mt2a.wrong_status"
     if ok and f.get("close") == "1" and _can("maint_manage") and \
             _one("SELECT status FROM mnt_tickets WHERE id=?", (tid,))["status"] == "resolved":
         from app.maintenance import machine_screen as ms

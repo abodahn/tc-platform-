@@ -44,7 +44,7 @@
     <div class="panel-head"><h3 data-i18n="shp.detail.shipment">Shipment</h3></div>
     <div class="panel-pad">
       {% if can('shp_manage') %}
-      <form method="post" action="{{ url_for('shipping.shipment_update', shipment_id=shipment.id) }}">
+      <form method="post" action="{{ url_for('shipping.shipment_update', shipment_id=shipment.id) }}" data-once>
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <div class="grid cols-2">
           <div class="field"><label data-i18n="shp.field.status">Status</label>
@@ -82,7 +82,7 @@
     <div class="panel-head"><h3 data-i18n="shp.detail.add_carton">Add carton line</h3></div>
     <div class="panel-pad">
       {% if can('shp_manage') and not locked %}
-      <form method="post" action="{{ url_for('shipping.carton_add', shipment_id=shipment.id) }}">
+      <form method="post" action="{{ url_for('shipping.carton_add', shipment_id=shipment.id) }}" data-once>
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <div class="grid cols-2">
           <div class="field"><label data-i18n="shp.field.carton_no">Carton no / range</label><input name="carton_no" placeholder="1-50" data-i18n-ph="shp.ph.carton_no"></div>
@@ -137,7 +137,7 @@
           <td class="muted">{{ '%.0f'|format(c.length_cm or 0) }} x {{ '%.0f'|format(c.width_cm or 0) }} x {{ '%.0f'|format(c.height_cm or 0) }}</td>
           <td style="text-align:right">{{ '%.4f'|format(c.cbm) }}</td>
           {% if can('shp_manage') and not locked %}
-          <td><form method="post" action="{{ url_for('shipping.carton_delete', carton_id=c.id) }}">
+          <td><form method="post" action="{{ url_for('shipping.carton_delete', carton_id=c.id) }}" data-once>
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
             <button class="btn btn-ghost btn-sm" data-i18n="shp.action.remove">Remove</button></form></td>
           {% endif %}

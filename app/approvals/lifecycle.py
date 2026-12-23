@@ -114,6 +114,7 @@ def _lines(pr, items, pos, revs, rejected):
         out.append({
             "id": i["id"], "pr_id": pr["id"], "item": i.get("item"), "description": i.get("description"),
             "unit": i.get("unit"), "supplier": (i.get("vendor") or head or ""),
+            "vendor": i.get("vendor"),    # delivery._lines_of splits the lines by it
             "po_no": po.get("po_no") if po else None, "cancelled": cancelled,
             "req_qty": round((_f(s["qty"]) if "qty" in s else qty) + issued, 6),
             "po_qty": po_qty, "rcv_qty": got, "rej_qty": round(rejected.get(i["id"], 0.0), 6),
@@ -380,8 +381,13 @@ def detail(user, pr_id, lang="en"):
             o["delivered"] = bool(lines) and all(ln["rcv_qty"] + 1e-9 >= (ln["po_qty"] or 0) for ln in lines)
             o["state"] = ("cancelled" if o.get("status") == "cancelled" else
                           "received" if o["delivered"] else "open")
-            o["late"] = _late(o.get("promised_date"), r["received_at"] if o["delivered"] else None,
-                              r["status"], dl._today()) if o["state"] != "cancelled" else 0
+            got = r["received_at"] if o["delivered"] else None
+            if o["delivered"] and not single:    # the request's date waits for the other suppliers
+                ids = {ln["id"] for ln in lines}
+                got = max((g["created_at"] for g in r["grns"] for x in _json(g["lines_json"]) or []
+                           if x.get("item_id") in ids and _f(x.get("accepted")) > 0), default=got)
+            o["late"] = 0 if o["state"] == "cancelled" or (o["delivered"] and not got) else _late(
+                o.get("promised_date"), got, r["status"], dl._today())
             if r["money"] == "full":
                 ex = ({"invoiced": r["invoiced"], "paid": r["paid"]} if single or not o.get("id")
                       else svc.po_exposure(conn, r["_pr"], o))

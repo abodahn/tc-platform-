@@ -422,6 +422,21 @@ with app.app_context():
                     (rg["id"],)).fetchone()["reserved_m"]) == _f(rg["reserved_m"]),
        "...and wrote nothing while refusing")
     ck(svc._try_reserve(c, "roll", rg["id"], free) is True, "exactly the free balance is accepted")
+    c.rollback()
+
+    class RivalConn:
+        """A rival's reservation lands right after our own UPDATE was refused."""
+        def execute(self, sql, args=()):
+            cur = c.execute(sql, args)
+            if "reserved_m=COALESCE(reserved_m,0)+?" in sql:
+                c.execute("UPDATE wh_rolls SET reserved_m=reserved_m+5 WHERE id=?", (rg["id"],))
+            return cur
+    hdr = "SELECT m.reserved_qty FROM wh_materials m JOIN wh_rolls r ON r.material_id=m.id WHERE r.id=?"
+    hdr0 = _f(c.execute(hdr, (rg["id"],)).fetchone()["reserved_qty"])
+    ck(svc._try_reserve(RivalConn(), "roll", rg["id"], free + 0.001) is False,
+       "a rival's reservation is not mistaken for our refused one")
+    ck(_f(c.execute(hdr, (rg["id"],)).fetchone()["reserved_qty"]) == hdr0,
+       "...and the header took nothing for it")
     c.rollback(); c.close()
     # A stock take can never make a reservation UNBACKABLE, because _move_stock
     # refuses to write off metres that are already committed (reserved_blocks):

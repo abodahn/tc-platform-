@@ -119,12 +119,16 @@ def _move_stock(conn, mtype, qty, user, material_id=None, roll_id=None, fg_id=No
 
     Targets: a finished-goods SKU (fg_id), a roll (roll_id — moves the roll AND its
     material header in the same call so the two can never diverge), or a material
-    header alone (material_id, quantity-tracked trims). Returns (ok, msg)."""
+    header alone (material_id, quantity-tracked trims). Returns (ok, msg).
+
+    Every counter is locked BEFORE it is read: the new balance is computed here and
+    written back whole, so an unlocked read would erase a movement committed between."""
     qty = _f(qty)
     if qty == 0:
         return False, "zero_qty"
 
     if fg_id:
+        conn.execute("UPDATE wh_fg SET id=id WHERE id=?", (fg_id,))
         fg = conn.execute("SELECT packed_qty, shipped_qty FROM wh_fg WHERE id=?",
                           (fg_id,)).fetchone()
         if not fg:
@@ -137,6 +141,7 @@ def _move_stock(conn, mtype, qty, user, material_id=None, roll_id=None, fg_id=No
         conn.execute(f"UPDATE wh_fg SET {col}=COALESCE({col},0)+?, updated_at=? WHERE id=?",
                      (abs(qty), _now(), fg_id))
     elif roll_id:
+        _lock(conn, None, roll_id)
         r = conn.execute("SELECT material_id,length_m,remaining_m,reserved_m,status FROM wh_rolls "
                          "WHERE id=?", (roll_id,)).fetchone()
         if not r:
@@ -145,6 +150,7 @@ def _move_stock(conn, mtype, qty, user, material_id=None, roll_id=None, fg_id=No
         # roll_id=<fabric A roll>&material_id=<fabric B> would otherwise cut A's
         # metres out of B's header and break header == SUM(rolls) on both.
         material_id = r["material_id"]
+        _lock(conn, material_id)                # roll, then header (see _lock)
         m = conn.execute("SELECT stock_qty, reserved_qty FROM wh_materials WHERE id=?",
                          (material_id,)).fetchone()
         if not m:
@@ -169,6 +175,7 @@ def _move_stock(conn, mtype, qty, user, material_id=None, roll_id=None, fg_id=No
         conn.execute("UPDATE wh_materials SET stock_qty=? WHERE id=?",
                      (round(max(0.0, hdr), 6), material_id))
     elif material_id:
+        _lock(conn, material_id)
         m = conn.execute("SELECT stock_qty, reserved_qty, roll_tracked FROM wh_materials "
                          "WHERE id=?", (material_id,)).fetchone()
         if not m:
@@ -205,20 +212,14 @@ def _try_reserve(conn, target, row_id, qty):
 
     The availability test is inside the WHERE clause, so the UPDATE re-evaluates it
     under its own row lock — safe on PostgreSQL READ COMMITTED, where a
-    SELECT-then-UPDATE lets two pickers both claim the same metres. We confirm by
-    re-reading in the SAME transaction rather than with cur.rowcount, because the
-    PostgreSQL cursor shim (app/db.py _PGCursor) exposes no rowcount attribute."""
+    SELECT-then-UPDATE lets two pickers both claim the same metres. Success is the
+    UPDATE's own rowcount, never a re-read: a refused UPDATE locks nothing, so a
+    re-read there sees a rival's fresh reservation and mistakes it for ours."""
     table, res, have = _RES[target]
-    row = conn.execute(f"SELECT {res} AS r FROM {table} WHERE id=?", (row_id,)).fetchone()
-    if not row:
-        return False
-    before = _f(row["r"])
-    conn.execute(
+    cur = conn.execute(
         f"UPDATE {table} SET {res}=COALESCE({res},0)+? "
         f"WHERE id=? AND (COALESCE({have},0)-COALESCE({res},0))>=?", (qty, row_id, qty))
-    after = _f(conn.execute(f"SELECT {res} AS r FROM {table} WHERE id=?",
-                            (row_id,)).fetchone()["r"])
-    if after <= before + _EPS:
+    if cur.rowcount != 1:
         return False
     if target == "roll":
         # Mirror the commitment onto the material header, so reserved_qty carries the
@@ -862,8 +863,13 @@ def po_line_for(grn_ref, material_id):
         return None
     conn = get_db()
     try:
+        # A split request has one order per supplier; -2, -3 … exist only here.
+        po = conn.execute("SELECT pr_id, vendor FROM pr_purchase_orders WHERE UPPER(po_no)=UPPER(?)",
+                          (ref,)).fetchone()
         pr = conn.execute(
-            "SELECT id, status FROM pr_requests WHERE UPPER(pr_no)=UPPER(?) "
+            "SELECT id, status, vendor, po_no FROM pr_requests WHERE id=?", (po["pr_id"],)).fetchone() \
+            if po else conn.execute(
+            "SELECT id, status, vendor, po_no FROM pr_requests WHERE UPPER(pr_no)=UPPER(?) "
             "OR UPPER(po_no)=UPPER(?)", (ref, ref)).fetchone()
         # 'received' is IN the list on purpose: the commonest over-delivery is a
         # further shipment arriving after the PO is closed out. Excluding it sent
@@ -875,10 +881,17 @@ def po_line_for(grn_ref, material_id):
             return {"rejected": True, "pr_id": pr["id"]}
         if pr["status"] not in ("po_issued", "in_transit", "partially_received", "received"):
             return {"no_po": True, "pr_id": pr["id"]}
-        from app.approvals.delivery import cancelled_item_ids
+        from app.approvals.delivery import _lines_of, cancelled_item_ids
         dead = cancelled_item_ids(conn, pr["id"])
-        for it in conn.execute("SELECT id, item, qty, received_qty FROM pr_items "
-                               "WHERE pr_id=? ORDER BY seq, id", (pr["id"],)).fetchall():
+        items = conn.execute("SELECT id, item, qty, received_qty, vendor FROM pr_items "
+                             "WHERE pr_id=? ORDER BY seq, id", (pr["id"],)).fetchall()
+        if po:
+            mine = _lines_of(items, pr, dict(po), False)
+            # The first order's number is also the request's own: its supplier's lines
+            # come first, then the rest, so no line it used to find becomes free stock.
+            whole = ref.upper() == (pr["po_no"] or "").upper()
+            items = mine + ([i for i in items if i not in mine] if whole else [])
+        for it in items:
             mat = _resolve_material(conn, it["item"])
             if mat and mat["id"] == material_id:
                 if it["id"] in dead:      # that supplier's order was cancelled alone
@@ -892,12 +905,29 @@ def po_line_for(grn_ref, material_id):
         conn.close()
 
 
+def _stock_ref(ref):
+    """The reference to store on received stock. A split order's own number (PO-…-2) is
+    kept as the request's PO number: procurement finds the goods of a receipt it takes
+    back by pr_no / po_no, and would otherwise leave them in stock."""
+    conn = get_db()
+    try:
+        r = conn.execute(
+            "SELECT p.po_no FROM pr_purchase_orders o JOIN pr_requests p ON p.id=o.pr_id "
+            "WHERE UPPER(o.po_no)=UPPER(?)", ((ref or "").strip(),)).fetchone()
+        return (r["po_no"] if r else None) or ref
+    except Exception:
+        return ref                       # no procurement tables: an ordinary reference
+    finally:
+        conn.close()
+
+
 def receive_qty(material_id, qty, price, user, grn_ref=None, notes=None):
     """Receive a quantity-tracked material (trims, thread, labels). Returns (ok, msg)."""
     qty = _f(qty, -1)
     if qty <= 0:
         return False, "bad_qty"          # a receipt adds stock, full stop — no abs()
     price = _price(price)
+    grn_ref = _stock_ref(grn_ref)
     conn = get_db()
     try:
         conn.execute("UPDATE wh_materials SET code=code WHERE id=?", (material_id,))
@@ -948,6 +978,7 @@ def _insert_roll(conn, material_id, data, length, price, status="available"):
 
 
 def receive_rolls(material_id, common, rolls, user):
+    grn_ref = _stock_ref(common.get("grn_ref"))
     conn = get_db()
     row_no = 1
     try:
@@ -972,12 +1003,13 @@ def receive_rolls(material_id, common, rolls, user):
                 conn.rollback()
                 return False, f"{reason} (row {row_no})"
             data = dict(common, **row)
+            data["grn_ref"] = grn_ref
             data["grade"] = common.get("grade") or "A"
             data["received_at"] = common.get("received_at") or _now()[:10]
             data["width_cm"] = _f(row.get("width_cm")) or _f(m["width_cm"])
             rid, roll_no = _insert_roll(conn, material_id, data, length, price)
             ok, msg = _move_stock(conn, "purchase_receiving", length, user, roll_id=rid,
-                                  unit_cost=price, ref=common.get("grn_ref"),
+                                  unit_cost=price, ref=grn_ref,
                                   notes=common.get("notes") or "Roll received")
             if not ok:
                 conn.rollback()

@@ -107,7 +107,7 @@ def _pg_candidates():
 
 # Tables whose primary key is NOT `id` (so we never append RETURNING id).
 _NO_ID_TABLES = {"mnt_settings", "ai_system_settings", "prob_settings", "auth_settings",
-                  "wh_settings", "notification_reads", "hrm_settings",
+                  "wh_settings", "notification_reads", "hrm_settings", "proc_off_catalogue",
                   "passkey_challenges"}   # PK is the challenge itself: RETURNING id would fail every burn
 
 

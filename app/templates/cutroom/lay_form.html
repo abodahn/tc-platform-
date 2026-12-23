@@ -10,7 +10,7 @@
   <a class="btn btn-ghost btn-sm" href="{{ url_for('cutroom.lays') }}" data-i18n="cut.action.back">Back</a>
 </div>
 
-<form class="panel" id="layform" method="post" action="{{ url_for('cutroom.lay_create') }}">
+<form class="panel" id="layform" method="post" action="{{ url_for('cutroom.lay_create') }}" data-once>
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <div class="panel-pad">
     <div class="grid cols-2">

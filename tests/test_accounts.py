@@ -280,3 +280,67 @@ def test_old_verify_link_does_not_revive_rejected_signup(app):
         cc.close()
     assert "Verification problem" in c.get("/verify-email?token=" + t).get_data(as_text=True)
     assert _state(app, uid)[0] == "rejected"
+
+
+# ------------------------------------------------- reject guards (REJ-01)
+def _reject(c, uid, reason="Not one of our staff"):
+    r = c.post("/admin/registrations/%d/reject" % uid, follow_redirects=True,
+               data={"reason": reason, "_csrf": _tok(c, "/admin/registrations")})
+    return r.get_data(as_text=True)
+
+
+def _reject_trace(app, uid):
+    with app.app_context():
+        from app.db import get_db
+        cc = get_db()
+        u = cc.execute("SELECT rejected_by,rejected_at,rejection_reason FROM users WHERE id=?", (uid,)).fetchone()
+        n = cc.execute("SELECT COUNT(*) c FROM auth_events WHERE target_user_id=? AND event='reject'",
+                       (uid,)).fetchone()["c"]
+        cc.close()
+    return (u["rejected_by"], u["rejected_at"], u["rejection_reason"]), n
+
+
+def test_reject_refuses_non_pending_accounts(app, itm, monkeypatch):
+    import app.accounts.emails as E
+    sent = []
+    monkeypatch.setattr(E, "send", lambda to, built: sent.append(to) or True)
+    for st, role, act in (("active", "normal_user", 1), ("active", "super_admin", 1),
+                          ("suspended", "normal_user", 0), ("locked", "normal_user", 1),
+                          ("rejected", "normal_user", 0)):
+        uid = _mkuser(app, "rj_%s_%s" % (st, role), role, st, act)
+        assert "not waiting for approval" in _reject(itm, uid)
+        assert _state(app, uid) == (st, role, act)
+        assert _reject_trace(app, uid) == ((None, None, None), 0)     # nothing stamped, no audit row
+    assert sent == []
+
+
+def test_reject_not_pending_message_in_arabic_and_turkish(app, itm):
+    uid = _mkuser(app, "rj_lang", "normal_user", "active", 1)
+    from app.db import get_db
+    try:
+        for lang, part in (("ar", "مش مستني موافقة"), ("tr", "onay beklemiyor")):
+            with app.app_context():
+                cc = get_db()
+                cc.execute("UPDATE users SET lang_pref=? WHERE username='itm_plt02'", (lang,))
+                cc.commit(); cc.close()
+            assert part in _reject(itm, uid)
+    finally:
+        with app.app_context():
+            cc = get_db()
+            cc.execute("UPDATE users SET lang_pref='en' WHERE username='itm_plt02'")
+            cc.commit(); cc.close()
+
+
+def test_reject_still_works_for_each_pending_status(app, itm, monkeypatch):
+    import app.accounts.emails as E
+    sent = []
+    monkeypatch.setattr(E, "send", lambda to, built: sent.append(to) or True)
+    for st in ("pending_verification", "email_verified", "pending_approval"):
+        uid = _mkuser(app, "rjp_" + st, "normal_user", st, 0)
+        assert "A reason is required" in _reject(itm, uid, " ")
+        assert "Registration rejected." in _reject(itm, uid)
+        assert _state(app, uid) == ("rejected", "normal_user", 0)
+        assert _reject_trace(app, uid)[1] == 1
+        assert "not waiting for approval" in _reject(itm, uid)        # double reject refused
+        assert _reject_trace(app, uid)[1] == 1
+    assert len(sent) == 3
