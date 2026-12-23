@@ -27,7 +27,7 @@ def _sql(q, *a):
 
 @pytest.fixture(scope="module")
 def prs(live_server):
-    """gate = a USD request at 50.5 back at the pricing gate, with a USD quote;
+    """gate = a USD request at 50.123456 back at the pricing gate, with a USD quote;
     imp = an import order carrying a USD charge."""
     from app.approvals import services as svc, imports as imp
     buyer = {"username": "admin", "role": "super_admin", "id": 1}
@@ -37,7 +37,7 @@ def prs(live_server):
                                 "order_type": order_type},
                                [{"item": "Bearing", "qty": 2, "unit_price": 0}],
                                REQUESTER, submit=False, priced=False)
-        _sql("UPDATE pr_requests SET fx_rate=50.5 WHERE id=?", pid)
+        _sql("UPDATE pr_requests SET fx_rate=50.123456 WHERE id=?", pid)
         return pid
 
     gate, order = new("local"), new("import")
@@ -49,7 +49,7 @@ def prs(live_server):
     _sql("UPDATE pr_requests SET status='pending' WHERE id=?", gate)
     _sql("UPDATE pr_requests SET status='po_issued', po_no='PO-FX-1' WHERE id=?", order)
     ok, msg = imp.add_charge(order, "PO-FX-1", {"kind": "freight", "amount": "10",
-                                                "currency": "USD", "fx_rate": "48.5"}, buyer)
+                                                "currency": "USD", "fx_rate": "48.123456"}, buyer)
     assert ok, msg
     yield {"gate": gate, "imp": order}
     _sql("UPDATE users SET lang_pref='en' WHERE username='admin'")   # as seeded: the session shares it
@@ -75,7 +75,7 @@ def _pick(form, code):
 
 
 def _check(form, own_rate):
-    """`form` is on file in USD at `own_rate`."""
+    """`form` is on file in USD at `own_rate` (every digit of it: a re-save posts the box)."""
     fx = form.locator("input[name=fx_rate]")
     required = lambda: fx.evaluate("e => e.required && !e.disabled")   # noqa: E731
     expect(fx).to_have_value(own_rate)
@@ -98,7 +98,7 @@ def test_pricing_form(page, live_server, prs, lang, width):
     _open(page, live_server, prs["gate"], lang, width)
     expect(page.locator("html")).to_have_attribute("lang", lang)
     form = page.locator("form:has(#pfFx)")
-    _check(form, "50.5")
+    _check(form, "50.123456")
     _pick(form, "EUR")
     form.locator(".pf-price").fill("100")
     expect(page.locator("#pfEgp")).to_have_text("\u2014")      # no rate, no EGP figure
@@ -112,7 +112,7 @@ def test_pricing_form(page, live_server, prs, lang, width):
     page.go_back()
     expect(page.locator("#pfFx")).to_have_value("60")
     _pick(form, "USD")
-    expect(page.locator("#pfFx")).to_have_value("50.5")
+    expect(page.locator("#pfFx")).to_have_value("50.123456")
 
 
 @VIEWS
@@ -130,7 +130,7 @@ def test_quote_forms(page, live_server, prs, lang, width):
 @VIEWS
 def test_landed_charge_forms(page, live_server, prs, lang, width):
     _open(page, live_server, prs["imp"], lang, width)
-    _check(page.locator("form[action*='/charge']:has(input[name=fx_rate][value])"), "48.5")
+    _check(page.locator("form[action*='/charge']:has(input[name=fx_rate][value])"), "48.123456")
     add = page.locator("form[action*='/charge']:has(select[name=kind])")
     fx = add.locator("input[name=fx_rate]")
     _pick(add, "USD")

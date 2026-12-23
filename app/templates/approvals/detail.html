@@ -1317,7 +1317,7 @@
         <div class="field pf-fx" id="pfFxRow"><label><span data-i18n="proc.fx.rate_input">FX rate to EGP</span>
           (1 <span id="pfCur">{{ pr.currency }}</span> = ? EGP)</label>
           <input type="number" name="fx_rate" id="pfFx" min="0" step="any" inputmode="decimal"
-                 value="{{ '%g'|format(pr.fx_rate) if pr.fx_rate and pr.fx_rate != 1 else '' }}"></div>
+                 value="{{ '%.15g'|format(pr.fx_rate) if pr.fx_rate and pr.fx_rate != 1 else '' }}"></div>
       </div>
       <dl class="pf-sum" id="pfTotals" aria-live="polite">
         <div><dt data-i18n="proc.disc.gross">Gross</dt><dd id="pfGross">0</dd></div>
@@ -1489,7 +1489,7 @@
       <div class="field" style="margin:0">
         <label><span data-i18n="proc.fx.rate_input">FX rate to EGP</span> (1 {{ pr.currency }} = ? EGP)</label>
         <input type="number" name="fx_rate" min="0" step="any" required
-               value="{{ '%g'|format(fxr) }}" style="max-width:160px">
+               value="{{ '%.15g'|format(fxr) }}" style="max-width:160px">
       </div>
       <button class="btn btn-ghost btn-sm" type="submit" data-i18n="proc.fx.save">Save FX rate</button>
     </form>
