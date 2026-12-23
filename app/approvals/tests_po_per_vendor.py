@@ -326,6 +326,38 @@ def run():
         for p in cp:
             assert abs(p["grand"] - (p["subtotal"] + p["tax"])) < 0.005, p
 
+        # =================================================================
+        # 7. Two presses of Issue PO (PROC-03): the other press commits between
+        #    this one's status check and its first write. One set of orders, one
+        #    issue on the record. The real two-connection race: tests_double_submit.
+        # =================================================================
+        twice, _ = make("Pressed twice", [("Alphaseal", 1, 100, "Alphatex"),
+                                          ("Betaseal", 1, 100, "Betatrim")])
+        approve_and_issue(twice, issue=False)
+        cl = app.test_client()
+        with cl.session_transaction() as s:
+            s.update({"uid": q("SELECT id FROM users WHERE username='admin'")[0]["id"], "ep": 0})
+        once = lambda: re.findall(r'<form [^>]*/(issue-po|receive)"[^>]* data-once>',
+                                  cl.get("/procurement/pr/%d" % twice).get_data(as_text=True))
+        assert once() == ["issue-po"], "the Issue PO form can be sent twice"
+        real, calls, other = svc.get_db, [], []
+
+        def get_db_other_press_first():
+            calls.append(1)
+            if len(calls) == 2:              # 1 = the status check, 2 = what follows it
+                svc.get_db = real
+                other.append(svc.issue_po(twice, buyer))
+            return real()
+        svc.get_db = get_db_other_press_first
+        try:
+            res = svc.issue_po(twice, buyer)
+        finally:
+            svc.get_db = real
+        assert other and other[0][0] and res == (False, "not_approved"), (other, res)
+        assert len(q("SELECT id FROM pr_purchase_orders WHERE pr_id=?", twice)) == 2
+        assert len(q("SELECT id FROM pr_events WHERE pr_id=? AND action='po_issued'", twice)) == 1
+        assert once() == ["receive"], "the receipt form can be sent twice"
+
         print("PASS: one PO per vendor, no competitor lines on any document, "
               "single-vendor and pre-existing orders unchanged")
         return True

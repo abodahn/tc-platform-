@@ -4769,6 +4769,11 @@ def issue_po(pr_id, user, ip=None, force=False):
             return False, "over_budget"
     conn = get_db()
     try:
+        # First write: of two presses only one claims the request, before any order row.
+        if conn.execute("UPDATE pr_requests SET status='po_issued' WHERE id=? AND status='approved'",
+                        (pr_id,)).rowcount != 1:
+            conn.rollback()
+            return False, "not_approved"
         if force:
             audit(conn, pr_id, (user or {}).get("username"), "po_override",
                   "PO issued with admin override (budget exceeded)", ip)
@@ -4776,8 +4781,7 @@ def issue_po(pr_id, user, ip=None, force=False):
         # The PRIMARY order's number stays on pr_requests.po_no: it is what every
         # screen, PDF link, report and the maintenance bridge resolve against.
         po_no = pos[0]["po_no"]
-        conn.execute("UPDATE pr_requests SET status='po_issued', po_no=? WHERE id=?",
-                     (po_no, pr_id))
+        conn.execute("UPDATE pr_requests SET po_no=? WHERE id=?", (po_no, pr_id))
         each = ", ".join(f"{p['po_no']} ({p['vendor'] or '—'})" for p in pos)
         audit(conn, pr_id, user.get("username"), "po_issued",
               f"PO {po_no} issued" if len(pos) == 1
@@ -5307,6 +5311,8 @@ def receive_items(pr_id, receipts, user, notes=None, ip=None, post_stock=True,
     rejects = rejects or {}
     conn = get_db()
     try:
+        # Same lock cancel_pr takes: a second receipt waits, then reads the first one's received_qty.
+        conn.execute("UPDATE pr_requests SET paid_amount=paid_amount WHERE id=?", (pr_id,))
         pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
         if not pr:
             return False, "not_found"

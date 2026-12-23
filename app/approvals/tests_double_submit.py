@@ -1,0 +1,129 @@
+"""Two presses at the same moment: one purchase order, one receipt into stock (PROC-03).
+
+A real race needs PostgreSQL and two connections; SQLite's file lock hides it.
+Needs a THROWAWAY database, and skips when none is given:
+
+    TC_TEST_PG_URL=postgresql://... python -m app.approvals.tests_double_submit
+"""
+import os
+import sys
+import threading
+from pathlib import Path
+
+
+def run():
+    url = os.environ.get("TC_TEST_PG_URL", "").strip()
+    if not url:
+        print("SKIP: set TC_TEST_PG_URL to a throwaway PostgreSQL database")
+        return True
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    os.environ.setdefault("TC_ENV", "development")
+    import config
+    config.Config.DATABASE_URL = url
+    from app import create_app
+    create_app()
+    # No app context below: each thread gets its own connection, as two requests do.
+    from app.db import get_db, init_db
+    from app.approvals import services as svc, delivery
+    init_db()                     # on PostgreSQL create_app leaves this to the first request
+
+    buyer = {"username": "buyer", "role": "purchasing_manager", "id": 1}
+    store = {"username": "store", "role": "warehouse_manager", "id": 2}
+    real_get_db, real_dead = svc.get_db, delivery.cancelled_item_ids
+
+    def q(sql, *args):
+        conn = get_db()
+        try:
+            return [dict(r) for r in conn.execute(sql, args).fetchall()]
+        finally:
+            conn.close()
+
+    def make(status, lines=1):
+        pr_id, _ = svc.create_pr(
+            {"title": "Race", "department": "Maintenance"},
+            [{"item": "Race part %d" % n, "qty": 10, "unit_price": 0} for n in range(lines)],
+            {"username": "tech", "id": 9}, priced=False)
+        ids = [r["id"] for r in q("SELECT id FROM pr_items WHERE pr_id=? ORDER BY seq", pr_id)]
+        ok, msg = svc.price_pr(pr_id, {i: 5 for i in ids},
+                               {"tax_rate": 0, "vendor": "Delta Industrial Supplies"}, buyer)
+        assert ok, msg
+        conn = get_db()
+        conn.execute("UPDATE pr_requests SET status=? WHERE id=?", (status, pr_id))
+        conn.commit(); conn.close()
+        return pr_id, ids
+
+    def together(*calls):
+        """Run the calls in parallel threads; an exception is that call's result."""
+        out = [None] * len(calls)
+
+        def go(n, fn):
+            try:
+                out[n] = fn()
+            except Exception as exc:                      # noqa: BLE001
+                out[n] = exc
+        ts = [threading.Thread(target=go, args=(n, fn)) for n, fn in enumerate(calls)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(60)
+        return out
+
+    def meet(barrier):
+        try:
+            barrier.wait(1)       # broken = the other thread is held by the lock, which is the fix
+        except threading.BrokenBarrierError:
+            pass
+
+    # ---- two presses of Issue PO, both past the status check --------------
+    pr_id, _ = make("approved")
+    barrier, seen = threading.Barrier(2), threading.local()
+
+    def get_db_after_check():
+        seen.n = getattr(seen, "n", 0) + 1
+        if seen.n == 2:           # issue_po's own check used the first connection
+            meet(barrier)
+        return real_get_db()
+    svc.get_db = get_db_after_check
+    try:
+        res = together(*[lambda: svc.issue_po(pr_id, buyer)] * 2)
+    finally:
+        svc.get_db = real_get_db
+    assert sorted(res, key=str)[0] == (False, "not_approved") and sum(
+        r[0] is True for r in res) == 1, res
+    assert len(q("SELECT id FROM pr_purchase_orders WHERE pr_id=?", pr_id)) == 1
+    assert len(q("SELECT id FROM pr_events WHERE pr_id=? AND action='po_issued'", pr_id)) == 1
+
+    # ---- two receipts, both holding the same line figures -----------------
+    def receive_both(pr_id, a, b):
+        barrier = threading.Barrier(2)
+
+        def dead(conn, pid):      # called between receive_items' reads and its writes
+            meet(barrier)
+            return real_dead(conn, pid)
+        delivery.cancelled_item_ids = dead
+        try:
+            return together(lambda: svc.receive_items(pr_id, a, store),
+                            lambda: svc.receive_items(pr_id, b, store))
+        finally:
+            delivery.cancelled_item_ids = real_dead
+
+    pr_id, (line,) = make("po_issued")
+    res = receive_both(pr_id, {line: 10}, {line: 10})
+    assert res == [(True, "received")] * 2, res
+    got = q("SELECT received_qty FROM pr_items WHERE id=?", line)[0]["received_qty"]
+    posted = q("SELECT COALESCE(SUM(qty),0) AS n FROM pr_stock_postings WHERE pr_id=?", pr_id)[0]["n"]
+    over = q("SELECT COALESCE(SUM(qty),0) AS n FROM pr_grn_quarantine WHERE pr_id=?", pr_id)[0]["n"]
+    assert (got, posted, over) == (10, 10, 10), "received/stock/quarantine: %r" % ((got, posted, over),)
+
+    # different lines at once: the order ends fully received, not stuck on partial
+    pr_id, (l1, l2) = make("po_issued", lines=2)
+    res = receive_both(pr_id, {l1: 10}, {l2: 10})
+    assert all(r[0] is True for r in res), res
+    assert q("SELECT status FROM pr_requests WHERE id=?", pr_id)[0]["status"] == "received"
+
+    print("PASS: a double press issues one PO and books one receipt")
+    return True
+
+
+if __name__ == "__main__":
+    run()
