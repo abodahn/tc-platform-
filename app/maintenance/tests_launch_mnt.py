@@ -131,6 +131,42 @@ with app.app_context():
        and untouched() == ("pending", 0), untouched())
     ck("approve still works", svc.decide_approval(A1, "approve", "", MGR) == (True, "") and untouched() == ("approved", 2))
 
+    # ------------------------------------------------------------------
+    print("\n(MNT-07) a second close or a late test changes nothing")
+    M7 = machine("LM-7")
+    T7 = ticket(M7, "resolved", production_stopped=1)
+    x("UPDATE mnt_tickets SET cost=50 WHERE id=?", (T7,))
+    meter = lambda: tuple(one("SELECT breakdowns, cost_to_date FROM mnt_machines WHERE id=?", (M7,)))      # noqa: E731
+    first, second = svc.close_ticket(T7, MGR), svc.close_ticket(T7, MGR)
+    ck("the machine is charged once", first == (True, "") and second == (False, "must_be_resolved")
+       and meter() == (1, 50), (first, second, meter()))
+    got = svc.record_test(T7, {"test_result": "Pass"}, MGR)
+    ck("a late pass on a closed ticket is refused", got == (False, "wrong_status") and status(T7) == "closed",
+       (got, status(T7)))
+    T7b = ticket(machine("LM-7B"), "testing")
+    x("UPDATE mnt_machines SET status='stopped' WHERE code='LM-7B'")
+    from app.maintenance import machine_events as me
+    real = svc.record_test
+    svc.record_test = lambda *a, **k: (x("UPDATE mnt_tickets SET status='repair' WHERE id=?", (T7b,)), real(*a, **k))[1]
+    try:
+        got = me._resolve(T7b, MGR, {"id": one("SELECT id FROM mnt_machines WHERE code='LM-7B'")["id"]},
+                          {"test_result": "Pass", "machine_running": "Yes"})
+    finally:
+        svc.record_test = real
+    ck("Terminal: a ticket moved meanwhile gets a comment, the machine is not set running",
+       got == (T7b, "comment") and status(T7b) == "repair"
+       and one("SELECT status FROM mnt_machines WHERE code='LM-7B'")["status"] == "stopped"
+       and one("SELECT COUNT(*) n FROM mnt_comments WHERE ticket_id=?", (T7b,))["n"] == 1, (got, status(T7b)))
+    from app.routes import maintenance as rt
+    real, rt._stale = rt._stale, lambda *a: None      # the ticket moves right after the route's own check
+    try:
+        cm.post("/maintenance/tickets/%d/test" % T7, data={"test_result": "Pass", "_csrf": cm.tok})
+    finally:
+        rt._stale = real
+    with cm.session_transaction() as s:
+        said = [m for _, m in s.pop("_flashes", [])]
+    ck("the page says the ticket moved on", said == ["mt2a.wrong_status"] and status(T7) == "closed", said)
+
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
 if FAIL:
     print("FAILED:", *FAIL, sep="\n  ")

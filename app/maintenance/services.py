@@ -1473,6 +1473,9 @@ def record_test(ticket_id, d, user, ip=None):
         return False, "reason_required"
     conn = get_db()
     try:
+        if not _claim(conn, ticket_id, ("testing",)):   # a late test never reopens a finished ticket
+            conn.rollback()
+            return False, "wrong_status"
         conn.execute("UPDATE mnt_tickets SET test_result=?, safety_check=?, machine_running=? WHERE id=?",
                      (d.get("test_result"), d.get("safety_check"), d.get("machine_running"), ticket_id))
         ok, msg = set_ticket_status(conn, ticket_id, "repair" if failed else "resolved",
@@ -1511,14 +1514,13 @@ def close_ticket(ticket_id, user, ip=None):
         return False, "bad_ticket_id"
     conn = get_db()
     try:
+        if not _claim(conn, ticket_id, ("resolved",)):   # two closes: only the first charges the machine
+            conn.rollback()
+            return False, "must_be_resolved"
         t = conn.execute("SELECT status,machine_id,created_at,cost,production_stopped,machine_rolled, "
                          "testing_done_at,repair_done_at,cost_rolled,closed_at,reopened_at,"
                          "total_downtime_min,machine_running "
                          "FROM mnt_tickets WHERE id=?", (ticket_id,)).fetchone()
-        if not t:
-            return False, "not_found"
-        if t["status"] != "resolved":
-            return False, "must_be_resolved"
         # Closing the work order cancels any approved-but-never-issued part
         # requests: their reservations would otherwise strand stock as
         # unavailable forever (the release used to happen only on reject).

@@ -1124,6 +1124,8 @@ def ticket_test(tid):
     f = request.form
     ok, msg = svc.record_test(tid, {"test_result": f.get("test_result"), "safety_check": f.get("safety_check"),
                           "machine_running": f.get("machine_running"), "reason": f.get("test_reason")}, _u(), request.remote_addr)
+    if msg == "wrong_status":   # tested by someone else since the check above
+        msg = "mt2a.wrong_status"
     if ok and f.get("close") == "1" and _can("maint_manage") and \
             _one("SELECT status FROM mnt_tickets WHERE id=?", (tid,))["status"] == "resolved":
         from app.maintenance import machine_screen as ms
