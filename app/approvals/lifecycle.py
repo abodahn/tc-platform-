@@ -114,6 +114,7 @@ def _lines(pr, items, pos, revs, rejected):
         out.append({
             "id": i["id"], "pr_id": pr["id"], "item": i.get("item"), "description": i.get("description"),
             "unit": i.get("unit"), "supplier": (i.get("vendor") or head or ""),
+            "vendor": i.get("vendor"),    # delivery._lines_of splits the lines by it
             "po_no": po.get("po_no") if po else None, "cancelled": cancelled,
             "req_qty": round((_f(s["qty"]) if "qty" in s else qty) + issued, 6),
             "po_qty": po_qty, "rcv_qty": got, "rej_qty": round(rejected.get(i["id"], 0.0), 6),
