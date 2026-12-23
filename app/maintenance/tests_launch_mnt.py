@@ -21,6 +21,7 @@ os.environ["TC_HEALTH_TIMEOUT"] = "1"
 os.environ["TC_AUTO_TICKET_ENABLED"] = "false"
 
 import config                                                   # noqa: E402
+config.Config.DATABASE_URL = ""      # python -m has already read the environment: never a real database
 config.Config.DB_PATH = TMP / "platform.db"
 config.Config.UPLOAD_DIR = TMP / "uploads"
 config.Config.PUBLIC_URL = ""
