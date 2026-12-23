@@ -130,12 +130,26 @@ def registration_approve(uid):
     return redirect(url_for("admin.registration_detail", uid=uid))
 
 
+_REJECT_NOT_PENDING = {
+    "en": "This account is not waiting for approval, so it cannot be rejected. Nothing was changed.",
+    "ar": "الحساب ده مش مستني موافقة، فمينفعش يترفض. مفيش حاجة اتغيّرت.",
+    "tr": "Bu hesap onay beklemiyor, bu yüzden reddedilemez. Hiçbir şey değiştirilmedi.",
+}
+
+
 @bp.route("/registrations/<int:uid>/reject", methods=["POST"])
 @permission_required("users_reject")
 def registration_reject(uid):
     ok, err = accsvc.reject(current_user(), uid, request.form.get("reason", ""))
-    flash("Registration rejected." if ok else "A reason is required to reject.",
-          "success" if ok else "error")
+    if ok:
+        msg = "Registration rejected."
+    elif err == "not_pending":
+        msg = _REJECT_NOT_PENDING.get(current_user().get("lang_pref"), _REJECT_NOT_PENDING["en"])
+    elif err == "reason_required":
+        msg = "A reason is required to reject."
+    else:
+        msg = f"Could not reject ({err})."
+    flash(msg, "success" if ok else "error")
     return redirect(url_for("admin.registration_detail", uid=uid))
 
 
