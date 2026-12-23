@@ -1627,8 +1627,9 @@ def _quick_keep(conn, rows, quick):
 
 def list_prs(status=None, requester=None, limit=500, q="", dept="", priority="",
              date_from="", date_to="", sort="new", vendor="", cat="", cc="", kind="",
-             committed="", cur="", quick="", signer=""):
-    """The request register. `signer` = only requests that user signed a step of. Every filter is optional; `sort` is a LIST_SORTS
+             committed="", cur="", quick="", signer="", depts=()):
+    """The request register. `signer` = only requests that user signed a step of. `depts`
+    widens `requester` to that person's requests OR these departments' (list_scope). Every filter is optional; `sort` is a LIST_SORTS
     key (anything else = newest first). `q` matches the PR number, title,
     requester, department or any line's item / description. vendor / cat / cc /
     kind / committed / cur are the analytics drill-down and count a request
@@ -1644,8 +1645,9 @@ def list_prs(status=None, requester=None, limit=500, q="", dept="", priority="",
             sql += " AND status=?"
             args.append(status)
         if requester:
-            sql += " AND requester=?"
-            args.append(requester)
+            sql += " AND (requester=?" + (" OR department IN (%s)" % ",".join("?" * len(depts))
+                                          if depts else "") + ")"
+            args += [requester, *depts]
         if signer:
             sql += (" AND EXISTS (SELECT 1 FROM pr_steps s WHERE s.pr_id = pr_requests.id"
                     " AND s.status='approved' AND LOWER(COALESCE(s.approver_user,''))=LOWER(?))")
@@ -1923,14 +1925,17 @@ def my_queue(user, own_only=False):
 
 
 def counts(user=None):
-    """Small KPI bundle for the module landing page (a requester's own only)."""
+    """Small KPI bundle for the module landing page (a requester's own only; the
+    HR Director's own + Human Resources)."""
     own = user is not None and not sees_all_prs(user)
+    depts = hr_depts(user) if own else []
     conn = get_db()
     try:
         def c(sql, a=()):
             if own:
-                sql += (" AND " if " WHERE " in sql else " WHERE ") + "LOWER(requester)=LOWER(?)"
-                a = tuple(a) + (user.get("username") or "",)
+                sql += (" AND " if " WHERE " in sql else " WHERE ") + "(LOWER(requester)=LOWER(?)" + (
+                    " OR department IN (%s)" % ",".join("?" * len(depts)) if depts else "") + ")"
+                a = tuple(a) + (user.get("username") or "", *depts)
             return conn.execute(sql, a).fetchone()["c"]
         data = {
             "total": c("SELECT COUNT(*) c FROM pr_requests WHERE is_active=1"),
@@ -11861,12 +11866,54 @@ def _money(raw):
 
 def sees_all_prs(user):
     """True for admins and anyone with a working procurement role; a plain
-    requester (proc_view / proc_create only) sees only the requests they raised."""
+    requester (proc_view / proc_create only) sees only the requests they raised,
+    and the HR Director only Human Resources' (hr_depts)."""
     if not user:
         return False
     if user.get("role") == "super_admin":
         return True
-    return any(user_has_permission(user, p) for p in C.ALL_PR_PERMS)
+    return any(user_has_permission(user, p) for p in C.ALL_PR_PERMS
+               if not (p == "proc_approve" and user.get("role") in C.HR_SCOPED_ROLES))
+
+
+def hr_scoped(user):
+    """An HR Director who may sign, and holds nothing that opens every request."""
+    return bool(user and user.get("role") in C.HR_SCOPED_ROLES
+                and user_has_permission(user, "proc_approve") and not sees_all_prs(user))
+
+
+def hr_depts(user):
+    """The Human Resources spellings actually written on requests, for an HR-scoped signer; else []."""
+    if not hr_scoped(user):
+        return []
+    conn = get_db()
+    try:
+        return [r["department"] for r in conn.execute(
+            "SELECT DISTINCT department FROM pr_requests").fetchall()
+            if C.is_hr_department(r["department"])]
+    finally:
+        conn.close()
+
+
+def list_scope(user, mine=False):
+    """list_prs() arguments for what this user may list: everything, their own
+    requests, or (HR Director) their own plus Human Resources'."""
+    if sees_all_prs(user) and not mine:
+        return {}
+    return {"requester": user["username"], "depts": () if mine else hr_depts(user)}
+
+
+def _waits_on(user, pr):
+    """Is the request's current rung one this user may sign (a delegation included)?"""
+    if _pr_field(pr, "status") != "pending":
+        return False
+    conn = get_db()
+    try:
+        steps = conn.execute("SELECT * FROM pr_steps WHERE pr_id=? AND status='pending' AND seq=?",
+                             (_pr_field(pr, "id"), _pr_field(pr, "current_seq"))).fetchall()
+    finally:
+        conn.close()
+    return any(can_act_step(user, s) for s in steps)
 
 
 def can_view_pr(user, pr):
@@ -11879,6 +11926,8 @@ def can_view_pr(user, pr):
     if bool(un) and ((_pr_field(pr, "requester") or "").lower() == un
                      or (_pr_field(pr, "requester_user_id") is not None
                          and _pr_field(pr, "requester_user_id") == user.get("id"))):
+        return True
+    if hr_scoped(user) and (C.is_hr_department(_pr_field(pr, "department")) or _waits_on(user, pr)):
         return True
     # Anyone who signed a step may open it again (the "Signed by me" list, owner 2026-12-09).
     if bool(un) and _signed_by(un, _pr_field(pr, "id")):
@@ -11926,7 +11975,8 @@ def pr_for_args(view_args):
                     break
         if pid is None:
             return None
-        return conn.execute("SELECT id, requester, requester_user_id FROM pr_requests WHERE id=?",
+        return conn.execute("SELECT id, requester, requester_user_id, department, status, current_seq "
+                            "FROM pr_requests WHERE id=?",
                             (pid,)).fetchone()
     finally:
         conn.close()
