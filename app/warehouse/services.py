@@ -205,20 +205,14 @@ def _try_reserve(conn, target, row_id, qty):
 
     The availability test is inside the WHERE clause, so the UPDATE re-evaluates it
     under its own row lock — safe on PostgreSQL READ COMMITTED, where a
-    SELECT-then-UPDATE lets two pickers both claim the same metres. We confirm by
-    re-reading in the SAME transaction rather than with cur.rowcount, because the
-    PostgreSQL cursor shim (app/db.py _PGCursor) exposes no rowcount attribute."""
+    SELECT-then-UPDATE lets two pickers both claim the same metres. Success is the
+    UPDATE's own rowcount, never a re-read: a refused UPDATE locks nothing, so a
+    re-read there sees a rival's fresh reservation and mistakes it for ours."""
     table, res, have = _RES[target]
-    row = conn.execute(f"SELECT {res} AS r FROM {table} WHERE id=?", (row_id,)).fetchone()
-    if not row:
-        return False
-    before = _f(row["r"])
-    conn.execute(
+    cur = conn.execute(
         f"UPDATE {table} SET {res}=COALESCE({res},0)+? "
         f"WHERE id=? AND (COALESCE({have},0)-COALESCE({res},0))>=?", (qty, row_id, qty))
-    after = _f(conn.execute(f"SELECT {res} AS r FROM {table} WHERE id=?",
-                            (row_id,)).fetchone()["r"])
-    if after <= before + _EPS:
+    if cur.rowcount != 1:
         return False
     if target == "roll":
         # Mirror the commitment onto the material header, so reserved_qty carries the
