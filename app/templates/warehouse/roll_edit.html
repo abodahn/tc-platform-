@@ -4,7 +4,7 @@
 <div class="page-head"><div><h1 data-i18n="wh.action.edit_split">Edit / split</h1><div class="sub">{{ roll.roll_no }} · {{ roll.mat_code }} — {{ roll.mat_name }} ({{ roll.uom }})</div></div>
   <a class="btn btn-ghost btn-sm" href="{{ url_for('warehouse.rolls') }}" data-i18n="wh.nav.rolls">Fabric rolls</a>
 </div>
-<form class="panel" method="post" action="{{ url_for('warehouse.roll_edit', roll_id=roll.id) }}">
+<form class="panel" method="post" action="{{ url_for('warehouse.roll_edit', roll_id=roll.id) }}" data-once>
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <div class="panel-head"><h3 data-i18n="wh.action.edit">Edit</h3></div>
   <div class="panel-pad"><div class="grid cols-2">
@@ -15,7 +15,7 @@
     <div class="field"><label data-i18n="wh.field.width">Width (cm)</label><input type="number" min="0" step="any" name="width_cm" value="{{ roll.width_cm or 0 }}"></div>
   </div><button class="btn btn-primary btn-sm mt-2" data-i18n="wh.action.save">Save</button></div>
 </form>
-<form class="panel mt-4" method="post" action="{{ url_for('warehouse.roll_split', roll_id=roll.id) }}">
+<form class="panel mt-4" method="post" action="{{ url_for('warehouse.roll_split', roll_id=roll.id) }}" data-once>
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <div class="panel-head"><h3 data-i18n="wh.action.split">Split roll</h3></div>
   <div class="panel-pad">

@@ -41,7 +41,7 @@
 </div></div>
 
 {% if can('trc_manage') %}
-<form class="panel mt-4" method="post" action="{{ url_for('trace.lot_create') }}">
+<form class="panel mt-4" method="post" action="{{ url_for('trace.lot_create') }}" data-once>
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <div class="panel-head"><h3 data-i18n="trc.action.add_lot">Add material lot</h3></div>
   <div class="panel-pad">

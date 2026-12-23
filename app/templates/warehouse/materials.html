@@ -58,13 +58,13 @@
         {% if can('wh_manage') %}
         {# a roll-tracked header is DERIVED from its rolls: correct it on the roll #}
         <td class="whc-act whc-wide"><a class="btn btn-ghost btn-sm" href="{{ url_for('warehouse.material_edit', mid=r.id) }}" data-i18n="wh.action.edit">Edit</a>
-        {% if not r.is_active %}<form method="post" action="{{ url_for('warehouse.material_active', mid=r.id) }}">
+        {% if not r.is_active %}<form method="post" action="{{ url_for('warehouse.material_active', mid=r.id) }}" data-once>
           <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="active" value="1">
           <button class="btn btn-ghost btn-sm" data-i18n="wh.action.reactivate">Reactivate</button></form>{% endif %}
         {% if r.roll_tracked %}
           <a class="tag" href="{{ url_for('warehouse.rolls', material_id=r.id) }}" data-i18n="wh.nav.rolls">Fabric rolls</a>
         {% else %}
-          <form method="post" action="{{ url_for('warehouse.adjust') }}" style="display:flex;gap:4px">
+          <form method="post" action="{{ url_for('warehouse.adjust') }}" style="display:flex;gap:4px" data-once>
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           <input type="hidden" name="material_id" value="{{ r.id }}">
           <input type="number" step="any" name="delta" style="width:80px" data-i18n-ph="wh.field.delta" placeholder="+/-">
@@ -80,7 +80,7 @@
 </div></div>
 
 {% if can('wh_manage') %}
-<form class="panel mt-4" method="post" action="{{ url_for('warehouse.material_create') }}">
+<form class="panel mt-4" method="post" action="{{ url_for('warehouse.material_create') }}" data-once>
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <div class="panel-head"><h3 data-i18n="wh.action.add_material">Add material</h3></div>
   <div class="panel-pad">

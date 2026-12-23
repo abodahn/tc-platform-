@@ -46,7 +46,7 @@
 </div></div>
 
 {% if can('trc_manage') %}
-<form class="panel mt-4" method="post" action="{{ url_for('trace.partner_create') }}">
+<form class="panel mt-4" method="post" action="{{ url_for('trace.partner_create') }}" data-once>
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <div class="panel-head"><h3 data-i18n="trc.action.add_partner">Add supply-chain partner</h3></div>
   <div class="panel-pad">

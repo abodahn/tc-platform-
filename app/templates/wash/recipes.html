@@ -28,7 +28,7 @@
 </div></form>
 
 {% if can('wsh_manage') %}
-<form class="panel" method="post" action="{{ url_for('wash.recipe_create') }}" style="margin-bottom:14px">
+<form class="panel" method="post" action="{{ url_for('wash.recipe_create') }}" style="margin-bottom:14px" data-once>
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <div class="panel-head"><h3 data-i18n="wsh.action.new_recipe">New recipe</h3></div>
   <div class="panel-pad">

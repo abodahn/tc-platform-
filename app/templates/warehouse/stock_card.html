@@ -22,7 +22,7 @@
 <p class="muted" data-i18n="wh.card.cap">Up to 2000 movements; closing reflects the displayed movements.</p>
 </div></div>
 {% if can('wh_manage') and not card.material.roll_tracked %}
-<form class="panel mt-4" method="post" action="{{ url_for('warehouse.bin_move') }}"><div class="panel-pad">
+<form class="panel mt-4" method="post" action="{{ url_for('warehouse.bin_move') }}" data-once><div class="panel-pad">
 <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="material_id" value="{{ card.material.id }}">
 <div class="field"><label data-i18n="wh.field.bin">Bin</label><input name="new_bin" maxlength="40" value="{{ card.material.bin or '' }}" required></div>
 <button class="btn btn-primary btn-sm" data-i18n="wh.bin.move">Move bin</button></div></form>{% endif %}

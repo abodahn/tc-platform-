@@ -1126,3 +1126,10 @@ document.addEventListener("submit", function (e) {
   f.dataset.sent = "1";
   f.setAttribute("aria-busy", "true");
 });
+// Back can restore the page exactly as it was left (bfcache), with the form still locked.
+window.addEventListener("pageshow", function (e) {
+  if (e.persisted) document.querySelectorAll("form[data-sent]").forEach(function (f) {
+    delete f.dataset.sent;
+    f.removeAttribute("aria-busy");
+  });
+});

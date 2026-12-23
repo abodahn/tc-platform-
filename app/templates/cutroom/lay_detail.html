@@ -56,7 +56,7 @@
     <div class="panel-head"><h3 data-i18n="cut.lay.update">Update the spread</h3></div>
     <div class="panel-pad">
       {% if can('cut_manage') %}
-      <form method="post" action="{{ url_for('cutroom.lay_update', lay_id=lay.id) }}">
+      <form method="post" action="{{ url_for('cutroom.lay_update', lay_id=lay.id) }}" data-once>
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <div class="grid cols-2">
           <div class="field"><label data-i18n="cut.field.plies">Plies</label><input type="number" name="plies" min="0" step="1" value="{{ lay.plies }}"></div>
@@ -97,7 +97,7 @@
     <div class="muted mt-2" data-i18n="cut.hint.rolls">Booking a roll here records traceability and shade-lot control only — stock is issued in the warehouse.</div>
 
     {% if can('cut_manage') %}
-    <form method="post" action="{{ url_for('cutroom.lay_roll_add', lay_id=lay.id) }}" class="mt-4">
+    <form method="post" action="{{ url_for('cutroom.lay_roll_add', lay_id=lay.id) }}" class="mt-4" data-once>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="roll_no" id="roll_no_field">
       <div class="grid cols-4">

@@ -15,7 +15,7 @@
     <a data-file-download class="btn btn-ghost" href="{{ url_for('warehouse.material_import_template') }}" data-i18n="wh.imp.xlsx">Download Excel template</a>
     <a data-file-download class="btn btn-ghost" href="{{ url_for('warehouse.material_import_template', fmt='csv') }}" data-i18n="wh.imp.csv">Download CSV template</a>
   </p>
-  <form method="post" action="{{ url_for('warehouse.material_import_run') }}" enctype="multipart/form-data">
+  <form method="post" action="{{ url_for('warehouse.material_import_run') }}" enctype="multipart/form-data" data-once>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="action" value="preview">
     <div class="field"><label for="material-file" data-i18n="wh.imp.file">Excel / CSV file</label>
@@ -47,7 +47,7 @@
     </tbody>
   </table>
   {% if result.added or result.updated %}
-  <form method="post" action="{{ url_for('warehouse.material_import_run') }}">
+  <form method="post" action="{{ url_for('warehouse.material_import_run') }}" data-once>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="action" value="confirm">
     <input type="hidden" name="payload" value="{{ payload }}">
