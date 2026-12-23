@@ -109,7 +109,10 @@
 
   {% set hist = rv.revs|rejectattr('status', 'equalto', 'pending')|list %}
   {% if hist %}
-  <h4 class="porev-h" data-i18n="proc.porev.history">Revision history</h4>
+  <details class="fold fold-sub" data-fold="porevs">
+  <summary><b data-i18n="proc.porev.history">Revision history</b>
+    <span class="fold-s">{{ hist|length }}</span>
+    <svg class="ico fold-chev" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
   <div class="porev-hist">
     {% for rev in hist %}
     <div class="porev-rev">
@@ -128,6 +131,7 @@
     </div>
     {% endfor %}
   </div>
+  </details>
   {% endif %}
 </div>
 {% endif %}

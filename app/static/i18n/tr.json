@@ -14888,5 +14888,11 @@
   "proc.analytics.ovd.none_appr": "İmzada geciken talep yok.",
   "proc.analytics.ovd.none_late": "Teslim tarihi geçen sipariş yok.",
   "proc.analytics.ovd.no_items": "Kalem yok.",
-  "proc.analytics.ovd.no_match": "Aramayla eşleşen yok."
+  "proc.analytics.ovd.no_match": "Aramayla eşleşen yok.",
+  "proc.fold.open_all": "Tümünü aç",
+  "proc.fold.close_all": "Tümünü kapat",
+  "proc.fold.changes": "Değişiklikler",
+  "proc.fold.due": "Bekleyen satırlar",
+  "proc.fold.same_above": "yukarıdaki tabloyla aynı satırlar",
+  "proc.fold.last": "Son"
 }

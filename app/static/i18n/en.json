@@ -14888,5 +14888,11 @@
   "proc.analytics.ovd.none_appr": "No request is overdue on a signature.",
   "proc.analytics.ovd.none_late": "No order is past its delivery date.",
   "proc.analytics.ovd.no_items": "No item lines.",
-  "proc.analytics.ovd.no_match": "Nothing matches the search."
+  "proc.analytics.ovd.no_match": "Nothing matches the search.",
+  "proc.fold.open_all": "Expand all",
+  "proc.fold.close_all": "Collapse all",
+  "proc.fold.changes": "Changes",
+  "proc.fold.due": "Lines still due",
+  "proc.fold.same_above": "same lines as the table above",
+  "proc.fold.last": "Last"
 }

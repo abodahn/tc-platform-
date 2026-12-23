@@ -1,12 +1,11 @@
 {#- The record under the ladder: every send-back, oldest first. sendback.js reads
     data-from / data-to (dot numbers, 0 = requester) and draws the arcs above. -#}
 <div class="sbk-log" id="prSendBacks">
-  <div class="sbk-head">
+  {% set r = sb_hist|last %}
+  <details class="fold" data-fold="sbk"{{ ' open' if sb_hist|length <= 2 }}>
+  <summary class="sbk-head">
     <h4><span data-i18n="proc.sbk.title">Sent back</span> <span class="tag">{{ sb_hist|length }}</span></h4>
-    <button type="button" class="btn btn-ghost btn-sm" data-sbk-play hidden>
-      <svg class="ico" aria-hidden="true"><use href="#i-play"></use></svg>
-      <span data-i18n="proc.sbk.replay">Replay</span></button>
-  </div>
+    <span class="fold-s fold-l"><span data-i18n="proc.fold.last">Last</span>: {{ stage_label(r.frm) }} <span class="sbk-arw" aria-hidden="true">&rarr;</span> {{ stage_label(r.to) }} · {{ r.at }}</span>{{ chev() }}</summary>
   <ol>
   {% for r in sb_hist %}
     <li class="{{ 'is-live' if r.live }}" data-n="{{ r.n }}"{% if r.to_i is not none %} data-from="{{ r.from_i }}" data-to="{{ r.to_i }}"{% endif %}>
@@ -21,5 +20,9 @@
     </li>
   {% endfor %}
   </ol>
+  </details>
+  <button type="button" class="btn btn-ghost btn-sm" data-sbk-play hidden>
+    <svg class="ico" aria-hidden="true"><use href="#i-play"></use></svg>
+    <span data-i18n="proc.sbk.replay">Replay</span></button>
 </div>
 <script src="{{ url_for('static', filename='js/sendback.js') }}?v={{ static_v('js/sendback.js') }}" defer></script>

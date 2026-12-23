@@ -14888,5 +14888,11 @@
   "proc.analytics.ovd.none_appr": "مفيش طلب متأخر على توقيع.",
   "proc.analytics.ovd.none_late": "مفيش أمر شراء عدّى ميعاد تسليمه.",
   "proc.analytics.ovd.no_items": "مفيش بنود.",
-  "proc.analytics.ovd.no_match": "مفيش نتيجة للبحث."
+  "proc.analytics.ovd.no_match": "مفيش نتيجة للبحث.",
+  "proc.fold.open_all": "افتح الكل",
+  "proc.fold.close_all": "اقفل الكل",
+  "proc.fold.changes": "التعديلات",
+  "proc.fold.due": "بنود لسه ما وصلتش",
+  "proc.fold.same_above": "نفس البنود اللي في الجدول فوق",
+  "proc.fold.last": "آخر مرة"
 }
