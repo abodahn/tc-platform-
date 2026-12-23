@@ -297,7 +297,7 @@ def _reject_trace(app, uid):
         n = cc.execute("SELECT COUNT(*) c FROM auth_events WHERE target_user_id=? AND event='reject'",
                        (uid,)).fetchone()["c"]
         cc.close()
-    return tuple(u), n
+    return (u["rejected_by"], u["rejected_at"], u["rejection_reason"]), n
 
 
 def test_reject_refuses_non_pending_accounts(app, itm, monkeypatch):
