@@ -328,6 +328,9 @@ def update_shipment(shipment_id, data, user):
       * its invoice unit price is frozen once it has left, for the same reason."""
     conn = get_db()
     try:
+        # No-op UPDATE = row lock until commit. Two "dispatched" saves at once would
+        # otherwise both see no departure stamp and both take the goods out of FG stock.
+        conn.execute("UPDATE shp_shipments SET id=id WHERE id=?", (shipment_id,))
         cur = conn.execute("SELECT status,incoterm,mode,unit_price,dispatched_at,order_id "
                            "FROM shp_shipments WHERE id=?", (shipment_id,)).fetchone()
         if not cur:

@@ -40,6 +40,7 @@ create_app()
 from app.db import get_db, init_db                         # noqa: E402
 if PG:
     init_db()                          # create_app() leaves this to the first request on PostgreSQL
+from app.shipping import services as shp                   # noqa: E402
 from app.warehouse import services as svc                  # noqa: E402
 
 FAILS = []
@@ -185,6 +186,52 @@ a, b = race(svc, "SELECT stock_qty, reserved_qty, roll_tracked FROM wh_materials
             count_of(trim), count_of(trim))
 ck(a[0] and b[0], "both movements are accepted", f"{a} {b}")
 ck(ledger(trim) == (90, 0, 90), "header == ledger == 90", str(ledger(trim)))
+
+# ------------------------------------------------------------------ WH-04
+def fg(size):
+    return q("SELECT packed_qty, shipped_qty FROM wh_fg WHERE order_id=? AND size=?", ORDER, size)
+
+
+def fg_ships(size):
+    return q("SELECT COUNT(*) AS n FROM wh_movements WHERE type='fg_ship' AND fg_id="
+             "(SELECT id FROM wh_fg WHERE order_id=? AND size=?)", ORDER, size)["n"]
+
+
+head("one shipment dispatched twice at once leaves finished goods once")
+assert svc.fg_move(ORDER, "RS", "Blue", "M", 100, "pack", U)[0]
+sid = shp.create_shipment({"order_id": ORDER, "destination": "Test port", "status": "packed"}, U)
+assert shp.add_carton(sid, {"style": "RS", "colour": "Blue", "size": "M",
+                            "qty_per_carton": 10, "cartons": 4}, U)[0]
+
+
+def dispatch():
+    return shp.update_shipment(sid, {"status": "dispatched"}, U)
+
+
+a, b = race(shp, "SELECT status,incoterm,mode", dispatch, dispatch)
+ck(a[0] and b[0], "both saves are accepted", f"{a} {b}")
+ck(fg("M")["shipped_qty"] == 40 and fg_ships("M") == 1, "40 pieces left, in one movement",
+   f"{fg('M')} x{fg_ships('M')}")
+
+head("a cancel racing the dispatch leaves the departure on record, and FG once")
+sid = shp.create_shipment({"order_id": ORDER, "destination": "Test port", "status": "packed"}, U)
+assert shp.add_carton(sid, {"style": "RS", "colour": "Blue", "size": "M",
+                            "qty_per_carton": 10, "cartons": 2}, U)[0]
+a, b = race(shp, "SELECT status,incoterm,mode", dispatch,
+            lambda: shp.update_shipment(sid, {"status": "cancelled"}, U))
+s = q("SELECT status, dispatched_at FROM shp_shipments WHERE id=?", sid)
+ck(a[0] and b[0] and s["status"] == "cancelled" and bool(s["dispatched_at"]),
+   "dispatched first, then cancelled, stamp kept", f"{a} {b} {s}")
+ck(fg("M")["shipped_qty"] == 60 and fg_ships("M") == 2, "its 20 pieces left once", str(fg("M")))
+
+head("two ships of the last packed pieces: only one goes")
+assert svc.fg_move(ORDER, "RS", "Blue", "L", 30, "pack", U)[0]
+a, b = race(svc, "SELECT packed_qty, shipped_qty FROM wh_fg",
+            lambda: svc.fg_move(ORDER, "RS", "Blue", "L", 30, "ship", U),
+            lambda: svc.fg_move(ORDER, "RS", "Blue", "L", 30, "ship", U))
+ck(sorted([a, b]) == [(False, "fg_would_go_negative"), (True, "ship")],
+   "one ships, the other is refused", f"{a} {b}")
+ck(fg("L")["shipped_qty"] == 30, "never more shipped than packed", str(fg("L")))
 
 print()
 if FAILS:

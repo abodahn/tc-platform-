@@ -128,6 +128,7 @@ def _move_stock(conn, mtype, qty, user, material_id=None, roll_id=None, fg_id=No
         return False, "zero_qty"
 
     if fg_id:
+        conn.execute("UPDATE wh_fg SET id=id WHERE id=?", (fg_id,))
         fg = conn.execute("SELECT packed_qty, shipped_qty FROM wh_fg WHERE id=?",
                           (fg_id,)).fetchone()
         if not fg:
