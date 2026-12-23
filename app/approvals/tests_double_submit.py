@@ -24,7 +24,7 @@ def run():
     create_app()
     # No app context below: each thread gets its own connection, as two requests do.
     from app.db import get_db, init_db
-    from app.approvals import services as svc, delivery
+    from app.approvals import services as svc, delivery, porev
     init_db()                     # on PostgreSQL create_app leaves this to the first request
 
     buyer = {"username": "buyer", "role": "purchasing_manager", "id": 1}
@@ -120,6 +120,27 @@ def run():
     res = receive_both(pr_id, {l1: 10}, {l2: 10})
     assert all(r[0] is True for r in res), res
     assert q("SELECT status FROM pr_requests WHERE id=?", pr_id)[0]["status"] == "received"
+
+    # ---- a PO revision and a receipt at once: both finish, no deadlock -----
+    pr_id, (line,) = make("approved")
+    assert svc.issue_po(pr_id, buyer)[0]
+    barrier, real_reprice = threading.Barrier(2), svc._reprice
+
+    def dead(conn, pid):          # the receipt holds the request, not yet its lines
+        meet(barrier)
+        return real_dead(conn, pid)
+
+    def reprice(conn, pid):       # the revision holds the lines
+        meet(barrier)
+        return real_reprice(conn, pid)
+    delivery.cancelled_item_ids, svc._reprice = dead, reprice
+    try:
+        res = together(lambda: svc.receive_items(pr_id, {line: 10}, store),
+                       lambda: porev.propose_revision(
+                           pr_id, None, {line: {"unit_price": "4"}}, None, "cheaper", buyer))
+    finally:
+        delivery.cancelled_item_ids, svc._reprice = real_dead, real_reprice
+    assert res == [(True, "received"), (True, "applied")], res
 
     print("PASS: a double press issues one PO and books one receipt")
     return True
