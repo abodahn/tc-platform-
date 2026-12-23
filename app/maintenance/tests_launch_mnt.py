@@ -167,6 +167,29 @@ with app.app_context():
         said = [m for _, m in s.pop("_flashes", [])]
     ck("the page says the ticket moved on", said == ["mt2a.wrong_status"] and status(T7) == "closed", said)
 
+    # ------------------------------------------------------------------
+    print("\n(MNT-08) confirming receipt never revives a finished ticket")
+    S8 = spare("LM-S8", 10)
+    received = lambda t: one("SELECT received_at FROM mnt_tickets WHERE id=?", (t,))["received_at"]        # noqa: E731
+    T8 = ticket(status="parts_issued")
+    R8 = request(T8, S8, "issued")
+    ck("parts_issued -> repair", svc.confirm_receiving(R8, MGR) == (True, "") and status(T8) == "repair"
+       and received(T8), status(T8))
+    ck("a second confirm is refused", svc.confirm_receiving(R8, MGR) == (False, "not_issued"))
+    for st in ("cancelled", "closed", "rejected", "resolved", "testing"):
+        t = ticket(status=st)
+        r = request(t, S8, "issued")
+        got = svc.confirm_receiving(r, MGR)
+        ck("a %s ticket stays %s, the receipt is still recorded" % (st, st),
+           got == (True, "") and status(t) == st
+           and one("SELECT status FROM mnt_requests WHERE id=?", (r,))["status"] == "received"
+           and bool(received(t)) == (st in ("resolved", "testing")), (got, status(t), received(t)))
+    t = ticket(status="parts_issued")
+    r = request(t, S8, "issued")
+    request(t, spare("LM-S8B", 1), "waiting_approval")
+    svc.confirm_receiving(r, MGR)
+    ck("another request still waits: the ticket waits with it", status(t) == "waiting_approval", status(t))
+
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
 if FAIL:
     print("FAILED:", *FAIL, sep="\n  ")

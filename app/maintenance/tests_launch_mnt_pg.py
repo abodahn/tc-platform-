@@ -133,6 +133,20 @@ got = race(lambda: svc.record_test(T7b, {"test_result": "Fail", "reason": "noise
 ck("two tests at the same moment: the first one stands",
    got == ((True, ""), (False, "wrong_status")) and status(T7b) == "repair", (got, status(T7b)))
 
+print("\n(MNT-08) a cancel and a parts receipt at the same moment")
+T8 = ticket("parts_issued", machine("R8"))
+R8 = x("INSERT INTO mnt_requests (request_no,ticket_id,status,created_at) VALUES (?,?,'issued','2026-01-01')",
+       ("R8" + RUN, T8))
+got = race(lambda: svc.cancel_ticket(T8, "wrong report", None, U, allowed=("parts_issued",)),
+           lambda: svc.confirm_receiving(R8, U))
+ck("the ticket stays cancelled", got == ((True, ""), (True, "")) and status(T8) == "cancelled", (got, status(T8)))
+T8b = ticket("parts_issued", machine("R8B"))
+R8b = x("INSERT INTO mnt_requests (request_no,ticket_id,status,created_at) VALUES (?,?,'issued','2026-01-01')",
+        ("R8b" + RUN, T8b))
+got = race(lambda: svc.confirm_receiving(R8b, U), lambda: svc.confirm_receiving(R8b, U))
+ck("two receipts: one counts", got == ((True, ""), (False, "not_issued")) and status(T8b) == "repair",
+   (got, status(T8b)))
+
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
 if FAIL:
     print("FAILED:", *FAIL, sep="\n  ")

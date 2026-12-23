@@ -1391,17 +1391,18 @@ def issue_parts(request_id, received_by, user, ip=None):
 def confirm_receiving(request_id, user, ip=None):
     conn = get_db()
     try:
-        req = conn.execute("SELECT ticket_id,status FROM mnt_requests WHERE id=?",
-                          (request_id,)).fetchone()
-        if not req or req["status"] != "issued":
+        if conn.execute("UPDATE mnt_requests SET status='received' WHERE id=? AND status='issued'",
+                        (request_id,)).rowcount != 1:
+            conn.rollback()
             return False, "not_issued"
-        conn.execute("UPDATE mnt_requests SET status='received' WHERE id=?", (request_id,))
+        req = conn.execute("SELECT ticket_id FROM mnt_requests WHERE id=?", (request_id,)).fetchone()
         conn.execute("UPDATE mnt_vouchers SET received_at=? WHERE request_id=?", (_now(), request_id))
         if req["ticket_id"]:
-            conn.execute("UPDATE mnt_tickets SET received_at=? WHERE id=?", (_now(), req["ticket_id"]))
-            # repair only when no other request of the ticket still waits for parts
-            set_ticket_status(conn, req["ticket_id"], _parts_target(conn, req["ticket_id"], "repair"),
-                              user, ip, force=True)
+            # also locks a live ticket, so a cancel cannot slip in before the status move below
+            conn.execute("UPDATE mnt_tickets SET received_at=? WHERE id=? "
+                         "AND status NOT IN ('closed','cancelled','rejected')", (_now(), req["ticket_id"]))
+            # repair only from a parts stage, and only when no other request still waits for parts
+            _sync_ticket_from_requests(conn, req["ticket_id"], user, ip, empty="repair")
         audit(conn, user, "parts_received", "request", request_id, None, "received", ip=ip)
         conn.commit()
         _flush_notes(conn)
