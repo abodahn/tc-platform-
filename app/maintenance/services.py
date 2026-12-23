@@ -486,6 +486,9 @@ def create_ticket(data, user, ip=None, submit=True):
                 # nothing, and recording it would be a false signal.
                 overridden = dup["ticket_no"]
 
+        # a safety report is critical whatever screen it came from (none of them asks for it)
+        if data.get("issue_category") == "safety":
+            data = dict(data, safety_impact=True, priority="critical", severity="critical")
         priority = data.get("priority", "medium")
         shift = data.get("shift")
         if not shift:      # QR sticker / machine screen / Terminal pass none: take it from the clock
@@ -533,9 +536,10 @@ def create_ticket(data, user, ip=None, submit=True):
                   overridden, doc_no("MNT", tid),
                   comment="raised while %s was still open" % overridden, ip=ip)
         if submit:
-            notify(conn, "maintenance_manager", "New maintenance ticket",
+            safety = data.get("safety_impact")
+            notify(conn, "maintenance_manager", "Safety fault - act now" if safety else "New maintenance ticket",
                    f"{doc_no('MNT', tid)} on {data.get('machine_code') or 'a machine'}",
-                   "ticket", tid, "warning", f"/maintenance/tickets/{tid}")
+                   "ticket", tid, "critical" if safety else "warning", f"/maintenance/tickets/{tid}")
         conn.commit()
         _flush_notes(conn)
         return tid, ""

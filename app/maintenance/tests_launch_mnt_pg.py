@@ -109,7 +109,7 @@ def race(first, second):
         a.start()
         assert at_commit.wait(20), "first never reached its commit: %r" % out
         b.start()
-        b.join(1.5)            # long enough to read stale data or to block on the row lock
+        b.join(3)              # long enough to read stale data or to block on the row lock
         go.set()
         a.join(20)
         b.join(20)

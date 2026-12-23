@@ -190,6 +190,38 @@ with app.app_context():
     svc.confirm_receiving(r, MGR)
     ck("another request still waits: the ticket waits with it", status(t) == "waiting_approval", status(t))
 
+    # ------------------------------------------------------------------
+    print("\n(MNT-02) a safety report is critical and rings as critical")
+    from app.maintenance import machine_screen as ms
+    code = x("INSERT INTO mnt_fault_codes (code,kind,grp,name_en,name_ar,name_tr,is_active) "
+             "VALUES ('LM_SAFE','symptom','safety','Guard missing','x','x',1)")
+
+    def seen(tid):
+        t_ = one("SELECT * FROM mnt_tickets WHERE id=?", (tid,))
+        hours = (svc._parse_dt(t_["resolution_due"]) - svc._parse_dt(t_["created_at"])).total_seconds() / 3600
+        inbox = one("SELECT severity FROM mnt_notifications WHERE entity_type='ticket' AND entity_id=? "
+                    "AND target_role='maintenance_manager'", (tid,))["severity"]
+        bell = one("SELECT severity, title FROM notifications WHERE target_user='lm_mgr' AND link=?",
+                   ("/maintenance/tickets/%d" % tid,))
+        return t_["priority"], t_["severity"], t_["safety_impact"], round(hours), inbox, tuple(bell)
+
+    urgent = ("critical", "critical", 1, 6, "critical", ("critical", "Safety fault - act now"))
+    tid, err = ms.report_fault(machine("LM-2A"), code, False, "", [], REQ)
+    ck("machine screen / sticker, machine still running", seen(tid) == urgent, (err, seen(tid)))
+    cr = client(REQ)
+    M2 = machine("LM-2B")
+    r = cr.post("/maintenance/tickets/new", data={
+        "machine_id": M2, "issue_category": "safety", "priority": "medium", "severity": "moderate",
+        "description": "[Easy] Safety", "source": "easy", "_csrf": cr.tok})
+    row = one("SELECT id FROM mnt_tickets WHERE machine_id=?", (M2,))
+    ck("Easy Report's Safety tile", row and seen(row["id"]) == urgent, (r.status_code, row and seen(row["id"])))
+    calm = ("medium", "moderate", 0, 24, "warning", ("warning", "New maintenance ticket"))
+    tid = ticket(machine("LM-2C"), issue_category="mechanical")
+    ck("a mechanical report stays medium", seen(tid) == calm, seen(tid))
+    tid = ticket(machine("LM-2D"), issue_category="mechanical", safety_impact=True, priority="low")
+    ck("a ticked safety box keeps the chosen priority but rings as critical",
+       seen(tid)[0] == "low" and seen(tid)[4:] == urgent[4:], seen(tid))
+
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
 if FAIL:
     print("FAILED:", *FAIL, sep="\n  ")

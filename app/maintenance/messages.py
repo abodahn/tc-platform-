@@ -28,6 +28,7 @@ wrong, which is the worst moment to make somebody parse a formal sentence.
 
 # English source (a TEMPLATE where the message carries data) -> {"ar", "tr"}
 MESSAGES = {
+    "Safety fault - act now": {"ar": "عطل خطر على السلامة - اتحرك دلوقتي", "tr": "Güvenlik arızası - hemen harekete geçin"},
     "Repair test failed": {"ar": "فشل اختبار الإصلاح", "tr": "Onarım testi başarısız"},
     "%s failed its test: %s": {"ar": "فشل اختبار %s: %s", "tr": "%s testte başarısız oldu: %s"},
     "Reported again from QR": {"ar": "بلاغ تاني من كود المكنة", "tr": "QR'dan tekrar bildirildi"},
