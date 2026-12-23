@@ -1036,7 +1036,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible,
 /* QR print card */
 .qr-card { text-align: center; }
 .qr-card img { width: 150px; height: 150px; border: 1px solid var(--line); border-radius: 10px; padding: 6px; background: #fff; }
-@media print { .sidebar, .topbar, .page-head .btn { display: none !important; } }
+@media print { .sidebar, .topbar, .page-head .btn, #maintBar { display: none !important; } }
 
 /* ============================================================
    Responsive shell: one layer for every page.

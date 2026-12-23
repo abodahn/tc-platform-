@@ -254,6 +254,13 @@
     </header>
 
     <main class="content {% block content_class %}{% endblock %}">
+      {% if cu and cu.role == 'super_admin' and maint_state() %}{% set mm = maint_state() %}
+      <form class="panel flex wrap" method="post" action="{{ url_for('admin.maintenance_mode') }}" role="status" id="maintBar"
+            style="align-items:center;gap:10px 16px;padding:12px 18px;margin-bottom:16px;border-color:var(--warn);background:var(--warn-bg)">
+        <span style="flex:1 1 260px;min-width:0;overflow-wrap:anywhere"><b data-i18n="maint.bar">Maintenance mode is on: only super admins can use the system.</b>
+          <span class="muted" style="font-size:13px">{{ mm.by }} · {{ mm.at|lt(16) }}{% if mm.note %} · <bdi>{{ mm.note }}</bdi>{% endif %}</span></span>
+        <button class="btn btn-primary" type="submit" data-i18n="maint.turn_off">Open the system</button>
+      </form>{% endif %}
       {% set hd = hr_desk(active) if active and hr_desk is defined else None %}{% if hd %}{% include "hrm/_desk.html" %}{% endif %}
       {% block content %}{% endblock %}
     </main>

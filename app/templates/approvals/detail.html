@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block content_class %}proc{% endblock %}
 {% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/procurement.css') }}?v={{ static_v('css/procurement.css') }}">
+{% if sb_hist %}<link rel="stylesheet" href="{{ url_for('static', filename='css/proc-sendback.css') }}?v={{ static_v('css/proc-sendback.css') }}">{% endif %}
 {% if ps_queries is not none %}<link rel="stylesheet" href="{{ url_for('static', filename='css/price-search.css') }}?v={{ static_v('css/price-search.css') }}">{% endif %}{% endblock %}
 {% block title %}{{ pr.pr_no }}{% endblock %}
 {% block content %}
@@ -486,6 +487,8 @@
   <div class="panel-head"><h3 data-i18n="proc.ladder">Approval ladder</h3>
     <span class="muted">{{ steps|selectattr('status','equalto','approved')|list|length }}/{{ steps|length }} <span data-i18n="proc.approved_l">approved</span></span></div>
   <div class="panel-pad">
+    {#- .sbk: every send-back drawn as an arc over the ladder (sendback.js) -#}
+    {% if sb_hist %}<div class="sbk" data-sbk><div class="sbk-in" style="--n:{{ steps|length + 1 }}">{% endif %}
     <div class="stepper">
       <div class="step done">
         <div class="dot"><svg class="ico"><use href="#i-check"></use></svg></div>
@@ -523,6 +526,7 @@
         </div>
       {% endfor %}
     </div>
+    {% if sb_hist %}</div></div>{% include "approvals/_sendbacks.html" %}{% endif %}
     {#- DOAM Table 4 L2: which director owns this request, and therefore which of
         the two is NOT on the ladder. Shown on the request, not only in the log —
         an approver who expected a co-signer is owed the reason there isn't one. -#}
@@ -714,10 +718,10 @@
         back. Ticking lines sends it back for those lines only (the rest lock).
         Offered only when there IS a rung behind: on the first rung there is
         nowhere to send it. -#}
-    {% if back_rungs %}
-    <details class="mt-3">
-      <summary style="cursor:pointer;color:var(--warn);font-weight:600"
-               data-i18n="proc.back_q">Send back to an earlier step</summary>
+    {% if back_rungs or back_req %}
+    <details class="mt-3" id="prSendBack">
+      <summary class="btn btn-ghost" style="border-color:var(--warn);color:var(--warn)"><span aria-hidden="true">↩</span>
+        <span data-i18n="proc.back_q">Send back to an earlier step</span></summary>
       <form method="post" action="{{ url_for('approvals.send_back', pr_id=pr.id) }}" class="mt-2">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <div class="flex gap wrap" style="gap:12px;align-items:flex-end">
@@ -727,6 +731,8 @@
               {% for r in back_rungs|reverse %}
               <option value="{{ r.seq }}">{{ r.seq }} · {{ r.label }}{% if r.signed_by %} — {{ r.signed_by }}{% endif %}</option>
               {% endfor %}
+              {#- Procurement may also return it to whoever raised it (owner, 2026-12-23) -#}
+              {% if back_req %}<option value="0">{{ stage_label('requester') }} — {{ pr.requester_name or pr.requester }}</option>{% endif %}
             </select>
           </div>
           <div class="field" style="flex:1 1 280px;margin-bottom:0">
@@ -752,9 +758,21 @@
         {% endif %}
         <button class="btn btn-ghost mt-2" type="submit"
                 style="border-color:var(--warn);color:var(--warn)"
-                data-i18n="proc.back">↩ Send back</button>
-        <span class="muted" style="font-size:12px;margin-inline-start:8px"
+                data-i18n="proc.back_send">↩ Send back</button>
+        <span class="muted" style="font-size:12px;margin-inline-start:8px" data-back-hint="rung"
               data-i18n="proc.back_hint">Only that step and yours are reopened. The signatures in between stay, and once that step signs it comes straight back to you.</span>
+        {% if back_req %}<span style="font-size:12px;margin-inline-start:8px;color:var(--warn)" data-back-hint="req" hidden
+              data-i18n="proc.back_hint_req">The requester edits the request and submits it again. The approvals then start from the first step, and if they edit it the prices and suppliers of all lines are entered again. Ticked lines are only named in the reason.</span>
+        <script>
+        (function () {
+          var f = document.querySelector('#prSendBack form'), s = f.elements.to_seq;
+          function show() {
+            f.querySelector('[data-back-hint="req"]').hidden = s.value !== '0';
+            f.querySelector('[data-back-hint="rung"]').hidden = s.value === '0';
+          }
+          s.addEventListener('change', show); show();
+        })();
+        </script>{% endif %}
       </form>
     </details>
     {% endif %}

@@ -466,6 +466,43 @@ def run():
         ok("...and the flash says only the sent-back lines were applied", PART in fl, fl)
         ok("...in Arabic and Turkish too", all(translate(PART, l) != PART for l in ("ar", "tr")))
 
+        print("\n--- (m2) home again: the sender's own boxes are open -------------")
+        # Owner, 2026-12-23: Procurement sent line B to the store; back from the
+        # store, line A had never been priced and its boxes were still shut.
+        pm, (am, bm) = new_pr()
+        while stage_at(pm) != C.PRICING_GATE_STAGE:
+            sign(pm)
+        good, msg = svc.send_back(pm, 1, "check B", buyer, lines=[str(bm)])
+        assert good, msg
+        good, msg = svc.price_pr(pm, {am: 100}, {"tax_rate": "0"}, buyer)
+        ok("while the store has it, line A is still locked", (good, msg) == (False, "line_locked"), msg)
+        good, msg = svc.warehouse_revise(pm, {am: 9}, {}, signer["warehouse"])
+        ok("...for the store too", (good, msg) == (False, "line_locked"), msg)
+        good, msg = svc.warehouse_revise(pm, {bm: 7}, {}, signer["warehouse"])
+        assert good, msg
+        sign(pm)
+        ok("the store signs -> straight back to Purchasing", stage_at(pm) == C.PRICING_GATE_STAGE)
+        pagem = "/procurement/pr/%d" % pm
+        body = client(buyer["username"]).get(pagem).get_data(as_text=True)
+        ok("nothing on the pricing form is locked", 'name="price_%d"' % am in body
+           and "data-sb-locked>" not in body and '<select name="currency" disabled>' not in body)
+        ok("...and line B is still marked as the one that changed", 'class="sb-line"' in body)
+        client(buyer["username"]).post(pagem + "/price", data={
+            "_csrf": "tok", "tax_rate": "0", "price_%d" % am: "100", "price_%d" % bm: "50",
+            "last_order_price_%d" % am: "95", "lead_time_days_%d" % am: "12"})
+        got = q("SELECT unit_price, last_order_price, lead_time_days FROM pr_items WHERE id=?", (am,))[0]
+        ok("line A takes its price, last order price and lead days",
+           got == {"unit_price": 100, "last_order_price": 95, "lead_time_days": 12}, got)
+        while stage_at(pm) != "cfo":
+            sign(pm)
+        good, msg = svc.send_back(pm, rung(pm, C.PRICING_GATE_STAGE)["seq"], "fix A",
+                                  signer["cfo"], lines=[str(am)])
+        assert good, msg
+        sign(pm)
+        good, msg = svc.price_pr(pm, {bm: 60}, {"tax_rate": "0"}, buyer)
+        ok("home at the CFO, who only signs: line B stays locked for the buyer",
+           stage_at(pm) == "cfo" and (good, msg) == (False, "line_locked"), msg)
+
         print("\n--- (n) budget control: the sender's Table 4 rung survives -------")
         real_bc = C.BUDGET_CONTROL
         try:

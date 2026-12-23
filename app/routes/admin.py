@@ -678,6 +678,18 @@ def _super_admin_only():
         abort(404)      # tracebacks carry request data: the super admin's alone
 
 
+@bp.route("/maintenance-mode", methods=["POST"])
+@permission_required("access_admin")
+def maintenance_mode():
+    """Shut the system to everybody but super admins, or open it again."""
+    _super_admin_only()
+    from app import maint_mode
+    on = request.form.get("on") == "1"
+    maint_mode.switch(on, request.form.get("note"), current_user(), request.remote_addr or "")
+    flash("maint.on_done" if on else "maint.off_done", "success")
+    return redirect(url_for("admin.index"))
+
+
 @bp.route("/errors")
 @permission_required("access_admin")
 def errors():
