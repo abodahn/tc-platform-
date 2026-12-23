@@ -19,10 +19,11 @@
     });
   });
 
-  // Everything around an element, and the form a link names (#qtAdd, #qtEdit<id>).
+  // Everything around an element, and what it holds: the form a link names (#qtAdd,
+  // #qtEdit<id>), the fold right inside a section (#qtItems, #porev).
   function reveal(el) {
     if (!el) return false;
-    var was = false, d = el.matches('details') ? el : el.matches('tr') ? el.querySelector('details') || el : el;
+    var was = false, d = el.matches('details') ? el : el.querySelector(el.matches('tr') ? 'details' : ':scope > details.fold') || el;
     for (d = d.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) {
       if (!d.open) { d.open = true; was = true; }
     }

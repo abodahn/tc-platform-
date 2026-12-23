@@ -127,6 +127,16 @@ def run():
         html = {st: page(st, a) for st in ("purchasing", "sa", "req", "cfo")}
         f = folds(html["purchasing"])
         ok("Purchasing: pricing and quotes open, the repeated lines shut", f["pricing"] and f["quotes"] and not f["items"], f)
+        ok("and that line says why", "proc.fold.same_above" in html["purchasing"])
+        c = get_db()
+        c.execute("UPDATE pr_items SET photo_att_id=1 WHERE pr_id=? AND item='FOLD-A'", (a,))
+        c.commit()
+        f = page("purchasing", a)
+        ok("a photo is only in the lines: they stay open for Purchasing too",
+           folds(f)["items"] and "proc.fold.same_above" not in f)
+        c.execute("UPDATE pr_items SET photo_att_id=NULL WHERE pr_id=?", (a,))
+        c.commit()
+        c.close()
         f = folds(html["sa"])
         ok("super admin: the pricing form shut, the lines open", not f["pricing"] and f["items"], f)
         ok("signatures are one line for everyone", not any(folds(h)["sigs"] for h in html.values()))

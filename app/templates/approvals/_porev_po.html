@@ -111,7 +111,7 @@
   {% if hist %}
   <details class="fold fold-sub" data-fold="porevs">
   <summary><b data-i18n="proc.porev.history">Revision history</b>
-    <span class="fold-s">{{ hist|length }}</span>
+    <span class="fold-s">{{ hist|length }} · <span data-i18n="proc.porev.st_{{ hist[0].status }}">{{ hist[0].status|title }}</span></span>
     <svg class="ico fold-chev" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
   <div class="porev-hist">
     {% for rev in hist %}

@@ -2096,10 +2096,14 @@
 {% endif %}
 
   <!-- Items + details -->
-  {% set same_above = (needs_pricing or wh_review) and not looking %}
+  {#- "Same lines" only when it is true: photos, a cheaper store, old values and live
+      stock show nowhere else, so a request that has one keeps this open. -#}
+  {% set extra = (market and market.alerts) or qf_n or b['items']|selectattr('photo_att_id')|list
+                 or b['items']|selectattr('spare_id')|list or (sbv and sbv.lines.values()|selectattr('was')|list) %}
+  {% set same_above = (needs_pricing or wh_review) and not looking and not extra %}
   <details class="panel mt-4 fold" id="prItems" data-fold="items"{{ ' open' if not same_above }}>
     <summary class="panel-head"><h3 data-i18n="proc.items">Line items</h3>
-      <span class="fold-s fold-l">{{ n_items }}{% if pr.vendor %} · {{ pr.vendor }}{% endif %}{% if show_commercial and is_priced %} · <bdi>{{ '{:,.2f}'.format(amounts.grand) }} {{ pr.currency }}</bdi>{% endif %}
+      <span class="fold-s fold-l">{{ n_items }}{% if pr.vendor %} · <bdi>{{ pr.vendor }}</bdi>{% endif %}{% if show_commercial and is_priced %} · <bdi>{{ '{:,.2f}'.format(amounts.grand) }} {{ pr.currency }}</bdi>{% endif %}
         {% if same_above %} · <span data-i18n="proc.fold.same_above">same lines as the table above</span>{% endif %}</span>{{ chev() }}</summary>
     {% if ps_queries is not none and b['items'] %}
     <div class="fold-tools">
@@ -2526,10 +2530,14 @@
      supplier per line) and the checks (justifications), all on the page:
      the tabs were taken out 2026-12-07 (staff could not find them). -->
 {% set q_chosen = b.quotes|selectattr('is_chosen')|first %}
+{% set q_short = rfq_required and rfq_have < rfq_min %}
+{% set to_award = b['items']|rejectattr('quote_id')|list|length %}
 <details class="panel mt-4 qt-panel fold" id="prQuotes" data-fold="quotes"{{ ' open' if not past and (quote_wait or not looking and (can_purchasing or actionable)) }}>
   {% set can_add_q = can_purchasing and pr.status not in ('approved','po_issued','in_transit','partially_received','received','closed','cancelled') %}
   <summary class="panel-head qt-head"><h3 id="qtTitle" data-i18n="proc.quotes">Vendor quotes</h3>
-    <span class="fold-s fold-l">{{ b.quotes|length }}{% if b.quotes %} · {% if q_chosen %}<span data-i18n="proc.qx.chosen">Chosen supplier</span>: <bdi>{{ q_chosen.vendor }}</bdi>{% else %}<span data-i18n="proc.qx.none_chosen">None chosen yet</span>{% endif %}{% endif %}</span>
+    <span class="fold-s fold-l">{{ b.quotes|length }}{% if b.quotes %} · {% if q_chosen %}<span data-i18n="proc.qx.chosen">Chosen supplier</span>: <bdi>{{ q_chosen.vendor }}</bdi>{% elif not to_award and show_commercial %}<span data-i18n="proc.quote.line_chosen">Chosen</span>: <bdi>{{ b['items']|map(attribute='vendor')|select|unique|join(', ') }}</bdi>{% else %}<span data-i18n="proc.qx.none_chosen">None chosen yet</span>{% endif %}{% endif %}</span>
+    {% if not past and ((q_short and not pr.single_source_reason) or (deviation and deviation.memo and not pr.deviation_memo) or (business_case_required and not pr.business_case) or (ejr_required and not (ejr_row and ejr_row.status == 'approved'))) %}
+    <span class="badge b-warning">&#9888; <span data-i18n="proc.qx.tab_checks">Checks</span></span>{% endif %}
     {% if money and quote_cmp and quote_cmp.saving %}
     <span class="badge b-approved" data-i18n-title="proc.saving">▼ <bdi>{{ '{:,.0f}'.format(quote_cmp.saving) }} {{ quote_cmp.currency }}</bdi></span>
     {% endif %}
@@ -2537,7 +2545,6 @@
   {% if can_add_q %}<div class="fold-tools"><a class="btn btn-ghost btn-sm qt-add-btn" href="#qtAdd" data-i18n="proc.add_quote">+ Add quote</a></div>{% endif %}
   {#- The competitive-quote rule (rfq_have counts only different suppliers whose
       file is attached) and what the checks tab has to say. -#}
-  {% set q_short = rfq_required and rfq_have < rfq_min %}
   {% set rule_ok = not q_short or pr.single_source_reason %}
   {% set has_mx = show_commercial and quote_matrix %}
   {% set has_chk = deviation or business_case_required or ejr_required or pr.single_source_reason or q_short %}
@@ -2739,10 +2746,9 @@
     {% set mx_foreign = quote_matrix.quotes|rejectattr('currency', 'equalto', 'EGP')|list|length > 0 %}
     {#- Per-line award: Purchasing picks the supplier per line (one PO per supplier follows). -#}
     {% set mx_award = can_purchasing and not rfq_locked %}
-    <details class="fold fold-mx" data-fold="mx"{{ ' open' if mx_award and not q_chosen and b['items']|rejectattr('quote_id')|list }}>
+    <details class="fold fold-mx" data-fold="mx"{{ ' open' if not q_chosen or (mx_award and 0 < to_award < n_items) }}>
     <summary class="fold-line"><h4 class="qt-ph" data-i18n="proc.quote.matrix">Price per item</h4>
-      <span class="fold-s">{{ n_items }}</span>{{ chev() }}</summary>
-    {% if mx_award %}<p class="muted qt-mx-hint" data-i18n="proc.quote.mx_hint">Choose a supplier per line, or use Choose on a quotation to take all its lines.</p>{% endif %}
+      <span class="fold-s fold-l">{% if mx_award %}<span data-i18n="proc.quote.mx_hint">Choose a supplier per line, or use Choose on a quotation to take all its lines.</span>{% else %}{{ n_items }}{% endif %}</span>{{ chev() }}</summary>
     <div class="tbl-wrap" style="margin-bottom:12px">
     <table class="tbl qt-mx">
       <thead><tr>
