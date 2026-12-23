@@ -20,7 +20,7 @@
        style="{{ 'outline:2px solid #1d4ed8' if sel and v.id==sel.id }}">v{{ v.version }} · {{ v.status }}</a>
   {% endfor %}
   {% if can('wsh_manage') %}
-  <form method="post" action="{{ url_for('wash.version_new', recipe_id=recipe.id) }}" class="flex gap center">
+  <form method="post" action="{{ url_for('wash.version_new', recipe_id=recipe.id) }}" class="flex gap center" data-once>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="source_version_id" value="{{ sel.id if sel else '' }}">
     <button class="btn btn-ghost btn-sm" data-i18n="wsh.action.new_version">New version from this one</button>
@@ -54,7 +54,7 @@
         <tr><td class="muted" data-i18n="wsh.field.approved_by">Approved by</td><td>{{ sel.approved_by or '—' }} {{ sel.approved_at|lt(10) }}</td></tr>
       </table>
       {% if can('wsh_approve') %}
-      <form method="post" action="{{ url_for('wash.version_status', version_id=sel.id) }}" class="flex gap center mt-2">
+      <form method="post" action="{{ url_for('wash.version_status', version_id=sel.id) }}" class="flex gap center mt-2" data-once>
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         {# 'draft' is not offered once a version has left it: re-opening it would rewrite
            the recipe of record of every batch that already ran it. #}
@@ -121,7 +121,7 @@
     </table>
 
     {% if can('wsh_manage') and sel.status == 'draft' %}
-    <form method="post" action="{{ url_for('wash.step_add', version_id=sel.id) }}" class="mt-4">
+    <form method="post" action="{{ url_for('wash.step_add', version_id=sel.id) }}" class="mt-4" data-once>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <div class="grid cols-4">
         <div class="field"><label data-i18n="wsh.field.operation">Operation</label>
@@ -136,7 +136,7 @@
     </form>
 
     {% if steps %}
-    <form method="post" action="{{ url_for('wash.chemical_add') }}" class="mt-4">
+    <form method="post" action="{{ url_for('wash.chemical_add') }}" class="mt-4" data-once>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <div class="grid cols-4">
         <div class="field"><label data-i18n="wsh.field.step">Step</label>

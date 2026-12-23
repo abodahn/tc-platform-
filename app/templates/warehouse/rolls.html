@@ -57,19 +57,19 @@
         <td style="text-align:right">{{ '{:,.1f}'.format(r.remaining_m or 0) }}</td>
         <td style="text-align:right">{% if (r.reserved_m or 0) > 0 %}<span class="tag" style="background:#b4530918;color:#b45309">{{ '{:,.1f}'.format(r.free_m) }}</span>{% else %}{{ '{:,.1f}'.format(r.free_m) }}{% endif %}</td>
         <td>{{ rst(r.status) }}</td>
-        <td class="muted whc-wide">{% if can('wh_manage') %}<form method="post" action="{{ url_for('warehouse.bin_move') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="roll_id" value="{{ r.id }}"><input name="new_bin" maxlength="40" required data-i18n-ph="wh.field.bin" placeholder="Bin"><button class="btn btn-ghost btn-sm" data-i18n="wh.bin.move">Move bin</button></form>{% endif %}{{ r.bin or '—' }}</td>
+        <td class="muted whc-wide">{% if can('wh_manage') %}<form method="post" action="{{ url_for('warehouse.bin_move') }}" data-once><input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="roll_id" value="{{ r.id }}"><input name="new_bin" maxlength="40" required data-i18n-ph="wh.field.bin" placeholder="Bin"><button class="btn btn-ghost btn-sm" data-i18n="wh.bin.move">Move bin</button></form>{% endif %}{{ r.bin or '—' }}</td>
         <td class="muted">{{ (r.received_at or '')[:10] }}</td>
         {% if can('wh_manage') %}
         <td class="whc-act"><a class="btn btn-ghost btn-sm" href="{{ url_for('warehouse.issue', material_id=r.material_id, return_roll=r.id) }}#return" data-i18n="wh.action.return">Return</a></td>
         {# a fabric stock take is corrected on the ROLL — the material header follows it #}
-        <td class="whc-act whc-wide"><form method="post" action="{{ url_for('warehouse.adjust') }}" style="display:flex;gap:4px">
+        <td class="whc-act whc-wide"><form method="post" action="{{ url_for('warehouse.adjust') }}" style="display:flex;gap:4px" data-once>
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           <input type="hidden" name="roll_id" value="{{ r.id }}">
           <input type="number" step="any" name="delta" style="width:70px" data-i18n-ph="wh.field.delta" placeholder="+/-">
           <select name="reason" required>{% for reason in reasons %}<option value="{{ reason }}" data-i18n="wh.reason.{{ reason }}">{{ reason|replace('_',' ')|title }}</option>{% endfor %}</select>
           <input name="note" maxlength="200" data-i18n-ph="wh.field.notes" placeholder="Notes">
           <button class="btn btn-ghost btn-sm" data-i18n="wh.action.adjust">Adjust</button></form></td>
-        <td class="whc-act"><form method="post" action="{{ url_for('warehouse.roll_hold', roll_id=r.id) }}">
+        <td class="whc-act"><form method="post" action="{{ url_for('warehouse.roll_hold', roll_id=r.id) }}" data-once>
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           <input type="hidden" name="hold" value="{{ '0' if r.status=='quarantine' else '1' }}">
           <button class="btn btn-ghost btn-sm" data-i18n="{{ 'wh.action.release_hold' if r.status=='quarantine' else 'wh.action.hold' }}">{{ 'Release' if r.status=='quarantine' else 'Quarantine' }}</button>

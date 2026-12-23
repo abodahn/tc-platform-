@@ -69,7 +69,7 @@
     {# a quantity-tracked material has no rolls, so gate the form on what the plan can
        actually cover — not on the roll list, which is empty for every trim. #}
     {% if can('wh_manage') and plan.picked > 0 %}
-    <form method="post" action="{{ url_for('warehouse.issue_post') }}" class="mt-4">
+    <form method="post" action="{{ url_for('warehouse.issue_post') }}" class="mt-4" data-once>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="material_id" value="{{ f_material }}">
       <input type="hidden" name="required" value="{{ f_required }}">
@@ -107,7 +107,7 @@
     </form>
     <p class="muted"><span data-i18n="wh.issue.showing">Showing</span> {{ allocs|length }} <span data-i18n="wh.issue.of">of</span> {{ alloc_total }}</p>
     {% if res_order and can('wh_manage') %}
-    <form method="post" action="{{ url_for('warehouse.issue_all_reserved', order_id=res_order) }}">
+    <form method="post" action="{{ url_for('warehouse.issue_all_reserved', order_id=res_order) }}" data-once>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button class="btn btn-primary btn-sm" data-advance data-i18n="wh.issue.all_reserved">Issue all reserved for this order</button>
     </form>{% endif %}
@@ -123,11 +123,11 @@
           <td class="muted">{{ a.shade_lot or '—' }}</td>
           <td style="text-align:right">{{ '{:,.1f}'.format(a.qty or 0) }} {{ a.uom }}</td>
           {% if can('wh_manage') %}
-          <td class="whc-act whc-wide"><form method="post" action="{{ url_for('warehouse.allocation_issue', alloc_id=a.id) }}">
+          <td class="whc-act whc-wide"><form method="post" action="{{ url_for('warehouse.allocation_issue', alloc_id=a.id) }}" data-once>
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
             <input type="hidden" name="order_id" value="{{ a.order_id }}">
             <button class="btn btn-primary btn-sm" data-advance data-i18n="wh.action.issue">Issue now</button></form>
-          <form method="post" action="{{ url_for('warehouse.allocation_release', alloc_id=a.id) }}">
+          <form method="post" action="{{ url_for('warehouse.allocation_release', alloc_id=a.id) }}" data-once>
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
             <button class="btn btn-ghost btn-sm" data-i18n="wh.action.release">Release</button></form></td>
           {% endif %}
@@ -139,7 +139,7 @@
 </div>
 
 {% if can('wh_manage') %}
-<form id="return" class="panel mt-4" method="post" action="{{ url_for('warehouse.return_post') }}">
+<form id="return" class="panel mt-4" method="post" action="{{ url_for('warehouse.return_post') }}" data-once>
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <div class="panel-pad"><h3 data-i18n="wh.return.title">Return from production</h3><div class="grid cols-3">
 <div class="field"><label data-i18n="wh.field.material">Material</label>
@@ -157,7 +157,7 @@
     </div><button class="btn btn-primary btn-sm" data-i18n="wh.action.return">Return</button>
   </div>
 </form>
-<form id="internal" class="panel mt-4" method="post" action="{{ url_for('warehouse.issue_internal') }}">
+<form id="internal" class="panel mt-4" method="post" action="{{ url_for('warehouse.issue_internal') }}" data-once>
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <div class="panel-pad"><h3 data-i18n="wh.internal.title">Issue to department / maintenance / sample</h3><div class="grid cols-3">
 <div class="field"><label data-i18n="wh.field.material">Material</label>

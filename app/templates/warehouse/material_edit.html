@@ -4,7 +4,7 @@
 <div class="page-head"><div><h1 data-i18n="wh.action.edit_material">Edit material</h1><div class="sub">{{ material.code }}</div></div>
   <a class="btn btn-ghost btn-sm" href="{{ url_for('warehouse.materials') }}" data-i18n="wh.nav.materials">Material master</a>
 </div>
-<form class="panel" method="post" action="{{ url_for('warehouse.material_edit', mid=material.id) }}">
+<form class="panel" method="post" action="{{ url_for('warehouse.material_edit', mid=material.id) }}" data-once>
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <div class="panel-head"><h3 data-i18n="wh.action.edit_material">Edit material</h3></div>
   <div class="panel-pad"><div class="grid cols-2">
@@ -25,7 +25,7 @@
     <div class="field"><label data-i18n="wh.field.reorder">Reorder level</label><input type="number" min="0" step="any" name="reorder_level" value="{{ material.reorder_level or 0 }}"></div>
   </div><div class="sticky-actions mt-2"><button class="btn btn-primary btn-sm" data-i18n="wh.action.save">Save</button></div></div>
 </form>
-<form class="panel mt-4" method="post" action="{{ url_for('warehouse.material_active', mid=material.id) }}"><div class="panel-pad">
+<form class="panel mt-4" method="post" action="{{ url_for('warehouse.material_active', mid=material.id) }}" data-once><div class="panel-pad">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="active" value="{{ '0' if material.is_active else '1' }}">
   <button class="btn btn-ghost btn-sm" {% if material.is_active %}data-advance{% endif %} data-i18n="{{ 'wh.action.deactivate' if material.is_active else 'wh.action.reactivate' }}">{{ 'Deactivate' if material.is_active else 'Reactivate' }}</button>
 </div></form>

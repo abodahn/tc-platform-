@@ -23,7 +23,7 @@
 </div></form>
 
 {% if can('wsh_manage') %}
-<form class="panel" method="post" action="{{ url_for('wash.labdip_create') }}" style="margin-bottom:14px">
+<form class="panel" method="post" action="{{ url_for('wash.labdip_create') }}" style="margin-bottom:14px" data-once>
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <div class="panel-head"><h3 data-i18n="wsh.action.new_dip">Log a lab dip</h3></div>
   <div class="panel-pad">
@@ -59,7 +59,7 @@
         <td style="font-variant-numeric:tabular-nums">{{ r.verdict_date or '—' }}</td>
         <td class="muted">{{ (r.notes or '')[:60]|ut }}</td>
         {% if can('wsh_approve') %}
-        <td><form method="post" action="{{ url_for('wash.labdip_verdict', dip_id=r.id) }}" class="flex gap center">
+        <td><form method="post" action="{{ url_for('wash.labdip_verdict', dip_id=r.id) }}" class="flex gap center" data-once>
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           <select name="verdict">{% for v in verdicts %}<option value="{{ v }}" {{ 'selected' if r.verdict==v }}>{{ v }}</option>{% endfor %}</select>
           <button class="btn btn-ghost btn-sm" data-i18n="wsh.action.save_verdict">Save</button>

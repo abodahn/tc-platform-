@@ -10,7 +10,7 @@
   <a class="btn btn-ghost btn-sm" href="{{ url_for('shipping.shipments') }}" data-i18n="shp.action.back">Back</a>
 </div>
 
-<form class="panel" method="post" action="{{ url_for('shipping.shipment_create') }}">
+<form class="panel" method="post" action="{{ url_for('shipping.shipment_create') }}" data-once>
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <div class="panel-pad">
     <div class="grid cols-2">
