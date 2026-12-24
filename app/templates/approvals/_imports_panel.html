@@ -157,7 +157,7 @@
                         {% for cu in ix.currencies %}<option {{ 'selected' if cu == c.currency }}>{{ cu }}</option>{% endfor %}
                       </select></div>
                     <div class="field"><label for="cf-{{ c.id }}" data-i18n="proc.imports.rate">Rate to EGP</label>
-                      <input id="cf-{{ c.id }}" name="fx_rate" type="number" step="any" min="0" value="{{ '%g'|format(c.fx_rate or 1) }}"></div>
+                      <input id="cf-{{ c.id }}" name="fx_rate" type="number" step="any" min="0" value="{{ '%.15g'|format(c.fx_rate or 1) }}"></div>
                     <button class="btn btn-primary btn-sm" type="submit" data-i18n="proc.imports.save">Save</button>
                   </form>
                   <form method="post" action="{{ url_for('approvals.imp_charge_void', charge_id=c.id) }}" class="mt-2">

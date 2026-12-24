@@ -450,5 +450,54 @@ with app.app_context():
 check("seeding three more times duplicates nothing", n2, n1)
 check("the admin's edit survived re-seeding", edited, "ADMIN EDITED")
 
+# ==========================================================================
+section(7, "an approval is decided only by an explicit approve or reject")
+# ==========================================================================
+with app.app_context():
+    from app.db import get_db as _g
+    from app.smartfactory import approvals as appr
+
+    def approval(aid):
+        cx = _g()
+        a = dict(cx.execute("SELECT * FROM sf_approvals WHERE id=?", (aid,)).fetchone())
+        a["steps"] = [dict(r) for r in cx.execute(
+            "SELECT * FROM sf_approval_steps WHERE approval_id=? ORDER BY level", (aid,)).fetchall()]
+        cx.close()
+        return a
+
+    def raise_one():
+        ref, _ = appr.submit("rework", "Decision test", "", 900, requested_by="sf_test")
+        cx = _g()
+        aid = cx.execute("SELECT id FROM sf_approvals WHERE ref_no=?", (ref,)).fetchone()["id"]
+        cx.close()
+        return aid
+
+    A, B = raise_one(), raise_one()
+    fresh = approval(A)
+    check("the test request is waiting", fresh["status"], "pending")
+    for bad in ("", None, "aprove", "Reject", "approve "):
+        check("decide(%r) is refused" % (bad,), appr.decide(A, bad, "sf_test"), False)
+    with app.test_client() as c:
+        with c.session_transaction() as s:
+            s["uid"], s["ep"], s["_csrf_token"] = 1, 0, "tok"
+
+        def decide(aid, **data):
+            c.post("/factory/approvals/%d/decide" % aid, data=dict(data, _csrf="tok"))
+            with c.session_transaction() as s:
+                return s.pop("_flashes", [])
+
+        ask = [("error", "sf.choose_decision")]
+        check("no decision posted: the user is asked to choose", decide(A, comment="x"), ask)
+        check("unknown decision posted: the same", decide(A, decision="maybe"), ask)
+        check("...and the request and its steps are untouched", approval(A), fresh)
+        decide(A, decision="approve")
+        decide(B, decision="reject", comment="no")
+    check("approve still approves", approval(A)["status"], "approved")
+    check("reject still rejects", (approval(B)["status"], approval(B)["decision_reason"]),
+          ("rejected", "no"))
+for lang in ("en", "ar", "tr"):
+    yes("%s: sf.choose_decision is translated" % lang, "sf.choose_decision" in json.loads(
+        (i18n_dir / ("%s.json" % lang)).read_text(encoding="utf-8")))
+
 print("\n" + ("ALL GREEN" if not FAILED else "FAILED: %s" % FAILED))
 sys.exit(1 if FAILED else 0)

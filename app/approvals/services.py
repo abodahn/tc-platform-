@@ -2489,17 +2489,20 @@ def update_pr(pr_id, header, items, user, ip=None, can_price=True):
                   "expenditure_kind_changed",
                   f"Expenditure type changed from {_was.upper()} to {kind.upper()} — "
                   f"this changes which DOAM ladder the request routes on.", ip)
+        # fx_rate: a rate belongs to one currency, so a new currency drops it (1 =
+        # not set) and the pricing gate asks for the new one.
         conn.execute(
             """UPDATE pr_requests SET title=?, request_for=?, request_for_kind=?,
-               department=?, currency=?,
-               vendor=?, payment_condition=?, delivery_condition=?, req_del_date=?,
+               department=?,
+               fx_rate=CASE WHEN COALESCE(currency,'EGP')=? THEN fx_rate ELSE 1 END,
+               currency=?, vendor=?, payment_condition=?, delivery_condition=?, req_del_date=?,
                asset_code=?, notes=?, tax_rate=?, expenditure_kind=?, so_no=?,
                cost_center=?, forecast_ref=?, total=?, priority=?,
                order_type=? WHERE id=?""",
             (header.get("title"), header.get("request_for"),
              header.get("request_for_kind"), header.get("department"),
-             header.get("currency") or "EGP", header.get("vendor"),
-             pay_cond, header.get("delivery_condition"),
+             header.get("currency") or "EGP", header.get("currency") or "EGP",
+             header.get("vendor"), pay_cond, header.get("delivery_condition"),
              header.get("req_del_date"), header.get("asset_code"), header.get("notes"),
              tax_rate, kind, header.get("so_no") or None,
              header.get("cost_center") or None,

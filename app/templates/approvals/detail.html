@@ -1317,7 +1317,7 @@
         <div class="field pf-fx" id="pfFxRow"><label><span data-i18n="proc.fx.rate_input">FX rate to EGP</span>
           (1 <span id="pfCur">{{ pr.currency }}</span> = ? EGP)</label>
           <input type="number" name="fx_rate" id="pfFx" min="0" step="any" inputmode="decimal"
-                 value="{{ '%g'|format(pr.fx_rate) if pr.fx_rate and pr.fx_rate != 1 else '' }}"></div>
+                 value="{{ '%.15g'|format(pr.fx_rate) if pr.fx_rate and pr.fx_rate != 1 else '' }}"></div>
       </div>
       <dl class="pf-sum" id="pfTotals" aria-live="polite">
         <div><dt data-i18n="proc.disc.gross">Gross</dt><dd id="pfGross">0</dd></div>
@@ -1489,7 +1489,7 @@
       <div class="field" style="margin:0">
         <label><span data-i18n="proc.fx.rate_input">FX rate to EGP</span> (1 {{ pr.currency }} = ? EGP)</label>
         <input type="number" name="fx_rate" min="0" step="any" required
-               value="{{ '%g'|format(fxr) }}" style="max-width:160px">
+               value="{{ '%.15g'|format(fxr) }}" style="max-width:160px">
       </div>
       <button class="btn btn-ghost btn-sm" type="submit" data-i18n="proc.fx.save">Save FX rate</button>
     </form>
@@ -3283,5 +3283,23 @@ document.querySelectorAll('tr[data-sb-locked] input, tr[data-sb-locked] select, 
   .forEach(function (el) { el.disabled = true; });
 </script>
 {% endif %}
+<script>
+/* Every form here that asks for a currency AND its rate to EGP (pricing, quotes,
+   landed charges): a rate belongs to one currency. Another currency empties the
+   box, the one on file brings its stored rate back. Capture phase, so the forms'
+   own previews are worked out after it. */
+document.addEventListener("input", function (e) {
+  var fx = e.target, c = fx.name === "fx_rate" && fx.form && fx.form.elements.currency;
+  if (c) fx.dataset.typedFor = c.value;
+}, true);
+document.addEventListener("change", function (e) {
+  var c = e.target, fx = c.name === "currency" && c.form && c.form.elements.fx_rate;
+  if (!fx || fx.dataset.typedFor === c.value) return;   // same currency picked again: keep the typed rate
+  delete fx.dataset.typedFor;
+  var own = c.querySelector("option[selected]");
+  fx.value = own && own.value === c.value ? fx.defaultValue : "";
+  fx.required = c.value !== "EGP";
+}, true);
+</script>
 
 {% endblock %}

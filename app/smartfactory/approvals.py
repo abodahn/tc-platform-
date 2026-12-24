@@ -98,6 +98,8 @@ def submit(kind, title, description, cost, order_id=None, line_id=None, qty=0, r
 
 
 def decide(approval_id, decision, approver, comment=""):
+    if decision not in ("approve", "reject"):
+        return False
     conn = get_db()
     try:
         a = conn.execute("SELECT * FROM sf_approvals WHERE id=?", (approval_id,)).fetchone()

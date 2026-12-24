@@ -221,7 +221,10 @@ def approvals_submit():
 @permission_required("manage_production")
 def approvals_decide(aid):
     f = request.form
-    ok = appr.decide(aid, f.get("decision", "approve"), _u(), f.get("comment", ""))
+    if f.get("decision") not in ("approve", "reject"):
+        flash("sf.choose_decision", "error")
+        return redirect(url_for("smartfactory.approvals"))
+    ok = appr.decide(aid, f["decision"], _u(), f.get("comment", ""))
     flash("Decision recorded." if ok else "Already decided or not found.", "success" if ok else "error")
     return redirect(url_for("smartfactory.approvals"))
 

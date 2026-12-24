@@ -153,6 +153,24 @@ def run():
         ok, msg = svc.price_pr(pid, {li: 24}, {"currency": "EUR", "fx_rate": "60"}, buyer)
         assert ok and state(pid)[0]["fx_rate"] == 60, (msg, state(pid))
 
+        # ---- editing the request to another currency drops the old rate -------
+        conn = get_db()
+        conn.execute("UPDATE pr_requests SET status='rejected' WHERE id=?", (pid,))
+        conn.commit(); conn.close()
+
+        def edit(cur):
+            ok, msg = svc.update_pr(
+                pid, {"title": "Servo drive", "department": "General Maintenance", "currency": cur},
+                [{"line_id": li, "item": "Servo drive", "qty": 1, "item_id": iid}],
+                {"username": "tech", "id": 9}, can_price=False)
+            assert ok, msg
+
+        edit("EUR")
+        assert state(pid)[0]["fx_rate"] == 60, "same currency: the rate stays"
+        edit("USD")
+        assert state(pid)[0]["fx_rate"] == 1, "a EUR rate was kept as the USD rate"
+        assert svc.price_pr(pid, {li: 24}, {"fx_rate": ""}, buyer) == (False, "fx_required")
+
         print("EGP 1,200 ->", egp_line["grade"], egp_rungs)
         print("USD    24 ->", usd_line["grade"], usd_rungs, "(same money, same outcome)")
         print("PASS: grading and match tolerance are currency-correct")
