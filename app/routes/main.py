@@ -1462,9 +1462,9 @@ def search():
         # --- records from the newer modules -------------------------------
         # Each block is guarded: a deployment whose migrations have not created a
         # module's tables yet must never break the platform search box.
-        def _scan(sql, hay, make):
+        def _scan(sql, hay, make, args=()):
             try:
-                rows = conn.execute(sql).fetchall()
+                rows = conn.execute(sql, args).fetchall()
             except Exception:
                 return
             for r in rows:
@@ -1505,12 +1505,14 @@ def search():
                 conn.rollback()
         # --- lane B: time & leave requests and shifts ---
         if user_has_permission(user, "hrm_time_view"):
+            from app.hrm.core.services import dept_scope_sql
+            scope, scope_args = dept_scope_sql(user)
             _scan("SELECT r.id, r.ref, r.kind, r.status, e.employee_code, e.employee_name FROM hrm_time_requests r "
-                  "JOIN prob_employees e ON e.id = r.employee_id ORDER BY r.id DESC LIMIT 300",
+                  f"JOIN prob_employees e ON e.id = r.employee_id WHERE {scope} ORDER BY r.id DESC LIMIT 300",
                   lambda r: f"{r['ref']} {r['employee_code'] or ''} {r['employee_name'] or ''}",
                   lambda r: {"type": "time request", "name": f"{r['ref']} · {r['employee_name'] or ''}",
                              "sub": f"{r['kind']} · {r['status']}",
-                             "url": url_for("hrm_time.request_detail", rid=r["id"])})
+                             "url": url_for("hrm_time.request_detail", rid=r["id"])}, scope_args)
             _scan("SELECT id, code, name_en, start_time, end_time FROM hrm_shifts ORDER BY code LIMIT 100",
                   lambda r: f"{r['code']} {r['name_en']}",
                   lambda r: {"type": "shift", "name": f"{r['code']} · {r['name_en']}",

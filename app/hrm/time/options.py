@@ -8,6 +8,8 @@ number we chose: the leave values are typed by HR from the law / HR policy.
   time.opt.early_ot                 'yes' = minutes clocked before the shift start count as OT
   time.opt.undertime_minutes        a day worked this many minutes (or more) short of the shift
                                     is an 'undertime' exception (when no late / early covers it)
+  time.opt.early_as_late            'yes' = unjustified early-leave minutes are added to the late
+                                    minutes the month hands to payroll, so they are deducted too
   time.opt.ot_weekly_cap_minutes    weekly overtime ceiling (Saturday..Friday) shown with the others
   time.opt.web_punch                'yes' = a web punch button on /hr/me/attendance ...
   time.opt.web_punch_roles          ... for these roles only (comma list; empty = nobody)
@@ -27,6 +29,7 @@ from app.hrm import contracts as k
 OPTIONS = {
     "time.opt.early_ot": "",
     "time.opt.undertime_minutes": "",
+    "time.opt.early_as_late": "",
     "time.opt.ot_weekly_cap_minutes": "",
     "time.opt.web_punch": "",
     "time.opt.web_punch_roles": "",
@@ -39,7 +42,7 @@ OPTIONS = {
     "time.opt_status": "blocked",
 }
 OPT_KEYS = tuple(k_ for k_ in OPTIONS if k_ != "time.opt_status")
-YES_NO = ("time.opt.early_ot", "time.opt.web_punch", "time.opt.leave_prorate", "time.opt.casual_from_annual")
+YES_NO = ("time.opt.early_ot", "time.opt.early_as_late", "time.opt.web_punch", "time.opt.leave_prorate", "time.opt.casual_from_annual")
 INTS = {"time.opt.undertime_minutes": (1, 600), "time.opt.ot_weekly_cap_minutes": (0, 10080),
         "time.opt.leave_first_year_months": (0, 24)}
 DAYS = ("time.opt.leave_first_year_days", "time.opt.leave_age50_days")

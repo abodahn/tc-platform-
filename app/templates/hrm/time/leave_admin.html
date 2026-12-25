@@ -53,6 +53,24 @@
       </form>
     </details>
     {% endfor %}
+    {% if can_manage %}
+    <details class="more"><summary data-i18n="hrm.leave.adm.new_type">Add a leave type</summary>
+      <form method="post" action="{{ url_for('hrm_time.leave_type_save') }}" style="padding-bottom:14px">{{ csrf() }}
+        <div class="forms">
+          <div class="field"><label for="nt-e" data-i18n="hrm.time.ros.name_en">Name (English)</label><input id="nt-e" name="name_en" maxlength="80" required></div>
+          <div class="field"><label for="nt-a" data-i18n="hrm.time.ros.name_ar">Name (Arabic)</label><input id="nt-a" name="name_ar" dir="rtl" maxlength="80"></div>
+          <div class="field"><label for="nt-t" data-i18n="hrm.time.ros.name_tr">Name (Turkish)</label><input id="nt-t" name="name_tr" maxlength="80"></div>
+          <div class="field"><label for="nt-b" data-i18n="hrm.leave.adm.basis">Counts</label><select id="nt-b" name="count_basis">
+            <option value="working" data-i18n="hrm.leave.adm.working">Working days</option><option value="calendar" data-i18n="hrm.leave.adm.calendar">Calendar days</option></select></div>
+          <div class="field"><label for="nt-m" data-i18n="hrm.leave.adm.max">Most days per request</label><input id="nt-m" name="max_days_per_request" inputmode="decimal" maxlength="10" data-i18n-ph="hrm.time.set.unset" placeholder="Not set"></div>
+          <div class="field"><label class="flex gap center"><input type="checkbox" name="is_paid" value="1"> <span data-i18n="hrm.leave.adm.paid">Paid</span></label>
+            <label class="flex gap center"><input type="checkbox" name="balance_tracked" value="1"> <span data-i18n="hrm.leave.adm.tracked">Uses a balance</span></label>
+            <label class="flex gap center"><input type="checkbox" name="requires_document" value="1"> <span data-i18n="hrm.leave.adm.document">Needs a document</span></label></div>
+        </div>
+        <div class="acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.leave.adm.new_type_btn">Add (needs HR manager confirmation)</button></div>
+        <p class="muted-s" data-i18n="hrm.leave.adm.max_note">With no limit a request may cover up to 365 days; a longer leave (childcare, military service) needs its limit typed here.</p>
+      </form></details>
+    {% endif %}
     <p class="muted-s" data-i18n="hrm.leave.adm.types_note">Saving a type puts it back to “needs confirmation”.</p>
   </div>
 </div>

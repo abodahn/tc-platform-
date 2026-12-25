@@ -101,7 +101,7 @@ def section(E, check):
     check("J5 other types keep their own balance", OPT.casual_source(c, "sick") == "sick")
     L.reserve(c, emp["TJ-2"], "annual", Decimal("1"), "2026-11-02", "treq:990001", "test")
     check("J5 revoke/shorten release the balance that was really held",
-          L.held_type(c, 990001, "casual") == "annual" and L.held_type(c, 990002, "casual") == "casual")
+          L.held(c, 990001) == {("annual", 2026): Decimal("1")} and L.held(c, 990002) == {})
     c.rollback()
     # the casual band stays the cap while casual is drawn from annual
     from app.hrm.time import requests as RQ

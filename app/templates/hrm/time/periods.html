@@ -10,7 +10,7 @@
   <div>
     <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
     <h1 data-i18n="hrm.time.nav.periods">Monthly close</h1>
-    <div class="sub" data-i18n="hrm.time.per.sub">Closing a month rebuilds it, freezes it and hands each employee's totals to payroll. A closed month cannot be reopened here.</div>
+    <div class="sub" data-i18n="hrm.time.per.sub">Closing a month rebuilds it, freezes it and hands each employee's totals to payroll. Until payroll locks the month, the HR manager can reopen it.</div>
   </div>
 </div>
 
@@ -20,6 +20,7 @@
       {% for p in plist %}<a class="{{ 'on' if p.period == sel }}" href="{{ url_for('hrm_time.periods', period=p.period) }}">{{ p.period }}{% if p.closed %} ✓{% endif %}</a>{% endfor %}
     </div>
     <h3 style="margin:0 0 6px">{{ sel }} · {{ tag('hrm.time.per', 'closed' if closed else 'open') }}</h3>
+    {% if row and row.reopened_at %}<p class="muted-s"><span data-i18n="hrm.time.per.reopened_by">Reopened by</span> {{ row.reopened_by or '—' }} · {{ row.reopened_at|lt }}{% if row.reopen_reason %} · {{ row.reopen_reason|ut }}{% endif %}</p>{% endif %}
     {% if closed and row %}<p class="muted-s"><span data-i18n="hrm.time.per.closed_by">Closed by</span> {{ row.closed_by or '—' }} · {{ row.closed_at|lt }}</p>{% endif %}
     {% if not closed %}
       {% if blockers.not_ended or blockers.pending_requests or blockers.pending_ot or blockers.young_exceptions or blockers.no_shift or blockers.settings_blocked %}
@@ -35,7 +36,7 @@
           {% if blockers.settings_blocked %}<li><span data-i18n="hrm.time.err.settings_blocked">The grace and overtime rules need HR manager confirmation first.</span>
             <a href="{{ url_for('hrm_time.overtime', period=sel) }}" data-i18n="hrm.time.ot.settings">Rules and rates</a></li>{% endif %}
         </ul></div>
-      {% elif can_manage %}
+      {% elif can_manage and not scoped %}
       <form method="post" action="{{ url_for('hrm_time.period_close') }}" class="acts">{{ csrf() }}<input type="hidden" name="period" value="{{ sel }}">
         <button class="btn btn-primary" data-i18n="hrm.time.per.close">Close and hand to payroll</button></form>
       {% endif %}
@@ -44,8 +45,30 @@
       <div class="acts"><a class="btn btn-ghost btn-sm" data-file-download href="{{ url_for('hrm_time.period_csv', period=sel) }}" data-i18n="hrm.time.con.export">Export CSV</a>
         <a class="btn btn-ghost btn-sm" data-file-download href="{{ url_for('hrm_time.period_payroll_inputs', period=sel) }}" data-i18n="hrm.time.opt.att_reference">Attendance reference file (USoft)</a></div>
     {% endif %}
+    {% if closed and pay_locked %}<p class="muted-s" data-i18n="hrm.time.err.payroll_locked">Payroll for this month is locked or paid, so the month cannot be reopened.</p>
+    {% elif closed and can_approve and not scoped %}
+    <details class="more"><summary data-i18n="hrm.time.per.reopen">Reopen this month</summary>
+      <form method="post" action="{{ url_for('hrm_time.period_reopen') }}">{{ csrf() }}<input type="hidden" name="period" value="{{ sel }}">
+        <div class="field"><label for="ro-r" data-i18n="hrm.time.new.reason">Reason</label><input id="ro-r" name="reason" maxlength="500" required></div>
+        <div class="acts"><button class="btn btn-ghost" data-i18n="hrm.time.per.reopen_btn">Reopen the month</button></div>
+        <p class="muted-s" data-i18n="hrm.time.per.reopen_note">The totals are withdrawn from payroll. Close the month again when it is right; a payroll run already prepared must be calculated again.</p>
+      </form></details>
+    {% endif %}
   </div>
 </div>
+
+{% if gaps %}
+<div class="panel mt-4" id="no-shift">
+  <div class="panel-head"><h3 data-i18n="hrm.time.per.gaps">Working days with no shift</h3><span class="badge-count">{{ gaps_n }}</span></div>
+  <div class="panel-pad">
+    <p class="muted-s" data-i18n="hrm.time.per.gaps_note">No roster entry and no default shift, so an absence on these days cannot be seen. Give each person a roster or a default shift.</p>
+    <ul class="tl">{% for g in gaps %}<li><b>{{ g.e.employee_code }} · {{ g.e.employee_name }}</b>
+      <span class="muted-s"><b>{{ g.days|length }}</b> <span data-i18n="hrm.time.col.days">Days</span>: <bdi dir="ltr">{% for d in g.days %}{{ d.strftime('%d/%m') }}{{ ', ' if not loop.last }}{% endfor %}</bdi></span></li>{% endfor %}</ul>
+    {% if gaps_n > gaps|length %}<p class="muted-s"><span data-i18n="hrm.time.per.gaps_more">Showing the first people only:</span> {{ gaps|length }} / {{ gaps_n }}</p>{% endif %}
+    <div class="acts"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_time.roster') }}#default-shift" data-i18n="hrm.time.ros.default">Default shift</a></div>
+  </div>
+</div>
+{% endif %}
 
 <div class="panel mt-4">
   <div class="panel-head"><h3 data-i18n="hrm.time.per.totals">Totals per employee</h3><span class="badge-count">{{ rows|length }}</span></div>

@@ -28,6 +28,7 @@
   .hrt .tl { list-style: none; margin: 0; padding: 0; }
   .hrt .tl li { padding: 10px 0; border-bottom: 1px solid var(--line-2); display: grid; gap: 2px; }
   .hrt .tl li:last-child { border-bottom: 0; }
+  .hrt .tl li::before, .hrt .tl li::after { display: none; }   /* app.css draws timeline dots on .tl */
   .hrt .muted-s { color: var(--muted); font-size: 13px; }
   @media (max-width: 767.98px) {
     .hrt .acts .btn { flex: 1 1 140px; }

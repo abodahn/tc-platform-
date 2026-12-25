@@ -56,10 +56,11 @@
       <tbody>
       {% for t in today_rows %}
       <tr data-lv-board="{{ t.status }}|{{ t.status|capitalize }}|hrm.time.st.{{ t.status }}">
-        <td data-lv-primary>{{ t.e.employee_code }} · {{ t.e.employee_name }}</td>
+        <td data-lv-primary>{{ t.e.employee_code }} · {{ t.e.employee_name }}{% if t.e.enter %}
+          <div><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_time.request_new', employee_id=t.e.id) }}" data-i18n="hrm.time.team.enter">Request leave for them</a></div>{% endif %}</td>
         <td>{% if t.shift %}<bdi dir="ltr">{{ t.shift.start_time }}–{{ t.shift.end_time }}</bdi>{% else %}—{% endif %}</td>
         <td>{{ tag('hrm.time.st', t.status) }}</td>
-        <td><bdi dir="ltr">{{ t.ev.check_in.strftime('%H:%M') if t.ev.check_in else '—' }}</bdi></td>
+        <td><bdi dir="ltr">{{ t.ev.check_in or '—' }}</bdi></td>
         <td>{{ t.ev.late or 0 }}</td>
         <td>{% for d in days7 %}{% set s = week.get((t.e.id, d.isoformat())) %}<span class="tag t-{{ s or 'none' }}" title="{{ d.isoformat() }}" data-i18n-title="hrm.time.st.{{ s or 'none' }}">{{ (s or '·')[:1]|upper }}</span>{% endfor %}</td></tr>
       {% endfor %}

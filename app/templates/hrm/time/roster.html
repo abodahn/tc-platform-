@@ -1,11 +1,12 @@
 {% extends "base.html" %}
-{% from "hrm/time/_m.html" import css, tag, csrf with context %}
+{% from "hrm/time/_m.html" import css, tag, csrf, lname with context %}
 {% from "_views.html" import lv_head, lv_bar %}
 {% block title %}Shifts & roster{% endblock %}
 {% set back_parent = url_for('hrm.hub') %}
 {% block head %}{{ css() }}{{ lv_head('hrt-shifts') }}{% endblock %}
-{% macro cell(r) -%}
-{%- if not r -%}<span class="muted-s">·</span>
+{% macro cell(r, d) -%}
+{%- if d.isoformat() in hol and (not r or r.status == 'planned') -%}{{ tag('hrm.time.ros', 'holiday') }}{% if r and r.holiday_work %}{% set s = shift_map.get(r.shift_id) %} <b title="{{ s.name_en if s }}">{{ s.code if s else '?' }}</b>{% endif %}
+{%- elif not r -%}<span class="muted-s">·</span>
 {%- elif r.status == 'planned' -%}{% set s = shift_map.get(r.shift_id) %}<b title="{{ s.name_en if s }}">{{ s.code if s else '?' }}</b>
 {%- else -%}{{ tag('hrm.time.ros', r.status) }}{%- endif -%}
 {%- endmacro %}
@@ -42,7 +43,7 @@
         <tbody>
         {% for e in emps %}
         <tr><td>{{ e.employee_code }} · {{ e.employee_name }}</td>
-          {% for d in days %}<td>{{ cell(grid.get((e.id, d.isoformat()))) }}</td>{% endfor %}</tr>
+          {% for d in days %}<td>{{ cell(grid.get((e.id, d.isoformat())), d) }}</td>{% endfor %}</tr>
         {% endfor %}
         </tbody>
       </table>
@@ -50,7 +51,7 @@
     <div class="roster-cards">
       {% for e in emps %}
       <details class="more" style="border-bottom:1px solid var(--line-2)"><summary>{{ e.employee_code }} · {{ e.employee_name }}</summary>
-        <ul class="tl">{% for d in days %}<li><span class="muted-s"><span data-i18n="hrm.time.wd.{{ d.weekday() }}">{{ d.strftime('%a') }}</span> {{ d.strftime('%d/%m') }}</span>{{ cell(grid.get((e.id, d.isoformat()))) }}</li>{% endfor %}</ul>
+        <ul class="tl">{% for d in days %}<li><span class="muted-s"><span data-i18n="hrm.time.wd.{{ d.weekday() }}">{{ d.strftime('%a') }}</span> {{ d.strftime('%d/%m') }}</span>{{ cell(grid.get((e.id, d.isoformat())), d) }}</li>{% endfor %}</ul>
       </details>
       {% endfor %}
     </div>
@@ -81,13 +82,17 @@
         <select id="a-po" name="policy"><option value="skip" data-i18n="hrm.time.ros.skip">Keep them</option>
           <option value="overwrite" data-i18n="hrm.time.ros.overwrite">Replace them</option></select></div>
     </div>
+    <label class="flex gap center" style="min-height:40px"><input type="checkbox" name="include_rest" value="1">
+      <span data-i18n="hrm.time.ros.include_rest">They work on the weekly rest day too (otherwise it stays a day off)</span></label>
+    <label class="flex gap center" style="min-height:40px"><input type="checkbox" name="holiday_work" value="1">
+      <span data-i18n="hrm.time.ros.holiday_work">They work on the public holidays in these dates (counted as holiday overtime)</span></label>
     <details class="more"><summary data-i18n="hrm.time.ros.pick_people">Only some people…</summary>
       <select name="employee_id" multiple size="8" style="width:100%" aria-label="Employees">{% for e in emps %}<option value="{{ e.id }}">{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select>
     </details>
     <div class="acts mt-4"><button class="btn btn-primary" data-i18n="hrm.time.ros.assign_btn">Assign</button></div>
-    <p class="muted-s" data-i18n="hrm.time.ros.assign_note">Up to 92 days. Closed months are never changed.</p>
+    <p class="muted-s" data-i18n="hrm.time.ros.assign_note">Up to 92 days. Closed months are never changed. A confirmed public holiday stays a holiday unless the box above is ticked.</p>
   </form>
-  <form class="panel-pad" method="post" action="{{ url_for('hrm_time.roster_purge') }}" style="border-top:1px solid var(--line-2)">{{ csrf() }}
+  {% if not scoped %}<form class="panel-pad" method="post" action="{{ url_for('hrm_time.roster_purge') }}" style="border-top:1px solid var(--line-2)">{{ csrf() }}
     <h4 style="margin:0 0 8px" data-i18n="hrm.time.ros.purge">Remove roster days outside employment</h4>
     <div class="forms">
       <div class="field"><label for="pu-f" data-i18n="hrm.time.col.from">From</label><input id="pu-f" type="date" name="from_date" value="{{ days[0].isoformat() }}" required></div>
@@ -96,7 +101,63 @@
         <button class="btn btn-ghost" name="commit" value="1" data-i18n="hrm.leave.adm.remove">Remove</button></div>
     </div>
     {% if purge_n is not none %}<p><b>{{ purge_n }}</b> <span data-i18n="hrm.time.ros.purge_n">roster days before the hire date or after the exit</span></p>{% endif %}
-  </form>
+  </form>{% endif %}
+</div>
+{% endif %}
+
+<div class="panel mt-4" id="default-shift">
+  <div class="panel-head"><h3 data-i18n="hrm.time.ros.default">Default shift</h3></div>
+  <div class="panel-pad">
+    <p class="muted-s" data-i18n="hrm.time.ros.default_note">Used on every working day with no roster entry. A person's own default wins over the section's, and the section's over the department's.</p>
+    <ul class="tl">
+    {% for scope, label in [('department', 'Department'), ('section', 'Section')] %}{% for u in units[scope] if u.shift_id %}
+      <li><b>{{ lname(u) }}</b><span class="muted-s"><span data-i18n="hrm.time.ros.scope_{{ scope }}">{{ label }}</span> · {{ shift_map[u.shift_id].code if u.shift_id in shift_map else '?' }}</span></li>
+    {% endfor %}{% endfor %}
+    {% set own = everyone|selectattr('shift_id')|list %}
+    {% if own %}<li><details class="more"><summary><span data-i18n="hrm.time.ros.own_default">People with their own default</span>&nbsp;({{ own|length }})</summary>
+      {% for e in own[:200] %}<div>{{ e.employee_code }} · {{ e.employee_name }} · {{ shift_map[e.shift_id].code if e.shift_id in shift_map else '?' }}</div>{% endfor %}</details></li>{% endif %}
+    </ul>
+    {% if can_manage %}
+    <form method="post" action="{{ url_for('hrm_time.default_shift_save') }}">{{ csrf() }}
+      <div class="forms">
+        <div class="field"><label for="ds-t" data-i18n="hrm.time.ros.default_for">For</label><select id="ds-t" name="target" required><option value=""></option>
+          <option disabled data-i18n="hrm.time.ros.scope_department">Department</option>{% for u in units.department %}<option value="department:{{ u.id }}" data-loc-en="{{ u.name_en }}" data-loc-ar="{{ u.name_ar or u.name_en }}" data-loc-tr="{{ u.name_tr or u.name_en }}">{{ u.name_en }}</option>{% endfor %}
+          <option disabled data-i18n="hrm.time.ros.scope_section">Section</option>{% for u in units.section %}<option value="section:{{ u.id }}" data-loc-en="{{ u.name_en }}" data-loc-ar="{{ u.name_ar or u.name_en }}" data-loc-tr="{{ u.name_tr or u.name_en }}">{{ u.name_en }}</option>{% endfor %}
+          <option disabled data-i18n="hrm.time.col.employee">Employee</option>{% for e in everyone %}<option value="person:{{ e.id }}">{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="ds-s" data-i18n="hrm.time.col.shift">Shift</label><select id="ds-s" name="shift_id"><option value="" data-i18n="hrm.time.ros.no_default">None</option>
+          {% for s in shifts if s.active %}<option value="{{ s.id }}">{{ s.code }} · {{ s.start_time }}–{{ s.end_time }}</option>{% endfor %}</select></div>
+        <div class="field acts"><button class="btn btn-ghost" data-i18n="hrm.time.save">Save</button></div>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if can_manage or can_approve %}
+<div class="panel mt-4" id="reduced-hours">
+  <div class="panel-head"><h3 data-i18n="hrm.time.red.title">Reduced hours</h3><span class="badge-count">{{ reduced|length }}</span></div>
+  <div class="panel-pad">
+    <p class="muted-s" data-i18n="hrm.time.red.note">Minutes a day a person may arrive late or leave early without a deduction, between two dates (nursing hours, a medical decision). HR types the minutes the law or the decision gives; nothing applies until the HR manager confirms it.</p>
+    <ul class="tl">{% for h in reduced %}<li><b>{{ h.employee_code }} · {{ h.employee_name }}</b>
+      <span class="muted-s">{{ h.minutes }} <span data-i18n="hrm.time.red.per_day">min a day</span> · {{ h.from_date }} → {{ h.to_date }}{% if h.reason %} · {{ h.reason|ut }}{% endif %} {{ tag('hrm.time.blk', h.status) }}</span>
+      <form method="post" action="{{ url_for('hrm_time.reduced_hours_save') }}" class="acts">{{ csrf() }}<input type="hidden" name="id" value="{{ h.id }}">
+        {% if can_approve and h.status != 'confirmed' and h.created_by != me_name %}<button class="btn btn-primary btn-sm" name="action" value="confirm" data-i18n="hrm.time.confirm">Confirm (HR manager)</button>{% endif %}
+        <button class="btn btn-ghost btn-sm" name="action" value="end" data-i18n="hrm.leave.adm.end_rule">End</button></form></li>
+      {% else %}<li class="muted" data-i18n="hrm.time.red.none">Nobody has reduced hours.</li>{% endfor %}</ul>
+    {% if can_manage %}
+    <form method="post" action="{{ url_for('hrm_time.reduced_hours_save') }}" class="mt-4">{{ csrf() }}<input type="hidden" name="action" value="add">
+      <div class="forms">
+        <div class="field"><label for="rh-e" data-i18n="hrm.time.col.employee">Employee</label><select id="rh-e" name="employee_id" required><option value=""></option>
+          {% for e in everyone %}<option value="{{ e.id }}">{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="rh-m" data-i18n="hrm.time.red.minutes">Minutes a day</label><input id="rh-m" type="number" name="minutes" min="1" max="479" required inputmode="numeric"></div>
+        <div class="field"><label for="rh-f" data-i18n="hrm.time.col.from">From</label><input id="rh-f" type="date" name="from_date" required></div>
+        <div class="field"><label for="rh-t" data-i18n="hrm.time.col.to">To</label><input id="rh-t" type="date" name="to_date" required></div>
+        <div class="field"><label for="rh-r" data-i18n="hrm.time.new.reason">Reason</label><input id="rh-r" name="reason" maxlength="200"></div>
+        <div class="field acts"><button class="btn btn-ghost" data-i18n="hrm.time.red.add">Add</button></div>
+      </div>
+    </form>
+    {% endif %}
+  </div>
 </div>
 {% endif %}
 
