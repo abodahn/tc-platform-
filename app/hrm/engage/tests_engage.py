@@ -710,6 +710,9 @@ def run():
             check(f"render employee {url}", r.status_code == 200, r.status_code)
         check("easy mode -> /hr/me?easy=1", "easy=1" in cli("e6").get("/hr/easy").headers.get("Location", ""))
         if today.day <= 28:
+            from flask import g, has_app_context
+            if has_app_context():           # one outer context here: g outlives a request, unlike on the server
+                g.pop("eng_widget", None)
             check("hub shows the celebrations widget", b"hrm.eng.cel.title" in H1.get("/hr/").data)
         E.campaign_submit(draft_c, U("hrm1"))
         r = H2.get("/hr/approvals")

@@ -1208,7 +1208,7 @@ def _hand_over_papers(conn, emp_id, user):
     for d in conn.execute("SELECT d.doc_type, d.file_name, d.content_type, d.content_b64, d.file_size FROM hrm_cand_docs d "
                           "JOIN hrm_offers o ON o.candidate_id=d.candidate_id JOIN prob_employees e ON e.offer_id=o.id "
                           "WHERE e.id=? AND d.content_b64 IS NOT NULL ORDER BY d.id DESC", (emp_id,)).fetchall():
-        if d["doc_type"] in _PAPER and d["content_type"] in core.DOC_MIME \
+        if d["doc_type"] in _PAPER and d["content_type"] in {m for _, m in core.DOC_MAGIC} \
                 and (d["file_size"] or 0) <= core.DOC_MAX_BYTES:
             conn.execute("UPDATE hrm_employee_docs SET status='received', note=?, file_name=?, content_type=?, content_b64=?, "
                          "file_size=?, updated_by=?, updated_at=? WHERE employee_id=? AND doc_type=? AND status='missing'",
