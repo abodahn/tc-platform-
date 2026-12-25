@@ -150,6 +150,10 @@ def exited_on(conn, ids):
     for e in k.events(conn, kind="exited"):
         if e["employee_id"] in ids:
             out[e["employee_id"]] = as_date(e["effective_date"])
+    for e in k.events(conn, kind="hired"):       # rehired after that exit: they work again
+        d = as_date(e["effective_date"])
+        if out.get(e["employee_id"]) and d and d > out[e["employee_id"]]:
+            del out[e["employee_id"]]
     return out
 
 

@@ -229,6 +229,9 @@ def propose(user, key, raw, effective_from, reason):
         cid = conn.execute("INSERT INTO hrm_adm_setting_changes (key, old_value, new_value, effective_from, status, "
                            "reason, requested_by, requested_at) VALUES (?,?,?,?,'pending',?,?,?)",
                            (key, old, value, eff.isoformat(), reason[:500], who, now)).lastrowid
+        if key == "p24_fm_threshold_pct":        # HR never moves its own approval limit alone
+            from app.hrm.core.confirm import hold_threshold
+            hold_threshold(conn, cid, old, value, who)
         _audit(conn, who, "hrm_adm_setting_change", f"{key}: {old!r} -> {value!r} from {eff} ({reason[:200]})")
         conn.commit()
     finally:
@@ -246,7 +249,7 @@ def cancel(user, change_id):
         if not r or not can_edit(user, r["key"]):
             return "hrm.adm.err.forbidden"
         if not conn.execute("UPDATE hrm_adm_setting_changes SET status='cancelled', cancelled_by=?, cancelled_at=? "
-                            "WHERE id=? AND status='pending'", (user["username"], utcnow(), change_id)).rowcount:
+                            "WHERE id=? AND status IN ('pending','to_confirm')", (user["username"], utcnow(), change_id)).rowcount:
             return "hrm.adm.err.not_pending"
         _audit(conn, user["username"], "hrm_adm_setting_cancel", f"change {change_id} {r['key']}")
         conn.commit()
@@ -272,7 +275,7 @@ def config_rows(user):
     try:
         st = _settings(conn)
         pend = {}
-        for r in conn.execute("SELECT * FROM hrm_adm_setting_changes WHERE status='pending' ORDER BY effective_from"):
+        for r in conn.execute("SELECT * FROM hrm_adm_setting_changes WHERE status IN ('pending','to_confirm') ORDER BY effective_from"):
             pend.setdefault(r["key"], dict(r))
     finally:
         conn.close()

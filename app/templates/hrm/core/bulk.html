@@ -8,12 +8,13 @@
 <div class="page-head"><div>
   <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
   <h1 data-i18n="hrm.core.bulk.title">Bulk edit</h1>
-  <div class="sub" data-i18n="hrm.core.bulk.sub">Set one safe field (location, cost centre or pay group) for many active employees at once. Each change is checked and logged like a single edit.</div>
+  <div class="sub" data-i18n="hrm.core.bulk.sub">Set one safe field (location, cost centre, pay group or direct manager) for many active employees at once. Each change is checked and logged like a single edit.</div>
 </div></div>
 <form method="get" class="panel grid cols-3" style="padding:14px;align-items:end">
   <div><label for="q" data-i18n="hrm.core.c.search">Search</label><input id="q" name="q" value="{{ f.q }}"></div>
   <div><label for="dept" data-i18n="hrm.core.c.department">Department</label><select id="dept" name="dept"><option value="" data-i18n="hrm.core.c.all">All</option>
     {% for d in opts.departments %}<option value="{{ d.id }}" {{ 'selected' if f.dept == d.id|string }}>{{ d.label }}</option>{% endfor %}</select></div>
+  {% if f.mgr %}<input type="hidden" name="mgr" value="{{ f.mgr }}">{% endif %}
   <div><button class="btn btn-ghost btn-sm" style="width:100%" data-i18n="hrm.core.c.search">Search</button></div>
 </form>
 <form method="post" class="mt-4">
@@ -24,7 +25,8 @@
     <div class="field"><span class="muted" data-i18n="hrm.core.bulk.value">New value</span>
       <select name="value_location_id" aria-label="Location"><option value="" data-i18n="hrm.core.bulk.for_loc">Location</option>{% for o in opts.locations %}<option value="{{ o.id }}">{{ o.label }}</option>{% endfor %}</select>
       <select name="value_cost_center_id" aria-label="Cost centre" class="mt-4"><option value="" data-i18n="hrm.core.bulk.for_cc">Cost centre</option>{% for o in opts.cost_centers %}<option value="{{ o.id }}">{{ o.label }}</option>{% endfor %}</select>
-      <input name="value_pay_group" maxlength="60" class="mt-4" aria-label="Pay group" data-i18n-ph="hrm.core.bulk.for_pg" placeholder="Pay group"></div>
+      <input name="value_pay_group" maxlength="60" class="mt-4" aria-label="Pay group" data-i18n-ph="hrm.core.bulk.for_pg" placeholder="Pay group">
+      <select name="value_manager_employee_id" aria-label="Direct manager" class="mt-4"><option value="" data-i18n="hrm.core.f.manager">Direct manager</option>{% for o in opts.managers %}<option value="{{ o.id }}">{{ o.employee_code }} — {{ o.employee_name }}</option>{% endfor %}</select></div>
     <div><button class="btn btn-primary btn-sm" style="width:100%" data-i18n="hrm.core.bulk.apply">Apply to the ticked employees</button></div>
   </div></div>
   <p class="muted" style="font-size:13px" data-i18n="hrm.core.bulk.hint">Only the value under the chosen field is used. Your own file is never changed here.</p>

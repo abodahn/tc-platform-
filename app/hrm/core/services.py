@@ -30,14 +30,10 @@ BANK_CHANNELS = ("bank", "nbe_card", "cash")
 STAT_KINDS = ("si", "labour_office")
 DOC_STATUSES = ("missing", "received", "verified", "waived")
 EMP_STATUSES = ("draft", "active", "exited")
-# Default P2.1 papers (operational checklist, HR may waive any line). (type, required)
-DOC_TYPES = (("national_id", 1), ("birth_certificate", 1), ("qualification", 1),
-             ("military_status", 1), ("criminal_record", 1), ("photos", 1),
-             ("work_stub", 1), ("medical", 0))
-# scans carrying the national ID / criminal / medical / military data: hrm_sensitive_view (or self)
-SENSITIVE_DOCS = {"national_id", "criminal_record", "medical", "military_status"}
 DOC_MAX_BYTES = 4 * 1024 * 1024
-DOC_MIME = {"application/pdf", "image/png", "image/jpeg"}
+# stored type = what the bytes are, never what the browser says
+DOC_MAGIC = ((b"%PDF-", "application/pdf"), (b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"))
+TEMP_CODE = "NEW-"      # recruitment opens a hire's file under this code until HR gives the real one
 # current P2.1 step -> prob_employees.file_status
 FILE_STATUS = {"open_file": "open", "master_data": "open", "docs_check": "open",
                "missing_docs": "pending_docs", "it_account": "pending_it",
@@ -108,7 +104,7 @@ def setting(key, default=""):
 def audit(conn, user, action, detail):
     """Audit row inside the caller's transaction (db.log_audit commits: unsafe mid-transaction)."""
     conn.execute("INSERT INTO audit_logs (username, action, detail, ip, created_at) VALUES (?,?,?,?,?)",
-                 ((user or {}).get("username") or "system", action, str(detail)[:500], "", utcnow()))
+                 ((user or {}).get("username") or "system", action, str(detail)[:2000], "", utcnow()))
 
 
 def bell(conn, title, message, link, ext_key=None, target_user=None, severity="info"):
@@ -119,6 +115,15 @@ def bell(conn, title, message, link, ext_key=None, target_user=None, severity="i
                  "created_at) VALUES (?,?,?,?,?,?,?,?)",
                  (severity, "hrm", title, message, target_user, link, ext_key, utcnow()))
     return True
+
+
+def bell_hr(conn, title, message, link, ext_key, severity="warning"):
+    """The hrm owners (broadcast) and the Personnel users, who do the daily work but are not owners."""
+    n = bell(conn, title, message, link, ext_key, severity=severity)
+    for r in conn.execute("SELECT username FROM users WHERE is_active=1 AND role IN ('hr_personnel','hr_personnel_manager')"
+                          ).fetchall():
+        bell(conn, title, message, link, f"{ext_key}:{r['username']}", r["username"], severity)
+    return n
 
 
 def username_of_employee(conn, emp_id):
@@ -257,6 +262,9 @@ def list_employees(user, f, lang="en", limit=50):
         if to_int(f.get("section")):
             where.append("e.section_id=?")
             args.append(to_int(f["section"]))
+        if to_int(f.get("mgr")):
+            where.append("e.manager_employee_id=?")
+            args.append(to_int(f["mgr"]))
         st = f.get("status")
         if st == "active":
             where.append(ACTIVE_SQL)
@@ -298,6 +306,39 @@ def org_options(lang="en"):
 TEXT_FIELDS = ("employee_name", "name_ar", "nationality", "phone", "email", "address", "governorate",
                "emergency_contact", "pay_group", "card_no", "fingerprint_id", "usoft_ref")
 DATE_FIELDS = ("birth_date", "hire_date")
+ORG_LABEL = {"dept_id": "d_en", "section_id": "s_en", "job_id": "j_en", "grade_id": "g_en", "location_id": "l_en",
+             "cost_center_id": "cc_en", "manager_employee_id": "mgr_code"}
+
+
+def min_age(conn):
+    """The one minimum hiring age (recruitment rules; confirmed there)."""
+    from app.hrm.recruit import common as rc
+    return rc.int_in(rc.setting(conn, "rec_min_age_years", "18"), 0, 99, 18)
+
+
+def under_age(birth, on, limit):
+    """True when someone born `birth` had not reached `limit` years on `on` (hire date, else today)."""
+    from app.hrm.recruit.common import age_on
+    a = age_on(birth, date.fromisoformat(on[:10]) if on else today())
+    return a is not None and a < limit
+
+
+def manager_loop(manager_of, emp_id, mgr_id):
+    """True when making `mgr_id` the manager of `emp_id` closes a circle. manager_of(id) -> their manager."""
+    seen = set()
+    while mgr_id and mgr_id not in seen:
+        if mgr_id == emp_id:
+            return True
+        seen.add(mgr_id)
+        mgr_id = manager_of(mgr_id)
+    return False
+
+
+def _manager_of(conn):
+    def go(i):
+        r = conn.execute("SELECT manager_employee_id FROM prob_employees WHERE id=?", (i,)).fetchone()
+        return r["manager_employee_id"] if r else None
+    return go
 
 
 def _org_exists(conn, col, val):
@@ -347,8 +388,25 @@ def clean_master(conn, form, user, emp=None):
             if not _org_exists(conn, c, v):
                 raise Err("hrm.core.err.org")
             vals[c] = v
-    if emp and vals.get("manager_employee_id") == emp["id"]:
-        raise Err("hrm.core.err.own_manager")
+    mgr = vals.get("manager_employee_id")
+    if mgr and mgr != (emp or {}).get("manager_employee_id"):
+        if emp and mgr == emp["id"]:
+            raise Err("hrm.core.err.own_manager")
+        if emp and manager_loop(_manager_of(conn), emp["id"], mgr):
+            raise Err("hrm.core.err.manager_loop")
+        m = conn.execute("SELECT employment_status, active FROM prob_employees WHERE id=?", (mgr,)).fetchone()
+        if status_of(dict(m)) == "exited":
+            raise Err("hrm.core.err.manager_exited")
+    if any(vals.get(c) and vals[c] != (emp or {}).get(c) for c in DATE_FIELDS):
+        birth = vals["birth_date"] if "birth_date" in vals else (emp or {}).get("birth_date")
+        if under_age(birth, vals.get("hire_date") or (emp or {}).get("hire_date"), min_age(conn)):
+            raise Err("hrm.core.err.under_age")
+    if "has_disability" in form:             # the block is on the form only for sensitive-data holders
+        if not user_has_permission(user, "hrm_sensitive_view"):
+            raise Err("hrm.core.err.sensitive")
+        vals["disabled"] = 1 if form.get("disabled") else 0
+        vals["disability_cert"] = ((form.get("disability_cert") or "").strip()[:60] or None) if vals["disabled"] else None
+        vals["disability_expiry"] = iso(form.get("disability_expiry")) if vals["disabled"] else None
     if vals.get("section_id") and vals.get("dept_id"):
         s = conn.execute("SELECT department_id FROM hrm_sections WHERE id=?", (vals["section_id"],)).fetchone()
         if s and s["department_id"] and s["department_id"] != vals["dept_id"]:
@@ -360,10 +418,10 @@ def clean_master(conn, form, user, emp=None):
         if not (nid.isdigit() and len(nid) == 14) and not (nid.isalnum() and 6 <= len(nid) <= 20 and not nid.isdigit()):
             raise Err("hrm.core.err.nid")
         h = pii.keyed_hash(nid)
-        dup = conn.execute("SELECT id FROM prob_employees WHERE national_id_hash=? AND id<>?",
+        dup = conn.execute("SELECT employment_status, active FROM prob_employees WHERE national_id_hash=? AND id<>?",
                            (h, emp["id"] if emp else 0)).fetchone()
-        if dup:
-            raise Err("hrm.core.err.nid_duplicate")
+        if dup:                  # a former employee comes back on the same file (rehire), never on a second one
+            raise Err("hrm.core.err.nid_former" if status_of(dict(dup)) == "exited" else "hrm.core.err.nid_duplicate")
         vals["national_id_enc"], vals["national_id_hash"] = pii.enc(nid), h
     # keep the text columns probation / people read in step with the ids
     if "dept_id" in vals:
@@ -393,6 +451,30 @@ def write_assignment(conn, emp_id, dims, valid_from, reason, user, change_id=Non
                                                           (user or {}).get("username"), utcnow()])
 
 
+def _changes_text(conn, emp, vals):
+    """'field: old -> new' for the audit trail; national ID and disability only as 'changed'."""
+    out = []
+    for c in sorted(vals):
+        old, new = emp.get(c), vals[c]
+        if c in ("department", "section", "designation", "joining_date", "national_id_enc") \
+                or str(old or "") == str(new or ""):
+            continue                     # text copies of an id already listed, or no change
+        if c == "national_id_hash":
+            out.append("national_id: changed" if old else "national_id: set")
+        elif c.startswith("disab"):
+            out.append(f"{c}: changed")
+        elif c in ORG_LABEL:
+            if c == "manager_employee_id":
+                r = new and conn.execute("SELECT employee_code FROM prob_employees WHERE id=?", (new,)).fetchone()
+                new = r["employee_code"] if r else None
+            else:
+                new = _org_name(conn, c, new)
+            out.append(f"{c}: {emp.get(ORG_LABEL[c]) or '-'} -> {new or '-'}")
+        else:
+            out.append(f"{c}: {old or '-'} -> {new or '-'}")
+    return "; ".join(out)
+
+
 def save_master(emp_id, form, user):
     """Edit the master data of one file. Returns error code or None."""
     conn = get_db()
@@ -412,7 +494,8 @@ def save_master(emp_id, form, user):
             if conn.execute("SELECT 1 FROM prob_employees WHERE employee_code=? AND id<>?", (code, emp_id)).fetchone():
                 return "hrm.core.err.code_duplicate"
             vals["employee_code"] = code
-        if not vals:
+        diff = _changes_text(conn, emp, vals)
+        if not diff:
             return None
         moved = {c: vals[c] for c in ORG_FK if c in vals and vals[c] != emp.get(c)}
         sets = ", ".join(f"{c}=?" for c in vals)
@@ -421,7 +504,7 @@ def save_master(emp_id, form, user):
         if moved and status_of(emp) != "draft":
             new = {c: (vals[c] if c in vals else emp.get(c)) for c in ORG_FK}
             write_assignment(conn, emp_id, new, today(), "correction", user)
-        audit(conn, user, "hrm_employee_update", f"{emp['employee_code']}: {', '.join(sorted(vals))}")
+        audit(conn, user, "hrm_employee_update", f"{emp['employee_code']}: {diff}")
         conn.commit()
         return None
     except Err as e:
@@ -466,11 +549,62 @@ def open_file(form, user):
         raise
     finally:
         conn.close()
+    _start_file(emp_id, user, "file opened")
+    return emp_id, None
+
+
+def _start_file(emp_id, user, note):
     inst = wf.start("p21_employee_file", "employee", emp_id, user, {"employee_id": emp_id})
     for t in wf.pending_for(user):           # the opener just did 'open file': record it
         if t["instance_id"] == inst["id"] and t["step_key"] == "open_file":
-            wf.act(t["id"], user, "approve", "file opened")
-    return emp_id, None
+            wf.act(t["id"], user, "approve", note)
+
+
+def past_service(conn, emp_id):
+    """[(hired, exited)] of the earlier employments of one person, from the lifecycle events."""
+    out, start = [], None
+    for ev in k.events(conn, employee_id=emp_id):
+        if ev["kind"] == "hired":
+            start = ev["effective_date"]
+        elif ev["kind"] == "exited":
+            out.append((start, ev["effective_date"]))
+            start = None
+    return out
+
+
+def rehire(emp_id, form, user):
+    """A former employee comes back on the same file: draft again with a new hire date, the P2.1
+    workflow restarted. The earlier service stays in the events. Refused when the exit said no."""
+    def go(conn):
+        emp = _guard_hr_write(conn, user, emp_id)
+        if status_of(emp) != "exited":
+            raise Err("hrm.core.err.not_exited")
+        from app.hrm.exit.extras import rehire_of_employee
+        if (rehire_of_employee(conn, emp_id) or {}).get("rehire_status") in ("not_eligible", "blacklisted"):
+            raise Err("hrm.core.err.no_rehire")
+        hire = iso(form.get("hire_date"), required=True)
+        past = k.events(conn, employee_id=emp_id)
+        gone = max([ev["effective_date"] for ev in past if ev["kind"] == "exited"] + [emp.get("exit_date") or ""])
+        if gone and hire <= gone:
+            raise Err("hrm.core.err.rehire_date")
+        if under_age(emp.get("birth_date"), hire, min_age(conn)):
+            raise Err("hrm.core.err.under_age")
+        old = emp.get("hire_date") or emp.get("joining_date")
+        by = user.get("username")
+        if old and not any(ev["kind"] == "hired" for ev in past):       # a file older than this system
+            k.add_event(conn, emp_id, "hired", old, ref="past service", by=by)
+        if not any(ev["kind"] == "exited" for ev in past):
+            k.add_event(conn, emp_id, "exited", gone or today(), ref="past service", by=by)
+        if not (conn.execute("UPDATE prob_employees SET employment_status='draft', file_status='open', active=0, hire_date=?, "
+                             "joining_date=?, exit_date=NULL, updated_at=? WHERE id=? AND "
+                             "COALESCE(employment_status,'exited')='exited'", (hire, hire, utcnow(), emp_id)).rowcount or 0):
+            raise Err("hrm.core.err.not_exited")
+        ensure_docs(conn, [emp_id])
+        audit(conn, user, "hrm_file_rehire", f"{emp['employee_code']}: hired {old or '-'}, left {gone or '-'} -> hired {hire}")
+    err = _run(go)
+    if not err:
+        _start_file(emp_id, user, "rehire")
+    return err
 
 
 def file_instance(conn, emp_id):
@@ -484,6 +618,10 @@ def _p21_check(conn, emp, step, ctx=None):
     if step == "master_data":
         if not (emp["employee_name"] and emp["employee_code"] and emp.get("dept_id") and emp.get("hire_date")):
             return "hrm.core.err.master_incomplete"
+        if emp["employee_code"].upper().startswith(TEMP_CODE):
+            return "hrm.core.err.temp_code"
+        if under_age(emp.get("birth_date"), emp["hire_date"], min_age(conn)):
+            return "hrm.core.err.under_age"
     elif step == "docs_check":
         if conn.execute("SELECT 1 FROM hrm_employee_docs WHERE employee_id=? AND required=1 AND "
                         "status NOT IN ('received','verified','waived')", (emp["id"],)).fetchone():
@@ -511,6 +649,10 @@ def activate(conn, emp, user):
     k.add_event(conn, emp["id"], "hired", hire, ref="file", by=(user or {}).get("username"))
     k.add_event(conn, emp["id"], "activated", today(), ref="file", by=(user or {}).get("username"))
     audit(conn, user, "hrm_file_activated", emp["employee_code"])
+    from .confirm import agreed_salary, bell_money
+    if agreed_salary(conn, dict(emp, employment_status="active")):
+        bell_money(conn, "Agreed salary to confirm", f"{emp['employee_code']} — agreed salary waiting for payroll",
+                   f"hrm:agreed:{emp['id']}:{hire}", exclude=(username_of_employee(conn, emp["id"]),))
 
 
 def p21_hook(conn, inst, ctx, step, decision, user, data):
@@ -540,29 +682,71 @@ wf.HOOKS["p21_employee_file"] = p21_hook
 
 
 # ---- documents ------------------------------------------------------------------------
-def ensure_docs(conn, emp_id):
-    have = {r["doc_type"] for r in conn.execute("SELECT doc_type FROM hrm_employee_docs WHERE employee_id=?",
-                                                (emp_id,))}
-    now = utcnow()
-    for t, req in DOC_TYPES:
-        if t not in have:
-            conn.execute("INSERT INTO hrm_employee_docs (employee_id, doc_type, required, status, created_at, "
-                         "updated_at) VALUES (?,?,?,'missing',?,?)", (emp_id, t, req, now, now))
+def doc_types(conn, active_only=True):
+    """HR's own document list (/hr/settings/documents): {code: row}."""
+    return {r["code"]: dict(r) for r in conn.execute(
+        "SELECT * FROM hrm_doc_types " + ("WHERE active=1 " if active_only else "") + "ORDER BY id")}
 
 
-def docs(conn, emp_id, user=None, level=None):
+def ensure_docs(conn, emp_ids):
+    """The document checklist of one or many files: HR's active types that are not on it yet."""
+    from app.hrm.dbx import bulk_insert
+    ids = [emp_ids] if isinstance(emp_ids, int) else list(emp_ids)
+    have = set()
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        have |= {(r["employee_id"], r["doc_type"]) for r in conn.execute(
+            f"SELECT employee_id, doc_type FROM hrm_employee_docs WHERE employee_id IN ({','.join('?' * len(part))})", part)}
+    now, types = utcnow(), doc_types(conn).values()
+    bulk_insert(conn, "hrm_employee_docs", ("employee_id", "doc_type", "required", "status", "created_at", "updated_at"),
+                [(e, t["code"], t["required"], "missing", now, now) for e in ids for t in types if (e, t["code"]) not in have])
+
+
+def docs(conn, emp_id, user=None, level=None, lang="en"):
     rows = [dict(r) for r in conn.execute(
-        "SELECT id, employee_id, doc_type, required, status, note, file_name, content_type, file_size, "
+        "SELECT id, employee_id, doc_type, required, status, note, file_name, content_type, file_size, expiry_date, "
         "updated_by, updated_at FROM hrm_employee_docs WHERE employee_id=? ORDER BY id", (emp_id,))]
+    types = doc_types(conn, False)
     for d in rows:
-        d["can_download"] = bool(d["file_name"]) and can_download_doc(user, level, d["doc_type"])
+        t = types.get(d["doc_type"]) or {}
+        d["label"] = t.get(f"name_{lang}") or t.get("name_en") or d["doc_type"]
+        d["can_download"] = bool(d["file_name"]) and can_download_doc(user, level, t.get("sensitive", 1))
     return rows
 
 
-def can_download_doc(user, level, doc_type):
+def read_doc(upload):
+    """(name, mime, bytes) of an uploaded paper; Err for an empty, too big or wrong file."""
+    raw = upload.read(DOC_MAX_BYTES + 1)
+    if not raw:
+        raise Err("hrm.core.err.file_empty")
+    if len(raw) > DOC_MAX_BYTES:
+        raise Err("hrm.core.err.file_big")
+    mime = next((m for magic, m in DOC_MAGIC if raw.startswith(magic)), None)
+    if not mime:
+        raise Err("hrm.core.err.file_type")
+    return upload.filename[:120], mime, raw
+
+
+def add_doc(emp_id, code, user):
+    """One more document line on one file (a type from HR's list)."""
+    def go(conn):
+        emp = _guard_hr_write(conn, user, emp_id)
+        t = doc_types(conn).get(code)
+        if not t:
+            raise Err("hrm.core.err.not_found")
+        if conn.execute("SELECT 1 FROM hrm_employee_docs WHERE employee_id=? AND doc_type=? AND status<>'verified'",
+                        (emp_id, code)).fetchone():
+            raise Err("hrm.core.err.doc_open")       # use the line that is there; a renewal gets its own line
+        conn.execute("INSERT INTO hrm_employee_docs (employee_id, doc_type, required, status, created_at, updated_at) "
+                     "VALUES (?,?,?,'missing',?,?)", (emp_id, code, t["required"], utcnow(), utcnow()))
+        audit(conn, user, "hrm_doc_add", f"{emp['employee_code']}: {code}")
+    return _run(go)
+
+
+def can_download_doc(user, level, sensitive):
     if level == "self":
         return True
-    return level == "hr" and (doc_type not in SENSITIVE_DOCS or user_has_permission(user, "hrm_sensitive_view"))
+    return level == "hr" and (not sensitive or user_has_permission(user, "hrm_sensitive_view"))
 
 
 def _guard_hr_write(conn, user, emp_id, sensitive=False):
@@ -608,20 +792,16 @@ def set_doc(emp_id, doc_id, status, note, upload, user):
         sets = {"status": status, "note": (note or "").strip()[:300] or d["note"],
                 "updated_by": user.get("username"), "updated_at": utcnow()}
         if upload is not None and getattr(upload, "filename", ""):
-            raw = upload.read(DOC_MAX_BYTES + 1)
-            if len(raw) > DOC_MAX_BYTES:
-                raise Err("hrm.core.err.file_big")
-            mime = (upload.mimetype or "").lower()
-            if mime not in DOC_MIME:
-                raise Err("hrm.core.err.file_type")
+            name, mime, raw = read_doc(upload)
             import base64
-            sets.update(file_name=upload.filename[:120], content_type=mime, file_size=len(raw),
+            sets.update(file_name=name, content_type=mime, file_size=len(raw),
                         content_b64=base64.b64encode(raw).decode())
             if status == "missing":
                 sets["status"] = "received"
         conn.execute(f"UPDATE hrm_employee_docs SET {', '.join(k_ + '=?' for k_ in sets)} WHERE id=?",
                      list(sets.values()) + [doc_id])
-        audit(conn, user, "hrm_doc_" + sets["status"], f"{emp['employee_code']}: {d['doc_type']}")
+        audit(conn, user, "hrm_doc_" + sets["status"],
+              f"{emp['employee_code']}: {d['doc_type']} {d['status']} -> {sets['status']}")
     return _run(go)
 
 
@@ -636,7 +816,7 @@ def doc_file(user, emp_id, doc_id):
             return None
         d = conn.execute("SELECT * FROM hrm_employee_docs WHERE id=? AND employee_id=? AND content_b64 IS NOT NULL",
                          (doc_id, emp_id)).fetchone()
-        if not d or not can_download_doc(user, lvl, d["doc_type"]):
+        if not d or not can_download_doc(user, lvl, (doc_types(conn, False).get(d["doc_type"]) or {}).get("sensitive", 1)):
             return None
         audit(conn, user, "hrm_doc_download", f"{emp['employee_code']}: {d['doc_type']}")
         conn.commit()
@@ -658,16 +838,11 @@ def self_doc_upload(user, doc_id, upload):
             raise Err("hrm.core.err.not_found")
         if upload is None or not getattr(upload, "filename", ""):
             raise Err("hrm.core.err.file_required")
-        raw = upload.read(DOC_MAX_BYTES + 1)
-        if len(raw) > DOC_MAX_BYTES:
-            raise Err("hrm.core.err.file_big")
-        mime = (upload.mimetype or "").lower()
-        if mime not in DOC_MIME:
-            raise Err("hrm.core.err.file_type")
+        name, mime, raw = read_doc(upload)
         import base64
         conn.execute("UPDATE hrm_employee_docs SET status='received', file_name=?, content_type=?, file_size=?, "
                      "content_b64=?, updated_by=?, updated_at=? WHERE id=?",
-                     (upload.filename[:120], mime, len(raw), base64.b64encode(raw).decode(), user.get("username"),
+                     (name, mime, len(raw), base64.b64encode(raw).decode(), user.get("username"),
                       utcnow(), doc_id))
         audit(conn, user, "hrm_doc_self_upload", f"{emp['employee_code']}: {d['doc_type']}")
     return _run(go)
@@ -807,25 +982,9 @@ def statutory(conn, emp_id):
 
 
 def add_bank(emp_id, form, user):
-    def go(conn):
-        emp = _guard_hr_write(conn, user, emp_id, sensitive=True)
-        ch = form.get("channel")
-        acct = pii.clean(form.get("account"))
-        if ch not in BANK_CHANNELS or (ch != "cash" and not acct):
-            raise Err("hrm.core.err.bank")
-        if acct and not acct.isalnum():
-            raise Err("hrm.core.err.bank")
-        vf = iso(form.get("valid_from")) or today().isoformat()
-        prev = (date.fromisoformat(vf) - timedelta(days=1)).isoformat()
-        conn.execute("UPDATE hrm_bank_accounts SET valid_to=? WHERE employee_id=? AND valid_to IS NULL",
-                     (prev, emp_id))
-        conn.execute("INSERT INTO hrm_bank_accounts (employee_id, channel, bank_code, account_enc, account_last4, "
-                     "valid_from, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                     (emp_id, ch, (form.get("bank_code") or "").strip()[:20] or None,
-                      pii.enc(acct) if acct else None, acct[-4:] if acct else None, vf,
-                      user.get("username"), utcnow()))
-        audit(conn, user, "hrm_bank_add", f"{emp['employee_code']}: {ch}")
-    return _run(go)
+    """A new or changed payment account: it waits for a second person (confirm.decide_bank)."""
+    from .confirm import request_bank
+    return _run(lambda conn: request_bank(conn, _guard_hr_write(conn, user, emp_id, sensitive=True), form, user))
 
 
 def bank(conn, emp_id, show):
@@ -840,20 +999,24 @@ def bank(conn, emp_id, show):
 
 
 # ---- contracts (ported from the package's lifecycle service) -----------------------------
+def check_contract(ctype, start, end):
+    if ctype not in CONTRACT_TYPES:
+        raise Err("hrm.core.err.contract_type")
+    if ctype in TERMED and not end:
+        raise Err("hrm.core.err.contract_end_required")
+    if ctype == "indefinite" and end:
+        raise Err("hrm.core.err.contract_no_end")
+    if end and end <= start:
+        raise Err("hrm.core.err.contract_dates")
+
+
 def add_contract(emp_id, form, user):
     def go(conn):
         emp = _guard_hr_write(conn, user, emp_id)
         ctype = form.get("contract_type")
-        if ctype not in CONTRACT_TYPES:
-            raise Err("hrm.core.err.contract_type")
         start = iso(form.get("start_date"), required=True)
         end = iso(form.get("end_date"))
-        if ctype in TERMED and not end:
-            raise Err("hrm.core.err.contract_end_required")
-        if ctype == "indefinite" and end:
-            raise Err("hrm.core.err.contract_no_end")
-        if end and end <= start:
-            raise Err("hrm.core.err.contract_dates")
+        check_contract(ctype, start, end)
         prev = conn.execute("SELECT * FROM hrm_contracts WHERE employee_id=? ORDER BY seq DESC, id DESC LIMIT 1",
                             (emp_id,)).fetchone()
         if prev and prev["status"] == "active" and form.get("renew") != "1":
@@ -892,10 +1055,22 @@ def reminder_days():
         return 60
 
 
+# a fixed term that ran out while the person still works and nothing newer was signed
+_LAPSED = ("(c.status='expired' AND " + ACTIVE_SQL + " AND COALESCE(e.is_deleted,0)=0 AND NOT EXISTS (SELECT 1 FROM "
+           "hrm_contracts n WHERE n.employee_id=c.employee_id AND n.seq>c.seq))")
+
+
 def contract_sweep(conn):
-    """Expire lapsed contracts; ring HR (hrm owners) once per contract expiring within the
-    reminder window. Idempotent (ext_key). Returns (expired, reminded)."""
+    """Expire lapsed contracts; ring HR (hrm owners + Personnel) once per contract expiring within the
+    reminder window, and once more when it ran out with the employee still working on no newer one.
+    Idempotent (ext_key). Returns (expired, reminded)."""
     t = today()
+    lapsed = conn.execute("SELECT c.id, c.end_date, e.employee_code, e.id AS emp_id FROM hrm_contracts c JOIN prob_employees e "
+                          f"ON e.id=c.employee_id WHERE c.status='active' AND c.end_date IS NOT NULL AND c.end_date<? AND "
+                          f"{ACTIVE_SQL} AND COALESCE(e.is_deleted,0)=0", (t.isoformat(),)).fetchall()
+    for r in lapsed:
+        bell_hr(conn, "Working without a contract", f"{r['employee_code']} — contract ended {r['end_date']} and was not renewed",
+                f"/hr/employees/{r['emp_id']}?tab=contracts", f"hrm:contract_lapsed:{r['id']}", severity="critical")
     expired = conn.execute("UPDATE hrm_contracts SET status='expired', updated_at=? WHERE status='active' "
                            "AND end_date IS NOT NULL AND end_date<?", (utcnow(), t.isoformat())).rowcount or 0
     soon = (t + timedelta(days=reminder_days())).isoformat()
@@ -904,9 +1079,8 @@ def contract_sweep(conn):
                           "FROM hrm_contracts c JOIN prob_employees e ON e.id=c.employee_id "
                           "WHERE c.status='active' AND c.end_date IS NOT NULL AND c.end_date>=? AND c.end_date<=?",
                           (t.isoformat(), soon)).fetchall():
-        reminded += bell(conn, "Contract expiring", f"{r['employee_code']} — contract ends {r['end_date']}",
-                         f"/hr/employees/{r['emp_id']}?tab=contracts",
-                         f"hrm:contract:{r['id']}:{r['end_date']}", severity="warning")
+        reminded += bell_hr(conn, "Contract expiring", f"{r['employee_code']} — contract ends {r['end_date']}",
+                            f"/hr/employees/{r['emp_id']}?tab=contracts", f"hrm:contract:{r['id']}:{r['end_date']}")
     return expired, reminded
 
 
@@ -920,8 +1094,17 @@ def contracts_list(user, f, lang="en"):
         where, args = [sql], list(params)
         t = today()
         view = f.get("view") or "expiring"
+        if view == "none":               # active employees with no live contract at all
+            rows = conn.execute(
+                "SELECT e.id AS employee_id, e.employee_code, e.employee_name, e.name_ar, e.contract_type, e.department, "
+                "e.hire_date AS start_date, d.name_en AS d_en, d.name_ar AS d_ar, d.name_tr AS d_tr FROM prob_employees e "
+                f"LEFT JOIN hrm_departments d ON d.id=e.dept_id WHERE {sql} AND {ACTIVE_SQL} AND COALESCE(e.is_deleted,0)=0 "
+                "AND NOT EXISTS (SELECT 1 FROM hrm_contracts c WHERE c.employee_id=e.id AND c.status='active') "
+                "ORDER BY e.hire_date IS NULL, e.hire_date, e.employee_code", params).fetchall()
+            out = [dict(r, status="none", dept=label(dict(r), "d", lang) or r["department"]) for r in rows[:500]]
+            return out, len(rows)
         if view == "expiring":
-            where.append("c.status='active' AND c.end_date IS NOT NULL AND c.end_date<=?")
+            where.append(f"((c.status='active' AND c.end_date IS NOT NULL AND c.end_date<=?) OR {_LAPSED})")
             args.append((t + timedelta(days=to_int(f.get("days")) or reminder_days())).isoformat())
         elif view in ("active", "expired", "superseded", "ended"):
             where.append("c.status=?")
@@ -933,7 +1116,7 @@ def contracts_list(user, f, lang="en"):
             "SELECT c.*, e.employee_code, e.employee_name, e.name_ar, d.name_en AS d_en, d.name_ar AS d_ar, "
             "d.name_tr AS d_tr, e.department FROM hrm_contracts c JOIN prob_employees e ON e.id=c.employee_id "
             "LEFT JOIN hrm_departments d ON d.id=e.dept_id WHERE " + " AND ".join(where)
-            + " ORDER BY c.end_date IS NULL, c.end_date, c.id LIMIT 500", args).fetchall()
+            + " ORDER BY CASE WHEN c.status='expired' THEN 0 ELSE 1 END, c.end_date IS NULL, c.end_date, c.id LIMIT 500", args).fetchall()
         out = []
         for r in rows:
             d = dict(r)
@@ -979,8 +1162,9 @@ def assignments(conn, emp_id):
         "WHERE a.employee_id=? ORDER BY a.valid_from DESC, a.id DESC", (emp_id,))]
 
 
-def employee_file(user, emp_id, lang="en"):
-    """Everything the /hr/employees/<id> tabs show, already masked for this viewer."""
+def employee_file(user, emp_id, lang="en", tab=None):
+    """What the /hr/employees/<id> tabs show, already masked for this viewer. With `tab` only that
+    tab's data is read (the others are empty)."""
     conn = get_db()
     try:
         emp = get_employee(conn, emp_id, lang)
@@ -991,17 +1175,32 @@ def employee_file(user, emp_id, lang="en"):
         nid = pii.dec(emp.get("national_id_enc"))
         emp["national_id"] = pii.mask(nid, show_s) if lvl in ("hr", "self") else ""
         emp["nid_unreadable"] = nid is None
+
+        def read(name, fn):
+            return fn() if tab in (None, name) else []
         out = {"emp": emp, "level": lvl, "show_sensitive": show_s,
                "show_amounts": lvl == "hr" and user_has_permission(user, "hrm_pay_amounts_view"),
-               "assignments": assignments(conn, emp_id), "contracts": contracts_of(conn, emp_id),
-               "leave": leave_summary(conn, emp_id), "attendance": attendance_summary(conn, emp_id),
-               "events": k.events(conn, employee_id=emp_id)}
+               "assignments": read("assignments", lambda: assignments(conn, emp_id)),
+               "contracts": read("contracts", lambda: contracts_of(conn, emp_id)),
+               "leave": read("time", lambda: leave_summary(conn, emp_id)),
+               "attendance": read("time", lambda: attendance_summary(conn, emp_id)),
+               "events": read("history", lambda: k.events(conn, employee_id=emp_id))}
         if lvl in ("hr", "self"):
-            out["docs"] = docs(conn, emp_id, user, lvl)
-            out["bank"] = bank(conn, emp_id, show_s)
-            out["statutory"] = statutory(conn, emp_id)
+            from .confirm import bank_waiting
+            from .profile_ext import custody
+            out["docs"] = read("documents", lambda: docs(conn, emp_id, user, lvl, lang))
+            out["bank"] = read("bank", lambda: bank(conn, emp_id, show_s))
+            out["bank_waiting"] = read("bank", lambda: bank_waiting(conn, emp_id)) or None
+            out["statutory"] = read("statutory", lambda: statutory(conn, emp_id))
+            out["custody"] = read("custody", lambda: custody(conn, emp_id))
+            out["past"] = read("personal", lambda: past_service(conn, emp_id))
+        if lvl == "hr":
+            from .confirm import agreed_salary
+            a = agreed_salary(conn, emp)
+            # whoever may not see amounts learns only that payroll has something to confirm
+            out["agreed"] = a if a is None or out["show_amounts"] else {"ref": a["ref"], "from": a["from"]}
         if out["show_amounts"]:
-            out["salaries"] = salary_rows(conn, emp_id)
+            out["salaries"] = read("assignments", lambda: salary_rows(conn, emp_id))
         out["file_instance"] = file_instance(conn, emp_id)
         return out
     finally:
@@ -1087,6 +1286,10 @@ def birthdays(start=None, n_days=7, lang="en"):
     return sorted(out, key=lambda x: (x["order"], x["name"] or ""))
 
 
+DQ_ISSUES = ("under_age", "no_birth_date", "no_contract", "no_salary", "no_bank", "no_hire_date", "no_department",
+             "no_manager", "manager_exited", "no_national_id", "duplicate_national_id", "no_shift")
+
+
 def data_quality(user, lang="en"):
     """Computed exceptions on the master (never stored). National ID values are never shown."""
     conn = get_db()
@@ -1094,22 +1297,42 @@ def data_quality(user, lang="en"):
         sql, params, level = scope_sql(user, "e", None)
         if level != "hr":
             return []
-        rows = conn.execute(_EMP_SQL + f"WHERE {sql} AND {ACTIVE_SQL} AND COALESCE(e.is_deleted,0)=0", params).fetchall()
+        t = today().isoformat()
+
+        def has(table, cond, args=()):          # employee ids that have such a row: one query per check
+            return {r["employee_id"] for r in conn.execute(f"SELECT DISTINCT employee_id FROM {table} WHERE {cond}", args)}
+        contract = has("hrm_contracts", "status='active'")
+        salary = has("hrm_salaries", "component='basic' AND valid_from<=? AND (valid_to IS NULL OR valid_to>=?)", (t, t))
+        paid_to = has("hrm_bank_accounts", "valid_to IS NULL OR valid_to>=?", (t,))
+        limit = min_age(conn)
+        rows = conn.execute(
+            "SELECT e.id, e.employee_code, e.employee_name, e.name_ar, e.department, e.dept_id, e.manager_employee_id, "
+            "e.hire_date, e.joining_date, e.birth_date, e.national_id_enc, e.national_id_hash, e.shift_id, e.pay_group, "
+            "d.name_en AS d_en, d.name_ar AS d_ar, d.name_tr AS d_tr, m.employment_status AS m_status, m.active AS m_active "
+            "FROM prob_employees e LEFT JOIN hrm_departments d ON d.id=e.dept_id LEFT JOIN prob_employees m ON "
+            f"m.id=e.manager_employee_id WHERE {sql} AND {ACTIVE_SQL} AND COALESCE(e.is_deleted,0)=0 "
+            "ORDER BY e.employee_code", params).fetchall()
         heads = {r["head_employee_id"] for r in conn.execute("SELECT head_employee_id FROM hrm_departments")}
         dups = {r["national_id_hash"] for r in conn.execute(
             "SELECT national_id_hash FROM prob_employees WHERE national_id_hash IS NOT NULL "
             "GROUP BY national_id_hash HAVING COUNT(*)>1")}
         out = []
         for r in rows:
-            e = decorate(r, lang)
-            for issue, bad in (("no_department", not e.get("dept_id")),
-                               ("no_manager", not e.get("manager_employee_id") and e["id"] not in heads),
-                               ("no_hire_date", not e.get("hire_date") and not e.get("joining_date")),
-                               ("no_national_id", not e.get("national_id_enc")),
-                               ("duplicate_national_id", e.get("national_id_hash") in dups)):
-                if bad:
-                    out.append({"id": e["id"], "code": e["employee_code"], "name": e["display_name"],
-                                "dept": e["dept"], "issue": issue})
+            e = dict(r)
+            mgr = e["manager_employee_id"]
+            bad = {"under_age": under_age(e["birth_date"], None, limit), "no_birth_date": not e["birth_date"],
+                   "no_contract": e["id"] not in contract, "no_salary": e["id"] not in salary,
+                   "no_bank": e["id"] not in paid_to and (e["pay_group"] or "").lower() != "cash",
+                   "no_hire_date": not e["hire_date"] and not e["joining_date"], "no_department": not e["dept_id"],
+                   "no_manager": not mgr and e["id"] not in heads,
+                   "manager_exited": mgr and status_of({"employment_status": e["m_status"], "active": e["m_active"]}) == "exited",
+                   "no_national_id": not e["national_id_enc"], "duplicate_national_id": e["national_id_hash"] in dups,
+                   "no_shift": not e["shift_id"]}
+            for issue in DQ_ISSUES:
+                if bad[issue]:
+                    out.append({"id": e["id"], "code": e["employee_code"], "issue": issue, "mgr": mgr,
+                                "name": e["name_ar"] if lang == "ar" and e["name_ar"] else e["employee_name"],
+                                "dept": label(e, "d", lang) or e["department"]})
         return out
     finally:
         conn.close()
@@ -1210,13 +1433,33 @@ def unlinked_suggestions(lang="en"):
     """Accounts whose self-typed employee code matches an employee not yet linked (HR confirms)."""
     conn = get_db()
     try:
-        return [dict(r) for r in conn.execute(
-            "SELECT u.id AS user_id, u.username, u.full_name, e.id AS emp_id, e.employee_code, e.employee_name "
+        rows = [dict(r) for r in conn.execute(
+            "SELECT u.id AS user_id, u.username, u.full_name, e.id AS emp_id, e.employee_code, e.employee_name, e.name_ar "
             "FROM users u JOIN prob_employees e ON e.employee_code=u.employee_id "
             "WHERE u.is_active=1 AND COALESCE(u.hrm_link_verified,0)=0 AND e.user_id IS NULL "
             "AND COALESCE(e.is_deleted,0)=0 ORDER BY e.employee_code LIMIT 200")]
     finally:
         conn.close()
+    codes = [r["emp_id"] for r in rows]
+    for r in rows:
+        # the user typed the code, so it proves nothing: 'sure' also needs two names in common and no rival
+        typed = set(_norm(r["full_name"] or "").split())
+        names = [set(_norm(n or "").split()) for n in (r["employee_name"], r["name_ar"])]
+        r["sure"] = codes.count(r["emp_id"]) == 1 and any(len(typed & n) >= 2 for n in names)
+    return rows
+
+
+def confirm_links(pairs, user):
+    """HR ticked several suggestions: each goes through link_user, and only while it is still a
+    suggestion. Returns (linked, refused)."""
+    open_ = {(r["user_id"], r["emp_id"]) for r in unlinked_suggestions()}
+    ok = bad = 0
+    for p in list(dict.fromkeys(pairs))[:200]:
+        uid, _, eid = str(p).partition(":")
+        pair = (to_int(uid), to_int(eid))
+        done = pair in open_ and p0.link_user(pair[1], pair[0], user)[0]
+        ok, bad = ok + bool(done), bad + (not done)
+    return ok, bad
 
 
 # ---- export (gated by hrm_data_export, audited) ------------------------------------------------
@@ -1272,8 +1515,9 @@ def my_work_items(user):
     try:
         if user_has_permission(user, "hrm_core_view"):
             soon = (today() + timedelta(days=reminder_days())).isoformat()
-            n = conn.execute("SELECT COUNT(*) AS n FROM hrm_contracts WHERE status='active' AND end_date IS NOT NULL "
-                             "AND end_date<=?", (soon,)).fetchone()["n"]
+            n = conn.execute("SELECT COUNT(*) AS n FROM hrm_contracts c JOIN prob_employees e ON e.id=c.employee_id WHERE "
+                             f"(c.status='active' AND c.end_date IS NOT NULL AND c.end_date<=?) OR {_LAPSED}",
+                             (soon,)).fetchone()["n"]
             if n:
                 out.append(("hrm.core.mw.contracts", n, "/hr/contracts"))
             n = conn.execute("SELECT COUNT(*) AS n FROM prob_employees WHERE employment_status='draft' "

@@ -292,6 +292,9 @@ def _run(app):
                                                                                              "employee_name": "x"}).status_code == 403)
     S.add_bank(emp["TA-1"], {"channel": "bank", "bank_code": "DEMO", "account": "1234567890123", "valid_from": "2026-01-01"},
                U("ta.pers"))
+    from app.hrm.core import confirm as CF         # a new account waits for a second person with pay access
+    check("bank: waits for a second person", not S.employee_file(U("ta.pers"), emp["TA-1"])["bank"]
+          and CF.decide_bank(CF.bank_waiting(c, emp["TA-1"])["id"], True, U("ta.hrm")) is None)
     f_admin = S.employee_file(U("ta.admin"), emp["TA-1"])
     f_pers = S.employee_file(U("ta.pers"), emp["TA-1"])
     check("masking: bank account masked without hrm_sensitive_view", "0123" in f_admin["bank"][0]["account"]
@@ -872,6 +875,11 @@ def _run(app):
     # ===================== 10. rules page + cross-surface ===============================
     r = hrm.post("/hr/settings/lifecycle", data={"_csrf": "tok", "p24_fm_threshold_pct": "12.5", "p25_notice_days": "45",
                                                  "p25_notice_effective_from": "2026-12-01", "contract_reminder_days": "45"})
+    # HR's own limit waits for the factory manager / CEO
+    wait = CF.threshold_waiting(c)
+    check("rules: the raise limit waits for the factory manager", wf._settings()["p24_fm_threshold_pct"] != "12.5" and wait
+          and CF.decide_threshold(wait["id"], True, U("ta.hrm")) == "hrm.core.err.second_person"
+          and CF.decide_threshold(wait["id"], True, U("ta.fm")) is None)
     st = wf._settings()
     check("rules: editing the notice period puts it back to BLOCKED", st["p25_notice_days"] == "45"
           and st["p25_rules_status"] == "blocked" and st["p24_fm_threshold_pct"] == "12.5")

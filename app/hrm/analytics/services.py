@@ -117,7 +117,7 @@ class Ctx:
             sql, args = sql + " AND e.dept_id=?", args + [self.dept]
         self.emps = [dict(r) for r in conn.execute(
             "SELECT e.id, e.employee_code, e.employee_name, e.name_ar, e.dept_id, e.job_id, e.department, e.gender, "
-            "e.birth_date, e.hire_date, e.joining_date, e.exit_date, e.employment_status, e.active, "
+            "e.birth_date, e.hire_date, e.joining_date, e.exit_date, e.employment_status, e.active, e.disabled, "
             "e.manager_employee_id, d.name_en AS d_en, d.name_ar AS d_ar, d.name_tr AS d_tr "
             "FROM prob_employees e LEFT JOIN hrm_departments d ON d.id=e.dept_id "
             f"WHERE COALESCE(e.is_deleted,0)=0 AND {sql}", args).fetchall()]
@@ -194,6 +194,21 @@ def _empty(columns, note=None, missing=False):
 
 
 # ---- the standard reports ------------------------------------------------------------------------
+def _disability_kpis(ctx, on, total):
+    """The company count for the legal quota: only for sensitive-data holders, never per department (a small
+    department would give the person away). The target shows once Legal's figure is in the settings."""
+    if ctx.dept or not user_has_permission(ctx.user, "hrm_sensitive_view"):
+        return []
+    n = sum(1 for e in ctx.emps if e.get("disabled") and active_on(e, on))
+    q = ctx.conn.execute("SELECT value FROM hrm_settings WHERE key='disability_quota_pct'").fetchone()
+    out = [("hrm.an.k.disabled", "With a registered disability", n, "int")]
+    if q and q["value"] and total:
+        from decimal import Decimal, ROUND_CEILING
+        need = (Decimal(q["value"]) * total / 100).to_integral_value(ROUND_CEILING)
+        out.append(("hrm.an.k.disabled_need", "Needed for the legal quota", int(need), "int"))
+    return out
+
+
 def r_headcount(ctx):
     d = ctx.f_to
     rows = {}
@@ -217,7 +232,7 @@ def r_headcount(ctx):
             "rows": out,
             "kpis": [("hrm.an.k.headcount", "Headcount", tot, "int"),
                      ("hrm.an.k.joined", "Joined", sum(r["joined"] for r in out), "int"),
-                     ("hrm.an.k.left", "Left", sum(r["left"] for r in out), "int")],
+                     ("hrm.an.k.left", "Left", sum(r["left"] for r in out), "int")] + _disability_kpis(ctx, d, tot),
             "chart": {"labels": [r["dept"] for r in out[:30]], "vals": [r["headcount"] for r in out[:30]],
                       "label": ("hrm.an.c.headcount", "Headcount")}, "note": None, "missing": False}
 

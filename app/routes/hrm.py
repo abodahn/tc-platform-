@@ -252,8 +252,13 @@ def hub():
         current_app.logger.exception("hr home story failed")
         facts = []
     role = "mgr" if procs else "emp"
+    try:
+        cards = home.cards(user)
+    except Exception:
+        current_app.logger.exception("hr home cards failed")
+        cards = []
     T = home.translator(lang)
-    return render_template("hrm/hub.html", role=role, pending=len(tasks), late=sum(1 for t in tasks if t.get("due_at") and t["due_at"] < now),
+    return render_template("hrm/hub.html", role=role, cards=cards, pending=len(tasks), late=sum(1 for t in tasks if t.get("due_at") and t["due_at"] < now),
                            waiting=waiting, now=now, facts=facts, hello=home.greeting(user, lang),
                            stages=stages, sel=sel, thread=thread, counted=counts is not None, me=me,
                            journey=home.journey(me) if role == "emp" else None, T=T, mine=mine,

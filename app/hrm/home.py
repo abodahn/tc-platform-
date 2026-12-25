@@ -30,6 +30,15 @@ _PAY_BUCKET = {"draft": "draft", "in_approval": "signing", "approved": "approved
                "disbursed": "paid", "paid": "paid"}
 
 
+def cards(user):
+    """[(i18n key, count, endpoint)] of the two short lists HR and payroll must not forget: what waits for a
+    second person, and what still blocks the system."""
+    from app.hrm.core import confirm, readiness
+    out = [("hrm.home.card_confirm", confirm.waiting(user)["n"], "hrm_core.confirmations"),
+           ("hrm.home.card_ready", readiness.open_count(user), "hrm_core.readiness")]
+    return [c for c in out if c[1]]
+
+
 def translator(lang):
     from app.hrm.analytics.services import _i18n
     d, en = _i18n(lang), _i18n("en")

@@ -33,17 +33,20 @@ from app.auth import current_user, login_required, permission_required
 from app.db import get_db, utcnow
 from app.hrm import services as p0
 from app.hrm import workflow as wf
+from app.hrm.core import confirm as CF
 from app.hrm.core import importer as imp
 from app.hrm.core import services as S
 from app.security import user_has_permission
 
 bp = Blueprint("hrm_core", __name__, url_prefix="/hr")
 
-TABS = ("personal", "assignments", "contracts", "documents", "statutory", "bank", "time", "account", "history",
+TABS = ("personal", "assignments", "contracts", "documents", "statutory", "bank", "custody", "time", "account", "history",
         "advances", "cases", "training",
         "family", "qualifications")      # lane J
-# tabs whose data other HR lanes own: shown with a link once their page exists (path prefix)
-LINKED_TABS = {"advances": "/hr/advances", "cases": "/hr/cases", "training": "/hr/training"}
+# tabs whose data other HR lanes own: (path prefix, the permissions its page asks for)
+LINKED_TABS = {"advances": ("/hr/payroll/advances", ("hrm_payroll_view", "hrm_payroll_manage", "hrm_payroll_approve")),
+               "cases": ("/hr/cases", ("hrm_er_view", "hrm_er_manage", "hrm_er_approve")),
+               "training": ("/hr/training", ("hrm_learn_view", "hrm_learn_manage", "hrm_learn_approve"))}
 TEAM_TABS = ("personal", "assignments", "time", "qualifications")    # lane J: + qualifications
 _LINK_ERR = {"forbidden": "hrm.core.err.forbidden", "already_linked": "hrm.core.err.already_linked",
              "not_found": "hrm.core.err.not_found",
@@ -135,6 +138,8 @@ def me():
         tiles = [t for t in tiles if t[0] != "/hr/team"]
     if not emp:
         tiles = [t for t in tiles if t[0] in ("/hr/approvals", "/hr/directory", "/hr/org")]
+    if not user_has_permission(user, _DIR_PERMS):
+        tiles = [t for t in tiles if t[0] not in ("/hr/directory", "/hr/org")]
     summary = None
     if emp:
         conn = get_db()
@@ -296,7 +301,12 @@ def employees_export():
 @permission_required("hrm_core_view")
 def quality():
     user = current_user()
-    return render_template("hrm/core/quality.html", rows=S.data_quality(user, lang(user)), active="hrm_employees")
+    rows = S.data_quality(user, lang(user))
+    counts = {i: sum(1 for r in rows if r["issue"] == i) for i in S.DQ_ISSUES}
+    issue = request.args.get("issue") if counts.get(request.args.get("issue")) else ""
+    shown = [r for r in rows if not issue or r["issue"] == issue]
+    return render_template("hrm/core/quality.html", rows=shown[:500], total=len(shown), counts=counts, issue=issue,
+                           can_bulk=user_has_permission(user, "hrm_core_manage"), active="hrm_employees")
 
 
 @bp.route("/employees/new", methods=["GET", "POST"])
@@ -323,26 +333,29 @@ def employee(emp_id):
     if S.my_employee_id(user) == emp_id:
         return redirect(url_for("hrm_core.me_profile"))
     from app.hrm.changes import services as CH
-    conn = get_db()
-    try:
-        CH.apply_due(conn)
-        conn.commit()
-    finally:
-        conn.close()
-    f = S.employee_file(user, emp_id, lang(user))
+    tab = request.args.get("tab") if request.args.get("tab") in TABS else "personal"
+    f = S.employee_file(user, emp_id, lang(user), tab)
     if not f:
         abort(404)
+    if f["level"] != "hr" and tab not in TEAM_TABS:
+        tab = "personal"                 # the team level reads that tab's fields from the row itself
     tabs = TABS if f["level"] == "hr" else TEAM_TABS
     paths = {r.rule for r in current_app.url_map.iter_rules()}
-    linked = {t: (p if any(r.startswith(p) for r in paths) else None) for t, p in LINKED_TABS.items()}
-    tab = request.args.get("tab") if request.args.get("tab") in tabs else "personal"
+    linked = {t: (p if any(r.startswith(p) for r in paths) else None) for t, (p, _) in LINKED_TABS.items()}
+    tabs = tuple(t for t in tabs if t not in LINKED_TABS or user_has_permission(user, LINKED_TABS[t][1]))
+    if tab not in tabs:
+        tab = "personal"
+    exits, changes = [], []
     conn = get_db()
     try:
-        exits = [dict(r) for r in conn.execute("SELECT id, reference, kind, status, lwd FROM hrm_exits WHERE "
-                                               "employee_id=? ORDER BY id DESC", (emp_id,))]
-        changes = [dict(r) for r in conn.execute("SELECT id, kind, status, effective_date FROM hrm_changes WHERE "
-                                                 "employee_id=? ORDER BY id DESC", (emp_id,))]
+        if tab == "history":
+            exits = [dict(r) for r in conn.execute("SELECT id, reference, kind, status, lwd FROM hrm_exits WHERE "
+                                                   "employee_id=? ORDER BY id DESC", (emp_id,))]
+        if tab == "assignments":
+            changes = [dict(r) for r in conn.execute("SELECT id, kind, status, effective_date FROM hrm_changes WHERE "
+                                                     "employee_id=? ORDER BY id DESC", (emp_id,))]
         can_change = CH.can_request(user, f["emp"], conn)
+        doc_types = list(S.doc_types(conn).values()) if tab == "documents" else []
     finally:
         conn.close()
     return render_template("hrm/core/employee.html", f=f, emp=f["emp"], tab=tab, tabs=tabs,
@@ -351,8 +364,8 @@ def employee(emp_id):
                            it_task=S.it_task_for(user, emp_id) if f["emp"]["status"] == "draft" else None,
                            can_link=user_has_permission(user, p0.LINK_PERMS),
                            users=S.link_candidates(request.args.get("uq", "")) if tab == "account" else [],
-                           opts=S.org_options(lang(user)) if tab == "personal" else None,
-                           jx=j_extras(user, emp_id, f["level"]),     # lane J
+                           doc_types=doc_types, may_pay=user_has_permission(user, CF.PAY),
+                           jx=j_extras(user, emp_id, f["level"], tab),     # lane J
                            active="hrm_employees")
 
 
@@ -444,8 +457,106 @@ def employee_statutory_cancel(emp_id, reg_id):
 @login_required
 @permission_required(*S.EDIT_PERMS)
 def employee_bank(emp_id):
-    _done(S.add_bank(emp_id, request.form, current_user()))
+    _done(S.add_bank(emp_id, request.form, current_user()), "hrm.core.bank.sent")
     return redirect(url_for("hrm_core.employee", emp_id=emp_id, tab="bank"))
+
+
+@bp.route("/confirmations")
+@login_required
+@permission_required(CF.PAY)
+def confirmations():
+    """Everything that waits for a second person: payment accounts, agreed salaries, pay imports, the raise limit."""
+    user = current_user()
+    return render_template("hrm/core/confirmations.html", w=CF.waiting(user, lang(user)), me=user.get("username"),
+                           can_threshold=CF.may_decide_threshold(user), active="hrm_confirm")
+
+
+def _confirm_back():
+    return redirect(_safe_next(request.form.get("next"), url_for("hrm_core.confirmations")))
+
+
+@bp.route("/confirmations/bank/<int:rid>", methods=["POST"])
+@login_required
+@permission_required(CF.PAY, "hrm_sensitive_view")       # the second person, or the one who typed it withdrawing it
+def confirm_bank(rid):
+    ok = request.form.get("decision") == "confirm"
+    _done(CF.decide_bank(rid, ok, current_user()), "hrm.core.cf.done" if ok else "hrm.core.cf.rejected")
+    return _confirm_back()
+
+
+@bp.route("/confirmations/salary/<int:emp_id>", methods=["POST"])
+@login_required
+@permission_required(CF.PAY)
+def confirm_salary(emp_id):
+    _done(CF.confirm_salary(emp_id, current_user()), "hrm.core.cf.done")
+    return _confirm_back()
+
+
+@bp.route("/confirmations/threshold/<int:cid>", methods=["POST"])
+@login_required
+@permission_required(CF.PAY)
+def confirm_threshold(cid):
+    ok = request.form.get("decision") == "confirm"
+    _done(CF.decide_threshold(cid, ok, current_user()), "hrm.core.cf.done" if ok else "hrm.core.cf.rejected")
+    return _confirm_back()
+
+
+@bp.route("/readiness")
+@login_required
+@permission_required("hrm_core_manage", "hrm_admin_manage")
+def readiness():
+    from app.hrm.core.readiness import items
+    user = current_user()
+    rows = items(user, lang=lang(user))
+    return render_template("hrm/core/readiness.html", rows=rows, active="hrm_readiness")
+
+
+@bp.route("/employees/<int:emp_id>/rehire", methods=["POST"])
+@login_required
+@permission_required(*S.EDIT_PERMS)
+def employee_rehire(emp_id):
+    _done(S.rehire(emp_id, request.form, current_user()), "hrm.core.reh.done")
+    return redirect(url_for("hrm_core.employee", emp_id=emp_id))
+
+
+@bp.route("/employees/<int:emp_id>/docs", methods=["POST"])
+@login_required
+@permission_required(*S.EDIT_PERMS)
+def employee_doc_add(emp_id):
+    _done(S.add_doc(emp_id, request.form.get("doc_type"), current_user()))
+    return redirect(url_for("hrm_core.employee", emp_id=emp_id, tab="documents"))
+
+
+@bp.route("/employees/<int:emp_id>/custody", methods=["POST"])
+@bp.route("/employees/<int:emp_id>/custody/<int:cid>/return", methods=["POST"])
+@login_required
+@permission_required(*S.EDIT_PERMS)
+def employee_custody(emp_id, cid=None):
+    u = current_user()
+    _done(_px.return_custody(emp_id, cid, request.form, u) if cid else _px.give_custody(emp_id, request.form, u))
+    return redirect(url_for("hrm_core.employee", emp_id=emp_id, tab="custody"))
+
+
+@bp.route("/me/custody/<int:cid>/sign", methods=["POST"])
+@login_required
+def me_custody_sign(cid):
+    _done(_px.sign_custody(cid, current_user()))
+    return redirect(url_for("hrm_core.me_profile"))
+
+
+@bp.route("/settings/documents", methods=["GET", "POST"])
+@login_required
+@permission_required("hrm_core_manage")
+def doc_types():
+    if request.method == "POST":
+        _done(_px.save_doc_type(request.form, current_user()))
+        return redirect(url_for("hrm_core.doc_types"))
+    conn = get_db()
+    try:
+        rows = list(S.doc_types(conn, False).values())
+    finally:
+        conn.close()
+    return render_template("hrm/core/doc_types.html", rows=rows, active="hrm_doc_types")
 
 
 @bp.route("/employees/<int:emp_id>/contracts", methods=["POST"])
@@ -474,6 +585,17 @@ def links():
     return render_template("hrm/core/links.html", suggestions=S.unlinked_suggestions(),
                            users=S.link_candidates(request.args.get("q", "").strip()), q=request.args.get("q", ""),
                            active="hrm_links")
+
+
+@bp.route("/employees/links/confirm", methods=["POST"])
+@login_required
+@permission_required(*p0.LINK_PERMS)
+def links_confirm():
+    """The ticked suggestions at once."""
+    ok, bad = S.confirm_links(request.form.getlist("pair"), current_user())
+    flash("hrm.core.links.done_some" if ok and bad else "hrm.core.links.done" if ok else "hrm.core.links.done_none",
+          "success" if ok and not bad else "error")
+    return redirect(url_for("hrm_core.links"))
 
 
 # ---- contracts --------------------------------------------------------------------------
@@ -509,9 +631,12 @@ def contracts_remind():
 
 
 # ---- import -----------------------------------------------------------------------------
+_IMPORT_PERMS = S.EDIT_PERMS + (imp.SECOND,)         # payroll opens and applies the batches HR staged
+
+
 @bp.route("/import", methods=["GET", "POST"])
 @login_required
-@permission_required(*S.EDIT_PERMS)
+@permission_required(*_IMPORT_PERMS)
 def import_page():
     user = current_user()
     if request.method == "POST":
@@ -525,8 +650,8 @@ def import_page():
             else:
                 return redirect(url_for("hrm_core.import_batch", bid=bid))
     from app import tabular
-    return render_template("hrm/core/import.html", batches=imp.batches(), accept=tabular.ACCEPT,
-                           head=imp.TEMPLATE_HEAD, amounts=user_has_permission(user, "hrm_pay_amounts_view"),
+    return render_template("hrm/core/import.html", batches=imp.batches(user), accept=tabular.ACCEPT,
+                           head=imp.TEMPLATE_HEAD, can_upload=S.can_edit(user), amounts=user_has_permission(user, "hrm_pay_amounts_view"),
                            active="hrm_import")
 
 
@@ -542,21 +667,27 @@ def import_template():
 
 @bp.route("/import/<int:bid>")
 @login_required
-@permission_required(*S.EDIT_PERMS)
+@permission_required(*_IMPORT_PERMS)
 def import_batch(bid):
-    b, rows = imp.batch(bid)
+    user = current_user()
+    b, rows = imp.batch(bid, user)
     if not b:
         abort(404)
-    return render_template("hrm/core/import_batch.html", b=b, rows=rows, active="hrm_import")
+    money = b["with_salary"] or b["with_bank"]
+    return render_template("hrm/core/import_batch.html", b=b, rows=rows, money=money, why=imp.may_apply(user, b),
+                           others=imp.second_people(b) if money and b["status"] in ("staged", "applying") else [],
+                           can_discard=S.can_edit(user), go=request.args.get("go") == "1", active="hrm_import")
 
 
 @bp.route("/import/<int:bid>/apply", methods=["POST"])
 @login_required
-@permission_required(*S.EDIT_PERMS)
+@permission_required(*_IMPORT_PERMS)
 def import_apply(bid):
     done, err = imp.apply(bid, current_user())
     if err:
         flash(err, "error")
+    elif done["left"]:
+        return redirect(url_for("hrm_core.import_batch", bid=bid, go=1))      # the page carries on by itself
     else:
         flash("hrm.core.imp.applied", "success")
     return redirect(url_for("hrm_core.import_batch", bid=bid))
@@ -574,7 +705,7 @@ def import_discard(bid):
 RULE_KEYS = ("p24_fm_threshold_pct", "p25_notice_days", "p25_notice_effective_from", "contract_reminder_days",
              "letter_salary_amounts",
              # lane J: settlement formula values (BLOCKED with the notice rule) + document-expiry reminders
-             "p25_daily_divisor", "p25_rate_base", "doc_expiry_reminder_days")
+             "p25_daily_divisor", "p25_rate_base", "doc_expiry_reminder_days", "disability_quota_pct")
 _EOS_BANDS = tuple(f"p25_eos_bands_{k_}" for k_ in ("resignation", "termination", "end_of_contract", "retirement", "death"))
 RULE_KEYS += _EOS_BANDS + ("p25_employer_notice_days",)      # lane J: one end-of-service scale per exit kind
 _P25_FORMULA = ("p25_employer_notice_days", "p25_notice_days", "p25_notice_effective_from", "p25_daily_divisor", "p25_rate_base") + _EOS_BANDS
@@ -590,7 +721,7 @@ def rules():
         for k_ in _EOS_BANDS:
             vals[k_] = (request.form.get(k_) or "").strip()[:200]
         bad = [k for k in ("p24_fm_threshold_pct", "p25_notice_days", "contract_reminder_days", "p25_daily_divisor",
-                           "doc_expiry_reminder_days")
+                           "doc_expiry_reminder_days", "disability_quota_pct")
                if vals[k] and S.dec(vals[k]) is None]
         # ---- lane J: formula values ----
         from app.hrm.payroll_engine.settlement import parse_bands
@@ -609,6 +740,12 @@ def rules():
         if bad:
             flash("hrm.core.err.rules", "error")
             return redirect(url_for("hrm_core.rules"))
+        # HR's own limit on what it may approve alone: a change waits for the factory manager or the CEO
+        limit = vals.pop("p24_fm_threshold_pct")
+        if (S.dec(limit) if limit else None) != (S.dec(wf._settings().get("p24_fm_threshold_pct") or "")):
+            from app.hrm.admin import services as AD
+            _, err = AD.propose(user, "p24_fm_threshold_pct", limit, None, "changed on the lifecycle rules page")
+            flash(err or "hrm.core.rules.threshold_wait", "error" if err else "success")
         # confirming is a named, dated act; any edit of the notice rule / formula puts it back to blocked.
         # lane J: two people — a save that changes them is never a confirmation, and the confirmer
         # (hrm_exit_approve) must not be the person who last edited them.
@@ -632,13 +769,19 @@ def rules():
                 else:
                     conn.execute("INSERT INTO hrm_settings (key, value, updated_at, updated_by) VALUES (?,?,?,?)",
                                  (k_, v, utcnow(), user.get("username")))
-            S.audit(conn, user, "hrm_rules_update", ", ".join(f"{k_}={v}" for k_, v in vals.items()))
+            S.audit(conn, user, "hrm_rules_update", "; ".join(f"{k_}: {st.get(k_) or '-'} -> {v or '-'}" for k_, v in vals.items()
+                                                              if (st.get(k_) or "") != v) or "no change")
             conn.commit()
         finally:
             conn.close()
         flash("hrm.msg.saved", "success")
         return redirect(url_for("hrm_core.rules"))
-    return render_template("hrm/core/rules.html", st=wf._settings(), active="hrm_rules")
+    conn = get_db()
+    try:
+        waiting = CF.threshold_waiting(conn)
+    finally:
+        conn.close()
+    return render_template("hrm/core/rules.html", st=wf._settings(), waiting=waiting, active="hrm_rules")
 
 
 # HR reports for the shared hub (/reports): declarations only, no DB work at import.
@@ -654,11 +797,12 @@ from app.hrm.core import org_ext as _org              # noqa: E402
 from app.hrm.core import profile_ext as _px           # noqa: E402
 
 
-def j_extras(user, emp_id, level):
+def j_extras(user, emp_id, level, tab=None):
     conn = get_db()
     try:
-        x = _px.extras(conn, emp_id, level)
-        if level == "hr":
+        x = _px.extras(conn, emp_id, level) if tab in (None, "personal", "family", "qualifications") else \
+            {"has_photo": bool(_px.photo_ids(conn, [emp_id]))}
+        if level == "hr" and tab in (None, "documents"):
             x["doc_expiry"] = {r["id"]: r["expiry_date"] for r in conn.execute(
                 "SELECT id, expiry_date FROM hrm_employee_docs WHERE employee_id=?", (emp_id,))}
     finally:
@@ -820,7 +964,7 @@ def letter_templates():
 @permission_required("hrm_core_manage")
 def employees_bulk():
     user = current_user()
-    f = _filters()
+    f = dict(_filters(), mgr=request.args.get("mgr", ""))
     results = None
     if request.method == "POST":
         field = request.form.get("field")

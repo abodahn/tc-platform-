@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Waiting for a second person{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.core.cf.title">Waiting for a second person</h1>
+  <div class="sub" data-i18n="hrm.core.cf.sub">Pay data and HR's own limits change only after someone else checks them. Until you confirm, the old value stays in use.</div>
+</div></div>
+
+{% macro who(r) %}<b>{{ r.name_ar if cu.lang_pref == 'ar' and r.name_ar else r.employee_name }}</b> <span class="muted" dir="ltr">{{ r.employee_code }}</span>{% endmacro %}
+{% if not (w.bank or w.salary or w.imports or w.threshold) %}<div class="panel"><div class="panel-pad muted" style="text-align:center" data-i18n="hrm.core.cf.none">Nothing is waiting for you.</div></div>{% endif %}
+
+{% if w.threshold %}{% set t = w.threshold %}
+<div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.rules.threshold">A raise above this percent also needs the Factory Manager</h3></div><div class="panel-pad"><div class="hra-act">
+  <div><bdi dir="ltr"><b>{{ t.old_value or '—' }}% → {{ t.new_value or '—' }}%</b></bdi> · <bdi>{{ t.requested_by }}</bdi> · <span data-i18n="hrm.core.asg.from">From</span> <bdi>{{ t.effective_from }}</bdi>{% if t.reason %}<div class="muted">{{ t.reason|ut }}</div>{% endif %}</div>
+  {% if (can_threshold and t.requested_by != me) or t.requested_by == me %}
+  <form method="post" action="{{ url_for('hrm_core.confirm_threshold', cid=t.id) }}" class="acts"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {% if can_threshold and t.requested_by != me %}<button class="btn btn-primary btn-sm" name="decision" value="confirm" data-i18n="hrm.core.cf.confirm">Confirm</button>{% endif %}
+    <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.core.cf.reject">Reject</button></form>
+  {% endif %}
+</div></div></div>
+{% endif %}
+
+{% if w.salary %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.core.cf.h_salary">Agreed salaries of new hires</h3><span class="badge-count">{{ w.salary|length }}</span></div><div class="panel-pad">
+  {% for r in w.salary %}<div class="hra-act">
+    <div>{{ who(r) }}<div><bdi dir="ltr"><b>{{ r.basic }}{% if r.allowances %} + {{ r.allowances }}{% endif %} {{ r.currency }}</b></bdi> · <span data-i18n="hrm.core.asg.from">From</span> <bdi>{{ r.from }}</bdi> · <bdi dir="ltr">{{ r.ref }}</bdi></div></div>
+    <form method="post" action="{{ url_for('hrm_core.confirm_salary', emp_id=r.employee_id) }}" class="acts"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-primary btn-sm" data-i18n="hrm.core.cf.salary_ok">Make it the salary of record</button></form>
+  </div>{% endfor %}
+</div></div>
+{% endif %}
+
+{% if w.bank %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.core.cf.h_bank">New payment accounts</h3><span class="badge-count">{{ w.bank|length }}</span></div><div class="panel-pad">
+  {% for r in w.bank %}<div class="hra-act">
+    <div>{{ who(r) }}<div><bdi dir="ltr"><b>{{ r.old }} → {{ r.dest }}</b></bdi>{% if r.bank_code %} ({{ r.bank_code }}){% endif %} · <span data-i18n="hrm.core.asg.from">From</span> <bdi>{{ r.valid_from }}</bdi> · <bdi>{{ r.created_by }}</bdi></div></div>
+    <form method="post" action="{{ url_for('hrm_core.confirm_bank', rid=r.id) }}" class="acts"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      {% if not r.mine %}<button class="btn btn-primary btn-sm" name="decision" value="confirm" data-i18n="hrm.core.cf.confirm">Confirm</button>{% endif %}
+      <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.core.cf.reject">Reject</button></form>
+  </div>{% endfor %}
+</div></div>
+{% endif %}
+
+{% if w.imports %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.core.cf.h_imports">Imports that carry pay data</h3><span class="badge-count">{{ w.imports|length }}</span></div><div class="panel-pad">
+  {% for b in w.imports %}<div class="hra-act"><div><b dir="ltr">{{ b.file_name }}</b> · {{ ui.status('hrm.core.imp.st_', b.status) }}<div class="muted"><bdi>{{ b.created_by }}</bdi> · <bdi>{{ b.created_at|lt }}</bdi> · <span data-i18n="hrm.core.imp.counts">New / changed / same / errors</span>: <bdi dir="ltr">{{ b.creates }} / {{ b.updates }} / {{ b.unchanged }} / {{ b.errors }}</bdi></div></div>
+    <div class="acts"><a class="btn btn-primary btn-sm" href="{{ url_for('hrm_core.import_batch', bid=b.id) }}" data-i18n="hrm.core.cf.open">Open and check</a></div></div>{% endfor %}
+</div></div>
+{% endif %}
+</div>
+{% endblock %}

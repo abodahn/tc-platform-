@@ -51,7 +51,7 @@ DESKS = [
     ("hrd_people", "hrm.desk.people", [
         ("employees", "nav", ["hrm_employees", "hrm_contracts", "hrm_positions", "hrm_doc_expiry"]),
         ("changes", "nav", ["hrm_changes", "hrm_exits"]),
-        ("data", "nav", ["hrm_import", "hrm_links", "hrm_bulk"]),
+        ("data", "nav", ["hrm_import", "hrm_links", "hrm_bulk", "hrm_confirm"]),
         ("legacy", "nav", ["people", "ppl_attendance", "ppl_leave", "ppl_skills"])]),
     ("hrd_time", "hrm.desk.time", [
         ("time", "nav", ["hrm_time_console", "hrm_time_roster", "hrm_time_overtime", "hrm_time_periods",
@@ -81,7 +81,7 @@ DESKS = [
         ("travel", "nav", ["hrm_trv"])]),
     ("hrd_setup", "hrm.desk.setup", [
         ("reports", "nav", ["hrm_an_reports", "hrm_an_analytics", "hrm_an_exec"]),
-        ("settings", "nav", ["hrm_settings_org", "hrm_rules", "hrm_letters", "hrm_er_settings", "hrm_adm_matrix",
+        ("settings", "nav", ["hrm_readiness", "hrm_settings_org", "hrm_rules", "hrm_doc_types", "hrm_letters", "hrm_er_settings", "hrm_adm_matrix",
                              "hrm_adm_config", "hrm_adm_roles"])]),
 ]
 DESK_KEYS = [d[0] for d in DESKS]
