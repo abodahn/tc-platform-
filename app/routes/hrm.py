@@ -368,7 +368,8 @@ def approvals_act(task_id):
               "success")
     else:
         e = res["error"]          # lanes A/C: workflow hooks veto with their own i18n key (hrm.*)
-        flash(_ERR.get(e, e if e.startswith("hrm.") else "hrm.msg.save_failed"), "error")
+        from app.routes.hrm_core import say
+        flash(_ERR.get(e, say(e) if e.startswith("hrm.") else "hrm.msg.save_failed"), "error")
     return redirect(url_for("hrm.approvals"))
 
 

@@ -462,6 +462,18 @@ def run():
         check("timeline: a plain user may not", P.timeline(U("pf.plain"), emp["PF-E1"])[0] is None)
         check("timeline: department-scoped HR outside the scope may not", P.timeline(U("pf.scoped"), emp["PF-E1"])[0]
               is None)
+        put("INSERT INTO prob_cases (case_no, employee_id, probation_start_date, status) VALUES ('PC-DEMO', ?, '2026-01-01', 'draft')",
+            emp["PF-E1"])
+        put("INSERT INTO hrm_exits (reference, employee_id, kind, status, lwd) VALUES ('EX-DEMO', ?, 'resignation', 'cancelled', "
+            "'2026-02-01')", emp["PF-E1"])
+
+        def links(un):
+            return {x["kind"]: x["url"] for x in P.timeline(U(un), emp["PF-E1"])[1] if x["kind"] in ("probation_start", "exit")}
+        a, b, m = links("pf.hrm"), links("pf.od"), links("pf.mgr")
+        check("timeline: a link only where its page opens for the reader", a["probation_start"] and a["exit"]
+              and b == {"probation_start": None, "exit": None} and m["probation_start"] and m["exit"], (a, b, m))
+        put("DELETE FROM hrm_exits WHERE reference='EX-DEMO'")
+        put("DELETE FROM prob_cases WHERE case_no='PC-DEMO'")
         lc = P.lifecycle_list(U("pf.hrm"), {"q": "PF-E"})
         check("lifecycle list shows the last rating", any(r["id"] == emp["PF-E1"] and r["last_rating"] == 5 for r in lc))
 

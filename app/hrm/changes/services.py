@@ -414,6 +414,40 @@ def _book_arrears(conn, ch, items, user):
     return None
 
 
+def _without_leaver(conn, ch, to, user=None):
+    """`to` without its new manager when that person has left since the change was written: the present
+    manager stays, on the file and in the dated history, and HR is told to choose another."""
+    mgr = to.get("manager_employee_id")
+    emp = conn.execute("SELECT employee_code, manager_employee_id FROM prob_employees WHERE id=?", (ch["employee_id"],)).fetchone()
+    if not mgr or mgr == emp["manager_employee_id"]:
+        return to
+    m = conn.execute("SELECT employee_code, employment_status, active, is_deleted FROM prob_employees WHERE id=?", (mgr,)).fetchone()
+    if m and not m["is_deleted"] and S.status_of(dict(m)) != "exited":
+        return to
+    conn.execute("UPDATE hrm_assignments SET manager_employee_id=? WHERE employee_id=? AND manager_employee_id=? AND valid_from>=?",
+                 (emp["manager_employee_id"], ch["employee_id"], mgr, ch["effective_date"]))
+    S.audit(conn, user, "hrm_change_manager_left", f"{emp['employee_code']}: #{ch['id']} new manager "
+            f"{m['employee_code'] if m else mgr} -> not applied, the present manager stays")
+    S.bell_hr(conn, "New manager has left", f"{emp['employee_code']} · change #{ch['id']}: the new manager no longer works "
+              "here, the present manager stays", f"/hr/changes/{ch['id']}", f"hrm:change:{ch['id']}:mgr_left")
+    return {f: v for f, v in to.items() if f != "manager_employee_id"}
+
+
+def _place_on(conn, emp, day):
+    """Department, job, manager ... of one employee on a date: the dated row for a past day, else the file
+    plus the approved changes that take effect by then."""
+    if day < S.today().isoformat():
+        r = conn.execute("SELECT * FROM hrm_assignments WHERE employee_id=? AND valid_from<=? AND (valid_to IS NULL OR valid_to>=?) "
+                         "ORDER BY COALESCE(valid_from,'') DESC, id DESC LIMIT 1", (emp["id"], day, day)).fetchone()
+        if r:
+            return {d: r[d] for d in DIMS}
+    out = {d: emp.get(d) for d in DIMS}
+    for r in conn.execute("SELECT to_json FROM hrm_changes WHERE employee_id=? AND status='approved' AND effective_date<=? "
+                          "ORDER BY effective_date, id", (emp["id"], day)).fetchall():
+        out.update({d: v for d, v in json.loads(r["to_json"] or "{}").items() if d in DIMS})
+    return out
+
+
 def _move_master(conn, emp_id, to, by="system"):
     vals = {d: to[d] for d in DIMS if d in to}
     if not vals:
@@ -438,10 +472,10 @@ def _move_master(conn, emp_id, to, by="system"):
 def apply_change(conn, ch, user):
     """Write the approved change: dated assignment + salary rows + event; master fields now
     when the effective date has come, else on that day (apply_due). Error code or None."""
-    to = json.loads(ch["to_json"] or "{}")
+    to = _without_leaver(conn, ch, json.loads(ch["to_json"] or "{}"), user)
     emp = dict(conn.execute("SELECT * FROM prob_employees WHERE id=?", (ch["employee_id"],)).fetchone())
     if set(DIMS) & set(to):
-        dims = {d: to.get(d, emp.get(d)) for d in DIMS}
+        dims = {**_place_on(conn, emp, ch["effective_date"]), **{d: to[d] for d in DIMS if d in to}}
         S.write_assignment(conn, emp["id"], dims, ch["effective_date"], ch["kind"], user, change_id=ch["id"])
     owed = arrears(conn, emp["id"], ch["effective_date"], to.get("salary"))      # before the new rows
     for comp, amt in (to.get("salary") or {}).items():
@@ -471,7 +505,7 @@ def apply_due(conn):
     n = 0
     for ch in conn.execute("SELECT * FROM hrm_changes WHERE status='approved' AND effective_date<=? "
                            "ORDER BY effective_date, id", (S.today().isoformat(),)).fetchall():
-        _move_master(conn, ch["employee_id"], json.loads(ch["to_json"] or "{}"))
+        _move_master(conn, ch["employee_id"], _without_leaver(conn, ch, json.loads(ch["to_json"] or "{}")))
         conn.execute("UPDATE hrm_changes SET status='applied', applied_at=?, updated_at=? WHERE id=?",
                      (utcnow(), utcnow(), ch["id"]))
         n += 1

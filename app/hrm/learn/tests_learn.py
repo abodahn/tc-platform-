@@ -556,6 +556,9 @@ def run():
               other.get(f"/hr/skills/employee/{emp['LN-E1']}").status_code == 404)
         check("the line manager opens the team member's record",
               mgr.get(f"/hr/training?employee_id={emp['LN-E1']}").status_code == 200)
+        body = {n: client(n).get(f"/hr/training?employee_id={emp['LN-E1']}").get_data(as_text=True) for n in ("ln.trn", "ln.hrm")}
+        check("the way back is the employee file only for who may open it", f'/hr/employees/{emp["LN-E1"]}"' in body["ln.hrm"]
+              and f'/hr/employees/{emp["LN-E1"]}"' not in body["ln.trn"])
         r = me.get(f"/hr/training?employee_id={emp['LN-E1']}")
         check("the employee is sent to their own page", r.status_code == 302 and "/hr/me/learning" in r.location)
         rq_page = other.get(f"/hr/learning/requests/{rq2}")

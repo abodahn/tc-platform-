@@ -11,7 +11,7 @@ ROLES = ("hr_manager", "hr_personnel_manager", "hr_personnel", "payroll_maker", 
          "factory_manager", "ceo", "it_onboarding", "hr_recruiter")
 # data gaps that stop pay, registration or an approval (the rest stays on the data-quality page)
 DATA = ("under_age", "no_contract", "no_salary", "no_bank", "no_hire_date", "no_birth_date", "no_manager", "manager_exited",
-        "no_national_id", "duplicate_national_id")
+        "no_national_id", "duplicate_national_id", "nid_birth", "no_probation")
 
 
 def items(user, data=True, lang="en"):

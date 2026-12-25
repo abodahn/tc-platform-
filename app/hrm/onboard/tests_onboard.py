@@ -349,6 +349,8 @@ def run():
                                                                "on.hrm"))
         check("plain user: someone's plan 403", plain.get(f"/hr/onboarding/plans/{pid}").status_code == 403)
         check("buddy sees the plan they are named on", buddy.get(f"/hr/onboarding/plans/{pid}").status_code == 200)
+        check("the HR manager, who may save the plan, gets the buddy list with the present one chosen",
+              f'<option value="{uid["on.buddy"]}" selected' in hrm.get(f"/hr/onboarding/plans/{pid}").get_data(as_text=True))
         check("the buddy never sees the 360 ratings / comments",
               "Demo strength text" not in buddy.get(f"/hr/onboarding/plans/{pid}").get_data(as_text=True))
         check("the employee never sees the 360 ratings / comments",

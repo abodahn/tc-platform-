@@ -362,6 +362,78 @@ def assignment_locked(emp):
     return emp is not None and status_of(emp) != "draft"
 
 
+def _clean_nid(conn, form, user, emp, vals):
+    """The typed national ID, checked and written into `vals`; '' when none was typed or it is the stored one."""
+    nid = pii.clean(form.get("national_id"))
+    if not nid:
+        return ""
+    if not user_has_permission(user, "hrm_sensitive_view"):
+        raise Err("hrm.core.err.sensitive")
+    if not (nid.isdigit() and len(nid) == 14) and not (nid.isalnum() and 6 <= len(nid) <= 20 and not nid.isdigit()):
+        raise Err("hrm.core.err.nid")
+    h = pii.keyed_hash(nid)
+    dup = conn.execute("SELECT employment_status, active FROM prob_employees WHERE national_id_hash=? AND id<>?",
+                       (h, emp["id"] if emp else 0)).fetchone()
+    if dup:                  # a former employee comes back on the same file (rehire), never on a second one
+        raise Err("hrm.core.err.nid_former" if status_of(dict(dup)) == "exited" else "hrm.core.err.nid_duplicate")
+    vals["national_id_enc"], vals["national_id_hash"] = pii.enc(nid), h
+    return "" if emp and emp.get("national_id_hash") == h else nid
+
+
+PROBATION_MONTHS = 3        # what an offer gives when nobody chose less (recruit/pipeline.py); also its most
+
+
+def probation_end(start, months=PROBATION_MONTHS):
+    from app.hrm.recruit.common import add_months
+    return (add_months(date.fromisoformat(str(start)[:10]), months) - timedelta(days=1)).isoformat()
+
+
+def _clean_probation(conn, form, emp, vals):
+    """'Probation ends on' typed by HR. A file that is confirmed or has an open case keeps its dates here:
+    the case itself extends or ends them."""
+    if emp is None or "probation_end_date" not in form:
+        return
+    end = iso(form.get("probation_end_date"))
+    if (end or "") == (emp.get("probation_end_date") or "")[:10]:
+        return
+    if emp.get("confirmed_on") or conn.execute("SELECT 1 FROM prob_cases WHERE employee_id=? AND COALESCE(is_deleted,0)=0 "
+                                               "AND status NOT IN ('approved','rejected','closed','cancelled')", (emp["id"],)).fetchone():
+        raise Err("hrm.core.err.probation_case")
+    hire = vals.get("hire_date") or emp.get("hire_date") or emp.get("joining_date")
+    if end and not (hire and hire[:10] <= end <= probation_end(hire)):
+        raise Err("hrm.core.err.probation_range")
+    vals["probation_start_date"], vals["probation_end_date"] = (hire[:10] if end else None), end
+
+
+def move_start(conn, emp, vals):
+    """The first day of a draft hire moved: the probation keeps its length from the new day (into `vals`), and
+    the onboarding plan, its open tasks, the arrival list and the IT request move by the same days."""
+    old, new = (emp.get("hire_date") or "")[:10], vals.get("hire_date")
+    if status_of(emp) != "draft" or not old or not new or old == new:
+        return
+    days = timedelta(days=(date.fromisoformat(new) - date.fromisoformat(old)).days)
+
+    def later(d):
+        return (date.fromisoformat(d[:10]) + days).isoformat() if d else d
+    was = (emp.get("probation_end_date") or "")[:10]
+    if was and not emp.get("confirmed_on") and "probation_end_date" not in vals:
+        start = (emp.get("probation_start_date") or old)[:10]
+        full = next((m for m in (1, 2, 3) if probation_end(start, m) == was), None)     # whole months stay whole months
+        vals["probation_start_date"], vals["probation_end_date"] = new, probation_end(new, full) if full else later(was)
+    for p in conn.execute("SELECT id, start_date, day90_date FROM hrm_onb_plans WHERE employee_id=? AND status='active'",
+                          (emp["id"],)).fetchall():
+        day90 = vals.get("probation_end_date") if was and (p["day90_date"] or "")[:10] == was else None
+        conn.execute("UPDATE hrm_onb_plans SET start_date=?, day90_date=?, updated_at=? WHERE id=?",
+                     (later(p["start_date"]), day90 or later(p["day90_date"]), utcnow(), p["id"]))
+        for t in conn.execute("SELECT id, due_date FROM hrm_onb_tasks WHERE plan_id=? AND status='open' AND due_date IS NOT NULL",
+                              (p["id"],)).fetchall():
+            conn.execute("UPDATE hrm_onb_tasks SET due_date=? WHERE id=?", (later(t["due_date"]), t["id"]))
+    conn.execute("UPDATE hrm_onb_preboarding SET joining_date=?, updated_at=? WHERE employee_id=? AND joining_date=? AND "
+                 "status<>'cancelled'", (new, utcnow(), emp["id"], old))
+    conn.execute("UPDATE hrm_it_handoffs SET needed_by=? WHERE employee_id=? AND needed_by=? AND status='open'",
+                 (new, emp["id"], old))
+
+
 def clean_master(conn, form, user, emp=None):
     """Validated column -> value dict from a form. Raises Err."""
     vals = {}
@@ -397,8 +469,17 @@ def clean_master(conn, form, user, emp=None):
         m = conn.execute("SELECT employment_status, active FROM prob_employees WHERE id=?", (mgr,)).fetchone()
         if status_of(dict(m)) == "exited":
             raise Err("hrm.core.err.manager_exited")
+    nid = _clean_nid(conn, form, user, emp, vals)
+    birth = vals["birth_date"] if "birth_date" in vals else (emp or {}).get("birth_date")
+    if nid or ("birth_date" in vals and (birth or None) != ((emp or {}).get("birth_date") or None)):
+        said = pii.nid_birth(nid or pii.dec((emp or {}).get("national_id_enc")))     # what the ID itself says
+        if nid and said == "":
+            raise Err("hrm.core.err.nid_date")
+        if said and birth and birth[:10] != said:
+            raise Err("hrm.core.err.nid_birth")
+        if said and not birth:
+            vals["birth_date"] = birth = said
     if any(vals.get(c) and vals[c] != (emp or {}).get(c) for c in DATE_FIELDS):
-        birth = vals["birth_date"] if "birth_date" in vals else (emp or {}).get("birth_date")
         if under_age(birth, vals.get("hire_date") or (emp or {}).get("hire_date"), min_age(conn)):
             raise Err("hrm.core.err.under_age")
     if "has_disability" in form:             # the block is on the form only for sensitive-data holders
@@ -411,18 +492,6 @@ def clean_master(conn, form, user, emp=None):
         s = conn.execute("SELECT department_id FROM hrm_sections WHERE id=?", (vals["section_id"],)).fetchone()
         if s and s["department_id"] and s["department_id"] != vals["dept_id"]:
             raise Err("hrm.core.err.section_dept")
-    nid = pii.clean(form.get("national_id"))
-    if nid:
-        if not user_has_permission(user, "hrm_sensitive_view"):
-            raise Err("hrm.core.err.sensitive")
-        if not (nid.isdigit() and len(nid) == 14) and not (nid.isalnum() and 6 <= len(nid) <= 20 and not nid.isdigit()):
-            raise Err("hrm.core.err.nid")
-        h = pii.keyed_hash(nid)
-        dup = conn.execute("SELECT employment_status, active FROM prob_employees WHERE national_id_hash=? AND id<>?",
-                           (h, emp["id"] if emp else 0)).fetchone()
-        if dup:                  # a former employee comes back on the same file (rehire), never on a second one
-            raise Err("hrm.core.err.nid_former" if status_of(dict(dup)) == "exited" else "hrm.core.err.nid_duplicate")
-        vals["national_id_enc"], vals["national_id_hash"] = pii.enc(nid), h
     # keep the text columns probation / people read in step with the ids
     if "dept_id" in vals:
         vals["department"] = _org_name(conn, "dept_id", vals["dept_id"])
@@ -432,22 +501,36 @@ def clean_master(conn, form, user, emp=None):
         vals["designation"] = _org_name(conn, "job_id", vals["job_id"])
     if vals.get("hire_date"):
         vals["joining_date"] = vals["hire_date"]
+    _clean_probation(conn, form, emp, vals)
     return vals
 
 
 def write_assignment(conn, emp_id, dims, valid_from, reason, user, change_id=None):
-    """Close the open hrm_assignments row the day before and open a new one."""
+    """A new hrm_assignments row from valid_from: the one in force ends the day before. A later row (a move
+    approved earlier for a later day) stays; it takes over the fields this one changes, unless it set them itself."""
     vf = iso(valid_from) or today().isoformat()
     prev = (date.fromisoformat(vf) - timedelta(days=1)).isoformat()
-    conn.execute("UPDATE hrm_assignments SET valid_to=? WHERE employee_id=? AND valid_to IS NULL "
-                 "AND valid_from<?", (prev, emp_id, vf))
-    conn.execute("UPDATE hrm_assignments SET valid_to=? WHERE employee_id=? AND valid_to IS NULL "
-                 "AND valid_from>=?", (vf, emp_id, vf))  # same-day rewrite: the old row ends that day
     cols = ["dept_id", "section_id", "job_id", "grade_id", "cost_center_id", "location_id",
             "manager_employee_id"]
-    conn.execute(f"INSERT INTO hrm_assignments (employee_id, {', '.join(cols)}, valid_from, reason, "
-                 "change_id, created_by, created_at) VALUES (?" + ",?" * len(cols) + ",?,?,?,?,?)",
-                 [emp_id] + [dims.get(c) for c in cols] + [vf, reason, change_id,
+    rows = [dict(r) for r in conn.execute("SELECT * FROM hrm_assignments WHERE employee_id=? AND (valid_to IS NULL OR "
+                                          "valid_to>=?) ORDER BY valid_from, id", (emp_id, vf)).fetchall()]
+    later = [r for r in rows if r["valid_from"] > vf]
+    if later:
+        now = next((r for r in reversed(rows) if r["valid_from"] <= vf), None) or dict(
+            conn.execute("SELECT * FROM prob_employees WHERE id=?", (emp_id,)).fetchone())
+        for c in cols:
+            if dims.get(c) != now[c]:
+                for r in later:
+                    if r[c] != now[c]:
+                        break
+                    conn.execute(f"UPDATE hrm_assignments SET {c}=? WHERE id=?", (dims.get(c), r["id"]))
+    for r in rows:
+        if r["valid_from"] <= vf:                        # same-day rewrite: the old row ends that day
+            conn.execute("UPDATE hrm_assignments SET valid_to=? WHERE id=?", (vf if r["valid_from"] == vf else prev, r["id"]))
+    end = (date.fromisoformat(later[0]["valid_from"]) - timedelta(days=1)).isoformat() if later else None
+    conn.execute(f"INSERT INTO hrm_assignments (employee_id, {', '.join(cols)}, valid_from, valid_to, reason, "
+                 "change_id, created_by, created_at) VALUES (?" + ",?" * len(cols) + ",?,?,?,?,?,?)",
+                 [emp_id] + [dims.get(c) for c in cols] + [vf, end, reason, change_id,
                                                           (user or {}).get("username"), utcnow()])
 
 
@@ -494,6 +577,7 @@ def save_master(emp_id, form, user):
             if conn.execute("SELECT 1 FROM prob_employees WHERE employee_code=? AND id<>?", (code, emp_id)).fetchone():
                 return "hrm.core.err.code_duplicate"
             vals["employee_code"] = code
+        move_start(conn, emp, vals)
         diff = _changes_text(conn, emp, vals)
         if not diff:
             return None
@@ -572,6 +656,16 @@ def past_service(conn, emp_id):
     return out
 
 
+def _live_twin(conn, emp):
+    """The code of another file, not deleted and not exited, that holds the same national ID; else None."""
+    if not emp.get("national_id_hash"):
+        return None
+    return next((r["employee_code"] for r in conn.execute(
+        "SELECT employee_code, employment_status, active FROM prob_employees WHERE national_id_hash=? AND id<>? AND "
+        "COALESCE(is_deleted,0)=0 ORDER BY id", (emp["national_id_hash"], emp["id"])).fetchall()
+        if status_of(dict(r)) != "exited"), None)
+
+
 def rehire(emp_id, form, user):
     """A former employee comes back on the same file: draft again with a new hire date, the P2.1
     workflow restarted. The earlier service stays in the events. Refused when the exit said no."""
@@ -582,6 +676,9 @@ def rehire(emp_id, form, user):
         from app.hrm.exit.extras import rehire_of_employee
         if (rehire_of_employee(conn, emp_id) or {}).get("rehire_status") in ("not_eligible", "blacklisted"):
             raise Err("hrm.core.err.no_rehire")
+        other = _live_twin(conn, emp)
+        if other:
+            raise Err("hrm.core.err.nid_live|" + other)
         hire = iso(form.get("hire_date"), required=True)
         past = k.events(conn, employee_id=emp_id)
         gone = max([ev["effective_date"] for ev in past if ev["kind"] == "exited"] + [emp.get("exit_date") or ""])
@@ -596,7 +693,11 @@ def rehire(emp_id, form, user):
         if not any(ev["kind"] == "exited" for ev in past):
             k.add_event(conn, emp_id, "exited", gone or today(), ref="past service", by=by)
         if not (conn.execute("UPDATE prob_employees SET employment_status='draft', file_status='open', active=0, hire_date=?, "
-                             "joining_date=?, exit_date=NULL, updated_at=? WHERE id=? AND "
+                             "joining_date=?, exit_date=NULL, "
+                             # the old probation of somebody never confirmed is not this one's; HR types the new dates
+                             "probation_start_date=CASE WHEN confirmed_on IS NULL THEN NULL ELSE probation_start_date END, "
+                             "probation_end_date=CASE WHEN confirmed_on IS NULL THEN NULL ELSE probation_end_date END, "
+                             "updated_at=? WHERE id=? AND "
                              "COALESCE(employment_status,'exited')='exited'", (hire, hire, utcnow(), emp_id)).rowcount or 0):
             raise Err("hrm.core.err.not_exited")
         ensure_docs(conn, [emp_id])
@@ -620,6 +721,16 @@ def _p21_check(conn, emp, step, ctx=None):
             return "hrm.core.err.master_incomplete"
         if emp["employee_code"].upper().startswith(TEMP_CODE):
             return "hrm.core.err.temp_code"
+        said = pii.nid_birth(pii.dec(emp.get("national_id_enc")))
+        if said == "":
+            return "hrm.core.err.nid_date"
+        if not emp.get("birth_date"):
+            return "hrm.core.err.birth_required"
+        if said and emp["birth_date"][:10] != said:
+            return "hrm.core.err.nid_birth"
+        other = _live_twin(conn, emp)
+        if other:
+            return "hrm.core.err.nid_live|" + other
         if under_age(emp.get("birth_date"), emp["hire_date"], min_age(conn)):
             return "hrm.core.err.under_age"
     elif step == "docs_check":
@@ -642,13 +753,18 @@ def _p21_check(conn, emp, step, ctx=None):
 
 def activate(conn, emp, user):
     hire = emp.get("hire_date") or today().isoformat()
+    start, end = emp.get("probation_start_date"), emp.get("probation_end_date")
+    if not end and not emp.get("confirmed_on") and emp.get("contract_type") != "indefinite" and not past_service(conn, emp["id"]):
+        start, end = hire, probation_end(hire)       # as an accepted offer does; without it no probation case ever opens
     conn.execute("UPDATE prob_employees SET employment_status='active', active=1, file_status='activated', "
-                 "joining_date=COALESCE(joining_date, ?), updated_at=? WHERE id=?", (hire, utcnow(), emp["id"]))
-    if not conn.execute("SELECT 1 FROM hrm_assignments WHERE employee_id=?", (emp["id"],)).fetchone():
+                 "joining_date=COALESCE(joining_date, ?), probation_start_date=?, probation_end_date=?, updated_at=? WHERE id=?",
+                 (hire, start, end, utcnow(), emp["id"]))
+    if not conn.execute("SELECT 1 FROM hrm_assignments WHERE employee_id=? AND valid_to IS NULL", (emp["id"],)).fetchone():
         write_assignment(conn, emp["id"], emp, hire, "hire", user)
     k.add_event(conn, emp["id"], "hired", hire, ref="file", by=(user or {}).get("username"))
     k.add_event(conn, emp["id"], "activated", today(), ref="file", by=(user or {}).get("username"))
-    audit(conn, user, "hrm_file_activated", emp["employee_code"])
+    audit(conn, user, "hrm_file_activated", emp["employee_code"] + (
+        f": probation_end_date: - -> {end}" if end != emp.get("probation_end_date") else ""))
     from .confirm import agreed_salary, bell_money
     if agreed_salary(conn, dict(emp, employment_status="active")):
         bell_money(conn, "Agreed salary to confirm", f"{emp['employee_code']} — agreed salary waiting for payroll",
@@ -662,9 +778,11 @@ def p21_hook(conn, inst, ctx, step, decision, user, data):
     if not emp:
         return None
     if decision == "approve":
-        err = _p21_check(conn, emp, step, ctx)
-        if err:
-            return err
+        # the last step looks at the master data once more: it could be edited after its own step
+        for s in (step, "master_data") if inst["status"] == "completed" else (step,):
+            err = _p21_check(conn, emp, s, ctx)
+            if err:
+                return err
     if inst["status"] == "completed":
         activate(conn, emp, user)
         req = conn.execute("SELECT username FROM users WHERE id=?", (inst["requester_user_id"],)).fetchone()
@@ -1112,6 +1230,8 @@ def contracts_list(user, f, lang="en"):
         if f.get("type") in CONTRACT_TYPES:
             where.append("c.contract_type=?")
             args.append(f["type"])
+        total = conn.execute("SELECT COUNT(*) AS n FROM hrm_contracts c JOIN prob_employees e ON e.id=c.employee_id WHERE "
+                             + " AND ".join(where), args).fetchone()["n"]
         rows = conn.execute(
             "SELECT c.*, e.employee_code, e.employee_name, e.name_ar, d.name_en AS d_en, d.name_ar AS d_ar, "
             "d.name_tr AS d_tr, e.department FROM hrm_contracts c JOIN prob_employees e ON e.id=c.employee_id "
@@ -1123,7 +1243,7 @@ def contracts_list(user, f, lang="en"):
             d["dept"] = label(d, "d", lang) or d.get("department")
             d["days_left"] = (date.fromisoformat(d["end_date"]) - t).days if d["end_date"] else None
             out.append(d)
-        return out, len(out)
+        return out, total
     finally:
         conn.close()
 
@@ -1145,6 +1265,12 @@ def attendance_summary(conn, emp_id, n=6):
         d["ot_total"] = sum(int(v) for v in json.loads(d.get("ot_minutes_json") or "{}").values())
         out.append(d)
     return out
+
+
+def attendance_days(conn, emp_id, n=62):
+    return [dict(r) for r in conn.execute(
+        "SELECT work_date, status, check_in, check_out, late_minutes FROM ppl_attendance WHERE employee_id=? AND work_date<=? "
+        "ORDER BY work_date DESC LIMIT ?", (emp_id, today().isoformat(), n))]
 
 
 def salary_rows(conn, emp_id):
@@ -1184,6 +1310,9 @@ def employee_file(user, emp_id, lang="en", tab=None):
                "contracts": read("contracts", lambda: contracts_of(conn, emp_id)),
                "leave": read("time", lambda: leave_summary(conn, emp_id)),
                "attendance": read("time", lambda: attendance_summary(conn, emp_id)),
+               # None: the reader has no right to single days (the closed months stay)
+               "days": read("time", lambda: attendance_days(conn, emp_id))
+               if lvl == "hr" and user_has_permission(user, "hrm_time_view") else None,
                "events": read("history", lambda: k.events(conn, employee_id=emp_id))}
         if lvl in ("hr", "self"):
             from .confirm import bank_waiting
@@ -1287,11 +1416,12 @@ def birthdays(start=None, n_days=7, lang="en"):
 
 
 DQ_ISSUES = ("under_age", "no_birth_date", "no_contract", "no_salary", "no_bank", "no_hire_date", "no_department",
-             "no_manager", "manager_exited", "no_national_id", "duplicate_national_id", "no_shift")
+             "no_manager", "manager_exited", "no_national_id", "duplicate_national_id", "nid_birth", "no_probation", "no_shift")
 
 
 def data_quality(user, lang="en"):
-    """Computed exceptions on the master (never stored). National ID values are never shown."""
+    """Computed exceptions on the master (never stored). National ID values are never shown.
+    no_probation: hired in the last year, not confirmed, no probation date (older staff are long past it)."""
     conn = get_db()
     try:
         sql, params, level = scope_sql(user, "e", None)
@@ -1304,10 +1434,11 @@ def data_quality(user, lang="en"):
         contract = has("hrm_contracts", "status='active'")
         salary = has("hrm_salaries", "component='basic' AND valid_from<=? AND (valid_to IS NULL OR valid_to>=?)", (t, t))
         paid_to = has("hrm_bank_accounts", "valid_to IS NULL OR valid_to>=?", (t,))
-        limit = min_age(conn)
+        limit, recent = min_age(conn), (today() - timedelta(days=365)).isoformat()
         rows = conn.execute(
             "SELECT e.id, e.employee_code, e.employee_name, e.name_ar, e.department, e.dept_id, e.manager_employee_id, "
             "e.hire_date, e.joining_date, e.birth_date, e.national_id_enc, e.national_id_hash, e.shift_id, e.pay_group, "
+            "e.probation_end_date, e.confirmed_on, e.contract_type, "
             "d.name_en AS d_en, d.name_ar AS d_ar, d.name_tr AS d_tr, m.employment_status AS m_status, m.active AS m_active "
             "FROM prob_employees e LEFT JOIN hrm_departments d ON d.id=e.dept_id LEFT JOIN prob_employees m ON "
             f"m.id=e.manager_employee_id WHERE {sql} AND {ACTIVE_SQL} AND COALESCE(e.is_deleted,0)=0 "
@@ -1320,6 +1451,7 @@ def data_quality(user, lang="en"):
         for r in rows:
             e = dict(r)
             mgr = e["manager_employee_id"]
+            said = pii.nid_birth(pii.dec(e["national_id_enc"]))
             bad = {"under_age": under_age(e["birth_date"], None, limit), "no_birth_date": not e["birth_date"],
                    "no_contract": e["id"] not in contract, "no_salary": e["id"] not in salary,
                    "no_bank": e["id"] not in paid_to and (e["pay_group"] or "").lower() != "cash",
@@ -1327,6 +1459,9 @@ def data_quality(user, lang="en"):
                    "no_manager": not mgr and e["id"] not in heads,
                    "manager_exited": mgr and status_of({"employment_status": e["m_status"], "active": e["m_active"]}) == "exited",
                    "no_national_id": not e["national_id_enc"], "duplicate_national_id": e["national_id_hash"] in dups,
+                   "nid_birth": said == "" or bool(said and e["birth_date"] and e["birth_date"][:10] != said),
+                   "no_probation": not e["probation_end_date"] and not e["confirmed_on"] and e["contract_type"] != "indefinite"
+                   and (e["hire_date"] or e["joining_date"] or "") >= recent,
                    "no_shift": not e["shift_id"]}
             for issue in DQ_ISSUES:
                 if bad[issue]:
@@ -1472,14 +1607,30 @@ def export_rows(user, f, lang="en"):
     rows, _, level = list_employees(user, f, lang, limit=100000)
     show_s = user_has_permission(user, "hrm_sensitive_view")
     head = ["code", "name", "name_ar", "department", "section", "job", "grade", "location", "status",
-            "file_status", "hire_date", "gender", "national_id"]
+            "file_status", "hire_date", "gender", "national_id", "birth_date", "address", "phone", "insurance_no",
+            "contract_type", "contract_start", "contract_end", "exit_date"]
     out = [head]
+    conn = get_db()
+    try:                    # one query each, never one per person; the newest row wins
+        deal = {r["employee_id"]: r for r in conn.execute(
+            "SELECT employee_id, contract_type, start_date, end_date FROM hrm_contracts WHERE status IN ('active','expired') "
+            "ORDER BY employee_id, seq, id").fetchall()}
+        si = {r["employee_id"]: r["number"] for r in conn.execute(
+            "SELECT employee_id, number FROM hrm_statutory_registrations WHERE kind='si' AND cancelled_on IS NULL "
+            "ORDER BY id").fetchall()}
+    finally:
+        conn.close()
     for e in rows:
+        ct = deal.get(e["id"])
         nid = pii.dec(e.get("national_id_enc"))
         out.append([e["employee_code"], e["employee_name"], e.get("name_ar") or "", e["dept"] or "",
                     e["sect"] or "", e["job"] or "", e["grade"] or "", e["loc"] or "", e["status"],
                     e.get("file_status") or "", e.get("hire_date") or e.get("joining_date") or "",
-                    e.get("gender") or "", pii.mask(nid, show_s) or ""])
+                    e.get("gender") or "", pii.mask(nid, show_s) or "",
+                    *((e.get("birth_date") or "", e.get("address") or "", e.get("phone") or "", si.get(e["id"]) or "")
+                      if show_s else ("",) * 4),
+                    *((ct["contract_type"], ct["start_date"], ct["end_date"] or "") if ct
+                      else (e.get("contract_type") or "", "", "")), e.get("exit_date") or ""])
         out[-1] = [_cell(v) for v in out[-1]]
     conn = get_db()
     try:

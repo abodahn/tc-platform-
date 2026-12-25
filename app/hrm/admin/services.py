@@ -798,8 +798,14 @@ def my_tasks(user):
             "SELECT t.id, t.step_key, t.decision, t.acted_at, t.delegated_from, i.process_key, i.subject_id, "
             "i.context_json, i.status AS inst_status FROM hrm_wf_tasks t JOIN hrm_wf_instances i ON i.id=t.instance_id "
             "WHERE t.acted_by=? AND t.acted_at>=? ORDER BY t.acted_at DESC LIMIT 30", (user["id"], since)).fetchall()]
+        # a finished exit step (payroll, IT) opens the exit only for whoever may open the exit itself
+        from app.hrm.exit.services import _visible_sql
+        ids, (sql, args) = [t["subject_id"] for t in done if t["process_key"] == "p25_exit"], _visible_sql(user, conn)
+        exits = {r["id"] for r in conn.execute(
+            "SELECT x.id FROM hrm_exits x JOIN prob_employees e ON e.id=x.employee_id WHERE x.id IN "
+            f"({','.join('?' * len(ids))}) AND {sql}", ids + list(args)).fetchall()} if ids else set()
     finally:
         conn.close()
     for t in done:
-        t["open_url"] = record_url(t)[0]
+        t["open_url"] = record_url(t)[0] if t["process_key"] != "p25_exit" or t["subject_id"] in exits else None
     return tasks, done

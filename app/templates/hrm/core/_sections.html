@@ -247,6 +247,15 @@
 
 {% macro time(f) %}
 <div class="grid cols-2">
+{% if f.days is not none and f.days is defined %}
+<div class="panel" style="grid-column:1/-1"><div class="panel-head"><h3 data-i18n="hrm.core.att.days">Last 62 days</h3></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.core.att.day">Day</th><th data-i18n="hrm.core.c.status">Status</th><th data-i18n="hrm.core.att.in">In</th><th data-i18n="hrm.core.att.out">Out</th><th data-i18n="hrm.core.att.late">Late (min)</th></tr></thead>
+    <tbody>{% for a in f.days %}<tr><td><b dir="ltr">{{ a.work_date }}</b></td><td><span class="tag" data-i18n="hrm.time.st.{{ a.status or 'none' }}">{{ a.status or '—' }}</span></td><td><bdi dir="ltr">{{ a.check_in or '—' }}</bdi></td><td><bdi dir="ltr">{{ a.check_out or '—' }}</bdi></td><td>{{ a.late_minutes or 0 }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted" data-i18n="hrm.time.me.no_days">No attendance recorded yet.</td></tr>{% endfor %}</tbody>
+  </table>
+</div></div>
+{% endif %}
 <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.tab.leave">Leave balance</h3></div><div class="panel-pad">
   {% for l in f.leave %}
   <div class="flex gap center" style="justify-content:space-between;min-height:40px"><span data-i18n="hrm.core.leave.{{ l.leave_type }}">{{ l.leave_type|replace('_', ' ')|capitalize }}</span><b dir="ltr">{{ l.balance }}</b></div>

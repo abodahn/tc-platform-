@@ -42,6 +42,7 @@
       <div class="field"><label data-i18n="hrm.core.f.emergency_contact">Emergency contact</label><input name="emergency_contact" maxlength="200" value="{{ v('emergency_contact') }}"></div>
       <div class="field"><label data-i18n="hrm.core.f.contract_type">Contract type</label><select name="contract_type"><option value="">—</option>
         {% for t in ('fixed_term', 'indefinite', 'probationary') %}<option value="{{ t }}" {{ 'selected' if v('contract_type') == t }} data-i18n="hrm.core.ct.{{ t }}">{{ t }}</option>{% endfor %}</select></div>
+      {% if emp and not emp.confirmed_on %}<div class="field"><label data-i18n="hrm.core.f.probation_end">Probation ends on</label><input type="date" name="probation_end_date" value="{{ v('probation_end_date') }}"></div>{% endif %}
       <div class="field"><label data-i18n="hrm.core.f.card_no">Card number</label><input name="card_no" maxlength="40" dir="ltr" value="{{ v('card_no') }}"></div>
       <div class="field"><label data-i18n="hrm.core.f.fingerprint_id">Fingerprint ID</label><input name="fingerprint_id" maxlength="40" dir="ltr" value="{{ v('fingerprint_id') }}"></div>
       <div class="field"><label data-i18n="hrm.core.f.usoft_ref">USoft reference</label><input name="usoft_ref" maxlength="40" dir="ltr" value="{{ v('usoft_ref') }}"></div>

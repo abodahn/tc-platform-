@@ -793,6 +793,19 @@ def _cand_vals(form, user):
     }
 
 
+def _match_birth(vals, nid, typed, birth_was=None):
+    """The birth date inside an Egyptian national ID: filled in when nobody gave one, refused when they
+    disagree. Error code or None; the ID is never in a message."""
+    said, birth = pii.nid_birth(nid), str(c.as_date(vals.get("birth_date") or birth_was) or "")
+    if typed and said == "":
+        return "nid_date"
+    if said and birth and birth != said:
+        return "nid_birth"
+    if said and not birth:
+        vals["birth_date"] = said
+    return None
+
+
 def create_candidate(form, user, conn=None):
     """(ok, id | error, duplicates). A shared email / mobile only warns: the form is
     shown again with the matches until 'create anyway' is ticked. The same national
@@ -811,6 +824,9 @@ def create_candidate(form, user, conn=None):
             return False, "bad_nid", []
         if nid and not c.nid_hash(nid):
             return False, "nid_key_missing", []
+        err = _match_birth(vals, nid, True)
+        if err:
+            return False, err, []
         dups = find_duplicates(conn, vals["email"], vals["mobile"], nid)
         if any(d["on_nid"] for d in dups):
             return False, "duplicate_nid", dups
@@ -847,7 +863,8 @@ def create_candidate(form, user, conn=None):
 def update_candidate(cid, form, user):
     conn = get_db()
     try:
-        if not conn.execute("SELECT id FROM hrm_candidates WHERE id=?", (cid,)).fetchone():
+        was = conn.execute("SELECT id, birth_date, national_id_enc FROM hrm_candidates WHERE id=?", (cid,)).fetchone()
+        if not was:
             return False, "not_found"
         try:
             vals = _cand_vals(form, user)
@@ -868,6 +885,11 @@ def update_candidate(cid, form, user):
             if any(d["on_nid"] for d in find_duplicates(conn, nid=nid, exclude_id=cid)):
                 return False, "duplicate_nid"
             vals.update({"nid_hash": c.nid_hash(nid), "nid_last4": nid[-4:], "national_id_enc": pii.enc(nid)})
+        if nid or ("birth_date" in vals and (vals["birth_date"] or None) != (was["birth_date"] or None)):
+            err = _match_birth(vals, nid or pii.dec(was["national_id_enc"]), bool(nid),
+                               None if "birth_date" in vals else was["birth_date"])
+            if err:
+                return False, err
         sets = ", ".join(f"{k}=?" for k in vals)
         conn.execute(f"UPDATE hrm_candidates SET {sets}, updated_at=? WHERE id=?", tuple(vals.values()) + (utcnow(), cid))
         conn.commit()
