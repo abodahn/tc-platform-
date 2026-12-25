@@ -212,6 +212,37 @@ def approved_leave(conn, d_from, d_to, ids=None):
     return out
 
 
+def on_mission(conn, d, plan):
+    """{emp_id} of those planned to work on day d who were on a booked trip, or attended a class at
+    least as long as their shift. A shorter class changes nothing: they owe the rest of the day."""
+    day = d.isoformat()
+    planned = {i for i, (status, _) in plan.items() if status == "planned"}
+    out = {r["employee_id"] for r in conn.execute(
+        "SELECT employee_id FROM hrm_trv_requests WHERE status='booked' AND depart_date<=? AND return_date>=?",
+        (day, day)).fetchall()}
+    lo = datetime(d.year, d.month, d.day)
+    for r in conn.execute(
+            "SELECT i.employee_id, s.starts_at, s.ends_at, c.duration_hours FROM hrm_course_invites i "
+            "JOIN hrm_course_sessions s ON s.id=i.session_id JOIN hrm_courses c ON c.id=s.course_id "
+            "WHERE i.status='attended' AND s.status<>'cancelled' AND s.starts_at<? AND COALESCE(s.ends_at, s.starts_at)>=?",
+            (local_to_utc(lo + timedelta(days=1)), local_to_utc(lo))).fetchall():
+        if r["employee_id"] not in planned:
+            continue
+        a = utc_to_local(r["starts_at"])
+        if r["ends_at"]:              # a class over several days runs the same hours every day
+            b = utc_to_local(r["ends_at"])
+            mins = (b.hour * 60 + b.minute) - (a.hour * 60 + a.minute)
+        else:
+            try:
+                mins = int(Decimal(str(r["duration_hours"] or 0)) * 60)
+            except ArithmeticError:
+                mins = 0
+        sh = plan[r["employee_id"]][1]
+        if mins > 0 and mins >= (shift_minutes(sh) if sh else 0):
+            out.add(r["employee_id"])
+    return out & planned
+
+
 def at_on_shift(d, t, sh):
     """Local datetime of wall-clock 'HH:MM' t on the shift worked on day d. On a shift over
     midnight the time goes on d or d+1, whichever is nearer the shift (06:00 out = d+1)."""
@@ -327,6 +358,9 @@ def evaluate(d, status, sh, punches, st, on_leave=None, perms=(), now=None):
             for cat, mins in split_ot(a, b, st.get("_ot_window") or OT_DAY_WINDOW).items():
                 res["ot"][cat] = res["ot"].get(cat, 0) + mins
 
+    if status == "mission":       # on a booked trip or a full-day class: a worked day, nothing to explain
+        res["status"] = status
+        return res
     if status in ("off", "holiday"):
         res["status"] = status
         if worked:
@@ -396,6 +430,7 @@ def build_day(conn, d, employee_ids=None, by="system"):
     shs = shifts(conn)
     plan = day_plan(conn, d, emps, wk, hol, shs)
     leave = approved_leave(conn, d, d, ids)
+    away = on_mission(conn, d, plan)
     perms = permissions_on(conn, d)
     lo = datetime(d.year, d.month, d.day) - timedelta(hours=12)
     pun = punches_between(conn, lo, lo + timedelta(hours=60), ids)
@@ -419,6 +454,7 @@ def build_day(conn, d, employee_ids=None, by="system"):
             conn.execute("DELETE FROM ppl_attendance WHERE id=?", (cur["id"],))
     for e in emps:
         status, sh = plan[e["id"]]
+        status = "mission" if e["id"] in away else status
         r = evaluate(d, status, sh, pun.get(e["id"], []), st, leave.get((e["id"], day)), perms.get(e["id"], ()))
         cur = att.get(e["id"])
         manual = cur is not None and (cur.get("source") == "manual" or not cur.get("built_at")
@@ -529,7 +565,7 @@ def month_totals(conn, period):
                      "penalties_days": zero, "sick_days": zero, "late_minutes": 0, "early_minutes": 0,
                      "ot_minutes": {}} for e in emps}
     for r in conn.execute("SELECT employee_id, COUNT(*) AS c FROM ppl_attendance WHERE work_date>=? AND work_date<=? "
-                          "AND status IN ('present','late') GROUP BY employee_id", (a, b)).fetchall():
+                          "AND status IN ('present','late','mission') GROUP BY employee_id", (a, b)).fetchall():
         if r["employee_id"] in out:
             out[r["employee_id"]]["worked_days"] = k.days(r["c"])
     counted = "','".join(C.EXC_COUNTED)

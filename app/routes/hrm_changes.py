@@ -5,6 +5,7 @@ from app.auth import current_user, login_required
 from app.db import get_db
 from app.hrm.changes import services as CH
 from app.hrm.core import services as S
+from app.hrm.er.services import raise_holds
 from app.routes.hrm_core import lang, wf_panel
 from app.security import user_has_permission
 
@@ -31,6 +32,7 @@ def change_new():
         emp = S.get_employee(conn, emp_id, lang(user)) if emp_id else None
         allowed = CH.can_request(user, emp, conn) if emp else (
             user_has_permission(user, "hrm_changes_manage") or S.has_team(user))
+        hold = raise_holds(conn, {emp["id"]}).get(emp["id"]) if emp and allowed else None
     finally:
         conn.close()
     if not allowed:
@@ -49,7 +51,7 @@ def change_new():
             if user_has_permission(user, "hrm_changes_manage") else S.team(user, lang(user))
         me = S.my_employee_id(user)
         choices = [c for c in choices if c["id"] != me and c["status"] == "active"]
-    return render_template("hrm/changes/new.html", emp=emp, choices=choices, opts=S.org_options(lang(user)),
+    return render_template("hrm/changes/new.html", emp=emp, hold=hold, choices=choices, opts=S.org_options(lang(user)),
                            form=request.form, kinds=CH.KINDS, amounts=user_has_permission(user, "hrm_pay_amounts_view"),
                            threshold=S.setting("p24_fm_threshold_pct", ""), active="hrm_changes")
 

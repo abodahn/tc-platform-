@@ -110,7 +110,7 @@ def run():
         # ---- ethics: anonymous by construction -----------------------------------------------
         cols = {r["name"] for r in get_db().execute("PRAGMA table_info(hrm_ethics_reports)").fetchall()}
         allowed = {"id", "key_hash", "category", "description", "location_hint", "status", "handler_note",
-                   "received_on", "updated_on", "closed_on", "bell_on"}
+                   "received_on", "updated_on", "closed_on", "bell_on", "source"}   # source: 'paper' or nothing
         check("the report table has no column that could identify the reporter", cols == allowed, cols - allowed)
         mcols = {r["name"] for r in get_db().execute("PRAGMA table_info(hrm_ethics_msgs)").fetchall()}
         check("the message table neither", mcols == {"id", "report_id", "direction", "body", "sent_on"}, mcols)
@@ -185,6 +185,31 @@ def run():
         check("my-work: the officer sees new reports", isinstance(C.work_items(U("g.eth")), list))
         C.update_report(U("g.eth"), r["id"], {"status": "closed"})
         check("a closed report takes no more replies", C.follow_reply(key, "more") == "hrm.cmpl.err.closed")
+
+        # ---- a report that came on paper: typed in by the officer ------------------------------
+        rv = eth.post("/hr/ethics/paper", data=dict(D, category="fraud", description="Demo paper report about overtime sheets"))
+        pr = q1("SELECT * FROM hrm_ethics_reports WHERE source='paper'")
+        pk = re.search(r"ETH(?:-[A-Z0-9]{4}){4}", rv.get_data(as_text=True))
+        check("the ethics officer types in a paper report and gets the case key once", rv.status_code == 200 and pr and pk
+              and pr["key_hash"] == hashlib.sha256(("tc-ethics:" + pk.group(0)).encode()).hexdigest()
+              and "no-store" in rv.headers.get("Cache-Control", ""))
+        au = q1("SELECT * FROM audit_logs WHERE action='hrm_ethics_paper'")
+        check("... audited under the officer, without the text", au and au["username"] == "g.eth" and "overtime" not in str(au))
+        check("... and nobody else may", all(cl.post("/hr/ethics/paper", data=dict(
+            D, category="fraud", description="Demo paper attempt")).status_code in (302, 403) for cl in (w1, hrm, spec, plain))
+              and not q1("SELECT 1 AS x FROM hrm_ethics_reports WHERE description='Demo paper attempt'"))
+
+        # ---- open major findings are shown on the audit, not hidden by "completed" --------------
+        cx = get_db()
+        fx = cx.execute("INSERT INTO cmp_findings (audit_id, finding, severity, status, created_at) VALUES (?, 'Demo blocked exit', "
+                        "'critical', 'open', '2026-01-01')", (aid,)).lastrowid
+        cx.commit()
+        seen = "hrm.cmpl.open_major" in cm.get(f"/hr/compliance/audits/{aid}").get_data(as_text=True)
+        cx.execute("UPDATE cmp_findings SET status='verified' WHERE audit_id=?", (aid,))
+        cx.commit()
+        cx.close()
+        check("the audit page warns while a major or critical finding is open, and stops once it is solved", fx and seen
+              and "hrm.cmpl.open_major" not in cm.get(f"/hr/compliance/audits/{aid}").get_data(as_text=True))
 
         # ---- every page renders -----------------------------------------------------------------
         ids = {"aid": aid, "iid": it, "fid": f["id"], "act_id": act["id"], "rid": r["id"]}

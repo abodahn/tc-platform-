@@ -6,7 +6,8 @@ Pure data only: app.security imports this at module-import time.
 """
 
 # --- attendance ----------------------------------------------------------
-ATT_STATUS = ["present", "absent", "late", "leave", "holiday", "off"]
+# 'mission' = a booked trip or a full-day class (HR attendance build): paid, not on the floor, not absent
+ATT_STATUS = ["present", "absent", "late", "leave", "holiday", "off", "mission"]
 
 # A scheduled working day — the DENOMINATOR of attendance % and absenteeism %.
 # 'holiday' and 'off' are not scheduled, so they never dilute either figure.
@@ -20,7 +21,7 @@ PRESENT_STATUSES = ("present", "late")
 # would otherwise re-post 9 h + OT against a day nobody was scheduled. Somebody
 # who really did work a holiday is marked present/late, which is what makes the
 # hours land in the attendance and overtime figures honestly.
-OFF_FLOOR_STATUSES = ("absent", "leave", "holiday", "off")
+OFF_FLOOR_STATUSES = ("absent", "leave", "holiday", "off", "mission")
 
 STANDARD_DAY_HOURS = 8.0        # used when a day has no check-in/out pair
 

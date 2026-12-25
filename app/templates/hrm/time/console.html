@@ -33,7 +33,7 @@
 {% if closed %}<div class="blocked mt-4" role="note"><b data-i18n="hrm.time.con.closed_t">Month closed</b> — <span data-i18n="hrm.time.con.closed">This month is frozen and handed to payroll; nothing in it can change.</span></div>{% endif %}
 
 <div class="kpis mt-4">
-  {% for s in ('present', 'late', 'absent', 'leave', 'off', 'holiday') %}
+  {% for s in ('present', 'late', 'absent', 'leave', 'mission', 'off', 'holiday') %}
   <div class="kpi"><b>{{ counts.get(s, 0) }}</b><span data-i18n="hrm.time.st.{{ s }}">{{ s|capitalize }}</span></div>
   {% endfor %}
 </div>

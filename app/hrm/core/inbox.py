@@ -10,6 +10,7 @@ import json
 
 from app.db import get_db
 from app.security import user_has_permission
+from app.timefmt import local
 
 
 def _emp(conn, emp_id, lang):
@@ -87,6 +88,26 @@ def _what(conn, t, ctx, lang, amounts):
         name = (r.get("name_ar") if lang == "ar" and r.get("name_ar") else r.get("full_name")) or ""
         return None, [("hrm.wf.what.application", "Candidate"), (None, name),
                       (None, r.get(f"title_{lang}") or r.get("title_en") or "")], f"/hr/recruit/applications/{sid}"
+    if st == "travel":
+        r = _one(conn, "SELECT * FROM hrm_trv_requests WHERE id=?", (sid,)) or {}
+        parts = [("hrm.wf.what.travel", "Business trip"), (None, r.get("destination") or ""),
+                 (None, f"{r.get('depart_date') or ''} → {r.get('return_date') or ''}")]
+        if amounts and r.get("est_cost"):
+            parts += [("hrm.wf.cost", "cost"), (None, f"{r['est_cost']} EGP")]
+        if amounts and r.get("advance_amount"):
+            parts += [("hrm.wf.advance", "advance"), (None, f"{r['advance_amount']} EGP")]
+        return r.get("employee_id"), parts, f"/hr/travel/{sid}"
+    if pk == "p7a_training":
+        r = _one(conn, "SELECT q.employee_id, q.requested_title, c.title_en, c.title_ar, c.title_tr, c.cost, c.currency, "
+                       "s.starts_at FROM hrm_training_requests q LEFT JOIN hrm_courses c ON c.id=q.course_id "
+                       "LEFT JOIN hrm_course_sessions s ON s.id=q.session_id WHERE q.id=?", (sid,)) or {}
+        parts = [("hrm.wf.what.training", "Training"),
+                 (None, r.get(f"title_{lang}") or r.get("title_en") or r.get("requested_title") or "")]
+        if r.get("starts_at"):
+            parts.append((None, local(r["starts_at"], 10, clt=False)))
+        if amounts and r.get("cost"):
+            parts += [("hrm.wf.cost", "cost"), (None, f"{r['cost']} {r.get('currency') or 'EGP'}")]
+        return r.get("employee_id"), parts, f"/hr/learning/requests/{sid}"
     # subject 'employee'
     if pk == "p21_employee_file":
         return sid, [("hrm.wf.what.new_file", "New employee file")], f"/hr/employees/{sid}"

@@ -98,6 +98,12 @@ def create_and_seed(conn):
     for k, v in DEFAULT_SETTINGS.items():
         _try(conn, "INSERT OR IGNORE INTO hrm_settings (key, value, updated_at, updated_by) VALUES (?,?,?,?)",
              (k, v, now, "system"))
+    from app.hrm.time.schema import _cols
+    for table, col in (("hrm_er_cases", "hold_until TEXT"),      # Cairo day an increment / bonus is held back until
+                       ("hrm_er_evidence", "file_name TEXT"), ("hrm_er_evidence", "content_type TEXT"),
+                       ("hrm_er_evidence", "file_size INTEGER"), ("hrm_er_evidence", "content_b64 TEXT")):
+        if col.split()[0] not in (_cols(conn, table) or ()):
+            _try(conn, f"ALTER TABLE {table} ADD COLUMN {col}")
     drop_old_ethics_defaults(conn)
 
 

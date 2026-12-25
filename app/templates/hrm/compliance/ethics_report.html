@@ -12,7 +12,7 @@
 </div></div>
 <div class="panel"><div class="panel-pad">
   <dl class="hra-kv">
-    <dt data-i18n="hrm.cmpl.eth.received_on">Received</dt><dd>{{ r.received_on }}</dd>
+    <dt data-i18n="hrm.cmpl.eth.received_on">Received</dt><dd>{{ r.received_on }}{% if r.source == 'paper' %} · <span data-i18n="hrm.cmpl.eth.from_paper">typed in from paper</span>{% endif %}</dd>
     <dt data-i18n="hrm.cmpl.eth.where">Where (optional, e.g. a department)</dt><dd>{{ r.location_hint or '—' }}</dd>
     <dt data-i18n="hrm.cmpl.eth.what">What happened</dt><dd style="white-space:pre-wrap">{{ r.description|ut }}</dd>
     {% if r.closed_on %}<dt data-i18n="hrm.cmpl.eth.closed_on">Closed</dt><dd>{{ r.closed_on }}</dd>{% endif %}

@@ -43,6 +43,7 @@
         {% for m in opts.managers %}{% if m.id != emp.id %}<option value="{{ m.id }}" {{ 'selected' if form.get('manager_employee_id') == m.id|string }}>{{ m.employee_code }} — {{ m.employee_name }}</option>{% endif %}{% endfor %}</select></div>
     </div>
     <h4 class="mt-4" data-i18n="hrm.chg.pay">Pay</h4>
+    {% if hold %}<div class="hra-blocked" role="note"><span data-i18n="hrm.chg.hold">A decision on file holds back a raise or bonus until</span> <bdi>{{ hold }}</bdi>. <span data-i18n="hrm.chg.hold_ask">Check with employee relations first.</span></div>{% endif %}
     <div class="grid cols-2">
       <div class="field"><label data-i18n="hrm.chg.pct">Raise (%)</label><input name="pct" inputmode="decimal" dir="ltr" value="{{ form.get('pct', '') }}"></div>
       {% if amounts %}<div class="field"><label data-i18n="hrm.chg.new_basic">Or the new basic salary (EGP)</label><input name="new_basic" inputmode="decimal" dir="ltr" value="{{ form.get('new_basic', '') }}"></div>{% endif %}

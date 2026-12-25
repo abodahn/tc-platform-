@@ -337,6 +337,25 @@ def submit(form):
         conn.close()
 
 
+def submit_paper(user, form):
+    """The ethics officer types in a report that came on paper or by word of mouth (a worker without an
+    account). Same record and case key; only the officer is audited, never who brought it."""
+    if not user_has_permission(user, "hrm_ethics_manage"):
+        return None, "hrm.cmpl.err.forbidden"
+    key, err = submit(form)
+    if err:
+        return None, err
+    conn = get_db()
+    try:
+        rid = _by_key(conn, key)["id"]
+        conn.execute("UPDATE hrm_ethics_reports SET source='paper' WHERE id=?", (rid,))
+        S.audit(conn, user, "hrm_ethics_paper", f"report {rid}: typed in from paper")
+        conn.commit()
+        return key, None
+    finally:
+        conn.close()
+
+
 def _by_key(conn, key):
     r = conn.execute("SELECT * FROM hrm_ethics_reports WHERE key_hash=?", (_hash(key),)).fetchone()
     return dict(r) if r else None
@@ -406,7 +425,7 @@ def report(user, rid):
         return None
     conn = get_db()
     try:
-        r = conn.execute("SELECT id, category, description, location_hint, status, handler_note, received_on, "
+        r = conn.execute("SELECT id, category, description, location_hint, status, source, handler_note, received_on, "
                          "updated_on, closed_on FROM hrm_ethics_reports WHERE id=?", (rid,)).fetchone()
         return dict(dict(r), msgs=_msgs(conn, rid)) if r else None
     finally:

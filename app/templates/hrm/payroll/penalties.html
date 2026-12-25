@@ -39,6 +39,7 @@
           <form method="post" class="pay-inline" action="{{ url_for('hrm_pay.penalty_decide', pen_id=p.id) }}">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
             <button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="hrm.pay.run.approve">Approve</button>
+            <input name="reason" maxlength="200" aria-label="Reason" data-i18n-ph="hrm.pay.f.reject_ph" placeholder="Reason if you reject">
             <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.pay.run.reject_short">Reject</button>
           </form>{% endif %}</td>
       </tr>{% endfor %}</tbody>

@@ -307,7 +307,7 @@ def team():
         members = R.team(conn, me["id"]) if me else []
         ids = [m["id"] for m in members]
         t = E.today()
-        today_rows, counts = [], {"in": 0, "late": 0, "absent": 0, "leave": 0, "off": 0, "waiting": 0}
+        today_rows, counts = [], {"in": 0, "late": 0, "absent": 0, "leave": 0, "mission": 0, "off": 0, "waiting": 0}
         week, excs, waiting = {}, [], []
         if members:
             st = E.settings(conn)
@@ -316,12 +316,14 @@ def team():
             pun = E.punches_between(conn, datetime(t.year, t.month, t.day) - timedelta(hours=12),
                                     datetime(t.year, t.month, t.day) + timedelta(hours=36), set(ids))
             perms = E.permissions_on(conn, t)
+            away = E.on_mission(conn, t, plan)
             for m in members:
                 status, sh = plan[m["id"]]
+                status = "mission" if m["id"] in away else status
                 ev = E.evaluate(t, status, sh, pun.get(m["id"], []), st, leave.get((m["id"], t.isoformat())),
                                 perms.get(m["id"], ()))
                 s = ev["status"] or ("waiting" if status == "planned" else status)
-                key = {"present": "in", "late": "late", "absent": "absent", "leave": "leave",
+                key = {"present": "in", "late": "late", "absent": "absent", "leave": "leave", "mission": "mission",
                        "off": "off", "holiday": "off"}.get(s, "waiting")
                 counts[key] += 1
                 today_rows.append({"e": m, "status": s, "shift": sh, "ev": ev})

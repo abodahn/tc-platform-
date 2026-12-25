@@ -10,6 +10,7 @@ from datetime import date
 from decimal import Decimal
 
 from app.db import get_db, utcnow
+from app.hrm import files as F
 from app.hrm.contracts import days as _days
 from app.hrm.core import services as S
 from app.hrm.payroll import bell as B
@@ -17,6 +18,7 @@ from app.security import user_has_permission
 
 KINDS = ("injury", "near_miss", "unsafe_condition", "property_damage", "fire", "environmental")
 SEVERITIES = ("minor", "moderate", "serious", "critical")
+ALERT = ("serious", "critical")          # these also ring the line manager and the factory manager
 STATUSES = ("reported", "under_investigation", "actions_pending", "closed")
 ROOT_CATEGORIES = ("people", "method", "machine", "material", "environment", "management")
 ACTION_TYPES = ("corrective", "preventive")
@@ -77,7 +79,98 @@ def _txt(form, k, n=300):
     return (form.get(k) or "").strip()[:n] or None
 
 
-def report(user, form):
+def _alert_serious(conn, inc, user):
+    """A serious or critical incident also rings the direct manager of the injured person (of the reporter
+    while nobody is named) and the factory manager. Rung once per person, so it is safe to call again."""
+    if inc["severity"] not in ALERT:
+        return
+    who = [r["username"] for r in conn.execute(
+        "SELECT username FROM users WHERE is_active=1 AND role='factory_manager'").fetchall()]
+    boss = conn.execute("SELECT manager_employee_id AS m FROM prob_employees WHERE id=?",
+                        (inc["injured_employee_id"] or inc["reporter_employee_id"],)).fetchone()
+    if boss and boss["m"]:
+        who.append(B.user_of_employee(conn, boss["m"]))
+    B.to_users(conn, [u for u in who if u != user["username"]], f"hrm:safe:{inc['id']}:serious",
+               "Serious safety incident", f"{inc['ref']}: {inc['kind'].replace('_', ' ')} ({inc['severity']})",
+               f"/hr/safety/{inc['id']}")
+
+
+def _tell_time_office(conn, inc, emp_id, d):
+    """Lost days: the time office records the leave from the medical note (its dates are not in the incident,
+    so none is created here). No medical detail in the bell."""
+    e = conn.execute("SELECT employee_code FROM prob_employees WHERE id=?", (emp_id,)).fetchone()
+    n = f"{format(d.normalize(), 'f')} days lost" if d else "days not known yet"
+    B.to_perm(conn, "hrm_time_manage", f"hrm:safe:{inc['id']}:lost:{emp_id}:{d or 0}", "Work injury: record the absence",
+              f"{inc['ref']}: employee {e['employee_code']}, {n}", f"/hr/me/time-requests/new?employee_id={emp_id}")
+
+
+def _add_file(conn, iid, f, user):
+    conn.execute("INSERT INTO hrm_safety_files (incident_id, file_name, content_type, file_size, content_b64, "
+                 "uploaded_by, created_at) VALUES (?,?,?,?,?,?,?)", (iid, *f, user["username"], utcnow()))
+    _event(conn, iid, "file_added", None, user)
+
+
+def _may_add_file(user, inc, lv):
+    return bool(lv) and inc["status"] != "closed" and (
+        lv != "hse" or user_has_permission(user, MANAGE) or inc["reporter_user_id"] == user["id"])
+
+
+def add_file(user, iid, upload):
+    f, err = F.read(upload)
+    if err:
+        return err
+    conn = get_db()
+    try:
+        inc = _inc(conn, iid)
+        lv = access(conn, user, inc)
+        if not lv:
+            return "hrm.safe.err.not_found"
+        if not _may_add_file(user, inc, lv):
+            return "hrm.safe.err.forbidden"
+        if conn.execute("SELECT COUNT(*) AS n FROM hrm_safety_files WHERE incident_id=?", (iid,)).fetchone()["n"] >= F.MAX_FILES:
+            return "hrm.file.err.too_many"
+        _add_file(conn, iid, f, user)
+        S.audit(conn, user, "hrm_safety_file_add", inc["ref"])
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
+def _file_sql(conn, user, inc, lv):
+    """(sql, args) of the files this person may open: a photo of an injury follows the medical details."""
+    if _show_injury(conn, user, inc, lv) or not (inc["injured_employee_id"] or inc["kind"] == "injury"):
+        return "incident_id=?", [inc["id"]]
+    return "incident_id=? AND uploaded_by=?", [inc["id"], user["username"]]
+
+
+def file(user, iid, fid):
+    """(name, mime, raw) or None. Every opening is audited."""
+    conn = get_db()
+    try:
+        inc = _inc(conn, iid)
+        lv = access(conn, user, inc)
+        if not lv:
+            return None
+        sql, args = _file_sql(conn, user, inc, lv)
+        r = conn.execute(f"SELECT * FROM hrm_safety_files WHERE id=? AND {sql}", [fid] + args).fetchone()
+        if not r:
+            return None
+        S.audit(conn, user, "hrm_safety_file_open", f"{inc['ref']} file {fid}")
+        conn.commit()
+        return F.raw_of(r)
+    finally:
+        conn.close()
+
+
+def _show_injury(conn, user, inc, lv):
+    # medical details: HSE, the injured person, or the injured person's own line manager — not a co-worker
+    # who only filed the report, nor their supervisor
+    inj, me = inc["injured_employee_id"], S.my_employee_id(user, conn)
+    return lv == "hse" or bool(inj and me and (inj == me or inj in _team_ids(conn, me)))
+
+
+def report(user, form, upload=None):
     """Returns (incident_id, error)."""
     kind, sev = form.get("kind"), form.get("severity") or "minor"
     summary = _txt(form, "summary", 2000)
@@ -94,6 +187,9 @@ def report(user, form):
     tm = (form.get("occurred_time") or "").strip()[:5]
     if tm and not (len(tm) == 5 and tm[2] == ":" and tm.replace(":", "").isdigit()):
         return None, "hrm.safe.err.time"
+    photo, err = F.read(upload) if F.picked(upload) else (None, None)
+    if err:
+        return None, err
     conn = get_db()
     try:
         me = S.my_employee_id(user, conn)
@@ -112,6 +208,9 @@ def report(user, form):
         S.audit(conn, user, "hrm_safety_report", ref)
         B.to_perm(conn, MANAGE, f"hrm:safe:{iid}:new", "Safety incident reported",
                   f"{ref}: {kind.replace('_', ' ')} ({sev})", f"/hr/safety/{iid}", exclude=(user["username"],))
+        if photo:
+            _add_file(conn, iid, photo, user)
+        _alert_serious(conn, _inc(conn, iid), user)
         conn.commit()
         return iid, None
     finally:
@@ -247,13 +346,13 @@ def detail(user, iid, lang="en"):
             a["can_update"] = a["status"] != "done" and (a["owner_user_id"] == user["id"]
                                                          or user_has_permission(user, MANAGE))
         manage = lv == "hse" and user_has_permission(user, MANAGE)
-        me = S.my_employee_id(user, conn)
         inj = inc["injured_employee_id"]
-        # medical details: HSE, the injured person, or the injured person's own line manager — not a co-worker
-        # who only filed the report, nor their supervisor
-        show_injury = lv == "hse" or bool(inj and me and (inj == me or inj in _team_ids(conn, me)))
+        show_injury = _show_injury(conn, user, inc, lv)
+        fsql, fargs = _file_sql(conn, user, inc, lv)
         out = {"i": inc, "level": lv, "actions": acts, "can_manage": manage and inc["status"] != "closed",
-               "show_injury": show_injury,
+               "show_injury": show_injury, "can_add_file": _may_add_file(user, inc, lv),
+               "files": [dict(r) for r in conn.execute("SELECT id, file_name, uploaded_by, created_at FROM "
+                                                       f"hrm_safety_files WHERE {fsql} ORDER BY id", fargs)],
                "can_reopen": manage and inc["status"] == "closed",
                "events": [dict(r) for r in conn.execute("SELECT * FROM hrm_safety_events WHERE incident_id=? "
                                                         "ORDER BY id", (iid,))] if lv in ("hse", "team") else [],
@@ -343,6 +442,9 @@ def investigate(user, iid, form):
                status="under_investigation" if inc["status"] == "reported" else inc["status"])
         _event(conn, iid, "investigated", "; ".join(changes), user)
         S.audit(conn, user, "hrm_safety_investigate", inc["ref"])
+        _alert_serious(conn, _inc(conn, iid), user)
+        if lost:
+            _tell_time_office(conn, inc, inj, d or (_lost_days(inc["lost_days"])))
         conn.commit()
         return None
     finally:
@@ -399,6 +501,9 @@ def update_action(user, aid, form):
                                     utcnow() if status == "done" else None, aid))
         _event(conn, a["incident_id"], "action_" + status, (note or "")[:200], user)
         S.audit(conn, user, "hrm_safety_action_" + status, f"{inc['ref']} action {aid}")
+        if status == "done":
+            B.to_perm(conn, MANAGE, f"hrm:safe:act:{aid}:done", "Safety action done", f"{inc['ref']}: action {aid} is done",
+                      f"/hr/safety/{inc['id']}", exclude=(user["username"],))
         conn.commit()
         return a["incident_id"], None
     finally:
@@ -427,6 +532,11 @@ def close(user, iid, form):
                closed_by=user["username"], closed_at=utcnow())
         _event(conn, iid, "closed", f"lost days {d}" if d else "", user)
         S.audit(conn, user, "hrm_safety_close", inc["ref"])
+        if lost:
+            _tell_time_office(conn, inc, inc["injured_employee_id"], d)
+        if inc["reporter_user_id"] != user["id"]:
+            B.to_users(conn, [B.username_of(conn, inc["reporter_user_id"])], f"hrm:safe:{iid}:closed",
+                       "Safety incident closed", f"{inc['ref']} is closed", f"/hr/safety/{iid}")
         conn.commit()
         return None
     finally:

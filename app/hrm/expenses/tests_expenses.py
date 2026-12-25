@@ -184,6 +184,8 @@ def run():
         check("settle: a bad period refused", X.send_to_payroll(U("ex.fin2"), cid, "2026/11")[1] == "hrm.exp.err.period")
         check("settle: a locked payroll period refused", X.send_to_payroll(U("ex.fin2"), cid, "2020-01")[1]
               == "hrm.exp.err.pay_period_locked")
+        check("settle: a payroll month nobody opened yet says so", X.send_to_payroll(U("ex.fin2"), cid, "2019-12")[1]
+              == "hrm.exp.err.pay_no_period" and claim(cid)["status"] == "approved")
         aid, err = X.send_to_payroll(U("ex.fin2"), cid, period)
         check("settle: handed to payroll", err is None and claim(cid)["status"] == "to_payroll", err)
         a = dict(c.execute("SELECT * FROM hrm_pay_adjustments WHERE id=?", (aid,)).fetchone())

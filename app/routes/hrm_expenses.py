@@ -185,7 +185,8 @@ def claim_act(cid, task_id):
 def settle(cid, verb):
     user = current_user()
     if verb == "payroll":
-        _done(X.send_to_payroll(user, cid, request.form.get("period"))[1], "hrm.exp.msg.to_payroll")
+        aid, err = X.send_to_payroll(user, cid, request.form.get("period"))
+        _done(err, "hrm.exp.msg.to_payroll" if aid else "hrm.exp.msg.paid")    # no adjustment: the advance covered it
     else:
         _done(X.mark_paid(user, cid, request.form.get("note"))[1], "hrm.exp.msg.paid")
     return redirect(url_for("hrm_expenses.claim", cid=cid))

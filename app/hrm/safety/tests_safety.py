@@ -59,6 +59,10 @@ def run():
         nm = q1("SELECT id FROM hrm_safety_incidents WHERE kind='near_miss'")["id"]
         check("an employee reports a near miss", rv.status_code == 302 and inc(nm)["reporter_employee_id"] == emp["G-SUP"])
 
+        # ---- serious incidents ring further ---------------------------------------------------
+        nt = "SELECT * FROM notifications WHERE target_user=? AND ext_key LIKE ?"
+        check("a moderate injury does not ring the factory manager", not q1(nt, "g.fm", f"hrm:safe:{iid}:serious%"))
+
         # ---- who sees what --------------------------------------------------------------------
         check("the reporter sees it in My safety", "Needle went into finger" in w1.get("/hr/me/safety").get_data(as_text=True))
         check("the reporter opens it", w1.get(f"/hr/safety/{iid}").status_code == 200)
@@ -81,6 +85,12 @@ def run():
         i = inc(iid)
         check("HSE records the root cause and re-rates", i["status"] == "under_investigation" and i["severity"] == "serious"
               and i["root_cause_category"] == "machine" and i["first_aid"] == 1, i)
+        check("re-rated to serious: the injured worker's manager and the factory manager are told, once each",
+              all(q1("SELECT COUNT(*) AS n FROM notifications WHERE target_user=? AND ext_key LIKE ?", u_,
+                     f"hrm:safe:{iid}:serious%")["n"] == 1 for u_ in ("g.sup", "g.fm"))
+              and not q1(nt, "g.w1", f"hrm:safe:{iid}:serious%"))
+        check("no lost time yet: the time office is not told", not q1("SELECT 1 AS x FROM notifications WHERE ext_key LIKE ?",
+                                                                     f"hrm:safe:{iid}:lost%"))
         check("action needs an owner and a due date", H.add_action(U("g.hse"), iid, {"action_type": "corrective",
               "description": "x"}) == "hrm.safe.err.date")
         hse.post(f"/hr/safety/{iid}/actions", data=dict(D, action_type="corrective", description="Fit needle guards (demo)",
@@ -100,6 +110,9 @@ def run():
                                               "is_lost_time": "1", "lost_days": "1"}) is None
               and inc(iid)["is_lost_time"] == 1 and inc(iid)["injured_employee_id"] == emp["G-W1"]
               and inc(iid)["status"] == "actions_pending")
+        b_ = q1("SELECT * FROM notifications WHERE target_user='g.ta' AND ext_key LIKE ?", f"hrm:safe:{iid}:lost%")
+        check("lost time tells the time office, with a link to record the leave and no medical detail", b_
+              and f"employee_id={emp['G-W1']}" in b_["link"] and "Puncture" not in b_["message"], b_)
         st = H.stats(U("g.hse"))
         check("... and the dashboard counts it before the incident closes", st["days_since_lti"] == 3
               and ((day[:4] != str(today.year)) or st["lti"] == 1), st)
@@ -112,6 +125,7 @@ def run():
         check("done needs a note", H.update_action(U("g.owner"), act["id"], {"status": "done"})[1] == "hrm.safe.err.done_note")
         owner.post(f"/hr/safety/actions/{act['id']}", data=dict(D, status="done", done_note="Guards fitted on line 4 (demo)"))
         check("the owner closes their action", q1("SELECT status FROM hrm_safety_actions WHERE id=?", act["id"])["status"] == "done")
+        check("... and HSE hears it is done", q1(nt, "g.hse", f"hrm:safe:act:{act['id']}:done%"))
 
         # ---- close gates ----------------------------------------------------------------------
         check("lost-time needs the lost days", H.close(U("g.hse"), iid, {"is_lost_time": "1"}) == "hrm.safe.err.lost_days")
@@ -162,6 +176,36 @@ def run():
         check("the reporter does not see the injured person's injury", w2.get(f"/hr/safety/{other}").status_code == 200
               and "BurnDemo" not in w2.get(f"/hr/safety/{other}").get_data(as_text=True))
         check("the injured person does", "BurnDemo" in sup.get(f"/hr/safety/{other}").get_data(as_text=True))
+
+        # ---- photos and papers ----------------------------------------------------------------
+        import io
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 30
+        def send(cl, n, name="demo.png", raw=png):
+            cl.post(f"/hr/safety/{n}/files", data=dict(D, file=(io.BytesIO(raw), name)), content_type="multipart/form-data")
+            return q1("SELECT * FROM hrm_safety_files WHERE incident_id=? ORDER BY id DESC LIMIT 1", n)
+        fh = send(hse, other)
+        furl = f"/hr/safety/{other}/files/{fh['id']}" if fh else ""
+        got = hse.get(furl)
+        check("HSE adds a photo and opens it; the opening is audited", fh and got.status_code == 200 and got.data == png
+              and q1("SELECT 1 AS x FROM audit_logs WHERE action='hrm_safety_file_open' AND username='g.hse'"))
+        check("a photo of an injury follows the medical details: the injured person yes, the co-worker who reported it no",
+              sup.get(furl).status_code == 200 and w2.get(furl).status_code == 404 and w1.get(furl).status_code == 404
+              and "demo.png" not in w2.get(f"/hr/safety/{other}").get_data(as_text=True))
+        fw = send(w2, other, "mine.png")
+        check("... but the reporter adds their own and opens it", fw and fw["file_name"] == "mine.png"
+              and w2.get(f"/hr/safety/{other}/files/{fw['id']}").status_code == 200)
+        n0 = q1("SELECT COUNT(*) AS n FROM hrm_safety_files")["n"]
+        send(w1, other)
+        send(hse, other, "x.pdf", b"<script>")
+        send(hse, iid)                                     # closed
+        check("refused: a stranger, a file that is not what it says, a closed incident",
+              q1("SELECT COUNT(*) AS n FROM hrm_safety_files")["n"] == n0)
+        w1.post("/hr/me/safety-report", content_type="multipart/form-data", data=dict(
+            D, kind="unsafe_condition", severity="critical", summary="Broken rail (demo)", file=(io.BytesIO(png), "rail.png")))
+        br = q1("SELECT * FROM hrm_safety_incidents WHERE summary='Broken rail (demo)'")
+        check("a photo can come with the report, and a critical report rings the managers at once",
+              br and q1("SELECT 1 AS x FROM hrm_safety_files WHERE incident_id=? AND file_name='rail.png'", br["id"])
+              and q1(nt, "g.fm", f"hrm:safe:{br['id']}:serious%") and q1(nt, "g.sup", f"hrm:safe:{br['id']}:serious%"))
 
         # ---- reopen + overdue sweep -----------------------------------------------------------
         hse.post(f"/hr/safety/{iid}/reopen", data=dict(D, reason="Second worker hurt on the same machine (demo)"))

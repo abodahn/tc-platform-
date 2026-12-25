@@ -41,6 +41,20 @@
   </div></div>
 </div>
 
+{% if d.files or d.can_add_file %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.file.title">Photos and papers</h3><span class="badge-count">{{ d.files|length }}</span></div><div class="panel-pad">
+  <ul class="hra-steps">{% for x in d.files %}
+    <li><a href="{{ url_for('hrm_safety.open_file', iid=i.id, fid=x.id) }}?view=1" target="_blank" rel="noopener"><bdi>{{ x.file_name }}</bdi></a> <span class="muted">{{ x.uploaded_by }} · {{ x.created_at|lt }}</span></li>
+  {% else %}<li class="muted" data-i18n="hrm.core.c.none">Nothing recorded yet.</li>{% endfor %}</ul>
+  {% if d.can_add_file %}
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('hrm_safety.add_file', iid=i.id) }}" class="hra-act">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label for="file" data-i18n="hrm.file.pick_req">Photo or paper: PDF, PNG or JPEG, up to 5 MB</label>
+    <div class="acts"><input id="file" type="file" name="file" required accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"><button class="btn btn-ghost" data-i18n="hrm.file.add">Add the file</button></div>
+  </form>{% endif %}
+</div></div>
+{% endif %}
+
 {% if d.can_manage %}
 <form method="post" action="{{ url_for('hrm_safety.investigate', iid=i.id) }}" class="panel mt-4">
   <div class="panel-head"><h3 data-i18n="hrm.safe.inv_record">Record the investigation</h3></div><div class="panel-pad">

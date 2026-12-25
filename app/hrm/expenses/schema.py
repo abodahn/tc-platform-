@@ -57,6 +57,9 @@ CATEGORIES = [
 def create_and_seed(conn):
     conn.executescript(SCHEMA)
     conn.commit()
+    from app.hrm.time.schema import _cols, _try
+    if "advance_netted" not in _cols(conn, "hrm_exp_claims"):      # what a travel advance already covered
+        _try(conn, "ALTER TABLE hrm_exp_claims ADD COLUMN advance_netted TEXT")
     if not conn.execute("SELECT id FROM hrm_exp_categories LIMIT 1").fetchone():
         for code, en, ar, tr in CATEGORIES:
             conn.execute("INSERT INTO hrm_exp_categories (code, name_en, name_ar, name_tr, limit_status, "

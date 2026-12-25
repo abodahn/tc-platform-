@@ -34,6 +34,14 @@ CREATE TABLE IF NOT EXISTS hrm_safety_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     incident_id INTEGER NOT NULL, kind TEXT, detail TEXT, actor TEXT, at TEXT
 );
+
+-- photos and papers of an incident (app/hrm/files.py)
+CREATE TABLE IF NOT EXISTS hrm_safety_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    incident_id INTEGER NOT NULL, file_name TEXT, content_type TEXT, file_size INTEGER, content_b64 TEXT,
+    uploaded_by TEXT, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_hrm_safe_file ON hrm_safety_files(incident_id);
 CREATE INDEX IF NOT EXISTS ix_hrm_safe_ev ON hrm_safety_events(incident_id);
 """
 

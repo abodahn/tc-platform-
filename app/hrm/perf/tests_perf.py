@@ -348,6 +348,15 @@ def run():
         check("SoD: the HR author cannot activate their own PIP", ok and P.pip_action(pid2, "activate", {}, U("pf.hrm"))[1]
               == "hrm.perf.err.sod_pip")
 
+        P.pip_action(pid2, "cancel", {"outcome_note": "x"}, U("pf.hrm"))
+        ok, pid3 = P.pip_create(dict(pf, employee_id=str(emp["PF-E1"])), U("pf.mgr"))
+        P.pip_action(pid3, "activate", {}, U("pf.hrm"))
+        ok, _ = P.pip_action(pid3, "close", {"outcome": "failed", "outcome_note": "Target missed"}, U("pf.mgr"))
+        nf = q1("SELECT * FROM notifications WHERE target_user='pf.hrm' AND ext_key LIKE ?", f"hrm:perf:pipfail:{pid3}:%")
+        check("a failed plan tells HR to decide what follows; nothing is decided by itself", ok and nf
+              and nf["link"].endswith(f"/hr/perf/pips/{pid3}")
+              and not q1("SELECT 1 AS x FROM notifications WHERE target_user='pf.emp' AND ext_key LIKE ?", f"hrm:perf:pipfail:{pid3}:%"), nf)
+
         # ---- lifecycle --------------------------------------------------------------------
         e, ev = P.timeline(U("pf.hrm"), emp["PF-E1"])
         kinds = [x["kind"] for x in ev]

@@ -647,7 +647,8 @@ def penalties():
 def penalty_decide(pen_id):
     conn = get_db()
     try:
-        err = ledgers.decide_penalty(conn, pen_id, request.form.get("decision"), current_user())
+        err = ledgers.decide_penalty(conn, pen_id, request.form.get("decision"), current_user(),
+                                     request.form.get("reason"))
         if err:
             conn.rollback()
             _err(err)
