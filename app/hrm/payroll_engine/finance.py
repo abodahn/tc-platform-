@@ -75,12 +75,12 @@ def payment_file(runs: dict[str, PayrollRun], state: str, method: str = "BANK",
     lines, blocked, cash = [], [], []
     for eid, run in runs.items():
         e = emps.get(eid, {})
+        if run.net <= 0:
+            continue                       # nothing to pay, nothing to hold
         if e.get("payment_blocked"):
             blocked.append({"employee_id": eid, "amount": str(run.net),
                             "reason": e.get("payment_block_reason") or "payment blocked"})
             continue
-        if run.net <= 0:
-            continue                       # nothing to pay
         if e.get("payment_method") == "cash":          # platform port: the cash sheet (P2.3 step 5)
             cash.append({"employee_id": eid, "name": e.get("name_ar") or e.get("name_en") or eid,
                          "amount": str(run.net)})

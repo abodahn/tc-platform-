@@ -19,7 +19,7 @@
         <select name="period">{% for p in open_periods %}<option>{{ p }}</option>{% endfor %}</select></label>
       <label class="field"><span data-i18n="hrm.pay.f.source">Source</span>
         <select name="source">{% for s in sources %}<option value="{{ s }}" data-i18n="hrm.pay.src.{{ s }}">{{ s }}</option>{% endfor %}</select></label>
-      <label class="field"><span data-i18n="hrm.pay.f.declared">Control total (EGP, optional)</span><input name="declared_total" inputmode="decimal"></label>
+      <label class="field"><span data-i18n="hrm.pay.f.declared">Control total: sum of the amounts only (EGP, optional)</span><input name="declared_total" inputmode="decimal"></label>
       <label class="field"><span data-i18n="hrm.pay.f.file">File (.csv or .xlsx)</span><input type="file" name="file" accept=".csv,.xlsx" required></label>
       <button class="btn btn-primary" data-i18n="hrm.pay.in.stage">Check and stage</button>
     </form>

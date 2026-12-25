@@ -22,9 +22,10 @@ from app.db import get_db, log_audit, utcnow
 from app.hrm import contracts as k, workflow as wf
 from app.hrm.dbx import bulk_insert as _bulk_insert
 from app.hrm.payroll_engine import gl_export, guards, params, rates
+from app.hrm.payroll_engine.ledger import fit_to_pay
 from app.hrm.payroll_engine.calculator import NON_TAXABLE_EARNINGS, EmployeeRunInput, calculate as kcalc
 
-from . import advances, bell, inputs as pin, ledgers, rules as R
+from . import advances, bell, inputs as pin, ledgers, outputs, rules as R, scope_j
 from .constants import INPUT_CODES, OT_CATEGORIES, VARIANCE_FLAG_PCT
 from .signing import sign_task
 
@@ -73,15 +74,39 @@ def open_period(conn, period, cutoff, user):
     return pid, None
 
 
+def set_cutoff(period, cutoff, reason, user):
+    """Correct the input cut-off date of an open month, with a reason (a wrong date would otherwise
+    stop every input of the month)."""
+    reason = (reason or "").strip()[:300]
+    try:
+        new = date.fromisoformat((cutoff or "").strip()).isoformat() if (cutoff or "").strip() else None
+    except ValueError:
+        return "bad_date"
+    if not reason:
+        return "reason_required"
+    conn = get_db()
+    try:
+        p = conn.execute("SELECT status, cutoff_date FROM hrm_pay_periods WHERE period=?", (period,)).fetchone()
+        if not p:
+            return "no_period"
+        if p["status"] != "open":
+            return "period_locked"
+        conn.execute("UPDATE hrm_pay_periods SET cutoff_date=? WHERE period=?", (new, period))
+        conn.commit()
+    finally:
+        conn.close()
+    _audit(user, "hrm_pay_cutoff", f"{period} cut-off {p['cutoff_date'] or '-'} -> {new or '-'}: {reason}")
+    return None
+
+
 def periods(conn):
     rows = [dict(r) for r in conn.execute("SELECT * FROM hrm_pay_periods ORDER BY period DESC").fetchall()]
+    closed = {r["period"] for r in conn.execute("SELECT period FROM hrm_att_periods WHERE status='closed'").fetchall()}
+    by = {}
+    for r in conn.execute("SELECT id, period, version, status, totals_json, sha256 FROM hrm_pay_runs ORDER BY id DESC").fetchall():
+        by.setdefault(r["period"], []).append(dict(r, totals=json.loads(r["totals_json"] or "{}")))
     for p in rows:
-        p["attendance_closed"] = k.closed_totals(conn, p["period"]) is not None
-        p["runs"] = [dict(r) for r in conn.execute(
-            "SELECT id, version, status, totals_json, sha256 FROM hrm_pay_runs WHERE period=? ORDER BY id DESC",
-            (p["period"],)).fetchall()]
-        for r in p["runs"]:
-            r["totals"] = json.loads(r["totals_json"] or "{}")
+        p["attendance_closed"], p["runs"] = p["period"] in closed, by.get(p["period"], [])
     return rows
 
 
@@ -157,7 +182,15 @@ def _earlier_open(conn, period):
                              (period,)).fetchone())
 
 
-def _population(conn, first, last):
+def _open_exits(conn):
+    """{employee_id: last working day} of the exits still being processed: pay stops on that day, the
+    final settlement pays the rest."""
+    return {r["employee_id"]: r["lwd"][:10] for r in conn.execute(
+        "SELECT employee_id, lwd FROM hrm_exits WHERE status IN ('in_progress','approved') "
+        "AND COALESCE(lwd,'')<>'' ORDER BY id").fetchall()}
+
+
+def _population(conn, first, last, open_exits):
     """[(employee row, termination_date | None, hire_date | None)] paid in the period."""
     exited, hired = {}, {}
     for e in k.events(conn, kind="exited", date_to=last):
@@ -166,6 +199,7 @@ def _population(conn, first, last):
         hired[e["employee_id"]] = max(hired.get(e["employee_id"], ""), e["effective_date"])
     for eid in [x for x, d in exited.items() if hired.get(x, "") > d]:
         del exited[eid]                               # rehired after that exit: employed again
+    exited = {**open_exits, **exited}
     out = []
     for e in conn.execute("SELECT * FROM prob_employees WHERE COALESCE(is_deleted,0)=0 ORDER BY employee_code"
                           ).fetchall():
@@ -187,7 +221,69 @@ def _population(conn, first, last):
 def _gl_account(coa, code, category):
     if code == gl_export.EMPLOYER_SI_CODE:
         return coa.employer_si_expense
-    return coa.component_accounts.get(code, coa.category_default.get(category, coa.category_default["DEDUCTION"]))
+    return gl_export.account_for(coa.component_accounts, coa, code, category)
+
+
+def _after_exit(conn, leavers, last):
+    """{employee_id: {total: days}} the closed month counted AFTER a leaver's last day (the exit was
+    recorded after the close). Those days are already outside the pay: never deducted a second time."""
+    if not leavers:
+        return {}
+    from app.hrm.time import engine as te
+    from app.hrm.time.constants import EXC_COUNTED
+    out, end = {}, last.isoformat()
+    first_exit = min(leavers.values())
+
+    def add(eid, key, n):
+        d = out.setdefault(eid, {})
+        d[key] = d.get(key, ZERO) + k.days(n)
+    for r in conn.execute("SELECT employee_id, work_date FROM hrm_att_exceptions WHERE kind='absence' AND work_date>? "
+                          f"AND work_date<=? AND status IN ({','.join('?' * len(EXC_COUNTED))})",
+                          (first_exit, end, *EXC_COUNTED)).fetchall():
+        if r["work_date"] > leavers.get(r["employee_id"], end):
+            add(r["employee_id"], "absent_days", 1)
+    types = {r["code"]: r for r in conn.execute("SELECT code, is_paid, count_basis FROM hrm_leave_types").fetchall()}
+    wk, hol = te.calendar(conn)
+    for r in conn.execute("SELECT employee_id, leave_type, from_date, to_date, days FROM ppl_leave WHERE "
+                          "status='approved' AND to_date>? AND from_date<=?", (first_exit, end)).fetchall():
+        term, lt = leavers.get(r["employee_id"]), types.get(r["leave_type"] or "")
+        sick = (r["leave_type"] or "") == "sick"
+        if not term or not lt or (lt["is_paid"] and not sick):
+            continue                                  # the same rows as the month totals (time/engine)
+        s = max(date.fromisoformat(r["from_date"][:10]), date.fromisoformat(term) + timedelta(days=1))
+        e = min(date.fromisoformat(r["to_date"][:10]), last)
+        if s > e:
+            continue
+        n = te._working_days(s, e, wk, hol) if lt["count_basis"] == "working" else (e - s).days + 1
+        if r["days"] is not None and float(r["days"]) < 1:
+            n = min(n, 1) * Decimal("0.5")
+        add(r["employee_id"], "sick_days" if sick and lt["is_paid"] else "unpaid_leave_days", n)
+    return out
+
+
+def _days_in_month(att, after, start, on, outside, dm):
+    """The absent, unpaid and sick days a 30-day month can hold: without the days after the exit, never
+    more than the days owed. Calendar days fill it: 31 (or 28) unpaid days are a whole month, and a
+    person entitled to one day of a 31-day month keeps one day."""
+    att = dict(att, **{key: max(ZERO, att[key] - n) for key, n in (after or {}).items()})
+    left = max(ZERO, dm - outside)
+    owed = Decimal((date.fromisoformat(on) - date.fromisoformat(start)).days + 1)       # calendar days employed
+    off = att["unpaid_leave_days"] + att["absent_days"]
+    if att["unpaid_leave_days"] >= owed:
+        att["unpaid_leave_days"] = left
+    elif off < owed:
+        left = max(ZERO, left - min(Decimal(1), owed - off)) if off >= left else left
+    for key in ("unpaid_leave_days", "absent_days", "sick_days"):
+        att[key] = min(att[key], left)
+        left -= att[key]
+    return att
+
+
+def _benefits(conn, period):
+    """{employee_id: [(plan_code, label, amount)]}: the employees' share of their benefit plans."""
+    from app.hrm.benefits import services as bs
+    fn = getattr(bs, "monthly_deductions", None)       # the benefits module adds it
+    return fn(conn, period) if fn else {}
 
 
 def _calculate(conn, run_id, user):
@@ -204,7 +300,12 @@ def _calculate(conn, run_id, user):
     adjs = ledgers.approved_adjustments(conn, period)
     due = advances.due_for_period(conn, period)
     pen = ledgers.penalty_days_for(conn, period, add_months(period, -1))
-    fp = _fp(batch, adjs, due, pen, _people_fp(conn, first, last))
+    ben, exits = _benefits(conn, period), _open_exits(conn)
+    fp = _fp(batch, adjs, due, pen, _people_fp(conn, first, last, ben, exits))
+    people = _population(conn, first, last, exits)
+    after = _after_exit(conn, {e["id"]: t for e, t, _h in people if t and t < last.isoformat()}, last)
+    with_dest = outputs.with_destination(conn)
+    retro_tax = (rules.get("P-RETRO-TAX") or {}).get("value")
     salaries = k.salary_rows(conn, first, last)
     alw_prorate = str((rules.get("P-ALW-PRORATE") or {}).get("value") or "0") not in ("0", "0.0")
     prev = _prev_nets(conn, period)
@@ -214,7 +315,11 @@ def _calculate(conn, run_id, user):
     tot = {"employees": 0, "gross": ZERO, "deductions": ZERO, "net": ZERO, "employer_cost": ZERO,
            "excluded": 0, "prev_net": ZERO}
     with params.overlay(R.overlay(rules), reset=True):
-        for e, term, hire in _population(conn, first, last):
+        for eid in sorted((set(batch) | set(adjs)) - {e["id"] for e, _t, _h in people}):
+            r = conn.execute("SELECT employee_code FROM prob_employees WHERE id=?", (eid,)).fetchone()
+            issues.append({"severity": "Warning", "code": "INPUT-NOT-PAID", "employee_code": r["employee_code"] if r else str(eid),
+                           "message": "approved input or adjustment for someone not employed in this month: not paid"})
+        for e, term, hire in people:
             eid, code = e["id"], e["employee_code"]
             on = min(last.isoformat(), term) if term else last.isoformat()
             start = hire if hire and hire > first.isoformat() else first.isoformat()
@@ -224,7 +329,8 @@ def _calculate(conn, run_id, user):
             if not basic:
                 tot["excluded"] += 1
                 # worked in the closed month: never silently unpaid -> the run cannot lock
-                issues.append({"severity": "Critical" if eid in totals else "Warning", "code": "NO-SALARY",
+                issues.append({"severity": "Critical" if eid in totals or eid in batch or eid in adjs else "Warning",
+                               "code": "NO-SALARY",
                                "employee_code": code,
                                "message": "no salary of record on the period end - not paid"})
                 continue
@@ -241,7 +347,15 @@ def _calculate(conn, run_id, user):
                        "late_minutes": 0, "ot_minutes": {}}
                 emp_issues.append({"severity": "Warning", "code": "NO-ATTENDANCE", "employee_code": code,
                                    "message": "no closed attendance totals for this employee"})
-            kw = {"absence_days": att["absent_days"], "unpaid_days": att["unpaid_leave_days"],
+            # the kernel counts a 30-day month: day 31 is day 30, a last-day leaver worked it all
+            join_day = min(int(hire[8:10]), 30) if hire and hire[:7] == period and hire > first.isoformat() else None
+            term_day = min(int(term[8:10]), 30) if term and term[:7] == period and term < last.isoformat() else None
+            dm, outside = Decimal(str(params.value("P-DAYS-MONTH"))), Decimal(rates.nonworking_days(join_day, term_day))
+            att = _days_in_month(att, after.get(eid), min(start, on), on, outside, dm)
+            if eid in exits:
+                emp_issues.append({"severity": "Info", "code": "OPEN-EXIT", "employee_code": code,
+                                   "message": f"end of service in progress: paid to the last working day {exits[eid]}"})
+            kw = {"join_day": join_day, "termination_day": term_day, "absence_days": att["absent_days"], "unpaid_days": att["unpaid_leave_days"],
                   "late_hours": Decimal(att["late_minutes"]) / 60,
                   "penalty_days": att["penalties_days"] + pen.get(eid, ZERO),
                   "sick_days": att["sick_days"], "incentives_from_source": True}
@@ -262,14 +376,12 @@ def _calculate(conn, run_id, user):
             for c, val in typed.items():
                 f = INPUT_CODES[c][0]
                 kw[f] = kw.get(f, ZERO) + val
-            # the kernel counts a 30-day month: day 31 is day 30, a last-day leaver worked it all
-            if hire and hire[:7] == period and hire > first.isoformat():
-                kw["join_day"] = min(int(hire[8:10]), 30)
-            if term and term[:7] == period and term < last.isoformat():
-                kw["termination_day"] = min(int(term[8:10]), 30)
             ins = insured["amount"] if insured else (k.money(str(e["insurance_wage"]))
                                                      if e.get("insurance_wage") not in (None, "") else ZERO)
             kw["insurance_salary"] = ins
+            for f, key in (("si_floor", "P-SI-FLOOR"), ("si_ceil", "P-SI-CEIL")):
+                v = (rules.get(key) or {}).get("value")
+                kw[f] = Decimal(str(v)) if v is not None else None       # no figure from Finance = no clamp
             if ins <= 0:
                 emp_issues.append({"severity": "Warning", "code": "NO-INSURANCE-WAGE", "employee_code": code,
                                    "message": "no insurance wage on file: no social insurance is deducted"})
@@ -277,9 +389,7 @@ def _calculate(conn, run_id, user):
             if d:
                 kw["loan_installment"], kw["loan_balance"] = d["installment"], d["balance"]
             # allowances follow the basic's entitled days (P-ALW-PRORATE, HR to confirm)
-            dm = Decimal(str(params.value("P-DAYS-MONTH")))
-            off = (Decimal(rates.nonworking_days(kw.get("join_day"), kw.get("termination_day")))
-                   + Decimal(att["absent_days"]) + Decimal(att["unpaid_leave_days"]))
+            off = outside + att["absent_days"] + att["unpaid_leave_days"]
             worked = max(ZERO, (dm - off) / dm) if off > 0 else Decimal("1")
             frac = worked if alw_prorate else Decimal("1")
             if (rules.get("P-MIN-WAGE") or {}).get("status") == "active":
@@ -294,10 +404,30 @@ def _calculate(conn, run_id, user):
                 manual.append({"code": "ALW_" + comp.upper()[:16], "label_ar": comp, "label_en": comp,
                                "category": "EARNING", "amount": amt,
                                "reason": "salary of record" + (f" x {dm - off}/{dm} days" if frac != 1 else "")})
-            manual += [dict(a) for a in adjs.get(eid, [])]
+            for a in adjs.get(eid, []):
+                if a["code"].startswith("RETRO") and a["category"] == "DEDUCTION":
+                    if retro_tax is None:
+                        emp_issues.append({"severity": "Warning", "code": "RETRO-TAX", "employee_code": code,
+                                           "message": "takes back pay of an earlier month: the tax already paid on it is "
+                                                      "not lowered until the P-RETRO-TAX rule is decided"})
+                    elif Decimal(str(retro_tax)) == 1:
+                        a = dict(a, code="RETROTAX" + a["code"][5:])
+                manual.append(dict(a))
+            for plan, label, amount in ben.get(eid, []):
+                if k.money(amount) > 0:                                  # after tax: no rule says otherwise
+                    manual.append({"code": f"BEN_{plan}"[:40], "label_ar": label, "label_en": label,
+                                   "category": "DEDUCTION", "amount": k.money(amount), "reason": "benefit plan"})
             kw["manual_adjustments"] = manual
             r = kcalc(EmployeeRunInput(employee_id=code, period=period, basic_salary=basic["amount"], **kw),
                       run_version=version)
+            owed = fit_to_pay(r)
+            if owed:
+                emp_issues.append({"severity": "Warning", "code": "NOT-COVERED", "employee_code": code, "message":
+                                   f"deductions above the month's pay: {sum(Decimal(o['amount']) for o in owed)} "
+                                   "waits as a deduction of the next month"})
+            if r.net > 0 and eid not in with_dest and (e.get("pay_group") or "").lower() != "cash":
+                emp_issues.append({"severity": "Warning", "code": "NO-PAY-DETAILS", "employee_code": code,
+                                   "message": "no bank account, salary card or cash choice on file: the pay will be held"})
             for i in guards.check_run(r):
                 emp_issues.append({"severity": i.severity, "code": i.code, "employee_code": code,
                                    "message": i.message})
@@ -312,9 +442,10 @@ def _calculate(conn, run_id, user):
                          json.dumps(emp_issues), json.dumps({
                              "adjustments": [a["id"] for a in adjs.get(eid, [])],
                              "advances": [[x[0], str(x[1])] for x in d["items"]] if d else [],
-                             "insurance_wage": str(ins), "basic": str(basic["amount"])})))
+                             "owed": owed, "insurance_wage": str(ins), "basic": str(basic["amount"])})))
             for c in r.components:
-                refs = tuple(c.param_refs) + (("P-ALW-PRORATE",) if c.code in prorated else ())
+                refs = tuple(c.param_refs) + (("P-ALW-PRORATE",) if c.code in prorated else ()) + (
+                    ("P-RETRO-TAX",) if retro_tax is not None and c.code.startswith("ADJ_RETRO") else ())
                 lines.append((run_id, eid, c.code, c.label_ar, c.label_en, c.category, str(c.amount),
                               c.rule_id, ",".join(refs), c.status, c.blocked_by, int(c.counts_to_net),
                               json.dumps(c.trace, default=str, ensure_ascii=False),
@@ -350,14 +481,14 @@ def _calculate(conn, run_id, user):
     return None
 
 
-def _people_fp(conn, first, last):
-    """The salaries and the joiners / leavers a month is paid on: a raise or an exit recorded after
-    the calculation must force a recalculation too."""
+def _people_fp(conn, first, last, ben, exits):
+    """The salaries, the joiners / leavers (open exits too) and the benefit shares a month is paid on: a
+    raise or an exit recorded after the calculation must force a recalculation too."""
     rows = [[e, [[r["component"], r["amount"], r["valid_from"], r["valid_to"]] for r in v]]
             for e, v in sorted(k.salary_rows(conn, first, last).items())]
     ev = [[e["employee_id"], kind, e["effective_date"]] for kind in ("hired", "exited")
           for e in k.events(conn, kind=kind, date_to=last)]
-    return [rows, sorted(ev)]
+    return [rows, sorted(ev), sorted(exits.items()), sorted((e, v) for e, v in ben.items())]
 
 
 def _fp(batch, adjs, due, pen, people=None):
@@ -371,7 +502,7 @@ def _fp(batch, adjs, due, pen, people=None):
 def inputs_fp(conn, period):
     return _fp(pin.approved_inputs(conn, period), ledgers.approved_adjustments(conn, period),
                advances.due_for_period(conn, period), ledgers.penalty_days_for(conn, period, add_months(period, -1)),
-               _people_fp(conn, *bounds(period)))
+               _people_fp(conn, *bounds(period), _benefits(conn, period), _open_exits(conn)))
 
 
 def _prev_nets(conn, period):
@@ -389,13 +520,15 @@ def run_sha(conn, run_id):
     every line and every employee's gross / deductions / net. Rows are sorted, so
     storage order never changes the hash."""
     run = conn.execute("SELECT period, version, rules_json FROM hrm_pay_runs WHERE id=?", (run_id,)).fetchone()
-    lines = sorted((r["employee_code"], r["code"], r["category"], r["amount"], r["counts_to_net"],
+    # two plain reads, no join: just after a calculation Postgres has no statistics and joins row by row (30 s)
+    rows = conn.execute("SELECT employee_id, employee_code, gross, deductions, net FROM hrm_pay_run_emps "
+                        "WHERE run_id=?", (run_id,)).fetchall()
+    emps = sorted((r["employee_code"], r["gross"], r["deductions"], r["net"]) for r in rows)
+    codes = {r["employee_id"]: r["employee_code"] for r in rows}
+    lines = sorted((codes[r["employee_id"]], r["code"], r["category"], r["amount"], r["counts_to_net"],
                     r["status"] or "", r["blocked_by"] or "") for r in conn.execute(
-        "SELECT e.employee_code, l.code, l.category, l.amount, l.counts_to_net, l.status, l.blocked_by "
-        "FROM hrm_pay_lines l JOIN hrm_pay_run_emps e ON e.run_id=l.run_id AND e.employee_id=l.employee_id "
-        "WHERE l.run_id=?", (run_id,)).fetchall())
-    emps = sorted((r["employee_code"], r["gross"], r["deductions"], r["net"]) for r in conn.execute(
-        "SELECT employee_code, gross, deductions, net FROM hrm_pay_run_emps WHERE run_id=?", (run_id,)).fetchall())
+        "SELECT employee_id, code, category, amount, counts_to_net, status, blocked_by FROM hrm_pay_lines "
+        "WHERE run_id=?", (run_id,)).fetchall() if r["employee_id"] in codes)
     rules = {key: [v.get("version"), v.get("status"), v.get("value")]
              for key, v in json.loads(run["rules_json"] or "{}").items()}
     blob = json.dumps({"period": run["period"], "version": run["version"], "rules": rules, "lines": lines,
@@ -416,15 +549,15 @@ def lock_check(conn, run):
     snap = json.loads(run["rules_json"] or "{}")
     # a used version blocked since the calculation counts too (status read live, by key + version)
     blocked = set(tot.get("blocked_rules") or [])
-    for key in tot.get("used_rules") or []:
-        v = (snap.get(key) or {}).get("version")
-        r = conn.execute("SELECT status FROM hrm_pay_rules WHERE rule_key=? AND version=?", (key, v)).fetchone()
-        if r and r["status"] == "blocked":
-            blocked.add(key)
+    live = {(r["rule_key"], r["version"]) for r in conn.execute(
+        "SELECT rule_key, version FROM hrm_pay_rules WHERE status='blocked'").fetchall()}
+    blocked |= {key for key in tot.get("used_rules") or [] if (key, (snap.get(key) or {}).get("version")) in live}
     if blocked:
         out.append("blocked_rules")
     if tot.get("inputs_fp") != inputs_fp(conn, run["period"]):
         out.append("inputs_changed")
+    if ledgers.waiting(conn, run["period"]):
+        out.append("pending_items")
     if _earlier_open(conn, run["period"]):
         out.append("previous_open")
     return out
@@ -446,22 +579,33 @@ def lock(run_id, user):
             conn.rollback()
             return "not_approved"
         conn.execute("UPDATE hrm_pay_periods SET status='locked', locked_at=? WHERE period=?", (now, run["period"]))
-        loans = {}
+        # the inputs fingerprint just matched, so the approved items are the ones the run used
+        conn.execute("UPDATE hrm_pay_adjustments SET status='applied', run_id=? WHERE target_period=? AND "
+                     "status='approved' AND employee_id IN (SELECT employee_id FROM hrm_pay_run_emps WHERE run_id=?)",
+                     (run_id, run["period"], run_id))
+        outputs.freeze_destinations(conn, run_id)
+        loans, owed = {}, []
         for e in conn.execute("SELECT employee_id, inputs_json FROM hrm_pay_run_emps WHERE run_id=?",
                               (run_id,)).fetchall():
             meta = json.loads(e["inputs_json"] or "{}")
-            for aid in meta.get("adjustments", []):
-                conn.execute("UPDATE hrm_pay_adjustments SET status='applied', run_id=? WHERE id=? "
-                             "AND status='approved'", (run_id, aid))
             loans[e["employee_id"]] = meta.get("advances") or []
-        for ln in conn.execute("SELECT employee_id, code, amount, trace_json FROM hrm_pay_lines WHERE run_id=? "
-                               "AND code IN ('LOAN','PENALTY') AND counts_to_net=1", (run_id,)).fetchall():
-            if ln["code"] == "LOAN":
-                advances.apply_repayment(conn, ln["employee_id"], run["period"], Decimal(ln["amount"]),
-                                         run_id, user["username"], items=loans.get(ln["employee_id"], []))
-            else:
-                ledgers.post_penalty(conn, ln["employee_id"], run["period"], json.loads(ln["trace_json"]),
-                                     run_id, user["username"])
+            owed += [(e["employee_id"], o) for o in meta.get("owed") or []]
+        rows = conn.execute("SELECT employee_id, code, amount, trace_json FROM hrm_pay_lines WHERE run_id=? "
+                            "AND code IN ('LOAN','PENALTY') AND counts_to_net=1", (run_id,)).fetchall()
+        advances.apply_repayments(conn, run["period"], [(Decimal(r["amount"]), loans.get(r["employee_id"], []))
+                                                        for r in rows if r["code"] == "LOAN"], run_id, user["username"])
+        ledgers.post_penalties(conn, run["period"], [(r["employee_id"], json.loads(r["trace_json"]))
+                                                     for r in rows if r["code"] == "PENALTY"], run_id, user["username"])
+        if owed:     # what the pay did not cover waits, undecided, in the next month
+            nxt = ledgers.next_open_month(conn, run["period"])
+            _bulk_insert(conn, "hrm_pay_adjustments",
+                         ("employee_id", "target_period", "origin_period", "code", "label", "category", "amount",
+                          "reason", "evidence", "status", "maker", "created_at"),
+                         [(eid, nxt, run["period"], o["code"], f"{o['label_ar']} {run['period']}"[:120], "DEDUCTION",
+                           o["amount"], f"not covered by the pay of {run['period']}", f"run {run_id}", "pending",
+                           "system", now) for eid, o in owed])
+            bell.to_perm(conn, "hrm_payroll_approve", f"hrm:pay:owed:{run_id}", "Payroll adjustment to check",
+                         f"Adjustment for {nxt} waiting for a checker", "/hr/payroll/adjustments")
         conn.commit()
     except Exception:
         conn.rollback()
@@ -540,6 +684,9 @@ def _p23_hook(conn, inst, task, decision, user):
     run = conn.execute("SELECT * FROM hrm_pay_runs WHERE wf_instance_id=?", (inst["id"],)).fetchone()
     if not run:
         return None
+    # the generic HR inbox acts here too: a user limited to some pay groups never decides a whole run
+    if not scope_j.allowed_all(conn, user, "SELECT employee_id FROM hrm_pay_run_emps WHERE run_id=?", (run["id"],)):
+        return "hrm.pay.err.scope_run"
     step, now = task["step_key"], utcnow()
     tot = json.loads(run["totals_json"] or "{}")
     err = sign_task(conn, task, decision, user, f"run:{run['id']}:v{run['version']}:{tot.get('net')}")
@@ -557,6 +704,11 @@ def _p23_hook(conn, inst, task, decision, user):
             return "hrm.pay.err.blocked_rules"
         if tot.get("inputs_fp") != inputs_fp(conn, run["period"]):
             return "hrm.pay.err.inputs_changed"
+        if ledgers.waiting(conn, run["period"]):
+            return "hrm.pay.err.pending_items"
+        b = conn.execute("SELECT budget_amount FROM hrm_pay_periods WHERE period=?", (run["period"],)).fetchone()
+        if not b or b["budget_amount"] in (None, ""):      # not found out three signatures later
+            return "hrm.pay.err.no_budget"
         conn.execute("UPDATE hrm_pay_runs SET status='in_approval' WHERE id=?", (run["id"],))
     elif step == "finance_budget":                 # budget check: a budget is set and the run fits it
         b = conn.execute("SELECT budget_amount, budget_set_by FROM hrm_pay_periods WHERE period=?",
@@ -575,15 +727,20 @@ def _p23_hook(conn, inst, task, decision, user):
     elif step == "disburse":
         if run["status"] != "locked":
             return "hrm.pay.err.not_locked"
-        why = disburse_check(conn, run)
+        if conn.execute("SELECT 1 AS x FROM hrm_pay_run_emps WHERE run_id=? AND pay_channel IS NULL",
+                        (run["id"],)).fetchone():
+            outputs.freeze_destinations(conn, run["id"])      # locked before the copy existed
+        pf = outputs.payment(conn, dict(run))
+        why = disburse_check(conn, run, pf)
         if why:
             return f"hrm.pay.err.{why}"
+        outputs.stamp_paid(conn, run["id"], now, pf["held_ids"])
         conn.execute("UPDATE hrm_pay_runs SET status='disbursed', disbursed_by=?, disbursed_at=? WHERE id=?",
                      (user["username"], now, run["id"]))
     elif step == "payslips":
         if run["status"] != "disbursed":
             return "hrm.pay.err.not_disbursed"
-        if disburse_check(conn, run) == "sha_mismatch":
+        if run_sha(conn, run["id"]) != run["sha256"]:
             return "hrm.pay.err.sha_mismatch"
         _issue_payslips(conn, run, user)
         conn.execute("UPDATE hrm_pay_runs SET status='paid', paid_at=? WHERE id=?", (now, run["id"]))
@@ -594,18 +751,56 @@ def _p23_hook(conn, inst, task, decision, user):
 wf.PRE_HOOKS["p23_payroll"] = _p23_hook
 
 
-def disburse_check(conn, run):
-    """None when money may leave: the locked lines still match the SHA-256, the payment
-    file reconciles to net pay and nobody is held without a destination."""
+def disburse_check(conn, run, pf=None):
+    """None when money may leave: the locked lines still match the SHA-256, the payment file
+    reconciles to net pay and at least somebody can be paid (the others stay held, listed)."""
     if not run["sha256"] or run_sha(conn, run["id"]) != run["sha256"]:
         return "sha_mismatch"
-    from . import outputs
-    pf = outputs.payment(conn, dict(run))
+    pf = pf or outputs.payment(conn, dict(run))
     if not pf["reconciled"]:
         return "not_reconciled"
-    if pf["blocked_total"] > 0:
+    if pf["blocked_total"] > 0 and not pf["count"] and not pf["cash_count"]:
         return "held_payments"
     return None
+
+
+HELD_ROLES = ("finance_payroll", "super_admin")          # the role of the 'disburse' step
+
+
+def release_held(run_id, user):
+    """Finance pays the held amounts whose payment details were recorded since: they get their own
+    payment stamp (one bank file per stamp), never the releaser's own. (count, None) or (None, error)."""
+    if user.get("role") not in HELD_ROLES:
+        return None, "not_assignee"
+    conn = get_db()
+    try:
+        run = conn.execute("SELECT * FROM hrm_pay_runs WHERE id=?", (run_id,)).fetchone()
+        if not run:
+            return None, "not_found"
+        if run["status"] not in ("disbursed", "paid"):
+            return None, "not_disbursed"
+        if run_sha(conn, run_id) != run["sha256"]:
+            return None, "sha_mismatch"
+        me = {r["id"] for r in conn.execute("SELECT id FROM prob_employees WHERE user_id=?", (user["id"],)).fetchall()}
+        info = outputs.employees_info(conn, dict(run))
+        ids = sorted(i["emp_id"] for i in info.values() if i.get("ready") and i["emp_id"] not in me)
+        if not ids:
+            return None, "held_none_ready"
+        now = utcnow()
+        outputs.freeze_destinations(conn, run_id, ids)
+        n = 0
+        for i in range(0, len(ids), 500):
+            part = ids[i:i + 500]
+            n += conn.execute(f"UPDATE hrm_pay_run_emps SET paid_at=? WHERE run_id=? AND paid_at IS NULL AND employee_id "
+                              f"IN ({','.join('?' * len(part))})", [now, run_id] + part).rowcount or 0
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    _audit(user, "hrm_pay_held_release", f"run {run_id}: {n} held payment(s) released at {now}")
+    return n, None
 
 
 def _issue_payslips(conn, run, user):
@@ -723,6 +918,13 @@ def work_items(user):
         n = conn.execute("SELECT COUNT(*) AS n FROM hrm_pay_runs WHERE status='approved'").fetchone()["n"]
         if n and user_has_permission(user, "hrm_payroll_approve"):
             out.append({"key": "hrm.pay.mw.lock", "en": "Approved runs to lock", "n": n, "url": "/hr/payroll"})
+        if user.get("role") in HELD_ROLES:
+            h = conn.execute("SELECT COUNT(*) AS n, MIN(r.id) AS rid FROM hrm_pay_run_emps x JOIN hrm_pay_runs r ON r.id=x.run_id "
+                             "WHERE r.status IN ('disbursed','paid') AND x.paid_at IS NULL AND x.pay_channel IS NOT NULL "
+                             "AND x.net<>'0.00'").fetchone()
+            if h["n"]:
+                out.append({"key": "hrm.pay.mw.held", "en": "Salaries held without payment details", "n": h["n"],
+                            "url": f"/hr/payroll/runs/{h['rid']}/bank"})
     except Exception:
         conn.rollback()
     finally:

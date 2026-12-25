@@ -22,7 +22,16 @@
     {% if pf.reconciled %}<span class="tag" data-i18n="hrm.pay.bank.reconciled">Reconciled to net pay</span>
     {% else %}<span class="tag pay-bad" data-i18n="hrm.pay.err.not_reconciled">Totals do not reconcile to net pay</span>{% endif %}
     {% if can('hrm_data_export') and show_amounts and pf.reconciled %}
-    <a data-file-download class="btn btn-primary" href="{{ url_for('hrm_pay.run_bank_xlsx', run_id=run.id) }}" data-i18n="hrm.pay.bank.download">Download bank Excel</a>
+    {% for s in pf.batches or [None] %}
+    <a data-file-download class="btn btn-primary" href="{{ url_for('hrm_pay.run_bank_xlsx', run_id=run.id, batch=s) }}"><span data-i18n="hrm.pay.bank.download">Download bank Excel</span>{% if s %} · {{ s|lt }}{% endif %}</a>
+    {% endfor %}
+    {% endif %}
+    {% if pf.blocked and run.status in ('disbursed', 'paid') %}
+    <span class="pay-warn" data-i18n="hrm.pay.bank.held_open">Held amounts stay open until the payment details are on the employee file.</span>
+    {% if can_release and pf.ready %}
+    <form method="post" action="{{ url_for('hrm_pay.held_release', run_id=run.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-primary"><span data-i18n="hrm.pay.bank.release">Release the held payments that are ready</span> · {{ pf.ready }}</button></form>
+    {% endif %}
     {% endif %}
     {% if not sensitive %}<span class="sub" data-i18n="hrm.pay.bank.masked">Account and ID numbers are masked for you.</span>{% endif %}
   </div>
@@ -45,7 +54,7 @@
       <tr>
         <td data-lv-primary><bdi>{{ l.employee_id }}</bdi> {{ l.name or '' }}</td>
         {% if kind == 'bank' %}<td>{{ l.channel }}</td><td class="pay-mono">{{ l.payee_ref if sensitive else mask(l.payee_ref) }}</td>{% endif %}
-        {% if kind == 'held' %}<td>{{ l.reason }}</td>{% endif %}
+        {% if kind == 'held' %}<td>{% set hr = {'no bank account on file': 'none', 'bank account unreadable or invalid': 'bad', 'salary card without a National ID': 'nid', 'payment details recorded since: release the payment': 'ready'}.get(l.reason) %}<span{% if hr %} data-i18n="hrm.pay.held.{{ hr }}"{% endif %}>{{ l.reason }}</span></td>{% endif %}
         <td class="pay-num">{{ money(l.amount) }}</td>
       </tr>
       {% endfor %}

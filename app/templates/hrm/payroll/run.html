@@ -40,6 +40,28 @@
 </div></div>
 {% endif %}
 
+{% if waiting %}
+<div class="panel" id="waiting">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.run.waiting_items">Undecided items of this month</h3><span class="badge-count">{{ waiting|length }}</span></div>
+  <div class="panel-pad">
+    <div class="pay-warn" data-i18n="hrm.pay.run.waiting_sub">The run cannot go up or be locked while these wait. Decide each one, or move it to the next month.</div>
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.line">Line</th><th data-i18n="hrm.pay.c.employee">Employee</th><th data-i18n="hrm.pay.c.by">By</th><th></th></tr></thead>
+      <tbody>{% for w in waiting %}
+      {% set ep, arg = {'adjustment': ('adjustments', 'adj_id'), 'penalty': ('penalties', 'pen_id'), 'batch': ('inputs', 'batch_id')}[w.kind] %}
+      <tr>
+        <td data-lv-primary><a href="{{ url_for('hrm_pay.input_batch', batch_id=w.id) if w.kind == 'batch' else url_for('hrm_pay.' + ep) }}"><span data-i18n="hrm.pay.wk.{{ w.kind }}">{{ w.kind }}</span> #{{ w.id }}</a> {{ (w.label or '')|ut }}</td>
+        <td>{{ w.employee_name }} <span class="muted"><bdi>{{ w.employee_code }}</bdi></span></td>
+        <td>{{ w.maker or '' }}</td>
+        <td>{% if can('hrm_payroll_manage') or can('hrm_payroll_approve') %}<form method="post" action="{{ url_for('hrm_pay.waiting_move', **{arg: w.id}) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input type="hidden" name="run" value="{{ run.id }}">
+          <button class="btn btn-ghost btn-sm" data-i18n="hrm.pay.run.move_next">Move to next month</button></form>{% endif %}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="hrm.pay.run.chain">Approval chain</h3></div>
   <div class="panel-pad pay-stack">

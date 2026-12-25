@@ -108,9 +108,23 @@ def _locked_run(conn, run_id):
 def payroll_index():
     conn = get_db()
     try:
-        return _render("hrm/payroll/index.html", periods=runs.periods(conn), tab="periods")
+        rows = runs.periods(conn)
+        if SC.groups(conn, current_user()) is not None:      # lane J: a whole month's net is not for a scoped user
+            for p in rows:
+                for r in p["runs"]:
+                    r["totals"] = {}
+        return _render("hrm/payroll/index.html", periods=rows, tab="periods")
     finally:
         conn.close()
+
+
+@bp.route("/payroll/periods/<period>/cutoff", methods=["POST"])
+@login_required
+@permission_required("hrm_payroll_approve")
+def period_cutoff(period):
+    err = runs.set_cutoff(period, request.form.get("cutoff"), request.form.get("reason"), current_user())
+    _err(err) if err else _ok()
+    return redirect(url_for("hrm_pay.payroll_index"))
 
 
 @bp.route("/payroll/periods", methods=["POST"])
@@ -172,8 +186,15 @@ def run_view(run_id):
         can_act = bool(task) and task["id"] in {t["id"] for t in wf.pending_for(u)}      # the engine's own rules
         emps = runs.run_employees(conn, run_id, q or None, limit=100, offset=(page - 1) * 100,
                                   scope=SC.sql(conn, u))                       # lane J: pay-group scope
+        waiting = ledgers.waiting(conn, run["period"]) if run["status"] in ("draft", "in_approval", "approved") else []
+        if SC.groups(conn, u) is not None:      # nor the whole run's totals, issues and waiting items
+            codes = {e["employee_code"] for e in runs.run_employees(conn, run_id, limit=100000, scope=SC.sql(conn, u))}
+            run["totals"], run["issues"] = {}, [i for i in run["issues"] if i.get("employee_code") in codes]
+            waiting = SC.filter_rows(conn, u, waiting)
         return _render("hrm/payroll/run.html", run=run, chain=chain, log=log, task=task, can_act=can_act,
-                       emps=emps, q=q, page=page, lock_why=runs.lock_check(conn, run), tab="periods")
+                       waiting=waiting, emps=emps, q=q, page=page, tab="periods",
+                       # read only where the lock button is: it goes through the whole month
+                       lock_why=runs.lock_check(conn, run) if run["status"] == "approved" else [])
     finally:
         conn.close()
 
@@ -276,9 +297,21 @@ def run_bank(run_id):
             return redirect(url_for("hrm_pay.run_view", run_id=run_id))
         pf = outputs.payment(conn, run)
         return _render("hrm/payroll/bank.html", run=run, pf=pf, mask=outputs.mask,
+                       can_release=current_user().get("role") in runs.HELD_ROLES and run["status"] in ("disbursed", "paid"),
                        sensitive=_can("hrm_sensitive_view"), tab="periods")
     finally:
         conn.close()
+
+
+@bp.route("/payroll/runs/<int:run_id>/held/release", methods=["POST"])
+@login_required
+@permission_required("hrm_payroll_approve")
+def held_release(run_id):
+    if not _can("hrm_pay_amounts_view"):
+        abort(403)
+    n, err = runs.release_held(run_id, current_user())
+    _err(err) if err else _ok("hrm.pay.msg.held_released")
+    return redirect(url_for("hrm_pay.run_bank", run_id=run_id))
 
 
 @bp.route("/payroll/runs/<int:run_id>/bank.xlsx")
@@ -289,16 +322,21 @@ def run_bank_xlsx(run_id):
     conn = get_db()
     try:
         run = _locked_run(conn, run_id)
-        pf = outputs.payment(conn, run)
+        stamps = outputs.payment(conn, run)["batches"]
+        # one file per payment: a second one never repeats who the first already paid
+        batch = request.args.get("batch") or (run["disbursed_at"] if stamps else None)
+        if batch and batch not in stamps:
+            abort(404)
+        pf = outputs.payment(conn, run, batch)
         if not pf["reconciled"]:
             _err("not_reconciled")
             return redirect(url_for("hrm_pay.run_bank", run_id=run_id))
         data = outputs.bank_xlsx(pf, _can("hrm_sensitive_view"))
     finally:
         conn.close()
-    _audit("hrm_pay_export_bank", f"run {run_id} total {pf['total']} cash {pf['cash_total']} "
+    _audit("hrm_pay_export_bank", f"run {run_id} payment {batch or 'before disbursement'} total {pf['total']} cash {pf['cash_total']} "
                                   f"held {pf['blocked_total']} unmasked {int(_can('hrm_sensitive_view'))}")
-    return _download(data, f"payroll_{run['period']}_bank.xlsx",
+    return _download(data, f"payroll_{run['period']}_bank{'_' + str(stamps.index(batch) + 1) if batch else ''}.xlsx",
                      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
@@ -499,11 +537,14 @@ def inputs_upload():
     conn = get_db()
     try:
         # lane J: a pay-group-scoped maker stages rows for their own groups only (the whole file is refused)
-        if SC.groups(conn, current_user()) is not None:
+        mine = SC.groups(conn, current_user())
+        if mine is not None:
+            ok = {r["employee_code"] for r in conn.execute("SELECT employee_code, pay_group FROM prob_employees WHERE "
+                                                           "COALESCE(is_deleted,0)=0").fetchall()
+                  if (r["pay_group"] or "").strip().lower() in mine}
             for r in rows:
                 code = next((v for h, v in r.items() if str(h or "").strip().lower() == "employee_code"), None)
-                e = _emp_by_code(conn, str(code or "").strip()) if code else None
-                if e is None or not SC.allowed(conn, current_user(), e):
+                if str(code or "").strip() not in ok:
                     _err("scope_rows")
                     return redirect(url_for("hrm_pay.inputs"))
         bid, err = pin.stage(conn, request.form.get("period", ""), request.form.get("source", ""),
@@ -590,6 +631,34 @@ def adjustments():
         conn.close()
 
 
+_WAS_NOW = {"approve": "pending -> approved", "reject": "pending -> rejected", "void": "approved -> void"}
+
+
+@bp.route("/payroll/adjustments/<int:adj_id>/move", methods=["POST"])
+@bp.route("/payroll/penalties/<int:pen_id>/move", methods=["POST"])
+@bp.route("/payroll/inputs/<int:batch_id>/move", methods=["POST"])
+@login_required
+@permission_required("hrm_payroll_manage", "hrm_payroll_approve")
+def waiting_move(adj_id=None, pen_id=None, batch_id=None):
+    """An undecided item stops the month's run: decide it, or let it wait in the next month."""
+    kind, iid, back = (("adjustment", adj_id, "adjustments") if adj_id else ("penalty", pen_id, "penalties") if pen_id
+                       else ("batch", batch_id, "inputs"))
+    conn = get_db()
+    try:
+        old, new = ledgers.move(conn, kind, iid, current_user())
+        if old is None:
+            conn.rollback()
+            _err(new)
+        else:
+            conn.commit()
+            _audit("hrm_pay_item_move", f"{kind} {iid} {old} -> {new}")
+            _ok()
+    finally:
+        conn.close()
+    run = request.form.get("run", type=int)
+    return redirect(url_for("hrm_pay.run_view", run_id=run) if run else url_for("hrm_pay." + back))
+
+
 @bp.route("/payroll/adjustments/<int:adj_id>/decide", methods=["POST"])
 @login_required
 @permission_required("hrm_payroll_approve")
@@ -603,7 +672,7 @@ def adjustment_decide(adj_id):
             _err(err)
         else:
             conn.commit()
-            _audit("hrm_pay_adjustment_" + request.form.get("decision", ""), f"adjustment {adj_id}")
+            _audit("hrm_pay_adjustment_" + request.form.get("decision", ""), f"adjustment {adj_id} {_WAS_NOW[request.form['decision']]}")
             _ok()
     finally:
         conn.close()
@@ -622,7 +691,7 @@ def penalties():
             emp = _emp_by_code(conn, request.form.get("employee_code"))
             pid, err = (None, "not_found") if not emp else ledgers.add_penalty(
                 conn, emp, request.form.get("period", ""), request.form.get("days"), request.form.get("reason"),
-                current_user())
+                current_user(), request.form.get("doc_ref"))
             if err:
                 conn.rollback()
                 _err(err)
@@ -646,13 +715,14 @@ def penalties():
 def penalty_decide(pen_id):
     conn = get_db()
     try:
-        err = ledgers.decide_penalty(conn, pen_id, request.form.get("decision"), current_user())
+        err = ledgers.decide_penalty(conn, pen_id, request.form.get("decision"), current_user(),
+                                     request.form.get("reason"))
         if err:
             conn.rollback()
             _err(err)
         else:
             conn.commit()
-            _audit("hrm_pay_penalty_" + request.form.get("decision", ""), f"penalty {pen_id}")
+            _audit("hrm_pay_penalty_" + request.form.get("decision", ""), f"penalty {pen_id} {_WAS_NOW[request.form['decision']]}")
             _ok()
     finally:
         conn.close()
@@ -812,12 +882,11 @@ _J_RECORDS = {"slip_id": "hrm_payslips", "adv_id": "hrm_advances", "adj_id": "hr
 
 
 _J_RUN_ACTIONS = {"hrm_pay.run_recalc", "hrm_pay.run_act", "hrm_pay.run_lock", "hrm_pay.run_budget",
-                  "hrm_pay.run_cancel"}
+                  "hrm_pay.run_cancel", "hrm_pay.held_release"}
 
 
 def _j_all_allowed(conn, u, sql, key):
-    ids = {r["employee_id"] for r in conn.execute(sql, (key,)).fetchall() if r["employee_id"] is not None}
-    return all(SC.allowed(conn, u, e) for e in ids)
+    return SC.allowed_all(conn, u, sql, (key,))
 
 
 @bp.before_request
@@ -834,14 +903,14 @@ def _j_pay_scope():
     try:
         if SC.groups(conn, u) is None:
             return None
-        if ep in _J_WHOLE_RUN or ep == "hrm_pay.payroll_run_new":
+        if ep in _J_WHOLE_RUN or ep in ("hrm_pay.payroll_run_new", "hrm_pay.period_cutoff"):
             abort(403)
         va = request.view_args or {}
         # a run- or batch-wide action only when every employee in it is inside the user's groups
         if ep in _J_RUN_ACTIONS and not _j_all_allowed(conn, u, "SELECT employee_id FROM hrm_pay_run_emps "
                                                        "WHERE run_id=?", va.get("run_id")):
             abort(403)
-        if ep in ("hrm_pay.input_batch", "hrm_pay.input_decide") and not _j_all_allowed(conn, u, "SELECT employee_id FROM hrm_pay_inputs "
+        if "batch_id" in va and not _j_all_allowed(conn, u, "SELECT employee_id FROM hrm_pay_inputs "
                                                                "WHERE batch_id=?", va.get("batch_id")):
             abort(403)
         emp = va.get("emp_id")

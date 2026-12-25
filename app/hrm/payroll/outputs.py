@@ -6,8 +6,11 @@ reconcile to the same component ledger (and to the run's SHA-256).
 Destinations: bank details belong to the employee file (lane A): hrm_bank_accounts
 (channel bank / nbe_card / cash, account_enc Fernet ciphertext, valid_from / valid_to)
 and prob_employees.national_id_enc, both decrypted through lane A's app.hrm.core.pii.
-An employee without a readable, valid destination is HELD (never dropped); without any
-destination row, pay_group 'cash' goes to the cash sheet.
+They are copied into the run when it is locked and every file reads that copy: a change of
+account after the lock never moves a salary. An employee without a readable, valid
+destination is HELD (never dropped); without any destination row, pay_group 'cash' goes to
+the cash sheet. The disbursement pays everyone else and stamps paid_at; a held amount stays
+open until it is released with the details recorded since (one paid_at per payment file).
 
 Every text cell of an export goes through the house formula-injection guard.
 """
@@ -45,32 +48,26 @@ def _require(run):
         raise NotLocked(run["status"])
 
 
-def kernel_runs(conn, run):
-    """{employee_code: PayrollRun} rebuilt from hrm_pay_lines."""
+def kernel_runs(conn, run, traces=True):
+    """{employee_code: PayrollRun} rebuilt from hrm_pay_lines (traces=False: amounts only, much faster)."""
     out, codes = {}, {}
     for e in conn.execute("SELECT employee_id, employee_code, fingerprint FROM hrm_pay_run_emps WHERE run_id=?",
                           (run["id"],)).fetchall():
         codes[e["employee_id"]] = e["employee_code"]
         out[e["employee_code"]] = PayrollRun(e["employee_code"], run["period"], run["version"], [],
                                              "platform", "platform", "210", e["fingerprint"] or "")
-    for ln in conn.execute("SELECT * FROM hrm_pay_lines WHERE run_id=? ORDER BY id", (run["id"],)).fetchall():
+    cols = ("employee_id, code, label_ar, label_en, category, amount, rule_id, param_refs, status, blocked_by"
+            + (", trace_json" if traces else ""))
+    for ln in conn.execute(f"SELECT {cols} FROM hrm_pay_lines WHERE run_id=? ORDER BY id", (run["id"],)).fetchall():
         out[codes[ln["employee_id"]]].components.append(Component(
             ln["code"], ln["label_ar"], ln["label_en"], ln["category"], Decimal(ln["amount"]), ln["rule_id"] or "",
             "v1", tuple(p for p in (ln["param_refs"] or "").split(",") if p),
-            json.loads(ln["trace_json"] or "{}"), ln["status"] or "OK", ln["blocked_by"]))
+            json.loads(ln["trace_json"] or "{}") if traces else {}, ln["status"] or "OK", ln["blocked_by"]))
     return out
 
 
 def _overlay(run):
     return params.overlay(R.overlay_from_snapshot(json.loads(run["rules_json"] or "{}")), reset=True)
-
-
-def _table_cols(conn, table):
-    try:
-        return {c[0] for c in conn.execute(f"SELECT * FROM {table} WHERE 1=0").description}
-    except Exception:
-        conn.rollback()
-        return None
 
 
 def _dec(v):
@@ -85,62 +82,122 @@ def _dec(v):
     return pii.dec(v)
 
 
-def _destination(conn, emp_id, bank_cols, today):
-    """The destination row valid today (valid_from <= today, valid_to open or later)."""
-    if not {"employee_id", "channel"} <= bank_cols:
-        return None
-    r = conn.execute("SELECT * FROM hrm_bank_accounts WHERE employee_id=? AND COALESCE(valid_from,'')<=? "
-                     "AND (valid_to IS NULL OR valid_to='' OR valid_to>=?) ORDER BY COALESCE(valid_from,'') DESC, id DESC",
-                     (emp_id, today, today)).fetchone()
-    return dict(r) if r else None
+# the destination row valid on a day, newest first (two parameters: that day, twice)
+_VALID = ("COALESCE(b.valid_from,'')<=? AND (b.valid_to IS NULL OR b.valid_to='' OR b.valid_to>=?)")
+_NEWEST = "ORDER BY COALESCE(b.valid_from,'') DESC, b.id DESC LIMIT 1"
+
+
+def _today():
+    from app.timefmt import now_local
+    return now_local().date().isoformat()
+
+
+def with_destination(conn):
+    """The employees who have a destination on file today."""
+    d = _today()
+    return {r["employee_id"] for r in conn.execute(
+        f"SELECT DISTINCT b.employee_id FROM hrm_bank_accounts b WHERE {_VALID}", (d, d)).fetchall()}
+
+
+def freeze_destinations(conn, run_id, emp_ids=None):
+    """Copy today's destination of the run's employees into the run ('' = none on file). Never an
+    employee already paid; `emp_ids` limits it to the held ones being released."""
+    d = _today()
+    col = lambda c: (f"(SELECT b.{c} FROM hrm_bank_accounts b WHERE b.employee_id=hrm_pay_run_emps.employee_id "  # noqa: E731
+                     f"AND {_VALID} {_NEWEST})")
+    sql = (f"UPDATE hrm_pay_run_emps SET pay_channel=COALESCE({col('channel')}, (SELECT CASE WHEN "
+           "LOWER(COALESCE(p.pay_group,''))='cash' THEN 'cash' ELSE '' END FROM prob_employees p "
+           f"WHERE p.id=hrm_pay_run_emps.employee_id), ''), pay_bank_code={col('bank_code')}, "
+           f"pay_account_enc={col('account_enc')}, pay_nid_enc=(SELECT p.national_id_enc FROM prob_employees p "
+           "WHERE p.id=hrm_pay_run_emps.employee_id) WHERE run_id=? AND paid_at IS NULL")
+    for ids in ([None] if emp_ids is None else [emp_ids[i:i + 500] for i in range(0, len(emp_ids), 500)]):
+        conn.execute(sql + (f" AND employee_id IN ({','.join('?' * len(ids))})" if ids else ""),
+                     [d] * 6 + [run_id] + list(ids or ()))
+
+
+def _destination_info(channel, bank_code, account_enc):
+    """The finance.payment_file keys of one destination — validated, never guessed."""
+    if channel == "cash":
+        return {"payment_method": "cash"}
+    if channel in ("bank", "nbe_card"):
+        acct = (_dec(account_enc) or "").strip().upper()
+        out = {"payment_method": "card" if channel == "nbe_card" else "bank", "account_no": acct,
+               "bank_code": str(bank_code or ""), "bank_name": ""}
+        if channel == "nbe_card" or _ACCT.match(acct):   # an NBE salary card routes on the national ID
+            return out
+        return {"payment_blocked": True, "payment_block_reason": "bank account unreadable or invalid"}
+    return {"payment_blocked": True, "payment_block_reason": "no bank account on file"}
 
 
 def employees_info(conn, run):
-    """{employee_code: finance/statutory dict} — destinations validated, never guessed."""
-    from app.timefmt import now_local
-    out = {}
-    bank_cols = _table_cols(conn, "hrm_bank_accounts") or set()
-    today = now_local().date().isoformat()
-    for e in conn.execute("SELECT p.*, x.inputs_json AS run_inputs FROM prob_employees p JOIN hrm_pay_run_emps x ON x.employee_id=p.id "
-                          "WHERE x.run_id=?", (run["id"],)).fetchall():
-        e = dict(e)
-        nid = (_dec(e.get("national_id_enc")) or "").strip()
+    """{employee_code: finance/statutory dict}. The destination is the copy made at lock; a run locked
+    before that copy existed, and an amount still held after the disbursement, read today's details."""
+    out, d, live = {}, _today(), {}
+    done = run["status"] in ("disbursed", "paid")
+    rows = [dict(r) for r in conn.execute(
+        "SELECT p.*, x.inputs_json AS run_inputs, x.pay_channel, x.pay_bank_code, x.pay_account_enc, x.pay_nid_enc, "
+        "x.paid_at FROM prob_employees p JOIN hrm_pay_run_emps x ON x.employee_id=p.id WHERE x.run_id=?",
+        (run["id"],)).fetchall()]
+    legacy_paid = done and all(e["pay_channel"] is None for e in rows)      # paid before paid_at existed
+    if any(e["pay_channel"] is None or (done and not e["paid_at"]) for e in rows):
+        for b in conn.execute("SELECT b.* FROM hrm_bank_accounts b JOIN hrm_pay_run_emps x ON x.employee_id=b.employee_id "
+                              f"WHERE x.run_id=? AND {_VALID} ORDER BY COALESCE(b.valid_from,''), b.id",
+                              (run["id"], d, d)).fetchall():
+            live[b["employee_id"]] = b                    # the newest one is read last
+    for e in rows:
+        held = done and not e["paid_at"] and not legacy_paid
+        frozen = e["pay_channel"] is not None and not held
+        nid = (_dec((e.get("pay_nid_enc") if frozen else None) or e.get("national_id_enc")) or "").strip()
         info = {"name_ar": e.get("employee_name") or "", "name_en": e.get("employee_name") or "",
-                "national_id": nid if _NID.match(nid) else "", 
+                "national_id": nid if _NID.match(nid) else "", "emp_id": e["id"], "paid_at": e["paid_at"],
                 # what the run insured, not what the file says today
                 "insurance_salary": (json.loads(e.get("run_inputs") or "{}").get("insurance_wage")
                                      or e.get("insurance_wage") or 0),
                 "hiring_date": e.get("hire_date"), "insurance_no": ""}
-        dest = _destination(conn, e["id"], bank_cols, today)
-        channel = (dest or {}).get("channel") or ("cash" if (e.get("pay_group") or "").lower() == "cash" else None)
-        if channel == "cash":
-            info["payment_method"] = "cash"
-        elif channel in ("bank", "nbe_card"):
-            acct = (_dec(dest.get("account_enc")) or "").strip().upper()
-            if channel == "nbe_card":                   # an NBE salary card routes on the national ID
-                info.update(payment_method="card", account_no=acct, bank_code=str(dest.get("bank_code") or ""),
-                            bank_name="")
-            elif _ACCT.match(acct):
-                info.update(payment_method="bank", account_no=acct, bank_code=str(dest.get("bank_code") or ""),
-                            bank_name="")
-            else:
-                info.update(payment_blocked=True, payment_block_reason="bank account unreadable or invalid")
+        if frozen:
+            info.update(_destination_info(e["pay_channel"], e["pay_bank_code"], e["pay_account_enc"]))
         else:
-            info.update(payment_blocked=True, payment_block_reason="no bank account on file")
+            b = live.get(e["id"])
+            info.update(_destination_info(b["channel"], b["bank_code"], b["account_enc"]) if b else
+                        _destination_info("cash" if (e.get("pay_group") or "").lower() == "cash" else "", None, None))
+        if held:
+            if not info.get("payment_blocked") and not (info["payment_method"] == "card" and not info["national_id"]):
+                info["ready"] = True
+                info["payment_block_reason"] = "payment details recorded since: release the payment"
+            info["payment_blocked"] = True
         out[e["employee_code"]] = info
     return out
 
 
-def payment(conn, run):
-    """finance.payment_file on the locked run + the reconciliation proof."""
+def payment(conn, run, batch=None):
+    """finance.payment_file on the locked run + the reconciliation proof. `batch` = one paid_at stamp:
+    only what that payment covered (the first one also lists what is still held)."""
     _require(run)
+    info = employees_info(conn, run)
     with _overlay(run):
-        runs = kernel_runs(conn, run)
-        pf = finance.payment_file(runs, "Locked", employees=employees_info(conn, run))
+        runs = kernel_runs(conn, run, traces=False)
+        if batch:
+            runs = {c: r for c, r in runs.items() if info[c]["paid_at"] == batch
+                    or (batch == run.get("disbursed_at") and not info[c]["paid_at"])}
+        pf = finance.payment_file(runs, "Locked", employees=info)
         net = sum((r.net for r in runs.values() if r.net > 0), ZERO)
+    for b in pf["blocked"]:
+        b["name"], b["ready"] = info[b["employee_id"]]["name_ar"], bool(info[b["employee_id"]].get("ready"))
+    pf["ready"] = sum(1 for b in pf["blocked"] if b["ready"])
+    pf["batches"] = sorted({i["paid_at"] for i in info.values() if i["paid_at"]})
     pf["net_total"] = net
     pf["reconciled"] = pf["total"] + pf["cash_total"] + pf["blocked_total"] == net
+    pf["held_ids"] = [info[b["employee_id"]]["emp_id"] for b in pf["blocked"]]
     return pf
+
+
+def stamp_paid(conn, run_id, now, held_ids):
+    """Everyone not yet paid gets this payment's stamp, except the ones held."""
+    conn.execute("UPDATE hrm_pay_run_emps SET paid_at=? WHERE run_id=? AND paid_at IS NULL", (now, run_id))
+    for i in range(0, len(held_ids), 500):
+        ids = held_ids[i:i + 500]
+        conn.execute(f"UPDATE hrm_pay_run_emps SET paid_at=NULL WHERE run_id=? AND paid_at=? AND employee_id IN "
+                     f"({','.join('?' * len(ids))})", [run_id, now] + ids)
 
 
 def bank_xlsx(pf, sensitive):

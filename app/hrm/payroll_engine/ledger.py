@@ -111,3 +111,37 @@ class PayrollRun:
                    if c.counts_to_net and c.category == DEDUCTION), D(0))
         )
         return recomputed == self.net_before_floor
+
+
+# Deductions that may wait for another month when the pay does not cover them. Tax, insurance and the
+# value of days not worked are not in this list.
+POSTPONABLE = ("FIXED_DEDUCTION", "LOAN", "MEDICAL_EXAM", "PREMIUM_CARD")
+
+
+def fit_to_pay(run: PayrollRun) -> list[dict]:
+    """BR-046: net pay never goes below zero. The last postponable deductions are cut to what the pay
+    covers; what is still missing (insurance or tax on a month without pay) becomes one visible,
+    untaxed line the company advances. Returns what the employee still owes:
+    [{code, label_ar, label_en, amount}] — a cut LOAN is not in it, its own ledger keeps the balance."""
+    short, owed = -run.net_before_floor, []
+    for c in reversed(run.components):
+        if short <= 0:
+            break
+        if c.category != DEDUCTION or not c.counts_to_net or not (c.code in POSTPONABLE or c.code.startswith("ADJ_")):
+            continue
+        cut = min(c.amount, short)
+        if cut <= 0:
+            continue
+        c.amount, short = c.amount - cut, short - cut
+        c.trace = dict(c.trace, not_covered_by_pay=str(cut))
+        if c.code == "LOAN":
+            if "remaining_balance" in c.trace:
+                c.trace["remaining_balance"] = str(D(c.trace["remaining_balance"]) + cut)
+        else:
+            owed.append({"code": "CARRIED", "label_ar": c.label_ar, "label_en": c.label_en, "amount": str(cut)})
+    if short > 0:
+        ar, en = "مبلغ لم يغطه أجر الشهر (يُرحّل)", "Not covered by this month's pay (carried)"
+        run.components.append(Component("NET_SHORTFALL", ar, en, ADJUSTMENT, money(short), "BR-046",
+                                        trace={"note": "deductions above the month's pay; owed by the employee"}))
+        owed.append({"code": "OWED", "label_ar": ar, "label_en": en, "amount": str(money(short))})
+    return owed
