@@ -44,6 +44,6 @@
 
 <script>
   // auto-refresh the floor board every 30s
-  setTimeout(function(){ location.reload(); }, 30000);
+  setInterval(function(){ if(!document.hidden) location.reload(); }, 30000);
 </script>
 {% endblock %}

@@ -1,7 +1,9 @@
 """Live monitor (app/livemon.py): what is counted, what is never kept, who may look.
 Run: python -m app.tests_livemon"""
 import os
+import re
 import sys
+from contextlib import contextmanager
 import tempfile
 import time
 
@@ -32,13 +34,24 @@ def q(sql, *a):
         c.close()
 
 
+@contextmanager
+def get_db_for(app):
+    with app.app_context():
+        c = get_db()
+        try:
+            yield c
+        finally:
+            c.close()
+
+
 def main():
     app = create_app()
     app.before_request_funcs.setdefault(None, []).insert(0, lambda: g.pop("user", None) and None)
     ids = {}
     with app.app_context():
         c = get_db()
-        for u, role in (("lm.super", "super_admin"), ("lm.admin", "admin"), ("lm.req", "super_admin")):
+        for u, role in (("lm.super", "super_admin"), ("lm.admin", "admin"), ("lm.req", "super_admin"),
+                        ("lm.anon", "super_admin"), ("=lm.cell()", "admin")):
             c.execute("INSERT INTO users (username,password_hash,full_name,role,is_active,email,created_at) "
                       "VALUES (?,'x',?,?,1,?,'2026-01-01')", (u, u.title(), role, u + "@example.test"))
             ids[u] = c.execute("SELECT id FROM users WHERE username=?", (u,)).fetchone()["id"]
@@ -109,6 +122,26 @@ def main():
     adm.get("/admin/errors", headers=NAV)
     ok("the monitor and its polls count for nobody", not [e for e in poll(d["seq"])["feed"] if "poll" in e["p"]])
 
+    req.post("/procurement/pr/99999999999/comment", data={"_csrf": "tok", "body": "x"}, headers=NAV)
+    ok("a number no record can have is not kept as one", not [e for e in mine(poll(d["seq"])) if e["r"]])
+    s = poll()["seq"]
+    with req.session_transaction() as sess:
+        sess["_flashes"] = [("error", "an old refusal")]
+    req.post("/procurement/pr/%d/comment" % pr, data={"_csrf": "tok", "body": "again"}, headers=NAV)
+    ok("an old message does not make a new action a refusal", [e["k"] for e in mine(poll(s))] == ["do"], mine(poll(s)))
+    s = poll()["seq"]
+    with get_db_for(app) as c:
+        c.execute("UPDATE users SET sig_png='data:image/png;base64,AA==' WHERE username='lm.req'")
+        c.commit()
+    r = req.post("/procurement/bulk-sign", data={"_csrf": "tok", "pr_id": ["987654"]}, headers=NAV)
+    ok("signing several, all refused, is a refusal", [e["k"] for e in mine(poll(s))] == ["no"], (r.status_code, mine(poll(s))))
+
+    with get_db_for(app) as c:
+        c.execute("UPDATE users SET lang_pref='ar' WHERE username='lm.super'")
+        c.commit()
+    said = [e["n"] for e in mine(poll(d["seq"])) if e["k"] == "no" and e["n"]]
+    ok("what a refusal said is in the reader's language", said and re.search("[\u0600-\u06ff]", "".join(said)), said)
+
     print("4. never kept")
     d = poll()
     before, room = d["seq"], [x["room"] for x in d["people"] if x["u"] == "lm.req"]
@@ -120,6 +153,23 @@ def main():
     ok("ethics reports and surveys leave no line", not mine(d), mine(d))
     ok("and the person stays where they were", [x["room"] for x in d["people"] if x["u"] == "lm.req"] == room,
        [x for x in d["people"] if x["u"] == "lm.req"])
+    anon = client("lm.anon")                                     # opens nothing but the ethics page
+    page = anon.get("/hr/ethics", headers=NAV).status_code
+    anon.post("/hr/ethics", data={"_csrf": "tok", "category": "x", "body": "report"}, headers=NAV)
+    for path in ("/chat/unread", "/notifications/feed", "/api/status"):
+        anon.get(path, headers=dict(XHR, Referer="http://localhost/hr/ethics"))
+    lm.flush()
+    ok("someone who only reports to ethics was never here", page == 200 and "lm.anon" not in lm._people
+       and not q("SELECT * FROM live_days WHERE username='lm.anon'"), (page, lm._people.get("lm.anon")))
+    from app.services import errlog
+    kept = []
+    real, errlog.record = errlog.record, lambda *a, **k: kept.append(a) or "E-TEST"
+    ep = next(r.endpoint for r in app.url_map.iter_rules() if r.rule == "/hr/ethics" and "GET" in r.methods)
+    view, app.view_functions[ep] = app.view_functions[ep], lambda *a, **k: 1 / 0
+    app.config["PROPAGATE_EXCEPTIONS"] = False
+    anon.get("/hr/ethics", headers=NAV)
+    app.view_functions[ep], errlog.record = view, real
+    ok("a fault on that page is kept without the name", kept and kept[0][3] == "", [k[1:] for k in kept])
     with app.test_request_context():
         log_audit("MyPassw0rd!", "login_failed", "Invalid credentials", "10.0.0.1")
         log_audit("LM.REQ@example.test", "login_failed", "Invalid credentials", "10.0.0.1")
@@ -133,8 +183,8 @@ def main():
     ok("no typed password in the table", "MyPassw0rd!" not in json.dumps(rows))
     ok("no ethics or survey row", not [r for r in rows if "ethic" in json.dumps(r) or "survey" in json.dumps(r)])
     day = q("SELECT * FROM live_days WHERE username='lm.req'")
-    ok("one row for the day: 1 visit, 1 page, 1 action, 1 refusal",
-       len(day) == 1 and (day[0]["visits"], day[0]["views"], day[0]["actions"], day[0]["refused"]) == (1, 1, 1, 1), day)
+    ok("one row for the day: 1 visit, 1 page, 2 actions, 3 refusals",
+       len(day) == 1 and (day[0]["visits"], day[0]["views"], day[0]["actions"], day[0]["refused"]) == (1, 1, 2, 3), day)
     lm._people.clear()                                           # the server restarts within the visit
     req.get("/procurement/", headers=NAV)
     lm.flush()
@@ -156,6 +206,22 @@ def main():
     c.close()
     lm.flush()
     ok("a failed write is kept for the next round, once", len(q("SELECT id FROM live_events")) == n + 1)
+
+    import app.db as db_mod
+    n = len(q("SELECT id FROM live_events"))
+    req.get("/profile", headers=NAV)
+    real_db, db_mod.get_db = db_mod.get_db, lambda: 1 / 0          # the database does not answer at all
+    lm.flush()
+    db_mod.get_db = real_db
+    lm.flush()
+    ok("nothing is lost while the database is away", len(q("SELECT id FROM live_events")) == n + 1)
+    d = {"minutes": 9, "visits": 0}
+    lm._was_here(d)
+    ok("online since before midnight is one visit, not none", d["visits"] == 1)
+    import io
+    import openpyxl
+    ws = openpyxl.load_workbook(io.BytesIO(sup.get("/admin/live.xlsx", headers=NAV).data)).active
+    ok("a name cannot become a formula in the sheet", not [c for row in ws.iter_rows() for c in row if c.data_type == "f"])
 
     print("6. sign-in, sign-out, table, person")
     with app.test_request_context():

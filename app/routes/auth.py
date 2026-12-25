@@ -12,6 +12,7 @@ from werkzeug.security import check_password_hash
 from app.db import get_db, log_audit
 from app.auth import current_user
 from app.accounts import services as svc
+from app.hrm.time.options import client_ip
 
 bp = Blueprint("auth", __name__)
 
@@ -76,7 +77,7 @@ def start_session(row, remember=False, method="password"):
     log_audit(row["username"], "login",
               "Successful login" + ("" if method == "password" else " (%s)" % method)
               + (" (keep signed in)" if remember and method == "password" else ""),
-              request.remote_addr or "")
+              client_ip(request))
 
 
 @bp.route("/login", methods=["GET", "POST"])
@@ -92,7 +93,7 @@ def login():
         key = _key()
         if _is_locked(key):
             log_audit(username or "(blank)", "login_locked",
-                      "Too many failed attempts", request.remote_addr or "")
+                      "Too many failed attempts", client_ip(request))
             flash("too_many_attempts", "error")
             return render_template("login.html", next=request.values.get("next", ""),
                                    remember=request.form.get("remember"))
@@ -104,7 +105,7 @@ def login():
         # while it is locked tells nothing (the lock is in the DB: survives restarts).
         if row and svc.is_login_locked(row):
             log_audit(username, "login_locked", "Account locked after failed attempts",
-                      request.remote_addr or "")
+                      client_ip(request))
             flash("acc.login.locked_tries", "error")
             return render_template("login.html", next=request.values.get("next", ""),
                                    remember=request.form.get("remember"))
@@ -114,7 +115,7 @@ def login():
             # (unverified / pending approval / suspended / locked). Guide, don't grant.
             reason = svc.login_block_reason(row)
             if reason:
-                log_audit(username, "login_blocked", reason, request.remote_addr or "")
+                log_audit(username, "login_blocked", reason, client_ip(request))
                 try:
                     svc.audit("login_blocked", target_id=row["id"], target_ref=username, result=reason)
                 except Exception:  # noqa: BLE001
@@ -129,11 +130,11 @@ def login():
 
         _record_fail(key)
         log_audit(username or "(blank)", "login_failed", "Invalid credentials",
-                  request.remote_addr or "")
+                  client_ip(request))
         if row and svc.record_login_failure(row["id"]):
             log_audit(username, "login_locked",
                       "Locked for %d minutes after %d wrong passwords"
-                      % (svc.LOCK_MINUTES, svc.LOCK_AFTER), request.remote_addr or "")
+                      % (svc.LOCK_MINUTES, svc.LOCK_AFTER), client_ip(request))
             flash("acc.login.locked_tries", "error")
         else:
             flash("invalid_credentials", "error")
@@ -146,7 +147,7 @@ def login():
 def logout():
     user = current_user()
     if user:
-        log_audit(user["username"], "logout", "User logged out", request.remote_addr or "")
+        log_audit(user["username"], "logout", "User logged out", client_ip(request))
         if session.get("push_sid"):
             try:   # this device stops getting the signed-out user's notifications
                 from app.services import push

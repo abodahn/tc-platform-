@@ -3,7 +3,7 @@ signing from the approval queue, and the pre-filled new-request form (copy a
 request / raise one from warehouse low stock). Registered on the procurement
 blueprint; imported once at the end of app/routes/approvals.py.
 """
-from flask import abort, redirect, render_template, request, url_for
+from flask import abort, g, redirect, render_template, request, url_for
 
 from app.auth import current_user, login_required, permission_required, user_can
 from app.approvals import porev
@@ -158,6 +158,8 @@ def bulk_sign():
         r["text"] = _translate_msg(
             _BULK_OK.get(r["code"], "Approved.") if r["ok"] else
             refusal_text(r["code"], _BULK_ERR), lang)
+    if results and not any(r["ok"] for r in results):
+        g.live_refused = results[0]["text"]          # the live monitor: nothing was signed
     return render_template("approvals/porev_bulk_result.html", active="procurement",
                            results=results, signed=sum(1 for r in results if r["ok"]))
 

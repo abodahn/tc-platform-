@@ -63,8 +63,10 @@
       if (p < 1) requestAnimationFrame(step);
     })(t0);
   }
-  function get(url) {
-    return fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } }).then(function (r) {
+  function get(url, wait) {                                  // a server that hangs is a server that is away
+    return fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" },
+                        signal: AbortSignal.timeout ? AbortSignal.timeout(wait || 30000) : undefined }).then(function (r) {
+      if (r.redirected || r.status === 401 || r.status === 403) location.reload();      // signed out: the page asks to sign in
       if (!r.ok || r.redirected) throw new Error("http " + r.status);
       return r.json();
     });
@@ -259,7 +261,7 @@
     var f = folk[e.u];
     if (!f || e.k === "view" || e.k === "in" || e.k === "out") return;
     clearTimeout(f.saying);
-    f.node.lastChild.textContent = tt(e.a);
+    f.node.lastChild.textContent = did(e);
     f.node.classList.remove("say", "bad");
     void f.node.offsetWidth;                                 // restart the ring
     f.node.classList.add("say");
@@ -272,9 +274,10 @@
   var ICON = { view: "eye", "do": "check", no: "x", err: "alert", "in": "user", out: "logout", fail: "shield", lock: "shield" };
   var feed = $("lvFeed"), lines = [];
 
+  function did(e) { return (e.k === "no" && e.a !== "live.do.denied" ? tt("live.k.no") + ": " : "") + tt(e.a); }
   function what(e) {
     var w = el("div", "lv-what");
-    w.appendChild(document.createTextNode((e.k === "view" ? tt("live.k.view") : (e.k === "no" && e.a !== "live.do.denied" ? tt("live.k.no") + ": " : "") + tt(e.a)) + " "));
+    w.appendChild(document.createTextNode((e.k === "view" ? tt("live.k.view") : did(e)) + " "));
     if (e.p && !(e.k !== "view" && !e.r && e.p.indexOf("live.room.") === 0)) {
       if (e.k !== "view" && !e.r) w.appendChild(document.createTextNode("· "));
       w.appendChild(pageNode(e.p, e.r));
@@ -363,9 +366,9 @@
   }, 100);
 
   function tick() {
-    if (busy || document.visibilityState === "hidden") return;
+    if (busy || !started || document.visibilityState === "hidden") return;
     busy = true;
-    get(root.dataset.poll + "?since=" + seq + "&beat=" + beat).then(function (d) {
+    get(root.dataset.poll + "?since=" + seq + "&beat=" + beat, 10000).then(function (d) {
       var t = Date.now(), start = !boot, skew = t / 1000 - d.now;
       if (boot && boot !== d.boot) {                         // the server restarted: its numbers start again
         boot = d.boot; seq = beat = 0; busy = false;
@@ -382,6 +385,7 @@
         now = d.people; people(now); cells();
       } else {
         d.feed.forEach(function (e) {
+          if (!e.id) return;                                 // history, wanted on the first load only
           later(function () { push(e); speak(e); }, Math.max(t, (e.t + skew) * 1000 + DELAY));
         });
         // the move plays with the line that caused it
@@ -393,7 +397,7 @@
   }
   setInterval(tick, POLL);
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible") { due.splice(0).forEach(function (d) { d.fn(); }); tick(); if (Date.now() - loadedAt > 60000) load(); }
+    if (document.visibilityState === "visible") { due.splice(0).forEach(function (d) { d.fn(); }); tick(); if (started && Date.now() - loadedAt > 60000) load(); }
   });
 
   /* ------------------------------------------------------------- the table */
@@ -428,6 +432,7 @@
     if (!b) return;
     choose(this, b);
     days = +b.dataset.d;
+    data = null; $("lvRows").textContent = "";               // never one period's numbers under another's name
     $("lvXlsx").href = root.dataset.xlsx + "?days=" + days;
     load();
   });
@@ -489,8 +494,13 @@
     $("lvRows").querySelectorAll("tr").forEach(function (tr) {
       var p = liveOf(tr.dataset.u), c = tr.children[1], last = tr.lastChild;
       tr.className = p ? (p.idle ? "idle" : "") : "off";
-      c.textContent = "";
-      if (p) {
+      var shows = p ? [p.p, p.r, p.idle].join("|") : "";
+      if (p && c.dataset.shows === shows) c.replaceChild(trail(p.trail), c.lastChild);      // keeps focus on the link
+      else {
+        c.textContent = "";
+        c.dataset.shows = shows;
+      }
+      if (p && !c.firstChild) {
         if (p.idle) c.appendChild(el("span", "idle", tt("live.idle") + " · "));
         c.appendChild(pageNode(p.p, p.r));
         c.appendChild(trail(p.trail));
@@ -503,6 +513,8 @@
   /* ------------------------------------------------------ week and alerts */
   function week() {
     var box = $("lvWeek"), top = 1, best = null, k, sayBox = $("lvWeekSay");
+    var held = box.querySelector('[aria-pressed="true"]'), fresh = !box.firstChild;
+    held = held && held.dataset.k;
     box.textContent = "";
     for (k in data.week) if (data.week[k][0] > top || !best) { top = Math.max(top, data.week[k][0]); best = k; }
     var label = function (key) { return dayName(key.slice(0, 10), { weekday: "long" }) + " " + key.slice(11) + ":00"; };
@@ -516,13 +528,16 @@
         b.style.setProperty("--v", v[0] ? .15 + .85 * v[0] / top : 0);
         b.title = tt("live.week_cell", { x: label(key), n: v[0], m: v[1] });
         b.setAttribute("aria-label", b.title);
-        b.setAttribute("aria-pressed", "false");
+        b.dataset.k = key;
+        b.setAttribute("aria-pressed", String(key === held));
+        if (key === held) sayBox.textContent = b.title;
         b.tabIndex = v[0] ? 0 : -1;
         box.appendChild(b);
       }
     });
     box.appendChild(el("span"));
     for (var i = 0; i < 24; i += 3) box.appendChild(el("span", "h", (i < 10 ? "0" : "") + i));
+    if (fresh) box.scrollLeft = (rtl() ? -1 : 1) * 6 * 28;    // phones: open on the working hours
     box.onclick = function (ev) {
       var b = ev.target.closest(".lv-cell"), was = b && b.getAttribute("aria-pressed") === "true";
       if (!b) return;
@@ -549,7 +564,7 @@
   }
   function overview() {
     if (!data) return;
-    heads(); rows(); week(); alerts();
+    rows(); week(); alerts();
     var today = when(Date.now() / 1000, { dateStyle: "short" });
     var d = data.since && dayName(data.since, { day: "numeric", month: "long" });
     $("lvSince").textContent = !d || dayName(data.since, { dateStyle: "short" }) === today ? tt("live.since_new") : tt("live.since", { d: d });
@@ -650,12 +665,16 @@
     if (document.fullscreenElement) document.exitFullscreen(); else root.requestFullscreen();
   });
   if (!root.requestFullscreen) $("lvFull").hidden = true;    // iPhone has none
+  function start() { if (!started) { started = true; heads(); tick(); load(); } }
+  var started = false;
   document.addEventListener("tc:i18n", function () {
+    if (!started) return start();
     feed.textContent = "";
     lines.forEach(function (e) { feed.insertBefore(line(e), feed.firstChild); });
     noneLine();
     Object.keys(folk).forEach(function (u) { paintChip(folk[u]); });
-    overview();
+    heads(); overview();
   });
-  tick(); load(); loop();
+  if (tt("live.on") !== "live.on") start(); else setTimeout(start, 4000);      // the texts first, or without them
+  loop();
 })();

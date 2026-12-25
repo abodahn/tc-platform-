@@ -754,6 +754,7 @@ def live_xlsx():
     from openpyxl.utils import get_column_letter
     from app import livemon
     from app.services.file_view import file_response
+    from app.services.reports import _cell
     days = _live_days()
     conn = get_db()
     try:
@@ -766,7 +767,7 @@ def live_xlsx():
     ws.append(["Name", "Username", "Role", "Sign-ins", "Visits", "Minutes online", "Pages opened",
                "Actions", "Refused", "Last seen"])
     for r in rows:
-        ws.append([r["name"], r["u"], r["role"], r["logins"], r["visits"], r["minutes"], r["views"],
+        ws.append([_cell(r["name"]), _cell(r["u"]), _cell(r["role"]), r["logins"], r["visits"], r["minutes"], r["views"],
                    r["actions"], r["refused"],
                    local(datetime.fromtimestamp(r["last"], timezone.utc), 16) if r["last"] else "never"])
     for c in ws[1]:

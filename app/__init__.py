@@ -470,8 +470,9 @@ def create_app():
         try:
             from flask import request, g
             from app.services import errlog
+            anon = livemon._ANON.match(request.endpoint or "")       # ethics, surveys: never a name
             err_code = errlog.record(e, request.method, getattr(request, "path", ""),
-                                     ((getattr(g, "user", None) or {}).get("username") or ""))
+                                     "" if anon else ((getattr(g, "user", None) or {}).get("username") or ""))
             g.err_code = err_code
         except Exception:  # noqa: BLE001
             app.logger.exception("error while recording 500")

@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 from flask import current_app, g, request, session
 from flask.globals import request_ctx
 
+from app.hrm.time.options import client_ip
 from app.timefmt import TZ
 
 log = logging.getLogger(__name__)
@@ -132,7 +133,7 @@ def page_of(endpoint, args, path):
     bp = endpoint.split(".")[0]
     for a in (args or {}):
         hit = _REFS.get((bp, a))
-        if hit:
+        if hit and args[a] < 2 ** 31:           # a bigger number is no record, and PostgreSQL refuses it
             return _REF_PAGE[hit[0]], "%s:%s" % (hit[0], args[a])
     by_ep, paths = _nav_maps()
     if endpoint in by_ep:
@@ -192,7 +193,7 @@ _beats = deque(maxlen=4000)        # (seq, time, ms, bad): every request the ser
 _slow = {}                         # endpoint -> deque of page times (ms)
 _pending = []                      # events not written yet
 _days = {}                         # (username, day) -> counters not written yet
-_n = {"feed": 0, "beat": 0}
+_n = {"feed": int(time.time()), "beat": 0}      # line numbers go on above those from before a restart
 _t = {"boot": time.time(), "flush": 0.0, "purge": "", "users": 0.0, "db_at": 0.0, "db_ms": None}
 _users = {}                        # username -> {name, role, label}
 _logins = {}                       # what people type at sign-in -> username
@@ -265,13 +266,12 @@ def _record(resp):
     if not user or not ep:
         return
     name = user["username"]
-    anon = bool(_ANON.match(ep))
-    page, ref = (None, "") if anon else page_of(ep, request.view_args, request.path)
-    here = _referer_page() if not nav and ep == "chat.unread" else None
+    here = None if nav else _referer_page()
+    if _ANON.match(ep) or here is False:
+        return                                    # not even that they were online at that minute
+    page, ref = page_of(ep, request.view_args, request.path)
     kind = act = note = ""
-    if anon:
-        pass
-    elif resp.status_code >= 500:
+    if resp.status_code >= 500:
         kind, act, note = "err", "live.do.err", g.get("err_code") or ""
     elif request.method == "GET":
         if nav and resp.status_code == 403:
@@ -292,16 +292,18 @@ def _record(resp):
             kind = ""
     with _lock:
         p = _touch(name, now)
-        p["device"], p["ip"] = _device(), request.remote_addr or ""
+        p["device"], p["ip"] = _device(), client_ip(request)
         minute = int(now // 60)
         if minute != p["minute"]:
             p["minute"] = minute
             _count(name, now, minutes=1)
         p["seen"] = now
-        if here and (here[1], here[2]) != (p["page"], p["ref"]):       # another tab came to the front
+        if here and ep == "chat.unread" and (here[1], here[2]) != (p["page"], p["ref"]):       # another tab came to the front
             p["room"], p["page"], p["ref"], p["at"] = here[0], here[1], here[2], now
         if not kind and not g.get("_lm_audited"):
             return
+        if kind == "view" and (page, ref) == (p["page"], p["ref"]) and p["last_view"] == (page, ref):
+            return            # a reload (some boards reload themselves), or back on the page after saving
         p["active"] = now
         p["trail"][minute] = p["trail"].get(minute, 0) + 1
         for old in [m for m in p["trail"] if m < minute - 30]:
@@ -309,8 +311,6 @@ def _record(resp):
         if not kind:
             return
         if kind == "view":
-            if (page, ref) == (p["page"], p["ref"]) and p["last_view"] == (page, ref):
-                return                             # reload, or back on the page after saving
             p["last_view"] = (page, ref)
             p["room"], p["page"], p["ref"], p["at"] = room_of(ep), page, ref, now
             _count(name, now, views=1)
@@ -325,7 +325,8 @@ def _is_navigation():
 
 
 def _referer_page():
-    """The page the visible tab shows, from the poll it sends: (room, page, ref) or None."""
+    """The page a background request comes from: (room, page, ref), None when it is
+    not one of ours, False when it is an anonymous one."""
     try:
         path = urlsplit(request.referrer or "").path
         if not path:
@@ -334,14 +335,16 @@ def _referer_page():
     except Exception:  # noqa: BLE001 - not one of our pages
         return None
     if _ANON.match(ep):
-        return None
+        return False
     page, ref = page_of(ep, args, path)
     return room_of(ep), page, ref
 
 
 def _refusal(resp):
     """None when the action went through, else what the person was told ("" = no words)."""
-    said = getattr(request_ctx, "flashes", None) or session.get("_flashes") or []
+    if g.get("live_refused"):                        # a page that lists its refusals instead of flashing them
+        return g.live_refused
+    said = (getattr(request_ctx, "flashes", None) or session.get("_flashes") or [])[g.get("_lm_said", 0):]
     if said and said[-1][0] == "error":
         return str(said[-1][1])
     return "" if resp.status_code >= 400 else None
@@ -372,6 +375,8 @@ def init_app(app):
     @app.before_request
     def _live_start():
         g._lm_t0 = time.time()
+        if request.method == "POST":
+            g._lm_said = len(session.get("_flashes") or ())      # messages from before this request
 
     @app.after_request
     def _live_record(resp):
@@ -427,8 +432,9 @@ def flush():
         _days.clear()
     if not events and not days:
         return
-    conn = get_db()
+    conn = None
     try:
+        conn = get_db()
         _load_users(conn, 0 if any(e["k"] in ("fail", "lock") for e in events) else 60)
         for i in range(0, len(events), 80):
             part = events[i:i + 80]
@@ -457,7 +463,6 @@ def flush():
             _t["purge"] = today
         conn.commit()
     except Exception:  # noqa: BLE001 - keep them for the next round
-        conn.rollback()
         log.warning("live monitor: flush failed", exc_info=True)
         with _lock:
             _pending[:0] = events[-4000:]
@@ -470,8 +475,14 @@ def flush():
                 now["check"] = now.get("check") or c.get("check")
                 for k in ("visits", "minutes", "views", "actions", "refused"):
                     now[k] += c[k]
+        try:
+            if conn is not None:
+                conn.rollback()
+        except Exception:  # noqa: BLE001 - the connection itself is gone
+            pass
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
 
 
 def _ref_names(conn, refs):
@@ -499,6 +510,16 @@ def _memory_mb():
 def _public(ev):
     """An event for the screen; the sign-in name only when it is a real account."""
     return dict(ev, u=known(ev["u"]) if ev["k"] in ("fail", "lock") else ev["u"])
+
+
+def _in_my_language(events):
+    """What a refusal said, in the reader's language (the store keeps what was said)."""
+    from app.approvals.messages import translate as proc
+    from app.maintenance.messages import translate as mnt
+    lang = (g.get("user") or {}).get("lang_pref") or "en"
+    for e in events:
+        if e["k"] == "no" and e["n"]:
+            e["n"] = proc(mnt(e["n"], lang), lang)
 
 
 def poll(conn, since=0, beat=0):
@@ -536,6 +557,7 @@ def poll(conn, since=0, beat=0):
     if not since and len(feed) < 40:       # the server just started: older lines from the database
         feed = _history(conn, limit=60, before=feed[0]["t"] if feed else None) + feed
     names = _ref_names(conn, [x["r"] for x in people] + [e["r"] for e in feed])
+    _in_my_language(feed)
     for e in feed:
         e["name"] = (_users.get(e["u"]) or {}).get("name") or e["u"]
     times = sorted(b[2] for b in recent)
@@ -600,8 +622,15 @@ def people_table(conn, days=1):
                           "logins": logins.get(u, 0), "last": _epoch_or_none(last.get(u))},
                          **{k: int((d[k] if d else 0) or 0)
                             for k in ("visits", "minutes", "views", "actions", "refused")}))
+        _was_here(rows[-1])
     rows.sort(key=lambda r: (-(r["last"] or 0), r["name"].lower()))
     return rows
+
+
+def _was_here(d):
+    """Online since before midnight: the visit was counted on the day it began."""
+    if d["minutes"] and not d["visits"]:
+        d["visits"] = 1
 
 
 def _epoch_or_none(text):
@@ -687,8 +716,10 @@ def person(conn, username):
                    "visits": 0, "refused": 0}, **days.get((today - timedelta(days=i)).isoformat(), {}))
              for i in range(13, -1, -1)]
     for d in strip:
+        _was_here(d)
         d["first"], d["last"] = _epoch_or_none(d.pop("first_at", None)), _epoch_or_none(d.pop("last_at", None))
     events = _history(conn, username=username, limit=150)
+    _in_my_language(events)
     logins = [{"t": _epoch(r["created_at"]), "ip": r["ip"] or "", "how": r["detail"] or ""} for r in conn.execute(
         "SELECT created_at, ip, detail FROM audit_logs WHERE username=? AND action='login' ORDER BY id DESC LIMIT 8",
         (username,)).fetchall()]

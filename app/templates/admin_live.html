@@ -9,7 +9,7 @@
 {% set room_name = {'procurement': 'Procurement', 'maintenance': 'Maintenance', 'warehouse': 'Warehouse',
                     'factory': 'Factory floor', 'orders': 'Orders and planning', 'hr': 'HR', 'reports': 'Reports',
                     'talk': 'Chat and calls', 'home': 'Home and admin'} %}
-<div id="live" data-tz="{{ tz }}" data-poll="{{ url_for('admin.live_poll') }}"
+<div id="live" data-own-dir data-tz="{{ tz }}" data-poll="{{ url_for('admin.live_poll') }}"
      data-overview="{{ url_for('admin.live_overview') }}" data-person="{{ url_for('admin.live_person', username='_U_') }}"
      data-xlsx="{{ url_for('admin.live_xlsx') }}">
 <div class="page-head">
@@ -81,7 +81,7 @@
         <button type="button" aria-pressed="false" data-d="30" data-i18n="live.d.30">30 days</button>
       </div>
       <input type="search" class="input" id="lvFind" autocomplete="off" data-i18n-ph="live.find" placeholder="Find a name or role" aria-label="Find a name or role">
-      <select id="lvSort" class="input" aria-label="Sort by"></select>
+      <select data-no-search id="lvSort" class="input" aria-label="Sort by"></select>
       <button type="button" class="btn btn-ghost btn-sm" id="lvUnfilter" hidden></button>
       <a data-file-download class="btn btn-ghost btn-sm" id="lvXlsx" href="{{ url_for('admin.live_xlsx') }}?days=1"><svg class="ico" aria-hidden="true"><use href="#i-download"></use></svg> <span data-i18n="live.xlsx">Excel</span></a>
     </div></div>

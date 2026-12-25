@@ -80,7 +80,7 @@
 /* ------------------------------------------------------------------- the feed */
 .lv-feed { display: flex; flex-direction: column; min-height: 420px; }
 .lv-feed .seg button, .lv-tools .seg button { min-height: 32px; }
-.lv-scroll { flex: 1 1 0; overflow-y: auto; overflow-x: hidden; min-height: 0; overscroll-behavior: contain; }
+.lv-scroll { flex: 1 1 0; overflow-y: auto; overflow-x: hidden; min-height: 0; overscroll-behavior: contain; overflow-anchor: none; }
 .lv-scroll ol { list-style: none; margin: 0; padding: 4px 0; }
 .lv-scroll li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 1px 10px; padding: 9px 18px; font-size: 13px; }
 .lv-scroll li + li { border-top: 1px solid var(--line-2); }
@@ -119,12 +119,13 @@ ol[data-show="bad"] > li:not(.k-no):not(.k-err):not(.k-fail):not(.k-lock) { disp
 .lv-table td { padding: 10px 14px; }
 .lv-table td.num, .lv-table th.num button { text-align: end; justify-content: flex-end; }
 .lv-table td.zero { color: var(--muted); }
-.lv-who { display: flex; align-items: center; gap: 10px; }
+.lv-who { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .lv-who .lv-av { flex: 0 0 34px; }
 .lv-who > span { display: grid; min-width: 0; }
 .lv-who small { color: var(--muted); font-size: 12px; }
 .lv-nowcell { min-width: 150px; }
 .lv-nowcell .idle { color: var(--warn); }
+.lv-nowcell a { white-space: nowrap; }
 .lv-trail { display: flex; align-items: flex-end; gap: 1px; height: 16px; margin-top: 3px; }
 .lv-trail i { width: 3px; background: var(--ok); border-radius: 1px; min-height: 2px; }
 .lv-trail i.z { background: var(--line); }
@@ -201,7 +202,8 @@ ol[data-show="bad"] > li:not(.k-no):not(.k-err):not(.k-fail):not(.k-lock) { disp
   .lv-feed .seg button { flex: 1; }
   .lv-feed .seg button, .lv-tools .seg button { min-height: 40px; }
   /* rooms with nobody in them shrink to one line, the rest take the width */
-  .lv-room, .lv-room[data-room] { grid-column: span 6; min-height: 0; padding: 12px 14px; }
+  .lv-rooms { background: none; }
+  .lv-room, .lv-room[data-room] { box-shadow: 0 0 0 1px var(--line); grid-column: span 6; min-height: 0; padding: 12px 14px; }
   .lv-room.has, .lv-room[data-room].has { grid-column: 1 / -1; order: -1; }
   .lv-room:not(.has) h3 { margin: 0; }
   .lv-room:not(.has) .lv-nobody { display: none; }
@@ -221,8 +223,9 @@ ol[data-show="bad"] > li:not(.k-no):not(.k-err):not(.k-fail):not(.k-lock) { disp
   .lv-table td:first-child { flex: 1 1 100%; }
   .lv-nowcell { flex: 1 1 100%; padding-inline-start: 44px !important; }
   .lv-nowcell:empty, .lv-trail, .lv-table tr:not(.off) td:last-child { display: none; }
-  .lv-week { gap: 2px; padding: 14px 12px 6px; }
-  .lv-cell { height: 30px; border-radius: 3px; }
+  .lv-week { gap: 2px; padding: 14px 12px 6px; overflow-x: auto; grid-template-columns: auto repeat(24, 26px); }
+  .lv-week .d { position: sticky; inset-inline-start: -12px; padding-inline-start: 12px; background: var(--panel); line-height: 30px; }
+  .lv-cell { height: 30px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .lv-link i::after, .lv-p.say .lv-av, .lv-skel { animation: none; }
