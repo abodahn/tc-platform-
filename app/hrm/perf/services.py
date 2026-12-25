@@ -1697,8 +1697,13 @@ def timeline(user, emp_id):
     conn = get_db()
     try:
         e = _emp(conn, emp_id)
-        if not e or not lifecycle_access(conn, user, emp_id):
+        lvl = e and lifecycle_access(conn, user, emp_id)
+        if not lvl:
             return None, []
+        from app.probation.services import can_view_case
+
+        def sees(*perms):                    # a link only where its page opens for this reader
+            return lvl == "manager" or can(user, perms)
         amounts = can(user, "hrm_pay_amounts_view")
         ev = []
 
@@ -1717,14 +1722,16 @@ def timeline(user, emp_id):
 
         for r in rows("SELECT kind, effective_date, ref FROM hrm_employee_events WHERE employee_id=? ORDER BY id", emp_id):
             add(r["effective_date"], "event_" + r["kind"], r["ref"] or "")
-        for r in rows("SELECT id, case_no, probation_start_date, probation_end_date, status, final_outcome FROM "
-                      "prob_cases WHERE employee_id=? AND COALESCE(is_deleted,0)=0", emp_id):
-            add(r["probation_start_date"], "probation_start", r["case_no"], f"/hr/probation/cases/{r['id']}")
-            add(r["probation_end_date"], "probation_end", r["case_no"], f"/hr/probation/cases/{r['id']}",
-                r["final_outcome"] or r["status"])
+        for r in rows("SELECT id, case_no, probation_start_date, probation_end_date, status, final_outcome, department, "
+                      "section, direct_manager, section_head FROM prob_cases WHERE employee_id=? AND COALESCE(is_deleted,0)=0",
+                      emp_id):
+            url = f"/hr/probation/cases/{r['id']}" if can_view_case(user, dict(r, employee=e)) else None
+            add(r["probation_start_date"], "probation_start", r["case_no"], url)
+            add(r["probation_end_date"], "probation_end", r["case_no"], url, r["final_outcome"] or r["status"])
         for r in rows("SELECT id, ref, start_date, day90_date, outcome, status FROM hrm_onb_plans WHERE employee_id=?",
                       emp_id):
-            add(r["start_date"], "onboarding", r["ref"], f"/hr/onboarding/plans/{r['id']}", r["outcome"] or r["status"])
+            add(r["start_date"], "onboarding", r["ref"], f"/hr/onboarding/plans/{r['id']}" if sees("hrm_onboard_view") else None,
+                r["outcome"] or r["status"])
         for r in rows("SELECT contract_no, contract_type, start_date, end_date, status FROM hrm_contracts WHERE "
                       "employee_id=? ORDER BY seq", emp_id):
             add(r["start_date"], "contract_start", f"{r['contract_no'] or ''} {r['contract_type']}".strip(), None,
@@ -1732,7 +1739,8 @@ def timeline(user, emp_id):
             add(r["end_date"], "contract_end", r["contract_no"] or "", None, r["status"])
         for r in rows("SELECT id, kind, effective_date, status, change_pct FROM hrm_changes WHERE employee_id=?", emp_id):
             add(r["effective_date"], "change_" + r["kind"], (f"{r['change_pct']}%" if amounts and r["change_pct"] else ""),
-                f"/hr/changes/{r['id']}", r["status"])
+                f"/hr/changes/{r['id']}" if sees("hrm_changes_view", "hrm_changes_manage", "hrm_changes_approve") else None,
+                r["status"])
         for r in rows("SELECT r.id, r.status, r.final_rating, r.shared_at, r.created_at, c.name, c.scale_json, "
                       "c.period_to FROM hrm_appr_reviews r JOIN hrm_appr_cycles c ON c.id=r.cycle_id "
                       "WHERE r.employee_id=? AND r.status!='cancelled'", emp_id):
@@ -1746,7 +1754,8 @@ def timeline(user, emp_id):
                       "c.id=n.course_id WHERE n.employee_id=? AND n.status='completed'", emp_id):
             add((r["completed_at"] or "")[:10], "training", f"{r['code']} {r['title_en']}")
         for r in rows("SELECT id, kind, notice_date, lwd, status FROM hrm_exits WHERE employee_id=?", emp_id):
-            add(r["lwd"] or r["notice_date"], "exit", r["kind"], f"/hr/exits/{r['id']}", r["status"])
+            add(r["lwd"] or r["notice_date"], "exit", r["kind"],
+                f"/hr/exits/{r['id']}" if sees("hrm_exit_view", "hrm_exit_manage") else None, r["status"])
         ev.sort(key=lambda x: (x["date"], x["kind"]))
         return e, ev
     finally:

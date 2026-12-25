@@ -60,8 +60,17 @@ def lang(user):
     return (user or {}).get("lang_pref") or "en"
 
 
+def say(err):
+    """'key|CODE' (a refusal that names another file) in the reader's words; a plain key is put into words by the page."""
+    key, _, who = (err or "").partition("|")
+    if not who:
+        return err
+    from app.hrm.engage.services import tx
+    return f"{tx(key, lang(current_user()))} ({who})"
+
+
 def _done(err, ok="hrm.msg.saved"):
-    flash(err or ok, "error" if err else "success")
+    flash(say(err) or ok, "error" if err else "success")
 
 
 def wf_panel(user, inst_id):
@@ -98,7 +107,7 @@ def act(task_id):
         flash("hrm.msg.approved" if request.form.get("decision") == "approve" else "hrm.msg.rejected", "success")
     else:
         e = res["error"]
-        flash(_WF_ERR.get(e, e if e.startswith("hrm.") else "hrm.msg.save_failed"), "error")
+        flash(_WF_ERR.get(e, say(e) if e.startswith("hrm.") else "hrm.msg.save_failed"), "error")
     return redirect(_safe_next(request.form.get("next"), url_for("hrm.approvals")))
 
 
@@ -612,7 +621,9 @@ def contracts():
         conn.close()
     f = {k: request.args.get(k, "") for k in ("view", "type", "days")}
     rows, total = S.contracts_list(user, f, lang(user))
-    return render_template("hrm/core/contracts.html", rows=rows, total=total, f=f, lead=S.reminder_days(),
+    lead = S.reminder_days()
+    upto = (S.today() + S.timedelta(days=S.to_int(f["days"]) or lead)).isoformat() if (f["view"] or "expiring") == "expiring" else None
+    return render_template("hrm/core/contracts.html", rows=rows, total=total, f=f, lead=lead, upto=upto,
                            active="hrm_contracts")
 
 

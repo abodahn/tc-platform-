@@ -57,10 +57,10 @@ PROCESSES = {
         S("schedule_interview", "requester", "end"),
     ]},
     # 1.3 Interviews & selection — fixed order; any 'no' -> apology + candidate DB
-    "p13_selection": {"version": 1, "title": "Interviews & selection", "start": "application_form", "steps": [
-        S("application_form", "role:hr_recruiter", "initial_interview"),
+    "p13_selection": {"version": 2, "title": "Interviews & selection", "start": "application_form", "steps": [
+        S("application_form", "role:hr_recruiter", "initial_interview", on_reject="goto:apology"),
         S("initial_interview", "role:hr_recruiter", "personality_test", on_reject="goto:apology"),
-        S("personality_test", "role:hr_od", "technical_interview"),
+        S("personality_test", "role:hr_od", "technical_interview", on_reject="goto:apology"),
         S("technical_interview", "requester", "final_interview", on_reject="goto:apology"),
         S("final_interview", "role:hr_manager", "job_offer", "decision", "goto:apology"),
         S("job_offer", "role:hr_recruiter", "offer_answer"),

@@ -321,6 +321,14 @@ def run():
         check("non-numeric years of experience is a form error, not a 500 (QA crawl)",
               rs.create_candidate({"full_name": "Demo Exp", "experience_years": "3 years"}, U("rd.rec"))[:2]
               == (False, "bad_number"))
+        check("the birth date must be the one inside the national ID", rs.create_candidate(
+            {"full_name": "Demo B", "national_id": "29501011234575", "birth_date": "1996-01-01"}, U("rd.rec"))[1] == "nid_birth"
+            and rs.create_candidate({"full_name": "Demo B", "national_id": "29513011234575"}, U("rd.rec"))[1] == "nid_date")
+        ok, cb, _ = rs.create_candidate({"full_name": "Demo B", "national_id": "29501011234575", "consent": "1"}, U("rd.rec"))
+        check("...and is filled in from it", ok and q1("SELECT birth_date FROM hrm_candidates WHERE id=?", cb)["birth_date"] == "1995-01-01")
+        check("...an edit keeps the rule", rs.update_candidate(cb, {"full_name": "Demo B", "birth_date": "1994-01-01"}, U("rd.hrm"))
+              == (False, "nid_birth") and rs.update_candidate(cb, {"full_name": "Demo B2", "birth_date": ""}, U("rd.hrm"))[0]
+              and q1("SELECT birth_date FROM hrm_candidates WHERE id=?", cb)["birth_date"] == "1995-01-01")
         ok2, err, dups =rs.create_candidate({"full_name": "Demo A twin", "email": "A@example.test"}, U("rd.rec"))
         check("shared email only warns (possible_duplicate)", not ok2 and err == "possible_duplicate"
               and dups and dups[0]["on_email"])
@@ -462,7 +470,7 @@ def run():
             o1, {"basic_salary": "9000", "band_min": "10000", "band_max": "15000"}, U("rd.hrm"))
               == (False, "band_exception_required"))
         check("approved with a written exception", pl.approve_offer(
-            o1, {"basic_salary": "9000", "band_min": "10000", "band_max": "15000",
+            o1, {"basic_salary": "9000", "allowances": "750", "band_min": "10000", "band_max": "15000",
                  "exception_reason": "demo scarce skill"}, U("rd.hrm"))[0])
         check("salary stored as Decimal text", q1("SELECT basic_salary FROM hrm_offers WHERE id=?", o1)["basic_salary"]
               == "9000.00")
@@ -494,6 +502,10 @@ def run():
         conn.execute("UPDATE hrm_offers SET valid_until=NULL WHERE id=?", (o1,))
         conn.commit()
         conn.close()
+        pay = mails[-1][2]["pay_line"]
+        check("the offer e-mail states the monthly allowances too", "9000.00" in pay and "750.00" in pay, pay)
+        ok, a9 = pl.create_application(cb, v1, U("rd.rec"))
+        check("a second applicant on the same vacancy", ok, a9)
         ok, val = pl.respond_offer(o1, "accepted", {}, U("rd.rec2"))
         check("another recruiter records the acceptance (the approver's override honoured)", ok, val)
 
@@ -502,6 +514,12 @@ def run():
         e = q1("SELECT * FROM prob_employees WHERE id=?", off["employee_id"] or 0)
         check("accepted offer creates a DRAFT employee (file_status open, not active)",
               e and e["file_status"] == "open" and e["employment_status"] == "draft" and e["active"] == 0, e)
+        w = q1("SELECT message, link FROM notifications WHERE target_user='rd.rec' AND title='Vacancy filled, candidates still waiting'")
+        check("the last seat is taken: recruiters hear who still waits", w and w["link"] == f"/hr/recruit/vacancies/{v1}"
+              and "1 still in selection, 0 with" in w["message"], w)
+        i9 = q1("SELECT wf_instance_id AS i FROM hrm_applications WHERE id=?", a9)["i"]
+        ok, val = pl.app_act(a9, task(i9, "application_form")["id"], U("rd.rec"), "reject", "the position is filled", {})
+        check("...and an applicant at the first step can be answered no, with the apology", ok and cur(i9) == "apology", val)
         check("draft employee has the joining date and the hiring manager", e and e["joining_date"] == join
               and e["manager_employee_id"] == emp["RD-HM"])
         check("candidate marked hired", q1("SELECT status FROM hrm_candidates WHERE id=?", ca)["status"] == "hired")

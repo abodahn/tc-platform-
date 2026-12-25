@@ -131,7 +131,7 @@ def plan(pid):
                 "appeals": ob.appeals(conn, pid) if conf or user["id"] == p["employee_user_id"] else [],
                 "surveys": ob.surveys(conn, pid), "inductions": ob.inductions(conn, p["employee_id"]),
                 "it_rows": xj.it_handoffs(conn, plan_id=pid),  # lane J (xj: imported at the end of this module)
-                "users": c.active_users(conn) if (c.can(user, OM) or user["id"] in p["hm_ids"]) else []}
+                "users": c.active_users(conn) if (c.can(user, OM) or c.can(user, OA) or user["id"] in p["hm_ids"]) else []}
     finally:
         conn.close()
     wtasks, _ = c.wf_open_tasks(p["wf_instance_id"])

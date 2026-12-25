@@ -890,6 +890,9 @@ def send_offer(oid, form, user):
     if o.get("basic_salary"):
         pay = (f"الراتب الأساسي: {o['basic_salary']} {o['currency']}\n" if lang == "ar"
                else f"Basic salary: {o['basic_salary']} {o['currency']}\n")
+    if o.get("allowances"):
+        pay += (f"البدلات الشهرية: {o['allowances']} {o['currency']}\n" if lang == "ar"
+                else f"Monthly allowances: {o['allowances']} {o['currency']}\n")
     mail = emails.send("offer", lang, o.get("cand_email"), name=o["full_name"], position=o["position"],
                        joining_date=o["joining_date"], probation_months=o["probation_months"],
                        valid_until=o["valid_until"], pay_line=pay)
@@ -904,6 +907,18 @@ def send_offer(oid, form, user):
         conn.close()
     c.audit(user, "hrm_rec_offer_send", f"offer {oid} email={mail}")
     return True, oid
+
+
+def _tell_filled(conn, vid, oid):
+    """The last seat was just taken: the recruiters hear how many people on this vacancy still wait for an answer."""
+    v = rs.get_vacancy(conn, vid)
+    n = conn.execute("SELECT COUNT(*) AS n FROM hrm_applications WHERE vacancy_id=? AND status='active'", (vid,)).fetchone()["n"]
+    if v["status"] != "closed" or not n:
+        return
+    sent = conn.execute("SELECT COUNT(*) AS n FROM hrm_offers o JOIN hrm_applications a ON a.id=o.application_id "
+                        "WHERE a.vacancy_id=? AND a.status='active' AND o.status='sent'", (vid,)).fetchone()["n"]
+    c.bell(conn, [u["username"] for u in c.users_with_role(conn, "hr_recruiter")], "Vacancy filled, candidates still waiting",
+           f"{v['ref']} · {n} still in selection, {sent} with an offer sent", f"/hr/recruit/vacancies/{vid}", f"hrm:vacfull:{oid}")
 
 
 def respond_offer(oid, outcome, form, user):
@@ -1014,6 +1029,9 @@ def respond_offer(oid, outcome, form, user):
                      "('submitted','under_review')", (now, o["candidate_id"]))
         conn.commit()
         sync_application(conn, get_application(conn, o["application_id"]))
+        if v0 and v0["status"] in rs.VAC_LIVE:
+            _tell_filled(conn, v0["id"], oid)
+            conn.commit()
     finally:
         conn.close()
     open_employee_file(emp_id, user)
@@ -1174,6 +1192,7 @@ def create_draft_employee(conn, o, user):
     if nid and conn.execute("SELECT 1 FROM prob_employees WHERE national_id_hash=? AND COALESCE(is_deleted,0)=0 AND "
                             "COALESCE(employment_status,'')<>'exited'", (nid_hash,)).fetchone():
         nid = nid_hash = None              # another live file holds it: Personnel sorts that out, nothing is copied
+    birth = k.get("birth_date") or pii.nid_birth(nid) or None          # an older candidate file may lack it
     hm = c.user_row(conn, v.get("requester_user_id"))
     hm_emp = c.employee_of(conn, hm) if hm else None
     dept = conn.execute("SELECT name_en FROM hrm_departments WHERE id=?", (o["dept_id"],)).fetchone() \
@@ -1191,7 +1210,7 @@ def create_draft_employee(conn, o, user):
          (hm or {}).get("full_name") or (hm or {}).get("username"), o["employment_type"], jd.isoformat(),
          jd.isoformat(), (c.add_months(jd, o["probation_months"] or 3) - c.timedelta(days=1)).isoformat(),
          o.get("dept_id"), v.get("job_id"), o.get("grade_id"), hm_emp, jd.isoformat(), None,
-         k.get("birth_date"), k.get("nationality"), now, now, o["id"], k.get("name_ar"), k.get("mobile"),
+         birth, k.get("nationality"), now, now, o["id"], k.get("name_ar"), k.get("mobile"),
          k.get("email"), k.get("city"), pii.enc(nid), nid_hash)).lastrowid
     # no 'hired' lifecycle event here: P2.1 activation (lane A) writes it once the file is activated
     return emp_id

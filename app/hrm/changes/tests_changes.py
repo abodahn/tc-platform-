@@ -273,6 +273,53 @@ def scenario(app):
           == "hrm.chg.err.too_old")
     c.execute("UPDATE hrm_settings SET value='' WHERE key='p24_backdate_days'")
     c.commit()
+    print("\n== two future moves, and a new manager who leaves first ==")
+    c.execute("INSERT INTO hrm_departments (name_en, code, active) VALUES ('Demo Future','CGF',1)")
+    dep = one("SELECT id FROM hrm_departments WHERE code='CGF'")["id"]
+    for n in ("CG-7", "CG-8", "CG-9"):
+        c.execute("INSERT INTO prob_employees (employee_code, employee_name, active, is_deleted, hire_date, employment_status, "
+                  "manager_employee_id) VALUES (?,?,1,0,'2020-01-01','active',?)", (n, "Demo " + n, emp["CG-M"] if n != "CG-9" else None))
+        emp[n] = one("SELECT id FROM prob_employees WHERE employee_code=?", n)["id"]
+    c.commit()
+
+    def approved(code, day, to):
+        c.execute("INSERT INTO hrm_changes (employee_id, kind, status, effective_date, to_json, requested_by) VALUES (?,'transfer',"
+                  "'in_review',?,?,'cg.pers')", (emp[code], day, json.dumps(to)))
+        i = one("SELECT MAX(id) AS id FROM hrm_changes")["id"]
+        err_ = CH.apply_change(c, ch(i), U("cg.pers"))
+        c.commit()
+        return i, err_
+
+    def rows_of(code):
+        return [(r["valid_from"], r["valid_to"], r["dept_id"], r["manager_employee_id"]) for r in c.execute(
+            "SELECT * FROM hrm_assignments WHERE employee_id=? ORDER BY valid_from, id", (emp[code],)).fetchall()]
+    d1, d2 = ((S.today() + timedelta(days=n)).isoformat() for n in (30, 60))
+    late, _ = approved("CG-7", d2, {"dept_id": dep})
+    early, _ = approved("CG-7", d1, {"manager_employee_id": emp["CG-9"]})
+    check("the later transfer keeps its date and takes the manager of the earlier one", rows_of("CG-7") ==
+          [(d1, (S.today() + timedelta(days=59)).isoformat(), None, emp["CG-9"]), (d2, None, dep, emp["CG-9"])], rows_of("CG-7"))
+    third, _ = approved("CG-7", (S.today() + timedelta(days=90)).isoformat(), {"dept_id": None})
+    check("a third one starts from what the first two leave", rows_of("CG-7")[-1][3] == emp["CG-9"], rows_of("CG-7"))
+    c.execute("UPDATE prob_employees SET employment_status='exited', active=0 WHERE id=?", (emp["CG-9"],))
+    c.execute("UPDATE hrm_changes SET effective_date=? WHERE id=?", (S.today().isoformat(), early))
+    c.execute("UPDATE hrm_assignments SET valid_from=? WHERE employee_id=? AND valid_from=?", (S.today().isoformat(), emp["CG-7"], d1))
+    c.commit()
+    CH.apply_due(c)
+    c.commit()
+    check("the new manager left before the day: the present one stays, on the file and in the history",
+          one("SELECT manager_employee_id AS m FROM prob_employees WHERE id=?", emp["CG-7"])["m"] == emp["CG-M"]
+          and {r[3] for r in rows_of("CG-7")} == {emp["CG-M"]} and ch(early)["status"] == "applied", rows_of("CG-7"))
+    check("...HR hears of it once, with the change", [b["link"] for b in bells("cg.pers", "New manager has left")]
+          == [f"/hr/changes/{early}"])
+    from app.hrm.bell_text import localise
+    b = bells("cg.pers", "New manager has left")[0]
+    check("...in Arabic and Turkish too", all(localise(b["title"], b["message"], x) != (b["title"], b["message"])
+                                              and "present manager" not in localise(b["title"], b["message"], x)[1] for x in ("ar", "tr")))
+    now_, _ = approved("CG-8", S.today().isoformat(), {"manager_employee_id": emp["CG-9"], "dept_id": dep})
+    e8 = one("SELECT dept_id, manager_employee_id FROM prob_employees WHERE id=?", emp["CG-8"])
+    check("the last approval comes after he left: the rest of the change is applied, the manager is not",
+          (e8["dept_id"], e8["manager_employee_id"]) == (dep, emp["CG-M"]) and rows_of("CG-8")[-1][3] == emp["CG-M"], e8)
+
     for p in ("/hr/changes?status=cancelled", f"/hr/changes/new?employee_id={emp['CG-1']}"):
         check(f"page renders: {p[:24]}", cl["cg.pay"].get(p).status_code == 200)
     c.close()

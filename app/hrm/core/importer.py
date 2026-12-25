@@ -261,6 +261,9 @@ def diff(live, d):
         if new is not None and str(new) != str(old if old is not None else ""):
             ch[col] = (old, new)
 
+    nid_new = d.get("national_id") and pii.keyed_hash(d["national_id"]) != (emp or {}).get("national_id_hash")
+    if nid_new and not d.get("birth_date") and not (emp or {}).get("birth_date"):
+        d["birth_date"] = pii.nid_birth(d["national_id"]) or None        # the ID says it; shown on the preview
     for c in DIRECT:
         if c == "disabled" and not d.get(c) and not (emp or {}).get(c):
             continue
@@ -282,9 +285,8 @@ def diff(live, d):
             ch[col] = ((emp or {}).get(col), "new:" + d[c])
         else:
             cmp(col, rid)
-    if d.get("national_id"):
-        if pii.keyed_hash(d["national_id"]) != (emp or {}).get("national_id_hash"):
-            ch["national_id"] = ("•" if (emp or {}).get("national_id_hash") else None, "•" * 10 + d["national_id"][-4:])
+    if nid_new:
+        ch["national_id"] = ("•" if (emp or {}).get("national_id_hash") else None, "•" * 10 + d["national_id"][-4:])
     if d.get("manager_code"):
         mid = (live.emps.get(d["manager_code"]) or {}).get("id") or "code:" + d["manager_code"]
         if not emp or str(emp.get("manager_employee_id")) != str(mid):
@@ -335,6 +337,13 @@ def row_error(live, d, ch, emp):
             return "hrm.core.err.nid_former" if S.status_of(live.emps.get(other) or {}) == "exited" else "hrm.core.err.nid_duplicate"
     if d.get("fingerprint_id") and live.finger.get(d["fingerprint_id"], d["employee_code"]) != d["employee_code"]:
         return "hrm.core.err.it_duplicate"
+    if "national_id" in ch or "birth_date" in ch:       # an old mismatch that this row does not touch stays editable
+        said = pii.nid_birth(d.get("national_id") or pii.dec((emp or {}).get("national_id_enc")))
+        birth = d.get("birth_date") or (emp or {}).get("birth_date")
+        if said == "" and "national_id" in ch:
+            return "hrm.core.err.nid_date"
+        if said and birth and birth[:10] != said:
+            return "hrm.core.err.nid_birth"
     if "birth_date" in ch or "hire_date" in ch:
         if S.under_age(d.get("birth_date") or (emp or {}).get("birth_date"), d.get("hire_date") or (emp or {}).get("hire_date"),
                        live.min_age):
@@ -545,6 +554,7 @@ def _write_chunk(conn, live, todo, b, user):
             new.append((d, vals, ch))
             continue
         moved = any(vals.get(c) is not None and vals.get(c) != emp.get(c) for c in S.ORG_FK)
+        S.move_start(conn, emp, vals)
         change = S._changes_text(conn, dict(emp), {c: v for c, v in vals.items() if c not in S.ORG_FK})
         if vals:
             conn.execute(f"UPDATE prob_employees SET {', '.join(c + '=?' for c in vals)}, updated_at=? WHERE id=?",

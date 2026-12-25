@@ -290,8 +290,6 @@ def create_and_seed(conn):
     from app.db import utcnow
     conn.executescript(SCHEMA)
     conn.commit()
-    # own name (ux_hrm_lt_code is hrm_leave_types'); outside the script so a clash can't abort it
-    _try(conn, "CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_lettpl_code ON hrm_letter_templates(code)")
     have = _columns(conn, "prob_employees")
     if have is not None:
         for col, typ in EXTRA_EMPLOYEE_COLUMNS:
@@ -304,6 +302,8 @@ def create_and_seed(conn):
     # ---- HR lane J ----
     conn.executescript(SCHEMA_J)
     conn.commit()
+    # own name (ux_hrm_lt_code is hrm_leave_types'); outside the script so a clash can't abort it
+    _try(conn, "CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_lettpl_code ON hrm_letter_templates(code)")
     for table, col, typ in COLUMNS_J:
         cols = _columns(conn, table)
         if cols is not None and col not in cols:

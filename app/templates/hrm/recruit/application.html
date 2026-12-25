@@ -61,8 +61,9 @@
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.tab.offers">Offers</h3></div>
     <div class="panel-pad">
       {% for o in offers %}
-      <a href="{{ url_for('hrm_recruit.offer', oid=o.id) }}" class="flex gap center wrap" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2);min-height:40px">
-        <span><b>{{ o.ref }}</b> v{{ o.version }}</span>{{ m.st(o.status) }}</a>
+      {% set tag = 'a' if can('hrm_recruit_view') else 'div' %}
+      <{{ tag }}{% if tag == 'a' %} href="{{ url_for('hrm_recruit.offer', oid=o.id) }}"{% endif %} class="flex gap center wrap" style="justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line-2);min-height:40px">
+        <span><b>{{ o.ref }}</b> v{{ o.version }}</span>{{ m.st(o.status) }}</{{ tag }}>
       {% else %}{{ m.empty('hrm.rec.off.empty', 'No offers yet.') }}{% endfor %}
       {% if mgr and a.stage == 'job_offer' and a.status == 'active' %}
       <a class="btn btn-primary btn-sm hrm-sec" href="{{ url_for('hrm_recruit.offer_new', application_id=a.id) }}" data-i18n="hrm.rec.off.new">New offer</a>{% endif %}

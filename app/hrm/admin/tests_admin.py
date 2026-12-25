@@ -268,6 +268,19 @@ def run():
         mine = [x for x in tasks if x["instance_id"] == inst]
         check("my tasks marks it delegated with the trip link", mine and mine[0]["delegated"]
               and mine[0]["open_url"] == f"/hr/travel/{AD_rid}" and not mine[0]["record_only"], mine)
+        c0 = get_db()
+        c0.execute("INSERT INTO hrm_exits (reference, employee_id, kind, status) SELECT 'EX-ADM', MIN(id), 'resignation', 'completed' "
+                   "FROM prob_employees")
+        xid = c0.execute("SELECT id FROM hrm_exits WHERE reference='EX-ADM'").fetchone()["id"]
+        c0.execute("INSERT INTO hrm_wf_instances (process_key, version, definition_json, subject_type, subject_id, status, created_at) "
+                   "VALUES ('p25_exit', 1, '{}', 'exit', ?, 'completed', '2026-01-01')", (xid,))
+        for un in ("ad.dep", "ad.hrm"):
+            c0.execute("INSERT INTO hrm_wf_tasks (instance_id, step_key, status, decision, acted_by, acted_at, created_at) SELECT MAX(id), "
+                       "'final_settlement', 'done', 'approve', ?, ?, '2026-01-01' FROM hrm_wf_instances", (U(un)["id"], D(0) + " 08:00:00"))
+        c0.commit()
+        c0.close()
+        got = {un: [t["open_url"] for t in AD.my_tasks(U(un))[1] if t["process_key"] == "p25_exit"] for un in ("ad.dep", "ad.hrm")}
+        check("a finished exit step links to the exit only for who may open it", got == {"ad.dep": [None], "ad.hrm": [f"/hr/exits/{xid}"]}, got)
         s, body = page("ad.dep", "/hr/tasks")
         check("/hr/tasks renders the delegated step", s == 200 and f"/hr/travel/{AD_rid}" in body
               and "hrm.adm.tk.delegated" in body)
