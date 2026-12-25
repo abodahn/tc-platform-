@@ -40,6 +40,8 @@ RULE_SEED = [
     # unpaid) unless HR decides they are fixed (0). Policy not given yet: blocked.
     ("P-ALW-PRORATE", "1", "flag", "blocked", "HR to confirm allowance proration",
      "1 = allowances x (30 - non-entitled days) / 30; 0 = fixed full-month allowances"),
+    ("P-LOAN-CAP", "0.10", "ratio", "blocked", "OP-011 - Legal to confirm (labour law loan ceiling)",
+     "Most a month may deduct for loans, as a share of basic; the rest moves to the next month"),
     # Never given a value: placeholders so the page says what is missing.
     ("P-MARTYRS-FUND", None, "ratio", "blocked", "open — no rate given",
      "Martyrs' fund deduction/contribution: not calculated"),

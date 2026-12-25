@@ -110,8 +110,10 @@ def create_run(period, user):
             conn.rollback()
             return None, err
         conn.commit()
-    except Exception:
+    except Exception as e:
         conn.rollback()
+        if "ux_hrm_payrun_live" in str(e) or "hrm_pay_runs.period" in str(e):
+            return None, "run_exists"            # two people pressed the button together
         raise
     finally:
         conn.close()
@@ -202,7 +204,8 @@ def _calculate(conn, run_id, user):
     adjs = ledgers.approved_adjustments(conn, period)
     due = advances.due_for_period(conn, period)
     pen = ledgers.penalty_days_for(conn, period, add_months(period, -1))
-    fp = _fp(batch, adjs, due, pen)
+    fp = _fp(batch, adjs, due, pen, _people_fp(conn, first, last))
+    salaries = k.salary_rows(conn, first, last)
     alw_prorate = str((rules.get("P-ALW-PRORATE") or {}).get("value") or "0") not in ("0", "0.0")
     prev = _prev_nets(conn, period)
     coa = gl_export._effective_coa(period)
@@ -214,8 +217,10 @@ def _calculate(conn, run_id, user):
         for e, term, hire in _population(conn, first, last):
             eid, code = e["id"], e["employee_code"]
             on = min(last.isoformat(), term) if term else last.isoformat()
-            sal = k.salary_on(conn, eid, on)
+            start = hire if hire and hire > first.isoformat() else first.isoformat()
+            sal, raised = k.salary_over(salaries.get(eid, []), min(start, on), on)
             basic = sal.pop("basic", None)
+            insured = sal.pop("insurance_wage", None)          # a base for social insurance, never paid
             if not basic:
                 tot["excluded"] += 1
                 # worked in the closed month: never silently unpaid -> the run cannot lock
@@ -227,16 +232,19 @@ def _calculate(conn, run_id, user):
             if any(v["currency"] != "EGP" for v in [basic, *sal.values()]):
                 emp_issues.append({"severity": "Critical", "code": "CURRENCY", "employee_code": code,
                                    "message": "salary not in EGP"})
+            if raised:
+                emp_issues.append({"severity": "Info", "code": "SALARY-CHANGED", "employee_code": code,
+                                   "message": "salary changed during the month: each amount is paid for its own days"})
             att = totals.get(eid)
             if att is None:
-                att = {"absent_days": ZERO, "unpaid_leave_days": ZERO, "penalties_days": ZERO,
+                att = {"sick_days": ZERO, "absent_days": ZERO, "unpaid_leave_days": ZERO, "penalties_days": ZERO,
                        "late_minutes": 0, "ot_minutes": {}}
                 emp_issues.append({"severity": "Warning", "code": "NO-ATTENDANCE", "employee_code": code,
                                    "message": "no closed attendance totals for this employee"})
             kw = {"absence_days": att["absent_days"], "unpaid_days": att["unpaid_leave_days"],
                   "late_hours": Decimal(att["late_minutes"]) / 60,
                   "penalty_days": att["penalties_days"] + pen.get(eid, ZERO),
-                  "incentives_from_source": True}
+                  "sick_days": att["sick_days"], "incentives_from_source": True}
             for cat, minutes in att["ot_minutes"].items():
                 f = OT_CATEGORIES.get(str(cat).lower())
                 if not f:
@@ -244,7 +252,14 @@ def _calculate(conn, run_id, user):
                                        "message": f"unknown overtime category {cat!r}"})
                     continue
                 kw[f] = kw.get(f, ZERO) + Decimal(minutes) / 60
-            for c, val in batch.get(eid, {}).items():
+            typed = batch.get(eid, {})
+            if att["ot_minutes"] and any(typed.get(c) for c in ("ot_day_hours", "ot_night_hours", "ot_rest_hours")):
+                emp_issues.append({"severity": "Critical", "code": "OT-TWICE", "employee_code": code,
+                                   "message": "overtime comes from attendance and from an input sheet: keep one"})
+            if att["sick_days"] and typed.get("sick_days"):
+                emp_issues.append({"severity": "Critical", "code": "SICK-TWICE", "employee_code": code,
+                                   "message": "sick days come from approved leave and from an input sheet: keep one"})
+            for c, val in typed.items():
                 f = INPUT_CODES[c][0]
                 kw[f] = kw.get(f, ZERO) + val
             # the kernel counts a 30-day month: day 31 is day 30, a last-day leaver worked it all
@@ -252,8 +267,12 @@ def _calculate(conn, run_id, user):
                 kw["join_day"] = min(int(hire[8:10]), 30)
             if term and term[:7] == period and term < last.isoformat():
                 kw["termination_day"] = min(int(term[8:10]), 30)
-            if e.get("insurance_wage") not in (None, ""):
-                kw["insurance_salary"] = k.money(str(e["insurance_wage"]))
+            ins = insured["amount"] if insured else (k.money(str(e["insurance_wage"]))
+                                                     if e.get("insurance_wage") not in (None, "") else ZERO)
+            kw["insurance_salary"] = ins
+            if ins <= 0:
+                emp_issues.append({"severity": "Warning", "code": "NO-INSURANCE-WAGE", "employee_code": code,
+                                   "message": "no insurance wage on file: no social insurance is deducted"})
             d = due.get(eid)
             if d:
                 kw["loan_installment"], kw["loan_balance"] = d["installment"], d["balance"]
@@ -261,7 +280,10 @@ def _calculate(conn, run_id, user):
             dm = Decimal(str(params.value("P-DAYS-MONTH")))
             off = (Decimal(rates.nonworking_days(kw.get("join_day"), kw.get("termination_day")))
                    + Decimal(att["absent_days"]) + Decimal(att["unpaid_leave_days"]))
-            frac = max(ZERO, (dm - off) / dm) if alw_prorate and off > 0 else Decimal("1")
+            worked = max(ZERO, (dm - off) / dm) if off > 0 else Decimal("1")
+            frac = worked if alw_prorate else Decimal("1")
+            if (rules.get("P-MIN-WAGE") or {}).get("status") == "active":
+                kw["min_wage_share"] = worked
             manual, prorated = [], set()
             for comp, v in sorted(sal.items()):
                 amt = k.money(v["amount"] * frac) if frac != 1 else v["amount"]
@@ -279,6 +301,9 @@ def _calculate(conn, run_id, user):
             for i in guards.check_run(r):
                 emp_issues.append({"severity": i.severity, "code": i.code, "employee_code": code,
                                    "message": i.message})
+            if any(c.code == "MIN_WAGE_ADJ" and c.blocked_by and c.amount > 0 for c in r.components):
+                emp_issues.append({"severity": "Warning", "code": "BELOW-MIN-WAGE", "employee_code": code,
+                                   "message": "pay is under the minimum wage; the top-up waits for the P-MIN-WAGE rule"})
             pn = prev.get(eid)
             var = (r.net - pn) if pn is not None else None
             emps.append((run_id, eid, code, str(r.total_earnings), str(r.total_deductions), str(r.net),
@@ -287,7 +312,7 @@ def _calculate(conn, run_id, user):
                          json.dumps(emp_issues), json.dumps({
                              "adjustments": [a["id"] for a in adjs.get(eid, [])],
                              "advances": [[x[0], str(x[1])] for x in d["items"]] if d else [],
-                             "basic": str(basic["amount"])})))
+                             "insurance_wage": str(ins), "basic": str(basic["amount"])})))
             for c in r.components:
                 refs = tuple(c.param_refs) + (("P-ALW-PRORATE",) if c.code in prorated else ())
                 lines.append((run_id, eid, c.code, c.label_ar, c.label_en, c.category, str(c.amount),
@@ -325,17 +350,28 @@ def _calculate(conn, run_id, user):
     return None
 
 
-def _fp(batch, adjs, due, pen):
-    """Fingerprint of the approved inputs a calculation used (batches, adjustments,
-    advances due, penalty days). Anything approved, voided or disbursed afterwards
+def _people_fp(conn, first, last):
+    """The salaries and the joiners / leavers a month is paid on: a raise or an exit recorded after
+    the calculation must force a recalculation too."""
+    rows = [[e, [[r["component"], r["amount"], r["valid_from"], r["valid_to"]] for r in v]]
+            for e, v in sorted(k.salary_rows(conn, first, last).items())]
+    ev = [[e["employee_id"], kind, e["effective_date"]] for kind in ("hired", "exited")
+          for e in k.events(conn, kind=kind, date_to=last)]
+    return [rows, sorted(ev)]
+
+
+def _fp(batch, adjs, due, pen, people=None):
+    """Fingerprint of the approved inputs a calculation used (batches, adjustments, advances due,
+    penalty days, salaries, joiners and leavers). Anything approved, voided or disbursed afterwards
     changes it, and the run must be recalculated before it can go up or lock."""
-    blob = json.dumps([batch, adjs, due, pen], sort_keys=True, default=str, separators=(",", ":"))
+    blob = json.dumps([batch, adjs, due, pen, people], sort_keys=True, default=str, separators=(",", ":"))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
 def inputs_fp(conn, period):
     return _fp(pin.approved_inputs(conn, period), ledgers.approved_adjustments(conn, period),
-               advances.due_for_period(conn, period), ledgers.penalty_days_for(conn, period, add_months(period, -1)))
+               advances.due_for_period(conn, period), ledgers.penalty_days_for(conn, period, add_months(period, -1)),
+               _people_fp(conn, *bounds(period)))
 
 
 def _prev_nets(conn, period):

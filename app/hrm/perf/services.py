@@ -20,6 +20,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from app.db import get_db, utcnow
 from app.hrm import workflow as wf
+from app.hrm import contracts as C_
 from app.hrm.core import services as S
 from app.hrm.recruit import common as RC
 from app.security import user_has_permission
@@ -62,7 +63,7 @@ def _lang(user):
 
 
 def _dec(v):
-    s = str(v if v is not None else "").strip().replace(",", ".")
+    s = C_.western(v).strip().replace(",", ".")
     if not s:
         return None
     try:

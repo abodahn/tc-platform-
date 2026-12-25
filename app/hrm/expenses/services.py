@@ -354,12 +354,13 @@ def to_payroll(conn, claim, period, user):
     becomes a pending EARNING adjustment for `period` in hrm_pay_adjustments, labelled with the
     claim reference. Payroll's own maker-checker approves it (the handing-off user is the maker
     and can never check it), the run pays it, and at lock the adjustment is 'applied' — sync()
-    then marks the claim paid. Whether a reimbursement is taxable is payroll's rule, not ours.
+    then marks the claim paid. Code EXP_REIMB keeps it out of the income-tax base.
     Returns (adjustment_id, None) or (None, payroll error code). Inside the caller's transaction."""
     from app.hrm.payroll import ledgers
     return ledgers.add_adjustment(conn, claim["employee_id"], period, None, "EARNING",
                                   f"Expense reimbursement {claim['ref']}", claim["total"],
-                                  f"Approved expense claim {claim['ref']}: {claim['title']}"[:300], claim["ref"], user)
+                                  f"Approved expense claim {claim['ref']}: {claim['title']}"[:300], claim["ref"], user,
+                                  code="EXP_REIMB")
 
 
 def send_to_payroll(user, cid, period):

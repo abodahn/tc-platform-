@@ -261,6 +261,31 @@ def punches_between(conn, lo, hi, ids=None):
     return out
 
 
+OT_DAY_WINDOW = (420, 1020)       # 07:00-17:00 (BR-010); payroll's P-DAY-START / P-DAY-END win when set
+
+
+def ot_window(conn):
+    """(start, end) minutes of the day-rate window from the payroll rules in force."""
+    try:
+        from app.hrm.payroll import rules as R
+        r = R.in_force(conn, today())
+        return tuple(int(Decimal(str(r[key]["value"]))) for key in ("P-DAY-START", "P-DAY-END"))
+    except Exception:
+        return OT_DAY_WINDOW
+
+
+def split_ot(a, b, window=OT_DAY_WINDOW):
+    """{'ordinary': minutes inside the day window, 'night': the rest} of the interval a..b."""
+    total = int((b - a).total_seconds() // 60)
+    day, d = 0, a.date()
+    while datetime(d.year, d.month, d.day) < b:
+        base = datetime(d.year, d.month, d.day)
+        lo, hi = max(a, base + timedelta(minutes=window[0])), min(b, base + timedelta(minutes=window[1]))
+        day += max(int((hi - lo).total_seconds() // 60), 0)
+        d += timedelta(days=1)
+    return {c: m for c, m in (("ordinary", day), ("night", total - day)) if m > 0}
+
+
 # ---- the evaluation of one employee-day (pure) -------------------------------------------
 def evaluate(d, status, sh, punches, st, on_leave=None, perms=(), now=None):
     """-> dict(status, check_in, check_out, worked, late, early, exceptions {kind: minutes},
@@ -296,6 +321,12 @@ def evaluate(d, status, sh, punches, st, on_leave=None, perms=(), now=None):
         if m > 0 and m >= ot_min:
             res["ot"][cat] = res["ot"].get(cat, 0) + m
 
+    def ot_between(a, b):           # the minimum applies to the whole stretch, then the clock splits it
+        m = int((b - a).total_seconds() // 60)
+        if m > 0 and m >= ot_min:
+            for cat, mins in split_ot(a, b, st.get("_ot_window") or OT_DAY_WINDOW).items():
+                res["ot"][cat] = res["ot"].get(cat, 0) + mins
+
     if status in ("off", "holiday"):
         res["status"] = status
         if worked:
@@ -330,12 +361,12 @@ def evaluate(d, status, sh, punches, st, on_leave=None, perms=(), now=None):
             res["exceptions"]["early_leave"] = early
         after = int((ps[-1] - end).total_seconds() // 60)
         if after > int(g_early or 0):        # badging out a few minutes late is not overtime
-            ot("night" if sh.get("is_night") else "ordinary", after)
+            ot_between(end, ps[-1])
     # ---- HR lane J: early-arrival OT and undertime (time.opt.*, applied only once confirmed) ----
     if st.get("time.opt_status") == "confirmed":
         before = int((start - ps[0]).total_seconds() // 60)
         if st.get("time.opt.early_ot") == "yes" and before > int(g_late or 0):
-            ot("night" if sh.get("is_night") else "ordinary", before)
+            ot_between(ps[0], start)
         ut = _int(st.get("time.opt.undertime_minutes"), 0)
         # minutes an approved permission excuses inside the shift are not undertime
         excused = sum(max(int((min(pb, end) - max(pa, start)).total_seconds() // 60), 0) for pa, pb in perms)
@@ -355,7 +386,7 @@ def build_day(conn, d, employee_ids=None, by="system"):
         return {"error": "bad_date"}
     if is_closed(conn, period_of(d)):
         return {"error": "closed"}
-    st = settings(conn)
+    st = dict(settings(conn), _ot_window=ot_window(conn))
     emps = employees(conn, employee_ids, since=d - timedelta(days=62))
     ids = {e["id"] for e in emps}
     gone = exited_on(conn, ids)
@@ -430,8 +461,12 @@ def build_day(conn, d, employee_ids=None, by="system"):
                 conn.execute("DELETE FROM hrm_att_exceptions WHERE id=?", (x["id"],))
         # overtime: only a pending computed row follows the punches; a decision stands
         hot = ots.get(e["id"], {})
+        # a day whose computed overtime was already decided is not opened again under another category
+        settled = any(o["source"] == "computed" and o["status"] != "pending" for o in hot.values())
         for cat, mins in r["ot"].items():
             o = hot.get(cat)
+            if o is None and settled:
+                continue
             if o is None:
                 conn.execute("INSERT INTO hrm_overtime (employee_id, work_date, category, minutes, status, source, "
                              "created_at, updated_at) VALUES (?,?,?,?,'pending','computed',?,?)",
@@ -491,7 +526,8 @@ def month_totals(conn, period):
     wk, hol = calendar(conn)
     zero = Decimal("0")
     out = {e["id"]: {"worked_days": zero, "absent_days": zero, "unpaid_leave_days": zero,
-                     "penalties_days": zero, "late_minutes": 0, "early_minutes": 0, "ot_minutes": {}} for e in emps}
+                     "penalties_days": zero, "sick_days": zero, "late_minutes": 0, "early_minutes": 0,
+                     "ot_minutes": {}} for e in emps}
     for r in conn.execute("SELECT employee_id, COUNT(*) AS c FROM ppl_attendance WHERE work_date>=? AND work_date<=? "
                           "AND status IN ('present','late') GROUP BY employee_id", (a, b)).fetchall():
         if r["employee_id"] in out:
@@ -514,13 +550,14 @@ def month_totals(conn, period):
                           "AND from_date<=? AND to_date>=?", (b, a)).fetchall():
         t = out.get(r["employee_id"])
         lt = types.get(r["leave_type"] or "")
-        if t is None or not lt or lt["is_paid"]:
+        sick = (r["leave_type"] or "") == "sick"        # paid at a reduced rate: payroll applies P-SICK-FACTOR
+        if t is None or not lt or (lt["is_paid"] and not sick):
             continue
         s, e = max(as_date(r["from_date"]), first), min(as_date(r["to_date"]), last)
         n = _working_days(s, e, wk, hol) if lt["count_basis"] == "working" else (e - s).days + 1
         if r["days"] is not None and float(r["days"]) < 1:          # a half day stays a half day
             n = min(n, 1) * Decimal("0.5")
-        t["unpaid_leave_days"] += k.days(n)
+        t["sick_days" if sick and lt["is_paid"] else "unpaid_leave_days"] += k.days(n)
     for r in conn.execute("SELECT employee_id, category, SUM(minutes) AS m FROM hrm_overtime WHERE work_date>=? "
                           "AND work_date<=? AND status='approved' GROUP BY employee_id, category", (a, b)).fetchall():
         if r["employee_id"] in out:
@@ -591,10 +628,10 @@ def close_period(conn, period, user):
     conn.execute("DELETE FROM hrm_att_month_totals WHERE period=?", (period,))
     for emp, t in totals.items():
         conn.execute("INSERT INTO hrm_att_month_totals (employee_id, period, worked_days, absent_days, "
-                     "unpaid_leave_days, penalties_days, late_minutes, early_minutes, ot_minutes_json, created_at) "
-                     "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                     "unpaid_leave_days, penalties_days, sick_days, late_minutes, early_minutes, ot_minutes_json, created_at) "
+                     "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                      (emp, period, str(t["worked_days"]), str(t["absent_days"]), str(t["unpaid_leave_days"]),
-                      str(t["penalties_days"]), int(t["late_minutes"]), int(t["early_minutes"]),
+                      str(t["penalties_days"]), str(t["sick_days"]), int(t["late_minutes"]), int(t["early_minutes"]),
                       json.dumps(t["ot_minutes"], sort_keys=True), now))
     if conn.execute("SELECT id FROM hrm_att_periods WHERE period=?", (period,)).fetchone():
         conn.execute("UPDATE hrm_att_periods SET status='closed', closed_by=?, closed_at=? WHERE period=?",
@@ -633,10 +670,17 @@ def ot_headroom(conn, emp_id, d, adding=0):
     status, sh = day_plan(conn, d, e)[emp_id] if e else ("planned", None)
     out["status"], out["shift"] = status, sh
     out["category"] = ("public_holiday" if status == "holiday" else "rest_day" if status == "off"
-                       else "night" if sh and sh.get("is_night") else "ordinary")
+                       else _likely_ot(conn, sh, d, out["adding"]) if sh else "ordinary")
     out["scheduled"] = shift_minutes(sh) if sh and status == "planned" else 0
     out["rate"] = st.get(f"time.ot_rate.{out['category']}") or None
     return out
+
+
+def _likely_ot(conn, sh, d, minutes):
+    """The rate most of the planned minutes fall in when they follow the shift."""
+    end = shift_window(sh, d)[1]
+    m = split_ot(end, end + timedelta(minutes=minutes or 60), ot_window(conn))
+    return max(m, key=m.get)
 
 
 def purge_roster_outside_employment(conn, d_from, d_to, dry_run=True):

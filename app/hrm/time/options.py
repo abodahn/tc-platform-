@@ -92,7 +92,7 @@ def clean(form):
                 raise ValueError("hrm.time.opt.err_number")
         elif key in DAYS and v:
             try:
-                d = Decimal(v)
+                d = Decimal(k.western(v))
             except Exception:
                 raise ValueError("hrm.time.opt.err_number")
             if d < 0 or d > 60:

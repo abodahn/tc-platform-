@@ -9588,6 +9588,8 @@
   "hrm.pay.rul.note.P-BREASTFEED-HOURS-DAY": "ساعة الرضاعة محسوبة على الأساسي ÷ 210",
   "hrm.pay.rul.note.P-BREASTFEED-FACTOR": "ساعة الرضاعة كبند استحقاق",
   "hrm.pay.rul.note.P-MIN-WAGE": "الحد الأدنى المستهدف للأجر وأساس حسابه",
+  "hrm.pay.rul.note.P-LOAN-CAP": "أقصى ما يُخصم للسلف في الشهر كنسبة من الأساسي، والباقي يُرحَّل للشهر التالي",
+  "hrm.pay.rul.dref.loan": "OP-011 - تؤكده الشؤون القانونية (سقف خصم السلف في قانون العمل)",
   "hrm.pay.rul.note.P-ROUND-NET": "تقريب صافي الراتب النهائي",
   "hrm.pay.rul.note.P-TRANSPORT-ALLOWANCE": "بدل انتقال ثابت (0 = متوقف)",
   "hrm.pay.rul.note.P-FIXED-DEDUCTION": "خصم ثابت (0 = متوقف)",

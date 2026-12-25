@@ -52,7 +52,7 @@ def _f(v, default=0.0):
     a pieces/OT/efficiency box would otherwise be stored as an infinite quantity
     and poison every SUM built on it."""
     try:
-        s = str(v).strip()
+        s = str(v).replace("\u066b", ".").replace("\u066c", "").strip()      # Arabic decimal / thousands marks
         if s in ("", "None"):
             return default
         f = float(s)

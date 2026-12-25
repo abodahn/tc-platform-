@@ -9588,6 +9588,8 @@
   "hrm.pay.rul.note.P-BREASTFEED-HOURS-DAY": "Breastfeeding hour priced on basic / 210",
   "hrm.pay.rul.note.P-BREASTFEED-FACTOR": "Breastfeeding hour as an earning",
   "hrm.pay.rul.note.P-MIN-WAGE": "Minimum-wage target and its base",
+  "hrm.pay.rul.note.P-LOAN-CAP": "Most a month may deduct for loans, as a share of basic; the rest moves to the next month",
+  "hrm.pay.rul.dref.loan": "OP-011 - Legal to confirm (labour law loan ceiling)",
   "hrm.pay.rul.note.P-ROUND-NET": "Final net rounding",
   "hrm.pay.rul.note.P-TRANSPORT-ALLOWANCE": "Fixed transport allowance (0 = off)",
   "hrm.pay.rul.note.P-FIXED-DEDUCTION": "Fixed deduction (0 = off)",

@@ -101,12 +101,15 @@ def employees_info(conn, run):
     out = {}
     bank_cols = _table_cols(conn, "hrm_bank_accounts") or set()
     today = now_local().date().isoformat()
-    for e in conn.execute("SELECT p.* FROM prob_employees p JOIN hrm_pay_run_emps x ON x.employee_id=p.id "
+    for e in conn.execute("SELECT p.*, x.inputs_json AS run_inputs FROM prob_employees p JOIN hrm_pay_run_emps x ON x.employee_id=p.id "
                           "WHERE x.run_id=?", (run["id"],)).fetchall():
         e = dict(e)
         nid = (_dec(e.get("national_id_enc")) or "").strip()
         info = {"name_ar": e.get("employee_name") or "", "name_en": e.get("employee_name") or "",
-                "national_id": nid if _NID.match(nid) else "", "insurance_salary": e.get("insurance_wage") or 0,
+                "national_id": nid if _NID.match(nid) else "", 
+                # what the run insured, not what the file says today
+                "insurance_salary": (json.loads(e.get("run_inputs") or "{}").get("insurance_wage")
+                                     or e.get("insurance_wage") or 0),
                 "hiring_date": e.get("hire_date"), "insurance_no": ""}
         dest = _destination(conn, e["id"], bank_cols, today)
         channel = (dest or {}).get("channel") or ("cash" if (e.get("pay_group") or "").lower() == "cash" else None)

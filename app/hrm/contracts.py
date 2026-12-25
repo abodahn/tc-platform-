@@ -32,9 +32,16 @@ class BadNumber(ValueError, InvalidOperation):
     for callers that already catch that, so a bad form value is a form error and never a 500."""
 
 
+def western(v):
+    """Typed text with the Arabic decimal mark (U+066B) as '.' and thousands mark (U+066C) as ','.
+    Arabic digits need nothing: Decimal and int read them."""
+    return str("" if v is None else v).replace("\u066b", ".").replace("\u066c", ",")
+
+
 def _quant(v, q):
     try:
-        d = Decimal(str(v)).quantize(q, rounding=ROUND_HALF_UP)
+        # callers strip ',' themselves; an Arabic thousands mark can only be a thousands mark
+        d = Decimal(western(str(v).replace("\u066c", ""))).quantize(q, rounding=ROUND_HALF_UP)
     except InvalidOperation:
         raise BadNumber(str(v)[:40]) from None
     if not d.is_finite():
@@ -75,6 +82,58 @@ def set_salary(conn, employee_id, component, amount, valid_from, currency="EGP",
         (employee_id, component, str(money(amount)), currency, vf, change_id, source, by, utcnow())).lastrowid
 
 
+def salary_rows(conn, d_from, d_to):
+    """{employee_id: [salary rows valid on some day of the range]} in salary_on order (one query)."""
+    out = {}
+    for r in conn.execute("SELECT employee_id, component, amount, currency, valid_from, valid_to FROM hrm_salaries "
+                          "WHERE valid_from<=? AND (valid_to IS NULL OR valid_to>=?) ORDER BY employee_id, valid_from, id",
+                          (_d(d_to), _d(d_from))).fetchall():
+        out.setdefault(r["employee_id"], []).append(dict(r))
+    return out
+
+
+def salary_over(rows, d_from, d_to):
+    """({component: {"amount", "currency"}}, changed) — what the rows give over d_from..d_to on the
+    30-day month payroll counts in. A component that changed inside the range is the average of its
+    amounts weighted by the days each was in force, so a mid-month raise is paid from its own date.
+    Days before the first basic on record are ignored (a salary entered late covers the month)."""
+    a, b = date.fromisoformat(_d(d_from)), date.fromisoformat(_d(d_to))
+    first = min((r["valid_from"] for r in rows if r["component"] == "basic"), default=None)
+    if first and first > a.isoformat():
+        a = min(date.fromisoformat(first[:10]), b)
+
+    def on(d):
+        return {r["component"]: r for r in rows if r["valid_from"] <= d and (not r["valid_to"] or r["valid_to"] >= d)}
+    cuts = {a.isoformat()} | {r["valid_from"] for r in rows if a.isoformat() < r["valid_from"] <= b.isoformat()}
+    for r in rows:
+        if r["valid_to"] and a.isoformat() <= r["valid_to"] < b.isoformat():
+            cuts.add((date.fromisoformat(r["valid_to"][:10]) + timedelta(days=1)).isoformat())
+    cuts = sorted(cuts)
+
+    def day30(d):                       # 0..30: days of the 30-day month completed at the START of d
+        return min(d.day, 31) - 1 if d.day <= 30 else 30
+    end = 30 if (b + timedelta(days=1)).day == 1 else min(b.day, 30)
+    segs = []
+    for i, c in enumerate(cuts):
+        s = day30(date.fromisoformat(c))
+        e = day30(date.fromisoformat(cuts[i + 1])) if i + 1 < len(cuts) else end
+        segs.append((max(e - s, 0), on(c)))
+    total = sum(n for n, _ in segs)
+    if len(segs) == 1 or not total:
+        return ({c: {"amount": Decimal(r["amount"]), "currency": r["currency"] or "EGP"}
+                 for c, r in segs[-1][1].items()}, False)
+    out, changed = {}, False
+    for comp in sorted({c for _, m in segs for c in m}):
+        got = [(n, Decimal(m[comp]["amount"]) if comp in m else Decimal("0")) for n, m in segs]
+        cur = next(m[comp]["currency"] for _, m in reversed(segs) if comp in m)
+        if len({v for n, v in got if n}) > 1:
+            changed = True
+            out[comp] = {"amount": money(sum(n * v for n, v in got) / total), "currency": cur or "EGP"}
+        else:
+            out[comp] = {"amount": next(v for n, v in got if n), "currency": cur or "EGP"}
+    return out, changed
+
+
 def salary_on(conn, employee_id, on_date):
     """Lane C: {component: {"amount": Decimal, "currency": str}} valid on on_date.
     Overlaps resolve to the latest valid_from, then the latest row."""
@@ -100,6 +159,7 @@ def closed_totals(conn, period):
     for r in conn.execute("SELECT * FROM hrm_att_month_totals WHERE period=?", (period,)).fetchall():
         out[r["employee_id"]] = {
             **{k: days(r[k]) for k in ("worked_days", "absent_days", "unpaid_leave_days", "penalties_days")},
+            "sick_days": days(dict(r).get("sick_days") or 0),            # approved sick leave (calendar days)
             "late_minutes": int(r["late_minutes"] or 0),
             "early_minutes": int(dict(r).get("early_minutes") or 0),     # lane B: additive column
             "ot_minutes": {k: int(v) for k, v in json.loads(r["ot_minutes_json"] or "{}").items()},

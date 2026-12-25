@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
 from app.db import get_db, utcnow
-from app.hrm import workflow as wf
+from app.hrm import contracts as k, workflow as wf
 from app.security import user_has_permission
 
 MANAGE = "hrm_admin_manage"
@@ -124,7 +124,7 @@ def clean(key, raw):
         except ValueError:
             raise Err("hrm.adm.err.bad_date")
     try:
-        d = Decimal(v)
+        d = Decimal(k.western(v).replace(",", ""))
     except InvalidOperation:
         raise Err("hrm.adm.err.bad_number")
     if not d.is_finite() or (m["kind"] == "int" and d != d.to_integral_value()):

@@ -54,7 +54,7 @@ def money_in(v, code="hrm.comp.err.amount", allow_zero=False):
 
 
 def pct_in(v, code="hrm.comp.err.pct", lo=Decimal("-100"), hi=Decimal("1000")):
-    s = str(v if v is not None else "").replace("%", "").strip()
+    s = k.western(v).replace("%", "").strip()
     if not s:
         return None
     try:

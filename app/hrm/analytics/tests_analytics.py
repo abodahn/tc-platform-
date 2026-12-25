@@ -110,7 +110,7 @@ def run():
                       "VALUES (?,?,'ordinary',?,?)", (emp[code], day, mins, st))
         # payroll: one approved run for this month's first period with an OT line
         rid = c.execute("INSERT INTO hrm_pay_runs (period, version, status) VALUES (?, 1, 'approved')", (p,)).lastrowid
-        draft = c.execute("INSERT INTO hrm_pay_runs (period, version, status) VALUES (?, 2, 'draft')", (p,)).lastrowid
+        draft = c.execute("INSERT INTO hrm_pay_runs (period, version, status) VALUES (?, 2, 'cancelled')", (p,)).lastrowid
         for code, gross, ded, net in (("SW-0", "5000.00", "700.50", "4299.50"), ("SW-1", "6000.00", "800.00", "5200.00")):
             c.execute("INSERT INTO hrm_pay_run_emps (run_id, employee_id, gross, deductions, net) VALUES (?,?,?,?,?)",
                       (rid, emp[code], gross, ded, net))
@@ -197,7 +197,7 @@ def run():
         check("complementary suppression", A.suppress([12, 2, 0], 3) == [None, None, 0]
               and A.suppress([5, 4, 1], 3) == [5, None, None] and A.suppress([3, 4], 3) == [3, 4])
         r = A.run(H, "payroll", f_ytd)
-        check("payroll summary: approved run, not the draft", r["rows"] and r["rows"][0]["net"] == Decimal("9499.50")
+        check("payroll summary: approved run, not the cancelled one", r["rows"] and r["rows"][0]["net"] == Decimal("9499.50")
               and r["rows"][0]["employees"] == 2, r["rows"])
 
         # ---- payroll-amount gate ----

@@ -155,6 +155,13 @@ def decide(conn, batch_id, decision, reason, user):
     if decision == "approve":
         if b["status"] != "staged":
             return "not_staged"
+        money = [c for c, (_, kind) in INPUT_CODES.items() if kind == "amount"]
+        mine = {bell.user_of_employee(conn, r["employee_id"]) for r in conn.execute(
+            "SELECT DISTINCT i.employee_id FROM hrm_pay_inputs i JOIN prob_employees p ON p.id=i.employee_id "
+            f"WHERE i.batch_id=? AND i.status='ok' AND p.user_id=? AND i.code IN ({','.join('?' * len(money))})",
+            (batch_id, user["id"], *money)).fetchall()}
+        if user["username"] in mine:
+            return "self_approval"                 # the sheet pays the checker: a colleague checks it
         new = "approved"
     elif decision == "reject":
         if b["status"] not in ("staged", "failed"):

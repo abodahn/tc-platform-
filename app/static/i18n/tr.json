@@ -9588,6 +9588,8 @@
   "hrm.pay.rul.note.P-BREASTFEED-HOURS-DAY": "Emzirme saati temel ücret / 210 üzerinden",
   "hrm.pay.rul.note.P-BREASTFEED-FACTOR": "Kazanç olarak emzirme saati",
   "hrm.pay.rul.note.P-MIN-WAGE": "Asgari ücret hedefi ve tabanı",
+  "hrm.pay.rul.note.P-LOAN-CAP": "Bir ayda krediler için kesilebilecek en yüksek tutar (temel maaşın oranı); kalan sonraki aya geçer",
+  "hrm.pay.rul.dref.loan": "OP-011 - Hukuk onaylayacak (iş kanunu kredi kesinti tavanı)",
   "hrm.pay.rul.note.P-ROUND-NET": "Son net ücret yuvarlaması",
   "hrm.pay.rul.note.P-TRANSPORT-ALLOWANCE": "Sabit ulaşım yardımı (0 = kapalı)",
   "hrm.pay.rul.note.P-FIXED-DEDUCTION": "Sabit kesinti (0 = kapalı)",

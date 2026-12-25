@@ -38,7 +38,7 @@ def _emp_ok(conn, emp_id):
 
 
 # ---- adjustments --------------------------------------------------------------------
-def add_adjustment(conn, emp_id, target, origin, category, label, amount, reason, evidence, user):
+def add_adjustment(conn, emp_id, target, origin, category, label, amount, reason, evidence, user, code=None):
     if category not in ADJ_CATEGORIES:
         return None, "bad_category"
     if _period_status(conn, target) != "open":
@@ -61,7 +61,7 @@ def add_adjustment(conn, emp_id, target, origin, category, label, amount, reason
     reason, label = (reason or "").strip(), (label or "").strip()
     if not reason or not label:
         return None, "reason_required"
-    code = ("RETRO" if origin else "MANUAL")
+    code = code or ("RETRO" if origin else "MANUAL")
     aid = conn.execute("INSERT INTO hrm_pay_adjustments (employee_id, target_period, origin_period, code, label, "
                        "category, amount, reason, evidence, status, maker, created_at) "
                        "VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?)",
@@ -79,8 +79,8 @@ def decide_adjustment(conn, adj_id, decision, reason, user):
         return "not_found"
     if a["status"] != "pending":
         return "not_pending"
-    if a["maker"] == user["username"]:
-        return "self_approval"
+    if a["maker"] == user["username"] or bell.user_of_employee(conn, a["employee_id"]) == user["username"]:
+        return "self_approval"                      # neither the maker nor the person who gets the money
     if decision not in ("approve", "reject"):
         return "bad_decision"
     if decision == "reject" and not (reason or "").strip():

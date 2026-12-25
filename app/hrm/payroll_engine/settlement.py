@@ -90,7 +90,8 @@ def _monthly_base(conn, emp_id, on, which):
         return None
     if which == "basic":
         return sal["basic"]["amount"] if "basic" in sal else None
-    return sum((v["amount"] for v in sal.values()), ZERO)
+    # the insurance wage is the base social insurance is computed on, never money paid
+    return sum((v["amount"] for c, v in sal.items() if c != "insurance_wage"), ZERO)
 
 
 def _years(conn, emp_id, lwd):

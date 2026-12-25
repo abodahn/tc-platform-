@@ -40,7 +40,14 @@ ATTENDANCE_CODES = {"PRORATION", "ABSENCE", "SICK", "PERMISSION",
 # whole tax inside its own base, so adding the allowance to `allowances` as well
 # would count the same money twice and the fixed point would never be the one the
 # reference sheet lands on.
-NON_TAXABLE_EARNINGS = {"TRANSPORT_ALLOW", "OTHER_ALLOW", "TAX_ALLOWANCE"}
+class _NonTaxable(frozenset):
+    """Earning codes outside the income-tax base. Money an employee spent for the company and gets
+    back (ADJ_EXP_REIMB<id>, one code per claim) is not income."""
+    def __contains__(self, code):
+        return super().__contains__(code) or str(code).startswith("ADJ_EXP_REIMB")
+
+
+NON_TAXABLE_EARNINGS = _NonTaxable({"TRANSPORT_ALLOW", "OTHER_ALLOW", "TAX_ALLOWANCE"})
 # الإضافي يُسجَّل بشكلين: "OVERTIME" حين تُورَّد الفترات، وثلاثة أكواد مفصَّلة
 # حين تُورَّد الساعات مصنَّفةً — وهو شكل الإنتاج. من استثنى الأول وحده لم يستثنِ
 # شيئاً في الواقع.
@@ -77,6 +84,9 @@ class EmployeeRunInput:
     # Jan-2026 imported min-wage top-up ("Difernt Minimum Wage" from the Minimum
     # sheet) — a per-employee allowance applied only under a no-floor (Old) method.
     minwage_topup: Decimal = D(0)
+    # share of the month the minimum wage is owed for (1 = full month). None = the minimum-wage
+    # rule is not signed yet: the line is shown but not paid (OP-007).
+    min_wage_share: Decimal | None = None
     # بدلات أخرى: the per-employee (engine 240 net - engine 210 net) gap, computed by
     # the service and fed in. Floored at zero there, so it never reduces pay.
     other_allowance: Decimal = D(0)
@@ -346,13 +356,14 @@ def calculate(inp: EmployeeRunInput, run_version: int = 1) -> PayrollRun:
     # 8. Loans (installment; OP-011 basis pending) & Premium Card
     if D(inp.loan_installment) > 0:
         if D(inp.loan_balance) > 0:
-            ld = loans.installment_for(inp.loan_balance, inp.loan_installment)
+            cap = param_get("P-LOAN-CAP", None)          # share of basic; what is over it waits for next month
+            ld = loans.installment_for(inp.loan_balance, inp.loan_installment, basic, cap)
             add("LOAN", "خصم السلفة", "Loan installment", DEDUCTION, ld.amount, "VR-016",
-                trace={"installment": str(D(inp.loan_installment)),
+                ("P-LOAN-CAP",) if cap is not None else (), trace={"installment": str(D(inp.loan_installment)),
                        "opening_balance": str(D(inp.loan_balance)),
                        "remaining_balance": str(ld.remaining_balance),
                        "capped_by": ld.capped_by,
-                       "note": "OP-011 basis pending; affordability cap disabled"})
+                       "note": "no loan ceiling set" if cap is None else f"ceiling {D(cap)} x basic"})
         else:
             add("LOAN", "خصم السلفة", "Loan installment", DEDUCTION, inp.loan_installment,
                 "VR-016", trace={"note": "no opening balance supplied; OP-011 basis pending"})
@@ -449,12 +460,15 @@ def calculate(inp: EmployeeRunInput, run_version: int = 1) -> PayrollRun:
         active_ded = money(sum((c.amount for c in comps
                                 if c.category == DEDUCTION and c.counts_to_net), D(0)))
         eligible_base = active_earn
-        adj = minimum_wage.minimum_wage_adjustment(eligible_base)
+        signed = inp.min_wage_share is not None
+        # the base is the full-month basic (absence and proration are separate deductions), so the
+        # gap is found on the full month and paid for the share of it that was owed
+        adj = minimum_wage.minimum_wage_adjustment(eligible_base) * (D(inp.min_wage_share) if signed else 1)
         add("MIN_WAGE_ADJ", "فرق الحد الأدنى", "Minimum-wage adjustment", ADJUSTMENT,
             adj, "PF-010", ("P-MIN-WAGE",),
             {"eligible_base": str(eligible_base), "overtime_excluded": str(ot_amount),
              "deductions_not_subtracted": str(active_ded),
-             "note": "BLOCKED until OP-007/008"}, blocked_by="OP-007")
+             "note": "" if signed else "BLOCKED until OP-007/008"}, blocked_by=None if signed else "OP-007")
 
     # 11. Approved manual / retroactive adjustments (FRS sequence step 11 —
     #     after minimum wage). Only APPROVED items are ever passed in here.

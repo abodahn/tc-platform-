@@ -756,7 +756,7 @@ def rules():
     # a note someone typed on a new version is shown as typed
     from app.hrm.payroll.constants import RULE_SEED
     seed_note = {s[0]: s[5] for s in RULE_SEED}
-    dref = {s[4]: c for s in RULE_SEED for c, w in (("fin", "Finance/Legal"), ("alw", "HR to confirm"), ("open", "open "),
+    dref = {s[4]: c for s in RULE_SEED for c, w in (("fin", "Finance/Legal"), ("alw", "HR to confirm"), ("open", "open "), ("loan", "OP-011"),
                                                      ("in17", "IN-17")) if str(s[4]).startswith(w)}
     return _render("hrm/payroll/rules.html", groups=groups, cur=cur, seed_note=seed_note, dref=dref, tab="rules")
 

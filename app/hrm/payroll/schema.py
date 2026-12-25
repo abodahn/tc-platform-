@@ -164,6 +164,12 @@ def create_and_seed(conn):
     conn.executescript(SCHEMA)
     conn.commit()
     _add_columns(conn)
+    try:            # one live run per month, whoever clicks twice (skipped if old duplicates exist)
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_payrun_live ON hrm_pay_runs(period) "
+                     "WHERE status<>'cancelled'")
+        conn.commit()
+    except Exception:
+        conn.rollback()
     try:
         seed_rules(conn, utcnow())
     except Exception:

@@ -155,7 +155,11 @@ def run():
         r = ev([at(8)])
         check("one punch = missing punch", "missing_punch" in r["exceptions"], r)
         r = ev([at(8), at(19)])
-        check("2h after the shift = ordinary OT 120", r["ot"] == {"ordinary": 120}, r)
+        check("2h after a 17:00 end = night rate (BR-010: 17:00-07:00)", r["ot"] == {"night": 120}, r)
+        r = ev([at(7), at(19)], s={**sh, "start_time": "07:00", "end_time": "15:00"})
+        check("a stretch over 17:00 is split at 17:00", r["ot"] == {"ordinary": 120, "night": 120}, r)
+        check("the split crosses midnight and 07:00", E.split_ot(at(22), at(9, 0, d + timedelta(days=1)))
+              == {"ordinary": 120, "night": 540})
         r = ev([at(8), at(17, 5)])
         check("badging out 5 min late (inside the grace) is not overtime", r["ot"] == {}, r)
         r = ev([at(8), at(19)], stt={**st0, "time.ot_min_minutes": "150"})
@@ -590,7 +594,7 @@ def run():
         E.build_day(c, day)
         c.commit()
         ot = c.execute("SELECT * FROM hrm_overtime WHERE employee_id=? AND work_date=?", (emp["TT-2"], day.isoformat())).fetchone()
-        check("OT is computed per category from punches", ot is not None and ot["category"] == "ordinary"
+        check("OT is computed per category from punches", ot is not None and ot["category"] == "night"
               and ot["minutes"] == 120 and ot["status"] == "pending", dict(ot) if ot else None)
         c.close()
         check("overtime page shows it", "TT-2" in hr.get(f"/hr/time/overtime?period={E.period_of(day)}").get_data(as_text=True))
@@ -613,10 +617,18 @@ def run():
         check("the HR manager confirms the rates", E.settings(c)["time.settings_status"] == "confirmed")
         c.close()
 
+        c = get_db()          # the day's computed OT is decided: a rebuild under another category adds nothing
+        c.execute("UPDATE hrm_overtime SET category='ordinary' WHERE id=?", (ot["id"],))
+        E.build_day(c, day)
+        check("decided overtime is never doubled by a rebuild", c.execute(
+            "SELECT COUNT(*) AS n FROM hrm_overtime WHERE employee_id=? AND work_date=?",
+            (emp["TT-2"], day.isoformat())).fetchone()["n"] == 1)
+        c.rollback()
+        c.close()
         h = E.ot_headroom(get_db(), emp["TT-2"], day, 30)
         check("OT headroom: used minutes per window, unset caps reported as unset",
               h["windows"]["daily"]["used"] == 120 and h["windows"]["daily"]["status"] == "unset"
-              and h["category"] == "ordinary" and h["scheduled"] == 480, h)
+              and h["category"] == "night" and h["scheduled"] == 480, h)
         rr = hr.get(f"/hr/time/overtime?period={E.period_of(day)}&h_emp={emp['TT-2']}&h_date={day}&h_min=30")
         check("OT headroom shows on the overtime page", rr.status_code == 200 and b"hrm.time.ot.h_daily" in rr.data)
 

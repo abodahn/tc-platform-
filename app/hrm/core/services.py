@@ -80,7 +80,7 @@ def iso(v, required=False):
 
 def dec(v):
     """Decimal from a typed / spreadsheet number ('1,250.50', '1.250,50', '5000 EGP'), or None."""
-    s = "".join(ch for ch in str(v or "") if ch.isdigit() or ch in ".,-")
+    s = "".join(ch for ch in k.western(v) if ch.isdigit() or ch in ".,-")
     if not s.strip("-.,"):
         return None
     if "," in s and "." in s:
