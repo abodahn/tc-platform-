@@ -357,7 +357,7 @@ def main():
         assert good, errs
         h = html(hr, page)
         ok("(d) resubmitted: the old return reason is no longer a banner", 'id="probReturned"' not in h)
-        good, errs = psvc.hr_decide(cid, sa, "reject", reason="zz not confirmed: attendance")
+        good, errs = psvc.hr_decide(cid, hr, "reject", reason="zz not confirmed: attendance")
         assert good, errs
         h = html(hr, page)
         ok("(d) HR's not-confirm reason is shown", 'id="probReturned"' in h
