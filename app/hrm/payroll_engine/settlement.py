@@ -10,9 +10,10 @@ Lines (amounts are Decimal TEXT, 2 dp, half-up; a deduction is negative):
   notice_pay        termination only: days of notice the company owes and did not give x day rate
   overpaid_after_lwd - what locked payroll runs paid for days after the last working day (a run
                       calculated while the exit was still open pays the whole month); 0 = no line
-  other             what Finance typed on the settlement step (hrm_exit_lines), signed, with a reason
-  advances          - outstanding advance / loan balance (hrm_advance_ledger) less the installment the
-                      exit month's payroll run still deducts — a fact, no rule; posted at exit completion
+  other             what Finance typed on the settlement step (hrm_exit_lines), signed, with a reason; also the
+                      payroll items no salary will take any more (penalty_days / in_<input code> / other)
+  advances          - the whole outstanding advance / loan balance (hrm_advance_ledger) — a fact, no rule;
+                      posted at exit completion
   final_salary      the last month's pay runs in the normal payroll: shown, never summed here
 
 Every formula value is an hrm_settings rule with an effective date, under p25_rules_status:
@@ -136,7 +137,50 @@ def payable_leave_days(conn, emp_id, lwd):
         start = hire
     worked = max((d - start).days + 1, 0)
     unearned = acc * Decimal(span - worked) / Decimal(span)
-    return k.days(k.leave_balance(conn, emp_id, "annual", d.isoformat()) - unearned)
+    # a leave that runs past the last day was charged whole: the days after it were never taken
+    back = sum((u["back"].get(("annual", d.year), ZERO) for u in untaken_leave(conn, emp_id, d.isoformat())
+                if u["from_date"] <= d.isoformat()), ZERO)
+    return k.days(k.leave_balance(conn, emp_id, "annual", d.isoformat()) - unearned + back)
+
+
+def untaken_leave(conn, emp_id, lwd):
+    """Approved leave with days after the last working day: [{id, hrm_request_id, from_date, to_date, ref,
+    days: really taken, back: {(balance, year): days charged but not taken}}]. The days that were taken are
+    counted the way the request itself counted them."""
+    from app.hrm.time import requests as TR
+    from app.people.services import leave_days
+    d, out = date.fromisoformat(str(lwd)[:10]), []
+    types = {r["code"]: dict(r) for r in conn.execute("SELECT * FROM hrm_leave_types").fetchall()}
+    for r in conn.execute("SELECT id, leave_type, from_date, to_date, hrm_request_id FROM ppl_leave WHERE employee_id=? "
+                          "AND status='approved' AND to_date>? ORDER BY id", (emp_id, d.isoformat())).fetchall():
+        a, ref = date.fromisoformat(r["from_date"][:10]), f"treq:{r['hrm_request_id']}" if r["hrm_request_id"] else \
+            f"ppl_leave:{r['id']}"
+
+        def took(x, z):
+            if x > z:
+                return ZERO
+            return TR.count_days(conn, types.get(r["leave_type"]), x, z) if r["hrm_request_id"] else Decimal(str(leave_days(x, z)))
+        held = {}
+        for e in conn.execute("SELECT leave_type, year, days FROM hrm_leave_ledger WHERE ref=? OR ref LIKE ?",
+                              (ref, ref + ":%")).fetchall():
+            key = (e["leave_type"], int(e["year"]))
+            held[key] = held.get(key, ZERO) - Decimal(e["days"])
+        back = {(src, y): n - took(max(a, date(y, 1, 1)), min(d, date(y, 12, 31))) for (src, y), n in held.items()}
+        out.append({"id": r["id"], "hrm_request_id": r["hrm_request_id"], "from_date": a.isoformat(), "to_date": r["to_date"][:10],
+                    "ref": ref, "days": took(a, d), "back": {key: n for key, n in back.items() if n > 0}})
+    return out
+
+
+def penalty_day(conn, emp_id, lwd):
+    """What payroll deducts for one penalty day (the rules and the basic in force on the last working
+    day), or None: no salary on file, or a rule nobody confirmed."""
+    from app.hrm.payroll import rules as PR
+    from app.hrm.payroll_engine import params, rates
+    basic, inf = _monthly_base(conn, emp_id, lwd, "basic"), PR.in_force(conn, lwd)
+    if basic is None or any((inf.get(key) or {}).get("status") == "blocked" for key in ("P-DAYS-MONTH", "P-RATE-MIN-BASE")):
+        return None
+    with params.overlay(PR.overlay(inf), reset=True):
+        return rates.daily_rate(basic)
 
 
 def _unpaid_leave_days(conn, emp_id, a, b):
@@ -210,17 +254,15 @@ def overpaid_after_lwd(conn, emp_id, lwd):
 
 
 def advance_recovery(conn, emp_id, lwd):
-    """[(advance_id, amount)] the settlement recovers: each open advance's balance less the
-    installment the exit month's payroll run still deducts (once that run is locked its repayment
-    is in the ledger and nothing is due any more), so a debt is never recovered twice."""
-    from app.hrm.payroll.advances import _closed_period, due_for_period, outstanding
-    month = str(lwd)[:7]                    # a locked month deducts nothing more: all of it is recovered here
-    due = {} if _closed_period(conn, month) else dict(
-        (int(a), Decimal(str(m))) for a, m in due_for_period(conn, month).get(emp_id, {}).get("items", []))
+    """[(advance_id, amount)] the settlement recovers: the whole balance of each open advance. Nothing is
+    left for the exit month's payslip: the loan ceiling (P-LOAN-CAP) or a short month would cut it, and there
+    is no later payslip. Never recovered twice: completion posts it, so that month's run finds nothing due;
+    a run locked before that posts its own repayment, and the settlement is then out of date (services.stale)."""
+    from app.hrm.payroll.advances import outstanding
     out = []
     for r in conn.execute("SELECT id FROM hrm_advances WHERE employee_id=? AND status IN ('approved','disbursed') "
                           "ORDER BY id", (emp_id,)).fetchall():
-        amt = k.money(Decimal(outstanding(conn, r["id"])) - due.get(r["id"], ZERO))
+        amt = outstanding(conn, r["id"])
         if amt > 0:
             out.append((r["id"], amt))
     return out
@@ -280,8 +322,11 @@ def final_settlement(conn, employee_id, last_working_day, kind, notice_short_day
     # the items are what completion posts to the advances, so the books match the approved amount
     lines.append({"code": "advances", "days": None, "amount": str(-adv) if adv else "0.00", "blocked": None,
                   "items": [[i, str(a)] for i, a in rec]})
-    lines += [{"code": "other", "days": None, "label": o["label"], "reason": o["reason"], "blocked": None,
-               "amount": str(k.money(o["amount"]))} for o in other]
+    for o in other:
+        src = o.get("src")
+        lines.append({"code": {"pen": "penalty_days", "inp": f"in_{o['label']}"}.get(src, "other"), "days": o.get("days"),
+                      "label": None if src in ("pen", "inp") else o["label"], "reason": o["reason"], "blocked": None,
+                      "amount": str(k.money(o["amount"])), "dismissed": bool(src) and not k.money(o["amount"])})
     lines.append({"code": "final_salary", "days": None, "amount": None, "blocked": None, "note": "hrm.exit.set.in_payroll"})
     blocked = [l for l in lines if l["blocked"]]
     total = None if blocked else str(k.money(sum((Decimal(l["amount"]) for l in lines if l["amount"] is not None), ZERO)))

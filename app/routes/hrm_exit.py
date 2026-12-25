@@ -79,15 +79,21 @@ def exit_detail(xid):
     if not x:
         abort(404)
     # ---- lane J: asset returns, hand-over, survey, rehire flag, experience certificate ----
-    from app.hrm.exit import extras as XE
+    from app.hrm.exit import extras as XE, pay_items
     conn = get_db()
     try:
         xr = XE._exit(conn, xid)
+        if xr["status"] in XE.OPEN:             # what the file says he holds is on the return list
+            X.sync_custody(conn, xr)
+            conn.commit()
+        money = x["hr_view"] and xr["status"] != "cancelled" and user_has_permission(user, _VIEW + ("hrm_pay_amounts_view",))
         j = dict(XE.lists(conn, xid), can_assets=XE.can_assets(conn, user, xr), can_kt=XE.can_kt(conn, user, xr),
                  survey=XE.survey_for(conn, user, xr), can_rehire=XE.can_rehire_flag(user) and not x["is_self"],
                  rehire=xr, can_cert=xr["status"] == "completed" and user_has_permission(user, _VIEW) and not x["is_self"],
                  can_lines=XE.can_lines(conn, user, xr), pay=XE.pay_choices(conn, user, xr), methods=XE.METHODS,
                  lines=X.other_lines(conn, xid), can_team=XE.can_team(conn, user, xr),
+                 items=pay_items.unanswered(conn, xr) if money else [],
+                 blocked=X.blocked_error(x["settlement"]) if x["settlement"] else None,
                  open=XE.open_matters(conn, user, xr) if x["hr_view"] and xr["status"] in XE.OPEN else None)
     finally:
         conn.close()
@@ -143,6 +149,16 @@ def exit_line(xid, lid=None):
     err = XE.line_del(xid, lid, u) if lid else XE.line_add(xid, u, request.form)
     flash(err or "hrm.msg.saved", "error" if err else "success")
     return redirect(url_for("hrm_exit.exit_detail", xid=xid) + "#settlement")
+
+
+@bp.route("/exits/<int:xid>/items", methods=["POST"])
+@login_required
+def exit_item(xid):
+    """Finance, on the open settlement step: one payroll item is added to the settlement or left out."""
+    from app.hrm.exit import extras as XE
+    err = XE.item_answer(xid, current_user(), request.form)
+    flash(err or "hrm.msg.saved", "error" if err else "success")
+    return redirect(url_for("hrm_exit.exit_detail", xid=xid) + "#items")
 
 
 @bp.route("/exits/<int:xid>/payment", methods=["POST"])

@@ -453,7 +453,8 @@ def s_settlement_exit(E, check):
     check("settlement: 21 days accrued, leaving 15 Feb -> 21 x 46/365 days, not 21",
           ST.payable_leave_days(c, pr, feb.isoformat()) == E.k.days(Decimal(21) * 46 / ydays),
           ST.payable_leave_days(c, pr, feb.isoformat()))
-    # the loan recovered in the settlement is posted at completion, never deducted twice
+    # the whole loan is recovered in the settlement (a payslip could only take P-LOAN-CAP of the basic) and
+    # posted at completion, so the exit month's run finds nothing due: never deducted twice
     c.execute("INSERT INTO hrm_advances (employee_id, kind, principal, status, created_at) VALUES (?, 'loan', '3000.00', "
               "'disbursed', '2026-10-01')", (pr,))
     aid = E.one("SELECT id FROM hrm_advances WHERE employee_id=?", (pr,))["id"]
@@ -462,14 +463,14 @@ def s_settlement_exit(E, check):
     c.execute("INSERT INTO hrm_advance_installments (advance_id, period, amount) VALUES (?, ?, '500.00')", (aid, lwd[:7]))
     c.commit()
     rec = ST.advance_recovery(c, pr, lwd)
-    check("settlement: the exit month's installment is left to the payroll run (2500 here, not 3000)",
-          rec == [(aid, Decimal("2500.00"))], rec)
+    check("settlement: the whole balance is recovered, the exit month's installment included (3000)",
+          rec == [(aid, Decimal("3000.00"))], rec)
     X.complete(c, {"id": 9999, "employee_id": pr, "lwd": lwd, "reference": "EX-TEST", "settlement_json": None},
                E.U("tj.hrm"))
     c.commit()
     from app.hrm.payroll.advances import due_for_period, outstanding
-    check("settlement: completion posts the recovery -> only the run's 500 is still due",
-          outstanding(c, aid) == Decimal("500.00") and due_for_period(c, lwd[:7]).get(pr, {}).get("installment") == Decimal("500.00"),
+    check("settlement: completion posts the recovery -> nothing is left for the run",
+          outstanding(c, aid) == 0 and pr not in due_for_period(c, lwd[:7]),
           (outstanding(c, aid), due_for_period(c, lwd[:7]).get(pr)))
     check("settlement: the module self-check holds", ST.gratuity_months(Decimal("7"), ST.parse_bands("0:0.5;5:1")) == Decimal("4.5"))
 

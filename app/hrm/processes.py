@@ -158,7 +158,9 @@ PROCESSES = {
     # 2.5 End of service — subject = the exit case (context employee_id). v2 (lane A):
     # the deck's "notify departments" is a parallel sign-off, one task per area
     # (app/hrm/exit: each task clears its checklist item, or marks it not applicable).
-    "p25_exit": {"version": 2, "title": "End of service", "start": "confirm_lwd", "steps": [
+    # v3: Payroll can send a total something has moved since back to Finance (exit/schema.py gives it to
+    # the exits already open).
+    "p25_exit": {"version": 3, "title": "End of service", "start": "confirm_lwd", "steps": [
         S("confirm_lwd", HM, "clearance"),
         S("clearance", "role:hr_personnel", "clr_it", sets=["notice_served"]),
         S("clr_it", "role:it_onboarding", "notice_deduction", parallel_group="clearance_depts",
@@ -175,7 +177,7 @@ PROCESSES = {
         S("settlement", "role:finance_payroll", "assets_access"),
         S("assets_access", "role:hr_personnel", "hr_manager"),
         S("hr_manager", "role:hr_manager", "final_payment", "decision", "goto:settlement"),
-        S("final_payment", "role:payroll_maker", "end", end_status="exit_completed"),
+        S("final_payment", "role:payroll_maker", "end", on_reject="goto:settlement", end_status="exit_completed"),
     ]},
 }
 

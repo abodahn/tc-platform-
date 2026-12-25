@@ -68,6 +68,32 @@
 </div></div>
 {% endif %}
 
+{# a payroll item's own name: typed text, or the code of the import / the penalty days #}
+{% macro item_name(src, label, code='') %}{% if src == 'pen' or code == 'penalty_days' %}<b data-i18n="hrm.exit.sl.penalty_days">Penalty days not yet deducted</b>{% elif src == 'inp' %}<b data-i18n="hrm.exit.sl.in_{{ label }}">{{ label|replace('_', ' ')|capitalize }}</b>{% else %}<b>{{ label|ut }}</b>{% endif %}{% endmacro %}
+
+{% if j['items'] %}
+<div class="panel mt-4" id="items"><div class="panel-head"><h3 data-i18n="hrm.exit.it.title">Payroll items after the last month</h3>
+  <span class="badge-count">{{ j['items']|length }}</span></div><div class="panel-pad">
+  {% if x.status == 'completed' %}<p class="hra-blocked" style="margin-top:0" data-i18n="hrm.exit.it.after">These came up after the exit was completed. No salary will take them: Finance settles them with the person directly.</p>
+  {% else %}<p class="hra-blocked" style="margin-top:0" data-i18n="hrm.exit.it.sub">No salary will take these any more. On the settlement step Finance adds each one to the settlement, or leaves it out with a reason. The settlement cannot be approved before that.</p>{% endif %}
+  {% for i in j['items'] %}
+  <div class="hrj-row">
+    <div>{{ item_name(i.src, i.label) }} <span class="muted" dir="ltr">{{ i.period }}</span>{% if i.reason %}<div class="muted" style="font-size:13px" dir="auto">{{ i.reason|ut }}</div>{% endif %}</div>
+    <span>{% if i.days %}<span data-i18n="hrm.exit.it.count">Count</span> <span dir="ltr">{{ i.days }}</span>{% endif %}
+      {% if i.amount is not none %}<b dir="ltr">{{ i.amount if x.show_amounts else '•••' }}</b>{% else %}<span class="tag" data-i18n="hrm.exit.it.no_price">No amount</span>{% endif %}</span>
+    {% if j.can_lines %}
+    <form method="post" action="{{ url_for('hrm_exit.exit_item', xid=x.id) }}" class="hrj-inline">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="src" value="{{ i.src }}"><input type="hidden" name="src_id" value="{{ i.src_id }}">
+      {% if i.amount is none %}<span class="muted" style="font-size:13px" data-i18n="hrm.exit.it.by_hand">It has no amount here: type it as a line in the settlement below, then leave this one out and say so.</span>{% endif %}
+      <input name="reason" maxlength="300" aria-label="Reason" data-i18n-ph="hrm.exit.it.reason_ph" placeholder="Reason (required to leave it out)">
+      {% if i.amount is not none %}<button class="btn btn-primary btn-sm" name="do" value="add" data-i18n="hrm.exit.it.add">Add to the settlement</button>{% endif %}
+      <button class="btn btn-ghost btn-sm" name="do" value="dismiss" data-i18n="hrm.exit.it.dismiss">Leave it out</button></form>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div></div>
+{% endif %}
+
 {% if x.settlement %}
 {% set s = x.settlement %}
 <div class="panel mt-4" id="settlement"><div class="panel-head"><h3 data-i18n="hrm.exit.settlement">Final settlement</h3>
@@ -78,9 +104,9 @@
     <thead><tr><th data-i18n="hrm.exit.line">Line</th><th data-i18n="hrm.exit.days">Days</th><th data-i18n="hrm.core.sal.amount">Amount (EGP)</th></tr></thead>
     <tbody>
     {% for l in s.lines %}
-      <tr><td>{% if l.label %}<b>{{ l.label|ut }}</b><div class="muted" style="font-size:13px">{{ l.reason|ut }}</div>{% else %}<b data-i18n="hrm.exit.sl.{{ l.code }}">{{ l.code|replace('_', ' ')|capitalize }}</b>{% endif %}</td><td dir="ltr">{{ l.days if l.days is not none else '—' }}</td>
+      <tr><td>{% if l.label %}<b>{{ l.label|ut }}</b>{% else %}<b data-i18n="hrm.exit.sl.{{ l.code }}">{{ l.code|replace('_', ' ')|capitalize }}</b>{% endif %}{% if l.dismissed %} <span class="tag" data-i18n="hrm.exit.it.left_out">Left out</span>{% endif %}{% if l.reason %}<div class="muted" style="font-size:13px" dir="auto">{{ l.reason|ut }}</div>{% endif %}</td><td dir="ltr">{{ l.days if l.days is not none else '—' }}</td>
         <td dir="ltr">{% if l.amount is not none %}{{ l.amount if x.show_amounts else '•••' }}{% elif l.note %}<span class="muted" data-i18n="{{ l.note }}">In the normal payroll</span>{% elif l.blocked and l.blocked.startswith('hrm.') %}<span class="tag" data-i18n="{{ l.blocked }}">Needs confirmation</span>{% else %}<span class="muted" data-i18n="hrm.exit.not_calc">Not calculated</span>{% endif %}
-          {% if l.years and x.show_amounts %}<div class="muted" style="font-size:13px"><span dir="ltr">{{ l.years }}</span> <span data-i18n="hrm.exit.set.years">years</span>{% if l.months %} · <span dir="ltr">{{ l.months }}</span> <span data-i18n="hrm.exit.set.months">months of pay</span>{% endif %}</div>{% endif %}</td></tr>
+          {% if l.years and x.show_amounts %}<div class="muted" style="font-size:13px" dir="auto"><span dir="ltr">{{ l.years }}</span> <span data-i18n="hrm.exit.set.years">years</span>{% if l.months %} · <span dir="ltr">{{ l.months }}</span> <span data-i18n="hrm.exit.set.months">months of pay</span>{% endif %}</div>{% endif %}</td></tr>
     {% endfor %}
     {% if s.source == 'engine' %}
       <tr><td><b data-i18n="hrm.exit.set.total">Total</b></td><td></td>
@@ -88,14 +114,14 @@
     {% endif %}
     </tbody>
   </table>
-  {% if s.source == 'engine' and not s.complete %}<p class="hra-blocked mt-4" data-i18n="hrm.exit.set.blocked_note">BLOCKED: a formula this settlement needs is not confirmed (Lifecycle rules). The HR Manager cannot approve and Payroll cannot pay it until Legal / Finance confirm it and Finance recalculates.</p>{% endif %}
+  {% if s.source == 'engine' and not s.complete %}{% if j.blocked == 'hrm.exit.err.no_salary' %}<p class="hra-blocked mt-4" data-i18n="hrm.exit.err.no_salary">There is no salary on file on the last working day. HR enters it on the employee file, then Finance recalculates the settlement.</p>{% else %}<p class="hra-blocked mt-4" data-i18n="hrm.exit.set.blocked_note">BLOCKED: a formula this settlement needs is not confirmed (Lifecycle rules). The HR Manager cannot approve and Payroll cannot pay it until Legal / Finance confirm it and Finance recalculates.</p>{% endif %}{% endif %}
   {% if j.can_lines %}
   <h4 class="mt-4" data-i18n="hrm.exit.ln.title">Other additions and deductions</h4>
   <p class="muted" style="font-size:14px" data-i18n="hrm.exit.ln.sub">A lost asset, an unpaid claim, a correction. Each line needs a reason; the HR Manager approves them with the settlement.</p>
   {% for l in j.lines %}
   <form method="post" action="{{ url_for('hrm_exit.exit_line', xid=x.id, lid=l.id) }}" class="hrj-row">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <span><b>{{ l.label|ut }}</b> <span dir="ltr">{{ l.amount if x.show_amounts else '•••' }}</span> <span class="muted">{{ l.reason|ut }}</span></span>
+    <span>{{ item_name(l.src, l.label) }}{% if l.src and l.amount == '0.00' %} <span class="tag" data-i18n="hrm.exit.it.left_out">Left out</span>{% endif %} <span dir="ltr">{{ l.amount if x.show_amounts else '•••' }}</span> <span class="muted">{{ l.reason|ut }}</span></span>
     <button class="btn btn-ghost btn-sm" data-i18n="hrm.exit.ln.remove">Remove</button></form>
   {% endfor %}
   <form method="post" action="{{ url_for('hrm_exit.exit_line', xid=x.id) }}" class="hrj-add mt-4">

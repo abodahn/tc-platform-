@@ -7,7 +7,7 @@ Workflow p25_exit (v2), subject 'exit', context employee_id:
   notice_deduction (Finance, only when notice was not served) -> settlement (Finance) ->
   assets_access (Personnel: SI cancelled, fingerprint/card revoked) ->
   hr_manager (decision; reject -> settlement) -> final_payment (Payroll, with the payment on
-  record) -> Exit Completed (employment ended, leave balance paid out in the ledger, whatever was
+  record; reject -> settlement) -> Exit Completed (employment ended, leave balance paid out in the ledger, whatever was
   still open for the leaver closed).
 
 The platform account closes at assets_access, or by the daily access_sweep the day after the last
@@ -27,6 +27,7 @@ from app.db import get_db, utcnow
 from app.hrm import contracts as k
 from app.hrm import workflow as wf
 from app.hrm.core import services as S
+from app.hrm.exit import pay_items
 from app.security import user_has_permission
 
 KINDS = ("resignation", "termination", "end_of_contract", "retirement", "death")
@@ -84,6 +85,8 @@ def create(user, form, self_service=False):
             notice = lwd
         if lwd < notice:
             return None, "hrm.exit.err.lwd_before_notice"
+        if _before_hire(conn, emp_id, lwd):
+            return None, "hrm.exit.err.lwd_before_hire"
         now = utcnow()
         xid = conn.execute(
             "INSERT INTO hrm_exits (employee_id, kind, reason, notice_date, lwd, status, requested_by, requested_by_id, "
@@ -94,6 +97,7 @@ def create(user, form, self_service=False):
         for area, order, _ in AREAS:
             conn.execute("INSERT INTO hrm_clearance_items (exit_id, area, ord, status) VALUES (?,?,?,'pending')",
                          (xid, area, order))
+        sync_custody(conn, {"id": xid, "employee_id": emp_id})
         S.audit(conn, user, "hrm_exit_open", f"{emp['employee_code']}: {kind}, lwd {lwd}")
         conn.commit()
     except Exception:
@@ -122,6 +126,24 @@ def create(user, form, self_service=False):
             conn.close()
         raise
     return xid, None
+
+
+def _before_hire(conn, emp_id, lwd):
+    r = conn.execute("SELECT hire_date, joining_date FROM prob_employees WHERE id=?", (emp_id,)).fetchone()
+    return lwd < ((r["hire_date"] or r["joining_date"] or "")[:10])
+
+
+def sync_custody(conn, x):
+    """The return list follows the custody on the employee file: what he still holds is added as pending, what
+    the file already got back is returned here too. Safe to repeat; the caller commits."""
+    now = utcnow()
+    conn.execute("INSERT OR IGNORE INTO hrm_exit_assets (exit_id, item, tag, qty, status, note, custody_id, created_by, created_at) "
+                 "SELECT ?, c.item, c.tag, c.qty, 'pending', c.note, c.id, 'system', ? FROM hrm_custody c WHERE c.employee_id=? "
+                 "AND c.returned_on IS NULL AND NOT EXISTS (SELECT 1 FROM hrm_exit_assets a WHERE a.exit_id=? AND a.custody_id=c.id)",
+                 (x["id"], now, x["employee_id"], x["id"]))
+    conn.execute("UPDATE hrm_exit_assets SET status='returned', done_by=(SELECT c.returned_by FROM hrm_custody c WHERE "
+                 "c.id=hrm_exit_assets.custody_id), done_at=? WHERE exit_id=? AND status='pending' AND custody_id IN "
+                 "(SELECT id FROM hrm_custody WHERE employee_id=? AND returned_on IS NOT NULL)", (now, x["id"], x["employee_id"]))
 
 
 def notice_rule():
@@ -200,6 +222,41 @@ def settlement(conn, x):
             "notice": ni, "currency": "EGP"}
 
 
+def blocked_error(ws):
+    """None, or why this worksheet has no total: only the salary is missing (HR enters it), or a rule is."""
+    from app.hrm.payroll_engine.settlement import B_SALARY
+    if ws and ws.get("complete"):
+        return None
+    why = {ln["blocked"] for ln in (ws or {}).get("lines", ()) if ln.get("blocked")}
+    return "hrm.exit.err.no_salary" if why == {B_SALARY} else "hrm.exit.err.rules_blocked"
+
+
+def approval_error(conn, x, paying=False):
+    """Why the stored settlement cannot be approved, or paid (`paying`), now. A figure something has moved since
+    (a loan repaid, a claim netted, a payroll item changed) goes back to Finance."""
+    if paying:
+        if open_reports(conn, x["employee_id"]):
+            return "hrm.exit.err.team_open"           # nobody is left reporting to someone who is gone
+        if _assets_pending(conn, x):
+            return "hrm.exit.err.assets_pending"
+    ws = json.loads(x["settlement_json"]) if x.get("settlement_json") else None
+    err = blocked_error(ws) or pay_items.error(conn, x)      # never finalise on a BLOCKED formula
+    if err:
+        return err
+    fresh = settlement(conn, x)
+    if fresh["source"] != "engine":
+        return "hrm.exit.err.settle_failed"
+
+    def key(s):
+        return s.get("total"), s.get("leave_days"), [ln.get("items") for ln in s["lines"] if ln["code"] == "advances"]
+    return "hrm.exit.err.stale" if key(fresh) != key(ws) else None
+
+
+def _assets_pending(conn, x):
+    sync_custody(conn, x)
+    return bool(conn.execute("SELECT 1 FROM hrm_exit_assets WHERE exit_id=? AND status='pending'", (x["id"],)).fetchone())
+
+
 def _exit_row(conn, inst):
     if inst["subject_type"] != "exit":
         return None
@@ -208,8 +265,8 @@ def _exit_row(conn, inst):
 
 
 def _close_access(conn, emp_id, by, reason, xid=None):
-    """Disable the leaver's account, end its sessions and hand their open approvals over. Safe to
-    repeat. True when this call is the one that closed it."""
+    """Disable the leaver's account, end its sessions and hand over every open step that waits for them,
+    about themselves or about anybody else. Safe to repeat. True when this call is the one that closed it."""
     r = conn.execute("SELECT user_id FROM prob_employees WHERE id=?", (emp_id,)).fetchone()
     uid = r and r["user_id"]
     if not uid:
@@ -220,7 +277,7 @@ def _close_access(conn, emp_id, by, reason, xid=None):
         conn.execute("UPDATE hrm_exits SET access_closed_at=? WHERE id=?", (utcnow(), xid))
     move = getattr(wf, "reassign_tasks", None)          # the leaver's manager when there is one, else HR
     if move:
-        move(conn, uid, reason, by, to_user_id=wf._manager_of(conn, emp_id), employee_id=emp_id)
+        move(conn, uid, reason, by, to_user_id=wf._manager_of(conn, emp_id))
     return bool(n)
 
 
@@ -268,6 +325,7 @@ def complete(conn, x, user):
                  (lwd, emp["id"], lwd))                     # payroll stops after the last day
     conn.execute("UPDATE hrm_contracts SET status='ended', updated_at=? WHERE employee_id=? AND status='active'",
                  (utcnow(), emp["id"]))
+    _end_leave(conn, emp["id"], lwd, user)
     # pay the days on the worksheet the HR Manager approved, not a fresh balance
     ws = json.loads(x["settlement_json"]) if x.get("settlement_json") else {}
     approved = ws.get("leave_days")
@@ -285,6 +343,7 @@ def complete(conn, x, user):
         if ADV.outstanding(conn, adv_id) <= 0:
             conn.execute("UPDATE hrm_advances SET status='settled', closed_at=? WHERE id=?", (utcnow(), adv_id))
     # ---- end lane J ----
+    pay_items.close(conn, x, user)
     k.add_event(conn, emp["id"], "exited", lwd, ref=f"exit:{x['id']}", by=by)
     # nothing that was still open for the leaver goes on without them: an unpaid advance, a job change
     # (in review, or approved for a later date), a time request, a benefit
@@ -307,6 +366,28 @@ def complete(conn, x, user):
     S.audit(conn, user, "hrm_exit_completed", f"{emp['employee_code']}: lwd {lwd}")
     from app.hrm.exit.people_close import close_people_records      # reviews, training, raises, policy lists
     close_people_records(conn, emp["id"], lwd, user)
+
+
+def _end_leave(conn, emp_id, lwd, user):
+    """Approved leave stops on the last working day: the days after it go back to the balance (the settlement
+    already counted them), a leave that had not started is cancelled."""
+    from app.hrm.payroll_engine.settlement import untaken_leave
+    from app.hrm.time import ledger as L
+    by, now = (user or {}).get("username"), utcnow()
+    for u in untaken_leave(conn, emp_id, lwd):
+        for (src, y), n in u["back"].items():
+            L.entry(conn, emp_id, src, "adjust", n, max(u["from_date"], f"{y}-01-01"), f"{u['ref']}:exit{L.REVERSE}", by)
+        cut = u["from_date"] <= lwd
+        if cut:
+            conn.execute("UPDATE ppl_leave SET to_date=?, days=? WHERE id=?", (lwd, float(u["days"]), u["id"]))
+            conn.execute("UPDATE hrm_time_requests SET to_date=?, days=?, updated_at=? WHERE id=? AND status='approved'",
+                         (lwd, str(u["days"]), now, u["hrm_request_id"]))
+        else:
+            conn.execute("UPDATE ppl_leave SET status='cancelled', decided_at=?, balance_applied=0 WHERE id=?", (now, u["id"]))
+            conn.execute("UPDATE hrm_time_requests SET status='cancelled', updated_at=? WHERE id=? AND status='approved'",
+                         (now, u["hrm_request_id"]))
+        S.audit(conn, user, "hrm_exit_close", f"employee {emp_id}: leave {u['id']}: "
+                + (f"last day {u['to_date']} -> {lwd}" if cut else "approved -> cancelled"))
 
 
 def _cancel_instance(conn, inst_id, by, reason):
@@ -340,24 +421,19 @@ def p25_hook(conn, inst, ctx, step, decision, user, data):
                 S.audit(conn, user, "hrm_exit_notice_waived", f"{x['reference']}: {waived} days: {why[:200]}")
             conn.execute("UPDATE hrm_exits SET notice_served=?, notice_waive_reason=?, updated_at=? WHERE id=?",
                          (served, why, now, x["id"]))
-        if step in ("clr_hr", "final_payment") and open_reports(conn, x["employee_id"]):
+        if step == "clr_hr" and open_reports(conn, x["employee_id"]):
             return "hrm.exit.err.team_open"           # nobody is left reporting to someone who is gone
         # ---- HR lane J: item-by-item returns and the hand-over list gate their department's sign-off ----
         # 'not applicable' never waives a listed item: each one is returned / lost / waived first
-        if step == "clr_assets" and conn.execute(
-                "SELECT 1 FROM hrm_exit_assets WHERE exit_id=? AND status='pending'", (x["id"],)).fetchone():
+        if step in ("clr_assets", "assets_access") and _assets_pending(conn, x):
             return "hrm.exit.err.assets_pending"
         if step == "clr_production" and conn.execute(
                 "SELECT 1 FROM hrm_exit_kt WHERE exit_id=? AND status='pending'", (x["id"],)).fetchone():
             return "hrm.exit.err.kt_pending"
         if step in ("hr_manager", "final_payment"):
-            ws = json.loads(x["settlement_json"]) if x.get("settlement_json") else None
-            if not ws or not ws.get("complete"):
-                return "hrm.exit.err.rules_blocked"      # never finalise on a BLOCKED formula
-        if step == "hr_manager":       # approve what is due now, not a figure something has moved since
-            fresh = settlement(conn, x)
-            if (fresh.get("total"), fresh["leave_days"]) != (ws.get("total"), ws.get("leave_days")):
-                return "hrm.exit.err.stale"
+            err = approval_error(conn, x, paying=step == "final_payment")
+            if err:
+                return err
         # ---- end lane J ----
         if step in STEP_AREA:
             na = bool((data or {}).get("not_applicable"))
@@ -370,6 +446,9 @@ def p25_hook(conn, inst, ctx, step, decision, user, data):
                 "SELECT 1 FROM hrm_time_requests WHERE employee_id=? AND kind='leave' AND status='pending' AND from_date<=?",
                 (x["employee_id"], x["lwd"])).fetchone():
             return "hrm.exit.err.leave_pending"       # it holds days: paid out or taken, but decided first
+        err = pay_items.error(conn, x) if step == "settlement" else None
+        if err:
+            return err
         if step in ("notice_deduction", "settlement"):
             ws = settlement(conn, dict(x, notice_served=1 if ctx.get("notice_served") else 0))
             if ws["source"] != "engine":
@@ -398,15 +477,21 @@ def p25_hook(conn, inst, ctx, step, decision, user, data):
         if step == "final_payment":
             if x["lwd"] > today:
                 return "hrm.exit.err.lwd_future"
-            if Decimal(ws["total"]) != 0 and x.get("pay_amount") != ws["total"]:
+            due = json.loads(x["settlement_json"])["total"]
+            if Decimal(due) != 0 and x.get("pay_amount") != due:
                 return "hrm.exit.err.pay_missing"     # paid / collected / waived / claimed: on record first
             complete(conn, x, user)
             rq = conn.execute("SELECT username FROM users WHERE id=?", (inst["requester_user_id"],)).fetchone()
             if rq:
                 S.bell(conn, "Exit completed", f"{x['reference']} — exit completed", f"/hr/exits/{x['id']}",
                        f"hrm:exit:{x['id']}:done:{rq['username']}", rq["username"])
-    elif step == "hr_manager":
-        conn.execute("UPDATE hrm_exits SET status='in_progress', updated_at=? WHERE id=?", (now, x["id"]))
+    elif step in ("hr_manager", "final_payment"):    # back to Finance: what was recorded against the old total is void
+        if x.get("pay_outcome"):
+            S.audit(conn, user, "hrm_exit_payment", f"{x['reference']}: {x['pay_outcome']} {x.get('pay_method') or ''} "
+                    f"{x.get('pay_date') or ''} {x.get('pay_ref') or ''} -> - (sent back to the settlement)")
+        conn.execute("UPDATE hrm_exits SET status='in_progress', pay_outcome=NULL, pay_amount=NULL, pay_method=NULL, "
+                     "pay_date=NULL, pay_ref=NULL, pay_note=NULL, payee=NULL, paid_by=NULL, paid_at=NULL, updated_at=? "
+                     "WHERE id=?", (now, x["id"]))
     return None
 
 
@@ -481,6 +566,8 @@ def set_lwd(user, xid, lwd):
             return "hrm.exit.err.death_future"
         if lwd < x["notice_date"] and not death:
             return "hrm.exit.err.lwd_before_notice"
+        if _before_hire(conn, x["employee_id"], lwd):
+            return "hrm.exit.err.lwd_before_hire"
         conn.execute("UPDATE hrm_exits SET lwd=?, notice_date=?, updated_at=? WHERE id=?",
                      (lwd, lwd if death else x["notice_date"], utcnow(), xid))
         S.audit(conn, user, "hrm_exit_lwd", f"{x['reference']}: {x['lwd']} -> {lwd}")
