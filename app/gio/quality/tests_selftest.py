@@ -206,6 +206,7 @@ def main():
         # ---- the tally
         ok, r = piece()
         check("pass piece saved", ok and r["counters"]["checked"] == 1 and r["counters"]["rft"] == 100.0, r)
+        check("a piece sent without a result is refused, never a pass", piece(result=None) == (False, "gio.err.bad_value"))
         ok, r = piece(result="defect", defects=[{"code": "ST03", "zone": "side_seam_l"}])
         check("defect piece saved, DHU 50", ok and r["counters"]["dhu"] == 50.0 and r["counters"]["rft"] == 50.0, r)
         pid = r["piece_id"]

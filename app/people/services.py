@@ -566,6 +566,8 @@ def decide_leave(leave_id, action, user):
     and rejecting/cancelling an approved one restores the balance exactly once."""
     conn = get_db()
     try:
+        # lock before reading: two presses must not both take the days
+        conn.execute("UPDATE ppl_leave SET status=status WHERE id=?", (_i(leave_id),))
         lv = conn.execute("SELECT * FROM ppl_leave WHERE id=?", (_i(leave_id),)).fetchone()
         if not lv:
             return False, "not_found"

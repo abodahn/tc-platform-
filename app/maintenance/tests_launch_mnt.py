@@ -149,6 +149,11 @@ with app.app_context():
     first, second = svc.close_ticket(T7, MGR), svc.close_ticket(T7, MGR)
     ck("the machine is charged once", first == (True, "") and second == (False, "must_be_resolved")
        and meter() == (1, 50), (first, second, meter()))
+    T7n = ticket(machine("LM-7N"), "testing")
+    for bad in (None, "", "unknown"):
+        got = svc.record_test(T7n, {"test_result": bad, "safety_check": "OK"}, MGR)
+        ck("test result %r is refused, the ticket stays in testing" % (bad,), got == (False, "bad_test_result")
+           and one("SELECT status FROM mnt_tickets WHERE id=?", (T7n,))["status"] == "testing", got)
     got = svc.record_test(T7, {"test_result": "Pass"}, MGR)
     ck("a late pass on a closed ticket is refused", got == (False, "wrong_status") and status(T7) == "closed",
        (got, status(T7)))

@@ -184,6 +184,31 @@ def run():
     assert sorted(res, key=str) == [(False, "nothing_issued"), (True, "reopened")], res
     assert shelf("RACE-A") == 100, shelf("RACE-A")
 
+    # one request issues A then B while another puts B and A back: both finish
+    pr_id, (l1, l2) = on_shelf_rung(2)
+    pr2, (m1,) = on_shelf_rung()
+    for code in ("RACE-B", "RACE-A"):
+        assert svc.issue_from_stock(pr2, {m1: {"code": code, "qty": 2}}, boss) == (True, "partly_issued")
+    from app.maintenance import services as msvc
+    gate, real_move, mine = threading.Barrier(2), msvc._move_stock, threading.local()
+
+    def move(*a, **k):            # each holds its first item before asking for the second
+        res = real_move(*a, **k)
+        if not getattr(mine, "met", False):
+            mine.met = True
+            meet(gate)
+        return res
+    msvc._move_stock = move
+    try:
+        res = together(lambda: svc.issue_from_stock(pr_id, {l1: {"code": "RACE-A", "qty": 1},
+                                                            l2: {"code": "RACE-B", "qty": 1}}, boss),
+                       lambda: svc.reverse_stock_issue(pr2, m1, boss))
+    finally:
+        msvc._move_stock = real_move
+    assert res == [(True, "partly_issued"), (True, "reversed")], res
+    assert (shelf("RACE-A"), shelf("RACE-B")) == (99, 99), (shelf("RACE-A"), shelf("RACE-B"))
+    assert svc.reverse_stock_issue(pr_id, l1, boss)[0]
+
     # a refusal on the second line leaves the first one's stock where it was, even when
     # the rest of the same web request commits on the shared connection
     pr_id, (l1, l2) = on_shelf_rung(2)
@@ -192,6 +217,29 @@ def run():
                                             l2: {"code": "NO-SUCH", "qty": 5}}, boss) == (False, "not_a_spare")
         get_db().commit()
     assert shelf("RACE-A") == 100, shelf("RACE-A")
+
+    # ---- two presses of Approve on one leave: the days are taken once ------
+    from datetime import date
+    from app.people import services as psvc
+    from app.hrm.time import ledger
+    emp, day = psvc.employees()[0]["id"], "%d-06-01" % (date.today().year + 3)
+    conn = get_db()
+    ledger.entry(conn, emp, "annual", "accrual", "21", day[:4] + "-01-01", "race:accrual", "test")
+    leave = conn.execute("INSERT INTO ppl_leave (employee_id, leave_type, from_date, to_date, days, status, "
+                         "created_at) VALUES (?,'annual',?,?,2,'pending','2026-01-01')", (emp, day, day)).lastrowid
+    conn.commit(); conn.close()
+    gate, real_guard = threading.Barrier(2), psvc._lane_b_leave_guard
+
+    def guard(*a):
+        meet(gate)
+        return real_guard(*a)
+    psvc._lane_b_leave_guard = guard
+    try:
+        res = together(*[lambda: psvc.decide_leave(leave, "approve", boss)] * 2)
+    finally:
+        psvc._lane_b_leave_guard = real_guard
+    assert sorted(res, key=str) == [(False, "already_approved"), (True, "approved")], res
+    assert len(q("SELECT id FROM hrm_leave_ledger WHERE ref=?", "ppl_leave:%d" % leave)) == 1
 
     print("PASS: a double press issues one PO, books one receipt and moves the shelf once")
     return True

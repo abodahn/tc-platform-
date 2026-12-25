@@ -138,7 +138,7 @@ def leave_request():
 @login_required
 @permission_required("ppl_approve")
 def leave_decide(leave_id):
-    action = request.form.get("action") or "approve"
+    action = request.form.get("action")
     ok, msg = svc.decide_leave(leave_id, action, _u())
     flash(f"Leave {msg}." if ok else _MSG.get(msg, msg), "success" if ok else "error")
     # never bounce back to the Referer header — it is attacker-controlled, which
