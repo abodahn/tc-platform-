@@ -79,10 +79,10 @@
       <thead><tr><th data-i18n="hrm.time.col.employee">Employee</th><th data-i18n="hrm.time.per.worked">Worked days</th>
         <th data-i18n="hrm.time.per.absent">Absent days</th><th data-i18n="hrm.time.per.unpaid">Unpaid leave days</th>
         <th data-i18n="hrm.time.col.late">Late (min)</th><th data-i18n="hrm.time.col.early">Early (min)</th>
-        {% for c in cats %}<th><span data-i18n="hrm.time.ot.{{ c }}">{{ c }}</span> OT</th>{% endfor %}</tr></thead>
+        {% for c in cats %}<th style="white-space:normal"><span data-i18n="hrm.time.ot.list">Overtime</span> · <span data-i18n="hrm.time.ot.{{ c }}">{{ c }}</span></th>{% endfor %}</tr></thead>
       <tbody>
       {% for r in rows %}
-      <tr><td data-lv-primary>{{ r.e.employee_code }} · {{ r.e.employee_name }}</td>
+      <tr><td data-lv-primary style="min-width:140px">{{ r.e.employee_code }} · {{ r.e.employee_name }}</td>
         <td>{{ r.worked_days|string|replace('.000', '') }}</td><td>{{ r.absent_days|string|replace('.000', '') }}</td>
         <td>{{ r.unpaid_leave_days|string|replace('.000', '') }}</td><td>{{ r.late_minutes }}</td><td>{{ r.early_minutes or 0 }}</td>
         {% for c in cats %}<td>{{ r.ot_minutes.get(c, 0) }}</td>{% endfor %}</tr>

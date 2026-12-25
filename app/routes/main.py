@@ -235,12 +235,15 @@ def inject_globals():
     chat_on = bool(user) and _chat_ok(user)
     from app.navigation import HR_SIDEBAR
     from app.hrm.desks import desk_context, DESK_OF
+    from app.hrm.home import translator
     return {
         "cu": user,
         "cu_role_label": role_label(user["role"]) if user else "",
         "nav": visible_nav,
         # HR desks: the sidebar shows only HR_SIDEBAR; `active` is a render kwarg, so these are callables
         "nav_keep": HR_SIDEBAR,
+        # the menu's names in the reader's language: app.js would show the raw keys until its file has loaded
+        "nav_t": translator((user or {}).get("lang_pref") or "en"),
         "hr_desk": lambda active: desk_context(active, visible_nav),
         "hr_desk_key": lambda active: DESK_OF.get(active, (None,))[0] if isinstance(active, str) else None,
         "notifications": notifs,

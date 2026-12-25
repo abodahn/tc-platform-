@@ -176,7 +176,7 @@
       {% if shifts %}
       <table class="tbl" data-lv-key="hrt-shifts">
         <thead><tr><th data-i18n="hrm.time.col.code">Code</th><th data-i18n="hrm.time.col.hours">Hours</th>
-          <th data-i18n="hrm.time.ros.break">Break (min)</th><th data-i18n="hrm.time.ros.grace">Grace late / early</th><th data-lv-label="Action"></th></tr></thead>
+          <th data-i18n="hrm.time.ros.break">Break (min)</th><th data-i18n="hrm.time.ros.grace">Grace late / early</th><th data-i18n="hrm.pay.c.action">Action</th></tr></thead>
         <tbody>
         {% for s in shifts %}
         <tr><td data-lv-primary><b>{{ s.code }}</b> · <span data-loc-en="{{ s.name_en }}" data-loc-ar="{{ s.name_ar or s.name_en }}" data-loc-tr="{{ s.name_tr or s.name_en }}">{{ s.name_en }}</span>

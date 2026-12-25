@@ -206,6 +206,66 @@ def run():
               == {emp["BN-1"]: [("MED", Decimal("150.00"))], emp["BN-3"]: [(code2, Decimal("80.00"))]}, share("2026-12"))
         check("payroll: an ended enrolment is taken to its last month, not after",
               emp["BN-3"] in share("2027-06") and set(share("2027-07")) == {emp["BN-1"]})
+        # ---- a whole department at once, and the list for the insurer --------------------------
+        c.execute("INSERT INTO hrm_departments (code, name_en) VALUES ('BND','Demo benefits department')")
+        dep = c.execute("SELECT id FROM hrm_departments WHERE code='BND'").fetchone()["id"]
+        c.execute("UPDATE prob_employees SET dept_id=? WHERE id IN (?,?,?,?,?)",
+                  (dep, emp["BN-0"], emp["BN-1"], emp["BN-2"], emp["BN-4"], emp["BN-5"]))
+        c.commit()
+        many = {"plan_id": pid, "dept_id": str(dep), "start_date": "2027-02-01"}
+
+        def n_enr():
+            return c.execute("SELECT COUNT(*) AS n FROM hrm_ben_enrolments").fetchone()["n"]
+        n0 = n_enr()
+        res, err = B.enrol_many(U("bn.hr"), many)
+        c.execute("UPDATE prob_employees SET contract_type='permanent' WHERE id=?", (emp["BN-2"],))
+        c.commit()
+        why = {k2: v for k2, v in (res or {}).get("refused", {}).items()}
+        check("many: the check enrols nobody and says who is refused and why", err is None and n_enr() == n0
+              and why.get("hrm.ben.err.duplicate_enrol") == ["BN-1"] and why.get("hrm.ben.err.self") == ["BN-5"]
+              and "BN-4" not in str(why), (res, err))
+        check("many: needs hrm_ben_manage, a department and a date",
+              B.enrol_many(U("bn.aud"), many, True)[1] == "hrm.ben.err.forbidden"
+              and B.enrol_many(U("bn.hr"), dict(many, dept_id=""), True)[1] == "hrm.ben.err.dept"
+              and B.enrol_many(U("bn.hr"), dict(many, start_date=""), True)[1] == "hrm.ben.err.date")
+        r = cl["bn.hr"].get(f"/hr/benefits-admin?tab=enrolments&many=1&plan_id={pid}&dept_id={dep}&start_date=2027-02-01")
+        check("many: the page shows the count and the refusals", r.status_code == 200 and b"BN-1" in r.data
+              and b'data-i18n="hrm.ben.err.duplicate_enrol"' in r.data)
+        check("many: a plain user is refused, no CSRF token is refused",
+              cl["bn.plain"].post("/hr/benefits-admin/enrol-many", data=dict(many, _csrf="tok")).status_code == 403
+              and cl["bn.hr"].post("/hr/benefits-admin/enrol-many", data=many).status_code in (400, 403) and n_enr() == n0)
+        before = B.enrol_many(U("bn.hr"), many)[0]["ok"]
+        cl["bn.hr"].post("/hr/benefits-admin/enrol-many", data=dict(many, _csrf="tok"))
+        new = [dict(x) for x in c.execute("SELECT * FROM hrm_ben_enrolments ORDER BY id").fetchall()][n0:]
+        check("many: exactly the people of the check are enrolled, at the plan's contributions", before >= 1
+              and len(new) == before and {x["employee_id"] for x in new} <= {emp["BN-0"], emp["BN-2"]}
+              and {(x["status"], x["employee_contribution"], x["created_by"]) for x in new}
+              == {("enrolled", "150.00", "bn.hr")}, (before, new))
+        check("many: each one with an account gets the bell once", all(c.execute(
+            "SELECT COUNT(*) AS n FROM notifications WHERE ext_key LIKE ?", (f"hrm:ben:enrolled:{x['id']}:%",)).fetchone()["n"]
+            == 1 for x in new))
+        check("many: one audit line with the counts", c.execute(
+            "SELECT COUNT(*) AS n FROM audit_logs WHERE action='hrm_ben_enrol_many'").fetchone()["n"] == 1)
+        check("many: a second press enrols nobody", B.enrol_many(U("bn.hr"), many, True)[1] == "hrm.ben.err.nobody"
+              and n_enr() == n0 + before)
+        c.execute("UPDATE users SET scope_department='Somewhere else' WHERE username='bn.hr'")
+        c.commit()
+        check("many: an officer scoped to another department reaches nobody",
+              B.enrol_many(U("bn.hr"), dict(many, dept_id="all"), True)[1] == "hrm.ben.err.nobody")
+        c.execute("UPDATE users SET scope_department=NULL WHERE username='bn.hr'")
+        c.commit()
+        r = cl["bn.hrm"].get(f"/hr/benefits-admin/enrolments.csv?plan_id={pid}&status=enrolled")
+        lines = r.get_data(as_text=True).strip().splitlines()
+        check("csv: the filtered enrolments, audited", r.status_code == 200 and len(lines) == 1 + c.execute(
+            "SELECT COUNT(*) AS n FROM hrm_ben_enrolments WHERE plan_id=? AND status='enrolled'", (pid,)).fetchone()["n"]
+              and c.execute("SELECT COUNT(*) AS n FROM audit_logs WHERE action='hrm_data_export' AND detail LIKE "
+                            "'benefit enrolments:%'").fetchone()["n"] == 1, lines)
+        check("csv: refused without hrm_data_export", not user_has_permission(U("bn.hr"), "hrm_data_export")
+              and cl["bn.hr"].get("/hr/benefits-admin/enrolments.csv").status_code == 403)
+        check("csv: no contributions without the pay-amounts grant",
+              "employee_contribution" not in B.export_rows(U("bn.hr"), {})[0])
+        c.execute("DELETE FROM hrm_ben_enrolments WHERE plan_id=? AND start_date='2027-02-01'", (pid,))
+        c.commit()
         s = B.summary(U("bn.hr"))
         check("summary: counts by status", s["by_status"]["enrolled"] == 1 and s["by_status"]["waived"] == 1
               and s["by_status"]["terminated"] == 1, s)

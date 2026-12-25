@@ -110,7 +110,7 @@
     </div></div>
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.rec.f.events">Events</h3></div>
     <div class="panel-pad"><ol class="hrm-hist">
-      {% for e in events %}<li>{{ e.at|lt }} · <b>{{ e.kind|replace('_', ' ') }}</b> · {{ e.actor or '—' }}{% if e.detail %} — {{ e.detail }}{% endif %}</li>
+      {% for e in events %}<li>{{ e.at|lt }} · {{ m.ev(e) }}</li>
       {% else %}<li class="muted">—</li>{% endfor %}
     </ol></div></div>
 </div>

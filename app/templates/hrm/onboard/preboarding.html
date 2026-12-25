@@ -20,7 +20,7 @@
   <table class="tbl" data-lv-key="hrm-pre">
     <thead><tr><th data-i18n="hrm.rec.f.candidate">Candidate</th><th data-i18n="hrm.rec.f.position">Position</th>
       <th data-i18n="hrm.rec.off.joining">Joining date</th><th data-i18n="hrm.onb.pre.open">Open before-day-one lines</th>
-      <th data-i18n="hrm.rec.f.status">Status</th><th data-lv-label="Actions"></th></tr></thead>
+      <th data-i18n="hrm.rec.f.status">Status</th><th data-i18n="hrm.rec.f.actions">Actions</th></tr></thead>
     <tbody>{% for b in rows %}
       <tr data-lv-board="{{ b.status }}|{{ b.status }}|hrm.onb.st.{{ b.status }}">
         <td data-lv-primary>{% if b.plan_id %}<a href="{{ url_for('hrm_onboard.plan', pid=b.plan_id) }}">{{ b.full_name or '—' }}</a>{% else %}{{ b.full_name or '—' }}{% endif %}

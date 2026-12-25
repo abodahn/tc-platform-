@@ -13,6 +13,7 @@ from flask import (Blueprint, render_template, request, redirect, url_for, flash
                    abort, send_file, Response)
 
 from app.approvals.guide import t as guide_t
+from app.hrm.bell_text import localise as bell_text
 from app.auth import login_required, permission_required, current_user, user_can
 from app.tabular import ACCEPT, TableError, read_sheets
 from app.probation import services as svc
@@ -340,8 +341,10 @@ def reports_csv():
 @login_required
 @permission_required("prob_hr_review")
 def reminders():
-    return render_template("probation/reminders.html", active="prob_reminders",
-                           history=svc.notification_history(_u()), d=svc.dashboard(_u()))
+    history, lang = svc.notification_history(_u()), _u().get("lang_pref") or "en"
+    for n in history:
+        n["title"] = bell_text(n["title"], "", lang)[0]
+    return render_template("probation/reminders.html", active="prob_reminders", history=history, d=svc.dashboard(_u()))
 
 
 @bp.route("/reminders/run", methods=["POST"])

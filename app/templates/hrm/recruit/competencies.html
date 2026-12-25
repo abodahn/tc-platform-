@@ -13,7 +13,7 @@
 <div class="panel">
   <table class="tbl" data-lv-key="hrm-comp">
     <thead><tr><th data-i18n="hrm.rec.f.code">Code</th><th data-i18n="hrm.rec.f.name">Name</th><th data-i18n="hrm.rec.f.name_ar">Name (Arabic)</th>
-      <th data-i18n="hrm.rec.f.category">Category</th><th data-i18n="hrm.rec.f.status">Status</th><th data-lv-label="Actions"></th></tr></thead>
+      <th data-i18n="hrm.rec.f.category">Category</th><th data-i18n="hrm.rec.f.status">Status</th><th data-i18n="hrm.rec.f.actions">Actions</th></tr></thead>
     <tbody>{% for q in rows %}
       <tr data-lv-board="{{ q.category }}|{{ q.category }}|hrm.rec.cat.{{ q.category }}"><td>{{ q.code or '—' }}</td><td data-lv-primary>{{ q.name_en }}</td>
         <td dir="rtl">{{ q.name_ar or '—' }}</td><td data-i18n="hrm.rec.cat.{{ q.category }}">{{ q.category }}</td>

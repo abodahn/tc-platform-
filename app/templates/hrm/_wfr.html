@@ -1,5 +1,15 @@
-{#- Workflow-log reason: typed text goes through |ut; rows the engine writes itself stay raw.
-    {% from "hrm/_wfr.html" import wfr %} -#}
-{% macro wfr(action, reason) -%}
-{%- if action in ('skip', 'assignee_fallback', 'comp_edit') or (action or '').startswith('end:') -%}{{ reason or '' }}{%- else -%}{{ reason|ut }}{%- endif -%}
+{#- One row of the workflow log, in the reader's language.
+    {% from "hrm/_wfr.html" import wfa, wfr %}
+    wfa: what happened ("end:completed" -> hrm.time.wf.end_completed).
+    wfr: why, wrapped in pre / post when there is something to say. Typed text goes through |ut; the codes the
+    engine writes itself (a condition name, an outcome, a routing note) are left out: wfa already says it. -#}
+{% macro wfa(action) -%}
+{%- set a = (action or '').split(' ')[0] -%}
+<span data-i18n="hrm.time.wf.{{ a|replace(':', '_') }}">{{ a|replace(':', ' ')|replace('_', ' ')|capitalize }}</span>
+{%- if '(delegate)' in (action or '') %} <span data-i18n="hrm.time.wf.delegate">(as a delegate)</span>{% endif -%}
+{%- endmacro %}
+{% macro wfr(action, reason, pre='', post='') -%}
+{%- if reason and action not in ('skip', 'assignee_fallback', 'end:completed', 'end:rejected') and reason not in ('cancelled', 'withdrawn') -%}
+{{ pre }}{% if action == 'comp_edit' %}{{ reason }}{% else %}{{ reason|ut }}{% endif %}{{ post }}
+{%- endif -%}
 {%- endmacro %}

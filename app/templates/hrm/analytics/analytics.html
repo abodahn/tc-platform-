@@ -16,7 +16,7 @@
 </div>
 {{ m.filters(a.f_from, a.f_to, a.dept, depts, a.months) }}
 <p class="note mt-4"><span data-i18n="hrm.an.an.min_cell">Smallest group shown</span>: <b dir="ltr">{{ a.min_cell }}</b> ·
-  <span data-i18n="hrm.an.an.window">Period</span>: <span dir="ltr">{{ a.f_from }} → {{ a.f_to }}</span></p>
+  <span data-i18n="hrm.an.an.window">Period</span>: <span dir="ltr" style="white-space:nowrap">{{ a.f_from }} → {{ a.f_to }}</span></p>
 <div class="mt-4">{{ m.kpis([('hrm.an.k.headcount', 'Headcount', a.headcount, 'int'),
   ('hrm.an.k.joined', 'Joined', s.joiners|select('number')|sum, 'int'), ('hrm.an.k.left', 'Left', s.leavers|select('number')|sum, 'int'),
   ('hrm.an.k.managers', 'Managers', a.span.managers, 'int'), ('hrm.an.k.span_avg', 'Average team size', a.span.avg, 'dec'),

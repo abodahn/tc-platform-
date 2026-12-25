@@ -44,7 +44,7 @@
           <label class="field"><span data-i18n="hrm.ben.f.min_service">Minimum service (months)</span><input name="min_service_months" inputmode="numeric" value="{{ p.min_service_months if p.min_service_months is not none else '' }}"></label>
           <div class="field"><span data-i18n="hrm.ben.f.contracts">Contract types (none ticked = all)</span>
             {% set have = (p.contract_types or '').split(',') %}
-            {% for t in ctypes %}<label class="hf-chk"><input type="checkbox" name="contract_types" value="{{ t }}" {% if t in have %}checked{% endif %}><bdi>{{ t }}</bdi></label>{% else %}<span class="muted" data-i18n="hrm.ben.f.no_contracts">No contract types on employee files yet.</span>{% endfor %}</div>
+            {% for t in ctypes %}<label class="hf-chk"><input type="checkbox" name="contract_types" value="{{ t }}" {% if t in have %}checked{% endif %}><bdi data-i18n="hrm.core.ct.{{ t }}">{{ t|replace('_', ' ') }}</bdi></label>{% else %}<span class="muted" data-i18n="hrm.ben.f.no_contracts">No contract types on employee files yet.</span>{% endfor %}</div>
           <div class="field"><span data-i18n="hrm.ben.f.grades">Grades (none ticked = all)</span>
             {% set hg = (p.grade_ids or '').split(',') %}
             {% for g in grades %}<label class="hf-chk"><input type="checkbox" name="grade_ids" value="{{ g.id }}" {% if g.id|string in hg %}checked{% endif %}>{{ f.oname(g) }}</label>{% else %}<span class="muted" data-i18n="hrm.ben.f.no_grades">No grades yet.</span>{% endfor %}</div>
@@ -71,8 +71,8 @@
         <td data-lv-primary>{% if can_manage %}<a href="{{ url_for('hrm_benefits.admin', tab='plans', edit=pl.id) }}">{% endif %}<b><bdi>{{ pl.code }}</bdi></b> · {{ f.oname(pl) }}{% if can_manage %}</a>{% endif %}</td>
         <td>{{ f.tag('hrm.ben.type.', pl.plan_type) }}</td>
         <td>{{ pl.provider or '—' }}</td>
-        <td>{% if pl.min_service_months %}<span data-i18n="hrm.ben.f.min_service">Minimum service (months)</span>: {{ pl.min_service_months }}<br>{% endif %}
-          {% if pl.contract_types %}<bdi>{{ pl.contract_types }}</bdi><br>{% endif %}
+        <td>{% if pl.min_service_months %}<div><span data-i18n="hrm.ben.f.min_service">Minimum service (months)</span>: {{ pl.min_service_months }}</div>{% endif %}
+          {% if pl.contract_types %}<div>{% for t in pl.contract_types.split(',') %}<bdi data-i18n="hrm.core.ct.{{ t }}">{{ t|replace('_', ' ') }}</bdi>{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}
           {% if pl.grade_ids %}<span data-i18n="hrm.ben.f.grades_some">Some grades</span><br>{% endif %}
           {% if not (pl.min_service_months or pl.contract_types or pl.grade_ids) %}<span data-i18n="hrm.ben.f.everyone">Every active employee</span>{% endif %}</td>
         <td class="hf-num">{{ money(pl.employee_contribution) }}</td>
@@ -103,9 +103,43 @@
     </form>
   </div>
 </details>
+<details class="panel" id="many" {% if marg.many %}open{% endif %}>
+  <summary class="panel-head" style="cursor:pointer;min-height:48px"><h3 data-i18n="hrm.ben.many.title">Enrol a whole department</h3></summary>
+  <div class="panel-pad">
+    <form class="hf-form" method="get" action="{{ url_for('hrm_benefits.admin') }}#many">
+      <input type="hidden" name="tab" value="enrolments"><input type="hidden" name="many" value="1">
+      <label class="field"><span data-i18n="hrm.ben.many.dept">Department</span>
+        <select name="dept_id" required><option value=""></option><option value="all" {% if marg.many and marg.dept_id == 'all' %}selected{% endif %} data-i18n="hrm.ben.many.all">Everybody</option>
+          {% for d in depts %}<option value="{{ d.id }}" {% if marg.many and marg.dept_id == d.id|string %}selected{% endif %}>{{ f.oname(d) }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.ben.f.name">Plan</span>
+        <select name="plan_id" required>{% for pl in plans if pl.active %}<option value="{{ pl.id }}" {% if marg.many and marg.plan_id == pl.id|string %}selected{% endif %}>{{ pl.code }} · {{ f.oname(pl) }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.ben.f.start">Start date</span><input type="date" name="start_date" required value="{{ marg.start_date or '' }}"></label>
+      <button class="btn btn-ghost" data-i18n="hrm.ben.many.check">Check who can join</button>
+    </form>
+    {% if many %}
+    <div style="margin-top:14px" role="status">
+      <p><b><bdi>{{ many.plan.code }}</bdi> · {{ f.oname(many.plan) }}</b> · <bdi>{{ many.start }}</bdi></p>
+      <dl class="hf-kv"><dt data-i18n="hrm.ben.many.ok">Will be enrolled</dt><dd><b>{{ many.ok }}</b></dd></dl>
+      {% for why, codes in many.refused|dictsort %}
+      <details><summary style="min-height:40px;cursor:pointer"><b>{{ codes|length }}</b> · <span data-i18n="{{ why }}">{{ why }}</span></summary>
+        <p class="muted" style="overflow-wrap:anywhere"><bdi>{{ codes[:200]|join(', ') }}{% if codes|length > 200 %} …{% endif %}</bdi></p></details>
+      {% endfor %}
+      {% if many.ok %}
+      <form class="hf-form" method="post" action="{{ url_for('hrm_benefits.enrol_many') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        {% for n in ('dept_id', 'plan_id', 'start_date') %}<input type="hidden" name="{{ n }}" value="{{ marg[n] }}">{% endfor %}
+        <label class="field"><span data-i18n="hrm.ben.f.note">Note</span><input name="note" maxlength="300"></label>
+        <button class="btn btn-primary"><span data-i18n="hrm.ben.many.go">Enrol them at the plan's contributions</span>&nbsp;({{ many.ok }})</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+</details>
 {% endif %}
 <div class="panel">
-  <div class="panel-head"><h3 data-i18n="hrm.ben.tab.enrolments">Enrolments</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-head"><h3 data-i18n="hrm.ben.tab.enrolments">Enrolments</h3><span class="badge-count">{{ rows|length }}{% if more %}+{% endif %}</span>
+    {% if can_export %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_benefits.enrolments_csv', status=flt.status or None, plan_id=flt.plan_id or None, q=flt.q or None) }}" data-i18n="hrm.ben.enr.csv">Download the list (CSV)</a>{% endif %}</div>
   <div class="panel-pad">
     <form class="hf-inline" method="get" style="margin-bottom:12px">
       <input type="hidden" name="tab" value="enrolments">
@@ -116,13 +150,14 @@
       <input name="q" value="{{ flt.q }}" aria-label="Search" data-i18n-ph="hrm.ben.f.search_ph" placeholder="Code or name">
       <button class="btn btn-ghost" data-i18n="hrm.ben.f.filter">Filter</button>
     </form>
+    {% if more %}<p class="muted"><span data-i18n="hrm.ben.enr.more">Only the newest are shown. Filter to find the rest. Shown:</span> <bdi>{{ list_max }}</bdi></p>{% endif %}
     {% if rows %}
     <table class="tbl lv-cards hf-cards">
       <thead><tr><th data-i18n="hrm.ben.f.employee">Employee</th><th data-i18n="hrm.ben.f.name">Plan</th><th data-i18n="hrm.ben.f.status">Status</th>
         <th data-i18n="hrm.ben.f.start">Start date</th><th data-i18n="hrm.ben.f.dependents">Dependents</th><th class="hf-num" data-i18n="hrm.ben.f.ee_short">Employee</th></tr></thead>
       <tbody>{% for r in rows %}<tr>
         <td data-lv-primary><a href="{{ url_for('hrm_benefits.enrolment', eid=r.id) }}"><b><bdi>{{ r.employee_code }}</bdi></b> · {{ r.emp_ar if lang == 'ar' and r.emp_ar else r.employee_name }}</a></td>
-        <td><bdi>{{ r.plan_code }}</bdi> · {{ r.get('plan_' ~ lang) or r.plan_en }}</td>
+        <td><span><bdi>{{ r.plan_code }}</bdi> · {{ r.get('plan_' ~ lang) or r.plan_en }}</span></td>
         <td>{{ f.tag('hrm.ben.st.', r.status) }}</td>
         <td><bdi>{{ r.start_date or '—' }}</bdi>{% if r.end_date %} → <bdi>{{ r.end_date }}</bdi>{% endif %}</td>
         <td>{{ r.n_dep }}</td>
