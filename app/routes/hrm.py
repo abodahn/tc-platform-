@@ -238,6 +238,12 @@ def hub():
         except Exception:       # the home page never 500s on the ring; it shows it without numbers
             current_app.logger.exception("hr map counts failed")
             counts = None
+    others = []
+    if counts is not None:
+        try:
+            others = home.other_open(user)
+        except Exception:
+            current_app.logger.exception("hr other requests count failed")
     mine_steps = frozenset((t["process_key"], t["step_key"]) for t in tasks)
     lanes = flowmap.lanes(user, counts, mine_steps, en) if procs else []
     rtl = lang == "ar"
@@ -265,7 +271,7 @@ def hub():
                            plural=lambda n: home.plural(lang, n), fmt_days=home._num,
                            month=lambda p: home._month(T, p), desk_open=home.desk_open(lanes),
                            ago=lambda ts: home.ago(T, lang, ts, now),
-                           areas=desks.index(visible_nav_for(user)) if procs else [], active="hrm_hub")
+                           areas=desks.index(visible_nav_for(user)) if procs else [], others=others, active="hrm_hub")
 
 
 @bp.route("/approvals")

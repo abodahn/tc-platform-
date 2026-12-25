@@ -15,7 +15,7 @@ HR lane E — learning and skills pages under /hr:
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 
 from app.auth import current_user, login_required, permission_required
-from app.db import get_db
+from app.db import get_db, utcnow
 from app.hrm import workflow as wf
 from app.hrm.core import services as S
 from app.hrm.learn import services as L
@@ -159,7 +159,8 @@ def session(sid):
         people, depts = _people(conn, user), _depts(conn)
     finally:
         conn.close()
-    return render_template("hrm/learn/session.html", s=s, people=people, depts=depts, active="hrm_learn")
+    return render_template("hrm/learn/session.html", s=s, people=people, depts=depts, active="hrm_learn",
+                           begun=s["starts_at"] <= utcnow())
 
 
 @bp.route("/learning/invites/<int:iid>/<action>", methods=["POST"])

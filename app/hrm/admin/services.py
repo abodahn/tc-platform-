@@ -50,6 +50,7 @@ META = {
     "rec_min_age_years": _R("recruit", "int", 14, 70, status=("rec_min_age_confirmed", "0"),
                             page="hrm_recruit.settings"),
     "an.min_cell": _R("analytics", "int", 1, 50),
+    "perf.appeal_days": _R("perf", "int", 1, 365),
     "trv.passport_warn_days": _R("travel", "int", 1, 365),
 }
 # English names (i18n hrm.adm.k.<key>); a key not listed here is shown as its raw name
@@ -75,6 +76,7 @@ LABELS = {
     "rec_min_age_years": "Minimum hiring age (years)",
     "rec_min_age_confirmed": "Minimum hiring age confirmed",
     "an.min_cell": "Smallest group shown in HR analytics",
+    "perf.appeal_days": "Days to appeal an appraisal after acknowledging it (empty: while the cycle is open)",
     "trv.passport_warn_days": "Warn before passport expiry (days)",
 }
 STATUS_PAGES = {m["status"][0]: m["page"] for m in META.values() if m.get("status") and m.get("page")}
@@ -82,7 +84,7 @@ STATUS_PAGES["p25_rules_confirmed_by"] = "hrm_core.rules"
 STATUS_KEYS = {m["status"][0] for m in META.values() if m.get("status")} | {"p25_rules_confirmed_by"}
 HIDDEN = ("hrm_time.", "hrm_wf.", wf.ROLE_MAP_KEY)     # internal bookkeeping (last daily run); own form
 ROUTING = [k for k, m in META.items() if m.get("routing")]
-GROUPS = ("changes", "core", "exit", "time", "recruit", "analytics", "travel", "other")
+GROUPS = ("changes", "core", "exit", "time", "recruit", "perf", "analytics", "travel", "other")
 
 
 class Err(Exception):

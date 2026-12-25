@@ -185,6 +185,41 @@ def run():
         rv = next((x for x in r["rows"] if x["code"] == "SW-1"), None)
         check("a revoked leave nets out of taken (lane B rule), not into accrued",
               rv and rv["accrued"] == Decimal("21") and rv["taken"] == Decimal("0") and rv["balance"] == Decimal("21"), rv)
+        # ---- leave in money (120): only for amount holders, only once the exit daily-rate rule is confirmed
+        def leave():
+            return A.run(H, "leave_balances", f_ytd)
+        cols = lambda x: [k[0] for k in x["columns"]]                       # noqa: E731
+        check("leave value: no column while the daily-rate rule is not confirmed, and the note says so",
+              "value" not in cols(r) and r["note"][0] == "hrm.an.note.leave_unvalued", (cols(r), r["note"]))
+        c = get_db()
+
+        def st(**kw):
+            for k_, v_ in kw.items():
+                c.execute("INSERT OR IGNORE INTO hrm_settings (key, value) VALUES (?, '')", (k_,))
+                c.execute("UPDATE hrm_settings SET value=? WHERE key=?", (v_, k_))
+            c.commit()
+        old = {x["key"]: x["value"] for x in c.execute("SELECT key, value FROM hrm_settings WHERE key LIKE 'p25_%'")}
+        for comp, amt in (("basic", "3000"), ("housing", "600"), ("insurance_wage", "9999")):
+            c.execute("INSERT INTO hrm_salaries (employee_id, component, amount, valid_from) VALUES (?,?,?,'2015-01-01')",
+                      (emp["SW-0"], comp, amt))
+        st(p25_rules_status="confirmed", p25_daily_divisor="30", p25_rate_base="basic")
+        r = leave()
+        v = {x["code"]: x["value"] for x in r["rows"]}
+        check("leave value on the basic: 16.5 days x 3000/30 = 1650.00; no salary = not valued, and counted",
+              v == {"SW-0": Decimal("1650.00"), "SW-1": None} and kp(r, "hrm.an.k.leave_value") == Decimal("1650.00")
+              and kp(r, "hrm.an.k.no_salary") == 1, (v, r["kpis"]))
+        st(p25_rate_base="gross")
+        r = leave()
+        check("... on the gross: 16.5 x 3600/30 = 1980.00, the insurance wage is never pay",
+              kp(r, "hrm.an.k.leave_value") == Decimal("1980.00"), r["kpis"])
+        check("... never for somebody without the amounts permission", "value" not in cols(
+            A.run(U("an.od"), "leave_balances", f_ytd) or {"columns": []}))
+        st(p25_daily_divisor="")
+        check("... nor with the divisor missing", "value" not in cols(leave()))
+        st(**{"p25_daily_divisor": "", "p25_rate_base": "", "p25_rules_status": "blocked", **old})
+        c.execute("DELETE FROM hrm_salaries WHERE employee_id=?", (emp["SW-0"],))
+        c.commit()
+        c.close()
         r = A.run(H, "probation", f_ytd)
         check("a case closed just after Cairo midnight on 1 Jan counts in the new year",
               kp(r, "hrm.an.k.decided") == 1, r["rows"])

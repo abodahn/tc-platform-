@@ -32,6 +32,7 @@
         <select id="kind" name="kind" required>{% for k in kinds %}<option value="{{ k }}" {{ 'selected' if form.get('kind') == k }} data-i18n="hrm.chg.k.{{ k }}">{{ k }}</option>{% endfor %}</select></div>
       <div class="field"><label for="eff" data-i18n="hrm.chg.effective">Effective</label><input id="eff" type="date" name="effective_date" required value="{{ form.get('effective_date', '') }}"></div>
     </div>
+    {% if last_rating %}<p class="muted" style="font-size:14px"><span data-i18n="hrm.perf.last_rating">Last appraisal result</span>: <a href="{{ url_for('hrm_perf.review', rid=last_rating.review_id) }}"><bdi>{{ last_rating.rating }}/{{ last_rating.max }}</bdi> · {{ last_rating.label[lang] or last_rating.label.en }}</a> · {{ last_rating.cycle }} · <bdi>{{ last_rating.on|lt(10) }}</bdi></p>{% endif %}
     <h4 class="mt-4" data-i18n="hrm.chg.to">Move to (leave “No change” where nothing changes)</h4>
     <div class="grid cols-3">
       <div class="field"><label data-i18n="hrm.core.c.department">Department</label><select name="dept_id">{{ sel(opts.departments, 'dept_id', emp.dept_id) }}</select></div>

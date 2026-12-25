@@ -222,6 +222,30 @@ def greeting(user, lang):
             "date": f"{T(f'cal.dow.{d.weekday()}')} {d.day} {T(f'cal.mon.{d.month}')}"}
 
 
+# ---- the processes the ring does not draw ---------------------------------------------------------
+# process key -> (its list page, who may open that page)
+OTHER = {
+    "trv_travel": ("hrm_trv.travel", ("hrm_travel_view", "hrm_travel_manage")),
+    "p7a_appraisal": ("hrm_perf.appraisals", ("hrm_perf_view",)),
+    "p7a_training": ("hrm_learn.requests_list", ("hrm_learn_view",)),
+    "p23a_advance": ("hrm_pay.advances", ("hrm_payroll_view", "hrm_payroll_manage", "hrm_payroll_approve")),
+    "pf_comp_cycle": ("hrm_comp.cycles", ("hrm_comp_view", "hrm_comp_manage", "hrm_comp_approve")),
+    "pf_exp_claim": ("hrm_expenses.queue", ("hrm_exp_view", "hrm_exp_manage", "hrm_exp_approve")),
+    "p8_er_case": ("hrm_er.cases", ("hrm_er_view", "hrm_er_manage", "hrm_er_approve")),
+    "p8_er_appeal": ("hrm_er.cases", ("hrm_er_view", "hrm_er_manage", "hrm_er_approve")),
+    "p9_campaign": ("hrm_engage.campaigns", ("hrm_engage_view",)),
+    "p9_policy": ("hrm_engage.policies_admin", ("hrm_engage_view",)),
+}
+
+
+def other_open(user):
+    """[(process key, open cases, list endpoint)] of the HR work outside the nine mapped processes, only the
+    kinds whose list this user may open. Counts are company-wide: call it for unscoped users only."""
+    keys = [k for k, (_, perms) in OTHER.items() if user_has_permission(user, perms)]
+    n = flowmap.step_counts(keys)
+    return [(k, n[k, None][0], OTHER[k][0]) for k in keys if n.get((k, None))]
+
+
 # ---- the ring -------------------------------------------------------------------------------------
 R_OUT, R_IN, R_THREAD = 282, 194, 214
 

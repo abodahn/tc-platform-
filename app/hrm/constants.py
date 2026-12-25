@@ -120,7 +120,7 @@ HRM_PERMISSION_LABELS.update({
 # requests, certificates, compliance, skills). Employees reach their own pages through hrm_self;
 # a line manager reaches the team through the reporting line, never through a role. ---
 _E_PERMS = [f"hrm_{s}_{a}" for s in ("perf", "learn") for a in ("view", "manage", "approve")]
-HRM_PERMISSIONS += _E_PERMS
+HRM_PERMISSIONS += _E_PERMS + ["hrm_perf_appeal"]
 for _r, _ps in {
     "hr_manager": _E_PERMS,
     "hr_od": ["hrm_perf_view", "hrm_perf_manage", "hrm_learn_view"],          # cycles, calibration
@@ -129,10 +129,12 @@ for _r, _ps in {
     "hr_personnel_manager": ["hrm_perf_view", "hrm_learn_view"],
     "hr_auditor": ["hrm_perf_view", "hrm_learn_view"],
     "hr_admin": ["hrm_learn_view"],               # ratings are not HR-settings data
+    "factory_manager": ["hrm_perf_appeal"],       # only the appeals the HR manager may not decide themself
 }.items():
     HRM_ROLE_PERMS[_r] = HRM_ROLE_PERMS[_r] + _ps
 HRM_PERMISSION_LABELS.update({f"hrm_{s}_{a}": f"HR {lbl}: {a}" for s, lbl in
                               (("perf", "Performance"), ("learn", "Learning")) for a in ("view", "manage", "approve")})
+HRM_PERMISSION_LABELS["hrm_perf_appeal"] = "HR Performance: decide appeals the HR manager is part of"
 # --- end lane E ---
 # ---- HR lane G: employee relations (cases, labour), safety (HSE), compliance audits, ethics ----
 G_PERMISSIONS = ["hrm_er_view", "hrm_er_manage", "hrm_er_approve",       # cases; approve = decide / appeal

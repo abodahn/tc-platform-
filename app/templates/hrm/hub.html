@@ -163,6 +163,7 @@
         {% endfor %}
       </ol>
       <a class="hl-fullmap" href="{{ url_for('hrm.flow') }}"><svg class="ico" aria-hidden="true"><use href="#i-map"></use></svg>{{ L('hrm.home.full_map') }}</a>
+      {% if others %}<p class="hl-note hl-pad">{{ L('hrm.home.other_open') }} <b><bdi>({{ others|sum(attribute=1) }})</bdi></b>: {% for k, n, ep in others %}<a href="{{ url_for(ep) }}">{{ L('hrm.proc.' ~ k) }} <bdi>({{ n }})</bdi></a>{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}
     </div>
   </section>
   {% endif %}

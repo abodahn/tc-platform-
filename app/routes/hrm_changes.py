@@ -52,6 +52,11 @@ def change_new():
             user_has_permission(user, "hrm_changes_manage") or S.has_team(user))
         fields = CH.pay_fields(conn, emp["id"], S.today(), lang(user)) if emp else []
         paid = conn.execute("SELECT MAX(period) AS p FROM hrm_pay_periods WHERE status IN ('locked','paid')").fetchone()["p"]
+        rating = None
+        if emp and allowed:             # shown only to somebody who may open that review; information, no formula
+            from app.hrm.perf import services as PF
+            if PF.is_manager_of(conn, user, emp["id"]) or PF.hr_scope(conn, user, emp["id"]):
+                rating = PF.last_shared_rating(conn, [emp["id"]]).get(emp["id"])
     finally:
         conn.close()
     if not allowed:
@@ -73,7 +78,8 @@ def change_new():
     return render_template("hrm/changes/new.html", emp=emp, choices=choices, opts=S.org_options(lang(user)),
                            form=request.form, kinds=CH.KINDS, amounts=user_has_permission(user, "hrm_pay_amounts_view"),
                            threshold=S.setting("p24_fm_threshold_pct", ""), fields=fields, paid=paid,
-                           active="hrm_changes")
+                           active="hrm_changes",
+                           last_rating=rating, lang=lang(user))
 
 
 @bp.route("/changes/<int:cid>")

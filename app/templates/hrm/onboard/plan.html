@@ -118,6 +118,8 @@
         <div class="field"><label for="tp" class="sr-only" data-i18n="hrm.onb.f.training">Tailored training</label><textarea id="tp" name="training_plan" maxlength="4000">{{ p.training_plan or '' }}</textarea></div>
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.rec.f.save">Save</button></form>
       {% else %}<div style="white-space:pre-line">{{ (p.training_plan or '—')|ut }}</div>{% endif %}
+      {% if p.employee_id and can('hrm_learn_view') %}<p class="hrm-acts hrm-sec"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_learn.employee_record', employee_id=p.employee_id) }}" data-i18n="hrm.learn.rec.eyebrow">Learning record</a>
+        {% if can('hrm_learn_manage') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_learn.courses') }}" data-i18n="hrm.learn.rec.assign">Assign a course</a>{% endif %}</p>{% endif %}
       <h4 class="hrm-sec" data-i18n="hrm.onb.tab.induction">Induction</h4>
       {% for i in inductions %}<div>{{ i.delivered_on }} · {{ i.trainer }} · <span data-i18n="hrm.onb.ack.{{ i.acknowledgement }}">{{ i.acknowledgement|replace('_', ' ') }}</span>{% if i.valid_to %} · <span data-i18n="hrm.onb.ind.valid_to">Valid to</span> {{ i.valid_to }}{% endif %}</div>
       {% else %}<div class="muted" data-i18n="hrm.onb.ind.none">No induction recorded yet.</div>{% endfor %}

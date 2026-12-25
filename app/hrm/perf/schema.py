@@ -135,6 +135,9 @@ def create_and_seed(conn):
     for col, typ in _ADDED_COLUMNS:          # additive: DBs created before these columns existed
         if have and col not in have:
             _try(conn, f"ALTER TABLE hrm_appr_reviews ADD COLUMN {col} {typ}")
+    # days to appeal after the acknowledgement: empty until HR decides = only while the cycle is open
+    _try(conn, "INSERT OR IGNORE INTO hrm_settings (key, value, updated_at, updated_by) VALUES (?,?,?,?)",
+         ("perf.appeal_days", "", utcnow(), "system"))
     try:
         if not conn.execute("SELECT id FROM hrm_appr_templates LIMIT 1").fetchone():
             now = utcnow()

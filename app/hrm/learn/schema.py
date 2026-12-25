@@ -153,6 +153,23 @@ def backfill_skills(conn, now):
     conn.commit()
 
 
+def link_orphan_requests(conn, now):
+    """Approved requests that lost their enrolment (one was already open for the course): point each at the
+    employee's enrolment on that course, and close it when the course is already completed since the request.
+    Safe to run again: a linked request is no longer an orphan."""
+    for r in conn.execute("SELECT id, employee_id, course_id, created_at FROM hrm_training_requests WHERE "
+                          "status='approved' AND enrolment_id IS NULL AND course_id IS NOT NULL ORDER BY id").fetchall():
+        e = conn.execute("SELECT id, status, completed_at FROM hrm_enrolments WHERE employee_id=? AND course_id=? AND "
+                         "(status IN ('assigned','in_progress') OR (status='completed' AND completed_at>=?)) "
+                         "ORDER BY id DESC LIMIT 1", (r["employee_id"], r["course_id"], r["created_at"] or "")).fetchone()
+        if not e:
+            continue
+        done = e["status"] == "completed"
+        conn.execute("UPDATE hrm_training_requests SET enrolment_id=?, status=?, completed_at=?, updated_at=? WHERE id=?",
+                     (e["id"], "completed" if done else "approved", e["completed_at"] if done else None, now, r["id"]))
+    conn.commit()
+
+
 def create_and_seed(conn):
     from app.db import utcnow
     now = utcnow()
@@ -163,6 +180,10 @@ def create_and_seed(conn):
             for lv in LEVELS:
                 conn.execute("INSERT INTO hrm_skill_levels (level, name_en, name_ar, name_tr) VALUES (?,?,?,?)", lv)
             conn.commit()
+    except Exception:
+        conn.rollback()
+    try:
+        link_orphan_requests(conn, now)
     except Exception:
         conn.rollback()
     try:
