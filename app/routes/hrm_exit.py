@@ -22,7 +22,7 @@ def exits():
         return redirect(url_for("hrm_exit.me_exit"))
     return render_template("hrm/exit/list.html", rows=rows, f=f, kinds=X.KINDS, statuses=X.STATUSES,
                            can_new=user_has_permission(user, "hrm_exit_manage"),
-                           can_insights=user_has_permission(user, "hrm_sensitive_view") and user_has_permission(user, _VIEW),
+                           can_insights=X.can_interview(user),
                            active="hrm_exits")
 
 
@@ -85,9 +85,14 @@ def exit_detail(xid):
         xr = XE._exit(conn, xid)
         j = dict(XE.lists(conn, xid), can_assets=XE.can_assets(conn, user, xr), can_kt=XE.can_kt(conn, user, xr),
                  survey=XE.survey_for(conn, user, xr), can_rehire=XE.can_rehire_flag(user) and not x["is_self"],
-                 rehire=xr, can_cert=xr["status"] == "completed" and user_has_permission(user, _VIEW) and not x["is_self"])
+                 rehire=xr, can_cert=xr["status"] == "completed" and user_has_permission(user, _VIEW) and not x["is_self"],
+                 can_lines=XE.can_lines(conn, user, xr), pay=XE.pay_choices(conn, user, xr), methods=XE.METHODS,
+                 lines=X.other_lines(conn, xid), can_team=XE.can_team(conn, user, xr),
+                 open=XE.open_matters(conn, user, xr) if x["hr_view"] and xr["status"] in XE.OPEN else None)
     finally:
         conn.close()
+    j["managers"] = [m for m in S.org_options(lang(user))["managers"] if m["id"] != x["employee_id"]] \
+        if j["can_team"] and j["open"] and j["open"]["team"] else []
     return render_template("hrm/exit/detail.html", x=x, panel=wf_panel(user, x["wf_instance_id"]),
                            reasons=X.REASONS, rejoin=X.REJOIN, can_manage=X.can_cancel(user) and not x["revoked"],
                            j=j, asset_st=XE.ASSET_STATUSES, kt_st=XE.KT_STATUSES, rehire_st=XE.REHIRE,
@@ -100,7 +105,8 @@ def exit_detail(xid):
 def exit_asset(xid, aid=None):
     from app.hrm.exit import extras as XE
     u = current_user()
-    err = XE.asset_set(xid, aid, u, request.form.get("status"), request.form.get("note")) if aid else         XE.asset_add(xid, u, request.form)
+    err = XE.asset_set(xid, aid, u, request.form.get("status"), request.form.get("note")) if aid else \
+        XE.asset_add(xid, u, request.form)
     flash(err or "hrm.msg.saved", "error" if err else "success")
     return redirect(url_for("hrm_exit.exit_detail", xid=xid) + "#assets")
 
@@ -114,6 +120,62 @@ def exit_kt(xid, kid=None):
     err = XE.kt_set(xid, kid, u, request.form.get("status")) if kid else XE.kt_add(xid, u, request.form)
     flash(err or "hrm.msg.saved", "error" if err else "success")
     return redirect(url_for("hrm_exit.exit_detail", xid=xid) + "#kt")
+
+
+@bp.route("/exits/<int:xid>/team", methods=["POST"])
+@login_required
+@permission_required("hrm_exit_manage")
+def exit_team(xid):
+    """The leaver's direct reports move to another manager."""
+    from app.hrm.exit import extras as XE
+    err = XE.move_team(xid, current_user(), request.form.get("manager_id"))
+    flash(err or "hrm.msg.saved", "error" if err else "success")
+    return redirect(url_for("hrm_exit.exit_detail", xid=xid) + "#open")
+
+
+@bp.route("/exits/<int:xid>/lines", methods=["POST"])
+@bp.route("/exits/<int:xid>/lines/<int:lid>/delete", methods=["POST"])
+@login_required
+def exit_line(xid, lid=None):
+    """Finance, on the open settlement step."""
+    from app.hrm.exit import extras as XE
+    u = current_user()
+    err = XE.line_del(xid, lid, u) if lid else XE.line_add(xid, u, request.form)
+    flash(err or "hrm.msg.saved", "error" if err else "success")
+    return redirect(url_for("hrm_exit.exit_detail", xid=xid) + "#settlement")
+
+
+@bp.route("/exits/<int:xid>/payment", methods=["POST"])
+@login_required
+def exit_payment(xid):
+    """Payroll records the payment on its open step; the HR Manager waives or claims a debt."""
+    from app.hrm.exit import extras as XE
+    u = current_user()
+    err = XE.record_payment(xid, u, request.form)
+    flash(err or "hrm.msg.saved", "error" if err else "success")
+    # Payroll reads the exit only while its step is open: once done, back to the inbox
+    return redirect(url_for("hrm_exit.exit_detail", xid=xid) + "#payment" if X.detail(u, xid) else url_for("hrm.approvals"))
+
+
+@bp.route("/exits/<int:xid>/settlement.pdf")
+@login_required
+def exit_statement(xid):
+    from flask import Response
+    from app.hrm.exit import extras as XE
+    got = XE.statement_pdf(xid, current_user())
+    if not got:
+        abort(404)
+    return Response(got[0], mimetype="application/pdf", headers={
+        "Content-Disposition": f'inline; filename="settlement-{got[1]}.pdf"', "Cache-Control": "private, no-store"})
+
+
+@bp.route("/me/exit/withdraw", methods=["POST"])
+@login_required
+def me_exit_withdraw():
+    from app.hrm.exit import extras as XE
+    err = XE.request_withdrawal(current_user(), request.form.get("reason"))
+    flash(err or "hrm.exit.msg.withdraw_sent", "error" if err else "success")
+    return redirect(url_for("hrm_exit.me_exit"))
 
 
 @bp.route("/exits/<int:xid>/rehire", methods=["POST"])
@@ -182,8 +244,8 @@ def exit_cancel(xid):
 @permission_required("hrm_sensitive_view")
 def insights():
     user = current_user()
-    if not user_has_permission(user, _VIEW):
+    if not X.can_interview(user):
         abort(403)
     from app.hrm.exit import extras as XE        # lane J: aggregated, suppressed below 3 answers
-    return render_template("hrm/exit/insights.html", d=X.insights(user, lang(user)), sv=XE.survey_insights(),
+    return render_template("hrm/exit/insights.html", d=X.insights(user, lang(user)), sv=XE.survey_insights(user),
                            questions=XE.QUESTIONS, active="hrm_exits")

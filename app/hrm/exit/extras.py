@@ -9,10 +9,18 @@
                at least MIN_GROUP surveys exist (no small cells that point at a person)
   * rehire     rehire / not eligible / blacklist flag (HR with hrm_exit_manage + hrm_sensitive_view)
   * experience certificate (letters.issue 'experience') once the exit is completed
+  * team       the leaver's direct reports move to another manager before HR signs the clearance
+  * lines      what Finance adds to the settlement by hand, on the settlement step only
+  * payment    how the approved total was settled: paid, collected, waived or a legal claim
+  * statement  the settlement as a PDF: HR and Payroll, and the leaver once it is approved
+  * withdrawal the employee asks to take the resignation back; HR decides (services.cancel)
 """
+import io
 import json
+from decimal import Decimal
 
 from app.db import get_db, utcnow
+from app.hrm import contracts as k
 from app.hrm import workflow as wf
 from app.hrm.core import services as S
 from app.security import user_has_permission
@@ -201,9 +209,9 @@ def submit_survey(user, form):
 
 
 def survey_for(conn, user, x):
-    """One exit's survey — confidential: hrm_sensitive_view + exit view, never the leaver themself."""
-    if not (user_has_permission(user, "hrm_sensitive_view")
-            and user_has_permission(user, ("hrm_exit_view", "hrm_exit_manage"))) or _is_leaver(conn, user, x):
+    """One exit's survey — confidential (services.can_interview), never the leaver themself."""
+    from app.hrm.exit.services import can_interview
+    if not can_interview(user) or _is_leaver(conn, user, x) or not _in_scope(conn, user, x) or x["kind"] == "death":
         return None
     r = conn.execute("SELECT * FROM hrm_exit_surveys WHERE exit_id=?", (x["id"],)).fetchone()
     if not r:
@@ -211,11 +219,15 @@ def survey_for(conn, user, x):
     return dict(r, done=True, answers=json.loads(r["answers_json"] or "{}"))
 
 
-def survey_insights():
-    """Averages per question and recommend counts; suppressed below MIN_GROUP responses."""
+def survey_insights(user):
+    """Averages per question and recommend counts inside the reader's department scope; suppressed
+    below MIN_GROUP responses."""
     conn = get_db()
     try:
-        rows = [dict(r) for r in conn.execute("SELECT answers_json, recommend FROM hrm_exit_surveys")]
+        sql, args = S.dept_scope_sql(user, "e")
+        rows = [dict(r) for r in conn.execute(
+            "SELECT v.answers_json, v.recommend FROM hrm_exit_surveys v JOIN hrm_exits x ON x.id=v.exit_id "
+            f"JOIN prob_employees e ON e.id=x.employee_id WHERE {sql}", args)]
     finally:
         conn.close()
     n = len(rows)
@@ -286,3 +298,256 @@ def experience_pdf(xid, user, lang="en"):
         return pdf, emp["employee_code"]
     finally:
         conn.close()
+
+
+# ---- the leaver's team ------------------------------------------------------------------------
+def can_team(conn, user, x):
+    from app.hrm.exit.services import can_cancel
+    return can_cancel(user) and _in_scope(conn, user, x) and not _is_leaver(conn, user, x)
+
+
+def move_team(xid, user, manager_id):
+    """Every active direct report of the leaver moves to one new manager. When the new manager is one
+    of them, he reports to the leaver's own manager from now on."""
+    from app.hrm.exit.services import open_reports
+    new = S.to_int(manager_id)
+
+    def go(conn, x):
+        team = open_reports(conn, x["employee_id"])
+        if not team:
+            return "hrm.exit.err.no_team"
+        m = new and conn.execute(f"SELECT e.id, e.employee_code FROM prob_employees e WHERE e.id=? AND "
+                                 f"COALESCE(e.is_deleted,0)=0 AND {S.ACTIVE_SQL}", (new,)).fetchone()
+        if not m or new == x["employee_id"]:
+            return "hrm.exit.err.new_manager"
+        leaver = conn.execute("SELECT employee_code, manager_employee_id FROM prob_employees WHERE id=?",
+                              (x["employee_id"],)).fetchone()
+        ids = {t["id"] for t in team}
+        up, seen = new, set()               # a manager from deeper in this team would report to himself
+        while new not in ids and up and up not in seen:
+            if up == x["employee_id"]:
+                return "hrm.exit.err.manager_loop"
+            seen.add(up)
+            r = conn.execute("SELECT manager_employee_id FROM prob_employees WHERE id=?", (up,)).fetchone()
+            up = r and r["manager_employee_id"]
+        for t in team:
+            to = leaver["manager_employee_id"] if t["id"] == new else new
+            conn.execute("UPDATE prob_employees SET manager_employee_id=?, updated_at=? WHERE id=?", (to, utcnow(), t["id"]))
+            e = conn.execute("SELECT * FROM prob_employees WHERE id=?", (t["id"],)).fetchone()
+            S.write_assignment(conn, t["id"], dict(e), S.today().isoformat(), f"manager left ({x['reference']})", user)
+        S.audit(conn, user, "hrm_exit_team_moved", f"{x['reference']}: {len(team)} reports, manager "
+                f"{leaver['employee_code']} -> {m['employee_code']}")
+    return _guarded(xid, user, can_team, go)
+
+
+# ---- settlement lines typed by Finance ----------------------------------------------------------
+def can_lines(conn, user, x):
+    return not _is_leaver(conn, user, x) and (_has_step(user, x, "settlement") or _has_step(user, x, "notice_deduction"))
+
+
+def line_add(xid, user, form):
+    label, reason = (form.get("label") or "").strip()[:80], (form.get("reason") or "").strip()[:300]
+
+    def go(conn, x):
+        try:
+            amt = k.money(k.western((form.get("amount") or "").strip()))
+            ok = 0 < amt < 100000000
+        except Exception:
+            ok = False
+        if not ok or not label or not reason or form.get("side") not in ("add", "deduct"):
+            return "hrm.exit.err.line"
+        lid = conn.execute("INSERT INTO hrm_exit_lines (exit_id, label, amount, reason, created_by, created_at) "
+                           "VALUES (?,?,?,?,?,?)", (x["id"], label, str(amt if form["side"] == "add" else -amt), reason,
+                                                    user.get("username"), utcnow())).lastrowid
+        S.audit(conn, user, "hrm_exit_line_add", f"{x['reference']}: line {lid} {form['side']} {label}: {reason[:200]}")
+    return _guarded(xid, user, can_lines, go)
+
+
+def line_del(xid, lid, user):
+    def go(conn, x):
+        r = conn.execute("SELECT label FROM hrm_exit_lines WHERE id=? AND exit_id=?", (lid, x["id"])).fetchone()
+        if not r:
+            return "hrm.exit.err.not_found"
+        conn.execute("DELETE FROM hrm_exit_lines WHERE id=?", (lid,))
+        S.audit(conn, user, "hrm_exit_line_del", f"{x['reference']}: line {lid} {r['label']}")
+    return _guarded(xid, user, can_lines, go)
+
+
+# ---- how the approved total was settled -----------------------------------------------------------
+METHODS = ("bank", "cash", "cheque")
+
+
+def _total(x):
+    ws = json.loads(x["settlement_json"]) if x.get("settlement_json") else {}
+    return ws.get("total") if ws.get("complete") else None
+
+
+def pay_choices(conn, user, x):
+    """The outcomes this user may record on an approved exit. Money moved is Payroll's to record;
+    money the company gives up or claims in court is the HR Manager's decision."""
+    t = _total(x)
+    if x["status"] != "approved" or t is None or Decimal(t) == 0 or _is_leaver(conn, user, x):
+        return ()
+    out = (("paid",) if Decimal(t) > 0 else ("collected",)) if _has_step(user, x, "final_payment") else ()
+    if Decimal(t) < 0 and user_has_permission(user, "hrm_exit_approve") and _in_scope(conn, user, x):
+        out += ("waived", "legal_claim")
+    return out
+
+
+def record_payment(xid, user, form):
+    """-> error key | None. Payroll's record also completes its final-payment step."""
+    outcome = form.get("outcome")
+
+    def go(conn, x):
+        if outcome not in pay_choices(conn, user, x):
+            return "hrm.exit.err.forbidden"
+        note = (form.get("note") or "").strip()[:300] or None
+        payee = (form.get("payee") or "").strip()[:120] or None
+        method = ref = day = None
+        if outcome in ("paid", "collected"):
+            try:
+                day = S.iso(form.get("date"), required=True)
+            except S.Err as e:
+                return e.code
+            method, ref = form.get("method"), (form.get("reference") or "").strip()[:80]
+            if method not in METHODS or not ref or not x["lwd"] <= day <= S.today().isoformat():
+                return "hrm.exit.err.pay_fields"
+            if x["kind"] == "death" and not payee:
+                return "hrm.exit.err.payee"
+        elif not note:
+            return "hrm.exit.err.reason"
+        conn.execute("UPDATE hrm_exits SET pay_outcome=?, pay_amount=?, pay_method=?, pay_date=?, pay_ref=?, pay_note=?, "
+                     "payee=?, paid_by=?, paid_at=?, updated_at=? WHERE id=?",
+                     (outcome, _total(x), method, day, ref, note, payee, user.get("username"), utcnow(), utcnow(), x["id"]))
+        S.audit(conn, user, "hrm_exit_payment", f"{x['reference']}: {x.get('pay_outcome') or '-'} -> {outcome}"
+                + (f", {method} {day}" if method else f": {note[:200]}"))
+    err = _guarded(xid, user, lambda *_a: True, go)
+    if err or outcome not in ("paid", "collected"):
+        return err
+    t = next((t for t in wf.pending_for(user) if t["step_key"] == "final_payment" and t["subject_type"] == "exit"
+              and t["subject_id"] == xid), None)
+    res = wf.act(t["id"], user, "approve") if t else {"ok": False, "error": "not_assignee"}
+    if res["ok"]:
+        return None
+    return res["error"] if res["error"].startswith("hrm.") else "hrm.msg." + res["error"]
+
+
+def statement_pdf(xid, user):
+    """(pdf, reference) of an approved settlement, or None. The leaver's own copy, or HR / Payroll
+    staff who may see pay amounts. Every copy is audited."""
+    from app.hrm.exit.services import _in_dept_scope
+    conn = get_db()
+    try:
+        x = _exit(conn, xid)
+        t = x and _total(x)
+        if t is None or x["status"] not in ("approved", "completed"):
+            return None
+        if not _is_leaver(conn, user, x) and not (
+                user_has_permission(user, "hrm_pay_amounts_view") and _in_dept_scope(conn, user, x["employee_id"])
+                and user_has_permission(user, ("hrm_exit_view", "hrm_exit_manage", "hrm_payroll_manage"))):
+            return None
+        emp = S.get_employee(conn, x["employee_id"], "ar")
+        pdf = _statement(x, json.loads(x["settlement_json"]), emp)
+        S.audit(conn, user, "hrm_exit_statement", f"{x['reference']}")
+        conn.commit()
+        return pdf, x["reference"]
+    finally:
+        conn.close()
+
+
+def _statement(x, ws, emp):
+    """Arabic, like the other HR letters."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+    from app.approvals import arabic_pdf
+    from app.hrm.engage.services import tx
+
+    def ar(key):
+        return tx(key, "ar")
+    buf = io.BytesIO()
+    c = arabic_pdf.wrap(canvas.Canvas(buf, pagesize=A4))
+    w, h = A4
+    right, left, y = w - 50, 50, h - 70
+
+    def row(a, b="", bold=False, gap=22):
+        nonlocal y
+        if y < 90:
+            c.showPage()
+            y = h - 70
+        c.setFont("Helvetica-Bold" if bold else "Helvetica", 12)
+        c.drawRightString(right, y, a)
+        if b:
+            c.drawString(left, y, b)
+        y -= gap
+    c.setFont("Helvetica-Bold", 16)
+    c.drawRightString(right, y, ar("hrm.exit.doc.title"))
+    y -= 34
+    for label, v in ((ar("hrm.core.c.name"), f"{emp.get('name_ar') or emp['employee_name']} ({emp['employee_code']})"),
+                     (ar("hrm.exit.doc.ref"), x["reference"]), (ar("hrm.exit.kind"), ar("hrm.exit.k." + x["kind"])),
+                     (ar("hrm.exit.lwd"), x["lwd"])):
+        row(f"{label}: {v}")
+    y -= 10
+    row(ar("hrm.exit.line"), ar("hrm.core.sal.amount"), bold=True)
+    for ln in ws["lines"]:
+        name = ln.get("label") or ar("hrm.exit.sl." + ln["code"])
+        if ln.get("days") not in (None, "", "0"):
+            name += f" ({ln['days']} {ar('hrm.exit.doc.day')})"
+        row(name, ln["amount"] if ln["amount"] is not None else ar(ln.get("note") or "hrm.exit.not_calc"))
+    row(ar("hrm.exit.set.total"), f"{ws['total']} EGP", bold=True, gap=34)
+    if x.get("pay_outcome"):
+        row(f"{ar('hrm.exit.pay.title')}: {ar('hrm.exit.pay.o.' + x['pay_outcome'])}")
+        if x.get("pay_method"):
+            row(f"{ar('hrm.exit.pay.m.' + x['pay_method'])} - {x['pay_date']} - {x['pay_ref']}")
+        if x.get("payee"):
+            row(f"{ar('hrm.exit.pay.payee')}: {x['payee']}")
+    y -= 30
+    row(ar("hrm.exit.doc.sign"), ar("hrm.exit.doc.sign_hr"))
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+# ---- the employee takes the resignation back ------------------------------------------------------
+def request_withdrawal(user, reason):
+    """The leaver's own resignation, once, before access is revoked. HR answers it: withdraws the exit,
+    or carries on with it."""
+    from app.hrm.exit.services import can_cancel
+    reason = (reason or "").strip()[:500]
+    if not reason:
+        return "hrm.exit.err.reason"
+    x = my_open_exit(user)
+    if not x or x["kind"] != "resignation" or x["revoked_json"] or x["withdraw_at"]:
+        return "hrm.exit.err.withdraw"
+    conn = get_db()
+    try:
+        conn.execute("UPDATE hrm_exits SET withdraw_reason=?, withdraw_at=?, updated_at=? WHERE id=? AND withdraw_at IS NULL",
+                     (reason, utcnow(), utcnow(), x["id"]))
+        for u in conn.execute("SELECT * FROM users WHERE is_active=1").fetchall():
+            u = dict(u)
+            if u["id"] != user["id"] and u["role"] != "super_admin" and can_cancel(u) and _in_scope(conn, u, x):
+                S.bell(conn, "Resignation withdrawal requested", f"{x['reference']}: the employee asks to stay",
+                       f"/hr/exits/{x['id']}", f"hrm:exit:{x['id']}:withdraw:{u['username']}", u["username"])
+        S.audit(conn, user, "hrm_exit_withdraw_ask", f"{x['reference']}: {reason[:200]}")
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
+# ---- what HR should know before closing --------------------------------------------------------------
+def open_matters(conn, user, x):
+    """Shown on the exit page while it is open: warnings, never a block."""
+    from app.hrm.exit.services import can_interview, open_reports
+    e = (x["employee_id"],)
+
+    def n(sql):
+        return conn.execute(sql, e).fetchone()["n"]
+    out = {"team": open_reports(conn, x["employee_id"]),
+           "claims": n("SELECT COUNT(*) AS n FROM hrm_exp_claims WHERE employee_id=? AND status IN ('submitted','approved','to_payroll')"),
+           "advances": n("SELECT COUNT(*) AS n FROM hrm_advances WHERE employee_id=? AND status IN ('in_approval','approved')"),
+           "leave": n("SELECT COUNT(*) AS n FROM hrm_time_requests WHERE employee_id=? AND status='pending'"),
+           "benefits": n("SELECT COUNT(*) AS n FROM hrm_ben_enrolments WHERE employee_id=? AND status IN ('pending','enrolled')"),
+           "cases": n("SELECT COUNT(*) AS n FROM hrm_er_cases WHERE employee_id=? AND status NOT IN ('closed','decided')")
+           if can_interview(user) else 0}
+    out["any"] = any(out[c] for c in ("claims", "advances", "leave", "benefits", "cases"))
+    return out

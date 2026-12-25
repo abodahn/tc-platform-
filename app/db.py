@@ -1442,6 +1442,11 @@ def init_db():
         except Exception:
             conn.rollback()
         # --- end HR lane A ---
+        try:            # end of service: settlement lines, payment record (after app.hrm.core.schema)
+            from app.hrm.exit.schema import create_and_seed as _hrx_create_and_seed
+            _hrx_create_and_seed(conn)
+        except Exception:
+            conn.rollback()
         # ---- HR lane D: recruitment + onboarding tables (after app.hrm.schema) ----
         for _mod in ("app.hrm.recruit.schema", "app.hrm.onboard.schema"):
             try:

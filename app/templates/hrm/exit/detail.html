@@ -20,6 +20,11 @@
   {% endif %}
 </div>
 
+{% if x.withdraw_at and x.status in ('in_progress', 'approved') %}
+<p class="hra-blocked"><b data-i18n="hrm.exit.wd.asked">The employee asked to withdraw this resignation.</b> {{ x.withdraw_at|lt }} — {{ x.withdraw_reason|ut }}
+  {% if can_manage %}<br><span data-i18n="hrm.exit.wd.hr">Accept: write the reason above and press Withdraw. Refuse: carry on with the exit.</span>{% endif %}</p>
+{% endif %}
+
 <div class="grid cols-2">
 <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.exit.dates">Dates &amp; notice</h3></div><div class="panel-pad"><dl class="hra-kv">
   <dt data-i18n="hrm.exit.notice_date">Notice given on</dt><dd>{{ x.notice_date }}</dd>
@@ -28,6 +33,7 @@
   <dt data-i18n="hrm.exit.notice_rule">Notice period (days)</dt><dd>{% if x.notice.required is not none %}{{ x.notice.required }}{% if x.notice.rule.status != 'confirmed' %} <span class="tag" data-i18n="hrm.core.rules.blocked">Needs confirmation</span>{% endif %}{% else %}<span class="tag" data-i18n="hrm.core.rules.blocked">Needs confirmation</span>{% endif %}</dd>
   {% if x.notice.short is not none %}<dt data-i18n="hrm.exit.short">Days short</dt><dd>{{ x.notice.short }}</dd>{% endif %}
   {% if x.notice_served is not none %}<dt data-i18n="hrm.exit.flag.notice_served">Notice period served</dt><dd data-i18n="{{ 'hrm.exit.yes' if x.notice_served else 'hrm.exit.no' }}">{{ 'Yes' if x.notice_served else 'No' }}</dd>{% endif %}
+  {% if x.notice.waived %}<dt data-i18n="hrm.exit.waived">Notice days waived</dt><dd><b class="tag" dir="ltr">{{ x.notice.waived }}</b> {{ x.notice_waive_reason|ut if x.notice_waive_reason else '—' }}</dd>{% endif %}
   {% if x.reason %}<dt data-i18n="hrm.chg.reason">Why</dt><dd>{{ x.reason|ut }}</dd>{% endif %}
 </dl></div></div>
 
@@ -40,9 +46,31 @@
 </div></div>
 </div>
 
+{% if j.open and (j.open.any or j.open.team) %}
+<div class="panel mt-4" id="open"><div class="panel-head"><h3 data-i18n="hrm.exit.om.title">Still open for this employee</h3></div><div class="panel-pad">
+  {% if j.open.team %}
+  <p class="hra-blocked" style="margin-top:0"><span data-i18n="hrm.exit.om.team">These people still report to the leaver. Move them to a new manager; HR cannot sign the clearance before that:</span>
+    <b>{% for t in j.open.team %}<bdi>{{ t.employee_code }}</bdi> {{ t.employee_name }}{{ ', ' if not loop.last }}{% endfor %}</b></p>
+  {% if j.can_team %}
+  <form method="post" action="{{ url_for('hrm_exit.exit_team', xid=x.id) }}" class="hrj-add">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <select name="manager_id" required aria-label="New manager"><option value="" data-i18n="hrm.exit.om.new_manager">New manager</option>
+      {% for m in j.managers %}<option value="{{ m.id }}">{{ m.employee_code }} — {{ m.employee_name }}</option>{% endfor %}</select>
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.exit.om.move">Move the team</button></form>
+  {% endif %}
+  {% endif %}
+  {% if j.open.any %}
+  <dl class="hra-kv">
+    {% for key, en in (('cases', 'Employee-relations cases not closed'), ('claims', 'Expense claims not paid'), ('advances', 'Advances not paid out (cancelled at completion)'), ('leave', 'Time requests waiting (cancelled at completion)'), ('benefits', 'Benefits (end on the last working day)')) %}
+    {% if j.open[key] %}<dt data-i18n="hrm.exit.om.{{ key }}">{{ en }}</dt><dd dir="ltr"><b>{{ j.open[key] }}</b></dd>{% endif %}{% endfor %}
+  </dl>
+  {% endif %}
+</div></div>
+{% endif %}
+
 {% if x.settlement %}
 {% set s = x.settlement %}
-<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.exit.settlement">Final settlement</h3>
+<div class="panel mt-4" id="settlement"><div class="panel-head"><h3 data-i18n="hrm.exit.settlement">Final settlement</h3>
   {% if s.source == 'placeholder' or not s.complete %}<span class="tag" data-i18n="hrm.core.rules.blocked">Needs confirmation</span>{% endif %}</div>
 <div class="panel-pad">
   {% if s.source == 'placeholder' %}<p class="hra-blocked" data-i18n="hrm.exit.settle_blocked">BLOCKED: end-of-service, leave payout and notice-deduction formulas need Legal / Finance confirmation, and the payroll engine is not connected yet. Days are shown; amounts are not calculated.</p>{% endif %}
@@ -50,7 +78,7 @@
     <thead><tr><th data-i18n="hrm.exit.line">Line</th><th data-i18n="hrm.exit.days">Days</th><th data-i18n="hrm.core.sal.amount">Amount (EGP)</th></tr></thead>
     <tbody>
     {% for l in s.lines %}
-      <tr><td><b data-i18n="hrm.exit.sl.{{ l.code }}">{{ l.code|replace('_', ' ')|capitalize }}</b></td><td dir="ltr">{{ l.days if l.days is not none else '—' }}</td>
+      <tr><td>{% if l.label %}<b>{{ l.label|ut }}</b><div class="muted" style="font-size:13px">{{ l.reason|ut }}</div>{% else %}<b data-i18n="hrm.exit.sl.{{ l.code }}">{{ l.code|replace('_', ' ')|capitalize }}</b>{% endif %}</td><td dir="ltr">{{ l.days if l.days is not none else '—' }}</td>
         <td dir="ltr">{% if l.amount is not none %}{{ l.amount if x.show_amounts else '•••' }}{% elif l.note %}<span class="muted" data-i18n="{{ l.note }}">In the normal payroll</span>{% elif l.blocked and l.blocked.startswith('hrm.') %}<span class="tag" data-i18n="{{ l.blocked }}">Needs confirmation</span>{% else %}<span class="muted" data-i18n="hrm.exit.not_calc">Not calculated</span>{% endif %}
           {% if l.years and x.show_amounts %}<div class="muted" style="font-size:13px"><span dir="ltr">{{ l.years }}</span> <span data-i18n="hrm.exit.set.years">years</span>{% if l.months %} · <span dir="ltr">{{ l.months }}</span> <span data-i18n="hrm.exit.set.months">months of pay</span>{% endif %}</div>{% endif %}</td></tr>
     {% endfor %}
@@ -61,6 +89,56 @@
     </tbody>
   </table>
   {% if s.source == 'engine' and not s.complete %}<p class="hra-blocked mt-4" data-i18n="hrm.exit.set.blocked_note">BLOCKED: a formula this settlement needs is not confirmed (Lifecycle rules). The HR Manager cannot approve and Payroll cannot pay it until Legal / Finance confirm it and Finance recalculates.</p>{% endif %}
+  {% if j.can_lines %}
+  <h4 class="mt-4" data-i18n="hrm.exit.ln.title">Other additions and deductions</h4>
+  <p class="muted" style="font-size:14px" data-i18n="hrm.exit.ln.sub">A lost asset, an unpaid claim, a correction. Each line needs a reason; the HR Manager approves them with the settlement.</p>
+  {% for l in j.lines %}
+  <form method="post" action="{{ url_for('hrm_exit.exit_line', xid=x.id, lid=l.id) }}" class="hrj-row">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <span><b>{{ l.label|ut }}</b> <span dir="ltr">{{ l.amount if x.show_amounts else '•••' }}</span> <span class="muted">{{ l.reason|ut }}</span></span>
+    <button class="btn btn-ghost btn-sm" data-i18n="hrm.exit.ln.remove">Remove</button></form>
+  {% endfor %}
+  <form method="post" action="{{ url_for('hrm_exit.exit_line', xid=x.id) }}" class="hrj-add mt-4">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <select name="side" required aria-label="Addition or deduction"><option value="deduct" data-i18n="hrm.exit.ln.deduct">Deduction</option><option value="add" data-i18n="hrm.exit.ln.add">Addition</option></select>
+    <input name="label" required maxlength="80" aria-label="Item" data-i18n-ph="hrm.exit.ln.label_ph" placeholder="What it is (lost laptop, expense claim)">
+    <input name="amount" required inputmode="decimal" dir="ltr" aria-label="Amount" data-i18n-ph="hrm.core.sal.amount" placeholder="Amount (EGP)">
+    <input name="reason" required maxlength="300" aria-label="Reason" data-i18n-ph="hrm.exit.ln.reason_ph" placeholder="Reason / document">
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.exit.ln.add_line">Add line</button></form>
+  {% endif %}
+  {% if s.complete and x.show_amounts and x.status in ('approved', 'completed') %}<a class="btn btn-ghost btn-sm mt-4" href="{{ url_for('hrm_exit.exit_statement', xid=x.id) }}" data-i18n="hrm.exit.doc.open">Settlement statement (PDF)</a>{% endif %}
+</div></div>
+{% endif %}
+
+{% if x.settlement and (x.pay_outcome or j.pay) %}
+<div class="panel mt-4" id="payment"><div class="panel-head"><h3 data-i18n="hrm.exit.pay.title">Payment of the settlement</h3>{% if x.pay_outcome %}<span class="tag" data-i18n="hrm.exit.pay.o.{{ x.pay_outcome }}">{{ x.pay_outcome|replace('_', ' ') }}</span>{% endif %}</div><div class="panel-pad">
+  {% if x.pay_outcome %}<dl class="hra-kv">
+    <dt data-i18n="hrm.core.sal.amount">Amount (EGP)</dt><dd dir="ltr">{{ x.pay_amount if x.show_amounts else '•••' }}</dd>
+    {% if x.pay_method %}<dt data-i18n="hrm.exit.pay.method">Method</dt><dd data-i18n="hrm.exit.pay.m.{{ x.pay_method }}">{{ x.pay_method }}</dd>
+    <dt data-i18n="hrm.exit.pay.date">Date</dt><dd>{{ x.pay_date }}</dd><dt data-i18n="hrm.exit.pay.ref">Reference</dt><dd><bdi>{{ x.pay_ref }}</bdi></dd>{% endif %}
+    {% if x.payee %}<dt data-i18n="hrm.exit.pay.payee">Received by</dt><dd>{{ x.payee }}</dd>{% endif %}
+    {% if x.pay_note %}<dt data-i18n="hrm.exit.pay.note">Note</dt><dd>{{ x.pay_note|ut }}</dd>{% endif %}
+    <dt data-i18n="hrm.exit.rv.by">By</dt><dd><bdi>{{ x.paid_by }}</bdi> {{ x.paid_at|lt }}</dd></dl>{% endif %}
+  {% for o in ('paid', 'collected') if o in j.pay %}
+  <p class="muted" style="font-size:14px" data-i18n="hrm.exit.pay.help_{{ o }}">{{ 'Pay the approved total, then record how. Saving completes the exit.' if o == 'paid' else 'The employee owes the company. Record how it was collected; saving completes the exit. If it was not collected, the HR Manager waives it or sends it to a legal claim.' }}</p>
+  <form method="post" action="{{ url_for('hrm_exit.exit_payment', xid=x.id) }}" class="hrj-add">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="outcome" value="{{ o }}">
+    <select name="method" required aria-label="Method">{% for m in j.methods %}<option value="{{ m }}" data-i18n="hrm.exit.pay.m.{{ m }}">{{ m }}</option>{% endfor %}</select>
+    <input type="date" name="date" required min="{{ x.lwd }}" aria-label="Date">
+    <input name="reference" required maxlength="80" dir="ltr" aria-label="Reference" data-i18n-ph="hrm.exit.pay.ref_ph" placeholder="Transfer / receipt / cheque number">
+    {% if x.kind == 'death' %}<input name="payee" required maxlength="120" aria-label="Received by" data-i18n-ph="hrm.exit.pay.payee_ph" placeholder="Received by (heir or representative)">{% endif %}
+    <input name="note" maxlength="300" aria-label="Note" data-i18n-ph="hrm.exit.pay.note" placeholder="Note">
+    <button class="btn btn-primary btn-sm" data-i18n="hrm.exit.pay.save">Record and complete</button></form>
+  {% endfor %}
+  {% if 'waived' in j.pay %}
+  <p class="muted" style="font-size:14px" data-i18n="hrm.exit.pay.help_owed">The employee owes the company and it cannot be collected? Decide here; Payroll then completes the exit.</p>
+  <form method="post" action="{{ url_for('hrm_exit.exit_payment', xid=x.id) }}" class="hrj-add">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <select name="outcome" required aria-label="Decision"><option value="waived" data-i18n="hrm.exit.pay.o.waived">Waived</option><option value="legal_claim" data-i18n="hrm.exit.pay.o.legal_claim">Legal claim</option></select>
+    <input name="note" required maxlength="300" aria-label="Reason" data-i18n-ph="hrm.chg.reason" placeholder="Why">
+    <button class="btn btn-ghost btn-sm" data-i18n="hrm.core.c.save">Save</button></form>
+  {% endif %}
 </div></div>
 {% endif %}
 
@@ -151,6 +229,7 @@
 {% if x.revoked %}
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.exit.revoked">Access revoked</h3></div><div class="panel-pad"><dl class="hra-kv">
   <dt data-i18n="hrm.exit.rv.statutory_cancelled">Statutory registrations cancelled</dt><dd dir="ltr">{{ x.revoked.statutory_cancelled or 0 }}</dd>
+  <dt data-i18n="hrm.exit.rv.account">Platform account</dt><dd data-i18n="{{ 'hrm.exit.rv.closed' if x.access_closed_at else 'hrm.exit.rv.none' }}">{{ 'Closed' if x.access_closed_at else 'None on file' }}</dd>
   <dt data-i18n="hrm.exit.rv.fingerprint">Fingerprint</dt><dd data-i18n="{{ 'hrm.exit.rv.removed' if x.revoked.fingerprint else 'hrm.exit.rv.none' }}">{{ 'Removed' if x.revoked.fingerprint else 'None on file' }}</dd>
   <dt data-i18n="hrm.exit.rv.card">Card</dt><dd data-i18n="{{ 'hrm.exit.rv.removed' if x.revoked.card else 'hrm.exit.rv.none' }}">{{ 'Removed' if x.revoked.card else 'None on file' }}</dd>
   <dt data-i18n="hrm.exit.rv.by">By</dt><dd dir="ltr">{{ x.revoked.by or '—' }}</dd>

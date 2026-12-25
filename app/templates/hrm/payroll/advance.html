@@ -13,6 +13,7 @@
   {% if a.status in ('in_approval', 'approved') %}<a class="btn btn-ghost" href="{{ url_for('hrm.approvals') }}" data-i18n="hrm.pay.adv.to_inbox">Open HR approvals</a>{% endif %}
 </div>
 <div class="pay-stack">
+{% if a.exit_open %}<div class="pay-warn"><b data-i18n="hrm.pay.adv.exit_open">Leaving: an end of service is open</b> · <bdi>{{ a.exit_open.reference }}</bdi> · <span data-i18n="hrm.exit.lwd">Last working day</span> {{ a.exit_open.lwd }}</div>{% endif %}
 <div class="panel">
   <div class="panel-pad pay-kpis">
     <div class="k"><b>{{ money(a.principal) }}</b><span data-i18n="hrm.pay.c.principal">Amount</span></div>

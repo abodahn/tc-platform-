@@ -25,6 +25,7 @@ TITLES = {
     "Compliance action assigned to you": ("أُسند إليك إجراء امتثال", "Size bir uyum aksiyonu atandı"),
     "Compliance action overdue": ("إجراء امتثال متأخر", "Uyum aksiyonu gecikti"),
     "Ethics channel": ("قناة الأخلاقيات", "Etik kanalı"),
+    "Resignation withdrawal requested": ("طلب سحب استقالة", "İstifayı geri çekme talebi"),
     "Document expiring": ("مستند على وشك الانتهاء", "Belgenin süresi doluyor"),
     "Contract expiring": ("عقد على وشك الانتهاء", "Sözleşmenin süresi doluyor"),
     "Data correction request": ("طلب تصحيح بيانات", "Veri düzeltme talebi"),
@@ -94,6 +95,7 @@ TITLES = {
 
 # body patterns: (English regex, Arabic, Turkish); groups carried over as \g<n>
 BODIES = [
+    (r"(\S+): the employee asks to stay", r"\g<1>: الموظف يطلب البقاء", r"\g<1>: çalışan kalmak istiyor"),
     (r"(.+) was changed meanwhile; your change to (.+) was not applied",
      r"تم تغيير \g<1> في هذه الأثناء؛ لم يُطبَّق تغييرك إلى \g<2>",
      r"\g<1> bu arada değiştirildi; \g<2> olarak yaptığınız değişiklik uygulanmadı"),

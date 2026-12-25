@@ -85,6 +85,34 @@ def outstanding(conn, adv_id):
     return k.money(tot)
 
 
+def _employed(conn, emp_id):
+    return bool(conn.execute("SELECT 1 FROM prob_employees WHERE id=? AND COALESCE(is_deleted,0)=0 AND COALESCE(active,1)=1 "
+                             "AND COALESCE(employment_status,'active') NOT IN ('exited','draft')", (emp_id,)).fetchone())
+
+
+def open_exit(conn, emp_id):
+    """The employee's end of service in progress ({id, reference, lwd, status}), or None: a warning on
+    the advance. Money already lent is recovered by the final settlement."""
+    r = conn.execute("SELECT id, reference, lwd, status FROM hrm_exits WHERE employee_id=? AND "
+                     "status IN ('in_progress','approved') ORDER BY id DESC LIMIT 1", (emp_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def cancel_unpaid(conn, emp_id, by, reason):
+    """The employee left: an advance not paid out yet is cancelled with its workflow. Never commits."""
+    now = utcnow()
+    for a in conn.execute("SELECT id, wf_instance_id FROM hrm_advances WHERE employee_id=? AND status IN "
+                          "('in_approval','approved') ORDER BY id", (emp_id,)).fetchall():
+        if outstanding(conn, a["id"]) > 0:           # money out: the settlement recovers it
+            continue
+        conn.execute("UPDATE hrm_advances SET status='cancelled', closed_at=? WHERE id=?", (now, a["id"]))
+        inst = wf._load(conn, a["wf_instance_id"]) if a["wf_instance_id"] else None
+        if inst and inst["status"] == "open":
+            conn.execute("UPDATE hrm_wf_tasks SET status='cancelled' WHERE instance_id=? AND status='open'", (inst["id"],))
+            wf._close(conn, inst, "cancelled", "cancelled", by, inst["current_step"])
+            wf._log(conn, inst["id"], "cancel_reason", by, None, None, reason)
+
+
 def request(user, emp_id, kind, principal, installments, reason, first_period=None):
     """(advance_id, None) or (None, error)."""
     if kind not in ADV_KINDS:
@@ -113,6 +141,8 @@ def request(user, emp_id, kind, principal, installments, reason, first_period=No
         if not conn.execute("SELECT id FROM prob_employees WHERE id=? AND COALESCE(is_deleted,0)=0",
                             (emp_id,)).fetchone():
             return None, "not_found"
+        if not _employed(conn, emp_id):
+            return None, "not_employed"
         pol = policy(conn)
         if pol["ADV-MAX-PRINCIPAL"] is not None and principal > pol["ADV-MAX-PRINCIPAL"]:
             return None, "over_policy"
@@ -132,13 +162,23 @@ def request(user, emp_id, kind, principal, installments, reason, first_period=No
         conn.commit()
     finally:
         conn.close()
-    inst = wf.start("p23a_advance", "employee", emp_id, user, {"advance_id": aid, "employee_id": emp_id})
-    conn = get_db()
     try:
-        conn.execute("UPDATE hrm_advances SET wf_instance_id=? WHERE id=?", (inst["id"], aid))
-        conn.commit()
-    finally:
-        conn.close()
+        inst = wf.start("p23a_advance", "employee", emp_id, user, {"advance_id": aid, "employee_id": emp_id})
+        conn = get_db()
+        try:
+            conn.execute("UPDATE hrm_advances SET wf_instance_id=? WHERE id=?", (inst["id"], aid))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:           # no workflow behind it: it would sit 'in approval' and count as an open advance
+        conn = get_db()
+        try:
+            conn.rollback()
+            conn.execute("UPDATE hrm_advances SET status='cancelled', closed_at=? WHERE id=?", (utcnow(), aid))
+            conn.commit()
+        finally:
+            conn.close()
+        raise
     try:
         log_audit(user["username"], "hrm_pay_advance_request", f"advance {aid} employee {emp_id}")
     except Exception:
@@ -150,6 +190,12 @@ def _hook(conn, inst, task, decision, user):
     a = conn.execute("SELECT * FROM hrm_advances WHERE wf_instance_id=?", (inst["id"],)).fetchone()
     if not a:
         return None
+    if decision == "approve":
+        if not _employed(conn, a["employee_id"]):
+            return "hrm.pay.err.not_employed"
+        # the final settlement is approved: money lent now would never be recovered
+        if (open_exit(conn, a["employee_id"]) or {}).get("status") == "approved":
+            return "hrm.pay.err.exit_settled"
     err = sign_task(conn, task, decision, user, f"advance:{a['id']}:{a['principal']}:{a['installments']}")
     if err:
         return err
@@ -256,4 +302,5 @@ def detail(conn, adv_id):
     r["ledger"] = [dict(x) for x in conn.execute(
         "SELECT * FROM hrm_advance_ledger WHERE advance_id=? ORDER BY id", (adv_id,)).fetchall()]
     r["outstanding"] = outstanding(conn, adv_id)
+    r["exit_open"] = open_exit(conn, r["employee_id"])
     return r
