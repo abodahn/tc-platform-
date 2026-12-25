@@ -320,6 +320,22 @@ def scenario(app):
     check("the last approval comes after he left: the rest of the change is applied, the manager is not",
           (e8["dept_id"], e8["manager_employee_id"]) == (dep, emp["CG-M"]) and rows_of("CG-8")[-1][3] == emp["CG-M"], e8)
 
+    # ---- an older day approved after a newer one (both already in force) --------------------------------------------
+    c.execute("INSERT INTO hrm_departments (name_en, code, active) VALUES ('Demo Finishing', 'CGX', 1)")
+    fin = one("SELECT id FROM hrm_departments WHERE code='CGX'")["id"]
+    c.execute("INSERT INTO prob_employees (employee_code, employee_name, department, active, is_deleted, employment_status) "
+              "VALUES ('CG-10', 'Demo CG-10', 'Demo', 1, 0, 'active')")
+    emp["CG-10"] = one("SELECT id FROM prob_employees WHERE employee_code='CG-10'")["id"]
+    c.commit()
+    d10, d20 = ((S.today() - timedelta(days=n)).isoformat() for n in (10, 20))
+    approved("CG-10", d10, {"dept_id": dep})
+    approved("CG-10", d20, {"dept_id": fin, "manager_employee_id": emp["CG-M"]})
+    m10 = one("SELECT dept_id, manager_employee_id FROM prob_employees WHERE id=?", emp["CG-10"])
+    check("the file keeps the department of the newer date, and takes the manager only the older one set",
+          (m10["dept_id"], m10["manager_employee_id"]) == (dep, emp["CG-M"]), m10)
+    check("the history shows both, the newer one last", [r[2:] for r in rows_of("CG-10")] == [(fin, emp["CG-M"]), (dep, emp["CG-M"])],
+          rows_of("CG-10"))
+
     for p in ("/hr/changes?status=cancelled", f"/hr/changes/new?employee_id={emp['CG-1']}"):
         check(f"page renders: {p[:24]}", cl["cg.pay"].get(p).status_code == 200)
     c.close()

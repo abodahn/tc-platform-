@@ -247,15 +247,16 @@ def can_read_profile(conn, user, cand_id):
         "SELECT id FROM hrm_applications WHERE candidate_id=? AND status='active' ORDER BY id DESC LIMIT 20", (cand_id,)))
 
 
-def profile(conn, cand_id):
+def profile(conn, cand_id, user):
     """What a decision needs: jobs, experience, education, CV and certificates. Never the contact data,
-    the ID, the birth date or the expected salary."""
+    the ID, the birth date or the expected salary. `files`: may `user` open the documents (the rule of doc_file)."""
     from app.hrm.recruit import services as rs
     k = rs.get_candidate(conn, cand_id) or {}
     return {"fields": [(f, k[f]) for f in PROFILE_FIELDS if k.get(f) not in (None, "")],
             "docs": [dict(r) for r in conn.execute(
                 "SELECT id, doc_type, title, file_name FROM hrm_cand_docs WHERE candidate_id=? AND doc_type IN (?,?) AND "
-                "content_b64 IS NOT NULL ORDER BY id", (cand_id, *PROFILE_DOCS))], "cand_id": cand_id}
+                "content_b64 IS NOT NULL ORDER BY id", (cand_id, *PROFILE_DOCS))], "cand_id": cand_id,
+            "files": c.can(user, c.RV) or can_read_profile(conn, user, cand_id)}
 
 
 def doc_file(cid, did, user):
@@ -627,13 +628,15 @@ def it_handoff_create(pid, form, user):
     conn = get_db()
     try:
         p = ob.get_plan(conn, pid)
-        if not p or p["status"] != "active":
+        if not p or p["status"] != "active" or not ob._in_dept(user, p["employee_id"]):
             return False, "not_found"
         hid = conn.execute("INSERT INTO hrm_it_handoffs (plan_id, employee_id, items, needed_by, status, note, "
                            "created_by, created_at) VALUES (?,?,?,?,'open',?,?,?)",
                            (pid, p["employee_id"], items, needed or p.get("start_date"), c.text(form.get("note")),
                             user.get("username"), utcnow())).lastrowid
-        c.bell(conn, [u["username"] for u in c.users_with_role(conn, "it_onboarding")], "IT equipment for a new joiner",
+        far = c.wf.outside_dept(conn, [p["employee_id"]])[p["employee_id"]]
+        c.bell(conn, [u["username"] for u in c.users_with_role(conn, "it_onboarding") if u["id"] not in far],
+               "IT equipment for a new joiner",
                f"{p['employee_name']} · {needed or p.get('start_date') or ''}", "/hr/onboarding/it-handoffs")
         conn.commit()
     finally:
@@ -645,10 +648,13 @@ def it_handoff_create(pid, form, user):
 def it_handoff_done(hid, form, user):
     if not c.can(user, c.OM):
         return False, "forbidden"
+    from app.hrm.core.services import dept_scope_sql
+    scope, args = dept_scope_sql(user, "e")
     conn = get_db()
     try:
         n = conn.execute("UPDATE hrm_it_handoffs SET status='done', done_by=?, done_at=?, done_note=? WHERE id=? "
-                         "AND status='open'", (user.get("username"), utcnow(), c.text(form.get("note")), hid)).rowcount
+                         f"AND status='open' AND employee_id IN (SELECT e.id FROM prob_employees e WHERE {scope})",
+                         [user.get("username"), utcnow(), c.text(form.get("note")), hid] + args).rowcount
         conn.commit()
     finally:
         conn.close()
@@ -658,9 +664,12 @@ def it_handoff_done(hid, form, user):
     return True, hid
 
 
-def it_handoffs(conn, status=None, plan_id=None):
-    sql, p = ("SELECT h.*, e.employee_code, e.employee_name FROM hrm_it_handoffs h JOIN prob_employees e "
-              "ON e.id=h.employee_id WHERE 1=1 "), []
+def it_handoffs(conn, status=None, plan_id=None, user=None):
+    """`user`: the account reading a list, for its department limit (a plan page has checked its own)."""
+    from app.hrm.core.services import dept_scope_sql
+    scope, p = dept_scope_sql(user, "e") if user else ("1=1", [])
+    sql = ("SELECT h.*, e.employee_code, e.employee_name FROM hrm_it_handoffs h JOIN prob_employees e "
+           f"ON e.id=h.employee_id WHERE {scope} ")
     if status:
         sql, p = sql + "AND h.status=? ", p + [status]
     if plan_id:
@@ -673,7 +682,7 @@ def it_work_items(conn, user):
     if (user or {}).get("role") != "it_onboarding":
         return []
     return [{"kind": "it_handoff", "title": f"{r['employee_code']} · {r['employee_name']}", "due": r["needed_by"],
-             "url": "/hr/onboarding/it-handoffs"} for r in it_handoffs(conn, "open")[:8]]
+             "url": "/hr/onboarding/it-handoffs"} for r in it_handoffs(conn, "open", user=user)[:8]]
 
 
 def _selfcheck():

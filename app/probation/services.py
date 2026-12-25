@@ -106,11 +106,13 @@ def _client_ip():
         return ""
 
 
-def _users_with_perm(conn, perm):
-    """Active usernames whose effective permissions include `perm`."""
-    rows = conn.execute("SELECT username, role, extra_perms FROM users WHERE is_active=1").fetchall()
+def _users_with_perm(conn, perm, skip=frozenset()):
+    """Active usernames whose effective permissions include `perm`, without the user ids in `skip`."""
+    rows = conn.execute("SELECT id, username, role, extra_perms FROM users WHERE is_active=1").fetchall()
     out = []
     for r in rows:
+        if r["id"] in skip:
+            continue
         u = {"role": r["role"], "extra_perms": r["extra_perms"]}
         if user_has_permission(u, perm):
             out.append(r["username"])
@@ -131,7 +133,9 @@ def notify_users(conn, usernames, severity, title, message, link=None,
 
 
 def notify_roles(conn, perm, severity, title, message, link=None, case_id=None, employee_id=None, kind="info"):
-    notify_users(conn, _users_with_perm(conn, perm), severity, title, message,
+    from app.hrm.workflow import outside_dept, _manager_of
+    far = outside_dept(conn, [employee_id]).get(employee_id, set()) - {_manager_of(conn, employee_id)}
+    notify_users(conn, _users_with_perm(conn, perm, far), severity, title, message,
                  link, case_id, employee_id, kind)
 
 
@@ -415,12 +419,13 @@ _CASED_SQL = ("EXISTS (SELECT 1 FROM prob_cases c WHERE c.employee_id=e.id AND c
 _CASED_ARGS = [Status.APPROVED, Status.REJECTED, Status.CLOSED, Status.CANCELLED, Status.APPROVED, Status.REJECTED]
 
 
-def roster_without_case_count(only_in_probation=True):
-    """How many rostered employees have no case for their present probation yet."""
+def roster_without_case_count(user, only_in_probation=True):
+    """How many rostered employees have no case for their present probation yet: those bulk_open_cases would open."""
+    dept, args = _hr_dept(user)
     conn = get_db()
     try:
-        sql = "SELECT COUNT(*) c FROM prob_employees e WHERE e.is_deleted=0 AND e.active=1 AND NOT " + _CASED_SQL
-        params = list(_CASED_ARGS)
+        sql = f"SELECT COUNT(*) c FROM prob_employees e WHERE e.is_deleted=0 AND e.active=1 AND {dept} AND NOT " + _CASED_SQL
+        params = list(args) + list(_CASED_ARGS)
         if only_in_probation:
             sql += " AND e.probation_end_date IS NOT NULL AND e.probation_end_date >= ?"
             params.append(_today())
@@ -438,9 +443,9 @@ def bulk_open_cases(user, only_in_probation=True, codes=None):
     Returns {opened, skipped_existing, considered}."""
     conn = get_db()
     try:
-        sql = ("SELECT id, employee_code FROM prob_employees "
-               "WHERE is_deleted=0 AND active=1")
-        params = []
+        dept, params = _hr_dept(user)                        # as opening one case by hand
+        sql = f"SELECT id, employee_code FROM prob_employees e WHERE is_deleted=0 AND active=1 AND {dept}"
+        params = list(params)
         if only_in_probation:
             sql += " AND probation_end_date IS NOT NULL AND probation_end_date >= ?"
             params.append(_today())
@@ -979,7 +984,7 @@ def dashboard(user):
     roster_pending = 0
     if is_hr(user) or is_admin(user):
         try:
-            roster_pending = roster_without_case_count(only_in_probation=True)
+            roster_pending = roster_without_case_count(user, only_in_probation=True)
         except Exception:  # noqa: BLE001
             roster_pending = 0
     return {
@@ -1029,22 +1034,27 @@ def scan_reminders(commit=True):
     offsets = _offsets()
     sla = get_int("manager_sla_days", 5)
     created = {"due": 0, "overdue": 0, "pending": 0}
+    from app.hrm.workflow import outside_dept
     conn = get_db()
     try:
         hr = _users_with_perm(conn, "prob_hr_review")
+        uid = {r["username"]: r["id"] for r in conn.execute("SELECT id, username FROM users").fetchall()}
         sent = {(r["case_id"], r["kind"], r["offset_days"]) for r in conn.execute(
             "SELECT DISTINCT case_id, kind, offset_days FROM prob_notifications WHERE offset_days IS NOT NULL").fetchall()}
 
         def ring(c, kind, offset, severity, title, message):
             if (c["id"], kind, offset) in sent:
                 return 0
-            notify_users(conn, hr, severity, title, message, f"/hr/probation/cases/{c['id']}",
+            notify_users(conn, [u for u in hr if uid[u] not in far[c["employee_id"]] or uid[u] == c["boss_uid"]], severity, title, message,
+                         f"/hr/probation/cases/{c['id']}",
                          c["id"], c["employee_id"], kind, offset)
             return 1
         rows = conn.execute(
-            "SELECT c.*, e.employee_name, e.employee_code FROM prob_cases c "
-            "JOIN prob_employees e ON e.id=c.employee_id WHERE c.is_deleted=0 AND c.status IN (%s)"
+            "SELECT c.*, e.employee_name, e.employee_code, m.user_id AS boss_uid FROM prob_cases c "
+            "JOIN prob_employees e ON e.id=c.employee_id LEFT JOIN prob_employees m ON m.id=e.manager_employee_id "
+            "WHERE c.is_deleted=0 AND c.status IN (%s)"
             % ",".join(["?"] * len(Status.ACTIVE)), Status.ACTIVE).fetchall()
+        far = outside_dept(conn, [c["employee_id"] for c in rows])
         for c in rows:
             c = dict(c)
             dl = _days_left(c.get("probation_end_date"))
@@ -1089,11 +1099,16 @@ def maybe_auto_scan():
 
 
 def notification_history(user, limit=200):
+    """The notices sent; an account limited to a department reads those about its people, and its own."""
+    dept, args = _hr_dept(user)
+    if args:
+        dept, args = f"({dept} OR n.target_user=?)", args + [user.get("username")]
     conn = get_db()
     try:
         rows = conn.execute(
             "SELECT n.*, c.case_no FROM prob_notifications n LEFT JOIN prob_cases c ON c.id=n.case_id "
-            "ORDER BY n.id DESC LIMIT ?", (limit,)).fetchall()
+            f"LEFT JOIN prob_employees e ON e.id=n.employee_id WHERE {dept} ORDER BY n.id DESC LIMIT ?",
+            args + [limit]).fetchall()
         return [dict(r) for r in rows]
     finally:
         conn.close()

@@ -539,6 +539,10 @@ def run():
             "SELECT doc_type, status, content_b64 FROM hrm_employee_docs WHERE employee_id=?", (off["employee_id"],))}
         check("j1-6: the ID copy and the certificate land on the checklist as received, not verified",
               got.get("national_id") == ("received", True) and got.get("qualification") == ("received", True), got)
+        closed = web("rd.hm").get(f"/hr/recruit/applications/{a1}")
+        check("a closed application offers the hiring manager no CV link (it would be refused)", closed.status_code == 200
+              and f"/candidates/{ca}/files/" not in closed.get_data(as_text=True)
+              and f"/candidates/{ca}/files/" in web("rd.rec").get(f"/hr/recruit/applications/{a1}").get_data(as_text=True))
         plan = q1("SELECT * FROM hrm_onb_plans WHERE offer_id=?", o1)
         check("onboarding plan started from the offer (P1.4)", plan and plan["employee_id"] == off["employee_id"]
               and plan["wf_instance_id"])

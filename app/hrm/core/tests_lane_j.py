@@ -592,6 +592,8 @@ def s_wiring_j(E, check):
     c.commit()
     E.uid["tj.hrm2"] = E.one("SELECT id FROM users WHERE username='tj.hrm2'")["id"]
     E.client("tj.hrm2").post("/hr/settings/lifecycle", data=form)
+    check("the approvals tile only for whoever may open the page", '"/hr/approvals"' in E.client("tj.hrm").get("/hr/me").get_data(as_text=True)
+          and '"/hr/approvals"' not in E.client("tj.plain").get("/hr/me").get_data(as_text=True))
     st = E.wf._settings()
     check("rules: a second HR manager confirms, named", st["p25_rules_status"] == "confirmed"
           and "tj.hrm2" in st["p25_rules_confirmed_by"], st.get("p25_rules_status"))

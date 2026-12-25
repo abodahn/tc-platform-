@@ -42,7 +42,7 @@ def console():
     try:
         d = ob.console(conn, user)
         pol = ob.policy(conn)
-        due = ob.induction_due(conn)
+        due = ob.induction_due(conn, user)
     finally:
         conn.close()
     return render_template("hrm/onboard/console.html", d=d, pol=pol, due=due, active="hrm_onb")
@@ -63,7 +63,7 @@ def preboarding():
     st = request.args.get("status") if request.args.get("status") in ob.PREBOARDING_STATUSES else None
     conn = get_db()
     try:
-        rows = ob.preboarding(conn, st)
+        rows = ob.preboarding(conn, st, user)
     finally:
         conn.close()
     return render_template("hrm/onboard/preboarding.html", rows=rows, status=st, statuses=ob.PREBOARDING_STATUSES,
@@ -270,13 +270,14 @@ def induction():
         else:
             abort(404)
         return redirect(url_for("hrm_onboard.induction"))
+    scope, args = ob._scope(user)
     conn = get_db()
     try:
-        data = {"pol": ob.policy(conn), "series": ob.policy_series(conn), "rows": ob.inductions(conn),
-                "due": ob.induction_due(conn),
+        data = {"pol": ob.policy(conn), "series": ob.policy_series(conn), "rows": ob.inductions(conn, user=user),
+                "due": ob.induction_due(conn, user),
                 "emps": [dict(r) for r in conn.execute(
                     "SELECT e.id, e.employee_code, e.employee_name FROM prob_employees e JOIN hrm_onb_plans p "
-                    "ON p.employee_id=e.id WHERE p.status='active' ORDER BY e.employee_name")]}
+                    f"ON p.employee_id=e.id WHERE p.status='active' AND {scope} ORDER BY e.employee_name", args)]}
     finally:
         conn.close()
     return render_template("hrm/onboard/induction.html", acks=ob.ACKS, today=c.today().isoformat(),
@@ -404,7 +405,7 @@ def it_handoffs():
         return redirect(url_for("hrm_onboard.plan", pid=pid) if pid else url_for("hrm_onboard.it_handoffs"))
     conn = get_db()
     try:
-        rows = xj.it_handoffs(conn, request.args.get("status") or None)
+        rows = xj.it_handoffs(conn, request.args.get("status") or None, user=_u())
     finally:
         conn.close()
     return render_template("hrm/onboard/it_handoffs.html", rows=rows, status=request.args.get("status") or "",

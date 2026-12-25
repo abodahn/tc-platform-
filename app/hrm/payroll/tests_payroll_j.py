@@ -19,6 +19,8 @@ def section(E, check):
         c.execute("INSERT INTO hrm_payslips (run_id, employee_id, period, net, verify_ref, issued_by, issued_at) "
                   "VALUES (?,?,?,?,?,?,?)", (run_id, emp[code], "2026-11", "2800.00", "V-" + code, "t", "2026-11-28"))
     c.commit()
+    html = pay.get(f"/hr/payroll/runs/{run_id}").get_data(as_text=True)
+    check("J7 scope: a run page with its buttons for the whole-company maker", f"/runs/{run_id}/recalc" in html)
     slip1 = E.one("SELECT id FROM hrm_payslips WHERE employee_id=? AND period='2026-11'", (emp["TJ-1"],))["id"]
 
     check("J7 scope: nobody is scoped by default", SC.groups(c, E.U("tj.pay")) is None
@@ -38,6 +40,10 @@ def section(E, check):
     check("J7 scope: another group's calculation trace is a 404",
           pay.get(f"/hr/payroll/runs/{run_id}/emp/{emp['TJ-1']}").status_code == 404)
     check("J7 scope: my group's trace opens", pay.get(f"/hr/payroll/runs/{run_id}/emp/{emp['TJ-2']}").status_code == 200)
+    html = pay.get(f"/hr/payroll/runs/{run_id}").get_data(as_text=True)
+    check("J7 scope: the run page offers nothing that is refused", "TJ-2" in html and not any(
+        f"/runs/{run_id}/{x}" in html for x in ("recalc", "cancel", "bank", "gl", "register.csv", "lock", "budget")))
+    check("J7 scope: ...nor does the months page", "/payroll/runs/new" not in pay.get("/hr/payroll").get_data(as_text=True))
     html = pay.get("/hr/payroll/payslips?period=2026-11").get_data(as_text=True)
     check("J7 scope: payslip list shows my group only", "TJ-2" in html and "TJ-1" not in html)
     check("J7 scope: an unscoped user still sees every group",

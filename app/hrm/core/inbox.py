@@ -13,15 +13,13 @@ from app.security import user_has_permission
 from app.timefmt import local
 
 
-def _emp(conn, emp_id, lang):
-    if not emp_id:
-        return None
-    r = conn.execute("SELECT id, employee_code, employee_name, name_ar FROM prob_employees WHERE id=?",
-                     (emp_id,)).fetchone()
-    if not r:
-        return None
-    return {"id": r["id"], "code": r["employee_code"],
-            "name": (r["name_ar"] if lang == "ar" and r["name_ar"] else r["employee_name"])}
+def _emps(conn, ids, lang):
+    """{employee id: {id, code, name}}; one query for the whole list."""
+    ids = sorted({i for i in ids if i})
+    return {r["id"]: {"id": r["id"], "code": r["employee_code"],
+                      "name": (r["name_ar"] if lang == "ar" and r["name_ar"] else r["employee_name"])}
+            for r in conn.execute("SELECT id, employee_code, employee_name, name_ar FROM prob_employees WHERE id IN "
+                                  f"({','.join('?' * len(ids))})", ids).fetchall()} if ids else {}
 
 
 def _one(conn, sql, args):
@@ -146,6 +144,7 @@ def describe(user, tasks, lang="en"):
         ids = sorted({t["instance_id"] for t in tasks})
         defs = {r["id"]: r["definition_json"] for r in conn.execute(
             f"SELECT id, definition_json FROM hrm_wf_instances WHERE id IN ({','.join('?' * len(ids))})", ids)}
+        about = []
         for t in tasks:
             ctx = json.loads(t.get("context_json") or "{}")
             try:
@@ -153,9 +152,13 @@ def describe(user, tasks, lang="en"):
             except Exception:
                 conn.rollback()
                 emp_id, parts, url = ctx.get("employee_id"), [], None
-            t["info"] = {"emp": _emp(conn, emp_id, lang), "parts": [p for p in parts if p[1] or p[0]], "url": url}
+            about.append(emp_id)
+            t["info"] = {"parts": [p for p in parts if p[1] or p[0]], "url": url}
             steps = {s["key"]: s for s in json.loads(defs.get(t["instance_id"]) or "{}").get("steps", ())}
             t["can_reject"] = bool(steps.get(t["step_key"], {}).get("on_reject"))
+        emps = _emps(conn, about, lang)
+        for t, emp_id in zip(tasks, about):
+            t["info"]["emp"] = emps.get(emp_id)
         return tasks
     finally:
         conn.close()

@@ -238,11 +238,16 @@ OTHER = {
 }
 
 
-def other_open(user):
-    """[(process key, open cases, list endpoint)] of the HR work outside the nine mapped processes, only the
-    kinds whose list this user may open. Counts are company-wide: call it for unscoped users only."""
-    keys = [k for k, (_, perms) in OTHER.items() if user_has_permission(user, perms)]
-    n = flowmap.step_counts(keys)
+def other_keys(user):
+    """The HR processes outside the nine mapped ones whose list this user may open."""
+    return [k for k, (_, perms) in OTHER.items() if user_has_permission(user, perms)]
+
+
+def other_open(user, n=None):
+    """[(process key, open cases, list endpoint)] of other_keys(). `n` = flowmap.step_counts() that covers them.
+    Counts are company-wide: call it for unscoped users only."""
+    keys = other_keys(user)
+    n = flowmap.step_counts(keys) if n is None else n
     return [(k, n[k, None][0], OTHER[k][0]) for k in keys if n.get((k, None))]
 
 

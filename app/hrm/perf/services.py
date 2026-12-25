@@ -1616,7 +1616,8 @@ def lc_sweep():
             e = _emp(conn, emp_id) or {}
             msg = f"{e.get('employee_code', '')} · {kind} · {d}"
             mgr_uid = wf._manager_of(conn, emp_id)
-            _bell_user(conn, mgr_uid, "Lifecycle decision due", msg, "/hr/perf/lifecycle", f"hrm:perf:lc:{cid}")
+            _bell_user(conn, mgr_uid, "Lifecycle decision due", msg,       # the manager's own pages: the console is HR's
+                       "/hr/probation/mine" if kind == "probation" else "/hr/team", f"hrm:perf:lc:{cid}")
             for u in _users_with(conn, PM):
                 if u["id"] != mgr_uid and hr_scope(conn, u, emp_id):
                     _bell_user(conn, u["id"], "Lifecycle decision due", msg, "/hr/perf/lifecycle", f"hrm:perf:lc:{cid}")
@@ -1722,7 +1723,7 @@ def timeline(user, emp_id):
 
         for r in rows("SELECT kind, effective_date, ref FROM hrm_employee_events WHERE employee_id=? ORDER BY id", emp_id):
             add(r["effective_date"], "event_" + r["kind"], r["ref"] or "")
-        for r in rows("SELECT id, case_no, probation_start_date, probation_end_date, status, final_outcome, department, "
+        for r in rows("SELECT id, employee_id, case_no, probation_start_date, probation_end_date, status, final_outcome, department, "
                       "section, direct_manager, section_head FROM prob_cases WHERE employee_id=? AND COALESCE(is_deleted,0)=0",
                       emp_id):
             url = f"/hr/probation/cases/{r['id']}" if can_view_case(user, dict(r, employee=e)) else None

@@ -516,12 +516,15 @@ def write_assignment(conn, emp_id, dims, valid_from, reason, user, change_id=Non
                                           "valid_to>=?) ORDER BY valid_from, id", (emp_id, vf)).fetchall()]
     later = [r for r in rows if r["valid_from"] > vf]
     if later:
+        ids = [r["change_id"] for r in later if r["change_id"]]
+        own = {c["id"]: json.loads(c["to_json"] or "{}") for c in conn.execute(     # what each later change set itself
+            f"SELECT id, to_json FROM hrm_changes WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()} if ids else {}
         now = next((r for r in reversed(rows) if r["valid_from"] <= vf), None) or dict(
             conn.execute("SELECT * FROM prob_employees WHERE id=?", (emp_id,)).fetchone())
         for c in cols:
             if dims.get(c) != now[c]:
                 for r in later:
-                    if r[c] != now[c]:
+                    if r[c] != now[c] or c in own.get(r["change_id"], ()):
                         break
                     conn.execute(f"UPDATE hrm_assignments SET {c}=? WHERE id=?", (dims.get(c), r["id"]))
     for r in rows:

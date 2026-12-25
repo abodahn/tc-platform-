@@ -91,8 +91,8 @@
   <div class="panel-pad">
     {% if p.fields %}<dl class="hrm-dl">{% for k, v in p.fields %}<dt data-i18n="hrm.rec.f.{{ {'experience_years': 'experience', 'notice_days': 'notice'}.get(k, k) }}">{{ k|replace('_', ' ')|capitalize }}</dt><dd>{{ v|ut }}</dd>{% endfor %}</dl>
     {% else %}<div class="muted" data-i18n="hrm.rec.cand.pf.none">Nothing recorded about the experience yet.</div>{% endif %}
-    <div class="hrm-acts hrm-sec">{% for d in p.docs %}<a class="btn btn-ghost btn-sm" data-file-download href="{{ url_for('hrm_recruit.candidate_file', cid=p.cand_id, did=d.id) }}"><span data-i18n="hrm.rec.doc.{{ d.doc_type }}">{{ d.doc_type }}</span> · {{ d.title or d.file_name }}</a>
-      {% else %}<span class="muted" data-i18n="hrm.rec.cand.pf.no_cv">No CV or certificate uploaded.</span>{% endfor %}</div>
+    {% if p.files %}<div class="hrm-acts hrm-sec">{% for d in p.docs %}<a class="btn btn-ghost btn-sm" data-file-download href="{{ url_for('hrm_recruit.candidate_file', cid=p.cand_id, did=d.id) }}"><span data-i18n="hrm.rec.doc.{{ d.doc_type }}">{{ d.doc_type }}</span> · {{ d.title or d.file_name }}</a>
+      {% else %}<span class="muted" data-i18n="hrm.rec.cand.pf.no_cv">No CV or certificate uploaded.</span>{% endfor %}</div>{% endif %}
   </div></div>
 {%- endmacro %}
 

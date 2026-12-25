@@ -8,7 +8,8 @@ HR workflow engine — small, generic, driven by the definitions in processes.py
 Fixed controls: only the assignee, a holder of the task's role, or an active
 delegate may act; the requester and the subject employee (or a delegate of either)
 never act on a 'decision' step of their case; nobody decides two decision steps of one
-instance, directly or by delegation; a step nobody left can take goes to a named backup
+instance, directly or by delegation; an account limited to a department (users.scope_department) takes no
+desk step about an employee outside it; a step nobody left can take goes to a named backup
 role (BACKUP), and when there is none the super admins are rung; a reject
 needs a reason; a closed task cannot be acted on twice (atomic status flip). Every
 transition is written to hrm_wf_log. A running instance keeps the definition it
@@ -200,14 +201,38 @@ def _blocked(conn, inst, ctx):
     return {u for u in {inst["requester_user_id"]} if u} | _subject_users(conn, _subject_employee(inst, ctx))
 
 
+def outside_dept(conn, emps):
+    """{employee id: the active accounts limited (users.scope_department) to another department than theirs}."""
+    from app.security import user_permissions
+    ids = sorted({e for e in emps if e})
+    lim = [r for r in conn.execute(
+        "SELECT id, role, extra_perms, LOWER(TRIM(scope_department)) AS dept FROM users WHERE is_active=1 AND "
+        "COALESCE(TRIM(scope_department),'')<>''").fetchall() if "*" not in user_permissions(dict(r))] if ids else ()
+    if not lim:
+        return {e: set() for e in ids}
+    dept = {r["id"]: {r["a"], r["b"]} for r in conn.execute(          # the rule of core.services.dept_scope_sql
+        "SELECT e.id, LOWER(TRIM(e.department)) AS a, LOWER(TRIM(d.name_en)) AS b FROM prob_employees e "
+        f"LEFT JOIN hrm_departments d ON d.id=e.dept_id WHERE e.id IN ({','.join('?' * len(ids))})", ids).fetchall()}
+    return {e: {u["id"] for u in lim if u["dept"] not in dept.get(e, ())} for e in ids}
+
+
+def _outside(conn, tasks):
+    """{task id: the accounts whose department limit bars them from it}: every desk step about an employee outside
+    it. Never whoever holds a person's own step by name (line manager, requester, the employee)."""
+    emp = {t["id"]: _subject_employee(t, json.loads(t["context_json"] or "{}")) for t in tasks}
+    far = outside_dept(conn, emp.values())
+    return {t["id"]: far.get(emp[t["id"]], set()) - (
+        set() if (t["assignee_scope"] or "").startswith("role:") else {t["assignee_user_id"]}) for t in tasks}
+
+
 def _bars(conn, tasks):
     """{task id: the users who may not take that step}. Any step: the subject, except a 'task' addressed
-    to them by name (their self review). A decision: also the requester and whoever already decided
-    another decision step of the instance. A step of _OTHER_HAND: also whoever decided the steps it names.
-    `tasks` are rows of _TASK_SQL."""
+    to them by name (their self review), and the accounts limited to another department (_outside). A decision:
+    also the requester and whoever already decided another decision step of the instance. A step of
+    _OTHER_HAND: also whoever decided the steps it names. `tasks` are rows of _TASK_SQL."""
     if not tasks:
         return {}
-    emp = {t["id"]: _subject_employee(t, json.loads(t["context_json"] or "{}")) for t in tasks}
+    emp, far = {t["id"]: _subject_employee(t, json.loads(t["context_json"] or "{}")) for t in tasks}, _outside(conn, tasks)
     subj, done = _subject_map(conn, emp.values()), {}
     other = lambda t: _OTHER_HAND.get((t["process_key"], t["step_key"]), ())        # noqa: E731
     ids = sorted({t["instance_id"] for t in tasks if t["kind"] == "decision" or other(t)})
@@ -223,15 +248,21 @@ def _bars(conn, tasks):
         else:
             bar.discard(t["assignee_user_id"])
             bar |= {u for s, u in done.get(t["instance_id"], ()) if s in other(t)}
-        out[t["id"]] = bar - {None}
+        out[t["id"]] = (bar | far[t["id"]]) - {None}
     return out
 
 
-def _bar(conn, inst, kind, step_key, uid=None):
-    """_bars() for one step of one instance (uid = the person it is addressed to by name)."""
-    return _bars(conn, [{"id": 0, "instance_id": inst["id"], "process_key": inst["process_key"], "kind": kind, "step_key": step_key,
-                         "assignee_user_id": uid, "subject_type": inst["subject_type"], "subject_id": inst["subject_id"],
-                         "requester_user_id": inst["requester_user_id"], "context_json": inst["context_json"]}])[0]
+def _as_task(inst, kind, step_key, uid=None, scope="role:"):
+    """One step of one instance shaped like a row of _TASK_SQL (uid = the person it is addressed to by name,
+    scope = the step's `assignee`; the default is a desk's step)."""
+    return {"id": 0, "instance_id": inst["id"], "process_key": inst["process_key"], "kind": kind, "step_key": step_key,
+            "assignee_user_id": uid, "assignee_scope": scope, "subject_type": inst["subject_type"],
+            "subject_id": inst["subject_id"], "requester_user_id": inst["requester_user_id"], "context_json": inst["context_json"]}
+
+
+def _bar(conn, inst, *step):
+    """_bars() for one step of one instance; `step` as in _as_task()."""
+    return _bars(conn, [_as_task(inst, *step)])[0]
 
 
 # (process, work step): the decisions whose signer never does that work too: one person must not approve a
@@ -245,6 +276,8 @@ _OTHER_HAND = {("p23a_advance", "disburse"): ("payroll_manager",)}
 BACKUP = {"hr_manager": ("factory_manager", "ceo"), "payroll_manager": ("hr_manager",),
           "finance_payroll": ("factory_manager", "ceo"), "factory_manager": ("ceo",), "ceo": ("factory_manager",),
           "hr_personnel": ("hr_personnel_manager", "hr_manager")}
+# work steps done on the employee file: HR administration may open that file, the factory manager may not
+_RECORD_WORK = ("p21_employee_file",)
 # personnel work the personnel manager does not stand in for: they sign that file themselves (p21), or have
 # no right to do it (onboarding, travel desk)
 _NOT_PERSONNEL_MANAGER = ("p21_employee_file", "p14_onboarding", "trv_travel")
@@ -272,27 +305,31 @@ def _acting_roles(role, rmap):
     return rs | {x for r in rs for x in rmap.get(r, ())}
 
 
-def _holders(conn, role, rmap, need=None):
+def _holders(conn, role, rmap, need=None, users=None):
+    """`users` = the active accounts (id, role, extra_perms) when the caller has read them already."""
     from app.security import user_has_permission
     rs = sorted(_acting_roles(role, rmap))
-    rows = conn.execute("SELECT id, role, extra_perms FROM users WHERE is_active=1 AND role IN (%s)"
-                        % ",".join("?" * len(rs)), rs).fetchall() if rs else ()
-    return {r["id"] for r in rows if not need or user_has_permission(dict(r), need)}
+    if users is None:
+        users = conn.execute("SELECT id, role, extra_perms FROM users WHERE is_active=1 AND role IN (%s)"
+                             % ",".join("?" * len(rs)), rs).fetchall() if rs else ()
+    return {r["id"] for r in users if r["role"] in rs and (not need or user_has_permission(dict(r), need))}
 
 
-def _backup(conn, role, bar, rmap, pk=None):
+def _backup(conn, role, bar, rmap, pk=None, kind=None, users=None):
     """(role, user ids) of the first desk with somebody who may act: the step's own role, else its
-    backups. Nobody at all: (role, empty set)."""
+    backups. Nobody at all: (role, empty set). `users` as in _holders()."""
     todo, seen = [role], []
     while todo:
         r = todo.pop(0)
         if r in seen:
             continue
         seen.append(r)
-        ids = _holders(conn, r, rmap, _NEED.get(pk)) - bar
+        ids = _holders(conn, r, rmap, _NEED.get(pk), users) - bar
         if ids:
             return r, ids
         for x in r.split("|"):
+            if x == "hr_manager" and kind == "task" and pk in _RECORD_WORK:
+                todo.append("hr_admin")
             todo += [b for b in BACKUP.get(x, ("hr_manager",))
                      if b != "hr_personnel_manager" or pk not in _NOT_PERSONNEL_MANAGER]
     return role, set()
@@ -454,7 +491,7 @@ def _enter(conn, inst, defn, ctx, key, actor, from_step, outbox, st):
         now = utcnow()
         for m in live:
             uid, role = _resolve(conn, inst, ctx, m["assignee"], m.get("fallback_role"))
-            bar, why = _bar(conn, dict(inst, context_json=json.dumps(ctx)), m["kind"], m["key"], uid), None
+            bar, why = _bar(conn, dict(inst, context_json=json.dumps(ctx)), m["kind"], m["key"], uid, m["assignee"]), None
             if uid and uid in bar:     # never a dead lock on somebody who cannot decide
                 why = f"{m['assignee']} is the requester or subject, or already decided a step"
                 uid, role = None, "hr_manager"
@@ -463,7 +500,7 @@ def _enter(conn, inst, defn, ctx, key, actor, from_step, outbox, st):
             who = {uid}
             if not uid:
                 want = role
-                role, who = _backup(conn, want, bar, rmap, inst["process_key"])
+                role, who = _backup(conn, want, bar, rmap, inst["process_key"], m["kind"])
                 if role != want or not who:
                     why = f"{why}; " if why else ""
                     why += f"nobody can act as role:{want}"
@@ -581,11 +618,11 @@ def _move(conn, inst, t, reason, actor, uid, role, skip=(), again=None):
     Never to the subject, the requester, `skip`, or whoever decided another step. False = already closed."""
     from .processes import PROCESSES
     ctx = json.loads(inst["context_json"] or "{}")
-    bar = _bar(conn, inst, t["kind"], t["step_key"]) | _blocked(conn, inst, ctx) | set(skip)
+    bar = _bar(conn, inst, t["kind"], t["step_key"], uid, t["assignee_scope"]) | _blocked(conn, inst, ctx) | set(skip)
     who = {uid}
     if uid in bar or not _active(conn, uid):
         uid = None
-        role, who = _backup(conn, desk(t) or role or "hr_manager", bar, role_map(conn), inst["process_key"])
+        role, who = _backup(conn, desk(t) or role or "hr_manager", bar, role_map(conn), inst["process_key"], t["kind"])
     if not (conn.execute("UPDATE hrm_wf_tasks SET assignee_user_id=?, assignee_role=? WHERE id=? AND status='open'",
                          (uid, None if uid else role, t["id"])).rowcount or 0):
         return False
@@ -735,16 +772,19 @@ def act(task_id, user, decision, reason=None, data=None):
         ctx = json.loads(inst["context_json"] or "{}")
         # requester, subject, and anyone acting on their delegation never decide their own case
         gate = t["kind"] == "decision"
-        bar = _bar(conn, inst, t["kind"], t["step_key"], t["assignee_user_id"])
-        blocked = _blocked(conn, inst, ctx) if gate else bar
+        step_ = _as_task(inst, t["kind"], t["step_key"], t["assignee_user_id"], t["assignee_scope"])
+        bar, far = _bars(conn, [step_])[0], _outside(conn, [step_])[0]
+        blocked = _blocked(conn, inst, ctx) if gate else bar - far
         if user["id"] in blocked:
             mine = gate or user["id"] in _subject_users(conn, _subject_employee(inst, ctx))
             return {"ok": False, "error": "self_approval" if mine else "hrm.msg.already_decided"}
-        allowed, via = _may_act(conn, t, user, bar if gate else ())
+        allowed, via = _may_act(conn, t, user, bar if gate else far)      # a limited account lends no more than it has
         if user["id"] in bar or not allowed:
-            if gate and _may_act(conn, t, user, blocked)[0]:      # only the two-decisions rule stops them
+            if user["id"] in far:                                       # the case is outside their department
+                return {"ok": False, "error": "not_assignee"}
+            if gate and _may_act(conn, t, user, blocked | far)[0]:      # only the two-decisions rule stops them
                 return {"ok": False, "error": "hrm.msg.already_decided"}
-            laundered = gate and _may_act(conn, t, user)[0]
+            laundered = gate and _may_act(conn, t, user, far)[0]
             return {"ok": False, "error": "self_approval" if laundered else "not_assignee"}
         defn = json.loads(inst["definition_json"])
         step = _steps(defn)[t["step_key"]]
@@ -862,9 +902,9 @@ def pending_for(user):
         # cheap authority check first (no queries; a superset of the final answer), so the
         # subject / requester / earlier-decision lookups run only for tasks this user could act on at all
         rows = [r for r in rows if _may_act(conn, r, user, (), dl, rmap)[0]]
-        bars = _bars(conn, rows)
+        bars, far = _bars(conn, rows), _outside(conn, rows) if dl else {}
         keep = [r for r in rows if user["id"] not in bars[r["id"]]
-                and _may_act(conn, r, user, bars[r["id"]] if r["kind"] == "decision" else (), dl, rmap)[0]]
+                and _may_act(conn, r, user, bars[r["id"]] if r["kind"] == "decision" else far.get(r["id"], ()), dl, rmap)[0]]
         out = _with_titles(keep)
         if memo is not None:
             memo[user["id"]] = out
@@ -924,7 +964,7 @@ def daily_sweep():
                      f"{step['assignee']}: {_SIGNED_WHY}", t["id"])
                 _enter(conn, inst, defn, ctx, step["on_approve"], "system", t["step_key"], box, _settings())
                 closed.append((box, inst, t["process_title"]))
-            elif _backup(conn, role, bar, rmap, t["process_key"])[1]:
+            elif _backup(conn, role, bar, rmap, t["process_key"], t["kind"])[1]:
                 moved += _move(conn, inst, t, "nobody could act on this step", "system", None, role)
             else:
                 _ring(conn, inst, t["process_title"], t["id"], (), f":{day}")

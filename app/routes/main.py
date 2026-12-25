@@ -1529,11 +1529,13 @@ def search():
                   lambda r: f"payroll {r['period']} {r['status']}",
                   lambda r: {"type": "payroll", "name": f"Payroll {r['period']} v{r['version']}",
                              "sub": r["status"], "url": url_for("hrm_pay.run_view", run_id=r["id"])})
+            from app.hrm.payroll import scope_j as _payscope
+            _ps, _pargs = _payscope.sql(conn, user)          # the department / pay-group limit of the advances page
             _scan("SELECT a.id,a.ref,a.status,p.employee_code,p.employee_name FROM hrm_advances a "
-                  "JOIN prob_employees p ON p.id=a.employee_id ORDER BY a.id DESC LIMIT 300",
+                  f"JOIN prob_employees p ON p.id=a.employee_id WHERE 1=1{_ps} ORDER BY a.id DESC LIMIT 300",
                   lambda r: f"{r['ref']} {r['employee_code']} {r['employee_name'] or ''}",
                   lambda r: {"type": "advance", "name": f"{r['ref']} · {r['employee_name'] or ''}",
-                             "sub": r["status"], "url": url_for("hrm_pay.advance_view", adv_id=r["id"])})
+                             "sub": r["status"], "url": url_for("hrm_pay.advance_view", adv_id=r["id"])}, _pargs)
         # --- end lane C ---
         # ---- HR lane D: candidates (never the national ID), requisitions, vacancies, onboarding plans ----
         if user_has_permission(user, "hrm_recruit_view"):
@@ -1550,11 +1552,13 @@ def search():
                   lambda r: {"type": "vacancy", "name": f"{r['ref']} · {r['title_en']}", "sub": "Vacancy",
                              "url": url_for("hrm_recruit.vacancy", vid=r["id"])})
         if user_has_permission(user, "hrm_onboard_view"):
+            from app.hrm.core.services import dept_scope_sql
+            _os, _oargs = dept_scope_sql(user, "e")
             _scan("SELECT p.id,p.ref,e.employee_name,e.employee_code FROM hrm_onb_plans p JOIN prob_employees e "
-                  "ON e.id=p.employee_id ORDER BY p.id DESC LIMIT 300",
+                  f"ON e.id=p.employee_id WHERE {_os} ORDER BY p.id DESC LIMIT 300",
                   lambda r: f"{r['ref']} {r['employee_name']} {r['employee_code']}",
                   lambda r: {"type": "onboarding", "name": f"{r['ref']} · {r['employee_name']}", "sub": "Onboarding plan",
-                             "url": url_for("hrm_onboard.plan", pid=r["id"])})
+                             "url": url_for("hrm_onboard.plan", pid=r["id"])}, _oargs)
         # ---- end lane D ----
         # ---- HR lane J: positions, issued letters, IT hand-offs, candidate imports, internal vacancies ----
         if not proc_only:
