@@ -44,7 +44,7 @@ def add_adjustment(conn, emp_id, target, origin, category, label, amount, reason
     if category not in ADJ_CATEGORIES:
         return None, "bad_category"
     if _period_status(conn, target) != "open":
-        return None, "period_locked"
+        return None, "period_locked" if _period_status(conn, target) else "no_period"
     if after_cutoff(conn, target):
         return None, "after_cutoff"
     if origin:
@@ -201,7 +201,7 @@ def add_penalty(conn, emp_id, period, days, reason, user, ref=None):
     """`ref` = the employee-relations case number, or the document a correction rests on. The ER module
     sends its case inside the reason ("ER case <ref>: ...")."""
     if _period_status(conn, period) != "open":
-        return None, "period_locked"
+        return None, "period_locked" if _period_status(conn, period) else "no_period"
     if after_cutoff(conn, period):
         return None, "after_cutoff"
     if not _emp_ok(conn, emp_id):
@@ -248,6 +248,17 @@ def decide_penalty(conn, pen_id, decision, user, reason=None):
         return err
     conn.execute("UPDATE hrm_penalty_ledger SET status=?, checker=?, decided_at=?, decision_reason=? WHERE id=?",
                  (_NEW_STATUS[decision], user["username"], utcnow(), (reason or "").strip()[:300] or None, pen_id))
+    if decision != "approve":              # lane G: the disciplinary case it came from can be sent again
+        from app.hrm.core.services import audit
+        c = conn.execute("SELECT id, ref FROM hrm_er_cases WHERE penalty_id=?", (pen_id,)).fetchone()
+        why = " ".join((reason or "").split())[:200]
+        if c:
+            conn.execute("UPDATE hrm_er_cases SET penalty_id=NULL, penalty_period=NULL, updated_at=? WHERE id=?",
+                         (utcnow(), c["id"]))
+            audit(conn, user, "hrm_er_penalty_rejected", f"{c['ref']}: penalty {pen_id} ({p['period']}) -> none")
+        bell.to_users(conn, [p["maker"]], f"hrm:pay:pen:{pen_id}:{_NEW_STATUS[decision]}", "Penalty days rejected",
+                      f"{c['ref'] if c else 'Manual penalty'} {p['period']}: " + (why or "no reason given"),
+                      f"/hr/er/cases/{c['id']}" if c else "/hr/payroll/penalties")
     if decision != "reject":                       # the worker hears of every cut, and of its withdrawal
         title, msg = (("Penalty days recorded", f"{p['days']} penalty day(s) will be deducted from your pay of {p['period']}")
                       if decision == "approve" else

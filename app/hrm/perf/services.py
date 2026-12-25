@@ -1503,6 +1503,12 @@ def pip_action(pid, action, form, user):
                              "updated_at=? WHERE id=?", (out, note, user["id"], now, now, pid))
                 _bell_user(conn, p["emp_user_id"], "Performance improvement plan closed",
                            "Your performance improvement plan was closed", "/hr/me/reviews", f"hrm:perf:pipoff:{pid}")
+                if out == "failed":           # somebody in HR decides what follows; the closer already knows
+                    for u in _users_with(conn, (PM, PA)):
+                        if u["id"] not in (user["id"], p["emp_user_id"]) and hr_scope(conn, u, p["employee_id"]):
+                            S.bell(conn, "Improvement plan failed", f"{p['ref']} closed as failed: decide the next step",
+                                   f"/hr/perf/pips/{pid}", ext_key=f"hrm:perf:pipfail:{pid}:{u['username']}",
+                                   target_user=u["username"])
         elif action == "cancel":
             if p["status"] not in ("draft", "active") or not hr:
                 return False, "hrm.perf.err.forbidden"

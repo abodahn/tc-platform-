@@ -21,7 +21,8 @@
     {% for e in rows %}
       <tr><td><a href="{{ url_for('hrm_core.employee', emp_id=e.id) }}"><b>{{ e.display_name }}</b></a></td><td>{{ e.employee_code }}</td><td>{{ e.job or '—' }}</td>
         <td>{{ ui.status('hrm.core.st.', e.status) }}</td>
-        <td>{% if e.status == 'active' %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_changes.change_new', employee_id=e.id) }}" data-i18n="hrm.chg.new">Request a job change</a>{% endif %}</td></tr>
+        <td>{% if e.status == 'active' %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_changes.change_new', employee_id=e.id) }}" data-i18n="hrm.chg.new">Request a job change</a>
+          <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_er.report_violation', emp_id=e.id) }}" data-i18n="hrm.er.vio.title">Report a violation</a>{% endif %}</td></tr>
     {% else %}<tr><td colspan="5" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.team.empty">Nobody reports to you in HR records.</td></tr>{% endfor %}
     </tbody>
   </table>

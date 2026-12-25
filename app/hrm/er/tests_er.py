@@ -66,7 +66,8 @@ def make_world(prefix):
                                ("g.w2", "normal_user", "G-W2"), ("g.sup", "normal_user", "G-SUP"),
                                ("g.plain", "normal_user", None), ("g.hse", "hse_officer", None),
                                ("g.eth", "ethics_officer", None), ("g.cmpl", "compliance_officer", None),
-                               ("g.aud", "hr_auditor", None), ("g.owner", "normal_user", None)):
+                               ("g.aud", "hr_auditor", None), ("g.owner", "normal_user", None),
+                               ("g.pers", "hr_personnel_manager", None), ("g.ta", "hr_ta_officer", None)):
             c.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, employee_id, created_at) "
                       "VALUES (?, 'x', ?, ?, 1, ?, '2026-01-01')", (un, "Demo " + un, role, code))
             uid[un] = c.execute("SELECT id FROM users WHERE username=?", (un,)).fetchone()["id"]
@@ -230,6 +231,15 @@ def run():
               and res["error"] == "hrm.er.err.no_decision" and not case(cid)["decided_at"], res)
         check("a non-holder cannot use the decision form", fm.post(f"/hr/er/cases/{cid}/decide",
               data=dict(D, outcome="caution", rationale="x")).status_code == 302 and not case(cid)["decided_at"])
+        check("no outcome in days while the rules are BLOCKED (not from the form, not from a prepared draft)",
+              E.decide(U("g.hrm"), cid, {"outcome": "deduction", "rationale": "Demo", "days": "2"}) == "hrm.er.err.days_blocked"
+              and not case(cid)["decided_at"])
+
+        def confirm(max_days, **over):
+            return hrm.post("/hr/er/settings", data=dict(D, **{
+                "er.notice_days": "2", "er.response_days": "2", "er.appeal_days": "7", "er.max_deduction_days": max_days,
+                "er.rules_effective_from": ""}, ladder=list(E.SANCTIONS), **{"confirm": "1", **over}))
+        confirm("5")
         check("deduction needs valid days",
               E.decide(U("g.hrm"), cid, {"outcome": "deduction", "rationale": "Demo", "days": "0"}) == "hrm.er.err.days")
         check("a sanction off the ladder is refused",
@@ -271,6 +281,7 @@ def run():
               and str(E.effective_days(c)) in ("1", "1.000"), c)
 
         # ---- payroll link stays BLOCKED until the rules are confirmed -------------------------
+        confirm("6", confirm="")
         check("payroll link refused while rules are BLOCKED", E.send_penalty(U("g.spec"), cid) == "hrm.er.err.rules_blocked"
               and not case(cid)["penalty_id"])
         rv = hrm.post("/hr/er/settings", data=dict(D, **{"er.notice_days": "2", "er.response_days": "2", "er.appeal_days": "7",
@@ -280,7 +291,7 @@ def run():
         check("HR confirms the rules (named, dated)", r["status"] == "confirmed" and "g.hrm" in r["confirmed_by"]
               and r["max_days"] == 5, r)
         check("a payroll refusal is passed on (no open payroll month yet)",
-              E.send_penalty(U("g.spec"), cid) == "hrm.er.err.pay_period_locked")
+              E.send_penalty(U("g.spec"), cid) == "hrm.er.err.pay_no_period")
         with app.app_context():
             from app.db import get_db
             cx = get_db()
@@ -294,6 +305,20 @@ def run():
         check("final days go to the payroll penalty ledger (pending its checker)", pen and pen["status"] == "pending"
               and pen["employee_id"] == emp["G-W1"] and str(pen["days"]) in ("1", "1.000"), pen)
         check("sent once only", E.send_penalty(U("g.spec"), cid) == "hrm.er.err.not_final")
+
+        # ---- payroll's checker refuses the days: the case can be sent again ---------------------
+        from app.db import get_db as _gdb
+        from app.hrm.payroll import ledgers as LG
+        cx = _gdb()
+        ok_ = LG.decide_penalty(cx, pen["id"], "reject", U("g.fm"), "wrong month (demo)")
+        cx.commit()
+        cx.close()
+        bl = q1("SELECT * FROM notifications WHERE target_user='g.spec' AND ext_key LIKE ?", f"hrm:pay:pen:{pen['id']}:rejected%")
+        check("a rejected penalty frees the case and rings its maker with the reason",
+              ok_ is None and case(cid)["penalty_id"] is None and bl and "wrong month (demo)" in bl["message"]
+              and bl["link"].endswith(f"/hr/er/cases/{cid}")
+              and q1("SELECT 1 AS x FROM audit_logs WHERE action='hrm_er_penalty_rejected'"), (ok_, bl))
+        check("... and the days can be sent again", E.send_penalty(U("g.spec"), cid) is None and case(cid)["penalty_id"])
         hrm.post("/hr/er/settings", data=dict(D, **{"er.notice_days": "3", "er.response_days": "2", "er.appeal_days": "7",
                                                    "er.max_deduction_days": "5", "er.rules_effective_from": ""},
                                              ladder=["deduction"]))
@@ -328,6 +353,7 @@ def run():
               E.decide(U("g.hrm"), cid2, {"outcome": "caution", "rationale": "Demo"}) == "hrm.er.err.conflict")
         check("... and the refusal is audited", q1("SELECT COUNT(*) AS n FROM audit_logs WHERE username='g.hrm' AND "
                                                     "action='hrm_er_conflict_refused'")["n"] >= 2)
+        confirm("5")
         check("with a written waiver it is recorded and flagged",
               E.decide(U("g.hrm"), cid2, {"outcome": "deduction", "days": "2", "rationale": "Demo",
                                           "conflict_note": "Only HR manager on site (demo)"}) == None
@@ -427,6 +453,98 @@ def run():
               fm.get(f"/hr/er/cases/{cid6}").status_code == 200
               and E.decide_appeal(U("g.fm"), cid6, {"appeal_outcome": "dismissed", "appeal_text": "Demo"}) is None
               and case(cid6)["status"] == "closed", case(cid6))
+
+        # ---- held-back increment / bonus, dismissal referral -------------------------------------
+        def decided(who_, cl, data):
+            n, _ = E.open_case(U("g.spec"), {"employee_id": emp[who_], "case_type": "disciplinary", "title": "Demo after"})
+            E.record_step(U("g.spec"), n, {"stage": "notified", "body": "Demo allegation"})
+            cl.post(f"/hr/me/cases/{n}/respond", data=dict(D, text="Demo answer"))
+            wf.act(task(n, "investigate")["id"], U("g.spec"), "approve", None)
+            return n, E.decide(hrm_np, n, dict(data, rationale="Demo"))
+
+        def ended(n):                                     # the appeal window passes
+            cx_ = _gdb()
+            cx_.execute("UPDATE hrm_er_cases SET appeal_deadline='2000-01-01' WHERE id=?", (n,))
+            cx_.commit()
+            cx_.close()
+            E.sweep()
+            return case(n)["status"] == "closed"
+
+        def holds():
+            cx_ = _gdb()
+            try:
+                return E.raise_holds(cx_, set(emp.values()))
+            finally:
+                cx_.close()
+        until = (S.today() + timedelta(days=90)).isoformat()
+        confirm("5")
+        cid7, e7 = decided("G-W1", w1, {"outcome": "increment_postponed"})
+        check("holding back an increment needs an end date", e7 == "hrm.er.err.hold_until"
+              and E.decide(hrm_np, cid7, {"outcome": "increment_postponed", "rationale": "Demo",
+                                          "hold_until": S.today().isoformat()}) == "hrm.er.err.hold_until")
+        e7 = E.decide(hrm_np, cid7, {"outcome": "increment_postponed", "rationale": "Demo", "hold_until": until})
+        check("... then it is stored and told to the employee", e7 is None and case(cid7)["hold_until"] == until
+              and until in w1.get(f"/hr/me/cases/{cid7}").get_data(as_text=True), (e7, case(cid7)))
+        check("the hold warns nobody before the decision is final", holds() == {})
+        check("... and warns whoever raises the pay once it is", ended(cid7) and holds() == {emp["G-W1"]: until}
+              and until in client("g.pers").get(f"/hr/changes/new?employee_id={emp['G-W1']}").get_data(as_text=True)
+              and until not in client("g.pers").get(f"/hr/changes/new?employee_id={emp['G-W2']}").get_data(as_text=True))
+        cid8, e8 = decided("G-W2", w2, {"outcome": "dismissal_referral"})
+        bell8 = ("SELECT * FROM notifications WHERE target_user=? AND ext_key LIKE ?")
+        check("a dismissal referral rings nobody while it can be appealed", e8 is None
+              and not q1(bell8, "g.pers", f"hrm:er:{cid8}:dismissal%"))
+        done8 = ended(cid8)
+        b8 = q1(bell8, "g.pers", f"hrm:er:{cid8}:dismissal%")
+        check("a final one rings HR with a link that opens the exit for that employee", done8 and b8
+              and b8["link"].endswith(f"/hr/exits/new?employee_id={emp['G-W2']}")
+              and not q1(bell8, "g.w2", f"hrm:er:{cid8}:dismissal%")
+              and client("g.pers").get(f"/hr/exits/new?employee_id={emp['G-W2']}").status_code == 200, b8)
+        check("... also when the employee is an HR account: never told in advance",
+              "g.spec" in (lambda cx_: (E._subject_accounts(cx_, emp["G-SPEC"]), cx_.close())[0])(_gdb()))
+
+        # ---- a supervisor reports a violation ------------------------------------------------------
+        sup = client("g.sup")
+        vio = dict(D, title="Demo unsafe forklift use", description="Demo: seen on the line")
+        check("the form opens for a direct report only",
+              sup.get(f"/hr/team/{emp['G-W1']}/violation").status_code == 200
+              and sup.get(f"/hr/team/{emp['G-SPEC']}/violation").status_code == 404
+              and sup.get(f"/hr/team/{emp['G-SUP']}/violation").status_code == 404
+              and w2.get(f"/hr/team/{emp['G-W1']}/violation").status_code == 404)
+        w2.post(f"/hr/team/{emp['G-W1']}/violation", data=vio)
+        check("somebody who is not the manager cannot file one",
+              not q1("SELECT 1 AS x FROM hrm_er_cases WHERE title='Demo unsafe forklift use'"))
+        rv = sup.post(f"/hr/team/{emp['G-W1']}/violation", data=vio)
+        v = q1("SELECT * FROM hrm_er_cases WHERE title='Demo unsafe forklift use'")
+        check("a manager's report is a disciplinary case with a workflow and the manager as reporter",
+              rv.status_code == 302 and v and v["case_type"] == "disciplinary" and v["wf_instance_id"]
+              and v["raised_by_employee_id"] == emp["G-SUP"] and v["owner_user_id"] is None and not v["decided_at"], v)
+        check("... ER is told, the subject is not, and the manager gets no case page",
+              q1("SELECT 1 AS x FROM notifications WHERE target_user='g.spec' AND ext_key LIKE ?", f"hrm:er:{v['id']}:new%")
+              and not q1("SELECT 1 AS x FROM notifications WHERE target_user='g.w1' AND ext_key LIKE ?", f"hrm:er:{v['id']}:%")
+              and sup.get(f"/hr/er/cases/{v['id']}").status_code in (302, 403, 404)
+              and sup.get(f"/hr/me/cases/{v['id']}").status_code == 404
+              and not any(x["subject_type"] == "er_case" for x in S.my_requests(U("g.sup")))
+              and w1.get(f"/hr/me/cases/{v['id']}").status_code == 404)
+        check("the team page offers it", f"/hr/team/{emp['G-W1']}/violation" in sup.get("/hr/team").get_data(as_text=True))
+
+        # ---- evidence files -------------------------------------------------------------------------
+        import io as _io
+        PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 40
+        ev = f"/hr/er/cases/{v['id']}/evidence"
+        spec.post(ev, data=dict(D, kind="photo" if "photo" in E.EVIDENCE_KINDS else "document", description="Demo photo",
+                                file=(_io.BytesIO(PNG), "demo.png")), content_type="multipart/form-data")
+        f_ = q1("SELECT * FROM hrm_er_evidence WHERE case_id=? AND file_name='demo.png'", v["id"])
+        url = f"{ev}/{f_['id']}/file" if f_ else ""
+        rv = spec.get(url)
+        check("a handler attaches a photo and opens it; the opening is audited", f_ and rv.status_code == 200 and rv.data == PNG
+              and q1("SELECT 1 AS x FROM audit_logs WHERE action='hrm_er_evidence_open' AND username='g.spec'"), rv.status_code)
+        check("... nobody else opens it: subject, reporter, another case's address",
+              w1.get(url).status_code in (302, 403, 404) and sup.get(url).status_code in (302, 403, 404)
+              and spec.get(f"/hr/er/cases/{cid}/evidence/{f_['id']}/file").status_code == 404)
+        spec.post(ev, data=dict(D, kind="document", description="Demo script", file=(_io.BytesIO(b"<html>x"), "demo.png")),
+                  content_type="multipart/form-data")
+        check("a file that is not what its name says is refused with the whole entry",
+              not q1("SELECT 1 AS x FROM hrm_er_evidence WHERE description='Demo script'"))
 
         # ---- self-service grievance -----------------------------------------------------------
         rv = w2.post("/hr/me/cases", data=dict(D, title="Demo shift grievance", description="Demo text"))

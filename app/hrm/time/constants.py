@@ -28,6 +28,8 @@ LEAVE_TYPES = [
     # per event / once in service, granted on request with a document: never accrued as a balance
     ("maternity", "Maternity leave", "إجازة وضع", "Doğum izni", 1, 0, 1, "calendar", None),
     ("hajj", "Hajj leave", "إجازة حج", "Hac izni", 1, 0, 1, "calendar", None),
+    # entered by HR from the medical note of a safety incident; who pays it and for how long waits for HR / Legal
+    ("work_injury", "Work-injury leave", "إجازة إصابة عمل", "İş kazası izni", 1, 0, 1, "calendar", None),
     # the legacy /people type, kept so old ppl_leave rows still resolve
     ("other", "Other leave", "إجازة أخرى", "Diğer izin", 1, 1, 0, "calendar", None),
 ]

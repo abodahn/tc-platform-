@@ -45,6 +45,7 @@
         {% for m in opts.managers %}{% if m.id != emp.id %}<option value="{{ m.id }}" {{ 'selected' if form.get('manager_employee_id') == m.id|string }}>{{ m.employee_code }} — {{ m.employee_name }}</option>{% endif %}{% endfor %}</select></div>
     </div>
     <h4 class="mt-4" data-i18n="hrm.chg.pay">Pay</h4>
+    {% if hold %}<div class="hra-blocked" role="note"><span data-i18n="hrm.chg.hold">A decision on file holds back a raise or bonus until</span> <bdi>{{ hold }}</bdi>. <span data-i18n="hrm.chg.hold_ask">Check with employee relations first.</span></div>{% endif %}
     {{ pay_inputs(fields, amounts, form, {}) }}
     {% if paid %}<p class="hra-blocked"><span data-i18n="hrm.chg.paid_until">Payroll is already closed up to</span> <b dir="ltr">{{ paid }}</b>. <span data-i18n="hrm.chg.paid_help">A pay change that starts in a closed month creates one payroll difference per month, which Payroll checks before it is paid.</span></p>{% endif %}
     <p class="muted" style="font-size:14px">{% if threshold %}<span data-i18n="hrm.chg.threshold">Above this raise the Factory Manager also approves (%)</span>: <b dir="ltr">{{ threshold }}</b>{% endif %}</p>

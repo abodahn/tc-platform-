@@ -104,7 +104,7 @@ def run():
             c.execute("SELECT COUNT(*) AS n FROM hrm_leave_rules").fetchone()["n"],
             c.execute("SELECT COUNT(*) AS n FROM hrm_holidays").fetchone()["n"]))
         check("the six Egyptian types are seeded", {r["code"] for r in c.execute("SELECT code FROM hrm_leave_types")}
-              >= {"annual", "casual", "sick", "unpaid", "maternity", "hajj"})
+              >= {"annual", "casual", "sick", "unpaid", "maternity", "hajj", "work_injury"})
         check("every seeded type, rule, holiday and the calendar is BLOCKED",
               all(r["status"] == "blocked" for t in ("hrm_leave_types", "hrm_leave_rules", "hrm_holidays", "hrm_calendars")
                   for r in c.execute(f"SELECT status FROM {t}").fetchall()))
@@ -888,6 +888,29 @@ def review_fixes(app, get_db, k, wf, C, DV, E, L, R, emp, uid, U, client, post, 
     check("... but one after it", exc(h, J(24), "absence") is not None)
     check("the day plan is 'off' before joining",
           E.day_plan(c, J(10), [{"id": h, "hire_date": "2025-06-22", "shift_id": sid}])[h][0] == "off")
+
+    # a booked trip or a full-day class is a worked day, not an absence (finding 104)
+    m_, n_ = new_emp("TT-TRIP", "2020-01-05"), new_emp("TT-TRIP2", "2020-01-05")
+    for who, st_, d1, d2 in ((m_, "booked", 10, 11), (n_, "in_approval", 10, 11)):
+        c.execute("INSERT INTO hrm_trv_requests (ref, employee_id, purpose, destination, depart_date, return_date, status) "
+                  "VALUES ('T-DEMO',?,'Demo','Demo City',?,?,?)", (who, J(d1).isoformat(), J(d2).isoformat(), st_))
+    c.execute("INSERT INTO hrm_courses (code, title_en) VALUES ('DEMO-104','Demo class')")
+    crs = c.execute("SELECT id FROM hrm_courses WHERE code='DEMO-104'").fetchone()["id"]
+    for dd, h1, h2, st_ in ((15, 8, 17, "attended"), (17, 8, 17, "absent"), (24, 9, 10, "attended")):
+        cs = c.execute("INSERT INTO hrm_course_sessions (ref, course_id, starts_at, ends_at) VALUES (?,?,?,?)",
+                       (f"S-{dd}", crs, E.local_to_utc(datetime(2025, 6, dd, h1)), E.local_to_utc(datetime(2025, 6, dd, h2)))).lastrowid
+        c.execute("INSERT INTO hrm_course_invites (session_id, employee_id, status) VALUES (?,?,?)", (cs, m_, st_))
+    c.commit()
+    build(J(10), J(11), J(15), J(17), J(24))
+    check("booked trip days: status mission, no absence", all(att(m_, J(d))["status"] == "mission"
+          and exc(m_, J(d), "absence") is None for d in (10, 11)), [dict(att(m_, J(d))) for d in (10, 11)])
+    check("a trip not booked yet excuses nothing", exc(n_, J(10), "absence") is not None)
+    check("an attended full-day class: no absence", att(m_, J(15))["status"] == "mission" and exc(m_, J(15), "absence") is None)
+    check("a class that was missed, or shorter than the shift, excuses nothing",
+          exc(m_, J(17), "absence") is not None and exc(m_, J(24), "absence") is not None)
+    tm = E.month_totals(c, "2025-06")[m_]
+    check("the three days are paid as worked, the other two stay absences", float(tm["worked_days"]) == 3
+          and float(tm["absent_days"]) == 2, tm)
 
     # exit mid-month
     k.add_event(c, x, "exited", "2025-06-15", "exit:test", "test")

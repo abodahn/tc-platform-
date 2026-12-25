@@ -337,6 +337,95 @@ def run():
         check("expiring list for travel HR masks the date", T.expiring(U("tv.coord"))[0]["passport_expiry"] is None)
         check("expiring list hidden from employees", T.expiring(U("tv.emp")) == [])
 
+        # ---- the trip's advance comes off its expense claim (HTP-18) ----
+        from app.hrm.expenses import services as X
+        from app.hrm.payroll.advances import outstanding
+        def sql(s_, a=()):
+            cx = get_db()
+            r_ = cx.execute(s_, a)
+            cx.commit()
+            i_ = r_.lastrowid
+            cx.close()
+            return i_
+        def trip(a, b, status="booked", who="TV-EMP"):
+            return sql("INSERT INTO hrm_trv_requests (ref, employee_id, destination, purpose, depart_date, return_date, status, "
+                       "requested_by, created_at) VALUES (?,?,'Demo City','Demo','%s','%s',?,?,'2026-01-01')" % (a, b),
+                       (f"T-{a}-{b}", emp[who], status, uid["tv.emp"]))
+        def paid_advance(tr, amount):
+            aid = sql("INSERT INTO hrm_advances (employee_id, kind, principal, installments, status, first_period, created_at) VALUES "
+                      "(?,'advance',?,1,'disbursed',?,'2026-01-01')", (emp["TV-EMP"], amount, S.today().strftime("%Y-%m")))
+            sql("INSERT INTO hrm_advance_ledger (advance_id, entry_type, amount, period, created_at) VALUES (?,'disbursement',?,?,"
+                "'2026-01-01')", (aid, amount, S.today().strftime("%Y-%m")))
+            sql("UPDATE hrm_trv_requests SET advance_id=? WHERE id=?", (aid, tr))
+            return aid
+        def claim(ref, total, tr):
+            i_ = sql("INSERT INTO hrm_exp_claims (ref, employee_id, title, currency, total, status, created_at) VALUES "
+                     "(?,?,'Demo trip','EGP',?,'approved','2026-01-01')", (ref, emp["TV-EMP"], total))
+            sql("UPDATE hrm_trv_requests SET expense_ref=? WHERE id=?", (ref, tr))
+            return i_
+        def out_(aid):
+            cx = get_db()
+            try:
+                return str(outstanding(cx, aid))
+            finally:
+                cx.close()
+        sql("UPDATE users SET role='super_admin' WHERE id=?", (uid["tv.pay"],))
+        r1 = trip(D(-9), D(-8))
+        a1, c1 = paid_advance(r1, "800"), claim("EXP-DEMO-1", "500", r1)
+        head, rows_ = X.payment_list(U("tv.pay"))
+        check("a claim the advance covers is not on the payment list", "EXP-DEMO-1" not in str(rows_), rows_)
+        X.mark_paid(U("tv.pay"), c1, "")
+        cl = q("SELECT * FROM hrm_exp_claims WHERE id=?", (c1,))
+        check("advance 800, claim 500: nothing is paid out, 300 stays on the advance", cl["status"] == "paid"
+              and cl["pay_method"] == "advance" and out_(a1) in ("300", "300.00", "300.000")
+              and q("SELECT status FROM hrm_advances WHERE id=?", (a1,))["status"] == "disbursed", (dict(cl), out_(a1)))
+        c2 = claim("EXP-DEMO-2", "1000", r1)
+        head, rows_ = X.payment_list(U("tv.pay"))
+        check("a second claim pays only what the rest of the advance does not cover (700)",
+              any(x[0] == "EXP-DEMO-2" and x[4] in ("700", "700.00", "700.000") for x in rows_), rows_)
+        X.mark_paid(U("tv.pay"), c2, "")
+        cl = q("SELECT * FROM hrm_exp_claims WHERE id=?", (c2,))
+        check("... the advance is settled, never negative, and both are audited", out_(a1) in ("0", "0.00", "0.000")
+              and q("SELECT status FROM hrm_advances WHERE id=?", (a1,))["status"] == "settled"
+              and cl["status"] == "paid" and float(cl["advance_netted"]) == 300
+              and q("SELECT COUNT(*) AS n FROM audit_logs WHERE action='hrm_trv_advance_netted'")["n"] == 2,
+              (dict(cl), out_(a1)))
+        try:
+            X.mark_paid(U("tv.pay"), c2, "")
+        except Exception:
+            pass
+        check("... paying twice takes nothing more", q("SELECT COUNT(*) AS n FROM hrm_advance_ledger WHERE advance_id=? AND "
+                                                       "entry_type='trip_settlement'", (a1,))["n"] == 1 and out_(a1)[0] == "0")
+        # ---- a leaver's trips (finding 101) ----
+        lwd = D(100)
+        t1, t2, t3, t4 = (trip(D(90), D(91), "in_approval"), trip(D(99), D(105)), trip(D(110), D(112)),
+                          trip(D(110), D(112), who="TV-OTH"))
+        cx = get_db()
+        n = T.cancel_for_leaver(cx, emp["TV-EMP"], lwd, U("tv.hrm"))
+        cx.rollback()
+        cx.close()
+        check("cancel_for_leaver never commits by itself", n >= 2 and
+              q("SELECT status FROM hrm_trv_requests WHERE id=?", (t3,))["status"] == "booked", n)
+        cx = get_db()
+        T.cancel_for_leaver(cx, emp["TV-EMP"], lwd, U("tv.hrm"))
+        cx.commit()
+        cx.close()
+        st = [q("SELECT status FROM hrm_trv_requests WHERE id=?", (i_,))["status"] for i_ in (t1, t2, t3, t4)]
+        check("a leaver's undecided trips and those after the last day are cancelled; under way and other people's stay",
+              st == ["cancelled", "booked", "cancelled", "booked"], st)
+        check("... and the travel desk is told to cancel the bookings", q(
+            "SELECT id FROM notifications WHERE target_user='tv.coord' AND ext_key LIKE ?", (f"hrm:trv:leaver:{t3}%",)))
+        cx = get_db()
+        check("... a second run finds nothing", T.cancel_for_leaver(cx, emp["TV-EMP"], lwd, U("tv.hrm")) == 0)
+        cx.close()
+
+        # ---- /hr/approvals names the trip (finding 109) ----
+        from app.hrm.core import inbox
+        cx = get_db()
+        w_ = [inbox._what(cx, {"subject_type": "travel", "subject_id": t3, "process_key": "trv_travel"}, {}, "en", am) for am in (True, False)]
+        cx.close()
+        check("the approvals inbox says which trip and links to it", "Demo City" in str(w_[1]) and w_[0][2] == f"/hr/travel/{t3}", w_)
+
         # ---- pages ----
         for n, urls in (("tv.emp", ("/hr/travel", "/hr/travel/new", "/hr/travel/profile", f"/hr/travel/{rid}")),
                         ("tv.coord", ("/hr/travel", "/hr/travel/new", f"/hr/travel/{rid}",

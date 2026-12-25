@@ -10,7 +10,7 @@
   <h1 data-i18n="hrm.safe.nav.report">Report a safety issue</h1>
   <div class="sub" data-i18n="hrm.safe.report.sub">Injuries, near misses and unsafe conditions. Reporting a near miss prevents the next injury.</div>
 </div></div>
-<form method="post" class="panel panel-pad">
+<form method="post" enctype="multipart/form-data" class="panel panel-pad">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <div class="grid cols-2">
     <div class="field"><label for="kind" data-i18n="hrm.safe.f.kind">What happened</label><select id="kind" name="kind">
@@ -24,6 +24,7 @@
   </div>
   <div class="field mt-4"><label for="summary" data-i18n="hrm.safe.f.summary">Describe what happened</label><textarea id="summary" name="summary" rows="5" maxlength="2000" required>{{ form.summary }}</textarea></div>
   <div class="field mt-4"><label for="immediate_action" data-i18n="hrm.safe.f.immediate">What was done straight away (optional)</label><textarea id="immediate_action" name="immediate_action" rows="2" maxlength="1000">{{ form.immediate_action }}</textarea></div>
+  <div class="field mt-4"><label for="file" data-i18n="hrm.file.pick">Photo or paper (optional): PDF, PNG or JPEG, up to 5 MB</label><input id="file" type="file" name="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"></div>
   <div class="mt-4"><button class="btn btn-primary" data-i18n="hrm.safe.report.send">Send the report</button></div>
 </form>
 </div>

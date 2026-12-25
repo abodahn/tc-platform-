@@ -1559,7 +1559,8 @@ def my_notifications(user, only_unread=False, limit=100):
         rows = [r for r in bell_scope.bell_rows(conn, user, limit=400) if r.get("module") == "hrm"]
         if only_unread:
             rows = [r for r in rows if not r["is_read"]]
-        return rows[:limit]
+        from app.approvals.notif_text import localise_rows
+        return localise_rows(rows[:limit], lang_of(user))
     finally:
         conn.close()
 

@@ -46,5 +46,8 @@ CREATE INDEX IF NOT EXISTS ix_hrm_eth_msg ON hrm_ethics_msgs(report_id);
 
 
 def create_and_seed(conn):
+    from app.hrm.time.schema import _cols, _try
     conn.executescript(SCHEMA)
     conn.commit()
+    if "source" not in (_cols(conn, "hrm_ethics_reports") or ()):     # 'paper' = typed in by the ethics officer
+        _try(conn, "ALTER TABLE hrm_ethics_reports ADD COLUMN source TEXT")

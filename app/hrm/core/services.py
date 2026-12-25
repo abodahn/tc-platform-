@@ -1374,6 +1374,8 @@ def my_requests(user):
             if d["subject_type"] in ("job_change", "exit") and d["requester_user_id"] != user["id"] \
                     and ctx.get("employee_id") != me:
                 continue        # the LIKE was only a pre-filter
+            if d["subject_type"] == "er_case" and ctx.get("employee_id") != me:
+                continue        # an ER case about somebody else: a manager who reported it does not follow it
             if d["process_key"] == "p24_job_change" and d["requester_user_id"] != user["id"] and d["status"] == "open":
                 continue        # an employee hears of a job change once it is decided, not while it is debated
             out.append(d)

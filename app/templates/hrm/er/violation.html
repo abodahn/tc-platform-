@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Report a violation{% endblock %}
+{% set back_parent = url_for('hrm_core.team') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.core.team.title">My team</div>
+  <h1 data-i18n="hrm.er.vio.title">Report a violation</h1>
+  <div class="sub">{{ emp.name_ar if cu.lang_pref == 'ar' and emp.name_ar else emp.employee_name }} · <bdi>{{ emp.employee_code }}</bdi></div>
+</div></div>
+<form method="post" class="panel panel-pad">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <p class="muted" style="margin:0 0 14px" data-i18n="hrm.er.vio.help">Employee relations takes it from here and hears the employee before any decision. You are named as the person who reported it, and you will not see the case file.</p>
+  <div class="field"><label for="title" data-i18n="hrm.er.vio.what">What was the violation</label><input id="title" name="title" maxlength="200" required value="{{ form.title }}"></div>
+  <div class="field mt-4"><label for="description" data-i18n="hrm.er.vio.facts">What you saw: day, place and who was there</label><textarea id="description" name="description" rows="5" maxlength="4000" required>{{ form.description }}</textarea></div>
+  <div class="mt-4"><button class="btn btn-primary" data-i18n="hrm.er.vio.send">Send to employee relations</button></div>
+</form>
+</div>
+{% endblock %}

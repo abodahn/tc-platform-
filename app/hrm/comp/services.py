@@ -603,6 +603,8 @@ def cycle_detail(user, cid, lang="en"):
             return None
         props = []
         on = c["effective_from"] or today()
+        from app.hrm.er.services import raise_holds
+        holds = raise_holds(conn, {r["employee_id"] for r in rows})
         for r in rows:
             p = dict(r)
             band = band_on(conn, p["grade_id"], on)
@@ -617,6 +619,7 @@ def cycle_detail(user, cid, lang="en"):
             p["outside"] = outside_guide(c, p["proposed_pct"])
             p["mine"] = bool(me and p["manager_employee_id"] == me)
             p["self"] = bool(me and p["employee_id"] == me)
+            p["hold"] = None if p["self"] else holds.get(p["employee_id"])
             props.append(p)
         # the last shared appraisal result, only on lines whose review this user may open (their team, or HR
         # performance in scope); information only, never a raise formula

@@ -116,6 +116,14 @@ TITLES = {
     "Trip booked": ("تم حجز الرحلة", "Seyahat rezerve edildi"),
     "Passport expiring": ("جواز السفر على وشك الانتهاء", "Pasaportun süresi doluyor"),
     "Trip cancelled": ("أُلغيت الرحلة", "Seyahat iptal edildi"),
+    "Serious safety incident": ("حادث سلامة خطير", "Ciddi güvenlik olayı"),
+    "Work injury: record the absence": ("إصابة عمل: سجّل الغياب", "İş kazası: devamsızlığı kaydedin"),
+    "Safety action done": ("تم تنفيذ إجراء السلامة", "Güvenlik aksiyonu tamamlandı"),
+    "Safety incident closed": ("أُغلق حادث السلامة", "Güvenlik olayı kapatıldı"),
+    "Violation reported": ("تم الإبلاغ عن مخالفة", "İhlal bildirildi"),
+    "Dismissal referral: open the exit": ("إحالة للفصل: افتح إجراءات إنهاء الخدمة", "İşten çıkarma kararı: çıkış işlemini başlatın"),
+    "Penalty days rejected": ("رُفضت أيام الجزاء", "Ceza günleri reddedildi"),
+    "Improvement plan failed": ("لم تنجح خطة تحسين الأداء", "Performans planı başarısız oldu"),
 }
 
 # body patterns: (English regex, Arabic, Turkish); groups carried over as \g<n>
@@ -248,6 +256,23 @@ BODIES = [
     (r"A traveller's passport is about to expire", "جواز سفر أحد المسافرين على وشك الانتهاء",
      "Bir yolcunun pasaportunun süresi dolmak üzere"),
     (r"(\S+) was cancelled by travel HR", r"ألغت إدارة السفر \g<1>", r"\g<1> seyahat İK tarafından iptal edildi"),
+    (r"(\S+) was cancelled because the employee left: cancel its bookings",
+     r"أُلغيت \g<1> لأن الموظف ترك العمل: ألغِ حجوزاتها", r"\g<1>, çalışan ayrıldığı için iptal edildi: rezervasyonlarını iptal edin"),
+    (r"(\S+) was settled against your travel advance", r"تمت تسوية \g<1> من سلفة السفر الخاصة بك",
+     r"\g<1> seyahat avansınızdan mahsup edildi"),
+    (r"(\S+): employee (\S+), (\S+) days lost", r"\g<1>: الموظف \g<2>، \g<3> يوم غياب بسبب الإصابة",
+     r"\g<1>: çalışan \g<2>, \g<3> gün iş göremezlik"),
+    (r"(\S+): employee (\S+), days not known yet", r"\g<1>: الموظف \g<2>، عدد الأيام غير معروف بعد",
+     r"\g<1>: çalışan \g<2>, gün sayısı henüz bilinmiyor"),
+    (r"(\S+): action (\d+) is done", r"\g<1>: تم تنفيذ الإجراء \g<2>", r"\g<1>: \g<2> numaralı aksiyon tamamlandı"),
+    (r"(\S+) is closed", r"تم إغلاق \g<1>", r"\g<1> kapatıldı"),
+    (r"(\S+) was reported by a line manager", r"أبلغ مدير مباشر عن \g<1>", r"\g<1> bir yönetici tarafından bildirildi"),
+    (r"(\S+): the decision is final", r"\g<1>: أصبح القرار نهائيًا", r"\g<1>: karar kesinleşti"),
+    (r"Manual penalty (\S+): no reason given", r"جزاء يدوي \g<1>: لم يُذكر سبب", r"Manuel ceza \g<1>: neden belirtilmedi"),
+    (r"Manual penalty (\S+): (.+)", r"جزاء يدوي \g<1>: \g<2>", r"Manuel ceza \g<1>: \g<2>"),
+    (r"(\S+) (\d{4}-\d\d): no reason given", r"\g<1> \g<2>: لم يُذكر سبب", r"\g<1> \g<2>: neden belirtilmedi"),
+    (r"(\S+) closed as failed: decide the next step", r"أُغلقت \g<1> دون نجاح: حدّد الخطوة التالية",
+     r"\g<1> başarısız olarak kapatıldı: sonraki adıma karar verin"),
     (r"Your passport expires on (\S+)", r"ينتهي جواز سفرك في \g<1>", r"Pasaportunuzun süresi \g<1> tarihinde doluyor"),
 ]
 _BODIES = [(re.compile(b[0], re.S), b[1], b[2], b[3] if len(b) > 3 else {}) for b in BODIES]

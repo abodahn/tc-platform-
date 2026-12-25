@@ -499,6 +499,14 @@ def run():
         check("anniversary: 29 Feb joiner celebrated on 28 Feb", feb and feb[0]["years"] == 3, feb)
         rows = E.my_notifications(U("e1"))
         check("notifications: HR rows for e1", rows and all(r["link"] for r in rows))
+        cx = get_db()
+        cx.execute("INSERT INTO notifications (severity, module, title, message, target_user, link, created_at) VALUES "
+                   "('info','hrm','Safety action done','HSE-1: action 7 is done',?,'/hr/me','2026-01-01')", (U("e1")["username"],))
+        cx.commit()
+        cx.close()
+        ar = [r["title"] + r["message"] for r in E.my_notifications(dict(U("e1"), lang_pref="ar"))]
+        check("notifications: the HR page speaks the reader's language, like the bell",
+              any("تم تنفيذ الإجراء 7" in t for t in ar), ar[:3])
         post(E1, "/hr/notifications/read")
         check("notifications: mark all read", not E.my_notifications(U("e1"), only_unread=True))
         hits = E.search_entities(U("hrm1"), "hr-att", "en")

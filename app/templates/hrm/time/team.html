@@ -40,7 +40,7 @@
 <div class="panel mt-4"><div class="panel-pad"><p class="muted" data-i18n="hrm.time.team.none">Nobody reports to you on record. Managers are set on each employee record (direct manager).</p></div></div>
 {% else %}
 <div class="kpis mt-4">
-  {% for key, label in [('in', 'In'), ('late', 'Late'), ('absent', 'Absent'), ('leave', 'On leave'), ('off', 'Off'), ('waiting', 'Not in yet')] %}
+  {% for key, label in [('in', 'In'), ('late', 'Late'), ('absent', 'Absent'), ('leave', 'On leave'), ('mission', 'Trip or class'), ('off', 'Off'), ('waiting', 'Not in yet')] %}
   <div class="kpi"><b>{{ counts[key] }}</b><span data-i18n="hrm.time.team.k_{{ key }}">{{ label }}</span></div>
   {% endfor %}
 </div>

@@ -13,8 +13,9 @@ an open task on it, and hrm_travel_view (limited to users.scope_department like 
 Passport number is encrypted (lane A pii) and shown masked unless hrm_sensitive_view; its expiry
 date is masked the same way for anyone but the traveller. Revealing either is audited.
 The travel advance is a payroll advance (lane C app.hrm.payroll.advances.request: manager ->
-payroll manager -> finance, deducted from pay); the expense claim is a soft link (a reference
-string) to the expenses module — that code is never imported here.
+payroll manager -> finance). When Finance settles the linked expense claim, what is still owed on
+the advance comes off it first (settle_advance); anything left keeps coming off the pay. The claim is
+a soft link (a reference string) to the expenses module — that code is never imported here.
 """
 from datetime import date, timedelta
 
@@ -256,6 +257,28 @@ def _advance_on_cancel(conn, user, t):
                    f"/hr/payroll/advances/{a['id']}")
 
 
+def cancel_for_leaver(conn, emp_id, lwd, user):
+    """An exit completed: the leaver's trips still in approval, and booked trips that start after the last
+    working day `lwd` ('YYYY-MM-DD'), are cancelled (a trip already under way that day stays). Inside the
+    caller's transaction: never commits. Returns the number of trips cancelled."""
+    from app.hrm.payroll import bell as PB
+    rows = [dict(r) for r in conn.execute(
+        "SELECT * FROM hrm_trv_requests WHERE employee_id=? AND (status='in_approval' OR (status='booked' "
+        "AND depart_date>?)) ORDER BY id", (emp_id, str(lwd)[:10])).fetchall()]
+    for t in rows:
+        inst = wf._load(conn, t["wf_instance_id"]) if t["wf_instance_id"] else None
+        if inst and inst["status"] == "open":
+            conn.execute("UPDATE hrm_wf_tasks SET status='cancelled' WHERE instance_id=? AND status='open'", (inst["id"],))
+            wf._close(conn, inst, "cancelled", "cancelled", user.get("username"), inst["current_step"])
+        conn.execute("UPDATE hrm_trv_requests SET status='cancelled', updated_at=? WHERE id=?", (utcnow(), t["id"]))
+        _advance_on_cancel(conn, user, t)
+        S.audit(conn, user, "hrm_trv_cancel", f"{t['ref']}: {t['status']} -> cancelled, the employee left on {lwd}")
+        if t["status"] == "booked":
+            PB.to_perm(conn, MANAGE, f"hrm:trv:leaver:{t['id']}", "Trip cancelled",
+                       f"{t['ref']} was cancelled because the employee left: cancel its bookings", f"/hr/travel/{t['id']}")
+    return len(rows)
+
+
 def add_leg(user, rid, form):
     t = get(user, rid)
     if not t or not t["can_edit_legs"]:
@@ -361,6 +384,47 @@ def set_expense_ref(user, rid, ref, no_claim=False):
     finally:
         conn.close()
     return None
+
+
+# ---- the advance against the trip's expense claim ----------------------------------------------------
+def advances_on_claim(conn, claim, left):
+    """[(trip, advance_id, amount)]: what the paid-out advances of the trips linked to this expense claim
+    take off the `left` still to pay on it."""
+    from app.hrm.payroll.advances import outstanding
+    out = []
+    for t in conn.execute(
+            "SELECT t.id, t.ref, t.advance_id FROM hrm_trv_requests t JOIN hrm_advances a ON a.id=t.advance_id "
+            "WHERE t.employee_id=? AND a.employee_id=t.employee_id AND UPPER(t.expense_ref)=UPPER(?) "
+            "AND a.status='disbursed' ORDER BY t.id", (claim["employee_id"], claim["ref"])).fetchall():
+        amt = min(left, outstanding(conn, t["advance_id"]))
+        if amt > 0:
+            out.append((dict(t), t["advance_id"], amt))
+            left -= amt
+    return out
+
+
+def settle_advance(conn, claim, left, user):
+    """Take those advances off the claim being settled: a 'trip_settlement' line on each advance's ledger, so
+    payroll deducts only what remains. Inside the caller's transaction. Returns the amount taken off."""
+    from app.hrm.payroll.advances import outstanding
+    total, now, period = k.money(0), utcnow(), S.today().strftime("%Y-%m")
+    for t, adv_id, amt in advances_on_claim(conn, claim, left):
+        # one ledger line per advance, type and month: a second claim in the same month adds to it
+        old = conn.execute("SELECT id, amount FROM hrm_advance_ledger WHERE advance_id=? AND "
+                           "entry_type='trip_settlement' AND period=?", (adv_id, period)).fetchone()
+        if old:
+            conn.execute("UPDATE hrm_advance_ledger SET amount=? WHERE id=?",
+                         (str(k.money(S.dec(old["amount"]) - amt)), old["id"]))
+        else:
+            conn.execute("INSERT INTO hrm_advance_ledger (advance_id, entry_type, amount, period, created_by, created_at) "
+                         "VALUES (?,'trip_settlement',?,?,?,?)", (adv_id, str(-amt), period, user["username"], now))
+        done = outstanding(conn, adv_id) <= 0
+        if done:
+            conn.execute("UPDATE hrm_advances SET status='settled', closed_at=? WHERE id=?", (now, adv_id))
+        S.audit(conn, user, "hrm_trv_advance_netted",
+                f"{t['ref']}: advance {adv_id} disbursed -> {'settled' if done else 'part settled'} by {claim['ref']}")
+        total += amt
+    return k.money(total)
 
 
 # ---- workflow hooks ----------------------------------------------------------------------------------

@@ -41,6 +41,7 @@
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
             <input name="reason" maxlength="300" aria-label="Reason" data-i18n-ph="hrm.pay.run.reason_ph" placeholder="Reason (required to reject)">
             <button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="hrm.pay.run.approve">Approve</button>
+            <input name="reason" maxlength="200" aria-label="Reason" data-i18n-ph="hrm.pay.f.reject_ph" placeholder="Reason if you reject">
             <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.pay.run.reject_short">Reject</button>
           </form>{% elif p.kind == 'manual' and p.status == 'approved' and p.period in open_periods and can('hrm_payroll_approve') and p.maker != me %}
           <form method="post" class="pay-inline" action="{{ url_for('hrm_pay.penalty_decide', pen_id=p.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">

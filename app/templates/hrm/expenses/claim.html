@@ -92,11 +92,16 @@
   <div class="panel-pad">
     {% if c.status == 'approved' %}
     <div class="muted" data-i18n="hrm.exp.pay.waiting">Approved. Waiting for Finance to pay it through payroll or directly.</div>
+    {% for t, adv_id, amt in c.trips %}
+    <div style="margin-top:6px"><span data-i18n="hrm.exp.pay.adv_off">Travel advance to take off</span> · <a href="{{ url_for('hrm_trv.travel_detail', rid=t.id) }}"><bdi>{{ t.ref }}</bdi></a>: <b>{{ money(amt) }} {{ c.currency }}</b></div>
+    {% endfor %}
     {% elif c.status == 'to_payroll' %}
     <div><span data-i18n="hrm.exp.pay.in_payroll">Added to payroll for</span> <bdi>{{ c.pay_period }}</bdi> <span class="muted" data-i18n="hrm.exp.pay.in_payroll_help">(paid when that payroll is locked)</span></div>
     {% else %}
-    <div><span data-i18n="hrm.exp.pay.paid">Paid</span> · {{ c.paid_at|lt }}{% if c.pay_method == 'payroll' %} · <span data-i18n="hrm.exp.pay.via_payroll">through payroll</span> <bdi>{{ c.pay_period }}</bdi>{% else %} · <span data-i18n="hrm.exp.pay.direct">directly</span>{% endif %}</div>
+    <div><span data-i18n="hrm.exp.pay.paid">Paid</span> · {{ c.paid_at|lt }}{% if c.pay_method == 'payroll' %} · <span data-i18n="hrm.exp.pay.via_payroll">through payroll</span> <bdi>{{ c.pay_period }}</bdi>{% elif c.pay_method == 'advance' %} · <span data-i18n="hrm.exp.pay.by_advance">by the travel advance</span>{% else %} · <span data-i18n="hrm.exp.pay.direct">directly</span>{% endif %}</div>
     {% endif %}
+    {% if c.advance_netted %}<div style="margin-top:6px"><span data-i18n="hrm.exp.pay.adv_netted">Covered by the travel advance</span>: <b>{{ money(c.advance_netted) }} {{ c.currency }}</b></div>{% endif %}
+    {% if c.trips or (c.status == 'approved' and c.advance_netted) %}<div style="margin-top:6px"><span data-i18n="hrm.exp.pay.to_pay">Left to pay</span>: <b>{{ money(c.to_pay) }} {{ c.currency }}</b></div>{% endif %}
     {% if c.pay_note %}<div class="muted" style="margin-top:6px">{{ c.pay_note|ut }}</div>{% endif %}
     {% if can_settle and c.status == 'approved' %}
     <div class="hf-stack" style="margin-top:12px">
