@@ -79,6 +79,43 @@ def _scope(alias="e"):
     return " AND " + sql, args
 
 
+def _find(alias="e"):
+    """(" AND ...", params, q, dept): the code / name search and the department filter of the request."""
+    q, dept = (request.args.get("q") or "").strip()[:80], request.args.get("dept") or ""
+    sql, args = "", []
+    if q:
+        like = f"%{q.lower()}%"
+        sql += f" AND (LOWER({alias}.employee_code) LIKE ? OR LOWER({alias}.employee_name) LIKE ? OR {alias}.name_ar LIKE ?)"
+        args += [like, like, like]
+    if dept:
+        sql += f" AND {alias}.department=?"
+        args.append(dept)
+    return sql, args, q, dept
+
+
+PAGE = 500                # rows of a long list on one screen; the pager under it reaches the rest
+
+
+def _paged(conn, cols, body, args, order, name, size=PAGE):
+    """({rows, n, p, pages, name}): one page of a list and how long the list really is. `name` = its page
+    number in the address."""
+    n = int(conn.execute("SELECT COUNT(*) AS c " + body, args).fetchone()["c"] or 0)
+    pg = _pages(n, name, size)
+    pg["rows"] = [dict(r) for r in conn.execute(f"SELECT {cols} {body} ORDER BY {order} LIMIT ? OFFSET ?",
+                                                list(args) + [size, (pg["p"] - 1) * size]).fetchall()]
+    return pg
+
+
+def _pages(n, name, size=PAGE):
+    pages = max(1, -(-n // size))
+    p = min(max(1, request.args.get(name, type=int) or 1), pages)
+    return {"n": n, "p": p, "pages": pages, "name": name, "size": size}
+
+
+def _departments(emps):
+    return sorted({e["department"] for e in emps if e["department"]})
+
+
 def _company_wide(conn):
     """Closing a month or granting the yearly leave touches everyone: not for a department-scoped user."""
     if R.scope_ids(conn, current_user()) is not None:
@@ -141,7 +178,7 @@ def me_attendance():
             d = t + timedelta(days=i)
             st, sh = E.day_plan(conn, d, [me], shs=shs)[me["id"]]
             plan.append({"date": d, "status": st, "shift": sh})
-        reqs = [r for r in R.list_requests(conn, [me["id"]]) if r["kind"] != "leave"][:30]
+        reqs = [r for r in R.list_requests(conn, [me["id"]]) if r["kind"] != "leave"]
         return render_template("hrm/time/me_attendance.html", me=me, days=days, excs=excs, plan=plan,
                                reqs=reqs, active="hrm_me_attendance", web_punch=web_punch_ok(), **ctx)   # lane J
     finally:
@@ -402,7 +439,7 @@ def team():
             excs = [dict(r) for r in conn.execute(
                 f"SELECT x.*, e.employee_code, e.employee_name FROM hrm_att_exceptions x JOIN prob_employees e "
                 f"ON e.id=x.employee_id WHERE x.employee_id IN ({ph}) AND x.status IN ('open','requested','rejected') "
-                "AND x.work_date>=? ORDER BY x.work_date DESC LIMIT 100",
+                "AND x.work_date>=? ORDER BY x.work_date DESC",
                 ids + [(t - timedelta(days=31)).isoformat()]).fetchall()]
         mine = {tk["instance_id"]: tk for tk in wf.pending_for(user) if tk["process_key"] == R.PROCESS}
         if mine:
@@ -412,8 +449,9 @@ def team():
             for w in waiting:
                 w["task"] = mine[w["wf_instance_id"]]
         days7 = [t - timedelta(days=i) for i in range(7, 0, -1)]
+        accounts = {r["id"] for r in conn.execute("SELECT id FROM users WHERE is_active=1").fetchall()} if members else set()
         for m in members:               # a worker with no account: the manager enters their leave
-            m["enter"] = R.can_enter_for(conn, user, m)
+            m["enter"] = R.can_enter_for(conn, user, m, me, accounts)
         return render_template("hrm/time/team.html", me=me, members=members, today_rows=today_rows, counts=counts,
                                week=week, days7=days7, excs=excs, waiting=waiting,
                                types=_names(ctx["leave_types"]), active="hrm_team", **ctx)
@@ -435,10 +473,12 @@ def console():
     try:
         ctx = _ctx(conn)
         scope, sargs = _scope()
+        found, fargs, q, dept = _find()
+        scope, sargs = scope + found, sargs + fargs
         counts = {r["status"]: r["c"] for r in conn.execute(
             "SELECT a.status, COUNT(*) AS c FROM ppl_attendance a JOIN prob_employees e ON e.id=a.employee_id "
             "WHERE a.work_date=?" + scope + " GROUP BY a.status", [d.isoformat()] + sargs).fetchall()}
-        sql = ("SELECT x.*, e.employee_code, e.employee_name, e.department FROM hrm_att_exceptions x "
+        sql = ("FROM hrm_att_exceptions x "
                "JOIN prob_employees e ON e.id=x.employee_id WHERE x.work_date>=? AND x.work_date<=?" + scope)
         args = [(d - timedelta(days=6)).isoformat(), d.isoformat()] + sargs
         if status in C.EXC_STATUSES:
@@ -447,18 +487,21 @@ def console():
         if kind in C.EXC_KINDS:
             sql += " AND x.kind=?"
             args.append(kind)
-        excs = [dict(r) for r in conn.execute(sql + " ORDER BY x.work_date DESC, e.employee_code LIMIT 300", args)]
-        days = [dict(r) for r in conn.execute(
-            "SELECT a.*, e.employee_code, e.employee_name, e.department FROM ppl_attendance a JOIN prob_employees e "
-            "ON e.id=a.employee_id WHERE a.work_date=?" + scope + " ORDER BY e.employee_code LIMIT 500",
-            [d.isoformat()] + sargs)]
-        pending = R.list_requests(conn, R.scope_ids(conn, current_user()), status="pending", limit=100)
+        excs = _paged(conn, "x.*, e.employee_code, e.employee_name, e.department", sql, args,
+                      "x.work_date DESC, e.employee_code, x.id", "xp")
+        days = _paged(conn, "a.*, e.employee_code, e.employee_name, e.department",
+                      "FROM ppl_attendance a JOIN prob_employees e ON e.id=a.employee_id WHERE a.work_date=?" + scope,
+                      [d.isoformat()] + sargs, "e.employee_code", "dp")
+        pending = R.list_requests(conn, R.scope_ids(conn, current_user()), status="pending")
         # who a request may be entered for from here (T&A: anyone; HR personnel: workers with no account)
-        emps = [e for e in _emps(conn) if ctx["can_manage"] or not e["user_id"]] if (
+        everyone = _emps(conn)
+        emps = [e for e in everyone if ctx["can_manage"] or not e["user_id"]] if (
             ctx["can_manage"] or can_edit(current_user())) else []
         closed = E.is_closed(conn, E.period_of(d))
         return render_template("hrm/time/console.html", d=d, counts=counts, excs=excs, days=days, pending=pending,
                                emps=emps, f_status=status, f_kind=kind, closed=closed, export_from=d - timedelta(days=30),
+                               q=q, dept=dept, depts=_departments(everyone), kinds=C.EXC_KINDS,
+                               absent_n=R.absent_count(current_user()),
                                types=_names(ctx["leave_types"]), active="hrm_time_console", **ctx)
     finally:
         conn.close()
@@ -486,6 +529,68 @@ def console_build():
     _audit("hrm_time_build", f"{a}..{b}: {out['days']} days, {out['exceptions']} new exceptions")
     flash("hrm.time.msg.built_closed" if out["closed_days"] else "hrm.time.msg.built", "success")
     return redirect(url_for("hrm_time.console", d=b.isoformat()))
+
+
+@bp.route("/time/absent")
+@login_required
+@permission_required(VIEW, "hrm_er_manage")
+def absent_in_row():
+    """Who stays away day after day: the time desk sees it, employee relations opens the case."""
+    conn = get_db()
+    try:
+        opt = OPT.active(conn)
+        least = max(1, request.args.get("min", type=int) or 2)
+        return render_template("hrm/time/absent.html", rows=R.absent_in_row(conn, current_user(), least), least=least,
+                               warn=E._int(opt.get("time.opt.absent_warn_days"), 0),
+                               final=E._int(opt.get("time.opt.absent_final_days"), 0), active="hrm_time_console",
+                               can_case=user_has_permission(current_user(), "hrm_er_manage"), **_ctx(conn))
+    finally:
+        conn.close()
+
+
+@bp.route("/time/exceptions/waive", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def exceptions_waive():
+    """One reason for many exceptions (a dead device, a late bus). Each row is checked like a single one:
+    the user's scope, not their own, the month still open, not handled yet."""
+    f = request.form
+    ids = sorted({int(x) for x in f.getlist("xid") if str(x).isdigit()})
+    reason = (f.get("reason") or "").strip()[:500]
+    back = redirect(url_for("hrm_time.console", **{x: f.get(x) or None for x in ("d", "status", "kind", "q", "dept", "xp")}))
+    if not ids or not reason:
+        flash(_err("reason_required") if ids else "hrm.time.err.pick_rows", "error")
+        return back
+    conn = get_db()
+    try:
+        rows = []
+        for i in range(0, len(ids), 900):
+            part = ids[i:i + 900]
+            rows += conn.execute("SELECT id, employee_id, work_date, status FROM hrm_att_exceptions WHERE id IN "
+                                 f"({','.join('?' * len(part))})", part).fetchall()
+        mine, me = R.scope_ids(conn, current_user()), _me_or_none()
+        closed = {p: E.is_closed(conn, p) for p in {E.period_of(r["work_date"]) for r in rows}}
+        ok = [r for r in rows if (mine is None or r["employee_id"] in mine) and not (me and me["id"] == r["employee_id"])
+              and not closed[E.period_of(r["work_date"])] and r["status"] in ("open", "rejected")]
+        now, who, n = utcnow(), current_user().get("username"), 0
+        for i in range(0, len(ok), 900):
+            part = [r["id"] for r in ok[i:i + 900]]
+            n += conn.execute("UPDATE hrm_att_exceptions SET status='waived', note=?, decided_by=?, updated_at=? WHERE id IN "
+                              f"({','.join('?' * len(part))}) AND status IN ('open','rejected')",
+                              [reason, who, now] + part).rowcount
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    if n:
+        was = {s: sum(1 for r in ok if r["status"] == s) for s in ("open", "rejected")}
+        _audit("hrm_time_exception_waive", f"{n} exceptions {min(r['work_date'] for r in ok)}..{max(r['work_date'] for r in ok)} "
+                                           f"(open {was['open']}, rejected {was['rejected']}) -> waived: {reason}; "
+                                           f"ids {', '.join(str(r['id']) for r in ok)}")
+    flash("hrm.time.msg.waived_many" if n == len(ids) else "hrm.time.msg.waived_some", "success" if n == len(ids) else "error")
+    return back
 
 
 @bp.route("/time/exceptions/<int:xid>/waive", methods=["POST"])
@@ -563,12 +668,15 @@ def roster():
     start = _date_arg("week", E.today())
     start = start - timedelta(days=(start.weekday() - 5) % 7)       # weeks start on Saturday
     days = [start + timedelta(days=i) for i in range(7)]
-    dept = request.args.get("dept") or ""
+    dept, sec = request.args.get("dept") or "", request.args.get("sec", type=int)
+    q = (request.args.get("q") or "").strip()[:80]
     conn = get_db()
     try:
         ctx = _ctx(conn)
         everyone = _emps(conn)
-        emps = [e for e in everyone if not dept or (e["department"] or "") == dept]
+        emps = [e for e in everyone if (not dept or (e["department"] or "") == dept) and (not sec or e["section_id"] == sec)
+                and (not q or q.lower() in f"{e['employee_code']} {e['employee_name']} {e['name_ar'] or ''}".lower())]
+        pg = _pages(len(emps), "p", 300)
         shs = E.shifts(conn)
         grid = {}
         for r in conn.execute("SELECT * FROM hrm_roster WHERE work_date>=? AND work_date<=?",
@@ -577,7 +685,7 @@ def roster():
         pats = [dict(r) for r in conn.execute("SELECT * FROM hrm_shift_patterns ORDER BY code").fetchall()]
         for p in pats:
             p["cycle"] = json.loads(p["cycle_json"] or "[]")
-        depts = sorted({e["department"] for e in everyone if e["department"]})
+        depts = _departments(everyone)
         ids = {e["id"] for e in everyone}
         hol = E.calendar(conn)[1]
         dfl = E.default_shifts(conn)
@@ -593,7 +701,8 @@ def roster():
             ((E.today() - timedelta(days=62)).isoformat(),)).fetchall() if r["employee_id"] in ids] \
             if ctx["can_manage"] or ctx["can_approve"] else []
         edit = shs.get(request.args.get("edit", type=int))
-        return render_template("hrm/time/roster.html", days=days, emps=emps[:300], more=len(emps) > 300,
+        return render_template("hrm/time/roster.html", days=days, emps=emps[(pg["p"] - 1) * 300:pg["p"] * 300], picks=emps,
+                               pg=pg, sec=sec, q=q,
                                shifts=list(shs.values()), shift_map=shs, grid=grid, patterns=pats, depts=depts,
                                everyone=everyone, hol=hol, units=units, reduced=reduced,
                                me_name=current_user().get("username"), dept=dept, edit=edit, prev=days[0] - timedelta(days=7),
@@ -677,8 +786,9 @@ def pattern_save():
     return redirect(url_for("hrm_time.roster"))
 
 
-def _assign(conn, emp_ids, a, b, value_for, policy, by, holiday_work=False):
-    """value_for(day) -> (status, shift_id, source). policy: skip / overwrite. Closed months refused."""
+def _assign(conn, emp_ids, a, b, value_for, policy, by, holiday_work=False, rest=()):
+    """value_for(day) -> (status, shift_id, source). policy: skip / overwrite. Closed months refused.
+    rest: the weekdays of the weekly rest these people are asked to work on (rest-day overtime)."""
     n = {"written": 0, "skipped": 0, "closed": 0}
     now, rows, hol = utcnow(), [], E.calendar(conn)[1]
     have = {(r["employee_id"], r["work_date"]) for r in conn.execute(
@@ -692,27 +802,29 @@ def _assign(conn, emp_ids, a, b, value_for, policy, by, holiday_work=False):
         else:
             st, sh, src = value_for(d)
             deliberate = 1 if holiday_work and st == "planned" and day in hol else 0
+            on_rest = 1 if st == "planned" and d.weekday() in rest else 0
             new = [e for e in emp_ids if (e, day) not in have]
             n["skipped"] += len(emp_ids) - len(new)
-            rows += [(e, day, sh, st, src, deliberate, by, now, now) for e in new]
+            rows += [(e, day, sh, st, src, deliberate, on_rest, by, now, now) for e in new]
         d += timedelta(days=1)
     n["written"] = len(rows)
-    bulk_insert(conn, "hrm_roster", ["employee_id", "work_date", "shift_id", "status", "source", "holiday_work",
+    bulk_insert(conn, "hrm_roster", ["employee_id", "work_date", "shift_id", "status", "source", "holiday_work", "rest_work",
                                      "created_by", "created_at", "updated_at"], rows,
                 "ON CONFLICT (employee_id, work_date) DO UPDATE SET shift_id=excluded.shift_id, status=excluded.status, "
-                "source=excluded.source, holiday_work=excluded.holiday_work, updated_at=excluded.updated_at"
+                "source=excluded.source, holiday_work=excluded.holiday_work, rest_work=excluded.rest_work, "
+                "updated_at=excluded.updated_at"
                 if policy == "overwrite" else "ON CONFLICT DO NOTHING")
     return n
 
 
 def _target_emps(conn, form):
     ids = [int(x) for x in form.getlist("employee_id") if str(x).isdigit()]
-    dept = form.get("dept") or ""
+    dept, sec = form.get("dept") or "", form.get("sec", type=int)
     emps = _emps(conn)
     if ids:
         ok = {e["id"] for e in emps}
         return [i for i in ids if i in ok]
-    return [e["id"] for e in emps if not dept or (e["department"] or "") == dept]
+    return [e["id"] for e in emps if (not dept or (e["department"] or "") == dept) and (not sec or e["section_id"] == sec)]
 
 
 @bp.route("/time/roster/assign", methods=["POST"])
@@ -726,7 +838,7 @@ def roster_assign():
         return redirect(url_for("hrm_time.roster"))
     conn = get_db()
     try:
-        shs = E.shifts(conn)
+        shs, rest = E.shifts(conn), ()
         emp_ids = _target_emps(conn, f)
         if f.get("mode") == "pattern":
             p = conn.execute("SELECT * FROM hrm_shift_patterns WHERE id=?", (f.get("pattern_id", type=int),)).fetchone()
@@ -746,13 +858,15 @@ def roster_assign():
                 flash(_err("bad_pattern"), "error")
                 return redirect(url_for("hrm_time.roster"))
 
-            # the weekend stays a rest day unless HR ticks that these people work on it
-            wk = set() if f.get("include_rest") else E.calendar(conn)[0]
+            # the weekend stays a rest day unless HR ticks that these people work on it (rest-day overtime)
+            wk = E.calendar(conn)[0]
+            if f.get("include_rest"):
+                wk, rest = set(), wk
 
             def value_for(d):
                 return ("off", None, "manual") if off or d.weekday() in wk else ("planned", sid, "manual")
         n = _assign(conn, emp_ids, a, b, value_for, f.get("policy") or "skip", current_user().get("username"),
-                    holiday_work=bool(f.get("holiday_work")))
+                    holiday_work=bool(f.get("holiday_work")), rest=rest)
         conn.commit()
     finally:
         conn.close()
@@ -760,7 +874,7 @@ def roster_assign():
            + (", rest days included" if f.get("include_rest") else "")
            + (", work on holidays" if f.get("holiday_work") else ""))
     flash("hrm.time.msg.roster_closed" if n["closed"] else "hrm.time.msg.roster_saved", "success")
-    return redirect(url_for("hrm_time.roster", week=a.isoformat(), dept=f.get("dept") or None))
+    return redirect(url_for("hrm_time.roster", week=a.isoformat(), dept=f.get("dept") or None, sec=f.get("sec") or None))
 
 
 @bp.route("/time/default-shift", methods=["POST"])
@@ -904,14 +1018,13 @@ def devices():
     scope, sargs = dept_scope_sql(current_user())
     try:
         devs = [dict(r) for r in conn.execute("SELECT * FROM hrm_devices ORDER BY code").fetchall()]
-        maps = [dict(r) for r in conn.execute(
-            "SELECT m.*, d.code AS device_code, e.employee_code, e.employee_name FROM hrm_device_users m "
-            "JOIN hrm_devices d ON d.id=m.device_id LEFT JOIN prob_employees e ON e.id=m.employee_id "
-            f"WHERE {scope} ORDER BY d.code, m.device_user LIMIT 1000", sargs).fetchall()]
-        unmapped = [dict(r) for r in conn.execute(
-            "SELECT p.device_id, d.code AS device_code, p.device_user, COUNT(*) AS n, MAX(p.ts) AS last_ts "
-            "FROM hrm_punches p JOIN hrm_devices d ON d.id=p.device_id WHERE p.employee_id IS NULL "
-            "GROUP BY p.device_id, d.code, p.device_user ORDER BY d.code, p.device_user LIMIT 300").fetchall()]
+        maps = _paged(conn, "m.*, d.code AS device_code, e.employee_code, e.employee_name", "FROM hrm_device_users m "
+                      "JOIN hrm_devices d ON d.id=m.device_id LEFT JOIN prob_employees e ON e.id=m.employee_id "
+                      f"WHERE {scope}", sargs, "d.code, m.device_user", "mp")
+        unmapped = _paged(conn, "*", "FROM (SELECT p.device_id, d.code AS device_code, p.device_user, COUNT(*) AS n, "
+                          "MAX(p.ts) AS last_ts FROM hrm_punches p JOIN hrm_devices d ON d.id=p.device_id "
+                          "WHERE p.employee_id IS NULL GROUP BY p.device_id, d.code, p.device_user) u", [],
+                          "device_code, device_user", "up")
         batches = [dict(r) for r in conn.execute(
             "SELECT b.*, d.code AS device_code FROM hrm_punch_batches b LEFT JOIN hrm_devices d ON d.id=b.device_id "
             "ORDER BY b.id DESC LIMIT 20").fetchall()]
@@ -961,24 +1074,51 @@ def device_map():
     conn = get_db()
     try:
         dev = conn.execute("SELECT id FROM hrm_devices WHERE id=?", (f.get("device_id", type=int),)).fetchone()
-        emp = conn.execute("SELECT id FROM prob_employees WHERE id=? AND COALESCE(is_deleted,0)=0",
-                           (f.get("employee_id", type=int),)).fetchone()
+        # the list of unknown numbers asks for the code (a whole employee list per row is too heavy)
+        emp = conn.execute("SELECT id FROM prob_employees WHERE (id=? OR employee_code=?) AND COALESCE(is_deleted,0)=0",
+                           (f.get("employee_id", type=int) or 0,
+                            (f.get("employee_code") or "").split("·")[0].strip() or None)).fetchone()
+        du = str(f.get("device_user") or "").strip()[:40]
+        was = {(r["employee_id"], r["ts"]) for r in conn.execute(
+            "SELECT employee_id, ts FROM hrm_punches WHERE device_id=? AND device_user=? AND employee_id IS NOT NULL",
+            (dev["id"], du)).fetchall()} if dev else set()
         if emp:
             _in_scope(conn, emp["id"])
         if not dev or not emp or not DV.map_user(conn, dev["id"], f.get("device_user"), emp["id"],
                                                  current_user().get("username")):
             flash(_err("map_failed"), "error")
         else:
-            # the punches stored while unmapped now belong to someone: rebuild those days
-            linked = {(r["employee_id"], r["ts"]) for r in conn.execute(
+            # the punches stored while unmapped now belong to someone: rebuild those days, and the days of
+            # whoever had them until now
+            linked = was | {(r["employee_id"], r["ts"]) for r in conn.execute(
                 "SELECT employee_id, ts FROM hrm_punches WHERE device_id=? AND device_user=?",
-                (dev["id"], str(f.get("device_user") or "").strip()[:40])).fetchall()}
+                (dev["id"], du)).fetchall()}
             _rebuild_after_ingest(conn, {"days": linked}, current_user().get("username"))
             conn.commit()
             _audit("hrm_time_device_map", f"device {dev['id']} user {f.get('device_user')} -> employee {emp['id']}")
             flash("hrm.time.msg.mapped", "success")
     finally:
         conn.close()
+    return redirect(url_for("hrm_time.devices"))
+
+
+@bp.route("/time/devices/link", methods=["POST"])
+@login_required
+@permission_required(MANAGE)
+def device_link():
+    """Punches of unknown clock numbers that the employee files know by now (the night does the same)."""
+    conn = get_db()
+    try:
+        _company_wide(conn)
+        n = R.link_waiting_punches(conn, current_user().get("username"))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    _audit("hrm_time_punch_link", f"{n} waiting punches linked by the fingerprint number")
+    flash("hrm.time.msg.linked" if n else "hrm.time.msg.linked_none", "success")
     return redirect(url_for("hrm_time.devices"))
 
 
@@ -990,11 +1130,23 @@ def _rebuild_after_ingest(conn, c, by):
         for dd in (d - timedelta(days=1), d):
             if dd <= E.today():
                 days.setdefault(dd, set()).add(emp)
+    if len(days) > 10:          # an old backlog: month by month instead of one build per day
+        out = E.build_range(conn, min(days), max(days), set().union(*days.values()), by)
+        R.bell_new_exceptions(conn, out["new_exceptions"])
+        return
     new = []
     for d in sorted(days):              # every touched day (a closed month answers 'closed' at once)
         r = E.build_day(conn, d, days[d], by)
         new += r.get("new_exceptions") or []
     R.bell_new_exceptions(conn, new)
+
+
+def _flash_ingest(c):
+    """Never a plain 'received' when rows were refused or belong to nobody: the batch list has the numbers."""
+    if c["rejected"] or c["unmapped"]:
+        flash("hrm.time.msg.imported_check", "error")
+    else:
+        flash("hrm.time.msg.imported", "success")
 
 
 @bp.route("/time/devices/import", methods=["POST"])
@@ -1026,7 +1178,7 @@ def device_import():
         conn.close()
     _audit("hrm_time_punch_import", f"device {dev['code']}: {c['inserted']} new, {c['duplicates']} dup, "
                                     f"{c['unmapped']} unmapped, {c['rejected']} rejected")
-    flash("hrm.time.msg.imported", "success")
+    _flash_ingest(c)
     return redirect(url_for("hrm_time.devices"))
 
 
@@ -1054,7 +1206,7 @@ def device_sync(dev_id):
     finally:
         conn.close()
     _audit("hrm_time_device_sync", f"device {dev_id}: {c['inserted']} new")
-    flash("hrm.time.msg.imported", "success")
+    _flash_ingest(c)
     return redirect(url_for("hrm_time.devices"))
 
 
@@ -1105,13 +1257,15 @@ def overtime():
     try:
         ctx = _ctx(conn)
         scope, sargs = _scope()
-        sql = ("SELECT o.*, e.employee_code, e.employee_name, e.department FROM hrm_overtime o "
+        sql = ("FROM hrm_overtime o "
                "JOIN prob_employees e ON e.id=o.employee_id WHERE o.work_date>=? AND o.work_date<=?" + scope)
         args = [first.isoformat(), last.isoformat()] + sargs
         if status in C.OT_STATUSES:
             sql += " AND o.status=?"
             args.append(status)
-        rows = [dict(r) for r in conn.execute(sql + " ORDER BY o.work_date DESC, e.employee_code LIMIT 500", args)]
+        pg = _paged(conn, "o.*, e.employee_code, e.employee_name, e.department", sql, args,
+                    "o.work_date DESC, e.employee_code, o.id", "p")
+        rows = pg["rows"]
         st = E.settings(conn)
         cap_d, cap_m = st.get("time.ot_daily_cap_minutes"), st.get("time.ot_monthly_cap_minutes")
         month = {}
@@ -1132,7 +1286,7 @@ def overtime():
             _in_scope(conn, hr_emp)
         headroom = E.ot_headroom(conn, hr_emp, hr_day, request.args.get("h_min", type=int) or 0) \
             if hr_emp and hr_day else None
-        return render_template("hrm/time/overtime.html", period=period, rows=rows, f_status=status, st=st,
+        return render_template("hrm/time/overtime.html", period=period, rows=rows, pg=pg, f_status=status, st=st,
                                headroom=headroom, emps=_emps(conn), h_emp=hr_emp, h_date=hr_day,
                                rates=E.ot_rates(conn), can_rules=user_has_permission(current_user(), PAY_RULES),
                                by_cat=by_cat, closed=E.is_closed(conn, period), cats=C.OT_CATEGORIES,
@@ -1173,7 +1327,7 @@ def overtime_decide():
         conn.commit()
     finally:
         conn.close()
-    _audit("hrm_time_ot_" + dec, f"{n} rows {ids[:50]}")
+    _audit("hrm_time_ot_" + dec, f"{n} rows {ids}")
     flash("hrm.msg.self_approval" if mine else "hrm.time.msg.ot_decided", "error" if mine else "success")
     return redirect(url_for("hrm_time.overtime", period=period))
 
@@ -1306,9 +1460,11 @@ def periods():
         gaps = [] if closed else sorted(
             ({"e": emps.get(i, {}), "days": ds} for i, ds in E.no_shift_days(conn, sel).items() if mine is None or i in mine),
             key=lambda x: str(x["e"].get("employee_code")))
-        return render_template("hrm/time/periods.html", plist=plist, sel=sel, closed=closed, rows=rows[:500],
-                               gaps=gaps[:200], gaps_n=len(gaps), pay_locked=closed and E.payroll_locked(conn, sel),
-                               more=len(rows) > 500, blockers=E.close_blockers(conn, sel), cats=C.OT_CATEGORIES,
+        pg = _pages(len(rows), "p")
+        return render_template("hrm/time/periods.html", plist=plist, sel=sel, closed=closed, pg=pg,
+                               rows=rows[(pg["p"] - 1) * PAGE:pg["p"] * PAGE], gaps=gaps[:200], gaps_n=len(gaps),
+                               pay_locked=closed and E.payroll_locked(conn, sel),
+                               blockers=E.close_blockers(conn, sel), cats=C.OT_CATEGORIES,
                                row=stored.get(sel), active="hrm_time_periods", **ctx)
     finally:
         conn.close()
@@ -1423,19 +1579,39 @@ def leave_admin():
         if emp_id:
             _in_scope(conn, emp_id)
             ledger = [dict(r) for r in conn.execute(
-                "SELECT * FROM hrm_leave_ledger WHERE employee_id=? ORDER BY entry_date DESC, id DESC LIMIT 300",
+                "SELECT * FROM hrm_leave_ledger WHERE employee_id=? ORDER BY entry_date DESC, id DESC",
                 (emp_id,)).fetchall()]
         run = None
         if request.args.get("preview_year", type=int):
             run = L.accrual_run(conn, request.args.get("preview_year", type=int), dry_run=True,
                                 employee_ids=R.scope_ids(conn, current_user()))
+        everyone, coll = _emps(conn), None
+        if ctx["can_approve"] and request.args.get("from_date"):
+            coll, err = R.collective_plan(conn, current_user(), request.args)
+            if err:
+                flash(_err(err), "error")
         return render_template("hrm/time/leave_admin.html", rules=rules, cal=dict(cal) if cal else None, hols=hols,
-                               emps=_emps(conn), emp_id=emp_id, ledger=ledger, run=run,
+                               emps=everyone, emp_id=emp_id, ledger=ledger, run=run, coll=coll,
+                               depts=_departments(everyone), coll_types=R.collective_types(conn),
                                st=E.settings(conn), year=E.today().year, tab=request.args.get("tab") or "types",
                                types=_names(ctx["leave_types"]), all_types=R.leave_types(conn, active=False),
                                active="hrm_time_leave_admin", **ctx)
     finally:
         conn.close()
+
+
+@bp.route("/time/leave-admin/collective", methods=["POST"])
+@login_required
+@permission_required(APPROVE)
+def collective_leave():
+    """Book what the preview showed; the plan is worked out again here, on the balances of this moment."""
+    f = request.form
+    plan, err = R.collective_commit(current_user(), f)
+    if err:
+        flash(_err(err), "error")
+        return _la("collective", **{x: f.get(x) or None for x in ("leave_type", "from_date", "to_date", "dept")})
+    flash("hrm.leave.msg.collective" if plan["people"] else "hrm.leave.msg.collective_none", "success" if plan["people"] else "error")
+    return _la("collective", booked=len(plan["people"]), left=len(plan["skip"]))
 
 
 def _la(tab, **kw):

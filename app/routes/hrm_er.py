@@ -37,7 +37,9 @@ def _back(cid):
 @permission_required(*E.VIEW)
 def queue():
     user = current_user()
-    return render_template("hrm/er/queue.html", q=E.queue(user, lang(user)), active="hrm_er_queue")
+    from app.hrm.time.requests import absent_count
+    return render_template("hrm/er/queue.html", q=E.queue(user, lang(user)), active="hrm_er_queue",
+                           absent_n=absent_count(user) if E.can_manage(user) else 0)
 
 
 @bp.route("/er/cases")

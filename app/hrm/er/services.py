@@ -881,11 +881,15 @@ def decide(user, cid, form):
         r = rules()
         if outcome not in outcomes_for(c, r) or not text:
             return "hrm.er.err.decision_required"
-        d = hold = None
+        d = hold = dates = None
         if outcome in DAY_OUTCOMES:
             if days_blocked(r):
                 return "hrm.er.err.days_blocked"
             d, err = _clean_days(form.get("days"), r)
+            if err:
+                return err
+        if outcome == "suspension":
+            dates, err = _suspension_days(conn, c["employee_id"], form.get("suspend_from"), d)
             if err:
                 return err
         if outcome in HOLD_OUTCOMES:
@@ -899,7 +903,8 @@ def decide(user, cid, form):
             _refuse(conn, user, c, "the investigator tried to decide without a written waiver")
             return "hrm.er.err.conflict"
         draft = {"kind": "decision", "by": user["id"], "outcome": outcome, "text": text,
-                 "days": str(d) if d is not None else None, "hold_until": hold, "conflict_note": conflict or None}
+                 "days": str(d) if d is not None else None, "hold_until": hold, "suspend_dates": dates,
+                 "conflict_note": conflict or None}
         _touch(conn, cid, draft_json=json.dumps(draft))
         conn.commit()
     finally:
@@ -985,6 +990,52 @@ def close(user, cid, reason):
         conn.close()
 
 
+def _suspension_days(conn, emp_id, start, n):
+    """The `n` working days of a suspension from `start` ('YYYY-MM-DD,...'): the days the roster has the
+    person at work. -> (text, None) or (None, error key)."""
+    from app.hrm.time import engine as T
+    start = T.as_date(start)
+    if not start or start < today():
+        return None, "hrm.er.err.suspend_from"
+    if n != int(n):
+        return None, "hrm.er.err.suspend_whole"
+    emps, end = T.employees(conn, [emp_id]), start + timedelta(days=int(n) * 3 + 60)
+    leave = T.approved_leave(conn, start, end, {emp_id})
+    days = [d.isoformat() for d, p in T.plan_range(conn, start, end, emps).items()
+            if emps and p[emp_id][0] == "planned" and (emp_id, d.isoformat()) not in leave][:int(n)]
+    return (",".join(days), None) if len(days) == int(n) else (None, "hrm.er.err.suspend_from")
+
+
+def _serve_suspension(conn, c, who):
+    """The suspension days become days off on the roster, so the penalty is the only deduction and nobody is
+    asked to explain them. A day the person worked anyway stays a worked day; a closed month is never
+    touched. -> how many of the days a closed month already took from the pay as absence."""
+    from app.hrm.time import constants as TC, engine as T
+    days = (c["suspend_dates"] or "").split(",")[:int(effective_days(c))] if c["suspend_dates"] else []
+    if not days:
+        return 0
+    emp, ph, now = c["employee_id"], ",".join("?" * len(days)), utcnow()
+    worked = {r["work_date"] for r in conn.execute(
+        f"SELECT work_date FROM ppl_attendance WHERE employee_id=? AND status IN ('present','late','mission') "
+        f"AND work_date IN ({ph})", [emp] + days).fetchall()}
+    closed = [d for d in days if T.is_closed(conn, d[:7])]
+    for d in days:
+        if d not in worked and d not in closed:
+            conn.execute("INSERT INTO hrm_roster (employee_id, work_date, status, source, created_by, created_at, updated_at) "
+                         "VALUES (?,?,'off','suspension',?,?,?) ON CONFLICT (employee_id, work_date) DO UPDATE SET "
+                         "shift_id=NULL, status='off', source='suspension', holiday_work=0, rest_work=0, "
+                         "updated_at=excluded.updated_at", (emp, d, who, now, now))
+    T.build_range(conn, days[0], days[-1], [emp], who)
+    S.audit(conn, {"username": who}, "hrm_er_suspension_roster",
+            f"{c['ref']}: {', '.join(d for d in days if d not in worked and d not in closed) or 'no day'} -> off")
+    if not closed:
+        return 0
+    return int(conn.execute(
+        "SELECT COUNT(*) AS n FROM hrm_att_exceptions WHERE employee_id=? AND kind='absence' "
+        f"AND status IN ({','.join('?' * len(TC.EXC_COUNTED))}) AND work_date IN ({','.join('?' * len(closed))})",
+        [emp] + list(TC.EXC_COUNTED) + closed).fetchone()["n"] or 0)
+
+
 def send_penalty(user, cid):
     """A final deduction / suspension -> payroll's penalty ledger (pending its checker)."""
     from app.hrm.payroll import ledgers
@@ -1000,11 +1051,17 @@ def send_penalty(user, cid):
             return "hrm.er.err.rules_blocked"
         if r["max_days"] and effective_days(c) > r["max_days"]:     # the cap confirmed since the decision
             return "hrm.er.err.days"
+        n = effective_days(c)
+        if c["outcome_code"] == "suspension":
+            n -= _serve_suspension(conn, c, user["username"])
+            if n <= 0:
+                conn.rollback()
+                return "hrm.er.err.suspend_paid"
         # the current month, or the next one once this one is past its cut-off / closed
         t = today()
         errs = []
         for period in (t.strftime("%Y-%m"), (t.replace(day=1) + timedelta(days=32)).strftime("%Y-%m")):
-            pid, err = ledgers.add_penalty(conn, c["employee_id"], period, str(effective_days(c)),
+            pid, err = ledgers.add_penalty(conn, c["employee_id"], period, str(n),
                                            f"ER case {c['ref']}: {c['outcome_code']}", user)
             if not err or err not in ("period_locked", "after_cutoff", "no_period"):
                 break
@@ -1068,12 +1125,14 @@ def _pre_case(conn, inst, task, decision, user):
     adverse = needs_due_process(c)
     deadline = (today() + timedelta(days=r["appeal_days"] or 0)).isoformat() if adverse else None
     _touch(conn, c["id"], outcome_code=d["outcome"], outcome_text=d["text"], sanction_days=d["days"],
-           hold_until=d.get("hold_until"),
+           hold_until=d.get("hold_until"), suspend_dates=d.get("suspend_dates"),
            decided_by=user["id"], decided_by_name=user.get("full_name") or user["username"], decided_at=now,
            conflict_note=d.get("conflict_note"), appeal_deadline=deadline, draft_json=None,
            status="decided" if adverse else "closed", closed_at=None if adverse else now)
     if adverse:
         days = f"عدد الأيام: {d['days']}\n" if d["days"] else ""
+        if d.get("suspend_dates"):
+            days += f"أيام الإيقاف: {d['suspend_dates'].replace(',', '، ')}\n"
         if d.get("hold_until"):
             days = f"يسري حتى: {d['hold_until']}\n"
         text = _NOTICE.format(outcome=OUTCOME_AR.get(d["outcome"], d["outcome"]), reasons=d["text"], days=days,

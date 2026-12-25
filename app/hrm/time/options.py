@@ -19,6 +19,8 @@ number we chose: the leave values are typed by HR from the law / HR policy.
   time.opt.leave_age50_days         annual days from age 50 (the higher of this and the band)
   time.opt.leave_prorate            'yes' = a mid-year hire gets the year's days pro rata
   time.opt.casual_from_annual       'yes' = casual leave is taken from the annual balance
+  time.opt.absent_warn_days         days absent in a row when the first written warning is due (Legal)
+  time.opt.absent_final_days        days absent in a row when the final warning is due (Legal)
 """
 from datetime import date
 from decimal import Decimal
@@ -39,12 +41,15 @@ OPTIONS = {
     "time.opt.leave_age50_days": "",
     "time.opt.leave_prorate": "",
     "time.opt.casual_from_annual": "",
+    "time.opt.absent_warn_days": "",
+    "time.opt.absent_final_days": "",
     "time.opt_status": "blocked",
 }
 OPT_KEYS = tuple(k_ for k_ in OPTIONS if k_ != "time.opt_status")
 YES_NO = ("time.opt.early_ot", "time.opt.early_as_late", "time.opt.web_punch", "time.opt.leave_prorate", "time.opt.casual_from_annual")
 INTS = {"time.opt.undertime_minutes": (1, 600), "time.opt.ot_weekly_cap_minutes": (0, 10080),
-        "time.opt.leave_first_year_months": (0, 24)}
+        "time.opt.leave_first_year_months": (0, 24), "time.opt.absent_warn_days": (1, 365),
+        "time.opt.absent_final_days": (1, 365)}
 DAYS = ("time.opt.leave_first_year_days", "time.opt.leave_age50_days")
 TEXTS = ("time.opt.web_punch_roles", "time.opt.web_punch_ips")
 WEB_PUNCH_GAP_SECONDS = 60

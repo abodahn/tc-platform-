@@ -35,6 +35,12 @@
     {{ num('time.opt.ot_weekly_cap_minutes', 'hrm.time.opt.weekly_cap', 'Weekly overtime ceiling (minutes)') }}
   </div>
   <p class="muted-s panel-pad" style="padding-top:0" data-i18n="hrm.time.opt.early_note">When it is on, the early-leave minutes nobody justified are added to the late minutes at the month close, and payroll deducts them the same way.</p>
+  <div class="panel-head"><h3 data-i18n="hrm.time.abs.title">Absent in a row</h3></div>
+  <div class="panel-pad forms">
+    {{ num('time.opt.absent_warn_days', 'hrm.time.opt.absent_warn', 'First written warning due after (days)') }}
+    {{ num('time.opt.absent_final_days', 'hrm.time.opt.absent_final', 'Final warning due after (days)') }}
+  </div>
+  <p class="muted-s panel-pad" style="padding-top:0" data-i18n="hrm.time.opt.absent_note">Legal gives these numbers. While they are empty the list still shows who is absent in a row, without saying which warning is due.</p>
   <div class="panel-head"><h3 data-i18n="hrm.time.opt.web">Web punch</h3></div>
   <div class="panel-pad forms">
     {{ yn('time.opt.web_punch', 'hrm.time.opt.web_punch', 'Web punch button') }}

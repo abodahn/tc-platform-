@@ -16,7 +16,7 @@ from app.timefmt import TZ
 from .engine import local_to_utc
 
 _FMT = "%Y-%m-%d %H:%M:%S"
-MAX_ROWS = 20000
+MAX_ROWS = 20000          # one agent post (the API refuses more); a file or a device pull has no limit
 
 
 class DeviceAdapter:
@@ -84,8 +84,34 @@ def parse_ts(v):
 
 
 def mapping(conn, device_id):
-    return {r["device_user"]: r["employee_id"] for r in conn.execute(
+    """{clock user: employee id}. The fingerprint number on the employee file is enough when one active
+    person only has it; what HR mapped by hand on this device wins, so another clock may use the same
+    numbers for other people."""
+    hand = {r["device_user"]: r["employee_id"] for r in conn.execute(
         "SELECT device_user, employee_id FROM hrm_device_users WHERE device_id=?", (device_id,)).fetchall()}
+    known, by_no = set(hand.values()), {}
+    for r in conn.execute("SELECT id, fingerprint_id FROM prob_employees WHERE COALESCE(is_deleted,0)=0 "
+                          "AND COALESCE(fingerprint_id,'')<>'' AND COALESCE(active,1)=1 "
+                          "AND COALESCE(employment_status,'active') NOT IN ('exited','draft')").fetchall():
+        by_no.setdefault(str(r["fingerprint_id"]).strip()[:40], []).append(r["id"])
+    return {**{no: ids[0] for no, ids in by_no.items() if no and len(ids) == 1 and ids[0] not in known}, **hand}
+
+
+def link_waiting(conn, device_id, users=None):
+    """Punches stored before their clock user was known, whose number now belongs to somebody: link
+    them. -> {(employee id, ts)} for the days to rebuild."""
+    users = mapping(conn, device_id) if users is None else users
+    who = [r["device_user"] for r in conn.execute(
+        "SELECT DISTINCT device_user FROM hrm_punches WHERE device_id=? AND employee_id IS NULL",
+        (device_id,)).fetchall() if users.get(r["device_user"])]
+    out = set()
+    for i in range(0, len(who), 300):
+        part = who[i:i + 300]
+        out |= {(r["employee_id"], r["ts"]) for r in conn.execute(
+            f"UPDATE hrm_punches SET employee_id=CASE device_user {'WHEN ? THEN ? ' * len(part)}END WHERE device_id=? "
+            f"AND employee_id IS NULL AND device_user IN ({','.join('?' * len(part))}) RETURNING employee_id, ts",
+            [v for u in part for v in (u, users[u])] + [device_id] + part).fetchall()}
+    return out
 
 
 def ingest(conn, device, rows, source, by=None, filename=None):
@@ -99,7 +125,7 @@ def ingest(conn, device, rows, source, by=None, filename=None):
     c = {"batch_id": bid, "rows_total": 0, "inserted": 0, "duplicates": 0, "unmapped": 0, "rejected": 0,
          "days": set()}
     good = []
-    for du, ts in list(rows)[:MAX_ROWS]:
+    for du, ts in rows:
         c["rows_total"] += 1
         du = str(du or "").strip()[:40]
         try:
@@ -121,6 +147,7 @@ def ingest(conn, device, rows, source, by=None, filename=None):
             c["unmapped"] += 1
         else:
             c["days"].add((emp, r["ts"]))
+    c["days"] |= link_waiting(conn, device["id"], users)
     conn.execute("UPDATE hrm_punch_batches SET rows_total=?, inserted=?, duplicates=?, unmapped=?, rejected=? "
                  "WHERE id=?", (c["rows_total"], c["inserted"], c["duplicates"], c["unmapped"], c["rejected"], bid))
     conn.execute("UPDATE hrm_devices SET last_sync_at=? WHERE id=?", (now, device["id"]))

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "hrm/time/_m.html" import css, tag, csrf with context %}
+{% from "hrm/time/_m.html" import css, tag, csrf, pager with context %}
 {% from "_views.html" import lv_head, lv_bar %}
 {% block title %}Monthly close{% endblock %}
 {% set back_parent = url_for('hrm.hub') %}
@@ -71,7 +71,7 @@
 {% endif %}
 
 <div class="panel mt-4">
-  <div class="panel-head"><h3 data-i18n="hrm.time.per.totals">Totals per employee</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-head"><h3 data-i18n="hrm.time.per.totals">Totals per employee</h3><span class="badge-count">{{ pg.n }}</span></div>
   {% if rows %}{{ lv_bar('hrt-totals', saved=False) }}{% endif %}
   <div class="panel-pad">
     {% if rows %}
@@ -89,7 +89,7 @@
       {% endfor %}
       </tbody>
     </table>
-    {% if more %}<p class="muted-s" data-i18n="hrm.time.per.more">Showing the first 500 — export for the full list.</p>{% endif %}
+    {{ pager(pg) }}
     {% else %}<div class="muted" data-i18n="hrm.time.per.empty">No days built for this month.</div>{% endif %}
     <p class="muted-s" data-i18n="hrm.time.per.note">OT columns are minutes of approved overtime. Penalties are worked out by payroll from late minutes and absences.</p>
   </div>

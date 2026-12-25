@@ -67,6 +67,7 @@
           {% for o in d.outcomes %}<option value="{{ o }}" {{ 'disabled' if d.days_blocked and o in day_outcomes }} data-i18n="hrm.er.out.{{ o }}">{{ o|replace('_', ' ') }}</option>{% endfor %}</select></div>
         <div class="field"><label for="days" data-i18n="hrm.er.f.days">Days (deduction / suspension only)</label><input id="days" name="days" inputmode="decimal" dir="ltr"{% if d.rules.max_days %} placeholder="&le; {{ d.rules.max_days }}"{% endif %}></div>
         <div class="field"><label for="hold_until" data-i18n="hrm.er.f.hold_until">Held back until (postponed increment / withheld bonus)</label><input id="hold_until" name="hold_until" type="date" min="{{ today }}"></div>
+        <div class="field"><label for="suspend_from" data-i18n="hrm.er.f.suspend_from">Suspended from (suspension only): the working days from this date become days off, so only the penalty is deducted</label><input id="suspend_from" name="suspend_from" type="date" min="{{ today }}"></div>
       </div>
       {% if d.days_blocked %}<p class="muted mt-4" style="font-size:14px"><span data-i18n="hrm.er.err.days_blocked">A deduction or suspension in days waits until HR and Legal confirm the rules and the day limit in the disciplinary rules.</span>{% if can_settings %} <a href="{{ url_for('hrm_er.settings') }}" data-i18n="hrm.er.nav.settings">Disciplinary rules</a>{% endif %}</p>{% endif %}
       <div class="field mt-4"><label for="rationale" data-i18n="hrm.er.f.rationale">Reasons for the decision (the employee reads these)</label><textarea id="rationale" name="rationale" rows="4" maxlength="4000" required></textarea></div>
@@ -109,6 +110,7 @@
     {% if c.appealed_at %}<dt data-i18n="hrm.er.f.grounds">Grounds of appeal</dt><dd style="white-space:pre-wrap">{{ c.appeal_grounds|ut }}</dd>{% endif %}
     {% if c.appeal_outcome %}<dt data-i18n="hrm.er.f.appeal_outcome">Appeal outcome</dt><dd><b data-i18n="hrm.er.out.{{ c.appeal_outcome }}">{{ c.appeal_outcome }}</b>{% if c.appeal_days %} · <span dir="ltr">{{ c.appeal_days }}</span> <span data-i18n="hrm.er.days">days</span>{% endif %} — {{ c.appeal_text|ut }} · {{ c.appeal_decided_at|lt }}</dd>{% endif %}
     {% if d.eff_days %}<dt data-i18n="hrm.er.eff_days">Days in force</dt><dd dir="ltr">{{ d.eff_days }}</dd>{% endif %}
+    {% if c.suspend_dates %}<dt data-i18n="hrm.er.suspend_dates">Days of the suspension</dt><dd><bdi dir="ltr">{{ c.suspend_dates|replace(',', ', ') }}</bdi></dd>{% endif %}
     {% if c.hold_until %}<dt data-i18n="hrm.er.hold_until">Held back until</dt><dd><bdi>{{ c.hold_until }}</bdi></dd>{% endif %}
     {% if c.penalty_id %}<dt data-i18n="hrm.er.payroll">Payroll</dt><dd><span data-i18n="hrm.er.penalty_sent">Sent to the payroll penalty ledger for</span> <span dir="ltr">{{ c.penalty_period }}</span></dd>{% endif %}
   </dl>

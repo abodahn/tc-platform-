@@ -15,6 +15,8 @@ from app.hrm import contracts as k
 from app.hrm.dbx import bulk_insert
 
 REVERSE = ":reverse"
+_UPSERT = ("ON CONFLICT (employee_id, leave_type, year) DO UPDATE SET entitled=excluded.entitled, "
+           "taken=excluded.taken, updated_at=excluded.updated_at")
 
 
 def today_year():
@@ -71,6 +73,18 @@ def sync_ppl(conn, emp, lt, year):
         conn.execute("INSERT INTO ppl_leave_balance (employee_id, leave_type, year, entitled, taken, updated_at) "
                      "VALUES (?,?,?,?,?,?)", (emp, lt, int(year), ent, tk, utcnow()))
     return s
+
+
+def sync_many(conn, lt, year, emps):
+    """sync_ppl() for many employees of one type and year: one read, bulk writes."""
+    rows, now = {i: [] for i in emps}, utcnow()
+    for r in conn.execute("SELECT employee_id, entry_kind, days, ref FROM hrm_leave_ledger WHERE leave_type=? AND year=?",
+                          (lt, int(year))).fetchall():
+        if r["employee_id"] in rows:
+            rows[r["employee_id"]].append(r)
+    sums = {i: _summary(rs) for i, rs in rows.items()}
+    bulk_insert(conn, "ppl_leave_balance", ["employee_id", "leave_type", "year", "entitled", "taken", "updated_at"],
+                [(i, lt, int(year), float(s["entitled"]), float(s["taken"]), now) for i, s in sums.items()], _UPSERT)
 
 
 def entry(conn, emp, lt, kind, n, on, ref=None, by=None):
@@ -204,8 +218,7 @@ def accrual_run(conn, year, dry_run=True, employee_ids=None, by=None):
                 continue
             out["granted"] += 1
             out["days"] += diff
-            if len(out["lines"]) < 300:
-                out["lines"].append({"employee": e, "leave_type": code, "days": diff, "rule_id": rule["id"]})
+            out["lines"].append({"employee": e, "leave_type": code, "days": diff, "rule_id": rule["id"]})
             grants.append((e["id"], code, k.days(diff)))
     if grants and not dry_run:      # the same rows as entry() writes, in bulk
         now, on, ref = utcnow(), f"{year}-01-01", f"accrual:{year}"
@@ -215,9 +228,7 @@ def accrual_run(conn, year, dry_run=True, employee_ids=None, by=None):
         sums = [(i, code, _summary(rows.get((i, code), []) + [{"entry_kind": "accrual", "days": n, "ref": ref}]))
                 for i, code, n in grants]
         bulk_insert(conn, "ppl_leave_balance", ["employee_id", "leave_type", "year", "entitled", "taken", "updated_at"],
-                    [(i, code, year, float(s["entitled"]), float(s["taken"]), now) for i, code, s in sums],
-                    "ON CONFLICT (employee_id, leave_type, year) DO UPDATE SET entitled=excluded.entitled, "
-                    "taken=excluded.taken, updated_at=excluded.updated_at")
+                    [(i, code, year, float(s["entitled"]), float(s["taken"]), now) for i, code, s in sums], _UPSERT)
     return out
 
 
