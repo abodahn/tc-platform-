@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "hrm/time/_m.html" import css, tag, csrf with context %}
+{% from "hrm/time/_m.html" import css, tag, csrf, pager with context %}
 {% from "_views.html" import lv_head, lv_bar %}
 {% block title %}Attendance devices{% endblock %}
 {% set back_parent = url_for('hrm.hub') %}
@@ -16,8 +16,8 @@
 
 <div class="kpis">
   <div class="kpi"><b>{{ devs|length }}</b><span data-i18n="hrm.time.dev.k_devices">Devices</span></div>
-  <div class="kpi"><b>{{ maps|length }}</b><span data-i18n="hrm.time.dev.k_mapped">Mapped users</span></div>
-  <div class="kpi"><b>{{ unmapped|length }}</b><span data-i18n="hrm.time.dev.k_unmapped">Unmapped users</span></div>
+  <div class="kpi"><b>{{ maps.n }}</b><span data-i18n="hrm.time.dev.k_mapped">Mapped users</span></div>
+  <div class="kpi"><b>{{ unmapped.n }}</b><span data-i18n="hrm.time.dev.k_unmapped">Unmapped users</span></div>
   <div class="kpi"><b>{% if token_set %}<span data-i18n="hrm.time.dev.on">On</span>{% else %}<span data-i18n="hrm.time.dev.off">Off</span>{% endif %}</b><span data-i18n="hrm.time.dev.k_api">Agent API</span></div>
 </div>
 {% if not token_set %}<div class="blocked mt-4" role="note"><b data-i18n="hrm.time.dev.api_off_t">Agent API off</b> — <span data-i18n="hrm.time.dev.api_off">The on-site agent cannot send punches until IT sets the TC_HRM_PUNCH_TOKEN environment variable. File import works meanwhile.</span></div>{% endif %}
@@ -71,36 +71,42 @@
 {% endif %}
 
 <div class="panel mt-4">
-  <div class="panel-head"><h3 data-i18n="hrm.time.dev.unmapped">Clock users with no employee</h3><span class="badge-count">{{ unmapped|length }}</span></div>
-  {% if unmapped %}{{ lv_bar('hrt-dev-un', saved=False) }}{% endif %}
+  <div class="panel-head"><h3 data-i18n="hrm.time.dev.unmapped">Clock users with no employee</h3><span class="badge-count">{{ unmapped.n }}</span></div>
+  {% if unmapped.n %}{{ lv_bar('hrt-dev-un', saved=False) }}{% endif %}
   <div class="panel-pad">
-    {% if unmapped %}
+    <p class="muted-s" data-i18n="hrm.time.dev.auto_note">A clock number written on one active employee's file (fingerprint number) is recognised by itself. Map by hand only when a clock uses another number, or when two people share one.</p>
+    {% if unmapped.n and can_manage and not scoped %}<form method="post" action="{{ url_for('hrm_time.device_link') }}" class="acts" style="margin-bottom:10px">{{ csrf() }}
+      <button class="btn btn-ghost" data-i18n="hrm.time.dev.link">Link the waiting punches by fingerprint number</button></form>{% endif %}
+    {% if unmapped.n %}
     <table class="tbl" data-lv-key="hrt-dev-un">
       <thead><tr><th data-i18n="hrm.time.dev.device">Device</th><th data-i18n="hrm.time.dev.user">Clock user</th>
         <th data-i18n="hrm.time.dev.punches">Punches</th><th data-i18n="hrm.time.dev.last">Last punch</th><th data-lv-label="Map"></th></tr></thead>
       <tbody>
-      {% for u in unmapped %}
+      {% for u in unmapped.rows %}
       <tr><td>{{ u.device_code }}</td><td data-lv-primary><b>{{ u.device_user }}</b></td><td>{{ u.n }}</td><td>{{ u.last_ts|lt }}</td>
         <td>{% if can_manage %}<form method="post" action="{{ url_for('hrm_time.device_map') }}" class="acts">{{ csrf() }}
           <input type="hidden" name="device_id" value="{{ u.device_id }}"><input type="hidden" name="device_user" value="{{ u.device_user }}">
-          <select name="employee_id" required aria-label="Employee"><option value=""></option>{% for e in emps %}<option value="{{ e.id }}">{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select>
+          <input name="employee_code" list="emp-codes" required autocomplete="off" aria-label="Employee" data-i18n-ph="hrm.time.dev.code_ph" placeholder="Employee code">
           <button class="btn btn-ghost btn-sm" data-i18n="hrm.time.dev.map">Map</button></form>{% endif %}</td></tr>
       {% endfor %}
       </tbody>
     </table>
+    <datalist id="emp-codes">{% for e in emps %}<option value="{{ e.employee_code }}">{{ e.employee_name }}</option>{% endfor %}</datalist>
+    {{ pager(unmapped) }}
     {% else %}<div class="muted" data-i18n="hrm.time.dev.all_mapped">Every clock user is mapped.</div>{% endif %}
   </div>
 </div>
 
 <div class="panel mt-4">
-  <div class="panel-head"><h3 data-i18n="hrm.time.dev.mapping">Mapping</h3><span class="badge-count">{{ maps|length }}</span></div>
-  {% if maps %}{{ lv_bar('hrt-dev-map', saved=False) }}{% endif %}
+  <div class="panel-head"><h3 data-i18n="hrm.time.dev.mapping">Mapping</h3><span class="badge-count">{{ maps.n }}</span></div>
+  {% if maps.n %}{{ lv_bar('hrt-dev-map', saved=False) }}{% endif %}
   <div class="panel-pad">
-    {% if maps %}
+    {% if maps.n %}
     <table class="tbl" data-lv-key="hrt-dev-map">
       <thead><tr><th data-i18n="hrm.time.dev.device">Device</th><th data-i18n="hrm.time.dev.user">Clock user</th><th data-i18n="hrm.time.col.employee">Employee</th></tr></thead>
-      <tbody>{% for m in maps %}<tr><td>{{ m.device_code }}</td><td data-lv-primary>{{ m.device_user }}</td><td>{{ m.employee_code }} · {{ m.employee_name }}</td></tr>{% endfor %}</tbody>
+      <tbody>{% for m in maps.rows %}<tr><td>{{ m.device_code }}</td><td data-lv-primary>{{ m.device_user }}</td><td>{{ m.employee_code }} · {{ m.employee_name }}</td></tr>{% endfor %}</tbody>
     </table>
+    {{ pager(maps) }}
     {% else %}<div class="muted" data-i18n="hrm.time.dev.no_map">No clock users mapped yet.</div>{% endif %}
     {% if can_manage and devs %}
     <details class="more"><summary data-i18n="hrm.time.dev.map_one">Map a clock user</summary>

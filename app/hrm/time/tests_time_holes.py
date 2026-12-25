@@ -228,7 +228,8 @@ def walk(app):
           and plan("TH-W", "2026-08-15") == ("planned", "THDAY"))
     post(ta, "/hr/time/roster/assign", {"mode": "shift", "shift_id": day_sh, "employee_id": emp["TH-S"], "include_rest": "1",
                                         "from_date": "2026-08-14"})
-    check("the box puts them to work on the rest day", plan("TH-S", "2026-08-14") == ("planned", "THDAY"))
+    # the day stays a rest day with a shift on it: the hours are rest-day overtime, not a normal day
+    check("the box puts them to work on the rest day", plan("TH-S", "2026-08-14") == ("off", "THDAY"))
     build("2026-08-19", "2026-08-19")
     check("before the holiday is confirmed the day is an absence", excs("TH-W", "2026-08-19") == {"absence": "open"})
     post(ta, "/hr/time/leave-admin/calendar", {"action": "holiday_add", "holiday_date": "2026-08-19", "name_en": "Demo day"})

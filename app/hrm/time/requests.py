@@ -16,9 +16,11 @@ from decimal import Decimal
 
 from app.db import get_db, log_audit, utcnow
 from app.hrm import contracts as k, workflow as wf
+from app.hrm.dbx import bulk_insert
 from app.security import user_has_permission
 
 from . import constants as C
+from . import devices as DV
 from . import engine as E
 from . import ledger as L
 
@@ -60,19 +62,21 @@ def in_scope(conn, user, emp_id):
     return ids is None or emp_id in ids
 
 
-def can_enter_for(conn, user, emp):
+def can_enter_for(conn, user, emp, me=None, accounts=None):
     """May `user` enter a request for this employee (a prob_employees row)? T&A for anyone in their
     scope; HR personnel (scope) and the direct manager (own team) for a worker who has no account of
     their own. The approvals stay the normal ones, and the workflow never lets whoever entered a
-    request decide it."""
+    request decide it. A page over a whole team passes `me` (the user's own employee row) and
+    `accounts` (the ids of the active accounts), read once."""
     from app.hrm.core.services import can_edit
     if not emp or emp["user_id"] == user["id"]:
         return False
     if user_has_permission(user, "hrm_time_manage"):
         return in_scope(conn, user, emp["id"])
-    if conn.execute("SELECT id FROM users WHERE id=? AND is_active=1", (emp["user_id"] or 0,)).fetchone():
+    if (emp["user_id"] in accounts if accounts is not None else
+            conn.execute("SELECT id FROM users WHERE id=? AND is_active=1", (emp["user_id"] or 0,)).fetchone()):
         return False
-    me = my_employee(user)
+    me = me or my_employee(user)
     return bool(me and emp["manager_employee_id"] == me["id"]) or (can_edit(user) and in_scope(conn, user, emp["id"]))
 
 
@@ -151,9 +155,14 @@ def _overlap(conn, emp, a, b, skip_id=None):
                              "AND from_date<=? AND to_date>=?", (emp, b.isoformat(), a.isoformat())).fetchone())
 
 
-def _ref(conn):
-    n = conn.execute("SELECT COUNT(*) AS c FROM hrm_time_requests").fetchone()["c"] or 0
-    return f"TR-{E.today().year}-{int(n) + 1:05d}"
+def _refs(conn, many):
+    n = int(conn.execute("SELECT COUNT(*) AS c FROM hrm_time_requests").fetchone()["c"] or 0)
+    return [f"TR-{E.today().year}-{n + 1 + i:05d}" for i in range(many)]
+
+
+def _people_reason(ref, rid):
+    """What /people/leave may show: the reason typed in HR is often medical and stays in HR."""
+    return f"HR request {ref or rid}"
 
 
 def validate(conn, emp, form, on_behalf=False, has_doc=False):
@@ -295,7 +304,7 @@ def submit(user, emp, form, on_behalf=False, upload=None):
             "INSERT INTO hrm_time_requests (ref, employee_id, kind, leave_type, from_date, to_date, half_day, days, "
             "from_time, to_time, minutes, exception_id, reason, status, requested_by, created_at, updated_at) "
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?,?)",
-            (_ref(conn), emp["id"], v["kind"], v["leave_type"], v["from_date"].isoformat(), v["to_date"].isoformat(),
+            (_refs(conn, 1)[0], emp["id"], v["kind"], v["leave_type"], v["from_date"].isoformat(), v["to_date"].isoformat(),
              v["half_day"], str(v["days"]) if v["days"] is not None else None, v["from_time"], v["to_time"],
              v["minutes"], v["exception_id"], v["reason"] or None, user["id"], now, now))
         rid = cur.lastrowid
@@ -375,7 +384,7 @@ def _finish(conn, rid, status, actor):
                 "INSERT INTO ppl_leave (employee_id, leave_type, from_date, to_date, days, reason, status, approver, "
                 "decided_at, balance_applied, hrm_request_id, created_by, created_at) "
                 "VALUES (?,?,?,?,?,?,'approved',?,?,0,?,?,?)",
-                (r["employee_id"], r["leave_type"], r["from_date"], r["to_date"], float(n), r["reason"], actor,
+                (r["employee_id"], r["leave_type"], r["from_date"], r["to_date"], float(n), _people_reason(r["ref"], rid), actor,
                  now, rid, actor, now))
             conn.execute("UPDATE hrm_time_requests SET ppl_leave_id=? WHERE id=?", (cur.lastrowid, rid))
         if r["kind"] == "justification" and (r["from_time"] or r["to_time"]):
@@ -430,13 +439,27 @@ def bell(conn, username, ext_key, title, message, link):
                  "VALUES ('info','hrm',?,?,?,?,?,?)", (title, message, username, link, ext_key, utcnow()))
 
 
+def bell_many(conn, rows):
+    """bell() for many people at once. rows: [(username, ext_key, title, message, link)]."""
+    keys, have, now = [r[1] for r in rows], set(), utcnow()
+    for i in range(0, len(keys), 900):
+        part = keys[i:i + 900]
+        have |= {r["ext_key"] for r in conn.execute(
+            f"SELECT ext_key FROM notifications WHERE ext_key IN ({','.join('?' * len(part))})", part).fetchall()}
+    bulk_insert(conn, "notifications", ["severity", "module", "title", "message", "target_user", "link", "ext_key",
+                                        "created_at"],
+                [("info", "hrm", title, message, who, link, key, now) for who, key, title, message, link in rows
+                 if key not in have])
+
+
 def bell_new_exceptions(conn, new):
     """After a build: tell each linked employee about each new exception (once)."""
-    for e, kind, xid in new:
-        u = conn.execute("SELECT username FROM users WHERE id=? AND is_active=1 AND hrm_link_verified=1",
-                         (e.get("user_id"),)).fetchone() if e.get("user_id") else None
-        if u:
-            bell(conn, u["username"], f"hrm:exc:{xid}", "New attendance exception to explain", kind.replace("_", " "), "/hr/me/attendance")
+    if not new:
+        return
+    names = {r["id"]: r["username"] for r in conn.execute(
+        "SELECT id, username FROM users WHERE is_active=1 AND hrm_link_verified=1").fetchall()}
+    bell_many(conn, [(names[e["user_id"]], f"hrm:exc:{xid}", "New attendance exception to explain",
+                      kind.replace("_", " "), "/hr/me/attendance") for e, kind, xid in new if e.get("user_id") in names])
 
 
 def bell_role(conn, role, ext_key, title, message, link):
@@ -456,7 +479,7 @@ _REQ_SQL = ("SELECT r.*, e.employee_code, e.employee_name, e.department, e.manag
             "FROM hrm_time_requests r JOIN prob_employees e ON e.id = r.employee_id ")
 
 
-def list_requests(conn, emp_ids=None, status=None, limit=200):
+def list_requests(conn, emp_ids=None, status=None):
     sql, args = _REQ_SQL + "WHERE 1=1", []
     if emp_ids is not None:
         if not emp_ids:
@@ -465,7 +488,7 @@ def list_requests(conn, emp_ids=None, status=None, limit=200):
     if status:
         sql += " AND r.status=?"
         args.append(status)
-    return [dict(r) for r in conn.execute(sql + " ORDER BY r.id DESC LIMIT ?", args + [limit]).fetchall()]
+    return [dict(r) for r in conn.execute(sql + " ORDER BY r.id DESC", args).fetchall()]
 
 
 def get_request(conn, rid):
@@ -515,12 +538,46 @@ def my_work_items(user):
     return out
 
 
+def absent_in_row(conn, user, least=2):
+    """[{employee, first_day, last_day, n}]: who has not come to work since their last worked day, `least` working
+    days or more, open months included. Rest days, holidays, approved leave and an absence HR
+    accepted (justified / waived) neither count nor break the row. Longest first."""
+    from app.hrm.core.services import dept_scope_sql
+    scope, args = dept_scope_sql(user)
+    # shortcut: only people whose last absence is in the past 31 days (the page says so); widen it
+    # if somebody who vanished longer ago and never left the books must stay on the list
+    since = (E.today() - timedelta(days=31)).isoformat()
+    return [dict(r) for r in conn.execute(
+        "SELECT e.id, e.employee_code, e.employee_name, e.department, MIN(a.work_date) AS first_day, "
+        "MAX(a.work_date) AS last_day, "
+        "COUNT(*) AS n FROM ppl_attendance a JOIN prob_employees e ON e.id=a.employee_id "
+        "LEFT JOIN hrm_att_exceptions x ON x.employee_id=a.employee_id AND x.work_date=a.work_date AND x.kind='absence' "
+        "LEFT JOIN (SELECT employee_id, MAX(work_date) AS d FROM ppl_attendance WHERE status IN ('present','late','mission') "
+        "GROUP BY employee_id) w ON w.employee_id=a.employee_id "
+        "WHERE a.status='absent' AND COALESCE(x.status,'open') NOT IN ('justified','waived') AND a.work_date>COALESCE(w.d,'') "
+        "AND COALESCE(e.is_deleted,0)=0 AND COALESCE(e.active,1)=1 "
+        f"AND COALESCE(e.employment_status,'active') NOT IN ('exited','draft') AND {scope} "
+        "GROUP BY e.id, e.employee_code, e.employee_name, e.department HAVING COUNT(*)>=? AND MAX(a.work_date)>=? "
+        "ORDER BY COUNT(*) DESC, e.employee_code", args + [least, since]).fetchall()]
+
+
+def absent_count(user):
+    """For the desks: how many are on that list, from the first warning day once Legal has confirmed one."""
+    from app.hrm.time.options import active
+    conn = get_db()
+    try:
+        return len(absent_in_row(conn, user, E._int(active(conn).get("time.opt.absent_warn_days"), 0) or 2))
+    finally:
+        conn.close()
+
+
 def _rights(conn, user, r):
-    """(manage, own) on a request: T&A corrects other people's leave, never their own."""
+    """(manage, own) on a request: T&A corrects other people's leave, never their own. A leave the
+    company booked for everybody (approved without a workflow) is not the employee's to take back."""
     e = conn.execute("SELECT user_id FROM prob_employees WHERE id=?", (r["employee_id"],)).fetchone()
     own = bool(e and e["user_id"] == user["id"])
     return (user_has_permission(user, "hrm_time_manage") and not own and in_scope(conn, user, r["employee_id"]),
-            own and bool(user.get("hrm_link_verified")))
+            own and bool(user.get("hrm_link_verified")) and bool(r["wf_instance_id"]))
 
 
 def revoke(user, rid, reason):
@@ -572,6 +629,128 @@ def revoke(user, rid, reason):
     return None
 
 
+# ---- collective leave (a shutdown charged to everybody's balance) ---------------------------------
+def collective_types(conn):
+    """The types a shutdown can be charged to: confirmed, with a balance of their own."""
+    from app.hrm.time.options import casual_source
+    return [t for t in leave_types(conn) if t["status"] == "confirmed" and t["balance_tracked"]
+            and not t["requires_document"] and casual_source(conn, t["code"]) == t["code"]]
+
+
+def collective_plan(conn, user, form):
+    """Who a leave for a whole department (or everybody in the user's scope) can be booked for, and who
+    is left out and why. Reads only, one query per table. -> (plan, None) or (None, error code)."""
+    lt = next((t for t in collective_types(conn) if t["code"] == form.get("leave_type")), None)
+    a, b = E.as_date(form.get("from_date")), E.as_date(form.get("to_date"))
+    if not lt:
+        return None, "type_unknown"
+    if not a or not b:
+        return None, "dates_required"
+    if b < a:
+        return None, "end_before_start"
+    if (b - a).days + 1 > MAX_DAYS:
+        return None, "range_too_long"
+    years = {y: d for y, d in days_by_year(conn, lt, a, b).items() if d}
+    n = sum(years.values(), Decimal("0"))
+    if n <= 0:
+        return None, "no_working_days"
+    if lt["max_days_per_request"] not in (None, "") and n > k.days(lt["max_days_per_request"]):
+        return None, "max_days"
+    if _closed_between(conn, a, b):
+        return None, "period_closed"
+    dept = form.get("dept") or ""
+    emps = [e for e in E.employees(conn, scope_ids(conn, user)) if not dept or (e["department"] or "") == dept]
+    gone = E.exited_on(conn, {e["id"] for e in emps})
+    span = (b.isoformat(), a.isoformat())
+    busy = {r["employee_id"] for sql in (
+        "SELECT employee_id FROM hrm_time_requests WHERE kind='leave' AND status IN ('pending','approved') "
+        "AND from_date<=? AND to_date>=?",
+        "SELECT employee_id FROM ppl_leave WHERE status IN ('pending','approved') AND from_date<=? AND to_date>=?")
+        for r in conn.execute(sql, span).fetchall()}
+    left = {}
+    for r in conn.execute("SELECT employee_id, year, days FROM hrm_leave_ledger WHERE leave_type=? AND year>=? AND year<=?",
+                          (lt["code"], a.year, b.year)).fetchall():
+        key = (r["employee_id"], int(r["year"]))
+        left[key] = left.get(key, Decimal("0")) + Decimal(r["days"])
+    get, skip = [], []
+    for e in emps:
+        short = next((left.get((e["id"], y), Decimal("0")) for y, d in years.items()
+                      if d > left.get((e["id"], y), Decimal("0"))), None)
+        why = ("own" if e["user_id"] == user["id"] else
+               "not_employed" if not (E.employed_on(e, a, gone) and E.employed_on(e, b, gone)) else
+               "overlap" if e["id"] in busy else "balance" if short is not None else None)
+        if why:
+            skip.append({"e": e, "why": why, "left": short if why == "balance" else None})
+        else:
+            get.append(e)
+    return {"lt": lt, "from": a, "to": b, "dept": dept, "days": n, "years": years, "people": get, "skip": skip}, None
+
+
+def collective_commit(user, form):
+    """Book it: for everyone on the plan the same rows as an approved request (request, ledger entry,
+    ppl_leave), so shorten / revoke work on each of them. All or nothing. -> (plan, error code)."""
+    reason = (form.get("reason") or "").strip()[:1000]
+    if not reason:
+        return None, "reason_required"
+    conn = get_db()
+    try:
+        # hold the balances first: the same button pressed twice then finds the leave already booked
+        E._by_ids(conn, "UPDATE prob_employees SET id=id WHERE id IN ({ids})",
+                  sorted(e["id"] for e in E.employees(conn, scope_ids(conn, user))))
+        plan, err = collective_plan(conn, user, form)
+        if err:
+            conn.rollback()
+            return None, err
+        now, who, code = utcnow(), user.get("username"), plan["lt"]["code"]
+        a, b, ids = plan["from"], plan["to"], [e["id"] for e in plan["people"]]
+        new = [dict(r) for r in bulk_insert(conn, "hrm_time_requests", [
+            "ref", "employee_id", "kind", "leave_type", "from_date", "to_date", "half_day", "days", "reason", "status",
+            "requested_by", "decided_at", "created_at", "updated_at"],
+            [(ref, i, "leave", code, a.isoformat(), b.isoformat(), 0, str(plan["days"]), reason, "approved", user["id"],
+              now, now, now) for ref, i in zip(_refs(conn, len(ids)), ids)], "RETURNING id, ref, employee_id")]
+        bulk_insert(conn, "hrm_leave_ledger", ["employee_id", "leave_type", "year", "entry_kind", "days", "entry_date",
+                                               "ref", "created_by", "created_at"],
+                    [(r["employee_id"], code, y, "taken", str(-k.days(d)), max(a, date(y, 1, 1)).isoformat(),
+                      f"treq:{r['id']}", who, now) for r in new for y, d in plan["years"].items()])
+        bulk_insert(conn, "ppl_leave", ["employee_id", "leave_type", "from_date", "to_date", "days", "reason", "status",
+                                        "approver", "decided_at", "balance_applied", "hrm_request_id", "created_by",
+                                        "created_at"],
+                    [(r["employee_id"], code, a.isoformat(), b.isoformat(), float(plan["days"]),
+                      _people_reason(r["ref"], r["id"]), "approved", who, now, 0, r["id"], who, now) for r in new])
+        E._by_ids(conn, "UPDATE hrm_time_requests SET ppl_leave_id=(SELECT MIN(p.id) FROM ppl_leave p WHERE "
+                        "p.hrm_request_id=hrm_time_requests.id) WHERE id IN ({ids})", [r["id"] for r in new])
+        for y in plan["years"]:
+            L.sync_many(conn, code, y, ids)
+        if ids:                 # the days already past are rebuilt, as for one request
+            E.build_range(conn, a, b, ids, who)
+        names = {r["id"]: r["username"] for r in conn.execute(
+            "SELECT e.id, u.username FROM prob_employees e JOIN users u ON u.id=e.user_id WHERE u.is_active=1").fetchall()}
+        bell_many(conn, [(names[r["employee_id"]], f"hrm:treq:{r['id']}:collective", "Collective leave booked for you",
+                          f"{a} - {b}", f"/hr/me/time-requests/{r['id']}") for r in new if r["employee_id"] in names])
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    _audit(user, "hrm_leave_collective", f"{code} {a}..{b} ({plan['days']} days each), department {plan['dept'] or 'all'}: "
+                                         f"booked for {len(ids)}, left out {len(plan['skip'])}: {reason}")
+    return plan, None
+
+
+def link_waiting_punches(conn, by):
+    """Every device: the stored punches whose clock number now belongs to somebody are linked and
+    their days rebuilt. -> number of punches."""
+    linked = set()
+    for d in conn.execute("SELECT id FROM hrm_devices").fetchall():
+        linked |= DV.link_waiting(conn, d["id"])
+    if linked:
+        days = sorted(E.utc_to_local(ts).date() for _, ts in linked)
+        out = E.build_range(conn, days[0] - timedelta(days=1), days[-1], {e for e, _ in linked}, by)
+        bell_new_exceptions(conn, out["new_exceptions"])
+    return len(linked)
+
+
 def run_daily_build(day=None):
     """Once per Cairo day (the background pass / cron tick, any worker): rebuild the last
     DAILY_BUILD_DAYS days for everyone, so a no-show becomes an exception the employee can
@@ -586,6 +765,7 @@ def run_daily_build(day=None):
         if not got:              # already ran today (or another worker holds it)
             conn.commit()
             return 0
+        link_waiting_punches(conn, "daily")          # numbers HR typed or imported since yesterday
         out = E.build_range(conn, t - timedelta(days=C.DAILY_BUILD_DAYS), t - timedelta(days=1), by="daily")
         bell_new_exceptions(conn, out["new_exceptions"])
         conn.commit()            # the claim and the build land together, or neither

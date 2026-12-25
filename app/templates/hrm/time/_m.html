@@ -55,6 +55,15 @@
 
 {% macro csrf() -%}<input type="hidden" name="_csrf" value="{{ csrf_token }}">{%- endmacro %}
 
+{% macro pager(pg) -%}
+{%- if pg.pages > 1 %}{% set here = dict(request.view_args or {}, **request.args.to_dict()) %}
+<div class="acts mt-4" style="align-items:center">
+  {% if pg.p > 1 %}<a class="btn btn-ghost btn-sm" href="{{ url_for(request.endpoint, **dict(here, **{pg.name: pg.p - 1})) }}" data-i18n="hrm.core.c.prev">Previous</a>{% endif %}
+  <span class="muted-s"><bdi dir="ltr">{{ (pg.p - 1) * pg.size + 1 }}–{{ [pg.p * pg.size, pg.n]|min }} / {{ pg.n }}</bdi></span>
+  {% if pg.p < pg.pages %}<a class="btn btn-ghost btn-sm" href="{{ url_for(request.endpoint, **dict(here, **{pg.name: pg.p + 1})) }}" data-i18n="hrm.core.c.next">Next</a>{% endif %}
+</div>{% endif %}
+{%- endmacro %}
+
 {% macro nolink() -%}
 <div class="panel"><div class="panel-pad">
   <p data-i18n="hrm.time.me.nolink">Your sign-in is not linked to a verified employee record yet, so there is nothing to show here. Ask HR to verify your link.</p>

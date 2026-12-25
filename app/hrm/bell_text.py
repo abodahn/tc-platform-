@@ -112,6 +112,7 @@ TITLES = {
     "Safety action assigned to you": ("أُسند إليك إجراء سلامة", "Size bir güvenlik aksiyonu atandı"),
     "Safety action overdue": ("إجراء سلامة متأخر", "Güvenlik aksiyonu gecikti"),
     "Your HR request was approved": ("تم اعتماد طلبك لدى الموارد البشرية", "İK talebiniz onaylandı"),
+    "Collective leave booked for you": ("سُجِّلت لك إجازة جماعية", "Sizin için toplu izin kaydedildi"),
     "New attendance exception to explain": ("استثناء حضور جديد يحتاج إلى توضيح", "Açıklanacak yeni devam istisnası"),
     "Attendance month closed for payroll": ("أُغلق شهر الحضور وسُلِّم للرواتب", "Devam ayı bordro için kapatıldı"),
     "Attendance month reopened": ("أُعيد فتح شهر الحضور", "Devam ayı yeniden açıldı"),

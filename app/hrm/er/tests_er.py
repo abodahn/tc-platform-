@@ -360,6 +360,37 @@ def run():
               and case(cid2)["conflict_note"] and q1("SELECT 1 AS x FROM audit_logs WHERE action='hrm_er_decide_conflicted'"))
         check("the waiver is shown to the employee", "مستقل" in client("g.w2").get(f"/hr/me/cases/{cid2}").get_data(as_text=True))
 
+        # ---- a suspension names its days: days off on the roster, only the penalty is deducted -------
+        cid6, _ = E.open_case(U("g.spec"), {"employee_id": emp["G-W2"], "case_type": "disciplinary", "title": "Demo 6"})
+        E.record_step(U("g.spec"), cid6, {"stage": "notified", "body": "Demo allegation"})
+        E.record_step(U("g.spec"), cid6, {"stage": "responded", "outcome": "statement", "body": "Written answer (demo)"})
+        wf.act(task(cid6, "investigate")["id"], U("g.spec"), "approve", None)
+        Z = {"outcome": "suspension", "days": "2", "rationale": "Demo suspension"}
+        check("a suspension without its first day, or from a past day, is refused",
+              E.decide(U("g.hrm"), cid6, Z) == "hrm.er.err.suspend_from"
+              and E.decide(U("g.hrm"), cid6, dict(Z, suspend_from="2020-01-05")) == "hrm.er.err.suspend_from"
+              and E.decide(U("g.hrm"), cid6, dict(Z, days="1.5", suspend_from=S.today().isoformat())) == "hrm.er.err.suspend_whole")
+        hrm.post(f"/hr/er/cases/{cid6}/decide", data=dict(D, **Z, suspend_from=S.today().isoformat()))
+        c = case(cid6)
+        off = (c["suspend_dates"] or "").split(",")
+        check("the decision keeps the two working days of the suspension and the employee reads them",
+              c["status"] == "decided" and len(off) == 2 and off[0] >= S.today().isoformat()
+              and off[1] in client("g.w2").get(f"/hr/me/cases/{cid6}").get_data(as_text=True), c)
+        with app.app_context():
+            from app.db import get_db
+            cx = get_db()
+            cx.execute("UPDATE hrm_er_cases SET status='closed' WHERE id=?", (cid6,))        # the appeal window is over
+            cx.commit()
+            cx.close()
+        hrm.post("/hr/er/settings", data=dict(D, **{"er.notice_days": "2", "er.response_days": "2", "er.appeal_days": "7",
+                                                    "er.max_deduction_days": "5", "er.rules_effective_from": ""},
+                                              ladder=["deduction", "suspension"], confirm="1"))
+        rv = E.send_penalty(U("g.spec"), cid6)
+        check("sent to payroll: the penalty is two days and both days are off on the roster", rv is None
+              and str(q1("SELECT days FROM hrm_penalty_ledger WHERE id=?", case(cid6)["penalty_id"])["days"]).startswith("2")
+              and q1("SELECT COUNT(*) AS n FROM hrm_roster WHERE employee_id=? AND status='off' AND source='suspension'",
+                     emp["G-W2"])["n"] == 2, rv)
+
         # ---- payroll link: the confirmed cap is re-checked; after the cut-off the next open month -----
         nxt = (S.today().replace(day=1) + timedelta(days=32)).strftime("%Y-%m")
         with app.app_context():

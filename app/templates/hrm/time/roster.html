@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "hrm/time/_m.html" import css, tag, csrf, lname with context %}
+{% from "hrm/time/_m.html" import css, tag, csrf, lname, pager with context %}
 {% from "_views.html" import lv_head, lv_bar %}
 {% block title %}Shifts & roster{% endblock %}
 {% set back_parent = url_for('hrm.hub') %}
@@ -7,7 +7,7 @@
 {% macro cell(r, d) -%}
 {%- if d.isoformat() in hol and (not r or r.status == 'planned') -%}{{ tag('hrm.time.ros', 'holiday') }}{% if r and r.holiday_work %}{% set s = shift_map.get(r.shift_id) %} <b title="{{ s.name_en if s }}">{{ s.code if s else '?' }}</b>{% endif %}
 {%- elif not r -%}<span class="muted-s">·</span>
-{%- elif r.status == 'planned' -%}{% set s = shift_map.get(r.shift_id) %}<b title="{{ s.name_en if s }}">{{ s.code if s else '?' }}</b>
+{%- elif r.status == 'planned' -%}{% if r.rest_work %}{{ tag('hrm.time.ros', 'rest_work') }} {% endif %}{% set s = shift_map.get(r.shift_id) %}<b title="{{ s.name_en if s }}">{{ s.code if s else '?' }}</b>
 {%- else -%}{{ tag('hrm.time.ros', r.status) }}{%- endif -%}
 {%- endmacro %}
 {% block content %}
@@ -26,14 +26,18 @@
     <div class="field"><label for="f-dp" data-i18n="hrm.time.col.department">Department</label>
       <select id="f-dp" name="dept"><option value="" data-i18n="hrm.time.all">All</option>
       {% for d in depts %}<option value="{{ d }}" {{ 'selected' if d == dept }}>{{ d }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="f-sc" data-i18n="hrm.time.ros.scope_section">Section</label>
+      <select id="f-sc" name="sec"><option value="" data-i18n="hrm.time.all">All</option>
+      {% for u in units.section %}<option value="{{ u.id }}" {{ 'selected' if u.id == sec }} data-loc-en="{{ u.name_en }}" data-loc-ar="{{ u.name_ar or u.name_en }}" data-loc-tr="{{ u.name_tr or u.name_en }}">{{ u.name_en }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="f-q" data-i18n="hrm.time.find">Name or code</label><input id="f-q" type="search" name="q" maxlength="80" value="{{ q }}"></div>
     <div class="field acts"><button class="btn btn-ghost" data-i18n="hrm.time.show">Show</button>
-      <a class="btn btn-ghost" href="{{ url_for('hrm_time.roster', week=prev.isoformat(), dept=dept or None) }}" aria-label="Previous week">‹</a>
-      <a class="btn btn-ghost" href="{{ url_for('hrm_time.roster', week=nxt.isoformat(), dept=dept or None) }}" aria-label="Next week">›</a></div>
+      <a class="btn btn-ghost" href="{{ url_for('hrm_time.roster', week=prev.isoformat(), dept=dept or None, sec=sec, q=q or None) }}" aria-label="Previous week">‹</a>
+      <a class="btn btn-ghost" href="{{ url_for('hrm_time.roster', week=nxt.isoformat(), dept=dept or None, sec=sec, q=q or None) }}" aria-label="Next week">›</a></div>
   </div>
 </form>
 
 <div class="panel mt-4">
-  <div class="panel-head"><h3><span data-i18n="hrm.time.ros.grid">Roster</span> · {{ days[0].isoformat() }} → {{ days[-1].isoformat() }}</h3><span class="badge-count">{{ emps|length }}</span></div>
+  <div class="panel-head"><h3><span data-i18n="hrm.time.ros.grid">Roster</span> · {{ days[0].isoformat() }} → {{ days[-1].isoformat() }}</h3><span class="badge-count">{{ pg.n }}</span></div>
   <div class="panel-pad">
     {% if emps %}
     <div class="tbl-wrap roster-wrap">
@@ -55,7 +59,7 @@
       </details>
       {% endfor %}
     </div>
-    {% if more %}<p class="muted-s" data-i18n="hrm.time.ros.more">Showing the first 300 people — filter by department to see the rest.</p>{% endif %}
+    {{ pager(pg) }}
     <p class="muted-s" data-i18n="hrm.time.ros.legend">A dot means no roster entry: the default shift, the weekend and holidays apply.</p>
     {% else %}<div class="muted" data-i18n="hrm.time.ros.no_emps">No active employees.</div>{% endif %}
   </div>
@@ -76,6 +80,9 @@
         <select id="a-p" name="pattern_id"><option value=""></option>{% for p in patterns %}<option value="{{ p.id }}">{{ p.code }} · {{ p.cycle|join(' ') }}</option>{% endfor %}</select></div>
       <div class="field"><label for="a-d" data-i18n="hrm.time.col.department">Department</label>
         <select id="a-d" name="dept"><option value="" data-i18n="hrm.time.all">All</option>{% for d in depts %}<option value="{{ d }}" {{ 'selected' if d == dept }}>{{ d }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="a-sc" data-i18n="hrm.time.ros.scope_section">Section</label>
+      <select id="a-sc" name="sec"><option value="" data-i18n="hrm.time.all">All</option>
+      {% for u in units.section %}<option value="{{ u.id }}" {{ 'selected' if u.id == sec }} data-loc-en="{{ u.name_en }}" data-loc-ar="{{ u.name_ar or u.name_en }}" data-loc-tr="{{ u.name_tr or u.name_en }}">{{ u.name_en }}</option>{% endfor %}</select></div>
       <div class="field"><label for="a-f" data-i18n="hrm.time.col.from">From</label><input id="a-f" type="date" name="from_date" value="{{ days[0].isoformat() }}" required></div>
       <div class="field"><label for="a-t" data-i18n="hrm.time.col.to">To</label><input id="a-t" type="date" name="to_date" value="{{ days[-1].isoformat() }}" required></div>
       <div class="field"><label for="a-po" data-i18n="hrm.time.ros.policy">Days already planned</label>
@@ -83,11 +90,11 @@
           <option value="overwrite" data-i18n="hrm.time.ros.overwrite">Replace them</option></select></div>
     </div>
     <label class="flex gap center" style="min-height:40px"><input type="checkbox" name="include_rest" value="1">
-      <span data-i18n="hrm.time.ros.include_rest">They work on the weekly rest day too (otherwise it stays a day off)</span></label>
+      <span data-i18n="hrm.time.ros.include_rest">They work on the weekly rest day too: every hour counts as rest-day overtime (otherwise it stays a day off). If their day off is another day, use a rotating pattern</span></label>
     <label class="flex gap center" style="min-height:40px"><input type="checkbox" name="holiday_work" value="1">
       <span data-i18n="hrm.time.ros.holiday_work">They work on the public holidays in these dates (counted as holiday overtime)</span></label>
     <details class="more"><summary data-i18n="hrm.time.ros.pick_people">Only some people…</summary>
-      <select name="employee_id" multiple size="8" style="width:100%" aria-label="Employees">{% for e in emps %}<option value="{{ e.id }}">{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select>
+      <select name="employee_id" multiple size="8" style="width:100%" aria-label="Employees">{% for e in picks %}<option value="{{ e.id }}">{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select>
     </details>
     <div class="acts mt-4"><button class="btn btn-primary" data-i18n="hrm.time.ros.assign_btn">Assign</button></div>
     <p class="muted-s" data-i18n="hrm.time.ros.assign_note">Up to 92 days. Closed months are never changed. A confirmed public holiday stays a holiday unless the box above is ticked.</p>
@@ -115,7 +122,7 @@
     {% endfor %}{% endfor %}
     {% set own = everyone|selectattr('shift_id')|list %}
     {% if own %}<li><details class="more"><summary><span data-i18n="hrm.time.ros.own_default">People with their own default</span>&nbsp;({{ own|length }})</summary>
-      {% for e in own[:200] %}<div>{{ e.employee_code }} · {{ e.employee_name }} · {{ shift_map[e.shift_id].code if e.shift_id in shift_map else '?' }}</div>{% endfor %}</details></li>{% endif %}
+      {% for e in own %}<div>{{ e.employee_code }} · {{ e.employee_name }} · {{ shift_map[e.shift_id].code if e.shift_id in shift_map else '?' }}</div>{% endfor %}</details></li>{% endif %}
     </ul>
     {% if can_manage %}
     <form method="post" action="{{ url_for('hrm_time.default_shift_save') }}">{{ csrf() }}

@@ -179,6 +179,7 @@ ALTERS = [
     ("ppl_attendance", "built_at", "TEXT"),     # set only by the daily build: a later updated_at = a manual edit
     ("ppl_leave", "hrm_request_id", "INTEGER"),
     ("hrm_roster", "holiday_work", "INTEGER DEFAULT 0"),        # deliberate work on a public holiday
+    ("hrm_roster", "rest_work", "INTEGER DEFAULT 0"),           # asked to work on the weekly rest day
     ("hrm_att_periods", "reopened_by", "TEXT"),
     ("hrm_att_periods", "reopened_at", "TEXT"),
     ("hrm_att_periods", "reopen_reason", "TEXT"),
@@ -249,6 +250,12 @@ def create_and_seed(conn):
         have = _cols(conn, table)
         if have is not None and col not in have:
             _try(conn, f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+    _try(conn, "CREATE INDEX IF NOT EXISTS ix_ppl_leave_treq ON ppl_leave(hrm_request_id)")
+    # the reason typed in HR (often medical) was copied to the People page: keep only the request number there
+    neutral = ("'HR request ' || COALESCE((SELECT r.ref FROM hrm_time_requests r WHERE r.id=ppl_leave.hrm_request_id), "
+               "CAST(ppl_leave.hrm_request_id AS TEXT))")
+    _try(conn, f"UPDATE ppl_leave SET reason={neutral} WHERE hrm_request_id IS NOT NULL "
+               f"AND COALESCE(reason,'')<>{neutral}")
     for key, val in C.SETTINGS.items():
         _try(conn, "INSERT OR IGNORE INTO hrm_settings (key, value, updated_at, updated_by) VALUES (?,?,?,?)",
              (key, val, now, "system"))

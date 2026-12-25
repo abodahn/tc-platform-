@@ -67,7 +67,7 @@
     <ul class="tl">
     {% for p in plan %}
       <li><b>{{ p.date.isoformat() }} · <span data-i18n="hrm.time.wd.{{ p.date.weekday() }}">{{ p.date.strftime('%A') }}</span></b>
-        <span class="muted-s">{% if p.status == 'planned' and p.shift %}<span data-loc-en="{{ p.shift.name_en }}" data-loc-ar="{{ p.shift.name_ar or p.shift.name_en }}" data-loc-tr="{{ p.shift.name_tr or p.shift.name_en }}">{{ p.shift.name_en }}</span> · <bdi dir="ltr">{{ p.shift.start_time }}–{{ p.shift.end_time }}</bdi>
+        <span class="muted-s">{% if p.shift %}{% if p.status != 'planned' %}{{ tag('hrm.time.ros', p.status) }} · {% endif %}<span data-loc-en="{{ p.shift.name_en }}" data-loc-ar="{{ p.shift.name_ar or p.shift.name_en }}" data-loc-tr="{{ p.shift.name_tr or p.shift.name_en }}">{{ p.shift.name_en }}</span> · <bdi dir="ltr">{{ p.shift.start_time }}–{{ p.shift.end_time }}</bdi>
           {% elif p.status == 'planned' %}<span data-i18n="hrm.time.ros.no_shift">No shift assigned</span>{% else %}{{ tag('hrm.time.ros', p.status) }}{% endif %}</span></li>
     {% endfor %}
     </ul>

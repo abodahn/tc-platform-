@@ -116,7 +116,7 @@ def employees(conn, ids=None, manager_emp=None, since=None):
     """Active employees (not exited / draft / deleted). With `since` (a date) also the exited
     ones whose exit date is on or after it: the build and the month totals still owe them the
     days up to the exit (the roster and the UI lists leave `since` out)."""
-    sql = ("SELECT id, employee_code, employee_name, department, dept_id, section_id, manager_employee_id, shift_id, "
+    sql = ("SELECT id, employee_code, employee_name, name_ar, department, dept_id, section_id, manager_employee_id, shift_id, "
            "hire_date, joining_date, user_id, employment_status FROM prob_employees WHERE COALESCE(is_deleted,0)=0 "
            + ("AND COALESCE(employment_status,'active')<>'draft' AND (COALESCE(active,1)=1 OR employment_status='exited')"
               if since else "AND COALESCE(active,1)=1 AND COALESCE(employment_status,'active') NOT IN ('exited','draft')"))
@@ -145,7 +145,8 @@ def employed_on(e, d, gone):
 
 
 def exited_on(conn, ids):
-    """{employee_id: last working date} from the shared lifecycle events (lane A writes them)."""
+    """{employee_id: last working date} from the shared lifecycle events (lane A writes them) and from
+    the exits still open."""
     out = {}
     for e in k.events(conn, kind="exited"):
         if e["employee_id"] in ids:
@@ -154,6 +155,15 @@ def exited_on(conn, ids):
         d = as_date(e["effective_date"])
         if out.get(e["employee_id"]) and d and d > out[e["employee_id"]]:
             del out[e["employee_id"]]
+    # an exit still being settled already has its last day: the same rows payroll stops at (runs._open_exits)
+    hired = {}
+    for e in k.events(conn, kind="hired"):
+        hired[e["employee_id"]] = as_date(e["effective_date"])
+    for r in conn.execute("SELECT employee_id, lwd FROM hrm_exits WHERE status IN ('in_progress','approved') "
+                          "AND COALESCE(lwd,'')<>'' ORDER BY id").fetchall():
+        d, h = as_date(r["lwd"]), hired.get(r["employee_id"])
+        if r["employee_id"] in ids and d and not (h and h > d):
+            out.setdefault(r["employee_id"], d)
     return out
 
 
@@ -200,7 +210,8 @@ def default_shifts(conn):
 def plan_range(conn, d_from, d_to, emps, wk=None, hol=None, shs=None):
     """{day: {emp_id: (status, shift|None)}}. A confirmed holiday beats an ordinary planned roster
     row; a row marked 'work on holiday' keeps its shift and stays a holiday (the hours are holiday
-    overtime). Any other roster row wins. Without one: 'off' on the weekend, else the default
+    overtime), and one marked 'work on the rest day' keeps its shift and stays 'off' (rest-day
+    overtime, and nobody who stays away is absent). Any other roster row wins. Without one: 'off' on the weekend, else the default
     shift of the person, then of the section, then of the department."""
     if wk is None:
         wk, hol = calendar(conn)
@@ -211,7 +222,7 @@ def plan_range(conn, d_from, d_to, emps, wk=None, hol=None, shs=None):
     hire = {e["id"]: hired_on(e) for e in emps}
     only, args = _only(own)
     ros = {(r["employee_id"], r["work_date"]): r for r in conn.execute(
-        "SELECT employee_id, work_date, shift_id, status, holiday_work FROM hrm_roster WHERE work_date>=? "
+        "SELECT employee_id, work_date, shift_id, status, holiday_work, rest_work FROM hrm_roster WHERE work_date>=? "
         "AND work_date<=?" + only, [d_from.isoformat(), d_to.isoformat()] + args).fetchall()}
     out, d = {}, d_from
     while d <= d_to:
@@ -223,6 +234,8 @@ def plan_range(conn, d_from, d_to, emps, wk=None, hol=None, shs=None):
                 plan[i] = ("off", None)
             elif day in hol and st in (None, "planned"):
                 plan[i] = ("holiday", shs.get(r["shift_id"]) if r is not None and r["holiday_work"] else None)
+            elif st == "planned" and r["rest_work"]:
+                plan[i] = ("off", shs.get(r["shift_id"]))
             elif st:
                 plan[i] = (st, shs.get(r["shift_id"]) if st == "planned" else None)
             else:

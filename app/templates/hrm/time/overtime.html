@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "hrm/time/_m.html" import css, tag, csrf, blocked with context %}
+{% from "hrm/time/_m.html" import css, tag, csrf, blocked, pager with context %}
 {% from "_views.html" import lv_head, lv_bar %}
 {% block title %}Overtime{% endblock %}
 {% set back_parent = url_for('hrm.hub') %}
@@ -31,7 +31,7 @@
 </div>
 
 <div class="panel mt-4">
-  <div class="panel-head"><h3 data-i18n="hrm.time.ot.list">Overtime</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-head"><h3 data-i18n="hrm.time.ot.list">Overtime</h3><span class="badge-count">{{ pg.n }}</span></div>
   {% if rows %}{{ lv_bar('hrt-ot', saved=False) }}{% endif %}
   <form class="panel-pad" method="post" action="{{ url_for('hrm_time.overtime_decide') }}">{{ csrf() }}
     <input type="hidden" name="period" value="{{ period }}">
@@ -52,6 +52,7 @@
       {% endfor %}
       </tbody>
     </table>
+    {{ pager(pg) }}
     {% if not closed and (can_manage or can_approve) %}
     <div class="field mt-4" data-lv-tableonly="hrt-ot"><input name="reason" maxlength="300" aria-label="Reason" data-i18n-ph="hrm.time.det.reason_reject" placeholder="Reason (required to reject)" style="width:100%"></div>
     <div class="acts" data-lv-tableonly="hrt-ot"><button class="btn btn-primary" name="decision" value="approve" data-i18n="hrm.time.ot.approve">Approve picked</button>
