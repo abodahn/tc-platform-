@@ -748,7 +748,11 @@ def _run(app):
     check("P2.5 a colleague cannot open it (IDOR)", client("ta.e2").get(f"/hr/exits/{xid}").status_code == 404)
     check("P2.5 Payroll sees the worksheet on its final-payment step", "hrm.exit.settlement" in
           client("ta.pay").get(f"/hr/exits/{xid}").get_data(as_text=True))
-    k.leave_entry(c, emp["TA-1"], "annual", "accrual", Decimal("1.75"), "2026-02-01", by="test")   # after approval
+    k.leave_entry(c, emp["TA-1"], "annual", "accrual", Decimal("1.75"), "2026-02-01", ref="demo-late", by="test")
+    c.commit()
+    check("P2.5 a balance that changed after the approval stops the payment: Finance recalculates first",
+          act("ta.pay", "final_payment", ix).get("error") == "hrm.exit.err.stale")
+    c.execute("DELETE FROM hrm_leave_ledger WHERE ref='demo-late'")
     c.commit()
     fut_ch, _ = mk("ta.mgr", employee_id=emp["TA-1"], kind="transfer", dept_id=org["D1"], section_id=org["S1"],
                    effective_date=(today + timedelta(days=20)).isoformat())
@@ -770,7 +774,7 @@ def _run(app):
           one("SELECT COUNT(*) AS n FROM hrm_assignments WHERE employee_id=? AND valid_to IS NULL", (emp["TA-1"],))["n"] == 0
           and one("SELECT COUNT(*) AS n FROM hrm_salaries WHERE employee_id=? AND valid_to IS NULL", (emp["TA-1"],))["n"] == 0)
     pay = one("SELECT days FROM hrm_leave_ledger WHERE employee_id=? AND entry_kind='payout'", (emp["TA-1"],))
-    check("P2.5 completion: the payout is the approved worksheet's days (12.5), not a fresh balance",
+    check("P2.5 completion: the payout is the approved worksheet's days (12.5)",
           pay and Decimal(pay["days"]) == Decimal("-12.5"), pay)
     check("P2.5 completion: an open job change is cancelled with the exit",
           one("SELECT status FROM hrm_changes WHERE id=?", (fut_ch,))["status"] == "cancelled")

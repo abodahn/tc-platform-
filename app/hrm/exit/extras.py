@@ -10,7 +10,8 @@
   * rehire     rehire / not eligible / blacklist flag (HR with hrm_exit_manage + hrm_sensitive_view)
   * experience certificate (letters.issue 'experience') once the exit is completed
   * team       the leaver's direct reports move to another manager before HR signs the clearance
-  * lines      what Finance adds to the settlement by hand, on the settlement step only
+  * lines      what Finance adds to the settlement by hand, on the settlement step only, and its answer to
+               each payroll item no salary will take any more (pay_items.py)
   * payment    how the approved total was settled: paid, collected, waived or a legal claim
   * statement  the settlement as a PDF: HR and Payroll, and the leaver once it is approved
   * withdrawal the employee asks to take the resignation back; HR decides (services.cancel)
@@ -125,11 +126,19 @@ def asset_set(xid, aid, user, status, note=None):
             return "hrm.exit.err.item"
         if status in ("lost", "waived") and not (note or "").strip():
             return "hrm.exit.err.note_required"
-        if not (conn.execute("UPDATE hrm_exit_assets SET status=?, note=COALESCE(?, note), done_by=?, done_at=? "
-                             "WHERE id=? AND exit_id=?", (status, (note or "").strip()[:300] or None,
-                                                          user.get("username"), utcnow(), aid, x["id"])).rowcount or 0):
+        a = conn.execute("SELECT status, custody_id FROM hrm_exit_assets WHERE id=? AND exit_id=?", (aid, x["id"])).fetchone()
+        if not a:
             return "hrm.exit.err.not_found"
-        S.audit(conn, user, "hrm_exit_asset_" + status, f"{x['reference']}: item {aid}")
+        text = (note or "").strip()[:300] or None
+        conn.execute("UPDATE hrm_exit_assets SET status=?, note=COALESCE(?, note), done_by=?, done_at=? WHERE id=?",
+                     (status, text, user.get("username"), utcnow(), aid))
+        if a["custody_id"] and status == "returned":           # one truth: the employee file gets it back too
+            conn.execute("UPDATE hrm_custody SET returned_on=?, returned_by=? WHERE id=? AND returned_on IS NULL",
+                         (S.today().isoformat(), user.get("username"), a["custody_id"]))
+        elif a["custody_id"]:                                  # never came back: it stays open on the file, with why
+            conn.execute("UPDATE hrm_custody SET returned_on=NULL, returned_by=NULL, note=? WHERE id=?",
+                         (f"{x['reference']}: {status} - {text}"[:300], a["custody_id"]))
+        S.audit(conn, user, "hrm_exit_asset_" + status, f"{x['reference']}: item {aid}: {a['status']} -> {status}")
     return _guarded(xid, user, can_assets, go)
 
 
@@ -320,7 +329,7 @@ def move_team(xid, user, manager_id):
                                  f"COALESCE(e.is_deleted,0)=0 AND {S.ACTIVE_SQL}", (new,)).fetchone()
         if not m or new == x["employee_id"]:
             return "hrm.exit.err.new_manager"
-        leaver = conn.execute("SELECT employee_code, manager_employee_id FROM prob_employees WHERE id=?",
+        leaver = conn.execute("SELECT employee_code, manager_employee_id, user_id FROM prob_employees WHERE id=?",
                               (x["employee_id"],)).fetchone()
         ids = {t["id"] for t in team}
         up, seen = new, set()               # a manager from deeper in this team would report to himself
@@ -330,14 +339,32 @@ def move_team(xid, user, manager_id):
             seen.add(up)
             r = conn.execute("SELECT manager_employee_id FROM prob_employees WHERE id=?", (up,)).fetchone()
             up = r and r["manager_employee_id"]
+        why, by = f"manager left ({x['reference']})", user.get("username")
+        was = leaver["user_id"]                         # the account itself: it may be closed already
         for t in team:
             to = leaver["manager_employee_id"] if t["id"] == new else new
             conn.execute("UPDATE prob_employees SET manager_employee_id=?, updated_at=? WHERE id=?", (to, utcnow(), t["id"]))
             e = conn.execute("SELECT * FROM prob_employees WHERE id=?", (t["id"],)).fetchone()
-            S.write_assignment(conn, t["id"], dict(e), S.today().isoformat(), f"manager left ({x['reference']})", user)
+            S.write_assignment(conn, t["id"], dict(e), S.today().isoformat(), why, user)
+            now_mgr = wf._manager_of(conn, t["id"])
+            if was:                                     # what waits for the leaver about this person follows them
+                wf.reassign_tasks(conn, was, why, by, to_user_id=now_mgr, employee_id=t["id"])
+            if was and x["access_closed_at"]:           # ... also what the closed account already handed to its own manager
+                _follow_team(conn, was, t["id"], now_mgr, why, by)
         S.audit(conn, user, "hrm_exit_team_moved", f"{x['reference']}: {len(team)} reports, manager "
                 f"{leaver['employee_code']} -> {m['employee_code']}")
     return _guarded(xid, user, can_team, go)
+
+
+def _follow_team(conn, leaver_uid, emp_id, new_uid, why, by):
+    name = conn.execute("SELECT username FROM users WHERE id=?", (leaver_uid,)).fetchone()["username"]
+    for t in conn.execute("SELECT t.* FROM hrm_wf_tasks t JOIN hrm_wf_instances i ON i.id=t.instance_id WHERE t.status='open' "
+                          "AND i.status='open' AND EXISTS (SELECT 1 FROM hrm_wf_log l WHERE l.task_id=t.id AND "
+                          "l.action='reassign' AND l.reason LIKE ?)", (f"{name} -> %",)).fetchall():
+        inst = wf._load(conn, t["instance_id"])
+        if t["assignee_user_id"] != new_uid and \
+                wf._subject_employee(inst, json.loads(inst["context_json"] or "{}")) == emp_id:
+            wf._move(conn, inst, t, why, by, new_uid, "hr_manager", skip={leaver_uid})
 
 
 # ---- settlement lines typed by Finance ----------------------------------------------------------
@@ -361,6 +388,11 @@ def line_add(xid, user, form):
                                                     user.get("username"), utcnow())).lastrowid
         S.audit(conn, user, "hrm_exit_line_add", f"{x['reference']}: line {lid} {form['side']} {label}: {reason[:200]}")
     return _guarded(xid, user, can_lines, go)
+
+
+def item_answer(xid, user, form):
+    from app.hrm.exit import pay_items
+    return _guarded(xid, user, can_lines, lambda conn, x: pay_items.answer(conn, x, user, form))
 
 
 def line_del(xid, lid, user):
@@ -401,6 +433,10 @@ def record_payment(xid, user, form):
     def go(conn, x):
         if outcome not in pay_choices(conn, user, x):
             return "hrm.exit.err.forbidden"
+        from app.hrm.exit.services import approval_error
+        err = approval_error(conn, x, paying=True)      # before the money is put on record, not after
+        if err:
+            return err
         note = (form.get("note") or "").strip()[:300] or None
         payee = (form.get("payee") or "").strip()[:120] or None
         method = ref = day = None

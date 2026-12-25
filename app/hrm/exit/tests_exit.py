@@ -216,8 +216,8 @@ def s_team_and_matters(E):
                           ("tj.hrm", "hr_manager")):
             r = E.act(who, step, ix)
             assert r["ok"] or step == "notice_deduction", (step, r)
-        check("tasks: the leaver's open approvals go to their manager when access closes",
-              calls and calls[0] == (E.uid[un], E.uid["tj.mgr"], boss), calls)
+        check("tasks: every open step of the leaver goes to their manager when access closes, whoever it is about",
+              calls and calls[0] == (E.uid[un], E.uid["tj.mgr"], None), calls)
         t = Decimal(total(E, xid))
         r = E.act("tj.pay", "final_payment", ix) if t == 0 else None
         if r is None:

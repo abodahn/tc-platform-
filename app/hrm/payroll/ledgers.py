@@ -272,7 +272,7 @@ def penalty_days_for(conn, period, prev_period):
     """{employee_id: Decimal} approved manual days this month + days carried from last month."""
     out = {}
     for r in conn.execute("SELECT employee_id, days FROM hrm_penalty_ledger WHERE (period=? AND kind='manual' "
-                          "AND status='approved') OR (period=? AND kind='carried')",
+                          "AND status='approved') OR (period=? AND kind='carried' AND status='approved')",
                           (period, prev_period)).fetchall():
         out[r["employee_id"]] = out.get(r["employee_id"], ZERO) + Decimal(r["days"])
     return out
