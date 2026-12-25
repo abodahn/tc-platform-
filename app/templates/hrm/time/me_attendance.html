@@ -47,7 +47,7 @@
     {% if excs %}
     <table class="tbl" data-lv-key="hrt-my-exc">
       <thead><tr><th data-i18n="hrm.time.col.date">Date</th><th data-i18n="hrm.time.col.exception">Exception</th>
-        <th data-i18n="hrm.time.col.minutes">Minutes</th><th data-i18n="hrm.time.col.status">Status</th><th data-lv-label="Action"></th></tr></thead>
+        <th data-i18n="hrm.time.col.minutes">Minutes</th><th data-i18n="hrm.time.col.status">Status</th><th data-i18n="hrm.pay.c.action">Action</th></tr></thead>
       <tbody>
       {% for x in excs %}
       <tr><td data-lv-primary>{{ x.work_date }}</td><td>{{ tag('hrm.time.exc', x.kind) }}</td>

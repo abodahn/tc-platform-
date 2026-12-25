@@ -77,7 +77,7 @@
     {% if unmapped %}
     <table class="tbl" data-lv-key="hrt-dev-un">
       <thead><tr><th data-i18n="hrm.time.dev.device">Device</th><th data-i18n="hrm.time.dev.user">Clock user</th>
-        <th data-i18n="hrm.time.dev.punches">Punches</th><th data-i18n="hrm.time.dev.last">Last punch</th><th data-lv-label="Map"></th></tr></thead>
+        <th data-i18n="hrm.time.dev.punches">Punches</th><th data-i18n="hrm.time.dev.last">Last punch</th><th data-i18n="hrm.time.dev.map">Map</th></tr></thead>
       <tbody>
       {% for u in unmapped %}
       <tr><td>{{ u.device_code }}</td><td data-lv-primary><b>{{ u.device_user }}</b></td><td>{{ u.n }}</td><td>{{ u.last_ts|lt }}</td>

@@ -21,8 +21,10 @@ from decimal import Decimal
 from app.db import get_db, utcnow
 from app.hrm import contracts as k, workflow as wf
 
-from .common import (Err, audit, bell, can, dec, employee, holders, int_in, iso_date, level, money_in, my_emp, pct_in,
-                     run, scope_clause, sign, today, username_of_employee)
+from app.hrm.dbx import bulk_insert
+
+from .common import (Err, audit, bell, bell_many, can, dec, employee, holders, int_in, iso_date, level, money_in, my_emp, pct_in,
+                     run, scope_clause, sign, today, usernames_of)
 
 VIEW = ("hrm_comp_view", "hrm_comp_manage", "hrm_comp_approve")
 STATUSES = ("draft", "open", "in_review", "approved", "applied", "cancelled")
@@ -47,6 +49,24 @@ def band_on(conn, grade_id, on=None):
     r = conn.execute("SELECT * FROM hrm_comp_bands WHERE grade_id=? AND effective_from<=? "
                      "ORDER BY effective_from DESC, id DESC LIMIT 1", (grade_id, on or today())).fetchone()
     return dict(r) if r else None
+
+
+def bands_on(conn, on=None):
+    """{grade_id: band_on()} for every grade (one query)."""
+    return {r["grade_id"]: dict(r) for r in conn.execute(
+        "SELECT * FROM hrm_comp_bands WHERE effective_from<=? ORDER BY effective_from, id", (on or today(),)).fetchall()}
+
+
+def basics_on(conn, on):
+    """{employee_id: salary_on()['basic']} for everybody with a basic in force on `on` (one query)."""
+    return {emp_id: {"amount": Decimal(r["amount"]), "currency": r["currency"] or "EGP"}
+            for emp_id, rows in k.salary_rows(conn, on, on).items() for r in rows if r["component"] == "basic"}
+
+
+def _later_basics(conn, on):
+    """Employees whose basic changes after `on` (a raise written from `on` would overlap it)."""
+    return {r["employee_id"] for r in conn.execute(
+        "SELECT DISTINCT employee_id FROM hrm_salaries WHERE component='basic' AND valid_from>?", (on,)).fetchall()}
 
 
 def mid_of(band):
@@ -115,12 +135,12 @@ def grade_stats(conn, user):
                         "(e.employment_status='active' OR (e.employment_status IS NULL AND COALESCE(e.active,1)=1)) "
                         f"AND e.grade_id IS NOT NULL AND {sql}", params).fetchall()
     on = today()
-    out = {}
+    out, basics, in_force = {}, basics_on(conn, on), bands_on(conn, on)
     for r in rows:
-        basic = k.salary_on(conn, r["id"], on).get("basic")
+        basic = basics.get(r["id"])
         if not basic:
             continue
-        band = band_on(conn, r["grade_id"], on)
+        band = in_force.get(r["grade_id"])
         s = out.setdefault(r["grade_id"], {"n": 0, "below": 0, "in": 0, "above": 0, "no_band": 0, "cr": []})
         s["n"] += 1
         s[band_flag(band, basic["amount"])] += 1
@@ -208,9 +228,9 @@ def eligible(conn, c, user=None):
     if c.get("hired_before"):
         q += " AND e.hire_date IS NOT NULL AND e.hire_date<=?"
         args.append(c["hired_before"])
-    out = []
+    out, basics = [], basics_on(conn, c["effective_from"] or today())
     for r in conn.execute(q + " ORDER BY e.employee_code", args).fetchall():
-        basic = k.salary_on(conn, r["id"], c["effective_from"] or today()).get("basic")
+        basic = basics.get(r["id"])
         if basic and basic["currency"] == "EGP":
             out.append((r["id"], r["grade_id"], basic["amount"]))
     return out
@@ -221,16 +241,13 @@ def generate_population(user, cid):
         c = _guard_manage(conn, user, cid, ("draft", "open"))
         have = {r["employee_id"] for r in conn.execute("SELECT employee_id FROM hrm_comp_proposals WHERE cycle_id=?",
                                                        (cid,)).fetchall()}
-        now, n = utcnow(), 0
-        for emp_id, grade_id, basic in eligible(conn, c, user):
-            if emp_id in have:
-                continue
-            conn.execute("INSERT INTO hrm_comp_proposals (cycle_id, employee_id, grade_id, current_basic, status, "
-                         "created_at, updated_at) VALUES (?,?,?,?,'open',?,?)", (cid, emp_id, grade_id, str(basic),
-                                                                                   now, now))
-            n += 1
-        audit(conn, user, "hrm_comp_population", f"{c['ref']}: +{n}")
-        return n
+        now = utcnow()
+        new = [(cid, emp_id, grade_id, str(basic), "open", now, now)
+               for emp_id, grade_id, basic in eligible(conn, c, user) if emp_id not in have]
+        bulk_insert(conn, "hrm_comp_proposals", ("cycle_id", "employee_id", "grade_id", "current_basic", "status",
+                                                 "created_at", "updated_at"), new)
+        audit(conn, user, "hrm_comp_population", f"{c['ref']}: +{len(new)}")
+        return len(new)
     return run(go)
 
 
@@ -241,9 +258,9 @@ def refresh_snapshots(user, cid):
         c = _guard_manage(conn, user, cid, ("open", "in_review"))
         if c["status"] == "in_review" and not _hr_review_open(conn, c):
             raise Err("hrm.comp.err.state")
-        n = 0
+        n, basics = 0, basics_on(conn, c["effective_from"])
         for p in conn.execute("SELECT * FROM hrm_comp_proposals WHERE cycle_id=? AND status='open'", (cid,)).fetchall():
-            basic = k.salary_on(conn, p["employee_id"], c["effective_from"]).get("basic")
+            basic = basics.get(p["employee_id"])
             cur = str(basic["amount"]) if basic else None
             if cur != p["current_basic"]:
                 conn.execute("UPDATE hrm_comp_proposals SET current_basic=?, proposed_basic=?, updated_at=? WHERE id=?",
@@ -264,7 +281,7 @@ def open_cycle(user, cid):
             raise Err("hrm.comp.err.no_population")
         now = utcnow()
         conn.execute("UPDATE hrm_comp_cycles SET status='open', opened_at=?, updated_at=? WHERE id=?", (now, now, cid))
-        mgrs = {username_of_employee(conn, r["manager_employee_id"]) for r in rows if r["manager_employee_id"]}
+        mgrs = usernames_of(conn, {r["manager_employee_id"] for r in rows}).values()
         bell(conn, mgrs, f"hrm:comp:open:{cid}", "Merit proposals open",
              f"{c['ref']} {c['name']}: propose raises for your team", f"/hr/comp/cycles/{cid}")
         audit(conn, user, "hrm_comp_open", c["ref"])
@@ -506,12 +523,12 @@ def _apply(conn, c, user):
     if _locked_from(conn, eff):
         return "hrm.comp.err.locked_period"
     todo = [p for p in _live(conn, c["id"]) if dec(p["proposed_pct"])]
+    basics, later = basics_on(conn, eff), _later_basics(conn, eff)
     for p in todo:
-        cur = k.salary_on(conn, p["employee_id"], eff).get("basic")
+        cur = basics.get(p["employee_id"])
         if not cur or str(cur["amount"]) != p["current_basic"]:
             return "hrm.comp.err.stale"
-        if conn.execute("SELECT id FROM hrm_salaries WHERE employee_id=? AND component='basic' AND valid_from>?",
-                        (p["employee_id"], eff)).fetchone():
+        if p["employee_id"] in later:
             return "hrm.comp.err.later_salary"
     for p in todo:
         sid = k.set_salary(conn, p["employee_id"], "basic", p["proposed_basic"], eff,
@@ -519,9 +536,9 @@ def _apply(conn, c, user):
         conn.execute("UPDATE hrm_comp_proposals SET status='applied', salary_row_id=?, updated_at=? WHERE id=?",
                      (sid, now, p["id"]))
         k.add_event(conn, p["employee_id"], "changed", eff, ref=f"comp:{c['id']}", by=user["username"])
-        bell(conn, [username_of_employee(conn, p["employee_id"])], f"hrm:comp:applied:{c['id']}",
-             "Compensation review", f"{c['ref']}: your salary review is applied from {eff}",
-             f"/hr/comp/employee/{p['employee_id']}")
+    bell_many(conn, [(u, f"hrm:comp:applied:{c['id']}", "Compensation review",
+                      f"{c['ref']}: your salary review is applied from {eff}", f"/hr/comp/employee/{emp_id}")
+                     for emp_id, u in usernames_of(conn, {p["employee_id"] for p in todo}).items()])
     conn.execute("UPDATE hrm_comp_cycles SET applied_by=?, applied_at=?, updated_at=? WHERE id=?",
                  (user["username"], now, now, c["id"]))
     audit(conn, user, "hrm_comp_apply", f"{c['ref']}: {len(todo)} salary rows from {eff}")
@@ -546,9 +563,9 @@ def _on_close(conn, inst, status, outcome):
     if status == "rejected":        # the managers may revise again: undo their hand-in and tell them
         conn.execute("UPDATE hrm_comp_proposals SET submitted_at=NULL, submitted_by=NULL WHERE cycle_id=? "
                      "AND status='open'", (c["id"],))
-        mgrs = {username_of_employee(conn, r["manager_employee_id"]) for r in conn.execute(
+        mgrs = usernames_of(conn, {r["manager_employee_id"] for r in conn.execute(
             "SELECT DISTINCT e.manager_employee_id FROM hrm_comp_proposals p JOIN prob_employees e ON "
-            "e.id=p.employee_id WHERE p.cycle_id=? AND e.manager_employee_id IS NOT NULL", (c["id"],)).fetchall()}
+            "e.id=p.employee_id WHERE p.cycle_id=? AND e.manager_employee_id IS NOT NULL", (c["id"],)).fetchall()}).values()
         bell(conn, mgrs, f"hrm:comp:returned:{c['id']}:{inst['id']}", "Merit proposals returned",
              f"{c['ref']}: HR sent the proposals back for revision", f"/hr/comp/cycles/{c['id']}")
 
@@ -605,17 +622,19 @@ def cycle_detail(user, cid, lang="en"):
         on = c["effective_from"] or today()
         from app.hrm.er.services import raise_holds
         holds = raise_holds(conn, {r["employee_id"] for r in rows})
+        in_force, live = bands_on(conn, on), hr and c["status"] in ("open", "in_review", "approved")
+        basics, later = (basics_on(conn, on), _later_basics(conn, on)) if live else ({}, set())
         for r in rows:
             p = dict(r)
-            band = band_on(conn, p["grade_id"], on)
+            band = in_force.get(p["grade_id"])
             p["name"] = (p["name_ar"] if lang == "ar" and p["name_ar"] else p["employee_name"])
             p["grade"] = p.get(f"g_{lang}") or p.get("g_en")
             p["flag_now"] = band_flag(band, p["current_basic"]) if amounts else None
             p["flag_new"] = band_flag(band, p["proposed_basic"] or p["current_basic"]) if amounts else None
             p["compa_now"] = compa(band, p["current_basic"]) if amounts else None
             p["compa_new"] = compa(band, p["proposed_basic"]) if amounts else None
-            p["stale"] = bool(hr and p["status"] == "open" and not p["leaving"] and c["status"] in ("open", "in_review", "approved")
-                              and _stale(conn, p, on))
+            p["stale"] = bool(live and p["status"] == "open" and not p["leaving"]
+                              and _stale(p, basics.get(p["employee_id"]), later))
             p["outside"] = outside_guide(c, p["proposed_pct"])
             p["mine"] = bool(me and p["manager_employee_id"] == me)
             p["self"] = bool(me and p["employee_id"] == me)
@@ -640,12 +659,9 @@ def cycle_detail(user, cid, lang="en"):
         conn.close()
 
 
-def _stale(conn, p, eff):
+def _stale(p, cur, later):
     """The apply would refuse this row: the basic moved since the snapshot, or a later basic exists."""
-    cur = k.salary_on(conn, p["employee_id"], eff).get("basic")
-    return (not cur or str(cur["amount"]) != p["current_basic"]) or bool(conn.execute(
-        "SELECT id FROM hrm_salaries WHERE employee_id=? AND component='basic' AND valid_from>?",
-        (p["employee_id"], eff)).fetchone())
+    return not cur or str(cur["amount"]) != p["current_basic"] or p["employee_id"] in later
 
 
 def summarize(c, props):

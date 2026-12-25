@@ -471,7 +471,7 @@ def version_action(vid, action):
         flash("hrm.eng.msg.reminded" if n else "hrm.eng.msg.nobody_to_remind", "success")
         return redirect(back)
     if action == "paper":
-        _done(E.acknowledge_paper(vid, request.form.get("ack_id", type=int), user), "hrm.eng.msg.acked")
+        _done(E.acknowledge_paper(vid, request.form.getlist("ack_id", type=int), user), "hrm.eng.msg.acked")
         return redirect(url_for("hrm_engage.version_admin", vid=vid, acks=request.form.get("acks") or None))
     fn = {"submit": (E.version_submit, "hrm.eng.msg.submitted"), "withdraw": (E.version_withdraw, "hrm.eng.msg.withdrawn"),
           "retire": (E.version_retire, "hrm.eng.msg.retired")}.get(action)

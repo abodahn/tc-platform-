@@ -152,6 +152,25 @@ def run():
         r = cl["ct.hrm"].get("/hr/comp/bands")
         check("band page: HR manager sees the figures", r.status_code == 200 and b"7,000.00" in r.data)
 
+        class Counting:                                  # the same connection, counting its statements
+            n = 0
+
+            def execute(self, *a):
+                self.n += 1
+                return c.execute(*a)
+        q, one_by_one = Counting(), {}
+        stats = C.grade_stats(q, U("ct.hrm"))
+        for x in c.execute("SELECT id, grade_id FROM prob_employees WHERE COALESCE(is_deleted,0)=0 AND grade_id IS NOT "
+                           "NULL AND (employment_status='active' OR (employment_status IS NULL AND active=1))").fetchall():
+            basic = k.salary_on(c, x["id"], C.today()).get("basic")
+            if basic:
+                s1 = one_by_one.setdefault(x["grade_id"], {"n": 0, "below": 0, "in": 0, "above": 0, "no_band": 0})
+                s1["n"] += 1
+                s1[C.band_flag(C.band_on(c, x["grade_id"], C.today()), basic["amount"])] += 1
+        check("band page: the same counts as reading person by person", one_by_one and one_by_one
+              == {g: {a: v for a, v in s1.items() if a != "avg_cr"} for g, s1 in stats.items()}, (one_by_one, stats))
+        check("band page: a fixed number of queries, whatever the headcount", q.n <= 4, q.n)
+
         # ---- cycle 1: population, manager proposals, guideline ------------------------
         form = {"name": "Annual review", "period": "2027", "budget_pct": "8", "guide_min_pct": "3",
                 "guide_max_pct": "12", "effective_from": "2027-01-01", "hired_before": "2026-01-01"}

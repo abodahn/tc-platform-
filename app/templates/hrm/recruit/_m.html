@@ -1,6 +1,6 @@
 {#- Lane D shared bits for recruitment + onboarding pages.
     {% import "hrm/recruit/_m.html" as m with context %} -#}
-{% from "hrm/_wfr.html" import wfr %}
+{% from "hrm/_wfr.html" import wfa, wfr %}
 
 {% macro style() -%}
 <style>
@@ -141,16 +141,35 @@
     <details class="hrm-sec"><summary data-i18n="hrm.rec.wf.history">History</summary>
       <ol class="hrm-hist">
         {% for h in history %}
-        <li>{{ h.at|lt }} · <b>{{ (h.action or '')|replace('_', ' ') }}</b>
+        <li>{{ h.at|lt }} · <b>{{ wfa(h.action) }}</b>
           {% if h.from_step %}<span data-i18n="hrm.{{ ns }}.step.{{ h.from_step }}">{{ h.from_step|replace('_', ' ') }}</span>{% endif %}
           {% if h.to_step and h.to_step != 'end' %} → <span data-i18n="hrm.{{ ns }}.step.{{ h.to_step }}">{{ h.to_step|replace('_', ' ') }}</span>{% endif %}
-          · {{ h.actor or '—' }}{% if h.reason %} — {{ wfr(h.action, h.reason) }}{% endif %}</li>
+          · {{ h.actor or '—' }}{{ wfr(h.action, h.reason, ' — ') }}</li>
         {% endfor %}
       </ol>
     </details>
     {% endif %}
   </div>
 </div>
+{%- endmacro %}
+
+{#- One row of a request / application / offer history: kind is a code (or "<step>:<decision>"), detail holds
+    codes for the kinds below ("x -> y", "x: y", on / off) and typed text for the rest -#}
+{% macro ev(e) -%}
+{%- set k, d = e.kind or '', e.detail or '' -%}
+{%- if ':' in k -%}
+<b data-i18n="hrm.rec.step.{{ k.split(':')[0] }}">{{ k.split(':')[0]|replace('_', ' ') }}</b> · {{ wfa(k.split(':')[1]) }}
+{%- else -%}
+<b data-i18n="hrm.rec.ev.{{ k }}">{{ k|replace('_', ' ')|capitalize }}</b>
+{%- endif -%}
+{%- if e.to_stage %} → <span data-i18n="hrm.rec.st.{{ e.to_stage }}">{{ e.to_stage|replace('_', ' ') }}</span>
+{%- elif e.from_stage %} · <span data-i18n="hrm.rec.step.{{ e.from_stage }}">{{ e.from_stage|replace('_', ' ') }}</span>{% endif %} · {{ e.actor or '—' }}
+{%- if k == 'check' and ' -> ' in d %} — <span data-i18n="hrm.rec.chk.{{ d.split(' -> ')[0] }}">{{ d.split(' -> ')[0] }}</span> → <span data-i18n="hrm.rec.st.{{ d.split(' -> ')[1] }}">{{ d.split(' -> ')[1] }}</span>
+{%- elif k in ('email', 'sent') and ': ' in d %} — {% if k == 'email' %}<span data-i18n="hrm.rec.ev.mail_{{ d.split(': ')[0] }}">{{ d.split(': ')[0] }}</span>: {% endif %}<span data-i18n="hrm.rec.ev.res_{{ d.split(': ')[1] }}">{{ d.split(': ')[1] }}</span>
+{%- elif k == 'shortlist' %} — <span data-i18n="hrm.rec.ev.shortlist_{{ d }}">{{ d }}</span>
+{%- elif k == 'submitted' and d.startswith('MPP check: ') %} — <span data-i18n="hrm.rec.mpp.n.{{ d[11:] }}">{{ d[11:]|replace('_', ' ') }}</span>
+{%- elif k == 'decision' and ': ' in d %} — {{ wfa(d.split(': ')[0]) }}{% if d.split(': ', 1)[1] %}: {{ d.split(': ', 1)[1]|ut }}{% endif %}
+{%- elif d %} — {{ d|ut }}{% endif -%}
 {%- endmacro %}
 
 {#- DB text with its own translations (app.js swaps data-loc-* by the viewer's language) -#}

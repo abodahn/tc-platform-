@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "hrm/_wfr.html" import wfr %}
+{% from "hrm/_wfr.html" import wfa, wfr %}
 {% import "hrm/core/_ui.html" as ui with context %}
 {% block title %}{{ c.ref }}{% endblock %}
 {% set back_parent = url_for('hrm_er.cases') %}
@@ -208,7 +208,7 @@
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.core.wf.title">Workflow</h3></div><div class="panel-pad">
     <ul class="hra-steps">{% for h in history %}
       <li><b>{% if h.from_step %}<span data-i18n="hrm.er.step.{{ h.from_step }}">{{ h.from_step }}</span>{% endif %}{% if h.to_step %} → <span data-i18n="hrm.er.step.{{ h.to_step }}">{{ h.to_step }}</span>{% endif %}</b>
-        <span class="tag">{{ h.action }}</span><span class="muted">{{ h.actor }} · {{ h.at|lt }}</span>{% if h.reason %}<div style="flex:1 1 100%">{{ wfr(h.action, h.reason) }}</div>{% endif %}</li>
+        <span class="tag">{{ wfa(h.action) }}</span><span class="muted">{{ h.actor }} · {{ h.at|lt }}</span>{% set why = wfr(h.action, h.reason) %}{% if why %}<div style="flex:1 1 100%">{{ why }}</div>{% endif %}</li>
     {% else %}<li class="muted" data-i18n="hrm.core.c.none">Nothing recorded yet.</li>{% endfor %}</ul>
   </div></div>
 </div>

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "hrm/_wfr.html" import wfr %}
+{% from "hrm/_wfr.html" import wfa, wfr %}
 {% from "hrm/time/_m.html" import css, tag, req_label, csrf with context %}
 {% block title %}{{ r.ref }}{% endblock %}
 {% set back_parent = url_for('hrm_time.my_requests') if mine else url_for('hrm_time.team') %}
@@ -64,9 +64,9 @@
     <div class="panel-pad">
       <ul class="tl">
       {% for h in hist %}
-        <li><b data-i18n="hrm.time.wf.{{ h.action.split(':')[0].split(' ')[0] }}">{{ h.action }}</b>
+        <li><b>{{ wfa(h.action) }}</b>
           <span class="muted-s">{{ h.actor or '—' }} · {{ h.at|lt }}{% if h.to_step and h.to_step != 'end' %} · <span data-i18n="hrm.time.step.{{ h.to_step }}">{{ h.to_step|replace('_', ' ') }}</span>{% endif %}</span>
-          {% if h.reason and h.action not in ('skip',) %}<span>{{ wfr(h.action, h.reason) }}</span>{% endif %}</li>
+          <span>{{ wfr(h.action, h.reason) }}</span></li>
       {% else %}<li class="muted" data-i18n="hrm.time.det.no_history">No history.</li>{% endfor %}
       </ul>
     </div>

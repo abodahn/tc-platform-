@@ -1,5 +1,5 @@
 {# HR lane A shared bits. Import with: {% import "hrm/core/_ui.html" as ui with context %} #}
-{% from "hrm/_wfr.html" import wfr %}
+{% from "hrm/_wfr.html" import wfa, wfr %}
 {% macro style() %}
 <style>
   .hra input:not([type=checkbox]):not([type=radio]), .hra select, .hra textarea { font-size: 16px; min-height: 40px; width: 100%; }
@@ -84,8 +84,9 @@
       <ul class="hra-steps">
         {% for h in panel.history %}
         <li><span>{{ h.at|lt }}</span>
-          <b>{% if h.to_step and h.to_step != 'end' %}<span data-i18n="{{ pfx }}{{ h.to_step }}">{{ h.to_step|replace('_', ' ')|capitalize }}</span>{% else %}{{ h.action }}{% endif %}</b>
-          <span class="muted">{{ h.actor or '' }}</span>{% if h.reason %}<span>“{{ wfr(h.action, h.reason) }}”</span>{% endif %}</li>
+          {% set st = h.to_step if h.action == 'enter' else (h.from_step if not h.action.startswith('end:') else None) %}
+          <b>{% if h.action != 'enter' %}{{ wfa(h.action) }}{% endif %}{% if st %}{% if h.action != 'enter' %} · {% endif %}<span data-i18n="{{ pfx }}{{ st }}">{{ st|replace('_', ' ')|capitalize }}</span>{% endif %}</b>
+          <span class="muted">{{ h.actor or '' }}</span>{{ wfr(h.action, h.reason, '“', '”') }}</li>
         {% endfor %}
       </ul>
     </details>

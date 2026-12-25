@@ -591,11 +591,28 @@ def run():
               == (today + timedelta(days=14)).isoformat())
         check("policy: refresh is idempotent", E.refresh_audiences() == 0)
         a_no = q1("SELECT id FROM hrm_policy_acks WHERE version_id=? AND employee_id=?", (v3, emp["nouser"]))["id"]
-        check("policy: paper acknowledgement needs hrm_engage_manage", not E.acknowledge_paper(v3, a_no, U("fm"))[0])
+        check("policy: paper acknowledgement needs hrm_engage_manage", not E.acknowledge_paper(v3, [a_no], U("fm"))[0])
         post(H1, f"/hr/policies-admin/versions/{v3}/paper", {"ack_id": a_no})
         pa = q1("SELECT * FROM hrm_policy_acks WHERE id=?", (a_no,))
         check("policy: HR records a paper acknowledgement (audited)", pa["channel"] == "paper" and pa["acked_by"] == uid["hrm1"]
               and n_of("SELECT COUNT(*) AS n FROM audit_logs WHERE action='hrm_eng_policy_ack_paper'") == 1)
+        # many at once: one audit line each, a line already signed keeps its first record
+        conn = get_db()
+        opened = [r["id"] for r in conn.execute("SELECT id FROM hrm_policy_acks WHERE version_id=? AND acknowledged_at "
+                                                "IS NULL ORDER BY id", (v3,)).fetchall()]
+        conn.close()
+        page = H1.get(f"/hr/policies-admin/versions/{v3}").get_data(as_text=True)
+        check("policy: one tick box per open line, one form", len(opened) >= 2 and page.count('name="ack_id"') == len(opened)
+              and page.count("/paper\"") == 1, (len(opened), page.count('name="ack_id"')))
+        n_a = n_of("SELECT COUNT(*) AS n FROM audit_logs WHERE action='hrm_eng_policy_ack_paper'")
+        post(H1, f"/hr/policies-admin/versions/{v3}/paper", {})
+        check("policy: nobody ticked = nothing recorded", n_of("SELECT COUNT(*) AS n FROM hrm_policy_acks WHERE version_id=? "
+                                                             "AND acknowledged_at IS NULL", (v3,)) == len(opened))
+        post(H1, f"/hr/policies-admin/versions/{v3}/paper", {"ack_id": opened + [a_no, 999999]})
+        check("policy: the ticked people are recorded together, audited one by one",
+              n_of("SELECT COUNT(*) AS n FROM hrm_policy_acks WHERE version_id=? AND acknowledged_at IS NULL", (v3,)) == 0
+              and n_of("SELECT COUNT(*) AS n FROM audit_logs WHERE action='hrm_eng_policy_ack_paper'") == n_a + len(opened)
+              and q1("SELECT acknowledged_at FROM hrm_policy_acks WHERE id=?", (a_no,))["acknowledged_at"] == pa["acknowledged_at"])
         AL.send_email_to = real_send
         # campaign that must be acknowledged
         ok, cack = E.campaign_save(MultiDict({"campaign_type": "benefits", "title_en": "Demo benefits enrolment",

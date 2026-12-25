@@ -143,7 +143,7 @@ def bands():
         gr = C.grades(conn)
         rows = C.bands(conn)
         stats = C.grade_stats(conn, user) if C.show_amounts(user) else {}
-        current = {g["id"]: C.band_on(conn, g["id"]) for g in gr}
+        current = C.bands_on(conn)
     finally:
         conn.close()
     return _r("hrm/comp/bands.html", grades=gr, rows=rows, stats=stats, current=current,

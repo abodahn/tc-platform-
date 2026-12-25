@@ -103,9 +103,43 @@
     </form>
   </div>
 </details>
+<details class="panel" id="many" {% if marg.many %}open{% endif %}>
+  <summary class="panel-head" style="cursor:pointer;min-height:48px"><h3 data-i18n="hrm.ben.many.title">Enrol a whole department</h3></summary>
+  <div class="panel-pad">
+    <form class="hf-form" method="get" action="{{ url_for('hrm_benefits.admin') }}#many">
+      <input type="hidden" name="tab" value="enrolments"><input type="hidden" name="many" value="1">
+      <label class="field"><span data-i18n="hrm.ben.many.dept">Department</span>
+        <select name="dept_id" required><option value=""></option><option value="all" {% if marg.many and marg.dept_id == 'all' %}selected{% endif %} data-i18n="hrm.ben.many.all">Everybody</option>
+          {% for d in depts %}<option value="{{ d.id }}" {% if marg.many and marg.dept_id == d.id|string %}selected{% endif %}>{{ f.oname(d) }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.ben.f.name">Plan</span>
+        <select name="plan_id" required>{% for pl in plans if pl.active %}<option value="{{ pl.id }}" {% if marg.many and marg.plan_id == pl.id|string %}selected{% endif %}>{{ pl.code }} · {{ f.oname(pl) }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.ben.f.start">Start date</span><input type="date" name="start_date" required value="{{ marg.start_date or '' }}"></label>
+      <button class="btn btn-ghost" data-i18n="hrm.ben.many.check">Check who can join</button>
+    </form>
+    {% if many %}
+    <div style="margin-top:14px" role="status">
+      <p><b><bdi>{{ many.plan.code }}</bdi> · {{ f.oname(many.plan) }}</b> · <bdi>{{ many.start }}</bdi></p>
+      <dl class="hf-kv"><dt data-i18n="hrm.ben.many.ok">Will be enrolled</dt><dd><b>{{ many.ok }}</b></dd></dl>
+      {% for why, codes in many.refused|dictsort %}
+      <details><summary style="min-height:40px;cursor:pointer"><b>{{ codes|length }}</b> · <span data-i18n="{{ why }}">{{ why }}</span></summary>
+        <p class="muted" style="overflow-wrap:anywhere"><bdi>{{ codes[:200]|join(', ') }}{% if codes|length > 200 %} …{% endif %}</bdi></p></details>
+      {% endfor %}
+      {% if many.ok %}
+      <form class="hf-form" method="post" action="{{ url_for('hrm_benefits.enrol_many') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        {% for n in ('dept_id', 'plan_id', 'start_date') %}<input type="hidden" name="{{ n }}" value="{{ marg[n] }}">{% endfor %}
+        <label class="field"><span data-i18n="hrm.ben.f.note">Note</span><input name="note" maxlength="300"></label>
+        <button class="btn btn-primary"><span data-i18n="hrm.ben.many.go">Enrol them at the plan's contributions</span>&nbsp;({{ many.ok }})</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+</details>
 {% endif %}
 <div class="panel">
-  <div class="panel-head"><h3 data-i18n="hrm.ben.tab.enrolments">Enrolments</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-head"><h3 data-i18n="hrm.ben.tab.enrolments">Enrolments</h3><span class="badge-count">{{ rows|length }}{% if more %}+{% endif %}</span>
+    {% if can_export %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_benefits.enrolments_csv', status=flt.status or None, plan_id=flt.plan_id or None, q=flt.q or None) }}" data-i18n="hrm.ben.enr.csv">Download the list (CSV)</a>{% endif %}</div>
   <div class="panel-pad">
     <form class="hf-inline" method="get" style="margin-bottom:12px">
       <input type="hidden" name="tab" value="enrolments">
@@ -116,6 +150,7 @@
       <input name="q" value="{{ flt.q }}" aria-label="Search" data-i18n-ph="hrm.ben.f.search_ph" placeholder="Code or name">
       <button class="btn btn-ghost" data-i18n="hrm.ben.f.filter">Filter</button>
     </form>
+    {% if more %}<p class="muted"><span data-i18n="hrm.ben.enr.more">Only the newest are shown. Filter to find the rest. Shown:</span> <bdi>{{ list_max }}</bdi></p>{% endif %}
     {% if rows %}
     <table class="tbl lv-cards hf-cards">
       <thead><tr><th data-i18n="hrm.ben.f.employee">Employee</th><th data-i18n="hrm.ben.f.name">Plan</th><th data-i18n="hrm.ben.f.status">Status</th>
