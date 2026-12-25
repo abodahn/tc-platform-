@@ -1,6 +1,6 @@
 """Employee requests (deck P2.2): leave, permission, justification of an attendance exception.
 
-submit() validates, reserves leave days in the ledger, then starts workflow p22_request
+submit() validates, reserves leave days in the ledger and starts workflow p22_request, in one transaction
 (direct manager; > time.leave_hr_days also the HR manager). The close hook (_on_close, run by
 the engine inside the deciding transaction) applies the outcome:
   approved  -> leave mirrored into ppl_leave (approved), exception justified, punches added
@@ -8,9 +8,10 @@ the engine inside the deciding transaction) applies the outcome:
   rejected / cancelled -> the reservation is released; the exception is open again
                (rejected) and the employee is told.
 Who may see what: own requests (verified employee link), the direct manager's team, or
-hrm_time_view. Functions that take `conn` never commit.
+hrm_time_view (inside their department scope). Functions that take `conn` never commit.
 """
-from datetime import date, datetime, timedelta
+import base64
+from datetime import date, timedelta
 from decimal import Decimal
 
 from app.db import get_db, log_audit, utcnow
@@ -22,7 +23,9 @@ from . import engine as E
 from . import ledger as L
 
 PROCESS = "p22_request"
-MAX_DAYS = 365
+MAX_DAYS = 365          # a longer leave needs a leave type with its own limit (max_days_per_request)
+DOC_MAX_BYTES = 4 * 1024 * 1024
+DOC_MIME = {"application/pdf": b"%PDF-", "image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff"}
 
 
 # ---- who is who ------------------------------------------------------------------------
@@ -43,8 +46,38 @@ def team(conn, mgr_emp_id):
     return E.employees(conn, manager_emp=mgr_emp_id) if mgr_emp_id else []
 
 
+def scope_ids(conn, user):
+    """None when the user's HR access covers everyone, else the employee ids of their department."""
+    from app.hrm.core.services import dept_scope_sql
+    sql, args = dept_scope_sql(user)
+    if sql == "1=1":
+        return None
+    return {r["id"] for r in conn.execute(f"SELECT e.id FROM prob_employees e WHERE {sql}", args).fetchall()}
+
+
+def in_scope(conn, user, emp_id):
+    ids = scope_ids(conn, user)
+    return ids is None or emp_id in ids
+
+
+def can_enter_for(conn, user, emp):
+    """May `user` enter a request for this employee (a prob_employees row)? T&A for anyone in their
+    scope; HR personnel (scope) and the direct manager (own team) for a worker who has no account of
+    their own. The approvals stay the normal ones, and the workflow never lets whoever entered a
+    request decide it."""
+    from app.hrm.core.services import can_edit
+    if not emp or emp["user_id"] == user["id"]:
+        return False
+    if user_has_permission(user, "hrm_time_manage"):
+        return in_scope(conn, user, emp["id"])
+    if conn.execute("SELECT id FROM users WHERE id=? AND is_active=1", (emp["user_id"] or 0,)).fetchone():
+        return False
+    me = my_employee(user)
+    return bool(me and emp["manager_employee_id"] == me["id"]) or (can_edit(user) and in_scope(conn, user, emp["id"]))
+
+
 def can_see_employee(conn, user, emp_id):
-    if user_has_permission(user, "hrm_time_view"):
+    if user_has_permission(user, "hrm_time_view") and in_scope(conn, user, emp_id):
         return True
     me = my_employee(user)
     if not me:
@@ -65,7 +98,7 @@ def catalogue(conn):
     """The self-service items of this module (the HR product's /catalogue, time & leave part)."""
     # a type HR has not confirmed cannot be requested (validate refuses it): it is not offered
     items = [{"kind": "leave", "leave_type": t["code"], "type": t} for t in leave_types(conn)
-             if t["code"] != "other" and t["status"] == "confirmed"]
+             if t["status"] == "confirmed"]
     items += [{"kind": "permission", "leave_type": None, "type": None},
               {"kind": "justification", "leave_type": None, "type": None}]
     return items
@@ -85,6 +118,28 @@ def count_days(conn, lt, d_from, d_to, half=False):
     return Decimal(n)
 
 
+def days_by_year(conn, lt, a, b, half=False):
+    """{year: days}: a leave over 31 December draws on the balance of each year."""
+    return {y: count_days(conn, lt, max(a, date(y, 1, 1)), min(b, date(y, 12, 31)), half)
+            for y in range(a.year, b.year + 1)}
+
+
+def _closed_between(conn, a, b):
+    return bool(conn.execute("SELECT id FROM hrm_att_periods WHERE status='closed' AND period>=? AND period<=?",
+                             (E.period_of(a), E.period_of(b))).fetchone())
+
+
+def read_doc(upload):
+    """((name, mime, bytes) | None, error code | None) of an optional uploaded document."""
+    if upload is None or not getattr(upload, "filename", ""):
+        return None, None
+    raw = upload.read(DOC_MAX_BYTES + 1)
+    if len(raw) > DOC_MAX_BYTES:
+        return None, "doc_too_big"
+    mime = next((m for m, sig in DOC_MIME.items() if raw.startswith(sig)), None)     # what it is, not what it says
+    return ((upload.filename[:120], mime, raw), None) if mime else (None, "doc_type")
+
+
 def _overlap(conn, emp, a, b, skip_id=None):
     q = conn.execute("SELECT id FROM hrm_time_requests WHERE employee_id=? AND kind='leave' "
                      "AND status IN ('pending','approved') AND from_date<=? AND to_date>=?"
@@ -101,7 +156,7 @@ def _ref(conn):
     return f"TR-{E.today().year}-{int(n) + 1:05d}"
 
 
-def validate(conn, emp, form, on_behalf=False):
+def validate(conn, emp, form, on_behalf=False, has_doc=False):
     """-> (clean dict, None) or (None, error code). error codes are hrm.leave.err.* keys."""
     kind = (form.get("kind") or "").strip()
     if kind not in C.REQ_KINDS:
@@ -109,7 +164,7 @@ def validate(conn, emp, form, on_behalf=False):
     reason = (form.get("reason") or "").strip()[:1000]
     today = E.today()
     out = {"kind": kind, "reason": reason, "employee_id": emp["id"], "leave_type": None, "half_day": 0,
-           "from_time": None, "to_time": None, "minutes": None, "exception_id": None, "days": None}
+           "from_time": None, "to_time": None, "minutes": None, "exception_id": None, "days": None, "reserve": []}
     exc = None
     if form.get("exception_id"):
         try:
@@ -146,7 +201,7 @@ def validate(conn, emp, form, on_behalf=False):
             return None, "dates_required"
         if b < a:
             return None, "end_before_start"
-        if (b - a).days + 1 > MAX_DAYS:
+        if (b - a).days + 1 > MAX_DAYS * 10:            # a typing mistake, whatever the type allows
             return None, "range_too_long"
         # a linked exception must be the one these dates cover (it is what the approval clears)
         if exc and kind == "leave" and not (a <= E.as_date(exc["work_date"]) <= b):
@@ -180,28 +235,33 @@ def validate(conn, emp, form, on_behalf=False):
             if lt["status"] != "confirmed":         # its basis, cap and pay status wait for HR
                 return None, "type_blocked"
             half = 1 if form.get("half_day") in ("1", "on", "true") else 0
-            n = count_days(conn, lt, a, b, bool(half))
+            years = days_by_year(conn, lt, a, b, bool(half))
+            n = sum(years.values())
             if n <= 0:
                 return None, "no_working_days"
-            if lt.get("max_days_per_request") not in (None, "") and n > k.days(lt["max_days_per_request"]):
-                return None, "max_days"
+            if lt.get("max_days_per_request") not in (None, ""):
+                if n > k.days(lt["max_days_per_request"]):
+                    return None, "max_days"
+            elif (b - a).days + 1 > MAX_DAYS:
+                return None, "range_too_long"
+            if lt["requires_document"] and not has_doc:
+                return None, "doc_required"
             if _overlap(conn, emp["id"], a, b):
                 return None, "overlap"
             if lt["balance_tracked"]:
                 from app.hrm.time.options import casual_source        # lane J: casual drawn from annual
                 src = casual_source(conn, lt["code"])
-                left = L.year_balance(conn, emp["id"], src, a.year)
-                if src != lt["code"]:        # drawn from annual: the type's own yearly band stays its cap
-                    left = min(left, L.year_balance(conn, emp["id"], lt["code"], a.year)
-                               - drawn_from(conn, emp["id"], lt["code"], src, a.year))
-                if n > left:
-                    return None, "insufficient_balance"
-                if b.year != a.year:
-                    return None, "one_year"
+                for y, d in years.items():
+                    left = L.year_balance(conn, emp["id"], src, y)
+                    if src != lt["code"]:        # drawn from annual: the type's own yearly band stays its cap
+                        left = min(left, L.year_balance(conn, emp["id"], lt["code"], y)
+                                   - drawn_from(conn, emp["id"], lt["code"], src, y))
+                    if d > left:
+                        return None, "insufficient_balance" if y == a.year else "next_year_balance"
+                out["reserve"] = [(src, d, max(a, date(y, 1, 1))) for y, d in years.items() if d]
             out.update(leave_type=lt["code"], half_day=half, days=n)
-    for d in {out["from_date"], out["to_date"]}:
-        if E.is_closed(conn, E.period_of(d)):
-            return None, "period_closed"
+    if _closed_between(conn, out["from_date"], out["to_date"]):
+        return None, "period_closed"
     return out, None
 
 
@@ -217,12 +277,18 @@ def drawn_from(conn, emp_id, leave_type, src, year):
 
 
 # ---- submit / cancel -------------------------------------------------------------------------
-def submit(user, emp, form, on_behalf=False):
-    """-> (request_id, None) or (None, error code)."""
+def submit(user, emp, form, on_behalf=False, upload=None):
+    """-> (request_id, None) or (None, error code). The request, its reservation, its document and its
+    workflow are one transaction: a failure leaves nothing behind to block the next try."""
+    doc, err = read_doc(upload)
+    if err:
+        return None, err
     conn = get_db()
     try:
-        v, err = validate(conn, emp, form, on_behalf)
+        L.lock(conn, emp["id"])         # two requests at once must not both fit the same balance
+        v, err = validate(conn, emp, form, on_behalf, bool(doc))
         if err:
+            conn.rollback()
             return None, err
         now = utcnow()
         cur = conn.execute(
@@ -233,34 +299,30 @@ def submit(user, emp, form, on_behalf=False):
              v["half_day"], str(v["days"]) if v["days"] is not None else None, v["from_time"], v["to_time"],
              v["minutes"], v["exception_id"], v["reason"] or None, user["id"], now, now))
         rid = cur.lastrowid
-        if v["kind"] == "leave" and v["days"] and conn.execute(
-                "SELECT balance_tracked FROM hrm_leave_types WHERE code=?", (v["leave_type"],)).fetchone()["balance_tracked"]:
-            from app.hrm.time.options import casual_source        # lane J
-            L.reserve(conn, emp["id"], casual_source(conn, v["leave_type"]), v["days"], v["from_date"], f"treq:{rid}",
-                      user.get("username"))
+        for src, n, on in v["reserve"]:                       # one entry per leave year
+            L.reserve(conn, emp["id"], src, n, on, f"treq:{rid}", user.get("username"))
+        if doc:
+            conn.execute("INSERT INTO hrm_time_request_docs (request_id, file_name, mime, content_b64, uploaded_by, "
+                         "uploaded_at) VALUES (?,?,?,?,?,?)",
+                         (rid, doc[0], doc[1], base64.b64encode(doc[2]).decode(), user.get("username"), now))
         if v["exception_id"]:
             conn.execute("UPDATE hrm_att_exceptions SET status='requested', request_id=?, updated_at=? WHERE id=?",
                          (rid, now, v["exception_id"]))
-        conn.commit()            # SQLite: one writer — the engine opens its own connection next
+        ctx = {"employee_id": emp["id"], "kind": v["kind"], "days": str(v["days"] or ""),
+               "leave_type": v["leave_type"], "request_id": rid}
+        inst_id, ring = wf.start(PROCESS, "time_request", rid, user, ctx, conn=conn)
+        conn.execute("UPDATE hrm_time_requests SET wf_instance_id=? WHERE id=?", (inst_id, rid))
+        conn.commit()
     except Exception:
         conn.rollback()
-        raise
-    finally:
-        conn.close()
-    ctx = {"employee_id": emp["id"], "kind": v["kind"], "days": str(v["days"] or ""),
-           "leave_type": v["leave_type"], "request_id": rid}
-    try:
-        inst = wf.start(PROCESS, "time_request", rid, user, ctx)
-    except Exception:
-        _undo_submit(rid, user)
+        import logging
+        logging.getLogger(__name__).exception("time request not saved")
         return None, "save_failed"
-    conn = get_db()
-    try:
-        conn.execute("UPDATE hrm_time_requests SET wf_instance_id=? WHERE id=?", (inst["id"], rid))
-        conn.commit()
     finally:
         conn.close()
-    _audit(user, "hrm_time_request_submit", f"request {rid} {v['kind']} employee {emp['id']}")
+    ring()
+    _audit(user, "hrm_time_request_submit", f"request {rid} {v['kind']} employee {emp['id']}"
+           + (" entered on their behalf" if on_behalf else ""))
     return rid, None
 
 
@@ -329,11 +391,7 @@ def _finish(conn, rid, status, actor):
             conn.execute("UPDATE hrm_att_exceptions SET status='justified', decided_by=?, updated_at=? WHERE id=?",
                          (actor, now, r["exception_id"]))
         # past days already built are rebuilt (leave / permission / fixed punches change them)
-        a, b = E.as_date(r["from_date"]), min(E.as_date(r["to_date"]), E.today())
-        d = a
-        while d <= b:
-            E.build_day(conn, d, [r["employee_id"]], actor)
-            d += timedelta(days=1)
+        E.build_range(conn, r["from_date"], r["to_date"], [r["employee_id"]], actor)
         _bell_employee(conn, r, "Your HR request was approved", now)
     else:
         L.release(conn, ref, actor)
@@ -403,8 +461,7 @@ def list_requests(conn, emp_ids=None, status=None, limit=200):
     if emp_ids is not None:
         if not emp_ids:
             return []
-        sql += " AND r.employee_id IN (%s)" % ",".join("?" * len(emp_ids))
-        args += list(emp_ids)
+        sql += " AND r.employee_id IN (%s)" % ",".join(map(str, map(int, emp_ids)))
     if status:
         sql += " AND r.status=?"
         args.append(status)
@@ -445,20 +502,32 @@ def my_work_items(user):
                 "AND work_date>=? ORDER BY work_date DESC LIMIT 8",
                 (me["id"], (E.today() - timedelta(days=31)).isoformat())).fetchall()]
         if user_has_permission(user, "hrm_time_manage"):
+            from app.hrm.core.services import dept_scope_sql
             since = (E.today() - timedelta(days=31)).isoformat()
-            out["queue_n"] = int(conn.execute("SELECT COUNT(*) AS c FROM hrm_att_exceptions WHERE status='open' "
-                                              "AND work_date>=?", (since,)).fetchone()["c"] or 0) \
-                + int(conn.execute("SELECT COUNT(*) AS c FROM hrm_overtime WHERE status='pending'").fetchone()["c"] or 0)
+            scope, args = dept_scope_sql(user)
+            for sql, first in (("SELECT COUNT(*) AS c FROM hrm_att_exceptions x JOIN prob_employees e ON e.id=x.employee_id "
+                                "WHERE x.status='open' AND x.work_date>=? AND ", [since]),
+                               ("SELECT COUNT(*) AS c FROM hrm_overtime o JOIN prob_employees e ON e.id=o.employee_id "
+                                "WHERE o.status='pending' AND ", [])):
+                out["queue_n"] += int(conn.execute(sql + scope, first + args).fetchone()["c"] or 0)
     finally:
         conn.close()
     return out
+
+
+def _rights(conn, user, r):
+    """(manage, own) on a request: T&A corrects other people's leave, never their own."""
+    e = conn.execute("SELECT user_id FROM prob_employees WHERE id=?", (r["employee_id"],)).fetchone()
+    own = bool(e and e["user_id"] == user["id"])
+    return (user_has_permission(user, "hrm_time_manage") and not own and in_scope(conn, user, r["employee_id"]),
+            own and bool(user.get("hrm_link_verified")))
 
 
 def revoke(user, rid, reason):
     """Withdraw an APPROVED leave that is no longer needed: every day still held comes back
     (net of any shorten), the ppl_leave mirror is cancelled and past days are rebuilt.
     The employee / requester may do it before the first day; T&A (hrm_time_manage) at any
-    time while every month it touches is open. -> error code or None."""
+    time while every month it touches is open — never for their own leave. -> error code or None."""
     reason = (reason or "").strip()[:500]
     if not reason:
         return "reason_required"
@@ -468,36 +537,31 @@ def revoke(user, rid, reason):
         if not r:
             return "not_found"
         r = dict(r)
-        manage = user_has_permission(user, "hrm_time_manage")
-        me = my_employee(user)
-        if not (manage or (me and me["id"] == r["employee_id"]) or r["requested_by"] == user["id"]):
+        manage, own = _rights(conn, user, r)
+        if not (manage or own or r["requested_by"] == user["id"]):
             return "not_requester"
         if r["kind"] != "leave" or r["status"] != "approved":
             return "not_approved"
         a, b = E.as_date(r["from_date"]), E.as_date(r["to_date"])
         if a <= E.today() and not manage:
             return "revoke_started"
-        d = date(a.year, a.month, 1)
-        while d <= b:
-            if E.is_closed(conn, E.period_of(d)):
-                return "period_closed"
-            d = (d + timedelta(days=32)).replace(day=1)
-        held = -sum((Decimal(x["days"]) for x in conn.execute(
-            "SELECT days FROM hrm_leave_ledger WHERE ref=? OR ref LIKE ?", (f"treq:{rid}", f"treq:{rid}:%")).fetchall()),
-            Decimal("0"))
-        if held > 0:
-            L.entry(conn, r["employee_id"], L.held_type(conn, rid, r["leave_type"]), "adjust", held, a,
-                    f"treq:{rid}:revoke{L.REVERSE}",
-                    user.get("username"))
+        if _closed_between(conn, a, b):
+            return "period_closed"
         now = utcnow()
-        conn.execute("UPDATE hrm_time_requests SET status='cancelled', updated_at=? WHERE id=? AND status='approved'",
-                     (now, rid))
+        # first the status, then the days: a second click finds nothing approved to give back
+        if not conn.execute("UPDATE hrm_time_requests SET status='cancelled', updated_at=? WHERE id=? AND "
+                            "status='approved'", (now, rid)).rowcount:
+            conn.rollback()
+            return "not_approved"
+        held = L.held(conn, rid)
+        for (lt, y), n in held.items():
+            if n > 0:
+                L.entry(conn, r["employee_id"], lt, "adjust", n, max(a, date(y, 1, 1)),
+                        f"treq:{rid}:revoke{L.REVERSE}", user.get("username"))
+        held = sum(held.values(), Decimal("0"))
         if r["ppl_leave_id"]:
             conn.execute("UPDATE ppl_leave SET status='cancelled', decided_at=? WHERE id=?", (now, r["ppl_leave_id"]))
-        d = a
-        while d <= min(b, E.today()):
-            E.build_day(conn, d, [r["employee_id"]], user.get("username"))
-            d += timedelta(days=1)
+        E.build_range(conn, a, b, [r["employee_id"]], user.get("username"))
         conn.commit()
     except Exception:
         conn.rollback()
@@ -547,9 +611,8 @@ def shorten(user, rid, new_end, reason):
         if not r:
             return "not_found"
         r = dict(r)
-        manage = user_has_permission(user, "hrm_time_manage")
-        me = my_employee(user)
-        if not (manage or (me and me["id"] == r["employee_id"]) or r["requested_by"] == user["id"]):
+        manage, own = _rights(conn, user, r)
+        if not (manage or own or r["requested_by"] == user["id"]):
             return "not_requester"
         if r["kind"] != "leave" or r["status"] != "approved":
             return "not_approved"
@@ -560,11 +623,8 @@ def shorten(user, rid, new_end, reason):
             return "shorten_only"
         if new_end < E.today() and not manage:
             return "shorten_past"
-        d = new_end + timedelta(days=1)
-        while d <= b:
-            if E.is_closed(conn, E.period_of(d)):
-                return "period_closed"
-            d += timedelta(days=1)
+        if _closed_between(conn, new_end + timedelta(days=1), b):
+            return "period_closed"
         lt = dict(conn.execute("SELECT * FROM hrm_leave_types WHERE code=?", (r["leave_type"],)).fetchone())
         old_n = k.days(r["days"] or 0)
         new_n = count_days(conn, lt, a, new_end, bool(r["half_day"]))
@@ -574,18 +634,20 @@ def shorten(user, rid, new_end, reason):
         if back <= 0:
             return "no_change"
         now = utcnow()
-        if lt["balance_tracked"]:
-            L.entry(conn, r["employee_id"], L.held_type(conn, rid, r["leave_type"]), "adjust", back, a,
-                    f"treq:{rid}:shorten:{new_end.isoformat()}{L.REVERSE}", user.get("username"))
-        conn.execute("UPDATE hrm_time_requests SET to_date=?, days=?, updated_at=? WHERE id=?",
-                     (new_end.isoformat(), str(new_n), now, rid))
+        if not conn.execute("UPDATE hrm_time_requests SET to_date=?, days=?, updated_at=? WHERE id=? AND "
+                            "status='approved' AND to_date=?",
+                            (new_end.isoformat(), str(new_n), now, rid, r["to_date"])).rowcount:
+            conn.rollback()
+            return "not_approved"
+        keep = days_by_year(conn, lt, a, new_end, bool(r["half_day"]))
+        for (src, y), n in L.held(conn, rid).items():       # nothing held = the type keeps no balance
+            if n > keep.get(y, 0):
+                L.entry(conn, r["employee_id"], src, "adjust", n - keep.get(y, 0), max(a, date(y, 1, 1)),
+                        f"treq:{rid}:shorten:{new_end.isoformat()}{L.REVERSE}", user.get("username"))
         if r["ppl_leave_id"]:
             conn.execute("UPDATE ppl_leave SET to_date=?, days=? WHERE id=?", (new_end.isoformat(), float(new_n),
                                                                                r["ppl_leave_id"]))
-        d = new_end + timedelta(days=1)
-        while d <= min(b, E.today()):
-            E.build_day(conn, d, [r["employee_id"]], user.get("username"))
-            d += timedelta(days=1)
+        E.build_range(conn, new_end + timedelta(days=1), b, [r["employee_id"]], user.get("username"))
         conn.commit()
     except Exception:
         conn.rollback()

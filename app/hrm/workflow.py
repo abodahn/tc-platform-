@@ -381,12 +381,15 @@ def state(instance_id):
         conn.close()
 
 
-def start(process_key, subject_type, subject_id, requester_user, context=None):
+def start(process_key, subject_type, subject_id, requester_user, context=None, conn=None):
+    """Open an instance -> its state. With `conn` it is written in the caller's transaction (the record
+    and its workflow land together, or neither): nothing is committed here, and the return value is
+    (instance id, ring) — call ring() after your commit, it sends the bells."""
     from .processes import PROCESSES
     defn = PROCESSES[process_key]
     ctx = dict(context or {})
     st = _settings()
-    conn = get_db()
+    own, conn = conn is None, conn or get_db()
     outbox = []
     try:
         now = utcnow()
@@ -398,12 +401,16 @@ def start(process_key, subject_type, subject_id, requester_user, context=None):
         inst = _load(conn, cur.lastrowid)
         _log(conn, inst["id"], "start", requester_user.get("username"), None, defn["start"])
         _enter(conn, inst, defn, ctx, defn["start"], requester_user.get("username"), None, outbox, st)
+        if not own:
+            return inst["id"], lambda: _flush(outbox, inst["id"], defn["title"])
         conn.commit()
     except Exception:
-        conn.rollback()
+        if own:
+            conn.rollback()
         raise
     finally:
-        conn.close()
+        if own:
+            conn.close()
     _flush(outbox, inst["id"], defn["title"])
     return state(inst["id"])
 

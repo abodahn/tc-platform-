@@ -141,6 +141,32 @@ CREATE TABLE IF NOT EXISTS hrm_holidays (
     status TEXT DEFAULT 'blocked', confirmed_by TEXT, created_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_hol ON hrm_holidays(calendar_id, holiday_date);
+
+-- the default shift of a section / department (a person's own is prob_employees.shift_id)
+CREATE TABLE IF NOT EXISTS hrm_default_shifts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope TEXT NOT NULL, scope_id INTEGER NOT NULL,        -- section / department
+    shift_id INTEGER NOT NULL, updated_by TEXT, updated_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_defsh ON hrm_default_shifts(scope, scope_id);
+
+-- a dated entitlement to work fewer minutes a day (nursing hours, medical): HR types the minutes
+CREATE TABLE IF NOT EXISTS hrm_reduced_hours (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL, minutes INTEGER NOT NULL,
+    from_date TEXT NOT NULL, to_date TEXT NOT NULL, reason TEXT,
+    status TEXT DEFAULT 'blocked',                         -- blocked / confirmed / ended
+    created_by TEXT, created_at TEXT, confirmed_by TEXT, confirmed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_hrm_redh ON hrm_reduced_hours(employee_id, status);
+
+-- the document behind a request (medical report ...), kept out of hrm_time_requests: lists read that table
+CREATE TABLE IF NOT EXISTS hrm_time_request_docs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id INTEGER NOT NULL, file_name TEXT, mime TEXT, content_b64 TEXT NOT NULL,
+    uploaded_by TEXT, uploaded_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_hrm_treqd ON hrm_time_request_docs(request_id);
 """
 
 # (table, column, type) — additive ALTERs on tables other modules own.
@@ -152,6 +178,10 @@ ALTERS = [
     ("ppl_attendance", "source", "TEXT"),
     ("ppl_attendance", "built_at", "TEXT"),     # set only by the daily build: a later updated_at = a manual edit
     ("ppl_leave", "hrm_request_id", "INTEGER"),
+    ("hrm_roster", "holiday_work", "INTEGER DEFAULT 0"),        # deliberate work on a public holiday
+    ("hrm_att_periods", "reopened_by", "TEXT"),
+    ("hrm_att_periods", "reopened_at", "TEXT"),
+    ("hrm_att_periods", "reopen_reason", "TEXT"),
     ("hrm_overtime", "authorisation", "TEXT"),           # manual OT: pre_approved / after_the_fact
     ("hrm_att_month_totals", "sick_days", "TEXT DEFAULT '0'"),           # approved sick leave -> payroll
     ("hrm_att_month_totals", "early_minutes", "INTEGER DEFAULT 0"),   # payroll hand-off (contracts.closed_totals)

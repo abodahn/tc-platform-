@@ -13,7 +13,7 @@
   </div>
 </div>
 {% if not emp %}{{ nolink() }}{% else %}
-{% if on_behalf %}<div class="blocked" role="note"><b data-i18n="hrm.time.new.on_behalf">Recorded by T&amp;A for</b> {{ on_behalf.employee_code }} · {{ on_behalf.employee_name }}</div>{% endif %}
+{% if on_behalf %}<div class="blocked" role="note"><b data-i18n="hrm.time.new.on_behalf">Entered on behalf of</b> {{ on_behalf.employee_code }} · {{ on_behalf.employee_name }}</div>{% endif %}
 
 <div class="panel">
   <div class="panel-pad">
@@ -23,7 +23,7 @@
          href="{{ url_for('hrm_time.request_new', kind=k2, employee_id=on_behalf.id if on_behalf else None) }}" data-i18n="hrm.leave.kind.{{ k2 }}">{{ k2|capitalize }}</a>
       {% endfor %}
     </div>
-    <form method="post" action="{{ url_for('hrm_time.request_new') }}">
+    <form method="post" action="{{ url_for('hrm_time.request_new') }}" enctype="multipart/form-data">
       {{ csrf() }}
       <input type="hidden" name="kind" value="{{ kind }}">
       {% if on_behalf %}<input type="hidden" name="employee_id" value="{{ on_behalf.id }}">{% endif %}
@@ -31,8 +31,9 @@
       {% if kind == 'leave' %}
         <div class="field"><label for="f-lt" data-i18n="hrm.time.col.type">Type</label>
           <select id="f-lt" name="leave_type" required>
-          {% for t in leave_types if t.code != 'other' %}
+          {% for t in leave_types if t.status == 'confirmed' %}
             <option value="{{ t.code }}" {{ 'selected' if (form.leave_type or leave_type) == t.code }} data-loc-en="{{ t.name_en }}" data-loc-ar="{{ t.name_ar or t.name_en }}" data-loc-tr="{{ t.name_tr or t.name_en }}">{{ t.name_en }}</option>
+          {% else %}<option value="" data-i18n="hrm.time.new.no_types">No leave type is confirmed yet</option>
           {% endfor %}
           </select></div>
         <div class="field"><label for="f-from" data-i18n="hrm.time.col.from">From</label>
@@ -65,6 +66,10 @@
       {% endif %}
       </div>
       {% if kind != 'justification' or exc %}
+      {% set doc_types = leave_types|selectattr('requires_document')|selectattr('status', 'equalto', 'confirmed')|list %}
+      <div class="field"><label for="f-doc" data-i18n="hrm.time.new.doc">Document (photo or PDF, up to 4 MB)</label>
+        <input id="f-doc" type="file" name="doc" accept="application/pdf,image/png,image/jpeg">
+        {% if kind == 'leave' and doc_types %}<div class="muted-s"><span data-i18n="hrm.time.new.doc_needed">Required for</span>: {% for t in doc_types %}{{ lname(t) }}{{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}</div>
       <div class="field"><label for="f-reason" data-i18n="hrm.time.new.reason">Reason</label>
         <textarea id="f-reason" name="reason" rows="3" maxlength="1000" {{ 'required' if kind != 'leave' }}>{{ form.reason }}</textarea></div>
       <div class="acts"><button class="btn btn-primary" data-i18n="hrm.time.new.send">Send to my manager</button>

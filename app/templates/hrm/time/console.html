@@ -38,6 +38,18 @@
   {% endfor %}
 </div>
 
+{% if emps %}
+<form class="panel mt-4" method="get" action="{{ url_for('hrm_time.request_new') }}">
+  <div class="panel-head"><h3 data-i18n="hrm.time.con.enter">Enter a request for a worker</h3></div>
+  <div class="panel-pad forms">
+    <div class="field"><label for="en-e" data-i18n="hrm.time.col.employee">Employee</label><select id="en-e" name="employee_id" required><option value=""></option>
+      {% for e in emps %}<option value="{{ e.id }}">{{ e.employee_code }} · {{ e.employee_name }}</option>{% endfor %}</select></div>
+    <div class="field"><button class="btn btn-ghost" data-i18n="hrm.time.con.enter_btn">Continue</button></div>
+  </div>
+  <p class="muted-s panel-pad" style="padding-top:0" data-i18n="hrm.time.con.enter_note">For workers who do not sign in themselves. The direct manager still decides; whoever enters a request can never approve it.</p>
+</form>
+{% endif %}
+
 {% if can_manage %}
 <div class="panel mt-4">
   <div class="panel-head"><h3 data-i18n="hrm.time.con.build">Build days</h3></div>

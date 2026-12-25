@@ -31,8 +31,10 @@
   <div class="panel-pad forms">
     {{ yn('time.opt.early_ot', 'hrm.time.opt.early_ot', 'Count arriving before the shift as overtime') }}
     {{ num('time.opt.undertime_minutes', 'hrm.time.opt.undertime', 'Undertime exception from (minutes short)') }}
+    {{ yn('time.opt.early_as_late', 'hrm.time.opt.early_as_late', 'Deduct unexplained early leaving like lateness') }}
     {{ num('time.opt.ot_weekly_cap_minutes', 'hrm.time.opt.weekly_cap', 'Weekly overtime ceiling (minutes)') }}
   </div>
+  <p class="muted-s panel-pad" style="padding-top:0" data-i18n="hrm.time.opt.early_note">When it is on, the early-leave minutes nobody justified are added to the late minutes at the month close, and payroll deducts them the same way.</p>
   <div class="panel-head"><h3 data-i18n="hrm.time.opt.web">Web punch</h3></div>
   <div class="panel-pad forms">
     {{ yn('time.opt.web_punch', 'hrm.time.opt.web_punch', 'Web punch button') }}

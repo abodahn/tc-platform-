@@ -86,6 +86,8 @@ TITLES = {
     "Safety action overdue": ("إجراء سلامة متأخر", "Güvenlik aksiyonu gecikti"),
     "Your HR request was approved": ("تم اعتماد طلبك لدى الموارد البشرية", "İK talebiniz onaylandı"),
     "New attendance exception to explain": ("استثناء حضور جديد يحتاج إلى توضيح", "Açıklanacak yeni devam istisnası"),
+    "Attendance month closed for payroll": ("أُغلق شهر الحضور وسُلِّم للرواتب", "Devam ayı bordro için kapatıldı"),
+    "Attendance month reopened": ("أُعيد فتح شهر الحضور", "Devam ayı yeniden açıldı"),
     "Advance for a cancelled trip": ("سلفة لرحلة ملغاة", "İptal edilen seyahat için avans"),
     "Trip booked": ("تم حجز الرحلة", "Seyahat rezerve edildi"),
     "Passport expiring": ("جواز السفر على وشك الانتهاء", "Pasaportun süresi doluyor"),

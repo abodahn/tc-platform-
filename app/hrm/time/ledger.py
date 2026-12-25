@@ -12,6 +12,7 @@ from decimal import Decimal
 
 from app.db import utcnow
 from app.hrm import contracts as k
+from app.hrm.dbx import bulk_insert
 
 REVERSE = ":reverse"
 
@@ -26,6 +27,13 @@ def _cairo_today():
     return today()
 
 
+def lock(conn, emp):
+    """Hold the employee's row until commit, so two requests on one balance are checked one after the
+    other (an UPDATE takes the row lock on PostgreSQL and the write lock on SQLite). Call it BEFORE
+    reading the balance."""
+    conn.execute("UPDATE prob_employees SET id=id WHERE id=?", (emp,))
+
+
 def year_balance(conn, emp, lt, year):
     """Days left in the leave year (Decimal): reservations included, carry-over is explicit."""
     rows = conn.execute("SELECT days FROM hrm_leave_ledger WHERE employee_id=? AND leave_type=? AND year=?",
@@ -34,8 +42,11 @@ def year_balance(conn, emp, lt, year):
 
 
 def year_summary(conn, emp, lt, year):
-    rows = conn.execute("SELECT entry_kind, days, ref FROM hrm_leave_ledger WHERE employee_id=? "
-                        "AND leave_type=? AND year=?", (emp, lt, int(year))).fetchall()
+    return _summary(conn.execute("SELECT entry_kind, days, ref FROM hrm_leave_ledger WHERE employee_id=? "
+                                 "AND leave_type=? AND year=?", (emp, lt, int(year))).fetchall())
+
+
+def _summary(rows):
     remaining = taken = Decimal("0.000")
     for r in rows:
         d = Decimal(r["days"])
@@ -74,11 +85,11 @@ def reserve(conn, emp, lt, n, on, ref, by=None):
 
 
 def release(conn, ref, by=None):
-    """Reverse every still-standing 'taken' entry with this ref, exactly once."""
+    """Reverse every 'taken' entry with this ref (one per leave year), exactly once."""
     out = 0
+    if conn.execute("SELECT id FROM hrm_leave_ledger WHERE ref=?", (ref + REVERSE,)).fetchone():
+        return out
     for r in conn.execute("SELECT * FROM hrm_leave_ledger WHERE ref=? AND entry_kind='taken'", (ref,)).fetchall():
-        if conn.execute("SELECT id FROM hrm_leave_ledger WHERE ref=?", (ref + REVERSE,)).fetchone():
-            continue
         entry(conn, r["employee_id"], r["leave_type"], "adjust", -Decimal(r["days"]), r["entry_date"],
               ref + REVERSE, by)
         out += 1
@@ -106,11 +117,14 @@ def _hire(e):
     return None
 
 
-def held_type(conn, rid, default):
-    """lane J: the balance a request really reserved (casual may be held on 'annual')."""
-    r = conn.execute("SELECT leave_type FROM hrm_leave_ledger WHERE ref=? AND entry_kind='taken' ORDER BY id LIMIT 1",
-                     (f"treq:{rid}",)).fetchone()
-    return r["leave_type"] if r else default
+def held(conn, rid):
+    """{(leave_type, year): days} a request still holds: reserved, less what a shorten gave back."""
+    out = {}
+    for r in conn.execute("SELECT leave_type, year, days FROM hrm_leave_ledger WHERE ref=? OR ref LIKE ?",
+                          (f"treq:{rid}", f"treq:{rid}:%")).fetchall():
+        key = (r["leave_type"], int(r["year"]))
+        out[key] = out.get(key, Decimal("0")) - Decimal(r["days"])
+    return out
 
 
 def entitlement(rules, e, year, opts=None, as_of=None):
@@ -121,6 +135,8 @@ def entitlement(rules, e, year, opts=None, as_of=None):
     on = date(int(year), 1, 1)
     hire = _hire(e)
     if hire and hire > on:
+        if hire.year > int(year):       # not hired yet in that year
+            return None, None
         on = hire
     months = service_months(hire, on)
     ok = [r for r in rules if r["status"] == "confirmed"
@@ -147,6 +163,8 @@ def accrual_run(conn, year, dry_run=True, employee_ids=None, by=None):
     only the difference to what is already accrued for that year is posted (a legacy /people
     default counts). Blocked rules are never applied — they are reported."""
     year = int(year)
+    if not dry_run:         # two runs at once would both see "nothing posted yet"
+        conn.execute("UPDATE hrm_leave_types SET code=code WHERE balance_tracked=1")
     types = {r["code"]: dict(r) for r in conn.execute(
         "SELECT * FROM hrm_leave_types WHERE active=1 AND balance_tracked=1 AND status='confirmed'").fetchall()}
     rules = {}
@@ -160,21 +178,27 @@ def accrual_run(conn, year, dry_run=True, employee_ids=None, by=None):
            "AND COALESCE(employment_status,'active') NOT IN ('exited','draft')")
     emps = [dict(r) for r in conn.execute(sql + " ORDER BY employee_code").fetchall()]
     if employee_ids is not None:
-        emps = [e for e in emps if e["id"] in set(employee_ids)]
+        wanted = set(employee_ids)
+        emps = [e for e in emps if e["id"] in wanted]
     out = {"year": year, "dry_run": dry_run, "granted": 0, "unchanged": 0, "no_rule": 0,
            "blocked_rules": sum(1 for rs in rules.values() for r in rs if r["status"] != "confirmed"),
            "days": Decimal("0.000"), "lines": []}
+    posted, rows, today_ = {}, {}, _cairo_today()
+    for r in conn.execute("SELECT employee_id, leave_type, entry_kind, days, ref FROM hrm_leave_ledger WHERE year=?",
+                          (year,)).fetchall():
+        key = (r["employee_id"], r["leave_type"])
+        rows.setdefault(key, []).append(r)
+        if r["entry_kind"] == "accrual":
+            posted[key] = posted.get(key, Decimal("0.000")) + Decimal(r["days"])
+    grants = []
     for e in emps:
         for code in types:
             want, rule = entitlement(rules.get(code, []), e, year, opts if code == "annual" else None,
-                                     as_of=_cairo_today())
+                                     as_of=today_)
             if want is None:
                 out["no_rule"] += 1
                 continue
-            have = sum((Decimal(r["days"]) for r in conn.execute(
-                "SELECT days FROM hrm_leave_ledger WHERE employee_id=? AND leave_type=? AND year=? "
-                "AND entry_kind='accrual'", (e["id"], code, year)).fetchall()), Decimal("0.000"))
-            diff = want - have
+            diff = want - posted.get((e["id"], code), Decimal("0.000"))
             if diff <= 0:       # never claw back by a run: a reduction is an explicit HR adjust
                 out["unchanged"] += 1
                 continue
@@ -182,8 +206,18 @@ def accrual_run(conn, year, dry_run=True, employee_ids=None, by=None):
             out["days"] += diff
             if len(out["lines"]) < 300:
                 out["lines"].append({"employee": e, "leave_type": code, "days": diff, "rule_id": rule["id"]})
-            if not dry_run:
-                entry(conn, e["id"], code, "accrual", diff, f"{year}-01-01", f"accrual:{year}", by)
+            grants.append((e["id"], code, k.days(diff)))
+    if grants and not dry_run:      # the same rows as entry() writes, in bulk
+        now, on, ref = utcnow(), f"{year}-01-01", f"accrual:{year}"
+        bulk_insert(conn, "hrm_leave_ledger", ["employee_id", "leave_type", "year", "entry_kind", "days",
+                                               "entry_date", "ref", "created_by", "created_at"],
+                    [(i, code, year, "accrual", str(n), on, ref, by, now) for i, code, n in grants])
+        sums = [(i, code, _summary(rows.get((i, code), []) + [{"entry_kind": "accrual", "days": n, "ref": ref}]))
+                for i, code, n in grants]
+        bulk_insert(conn, "ppl_leave_balance", ["employee_id", "leave_type", "year", "entitled", "taken", "updated_at"],
+                    [(i, code, year, float(s["entitled"]), float(s["taken"]), now) for i, code, s in sums],
+                    "ON CONFLICT (employee_id, leave_type, year) DO UPDATE SET entitled=excluded.entitled, "
+                    "taken=excluded.taken, updated_at=excluded.updated_at")
     return out
 
 
