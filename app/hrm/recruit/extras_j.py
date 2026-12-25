@@ -236,18 +236,43 @@ def upload_doc(cid, form, upload, user):
     return True, cid
 
 
+PROFILE_DOCS = ("cv", "certificate")
+PROFILE_FIELDS = ("current_title", "current_employer", "experience_years", "education", "notice_days")
+
+
+def can_read_profile(conn, user, cand_id):
+    """The hiring manager and the interviewers read the professional side of a candidate they are deciding on."""
+    from app.hrm.recruit import pipeline as pl
+    return any(pl.can_see_app(conn, user, pl.get_application(conn, r["id"])) for r in conn.execute(
+        "SELECT id FROM hrm_applications WHERE candidate_id=? AND status='active' ORDER BY id DESC LIMIT 20", (cand_id,)))
+
+
+def profile(conn, cand_id):
+    """What a decision needs: jobs, experience, education, CV and certificates. Never the contact data,
+    the ID, the birth date or the expected salary."""
+    from app.hrm.recruit import services as rs
+    k = rs.get_candidate(conn, cand_id) or {}
+    return {"fields": [(f, k[f]) for f in PROFILE_FIELDS if k.get(f) not in (None, "")],
+            "docs": [dict(r) for r in conn.execute(
+                "SELECT id, doc_type, title, file_name FROM hrm_cand_docs WHERE candidate_id=? AND doc_type IN (?,?) AND "
+                "content_b64 IS NOT NULL ORDER BY id", (cand_id, *PROFILE_DOCS))], "cand_id": cand_id}
+
+
 def doc_file(cid, did, user):
-    """(file_name, mime, bytes) or None. Recruitment view only; an ID document also needs
+    """(file_name, mime, bytes) or None. Recruitment; the hiring manager and the panel of one of the
+    candidate's live applications get the CV and certificates only. An ID document needs
     hrm_sensitive_view. Every download is audited."""
-    if not c.can(user, c.RV):
-        return None
     conn = get_db()
     try:
+        full = c.can(user, c.RV)
+        if not full and not can_read_profile(conn, user, cid):
+            return None
         r = conn.execute("SELECT doc_type, file_name, content_type, content_b64 FROM hrm_cand_docs WHERE id=? AND "
                          "candidate_id=? AND content_b64 IS NOT NULL", (did, cid)).fetchone()
     finally:
         conn.close()
-    if not r or (r["doc_type"] == "id" and not c.can(user, c.SENSITIVE)):
+    if not r or (r["doc_type"] == "id" and not (full and c.can(user, c.SENSITIVE))) \
+            or not full and r["doc_type"] not in PROFILE_DOCS:
         return None
     c.audit(user, "hrm_rec_doc_download", f"candidate {cid} doc {did}")
     return r["file_name"] or f"document-{did}", r["content_type"], base64.b64decode(r["content_b64"])

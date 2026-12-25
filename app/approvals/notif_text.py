@@ -250,7 +250,7 @@ def localise_rows(rows, lang):
         d = dict(r)
         if (d.get("module") or "") == "procurement":
             d["title"], d["message"] = localise(d.get("title"), d.get("message"), lang)
-        elif (d.get("module") or "") == "hrm":
+        elif (d.get("module") or "") in ("hrm", "hr"):
             try:
                 d["title"], d["message"] = hr_localise(d.get("title"), d.get("message"), lang)
             except Exception:       # a translation must never break the bell

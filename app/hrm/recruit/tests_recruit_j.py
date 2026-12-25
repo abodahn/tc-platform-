@@ -63,7 +63,7 @@ def section(E, check):
     r = rec.get(f"/hr/recruit/candidates/{cid}/files/{d['id']}")
     check("J6 file: recruitment downloads it (attachment, nosniff)", r.status_code == 200 and r.data == pdf
           and "attachment" in r.headers.get("Content-Disposition", "") and r.headers.get("X-Content-Type-Options") == "nosniff")
-    check("J6 file: a plain user cannot download", plain.get(f"/hr/recruit/candidates/{cid}/files/{d['id']}").status_code == 403)
+    check("J6 file: a plain user cannot download", plain.get(f"/hr/recruit/candidates/{cid}/files/{d['id']}").status_code == 404)
     check("J6 file: another candidate's path does not reach it",
           rec.get(f"/hr/recruit/candidates/{pre}/files/{d['id']}").status_code == 404)
     xj.upload_doc(cid, {"doc_type": "id"}, _Up(pdf, "id.pdf"), E.U("tj.rec"))

@@ -232,3 +232,8 @@ HRM_PERMISSION_LABELS.update({
 HUB_PERMS = HUB_PERMS + tuple(ENG_PERMISSIONS)
 DEFAULT_SETTINGS["eng.min_group_size"] = "5"    # survey privacy floor (task default); HR may raise it
 # ---- end lane H ----
+# ---- probation (app/probation): HR decides and Personnel follows the cases ----
+HRM_ROLE_PERMS["hr_manager"] = HRM_ROLE_PERMS["hr_manager"] + ["prob_view", "prob_hr_review"]
+# prob_reports is that module's read-only pass: prob_view alone opens the pages but lists no case
+HRM_ROLE_PERMS["hr_personnel_manager"] = HRM_ROLE_PERMS["hr_personnel_manager"] + ["prob_view", "prob_reports"]
+# ---- end probation ----

@@ -18,7 +18,8 @@
       <tr data-lv-href="{{ url_for('hrm_onboard.plan', pid=p.id) }}">
         <td data-lv-primary><a href="{{ url_for('hrm_onboard.plan', pid=p.id) }}">{{ p.employee_name }}</a> <span class="muted">{{ p.employee_code }}</span></td>
         <td>{{ p.day90_date }}{% if p.status == 'active' and p.day90_date < today %} <span class="tag hrm-bad" data-i18n="hrm.onb.f.overdue">Overdue</span>{% endif %}</td>
-        <td>{% if p.probation_case_id %}{% if can('prob_view') %}<a href="{{ url_for('probation.case_detail', case_id=p.probation_case_id) }}">#{{ p.probation_case_id }}</a>{% else %}#{{ p.probation_case_id }}{% endif %}
+        <td>{% if p.probation_case_id %}{% if can('prob_view') %}<a href="{{ url_for('probation.case_detail', case_id=p.probation_case_id) }}">{{ p.case_no or '#' ~ p.probation_case_id }}</a>{% else %}{{ p.case_no or '#' ~ p.probation_case_id }}{% endif %}
+          {% if p.case_status %}<span class="muted" data-i18n="prob.status.{{ p.case_status }}">{{ p.case_status|replace('_', ' ') }}</span>{% endif %}
           {% else %}<span class="tag" data-i18n="hrm.onb.con.form_due">Form not sent</span>{% endif %}</td>
         <td data-i18n="hrm.onb.step.{{ p.current_step or 'end' }}">{{ (p.current_step or 'end')|replace('_', ' ') }}</td>
         <td>{% if p.outcome %}{{ m.st(p.outcome, 'onb') }}{% else %}—{% endif %}</td></tr>

@@ -24,7 +24,7 @@ from app.db import utcnow
 CENT = Decimal("0.01")
 DAY = Decimal("0.001")
 LEAVE_KINDS = ("accrual", "taken", "adjust", "payout")
-EVENT_KINDS = ("hired", "activated", "changed", "exited")
+EVENT_KINDS = ("hired", "activated", "confirmed", "changed", "exited")
 
 
 class BadNumber(ValueError, InvalidOperation):

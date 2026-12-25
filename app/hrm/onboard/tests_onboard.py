@@ -115,11 +115,11 @@ def run():
         def actor(t):
             return by_uid.get(t["assignee_user_id"]) or role_user.get(t["assignee_role"])
 
-        def act(pid, step, decision="approve", reason=None, who=None):
+        def act(pid, step, decision="approve", reason=None, who=None, form=None):
             t = task(pid, step)
             if not t:
                 return False, "no_task"
-            return ob.plan_act(pid, t["id"], U(who or actor(t)), decision, reason, {})
+            return ob.plan_act(pid, t["id"], U(who or actor(t)), decision, reason, form or {})
 
         def tick(pid, step, who=None):
             """Each open line by its own owner (the deck's split); `who` is ignored on purpose."""
@@ -138,6 +138,15 @@ def run():
 
         def at(d):                      # the deck's timeline: move the Cairo 'today'
             rc.today = (lambda: d) if d else real_today
+
+        def contract(code):
+            """The signed contract on the file, and the file active (P2.1 did both)."""
+            conn = get_db()
+            conn.execute("INSERT INTO hrm_contracts (employee_id, contract_type, start_date, status) VALUES (?, "
+                         "'fixed_term', '2026-01-01', 'active')", (emp[code],))
+            conn.execute("UPDATE prob_employees SET employment_status='active', hire_date='2026-01-01' WHERE id=?", (emp[code],))
+            conn.commit()
+            conn.close()
 
         def decide_case(pid, confirm):  # HR decides the 8-criterion case in /hr/probation
             conn = get_db()
@@ -214,6 +223,9 @@ def run():
         tick(pid, "equipment", "on.it")
         check("IT closes the equipment step", act(pid, "equipment")[0])
         tick(pid, "contract_fingerprint", "on.pers")
+        check("j1-14: 'contract signed' cannot close without an active contract on the employee's file",
+              act(pid, "contract_fingerprint") == (False, "contract_missing"))
+        contract("ON-NEW")
         check("Personnel closes contract + fingerprint", act(pid, "contract_fingerprint")[0])
         tick(pid, "orientation", "on.trn")
         check("induction step needs a recorded induction", act(pid, "orientation") == (False, "induction_missing"))
@@ -318,6 +330,10 @@ def run():
         check("OD records a 360 rating", ob.add_360(pid, {"relation": "manager", "score": "2", "rater_user_id":
                                                           uid["on.hm"], "strengths": "Demo strength text"},
                                                     U("on.od"))[0])
+        conn = get_db()                               # an onboarding role on the new hire's own account changes nothing
+        check("the employee never sees their own confidential part, whatever onboarding role they hold",
+              not ob.can_see_confidential({**U("on.emp"), "role": "hr_recruiter"}, ob.get_plan(conn, pid)))
+        conn.close()
         act(pid, "eval_360", "reject", "360 confirms")
         check("360 'no' -> the employee's appeal", open_steps(pid) == ["appeal"])
         check("appeal step needs the appeal text", act(pid, "appeal", who="on.emp") == (False, "no_appeal"))
@@ -365,7 +381,16 @@ def run():
         check("only Personnel (or onboarding managers) write the letter",
               ob.plan_save(pid, {"letter_text": "x"}, U("on.hm")) == (False, "forbidden"))
         ob.plan_save(pid, {"letter_text": "Demo termination letter"}, U("on.pers"))
-        check("Personnel issues the written termination", act(pid, "dismissal")[0])
+        check("j1-1: the dismissal asks for the last working day", act(pid, "dismissal") == (False, "lwd_required")
+              and open_steps(pid) == ["dismissal"])
+        last = (rc.today() + timedelta(days=5)).isoformat()
+        check("Personnel issues the written termination", act(pid, "dismissal", form={"lwd": last})[0])
+        ex = q1("SELECT * FROM hrm_exits WHERE employee_id=?", emp["ON-NEW"])
+        check("j1-1: the dismissal opened the P2.5 exit (termination, that last day, linked from the plan)",
+              ex and ex["kind"] == "termination" and ex["lwd"] == last and ex["status"] == "in_progress"
+              and plan(pid)["exit_id"] == ex["id"] and "probation" in (ex["reason"] or ""), ex)
+        check("j1-1: HR Personnel is belled about the exit", q1("SELECT id FROM notifications WHERE target_user='on.pers' "
+              "AND title='Exit opened after a failed probation' AND link=?", f"/hr/exits/{(ex or {}).get('id')}"))
         p = plan(pid)
         check("plan ends dismissed", p["status"] == "completed" and p["outcome"] == "dismissed", (p["status"],
                                                                                                     p["outcome"]))
@@ -392,6 +417,7 @@ def run():
         at(None)
         ok, p2 = ob.plan_create_manual({"employee_id": emp["ON-NEW2"], "start_date": start}, U("on.rec"))
         prepare(p2, "ON-NEW2")
+        contract("ON-NEW2")
         at(rc.as_date(plan(p2)["day90_date"]) - timedelta(days=ob.DAY90_LEAD))
         walk(p2, "hm_decision")
         check("second plan reaches the HM decision", open_steps(p2) == ["hm_decision"], open_steps(p2))
@@ -403,6 +429,11 @@ def run():
         act(p2, "inform_employee")
         p = plan(p2)
         check("plan ends confirmed", p["status"] == "completed" and p["outcome"] == "confirmed")
+        plan(p2)
+        check("j1-13: the confirmation is on the employee's file once (date + one history line)",
+              q1("SELECT confirmed_on FROM prob_employees WHERE id=?", emp["ON-NEW2"])["confirmed_on"]
+              and q1("SELECT COUNT(*) AS n FROM hrm_employee_events WHERE employee_id=? AND kind='confirmed'",
+                     emp["ON-NEW2"])["n"] == 1)
 
         # ---- not-match path with no appeal made (third joiner, no account) -------------
         at(None)
@@ -411,6 +442,7 @@ def run():
         check("the plan's hiring manager is the reporting line, never a free pick",
               plan(p4)["hiring_manager_user_id"] == uid["on.hm"])
         prepare(p4, "ON-NEW3")
+        contract("ON-NEW3")
         at(rc.as_date(plan(p4)["day90_date"]) - timedelta(days=ob.DAY90_LEAD))
         walk(p4, "hm_decision")
         decide_case(p4, confirm=False)
@@ -423,7 +455,15 @@ def run():
         check("the flow goes on after 'no appeal'", act(p4, "appeal")[0] and open_steps(p4) == ["appeal_decision"])
         act(p4, "appeal_decision", "reject", "no appeal; not confirmed")
         ob.plan_save(p4, {"letter_text": "Demo termination letter"}, U("on.pers"))
-        act(p4, "dismissal")
+        conn = get_db()                               # Personnel had already opened the exit by hand
+        conn.execute("INSERT INTO hrm_exits (reference, employee_id, kind, status, lwd, created_at) VALUES "
+                     "('EX-ON3', ?, 'termination', 'in_progress', '2026-12-31', 'x')", (emp["ON-NEW3"],))
+        conn.commit()
+        conn.close()
+        act(p4, "dismissal", form={"lwd": (rc.today() + timedelta(days=5)).isoformat()})
+        check("j1-1: an exit opened by hand is linked, never doubled", q1("SELECT COUNT(*) AS n FROM hrm_exits WHERE "
+              "employee_id=?", emp["ON-NEW3"])["n"] == 1 and q1("SELECT reference FROM hrm_exits WHERE id=?",
+                                                               plan(p4)["exit_id"] or 0))
         check("plan ends dismissed with the 'no appeal' on file", plan(p4)["outcome"] == "dismissed")
         at(None)
 
@@ -432,8 +472,49 @@ def run():
         check("the day-90 reminder is a scheduler sweep", "hrm_day90" in [n for n, _ in S._sweeps()]
               and isinstance(ob.remind_day90_sweep(), int))
 
+        # ---- one probation decision: the case, the plan and an extension -----------------
+        conn = get_db()
+        for code in ("ON-EXT", "ON-360"):
+            conn.execute("INSERT INTO prob_employees (employee_code, employee_name, department, active, is_deleted, "
+                         "manager_employee_id, employment_status, hire_date, probation_start_date, probation_end_date) "
+                         "VALUES (?,?,'Demo Cutting',1,0,?,'active',?,?,?)", (code, "Demo " + code, emp["ON-HM"], start, start,
+                                                                              (sd + timedelta(days=89)).isoformat()))
+            emp[code] = conn.execute("SELECT id FROM prob_employees WHERE employee_code=?", (code,)).fetchone()["id"]
+        conn.commit()
+        conn.close()
+        for code in ("ON-EXT", "ON-360"):
+            contract(code)
+            at(None)
+            ok, px = ob.plan_create_manual({"employee_id": emp[code], "start_date": start}, U("on.rec"))
+            prepare(px, code)
+            at(rc.as_date(plan(px)["day90_date"]) - timedelta(days=ob.DAY90_LEAD))
+            walk(px, "hm_decision")
+            cid = plan(px)["probation_case_id"]
+            if code == "ON-EXT":
+                later = (sd + timedelta(days=130)).isoformat()
+                r = hrm.post(f"/hr/probation/cases/{cid}/extend", data={"_csrf": "tok", "new_end_date": later,
+                                                                        "reason": "demo: needs more time"})
+                p = plan(px)
+                check("j1-3: an extension moves the plan's day 90 and the plan waits for the new decision",
+                      p["day90_date"] == later and p["status"] == "active" and open_steps(px) == ["hm_decision"]
+                      and act(px, "hm_decision") == (False, "probation_case_open"), (r.status_code, p["day90_date"]))
+                check("j1-3: the plan page tells the manager to wait and offers no approve / reject",
+                      "hrm.onb.wf.case_wait" in hm.get(f"/hr/onboarding/plans/{px}").get_data(as_text=True)
+                      and 'value="reject"' not in hm.get(f"/hr/onboarding/plans/{px}").get_data(as_text=True))
+            else:
+                decide_case(px, confirm=False)
+                act(px, "hm_decision", "reject", "targets not met")
+                ob.add_360(px, {"relation": "manager", "score": "4", "rater_user_id": uid["on.hm"]}, U("on.od"))
+                act(px, "eval_360", "approve", "360 supports keeping")
+                k = q1("SELECT status, final_outcome FROM prob_cases WHERE id=?", cid)
+                check("HRC-08: keeping the employee after the 360 is written on the probation case",
+                      k == {"status": "approved", "final_outcome": "confirm"} and open_steps(px) == ["inform_employee"], k)
+        at(None)
+
         # ---- my tasks / my-work / pages -------------------------------------------------
         ok, p3 = ob.plan_create_manual({"employee_id": emp["ON-HM"], "start_date": start}, U("on.rec"))
+        check("j1-10: IT, Training and OD cannot end a new hire's onboarding",
+              all(ob.cancel_plan(p3, U(n), "x") == (False, "forbidden") for n in ("on.it", "on.trn", "on.od")))
         conn = get_db()
         it_rows = ob.my_tasks(conn, U("on.it"))
         conn.close()

@@ -126,11 +126,18 @@ def template_set_default(tid, user):
 
 # ============================================================================ plans
 def _plan_sql():
-    return ("SELECT p.*, e.employee_name, e.employee_code, e.designation, e.department, "
+    return ("SELECT p.*, e.employee_name, e.employee_code, e.designation, e.department, e.employment_status AS emp_status, "
             "hm.full_name AS hm_name, hm.username AS hm_username, b.full_name AS buddy_name, "
-            "b.username AS buddy_username, t.name_en AS template_name FROM hrm_onb_plans p "
+            "b.username AS buddy_username, t.name_en AS template_name, pc.id AS case_id, pc.case_no, "
+            "pc.status AS case_status, pc.final_outcome AS case_outcome, pc.probation_end_date AS case_end "
+            "FROM hrm_onb_plans p "
             "JOIN prob_employees e ON e.id=p.employee_id LEFT JOIN users hm ON hm.id=p.hiring_manager_user_id "
-            "LEFT JOIN users b ON b.id=p.buddy_user_id LEFT JOIN hrm_onb_templates t ON t.id=p.template_id ")
+            "LEFT JOIN users b ON b.id=p.buddy_user_id LEFT JOIN hrm_onb_templates t ON t.id=p.template_id "
+            # the plan's probation case; once that one is cancelled, the employee's newest one for this probation
+            "LEFT JOIN prob_cases pc ON pc.id=COALESCE((SELECT x.id FROM prob_cases x WHERE x.id=p.probation_case_id "
+            "AND x.status<>'cancelled' AND x.is_deleted=0), (SELECT MAX(x.id) FROM prob_cases x WHERE "
+            "x.employee_id=p.employee_id AND x.status<>'cancelled' AND x.is_deleted=0 AND "
+            "x.probation_end_date>=p.start_date)) ")
 
 
 def _progress(conn, pid):
@@ -139,9 +146,31 @@ def _progress(conn, pid):
     return c.pct(r["d"] or 0, r["n"]) or 0
 
 
+def _follow_case(conn, p):
+    """The probation case is the single decision: the plan keeps its case and its end date (an extension
+    moves day 90), it never decides on its own."""
+    if p["status"] != "active" or not p["case_id"]:
+        return
+    link = p["case_id"] if p["probation_case_id"] else None
+    day90 = p["case_end"] or p["day90_date"]
+    if (link, day90) != (p["probation_case_id"], p["day90_date"]):
+        conn.execute("UPDATE hrm_onb_plans SET probation_case_id=?, day90_date=?, updated_at=? WHERE id=?",
+                     (link, day90, utcnow(), p["id"]))
+        conn.commit()
+        p["probation_case_id"], p["day90_date"] = link, day90
+
+
+def case_says(p):
+    """'confirm' / 'not_confirm' once HR has decided the plan's probation case, else None."""
+    if not p.get("probation_case_id") or p.get("case_status") not in ("approved", "rejected"):
+        return None
+    return "confirm" if p["case_status"] == "approved" and p["case_outcome"] == "confirm" else "not_confirm"
+
+
 def sync_plan(conn, p):
     if not p or not p.get("wf_instance_id"):
         return p
+    _follow_case(conn, p)
     i = conn.execute("SELECT status, outcome, current_step FROM hrm_wf_instances WHERE id=?",
                      (p["wf_instance_id"],)).fetchone()
     p["current_step"] = i["current_step"] if i else None
@@ -149,7 +178,10 @@ def sync_plan(conn, p):
         return p
     st = "completed" if i["status"] == "completed" else "cancelled"
     outcome = i["outcome"] if i["outcome"] in ("confirmed", "dismissed") else None
-    conn.execute("UPDATE hrm_onb_plans SET status=?, outcome=?, updated_at=? WHERE id=?", (st, outcome, utcnow(), p["id"]))
+    if (conn.execute("UPDATE hrm_onb_plans SET status=?, outcome=?, updated_at=? WHERE id=? AND status='active'",
+                     (st, outcome, utcnow(), p["id"])).rowcount or 0) and outcome == "confirmed":
+        from app.probation import services as prob
+        prob.mark_confirmed(conn, p["employee_id"], None, p["ref"])
     conn.commit()
     p["status"], p["outcome"] = st, outcome
     return p
@@ -190,8 +222,14 @@ def can_see_plan(conn, user, p):
 def can_see_confidential(user, p):
     """The 360 ratings (rater names, comments), the appeal file, the termination letter and
     the workflow history: onboarding roles and the hiring manager only, never the buddy
-    (a peer) and never the employee (who sees their own appeal and the outcome)."""
-    return c.can(user, c.OV) or user["id"] in p["hm_ids"]
+    (a peer) and never the employee, whatever onboarding role they hold (they see their own
+    appeal and the outcome)."""
+    return user["id"] != p.get("employee_user_id") and (c.can(user, c.OV) or user["id"] in p["hm_ids"])
+
+
+def can_cancel(user, p):
+    """Ending a new hire's onboarding is the recruiter's or the HR manager's act, not any supporting department's."""
+    return (user.get("role") == "hr_recruiter" or c.can(user, c.OA)) and user["id"] != p.get("employee_user_id")
 
 
 def plan_tasks(conn, pid):
@@ -393,6 +431,9 @@ def _ready(conn, p, step):
             return False, "too_early"
     if step == "probation_form" and today < c.as_date(p["day90_date"]) - c.timedelta(days=DAY90_LEAD):
         return False, "too_early"                     # the deck: the last week before day 90
+    if step == "contract_fingerprint" and not conn.execute(
+            "SELECT 1 FROM hrm_contracts WHERE employee_id=? AND status='active'", (p["employee_id"],)).fetchone():
+        return False, "contract_missing"              # 'signed' means the contract is on the employee's file
     if step == "orientation" and not conn.execute(
             "SELECT 1 FROM hrm_inductions WHERE employee_id=? AND plan_id=? AND " + _valid_induction_sql(),
             (p["employee_id"], p["id"], today.isoformat())).fetchone():
@@ -408,6 +449,34 @@ def _ready(conn, p, step):
     if step == "dismissal" and not p["letter_text"]:
         return False, "letter_missing"
     return True, None
+
+
+def _open_exit(p, user, form):
+    """A dismissal ends the employment, not only the plan: the P2.5 exit opens before the step closes.
+    Personnel states the last working day; the exit's own first step confirms it."""
+    from app.hrm.exit import services as ex
+    if not c.as_date(form.get("lwd")):
+        return False, "lwd_required"
+    xid, err = ex.create(user, {"employee_id": str(p["employee_id"]), "kind": "termination", "lwd": form.get("lwd"),
+                                "notice_date": p["letter_date"] or c.today().isoformat(),
+                                "reason": f"probation not passed · {p['ref']} · {p['case_no'] or ''}"})
+    conn = get_db()
+    try:
+        if err in ("hrm.exit.err.open", "hrm.exit.err.not_active"):     # already opened (or finished) by hand: that one
+            xid = conn.execute("SELECT MAX(id) AS id FROM hrm_exits WHERE employee_id=? AND status<>'cancelled'",
+                               (p["employee_id"],)).fetchone()["id"]
+        if not xid:
+            code = str(err).rsplit(".", 1)[-1]
+            return False, "exit_" + code if code in ("not_active", "lwd_before_notice") else "exit_failed"
+        conn.execute("UPDATE hrm_onb_plans SET exit_id=?, updated_at=? WHERE id=?", (xid, utcnow(), p["id"]))
+        c.bell(conn, [u["username"] for u in c.users_with_role(conn, "hr_personnel", "hr_personnel_manager")],
+               "Exit opened after a failed probation", f"{p['employee_name']} · {p['ref']}", f"/hr/exits/{xid}",
+               ext_key=f"hrm:onb:exit:{p['id']}")
+        conn.commit()
+    finally:
+        conn.close()
+    c.audit(user, "hrm_onb_dismissal_exit", f"plan {p['id']} -> exit {xid}")
+    return True, xid
 
 
 def plan_act(pid, task_id, user, decision, reason, form):
@@ -426,13 +495,13 @@ def plan_act(pid, task_id, user, decision, reason, form):
             return False, "no_360"
         if step == "hm_decision":
             # the day-90 decision follows the 8-criterion /hr/probation case, once HR has decided it
-            case = conn.execute("SELECT status, final_outcome FROM prob_cases WHERE id=?",
-                                (p["probation_case_id"],)).fetchone() if p["probation_case_id"] else None
-            if not case or case["status"] not in ("approved", "rejected"):
+            if not case_says(p):
                 return False, "probation_case_open"
-            confirm = case["status"] == "approved" and case["final_outcome"] == "confirm"
-            if (decision == "approve") != confirm:
+            if (decision == "approve") != (case_says(p) == "confirm"):
                 return False, "case_outcome_mismatch"
+        if decision == "approve" and case_says(p) != {"inform_employee": "confirm", "dismissal": "not_confirm"}.get(
+                step, case_says(p)):
+            return False, "case_outcome_mismatch"     # the case was reopened or decided otherwise meanwhile
         if decision == "approve":
             ok, err = _ready(conn, p, step)
             if not ok:
@@ -442,7 +511,7 @@ def plan_act(pid, task_id, user, decision, reason, form):
     if step == "probation_form" and decision == "approve" and not p["probation_case_id"]:
         # the deck's probation evaluation form IS the /hr/probation case (that module is unchanged)
         from app.probation import services as prob
-        case_id, err = prob.create_case(user, p["employee_id"])
+        case_id, err = (p["case_id"], None) if p["case_id"] else prob.create_case(user, p["employee_id"])
         if not case_id:
             return False, "probation_case_failed"
         conn = get_db()
@@ -451,9 +520,16 @@ def plan_act(pid, task_id, user, decision, reason, form):
             conn.commit()
         finally:
             conn.close()
+    if step == "dismissal" and decision == "approve" and not p.get("exit_id"):
+        ok, err = _open_exit(p, user, form)
+        if not ok:
+            return False, err
     res = c.wf_act(p["wf_instance_id"], task_id, user, decision, reason)
     if not res["ok"]:
         return False, res["error"]
+    if step in ("eval_360", "appeal_decision") and decision == "approve" and p["probation_case_id"]:
+        from app.probation import services as prob    # keeping the employee is written on the case itself
+        prob.confirm_after_review(p["probation_case_id"], user, "360" if step == "eval_360" else "appeal", reason)
     conn = get_db()
     try:
         if step == "appeal_decision":
@@ -515,12 +591,16 @@ def cancel_plan(pid, user, reason):
         p = get_plan(conn, pid)
         if not p or p["status"] != "active":
             return False, "bad_state"
+        if not can_cancel(user, p):
+            return False, "forbidden"
         c.wf_cancel(conn, p["wf_instance_id"], user.get("username"), reason)
         conn.execute("UPDATE hrm_onb_plans SET status='cancelled', updated_at=? WHERE id=?", (utcnow(), pid))
+        c.bell(conn, [u for u in (p["hm_username"], p["created_by"]) if u != user.get("username")],
+               "Onboarding plan cancelled", f"{p['employee_name']} · {p['ref']}", f"/hr/onboarding/plans/{pid}")
         conn.commit()
     finally:
         conn.close()
-    c.audit(user, "hrm_onb_plan_cancel", f"plan {pid}")
+    c.audit(user, "hrm_onb_plan_cancel", f"plan {pid}: active -> cancelled")
     return True, pid
 
 
@@ -784,6 +864,10 @@ def preboarding_status(bid, status, user, note=None):
             return False, "bad_state"
         if status == "cancelled" and not c.text(note):
             return False, "reason_required"
+        if status == "cancelled" and b["offer_id"]:   # the hire is off: undo all of it, not this line alone
+            from app.hrm.recruit import pipeline as pl
+            ok, err = pl.did_not_join(b["offer_id"], user, note)
+            return (True, bid) if ok else (False, err)
         conn.execute("UPDATE hrm_onb_preboarding SET status=?, note=COALESCE(?, note), updated_at=? WHERE id=?",
                      (status, c.text(note), utcnow(), bid))
         conn.commit()

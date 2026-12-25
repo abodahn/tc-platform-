@@ -5,8 +5,9 @@ goes into db._NO_ID_TABLES.
 
 Money (salary range, offer pay, agency fee, referral bonus) is a Decimal string
 (TEXT), dates are Cairo 'YYYY-MM-DD', *_at are naive UTC (app.db.utcnow).
-A candidate's national ID is NEVER stored: only an HMAC of the normalised value
-(duplicate detection) and its last four characters (masked display).
+A candidate's national ID is never stored readable: an HMAC of the normalised value
+(duplicate detection), its last four characters (masked display) and the encrypted value
+(app/hrm/core/pii.py), read once: to hand it to the employee file of an accepted offer.
 Runs after app.hrm.schema (hrm_jobs, hrm_departments, prob_employees exist).
 """
 
@@ -240,6 +241,9 @@ SETTINGS = {"rec_min_age_years": "18", "rec_min_age_confirmed": "0"}
 COLUMNS = (("hrm_offers", "override_reason", "TEXT"), ("hrm_offers", "override_scope", "TEXT"),
            ("hrm_offers", "override_by_user_id", "INTEGER"), ("hrm_offers", "override_at", "TEXT"),
            ("hrm_candidates", "former_employee_id", "INTEGER"),     # lane J: exit rehire flag link
+           ("hrm_candidates", "national_id_enc", "TEXT"),           # encrypted, only to hand it to the employee file
+           ("prob_employees", "offer_id", "INTEGER"),               # the accepted offer (agreed pay) behind this file
+           ("prob_employees", "confirmed_on", "TEXT"),              # end of probation, set once by the probation case
            ("hrm_pool_members", "tags", "TEXT"))                    # talent pools: ',tag,tag,' (lower case)
 
 

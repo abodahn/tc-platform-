@@ -563,16 +563,20 @@ def run():
               (res, mine))
         check("sweep again opens nothing new", P.lc_sweep() == {"opened": 0, "escalated": 0})
         case = q1("SELECT * FROM hrm_lc_cases WHERE employee_id=? AND case_type='probation'", emp["PF-E1"])
+        kase = q1("SELECT * FROM hrm_lc_cases WHERE employee_id=? AND case_type='contract'", emp["PF-E2"])
         check("the line manager is belled for the case", q1("SELECT id FROM notifications WHERE ext_key=?",
                                                             f"hrm:perf:lc:{case['id']}:pf.mgr") is not None)
         check("/my-work: HR has the lifecycle decision", any(w["kind"] == "lc_case" for w in P.work_items(U("pf.od"))))
-        check("a decision outside the case type is refused", P.lc_decide(case["id"], {"decision": "renew"},
+        check("a decision outside the case type is refused", P.lc_decide(kase["id"], {"decision": "confirm"},
                                                                          U("pf.od"))[1] == "hrm.perf.err.decision")
-        check("HR outside the scope cannot decide", P.lc_decide(case["id"], {"decision": "confirm"}, U("pf.scoped"))[1]
+        check("HR outside the scope cannot decide", P.lc_decide(kase["id"], {"decision": "renew"}, U("pf.scoped"))[1]
               == "hrm.perf.err.not_found")
-        ok, _ = P.lc_decide(case["id"], {"decision": "confirm", "note": "Good fit"}, U("pf.od"))
-        check("HR records the decision", ok and q1("SELECT status, decision FROM hrm_lc_cases WHERE id=?", case["id"])
-              == {"status": "decided", "decision": "confirm"})
+        ok, _ = P.lc_decide(kase["id"], {"decision": "renew", "note": "Good fit"}, U("pf.od"))
+        check("HR records the decision", ok and q1("SELECT status, decision FROM hrm_lc_cases WHERE id=?", kase["id"])
+              == {"status": "decided", "decision": "renew"})
+        check("a probation milestone is not decided here but on the probation case (HRC-08)",
+              P.lc_decide(case["id"], {"decision": "confirm"}, U("pf.od"))[1] == "hrm.perf.err.probation_case"
+              and q1("SELECT status FROM hrm_lc_cases WHERE id=?", case["id"])["status"] == "open")
 
         # ---- routes: IDOR, scope, export, inbox hand-off ---------------------------------
         def client(n):

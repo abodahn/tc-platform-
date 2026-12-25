@@ -43,7 +43,7 @@
       <thead><tr><th data-i18n="prob.import.row">Row</th><th data-i18n="prob.field.status">Status</th><th data-i18n="prob.import.reason">Reason</th></tr></thead>
       <tbody>{% for d in report.details[:50] %}<tr><td>{{ d.row }}</td>
         <td><span class="pb-badge pb-{{ 'crit' if d.status=='error' else 'muted' }}">{{ d.status }}</span></td>
-        <td class="muted">{{ d.reason }}</td></tr>{% endfor %}</tbody>
+        <td class="muted"><span data-i18n="{{ d.reason }}">{{ d.reason }}</span>{% if d.detail %}: {{ d.detail }}{% endif %}</td></tr>{% endfor %}</tbody>
     </table>
     {% endif %}
   </div>

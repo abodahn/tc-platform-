@@ -85,6 +85,17 @@
 
 {#- The engine steps of one record: open steps (a form on the ones that are
     mine), then the history. caller(t) adds step-specific fields. -#}
+{# what a hiring manager or an interviewer needs to decide: never contact data, the ID or the pay asked #}
+{% macro profile(p) -%}
+<div class="panel hrm-sec"><div class="panel-head"><h3 data-i18n="hrm.rec.cand.profile">Candidate profile</h3></div>
+  <div class="panel-pad">
+    {% if p.fields %}<dl class="hrm-dl">{% for k, v in p.fields %}<dt data-i18n="hrm.rec.f.{{ {'experience_years': 'experience', 'notice_days': 'notice'}.get(k, k) }}">{{ k|replace('_', ' ')|capitalize }}</dt><dd>{{ v|ut }}</dd>{% endfor %}</dl>
+    {% else %}<div class="muted" data-i18n="hrm.rec.cand.pf.none">Nothing recorded about the experience yet.</div>{% endif %}
+    <div class="hrm-acts hrm-sec">{% for d in p.docs %}<a class="btn btn-ghost btn-sm" data-file-download href="{{ url_for('hrm_recruit.candidate_file', cid=p.cand_id, did=d.id) }}"><span data-i18n="hrm.rec.doc.{{ d.doc_type }}">{{ d.doc_type }}</span> · {{ d.title or d.file_name }}</a>
+      {% else %}<span class="muted" data-i18n="hrm.rec.cand.pf.no_cv">No CV or certificate uploaded.</span>{% endfor %}</div>
+  </div></div>
+{%- endmacro %}
+
 {% macro wf(tasks, history, my_ids, action, ns='rec', labels={}) -%}
 <div class="panel hrm-sec">
   <div class="panel-head"><h3 data-i18n="hrm.rec.wf.title">Workflow</h3>
@@ -111,9 +122,10 @@
                   placeholder="Comment (required to reject)"></textarea>
         <div class="hrm-acts">
           {% set lb = labels.get(t.step_key) %}
+          {% if t.only|default('approve') == 'approve' %}
           <button class="btn btn-primary btn-sm" name="decision" value="approve"
                   data-i18n="{{ lb[0] if lb else ('hrm.rec.wf.approve' if t.kind == 'decision' else 'hrm.rec.wf.done') }}">{{ 'Approve' if t.kind == 'decision' else 'Mark done' }}</button>
-          {% if t.can_reject %}
+          {% endif %}{% if t.can_reject and t.only|default('reject') == 'reject' %}
           <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="{{ lb[1] if lb else 'hrm.rec.wf.reject' }}">Reject</button>
           {% endif %}
         </div>
