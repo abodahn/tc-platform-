@@ -575,9 +575,9 @@ RULE_KEYS = ("p24_fm_threshold_pct", "p25_notice_days", "p25_notice_effective_fr
              "letter_salary_amounts",
              # lane J: settlement formula values (BLOCKED with the notice rule) + document-expiry reminders
              "p25_daily_divisor", "p25_rate_base", "doc_expiry_reminder_days")
-_EOS_BANDS = tuple(f"p25_eos_bands_{k_}" for k_ in ("resignation", "termination", "end_of_contract", "retirement"))
-RULE_KEYS += _EOS_BANDS                 # lane J: one end-of-service scale per exit kind
-_P25_FORMULA = ("p25_notice_days", "p25_notice_effective_from", "p25_daily_divisor", "p25_rate_base") + _EOS_BANDS
+_EOS_BANDS = tuple(f"p25_eos_bands_{k_}" for k_ in ("resignation", "termination", "end_of_contract", "retirement", "death"))
+RULE_KEYS += _EOS_BANDS + ("p25_employer_notice_days",)      # lane J: one end-of-service scale per exit kind
+_P25_FORMULA = ("p25_employer_notice_days", "p25_notice_days", "p25_notice_effective_from", "p25_daily_divisor", "p25_rate_base") + _EOS_BANDS
 
 
 @bp.route("/settings/lifecycle", methods=["GET", "POST"])
@@ -604,8 +604,7 @@ def rules():
             vals["p25_notice_effective_from"] = S.iso(vals["p25_notice_effective_from"]) or ""
         except S.Err:
             bad.append("p25_notice_effective_from")
-        if vals["p25_notice_days"] and not vals["p25_notice_days"].isdigit():
-            bad.append("p25_notice_days")
+        bad += [k_ for k_ in ("p25_notice_days", "p25_employer_notice_days") if vals[k_] and not vals[k_].isdigit()]
         vals["letter_salary_amounts"] = "yes" if vals["letter_salary_amounts"] == "yes" else ""
         if bad:
             flash("hrm.core.err.rules", "error")

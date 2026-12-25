@@ -102,6 +102,8 @@ def _what(conn, t, ctx, lang, amounts):
             parts.append((None, f"{a['principal']} EGP"))
         if a.get("installments"):
             parts += [(None, f"× {a['installments']}")]
+        if _one(conn, "SELECT 1 AS x FROM hrm_exits WHERE employee_id=? AND status IN ('in_progress','approved')", (sid,)):
+            parts.append(("hrm.pay.adv.exit_open", "Leaving: an end of service is open"))
         return sid, parts, (f"/hr/payroll/advances/{int(ctx['advance_id'])}" if ctx.get("advance_id") else None)
     return (sid if st == "employee" else ctx.get("employee_id")), [], None
 

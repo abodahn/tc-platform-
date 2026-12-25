@@ -525,7 +525,7 @@ def s_settlement_exit(E, check):
     check("survey: one per exit", E.one("SELECT COUNT(*) AS n FROM hrm_exit_surveys WHERE exit_id=?", (xid,))["n"] == 1)
     check("survey: the manager never sees the answers", "Demo comment J" not in mgr.get(f"/hr/exits/{xid}").get_data(as_text=True))
     check("survey: HR with sensitive view sees them on the exit", "Demo comment J" in pers.get(f"/hr/exits/{xid}").get_data(as_text=True))
-    check("survey: insights are suppressed below 3", XE.survey_insights()["suppressed"])
+    check("survey: insights are suppressed below 3", XE.survey_insights(E.U("tj.pers"))["suppressed"])
     # rehire flag
     r = mgr.post(f"/hr/exits/{xid}/rehire", data={"_csrf": "tok", "rehire_status": "blacklisted", "note": "x"})
     check("rehire: only HR (exit manage) sets it", r.status_code == 403 and not E.one("SELECT rehire_status FROM hrm_exits WHERE id=?",

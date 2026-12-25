@@ -25,6 +25,8 @@
     <div class="grid cols-2">
       <div class="field"><label data-i18n="hrm.core.rules.notice_days">Notice period (days)</label><input name="p25_notice_days" inputmode="numeric" dir="ltr" value="{{ st.p25_notice_days or '' }}"></div>
       <div class="field"><label data-i18n="hrm.core.rules.effective">Effective from</label><input type="date" name="p25_notice_effective_from" value="{{ st.p25_notice_effective_from or '' }}"></div>
+      <div class="field"><label for="en" data-i18n="hrm.exit.employer_notice">Notice the company owes on termination (days)</label><input id="en" name="p25_employer_notice_days" inputmode="numeric" dir="ltr" value="{{ st.p25_employer_notice_days or '' }}">
+        <div class="muted" style="font-size:13px" data-i18n="hrm.exit.employer_notice_help">Empty = needs confirmation: a termination settlement cannot be approved. 0 = nothing is owed.</div></div>
     </div>
     {# lane J: the settlement formula values, confirmed together with the notice period #}
     <h4 class="mt-4" data-i18n="hrm.core.rules.formula">Final-settlement formula</h4>
@@ -38,7 +40,7 @@
     </div>
     <h4 class="mt-4" data-i18n="hrm.core.rules.bands">End-of-service bands (from year : months of pay per year)</h4>
     <div class="grid cols-2">
-      {% for kd in ('resignation', 'termination', 'end_of_contract', 'retirement') %}
+      {% for kd in ('resignation', 'termination', 'end_of_contract', 'retirement', 'death') %}
       <div class="field"><label for="eb_{{ kd }}" data-i18n="hrm.exit.k.{{ kd }}">{{ kd }}</label>
         <input id="eb_{{ kd }}" name="p25_eos_bands_{{ kd }}" dir="ltr" maxlength="200" value="{{ st['p25_eos_bands_' ~ kd] or '' }}" placeholder="0:0.5;5:1"></div>
       {% endfor %}

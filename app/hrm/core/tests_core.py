@@ -7,6 +7,7 @@ Covers the PPTX workflow paths (approve path, every reject-goto, conditions),
 permissions / IDOR / masking, and the calculations (pct, Decimal, notice, leave payout).
 """
 import io
+import json
 import os
 import sys
 import tempfile
@@ -707,8 +708,13 @@ def _run(app):
     act("ta.fin", "settlement", ix)
     check("P2.5 settlement stored on the exit", one("SELECT settlement_json FROM hrm_exits WHERE id=?", (xid,))["settlement_json"])
     check("P2.5 withdrawing is HR's act (Finance refused)", X.cancel(U("ta.fin"), xid, "x") == "hrm.exit.err.forbidden")
+    r = e1.get(f"/hr/exits/{xid}")
+    check("P2.5 the employee follows their exit but not a settlement that is not approved yet", r.status_code == 200
+          and "hrm.exit.settlement" not in r.get_data(as_text=True))
     act("ta.pers", "assets_access", ix)
     xr = one("SELECT * FROM hrm_exits WHERE id=?", (xid,))
+    check("P2.5 'Revoke access' closes the platform account and its sessions at once", U("ta.e1")["is_active"] == 0
+          and (U("ta.e1")["session_epoch"] or 0) >= 1 and xr["access_closed_at"])
     check("P2.5 access revoked (fingerprint, card, SI cancelled) recorded", xr["revoked_json"] and '"by": "ta.pers"' in xr["revoked_json"]
           and '"fingerprint": true' in xr["revoked_json"])
     check("P2.5 no withdrawal once access is revoked", X.cancel(U("ta.pers"), xid, "taken back") == "hrm.exit.err.revoked")
@@ -732,9 +738,6 @@ def _run(app):
           one("SELECT revoked_json FROM hrm_exits WHERE id=?", (xid,))["revoked_json"])
     check("P2.5 HR manager approve -> final payment", act("ta.hrm", "hr_manager", ix)["ok"] and open_steps(ix) == ["final_payment"]
           and one("SELECT status FROM hrm_exits WHERE id=?", (xid,))["status"] == "approved")
-    r = e1.get(f"/hr/exits/{xid}")
-    check("P2.5 the employee follows their exit but never sees the settlement", r.status_code == 200
-          and "hrm.exit.settlement" not in r.get_data(as_text=True))
     check("P2.5 a colleague cannot open it (IDOR)", client("ta.e2").get(f"/hr/exits/{xid}").status_code == 404)
     check("P2.5 Payroll sees the worksheet on its final-payment step", "hrm.exit.settlement" in
           client("ta.pay").get(f"/hr/exits/{xid}").get_data(as_text=True))
@@ -743,7 +746,16 @@ def _run(app):
     fut_ch, _ = mk("ta.mgr", employee_id=emp["TA-1"], kind="transfer", dept_id=org["D1"], section_id=org["S1"],
                    effective_date=(today + timedelta(days=20)).isoformat())
     c.commit()
-    check("P2.5 final payment -> Exit Completed", act("ta.pay", "final_payment", ix)["ok"] and wf.state(ix)["status"] == "completed")
+    check("P2.5 final payment is refused until the payment is on record",
+          act("ta.pay", "final_payment", ix).get("error") == "hrm.exit.err.pay_missing")
+    r = client("ta.pay").post(f"/hr/exits/{xid}/payment", data={
+        "_csrf": "tok", "outcome": "paid", "method": "bank", "date": today.isoformat(), "reference": "DEMO-TR-1"})
+    check("P2.5 recording the payment -> Exit Completed", r.status_code == 302 and wf.state(ix)["status"] == "completed",
+          wf.state(ix)["status"])
+    xr = one("SELECT * FROM hrm_exits WHERE id=?", (xid,))
+    check("P2.5 the payment is stored: the approved total, method, date, reference",
+          xr["pay_amount"] == json.loads(xr["settlement_json"])["total"] and (xr["pay_method"], xr["pay_date"], xr["pay_ref"])
+          == ("bank", today.isoformat(), "DEMO-TR-1"))
     e1row = one("SELECT * FROM prob_employees WHERE id=?", (emp["TA-1"],))
     check("P2.5 completion: exited, inactive, exit date", e1row["employment_status"] == "exited" and e1row["active"] == 0
           and e1row["exit_date"] == today.isoformat())
@@ -784,7 +796,12 @@ def _run(app):
           and nns({"kind": "resignation"}, {}) and not nns({"kind": "resignation", "notice_served": True}, {}))
     ix2 = x2["wf_instance_id"]
     act("ta.mgr", "confirm_lwd", ix2)
-    act("ta.pers", "clearance", ix2, data={"notice_served": True})
+    check("P2.5 a short notice is accepted as served only with a reason",
+          act("ta.pers", "clearance", ix2, data={"notice_served": True}).get("error") == "hrm.exit.err.waive_reason")
+    act("ta.pers", "clearance", ix2, reason="Demo: agreed with the manager", data={"notice_served": True})
+    check("P2.5 the waiver keeps its reason and days", one("SELECT notice_waive_reason AS r FROM hrm_exits WHERE id=?",
+          (xid2,))["r"] == "Demo: agreed with the manager"
+          and X.notice_info(one("SELECT * FROM hrm_exits WHERE id=?", (xid2,)))["waived"] == 18)
     for un, step in (("ta.it", "clr_it"), ("ta.mgr", "clr_production"), ("ta.pers", "clr_assets"), ("ta.fin", "clr_finance"),
                      ("ta.pers", "clr_hr")):
         act(un, step, ix2)
@@ -804,6 +821,9 @@ def _run(app):
         act("ta.pers", "assets_access", ix2)
     finally:
         S.today = real_today
+    check("P2.5 the account closes with the access", U("ta.e2")["is_active"] == 0)
+    c.execute("UPDATE users SET is_active=1, session_epoch=0 WHERE username='ta.e2'")     # reused by later checks
+    c.commit()
     act("ta.hrm", "hr_manager", ix2)
     res = act("ta.pay", "final_payment", ix2)
     check("P2.5 final payment is refused before the last working day", res.get("error") == "hrm.exit.err.lwd_future", res)

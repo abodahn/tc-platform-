@@ -67,6 +67,8 @@ def _sweeps():
 
             # --- HR lane A: effective-dated job changes + contract expiry / reminders ---
             ("hrm_lifecycle", lambda: importlib.import_module("app.hrm.core.services").lifecycle_sweep()),
+            # ---- HR exits: a leaver's account closes the day after the last working day ----
+            ("hrm_exit_access", lambda: importlib.import_module("app.hrm.exit.services").access_sweep()),
             # --- lane B: HR daily attendance build (once per Cairo day; absences -> exceptions) ---
             ("hrm_time_daily_build",
              lambda: importlib.import_module("app.hrm.time.requests").run_daily_build()),

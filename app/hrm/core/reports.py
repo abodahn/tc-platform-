@@ -98,7 +98,7 @@ R.register(
         R.filt("kind", "Type", "النوع", "Tür", "x.kind", "select", "=",
                [("resignation", "Resignation", "استقالة", "İstifa"), ("termination", "Termination", "فصل", "Fesih"),
                 ("end_of_contract", "End of contract", "انتهاء العقد", "Sözleşme sonu"),
-                ("retirement", "Retirement", "تقاعد", "Emeklilik")]),
+                ("retirement", "Retirement", "تقاعد", "Emeklilik"), ("death", "Death", "وفاة", "Vefat")]),
     ],
     kpis=[
         R.kpi("exits", "Exits", "حالات الإنهاء", "Ayrılış", "COUNT(*)", better="down"),
