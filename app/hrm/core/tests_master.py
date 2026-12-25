@@ -309,6 +309,9 @@ def _run(app):
     keys = {i["key"]: i for i in readiness.items(U("m.hrm"))}
     check("readiness: blocked rules, empty roles and data gaps in one list", {"pay_rules", "leave_types", "exit", "min_age", "roles",
                                                                              "disability_quota", "dq_no_contract"} <= set(keys), sorted(keys))
+    ar = {i["key"]: i for i in readiness.items(U("m.hrm"), data=False, lang="ar")}
+    check("readiness: leave names follow the reader's language", ar["leave_types"]["names"] and
+          not any(n.isascii() for n in ar["leave_types"]["names"] + ar["leave_rules"]["names"]), ar["leave_types"]["names"])
     html = hrm.get("/hr/readiness").get_data(as_text=True)
     check("readiness: the page says who decides and links", "hrm.core.rdy.w_legal" in html and "/hr/payroll/rules" in html)
     check("readiness: a card on the HR home for the HR manager", "/hr/readiness" in hrm.get("/hr/").get_data(as_text=True))

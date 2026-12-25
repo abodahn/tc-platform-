@@ -2308,6 +2308,8 @@ html.in-call, html.in-call body { overflow: hidden; }
 @media (max-width: 440px) { .topbar:has(.chat-top) .call-top { display: none; } }
 @media (max-width: 480px) { .topbar:has(.navback) .call-top { display: none; } }
 .badge-count[hidden] { display: none; }
+/* on a page a count stands beside its title; only the top bar hangs it off a corner */
+.content .panel-head .badge-count, .content td .badge-count { position: static; display: inline-block; min-width: 24px; height: 24px; line-height: 20px; box-shadow: none; }
 
 /* picker / share sheet extras (the sheet reuses the call picker .cp-* parts) */
 .chat-pick-title, .chat-pick-note { display: block; width: 100%; margin-top: 12px; border-radius: var(--r-md);

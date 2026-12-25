@@ -17,6 +17,7 @@ DATA = ("under_age", "no_contract", "no_salary", "no_bank", "no_hire_date", "no_
 def items(user, data=True, lang="en"):
     """[{group, key, n, who, endpoint, args, names}] — only what is still open."""
     out = []
+    nm = f"COALESCE(NULLIF(name_{lang},''), name_en)" if lang in ("ar", "tr") else "name_en"
 
     def add(group, key, n, who, endpoint, names=(), **args):
         if n:
@@ -27,11 +28,12 @@ def items(user, data=True, lang="en"):
         st = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM hrm_settings").fetchall()}
         found = {}
         for r in conn.execute(
-                "SELECT 'type' AS k, name_en AS n FROM hrm_leave_types WHERE active=1 AND status='blocked' "
-                "UNION ALL SELECT 'rule', leave_type FROM hrm_leave_rules WHERE status='blocked' "
+                "SELECT 'type' AS k, " + nm + " AS n FROM hrm_leave_types WHERE active=1 AND status='blocked' "
+                "UNION ALL SELECT 'rule', COALESCE((SELECT " + nm + " FROM hrm_leave_types t WHERE t.code=leave_type), leave_type) "
+                "FROM hrm_leave_rules WHERE status='blocked' "
                 "UNION ALL SELECT 'day', holiday_date FROM hrm_holidays WHERE status='blocked' AND holiday_date>=? "
                 "UNION ALL SELECT 'cal', name_en FROM hrm_calendars WHERE active=1 AND status='blocked' "
-                "UNION ALL SELECT 'cat', name_en FROM hrm_exp_categories WHERE active=1 AND limit_status='blocked' ORDER BY 1, 2",
+                "UNION ALL SELECT 'cat', " + nm + " FROM hrm_exp_categories WHERE active=1 AND limit_status='blocked' ORDER BY 1, 2",
                 (f"{S.today().isoformat()[:4]}-01-01",)).fetchall():
             found.setdefault(r["k"], []).append(r["n"])
         from app.hrm.payroll import rules as PR

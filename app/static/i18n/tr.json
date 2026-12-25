@@ -9727,7 +9727,7 @@
   "hrm.pay.c.severity": "Önem",
   "hrm.pay.run.budget_ph": "Ay bütçesi (EGP)",
   "hrm.pay.run.search_ph": "Ad veya kodla ara",
-  "hrm.pay.stat.template": "needs_official_template — herhangi bir dosya verilmeden önce sütun düzeni Finans/Hukuk tarafından resmi ETA / NOSI formuyla doğrulanmalıdır.",
+  "hrm.pay.stat.template": "Herhangi bir dosya verilmeden önce sütun düzeni Finans/Hukuk tarafından resmi ETA / NOSI formuyla doğrulanmalıdır.",
   "hrm.pay.stat.none": "Henüz kilitli bordro yok.",
   "hrm.pay.stat.files": "Dosyalar",
   "hrm.pay.c.report": "Rapor",

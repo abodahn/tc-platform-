@@ -9727,7 +9727,7 @@
   "hrm.pay.c.severity": "Severity",
   "hrm.pay.run.budget_ph": "Month budget (EGP)",
   "hrm.pay.run.search_ph": "Search name or code",
-  "hrm.pay.stat.template": "needs_official_template — the column layout must be confirmed against the official ETA / NOSI form by Finance/Legal before any file is submitted.",
+  "hrm.pay.stat.template": "The column layout must be confirmed against the official ETA / NOSI form by Finance/Legal before any file is submitted.",
   "hrm.pay.stat.none": "No locked run yet.",
   "hrm.pay.stat.files": "Files",
   "hrm.pay.c.report": "Report",
