@@ -46,6 +46,9 @@ def app():
         c.execute("INSERT INTO users (username,password_hash,full_name,role,created_at) "
                   "VALUES (?,?,?,?,datetime('now'))",
                   ("low", generate_password_hash("Low@1234"), "Low", "project_manager"))
+        c.execute("INSERT INTO users (username,password_hash,full_name,role,created_at) "
+                  "VALUES (?,?,?,?,datetime('now'))",
+                  ("hr2", generate_password_hash("Passw0rd!hr2"), "Demo HR 2", "super_admin"))
         c.commit(); c.close()
     yield application
     # Config is process-global: leave it as we found it so the suites that run
@@ -88,6 +91,16 @@ def test_all_pages_render_for_admin(app):
         assert "Traceback" not in r.get_data(as_text=True)
 
 
+def _status(app, cid):
+    with app.app_context():
+        from app.db import get_db
+        conn = get_db()
+        try:
+            return conn.execute("SELECT status FROM prob_cases WHERE id=?", (cid,)).fetchone()["status"]
+        finally:
+            conn.close()
+
+
 # ------------------------------------------------------------------ workflow
 def test_full_workflow_confirm(app):
     c = app.test_client(); _login(c, ADMIN_USER, ADMIN_PASSWORD)
@@ -107,10 +120,16 @@ def test_full_workflow_confirm(app):
             "resource_efficiency", "attendance", "responsiveness", "cooperation", "safety_hygiene"]}
     form.update({"_csrf": tok, "manager_comments": "Good", "final_recommendation": "confirm"})
     c.post(f"/hr/probation/cases/{cid}/submit", data=form)
-    # HR approve
-    tok = _tok(c, f"/hr/probation/cases/{cid}")
-    c.post(f"/hr/probation/cases/{cid}/decide",
-           data={"decision": "approve", "final_outcome": "confirm", "_csrf": tok})
+    # the evaluator cannot also decide
+    decide = {"decision": "approve", "final_outcome": "confirm"}
+    c.post(f"/hr/probation/cases/{cid}/decide", data=dict(decide, _csrf=_tok(c, f"/hr/probation/cases/{cid}")))
+    assert "Confirm Employment" not in _status(app, cid)
+    # an empty form decides nothing; another HR person approves
+    h = app.test_client(); _login(h, "hr2", "Passw0rd!hr2")
+    h.post(f"/hr/probation/cases/{cid}/decide", data={"_csrf": _tok(h, f"/hr/probation/cases/{cid}")})
+    assert _status(app, cid) == "pending_hr_review"
+    h.post(f"/hr/probation/cases/{cid}/decide", data=dict(decide, _csrf=_tok(h, f"/hr/probation/cases/{cid}")))
+    assert _status(app, cid) == "approved"
     page = c.get(f"/hr/probation/cases/{cid}").get_data(as_text=True)
     assert "Approved" in page and "Confirm Employment" in page
 
@@ -219,6 +238,42 @@ def test_manager_scope_isolation(app):
 
 
 # --------------------------------------------------------------- regression
+def test_duties_extension_reminders_and_import(app):
+    from datetime import date, timedelta
+    from app.db import get_db
+    from app.probation import services as svc
+    with app.app_context():
+        HR = {"id": 1, "username": "admin", "full_name": "Admin", "role": "super_admin"}
+        day = lambda n: (date.today() + timedelta(days=n)).isoformat()
+        conn = get_db()
+        conn.execute("INSERT INTO prob_employees (employee_code, employee_name, department, direct_manager, active, "
+                     "is_deleted, probation_end_date, user_id) VALUES ('TC-9001','Demo Own','Sewing','Demo Boss',1,0,?,777)",
+                     (day(-3),))
+        conn.commit()
+        emp = dict(conn.execute("SELECT * FROM prob_employees WHERE employee_code='TC-9001'").fetchone())
+        conn.close()
+        cid, err = svc.create_case(HR, emp["id"])
+        assert not err and svc.get_case_full(cid)["case_no"] == f"PC-{cid:04d}"
+        own = dict(HR, id=777)
+        assert svc.submit(cid, own) == (False, [("prob.err.own_case", None)])
+        assert svc.save_evaluation(cid, {}, own)[1] == "prob.err.own_case"
+        # overdue rings once, not every day
+        assert svc.scan_reminders()["overdue"] >= 1
+        assert svc.scan_reminders() == {"due": 0, "overdue": 0, "pending": 0}
+        # extension: later date + reason, and the evaluation opens again
+        assert svc.extend_probation(cid, HR, day(-1), "x")[1] == [("prob.err.date_later", None)]
+        assert svc.extend_probation(cid, HR, day(30), " ")[1] == [("prob.err.reason_required", None)]
+        assert svc.extend_probation(cid, HR, day(30), "more time")[0] is True
+        assert svc.get_case_full(cid)["probation_end_date"] == day(30)
+        assert svc.cancel_case(cid, HR, "")[0] is False
+        assert svc.cancel_case(cid, HR, "opened by mistake")[0] is True
+        assert svc.cancel_case(cid, HR, "again")[1] == [("prob.err.invalid_state", None)]
+        # a partial sheet keeps what it does not mention
+        svc.import_rows([{"employee_code": "TC-9001", "warnings_count": "2"}], HR)
+        now = svc.get_employee(emp["id"])
+        assert (now["department"], now["direct_manager"], now["warnings_count"]) == ("Sewing", "Demo Boss", 2)
+
+
 def test_existing_modules_still_work(app):
     c = app.test_client(); _login(c, ADMIN_USER, ADMIN_PASSWORD)
     assert c.get("/").status_code == 200

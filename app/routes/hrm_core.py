@@ -45,7 +45,8 @@ TABS = ("personal", "assignments", "contracts", "documents", "statutory", "bank"
 # tabs whose data other HR lanes own: shown with a link once their page exists (path prefix)
 LINKED_TABS = {"advances": "/hr/advances", "cases": "/hr/cases", "training": "/hr/training"}
 TEAM_TABS = ("personal", "assignments", "time", "qualifications")    # lane J: + qualifications
-_LINK_ERR = {"forbidden": "hrm.core.err.forbidden", "not_found": "hrm.core.err.not_found",
+_LINK_ERR = {"forbidden": "hrm.core.err.forbidden", "already_linked": "hrm.core.err.already_linked",
+             "not_found": "hrm.core.err.not_found",
              "self_link": "hrm.core.err.self_link", "save_failed": "hrm.msg.save_failed"}
 _WF_ERR = {"not_found": "hrm.msg.not_found", "closed": "hrm.msg.closed", "not_assignee": "hrm.msg.not_assignee",
            "self_approval": "hrm.msg.self_approval", "reject_not_allowed": "hrm.msg.reject_not_allowed",
@@ -199,15 +200,14 @@ def me_salary_letter():
     from app.hrm.core import letters
     conn = get_db()
     try:
-        basic = S.salary_letter_basic(conn, emp["id"])
-        gross = letters.latest_gross(conn, emp["id"]) if basic is not None else None   # lane J: gross once payroll has one
-        S.audit(conn, user, "hrm_letter_salary", f"{emp['employee_code']}: amount={'yes' if basic is not None else 'no'}")
-        pdf = letters.issue(conn, "salary", emp, user, gross[0] if gross else basic)   # lane J: template + log
+        gross = S.salary_letter_amount(conn, emp["id"])
+        S.audit(conn, user, "hrm_letter_salary", f"{emp['employee_code']}: amount={'yes' if gross is not None else 'no'}")
+        pdf = letters.issue(conn, "salary", emp, user, gross)   # lane J: template + log
         conn.commit()
     finally:
         conn.close()
     if not pdf:
-        pdf = letters.salary_certificate(emp, gross[0], gross=True) if gross else letters.salary_certificate(emp, basic)
+        pdf = letters.salary_certificate(emp, gross, gross=True)
     return Response(pdf, mimetype="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="salary-{emp["employee_code"]}.pdf"',
                              "Cache-Control": "private, no-store"})
@@ -763,11 +763,8 @@ def employee_letter(emp_id, code):
             abort(404)
         amount = None
         # the same HR policy (letter_salary_amounts) as the self-service letter, plus amounts access
-        if code == "salary" and user_has_permission(user, "hrm_pay_amounts_view") and \
-                S.setting("letter_salary_amounts", "") == "yes":
-            g = _letters.latest_gross(conn, emp_id)
-            basic = k.salary_on(conn, emp_id, S.today()).get("basic")
-            amount = g[0] if g else (basic["amount"] if basic else None)
+        if code == "salary" and user_has_permission(user, "hrm_pay_amounts_view"):
+            amount = S.salary_letter_amount(conn, emp_id)
         pdf = _letters.issue(conn, code, emp, user, amount)
         if not pdf:
             abort(404)

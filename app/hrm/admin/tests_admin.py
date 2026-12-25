@@ -76,6 +76,7 @@ def run():
                 c.execute("UPDATE prob_employees SET user_id=? WHERE id=?", (uid[un], emp[code]))
                 c.execute("UPDATE users SET hrm_link_verified=1 WHERE id=?", (uid[un],))
         c.execute("UPDATE users SET is_active=0 WHERE username='ad.off'")
+        c.execute("UPDATE users SET extra_perms='[\"hrm_time_approve\"]' WHERE username='ad.dep'")
         c.commit()
         c.close()
 
@@ -238,6 +239,8 @@ def run():
         check("reason required", add("ad.hrm", to_user="ad.dep", reason=" ")[1] == "hrm.adm.err.reason")
         check("an employee cannot delegate someone else's approvals",
               add("ad.emp", from_user="ad.hrm", to_user="ad.dep")[1] == "hrm.adm.err.forbidden")
+        check("the HR manager's approvals never go to someone without approve rights",
+              add("ad.hrm", to_user="ad.mgr")[1] == "hrm.adm.err.cannot_carry", add("ad.hrm", to_user="ad.mgr"))
         did, err = add("ad.hrm", to_user="ad.dep")
         check("delegation saved", did and not err, err)
         check("delegate rung", bool(q("SELECT id FROM notifications WHERE ext_key=?", (f"hrm:deleg:{did}",))))

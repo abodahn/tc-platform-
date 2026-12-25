@@ -21,7 +21,7 @@ from app.security import user_has_permission, user_permissions
 
 from . import pii
 
-EDIT_PERMS = p0.LINK_PERMS            # hrm_core_manage (HR admin / manager) + hrm_changes_manage (personnel)
+EDIT_PERMS = ("hrm_core_manage", "hrm_changes_manage")   # hrm_core_manage (HR admin / manager) + hrm_changes_manage (personnel)
 GENDERS = ("m", "f")
 MARITAL = ("single", "married", "divorced", "widowed")
 CONTRACT_TYPES = ("fixed_term", "indefinite", "probationary")
@@ -706,12 +706,14 @@ def set_it_ids(emp_id, form, user):
     return _run(go)
 
 
-def salary_letter_basic(conn, emp_id):
-    """The basic for the salary certificate, only when HR policy allows it (else None)."""
+def salary_letter_amount(conn, emp_id):
+    """The gross a salary letter may state: HR policy allows amounts AND a locked payroll run has
+    paid it. The basic is never printed: the letter says 'gross' (HRC-13)."""
     if setting("letter_salary_amounts", "") != "yes":
         return None
-    cur = k.salary_on(conn, emp_id, today()).get("basic")
-    return cur["amount"] if cur else None
+    from app.hrm.core import letters
+    g = letters.latest_gross(conn, emp_id)
+    return g[0] if g else None
 
 
 def statutory_export_rows(user):

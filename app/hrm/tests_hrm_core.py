@@ -252,6 +252,9 @@ def run():
         c.commit()
         i8b = wf.start("p24_job_change", "employee", emp["HT-3"], U("ht.mgr"), promo)["id"]
         act(i8b, "eligibility", "ht.pers")
+        check("a delegate without approve rights gets nothing", wf.pending_for(U("ht.deleg")) == [])
+        c.execute("UPDATE users SET extra_perms='[\"hrm_changes_approve\"]' WHERE username='ht.deleg'")
+        c.commit()
         mine = [t["instance_id"] for t in wf.pending_for(U("ht.deleg"))]
         check("pending_for includes tasks delegated to me", i8b in mine, mine)
         check("... but not the delegator's own request", i8 not in mine, mine)

@@ -72,6 +72,8 @@ def _sweeps():
              lambda: importlib.import_module("app.hrm.time.requests").run_daily_build()),
             # ---- HR lane D: day-90 probation-form reminder (P1.4) ----
             ("hrm_day90", lambda: importlib.import_module("app.hrm.onboard.services").remind_day90_sweep()),
+            # ---- probation: due / overdue / stalled evaluations (once per day) ----
+            ("probation_reminders", lambda: importlib.import_module("app.probation.services").maybe_auto_scan()),
             # ---- HR lane J: sent / approved offers past valid_until -> expired ----
             ("hrm_offer_expiry", lambda: importlib.import_module("app.hrm.recruit.extras_j").expire_offers_sweep()),
             # ---- HR lane E: certificate expiry bells (30 days before + lapsed; once per key) ----

@@ -6,6 +6,8 @@ auth, audit and notification systems. Everything is server-side enforced:
 scope filtering, validation, transitions, audit and notifications.
 """
 import json
+import logging
+import uuid
 from datetime import date, datetime
 
 from flask import request
@@ -16,6 +18,8 @@ from .constants import (
     Status, Outcome, Recommendation, ActionType, CRITERIA, DEFAULT_MAX_TOTAL,
     DEFAULT_SETTINGS, DEFAULT_REMINDER_OFFSETS,
 )
+
+log = logging.getLogger(__name__)
 
 
 # ==========================================================================
@@ -146,10 +150,21 @@ def can_report(user):
     return user_has_permission(user, "prob_reports") or is_hr(user)
 
 
+def my_employee_id(user):
+    """The employee file HR linked to this account, or None."""
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT id FROM prob_employees WHERE user_id=?", (user.get("id"),)).fetchone()
+        return r["id"] if r else None
+    finally:
+        conn.close()
+
+
 def _scope_where(user, alias="c"):
-    """Return (sql_fragment, params) limiting prob_cases (aliased) to what `user`
-    may see. HR/admin see all; managers/section heads see their org scope or
-    cases where they are the named manager/section head; others see nothing."""
+    """Return (sql_fragment, params) limiting prob_cases / prob_employees (aliased) to what `user`
+    may see. HR/admin see all; managers see their org scope (department AND section when both are
+    set), their direct reports by the employee link, or, while the file has no linked manager,
+    the cases that name them. can_view_case below is the same rule for one case."""
     if is_hr(user) or is_admin(user) or can_report(user) and not user_has_permission(user, "prob_evaluate"):
         # HR/admin and pure executive-viewers (reports only) see everything
         return "1=1", []
@@ -159,12 +174,17 @@ def _scope_where(user, alias="c"):
     sec = (user.get("scope_section") or "").strip()
     name = (user.get("full_name") or user.get("username") or "").strip()
     clauses, params = [], []
-    if dept:
-        clauses.append(f"{alias}.department = ?"); params.append(dept)
-    if sec:
-        clauses.append(f"{alias}.section = ?"); params.append(sec)
+    if dept or sec:
+        parts = [(f"{alias}.department = ?", dept), (f"{alias}.section = ?", sec)]
+        clauses.append("(" + " AND ".join(q for q, v in parts if v) + ")")
+        params += [v for _, v in parts if v]
+    emp_ref = f"{alias}.employee_id" if alias == "c" else f"{alias}.id"
+    me = my_employee_id(user)
+    if me:
+        clauses.append(f"{emp_ref} IN (SELECT id FROM prob_employees WHERE manager_employee_id = ?)"); params.append(me)
     if name:
-        clauses.append(f"{alias}.direct_manager = ?"); params.append(name)
+        clauses.append(f"({alias}.direct_manager = ? AND {emp_ref} NOT IN (SELECT id FROM prob_employees "
+                       "WHERE manager_employee_id IS NOT NULL))"); params.append(name)
         clauses.append(f"{alias}.section_head = ?"); params.append(name)
     if not clauses:
         # a manager with no scope set and no name match sees nothing (safe default)
@@ -182,10 +202,11 @@ def can_view_case(user, case):
     dept = (user.get("scope_department") or "").strip()
     sec = (user.get("scope_section") or "").strip()
     name = (user.get("full_name") or user.get("username") or "").strip()
+    boss = (case.get("employee") or {}).get("manager_employee_id")
     return bool(
-        (dept and case.get("department") == dept) or
-        (sec and case.get("section") == sec) or
-        (name and (case.get("direct_manager") == name or case.get("section_head") == name))
+        ((dept or sec) and (not dept or case.get("department") == dept) and (not sec or case.get("section") == sec)) or
+        (boss and boss == my_employee_id(user)) or
+        (name and ((not boss and case.get("direct_manager") == name) or case.get("section_head") == name))
     )
 
 
@@ -266,11 +287,6 @@ def validate_for_submit(ev, scores):
 # ==========================================================================
 # Cases + evaluations
 # ==========================================================================
-def _next_case_no(conn):
-    row = conn.execute("SELECT COUNT(*) AS c FROM prob_cases").fetchone()
-    return f"PC-{(row['c'] or 0) + 1:04d}"
-
-
 def create_case(user, employee_id, template_id=None, stage="initial"):
     """Create a probation case + a draft evaluation for an employee."""
     conn = get_db()
@@ -289,7 +305,7 @@ def create_case(user, employee_id, template_id=None, stage="initial"):
                              "ORDER BY id LIMIT 1").fetchone()
             template_id = t["id"] if t else None
         now = utcnow()
-        case_no = _next_case_no(conn)
+        case_no = "new-" + uuid.uuid4().hex                    # the real number comes from the row id
         conn.execute(
             "INSERT INTO prob_cases (case_no,employee_id,template_id,department,section,job_title,"
             "direct_manager,section_head,hr_rep,employment_type,joining_date,probation_start_date,"
@@ -299,9 +315,14 @@ def create_case(user, employee_id, template_id=None, stage="initial"):
              emp["direct_manager"], emp["section_head"], emp["hr_rep"], emp["employment_type"],
              emp["joining_date"], emp["probation_start_date"], emp["probation_end_date"],
              stage, Status.DRAFT, user.get("username"), now, now, now))
-        conn.commit()
-        case = conn.execute("SELECT * FROM prob_cases WHERE case_no=?", (case_no,)).fetchone()
-        _create_eval(conn, dict(case), template_id, user, emp)
+        case = dict(conn.execute("SELECT * FROM prob_cases WHERE case_no=?", (case_no,)).fetchone())
+        case_no = f"PC-{case['id']:04d}"
+        conn.execute("UPDATE prob_cases SET case_no=? WHERE id=?", (case_no, case["id"]))
+        _create_eval(conn, case, template_id, user, emp)
+        notify_users(conn, _manager_users(conn, dict(emp)), "warning", "Probation evaluation assigned to you",
+                     f"Evaluate {emp['employee_name']} ({emp['employee_code']}) before "
+                     f"{emp['probation_end_date'] or '-'}.", f"/hr/probation/cases/{case['id']}",
+                     case["id"], employee_id, "assigned")
         conn.commit()
         cid = case["id"]
     finally:
@@ -309,6 +330,17 @@ def create_case(user, employee_id, template_id=None, stage="initial"):
     _audit(user, ActionType.CREATE, "case", cid, new={"employee_id": employee_id},
            employee_ref=emp["employee_code"], case_ref=case_no)
     return cid, None
+
+
+def _manager_users(conn, emp):
+    """The account of the employee's manager: the linked file first, else the one account with that name."""
+    r = conn.execute("SELECT u.username FROM prob_employees m JOIN users u ON u.id=m.user_id "
+                     "WHERE m.id=? AND u.is_active=1", (emp.get("manager_employee_id"),)).fetchone()
+    if r:
+        return [r["username"]]
+    name = (emp.get("direct_manager") or "").strip()
+    rows = conn.execute("SELECT username FROM users WHERE full_name=? AND is_active=1", (name,)).fetchall() if name else []
+    return [rows[0]["username"]] if len(rows) == 1 else []
 
 
 def _create_eval(conn, case, template_id, user, emp):
@@ -461,6 +493,8 @@ def save_evaluation(case_id, form, user):
         ev = dict(ev)
         if ev["status"] not in Status.EDITABLE_BY_EVALUATOR:
             return None, "prob.err.locked"
+        if is_own_case(_load_ctx(conn, case_id)[0], user):
+            return None, "prob.err.own_case"
         scores = [dict(s) for s in conn.execute(
             "SELECT * FROM prob_scores WHERE evaluation_id=? ORDER BY id", (ev["id"],)).fetchall()]
         score_map, weight_map = {}, {}
@@ -508,6 +542,8 @@ def submit(case_id, user):
         if not ctx:
             return False, [("prob.err.not_found", None)]
         case, ev, scores = ctx
+        if is_own_case(case, user):
+            return False, [("prob.err.own_case", None)]
         if ev["status"] not in Status.EDITABLE_BY_EVALUATOR:
             return False, [("prob.err.invalid_state", None)]
         errors = validate_for_submit(ev, scores)
@@ -553,6 +589,10 @@ def manager_forward(case_id, user, comment=None):
         case, ev, _ = ctx
         if ev["status"] != Status.PENDING_MANAGER:
             return False, [("prob.err.invalid_state", None)]
+        if is_own_case(case, user):
+            return False, [("prob.err.own_case", None)]
+        if user.get("id") == ev.get("evaluator_id"):
+            return False, [("prob.err.same_person", None)]     # the second level is a second person
         now = utcnow()
         conn.execute("UPDATE prob_evaluations SET status=?, current_step=?, manager_id=?, updated_at=? "
                      "WHERE id=?", (Status.PENDING_HR_REVIEW, "hr_review", user.get("id"), now, ev["id"]))
@@ -580,6 +620,13 @@ def hr_decide(case_id, user, decision, reason=None, final_outcome=None, override
         case, ev, _ = ctx
         if ev["status"] != Status.PENDING_HR_REVIEW:
             return False, [("prob.err.invalid_state", None)]
+        if decision not in ("approve", "reject", "return"):
+            return False, [("prob.err.decision_required", None)]
+        over = None
+        if is_own_case(case, user):
+            return False, [("prob.err.own_case", None)]
+        if decision != "return" and user.get("id") in (ev.get("evaluator_id"), ev.get("manager_id")):
+            return False, [("prob.err.same_person", None)]     # who evaluated or forwarded never decides
         now = utcnow()
         from_status = ev["status"]
 
@@ -617,7 +664,9 @@ def hr_decide(case_id, user, decision, reason=None, final_outcome=None, override
         else:  # approve
             outcome = final_outcome or ev.get("final_recommendation") or Outcome.CONFIRM
             if outcome not in Outcome.ALL:
-                outcome = Outcome.CONFIRM
+                return False, [("prob.err.decision_required", None)]
+            if outcome == Outcome.EXTEND:                      # an extension needs its new end date
+                return False, [("prob.err.use_extend", None)]
             # HR override of the recommendation requires a justification
             if ev.get("final_recommendation") and outcome != ev["final_recommendation"] and not (override_reason or "").strip():
                 return False, [("prob.err.override_reason_required", None)]
@@ -629,9 +678,6 @@ def hr_decide(case_id, user, decision, reason=None, final_outcome=None, override
                           user.get("full_name") or user.get("username"), now, now, ev["id"]))
             conn.execute("UPDATE prob_cases SET status=?, final_outcome=?, closed_by=?, closed_at=?, updated_at=? "
                          "WHERE id=?", (Status.APPROVED, outcome, user.get("username"), now, now, case_id))
-            if over:
-                _audit(user, ActionType.OVERRIDE, "evaluation", ev["id"],
-                       new={"final_recommendation": outcome, "justification": over})
             _record(conn, case_id, ev["id"], user, ActionType.APPROVE, from_status, Status.APPROVED, reason)
             _notify_evaluator(conn, case, ev, "Evaluation approved",
                               f"HR approved the probation evaluation for {_emp_label(case)}.", "approve")
@@ -639,6 +685,9 @@ def hr_decide(case_id, user, decision, reason=None, final_outcome=None, override
             to_status = Status.APPROVED
     finally:
         conn.close()
+    if over:        # after the commit: _audit writes on its own connection
+        _audit(user, ActionType.OVERRIDE, "evaluation", ev["id"],
+               new={"final_recommendation": outcome, "justification": over})
     _audit(user, decision, "case", case_id, old={"status": from_status}, new={"status": to_status},
            case_ref=case["case_no"], employee_ref=case.get("employee_code"))
     return True, []
@@ -671,26 +720,44 @@ def admin_reopen(case_id, user, reason):
 
 
 def extend_probation(case_id, user, new_end_date, reason):
+    """A later end date with a reason. The evaluation goes back to the evaluator: the decision is
+    taken again at the new date."""
+    new_end_date = _date_or_none(new_end_date)
     if not new_end_date:
         return False, [("prob.err.date_required", None)]
+    if not (reason or "").strip():
+        return False, [("prob.err.reason_required", None)]
     conn = get_db()
     try:
-        case = conn.execute("SELECT * FROM prob_cases WHERE id=?", (case_id,)).fetchone()
-        if not case:
+        ctx = _load_ctx(conn, case_id)
+        if not ctx:
             return False, [("prob.err.not_found", None)]
-        case = dict(case)
-        prev = case.get("probation_end_date")
+        case, ev, _ = ctx
+        prev = _date_or_none(case.get("probation_end_date"))
+        if case["status"] not in Status.ACTIVE:
+            return False, [("prob.err.invalid_state", None)]
+        if is_own_case(case, user):
+            return False, [("prob.err.own_case", None)]
+        if new_end_date <= max(prev or "", _today()):
+            return False, [("prob.err.date_later", None)]
         extra = _days_between(prev, new_end_date)
         now = utcnow()
         conn.execute("INSERT INTO prob_extensions (case_id,employee_id,previous_end_date,new_end_date,"
                      "extra_days,reason,extended_by,extended_by_name,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
                      (case_id, case["employee_id"], prev, new_end_date, extra, (reason or "").strip(),
                       user.get("username"), user.get("full_name") or user.get("username"), now))
-        conn.execute("UPDATE prob_cases SET probation_end_date=?, final_outcome=?, updated_at=? WHERE id=?",
-                     (new_end_date, Outcome.EXTEND, now, case_id))
+        conn.execute("UPDATE prob_cases SET probation_end_date=?, final_outcome=?, status=?, updated_at=? WHERE id=?",
+                     (new_end_date, Outcome.EXTEND, Status.DRAFT, now, case_id))
+        conn.execute("UPDATE prob_notifications SET offset_days=NULL WHERE case_id=?", (case_id,))   # remind again
+        if ev["status"] != Status.DRAFT:
+            _snapshot_version(conn, ev, case_id, f"extended to {new_end_date}", user)
+            conn.execute("UPDATE prob_evaluations SET status=?, current_step=?, updated_at=? WHERE id=?",
+                         (Status.DRAFT, "evaluation", now, ev["id"]))
+            _notify_evaluator(conn, case, ev, "Probation extended",
+                              f"{_emp_label(case)}: evaluate again before {new_end_date}.", "assigned")
         conn.execute("UPDATE prob_employees SET probation_end_date=?, updated_at=? WHERE id=?",
                      (new_end_date, now, case["employee_id"]))
-        _record(conn, case_id, None, user, ActionType.EXTEND, case["status"], case["status"],
+        _record(conn, case_id, None, user, ActionType.EXTEND, case["status"], Status.DRAFT,
                 f"Extended to {new_end_date}: {(reason or '').strip()}")
         conn.commit()
     finally:
@@ -701,12 +768,18 @@ def extend_probation(case_id, user, new_end_date, reason):
 
 
 def cancel_case(case_id, user, reason):
+    if not (reason or "").strip():
+        return False, [("prob.err.reason_required", None)]
     conn = get_db()
     try:
-        case = conn.execute("SELECT * FROM prob_cases WHERE id=?", (case_id,)).fetchone()
-        if not case:
+        ctx = _load_ctx(conn, case_id)
+        if not ctx:
             return False, [("prob.err.not_found", None)]
-        case = dict(case)
+        case = ctx[0]
+        if case["status"] not in Status.ACTIVE:                # a decided case is a record, not a draft
+            return False, [("prob.err.invalid_state", None)]
+        if is_own_case(case, user):
+            return False, [("prob.err.own_case", None)]
         now = utcnow()
         conn.execute("UPDATE prob_cases SET status=?, closed_by=?, closed_at=?, updated_at=? WHERE id=?",
                      (Status.CANCELLED, user.get("username"), now, now, case_id))
@@ -829,6 +902,16 @@ def scan_reminders(commit=True):
     created = {"due": 0, "overdue": 0, "pending": 0}
     conn = get_db()
     try:
+        hr = _users_with_perm(conn, "prob_hr_review")
+        sent = {(r["case_id"], r["kind"], r["offset_days"]) for r in conn.execute(
+            "SELECT DISTINCT case_id, kind, offset_days FROM prob_notifications WHERE offset_days IS NOT NULL").fetchall()}
+
+        def ring(c, kind, offset, severity, title, message):
+            if (c["id"], kind, offset) in sent:
+                return 0
+            notify_users(conn, hr, severity, title, message, f"/hr/probation/cases/{c['id']}",
+                         c["id"], c["employee_id"], kind, offset)
+            return 1
         rows = conn.execute(
             "SELECT c.*, e.employee_name, e.employee_code FROM prob_cases c "
             "JOIN prob_employees e ON e.id=c.employee_id WHERE c.is_deleted=0 AND c.status IN (%s)"
@@ -837,27 +920,18 @@ def scan_reminders(commit=True):
             c = dict(c)
             dl = _days_left(c.get("probation_end_date"))
             label = _emp_label(c)
-            link = f"/hr/probation/cases/{c['id']}"
-            if dl is not None and dl < 0:
-                if _remind_once(conn, c["id"], "overdue", dl):
-                    notify_roles(conn, "prob_hr_review", "critical", "Probation overdue",
-                                 f"{label} is {abs(dl)} day(s) past the probation end date.",
-                                 link, c["id"], c["employee_id"], "overdue")
-                    _reminder_row(conn, c, "overdue", dl); created["overdue"] += 1
-            elif dl is not None and dl in offsets:
-                if _remind_once(conn, c["id"], "due", dl):
-                    notify_roles(conn, "prob_hr_review", "warning", "Probation due soon",
-                                 f"{label}'s probation ends in {dl} day(s).",
-                                 link, c["id"], c["employee_id"], "due")
-                    _reminder_row(conn, c, "due", dl); created["due"] += 1
+            if dl is not None and dl < 0:                      # on the first day, then once a week
+                created["overdue"] += ring(c, "overdue", (dl + 1) // 7, "critical", "Probation overdue",
+                                           f"{label} is {abs(dl)} day(s) past the probation end date.")
+            elif dl is not None and any(dl <= o for o in offsets):   # a missed day still rings at the next pass
+                created["due"] += ring(c, "due", min(o for o in offsets if dl <= o), "warning", "Probation due soon",
+                                       f"{label}'s probation ends in {dl} day(s).")
             # pending-manager escalation
             if c["status"] in (Status.DRAFT, Status.PENDING_MANAGER, Status.RETURNED):
-                age = _days_between(c.get("updated_at", "")[:10], _today())
-                if age is not None and age >= sla and _remind_once(conn, c["id"], "pending", age):
-                    notify_roles(conn, "prob_hr_review", "warning", "Evaluation stalled",
-                                 f"The evaluation for {label} has been pending {age} day(s).",
-                                 link, c["id"], c["employee_id"], "escalation")
-                    _reminder_row(conn, c, "pending", age); created["pending"] += 1
+                age = _days_between((c.get("updated_at") or "")[:10], _today())
+                if age is not None and age >= sla:             # once per SLA period, not daily
+                    created["pending"] += ring(c, "escalation", age // max(sla, 1), "warning", "Evaluation stalled",
+                                               f"The evaluation for {label} has been pending {age} day(s).")
         if commit:
             conn.commit()
     finally:
@@ -866,14 +940,12 @@ def scan_reminders(commit=True):
 
 
 def maybe_auto_scan():
-    """Run the reminder scan at most once per day, opportunistically (on dashboard
-    load). Lets reminders 'just work' without an external cron; a real scheduler can
-    also call scan_reminders() directly. Never raises to the caller."""
+    """The platform scheduler's pass (app/approvals/scheduler._sweeps): the scan once per day."""
     try:
         today = date.today().isoformat()
         if get_setting("last_reminder_scan", "") == today:
-            return
-        scan_reminders()
+            return 0
+        done = scan_reminders()
         conn = get_db()
         try:
             conn.execute("INSERT OR IGNORE INTO prob_settings (key,value) VALUES ('last_reminder_scan',?)", (today,))
@@ -881,8 +953,10 @@ def maybe_auto_scan():
             conn.commit()
         finally:
             conn.close()
+        return sum(done.values())
     except Exception:  # noqa: BLE001
-        pass
+        log.warning("probation reminder scan failed", exc_info=True)
+        return 0
 
 
 def notification_history(user, limit=200):
@@ -955,12 +1029,15 @@ def import_rows(rows, user, file_name="import"):
                         _int_or_none(rec.get("annual_leaves_count")) or 0,
                         _txt(rec.get("imported_final_recommendation")))
                 if existing:
-                    conn.execute(
-                        "UPDATE prob_employees SET employee_name=?,department=?,section=?,designation=?,"
-                        "direct_manager=?,section_head=?,joining_date=?,probation_end_date=?,warnings_count=?,"
-                        "unauthorized_absence_count=?,penalties_count=?,annual_leaves_count=?,"
-                        "imported_final_recommendation=?,source_file=?,updated_at=? WHERE id=?",
-                        vals + (file_name, now, existing["id"]))
+                    # only what the sheet says: an empty or missing column never wipes the HR record
+                    cols = ("employee_name", "department", "section", "designation", "direct_manager", "section_head",
+                            "joining_date", "probation_end_date", "warnings_count", "unauthorized_absence_count",
+                            "penalties_count", "annual_leaves_count", "imported_final_recommendation")
+                    given = {c: v for c, v in zip(cols, vals) if v is not None
+                             and (not c.endswith("_count") or _int_or_none(rec.get(c)) is not None)}
+                    sets = "".join(f"{c}=?," for c in given)
+                    conn.execute(f"UPDATE prob_employees SET {sets}source_file=?,updated_at=? WHERE id=?",
+                                 tuple(given.values()) + (file_name, now, existing["id"]))
                     report["updated"] += 1
                 else:
                     conn.execute(
@@ -1010,8 +1087,11 @@ def _load_ctx(conn, case_id):
     if not c:
         return None
     case = dict(c)
-    emp = conn.execute("SELECT employee_code FROM prob_employees WHERE id=?", (case["employee_id"],)).fetchone()
+    emp = conn.execute("SELECT employee_code, employee_name, user_id FROM prob_employees WHERE id=?",
+                       (case["employee_id"],)).fetchone()
     case["employee_code"] = emp["employee_code"] if emp else None
+    case["employee_name"] = emp["employee_name"] if emp else None
+    case["employee_user_id"] = emp["user_id"] if emp else None
     ev = conn.execute("SELECT * FROM prob_evaluations WHERE case_id=? AND is_deleted=0 ORDER BY id DESC LIMIT 1",
                       (case_id,)).fetchone()
     if not ev:
@@ -1020,6 +1100,11 @@ def _load_ctx(conn, case_id):
     scores = [dict(s) for s in conn.execute("SELECT * FROM prob_scores WHERE evaluation_id=?",
                                             (ev["id"],)).fetchall()]
     return case, ev, scores
+
+
+def is_own_case(case, user):
+    """The employee under evaluation never acts on their own probation."""
+    return bool(case.get("employee_user_id")) and case["employee_user_id"] == user.get("id")
 
 
 def _record(conn, case_id, eval_id, user, action, from_status, to_status, comment=None):
@@ -1050,16 +1135,6 @@ def _notify_evaluator(conn, case, ev, title, message, kind):
     if uname:
         notify_users(conn, [uname], "info", title, message,
                      f"/hr/probation/cases/{case['id']}", case["id"], case["employee_id"], kind)
-
-
-def _remind_once(conn, case_id, kind, offset):
-    r = conn.execute("SELECT 1 FROM prob_notifications WHERE case_id=? AND kind=? AND offset_days=? LIMIT 1",
-                     (case_id, kind, offset)).fetchone()
-    return r is None
-
-
-def _reminder_row(conn, case, kind, offset):
-    pass  # the prob_notifications row is written by notify_users (dedup handled by _remind_once)
 
 
 def _emp_label(case):

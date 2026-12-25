@@ -224,13 +224,28 @@ def _resolve(conn, inst, ctx, assignee, fallback=None):
     return (uid, None) if uid else (None, fallback or "hr_manager")
 
 
+def can_carry(frm, to):
+    """May `to` carry `frm`'s HR approvals? Someone who approves by role (salaries, exits, payroll)
+    can only be replaced by a person who already holds one of those approve rights; a line manager,
+    who approves only for their own team, by any HR user."""
+    from app.security import user_permissions
+    p, q = user_permissions(frm), user_permissions(to)
+    mine = {x for x in p if x.startswith("hrm_") and x.endswith("_approve")}
+    if "*" in p:
+        return "*" in q
+    return not mine or "*" in q or bool(mine & q)
+
+
 def _delegators(conn, uid):
-    """[(from_user_id, from_role)] delegating to uid today."""
+    """[(from_user_id, from_role)] delegating to uid today. The delegate's rights are checked again
+    here: an old delegation to someone who cannot carry it lends nothing."""
     d = _today()
-    return [(r["from_user_id"], r["role"]) for r in conn.execute(
-        "SELECT d.from_user_id, u.role FROM hrm_delegations d JOIN users u ON u.id = d.from_user_id "
+    rows = conn.execute(
+        "SELECT d.from_user_id, u.role, u.extra_perms FROM hrm_delegations d JOIN users u ON u.id = d.from_user_id "
         "WHERE d.to_user_id=? AND d.active=1 AND d.start_date<=? AND d.end_date>=? AND u.is_active=1",
-        (uid, d, d)).fetchall()]
+        (uid, d, d)).fetchall()
+    to = dict(conn.execute("SELECT role, extra_perms FROM users WHERE id=?", (uid,)).fetchone() or {}) if rows else {}
+    return [(r["from_user_id"], r["role"]) for r in rows if can_carry(dict(r), to)]
 
 
 def _may_act(conn, task, user, blocked=(), delegators=None):

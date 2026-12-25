@@ -183,7 +183,7 @@
     <form method="post" action="{{ url_for('probation.case_extend', case_id=case.id) }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <label class="muted" style="font-size:12px" data-i18n="prob.action.extend">Extend probation</label>
-      <input type="date" name="new_end_date" style="width:100%;margin:6px 0"><input name="reason" placeholder="Reason" style="width:100%;margin-bottom:6px">
+      <input type="date" name="new_end_date" required style="width:100%;margin:6px 0"><input name="reason" placeholder="Reason" required style="width:100%;margin-bottom:6px">
       <button class="btn btn-ghost btn-sm" data-i18n="prob.action.extend">Extend</button>
     </form>
   </div></div>
@@ -191,7 +191,7 @@
     <form method="post" action="{{ url_for('probation.case_cancel', case_id=case.id) }}" onsubmit="return confirm('Cancel this probation case?')">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <label class="muted" style="font-size:12px" data-i18n="prob.action.cancel">Cancel case</label>
-      <input name="reason" placeholder="Reason" style="width:100%;margin:6px 0">
+      <input name="reason" placeholder="Reason" required style="width:100%;margin:6px 0">
       <button class="btn btn-ghost btn-sm" style="color:var(--crit)" data-i18n="prob.action.cancel">Cancel case</button>
     </form>
   </div></div>

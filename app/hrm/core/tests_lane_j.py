@@ -364,8 +364,7 @@ def s_positions_letters(E, check):
     E.setting("letter_salary_amounts", "yes")
     r = hrm.get(f"/hr/employees/{emp['TJ-2']}/letters/salary.pdf")
     log = E.one("SELECT * FROM hrm_letter_log ORDER BY id DESC LIMIT 1")
-    check("letters: HR with hrm_pay_amounts_view gets the amount (basic until payroll has a gross)",
-          r.status_code == 200 and log["with_amount"] == 1)
+    check("letters: no amount before payroll has a gross", r.status_code == 200 and log["with_amount"] == 0)
     r = E.client("tj.e1").get("/hr/me/salary-letter.pdf")
     log = E.one("SELECT * FROM hrm_letter_log ORDER BY id DESC LIMIT 1")
     check("letters: the self-service salary letter uses the template and is numbered",
@@ -386,6 +385,11 @@ def s_positions_letters(E, check):
               (run_id, emp["TJ-2"], "3450.00", "3100.00"))
     c.commit()
     check("letters: the gross comes from the latest locked payroll run", letters.latest_gross(c, emp["TJ-2"]) == ("3450.00", "2026-10"))
+    E.setting("letter_salary_amounts", "yes")
+    hrm.get(f"/hr/employees/{emp['TJ-2']}/letters/salary.pdf")
+    check("letters: HR with hrm_pay_amounts_view gets the gross",
+          E.one("SELECT * FROM hrm_letter_log ORDER BY id DESC LIMIT 1")["with_amount"] == 1)
+    E.setting("letter_salary_amounts", "")
     check("letters: a file in nobody's scope / own file is refused",
           E.client("tj.e2").get(f"/hr/employees/{emp['TJ-1']}/letters/employment.pdf").status_code == 403)
     html = adm.get("/hr/settings/letters?code=salary").get_data(as_text=True)

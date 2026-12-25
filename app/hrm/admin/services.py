@@ -383,6 +383,9 @@ def add_delegation(user, form):
         from app.hrm.constants import HUB_PERMS
         if not user_has_permission(to, HUB_PERMS):
             return None, "hrm.adm.err.not_hr_user"      # only an HR user can carry HR approvals
+        full = lambda uid: dict(conn.execute("SELECT role, extra_perms FROM users WHERE id=?", (uid,)).fetchone())
+        if not wf.can_carry(full(frm["id"]), full(to["id"])):
+            return None, "hrm.adm.err.cannot_carry"
         try:
             s = date.fromisoformat((form.get("start_date") or "").strip()[:10])
             e = date.fromisoformat((form.get("end_date") or "").strip()[:10])

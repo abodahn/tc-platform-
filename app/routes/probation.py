@@ -56,6 +56,11 @@ def _flash_errors(errors):
         "prob.err.locked": "This evaluation is locked",
         "prob.err.not_found": "Record not found",
         "prob.err.date_required": "A date is required",
+        "prob.err.decision_required": "Choose a decision first",
+        "prob.err.own_case": "You cannot act on your own probation",
+        "prob.err.same_person": "You evaluated or forwarded this employee: someone else in HR must decide",
+        "prob.err.use_extend": "To extend, use 'Extend probation' below with the new end date",
+        "prob.err.date_later": "The new end date must be after today and after the current end date",
     }
     msgs = []
     for key, label in errors:
@@ -71,7 +76,6 @@ def _flash_errors(errors):
 @login_required
 @permission_required("prob_view")
 def dashboard():
-    svc.maybe_auto_scan()   # daily throttled reminder scan (no external cron needed)
     return render_template("probation/dashboard.html", active="prob_dashboard",
                            d=svc.dashboard(_u()), Status=Status, Outcome=Outcome)
 
@@ -176,8 +180,10 @@ def case_save(case_id):
     case = _case_or_404(case_id)
     _require_view(case)
     _, err = svc.save_evaluation(case_id, request.form, _u())
-    flash("Draft saved." if not err else "Could not save (evaluation is locked).",
-          "success" if not err else "error")
+    if err:
+        _flash_errors([(err, None)])
+    else:
+        flash("Draft saved.", "success")
     return redirect(url_for("probation.case_detail", case_id=case_id))
 
 
@@ -204,7 +210,10 @@ def case_forward(case_id):
     case = _case_or_404(case_id)
     _require_view(case)
     ok, errors = svc.manager_forward(case_id, _u(), request.form.get("comment"))
-    flash("Forwarded to HR." if ok else "Could not forward.", "success" if ok else "error")
+    if ok:
+        flash("Forwarded to HR.", "success")
+    else:
+        _flash_errors(errors)
     return redirect(url_for("probation.case_detail", case_id=case_id))
 
 
@@ -227,7 +236,7 @@ def review():
 def case_decide(case_id):
     case = _case_or_404(case_id)
     _require_view(case)
-    decision = request.form.get("decision", "approve")
+    decision = request.form.get("decision") or ""        # never assumed: an empty form decides nothing
     ok, errors = svc.hr_decide(
         case_id, _u(), decision,
         reason=request.form.get("reason"),
@@ -275,8 +284,11 @@ def case_extend(case_id):
 def case_cancel(case_id):
     case = _case_or_404(case_id)
     _require_view(case)
-    svc.cancel_case(case_id, _u(), request.form.get("reason"))
-    flash("Case cancelled.", "success")
+    ok, errors = svc.cancel_case(case_id, _u(), request.form.get("reason"))
+    if ok:
+        flash("Case cancelled.", "success")
+    else:
+        _flash_errors(errors)
     return redirect(url_for("probation.case_detail", case_id=case_id))
 
 

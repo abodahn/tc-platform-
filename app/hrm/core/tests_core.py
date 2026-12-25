@@ -329,7 +329,14 @@ def _run(app):
     c.execute("UPDATE hrm_settings SET value='yes' WHERE key='letter_salary_amounts'")
     c.commit()
     e1.get("/hr/me/salary-letter.pdf")
-    check("self-service: salary certificate shows the basic once allowed",
+    check("self-service: the basic is never printed as the gross",
+          one("SELECT detail FROM audit_logs WHERE action='hrm_letter_salary' ORDER BY id DESC LIMIT 1")["detail"].endswith("amount=no"))
+    c.execute("INSERT INTO hrm_pay_runs (period, version, status) VALUES ('2026-01', 1, 'locked')")
+    c.execute("INSERT INTO hrm_pay_run_emps (run_id, employee_id, gross, net) SELECT id, ?, '9000.00', '8000.00' "
+              "FROM hrm_pay_runs WHERE period='2026-01'", (emp["TA-1"],))
+    c.commit()
+    e1.get("/hr/me/salary-letter.pdf")
+    check("self-service: salary certificate shows the gross once a payroll is locked",
           one("SELECT detail FROM audit_logs WHERE action='hrm_letter_salary' ORDER BY id DESC LIMIT 1")["detail"].endswith("amount=yes"))
     check("self-service: an unlinked user gets no salary letter", plain.get("/hr/me/salary-letter.pdf").status_code == 404)
     check("birthdays: an unlinked account without HR rights sees none on /hr/me",
