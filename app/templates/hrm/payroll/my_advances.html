@@ -15,7 +15,7 @@
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="hrm.pay.myadv.new">New request</h3></div>
   <div class="panel-pad">
-    <form class="pay-form" method="post">
+    <form class="pay-form" method="post" data-once>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <label class="field"><span data-i18n="hrm.pay.f.kind">Type</span>
         <select name="kind">{% for k in kinds %}<option value="{{ k }}" data-i18n="hrm.pay.kind.{{ k }}">{{ k }}</option>{% endfor %}</select></label>

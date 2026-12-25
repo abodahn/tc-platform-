@@ -40,7 +40,7 @@ def _money_fn():
     show = _can("hrm_pay_amounts_view")
 
     def money(v):
-        if v in (None, ""):
+        if v is None or str(v) == "":           # also a template's undefined: a limited account gets no run totals
             return "—"
         if not show:
             return "•••"
@@ -51,7 +51,7 @@ def _money_fn():
 def _render(tpl, **kw):
     kw.setdefault("active", "hrm_payroll")
     kw.setdefault("me", current_user()["username"])
-    return render_template(tpl, money=_money_fn(), show_amounts=_can("hrm_pay_amounts_view"), **kw)
+    return render_template(tpl, money=_money_fn(), dept_limit=SC.dept_limit(current_user()), show_amounts=_can("hrm_pay_amounts_view"), **kw)
 
 
 def _err(code):
@@ -109,7 +109,7 @@ def payroll_index():
     conn = get_db()
     try:
         rows = runs.periods(conn)
-        if SC.groups(conn, current_user()) is not None:      # lane J: a whole month's net is not for a scoped user
+        if SC.limited(conn, current_user()):      # lane J: a whole month's net is not for a scoped user
             for p in rows:
                 for r in p["runs"]:
                     r["totals"] = {}
@@ -187,7 +187,7 @@ def run_view(run_id):
         emps = runs.run_employees(conn, run_id, q or None, limit=100, offset=(page - 1) * 100,
                                   scope=SC.sql(conn, u))                       # lane J: pay-group scope
         waiting = ledgers.waiting(conn, run["period"]) if run["status"] in ("draft", "in_approval", "approved") else []
-        if SC.groups(conn, u) is not None:      # nor the whole run's totals, issues and waiting items
+        if SC.limited(conn, u):      # nor the whole run's totals, issues and waiting items
             codes = {e["employee_code"] for e in runs.run_employees(conn, run_id, limit=100000, scope=SC.sql(conn, u))}
             run["totals"], run["issues"] = {}, [i for i in run["issues"] if i.get("employee_code") in codes]
             waiting = SC.filter_rows(conn, u, waiting)
@@ -507,7 +507,7 @@ def inputs():
     conn = get_db()
     try:
         rows = [dict(r) for r in conn.execute("SELECT * FROM hrm_pay_batches ORDER BY id DESC LIMIT 200").fetchall()]
-        if SC.groups(conn, current_user()) is not None:      # lane J: a scoped user sees only batches of their groups
+        if SC.limited(conn, current_user()):      # lane J: a scoped user sees only batches of their groups
             rows = [r for r in rows if _j_all_allowed(conn, current_user(), "SELECT employee_id FROM hrm_pay_inputs "
                                                       "WHERE batch_id=?", r["id"])]
         per = [r["period"] for r in conn.execute("SELECT period FROM hrm_pay_periods WHERE status='open' "
@@ -536,12 +536,11 @@ def inputs_upload():
         return redirect(url_for("hrm_pay.inputs"))
     conn = get_db()
     try:
-        # lane J: a pay-group-scoped maker stages rows for their own groups only (the whole file is refused)
-        mine = SC.groups(conn, current_user())
-        if mine is not None:
-            ok = {r["employee_code"] for r in conn.execute("SELECT employee_code, pay_group FROM prob_employees WHERE "
-                                                           "COALESCE(is_deleted,0)=0").fetchall()
-                  if (r["pay_group"] or "").strip().lower() in mine}
+        # lane J: a scoped maker stages rows for their own employees only (the whole file is refused)
+        mine, args = SC.sql(conn, current_user())
+        if mine:
+            ok = {r["employee_code"] for r in conn.execute("SELECT p.employee_code FROM prob_employees p WHERE "
+                                                           "COALESCE(p.is_deleted,0)=0" + mine, args).fetchall()}
             for r in rows:
                 code = next((v for h, v in r.items() if str(h or "").strip().lower() == "employee_code"), None)
                 if str(code or "").strip() not in ok:
@@ -901,14 +900,16 @@ def _j_pay_scope():
         return None
     conn = get_db()
     try:
-        if SC.groups(conn, u) is None:
+        if not SC.limited(conn, u):
             return None
         if ep in _J_WHOLE_RUN or ep in ("hrm_pay.payroll_run_new", "hrm_pay.period_cutoff"):
+            _err("scope_run")                           # shown on the page they go back to
             abort(403)
         va = request.view_args or {}
         # a run- or batch-wide action only when every employee in it is inside the user's groups
         if ep in _J_RUN_ACTIONS and not _j_all_allowed(conn, u, "SELECT employee_id FROM hrm_pay_run_emps "
                                                        "WHERE run_id=?", va.get("run_id")):
+            _err("scope_run")
             abort(403)
         if "batch_id" in va and not _j_all_allowed(conn, u, "SELECT employee_id FROM hrm_pay_inputs "
                                                                "WHERE batch_id=?", va.get("batch_id")):

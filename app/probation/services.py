@@ -185,12 +185,17 @@ def can_evaluate(user, case):
 
 def _scope_where(user, alias="c"):
     """Return (sql_fragment, params) limiting prob_cases / prob_employees (aliased) to what `user`
-    may see. HR/admin see all; managers see their org scope (department AND section when both are
+    may see. HR/admin see all (an HR or reports account limited to a department: that department and
+    their own reports); managers see their org scope (department AND section when both are
     set), their direct reports by the employee link, or, while the file has no linked manager,
     the cases that name them. can_view_case below is the same rule for one case."""
     if is_hr(user) or is_admin(user) or can_report(user) and not user_has_permission(user, "prob_evaluate"):
         # HR/admin and pure executive-viewers (reports only) see everything
-        return "1=1", []
+        dept, args = _hr_dept(user)
+        if not args:
+            return "1=1", []
+        return (f"({alias}.{'employee_id' if alias == 'c' else 'id'} IN (SELECT e.id FROM prob_employees e WHERE {dept} "
+                "OR e.manager_employee_id=?))"), args + [my_employee_id(user) or 0]
     emp_ref = f"{alias}.employee_id" if alias == "c" else f"{alias}.id"
     me = my_employee_id(user)
     reports = f"{emp_ref} IN (SELECT id FROM prob_employees WHERE manager_employee_id = ?)"
@@ -216,11 +221,23 @@ def _scope_where(user, alias="c"):
     return "(" + " OR ".join(clauses) + ")", params
 
 
+def _hr_dept(user):
+    """(sql, params) on prob_employees `e`: users.scope_department, the same rule as on the employee file."""
+    from app.hrm.core.services import dept_scope_sql
+    return ("1=1", []) if is_admin(user) else dept_scope_sql(user, "e")
+
+
 def can_view_case(user, case):
-    if is_hr(user) or is_admin(user):
-        return True
-    if can_report(user) and not user_has_permission(user, "prob_evaluate"):
-        return True
+    if is_hr(user) or is_admin(user) or can_report(user) and not user_has_permission(user, "prob_evaluate"):
+        dept, args = _hr_dept(user)
+        if not args or is_line_manager_of(user, case):
+            return True
+        conn = get_db()
+        try:
+            return bool(conn.execute(f"SELECT 1 FROM prob_employees e WHERE e.id=? AND {dept}",
+                                     [case["employee_id"]] + args).fetchone())
+        finally:
+            conn.close()
     if is_line_manager_of(user, case):
         return True
     if not user_has_permission(user, "prob_evaluate"):

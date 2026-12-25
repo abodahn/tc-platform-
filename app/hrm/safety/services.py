@@ -574,14 +574,16 @@ def my_actions(user):
 
 
 def sweep():
-    """One bell per overdue action (to its owner)."""
+    """One bell per overdue action: to its owner, or to the safety officers once the owner's account is closed."""
     conn = get_db()
     try:
         n = 0
-        for a in conn.execute("SELECT a.id, a.incident_id, a.owner_user_id, a.due_date, i.ref FROM hrm_safety_actions a "
-                              "JOIN hrm_safety_incidents i ON i.id=a.incident_id WHERE a.status!='done' AND "
+        hse = B.holders(conn, MANAGE)
+        for a in conn.execute("SELECT a.id, a.incident_id, a.due_date, i.ref, u.username, u.is_active FROM "
+                              "hrm_safety_actions a JOIN hrm_safety_incidents i ON i.id=a.incident_id LEFT JOIN users u "
+                              "ON u.id=a.owner_user_id WHERE a.status!='done' AND "
                               "i.status!='closed' AND a.due_date<?", (today().isoformat(),)).fetchall():
-            B.to_users(conn, [B.username_of(conn, a["owner_user_id"])], f"hrm:safe:overdue:{a['id']}:{a['due_date']}",
+            B.to_users(conn, [a["username"]] if a["is_active"] else hse, f"hrm:safe:overdue:{a['id']}:{a['due_date']}",
                        "Safety action overdue", f"{a['ref']}: was due {a['due_date']}", f"/hr/safety/{a['incident_id']}")
             n += 1
         conn.commit()

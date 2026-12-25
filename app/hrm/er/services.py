@@ -110,12 +110,20 @@ def subject_sees(conn, case):
     return own_complaint(case) or due_process(conn, case)["notified"]
 
 
-def _appeal_hearer(conn, user, case, acting=None):
-    """The assignee of an open appeal step (e.g. the factory manager on a highly confidential case);
-    `acting` = the step being acted on right now (act() has already marked it done)."""
-    tasks = _open_tasks(conn, case["appeal_wf_instance_id"]) + ([acting] if acting else [])
-    return case["status"] == "appealed" and any(t["instance_id"] == case["appeal_wf_instance_id"]
-                                                and wf._may_act(conn, t, user)[0] for t in tasks)
+def _step_holder(conn, user, case, acting=None):
+    """Whoever an open step of a highly confidential case was given to (e.g. the factory manager for a case about
+    the only HR manager), or who decided it. An investigation only when it left its own desk: that desk alone
+    does not open such a case. `acting` = the step being acted on right now (act() has already marked it done)."""
+    if user["id"] in (case["decided_by"], case["appeal_decided_by"]):
+        return True
+    for t in _open_tasks(conn, case["wf_instance_id"]) + _open_tasks(conn, case["appeal_wf_instance_id"]) \
+            + ([acting] if acting else []):
+        inst = wf._load(conn, t["instance_id"])
+        bar = wf._bar(conn, inst, t["kind"], t["step_key"], t["assignee_user_id"])
+        if (t["kind"] == "decision" or "role:" + (t["assignee_role"] or "") != t["assignee_scope"]) \
+                and user["id"] not in bar and wf._may_act(conn, dict(t, process_key=inst["process_key"]), user, bar)[0]:
+            return True
+    return False
 
 
 def level(conn, user, case, acting=None):
@@ -128,7 +136,7 @@ def level(conn, user, case, acting=None):
         return None
     if (user_has_permission(user, VIEW) and _in_scope(conn, user, case["employee_id"])
             and (case["confidentiality"] != "highly_confidential" or user_has_permission(user, "hrm_sensitive_view")
-                 or _appeal_hearer(conn, user, case, acting))):
+                 or _step_holder(conn, user, case, acting))):
         return "handler"
     return None
 
@@ -1044,7 +1052,7 @@ def _pre_case(conn, inst, task, decision, user):
     c = _case(conn, inst["subject_id"])
     # every step, either way (also from /hr/approvals): only an in-scope, cleared handler who is
     # not the subject (verified or claimed) moves the case
-    if not c or level(conn, user, c) != "handler":
+    if not c or level(conn, user, c, task) != "handler":
         return "hrm.er.err.not_found"
     if task["step_key"] == "investigate" and decision == "approve":
         if not due_process(conn, c)["can_decide"]:

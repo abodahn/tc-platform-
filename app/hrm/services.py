@@ -104,6 +104,9 @@ def link_user(emp_id, user_id, actor):
             return False, "not_found"
         if actor.get("id") in (user_id, e["user_id"]):
             return False, "self_link"      # nobody confirms or removes their own identity link
+        from app.hrm.core.services import access
+        if access(actor, dict(e), conn) != "hr":
+            return False, "forbidden"      # the link opens this file and payslip: only for files the actor may open
         if user_id and not conn.execute("SELECT id FROM users WHERE id=?", (user_id,)).fetchone():
             return False, "not_found"
         if user_id and e["user_id"] and e["user_id"] != user_id:

@@ -862,7 +862,8 @@ def approve(admin, uid, role=None, scope_department=None, scope_section=None):
         if cur.rowcount == 0:
             return False, "not_pending"
         from app.hrm.admin.services import role_changed
-        role_changed(conn, admin, uid, u["username"], {"role": None}, {"role": role, "extra_perms": u.get("extra_perms")})
+        role_changed(conn, admin, uid, u["username"], dict(u, role=None, extra_perms=None),
+                     dict(u, role=role, scope_department=scope_department, scope_section=scope_section))
         conn.commit()
     finally:
         conn.close()
@@ -959,7 +960,8 @@ def assign_role(admin, uid, role, scope_department=None, scope_section=None):
         conn.execute("UPDATE users SET role=?, scope_department=?, scope_section=? WHERE id=?",
                      (role, scope_department or None, scope_section or None, uid))
         from app.hrm.admin.services import role_changed
-        role_changed(conn, admin, uid, u["username"], dict(u), dict(u, role=role))
+        role_changed(conn, admin, uid, u["username"], dict(u),
+                     dict(u, role=role, scope_department=scope_department, scope_section=scope_section))
         conn.commit()
     finally:
         conn.close()

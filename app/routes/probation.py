@@ -135,6 +135,7 @@ def open_cases_bulk():
 def case_new():
     emp_id = request.form.get("employee_id")
     try:
+        _require_view({"employee_id": int(emp_id)})             # an HR account limited to a department opens only its cases
         cid, err = svc.create_case(_u(), int(emp_id))
     except (TypeError, ValueError):
         cid, err = None, "prob.err.not_found"

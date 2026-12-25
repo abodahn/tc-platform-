@@ -40,7 +40,7 @@ def console():
         return redirect(url_for("hrm_onboard.plans"))
     conn = get_db()
     try:
-        d = ob.console(conn)
+        d = ob.console(conn, user)
         pol = ob.policy(conn)
         due = ob.induction_due(conn)
     finally:
@@ -78,7 +78,7 @@ def plans():
     st = request.args.get("status") if request.args.get("status") in ("active", "completed", "cancelled") else None
     conn = get_db()
     try:
-        rows = ob.list_plans(conn, st, None if c.can(user, OV) else user["id"])
+        rows = ob.list_plans(conn, st, None if c.can(user, OV) else user["id"], user)
     finally:
         conn.close()
     if not rows and not c.can(user, OV) and not st:
@@ -102,12 +102,14 @@ def plan_new():
         _done(ok, val, "hrm.onb.msg.plan_started")
         if ok:
             return redirect(url_for("hrm_onboard.plan", pid=val))
+    from app.hrm.core.services import dept_scope_sql
+    scope, args = dept_scope_sql(user, "e")
     conn = get_db()
     try:
         emps = [dict(r) for r in conn.execute(
             "SELECT e.id, e.employee_code, e.employee_name FROM prob_employees e WHERE COALESCE(e.is_deleted,0)=0 "
             "AND NOT EXISTS (SELECT 1 FROM hrm_onb_plans p WHERE p.employee_id=e.id AND p.status='active') "
-            "ORDER BY e.employee_name LIMIT 3000")]
+            f"AND {scope} ORDER BY e.employee_name LIMIT 3000", args)]
         data = {"emps": emps, "tpls": [t for t in ob.templates(conn) if t["active"]], "users": c.active_users(conn)}
     finally:
         conn.close()
@@ -291,7 +293,7 @@ def probation():
     try:
         ob.remind_day90(conn)
         horizon = (c.today() + c.timedelta(days=ob.DAY90_LEAD)).isoformat()
-        rows = [p for p in ob.list_plans(conn) if p["status"] == "active" and (p["day90_date"] or "9") <= horizon
+        rows = [p for p in ob.list_plans(conn, user=_u()) if p["status"] == "active" and (p["day90_date"] or "9") <= horizon
                 or p["outcome"]]
     finally:
         conn.close()

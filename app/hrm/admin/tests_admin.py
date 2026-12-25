@@ -65,7 +65,8 @@ def run():
         c.execute("UPDATE prob_employees SET manager_employee_id=? WHERE id=?", (emp["AD-MGR"], emp["AD-EMP"]))
         uid = {}
         for un, role, code in (("ad.hrm", "hr_manager", None), ("ad.hradm", "hr_admin", None),
-                               ("ad.pers", "hr_personnel", None), ("ad.dep", "normal_user", "AD-DEP"),
+                               ("ad.pers", "hr_personnel", None), ("ad.dep", "factory_manager", "AD-DEP"),
+                               ("ad.part", "normal_user", None),
                                ("ad.dep2", "normal_user", None), ("ad.mgr", "normal_user", "AD-MGR"),
                                ("ad.emp", "normal_user", "AD-EMP"), ("ad.off", "normal_user", None),
                                ("ad.root", "admin", None)):
@@ -76,7 +77,7 @@ def run():
                 c.execute("UPDATE prob_employees SET user_id=? WHERE id=?", (uid[un], emp[code]))
                 c.execute("UPDATE users SET hrm_link_verified=1 WHERE id=?", (uid[un],))
         c.execute("UPDATE users SET is_active=0 WHERE username='ad.off'")
-        c.execute("UPDATE users SET extra_perms='[\"hrm_time_approve\"]' WHERE username='ad.dep'")
+        c.execute("UPDATE users SET extra_perms='[\"hrm_time_approve\"]' WHERE username='ad.part'")
         c.commit()
         c.close()
 
@@ -250,10 +251,23 @@ def run():
               add("ad.hradm", from_user="ad.hrm", to_user="ad.hradm")[1] == "hrm.adm.err.admin_to_self")
         check("approvals go only to an HR user",
               add("ad.hradm", from_user="ad.pers", to_user="ad.dep2")[1] == "hrm.adm.err.not_hr_user")
-        did2, err = add("ad.hradm", from_user="ad.pers", to_user="ad.dep")
+        did2, err = add("ad.hradm", from_user="ad.pers", to_user="ad.hrm")
         check("HR admin delegates on someone's behalf", did2 and not err, err)
         check("the delegator is rung too", bool(q("SELECT id FROM notifications WHERE ext_key=? AND target_user='ad.pers'",
                                                   (f"hrm:deleg:from:{did2}",))))
+
+        check("... the page says nothing is left behind for the stand-in desk", "hrm.adm.tk.left" not in page("ad.hrm", "/hr/tasks")[1])
+        # somebody with one of the HR manager's rights gets the steps of that right only, and the page says so
+        login("ad.hrm")
+        r = cli.post("/hr/tasks/delegations", follow_redirects=True, data={
+            "_csrf": "tok", "to_user": "ad.part", "start_date": D(0), "end_date": D(1), "reason": "Partly"})
+        body, conn = r.get_data(as_text=True), get_db()
+        carried, left = wf.lent_steps(conn, H, U("ad.part"))
+        conn.close()
+        check("a partial stand-in carries the steps of their own right only", carried == [("p22_request", "hr_review")]
+              and ("p24_job_change", "hr_manager") in left and ("trv_travel", "hr") in left, carried)
+        check("... and the page lists what is not handed over", "hrm.adm.msg.delegated_part" in body
+              and 'data-i18n="hrm.adm.tk.left"' in body and 'data-i18n="hrm.chg.step.hr_manager"' in body)
 
         # the delegation really moves the HR manager's step to the delegate
         mgr = U("ad.mgr")
@@ -264,6 +278,8 @@ def run():
         wf.act(mt[0]["id"], mgr, "approve")
         dt = [x for x in wf.pending_for(U("ad.dep")) if x["instance_id"] == inst]
         check("delegate sees the HR manager's step", len(dt) == 1 and dt[0]["step_key"] == "hr", dt)
+        check("... and the partial stand-in does not", not [x for x in wf.pending_for(U("ad.part")) if x["instance_id"] == inst]
+              and wf.act(dt[0]["id"], U("ad.part"), "approve")["error"] == "not_assignee")
         tasks, _ = AD.my_tasks(U("ad.dep"))
         mine = [x for x in tasks if x["instance_id"] == inst]
         check("my tasks marks it delegated with the trip link", mine and mine[0]["delegated"]

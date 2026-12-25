@@ -14,6 +14,7 @@ TITLES = {
     "HR request rejected": ("تم رفض طلب الموارد البشرية", "İK talebi reddedildi"),
     "HR request approved": ("تم اعتماد طلب الموارد البشرية", "İK talebi onaylandı"),
     "HR step with nobody to act": ("خطوة موارد بشرية لا يوجد من ينفذها", "Kimsenin yürütemediği İK adımı"),
+    "HR step moved from your desk": ("نُقلت خطوة موارد بشرية كانت عندك", "Masanızdaki İK adımı başkasına verildi"),
     "HR steps are late": ("خطوات موارد بشرية متأخرة", "Geciken İK adımları"),
     "HR steps need a push": ("خطوات موارد بشرية تحتاج إلى متابعة", "Takip gerektiren İK adımları"),
     "HR or payroll role changed": ("تغيّر دور في الموارد البشرية أو الرواتب", "İK veya bordro rolü değişti"),
@@ -162,6 +163,15 @@ BODIES = [
      r"\g<1>, \g<2> hesabının \g<3> çalışanına bağlanmasını istiyor"),
     (r"(\S+) changed the HR permissions of (\S+)", r"غيّر \g<1> صلاحيات الموارد البشرية لـ \g<2>",
      r"\g<1>, \g<2> kullanıcısının İK yetkilerini değiştirdi"),
+    (r"(\S+) changed the department limit of (\S+): no limit -> (.+)",
+     r"حصر \g<1> حساب \g<2> في قسم \g<3>، وكان بلا حد",
+     r"\g<1>, \g<2> hesabını \g<3> bölümüyle sınırladı; önceden sınır yoktu"),
+    (r"(\S+) changed the department limit of (\S+): (.+) -> no limit",
+     r"أزال \g<1> حد القسم عن حساب \g<2>: كان \g<3> وأصبح يرى كل الشركة",
+     r"\g<1>, \g<2> hesabının bölüm sınırını kaldırdı: \g<3> idi, artık tüm şirketi görüyor"),
+    (r"(\S+) changed the department limit of (\S+): (.+) -> (.+)",
+     r"غيّر \g<1> حد القسم لحساب \g<2>: من \g<3> إلى \g<4>",
+     r"\g<1>, \g<2> hesabının bölüm sınırını değiştirdi: \g<3> -> \g<4>"),
     (r"(\S+) asks for the role (\S+) for (\S+): (.+)", r"يطلب \g<1> منح الدور \g<2> للمستخدم \g<3>: \g<4>",
      r"\g<1>, \g<3> için \g<2> rolünü istiyor: \g<4>"),
     (r"(\S+): the employee asks to stay", r"\g<1>: الموظف يطلب البقاء", r"\g<1>: çalışan kalmak istiyor"),
@@ -324,9 +334,12 @@ _WF = [(re.compile(r"(.+) — your action is needed()", re.S), "{} — مطلو�
        (re.compile(r"(.+) — nobody can act on this step, move it to someone()", re.S),
         "{} — لا يوجد من يستطيع تنفيذ هذه الخطوة، انقلها إلى شخص آخر{}",
         "{} — bu adımı yürütebilecek kimse yok, başka birine aktarın{}"),
+       (re.compile(r"(.+?) was moved from your desk to (\S+) by (\S+): (.*)", re.S),
+        "{0}: نقل {2} هذه الخطوة من مكتبك إلى {1}. السبب: {3}", "{0}: {2} bu adımı sizden alıp {1} kişisine verdi. Neden: {3}"),
        (re.compile(r"(.+?) was rejected(.*)", re.S), "تم رفض {}{}", "{} reddedildi{}"),
        (re.compile(r"(.+) was approved()", re.S), "تم اعتماد {}{}", "{} onaylandı{}")]
-_WF_TITLES = ("HR approval waiting", "HR request rejected", "HR request approved", "HR step with nobody to act")
+_WF_TITLES = ("HR approval waiting", "HR request rejected", "HR request approved", "HR step with nobody to act",
+              "HR step moved from your desk")
 
 
 def _process_title(en, lang):
@@ -367,7 +380,7 @@ def localise(title, message, lang):
     for rx, ar, tr in _WF:
         m = rx.fullmatch(s)
         if m and title in _WF_TITLES:
-            return (t[col] if t else title), (ar if col == 0 else tr).format(_process_title(m.group(1), lang), m.group(2))
+            return (t[col] if t else title), (ar if col == 0 else tr).format(_process_title(m.group(1), lang), *m.groups()[1:])
     for rx, ar, tr, coded in _BODIES:
         m = rx.fullmatch(s)
         if m:
