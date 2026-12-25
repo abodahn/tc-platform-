@@ -243,7 +243,8 @@ def run():
                                                            (a1["id"],)).fetchone()["status"] == "approved")
         check("retro needs a locked origin month", ledgers.add_adjustment(
             c, emp["PT-2"], P1, "2026-09", "EARNING", "x", "1", "r", "", U("pt.maker"))[1] == "origin_not_locked")
-        post("pt.maker", "/hr/payroll/penalties", employee_code="PT-1", period=P1, days="1", reason="demo")
+        post("pt.maker", "/hr/payroll/penalties", employee_code="PT-1", period=P1, days="1", reason="demo",
+             doc_ref="MEMO-1")
         pen = c.execute("SELECT * FROM hrm_penalty_ledger ORDER BY id DESC").fetchone()
         check("maker cannot approve own penalty", ledgers.decide_penalty(c, pen["id"], "approve", U("pt.maker"))
               == "self_approval")
@@ -592,12 +593,39 @@ def run():
         check("statutory page renders", cl["pt.fin"].get("/hr/payroll/statutory").status_code == 200)
 
         # ---- 11. disburse + payslips -------------------------------------------------------------------
-        check("disbursement refused while someone is held",
-              wf.act(cur()["id"], U("pt.fin"), "approve")["error"] == "hrm.pay.err.held_payments")
+        def file_rows(batch=""):
+            r_ = cl["pt.fin"].get(f"/hr/payroll/runs/{RID}/bank.xlsx" + (f"?batch={batch}" if batch else ""))
+            w_ = openpyxl.load_workbook(io.BytesIO(r_.data))
+            return {v[0]: v[5] for v in list(w_["Payments"].iter_rows(values_only=True))[1:-1]}
+        before = file_rows()
         bank("PT-2", "bank", "1000200030006000")
+        bank("PT-1", "bank", "9999888877776666")           # somebody changes an account after the lock
         c.commit()
+        check("an account changed after the lock is not paid: the file reads the copy made at lock",
+              file_rows() == before and before["PT-1"] == "1000200030005000", (before, file_rows()))
         post("pt.fin", f"/hr/payroll/runs/{RID}/act", task_id=cur()["id"], decision="approve")
-        check("finance disburses the locked run", status() == "disbursed" and cur()["step_key"] == "payslips")
+        check("one person without details no longer stops the others: finance disburses the payable part",
+              status() == "disbursed" and cur()["step_key"] == "payslips")
+        paid = {r_["employee_code"]: r_["paid_at"] for r_ in c.execute(
+            "SELECT employee_code, paid_at FROM hrm_pay_run_emps WHERE run_id=?", (RID,)).fetchall()}
+        check("the held amount stays open", not paid["PT-2"] and paid["PT-0"] and paid["PT-1"] and paid["PT-3"], paid)
+        pf = outputs.payment(c, runs.get_run(c, RID))
+        check("held amount is listed, and ready once the details are recorded", pf["reconciled"] and pf["ready"] == 1
+              and [(b_["employee_id"], b_["ready"]) for b_ in pf["blocked"]] == [("PT-2", True)], pf["blocked"])
+        check("my-work: finance sees the held salary", any(i_["key"] == "hrm.pay.mw.held" and i_["n"] == 1
+                                                             for i_ in runs.work_items(U("pt.fin"))))
+        check("only the disbursing role releases it", runs.release_held(RID, U("pt.pmgr"))[1] == "not_assignee")
+        check("bank page shows the release button to finance",
+              "held/release" in cl["pt.fin"].get(f"/hr/payroll/runs/{RID}/bank").get_data(as_text=True)
+              and "held/release" not in cl["pt.pmgr"].get(f"/hr/payroll/runs/{RID}/bank").get_data(as_text=True))
+        c.execute("UPDATE hrm_pay_run_emps SET paid_at='2026-01-01 00:00:00' WHERE run_id=? AND paid_at IS NOT NULL", (RID,))
+        c.execute("UPDATE hrm_pay_runs SET disbursed_at='2026-01-01 00:00:00' WHERE id=?", (RID,))    # an earlier payment
+        c.commit()
+        post("pt.fin", f"/hr/payroll/runs/{RID}/held/release")
+        stamps = outputs.payment(c, runs.get_run(c, RID))["batches"]
+        check("the released amount has its own bank file; the first file never repeats it", len(stamps) == 2
+              and file_rows(stamps[1]) == {"PT-2": "1000200030006000"} and set(file_rows()) == {"PT-0", "PT-1"}, stamps)
+        check("nothing is left to release", runs.release_held(RID, U("pt.fin"))[1] == "held_none_ready")
         post("pt.maker", f"/hr/payroll/runs/{RID}/act", task_id=cur()["id"], decision="approve")
         check("payslips issued -> paid", status() == "paid" and cur() is None)
         slips = {r["employee_id"]: r["id"] for r in c.execute("SELECT * FROM hrm_payslips WHERE run_id=?", (RID,))}

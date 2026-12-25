@@ -9,10 +9,12 @@ Penalties: manual penalty days (maker-checker) + the closed attendance month's
 penalty days + days carried from last month feed the kernel's monthly cap
 (P-PENALTY-CAP). At lock the executed and carried days are written once per month.
 """
+import re
 from decimal import Decimal
 
 from app.db import utcnow
 from app.hrm import contracts as k
+from app.hrm.dbx import bulk_insert
 
 from . import bell
 from .constants import ADJ_CATEGORIES
@@ -62,6 +64,10 @@ def add_adjustment(conn, emp_id, target, origin, category, label, amount, reason
     if not reason or not label:
         return None, "reason_required"
     code = code or ("RETRO" if origin else "MANUAL")
+    if conn.execute("SELECT id FROM hrm_pay_adjustments WHERE employee_id=? AND target_period=? AND category=? "
+                    "AND label=? AND amount=? AND status IN ('pending','approved')",
+                    (emp_id, target, category, label[:120], str(amt))).fetchone():
+        return None, "duplicate_entry"
     aid = conn.execute("INSERT INTO hrm_pay_adjustments (employee_id, target_period, origin_period, code, label, "
                        "category, amount, reason, evidence, status, maker, created_at) "
                        "VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?)",
@@ -73,24 +79,90 @@ def add_adjustment(conn, emp_id, target, origin, category, label, amount, reason
     return aid, None
 
 
+def _decision_error(conn, row, period, decision, reason, user):
+    """The shared maker-checker rules of adjustments and manual penalties, or None. 'void' takes an
+    approved item out again; a rejection or a void also works after the month is locked, for what the
+    lock left behind."""
+    if decision not in ("approve", "reject", "void"):
+        return "bad_decision"
+    if row["status"] != ("approved" if decision == "void" else "pending"):
+        return "not_pending"
+    if row["maker"] == user["username"] or bell.user_of_employee(conn, row["employee_id"]) == user["username"]:
+        return "self_approval"                      # neither the maker nor the person it is about
+    if decision != "approve" and not (reason or "").strip():
+        return "reason_required"
+    if decision == "approve" and _period_status(conn, period) != "open":
+        return "period_locked"
+    return None
+
+
+_NEW_STATUS = {"approve": "approved", "reject": "rejected", "void": "void"}
+
+
 def decide_adjustment(conn, adj_id, decision, reason, user):
     a = conn.execute("SELECT * FROM hrm_pay_adjustments WHERE id=?", (adj_id,)).fetchone()
     if not a:
         return "not_found"
-    if a["status"] != "pending":
-        return "not_pending"
-    if a["maker"] == user["username"] or bell.user_of_employee(conn, a["employee_id"]) == user["username"]:
-        return "self_approval"                      # neither the maker nor the person who gets the money
-    if decision not in ("approve", "reject"):
-        return "bad_decision"
-    if decision == "reject" and not (reason or "").strip():
-        return "reason_required"
-    if _period_status(conn, a["target_period"]) != "open":
-        return "period_locked"
+    err = _decision_error(conn, a, a["target_period"], decision, reason, user)
+    if err:
+        return err
     conn.execute("UPDATE hrm_pay_adjustments SET status=?, checker=?, decided_at=?, decision_reason=? WHERE id=?",
-                 ("approved" if decision == "approve" else "rejected", user["username"], utcnow(),
-                  (reason or "").strip()[:300] or None, adj_id))
+                 (_NEW_STATUS[decision], user["username"], utcnow(), (reason or "").strip()[:300] or None, adj_id))
     return None
+
+
+# ---- items nobody has decided: they stop the run until decided or moved --------------------------
+def waiting(conn, period):
+    """Pending adjustments, pending manual penalties and staged input batches of the month."""
+    out = [dict(r, kind="adjustment") for r in conn.execute(
+        "SELECT a.id, a.employee_id, p.employee_code, p.employee_name, a.label, a.maker FROM hrm_pay_adjustments a "
+        "JOIN prob_employees p ON p.id=a.employee_id WHERE a.target_period=? AND a.status='pending' ORDER BY a.id",
+        (period,)).fetchall()]
+    out += [dict(r, kind="penalty") for r in conn.execute(
+        "SELECT l.id, l.employee_id, p.employee_code, p.employee_name, l.reason AS label, l.maker "
+        "FROM hrm_penalty_ledger l JOIN prob_employees p ON p.id=l.employee_id WHERE l.period=? AND l.kind='manual' "
+        "AND l.status='pending' ORDER BY l.id", (period,)).fetchall()]
+    out += [dict(r, kind="batch", employee_id=None, employee_code="", employee_name="") for r in conn.execute(
+        "SELECT id, filename AS label, created_by AS maker FROM hrm_pay_batches WHERE period=? AND status='staged' "
+        "ORDER BY id", (period,)).fetchall()]
+    return out
+
+
+def next_open_month(conn, period):
+    """The month after `period`, past any month already locked or paid (it need not be opened yet)."""
+    while True:
+        y, m = (int(x) for x in period.split("-"))
+        period = f"{y + m // 12:04d}-{m % 12 + 1:02d}"
+        if _period_status(conn, period) not in ("locked", "paid"):
+            return period
+
+
+def move(conn, kind, item_id, user):
+    """(old month, new month) or (None, error). Move an undecided item, or an approved one no run has
+    used, to the next month; it waits for a checker there."""
+    if kind == "batch":
+        r = conn.execute("SELECT period, idempotency_key FROM hrm_pay_batches WHERE id=? AND status IN "
+                         "('staged','approved')", (item_id,)).fetchone()
+        if not r:
+            return None, "not_pending"
+        new = next_open_month(conn, r["period"])
+        conn.execute("UPDATE hrm_pay_batches SET period=?, status='staged', checked_by=NULL, checked_at=NULL, "
+                     "idempotency_key=? WHERE id=?", (new, f"{r['idempotency_key']}:{item_id}", item_id))
+        conn.execute("UPDATE hrm_pay_inputs SET period=? WHERE batch_id=?", (new, item_id))
+        return r["period"], new
+    table, col, extra = (("hrm_pay_adjustments", "target_period", "") if kind == "adjustment"
+                         else ("hrm_penalty_ledger", "period", " AND kind='manual'"))
+    r = conn.execute(f"SELECT employee_id, status, {col} AS period FROM {table} WHERE id=? AND "
+                     f"status IN ('pending','approved'){extra}", (item_id,)).fetchone()
+    if not r:
+        return None, "not_pending"
+    if bell.user_of_employee(conn, r["employee_id"]) == user["username"]:
+        return None, "self_approval"                # nobody puts off their own deduction
+    if kind == "penalty" and r["status"] == "approved" and _period_status(conn, r["period"]) != "open":
+        return None, "period_locked"                # already deducted: moving it would deduct it twice
+    new = next_open_month(conn, r["period"])
+    conn.execute(f"UPDATE {table} SET {col}=?, status='pending', checker=NULL, decided_at=NULL WHERE id=?", (new, item_id))
+    return r["period"], new
 
 
 def approved_adjustments(conn, period):
@@ -117,7 +189,17 @@ def adjustments(conn, status=None):
 
 
 # ---- penalties ------------------------------------------------------------------------
-def add_penalty(conn, emp_id, period, days, reason, user):
+def _case_covers(conn, ref, emp_id, d):
+    """A closed employee-relations case of this employee whose final decision gives at least d days."""
+    from app.hrm.er import services as ER
+    c = conn.execute("SELECT * FROM hrm_er_cases WHERE ref=? AND employee_id=? AND status='closed'",
+                     (ref, emp_id)).fetchone()
+    return bool(c and d <= (ER.effective_days(c) or ZERO))
+
+
+def add_penalty(conn, emp_id, period, days, reason, user, ref=None):
+    """`ref` = the employee-relations case number, or the document a correction rests on. The ER module
+    sends its case inside the reason ("ER case <ref>: ...")."""
     if _period_status(conn, period) != "open":
         return None, "period_locked"
     if after_cutoff(conn, period):
@@ -130,31 +212,48 @@ def add_penalty(conn, emp_id, period, days, reason, user):
         return None, "bad_amount"
     if d <= 0 or d > 30:
         return None, "bad_amount"
-    if not (reason or "").strip():
+    reason, ref = (reason or "").strip()[:300], (ref or "").strip()[:120]
+    if not reason:
         return None, "reason_required"
-    pid = conn.execute("INSERT INTO hrm_penalty_ledger (employee_id, period, kind, days, reason, status, maker, "
-                       "created_at) VALUES (?,?,'manual',?,?,'pending',?,?)",
-                       (emp_id, period, str(d), reason.strip()[:300], user["username"], utcnow())).lastrowid
+    m = re.match(r"ER case (\S+):", reason)
+    ref = ref or (m.group(1) if m else "")
+    if len(ref) < 3:
+        return None, "penalty_ref"
+    is_case = ref.upper().startswith("ER-")
+    if is_case:
+        ref = ref.upper()
+        if not _case_covers(conn, ref, emp_id, d):
+            return None, "penalty_case"
+    if conn.execute("SELECT id FROM hrm_penalty_ledger WHERE employee_id=? AND kind='manual' AND status IN "
+                    "('pending','approved') AND ((period=? AND days=? AND reason=?) OR (?=1 AND doc_ref=?))",
+                    (emp_id, period, str(d), reason, int(is_case), ref)).fetchone():
+        return None, "duplicate_entry"             # one case is executed once, whatever the month
+    pid = conn.execute("INSERT INTO hrm_penalty_ledger (employee_id, period, kind, days, reason, doc_ref, status, "
+                       "maker, created_at) VALUES (?,?,'manual',?,?,?,'pending',?,?)",
+                       (emp_id, period, str(d), reason, ref, user["username"], utcnow())).lastrowid
     bell.to_perm(conn, "hrm_payroll_approve", f"hrm:pay:pen:{pid}", "Penalty days to check",
                  f"Manual penalty for {period} waiting for a checker", "/hr/payroll/penalties",
                  exclude=(user["username"],))
     return pid, None
 
 
-def decide_penalty(conn, pen_id, decision, user):
+def decide_penalty(conn, pen_id, decision, user, reason=None):
     p = conn.execute("SELECT * FROM hrm_penalty_ledger WHERE id=? AND kind='manual'", (pen_id,)).fetchone()
     if not p:
         return "not_found"
-    if p["status"] != "pending":
-        return "not_pending"
-    if p["maker"] == user["username"]:
-        return "self_approval"
-    if decision not in ("approve", "reject"):
-        return "bad_decision"
-    if _period_status(conn, p["period"]) != "open":
-        return "period_locked"
-    conn.execute("UPDATE hrm_penalty_ledger SET status=?, checker=? WHERE id=?",
-                 ("approved" if decision == "approve" else "rejected", user["username"], pen_id))
+    err = _decision_error(conn, p, p["period"], decision, reason, user)
+    if not err and decision == "void" and _period_status(conn, p["period"]) != "open":
+        err = "period_locked"                       # already deducted by the locked run
+    if err:
+        return err
+    conn.execute("UPDATE hrm_penalty_ledger SET status=?, checker=?, decided_at=?, decision_reason=? WHERE id=?",
+                 (_NEW_STATUS[decision], user["username"], utcnow(), (reason or "").strip()[:300] or None, pen_id))
+    if decision != "reject":                       # the worker hears of every cut, and of its withdrawal
+        title, msg = (("Penalty days recorded", f"{p['days']} penalty day(s) will be deducted from your pay of {p['period']}")
+                      if decision == "approve" else
+                      ("Penalty days withdrawn", f"{p['days']} penalty day(s) of {p['period']} will not be deducted"))
+        bell.to_users(conn, [bell.user_of_employee(conn, p["employee_id"])],
+                      f"hrm:pay:pen:{pen_id}:{decision}:{p['period']}", title, msg, "/hr/me/payslips")
     return None
 
 
@@ -168,18 +267,19 @@ def penalty_days_for(conn, period, prev_period):
     return out
 
 
-def post_penalty(conn, emp_id, period, trace, run_id, username):
-    """At lock, once per employee and month: executed and carried days from the PENALTY line."""
-    if conn.execute("SELECT id FROM hrm_penalty_ledger WHERE employee_id=? AND period=? AND kind='executed'",
-                    (emp_id, period)).fetchone():
-        return
-    now = utcnow()
-    for kind, key in (("executed", "executed_days"), ("carried", "carried_days")):
-        d = Decimal(str(trace.get(key) or "0"))
-        if kind == "executed" or d > 0:
-            conn.execute("INSERT INTO hrm_penalty_ledger (employee_id, period, kind, days, status, run_id, maker, "
-                         "created_at) VALUES (?,?,?,?,'approved',?,?,?)",
-                         (emp_id, period, kind, str(d), run_id, username, now))
+def post_penalties(conn, period, rows, run_id, username):
+    """At lock: [(employee_id, PENALTY line trace)] -> the executed and carried days, once per employee
+    and month."""
+    done = {r["employee_id"] for r in conn.execute(
+        "SELECT employee_id FROM hrm_penalty_ledger WHERE period=? AND kind='executed'", (period,)).fetchall()}
+    now, out = utcnow(), []
+    for emp_id, trace in rows:
+        for kind, key in (("executed", "executed_days"), ("carried", "carried_days")):
+            d = Decimal(str(trace.get(key) or "0"))
+            if emp_id not in done and (kind == "executed" or d > 0):
+                out.append((emp_id, period, kind, str(d), "approved", run_id, username, now))
+    bulk_insert(conn, "hrm_penalty_ledger", ("employee_id", "period", "kind", "days", "status", "run_id", "maker",
+                                             "created_at"), out)
 
 
 def penalties(conn, period=None):

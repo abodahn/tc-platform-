@@ -4,6 +4,7 @@ A user with rows in hrm_pay_group_scopes sees only employees whose prob_employee
 one of those groups (case-insensitive) on the payroll pages; whole-run outputs (bank, GL,
 register, statutory) cover every group, so a scoped user cannot open them. A user with no rows is
 not scoped (the behaviour before this existed). Employee self-service (/hr/me/...) never is.
+When the scope cannot be read, the user sees nobody (an empty set), never everybody.
 """
 from app.db import utcnow
 
@@ -16,8 +17,8 @@ def groups(conn, user):
         rows = conn.execute("SELECT pay_group FROM hrm_pay_group_scopes WHERE user_id=?", (user["id"],)).fetchall()
     except Exception:
         conn.rollback()
-        return None
-    return {r["pay_group"].strip().lower() for r in rows if (r["pay_group"] or "").strip()} or None
+        return set()
+    return {(r["pay_group"] or "").strip().lower() for r in rows} - {""} if rows else None
 
 
 def sql(conn, user, col="p.pay_group"):
@@ -25,6 +26,8 @@ def sql(conn, user, col="p.pay_group"):
     g = groups(conn, user)
     if g is None:
         return "", []
+    if not g:
+        return " AND 1=0", []
     return f" AND LOWER(COALESCE({col},'')) IN ({','.join('?' * len(g))})", sorted(g)
 
 
@@ -36,16 +39,23 @@ def allowed(conn, user, emp_id):
     return bool(r) and (r["pay_group"] or "").strip().lower() in g
 
 
+def allowed_all(conn, user, ids_sql, args):
+    """True when every employee `ids_sql` selects (one column, employee_id) is inside the user's groups."""
+    g = groups(conn, user)
+    if g is None:
+        return True
+    return all((r["pay_group"] or "").strip().lower() in g for r in conn.execute(
+        f"SELECT DISTINCT pay_group FROM prob_employees WHERE id IN ({ids_sql})", args).fetchall())
+
+
 def filter_rows(conn, user, rows, key="employee_id"):
     g = groups(conn, user)
     if g is None:
         return rows
-    ids = {r[key] for r in rows}
-    if not ids:
-        return rows
+    ids = {r[key] for r in rows} - {None}
     ok = {r["id"] for r in conn.execute(
         f"SELECT id, pay_group FROM prob_employees WHERE id IN ({','.join('?' * len(ids))})", sorted(ids)).fetchall()
-          if (r["pay_group"] or "").strip().lower() in g}
+          if (r["pay_group"] or "").strip().lower() in g} if ids else set()
     return [r for r in rows if r[key] in ok]
 
 

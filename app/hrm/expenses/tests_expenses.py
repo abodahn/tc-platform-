@@ -199,10 +199,22 @@ def run():
         check("sync: a payroll rejection puts the claim back to approved with the reason",
               claim(cid)["status"] == "approved" and "Pay it in cash" in (claim(cid)["pay_note"] or ""))
         aid, _ = X.send_to_payroll(U("ex.fin2"), cid, period)
-        c.execute("UPDATE hrm_pay_adjustments SET status='applied' WHERE id=?", (aid,))
+        rid = c.execute("INSERT INTO hrm_pay_runs (period, version, status) VALUES (?,1,'locked')", (period,)).lastrowid
+        eid = claim(cid)["employee_id"]
+        c.execute("INSERT INTO hrm_pay_run_emps (run_id, employee_id, employee_code, net, pay_channel) VALUES (?,?,'X','1.00','')",
+                  (rid, eid))
+        c.execute("UPDATE hrm_pay_adjustments SET status='applied', run_id=? WHERE id=?", (rid, aid))
         c.commit()
         X.queue(U("ex.fin2"), {})
-        check("sync: applied at lock -> claim paid through payroll", claim(cid)["status"] == "paid"
+        check("sync: locked but no money sent yet -> not 'paid'", claim(cid)["status"] == "to_payroll")
+        c.execute("UPDATE hrm_pay_runs SET status='disbursed' WHERE id=?", (rid,))
+        c.commit()
+        X.queue(U("ex.fin2"), {})
+        check("sync: the run is paid but this person is held -> still not 'paid'", claim(cid)["status"] == "to_payroll")
+        c.execute("UPDATE hrm_pay_run_emps SET paid_at='2026-01-01 00:00:00' WHERE run_id=?", (rid,))
+        c.commit()
+        X.queue(U("ex.fin2"), {})
+        check("sync: the money is sent -> claim paid through payroll", claim(cid)["status"] == "paid"
               and claim(cid)["pay_method"] == "payroll")
         check("settle: a paid claim cannot be paid again", X.mark_paid(U("ex.fin2"), cid, "")[1] == "hrm.exp.err.state")
 

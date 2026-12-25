@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS hrm_pay_adjustments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     employee_id INTEGER NOT NULL, target_period TEXT NOT NULL, origin_period TEXT,
     code TEXT, label TEXT, category TEXT, amount TEXT, reason TEXT, evidence TEXT,
-    status TEXT DEFAULT 'pending',           -- pending / approved / rejected / applied
+    status TEXT DEFAULT 'pending',           -- pending / approved / rejected / applied / void
     maker TEXT, checker TEXT, decided_at TEXT, decision_reason TEXT, run_id INTEGER,
     created_at TEXT
 );
@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS hrm_penalty_ledger (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     employee_id INTEGER NOT NULL, period TEXT NOT NULL,
     kind TEXT,                               -- manual / executed / carried
-    days TEXT, reason TEXT, status TEXT DEFAULT 'approved',  -- manual: pending / approved / rejected
+    days TEXT, reason TEXT, status TEXT DEFAULT 'approved',  -- manual: pending / approved / rejected / void
     run_id INTEGER, maker TEXT, checker TEXT, created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_hrm_pen ON hrm_penalty_ledger(employee_id, period);
@@ -145,7 +145,15 @@ def seed_rules(conn, now):
 
 # Additive columns on tables above (ALTER ADD COLUMN once; existing rows keep NULL).
 COLUMNS = (("hrm_pay_periods", "budget_set_by", "TEXT"), ("hrm_pay_periods", "budget_set_at", "TEXT"),
-           ("hrm_payslips", "snapshot_json", "TEXT"))
+           ("hrm_payslips", "snapshot_json", "TEXT"),
+           # where the money goes, copied at lock ('' = no destination then; NULL = locked before this
+           # column existed) and when it left; paid_at NULL after the disbursement = still held
+           ("hrm_pay_run_emps", "pay_channel", "TEXT"), ("hrm_pay_run_emps", "pay_bank_code", "TEXT"),
+           ("hrm_pay_run_emps", "pay_account_enc", "TEXT"), ("hrm_pay_run_emps", "pay_nid_enc", "TEXT"),
+           ("hrm_pay_run_emps", "paid_at", "TEXT"),
+           # a manual penalty names its employee-relations case or its document
+           ("hrm_penalty_ledger", "doc_ref", "TEXT"), ("hrm_penalty_ledger", "decided_at", "TEXT"),
+           ("hrm_penalty_ledger", "decision_reason", "TEXT"))
 
 
 def _add_columns(conn):

@@ -353,7 +353,7 @@ def to_payroll(conn, claim, period, user):
     """THE payroll hand-off (lane C public API, no payroll internals touched): one approved claim
     becomes a pending EARNING adjustment for `period` in hrm_pay_adjustments, labelled with the
     claim reference. Payroll's own maker-checker approves it (the handing-off user is the maker
-    and can never check it), the run pays it, and at lock the adjustment is 'applied' — sync()
+    and can never check it), the run pays it, and once its money is sent sync()
     then marks the claim paid. Code EXP_REIMB keeps it out of the income-tax base.
     Returns (adjustment_id, None) or (None, payroll error code). Inside the caller's transaction."""
     from app.hrm.payroll import ledgers
@@ -400,12 +400,17 @@ def mark_paid(user, cid, note):
 
 
 def sync(conn):
-    """Follow the payroll adjustments: applied (run locked) -> paid; rejected by the payroll
-    checker -> back to approved so Finance settles it another way. Caller commits."""
+    """Follow the payroll adjustments: applied and the run's money sent (not held) -> paid; rejected or
+    voided by the payroll checker -> back to approved so Finance settles it another way; moved to
+    another month -> the claim follows. Caller commits."""
     now = utcnow()
     for r in conn.execute("SELECT c.id, c.ref, c.employee_id, a.status AS a_status, a.decision_reason, a.run_id "
                           "FROM hrm_exp_claims c JOIN hrm_pay_adjustments a ON a.id=c.pay_adjustment_id "
-                          "WHERE c.status='to_payroll' AND a.status IN ('applied','rejected')").fetchall():
+                          "LEFT JOIN hrm_pay_runs r ON r.id=a.run_id "
+                          "LEFT JOIN hrm_pay_run_emps x ON x.run_id=a.run_id AND x.employee_id=a.employee_id "
+                          "WHERE c.status='to_payroll' AND (a.status IN ('rejected','void') OR (a.status='applied' "
+                          "AND r.status IN ('disbursed','paid') AND (x.paid_at IS NOT NULL OR x.pay_channel IS NULL)))"
+                          ).fetchall():
         if r["a_status"] == "applied":
             conn.execute("UPDATE hrm_exp_claims SET status='paid', paid_at=?, paid_by='payroll', pay_note=?, "
                          "updated_at=? WHERE id=?", (now, f"payroll run {r['run_id']}", now, r["id"]))
@@ -415,6 +420,9 @@ def sync(conn):
             conn.execute("UPDATE hrm_exp_claims SET status='approved', pay_method=NULL, pay_period=NULL, "
                          "pay_adjustment_id=NULL, pay_note=?, updated_at=? WHERE id=?",
                          (("payroll: " + (r["decision_reason"] or "rejected"))[:200], now, r["id"]))
+    conn.execute("UPDATE hrm_exp_claims SET pay_period=(SELECT a.target_period FROM hrm_pay_adjustments a WHERE "
+                 "a.id=hrm_exp_claims.pay_adjustment_id) WHERE status='to_payroll' AND pay_adjustment_id IS NOT NULL "
+                 "AND pay_period<>(SELECT a.target_period FROM hrm_pay_adjustments a WHERE a.id=hrm_exp_claims.pay_adjustment_id)")
     # the period locked while the adjustment was still pending / approved-after-the-calculation:
     # it will never be paid. Void it and give the claim back to Finance to settle again.
     for r in conn.execute("SELECT c.id, a.id AS aid FROM hrm_exp_claims c JOIN hrm_pay_adjustments a "

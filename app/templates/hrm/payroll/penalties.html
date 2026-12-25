@@ -17,6 +17,7 @@
       <label class="field"><span data-i18n="hrm.pay.f.period">Month (YYYY-MM)</span>
         <select name="period">{% for p in open_periods %}<option>{{ p }}</option>{% endfor %}</select></label>
       <label class="field"><span data-i18n="hrm.pay.f.days">Days</span><input name="days" inputmode="decimal" required></label>
+      <label class="field"><span data-i18n="hrm.pay.f.doc_ref">Case number (ER-…) or document reference</span><input name="doc_ref" required minlength="3" maxlength="120"></label>
       <label class="field" style="grid-column:1/-1"><span data-i18n="hrm.pay.f.reason">Reason</span><textarea name="reason" rows="2" required maxlength="300"></textarea></label>
       <button class="btn btn-primary" data-i18n="hrm.pay.adj.add">Send for approval</button>
     </form>
@@ -32,15 +33,23 @@
       <tbody>{% for p in rows %}<tr>
         <td data-lv-primary><b>{{ p.employee_name }}</b> <span class="muted"><bdi>{{ p.employee_code }}</bdi></span></td>
         <td><bdi>{{ p.period }}</bdi></td>
-        <td><span data-i18n="hrm.pay.pk.{{ p.kind }}">{{ p.kind }}</span>{% if p.reason %}<div class="pay-trace">{{ p.reason|ut }}</div>{% endif %}</td>
+        <td><span data-i18n="hrm.pay.pk.{{ p.kind }}">{{ p.kind }}</span>{% if p.reason %}<div class="pay-trace">{{ p.reason|ut }}</div>{% endif %}{% if p.doc_ref %}<div class="pay-trace"><bdi>{{ p.doc_ref }}</bdi></div>{% endif %}</td>
         <td class="pay-num">{{ p.days }}</td>
-        <td><span class="tag" data-i18n="hrm.pay.adst.{{ p.status }}">{{ p.status }}</span></td>
+        <td><span class="tag" data-i18n="hrm.pay.adst.{{ p.status }}">{{ p.status }}</span>{% if p.decision_reason %}<div class="pay-trace">{{ p.decision_reason|ut }}</div>{% endif %}</td>
         <td>{% if p.kind == 'manual' and p.status == 'pending' and can('hrm_payroll_approve') and p.maker != me %}
           <form method="post" class="pay-inline" action="{{ url_for('hrm_pay.penalty_decide', pen_id=p.id) }}">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input name="reason" maxlength="300" aria-label="Reason" data-i18n-ph="hrm.pay.run.reason_ph" placeholder="Reason (required to reject)">
             <button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="hrm.pay.run.approve">Approve</button>
             <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.pay.run.reject_short">Reject</button>
-          </form>{% endif %}</td>
+          </form>{% elif p.kind == 'manual' and p.status == 'approved' and p.period in open_periods and can('hrm_payroll_approve') and p.maker != me %}
+          <form method="post" class="pay-inline" action="{{ url_for('hrm_pay.penalty_decide', pen_id=p.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input name="reason" required maxlength="300" aria-label="Reason" data-i18n-ph="hrm.pay.f.reason" placeholder="Reason">
+            <button class="btn btn-ghost btn-sm" name="decision" value="void" data-i18n="hrm.pay.void">Withdraw</button>
+          </form>{% endif %}
+          {% if p.kind == 'manual' and (p.status == 'pending' or (p.status == 'approved' and p.period in open_periods)) and (can('hrm_payroll_manage') or can('hrm_payroll_approve')) %}
+          <form method="post" action="{{ url_for('hrm_pay.waiting_move', pen_id=p.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="btn btn-ghost btn-sm" data-i18n="hrm.pay.run.move_next">Move to next month</button></form>{% endif %}</td>
       </tr>{% endfor %}</tbody>
     </table>
     {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.pay.pen.empty">No penalty entries.</div>{% endif %}

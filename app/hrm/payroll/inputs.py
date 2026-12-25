@@ -88,8 +88,11 @@ def stage(conn, period, source, filename, raw_rows, declared_total, user):
                                        required=("employee_code",), numeric=tuple(codes))
     res = importing.process_batch(raw_rows, profile)
     idem = hashlib.sha256(f"{period}|{source}|{res.checksum}".encode()).hexdigest()
-    if conn.execute("SELECT id FROM hrm_pay_batches WHERE idempotency_key=?", (idem,)).fetchone():
+    old = conn.execute("SELECT id, status FROM hrm_pay_batches WHERE idempotency_key=?", (idem,)).fetchone()
+    if old and old["status"] not in ("failed", "rejected", "void"):
         return None, "duplicate_batch"
+    if old:       # it never paid anything: the corrected month may take the same file again
+        conn.execute("UPDATE hrm_pay_batches SET idempotency_key=? WHERE id=?", (f"{idem}:{old['id']}", old["id"]))
     emp = {r["employee_code"]: r["id"] for r in conn.execute(
         "SELECT id, employee_code FROM prob_employees WHERE COALESCE(is_deleted,0)=0").fetchall()}
     rows, rejected, computed = [], len(res.rejected), Decimal("0")

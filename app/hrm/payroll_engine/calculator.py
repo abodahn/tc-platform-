@@ -22,9 +22,16 @@ from . import minimum_wage, breastfeeding, loans, tax, social_insurance
 # are paid out of net, not reductions of income. A prior-period clawback
 # (DUES_LAST_MONTH negative) DOES reduce income: production nets it inside
 # Total_Allowance, so the taxable base must fall by the same amount.
-ATTENDANCE_CODES = {"PRORATION", "ABSENCE", "SICK", "PERMISSION",
-                    "LATE_SIMPLE", "PENALTY", "UNPAID", "NON_WORKING",
-                    "DUES_LAST_MONTH"}
+class _LowersTax(frozenset):
+    """Deduction codes that lower taxable income. The recovery of an earlier month's overpayment does
+    too once Finance activates P-RETRO-TAX: payroll then codes it ADJ_RETROTAX<id>."""
+    def __contains__(self, code):
+        return super().__contains__(code) or str(code).startswith("ADJ_RETROTAX")
+
+
+ATTENDANCE_CODES = _LowersTax({"PRORATION", "ABSENCE", "SICK", "PERMISSION",
+                               "LATE_SIMPLE", "PENALTY", "UNPAID", "NON_WORKING",
+                               "DUES_LAST_MONTH"})
 
 # Earnings that are paid but are NOT taxable income — a benefit in kind (بدل عيني)
 # rather than wage. They are added to net and left out of the tax base, so the
@@ -47,7 +54,7 @@ class _NonTaxable(frozenset):
         return super().__contains__(code) or str(code).startswith("ADJ_EXP_REIMB")
 
 
-NON_TAXABLE_EARNINGS = _NonTaxable({"TRANSPORT_ALLOW", "OTHER_ALLOW", "TAX_ALLOWANCE"})
+NON_TAXABLE_EARNINGS = _NonTaxable({"TRANSPORT_ALLOW", "OTHER_ALLOW", "TAX_ALLOWANCE", "NET_SHORTFALL"})
 # الإضافي يُسجَّل بشكلين: "OVERTIME" حين تُورَّد الفترات، وثلاثة أكواد مفصَّلة
 # حين تُورَّد الساعات مصنَّفةً — وهو شكل الإنتاج. من استثنى الأول وحده لم يستثنِ
 # شيئاً في الواقع.
@@ -97,6 +104,9 @@ class EmployeeRunInput:
     reference_tax: Decimal | None = None
     # Statutory: the insurance salary is a MASTER field, never derived from basic.
     insurance_salary: Decimal = D(0)
+    # insurable-wage band (P-SI-FLOOR / P-SI-CEIL): None = Finance has not given the figure, no clamp
+    si_floor: Decimal | None = None
+    si_ceil: Decimal | None = None
     # Engine 240: a registered disability raises the annual tax exemption
     # (P-TAX-EXEMPT-DISABILITY). Default False -> ordinary exemption, no change.
     disabled: bool = False
@@ -502,8 +512,9 @@ def calculate(inp: EmployeeRunInput, run_version: int = 1) -> PayrollRun:
         # high-income bracket-exclusion matrix + disability exemption to tax.
         # When off (Engine 210), the verified Jan-2026 behaviour is byte-identical.
         labor240 = bool(param_get("P-STAT-240", 0))
-        si_floor = param_get("P-SI-FLOOR", None) if labor240 else None
-        si_ceil = param_get("P-SI-CEIL", None) if labor240 else None
+        si_floor = param_get("P-SI-FLOOR", None) if labor240 else inp.si_floor
+        si_ceil = param_get("P-SI-CEIL", None) if labor240 else inp.si_ceil
+        band = (("P-SI-FLOOR",) if inp.si_floor is not None else ()) + (("P-SI-CEIL",) if inp.si_ceil is not None else ())
         emp_si = D(0)
         if D(inp.insurance_salary) > 0:
             emp_si = social_insurance.employee_si(inp.insurance_salary,
@@ -513,7 +524,7 @@ def calculate(inp: EmployeeRunInput, run_version: int = 1) -> PayrollRun:
                        if labor240 else
                        "11% x insurance salary (master field, not basic)")
             add("EMP_SI", "التأمينات الاجتماعية", "Social insurance", DEDUCTION,
-                emp_si, "STAT-SI", ("P-SI-RATE",),
+                emp_si, "STAT-SI", ("P-SI-RATE",) + band,
                 {"insurance_salary": str(D(inp.insurance_salary)),
                  "insurable_base": str(social_insurance.insurable_base(
                      inp.insurance_salary, si_floor, si_ceil)),
@@ -528,7 +539,7 @@ def calculate(inp: EmployeeRunInput, run_version: int = 1) -> PayrollRun:
                     "Employer social insurance",
                     INFO, social_insurance.employer_si(inp.insurance_salary, er_rate,
                                                        si_floor, si_ceil),
-                    "STAT-SI-ER", ("P-SI-EMPLOYER-RATE",),
+                    "STAT-SI-ER", ("P-SI-EMPLOYER-RATE",) + band,
                     {"rate": str(D(er_rate)),
                      "note": "employer cost, not deducted from net"})
 

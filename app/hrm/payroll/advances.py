@@ -12,6 +12,7 @@ from decimal import Decimal
 
 from app.db import get_db, log_audit, utcnow
 from app.hrm import contracts as k, workflow as wf
+from app.hrm.dbx import bulk_insert
 from app.timefmt import now_local
 
 from . import bell, rules as R
@@ -150,6 +151,9 @@ def _hook(conn, inst, task, decision, user):
     a = conn.execute("SELECT * FROM hrm_advances WHERE wf_instance_id=?", (inst["id"],)).fetchone()
     if not a:
         return None
+    from . import scope_j                          # the generic HR inbox acts here too
+    if not scope_j.allowed(conn, user, a["employee_id"]):
+        return "hrm.pay.err.scope_run"
     err = sign_task(conn, task, decision, user, f"advance:{a['id']}:{a['principal']}:{a['installments']}")
     if err:
         return err
@@ -184,49 +188,53 @@ def due_for_period(conn, period):
     """{employee_id: {installment, balance, items: [(advance_id, amount)]}} — disbursed
     advances with an installment due in (or overdue before) the period and no repayment
     posted for it yet. Missed earlier installments roll into this month."""
-    out = {}
+    out, bal, repaid, sched, posted = {}, {}, {}, {}, set()
+    live = "advance_id IN (SELECT id FROM hrm_advances WHERE status='disbursed')"
+    for r in conn.execute(f"SELECT advance_id, entry_type, amount, period FROM hrm_advance_ledger WHERE {live}").fetchall():
+        aid = r["advance_id"]
+        bal[aid] = bal.get(aid, ZERO) + Decimal(r["amount"])
+        if r["entry_type"] == "repayment":
+            repaid[aid] = repaid.get(aid, ZERO) - Decimal(r["amount"])
+            if r["period"] == period:
+                posted.add(aid)
+    for r in conn.execute(f"SELECT advance_id, amount FROM hrm_advance_installments WHERE period<=? AND {live}",
+                          (period,)).fetchall():
+        sched[r["advance_id"]] = sched.get(r["advance_id"], ZERO) + Decimal(r["amount"])
     for a in conn.execute("SELECT id, employee_id FROM hrm_advances WHERE status='disbursed' ORDER BY id").fetchall():
-        bal = outstanding(conn, a["id"])
-        if bal <= 0:
-            continue
-        if conn.execute("SELECT id FROM hrm_advance_ledger WHERE advance_id=? AND entry_type='repayment' "
-                        "AND period=?", (a["id"], period)).fetchone():
-            continue
+        aid = a["id"]
+        left = k.money(bal.get(aid, ZERO))
         # scheduled-to-date minus repaid-to-date, all in Decimal
-        sched = sum((Decimal(r["amount"]) for r in conn.execute(
-            "SELECT amount FROM hrm_advance_installments WHERE advance_id=? AND period<=?",
-            (a["id"], period)).fetchall()), ZERO)
-        repaid = -sum((Decimal(r["amount"]) for r in conn.execute(
-            "SELECT amount FROM hrm_advance_ledger WHERE advance_id=? AND entry_type='repayment'",
-            (a["id"],)).fetchall()), ZERO)
-        amt = min(k.money(sched - repaid), bal)
-        if amt <= 0:
+        amt = min(k.money(sched.get(aid, ZERO) - repaid.get(aid, ZERO)), left)
+        if aid in posted or amt <= 0:
             continue
         d = out.setdefault(a["employee_id"], {"installment": ZERO, "balance": ZERO, "items": []})
         d["installment"] += amt
-        d["balance"] += bal
-        d["items"].append((a["id"], amt))
+        d["balance"] += left
+        d["items"].append((aid, amt))
     return out
 
 
-def apply_repayment(conn, emp_id, period, amount, run_id, username, items=None):
-    """At lock: spread the LOAN line over the advances the run deducted (oldest first) —
-    `items` = the [(advance_id, amount)] stored at calculation, so what is posted is what
-    was deducted."""
-    left = k.money(amount)
-    now = utcnow()
-    if items is None:
-        items = due_for_period(conn, period).get(emp_id, {}).get("items", [])
-    for adv_id, amt in ((int(i), Decimal(str(a))) for i, a in items):
-        if left <= 0:
-            break
-        pay = min(amt, left)
-        left -= pay
-        conn.execute("INSERT OR IGNORE INTO hrm_advance_ledger (advance_id, entry_type, amount, period, run_id, "
-                     "created_by, created_at) VALUES (?,'repayment',?,?,?,?,?)",
-                     (adv_id, str(-pay), period, run_id, username, now))
-        if outstanding(conn, adv_id) <= 0:
-            conn.execute("UPDATE hrm_advances SET status='settled', closed_at=? WHERE id=?", (now, adv_id))
+def apply_repayments(conn, period, rows, run_id, username):
+    """At lock: rows = [(LOAN line amount, items)], items = the [(advance_id, amount)] stored at
+    calculation. Each line is spread over its advances (oldest first), so what is posted is what was
+    deducted; an advance that reaches zero is settled."""
+    now, post = utcnow(), []
+    for amount, items in rows:
+        left = k.money(amount)
+        for adv_id, amt in ((int(i), Decimal(str(a))) for i, a in items):
+            pay = min(amt, left)
+            if pay <= 0:
+                break
+            left -= pay
+            post.append((adv_id, "repayment", str(-pay), period, run_id, username, now))
+    bulk_insert(conn, "hrm_advance_ledger", ("advance_id", "entry_type", "amount", "period", "run_id", "created_by",
+                                             "created_at"), post, "ON CONFLICT DO NOTHING")
+    bal = {}
+    for r in conn.execute("SELECT advance_id, amount FROM hrm_advance_ledger WHERE advance_id IN "
+                          "(SELECT advance_id FROM hrm_advance_ledger WHERE run_id=?)", (run_id,)).fetchall():
+        bal[r["advance_id"]] = bal.get(r["advance_id"], ZERO) + Decimal(r["amount"])
+    for adv_id in (x for x, v in bal.items() if v <= 0):
+        conn.execute("UPDATE hrm_advances SET status='settled', closed_at=? WHERE id=?", (now, adv_id))
 
 
 def listing(conn, emp_id=None, status=None):
