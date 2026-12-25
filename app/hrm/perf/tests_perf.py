@@ -78,6 +78,7 @@ def run():
         for un, role, scope in (("pf.od", "hr_od", None), ("pf.hrm", "hr_manager", None),
                                 ("pf.hrm2", "hr_manager", None), ("pf.plain", "normal_user", None),
                                 ("pf.scoped", "hr_od", "Elsewhere"), ("pf.mgr", "normal_user", None),
+                                ("pf.fm", "factory_manager", None), ("pf.fms", "factory_manager", "Elsewhere"),
                                 ("pf.emp", "normal_user", None), ("pf.w", "normal_user", None)):
             c.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, scope_department, "
                       "created_at) VALUES (?, 'x', ?, ?, 1, ?, '2026-01-01')", (un, un, role, scope))
@@ -347,6 +348,89 @@ def run():
         ok, pid2 = P.pip_create(dict(pf, employee_id=str(emp["PF-E2"])), U("pf.hrm"))
         check("SoD: the HR author cannot activate their own PIP", ok and P.pip_action(pid2, "activate", {}, U("pf.hrm"))[1]
               == "hrm.perf.err.sod_pip")
+
+        # ---- one HR manager: the factory manager hears the appeal (114); the time to appeal (115); 102; 123 ------
+        def put(sql, *a):
+            conn = get_db()
+            conn.execute(sql, a)
+            conn.commit()
+            conn.close()
+        ro = rv(r1)
+        check("the factory manager cannot open a review that is not appealed", P.review_access(get_db(), U("pf.fm"), ro)
+              is None)
+        put("UPDATE hrm_appr_reviews SET appeal_status=NULL, appeal_decided_by=NULL, final_rating=4 WHERE id=?", r1)
+        put("UPDATE users SET is_active=0 WHERE username='pf.hrm2'")
+        put("DELETE FROM notifications WHERE ext_key LIKE 'hrm:perf:appeal:%'")
+        ok, _ = P.appeal(r1, {"grounds": "Only one HR manager"}, U("pf.emp"))
+        rung = {k["target_user"] for k in get_db().execute("SELECT target_user FROM notifications WHERE ext_key LIKE ?",
+                                                           (f"hrm:perf:appeal:{r1}:%",))}
+        check("the appeal rings the factory manager, not the HR manager who signed it", ok and "pf.fm" in rung
+              and not rung & {"pf.hrm", "pf.fms", "pf.od"}, rung)
+        kinds = lambda u: [w["kind"] for w in P.work_items(U(u))]                         # noqa: E731
+        check("/my-work follows the same rule", "appeal" in kinds("pf.fm") and "appeal" not in kinds("pf.hrm")
+              and "appeal" not in kinds("pf.fms"), (kinds("pf.fm"), kinds("pf.hrm")))
+        check("a factory manager of another department has no way in", P.appeal_decide(r1, {"outcome": "x"}, U("pf.fms"))[1]
+              == "hrm.perf.err.forbidden")
+        check("he gets the appeal only: no goals, no refusal, no withdrawal",
+              P.goal_save(r1, {"title": "x", "weight": "1"}, U("pf.fm"))[1] == "hrm.perf.err.forbidden"
+              and P.review_cancel(r1, {"reason": "x"}, U("pf.fm"))[1] == "hrm.perf.err.forbidden")
+        fm = app.test_client()
+        with fm.session_transaction() as ss:
+            ss["uid"], ss["ep"], ss["_csrf_token"] = uid["pf.fm"], 0, "tok"
+        page = fm.get(f"/hr/perf/appraisals/{r1}")
+        body = page.get_data(as_text=True)
+        check("his page has the decision form, without improvement plans or the timeline", page.status_code == 200
+              and "appeal_decide" in body and "/perf/lifecycle/" not in body and "/perf/pips/new" not in body)
+        put("UPDATE hrm_appr_reviews SET signed_by=? WHERE id=?", uid["pf.od"], r1)
+        check("no HR manager involved: the appeal is not his", P.appeal_decide(r1, {"outcome": "x"}, U("pf.fm"))[1]
+              == "hrm.perf.err.forbidden")
+        put("UPDATE hrm_appr_reviews SET signed_by=? WHERE id=?", uid["pf.hrm"], r1)
+        r = fm.post(f"/hr/perf/appraisals/{r1}/appeal_decide", data={"_csrf": "tok", "outcome": "Upheld: rating raised", "final_rating": "5"})
+        got = rv(r1)
+        check("the factory manager decides it, and may still read what he decided", r.status_code == 302
+              and got["appeal_status"] == "decided" and got["appeal_decided_by"] == uid["pf.fm"] and got["final_rating"] == 5
+              and fm.get(f"/hr/perf/appraisals/{r1}").status_code == 200)
+        put("UPDATE users SET is_active=1 WHERE username='pf.hrm2'")
+
+        conn = get_db()
+        last = P.last_shared_rating(conn, [emp["PF-E1"], emp["PF-E2"], emp["PF-W"], None])
+        conn.close()
+        check("last shared rating: newest result with its label, nobody without one", set(last) == {emp["PF-E1"], emp["PF-E2"]}
+              and last[emp["PF-E1"]]["rating"] == 5 and last[emp["PF-E1"]]["label"]["en"] == "Outstanding"
+              and last[emp["PF-E1"]]["review_id"] == r1, last)
+        mg = app.test_client()
+        with mg.session_transaction() as ss:
+            ss["uid"], ss["ep"], ss["_csrf_token"] = uid["pf.mgr"], 0, "tok"
+        page = mg.get(f"/hr/changes/new?employee_id={emp['PF-E1']}").get_data(as_text=True)
+        check("job-change form shows it to the line manager, with a link to the review",
+              "hrm.perf.last_rating" in page and f"/hr/perf/appraisals/{r1}" in page)
+
+        put("UPDATE hrm_appr_reviews SET appeal_status=NULL WHERE id=?", r1)
+        W = lambda: P.appeal_window(rv(r1))                                       # noqa: E731
+        put("UPDATE hrm_appr_cycles SET status='closed' WHERE id=?", cid)
+        check("appeal days not set: a closed cycle still shuts the appeal (today's rule)", P.appeal_days() is None
+              and W() == "hrm.perf.err.cycle_closed")
+        put("UPDATE hrm_settings SET value='7' WHERE key='perf.appeal_days'")
+        check("7 days set: the right to appeal outlives the cycle", W() is None)
+        put("UPDATE hrm_appr_reviews SET ack_at=? WHERE id=?", (P.S.today() - timedelta(days=8)).isoformat() + " 09:00:00", r1)
+        put("UPDATE hrm_appr_cycles SET status='open' WHERE id=?", cid)
+        check("... and ends on its day even while the cycle is open", W() == "hrm.perf.err.appeal_late"
+              and P.appeal(r1, {"grounds": "late"}, U("pf.emp"))[1] == "hrm.perf.err.appeal_late")
+        put("UPDATE hrm_appr_reviews SET ack_at=? WHERE id=?", (P.S.today() - timedelta(days=7)).isoformat() + " 09:00:00", r1)
+        check("... the last day itself is still in time", W() is None)
+        put("UPDATE hrm_settings SET value='' WHERE key='perf.appeal_days'")
+        put("UPDATE hrm_appr_reviews SET appeal_status='decided' WHERE id=?", r1)
+        put("UPDATE hrm_appr_reviews SET status='shared' WHERE id=?", r2)
+        check("a cycle with a review nobody acknowledged cannot close", P.cycle_close(cid, U("pf.od"))[1]
+              == "hrm.perf.err.reviews_unread")
+        put("UPDATE hrm_appr_reviews SET status='completed' WHERE id=?", r2)
+
+        put("UPDATE prob_employees SET employment_status='exited', active=0 WHERE id=?", emp["PF-E2"])
+        put("UPDATE hrm_pips SET status='cancelled' WHERE employee_id=?", emp["PF-E2"])
+        check("no improvement plan for somebody who left, and the manager's list leaves them out",
+              P.pip_create(dict(pf, employee_id=str(emp["PF-E2"])), U("pf.mgr"))[1] == "hrm.perf.err.not_active"
+              and "PF-E2" not in mg.get("/hr/perf/pips/new").get_data(as_text=True))
+        put("UPDATE prob_employees SET employment_status=NULL, active=1 WHERE id=?", emp["PF-E2"])
 
         # ---- lifecycle --------------------------------------------------------------------
         e, ev = P.timeline(U("pf.hrm"), emp["PF-E1"])

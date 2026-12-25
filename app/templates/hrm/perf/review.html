@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% import "hrm/perf/_m.html" as m with context %}
 {% block title %}{{ rv.employee_name }} · {{ rv.cycle_name }}{% endblock %}
-{% set back_parent = url_for('hrm_perf.my_reviews') if level == 'self' else (url_for('hrm_perf.team') if level == 'manager' else url_for('hrm_perf.appraisals')) %}
+{% set back_parent = url_for('hrm_perf.my_reviews') if level == 'self' else (url_for('hrm_perf.team') if level == 'manager' else (url_for('main.my_work') if level == 'appeal' else url_for('hrm_perf.appraisals'))) %}
 {% block head %}{{ m.style() }}{% endblock %}
 {% block content %}
 {% set act = url_for('hrm_perf.review_action', rid=rv.id, action='__') %}
@@ -159,7 +159,8 @@
   <form method="post" action="{{ act|replace('__', 'ack') }}" class="panel hre-sec">{{ m.csrf() }}
     <div class="panel-head"><h3 data-i18n="hrm.perf.rv.ack_title">Acknowledge your review</h3></div>
     <div class="panel-pad">
-      <p class="muted" style="font-size:13.5px" data-i18n="hrm.perf.rv.ack_hint">Acknowledging means you have read it, not that you agree. You can still appeal while the cycle is open.</p>
+      {% if appeal_days %}<p class="muted" style="font-size:13.5px"><span data-i18n="hrm.perf.rv.ack_hint_days">Acknowledging means you have read it, not that you agree. Days you then have to appeal:</span> <b><bdi>{{ appeal_days }}</bdi></b></p>
+      {% else %}<p class="muted" style="font-size:13.5px" data-i18n="hrm.perf.rv.ack_hint">Acknowledging means you have read it, not that you agree. You can still appeal while the cycle is open.</p>{% endif %}
       <div class="field"><label for="ac" data-i18n="hrm.perf.f.comment">Comment</label><textarea id="ac" name="comment" maxlength="2000"></textarea></div>
       <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.rv.ack">Acknowledge</button></div>
     </div>
@@ -179,7 +180,7 @@
 {% endif %}
 
 {# --------------------------------------------------------------- appeal #}
-{% if level == 'self' and rv.status == 'completed' and rv.ack_kind and not rv.appeal_status and rv.cycle_status == 'open' %}
+{% if can_appeal %}
 <form method="post" action="{{ act|replace('__', 'appeal') }}" class="panel hre-sec">{{ m.csrf() }}
   <div class="panel-head"><h3 data-i18n="hrm.perf.rv.appeal_title">Appeal this review</h3></div>
   <div class="panel-pad">
@@ -188,7 +189,7 @@
   </div>
 </form>
 {% endif %}
-{% if level == 'hr' and rv.status == 'appealed' and can('hrm_perf_approve') %}
+{% if decides %}
 <form method="post" action="{{ act|replace('__', 'appeal_decide') }}" class="panel hre-sec">{{ m.csrf() }}
   <div class="panel-head"><h3 data-i18n="hrm.perf.rv.decide_title">Decide the appeal</h3></div>
   <div class="panel-pad">
@@ -215,7 +216,7 @@
 {% endif %}
 
 {# ----------------------------------------------------------------- PIPs #}
-{% if level != 'self' and (pips or level == 'manager' or can('hrm_perf_manage')) %}
+{% if level in ('manager', 'hr') and (pips or level == 'manager' or can('hrm_perf_manage')) %}
 <div class="panel hre-sec">
   <div class="panel-head"><h3 data-i18n="hrm.perf.tab.pips">Improvement plans</h3>
     {% if level == 'manager' or can('hrm_perf_manage') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.pip_new', employee_id=rv.employee_id, review_id=rv.id) }}" data-i18n="hrm.perf.pip.new">Start a PIP</a>{% endif %}</div>
@@ -225,6 +226,6 @@
   </div>
 </div>
 {% endif %}
-{% if level != 'self' %}<p class="hre-sec"><a href="{{ url_for('hrm_perf.timeline', emp_id=rv.employee_id) }}" data-i18n="hrm.perf.lc.open_timeline">Open the lifecycle timeline</a></p>{% endif %}
+{% if level in ('manager', 'hr') %}<p class="hre-sec"><a href="{{ url_for('hrm_perf.timeline', emp_id=rv.employee_id) }}" data-i18n="hrm.perf.lc.open_timeline">Open the lifecycle timeline</a></p>{% endif %}
 </div>
 {% endblock %}

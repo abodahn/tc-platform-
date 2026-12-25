@@ -259,6 +259,18 @@ def _enrol(conn, course, emp_id, by, source, due=None, **kw):
     return eid
 
 
+def _link_request(conn, course_id, emp_id, rid):
+    """The enrolment a request ends up on when _enrol made none (one was already open): both point at each
+    other, so completing the course closes the request too. -> enrolment id or None."""
+    e = conn.execute("SELECT id FROM hrm_enrolments WHERE course_id=? AND employee_id=? AND status IN "
+                     "('assigned','in_progress') ORDER BY id LIMIT 1", (course_id, emp_id)).fetchone()
+    if not e:
+        return None
+    conn.execute("UPDATE hrm_enrolments SET request_id=COALESCE(request_id, ?), updated_at=? WHERE id=?",
+                 (rid, utcnow(), e["id"]))
+    return e["id"]
+
+
 def assign(cid, form, user):
     if not can(user, LM):
         return False, "hrm.learn.err.forbidden"
@@ -288,11 +300,12 @@ def _complete(conn, e, course, score, by):
     conn.execute("UPDATE hrm_enrolments SET status='completed', score=?, completed_at=?, cert_expires_on=?, "
                  "completed_by=?, started_at=COALESCE(started_at, ?), updated_at=? WHERE id=?",
                  (score, now, exp, by, now, now, e["id"]))
-    if e.get("need_id"):
-        conn.execute("UPDATE hrm_training_needs SET status='done', updated_at=? WHERE id=?", (now, e["need_id"]))
-    if e.get("request_id"):
-        conn.execute("UPDATE hrm_training_requests SET status='completed', completed_at=?, updated_at=? WHERE id=? "
-                     "AND status='approved'", (now, now, e["request_id"]))
+    # the course is done however it was reached: the need behind it and any open need for the same course close
+    conn.execute("UPDATE hrm_training_needs SET status='done', enrolment_id=COALESCE(enrolment_id, ?), updated_at=? "
+                 "WHERE id=? OR (employee_id=? AND course_id=? AND status IN ('open','planned'))",
+                 (e["id"], now, e.get("need_id"), e["employee_id"], e["course_id"]))
+    conn.execute("UPDATE hrm_training_requests SET status='completed', completed_at=?, updated_at=? WHERE "
+                 "(id=? OR enrolment_id=?) AND status='approved'", (now, now, e.get("request_id"), e["id"]))
     if course.get("skill_id") and course.get("skill_level"):
         from app.hrm.learn import skills as SK
         SK.record(conn, e["employee_id"], course["skill_id"], course["skill_level"], by, d.isoformat(),
@@ -570,6 +583,8 @@ def close_register(sid, user):
         if len(get_session(conn, sid, user)["invites"]) != len(s["invites"]):
             return False, "hrm.learn.err.scope_invites"
         now = utcnow()
+        if s["starts_at"] > now:             # both naive UTC: nobody attended a class that has not begun
+            return False, "hrm.learn.err.not_started"
         conn.execute("UPDATE hrm_course_invites SET status='absent', marked_by=?, marked_at=? WHERE session_id=? AND "
                      "status IN ('invited','confirmed','waitlisted')", (user["username"], now, sid))
         conn.execute("UPDATE hrm_course_sessions SET status='closed', register_closed_at=?, register_closed_by=?, "
@@ -688,7 +703,8 @@ def request_create(form, user):
                                                       title, url, just, sess, "approved" if auto else "requested",
                                                       user["id"], now, now)).lastrowid
         if auto:
-            eid = _enrol(conn, c, emp, user["username"], "request", request_id=rid)
+            eid = _enrol(conn, c, emp, user["username"], "request", request_id=rid) or \
+                _link_request(conn, cid, emp, rid)
             conn.execute("UPDATE hrm_training_requests SET enrolment_id=?, decided_at=?, decision_reason='auto' "
                          "WHERE id=?", (eid, now, rid))
         S.audit(conn, user, "hrm_learn_request", f"request {rid} for employee {emp}")
@@ -718,7 +734,8 @@ def _on_close(conn, inst, status, outcome):
         eid = None
         c = r["course_id"] and get_course(conn, r["course_id"])
         if c:
-            eid = _enrol(conn, c, r["employee_id"], "workflow", "request", request_id=rid, session_id=r["session_id"])
+            eid = _enrol(conn, c, r["employee_id"], "workflow", "request", request_id=rid, session_id=r["session_id"]) \
+                or _link_request(conn, c["id"], r["employee_id"], rid)
             if r["session_id"] and not conn.execute("SELECT id FROM hrm_course_invites WHERE session_id=? AND "
                                                     "employee_id=?", (r["session_id"], r["employee_id"])).fetchone():
                 s = conn.execute("SELECT status FROM hrm_course_sessions WHERE id=?", (r["session_id"],)).fetchone()
@@ -738,6 +755,43 @@ def _on_close(conn, inst, status, outcome):
 
 
 wf.ON_CLOSE[PROCESS] = _on_close
+
+
+def exit_learning(conn, emp_id, lwd, user, reason):
+    """A leaver's open learning (called by exit/people_close, the caller commits): requests, enrolments, needs, and
+    the seats in classes held after the last working day (each goes to the next on the waitlist). A class up to
+    that day keeps its register. -> what was closed."""
+    from app.timefmt import local
+    out, now, by = [], utcnow(), (user or {}).get("username") or "system"
+    for r in conn.execute("SELECT id, status, wf_instance_id FROM hrm_training_requests WHERE employee_id=? AND "
+                          "status IN ('requested','approved') ORDER BY id", (emp_id,)).fetchall():
+        inst = r["status"] == "requested" and r["wf_instance_id"] and wf._load(conn, r["wf_instance_id"])
+        if inst and inst["status"] == "open":
+            conn.execute("UPDATE hrm_wf_tasks SET status='cancelled' WHERE instance_id=? AND status='open'",
+                         (inst["id"],))
+            wf._close(conn, inst, "cancelled", "cancelled", by, inst["current_step"])
+            wf._log(conn, inst["id"], "cancel_reason", by, None, None, reason)
+        conn.execute("UPDATE hrm_training_requests SET status='cancelled', decision_reason=?, updated_at=? WHERE id=?",
+                     (reason, now, r["id"]))
+        out.append(f"training request {r['id']}: {r['status']} -> cancelled")
+    for r in conn.execute("SELECT id, status FROM hrm_enrolments WHERE employee_id=? AND status IN "
+                          "('assigned','in_progress') ORDER BY id", (emp_id,)).fetchall():
+        conn.execute("UPDATE hrm_enrolments SET status='cancelled', updated_at=? WHERE id=?", (now, r["id"]))
+        out.append(f"enrolment {r['id']}: {r['status']} -> cancelled")
+    n = conn.execute("UPDATE hrm_training_needs SET status='dismissed', updated_at=? WHERE employee_id=? AND status IN "
+                     "('open','planned')", (now, emp_id)).rowcount or 0
+    if n:
+        out.append(f"training needs dismissed: {n}")
+    for i in conn.execute("SELECT i.id, i.status, i.session_id, s.starts_at, s.capacity FROM hrm_course_invites i JOIN "
+                          "hrm_course_sessions s ON s.id=i.session_id WHERE i.employee_id=? AND s.status='open' AND "
+                          "i.status IN ('invited','confirmed','waitlisted') ORDER BY i.id", (emp_id,)).fetchall():
+        if local(i["starts_at"], 10, clt=False) <= str(lwd)[:10]:
+            continue
+        conn.execute("UPDATE hrm_course_invites SET status='declined', responded_at=? WHERE id=?", (now, i["id"]))
+        if i["status"] == "confirmed":
+            _promote(conn, i["session_id"], i["capacity"] or 0)
+        out.append(f"class seat {i['id']}: {i['status']} -> declined")
+    return out
 
 
 def get_request(conn, rid):

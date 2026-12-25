@@ -12,7 +12,7 @@
   <div class="sub">{{ s.starts_at|lt(16) }}{% if s.ends_at %} → {{ s.ends_at|lt(16) }}{% endif %}{% if s.location %} · {{ s.location }}{% endif %}{% if s.trainer %} · {{ s.trainer }}{% endif %} · {{ m.st(s.status, 'learn') }}</div>
 </div>
   {% if lm and open %}<div class="hre-acts">
-    <form method="post">{{ m.csrf() }}<input type="hidden" name="part" value="close"><button class="btn btn-primary btn-sm" data-i18n="hrm.learn.sess.close">Close register</button></form>
+    {% if begun %}<form method="post">{{ m.csrf() }}<input type="hidden" name="part" value="close"><button class="btn btn-primary btn-sm" data-i18n="hrm.learn.sess.close">Close register</button></form>{% endif %}
     <form method="post">{{ m.csrf() }}<input type="hidden" name="part" value="cancel"><button class="btn btn-ghost btn-sm" data-i18n="hrm.learn.sess.cancel">Cancel class</button></form>
   </div>{% endif %}
 </div>

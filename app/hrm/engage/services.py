@@ -1138,6 +1138,21 @@ def acknowledge_paper(vid, ack_id, user):
     return _run(go)
 
 
+def exit_policy_acks(conn, emp_id, lwd, user, reason):
+    """A leaver no longer owes an acknowledgement (called by exit/people_close, the caller commits): the
+    unsigned lines of published policies go, a signed one stays as the record. -> what was closed."""
+    vids = [r["version_id"] for r in conn.execute(
+        "SELECT a.version_id FROM hrm_policy_acks a JOIN hrm_policy_versions v ON v.id=a.version_id WHERE "
+        "a.employee_id=? AND a.acknowledged_at IS NULL AND v.status='published' ORDER BY a.version_id",
+        (emp_id,)).fetchall()]
+    for vid in vids:
+        conn.execute("DELETE FROM hrm_policy_acks WHERE version_id=? AND employee_id=? AND acknowledged_at IS NULL",
+                     (vid, emp_id))
+        conn.execute("UPDATE hrm_policy_versions SET audience_count=audience_count-1 WHERE id=? AND audience_count>0",
+                     (vid,))
+    return [f"policy version {vid}: unsigned -> removed from the list" for vid in vids]
+
+
 _REFRESHED_ON = [None]       # Cairo date of the last refresh_audiences run in this process
 
 

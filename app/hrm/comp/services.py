@@ -411,6 +411,20 @@ def _sync_ctx(conn, c):
                      (json.dumps(_ctx(conn, c)), c["wf_instance_id"]))
 
 
+def exit_proposals(conn, emp_id, lwd, user, reason):
+    """A leaver's raise proposals in a running cycle are taken out (called by exit/people_close, the caller
+    commits), and the cycle's approval context follows. -> what was closed."""
+    out = []
+    for p in conn.execute("SELECT p.id, p.cycle_id FROM hrm_comp_proposals p JOIN hrm_comp_cycles c ON c.id=p.cycle_id "
+                          "WHERE p.employee_id=? AND p.status='open' AND c.status IN "
+                          "('draft','open','in_review','approved') ORDER BY p.id", (emp_id,)).fetchall():
+        conn.execute("UPDATE hrm_comp_proposals SET status='rejected', hr_note=?, updated_by=?, updated_at=? WHERE id=?",
+                     (reason[:300], (user or {}).get("username") or "system", utcnow(), p["id"]))
+        _sync_ctx(conn, _cycle(conn, p["cycle_id"]))
+        out.append(f"raise proposal {p['id']}: open -> rejected")
+    return out
+
+
 def send_for_approval(user, cid):
     conn = get_db()
     try:
@@ -594,6 +608,13 @@ def cycle_detail(user, cid, lang="en"):
             p["mine"] = bool(me and p["manager_employee_id"] == me)
             p["self"] = bool(me and p["employee_id"] == me)
             props.append(p)
+        # the last shared appraisal result, only on lines whose review this user may open (their team, or HR
+        # performance in scope); information only, never a raise formula
+        from app.hrm.perf.services import last_shared_rating
+        seen = [p["employee_id"] for p in props if p["self"] or p["mine"] or can(user, "hrm_perf_view")]
+        last = last_shared_rating(conn, seen)
+        for p in props:
+            p["last_rating"] = last.get(p["employee_id"])
         c["proposals"] = props
         c["summary"] = summarize(c, props)
         c["hr_review_open"] = _hr_review_open(conn, c)

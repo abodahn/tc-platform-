@@ -215,6 +215,8 @@ def complete(conn, x, user):
     conn.execute("UPDATE hrm_exits SET status='completed', completed_at=?, updated_at=? WHERE id=?",
                  (utcnow(), utcnow(), x["id"]))
     S.audit(conn, user, "hrm_exit_completed", f"{emp['employee_code']}: lwd {lwd}")
+    from app.hrm.exit.people_close import close_people_records      # reviews, training, raises, policy lists
+    close_people_records(conn, emp["id"], lwd, user)
 
 
 def _cancel_instance(conn, inst_id, by, reason):
