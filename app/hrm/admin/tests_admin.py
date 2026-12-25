@@ -183,8 +183,8 @@ def run():
 
         # ---- per-key permissions ----
         A = U("ad.hradm")
-        check("HR admin (no time approval) cannot change overtime rates",
-              AD.propose(A, "time.ot_rate.night", "2", D(0), "r")[1] == "hrm.adm.err.forbidden")
+        check("HR admin (no time approval) cannot change overtime rules",
+              AD.propose(A, "time.ot_min_minutes", "30", D(0), "r")[1] == "hrm.adm.err.forbidden")
         check("HR admin can change an analytics setting", AD.propose(A, "an.min_cell", "4", D(0), "r")[1] is None)
         check("HR manager (time approval) can change the HR leave threshold",
               AD.propose(H, "time.leave_hr_days", "5", D(0), "r")[1] is None)

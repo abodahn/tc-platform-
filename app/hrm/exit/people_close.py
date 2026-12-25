@@ -8,14 +8,18 @@ from app.hrm.core import services as S
 log = logging.getLogger(__name__)
 
 
+def _exit_trips(conn, emp_id, lwd, actor, reason):
+    from app.hrm.travel.services import cancel_for_leaver
+    n = cancel_for_leaver(conn, emp_id, lwd, actor or {"username": "system"})
+    return [f"{n} trip(s) cancelled"] if n else []
+
+
 def _parts():
     from app.hrm.comp.services import exit_proposals
     from app.hrm.engage.services import exit_policy_acks
     from app.hrm.learn.services import exit_learning
     from app.hrm.perf.services import exit_pips, exit_reviews
-    return (exit_reviews, exit_pips, exit_learning, exit_proposals, exit_policy_acks,
-            # trips: add the travel module's function here, same signature (lane 9)
-            )
+    return (exit_reviews, exit_pips, exit_learning, exit_proposals, exit_policy_acks, _exit_trips)
 
 
 def close_people_records(conn, emp_id, lwd, actor):

@@ -438,7 +438,7 @@ def run():
         put("UPDATE hrm_pips SET status='cancelled' WHERE employee_id=?", emp["PF-E2"])
         check("no improvement plan for somebody who left, and the manager's list leaves them out",
               P.pip_create(dict(pf, employee_id=str(emp["PF-E2"])), U("pf.mgr"))[1] == "hrm.perf.err.not_active"
-              and "PF-E2" not in mg.get("/hr/perf/pips/new").get_data(as_text=True))
+              and f'value="{emp["PF-E2"]}"' not in mg.get("/hr/perf/pips/new").get_data(as_text=True))
         put("UPDATE prob_employees SET employment_status=NULL, active=1 WHERE id=?", emp["PF-E2"])
 
         # ---- lifecycle --------------------------------------------------------------------

@@ -63,7 +63,7 @@ _HRA_LINKS = {
                ("hrm.core.nav.exits", "hrm_exit.exits", ("hrm_exit_view", "hrm_exit_manage")),
                ("hrm.core.nav.import", "hrm_core.import_page", ("hrm_core_manage", "hrm_changes_manage"))],
     "settings": [("hrm.core.nav.rules", "hrm_core.rules", "hrm_core_manage"),
-                 ("hrm.core.nav.links", "hrm_core.links", ("hrm_core_manage", "hrm_changes_manage"))],
+                 ("hrm.core.nav.links", "hrm_core.links", ("hrm_core_manage",))],
 }
 HUB_SECTIONS = [(k, i, (0 if k in ("self", "team", "people") else ph), _HRA_LINKS.get(k, []) + links)
                 for k, i, ph, links in HUB_SECTIONS]
