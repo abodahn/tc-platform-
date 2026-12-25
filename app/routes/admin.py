@@ -7,9 +7,10 @@ audit logs. All write actions are audit-logged.
 import json
 
 from flask import (Blueprint, render_template, request, redirect, url_for,
-                   flash, abort, session)
+                   flash, abort, session, jsonify)
 from werkzeug.security import generate_password_hash
 
+from config import Config
 from app.db import get_db, log_audit, utcnow
 from app.timefmt import local
 from app.auth import permission_required, current_user
@@ -688,6 +689,97 @@ def maintenance_mode():
     maint_mode.switch(on, request.form.get("note"), current_user(), request.remote_addr or "")
     flash("maint.on_done" if on else "maint.off_done", "success")
     return redirect(url_for("admin.index"))
+
+
+# ==========================================================================
+# Live monitor (owner, 2026-12-26): who is on, where, doing what (app/livemon.py)
+# ==========================================================================
+def _live(view, *args):
+    _super_admin_only()
+    conn = get_db()
+    try:
+        out = view(conn, *args)
+    finally:
+        conn.close()
+    if out is None:
+        abort(404)
+    resp = jsonify(out)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def _live_days():
+    n = request.args.get("days", 1, type=int)
+    return n if n in (1, 7, 30) else 1
+
+
+@bp.route("/live")
+@permission_required("access_admin")
+def live():
+    _super_admin_only()
+    from app import livemon
+    return render_template("admin_live.html", active="admin", rooms=livemon.ROOMS, tz=Config.TC_TZ)
+
+
+@bp.route("/live/poll")
+@permission_required("access_admin")
+def live_poll():
+    from app import livemon
+    return _live(livemon.poll, request.args.get("since", 0, type=int), request.args.get("beat", 0, type=int))
+
+
+@bp.route("/live/overview")
+@permission_required("access_admin")
+def live_overview():
+    from app import livemon
+    return _live(livemon.overview, _live_days())
+
+
+@bp.route("/live/person/<path:username>")
+@permission_required("access_admin")
+def live_person(username):
+    from app import livemon
+    return _live(livemon.person, username)
+
+
+@bp.route("/live.xlsx")
+@permission_required("access_admin")
+def live_xlsx():
+    """The people table as a sheet, for the days picked on the screen."""
+    _super_admin_only()
+    import io
+    import openpyxl
+    from datetime import datetime, timezone
+    from openpyxl.styles import Font
+    from openpyxl.utils import get_column_letter
+    from app import livemon
+    from app.services.file_view import file_response
+    days = _live_days()
+    conn = get_db()
+    try:
+        rows = livemon.people_table(conn, days)
+    finally:
+        conn.close()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Today" if days == 1 else "Last %d days" % days
+    ws.append(["Name", "Username", "Role", "Sign-ins", "Visits", "Minutes online", "Pages opened",
+               "Actions", "Refused", "Last seen"])
+    for r in rows:
+        ws.append([r["name"], r["u"], r["role"], r["logins"], r["visits"], r["minutes"], r["views"],
+                   r["actions"], r["refused"],
+                   local(datetime.fromtimestamp(r["last"], timezone.utc), 16) if r["last"] else "never"])
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    ws.freeze_panes = "B2"
+    ws.auto_filter.ref = ws.dimensions
+    for i, col in enumerate(ws.iter_cols(), start=1):
+        ws.column_dimensions[get_column_letter(i)].width = min(max(len(str(c.value or "")) for c in col) + 3, 40)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return file_response(buf.getvalue(),
+                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                         "users_activity_%dd.xlsx" % days)
 
 
 @bp.route("/errors")

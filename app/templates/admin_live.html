@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}Live monitor{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin-live.css') }}">{% endblock %}
+{% block content %}
+{#- Owner, 2026-12-26: who is on, where, doing what, and the server's pulse. Data: app/livemon.py;
+    drawing: js/admin-live.js (polls /admin/live/poll every 3 s while this page is visible). #}
+{% set room_icon = {'procurement': 'cart', 'maintenance': 'wrench', 'warehouse': 'boxes', 'factory': 'factory',
+                    'orders': 'target', 'hr': 'users', 'reports': 'chart', 'talk': 'chat', 'home': 'grid'} %}
+{% set room_name = {'procurement': 'Procurement', 'maintenance': 'Maintenance', 'warehouse': 'Warehouse',
+                    'factory': 'Factory floor', 'orders': 'Orders and planning', 'hr': 'HR', 'reports': 'Reports',
+                    'talk': 'Chat and calls', 'home': 'Home and admin'} %}
+<div id="live" data-tz="{{ tz }}" data-poll="{{ url_for('admin.live_poll') }}"
+     data-overview="{{ url_for('admin.live_overview') }}" data-person="{{ url_for('admin.live_person', username='_U_') }}"
+     data-xlsx="{{ url_for('admin.live_xlsx') }}">
+<div class="page-head">
+  <div>
+    <h1 data-i18n="live.title">Live monitor</h1>
+    <div class="sub" data-i18n="live.sub">Who is on the system right now, where they are and what they are doing.</div>
+  </div>
+  <div class="flex gap wrap lv-head">
+    <span class="lv-link" id="lvLink" role="status"><i></i><span data-i18n="live.on">Live</span></span>
+    <button class="btn btn-ghost btn-sm" type="button" id="lvFull"><svg class="ico" aria-hidden="true"><use href="#i-monitor"></use></svg> <span data-i18n="live.full">Full screen</span></button>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('admin.index') }}" data-i18n="admin.title">Admin Center</a>
+  </div>
+</div>
+
+<section class="lv-pulse" id="lvPulse" data-state="ok">
+  <div class="lv-now">
+    <svg class="lv-heart" id="lvHeart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.6 4.3 13a5 5 0 0 1 7.1-7.1l.6.6.6-.6a5 5 0 0 1 7.1 7.1z"/></svg>
+    <div><b id="lvOnline">0</b> <span data-i18n="live.online">online now</span>
+      <small id="lvSplit"></small></div>
+  </div>
+  <div class="lv-ecg"><canvas id="lvEcg" aria-hidden="true"></canvas></div>
+  <p class="lv-verdict" id="lvVerdict" role="status"></p>
+  <dl class="lv-read">
+    <div><dt data-i18n="live.r.rpm">Requests a minute</dt><dd id="rRpm">–</dd></div>
+    <div><dt data-i18n="live.r.ms">Usual answer</dt><dd id="rMs">–</dd></div>
+    <div><dt data-i18n="live.r.slowest">Slowest, 5 min</dt><dd id="rSlow">–</dd></div>
+    <div><dt data-i18n="live.r.db">Database</dt><dd id="rDb">–</dd></div>
+    <div><dt data-i18n="live.r.errors">Failed, 5 min</dt><dd id="rErr">–</dd></div>
+    <div id="rMemBox" hidden><dt data-i18n="live.r.mem">Memory</dt><dd id="rMem">–</dd></div>
+    <div><dt data-i18n="live.r.up">Running for</dt><dd id="rUp">–</dd></div>
+  </dl>
+  <p class="lv-hint" data-i18n="live.beat_hint">Each spike is one request the server answered. Taller means slower, red means it failed.</p>
+</section>
+
+<div class="lv-mid">
+  <section class="panel lv-map" aria-labelledby="lvMapT">
+    <div class="lv-ph"><h2 id="lvMapT" data-i18n="live.map">Where everyone is</h2>
+      <p data-i18n="live.map_hint">People move between rooms as they open pages. Press a name for the full story.</p></div>
+    <div class="lv-rooms" id="lvRooms">
+      {% for r in rooms %}
+      <div class="lv-room" data-room="{{ r }}">
+        <h3><svg class="ico" aria-hidden="true"><use href="#i-{{ room_icon[r] }}"></use></svg>
+          <span data-i18n="live.room.{{ r }}">{{ room_name[r] }}</span> <b class="lv-n" hidden></b></h3>
+        <div class="lv-folk"></div>
+        <span class="lv-nobody" data-i18n="live.room_empty">Nobody here</span>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  <section class="panel lv-feed" aria-labelledby="lvFeedT">
+    <div class="lv-ph"><h2 id="lvFeedT" data-i18n="live.feed">What is happening</h2>
+      <div class="seg" id="lvFilter" role="group" aria-labelledby="lvFeedT">
+        <button type="button" class="on" aria-pressed="true" data-f="all" data-i18n="live.f.all">All</button>
+        <button type="button" aria-pressed="false" data-f="do" data-i18n="live.f.do">Actions</button>
+        <button type="button" aria-pressed="false" data-f="in" data-i18n="live.f.in">Sign-ins</button>
+        <button type="button" aria-pressed="false" data-f="bad" data-i18n="live.f.bad">Problems</button>
+      </div></div>
+    <div class="lv-scroll" tabindex="0" aria-labelledby="lvFeedT"><ol id="lvFeed" data-show="all"></ol>
+      <p class="muted lv-empty" id="lvFeedNone" data-i18n="live.feed_empty">Nothing yet. The first page anyone opens shows here.</p></div>
+  </section>
+</div>
+
+<section class="panel lv-people" aria-labelledby="lvPeopleT">
+  <div class="lv-ph"><h2 id="lvPeopleT" data-i18n="live.people">People</h2>
+    <div class="lv-tools">
+      <div class="seg" id="lvDays" role="group" aria-labelledby="lvPeopleT">
+        <button type="button" class="on" aria-pressed="true" data-d="1" data-i18n="live.d.1">Today</button>
+        <button type="button" aria-pressed="false" data-d="7" data-i18n="live.d.7">7 days</button>
+        <button type="button" aria-pressed="false" data-d="30" data-i18n="live.d.30">30 days</button>
+      </div>
+      <input type="search" class="input" id="lvFind" autocomplete="off" data-i18n-ph="live.find" placeholder="Find a name or role" aria-label="Find a name or role">
+      <select id="lvSort" class="input" aria-label="Sort by"></select>
+      <button type="button" class="btn btn-ghost btn-sm" id="lvUnfilter" hidden></button>
+      <a data-file-download class="btn btn-ghost btn-sm" id="lvXlsx" href="{{ url_for('admin.live_xlsx') }}?days=1"><svg class="ico" aria-hidden="true"><use href="#i-download"></use></svg> <span data-i18n="live.xlsx">Excel</span></a>
+    </div></div>
+  <div class="lv-tablebox"><table class="tbl lv-table"><thead><tr id="lvCols"></tr></thead><tbody id="lvRows"></tbody></table></div>
+  <p class="muted lv-empty" id="lvRowsNone" hidden></p>
+  <div class="lv-foot"><button type="button" class="btn btn-ghost btn-sm" id="lvMore" hidden></button>
+    <p class="muted"><span id="lvSince"></span> <span data-i18n="live.visits_hint">A visit starts when someone comes back after 30 minutes or more. People who stay signed in visit without signing in again.</span></p></div>
+</section>
+
+<div class="lv-low">
+  <section class="panel" aria-labelledby="lvWeekT">
+    <div class="lv-ph"><h2 id="lvWeekT" data-i18n="live.week">The week by hour</h2>
+      <p data-i18n="live.week_hint">Darker means more people. Press an hour to read it.</p></div>
+    <div class="lv-week" id="lvWeek"></div>
+    <p class="lv-weeksay" id="lvWeekSay" role="status"></p>
+  </section>
+  <section class="panel" aria-labelledby="lvAlertsT">
+    <div class="lv-ph"><h2 id="lvAlertsT" data-i18n="live.alerts">Needs a look</h2></div>
+    <ul class="lv-alerts" id="lvAlerts"></ul>
+  </section>
+</div>
+<p class="muted lv-privacy" data-i18n="live.privacy">Only super admins see this. Chat text, surveys and ethics reports are never recorded. Page history is kept for 60 days.</p>
+
+<dialog class="tc-dialog lv-person" id="lvPerson" aria-labelledby="lvPersonT"></dialog>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/admin-live.js') }}"></script>{% endblock %}

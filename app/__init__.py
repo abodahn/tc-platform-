@@ -146,6 +146,11 @@ def create_app():
         threading.Thread(target=_bootstrap_schema, daemon=True,
                          name="tc-db-bootstrap").start()
 
+    # Who is on, where and doing what (/admin/live). First in: a request refused
+    # by any guard below still counts, and its time is the whole time.
+    from app import livemon
+    livemon.init_app(app)
+
     # CSRF protection for all state-changing requests
     from app.csrf import init_csrf
     init_csrf(app)
@@ -467,6 +472,7 @@ def create_app():
             from app.services import errlog
             err_code = errlog.record(e, request.method, getattr(request, "path", ""),
                                      ((getattr(g, "user", None) or {}).get("username") or ""))
+            g.err_code = err_code
         except Exception:  # noqa: BLE001
             app.logger.exception("error while recording 500")
         try:

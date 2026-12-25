@@ -1379,6 +1379,12 @@ def init_db():
             _err_schema(conn)
         except Exception:
             conn.rollback()
+        # Live monitor — live_events, live_days
+        try:
+            from app.livemon import ensure_schema as _live_schema
+            _live_schema(conn)
+        except Exception:
+            conn.rollback()
         # In-app calls — call_rooms, call_members, call_signals
         try:
             from app.calls.schema import ensure_schema as _calls_schema
@@ -1511,3 +1517,5 @@ def log_audit(username, action, detail="", ip=""):
         conn.commit()
     finally:
         conn.close()
+    from app import livemon
+    livemon.on_audit(username, action, ip)
