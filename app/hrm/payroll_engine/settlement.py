@@ -183,19 +183,39 @@ def penalty_day(conn, emp_id, lwd):
         return rates.daily_rate(basic)
 
 
-def _unpaid_leave_days(conn, emp_id, a, b):
-    """Approved unpaid-leave days inside a..b, counted as the month totals count them."""
+def days_off_until(conn, until, first):
+    """{employee_id: {absent_days, unpaid_leave_days, sick_days}} from `first` (a date) up to the last working
+    day of each leaver (`until` = {employee_id: 'YYYY-MM-DD'}), counted as the month totals count them
+    (time/engine). Read from the records, never as "the closed total less the days after": completing an exit
+    shortens the leave that runs past the last day, and the total of a closed month does not move with it."""
     from app.hrm.time import engine as TE
+    from app.hrm.time.constants import EXC_COUNTED
+    out = {i: dict.fromkeys(("absent_days", "unpaid_leave_days", "sick_days"), ZERO) for i in until}
+    if not until:
+        return out
+    a, b = first.isoformat(), max(until.values())
+    only, ids = TE._only(set(until))
+    half = {key for key, (_t, h) in TE.approved_leave(conn, first, TE.as_date(b), set(until)).items() if h}
+    for r in conn.execute("SELECT employee_id, work_date FROM hrm_att_exceptions WHERE kind='absence' AND work_date>=? "
+                          f"AND work_date<=? AND status IN ({','.join('?' * len(EXC_COUNTED))})" + only,
+                          [a, b, *EXC_COUNTED] + ids).fetchall():
+        if r["work_date"] <= until.get(r["employee_id"], ""):
+            out[r["employee_id"]]["absent_days"] += k.days("0.5" if (r["employee_id"], r["work_date"]) in half else 1)
+    types = {r["code"]: r for r in conn.execute("SELECT code, is_paid, count_basis FROM hrm_leave_types").fetchall()}
     wk, hol = TE.calendar(conn)
-    total = ZERO
-    for r in conn.execute("SELECT l.from_date, l.to_date, l.days, t.count_basis FROM ppl_leave l JOIN hrm_leave_types t "
-                          "ON t.code=l.leave_type WHERE l.employee_id=? AND l.status='approved' AND l.leave_type<>'sick' "
-                          "AND COALESCE(t.is_paid,0)=0 AND l.from_date<=? AND l.to_date>=?",
-                          (emp_id, b.isoformat(), a.isoformat())).fetchall():
-        x, y = max(TE.as_date(r["from_date"]), a), min(TE.as_date(r["to_date"]), b)
-        n = Decimal(TE._working_days(x, y, wk, hol) if r["count_basis"] == "working" else (y - x).days + 1)
-        total += min(n, Decimal(1)) / 2 if r["days"] is not None and float(r["days"]) < 1 else n
-    return total
+    for r in conn.execute("SELECT employee_id, leave_type, from_date, to_date, days FROM ppl_leave WHERE status='approved' "
+                          "AND from_date<=? AND to_date>=?" + only, [b, a] + ids).fetchall():
+        lt, sick = types.get(r["leave_type"] or ""), (r["leave_type"] or "") == "sick"
+        if r["employee_id"] not in until or not lt or (lt["is_paid"] and not sick):
+            continue
+        x, y = max(TE.as_date(r["from_date"]), first), min(TE.as_date(r["to_date"]), TE.as_date(until[r["employee_id"]]))
+        if x > y:
+            continue
+        n = TE._working_days(x, y, wk, hol) if lt["count_basis"] == "working" else (y - x).days + 1
+        if r["days"] is not None and float(r["days"]) < 1:
+            n = min(n, 1) * Decimal("0.5")
+        out[r["employee_id"]]["sick_days" if sick and lt["is_paid"] else "unpaid_leave_days"] += k.days(n)
+    return out
 
 
 def overpaid_after_lwd(conn, emp_id, lwd):
@@ -205,9 +225,8 @@ def overpaid_after_lwd(conn, emp_id, lwd):
     never more than what the run really gave him (net + the loan it repaid).
     shortcut: gross of tax and social insurance; recompute the month if Finance wants them netted."""
     from app.hrm.payroll import rules as PR
-    from app.hrm.payroll_engine import params, rates
+    from app.hrm.payroll_engine import attendance, params, rates
     from app.hrm.time import engine as TE
-    from app.hrm.time.constants import EXC_COUNTED
     d = date.fromisoformat(str(lwd)[:10])
     total, seen = ZERO, set()
     for run in conn.execute("SELECT r.id, r.period, r.rules_json, e.net, e.inputs_json FROM hrm_pay_runs r "
@@ -224,24 +243,24 @@ def overpaid_after_lwd(conn, emp_id, lwd):
             (run["id"], emp_id)).fetchall()}
         stopped = Decimal(str(lines.get("PRORATION", (0, {}))[1].get("nonworking_days") or 0))
         docked = sum((Decimal(str(lines[c][1].get("days") or 0)) for c in ("ABSENCE", "UNPAID") if c in lines), ZERO)
+        sick = Decimal(str(lines.get("SICK", (0, {}))[1].get("raw_days") or 0))
         exit_month = first <= d
-        kept = ZERO                             # days up to the last day the run already docked
+        # the days up to the last day the run was right to dock
+        kept = days_off_until(conn, {emp_id: d.isoformat()}, first)[emp_id] if exit_month and (docked or sick) else {}
         with params.overlay(PR.overlay_from_snapshot(snap), reset=True):
             dm = Decimal(str(params.value("P-DAYS-MONTH")))
             after = (dm - min(Decimal(d.day), dm) if d < last else ZERO) if exit_month else dm
-            if exit_month and docked:
-                marks = ",".join("?" * len(EXC_COUNTED))
-                kept += Decimal(conn.execute(
-                    "SELECT COUNT(*) AS n FROM hrm_att_exceptions WHERE employee_id=? AND kind='absence' AND work_date>=? "
-                    f"AND work_date<=? AND status IN ({marks})",
-                    (emp_id, first.isoformat(), d.isoformat(), *EXC_COUNTED)).fetchone()["n"])
-                kept += _unpaid_leave_days(conn, emp_id, first, d)
             join = lines.get("PRORATION", (0, {}))[1].get("join_day")
             pre = Decimal(rates.pre_hire_nonworking_days(join)) if join else ZERO      # joined this same month
-            n = after - (stopped - pre) - max(docked - kept, ZERO)
+            n = after - (stopped - pre) - max(
+                docked - kept.get("absent_days", ZERO) - kept.get("unpaid_leave_days", ZERO), ZERO)
             if n <= 0:
                 continue
-            due = rates.proration_deduction(json.loads(run["inputs_json"] or "{}").get("basic") or "0", n)
+            basic = json.loads(run["inputs_json"] or "{}").get("basic") or "0"
+            due = rates.proration_deduction(basic, n)
+            sick = min(max(sick - kept.get("sick_days", ZERO), ZERO), n)
+            if sick:                            # a sick day after the last day already lost its part
+                due -= attendance.sick_leave_deduction(basic, sick)
         worked = dm - stopped - docked
         prorate = str((snap.get("P-ALW-PRORATE") or {}).get("value") or "0") not in ("0", "0.0")
         for code, (amt, _t) in lines.items():

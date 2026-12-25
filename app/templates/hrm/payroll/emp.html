@@ -21,7 +21,7 @@
 </div>
 {% if emp.issues %}
 <div class="panel"><div class="panel-pad pay-stack">
-  {% for i in emp.issues %}<div class="pay-warn"><b class="{{ 'pay-bad' if i.severity == 'Critical' }}">{{ i.severity }}</b> <bdi>{{ i.code }}</bdi> — {{ i.message if show_amounts else '•••' }}</div>{% endfor %}
+  {% for i in emp.issues %}<div class="pay-warn"><b class="{{ 'pay-bad' if i.severity == 'Critical' }}" data-i18n="hrm.pay.sev.{{ i.severity }}">{{ i.severity }}</b> <bdi>{{ i.code }}</bdi> — {% if show_amounts %}<span data-i18n="hrm.pay.iss.{{ i.code }}">{{ i.message }}</span>{% if i.detail %} <bdi>{{ i.detail }}</bdi>{% endif %}{% else %}•••{% endif %}</div>{% endfor %}
 </div></div>
 {% endif %}
 <div class="panel">

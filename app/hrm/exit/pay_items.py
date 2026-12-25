@@ -27,7 +27,8 @@ def still_open(conn, x):
     pens = conn.execute("SELECT id, period, days, reason FROM hrm_penalty_ledger WHERE employee_id=? AND ("
                         "(kind='manual' AND status IN ('pending','approved') AND period>?) OR "
                         f"(kind='manual' AND status='pending' AND period IN {_LOCKED}) OR "
-                        "(kind='carried' AND status='approved' AND period>=?)) ORDER BY id", (emp, month, month)).fetchall()
+                        "(kind='carried' AND status='approved' AND period=?)) ORDER BY id", (emp, month, month)).fetchall()
+    # carried: the exit month's row only. A later month's row is what is left of the same days
     rate = penalty_day(conn, emp, x["lwd"]) if pens else None
     for r in pens:
         out.append({"src": "pen", "src_id": r["id"], "label": r["period"], "reason": r["reason"], "period": r["period"],
@@ -96,6 +97,8 @@ def close(conn, x, user):
                          "status IN ('pending','approved')", (by, now, note, r["src_id"]))
         elif r["src"] == "pen":
             conn.execute("UPDATE hrm_penalty_ledger SET status='void', checker=? WHERE id=?", (by, r["src_id"]))
+            conn.execute("UPDATE hrm_penalty_ledger SET status='void', checker=? WHERE employee_id=? AND kind='carried' "
+                         "AND status='approved' AND period>?", (by, x["employee_id"], x["lwd"][:7]))
         else:
             conn.execute("UPDATE hrm_pay_inputs SET status='settled', error=? WHERE id=?", (note, r["src_id"]))
         S.audit(conn, user, "hrm_exit_item_closed", f"{x['reference']}: {r['src']} {r['src_id']} -> closed, "

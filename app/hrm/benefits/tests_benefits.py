@@ -234,6 +234,17 @@ def run():
         check("many: a plain user is refused, no CSRF token is refused",
               cl["bn.plain"].post("/hr/benefits-admin/enrol-many", data=dict(many, _csrf="tok")).status_code == 403
               and cl["bn.hr"].post("/hr/benefits-admin/enrol-many", data=many).status_code in (400, 403) and n_enr() == n0)
+        # an exit still open: its last working day is before the start of the cover
+        ex = c.execute("INSERT INTO hrm_exits (employee_id, kind, lwd, status) VALUES (?,'resignation','2027-01-31','in_progress')",
+                       (emp["BN-2"],)).lastrowid
+        c.commit()
+        leaving = "hrm.ben.elig.leaving"
+        check("leaver: not enrolled with the department, nor alone, once the last day has passed",
+              B.enrol_many(U("bn.hr"), many)[0]["refused"].get(leaving) == ["BN-2"]
+              and B.enrol(U("bn.hr"), {"employee_id": emp["BN-2"], "plan_id": pid, "start_date": "2027-02-01"})[1] == leaving)
+        check("leaver: covered up to the last day", leaving not in B.enrol_many(U("bn.hr"), dict(many, start_date="2027-01-31"))[0]["refused"])
+        c.execute("UPDATE hrm_exits SET status='cancelled' WHERE id=?", (ex,))
+        c.commit()
         before = B.enrol_many(U("bn.hr"), many)[0]["ok"]
         cl["bn.hr"].post("/hr/benefits-admin/enrol-many", data=dict(many, _csrf="tok"))
         new = [dict(x) for x in c.execute("SELECT * FROM hrm_ben_enrolments ORDER BY id").fetchall()][n0:]

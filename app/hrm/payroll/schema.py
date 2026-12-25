@@ -183,6 +183,12 @@ def create_and_seed(conn):
     conn.executescript(SCHEMA)
     conn.commit()
     _add_columns(conn)
+    # a run paid before the paid_at column existed paid everybody at once (pay_channel stays NULL there; a
+    # held or returned amount has one)
+    conn.execute("UPDATE hrm_pay_run_emps SET paid_at=(SELECT COALESCE(r.disbursed_at, r.paid_at) FROM hrm_pay_runs r "
+                 "WHERE r.id=hrm_pay_run_emps.run_id) WHERE paid_at IS NULL AND pay_channel IS NULL AND run_id IN "
+                 "(SELECT id FROM hrm_pay_runs WHERE status IN ('disbursed','paid'))")
+    conn.commit()
     try:            # one live run per month, whoever clicks twice
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_payrun_live ON hrm_pay_runs(period) "
                      "WHERE status<>'cancelled'")
