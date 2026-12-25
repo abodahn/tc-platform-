@@ -20,6 +20,8 @@
     {% for s in stages %}<li class="{{ 'hrm-ok' if loop.index0 < cur }}" style="{{ 'font-weight:700' if loop.index0 == cur }}"><span data-i18n="hrm.rec.st.{{ s }}">{{ s|replace('_', ' ') }}</span></li>{% endfor %}
   </ol></div></div>
 
+{{ m.profile(prof) }}
+
 {% call(t) m.wf(tasks, history, my_ids, url_for('hrm_recruit.application_post', aid=a.id, what='act')) %}
   {% if t.step_key in iv_stages %}
   <div class="muted" style="font-size:13px" data-i18n="hrm.rec.app.needs_iv">To pass this step, its interview must be completed below. Reject sends the apology.</div>

@@ -10,6 +10,7 @@ gate, the weighted panel score (half-up), offer SoD / band exception / checks ga
 over-establishment, accepted offer -> DRAFT employee + onboarding, the apology
 path, permissions / IDOR / CSRF / amounts, a render of every page, i18n parity.
 """
+import base64
 import json
 import os
 import re
@@ -87,7 +88,10 @@ def run():
     with app.app_context():
         from app.db import get_db
         from app.hrm.recruit import common as rc, services as rs, pipeline as pl
+        from app.hrm.recruit import emails
         uid, emp, dept, jobs = seed(get_db)
+        mails = []                                    # nothing leaves the test: every candidate e-mail lands here
+        emails.send = lambda kind, lang, to, **kw: mails.append((kind, to, kw)) or "sent"
 
         def U(n):
             conn = get_db()
@@ -155,6 +159,24 @@ def run():
         check("line manager raises a requisition", ok, r1)
         req1 = q1("SELECT * FROM hrm_requisitions WHERE id=?", r1)
         check("inside approved + budgeted plan -> 'match'", req1["mpp_note"] == "match" and req1["mpp_match"] == 1)
+        # ---- j1-15: recruitment raises a request FOR a manager, never as the manager
+        check("j1-15: a recruiter must name the hiring manager",
+              rs.create_requisition({**base, "title": "Demo Packer"}, U("rd.rec")) == (False, "hiring_manager_required")
+              and rs.create_requisition({**base, "title": "Demo Packer", "hiring_manager_user_id": str(uid["rd.plain"])},
+                                        U("rd.rec")) == (False, "hiring_manager_invalid"))
+        ok, rp = rs.create_requisition({**base, "title": "Demo Packer", "hiring_manager_user_id": str(uid["rd.hm"])}, U("rd.rec"))
+        rpq = q1("SELECT * FROM hrm_requisitions WHERE id=?", rp) if ok else {}
+        check("j1-15: the manager is the requester of every later step and is told",
+              ok and rpq["requester_user_id"] == uid["rd.hm"]
+              and q1("SELECT requester_user_id FROM hrm_wf_instances WHERE id=?", rpq["wf_instance_id"])["requester_user_id"]
+              == uid["rd.hm"] and q1("SELECT id FROM notifications WHERE target_user='rd.hm' AND title="
+                                     "'Recruitment opened a request for you'"), rp)
+        check("j1-15: a manager's own form cannot name somebody else", rs.create_requisition(
+            {**base, "title": "Demo Folder", "hiring_manager_user_id": str(uid["rd.rec"])}, U("rd.hm"))[0]
+              and q1("SELECT requester_user_id FROM hrm_requisitions WHERE title='Demo Folder'")["requester_user_id"]
+              == uid["rd.hm"])
+        check("j1-18: the same open request typed as text is refused too",
+              rs.create_requisition({**base, "title": "  demo   PACKER "}, U("rd.hm")) == (False, "duplicate_live"))
         check("duplicate live requisition refused",
               rs.create_requisition({**base, "job_id": jobs[0]}, U("rd.hm")) == (False, "duplicate_live"))
         t = task(req1["wf_instance_id"], "check")
@@ -312,6 +334,31 @@ def run():
         # ---- P1.2 shortlist review ----------------------------------------------------
         ok, a1 = pl.create_application(ca, v1, U("rd.rec"))
         check("application created", ok, a1)
+        conn = get_db()                               # the papers recruitment holds (checked again after hiring)
+        for kind, raw in (("cv", b"%PDF-1.4 demo cv"), ("certificate", b"%PDF-1.4 demo cert"), ("id", b"%PDF-1.4 demo id")):
+            conn.execute("INSERT INTO hrm_cand_docs (candidate_id, doc_type, title, file_name, content_type, content_b64, "
+                         "file_size, created_at) VALUES (?,?,?,?,'application/pdf',?,?,'2026-01-01')",
+                         (ca, kind, "Demo " + kind, kind + ".pdf", base64.b64encode(raw).decode(), len(raw)))
+        conn.execute("UPDATE hrm_candidates SET name_ar='مرشح تجريبي', city='Demo City', education='Demo diploma' "
+                     "WHERE id=?", (ca,))
+        conn.commit()
+        docs = {r["doc_type"]: r["id"] for r in conn.execute("SELECT id, doc_type FROM hrm_cand_docs WHERE candidate_id=?",
+                                                             (ca,))}
+        conn.close()
+
+        def web(n):
+            cli = app.test_client()
+            with cli.session_transaction() as ss:
+                ss["uid"], ss["ep"], ss["_csrf_token"] = uid[n], 0, "tok"
+            return cli
+
+        page = web("rd.hm").get(f"/hr/recruit/applications/{a1}").get_data(as_text=True)
+        check("j1-8: the hiring manager sees the experience and the CV, never the contact data or the ID",
+              "Demo diploma" in page and f"/candidates/{ca}/files/{docs['cv']}" in page and "a@example.test" not in page
+              and "1000000001" not in page and f"files/{docs['id']}" not in page)
+        check("j1-8: the hiring manager downloads the CV and the certificate, not the ID; a plain user gets nothing",
+              [web(n).get(f"/hr/recruit/candidates/{ca}/files/{docs[d]}").status_code for n, d in
+               (("rd.hm", "cv"), ("rd.hm", "certificate"), ("rd.hm", "id"), ("rd.plain", "cv"))] == [200, 200, 404, 404])
         a1i = q1("SELECT wf_instance_id FROM hrm_applications WHERE id=?", a1)["wf_instance_id"]
         when0 = (rc.today() + timedelta(days=2)).isoformat() + "T10:00"
         check("P1.3 waits for P1.2: no interview step before the HM's shortlist review",
@@ -348,6 +395,12 @@ def run():
             panel = [uid["rd.rec"]] if stage != "technical_interview" else []
             ok, iv = pl.schedule(a1, {"stage_key": stage, "scheduled_at": when, "panel": panel}, U("rd.rec"))
             check(f"{stage}: interview scheduled", ok, iv)
+            if stage == "initial_interview":
+                check("j1-17: the candidate is written to, with the time and place", mails[-1:] and mails[-1][0] == "interview"
+                      and mails[-1][1] == "a@example.test" and "10:00" in mails[-1][2]["when"], mails[-1:])
+                pl.reschedule(iv, {"scheduled_at": when.replace("T10", "T12"), "location": "Demo room"}, U("rd.rec"))
+                check("j1-17: a moved interview writes to the candidate again", mails[-1][0] == "interview_changed"
+                      and "12:00" in mails[-1][2]["when"] and mails[-1][2]["place"] == "Demo room", mails[-1])
             pan = [p["user_id"] for p in get_db().execute("SELECT user_id FROM hrm_panel WHERE interview_id=?", (iv,))]
             if stage == "technical_interview":
                 check("technical interview panel includes the hiring manager", uid["rd.hm"] in pan, pan)
@@ -456,6 +509,18 @@ def run():
         check("seat spent: vacancy closed, requisition filled",
               q1("SELECT status, filled FROM hrm_vacancies WHERE id=?", v1) == {"status": "closed", "filled": 1}
               and q1("SELECT status FROM hrm_requisitions WHERE id=?", r1)["status"] == "filled")
+        file = q1("SELECT * FROM prob_employees WHERE id=?", off["employee_id"])
+        check("j1-0 / j1-6: the draft file carries the offer and what recruitment already collected",
+              file["offer_id"] == o1 and file["name_ar"] == "مرشح تجريبي" and file["phone"] == "+201000000001"
+              and file["email"] == "a@example.test" and file["address"] == "Demo City",
+              {x: file[x] for x in ("offer_id", "name_ar", "phone", "email", "address")})
+        from app.hrm.core import pii
+        check("j1-6: the national ID travels encrypted, never in clear", pii.dec(file["national_id_enc"]) == nid
+              and nid not in str(file) and nid not in str(q1("SELECT * FROM hrm_candidates WHERE id=?", ca)))
+        got = {r["doc_type"]: (r["status"], bool(r["content_b64"])) for r in get_db().execute(
+            "SELECT doc_type, status, content_b64 FROM hrm_employee_docs WHERE employee_id=?", (off["employee_id"],))}
+        check("j1-6: the ID copy and the certificate land on the checklist as received, not verified",
+              got.get("national_id") == ("received", True) and got.get("qualification") == ("received", True), got)
         plan = q1("SELECT * FROM hrm_onb_plans WHERE offer_id=?", o1)
         check("onboarding plan started from the offer (P1.4)", plan and plan["employee_id"] == off["employee_id"]
               and plan["wf_instance_id"])
@@ -472,6 +537,17 @@ def run():
               rs.amend_headcount(r1, U("rd.hrm"), "2", "second shift")[0]
               and rs.amend_headcount(r1, U("rd.hrm"), "3", "x") == (False, "increase_outside_plan"))
         rs.amend_headcount(r1, U("rd.hrm"), "1", "back to one")
+
+        # ---- j1-9: closing the request never gives a hired seat back -------------------
+        rs.req_set_state(r1, U("rd.rec"), "close", "done")
+        conn = get_db()
+        line = dict(conn.execute("SELECT * FROM hrm_mpp WHERE id=?", (mpp,)).fetchone())
+        check("j1-9: a closed request's hired seat still counts on the manpower plan",
+              q1("SELECT status FROM hrm_requisitions WHERE id=?", r1)["status"] == "closed"
+              and rs._mpp_used(conn, line) == 1, rs._mpp_used(conn, line))
+        conn.execute("UPDATE hrm_requisitions SET status='filled' WHERE id=?", (r1,))
+        conn.commit()
+        conn.close()
 
         # ---- over-establishment --------------------------------------------------------
         conn = get_db()
@@ -678,6 +754,82 @@ def run():
               "hrm.rec.nav.my_requisitions" in hm.get("/my-work").get_data(as_text=True)
               and "hrm.rec.nav.my_requisitions" not in plain.get("/my-work").get_data(as_text=True))
         check("search finds a candidate by ref (never by ID)", rec.get("/search?q=CAN-").status_code in (200, 302))
+
+        # ---- j1-4: the new hire never starts ------------------------------------------
+        eid = off["employee_id"]
+        page = rec.get(f"/hr/recruit/offers/{o1}").get_data(as_text=True)
+        check("j1-4: the accepted offer offers 'Did not join' to recruitment only",
+              f"/offers/{o1}/no_show" in page and f"/offers/{o1}/no_show" not in hrm.get(
+                  f"/hr/recruit/offers/{o1}").get_data(as_text=True))
+        check("j1-4: needs the permission and a reason", pl.did_not_join(o1, U("rd.hm"), "x") == (False, "forbidden")
+              and pl.did_not_join(o1, U("rd.rec"), " ") == (False, "reason_required"))
+        conn = get_db()
+        conn.execute("UPDATE prob_employees SET employment_status='active' WHERE id=?", (eid,))
+        conn.commit()
+        check("j1-4: an active employee leaves through the exit, not by undoing the hire",
+              pl.did_not_join(o1, U("rd.rec"), "x") == (False, "already_employed"))
+        conn.execute("UPDATE prob_employees SET employment_status='draft' WHERE id=?", (eid,))
+        conn.commit()
+        conn.close()
+        rec.post(f"/hr/recruit/offers/{o1}/no_show", data={"_csrf": "tok", "reason": "demo: did not come"})
+        f = q1("SELECT * FROM prob_employees WHERE id=?", eid)
+        check("j1-4: draft file, offer, onboarding, workflows and application are all closed",
+              f["is_deleted"] == 1 and not f["national_id_hash"]
+              and q1("SELECT status FROM hrm_offers WHERE id=?", o1)["status"] == "withdrawn"
+              and q1("SELECT status FROM hrm_onb_plans WHERE offer_id=?", o1)["status"] == "cancelled"
+              and q1("SELECT status FROM hrm_onb_preboarding WHERE offer_id=?", o1)["status"] == "cancelled"
+              and q1("SELECT COUNT(*) AS n FROM hrm_wf_instances WHERE subject_type='employee' AND subject_id=? AND "
+                     "status='open'", eid)["n"] == 0
+              and q1("SELECT status FROM hrm_applications WHERE id=?", a1)["status"] == "withdrawn")
+        check("j1-4: the seat is open again and the candidate can be chosen again",
+              q1("SELECT status, filled FROM hrm_vacancies WHERE id=?", v1) == {"status": "published", "filled": 0}
+              and q1("SELECT status FROM hrm_requisitions WHERE id=?", r1)["status"] == "open"
+              and q1("SELECT status FROM hrm_candidates WHERE id=?", ca)["status"] == "active")
+        rec.get(f"/hr/recruit/applications/{a1}")
+        check("j1-4: the application stays 'withdrawn' when it is opened again",
+              q1("SELECT status FROM hrm_applications WHERE id=?", a1)["status"] == "withdrawn")
+        check("j1-4: undone once", pl.did_not_join(o1, U("rd.rec"), "x")[0] is False)
+
+        # ---- j1-5: a former employee comes back ----------------------------------------
+        conn = get_db()
+        conn.execute("UPDATE hrm_candidates SET status='hired' WHERE id=?", (ca,))
+        conn.execute("UPDATE prob_employees SET is_deleted=0, employment_status='active' WHERE id=?", (eid,))
+        v3 = conn.execute("INSERT INTO hrm_vacancies (ref, title_en, openings, filled, status, requisition_id, created_at) "
+                          "VALUES ('VAC-RE','Demo again',1,0,'open',?,'x')", (r2,)).lastrowid
+        conn.commit()
+        check("j1-5: someone still employed here is not hired twice",
+              pl.create_application(ca, v3, U("rd.rec")) == (False, "candidate_hired")
+              and rs.candidate_set_status(ca, U("rd.rec"), "active") == (False, "bad_state"))
+        conn.execute("UPDATE prob_employees SET employment_status='exited' WHERE id=?", (eid,))
+        conn.commit()
+        conn.close()
+        ok, a9 = pl.create_application(ca, v3, U("rd.rec"))
+        k = q1("SELECT status, former_employee_id FROM hrm_candidates WHERE id=?", ca)
+        check("j1-5: after the exit the same candidate file applies again, marked as a former employee",
+              ok and k == {"status": "active", "former_employee_id": eid}, (a9, k))
+
+        # ---- j1-11: cancelling the request / a withdrawal takes the offer along ----------
+        ok, o9 = pl.create_offer(a9, {"joining_date": join}, U("rd.rec"))
+        if not ok:                                    # the interviews are not walked again here
+            conn = get_db()
+            o9 = conn.execute("INSERT INTO hrm_offers (ref, application_id, candidate_id, vacancy_id, status, joining_date, "
+                              "created_at) VALUES ('OFR-RE',?,?,?,'draft',?,'x')", (a9, ca, v3, join)).lastrowid
+            conn.commit()
+            conn.close()
+        check("j1-11: a request with a live offer cannot be cancelled",
+              rs.req_set_state(r2, U("rd.rec"), "cancel", "demo") == (False, "offers_live")
+              and q1("SELECT status FROM hrm_wf_instances WHERE id=?", i2)["status"] != "cancelled")
+        pl.withdraw(a9, U("rd.rec"), "candidate changed their mind")
+        check("j1-11: a withdrawn application takes its offer along",
+              q1("SELECT status FROM hrm_offers WHERE id=?", o9)["status"] == "withdrawn")
+        ok, val = rs.req_set_state(r2, U("rd.rec"), "cancel", "demo budget cut")
+        check("j1-11: the cancelled request closes its vacancies and open applications",
+              ok and q1("SELECT COUNT(*) AS n FROM hrm_vacancies WHERE requisition_id=? AND status<>'cancelled'", r2)["n"] == 0
+              and q1("SELECT COUNT(*) AS n FROM hrm_applications a JOIN hrm_vacancies v ON v.id=a.vacancy_id WHERE "
+                     "v.requisition_id=? AND a.status='active'", r2)["n"] == 0, val)
+        check("j1-12: recruitment is told when the offer is approved",
+              q1("SELECT id FROM notifications WHERE target_user='rd.rec' AND title='Offer approved: send it to the "
+                 "candidate' AND link=?", f"/hr/recruit/offers/{o1}"))
 
         # ---- i18n ---------------------------------------------------------------------
         langs = {l: json.load(open(ROOT / "app" / "static" / "i18n" / f"{l}.json", encoding="utf-8"))

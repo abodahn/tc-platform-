@@ -11,6 +11,10 @@
 </div></div>
 <form method="post" class="panel">{{ m.csrf() }}
   <div class="panel-pad hrm-form">
+    {% if hms %}<div class="field wide"><label for="hm_uid" data-i18n="hrm.rec.f.hiring_manager">Hiring manager</label>
+      <select id="hm_uid" name="hiring_manager_user_id" {{ 'required' if not own }}><option value="">{{ '—' if own }}</option>
+        {% for u in hms if u.id != cu.id %}<option value="{{ u.id }}" {{ 'selected' if form.get('hiring_manager_user_id') == u.id|string }}>{{ u.full_name or u.username }}{% if u.department %} · {{ u.department }}{% endif %}</option>{% endfor %}</select>
+      <div class="muted" style="font-size:12.5px" data-i18n="hrm.rec.req.hm_hint">The person the new employee will report to. They justify the request, review the shortlist and run the technical interview.</div></div>{% endif %}
     <div class="field"><label for="dept_id" data-i18n="hrm.rec.f.department">Department</label>
       <select id="dept_id" name="dept_id" required><option value=""></option>
         {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if form.get('dept_id') == d.id|string }}>{{ d.name_en }}</option>{% endfor %}</select></div>

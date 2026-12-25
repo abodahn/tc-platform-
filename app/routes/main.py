@@ -1837,7 +1837,7 @@ def my_work():
         except Exception:
             pass
 
-    if user_has_permission(user, "prob_view"):
+    if user_has_permission(user, "prob_view") or user.get("hrm_link_verified"):   # a line manager needs no role for it
         try:
             from app.probation import services as prob
             data["prob_pending"] = prob.my_pending(user)[:10]

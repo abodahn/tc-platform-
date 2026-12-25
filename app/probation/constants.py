@@ -270,6 +270,7 @@ DEFAULT_SETTINGS = {
     "reminder_offsets": "30,14,7,3,1",   # days before probation end
     "manager_sla_days": "5",        # escalate to HR if manager idle this long
     "default_probation_days": "90",
+    "max_probation_days": "",       # extensions included; empty = no limit until HR / Legal confirms the figure
 }
 
 # reminder day-offsets before probation end date

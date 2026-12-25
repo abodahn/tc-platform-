@@ -15,7 +15,7 @@
 <div class="panel">
   <form method="get" class="panel-pad grid cols-4" style="align-items:end">
     <div class="field"><label data-i18n="prob.filter.search">Search</label>
-      <input name="q" value="{{ filters.q or '' }}" placeholder="Name, code or case #"></div>
+      <input name="q" value="{{ filters.q or '' }}" placeholder="Name, code or case #" data-i18n-ph="prob.filter.q_ph"></div>
     <div class="field"><label data-i18n="prob.field.status">Status</label>
       <select name="status"><option value="" data-i18n="prob.filter.all">All</option>
         {% for s in Status.ALL %}<option value="{{ s }}" {{ 'selected' if filters.status==s }} data-i18n="{{ Status.I18N[s] }}">{{ Status.LABEL_EN[s] }}</option>{% endfor %}

@@ -12,6 +12,7 @@ from functools import lru_cache
 from flask import (Blueprint, render_template, request, redirect, url_for, flash,
                    abort, send_file, Response)
 
+from app.approvals.guide import t as guide_t
 from app.auth import login_required, permission_required, current_user, user_can
 from app.tabular import ACCEPT, TableError, read_sheets
 from app.probation import services as svc
@@ -41,32 +42,31 @@ def _require_view(case):
         abort(403)
 
 
+def _require_evaluator(case):
+    if not (user_can("prob_evaluate") or svc.is_line_manager_of(_u(), case)):
+        abort(403)
+
+
+def _tr(key, **kw):
+    """An i18n key in the reader's language, its {parameters} filled."""
+    text = guide_t((_u() or {}).get("lang_pref") or "en", key)
+    return text.format(**kw) if kw else text
+
+
+def _say(key, category="success", **kw):
+    flash(_tr(key, **kw), category)
+
+
 def _flash_errors(errors):
-    # errors: list of (i18n_key, label|None). Concise English flash (platform convention).
-    from app.probation.constants import Status as _S  # noqa
-    human = {
-        "prob.err.score_required": "Missing score",
-        "prob.err.score_range": "Score out of range",
-        "prob.err.notes_required": "A note is required for low scores",
-        "prob.err.recommendation_required": "Final recommendation is required",
-        "prob.err.comments_required": "Manager comments are required",
-        "prob.err.reason_required": "A reason is required",
-        "prob.err.override_reason_required": "An override justification is required",
-        "prob.err.invalid_state": "This action is not allowed in the current status",
-        "prob.err.locked": "This evaluation is locked",
-        "prob.err.not_found": "Record not found",
-        "prob.err.date_required": "A date is required",
-        "prob.err.decision_required": "Choose a decision first",
-        "prob.err.own_case": "You cannot act on your own probation",
-        "prob.err.same_person": "You evaluated or forwarded this employee: someone else in HR must decide",
-        "prob.err.use_extend": "To extend, use 'Extend probation' below with the new end date",
-        "prob.err.date_later": "The new end date must be after today and after the current end date",
-    }
-    msgs = []
-    for key, label in errors:
-        m = human.get(key, key)
-        msgs.append(f"{m}: {label}" if label else m)
-    flash(" · ".join(msgs[:6]) + (f" (+{len(msgs)-6} more)" if len(msgs) > 6 else ""), "error")
+    """errors: [(i18n key, criterion key or figure | None)]."""
+    msgs = [_tr(key) + (f": {_tr(label)}" if label else "") for key, label in errors]
+    flash(" · ".join(msgs[:6]) + (f" (+{len(msgs) - 6})" if len(msgs) > 6 else ""), "error")
+
+
+def _require_worker():
+    """The lists: a probation role, or a line manager (who only ever sees their own people)."""
+    if not (user_can("prob_view") or svc.has_reports(_u())):
+        abort(403)
 
 
 # ==========================================================================
@@ -82,8 +82,8 @@ def dashboard():
 
 @bp.route("/mine")
 @login_required
-@permission_required("prob_view")
 def mine():
+    _require_worker()
     return render_template("probation/cases.html", active="prob_mine",
                            rows=svc.my_pending(_u()), title_key="prob.nav.mine",
                            Status=Status, Outcome=Outcome, filters={}, mine=True)
@@ -91,8 +91,8 @@ def mine():
 
 @bp.route("/cases")
 @login_required
-@permission_required("prob_view")
 def cases():
+    _require_worker()
     f = {"status": request.args.get("status") or None,
          "department": request.args.get("department") or None,
          "outcome": request.args.get("outcome") or None,
@@ -123,10 +123,9 @@ def open_cases_bulk():
     only_in_prob = request.form.get("scope", "in_probation") != "all"
     res = svc.bulk_open_cases(_u(), only_in_probation=only_in_prob)
     if res["opened"]:
-        flash(f"Opened {res['opened']} probation case(s). "
-              f"{res['skipped_existing']} already had one.", "success")
+        _say("prob.msg.opened", n=res["opened"], had=res["skipped_existing"])
     else:
-        flash("No new cases to open — every eligible employee already has a case.", "info")
+        _say("prob.msg.none_to_open", "info")
     return redirect(url_for("probation.cases"))
 
 
@@ -140,9 +139,9 @@ def case_new():
     except (TypeError, ValueError):
         cid, err = None, "prob.err.not_found"
     if err or not cid:
-        flash("Could not create the probation case.", "error")
+        _say("prob.msg.not_created", "error")
         return redirect(url_for("probation.initiate"))
-    flash("Probation case created.", "success")
+    _say("prob.msg.created")
     return redirect(url_for("probation.case_detail", case_id=cid))
 
 
@@ -151,12 +150,11 @@ def case_new():
 # ==========================================================================
 @bp.route("/cases/<int:case_id>")
 @login_required
-@permission_required("prob_view")
 def case_detail(case_id):
     case = _case_or_404(case_id)
     _require_view(case)
-    # Hide confidential HR-only comments from non-HR viewers
-    if not svc.is_hr(_u()):
+    # HR-only comments: HR, and never the person they are about
+    if not svc.is_hr(_u()) or svc.is_own_case(case, _u()):
         case["comments"] = [c for c in case["comments"] if not c.get("is_confidential")]
     # The workflow timeline is audit trail: the super admin's alone (owner, 2026-11-29).
     # The latest HR return / admin reopen / not-confirm reason stays on the page
@@ -169,35 +167,36 @@ def case_detail(case_id):
                            Status=Status, Outcome=Outcome, Recommendation=Recommendation,
                            CATEGORIES=CATEGORIES, RATING_SCALE=RATING_SCALE,
                            final_recos=FINAL_RECOMMENDATIONS,
-                           can_evaluate=user_can("prob_evaluate"), is_hr=svc.is_hr(_u()),
+                           can_evaluate=svc.can_evaluate(_u(), case), can_forward=user_can("prob_evaluate"),
+                           is_hr=svc.is_hr(_u()),
                            is_admin=svc.is_admin(_u()))
 
 
 @bp.route("/cases/<int:case_id>/save", methods=["POST"])
 @login_required
-@permission_required("prob_evaluate")
 def case_save(case_id):
     case = _case_or_404(case_id)
     _require_view(case)
+    _require_evaluator(case)
     _, err = svc.save_evaluation(case_id, request.form, _u())
     if err:
         _flash_errors([(err, None)])
     else:
-        flash("Draft saved.", "success")
+        _say("prob.msg.saved")
     return redirect(url_for("probation.case_detail", case_id=case_id))
 
 
 @bp.route("/cases/<int:case_id>/submit", methods=["POST"])
 @login_required
-@permission_required("prob_evaluate")
 def case_submit(case_id):
     case = _case_or_404(case_id)
     _require_view(case)
+    _require_evaluator(case)
     # persist any edits on the same request, then submit
     svc.save_evaluation(case_id, request.form, _u())
     ok, errors = svc.submit(case_id, _u())
     if ok:
-        flash("Evaluation submitted for review.", "success")
+        _say("prob.msg.submitted")
     else:
         _flash_errors(errors)
     return redirect(url_for("probation.case_detail", case_id=case_id))
@@ -211,7 +210,7 @@ def case_forward(case_id):
     _require_view(case)
     ok, errors = svc.manager_forward(case_id, _u(), request.form.get("comment"))
     if ok:
-        flash("Forwarded to HR.", "success")
+        _say("prob.msg.forwarded")
     else:
         _flash_errors(errors)
     return redirect(url_for("probation.case_detail", case_id=case_id))
@@ -243,8 +242,7 @@ def case_decide(case_id):
         final_outcome=request.form.get("final_outcome"),
         override_reason=request.form.get("override_reason"))
     if ok:
-        flash({"approve": "Evaluation approved.", "reject": "Recorded: not confirmed.",
-               "return": "Returned for correction."}.get(decision, "Decision recorded."), "success")
+        _say("prob.msg.decided_" + decision)       # hr_decide accepted it: approve / reject / return
     else:
         _flash_errors(errors)
     return redirect(url_for("probation.case_detail", case_id=case_id))
@@ -257,7 +255,7 @@ def case_reopen(case_id):
     case = _case_or_404(case_id)
     ok, errors = svc.admin_reopen(case_id, _u(), request.form.get("reason", ""))
     if ok:
-        flash("Case reopened for correction.", "success")
+        _say("prob.msg.reopened")
     else:
         _flash_errors(errors)
     return redirect(url_for("probation.case_detail", case_id=case_id))
@@ -272,7 +270,7 @@ def case_extend(case_id):
     ok, errors = svc.extend_probation(case_id, _u(),
                                       request.form.get("new_end_date"), request.form.get("reason"))
     if ok:
-        flash("Probation extended.", "success")
+        _say("prob.msg.extended")
     else:
         _flash_errors(errors)
     return redirect(url_for("probation.case_detail", case_id=case_id))
@@ -286,7 +284,7 @@ def case_cancel(case_id):
     _require_view(case)
     ok, errors = svc.cancel_case(case_id, _u(), request.form.get("reason"))
     if ok:
-        flash("Case cancelled.", "success")
+        _say("prob.msg.cancelled")
     else:
         _flash_errors(errors)
     return redirect(url_for("probation.case_detail", case_id=case_id))
@@ -294,7 +292,6 @@ def case_cancel(case_id):
 
 @bp.route("/cases/<int:case_id>/comment", methods=["POST"])
 @login_required
-@permission_required("prob_view")
 def case_comment(case_id):
     case = _case_or_404(case_id)
     _require_view(case)
@@ -305,7 +302,6 @@ def case_comment(case_id):
 
 @bp.route("/cases/<int:case_id>/print")
 @login_required
-@permission_required("prob_view")
 def case_print(case_id):
     case = _case_or_404(case_id)
     _require_view(case)
@@ -352,7 +348,7 @@ def reminders():
 @permission_required("prob_hr_review")
 def reminders_run():
     r = svc.scan_reminders()
-    flash(f"Reminder scan complete — due {r['due']}, overdue {r['overdue']}, stalled {r['pending']}.", "success")
+    _say("prob.msg.scan", due=r["due"], overdue=r["overdue"], stalled=r["pending"])
     return redirect(url_for("probation.reminders"))
 
 
@@ -369,7 +365,7 @@ def import_data():
         try:
             rows, sparse = _parse_upload(fs)
         except TableError as exc:
-            flash(f"Could not read the file — {exc}", "error")
+            _say("prob.msg.unreadable", "error", why=_tr(str(exc)))
         else:
             report = svc.import_rows(rows, _u(), (fs.filename or "import"))
             if sparse:
@@ -378,8 +374,8 @@ def import_data():
                 report["total"] += len(sparse)
                 report["skipped"] += len(sparse)
                 report["details"] = list(report["details"]) + sparse
-            msg = (f"Import done — created {report['created']}, updated {report['updated']}, "
-                   f"skipped {report['skipped']}, errors {report['errors']}.")
+            msg = _tr("prob.msg.imported", created=report["created"], updated=report["updated"],
+                      skipped=report["skipped"], errors=report["errors"])
             # Bridge the roster into live probation cases so the import "takes
             # effect" on the dashboard: a case for every rostered employee still
             # within their probation window (idempotent). The checkbox ships
@@ -390,7 +386,7 @@ def import_data():
                 report["cases_opened"] = res["opened"]
                 report["cases_considered"] = res["considered"]
                 if res["opened"]:
-                    msg += f" Opened {res['opened']} probation case(s)."
+                    msg += " " + _tr("prob.msg.imported_opened", n=res["opened"])
             flash(msg, "success")
     return render_template("probation/import.html", active="prob_import", report=report,
                            accept=ACCEPT)
@@ -511,7 +507,7 @@ def _rows_from_grid(grid, sheet=""):
             # dates. It stays out of the database, but it is no longer invisible
             # either: it used to vanish from the tally as well.
             skipped.append({"row": f"{sheet}{n}" if sheet else n, "status": "skipped",
-                            "reason": f"only one filled cell — not imported: {nonempty[0][:60]}"})
+                            "reason": "prob.err.one_cell", "detail": nonempty[0][:60]})
             continue
         out.append({headers[i]: (r[i] if i < len(r) else None)
                     for i in range(len(headers)) if headers[i]})
@@ -575,7 +571,7 @@ def _parse_upload(fs):
     EVERY sheet is read, each through ITS OWN header — the code-keyed upsert in
     import_rows dedupes the overlap between the two sheets."""
     if not fs or not fs.filename:
-        raise TableError("no file was selected")
+        raise TableError("prob.err.no_file")
     sheets, _meta = read_sheets(fs)
     rows, skipped = [], []
     multi = len(sheets) > 1
@@ -587,9 +583,7 @@ def _parse_upload(fs):
     if not rows:
         # A readable file with nothing we recognise used to report
         # "created 0, updated 0, skipped 0" as a SUCCESS. Say what is missing.
-        raise TableError("no employee rows were found. The sheet needs a header row "
-                         "naming at least the employee code, the employee name and "
-                         "one more column (Arabic or English headers both work)")
+        raise TableError("prob.err.no_rows")
     return rows, skipped
 
 
@@ -602,7 +596,7 @@ def _parse_upload(fs):
 def settings():
     if request.method == "POST":
         svc.save_settings(request.form, _u())
-        flash("Settings saved.", "success")
+        _say("prob.msg.settings")
         return redirect(url_for("probation.settings"))
     return render_template("probation/settings.html", active="prob_settings",
                            settings=svc.all_settings(), criteria=CRITERIA, CATEGORIES=CATEGORIES)

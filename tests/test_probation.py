@@ -274,6 +274,90 @@ def test_duties_extension_reminders_and_import(app):
         assert (now["department"], now["direct_manager"], now["warnings_count"]) == ("Sewing", "Demo Boss", 2)
 
 
+def test_line_manager_evaluates_own_report_only(app):
+    """The verified employee link makes the manager, not a role permission: they open and submit their own
+    report's case, reach nobody else's, never see the HR-only comments; HR decides; the file records it."""
+    from datetime import date, timedelta
+    from app.db import get_db
+    from app.probation import services as svc
+    from werkzeug.security import generate_password_hash
+    end = (date.today() + timedelta(days=5)).isoformat()
+    with app.app_context():
+        conn = get_db()
+        ids = {}
+        for u, role in (("lm.boss", "normal_user"), ("lm.fake", "normal_user"), ("lm.hrm", "hr_manager"),
+                        ("lm.pm", "hr_personnel_manager"), ("lm.new", "normal_user")):
+            conn.execute("INSERT INTO users (username,password_hash,full_name,role,is_active,created_at) VALUES (?,?,?,?,1,'x')",
+                         (u, generate_password_hash("Demo@12345"), "Demo " + u, role))
+            ids[u] = conn.execute("SELECT id FROM users WHERE username=?", (u,)).fetchone()["id"]
+        emp = {}
+        for code, user in (("LM-B", "lm.boss"), ("LM-F", "lm.fake"), ("LM-1", "lm.new"), ("LM-2", None)):
+            conn.execute("INSERT INTO prob_employees (employee_code, employee_name, active, is_deleted, probation_end_date, "
+                         "user_id) VALUES (?,?,1,0,?,?)", (code, "Demo " + code, end, ids.get(user)))
+            emp[code] = conn.execute("SELECT id FROM prob_employees WHERE employee_code=?", (code,)).fetchone()["id"]
+            if user:
+                conn.execute("UPDATE users SET employee_id=? WHERE id=?", (code, ids[user]))
+        conn.execute("UPDATE users SET hrm_link_verified=1 WHERE username IN ('lm.boss','lm.new')")
+        conn.execute("UPDATE prob_employees SET manager_employee_id=? WHERE id=?", (emp["LM-B"], emp["LM-1"]))
+        conn.execute("UPDATE prob_employees SET manager_employee_id=? WHERE id=?", (emp["LM-F"], emp["LM-2"]))
+        conn.commit()
+        conn.close()
+        root = {"id": 1, "username": "admin", "role": "super_admin"}
+        mine, _ = svc.create_case(root, emp["LM-1"])
+        other, _ = svc.create_case(root, emp["LM-2"])
+        svc.add_comment(mine, root, "HR secret demo note", confidential=True)
+
+    def sign_in(u):
+        c = app.test_client()
+        _login(c, u, "Demo@12345")
+        return c
+
+    boss, fake = sign_in("lm.boss"), sign_in("lm.fake")
+    assert boss.get(f"/hr/probation/cases/{mine}").status_code == 200
+    assert "HR secret demo note" not in boss.get(f"/hr/probation/cases/{mine}").get_data(as_text=True)
+    assert boss.get(f"/hr/probation/cases/{other}").status_code in (403, 404)
+    # the link of lm.fake was never verified by HR: being typed as somebody's manager opens nothing
+    assert fake.get(f"/hr/probation/cases/{other}").status_code in (302, 403, 404)
+    form = {f"score_{k}": "4" for k in ["productivity", "work_quality", "learning_speed", "resource_efficiency",
+                                        "attendance", "responsiveness", "cooperation", "safety_hygiene"]}
+    form.update(manager_comments="Good", final_recommendation="confirm", _csrf=_tok(boss, f"/hr/probation/cases/{mine}"))
+    assert boss.post(f"/hr/probation/cases/{mine}/decide", data=dict(form, decision="approve", final_outcome="confirm")
+                     ).status_code == 403
+    boss.post(f"/hr/probation/cases/{mine}/submit", data=form)
+    assert _status(app, mine) == "pending_hr_review"
+    # HR personnel reads, the HR manager decides
+    pm, hrm = sign_in("lm.pm"), sign_in("lm.hrm")
+    assert pm.get(f"/hr/probation/cases/{mine}").status_code == 200
+    assert "HR secret demo note" in hrm.get(f"/hr/probation/cases/{mine}").get_data(as_text=True)
+    tok = _tok(hrm, f"/hr/probation/cases/{mine}")
+    assert pm.post(f"/hr/probation/cases/{mine}/decide", data={"_csrf": _tok(pm, f"/hr/probation/cases/{mine}"),
+                   "decision": "approve", "final_outcome": "confirm"}).status_code == 403
+    hrm.post(f"/hr/probation/cases/{mine}/decide", data={"_csrf": tok, "decision": "approve", "final_outcome": "confirm"})
+    assert _status(app, mine) == "approved"
+    with app.app_context():
+        conn = get_db()
+        assert conn.execute("SELECT confirmed_on FROM prob_employees WHERE id=?", (emp["LM-1"],)).fetchone()["confirmed_on"]
+        assert conn.execute("SELECT COUNT(*) AS n FROM hrm_employee_events WHERE employee_id=? AND kind='confirmed'",
+                            (emp["LM-1"],)).fetchone()["n"] == 1
+        assert conn.execute("SELECT id FROM notifications WHERE target_user='lm.new' AND title='You are confirmed in your job'"
+                            ).fetchone()
+        conn.close()
+        # the longest probation is HR's figure: nothing is checked until they enter it
+        assert svc.extend_probation(other, root, (date.today() + timedelta(days=400)).isoformat(), "demo")[0] is True
+
+
+def test_every_probation_message_has_three_languages():
+    import json
+    root = Path(__file__).resolve().parents[1]
+    src = "".join((root / f).read_text(encoding="utf-8") for f in ("app/routes/probation.py", "app/probation/services.py",
+                                                                  "app/templates/probation/case_detail.html"))
+    keys = set(re.findall(r"""["'](prob\.(?:err|msg|ask|form)\.[a-z0-9_]*[a-z0-9])["']""", src))
+    assert len(keys) > 30
+    for lang in ("en", "ar", "tr"):
+        d = json.loads((root / f"app/static/i18n/{lang}.json").read_text(encoding="utf-8"))
+        assert not [k for k in keys if k not in d], lang
+
+
 def test_existing_modules_still_work(app):
     c = app.test_client(); _login(c, ADMIN_USER, ADMIN_PASSWORD)
     assert c.get("/").status_code == 200

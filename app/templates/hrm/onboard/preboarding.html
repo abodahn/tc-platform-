@@ -28,7 +28,7 @@
         <td>{{ b.position or '—' }}</td><td>{{ b.joining_date or '—' }}</td><td>{{ b.docs_open }}</td><td>{{ m.st(b.status, 'onb') }}</td>
         <td>{% if can('hrm_onboard_manage') and nxt.get(b.status) %}
           <form method="post" class="hrm-acts">{{ m.csrf() }}<input type="hidden" name="id" value="{{ b.id }}">
-            {% for s in nxt[b.status] %}{% if s == 'cancelled' %}<input name="note" maxlength="500" aria-label="Reason" data-i18n-ph="hrm.onb.f.reason" placeholder="Reason">{% endif %}
+            {% for s in nxt[b.status] if s != 'cancelled' or not b.offer_id or can('hrm_recruit_manage') %}{% if s == 'cancelled' %}<input name="note" maxlength="500" aria-label="Reason" data-i18n-ph="hrm.onb.f.reason" placeholder="Reason">{% endif %}
             <button class="btn {{ 'btn-ghost' if s == 'cancelled' else 'btn-primary' }} btn-sm" name="status" value="{{ s }}" data-i18n="hrm.onb.pre.to_{{ s }}">{{ s|replace('_', ' ') }}</button>{% endfor %}
           </form>{% endif %}</td></tr>
     {% else %}<tr><td colspan="6">{{ m.empty('hrm.onb.pre.empty', 'Nobody is waiting to join.') }}</td></tr>{% endfor %}</tbody>

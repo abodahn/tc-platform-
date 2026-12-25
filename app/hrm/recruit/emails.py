@@ -56,8 +56,35 @@ TEMPLATES = {
                "مرحباً،\n\nيبدأ موظف جديد العمل يوم {joining_date}.\nالاسم: {name}\nالموبايل: {mobile}\n"
                "المدينة / المنطقة: {city}\nبرجاء ترتيب المواصلات من أول يوم عمل.\n\nفريق التوظيف"),
     },
+    "interview": {
+        "en": ("Interview: {position}",
+               "Dear {name},\n\nYou are invited to an interview for the position of {position}.\n"
+               "When: {when} (Cairo time)\nHow: {mode}\nWhere / link: {place}\n\n"
+               "Please reply to this message if the time does not suit you.\n\nRecruitment team, {company}"),
+        "ar": ("مقابلة عمل: {position}",
+               "السيد/السيدة {name}،\n\nندعوك لمقابلة عمل لوظيفة {position}.\nالموعد: {when} (بتوقيت القاهرة)\n"
+               "الطريقة: {mode}\nالمكان / الرابط: {place}\n\nبرجاء الرد على هذه الرسالة إذا كان الموعد غير مناسب لك.\n\n"
+               "فريق التوظيف، {company}"),
+    },
+    "interview_changed": {
+        "en": ("New interview time: {position}",
+               "Dear {name},\n\nYour interview for the position of {position} has moved.\nNew time: {when} (Cairo time)\n"
+               "How: {mode}\nWhere / link: {place}\n\nRecruitment team, {company}"),
+        "ar": ("موعد جديد للمقابلة: {position}",
+               "السيد/السيدة {name}،\n\nتم تغيير موعد مقابلتك لوظيفة {position}.\nالموعد الجديد: {when} (بتوقيت القاهرة)\n"
+               "الطريقة: {mode}\nالمكان / الرابط: {place}\n\nفريق التوظيف، {company}"),
+    },
+    "interview_cancelled": {
+        "en": ("Interview cancelled: {position}",
+               "Dear {name},\n\nYour interview for the position of {position} on {when} is cancelled. We will contact you "
+               "if a new time is set.\n\nRecruitment team, {company}"),
+        "ar": ("إلغاء المقابلة: {position}",
+               "السيد/السيدة {name}،\n\nتم إلغاء مقابلتك لوظيفة {position} يوم {when}. سنتواصل معك عند تحديد موعد جديد.\n\n"
+               "فريق التوظيف، {company}"),
+    },
 }
 
+MODE = {"onsite": ("في مقر الشركة", "at our office"), "online": ("أونلاين", "online"), "phone": ("مكالمة هاتفية", "by phone")}
 COMPANY = "T&C Garments"
 
 

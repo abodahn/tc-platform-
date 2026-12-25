@@ -1477,7 +1477,7 @@ def lifecycle_list(user, f, limit=300):
 
 # Lifecycle milestone cases (HR package lifecycle scan): one case per employee, type and milestone
 # date inside the lead window, the owners belled once, escalated once past the date, decision recorded.
-LC_DECISIONS = {"probation": ("confirm", "extend", "terminate"), "contract": ("renew", "not_renew", "extend")}
+LC_DECISIONS = {"contract": ("renew", "not_renew", "extend")}
 
 
 def lc_sweep():
@@ -1488,7 +1488,9 @@ def lc_sweep():
     try:
         found = [("probation", r["id"], r["d"], None) for r in conn.execute(
             f"SELECT e.id, e.probation_end_date AS d FROM prob_employees e WHERE {S.ACTIVE_SQL} AND "
-            "COALESCE(e.is_deleted,0)=0 AND e.probation_end_date BETWEEN ? AND ?",
+            "COALESCE(e.is_deleted,0)=0 AND e.probation_end_date BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM "
+            "prob_cases pc WHERE pc.employee_id=e.id AND pc.status IN ('approved','rejected') AND "
+            "pc.probation_end_date=e.probation_end_date)",        # decided early: nothing is due
             (today.isoformat(), (today + timedelta(days=LC_DUE["probation"])).isoformat()))]
         try:
             found += [("contract", r["employee_id"], r["end_date"], r["id"]) for r in conn.execute(
@@ -1537,7 +1539,9 @@ def lc_cases(user, open_only=True):
     try:
         sql, params = S.dept_scope_sql(user, "e")
         return [dict(r) for r in conn.execute(
-            "SELECT c.*, e.employee_code, e.employee_name, e.department, u.full_name AS decided_name FROM hrm_lc_cases c "
+            "SELECT c.*, e.employee_code, e.employee_name, e.department, u.full_name AS decided_name, (SELECT MAX(pc.id) "
+            "FROM prob_cases pc WHERE pc.employee_id=c.employee_id AND COALESCE(pc.is_deleted,0)=0 AND "
+            "pc.status<>'cancelled') AS prob_case_id FROM hrm_lc_cases c "
             "JOIN prob_employees e ON e.id=c.employee_id LEFT JOIN users u ON u.id=c.decided_by WHERE " + sql
             + (" AND c.status IN ('open','escalated')" if open_only else "")
             + " ORDER BY c.milestone_date, c.id LIMIT 300", params)]
@@ -1547,8 +1551,8 @@ def lc_cases(user, open_only=True):
 
 def lc_decide(case_id, form, user):
     """HR (hrm_perf_manage, in scope, never about themself) records the milestone decision. The
-    contract itself is renewed or ended on the employee's contracts tab (lane A), probation in
-    the probation module: this is the owner's decision record."""
+    contract itself is renewed or ended on the employee's contracts tab (lane A). A probation milestone
+    is only shown here: the probation case decides it (app/probation/services._follow)."""
     conn = get_db()
     try:
         c = conn.execute("SELECT * FROM hrm_lc_cases WHERE id=?", (case_id,)).fetchone()
@@ -1558,6 +1562,8 @@ def lc_decide(case_id, form, user):
             return False, "hrm.perf.err.forbidden"
         if c["status"] not in ("open", "escalated"):
             return False, "hrm.perf.err.locked"
+        if c["case_type"] == "probation":       # decided once, on the /hr/probation case; that closes this one
+            return False, "hrm.perf.err.probation_case"
         dec = form.get("decision")
         if dec not in LC_DECISIONS.get(c["case_type"], ()):
             return False, "hrm.perf.err.decision"

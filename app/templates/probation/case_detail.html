@@ -134,18 +134,18 @@
   <div class="flex gap center wrap mt-4 sticky-actions pb-actions">
     <button class="btn btn-ghost" type="submit" data-i18n="prob.action.save_draft">Save draft</button>
     <button class="btn btn-primary" type="submit" formaction="{{ url_for('probation.case_submit', case_id=case.id) }}"
-      onclick="return confirm('Submit this evaluation for review?')" data-i18n="prob.action.submit">Submit for review</button>
+      onclick="return confirm((window.tcT &amp;&amp; window.tcT('prob.ask.submit')) || 'Submit this evaluation for review?')" data-i18n="prob.action.submit">Submit for review</button>
   </div>
   {% endif %}
 </form>
 {% endif %}
 
 {# ---- Two-level: manager forward ---- #}
-{% if ev and ev.status == Status.PENDING_MANAGER and can_evaluate %}
+{% if ev and ev.status == Status.PENDING_MANAGER and can_forward and can_evaluate and ev.evaluator_id != cu.id %}
 <div class="panel mt-4"><div class="panel-pad">
   <form method="post" action="{{ url_for('probation.case_forward', case_id=case.id) }}" class="flex gap center wrap">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <input name="comment" placeholder="Comment (optional)" style="flex:1">
+    <input name="comment" placeholder="Comment (optional)" data-i18n-ph="prob.form.comment_opt" style="flex:1">
     <button class="btn btn-primary" data-i18n="prob.action.forward">Forward to HR</button>
   </form>
 </div></div>
@@ -160,7 +160,7 @@
     <div class="panel-pad grid cols-2">
       <div class="field"><label data-i18n="prob.form.outcome">Outcome</label>
         <select name="final_outcome">
-          {% for o in Outcome.ALL %}<option value="{{ o }}" {{ 'selected' if ev.final_recommendation==o }} data-i18n="{{ Outcome.I18N[o] }}">{{ Outcome.LABEL_EN[o] }}</option>{% endfor %}
+          {% for o in Outcome.ALL if o != Outcome.EXTEND %}<option value="{{ o }}" {{ 'selected' if ev.final_recommendation==o }} data-i18n="{{ Outcome.I18N[o] }}">{{ Outcome.LABEL_EN[o] }}</option>{% endfor %}
         </select></div>
       <div class="field"><label data-i18n="prob.form.override">Override justification <span class="muted" data-i18n="prob.form.if_changed">(if changing the recommendation)</span></label>
         <input name="override_reason"></div>
@@ -168,9 +168,9 @@
         <input name="reason"></div>
     </div>
     <div class="panel-pad flex gap center wrap" style="padding-top:0">
-      <button class="btn btn-primary" name="decision" value="approve" onclick="return confirm('Approve and lock this evaluation?')" data-i18n="prob.action.approve">Approve</button>
+      <button class="btn btn-primary" name="decision" value="approve" onclick="return confirm((window.tcT &amp;&amp; window.tcT('prob.ask.approve')) || 'Approve and lock this evaluation?')" data-i18n="prob.action.approve">Approve</button>
       <button class="btn btn-ghost" name="decision" value="return" data-i18n="prob.action.return">Return for correction</button>
-      <button class="btn btn-ghost" name="decision" value="reject" style="color:var(--crit)" onclick="return confirm('Record a NOT-CONFIRMED outcome?')" data-i18n="prob.action.not_confirm">Do not confirm</button>
+      <button class="btn btn-ghost" name="decision" value="reject" style="color:var(--crit)" onclick="return confirm((window.tcT &amp;&amp; window.tcT('prob.ask.reject')) || 'Record a NOT-CONFIRMED outcome?')" data-i18n="prob.action.not_confirm">Do not confirm</button>
     </div>
   </form>
 </div>
@@ -179,28 +179,30 @@
 {# ---- HR tools: extend / reopen / cancel ---- #}
 {% if is_hr %}
 <div class="grid cols-3 mt-4">
+  {% if case.status in Status.ACTIVE %}
   <div class="panel"><div class="panel-pad">
     <form method="post" action="{{ url_for('probation.case_extend', case_id=case.id) }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <label class="muted" style="font-size:12px" data-i18n="prob.action.extend">Extend probation</label>
-      <input type="date" name="new_end_date" required style="width:100%;margin:6px 0"><input name="reason" placeholder="Reason" required style="width:100%;margin-bottom:6px">
+      <input type="date" name="new_end_date" required style="width:100%;margin:6px 0"><input name="reason" placeholder="Reason" data-i18n-ph="prob.form.reason" required style="width:100%;margin-bottom:6px">
       <button class="btn btn-ghost btn-sm" data-i18n="prob.action.extend">Extend</button>
     </form>
   </div></div>
   <div class="panel"><div class="panel-pad">
-    <form method="post" action="{{ url_for('probation.case_cancel', case_id=case.id) }}" onsubmit="return confirm('Cancel this probation case?')">
+    <form method="post" action="{{ url_for('probation.case_cancel', case_id=case.id) }}" onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('prob.ask.cancel')) || 'Cancel this probation case?')">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <label class="muted" style="font-size:12px" data-i18n="prob.action.cancel">Cancel case</label>
-      <input name="reason" placeholder="Reason" required style="width:100%;margin:6px 0">
+      <input name="reason" placeholder="Reason" data-i18n-ph="prob.form.reason" required style="width:100%;margin:6px 0">
       <button class="btn btn-ghost btn-sm" style="color:var(--crit)" data-i18n="prob.action.cancel">Cancel case</button>
     </form>
   </div></div>
+  {% endif %}
   {% if is_admin and case.status in Status.LOCKED %}
   <div class="panel"><div class="panel-pad">
-    <form method="post" action="{{ url_for('probation.case_reopen', case_id=case.id) }}" onsubmit="return confirm('Reopen this locked case? This is audited.')">
+    <form method="post" action="{{ url_for('probation.case_reopen', case_id=case.id) }}" onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('prob.ask.reopen')) || 'Reopen this locked case? This is audited.')">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <label class="muted" style="font-size:12px" data-i18n="prob.action.reopen">Reopen (admin)</label>
-      <input name="reason" placeholder="Reason (required)" required style="width:100%;margin:6px 0">
+      <input name="reason" placeholder="Reason" data-i18n-ph="prob.form.reason" required style="width:100%;margin:6px 0">
       <button class="btn btn-ghost btn-sm" data-i18n="prob.action.reopen">Reopen</button>
     </form>
   </div></div>

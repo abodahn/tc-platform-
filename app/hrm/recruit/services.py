@@ -12,6 +12,8 @@ import hashlib
 
 from app.db import get_db, utcnow
 
+from app.hrm.core import pii
+
 from . import common as c
 
 REQ_LIVE = ("submitted", "needs_justification", "in_approval", "approved", "open", "partially_filled")
@@ -68,11 +70,13 @@ def _plan_year(req):
 
 
 def _mpp_used(conn, m, exclude_req=None):
-    """Seats of this plan line already asked for by a live (or filled) requisition."""
-    sql = ("SELECT id, headcount, target_date, created_at FROM hrm_requisitions WHERE dept_id=? AND job_id=? "
-           "AND status IN (%s)" % ",".join("?" * (len(REQ_LIVE) + 1)))
-    rows = conn.execute(sql, [m["dept_id"], m["job_id"], *REQ_LIVE, "filled"]).fetchall()
-    return sum(int(r["headcount"] or 0) for r in rows
+    """Seats of this plan line already asked for by a live (or filled) requisition, plus the seats
+    really filled on a closed or cancelled one: closing the request never gives a hired seat back."""
+    rows = conn.execute(
+        "SELECT r.id, r.status, r.headcount, r.target_date, r.created_at, (SELECT SUM(v.filled) FROM hrm_vacancies v "
+        "WHERE v.requisition_id=r.id) AS hired FROM hrm_requisitions r WHERE r.dept_id=? AND r.job_id=? "
+        "AND r.status<>'rejected'", (m["dept_id"], m["job_id"])).fetchall()
+    return sum(int((r["headcount"] if r["status"] in REQ_LIVE + ("on_hold", "filled") else r["hired"]) or 0) for r in rows
                if r["id"] != exclude_req and _plan_year(dict(r)) == str(m["period"]))
 
 
@@ -185,13 +189,27 @@ def replaceable(conn, user, emp_id):
     return None
 
 
+def hiring_managers(conn):
+    """Who a recruiter may raise a request for: active accounts with a verified employee link."""
+    return [dict(r) for r in conn.execute("SELECT u.id, u.full_name, u.username, e.department " + c.wf._LINK
+                                          + "ORDER BY u.full_name, u.username LIMIT 1000")]
+
+
 def create_requisition(form, user):
     """P1.1 step 1: the hiring manager sends the requisition; it goes straight to the
-    recruiter's MPP check (engine step 'check')."""
+    recruiter's MPP check (engine step 'check'). Recruitment may enter it for a manager: that
+    manager is then the requester of every later step, never the recruiter."""
     conn = get_db()
     try:
         if not can_raise(conn, user):
             return False, "forbidden"
+        hm, hm_id = user, c.int_in(form.get("hiring_manager_user_id")) if c.can(user, c.RM) else None
+        if hm_id and hm_id != user["id"]:
+            hm = c.user_row(conn, hm_id)
+            if not hm or not hm.get("is_active") or not c.employee_of(conn, hm):
+                return False, "hiring_manager_invalid"
+        elif not c.is_line_manager(conn, user):
+            return False, "hiring_manager_required"
         dept, job = c.int_in(form.get("dept_id")), c.int_in(form.get("job_id"))
         title = c.text(form.get("title"), 160)
         if not dept or not (job or title):
@@ -211,9 +229,11 @@ def create_requisition(form, user):
         if smin and smax and c.k.money(smin) > c.k.money(smax):
             return False, "salary_range"
         budget = form.get("budget_status") if form.get("budget_status") in BUDGET else "pending"
-        live = conn.execute("SELECT id FROM hrm_requisitions WHERE dept_id=? AND job_id=? AND status IN (%s)"
-                            % ",".join("?" * len(REQ_LIVE)), (dept, job, *REQ_LIVE)).fetchone() if job else None
-        if live:
+        live = conn.execute("SELECT job_id, title FROM hrm_requisitions WHERE dept_id=? AND status IN (%s)"
+                            % ",".join("?" * len(REQ_LIVE)), (dept, *REQ_LIVE)).fetchall()
+        same = " ".join((title or "").split()).casefold()
+        if any(r["job_id"] == job if job else not r["job_id"] and " ".join((r["title"] or "").split()).casefold() == same
+               for r in live):
             return False, "duplicate_live"
         if not title and job:
             j = conn.execute("SELECT name_en FROM hrm_jobs WHERE id=?", (job,)).fetchone()
@@ -230,27 +250,31 @@ def create_requisition(form, user):
              1 if form.get("is_replacement") else 0,
              (replaceable(conn, user, c.int_in(form.get("replaced_employee_id"))) or {}).get("id"),
              c.text(form.get("reason"), 2000), c.text(form.get("justification"), 2000), budget, target, smin, smax,
-             form.get("priority") if form.get("priority") in PRIORITIES else "normal", user["id"], now, now)).lastrowid
-        _ref(conn, "hrm_requisitions", "REQ", rid)
+             form.get("priority") if form.get("priority") in PRIORITIES else "normal", hm["id"], now, now)).lastrowid
+        ref = _ref(conn, "hrm_requisitions", "REQ", rid)
         r = dict(conn.execute("SELECT * FROM hrm_requisitions WHERE id=?", (rid,)).fetchone())
         match, mpp_id, note = mpp_check(conn, r)
         conn.execute("UPDATE hrm_requisitions SET mpp_id=?, mpp_match=?, mpp_note=? WHERE id=?",
                      (mpp_id, 1 if match else 0, note, rid))
         _event(conn, rid, "submitted", f"MPP check: {note}", user)
+        if hm["id"] != user["id"]:
+            _event(conn, rid, "hiring_manager", hm.get("full_name") or hm["username"], user)
+            c.bell(conn, [hm["username"]], "Recruitment opened a request for you", f"{ref} · {title}",
+                   f"/hr/recruit/requisitions/{rid}")
         conn.commit()
     except Exception:
         conn.rollback()
         raise
     finally:
         conn.close()
-    inst = c.wf.start("p11_requisition", "requisition", rid, user, {"mpp_suggestion": note})
+    inst = c.wf.start("p11_requisition", "requisition", rid, hm, {"mpp_suggestion": note})
     conn = get_db()
     try:
         conn.execute("UPDATE hrm_requisitions SET wf_instance_id=? WHERE id=?", (inst["id"], rid))
         conn.commit()
     finally:
         conn.close()
-    c.audit(user, "hrm_rec_requisition_create", f"requisition {rid} hc={hc}")
+    c.audit(user, "hrm_rec_requisition_create", f"requisition {rid} hc={hc} hiring_manager={hm['username']}")
     return True, rid
 
 
@@ -394,8 +418,15 @@ def req_act(rid, task_id, user, decision, reason, form):
     return True, rid
 
 
+# what the request's own exit does to its vacancies
+_VAC_FOLLOWS = {"hold": (("open", "published"), "on_hold"), "resume": (("on_hold",), None),
+                "cancel": (("open", "published", "on_hold"), "cancelled"), "close": (("open", "published", "on_hold"), "closed")}
+
+
 def req_set_state(rid, user, action, note=None):
-    """hold / resume / cancel / close — the requisition's own exits (HR package)."""
+    """hold / resume / cancel / close — the requisition's own exits (HR package). Its vacancies follow;
+    refused while a candidate still holds an offer on it (withdraw the offer first). A cancelled
+    request also ends its open applications."""
     conn = get_db()
     try:
         r = get_requisition(conn, rid)
@@ -425,12 +456,30 @@ def req_set_state(rid, user, action, note=None):
             new = "closed"
         else:
             return False, "bad_state"
+        from app.hrm.recruit import pipeline as pl
+        if action != "resume" and conn.execute(
+                "SELECT 1 FROM hrm_offers o JOIN hrm_vacancies v ON v.id=o.vacancy_id WHERE v.requisition_id=? AND "
+                "o.status IN (%s)" % ",".join("?" * len(pl.OFFER_LIVE)), (rid, *pl.OFFER_LIVE)).fetchone():
+            conn.rollback()
+            return False, "offers_live"
+        frm, to = _VAC_FOLLOWS[action]
+        for v in conn.execute("SELECT id, status, published_at, wf_instance_id FROM hrm_vacancies WHERE requisition_id=?",
+                              (rid,)).fetchall():
+            if v["status"] not in frm:
+                continue
+            conn.execute("UPDATE hrm_vacancies SET status=?, updated_at=? WHERE id=?",
+                         (to or ("published" if v["published_at"] else "open"), utcnow(), v["id"]))
+            if action == "cancel":
+                c.wf_cancel(conn, v["wf_instance_id"], user.get("username"), note)
+                for a in conn.execute("SELECT * FROM hrm_applications WHERE vacancy_id=? AND status='active'",
+                                      (v["id"],)).fetchall():
+                    pl.end_application(conn, dict(a), user, f"request cancelled: {note}")
         conn.execute("UPDATE hrm_requisitions SET status=?, updated_at=? WHERE id=?", (new, utcnow(), rid))
         _event(conn, rid, action, note, user)
         conn.commit()
     finally:
         conn.close()
-    c.audit(user, "hrm_rec_requisition_" + action, f"requisition {rid}")
+    c.audit(user, "hrm_rec_requisition_" + action, f"requisition {rid}: {st} -> {new}")
     return True, rid
 
 
@@ -664,7 +713,34 @@ def consume_headcount(conn, vac_id, user, over_reason=None, dry_run=False, appro
     return True, breaches
 
 
+def release_headcount(conn, vac_id, user, detail):
+    """Give back the seat consume_headcount spent (the hire never joined): the vacancy it had closed
+    receives again and the request goes back to recruiting. Does not commit."""
+    v = get_vacancy(conn, vac_id)
+    if not v or not v["filled"]:
+        return
+    r = conn.execute("SELECT * FROM hrm_requisitions WHERE id=?", (v["requisition_id"],)).fetchone() \
+        if v["requisition_id"] else None
+    back = v["status"] == "closed" and v["filled"] >= (v["openings"] or 0) and (
+        r is None or r["status"] in RECRUITING + ("filled",))
+    conn.execute("UPDATE hrm_vacancies SET filled=filled-1, status=?, updated_at=? WHERE id=?",
+                 (("published" if v["published_at"] else "open") if back else v["status"], utcnow(), vac_id))
+    if r is not None:
+        if r["status"] in ("filled", "partially_filled"):
+            left = conn.execute("SELECT SUM(filled) AS n FROM hrm_vacancies WHERE requisition_id=?", (r["id"],)).fetchone()["n"]
+            conn.execute("UPDATE hrm_requisitions SET status=?, updated_at=? WHERE id=?",
+                         ("partially_filled" if left else "open", utcnow(), r["id"]))
+        _event(conn, r["id"], "seat_released", f"{v['ref']} · {detail}", user)
+
+
 # ====================================================================== candidates
+def left_company(conn, cand_id):
+    """The employee file this hired candidate had, once that person has left (or never joined); else None."""
+    r = conn.execute("SELECT e.id, e.employment_status, e.is_deleted FROM hrm_offers o JOIN prob_employees e "
+                     "ON e.id=o.employee_id WHERE o.candidate_id=? ORDER BY o.id DESC LIMIT 1", (cand_id,)).fetchone()
+    return r["id"] if r and (r["is_deleted"] or r["employment_status"] == "exited") else None
+
+
 def find_duplicates(conn, email=None, mobile=None, nid=None, exclude_id=None):
     """Existing candidates sharing the email, mobile or national ID (a warning for
     email / mobile; the same ID is the same person and is refused)."""
@@ -741,7 +817,7 @@ def create_candidate(form, user, conn=None):
         if dups and not form.get("confirm_new"):
             return False, "possible_duplicate", dups
         now = utcnow()
-        vals.update({"nid_hash": c.nid_hash(nid), "nid_last4": nid[-4:] if nid else None,
+        vals.update({"nid_hash": c.nid_hash(nid), "nid_last4": nid[-4:] if nid else None, "national_id_enc": pii.enc(nid),
                      "consent_at": now if form.get("consent") else None, "status": "active",
                      "created_by": user.get("username"), "created_at": now, "updated_at": now})
         # lane J: a former employee keeps the exit's rehire flag; 'blacklisted' blocks the file at once
@@ -791,7 +867,7 @@ def update_candidate(cid, form, user):
         if nid:
             if any(d["on_nid"] for d in find_duplicates(conn, nid=nid, exclude_id=cid)):
                 return False, "duplicate_nid"
-            vals.update({"nid_hash": c.nid_hash(nid), "nid_last4": nid[-4:]})
+            vals.update({"nid_hash": c.nid_hash(nid), "nid_last4": nid[-4:], "national_id_enc": pii.enc(nid)})
         sets = ", ".join(f"{k}=?" for k in vals)
         conn.execute(f"UPDATE hrm_candidates SET {sets}, updated_at=? WHERE id=?", tuple(vals.values()) + (utcnow(), cid))
         conn.commit()
@@ -808,15 +884,20 @@ def candidate_set_status(cid, user, status, reason=None):
         return False, "reason_required"
     conn = get_db()
     try:
-        n = conn.execute("UPDATE hrm_candidates SET status=?, blacklist_reason=?, updated_at=? WHERE id=? "
-                         "AND status<>'hired'", (status, c.text(reason) if status == "blacklisted" else None,
-                                                 utcnow(), cid)).rowcount
+        k = get_candidate(conn, cid)
+        former = left_company(conn, cid) if k and k["status"] == "hired" else None
+        if not k or k["status"] == "hired" and not former:
+            return False, "bad_state"                  # still employed here
+        n = conn.execute("UPDATE hrm_candidates SET status=?, blacklist_reason=?, former_employee_id=COALESCE(?, "
+                         "former_employee_id), updated_at=? WHERE id=? AND status=?",
+                         (status, c.text(reason) if status == "blacklisted" else None, former, utcnow(), cid,
+                          k["status"])).rowcount
         conn.commit()
     finally:
         conn.close()
     if not n:
         return False, "bad_state"
-    c.audit(user, "hrm_rec_candidate_status", f"candidate {cid} -> {status}")
+    c.audit(user, "hrm_rec_candidate_status", f"candidate {cid}: {k['status']} -> {status}")
     return True, cid
 
 

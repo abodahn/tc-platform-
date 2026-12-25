@@ -15,6 +15,7 @@ from app.hrm import workflow as wf
 from app.hrm.onboard import services as ob
 from app.hrm.onboard.schema import PHASES
 from app.hrm.recruit import common as c
+from app.probation import services as prob
 
 bp = Blueprint("hrm_onboard", __name__, url_prefix="/hr")
 OV, OM, OA = c.OV, c.OM, c.OA
@@ -134,6 +135,12 @@ def plan(pid):
     finally:
         conn.close()
     wtasks, _ = c.wf_open_tasks(p["wf_instance_id"])
+    case = prob.get_case_full(p["probation_case_id"]) if p["probation_case_id"] else None
+    data.update(case_says=ob.case_says(p), can_open_case=bool(case) and prob.can_view_case(user, case),
+                may_cancel=ob.can_cancel(user, p) and c.can(user, OM))
+    for t in wtasks:
+        if t["step_key"] == "hm_decision":        # the manager carries out what the probation case decided
+            t["only"] = {"confirm": "approve", "not_confirm": "reject"}.get(data["case_says"], "wait")
     return render_template("hrm/onboard/plan.html", wtasks=wtasks, history=c.wf_history(p["wf_instance_id"]),
                            my_ids={t["id"] for t in wf.pending_for(user)}, phases=PHASES,
                            relations=ob.RELATIONS, respondents=ob.RESPONDENTS, today=c.today().isoformat(),
