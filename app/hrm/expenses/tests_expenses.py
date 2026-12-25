@@ -245,9 +245,10 @@ def run():
         t = task_for("ex.fin", cid4)
         check("chain: the finance officer is EX-4's direct manager", t and t["step_key"] == "manager", t)
         X.act(U("ex.fin"), cid4, t["id"], "approve", "")
-        t = task_for("ex.fin", cid4)
-        check("SoD: the manager who approved cannot also approve as Finance", t and t["step_key"] == "finance"
-              and X.act(U("ex.fin"), cid4, t["id"], "approve", "") == "hrm.exp.err.same_approver", t)
+        t = task_for("ex.fin3", cid4)
+        check("SoD: the manager who approved cannot also approve as Finance (two decisions, two people)",
+              t and t["step_key"] == "finance" and task_for("ex.fin", cid4) is None
+              and X.act(U("ex.fin"), cid4, t["id"], "approve", "") is not None, t)
         check("scope: a Finance approver outside their department opens the claim and its receipt",
               (X.detail(U("ex.fin3"), cid4) or {}).get("level") == "approver"
               and cl["ex.fin3"].get(f"/hr/expenses/{cid4}").status_code == 200

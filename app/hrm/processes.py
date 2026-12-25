@@ -33,12 +33,14 @@ HM = "manager_of:subject"   # the hiring / direct manager of the employee concer
 
 PROCESSES = {
     # 1.1 Employment requisition — requester = the hiring manager
-    "p11_requisition": {"version": 1, "title": "Employment requisition", "start": "check", "steps": [
+    # v2: the budget check is the HR manager's own work after their decision, not a second decision by
+    # the same person; the requester hears when the request is approved
+    "p11_requisition": {"version": 2, "title": "Employment requisition", "start": "check", "notify_done": True, "steps": [
         S("check", "role:hr_recruiter", "justify", sla_hours=24, sets=["match"]),
         S("justify", "requester", "recruiter_review", condition="not_match"),
         S("recruiter_review", "role:hr_recruiter", "hr_manager", condition="not_match"),
         S("hr_manager", "role:hr_manager", "budget", "decision", "notify_end", condition="not_match"),
-        S("budget", "role:hr_manager", "factory_manager", "decision", "notify_end", condition="not_match"),
+        S("budget", "role:hr_manager", "factory_manager", on_reject="notify_end", condition="not_match"),
         S("factory_manager", "role:factory_manager", "ceo", "decision", "notify_end",
           condition="not_match", requires_signature=True),
         S("ceo", "role:ceo", "end", "decision", "notify_end", condition="not_match",
@@ -86,7 +88,8 @@ PROCESSES = {
         # and reject = the 360 supports the failing result -> the employee's appeal (never a dismissal
         # without an appeal); the plan page labels the buttons that way (lane D).
         S("eval_360", "role:hr_od", "inform_employee", "decision", "goto:appeal"),
-        S("appeal", "subject_employee", "appeal_decision"),
+        # a worker without an account: Personnel records the appeal (its form is theirs), not the HR manager
+        S("appeal", "subject_employee", "appeal_decision", fallback_role="hr_personnel"),
         S("appeal_decision", HM, "inform_employee", "decision", "goto:dismissal"),
         S("inform_employee", HM, "end", end_status="confirmed"),
         S("dismissal", "role:hr_personnel", "end", end_status="dismissed"),

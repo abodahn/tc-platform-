@@ -8593,6 +8593,7 @@
   "hrm.msg.bad_kind": "Bilinmeyen liste.",
   "hrm.msg.save_failed": "Kaydedilemedi — kodun kullanılmadığını kontrol edin.",
   "hrm.msg.saved": "Kaydedildi.",
+  "hrm.msg.already_decided": "Bu talebin önceki bir adımına zaten karar verdiniz. Bu adıma başka biri karar vermelidir.",
   "hrm.org.title": "Organizasyon yapısı",
   "hrm.org.sub": "Tüm İK kayıtlarının seçtiği listeler. Personel kayıtlarında kullanılan adlar otomatik aktarıldı.",
   "hrm.org.departments": "Departmanlar",

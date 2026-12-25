@@ -8593,6 +8593,7 @@
   "hrm.msg.bad_kind": "Unknown list.",
   "hrm.msg.save_failed": "Could not save — check the code is not already used.",
   "hrm.msg.saved": "Saved.",
+  "hrm.msg.already_decided": "You already decided an earlier step of this request. Another person must decide this one.",
   "hrm.org.title": "Organisation structure",
   "hrm.org.sub": "The lists every HR record picks from. Names already used on employee records were imported automatically.",
   "hrm.org.departments": "Departments",

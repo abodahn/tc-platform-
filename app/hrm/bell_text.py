@@ -12,6 +12,12 @@ import re
 TITLES = {
     "HR approval waiting": ("موافقة موارد بشرية بانتظارك", "Bekleyen İK onayı"),
     "HR request rejected": ("تم رفض طلب الموارد البشرية", "İK talebi reddedildi"),
+    "HR request approved": ("تم اعتماد طلب الموارد البشرية", "İK talebi onaylandı"),
+    "HR step with nobody to act": ("خطوة موارد بشرية لا يوجد من ينفذها", "Kimsenin yürütemediği İK adımı"),
+    "HR steps are late": ("خطوات موارد بشرية متأخرة", "Geciken İK adımları"),
+    "HR steps need a push": ("خطوات موارد بشرية تحتاج إلى متابعة", "Takip gerektiren İK adımları"),
+    "HR or payroll role changed": ("تغيّر دور في الموارد البشرية أو الرواتب", "İK veya bordro rolü değişti"),
+    "HR role requested": ("طلب دور في الموارد البشرية", "İK rolü istendi"),
     "Scheduled HR setting not applied": ("لم يُطبَّق إعداد الموارد البشرية المجدول", "Planlanan İK ayarı uygulanmadı"),
     "HR approvals delegated to you": ("فُوِّضت إليك موافقات الموارد البشرية", "İK onayları size devredildi"),
     "Your HR approvals were delegated": ("تم تفويض موافقاتك في الموارد البشرية", "İK onaylarınız devredildi"),
@@ -94,6 +100,18 @@ TITLES = {
 
 # body patterns: (English regex, Arabic, Turkish); groups carried over as \g<n>
 BODIES = [
+    (r"(\d+) HR steps waiting for you are late, the oldest since (\S+)",
+     r"خطوات الموارد البشرية المتأخرة لديك: \g<1>، وأقدمها منذ \g<2>",
+     r"Sizi bekleyen \g<1> İK adımı gecikti; en eskisi \g<2> tarihinden beri"),
+    (r"(\d+) HR steps are late by more than twice their time, the oldest since (\S+)",
+     r"خطوات الموارد البشرية التي تجاوزت ضعف مدتها: \g<1>، وأقدمها منذ \g<2>",
+     r"\g<1> İK adımı süresinin iki katını aştı; en eskisi \g<2> tarihinden beri"),
+    (r"(\S+) changed the role of (\S+): (\S+) -> (\S+)", r"غيّر \g<1> دور \g<2>: من \g<3> إلى \g<4>",
+     r"\g<1>, \g<2> kullanıcısının rolünü değiştirdi: \g<3> -> \g<4>"),
+    (r"(\S+) changed the HR permissions of (\S+)", r"غيّر \g<1> صلاحيات الموارد البشرية لـ \g<2>",
+     r"\g<1>, \g<2> kullanıcısının İK yetkilerini değiştirdi"),
+    (r"(\S+) asks for the role (\S+) for (\S+): (.+)", r"يطلب \g<1> منح الدور \g<2> للمستخدم \g<3>: \g<4>",
+     r"\g<1>, \g<3> için \g<2> rolünü istiyor: \g<4>"),
     (r"(.+) was changed meanwhile; your change to (.+) was not applied",
      r"تم تغيير \g<1> في هذه الأثناء؛ لم يُطبَّق تغييرك إلى \g<2>",
      r"\g<1> bu arada değiştirildi; \g<2> olarak yaptığınız değişiklik uygulanmadı"),
@@ -182,18 +200,28 @@ BODIES = [
     (r"Your passport expires on (\S+)", r"ينتهي جواز سفرك في \g<1>", r"Pasaportunuzun süresi \g<1> tarihinde doluyor"),
 ]
 _BODIES = [(re.compile(b[0], re.S), b[1], b[2], b[3] if len(b) > 3 else {}) for b in BODIES]
-# workflow._flush: "<process title> — your action is needed" / "<process title> was rejected"
-_WF = [(re.compile(r"(.+) — your action is needed", re.S), "{} — مطلوب إجراء منك", "{} — işleminiz gerekiyor"),
-       (re.compile(r"(.+) was rejected", re.S), "تم رفض {}", "{} reddedildi")]
+# workflow._ring / _flush: "<process title> <number> — your action is needed" / "... was rejected: <typed reason>"
+_WF = [(re.compile(r"(.+) — your action is needed()", re.S), "{} — مطلوب إجراء منك{}", "{} — işleminiz gerekiyor{}"),
+       (re.compile(r"(.+) — nobody can act on this step, move it to someone()", re.S),
+        "{} — لا يوجد من يستطيع تنفيذ هذه الخطوة، انقلها إلى شخص آخر{}",
+        "{} — bu adımı yürütebilecek kimse yok, başka birine aktarın{}"),
+       (re.compile(r"(.+?) was rejected(.*)", re.S), "تم رفض {}{}", "{} reddedildi{}"),
+       (re.compile(r"(.+) was approved()", re.S), "تم اعتماد {}{}", "{} onaylandı{}")]
+_WF_TITLES = ("HR approval waiting", "HR request rejected", "HR request approved", "HR step with nobody to act")
 
 
 def _process_title(en, lang):
-    """A workflow process title in `lang` from the hrm.proc.<key> i18n keys; as stored if unknown."""
+    """A workflow process title in `lang` from the hrm.proc.<key> i18n keys, keeping the record number
+    after it; as stored if unknown."""
     from app.hrm.engage.services import tx
     from app.hrm import workflow as wf
     keys = {d.get("title"): k for k, d in getattr(wf, "PROCESSES", {}).items()}
     k = keys.get(en) or next((k[len("hrm.proc."):] for k, v in _en().items()
                               if k.startswith("hrm.proc.") and v == en), None)
+    base, _, ref = en.rpartition(" ")
+    if not k and base:
+        name = _process_title(base, lang) if any(v == base for v in _en().values()) else base
+        return f"{name} {ref}"
     return tx(f"hrm.proc.{k}", lang) if k else en
 
 
@@ -219,8 +247,8 @@ def localise(title, message, lang):
     s = (message or "").strip()
     for rx, ar, tr in _WF:
         m = rx.fullmatch(s)
-        if m and title in ("HR approval waiting", "HR request rejected"):
-            return (t[col] if t else title), (ar if col == 0 else tr).format(_process_title(m.group(1), lang))
+        if m and title in _WF_TITLES:
+            return (t[col] if t else title), (ar if col == 0 else tr).format(_process_title(m.group(1), lang), m.group(2))
     for rx, ar, tr, coded in _BODIES:
         m = rx.fullmatch(s)
         if m:

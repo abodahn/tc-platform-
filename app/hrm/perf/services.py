@@ -657,7 +657,8 @@ def review_access(conn, user, rv):
         return "self"
     if me and (me == rv.get("manager_employee_id") or is_manager_of(conn, user, rv["employee_id"])):
         return "manager"
-    if hr_scope(conn, user, rv["employee_id"]):
+    if hr_scope(conn, user, rv["employee_id"]) or any(     # or a stand-in on the open step (engine backup / moved)
+            t["assignee_user_id"] == user["id"] or not can(user, PV) for t in my_tasks_on(user, rv.get("wf_instance_id"))):
         return "hr"
     return None
 
