@@ -564,7 +564,7 @@ def application(aid):
         data = {"a": a, "k": k, "el": rs.eligibility(conn, k), "ivs": ivs, "offers": offers,
                 "timeline": pl.app_timeline(conn, aid), "screening": pl.screening(conn, aid),
                 "pools": rs.pools(conn), "users": c.active_users(conn) if c.can(user, RM) else [],
-                "prof": xj.profile(conn, a["candidate_id"])}
+                "prof": xj.profile(conn, a["candidate_id"], user)}
         tasks, _ = c.wf_open_tasks(a["wf_instance_id"])
     finally:
         conn.close()
@@ -656,7 +656,7 @@ def interview(iid):
             abort(404 if not iv else 403)
         qs = rs.questions(conn)
         users = c.active_users(conn) if c.can(user, RM) else []
-        prof = xj.profile(conn, iv["candidate_id"])
+        prof = xj.profile(conn, iv["candidate_id"], user)
     finally:
         conn.close()
     return render_template("hrm/recruit/interview.html", iv=iv, prof=prof, qs=[q for q in qs if q["active"]], users=users,

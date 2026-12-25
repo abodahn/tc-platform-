@@ -112,11 +112,12 @@ def payroll_index():
     conn = get_db()
     try:
         rows = runs.periods(conn)
-        if SC.limited(conn, current_user()):      # lane J: a whole month's net is not for a scoped user
+        limited = SC.limited(conn, current_user())      # lane J: a whole month's net is not for a scoped user
+        if limited:
             for p in rows:
                 for r in p["runs"]:
                     r["totals"] = {}
-        return _render("hrm/payroll/index.html", periods=rows, tab="periods")
+        return _render("hrm/payroll/index.html", periods=rows, limited=limited, tab="periods")
     finally:
         conn.close()
 
@@ -190,11 +191,15 @@ def run_view(run_id):
         emps = runs.run_employees(conn, run_id, q or None, limit=100, offset=(page - 1) * 100,
                                   scope=SC.sql(conn, u))                       # lane J: pay-group scope
         waiting = ledgers.waiting(conn, run["period"]) if run["status"] in ("draft", "in_approval", "approved") else []
-        if SC.limited(conn, u):      # nor the whole run's totals, issues and waiting items
+        limited = SC.limited(conn, u)      # nor the whole run's totals, issues and waiting items
+        # what _j_pay_scope refuses is not offered: run actions with anybody outside the limit in the run
+        whole = not limited or _j_all_allowed(conn, u, "SELECT employee_id FROM hrm_pay_run_emps WHERE run_id=?", run_id)
+        if limited:
             codes = {e["employee_code"] for e in runs.run_employees(conn, run_id, limit=100000, scope=SC.sql(conn, u))}
-            run["totals"], run["issues"] = {}, [i for i in run["issues"] if i.get("employee_code") in codes]
+            run["totals"], run["issues"] = {"employees": len(codes)}, [i for i in run["issues"] if i.get("employee_code") in codes]
             waiting = SC.filter_rows(conn, u, waiting)
-        return _render("hrm/payroll/run.html", run=run, chain=chain, log=log, task=task, can_act=can_act,
+        return _render("hrm/payroll/run.html", run=run, chain=chain, log=log, task=task, can_act=can_act and whole,
+                       limited=limited, whole=whole,
                        waiting=waiting, emps=emps, q=q, page=page, tab="periods",
                        # read only where the lock button is: it goes through the whole month
                        lock_why=runs.lock_check(conn, run) if run["status"] == "approved" else [])
@@ -1023,7 +1028,7 @@ def _j_pay_scope():
     if not ep.startswith("hrm_pay.") or ep.startswith("hrm_pay.my_") or ep == "hrm_pay.pay_scopes":
         return None
     u = current_user()
-    if not u:
+    if not u or not user_has_permission(u, VIEW):       # no payroll right at all: the page's own check answers
         return None
     conn = get_db()
     try:

@@ -3,7 +3,7 @@
       ('adjustments','hrm_pay.adjustments','Adjustments'), ('advances','hrm_pay.advances','Advances & loans'),
       ('penalties','hrm_pay.penalties','Penalties'), ('payslips','hrm_pay.payslips','Payslips'),
       ('statutory','hrm_pay.statutory','Statutory'), ('rules','hrm_pay.rules','Rules')] %}
-  <a href="{{ url_for(ep) }}" {% if tab == key %}aria-current="page"{% endif %} data-i18n="hrm.pay.tab.{{ key }}">{{ lbl }}</a>
+  {% if not (key == 'statutory' and dept_limit) %}<a href="{{ url_for(ep) }}" {% if tab == key %}aria-current="page"{% endif %} data-i18n="hrm.pay.tab.{{ key }}">{{ lbl }}</a>{% endif %}
   {% endfor %}
 </nav>
 {% if dept_limit %}

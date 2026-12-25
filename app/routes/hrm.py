@@ -234,14 +234,14 @@ def hub():
     counts = None
     if procs and unscoped:
         try:
-            counts = flowmap.step_counts([f["keys"][0] for f in procs])
+            counts = flowmap.step_counts([f["keys"][0] for f in procs] + home.other_keys(user))
         except Exception:       # the home page never 500s on the ring; it shows it without numbers
             current_app.logger.exception("hr map counts failed")
             counts = None
     others = []
     if counts is not None:
         try:
-            others = home.other_open(user)
+            others = home.other_open(user, counts)
         except Exception:
             current_app.logger.exception("hr other requests count failed")
     mine_steps = frozenset((t["process_key"], t["step_key"]) for t in tasks)

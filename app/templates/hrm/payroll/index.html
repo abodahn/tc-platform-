@@ -45,7 +45,7 @@
         <td data-lv-primary><b><bdi>{{ p.period }}</bdi></b></td>
         <td><span class="tag" data-i18n="hrm.pay.pst.{{ p.status }}">{{ p.status }}</span></td>
         <td><bdi>{{ p.cutoff_date or '—' }}</bdi>
-          {% if p.status == 'open' and can('hrm_payroll_approve') %}
+          {% if not limited and p.status == 'open' and can('hrm_payroll_approve') %}
           <details><summary data-i18n="hrm.pay.idx.cutoff_change">Change</summary>
             <form method="post" class="pay-inline" action="{{ url_for('hrm_pay.period_cutoff', period=p.period) }}">
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -59,7 +59,7 @@
             · <span data-i18n="hrm.pay.st.{{ live[0].status }}">{{ live[0].status }}</span></span>{% else %}—{% endif %}</td>
         <td class="pay-num">{{ money(live[0].totals.net) if live else '—' }}</td>
         <td>
-          {% if not live and p.status == 'open' and can('hrm_payroll_manage') %}
+          {% if not limited and not live and p.status == 'open' and can('hrm_payroll_manage') %}
           <form method="post" action="{{ url_for('hrm_pay.payroll_run_new') }}">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
             <input type="hidden" name="period" value="{{ p.period }}">

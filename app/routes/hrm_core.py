@@ -33,6 +33,7 @@ from app.auth import current_user, login_required, permission_required
 from app.db import get_db, utcnow
 from app.hrm import services as p0
 from app.hrm import workflow as wf
+from app.hrm.constants import HUB_PERMS
 from app.hrm.core import confirm as CF
 from app.hrm.core import importer as imp
 from app.hrm.core import services as S
@@ -147,6 +148,8 @@ def me():
         tiles = [t for t in tiles if t[0] != "/hr/team"]
     if not emp:
         tiles = [t for t in tiles if t[0] in ("/hr/approvals", "/hr/directory", "/hr/org")]
+    if not user_has_permission(user, HUB_PERMS):
+        tiles = [t for t in tiles if t[0] != "/hr/approvals"]
     if not user_has_permission(user, _DIR_PERMS):
         tiles = [t for t in tiles if t[0] not in ("/hr/directory", "/hr/org")]
     summary = None

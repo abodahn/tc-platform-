@@ -95,23 +95,23 @@
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="hrm.pay.run.actions">Actions</h3></div>
   <div class="panel-pad pay-inline">
-    {% if run.status in ('draft', 'approved') and can('hrm_payroll_manage') %}
+    {% if whole and run.status in ('draft', 'approved') and can('hrm_payroll_manage') %}
     {% if run.status == 'draft' %}<form method="post" action="{{ url_for('hrm_pay.run_recalc', run_id=run.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button class="btn btn-primary" data-i18n="hrm.pay.run.recalc">Recalculate</button></form>{% endif %}
     <form method="post" action="{{ url_for('hrm_pay.run_cancel', run_id=run.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button class="btn btn-ghost" data-i18n="hrm.pay.run.cancel">Withdraw run</button></form>
     {% endif %}
-    {% if can('hrm_payroll_approve') and show_amounts and run.status in ('draft', 'in_approval') %}
+    {% if whole and can('hrm_payroll_approve') and show_amounts and run.status in ('draft', 'in_approval') %}
     <form method="post" class="pay-inline" action="{{ url_for('hrm_pay.run_budget', run_id=run.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input name="budget" inputmode="decimal" required aria-label="Budget" data-i18n-ph="hrm.pay.run.budget_ph" placeholder="Month budget (EGP)">
       <button class="btn btn-ghost" data-i18n="hrm.pay.run.set_budget">Set budget</button></form>
     {% endif %}
-    {% if run.status == 'approved' and can('hrm_payroll_approve') %}
+    {% if whole and run.status == 'approved' and can('hrm_payroll_approve') %}
     <form method="post" action="{{ url_for('hrm_pay.run_lock', run_id=run.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button class="btn btn-primary" {% if lock_why %}disabled{% endif %} data-i18n="hrm.pay.run.lock">Lock run (SHA-256)</button></form>
     {% for w in lock_why %}{% if w != 'not_approved' %}<span class="pay-bad" data-i18n="hrm.pay.err.{{ w }}">{{ w }}</span>{% endif %}{% endfor %}
     {% endif %}
-    {% if run.status in ('locked', 'disbursed', 'paid') %}
+    {% if not limited and run.status in ('locked', 'disbursed', 'paid') %}
     <a class="btn btn-ghost" href="{{ url_for('hrm_pay.run_bank', run_id=run.id) }}" data-i18n="hrm.pay.run.bank">Bank &amp; cash</a>
     <a class="btn btn-ghost" href="{{ url_for('hrm_pay.run_gl', run_id=run.id) }}" data-i18n="hrm.pay.run.gl">GL journal</a>
     {% if can('hrm_data_export') and show_amounts %}<a data-file-download class="btn btn-ghost" href="{{ url_for('hrm_pay.run_register_csv', run_id=run.id) }}" data-i18n="hrm.pay.run.register">Register CSV</a>{% endif %}

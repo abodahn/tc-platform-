@@ -145,7 +145,7 @@
   {# ---- lane J: IT equipment hand-off (a task for IT on /my-work; no ticket is opened automatically) ---- #}
   <div class="panel"><div class="panel-head"><h3 data-i18n="hrm.onb.it.title">IT equipment</h3></div>
     <div class="panel-pad">
-      {% for h in it_rows %}<div style="padding:6px 0;border-bottom:1px solid var(--line-2)">{{ m.st(h.status, 'onb.it') }} {{ h.items|ut }}
+      {% for h in it_rows %}<div style="padding:6px 0;border-bottom:1px solid var(--line-2)">{{ m.st(h.status, 'onb.it') }} {{ h['items']|ut }}
         <div class="muted" style="font-size:12.5px"><span data-i18n="hrm.onb.it.needed_by">Needed by</span> {{ h.needed_by or '—' }} · {{ h.created_by }}{% if h.done_at %} · {{ h.done_at|lt }}{% endif %}</div></div>
       {% else %}<div class="muted" data-i18n="hrm.onb.it.none">Nothing asked of IT yet.</div>{% endfor %}
       {% if can('hrm_onboard_manage') and p.status == 'active' %}

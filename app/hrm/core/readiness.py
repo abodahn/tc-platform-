@@ -25,26 +25,32 @@ def items(user, data=True, lang="en"):
     conn = get_db()
     try:
         st = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM hrm_settings").fetchall()}
-
-        def blocked(table, name, where):
-            return [r["n"] for r in conn.execute(f"SELECT {name} AS n FROM {table} WHERE {where} ORDER BY 1").fetchall()]
+        found = {}
+        for r in conn.execute(
+                "SELECT 'type' AS k, name_en AS n FROM hrm_leave_types WHERE active=1 AND status='blocked' "
+                "UNION ALL SELECT 'rule', leave_type FROM hrm_leave_rules WHERE status='blocked' "
+                "UNION ALL SELECT 'day', holiday_date FROM hrm_holidays WHERE status='blocked' AND holiday_date>=? "
+                "UNION ALL SELECT 'cal', name_en FROM hrm_calendars WHERE active=1 AND status='blocked' "
+                "UNION ALL SELECT 'cat', name_en FROM hrm_exp_categories WHERE active=1 AND limit_status='blocked' ORDER BY 1, 2",
+                (f"{S.today().isoformat()[:4]}-01-01",)).fetchall():
+            found.setdefault(r["k"], []).append(r["n"])
         from app.hrm.payroll import rules as PR
         pay = sorted(key for key, r in PR.in_force(conn, S.today().isoformat()).items() if r["status"] != "active")
         add("rules", "pay_rules", len(pay), "finance", "hrm_pay.rules", pay)
-        types = blocked("hrm_leave_types", "name_en", "active=1 AND status='blocked'")
+        types = found.get("type", [])
         add("rules", "leave_types", len(types), "legal", "hrm_time.leave_admin", types)
-        lr = blocked("hrm_leave_rules", "leave_type", "status='blocked'")
+        lr = found.get("rule", [])
         add("rules", "leave_rules", len(lr), "legal", "hrm_time.leave_admin", sorted(set(lr)))
-        hol = blocked("hrm_holidays", "holiday_date", f"status='blocked' AND holiday_date>='{S.today().isoformat()[:4]}-01-01'")
+        hol = found.get("day", [])
         add("rules", "holidays", len(hol), "hr", "hrm_time.leave_admin", hol)
-        cal = blocked("hrm_calendars", "name_en", "active=1 AND status='blocked'")
+        cal = found.get("cal", [])
         add("rules", "calendar", len(cal), "hr", "hrm_time.leave_admin", cal)
         add("rules", "overtime", st.get("time.settings_status") != "confirmed", "legal", "hrm_time.overtime")
         add("rules", "exit", st.get("p25_rules_status") != "confirmed", "legal", "hrm_core.rules")
         add("rules", "discipline", st.get("er.rules_status") != "confirmed", "legal", "hrm_er.settings")
         add("rules", "min_age", st.get("rec_min_age_confirmed") != "1", "legal", "hrm_recruit.settings")
         add("rules", "raise_limit", not st.get("p24_fm_threshold_pct"), "fm", "hrm_core.rules")
-        cats = blocked("hrm_exp_categories", "name_en", "active=1 AND limit_status='blocked'")
+        cats = found.get("cat", [])
         add("rules", "expense_limits", len(cats), "finance", "hrm_expenses.categories", cats)
         add("rules", "salary_letter", st.get("letter_salary_amounts") != "yes", "hr", "hrm_core.rules")
         add("rules", "disability_quota", not st.get("disability_quota_pct"), "legal", "hrm_core.rules")

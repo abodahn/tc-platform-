@@ -788,7 +788,7 @@ def record_induction(form, user):
     conn = get_db()
     try:
         e = conn.execute("SELECT employee_name FROM prob_employees WHERE id=?", (emp,)).fetchone()
-        if not e:
+        if not e or not _in_dept(user, emp):
             return False, "not_found"
         if ack in NEEDS_WITNESS and not witness:
             return False, "witness_required"
@@ -818,19 +818,26 @@ def record_induction(form, user):
     return True, None
 
 
-def inductions(conn, employee_id=None):
-    sql, q = ("SELECT i.*, e.employee_name, e.employee_code FROM hrm_inductions i JOIN prob_employees e "
-              "ON e.id=i.employee_id "), []
+def _scope(user):
+    """(sql, params) on prob_employees `e`: the department limit of the account reading a list."""
+    from app.hrm.core.services import dept_scope_sql
+    return dept_scope_sql(user, "e") if user else ("1=1", [])
+
+
+def inductions(conn, employee_id=None, user=None):
+    scope, q = _scope(user)
+    sql = ("SELECT i.*, e.employee_name, e.employee_code FROM hrm_inductions i JOIN prob_employees e "
+           f"ON e.id=i.employee_id WHERE {scope} ")
     if employee_id:
-        sql, q = sql + "WHERE i.employee_id=? ", [employee_id]
+        sql, q = sql + "AND i.employee_id=? ", q + [employee_id]
     return [dict(r) for r in conn.execute(sql + "ORDER BY i.delivered_on DESC, i.id DESC LIMIT 500", q)]
 
 
-def induction_due(conn):
+def induction_due(conn, user=None):
     """Who is (or will be) on the line without a valid induction: new joiners whose active
     plan has none yet (overdue past the policy's grace window after the first day), and
     any active worker whose latest induction failed its check or has expired (overdue)."""
-    pol = policy(conn)
+    pol, (scope, sq) = policy(conn), _scope(user)
     grace = (pol or {}).get("grace_days") or 0
     today = c.today().isoformat()
     out, seen = [], set()
@@ -838,7 +845,7 @@ def induction_due(conn):
                           "e.employee_code FROM hrm_onb_plans p JOIN prob_employees e ON e.id=p.employee_id "
                           "WHERE p.status='active' AND NOT EXISTS (SELECT 1 FROM hrm_inductions i "
                           "WHERE i.employee_id=p.employee_id AND i.plan_id=p.id AND " + _valid_induction_sql() + ") "
-                          "ORDER BY p.start_date", (today,)).fetchall():
+                          f"AND {scope} ORDER BY p.start_date", [today] + sq).fetchall():
         d = dict(r)
         sd = c.as_date(d["start_date"])
         d["overdue"] = bool(sd and c.today() > sd + c.timedelta(days=grace))
@@ -847,7 +854,7 @@ def induction_due(conn):
     for r in conn.execute("SELECT i.employee_id, i.passed, i.valid_to, e.employee_name, e.employee_code "
                           "FROM hrm_inductions i JOIN prob_employees e ON e.id=i.employee_id "
                           "WHERE COALESCE(e.is_deleted,0)=0 AND (e.active=1 OR e.employment_status='draft') "
-                          "ORDER BY i.employee_id, i.delivered_on DESC, i.id DESC").fetchall():
+                          f"AND {scope} ORDER BY i.employee_id, i.delivered_on DESC, i.id DESC", sq).fetchall():
         if r["employee_id"] in seen:
             continue
         seen.add(r["employee_id"])           # the latest record per worker decides
@@ -859,12 +866,14 @@ def induction_due(conn):
 
 
 # ====================================================================== preboarding
-def preboarding(conn, status=None):
-    sql, q = ("SELECT b.*, k.full_name, k.ref AS cand_ref, o.ref AS offer_ref, o.position, p.ref AS plan_ref "
-              "FROM hrm_onb_preboarding b LEFT JOIN hrm_candidates k ON k.id=b.candidate_id "
-              "LEFT JOIN hrm_offers o ON o.id=b.offer_id LEFT JOIN hrm_onb_plans p ON p.id=b.plan_id "), []
+def preboarding(conn, status=None, user=None):
+    scope, q = _scope(user)
+    sql = ("SELECT b.*, k.full_name, k.ref AS cand_ref, o.ref AS offer_ref, o.position, p.ref AS plan_ref "
+           "FROM hrm_onb_preboarding b LEFT JOIN hrm_candidates k ON k.id=b.candidate_id "
+           "LEFT JOIN hrm_offers o ON o.id=b.offer_id LEFT JOIN hrm_onb_plans p ON p.id=b.plan_id "
+           f"LEFT JOIN prob_employees e ON e.id=b.employee_id WHERE {scope} ")
     if status:
-        sql, q = sql + "WHERE b.status=? ", [status]
+        sql, q = sql + "AND b.status=? ", q + [status]
     rows = [dict(r) for r in conn.execute(sql + "ORDER BY b.joining_date, b.id LIMIT 500", q)]
     for r in rows:
         r["docs_open"] = conn.execute("SELECT COUNT(*) AS n FROM hrm_onb_tasks WHERE plan_id=? AND phase='before_day1' "
@@ -880,7 +889,7 @@ def preboarding_status(bid, status, user, note=None):
     conn = get_db()
     try:
         b = conn.execute("SELECT * FROM hrm_onb_preboarding WHERE id=?", (bid,)).fetchone()
-        if not b:
+        if not b or not _in_dept(user, b["employee_id"]):
             return False, "not_found"
         if status not in _PRE_NEXT.get(b["status"], ()):
             return False, "bad_state"
@@ -933,18 +942,20 @@ def remind_day90_sweep():
 def console(conn, user=None):
     today = c.today().isoformat()
     remind_day90(conn)
-    plans = list_plans(conn, "active", user=user)
+    plans, (scope, sq) = list_plans(conn, "active", user=user), _scope(user)
+    mine = f"p.employee_id IN (SELECT e.id FROM prob_employees e WHERE {scope})"
     return {
         "active": len(plans),
         "avg_progress": c.pct(sum(p["progress"] for p in plans), len(plans) * 100) or 0,
         "overdue_tasks": conn.execute("SELECT COUNT(*) AS n FROM hrm_onb_tasks t JOIN hrm_onb_plans p ON p.id=t.plan_id "
-                                      "WHERE p.status='active' AND t.status='open' AND t.due_date<?",
-                                      (today,)).fetchone()["n"],
+                                      f"WHERE p.status='active' AND t.status='open' AND t.due_date<? AND {mine}",
+                                      [today] + sq).fetchone()["n"],
         "upcoming": [p for p in plans if (p["start_date"] or "") >= today][:10],
         "day90_soon": [p for p in plans if p["day90_date"] and p["day90_date"] <= (
             c.today() + c.timedelta(days=DAY90_LEAD)).isoformat()],
         "outcomes": {r["outcome"]: r["n"] for r in conn.execute(
-            "SELECT outcome, COUNT(*) AS n FROM hrm_onb_plans WHERE outcome IS NOT NULL GROUP BY outcome")},
+            f"SELECT p.outcome, COUNT(*) AS n FROM hrm_onb_plans p WHERE p.outcome IS NOT NULL AND {mine} GROUP BY p.outcome",
+            sq)},
         "plans": plans[:20],
     }
 
@@ -959,17 +970,18 @@ def my_plan(conn, user):
 
 
 def my_tasks(conn, user):
-    """Open checklist lines this user may tick: their role's, or theirs as the hiring
-    manager / buddy / the new employee themself."""
-    emp = c.employee_of(conn, user)
-    rows = conn.execute("SELECT t.*, p.ref, p.hiring_manager_user_id, p.buddy_user_id, p.employee_id, e.employee_name "
+    """Open checklist lines this user may tick: their role's (inside their department limit), or theirs as the
+    hiring manager / buddy / the new employee themself."""
+    emp, (scope, sq) = c.employee_of(conn, user), _scope(user)
+    rows = conn.execute("SELECT t.*, p.ref, p.hiring_manager_user_id, p.buddy_user_id, p.employee_id, e.employee_name, "
+                        f"CASE WHEN {scope} THEN 1 ELSE 0 END AS in_dept "
                         "FROM hrm_onb_tasks t JOIN hrm_onb_plans p ON p.id=t.plan_id JOIN prob_employees e "
                         "ON e.id=p.employee_id WHERE p.status='active' AND t.status='open' ORDER BY t.due_date, t.id "
-                        "LIMIT 400").fetchall()
+                        "LIMIT 400", sq).fetchall()
     out = []
     for r in rows:
         o = r["owner"]
-        if (o == user.get("role") or (o == "hiring_manager" and r["hiring_manager_user_id"] == user["id"])
+        if (o == user.get("role") and r["in_dept"] or (o == "hiring_manager" and r["hiring_manager_user_id"] == user["id"])
                 or (o == "buddy" and r["buddy_user_id"] == user["id"]) or (o == "employee" and emp == r["employee_id"])):
             out.append(dict(r))
     return out

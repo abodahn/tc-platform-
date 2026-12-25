@@ -449,9 +449,15 @@ def _place_on(conn, emp, day):
 
 
 def _move_master(conn, emp_id, to, by="system"):
-    vals = {d: to[d] for d in DIMS if d in to}
+    """The file takes the changed fields from the dated row in force today: a change approved late, from an older
+    day than a newer one, never puts the file back."""
+    vals, day = {d: to[d] for d in DIMS if d in to}, S.today().isoformat()
     if not vals:
         return
+    r = conn.execute("SELECT * FROM hrm_assignments WHERE employee_id=? AND valid_from<=? AND (valid_to IS NULL OR valid_to>=?) "
+                     "ORDER BY COALESCE(valid_from,'') DESC, id DESC LIMIT 1", (emp_id, day, day)).fetchone()
+    if r:
+        vals = {d: r[d] for d in vals}
     emp = conn.execute("SELECT employee_code, manager_employee_id FROM prob_employees WHERE id=?", (emp_id,)).fetchone()
     mgr = vals.get("manager_employee_id")
     for d, col in (("dept_id", "department"), ("section_id", "section"), ("job_id", "designation")):

@@ -45,12 +45,16 @@ def _dest(r):
     return "-" if not r else r["channel"] + (f" ••{r['account_last4']}" if r["account_last4"] else "")
 
 
+def _banks(conn, ids):
+    """{employee id: the bank account in force today}; one query."""
+    t, ids = S.today().isoformat(), sorted(set(ids))
+    return {r["employee_id"]: dict(r) for r in conn.execute(       # the newest comes last and wins
+        f"SELECT * FROM hrm_bank_accounts WHERE employee_id IN ({','.join('?' * len(ids))}) AND COALESCE(valid_from,'')<=? AND "
+        "(valid_to IS NULL OR valid_to='' OR valid_to>=?) ORDER BY COALESCE(valid_from,''), id", (*ids, t, t)).fetchall()} if ids else {}
+
+
 def current_bank(conn, emp_id):
-    t = S.today().isoformat()
-    r = conn.execute("SELECT * FROM hrm_bank_accounts WHERE employee_id=? AND COALESCE(valid_from,'')<=? AND "
-                     "(valid_to IS NULL OR valid_to='' OR valid_to>=?) ORDER BY COALESCE(valid_from,'') DESC, id DESC",
-                     (emp_id, t, t)).fetchone()
-    return dict(r) if r else None
+    return _banks(conn, [emp_id]).get(emp_id)
 
 
 def _tell(conn, emp_id, title, message, key):
@@ -218,11 +222,12 @@ def waiting(user, lang="en"):
     try:
         sql, args = S.dept_scope_sql(user, "e")
         me, who = S.my_employee_id(user, conn), user.get("username")
-        bank = [dict(r, dest=_dest(r), old=_dest(current_bank(conn, r["employee_id"])),
-                     mine=r["created_by"] == who) for r in conn.execute(
+        rows = [r for r in conn.execute(
             "SELECT r.*, e.employee_code, e.employee_name, e.name_ar FROM hrm_bank_requests r JOIN prob_employees e ON "
             f"e.id=r.employee_id WHERE r.status='pending' AND {sql} ORDER BY r.id LIMIT 200", args).fetchall()
             if r["employee_id"] != me]
+        now = _banks(conn, [r["employee_id"] for r in rows])
+        bank = [dict(r, dest=_dest(r), old=_dest(now.get(r["employee_id"])), mine=r["created_by"] == who) for r in rows]
         salary = []
         for r in conn.execute(
                 "SELECT DISTINCT e.* FROM prob_employees e JOIN hrm_offers o ON o.employee_id=e.id AND o.status='accepted' "

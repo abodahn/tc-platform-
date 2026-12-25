@@ -472,6 +472,10 @@ def run():
         a, b, m = links("pf.hrm"), links("pf.od"), links("pf.mgr")
         check("timeline: a link only where its page opens for the reader", a["probation_start"] and a["exit"]
               and b == {"probation_start": None, "exit": None} and m["probation_start"] and m["exit"], (a, b, m))
+        put("UPDATE users SET scope_department='Demo Sewing', role='hr_manager' WHERE username='pf.scoped'")
+        check("timeline: HR limited to the employee's own department opens it, probation case included",
+              links("pf.scoped")["probation_start"])
+        put("UPDATE users SET scope_department='Elsewhere', role='hr_od' WHERE username='pf.scoped'")
         put("DELETE FROM hrm_exits WHERE reference='EX-DEMO'")
         put("DELETE FROM prob_cases WHERE case_no='PC-DEMO'")
         lc = P.lifecycle_list(U("pf.hrm"), {"q": "PF-E"})
@@ -550,10 +554,9 @@ def run():
               and wf.act(t_od["id"], U("pf.odself"), "approve")["error"] in ("self_approval", "hrm.perf.err.sod_self"))
         check("... another HR OD can", P.manager_submit(rod, MultiDict(rate(R, lambda i: "3", lambda i: "3")),
                                                         U("pf.od"))[0] and rv(rod)["status"] == "calibration")
-        raw = [t for t in wf.pending_for(U("pf.scoped")) if t["instance_id"] == R["wf_instance_id"]]
         check("calibration task hidden from HR outside the department",
-              raw and not any(t["instance_id"] == R["wf_instance_id"]
-                              for t in P.inbox_visible(U("pf.scoped"), wf.pending_for(U("pf.scoped")))))
+              any(t["instance_id"] == R["wf_instance_id"] for t in wf.pending_for(U("pf.od")))
+              and not any(t["instance_id"] == R["wf_instance_id"] for t in wf.pending_for(U("pf.scoped"))))
         check("HR outside the department cannot calibrate by POST",
               P.calibrate(rod, {"final_rating": "1", "calibration_note": "x"}, U("pf.scoped"), "approve")[1]
               == "hrm.perf.err.forbidden" and rv(rod)["final_rating"] is None)
@@ -589,6 +592,9 @@ def run():
         kase = q1("SELECT * FROM hrm_lc_cases WHERE employee_id=? AND case_type='contract'", emp["PF-E2"])
         check("the line manager is belled for the case", q1("SELECT id FROM notifications WHERE ext_key=?",
                                                             f"hrm:perf:lc:{case['id']}:pf.mgr") is not None)
+        check("the manager's bell opens a page the manager may open", q1(
+            "SELECT link FROM notifications WHERE target_user='pf.mgr' AND title='Lifecycle decision due' ORDER BY id LIMIT 1")["link"]
+            in ("/hr/probation/mine", "/hr/team"))
         check("/my-work: HR has the lifecycle decision", any(w["kind"] == "lc_case" for w in P.work_items(U("pf.od"))))
         check("a decision outside the case type is refused", P.lc_decide(kase["id"], {"decision": "confirm"},
                                                                          U("pf.od"))[1] == "hrm.perf.err.decision")

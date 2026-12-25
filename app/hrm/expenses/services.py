@@ -500,7 +500,7 @@ def detail(user, cid):
         lvl = level(conn, user, employee(conn, c["employee_id"]), VIEW)
         if not lvl and c["wf_instance_id"] and any(t["instance_id"] == c["wf_instance_id"]
                                                    for t in wf.pending_for(user)):
-            lvl = "approver"        # e.g. Finance outside their scope_department: the task must open
+            lvl = "approver"        # e.g. the desk that decides without a list right: the task must open
         if not lvl or (c["status"] == "draft" and lvl != "self"):
             return None
         c["level"] = lvl

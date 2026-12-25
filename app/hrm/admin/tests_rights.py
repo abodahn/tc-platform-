@@ -5,7 +5,7 @@
 Throw-away SQLite DB, synthetic users only. scenario(app) also runs on a throw-away PostgreSQL database.
 Covers: backup roles, "nobody can act" -> super admins, one person never decides twice (directly or by
 delegation), reassign_tasks (+ account switched off / suspended), the daily sweep (late, twice late, stuck),
-moving a step by hand, the role map, own-role changes, old -> new audit + the HR manager's bell, role and
+accounts limited to a department, moving a step by hand, the role map, own-role changes, old -> new audit + the HR manager's bell, role and
 account-link requests, the record guard on both inbox routes, finance without exit management.
 """
 import json
@@ -380,6 +380,135 @@ def scenario(app):
     for n, u in (("rg.hrm", "/hr/tasks"), ("rg.root", "/hr/tasks"), ("rg.hrm", "/hr/approvals"), ("rg.onb", "/hr/tasks"),
                  ("rg.hrm", "/hr/time/leave-admin")):
         check(f"{n} renders {u}", get(n, u)[0] == 200, get(n, u)[0])
+
+    # ---- the approval matrix reads the role holders once ----------------------------------------------------------------------------
+    n, real = [], AD.get_db
+
+    class Counted:
+        def __init__(self):
+            self.c = real()
+
+        def execute(self, *a):
+            n.append(a[0])
+            return self.c.execute(*a)
+
+        def close(self):
+            self.c.close()
+    AD.get_db = Counted
+    try:
+        AD.mark_empty([dict(p, key=k, steps=[dict(s) for s in p["steps"]]) for k, p in PROCESSES.items()])
+    finally:
+        AD.get_db = real
+    check("the approval matrix takes a handful of queries, however many steps", len(n) <= 4, len(n))
+
+    # ---- an account limited to a department (users.scope_department) ---------------------------------------------------------------
+    for un, role in (("rg.lhrm", "hr_manager"), ("rg.lpers", "hr_personnel"), ("rg.lit", "it_onboarding"), ("rg.lod", "hr_od"),
+                     ("rg.lpay", "payroll_maker")):
+        run("INSERT INTO users (username, password_hash, full_name, role, scope_department, is_active, created_at) "
+            "VALUES (?, 'x', ?, ?, 'Demo Other', 1, '2026-01-01 00:00:00')", (un, "Demo " + un, role))
+        uid[un] = one("SELECT id FROM users WHERE username=?", (un,))["id"]
+    dept = lambda n, d: run("UPDATE users SET scope_department=? WHERE id=?", (d, uid[n]))             # noqa: E731
+    sees = lambda n, i: any(t["instance_id"] == i for t in wf.pending_for(U(n)))                       # noqa: E731
+    i = start("rg.emp")
+    act(i, "rg.mgr")
+    r = act(i, "rg.lhrm")
+    check("limited: a step about somebody outside the department is not in the inbox and not taken",
+          task(i)["assignee_role"] == "hr_manager" and sees("rg.hrm", i) and not sees("rg.lhrm", i)
+          and r["error"] == "not_assignee" and task(i)["step_key"] == "hr", r)
+    r = post("rg.lhrm", f"/hr/act/{task(i)['id']}", decision="approve")
+    check("limited: nor through the route", task(i)["step_key"] == "hr" and r.status_code in (302, 403, 404), r.status_code)
+    check("limited: only the whole-company HR manager was belled", bell("rg.hrm", f"hrm:task:{task(i)['id']}:%")
+          and not bell("rg.lhrm", f"hrm:task:{task(i)['id']}:%"))
+    check("limited: HR cannot move the step to them either", AD.move_task(U("rg.adm"), task(i)["id"], "rg.lhrm", "demo reason")
+          == "hrm.adm.err.move_barred")
+    did, err = AD.add_delegation(U("rg.lhrm"), {"to_user": "rg.fm", "start_date": D.isoformat(),
+                                                "end_date": (D + timedelta(days=2)).isoformat(), "reason": "demo"})
+    check("limited: their delegate gets no more than they have", did and not sees("rg.fm", i)
+          and not act(i, "rg.fm")["ok"], err)
+    if did:
+        AD.end_delegation(U("rg.lhrm"), did)
+    dept("rg.lhrm", " demo rights ")
+    check("limited: inside the department they decide as before", sees("rg.lhrm", i) and act(i, "rg.lhrm")["ok"])
+    dept("rg.lhrm", "Demo Other")
+    dept("rg.mgr", "Demo Other")
+    i = start("rg.emp")
+    check("limited: the line manager's own step stays theirs", sees("rg.mgr", i) and act(i, "rg.mgr")["ok"])
+    dept("rg.mgr", None)
+    # only limited accounts hold the desk: the backup desk takes it, for a new step and for one that waits already
+    on("rg.hrm", 0)
+    i = start("rg.emp")
+    act(i, "rg.mgr")
+    check("limited: a desk held only by them passes the step to its backup", task(i)["assignee_role"] == "factory_manager", task(i))
+    run("UPDATE hrm_wf_tasks SET assignee_role='hr_manager' WHERE id=?", (task(i)["id"],))
+    run("DELETE FROM hrm_settings WHERE key='hrm_wf.sweep_day'")
+    wf.daily_sweep()
+    check("limited: the daily sweep moves one that waits there already", task(i)["assignee_role"] == "factory_manager", task(i))
+    on("rg.hrm")
+    from app.hrm.core.services import dept_scope_sql
+    conn = get_db()
+    far = wf.outside_dept(conn, emp.values())
+    for n in ("rg.lhrm", "rg.hrm"):
+        sql, args = dept_scope_sql(U(n), "e")
+        inside = {r["id"] for r in conn.execute(f"SELECT e.id FROM prob_employees e WHERE {sql}", args).fetchall()}
+        check(f"limited: the engine and the lists follow one rule ({n})", all((uid[n] in far[e]) == (e not in inside)
+                                                                            for e in emp.values()))
+    b = [wf._backup(conn, "hr_personnel", {uid["rg.pers"], uid["rg.hrm"], uid["rg.lhrm"], uid["rg.lpers"]}, {},
+                    "p21_employee_file", kind)[0] for kind in ("task", "decision")]
+    conn.close()
+    check("employee-file work with nobody in personnel goes to HR administration, a decision does not",
+          b == ["hr_admin", "factory_manager"], b)
+
+    # the lists beside the inbox: IT hand-offs, preboarding, inductions, checklist lines, probation notices, search
+    from app.hrm.onboard import services as OB
+    from app.hrm.recruit import extras_j as XJ
+    from app.probation import services as PB
+    e1 = emp["RG-EMP"]
+    run("INSERT INTO hrm_onb_plans (ref, employee_id, start_date, status, created_at) VALUES ('ONB-RG',?,?,'active','2026-01-01')",
+        (e1, (D - timedelta(days=5)).isoformat()))
+    pid = one("SELECT id FROM hrm_onb_plans WHERE ref='ONB-RG'")["id"]
+    run("INSERT INTO hrm_onb_preboarding (employee_id, plan_id, status, created_at) VALUES (?,?,'open','2026-01-01')", (e1, pid))
+    run("INSERT INTO hrm_onb_tasks (plan_id, phase, step_key, title_en, owner, status) VALUES (?,'before_day1','zz','Demo','it_onboarding',"
+        "'open')", (pid,))
+    run("INSERT INTO hrm_it_handoffs (plan_id, employee_id, items, status, created_at) VALUES (?,?,'Demo laptop','open','2026-01-01')",
+        (pid, e1))
+    hid, bid = one("SELECT MAX(id) AS n FROM hrm_it_handoffs")["n"], one("SELECT MAX(id) AS n FROM hrm_onb_preboarding")["n"]
+    conn = get_db()
+    seen = {n: (len(XJ.it_handoffs(conn, user=U(n))), len(OB.preboarding(conn, user=U(n))), len(OB.induction_due(conn, U(n))),
+                len([r for r in OB.my_tasks(conn, U(n)) if r["plan_id"] == pid])) for n in ("rg.lit", "rg.onb")}
+    conn.close()
+    check("limited: IT hand-offs, preboarding, induction due and checklist lines stay in the department",
+          seen["rg.lit"] == (0, 0, 0, 0) and min(seen["rg.onb"]) >= 1, seen)
+    code, html = get("rg.onb", "/hr/onboarding/it-handoffs")
+    check("the IT hand-off page names what to prepare", code == 200 and "Demo laptop" in html and "built-in method" not in html, code)
+    code, html = get("rg.hrm", f"/hr/onboarding/plans/{pid}")
+    check("... and so does the plan page", code == 200 and "Demo laptop" in html and "built-in method" not in html, code)
+    post("rg.lod", f"/hr/onboarding/it-handoffs/{hid}/done", note="x")
+    check("limited: 'done' on another department's hand-off is refused", one("SELECT status FROM hrm_it_handoffs WHERE id=?",
+                                                                             (hid,))["status"] == "open")
+    check("limited: preboarding and induction records too", OB.preboarding_status(bid, "ready", U("rg.lpers"))[1] == "not_found"
+          and OB.record_induction({"employee_id": e1, "delivered_on": D.isoformat(), "trainer": "Demo", "acknowledgement": "signed"},
+                                  U("rg.lpers")) == (False, "not_found"))
+    post("rg.onb", f"/hr/onboarding/it-handoffs/{hid}/done", note="x")
+    check("IT without a limit marks it done", one("SELECT status FROM hrm_it_handoffs WHERE id=?", (hid,))["status"] == "done")
+    conn = get_db()
+    PB.notify_roles(conn, "prob_hr_review", "info", "Demo notice", "demo", None, None, e1)
+    conn.commit()
+    conn.close()
+    told = {r for r in ("rg.hrm", "rg.lhrm") if one("SELECT 1 AS x FROM prob_notifications WHERE title='Demo notice' AND target_user=?",
+                                                   (r,))}
+    check("limited: a probation notice rings only the accounts that may open the case", told == {"rg.hrm"}, told)
+    check("limited: the notices page too", not [r for r in PB.notification_history(U("rg.lhrm")) if r["employee_id"] == e1]
+          and [r for r in PB.notification_history(U("rg.hrm")) if r["employee_id"] == e1])
+    run("INSERT INTO hrm_advances (ref, employee_id, kind, principal, status, created_at) VALUES ('ADV-RG',?,'advance','10','active','2026-01-01')",
+        (e1,))
+    for n, want in (("rg.lhrm", False), ("rg.lpay", False), ("rg.hrm", True)):
+        html = get(n, "/search?q=RG-EMP")[1]
+        check(f"limited: global search by {n}", [x in html for x in ("ADV-RG", "ONB-RG")] == [want, want],
+              [x in html for x in ("ADV-RG", "ONB-RG")])
+    get("rg.lod", "/hr/payroll/statutory")
+    with c.session_transaction() as ss:
+        check("limited: no payroll message for an account without payroll rights", not any(
+            "scope_run" in str(f) for f in ss.get("_flashes", ())), ss.get("_flashes"))
 
 
 def main():

@@ -333,13 +333,14 @@ def mark_empty(procs):
     conn = get_db()
     try:
         rmap, seen = wf.role_map(conn), {}
+        users = conn.execute("SELECT id, role, extra_perms FROM users WHERE is_active=1 AND role<>'normal_user'").fetchall()
         for p in procs:
             for s in p["steps"]:
                 role = s["assignee"][5:] if s["assignee"].startswith("role:") else None
-                if role and (role, p["key"]) not in seen:
-                    r, ids = wf._backup(conn, role, set(), rmap, p["key"])
-                    seen[role, p["key"]] = (r != role or not ids, who("role:" + r) if ids else [])
-                s["empty"], s["stands_in"] = seen.get((role, p["key"]), (False, []))
+                if role and (role, p["key"], s["kind"]) not in seen:
+                    r, ids = wf._backup(conn, role, set(), rmap, p["key"], s["kind"], users)
+                    seen[role, p["key"], s["kind"]] = (r != role or not ids, who("role:" + r) if ids else [])
+                s["empty"], s["stands_in"] = seen.get((role, p["key"], s["kind"]), (False, []))
     finally:
         conn.close()
     return procs
@@ -723,8 +724,10 @@ def move_task(user, task_id, to_username, reason):
             return "hrm.adm.err.not_hr_user"
         inst = wf._load(conn, t["instance_id"])
         need = wf._NEED.get(t["process_key"])
-        if to["id"] in wf._bar(conn, inst, t["kind"], t["step_key"]) | wf._blocked(
-                conn, inst, json.loads(inst["context_json"] or "{}")) or need and not user_has_permission(to, need):
+        ctx = json.loads(inst["context_json"] or "{}")
+        own = wf._resolve(conn, inst, ctx, t["assignee_scope"] or "role:")[0] == to["id"]       # the line manager themself
+        if to["id"] in wf._bar(conn, inst, t["kind"], t["step_key"], to["id"], t["assignee_scope"] if own else "role:") \
+                | wf._blocked(conn, inst, ctx) or need and not user_has_permission(to, need):
             return "hrm.adm.err.move_barred"
         # a decision stays with its desk, the desk's mapped roles, its backups or a super admin: whoever moves it
         # must not pick the person who controls them. Work steps: also whoever holds one of the desk's rights.

@@ -246,8 +246,6 @@ def run():
               and claim(cid3)["pay_method"] == "direct" and claim(cid3)["status"] == "paid")
 
         # ---- two levels = two people; Finance outside its scope; settle once; period locked -------------
-        c.execute("UPDATE users SET scope_department='Finance' WHERE username='ex.fin3'")
-        c.commit()
         cid4, _ = X.create(U("ex.e4"), {"title": "Courier"})
         check("line: a malformed category id is a validation error, not a 500",
               X.add_line(U("ex.e4"), cid4, {"category_id": "abc", "amount": "5", "incurred_date": today()})[1]
@@ -263,13 +261,21 @@ def run():
         check("SoD: the manager who approved cannot also approve as Finance (two decisions, two people)",
               t and t["step_key"] == "finance" and task_for("ex.fin", cid4) is None
               and X.act(U("ex.fin"), cid4, t["id"], "approve", "") is not None, t)
-        check("scope: a Finance approver outside their department opens the claim and its receipt",
-              (X.detail(U("ex.fin3"), cid4) or {}).get("level") == "approver"
+        c.execute("UPDATE users SET scope_department='Finance' WHERE username='ex.fin3'")
+        c.commit()
+        check("scope: a Finance account limited to another department neither sees nor approves the claim",
+              task_for("ex.fin3", cid4) is None and X.detail(U("ex.fin3"), cid4) is None
+              and X.act(U("ex.fin3"), cid4, t["id"], "approve", "") is not None
+              and wf.act(t["id"], U("ex.fin3"), "approve")["error"] == "not_assignee" and claim(cid4)["status"] == "submitted",
+              claim(cid4)["status"])
+        c.execute("UPDATE users SET scope_department=NULL WHERE username='ex.fin3'")
+        c.commit()
+        check("scope: the approver of the whole company opens the claim and its receipt",
+              X.detail(U("ex.fin3"), cid4) is not None
               and cl["ex.fin3"].get(f"/hr/expenses/{cid4}").status_code == 200
               and cl["ex.fin3"].get(f"/hr/expenses/{cid4}/receipts/{rid4}").status_code == 200)
         check("scope: and approves it", X.act(U("ex.fin3"), cid4, t["id"], "approve", "") is None
               and claim(cid4)["status"] == "approved")
-        check("scope: once decided, the out-of-scope approver no longer sees it", X.detail(U("ex.fin3"), cid4) is None)
         aid4, err = X.send_to_payroll(U("ex.fin2"), cid4, period)
         check("settle: a second hand-off or direct payment is refused (one adjustment only)", err is None
               and X.send_to_payroll(U("ex.fin2"), cid4, period)[1] == "hrm.exp.err.state"
