@@ -572,6 +572,8 @@ def manager_forward(case_id, user, comment=None):
 
 def hr_decide(case_id, user, decision, reason=None, final_outcome=None, override_reason=None):
     """decision: approve | reject | return.  Locks on approve/reject."""
+    if decision not in ("approve", "reject", "return"):   # a missing choice is never an approval
+        return False, [("prob.err.choose_decision", None)]
     conn = get_db()
     try:
         ctx = _load_ctx(conn, case_id)
@@ -615,9 +617,9 @@ def hr_decide(case_id, user, decision, reason=None, final_outcome=None, override
             conn.commit()
             to_status = Status.REJECTED
         else:  # approve
-            outcome = final_outcome or ev.get("final_recommendation") or Outcome.CONFIRM
-            if outcome not in Outcome.ALL:
-                outcome = Outcome.CONFIRM
+            outcome = final_outcome or ev.get("final_recommendation")
+            if outcome not in Outcome.ALL:        # never confirm someone by default
+                return False, [("prob.err.choose_decision", None)]
             # HR override of the recommendation requires a justification
             if ev.get("final_recommendation") and outcome != ev["final_recommendation"] and not (override_reason or "").strip():
                 return False, [("prob.err.override_reason_required", None)]

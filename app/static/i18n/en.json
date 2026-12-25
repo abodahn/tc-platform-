@@ -2840,6 +2840,7 @@
   "prob.form.outcome": "Outcome",
   "prob.form.override": "Override justification",
   "prob.form.reason": "Reason",
+  "prob.err.choose_decision": "Nothing was saved. Choose Approve, Return or Do not confirm.",
   "prob.form.reason_hint": "(required to return or not-confirm)",
   "prob.form.recommendation": "Final recommendation",
   "prob.form.strengths": "Strengths",

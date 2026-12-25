@@ -2840,6 +2840,7 @@
   "prob.form.outcome": "النتيجة",
   "prob.form.override": "مبرر التجاوز",
   "prob.form.reason": "السبب",
+  "prob.err.choose_decision": "لم يتم حفظ أي شيء. اختر اعتماد أو إعادة أو عدم التثبيت.",
   "prob.form.reason_hint": "(مطلوب للإعادة أو عدم التثبيت)",
   "prob.form.recommendation": "التوصية النهائية",
   "prob.form.strengths": "نقاط القوة",

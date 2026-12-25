@@ -2840,6 +2840,7 @@
   "prob.form.outcome": "Sonuç",
   "prob.form.override": "Geçersiz kılma gerekçesi",
   "prob.form.reason": "Gerekçe",
+  "prob.err.choose_decision": "Hiçbir şey kaydedilmedi. Onayla, İade veya Kadroya alma seçeneklerinden birini seçin.",
   "prob.form.reason_hint": "(iade veya kadroya almama için zorunlu)",
   "prob.form.recommendation": "Nihai tavsiye",
   "prob.form.strengths": "Güçlü yönler",

@@ -227,7 +227,7 @@ def review():
 def case_decide(case_id):
     case = _case_or_404(case_id)
     _require_view(case)
-    decision = request.form.get("decision", "approve")
+    decision = request.form.get("decision")
     ok, errors = svc.hr_decide(
         case_id, _u(), decision,
         reason=request.form.get("reason"),

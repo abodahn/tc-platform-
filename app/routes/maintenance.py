@@ -1646,7 +1646,10 @@ def justification_decide(jid):
     authority). Signed with the approver's stored digital signature, so the
     printed report carries the same signature as a procurement document."""
     _require("maint_approve")
-    approve = (request.form.get("decision") or "").lower() == "approve"
+    if request.form.get("decision") not in ("approve", "reject"):
+        flash("sf.choose_decision", "error")
+        return redirect(url_for("maintenance.justification", jid=jid))
+    approve = request.form["decision"] == "approve"
     note = (request.form.get("note") or "").strip() or None
     u = _u()
     sig_png, _sig_name = _ejr_signature((u or {}).get("username"))

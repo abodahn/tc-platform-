@@ -366,6 +366,13 @@ def run():
         r = client(ids["w.req"]).post("/procurement/po-revision/%d/sign" % rid,
                                       data={"_csrf": "tok", "decision": "approve"})
         assert r.status_code == 403                                      # no proc_approve
+        for bad in ({}, {"decision": "aprove"}):                         # no choice is not a signature
+            cl = client(admin["id"])
+            cl.post("/procurement/po-revision/%d/sign" % rid, data=dict(bad, _csrf="tok"))
+            with cl.session_transaction() as s:
+                said = s.pop("_flashes")
+            assert said and said[0][0] == "error" and not q(
+                "SELECT id FROM pr_po_rev_steps WHERE rev_id=? AND status<>'pending'", rid), said
         r = client(ids["w.buy"]).post("/procurement/po-revision/%d/cancel" % rid, data={"_csrf": "tok"})
         assert r.status_code == 302 and q("SELECT status FROM pr_po_revisions WHERE id=?",
                                           rid)[0]["status"] == "cancelled"

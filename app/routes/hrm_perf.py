@@ -230,7 +230,7 @@ def review_action(rid, action):
         abort(404)
     user, f = _u(), request.form
     submit = f.get("op") != "save"
-    dec = "reject" if f.get("decision") == "reject" else "approve"
+    dec = f.get("decision") if f.get("decision") in ("approve", "reject") else None   # the engine refuses None
     res = {"goal": lambda: P.goal_save(rid, f, user),
            "self": lambda: P.self_submit(rid, f, user, submit),
            "manager": lambda: P.manager_submit(rid, f, user, submit),

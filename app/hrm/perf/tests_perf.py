@@ -227,6 +227,17 @@ def run():
               v["score"] is None and all(x["manager_rating"] is None for x in v["goals"] + v["scores"]))
 
         # ---- calibration ----------------------------------------------------------------
+        hr_od = app.test_client()
+        with hr_od.session_transaction() as ss:
+            ss["uid"], ss["ep"], ss["_csrf_token"] = uid["pf.od"], 0, "tok"
+        for bad in ({}, {"decision": "aprove"}, {"decision": "done"}):
+            hr_od.post(f"/hr/perf/appraisals/{r1}/calibrate", data=dict(
+                bad, _csrf="tok", final_rating="4", calibration_note="No button pressed"))
+            check(f"calibration posted with {bad} is refused, nothing saved", rv(r1)["status"] == "calibration"
+                  and not rv(r1)["calibration_note"], rv(r1)["status"])
+        check("the Confirm rating button says what it does", re.search(
+            r'name="decision" value="approve"[^>]*hrm\.perf\.rv\.calibrate',
+            hr_od.get(f"/hr/perf/appraisals/{r1}").get_data(as_text=True)) is not None)
         check("calibration without a note refused", P.calibrate(r1, {"final_rating": "4"}, U("pf.od"), "approve")[1]
               == "hrm.perf.err.calibration_note")
         ok, _ = P.calibrate(r1, {"calibration_note": "Rework weights"}, U("pf.od"), "reject")

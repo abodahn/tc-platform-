@@ -107,6 +107,18 @@ def test_full_workflow_confirm(app):
             "resource_efficiency", "attendance", "responsiveness", "cooperation", "safety_hygiene"]}
     form.update({"_csrf": tok, "manager_comments": "Good", "final_recommendation": "confirm"})
     c.post(f"/hr/probation/cases/{cid}/submit", data=form)
+    # a post without a clear decision or outcome changes nothing and never confirms anyone
+    from app.probation import services as svc
+    tok = _tok(c, f"/hr/probation/cases/{cid}")
+    with app.app_context():
+        waiting = svc.get_case_full(int(cid))["status"]
+    for bad in ({}, {"decision": ""}, {"decision": "aprove", "final_outcome": "confirm"},
+                {"decision": "approve", "final_outcome": "maybe"}):
+        c.post(f"/hr/probation/cases/{cid}/decide", data=dict(bad, _csrf=tok))
+        with c.session_transaction() as s:
+            assert s.pop("_flashes") == [("error", "prob.err.choose_decision")], bad
+        with app.app_context():
+            assert svc.get_case_full(int(cid))["status"] == waiting, bad
     # HR approve
     tok = _tok(c, f"/hr/probation/cases/{cid}")
     c.post(f"/hr/probation/cases/{cid}/decide",

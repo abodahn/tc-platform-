@@ -21,7 +21,7 @@ def run():
     import config
     config.Config.DATABASE_URL = url
     from app import create_app
-    create_app()
+    app = create_app()
     # No app context below: each thread gets its own connection, as two requests do.
     from app.db import get_db, init_db
     from app.approvals import services as svc, delivery, porev
@@ -142,7 +142,58 @@ def run():
         delivery.cancelled_item_ids, svc._reprice = real_dead, real_reprice
     assert res == [(True, "received"), (True, "applied")], res
 
-    print("PASS: a double press issues one PO and books one receipt")
+    # ---- the store issues off the shelf, then puts it back: two presses each -----
+    conn = get_db()
+    for code in ("RACE-A", "RACE-B"):
+        conn.execute("INSERT INTO mnt_spare_parts (code, name, uom, stock_qty, reserved_qty, is_active) "
+                     "VALUES (?,?,'Pcs',100,0,1) ON CONFLICT DO NOTHING", (code, code))
+    conn.execute("UPDATE mnt_spare_parts SET stock_qty=100, reserved_qty=0 WHERE code IN ('RACE-A','RACE-B')")
+    conn.commit(); conn.close()
+    shelf = lambda code: q("SELECT stock_qty FROM mnt_spare_parts WHERE code=?", code)[0]["stock_qty"]
+    boss = {"username": "boss", "role": "super_admin", "id": 3}
+
+    def on_shelf_rung(lines=1):
+        pid, _ = svc.create_pr({"title": "Shelf race", "department": "Maintenance"},
+                               [{"item": "Shelf part %d" % n, "qty": 10} for n in range(lines)],
+                               {"username": "tech", "id": 9}, priced=False)
+        seq = q("SELECT seq FROM pr_steps WHERE pr_id=? AND stage='warehouse'", pid)[0]["seq"]
+        c = get_db()
+        c.execute("UPDATE pr_requests SET current_seq=? WHERE id=?", (seq, pid))
+        c.commit(); c.close()
+        return pid, [r["id"] for r in q("SELECT id FROM pr_items WHERE pr_id=? ORDER BY id", pid)]
+
+    def both_past_the_check(fn):
+        """Two presses, held together after each has read the request."""
+        gate, real = threading.Barrier(2), svc._sb_scope_db
+
+        def scope(conn, pr):
+            meet(gate)
+            return real(conn, pr)
+        svc._sb_scope_db = scope
+        try:
+            return together(fn, fn)
+        finally:
+            svc._sb_scope_db = real
+
+    pr_id, (line,) = on_shelf_rung()
+    res = both_past_the_check(
+        lambda: svc.issue_from_stock(pr_id, {line: {"code": "RACE-A", "qty": 10}}, boss))
+    assert sorted(res, key=str) == [(False, "not_pending"), (True, "met_from_stock")], res
+    assert shelf("RACE-A") == 90, shelf("RACE-A")
+    res = both_past_the_check(lambda: svc.reverse_stock_issue(pr_id, line, boss))
+    assert sorted(res, key=str) == [(False, "nothing_issued"), (True, "reopened")], res
+    assert shelf("RACE-A") == 100, shelf("RACE-A")
+
+    # a refusal on the second line leaves the first one's stock where it was, even when
+    # the rest of the same web request commits on the shared connection
+    pr_id, (l1, l2) = on_shelf_rung(2)
+    with app.app_context():
+        assert svc.issue_from_stock(pr_id, {l1: {"code": "RACE-A", "qty": 5},
+                                            l2: {"code": "NO-SUCH", "qty": 5}}, boss) == (False, "not_a_spare")
+        get_db().commit()
+    assert shelf("RACE-A") == 100, shelf("RACE-A")
+
+    print("PASS: a double press issues one PO, books one receipt and moves the shelf once")
     return True
 
 

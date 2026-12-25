@@ -130,6 +130,14 @@ with app.app_context():
     r = cm.post("/maintenance/approvals/%d/decide" % A1, data={"comment": "x", "_csrf": cm.tok}, follow_redirects=True)
     ck("a post without a decision explains itself", "Choose Approve, Return or Reject." in r.get_data(as_text=True)
        and untouched() == ("pending", 0), untouched())
+    cj = client(MGR)      # its own session: its messages stay out of the checks below
+    J1 = x("INSERT INTO mnt_eng_justifications (ejr_no, status, created_by, created_at, is_active) "
+           "VALUES ('LM-EJR','submitted','someone','2026-01-01',1)")
+    ejr = lambda: one("SELECT status FROM mnt_eng_justifications WHERE id=?", (J1,))["status"]         # noqa: E731
+    cj.post("/maintenance/justifications/%d/decide" % J1, data={"note": "x", "_csrf": cj.tok})
+    ck("an engineering report posted without a decision is not rejected", ejr() == "submitted", ejr())
+    cj.post("/maintenance/justifications/%d/decide" % J1, data={"decision": "reject", "_csrf": cj.tok})
+    ck("...and Reject still rejects", ejr() == "rejected", ejr())
     ck("approve still works", svc.decide_approval(A1, "approve", "", MGR) == (True, "") and untouched() == ("approved", 2))
 
     # ------------------------------------------------------------------

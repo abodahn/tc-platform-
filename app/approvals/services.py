@@ -6055,7 +6055,8 @@ def three_way_match(pr_id):
         conn = get_db()
         try:
             last = bundle["invoices"][-1]["id"]
-            conn.execute("UPDATE pr_invoices SET match_json=?, status=? WHERE id=?",
+            conn.execute("UPDATE pr_invoices SET match_json=?, status=? WHERE id=? "
+                         "AND COALESCE(status,'')<>'void'",   # voided since it was read: stays void
                          (_json_dumps(result), "matched" if matched else "disputed", last))
             conn.commit()
         finally:
@@ -11345,6 +11346,8 @@ def issue_from_stock(pr_id, issues, user, ip=None):
     from app.maintenance.services import _move_stock
     conn = get_db()
     try:
+        # lock the request before reading it: a second press must see what the first did
+        conn.execute("UPDATE pr_requests SET current_seq=current_seq WHERE id=?", (pr_id,))
         pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
         if not pr:
             return False, "not_found"
@@ -11392,6 +11395,8 @@ def issue_from_stock(pr_id, issues, user, ip=None):
             if sb_only and str(ln["id"]) not in sb_only:
                 conn.rollback()
                 return False, "line_locked"
+            conn.execute("UPDATE mnt_spare_parts SET stock_qty=stock_qty "
+                         "WHERE code=? OR LOWER(code)=LOWER(?)", (code, code))
             sp = conn.execute(
                 "SELECT id, stock_qty, COALESCE(reserved_qty,0) AS res FROM "
                 "mnt_spare_parts WHERE code=? OR LOWER(code)=LOWER(?)",
@@ -11467,6 +11472,7 @@ def issue_from_stock(pr_id, issues, user, ip=None):
         conn.commit()
         return True, "met_from_stock" if fully else "partly_issued"
     finally:
+        conn.rollback()      # a refusal part-way must not leave half the stock moved
         conn.close()
 
 
@@ -11489,6 +11495,8 @@ def reverse_stock_issue(pr_id, line_id, user, ip=None):
     from app.maintenance.services import _move_stock
     conn = get_db()
     try:
+        # lock the request before reading it: a second press must see what the first did
+        conn.execute("UPDATE pr_requests SET current_seq=current_seq WHERE id=?", (pr_id,))
         pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
         if not pr:
             return False, "not_found"
@@ -11592,6 +11600,7 @@ def reverse_stock_issue(pr_id, line_id, user, ip=None):
             IC.reorder_one(conn, pr_id)
         return True, "reopened" if reopened else "reversed"
     finally:
+        conn.rollback()      # a refusal part-way must not leave half the stock moved
         conn.close()
 
 
