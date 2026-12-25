@@ -214,6 +214,58 @@ LETTER_DEFAULTS = (
 )
 # ---- end lane J ----
 
+# ---- two-person bank changes, custody, HR's own document list, resumable imports ----
+SCHEMA_K = """
+-- a new / changed payment account waits here until a second person confirms it; only then does it
+-- become an hrm_bank_accounts row, so payroll never reads an unconfirmed one
+CREATE TABLE IF NOT EXISTS hrm_bank_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL, channel TEXT NOT NULL,
+    bank_code TEXT, account_enc TEXT, account_last4 TEXT, valid_from TEXT,
+    status TEXT DEFAULT 'pending',          -- pending / confirmed / rejected / replaced
+    created_by TEXT, created_at TEXT, decided_by TEXT, decided_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_hrm_bankreq_emp ON hrm_bank_requests(employee_id, status);
+-- what the employee holds today (uniform, tools, card, laptop)
+CREATE TABLE IF NOT EXISTS hrm_custody (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL, item TEXT NOT NULL, tag TEXT, qty INTEGER DEFAULT 1,
+    given_on TEXT, given_by TEXT,
+    signed_how TEXT, signed_at TEXT,        -- self (the employee, on their own page) / paper
+    returned_on TEXT, returned_by TEXT, note TEXT, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_hrm_cust_emp ON hrm_custody(employee_id, returned_on);
+CREATE TABLE IF NOT EXISTS hrm_doc_types (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL, name_en TEXT NOT NULL, name_ar TEXT, name_tr TEXT,
+    required INTEGER DEFAULT 1,             -- on the checklist of a new file (0 = optional)
+    sensitive INTEGER DEFAULT 0,            -- the scan needs hrm_sensitive_view
+    active INTEGER DEFAULT 1, updated_by TEXT, updated_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_doctype ON hrm_doc_types(code);
+"""
+COLUMNS_K = (("prob_employees", "disabled", "INTEGER DEFAULT 0"), ("prob_employees", "disability_cert", "TEXT"),
+             ("prob_employees", "disability_expiry", "TEXT"),
+             ("hrm_import_batches", "with_bank", "INTEGER DEFAULT 0"), ("hrm_import_batches", "ignored_json", "TEXT"),
+             ("hrm_import_batches", "lease_until", "TEXT"), ("hrm_import_rows", "done", "INTEGER DEFAULT 0"))
+# the share of registered-disabled employees the law asks for: empty until HR / Legal states it
+DEFAULT_SETTINGS_K = {"disability_quota_pct": ""}
+# (code, en, ar, tr, required, sensitive)
+DOC_TYPE_DEFAULTS = (
+    ("national_id", "National ID copy", "صورة البطاقة", "Kimlik fotokopisi", 1, 1),
+    ("birth_certificate", "Birth certificate", "شهادة الميلاد", "Doğum belgesi", 1, 0),
+    ("qualification", "Qualification", "المؤهل الدراسي", "Diploma", 1, 0),
+    ("military_status", "Military status", "الموقف من التجنيد", "Askerlik durumu", 1, 1),
+    ("criminal_record", "Criminal record certificate", "صحيفة الحالة الجنائية", "Sabıka kaydı", 1, 1),
+    ("photos", "Photos", "الصور الشخصية", "Fotoğraflar", 1, 0),
+    ("work_stub", "Work stub (Form 111)", "كعب العمل", "Çalışma belgesi (Form 111)", 1, 0),
+    ("medical", "Medical certificate", "الشهادة الطبية", "Sağlık raporu", 0, 1),
+    ("health_certificate", "Health certificate", "الشهادة الصحية", "Sağlık belgesi", 0, 1),
+    ("work_permit", "Work permit (foreign staff)", "تصريح عمل (للأجانب)", "Çalışma izni (yabancı personel)", 0, 0),
+    ("licence", "Licence (driver / machine)", "رخصة (قيادة / معدة)", "Ehliyet (sürücü / makine)", 0, 0),
+)
+# ---- end ----
+
 # Master-data fields the employee file needs on top of app/hrm/schema.EMPLOYEE_COLUMNS.
 EXTRA_EMPLOYEE_COLUMNS = [
     ("name_ar", "TEXT"), ("phone", "TEXT"), ("email", "TEXT"), ("address", "TEXT"),
@@ -264,3 +316,15 @@ def create_and_seed(conn):
             _try(conn, "INSERT INTO hrm_letter_templates (code, title_ar, body_ar, active, updated_by, created_at, "
                        "updated_at) VALUES (?,?,?,1,'system',?,?)", (code, title, body, now, now))
     # ---- end lane J ----
+    conn.executescript(SCHEMA_K)
+    conn.commit()
+    for table, col, typ in COLUMNS_K:
+        cols = _columns(conn, table)
+        if cols is not None and col not in cols:
+            _try(conn, f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+    for k, v in DEFAULT_SETTINGS_K.items():
+        _try(conn, "INSERT OR IGNORE INTO hrm_settings (key, value, updated_at, updated_by) "
+                   "VALUES (?,?,?,?)", (k, v, now, "system"))
+    for t in DOC_TYPE_DEFAULTS:
+        _try(conn, "INSERT OR IGNORE INTO hrm_doc_types (code, name_en, name_ar, name_tr, required, sensitive, active, "
+                   "updated_by, updated_at) VALUES (?,?,?,?,?,?,1,'system',?)", t + (now,))

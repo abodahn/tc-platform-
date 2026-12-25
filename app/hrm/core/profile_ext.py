@@ -25,7 +25,7 @@ PHOTO_MIME = {"image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff", 
 RELATIONS = ("spouse", "child", "parent", "sibling", "other")
 QUAL_KINDS = ("degree", "diploma", "certificate", "course", "license")
 MAX_CONTACTS = 5
-BULK_FIELDS = ("location_id", "cost_center_id", "pay_group")
+BULK_FIELDS = ("location_id", "cost_center_id", "pay_group", "manager_employee_id")
 DIR_PERMS = ("hrm_self", "hrm_core_view")
 
 
@@ -244,8 +244,9 @@ def expiring(user, days=None, lang="en"):
             f"FROM hrm_employee_docs d JOIN prob_employees e ON e.id=d.employee_id WHERE {sql} AND {S.ACTIVE_SQL} "
             "AND COALESCE(e.is_deleted,0)=0 AND d.expiry_date IS NOT NULL AND d.expiry_date<=? ORDER BY d.expiry_date",
             params + [until]).fetchall()
-        today = S.today().isoformat()
-        return [dict(r, name=(r["name_ar"] if lang == "ar" and r["name_ar"] else r["employee_name"]),
+        today, types = S.today().isoformat(), S.doc_types(conn, False)
+        return [dict(r, label=(types.get(r["doc_type"]) or {}).get(f"name_{lang}") or
+                     (types.get(r["doc_type"]) or {}).get("name_en") or r["doc_type"], name=(r["name_ar"] if lang == "ar" and r["name_ar"] else r["employee_name"]),
                      expired=r["expiry_date"] < today) for r in rows]
     finally:
         conn.close()
@@ -267,6 +268,88 @@ def expiry_sweep(conn):
     return n
 
 
+# ---- custody: what the employee holds -------------------------------------------------------------
+def custody(conn, emp_id):
+    return [dict(r) for r in conn.execute("SELECT * FROM hrm_custody WHERE employee_id=? ORDER BY returned_on IS NOT NULL, "
+                                          "given_on DESC, id DESC", (emp_id,))]
+
+
+def give_custody(emp_id, form, user):
+    def go(conn):
+        emp = _hr_writer(conn, user, emp_id)
+        item, qty = (form.get("item") or "").strip()[:120], S.to_int(form.get("qty") or 1)
+        if not item or not qty or not 0 < qty <= 10000:
+            raise S.Err("hrm.core.cus.err")
+        if S.status_of(emp) == "exited":
+            raise S.Err("hrm.core.cus.err_exited")
+        on = S.iso(form.get("given_on")) or S.today().isoformat()
+        paper = bool(form.get("signed_paper"))
+        conn.execute("INSERT INTO hrm_custody (employee_id, item, tag, qty, given_on, given_by, signed_how, signed_at, note, "
+                     "created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                     (emp_id, item, (form.get("tag") or "").strip()[:60] or None, qty, on, user.get("username"),
+                      "paper" if paper else None, utcnow() if paper else None,
+                      (form.get("note") or "").strip()[:200] or None, utcnow()))
+        S.audit(conn, user, "hrm_custody_give", f"{emp['employee_code']}: {qty} x {item} on {on}")
+        who = not paper and S.username_of_employee(conn, emp_id)
+        if who:
+            S.bell(conn, "Item in your custody", f"{qty} x {item}: confirm that you received it", "/hr/me/profile",
+                   target_user=who)
+    return S._run(go)
+
+
+def return_custody(emp_id, cid, form, user):
+    def go(conn):
+        emp = _hr_writer(conn, user, emp_id)
+        r = conn.execute("SELECT * FROM hrm_custody WHERE id=? AND employee_id=?", (cid, emp_id)).fetchone()
+        if not r:
+            raise S.Err("hrm.core.err.not_found")
+        on = S.iso(form.get("returned_on")) or S.today().isoformat()
+        if on < (r["given_on"] or ""):
+            raise S.Err("hrm.core.cus.err_date")
+        if not (conn.execute("UPDATE hrm_custody SET returned_on=?, returned_by=? WHERE id=? AND returned_on IS NULL",
+                             (on, user.get("username"), cid)).rowcount or 0):
+            raise S.Err("hrm.core.err.decided")
+        S.audit(conn, user, "hrm_custody_return", f"{emp['employee_code']}: {r['qty']} x {r['item']} on {on}")
+    return S._run(go)
+
+
+def sign_custody(cid, user):
+    """The employee confirms on their own page that they received the item: their signature."""
+    def go(conn):
+        me = S.my_employee_id(user, conn)
+        if not me or not (conn.execute("UPDATE hrm_custody SET signed_how='self', signed_at=? WHERE id=? AND employee_id=? AND "
+                                       "signed_at IS NULL", (utcnow(), cid, me)).rowcount or 0):
+            raise S.Err("hrm.core.err.not_found")
+        S.audit(conn, user, "hrm_custody_sign", f"#{cid}")
+    return S._run(go)
+
+
+# ---- HR's document list ----------------------------------------------------------------------------
+def save_doc_type(form, user):
+    """Add a type or change one (its code never changes: files already use it)."""
+    def go(conn):
+        import re
+        if not user_has_permission(user, "hrm_core_manage"):
+            raise S.Err("hrm.core.err.forbidden")
+        code = re.sub(r"[^a-z0-9]+", "_", (form.get("code") or form.get("name_en") or "").strip().lower()).strip("_")[:40]
+        names = [(form.get(f"name_{x}") or "").strip()[:80] for x in ("en", "ar", "tr")]
+        if not code or not names[0]:
+            raise S.Err("hrm.core.dt.err")
+        flags = [1 if form.get(x) else 0 for x in ("required", "sensitive", "active")]
+        old = conn.execute("SELECT * FROM hrm_doc_types WHERE code=?", (code,)).fetchone()
+        if old and form.get("new"):
+            raise S.Err("hrm.core.dt.err_dup")
+        if old:
+            conn.execute("UPDATE hrm_doc_types SET name_en=?, name_ar=?, name_tr=?, required=?, sensitive=?, active=?, "
+                         "updated_by=?, updated_at=? WHERE code=?", names + flags + [user.get("username"), utcnow(), code])
+        else:
+            conn.execute("INSERT INTO hrm_doc_types (name_en, name_ar, name_tr, required, sensitive, active, updated_by, "
+                         "updated_at, code) VALUES (?,?,?,?,?,?,?,?,?)", names + flags + [user.get("username"), utcnow(), code])
+        was = f"required={old['required']} sensitive={old['sensitive']} active={old['active']} -> " if old else "new: "
+        S.audit(conn, user, "hrm_doc_type", f"{code}: {was}required={flags[0]} sensitive={flags[1]} active={flags[2]}")
+    return S._run(go)
+
+
 # ---- bulk edit --------------------------------------------------------------------------------
 def bulk_update(ids, field, value, user):
     """[(employee id, error | None)] — each row through save_master (scope, validation, history)."""
@@ -275,6 +358,8 @@ def bulk_update(ids, field, value, user):
     ids = [i for i in dict.fromkeys(S.to_int(x) for x in ids) if i][:500]
     if not ids:
         return [(None, "hrm.core.bulk.err_none")]
+    if field == "manager_employee_id" and not S.to_int(value):
+        return [(None, "hrm.core.bulk.err_manager")]          # an empty choice must not wipe 500 reporting lines
     return [(i, S.save_master(i, {field: value}, user)) for i in ids]
 
 

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Is HR ready?{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.core.rdy.title">Is HR ready?</h1>
+  <div class="sub" data-i18n="hrm.core.rdy.sub">Everything that still stops a rule, a step or a payment, in one list: who decides it, and the page where it is done. A line leaves the list when it is finished.</div>
+</div></div>
+
+{% set G_EN = {'rules': 'Rules waiting for a decision', 'people': 'People and roles', 'data': 'Gaps in the employee data'} %}
+{% set ns = namespace(any=false) %}
+{% for g in ('rules', 'people', 'data') %}{% set part = rows|selectattr('group', 'equalto', g)|list %}{% if part %}{% set ns.any = true %}
+<div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.core.rdy.g_{{ g }}">{{ G_EN[g] }}</h3><span class="badge-count">{{ part|length }}</span></div><div class="panel-pad">
+  <table class="tbl tbl-stack">
+    <thead><tr><th data-i18n="hrm.core.rdy.what">What is missing</th><th data-i18n="hrm.core.rdy.who">Who decides</th><th></th></tr></thead>
+    <tbody>{% for r in part %}
+      <tr><td><b data-i18n="{{ 'hrm.core.dq.' ~ r.key[3:] if r.key.startswith('dq_') else 'hrm.core.rdy.i_' ~ r.key }}">{{ r.key|replace('dq_', '')|replace('_', ' ')|capitalize }}</b>{% if r.n > 1 or r.group == 'data' %} <span class="badge-count">{{ r.n }}</span>{% endif %}
+          {% if r.names %}<div class="muted" style="font-size:14px;overflow-wrap:anywhere"><bdi>{{ r.names|join(' · ') }}{% if r.n > r.names|length and r.names|length == 12 %} …{% endif %}</bdi></div>{% endif %}</td>
+        <td><span data-i18n="hrm.core.rdy.w_{{ r.who }}">{{ r.who }}</span></td>
+        <td><a class="btn btn-ghost btn-sm" href="{{ url_for(r.endpoint, **r.args) }}" data-i18n="hrm.core.rdy.open">Open</a></td></tr>
+    {% endfor %}</tbody>
+  </table>
+</div></div>
+{% endif %}{% endfor %}
+{% if not ns.any %}<div class="panel"><div class="panel-pad" style="text-align:center" data-i18n="hrm.core.rdy.done">Everything is set. Nothing is waiting.</div></div>{% endif %}
+</div>
+{% endblock %}

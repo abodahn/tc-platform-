@@ -14,7 +14,8 @@
   <div class="flex gap wrap">
     {% if can_edit %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_core.employee_new') }}" data-i18n="hrm.core.new.title">New employee file</a>{% endif %}
     {% if level == 'hr' %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.quality') }}" data-i18n="hrm.core.dq.title">Data quality</a>{% endif %}
-    {% if can_export and level == 'hr' %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.employees_export', **request.args) }}" data-i18n="hrm.core.c.export">Export CSV</a>{% endif %}
+    {% if can_export and level == 'hr' %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.employees_export', **request.args) }}" data-i18n="hrm.core.c.export">Export CSV</a>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_core.statutory_export') }}" data-i18n="hrm.core.stat.export">Insurance register (CSV)</a>{% endif %}
   </div>
 </div>
 

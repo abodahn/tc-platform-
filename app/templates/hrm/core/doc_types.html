@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Document types{% endblock %}
+{% set back_parent = url_for('hrm.hub') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.eyebrow">Human Resources</div>
+  <h1 data-i18n="hrm.core.dt.title">Document types</h1>
+  <div class="sub" data-i18n="hrm.core.dt.sub">The papers every employee file asks for. A new type is added to files opened from now on; switch one off to stop asking for it.</div>
+</div></div>
+
+{% macro flags(t) %}
+  <label class="chk"><input type="checkbox" name="required" value="1" {{ 'checked' if t.required }}> <span data-i18n="hrm.core.dt.required">Required</span></label>
+  <label class="chk"><input type="checkbox" name="sensitive" value="1" {{ 'checked' if t.sensitive }}> <span data-i18n="hrm.core.dt.sensitive">Sensitive</span></label>
+  <label class="chk"><input type="checkbox" name="active" value="1" {{ 'checked' if t.active }}> <span data-i18n="hrm.core.dt.active">In use</span></label>
+{% endmacro %}
+{% for t in rows + [{'code': '', 'active': 1, 'sensitive': 1}] %}
+<form method="post" class="panel mt-4"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  {% if t.code %}<input type="hidden" name="code" value="{{ t.code }}">{% else %}<input type="hidden" name="new" value="1">{% endif %}
+  <div class="panel-pad">
+    {% if not t.code %}<h3 style="margin-top:0" data-i18n="hrm.core.dt.add">Add a document type</h3>{% endif %}
+    <div class="grid cols-3">
+      {% for l, n in (('en', 'English'), ('ar', 'العربية'), ('tr', 'Türkçe')) %}<div class="field"><label>{{ n }}</label><input name="name_{{ l }}" maxlength="80" {{ 'required' if l == 'en' }} {{ 'dir=rtl' if l == 'ar' }} value="{{ t['name_' ~ l] or '' }}"></div>{% endfor %}
+    </div>
+    <div class="flex gap wrap center mt-4">{{ flags(t) }}<button class="btn {{ 'btn-ghost' if t.code else 'btn-primary' }} btn-sm" data-i18n="hrm.core.c.save">Save</button></div>
+  </div>
+</form>
+{% endfor %}
+</div>
+{% endblock %}

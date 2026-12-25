@@ -21,7 +21,7 @@
     <tbody>
     {% for r in rows %}
       <tr><td><a href="{{ url_for('hrm_core.employee', emp_id=r.emp_id, tab='documents') }}"><b>{{ r.name }}</b></a> <span class="muted" dir="ltr">{{ r.employee_code }}</span></td>
-        <td data-i18n="hrm.core.doc.t_{{ r.doc_type }}">{{ r.doc_type|replace('_', ' ')|capitalize }}</td>
+        <td>{{ r.label }}</td>
         <td><span dir="ltr">{{ r.expiry_date }}</span> {% if r.expired %}<span class="tag" data-i18n="hrm.core.exp.expired">Expired</span>{% endif %}</td></tr>
     {% else %}<tr><td colspan="3" class="muted" style="text-align:center;padding:16px" data-i18n="hrm.core.exp.none">Nothing expires in this window.</td></tr>{% endfor %}
     </tbody>

@@ -14,11 +14,16 @@
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="hrm.core.links.suggested">Suggested by employee code</h3><span class="badge-count">{{ suggestions|length }}</span></div>
   <div class="panel-pad">
+    {% if suggestions %}
+    <form method="post" id="lkAll" action="{{ url_for('hrm_core.links_confirm') }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.links.tick">Ticked: the code is used once and two names match. Check the others by hand, then confirm the ticked ones together.</p>
+      <button class="btn btn-primary btn-sm" data-i18n="hrm.core.links.confirm_all">Confirm the ticked links</button></form>
+    {% endif %}
     <table class="tbl tbl-stack">
       <thead><tr><th data-i18n="hrm.core.acc.user">Account</th><th data-i18n="hrm.core.links.employee">Employee</th><th></th></tr></thead>
       <tbody>
       {% for s in suggestions %}
-        <tr><td><b dir="ltr">{{ s.username }}</b> {{ s.full_name or '' }}</td><td><a href="{{ url_for('hrm_core.employee', emp_id=s.emp_id) }}">{{ s.employee_code }} — {{ s.employee_name }}</a></td>
+        <tr><td><label class="chk"><input type="checkbox" form="lkAll" name="pair" value="{{ s.user_id }}:{{ s.emp_id }}" {{ 'checked' if s.sure }}> <span><b dir="ltr">{{ s.username }}</b> {{ s.full_name or '' }}</span></label></td><td><a href="{{ url_for('hrm_core.employee', emp_id=s.emp_id) }}">{{ s.employee_code }} — {{ s.employee_name }}</a></td>
           <td><form method="post" action="{{ url_for('hrm_core.employee_link', emp_id=s.emp_id) }}">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="user_id" value="{{ s.user_id }}">
             <input type="hidden" name="next" value="{{ url_for('hrm_core.links') }}">

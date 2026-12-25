@@ -22,7 +22,8 @@
   <div class="panel-head"><h3 data-i18n="hrm.core.form.basic">Basic data</h3></div>
   <div class="panel-pad">
     <div class="grid cols-3">
-      {% if not emp %}<div class="field"><label data-i18n="hrm.core.c.code">Code</label><input name="employee_code" required maxlength="40" dir="ltr" value="{{ form.get('employee_code', '') }}"></div>{% endif %}
+      {% if not emp or emp.status == 'draft' %}<div class="field"><label data-i18n="hrm.core.c.code">Code</label><input name="employee_code" required maxlength="40" dir="ltr" value="{{ v('employee_code') }}">
+        {% if emp and emp.employee_code.upper().startswith('NEW-') %}<div class="muted" style="font-size:14px" data-i18n="hrm.core.err.temp_code">Give the employee their real code first: NEW-… is only a temporary one.</div>{% endif %}</div>{% endif %}
       <div class="field"><label data-i18n="hrm.core.f.employee_name">Name (English)</label><input name="employee_name" required maxlength="200" value="{{ v('employee_name') }}"></div>
       <div class="field"><label data-i18n="hrm.core.f.name_ar">Name (Arabic)</label><input name="name_ar" maxlength="200" dir="rtl" value="{{ v('name_ar') }}"></div>
       <div class="field"><label data-i18n="hrm.core.f.hire_date">Hire date</label><input type="date" name="hire_date" value="{{ v('hire_date') }}"></div>
@@ -46,6 +47,18 @@
       <div class="field"><label data-i18n="hrm.core.f.usoft_ref">USoft reference</label><input name="usoft_ref" maxlength="40" dir="ltr" value="{{ v('usoft_ref') }}"></div>
     </div>
   </div>
+  {% if sensitive %}
+  <div class="panel-head"><h3 data-i18n="hrm.core.f.disability">Disability</h3></div>
+  <div class="panel-pad">
+    <input type="hidden" name="has_disability" value="1">
+    <p class="muted" style="font-size:14px;margin-top:0" data-i18n="hrm.core.f.dis_sub">Seen only by HR staff with sensitive-data access. It counts toward the company's legal quota.</p>
+    <div class="grid cols-3" style="align-items:end">
+      <label class="chk"><input type="checkbox" name="disabled" value="1" {{ 'checked' if (form.get('disabled') if form.get('has_disability') else (emp and emp.disabled)) }}> <span data-i18n="hrm.core.f.dis_yes">Registered</span></label>
+      <div class="field"><label data-i18n="hrm.core.f.dis_cert">Certificate / card number</label><input name="disability_cert" maxlength="60" dir="ltr" value="{{ v('disability_cert') }}"></div>
+      <div class="field"><label data-i18n="hrm.core.exp.date">Expiry date</label><input type="date" name="disability_expiry" value="{{ v('disability_expiry') }}"></div>
+    </div>
+  </div>
+  {% endif %}
   <div class="panel-head"><h3 data-i18n="hrm.core.form.job">Department &amp; job</h3></div>
   <div class="panel-pad">
     {% if locked %}
