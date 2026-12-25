@@ -1,0 +1,18 @@
+{# payments of the run that came back, and the second payment of each (`returned`: outputs.returns) #}
+{% if returned %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.ret.title">Payments that came back</h3><span class="badge-count">{{ returned|length }}</span></div>
+  <div class="panel-pad">
+    <table class="tbl lv-cards pay-cards">
+      <thead><tr><th data-i18n="hrm.pay.c.employee">Employee</th><th class="pay-num" data-i18n="hrm.pay.c.amount">Amount</th><th data-i18n="hrm.pay.c.first_paid">First payment</th><th data-i18n="hrm.pay.c.came_back">Came back</th><th data-i18n="hrm.pay.c.paid_again">Paid again</th></tr></thead>
+      <tbody>{% for r in returned %}<tr>
+        <td data-lv-primary><b>{{ r.employee_name }}</b> <span class="muted"><bdi>{{ r.employee_code }}</bdi></span></td>
+        <td class="pay-num">{{ money(r.amount) }}</td>
+        <td>{{ r.paid_at|lt }}</td>
+        <td>{{ r.created_at|lt }} <div class="pay-trace"><bdi>{{ r.reference }}</bdi> · <bdi>{{ r.created_by }}</bdi></div></td>
+        <td>{% if r.repaid_at %}{{ r.repaid_at|lt }} <div class="pay-trace"><bdi>{{ r.repaid_by }}</bdi></div>{% else %}<span class="tag pay-bad" data-i18n="hrm.pay.ret.open">Not yet</span>{% endif %}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</div>
+{% endif %}

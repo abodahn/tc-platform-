@@ -44,6 +44,9 @@ RULE_SEED = [
      "1 = allowances x (30 - non-entitled days) / 30; 0 = fixed full-month allowances"),
     ("P-RETRO-TAX", None, "flag", "blocked", _FIN,
      "1 = a deduction that takes back pay of an earlier month lowers this month's taxable pay; 0 = it does not"),
+    ("P-TAX-YEAR-SETTLE", None, "flag", "blocked", _FIN,
+     "Income tax settled for the year in December and in a leaver's last month: 1 = exemption and bands for the "
+     "months worked; 2 = the full-year exemption and bands; 0 = no settlement"),
     ("P-LOAN-CAP", "0.10", "ratio", "blocked", "OP-011 - Legal to confirm (labour law loan ceiling)",
      "Most a month may deduct for loans, as a share of basic; the rest moves to the next month"),
     # Never given a value: placeholders so the page says what is missing.

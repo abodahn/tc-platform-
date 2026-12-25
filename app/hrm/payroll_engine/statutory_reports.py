@@ -34,12 +34,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 
-from .ledger import PayrollRun
+from .ledger import DEDUCTION, PayrollRun
 from .money import D, money
 
 # Component codes this module reads out of the ledger (produced by calculator.py
 # step 12). Centralised so a rename is a one-line change, never scattered.
 CODE_INCOME_TAX = "INCOME_TAX"
+CODE_TAX_YEAR = "TAX_YEAR"        # year-end settlement: DEDUCTION = more tax, EARNING = given back
 CODE_EMPLOYEE_SI = "EMP_SI"
 CODE_EMPLOYER_SI = "EMPLOYER_SI"
 
@@ -173,6 +174,14 @@ def _component(run: PayrollRun, code: str):
     return None
 
 
+def _year_settlement(run: PayrollRun) -> Decimal:
+    """The year-end settlement as tax withheld: positive when taken, negative when given back."""
+    c = _component(run, CODE_TAX_YEAR)
+    if c is None:
+        return money(0)
+    return money(c.amount if c.category == DEDUCTION else -c.amount)
+
+
 def _trace_num(comp, key, default=0) -> Decimal:
     """A numeric value out of a component trace (stored as str), as Decimal."""
     if comp is None:
@@ -206,7 +215,7 @@ def income_tax_withholding_return(runs: dict[str, PayrollRun], period=None,
     insurance salary) produce no row.
 
     Row: taxable base (monthly + annualized), annual tax, and tax withheld this
-    period. `totals.tax_withheld` == sum of the INCOME_TAX amounts (assert-able).
+    period. `totals.tax_withheld` == sum of the INCOME_TAX and year-settlement amounts.
     """
     emps = employees or {}
     rows = []
@@ -223,7 +232,8 @@ def income_tax_withholding_return(runs: dict[str, PayrollRun], period=None,
             "exemption": _trace_num(c, "exempted"),
             "annual_taxable_income": _trace_num(c, "taxable_income"),
             "annual_tax": _trace_num(c, "annual_tax"),
-            "tax_withheld": money(c.amount),
+            "year_settlement": _year_settlement(run),
+            "tax_withheld": money(c.amount + _year_settlement(run)),
         })
     totals = {
         "employees_with_tax": len(rows),
@@ -384,7 +394,7 @@ def form4_annual_reconciliation(periods: dict[str, dict[str, PayrollRun]],
     """Annual salary-tax reconciliation per employee (Form 4): for every employee
     across all supplied `periods`, sum the taxable earnings and the tax withheld,
     and count the months reported. `totals.annual_tax_withheld` equals the sum of
-    every INCOME_TAX amount across every period (assert-able). Layout is
+    every INCOME_TAX and year-settlement amount across every period. Layout is
     authority-defined — 'confirm official form spec'.
     """
     emps = employees or {}
@@ -394,9 +404,10 @@ def form4_annual_reconciliation(periods: dict[str, dict[str, PayrollRun]],
             c = _component(run, CODE_INCOME_TAX)
             if c is None:
                 continue
-            a = agg.setdefault(eid, {"earn": D(0), "tax": D(0), "months": 0})
+            a = agg.setdefault(eid, {"earn": D(0), "tax": D(0), "settled": D(0), "months": 0})
             a["earn"] += _trace_num(c, "monthly_income_for_tax")
-            a["tax"] += money(c.amount)
+            a["tax"] += money(c.amount) + _year_settlement(run)
+            a["settled"] += _year_settlement(run)
             a["months"] += 1
     rows = []
     for eid in sorted(agg):
@@ -407,6 +418,7 @@ def form4_annual_reconciliation(periods: dict[str, dict[str, PayrollRun]],
             "national_id": str(e.get("national_id") or ""),
             "annual_taxable_earnings": money(a["earn"]),
             "annual_tax_withheld": money(a["tax"]),
+            "year_settlement": money(a["settled"]),
             "months_reported": a["months"],
         })
     totals = {
@@ -437,7 +449,8 @@ def employee_tax_certificate(periods: dict[str, dict[str, PayrollRun]],
         rows.append({
             "period": per,
             "taxable_earnings": _trace_num(c, "monthly_income_for_tax"),
-            "tax_withheld": money(c.amount),
+            "year_settlement": _year_settlement(run),
+            "tax_withheld": money(c.amount + _year_settlement(run)),
         })
     totals = {
         "months": len(rows),

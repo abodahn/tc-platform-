@@ -401,7 +401,8 @@ def send_to_payroll(user, cid, period):
             return None
         aid, err = to_payroll(conn, dict(c, total=str(left)), p, user)
         if err:
-            raise Err(f"hrm.exp.err.pay_{err}" if err in ("period_locked", "after_cutoff", "no_period") else "hrm.exp.err.payroll")
+            raise Err(f"hrm.exp.err.pay_{err}" if err in ("period_locked", "after_cutoff", "no_period",
+                                                             "after_exit") else "hrm.exp.err.payroll")
         conn.execute("UPDATE hrm_exp_claims SET pay_adjustment_id=? WHERE id=?", (aid, cid))
         bell(conn, [username_of_employee(conn, c["employee_id"])], f"hrm:exp:payroll:{cid}", "Expense claim",
              f"{c['ref']} will be paid with the {p} salary", f"/hr/me/expenses/{cid}")

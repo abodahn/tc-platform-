@@ -37,6 +37,22 @@
   </div>
 </div>
 
+{% if can_release %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.pay.ret.new">A payment came back</h3></div>
+  <div class="panel-pad">
+    <p class="sub" data-i18n="hrm.pay.ret.sub">The bank refused it, or the cash was not collected. The amount is held again and owed to the employee. Correct the payment details on the employee file; then another person of Finance releases it and downloads its own bank file.</p>
+    <form class="pay-form" method="post" action="{{ url_for('hrm_pay.payment_returned', run_id=run.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field"><span data-i18n="hrm.pay.f.employee_code">Employee code</span><input name="employee_code" required></label>
+      <label class="field"><span data-i18n="hrm.pay.f.return_ref">Bank return reference (or cash sheet number)</span><input name="reference" required minlength="3" maxlength="80"></label>
+      <button class="btn btn-primary" data-i18n="hrm.pay.ret.save">Record the return</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% include "hrm/payroll/_returned.html" %}
+
 {% for title_key, title, rows, kind in [('hrm.pay.bank.bank', 'Bank', pf.lines, 'bank'), ('hrm.pay.bank.cash', 'Cash', pf.cash, 'cash'), ('hrm.pay.bank.held', 'Held', pf.blocked, 'held')] %}
 {% if rows %}
 <div class="panel">
@@ -54,7 +70,7 @@
       <tr>
         <td data-lv-primary><bdi>{{ l.employee_id }}</bdi> {{ l.name or '' }}</td>
         {% if kind == 'bank' %}<td>{{ l.channel }}</td><td class="pay-mono">{{ l.payee_ref if sensitive else mask(l.payee_ref) }}</td>{% endif %}
-        {% if kind == 'held' %}<td>{% set hr = {'no bank account on file': 'none', 'bank account unreadable or invalid': 'bad', 'salary card without a National ID': 'nid', 'payment details recorded since: release the payment': 'ready'}.get(l.reason) %}<span{% if hr %} data-i18n="hrm.pay.held.{{ hr }}"{% endif %}>{{ l.reason }}</span></td>{% endif %}
+        {% if kind == 'held' %}<td>{% if l.returned %}<span data-i18n="hrm.pay.held.returned">Payment came back</span> <bdi>{{ l.returned }}</bdi> · {% endif %}{% set hr = {'no bank account on file': 'none', 'bank account unreadable or invalid': 'bad', 'salary card without a National ID': 'nid', 'payment details recorded since: release the payment': 'ready'}.get(l.reason) %}<span{% if hr %} data-i18n="hrm.pay.held.{{ hr }}"{% endif %}>{{ l.reason }}</span></td>{% endif %}
         <td class="pay-num">{{ money(l.amount) }}</td>
       </tr>
       {% endfor %}

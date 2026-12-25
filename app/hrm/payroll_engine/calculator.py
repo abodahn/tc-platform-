@@ -54,7 +54,8 @@ class _NonTaxable(frozenset):
         return super().__contains__(code) or str(code).startswith("ADJ_EXP_REIMB")
 
 
-NON_TAXABLE_EARNINGS = _NonTaxable({"TRANSPORT_ALLOW", "OTHER_ALLOW", "TAX_ALLOWANCE", "NET_SHORTFALL"})
+# TAX_YEAR is income tax given back by the year-end settlement: not income.
+NON_TAXABLE_EARNINGS = _NonTaxable({"TRANSPORT_ALLOW", "OTHER_ALLOW", "TAX_ALLOWANCE", "NET_SHORTFALL", "TAX_YEAR"})
 # الإضافي يُسجَّل بشكلين: "OVERTIME" حين تُورَّد الفترات، وثلاثة أكواد مفصَّلة
 # حين تُورَّد الساعات مصنَّفةً — وهو شكل الإنتاج. من استثنى الأول وحده لم يستثنِ
 # شيئاً في الواقع.

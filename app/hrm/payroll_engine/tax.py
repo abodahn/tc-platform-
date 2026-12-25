@@ -161,6 +161,15 @@ def monthly_tax(monthly_income_for_tax, exemption=None) -> Decimal:
     return money(annual_tax(taxable) / D(12))
 
 
+def year_tax(year_base, months, full_year=False, exemption=None) -> Decimal:
+    """The tax due on a year's taxable base (the sum of the monthly bases). `full_year`: the whole
+    annual exemption and bands; otherwise the share of them for the months worked, as the
+    authority's cumulative view does."""
+    ex = ANNUAL_EXEMPTION if exemption is None else D(exemption)
+    share = D(1) if full_year else D(months) / D(12)
+    return money(annual_tax(D(year_base) / share - ex) * share)
+
+
 def taxable_base(total_allowances, employee_si, attendance_deductions=0) -> Decimal:
     """monthly taxable income = allowances - SI - attendance deductions."""
     return (D(total_allowances) - D(employee_si) - D(attendance_deductions))

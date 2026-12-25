@@ -1020,7 +1020,7 @@ def send_penalty(user, cid):
         if err:
             conn.rollback()
             # a month nobody opened yet is the one payroll can do something about
-            return "hrm.er.err.pay_" + ("no_period" if "no_period" in errs else (errs or [err])[0])
+            return "hrm.er.err.pay_" + ("no_period" if "no_period" in errs else err if err == "after_exit" else (errs or [err])[0])
         _touch(conn, cid, penalty_id=pid, penalty_period=period)
         _audit(conn, user, "hrm_er_penalty", c)
         conn.commit()

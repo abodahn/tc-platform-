@@ -39,6 +39,26 @@ def _emp_ok(conn, emp_id):
                              (emp_id,)).fetchone())
 
 
+def last_days(conn, upto=None, emp_id=None):
+    """{employee_id: last working day}: the exits still being processed (pay stops on that day, the final
+    settlement pays the rest) and the completed ones, unless the person was hired again since."""
+    out = {r["employee_id"]: r["lwd"][:10] for r in conn.execute(
+        "SELECT employee_id, lwd FROM hrm_exits WHERE status IN ('in_progress','approved') AND COALESCE(lwd,'')<>''"
+        + (" AND employee_id=?" if emp_id else "") + " ORDER BY id", (emp_id,) if emp_id else ()).fetchall()}
+    exited, hired = {}, {}
+    for kind, found in (("exited", exited), ("hired", hired)):
+        for e in k.events(conn, emp_id, kind, date_to=upto):
+            found[e["employee_id"]] = max(found.get(e["employee_id"], ""), e["effective_date"])
+    out.update((i, d) for i, d in exited.items() if hired.get(i, "") <= d)
+    return out
+
+
+def after_exit(conn, emp_id, period):
+    """True for a month after the person's last working day: payroll never pays it, the settlement does."""
+    d = last_days(conn, emp_id=emp_id).get(emp_id)
+    return bool(d and period > d[:7])
+
+
 # ---- adjustments --------------------------------------------------------------------
 def add_adjustment(conn, emp_id, target, origin, category, label, amount, reason, evidence, user, code=None):
     if category not in ADJ_CATEGORIES:
@@ -54,6 +74,8 @@ def add_adjustment(conn, emp_id, target, origin, category, label, amount, reason
             return None, "bad_period"
     if not _emp_ok(conn, emp_id):
         return None, "not_found"
+    if after_exit(conn, emp_id, target):
+        return None, "after_exit"
     try:
         amt = k.money(str(amount).strip())
     except Exception:
@@ -161,6 +183,8 @@ def move(conn, kind, item_id, user):
     if kind == "penalty" and r["status"] == "approved" and _period_status(conn, r["period"]) != "open":
         return None, "period_locked"                # already deducted: moving it would deduct it twice
     new = next_open_month(conn, r["period"])
+    if after_exit(conn, r["employee_id"], new):
+        return None, "after_exit"
     conn.execute(f"UPDATE {table} SET {col}=?, status='pending', checker=NULL, decided_at=NULL WHERE id=?", (new, item_id))
     return r["period"], new
 
@@ -206,6 +230,8 @@ def add_penalty(conn, emp_id, period, days, reason, user, ref=None):
         return None, "after_cutoff"
     if not _emp_ok(conn, emp_id):
         return None, "not_found"
+    if after_exit(conn, emp_id, period):
+        return None, "after_exit"
     try:
         d = k.days(str(days).strip())
     except Exception:
@@ -293,11 +319,13 @@ def post_penalties(conn, period, rows, run_id, username):
                                              "created_at"), out)
 
 
-def penalties(conn, period=None):
+def penalties(conn, period=None, to=None, limit=500):
+    """The register, newest first; `to` makes `period` the first month of a range."""
     sql = ("SELECT l.*, p.employee_name, p.employee_code FROM hrm_penalty_ledger l "
            "JOIN prob_employees p ON p.id = l.employee_id")
     args = []
     if period:
-        sql += " WHERE l.period=?"
-        args.append(period)
-    return [dict(r) for r in conn.execute(sql + " ORDER BY l.period DESC, l.id DESC LIMIT 500", args).fetchall()]
+        sql += " WHERE l.period>=? AND l.period<=?"
+        args += [period, to or period]
+    return [dict(r) for r in conn.execute(sql + " ORDER BY l.period DESC, l.id DESC"
+                                          + (f" LIMIT {int(limit)}" if limit else ""), args).fetchall()]

@@ -410,7 +410,7 @@ def _book_arrears(conn, ch, items, user):
             f"Job change #{ch['id']} from {ch['effective_date']}: {it['period']} at the new pay",
             f"change:{ch['id']}", user)[1]
         if err:
-            return "hrm.chg.err.no_open_period"
+            return "hrm.pay.err.after_exit" if err == "after_exit" else "hrm.chg.err.no_open_period"
     return None
 
 
