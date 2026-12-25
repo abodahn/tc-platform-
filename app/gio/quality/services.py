@@ -259,7 +259,7 @@ def record_piece(conn, data, user):
     if not ln:
         return False, "gio.err.no_line"
     stage = core.clean(data.get("stage"), 10)
-    result = core.clean(data.get("result"), 10) or "pass"
+    result = core.clean(data.get("result"), 10)
     if stage not in STAGES or result not in RESULTS:
         return False, "gio.err.bad_value"
     raw = data.get("defects") or []

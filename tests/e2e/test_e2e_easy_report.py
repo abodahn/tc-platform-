@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 pytest.importorskip("playwright.sync_api")
@@ -31,11 +33,12 @@ def test_picture_report_flow_to_send(page, live_server):
     expect(page.locator(".er-step[data-step='3']")).to_be_visible()
     page.locator("[data-stopped='1']").click()
 
-    # step 4 — SEND is disabled until a photo is attached
+    # step 4 — the photo is optional: SEND is ready before and after one is attached
     expect(page.locator(".er-step[data-step='4']")).to_be_visible()
     submit = page.locator("#erSubmit")
-    expect(submit).to_be_disabled()
+    expect(submit).to_be_enabled()
     page.set_input_files("#erPhoto", {"name": "proof.png", "mimeType": "image/png", "buffer": PNG_1x1})
+    expect(page.locator("#erPhotoBtn")).to_have_class(re.compile(r"\bdone\b"))
     expect(submit).to_be_enabled()
 
 

@@ -187,6 +187,19 @@ def run():
         assert svc.void_invoice(inv, "wrong number", buyer) == (True, "")
         assert svc.void_invoice(inv, "again", buyer) == (False, "already_void")
         assert not svc.three_way_match(pr_id)["has_invoice"]
+        # a match that read the invoice just before the void must not bring it back
+        real_get_pr = svc.get_pr
+
+        def read_before_void(pid):
+            b = real_get_pr(pid)
+            b["invoices"] = [dict(iv, status="matched") for iv in b["invoices"] if iv["id"] == inv]
+            return b
+        svc.get_pr = read_before_void
+        try:
+            svc.three_way_match(pr_id)
+        finally:
+            svc.get_pr = real_get_pr
+        assert q("SELECT status FROM pr_invoices WHERE id=?", inv)["status"] == "void"
         assert svc.add_invoice(pr_id, {"invoice_no": "INV-C1", "amount": 500}, buyer)[0], \
             "a voided number may be re-entered"
 

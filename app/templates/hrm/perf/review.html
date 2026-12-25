@@ -133,7 +133,7 @@
     <div class="field"><label data-i18n="hrm.perf.f.final">Final rating</label>{{ m.rating('final_rating', rv.scale, rv.final_rating, 'hrm.perf.f.final') }}</div>
     <div class="field"><label for="cn" data-i18n="hrm.perf.f.calibration_note">Calibration note</label><textarea id="cn" name="calibration_note" maxlength="2000">{{ rv.calibration_note or '' }}</textarea></div>
     <p class="muted" style="font-size:13px" data-i18n="hrm.perf.rv.cal_hint">The note is required and never shown to the employee. Send back returns the review to the manager.</p>
-    <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.rv.calibrate">Confirm rating</button>
+    <div class="hre-acts"><button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="hrm.perf.rv.calibrate">Confirm rating</button>
       <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.perf.rv.send_back">Send back</button></div>
   </div>
 </form>
@@ -147,7 +147,7 @@
     <div class="field"><label for="sr" data-i18n="hrm.perf.f.reason">Reason (when sending back)</label><textarea id="sr" name="reason" maxlength="2000"></textarea></div>
     <p class="muted" style="font-size:13px" data-i18n="hrm.perf.rv.sign_hint">Signing off shares the review with the employee. You cannot sign off a review you calibrated or manage.</p>
     <p class="muted" style="font-size:13px"><span data-i18n="hrm.perf.rv.sig_hint">Your saved digital signature is applied to the sign-off; save one on your profile first.</span> <a href="/profile" data-i18n="hrm.perf.rv.sig_link">Profile</a></p>
-    <div class="hre-acts"><button class="btn btn-primary btn-sm" data-i18n="hrm.perf.rv.signoff">Sign off and share</button>
+    <div class="hre-acts"><button class="btn btn-primary btn-sm" name="decision" value="approve" data-i18n="hrm.perf.rv.signoff">Sign off and share</button>
       <button class="btn btn-ghost btn-sm" name="decision" value="reject" data-i18n="hrm.perf.rv.send_back">Send back</button></div>
   </div>
 </form>

@@ -639,6 +639,8 @@ def manager_forward(case_id, user, comment=None):
 
 def hr_decide(case_id, user, decision, reason=None, final_outcome=None, override_reason=None):
     """decision: approve | reject | return.  Locks on approve/reject."""
+    if decision not in ("approve", "reject", "return"):   # a missing choice is never an approval
+        return False, [("prob.err.choose_decision", None)]
     conn = get_db()
     try:
         ctx = _load_ctx(conn, case_id)
@@ -647,8 +649,6 @@ def hr_decide(case_id, user, decision, reason=None, final_outcome=None, override
         case, ev, _ = ctx
         if ev["status"] != Status.PENDING_HR_REVIEW:
             return False, [("prob.err.invalid_state", None)]
-        if decision not in ("approve", "reject", "return"):
-            return False, [("prob.err.decision_required", None)]
         over = None
         if is_own_case(case, user):
             return False, [("prob.err.own_case", None)]
@@ -690,9 +690,9 @@ def hr_decide(case_id, user, decision, reason=None, final_outcome=None, override
             conn.commit()
             to_status = Status.REJECTED
         else:  # approve
-            outcome = final_outcome or ev.get("final_recommendation") or Outcome.CONFIRM
-            if outcome not in Outcome.ALL:
-                return False, [("prob.err.decision_required", None)]
+            outcome = final_outcome or ev.get("final_recommendation")
+            if outcome not in Outcome.ALL:        # never confirm someone by default
+                return False, [("prob.err.choose_decision", None)]
             if outcome == Outcome.EXTEND:                      # an extension needs its new end date
                 return False, [("prob.err.use_extend", None)]
             # HR override of the recommendation requires a justification

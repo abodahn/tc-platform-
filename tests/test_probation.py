@@ -124,10 +124,19 @@ def test_full_workflow_confirm(app):
     decide = {"decision": "approve", "final_outcome": "confirm"}
     c.post(f"/hr/probation/cases/{cid}/decide", data=dict(decide, _csrf=_tok(c, f"/hr/probation/cases/{cid}")))
     assert "Confirm Employment" not in _status(app, cid)
-    # an empty form decides nothing; another HR person approves
+    # ... another HR person does; a post without a clear decision or outcome changes nothing and never confirms anyone
+    from app.probation import services as svc
     h = app.test_client(); _login(h, "hr2", "Passw0rd!hr2")
-    h.post(f"/hr/probation/cases/{cid}/decide", data={"_csrf": _tok(h, f"/hr/probation/cases/{cid}")})
-    assert _status(app, cid) == "pending_hr_review"
+    tok = _tok(h, f"/hr/probation/cases/{cid}")
+    with app.app_context():
+        waiting = svc.get_case_full(int(cid))["status"]
+    for bad in ({}, {"decision": ""}, {"decision": "aprove", "final_outcome": "confirm"},
+                {"decision": "approve", "final_outcome": "maybe"}):
+        h.post(f"/hr/probation/cases/{cid}/decide", data=dict(bad, _csrf=tok))
+        with h.session_transaction() as s:
+            assert "Choose Approve" in s.pop("_flashes")[0][1], bad
+        with app.app_context():
+            assert svc.get_case_full(int(cid))["status"] == waiting, bad
     h.post(f"/hr/probation/cases/{cid}/decide", data=dict(decide, _csrf=_tok(h, f"/hr/probation/cases/{cid}")))
     assert _status(app, cid) == "approved"
     page = c.get(f"/hr/probation/cases/{cid}").get_data(as_text=True)

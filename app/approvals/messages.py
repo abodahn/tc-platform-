@@ -31,6 +31,7 @@ next is not worth translating carefully.
 # module docstring for why, and tests_messages_i18n.py for the check that keeps
 # that choice honest.
 MESSAGES = {
+    "Nothing was saved. Choose Approve or Reject.": {"ar": "ماتحفظش حاجة. اختار موافقة أو رفض.", "tr": "Hiçbir şey kaydedilmedi. Onayla veya Reddet'i seçin."},
     "Write the request in English only. Arabic text is not accepted in: ": {"ar": "اكتب الطلب بالإنجليزي بس. الكتابة بالعربي مش مقبولة في: ", "tr": "Talebi yalnızca İngilizce yazın. Arapça metin kabul edilmiyor: "},
     "Write the item and description in English only. Arabic text is not accepted. Nothing was saved.": {"ar": "اكتب الصنف والوصف بالإنجليزي بس. الكتابة بالعربي مش مقبولة. ماتحفظش حاجة.", "tr": "Kalemi ve açıklamayı yalnızca İngilizce yazın. Arapça metin kabul edilmiyor. Hiçbir şey kaydedilmedi."},
     "Write the item name and reason in English only. Arabic text is not accepted.": {"ar": "اكتب اسم الصنف والسبب بالإنجليزي بس. الكتابة بالعربي مش مقبولة.", "tr": "Kalem adını ve gerekçeyi yalnızca İngilizce yazın. Arapça metin kabul edilmiyor."},

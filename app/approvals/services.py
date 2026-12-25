@@ -6055,7 +6055,8 @@ def three_way_match(pr_id):
         conn = get_db()
         try:
             last = bundle["invoices"][-1]["id"]
-            conn.execute("UPDATE pr_invoices SET match_json=?, status=? WHERE id=?",
+            conn.execute("UPDATE pr_invoices SET match_json=?, status=? WHERE id=? "
+                         "AND COALESCE(status,'')<>'void'",   # voided since it was read: stays void
                          (_json_dumps(result), "matched" if matched else "disputed", last))
             conn.commit()
         finally:
@@ -11345,6 +11346,8 @@ def issue_from_stock(pr_id, issues, user, ip=None):
     from app.maintenance.services import _move_stock
     conn = get_db()
     try:
+        # lock the request before reading it: a second press must see what the first did
+        conn.execute("UPDATE pr_requests SET current_seq=current_seq WHERE id=?", (pr_id,))
         pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
         if not pr:
             return False, "not_found"
@@ -11374,6 +11377,16 @@ def issue_from_stock(pr_id, issues, user, ip=None):
             "SELECT id, item, qty, issued_qty, issued_from FROM pr_items WHERE pr_id=?",
             (pr_id,)).fetchall()]
         sb_only = _sb_only(pr, _sb_scope_db(conn, pr))          # sent back for these only
+        # lock every item before reading any, always in id order: two requests that
+        # share items cannot wait on each other
+        spares = set()
+        for spec in issues.values():
+            code = str((spec or {}).get("code") or "").strip()
+            spares.update(r["id"] for r in conn.execute(
+                "SELECT id FROM mnt_spare_parts WHERE code=? OR LOWER(code)=LOWER(?)",
+                (code, code)).fetchall())
+        for spare_id in sorted(spares):
+            conn.execute("UPDATE mnt_spare_parts SET stock_qty=stock_qty WHERE id=?", (spare_id,))
         done = []
         for ln in lines:
             spec = issues.get(ln["id"], issues.get(str(ln["id"])))
@@ -11467,6 +11480,7 @@ def issue_from_stock(pr_id, issues, user, ip=None):
         conn.commit()
         return True, "met_from_stock" if fully else "partly_issued"
     finally:
+        conn.rollback()      # a refusal part-way must not leave half the stock moved
         conn.close()
 
 
@@ -11489,6 +11503,8 @@ def reverse_stock_issue(pr_id, line_id, user, ip=None):
     from app.maintenance.services import _move_stock
     conn = get_db()
     try:
+        # lock the request before reading it: a second press must see what the first did
+        conn.execute("UPDATE pr_requests SET current_seq=current_seq WHERE id=?", (pr_id,))
         pr = conn.execute("SELECT * FROM pr_requests WHERE id=?", (pr_id,)).fetchone()
         if not pr:
             return False, "not_found"
@@ -11534,7 +11550,7 @@ def reverse_stock_issue(pr_id, line_id, user, ip=None):
             if not sp:
                 return False, "stock_item_gone"
             returns.append((sp["id"], float(row["qty"]), row["source_code"]))
-        for spare_id, qty, source in returns:
+        for spare_id, qty, source in sorted(returns):      # id order, as issue_from_stock
             ok, msg = _move_stock(
                 conn, spare_id, "receipt", qty, user, request_id=pr_id,
                 notes="Issue reversed on %s" % (pr["pr_no"] or ("PR#%d" % pr_id)))
@@ -11592,6 +11608,7 @@ def reverse_stock_issue(pr_id, line_id, user, ip=None):
             IC.reorder_one(conn, pr_id)
         return True, "reopened" if reopened else "reversed"
     finally:
+        conn.rollback()      # a refusal part-way must not leave half the stock moved
         conn.close()
 
 

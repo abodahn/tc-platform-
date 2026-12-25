@@ -130,6 +130,14 @@ with app.app_context():
     r = cm.post("/maintenance/approvals/%d/decide" % A1, data={"comment": "x", "_csrf": cm.tok}, follow_redirects=True)
     ck("a post without a decision explains itself", "Choose Approve, Return or Reject." in r.get_data(as_text=True)
        and untouched() == ("pending", 0), untouched())
+    cj = client(MGR)      # its own session: its messages stay out of the checks below
+    J1 = x("INSERT INTO mnt_eng_justifications (ejr_no, status, created_by, created_at, is_active) "
+           "VALUES ('LM-EJR','submitted','someone','2026-01-01',1)")
+    ejr = lambda: one("SELECT status FROM mnt_eng_justifications WHERE id=?", (J1,))["status"]         # noqa: E731
+    cj.post("/maintenance/justifications/%d/decide" % J1, data={"note": "x", "_csrf": cj.tok})
+    ck("an engineering report posted without a decision is not rejected", ejr() == "submitted", ejr())
+    cj.post("/maintenance/justifications/%d/decide" % J1, data={"decision": "reject", "_csrf": cj.tok})
+    ck("...and Reject still rejects", ejr() == "rejected", ejr())
     ck("approve still works", svc.decide_approval(A1, "approve", "", MGR) == (True, "") and untouched() == ("approved", 2))
 
     # ------------------------------------------------------------------
@@ -141,6 +149,11 @@ with app.app_context():
     first, second = svc.close_ticket(T7, MGR), svc.close_ticket(T7, MGR)
     ck("the machine is charged once", first == (True, "") and second == (False, "must_be_resolved")
        and meter() == (1, 50), (first, second, meter()))
+    T7n = ticket(machine("LM-7N"), "testing")
+    for bad in (None, "", "unknown"):
+        got = svc.record_test(T7n, {"test_result": bad, "safety_check": "OK"}, MGR)
+        ck("test result %r is refused, the ticket stays in testing" % (bad,), got == (False, "bad_test_result")
+           and one("SELECT status FROM mnt_tickets WHERE id=?", (T7n,))["status"] == "testing", got)
     got = svc.record_test(T7, {"test_result": "Pass"}, MGR)
     ck("a late pass on a closed ticket is refused", got == (False, "wrong_status") and status(T7) == "closed",
        (got, status(T7)))

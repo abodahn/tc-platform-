@@ -1118,6 +1118,13 @@
   modal.addEventListener("click", function (e) { if (e.target === modal) close(); });
 })();
 
+// ---------------- Enter in a comment box never picks the first decision button (Approve) ----------------
+document.addEventListener("keydown", function (e) {
+  var t = e.target;
+  if (e.key === "Enter" && !e.isComposing && t.tagName === "INPUT" && t.form && !/^(submit|button)$/.test(t.type) &&
+      t.form.querySelectorAll('button[name="decision"]').length > 1) e.preventDefault();
+});
+
 // ---------------- One submit per form ([data-once]): money forms on slow phones ----------------
 document.addEventListener("submit", function (e) {
   var f = e.target;

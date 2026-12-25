@@ -1478,9 +1478,12 @@ def repair_proof(ticket_id, d, user, ip=None):
 def record_test(ticket_id, d, user, ip=None):
     if (ticket_id := _as_ticket_id(ticket_id)) is None:
         return False, "bad_ticket_id"
-    failed = ((d.get("test_result") or "").strip().lower() in ('fail', 'failed') or
+    result = (d.get("test_result") or "").strip().lower()
+    failed = (result in ('fail', 'failed') or
               (d.get("safety_check") or "").strip().lower() in ('not ok', 'fail', 'failed'))
     reason = (d.get("reason") or "").strip()
+    if not failed and result not in ('pass', 'passed'):   # a missing result is never a pass
+        return False, "bad_test_result"
     if failed and not reason:
         return False, "reason_required"
     conn = get_db()

@@ -253,6 +253,14 @@ with app.app_context():
           svc.leave_days(str(start), str(start + timedelta(days=4))) == 5.0)
     taken0 = svc.get_balance(e1, "annual", y)["taken"]
     check("a pending request does not touch the balance", taken0 == b["taken"], taken0)
+    boss = q("SELECT id FROM users WHERE role='super_admin' ORDER BY id")[0]["id"]
+    web = app.test_client()
+    with web.session_transaction() as s:
+        s["uid"], s["ep"], s["_csrf_token"] = boss, 0, "tok"
+    for bad in ({}, {"action": "aprove"}):
+        web.post(f"/people/leave/{lid}/decide", data=dict(bad, _csrf="tok"))
+        check(f"a leave posted with {bad} stays pending",
+              q("SELECT status FROM ppl_leave WHERE id=?", (lid,))[0]["status"] == "pending")
     check("approve succeeds", svc.decide_leave(lid, "approve", USER)[0])
     t1 = svc.get_balance(e1, "annual", y)["taken"]
     check("approve deducts exactly 5 days", round(t1 - taken0, 2) == 5.0, (taken0, t1))

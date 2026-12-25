@@ -37,6 +37,7 @@ _REV_OK = {
                "waiting for approval. The PO stays as it is until it is signed.",
 }
 _SIGN_ERR = {
+    "bad_decision": "Nothing was saved. Choose Approve or Reject.",
     "forbidden": "You are not authorised for this approval stage.",
     "not_pending": "This revision is no longer waiting for a signature.",
     "no_active_step": "No active approval step.",
@@ -112,8 +113,7 @@ def _rev_pr(rev_id):
 @permission_required("proc_approve", "proc_admin")
 def porev_sign(rev_id):
     pr_id = _rev_pr(rev_id)
-    decision = "reject" if request.form.get("decision") == "reject" else "approve"
-    ok, res = porev.sign_revision(rev_id, _u(), decision, request.form.get("comment"), ip=_ip())
+    ok, res = porev.sign_revision(rev_id, _u(), request.form.get("decision"), request.form.get("comment"), ip=_ip())
     flash(_SIGN_OK.get(res, "Signed.") if ok else
           _SIGN_ERR.get(_code(res)) or APPROVE_REFUSALS.get(
               _code(res), f"Could not sign the revision ({res})."),

@@ -69,6 +69,7 @@ def _why(code, fallback_template):
 _REFUSALS = {
     "already_decided": "This approval was already decided (maybe a double tap). Nothing was changed.",
     "bad_decision": "Choose Approve, Return or Reject.",
+    "bad_test_result": "Nothing was saved. Choose Pass or Fail.",
     "not_found": "This record no longer exists. Refresh the page.",
     "spare_not_found": "This spare part no longer exists.",
     "invalid_qty": "A quantity on this request is not valid.",
@@ -1646,7 +1647,10 @@ def justification_decide(jid):
     authority). Signed with the approver's stored digital signature, so the
     printed report carries the same signature as a procurement document."""
     _require("maint_approve")
-    approve = (request.form.get("decision") or "").lower() == "approve"
+    if request.form.get("decision") not in ("approve", "reject"):
+        flash("sf.choose_decision", "error")
+        return redirect(url_for("maintenance.justification", jid=jid))
+    approve = request.form["decision"] == "approve"
     note = (request.form.get("note") or "").strip() or None
     u = _u()
     sig_png, _sig_name = _ejr_signature((u or {}).get("username"))
