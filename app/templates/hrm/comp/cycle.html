@@ -108,6 +108,7 @@
           {{ f.tag('hrm.comp.pst.', p.status) }}
           {% if p.submitted_at %}<span class="tag" data-i18n="hrm.comp.cy.handed_in">Handed in</span>{% endif %}
           {% if p.outside %}<span class="tag hf-bad" data-i18n="hrm.comp.cy.outside">Outside guideline</span>{% endif %}
+          {% if p.leaving %}<span class="tag hf-bad" data-i18n="hrm.comp.cy.leaving">Leaves before the raise starts: not counted, not raised</span>{% endif %}
           {% if p.stale %}<span class="tag hf-bad" data-i18n="hrm.comp.cy.stale">Salary changed since the draw</span>{% endif %}
         </span>
       </div>

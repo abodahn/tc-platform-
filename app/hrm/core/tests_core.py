@@ -598,6 +598,10 @@ def _run(app):
     check("P2.4 FM reject -> back to the HR Manager", act("ta.fm", "factory_manager", i2, "reject", "budget")["ok"]
           and open_steps(i2) == ["hr_manager"])
     act("ta.hrm", "hr_manager", i2)
+    check("P2.4 the FM approval needs a saved signature",
+          act("ta.fm", "factory_manager", i2).get("error") == "hrm.pay.err.signature_required")
+    c.execute("UPDATE users SET sig_png='data:image/png;base64,demo' WHERE username='ta.fm'")
+    c.commit()
     act("ta.fm", "factory_manager", i2)
     act("ta.pers", "update_record", i2)
     check("P2.4 salary written effective-dated as Decimal", k.salary_on(c, emp["TA-2"], today)["basic"]["amount"] == Decimal("6000.00")

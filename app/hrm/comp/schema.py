@@ -4,6 +4,7 @@
                       never a statutory scale; amounts are money TEXT.
   hrm_comp_cycles     merit / review cycle: budget %, guideline range, eligibility, effective date
   hrm_comp_proposals  one employee per cycle: snapshot of the current basic, proposed %, new basic
+  hrm_allowances      the fixed allowances HR named; `code` is the hrm_salaries component
 
 The salary of record stays hrm_salaries (app/hrm/contracts.py): applying a cycle writes it.
 """
@@ -37,9 +38,20 @@ CREATE TABLE IF NOT EXISTS hrm_comp_proposals (
     salary_row_id INTEGER, updated_by TEXT, created_at TEXT, updated_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_compprop ON hrm_comp_proposals(cycle_id, employee_id);
+
+CREATE TABLE IF NOT EXISTS hrm_allowances (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL, name_en TEXT NOT NULL, name_ar TEXT, name_tr TEXT, active INTEGER DEFAULT 1,
+    created_by TEXT, created_at TEXT, updated_by TEXT, updated_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_allowance_code ON hrm_allowances(code);
 """
 
 
 def create_and_seed(conn):
+    from app.db import utcnow
     conn.executescript(SCHEMA)
+    # how far back a job change may start: empty = no limit, until HR / Finance decide
+    conn.execute("INSERT OR IGNORE INTO hrm_settings (key, value, updated_at, updated_by) VALUES (?,?,?,?)",
+                 ("p24_backdate_days", "", utcnow(), "system"))
     conn.commit()

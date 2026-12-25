@@ -11,6 +11,7 @@
     <h1 data-i18n="hrm.chg.title">Job changes</h1>
     <div class="sub" data-i18n="hrm.chg.sub">Transfers, promotions and salary adjustments. A transfer without a pay change stops at the HR Manager; a raise above the threshold also goes to the Factory Manager.</div>
   </div>
+  {% if can('hrm_core_manage') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_changes.allowances') }}" data-i18n="hrm.chg.alw.title">Allowance names</a>{% endif %}
   {% if can_new %}<a class="btn btn-primary btn-sm" href="{{ url_for('hrm_changes.change_new') }}" data-i18n="hrm.chg.new">Request a job change</a>{% endif %}
 </div>
 <form method="get" class="panel grid cols-4" style="padding:14px;align-items:end">
@@ -18,7 +19,7 @@
   <div><label for="kind" data-i18n="hrm.chg.kind">Change</label><select id="kind" name="kind"><option value="" data-i18n="hrm.core.c.all">All</option>
     {% for k in ('transfer', 'promotion', 'salary') %}<option value="{{ k }}" {{ 'selected' if f.kind == k }} data-i18n="hrm.chg.k.{{ k }}">{{ k }}</option>{% endfor %}</select></div>
   <div><label for="status" data-i18n="hrm.core.c.status">Status</label><select id="status" name="status"><option value="" data-i18n="hrm.core.c.all">All</option>
-    {% for s in ('in_review', 'approved', 'applied', 'rejected') %}<option value="{{ s }}" {{ 'selected' if f.status == s }} data-i18n="hrm.chg.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+    {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if f.status == s }} data-i18n="hrm.chg.st.{{ s }}">{{ s }}</option>{% endfor %}</select></div>
   <div><button class="btn btn-primary btn-sm" style="width:100%" data-i18n="hrm.core.c.filter">Filter</button></div>
 </form>
 <div class="panel mt-4"><div class="panel-head"><h3 data-i18n="hrm.core.emp.results">Results</h3><span class="badge-count">{{ rows|length }}</span></div><div class="panel-pad">

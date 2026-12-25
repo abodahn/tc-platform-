@@ -492,6 +492,22 @@ def list_leave(status=None, employee_id=None, limit=200):
         conn.close()
 
 
+def _days_by_year(fd, td):
+    """[(year, first day in it, days)]: leave over New Year is charged to each year for its own days."""
+    a, b = _d(fd), _d(td)
+    return [(y, str(max(a, date(y, 1, 1))), leave_days(max(a, date(y, 1, 1)), min(b, date(y, 12, 31))))
+            for y in range(a.year, b.year + 1)]
+
+
+def _short(conn, emp, lt, fd, td):
+    """True when some year's balance does not cover its own days."""
+    for year, _on, days in _days_by_year(fd, td):
+        b = _balance_row(conn, emp, lt, year)
+        if days > round(float(b["entitled"] or 0) - float(b["taken"] or 0), 2):
+            return True
+    return False
+
+
 def _lane_b_leave_guard(conn, emp, fd, td):
     """lane B: refuse days an HR time request already holds, and closed attendance months."""
     try:
@@ -523,7 +539,6 @@ def request_leave(data, user):
         return False, "bad_dates"
     if days > MAX_LEAVE_DAYS:
         return False, "range_too_long"
-    year = fd.year
     conn = get_db()
     try:
         if not _employee_exists(conn, emp):
@@ -537,11 +552,8 @@ def request_leave(data, user):
         why = _lane_b_leave_guard(conn, emp, fd, td)
         if why:
             return False, why
-        if lt not in UNBALANCED_LEAVE_TYPES:
-            b = _balance_row(conn, emp, lt, year)
-            remaining = round(float(b["entitled"] or 0) - float(b["taken"] or 0), 2)
-            if days > remaining:
-                return False, "insufficient_balance"
+        if lt not in UNBALANCED_LEAVE_TYPES and _short(conn, emp, lt, fd, td):
+            return False, "insufficient_balance"
         cur = conn.execute(
             "INSERT INTO ppl_leave (employee_id,leave_type,from_date,to_date,days,reason,status,"
             "balance_applied,created_by,created_at) VALUES (?,?,?,?,?,?,'pending',0,?,?)",
@@ -572,10 +584,13 @@ def decide_leave(leave_id, action, user):
         lv = dict(lv)
         if lv.get("hrm_request_id"):        # lane B: decided by the direct manager in the HR workflow
             return False, "hrm.leave.msg.managed_in_hr"
-        days = float(lv["days"] or 0)
         lt = lv["leave_type"] or "annual"
-        year = (_d(lv["from_date"]) or date.today()).year
         who = (user or {}).get("username")
+        from app.hrm.workflow import _subject_users
+        # nobody decides their own leave; taking back a request still pending is not a decision
+        if (user or {}).get("id") in _subject_users(conn, lv["employee_id"]) and \
+                not (action == "cancel" and lv["status"] == "pending"):
+            return False, "self_approval"
         why = _lane_b_leave_guard(conn, lv["employee_id"], lv["from_date"], lv["to_date"])
         if why == "hrm.leave.err.period_closed" or (why and action == "approve"):
             return False, why
@@ -584,27 +599,35 @@ def decide_leave(leave_id, action, user):
                 return False, "already_approved"       # the classic double-deduct guard
             if lv["status"] in ("rejected", "cancelled"):
                 return False, "already_decided"
-            applied = 0
-            if lt not in UNBALANCED_LEAVE_TYPES:
+            applied = 0 if lt in UNBALANCED_LEAVE_TYPES else 1
+            # claim the request first: of two decisions at the same moment one finds nothing to update
+            if not (conn.execute("UPDATE ppl_leave SET status='approved', approver=?, decided_at=?, balance_applied=? "
+                                 "WHERE id=? AND status='pending'", (who, _now(), applied, lv["id"])).rowcount or 0):
+                conn.rollback()
+                return False, "already_decided"
+            if applied:
                 # re-check at decision time: other leave may have been approved since
-                b = _balance_row(conn, lv["employee_id"], lt, year)
-                remaining = round(float(b["entitled"] or 0) - float(b["taken"] or 0), 2)
-                if days > remaining:
+                if _short(conn, lv["employee_id"], lt, lv["from_date"], lv["to_date"]):
+                    conn.rollback()
                     return False, "insufficient_balance"
-                _apply_balance(conn, lv["employee_id"], lt, year, days, lv["id"], lv["from_date"])
-                applied = 1
-            conn.execute("UPDATE ppl_leave SET status='approved', approver=?, decided_at=?, "
-                         "balance_applied=? WHERE id=?", (who, _now(), applied, lv["id"]))
+                for year, on, days in _days_by_year(lv["from_date"], lv["to_date"]):
+                    _apply_balance(conn, lv["employee_id"], lt, year, days, lv["id"], on)
             conn.commit()
             return True, "approved"
         if action in ("reject", "cancel"):
             target = "rejected" if action == "reject" else "cancelled"
             if lv["status"] == target:
                 return False, "already_decided"
-            if lv["balance_applied"]:
-                _apply_balance(conn, lv["employee_id"], lt, year, -days, lv["id"], lv["from_date"])   # restore, once
-            conn.execute("UPDATE ppl_leave SET status=?, approver=?, decided_at=?, balance_applied=0 "
-                         "WHERE id=?", (target, who, _now(), lv["id"]))
+            if not (conn.execute("UPDATE ppl_leave SET status=?, approver=?, decided_at=?, balance_applied=0 "
+                                 "WHERE id=? AND status=?", (target, who, _now(), lv["id"], lv["status"])).rowcount or 0):
+                conn.rollback()
+                return False, "already_decided"
+            if lv["balance_applied"]:           # give back what was charged, year by year, once
+                charged = [(r["year"], r["entry_date"], abs(float(r["days"]))) for r in conn.execute(
+                    "SELECT year, entry_date, days FROM hrm_leave_ledger WHERE ref=? AND entry_kind='taken'",
+                    (f"ppl_leave:{lv['id']}",)).fetchall()] or _days_by_year(lv["from_date"], lv["to_date"])
+                for year, on, days in charged:
+                    _apply_balance(conn, lv["employee_id"], lt, year, -days, lv["id"], on)
             conn.commit()
             return True, target
         return False, "bad_action"

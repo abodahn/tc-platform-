@@ -25,6 +25,7 @@
       {% if e.note %}<dt data-i18n="hrm.ben.f.note">Note</dt><dd>{{ e.note|ut }}</dd>{% endif %}
       <dt data-i18n="hrm.ben.f.since">Recorded</dt><dd>{{ e.created_at|lt }}{% if e.requested_by %} · <span data-i18n="hrm.ben.enr.self_request">asked for by the employee</span>{% endif %}</dd>
     </dl>
+    <div class="sub" style="margin-top:10px" data-i18n="hrm.ben.payroll_note">The employee’s share is deducted by payroll in every month the confirmed enrolment is in force.</div>
   </div>
 </div>
 
