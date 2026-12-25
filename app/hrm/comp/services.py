@@ -190,13 +190,18 @@ def _guard_manage(conn, user, cid, statuses):
     return c
 
 
+# gone, or leaving before the raise would start (1 parameter: the cycle's effective date)
+LEAVING = ("(e.employment_status='exited' OR EXISTS (SELECT 1 FROM hrm_exits x WHERE x.employee_id=e.id "
+           "AND x.status IN ('in_progress','approved') AND x.lwd<?))")
+
+
 def eligible(conn, c, user=None):
     """Active employees with a current basic, hired on or before `hired_before`, in the cycle's
-    department (if set) and in the HR user's department scope."""
+    department (if set) and in the HR user's department scope; not those leaving before it starts."""
     sql, params = scope_clause(user, "e") if user else ("1=1", [])
     q = ("SELECT e.id, e.grade_id, e.hire_date FROM prob_employees e WHERE COALESCE(e.is_deleted,0)=0 AND "
-         "(e.employment_status='active' OR (e.employment_status IS NULL AND COALESCE(e.active,1)=1)) AND " + sql)
-    args = list(params)
+         "(e.employment_status='active' OR (e.employment_status IS NULL AND COALESCE(e.active,1)=1)) AND NOT " + LEAVING + " AND " + sql)
+    args = [c["effective_from"] or today()] + list(params)
     if c.get("dept_id"):
         q += " AND e.dept_id=?"
         args.append(c["dept_id"])
@@ -395,8 +400,11 @@ def _review_edit(conn, c, user, what):
 
 
 def _live(conn, cid):
-    return [dict(r) for r in conn.execute("SELECT * FROM hrm_comp_proposals WHERE cycle_id=? AND status!='rejected'",
-                                          (cid,)).fetchall()]
+    """The proposals that count: not left out by HR, and not of someone who resigned since the draw."""
+    return [dict(r) for r in conn.execute(
+        "SELECT p.* FROM hrm_comp_proposals p JOIN prob_employees e ON e.id=p.employee_id JOIN hrm_comp_cycles c "
+        "ON c.id=p.cycle_id WHERE p.cycle_id=? AND p.status!='rejected' AND (p.status='applied' OR NOT "
+        + LEAVING.replace("?", "c.effective_from") + ") ORDER BY p.id", (cid,)).fetchall()]
 
 
 def _ctx(conn, c):
@@ -567,8 +575,10 @@ def cycle_detail(user, cid, lang="en"):
         amounts = show_amounts(user)        # band position is pay information too
         sql, params = scope_clause(user, "e")
         q = ("SELECT p.*, e.employee_code, e.employee_name, e.name_ar, e.manager_employee_id, "
+             "CASE WHEN p.status='open' AND " + LEAVING.replace("?", "c.effective_from") + " THEN 1 ELSE 0 END AS leaving, "
              "g.name_en AS g_en, g.name_ar AS g_ar, g.name_tr AS g_tr FROM hrm_comp_proposals p "
-             "JOIN prob_employees e ON e.id=p.employee_id LEFT JOIN hrm_grades g ON g.id=p.grade_id WHERE p.cycle_id=?")
+             "JOIN prob_employees e ON e.id=p.employee_id JOIN hrm_comp_cycles c ON c.id=p.cycle_id "
+             "LEFT JOIN hrm_grades g ON g.id=p.grade_id WHERE p.cycle_id=?")
         if hr:
             rows = conn.execute(q + f" AND {sql} ORDER BY e.employee_code", [cid] + params).fetchall()
         elif me:
@@ -588,7 +598,7 @@ def cycle_detail(user, cid, lang="en"):
             p["flag_new"] = band_flag(band, p["proposed_basic"] or p["current_basic"]) if amounts else None
             p["compa_now"] = compa(band, p["current_basic"]) if amounts else None
             p["compa_new"] = compa(band, p["proposed_basic"]) if amounts else None
-            p["stale"] = bool(hr and p["status"] == "open" and c["status"] in ("open", "in_review", "approved")
+            p["stale"] = bool(hr and p["status"] == "open" and not p["leaving"] and c["status"] in ("open", "in_review", "approved")
                               and _stale(conn, p, on))
             p["outside"] = outside_guide(c, p["proposed_pct"])
             p["mine"] = bool(me and p["manager_employee_id"] == me)
@@ -615,7 +625,7 @@ def _stale(conn, p, eff):
 
 
 def summarize(c, props):
-    live = [p for p in props if p["status"] != "rejected"]
+    live = [p for p in props if p["status"] != "rejected" and not p["leaving"]]
     cur = sum((Decimal(p["current_basic"]) for p in live if p["current_basic"]), Decimal("0"))
     new = sum((Decimal(p["proposed_basic"] or p["current_basic"]) for p in live if p["current_basic"]), Decimal("0"))
     pcts = [Decimal(p["proposed_pct"]) for p in live if p["proposed_pct"] not in (None, "")]
@@ -623,7 +633,7 @@ def summarize(c, props):
     budget = k.money(cur * bp / HUNDRED) if bp is not None else None
     inc = k.money(new - cur)
     return {"count": len(props), "live": len(live), "proposed": len(pcts),
-            "rejected": len(props) - len(live),
+            "rejected": sum(1 for p in props if p["status"] == "rejected"),
             "avg_pct": (sum(pcts) / len(pcts)).quantize(Decimal("0.01")) if pcts else None,
             "max_pct": max(pcts) if pcts else None,
             "total_current": k.money(cur), "total_increase": inc, "budget": budget,
@@ -660,6 +670,7 @@ def employee_view(user, emp_id, lang="en"):
             out["history"] = [dict(r) for r in conn.execute(
                 "SELECT * FROM hrm_salaries WHERE employee_id=? ORDER BY COALESCE(valid_from,'') DESC, id DESC LIMIT 120",
                 (emp_id,)).fetchall()]
+            out["names"] = {code: a.get(f"name_{lang}") or a["name_en"] for code, a in k.allowances(conn).items()}
             out["proposals"] = [dict(r) for r in conn.execute(
                 "SELECT p.*, c.ref, c.name AS cycle_name, c.status AS cycle_status FROM hrm_comp_proposals p "
                 "JOIN hrm_comp_cycles c ON c.id=p.cycle_id WHERE p.employee_id=? "

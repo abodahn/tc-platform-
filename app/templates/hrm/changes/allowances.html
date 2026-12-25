@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "hrm/core/_ui.html" as ui with context %}
+{% block title %}Allowance names{% endblock %}
+{% set back_parent = url_for('hrm_changes.changes') %}
+{% block head %}{{ ui.style() }}{% endblock %}
+{% macro names(a) %}
+      <div class="field"><label data-i18n="hrm.chg.alw.en">Name in English</label><input name="name_en" required maxlength="80" dir="ltr" value="{{ a.name_en or '' }}"></div>
+      <div class="field"><label data-i18n="hrm.chg.alw.ar">Name in Arabic</label><input name="name_ar" required maxlength="80" dir="rtl" value="{{ a.name_ar or '' }}"></div>
+      <div class="field"><label data-i18n="hrm.chg.alw.tr">Name in Turkish</label><input name="name_tr" maxlength="80" dir="ltr" value="{{ a.name_tr or '' }}"></div>
+{% endmacro %}
+{% block content %}
+<div class="hra">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.chg.title">Job changes</div>
+  <h1 data-i18n="hrm.chg.alw.title">Allowance names</h1>
+  <div class="sub" data-i18n="hrm.chg.alw.sub">The fixed monthly allowances a pay change may set. Payroll pays them with the basic and taxes them. One that is switched off can no longer be given; whoever has it keeps it.</div>
+</div></div>
+<form method="post" class="panel"><div class="panel-pad">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <div class="grid cols-4">
+    <div class="field"><label for="code" data-i18n="hrm.chg.alw.code">Code (small English letters)</label><input id="code" name="code" required maxlength="16" pattern="[a-z][a-z0-9_]{1,15}" dir="ltr" placeholder="transport"></div>
+    {{ names({}) }}
+  </div>
+  <button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.chg.alw.add">Add allowance</button>
+</div></form>
+{% for a in rows %}
+<form method="post" class="panel mt-4"><div class="panel-pad">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="id" value="{{ a.id }}">
+  <b dir="ltr">{{ a.code }}</b>
+  <div class="grid cols-3">{{ names(a) }}</div>
+  <label class="chk"><input type="checkbox" name="active" value="1" {{ 'checked' if a.active }}> <span data-i18n="hrm.chg.alw.active">Can be given</span></label>
+  <button class="btn btn-ghost btn-sm" data-i18n="hrm.chg.alw.save">Save</button>
+</div></form>
+{% else %}<p class="muted mt-4" data-i18n="hrm.chg.alw.none">No allowance is named yet, so a pay change can only set the basic and the insurance wage.</p>{% endfor %}
+</div>
+{% endblock %}

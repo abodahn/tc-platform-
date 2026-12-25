@@ -26,7 +26,7 @@
   <div class="panel-pad">
     {% if d.current %}
     <dl class="hf-kv">
-      {% for c in d.current %}<dt>{{ f.comp_label(c.component) }}</dt><dd class="hf-num" style="text-align:start">{{ money(c.amount) }} <span class="muted">{{ c.currency }}</span></dd>{% endfor %}
+      {% for c in d.current %}<dt>{{ f.comp_label(c.component, d.names) }}</dt><dd class="hf-num" style="text-align:start">{{ money(c.amount) }} <span class="muted">{{ c.currency }}</span></dd>{% endfor %}
       {% if d.band %}
       <dt data-i18n="hrm.comp.emp.band">Grade band</dt><dd><bdi>{{ money(d.band.band_min) }} – {{ money(d.band.band_max) }}</bdi>{% if d.band.band_mid %} · <span data-i18n="hrm.comp.c.mid">Midpoint</span> {{ money(d.band.band_mid) }}{% endif %}</dd>
       <dt data-i18n="hrm.comp.cy.compa">Compa-ratio</dt><dd>{{ d.compa or '—' }}</dd>
@@ -46,7 +46,7 @@
       <thead><tr><th data-i18n="hrm.comp.c.component">Component</th><th class="hf-num" data-i18n="hrm.comp.c.amount">Amount</th>
         <th data-i18n="hrm.comp.c.valid_from">From</th><th data-i18n="hrm.comp.c.valid_to">To</th><th data-i18n="hrm.comp.c.source">Source</th></tr></thead>
       <tbody>{% for h in d.history %}<tr>
-        <td data-lv-primary><b>{{ f.comp_label(h.component) }}</b></td>
+        <td data-lv-primary><b>{{ f.comp_label(h.component, d.names) }}</b></td>
         <td class="hf-num">{{ money(h.amount) }} <span class="muted">{{ h.currency }}</span></td>
         <td><bdi>{{ h.valid_from }}</bdi></td><td><bdi>{{ h.valid_to or '—' }}</bdi></td>
         <td>{{ f.src_label(h.source) }}</td>

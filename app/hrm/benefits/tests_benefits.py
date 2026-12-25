@@ -5,6 +5,7 @@
 Throw-away SQLite DB, synthetic demo data only (no real people, IDs or amounts).
 """
 import sys
+from decimal import Decimal
 
 from app.hrm.comp.tests_comp import clients, make_app, roster
 
@@ -192,6 +193,19 @@ def run():
               == ("150.00", "450.00"))
         check("enrol: malformed ids are a validation error, not a 500",
               B.enrol(U("bn.hr"), {"employee_id": "x", "plan_id": "y"})[1] == "hrm.ben.err.not_found")
+        # ---- the employee's share for payroll ------------------------------------------------
+        code2 = B._plan(c, g2plan)["code"]
+        c.execute("UPDATE hrm_ben_enrolments SET employee_contribution='80' WHERE id IN (?,?)", (rid, rid2))
+        c.commit()
+
+        def share(p):
+            return B.monthly_deductions(c, p)
+        check("payroll: nothing before the start month", share("2026-11") == {}, share("2026-11"))
+        check("payroll: the confirmed enrolments of the month, a waived one never",
+              {e: [(x[0], x[2]) for x in v] for e, v in share("2026-12").items()}
+              == {emp["BN-1"]: [("MED", Decimal("150.00"))], emp["BN-3"]: [(code2, Decimal("80.00"))]}, share("2026-12"))
+        check("payroll: an ended enrolment is taken to its last month, not after",
+              emp["BN-3"] in share("2027-06") and set(share("2027-07")) == {emp["BN-1"]})
         s = B.summary(U("bn.hr"))
         check("summary: counts by status", s["by_status"]["enrolled"] == 1 and s["by_status"]["waived"] == 1
               and s["by_status"]["terminated"] == 1, s)

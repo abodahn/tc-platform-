@@ -82,6 +82,12 @@ def set_salary(conn, employee_id, component, amount, valid_from, currency="EGP",
         (employee_id, component, str(money(amount)), currency, vf, change_id, source, by, utcnow())).lastrowid
 
 
+def allowances(conn, active_only=False):
+    """{code: row}: the fixed monthly allowances HR named (each is an hrm_salaries component; taxed)."""
+    return {r["code"]: dict(r) for r in conn.execute(
+        "SELECT * FROM hrm_allowances" + (" WHERE active=1" if active_only else "") + " ORDER BY code").fetchall()}
+
+
 def salary_rows(conn, d_from, d_to):
     """{employee_id: [salary rows valid on some day of the range]} in salary_on order (one query)."""
     out = {}

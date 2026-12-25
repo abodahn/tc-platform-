@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "hrm/core/_ui.html" as ui with context %}
+{% from "hrm/changes/_pay.html" import pay_inputs with context %}
 {% block title %}Request a job change{% endblock %}
 {% set back_parent = url_for('hrm_changes.changes') %}
 {% block head %}{{ ui.style() }}{% endblock %}
@@ -43,10 +44,8 @@
         {% for m in opts.managers %}{% if m.id != emp.id %}<option value="{{ m.id }}" {{ 'selected' if form.get('manager_employee_id') == m.id|string }}>{{ m.employee_code }} — {{ m.employee_name }}</option>{% endif %}{% endfor %}</select></div>
     </div>
     <h4 class="mt-4" data-i18n="hrm.chg.pay">Pay</h4>
-    <div class="grid cols-2">
-      <div class="field"><label data-i18n="hrm.chg.pct">Raise (%)</label><input name="pct" inputmode="decimal" dir="ltr" value="{{ form.get('pct', '') }}"></div>
-      {% if amounts %}<div class="field"><label data-i18n="hrm.chg.new_basic">Or the new basic salary (EGP)</label><input name="new_basic" inputmode="decimal" dir="ltr" value="{{ form.get('new_basic', '') }}"></div>{% endif %}
-    </div>
+    {{ pay_inputs(fields, amounts, form, {}) }}
+    {% if paid %}<p class="hra-blocked"><span data-i18n="hrm.chg.paid_until">Payroll is already closed up to</span> <b dir="ltr">{{ paid }}</b>. <span data-i18n="hrm.chg.paid_help">A pay change that starts in a closed month creates one payroll difference per month, which Payroll checks before it is paid.</span></p>{% endif %}
     <p class="muted" style="font-size:14px">{% if threshold %}<span data-i18n="hrm.chg.threshold">Above this raise the Factory Manager also approves (%)</span>: <b dir="ltr">{{ threshold }}</b>{% endif %}</p>
     <div class="field"><label data-i18n="hrm.chg.reason">Why</label><textarea name="reason" maxlength="500" required>{{ form.get('reason', '') }}</textarea></div>
     <div class="flex gap wrap mt-4">

@@ -1,0 +1,14 @@
+{# the pay part of a job change: a percent for everyone, amounts for pay-amount holders only #}
+{% macro pay_label(f) %}{% if f.label %}{{ f.label }}{% else %}<span data-i18n="hrm.chg.d.{{ 'salary' if f.code == 'basic' else f.code }}">{{ 'Basic salary' if f.code == 'basic' else 'Insurance wage' }}</span>{% endif %}{% endmacro %}
+
+{% macro pay_inputs(fields, amounts, form, asked) %}
+<div class="grid cols-3">
+  <div class="field"><label for="pct" data-i18n="hrm.chg.pct">Raise (%)</label><input id="pct" name="pct" inputmode="decimal" dir="ltr" value="{{ form.get('pct', '') }}"></div>
+  {% if amounts %}{% for f in fields %}
+  <div class="field"><label for="{{ f.field }}">{{ pay_label(f) }} <span class="muted">(<span data-i18n="hrm.chg.now">now</span> <bdi>{{ f.now if f.now is not none else '—' }}</bdi>)</span></label>
+    <input id="{{ f.field }}" name="{{ f.field }}" inputmode="decimal" dir="ltr" value="{{ form.get(f.field, '') }}" placeholder="{{ asked.get(f.code, '') }}"></div>
+  {% endfor %}{% endif %}
+</div>
+{% if amounts %}<p class="muted" style="font-size:14px" data-i18n="hrm.chg.pay_help">Monthly amounts in EGP. Leave a box empty where nothing changes; 0 stops an allowance.</p>
+{% else %}<p class="muted" style="font-size:14px" data-i18n="hrm.chg.pct_only">The percent raises the basic. Allowances and the insurance wage need someone with pay-amount access.</p>{% endif %}
+{% endmacro %}

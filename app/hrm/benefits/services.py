@@ -11,6 +11,7 @@ hrm_pay_amounts_view; the employee always sees their own.
 from datetime import date
 
 from app.db import get_db, utcnow
+from app.hrm import contracts as k
 
 from app.hrm.comp.common import (Err, audit, bell, can, employee, holders, int_in, iso_date, level, money_in, my_emp, run,
                                  scope_clause, today, username_of_employee)
@@ -205,6 +206,22 @@ def request_enrolment(user, plan_id, note=""):
         audit(conn, user, "hrm_ben_request", f"plan {plan['code']}")
         return eid
     return run(go)
+
+
+def monthly_deductions(conn, period):
+    """Payroll: {employee_id: [(plan code, label, Decimal amount)]}, the employee's monthly share of every
+    confirmed enrolment in force on any day of `period` ('YYYY-MM'); one that ended counts to its last month."""
+    out = {}
+    for r in conn.execute(
+            "SELECT n.employee_id, p.code, p.name_en, n.employee_contribution FROM hrm_ben_enrolments n "
+            "JOIN hrm_ben_plans p ON p.id=n.plan_id WHERE n.status IN ('enrolled','terminated') "
+            "AND COALESCE(n.employee_contribution,'')<>'' AND COALESCE(n.start_date,'')<=? "
+            "AND (n.end_date IS NULL OR n.end_date>=?) ORDER BY n.employee_id, p.code, n.id",
+            (period + "-31", period + "-01")).fetchall():
+        amount = k.money(r["employee_contribution"])
+        if amount > 0:
+            out.setdefault(r["employee_id"], []).append((r["code"], r["name_en"], amount))
+    return out
 
 
 def _enr(conn, eid):

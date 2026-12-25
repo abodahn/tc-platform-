@@ -31,6 +31,7 @@ _TPERM = ("hrm_time_manage", "hrm_time_approve")
 META = {
     "p24_fm_threshold_pct": _R("changes", "dec", 0, 100, page="hrm_core.rules",
                                routing=("p24_job_change", "above_threshold")),
+    "p24_backdate_days": _R("changes", "int", 0, 3650),
     "contract_reminder_days": _R("core", "int", 1, 365, page="hrm_core.rules"),
     "letter_salary_amounts": _R("core", "choice", choices=("", "yes"), page="hrm_core.rules"),
     "p25_notice_days": _R("exit", "int", 0, 365, status=("p25_rules_status", "blocked"), page="hrm_core.rules"),
@@ -54,6 +55,7 @@ META = {
 # English names (i18n hrm.adm.k.<key>); a key not listed here is shown as its raw name
 LABELS = {
     "p24_fm_threshold_pct": "Raise above this % goes to the factory manager",
+    "p24_backdate_days": "A job change may start at most this many days back (empty = no limit)",
     "contract_reminder_days": "Contract expiry reminder (days before)",
     "letter_salary_amounts": "Salary amounts on certificates",
     "p25_notice_days": "Resignation notice period (days)",

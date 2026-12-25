@@ -245,7 +245,7 @@ with app.app_context():
     b = svc.get_balance(e1, "annual", y)
     check("balance auto-creates with the default entitlement",
           b["entitled"] == K.DEFAULT_ENTITLEMENT["annual"], b)
-    start = TODAY + timedelta(days=30)
+    start = min(TODAY + timedelta(days=30), date(y, 11, 20))     # inside the year whose balance is read
     ok, lid = svc.request_leave({"employee_id": e1, "leave_type": "annual", "from_date": str(start),
                                  "to_date": str(start + timedelta(days=4)), "reason": "probe"}, USER)
     check("a valid 5-day request is accepted", ok, lid)
@@ -794,6 +794,59 @@ with app.app_context():
               (t0, svc.get_balance(e2, "sick", yT)))
         check("a finally-decided leave can never be re-approved",
               svc.decide_leave(lT, "approve", USER) == (False, "already_decided"))
+
+    print("\n== 28b. leave: own requests, two decisions at once, leave over New Year ==")
+    y = TODAY.year + 3
+    before = [svc.get_balance(e2, "annual", v)["taken"] for v in (y, y + 1)]
+    okN, lN = svc.request_leave({"employee_id": e2, "leave_type": "annual", "from_date": f"{y}-12-30",
+                                 "to_date": f"{y + 1}-01-03"}, USER)
+    svc.decide_leave(lN, "approve", USER)
+
+    def moved():
+        return [svc.get_balance(e2, "annual", v)["taken"] - b for v, b in zip((y, y + 1), before)]
+    check("30 December to 3 January is charged 2 days to one year and 3 to the next", okN and moved() == [2, 3], moved())
+    svc.decide_leave(lN, "cancel", USER)
+    check("...and both years get their own days back", moved() == [0, 0], moved())
+    okO, lO = svc.request_leave({"employee_id": e2, "leave_type": "annual", "from_date": f"{y}-12-10",
+                                 "to_date": f"{y + 1}-01-02"}, USER)
+    check("a year that cannot cover its own days refuses the request", (okO, lO) == (False, "insufficient_balance"), (okO, lO))
+    cS = get_db()
+    cS.execute("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at, hrm_link_verified) "
+               "VALUES ('demo.self', 'x', 'Demo', 'normal_user', 1, '2026-01-01', 1)")
+    me = {"id": cS.execute("SELECT id FROM users WHERE username='demo.self'").fetchone()["id"], "username": "demo.self"}
+    cS.execute("UPDATE prob_employees SET user_id=? WHERE id=?", (me["id"], e2))
+    cS.commit()
+    cS.close()
+    form = {"employee_id": e2, "leave_type": "annual", "from_date": f"{y}-03-01", "to_date": f"{y}-03-02"}
+    _, lM = svc.request_leave(form, me)
+    check("nobody approves or rejects their own leave", {svc.decide_leave(lM, a, me) for a in ("approve", "reject")}
+          == {(False, "self_approval")})
+    check("...but may take a pending request back", svc.decide_leave(lM, "cancel", me)[0] is True)
+    _, lM = svc.request_leave(form, me)
+    svc.decide_leave(lM, "approve", USER)
+    check("...not an approved one", svc.decide_leave(lM, "cancel", me) == (False, "self_approval"))
+    _, lR = svc.request_leave(dict(form, from_date=f"{y}-04-01", to_date=f"{y}-04-02"), USER)
+    t0 = svc.get_balance(e2, "annual", y)["taken"]
+    old = svc.get_db
+
+    class Late:                       # the other decision lands between our read and our write
+        def __init__(self):
+            self.c = old()
+
+        def __getattr__(self, n):
+            return getattr(self.c, n)
+
+        def execute(self, sql, *a):
+            if sql.startswith("UPDATE ppl_leave SET status='approved'"):
+                sql = sql.replace("status='pending'", "status='gone'")
+            return self.c.execute(sql, *a)
+    svc.get_db = Late
+    try:
+        res = svc.decide_leave(lR, "approve", USER)
+    finally:
+        svc.get_db = old
+    check("the second of two approvals at once is refused and takes no days", res == (False, "already_decided")
+          and svc.get_balance(e2, "annual", y)["taken"] == t0, res)
 
     print("\n== 29. the module never writes an ext_key-less duplicate bell ==")
     n_before = one("SELECT COUNT(*) c FROM notifications WHERE module='people'")
