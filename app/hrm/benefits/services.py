@@ -210,17 +210,20 @@ def request_enrolment(user, plan_id, note=""):
 
 def monthly_deductions(conn, period):
     """Payroll: {employee_id: [(plan code, label, Decimal amount)]}, the employee's monthly share of every
-    confirmed enrolment in force on any day of `period` ('YYYY-MM'); one that ended counts to its last month."""
-    out = {}
+    confirmed enrolment in force on any day of `period` ('YYYY-MM'); one that ended counts to its last month.
+    One share per plan: when a plan was ended and started again in the month, the latest enrolment counts."""
+    last = {}
     for r in conn.execute(
             "SELECT n.employee_id, p.code, p.name_en, n.employee_contribution FROM hrm_ben_enrolments n "
             "JOIN hrm_ben_plans p ON p.id=n.plan_id WHERE n.status IN ('enrolled','terminated') "
-            "AND COALESCE(n.employee_contribution,'')<>'' AND COALESCE(n.start_date,'')<=? "
-            "AND (n.end_date IS NULL OR n.end_date>=?) ORDER BY n.employee_id, p.code, n.id",
+            "AND COALESCE(n.start_date,'')<=? "
+            "AND (n.end_date IS NULL OR n.end_date>=?) ORDER BY n.employee_id, p.code, n.start_date, n.id",
             (period + "-31", period + "-01")).fetchall():
-        amount = k.money(r["employee_contribution"])
-        if amount > 0:
-            out.setdefault(r["employee_id"], []).append((r["code"], r["name_en"], amount))
+        last[r["employee_id"], r["code"]] = (r["code"], r["name_en"], k.money(r["employee_contribution"] or "0"))
+    out = {}
+    for (emp, _code), share in last.items():
+        if share[2] > 0:
+            out.setdefault(emp, []).append(share)
     return out
 
 

@@ -112,6 +112,7 @@ COA_VERSIONS: list[ChartOfAccounts] = [
             "NET_SHORTFALL": "1300",     # advanced for the employee: a receivable, not an expense
             # ---- deductions -> credits ----
             "INCOME_TAX": "2110",
+            "TAX_YEAR": "2110",          # year-end settlement: both ways on the tax payable
             "EMP_SI": "2120",
             "LOAN": "1300",              # loan receivable (asset) — credit reduces it
             "PREMIUM_CARD": "2130",

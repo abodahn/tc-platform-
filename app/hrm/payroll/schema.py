@@ -4,6 +4,7 @@ Money and day counts are Decimal strings (TEXT), as in app/hrm/contracts.py.
 Every table has id INTEGER PRIMARY KEY (nothing for db._NO_ID_TABLES).
 """
 import json
+import logging
 
 from .constants import RULE_SEED
 
@@ -67,6 +68,16 @@ CREATE TABLE IF NOT EXISTS hrm_pay_run_emps (
     prev_net TEXT, variance TEXT, fingerprint TEXT, issues_json TEXT, inputs_json TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_payre ON hrm_pay_run_emps(run_id, employee_id);
+
+-- A payment that came back (bank return, cash not collected): what was sent, where, and the return
+-- reference. The amount is open again until repaid_at. One row per payment that came back.
+CREATE TABLE IF NOT EXISTS hrm_pay_returns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL, employee_id INTEGER NOT NULL, amount TEXT, paid_at TEXT NOT NULL,
+    pay_channel TEXT, pay_bank_code TEXT, pay_account_enc TEXT, pay_nid_enc TEXT,
+    reference TEXT, created_by TEXT, created_at TEXT, repaid_at TEXT, repaid_by TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_payret ON hrm_pay_returns(run_id, employee_id, paid_at);
 
 CREATE TABLE IF NOT EXISTS hrm_pay_lines (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -172,12 +183,16 @@ def create_and_seed(conn):
     conn.executescript(SCHEMA)
     conn.commit()
     _add_columns(conn)
-    try:            # one live run per month, whoever clicks twice (skipped if old duplicates exist)
+    try:            # one live run per month, whoever clicks twice
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_payrun_live ON hrm_pay_runs(period) "
                      "WHERE status<>'cancelled'")
         conn.commit()
-    except Exception:
+    except Exception as e:
         conn.rollback()
+        dup = [r["period"] for r in conn.execute("SELECT period FROM hrm_pay_runs WHERE status<>'cancelled' "
+                                                 "GROUP BY period HAVING COUNT(*)>1 ORDER BY period").fetchall()]
+        logging.getLogger(__name__).warning("payroll: the database lock against two runs for one month is NOT in place; "
+                                            "months with two live runs: %s (%s)", ", ".join(dup) or "none", e)
     try:
         seed_rules(conn, utcnow())
     except Exception:

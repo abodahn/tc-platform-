@@ -13,7 +13,13 @@
       <input name="q" value="{{ q }}" aria-label="Search" data-i18n-ph="hrm.pay.run.search_ph" placeholder="Search name or code">
       <select name="period" aria-label="Month"><option value="" data-i18n="hrm.pay.ps.all_months">All months</option>
         {% for p in periods %}<option value="{{ p }}" {% if p == period %}selected{% endif %}>{{ p }}</option>{% endfor %}</select>
+      <select name="dept" aria-label="Department"><option value="" data-i18n="hrm.pay.ps.all_depts">All departments</option>
+        {% for d in depts %}<option value="{{ d }}" {% if d == f.dept %}selected{% endif %}>{{ d }}</option>{% endfor %}</select>
+      <select name="section" aria-label="Section"><option value="" data-i18n="hrm.pay.ps.all_sections">All sections</option>
+        {% for d in sections %}<option value="{{ d }}" {% if d == f.section %}selected{% endif %}>{{ d }}</option>{% endfor %}</select>
       <button class="btn btn-ghost" data-i18n="hrm.pay.run.search">Search</button>
+      {% if show_amounts and can('hrm_data_export') and rows %}{% if period %}<a data-file-download class="btn btn-primary" href="{{ url_for('hrm_pay.payslips_print', period=period, dept=f.dept or None, section=f.section or None) }}" data-i18n="hrm.pay.ps.print">Print all payslips of this selection</a>
+      {% else %}<span class="sub" data-i18n="hrm.pay.ps.print_hint">Choose a month to print all its payslips in one file.</span>{% endif %}{% endif %}
     </form>
     {% if rows %}
     <table class="tbl lv-cards pay-cards">
@@ -27,8 +33,8 @@
       </tr>{% endfor %}</tbody>
     </table>
     <div class="pay-inline" style="margin-top:10px">
-      {% if page > 1 %}<a class="btn btn-ghost btn-sm" href="?q={{ q|urlencode }}&amp;period={{ period|urlencode }}&amp;page={{ page - 1 }}" data-i18n="hrm.pay.prev">Previous</a>{% endif %}
-      {% if more %}<a class="btn btn-ghost btn-sm" href="?q={{ q|urlencode }}&amp;period={{ period|urlencode }}&amp;page={{ page + 1 }}" data-i18n="hrm.pay.next">Next</a>{% endif %}
+      {% if page > 1 %}<a class="btn btn-ghost btn-sm" href="?q={{ q|urlencode }}&amp;period={{ period|urlencode }}&amp;dept={{ f.dept|urlencode }}&amp;section={{ f.section|urlencode }}&amp;page={{ page - 1 }}" data-i18n="hrm.pay.prev">Previous</a>{% endif %}
+      {% if more %}<a class="btn btn-ghost btn-sm" href="?q={{ q|urlencode }}&amp;period={{ period|urlencode }}&amp;dept={{ f.dept|urlencode }}&amp;section={{ f.section|urlencode }}&amp;page={{ page + 1 }}" data-i18n="hrm.pay.next">Next</a>{% endif %}
     </div>
     {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.pay.ps.empty">No payslips issued yet.</div>{% endif %}
   </div>

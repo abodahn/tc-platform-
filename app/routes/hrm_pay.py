@@ -6,15 +6,17 @@
   /hr/payroll/runs/<id>/emp/<emp>     one employee's calculation trace
   /hr/payroll/runs/<id>/bank[.xlsx]   bank Excel + cash sheet (LOCKED run only, total = net)
   /hr/payroll/runs/<id>/gl[.csv]      balanced GL journal;  /register.csv
-  /hr/payroll/payslips[/<id>.pdf]     issued payslips (Arabic PDF)
+  /hr/payroll/payslips[/<id>.pdf]     issued payslips (Arabic PDF);  /print.pdf = a whole month in one file
   /hr/payroll/adjustments             adjustments / retro (maker-checker)
   /hr/payroll/advances[/<id>]         advances & loans with installments
-  /hr/payroll/penalties               penalty-days ledger
-  /hr/payroll/statutory               ETA / NOSI files (needs_official_template)
+  /hr/payroll/penalties[.csv]         penalty-days ledger
+  /hr/payroll/statutory               ETA / NOSI files (needs_official_template);  /form.csv = data for the forms
   /hr/payroll/rules                   rule versions, blocked flags, activation (maker-checker)
   /hr/me/payslips[/<id>.pdf]          the employee's own payslips only
   /hr/me/advances                     the employee's own advances + request
 """
+import csv
+import io
 from decimal import Decimal
 
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
@@ -22,10 +24,11 @@ from flask import Blueprint, Response, abort, flash, redirect, render_template, 
 from app.auth import current_user, login_required, permission_required
 from app.db import get_db, log_audit
 from app.hrm import workflow as wf
-from app.hrm.payroll import advances as adv, inputs as pin, ledgers, outputs, rules as R, runs
+from app.hrm.payroll import advances as adv, forms, inputs as pin, ledgers, outputs, rules as R, runs
 from app.hrm.payroll.constants import ADJ_CATEGORIES, ADV_KINDS, INPUT_SOURCES
 from app.hrm.processes import PROCESSES
 from app.security import user_has_permission
+from app.services.reports import _cell
 
 bp = Blueprint("hrm_pay", __name__, url_prefix="/hr")
 
@@ -296,7 +299,7 @@ def run_bank(run_id):
             _err("not_locked")
             return redirect(url_for("hrm_pay.run_view", run_id=run_id))
         pf = outputs.payment(conn, run)
-        return _render("hrm/payroll/bank.html", run=run, pf=pf, mask=outputs.mask,
+        return _render("hrm/payroll/bank.html", run=run, pf=pf, mask=outputs.mask, returned=outputs.returns(conn, run_id),
                        can_release=current_user().get("role") in runs.HELD_ROLES and run["status"] in ("disbursed", "paid"),
                        sensitive=_can("hrm_sensitive_view"), tab="periods")
     finally:
@@ -311,6 +314,22 @@ def held_release(run_id):
         abort(403)
     n, err = runs.release_held(run_id, current_user())
     _err(err) if err else _ok("hrm.pay.msg.held_released")
+    return redirect(url_for("hrm_pay.run_bank", run_id=run_id))
+
+
+@bp.route("/payroll/runs/<int:run_id>/returned", methods=["POST"])
+@login_required
+@permission_required("hrm_payroll_approve")
+def payment_returned(run_id):
+    if not _can("hrm_pay_amounts_view"):
+        abort(403)
+    conn = get_db()
+    try:
+        emp = _emp_by_code(conn, request.form.get("employee_code"))
+    finally:
+        conn.close()
+    err = runs.mark_returned(run_id, emp, request.form.get("reference"), current_user()) if emp else "not_found"
+    _err(err) if err else _ok("hrm.pay.msg.returned")
     return redirect(url_for("hrm_pay.run_bank", run_id=run_id))
 
 
@@ -351,7 +370,8 @@ def run_gl(run_id):
             _err("not_locked")
             return redirect(url_for("hrm_pay.run_view", run_id=run_id))
         entries, tb, payable, net = outputs.gl(conn, run)
-        return _render("hrm/payroll/gl.html", run=run, tb=tb, payable=payable, net=net, tab="periods")
+        return _render("hrm/payroll/gl.html", run=run, tb=tb, payable=payable, net=net, tab="periods",
+                       returned=outputs.returns(conn, run_id))
     finally:
         conn.close()
 
@@ -390,34 +410,68 @@ def run_register_csv(run_id):
 
 
 # ---- payslips --------------------------------------------------------------------------------
+def _slip_filter(conn):
+    """(' AND ...', args, the chosen values) of the month / department / section filters and the pay-group scope."""
+    f = {key: (request.args.get(key) or "").strip() for key in ("period", "dept", "section")}
+    sql, args = SC.sql(conn, current_user())       # lane J: pay-group scope
+    for key, col in (("period", "s.period"), ("dept", "p.department"), ("section", "p.section")):
+        if f[key]:
+            sql += f" AND {col}=?"
+            args = args + [f[key]]
+    return sql, args, f
+
+
 @bp.route("/payroll/payslips")
 @login_required
 @permission_required(*VIEW)
 def payslips():
     q = (request.args.get("q") or "").strip()
-    period = (request.args.get("period") or "").strip()
     page = max(1, request.args.get("page", 1, type=int))
     sql = ("SELECT s.id, s.run_id, s.employee_id, s.period, s.net, s.verify_ref, s.issued_by, s.issued_at, "
            "p.employee_code, p.employee_name FROM hrm_payslips s JOIN prob_employees p ON p.id=s.employee_id "
            "WHERE 1=1")
     args = []
-    if period:
-        sql += " AND s.period=?"
-        args.append(period)
     if q:
         sql += " AND (LOWER(p.employee_name) LIKE ? OR LOWER(p.employee_code) LIKE ?)"
         args += [f"%{q.lower()}%"] * 2
     conn = get_db()
     try:
-        sc_sql, sc_args = SC.sql(conn, current_user())       # lane J: pay-group scope
+        sc_sql, sc_args, f = _slip_filter(conn)
         sql, args = sql + sc_sql, args + sc_args
         rows = [dict(r) for r in conn.execute(sql + " ORDER BY s.period DESC, p.employee_code LIMIT 101 OFFSET ?",
                                               args + [(page - 1) * 100]).fetchall()]
         pers = [r["period"] for r in conn.execute("SELECT DISTINCT period FROM hrm_payslips ORDER BY period DESC")]
-        return _render("hrm/payroll/payslips.html", rows=rows[:100], more=len(rows) > 100, q=q, period=period,
+        places = [dict(r) for r in conn.execute("SELECT DISTINCT p.department, p.section FROM prob_employees p WHERE "
+                                                "COALESCE(p.is_deleted,0)=0 ORDER BY 1, 2").fetchall()]
+        return _render("hrm/payroll/payslips.html", rows=rows[:100], more=len(rows) > 100, q=q, period=f["period"], f=f,
+                       depts=sorted({r["department"] for r in places if r["department"]}),
+                       sections=sorted({r["section"] for r in places if r["section"]}),
                        page=page, periods=pers, tab="payslips")
     finally:
         conn.close()
+
+
+@bp.route("/payroll/payslips/print.pdf")
+@login_required
+@permission_required(*VIEW)
+def payslips_print():
+    """Every payslip of a month (or of one department / section) in one file, for the people without an account."""
+    _export_gate()
+    conn = get_db()
+    try:
+        sql, args, f = _slip_filter(conn)
+        slips = [dict(r) for r in conn.execute(
+            "SELECT s.* FROM hrm_payslips s JOIN prob_employees p ON p.id=s.employee_id WHERE 1=1" + sql +
+            " ORDER BY p.department, p.section, p.employee_code", args).fetchall()] if f["period"] else []
+        if not slips:
+            _err("print_none" if f["period"] else "print_period")
+            return redirect(url_for("hrm_pay.payslips", **{key: v for key, v in f.items() if v}))
+        data = outputs.payslips_pdf(conn, slips, f"Payslips {f['period']}")
+    finally:
+        conn.close()
+    _audit("hrm_pay_payslips_print", f"{len(slips)} payslips of {f['period']} department {f['dept'] or 'all'} "
+                                     f"section {f['section'] or 'all'}")
+    return _download(data, f"payslips_{f['period']}.pdf", "application/pdf")
 
 
 def _slip_pdf(slip_id, own_emp=None):
@@ -458,8 +512,14 @@ def my_payslips():
     emp = _my_emp()
     conn = get_db()
     try:
-        rows = [dict(r) for r in conn.execute("SELECT * FROM hrm_payslips WHERE employee_id=? ORDER BY period DESC",
-                                              (emp or -1,)).fetchall()]
+        # the slip is frozen; whether the money really left is read live from the run
+        rows = [dict(r) for r in conn.execute(
+            "SELECT s.id, s.period, s.net, s.verify_ref, x.paid_at, x.pay_channel, (SELECT COUNT(*) FROM hrm_pay_returns t "
+            "WHERE t.run_id=s.run_id AND t.employee_id=s.employee_id AND t.repaid_at IS NULL) AS came_back "
+            "FROM hrm_payslips s LEFT JOIN hrm_pay_run_emps x ON x.run_id=s.run_id AND x.employee_id=s.employee_id "
+            "WHERE s.employee_id=? ORDER BY s.period DESC", (emp or -1,)).fetchall()]
+        for r in rows:
+            r["held"] = not r["paid_at"] and r["pay_channel"] is not None and Decimal(r["net"]) > 0
     finally:
         conn.close()
     return render_template("hrm/payroll/my_payslips.html", rows=rows, linked=bool(emp), active="hrm_my_payslips",
@@ -709,6 +769,32 @@ def penalties():
         conn.close()
 
 
+@bp.route("/payroll/penalties.csv")
+@login_required
+@permission_required(*VIEW)
+def penalties_csv():
+    """The penalty register of a month or a range of months (days and reasons, no money)."""
+    if not _can("hrm_data_export"):
+        abort(403)
+    a, b = (request.args.get("from") or "").strip(), (request.args.get("to") or "").strip()
+    if any(p and not runs.valid_period(p) for p in (a, b)):
+        _err("bad_period")
+        return redirect(url_for("hrm_pay.penalties"))
+    conn = get_db()
+    try:
+        rows = SC.filter_rows(conn, current_user(), ledgers.penalties(conn, a or "2000-01", b or "2100-12", limit=None))
+    finally:
+        conn.close()
+    out = io.StringIO()
+    w = csv.writer(out)
+    cols = ("employee_code", "employee_name", "period", "kind", "days", "status", "doc_ref", "reason", "maker", "checker",
+            "decision_reason", "created_at", "decided_at")
+    w.writerow(cols)
+    w.writerows([[_cell("" if r.get(c) is None else r[c]) for c in cols] for r in rows])
+    _audit("hrm_pay_export_penalties", f"{len(rows)} entries {a or 'start'} to {b or 'now'}")
+    return _download("\ufeff" + out.getvalue(), f"penalties_{a or 'all'}_{b or 'all'}.csv", "text/csv")
+
+
 @bp.route("/payroll/penalties/<int:pen_id>/decide", methods=["POST"])
 @login_required
 @permission_required("hrm_payroll_approve")
@@ -786,6 +872,7 @@ def statutory():
         run = next((r for r in locked if r["id"] == sel), None)
         cat = outputs.catalog(run["period"]) if run else []
         return _render("hrm/payroll/statutory.html", locked=locked, run=run, catalog=cat,
+                       this_month=runs.now_cairo().isoformat()[:7], years=sorted({r["period"][:4] for r in locked}, reverse=True),
                        codes=outputs.STATUTORY, tab="statutory")
     finally:
         conn.close()
@@ -806,6 +893,45 @@ def statutory_csv(run_id, code):
         conn.close()
     _audit("hrm_pay_export_statutory", f"run {run_id} {code} needs_official_template")
     return _download("﻿" + data, f"{code}_{run['period']}.csv", "text/csv")
+
+
+@bp.route("/payroll/statutory/form.csv")
+@login_required
+@permission_required(*VIEW)
+def statutory_form():
+    """Data for social-insurance Forms 1 / 2 / 6 of a month, tax Form 4 and one employee's tax certificate of a year."""
+    _export_gate()
+    form, code = request.args.get("form") or "", (request.args.get("employee_code") or "").strip()
+    month, year = (request.args.get("month") or "").strip(), (request.args.get("year") or "").strip()
+    if form not in forms.MONTH_FORMS + forms.YEAR_FORMS:
+        abort(404)
+    when = month if form in forms.MONTH_FORMS else year
+    if not runs.valid_period(when if form in forms.MONTH_FORMS else when + "-01"):
+        _err("bad_period")
+        return redirect(url_for("hrm_pay.statutory"))
+    sensitive = _can("hrm_sensitive_view")
+    conn = get_db()
+    try:
+        if form in forms.MONTH_FORMS:
+            data, n = forms.month_form(conn, form, when, sensitive)
+        else:
+            emp = None
+            if form == "TAX_CERTIFICATE":
+                emp = conn.execute("SELECT id, employee_code, employee_name, national_id_enc FROM prob_employees WHERE "
+                                   "employee_code=? AND COALESCE(is_deleted,0)=0", (code,)).fetchone()
+                if not emp:
+                    _err("not_found")
+                    return redirect(url_for("hrm_pay.statutory"))
+                emp = dict(emp)
+            data, n = forms.year_form(conn, form, when, sensitive, emp)
+    finally:
+        conn.close()
+    if data is None:
+        _err(n)
+        return redirect(url_for("hrm_pay.statutory"))
+    who = f" employee {code}" if form == "TAX_CERTIFICATE" else ""
+    _audit("hrm_pay_export_form", f"{form} {when}{who}: {n} rows unmasked {int(sensitive)}")
+    return _download("\ufeff" + data, f"{form}_{when}.csv", "text/csv")
 
 
 @bp.route("/payroll/rules")
@@ -876,13 +1002,14 @@ def rule_decide(rule_id):
 from app.hrm.payroll import scope_j as SC          # noqa: E402
 
 _J_WHOLE_RUN = {"hrm_pay.run_bank", "hrm_pay.run_bank_xlsx", "hrm_pay.run_gl", "hrm_pay.run_gl_csv",
-                "hrm_pay.run_register_csv", "hrm_pay.statutory", "hrm_pay.statutory_csv"}
+                "hrm_pay.run_register_csv", "hrm_pay.statutory", "hrm_pay.statutory_csv",
+                "hrm_pay.statutory_form"}
 _J_RECORDS = {"slip_id": "hrm_payslips", "adv_id": "hrm_advances", "adj_id": "hrm_pay_adjustments",
               "pen_id": "hrm_penalty_ledger"}
 
 
 _J_RUN_ACTIONS = {"hrm_pay.run_recalc", "hrm_pay.run_act", "hrm_pay.run_lock", "hrm_pay.run_budget",
-                  "hrm_pay.run_cancel", "hrm_pay.held_release"}
+                  "hrm_pay.run_cancel", "hrm_pay.held_release", "hrm_pay.payment_returned"}
 
 
 def _j_all_allowed(conn, u, sql, key):

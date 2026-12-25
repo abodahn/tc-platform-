@@ -112,7 +112,10 @@ def floor10(x) -> D:
 
 def _ymd(v) -> str:
     """التواريخ في النموذج أرقامٌ بصيغة YYYYMMDD، لا نصوصٌ بفواصل."""
-    return v.strftime("%Y%m%d") if hasattr(v, "strftime") else ""
+    if hasattr(v, "strftime"):
+        return v.strftime("%Y%m%d")
+    v = str(v or "")[:10].replace("-", "")            # the platform stores 'YYYY-MM-DD' text
+    return v if len(v) == 8 and v.isdigit() else ""
 
 
 def annual_view(cum_base, months: int, annual_tax_fn) -> tuple:
@@ -165,11 +168,11 @@ def row_for(seq, code, emp, comps, net, hist, annual_tax_fn):
     r["المعاملة الضريبية"] = 1
     r["الحالة التأمينية"] = 1
     r["الرقم التأمينى"] = str(emp.get("insurance_no") or "")
-    r["تاريخ الالتحاق بالتأمينات"] = _ymd(emp.get("hiring_date"))
+    r["تاريخ الالتحاق بالتأمينات"] = _ymd(emp.get("registered_on"))
     r["قسط مدة سابقة/أنظمة تأمينية بديلة"] = 0
     r["تاريخ نهاية الخدمة"] = _ymd(emp.get("resigned_date")) or 0
     r["تاريخ انتهاء الاشتراك من التأمينات الاجتماعية"] = (
-        _ymd(emp.get("resigned_date")) or 0)
+        _ymd(emp.get("cancelled_on") or emp.get("resigned_date")) or 0)
     r["الأجر الشامل"] = ins
     r["بدلات غير خاضعة تأمينيأ"] = 0
     r["الأجر التأميني"] = ins
