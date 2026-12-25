@@ -78,7 +78,7 @@ LABELS = {
 STATUS_PAGES = {m["status"][0]: m["page"] for m in META.values() if m.get("status") and m.get("page")}
 STATUS_PAGES["p25_rules_confirmed_by"] = "hrm_core.rules"
 STATUS_KEYS = {m["status"][0] for m in META.values() if m.get("status")} | {"p25_rules_confirmed_by"}
-HIDDEN = ("hrm_time.",)          # internal bookkeeping (last daily build day)
+HIDDEN = ("hrm_time.", "hrm_wf.", wf.ROLE_MAP_KEY)     # internal bookkeeping (last daily run); own form
 ROUTING = [k for k, m in META.items() if m.get("routing")]
 GROUPS = ("changes", "core", "exit", "time", "recruit", "analytics", "travel", "other")
 
@@ -309,16 +309,162 @@ _STEP_PFX = {"p21_employee_file": "hrm.core.step.", "p24_job_change": "hrm.chg.s
              "trv_travel": "hrm.trv.step."}
 
 
+_AS = {"requester": "Requester", "manager_of": "Direct manager", "manager_of_requester": "Requester's manager",
+       "subject_employee": "The employee"}
+
+
+def role_name(r):
+    from app.approvals.i18n_text import ROLE_LABEL
+    from app.security import effective_roles
+    return {"key": None, "en": (effective_roles().get(r) or {}).get("label") or r, "ar": ROLE_LABEL["ar"].get(r),
+            "tr": ROLE_LABEL["tr"].get(r)}
+
+
 def who(a):
     """An assignee as labels: role codes -> the role names in en / ar / tr; requester / manager /
     employee -> i18n keys (hrm.adm.mx.as.*)."""
-    from app.approvals.i18n_text import ROLE_LABEL
-    from app.security import ROLES
     if not a.startswith("role:"):
-        return [{"key": "hrm.adm.mx.as." + ("manager_of_requester" if a == "manager_of:requester" else a.split(":")[0]),
-                 "en": a}]
-    return [{"en": (ROLES.get(r) or {}).get("label") or r, "ar": ROLE_LABEL["ar"].get(r), "tr": ROLE_LABEL["tr"].get(r)}
-            for r in a[5:].split("|") if r]
+        k = "manager_of_requester" if a == "manager_of:requester" else a.split(":")[0]
+        return [{"key": "hrm.adm.mx.as." + k, "en": _AS.get(k, a)}]
+    return [role_name(r) for r in a[5:].split("|") if r]
+
+
+def mark_empty(procs):
+    """On matrix() rows: `empty` = nobody active holds the step's role, `stands_in` = the desk it goes to."""
+    conn = get_db()
+    try:
+        rmap, seen = wf.role_map(conn), {}
+        for p in procs:
+            for s in p["steps"]:
+                role = s["assignee"][5:] if s["assignee"].startswith("role:") else None
+                if role and (role, p["key"]) not in seen:
+                    r, ids = wf._backup(conn, role, set(), rmap, p["key"])
+                    seen[role, p["key"]] = (r != role or not ids, who("role:" + r) if ids else [])
+                s["empty"], s["stands_in"] = seen.get((role, p["key"]), (False, []))
+    finally:
+        conn.close()
+    return procs
+
+
+# ---- role map: an existing role standing for an HR role (empty until a super admin fills it) --------
+def step_roles():
+    from app.hrm.processes import PROCESSES
+    return sorted({r for d in PROCESSES.values() for s in d["steps"] for a in (s["assignee"],)
+                   if a.startswith("role:") for r in a[5:].split("|")})
+
+
+def stand_in_roles():
+    """Existing roles that may stand for an HR role: never one that already is a step's role."""
+    from app.hrm.constants import HRM_ROLE_PERMS
+    from app.security import effective_roles
+    return sorted(r for r in effective_roles() if r not in HRM_ROLE_PERMS and r not in ("super_admin", "normal_user"))
+
+
+def set_role_map(user, hr_role, roles):
+    """A super admin says which existing roles also act for `hr_role` in HR steps ([] = none)."""
+    import json
+    if (user or {}).get("role") != "super_admin":
+        return "hrm.adm.err.forbidden"
+    roles = sorted({r for r in roles if r})
+    if hr_role not in step_roles() or set(roles) - set(stand_in_roles()):
+        return "hrm.adm.err.bad_value"
+    from app.hrm.constants import HUB_PERMS
+    if not all(user_has_permission({"role": r}, HUB_PERMS) for r in roles):
+        return "hrm.adm.err.map_no_access"          # a stand-in who cannot open HR pages would hold steps for ever
+    conn = get_db()
+    try:
+        m = wf.role_map(conn)
+        old = m.pop(hr_role, [])
+        if roles:
+            m[hr_role] = roles
+        conn.execute("INSERT OR IGNORE INTO hrm_settings (key, value) VALUES (?, '')", (wf.ROLE_MAP_KEY,))
+        conn.execute("UPDATE hrm_settings SET value=? WHERE key=?", (json.dumps(m, sort_keys=True), wf.ROLE_MAP_KEY))
+        _audit(conn, user["username"], "hrm_adm_role_map",
+               f"{hr_role}: {', '.join(old) or 'none'} -> {', '.join(roles) or 'none'}")
+        conn.commit()
+    finally:
+        conn.close()
+    return None
+
+
+# ---- role / permission changes: old -> new in the audit log, and the HR manager hears of HR rights ----
+def _extra(u):
+    import json
+    try:
+        v = json.loads(u.get("extra_perms") or "[]")
+        return set(v) if isinstance(v, list) else set()
+    except (TypeError, ValueError):
+        return set()
+
+
+def _hr_rights(u):
+    from app.security import user_permissions
+    return {p for p in user_permissions(u) if p == "*" or p.startswith("hrm_") and p != "hrm_self"}
+
+
+def _tell_hr(conn, actor, target, message):
+    """Bell the HR manager (the super admins when there is none), never the two people in the change."""
+    from uuid import uuid4          # every change rings: two in the same second are two bells
+    skip = {actor.get("id"), target}
+    who_ = wf._holders(conn, "hr_manager", {}) - skip or wf._holders(conn, "super_admin", {}) - skip
+    wf._bell(conn, who_, f"hrm:role:{target}:{uuid4().hex[:12]}", "HR or payroll role changed", message,
+             "/hr/admin/users-roles", "warning")
+
+
+def role_changed(conn, actor, uid, username, old, new):
+    """Record one account's role / extra permissions `old` -> `new` (dicts) on the caller's transaction."""
+    from app.hrm.constants import HRM_ROLE_PERMS
+    actor = actor or {}
+    a, b, x, y = old.get("role"), new.get("role"), _extra(old), _extra(new)
+    if a == b and x == y:
+        return
+    _audit(conn, actor.get("username"), "role_change",
+           f"{username}: role {a or 'none'} -> {b or 'none'}, perms added {', '.join(sorted(y - x)) or 'none'}, "
+           f"removed {', '.join(sorted(x - y)) or 'none'}")
+    watch = set(HRM_ROLE_PERMS) | {"cfo", "finance_manager"}
+    if a != b and (watch & {a, b} or _hr_rights(old) != _hr_rights(new)):
+        _tell_hr(conn, actor, uid, f"{actor.get('username')} changed the role of {username}: {a or 'none'} -> {b or 'none'}")
+    elif _hr_rights(old) != _hr_rights(new):
+        _tell_hr(conn, actor, uid, f"{actor.get('username')} changed the HR permissions of {username}")
+
+
+def role_perms_changed(conn, actor, role, old, new):
+    """The same for a role edited on the Roles page: every account holding it changes."""
+    old, new = set(old), set(new)
+    if old == new:
+        return
+    _audit(conn, actor.get("username"), "role_perms_change",
+           f"{role}: added {', '.join(sorted(new - old)) or 'none'}, removed {', '.join(sorted(old - new)) or 'none'}")
+    if any(p == "*" or p.startswith("hrm_") for p in old ^ new):
+        _tell_hr(conn, actor, 0, f"{actor.get('username')} changed the HR permissions of {role}")
+
+
+def request_role(user, form):
+    """HR asks IT for an HR role on an account; HR never assigns roles itself."""
+    from app.hrm.constants import HRM_ROLE_PERMS
+    from app.accounts.services import _users_with_perm
+    role, reason = (form.get("role") or "").strip(), " ".join((form.get("reason") or "").split())[:200]
+    if role not in HRM_ROLE_PERMS:
+        return "hrm.adm.err.bad_value"
+    if not reason:
+        return "hrm.adm.err.reason"
+    conn = get_db()
+    try:
+        to = _user(conn, form.get("username"))
+        if not to or not to["is_active"]:
+            return "hrm.adm.err.no_user"
+        ids = {r["id"] for r in conn.execute("SELECT id, username FROM users").fetchall()
+               if r["username"] in set(_users_with_perm(conn, "users_assign_role"))} - {to["id"]}
+        if not ids:
+            return "hrm.adm.err.no_user"
+        wf._bell(conn, ids, f"hrm:rolereq:{to['id']}:{role}:{today()}", "HR role requested",
+                 f"{user['username']} asks for the role {role} for {to['username']}: {reason}",
+                 f"/admin/registrations/{to['id']}")
+        _audit(conn, user["username"], "hrm_adm_role_request", f"{to['username']}: {to['role']} -> {role}: {reason}")
+        conn.commit()
+    finally:
+        conn.close()
+    return None
 
 
 def annotate(procs, en):
@@ -341,6 +487,11 @@ def annotate(procs, en):
 def _user(conn, username):
     r = conn.execute("SELECT * FROM users WHERE LOWER(username)=LOWER(?)",       # full row: permission checks
                      ((username or "").strip(),)).fetchone()
+    return dict(r) if r else None
+
+
+def _user_row(conn, uid):
+    r = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
     return dict(r) if r else None
 
 
@@ -458,22 +609,152 @@ def acting_for(user):
 
 # ---- my tasks: every HR process, with the page that owns the record ------------------------------
 def record_url(task):
+    """(record page or None, True when the step may only be acted on there: its evidence gates,
+    signature, ratings or amounts are on that page)."""
     import json
-    pk, sid = task.get("process_key"), task.get("subject_id")
-    try:
-        from app.hrm.recruit.common import record_url as lane_d
-        u = lane_d(task)
-        if u:
-            return u, True               # lane D: acted on its record page only (evidence gates)
-    except Exception:
-        pass
+    from app.hrm.comp.common import record_url as lane_f
+    from app.hrm.perf.services import record_url as lane_e
+    from app.hrm.recruit.common import record_url as lane_d
+    pk, sid = task.get("process_key") or "", task.get("subject_id")
+    u = lane_d(task) or lane_e(task) or lane_f(task)
+    if u:
+        return u, True
+    if pk.startswith("p8_er") and sid:
+        return "/hr/er/cases/%d" % int(sid), False
     ctx = json.loads(task.get("context_json") or "{}")
     url = {"p21_employee_file": "/hr/employees/%s", "p24_job_change": "/hr/changes/%s", "p25_exit": "/hr/exits/%s",
            "p23_payroll": "/hr/payroll/runs/%s", "p22_request": "/hr/me/time-requests/%s",
+           "p9_campaign": "/hr/campaigns/%s", "p9_policy": "/hr/policies-admin/versions/%s",
            "trv_travel": "/hr/travel/%s"}.get(pk)
     if pk == "p23a_advance" and ctx.get("advance_id"):
         return "/hr/payroll/advances/%d" % int(ctx["advance_id"]), False
-    return (url % int(sid) if url and sid else None), False
+    return (url % int(sid) if url and sid else None), pk in ("p23_payroll", "p9_campaign", "p9_policy")
+
+
+def record_guard(task_id):
+    """The page a step must be acted on, when the generic inbox may not take it; else None."""
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT i.process_key, i.subject_id, i.context_json FROM hrm_wf_tasks t JOIN "
+                         "hrm_wf_instances i ON i.id=t.instance_id WHERE t.id=?", (task_id,)).fetchone()
+    finally:
+        conn.close()
+    url, only = record_url(dict(r)) if r else (None, False)
+    return url if only else None
+
+
+# ---- every open step, and moving one to somebody else -------------------------------------------------
+MOVE = "hrm_core_manage"
+
+
+def open_steps(user, limit=200):
+    """Open steps of every HR process for whoever may move them: stuck first, then the longest waiting.
+    Never a case about me or one I asked for; ER cases only for their handlers; my departments only."""
+    import json
+    from app.hrm.core.services import dept_scope_sql
+    from app.hrm.er.services import visible_tasks
+    if not user_has_permission(user, MOVE):
+        return []
+    conn = get_db()
+    try:
+        rows = conn.execute(wf._TASK_SQL + "ORDER BY t.id").fetchall()
+        stuck = wf._stuck(conn, rows, wf.role_map(conn))
+        emp = {t["id"]: wf._subject_employee(t, json.loads(t["context_json"] or "{}")) for t in rows}
+        subj = wf._subject_map(conn, emp.values())
+        sql, args = dept_scope_sql(user, "e")
+        ok = None if sql == "1=1" else {r["id"] for r in conn.execute(
+            f"SELECT e.id FROM prob_employees e WHERE {sql}", args).fetchall()}
+        rows = [t for t in rows if user["id"] != t["requester_user_id"] and user["id"] not in subj.get(emp[t["id"]], ())
+                and (ok is None or emp[t["id"]] is None or emp[t["id"]] in ok)]
+        names = {r["id"]: r["full_name"] or r["username"] for r in conn.execute(
+            "SELECT id, username, full_name FROM users").fetchall()}
+        out = visible_tasks(user, wf._with_titles(rows))
+        now = utcnow()
+        for t in out:
+            t["open_url"] = record_url(t)[0]
+            t["stuck"], t["overdue"] = t["id"] in stuck, bool(t["due_at"] and t["due_at"] < now)
+            t["holder"] = names.get(t["assignee_user_id"]) if t["assignee_user_id"] else None
+            t["who"] = [] if t["holder"] else who("role:" + (t["assignee_role"] or ""))
+        out.sort(key=lambda t: (not t["stuck"], not t["overdue"], t["created_at"]))
+        out = out[:limit]
+        refs = wf._refs(conn, out)
+        for t in out:
+            t["ref"] = refs[t["subject_type"], t["subject_id"]]
+        return out
+    finally:
+        conn.close()
+
+
+def move_task(user, task_id, to_username, reason):
+    """HR admin hands one open step to somebody else. An i18n error key, or None when done."""
+    import json
+    from app.hrm.constants import HUB_PERMS
+    reason = " ".join((reason or "").split())[:300]
+    if not reason:
+        return "hrm.adm.err.reason"
+    t = next((x for x in open_steps(user, None) if x["id"] == task_id), None)
+    if not t:                                    # not mine to move, or already closed
+        return "hrm.adm.err.move_no"
+    conn = get_db()
+    try:
+        to = _user(conn, to_username)
+        if not to or not to["is_active"]:
+            return "hrm.adm.err.no_user"
+        if to["id"] == user["id"]:
+            return "hrm.adm.err.move_self"
+        if not user_has_permission(to, HUB_PERMS):
+            return "hrm.adm.err.not_hr_user"
+        inst = wf._load(conn, t["instance_id"])
+        need = wf._NEED.get(t["process_key"])
+        if to["id"] in wf._bar(conn, inst, t["kind"], t["step_key"]) | wf._blocked(
+                conn, inst, json.loads(inst["context_json"] or "{}")) or need and not user_has_permission(to, need):
+            return "hrm.adm.err.move_barred"
+        # a role step stays with somebody of that desk, one of its backups, or whoever holds one of its rights
+        role, rmap, desk = t["assignee_role"], wf.role_map(conn), set()
+        for r in (role or "").split("|"):
+            desk |= wf._acting_roles(r, rmap) | set(wf.BACKUP.get(r, ("hr_manager",)))
+        old = _user_row(conn, t["assignee_user_id"]) if t["assignee_user_id"] else None
+        rights = {p for r in (role or "").split("|") for p in _hr_rights({"role": r}) if p.endswith(("_manage", "_approve"))}
+        if not (to["role"] in desk or (rights | {"*"}) & _hr_rights(to) if role else wf.can_carry(old or {}, to)):
+            return "hrm.adm.err.cannot_carry"
+        if not wf._move(conn, inst, t, reason, user["username"], to["id"], None):
+            conn.rollback()
+            return "hrm.adm.err.move_no"
+        _audit(conn, user["username"], "hrm_adm_task_move",
+               f"task {t['id']} {t['process_key']}/{t['step_key']}: "
+               f"{(old or {}).get('username') or 'role:' + (role or '')} -> {to['username']}: {reason}")
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
+def ask_link(user, task_id, username):
+    """IT, on its open 'system account' step, names the account of the new employee; HR confirms the link."""
+    t = next((x for x in wf.pending_for(user) if x["id"] == task_id and x["step_key"] == "it_account"), None)
+    if not t:
+        return "hrm.msg.not_assignee"
+    conn = get_db()
+    try:
+        to = _user(conn, username)
+        if not to or not to["is_active"]:
+            return "hrm.adm.err.no_user"
+        if conn.execute("SELECT id FROM prob_employees WHERE user_id=?", (to["id"],)).fetchone():
+            return "hrm.adm.err.already_linked"
+        e = conn.execute("SELECT employee_code, user_id FROM prob_employees WHERE id=?", (t["subject_id"],)).fetchone()
+        if not e or e["user_id"]:
+            return "hrm.adm.err.already_linked"
+        from app.accounts.services import _users_with_perm
+        names = set(_users_with_perm(conn, MOVE)) - {user["username"], to["username"]}
+        ids = {r["id"] for r in conn.execute("SELECT id, username FROM users").fetchall() if r["username"] in names}
+        wf._bell(conn, ids, f"hrm:linkreq:{t['subject_id']}:{to['id']}:{today()}", "Account link requested",
+                 f"{user['username']} asks to link the account {to['username']} to employee {e['employee_code'].replace(' ', '-')}",
+                 "/hr/employees/links")
+        _audit(conn, user["username"], "hrm_adm_link_request", f"employee {t['subject_id']} <- {to['username']}")
+        conn.commit()
+        return None
+    finally:
+        conn.close()
 
 
 def my_tasks(user):

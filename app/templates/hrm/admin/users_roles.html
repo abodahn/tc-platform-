@@ -26,5 +26,38 @@
     </tbody>
   </table>
 </div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.adm.ur.request">Request a role</h3></div>
+  <div class="panel-pad">
+    <p class="muted" style="margin-top:0;font-size:14px" data-i18n="hrm.adm.ur.request_help">IT gives the role, not HR. Your request goes to the people who may assign roles.</p>
+    <form method="post" action="{{ url_for('hrm_adm.role_request') }}" class="grid cols-3">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div><label for="ru" data-i18n="hrm.adm.ur.account">Account (username)</label><input id="ru" name="username" maxlength="80" dir="ltr" autocomplete="off" required></div>
+      <div><label for="rr" data-i18n="hrm.adm.ur.role">Role</label><select id="rr" name="role" required><option value=""></option>
+        {% for r in roles %}<option value="{{ r.key }}" data-loc-en="{{ r.label }}" data-loc-ar="{{ r.ar or r.label }}" data-loc-tr="{{ r.tr or r.label }}">{{ r.label }}</option>{% endfor %}</select></div>
+      <div><label for="rw" data-i18n="hrm.adm.reason">Reason</label><input id="rw" name="reason" maxlength="200" required></div>
+      <div style="grid-column:1/-1"><button class="btn btn-primary btn-sm" data-i18n="hrm.adm.ur.request_btn">Send the request</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="panel mt-4">
+  <div class="panel-head"><h3 data-i18n="hrm.adm.ur.map">Existing roles that act for an HR role</h3></div>
+  <div class="panel-pad">
+    <p class="muted" style="margin-top:0;font-size:14px" data-i18n="hrm.adm.ur.map_help">People with these roles see and act on the HR steps of the role they stand for. Only a super admin can change this, and it is empty until then.</p>
+    {% for r, xs in mapped %}
+    <div class="hra-act"><div>{% set w = r %}<b data-loc-en="{{ w.en }}" data-loc-ar="{{ w.ar or w.en }}" data-loc-tr="{{ w.tr or w.en }}">{{ w.en }}</b> ← {% for w in xs %}<b data-loc-en="{{ w.en }}" data-loc-ar="{{ w.ar or w.en }}" data-loc-tr="{{ w.tr or w.en }}">{{ w.en }}</b>{{ ', ' if not loop.last }}{% endfor %}</div></div>
+    {% else %}<div class="muted" data-i18n="hrm.adm.ur.map_none">No role is mapped.</div>{% endfor %}
+    {% if is_super %}
+    <form method="post" action="{{ url_for('hrm_adm.role_map_save') }}" class="grid cols-2 mt-4">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div><label for="mh" data-i18n="hrm.adm.ur.map_hr">HR role</label><select id="mh" name="hr_role" required><option value=""></option>{% for k, w in step_roles %}<option value="{{ k }}" data-loc-en="{{ w.en }}" data-loc-ar="{{ w.ar or w.en }}" data-loc-tr="{{ w.tr or w.en }}">{{ w.en }}</option>{% endfor %}</select></div>
+      <div><label for="mx" data-i18n="hrm.adm.ur.map_roles">Roles that act for it (none = remove)</label><select id="mx" name="roles" multiple size="6">{% for k, w in stand_ins %}<option value="{{ k }}" data-loc-en="{{ w.en }}" data-loc-ar="{{ w.ar or w.en }}" data-loc-tr="{{ w.tr or w.en }}">{{ w.en }}</option>{% endfor %}</select></div>
+      <div style="grid-column:1/-1"><button class="btn btn-primary btn-sm" data-i18n="hrm.time.save">Save</button></div>
+    </form>
+    {% endif %}
+  </div>
+</div>
 </div>
 {% endblock %}

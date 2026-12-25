@@ -18,6 +18,7 @@
 {{ blocked('hrm.leave.adm.blocked', 'The Egyptian leave types, day counts and entitlement days here are placeholders. Nothing blocked is used until an HR manager confirms it.') }}
 {% endif %}
 
+{% if can_approve and not can_manage %}<p class="note muted" style="font-size:14px" data-i18n="hrm.time.ta_only">Rules are entered by the Time and Attendance officer. The HR manager confirms them.</p>{% endif %}
 <div class="tabs" role="tablist">
   {% for t, label in [('types', 'Leave types'), ('rules', 'Entitlement rules'), ('calendar', 'Calendar & holidays'), ('accrual', 'Yearly accrual'), ('ledger', 'Ledger')] %}
   <a role="tab" class="{{ 'on' if tab == t }}" aria-selected="{{ 'true' if tab == t else 'false' }}" href="{{ url_for('hrm_time.leave_admin', tab=t) }}" data-i18n="hrm.leave.adm.tab_{{ t }}">{{ label }}</a>

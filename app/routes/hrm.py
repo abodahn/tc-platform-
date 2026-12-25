@@ -194,7 +194,8 @@ def _decorate(user, tasks):
     # ---- HR lane H: a campaign / policy is approved on its page, where its content is shown ----
     for t in tasks:
         t["open_url"] = t["open_url"] or {"p9_campaign": "/hr/campaigns/%d",
-                                          "p9_policy": "/hr/policies-admin/versions/%d"}.get(t["process_key"], "")             .replace("%d", str(t["subject_id"])) or None
+                                          "p9_policy": "/hr/policies-admin/versions/%d",
+                                          "p23_payroll": "/hr/payroll/runs/%d"}.get(t["process_key"], "")             .replace("%d", str(t["subject_id"])) or None
     # ---- end lane H ----
     return tasks
 
@@ -342,27 +343,12 @@ def flow(code=None):
 @login_required
 @permission_required(*HUB_PERMS)
 def approvals_act(task_id):
-    # ---- HR lane D: P1.1-P1.4 are acted on their record page, never here (it would skip their gates) ----
-    from app.hrm.recruit.common import task_record_url
-    url = task_record_url(task_id)
+    # a step whose evidence, signature, ratings or amounts live on its own page is acted there, never here
+    from app.hrm.admin.services import record_guard
+    url = record_guard(task_id)
     if url:
         flash("hrm.rec.wf.use_record", "error")
         return redirect(url)
-    # ---- end lane D ----
-    # ---- HR lane E: an appraisal step is acted on the review page (ratings / weights / note gates) ----
-    from app.hrm.perf.services import task_record_url as _hre_task_url
-    url = _hre_task_url(task_id)
-    if url:
-        flash("hrm.perf.err.use_record", "error")
-        return redirect(url)
-    # ---- end lane E ----
-    # ---- HR lane F: acted on the cycle / claim page (ctx sync, signature, status gates) ----
-    from app.hrm.comp.common import task_record_url as _f_url
-    url = _f_url(task_id)
-    if url:
-        flash("hrm.comp.wf.use_record", "error")
-        return redirect(url)
-    # ---- end lane F ----
     # the step's own yes/no flags (an unticked box posts nothing = no); act() takes only the step's `sets`
     data = {k: k in request.form for k in request.form.getlist("sets")}
     res = wf.act(task_id, current_user(), request.form.get("decision"), request.form.get("reason"), data)

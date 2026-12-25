@@ -236,6 +236,9 @@ def _bar(conn, inst, kind, step_key, uid=None):
 # somebody who can act (and on from there). Any HR desk not listed goes to the HR manager.
 BACKUP = {"hr_manager": ("factory_manager", "ceo"), "payroll_manager": ("hr_manager",),
           "finance_payroll": ("factory_manager", "ceo"), "factory_manager": ("ceo",), "ceo": ("factory_manager",)}
+# processes whose record only some may open: a backup without that right would never see the step
+_NEED = {"p8_er_case": "hrm_er_view", "p8_er_appeal": "hrm_er_view",
+         "p9_campaign": "hrm_engage_view", "p9_policy": "hrm_engage_view"}
 ROLE_MAP_KEY = "wf.role_map"       # hrm_settings: {"<HR role>": ["<existing role>", ...]}; empty until a super admin sets it
 
 
@@ -254,13 +257,15 @@ def _acting_roles(role, rmap):
     return rs | {x for r in rs for x in rmap.get(r, ())}
 
 
-def _holders(conn, role, rmap):
+def _holders(conn, role, rmap, need=None):
+    from app.security import user_has_permission
     rs = sorted(_acting_roles(role, rmap))
-    return {r["id"] for r in conn.execute("SELECT id FROM users WHERE is_active=1 AND role IN (%s)"
-                                          % ",".join("?" * len(rs)), rs).fetchall()} if rs else set()
+    rows = conn.execute("SELECT id, role, extra_perms FROM users WHERE is_active=1 AND role IN (%s)"
+                        % ",".join("?" * len(rs)), rs).fetchall() if rs else ()
+    return {r["id"] for r in rows if not need or user_has_permission(dict(r), need)}
 
 
-def _backup(conn, role, bar, rmap):
+def _backup(conn, role, bar, rmap, pk=None):
     """(role, user ids) of the first desk with somebody who may act: the step's own role, else its
     backups. Nobody at all: (role, empty set)."""
     todo, seen = [role], []
@@ -269,7 +274,7 @@ def _backup(conn, role, bar, rmap):
         if r in seen:
             continue
         seen.append(r)
-        ids = _holders(conn, r, rmap) - bar
+        ids = _holders(conn, r, rmap, _NEED.get(pk)) - bar
         if ids:
             return r, ids
         for x in r.split("|"):
@@ -391,7 +396,7 @@ def _enter(conn, inst, defn, ctx, key, actor, from_step, outbox, st):
             who = {uid}
             if not uid:
                 want = role
-                role, who = _backup(conn, want, bar, rmap)
+                role, who = _backup(conn, want, bar, rmap, inst["process_key"])
                 if role != want or not who:
                     why = f"{why}; " if why else ""
                     why += f"nobody can act as role:{want}"
@@ -424,12 +429,25 @@ _REFS = {"requisition": ("hrm_requisitions", "ref"), "vacancy": ("hrm_vacancies"
 _OWN_PAGE = ("p22_request", "trv_travel", "pf_exp_claim")      # the employee's own request pages
 
 
+def _refs(conn, insts):
+    """{(subject_type, subject_id): the record's number, '#id' when it has none}; one query per table."""
+    want, out = {}, {}
+    for i in insts:
+        want.setdefault(i["subject_type"], set()).add(i["subject_id"])
+    for st, ids in want.items():
+        out.update({(st, x): f"#{x}" for x in ids})
+        ids = sorted(x for x in ids if x is not None)
+        if st in _REFS and ids:
+            tab, col = _REFS[st]
+            for r in conn.execute(f"SELECT id, {col} AS ref FROM {tab} WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall():
+                if (r["ref"] or "").strip():
+                    out[st, r["id"]] = r["ref"].strip().replace(" ", "-")
+    return out
+
+
 def _label(conn, inst, title):
     """'<process title> <number>' for a bell row; never a person's name."""
-    tab = _REFS.get(inst["subject_type"])
-    r = tab and conn.execute(f"SELECT {tab[1]} AS ref FROM {tab[0]} WHERE id=?", (inst["subject_id"],)).fetchone()
-    ref = (r["ref"] if r else None) or f"#{inst['subject_id']}"
-    return f"{title} {ref.strip().replace(' ', '-')}"
+    return f"{title} {_refs(conn, [inst])[inst['subject_type'], inst['subject_id']]}"
 
 
 def _record_link(inst):
@@ -500,7 +518,7 @@ def _move(conn, inst, t, reason, actor, uid, role, skip=(), again=None):
     who = {uid}
     if uid in bar or not _active(conn, uid):
         uid = None
-        role, who = _backup(conn, role or "hr_manager", bar, role_map(conn))
+        role, who = _backup(conn, role or "hr_manager", bar, role_map(conn), inst["process_key"])
     if not (conn.execute("UPDATE hrm_wf_tasks SET assignee_user_id=?, assignee_role=? WHERE id=? AND status='open'",
                          (uid, None if uid else role, t["id"])).rowcount or 0):
         return False
@@ -789,6 +807,72 @@ def overdue(now=None):
     try:
         return _with_titles(conn.execute(_TASK_SQL + "AND t.due_at IS NOT NULL AND t.due_at < ? "
                                          "ORDER BY t.due_at", (now or utcnow(),)).fetchall())
+    finally:
+        conn.close()
+
+
+def _stuck(conn, rows, rmap):
+    """The ids of the open steps (rows of _TASK_SQL) that nobody active may take."""
+    active = {r["id"] for r in conn.execute("SELECT id FROM users WHERE is_active=1").fetchall()}
+    held, bars, out = {}, _bars(conn, rows), set()
+    for t in rows:
+        r = t["assignee_role"]
+        if r and r not in held:
+            held[r] = _holders(conn, r, rmap)
+        who = ({t["assignee_user_id"]} & active) if t["assignee_user_id"] else held.get(r, set())
+        if not who - bars[t["id"]]:
+            out.add(t["id"])
+    return out
+
+
+def daily_sweep():
+    """Scheduler, once per Cairo day: steps nobody can take any more go to a backup desk; whoever holds
+    a late step is reminded once a day; the HR manager hears about steps late by a second full period."""
+    day, done, moved = _today(), "hrm_wf.sweep_day", 0
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT value FROM hrm_settings WHERE key=?", (done,)).fetchone()
+        if r and r["value"] == day:
+            return 0
+        rmap = role_map(conn)
+        rows = conn.execute(_TASK_SQL + "ORDER BY t.id").fetchall()
+        stuck = _stuck(conn, rows, rmap)
+        for t in _with_titles(x for x in rows if x["id"] in stuck):
+            inst = _load(conn, t["instance_id"])
+            bar = _bar(conn, inst, t["kind"], t["step_key"]) | _blocked(conn, inst, json.loads(inst["context_json"] or "{}"))
+            role = t["assignee_role"] or "hr_manager"
+            if _backup(conn, role, bar, rmap, t["process_key"])[1]:
+                moved += _move(conn, inst, t, "nobody could act on this step", "system", None, role)
+            else:
+                _ring(conn, inst, t["process_title"], t["id"], (), f":{day}")
+        now = utcnow()
+        late = [dict(t) for t in conn.execute(_TASK_SQL + "AND t.due_at IS NOT NULL AND t.due_at < ? ORDER BY t.due_at",
+                                              (now,)).fetchall()]
+        bars, bosses = _bars(conn, late), _backup(conn, "hr_manager", set(), rmap)[1]
+        held = {r: _holders(conn, r, rmap) for r in {t["assignee_role"] for t in late if not t["assignee_user_id"]}}
+        mine, over = {}, {}
+        for t in late:
+            who = ({t["assignee_user_id"]} if t["assignee_user_id"] else held[t["assignee_role"]]) - bars[t["id"]]
+            for u in who:
+                mine.setdefault(u, []).append(t["due_at"])
+            due, made = (datetime.strptime(t[c][:19], "%Y-%m-%d %H:%M:%S") for c in ("due_at", "created_at"))
+            if str(due + (due - made)) < now:
+                for u in bosses - bars[t["id"]] - who:
+                    over.setdefault(u, []).append(t["due_at"])
+        for u, d in mine.items():
+            _bell(conn, {u}, f"hrm:late:{day}", "HR steps are late",
+                  f"{len(d)} HR steps waiting for you are late, the oldest since {d[0][:10]}", "/hr/approvals", "warning")
+        for u, d in over.items():
+            _bell(conn, {u}, f"hrm:late2:{day}", "HR steps need a push",
+                  f"{len(d)} HR steps are late by more than twice their time, the oldest since {d[0][:10]}",
+                  "/hr/tasks", "warning")
+        conn.execute("INSERT OR IGNORE INTO hrm_settings (key, value) VALUES (?, '')", (done,))
+        conn.execute("UPDATE hrm_settings SET value=? WHERE key=?", (day, done))
+        conn.commit()
+        return moved + len(mine) + len(over)
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
