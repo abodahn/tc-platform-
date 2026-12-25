@@ -15067,5 +15067,11 @@
   "live.t.m": "{n} dk",
   "live.t.h": "{n} sa",
   "live.t.d": "{n} g",
-  "live.privacy": "Bunu yalnızca süper yöneticiler görür. Sohbet metni, anketler ve etik bildirimleri asla kaydedilmez. Sayfa geçmişi 60 gün saklanır."
+  "live.privacy": "Bunu yalnızca süper yöneticiler görür. Sohbet metni, anketler ve etik bildirimleri asla kaydedilmez. Sayfa geçmişi 60 gün saklanır.",
+  "proc.fold.open_all": "Tümünü aç",
+  "proc.fold.close_all": "Tümünü kapat",
+  "proc.fold.changes": "Değişiklikler",
+  "proc.fold.due": "Bekleyen satırlar",
+  "proc.fold.same_above": "yukarıdaki tabloyla aynı satırlar",
+  "proc.fold.last": "Son"
 }

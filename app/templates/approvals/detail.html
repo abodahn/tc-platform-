@@ -142,9 +142,21 @@
 </fieldset>
 {% endmacro %}
 
-{% macro item_history(it) %}
-<div class="muted" style="font-size:12px;display:flex;gap:10px;flex-wrap:wrap;margin-top:4px">
-  {% if it.stock_days is not none %}
+{#- fold: the last order stays in sight, the other facts sit behind "More" (the
+    pricing table, whose item column is narrow). caller: what ends the line. -#}
+{% macro item_history(it, fold=False) %}
+<div class="muted ih">
+  {% if it.last_order_date %}
+  <span><span data-i18n="proc.hist_last">Last order</span>:
+    <b>{{ '%g'|format(it.last_order_qty or 0) }}</b>
+    {%- if show_commercial and it.last_order_price %} @ {{ '%g'|format(it.last_order_price) }}{% endif %}
+    · {{ it.last_order_date }}</span>
+  {% else %}
+  <span data-i18n="proc.hist_none">first order</span>
+  {% endif %}
+  {#- every earlier request of this item: requested -> ordered -> received (item_life.py) -#}
+  {% if can('proc_view') %}<a href="{{ url_for('approvals.item_life', item_id=it.item_id) if it.item_id else url_for('approvals.item_life', q=it.item or it.description) }}" data-i18n="proc.itemlife.history_link">History</a>{% endif %}
+  {% set facts %}{% if it.stock_days is not none %}
   <span><span data-i18n="proc.hist_stock_days">Stock days</span>: <b>{{ it.stock_days }}</b></span>
   {% endif %}
   {% if it.pending_qty %}
@@ -161,21 +173,24 @@
   {% if it.safety_stock is not none %}
   <span><span data-i18n="whc.safety">Proposed safety stock</span>:
     <b>{{ '%g'|format(it.safety_stock) }}</b> {{ it.unit }}</span>
-  {% endif %}
-  {% if it.last_order_date %}
-  <span><span data-i18n="proc.hist_last">Last order</span>:
-    <b>{{ '%g'|format(it.last_order_qty or 0) }}</b>
-    {%- if show_commercial and it.last_order_price %} @ {{ '%g'|format(it.last_order_price) }}{% endif %}
-    · {{ it.last_order_date }}</span>
-  {% else %}
-  <span data-i18n="proc.hist_none">first order</span>
-  {% endif %}
-  {#- every earlier request of this item: requested -> ordered -> received (item_life.py) -#}
-  {% if can('proc_view') %}<a href="{{ url_for('approvals.item_life', item_id=it.item_id) if it.item_id else url_for('approvals.item_life', q=it.item or it.description) }}" data-i18n="proc.itemlife.history_link">History</a>{% endif %}
+  {% endif %}{% endset %}
+  {% if fold and facts|trim %}<details class="ih-more"><summary data-i18n="proc.more">More</summary>{{ facts }}</details>
+  {% else %}{{ facts }}{% endif %}
+  {% if caller is defined %}{{ caller() }}{% endif %}
 </div>
 {% endmacro %}
 
+{#- Folding sections (static/js/pr-fold.js). A closed one keeps its title and says
+    on the same line what is inside; the browser may remember one as open, never
+    as closed, so nothing a signer needs is hidden by an old click. -#}
+{% macro chev() %}<svg class="ico fold-chev" aria-hidden="true"><use href="#i-chevron"></use></svg>{% endmacro %}
+
 {% set steps = b.steps %}
+{% set n_items = b['items']|length %}
+{#- The super admin signs any rung but mostly comes to look: the work form of a
+    rung starts shut for them, one line, and the line items stay open. -#}
+{% set looking = cu and cu.role == 'super_admin' %}
+{% set past = pr.status in ('approved','po_issued','in_transit','partially_received','received','closed','cancelled') %}
 {#- Previous / Next (static/js/pr-nav.js): through the list this request was
     opened from, in that list's order. Opened from the bell, an email or a link
     (no list), Next asks the server for the next request waiting for this
@@ -333,36 +348,6 @@
 </div>
 {% endif %}
 
-{# Audit 3.4-b9b — retention as a DATE ON THE RECORD, not a sentence on a page.
-   Stamped when the request was raised: 10 years for capital expenditure, 5 for
-   everything else. Nothing is ever purged automatically; a record only leaves
-   the register when an administrator retires it AFTER this date. #}
-{% if retention %}
-<div class="panel mt-2"><div class="panel-pad flex between center wrap gap">
-  <div class="muted" style="font-size:12.5px">
-    <svg class="ico"><use href="#i-report"></use></svg>
-    <span data-i18n="proc.ret_keep">Records retention</span>:
-    <b>{{ retention.years }}</b> <span data-i18n="proc.ret_years">years</span>
-    ({{ 'capex' if (pr.expenditure_kind or 'opex') == 'capex' else 'opex' }}) ·
-    <span data-i18n="proc.ret_until">keep until</span>
-    <b dir="ltr">{{ retention.until }}</b>
-    {% if retention.expired %}
-      · <span class="badge b-pending" data-i18n="proc.ret_due">Retention expired — disposal may be authorised</span>
-    {% endif %}
-    {% if not pr.is_active %}
-      · <span class="badge b-critical" data-i18n="proc.ret_retired">Retired from the register</span>
-    {% endif %}
-  </div>
-  {% if retention.expired and can_dispose and pr.is_active %}
-  <form method="post" action="{{ url_for('approvals.dispose', pr_id=pr.id) }}"
-        onsubmit="return confirm('Retire this record from the register? The row is kept on disk and this can be reversed by an administrator.')">
-    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <button class="btn btn-ghost btn-sm" type="submit" data-i18n="proc.ret_dispose">Retire record</button>
-  </form>
-  {% endif %}
-</div></div>
-{% endif %}
-
 {% if pr.status == 'rejected' and pr.rejection_reason %}
 <div class="panel accent mt-2" style="border-color:var(--crit)">
   <div class="panel-pad flex gap center">
@@ -411,13 +396,17 @@
 {% endif %}
 {% if reasons and reasons.wh_revised %}
 <div class="panel mt-2" id="prWhRevised" style="border-color:var(--warn)">
-  <div class="panel-pad">
-    <b data-i18n="proc.whrev_label">Revised by the warehouse</b>
+  {% set wn = reasons.wh_revised|map(attribute='lines')|map('length')|sum %}
+  <details class="fold" data-fold="whrev"{{ ' open' if wn <= 3 }}>
+    <summary class="panel-pad fold-line"><b data-i18n="proc.whrev_label">Revised by the warehouse</b>
+      <span class="fold-s"><span data-i18n="proc.fold.changes">Changes</span>: {{ wn }}</span>{{ chev() }}</summary>
+  <div class="panel-pad" style="padding-top:0">
     {% for w in reasons.wh_revised %}
     <div class="mt-1" style="font-size:13px;overflow-wrap:anywhere">{{ w.lines|join(' · ') }}
       <span class="muted" style="font-size:12px">— {{ w.actor }} · {{ w.at }}</span></div>
     {% endfor %}
   </div>
+  </details>
 </div>
 {% endif %}
 {% if reasons and reasons.recollected %}{% set rc = reasons.recollected %}
@@ -482,10 +471,14 @@
 </div></div>
 {% endif %}
 
+<div class="fold-bar"><button type="button" class="btn btn-ghost btn-sm" data-fold-all hidden>
+  <span class="fold-o" data-i18n="proc.fold.open_all">Expand all</span><span class="fold-c" data-i18n="proc.fold.close_all">Collapse all</span></button></div>
+
+{% set n_signed = steps|selectattr('status','equalto','approved')|list|length %}
 <!-- Approval ladder stepper -->
-<div class="panel mt-4">
-  <div class="panel-head"><h3 data-i18n="proc.ladder">Approval ladder</h3>
-    <span class="muted">{{ steps|selectattr('status','equalto','approved')|list|length }}/{{ steps|length }} <span data-i18n="proc.approved_l">approved</span></span></div>
+<details class="panel fold" data-fold="ladder"{{ ' open' if not past }}>
+  <summary class="panel-head"><h3 data-i18n="proc.ladder">Approval ladder</h3>
+    <span class="fold-s">{{ n_signed }}/{{ steps|length }} <span data-i18n="proc.approved_l">approved</span></span>{{ chev() }}</summary>
   <div class="panel-pad">
     {#- .sbk: every send-back drawn as an arc over the ladder (sendback.js) -#}
     {% if sb_hist %}<div class="sbk" data-sbk><div class="sbk-in" style="--n:{{ steps|length + 1 }}">{% endif %}
@@ -547,7 +540,7 @@
     {% endif %}
     {% include "approvals/_itemctl_note.html" %}
   </div>
-</div>
+</details>
 
 {% if queued %}
 <div class="panel mt-4"><div class="panel-pad flex gap center">
@@ -818,10 +811,10 @@
     right?" — and answering it used to mean approving a figure the store knew was
     wrong, or rejecting a whole request to have one number changed. -#}
 {% if wh_review %}
-<div class="panel accent mt-4">
-  <div class="panel-head"><h3>📦 <span data-i18n="proc.wh_gate">Warehouse — check stock and quantity</span></h3>
-    <span class="muted" style="font-size:12px" data-i18n="proc.wh_gate_hint">Correct the quantity if the shelf says otherwise, and record what is on hand. No prices and no supplier here — those are Purchasing's, and this request carries no value yet.</span></div>
+<details class="panel accent mt-4 fold" id="prWhWork" data-fold="whwork"{{ ' open' if not looking }}>
+  <summary class="panel-head"><h3>📦 <span data-i18n="proc.wh_gate">Warehouse — check stock and quantity</span></h3><span class="fold-s">{{ n_items }}</span>{{ chev() }}</summary>
   <div class="panel-pad">
+    <p class="muted fold-hint" data-i18n="proc.wh_gate_hint">Correct the quantity if the shelf says otherwise, and record what is on hand. No prices and no supplier here — those are Purchasing's, and this request carries no value yet.</p>
     <form method="post" action="{{ url_for('approvals.warehouse_revise', pr_id=pr.id) }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <div style="overflow-x:auto">
@@ -980,7 +973,7 @@
       </div>
     </form>
   </div>
-</div>
+</details>
 
 {#- Stock search, over the spare store AND the materials warehouse. -#}
 <div id="whDlg" class="panel" style="display:none;position:fixed;z-index:80;inset:8% 50% auto auto;
@@ -1104,17 +1097,20 @@
 
 <!-- Pricing gate: Purchasing enters the commercial value -->
 {% if needs_pricing %}
-<div class="panel accent mt-4">
+<details class="panel accent mt-4 fold" id="prPricing" data-fold="pricing"{{ ' open' if not looking }}>
   {#- reprice: already priced, back on Purchasing's rung (e.g. sent back by
       the CFO for prices) — the same form, filled with the current figures. -#}
   {% if reprice %}
-  <div class="panel-head"><h3>🔎 <span data-i18n="proc.reprice_gate">Purchasing — change pricing</span></h3>
-    <span class="muted" style="font-size:12px" data-i18n="proc.reprice_hint">This request is back with Purchasing. The current prices are filled in: change what is needed (prices, previous price, supplier, terms) and press Save pricing, then sign. Once you sign, it goes straight back to whoever sent it back; the signatures in between stay, and those signers are told what changed.</span></div>
+  <summary class="panel-head"><h3>🔎 <span data-i18n="proc.reprice_gate">Purchasing — change pricing</span></h3><span class="fold-s">{{ n_items }}</span>{{ chev() }}</summary>
   {% else %}
-  <div class="panel-head"><h3>🔎 <span data-i18n="proc.pricing_gate">Purchasing — enter pricing</span></h3>
-    <span class="muted" style="font-size:12px" data-i18n="proc.pricing_gate_hint">This request carries no commercial value yet. Enter the unit prices — the value-based Finance / CFO / CEO approvals are added automatically from the total.</span></div>
+  <summary class="panel-head"><h3>🔎 <span data-i18n="proc.pricing_gate">Purchasing — enter pricing</span></h3><span class="fold-s">{{ n_items }}</span>{{ chev() }}</summary>
   {% endif %}
   <div class="panel-pad">
+    {% if reprice %}
+    <p class="muted fold-hint" data-i18n="proc.reprice_hint">This request is back with Purchasing. The current prices are filled in: change what is needed (prices, previous price, supplier, terms) and press Save pricing, then sign. Once you sign, it goes straight back to whoever sent it back; the signatures in between stay, and those signers are told what changed.</p>
+    {% else %}
+    <p class="muted fold-hint" data-i18n="proc.pricing_gate_hint">This request carries no commercial value yet. Enter the unit prices — the value-based Finance / CFO / CEO approvals are added automatically from the total.</p>
+    {% endif %}
     {# Local-market research controls: pick the buyer's area + radius (0-30 km);
        the 🔎 buttons research suppliers near that area FIRST, then national. #}
     <div class="grid cols-3" style="align-items:end;margin-bottom:10px">
@@ -1185,7 +1181,7 @@
                   {% endif %}
                 </div>
                 {% endif %}
-                {{ item_history(it) }}
+                {{ item_history(it, fold=True) }}
             </td>
             <td class="pf-qty"><span class="pf-lbl" data-i18n="proc.qty">Qty</span>
               <bdi class="pf-num">{{ '%g'|format(it.qty or 0) }} {{ it.unit or '' }}</bdi>
@@ -1389,7 +1385,7 @@
       </div>
     </form>
   </div>
-</div>
+</details>
 <script>
 (function () {
   // Local-market price research at the pricing gate. Area + radius persist in
@@ -1575,6 +1571,11 @@
 
     {% if pr.status in ('po_issued','in_transit','partially_received','received') and can_receive %}
     {% set dead = delivery_dead(pr.id) %}
+    {% set due = namespace(n=0) %}{% for it in b['items'] if it.id not in dead and (it.received_qty or 0) < (it.qty or 0) %}{% set due.n = due.n + 1 %}{% endfor %}
+    {#- open for the store, whose job it is; Purchasing sees the line and opens it -#}
+    <details class="fold fold-sub" data-fold="receive"{{ ' open' if due.n and not can_purchasing }}>
+    <summary><b data-i18n="proc.record_receipt">Record receipt</b>
+      <span class="fold-s"><span data-i18n="proc.fold.due">Lines still due</span>: {{ due.n }}</span>{{ chev() }}</summary>
     <form method="post" id="prReceive" action="{{ url_for('approvals.receive', pr_id=pr.id) }}" enctype="multipart/form-data" data-once>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       {# Phone-first receiving: scan or type a line's code to count it in, and
@@ -1642,11 +1643,14 @@
       <div class="muted" style="font-size:11px;margin-top:6px" data-i18n="proc.over_hint">Anything above the ordered quantity is held in quarantine, not added to stock.</div>
       <div class="muted" style="font-size:11px;margin-top:2px" data-i18n="proc.reject_hint">A rejected quantity is not received, does not enter stock, and goes back to the supplier under a debit note that reduces what is payable.</div>
     </form>
+    </details>
     {% endif %}
 
     {# --- Goods Received Notes: one controlled, pre-numbered document per delivery --- #}
     {% if b.grns %}
-    <div class="mt-3" style="margin-top:16px"><b data-i18n="proc.grn.list">Goods Received Notes</b></div>
+    <details class="fold fold-sub" data-fold="grns"{{ ' open' if b.grns|length <= 2 }}>
+    <summary><b data-i18n="proc.grn.list">Goods Received Notes</b>
+      <span class="fold-s">{{ b.grns|length }}</span>{{ chev() }}</summary>
     <table class="tbl mt-2">
       <thead><tr><th data-i18n="proc.grn.no">GRN</th><th data-i18n="proc.date">Date</th>
         <th data-i18n="proc.grn.accepted">Accepted</th><th data-i18n="proc.grn.quarantined">Quarantined</th>
@@ -1666,6 +1670,7 @@
       {% endfor %}
       </tbody>
     </table>
+    </details>
     {% elif pr.status in ('partially_received','received','closed') %}
     <a class="btn btn-ghost btn-sm" href="{{ url_for('approvals.grn_pdf', pr_id=pr.id, view=1) }}" style="margin-top:6px" data-file-view>
       <svg class="ico"><use href="#i-report"></use></svg><span data-i18n="proc.grn.pdf">GRN PDF</span></a>
@@ -2090,16 +2095,23 @@
 </div></div>
 {% endif %}
 
-<div class="grid cols-2 mt-4" style="align-items:start">
   <!-- Items + details -->
-  <div class="panel" id="prItems">
-    <div class="panel-head"><h3 data-i18n="proc.items">Line items</h3>
-      <span class="muted">{{ pr.vendor or '' }}</span>
-      {% if ps_queries is not none and b['items'] %}
+  {#- "Same lines" only when it is true: photos, a cheaper store, old values and live
+      stock show nowhere else, so a request that has one keeps this open. -#}
+  {% set extra = (market and market.alerts) or qf_n or b['items']|selectattr('photo_att_id')|list
+                 or b['items']|selectattr('spare_id')|list or (sbv and sbv.lines.values()|selectattr('was')|list) %}
+  {% set same_above = (needs_pricing or wh_review) and not looking and not extra %}
+  <details class="panel mt-4 fold" id="prItems" data-fold="items"{{ ' open' if not same_above }}>
+    <summary class="panel-head"><h3 data-i18n="proc.items">Line items</h3>
+      <span class="fold-s fold-l">{{ n_items }}{% if pr.vendor %} · <bdi>{{ pr.vendor }}</bdi>{% endif %}{% if show_commercial and is_priced %} · <bdi>{{ '{:,.2f}'.format(amounts.grand) }} {{ pr.currency }}</bdi>{% endif %}
+        {% if same_above %} · <span data-i18n="proc.fold.same_above">same lines as the table above</span>{% endif %}</span>{{ chev() }}</summary>
+    {% if ps_queries is not none and b['items'] %}
+    <div class="fold-tools">
       <button type="button" class="btn btn-ghost btn-sm ps-btn" data-ps-all>
         <svg class="ico" aria-hidden="true"><use href="#i-search"></use></svg>
         <span data-i18n="ps.compare_all">Compare all items online</span></button>
-      {% endif %}</div>
+    </div>
+    {% endif %}
     {#- Silent market check (market_check.py): searched in the background after
         pricing. `market` is None for a reader without a money view, so nothing
         priced is rendered for them. Prominent while a Finance rung this reader
@@ -2191,17 +2203,7 @@
                   <b>{{ '%g'|format(spare_live[it.spare_id].available) }} {{ spare_live[it.spare_id].uom }}</b>
                   <span class="muted" data-i18n="proc.live_stock_hint">available</span></div>
                 {% endif %}
-                {{ item_history(it) }}
-                {% set ma = market.by_line.get(it.id) if market else none %}
-                {% if ma %}
-                {% set mpct = '%.0f'|format(ma.pct) if ma.pct >= 1 else '%g'|format(ma.pct) %}
-                <div class="mkt-chipline">
-                  {% if ps_queries is not none %}<button type="button" class="mkt-chip mkt-chip-line" data-mkt-line="{{ it.id }}">
-                  {%- else %}<span class="mkt-chip mkt-chip-line">{% endif %}
-                    <bdi>−{{ mpct }}%</bdi> <span data-i18n="mktcheck.chip">cheaper online</span>
-                  {%- if ps_queries is not none %}</button>{% else %}</span>{% endif %}</div>
-                {% endif %}
-                {% include "approvals/_qtyflag_line.html" %}
+                {% call item_history(it) %}
                 {% if ps_queries is not none %}
                 <button type="button" class="btn btn-ghost btn-sm ps-btn ps-line-btn" data-ps-line="{{ it.id }}"
                         data-ps-q="{{ ps_queries[it.id] }}" data-ps-item="{{ it.item }}"
@@ -2214,7 +2216,18 @@
                         data-ps-cur="{{ psr.currency }}" data-ps-vat="{{ '%g'|format(psr.vat) }}"{% endif %}>
                   <svg class="ico" aria-hidden="true"><use href="#i-search"></use></svg>
                   <span data-i18n="ps.compare">Compare prices online</span></button>
-                {% endif %}</td>
+                {% endif %}
+                {% endcall %}
+                {% set ma = market.by_line.get(it.id) if market else none %}
+                {% if ma %}
+                {% set mpct = '%.0f'|format(ma.pct) if ma.pct >= 1 else '%g'|format(ma.pct) %}
+                <div class="mkt-chipline">
+                  {% if ps_queries is not none %}<button type="button" class="mkt-chip mkt-chip-line" data-mkt-line="{{ it.id }}">
+                  {%- else %}<span class="mkt-chip mkt-chip-line">{% endif %}
+                    <bdi>−{{ mpct }}%</bdi> <span data-i18n="mktcheck.chip">cheaper online</span>
+                  {%- if ps_queries is not none %}</button>{% else %}</span>{% endif %}</div>
+                {% endif %}
+                {% include "approvals/_qtyflag_line.html" %}</td>
             <td style="font-variant-numeric:tabular-nums">{{ it.qty }} {{ it.unit }}
               {% if sbl and sbl.was.qty %}<div class="sb-was"><span data-i18n="proc.sb_was">was</span> <bdi>{{ sbl.was.qty }}</bdi></div>{% endif %}
               {#- What the store handed over off the shelf. Without this the line
@@ -2318,12 +2331,12 @@
         {% if pr.po_no %}<span class="tag">PO {{ pr.po_no }}</span>{% endif %}
       </div>
     </div>
-  </div>
+  </details>
 
   <!-- Signatures + attachments -->
-  <div>
-    <div class="panel">
-      <div class="panel-head"><h3 data-i18n="proc.signatures">Signatures</h3></div>
+    <details class="panel mt-4 fold" data-fold="sigs">
+      <summary class="panel-head"><h3 data-i18n="proc.signatures">Signatures</h3>
+        <span class="fold-s">{{ n_signed }}/{{ steps|length }}</span>{{ chev() }}</summary>
       <div class="panel-pad">
         <div class="sig-grid">
           <div class="sig-card">
@@ -2367,13 +2380,12 @@
           verifies it.</div>
         {% endif %}
       </div>
-    </div>
+    </details>
 
     <!-- Requests for Quotation — one per vendor, sent BEFORE any price exists -->
-    <div class="panel mt-4">
-      <div class="panel-head"><h3 data-i18n="proc.rfq.title">Requests for Quotation</h3>
-        {% if b.rfqs %}<span class="tag">{{ b.rfqs|length }}</span>{% endif %}
-      </div>
+    <details class="panel mt-4 fold" data-fold="rfqs"{{ ' open' if can_purchasing and not past and not b.rfqs }}>
+      <summary class="panel-head"><h3 data-i18n="proc.rfq.title">Requests for Quotation</h3>
+        <span class="fold-s">{{ b.rfqs|length }}</span>{{ chev() }}</summary>
       <div class="panel-pad">
         {% if b.rfqs %}
         <div style="overflow-x:auto">
@@ -2487,11 +2499,12 @@
         </details>
         {% endif %}
       </div>
-    </div>
+    </details>
 
     <!-- Attachments -->
-    <div class="panel mt-4">
-      <div class="panel-head"><h3 data-i18n="proc.documents">Documents</h3></div>
+    <details class="panel mt-4 fold" id="prDocs" data-fold="docs"{{ ' open' if not past }}>
+      <summary class="panel-head"><h3 data-i18n="proc.documents">Documents</h3>
+        <span class="fold-s">{{ b.attachments|length }}</span>{{ chev() }}</summary>
       <div class="panel-pad">
         {% if b.attachments %}
         <div class="flex gap wrap" style="margin-bottom:12px">
@@ -2510,25 +2523,28 @@
         <div class="muted" data-i18n="proc.no_quotes">No quotations attached.</div>
         {% endif %}
       </div>
-    </div>
-  </div>
-</div>
+    </details>
 
-<!-- Vendor quote comparison: full width below the two columns. The decision
+<!-- Vendor quote comparison: full width. The decision
      first (summary strip), then the quotes, the price per item (choose a
      supplier per line) and the checks (justifications), all on the page:
      the tabs were taken out 2026-12-07 (staff could not find them). -->
-<div class="panel mt-4 qt-panel" id="prQuotes">
+{% set q_chosen = b.quotes|selectattr('is_chosen')|first %}
+{% set q_short = rfq_required and rfq_have < rfq_min %}
+{% set to_award = b['items']|rejectattr('quote_id')|list|length %}
+<details class="panel mt-4 qt-panel fold" id="prQuotes" data-fold="quotes"{{ ' open' if not past and (quote_wait or not looking and (can_purchasing or actionable)) }}>
   {% set can_add_q = can_purchasing and pr.status not in ('approved','po_issued','in_transit','partially_received','received','closed','cancelled') %}
-  <div class="panel-head qt-head"><h3 id="qtTitle" data-i18n="proc.quotes">Vendor quotes</h3>
+  <summary class="panel-head qt-head"><h3 id="qtTitle" data-i18n="proc.quotes">Vendor quotes</h3>
+    <span class="fold-s fold-l">{{ b.quotes|length }}{% if b.quotes %} · {% if q_chosen %}<span data-i18n="proc.qx.chosen">Chosen supplier</span>: <bdi>{{ q_chosen.vendor }}</bdi>{% elif not to_award and show_commercial %}<span data-i18n="proc.quote.line_chosen">Chosen</span>: <bdi>{{ b['items']|map(attribute='vendor')|select|unique|join(', ') }}</bdi>{% else %}<span data-i18n="proc.qx.none_chosen">None chosen yet</span>{% endif %}{% endif %}</span>
+    {% if not past and ((q_short and not pr.single_source_reason) or (deviation and deviation.memo and not pr.deviation_memo) or (business_case_required and not pr.business_case) or (ejr_required and not (ejr_row and ejr_row.status == 'approved'))) %}
+    <span class="badge b-warning">&#9888; <span data-i18n="proc.qx.tab_checks">Checks</span></span>{% endif %}
     {% if money and quote_cmp and quote_cmp.saving %}
     <span class="badge b-approved" data-i18n-title="proc.saving">▼ <bdi>{{ '{:,.0f}'.format(quote_cmp.saving) }} {{ quote_cmp.currency }}</bdi></span>
     {% endif %}
-    {% if can_add_q %}<a class="btn btn-ghost btn-sm qt-add-btn" href="#qtAdd" data-i18n="proc.add_quote">+ Add quote</a>{% endif %}
-  </div>
+    {{ chev() }}</summary>
+  {% if can_add_q %}<div class="fold-tools"><a class="btn btn-ghost btn-sm qt-add-btn" href="#qtAdd" data-i18n="proc.add_quote">+ Add quote</a></div>{% endif %}
   {#- The competitive-quote rule (rfq_have counts only different suppliers whose
       file is attached) and what the checks tab has to say. -#}
-  {% set q_short = rfq_required and rfq_have < rfq_min %}
   {% set rule_ok = not q_short or pr.single_source_reason %}
   {% set has_mx = show_commercial and quote_matrix %}
   {% set has_chk = deviation or business_case_required or ejr_required or pr.single_source_reason or q_short %}
@@ -2730,8 +2746,9 @@
     {% set mx_foreign = quote_matrix.quotes|rejectattr('currency', 'equalto', 'EGP')|list|length > 0 %}
     {#- Per-line award: Purchasing picks the supplier per line (one PO per supplier follows). -#}
     {% set mx_award = can_purchasing and not rfq_locked %}
-    <h4 class="qt-ph" style="margin:4px 0 6px" data-i18n="proc.quote.matrix">Price per item</h4>
-    {% if mx_award %}<p class="muted qt-mx-hint" data-i18n="proc.quote.mx_hint">Choose a supplier per line, or use Choose on a quotation to take all its lines.</p>{% endif %}
+    <details class="fold fold-mx" data-fold="mx"{{ ' open' if not q_chosen or (mx_award and 0 < to_award < n_items) }}>
+    <summary class="fold-line"><h4 class="qt-ph" data-i18n="proc.quote.matrix">Price per item</h4>
+      <span class="fold-s fold-l">{% if mx_award %}<span data-i18n="proc.quote.mx_hint">Choose a supplier per line, or use Choose on a quotation to take all its lines.</span>{% else %}{{ n_items }}{% endif %}</span>{{ chev() }}</summary>
     <div class="tbl-wrap" style="margin-bottom:12px">
     <table class="tbl qt-mx">
       <thead><tr>
@@ -2780,6 +2797,7 @@
       </tfoot>
     </table>
     </div>
+    </details>
     {% endif %}
   </section>
   {% endif %}
@@ -3068,41 +3086,14 @@
     })();
     </script>
     {% endif %}
-  <script>
-  /* Everything in the quotes panel is on the page (no tabs: staff could not find
-     the per-item supplier choice and the justification, owner 2026-12-07).
-     A link or the URL hash naming the add form (#qtAdd) or a quote's edit row
-     (#qtEdit<id>) opens that form; so does a control the browser flags as invalid. */
-  (function () {
-    var qp = document.getElementById("prQuotes");
-    if (!qp) return;
-    function open(el) {
-      if (!el || !qp.contains(el)) return;
-      var d = el.matches("details") ? el : (el.matches("tr.qt-edit") ? el.querySelector("details") : el.closest("details"));
-      if (d) d.open = true;
-    }
-    function byHash(h) {
-      try { return h && h.length > 1 ? document.getElementById(decodeURIComponent(h.slice(1))) : null; }
-      catch (err) { return null; }
-    }
-    open(byHash(location.hash));
-    window.addEventListener("hashchange", function () { open(byHash(location.hash)); });
-    qp.addEventListener("click", function (e) {
-      var a = e.target.closest && e.target.closest("a[href^='#']");
-      if (a) open(byHash(a.getAttribute("href")));
-    });
-    qp.addEventListener("invalid", function (e) { open(e.target); }, true);
-  })();
-  </script>
-</div>
+</details>
 
 {% if req_users %}
 <!-- Change requester (super admin only): a request keyed in on someone's behalf -->
-<div class="panel mt-4">
-  <details>
-    <summary class="panel-head" style="cursor:pointer">
-      <h3 style="display:inline" data-i18n="proc.req_change.title">Change requester</h3>
-      <span class="muted" style="font-weight:400"> &middot; {{ pr.requester_name or pr.requester }}</span>
+<details class="panel mt-4 fold">
+    <summary class="panel-head">
+      <h3 data-i18n="proc.req_change.title">Change requester</h3>
+      <span class="fold-s">{{ pr.requester_name or pr.requester }}</span>{{ chev() }}
     </summary>
     <form class="panel-pad req-change" method="post" action="{{ url_for('approvals.change_requester', pr_id=pr.id) }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -3121,8 +3112,7 @@
       </div>
       <div><button class="btn btn-primary" type="submit" data-i18n="proc.req_change.submit">Change requester</button></div>
     </form>
-  </details>
-</div>
+</details>
 {% endif %}
 
 {% with cm_where = 'bottom' %}{% include "approvals/_comments.html" %}{% endwith %}
@@ -3133,11 +3123,10 @@
     follow the money rule (otw.audit_view); IP addresses stay super-admin only. -#}
 {% if cu and cu.role in ('super_admin', 'warehouse_manager') %}
 {% from "approvals/_otw_macros.html" import dur as atr_dur %}
-<div class="panel mt-4">
-  <details>
-    <summary class="panel-head" style="cursor:pointer">
-      <h3 style="display:inline" data-i18n="proc.timeline">Audit trail</h3>
-      <span class="muted" style="font-weight:400"> &middot; {{ b.events|length }}</span>
+<details class="panel mt-4 fold">
+    <summary class="panel-head">
+      <h3 data-i18n="proc.timeline">Audit trail</h3>
+      <span class="fold-s">{{ b.events|length }}</span>{{ chev() }}
     </summary>
     <div class="panel-pad">
     {% if atr %}
@@ -3203,9 +3192,38 @@
     </script>
     {% endif %}
     </div>
-  </details>
-</div>
+</details>
 {% endif %}
+{# Audit 3.4-b9b — retention as a DATE ON THE RECORD, not a sentence on a page.
+   Stamped when the request was raised: 10 years for capital expenditure, 5 for
+   everything else. Nothing is ever purged automatically; a record only leaves
+   the register when an administrator retires it AFTER this date. #}
+{% if retention %}
+<div class="panel mt-4"><div class="panel-pad flex between center wrap gap">
+  <div class="muted" style="font-size:12.5px">
+    <svg class="ico"><use href="#i-report"></use></svg>
+    <span data-i18n="proc.ret_keep">Records retention</span>:
+    <b>{{ retention.years }}</b> <span data-i18n="proc.ret_years">years</span>
+    ({{ 'capex' if (pr.expenditure_kind or 'opex') == 'capex' else 'opex' }}) ·
+    <span data-i18n="proc.ret_until">keep until</span>
+    <b dir="ltr">{{ retention.until }}</b>
+    {% if retention.expired %}
+      · <span class="badge b-pending" data-i18n="proc.ret_due">Retention expired — disposal may be authorised</span>
+    {% endif %}
+    {% if not pr.is_active %}
+      · <span class="badge b-critical" data-i18n="proc.ret_retired">Retired from the register</span>
+    {% endif %}
+  </div>
+  {% if retention.expired and can_dispose and pr.is_active %}
+  <form method="post" action="{{ url_for('approvals.dispose', pr_id=pr.id) }}"
+        onsubmit="return confirm('Retire this record from the register? The row is kept on disk and this can be reversed by an administrator.')">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <button class="btn btn-ghost btn-sm" type="submit" data-i18n="proc.ret_dispose">Retire record</button>
+  </form>
+  {% endif %}
+</div></div>
+{% endif %}
+
 {#- Phone sign dock: the approver reads the line items and quotations below the
     decision box, so the sign button follows them down the page. It submits the
     SAME approve form (form="prApprove", same data-advance confirm); the full
@@ -3301,5 +3319,6 @@ document.addEventListener("change", function (e) {
   fx.required = c.value !== "EGP";
 }, true);
 </script>
+<script src="{{ url_for('static', filename='js/pr-fold.js') }}?v={{ static_v('js/pr-fold.js') }}" defer></script>
 
 {% endblock %}

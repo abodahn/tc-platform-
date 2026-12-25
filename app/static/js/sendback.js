@@ -124,10 +124,10 @@
   if (!still.matches) { play.hidden = false; play.addEventListener('click', function () {
     box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); go(); }); }
   // a resize, a language change or a late font moves the dots: redraw, and start over if it was playing
-  var redraw = function () { var on = playing; run++; draw(); if (on) go(); }, w = 0;
+  var redraw = function () { var on = playing; run++; draw(); if (on) go(); }, w = -1;
   if ('ResizeObserver' in window) new ResizeObserver(function () {
     if (Math.abs(steps[0].parentNode.offsetWidth + steps[0].parentNode.offsetHeight - w) < 1) return;
-    if (w) redraw();
+    if (w >= 0) redraw();
     w = steps[0].parentNode.offsetWidth + steps[0].parentNode.offsetHeight;
   }).observe(steps[0].parentNode);
   document.addEventListener('tc:i18n', function () { requestAnimationFrame(redraw); });

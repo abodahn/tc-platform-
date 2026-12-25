@@ -224,8 +224,8 @@ def run():
         html = cli.get("/procurement/pr/%d" % p).get_data(as_text=True)
         chk("the page shows the per-line hint", 'data-i18n="proc.quote.mx_hint"' in html)
         chk("three awarded cells carry the Chosen mark",
-            html.count('data-i18n="proc.quote.line_chosen"') == 3,
-            html.count('data-i18n="proc.quote.line_chosen"'))
+            html[html.index('id="qtItems"'):].count('data-i18n="proc.quote.line_chosen"') == 3,
+            html[html.index('id="qtItems"'):].count('data-i18n="proc.quote.line_chosen"'))
         chk("B's line-1 price has a Choose button",
             "/quote/%d/award/%d" % (qb, l1) in html)
         chk("the awarded cell has no button", "/quote/%d/award/%d" % (qb, l2) not in html)

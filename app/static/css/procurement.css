@@ -357,7 +357,6 @@
 /* The line's awarded quotation: framed, so it reads apart from "lowest". */
 .content.proc table.qt-mx td.qt-awarded { background: var(--ok-bg); box-shadow: inset 0 0 0 2px var(--ok); }
 .qt-mx .qt-pick { margin-top: 6px; }
-.qt-mx-hint { margin: 0 0 6px; font-size: 13px; }
 
 .qf-grp { min-width: 0; margin: 0 0 12px; padding: 12px 16px 2px;
   border: 1px solid var(--line); border-radius: var(--r-md); }
@@ -669,8 +668,8 @@
 .trk-fold>summary:focus-visible{outline:2px solid var(--tc-red,#c8102e);outline-offset:-2px;border-radius:inherit}
 .trk-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .trk-tgl{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;font-weight:600;color:var(--muted);white-space:nowrap}
-.trk-chev{width:14px;height:14px;transform:rotate(90deg);transition:transform .2s cubic-bezier(.22,1,.36,1)}
-.trk-fold[open] .trk-chev{transform:rotate(-90deg)}
+.trk-chev{width:14px;height:14px;transition:transform .2s cubic-bezier(.22,1,.36,1)}
+.trk-fold[open] .trk-chev{transform:rotate(180deg)}
 .trk-fold:not([open]) .trk-tgl-c,.trk-fold[open] .trk-tgl-o{display:none}
 .trk-fold[open] .trk-dlv-1{display:none}
 .trk-in{padding-top:0}
@@ -1403,3 +1402,48 @@ table.atr .atr-row.is-warn td.atr-step{color:var(--warn)}
 .content.proc .cm-picked li{min-width:0;overflow-wrap:anywhere}
 .content.proc .cm-picked li.is-bad{color:var(--crit);font-weight:600}
 :root[data-theme="dark"] .content.proc .cm-picked li.is-bad{color:#fb7185}
+
+/* ===== Folding sections of the request page (pr-fold.js) ===============
+   A closed one is a single line: title, what is inside, chevron. */
+.fold > summary { list-style: none; cursor: pointer; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary:focus-visible { outline: 2px solid var(--tc-red); outline-offset: -2px; border-radius: inherit; }
+.content.proc .fold > summary:is(.panel-head, .fold-line, .sbk-head), .fold-sub > summary {
+  display: flex; align-items: center; justify-content: flex-start; gap: 6px 12px; }
+.content.proc details.fold > summary.panel-head { padding-block: 14px; min-height: 52px; }
+.content.proc details.fold:not([open]) > summary.panel-head { border-bottom-color: transparent; }
+@media (hover: hover) { .content.proc details.fold > summary:hover h3, .fold-sub > summary:hover b { color: var(--tc-red); } }
+.fold > summary > :is(h3, h4, b) { flex: none; max-width: 100%; }
+.fold-s { flex: 1 1 0; min-width: 0; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fold-chev { flex: none; width: 16px; height: 16px; margin-inline-start: auto; color: var(--muted); transition: transform .2s cubic-bezier(.22, 1, .36, 1); }
+.fold[open] > summary > .fold-chev { transform: rotate(180deg); }
+.fold-sub { margin-top: 12px; border: 1px solid var(--line-2); border-radius: 12px; }
+.fold-sub > summary { padding: 0 14px; min-height: 48px; }
+.fold-sub > :not(summary) { margin: 4px 14px 14px; }
+.fold-sub > table { width: calc(100% - 28px); }
+.content.proc .fold-mx > summary { min-height: 44px; }
+.content.proc .fold-mx .qt-ph { margin: 0; }
+.fold-hint { margin: 0 0 14px; font-size: 13px; max-width: 90ch; }
+.fold-tools { display: flex; justify-content: flex-end; padding: 10px 22px 0; }
+.fold-bar { display: flex; justify-content: flex-end; margin: 14px 0 8px; }
+.fold-bar .btn:not(.is-all) .fold-c, .fold-bar .btn.is-all .fold-o { display: none; }
+#prItems, #prQuotes, #prDocs, #prReceive { scroll-margin-top: calc(var(--topbar-h) + 12px); }
+/* facts under an item, one wrapping line */
+.ih { font-size: 12px; display: flex; gap: 2px 14px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+.ih-more > summary { cursor: pointer; font-weight: 600; min-height: 24px; display: list-item; }
+.ih-more[open] { flex-basis: 100%; }
+.ih-more > span { display: block; }
+.content.proc .ih .ps-line-btn { margin-block-start: 0; }
+@media (min-width: 721px) { .content.proc .ih .ps-line-btn { padding: 1px 8px; font-size: 12px; } }
+@media (max-width: 720px) {
+  .content.proc .fold > summary:is(.panel-head, .sbk-head, .fold-line) { flex-wrap: wrap; }
+  .content.proc .fold > summary > .fold-s { font-size: 14px; }
+  .content.proc .fold > summary > .fold-l { order: 3; flex: 1 1 100%; white-space: normal; }
+  .fold > summary > :is(h3, h4, b) { flex: 0 1 auto; }
+  .fold-tools { padding: 10px 16px 0; }
+  .fold-bar .btn { min-height: 44px; }
+  .ih-more > summary { min-height: 36px; line-height: 36px; }
+  .content.proc table.pf-tbl tr { row-gap: 8px; }
+}
+@media print { .fold-chev, .fold-bar { display: none; } }
+@media (prefers-reduced-motion: reduce) { .fold-chev { transition: none; } }

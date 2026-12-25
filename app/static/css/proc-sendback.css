@@ -22,9 +22,10 @@
 .sbk .step.sbk-hit .dot { animation: sbk-hit .7s cubic-bezier(.22, 1, .36, 1); }
 @keyframes sbk-hit { 0% { box-shadow: 0 0 0 0 rgba(180, 83, 9, .55); } 100% { box-shadow: 0 0 0 16px rgba(180, 83, 9, 0); } }
 
-.sbk-log { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
-.sbk-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
-.sbk-head .btn[hidden] { display: none; }
+.sbk-log { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-start; }
+.sbk-log > .fold { flex: 1 1 300px; min-width: 0; }
+.sbk-log > .btn[hidden] { display: none; }
+.sbk-head { min-height: 36px; margin-bottom: 4px; }
 .sbk-head h4 { margin: 0; font-size: 14px; display: flex; gap: 8px; align-items: center; }
 .sbk-log ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .sbk-log li { display: flex; gap: 10px; align-items: flex-start; }
@@ -42,14 +43,14 @@
 @media (max-width: 640px) {
   .sbk { overflow: visible; }
   .sbk-in { min-width: 0; padding-top: 0; padding-inline-start: var(--sbk-h, 0px); }
-  .sbk-head .btn { min-height: 44px; }
+  .sbk-log > .btn, .sbk-head { min-height: 44px; }
 }
 /* paper cannot scroll and the dots reflow: the list alone tells it there */
 @media print {
   .sbk { overflow: visible; }
   .sbk-in { min-width: 0; padding: 0; }
   .sbk .stepper { flex-wrap: wrap; }
-  .sbk-svg, .sbk-head .btn { display: none; }
+  .sbk-svg, .sbk-log > .btn { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sbk .step.sbk-hit .dot { animation: none; }
