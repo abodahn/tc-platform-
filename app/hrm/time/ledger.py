@@ -141,6 +141,20 @@ def held(conn, rid):
     return out
 
 
+def held_many(conn, reqs):
+    """held() for many requests, reqs: {request id: employee id}. -> {request id: {(leave_type, year): days}}"""
+    out, emps = {i: {} for i in reqs}, sorted(set(reqs.values()))
+    for i in range(0, len(emps), 900):
+        part = emps[i:i + 900]
+        for r in conn.execute("SELECT ref, leave_type, year, days FROM hrm_leave_ledger WHERE ref LIKE ? AND employee_id "
+                              f"IN ({','.join('?' * len(part))})", ["treq:%"] + part).fetchall():
+            rid = r["ref"].split(":")[1]
+            if rid.isdigit() and int(rid) in out:
+                key, mine = (r["leave_type"], int(r["year"])), out[int(rid)]
+                mine[key] = mine.get(key, Decimal("0")) - Decimal(r["days"])
+    return out
+
+
 def entitlement(rules, e, year, opts=None, as_of=None):
     """(days Decimal | None, rule) from CONFIRMED rules only: the narrowest service band in force
     on the year's start (or the hire date, if later). None = nothing confirmed applies.

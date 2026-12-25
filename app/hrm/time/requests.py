@@ -580,6 +580,37 @@ def _rights(conn, user, r):
             own and bool(user.get("hrm_link_verified")) and bool(r["wf_instance_id"]))
 
 
+def _withdraw(conn, rows, who):
+    """Take back these approved leaves: status, the days each still holds, the ppl_leave copy, then the days
+    already past are judged by their punches again. The caller checks rights and closed months.
+    -> {request id: days given back}, only those that were still approved."""
+    now, ids, got = utcnow(), [r["id"] for r in rows], set()
+    for i in range(0, len(ids), 900):
+        part = ids[i:i + 900]
+        # first the status, then the days: a second click finds nothing approved to give back
+        got |= {r["id"] for r in conn.execute(
+            "UPDATE hrm_time_requests SET status='cancelled', updated_at=? WHERE status='approved' AND id IN "
+            f"({','.join('?' * len(part))}) RETURNING id", [now] + part).fetchall()}
+    rows = [r for r in rows if r["id"] in got]
+    if not rows:
+        return {}
+    held = L.held_many(conn, {r["id"]: r["employee_id"] for r in rows})
+    back = [(r, lt, y, n) for r in rows for (lt, y), n in held[r["id"]].items() if n > 0]
+    bulk_insert(conn, "hrm_leave_ledger", ["employee_id", "leave_type", "year", "entry_kind", "days", "entry_date", "ref",
+                                           "created_by", "created_at"],
+                [(r["employee_id"], lt, y, "adjust", str(k.days(n)),
+                  max(E.as_date(r["from_date"]), date(y, 1, 1)).isoformat(), f"treq:{r['id']}:revoke{L.REVERSE}", who, now)
+                 for r, lt, y, n in back])
+    for lt, y in {(lt, y) for _, lt, y, _ in back}:
+        L.sync_many(conn, lt, y, {r["employee_id"] for r, t, yy, _ in back if (t, yy) == (lt, y)})
+    E._by_ids(conn, f"UPDATE ppl_leave SET status='cancelled', decided_at='{now}' WHERE id IN ({{ids}})",
+              [r["ppl_leave_id"] for r in rows if r["ppl_leave_id"]])
+    out = E.build_range(conn, min(r["from_date"] for r in rows), max(r["to_date"] for r in rows),
+                        {r["employee_id"] for r in rows}, who)
+    bell_new_exceptions(conn, out["new_exceptions"])
+    return {r["id"]: sum(held[r["id"]].values(), Decimal("0")) for r in rows}
+
+
 def revoke(user, rid, reason):
     """Withdraw an APPROVED leave that is no longer needed: every day still held comes back
     (net of any shorten), the ppl_leave mirror is cancelled and past days are rebuilt.
@@ -604,28 +635,17 @@ def revoke(user, rid, reason):
             return "revoke_started"
         if _closed_between(conn, a, b):
             return "period_closed"
-        now = utcnow()
-        # first the status, then the days: a second click finds nothing approved to give back
-        if not conn.execute("UPDATE hrm_time_requests SET status='cancelled', updated_at=? WHERE id=? AND "
-                            "status='approved'", (now, rid)).rowcount:
+        done = _withdraw(conn, [r], user.get("username"))
+        if rid not in done:
             conn.rollback()
             return "not_approved"
-        held = L.held(conn, rid)
-        for (lt, y), n in held.items():
-            if n > 0:
-                L.entry(conn, r["employee_id"], lt, "adjust", n, max(a, date(y, 1, 1)),
-                        f"treq:{rid}:revoke{L.REVERSE}", user.get("username"))
-        held = sum(held.values(), Decimal("0"))
-        if r["ppl_leave_id"]:
-            conn.execute("UPDATE ppl_leave SET status='cancelled', decided_at=? WHERE id=?", (now, r["ppl_leave_id"]))
-        E.build_range(conn, a, b, [r["employee_id"]], user.get("username"))
         conn.commit()
     except Exception:
         conn.rollback()
         raise
     finally:
         conn.close()
-    _audit(user, "hrm_time_request_revoke", f"request {rid}: {held} day(s) back: {reason}")
+    _audit(user, "hrm_time_request_revoke", f"request {rid}: {done[rid]} day(s) back: {reason}")
     return None
 
 
@@ -667,6 +687,8 @@ def collective_plan(conn, user, form):
         "AND from_date<=? AND to_date>=?",
         "SELECT employee_id FROM ppl_leave WHERE status IN ('pending','approved') AND from_date<=? AND to_date>=?")
         for r in conn.execute(sql, span).fetchall()}
+    away = {r["employee_id"] for r in conn.execute(          # at work elsewhere: the days are mission days
+        "SELECT employee_id FROM hrm_trv_requests WHERE status='booked' AND depart_date<=? AND return_date>=?", span).fetchall()}
     left = {}
     for r in conn.execute("SELECT employee_id, year, days FROM hrm_leave_ledger WHERE leave_type=? AND year>=? AND year<=?",
                           (lt["code"], a.year, b.year)).fetchall():
@@ -678,7 +700,7 @@ def collective_plan(conn, user, form):
                       if d > left.get((e["id"], y), Decimal("0"))), None)
         why = ("own" if e["user_id"] == user["id"] else
                "not_employed" if not (E.employed_on(e, a, gone) and E.employed_on(e, b, gone)) else
-               "overlap" if e["id"] in busy else "balance" if short is not None else None)
+               "overlap" if e["id"] in busy else "trip" if e["id"] in away else "balance" if short is not None else None)
         if why:
             skip.append({"e": e, "why": why, "left": short if why == "balance" else None})
         else:
@@ -736,6 +758,63 @@ def collective_commit(user, form):
     _audit(user, "hrm_leave_collective", f"{code} {a}..{b} ({plan['days']} days each), department {plan['dept'] or 'all'}: "
                                          f"booked for {len(ids)}, left out {len(plan['skip'])}: {reason}")
     return plan, None
+
+
+_BOOKED = "r.kind='leave' AND r.wf_instance_id IS NULL AND r.status='approved'"    # no workflow = booked by the company
+
+
+def collective_bookings(conn, user, limit=20):
+    """The collective leaves people of the user's scope still hold, newest first. One booking = the rows
+    written at the same moment by the same person for the same type and first day; `id` names it."""
+    from app.hrm.core.services import dept_scope_sql
+    scope, args = dept_scope_sql(user)
+    return [dict(r) for r in conn.execute(
+        "SELECT MIN(r.id) AS id, r.leave_type, r.from_date, MAX(r.to_date) AS to_date, MAX(r.reason) AS reason, COUNT(*) AS n "
+        f"FROM hrm_time_requests r JOIN prob_employees e ON e.id=r.employee_id WHERE {_BOOKED} AND {scope} "
+        "GROUP BY r.created_at, r.requested_by, r.leave_type, r.from_date ORDER BY MIN(r.id) DESC LIMIT ?",
+        args + [limit]).fetchall()]
+
+
+def collective_withdraw(user, rid, reason):
+    """Withdraw a collective leave for everybody of the user's scope who still holds it; rid is any request of
+    it. A closed month and the user's own leave stay. All or nothing. -> ({"back": n, "kept": n}, error code)."""
+    reason = (reason or "").strip()[:500]
+    if not reason:
+        return None, "reason_required"
+    conn = get_db()
+    try:
+        g = conn.execute("SELECT * FROM hrm_time_requests WHERE id=? AND kind='leave' AND wf_instance_id IS NULL",
+                         (rid,)).fetchone()
+        ids = scope_ids(conn, user)
+        if not g or (ids is not None and g["employee_id"] not in ids):
+            return None, "not_found"
+        rows = [dict(r) for r in conn.execute(
+            f"SELECT * FROM hrm_time_requests r WHERE {_BOOKED} AND created_at=? AND requested_by=? AND leave_type=? AND "
+            "from_date=? ORDER BY id", (g["created_at"], g["requested_by"], g["leave_type"], g["from_date"])).fetchall()
+            if ids is None or r["employee_id"] in ids]
+        people = {r["id"]: r for r in conn.execute(
+            "SELECT e.id, e.user_id, u.username FROM prob_employees e JOIN users u ON u.id=e.user_id "
+            "WHERE u.is_active=1").fetchall()}
+        shut = {t: _closed_between(conn, E.as_date(g["from_date"]), E.as_date(t)) for t in {r["to_date"] for r in rows}}
+        take = [r for r in rows if not shut[r["to_date"]]
+                and (people.get(r["employee_id"]) or {"user_id": None})["user_id"] != user["id"]]
+        done = _withdraw(conn, take, user.get("username"))
+        if not done:
+            conn.rollback()
+            return None, "period_closed" if rows and all(shut.values()) else "not_approved"
+        bell_many(conn, [(people[r["employee_id"]]["username"], f"hrm:treq:{r['id']}:collective_off",
+                          "Collective leave withdrawn", f"{r['from_date']} - {r['to_date']}", f"/hr/me/time-requests/{r['id']}")
+                         for r in take if r["id"] in done and r["employee_id"] in people])
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    n = {"back": len(done), "kept": len(rows) - len(done)}
+    _audit(user, "hrm_leave_collective_withdraw", f"{g['leave_type']} from {g['from_date']}: approved -> cancelled for "
+                                                  f"{n['back']}, {n['kept']} kept: {reason}")
+    return n, None
 
 
 def link_waiting_punches(conn, by):

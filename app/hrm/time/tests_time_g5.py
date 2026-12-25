@@ -394,6 +394,153 @@ def walk(app):
     code, html = page(hr, f"/hr/er/cases/{c['id']}")
     check("the case page opens", code == 200, code)
 
+    # ---- the last round: 13 one button takes a collective leave back ---------------------------------------------
+    B = {"leave_type": "annual", "from_date": "2026-09-14"}
+    code, html = page(hr, "/hr/time/leave-admin?tab=collective")
+    bid = min(g_["id"] for g_ in q("SELECT id FROM hrm_time_requests WHERE from_date=? AND status='approved'", B["from_date"]))
+    check("the tab lists the booking with its button", code == 200 and "collective/withdraw" in html and f'name="id" value="{bid}"' in html, code)
+    W = "/hr/time/leave-admin/collective/withdraw"
+    flash_of(hr)
+    check("a T&A officer cannot take it back for everybody", post(ta, W, {"id": bid, "reason": "x"}).status_code == 403)
+    post(hr, W, {"id": bid})
+    check("... and a reason is required", flash_of(hr) == ["hrm.leave.err.reason_required"])
+    x("UPDATE users SET scope_department='Demo Other G5' WHERE username='g5.hrm'")
+    post(hr, W, {"id": bid, "reason": "not mine"})
+    check("a manager of another department cannot reach it", flash_of(hr) == ["hrm.leave.err.not_found"]
+          and "collective/withdraw" not in page(hr, "/hr/time/leave-admin?tab=collective")[1])
+    x("UPDATE users SET scope_department=NULL WHERE username='g5.hrm'")
+    x("UPDATE prob_employees SET user_id=? WHERE id=?", uid["g5.hrm"], emp["G5-B"])
+    r = post(hr, W, {"id": bid, "reason": "The shutdown moved (demo)"})
+    post(hr, W, {"id": bid, "reason": "pressed twice"})
+    st = {r_["employee_id"]: r_["status"] for r_ in q("SELECT employee_id, status FROM hrm_time_requests WHERE from_date=?", B["from_date"])}
+
+    def left(i):
+        c_ = get_db()
+        try:
+            return str(L.year_balance(c_, emp[i], "annual", 2026)).split(".")[0]
+        finally:
+            c_.close()
+    check("everybody gets the days back once, except the manager's own leave",
+          "back=1" in r.headers["Location"] and "kept=1" in r.headers["Location"]
+          and st == {emp["G5-A"]: "cancelled", emp["G5-S"]: "cancelled", emp["G5-B"]: "approved"}
+          and [left(i) for i in ("G5-A", "G5-B", "G5-S")] == ["5", "3", "5"], (st, r.headers["Location"], [left(i) for i in ("G5-A", "G5-B", "G5-S")]))
+    check("... the leave days are gone from the People copy and the balance shows it",
+          q("SELECT status FROM ppl_leave WHERE employee_id=? AND from_date='2026-09-14'", emp["G5-A"])[0]["status"] == "cancelled"
+          and q("SELECT taken FROM ppl_leave_balance WHERE employee_id=? AND leave_type='annual' AND year=2026", emp["G5-A"])[0]["taken"] == 0)
+    x("UPDATE prob_employees SET user_id=NULL WHERE id=?", emp["G5-B"])
+    # a booking of a closed month stays; one for days already past is judged by the clock again
+    past = dict(leave_type="annual", from_date="2026-09-06", to_date="2026-09-06", dept="Demo Knit G5", reason="Past demo")
+    x("DELETE FROM hrm_punches WHERE employee_id=? AND ts LIKE '2026-09-06%'", emp["G5-A"])
+    post(hr, "/hr/time/leave-admin/collective", past)
+    bid = q("SELECT MIN(id) AS i FROM hrm_time_requests WHERE from_date='2026-09-06' AND status='approved'")[0]["i"]
+    check("booked over a past day: no absence there", bid and excs("G5-A", "2026-09-06") == {})
+    x("INSERT INTO hrm_att_periods (period, status) VALUES ('2026-09', 'closed')")
+    flash_of(hr)
+    post(hr, W, {"id": bid, "reason": "late"})
+    check("a closed month is left as it is", flash_of(hr) == ["hrm.leave.err.period_closed"]
+          and q("SELECT status FROM hrm_time_requests WHERE id=?", bid)[0]["status"] == "approved")
+    x("DELETE FROM hrm_att_periods WHERE period='2026-09'")
+    post(hr, W, {"id": bid, "reason": "Nobody was off (demo)"})
+    check("withdrawn over a past day: whoever did not come is absent again", excs("G5-A", "2026-09-06") == {"absence": "open"}, excs("G5-A", "2026-09-06"))
+
+    # ---- 12: somebody on a booked trip is at work, not on the shutdown --------------------------------------------
+    x("INSERT INTO hrm_trv_requests (employee_id, purpose, destination, depart_date, return_date, status) VALUES (?, 'Demo', 'Demo', '2026-09-20', '2026-09-22', 'booked')", emp["G5-A"])
+    x("INSERT INTO hrm_trv_requests (employee_id, purpose, destination, depart_date, return_date, status) VALUES (?, 'Demo', 'Demo', '2026-09-20', '2026-09-22', 'cancelled')", emp["G5-S"])
+    T_ = {"leave_type": "annual", "from_date": "2026-09-22", "to_date": "2026-09-22", "dept": "Demo Knit G5"}
+    cc = get_db()
+    plan, _ = R.collective_plan(cc, U("g5.hrm"), T_)
+    cc.close()
+    check("a booked trip leaves the person out, a cancelled one does not",
+          {s["e"]["id"]: s["why"] for s in plan["skip"]}.get(emp["G5-A"]) == "trip" and emp["G5-S"] in {e_["id"] for e_ in plan["people"]})
+    html = page(hr, "/hr/time/leave-admin?tab=collective&leave_type=annual&from_date=2026-09-22&to_date=2026-09-22")[1]
+    check("... and the preview says why", "hrm.leave.col.why_trip" in html)
+
+    # ---- 16: a roster for nobody, and two sections with one name --------------------------------------------------
+    x("INSERT INTO hrm_departments (name_en, name_ar, active) VALUES ('Demo Pack G5', 'تعبئة', 1)")
+    dep2 = q("SELECT id FROM hrm_departments WHERE name_en='Demo Pack G5'")[0]["id"]
+    x("INSERT INTO hrm_sections (name_en, department_id, active) VALUES ('Demo Row A G5', ?, 1)", dep2)
+    sec2 = q("SELECT id FROM hrm_sections WHERE department_id=?", dep2)[0]["id"]
+    html = page(ta, "/hr/time/roster")[1]
+    check("a section is shown with its department", "Demo Knit G5 · Demo Row A G5" in html and "Demo Pack G5 · Demo Row A G5" in html
+          and "تعبئة · Demo Row A G5" in html)
+    RA = {"mode": "shift", "shift_id": sh, "from_date": "2026-09-28", "to_date": "2026-09-28", "dept": "Demo Knit G5"}
+    flash_of(ta)
+    post(ta, "/hr/time/roster/assign", dict(RA, sec=sec2))
+    check("nobody in that department and section: an error, not 'saved'", flash_of(ta) == ["hrm.leave.err.roster_nobody"])
+    post(ta, "/hr/time/roster/assign", dict(RA, sec=sec_a))
+    check("somebody there: saved", flash_of(ta) == ["hrm.time.msg.roster_saved"])
+    post(ta, "/hr/time/roster/assign", dict(RA, sec=sec_a))
+    check("the same days again, kept as they are: said", flash_of(ta) == ["hrm.leave.err.roster_planned"])
+
+    # ---- 7: a limited officer cannot take a number away from another department ------------------------------------
+    MAP = "/hr/time/devices/map"
+    x("INSERT INTO hrm_punches (device_id, device_user, employee_id, ts, source, created_at) VALUES (?, '96001', ?, '2026-09-07 05:00:00', 'file', 'x')", d1, emp["G5-B"])
+    flash_of(other)
+    x("UPDATE prob_employees SET dept_id=NULL WHERE id=?", emp["G5-Z"])
+    for no in ("95002", "96001"):                        # the number on a file; the number of stored punches
+        post(other, MAP, {"device_id": d1, "device_user": no, "employee_code": "G5-Z"})
+        check(f"number {no} stays with its holder in the other department", flash_of(other) == ["hrm.leave.err.map_other_dept"]
+              and not q("SELECT 1 AS x FROM hrm_device_users WHERE device_id=? AND device_user=?", d1, no))
+    check("... with its punches", q("SELECT employee_id FROM hrm_punches WHERE device_user='96001'")[0]["employee_id"] == emp["G5-B"])
+    post(other, MAP, {"device_id": d1, "device_user": "96009", "employee_code": "G5-Z"})
+    check("a number nobody has is still theirs to give", flash_of(other) == ["hrm.time.msg.mapped"])
+    post(ta, MAP, {"device_id": d1, "device_user": "96001", "employee_code": "G5-S"})
+    check("an officer for the whole company still moves it, and the audit keeps both", flash_of(ta) == ["hrm.time.msg.mapped"]
+          and q("SELECT detail FROM audit_logs WHERE action='hrm_time_device_map' ORDER BY id DESC LIMIT 1")[0]["detail"].endswith(
+              f"employee {emp['G5-B']} -> {emp['G5-S']}"))
+
+    # ---- 15: the file of the last days arrives after the exit -----------------------------------------------------
+    def leaver(code, no, lwd, seen=True, keep=False):
+        person(code, no if keep else None, section=sec_a)
+        x("UPDATE prob_employees SET active=0, employment_status='exited' WHERE id=?", emp[code])
+        cc_ = get_db()
+        k.add_event(cc_, emp[code], "exited", lwd, by="test")
+        cc_.commit()
+        cc_.close()
+        if seen:
+            x("INSERT INTO hrm_punches (device_id, device_user, employee_id, ts, source, created_at) VALUES (?,?,?,'2026-09-01 05:00:00','file','x')",
+              d1, no, emp[code])
+
+    def whose(no, ts):
+        return q("SELECT employee_id AS e FROM hrm_punches WHERE device_id=? AND device_user=? AND ts=?", d1, no, ts)[0]["e"]
+
+    def send(*rs):
+        cc_ = get_db()
+        o = DV.ingest(cc_, {"id": d1}, rs, "file", "test")
+        cc_.commit()
+        cc_.close()
+        return o
+    leaver("G5-L1", "97001", "2026-09-05")                                   # the exit took the number off the file
+    leaver("G5-L2", "97002", "2026-09-05", seen=False, keep=True)            # the number is still on the file
+    leaver("G5-L3", "97003", "2026-06-01")                                   # left too long ago
+    leaver("G5-L4", "95001", "2026-09-05", seen=False, keep=True)            # somebody at work has the number now
+    o = send(*[(no, f"2026-09-{d_} 08:00:00") for no in ("97001", "97002", "97003", "95001") for d_ in ("05", "09")])
+    check("a leaver's last working day finds its owner by the number they had",
+          (whose("97001", "2026-09-05 05:00:00"), whose("97002", "2026-09-05 05:00:00")) == (emp["G5-L1"], emp["G5-L2"]))
+    check("... a punch after the last day does not", whose("97001", "2026-09-09 05:00:00") is None and whose("97002", "2026-09-09 05:00:00") is None)
+    check("... nor after two months, nor when somebody at work has the number",
+          whose("97003", "2026-09-05 05:00:00") is None and whose("95001", "2026-09-05 05:00:00") == emp["G5-A"])
+    check("... and what found nobody is counted", o["unmapped"] == 4, o)
+    cc = get_db()
+    R._withdraw(cc, [], "test")
+    E.build_range(cc, "2026-09-05", "2026-09-05", {emp["G5-L1"]}, "test")
+    cc.commit()
+    cc.close()
+    check("the last day is built from it", (day_of("G5-L1", "2026-09-05") or {}).get("check_in") == "08:00", day_of("G5-L1", "2026-09-05"))
+    x("UPDATE hrm_punches SET employee_id=NULL WHERE device_user='97001' AND ts>='2026-09-05'")
+    cc = get_db()
+    R.link_waiting_punches(cc, "test")
+    cc.commit()
+    cc.close()
+    check("punches that were already waiting are linked the same way", whose("97001", "2026-09-05 05:00:00") == emp["G5-L1"]
+          and whose("97001", "2026-09-09 05:00:00") is None)
+
+    # ---- 19 / 23 --------------------------------------------------------------------------------------------------
+    html = open("app/templates/hrm/time/absent.html", encoding="utf-8").read()
+    check("the action column of the absence list has a translated name", 'data-lv-label="Action"' not in html)
+    check("the fortnight on the attendance page is read once", (lambda real_: (setattr(E, "day_plan", None), self_.get(
+        "/hr/me/attendance").status_code, setattr(E, "day_plan", real_))[1])(E.day_plan) == 200)
+
     # ---- the words ------------------------------------------------------------------------------------------------
     for lang in ("en", "ar", "tr"):
         d = json.load(open(f"app/static/i18n/{lang}.json", encoding="utf-8"))
@@ -402,7 +549,8 @@ def walk(app):
             used |= set(re.findall(r'data-i18n(?:-ph)?="(hrm\.[a-z0-9_.]+)"', open(
                 f"app/templates/hrm/time/{t}.html", encoding="utf-8").read()))
         miss = [i for i in used if i not in d and not i.endswith((".", "_"))]
-        miss += [i for i in ("hrm.er.err.suspend_from", "hrm.er.err.suspend_whole", "hrm.er.err.suspend_paid", "hrm.leave.col.why_own",
+        miss += [i for i in ("hrm.er.err.suspend_from", "hrm.er.err.suspend_whole", "hrm.er.err.suspend_paid", "hrm.leave.col.why_own", "hrm.leave.col.why_trip",
+                             "hrm.leave.err.map_other_dept", "hrm.leave.err.roster_nobody", "hrm.leave.err.roster_planned", "hrm.leave.msg.collective_off",
                              "hrm.leave.col.why_overlap", "hrm.time.msg.waived_many", "hrm.time.msg.waived_some",
                              "hrm.time.msg.imported_check", "hrm.time.msg.linked", "hrm.time.msg.linked_none") if i not in d]
         check(f"every word of these pages exists in {lang}", not miss, miss)

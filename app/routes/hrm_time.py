@@ -172,12 +172,8 @@ def me_attendance():
         excs = [dict(r) for r in conn.execute(
             "SELECT * FROM hrm_att_exceptions WHERE employee_id=? AND work_date>=? ORDER BY work_date DESC",
             (me["id"], (t - timedelta(days=62)).isoformat())).fetchall()]
-        shs = E.shifts(conn)
-        plan = []
-        for i in range(14):
-            d = t + timedelta(days=i)
-            st, sh = E.day_plan(conn, d, [me], shs=shs)[me["id"]]
-            plan.append({"date": d, "status": st, "shift": sh})
+        plan = [{"date": d, "status": p[me["id"]][0], "shift": p[me["id"]][1]}
+                for d, p in E.plan_range(conn, t, t + timedelta(days=13), [me]).items()]
         reqs = [r for r in R.list_requests(conn, [me["id"]]) if r["kind"] != "leave"]
         return render_template("hrm/time/me_attendance.html", me=me, days=days, excs=excs, plan=plan,
                                reqs=reqs, active="hrm_me_attendance", web_punch=web_punch_ok(), **ctx)   # lane J
@@ -693,8 +689,14 @@ def roster():
         for scope, table, col in (("department", "hrm_departments", "dept_id"), ("section", "hrm_sections", "section_id")):
             here = {e[col] for e in everyone}
             units[scope] = [dict(r, shift_id=dfl.get((scope, r["id"]))) for r in conn.execute(
-                f"SELECT id, name_en, name_ar, name_tr FROM {table} WHERE active=1 ORDER BY name_en").fetchall()
+                f"SELECT * FROM {table} WHERE active=1 ORDER BY name_en").fetchall()
                 if r["id"] in here or not ctx["scoped"]]
+        dep = {d["id"]: dict(d) for d in conn.execute("SELECT id, name_en, name_ar, name_tr FROM hrm_departments").fetchall()}
+        for u in units["section"]:           # every department has its 'Line 1': a section is named with its department
+            d = dep.get(u["department_id"])
+            for c in ("name_ar", "name_tr", "name_en") if d else ():
+                u[c] = f"{d[c] or d['name_en']} · {u[c] or u['name_en']}"
+        units["section"].sort(key=lambda u: u["name_en"])
         reduced = [dict(r) for r in conn.execute(
             "SELECT h.*, e.employee_code, e.employee_name FROM hrm_reduced_hours h JOIN prob_employees e "
             "ON e.id=h.employee_id WHERE h.status<>'ended' AND h.to_date>=? ORDER BY e.employee_code",
@@ -873,7 +875,10 @@ def roster_assign():
     _audit("hrm_time_roster_assign", f"{a}..{b} {len(emp_ids)} employees: {n}"
            + (", rest days included" if f.get("include_rest") else "")
            + (", work on holidays" if f.get("holiday_work") else ""))
-    flash("hrm.time.msg.roster_closed" if n["closed"] else "hrm.time.msg.roster_saved", "success")
+    if n["written"]:
+        flash("hrm.time.msg.roster_closed" if n["closed"] else "hrm.time.msg.roster_saved", "success")
+    else:                                        # nothing was planned: say so, and why
+        flash(_err("roster_nobody" if not emp_ids else "roster_planned" if n["skipped"] else "period_closed"), "error")
     return redirect(url_for("hrm_time.roster", week=a.isoformat(), dept=f.get("dept") or None, sec=f.get("sec") or None))
 
 
@@ -1084,6 +1089,12 @@ def device_map():
             (dev["id"], du)).fetchall()} if dev else set()
         if emp:
             _in_scope(conn, emp["id"])
+        # whoever has the number now loses it, with their stored punches: they must be in scope too
+        scope = R.scope_ids(conn, current_user())
+        had = {i for i, _ in was} | ({DV.mapping(conn, dev["id"]).get(du)} - {None} if dev else set())
+        if scope is not None and had - scope:
+            flash(_err("map_other_dept"), "error")
+            return redirect(url_for("hrm_time.devices"))
         if not dev or not emp or not DV.map_user(conn, dev["id"], f.get("device_user"), emp["id"],
                                                  current_user().get("username")):
             flash(_err("map_failed"), "error")
@@ -1095,7 +1106,8 @@ def device_map():
                 (dev["id"], du)).fetchall()}
             _rebuild_after_ingest(conn, {"days": linked}, current_user().get("username"))
             conn.commit()
-            _audit("hrm_time_device_map", f"device {dev['id']} user {f.get('device_user')} -> employee {emp['id']}")
+            _audit("hrm_time_device_map", f"device {dev['id']} user {du}: employee "
+                   f"{', '.join(map(str, sorted(had))) or 'none'} -> {emp['id']}")
             flash("hrm.time.msg.mapped", "success")
     finally:
         conn.close()
@@ -1586,6 +1598,7 @@ def leave_admin():
             run = L.accrual_run(conn, request.args.get("preview_year", type=int), dry_run=True,
                                 employee_ids=R.scope_ids(conn, current_user()))
         everyone, coll = _emps(conn), None
+        tab = request.args.get("tab") or "types"
         if ctx["can_approve"] and request.args.get("from_date"):
             coll, err = R.collective_plan(conn, current_user(), request.args)
             if err:
@@ -1593,7 +1606,8 @@ def leave_admin():
         return render_template("hrm/time/leave_admin.html", rules=rules, cal=dict(cal) if cal else None, hols=hols,
                                emps=everyone, emp_id=emp_id, ledger=ledger, run=run, coll=coll,
                                depts=_departments(everyone), coll_types=R.collective_types(conn),
-                               st=E.settings(conn), year=E.today().year, tab=request.args.get("tab") or "types",
+                               st=E.settings(conn), year=E.today().year, tab=tab,
+                               booked=R.collective_bookings(conn, current_user()) if tab == "collective" and ctx["can_approve"] else [],
                                types=_names(ctx["leave_types"]), all_types=R.leave_types(conn, active=False),
                                active="hrm_time_leave_admin", **ctx)
     finally:
@@ -1612,6 +1626,19 @@ def collective_leave():
         return _la("collective", **{x: f.get(x) or None for x in ("leave_type", "from_date", "to_date", "dept")})
     flash("hrm.leave.msg.collective" if plan["people"] else "hrm.leave.msg.collective_none", "success" if plan["people"] else "error")
     return _la("collective", booked=len(plan["people"]), left=len(plan["skip"]))
+
+
+@bp.route("/time/leave-admin/collective/withdraw", methods=["POST"])
+@login_required
+@permission_required(APPROVE)
+def collective_withdraw():
+    """The shutdown moved, or the wrong department was chosen: one button takes the leave back for everybody."""
+    n, err = R.collective_withdraw(current_user(), request.form.get("id", type=int), request.form.get("reason"))
+    if err:
+        flash(_err(err), "error")
+        return _la("collective")
+    flash("hrm.leave.msg.collective_off", "success")
+    return _la("collective", back=n["back"], kept=n["kept"])
 
 
 def _la(tab, **kw):

@@ -25,7 +25,7 @@
     {% if rows %}
     <table class="tbl" data-lv-key="hrt-abs">
       <thead><tr><th data-i18n="hrm.time.col.employee">Employee</th><th data-i18n="hrm.time.col.department">Department</th>
-        <th data-i18n="hrm.time.abs.first">First day</th><th data-i18n="hrm.time.abs.last">Last day absent</th><th data-i18n="hrm.time.col.days">Days</th><th data-lv-label="Action"></th></tr></thead>
+        <th data-i18n="hrm.time.abs.first">First day</th><th data-i18n="hrm.time.abs.last">Last day absent</th><th data-i18n="hrm.time.col.days">Days</th><th data-i18n="hrm.pay.c.action">Action</th></tr></thead>
       <tbody>
       {% for r in rows %}
       <tr><td data-lv-primary>{{ r.employee_code }} · {{ r.employee_name }}</td><td>{{ r.department or '—' }}</td>
