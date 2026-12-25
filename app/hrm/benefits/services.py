@@ -114,16 +114,24 @@ def eligibility(conn, plan, emp_id, on=None):
     e = conn.execute("SELECT * FROM prob_employees WHERE id=? AND COALESCE(is_deleted,0)=0", (emp_id,)).fetchone()
     if not e:
         return "hrm.ben.err.not_found"
-    return _why_not(plan, dict(e), on)
+    return _why_not(plan, dict(e), on, _last_days(conn).get(emp_id))
 
 
-def _why_not(plan, e, on=None):
+def _last_days(conn):
+    """{employee_id: last working day} of the exits still open: the days payroll stops at."""
+    from app.hrm.payroll.runs import _open_exits
+    return _open_exits(conn)
+
+
+def _why_not(plan, e, on=None, last_day=None):
     """eligibility() for one prob_employees row already read."""
     if not plan["active"]:
         return "hrm.ben.elig.inactive"
     if (e.get("employment_status") or ("active" if e.get("active", 1) else "exited")) != "active":
         return "hrm.ben.elig.not_active"
     on = on or today()
+    if last_day and on > last_day:
+        return "hrm.ben.elig.leaving"
     if plan.get("effective_from") and on < plan["effective_from"]:
         return "hrm.ben.elig.not_yet"
     if plan.get("min_service_months"):
@@ -214,13 +222,13 @@ def enrol_many(user, form, apply=False):
         me = my_emp(conn, user)
         held = {r["employee_id"] for r in conn.execute("SELECT employee_id FROM hrm_ben_enrolments WHERE plan_id=? "
                                                        "AND status IN ('pending','enrolled')", (plan["id"],)).fetchall()}
-        ok, refused = [], {}
+        ok, refused, last_days = [], {}, _last_days(conn)
         for r in conn.execute(
                 "SELECT e.* FROM prob_employees e WHERE COALESCE(e.is_deleted,0)=0 AND (e.employment_status='active' OR "
                 f"(e.employment_status IS NULL AND COALESCE(e.active,1)=1)) AND {sql} ORDER BY e.employee_code",
                 params).fetchall():
             why = ("hrm.ben.err.self" if r["id"] == me else "hrm.ben.err.duplicate_enrol" if r["id"] in held
-                   else _why_not(plan, dict(r), start))
+                   else _why_not(plan, dict(r), start, last_days.get(r["id"])))
             if why:
                 refused.setdefault(why, []).append(r["employee_code"])
             else:

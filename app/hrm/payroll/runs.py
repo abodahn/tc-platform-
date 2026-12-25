@@ -24,6 +24,7 @@ from app.hrm.dbx import bulk_insert as _bulk_insert
 from app.hrm.payroll_engine import gl_export, guards, params, rates, tax
 from app.hrm.payroll_engine.ledger import DEDUCTION, EARNING, Component, fit_to_pay
 from app.hrm.payroll_engine.calculator import NON_TAXABLE_EARNINGS, EmployeeRunInput, calculate as kcalc
+from app.hrm.payroll_engine.settlement import days_off_until
 
 from . import advances, bell, inputs as pin, ledgers, outputs, rules as R, scope_j
 from .constants import INPUT_CODES, OT_CATEGORIES, VARIANCE_FLAG_PCT
@@ -309,48 +310,11 @@ def _gl_account(coa, code, category):
     return gl_export.account_for(coa.component_accounts, coa, code, category)
 
 
-def _after_exit(conn, leavers, last):
-    """{employee_id: {total: days}} the closed month counted AFTER a leaver's last day (the exit was
-    recorded after the close). Those days are already outside the pay: never deducted a second time."""
-    if not leavers:
-        return {}
-    from app.hrm.time import engine as te
-    from app.hrm.time.constants import EXC_COUNTED
-    out, end = {}, last.isoformat()
-    first_exit = min(leavers.values())
-
-    def add(eid, key, n):
-        d = out.setdefault(eid, {})
-        d[key] = d.get(key, ZERO) + k.days(n)
-    for r in conn.execute("SELECT employee_id, work_date FROM hrm_att_exceptions WHERE kind='absence' AND work_date>? "
-                          f"AND work_date<=? AND status IN ({','.join('?' * len(EXC_COUNTED))})",
-                          (first_exit, end, *EXC_COUNTED)).fetchall():
-        if r["work_date"] > leavers.get(r["employee_id"], end):
-            add(r["employee_id"], "absent_days", 1)
-    types = {r["code"]: r for r in conn.execute("SELECT code, is_paid, count_basis FROM hrm_leave_types").fetchall()}
-    wk, hol = te.calendar(conn)
-    for r in conn.execute("SELECT employee_id, leave_type, from_date, to_date, days FROM ppl_leave WHERE "
-                          "status='approved' AND to_date>? AND from_date<=?", (first_exit, end)).fetchall():
-        term, lt = leavers.get(r["employee_id"]), types.get(r["leave_type"] or "")
-        sick = (r["leave_type"] or "") == "sick"
-        if not term or not lt or (lt["is_paid"] and not sick):
-            continue                                  # the same rows as the month totals (time/engine)
-        s = max(date.fromisoformat(r["from_date"][:10]), date.fromisoformat(term) + timedelta(days=1))
-        e = min(date.fromisoformat(r["to_date"][:10]), last)
-        if s > e:
-            continue
-        n = te._working_days(s, e, wk, hol) if lt["count_basis"] == "working" else (e - s).days + 1
-        if r["days"] is not None and float(r["days"]) < 1:
-            n = min(n, 1) * Decimal("0.5")
-        add(r["employee_id"], "sick_days" if sick and lt["is_paid"] else "unpaid_leave_days", n)
-    return out
-
-
-def _days_in_month(att, after, start, on, outside, dm):
-    """The absent, unpaid and sick days a 30-day month can hold: without the days after the exit, never
-    more than the days owed. Calendar days fill it: 31 (or 28) unpaid days are a whole month, and a
+def _days_in_month(att, start, on, outside, dm):
+    """The absent, unpaid and sick days a 30-day month can hold: never more than the days owed. Calendar
+    days fill it: 31 (or 28) unpaid days are a whole month, and a
     person entitled to one day of a 31-day month keeps one day."""
-    att = dict(att, **{key: max(ZERO, att[key] - n) for key, n in (after or {}).items()})
+    att = dict(att)
     left = max(ZERO, dm - outside)
     owed = Decimal((date.fromisoformat(on) - date.fromisoformat(start)).days + 1)       # calendar days employed
     off = att["unpaid_leave_days"] + att["absent_days"]
@@ -389,7 +353,10 @@ def _calculate(conn, run_id, user):
     fp = _fp(batch, adjs, due, pen, _people_fp(conn, first, last, ben, exits))
     people, drafts = _population(conn, first, last, exits)
     missed = _missed_months(conn, period, people)
-    after = _after_exit(conn, {e["id"]: t for e, t, _h in people if t and t < last.isoformat()}, last)
+    # a leaver's days off end on the last working day, whatever the closed month counted after it
+    leavers = {e["id"]: t for e, t, _h in people if t and t < last.isoformat() and e["id"] in totals}
+    for eid, n in days_off_until(conn, leavers, first).items():
+        totals[eid].update(n)
     with_dest = outputs.with_destination(conn)
     retro_tax = (rules.get("P-RETRO-TAX") or {}).get("value")
     salaries = k.salary_rows(conn, first, last)
@@ -406,18 +373,18 @@ def _calculate(conn, run_id, user):
     year_mode = Decimal(str(year_rule.get("value") or 0)) if year_rule.get("status") == "active" else None
     years = {}
     if closing and year_mode is None:
-        issues.append({"severity": "Warning", "code": "TAX-YEAR", "employee_code": "", "message":
+        issues.append({"severity": "Warning", "code": "TAX-YEAR", "employee_code": "", "detail": len(closing), "message":
                        f"the income tax of the year is not settled for {len(closing)} people whose tax year closes in this "
                        "month: rule P-TAX-YEAR-SETTLE waits for Finance"})
     elif closing and year_mode in (1, 2):
         years, gaps = _tax_year(conn, period, closing)
         gaps += sum(1 for i in missed if years.pop(i, None))       # a month still owed: the year is not complete
         if gaps:
-            issues.append({"severity": "Warning", "code": "TAX-YEAR", "employee_code": "", "message":
+            issues.append({"severity": "Warning", "code": "TAX-YEAR-GAP", "employee_code": "", "detail": gaps, "message":
                            f"the income tax of the year is not settled for {gaps} people: they worked months of this year "
                            "that were not paid on this system"})
     for e, hire in drafts:
-        issues.append({"severity": "Warning", "code": "DRAFT-JOINER", "employee_code": e["employee_code"], "message":
+        issues.append({"severity": "Warning", "code": "DRAFT-JOINER", "employee_code": e["employee_code"], "detail": hire, "message":
                        f"hired on {hire}, the file is not activated yet: not paid in this run"})
     with params.overlay(R.overlay(rules), reset=True):
         for eid in sorted((set(batch) | set(adjs)) - {e["id"] for e, _t, _h in people}):
@@ -441,8 +408,9 @@ def _calculate(conn, run_id, user):
                 continue
             emp_issues = []
             if eid in missed:
-                emp_issues.append({"severity": "Warning", "code": "MISSED-MONTH", "employee_code": code, "message":
-                                   f"employed but not paid in {', '.join(missed[eid])}: pay it with an adjustment that "
+                months = ", ".join(missed[eid])
+                emp_issues.append({"severity": "Warning", "code": "MISSED-MONTH", "employee_code": code, "detail": months, "message":
+                                   f"employed but not paid in {months}: pay it with an adjustment that "
                                    "names the original month"})
             if any(v["currency"] != "EGP" for v in [basic, *sal.values()]):
                 emp_issues.append({"severity": "Critical", "code": "CURRENCY", "employee_code": code,
@@ -460,9 +428,9 @@ def _calculate(conn, run_id, user):
             join_day = min(int(hire[8:10]), 30) if hire and hire[:7] == period and hire > first.isoformat() else None
             term_day = min(int(term[8:10]), 30) if term and term[:7] == period and term < last.isoformat() else None
             dm, outside = Decimal(str(params.value("P-DAYS-MONTH"))), Decimal(rates.nonworking_days(join_day, term_day))
-            att = _days_in_month(att, after.get(eid), min(start, on), on, outside, dm)
+            att = _days_in_month(att, min(start, on), on, outside, dm)
             if eid in exits:
-                emp_issues.append({"severity": "Info", "code": "OPEN-EXIT", "employee_code": code,
+                emp_issues.append({"severity": "Info", "code": "OPEN-EXIT", "employee_code": code, "detail": exits[eid],
                                    "message": f"end of service in progress: paid to the last working day {exits[eid]}"})
             kw = {"join_day": join_day, "termination_day": term_day, "absence_days": att["absent_days"], "unpaid_days": att["unpaid_leave_days"],
                   "late_hours": Decimal(att["late_minutes"]) / 60,
@@ -471,7 +439,7 @@ def _calculate(conn, run_id, user):
             for cat, minutes in att["ot_minutes"].items():
                 f = OT_CATEGORIES.get(str(cat).lower())
                 if not f:
-                    emp_issues.append({"severity": "Critical", "code": "OT-CATEGORY", "employee_code": code,
+                    emp_issues.append({"severity": "Critical", "code": "OT-CATEGORY", "employee_code": code, "detail": str(cat),
                                        "message": f"unknown overtime category {cat!r}"})
                     continue
                 kw[f] = kw.get(f, ZERO) + Decimal(minutes) / 60
@@ -533,15 +501,16 @@ def _calculate(conn, run_id, user):
                 _settle_tax_year(r, years[eid], year_mode)
             owed = fit_to_pay(r)
             if owed:
-                emp_issues.append({"severity": "Warning", "code": "NOT-COVERED", "employee_code": code, "message":
-                                   f"deductions above the month's pay: {sum(Decimal(o['amount']) for o in owed)} "
+                left = str(sum(Decimal(o["amount"]) for o in owed))
+                emp_issues.append({"severity": "Warning", "code": "NOT-COVERED", "employee_code": code, "detail": left, "message":
+                                   f"deductions above the month's pay: {left} "
                                    "waits as a deduction of the next month"})
             if r.net > 0 and eid not in with_dest and (e.get("pay_group") or "").lower() != "cash":
                 emp_issues.append({"severity": "Warning", "code": "NO-PAY-DETAILS", "employee_code": code,
                                    "message": "no bank account, salary card or cash choice on file: the pay will be held"})
             for i in guards.check_run(r):
                 emp_issues.append({"severity": i.severity, "code": i.code, "employee_code": code,
-                                   "message": i.message})
+                                   "message": i.message, "detail": i.detail})
             if any(c.code == "MIN_WAGE_ADJ" and c.blocked_by and c.amount > 0 for c in r.components):
                 emp_issues.append({"severity": "Warning", "code": "BELOW-MIN-WAGE", "employee_code": code,
                                    "message": "pay is under the minimum wage; the top-up waits for the P-MIN-WAGE rule"})
@@ -570,7 +539,7 @@ def _calculate(conn, run_id, user):
             tot["deductions"] += r.total_deductions
             tot["net"] += r.net
             tot["prev_net"] += pn or ZERO
-    first_ones = ("TAX-YEAR", "DRAFT-JOINER", "MISSED-MONTH")          # the page shows the first 300
+    first_ones = ("TAX-YEAR", "TAX-YEAR-GAP", "DRAFT-JOINER", "MISSED-MONTH")          # the page shows the first 300
     issues.sort(key=lambda i: (i["severity"] != "Critical", i["code"] not in first_ones))
     conn.execute("DELETE FROM hrm_pay_lines WHERE run_id=?", (run_id,))
     conn.execute("DELETE FROM hrm_pay_run_emps WHERE run_id=?", (run_id,))
@@ -971,6 +940,10 @@ def mark_returned(run_id, emp_id, reference, user):
                              (run_id, emp_id, x["paid_at"])).rowcount or 0):
             conn.rollback()
             return "not_paid_yet"
+        if x["pay_channel"] is None:       # paid before the run kept a copy: the details on file stand for it
+            outputs.freeze_destinations(conn, run_id, [emp_id])
+            x = dict(conn.execute("SELECT * FROM hrm_pay_run_emps WHERE run_id=? AND employee_id=?", (run_id, emp_id)).fetchone(),
+                     paid_at=x["paid_at"])
         conn.execute("INSERT INTO hrm_pay_returns (run_id, employee_id, amount, paid_at, pay_channel, pay_bank_code, "
                      "pay_account_enc, pay_nid_enc, reference, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                      (run_id, emp_id, x["net"], x["paid_at"], x["pay_channel"], x["pay_bank_code"], x["pay_account_enc"],

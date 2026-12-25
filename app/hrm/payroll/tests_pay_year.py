@@ -184,7 +184,7 @@ def main():
         c.commit()
         was = settled(rid[12], "LATE")
         runs.recalculate(rid[12], su)
-        check("a person with a month still owed is not settled", was and not settled(rid[12], "LATE") and len(issues(rid[12], "TAX-YEAR")) == 1)
+        check("a person with a month still owed is not settled", was and not settled(rid[12], "LATE") and len(issues(rid[12], "TAX-YEAR-GAP")) == 1)
         c.execute("UPDATE hrm_pay_adjustments SET origin_period='2026-09' WHERE employee_id=?", (ids["LATE"],))
         c.commit()
         runs.recalculate(rid[12], su)
@@ -263,6 +263,47 @@ def main():
         check("the locked run is unchanged", runs.run_sha(c, rid[12]) == sha == R12["sha256"])
         check("a second return of the same person is possible", runs.mark_returned(rid[12], ids["HIGH"], "REF-2", fin2) is None
               and runs.release_held(rid[12], fin) == (1, None) and len(set(outputs.payment(c, runs.get_run(c, rid[12]))["batches"])) == 3)
+
+        # ---- a month paid by the version before paid_at existed: a transfer of it that bounces can be recorded
+        t11, who = "2026-12-02 08:00:00", (rid[11], ids["HIGH"])
+        c.execute("UPDATE hrm_pay_runs SET status='paid', disbursed_at=? WHERE id=?", (t11, rid[11]))
+        c.commit()
+        old = outputs.payment(c, runs.get_run(c, rid[11]))
+        emp11 = lambda: dict(c.execute("SELECT paid_at, pay_channel FROM hrm_pay_run_emps WHERE run_id=? AND employee_id=?", who).fetchone())  # noqa: E731
+        check("(the run as the old version left it)", emp11() == {"paid_at": None, "pay_channel": None})
+        schema.create_and_seed(c)
+        schema.create_and_seed(c)
+        check("the start of the new version stamps it with its own payment date", emp11() == {"paid_at": t11, "pay_channel": None})
+        check("an unpaid month is not stamped", not c.execute("SELECT 1 FROM hrm_pay_run_emps x JOIN hrm_pay_runs r ON r.id=x.run_id "
+              "WHERE r.status NOT IN ('disbursed','paid') AND x.paid_at IS NOT NULL").fetchone())
+        check("its bounced transfer is recorded", runs.mark_returned(*who, "REF-11", fin) is None)
+        schema.create_and_seed(c)
+        pf = outputs.payment(c, runs.get_run(c, rid[11]))
+        check("... and stays held after a restart, only that one", emp11()["paid_at"] is None and [b["employee_id"] for b in pf["blocked"]
+              if b["returned"]] == ["PY-HIGH"] and pf["blocked_count"] == old["blocked_count"] + 1 and pf["reconciled"], pf["blocked"])
+        check("... a colleague sends it again, once", runs.release_held(rid[11], fin2) == (1, None)
+              and runs.release_held(rid[11], fin2)[1] == "held_none_ready")
+        first = outputs.payment(c, runs.get_run(c, rid[11]), t11)
+        check("... and the first file still says what was sent", (first["cash"], first["total"], first["reference"])
+              == (old["cash"], old["total"], old["reference"]), first["cash"])
+
+        # ---- every warning of a run has its text in the three languages; the figure is beside it
+        import re
+        here = os.path.dirname(os.path.abspath(__file__))
+        read = lambda *p: open(os.path.join(here, *p), encoding="utf-8").read()          # noqa: E731
+        codes = set(re.findall(r'"code": "([A-Z-]+)"', read("runs.py"))) | set(re.findall(
+            r'Issue\(\w+, "([A-Z0-9-]+)"', read("..", "payroll_engine", "guards.py"))) | set(re.findall(
+                r'blocked_by=[^)\n]*"(OP-\d+)"', read("..", "payroll_engine", "calculator.py")))
+        for lang in ("en", "ar", "tr"):
+            words = json.loads(read("..", "..", "static", "i18n", lang + ".json"))
+            check(f"warnings: every code has its text ({lang})", len(codes) > 20 and not [x for x in codes if "hrm.pay.iss." + x not in words],
+                  [x for x in codes if "hrm.pay.iss." + x not in words])
+        got = [i.get("detail") for i in issues(rid[9], "DRAFT-JOINER")]
+        cl = app.test_client()
+        with cl.session_transaction() as s:
+            s["uid"], s["ep"] = 1, int(c.execute("SELECT session_epoch FROM users WHERE id=1").fetchone()["session_epoch"] or 0)
+        html = cl.get(f"/hr/payroll/runs/{rid[9]}").get_data(as_text=True)
+        check("warnings: the date stands beside the text, not in it", got == ["2026-09-10"] and "</span> <bdi>2026-09-10</bdi>" in html, got)
 
         # ---- payslips: all of a month in one file; the pages through the browser
         c.execute("UPDATE prob_employees SET user_id=? WHERE id=?", (users["py.mgr"]["id"], ids["EVEN"]))

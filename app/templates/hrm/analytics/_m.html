@@ -37,6 +37,7 @@
 {%- elif kind == 'movement' -%}<span class="tag" data-i18n="hrm.an.mv.{{ v }}">{{ v }}</span>
 {%- elif kind == 'exit_kind' -%}{% if v %}<span data-i18n="hrm.exit.k.{{ v }}">{{ v }}</span>{% endif %}
 {%- elif kind == 'stage' -%}<span data-i18n="hrm.an.stage.{{ v }}">{{ v|replace('_', ' ') }}</span>
+{%- elif v == '—' -%}—
 {%- elif kind == 'code' -%}<span data-i18n="{{ 'hrm.an.er.' if v == 'small_groups' else {'category': 'hrm.er.type.', 'status': 'hrm.er.st.', 'severity': 'hrm.safe.sev.'}.get(col, '') }}{{ v }}">{{ (v or '')|replace('_', ' ')|capitalize }}</span>
 {%- elif kind == 'date' -%}<span dir="ltr">{{ v }}</span>
 {%- else -%}{{ v }}{%- endif -%}

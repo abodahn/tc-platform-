@@ -150,7 +150,7 @@
         <td class="pay-num">{{ money(e.deductions) }}</td>
         <td class="pay-num"><b>{{ money(e.net) }}</b></td>
         <td class="pay-num {{ 'pay-bad' if e.flag }}">{{ money(e.variance) }}</td>
-        <td>{% for i in e.issues %}<span class="tag {{ 'pay-bad' if i.severity == 'Critical' }}" {% if show_amounts %}title="{{ i.message }}"{% endif %}><bdi>{{ i.code }}</bdi></span> {% endfor %}</td>
+        <td>{% for i in e.issues %}<span class="tag {{ 'pay-bad' if i.severity == 'Critical' }}" {% if show_amounts %}data-i18n-title="hrm.pay.iss.{{ i.code }}" title="{{ i.message }}"{% endif %}><bdi>{{ i.code }}</bdi></span> {% endfor %}</td>
       </tr>
       {% else %}
       <tr><td colspan="6" class="muted" data-i18n="hrm.pay.run.no_emps">No employees in this run.</td></tr>
@@ -170,7 +170,7 @@
   <div class="panel-pad">
     <table class="tbl lv-cards pay-cards">
       <thead><tr><th data-i18n="hrm.pay.c.employee">Employee</th><th data-i18n="hrm.pay.c.severity">Severity</th><th data-i18n="hrm.pay.c.code">Code</th><th data-i18n="hrm.pay.c.message">Detail</th></tr></thead>
-      <tbody>{% for i in run.issues[:300] %}<tr><td data-lv-primary><bdi>{{ i.employee_code }}</bdi></td><td class="{{ 'pay-bad' if i.severity == 'Critical' }}" data-i18n="hrm.pay.sev.{{ i.severity }}">{{ i.severity }}</td><td><bdi>{{ i.code }}</bdi></td><td class="pay-trace">{% if show_amounts %}<span data-i18n="hrm.pay.iss.{{ i.code }}">{{ i.message }}</span>{% else %}•••{% endif %}</td></tr>{% endfor %}</tbody>
+      <tbody>{% for i in run.issues[:300] %}<tr><td data-lv-primary><bdi>{{ i.employee_code }}</bdi></td><td class="{{ 'pay-bad' if i.severity == 'Critical' }}" data-i18n="hrm.pay.sev.{{ i.severity }}">{{ i.severity }}</td><td><bdi>{{ i.code }}</bdi></td><td class="pay-trace">{% if show_amounts %}<span data-i18n="hrm.pay.iss.{{ i.code }}">{{ i.message }}</span>{% if i.detail %} <bdi>{{ i.detail }}</bdi>{% endif %}{% else %}•••{% endif %}</td></tr>{% endfor %}</tbody>
     </table>
   </div>
 </div>
