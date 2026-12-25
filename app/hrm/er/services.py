@@ -1015,13 +1015,19 @@ def _suspension_days(conn, emp_id, start, n):
 
 
 def _serve_suspension(conn, c, who):
-    """The suspension days become days off on the roster, so the penalty is the only deduction and nobody is
-    asked to explain them. A day the person worked anyway stays a worked day; a closed month is never
-    touched. -> how many of the days a closed month already took from the pay as absence."""
+    """The days that stand become days off, so the penalty is the only deduction. -> how many of them a closed
+    month already took from the pay as absence."""
+    return len(_days_off(conn, c, (c["suspend_dates"] or "").split(",")[:int(effective_days(c))]
+                         if c["suspend_dates"] else [], who))
+
+
+def _days_off(conn, c, days, who):
+    """These days of a suspension become days off on the roster: no deduction, and nobody is asked to explain
+    them. A day the person worked anyway stays a worked day; a closed month is never touched.
+    -> the days a closed month already took from the pay as absence."""
     from app.hrm.time import constants as TC, engine as T
-    days = (c["suspend_dates"] or "").split(",")[:int(effective_days(c))] if c["suspend_dates"] else []
     if not days:
-        return 0
+        return []
     emp, ph, now = c["employee_id"], ",".join("?" * len(days)), utcnow()
     worked = {r["work_date"] for r in conn.execute(
         f"SELECT work_date FROM ppl_attendance WHERE employee_id=? AND status IN ('present','late','mission') "
@@ -1037,11 +1043,61 @@ def _serve_suspension(conn, c, who):
     S.audit(conn, {"username": who}, "hrm_er_suspension_roster",
             f"{c['ref']}: {', '.join(d for d in days if d not in worked and d not in closed) or 'no day'} -> off")
     if not closed:
-        return 0
-    return int(conn.execute(
-        "SELECT COUNT(*) AS n FROM hrm_att_exceptions WHERE employee_id=? AND kind='absence' "
-        f"AND status IN ({','.join('?' * len(TC.EXC_COUNTED))}) AND work_date IN ({','.join('?' * len(closed))})",
-        [emp] + list(TC.EXC_COUNTED) + closed).fetchone()["n"] or 0)
+        return []
+    return [r["work_date"] for r in conn.execute(
+        "SELECT work_date FROM hrm_att_exceptions WHERE employee_id=? AND kind='absence' "
+        f"AND status IN ({','.join('?' * len(TC.EXC_COUNTED))}) AND work_date IN ({','.join('?' * len(closed))}) ORDER BY work_date",
+        [emp] + list(TC.EXC_COUNTED) + closed).fetchall()]
+
+
+def _absence_pay(conn, emp_id, period, n):
+    """What payroll takes for `n` days of absence in that month (basic at the daily rate, allowances if they
+    follow the days), from the salary and the rules in force there. None without a salary on file."""
+    from decimal import Decimal
+    from app.hrm import contracts as k
+    from app.hrm.payroll import rules as PR, runs
+    from app.hrm.payroll_engine import params, rates
+    first, last = runs.bounds(period)
+    sal, _ = k.salary_over(k.salary_rows(conn, first, last).get(emp_id) or [], first, last)
+    if not sal.get("basic"):
+        return None
+    sal.pop("insurance_wage", None)                          # a base for social insurance, never paid
+    ov = PR.overlay(PR.in_force(conn, last))
+    with params.overlay(ov, reset=True):
+        day = rates.daily_rate(sal.pop("basic")["amount"])
+        if str(ov.get("P-ALW-PRORATE") or "0") not in ("0", "0.0"):
+            day += sum((v["amount"] for v in sal.values()), Decimal("0")) / Decimal(str(params.value("P-DAYS-MONTH")))
+    return k.money(day * n)
+
+
+def _undo_suspension(conn, c, user):
+    """The appeal cancelled the suspension, or part of it: the worker was sent home for nothing on the days
+    that no longer stand. Days already past become days off; what a closed month took for them comes back
+    as one adjustment per month in the next open one, for payroll's checker.
+    shortcut: runs at the decision only; appeals decided before this existed are put right by hand."""
+    from app.hrm.payroll import ledgers
+    if c["outcome_code"] != "suspension" or not c["suspend_dates"]:
+        return
+    days = [d for d in c["suspend_dates"].split(",")[int(effective_days(c) or 0):] if d <= today().isoformat()]
+    lost, emp = {}, c["employee_id"]
+    for d in _days_off(conn, c, days, user["username"]):
+        lost.setdefault(d[:7], []).append(d)
+    left = conn.execute("SELECT employment_status FROM prob_employees WHERE id=?", (emp,)).fetchone()["employment_status"] == "exited"
+    for month, ds in sorted(lost.items()):
+        ref, target = f"ER case {c['ref']}", ledgers.next_open_month(conn, month)
+        amount = None if left else _absence_pay(conn, emp, month, len(ds))
+        if amount:
+            conn.execute("INSERT INTO hrm_pay_adjustments (employee_id, target_period, origin_period, code, label, category, "
+                         "amount, reason, evidence, status, maker, created_at) VALUES (?,?,?,'RETRO',?,'EARNING',?,?,?,"
+                         "'pending','system',?)", (emp, target, month, f"رد أيام إيقاف ملغاة {month}", str(amount),
+                                                   f"{ref}: suspension cancelled on appeal, absent {', '.join(ds)}"[:300], ref, utcnow()))
+        # no salary on file, or the salary has stopped: payroll settles the days by hand
+        B.to_perm(conn, "hrm_payroll_approve", f"hrm:er:{c['id']}:suspend_back:{month}",
+                  "Payroll adjustment to check" if amount else "Suspension days to pay back",
+                  f"Adjustment for {target} waiting for a checker" if amount else f"{c['ref']}: {len(ds)} day(s) of {month}",
+                  "/hr/payroll/adjustments", exclude=_subject_accounts(conn, emp))
+        S.audit(conn, user, "hrm_er_suspension_back", f"{c['ref']}: {', '.join(ds)} taken as absence in {month} -> "
+                + (f"adjustment for {target}, waiting for payroll" if amount else "payroll told, no amount"))
 
 
 def send_penalty(user, cid):
@@ -1196,6 +1252,7 @@ def _pre_appeal(conn, inst, task, decision, user):
           + (f"\nعدد الأيام بعد التخفيف: {d['days']}" if d["days"] else ""), "employee")
     _bell_employee(conn, c, "appeal_decided", "HR appeal decided", f"{c['ref']}: the appeal was decided")
     S.audit(conn, user, "hrm_er_appeal_decide", f"{c['ref']}: {d['outcome']}")
+    _undo_suspension(conn, _case(conn, c["id"]), user)
     _final(conn, c["id"])
     return None
 

@@ -46,6 +46,24 @@ def pure():
     check("half-day leave: missing the other half is an absence of half a shift",
           r["status"] == "absent" and r["exceptions"] == {"absence": 225}, r)
     check("full-day leave still clears the day", ev([], on_leave="annual")["status"] == "leave")
+    # an approved permission: only the minutes outside it are late or early
+    P1 = [(at(8), at(10))]
+    check("permission until 10:00, arrival 09:50: not late", ev([at(9, 50), at(16)], perms=P1)["exceptions"] == {})
+    check("... arrival 10:15: 15 minutes late, not 135", ev([at(10, 15), at(16)], perms=P1)["exceptions"] == {"late": 15})
+    check("... arrival 10:05: inside the grace", ev([at(10, 5), at(16)], perms=P1)["exceptions"] == {})
+    check("no permission: late from the start of the shift", ev([at(10, 15), at(16)])["exceptions"] == {"late": 135})
+    P2 = [(at(14), at(16))]
+    check("permission from 14:00, left 14:05: not early", ev([at(8), at(14, 5)], perms=P2)["exceptions"] == {})
+    check("... left 13:30: 30 minutes early, not 150", ev([at(8), at(13, 30)], perms=P2)["exceptions"] == {"early_leave": 30})
+    check("a permission in the middle of the day excuses only its own minutes",
+          ev([at(11), at(16)], perms=[(at(9), at(10))])["exceptions"] == {"late": 120})
+    check("two permissions that overlap count once",
+          ev([at(11, 30), at(16)], perms=[(at(9), at(11)), (at(8), at(10))])["exceptions"] == {"late": 30})
+    dn = d + timedelta(days=1)
+    check("night shift: permission 23:00-01:00, arrival 01:20 is 20 minutes late",
+          ev([at(1, 20, dn), at(7, 0, dn)], s=night, perms=[(at(23), at(1, 0, dn))])["exceptions"] == {"late": 20})
+    check("night shift: permission from 05:00, left 04:30 is 30 minutes early",
+          ev([at(23), at(4, 30, dn)], s=night, perms=[(at(5, 0, dn), at(7, 0, dn))])["exceptions"] == {"early_leave": 30})
     # reduced hours
     check("reduced hours: an hour late inside the entitlement", ev([at(9), at(16)], reduced=60)["exceptions"] == {})
     r = ev([at(8, 40), at(15)], reduced=60)

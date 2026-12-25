@@ -391,6 +391,94 @@ def run():
               and q1("SELECT COUNT(*) AS n FROM hrm_roster WHERE employee_id=? AND status='off' AND source='suspension'",
                      emp["G-W2"])["n"] == 2, rv)
 
+        # ---- the worker appeals the suspension: the days that no longer stand cost them nothing ----------
+        from app.hrm.time import engine as T
+        off3 = "2026-03-02,2026-03-03,2026-03-04"
+
+        def sql(*stmts):
+            cx_ = _gdb()
+            for s_, *a_ in stmts:
+                cx_.execute(s_, a_)
+            cx_.commit()
+            cx_.close()
+        sql(("INSERT INTO hrm_shifts (code, name_en, start_time, end_time, break_minutes, active) VALUES ('ERDAY','ERDAY','08:00','16:00',30,1)",))
+        sh = q1("SELECT id FROM hrm_shifts WHERE code='ERDAY'")["id"]
+
+        def appeal_walk(code, outcome, days, closed, left=False):
+            """Three days at home in March, then the appeal through the real pages. -> (employee, case) ids"""
+            sql(("INSERT INTO prob_employees (employee_code, employee_name, department, hire_date, active, is_deleted, "
+                 "employment_status) VALUES (?, 'Demo suspended', 'Demo Sewing', '2020-01-01', 1, 0, 'active')", code),)
+            w = q1("SELECT id FROM prob_employees WHERE employee_code=?", code)["id"]
+            for comp, amt in (("basic", "9000"), ("housing", "600"), ("insurance_wage", "3000")):
+                sql(("INSERT INTO hrm_salaries (employee_id, component, amount, currency, valid_from) VALUES (?,?,?,'EGP','2020-01-01')",
+                     w, comp, amt))
+            for d_ in off3.split(","):
+                sql(("INSERT INTO hrm_roster (employee_id, work_date, shift_id, status, source) VALUES (?,?,?,'planned','manual')", w, d_, sh))
+            i, _ = E.open_case(U("g.spec"), {"employee_id": w, "case_type": "disciplinary", "title": "Demo " + code})
+            E.record_step(U("g.spec"), i, {"stage": "notified", "body": "Demo allegation"})
+            E.record_step(U("g.spec"), i, {"stage": "responded", "outcome": "statement", "body": "Written answer (demo)"})
+            wf.act(task(i, "investigate")["id"], U("g.spec"), "approve", None)
+            hrm.post(f"/hr/er/cases/{i}/decide", data=dict(D, outcome="suspension", days="3", rationale="Demo", suspend_from=S.today().isoformat()))
+            sql(("UPDATE hrm_er_cases SET suspend_dates=? WHERE id=?", off3, i))
+            cx_ = _gdb()
+            T.build_range(cx_, "2026-03-02", "2026-03-04", [w], "test")
+            cx_.commit()
+            cx_.close()
+            spec.post(f"/hr/er/cases/{i}/appeal", data=dict(D, grounds="Demo grounds"))
+            if closed:
+                sql(("INSERT INTO hrm_att_periods (period, status) VALUES ('2026-03', 'closed')",))
+            if left:
+                sql(("UPDATE prob_employees SET employment_status='exited' WHERE id=?", w))
+            fm.post(f"/hr/er/cases/{i}/appeal-decide", data=dict(D, appeal_outcome=outcome, appeal_text="Demo", appeal_days=days))
+            out = (w, i, E.send_penalty(U("g.spec"), i))
+            sql(("DELETE FROM hrm_att_periods WHERE period='2026-03'",))
+            return out
+
+        def absent(w):
+            return [r_["work_date"][-2:] for r_ in rows("SELECT work_date FROM hrm_att_exceptions WHERE employee_id=? AND kind='absence' "
+                                                       "AND status='open' ORDER BY work_date", w)]
+
+        def back(w):
+            return [(r_["amount"], r_["category"], r_["origin_period"], r_["target_period"], r_["status"], r_["maker"])
+                    for r_ in rows("SELECT * FROM hrm_pay_adjustments WHERE employee_id=?", w)]
+
+        def rows(s_, *a_):
+            cx_ = _gdb()
+            try:
+                return [dict(r_) for r_ in cx_.execute(s_, a_).fetchall()]
+            finally:
+                cx_.close()
+
+        def pen_days(w):
+            return [str(r_["days"]).split(".")[0] for r_ in rows("SELECT days FROM hrm_penalty_ledger WHERE employee_id=?", w)]
+        w, i, rv = appeal_walk("G-U1", "upheld", "", False)
+        check("appeal upheld, month open: no absence is left on any of the three days, no penalty, nothing to pay back",
+              case(i)["appeal_outcome"] == "upheld" and absent(w) == [] and back(w) == [] and pen_days(w) == []
+              and rv == "hrm.er.err.not_final", (absent(w), back(w), rv))
+        w, i, rv = appeal_walk("G-U2", "partly_upheld", "1", False)
+        check("partly upheld, month open: one penalty day, the other two cost nothing",
+              rv is None and absent(w) == [] and back(w) == [] and pen_days(w) == ["1"], (absent(w), back(w), pen_days(w), rv))
+        w, i, rv = appeal_walk("G-U3", "dismissed", "", False)
+        check("dismissed, month open: three penalty days, no absence on top",
+              rv is None and absent(w) == [] and back(w) == [] and pen_days(w) == ["3"], (absent(w), back(w), pen_days(w), rv))
+        w, i, rv = appeal_walk("G-U4", "upheld", "", True)          # 9000 / 30 + 600 / 30 = 320 a day
+        check("upheld after the month closed: the three absences come back in the next month, for payroll's checker",
+              absent(w) == ["02", "03", "04"] and back(w) == [("960.00", "EARNING", "2026-03", "2026-04", "pending", "system")]
+              and pen_days(w) == [] and q1("SELECT 1 AS x FROM notifications WHERE ext_key LIKE ?", f"hrm:er:{i}:suspend_back:2026-03:%"),
+              (absent(w), back(w), rv))
+        check("... audited without the amount", "960" not in q1("SELECT detail FROM audit_logs WHERE action='hrm_er_suspension_back' "
+                                                             "ORDER BY id DESC LIMIT 1")["detail"])
+        w, i, rv = appeal_walk("G-U5", "partly_upheld", "1", True)
+        check("partly upheld after the close: the absence of the first day is its penalty, two days come back",
+              rv == "hrm.er.err.suspend_paid" and [b_[0] for b_ in back(w)] == ["640.00"] and pen_days(w) == [], (back(w), pen_days(w), rv))
+        w, i, rv = appeal_walk("G-U6", "dismissed", "", True)
+        check("dismissed after the close: the absences stay, no penalty on top, nothing back",
+              rv == "hrm.er.err.suspend_paid" and back(w) == [] and pen_days(w) == [], (back(w), pen_days(w), rv))
+        w, i, rv = appeal_walk("G-U7", "upheld", "", True, left=True)
+        check("upheld for somebody who left: no adjustment no salary would pay, payroll is told instead",
+              back(w) == [] and q1("SELECT 1 AS x FROM notifications WHERE title='Suspension days to pay back' AND ext_key LIKE ?",
+                                   f"hrm:er:{i}:suspend_back:%"), back(w))
+
         # ---- payroll link: the confirmed cap is re-checked; after the cut-off the next open month -----
         nxt = (S.today().replace(day=1) + timedelta(days=32)).strftime("%Y-%m")
         with app.app_context():

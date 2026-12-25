@@ -483,20 +483,24 @@ def evaluate(d, status, sh, punches, st, on_leave=None, perms=(), now=None, half
     g_late = sh["grace_late"] if sh.get("grace_late") is not None else _int(st.get("time.late_grace_minutes"), 0)
     g_early = sh["grace_early"] if sh.get("grace_early") is not None else _int(st.get("time.late_grace_minutes"), 0)
 
-    def covered(a, b):
-        return any(pa <= a and b <= pb for pa, pb in perms)
+    def unexcused(a, b):          # minutes of a..b that no approved permission covers
+        n, at = 0, a
+        for pa, pb in sorted(perms):
+            n += max(int((min(pa, b) - at).total_seconds() // 60), 0)
+            at = max(at, pb)
+        return n + max(int((b - at).total_seconds() // 60), 0)
 
     left = int(reduced or 0)      # the reduced-hours minutes of the day, used once
-    late = int((ps[0] - start).total_seconds() // 60)
-    if late > int(g_late or 0) and not covered(start, ps[0]):
+    late = unexcused(start, ps[0])
+    if late > int(g_late or 0):
         used = min(left, late)
         late, left = late - used, left - used
         if late > int(g_late or 0):
             res["late"] = late
             res["exceptions"]["late"] = late
     if len(ps) > 1:
-        early = int((end - ps[-1]).total_seconds() // 60)
-        if early > int(g_early or 0) and not covered(ps[-1], end):
+        early = unexcused(ps[-1], end)
+        if early > int(g_early or 0):
             early -= min(left, early)
         else:
             early = 0

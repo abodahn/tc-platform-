@@ -232,7 +232,7 @@
     </div>
     {% if coll.skip %}
     <h4 class="mt-4" data-i18n="hrm.leave.col.left_out">People left out</h4>
-    <ul class="tl">{% for s in coll.skip %}<li><b>{{ s.e.employee_code }} · {{ s.e.employee_name }}</b><span class="muted-s"><span data-i18n="hrm.leave.col.why_{{ s.why }}">{{ {'own': 'Your own leave: send it as a normal request', 'not_employed': 'Not employed on all of these days', 'overlap': 'Already has leave or a request on these days', 'balance': 'Not enough balance'}[s.why] }}</span>{% if s.left is not none %} (<bdi dir="ltr">{{ s.left|string|replace('.000', '') }}</bdi>){% endif %}</span></li>{% endfor %}</ul>{% endif %}
+    <ul class="tl">{% for s in coll.skip %}<li><b>{{ s.e.employee_code }} · {{ s.e.employee_name }}</b><span class="muted-s"><span data-i18n="hrm.leave.col.why_{{ s.why }}">{{ {'own': 'Your own leave: send it as a normal request', 'not_employed': 'Not employed on all of these days', 'overlap': 'Already has leave or a request on these days', 'trip': 'On a booked business trip on these days', 'balance': 'Not enough balance'}[s.why] }}</span>{% if s.left is not none %} (<bdi dir="ltr">{{ s.left|string|replace('.000', '') }}</bdi>){% endif %}</span></li>{% endfor %}</ul>{% endif %}
     {% if coll.people %}
     <details class="more"><summary data-i18n="hrm.leave.col.gets">People who get it</summary>
       <ul class="tl">{% for e in coll.people %}<li>{{ e.employee_code }} · {{ e.employee_name }}</li>{% endfor %}</ul></details>
@@ -246,6 +246,23 @@
     {% endif %}
   </div>
 </div>
+{% if can_approve and (booked or A.get('back') is not none) %}
+<div class="panel mt-4" id="booked">
+  <div class="panel-head"><h3 data-i18n="hrm.leave.col.list">Collective leaves booked</h3><span class="badge-count">{{ booked|length }}</span></div>
+  <div class="panel-pad">
+    {% if A.get('back') is not none %}<div class="kpis"><div class="kpi"><b>{{ A.get('back')|int(0) }}</b><span data-i18n="hrm.leave.col.withdrawn">People whose days came back</span></div>
+      <div class="kpi"><b>{{ A.get('kept')|int(0) }}</b><span data-i18n="hrm.leave.col.kept">People who keep it (closed month, or your own leave)</span></div></div>{% endif %}
+    <ul class="tl">{% for b in booked %}<li><b>{{ lname(types.get(b.leave_type), b.leave_type) }} · <bdi dir="ltr">{{ b.from_date }}{% if b.to_date != b.from_date %} → {{ b.to_date }}{% endif %}</bdi></b>
+      <span class="muted-s">{{ b.n }} <span data-i18n="hrm.leave.col.people">people</span>{% if b.reason %} · {{ b.reason|ut }}{% endif %}</span>
+      <details class="more"><summary data-i18n="hrm.leave.col.withdraw_all">Withdraw it for everybody</summary>
+      <form method="post" action="{{ url_for('hrm_time.collective_withdraw') }}" onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('hrm.leave.col.withdraw_ask')) || 'Withdraw this leave for everybody who still has it?')">{{ csrf() }}<input type="hidden" name="id" value="{{ b.id }}">
+        <p class="muted-s" data-i18n="hrm.leave.col.withdraw_note">Everyone gets the days back and is told. Days already past are judged by the clock again: whoever did not come is absent. Closed months stay as they are.</p>
+        <div class="field"><label for="cw-{{ b.id }}" data-i18n="hrm.time.new.reason">Reason</label><input id="cw-{{ b.id }}" name="reason" maxlength="500" required></div>
+        <div class="acts"><button class="btn btn-ghost" data-i18n="hrm.leave.col.withdraw_all">Withdraw it for everybody</button></div>
+      </form></details></li>{% endfor %}</ul>
+  </div>
+</div>
+{% endif %}
 
 {% else %}
 <div class="panel">
