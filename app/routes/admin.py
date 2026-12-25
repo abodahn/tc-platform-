@@ -424,6 +424,7 @@ def import_users():
     import io as _io
     import csv as _csv
     import base64 as _b64
+    from app.hrm.admin.services import role_changed
     alphabet = _string.ascii_letters + _string.digits + "!@#$%*?"
     now = utcnow()
     created = skipped = errors = 0
@@ -440,10 +441,11 @@ def import_users():
                     skipped += 1
                     continue
                 pw = shared if mode == "shared" else "".join(_secrets.choice(alphabet) for _ in range(12))
-                conn.execute(
+                uid = conn.execute(
                     "INSERT INTO users (username,password_hash,full_name,email,role,created_at) "
                     "VALUES (?,?,?,?,?,?)",
-                    (u, generate_password_hash(pw), r["full_name"] or u, r["email"], role, now))
+                    (u, generate_password_hash(pw), r["full_name"] or u, r["email"], role, now)).lastrowid
+                role_changed(conn, current_user(), uid, u, {"role": None}, {"role": role})    # HR hears of HR roles
                 created += 1
                 if mode != "shared":
                     creds.append((u, r["full_name"], r["email"], pw))

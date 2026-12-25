@@ -23,7 +23,7 @@
   <button class="btn btn-primary btn-sm mt-4" data-i18n="hrm.core.c.next">Next</button>
 </div></form>
 {% else %}
-<form method="post" class="panel">
+<form method="post" class="panel" data-once>
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <input type="hidden" name="employee_id" value="{{ emp.id }}">
   <div class="panel-pad">

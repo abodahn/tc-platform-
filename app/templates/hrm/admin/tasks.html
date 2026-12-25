@@ -4,6 +4,11 @@
 {% set back_parent = url_for('hrm.hub') %}
 {% block head %}{{ ui.style() }}{% endblock %}
 {% block content %}
+{% macro left(d) %}
+          {% if d.left %}<details style="margin-top:6px"><summary class="tag" style="border-color:var(--crit);color:var(--crit);cursor:pointer" data-i18n="hrm.adm.tk.left">Some steps are not handed over</summary>
+            <div class="muted" style="font-size:14px;margin-top:6px"><span data-i18n="hrm.adm.tk.left_help">These steps stay with their owner, because the stand-in does not have the HR right to do them. Move an urgent one by hand, or choose a stand-in who has the right.</span>
+              <ul style="margin:6px 0;padding-inline-start:18px">{% for p in d.left %}<li><b data-i18n="hrm.proc.{{ p.key }}">{{ p.key }}</b>: {% for s in p.steps %}<span data-i18n="{{ ui.step_key(p.key) }}{{ s }}">{{ s|replace('_', ' ')|capitalize }}</span>{{ ', ' if not loop.last }}{% endfor %}</li>{% endfor %}</ul></div></details>{% endif %}
+{% endmacro %}
 <div class="hra">
 <div class="page-head">
   <div>
@@ -132,7 +137,8 @@
       {% for d in rows %}
       <tr><td><b>{{ d[who ~ '_name'] or d[who ~ '_un'] }}</b> <span class="muted" dir="ltr">{{ d[who ~ '_un'] }}</span></td>
         <td><span dir="ltr">{{ d.start_date }} → {{ d.end_date }}</span>
-          {% if not d.active %}<span class="tag" data-i18n="hrm.adm.tk.ended">Ended</span>{% elif d.end_date < today %}<span class="tag" data-i18n="hrm.adm.tk.expired">Expired</span>{% endif %}</td>
+          {% if not d.active %}<span class="tag" data-i18n="hrm.adm.tk.ended">Ended</span>{% elif d.end_date < today %}<span class="tag" data-i18n="hrm.adm.tk.expired">Expired</span>{% endif %}
+          {{ left(d) }}</td>
         <td>{{ d.reason|ut }}</td>
         <td>{% if d.active and d.end_date >= today %}<form method="post" action="{{ url_for('hrm_adm.delegation_end', did=d.id) }}">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-ghost btn-sm" data-i18n="hrm.adm.tk.end">End now</button></form>{% endif %}</td></tr>
@@ -166,7 +172,8 @@
     <tbody>
     {% for d in every %}
     <tr><td><b>{{ d.from_name or d.from_un }}</b></td><td>{{ d.to_name or d.to_un }}</td>
-      <td><span dir="ltr">{{ d.start_date }} → {{ d.end_date }}</span></td>
+      <td><span dir="ltr">{{ d.start_date }} → {{ d.end_date }}</span>
+          {{ left(d) }}</td>
       <td><form method="post" action="{{ url_for('hrm_adm.delegation_end', did=d.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <button class="btn btn-ghost btn-sm" data-i18n="hrm.adm.tk.end">End now</button></form></td></tr>
     {% endfor %}

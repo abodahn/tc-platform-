@@ -582,7 +582,7 @@ def employee_link(emp_id):
 @permission_required(*p0.LINK_PERMS)
 def links():
     user = current_user()
-    return render_template("hrm/core/links.html", suggestions=S.unlinked_suggestions(),
+    return render_template("hrm/core/links.html", suggestions=S.unlinked_suggestions(user=user),
                            users=S.link_candidates(request.args.get("q", "").strip()), q=request.args.get("q", ""),
                            active="hrm_links")
 

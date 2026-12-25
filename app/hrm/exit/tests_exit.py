@@ -380,8 +380,8 @@ def s_advances(E):
     eid, un = person(E, user=True)
     c.execute("UPDATE users SET sig_png='data:image/png;base64,ZGVtbw==' WHERE username='tj.pm'")
     c.commit()
-    ask = lambda: ADV.request(E.U(un), eid, "advance", "300", "1", "Demo")[0]
-    a1, a2 = ask(), ask()
+    ask = lambda n: ADV.request(E.U(un), eid, "advance", n, "1", "Demo")[0]
+    a1, a2 = ask("300"), ask("301")         # two different ones: the same one twice is refused
     ia = {a: E.one("SELECT wf_instance_id AS i FROM hrm_advances WHERE id=?", (a,))["i"] for a in (a1, a2)}
     E.act("tj.mgr", "manager", ia[a2])
     r = E.act("tj.pm", "payroll_manager", ia[a2])

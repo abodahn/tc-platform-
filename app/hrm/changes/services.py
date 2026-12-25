@@ -213,6 +213,7 @@ def create(user, form):
         kind = form.get("kind")
         if kind not in KINDS:
             return None, "hrm.chg.err.kind"
+        conn.execute("UPDATE prob_employees SET id=id WHERE id=?", (emp["id"],))      # two clicks at once: one waits
         if conn.execute("SELECT 1 FROM hrm_changes WHERE employee_id=? AND status='in_review'", (emp["id"],)).fetchone():
             return None, "hrm.chg.err.open"
         vals, route_pct = _build(conn, user, emp, kind, form)

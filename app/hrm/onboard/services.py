@@ -200,12 +200,30 @@ def get_plan(conn, pid):
     return p
 
 
-def list_plans(conn, status=None, hm_user=None):
+def _in_dept(user, emp_id):
+    """Inside the department the account is limited to (users.scope_department); no limit = every employee."""
+    from app.hrm.core.services import dept_scope_sql
+    sql, args = dept_scope_sql(user, "e")
+    if not args:
+        return True
+    conn = get_db()
+    try:
+        return bool(conn.execute(f"SELECT 1 FROM prob_employees e WHERE e.id=? AND {sql}", [emp_id] + args).fetchone())
+    finally:
+        conn.close()
+
+
+def list_plans(conn, status=None, hm_user=None, user=None):
+    """`user`: the HR account reading, for its department limit (its own people and buddies stay)."""
     sql, q = _plan_sql() + "WHERE 1=1 ", []
     if status:
         sql, q = sql + "AND p.status=? ", [status]
     if hm_user:
         sql, q = sql + "AND (p.hiring_manager_user_id=? OR p.buddy_user_id=?) ", q + [hm_user, hm_user]
+    from app.hrm.core.services import dept_scope_sql
+    scope, args = dept_scope_sql(user, "e") if user else ("", [])
+    if args:
+        sql, q = sql + f"AND ({scope} OR p.hiring_manager_user_id=? OR p.buddy_user_id=?) ", q + args + [user["id"]] * 2
     rows = [sync_plan(conn, dict(r)) for r in conn.execute(sql + "ORDER BY p.id DESC LIMIT 500", q)]
     for r in rows:
         r["progress"] = _progress(conn, r["id"])
@@ -215,7 +233,7 @@ def list_plans(conn, status=None, hm_user=None):
 def can_see_plan(conn, user, p):
     if not p:
         return False
-    return (c.can(user, c.OV) or user["id"] in p["hm_ids"] or user["id"] == p["buddy_user_id"]
+    return (c.can(user, c.OV) and _in_dept(user, p["employee_id"]) or user["id"] in p["hm_ids"] or user["id"] == p["buddy_user_id"]
             or user["id"] == p.get("employee_user_id"))
 
 
@@ -224,12 +242,14 @@ def can_see_confidential(user, p):
     the workflow history: onboarding roles and the hiring manager only, never the buddy
     (a peer) and never the employee, whatever onboarding role they hold (they see their own
     appeal and the outcome)."""
-    return user["id"] != p.get("employee_user_id") and (c.can(user, c.OV) or user["id"] in p["hm_ids"])
+    return user["id"] != p.get("employee_user_id") and (
+        user["id"] in p["hm_ids"] or c.can(user, c.OV) and _in_dept(user, p["employee_id"]))
 
 
 def can_cancel(user, p):
     """Ending a new hire's onboarding is the recruiter's or the HR manager's act, not any supporting department's."""
-    return (user.get("role") == "hr_recruiter" or c.can(user, c.OA)) and user["id"] != p.get("employee_user_id")
+    return ((user.get("role") == "hr_recruiter" or c.can(user, c.OA)) and user["id"] != p.get("employee_user_id")
+            and _in_dept(user, p["employee_id"]))
 
 
 def plan_tasks(conn, pid):
@@ -307,6 +327,8 @@ def plan_create_manual(form, user):
     emp, sd = c.int_in(form.get("employee_id")), c.as_date(form.get("start_date"))
     if not emp or not sd:
         return False, "plan_fields"
+    if not _in_dept(user, emp):
+        return False, "forbidden"
     conn = get_db()
     try:
         if not conn.execute("SELECT id FROM prob_employees WHERE id=?", (emp,)).fetchone():
@@ -908,10 +930,10 @@ def remind_day90_sweep():
         conn.close()
 
 
-def console(conn):
+def console(conn, user=None):
     today = c.today().isoformat()
     remind_day90(conn)
-    plans = list_plans(conn, "active")
+    plans = list_plans(conn, "active", user=user)
     return {
         "active": len(plans),
         "avg_progress": c.pct(sum(p["progress"] for p in plans), len(plans) * 100) or 0,

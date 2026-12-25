@@ -242,7 +242,7 @@ def scenario(app):
     check("the HR manager acts on it", act(a, "rg.hrm")["ok"])
     t = task(a)
     check("she decided a step, so the next is the factory manager's", t["assignee_role"] == "factory_manager", t)
-    check("a role step cannot be handed to somebody outside that desk", mv("rg.adm", "rg.pers") == "hrm.adm.err.cannot_carry",
+    check("a role step cannot be handed to somebody outside that desk", mv("rg.adm", "rg.pers") == "hrm.adm.err.move_desk",
           mv("rg.adm", "rg.pers"))
     check("nor to somebody who already decided", mv("rg.adm", "rg.hrm") == "hrm.adm.err.move_barred")
     check("but to its backup", mv("rg.adm", "rg.ceo") is None and task(a)["assignee_user_id"] == uid["rg.ceo"])

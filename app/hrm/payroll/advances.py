@@ -139,9 +139,14 @@ def request(user, emp_id, kind, principal, installments, reason, first_period=No
     try:
         if first_period and next_open_period(conn, first_period) != first_period:
             return None, "first_period_past"            # a past or already-locked month
+        # the employee's row is held until commit: the second of two taps waits here, then finds the first request
+        conn.execute("UPDATE prob_employees SET id=id WHERE id=?", (emp_id,))
         if not conn.execute("SELECT id FROM prob_employees WHERE id=? AND COALESCE(is_deleted,0)=0",
                             (emp_id,)).fetchone():
             return None, "not_found"
+        if conn.execute("SELECT 1 FROM hrm_advances WHERE employee_id=? AND status='in_approval' AND kind=? AND "
+                        "principal=? AND installments=?", (emp_id, kind, str(principal), installments)).fetchone():
+            return None, "adv_twice"
         if not _employed(conn, emp_id):
             return None, "not_employed"
         pol = policy(conn)

@@ -163,8 +163,9 @@ def task_ask_link(tid):
 @login_required
 @permission_required(*HUB_PERMS)
 def delegation_add():
-    _, err = AD.add_delegation(current_user(), request.form)
-    _done(err, "hrm.adm.msg.delegated")
+    did, err = AD.add_delegation(current_user(), request.form)
+    part = did and any(d["id"] == did and d.get("left") for rows in AD.delegations(current_user()) for d in rows)
+    _done(err, "hrm.adm.msg.delegated_part" if part else "hrm.adm.msg.delegated")
     return redirect(url_for("hrm_adm.tasks"))
 
 

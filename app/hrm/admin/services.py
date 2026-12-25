@@ -411,16 +411,23 @@ def _tell_hr(conn, actor, target, message):
 
 
 def role_changed(conn, actor, uid, username, old, new):
-    """Record one account's role / extra permissions `old` -> `new` (dicts) on the caller's transaction."""
+    """Record one account's role / extra permissions / department limit `old` -> `new` (dicts; a limit missing
+    from `new` did not change) on the caller's transaction."""
     from app.hrm.constants import HRM_ROLE_PERMS
     actor = actor or {}
     a, b, x, y = old.get("role"), new.get("role"), _extra(old), _extra(new)
+    watch = set(HRM_ROLE_PERMS) | {"cfo", "finance_manager"}
+    was, now = (" / ".join(v.strip() for v in (u.get("scope_department"), u.get("scope_section")) if (v or "").strip())
+                or "no limit" for u in (old, dict(old, **new)))
+    if was != now:            # the limit decides whose files and salaries an HR account opens
+        _audit(conn, actor.get("username"), "scope_change", f"{username}: department {was} -> {now}")
+        if watch & {a, b} or _hr_rights(old) or _hr_rights(new):
+            _tell_hr(conn, actor, uid, f"{actor.get('username')} changed the department limit of {username}: {was} -> {now}")
     if a == b and x == y:
         return
     _audit(conn, actor.get("username"), "role_change",
            f"{username}: role {a or 'none'} -> {b or 'none'}, perms added {', '.join(sorted(y - x)) or 'none'}, "
            f"removed {', '.join(sorted(x - y)) or 'none'}")
-    watch = set(HRM_ROLE_PERMS) | {"cfo", "finance_manager"}
     if a != b and (watch & {a, b} or _hr_rights(old) != _hr_rights(new)):
         _tell_hr(conn, actor, uid, f"{actor.get('username')} changed the role of {username}: {a or 'none'} -> {b or 'none'}")
     elif _hr_rights(old) != _hr_rights(new):
@@ -494,6 +501,14 @@ def _user_row(conn, uid):
     return dict(r) if r else None
 
 
+def lent_labels(conn, frm, to):
+    """The steps of `frm`'s role that `to` could not take: [{key, steps}] per process."""
+    out = {}
+    for pk, step in wf.lent_steps(conn, frm, to)[1]:
+        out.setdefault(pk, []).append(step)
+    return [{"key": pk, "steps": steps} for pk, steps in out.items()]
+
+
 def delegations(user):
     """(given, received, all_for_admin) — each row with both usernames."""
     conn = get_db()
@@ -506,6 +521,9 @@ def delegations(user):
         every = ([dict(r) for r in conn.execute(sql + "WHERE d.active=1 AND d.end_date>=? ORDER BY d.start_date",
                                                 (today().isoformat(),))]
                  if user_has_permission(user, MANAGE) else [])
+        live = [d for d in given + recv + every if d["active"] and d["end_date"] >= today().isoformat()]
+        for d in live:              # said on the page before the day comes: the steps this delegate will not get
+            d["left"] = lent_labels(conn, _user_row(conn, d["from_user_id"]), _user_row(conn, d["to_user_id"]))
         return given, recv, every
     finally:
         conn.close()
@@ -533,8 +551,8 @@ def add_delegation(user, form):
         from app.hrm.constants import HUB_PERMS
         if not user_has_permission(to, HUB_PERMS):
             return None, "hrm.adm.err.not_hr_user"      # only an HR user can carry HR approvals
-        full = lambda uid: dict(conn.execute("SELECT role, extra_perms FROM users WHERE id=?", (uid,)).fetchone())
-        if not wf.can_carry(full(frm["id"]), full(to["id"])):
+        carried, left = wf.lent_steps(conn, _user_row(conn, frm["id"]), to)
+        if left and not carried:                        # part of it: the page lists what stays behind
             return None, "hrm.adm.err.cannot_carry"
         try:
             s = date.fromisoformat((form.get("start_date") or "").strip()[:10])
@@ -708,20 +726,29 @@ def move_task(user, task_id, to_username, reason):
         if to["id"] in wf._bar(conn, inst, t["kind"], t["step_key"]) | wf._blocked(
                 conn, inst, json.loads(inst["context_json"] or "{}")) or need and not user_has_permission(to, need):
             return "hrm.adm.err.move_barred"
-        # a role step stays with somebody of that desk, one of its backups, or whoever holds one of its rights
-        role, rmap, desk = t["assignee_role"], wf.role_map(conn), set()
-        for r in (role or "").split("|"):
+        # a decision stays with its desk, the desk's mapped roles, its backups or a super admin: whoever moves it
+        # must not pick the person who controls them. Work steps: also whoever holds one of the desk's rights.
+        role, rmap, desk = wf.desk(t), wf.role_map(conn), set()
+        first = t["assignee_scope"][5:] if (t["assignee_scope"] or "").startswith("role:") else role
+        for r in role.split("|") + first.split("|"):            # a step that went to a stand-in may come home
             desk |= wf._acting_roles(r, rmap) | set(wf.BACKUP.get(r, ("hr_manager",)))
         old = _user_row(conn, t["assignee_user_id"]) if t["assignee_user_id"] else None
-        rights = {p for r in (role or "").split("|") for p in _hr_rights({"role": r}) if p.endswith(("_manage", "_approve"))}
-        if not (to["role"] in desk or (rights | {"*"}) & _hr_rights(to) if role else wf.can_carry(old or {}, to)):
-            return "hrm.adm.err.cannot_carry"
+        rights = {"*"} | {p for r in role.split("|") for p in _hr_rights({"role": r})
+                          if t["kind"] != "decision" and p.endswith(("_manage", "_approve"))}
+        if role and to["role"] not in desk and not rights & _hr_rights(to):
+            return "hrm.adm.err.move_desk" if t["kind"] == "decision" else "hrm.adm.err.cannot_carry"
         if not wf._move(conn, inst, t, reason, user["username"], to["id"], None):
             conn.rollback()
             return "hrm.adm.err.move_no"
+        if t["kind"] == "decision":          # the desk it was taken from hears who moved it, to whom and why
+            lost = {t["assignee_user_id"]} | (wf._holders(conn, role, rmap, need) if role else set())
+            wf._bell(conn, lost - wf._bar(conn, inst, t["kind"], t["step_key"]) - {None, user["id"], to["id"]},
+                     f"hrm:moved:{t['id']}:{utcnow()}", "HR step moved from your desk",
+                     f"{wf._label(conn, inst, t['process_title'])} was moved from your desk to {to['username']} "
+                     f"by {user['username']}: {reason}", "/hr/tasks", "warning")
         _audit(conn, user["username"], "hrm_adm_task_move",
                f"task {t['id']} {t['process_key']}/{t['step_key']}: "
-               f"{(old or {}).get('username') or 'role:' + (role or '')} -> {to['username']}: {reason}")
+               f"{(old or {}).get('username') or 'role:' + role} -> {to['username']}: {reason}")
         conn.commit()
         return None
     finally:

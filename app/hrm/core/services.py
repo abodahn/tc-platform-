@@ -1431,15 +1431,17 @@ def link_candidates(q=""):
         conn.close()
 
 
-def unlinked_suggestions(lang="en"):
-    """Accounts whose self-typed employee code matches an employee not yet linked (HR confirms)."""
+def unlinked_suggestions(lang="en", user=None):
+    """Accounts whose self-typed employee code matches an employee not yet linked (HR confirms); with `user`
+    only the employees of their department limit."""
+    scope, args = dept_scope_sql(user, "e") if user else ("1=1", [])
     conn = get_db()
     try:
         rows = [dict(r) for r in conn.execute(
             "SELECT u.id AS user_id, u.username, u.full_name, e.id AS emp_id, e.employee_code, e.employee_name, e.name_ar "
             "FROM users u JOIN prob_employees e ON e.employee_code=u.employee_id "
             "WHERE u.is_active=1 AND COALESCE(u.hrm_link_verified,0)=0 AND e.user_id IS NULL "
-            "AND COALESCE(e.is_deleted,0)=0 ORDER BY e.employee_code LIMIT 200")]
+            f"AND COALESCE(e.is_deleted,0)=0 AND {scope} ORDER BY e.employee_code LIMIT 200", args)]
     finally:
         conn.close()
     codes = [r["emp_id"] for r in rows]
@@ -1454,7 +1456,7 @@ def unlinked_suggestions(lang="en"):
 def confirm_links(pairs, user):
     """HR ticked several suggestions: each goes through link_user, and only while it is still a
     suggestion. Returns (linked, refused)."""
-    open_ = {(r["user_id"], r["emp_id"]) for r in unlinked_suggestions()}
+    open_ = {(r["user_id"], r["emp_id"]) for r in unlinked_suggestions(user=user)}
     ok = bad = 0
     for p in list(dict.fromkeys(pairs))[:200]:
         uid, _, eid = str(p).partition(":")
