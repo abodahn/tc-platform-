@@ -17,4 +17,5 @@
   </div>
   {% endif %}
 </nav>
-<script>(function(){try{document.querySelectorAll('.hr-desk [aria-current]').forEach(function(a){if(a.scrollIntoView)a.scrollIntoView({inline:'nearest',block:'nearest'});});}catch(e){}})();</script>
+<script>(function(){function f(){try{document.querySelectorAll('.hr-desk [aria-current],nav[class$="-tabs"] :is([aria-current],.on)').forEach(function(a){if(a.scrollIntoView)a.scrollIntoView({inline:'nearest',block:'nearest'});});}catch(e){}}
+f();document.addEventListener('tc:i18n',f);})();</script>

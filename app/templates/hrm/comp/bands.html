@@ -35,7 +35,7 @@
         <td class="hf-num">{{ money(b.band_mid) if b and b.band_mid else '—' }}</td>
         <td class="hf-num">{{ money(b.band_max) if b else '—' }}</td>
         <td class="hf-num">{{ st.n if st else (0 if show_amounts else '—') }}</td>
-        <td>{% if st %}<bdi>{{ st['below'] }} / {{ st['in'] }} / {{ st['above'] }}</bdi>{% if st.no_band %} <span class="muted">(+{{ st.no_band }} <span data-i18n="hrm.comp.flag.no_band">No band</span>)</span>{% endif %}{% else %}—{% endif %}</td>
+        <td>{% if st %}<bdi>{{ st['below'] }} / {{ st['in'] }} / {{ st['above'] }}</bdi>{% if st.no_band %} <span class="muted"><span data-i18n="hrm.comp.flag.no_band">No band</span>: {{ st.no_band }}</span>{% endif %}{% else %}—{% endif %}</td>
         <td class="hf-num">{{ st.avg_cr if st and st.avg_cr else '—' }}</td>
       </tr>{% endfor %}</tbody>
     </table>

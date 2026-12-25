@@ -170,7 +170,7 @@
   <div class="panel-pad">
     <table class="tbl lv-cards pay-cards">
       <thead><tr><th data-i18n="hrm.pay.c.employee">Employee</th><th data-i18n="hrm.pay.c.severity">Severity</th><th data-i18n="hrm.pay.c.code">Code</th><th data-i18n="hrm.pay.c.message">Detail</th></tr></thead>
-      <tbody>{% for i in run.issues[:300] %}<tr><td data-lv-primary><bdi>{{ i.employee_code }}</bdi></td><td class="{{ 'pay-bad' if i.severity == 'Critical' }}">{{ i.severity }}</td><td><bdi>{{ i.code }}</bdi></td><td class="pay-trace">{{ i.message if show_amounts else '•••' }}</td></tr>{% endfor %}</tbody>
+      <tbody>{% for i in run.issues[:300] %}<tr><td data-lv-primary><bdi>{{ i.employee_code }}</bdi></td><td class="{{ 'pay-bad' if i.severity == 'Critical' }}" data-i18n="hrm.pay.sev.{{ i.severity }}">{{ i.severity }}</td><td><bdi>{{ i.code }}</bdi></td><td class="pay-trace">{% if show_amounts %}<span data-i18n="hrm.pay.iss.{{ i.code }}">{{ i.message }}</span>{% else %}•••{% endif %}</td></tr>{% endfor %}</tbody>
     </table>
   </div>
 </div>

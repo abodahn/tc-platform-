@@ -55,8 +55,8 @@
             </form></details>
           {% endif %}</td>
         <td>{% if p.attendance_closed %}<span data-i18n="hrm.pay.idx.att_closed">Closed</span>{% else %}<span class="pay-bad" data-i18n="hrm.pay.idx.att_open">Still open</span>{% endif %}</td>
-        <td>{% if live %}<a href="{{ url_for('hrm_pay.run_view', run_id=live[0].id) }}">#{{ live[0].id }} v{{ live[0].version }}</a>
-            · <span data-i18n="hrm.pay.st.{{ live[0].status }}">{{ live[0].status }}</span>{% else %}—{% endif %}</td>
+        <td>{% if live %}<span><a href="{{ url_for('hrm_pay.run_view', run_id=live[0].id) }}">#{{ live[0].id }} v{{ live[0].version }}</a>
+            · <span data-i18n="hrm.pay.st.{{ live[0].status }}">{{ live[0].status }}</span></span>{% else %}—{% endif %}</td>
         <td class="pay-num">{{ money(live[0].totals.net) if live else '—' }}</td>
         <td>
           {% if not live and p.status == 'open' and can('hrm_payroll_manage') %}

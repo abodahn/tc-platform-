@@ -29,7 +29,7 @@
 </style>
 {% endmacro %}
 
-{% macro val(v, kind) -%}
+{% macro val(v, kind, col='') -%}
 {%- if v is none -%}{% if kind == 'int' %}<span class="muted" data-i18n="hrm.an.hidden">hidden</span>{% else %}—{% endif %}
 {%- elif kind == 'pct' -%}<span dir="ltr">{{ v }}%</span>
 {%- elif kind == 'money' -%}<span dir="ltr">{{ '{:,.2f}'.format(v) }}</span>
@@ -37,7 +37,7 @@
 {%- elif kind == 'movement' -%}<span class="tag" data-i18n="hrm.an.mv.{{ v }}">{{ v }}</span>
 {%- elif kind == 'exit_kind' -%}{% if v %}<span data-i18n="hrm.exit.k.{{ v }}">{{ v }}</span>{% endif %}
 {%- elif kind == 'stage' -%}<span data-i18n="hrm.an.stage.{{ v }}">{{ v|replace('_', ' ') }}</span>
-{%- elif kind == 'code' -%}{{ (v or '')|replace('_', ' ')|capitalize }}
+{%- elif kind == 'code' -%}<span data-i18n="{{ 'hrm.an.er.' if v == 'small_groups' else {'category': 'hrm.er.type.', 'status': 'hrm.er.st.', 'severity': 'hrm.safe.sev.'}.get(col, '') }}{{ v }}">{{ (v or '')|replace('_', ' ')|capitalize }}</span>
 {%- elif kind == 'date' -%}<span dir="ltr">{{ v }}</span>
 {%- else -%}{{ v }}{%- endif -%}
 {%- endmacro %}
@@ -77,8 +77,8 @@
 {% macro chart_js() %}
 <script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
 <script>
-/* phone cards: each stacked cell gets its (already translated) column header as a label */
-window.addEventListener('load', function () {
+/* phone cards: each stacked cell gets its column header as a label, once app.js has translated the headers */
+document.addEventListener('tc:i18n', function () {
   document.querySelectorAll('.hri table.tbl-stack').forEach(function (t) {
     var h = [].map.call(t.querySelectorAll('thead th'), function (th) { return th.textContent.trim(); });
     t.querySelectorAll('tbody tr').forEach(function (tr) {

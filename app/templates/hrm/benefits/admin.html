@@ -44,7 +44,7 @@
           <label class="field"><span data-i18n="hrm.ben.f.min_service">Minimum service (months)</span><input name="min_service_months" inputmode="numeric" value="{{ p.min_service_months if p.min_service_months is not none else '' }}"></label>
           <div class="field"><span data-i18n="hrm.ben.f.contracts">Contract types (none ticked = all)</span>
             {% set have = (p.contract_types or '').split(',') %}
-            {% for t in ctypes %}<label class="hf-chk"><input type="checkbox" name="contract_types" value="{{ t }}" {% if t in have %}checked{% endif %}><bdi>{{ t }}</bdi></label>{% else %}<span class="muted" data-i18n="hrm.ben.f.no_contracts">No contract types on employee files yet.</span>{% endfor %}</div>
+            {% for t in ctypes %}<label class="hf-chk"><input type="checkbox" name="contract_types" value="{{ t }}" {% if t in have %}checked{% endif %}><bdi data-i18n="hrm.core.ct.{{ t }}">{{ t|replace('_', ' ') }}</bdi></label>{% else %}<span class="muted" data-i18n="hrm.ben.f.no_contracts">No contract types on employee files yet.</span>{% endfor %}</div>
           <div class="field"><span data-i18n="hrm.ben.f.grades">Grades (none ticked = all)</span>
             {% set hg = (p.grade_ids or '').split(',') %}
             {% for g in grades %}<label class="hf-chk"><input type="checkbox" name="grade_ids" value="{{ g.id }}" {% if g.id|string in hg %}checked{% endif %}>{{ f.oname(g) }}</label>{% else %}<span class="muted" data-i18n="hrm.ben.f.no_grades">No grades yet.</span>{% endfor %}</div>
@@ -71,8 +71,8 @@
         <td data-lv-primary>{% if can_manage %}<a href="{{ url_for('hrm_benefits.admin', tab='plans', edit=pl.id) }}">{% endif %}<b><bdi>{{ pl.code }}</bdi></b> · {{ f.oname(pl) }}{% if can_manage %}</a>{% endif %}</td>
         <td>{{ f.tag('hrm.ben.type.', pl.plan_type) }}</td>
         <td>{{ pl.provider or '—' }}</td>
-        <td>{% if pl.min_service_months %}<span data-i18n="hrm.ben.f.min_service">Minimum service (months)</span>: {{ pl.min_service_months }}<br>{% endif %}
-          {% if pl.contract_types %}<bdi>{{ pl.contract_types }}</bdi><br>{% endif %}
+        <td>{% if pl.min_service_months %}<div><span data-i18n="hrm.ben.f.min_service">Minimum service (months)</span>: {{ pl.min_service_months }}</div>{% endif %}
+          {% if pl.contract_types %}<div>{% for t in pl.contract_types.split(',') %}<bdi data-i18n="hrm.core.ct.{{ t }}">{{ t|replace('_', ' ') }}</bdi>{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}
           {% if pl.grade_ids %}<span data-i18n="hrm.ben.f.grades_some">Some grades</span><br>{% endif %}
           {% if not (pl.min_service_months or pl.contract_types or pl.grade_ids) %}<span data-i18n="hrm.ben.f.everyone">Every active employee</span>{% endif %}</td>
         <td class="hf-num">{{ money(pl.employee_contribution) }}</td>
@@ -157,7 +157,7 @@
         <th data-i18n="hrm.ben.f.start">Start date</th><th data-i18n="hrm.ben.f.dependents">Dependents</th><th class="hf-num" data-i18n="hrm.ben.f.ee_short">Employee</th></tr></thead>
       <tbody>{% for r in rows %}<tr>
         <td data-lv-primary><a href="{{ url_for('hrm_benefits.enrolment', eid=r.id) }}"><b><bdi>{{ r.employee_code }}</bdi></b> · {{ r.emp_ar if lang == 'ar' and r.emp_ar else r.employee_name }}</a></td>
-        <td><bdi>{{ r.plan_code }}</bdi> · {{ r.get('plan_' ~ lang) or r.plan_en }}</td>
+        <td><span><bdi>{{ r.plan_code }}</bdi> · {{ r.get('plan_' ~ lang) or r.plan_en }}</span></td>
         <td>{{ f.tag('hrm.ben.st.', r.status) }}</td>
         <td><bdi>{{ r.start_date or '—' }}</bdi>{% if r.end_date %} → <bdi>{{ r.end_date }}</bdi>{% endif %}</td>
         <td>{{ r.n_dep }}</td>
