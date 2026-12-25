@@ -32,6 +32,14 @@
         <span><span data-i18n="hrm.ap.started">Started</span>: {{ t.started_at|lt }}</span>
         {% if t.due_at %}<span><span data-i18n="hrm.ap.due">Due</span>: {{ t.due_at|lt }}</span>{% endif %}
       </div>
+      {% if t.process_key == 'p21_employee_file' and t.step_key == 'it_account' %}
+      <form method="post" action="{{ url_for('hrm_adm.task_ask_link', tid=t.id) }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <label for="al{{ t.id }}" data-i18n="hrm.adm.tk.ask_link">Employee's account (username); HR confirms the link</label>
+        <input id="al{{ t.id }}" name="username" maxlength="80" dir="ltr" autocomplete="off" required>
+        <div class="acts mt-4"><button class="btn btn-ghost btn-sm" data-i18n="hrm.adm.tk.ask_link_btn">Ask HR to link it</button></div>
+      </form>
+      {% endif %}
       {% if t.record_only %}
       <div class="acts"><a class="btn btn-primary btn-sm" href="{{ t.open_url }}" data-i18n="hrm.rec.wf.open_record">Open the record to act</a></div>
       {% else %}
@@ -55,6 +63,43 @@
     {% endfor %}
   </div>
 </div>
+
+{% if steps %}
+<div class="panel mt-4" id="open">
+  <div class="panel-head"><h3 data-i18n="hrm.adm.tk.open_steps">Open steps in every HR process</h3><span class="badge-count">{{ steps|length }}</span></div>
+  <div class="panel-pad">
+    <p class="muted" style="margin-top:0;font-size:14px" data-i18n="hrm.adm.tk.open_help">Stuck and late steps come first. Move a step when its holder is away or left. You cannot move it to yourself, and the reason is recorded.</p>
+    {% for t in steps %}
+    <div class="hra-act">
+      <div class="flex gap wrap" style="justify-content:space-between;align-items:center">
+        <b><span data-i18n="hrm.proc.{{ t.process_key }}">{{ t.process_title }}</span> <span dir="ltr">{{ t.ref }}</span> ·
+          <span data-i18n="{{ ui.step_key(t.process_key) }}{{ t.step_key }}">{{ t.step_key|replace('_', ' ')|capitalize }}</span></b>
+        <span class="flex gap wrap">
+          {% if t.stuck %}<span class="tag" style="border-color:var(--crit);color:var(--crit)" data-i18n="hrm.adm.tk.stuck">Nobody can act</span>{% endif %}
+          {% if t.overdue %}<span class="tag" style="border-color:var(--crit);color:var(--crit)" data-i18n="hrm.ap.overdue">Overdue</span>{% endif %}
+        </span>
+      </div>
+      <div class="muted" style="font-size:14px;display:flex;flex-wrap:wrap;gap:6px 14px">
+        <span><span data-i18n="hrm.adm.tk.holder">Waiting for</span>: {% if t.holder %}{{ t.holder }}{% else %}{% for w in t.who %}<b data-loc-en="{{ w.en }}" data-loc-ar="{{ w.ar or w.en }}" data-loc-tr="{{ w.tr or w.en }}">{{ w.en }}</b>{{ ' / ' if not loop.last }}{% endfor %}{% endif %}</span>
+        <span><span data-i18n="hrm.adm.tk.since">Since</span>: {{ t.created_at|lt }}</span>
+        {% if t.due_at %}<span><span data-i18n="hrm.ap.due">Due</span>: {{ t.due_at|lt }}</span>{% endif %}
+      </div>
+      <details>
+        <summary class="btn btn-ghost btn-sm" data-i18n="hrm.adm.tk.move">Move this task</summary>
+        <form method="post" action="{{ url_for('hrm_adm.task_move', tid=t.id) }}" class="grid cols-2 mt-4">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <div><label for="mt{{ t.id }}" data-i18n="hrm.adm.tk.move_to">New holder (username)</label>
+            <input id="mt{{ t.id }}" name="to_user" list="hri-users" maxlength="80" dir="ltr" autocomplete="off" required></div>
+          <div><label for="mr{{ t.id }}" data-i18n="hrm.adm.reason">Reason</label>
+            <input id="mr{{ t.id }}" name="reason" maxlength="300" required></div>
+          <div style="grid-column:1/-1"><button class="btn btn-primary btn-sm" data-i18n="hrm.adm.tk.move_btn">Move</button></div>
+        </form>
+      </details>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
 
 {% if done %}
 <div class="panel mt-4">

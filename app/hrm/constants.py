@@ -37,7 +37,7 @@ HRM_ROLE_PERMS = {
     "payroll_maker": ["hrm_time_view", "hrm_payroll_view", "hrm_payroll_manage", "hrm_pay_amounts_view"],
     "payroll_manager": ["hrm_time_view", "hrm_payroll_view", "hrm_payroll_approve", "hrm_pay_amounts_view"],
     "finance_payroll": ["hrm_payroll_view", "hrm_payroll_approve", "hrm_pay_amounts_view",
-                        "hrm_exit_view", "hrm_exit_manage"],
+                        "hrm_exit_view"],
     # existing procurement-ladder roles: HR approvals only
     "factory_manager": ["hrm_recruit_view", "hrm_recruit_approve", "hrm_payroll_view",
                         "hrm_payroll_approve", "hrm_changes_view", "hrm_changes_approve",

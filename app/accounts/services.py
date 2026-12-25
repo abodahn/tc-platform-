@@ -861,6 +861,8 @@ def approve(admin, uid, role=None, scope_department=None, scope_section=None):
                             C.AccountStatus.PENDING_APPROVAL))
         if cur.rowcount == 0:
             return False, "not_pending"
+        from app.hrm.admin.services import role_changed
+        role_changed(conn, admin, uid, u["username"], {"role": None}, {"role": role, "extra_perms": u.get("extra_perms")})
         conn.commit()
     finally:
         conn.close()
@@ -910,6 +912,9 @@ def _set_status(admin, uid, status, is_active, event):
         # bump session_epoch so a suspended/locked user's live sessions end
         conn.execute("UPDATE users SET account_status=?, is_active=?, "
                      "session_epoch=COALESCE(session_epoch,0)+1 WHERE id=?", (status, is_active, uid))
+        if not is_active:                       # HR steps waiting on this person go to the HR manager
+            from app.hrm.workflow import reassign_tasks
+            reassign_tasks(conn, uid, "account switched off", admin or "system")
         conn.commit()
     finally:
         conn.close()
@@ -944,18 +949,23 @@ def unlock(admin, uid):
 def assign_role(admin, uid, role, scope_department=None, scope_section=None):
     if not _role_ok(admin, role):
         return False, "forbidden_role"
+    if (admin or {}).get("id") == uid:
+        return False, "own_account"             # nobody changes their own role or scope
     conn = get_db()
     try:
-        u = conn.execute("SELECT email FROM users WHERE id=?", (uid,)).fetchone()
+        u = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
         if not u:
             return False, "not_found"
         conn.execute("UPDATE users SET role=?, scope_department=?, scope_section=? WHERE id=?",
                      (role, scope_department or None, scope_section or None, uid))
+        from app.hrm.admin.services import role_changed
+        role_changed(conn, admin, uid, u["username"], dict(u), dict(u, role=role))
         conn.commit()
     finally:
         conn.close()
     audit(C.AuthEvent.ROLE_ASSIGN, actor=admin, target_id=uid, target_ref=u["email"],
-          meta={"role": role, "dept": scope_department, "section": scope_section})
+          meta={"role_from": u["role"], "role": role, "dept_from": u["scope_department"], "dept": scope_department,
+                "section_from": u["scope_section"], "section": scope_section})
     return True, None
 
 

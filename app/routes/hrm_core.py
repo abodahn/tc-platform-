@@ -84,6 +84,11 @@ def _safe_next(v, fallback):
 @login_required
 def act(task_id):
     user = current_user()
+    from app.hrm.admin.services import record_guard
+    url = record_guard(task_id)         # the same guard as the inbox: this door must not skip a page's gates
+    if url:
+        flash("hrm.rec.wf.use_record", "error")
+        return redirect(url)
     data = {k: k in request.form for k in request.form.getlist("sets")}
     res = wf.act(task_id, user, request.form.get("decision"), request.form.get("reason"), data)
     if res["ok"]:

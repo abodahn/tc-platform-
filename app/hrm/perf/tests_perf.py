@@ -241,8 +241,8 @@ def run():
         R2 = rv(r2)
         P.manager_submit(r2, MultiDict(rate(R2, lambda i: "3", lambda i: "3")), U("pf.mgr"))
         P.calibrate(r2, {"final_rating": "3", "calibration_note": "Meets"}, U("pf.hrm"), "approve")
-        check("SoD: the calibrator cannot sign off", P.signoff(r2, U("pf.hrm"), "approve")
-              == (False, "hrm.perf.err.sod_calibrator"))
+        check("SoD: the calibrator cannot sign off (the step is not even theirs: two decisions, two people)",
+              P.signoff(r2, U("pf.hrm"), "approve") == (False, "hrm.perf.err.not_your_step"))
         check("sign-off refused without a saved digital signature",
               P.signoff(r2, U("pf.hrm2"), "approve") == (False, "hrm.perf.err.signature_required")
               and rv(r2)["status"] == "pending_signoff")

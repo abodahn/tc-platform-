@@ -354,8 +354,9 @@ def run():
         check("the employee appeals from self-service", q1("SELECT id FROM prob_appeals WHERE plan_id=?", pid))
         check("`next` cannot redirect off-site", "example.invalid" not in (r.headers.get("Location") or ""))
         check("the employee closes the appeal step", act(pid, "appeal", who="on.emp")[0])
-        check("appeal decision goes to the hiring manager", task(pid, "appeal_decision")["assignee_user_id"]
-              == uid["on.hm"])
+        ta = task(pid, "appeal_decision")
+        check("the appeal is not heard by the manager who took the decision: it goes to the HR manager",
+              ta["assignee_role"] == "hr_manager" and ta["assignee_user_id"] is None, ta)
         act(pid, "appeal_decision", "reject", "appeal not upheld")
         check("appeal decision recorded", q1("SELECT decision FROM prob_appeals WHERE plan_id=?", pid)["decision"]
               == "rejected")

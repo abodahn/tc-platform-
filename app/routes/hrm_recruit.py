@@ -31,7 +31,7 @@ def _done(ok, val, ok_msg="hrm.rec.msg.saved"):
     if ok:
         flash(ok_msg, "success")
     else:
-        flash("hrm.rec.err." + str(val), "error")
+        flash(val if str(val).startswith("hrm.") else "hrm.rec.err." + str(val), "error")
 
 
 def _back(default):

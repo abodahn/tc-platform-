@@ -169,8 +169,7 @@ def run_view(run_id):
     try:
         run = _run_or_404(conn, run_id)
         chain, log, task = _chain(conn, run)
-        can_act = bool(task) and (task["assignee_user_id"] == u["id"] or u.get("role") in
-                                  (task["assignee_role"] or "").split("|"))
+        can_act = bool(task) and task["id"] in {t["id"] for t in wf.pending_for(u)}      # the engine's own rules
         emps = runs.run_employees(conn, run_id, q or None, limit=100, offset=(page - 1) * 100,
                                   scope=SC.sql(conn, u))                       # lane J: pay-group scope
         return _render("hrm/payroll/run.html", run=run, chain=chain, log=log, task=task, can_act=can_act,

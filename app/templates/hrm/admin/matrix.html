@@ -49,6 +49,7 @@
         <div class="meta">
           <span><span data-i18n="hrm.adm.mx.who">Who</span>: {% for w in s.who %}{% if w.key %}<b data-i18n="{{ w.key }}">{{ w.en }}</b>{% else %}<b data-loc-en="{{ w.en }}" data-loc-ar="{{ w.ar or w.en }}" data-loc-tr="{{ w.tr or w.en }}">{{ w.en }}</b>{% endif %}{{ ' / ' if not loop.last }}{% endfor %}
             <code class="muted" dir="ltr" style="font-size:12px">{{ s.assignee }}</code></span>
+          {% if s.empty %}<span class="tag" style="border-color:var(--crit);color:var(--crit)"><span data-i18n="hrm.adm.mx.empty">Nobody holds this role</span>{% if s.stands_in %} → {% for w in s.stands_in %}<b data-loc-en="{{ w.en }}" data-loc-ar="{{ w.ar or w.en }}" data-loc-tr="{{ w.tr or w.en }}">{{ w.en }}</b>{{ ' / ' if not loop.last }}{% endfor %}{% endif %}</span>{% endif %}
           <span data-i18n="hrm.adm.mx.kind.{{ s.kind }}">{{ s.kind }}</span>
           {% if s.condition %}<span><span data-i18n="hrm.adm.mx.only_if">Only if</span>: <span data-i18n="hrm.adm.cond.{{ s.condition }}">{{ s.condition|replace('_', ' ') }}</span></span>{% endif %}
           {% if s.group %}<span data-i18n="hrm.adm.mx.parallel">In parallel</span>{% endif %}

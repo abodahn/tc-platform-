@@ -209,7 +209,8 @@ def request_detail(rid):
                 flash("hrm.learn.err.not_your_step", "error")
             else:
                 res = wf.act(t["id"], user, action, request.form.get("reason"))
-                flash(("hrm.learn.msg.decided" if res["ok"] else "hrm.learn.err.wf_" + res["error"]),
+                flash(("hrm.learn.msg.decided" if res["ok"] else res["error"] if res["error"].startswith("hrm.")
+                       else "hrm.learn.err.wf_" + res["error"]),
                       "success" if res["ok"] else "error")
         return redirect(url_for("hrm_learn.request_detail", rid=rid))
     mine = [t for t in wf.pending_for(user) if t["instance_id"] == r["wf_instance_id"]] if r["wf_instance_id"] else []

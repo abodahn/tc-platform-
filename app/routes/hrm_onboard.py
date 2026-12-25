@@ -28,7 +28,7 @@ def _done(ok, val, ok_msg="hrm.onb.msg.saved"):
     if ok:
         flash(ok_msg, "success")
     else:
-        flash("hrm.onb.err." + str(val), "error")
+        flash(val if str(val).startswith("hrm.") else "hrm.onb.err." + str(val), "error")
 
 
 @bp.route("/onboarding")
