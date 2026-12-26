@@ -467,6 +467,7 @@
       tr.appendChild(el("td", "lv-nowcell"));
       ["logins", "visits", "minutes", "views", "actions", "refused", "last"].forEach(function (k) {
         var v = k === "last" ? (r.last ? "" : tt("live.never")) : k === "minutes" && r[k] ? mins(r[k]) : r[k];
+        if (!r[k] && data.partial && /^(minutes|views|refused)$/.test(k)) v = "–";      // not known, which is not none
         var c = el("td", "num" + (r[k] ? "" : " zero"), v);
         c.dataset.l = tt("live.c." + k);
         if (k === "last") c.dataset.last = r.last || "";

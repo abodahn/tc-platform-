@@ -759,8 +759,8 @@ def live_xlsx():
     conn = get_db()
     try:
         rows = livemon.people_table(conn, days)
-        since = livemon.counted_since(conn)
-        part = " (from %s)" % since if since and since > livemon.first_day(days) else ""   # nobody counted these before
+        part = livemon.partial(conn, days)
+        part = part and " (from %s)" % part         # nobody counted these before
     finally:
         conn.close()
     wb = openpyxl.Workbook()

@@ -50,7 +50,7 @@ def past(app, ids, pr, sup, get):
     lm.flush()                                                   # what the steps above left
     c = get_db()
     for t in ("live_events", "live_days", "audit_logs", "pr_events", "mnt_audit", "mnt_comments", "wh_movements",
-              "chat_messages"):
+              "chat_messages", "pr_stock_postings"):
         c.execute("DELETE FROM " + t)
     noon = lm._epoch(lm._day(time.time() - 10 * 86400) + " 10:00:00")
     at = lambda m, s=0: lm._utc(noon + m * 60 + s)               # noqa: E731
@@ -63,11 +63,19 @@ def past(app, ids, pr, sup, get):
     c.execute(ev, (pr, "lm.req", "fully_approved", at(6)))       # follows by itself
     c.execute(ev, (pr, "nobody.now", "approved", at(6)))         # no such account any more
     mt = "INSERT INTO mnt_audit (username, action, entity_type, entity_id, created_at) VALUES (?,?,'ticket',7,?)"
-    c.execute(mt, ("lm.req", "ticket_status", at(60)))           # 55 minutes later: another visit
+    c.execute(mt, ("lm.req", "ticket_status", at(60)))
     c.execute(mt, ("lm.req", "diagnosis_add", at(60, 1)))        # the exact name wins over "working on it"
-    for i in range(3):                                           # one delivery of three items
-        c.execute("INSERT INTO wh_movements (type, qty, performed_by, created_at) VALUES ('purchase_receiving',1,?,?)",
-                  ("lm.req", at(70)))
+    wh = "INSERT INTO wh_movements (type, qty, performed_by, created_at) VALUES ('purchase_receiving',1,?,?)"
+    for i in range(3):                                           # one delivery of three items, saved one by one
+        c.execute(wh, ("lm.req", at(70, i * 3)))
+    # what the system does by itself, in the name of whoever is there
+    c.execute(wh, ("lm.req", at(72)))
+    c.execute("INSERT INTO pr_stock_postings (pr_id, ref, item_id, target, status, posted_at) VALUES (?,'G',1,'wh','posted',?)",
+              (pr, at(72, 1)))
+    c.execute("INSERT INTO mnt_audit (username, action, entity_type, entity_id, new_value, created_at) "
+              "VALUES ('lm.req','ticket_status','ticket',9,'approved_issue',?)", (at(73),))
+    c.execute(ev, (pr, "lm.req", "priced", at(74)))              # choosing a supplier prices the line on the way
+    c.execute(ev, (pr, "lm.req", "quote_line_awarded", at(74, 1)))
     c.execute("INSERT INTO chat_messages (thread_id, sender, kind, body, created_at) VALUES (1,'lm.req','text','secret words',?)",
               (at(75),))
     c.execute("INSERT INTO chat_messages (thread_id, sender, kind, body, created_at) VALUES (1,'lm.req','system','x',?)", (at(76),))
@@ -86,20 +94,22 @@ def past(app, ids, pr, sup, get):
     before = {t: c.execute("SELECT COUNT(*) n FROM " + t).fetchone()["n"]
               for t in ("audit_logs", "pr_events", "mnt_audit", "wh_movements", "chat_messages")}
     c.close()
+    lm._write(False)
+    ok("not while the system is starting", len(q("SELECT id FROM live_events")) == 1)
     lm._write()
     ok("the first round fills it in", lm._t["fill"] == float("inf"), lm._t["fill"])
     rows = q("SELECT * FROM live_events ORDER BY at, id")
     old = [(r["kind"], r["act"], r["ref"] or "") for r in rows if r["username"] == "lm.req" and r["at"][:10] == at(0)[:10]]
     ok("one line per thing done, with its record", old == [
         ("in", "live.do.in", ""), ("do", "live.do.pr_new", "pr:%d" % pr), ("do", "live.do.tk_diag", "tk:7"),
-        ("do", "live.do.stock_in", ""), ("do", "live.do.msg", "")], old)
+        ("do", "live.do.stock_in", ""), ("do", "live.do.quote_pick", "pr:%d" % pr), ("do", "live.do.msg", "")], old)
     text = repr(rows)
     ok("no typed password, no words, no removed account, nothing from HR, nothing too old",
-       not [w for w in ("MyPassw0rd", "secret", "nobody.now", "system", "advance") if w in text] and len(rows) == 8,
+       not [w for w in ("MyPassw0rd", "secret", "nobody.now", "system", "advance") if w in text] and len(rows) == 9,
        (len(rows), rows))
     day = q("SELECT * FROM live_days WHERE username='lm.req' ORDER BY day")
-    ok("that day: 2 visits, 4 actions, and no time or pages made up", len(day) == 2 and
-       [day[0][k] for k in ("visits", "actions", "minutes", "views", "refused")] == [2, 4, 0, 0, 0], day)
+    ok("that day: 1 visit, 5 actions, and no time or pages made up", len(day) == 2 and
+       [day[0][k] for k in ("visits", "actions", "minutes", "views", "refused")] == [1, 5, 0, 0, 0], day)
     ok("today: the action before it is added, the visit is not counted twice",
        [day[1][k] for k in ("visits", "actions", "minutes", "views")] == [1, 2, 4, 2]
        and day[1]["first_at"] == lm._utc(now - 900), day[1])
@@ -108,12 +118,13 @@ def past(app, ids, pr, sup, get):
     ok("the records themselves are as they were", before == {t: q("SELECT COUNT(*) n FROM " + t)[0]["n"] for t in before})
     o = get("/admin/live/overview?days=30")
     row = [r for r in o["rows"] if r["u"] == "lm.req"][0]
-    ok("30 days on the screen", (row["logins"], row["visits"], row["actions"], row["minutes"]) == (1, 3, 6, 4), row)
-    ok("time is said to count from today, not from then", o["since"] == lm._day(now), o["since"])
+    ok("30 days on the screen", (row["logins"], row["visits"], row["actions"], row["minutes"]) == (1, 2, 7, 4), row)
+    ok("time is said to count from today, not from then", o["since"] == o["partial"] == lm._day(now)
+       and not get("/admin/live/overview?days=1")["partial"], o["since"])
     f = get("/admin/live/person/lm.req")
     ok("the person's file: old days, in order of time", f["since"] == lm._day(now)
-       and [e["t"] for e in f["events"]] == sorted(e["t"] for e in f["events"]) and len(f["events"]) == 7
-       and [d["actions"] for d in f["days"]][3] == 4, (f["since"], [d["actions"] for d in f["days"]]))
+       and [e["t"] for e in f["events"]] == sorted(e["t"] for e in f["events"]) and len(f["events"]) == 8
+       and [d["actions"] for d in f["days"]][3] == 5, (f["since"], [d["actions"] for d in f["days"]]))
     import io
     import openpyxl
     head = lambda n: [c.value for c in openpyxl.load_workbook(io.BytesIO(     # noqa: E731
