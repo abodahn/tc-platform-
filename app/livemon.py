@@ -8,6 +8,9 @@ thread writes what happened to the database every FLUSH_SECONDS:
   live_events   one row per page opened / action / sign-in / refusal, KEEP_DAYS days
   live_days     one row per person per day (visits, minutes, pages, actions), kept
 
+The first time it runs, backfill() writes the KEEP_DAYS days before the monitor from
+the system's own records. Those days have no minutes, pages or refusals: nobody noted them.
+
 "Online" = a screen of theirs is open and visible: every page asks /chat/unread
 each 20 s while it is visible, and that request's Referer says which page it is.
 
@@ -185,6 +188,29 @@ _AUDIT = {
     "sso_launch": ("do", "live.do.sso"),
 }
 
+# What the system's own records call an action, for the days before the monitor.
+# Only a step a person takes: what follows from it by itself is not listed.
+def _past(text):
+    return {a: "live.do." + k for a, k in (p.split("=") for p in text.split())}
+
+
+_PAST_PR = _past(
+    "created=pr_new submitted=pr_submit edited=pr_edit reviewed=pr_sign approved=pr_sign endorsed=pr_sign "
+    "rejected=pr_reject sent_back=pr_back priced=pr_price quote_added=quote quote_chosen=quote_pick "
+    "quote_line_awarded=quote_pick rfq_issued=rfq po_issued=po po_emailed=po_mail po_revised=po_edit "
+    "po_revision_requested=po_edit po_revision_signed=decide po_revision_rejected=decide po_cancelled=po_cancel "
+    "po_promised=transit marked_in_transit=transit shipment_updated=transit goods_received=grn "
+    "issued_from_stock=issue met_from_stock=issue invoice_added=invoice payment=pay comment=comment "
+    "attachment=attach ejr_attached=attach held=hold resumed=resume reopened=reopen cancelled=cancel closed=close "
+    "reminder=remind warehouse_revised=wh_check item_request_approved=item item_request_rejected=item")
+_PAST_MNT = _past(
+    "ticket_create=tk_new ticket_assign=tk_assign ticket_reassign=tk_assign ticket_status=tk_work "
+    "labour_start=tk_work diagnosis_add=tk_diag repair_complete=tk_repair test_record=tk_test test_failed=tk_test "
+    "ticket_close=tk_close ticket_reopen=tk_reopen request_create=tk_parts parts_issue=issue "
+    "approval_approve=decide approval_reject=decide approval_return=decide stock_receive=stock_in "
+    "stock_adjust=stock_adj pm_complete=pm")
+_PAST_WH = _past("purchase_receiving=stock_in issue=issue adjustment=stock_adj")
+
 # -------------------------------------------------------------------- memory
 _lock = threading.Lock()
 _people = {}                       # username -> live state
@@ -194,7 +220,7 @@ _slow = {}                         # endpoint -> deque of page times (ms)
 _pending = []                      # events not written yet
 _days = {}                         # (username, day) -> counters not written yet
 _n = {"feed": int(time.time()), "beat": 0}      # line numbers go on above those from before a restart
-_t = {"boot": time.time(), "flush": 0.0, "purge": "", "users": 0.0, "db_at": 0.0, "db_ms": None}
+_t = {"boot": time.time(), "flush": 0.0, "fill": 0.0, "purge": "", "users": 0.0, "db_at": 0.0, "db_ms": None}
 _users = {}                        # username -> {name, role, label}
 _logins = {}                       # what people type at sign-in -> username
 
@@ -386,7 +412,7 @@ def init_app(app):
             # must not find a thread holding its database.
             if app.config.get("PUSH_DISPATCHER") and time.time() - _t["flush"] > FLUSH_SECONDS:
                 _t["flush"] = time.time()
-                threading.Thread(target=flush, daemon=True, name="tc-live-flush").start()
+                threading.Thread(target=_write, daemon=True, name="tc-live-flush").start()
         except Exception:  # noqa: BLE001 - watching must never break a page
             log.debug("live monitor: record failed", exc_info=True)
         return resp
@@ -485,6 +511,123 @@ def flush():
             conn.close()
 
 
+def _write():
+    flush()
+    if time.time() > _t["fill"]:
+        _t["fill"] = time.time() + 3600           # before it starts: the next round is 20 s away
+        try:
+            backfill()
+            _t["fill"] = float("inf")
+        except Exception:  # noqa: BLE001 - tried again in an hour
+            log.warning("live monitor: the days before it were not filled in", exc_info=True)
+
+
+_FILLED = "live_backfill"          # auth_settings key: done, never again
+
+
+def _past_events(conn, start, end):
+    """[(epoch, username, kind, act, ref)] by time: what the records say people did from start up to end."""
+    span = (start, end)
+    out = []
+
+    def add(at, user, kind, act, ref=""):
+        if act and user in _users:                # "system", removed accounts and demo names are nobody
+            t = _epoch_or_none(str(at)[:19].replace("T", " "))
+            if t:
+                out.append((t, user, kind, act, ref))
+    for r in conn.execute("SELECT username, action, created_at FROM audit_logs WHERE created_at>=? AND created_at<? "
+                          "ORDER BY id", span).fetchall():
+        kind, act = _AUDIT.get(r["action"], ("", ""))
+        add(r["created_at"], known(r["username"]) if kind in ("fail", "lock") else r["username"], kind, act)
+    for r in conn.execute("SELECT pr_id, actor, action, created_at FROM pr_events WHERE created_at>=? AND created_at<? "
+                          "ORDER BY id", span).fetchall():
+        add(r["created_at"], r["actor"], "do", _PAST_PR.get(r["action"]), "pr:%s" % r["pr_id"] if r["pr_id"] else "")
+    for r in conn.execute("SELECT username, action, entity_type, entity_id, created_at FROM mnt_audit "
+                          "WHERE created_at>=? AND created_at<? ORDER BY id", span).fetchall():
+        add(r["created_at"], r["username"], "do", _PAST_MNT.get(r["action"]),
+            "tk:%s" % r["entity_id"] if r["entity_type"] == "ticket" and r["entity_id"] else "")
+    for r in conn.execute("SELECT ticket_id, username, created_at FROM mnt_comments WHERE created_at>=? AND "
+                          "created_at<? ORDER BY id", span).fetchall():
+        add(r["created_at"], r["username"], "do", "live.do.comment", "tk:%s" % r["ticket_id"])
+    for r in conn.execute("SELECT performed_by, type, created_at FROM wh_movements WHERE created_at>=? AND "
+                          "created_at<? ORDER BY id", span).fetchall():
+        add(r["created_at"], r["performed_by"], "do", _PAST_WH.get(r["type"]))
+    for r in conn.execute("SELECT sender, kind, created_at FROM chat_messages WHERE kind<>'system' AND created_at>=? "
+                          "AND created_at<? ORDER BY id", span).fetchall():
+        add(r["created_at"], r["sender"], "do", "live.do.share" if r["kind"] == "share" else "live.do.msg")
+    out.sort(key=lambda e: e[0])
+    kept, last = [], {}
+    for e in out:            # one press can leave several records: same person, same thing, same moment
+        i = last.get(e[1])
+        if e[2] == "do" and i is not None:
+            b = kept[i]
+            if b[2] == "do" and e[0] - b[0] <= 2 and (b[4] == e[4] or not b[4] or not e[4]):
+                kept[i] = (b[0], b[1], "do", e[3] if b[3] == "live.do.tk_work" else b[3], b[4] or e[4])
+                continue
+        last[e[1]] = len(kept)
+        kept.append(e)
+    return kept
+
+
+def backfill():
+    """Once per database: the days before the monitor, from the system's own records.
+    Reads those records only; writes nothing but the monitor's two tables."""
+    from app.db import get_db
+    conn = get_db()
+    try:
+        if conn.execute("SELECT 1 FROM auth_settings WHERE key=?", (_FILLED,)).fetchone():
+            return 0
+        _load_users(conn, 0)
+        first = conn.execute("SELECT MIN(at) a FROM live_events").fetchone()["a"] or _utc(time.time())
+        events = _past_events(conn, _utc(time.time() - KEEP_DAYS * 86400), first)
+        began = {r["username"]: _epoch(r["a"]) for r in conn.execute(
+            "SELECT username, MIN(first_at) a FROM live_days GROUP BY username").fetchall() if r["a"]}
+        # Claims it: a second server waits here for the first one's commit, then finds it done.
+        if not conn.execute("INSERT OR IGNORE INTO auth_settings (key,value) VALUES (?,?)",
+                            (_FILLED, _utc(time.time()))).rowcount:
+            conn.rollback()
+            return 0
+        days, seen = {}, {}
+        for t, u, kind, act, ref in events:
+            if kind in ("fail", "lock"):
+                continue                          # somebody typed the name: not proof they were here
+            d = days.setdefault((u, _day(t)), {"first": t, "last": t, "visits": 0, "actions": 0})
+            d["last"] = t
+            d["actions"] += kind == "do"
+            if u not in seen or t - seen[u][0] > VISIT_GAP:
+                d["visits"] += 1
+                seen[u] = (t, d)
+            else:
+                seen[u] = (t, seen[u][1])
+        for u, (t, d) in seen.items():
+            if u in began and began[u] - t <= VISIT_GAP:
+                d["visits"] -= 1                  # still here when the monitor began: it counted this visit
+        for i in range(0, len(events), 80):
+            part, vals = events[i:i + 80], []
+            for t, u, kind, act, ref in part:
+                vals += [_utc(t), u, kind, act, _REF_PAGE[ref[:2]] if ref else "", ref, "", "", ""]
+            conn.execute("INSERT INTO live_events (at, username, kind, act, page, ref, note, ip, device) VALUES "
+                         + ",".join(["(?,?,?,?,?,?,?,?,?)"] * len(part)), tuple(vals))
+        for (u, day), d in sorted(days.items()):
+            conn.execute("INSERT INTO live_days (username, day, first_at, last_at, visits, actions) VALUES (?,?,?,?,?,?) "
+                         "ON CONFLICT(username, day) DO UPDATE SET first_at=excluded.first_at, "
+                         "visits=live_days.visits+excluded.visits, actions=live_days.actions+excluded.actions",
+                         (u, day, _utc(d["first"]), _utc(d["last"]), d["visits"], d["actions"]))
+        conn.commit()
+        log.info("live monitor: %d lines from before it, %d person-days", len(events), len(days))
+        return len(events)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def counted_since(conn):
+    """The first day somebody's minutes were counted (days before it come from backfill), or None."""
+    return conn.execute("SELECT MIN(day) d FROM live_days WHERE minutes>0").fetchone()["d"]
+
+
 def _ref_names(conn, refs):
     out = {}
     for ref in {r for r in refs if r}:
@@ -581,7 +724,7 @@ def _history(conn, username=None, since=None, limit=200, before=None):
         if v:
             where.append(sql)
             args.append(v)
-    rows = conn.execute("SELECT * FROM live_events WHERE %s ORDER BY id DESC LIMIT %d"
+    rows = conn.execute("SELECT * FROM live_events WHERE %s ORDER BY at DESC, id DESC LIMIT %d"
                         % (" AND ".join(where), limit), tuple(args)).fetchall()
     return [{"id": 0, "t": _epoch(r["at"]), "u": r["username"] or "", "k": r["kind"], "a": r["act"] or "",
              "p": r["page"] or "", "r": r["ref"] or "", "n": r["note"] or "", "ip": r["ip"] or "",
@@ -596,6 +739,10 @@ def _day_start(days):
     """UTC text of midnight in Cairo, `days`-1 days ago (1 = today)."""
     d = datetime.now(TZ).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days - 1)
     return d.strftime("%Y-%m-%d"), d.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def first_day(days):
+    return _day_start(days)[0]
 
 
 def people_table(conn, days=1):
@@ -644,11 +791,11 @@ def overview(conn, days=1):
     """The slower half of the screen: the table, the week by hour, what needs a look."""
     flush()                                       # today's numbers, up to this second
     rows = people_table(conn, days)
-    since = conn.execute("SELECT MIN(day) d FROM live_days").fetchone()["d"]
+    since = counted_since(conn)
     _, week0 = _day_start(7)
     week = {}
     for r in conn.execute("SELECT substr(at,1,13) h, COUNT(*) n, COUNT(DISTINCT username) u FROM live_events "
-                          "WHERE at>=? AND kind IN ('view','do','no') GROUP BY substr(at,1,13)", (week0,)).fetchall():
+                          "WHERE at>=? AND kind IN ('view','do','no','in') GROUP BY substr(at,1,13)", (week0,)).fetchall():
         t = datetime.strptime(r["h"], "%Y-%m-%d %H").replace(tzinfo=timezone.utc).astimezone(TZ)
         week["%s %02d" % (t.strftime("%Y-%m-%d"), t.hour)] = [r["u"], r["n"]]
     today = datetime.now(TZ).date()
@@ -726,4 +873,4 @@ def person(conn, username):
     n = conn.execute("SELECT COUNT(*) c FROM audit_logs WHERE username=? AND action='login' AND created_at>=?",
                      (username, _day_start(1)[1])).fetchone()["c"]
     return {"u": username, "id": who["id"], "name": who["name"], "role": who["label"], "days": strip,
-            "logins_today": n, "logins": logins, "events": events, "names": _ref_names(conn, [e["r"] for e in events])}
+            "since": counted_since(conn), "logins_today": n, "logins": logins, "events": events, "names": _ref_names(conn, [e["r"] for e in events])}

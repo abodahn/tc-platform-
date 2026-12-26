@@ -759,13 +759,15 @@ def live_xlsx():
     conn = get_db()
     try:
         rows = livemon.people_table(conn, days)
+        since = livemon.counted_since(conn)
+        part = " (from %s)" % since if since and since > livemon.first_day(days) else ""   # nobody counted these before
     finally:
         conn.close()
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Today" if days == 1 else "Last %d days" % days
-    ws.append(["Name", "Username", "Role", "Sign-ins", "Visits", "Minutes online", "Pages opened",
-               "Actions", "Refused", "Last seen"])
+    ws.append(["Name", "Username", "Role", "Sign-ins", "Visits", "Minutes online" + part,
+               "Pages opened" + part, "Actions", "Refused" + part, "Last seen"])
     for r in rows:
         ws.append([_cell(r["name"]), _cell(r["u"]), _cell(r["role"]), r["logins"], r["visits"], r["minutes"], r["views"],
                    r["actions"], r["refused"],
