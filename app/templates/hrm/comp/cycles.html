@@ -16,6 +16,7 @@
 {% if is_hr %}
 <nav class="hf-tabs" aria-label="Compensation">
   <a href="{{ url_for('hrm_comp.cycles') }}" aria-current="page" data-i18n="hrm.comp.nav.cycles">Merit cycles</a>
+  <a href="{{ url_for('hrm_comp.plans') }}" data-i18n="hrm.comp.nav.plans">Merit plans</a>
   <a href="{{ url_for('hrm_comp.bands') }}" data-i18n="hrm.comp.nav.bands">Salary bands</a>
 </nav>
 {% endif %}

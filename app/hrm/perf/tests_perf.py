@@ -129,7 +129,7 @@ def run():
               and P._even_weights(3)[-1] == "33.34")
 
         # ---- cycle + launch -------------------------------------------------------------
-        tpl = next(t for t in P.templates(get_db(), active_only=True))
+        tpl = next(t for t in P.templates(get_db(), active_only=True) if t["name_en"] == "Standard appraisal")
         form = MultiDict({"name": "Demo 2026 H1", "period_from": "2026-01-01", "period_to": "2026-06-30",
                           "self_due": "2026-07-10", "manager_due": "2026-07-20", "template_id": str(tpl["id"]),
                           "self_review": "1", "scale_max": "5", "dept_id": str(dept)})
@@ -655,7 +655,7 @@ def run():
         check("approving from the inbox is redirected to the review (gates kept)",
               r.status_code == 302 and f"/hr/perf/appraisals/{r3['id']}" in r.location
               and rv(r3["id"])["status"] == "manager_review")
-        check("team page lists the manager's step", "hrm.perf.step.manager_review" in
+        check("team page: the manager's step is a button to the rating form", 'data-i18n="hrm.perf.rate.go"' in
               mgr.get("/hr/team/appraisals").get_data(as_text=True))
 
         # ---- cross-surface --------------------------------------------------------------------

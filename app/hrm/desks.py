@@ -69,7 +69,7 @@ DESKS = [
     ("hrd_growth", "hrm.desk.growth", [
         ("perf", "lane", ["hrm_perf"]),
         ("learn", "lane", ["hrm_learn", "hrm_skills"]),
-        ("comp", "lane", ["hrm_comp", "hrm_comp_bands"]),
+        ("comp", "lane", ["hrm_comp", "hrm_comp_plans", "hrm_comp_bands"]),
         ("benefits", "lane", ["hrm_ben_admin"]),
         ("expenses", "lane", ["hrm_exp_queue", "hrm_exp_cats"])]),
     ("hrd_relations", "hrm.desk.relations", [

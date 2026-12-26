@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% import "hrm/comp/_f.html" as f with context %}
+{% from "hrm/time/_m.html" import pager with context %}
+{% block title %}{{ p.ref }}{% endblock %}
+{% set back_parent = url_for('hrm_comp.plans') %}
+{% block head %}{{ f.head() }}
+<style>
+  .mp-who { min-width: 190px; }
+  .mp-m { overflow-x: auto; }
+  .mp-m input, .mp-m select { min-width: 76px; }
+  .mp-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .mp-chips a { min-height: 40px; display: inline-flex; align-items: center; gap: 6px; }
+</style>{% endblock %}
+{% macro post(verb, cls, key, label, ask='') %}<form method="post" data-once action="{{ url_for('hrm_comp.plan_verb', pid=p.id, verb=verb) }}"{% if ask %} onsubmit="return confirm((window.tcT &amp;&amp; window.tcT('{{ key }}_q')) || '{{ ask }}')"{% endif %}><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn {{ cls }}" data-i18n="{{ key }}">{{ label }}</button></form>{% endmacro %}
+{% macro gname(no) %}<bdi>{{ p.rules.groups[no].name if no in p.rules.groups else no }}</bdi>{% endmacro %}
+{% macro pct(a, b) %}{% if dec(a) %}{{ '%.2f'|format((dec(b) / dec(a) - 1) * 100) }}%{% else %}—{% endif %}{% endmacro %}
+{% block content %}
+{% set S = p.summary %}{% set T = S.comp.total %}
+<div class="hf">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.comp.nav.plans">Merit plans</div>
+    <h1><bdi>{{ p.ref }}</bdi> · <bdi>{{ p.name }}</bdi></h1>
+    <div class="sub"><span data-i18n="hrm.comp.mp.f.as_of">Count seniority on</span> <bdi>{{ p.as_of }}</bdi> · <bdi>{{ p.source_file }}</bdi> · {{ p.updated_at|lt }} · <bdi>{{ p.updated_by }}</bdi></div>
+  </div>
+  <div class="flex gap wrap">
+    {% if can_export %}<a class="btn btn-ghost" href="{{ url_for('hrm_comp.plan_export', pid=p.id) }}" data-i18n="hrm.comp.mp.export">Excel</a>{% endif %}
+    {% if can_edit %}{{ post('copy', 'btn-ghost', 'hrm.comp.mp.copy', 'Copy to try other rules') }}
+    {% if not p.cycle_id %}{{ post('delete', 'btn-ghost', 'hrm.comp.mp.delete', 'Delete', 'Delete this plan?') }}{% endif %}{% endif %}
+  </div>
+</div>
+
+<div class="hf-stack">
+<div class="hf-kpis">
+  <div class="k"><span data-i18n="hrm.comp.c.people">People</span><b>{{ '{:,}'.format(S.people) }}</b></div>
+  <div class="k"><span data-i18n="hrm.comp.mp.cost_before">Monthly cost before</span><b>{{ money(T[0]) }}</b></div>
+  <div class="k"><span data-i18n="hrm.comp.mp.cost_after">Monthly cost after</span><b>{{ money(T[1]) }}</b></div>
+  <div class="k"><span data-i18n="hrm.comp.mp.change">Change</span><b>{{ money(dec(T[1]) - dec(T[0])) }}</b><span>{{ pct(T[0], T[1]) }}</span></div>
+  <div class="k"><span data-i18n="hrm.comp.mp.basic_change">Basic salaries</span><b>{{ money(dec(S.comp.basic[1]) - dec(S.comp.basic[0])) }}</b><span>{{ pct(S.comp.basic[0], S.comp.basic[1]) }}</span></div>
+</div>
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.mp.cost">Monthly cost (EGP)</h3></div>
+  <div class="panel-pad">
+    {% set filed = S.comp.values()|selectattr(3)|list %}
+    <table class="tbl lv-cards hf-cards">
+      <thead><tr><th data-i18n="hrm.comp.c.component">Component</th><th class="hf-num" data-i18n="hrm.comp.mp.before">Before</th>
+        <th class="hf-num" data-i18n="hrm.comp.mp.after">After</th><th class="hf-num" data-i18n="hrm.comp.mp.change">Change</th><th class="hf-num">%</th>
+        {% if filed %}<th class="hf-num" data-i18n="hrm.comp.mp.in_file">In the uploaded file</th><th class="hf-num" data-i18n="hrm.comp.mp.differ">People who differ</th>{% endif %}</tr></thead>
+      <tbody>{% for c, t in S.comp.items() %}<tr{% if c == 'total' %} style="font-weight:700"{% endif %}>
+        <td data-lv-primary data-i18n="hrm.comp.mp.c.{{ c }}">{{ c }}</td><td class="hf-num">{{ money(t[0]) }}</td><td class="hf-num">{{ money(t[1]) }}</td>
+        <td class="hf-num">{{ money(dec(t[1]) - dec(t[0])) }}</td><td class="hf-num">{{ pct(t[0], t[1]) }}</td>
+        {% if filed %}<td class="hf-num">{{ money(t[2]) if t[3] else '—' }}</td><td class="hf-num">{{ '{:,}'.format(t[4]) if t[3] else '—' }}</td>{% endif %}
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% for cut, rows in S.cuts.items() %}
+    <details class="hf-more"><summary data-i18n="hrm.comp.mp.by.{{ cut }}">By {{ cut }}</summary>
+      <table class="tbl lv-cards hf-cards">
+        <thead><tr><th data-i18n="hrm.comp.mp.by.{{ cut }}">By {{ cut }}</th><th class="hf-num" data-i18n="hrm.comp.c.people">People</th>
+          <th class="hf-num" data-i18n="hrm.comp.mp.basic_before">Basic before</th><th class="hf-num" data-i18n="hrm.comp.mp.basic_after">Basic after</th><th class="hf-num">%</th>
+          <th class="hf-num" data-i18n="hrm.comp.mp.cost_before">Monthly cost before</th><th class="hf-num" data-i18n="hrm.comp.mp.cost_after">Monthly cost after</th><th class="hf-num">%</th></tr></thead>
+        <tbody>{% for key, t in rows.items() %}<tr>
+          <td data-lv-primary>{% if cut == 'group' %}{{ gname(key) }}{% else %}<bdi>{{ key }}</bdi>{% endif %}</td><td class="hf-num">{{ '{:,}'.format(t[0]) }}</td>
+          <td class="hf-num">{{ money(t[1]) }}</td><td class="hf-num">{{ money(t[2]) }}</td><td class="hf-num">{{ pct(t[1], t[2]) }}</td>
+          <td class="hf-num">{{ money(t[3]) }}</td><td class="hf-num">{{ money(t[4]) }}</td><td class="hf-num">{{ pct(t[3], t[4]) }}</td>
+        </tr>{% endfor %}</tbody>
+      </table></details>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="panel" id="people">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.mp.people">People</h3><span class="badge-count">{{ '{:,}'.format(p.pg.n) }}</span></div>
+  <div class="panel-pad">
+    <div class="mp-chips">
+      <a class="tag" href="{{ url_for('hrm_comp.plan', pid=p.id) }}#people" data-i18n="hrm.comp.mp.show.all">Everyone</a>
+      {% for s in shows %}{% set n = S.comp.total[4] if s == 'file' else S.marks.get(s, 0) %}{% if n %}
+      <a class="tag" href="{{ url_for('hrm_comp.plan', pid=p.id, show=s) }}#people"{% if request.args.get('show') == s %} aria-current="true" style="font-weight:700;outline:2px solid var(--tc-red)"{% endif %}><span data-i18n="hrm.comp.mp.show.{{ s }}">{{ s|replace('_', ' ') }}</span> <bdi>{{ '{:,}'.format(n) }}</bdi></a>{% endif %}{% endfor %}
+    </div>
+    <form class="hf-inline field mt-4" method="get" action="{{ url_for('hrm_comp.plan', pid=p.id) }}#people">
+      {% if request.args.get('show') %}<input type="hidden" name="show" value="{{ request.args.show }}">{% endif %}
+      <input name="q" maxlength="60" value="{{ request.args.get('q', '') }}" aria-label="Code or name" data-i18n-ph="hrm.comp.mp.search" placeholder="Code or name">
+      <select name="group" aria-label="Group"><option value="" data-i18n="hrm.comp.mp.all_groups">All groups</option>
+        {% for no, g in p.rules.groups.items() %}<option value="{{ no }}"{% if request.args.get('group') == no %} selected{% endif %}>{{ g.name }}</option>{% endfor %}</select>
+      <button class="btn btn-ghost" data-i18n="hrm.comp.mp.find">Search</button>
+    </form>
+    {% if p.lines %}
+    <table class="tbl lv-cards hf-cards mt-4">
+      <thead><tr><th class="mp-who" data-i18n="hrm.comp.mp.f.person">Employee</th><th data-i18n="hrm.comp.mp.f.group">Group</th><th data-i18n="hrm.comp.mp.f.rule">Raise by</th>
+        <th class="hf-num" data-i18n="hrm.comp.mp.basic_before">Basic before</th><th class="hf-num" data-i18n="hrm.comp.mp.basic_after">Basic after</th><th class="hf-num">%</th>
+        <th class="hf-num" data-i18n="hrm.comp.mp.cost_before">Monthly cost before</th><th class="hf-num" data-i18n="hrm.comp.mp.cost_after">Monthly cost after</th>
+        <th data-i18n="hrm.comp.mp.f.check">To check</th></tr></thead>
+      <tbody>{% for l in p.lines %}<tr>
+        <td data-lv-primary><a href="{{ url_for('hrm_comp.plan_line', line_id=l.id) }}"><b><bdi>{{ l.employee_code or '—' }}</bdi></b></a> <bdi>{{ l.name or '' }}</bdi>{% if l.headcount > 1 %} <span class="tag"><bdi>× {{ l.headcount }}</bdi></span>{% endif %}
+          <div class="muted" style="font-size:13px"><bdi>{{ l.department or '' }}</bdi></div></td>
+        <td>{{ gname(l.group_no) }}</td>
+        <td>{{ f.tag('hrm.comp.mp.rule.', l.applied) }}{% if l.applied == 'pct' %} <bdi>{{ l.applied_value }}%</bdi>{% endif %}</td>
+        <td class="hf-num">{{ money(l.basic) }}</td><td class="hf-num"><b>{{ money(l.new_basic) }}</b></td><td class="hf-num">{{ l.raise_pct }}%</td>
+        <td class="hf-num">{{ money(l.ctc_old) }}</td><td class="hf-num">{{ money(l.ctc_new) }}</td>
+        <td>{% for x in l.flags|sort %}<span class="tag" data-i18n="hrm.comp.mp.show.{{ x }}">{{ x|replace('_', ' ') }}</span> {% endfor %}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {{ pager(p.pg) }}
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.comp.mp.nobody">Nobody matches.</div>{% endif %}
+  </div>
+</div>
+
+{% if p.rated or p.appraisals and can_edit %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.mp.rate">Take the ratings from an appraisal cycle</h3></div>
+  <div class="panel-pad">
+    <p class="muted" style="font-size:14px" data-i18n="hrm.comp.mp.rate_help">Replaces PA % and rating of everybody who has a result in the cycle, then calculates again. The others keep what they have, but a result HR had not signed, taken from this cycle before, goes back to what the line had, unless it is taken again. Copy the plan first if you want to compare.</p>
+    {% if p.rated %}<p><span data-i18n="hrm.comp.mp.rated_from">Last taken from</span> <bdi>{{ p.rated.ref }} · {{ p.rated.name }}</bdi> · {{ p.rated.at|lt }} · <bdi>{{ p.rated.by }}</bdi></p>
+    <dl class="hf-kv">{% for x in rated %}{% if p.rated[x] or x == 'final' %}<dt data-i18n="hrm.comp.mp.rated.{{ x }}">{{ x }}</dt><dd>{{ '{:,}'.format(p.rated[x]) }}</dd>{% endif %}{% endfor %}</dl>{% endif %}
+    {% if p.appraisals and can_edit %}
+    <form class="hf-inline field mt-4" method="post" data-once action="{{ url_for('hrm_comp.plan_verb', pid=p.id, verb='ratings') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <select name="appraisal_id" required aria-label="Appraisal cycle">{% for c in p.appraisals %}<option value="{{ c.id }}">{{ c.ref }} · {{ c.name }}</option>{% endfor %}</select>
+      <label class="hf-chk"><input type="checkbox" name="unsigned" value="1"><span data-i18n="hrm.comp.mp.rate_unsigned">Also scores HR has not signed yet</span></label>
+      <button class="btn btn-ghost" data-i18n="hrm.comp.mp.rate_go">Take the ratings</button>
+    </form>{% endif %}
+  </div>
+</div>
+{% endif %}
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.mp.send">Hand the new basics to a merit cycle</h3></div>
+  <div class="panel-pad">
+    <p class="muted" style="font-size:14px" data-i18n="hrm.comp.mp.send_help">Fills the raise of every person who is in both the plan and the cycle. Skipped: your own line, raises a manager already entered, and people whose basic in the plan is not the salary on record. Special incentives are not sent. The cycle still goes through its approvals before any salary changes.</p>
+    {% if p.sent %}<p><span data-i18n="hrm.comp.mp.sent_to">Last sent to</span> <a href="{{ url_for('hrm_comp.cycle', cid=p.cycle_id) }}"><bdi>{{ p.sent.ref }}</bdi></a> · {{ p.sent_at|lt }} · <bdi>{{ p.sent_by }}</bdi></p>
+    <dl class="hf-kv">{% for x in sent %}{% if p.sent.get(x) or x == 'sent' %}<dt data-i18n="hrm.comp.mp.sent.{{ x }}">{{ x }}</dt><dd>{{ '{:,}'.format(p.sent[x]) }}</dd>{% endif %}{% endfor %}</dl>{% endif %}
+    {% if can_edit %}{% if p.cycles %}
+    <form class="hf-inline field mt-4" method="post" data-once action="{{ url_for('hrm_comp.plan_verb', pid=p.id, verb='send') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <select name="cycle_id" required aria-label="Merit cycle">{% for c in p.cycles %}<option value="{{ c.id }}">{{ c.ref }} · {{ c.name }}</option>{% endfor %}</select>
+      <button class="btn btn-primary" data-i18n="hrm.comp.mp.send_go">Fill the cycle</button>
+    </form>
+    {% else %}<p class="hf-note" data-i18n="hrm.comp.mp.no_cycle">There is no draft or open merit cycle. Create one first.</p>{% endif %}{% endif %}
+  </div>
+</div>
+
+<details class="panel" id="rules"{% if open_rules %} open{% endif %}>
+  <summary class="panel-head"><h3 data-i18n="hrm.comp.mp.rules">The rules</h3></summary>
+  <div class="panel-pad">
+  <form method="post" class="hf-stack" data-once action="{{ url_for('hrm_comp.plan_verb', pid=p.id, verb='rules') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="seen" value="{{ p.stamp }}">
+    <fieldset {{ '' if can_edit else 'disabled' }} style="border:0;padding:0;margin:0;min-width:0" class="hf-stack">
+    <div class="hf-form">{% for n in numbers %}<label class="field"><span data-i18n="hrm.comp.mp.n.{{ n }}">{{ n|replace('_', ' ') }}</span><input name="{{ n }}" required inputmode="decimal" value="{{ p.rules[n] or '' }}"></label>{% endfor %}</div>
+    <h4 data-i18n="hrm.comp.mp.groups">Groups</h4>
+    <div class="mp-m"><table class="tbl"><thead><tr><th data-i18n="hrm.comp.mp.f.group">Group</th><th data-i18n="hrm.comp.mp.f.rule">Raise by</th><th>%</th><th data-i18n="hrm.comp.mp.f.newcomer">New joiners</th></tr></thead>
+      <tbody>{% for no, g in p.rules.groups.items() %}<tr><td>{{ gname(no) }}</td>
+        <td class="field"><select name="g_{{ no }}_rule" aria-label="{{ g.name }}">{% for r in rules %}<option value="{{ r }}" data-i18n="hrm.comp.mp.rule.{{ r }}"{% if r == g.rule %} selected{% endif %}>{{ r }}</option>{% endfor %}</select></td>
+        <td class="field"><input name="g_{{ no }}_value" inputmode="decimal" aria-label="{{ g.name }} %" value="{{ g.value or '' }}"></td>
+        <td><input type="checkbox" name="g_{{ no }}_new" value="1" aria-label="{{ g.name }}"{% if g.newcomer %} checked{% endif %}></td></tr>{% endfor %}</tbody></table></div>
+    {% for key, tag, cols in (('loyalty', 'loy', 5), ('behaviour', 'beh', 5), ('points', 'pts', 3)) if p.rules[key] %}
+    <h4 data-i18n="hrm.comp.mp.t.{{ key }}">{{ key|capitalize }}</h4>
+    <div class="mp-m"><table class="tbl"><thead><tr><th data-i18n="hrm.comp.mp.t.{{ key }}_row">{{ key }}</th>
+      {% if key == 'points' %}<th data-i18n="hrm.comp.mp.f.absence">Absence</th><th data-i18n="hrm.comp.mp.f.penalties">Penalties</th><th data-i18n="hrm.comp.mp.f.warnings">Warnings</th>
+      {% else %}{% for i in range(1, 6) %}<th><span data-i18n="hrm.comp.mp.f.rating">Rating</span> {{ i }}</th>{% endfor %}{% endif %}</tr></thead>
+      <tbody>{% for r in p.rules[key]|map('int')|sort %}<tr><td><b>{{ r }}</b></td>{% for v in p.rules[key][r|string] %}<td class="field"><input name="{{ tag }}_{{ r }}_{{ loop.index0 }}" required inputmode="decimal" aria-label="{{ key }} {{ r }} / {{ loop.index }}" value="{{ v or '' }}"></td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+    {% endfor %}
+    {% if can_edit %}<button class="btn btn-primary" data-i18n="hrm.comp.mp.rules_save">Save and calculate everyone again</button>{% endif %}
+    </fieldset>
+  </form>
+  </div>
+</details>
+</div>
+</div>
+{% endblock %}

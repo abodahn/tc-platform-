@@ -3,13 +3,16 @@ HR lane E — performance pages under /hr:
   /hr/perf                          overview: open cycles, reviews by status, overdue, PIPs (hrm_perf_view)
   /hr/perf/cycles  [/<id>]          appraisal cycles: create, period, rating scale, template, population, launch, close
   /hr/perf/templates [/<id>]        what a review rates: criteria (competency library) and weights, goals weight %
-  /hr/perf/appraisals [/<id>]       every review in scope (HR) / one review (HR, the line manager)
+  /hr/perf/appraisals [/<id>]       every review in scope (HR; confirm or sign a whole list) / one review (HR, the line manager)
+  /hr/perf/appraisals/<id>/sheet    one review as the factory's paper form, to read or print (whoever may open the review)
   /hr/perf/appraisals.csv           appraisal register (hrm_data_export, audited)
   /hr/perf/goals                    goals / KPIs across reviews, incl. the onboarding 3-month KPI plan
   /hr/perf/lifecycle [/<emp_id>]    probation -> confirmed -> appraisals -> changes timeline per employee
   /hr/perf/pips [/new, /<id>]       performance improvement plans
   /hr/me/reviews, /hr/me/appraisal/<id>   the employee's own reviews (and PIPs)
   /hr/team/appraisals               the line manager's team reviews (reporting line, not a role)
+  /hr/perf/cards                    QR card per worker to print (HR: its scope, a manager: their team)
+  /hr/rate/<employee code>          what a card opens: the manager's rating form, made for a phone
 Every POST carries the CSRF token (app/csrf.py); every view re-checks access server-side.
 """
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
@@ -94,18 +97,19 @@ def cycle(cid):
 @login_required
 @permission_required(PM)
 def cycle_action(cid, action):
-    user = _u()
+    user, run = _u(), None
     if action == "launch":
-        _done(P.launch(cid, user), "hrm.perf.msg.launched")
+        run = _done(P.launch(cid, user), "hrm.perf.msg.launched")[0] or None
     elif action in ("close", "cancel"):
         _done(P.cycle_close(cid, user, cancel=action == "cancel"), "hrm.perf.msg.saved")
     elif action == "start_missing":
-        _done(P.start_missing(cid, user), "hrm.perf.msg.started")
+        ok, left = _done(P.start_missing(cid, user), "hrm.perf.msg.started")
+        run = ok and 0 < left < request.form.get("left", 0, type=int) or None       # goes on by itself while it gets anywhere
     elif action == "add_missing":
         _done(P.add_missing(cid, user), "hrm.perf.msg.added")
     else:
         abort(404)
-    return redirect(url_for("hrm_perf.cycle", cid=cid))
+    return redirect(url_for("hrm_perf.cycle", cid=cid, run=run and 1))
 
 
 # ----------------------------------------------------------------------- templates
@@ -153,19 +157,29 @@ def template(tid):
 
 
 # ---------------------------------------------------------------------- appraisals
-@bp.route("/perf/appraisals")
+@bp.route("/perf/appraisals", methods=["GET", "POST"])
 @login_required
 @permission_required(PV)
 def appraisals():
-    user = _u()
-    f = request.args
+    user, f, left, rung, bulk = _u(), request.args.copy(), 0, "", None
+    f.update({k: v for k, v in request.form.items() if k.startswith("from")})      # the limits that were on the page
+    did = (request.form if request.method == "POST" else f).get("did", 0, type=int)
+    if request.method == "POST":
+        ok, val = P.bulk_approve(user, f, request.form)
+        if ok:
+            did, left, rung = did + val[0], val[0] and val[1], val[2]
+        bulk = left and P.bulk(user, f)
+        if not (bulk and bulk["n"]):            # else the page below sends the same form again by itself
+            _done((ok, val))
+            keep = {k: v for k, v in f.items() if k in ("q", "cycle", "status", "dept") or k.startswith("from")}
+            return redirect(url_for("hrm_perf.appraisals", **keep, did=did or None))
     conn = get_db()
     try:
         cyc, org = P.cycles(conn), _org(conn)
     finally:
         conn.close()
-    return render_template("hrm/perf/appraisals.html", rows=P.reviews_list(user, f), cycles=cyc, f=f,
-                           statuses=P.STATUSES, active="hrm_perf", **org)
+    return render_template("hrm/perf/appraisals.html", rows=P.reviews_list(user, f, 10 ** 6 if f.get("dept") else 500), cycles=cyc, f=f,
+                           bulk=bulk or P.bulk(user, f), did=did, left=left, rung=rung, statuses=P.STATUSES, active="hrm_perf", **org)
 
 
 @bp.route("/perf/appraisals.csv")
@@ -179,12 +193,62 @@ def appraisals_csv():
                     headers={"Content-Disposition": "attachment; filename=appraisals.csv"})
 
 
+# ----------------------------------------------------------------- the worker's QR card
+def _qr_svg(text):
+    import qrcode
+    from qrcode.image.svg import SvgPathImage
+    svg = qrcode.make(text, image_factory=SvgPathImage, box_size=10, border=2).to_string(encoding="unicode")
+    return svg[svg.index("<svg"):]
+
+
+@bp.route("/perf/cards")
+@login_required
+def cards():
+    from app.routes.maintenance_machine import _public_url, sticker_here
+    d = P.cards(_u(), request.args, min(max(1, request.args.get("page", 1, type=int)), 10 ** 6))
+    if d is None:
+        abort(404)
+    # a review lives in one database: a card printed on a copy that is not the public address opens that copy
+    here, public = request.url_root.rstrip("/"), _public_url()
+    base = public.rstrip("/") if public and sticker_here() else here
+    for r in d["rows"]:
+        r["qr"] = _qr_svg(base + url_for("hrm_perf.rate", code=r["employee_code"]))
+    conn = get_db()
+    try:
+        org = _org(conn)
+    finally:
+        conn.close()
+    return render_template("hrm/perf/cards.html", f=request.args, public_url="" if sticker_here() else public,
+                           no_public="" if public else here, active="hrm_perf" if d["hr"] else "hrm_team_appraisals",
+                           **d, **org)
+
+
+@bp.route("/rate/<path:code>", methods=["GET", "POST"])
+@login_required
+def rate(code):
+    user, f = _u(), request.form
+    rid = f.get("rid", type=int) or request.args.get("rid", type=int)          # the form on the page, before the link that opened it
+    if request.method == "POST":
+        send = f.get("op") != "save"
+        res = P.manager_submit(rid, f, user, send)
+        _done(res, "hrm.perf.msg.submitted" if send else "hrm.perf.msg.saved")
+        if res[0] and P.scan(user, code.strip())[0] == "none":      # a substitute: the worker is theirs only until sent
+            return redirect(url_for("hrm.approvals"))
+        return redirect(url_for("hrm_perf.rate", code=code, rid=rid))
+    state, rv = P.scan(user, code.strip(), rid)
+    if state == "self":
+        return redirect(url_for("hrm_perf.my_review", rid=rv["id"]))
+    left, n_left = ([], 0) if state == "rate" else P.to_rate(user)
+    return render_template("hrm/perf/rate.html", state=state, rv=rv, left=left, n_left=n_left, pct=rv and P.percent(rv),
+                           sh=P.sheet(rv, user) if state == "rate" else None,
+                           active="hrm_team_appraisals"), 404 if state == "none" else 200
+
+
 def _review_page(rid, want_self):
     user = _u()
     conn = get_db()
     try:
-        rv = P.get_review(conn, rid, P._lang(user))
-        level = P.review_access(conn, user, rv)
+        rv, level = P._load_for(conn, rid, user)
         if not rv or not level:
             abort(404)
         if (level == "self") != want_self:
@@ -207,6 +271,7 @@ def _review_page(rid, want_self):
     v = P.view_for(rv, level)
     calc = P.compute(rv["goals"], rv["scores"], rv["goals_weight"], "manager") if level != "self" or v["shared"] else None
     return render_template("hrm/perf/review.html", rv=v, level=level, mine=mine, steps=steps, calc=calc,
+                           pct=calc and calc[2] and P.percent(dict(rv, score=calc[2])),
                            witnesses=witnesses, courses=courses, pips=pips, levels=P.GOAL_LEVELS,
                            can_appeal=level == "self" and not P.appeal_window(rv), appeal_days=P.appeal_days(),
                            decides=decides,
@@ -224,6 +289,22 @@ def review(rid):
 @login_required
 def my_review(rid):
     return _review_page(rid, want_self=True)
+
+
+@bp.route("/perf/appraisals/<int:rid>/sheet")
+@login_required
+def sheet(rid):
+    user = _u()
+    conn = get_db()
+    try:
+        rv, level = P._load_for(conn, rid, user)
+    finally:
+        conn.close()
+    if not rv or not level:
+        abort(404)
+    v = P.view_for(rv, level)
+    return render_template("hrm/perf/sheet.html", rv=v, level=level, sh=P.sheet(v, user),
+                           active={"self": "hrm_me_reviews", "manager": "hrm_team_appraisals"}.get(level, "hrm_perf"))
 
 
 @bp.route("/perf/appraisals/<int:rid>/<action>", methods=["POST"])

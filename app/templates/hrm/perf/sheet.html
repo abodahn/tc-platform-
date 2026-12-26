@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% import "hrm/perf/_sheet.html" as p with context %}
+{#- One appraisal as the factory's paper form, to read or to print on one A4 page. -#}
+{% block title %}{{ rv.employee_name }} · {{ rv.cycle_name }}{% endblock %}
+{% set back_parent = url_for('hrm_perf.my_review' if level == 'self' else 'hrm_perf.review', rid=rv.id) %}
+{% block head %}{{ m.style() }}{{ p.style() }}{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head sh-no"><div>
+  <div class="eyebrow"><span data-i18n="hrm.perf.rv.eyebrow">Appraisal</span> · {{ rv.cycle_ref }} · {{ rv.cycle_name }}</div>
+  <h1><bdi>{{ rv.employee_name }}</bdi></h1>
+  <div class="sub">{{ m.st(rv.status) }}</div></div>
+  <button class="btn btn-primary btn-sm" onclick="print()" data-i18n="hrm.perf.sheet.print">Print the form</button></div>
+<div class="sh-wrap">{{ p.sheet(rv, sh) }}</div>
+</div>
+{% endblock %}

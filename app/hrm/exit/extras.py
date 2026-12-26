@@ -359,7 +359,7 @@ def move_team(xid, user, manager_id):
 def _follow_team(conn, leaver_uid, emp_id, new_uid, why, by):
     name = conn.execute("SELECT username FROM users WHERE id=?", (leaver_uid,)).fetchone()["username"]
     for t in conn.execute("SELECT t.* FROM hrm_wf_tasks t JOIN hrm_wf_instances i ON i.id=t.instance_id WHERE t.status='open' "
-                          "AND i.status='open' AND EXISTS (SELECT 1 FROM hrm_wf_log l WHERE l.task_id=t.id AND "
+                          "AND t.named_by IS NULL AND i.status='open' AND EXISTS (SELECT 1 FROM hrm_wf_log l WHERE l.task_id=t.id AND "
                           "l.action='reassign' AND l.reason LIKE ?)", (f"{name} -> %",)).fetchall():
         inst = wf._load(conn, t["instance_id"])
         if t["assignee_user_id"] != new_uid and \

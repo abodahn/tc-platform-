@@ -11,7 +11,8 @@
   <h1 data-i18n="hrm.perf.team.title">Team appraisals</h1>
   <div class="sub" data-i18n="hrm.perf.team.sub">Reviews of the people who report to you. Rate them when the review reaches you.</div>
 </div>
-  {% if team_ok %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.pips') }}" data-i18n="hrm.perf.tab.pips">Improvement plans</a>{% endif %}
+  {% if team_ok %}<div class="hre-acts"><a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.cards', team=1) }}" data-i18n="hrm.perf.tab.cards">QR cards</a>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.pips') }}" data-i18n="hrm.perf.tab.pips">Improvement plans</a></div>{% endif %}
 </div>
 {% if not team_ok %}<p class="hre-note" data-i18n="hrm.perf.team.no_team">Nobody reports to you on the employee file.</p>{% endif %}
 <form method="get" class="hre-acts" style="margin-bottom:12px">
@@ -30,7 +31,7 @@
         <td data-lv-primary><a href="{{ url_for('hrm_perf.review', rid=r.id) }}">{{ r.employee_name }}</a> <span class="muted">{{ r.employee_code }}</span></td>
         <td>{{ r.cycle_name }}</td><td>{{ (r.final_rating ~ ' · ' ~ r.final_label) if r.final_rating and r.status in ('shared', 'appealed', 'completed') else '—' }}</td>
         <td>{{ m.st(r.status) }}</td>
-        <td>{% if r.my_step %}<span class="tag hre-warn" data-i18n="hrm.perf.step.{{ r.my_step }}">{{ r.my_step }}</span>{% else %}—{% endif %}</td></tr>
+        <td>{% if r.my_step == 'manager_review' %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.rate', code=r.employee_code, rid=r.id) }}" data-i18n="hrm.perf.rate.go">Appraise</a>{% elif r.my_step %}<span class="tag hre-warn" data-i18n="hrm.perf.step.{{ r.my_step }}">{{ r.my_step }}</span>{% else %}—{% endif %}</td></tr>
     {% else %}<tr><td colspan="5">{{ m.empty('hrm.perf.rv.empty', 'No reviews.') }}</td></tr>{% endfor %}</tbody>
   </table>
 </div>

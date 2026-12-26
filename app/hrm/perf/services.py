@@ -15,6 +15,7 @@ Every function returns (ok, value-or-i18n-error-key) for writes.
 import csv
 import io
 import json
+import time
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
@@ -44,6 +45,7 @@ PIP_OUTCOMES = ("passed", "extended", "failed")
 PIP_PROGRESS = ("on_track", "at_risk", "off_track")
 PIP_CHECKIN_DAYS = 14
 HUNDRED = Decimal("100")
+PARTS = ("work", "conduct")       # the two tables of HR's paper forms
 Q2 = Decimal("0.01")
 # Default 5-point scale offered on a new cycle; HR edits the labels per cycle before launch.
 DEFAULT_SCALE = [
@@ -85,7 +87,7 @@ def _int(v, lo=None, hi=None):
 
 
 def _txt(v, n=2000):
-    return (str(v or "").strip()[:n]) or None
+    return (str(v or "").replace("\r\n", "\n").strip()[:n]) or None          # a browser counts a new line as one, but sends two
 
 
 def _iso(v):
@@ -304,14 +306,20 @@ def criterion_save(tid, form, user):
         w = _dec(form.get("weight"))
         if w is None or w < 0 or w > HUNDRED:
             return False, "hrm.perf.err.weight"
-        vals = (comp_id, name, _txt(form.get("name_ar"), 160), _txt(form.get("name_tr"), 160),
-                _txt(form.get("description"), 500), str(w), _int(form.get("sort")) or 0)
-        if cid:
-            conn.execute("UPDATE hrm_appr_criteria SET competency_id=?, name_en=?, name_ar=?, name_tr=?, description=?, "
-                         "weight=?, sort=? WHERE id=? AND template_id=?", vals + (cid, tid))
+        sort = _int(form.get("sort"))
+        if sort is None and not cid:            # a new one goes last
+            sort = (conn.execute("SELECT MAX(sort) AS n FROM hrm_appr_criteria WHERE template_id=?", (tid,)).fetchone()["n"] or 0) + 1
+        vals = (comp_id, name, _txt(form.get("name_ar"), 160), _txt(form.get("name_tr"), 160), str(w), sort or 0)
+        part = form.get("sheet_part") if form.get("sheet_part") in PARTS else None      # `part` is the page's own field
+        if cid:                     # an explanation the form did not send stays as it is
+            texts = [k for k in ("description", "description_ar", "description_tr") if k in form]
+            conn.execute("UPDATE hrm_appr_criteria SET competency_id=?, name_en=?, name_ar=?, name_tr=?, "
+                         f"weight=?, sort=?{''.join(f', {k}=?' for k in texts)}{', part=?' * ('sheet_part' in form)} WHERE id=? AND template_id=?",
+                         vals + tuple(_txt(form.get(k), 500) for k in texts) + (part,) * ("sheet_part" in form) + (cid, tid))
         else:
-            conn.execute("INSERT INTO hrm_appr_criteria (competency_id, name_en, name_ar, name_tr, description, weight, "
-                         "sort, template_id) VALUES (?,?,?,?,?,?,?,?)", vals + (tid,))
+            conn.execute("INSERT INTO hrm_appr_criteria (competency_id, name_en, name_ar, name_tr, weight, "
+                         "sort, description, part, template_id) VALUES (?,?,?,?,?,?,?,?,?)",
+                         vals + (_txt(form.get("description"), 500), part, tid))
         conn.commit()
         return True, tid
     finally:
@@ -329,15 +337,15 @@ def template_copy(tid, user):
             return False, "hrm.perf.err.not_found"
         now = utcnow()
         nid = conn.execute("INSERT INTO hrm_appr_templates (name_en, name_ar, name_tr, goals_weight, active, "
-                           "created_by, created_at, updated_at) VALUES (?,?,?,?,1,?,?,?)",
+                           "created_by, created_at, updated_at, scale_json, paper) VALUES (?,?,?,?,1,?,?,?,?,?)",
                            ((t["name_en"] + " (2)")[:120], t["name_ar"] and (t["name_ar"] + " (2)")[:120],
                             t["name_tr"] and (t["name_tr"] + " (2)")[:120], t["goals_weight"], user["username"], now,
-                            now)).lastrowid
+                            now, t["scale_json"], t["paper"])).lastrowid
         for c in criteria(conn, tid):
             conn.execute("INSERT INTO hrm_appr_criteria (template_id, competency_id, name_en, name_ar, name_tr, "
-                         "description, weight, sort) VALUES (?,?,?,?,?,?,?,?)",
+                         "description, description_ar, description_tr, weight, sort, part) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                          (nid, c["competency_id"], c["name_en"], c["name_ar"], c["name_tr"], c["description"],
-                          c["weight"], c["sort"]))
+                          c["description_ar"], c["description_tr"], c["weight"], c["sort"], c["part"]))
         S.audit(conn, user, "hrm_perf_template_copy", f"template {tid} -> {nid}")
         conn.commit()
         return True, nid
@@ -380,12 +388,16 @@ def get_cycle(conn, cid):
     return c
 
 
-def _scale_from_form(form):
+def _scale_from_form(form, own=None, shown=()):
+    """own = the template's own rating words (JSON); empty = the standard ones. shown = the words the page was filled in
+    with, unless HR typed them: one that comes back unchanged was not typed, and does not replace the template's."""
     n = _int(form.get("scale_max"), 3, 7) or 5
+    words, seen = json.loads(own or "[]"), {(s["v"], lg): s.get(lg) for s in shown for lg in ("en", "ar", "tr")}
+    typed = lambda v, lg: (x := _txt(form.get(f"scale_{v}_{lg}"), 80)) != seen.get((v, lg)) and x
     out = []
     for v in range(1, n + 1):
-        d = next((s for s in DEFAULT_SCALE if s["v"] == v), {"en": str(v), "ar": str(v), "tr": str(v)})
-        out.append({"v": v, **{lg: _txt(form.get(f"scale_{v}_{lg}"), 60) or d.get(lg) or str(v)
+        d = next((s for s in (words if len(words) == n else DEFAULT_SCALE) if s["v"] == v), {"en": str(v), "ar": str(v), "tr": str(v)})
+        out.append({"v": v, **{lg: typed(v, lg) or d.get(lg) or str(v)
                                for lg in ("en", "ar", "tr")}})
     return out
 
@@ -410,14 +422,17 @@ def cycle_save(form, user, cid=None):
     pop = {k: _ids(form, k) for k in ("dept_id", "section_id", "job_id")}
     conn = get_db()
     try:
-        if not tid or not conn.execute("SELECT id FROM hrm_appr_templates WHERE id=? AND active=1", (tid,)).fetchone():
+        t = tid and conn.execute("SELECT scale_json FROM hrm_appr_templates WHERE id=? AND active=1", (tid,)).fetchone()
+        if not t:
             return False, "hrm.perf.err.template"
         now = utcnow()
+        c = cid and conn.execute("SELECT status, template_id, scale_json FROM hrm_appr_cycles WHERE id=?", (cid,)).fetchone()
+        old = c and c["template_id"] != tid and conn.execute("SELECT scale_json FROM hrm_appr_templates WHERE id=?", (c["template_id"],)).fetchone()
+        shown = DEFAULT_SCALE if not cid else _scale_from_form({"scale_max": scale_max(dict(c))}, old["scale_json"]) if old else ()
         vals = (name, dates["period_from"], dates["period_to"], dates["self_due"], dates["manager_due"], tid,
-                json.dumps(_scale_from_form(form), ensure_ascii=False), 0 if form.get("self_review") in (None, "", "0")
+                json.dumps(_scale_from_form(form, t["scale_json"], shown), ensure_ascii=False), 0 if form.get("self_review") in (None, "", "0")
                 else 1, json.dumps({k: v for k, v in pop.items() if v}))
         if cid:
-            c = conn.execute("SELECT status FROM hrm_appr_cycles WHERE id=?", (cid,)).fetchone()
             if not c:
                 return False, "hrm.perf.err.not_found"
             if c["status"] != "draft":
@@ -493,11 +508,13 @@ def _add_reviews(conn, cy, crit, people, now):
     """One review per person not yet in the cycle (goals from the onboarding KPIs, a score row per
     criterion). The engine instance is started later by start_missing. Returns the count added."""
     n = 0
+    t = conn.execute("SELECT goals_weight FROM hrm_appr_templates WHERE id=?", (cy["template_id"],)).fetchone()
+    with_goals = not t or _dec(t["goals_weight"]) != 0           # a form without goals asks for none
     for e in people:
         if conn.execute("SELECT id FROM hrm_appr_reviews WHERE cycle_id=? AND employee_id=?",
                         (cy["id"], e["id"])).fetchone():
             continue
-        plan_id, kpis = _onboarding_goals(conn, e["id"], cy)
+        plan_id, kpis = _onboarding_goals(conn, e["id"], cy) if with_goals else (None, [])
         rid = conn.execute("INSERT INTO hrm_appr_reviews (cycle_id, employee_id, manager_employee_id, onb_plan_id, "
                            "status, created_at, updated_at) VALUES (?,?,?,?,'self_review',?,?)",
                            (cy["id"], e["id"], e["manager_employee_id"], plan_id, now, now)).lastrowid
@@ -587,25 +604,27 @@ def start_missing(cid, user, limit=None):
     for r in todo:
         conn = get_db()
         try:
-            # shortcut: a re-check, not a lock; two HR users clicking at the same instant could still double-start
-            cur = conn.execute("SELECT wf_instance_id FROM hrm_appr_reviews WHERE id=?", (r["id"],)).fetchone()
-            if cur["wf_instance_id"]:
+            # claimed and started in one transaction: a reload or a second HR user never starts the same review twice
+            if not (conn.execute("UPDATE hrm_appr_reviews SET updated_at=? WHERE id=? AND wf_instance_id IS NULL AND status='self_review'",
+                                 (utcnow(), r["id"])).rowcount or 0):
+                conn.rollback()
                 continue
             emp_uid = _employee_user(conn, r["employee_id"])
             requester = _user(conn, emp_uid or wf._manager_of(conn, r["employee_id"])) or SYSTEM_REQUESTER
-        finally:
-            conn.close()
-        st = wf.start(PROCESS, "employee", r["employee_id"], requester,
-                      {"employee_id": r["employee_id"], "review_id": r["id"], "cycle_id": cid,
-                       "self_review": bool(cy["self_review"] and emp_uid)})
-        conn = get_db()
-        try:
+            iid, ring = wf.start(PROCESS, "employee", r["employee_id"], requester,
+                                 {"employee_id": r["employee_id"], "review_id": r["id"], "cycle_id": cid,
+                                  "self_review": bool(cy["self_review"] and emp_uid)}, conn=conn)
+            step = conn.execute("SELECT current_step FROM hrm_wf_instances WHERE id=?", (iid,)).fetchone()["current_step"]
             conn.execute("UPDATE hrm_appr_reviews SET wf_instance_id=?, status=?, updated_at=? WHERE id=?",
-                         (st["id"], STEP_STATUS.get(st["current_step"], "self_review"), utcnow(), r["id"]))
-            _apply_due(conn, st["id"], cy)
+                         (iid, STEP_STATUS.get(step, "self_review"), utcnow(), r["id"]))
+            _apply_due(conn, iid, cy)
             conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             conn.close()
+        ring()
     conn = get_db()
     try:
         return True, unstarted(conn, cid)
@@ -664,7 +683,7 @@ def cycle_close(cid, user, cancel=False):
 # ---- reviews: read ------------------------------------------------------------------
 _RV_SQL = ("SELECT r.*, e.employee_code, e.employee_name, e.department, e.dept_id, e.user_id AS emp_user_id, "
            "c.name AS cycle_name, c.ref AS cycle_ref, c.status AS cycle_status, c.scale_json, c.self_due, "
-           "c.manager_due, c.period_from, c.period_to, c.template_id, c.self_review AS cycle_self_review, "
+           "c.manager_due, c.period_from, c.period_to, c.launched_at, c.template_id, c.self_review AS cycle_self_review, "
            "t.goals_weight, m.employee_name AS manager_name "
            "FROM hrm_appr_reviews r JOIN prob_employees e ON e.id=r.employee_id "
            "JOIN hrm_appr_cycles c ON c.id=r.cycle_id LEFT JOIN hrm_appr_templates t ON t.id=c.template_id "
@@ -713,10 +732,14 @@ def get_review(conn, rid, lang="en"):
     rv["scale_max"] = scale_max(rv)
     rv["goals"] = [dict(g) for g in conn.execute("SELECT * FROM hrm_appr_goals WHERE review_id=? ORDER BY id", (rid,))]
     rv["scores"] = [dict(s) for s in conn.execute(
-        "SELECT s.*, k.name_en, k.name_ar, k.name_tr, k.weight, k.description FROM hrm_appr_scores s "
+        "SELECT s.*, k.name_en, k.name_ar, k.name_tr, k.weight, k.description, k.description_ar, k.description_tr, k.part "
+        "FROM hrm_appr_scores s "
         "JOIN hrm_appr_criteria k ON k.id=s.criterion_id WHERE s.review_id=? ORDER BY k.sort, k.id", (rid,))]
     for s in rv["scores"]:
         s["name"] = s.get(f"name_{lang}") or s["name_en"]
+        s["about_en"], s["description"] = s["description"], s.get(f"description_{lang}") or s["description"]
+    rv["paper"] = any(s["part"] for s in rv["scores"])
+    rv["returned"] = _returned(conn, rv)
     rv["goal_weight_total"] = sum((_dec(g["weight"]) or Decimal("0")) for g in rv["goals"])
     rv["self_calc"] = compute(rv["goals"], rv["scores"], rv["goals_weight"], "self")
     rv["final_label"] = rating_label(rv, rv["final_rating"], lang)
@@ -744,10 +767,10 @@ def view_for(rv, level):
         out["calibration_note"] = None
         if not shared:
             for k in ("manager_comment", "score", "goal_score", "criteria_score", "final_rating", "final_label",
-                      "training_needs"):
+                      "training_needs", "improve", "returned"):
                 out[k] = None
             out["goals"] = [dict(g, manager_rating=None, manager_note=None) for g in rv["goals"]]
-            out["scores"] = [dict(s, manager_rating=None) for s in rv["scores"]]
+            out["scores"] = [dict(s, manager_rating=None, note=None) for s in rv["scores"]]
     out["shared"] = shared
     return out
 
@@ -759,8 +782,65 @@ def my_tasks_on(user, inst_id):
     return [t for t in wf.pending_for(user) if t["instance_id"] == inst_id]
 
 
+def _returned(conn, rv):
+    """Why HR sent the appraisal back to the manager, while it is with them; None = it was never sent."""
+    r = conn.execute("SELECT reason FROM hrm_wf_log WHERE instance_id=? AND from_step='calibration' AND action LIKE 'reject%' "
+                     "ORDER BY id DESC LIMIT 1", (rv["wf_instance_id"],)).fetchone() if rv["status"] == "manager_review" else None
+    return r and r["reason"]
+
+
 def _task(user, rv, step):
     return next((t for t in my_tasks_on(user, rv.get("wf_instance_id")) if t["step_key"] == step), None)
+
+
+def _follow_file(conn, user, only, *args):
+    """The open manager step belongs to the direct manager on the employee file NOW: whoever they were, or whatever
+    account they had, when the cycle was launched. A step HR handed to somebody by name stays with that person; the
+    manager before keeps neither the step nor the right to read it. `only` = which steps to look at (SQL), `user` = who is
+    looking and needs no bell. Called before a page or an action asks whose turn it is, so inbox, substitutes and rights
+    keep working from the one stored holder. Commits each move."""
+    from app.hrm.processes import PROCESSES
+    rung = {user["id"]} if user else set()          # one bell for each new manager, not one for each worker
+    for t in conn.execute(
+            "SELECT t.*, r.id AS review_id, r.manager_employee_id AS was, m.id AS boss, u.id AS boss_uid, "
+            "u.username AS boss_name FROM hrm_wf_tasks t JOIN hrm_appr_reviews r ON r.wf_instance_id=t.instance_id AND "
+            "r.status='manager_review' JOIN prob_employees e ON e.id=r.employee_id "
+            "LEFT JOIN prob_employees m ON m.id=e.manager_employee_id AND m.id!=e.id "
+            "LEFT JOIN users u ON u.id=m.user_id AND u.is_active=1 AND u.hrm_link_verified=1 "
+            "WHERE t.step_key='manager_review' AND t.status='open' AND (COALESCE(r.manager_employee_id,0)!=COALESCE(m.id,0) OR "
+            f"(t.named_by IS NULL AND u.id IS NOT NULL AND COALESCE(t.assignee_user_id,0)!=u.id)) AND {only}", args).fetchall():
+        inst, uid, holder = wf._load(conn, t["instance_id"]), t["boss_uid"], t["assignee_user_id"]
+        if t["named_by"] or holder == uid:
+            pass
+        elif uid and uid not in wf._bar(conn, inst, t["kind"], t["step_key"], uid, t["assignee_scope"]):
+            if not (conn.execute("UPDATE hrm_wf_tasks SET assignee_user_id=?, assignee_role=NULL WHERE id=? AND status='open' "
+                                 "AND named_by IS NULL", (uid, t["id"])).rowcount or 0):
+                continue
+            wf._log(conn, inst["id"], "reassign", "system", t["step_key"], t["step_key"],
+                    f"{t['boss_name']}: direct manager on the employee file", t["id"])
+            if uid not in rung:
+                wf._ring(conn, inst, PROCESSES[PROCESS]["title"], t["id"], {uid}, f":m{utcnow()}")
+                rung.add(uid)
+        elif t["was"] == t["boss"]:
+            continue
+        elif holder:                                # another manager on the file, who cannot take it: HR does, as at the launch
+            wf._move(conn, inst, t, "the manager on the employee file has no account for it", "system", None, "hr_od")
+        conn.execute("UPDATE hrm_appr_reviews SET manager_employee_id=? WHERE id=?", (t["boss"], t["review_id"]))
+        conn.commit()
+        (wf._req_memo("_hrm_pending") or {}).clear()        # whose turn it is was maybe asked earlier on this page
+
+
+def follow_file(user=None):
+    """_follow_file for one user's team (what they gained or lost), or for everybody (the scheduler, every pass)."""
+    conn = get_db()
+    try:
+        me = user and (my_emp(conn, user) or 0)
+        if user:
+            _follow_file(conn, user, "(t.assignee_user_id=? OR e.manager_employee_id=? OR r.manager_employee_id=?)", user["id"], me, me)
+        else:
+            _follow_file(conn, None, "1=1")
+    finally:
+        conn.close()
 
 
 def open_steps(conn, rv):
@@ -818,6 +898,7 @@ def team_reviews(user, status=None):
         me = my_emp(conn, user)
         if not me:
             return []
+        follow_file(user)
         sql = _RV_SQL + ("WHERE (r.manager_employee_id=? OR e.manager_employee_id=?) AND r.status!='cancelled' "
                          "AND c.status IN ('open','closed')")
         args = [me, me]
@@ -831,6 +912,177 @@ def team_reviews(user, status=None):
         r["my_step"] = mine.get(r["wf_instance_id"])
         r["final_label"] = rating_label(r, r["final_rating"], _lang(user))
     return rows
+
+
+# ---- the worker's QR card -------------------------------------------------------------
+def _parts(rv):
+    """(the goals' part of the total, the criteria's), in %: 100 for the only one there is."""
+    gw = _dec(rv.get("goals_weight"))
+    gw = Decimal("60") if gw is None else min(HUNDRED, max(Decimal("0"), gw))
+    return (gw, HUNDRED - gw) if rv.get("goals") and rv.get("scores") else (HUNDRED, HUNDRED)
+
+
+def percent(rv):
+    """The score as a share of the scale's top (3.95 of 5 = 79%), as HR's paper form counts it; None = not scored. Counted
+    from the marks, so it is the sum of the form's own totals; from the stored score (rounded) where they are not loaded, or
+    a draft's goals do not add up to 100 yet."""
+    marks = [((_dec(r["weight"]) or Decimal("0")) * part, r["manager_rating"])
+             for rows, part in zip((rv.get("goals"), rv.get("scores")), _parts(rv)) for r in rows or ()]
+    if sum(w for w, _v in marks) == HUNDRED * HUNDRED and all(v is not None for _w, v in marks):
+        pct = sum(w * int(v) for w, v in marks) / HUNDRED / scale_max(rv)
+    else:
+        sc = _dec(rv.get("score"))
+        pct = None if sc is None else sc / scale_max(rv) * HUNDRED
+    return None if pct is None else pct.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+
+
+def scan(user, code, rid=None):
+    """What scanning a worker's card opens: (state, review). rate = the form; wait = the worker rates themself first;
+    other = with somebody else; done = already sent; self = the reader's own card; none = nothing for this reader.
+    unstarted = launched, but HR has not started it. rid = the review a link names, where the worker has two open cycles.
+    An unknown code and somebody else's worker give the same answer: a card is not a way to look people up."""
+    conn = get_db()
+    try:
+        ids = [r["id"] for r in conn.execute(
+            "SELECT r.id FROM hrm_appr_reviews r JOIN hrm_appr_cycles c ON c.id=r.cycle_id JOIN prob_employees e ON "
+            "e.id=r.employee_id WHERE e.employee_code=? AND COALESCE(e.is_deleted,0)=0 AND c.status='open' AND "
+            "r.status!='cancelled' ORDER BY CASE WHEN r.status IN ('self_review','manager_review') THEN 0 ELSE 1 END, "
+            "COALESCE(c.manager_due, '9999'), r.id", (code,)).fetchall()]
+        for i in ids:
+            _follow_file(conn, user, "r.id=?", i)
+        found = [(rv, review_access(conn, user, rv)) for rv in (get_review(conn, i, _lang(user)) for i in ids)]
+        found = [(rv, lv) for rv, lv in found if lv in ("self", "manager", "hr")]
+        found = [x for x in found if x[0]["id"] == rid] or found
+        if not found:
+            return "none", None
+        if found[0][1] == "self":
+            return "self", found[0][0]
+        for rv, _lv in found:
+            if rv["status"] == "manager_review" and _task(user, rv, "manager_review"):
+                return "rate", rv
+        rv = found[0][0]
+        if not rv["wf_instance_id"]:
+            return "unstarted", rv
+        return {"self_review": "wait", "manager_review": "other"}.get(rv["status"], "done"), rv
+    finally:
+        conn.close()
+
+
+def to_rate(user, limit=100):
+    """(reviews, how many) waiting for this user's marks: their team, an HR desk's, or as a substitute."""
+    follow_file(user)
+    conn = get_db()
+    try:
+        ids = [t["instance_id"] for t in inbox_visible(user, [t for t in wf.pending_for(user) if t["process_key"] == PROCESS and
+                                                              t["step_key"] == "manager_review"])]
+        part = ids[:limit]
+        rows = conn.execute(_RV_SQL + f"WHERE r.wf_instance_id IN ({','.join('?' * len(part))}) ORDER BY e.employee_name",
+                            part).fetchall() if part else []
+        return [dict(r) for r in rows], len(ids)
+    finally:
+        conn.close()
+
+
+def _year_facts(conn, rv):
+    """The paper form's four boxes for the cycle's period, in its order: [(key, text)], leave = (annual, deducted). A dash =
+    nothing on record. A cycle without both dates covers 12 months: from its start, else up to its end or its launch."""
+    from app.hrm.er.services import sanction_counts
+    from app.hrm.time.ledger import leave_taken
+    emp, since, to = rv["employee_id"], (rv["period_from"] or "")[:7], (rv["period_to"] or "")[:7]
+    move = lambda month, days: (date.fromisoformat(month + "-01") + timedelta(days=days)).isoformat()[:7]      # 340 = 11 months on, -330 = 11 back
+    to = to or (move(since, 340) if since else (rv["launched_at"] or S.today().isoformat())[:7])
+    since = since or move(to, -330)
+    months = conn.execute("SELECT absent_days, unpaid_leave_days FROM hrm_att_month_totals WHERE employee_id=? AND period>=? AND period<=?",
+                          (emp, since, to)).fetchall()
+    total = lambda c: f"{sum((C_.days(r[c]) for r in months), Decimal(0)).normalize():f}" if months else "—"
+    warnings, sanctions = sanction_counts(conn, emp, since, to)
+    sanctions += conn.execute("SELECT COUNT(*) AS n FROM hrm_penalty_ledger l WHERE employee_id=? AND kind='manual' AND status='approved' "
+                              "AND period>=? AND period<=? AND NOT EXISTS (SELECT 1 FROM hrm_er_cases c WHERE c.penalty_id=l.id OR c.ref=l.doc_ref)",
+                              (emp, since, to)).fetchone()["n"]          # a case sent to payroll is already counted, in the month it was decided
+    return [("warnings", warnings or "—"), ("absent", total("absent_days")), ("penalties", sanctions or "—"),
+            ("leave", (f"{leave_taken(conn, emp, 'annual', since, to).normalize():f}", total("unpaid_leave_days")))]
+
+
+def sheet(rv, user):
+    """What the paper form shows around the marks (_sheet.html). rv = the review as this reader may see it (view_for)."""
+    from app.approvals.guide import _dict
+    lang = _lang(user)
+    conn = get_db()
+    try:
+        e = conn.execute("SELECT * FROM prob_employees WHERE id=?", (rv["employee_id"],)).fetchone()
+        title = conn.execute("SELECT name_en, name_ar, name_tr, paper FROM hrm_appr_templates WHERE id=?", (rv["template_id"],)).fetchone()
+        name = lambda uid: ((r := conn.execute("SELECT full_name, username FROM users WHERE id=?", (uid,)).fetchone()) and (r["full_name"] or r["username"])) if uid else None
+        facts = _year_facts(conn, rv)
+        sent, acked = rv["status"] not in ("self_review", "manager_review", "cancelled"), rv["ack_kind"] == "acknowledged"
+        signs = [("supervisor", sent and name(rv["manager_user_id"]), sent and rv["manager_submitted_at"]), ("manager", None, None),
+                 ("hr", name(rv["signed_by"]), rv["signed_at"]), ("employee", e["employee_name"] if acked else rv["ack_kind"], rv["ack_at"])]
+    finally:
+        conn.close()
+    (of_goals, of_criteria), text = _parts(rv), lambda d: f"{d.normalize():f}"
+
+    def row(r, field, note_field, note, share):
+        w = _dec(r["weight"]) or Decimal("0")
+        return {"field": f"{field}_{r.get('criterion_id') or r['id']}", "note_field": f"{note_field}_{r.get('criterion_id') or r['id']}",
+                "weight": text(w), "share": text(w * share / HUNDRED), "value": r["manager_rating"], "note": note}
+    parts = {k: [] for k in ("goals", *PARTS, "")}          # the paper's order, whatever order the criteria are in
+    for g in rv["goals"]:
+        parts["goals"].append(dict(row(g, "g", "gn", g["manager_note"], of_goals), name_ar=g["title"],
+                                                  about_ar=" · ".join(x for x in (g["measure"], g["target"]) if x)))
+    for s in rv["scores"]:
+        parts[s["part"] if s["part"] in PARTS else ""].append(dict(row(s, "c", "cn", s["note"], of_criteria),
+            **{f"name_{lg}": s[f"name_{lg}"] for lg in ("ar", "tr", "en")}, about_ar=s["description_ar"], about_tr=s["description_tr"], about_en=s["about_en"]))
+    sections = []
+    for key, rows in parts.items():
+        if not rows:
+            continue
+        points = None if any(r["value"] is None for r in rows) else sum(Decimal(r["share"]) * r["value"] for r in rows) / rv["scale_max"]
+        sections.append({"key": key, "rows": rows, "share": text(sum(Decimal(r["share"]) for r in rows)),
+                         "points": None if points is None else text(points.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))})
+    pct = percent(rv) if all(x["points"] for x in sections) else None         # a draft half filled has no total yet
+    staff = bool(title) and title["paper"] == "staff"          # its languages, and the few words that differ on it
+    langs = ("ar", "en") if staff else ("ar", "tr")
+    words = {lg: _dict(lg) for lg in langs + ((lang,) if lang not in langs else ())}
+    if staff:
+        words = {lg: {**d, **{k.replace("_staff.", "."): v for k, v in d.items() if k.startswith("hrm.perf.sheet_staff.")}} for lg, d in words.items()}
+    return {"lang": lang, "text": words, "staff": staff, "more": None if lang in langs else lang, "title": dict(title or {}),
+            "who": [("name", e["employee_name"]), ("code", e["employee_code"]), ("dept", e["department"]), ("section", e["section"]),
+                    ("job", e["designation"]), ("hired", e["hire_date"] or e["joining_date"])],
+            "facts": facts, "sections": sections, "signs": signs, "pct": None if pct is None else text(pct)}
+
+
+CARDS = 120             # per printed page of the browser: five A4 sheets, about a second to draw
+
+
+def cards(user, f, page=1):
+    """Workers to print QR cards for: HR sees its department scope, a manager their own team. None = neither."""
+    conn = get_db()
+    try:
+        me, hr = my_emp(conn, user), can(user, PV)
+        if not hr and not has_team(conn, user):
+            return None
+        sql, args = S.dept_scope_sql(user, "e") if hr else ("e.manager_employee_id=?", [me])
+        where, args = [S.ACTIVE_SQL, "COALESCE(e.is_deleted,0)=0", "COALESCE(e.employee_code,'')!=''", sql], list(args)
+        if f.get("team") and me:
+            where.append("e.manager_employee_id=?")
+            args.append(me)
+        if _int(f.get("dept")):
+            where.append("e.dept_id=?")
+            args.append(_int(f["dept"]))
+        if (f.get("manager") or "").strip():
+            where.append("m.employee_code=?")
+            args.append(f["manager"].strip())
+        q = (f.get("q") or "").strip().lower()
+        if q:
+            where.append("(LOWER(e.employee_name) LIKE ? OR LOWER(e.employee_code) LIKE ?)")
+            args += [f"%{q}%"] * 2
+        frm = "FROM prob_employees e LEFT JOIN prob_employees m ON m.id=e.manager_employee_id WHERE " + " AND ".join(where)
+        n = conn.execute(f"SELECT COUNT(*) AS n {frm}", args).fetchone()["n"]
+        rows = [dict(r) for r in conn.execute(
+            f"SELECT e.employee_code, e.employee_name, e.department, e.section, m.employee_name AS manager_name {frm} "
+            "ORDER BY m.employee_name, e.employee_code LIMIT ? OFFSET ?", args + [CARDS, (page - 1) * CARDS]).fetchall()]
+        return {"rows": rows, "hr": hr, "me": me, "pg": {"p": page, "size": CARDS, "n": n, "pages": -(-n // CARDS), "name": "page"}}
+    finally:
+        conn.close()
 
 
 def goals_list(user, f, limit=500):
@@ -855,6 +1107,7 @@ def goals_list(user, f, limit=500):
 
 # ---- reviews: write -----------------------------------------------------------------
 def _load_for(conn, rid, user):
+    _follow_file(conn, user, "r.id=?", rid)
     rv = get_review(conn, rid, _lang(user))
     return rv, review_access(conn, user, rv)
 
@@ -907,6 +1160,8 @@ def _save_ratings(conn, rv, form, who):
     for s in rv["scores"]:
         v = _int(form.get(f"c_{s['criterion_id']}"), 1, mx)
         conn.execute(f"UPDATE hrm_appr_scores SET {who}_rating=? WHERE id=?", (v, s["id"]))
+        if who == "manager" and f"cn_{s['criterion_id']}" in form:        # only the card page asks for these notes
+            conn.execute("UPDATE hrm_appr_scores SET note=? WHERE id=?", (_txt(form.get(f"cn_{s['criterion_id']}"), 500), s["id"]))
 
 
 def _act(user, rv, step, decision, reason=None):
@@ -948,20 +1203,32 @@ def manager_submit(rid, form, user, submit=True):
             return False, "hrm.perf.err.not_found"
         if level == "self":
             return False, "hrm.perf.err.sod_self"
-        if rv["status"] != "manager_review" or not _task(user, rv, "manager_review"):
+        # the first write also holds the row: a form sent a moment after somebody else's never overwrites theirs
+        if rv["status"] != "manager_review" or not _task(user, rv, "manager_review") or not (conn.execute(
+                "UPDATE hrm_appr_reviews SET updated_at=? WHERE id=? AND status='manager_review'", (utcnow(), rid)).rowcount or 0):
             return False, "hrm.perf.err.not_your_step"
         _save_ratings(conn, rv, form, "manager")
         rv = get_review(conn, rid)
         g, c, overall = compute(rv["goals"], rv["scores"], rv["goals_weight"], "manager")
         course_ids = ",".join(str(i) for i in _ids(form, "needs_course_ids"))
-        conn.execute("UPDATE hrm_appr_reviews SET manager_comment=?, training_needs=?, needs_course_ids=?, "
+        conn.execute("UPDATE hrm_appr_reviews SET manager_comment=?, improve=?, training_needs=?, needs_course_ids=?, "
                      "goal_score=?, criteria_score=?, score=?, manager_user_id=?, updated_at=? WHERE id=?",
-                     (_txt(form.get("manager_comment"), 4000), _txt(form.get("training_needs"), 2000), course_ids,
+                     (_txt(form.get("manager_comment"), 4000), _txt(form.get("improve", rv["improve"]), 2000),      # each page
+                      _txt(form.get("training_needs", rv["training_needs"]), 2000), course_ids,              # asks for one of them
                       g and str(g), c and str(c), overall and str(overall), user["id"], utcnow(), rid))
         conn.commit()
     finally:
         conn.close()
     return _act(user, rv, "manager_review", "approve") if submit else (True, rid)
+
+
+def _set_final(conn, user, rid, score, rating, note, only="", *args):
+    """HR's rating on the review, audited. False = the review is no longer as `only` (SQL) says."""
+    n = conn.execute("UPDATE hrm_appr_reviews SET final_rating=?, calibration_note=?, calibrated_by=?, calibrated_at=?, "
+                     f"updated_at=? WHERE id=?{only}", (rating, note, user["id"], utcnow(), utcnow(), rid) + args).rowcount or 0
+    if n:
+        S.audit(conn, user, "hrm_perf_calibrate", f"review {rid}: score {score} -> {rating}")
+    return n
 
 
 def calibrate(rid, form, user, decision):
@@ -981,9 +1248,10 @@ def calibrate(rid, form, user, decision):
                 return False, "hrm.perf.err.final_rating"
             if not reason:
                 return False, "hrm.perf.err.calibration_note"
-            conn.execute("UPDATE hrm_appr_reviews SET final_rating=?, calibration_note=?, calibrated_by=?, "
-                         "calibrated_at=?, updated_at=? WHERE id=?", (fr, reason, user["id"], utcnow(), utcnow(), rid))
-            S.audit(conn, user, "hrm_perf_calibrate", f"review {rid}: score {rv['score']} -> {fr}")
+            if user["id"] in (wf._manager_of(conn, rv["employee_id"]), rv["manager_user_id"]):
+                return False, "hrm.perf.err.sod_manager"        # the engine refuses it too, but after the rating is stored
+            if not _set_final(conn, user, rid, rv["score"], fr, reason, " AND status='calibration'"):
+                return False, "hrm.perf.err.not_your_step"      # confirmed by somebody else meanwhile
             conn.commit()
     finally:
         conn.close()
@@ -1003,6 +1271,99 @@ def signoff(rid, user, decision, reason=None):
     if rv["status"] != "pending_signoff":
         return False, "hrm.perf.err.not_your_step"
     return _act(user, rv, "hr_signoff", decision, reason)
+
+
+# ---- many reviews at once -------------------------------------------------------------
+BULK = {"calibration": "calibration", "pending_signoff": "hr_signoff"}        # the list's status: the step it waits for
+BULK_SECONDS = 20       # per request: the page goes on by itself with the rest, and no proxy times out
+
+
+def _limits(conn, f, top):
+    """The % where ratings 2..top start: typed on the page, else the newest merit plan's own (so HR's ratings are the
+    ones its raises were planned with), else plain rounding of the score. None = typed wrong."""
+    typed = [f.get(f"from{r}") for r in range(2, top + 1)]
+    ok = lambda xs: len(xs) == top - 1 and all(x is not None and 0 <= x <= HUNDRED for x in xs) and all(a < b for a, b in zip(xs, xs[1:]))
+    if any(typed):
+        got = [_dec(v) for v in typed]
+        return got if ok(got) else None
+    if top == 5:
+        for p in conn.execute("SELECT rules_json FROM hrm_merit_plans ORDER BY id DESC LIMIT 1"):
+            got = [_dec(v) for v in json.loads(p["rules_json"]).get("rating_from") or ()]
+            if ok(got):
+                return got
+    return [((r - Decimal("0.5")) / top * HUNDRED).quantize(Q2) for r in range(2, top + 1)]
+
+
+def bulk(user, f):
+    """What the reviews list (filter `f`: one cycle, waiting for calibration or for the sign-off) lets this user decide
+    together; None = nothing there is theirs. Left out and counted (others): one's own team, those one confirmed oneself,
+    and those the signer sent back to calibration, which are decided on the page of the person."""
+    step = BULK.get(f.get("status"))
+    if not step or not _int(f.get("cycle")):
+        return None
+    mine = {t["instance_id"]: t["id"] for t in wf.pending_for(user) if t["process_key"] == PROCESS and t["step_key"] == step}
+    listed = reviews_list(user, f, 10 ** 6)
+    every = [r for r in listed if r["wf_instance_id"] in mine]
+    if not every:
+        return None
+    conn = get_db()
+    try:
+        me = my_emp(conn, user)
+        team = {r["id"] for r in conn.execute("SELECT id FROM prob_employees WHERE manager_employee_id=?", (me,))} | {me} if me else set()
+        top = scale_max(every[0])
+        limits = _limits(conn, f, top)
+        back = {r["instance_id"] for r in conn.execute("SELECT instance_id FROM hrm_wf_tasks WHERE step_key='hr_signoff' AND decision='reject'")}
+        signers, far = wf._holders(conn, "hr_manager", wf.role_map(conn)), wf.outside_dept(conn, [r["employee_id"] for r in every])
+        alone = step == "calibration" and any(signers - far[r["employee_id"]] == {user["id"]} for r in every)
+    finally:
+        conn.close()
+    rows, counts, to = [], dict.fromkeys(range(top, 0, -1), 0), {}
+    for r in every:
+        if r["employee_id"] in team or me and me == r["manager_employee_id"] or user["id"] == r["manager_user_id"] or _dec(r["score"]) is None \
+                or (r["wf_instance_id"] in back if step == "calibration" else user["id"] == r["calibrated_by"] or r["final_rating"] is None):
+            continue
+        rating = r["final_rating"] if step == "hr_signoff" else limits and (
+            1 + sum((_dec(r["score"]) / top * HUNDRED).quantize(Q2, rounding=ROUND_HALF_UP) >= x for x in limits))
+        rows.append({"id": r["id"], "task": mine[r["wf_instance_id"]], "rated": r["calibrated_at"] or "", "score": r["score"], "rating": rating})
+        to[r["id"]] = rating
+        if rating:
+            counts[rating] += 1
+    return {"step": step, "rows": rows, "n": len(rows), "others": len(listed) - len(rows), "limits": limits, "counts": counts, "to": to,
+            "scale": scale_of(every[0]), "alone": alone, "tasks": " ".join(str(r["task"]) for r in rows)}
+
+
+def bulk_approve(user, f, form):
+    """Confirm the ratings (calibration) or sign the reviews bulk() showed on the page (form: tasks), each through the engine
+    as if alone. -> (True, (done, still to do, who was rung: the form's next `rung`)) or (False, error)."""
+    b, note, rung = bulk(user, f), _txt(form.get("note"), 2000), {int(x) for x in (form.get("rung") or "").split() if x.isdigit()}
+    if not b or not b["rows"]:           # did = a run that goes on: somebody else finished the rest of the list
+        return (True, (0, 0, "")) if _int(form.get("did")) else (False, "hrm.perf.err.not_your_step")
+    cal = b["step"] == "calibration"
+    if cal and not b["limits"]:
+        return False, "hrm.perf.err.limits"
+    if cal and not note:
+        return False, "hrm.perf.err.calibration_note"
+    shown = set((form.get("tasks") or "").split())
+    todo = [r for r in b["rows"] if str(r["task"]) in shown]
+    end, done = time.monotonic() + BULK_SECONDS, 0
+    for i, r in enumerate(todo):
+        if i and time.monotonic() > end:
+            return True, (done, len(todo) - i, " ".join(map(str, rung)))
+        if cal:
+            conn = get_db()
+            try:            # still the same score, and nobody has rated it since it was read
+                if not _set_final(conn, user, r["id"], r["score"], r["rating"], note, " AND status='calibration' AND score=? AND COALESCE(calibrated_at,'')=?",
+                                  r["score"], r["rated"]):
+                    continue
+                conn.commit()
+            finally:
+                conn.close()
+        res = wf.act(r["task"], user, "approve", note if cal else None, rung=rung if cal else None)
+        if res["ok"]:
+            done += 1
+        elif res["error"] == "hrm.perf.err.signature_required":
+            return False, res["error"]
+    return (True, (done, 0, "")) if done or _int(form.get("did")) else (False, "hrm.perf.err.bulk_none")
 
 
 def _hr_manage(conn, rid, user):
@@ -1274,6 +1635,10 @@ def _pre_hook(conn, inst, task, decision, user):
         return None
     ctx = json.loads(inst["context_json"] or "{}")
     rid = ctx.get("review_id")
+    # two people sending the same form: only the one whose marks are stored closes the step (this also holds the row)
+    if task["step_key"] == "manager_review" and not (conn.execute(
+            "UPDATE hrm_appr_reviews SET updated_at=? WHERE id=? AND COALESCE(manager_user_id,0)=?", (utcnow(), rid, user["id"])).rowcount or 0):
+        return "hrm.perf.err.not_your_step"
     r = conn.execute("SELECT r.*, t.goals_weight FROM hrm_appr_reviews r JOIN hrm_appr_cycles c ON c.id=r.cycle_id "
                      "LEFT JOIN hrm_appr_templates t ON t.id=c.template_id WHERE r.id=?", (rid,)).fetchone()
     if not r:
@@ -1296,6 +1661,9 @@ def _pre_hook(conn, inst, task, decision, user):
             return "hrm.perf.err.calibration_note"
         if user["id"] in (mgr_uid, r["manager_user_id"]):
             return "hrm.perf.err.sod_manager"
+        # two people confirming at the same moment: only the one whose rating is stored closes the step
+        if not (conn.execute("UPDATE hrm_appr_reviews SET updated_at=? WHERE id=? AND calibrated_by=?", (utcnow(), rid, user["id"])).rowcount or 0):
+            return "hrm.perf.err.not_your_step"
     elif step == "hr_signoff":
         if user["id"] == r["calibrated_by"]:
             return "hrm.perf.err.sod_calibrator"

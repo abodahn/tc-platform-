@@ -24,9 +24,9 @@
   <details class="wide"><summary class="muted" style="min-height:40px;display:flex;align-items:center" data-i18n="hrm.perf.f.scale_labels">Rating labels (English / Arabic / Turkish)</summary>
     {% for s in sc %}
     <div class="hre-form">
-      <div class="field"><label for="sc{{ s.v }}en">{{ s.v }} · EN</label><input id="sc{{ s.v }}en" name="scale_{{ s.v }}_en" value="{{ s.en }}" maxlength="60"></div>
-      <div class="field"><label for="sc{{ s.v }}ar">{{ s.v }} · AR</label><input id="sc{{ s.v }}ar" name="scale_{{ s.v }}_ar" value="{{ s.ar }}" maxlength="60" dir="rtl"></div>
-      <div class="field"><label for="sc{{ s.v }}tr">{{ s.v }} · TR</label><input id="sc{{ s.v }}tr" name="scale_{{ s.v }}_tr" value="{{ s.tr }}" maxlength="60"></div>
+      <div class="field"><label for="sc{{ s.v }}en">{{ s.v }} · EN</label><input id="sc{{ s.v }}en" name="scale_{{ s.v }}_en" value="{{ s.en }}" maxlength="80"></div>
+      <div class="field"><label for="sc{{ s.v }}ar">{{ s.v }} · AR</label><input id="sc{{ s.v }}ar" name="scale_{{ s.v }}_ar" value="{{ s.ar }}" maxlength="80" dir="rtl"></div>
+      <div class="field"><label for="sc{{ s.v }}tr">{{ s.v }} · TR</label><input id="sc{{ s.v }}tr" name="scale_{{ s.v }}_tr" value="{{ s.tr }}" maxlength="80"></div>
     </div>
     {% endfor %}
   </details>

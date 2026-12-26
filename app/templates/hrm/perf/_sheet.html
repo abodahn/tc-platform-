@@ -1,0 +1,145 @@
+{#- The appraisal on the factory's own paper form: the same blocks, order, words and colours, in the form's two languages
+    whatever the reader's (a worker's is Arabic + Turkish, an employee's Arabic + English; the reader's own is added small
+    on the screen where it is neither). edit = the marks are buttons.
+    {% import "hrm/perf/_sheet.html" as p with context %}; style(True) for the one to fill in -#}
+{% import "hrm/perf/_m.html" as m with context %}
+{% macro style(ed=False) -%}
+<style>
+  .sh { --b: #156082; --r: #c00000; background: #fff; color: #111; color-scheme: light; font-family: Arial, "Segoe UI", Tahoma, sans-serif; font-size: 14px;
+    line-height: 1.45; container-type: inline-size; border: 1px solid #c9ced6; border-radius: 6px; padding: 22px; max-width: 1080px; margin-inline: auto; }
+  .sh .two [lang] { display: block; }
+  .sh .more { color: #555; font-weight: 400; font-size: .86em; }
+  .sh thead .more, .sh tfoot .more, .sh-facts dt .more { color: #dbe7ec; }
+  .sh-ask [lang], .sh-end [lang] { text-align: right; }          /* as on paper, whatever the reader's language */
+  .sh .tag { background: none; border: 0; padding: 0; color: inherit; font: inherit; }
+  .sh-top { display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: center; }
+  .sh-top h2 { margin: 0; color: var(--r); font-size: 22px; line-height: 1.35; text-align: center; }
+  .sh-top img { height: 74px; }
+  .sh h3 { margin: 18px 0 8px; color: var(--b); font-size: 16px; text-decoration: underline; text-underline-offset: 3px; }
+  .sh-who { display: grid; grid-template-columns: 1.3fr 1fr; gap: 6px 24px; margin: 0; }
+  .sh-who div { display: flex; flex-wrap: wrap; gap: 0 8px; }
+  .sh-who dt { font-weight: 700; } .sh-who dd { margin: 0; font-weight: 700; color: var(--b); overflow-wrap: anywhere; }
+  .sh-facts { display: grid; grid-template-columns: repeat(4, 1fr); max-width: 83%; margin: 0; border: 1px solid #111; border-inline-start: 0; }
+  .sh-facts div { display: grid; grid-row: span 2; grid-template-rows: 1fr auto; grid-template-rows: subgrid; border-inline-start: 1px solid #111; text-align: center; min-width: 0; }
+  .sh-facts dt { background: var(--b); color: #fff; font-weight: 700; padding: 6px 4px; display: grid; align-content: center; }
+  .sh-facts dd { margin: 0; padding: 8px 4px; min-height: 42px; font-weight: 700; font-size: 17px; }
+  .sh-facts small { display: block; font-size: 12.5px; }
+  .sh-scale { text-align: center; font-weight: 700; font-size: 12.5px; margin: 12px 0 0; }
+  .sh table { width: 100%; border-collapse: collapse; table-layout: fixed; white-space: normal; }
+  .sh th, .sh td { border: 1px solid #111; padding: 8px; text-align: center; vertical-align: middle; overflow-wrap: anywhere; }
+  .sh thead th, .sh tfoot th { background: var(--b); color: #fff; font-weight: 700; }
+  .sh tbody th { font-weight: 700; } .sh tbody td { font-weight: 700; }
+  .sh .c1, .sh .c4, .sh .c5 { width: 15%; } .sh .c3 { width: 16%; }
+  .sh.ed .c1, .sh.ed .c5 { width: 17%; } .sh.ed .c3 { width: 10%; } .sh.ed .c4 { width: 25%; } .sh.ed .sh-all { grid-template-columns: 1fr 42%; }
+  .sh .w, .sh .v { font-size: 19px; } .sh .note { font-weight: 400; white-space: pre-wrap; }
+  .sh tfoot td { font-size: 19px; font-weight: 700; color: var(--r); }
+  .sh-all { display: grid; grid-template-columns: 1fr 30%; border: 1px solid #111; border-top: 0; text-align: center; font-weight: 700; align-items: center; }
+  .sh-all > span { color: var(--r); font-size: 16px; padding: 8px; } .sh-all > b { color: #104862; font-size: 24px; padding: 6px; border-inline-start: 1px solid #111; }
+  .sh-line { min-height: 28px; border-bottom: 1.5px dotted #555; white-space: pre-wrap; margin: 6px 0 12px; }
+  .sh-ask { display: block; font-weight: 700; margin-top: 8px; }
+  .sh-sign { display: grid; grid-template-columns: 1fr auto; gap: 8px 24px; margin: 0 0 12px; }
+  .sh-sign p { margin: 0; font-weight: 700; } .sh-sign p span.x { color: var(--b); }
+  .sh-end { font-weight: 700; border-inline-start: 3px solid #111; padding-inline-start: 8px; margin: 0; }
+  .hre .sh textarea { background: #fff; color: #111; border: 1px solid #98a2b3; border-radius: 6px; font-family: inherit; }
+  .sh-r { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 5px; }
+  .sh-r label { position: relative; display: flex; align-items: center; justify-content: center; min-height: 46px; cursor: pointer;
+    border: 1.5px solid #98a2b3; border-radius: 8px; background: #fff; font-size: 19px; font-weight: 700; }
+  .sh-r input { scroll-margin-block: calc(var(--topbar-h, 58px) + 130px) 170px; position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  .sh-r label:has(input:checked) { background: var(--b); border-color: var(--b); color: #fff; }
+  .sh-r label:has(input:focus-visible) { outline: 3px solid #111; outline-offset: 2px; }
+  .sh-say { min-height: 1.4em; font-size: 12.5px; color: var(--b); margin-top: 4px; }
+  .sh .cap { display: none; }
+  @media (max-width: 760px) { .sh { padding: 12px; } }
+  /* too narrow for five columns (a phone, a small window): each criterion is a card, in the same order and colours */
+  @media screen { .sh .c4 { width: 18%; } @container (max-width: {{ 760 if ed else 560 }}px) {
+    .sh-top h2 { font-size: 17px; } .sh-top img { height: 54px; }
+    .sh-who { grid-template-columns: 1fr; }
+    .sh-facts { grid-template-columns: repeat(2, 1fr); max-width: none; }
+    .sh-facts div:nth-child(n+3) { border-top: 1px solid #111; }
+    .sh table, .sh tbody, .sh tfoot, .sh tr, .sh th, .sh td { display: block; width: auto; }
+    .sh thead { display: none; }
+    .sh tbody tr { border: 1px solid #111; margin-bottom: 14px; }
+    .sh tbody th, .sh tbody td, .sh tfoot th, .sh tfoot td { border: 0; }
+    .sh tbody th { background: var(--b); color: #fff; } .sh tbody th .more { color: #dbe7ec; }
+    .sh tbody .w { font-size: 15px; padding: 6px 8px 0; } .sh .cap { display: inline; font-weight: 400; font-size: 12.5px; color: #333; }
+    .sh tbody .about { font-weight: 400; padding-bottom: 4px; }
+    .sh-r label { min-height: 54px; }
+    .sh tfoot tr { border: 1px solid #111; } .sh .sh-all, .sh.ed .sh-all { border-top: 1px solid #111; margin-top: 14px; grid-template-columns: 1fr; } .sh-all > b { border: 0; padding-top: 0; }
+    .sh-sign { grid-template-columns: 1fr; gap: 4px; } .sh-sign p:nth-child(even) { margin-bottom: 10px; }
+  } }
+  @media print {
+    @page { size: A4; margin: 5mm 7mm; }
+    .sidebar, .topbar, .flash, .toasts, .gm-launch, .gm-panel, .npop, .npops, .content > :not(.hre), .hre > :not(.sh-wrap), .sh-no { display: none !important; }
+    .content, .main, body { background: #fff !important; padding: 0 !important; margin: 0 !important; }
+    .sh, .sh * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    .sh { border: 0; padding: 0; font-size: 6.3pt; line-height: 1.14; max-width: none; }      /* the whole form on one A4 page, as on paper */
+    .sh .more { display: none !important; }
+    .sh-top h2 { font-size: 10.5pt; } .sh-top img { height: 12mm; } .sh-who { gap: .8mm 8mm; }
+    .sh h3 { font-size: 7.6pt; margin: 1.5mm 0 .8mm; } .sh-scale { font-size: 5.8pt; margin-top: 1mm; }
+    .sh th, .sh td { padding: .7mm; } .sh-facts dt { padding: .5mm; } .sh-facts dd { padding: .8mm; font-size: 7pt; min-height: 4.5mm; }
+    .sh .w, .sh .v, .sh tfoot td { font-size: 9.5pt; } .sh-all > span { font-size: 8pt; padding: 1mm; } .sh-all > b { font-size: 12pt; padding: .5mm; }
+    .sh-line { min-height: 4.5mm; margin: .4mm 0 .8mm; } .sh-ask { margin-top: .8mm; } .sh-sign { gap: 2.4mm 30mm; margin-bottom: 1.2mm; }
+    .sh-facts small { font-size: 6pt; }
+    .sh.ed .c1, .sh.ed .c4, .sh.ed .c5 { width: 15%; } .sh.ed .c3 { width: 16%; } .sh.ed .sh-all { grid-template-columns: 1fr 30%; }       /* printed while filling */
+    .sh-r { gap: .4mm; } .sh-r label { min-height: 0; font-size: 7.5pt; border-width: .2mm; border-radius: .6mm; } .sh-say { display: none; }
+    .hre .sh textarea { field-sizing: content; width: 100%; height: auto !important; min-height: 0; padding: 0; border: 0; font-size: 6.3pt !important; line-height: 1.2; resize: none; }
+    .hre .sh .sh-ask + textarea { min-height: 4.5mm; border-bottom: 1.5px dotted #555; border-radius: 0; }
+    .sh textarea::placeholder { color: transparent; }
+    .sh tfoot { display: table-row-group; }
+    .sh tr, .sh-sign, .sh-all, .sh-end { break-inside: avoid; } .sh h3, .sh-sign { break-after: avoid; }          /* a second page takes the signatures and what they sign together */
+  }
+</style>
+{%- endmacro %}
+
+{#- one text of the form in its languages (or only in `langs`) -#}
+{% macro say(sh, k, n='', langs=None) -%}
+{% for x in langs or sh.text %}<span lang="{{ x }}" dir="{{ 'rtl' if x == 'ar' else 'ltr' }}"{{ ' class="more"'|safe if x == sh.more }}>{{ sh.text[x]['hrm.perf.sheet.' ~ k].replace('{n}', n|string) }}</span>{{ ' ' }}{% endfor %}
+{%- endmacro %}
+{#- a table's title and its share: the worker's form prints both titles, then both shares; the employee's, and the reader's
+    own language, each say it whole (one run of text, or a line break mixes the two up) -#}
+{% macro part(sh, k, n) -%}
+{% if not sh.staff %}{{ say(sh, 'part_' ~ k, langs=('ar', 'tr')) }} {{ say(sh, 'share', n, ('ar', 'tr')) }} {% endif %}
+{% for x in sh.text if sh.staff or x == sh.more %}<span lang="{{ x }}" dir="{{ 'rtl' if x == 'ar' else 'ltr' }}"{{ ' class="more"'|safe if x == sh.more }}>{{ sh.text[x]['hrm.perf.sheet.part_' ~ k] }} {{ sh.text[x]['hrm.perf.sheet.share'].replace('{n}', n|string) }}</span>{{ ' ' }}{% endfor %}
+{%- endmacro %}
+{#- one of HR's own texts; written in neither of the form's languages, it is shown to everybody as it is -#}
+{% macro both(sh, r, k) -%}
+{% set own = r[k ~ '_ar'] or r[k ~ ('_en' if sh.staff else '_tr')] %}
+{% for x in (sh.text if own else ('en', 'tr')) if r[k ~ '_' ~ x] %}<span lang="{{ x }}" dir="{{ 'rtl' if x == 'ar' else 'ltr' }}"{{ ' class="more"'|safe if own and x == sh.more }}>{{ r[k ~ '_' ~ x] }}</span>{{ ' ' }}{% endfor %}
+{%- endmacro %}
+
+{% macro sheet(rv, sh, edit=False) %}
+{% set t = sh.text %}{% set notes = t.ar['hrm.perf.sheet.notes'] ~ ' ' ~ t['en' if sh.staff else 'tr']['hrm.perf.sheet.notes'] %}
+<div class="sh{{ ' ed' if edit }}" dir="rtl">
+  <div class="sh-top"><h2 class="two">{{ both(sh, sh.title, 'name') }}</h2><img src="{{ url_for('static', filename='img/logo-full.png') }}" alt="T&amp;C Garments"></div>
+  <h3>{{ say(sh, 'personal') }}</h3>
+  <dl class="sh-who">{% for k, v in sh.who %}<div><dt>{{ say(sh, k) }}</dt><dd><bdi>{{ v or '—' }}</bdi></dd></div>{% endfor %}</dl>
+  <h3>{{ say(sh, 'facts') }}</h3>
+  <dl class="sh-facts">{% for k, v in sh.facts %}<div><dt class="two">{{ say(sh, 'f_' ~ k) }}</dt><dd>{% if k == 'leave' %}<small>{{ say(sh, 'leave_annual') }}<bdi>{{ v[0] }}</bdi></small><small>{{ say(sh, 'leave_deducted') }}<bdi>{{ v[1] }}</bdi></small>{% else %}<bdi>{{ v }}</bdi>{% endif %}</dd></div>{% endfor %}</dl>
+  <p class="sh-scale two">{% for lg in t %}<span lang="{{ lg }}" dir="{{ 'rtl' if lg == 'ar' else 'ltr' }}"{{ ' class="more"'|safe if lg == sh.more }}>{{ t[lg]['hrm.perf.sheet.scale'] }} {% for s in rv.scale %}{{ s.v }}{{ ' ' if lg == 'en' }}= {{ s[lg] or s.v }}{{ {'ar': '، ', 'en': ' , '}.get(lg, ', ') if not loop.last }}{% endfor %}</span>{% endfor %}</p>
+  {% for sec in sh.sections %}
+  <section data-sec data-max="{{ rv.scale_max }}">
+  {% if sec.key %}<h3>{{ part(sh, sec.key, sec.share) }}</h3>{% else %}<h3></h3>{% endif %}
+  <table>
+    <thead><tr><th class="c1">{{ say(sh, 'criterion') }}</th><th>{{ say(sh, 'about') }}</th><th class="c3 two">{{ say(sh, 'weight') }}</th><th class="c4 two">{{ say(sh, 'rating', rv.scale_max) }}</th><th class="c5">{{ say(sh, 'notes') }}</th></tr></thead>
+    <tbody>{% for r in sec.rows %}
+      <tr data-share="{{ r.share }}"><th scope="row" class="two" id="t_{{ r.field }}">{{ both(sh, r, 'name') }}</th>
+        <td class="about two">{{ both(sh, r, 'about') }}</td>
+        <td class="w"><span class="cap">{{ say(sh, 'weight') }}</span> <bdi>{{ r.weight }}%</bdi></td>
+        <td class="v"><span class="cap">{{ say(sh, 'rating', rv.scale_max) }}</span> {% if edit %}<div class="sh-r" role="radiogroup" aria-labelledby="t_{{ r.field }}" dir="rtl">{% for s in rv.scale %}<label><input type="radio" name="{{ r.field }}" value="{{ s.v }}" required aria-label="{{ s.v }} · {{ s[sh.lang] or s.v }}" data-say="{{ s[sh.lang] or s.v }}"{{ ' checked' if r.value == s.v }}>{{ s.v }}</label>{% endfor %}</div><div class="sh-say" aria-hidden="true"></div>
+          {% else %}<bdi>{{ r.value or '—' }}</bdi>{% endif %}</td>
+        <td class="note">{% if edit -%}<textarea name="{{ r.note_field }}" rows="2" maxlength="500" aria-label="{{ notes }}: {{ r['name_' ~ sh.lang] or r.name_ar or r.name_en }}" placeholder="{{ notes }}">{{ r.note or '' }}</textarea>{% else %}{{ r.note|ut if r.note }}{% endif %}</td></tr>{% endfor %}</tbody>
+    <tfoot><tr><th colspan="3">{{ say(sh, 'total_' ~ (sec.key or 'part')) }}</th><td colspan="2"><bdi data-pts>{{ sec.points ~ '%' if sec.points is not none else '—' }}</bdi></td></tr></tfoot>
+  </table></section>
+  {% endfor %}
+  <div class="sh-all"><span>{{ say(sh, 'overall') }}</span><b><bdi data-all>{{ sh.pct ~ '%' if sh.pct is not none else '—' }}</bdi></b></div>
+  <h3>{{ say(sh, 'comments') }}</h3>
+  {% for f, k in (('manager_comment', 'strengths'), ('improve', 'improve')) %}
+  <label class="sh-ask two"{% if edit %} for="sh_{{ f }}"{% endif %}>{{ say(sh, k) }}</label>
+  {% if edit %}<textarea id="sh_{{ f }}" name="{{ f }}" maxlength="{{ 4000 if f == 'manager_comment' else 2000 }}">{{ rv[f] or '' }}</textarea>{% else %}<div class="sh-line">{{ rv[f]|ut if rv[f] }}</div>{% endif %}
+  {% endfor %}
+  <h3>{{ say(sh, 'signs') }}</h3>
+  <div class="sh-sign">{% for k, who, at in sh.signs %}
+    <p>{{ say(sh, 'sign_' ~ k) }} <span class="x">{% if who == 'refused_to_sign' %}{{ m.st(who) }}{% else %}<bdi>{{ who or '........................' }}</bdi>{% endif %}</span></p><p>{{ say(sh, 'date') }} <span class="x">{% if at %}<bdi>{{ (at|lt|string)[:10] }}</bdi>{% else %}..................{% endif %}</span></p>{% endfor %}</div>
+  <p class="sh-end two">{{ say(sh, 'confirm') }}</p>
+</div>
+{% endmacro %}

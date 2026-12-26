@@ -14,6 +14,7 @@
   {% if can('hrm_data_export') %}<a class="btn btn-ghost btn-sm" href="{{ url_for('hrm_perf.appraisals_csv', **f.to_dict()) }}" data-i18n="hrm.perf.export">Export CSV</a>{% endif %}
 </div>
 {{ m.perf_tabs('appraisals') }}
+{% if did and not left %}<p class="hre-note" role="status"><span data-i18n="hrm.perf.bulk.did">Done together:</span> <b><bdi>{{ '{:,}'.format(did) }}</bdi></b></p>{% endif %}
 <form method="get" class="hre-form" style="margin-bottom:12px">
   <div class="field"><label for="f_q" data-i18n="hrm.perf.f.search">Search</label><input id="f_q" name="q" value="{{ f.get('q', '') }}"></div>
   <div class="field"><label for="f_c" data-i18n="hrm.perf.f.cycle">Cycle</label>
@@ -27,6 +28,36 @@
       {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if f.get('dept') == d.id|string }}>{{ m.tx(d) }}</option>{% endfor %}</select></div>
   <div class="hre-acts" style="align-self:end;margin-bottom:14px"><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.show">Show</button></div>
 </form>
+{% if bulk %}{% set cal = bulk.step == 'calibration' %}
+<div class="panel">
+  <div class="panel-head"><h3>{% if cal %}<span data-i18n="hrm.perf.bulk.cal">Confirm this whole list together</span>{% else %}<span data-i18n="hrm.perf.bulk.sign">Sign this whole list together</span>{% endif %} · <bdi>{{ '{:,}'.format(bulk.n) }}</bdi></h3></div>
+  <div class="panel-pad">
+    {% if left %}<p class="hre-note" role="status"><span data-i18n="hrm.perf.bulk.running">Going on by itself. Keep this page open until the number is gone:</span> <b><bdi>{{ '{:,}'.format(left) }}</bdi></b></p>{% endif %}
+    {% if bulk.n %}
+    {% if bulk.alone %}<p class="hre-note" role="note" data-i18n="hrm.perf.bulk.alone">You are the only HR manager. What you confirm here goes to the factory manager, who opens and signs each one alone. If HR OD confirms this list instead, you can sign it together.</p>{% endif %}
+    {% if cal %}<form method="get" class="hre-form" autocomplete="off" oninput="var g=document.getElementById('bulkGo');if(g)g.hidden=true">
+      {% for k in ('q', 'cycle', 'status', 'dept') if f.get(k) %}<input type="hidden" name="{{ k }}" value="{{ f[k] }}">{% endfor %}
+      {% for s in bulk.scale if s.v > 1 %}<div class="field"><label for="from{{ s.v }}">{{ m.scale_label(bulk.scale, s.v) }} <span data-i18n="hrm.perf.bulk.from">starts at %</span></label>
+        <input id="from{{ s.v }}" name="from{{ s.v }}" inputmode="decimal" required value="{{ '%g'|format(bulk.limits[s.v - 2]|float) if bulk.limits else f.get('from' ~ s.v, '') }}"></div>{% endfor %}
+      <div class="hre-acts" style="align-self:end;margin-bottom:14px"><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.bulk.recount">Show the ratings these give</button></div>
+    </form>
+    {% if not bulk.limits %}<p class="hre-note" role="alert" data-i18n="hrm.perf.err.limits">Enter percentages from 0 to 100, each one higher than the one before.</p>{% endif %}{% endif %}
+    {% if bulk.limits or not cal %}
+    <dl class="hre-dl">{% for v, n in bulk.counts.items() %}<dt>{{ m.scale_label(bulk.scale, v) }}</dt><dd><b><bdi>{{ '{:,}'.format(n) }}</bdi></b></dd>{% endfor %}</dl>
+    <form method="post" id="bulkGo" data-once class="hre-sec">{{ m.csrf() }}
+      <input type="hidden" name="tasks" value="{{ request.form.tasks if left else bulk.tasks }}"><input type="hidden" name="did" value="{{ did if left else 0 }}"><input type="hidden" name="rung" value="{{ rung }}">
+      {% if cal %}{% for x in bulk.limits %}<input type="hidden" name="from{{ loop.index + 1 }}" value="{{ '%g'|format(x|float) }}">{% endfor %}{% endif %}
+      {% if cal %}<div class="field"><label for="bn" data-i18n="hrm.perf.f.calibration_note">Calibration note</label><textarea id="bn" name="note" maxlength="2000" required>{{ request.form.note or '' }}</textarea></div>
+      <p class="muted" style="font-size:13px" data-i18n="hrm.perf.bulk.cal_hint">The Final rating column below shows what each person will get. To change one, open that person first. The note is saved on every review and never shown to the employee. Somebody else in HR signs after you.</p>
+      {% else %}<p class="muted" style="font-size:13px"><span data-i18n="hrm.perf.bulk.sign_hint">Signing shares each review with its employee.</span> <span data-i18n="hrm.perf.rv.sig_hint">Your saved digital signature is applied to the sign-off; save one on your profile first.</span> <a href="/profile" data-i18n="hrm.perf.rv.sig_link">Profile</a></p>{% endif %}
+      <button class="btn btn-primary btn-sm"><span data-i18n="{{ 'hrm.perf.bulk.cal_go' if cal else 'hrm.perf.bulk.sign_go' }}">{{ 'Confirm these ratings' if cal else 'Sign and share these' }}</span> <bdi>({{ '{:,}'.format(bulk.n) }})</bdi></button>
+    </form>{% if left %}<script>var g = document.getElementById("bulkGo"); g.dataset.sent = 1; g.submit()</script>{% endif %}
+    {% endif %}{% endif %}
+    {% if rows|length < bulk.n + bulk.others %}<p class="hre-note"><span data-i18n="hrm.perf.bulk.more">The table shows only the first</span> <b><bdi>{{ rows|length }}</bdi></b>. <span data-i18n="hrm.perf.bulk.more2">Choose a department to see everybody before you decide.</span></p>{% endif %}
+    {% if bulk.others %}<p class="muted" style="font-size:13px"><span data-i18n="hrm.perf.bulk.others">Left out (sent back by the signer: open each one. In your own team, or confirmed by you: somebody else decides):</span> <b><bdi>{{ '{:,}'.format(bulk.others) }}</bdi></b></p>{% endif %}
+  </div>
+</div>
+{% endif %}
 <div class="panel">
   {{ lv_bar('hre-appr') }}
   <table class="tbl" data-lv-key="hre-appr">
@@ -36,7 +67,7 @@
       <tr data-lv-board="{{ r.status }}|{{ r.status }}|hrm.perf.st.{{ r.status }}" data-lv-href="{{ url_for('hrm_perf.review', rid=r.id) }}">
         <td data-lv-primary><a href="{{ url_for('hrm_perf.review', rid=r.id) }}">{{ r.employee_name }}</a> <span class="muted">{{ r.employee_code }}</span></td>
         <td>{{ r.cycle_ref }} · {{ r.cycle_name }}</td><td>{{ r.department or '—' }}</td><td>{{ r.manager_name or '—' }}</td>
-        <td>{{ r.score or '—' }}</td><td>{{ (r.final_rating ~ ' · ' ~ r.final_label) if r.final_rating else '—' }}</td>
+        <td>{{ r.score or '—' }}</td><td>{% if bulk and bulk.step == 'calibration' and bulk.to.get(r.id) %}<span><span class="cst-arrow" aria-hidden="true">→</span> {{ m.scale_label(bulk.scale, bulk.to[r.id]) }}</span>{% elif r.final_rating %}{{ r.final_rating ~ ' · ' ~ r.final_label }}{% else %}—{% endif %}</td>
         <td>{{ m.st(r.status) }}{% if r.ack_kind == 'refused_to_sign' %} {{ m.st('refused_to_sign') }}{% endif %}</td></tr>
     {% else %}<tr><td colspan="7">{{ m.empty('hrm.perf.rv.empty', 'No reviews.') }}</td></tr>{% endfor %}</tbody>
   </table>

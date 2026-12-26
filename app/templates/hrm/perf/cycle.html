@@ -19,7 +19,7 @@
     <form method="post" action="{{ url_for('hrm_perf.cycle_action', cid=c.id, action='cancel') }}">{{ m.csrf() }}
       <button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.cycle.cancel">Cancel cycle</button></form>
     {% elif c.status == 'open' %}
-    {% if c.unstarted %}<form method="post" action="{{ url_for('hrm_perf.cycle_action', cid=c.id, action='start_missing') }}">{{ m.csrf() }}
+    {% if c.unstarted %}<form method="post" id="startRest" data-once action="{{ url_for('hrm_perf.cycle_action', cid=c.id, action='start_missing') }}">{{ m.csrf() }}<input type="hidden" name="left" value="{{ c.unstarted }}">
       <button class="btn btn-primary btn-sm"><span data-i18n="hrm.perf.cycle.start_missing">Start the remaining reviews</span> ({{ c.unstarted }})</button></form>{% endif %}
     <form method="post" action="{{ url_for('hrm_perf.cycle_action', cid=c.id, action='add_missing') }}">{{ m.csrf() }}
       <button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.cycle.add_missing">Add new joiners</button></form>
@@ -29,6 +29,8 @@
   </div>{% endif %}
 </div>
 {{ m.perf_tabs('cycles') }}
+{% if c.unstarted and c.status == 'open' and request.args.run and can('hrm_perf_manage') %}<p class="hre-note" role="status"><span data-i18n="hrm.perf.cycle.starting">Starting the rest by itself. Keep this page open until the number is gone:</span> <b><bdi>{{ '{:,}'.format(c.unstarted) }}</bdi></b></p>
+<script>document.getElementById("startRest").submit()</script>{% endif %}
 
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="hrm.perf.cycle.facts">Cycle</h3></div>
@@ -80,6 +82,7 @@
     <b>{{ c.counts.get(s, 0) }}</b><span data-i18n="hrm.perf.st.{{ s }}">{{ s|replace('_', ' ') }}</span></a>
   {% endfor %}
 </div>
+{% if (can('hrm_perf_manage') or can('hrm_perf_approve')) and (c.counts.get('calibration') or c.counts.get('pending_signoff')) %}<p class="muted" style="font-size:13.5px" data-i18n="hrm.perf.bulk.tip">HR: open the calibration or the sign-off number to confirm or sign a whole list together.</p>{% endif %}
 <div class="panel">
   {{ lv_bar('hre-cyc-rv') }}
   <table class="tbl" data-lv-key="hre-cyc-rv">

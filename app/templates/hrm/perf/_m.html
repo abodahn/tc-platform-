@@ -62,7 +62,7 @@
   {% for key, ep, label in [('overview', 'hrm_perf.overview', 'Overview'), ('cycles', 'hrm_perf.cycles', 'Cycles'),
       ('appraisals', 'hrm_perf.appraisals', 'Appraisals'), ('goals', 'hrm_perf.goals', 'Goals & KPIs'),
       ('pips', 'hrm_perf.pips', 'Improvement plans'), ('lifecycle', 'hrm_perf.lifecycle', 'Lifecycle'),
-      ('templates', 'hrm_perf.templates', 'Templates')] %}
+      ('templates', 'hrm_perf.templates', 'Templates'), ('cards', 'hrm_perf.cards', 'QR cards')] %}
   <a href="{{ url_for(ep) }}" class="{{ 'on' if key == cur }}"{% if key == cur %} aria-current="page"{% endif %} data-i18n="hrm.perf.tab.{{ key }}">{{ label }}</a>
   {% endfor %}
 </nav>

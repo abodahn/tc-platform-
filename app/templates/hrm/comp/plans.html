@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% import "hrm/comp/_f.html" as f with context %}
+{% block title %}Merit plans{% endblock %}
+{% set back_parent = url_for('hrm_comp.cycles') %}
+{% block head %}{{ f.head() }}{% endblock %}
+{% block content %}
+<div class="hf">
+<div class="page-head">
+  <div>
+    <div class="eyebrow" data-i18n="hrm.comp.eyebrow">Compensation</div>
+    <h1 data-i18n="hrm.comp.mp.title">Merit plans</h1>
+    <div class="sub" data-i18n="hrm.comp.mp.sub">Upload the yearly list, see what the raise costs per month, try other rules, then hand the new basics to a merit cycle. A plan never changes a salary.</div>
+  </div>
+</div>
+<nav class="hf-tabs" aria-label="Compensation">
+  <a href="{{ url_for('hrm_comp.cycles') }}" data-i18n="hrm.comp.nav.cycles">Merit cycles</a>
+  <a href="{{ url_for('hrm_comp.plans') }}" aria-current="page" data-i18n="hrm.comp.nav.plans">Merit plans</a>
+  <a href="{{ url_for('hrm_comp.bands') }}" data-i18n="hrm.comp.nav.bands">Salary bands</a>
+</nav>
+
+<div class="hf-stack">
+{% if not allowed %}<div class="hf-note" data-i18n="hrm.comp.mp.locked">A plan holds the pay of the whole company. You need the "see salary &amp; payroll amounts" permission and an account that is not limited to one department.</div>{% endif %}
+
+{% if err %}
+<div class="hf-note" role="alert"><b data-i18n="{{ err }}">{{ err }}</b>
+  {% if bad %}<ul dir="ltr" style="margin:6px 0 0;padding-inline-start:18px">{% for b in bad[:30] %}<li>{{ b }}</li>{% endfor %}{% if bad|length > 30 %}<li>+ {{ bad|length - 30 }}</li>{% endif %}</ul>{% endif %}</div>
+{% endif %}
+
+{% if can_edit %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.mp.new">New plan</h3></div>
+  <div class="panel-pad">
+    <form class="hf-form" method="post" data-once enctype="multipart/form-data">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="field"><span data-i18n="hrm.comp.f.name">Name</span><input name="name" required maxlength="120" value="{{ request.form.get('name', '') }}"></label>
+      <label class="field"><span data-i18n="hrm.comp.mp.f.as_of">Count seniority on</span><input type="date" name="as_of" required value="{{ request.form.get('as_of', '') }}"></label>
+      <label class="field"><span data-i18n="hrm.comp.mp.f.file">Excel file</span><input type="file" name="file" accept="{{ accept }}" required></label>
+      <button class="btn btn-primary" data-i18n="hrm.comp.mp.create">Upload and calculate</button>
+    </form>
+    <details class="hf-more"><summary data-i18n="hrm.comp.mp.columns">What the file must contain</summary>
+      <p class="muted" style="font-size:14px" data-i18n="hrm.comp.mp.columns_help">One sheet of employees with these columns (Code, Group and Basic are required), and a "Rules" sheet. Without a Rules sheet the rules of the last plan are used. The easiest start is the Excel export of an earlier plan.</p>
+      <p dir="ltr" class="muted" style="font-size:14px">{{ inputs|join(', ') }}</p></details>
+  </div>
+</div>
+{% endif %}
+
+{% if allowed %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.mp.list">Plans</h3><span class="badge-count">{{ rows|length }}</span></div>
+  <div class="panel-pad">
+    {% if rows %}
+    <table class="tbl lv-cards hf-cards">
+      <thead><tr><th data-i18n="hrm.comp.c.ref">Reference</th><th class="hf-num" data-i18n="hrm.comp.c.people">People</th>
+        <th class="hf-num" data-i18n="hrm.comp.mp.before">Before</th><th class="hf-num" data-i18n="hrm.comp.mp.after">After</th>
+        <th class="hf-num" data-i18n="hrm.comp.mp.change">Change</th><th data-i18n="hrm.comp.mp.updated">Last change</th></tr></thead>
+      <tbody>{% for p in rows %}{% set t = p.summary.comp.total %}<tr>
+        <td data-lv-primary><a href="{{ url_for('hrm_comp.plan', pid=p.id) }}"><b><bdi>{{ p.ref }}</bdi></b></a> · <bdi>{{ p.name }}</bdi></td>
+        <td class="hf-num">{{ '{:,}'.format(p.summary.people) }}</td>
+        <td class="hf-num">{{ money(t[0]) }}</td><td class="hf-num">{{ money(t[1]) }}</td>
+        <td class="hf-num">{{ money(dec(t[1]) - dec(t[0])) }}</td>
+        <td class="muted">{{ p.updated_at|lt }} · <bdi>{{ p.updated_by }}</bdi></td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<div class="muted" style="text-align:center;padding:18px" data-i18n="hrm.comp.mp.empty">No plans yet.</div>{% endif %}
+  </div>
+</div>
+{% endif %}
+</div>
+</div>
+{% endblock %}

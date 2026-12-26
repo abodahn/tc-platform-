@@ -356,9 +356,12 @@ def save_proposal(user, pid, form):
         why = (form.get("rationale") or "").strip()[:500]
         if outside_guide(c, pct) and not why:
             raise Err("hrm.comp.err.justify")
+        # the same % saved again keeps the exact amount a merit plan sent (its % is rounded to 0.01)
+        same = p["proposed_basic"] and pct is not None and pct == dec(p["proposed_pct"])
+        new_basic = p["proposed_basic"] if same else _new_basic(p["current_basic"], pct)
         conn.execute("UPDATE hrm_comp_proposals SET proposed_pct=?, proposed_basic=?, change_reason=?, rationale=?, "
                      "hr_note=COALESCE(?, hr_note), updated_by=?, updated_at=? WHERE id=?",
-                     (_s(pct), _new_basic(p["current_basic"], pct), reason, why or None,
+                     (_s(pct), new_basic, reason, why or None,
                       ((form.get("hr_note") or "").strip()[:300] or None) if role == "hr" else None,
                       user["username"], utcnow(), pid))
         audit(conn, user, "hrm_comp_proposal", f"{c['ref']} proposal {pid}: {pct}% ({role})")

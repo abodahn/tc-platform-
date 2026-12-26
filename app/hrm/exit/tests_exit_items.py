@@ -288,14 +288,15 @@ def s_steps(E):
     new, nun = person(E, user=True)
     a, _ = person(E)
     b, _ = person(E)
-    c.execute("UPDATE prob_employees SET manager_employee_id=? WHERE id IN (?,?)", (boss, a, b))
+    d, _ = person(E)
+    c.execute("UPDATE prob_employees SET manager_employee_id=? WHERE id IN (?,?,?)", (boss, a, b, d))
     c.commit()
 
     def waiting(eid):
         """The exit of a team member waits for its manager to confirm the last day."""
         _x, ix = open_exit(E, eid, lwd=LWD, to="confirm_lwd")
         return lambda: E.one("SELECT assignee_user_id AS u FROM hrm_wf_tasks WHERE instance_id=? AND status='open'", (ix,))["u"]
-    wa, wb = waiting(a), waiting(b)
+    wa, wb, wd = waiting(a), waiting(b), waiting(d)
     xid, _ix = open_exit(E, boss, lwd=LWD, to="clr_it")
     check("steps: both wait for the leaver", (wa(), wb()) == (E.uid[bun], E.uid[bun]))
     X._close_access(c, boss, "system", "demo", xid)
@@ -304,9 +305,13 @@ def s_steps(E):
     c.execute("UPDATE hrm_wf_tasks SET assignee_user_id=? WHERE status='open' AND assignee_user_id=? AND instance_id="
               "(SELECT wf_instance_id FROM hrm_exits WHERE employee_id=?)", (E.uid[bun], E.uid["tj.mgr"], b))
     c.commit()
+    c.execute("UPDATE hrm_wf_tasks SET assignee_user_id=?, named_by='tj.pers' WHERE status='open' AND instance_id=(SELECT wf_instance_id FROM hrm_exits "
+              "WHERE employee_id=?)", (E.uid["tj.fin"], d))
+    c.commit()
     check("steps: the team moves", XE.move_team(xid, E.U("tj.pers"), new) is None)
     check("steps: the steps about the team go to the new manager, from the leaver or from whoever got them", (wa(), wb())
           == (E.uid[nun],) * 2, (wa(), wb(), E.uid[nun]))
+    check("steps: ... but not one HR had handed to somebody by name", wd() == E.uid["tj.fin"], wd())
 
 
 # ---- 28 and 43 ---------------------------------------------------------------------------------------------

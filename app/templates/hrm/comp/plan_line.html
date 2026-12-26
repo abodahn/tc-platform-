@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% import "hrm/comp/_f.html" as f with context %}
+{% block title %}{{ ln.employee_code or p.ref }}{% endblock %}
+{% set back_parent = url_for('hrm_comp.plan', pid=p.id) %}
+{% block head %}{{ f.head() }}{% endblock %}
+{% block content %}
+<div class="hf">
+<div class="page-head">
+  <div>
+    <div class="eyebrow"><a href="{{ url_for('hrm_comp.plan', pid=p.id) }}"><bdi>{{ p.ref }}</bdi> · <bdi>{{ p.name }}</bdi></a></div>
+    <h1><bdi>{{ ln.employee_code or '' }}</bdi> <bdi>{{ ln.name or '' }}</bdi></h1>
+    <div class="sub"><bdi>{{ [p.rules.groups[ln.group_no].name, ln.department, ln.section, ln.designation]|select|join(' · ') }}</bdi>{% if ln.headcount > 1 %} · <bdi>× {{ ln.headcount }}</bdi>{% endif %}</div>
+    {% for x in ln.flags|sort %}<span class="tag" data-i18n="hrm.comp.mp.show.{{ x }}">{{ x|replace('_', ' ') }}</span> {% endfor %}
+  </div>
+</div>
+<div class="hf-stack">
+<div class="hf-kpis">
+  <div class="k"><span data-i18n="hrm.comp.mp.basic_before">Basic before</span><b>{{ money(ln.basic) }}</b></div>
+  <div class="k"><span data-i18n="hrm.comp.mp.basic_after">Basic after</span><b>{{ money(ln.new_basic) }}</b><span>{{ ln.raise_pct }}%</span></div>
+  <div class="k"><span data-i18n="hrm.comp.mp.cost_before">Monthly cost before</span><b>{{ money(ln.ctc_old) }}</b></div>
+  <div class="k"><span data-i18n="hrm.comp.mp.cost_after">Monthly cost after</span><b>{{ money(ln.ctc_new) }}</b></div>
+</div>
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.mp.how">How the raise was calculated</h3>{{ f.tag('hrm.comp.mp.rule.', ln.applied) }}</div>
+  <div class="panel-pad"><dl class="hf-kv">
+    <dt data-i18n="hrm.comp.mp.f.joined">Joined / years of service (rounded)</dt><dd><bdi>{{ ln.joining_date or '—' }}</bdi> · {{ ln.seniority }}</dd>
+    <dt data-i18n="hrm.comp.mp.f.incidents">Warnings / absence / penalties</dt><dd><bdi>{{ ln.warnings }} / {{ ln.absence }} / {{ ln.penalties }}</bdi></dd>
+    <dt data-i18n="hrm.comp.mp.f.discipline">Discipline score</dt><dd>{{ ln.discipline }}</dd>
+    <dt data-i18n="hrm.comp.mp.f.rating">Rating</dt><dd>{{ ln.rating or '—' }}{% if ln.pa_pct %} <span class="muted">(<bdi>{{ '%.1f'|format(dec(ln.pa_pct) * 100) }}%</bdi>)</span>{% endif %}</dd>
+    {% if ln.applied == 'matrix' %}
+    <dt data-i18n="hrm.comp.mp.f.weight">Department weight</dt><dd><bdi>{{ ln.weight or '—' }}</bdi></dd>
+    <dt data-i18n="hrm.comp.mp.f.flat">Flat raise</dt><dd>{{ money(ln.flat) }}</dd>
+    <dt data-i18n="hrm.comp.mp.t.loyalty">Loyalty</dt><dd>{{ money(ln.loyalty) if ln.loyalty is not none else '—' }}</dd>
+    <dt data-i18n="hrm.comp.mp.t.behaviour">Behaviour</dt><dd>{{ money(ln.behaviour) if ln.behaviour is not none else '—' }}</dd>
+    {% elif ln.applied == 'pct' %}<dt>%</dt><dd><bdi>{{ ln.applied_value }}%</bdi></dd>{% endif %}
+  </dl></div>
+</div>
+
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.mp.cost">Monthly cost (EGP)</h3></div>
+  <div class="panel-pad">
+    <table class="tbl lv-cards hf-cards">
+      <thead><tr><th data-i18n="hrm.comp.c.component">Component</th><th class="hf-num" data-i18n="hrm.comp.mp.before">Before</th><th class="hf-num" data-i18n="hrm.comp.mp.after">After</th>
+        {% if ln.file %}<th class="hf-num" data-i18n="hrm.comp.mp.in_file">In the uploaded file</th>{% endif %}</tr></thead>
+      <tbody>{% for c, t in ln.costs.items() %}<tr><td data-lv-primary data-i18n="hrm.comp.mp.c.{{ c }}">{{ c }}</td><td class="hf-num">{{ money(t[0]) }}</td><td class="hf-num">{{ money(t[1]) }}</td>
+        {% if ln.file %}<td class="hf-num">{{ money(ln.file.get('new_basic' if c == 'basic' else c)) }}</td>{% endif %}</tr>{% endfor %}
+      <tr style="font-weight:700"><td data-lv-primary data-i18n="hrm.comp.mp.c.total">total</td><td class="hf-num">{{ money(ln.ctc_old) }}</td><td class="hf-num">{{ money(ln.ctc_new) }}</td>
+        {% if ln.file %}<td class="hf-num">{{ money(ln.file.get('ctc_new')) }}</td>{% endif %}</tr></tbody>
+    </table>
+    <p class="muted" style="font-size:14px"><span data-i18n="hrm.comp.mp.f.insured">Insured wage</span>: <bdi dir="ltr">{{ money(ln.insured_old) }} → {{ money(ln.insured_new) }}</bdi>{% if ln.insured_fixed %} <span class="tag" data-i18n="hrm.comp.mp.f.typed">Typed in the file: does not follow the rules</span>{% endif %}</p>
+    {% if ln.tax_fixed %}<p class="muted" style="font-size:14px"><span data-i18n="hrm.comp.mp.c.tax">Income tax</span>: <bdi>{{ money(ln.tax_new) }}</bdi> <span class="tag" data-i18n="hrm.comp.mp.f.typed">Typed in the file: does not follow the rules</span></p>{% endif %}
+  </div>
+</div>
+
+{% if can_edit and ln.mine %}<div class="hf-note" data-i18n="hrm.comp.err.self_edit">You cannot propose or change your own raise.</div>
+{% elif can_edit %}
+<div class="panel">
+  <div class="panel-head"><h3 data-i18n="hrm.comp.mp.decide">Decision on this person</h3></div>
+  <div class="panel-pad">
+    <form class="hf-form" method="post" data-once>
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}"><input type="hidden" name="seen" value="{{ ln.stamp }}">
+      <label class="field"><span data-i18n="hrm.comp.mp.f.rating">Rating</span><select name="rating">{% for r in range(6) %}<option value="{{ r }}"{% if r == ln.rating %} selected{% endif %}>{{ r or '—' }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.comp.mp.f.rule">Raise by</span><select name="rule"><option value="" data-i18n="hrm.comp.mp.rule.group">the group's rule</option>
+        {% for r in rules %}<option value="{{ r }}" data-i18n="hrm.comp.mp.rule.{{ r }}"{% if r == ln.rule %} selected{% endif %}>{{ r }}</option>{% endfor %}</select></label>
+      <label class="field"><span data-i18n="hrm.comp.mp.f.value">% or new basic</span><input name="rule_value" inputmode="decimal" value="{{ ln.rule_value or '' }}"></label>
+      <label class="field"><span data-i18n="hrm.comp.mp.f.adjusted">Agreed pay (the difference becomes a special incentive)</span><input name="adjusted_basic" inputmode="decimal" value="{{ ln.adjusted_basic or '' }}"></label>
+      <label class="field wide"><span data-i18n="hrm.comp.mp.f.note">Reason (required for an exception)</span><input name="note" maxlength="200" value="{{ ln.note or '' }}"></label>
+      <button class="btn btn-primary" data-i18n="hrm.comp.mp.save">Save and calculate</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+</div>
+</div>
+{% endblock %}

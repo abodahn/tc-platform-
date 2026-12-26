@@ -491,7 +491,14 @@ def _enter(conn, inst, defn, ctx, key, actor, from_step, outbox, st):
         now = utcnow()
         for m in live:
             uid, role = _resolve(conn, inst, ctx, m["assignee"], m.get("fallback_role"))
-            bar, why = _bar(conn, dict(inst, context_json=json.dumps(ctx)), m["kind"], m["key"], uid, m["assignee"]), None
+            now_inst, named = dict(inst, context_json=json.dumps(ctx)), None
+            if m["kind"] == "task" and not m["assignee"].startswith("role:"):
+                was = conn.execute("SELECT assignee_user_id AS uid, named_by FROM hrm_wf_tasks WHERE instance_id=? AND step_key=? "
+                                   "ORDER BY id DESC LIMIT 1", (inst["id"], m["key"])).fetchone()
+                if was and was["named_by"] and _active(conn, was["uid"]) and \
+                        was["uid"] not in _bar(conn, now_inst, m["kind"], m["key"], was["uid"], m["assignee"]):
+                    uid, role, named = was["uid"], None, was["named_by"]        # sent back: to the person HR had handed it to by name
+            bar, why = _bar(conn, now_inst, m["kind"], m["key"], uid, m["assignee"]), None
             if uid and uid in bar:     # never a dead lock on somebody who cannot decide
                 why = f"{m['assignee']} is the requester or subject, or already decided a step"
                 uid, role = None, "hr_manager"
@@ -511,10 +518,10 @@ def _enter(conn, inst, defn, ctx, key, actor, from_step, outbox, st):
             due_max = max(due_max or due, due)
             cur = conn.execute(
                 "INSERT INTO hrm_wf_tasks (instance_id, step_key, kind, assignee_user_id, assignee_role, "
-                "assignee_scope, parallel_group, status, requires_signature, due_at, created_at) "
-                "VALUES (?,?,?,?,?,?,?,'open',?,?,?)",
+                "assignee_scope, parallel_group, status, requires_signature, due_at, named_by, created_at) "
+                "VALUES (?,?,?,?,?,?,?,'open',?,?,?,?)",
                 (inst["id"], m["key"], m["kind"], uid, role, m["assignee"], grp,
-                 1 if m.get("requires_signature") else 0, due, now))
+                 1 if m.get("requires_signature") else 0, due, named if uid else None, now))
             outbox.append((cur.lastrowid, m["key"], who))
             _log(conn, inst["id"], "enter", actor, from_step, m["key"])
         conn.execute("UPDATE hrm_wf_instances SET current_step=?, sla_due_at=?, updated_at=? WHERE id=?",
@@ -613,8 +620,9 @@ def _flush(outbox, inst_id, title, notify_end_to=(), reason=None, done_to=None):
 
 
 # --- moving a step to somebody else ----------------------------------------------------------
-def _move(conn, inst, t, reason, actor, uid, role, skip=(), again=None):
+def _move(conn, inst, t, reason, actor, uid, role, skip=(), again=None, named=None):
     """Hand one open task to user `uid`, or (none given / not allowed) to `role` or its backups.
+    named = the HR user who chose this very person (an automatic move leaves it empty).
     Never to the subject, the requester, `skip`, or whoever decided another step. False = already closed."""
     from .processes import PROCESSES
     ctx = json.loads(inst["context_json"] or "{}")
@@ -623,8 +631,8 @@ def _move(conn, inst, t, reason, actor, uid, role, skip=(), again=None):
     if uid in bar or not _active(conn, uid):
         uid = None
         role, who = _backup(conn, desk(t) or role or "hr_manager", bar, role_map(conn), inst["process_key"], t["kind"])
-    if not (conn.execute("UPDATE hrm_wf_tasks SET assignee_user_id=?, assignee_role=? WHERE id=? AND status='open'",
-                         (uid, None if uid else role, t["id"])).rowcount or 0):
+    if not (conn.execute("UPDATE hrm_wf_tasks SET assignee_user_id=?, assignee_role=?, named_by=? WHERE id=? AND status='open'",
+                         (uid, None if uid else role, named if uid else None, t["id"])).rowcount or 0):
         return False
     names = {r["id"]: r["username"] for r in conn.execute(
         "SELECT id, username FROM users WHERE id IN (?,?)", (t["assignee_user_id"] or 0, uid or 0)).fetchall()}
@@ -748,11 +756,12 @@ def _flag(v):
     return v.strip().lower() in ("1", "true", "on", "yes") if isinstance(v, str) else bool(v)
 
 
-def act(task_id, user, decision, reason=None, data=None):
+def act(task_id, user, decision, reason=None, data=None, rung=None):
     """Returns {"ok": True, "instance": state} or {"ok": False, "error": code}.
     Error codes: not_found, closed, not_assignee, self_approval,
     reject_not_allowed, reason_required, bad_decision.
-    `data` may only set the step's own `sets` flags; anything else is ignored."""
+    `data` may only set the step's own `sets` flags; anything else is ignored. rung = the user ids already
+    rung about the list this one is decided with: they are not rung again, anybody new is and joins the set."""
     from .processes import PROCESSES
     decision = {"done": "approve"}.get(decision, decision)
     if decision not in ("approve", "reject"):
@@ -862,6 +871,9 @@ def act(task_id, user, decision, reason=None, data=None):
         raise
     finally:
         conn.close()
+    if rung is not None:
+        outbox = [(tid, key, who and set(who) - rung) for tid, key, who in outbox if not who or set(who) - rung]
+        rung.update(*(x[2] or () for x in outbox))
     _flush(outbox, inst["id"], defn["title"], notify_end_to, reason, done_to)
     return {"ok": True, "instance": state(inst["id"])}
 

@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% import "hrm/perf/_m.html" as m with context %}
+{% from "hrm/time/_m.html" import pager with context %}
+{% block title %}QR cards{% endblock %}
+{% set back_parent = url_for('hrm_perf.overview' if hr else 'hrm_perf.team') %}
+{% block head %}{{ m.style() }}
+<style>
+  .qc-sheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 14px; }
+  .qc { border: 1px dashed var(--line); border-radius: var(--r-md); background: #fff; color: #101114; padding: 8px; text-align: center;
+    break-inside: avoid; }
+  .qc svg { width: 100%; max-width: 150px; height: auto; display: block; margin: 0 auto; }
+  .qc b { display: block; font-size: 15px; overflow-wrap: anywhere; }
+  .qc span { display: block; font-size: 11.5px; line-height: 1.3; overflow-wrap: anywhere; }
+  @media print {
+    @page { size: A4; margin: 10mm; }
+    .sidebar, .topbar, .flash, .toasts, .gm-launch, .gm-panel, .npop, .content > :not(.hre), .hre > :not(.qc-sheet) { display: none !important; }
+    .content, .main, body { background: #fff !important; padding: 0 !important; margin: 0 !important; }
+    .qc-sheet { grid-template-columns: repeat(4, 1fr); gap: 4mm; margin: 0; }
+    .qc { border: .3mm dashed #999; border-radius: 2mm; padding: 2mm; }
+    .qc svg { max-width: 34mm; }
+  }
+</style>{% endblock %}
+{% block content %}
+<div class="hre">
+<div class="page-head"><div>
+  <div class="eyebrow" data-i18n="hrm.perf.eyebrow">Performance</div>
+  <h1 data-i18n="hrm.perf.tab.cards">QR cards</h1>
+  <div class="sub" data-i18n="hrm.perf.cards.sub">One card per person. The direct manager scans it with the phone camera, signs in, and that person's appraisal opens.</div>
+</div></div>
+{% if hr %}{{ m.perf_tabs('cards') }}{% endif %}
+<div class="panel qc-tools"><div class="panel-pad">
+  <form method="get" class="hre-form">
+    <div class="field"><label for="f_q" data-i18n="hrm.perf.f.search">Search</label><input id="f_q" name="q" maxlength="80" value="{{ f.get('q', '') }}"></div>
+    {% if hr %}<div class="field"><label for="f_m" data-i18n="hrm.perf.cards.manager">Direct manager's code</label><input id="f_m" name="manager" maxlength="40" value="{{ f.get('manager', '') }}"></div>
+    <div class="field"><label for="f_d" data-i18n="hrm.perf.f.dept">Department</label>
+      <select id="f_d" name="dept"><option value="" data-i18n="hrm.perf.all">All</option>
+        {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if f.get('dept') == d.id|string }}>{{ m.tx(d) }}</option>{% endfor %}</select></div>
+    {% if f.get('team') %}<input type="hidden" name="team" value="1">{% endif %}{% endif %}
+    <div class="hre-acts" style="align-self:end;margin-bottom:14px"><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.show">Show</button>
+      <button class="btn btn-primary btn-sm" type="button" onclick="window.print()" {{ 'disabled' if not rows }} data-i18n="mf.print">Print</button></div>
+  </form>
+  <p class="muted" style="font-size:13px"><bdi>{{ '{:,}'.format(pg.n) }}</bdi> <span data-i18n="hrm.perf.cards.n">cards</span>{% if pg.pages > 1 %} · <span data-i18n="hrm.perf.cards.paged">Print each page on its own, or narrow the list to one manager.</span>{% endif %}</p>
+  {% if public_url %}<p class="hre-note"><span data-i18n="mf.pub_other_host">Stickers printed from this copy work on this copy only. Print stickers from:</span> <a href="{{ public_url }}{{ url_for('hrm_perf.cards') }}" dir="ltr">{{ public_url }}</a></p>{% endif %}
+  {% if no_public %}<p class="hre-note"><span data-i18n="mt2e.lbl_no_public">No public address is set (TC_PUBLIC_URL). These stickers will open:</span> <b dir="ltr">{{ no_public }}</b>
+    <span data-i18n="mt2e.lbl_no_public2">Phones on mobile data cannot open a local address. Ask IT to set TC_PUBLIC_URL before printing.</span></p>{% endif %}
+  {{ pager(pg) }}
+</div></div>
+{% if rows %}
+<div class="qc-sheet">{% for r in rows %}
+  <div class="qc">{{ r.qr|safe }}<b><bdi>{{ r.employee_code }}</bdi></b><span><bdi>{{ r.employee_name or '' }}</bdi></span><span><bdi>{{ r.section or r.department or '' }}</bdi></span></div>
+{% endfor %}</div>
+{% else %}{{ m.empty('hrm.perf.cards.none', 'Nobody matches.') }}{% endif %}
+</div>
+{% endblock %}

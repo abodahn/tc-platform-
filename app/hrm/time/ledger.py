@@ -48,6 +48,14 @@ def year_summary(conn, emp, lt, year):
                                  "AND leave_type=? AND year=?", (emp, lt, int(year))).fetchall())
 
 
+def leave_taken(conn, emp, lt, since, to):
+    """Days of one leave taken in the months since..to ('YYYY-MM'), cancelled ones given back; a payout is not leave, and
+    neither is a request nobody has approved yet (its days are only held)."""
+    return _summary(conn.execute("SELECT entry_kind, days, ref FROM hrm_leave_ledger WHERE employee_id=? AND leave_type=? AND "
+                                 "entry_kind<>'payout' AND SUBSTR(entry_date,1,7) BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM hrm_time_requests q "
+                                 "WHERE q.status='pending' AND hrm_leave_ledger.ref='treq:' || q.id)", (emp, lt, since, to)).fetchall())["taken"]
+
+
 def _summary(rows):
     remaining = taken = Decimal("0.000")
     for r in rows:

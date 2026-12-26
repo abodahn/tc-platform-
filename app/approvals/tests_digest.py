@@ -246,6 +246,7 @@ def run():
                                           "hrm_exit_access",    # a leaver's account closes
                                           "hrm_time_daily_build",   # lane B
                                           "hrm_day90",           # HR lane D: day-90 reminder
+                                          "hrm_appr_follow",     # a changed manager gets the appraisal waiting for the one before
                                           "hrm_wf_overdue", "probation_reminders",
                                           "hrm_offer_expiry",    # HR lane J
                                           "hrm_learn_certs", "hrm_perf_lc",   # HR lane E

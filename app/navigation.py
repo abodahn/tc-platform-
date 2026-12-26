@@ -361,6 +361,7 @@ for _sec in NAV:
         _at = next((n for n, it in enumerate(_sec["items"]) if it[0] == "prob_dashboard"), len(_sec["items"]))
         _sec["items"][_at:_at] = [
             ("hrm_comp", "hrm.comp.nav.cycles", "trend", "hrm_comp.cycles", _HRF_COMP, "hrm.comp.nav.band"),
+            ("hrm_comp_plans", "hrm.comp.nav.plans", "chart", "hrm_comp.plans", _HRF_COMP, "hrm.comp.nav.band"),
             ("hrm_comp_bands", "hrm.comp.nav.bands", "grid", "hrm_comp.bands", _HRF_COMP, "hrm.comp.nav.band"),
             ("hrm_ben_admin", "hrm.ben.nav.admin", "check", "hrm_benefits.admin", ("hrm_ben_view", "hrm_ben_manage"), "hrm.comp.nav.band"),
             ("hrm_exp_queue", "hrm.exp.nav.queue", "wallet", "hrm_expenses.queue", _HRF_EXP, "hrm.comp.nav.band"),

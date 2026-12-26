@@ -278,6 +278,15 @@ def raise_holds(conn, emp_ids):
     return out
 
 
+def sanction_counts(conn, emp, since, to):
+    """(written warnings, other sanctions, sent to payroll or not) decided in the months since..to ('YYYY-MM') and final.
+    For the yearly appraisal form: only the two numbers leave this module."""
+    rows = conn.execute("SELECT outcome_code FROM hrm_er_cases WHERE employee_id=? AND status='closed' AND "
+                        "COALESCE(appeal_outcome,'')<>'upheld' AND SUBSTR(decided_at,1,7) BETWEEN ? AND ?", (emp, since, to)).fetchall()
+    return (sum(r["outcome_code"] == "written_warning" for r in rows),
+            sum(r["outcome_code"] in SANCTIONS and r["outcome_code"] not in ("caution", "written_warning") for r in rows))
+
+
 def _dismissal_final(case):
     return case["status"] == "closed" and case["outcome_code"] == "dismissal_referral" and case["appeal_outcome"] != "upheld"
 

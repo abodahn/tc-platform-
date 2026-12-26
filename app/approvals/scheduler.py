@@ -75,6 +75,7 @@ def _sweeps():
             # ---- HR lane D: day-90 probation-form reminder (P1.4) ----
             ("hrm_day90", lambda: importlib.import_module("app.hrm.onboard.services").remind_day90_sweep()),
             # ---- HR workflow: steps nobody can take, late steps (once per Cairo day) ----
+            ("hrm_appr_follow", lambda: importlib.import_module("app.hrm.perf.services").follow_file()),
             ("hrm_wf_overdue", lambda: importlib.import_module("app.hrm.workflow").daily_sweep()),
             # ---- probation: due / overdue / stalled evaluations (once per day) ----
             ("probation_reminders", lambda: importlib.import_module("app.probation.services").maybe_auto_scan()),

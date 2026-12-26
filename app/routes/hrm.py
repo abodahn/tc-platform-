@@ -115,6 +115,7 @@ for _row in HUB_SECTIONS:
                         ("hrm.ben.nav.mine", "hrm_benefits.me", "hrm_self")])
     elif _row[0] == "payroll":
         _row[3].extend([("hrm.comp.nav.cycles", "hrm_comp.cycles", ("hrm_comp_view", "hrm_comp_manage", "hrm_comp_approve")),
+                        ("hrm.comp.nav.plans", "hrm_comp.plans", ("hrm_comp_view", "hrm_comp_manage", "hrm_comp_approve")),
                         ("hrm.comp.nav.bands", "hrm_comp.bands", ("hrm_comp_view", "hrm_comp_manage", "hrm_comp_approve")),
                         ("hrm.ben.nav.admin", "hrm_benefits.admin", ("hrm_ben_view", "hrm_ben_manage")),
                         ("hrm.exp.nav.queue", "hrm_expenses.queue", ("hrm_exp_view", "hrm_exp_manage", "hrm_exp_approve"))])

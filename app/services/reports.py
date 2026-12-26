@@ -10,6 +10,7 @@ gated by a permission so users only see what their role allows.
 from __future__ import annotations
 
 import io
+import re
 
 from app.db import get_db
 from app.approvals.constants import MONEY_PERMS
@@ -278,7 +279,9 @@ def run(key, args, limit=None):
 
 # --- exporters --------------------------------------------------------------
 def _cell(v):
-    """Neutralise spreadsheet formula injection on string cells."""
+    """Neutralise spreadsheet formula injection on string cells; drop control characters Excel refuses."""
+    if isinstance(v, str):
+        v = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", v)
     if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
         return "'" + v
     return v

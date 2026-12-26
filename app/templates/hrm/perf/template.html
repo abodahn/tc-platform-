@@ -23,15 +23,22 @@
     {% if pm and not frozen %}
     <form method="post" class="hre-row" style="grid-template-columns:1fr 110px auto">{{ m.csrf() }}
       <input type="hidden" name="part" value="criterion"><input type="hidden" name="id" value="{{ k.id }}">
-      <input type="hidden" name="name_ar" value="{{ k.name_ar or '' }}"><input type="hidden" name="name_tr" value="{{ k.name_tr or '' }}">
       <input type="hidden" name="competency_id" value="{{ k.competency_id or '' }}"><input type="hidden" name="sort" value="{{ k.sort }}">
       <span class="t"><input name="name_en" value="{{ k.name_en }}" aria-label="Name" required maxlength="160"><small>{{ k.name_ar or '' }} · {{ k.name_tr or '' }}</small></span>
       <input name="weight" value="{{ k.weight }}" inputmode="decimal" aria-label="Weight %">
       <span class="hre-acts"><button class="btn btn-ghost btn-sm" data-i18n="hrm.perf.save">Save</button>
         <button class="btn btn-ghost btn-sm" name="delete" value="1" data-i18n="hrm.perf.remove">Remove</button></span>
+      <details style="grid-column:1/-1"><summary data-i18n="hrm.perf.tpl.texts">Names and explanations in each language</summary>
+        <div class="hre-form">
+          <div class="field"><label for="ka{{ k.id }}" data-i18n="hrm.perf.f.name_ar">Name (Arabic)</label><input id="ka{{ k.id }}" name="name_ar" value="{{ k.name_ar or '' }}" dir="rtl" maxlength="160"></div>
+          <div class="field"><label for="kt{{ k.id }}" data-i18n="hrm.perf.f.name_tr">Name (Turkish)</label><input id="kt{{ k.id }}" name="name_tr" value="{{ k.name_tr or '' }}" maxlength="160"></div>
+          <div class="field"><label for="kp{{ k.id }}" data-i18n="hrm.perf.tpl.part">Table on the form</label><select id="kp{{ k.id }}" name="sheet_part"><option value="">—</option>{% for x in ('work', 'conduct') %}<option value="{{ x }}"{{ ' selected' if k.part == x }} data-i18n="hrm.perf.tpl.part_{{ x }}">{{ x }}</option>{% endfor %}</select></div>
+          {% for col, name in (('description', 'English'), ('description_ar', 'العربية'), ('description_tr', 'Türkçe')) %}<div class="field wide"><label for="{{ col }}{{ k.id }}"><span data-i18n="hrm.perf.f.description">Description</span> · {{ name }}</label>
+            <textarea id="{{ col }}{{ k.id }}" name="{{ col }}" rows="2" maxlength="500"{{ ' dir="rtl"'|safe if col == 'description_ar' }}>{{ k[col] or '' }}</textarea></div>{% endfor %}
+        </div></details>
     </form>
     {% else %}
-    <div class="hre-row" style="grid-template-columns:1fr auto"><span class="t">{{ m.tx(k) }}{% if k.description %}<small>{{ k.description|ut }}</small>{% endif %}</span><span class="tag">{{ k.weight }}%</span></div>
+    <div class="hre-row" style="grid-template-columns:1fr auto"><span class="t">{{ m.tx(k) }}{% set d = k['description_' ~ m.lang] or k.description %}{% if d %}<small>{{ d|ut }}</small>{% endif %}</span><span class="tag">{{ k.weight }}%</span></div>
     {% endif %}
     {% else %}{{ m.empty('hrm.perf.tpl.no_criteria', 'No criteria yet.') }}{% endfor %}
   </div>
@@ -46,6 +53,7 @@
     <div class="field"><label for="k_ar" data-i18n="hrm.perf.f.name_ar">Name (Arabic)</label><input id="k_ar" name="name_ar" dir="rtl" maxlength="160"></div>
     <div class="field"><label for="k_tr" data-i18n="hrm.perf.f.name_tr">Name (Turkish)</label><input id="k_tr" name="name_tr" maxlength="160"></div>
     <div class="field"><label for="k_w" data-i18n="hrm.perf.f.weight">Weight %</label><input id="k_w" name="weight" inputmode="decimal" required></div>
+    <div class="field"><label for="kp_new" data-i18n="hrm.perf.tpl.part">Table on the form</label><select id="kp_new" name="sheet_part"><option value="">—</option>{% for x in ('work', 'conduct') %}<option value="{{ x }}" data-i18n="hrm.perf.tpl.part_{{ x }}">{{ x }}</option>{% endfor %}</select></div>
     <div class="field wide"><label for="k_d" data-i18n="hrm.perf.f.description">Description</label><input id="k_d" name="description" maxlength="500"></div>
   </div>
   <p class="muted" style="font-size:13px" data-i18n="hrm.perf.tpl.comp_hint">Pick a competency and leave the name empty to use the library name.</p>

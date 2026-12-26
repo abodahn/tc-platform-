@@ -74,7 +74,7 @@ LABELS = {
 STATUS_PAGES = {m["status"][0]: m["page"] for m in META.values() if m.get("status") and m.get("page")}
 STATUS_PAGES["p25_rules_confirmed_by"] = "hrm_core.rules"
 STATUS_KEYS = {m["status"][0] for m in META.values() if m.get("status")} | {"p25_rules_confirmed_by"}
-HIDDEN = ("hrm_time.", "hrm_wf.", wf.ROLE_MAP_KEY)     # internal bookkeeping (last daily run); own form
+HIDDEN = ("hrm_time.", "hrm_wf.", "perf.worker_template", "perf.staff_template", wf.ROLE_MAP_KEY)     # internal bookkeeping (last daily run); own form
 ROUTING = [k for k, m in META.items() if m.get("routing")]
 GROUPS = ("changes", "core", "exit", "time", "recruit", "perf", "analytics", "travel", "other")
 
@@ -740,7 +740,7 @@ def move_task(user, task_id, to_username, reason):
                           if t["kind"] != "decision" and p.endswith(("_manage", "_approve"))}
         if role and to["role"] not in desk and not rights & _hr_rights(to):
             return "hrm.adm.err.move_desk" if t["kind"] == "decision" else "hrm.adm.err.cannot_carry"
-        if not wf._move(conn, inst, t, reason, user["username"], to["id"], None):
+        if not wf._move(conn, inst, t, reason, user["username"], to["id"], None, named=user["username"]):
             conn.rollback()
             return "hrm.adm.err.move_no"
         if t["kind"] == "decision":          # the desk it was taken from hears who moved it, to whom and why

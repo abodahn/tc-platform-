@@ -13,6 +13,8 @@ people (it extends prob_employees, the platform employee master).
     came from (source_key), so a department HR renamed or deactivated is never
     re-created on the next boot.
 """
+import re
+
 from .constants import DEFAULT_SETTINGS
 
 _ORG_COLS = """id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -67,6 +69,7 @@ CREATE TABLE IF NOT EXISTS hrm_wf_tasks (
     decision TEXT, reason TEXT,
     requires_signature INTEGER DEFAULT 0, sig_ref TEXT,
     due_at TEXT, acted_by INTEGER, acted_at TEXT, delegated_from INTEGER,
+    named_by TEXT,                         -- the HR user who handed the step to this person by name
     created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_hrm_wft_inst ON hrm_wf_tasks(instance_id, status);
@@ -244,11 +247,19 @@ def create_and_seed(conn):
     conn.executescript(SCHEMA)
     conn.commit()
     for table, col, typ in (("hrm_departments", "source_key", "TEXT"), ("hrm_sections", "source_key", "TEXT"),
+                            ("hrm_wf_tasks", "named_by", "TEXT"),
                             # set only by services.link_user (HR): the one employee link the engine trusts
                             ("users", "hrm_link_verified", "INTEGER DEFAULT 0")):
         cols = _columns(conn, table)
         if cols is not None and col not in cols:
             _try(conn, f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+            if col == "named_by":       # steps a person had handed over before the column existed stay where they are
+                # (from the audit of that button: the step log carries a person's name on automatic moves too)
+                for a in conn.execute("SELECT username, detail FROM audit_logs WHERE action='hrm_adm_task_move' ORDER BY id").fetchall():
+                    m = re.match(r"task (\d+) \S+: .*? -> (.+?): ", a["detail"] or "")
+                    if m:
+                        _try(conn, "UPDATE hrm_wf_tasks SET named_by=? WHERE id=? AND assignee_user_id=(SELECT id FROM users WHERE username=?)",
+                             (a["username"], int(m[1]), m[2]))
     have = _columns(conn, "prob_employees")
     if have is not None:
         for col, typ in EMPLOYEE_COLUMNS:

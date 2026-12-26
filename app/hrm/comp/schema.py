@@ -5,6 +5,8 @@
   hrm_comp_cycles     merit / review cycle: budget %, guideline range, eligibility, effective date
   hrm_comp_proposals  one employee per cycle: snapshot of the current basic, proposed %, new basic
   hrm_allowances      the fixed allowances HR named; `code` is the hrm_salaries component
+  hrm_merit_plans     a costed merit plan (merit.py rules + merit_plans.py): its rule table and totals as JSON
+  hrm_merit_lines     one person (or one group total) of a plan: inputs, HR's decision, calculated result
 
 The salary of record stays hrm_salaries (app/hrm/contracts.py): applying a cycle writes it.
 """
@@ -45,12 +47,43 @@ CREATE TABLE IF NOT EXISTS hrm_allowances (
     created_by TEXT, created_at TEXT, updated_by TEXT, updated_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_hrm_allowance_code ON hrm_allowances(code);
+
+CREATE TABLE IF NOT EXISTS hrm_merit_plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ref TEXT, name TEXT NOT NULL, as_of TEXT NOT NULL,      -- seniority is counted on as_of, never "today"
+    rules_json TEXT NOT NULL, summary_json TEXT, source_file TEXT,
+    cycle_id INTEGER, sent_json TEXT, sent_at TEXT, sent_by TEXT,
+    rated_json TEXT,                                        -- the appraisal cycle the ratings were last taken from
+    created_by TEXT, created_at TEXT, updated_by TEXT, updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS hrm_merit_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plan_id INTEGER NOT NULL, row_no INTEGER NOT NULL,
+    employee_code TEXT, employee_id INTEGER, name TEXT, group_no TEXT NOT NULL,
+    department TEXT, section TEXT, designation TEXT, joining_date TEXT,
+    headcount INTEGER DEFAULT 1,                            -- above 1 = a group total without names
+    weight TEXT, warnings INTEGER, absence INTEGER, penalties INTEGER, pa_pct TEXT, rating INTEGER,
+    basic TEXT NOT NULL, has_incentive INTEGER, has_meal INTEGER, ot_old TEXT, insured_old TEXT, tax_old TEXT,
+    transport TEXT,
+    rule TEXT, rule_value TEXT, adjusted_basic TEXT, insured_fixed TEXT, tax_fixed TEXT, note TEXT,
+    seniority INTEGER, discipline INTEGER, flat TEXT, loyalty TEXT, behaviour TEXT, new_basic TEXT, raise_pct TEXT,
+    special TEXT, insured_new TEXT, tax_new TEXT, ctc_old TEXT, ctc_new TEXT,
+    file_json TEXT,                                         -- what the uploaded file said, to compare
+    unsigned_json TEXT                                      -- a score HR had not signed: its appraisal cycle, and what was here before
+);
+CREATE INDEX IF NOT EXISTS ix_hrm_meritline_plan ON hrm_merit_lines(plan_id, employee_code);
 """
 
 
 def create_and_seed(conn):
     from app.db import utcnow
+    from app.hrm.schema import _columns, _try
     conn.executescript(SCHEMA)
+    conn.commit()
+    for table, col, typ in (("hrm_merit_plans", "rated_json", "TEXT"), ("hrm_merit_lines", "unsigned_json", "TEXT")):
+        if col not in (_columns(conn, table) or {col}):         # a database that tried the first version of merit plans
+            _try(conn, f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
     # how far back a job change may start: empty = no limit, until HR / Finance decide
     conn.execute("INSERT OR IGNORE INTO hrm_settings (key, value, updated_at, updated_by) VALUES (?,?,?,?)",
                  ("p24_backdate_days", "", utcnow(), "system"))
