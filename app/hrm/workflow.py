@@ -683,6 +683,21 @@ def reassign_tasks(conn, from_user_id, reason, actor, to_user_id=None, to_role="
     return n
 
 
+UNLINKED = "account unlinked from the employee file"
+
+
+def return_tasks(conn, user_id, actor):
+    """An account was linked (again, or the right one after a wrong one): the steps that unlinking sent to an HR desk
+    go to it, if they are its own now. The caller commits."""
+    for t in conn.execute("SELECT t.* FROM hrm_wf_tasks t JOIN hrm_wf_instances i ON i.id=t.instance_id WHERE t.status='open' AND "
+                          "i.status='open' AND t.assignee_user_id IS NULL AND t.id IN (SELECT task_id FROM hrm_wf_log WHERE "
+                          "action='reassign' AND reason LIKE ?) ORDER BY t.id", ("%: " + UNLINKED,)).fetchall():
+        inst = _load(conn, t["instance_id"])
+        if _resolve(conn, inst, json.loads(inst["context_json"] or "{}"), t["assignee_scope"] or "role:")[0] == user_id and \
+                user_id not in _bar(conn, inst, t["kind"], t["step_key"], user_id, t["assignee_scope"]):
+            _move(conn, inst, t, "account linked", actor.get("username"), user_id, None)
+
+
 def _load(conn, inst_id):
     r = conn.execute("SELECT * FROM hrm_wf_instances WHERE id=?", (inst_id,)).fetchone()
     return dict(r) if r else None

@@ -739,7 +739,7 @@ def move_task(user, task_id, to_username, reason):
         old = _user_row(conn, t["assignee_user_id"]) if t["assignee_user_id"] else None
         rights = {"*"} | {p for r in role.split("|") for p in _hr_rights({"role": r})
                           if t["kind"] != "decision" and p.endswith(("_manage", "_approve"))}
-        if role and to["role"] not in desk and not rights & _hr_rights(to):
+        if not home and role and to["role"] not in desk and not rights & _hr_rights(to):
             return "hrm.adm.err.move_desk" if t["kind"] == "decision" else "hrm.adm.err.cannot_carry"
         if not wf._move(conn, inst, t, reason, user["username"], to["id"], None, named=None if home else user["username"]):
             conn.rollback()

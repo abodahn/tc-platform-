@@ -705,7 +705,10 @@ def run():
         client("q.hrm").post("/hr/rate/F-1", data=form(*[4] * 11, rid=str(rid["F-1"])))
         sql("UPDATE users SET sig_png='data:image/png;base64,AAAA' WHERE username='q.fm'")
         err = P.calibrate(rid["F-1"], {"final_rating": "4", "calibration_note": "ok"}, U("q.od"), "approve")
-        got = rv("F-1")["status"], has("q.hrm", "F-1"), has("q.fm", "F-1")
+        got = rv("F-1")["status"], has("q.hrm", "F-1"), "Demo F-1" in client("q.fm").get("/hr/approvals").get_data(as_text=True)
+        page = client("q.fm").get(f"/hr/perf/appraisals/{rid['F-1']}").get_data(as_text=True)
+        check("... it is on their approvals page, opens, and its Back button leads there", "Demo F-1" in page and 'href="/hr/perf/appraisals"' not in page and
+              f'action="/hr/perf/appraisals/{rid["F-1"]}/signoff"' in page)
         check("the HR manager's own worker: another desk signs, not the one who rated", got == ("pending_signoff", False, True) and
               P.signoff(rid["F-1"], U("q.fm"), "approve")[0] and rv("F-1")["status"] == "shared", (err, got))
 
@@ -713,6 +716,10 @@ def run():
         got = [AD.move_task(U("q.hrm"), held("F-2")["id"], to, "demo reason") for to in ("q.od", "q.m1")]
         check("HR hands a step back to the direct manager, also when the case is in their name; it follows the file again", got == [None, None] and
               (held("F-2")["assignee_user_id"], held("F-2")["named_by"]) == (uid["q.m1"], None), (got, dict(held("F-2"))))
+
+        sql("UPDATE hrm_wf_tasks SET assignee_user_id=NULL, assignee_role='hr_od' WHERE id=?", held("F-2")["id"])
+        got = AD.move_task(U("q.hrm"), held("F-2")["id"], "q.m1", "has an account now")
+        check("... also straight from an HR desk", got is None and held("F-2")["assignee_user_id"] == uid["q.m1"], got)
 
         look = lambda un, code: client(un).get(f"/hr/perf/appraisals/{rid[code]}").status_code
         sql("UPDATE prob_employees SET manager_employee_id=? WHERE id=?", emp["QM-3"], emp["F-3"])
@@ -732,6 +739,15 @@ def run():
         m1.post("/hr/rate/F-2", data=form(5, rid=str(rid["F-2"]), op="save", seen=opened("q.m1"), manager_comment="Mine"))
         check("an older page does not wipe what somebody else saved since; a fresh one saves", got == ("Stand-in", 4) and
               (rv("F-2")["manager_comment"], rv("F-2")["scores"][0]["manager_rating"]) == ("Mine", 5), got)
+
+        fresh, real = opened("q.plain"), P._task            # both pages are up to date; the other one saves in between
+        P._task = lambda u, v, s: (real(u, v, s), sql("UPDATE hrm_appr_reviews SET manager_comment='First', manager_user_id=?, updated_at='2026-12-01 11:00:00' WHERE id=?",
+                                                      uid["q.m1"], v["id"]))[0]
+        try:
+            got = P.manager_submit(rid["F-2"], form(1, seen=fresh), U("q.plain"), False)
+        finally:
+            P._task = real
+        check("... nor when both press save at the same moment", got == (False, "hrm.perf.err.changed") and (rv("F-2")["manager_comment"], rv("F-2")["scores"][0]["manager_rating"]) == ("First", 5), got)
 
         # the paper carries the words as written, whatever language the one who prints it reads
         from app.ut import core as ut
@@ -762,6 +778,10 @@ def run():
         from app.hrm.services import link_user
         got = held("F-2")["assignee_user_id"], link_user(emp["QM-1"], None, U("q.adm")), held("F-2")["assignee_user_id"], held("F-2")["assignee_role"]
         check("a wrong link taken off: its steps go back to the HR desk", got[0] == uid["q.m1"] and got[1][0] and got[2:] == (None, "hr_manager"), got)
+        got = [link_user(emp["QM-1"], uid["q.m1"], U("q.adm"))[0], held("F-2")["assignee_user_id"]]
+        for u in (None, uid["q.f3"]):
+            got += [link_user(emp["F-3"], u, U("q.adm"))[0], held("F-3")["assignee_user_id"]]
+        check("... and come back when it, or the right account, is linked: the manager's and the worker's own", got == [True, uid["q.m1"], True, None, True, uid["q.f3"]], got)
     print("\nALL OK" if not FAIL else f"\n{len(FAIL)} FAILED: {FAIL}")
     return not FAIL
 

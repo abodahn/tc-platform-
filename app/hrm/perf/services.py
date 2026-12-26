@@ -1204,13 +1204,16 @@ def manager_submit(rid, form, user, submit=True):
             return False, "hrm.perf.err.not_found"
         if level == "self":
             return False, "hrm.perf.err.sod_self"
-        # the first write also holds the row: a form sent a moment after somebody else's never overwrites theirs
-        if rv["status"] != "manager_review" or not _task(user, rv, "manager_review") or not (conn.execute(
-                "UPDATE hrm_appr_reviews SET updated_at=? WHERE id=? AND status='manager_review'", (utcnow(), rid)).rowcount or 0):
+        # the first write also holds the row: a form sent a moment after somebody else's never overwrites theirs, and a
+        # page opened before a stand-in or HR saved theirs (`seen`) does not wipe it. Your own older page still wins.
+        seen = form.get("seen")
+        if rv["status"] != "manager_review" or not _task(user, rv, "manager_review"):
             return False, "hrm.perf.err.not_your_step"
-        # opened before somebody else (a stand-in, HR) saved theirs: do not wipe it. Your own older page still wins.
-        if form.get("seen") not in (None, rv["updated_at"]) and rv["manager_user_id"] not in (None, user["id"]):
-            return False, "hrm.perf.err.changed"
+        if not (conn.execute("UPDATE hrm_appr_reviews SET updated_at=? WHERE id=? AND status='manager_review'" + (
+                "" if seen is None else " AND (COALESCE(manager_user_id,?)=? OR updated_at=?)"),
+                [utcnow(), rid] + ([] if seen is None else [user["id"], user["id"], seen])).rowcount or 0):
+            conn.rollback()
+            return False, "hrm.perf.err.changed" if get_review(conn, rid)["status"] == "manager_review" else "hrm.perf.err.not_your_step"
         _save_ratings(conn, rv, form, "manager")
         rv = get_review(conn, rid)
         g, c, overall = compute(rv["goals"], rv["scores"], rv["goals_weight"], "manager")
@@ -1484,13 +1487,14 @@ def skip_self(rid, form, user):
 
 def inbox_visible(user, tasks):
     """Drop role-assigned appraisal tasks on reviews outside the user's department scope (the engine
-    routes calibration / sign-off by role only)."""
+    routes calibration / sign-off by role only). Who has no appraisal rights of their own holds it as a backup desk
+    (the factory manager, the CEO): the same rule as review_access."""
     if not any(t.get("process_key") == PROCESS and not t.get("assignee_user_id") for t in tasks):
         return tasks
     conn = get_db()
     try:
         return [t for t in tasks if t.get("process_key") != PROCESS or t.get("assignee_user_id")
-                or hr_scope(conn, user, t.get("subject_id"))]
+                or not can(user, PV) or hr_scope(conn, user, t.get("subject_id"))]
     finally:
         conn.close()
 

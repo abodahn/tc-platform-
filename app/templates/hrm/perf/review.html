@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% import "hrm/perf/_m.html" as m with context %}
 {% block title %}{{ rv.employee_name }} · {{ rv.cycle_name }}{% endblock %}
-{% set back_parent = url_for('hrm_perf.my_reviews') if level == 'self' else (url_for('hrm_perf.team') if level == 'manager' else (url_for('main.my_work') if level == 'appeal' else url_for('hrm_perf.appraisals'))) %}
+{% set back_parent = url_for('hrm_perf.my_reviews') if level == 'self' else (url_for('hrm_perf.team') if level == 'manager' else (url_for('main.my_work') if level == 'appeal' else url_for('hrm_perf.appraisals' if can('hrm_perf_view') else 'hrm.approvals'))) %}
 {% block head %}{{ m.style() }}{% endblock %}
 {% block content %}
 {% set act = url_for('hrm_perf.review_action', rid=rv.id, action='__') %}

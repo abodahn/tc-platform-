@@ -359,6 +359,8 @@ def run():
         put("MP-3", submitted_at="2026-12-01")
         MP.save_line(hr, L["MP-3"]["id"], {"rating": "5", "rule": "pct", "rule_value": "9", "note": "x"})
         put("MP-4", current_basic="3000")
+        c.execute("UPDATE hrm_salaries SET amount='3000' WHERE component='basic' AND employee_id=(SELECT id FROM prob_employees WHERE employee_code='MP-4')")
+        c.commit()
         MP.save_line(hr, L["MP-4"]["id"], {"rating": "3", "rule": "fixed", "rule_value": "3600", "note": "agreed"})
         put("MP-5", proposed_pct="50.00", proposed_basic="4500.00", rationale="MRT-00001: 50.00%")
         put("MP-0", proposed_pct="8.00", proposed_basic="9720.00", rationale="MRT-00077: 8.00%")
@@ -373,6 +375,11 @@ def run():
         check("the uploader's own old raise goes and no new one comes, even with the account switched off", (n["own"], n["cleared"], Q["MP-5"]["proposed_pct"]) == (1, 1, None), n)
         check("a raise left by another plan is counted, not touched", n["other"] == 1 and Q["MP-0"]["proposed_pct"] == "8.00", n)
         check("the rest is filled", n["sent"] == 1 and Q["MP-4"]["proposed_basic"] == "3600.00", n)
+        c.execute("UPDATE hrm_salaries SET amount='3100' WHERE component='basic' AND employee_id=(SELECT id FROM prob_employees WHERE employee_code='MP-4')")
+        c.commit()
+        n, err = MP.send(boss, pid, cid)
+        check("the salary on record changed and the cycle still shows the old one: no raise on top", (n["basic"], n["cleared"], prop()["MP-4"]["proposed_basic"]) == (1, 1, None), (n, err))
+        put("MP-4", proposed_pct="20.00", proposed_basic="3600.00", rationale="MRT-00001: 20.00%", change_reason="annual_review")
         C.refresh_snapshots(hr, cid)                    # MP-4 is on 3100: 20% of that is not the 3600 the plan fixed
         C.set_proposal_status(hr, P["MP-2"]["id"], True, "leaves")
         n, err = MP.send(boss, pid, cid)
@@ -389,9 +396,19 @@ def run():
 
         # ---- once the raises are applied, the plan is their record ---------------------------------
         MP.send(boss, pid, cid)
-        put("MP-3", proposed_pct="9.00", rationale=MP.detail(hr, pid)["ref"] + ": 9.00%")
+        ref = MP.detail(hr, pid)["ref"]
+        put("MP-3", proposed_pct="9.00", rationale=ref + ": 9.00%", status="applied")
+        put("MP-1", proposed_pct="12.65", rationale=ref + ": 12.65%", status="open", change_reason="annual_review")
         c.execute("UPDATE hrm_comp_cycles SET status='applied' WHERE id=?", (cid,))
         c.commit()
+        third = C.create_cycle(hr, {"name": "Merit 3", "effective_from": "2027-03-01"})[0]
+        C.generate_population(hr, third)
+        C.open_cycle(hr, third)
+        n, err = MP.send(boss, pid, third)
+        got = {r["employee_code"]: r["proposed_pct"] for r in c.execute("SELECT e.employee_code, p.proposed_pct FROM hrm_comp_proposals p JOIN prob_employees e "
+                                                                        "ON e.id=p.employee_id WHERE p.cycle_id=?", (third,))}
+        check("paid from the plan: not again in another cycle; left unpaid by an applied cycle: free for the next one", got["MP-1"] and got["MP-3"] is None and n["twice"] == 1, (n, err, got))
+        C.cancel_cycle(hr, third, "test")
         was = MP.detail(hr, pid)["summary"]["comp"]
         got = [MP.save_rules(hr, pid, {})[0], MP.save_line(hr, L["MP-3"]["id"], {"rating": "5"})[1], MP.take_ratings(hr, pid, {})]
         new, err = MP.copy_plan(hr, pid)
@@ -399,7 +416,7 @@ def run():
               MP.save_line(hr, lines(new)["MP-3"]["id"], {"rating": "5"})[1] is None, (got, err))
         MP.delete_plan(hr, new)
         c.execute("UPDATE hrm_comp_cycles SET status='open' WHERE id=?", (cid,))
-        c.commit()
+        put("MP-3", status="open")
 
         # ---- ratings from an appraisal cycle -------------------------------------------------------
         def cycle(ref, status, scale, reviews):

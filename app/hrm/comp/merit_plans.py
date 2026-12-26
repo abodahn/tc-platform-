@@ -304,16 +304,16 @@ def create_plan(user, form, upload):
 
 
 # ---- storing + totals -------------------------------------------------------------------
-def _ids(conn):
-    """{code: employee id} of the people who still work here."""
+def _ids(conn, left=True):
+    """{code: employee id}; with left=False only of the people who still work here."""
     return {r["employee_code"]: r["id"] for r in conn.execute(
-        "SELECT id, employee_code FROM prob_employees WHERE COALESCE(is_deleted,0)=0 AND employee_code IS NOT NULL AND "
-        "COALESCE(employment_status,'')<>'exited'").fetchall()}
+        "SELECT id, employee_code FROM prob_employees WHERE COALESCE(is_deleted,0)=0 AND employee_code IS NOT NULL" +
+        ("" if left else " AND COALESCE(employment_status,'')<>'exited'")).fetchall()}
 
 
 def _store(conn, pid, lines, R):
     """Replace every line of the plan (ids kept) and its totals: a few round trips, not one per person."""
-    ids = _ids(conn)
+    ids = _ids(conn, left=False)
     for ln in lines:
         ln["plan_id"], ln["employee_id"] = pid, ids.get(ln["employee_code"])
     cols = LINE + (("id",) if lines and lines[0].get("id") else ())
@@ -415,10 +415,9 @@ def _plan(conn, pid, lock=False):
 
 
 def _not_paid(conn, p):
-    """Once its cycle is applied a plan is the record of what was paid; other rules are tried on a copy."""
-    if p["cycle_id"] and conn.execute(
-            "SELECT o.id FROM hrm_comp_proposals o JOIN hrm_comp_cycles y ON y.id=o.cycle_id WHERE y.status='applied' AND "
-            "o.rationale LIKE ? LIMIT 1", (p["ref"] + ":%",)).fetchone():
+    """Once one of its raises is applied a plan is the record of what was paid; other rules are tried on a copy."""
+    if p["cycle_id"] and conn.execute("SELECT id FROM hrm_comp_proposals WHERE status='applied' AND rationale LIKE ? LIMIT 1",
+                                      (p["ref"] + ":%",)).fetchone():
         raise Err("hrm.comp.mp.err.paid")
 
 
@@ -748,11 +747,13 @@ def send(user, pid, cycle_id):
         ids, named = _ids(conn), [ln for ln in _lines(conn, pid) if ln["headcount"] == 1]
         lines = {ids[ln["employee_code"]]: ln for ln in named if ln["employee_code"] in ids}
         held = raise_holds(conn, set(lines), ("increment_postponed",))
+        paid = C.basics_on(conn, c["effective_from"] or C.today())
+        # paid from this plan, or still on its way from any plan; what an applied cycle left unpaid (a leaver) is neither
         twice = {r["employee_id"] for r in conn.execute(
             "SELECT o.employee_id FROM hrm_comp_proposals o JOIN hrm_comp_cycles y ON y.id=o.cycle_id WHERE o.cycle_id<>? AND "
-            "y.status<>'cancelled' AND o.status<>'rejected' AND o.proposed_pct IS NOT NULL AND (o.rationale LIKE ? OR "
-            "o.status='open' AND o.rationale LIKE ?)", (cycle_id, p["ref"] + ":%", "MRT-%")).fetchall()}
-        # held until the commit: a manager's save, or HR re-reading the salaries, waits instead of slipping in between
+            "COALESCE(o.proposed_pct,'') NOT IN ('','0','0.00') AND (o.status='applied' AND o.rationale LIKE ? OR "
+            "o.status='open' AND y.status NOT IN ('applied','cancelled') AND o.rationale LIKE ?)", (cycle_id, p["ref"] + ":%", "MRT-%")).fetchall()}
+        # held until the commit: a manager's save waits instead of slipping in between
         conn.execute("UPDATE hrm_comp_proposals SET updated_at=updated_at WHERE cycle_id=?", (cycle_id,))
         got, n, fill, clear = 0, dict.fromkeys(SENT, 0), [], []
         for r in conn.execute("SELECT * FROM hrm_comp_proposals WHERE cycle_id=?", (cycle_id,)).fetchall():
@@ -769,7 +770,8 @@ def send(user, pid, cycle_id):
                    "same" if new == old else
                    "hold" if held.get(r["employee_id"], "") >= (c["effective_from"] or C.today()) else
                    "twice" if r["employee_id"] in twice else
-                   "basic" if not r["current_basic"] or Decimal(r["current_basic"]) != old else
+                   # the cycle's own copy, and the record: a cycle drawn before the last raise still shows the old basic
+                   "basic" if not r["current_basic"] or Decimal(r["current_basic"]) != old or paid.get(r["employee_id"], {}).get("amount") != old else
                    "over" if not 0 < pct <= 100 else "sent")
             n[why] += 1
             row = str(pct), str(new), mark(p["ref"], pct)

@@ -126,7 +126,7 @@
 <div class="panel">
   <div class="panel-head"><h3 data-i18n="hrm.comp.mp.send">Hand the new basics to a merit cycle</h3></div>
   <div class="panel-pad">
-    <p class="muted" style="font-size:14px" data-i18n="hrm.comp.mp.send_help">Fills the raise of every person who is in both the plan and the cycle. Skipped: your own line, raises a manager already entered, and people whose basic in the plan is not the salary on record. Special incentives are not sent. The cycle still goes through its approvals before any salary changes.</p>
+    <p class="muted" style="font-size:14px" data-i18n="hrm.comp.mp.send_help">Fills the raise of every person who is in both the plan and the cycle. Skipped: your own line and the line of the person who uploaded the list, people a manager already decided on, people whose basic in the plan is not the salary on record, people who already have a raise from a plan in another cycle, and people whose increment is postponed by a disciplinary decision. Special incentives are not sent. The cycle still goes through its approvals before any salary changes.</p>
     {% if p.sent %}<p><span data-i18n="hrm.comp.mp.sent_to">Last sent to</span> <a href="{{ url_for('hrm_comp.cycle', cid=p.cycle_id) }}"><bdi>{{ p.sent.ref }}</bdi></a> · {{ p.sent_at|lt }} · <bdi>{{ p.sent_by }}</bdi></p>
     <dl class="hf-kv">{% for x in sent %}{% if p.sent.get(x) or x == 'sent' %}<dt data-i18n="hrm.comp.mp.sent.{{ x }}">{{ x }}</dt><dd>{{ '{:,}'.format(p.sent[x]) }}</dd>{% endif %}{% endfor %}</dl>{% endif %}
     {% if can_edit %}{% if p.cycles %}
