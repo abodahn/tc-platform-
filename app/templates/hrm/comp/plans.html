@@ -38,8 +38,11 @@
       <button class="btn btn-primary" data-i18n="hrm.comp.mp.create">Upload and calculate</button>
     </form>
     <details class="hf-more"><summary data-i18n="hrm.comp.mp.columns">What the file must contain</summary>
-      <p class="muted" style="font-size:14px" data-i18n="hrm.comp.mp.columns_help">One sheet of employees with these columns (Code, Group and Basic are required), and a "Rules" sheet. Without a Rules sheet the rules of the last plan are used. The easiest start is the Excel export of an earlier plan.</p>
-      <p dir="ltr" class="muted" style="font-size:14px">{{ inputs|join(', ') }}</p></details>
+      <p class="muted" style="font-size:14px" data-i18n="hrm.comp.mp.columns_help">One sheet of employees with these columns, and a sheet named "Rules" (below). Without a Rules sheet the rules of the last plan are used. Name, Department, Section, Designation, Headcount, PA %, Note and the columns from Rule on may be left out. Has incentive and Has meal take 1 or 0. Percentages are written as 5, not 0.05; only "PA %" is written as 0.85. Once there is a plan, the easiest start is its Excel export: to change a person there, edit Rating, Rule or Rule value, not New basic.</p>
+      <p dir="ltr" class="muted" style="font-size:14px">{{ inputs|join(', ') }}</p>
+      <p class="muted" style="font-size:14px" data-i18n="hrm.comp.mp.rules_help">The "Rules" sheet: one rule in each row, its name in the first cell and its values in the next cells.</p>
+      <dl class="muted" style="font-size:14px">{% for x in numbers %}<div><dt style="display:inline"><code dir="ltr">{{ x }}</code></dt> <dd style="display:inline;margin:0" data-i18n="hrm.comp.mp.n.{{ x }}"></dd></div>{% endfor %}
+        {% for x in ('loyalty', 'behaviour', 'points', 'rating_from', 'group') %}<div><dt style="display:inline"><code dir="ltr">{{ x }}</code></dt> <dd style="display:inline;margin:0" data-i18n="hrm.comp.mp.r.{{ x }}"></dd></div>{% endfor %}</dl></details>
   </div>
 </div>
 {% endif %}

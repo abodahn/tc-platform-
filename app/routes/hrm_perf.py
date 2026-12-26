@@ -238,6 +238,8 @@ def rate(code):
     state, rv = P.scan(user, code.strip(), rid)
     if state == "self":
         return redirect(url_for("hrm_perf.my_review", rid=rv["id"]))
+    if state == "rate" and not rv["paper"]:         # not HR's form: goals, courses and the self rating are on the full page
+        return redirect(url_for("hrm_perf.review", rid=rv["id"]))
     left, n_left = ([], 0) if state == "rate" else P.to_rate(user)
     return render_template("hrm/perf/rate.html", state=state, rv=rv, left=left, n_left=n_left, pct=rv and P.percent(rv),
                            sh=P.sheet(rv, user) if state == "rate" else None,
@@ -334,8 +336,8 @@ def review_action(rid, action):
         level = P.review_access(conn, user, rv)
     finally:
         conn.close()
-    if not level:
-        return redirect(url_for("hrm_perf.team" if action == "manager" else "hrm.approvals"))
+    if not level:                   # a substitute, once it is sent
+        return redirect(url_for("hrm.approvals"))
     return redirect(url_for("hrm_perf.my_review" if level == "self" else "hrm_perf.review", rid=rid))
 
 

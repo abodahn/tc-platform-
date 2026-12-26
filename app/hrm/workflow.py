@@ -228,8 +228,8 @@ def _outside(conn, tasks):
 def _bars(conn, tasks):
     """{task id: the users who may not take that step}. Any step: the subject, except a 'task' addressed
     to them by name (their self review), and the accounts limited to another department (_outside). A decision:
-    also the requester and whoever already decided another decision step of the instance. A step of
-    _OTHER_HAND: also whoever decided the steps it names. `tasks` are rows of _TASK_SQL."""
+    also the requester and whoever already decided another decision step of the instance; of an appraisal, also
+    whoever rated the employee (_raters). A step of _OTHER_HAND: also whoever decided the steps it names. `tasks` are rows of _TASK_SQL."""
     if not tasks:
         return {}
     emp, far = {t["id"]: _subject_employee(t, json.loads(t["context_json"] or "{}")) for t in tasks}, _outside(conn, tasks)
@@ -240,16 +240,26 @@ def _bars(conn, tasks):
         for r in conn.execute("SELECT instance_id, step_key, acted_by FROM hrm_wf_tasks WHERE kind='decision' AND "
                               f"acted_by IS NOT NULL AND instance_id IN ({','.join('?' * len(ids))})", ids).fetchall():
             done.setdefault(r["instance_id"], []).append((r["step_key"], r["acted_by"]))
-    out = {}
+    out, rated = {}, _raters(conn, {t["instance_id"] for t in tasks if t["kind"] == "decision" and t["process_key"] == "p7a_appraisal"})
     for t in tasks:
         bar = set(subj.get(emp[t["id"]], ()))
         if t["kind"] == "decision":
-            bar |= {t["requester_user_id"]} | {u for s, u in done.get(t["instance_id"], ()) if s != t["step_key"]}
+            bar |= {t["requester_user_id"]} | rated.get(t["instance_id"], set()) | {u for s, u in done.get(t["instance_id"], ()) if s != t["step_key"]}
         else:
             bar.discard(t["assignee_user_id"])
             bar |= {u for s, u in done.get(t["instance_id"], ()) if s in other(t)}
         out[t["id"]] = (bar | far[t["id"]]) - {None}
     return out
+
+
+def _raters(conn, ids):
+    """{appraisal instance: who gave the ratings and the direct manager now}: the rules of the appraisal refuse them
+    as confirmer or signer (perf._pre_hook), so the step must reach somebody else."""
+    ids = sorted(ids)
+    return {r["i"]: {r["rater"], r["boss"]} for r in conn.execute(
+        "SELECT r.wf_instance_id AS i, r.manager_user_id AS rater, u.id AS boss FROM hrm_appr_reviews r JOIN prob_employees e "
+        "ON e.id=r.employee_id LEFT JOIN prob_employees m ON m.id=e.manager_employee_id LEFT JOIN users u ON u.id=m.user_id "
+        f"AND u.is_active=1 AND u.hrm_link_verified=1 WHERE r.wf_instance_id IN ({','.join('?' * len(ids))})", ids).fetchall()} if ids else {}
 
 
 def _as_task(inst, kind, step_key, uid=None, scope="role:"):
@@ -620,13 +630,21 @@ def _flush(outbox, inst_id, title, notify_end_to=(), reason=None, done_to=None):
 
 
 # --- moving a step to somebody else ----------------------------------------------------------
+def _own(conn, inst, t, uid):
+    """Is this work step `uid`'s by the process itself (the line manager, the employee, the requester)? It may always
+    go back to them, also when they are the requester."""
+    return bool(uid and t["kind"] != "decision" and uid == _resolve(
+        conn, inst, json.loads(inst["context_json"] or "{}"), t["assignee_scope"] or "role:")[0])
+
+
 def _move(conn, inst, t, reason, actor, uid, role, skip=(), again=None, named=None):
     """Hand one open task to user `uid`, or (none given / not allowed) to `role` or its backups.
     named = the HR user who chose this very person (an automatic move leaves it empty).
-    Never to the subject, the requester, `skip`, or whoever decided another step. False = already closed."""
+    Never to the subject, the requester (but see _own), `skip`, or whoever decided another step. False = already closed."""
     from .processes import PROCESSES
     ctx = json.loads(inst["context_json"] or "{}")
-    bar = _bar(conn, inst, t["kind"], t["step_key"], uid, t["assignee_scope"]) | _blocked(conn, inst, ctx) | set(skip)
+    bar = _bar(conn, inst, t["kind"], t["step_key"], uid, t["assignee_scope"]) | set(skip) | (
+        set() if _own(conn, inst, t, uid) else _blocked(conn, inst, ctx))
     who = {uid}
     if uid in bar or not _active(conn, uid):
         uid = None
@@ -644,15 +662,18 @@ def _move(conn, inst, t, reason, actor, uid, role, skip=(), again=None, named=No
     return True
 
 
-def reassign_tasks(conn, from_user_id, reason, actor, to_user_id=None, to_role="hr_manager", employee_id=None):
+def reassign_tasks(conn, from_user_id, reason, actor, to_user_id=None, to_role="hr_manager", employee_id=None, by_link=False):
     """Move the open tasks addressed to `from_user_id` by name (somebody left, was switched off, or no
     longer manages `employee_id`) to `to_user_id`, else to `to_role`. With employee_id only the cases
-    about that employee. Never to the subject or the requester. Each move is logged on the instance and
+    about that employee; with by_link only the steps they got through the link to an employee file. Never to the
+    subject or the requester. Each move is logged on the instance and
     the new holder is belled. The caller commits. Returns how many tasks moved."""
     actor = actor.get("username") if isinstance(actor, dict) else actor
     n = 0
     for t in conn.execute("SELECT t.* FROM hrm_wf_tasks t JOIN hrm_wf_instances i ON i.id=t.instance_id "
-                          "WHERE t.status='open' AND i.status='open' AND t.assignee_user_id=? ORDER BY t.id",
+                          "WHERE t.status='open' AND i.status='open' AND t.assignee_user_id=? " + (
+                              "AND t.named_by IS NULL AND t.assignee_scope IN ('manager_of:subject','manager_of:requester',"
+                              "'subject_employee') " if by_link else "") + "ORDER BY t.id",
                           (from_user_id,)).fetchall():
         inst = _load(conn, t["instance_id"])
         if employee_id is not None and \

@@ -266,13 +266,13 @@ def effective_days(case):
     return _days(v) if v else None
 
 
-def raise_holds(conn, emp_ids):
+def raise_holds(conn, emp_ids, outcomes=HOLD_OUTCOMES):
     """{employee_id: last day} of the final decisions that hold back an increment or a bonus today. Only the
     date leaves this module: whoever raises the pay learns nothing else about the case."""
     out = {}
     for r in conn.execute("SELECT employee_id, hold_until FROM hrm_er_cases WHERE status='closed' AND hold_until>=? "
-                          "AND outcome_code IN (?,?) AND COALESCE(appeal_outcome,'')<>'upheld'",
-                          (today().isoformat(),) + HOLD_OUTCOMES).fetchall():
+                          f"AND outcome_code IN ({','.join('?' * len(outcomes))}) AND COALESCE(appeal_outcome,'')<>'upheld'",
+                          (today().isoformat(),) + tuple(outcomes)).fetchall():
         if r["employee_id"] in emp_ids:
             out[r["employee_id"]] = max(out.get(r["employee_id"], ""), r["hold_until"])
     return out

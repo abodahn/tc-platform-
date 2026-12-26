@@ -798,19 +798,20 @@ def _follow_file(conn, user, only, *args):
     account they had, when the cycle was launched. A step HR handed to somebody by name stays with that person; the
     manager before keeps neither the step nor the right to read it. `only` = which steps to look at (SQL), `user` = who is
     looking and needs no bell. Called before a page or an action asks whose turn it is, so inbox, substitutes and rights
-    keep working from the one stored holder. Commits each move."""
+    keep working from the one stored holder. While the employee still rates themself, only the right to read it moves.
+    Commits each move."""
     from app.hrm.processes import PROCESSES
     rung = {user["id"]} if user else set()          # one bell for each new manager, not one for each worker
     for t in conn.execute(
             "SELECT t.*, r.id AS review_id, r.manager_employee_id AS was, m.id AS boss, u.id AS boss_uid, "
             "u.username AS boss_name FROM hrm_wf_tasks t JOIN hrm_appr_reviews r ON r.wf_instance_id=t.instance_id AND "
-            "r.status='manager_review' JOIN prob_employees e ON e.id=r.employee_id "
+            "r.status IN ('self_review','manager_review') JOIN prob_employees e ON e.id=r.employee_id "
             "LEFT JOIN prob_employees m ON m.id=e.manager_employee_id AND m.id!=e.id "
             "LEFT JOIN users u ON u.id=m.user_id AND u.is_active=1 AND u.hrm_link_verified=1 "
-            "WHERE t.step_key='manager_review' AND t.status='open' AND (COALESCE(r.manager_employee_id,0)!=COALESCE(m.id,0) OR "
-            f"(t.named_by IS NULL AND u.id IS NOT NULL AND COALESCE(t.assignee_user_id,0)!=u.id)) AND {only}", args).fetchall():
+            "WHERE t.step_key=r.status AND t.status='open' AND (COALESCE(r.manager_employee_id,0)!=COALESCE(m.id,0) OR "
+            f"(r.status='manager_review' AND t.named_by IS NULL AND u.id IS NOT NULL AND COALESCE(t.assignee_user_id,0)!=u.id)) AND {only}", args).fetchall():
         inst, uid, holder = wf._load(conn, t["instance_id"]), t["boss_uid"], t["assignee_user_id"]
-        if t["named_by"] or holder == uid:
+        if t["step_key"] == "self_review" or t["named_by"] or holder == uid:
             pass
         elif uid and uid not in wf._bar(conn, inst, t["kind"], t["step_key"], uid, t["assignee_scope"]):
             if not (conn.execute("UPDATE hrm_wf_tasks SET assignee_user_id=?, assignee_role=NULL WHERE id=? AND status='open' "
@@ -1207,6 +1208,9 @@ def manager_submit(rid, form, user, submit=True):
         if rv["status"] != "manager_review" or not _task(user, rv, "manager_review") or not (conn.execute(
                 "UPDATE hrm_appr_reviews SET updated_at=? WHERE id=? AND status='manager_review'", (utcnow(), rid)).rowcount or 0):
             return False, "hrm.perf.err.not_your_step"
+        # opened before somebody else (a stand-in, HR) saved theirs: do not wipe it. Your own older page still wins.
+        if form.get("seen") not in (None, rv["updated_at"]) and rv["manager_user_id"] not in (None, user["id"]):
+            return False, "hrm.perf.err.changed"
         _save_ratings(conn, rv, form, "manager")
         rv = get_review(conn, rid)
         g, c, overall = compute(rv["goals"], rv["scores"], rv["goals_weight"], "manager")

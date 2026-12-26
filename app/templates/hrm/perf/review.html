@@ -89,7 +89,7 @@
 {% if t_mgr and rv.paper %}
 <p class="hre-sec"><a class="btn btn-primary" href="{{ url_for('hrm_perf.rate', code=rv.employee_code, rid=rv.id) }}" data-i18n="hrm.perf.sheet.fill">Fill in the appraisal form</a></p>
 {% elif t_mgr %}
-<form method="post" action="{{ act|replace('__', 'manager') }}" class="panel hre-sec">{{ m.csrf() }}
+<form method="post" action="{{ act|replace('__', 'manager') }}" class="panel hre-sec">{{ m.csrf() }}<input type="hidden" name="seen" value="{{ rv.updated_at or '' }}">
   <div class="panel-head"><h3 data-i18n="hrm.perf.rv.manager_title">Manager assessment</h3></div>
   <div class="panel-pad">
     {% for g in rv.goals %}<div class="hre-form">

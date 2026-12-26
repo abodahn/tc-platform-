@@ -114,9 +114,10 @@ def clean_rules(raw):
     return out
 
 
-def prepare(rules):
+def prepare(rules, as_of):
     """The stored rules with every number as Decimal (once per calculation, not once per person)."""
     R = {key: Decimal(rules[key]) for key in NUMBERS}
+    R["as_of"] = as_of
     for key in ("loyalty", "behaviour", "points"):
         R[key] = {int(r): [Decimal(v) for v in vals] for r, vals in rules[key].items()}
     R["rating_from"] = [Decimal(v) for v in rules["rating_from"]]

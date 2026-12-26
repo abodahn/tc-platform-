@@ -24,7 +24,7 @@ from . import services as C
 from .common import Err, audit, can, iso_date, my_emp, run, scope_clause
 
 MAX_ROWS, PAGE = 20000, 50
-SHOW = ("exceptions", "special", "file", "unlinked", "no_weight", "no_rating", "unsigned", "rating_band", "no_insured", "groups")
+SHOW = ("exceptions", "special", "file", "unlinked", "no_joined", "no_weight", "no_rating", "unsigned", "rating_band", "no_insured", "groups")
 
 # header in the file -> field. The export writes the same headers, so an exported plan can be edited and uploaded.
 INPUTS = (("Code", "employee_code"), ("Name", "name"), ("Group", "group_no"), ("Department", "department"),
@@ -42,6 +42,9 @@ RESULTS = (("New basic", "new_basic"), ("Special incentive", "special"), ("Incen
 WORKINGS = (("Raise %", "raise_pct"), ("Flat", "flat"), ("Loyalty", "loyalty"), ("Behaviour", "behaviour"),
             ("Seniority", "seniority"), ("Discipline", "discipline"))
 HEADER = {f: h for h, f in INPUTS}
+# a list without one of these would give everybody a wrong raise or cost without a word: a missing number counts as zero
+NEEDED = ("joining_date", "weight", "warnings", "absence", "penalties", "rating", "has_incentive", "has_meal", "ot_old",
+          "insured_old", "tax_old", "transport")
 INTS = ("warnings", "absence", "penalties", "headcount", "rating", "has_incentive", "has_meal")
 MONEY = ("basic", "ot_old", "insured_old", "tax_old", "transport", "adjusted_basic", "insured_fixed", "tax_fixed")
 TEXT = ("employee_code", "name", "department", "section", "designation", "note")
@@ -145,6 +148,8 @@ def _parse_row(cells, cols, groups):
     ln = {f: str(get(f) or "").strip()[:200] or None for f in TEXT}
     for f in MONEY + ("weight", "pa_pct", "rule_value") + INTS:
         s = str(get(f) if get(f) is not None else "").strip()
+        if f.startswith("has_") and s.lower() in M.YES + M.NO:
+            s = str(int(s.lower() in M.YES))
         d = M.num(s)
         if (s and d is None) or (d is not None and d < 0):
             raise Err(f)
@@ -206,6 +211,9 @@ def read_file(raw):
                 break
     if people is None:
         raise FileErr("hrm.comp.mp.err.header")
+    lost = [HEADER[f] for f in NEEDED if f not in people[0]]
+    if lost:
+        raise FileErr("hrm.comp.mp.err.columns", lost)
     if len(people[1]) > MAX_ROWS:
         raise FileErr("hrm.comp.mp.err.big")
     return (rules,) + people
@@ -249,7 +257,7 @@ def create_plan(user, form, upload):
             rules = M.clean_rules(rules)
         except (M.RuleError, ValueError) as e:
             raise FileErr("hrm.comp.mp.err.rules", [str(e)])
-        R, lines, bad, seen = M.prepare(rules), [], [], set()
+        R, lines, bad, seen = M.prepare(rules, as_of), [], [], set()
         for n, cells in body:
             try:
                 ln = _parse_row(cells, cols, rules["groups"])
@@ -297,8 +305,10 @@ def create_plan(user, form, upload):
 
 # ---- storing + totals -------------------------------------------------------------------
 def _ids(conn):
+    """{code: employee id} of the people who still work here."""
     return {r["employee_code"]: r["id"] for r in conn.execute(
-        "SELECT id, employee_code FROM prob_employees WHERE COALESCE(is_deleted,0)=0 AND employee_code IS NOT NULL").fetchall()}
+        "SELECT id, employee_code FROM prob_employees WHERE COALESCE(is_deleted,0)=0 AND employee_code IS NOT NULL AND "
+        "COALESCE(employment_status,'')<>'exited'").fetchall()}
 
 
 def _store(conn, pid, lines, R):
@@ -328,6 +338,8 @@ def flags(ln, R):
         return out
     if not ln["employee_id"]:
         out.add("unlinked")
+    if rule == "matrix" and not "" < (ln["joining_date"] or "") <= R["as_of"]:
+        out.add("no_joined")
     if rule == "matrix" and not ln["rating"]:
         out.add("no_rating")
     if rule == "matrix" and ln["rating"] and not M.num(ln["weight"]):
@@ -402,6 +414,14 @@ def _plan(conn, pid, lock=False):
     return _open(r)
 
 
+def _not_paid(conn, p):
+    """Once its cycle is applied a plan is the record of what was paid; other rules are tried on a copy."""
+    if p["cycle_id"] and conn.execute(
+            "SELECT o.id FROM hrm_comp_proposals o JOIN hrm_comp_cycles y ON y.id=o.cycle_id WHERE y.status='applied' AND "
+            "o.rationale LIKE ? LIMIT 1", (p["ref"] + ":%",)).fetchone():
+        raise Err("hrm.comp.mp.err.paid")
+
+
 HIDE = dict.fromkeys(("pa_pct", "rating", "loyalty", "behaviour"))
 
 
@@ -456,7 +476,7 @@ def detail(user, pid, q="", group="", show="", page=1):
             p = _plan(conn, pid)
         except Err:
             return None
-        R, where, args = M.prepare(p["rules"]), "plan_id=?", [pid]
+        R, where, args = M.prepare(p["rules"], p["as_of"]), "plan_id=?", [pid]
         if q:
             where += " AND (employee_code=? OR LOWER(name) LIKE LOWER(?))"
             args += [q, f"%{q}%"]
@@ -498,7 +518,7 @@ def line(user, line_id):
         if not r:
             return None
         ln, p = dict(r), _plan(conn, r["plan_id"])
-        R = M.prepare(p["rules"])
+        R = M.prepare(p["rules"], p["as_of"])
         ln["applied"], ln["applied_value"], ln["own"] = M.rule_of(ln, R)
         ln.update(stamp=line_stamp(ln), flags=flags(ln, R), costs=M.costs(ln, R), file=json.loads(ln["file_json"] or "{}"), plan=p,
                   mine=_mine(conn, user, ln))
@@ -549,6 +569,7 @@ def save_rules(user, pid, form):
     def go(conn):
         _guard(user)
         p = _plan(conn, pid, lock=True)
+        _not_paid(conn, p)
         old = p["rules"]
         if form.get("seen") not in (None, stamp(old)):
             raise Err("hrm.comp.mp.err.changed")
@@ -557,7 +578,7 @@ def save_rules(user, pid, form):
         except M.RuleError as e:
             bad.append(str(e))
             raise Err("hrm.comp.mp.err.rules")
-        R, lines = M.prepare(rules), _lines(conn, pid)
+        R, lines = M.prepare(rules, p["as_of"]), _lines(conn, pid)
         for ln in lines:
             M.calculate(ln, R, p["as_of"])
         conn.execute("UPDATE hrm_merit_plans SET rules_json=? WHERE id=?", (json.dumps(rules), pid))
@@ -577,6 +598,7 @@ def save_line(user, line_id, form):
         if not r:
             raise Err("hrm.comp.err.not_found")
         p = _plan(conn, r["plan_id"], lock=True)
+        _not_paid(conn, p)
         ln = dict(conn.execute("SELECT * FROM hrm_merit_lines WHERE id=?", (line_id,)).fetchone())
         if _mine(conn, user, ln):
             raise Err("hrm.comp.err.self_edit")
@@ -598,7 +620,7 @@ def save_line(user, line_id, form):
             ln.update(pa_pct=json.loads(ln["unsigned_json"])["pa"], unsigned_json=None)
         ln.update(rule=rule, rule_value=str(value) if rule in ("pct", "fixed") else None, note=note, rating=int(rating),
                   adjusted_basic=str(k.money(adjusted)) if adjusted else None)
-        R = M.prepare(p["rules"])
+        R = M.prepare(p["rules"], p["as_of"])
         M.calculate(ln, R, p["as_of"])
         cols = [c for c in LINE if c not in ("plan_id", "row_no", "employee_id", "file_json")]
         conn.execute(f"UPDATE hrm_merit_lines SET {', '.join(c + '=?' for c in cols)} WHERE id=?",
@@ -632,13 +654,14 @@ def take_ratings(user, pid, form):
         if not can(user, P.PV):
             raise Err("hrm.comp.err.forbidden")
         p = _plan(conn, pid, lock=True)
+        _not_paid(conn, p)
         cy = next((c for c in _appraisal_cycles(conn) if str(c["id"]) == form.get("appraisal_id")), None)
         if not cy:
             raise Err("hrm.comp.mp.err.appraisal")
         got = {r["employee_id"]: r for r in conn.execute(
             "SELECT employee_id, status, score, final_rating FROM hrm_appr_reviews WHERE cycle_id=? AND score IS NOT NULL AND "
             "status IN ('calibration','pending_signoff','shared','appealed','completed')", (cy["id"],)).fetchall()}
-        R, lines, ids, me = M.prepare(p["rules"]), _lines(conn, pid), _ids(conn), my_emp(conn, user)
+        R, lines, ids, me = M.prepare(p["rules"], p["as_of"]), _lines(conn, pid), _ids(conn), my_emp(conn, user)
         readers = {r["emp"] for r in conn.execute("SELECT u.*, e.id AS emp FROM prob_employees e JOIN users u ON u.id=e.user_id").fetchall()
                    if r["emp"] in got and allowed(dict(r))} if form.get("unsigned") else ()
         before = lambda ln: json.loads(ln["unsigned_json"] or "{}")
@@ -704,14 +727,17 @@ def delete_plan(user, pid):
 
 
 # what send() did with each person, in the order the page lists it
-SENT = ("sent", "cleared", "same", "kept", "basic", "over", "own", "out", "absent", "other")
+SENT = ("sent", "cleared", "same", "hold", "twice", "kept", "basic", "over", "own", "out", "absent", "other")
 
 
 def send(user, pid, cycle_id):
     """Fill the cycle's open proposals with this plan's new basics. Left alone and counted: your own line and the
     line of whoever uploaded the list (nobody sets their own raise), a proposal decided or handed in by somebody, a
-    basic that is not the salary on record, and people not in both. A raise an earlier send left there, which the
-    plan no longer gives, is taken out: it would still be paid."""
+    basic that is not the salary on record, a raise postponed by a disciplinary decision, a raise this plan already put
+    in another cycle, and people not in both. A raise an earlier send left there, which the plan no longer gives, is
+    taken out: it would still be paid."""
+    from app.hrm.er.services import raise_holds
+
     def go(conn):
         _guard(user)
         p = _plan(conn, pid, lock=True)
@@ -721,7 +747,14 @@ def send(user, pid, cycle_id):
                                              "u.username IN (?,?)", (user["username"], p["created_by"])).fetchall()}
         ids, named = _ids(conn), [ln for ln in _lines(conn, pid) if ln["headcount"] == 1]
         lines = {ids[ln["employee_code"]]: ln for ln in named if ln["employee_code"] in ids}
-        got, n = 0, dict.fromkeys(SENT, 0)
+        held = raise_holds(conn, set(lines), ("increment_postponed",))
+        twice = {r["employee_id"] for r in conn.execute(
+            "SELECT o.employee_id FROM hrm_comp_proposals o JOIN hrm_comp_cycles y ON y.id=o.cycle_id WHERE o.cycle_id<>? AND "
+            "y.status<>'cancelled' AND o.status<>'rejected' AND o.proposed_pct IS NOT NULL AND (o.rationale LIKE ? OR "
+            "o.status='open' AND o.rationale LIKE ?)", (cycle_id, p["ref"] + ":%", "MRT-%")).fetchall()}
+        # held until the commit: a manager's save, or HR re-reading the salaries, waits instead of slipping in between
+        conn.execute("UPDATE hrm_comp_proposals SET updated_at=updated_at WHERE cycle_id=?", (cycle_id,))
+        got, n, fill, clear = 0, dict.fromkeys(SENT, 0), [], []
         for r in conn.execute("SELECT * FROM hrm_comp_proposals WHERE cycle_id=?", (cycle_id,)).fetchall():
             ln, is_open = lines.get(r["employee_id"]), r["status"] == "open"
             by_plan = ((r["rationale"] or "").startswith("MRT-") and r["rationale"].endswith(mark("", r["proposed_pct"])) and
@@ -734,23 +767,27 @@ def send(user, pid, cycle_id):
             decided = r["submitted_at"] or not by_plan and (r["proposed_pct"] or r["rationale"] or r["updated_by"])
             why = ("out" if not is_open else "own" if r["employee_id"] in own else "kept" if decided else
                    "same" if new == old else
+                   "hold" if held.get(r["employee_id"], "") >= (c["effective_from"] or C.today()) else
+                   "twice" if r["employee_id"] in twice else
                    "basic" if not r["current_basic"] or Decimal(r["current_basic"]) != old else
                    "over" if not 0 < pct <= 100 else "sent")
-            if why == "sent" and not conn.execute(          # a manager may save, or HR re-read salaries, while the loop runs
-                    "UPDATE hrm_comp_proposals SET proposed_pct=?, proposed_basic=?, change_reason='annual_review', "
-                    "rationale=?, updated_by=?, updated_at=? WHERE id=? AND status='open' AND submitted_at IS NULL AND "
-                    "current_basic=? AND COALESCE(proposed_pct,'')=? AND COALESCE(rationale,'')=? AND COALESCE(updated_by,'')=?",
-                    (str(pct), str(new), mark(p["ref"], pct), user["username"], now, r["id"], r["current_basic"],
-                     r["proposed_pct"] or "", r["rationale"] or "", r["updated_by"] or "")).rowcount:
-                why = "kept"
             n[why] += 1
-            # the same % on a salary that changed is still the plan's raise, unless the plan fixed the new basic
-            if by_plan and why in ("own", "same", "basic", "over") and (
-                    str(pct) != r["proposed_pct"] or why == "basic" and ln["rule"] == "fixed"):
-                n["cleared"] += conn.execute(
-                    "UPDATE hrm_comp_proposals SET proposed_pct=NULL, proposed_basic=NULL, rationale=NULL, updated_by=NULL, "
-                    "updated_at=? WHERE id=? AND status='open' AND submitted_at IS NULL AND proposed_pct=? AND rationale=?",
-                    (now, r["id"], r["proposed_pct"], r["rationale"])).rowcount or 0
+            row = str(pct), str(new), mark(p["ref"], pct)
+            if why == "sent" and row != (r["proposed_pct"], r["proposed_basic"], r["rationale"]):
+                fill.append((r["id"],) + row)
+            # the same % already there for another reason stays, unless this person must not get it
+            if by_plan and (why in ("hold", "twice", "basic") or why in ("own", "same", "over") and str(pct) != r["proposed_pct"]):
+                clear.append(r["id"])
+        for i in range(0, len(fill), 200):              # a few round trips, not one per person
+            part = fill[i:i + 200]
+            conn.execute("UPDATE hrm_comp_proposals SET proposed_pct=v.column2, proposed_basic=v.column3, change_reason='annual_review', "
+                         "rationale=v.column4, updated_by=?, updated_at=? FROM (VALUES " + ",".join(["(?,?,?,?)"] * len(part)) +
+                         ") AS v WHERE hrm_comp_proposals.id=v.column1", [user["username"], now] + [x for row in part for x in row])
+        for i in range(0, len(clear), 900):
+            part = clear[i:i + 900]
+            conn.execute("UPDATE hrm_comp_proposals SET proposed_pct=NULL, proposed_basic=NULL, rationale=NULL, updated_by=NULL, "
+                         f"updated_at=? WHERE id IN ({','.join('?' * len(part))})", [now] + part)
+        n["cleared"] = len(clear)
         n["absent"] = len(named) - got
         if not n["sent"] and not n["cleared"]:
             raise Err("hrm.comp.mp.err.none_sent")
@@ -779,7 +816,7 @@ def export(user, pid):
 
     from app.services.reports import _cell
     p, lines = got
-    R, wb = M.prepare(p["rules"]), openpyxl.Workbook(write_only=True)
+    R, wb = M.prepare(p["rules"], p["as_of"]), openpyxl.Workbook(write_only=True)
     if not _sees_ratings(user, p):
         lines = [dict(ln, **HIDE) for ln in lines]
         _hide(p)

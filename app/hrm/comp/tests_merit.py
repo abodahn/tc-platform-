@@ -150,6 +150,9 @@ def run():
         two.seek(0)
         check("two sheets of employees are refused", MP.create_plan(hr, form, two)[1:] == ("hrm.comp.mp.err.two", ["People Copy"]))
         check("a repeated column is refused", MP.create_plan(hr, form, book(people=[PEOPLE[0] + [1]], head=HEAD + ["Basic"]))[1] == "hrm.comp.mp.err.two")
+        for gone, typed in (("Joining date", "Join date"), ("Absence", "Absences"), ("OT average", None)):
+            _, err, bad = MP.create_plan(hr, form, book(head=[typed if h == gone else h for h in HEAD]))
+            check(f"a list without the column {gone} is refused, not read as zeros", (err, bad) == ("hrm.comp.mp.err.columns", [gone]), (err, bad))
         _, err, _b = MP.create_plan(hr, form, io.BytesIO(b"%PDF-1.4 nothing"))
         check("not a workbook -> form error", err in ("hrm.comp.mp.err.file", "hrm.comp.mp.err.header"), err)
         _, err, _b = MP.create_plan(hr, dict(form, as_of="soon"), book())
@@ -195,6 +198,20 @@ def run():
         from app.hrm.comp.merit_plans import _order
         check("years of service are listed in order", [x[0] for x in sorted({"12–14": 0, "3–5": 0, "15+": 0, "0–2": 0}.items(), key=_order)] ==
               ["0–2", "3–5", "12–14", "15+"])
+
+        for over, mark in (({"Joining date": None}, "no_joined"), ({"Joining date": "2062-03-10"}, "no_joined"), ({"Has meal": "yes", "Has incentive": "No"}, None)):
+            tmp, err, _b = one(**over)
+            ln = MP.line(hr, lines(tmp)["MP-1"]["id"])
+            check(f"file: {over} is " + ("marked to check" if mark else "read as yes and no"), ("no_joined" in ln["flags"]) == bool(mark) and
+                  (mark or (ln["has_meal"], ln["has_incentive"]) == (1, 0)), (err, ln["flags"]))
+            MP.delete_plan(hr, tmp)
+        c.execute("UPDATE prob_employees SET employment_status='exited' WHERE employee_code='MP-1'")
+        c.commit()
+        tmp = one()[0]
+        check("somebody who left is marked to check", "unlinked" in MP.line(hr, lines(tmp)["MP-1"]["id"])["flags"])
+        MP.delete_plan(hr, tmp)
+        c.execute("UPDATE prob_employees SET employment_status='active' WHERE employee_code='MP-1'")
+        c.commit()
 
         # ---- decisions + rules --------------------------------------------------------------
         def edit(user, code, **f):
@@ -312,6 +329,7 @@ def run():
         check("another one can", MP.delete_plan(hr, back) is None and not lines(back))
 
         # ---- a second cycle: what people decided there stays, what the plan took back goes --------
+        first = cid
         cid, err = C.create_cycle(hr, {"name": "Merit 2", "effective_from": "2027-02-01"})
         C.generate_population(hr, cid)
         C.open_cycle(hr, cid)
@@ -320,7 +338,21 @@ def run():
         def put(code, **cells):
             c.execute(f"UPDATE hrm_comp_proposals SET {', '.join(k + '=?' for k in cells)} WHERE id=?", [*cells.values(), prop()[code]["id"]])
             c.commit()
-        MP.send(boss, pid, cid)
+        n, err = MP.send(boss, pid, cid)
+        check("a raise the plan already put in another cycle is not given twice", n["twice"] == 2 and not any(prop()[x]["proposed_pct"] for x in ("MP-1", "MP-2")), (n, err))
+        C.cancel_cycle(hr, first, "started again")
+        c.execute("INSERT INTO hrm_er_cases (ref, case_type, employee_id, status, outcome_code, hold_until) SELECT 'H-1', 'x', id, 'closed', 'increment_postponed', '2099-01-01' "
+                  "FROM prob_employees WHERE employee_code='MP-1'")
+        c.execute("INSERT INTO hrm_er_cases (ref, case_type, employee_id, status, outcome_code, hold_until) SELECT 'H-2', 'x', id, 'closed', 'bonus_withheld', '2099-01-01' "
+                  "FROM prob_employees WHERE employee_code='MP-2'")
+        c.commit()
+        n, err = MP.send(boss, pid, cid)
+        check("a raise postponed by a disciplinary decision is not filled in; a withheld bonus does not stop it", n["hold"] == 1 and not prop()["MP-1"]["proposed_pct"]
+              and prop()["MP-2"]["proposed_pct"], (n, err))
+        c.execute("UPDATE hrm_er_cases SET hold_until='2027-01-31' WHERE ref='H-1'")
+        c.commit()
+        n, err = MP.send(boss, pid, cid)
+        check("one that ended before the raise starts does not stop it", n["hold"] == 0 and prop()["MP-1"]["proposed_pct"], (n, err))
         P = prop()
         C.save_proposal(hr, P["MP-1"]["id"], {"proposed_pct": "", "rationale": ""})
         C.save_proposal(hr, P["MP-2"]["id"], {"proposed_pct": P["MP-2"]["proposed_pct"], "rationale": P["MP-2"]["rationale"], "change_reason": "promotion"})
@@ -345,6 +377,8 @@ def run():
         C.set_proposal_status(hr, P["MP-2"]["id"], True, "leaves")
         n, err = MP.send(boss, pid, cid)
         check("a fixed new basic is taken back when the salary changed", (n["basic"], n["cleared"], prop()["MP-4"]["proposed_basic"]) == (1, 1, None), (n, err))
+        put("MP-4", proposed_pct="16.13", proposed_basic="3600.00", rationale="MRT-00001: 16.13%")
+        check("... also when the plan's own % is the same", MP.send(boss, pid, cid)[0]["cleared"] == 1 and prop()["MP-4"]["proposed_basic"] is None)
         check("people HR left out are counted apart", (n["out"], n["absent"]) == (1, 0), n)
         late, err, bad = MP.create_plan(boss, form, book(people=[["MP-9"] + PEOPLE[0][1:]]))
         roster(c, {"MP-9": (g, "5000", None, "2020-03-10", True)}, {"mp.late": ("hr_manager", "MP-9")})
@@ -352,6 +386,20 @@ def run():
         check("your own line is locked even if your employee record came after the upload", own["employee_id"] is None and MP.line(U("mp.late"), own["id"])["mine"] and
               MP.save_line(U("mp.late"), own["id"], {"rating": "5", "rule": "pct", "rule_value": "90", "note": "me"})[1] == "hrm.comp.err.self_edit")
         MP.delete_plan(boss, late)
+
+        # ---- once the raises are applied, the plan is their record ---------------------------------
+        MP.send(boss, pid, cid)
+        put("MP-3", proposed_pct="9.00", rationale=MP.detail(hr, pid)["ref"] + ": 9.00%")
+        c.execute("UPDATE hrm_comp_cycles SET status='applied' WHERE id=?", (cid,))
+        c.commit()
+        was = MP.detail(hr, pid)["summary"]["comp"]
+        got = [MP.save_rules(hr, pid, {})[0], MP.save_line(hr, L["MP-3"]["id"], {"rating": "5"})[1], MP.take_ratings(hr, pid, {})]
+        new, err = MP.copy_plan(hr, pid)
+        check("a plan whose raises were applied stays as it is; a copy can be changed", got == ["hrm.comp.mp.err.paid"] * 3 and MP.detail(hr, pid)["summary"]["comp"] == was and
+              MP.save_line(hr, lines(new)["MP-3"]["id"], {"rating": "5"})[1] is None, (got, err))
+        MP.delete_plan(hr, new)
+        c.execute("UPDATE hrm_comp_cycles SET status='open' WHERE id=?", (cid,))
+        c.commit()
 
         # ---- ratings from an appraisal cycle -------------------------------------------------------
         def cycle(ref, status, scale, reviews):

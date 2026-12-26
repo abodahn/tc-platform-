@@ -575,7 +575,7 @@ def run():
         rid["B-8"] = sql("SELECT id FROM hrm_appr_reviews WHERE employee_id=? AND cycle_id=?", lone, bc)[0]["id"]
         od.post("/hr/rate/B-8", data=form(*[3] * 11, rid=str(rid["B-8"]), op="submit"))
         got = P.calibrate(rid["B-8"], {"final_rating": "5", "calibration_note": "Mine"}, U("q.od"), "approve")
-        check("who filled it in does not confirm it, and no rating is left on it", rv("B-8")["status"] == "calibration" and got == (False, "hrm.perf.err.sod_manager")
+        check("who filled it in does not confirm it, and no rating is left on it", rv("B-8")["status"] == "calibration" and got == (False, "hrm.perf.err.not_your_step")
               and rv("B-8")["final_rating"] is None, (rv("B-8")["status"], got))
         sql("UPDATE hrm_appr_reviews SET final_rating=2 WHERE id=?", rid["B-8"])
         page = hrm.get(cal).get_data(as_text=True)
@@ -682,6 +682,86 @@ def run():
               re.findall(r"<bdi data-(?:pts|all)>([^<]*)", page) == ["35%", "30%", "65%"], (rv("S-1")["status"], re.findall(r"<bdi data-(?:pts|all)>([^<]*)", page)))
         ok, new = P.template_copy(staff["id"], U("q.od"))
         check("a copy of it is still the employee form", ok and sql("SELECT paper FROM hrm_appr_templates WHERE id=?", new)[0]["paper"] == "staff")
+
+        # ---- nobody is left with a step they may not take, and nobody keeps one that is not theirs -----
+        d5 = sql("INSERT INTO hrm_departments (code, name_en, name_ar, name_tr, active) VALUES ('FX','Fix','x','x',1)")
+        sql("UPDATE users SET is_active=0 WHERE username='q.hr2'")
+        for un, role in (("q.fm", "factory_manager"), ("q.f3", "normal_user"), ("q.adm", "hr_admin")):
+            uid[un] = sql("INSERT INTO users (username, password_hash, full_name, role, is_active, created_at) VALUES (?,'x',?,?,1,'2026-01-01')", un, un, role)
+        for code, boss in (("HR-M", None), ("SUB", None), ("F-1", "HR-M"), ("F-2", "QM-1"), ("F-3", "QM-1")):
+            emp[code] = sql("INSERT INTO prob_employees (employee_code, employee_name, dept_id, active, is_deleted, hire_date, manager_employee_id) "
+                            "VALUES (?,?,?,1,0,'2024-01-05',?)", code, "Demo " + code, d5 if boss else None, boss and emp[boss])
+        link("q.hrm", "HR-M")
+        link("q.f3", "F-3")
+        link("q.plain", "SUB")
+
+        def started(name, template):
+            c = P.cycle_save(MultiDict({"name": name, "template_id": str(template), "scale_max": "5", "self_review": "1", "dept_id": str(d5)}), U("q.od"))[1]
+            P.launch(c, U("q.od"))
+            return {r["employee_code"]: r["id"] for r in sql("SELECT r.id, e.employee_code FROM hrm_appr_reviews r JOIN prob_employees e ON e.id=r.employee_id WHERE r.cycle_id=?", c)}
+        rid.update(started("Fix", tpl["id"]))
+        held = lambda code: sql("SELECT * FROM hrm_wf_tasks WHERE instance_id=? AND status='open'", rv(code)["wf_instance_id"])[0]
+        has = lambda un, code: any(t["instance_id"] == rv(code)["wf_instance_id"] for t in wf.pending_for(U(un)))
+        client("q.hrm").post("/hr/rate/F-1", data=form(*[4] * 11, rid=str(rid["F-1"])))
+        sql("UPDATE users SET sig_png='data:image/png;base64,AAAA' WHERE username='q.fm'")
+        err = P.calibrate(rid["F-1"], {"final_rating": "4", "calibration_note": "ok"}, U("q.od"), "approve")
+        got = rv("F-1")["status"], has("q.hrm", "F-1"), has("q.fm", "F-1")
+        check("the HR manager's own worker: another desk signs, not the one who rated", got == ("pending_signoff", False, True) and
+              P.signoff(rid["F-1"], U("q.fm"), "approve")[0] and rv("F-1")["status"] == "shared", (err, got))
+
+        sql("UPDATE hrm_wf_instances SET requester_user_id=? WHERE id=?", uid["q.m1"], rv("F-2")["wf_instance_id"])
+        got = [AD.move_task(U("q.hrm"), held("F-2")["id"], to, "demo reason") for to in ("q.od", "q.m1")]
+        check("HR hands a step back to the direct manager, also when the case is in their name; it follows the file again", got == [None, None] and
+              (held("F-2")["assignee_user_id"], held("F-2")["named_by"]) == (uid["q.m1"], None), (got, dict(held("F-2"))))
+
+        look = lambda un, code: client(un).get(f"/hr/perf/appraisals/{rid[code]}").status_code
+        sql("UPDATE prob_employees SET manager_employee_id=? WHERE id=?", emp["QM-3"], emp["F-3"])
+        P.follow_file()
+        check("while the worker rates themself, only the right to read it goes to the new manager", (rv("F-3")["status"], held("F-3")["assignee_user_id"]) ==
+              ("self_review", uid["q.f3"]) and (look("q.m1", "F-3"), look("q.m3", "F-3")) == (404, 200), (look("q.m1", "F-3"), look("q.m3", "F-3")))
+
+        # two people on one form: the one who opened it before the other saved does not wipe it
+        sql("UPDATE hrm_delegations SET active=0")
+        sql("INSERT INTO hrm_delegations (from_user_id, to_user_id, start_date, end_date, active) VALUES (?,?,?,?,1)", uid["q.m1"], uid["q.plain"], *day)
+        opened = lambda un: html.unescape(re.search(r'name="seen" value="([^"]*)"', get(un, "F-2")[1]).group(1))
+        first = opened("q.m1")
+        client("q.plain").post("/hr/rate/F-2", data=form(*[4] * 11, rid=str(rid["F-2"]), op="save", seen=first, manager_comment="Stand-in"))
+        sql("UPDATE hrm_appr_reviews SET updated_at='2026-12-01 10:00:00' WHERE id=?", rid["F-2"])
+        m1.post("/hr/rate/F-2", data=form(1, rid=str(rid["F-2"]), op="save", seen=first))
+        got = rv("F-2")["manager_comment"], rv("F-2")["scores"][0]["manager_rating"]
+        m1.post("/hr/rate/F-2", data=form(5, rid=str(rid["F-2"]), op="save", seen=opened("q.m1"), manager_comment="Mine"))
+        check("an older page does not wipe what somebody else saved since; a fresh one saves", got == ("Stand-in", 4) and
+              (rv("F-2")["manager_comment"], rv("F-2")["scores"][0]["manager_rating"]) == ("Mine", 5), got)
+
+        # the paper carries the words as written, whatever language the one who prints it reads
+        from app.ut import core as ut
+        conn = get_db()
+        for a, b in (("أحسنت", "Aferin"), ("التزم بالسلامة", "Güvenliğe uy")):
+            conn.execute("INSERT INTO ut_cache (src_hash, lang, text, created_at) VALUES (?,'tr',?,'x')", (ut._hash(a), b))
+        conn.commit()
+        conn.close()
+        sql("UPDATE hrm_appr_reviews SET manager_comment='أحسنت', improve='التزم بالسلامة' WHERE id=?", rid["F-2"])
+        sql("UPDATE users SET lang_pref='tr' WHERE id=?", uid["q.od"])
+        page = client("q.od").get(f"/hr/perf/appraisals/{rid['F-2']}/sheet").get_data(as_text=True).split('<div class="sh', 1)[1]
+        check("comments are printed as they were written, not translated", "أحسنت" in page and "التزم بالسلامة" in page and "Aferin" not in page and "Güvenliğe uy" not in page)
+        with app.test_request_context("/"):
+            v = dict(rv("W-2"), scores=[dict(cs[0], name_ar="العناية", name_tr=None, name_en="Care")])
+            page = {x: render_template_string('{% import "hrm/perf/_sheet.html" as p with context %}{{ p.sheet(rv, sh) }}', rv=v, sh=P.sheet(v, {"id": 1, "username": "x", "lang_pref": x}), cu=None)
+                    for x in ("tr", "ar")}
+        check("a criterion HR gave no Turkish text shows a Turkish reader its English, small", '<span lang="en" dir="ltr" class="more">Care</span>' in page["tr"] and ">Care<" not in page["ar"])
+
+        # a cycle on HR's older template keeps its full page: goals, training needs, the self rating
+        full = started("Older form", sql("SELECT id FROM hrm_appr_templates WHERE scale_json IS NULL AND active=1")[0]["id"])
+        m1.get("/hr/team/appraisals")
+        r = m1.get(f"/hr/rate/F-2?rid={full['F-2']}")
+        check("the card and the button open the full page for a template that is not one of the two paper forms", r.location.endswith(f"/hr/perf/appraisals/{full['F-2']}"), r.location)
+        page = client("q.plain").get(r.location).get_data(as_text=True)
+        r = client("q.plain").post(f"{r.location}/manager", data=dict({"_csrf": "tok", "op": "submit"}, **{x: "4" for x in re.findall(r'name="([cg]_\d+)"', page)}))
+        check("a substitute who sends from it lands on a page they may open", r.location.endswith("/hr/approvals") and client("q.plain").get(r.location).status_code == 200, r.location)
+
+        from app.hrm.services import link_user
+        got = held("F-2")["assignee_user_id"], link_user(emp["QM-1"], None, U("q.adm")), held("F-2")["assignee_user_id"], held("F-2")["assignee_role"]
+        check("a wrong link taken off: its steps go back to the HR desk", got[0] == uid["q.m1"] and got[1][0] and got[2:] == (None, "hr_manager"), got)
     print("\nALL OK" if not FAIL else f"\n{len(FAIL)} FAILED: {FAIL}")
     return not FAIL
 

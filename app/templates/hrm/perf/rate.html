@@ -3,7 +3,6 @@
 {% import "hrm/perf/_sheet.html" as p with context %}
 {#- What a worker's QR card opens: the factory's paper form (_sheet.html) with big 1-5 buttons, made for one hand on a phone. -#}
 {% block title %}Performance appraisal{% endblock %}
-{% set back_parent = url_for('hrm_perf.team') %}
 {% block head %}{{ m.style() }}{% if state == 'rate' %}{{ p.style(True) }}{% endif %}
 <style>
   {% if state == 'rate' %}html { scroll-padding-block: calc(var(--topbar-h, 58px) + 20px) 110px; } .toasts { bottom: 96px; }       /* clear of the bar with the two buttons */{% endif %}
@@ -24,7 +23,7 @@
 
 {% if state == 'rate' %}
 {% if rv.returned %}<p class="hre-note"><b data-i18n="hrm.perf.rate.returned">HR sent it back to you:</b> <span style="white-space:pre-wrap">{{ rv.returned|ut }}</span></p>{% endif %}
-<form method="post" id="rt" class="sh-wrap" data-once>{{ m.csrf() }}<input type="hidden" name="rid" value="{{ rv.id }}">
+<form method="post" id="rt" class="sh-wrap" data-once>{{ m.csrf() }}<input type="hidden" name="rid" value="{{ rv.id }}"><input type="hidden" name="seen" value="{{ rv.updated_at or '' }}">
   {% for c in rv.needs_course_list %}<input type="hidden" name="needs_course_ids" value="{{ c }}">{% endfor %}
   {{ p.sheet(rv, sh, True) }}
   <p class="muted sh-no" style="font-size:13px;margin:12px 0 0" data-i18n="hrm.perf.rate.locked">Once sent, only HR can return it to you for a change.</p>

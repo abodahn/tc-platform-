@@ -555,8 +555,8 @@ def run():
         check("... another HR OD can", P.manager_submit(rod, MultiDict(rate(R, lambda i: "3", lambda i: "3")),
                                                         U("pf.od"))[0] and rv(rod)["status"] == "calibration")
         check("calibration task hidden from HR outside the department",
-              any(t["instance_id"] == R["wf_instance_id"] for t in wf.pending_for(U("pf.od")))
-              and not any(t["instance_id"] == R["wf_instance_id"] for t in wf.pending_for(U("pf.scoped"))))
+              [any(t["instance_id"] == R["wf_instance_id"] for t in wf.pending_for(U(x))) for x in ("pf.hrm", "pf.scoped", "pf.od")]
+              == [True, False, False])                    # pf.od gave the ratings, so somebody else confirms them
         check("HR outside the department cannot calibrate by POST",
               P.calibrate(rod, {"final_rating": "1", "calibration_note": "x"}, U("pf.scoped"), "approve")[1]
               == "hrm.perf.err.forbidden" and rv(rod)["final_rating"] is None)

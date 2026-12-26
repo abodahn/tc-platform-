@@ -726,8 +726,9 @@ def move_task(user, task_id, to_username, reason):
         need = wf._NEED.get(t["process_key"])
         ctx = json.loads(inst["context_json"] or "{}")
         own = wf._resolve(conn, inst, ctx, t["assignee_scope"] or "role:")[0] == to["id"]       # the line manager themself
+        home = own and t["kind"] != "decision"      # their own work step comes home, and follows the employee file again
         if to["id"] in wf._bar(conn, inst, t["kind"], t["step_key"], to["id"], t["assignee_scope"] if own else "role:") \
-                | wf._blocked(conn, inst, ctx) or need and not user_has_permission(to, need):
+                | (set() if home else wf._blocked(conn, inst, ctx)) or need and not user_has_permission(to, need):
             return "hrm.adm.err.move_barred"
         # a decision stays with its desk, the desk's mapped roles, its backups or a super admin: whoever moves it
         # must not pick the person who controls them. Work steps: also whoever holds one of the desk's rights.
@@ -740,7 +741,7 @@ def move_task(user, task_id, to_username, reason):
                           if t["kind"] != "decision" and p.endswith(("_manage", "_approve"))}
         if role and to["role"] not in desk and not rights & _hr_rights(to):
             return "hrm.adm.err.move_desk" if t["kind"] == "decision" else "hrm.adm.err.cannot_carry"
-        if not wf._move(conn, inst, t, reason, user["username"], to["id"], None, named=user["username"]):
+        if not wf._move(conn, inst, t, reason, user["username"], to["id"], None, named=None if home else user["username"]):
             conn.rollback()
             return "hrm.adm.err.move_no"
         if t["kind"] == "decision":          # the desk it was taken from hears who moved it, to whom and why

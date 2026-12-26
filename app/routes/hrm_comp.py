@@ -168,7 +168,7 @@ def plans():
             _done(None, "hrm.comp.mp.msg.created")
             return redirect(url_for("hrm_comp.plan", pid=pid))
     return _r("hrm/comp/plans.html", rows=MP.plans(user), allowed=MP.allowed(user), can_edit=MP.allowed(user, manage=True),
-              err=err, bad=bad, inputs=[h for h, _f in MP.INPUTS], accept=".xlsx", active="hrm_comp_plans")
+              err=err, bad=bad, inputs=[h for h, _f in MP.INPUTS], numbers=merit.NUMBERS, accept=".xlsx", active="hrm_comp_plans")
 
 
 @bp.route("/comp/plans/<int:pid>")

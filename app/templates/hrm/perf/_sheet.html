@@ -101,10 +101,12 @@
 {% if not sh.staff %}{{ say(sh, 'part_' ~ k, langs=('ar', 'tr')) }} {{ say(sh, 'share', n, ('ar', 'tr')) }} {% endif %}
 {% for x in sh.text if sh.staff or x == sh.more %}<span lang="{{ x }}" dir="{{ 'rtl' if x == 'ar' else 'ltr' }}"{{ ' class="more"'|safe if x == sh.more }}>{{ sh.text[x]['hrm.perf.sheet.part_' ~ k] }} {{ sh.text[x]['hrm.perf.sheet.share'].replace('{n}', n|string) }}</span>{{ ' ' }}{% endfor %}
 {%- endmacro %}
-{#- one of HR's own texts; written in neither of the form's languages, it is shown to everybody as it is -#}
+{#- one of HR's own texts; written in neither of the form's languages, it is shown to everybody as it is. A reader whose
+    language it is not written in also gets its English, small -#}
 {% macro both(sh, r, k) -%}
 {% set own = r[k ~ '_ar'] or r[k ~ ('_en' if sh.staff else '_tr')] %}
 {% for x in (sh.text if own else ('en', 'tr')) if r[k ~ '_' ~ x] %}<span lang="{{ x }}" dir="{{ 'rtl' if x == 'ar' else 'ltr' }}"{{ ' class="more"'|safe if own and x == sh.more }}>{{ r[k ~ '_' ~ x] }}</span>{{ ' ' }}{% endfor %}
+{% if own and r[k ~ '_en'] and 'en' not in sh.text and not r[k ~ '_' ~ sh.lang] %}<span lang="en" dir="ltr" class="more">{{ r[k ~ '_en'] }}</span>{% endif %}
 {%- endmacro %}
 
 {% macro sheet(rv, sh, edit=False) %}
@@ -127,7 +129,7 @@
         <td class="w"><span class="cap">{{ say(sh, 'weight') }}</span> <bdi>{{ r.weight }}%</bdi></td>
         <td class="v"><span class="cap">{{ say(sh, 'rating', rv.scale_max) }}</span> {% if edit %}<div class="sh-r" role="radiogroup" aria-labelledby="t_{{ r.field }}" dir="rtl">{% for s in rv.scale %}<label><input type="radio" name="{{ r.field }}" value="{{ s.v }}" required aria-label="{{ s.v }} · {{ s[sh.lang] or s.v }}" data-say="{{ s[sh.lang] or s.v }}"{{ ' checked' if r.value == s.v }}>{{ s.v }}</label>{% endfor %}</div><div class="sh-say" aria-hidden="true"></div>
           {% else %}<bdi>{{ r.value or '—' }}</bdi>{% endif %}</td>
-        <td class="note">{% if edit -%}<textarea name="{{ r.note_field }}" rows="2" maxlength="500" aria-label="{{ notes }}: {{ r['name_' ~ sh.lang] or r.name_ar or r.name_en }}" placeholder="{{ notes }}">{{ r.note or '' }}</textarea>{% else %}{{ r.note|ut if r.note }}{% endif %}</td></tr>{% endfor %}</tbody>
+        <td class="note" dir="auto">{% if edit -%}<textarea name="{{ r.note_field }}" rows="2" maxlength="500" aria-label="{{ notes }}: {{ r['name_' ~ sh.lang] or r.name_ar or r.name_en }}" placeholder="{{ notes }}">{{ r.note or '' }}</textarea>{% else %}{{ r.note or '' }}{% endif %}</td></tr>{% endfor %}</tbody>
     <tfoot><tr><th colspan="3">{{ say(sh, 'total_' ~ (sec.key or 'part')) }}</th><td colspan="2"><bdi data-pts>{{ sec.points ~ '%' if sec.points is not none else '—' }}</bdi></td></tr></tfoot>
   </table></section>
   {% endfor %}
@@ -135,7 +137,7 @@
   <h3>{{ say(sh, 'comments') }}</h3>
   {% for f, k in (('manager_comment', 'strengths'), ('improve', 'improve')) %}
   <label class="sh-ask two"{% if edit %} for="sh_{{ f }}"{% endif %}>{{ say(sh, k) }}</label>
-  {% if edit %}<textarea id="sh_{{ f }}" name="{{ f }}" maxlength="{{ 4000 if f == 'manager_comment' else 2000 }}">{{ rv[f] or '' }}</textarea>{% else %}<div class="sh-line">{{ rv[f]|ut if rv[f] }}</div>{% endif %}
+  {% if edit %}<textarea id="sh_{{ f }}" name="{{ f }}" maxlength="{{ 4000 if f == 'manager_comment' else 2000 }}">{{ rv[f] or '' }}</textarea>{% else %}<div class="sh-line" dir="auto">{{ rv[f] or '' }}</div>{% endif %}
   {% endfor %}
   <h3>{{ say(sh, 'signs') }}</h3>
   <div class="sh-sign">{% for k, who, at in sh.signs %}

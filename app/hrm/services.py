@@ -116,6 +116,9 @@ def link_user(emp_id, user_id, actor):
         for old in {e["user_id"], user_id} - {None}:      # one employee per account, one account per employee
             conn.execute("UPDATE prob_employees SET user_id=NULL WHERE user_id=?", (old,))
             conn.execute("UPDATE users SET hrm_link_verified=0 WHERE id=?", (old,))
+        if e["user_id"] and not user_id:         # a wrong link: that account keeps none of the steps it brought
+            from app.hrm import workflow as wf
+            wf.reassign_tasks(conn, e["user_id"], "account unlinked from the employee file", actor, by_link=True)
         if user_id:
             conn.execute("UPDATE prob_employees SET user_id=? WHERE id=?", (user_id, emp_id))
             conn.execute("UPDATE users SET hrm_link_verified=1 WHERE id=?", (user_id,))
