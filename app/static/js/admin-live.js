@@ -467,6 +467,7 @@
       tr.appendChild(el("td", "lv-nowcell"));
       ["logins", "visits", "minutes", "views", "actions", "refused", "last"].forEach(function (k) {
         var v = k === "last" ? (r.last ? "" : tt("live.never")) : k === "minutes" && r[k] ? mins(r[k]) : r[k];
+        if (!r[k] && data.partial && /^(minutes|views|refused)$/.test(k)) v = "–";      // not known, which is not none
         var c = el("td", "num" + (r[k] ? "" : " zero"), v);
         c.dataset.l = tt("live.c." + k);
         if (k === "last") c.dataset.last = r.last || "";
@@ -568,6 +569,7 @@
     var today = when(Date.now() / 1000, { dateStyle: "short" });
     var d = data.since && dayName(data.since, { day: "numeric", month: "long" });
     $("lvSince").textContent = !d || dayName(data.since, { dateStyle: "short" }) === today ? tt("live.since_new") : tt("live.since", { d: d });
+    $("lvWeekOld").textContent = d && data.week_days[0] < data.since ? tt("live.week_old", { d: d }) : "";
   }
   function load() {
     var want = days;
@@ -633,15 +635,19 @@
     });
     s.appendChild(dl);
     s = part("live.pn.days");
-    var g = el("div", "lv-days"), max = Math.max.apply(null, d.days.map(function (x) { return x.minutes; }).concat(30));
+    var old = function (x) { return !d.since || x.day < d.since; };      // from the records: actions, no time
+    var most = function (list, k, least) { return Math.max.apply(null, list.map(function (x) { return x[k]; }).concat(least)); };
+    var g = el("div", "lv-days"), max = most(d.days, "minutes", 30), maxOld = most(d.days.filter(old), "actions", 5);
     d.days.forEach(function (x) {
-      var c = el("div"), i = el("i");
-      i.style.setProperty("--v", x.minutes / max);
-      c.title = dayName(x.day, { weekday: "long", day: "numeric", month: "long" }) + ": " + mins(x.minutes);
+      var c = el("div", old(x) ? "old" : ""), i = el("i");
+      i.style.setProperty("--v", old(x) ? x.actions / maxOld : x.minutes / max);
+      c.title = dayName(x.day, { weekday: "long", day: "numeric", month: "long" }) + ": "
+        + (old(x) ? tt("live.pn.acts", { n: x.actions }) : mins(x.minutes));
       c.appendChild(i); c.appendChild(el("span", "", +x.day.slice(8)));
       g.appendChild(c);
     });
     s.appendChild(g);
+    if (d.since && old(d.days[0])) s.appendChild(el("p", "muted lv-oldnote", tt("live.pn.old", { d: dayName(d.since, { day: "numeric", month: "long" }) })));
     s = part("live.pn.logins");
     var ul = el("ul", "lv-ins");
     d.logins.forEach(function (l) {
