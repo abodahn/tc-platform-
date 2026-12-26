@@ -619,6 +619,7 @@ def backfill():
             d["last"] = t
             d["actions"] += kind == "do"
         for i in range(0, len(events), 80):
+            time.sleep(.02)                       # people are using this same server
             part, vals = events[i:i + 80], []
             for t, u, kind, act, ref in part:
                 vals += [_utc(t), u, kind, act, _REF_PAGE[ref[:2]] if ref else "", ref, "", "", ""]
@@ -626,6 +627,7 @@ def backfill():
                          + ",".join(["(?,?,?,?,?,?,?,?,?)"] * len(part)), tuple(vals))
         rows = sorted(days.items(), key=lambda kv: kv[0][::-1])      # today last: flush() writes there
         for i in range(0, len(rows), 80):
+            time.sleep(.02)
             part, vals = rows[i:i + 80], []
             for (u, day), d in part:
                 vals += [u, day, _utc(d["first"]), _utc(d["last"]), d["visits"], d["actions"]]
